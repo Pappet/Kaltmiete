@@ -6,18 +6,30 @@
 //! Vertrag, Schätzung und Abschluss rechnen mit ihm. Jede Interaktion wirkt
 //! auf ein Stück. Unbezahlte Ware ist für alles außer dem Umlagern gesperrt;
 //! zurück geht sie nur über `goods::return_goods`.
+//!
+//! Die Ausführung nutzt [`target_at_item`] für das Ziel eines Schritts,
+//! [`start`] statt `objects::start_or_join` und [`settle`] für den Abschluss.
+//! Nur das Aufheben reserviert den Gegenstand, bis es fertig ist
+//! (`reservations`).
 
-use crate::ai::{Location, PlaceIndex};
+use crate::ai::{Location, PlaceIndex, Routes};
+use crate::components::{Agent, PlayerControlled};
 use crate::determinism::drop_rng;
 use crate::economy::AccountId;
+use crate::execution::{AbortReason, start_failure};
 use crate::goods::carry::{self, ItemRules};
 use crate::goods::loose::{self, LoosePose};
 use crate::goods::{
     ActorGoods, ActorInWorld, CarrySlot, GoodsCatalog, GoodsError, GoodsPlan, HeldGoods, Item,
     ItemChange, ItemLocation, ItemStatus, Items, task_items_in_world,
 };
-use crate::objects::{InteractionError, ObjectCatalog, ObjectIndex, SmartObject};
+use crate::objects::{
+    ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectsByPlace, SmartObject,
+    activate, check_agent_free, clamp_end, draw_duration_ticks,
+};
 use crate::reservations::{ReservationKey, Reservations};
+use crate::scheduler::AgentRng;
+use crate::tasks::{InteractionMatch, StepTarget};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::{Entity, World};
 use city_content::{ContainerDef, ExecutionMode, Interaction, ItemsBalance, item_effect};
@@ -48,7 +60,7 @@ pub struct ItemTarget {
 impl ItemTarget {
     /// Gegenstand `id` aus der Welt. `ItemGone`, wenn es ihn nicht mehr gibt
     /// oder jemand anderes ihn trägt.
-    fn in_world(world: &World, agent: AgentId, id: ItemId) -> Result<Self, GoodsError> {
+    pub(crate) fn in_world(world: &World, agent: AgentId, id: ItemId) -> Result<Self, GoodsError> {
         let item: &Item = world
             .resource::<Items>()
             .get(id)
@@ -72,13 +84,18 @@ impl ItemTarget {
     /// Der zuletzt erwartete Posten einer Schätzung (`ItemId::ESTIMATED`).
     pub fn estimated(held: &[HeldGoods]) -> Option<Self> {
         let expected = held.iter().rfind(|h| h.item.is_none() && h.from_task)?;
+        Self::held(expected)
+    }
+
+    /// Ein Posten beim Akteur; `None` für Ware, die in einem Objekt liegt.
+    pub(crate) fn held(goods: &HeldGoods) -> Option<Self> {
         Some(Self {
-            id: None,
-            good: expected.good.clone(),
-            qty: expected.qty,
-            owner: expected.owner.clone(),
-            status: expected.status,
-            at: ItemPlace::Held(expected.slot?),
+            id: goods.item,
+            good: goods.good.clone(),
+            qty: goods.qty,
+            owner: goods.owner.clone(),
+            status: goods.status,
+            at: ItemPlace::Held(goods.slot?),
         })
     }
 
@@ -121,10 +138,9 @@ pub struct ItemSpot<'a> {
 }
 
 impl<'a> ItemSpot<'a> {
-    /// Ort von `entity` in der Welt. Ein `container` an einem anderen Ort
+    /// Der Ort `place` in der Welt. Ein `container` an einem anderen Ort
     /// zählt nicht.
-    fn in_world(world: &'a World, entity: Entity, container: Option<ObjectId>) -> Option<Self> {
-        let place = world.get::<Location>(entity)?.place;
+    fn at(world: &'a World, place: PlaceId, container: Option<ObjectId>) -> Option<Self> {
         let meta = world.resource::<PlaceIndex>().meta(place)?;
         Some(Self {
             place,
@@ -405,8 +421,10 @@ pub fn plan_in_world(
         ItemPlace::InContainer(object) => Some(object),
         ItemPlace::Held(_) | ItemPlace::Loose(_) => container,
     };
-    let mut spot =
-        ItemSpot::in_world(world, entity, container).ok_or(InteractionError::AgentNotFound)?;
+    let here = world.get::<Location>(entity).map(|l| l.place);
+    let mut spot = here
+        .and_then(|here| ItemSpot::at(world, here, container))
+        .ok_or(InteractionError::AgentNotFound)?;
     let now = world.resource::<Clock>().now;
     if matches!(item_effect(interaction), Some(Effect::PutDownItem { .. })) {
         let rect = world
@@ -435,6 +453,242 @@ pub fn locked_by(world: &World, item: ItemId) -> Option<AgentId> {
     world
         .resource::<Reservations>()
         .holder(&ReservationKey::Item(item))
+}
+
+// ---------------------------------------------------------------------------
+// Ziel, Start und Abschluss
+// ---------------------------------------------------------------------------
+
+/// Die passende Gegenstands-Interaktion mit der kleinsten ID. Mit
+/// `into_container` nur das Einlegen, sonst nur die übrigen, wie in der
+/// Ladeprüfung der Tasks.
+pub(crate) fn interaction_at_item<'w>(
+    world: &'w World,
+    matcher: InteractionMatch,
+    into_container: bool,
+) -> Option<&'w Interaction> {
+    let interactions = world.resource::<ObjectCatalog>().interactions.values();
+    interactions
+        .filter(|i| {
+            item_effect(i).is_some_and(|e| (*e == Effect::PutItemInto) == into_container)
+                && matcher.matches(i)
+        })
+        .min_by(|a, b| a.id.cmp(&b.id))
+}
+
+/// Ziel eines Schritts am Gegenstand `item`, mit `container` beim Einlegen,
+/// und der Ort, an den der Agent dafür geht. Ohne Vertragsprüfung; die folgt
+/// beim Start.
+pub(crate) fn target_at_item(
+    world: &World,
+    entity: Entity,
+    item: ItemId,
+    matcher: InteractionMatch,
+    container: Option<ObjectId>,
+) -> Result<(StepTarget, PlaceId), InteractionError> {
+    let agent = agent_id(world, entity)?;
+    let found = ItemTarget::in_world(world, agent, item).map_err(InteractionError::Goods)?;
+    let interaction = interaction_at_item(world, matcher, container.is_some())
+        .ok_or_else(|| InteractionError::UnknownInteraction(format!("{matcher:?}")))?;
+    let object = match found.at {
+        ItemPlace::InContainer(object) if container.is_none() => Some(object),
+        _ => container,
+    };
+    let object = match object {
+        Some(id) => {
+            let index = &world.resource::<ObjectIndex>().0;
+            let entity = index.get(&id).ok_or(InteractionError::ObjectNotFound)?;
+            Some((id, *entity))
+        }
+        None => None,
+    };
+    let target = StepTarget::item(item, interaction.id.clone(), object);
+    let place = target_place(world, agent, &target)?;
+    Ok((target, place))
+}
+
+/// Ort des Ziels. Ein Gegenstand, den es nicht mehr gibt oder den jemand
+/// anderes trägt, hat keinen: Der Agent liefe ihm sonst hinterher.
+pub(crate) fn target_place(
+    world: &World,
+    agent: AgentId,
+    target: &StepTarget,
+) -> Result<PlaceId, InteractionError> {
+    if let Some(item) = target.item {
+        ItemTarget::in_world(world, agent, item).map_err(InteractionError::Goods)?;
+    }
+    target.place(world).ok_or(InteractionError::ObjectNotFound)
+}
+
+/// Plan von `actor` am Ort `place`, ohne dort zu sein (Wahl und Schätzung).
+/// `None`, wenn der Vertrag nicht gilt oder jemand anderes den Gegenstand
+/// reserviert hat.
+pub(crate) fn plan_at(
+    world: &World,
+    interaction: &Interaction,
+    actor: &ActorGoods<'_>,
+    item: &ItemTarget,
+    place: PlaceId,
+    container: Option<ObjectId>,
+) -> Option<GoodsPlan> {
+    let by_other = |id| locked_by(world, id).is_some_and(|by| by != actor.agent);
+    if item.id.is_some_and(by_other) {
+        return None;
+    }
+    let container = match item.at {
+        ItemPlace::InContainer(object) => Some(object),
+        ItemPlace::Held(_) | ItemPlace::Loose(_) => container,
+    };
+    check_item_contract(
+        interaction,
+        ExecutionMode::Npc,
+        actor,
+        item,
+        &ItemSpot::at(world, place, container)?,
+        world.resource::<Clock>().now,
+        world.resource::<GoodsCatalog>(),
+    )
+    .ok()
+}
+
+/// Behälter für `item` in der Einheit von `at`, wie `tasks::select_object`
+/// einen Slot wählt: unter denen, die ihn jetzt nehmen, der nächste, bei
+/// gleichem Weg die kleinste `ObjectId`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_container(
+    world: &World,
+    interaction: &Interaction,
+    actor: &ActorGoods<'_>,
+    item: &ItemTarget,
+    from: PlaceId,
+    depart: SimTime,
+    at: PlaceId,
+    routes: &Routes,
+) -> Option<ObjectId> {
+    let by_place = &world.resource::<ObjectsByPlace>().0;
+    let mut best = None;
+    for place in world.resource::<PlaceIndex>().places_in_unit(at) {
+        let objects = by_place.get(&place).into_iter().flatten();
+        let fits =
+            |id: &ObjectId| plan_at(world, interaction, actor, item, place, Some(*id)).is_some();
+        // Je Ort nach `ObjectId` sortiert.
+        let Some(object) = objects.map(|(id, _)| *id).find(fits) else {
+            continue;
+        };
+        let route = routes.ticks_on_arrival(from, place, depart);
+        best = route.map(|r| (r, object)).into_iter().chain(best).min();
+    }
+    best.map(|(_, object)| object)
+}
+
+/// Ließe sich die Interaktion am Ziel `target` bei `place` jetzt beginnen?
+pub(crate) fn startable(
+    world: &World,
+    target: &StepTarget,
+    place: PlaceId,
+    actor: &ActorGoods<'_>,
+) -> bool {
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let (Some(item), Some(interaction)) = (target.item, interactions.get(&target.interaction_id))
+    else {
+        return false;
+    };
+    ItemTarget::in_world(world, actor.agent, item).is_ok_and(|item| {
+        plan_at(world, interaction, actor, &item, place, target.object()).is_some()
+    })
+}
+
+/// Startet die Interaktion des Ziels `target` am Gegenstand `item`, wie
+/// `objects::start_or_join` an einem Slot: Modus, freier Agent, Reservierung,
+/// Ort und Vertrag prüfen, Dauer ziehen, laufen lassen. Beim Aufheben bleibt
+/// der Gegenstand bis zum Ende reserviert, auch ohne Anreise.
+pub(crate) fn start(
+    world: &mut World,
+    entity: Entity,
+    target: &StepTarget,
+    item: ItemId,
+    mode: ExecutionMode,
+) -> Result<SimTime, InteractionError> {
+    let agent = check_agent_free(world, entity, &target.interaction_id, mode)?;
+    let interaction = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(&target.interaction_id)
+        .cloned()
+        .ok_or_else(|| InteractionError::UnknownInteraction(target.interaction_id.clone()))?;
+    let picks_up = item_effect(&interaction) == Some(&Effect::PickUpItem);
+    world
+        .resource::<Reservations>()
+        .check(&ReservationKey::Item(item), agent)?;
+    let here = world
+        .get::<Location>(entity)
+        .map(|l| l.place)
+        .ok_or(InteractionError::AgentNotFound)?;
+    let at = ItemTarget::in_world(world, agent, item)
+        .map_err(InteractionError::Goods)?
+        .at;
+    // Jemand hat ihn während der Anreise woandershin gelegt.
+    let left = match at {
+        ItemPlace::Loose(room) => room != here || target.object().is_some(),
+        ItemPlace::InContainer(object) => target.object() != Some(object),
+        ItemPlace::Held(_) => false,
+    };
+    if picks_up && left {
+        return Err(InteractionError::Goods(GoodsError::ItemGone));
+    }
+    plan_in_world(world, entity, &interaction, mode, item, target.object())?;
+
+    let now = world.resource::<Clock>().now;
+    let duration = {
+        let mut rng = world
+            .get_mut::<AgentRng>(entity)
+            .ok_or(InteractionError::AgentNotFound)?;
+        draw_duration_ticks(&mut rng.0, &interaction)
+    };
+    let ends_at = clamp_end(world, entity, &interaction, here, now, now + duration);
+    if picks_up {
+        world
+            .resource_mut::<Reservations>()
+            .reserve(agent, item, ends_at)
+            .map_err(|by| InteractionError::ItemReserved { item, by })?;
+    }
+    activate(
+        world,
+        entity,
+        agent,
+        target.object_id,
+        target.object_entity,
+        interaction.id,
+        target.slot.clone(),
+        Some(item),
+        ends_at,
+    );
+    Ok(ends_at)
+}
+
+/// Waren-Plan zum Abschluss von `active` am Gegenstand `item`. Seit dem Start
+/// kann sich die Welt geändert haben (Behälter oder Raum voll); Platz, Grenzen
+/// und Ablagepose werden deshalb hier neu gerechnet.
+pub(crate) fn settle(
+    world: &World,
+    entity: Entity,
+    active: &ActiveInteraction,
+    interaction: &Interaction,
+    item: ItemId,
+) -> Result<GoodsPlan, AbortReason> {
+    let mode = if world.get::<PlayerControlled>(entity).is_some() {
+        ExecutionMode::PlayerAuto
+    } else {
+        ExecutionMode::Npc
+    };
+    let container = (active.object_id != ObjectId::NONE).then_some(active.object_id);
+    plan_in_world(world, entity, interaction, mode, item, container)
+        .map_err(|err| start_failure(&err))
+}
+
+fn agent_id(world: &World, entity: Entity) -> Result<AgentId, InteractionError> {
+    let agent = world.get::<Agent>(entity);
+    agent.map(|a| a.id).ok_or(InteractionError::AgentNotFound)
 }
 
 #[cfg(test)]

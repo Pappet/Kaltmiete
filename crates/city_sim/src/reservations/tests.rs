@@ -1,5 +1,8 @@
 use super::*;
 
+/// Die einzige Interaktion, die einen Gegenstand reserviert.
+const PICK_UP: &str = "item.pick_up";
+
 fn key(o: u32) -> ReservationKey {
     SlotKey::new(ObjectId(o), "use").into()
 }
@@ -495,26 +498,65 @@ fn removed_object_aborts_on_arrival_and_frees_the_reservation() {
 
 /// Prüft die Invarianten nach einem Schedule-Lauf:
 /// - kein Slot ist doppelt belegt, jede Belegung gehört zu einer laufenden
-///   Interaktion an genau diesem Slot;
+///   Interaktion an genau diesem Slot; kein Gegenstand steckt in zwei
+///   laufenden Interaktionen;
 /// - eine Reservierung besteht genau dann, wenn ihr Inhaber zu diesem Slot
-///   reist; ein reservierter Slot ist nicht belegt; nichts ist verfallen.
-fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
-    let now = sim.now();
+///   reist; ein reservierter Slot ist nicht belegt; nichts ist verfallen;
+/// - ein Gegenstand ist genau dann reserviert, wenn der Inhaber mit
+///   `item.pick_up` zu ihm reist oder ihn gerade aufhebt; beim Aufheben
+///   verfällt die Reservierung [`RESERVATION_TOLERANCE`] nach dem Ende.
+pub(crate) fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
+    check_occupancy(sim)?;
+    check_reservations(sim)
+}
+
+/// Der Teil zu den Belegungen. Er setzt voraus, dass niemand am Slot auf
+/// Mitakteure wartet (belegt ohne Interaktion).
+fn check_occupancy(sim: &mut SimWorld) -> Result<(), String> {
     let world = sim.world_mut();
     let mut using: BTreeMap<(Entity, String), AgentId> = BTreeMap::new();
     let mut q = world.query::<(&crate::components::Agent, &ActiveInteraction)>();
     for (agent, act) in q.iter(world) {
+        if act.item.is_some() {
+            continue;
+        }
         if let Some(other) = using.insert((act.object_entity, act.slot.clone()), agent.id) {
             return Err(format!("{:?} doppelt: {other:?} und {:?}", act, agent.id));
         }
     }
     let mut objects = world.query::<(Entity, &SmartObject, &ObjectState)>();
-    let mut occupied: BTreeMap<ReservationKey, AgentId> = BTreeMap::new();
     for (e, obj, state) in objects.iter(world) {
         for (slot, &agent) in &state.occupied_slots {
             if using.get(&(e, slot.clone())) != Some(&agent) {
                 return Err(format!("Belegung {slot} an {:?} ohne Interaktion", obj.id));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Der Teil zu Reservierungen und Gegenständen.
+pub(crate) fn check_reservations(sim: &mut SimWorld) -> Result<(), String> {
+    let now = sim.now();
+    let world = sim.world_mut();
+    let mut in_use: BTreeMap<ItemId, AgentId> = BTreeMap::new();
+    // Wer gerade welchen Gegenstand bis wann aufhebt.
+    let mut picking: BTreeMap<AgentId, (ItemId, SimTime)> = BTreeMap::new();
+    let mut q = world.query::<(&crate::components::Agent, &ActiveInteraction)>();
+    for (agent, act) in q.iter(world) {
+        if let Some(item) = act.item {
+            if let Some(other) = in_use.insert(item, agent.id) {
+                return Err(format!("{item:?} doppelt: {other:?} und {:?}", agent.id));
+            }
+            if act.interaction_id == PICK_UP {
+                picking.insert(agent.id, (item, act.ends_at));
+            }
+        }
+    }
+    let mut objects = world.query::<(&SmartObject, &ObjectState)>();
+    let mut occupied: BTreeMap<ReservationKey, AgentId> = BTreeMap::new();
+    for (obj, state) in objects.iter(world) {
+        for (slot, &agent) in &state.occupied_slots {
             occupied.insert(SlotKey::new(obj.id, slot.clone()).into(), agent);
         }
     }
@@ -525,7 +567,18 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
             .get(&agent)
             .and_then(|&e| world.get::<CurrentTask>(e))
             .ok_or_else(|| format!("Reservierung ohne Task: {agent:?} {r:?}"))?;
-        if !task.is_travelling()
+        if let ReservationKey::Item(item) = r.key {
+            let travelling = task.is_travelling()
+                && task.interaction_id() == Some(PICK_UP)
+                && task.target.as_ref().and_then(|t| t.item) == Some(item);
+            let expires = |end| end + RESERVATION_TOLERANCE;
+            let picks_up = picking
+                .get(&agent)
+                .is_some_and(|&(i, end)| i == item && r.expires_at == expires(end));
+            if !travelling && !picks_up {
+                return Err(format!("Reservierung passt nicht zum Task: {r:?} {task:?}"));
+            }
+        } else if !task.is_travelling()
             || task
                 .object_id()
                 .zip(task.slot())
@@ -545,12 +598,22 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
     }
     let mut tasks = world.query::<(&crate::components::Agent, &CurrentTask)>();
     for (agent, task) in tasks.iter(world) {
-        // Reisen zu `Interact`-Zielen reservieren, `GoTo` nicht (Notiz 0021).
-        if let Some(target) = task.target.as_ref().filter(|_| task.is_travelling())
-            && reservations.of(agent.id).map(|r| &r.key)
-                != Some(&SlotKey::new(target.object_id, target.slot.clone()).into())
-        {
+        // Reisen zu `Interact`-Zielen reservieren, `GoTo` nicht (Notiz 0021),
+        // mit einem Gegenstand nur das Aufheben.
+        let Some(target) = task.target.as_ref().filter(|_| task.is_travelling()) else {
+            continue;
+        };
+        let expected: Option<ReservationKey> = match target.item {
+            Some(item) => (target.interaction_id == PICK_UP).then(|| item.into()),
+            None => Some(SlotKey::new(target.object_id, target.slot.clone()).into()),
+        };
+        if reservations.of(agent.id).map(|r| &r.key) != expected.as_ref() {
             return Err(format!("Reise ohne Reservierung: {:?} {task:?}", agent.id));
+        }
+    }
+    for (agent, (item, _)) in &picking {
+        if reservations.holder(&(*item).into()) != Some(*agent) {
+            return Err(format!("{agent:?} hebt {item:?} ohne Reservierung auf"));
         }
     }
     Ok(())
@@ -559,15 +622,24 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
 /// Läuft Ereignis für Ereignis bis `target` und prüft nach jedem
 /// Schedule-Lauf die Invarianten.
 fn run_checked(sim: &mut SimWorld, target: SimTime) -> Result<(), String> {
+    run_checked_by(sim, target, check_invariants)
+}
+
+/// Wie [`run_checked`] mit der Prüfung `check`.
+pub(crate) fn run_checked_by(
+    sim: &mut SimWorld,
+    target: SimTime,
+    check: fn(&mut SimWorld) -> Result<(), String>,
+) -> Result<(), String> {
     loop {
         let now = sim.now();
         let next = sim.next_event_tick(now);
         if next >= target {
             sim.run_until(target, true);
-            return check_invariants(sim);
+            return check(sim);
         }
         sim.run_until(next + 1, true);
-        check_invariants(sim)?;
+        check(sim)?;
     }
 }
 

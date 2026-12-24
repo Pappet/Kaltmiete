@@ -51,7 +51,8 @@ use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::events::{self, EventKind};
-use crate::goods::{ActorInWorld, ReturnCause};
+use crate::goods::{ActorInWorld, GoodsError, Items, ReturnCause};
+use crate::item_actions::{self, ItemTarget};
 use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
     InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
@@ -60,7 +61,7 @@ use crate::queues::{
     Arrival, Queues, admissible_objects, admission_failure, is_full, patience_in_world,
     select_queue, service_ready, touch_object, touch_unit,
 };
-use crate::reservations::{Reservations, SlotKey};
+use crate::reservations::{ReservationKey, Reservations};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
 use crate::tasks::{
     ActorSide, Binding, CompensationKind, InteractionMatch, RegisteredCompensation, StepTarget,
@@ -69,7 +70,7 @@ use crate::tasks::{
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, StepDef};
+use city_content::{AccessContext, ExecutionMode, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -300,6 +301,9 @@ pub enum AbortReason {
     ShopClosing,
     /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
     OrderCancelled,
+    /// Der Gegenstand ist nicht mehr da, oder jemand anderes hebt ihn gerade
+    /// auf (Issue #79).
+    ItemGone,
 }
 
 impl AbortReason {
@@ -318,6 +322,8 @@ impl AbortReason {
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
+            // 12 und 13 gehören `CallWithdrawn` und `PlayerAborted`.
+            AbortReason::ItemGone => 14,
         }
     }
 
@@ -335,6 +341,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
+            AbortReason::ItemGone => "Gegenstand nicht mehr da",
         }
     }
 
@@ -357,11 +364,14 @@ impl AbortReason {
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
+    /// - `ItemGone`: nein, der Grund liegt am Gegenstand; sonst wäre jedes
+    ///   Aufheben zwei Stunden gesperrt (Issue #79).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted | AbortReason::ShopClosing | AbortReason::OrderCancelled => {
-                false
-            }
+            AbortReason::Interrupted
+            | AbortReason::ShopClosing
+            | AbortReason::OrderCancelled
+            | AbortReason::ItemGone => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -559,6 +569,7 @@ pub(crate) struct TaskChoice {
 }
 
 /// Ergebnis von [`begin_task`].
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BeginOutcome {
     /// Interaktion läuft bis `ends_at` (Ziel im aktuellen Raum).
     Interacting { ends_at: SimTime },
@@ -779,20 +790,24 @@ fn applicable(
             .is_some()
     };
     match step {
-        StepDef::Interact { id, tag, at, .. } => resolve_target(
-            world, entity, frame, id, tag, at, here, access,
-        )
-        .is_some_and(|(target, place)| {
-            reachable(place)
-                && frame_actor(world, entity, frame).is_some_and(|actor| {
-                    target_startable(
-                        world,
-                        &target,
-                        agent_is_staff_at(world, entity, place),
-                        &actor.view(),
-                    )
-                })
-        }),
+        StepDef::Interact {
+            id, tag, at, item, ..
+        } => resolve_target(world, entity, frame, id, tag, at, item, here, access).is_ok_and(
+            |(target, place)| {
+                reachable(place)
+                    && frame_actor(world, entity, frame).is_some_and(|actor| {
+                        if target.item.is_some() {
+                            return item_actions::startable(world, &target, place, &actor.view());
+                        }
+                        target_startable(
+                            world,
+                            &target,
+                            agent_is_staff_at(world, entity, place),
+                            &actor.view(),
+                        )
+                    })
+            },
+        ),
         StepDef::GoTo(target) => frame
             .resolve(target)
             .and_then(|b| binding_place(world, b))
@@ -832,8 +847,11 @@ fn applicable(
     }
 }
 
-/// Ziel eines `Interact`-Schritts: am gebundenen Objekt (nie neu gesucht)
-/// oder per Objektwahl in der Einheit des gebundenen Orts.
+/// Ziel eines `Interact`-Schritts: am gebundenen Objekt oder Gegenstand (nie
+/// neu gesucht) oder per Objektwahl in der Einheit des gebundenen Orts. Mit
+/// `item` der Behälter `at` für diesen Gegenstand oder der nächste passende in
+/// der Einheit von `at` (Issue #79). Ist ein
+/// Gegenstand weg, heißt der Grund `ItemGone`, sonst `ContractFailed`.
 #[allow(clippy::too_many_arguments)]
 fn resolve_target(
     world: &World,
@@ -842,11 +860,62 @@ fn resolve_target(
     id: &Option<String>,
     tag: &Option<String>,
     at: &str,
+    item: &Option<String>,
+    here: PlaceId,
+    access: &AccessContext,
+) -> Result<(StepTarget, PlaceId), AbortReason> {
+    let matcher = InteractionMatch::of(id, tag).ok_or(AbortReason::ContractFailed)?;
+    let bound = frame.resolve(at).ok_or(AbortReason::ContractFailed)?;
+    let at_item = |item, container| {
+        item_actions::target_at_item(world, entity, item, matcher, container)
+            .map_err(|err| start_failure(&err))
+    };
+    if let Some(item) = item {
+        let Some(Binding::Item(item)) = frame.resolve(item) else {
+            return Err(AbortReason::ContractFailed);
+        };
+        let container = match bound {
+            Binding::Object(object) => Some(object),
+            Binding::Place(place) => {
+                let interaction = item_actions::interaction_at_item(world, matcher, true);
+                let actor = frame_actor(world, entity, frame);
+                let (interaction, actor) =
+                    interaction.zip(actor).ok_or(AbortReason::ContractFailed)?;
+                let found = ItemTarget::in_world(world, actor.agent, item)
+                    .map_err(|err| start_failure(&InteractionError::Goods(err)))?;
+                item_actions::select_container(
+                    world,
+                    interaction,
+                    &actor.view(),
+                    &found,
+                    here,
+                    world.resource::<Clock>().now,
+                    place,
+                    &Routes::direct(world.resource::<PlaceIndex>(), access),
+                )
+            }
+            Binding::Item(_) => None,
+        };
+        return at_item(item, Some(container.ok_or(AbortReason::ContractFailed)?));
+    }
+    if let Binding::Item(item) = bound {
+        return at_item(item, None);
+    }
+    resolve_object(world, entity, frame, bound, matcher, here, access)
+        .ok_or(AbortReason::ContractFailed)
+}
+
+/// [`resolve_target`] für ein Objekt: das gebundene oder das gewählte.
+fn resolve_object(
+    world: &World,
+    entity: Entity,
+    frame: &TaskFrame,
+    bound: Binding,
+    matcher: InteractionMatch,
     here: PlaceId,
     access: &AccessContext,
 ) -> Option<(StepTarget, PlaceId)> {
-    let matcher = InteractionMatch::of(id, tag)?;
-    match frame.resolve(at)? {
+    match bound {
         Binding::Object(object) => {
             let place = binding_place(world, Binding::Object(object))?;
             let side = ActorSide::Auto {
@@ -854,7 +923,6 @@ fn resolve_target(
             };
             target_at_object(world, object, matcher, side)
         }
-        // Eine Ware ist kein Ort und kein Objekt (in #49, Validator).
         Binding::Item(_) => None,
         Binding::Place(place) => {
             let actor = frame_actor(world, entity, frame)?;
@@ -886,7 +954,7 @@ fn frame_actor(world: &World, entity: Entity, frame: &TaskFrame) -> Option<Actor
 }
 
 /// Grund, wenn der Start einer Interaktion am Ziel scheitert.
-fn start_failure(err: &InteractionError) -> AbortReason {
+pub(crate) fn start_failure(err: &InteractionError) -> AbortReason {
     match err {
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => {
             AbortReason::SlotTaken
@@ -900,6 +968,9 @@ fn start_failure(err: &InteractionError) -> AbortReason {
         InteractionError::ConditionFailed(
             Condition::MoneyCoversGoods | Condition::MoneyAtLeast(_),
         ) => AbortReason::InsufficientFunds,
+        InteractionError::Goods(GoodsError::ItemGone) | InteractionError::ItemReserved { .. } => {
+            AbortReason::ItemGone
+        }
         _ => AbortReason::ContractFailed,
     }
 }
@@ -969,16 +1040,20 @@ fn run_steps(
         }
         match &step {
             StepDef::Interact {
-                id: iid, tag, at, ..
+                id: iid,
+                tag,
+                at,
+                item,
+                ..
             } => {
                 let admitted_now = admitted_now.filter(|t| admits(world, &frame, iid, tag, at, t));
                 let from_queue = admitted_now.is_some();
                 let first = first_target.take();
                 let resolved = match (admitted_now, first, here) {
                     // Durchgangsrecht aus der Warteschlange: genau dieses Ziel.
-                    (Some(target), ..) => {
-                        binding_place(world, Binding::Object(target.object_id)).map(|p| (target, p))
-                    }
+                    (Some(target), ..) => binding_place(world, Binding::Object(target.object_id))
+                        .map(|p| (target, p))
+                        .ok_or(AbortReason::ContractFailed),
                     // Nur der erste Schritt auf oberster Ebene nutzt das Ziel
                     // aus der Bewertung (Notiz 0021).
                     (None, Some(target), _)
@@ -987,24 +1062,32 @@ fn run_steps(
                             && frame.index == 0
                             && frame.alternatives.is_empty() =>
                     {
-                        binding_place(world, Binding::Object(target.object_id)).map(|p| (target, p))
+                        // Ein Gegenstand kann seit der Bewertung in diesem
+                        // Tick verschwunden oder in fremder Hand sein.
+                        item_actions::target_place(world, id, &target)
+                            .map(|p| (target, p))
+                            .map_err(|err| start_failure(&err))
                     }
                     (None, _, Some(here)) => {
-                        resolve_target(world, entity, &frame, iid, tag, at, here, access)
+                        resolve_target(world, entity, &frame, iid, tag, at, item, here, access)
                     }
-                    (None, _, None) => None,
+                    (None, _, None) => Err(AbortReason::ContractFailed),
                 };
-                let Some((target, place)) = resolved else {
-                    return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                let (target, place) = match resolved {
+                    Ok(resolved) => resolved,
+                    Err(reason) => return fail(world, id, entity, &task, reason, begun),
                 };
                 task.is_staff = agent_is_staff_at(world, entity, place);
                 task.place = place;
                 task.target = Some(target);
                 if here == Some(place) {
                     let started = start_at_target(world, entity, &task, from_queue);
-                    if let (Ok(_), Some(target)) = (&started, &task.target) {
+                    if let (Ok(_), Some(target)) = (&started, &task.target)
+                        && target.item.is_none()
+                    {
                         // Slot im selben Raum: Die Simulation beginnt sofort,
-                        // der Körper in LOD 0 geht hin (Issue #119).
+                        // der Körper in LOD 0 geht hin (Issue #119). Ein
+                        // Gegenstand hat keinen Standpunkt.
                         crate::nav::walk_to_slot(world, id, entity, target.object_id, &target.slot);
                     }
                     match started {
@@ -1214,7 +1297,7 @@ fn run_steps(
 
 /// Ort, zu dem ein Schritt führt, ohne Objektwahl (für den Vorabbruch nach
 /// der Uhr, Issue #51): `Interact` und `Queue` am gebundenen Ort oder
-/// Objekt, `GoTo` am Ziel. `None` für `Wait`, für Waren-Bindings und für
+/// Objekt oder beim gebundenen Gegenstand, `GoTo` am Ziel. `None` für `Wait` und für
 /// den `Interact`-Schritt, der das Durchgangsrecht aus der Schlange nutzt.
 fn step_place(
     world: &World,
@@ -1262,7 +1345,8 @@ fn fail(
 }
 
 /// Bricht zum Ort `place` auf: Weg, erste Kante und bei `reserve` die
-/// Reservierung des Slots vor dem Losgehen.
+/// Reservierung des Ziels vor dem Losgehen ([`ReservationKey::of`]). Hebt
+/// jemand anderes den Gegenstand auf, ist er weg (`ItemGone`).
 #[allow(clippy::too_many_arguments)]
 fn depart(
     world: &mut World,
@@ -1287,15 +1371,23 @@ fn depart(
     let arrival = now + route.cost_ticks.max(1);
     if reserve {
         let target = task.target.as_ref().expect("Interact hat ein Ziel");
-        let key = SlotKey::new(target.object_id, target.slot.clone());
-        if world
-            .resource_mut::<Reservations>()
-            .reserve(id, key, arrival)
-            .is_err()
-        {
-            return fail(world, id, entity, &task, AbortReason::SlotTaken, begun);
+        if let Some(key) = ReservationKey::of(world, target) {
+            let taken = match key {
+                ReservationKey::Slot(_) => AbortReason::SlotTaken,
+                ReservationKey::Item(_) => AbortReason::ItemGone,
+            };
+            let object = key.object();
+            if world
+                .resource_mut::<Reservations>()
+                .reserve(id, key, arrival)
+                .is_err()
+            {
+                return fail(world, id, entity, &task, taken, begun);
+            }
+            if let Some(object) = object {
+                touch_object(world, object);
+            }
         }
-        touch_object(world, target.object_id);
     }
     task.phase = TaskPhase::Travelling {
         next,
@@ -1360,8 +1452,13 @@ pub(crate) fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef>
 /// (`objects::advance_interactions`) zum Schritt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StepOutcome {
-    /// `TakeGoods`: der neue Posten in der Tasche (Ziel von `bind`).
+    /// `TakeGoods`: der neue Posten in der Tasche (Ziel von `bind`). Bei
+    /// einem Gegenstand, was danach von ihm da ist (Issue #79).
     pub taken: Option<ItemId>,
+    /// Der Gegenstand hat beim Bewegen seine ID gewechselt: alt, neu. Beim
+    /// Zusammenfassen gibt es die alte nicht mehr, beim Teilen behält sie der
+    /// Rest.
+    pub moved: Option<(ItemId, ItemId)>,
     /// `PayForGoods`: alle Posten, die dieser Abschluss bezahlt hat.
     pub paid: Vec<ItemId>,
 }
@@ -1370,7 +1467,8 @@ pub(crate) struct StepOutcome {
 /// nächsten Schritt im selben Rahmen.
 ///
 /// Waren (Issue #49): `bind` eines `Interact` bindet den genommenen Posten
-/// (`Binding::Item`), wenn der Abschluss einen liefert, sonst das Objekt.
+/// (`Binding::Item`), wenn der Abschluss einen liefert, sonst das Objekt; an
+/// einem Gegenstand ohne Rest bleibt das Binding, wie es war.
 /// Die Kompensation wird danach aufgelöst und zeigt so auf den Posten.
 /// Neben `discharges` entlastet jeder bezahlte Posten seine `ReturnGoods`,
 /// denn `PayForGoods` bezahlt alle unbezahlten Posten des Betriebs, nicht
@@ -1398,11 +1496,18 @@ fn complete_step(
         discharges,
         ..
     } = step
-        && let Some(object) = task.object_id()
+        && let Some(target) = &task.target
     {
+        let object = target.object().filter(|_| target.item.is_none());
+        let value = outcome
+            .taken
+            .map(Binding::Item)
+            .or(object.map(Binding::Object));
+        if let Some((from, to)) = outcome.moved {
+            follow_item(world, task, from, to);
+        }
         let frame = task.frames.last_mut().expect("Rahmen vorhanden");
-        if let Some(name) = bind {
-            let value = outcome.taken.map_or(Binding::Object(object), Binding::Item);
+        if let (Some(name), Some(value)) = (bind, value) {
             frame.bindings.insert(name.clone(), value);
         }
         let frame = task.frames.last().expect("Rahmen vorhanden");
@@ -1429,6 +1534,31 @@ fn complete_step(
     let frame = task.frames.last_mut().expect("Rahmen vorhanden");
     frame.index += 1;
     frame.alternatives.clear();
+}
+
+/// Ein Stück von `from` liegt jetzt bei `to`. Gibt es `from` nicht mehr,
+/// zeigen Bindings und Kompensationen auf `to`. Sonst wurde geteilt: `from`
+/// bleibt gebunden, und eine offene Rückgabe gilt für beide Teile.
+fn follow_item(world: &World, task: &mut CurrentTask, from: ItemId, to: ItemId) {
+    let (old, new) = (Binding::Item(from), Binding::Item(to));
+    if world.resource::<Items>().get(from).is_some() {
+        let split: Vec<RegisteredCompensation> = task
+            .compensations
+            .iter()
+            .filter(|c| c.target == old && !c.discharged)
+            .map(|c| RegisteredCompensation {
+                target: new,
+                ..c.clone()
+            })
+            .collect();
+        task.compensations.extend(split);
+        return;
+    }
+    let bindings = task.frames.iter_mut().flat_map(|f| f.bindings.values_mut());
+    let targets = task.compensations.iter_mut().map(|c| &mut c.target);
+    for value in bindings.chain(targets).filter(|b| **b == old) {
+        *value = new;
+    }
 }
 
 /// Erste Kante einer Route `[here, a, b, …, ziel]`: `(a, kosten, [b, …, ziel])`.
@@ -1507,7 +1637,8 @@ fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
 
 /// Startet die Interaktion des laufenden Schritts am Ziel über den Vertrag
 /// oder tritt einer Mehrpersonen-Interaktion bei (auf dem Slot des Ziels).
-/// `from_queue`: Durchgangsrecht nach einer Warteschlange (Issue #48).
+/// `from_queue`: Durchgangsrecht nach einer Warteschlange (Issue #48). An
+/// einem Gegenstand startet `item_actions::start` (Issue #79).
 fn start_at_target(
     world: &mut World,
     entity: Entity,
@@ -1515,6 +1646,10 @@ fn start_at_target(
     from_queue: bool,
 ) -> Result<JoinOutcome, InteractionError> {
     let target = task.target.as_ref().expect("Interact hat ein Ziel");
+    if let Some(item) = target.item {
+        return item_actions::start(world, entity, target, item, ExecutionMode::Npc)
+            .map(JoinOutcome::Started);
+    }
     // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
     start_or_join(
         world,

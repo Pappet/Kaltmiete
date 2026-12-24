@@ -2484,6 +2484,10 @@ fn goods_abort_reasons() {
     assert_eq!(AbortReason::OrderCancelled.hash_tag(), 11);
     assert_eq!(AbortReason::OrderCancelled.as_str(), "Auftrag storniert");
     assert!(!AbortReason::OrderCancelled.penalizes(&phase));
+    // Issue #79: 12 und 13 sind vergeben (Ruf erledigt, Spieler).
+    assert_eq!(AbortReason::ItemGone.hash_tag(), 14);
+    assert_eq!(AbortReason::ItemGone.as_str(), "Gegenstand nicht mehr da");
+    assert!(!AbortReason::ItemGone.penalizes(&phase));
 }
 
 /// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der

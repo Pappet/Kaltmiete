@@ -7,14 +7,25 @@
 //! (`ai::decide_actions`): früheste geschätzte Ankunft gewinnt, bei Gleichstand
 //! die kleinere `AgentId`.
 //!
-//! Invariante: Eine Reservierung besteht genau so lange, wie ihr Inhaber einen
-//! reisenden [`CurrentTask`](crate::execution::CurrentTask) zu diesem Slot hat.
-//! Beim Start der Interaktion geht sie in die Belegung
+//! Invariante für Slots: Eine Reservierung besteht genau so lange, wie ihr
+//! Inhaber einen reisenden [`CurrentTask`](crate::execution::CurrentTask) zu
+//! diesem Slot hat. Beim Start der Interaktion geht sie in die Belegung
 //! (`ObjectState::occupied_slots`) über.
+//!
+//! Invariante für Gegenstände: Nur `item.pick_up` reserviert. Der Inhaber
+//! reist zu genau diesem Gegenstand oder hebt ihn gerade auf
+//! (`ActiveInteraction::item`). Ein Gegenstand kennt keine Belegung, deshalb
+//! bleibt die Reservierung beim Aufheben bestehen, mit
+//! `expires_at == ends_at + RESERVATION_TOLERANCE`; Abschluss, Abbruch und
+//! Entfernen geben sie frei. Andere Interaktionen mit einem Gegenstand reisen
+//! ohne Reservierung.
 
 use crate::determinism::StateHasher;
-use crate::objects::InteractionError;
+use crate::objects::{InteractionError, ObjectCatalog};
+use crate::tasks::StepTarget;
 use bevy_ecs::prelude::*;
+use city_content::item_effect;
+use city_core::rules::Effect;
 use city_core::{AgentId, ItemId, ObjectId, SimTime};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,6 +58,20 @@ pub enum ReservationKey {
 }
 
 impl ReservationKey {
+    /// Was ein Agent vor dem Weg zu `target` reserviert: den Slot, beim
+    /// Aufheben den Gegenstand. `None` bei jeder anderen Interaktion mit
+    /// einem Gegenstand.
+    pub(crate) fn of(world: &World, target: &StepTarget) -> Option<Self> {
+        let Some(item) = target.item else {
+            return Some(SlotKey::new(target.object_id, target.slot.clone()).into());
+        };
+        let interactions = &world.resource::<ObjectCatalog>().interactions;
+        interactions
+            .get(&target.interaction_id)
+            .is_some_and(|i| item_effect(i) == Some(&Effect::PickUpItem))
+            .then_some(Self::Item(item))
+    }
+
     /// Objekt des Slots; `None` bei einem Gegenstand.
     pub fn object(&self) -> Option<ObjectId> {
         match self {
@@ -236,4 +261,4 @@ impl Reservations {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
