@@ -325,10 +325,13 @@ fn selection_shares_explain_the_roll() {
         for d in &sim.decision_log(entity).unwrap().entries {
             let shares = d.selection_shares();
             assert_eq!(shares.len(), d.candidates.len());
-            let (Some(chosen), Some(roll)) = (d.chosen, d.roll) else {
+            let Some(roll) = d.roll else {
                 assert!(shares.iter().all(|&s| s == 0.0), "{d:?}");
                 continue;
             };
+            let picked = d.chosen_candidate().or(d.awaited_candidate());
+            let picked = picked.expect("Wurf ohne Wahl");
+            let chosen = d.candidates.iter().position(|c| c == picked).unwrap();
             assert!(
                 (shares.iter().sum::<f64>() - 1.0).abs() < 1e-9,
                 "{shares:?}"
@@ -451,6 +454,7 @@ fn candidate(total: f32) -> CandidateScore {
         abort_penalty: 0.0,
         event_bonus: 0.0,
         event: None,
+        free_at: None,
     }
 }
 
@@ -1304,26 +1308,7 @@ fn hungry_commuter_rechecks_the_busy_stove() {
     m.sim.world_mut().resource_mut::<Clock>().now = m.alarm + 5 * minute;
     let guest = m.sim.spawn_agent(AgentId(1));
     m.sim.place_agent(guest, place, KnownPlaces::default());
-    let household = HouseholdId(1);
-    m.sim
-        .world_mut()
-        .entity_mut(guest)
-        .insert(HouseholdMember(household));
-    m.sim
-        .world_mut()
-        .resource_mut::<Items>()
-        .apply(&[ItemChange::Create {
-            good: "groceries".into(),
-            qty: 1,
-            owner: Some(AccountId::Household(household)),
-            status: ItemStatus::Owned,
-            at: ItemLocation::Carried {
-                agent: AgentId(1),
-                slot: CarrySlot::Bag,
-            },
-            reason: CreateReason::Initial,
-        }])
-        .unwrap();
+    carry_groceries(&mut m.sim, guest, AgentId(1));
     let busy_until = crate::objects::start_interaction_in_world(
         m.sim.world_mut(),
         guest,
@@ -1339,11 +1324,11 @@ fn hungry_commuter_rechecks_the_busy_stove() {
     assert_eq!(first.outcome, DecisionOutcome::Idle, "{first:?}");
     assert_eq!(first.next_wake, first.at + PRE_SHIFT_RECHECK_TICKS);
 
-    m.sim
-        .run_until(busy_until + PRE_SHIFT_RECHECK_TICKS + minute, true);
+    // Danach auf den Tick genau (Issue #190).
+    m.sim.run_until(busy_until + 2, true);
     assert_eq!(
-        chosen(&m.sim, m.commuter).map(|t| t.task_id),
-        Some("food.cook".to_owned()),
+        chosen_at(&m.sim, m.commuter, busy_until + 1).as_deref(),
+        Some("food.cook"),
         "{:?}",
         m.sim.decision_log(m.commuter).unwrap().latest()
     );
@@ -1508,6 +1493,366 @@ fn occupied_morning_shower_is_awaited() {
         "{:?}",
         sim.decision_log(retiree).unwrap().latest()
     );
+}
+
+/// Lässt `guest` das Objekt `ticks` lang benutzen; liefert das Ende.
+fn occupy(
+    sim: &mut SimWorld,
+    guest: Entity,
+    object: Entity,
+    interaction: &str,
+    ticks: u64,
+) -> SimTime {
+    crate::objects::start_interaction_in_world(
+        sim.world_mut(),
+        guest,
+        object,
+        interaction,
+        crate::objects::InteractionContext::npc(true, false),
+        Some(ticks),
+    )
+    .unwrap()
+}
+
+/// Gibt `guest` einen eigenen Haushalt und eine Zutat in die Tasche, damit er
+/// am Herd kochen kann.
+fn carry_groceries(sim: &mut SimWorld, guest: Entity, id: AgentId) {
+    let household = HouseholdId(1);
+    let world = sim.world_mut();
+    world.entity_mut(guest).insert(HouseholdMember(household));
+    world
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "groceries".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(household)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: id,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+}
+
+/// Task, den `agent` genau zum Zeitpunkt `at` gewählt hat.
+fn chosen_at(sim: &SimWorld, agent: Entity, at: SimTime) -> Option<String> {
+    let log = sim.decision_log(agent).unwrap();
+    let decision = log.entries.iter().find(|d| d.at == at)?;
+    decision.chosen_candidate().map(|c| c.task_id.clone())
+}
+
+/// Montag 08:00: Rentner mit voller Blase im Wohnraum, sonst zufrieden,
+/// Mitbewohner bei `guest_at`, eine Toilette im Bad.
+fn retiree_with_toilet(guest_at: &str) -> (SimWorld, Entity, Entity, Entity) {
+    retiree_with_toilet_at(SimTime::at(0, 8, 0), guest_at, "apt_1_bath")
+}
+
+/// [`retiree_with_toilet`] um `now`, die Toilette in `toilet_at`.
+fn retiree_with_toilet_at(
+    now: SimTime,
+    guest_at: &str,
+    toilet_at: &str,
+) -> (SimWorld, Entity, Entity, Entity) {
+    let (mut sim, retiree, _) = retiree_with_shower(now);
+    let room = place(&sim, toilet_at);
+    let toilet = sim.spawn_object(ObjectId(3), "toilet", room).unwrap();
+    let flatmate = sim.spawn_agent(AgentId(2));
+    let (at, known) = (place(&sim, guest_at), home_known(&sim));
+    sim.place_agent(flatmate, at, known);
+    set_needs(&mut sim, retiree, &[("bladder", 14.0), ("hygiene", 99.0)]);
+    set_needs(&mut sim, flatmate, &[("bladder", 14.0)]);
+    (sim, retiree, flatmate, toilet)
+}
+
+/// Der Bewohner ist im Wohnraum und kennt außerdem `other`.
+fn knows(sim: &mut SimWorld, agent: Entity, other: &str) -> PlaceId {
+    let (living, other) = (place(sim, "apt_1_living"), place(sim, other));
+    let mut known = home_known(sim);
+    known.permanent.push(other);
+    sim.place_agent(agent, living, known);
+    other
+}
+
+/// Issue #190 (Notiz 0022): Ist in der Morgenroutine die Toilette belegt und
+/// sonst nichts zu tun, wacht auch ein Bewohner ohne Schicht im Tick nach dem
+/// Freiwerden auf und benutzt sie.
+#[test]
+fn occupied_morning_toilet_is_awaited() {
+    let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet("apt_1_bath");
+    let ticks = 7 * SimTime::TICKS_PER_MINUTE + 13;
+    let busy_until = occupy(&mut sim, flatmate, toilet, "toilet.use", ticks);
+    decide_now(&mut sim, retiree);
+    let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+    assert_eq!(first.outcome, DecisionOutcome::Idle, "{first:?}");
+    assert_eq!(first.next_wake, busy_until + 1);
+    sim.run_until(busy_until + 2, true);
+    let chosen = chosen_at(&sim, retiree, busy_until + 1);
+    assert_eq!(chosen.as_deref(), Some("toilet.use"));
+}
+
+/// Issue #190: Dasselbe, wenn die Toilette erst reserviert ist, weil der
+/// Mitbewohner noch auf dem Weg dorthin ist. Geweckt wird zu seiner Ankunft;
+/// dann steht das Ende fest, und der Wartende wacht genau danach auf.
+#[test]
+fn reserved_morning_toilet_is_awaited() {
+    let (mut sim, retiree, flatmate, _) = retiree_with_toilet("street_main");
+    let (_, outcome) = begin_candidate_for_test(sim.world_mut(), AgentId(2), "toilet.use").unwrap();
+    let DecisionOutcome::Travelling { arrival } = outcome else {
+        panic!("{outcome:?}");
+    };
+    decide_now(&mut sim, retiree);
+    let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+    assert_eq!(first.outcome, DecisionOutcome::Idle, "{first:?}");
+    assert_eq!(first.next_wake, arrival + 1);
+    sim.run_until(arrival + 2, true);
+    let busy_until = sim.world().get::<ActiveInteraction>(flatmate).unwrap();
+    let busy_until = busy_until.ends_at;
+    let second = sim.decision_log(retiree).unwrap().latest().unwrap();
+    assert_eq!((second.at, second.next_wake), (arrival + 1, busy_until + 1));
+    sim.run_until(busy_until + 2, true);
+    let chosen = chosen_at(&sim, retiree, busy_until + 1);
+    assert_eq!(chosen.as_deref(), Some("toilet.use"));
+}
+
+/// Issue #190: Geweckt wird nur in der Morgenroutine und nur für ein Objekt im
+/// selben Haus. Eine belegte Toilette am Nachmittag oder an einem entfernten
+/// Ort lässt die übliche Untätigkeit.
+#[test]
+fn busy_slot_wakes_only_in_the_morning_and_at_home() {
+    for (now, room) in [
+        (SimTime::at(0, 14, 0), "apt_1_bath"),
+        (SimTime::at(0, 8, 0), "street_main"),
+    ] {
+        let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet_at(now, room, room);
+        knows(&mut sim, retiree, "street_main");
+        assert!(candidate_ids(&sim, AgentId(1)).contains(&"toilet.use".to_owned()));
+        let ticks = 4 * SimTime::TICKS_PER_MINUTE;
+        occupy(&mut sim, flatmate, toilet, "toilet.use", ticks);
+        decide_now(&mut sim, retiree);
+        let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+        assert_eq!(first.outcome, DecisionOutcome::Idle, "{room}: {first:?}");
+        let idle = IDLE_MINUTES.0 * SimTime::TICKS_PER_MINUTE;
+        assert!(first.next_wake >= now + idle, "{room}: {first:?}");
+    }
+}
+
+/// Issue #190: Gewartet wird nur für [`PRE_SHIFT_NEEDS`]. Ein kurz belegtes
+/// Sofa ersetzt das freie an einem anderen Ort nicht, eine Toilette schon.
+#[test]
+fn busy_sofa_does_not_replace_a_free_one_elsewhere() {
+    let (mut sim, retiree, flatmate, toilet) =
+        retiree_with_toilet_at(SimTime::at(0, 14, 0), "apt_1_bath", "apt_1_bath");
+    let bakery = knows(&mut sim, retiree, "bakery_floor");
+    let living = place(&sim, "apt_1_living");
+    let sofa = sim.spawn_object(ObjectId(4), "sofa", living).unwrap();
+    sim.spawn_object(ObjectId(5), "sofa", bakery).unwrap();
+    sim.spawn_object(ObjectId(6), "toilet", bakery).unwrap();
+    let needs = [("bladder", 14.0), ("comfort", 1.0), ("fun", 1.0)];
+    set_needs(&mut sim, retiree, &needs);
+    let guest = sim.spawn_agent(AgentId(3));
+    sim.place_agent(guest, living, KnownPlaces::default());
+    occupy(&mut sim, flatmate, toilet, "toilet.use", 60);
+    occupy(&mut sim, guest, sofa, "sofa.relax", 60);
+    let offered = |task: &str| -> Vec<(PlaceId, bool)> {
+        let all = candidates_for_test(sim.world(), AgentId(1));
+        let of_task = all.iter().filter(|c| c.task_id == task && c.total > 0.0);
+        of_task.map(|c| (c.place, c.free_at.is_some())).collect()
+    };
+    assert_eq!(offered("sofa.relax"), [(bakery, false)]);
+    assert_eq!(offered("toilet.use"), [(place(&sim, "apt_1_bath"), true)]);
+}
+
+/// Issue #190: Sind zwei Objekte belegt, weckt das früher freie, auch wenn der
+/// Wurf auf das andere fiel (die Toilette tritt an die Stelle der entfernten).
+#[test]
+fn earliest_busy_slot_wakes_even_if_the_other_was_picked() {
+    let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet("apt_1_bath");
+    let bakery = knows(&mut sim, retiree, "bakery_floor");
+    sim.spawn_object(ObjectId(5), "toilet", bakery).unwrap();
+    set_needs(&mut sim, retiree, &[("bladder", 14.0), ("hygiene", 20.0)]);
+    let toilet_until = occupy(&mut sim, flatmate, toilet, "toilet.use", 100);
+    let guest = sim.spawn_agent(AgentId(3));
+    let bath = place(&sim, "apt_1_bath");
+    sim.place_agent(guest, bath, KnownPlaces::default());
+    let shower = sim.world().resource::<ObjectIndex>().0[&ObjectId(1)];
+    let shower_until = occupy(&mut sim, guest, shower, "shower.use", 50);
+    // Händewaschen fiele sonst neben der Toilette in den Wurf.
+    let faucet = sim.world().resource::<ObjectIndex>().0[&ObjectId(2)];
+    let mut state = sim.world_mut().get_mut::<ObjectState>(faucet).unwrap();
+    state.set_flag("broken", true);
+    decide_now(&mut sim, retiree);
+    let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+    let awaited = first.awaited_candidate().expect("wartet");
+    assert_eq!(awaited.task_id, "toilet.use");
+    assert_eq!(awaited.free_at, Some(toilet_until + 1));
+    assert_eq!(first.next_wake, shower_until + 1);
+}
+
+/// Issue #190: Warten zwei auf dieselbe Toilette, bekommt sie einer nach dem
+/// anderen; der Ereignissprung ändert daran nichts.
+#[test]
+fn two_waiters_take_turns_with_and_without_fast_path() {
+    let build = || {
+        let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet("apt_1_bath");
+        let living = place(&sim, "apt_1_living");
+        let second = spawn_role_agent(&mut sim, 3, "retiree", None, living);
+        set_needs(&mut sim, second, &[("bladder", 14.0), ("hygiene", 99.0)]);
+        let ticks = 3 * SimTime::TICKS_PER_MINUTE + 13;
+        let free = occupy(&mut sim, flatmate, toilet, "toilet.use", ticks) + 1;
+        let waiting = [retiree, second];
+        for agent in waiting {
+            decide_now(&mut sim, agent);
+        }
+        (sim, waiting, free)
+    };
+    let (mut full, ..) = build();
+    let (mut fast, waiting, free) = build();
+    for minute in 1..=30 {
+        let t = SimTime::at(0, 8, minute);
+        full.run_until(t, false);
+        fast.run_until(t, true);
+        assert_eq!(full.state_hash(), fast.state_hash(), "{t}");
+    }
+    let events = fast.drain_task_events();
+    let starts = waiting.map(|e| {
+        let id = fast.world().get::<Agent>(e).unwrap().id;
+        let begins = |e: &&TaskEvent| {
+            let started = matches!(e.kind, TaskEventKind::Started { .. });
+            e.agent == id && e.task_id == "toilet.use" && started
+        };
+        events.iter().find(begins).expect("war auf der Toilette").at
+    });
+    assert_eq!(starts[0], free);
+    // Der Zweite wartet höchstens einen Gang (2–5 min) länger.
+    let next = free + 2 * SimTime::TICKS_PER_MINUTE..free + 6 * SimTime::TICKS_PER_MINUTE;
+    assert!(next.contains(&starts[1]), "{starts:?}");
+}
+
+/// Issue #190: Kochen hat mehrere Schritte (Zutat holen, dann Herd). Ist der
+/// Herd belegt, wacht der hungrige Bewohner ohne Schicht auf, sobald er frei
+/// ist. Ohne Vorrat gibt es darauf nichts zu warten.
+#[test]
+fn occupied_stove_is_awaited_in_the_morning() {
+    for pantry in [2, 0] {
+        let (mut sim, id, entity) = cook_world_at(pantry, SimTime::at(0, 8, 0));
+        sim.set_decision_logging(true);
+        let guest = sim.spawn_agent(AgentId(9_999));
+        let living = place(&sim, "apt_1_living");
+        sim.place_agent(guest, living, KnownPlaces::default());
+        let stove = sim.world().resource::<ObjectIndex>().0[&COOK_STOVE];
+        let busy_until = sim.now() + 8 * SimTime::TICKS_PER_MINUTE + 13;
+        carry_groceries(&mut sim, guest, AgentId(9_999));
+        let ticks = busy_until - sim.now();
+        assert_eq!(
+            occupy(&mut sim, guest, stove, "stove.cook", ticks),
+            busy_until
+        );
+        let blocked = candidate_ids(&sim, id);
+        assert!(!blocked.iter().any(|t| t == "food.cook"), "{blocked:?}");
+        decide_now(&mut sim, entity);
+        let first = sim.decision_log(entity).unwrap().latest().unwrap();
+        assert_eq!(first.outcome, DecisionOutcome::Idle, "{first:?}");
+        if pantry == 0 {
+            assert_ne!(first.next_wake, busy_until + 1);
+            continue;
+        }
+        assert_eq!(first.next_wake, busy_until + 1);
+        sim.run_until(busy_until + 2, true);
+        let chosen = chosen_at(&sim, entity, busy_until + 1);
+        assert_eq!(chosen.as_deref(), Some("food.cook"));
+    }
+}
+
+/// Issue #190 (Notiz 0028): Der Handwerker sitzt durstig oder mit voller Blase
+/// am Feierabend zu Hause, Hahn oder Toilette sind belegt. Ist das Objekt
+/// früher frei, als er in der Werkstatt wäre, fährt er nicht, sondern wacht
+/// auf, wenn es frei wird. Dauert es länger oder ist es kaputt, bleibt die
+/// Werkstatt in der Wahl.
+#[test]
+fn craftsman_waits_at_home_instead_of_driving_to_the_workshop() {
+    let minute = SimTime::TICKS_PER_MINUTE;
+    for (need, type_id, task) in [
+        ("thirst", "faucet", "faucet.drink"),
+        ("bladder", "toilet", "toilet.use"),
+    ] {
+        // Nur reserviert: Der andere ist noch auf dem Weg dorthin.
+        for (busy, reserved, broken, drives) in [
+            (Some(4 * minute + 13), false, false, false),
+            (None, true, false, false),
+            (Some(50 * minute), false, false, true),
+            (None, false, true, true),
+        ] {
+            let mut sim = SimWorld::new(1, &registry());
+            sim.set_decision_logging(true);
+            sim.populate_district(&registry(), "mini").unwrap();
+            sim.world_mut().resource_mut::<Clock>().now = SimTime::at(0, 18, 0);
+            let everyone: Vec<Entity> = {
+                let index = sim.world().resource::<AgentIndex>();
+                index.0.values().copied().collect()
+            };
+            for e in everyone {
+                set_needs(&mut sim, e, &[]);
+            }
+            let (id, craftsman) = agent_with_role(&sim, "craftsman");
+            set_needs(&mut sim, craftsman, &[(need, 14.0)]);
+            let home = place(&sim, "a_flat_5_living");
+            let known = sim.world().get::<KnownPlaces>(craftsman).unwrap().clone();
+            sim.place_agent(craftsman, home, known);
+            let object = {
+                let key = format!("a_flat_5_{type_id}");
+                let object = crate::population::object_id("mini", &key);
+                sim.world().resource::<ObjectIndex>().0[&object]
+            };
+            let room = sim.world().get::<SmartObject>(object).unwrap().place;
+            let guest = sim.spawn_agent(AgentId(1));
+            sim.place_agent(guest, room, KnownPlaces::default());
+            let mut busy_until = busy.map(|t| occupy(&mut sim, guest, object, task, t));
+            if reserved {
+                let (stairs, mut known) = (place(&sim, "a_stairs_0"), KnownPlaces::default());
+                known.home = Some(home);
+                sim.place_agent(guest, stairs, known);
+                set_needs(&mut sim, guest, &[(need, 14.0)]);
+                let (c, outcome) =
+                    begin_candidate_for_test(sim.world_mut(), AgentId(1), task).unwrap();
+                let DecisionOutcome::Travelling { arrival } = outcome else {
+                    panic!("{outcome:?}");
+                };
+                assert_eq!(c.place, room);
+                busy_until = Some(arrival);
+            }
+            if broken {
+                let mut state = sim.world_mut().get_mut::<ObjectState>(object).unwrap();
+                state.set_flag("broken", true);
+            }
+            let case = format!("{task}, belegt {busy:?}, reserviert {reserved}, kaputt {broken}");
+            let shop = place(&sim, "craft_shop");
+            let offered = candidates_for_test(sim.world(), id);
+            let offered = offered.iter().filter(|c| c.task_id == task);
+            let at: Vec<PlaceId> = offered.map(|c| c.place).collect();
+            if drives {
+                assert!(at.contains(&shop), "{case}: {at:?}");
+                continue;
+            }
+            // Warten steht mit eigenem Gewicht zur Wahl, sonst gewänne neben
+            // ihm z. B. Fernsehen.
+            assert_eq!(at, [room], "{case}");
+            let free = busy_until.unwrap() + 1;
+            decide_now(&mut sim, craftsman);
+            let first = sim.decision_log(craftsman).unwrap().latest().unwrap();
+            assert_eq!(first.outcome, DecisionOutcome::Idle, "{case}: {first:?}");
+            assert_eq!(first.next_wake, free, "{case}");
+            let awaited = first.awaited_candidate().map(|c| c.task_id.as_str());
+            assert_eq!(awaited, Some(task), "{case}");
+            if reserved {
+                continue;
+            }
+            sim.run_until(free + 1, true);
+            let chosen = sim.world().get::<CurrentTask>(craftsman).unwrap();
+            assert_eq!((chosen.task_id.as_str(), chosen.place), (task, room));
+        }
+    }
 }
 
 /// Notiz 0019: Der Geldkosten-Term hängt an der Haushaltskasse und an der
@@ -1764,7 +2109,7 @@ fn free_cooking_differs_from_shipped_stove_cook() {
 // Kochen mit Vorrat (Issue #52, Entwurf 3, 14.2)
 // ---------------------------------------------------------------------------
 
-use crate::execution::TaskEventKind;
+use crate::execution::{TaskEvent, TaskEventKind};
 use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::test_support::household_members;
 use city_content::ExecutionMode;
@@ -1777,9 +2122,14 @@ const COOK_STOVE: ObjectId = ObjectId(2);
 /// Portionen Startvorrat; Montag 12:00, vor jeder Haushaltsaufgabe. Liefert
 /// die Welt, den Agenten und seine Entity.
 fn cook_world(pantry: u32) -> (SimWorld, AgentId, Entity) {
+    cook_world_at(pantry, SimTime::at(0, 12, 0))
+}
+
+/// [`cook_world`] mit der Uhr auf `start`.
+fn cook_world_at(pantry: u32, start: SimTime) -> (SimWorld, AgentId, Entity) {
     let mut reg = household_registry(&["unemployed"], 30);
     reg.balance.household.start_pantry_per_member = pantry;
-    let mut sim = household_world_from(&reg, 3, SimTime::at(0, 12, 0));
+    let mut sim = household_world_from(&reg, 3, start);
     let living = place(&sim, "apt_1_living");
     sim.spawn_object(COOK_STOVE, "stove", living).unwrap();
     let (_, members) = household_members(&sim);

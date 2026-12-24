@@ -895,6 +895,7 @@ fn resolve_target(
                 &staff,
                 &actor.view(),
             )
+            .filter(|s| s.free_at.is_none())
             .map(|s| (s.target, s.place))
         }
     }

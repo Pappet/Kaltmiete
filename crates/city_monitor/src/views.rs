@@ -624,7 +624,14 @@ pub fn outcome_text(decision: &Decision) -> String {
         }
         DecisionOutcome::Unreachable => format!("{chosen}: kein Weg"),
         DecisionOutcome::SlotTaken => format!("{chosen}: Slot vergeben"),
-        DecisionOutcome::Idle => "nichts zu tun".into(),
+        DecisionOutcome::Idle => match decision.awaited_candidate() {
+            Some(c) => format!(
+                "{}: belegt, wartet bis {}",
+                c.interaction_id,
+                clock(decision.next_wake)
+            ),
+            None => "nichts zu tun".into(),
+        },
         DecisionOutcome::Waiting { until } => format!("{chosen}: wartet bis {}", clock(until)),
         DecisionOutcome::Completed => format!("{chosen}: sofort erledigt"),
         DecisionOutcome::Aborted(reason) => format!("{chosen}: {}", reason.as_str()),
