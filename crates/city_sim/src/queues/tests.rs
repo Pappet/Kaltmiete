@@ -514,6 +514,55 @@ fn leaves_queue_impatient_without_staff() {
     }
 }
 
+/// Der Spieler drängelt sich nicht vor: Steht jemand an, kommt er nicht direkt an
+/// die Theke. Die Antwort nennt die Schlange.
+#[test]
+fn player_does_not_jump_the_queue() {
+    use crate::objects::InteractionError::QueueAhead;
+    use crate::player::PlayerEventKind;
+    let mut reg = test_registry();
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    let (mut sim, _) = setup(&reg, 21);
+    let player = AgentId(9);
+    let entity = spawn_customer(&mut sim, player);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(crate::components::PlayerControlled);
+    let answer = |sim: &mut SimWorld, intent: city_core::Intent| {
+        sim.push_intent(sim.now(), intent).unwrap();
+        sim.step();
+        let kinds = sim.drain_player_events().into_iter().map(|e| e.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    let choose = city_core::Intent::ChooseInteraction {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    };
+    // Ohne Schlange geht es.
+    let kinds = answer(&mut sim, choose.clone());
+    assert!(
+        matches!(kinds[..], [PlayerEventKind::AwaitingPartners { .. }]),
+        "{kinds:?}"
+    );
+    answer(&mut sim, city_core::Intent::AbortInteraction);
+
+    let waiting = AgentId(3);
+    let customer = spawn_customer(&mut sim, waiting);
+    let shop = Binding::Place(bakery(&sim));
+    begin_with(
+        &mut sim,
+        waiting,
+        customer,
+        "shop.queue_at_counter",
+        &[("shop", shop)],
+    );
+    assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
+    let rejected = PlayerEventKind::Rejected(QueueAhead { queue: QUEUE });
+    assert_eq!(answer(&mut sim, choose), [rejected]);
+    assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
+}
+
 /// Ergebnis eines Laufs von Abnahme 8: Bedien-Reihenfolge, Abbrüche und der
 /// Zustands-Hash am Ende.
 type ServeRun = (Vec<(SimTime, AgentId)>, Vec<(AgentId, AbortReason)>, u64);

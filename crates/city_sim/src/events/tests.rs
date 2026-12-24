@@ -1686,6 +1686,46 @@ fn assert_recalled(sim: &SimWorld, second: Entity, events: &[TaskEvent], at: Sim
     assert!(world.resource::<Calls>().is_empty());
 }
 
+/// Bricht der Spieler das Warten ab, während das gerufene Personal unterwegs ist,
+/// kehrt es im selben Tick und ohne Malus um (Notiz 0050).
+#[test]
+fn player_abort_recalls_staff_on_the_way() {
+    use city_core::Intent;
+    let mut reg = test_registry();
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    let mut sim = setup(&reg, 3);
+    let floor = place(&sim, "bakery_floor");
+    sim.spawn_object(COUNTER_2, "bakery_counter", floor)
+        .unwrap();
+    let baker = spawn_baker(&mut sim, BAKER_2, "bakehouse");
+    begin_implicit(&mut sim, BAKER_2, baker, OVEN, BAKE);
+    let player = spawn_customer(&mut sim, CUSTOMER);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(crate::components::PlayerControlled);
+    let choose = Intent::ChooseInteraction {
+        object: COUNTER_2,
+        interaction: HANDOVER.into(),
+    };
+    sim.push_intent(sim.now(), choose).unwrap();
+    while !on_call(&sim, baker) {
+        assert!(sim.now() < SimTime::at(0, 7, 45), "Ruf bleibt aus");
+        sim.step();
+    }
+    assert!(chosen(&sim, baker).unwrap().is_travelling());
+    sim.drain_task_events();
+    let at = sim.now();
+    sim.push_intent(at, Intent::AbortInteraction).unwrap();
+    sim.step();
+    let events = sim.drain_task_events();
+    assert_eq!(
+        aborts(&events, CUSTOMER),
+        vec![(at, AbortReason::PlayerAborted)]
+    );
+    assert_recalled(&sim, baker, &events, at);
+}
+
 /// Der Weg über die Schlange (#99): Die Wartende geht, während der Gerufene
 /// noch unterwegs ist. Er kehrt im selben Tick um.
 #[test]
