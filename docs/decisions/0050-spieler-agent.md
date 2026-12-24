@@ -140,8 +140,13 @@ bedient. Bricht er das Warten ab, kehrt gerufenes Personal ohne Malus um (Notiz 
 Der Spieler geht selbst vom Regal zur Kasse. Dazwischen trägt er unbezahlte Ware
 ohne laufenden Task (`city_sim::player::shop`).
 
-- **Nehmen:** `goods.take_*` mit `PlayerAuto`, **ein Stück je Wahl**. Bei Bewohnern
+- **Nehmen:** `goods.take_*` von Essen und Lebensmitteln mit `PlayerAuto`, **ein Stück je Wahl**. Bei Bewohnern
   bestimmt die Haushaltsaufgabe die Menge an Lebensmitteln, der Spieler hat keine.
+- **Tragen:** Zwei Hände und die Tasche (Notiz 0046) gelten auch für ihn. Sind sie
+  voll, ist das Nehmen gesperrt.
+- **Werkzeug und Ersatzteile** nimmt er noch nicht: Er könnte sie weder gebrauchen
+  noch ablegen, und sie belegten Hände und Tasche für immer. Frei werden sie mit dem
+  Ablegen (4.15) oder der Selbstreparatur (5.3), je nachdem, was zuerst kommt.
 - **Bezahlen:** Wer an der Kasse `checkout.pay` wählt, startet den Baustein
   `shop.checkout`: anstehen, dann bezahlen. So gelten Reihenfolge, Ruf nach dem
   Personal und Preis wie bei Bewohnern. Bezahlt wird alles, was er vom Betrieb

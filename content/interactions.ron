@@ -325,7 +325,9 @@ InteractionsFile(
         ),
         // Werkzeug und Ersatzteile (Issue #51, Notiz 0010): nur Ware im
         // Kiosk-Sortiment. Kein Task nimmt sie vor der Selbstreparatur (5.3);
-        // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments.
+        // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments. Der
+        // Spieler nimmt sie bis dahin auch nicht, er könnte sie weder
+        // gebrauchen noch ablegen (Notiz 0050).
         Interaction(
             id: "goods.take_tools",
             name: "Werkzeug aus dem Regal nehmen",
@@ -333,7 +335,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc, PlayerAuto],
+            modes: [Npc],
             interruptible: Always,
             effects: [ TakeGoods("tools") ],
             advertises: {},
@@ -345,7 +347,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc, PlayerAuto],
+            modes: [Npc],
             interruptible: Always,
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
