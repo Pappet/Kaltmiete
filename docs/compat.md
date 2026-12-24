@@ -106,6 +106,7 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
 | F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
 | T | Tageslicht oder Arbeitslicht, in beiden Ansichten (siehe „Tageslicht“) |
+| H / F7 | Liste der Tasten / Werte für die Fehlersuche ein- und ausblenden |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
@@ -130,25 +131,37 @@ liegt auf ihm; Zeigen allein ändert daran nichts. `F` senkte früher den Schnit
 das macht jetzt `V`. Vorläufig, Fragen an Peter: `V` als Ersatz, die 2 s und ob
 das Zeigen am Touchpad gut genug geht.
 
-Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
-sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
-hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
-je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
-Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
+**Anzeige:** Jede Ecke hat ihre Aufgabe, damit nichts übereinanderliegt.
 
-Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
-1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
-Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. Dahinter stehen
-Festhänger, sobald es welche gibt: „Festhänger 2 · zuletzt Mira Yılmaz in Bäckerei
-EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt
-wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
-Aufnahmen fehlt diese Zeile.
+| Platz | Inhalt |
+| --- | --- |
+| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt |
+| oben Mitte | Kompass |
+| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
+| unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
+| unten rechts | Bewohner im Blick (siehe unten) |
 
-**Kompass:** Oben rechts steht in beiden Ansichten, wohin die Kamera blickt, als
-Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
+**Werte (`F7`):** Bildrate der letzten zehn Sekunden als Mittel und 1-%-Tief (Mittel
+der langsamsten 1 % aller Bilder, wie bei `--messen`), zweimal je Sekunde neu;
+sichtbare Bewohner, unterwegs, in der Außenwelt; „LOD 0: n“ für Bewohner auf echten
+Wegen; Tick. Echte Wege gehen sie bei 1× dort, wo der Beobachter hinsieht oder wen er
+verfolgt, und um den Spieler (Notiz 0040). Max rechnet je Frame höchstens 8 ms; nach
+einem Hänger werden mehr Ticks als 4 s Echtzeit beim gewählten Zeitfaktor je Frame
+verworfen.
+
+**Festhänger** sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt wurden
+oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. Sobald es
+welche gibt, steht ihre Zahl auch bei geschlossenem Feld unter der Uhr:
+„Festhänger 2 (F7)“. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
+EG, Mo 07:12“.
+
+Aufnahmen zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger, und keine
+Tasten.
+
+**Kompass:** Er zeigt in beiden Ansichten und in Aufnahmen, wohin die Kamera blickt,
+als Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
 Norden ist −Z: Von der Hauptstraße aus liegen die Häuser A bis C im Norden,
-Bäckerei und Kiosk im Süden. Der Kompass ist auch in Aufnahmen zu sehen.
+Bäckerei und Kiosk im Süden.
 
 **Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
 Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
@@ -190,7 +203,7 @@ unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
 Himmel zeigt oder der Bewohner hinter `folge:` zur Aufnahme unsichtbar ist
 (Außenwelt, Tram), Exit-Code 2 bei Fehlern in der Datei. Die Uhr steht
 während der Aufnahme: Vor jedem Bild rechnet die Simulation bis zur Zeit
-der Zeile, die Wanduhr spielt keine Rolle. Das Overlay zeigt dann die Zeit
+der Zeile, die Wanduhr spielt keine Rolle. Die Uhr zeigt dann die Zeit
 mit Sekunden. `--day`, `--at`, `--tick` und `--scale` gelten mit `--shots`
 nicht und werden abgelehnt.
 
@@ -234,7 +247,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
-| 1–5, Leertaste, L, T, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | K | – | Zugangssperren an und aus |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
@@ -315,10 +328,10 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
 
 Für die Entscheidung über den Zeitfaktor bei 1× (Notiz 0038). `--x1 20`, `24`
 oder `30` stellt 1:10, 1:12 oder 1:15 ein, die Taste `X` schaltet unterwegs zur
-nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Das
-Overlay nennt die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
+nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Unter
+der Uhr steht die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
 In der Pause und bei 5× bis Max wirkt `X` auch, aber erst, wenn 1× wieder läuft.
-Bei 5× bis Max nennt nur das Log die neue Stufe, das Overlay nicht.
+Bei 5× bis Max nennt nur das Log die neue Stufe, die Anzeige nicht.
 `--x1` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl aber mit
 `--record`.
 

@@ -25,7 +25,6 @@ use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
     ObjectStart, ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
-    dispatch_player_interaction_intents,
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
@@ -123,6 +122,7 @@ impl SimWorld {
         world.insert_resource(crate::business::Businesses::default());
         world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
@@ -206,11 +206,13 @@ impl SimWorld {
             // Die Sammelstelle der Warteschlangen schließt die Ausführung ab
             // (Issue #48): Ankünfte aus allen drei Pfaden (Aktionswahl,
             // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
+            // Der Spieler kommt nach dem Abschluss (Notiz 0050): Was in diesem
+            // Tick endet, ist fertig, bevor er abbricht oder neu wählt.
             // Danach rücken die Körper in LOD 0 auf diesen Tick vor.
             (
                 advance_tasks,
-                dispatch_player_interaction_intents,
                 advance_interactions,
+                crate::player::act,
                 settle_queues,
                 advance_bodies,
             )
@@ -438,6 +440,14 @@ impl SimWorld {
     /// und ohne Navigation. Für die Darstellung.
     pub fn resting_body(&self, id: AgentId) -> Option<Body> {
         crate::nav::lod::resting_body(&self.world, id)
+    }
+
+    /// Kante `(von, nach)`, an deren Tür der Agent `id` abgewiesen wird (Issue
+    /// #158): Sein Körper geht auf sie zu oder steht davor, die Simulation lässt
+    /// ihn bei der Ankunft aber nicht hinein. Sonst `None`, auch ohne Körper. Für
+    /// die Darstellung.
+    pub fn refused_door(&self, id: AgentId) -> Option<(PlaceId, PlaceId)> {
+        crate::nav::refused_door(&self.world, id)
     }
 
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
@@ -1134,11 +1144,20 @@ impl SimWorld {
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
         let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
             .then(|| next_day_plan_window_tick(now));
-        // Ladenschluss und Bau von morgen (Issue #51).
+        // Ladenschluss und Bau von morgen (Issue #51), aus dem gepflegten
+        // Fahrplan statt über alle Betriebe (Issue #100). Steht ein Fenster
+        // in `Closing`, liegt der Eintrag nicht nach `now`: Dann gilt `now`.
         let business = self
             .world
-            .resource::<crate::business::Businesses>()
-            .next_event_tick(now);
+            .resource::<crate::business::BusinessSchedule>()
+            .next;
+        debug_assert_eq!(
+            business.map(|t| t.max(now)),
+            self.world
+                .resource::<crate::business::Businesses>()
+                .next_event_tick(now),
+            "Fahrplan der Betriebe veraltet"
+        );
         [wake, intent, interaction_end, expiry, plan_window, business]
             .into_iter()
             .flatten()

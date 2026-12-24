@@ -353,6 +353,8 @@ Samstags-Halbschicht). Ob `CriticalNeeds` rot wird, hängt vom Seed ab:
   Montag) und Seed 35 (Meldung gegen 23:00).
 
 Der Rückfall ohne Herd ist offen.
+*Nachtrag:* Gelöst mit Notiz 0053 (#111): Am kaputten Herd isst der Haushalt
+kalt, und der abgenutzte Herd steht wieder in `maengel_14_tage`.
 
 **Ausblick #58** (56-Tage-Lauf; gerechnet, nicht gemessen). Entwurf 15.1 und
 R2 rechneten mit 17 Nutzungen je Hahn und Tag und einer Ausfallwelle ab
@@ -407,7 +409,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 **Entschieden von Peter (nach 2.8b):**
 
 - Rückfall ohne Herd über den Sonntag: Das Szenario bleibt ohne Herd. Der
-  Rückfall kommt im Folge-Issue #111.
+  Rückfall kommt im Folge-Issue #111. *Nachtrag:* umgesetzt in Notiz 0053, der
+  Herd ist wieder im Szenario.
 - Der Hahn in Haus B startet im Szenario bei 20, angenommen.
 - Notdusche (Punkt 13) freigegeben.
 - Messregel 15.2: Bei kleinen Werten gilt die Grenze absolut, höchstens

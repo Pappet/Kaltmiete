@@ -118,7 +118,8 @@ Abschlusswirkung, Slot frei, Kompensationen genau einmal. Neu ist der Grund
 
 **Ergebnis:** Jede Wahl bekommt genau eine Antwort (`PlayerEvent`): begonnen,
 wartet auf Mitakteure oder abgelehnt mit Grund. Nach dem Warten folgt „begonnen“,
-am Ende „fertig“ oder „abgebrochen“ mit Grund. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
+am Ende „fertig“ oder „abgebrochen“ mit Grund. Nur wer mitten in einer
+Interaktion aus dem Viertel entfernt wird, bekommt keine Schlussantwort. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
 des Hashes. `SimWorld::player_options(object)` nennt dem Fadenkreuz alle
 Interaktionen eines Objekts mit dem Grund, falls eine gerade nicht geht. Beide
 nutzen dieselbe Prüfung.
@@ -128,6 +129,11 @@ nutzen dieselbe Prüfung.
 (Kochen ohne Zutat) fällt weg, wie im Content vermerkt. Reparatur und Pendelschicht
 bleiben den Bewohnern vorbehalten, bis ihre Aufgaben kommen. Ware nehmen kommt mit
 dem Einkauf.
+
+**Theke:** Die Übergabe `counter.handover` ist nur für Bewohner. Sie teilt sich die
+Slots mit `checkout.pay`, aber die Schlangen bedienen nur das Bezahlen. Der Spieler
+käme sonst an der Schlange vorbei. Er wird über `checkout.pay` und die Schlange
+bedient. Bricht er das Warten ab, kehrt gerufenes Personal ohne Malus um (Notiz 0052).
 
 ### Einkaufen (eigener PR)
 

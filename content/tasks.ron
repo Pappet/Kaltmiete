@@ -145,6 +145,21 @@ TasksFile(
             ],
             max_duration: Minutes(45),
         ),
+        // Kalt essen, solange der Herd kaputt ist (Issue #111, Notiz 0053):
+        // `stove.eat_cold` verlangt `broken`, sonst scheitert die Schätzung und
+        // der Task ist kein Kandidat. Zutat wie bei `food.cook`.
+        Task(
+            id: "food.eat_cold",
+            name: "Kalt essen",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 35 },
+            allowed_in: ["eat", "dinner"],
+            steps: [
+                Interact(id: "pantry.take", at: "$home", bind: "zutat"),
+                Interact(id: "stove.eat_cold", at: "$home"),
+            ],
+            max_duration: Minutes(30),
+        ),
         // Haushaltsaufgabe Einkauf (Issue #52, Notiz 0027): Zutaten am Kiosk
         // für den Haushalt. Kandidat nur für die Zuständige bzw. bei offener
         // Aufgabe für jedes nicht ausgeschlossene Mitglied. Mit dem Bezahlen
