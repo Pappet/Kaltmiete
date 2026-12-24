@@ -164,6 +164,10 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     den Rest, nicht auf das abgelegte Stück.
 11. **Räumen Bewohner Heimgeholtes zu Hause ein?** Vorläufig nein, es bleibt in
     der Tasche.
+12. **Was wird beim Laden aus Gegenständen in einem Raum, den es nicht mehr
+    gibt?** Vorläufig scheitert das Laden und nennt den Ort, wie bei jedem
+    anderen fehlenden Ort (Notiz 0051). Möglich wäre, sie als Abgang zu
+    streichen und das im Ladebericht zu nennen.
 
 ## Alternativen
 
@@ -188,13 +192,21 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   Gegenstand. Tagesabläufe und Kennzahlen sind gegenüber dem Stand davor
   gleich, der Report hat nur neue Zeilen mit 0. Die Zustands-Hashes haben sich
   einmal geändert, weil der Werkzeugkasten jetzt in der Hand steht.
-- **Neuer gespeicherter Zustand (Notiz 0051):** keine neue Komponente oder
-  Ressource, aber in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die
-  Handplätze, der Schlüssel `ReservationKey` (Slot oder Gegenstand) und das
-  Feld `item` an Ziel und laufender Interaktion; ihr Objekt ist bei losen und
-  getragenen Gegenständen `ObjectId::NONE`. Raumindex und `CarryCapacity` sind
-  abgeleitet und beim Laden neu aufzubauen, `ItemRules` ist Content. Die
-  Stadtreinigung hat keinen eigenen Zustand.
+- **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
+  in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
+  Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
+  und laufender Interaktion; ihr Objekt ist bei losen und getragenen
+  Gegenständen `ObjectId::NONE`. Raumindex und `CarryCapacity` entstehen beim
+  Laden neu, `ItemRules` ist Content. Die Stadtreinigung hat keinen eigenen
+  Zustand.
+- **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
+  nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
+  scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
+  beschädigt.
+- **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
+  Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
+  nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
+  nur eine Auswahl für Gegenstände und das Zielen darauf.
 - **Nie Geräumtes:** Herrenloses drinnen bleibt bis zur Obergrenze liegen, in
   privaten Räumen für immer (Frage 4).
 - **Ablegen als Schritt einer Aufgabe:** Heute legt keine Aufgabe etwas ab.

@@ -27,6 +27,7 @@ use bevy_ecs::prelude::*;
 use city_content::item_effect;
 use city_core::rules::Effect;
 use city_core::{AgentId, ItemId, ObjectId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Spielraum nach der geschätzten Ankunft, bevor eine Reservierung verfällt
@@ -34,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RESERVATION_TOLERANCE: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 
 /// Ein Slot an einem Smart Object.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SlotKey {
     pub object: ObjectId,
     pub slot: String,
@@ -51,7 +52,7 @@ impl SlotKey {
 
 /// Was reserviert ist: ein Slot oder ein einzelner Gegenstand (Issue #79).
 /// Varianten nur anhängen.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ReservationKey {
     Slot(SlotKey),
     Item(ItemId),
@@ -115,7 +116,7 @@ pub(crate) fn hash_item_target(item: ItemId, h: &mut StateHasher) {
 }
 
 /// Reservierung eines Agenten.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
     pub key: ReservationKey,
     /// Geschätzte Ankunft am Slot oder Gegenstand.
@@ -136,6 +137,27 @@ pub struct Reservations {
 }
 
 impl Reservations {
+    /// Für den Speicherstand (Notiz 0051), ohne die Indizes.
+    pub(crate) fn saved(&self) -> BTreeMap<AgentId, Reservation> {
+        let Self {
+            by_agent,
+            by_key: _,
+            expiry: _,
+        } = self;
+        by_agent.clone()
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(by_agent: BTreeMap<AgentId, Reservation>) -> Self {
+        let by_key = by_agent.iter().map(|(&a, r)| (r.key.clone(), a)).collect();
+        let expiry = by_agent.iter().map(|(&a, r)| (r.expires_at, a)).collect();
+        Self {
+            by_agent,
+            by_key,
+            expiry,
+        }
+    }
+
     /// Inhaber der Reservierung eines Slots oder Gegenstands.
     pub fn holder(&self, key: &ReservationKey) -> Option<AgentId> {
         self.by_key.get(key).copied()

@@ -25,7 +25,8 @@ impl ItemRules {
 }
 
 /// Was ein Agent tragen kann. **Abgeleitet** aus Rolle und `balance.ron`,
-/// gesetzt beim Spawn; deshalb weder im Hash noch im Speicherstand.
+/// gesetzt beim Spawn und beim Laden; deshalb weder im Hash noch im
+/// Speicherstand (Notiz 0051).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CarryCapacity {
     /// Volumen der Tasche.

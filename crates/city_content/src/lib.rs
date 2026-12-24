@@ -22,8 +22,8 @@ mod validator;
 pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
     HOURS_PER_DAY, HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MaintenanceBalance,
-    MoneyBalance, PolicyDef, QueueBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef,
-    WalkInDef,
+    MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance, RepairDef,
+    SocialBenefitDef, StartBalances, WagesDef, WalkInDef,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;

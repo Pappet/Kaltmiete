@@ -93,7 +93,8 @@ von etwa 12 auf etwa 13 Minuten.
 - **Restabweichung auf der Treppe:** Der Weg vom Standpunkt im Treppenhaus zum
   Antritt und vom Austritt zum Standpunkt bleibt unbezahlt (`horiz` = 0, grob 2
   bis 3 m je Seite). In LOD 0 ergibt das auf einer Treppenkante etwa 1,6 m/s
-  bei 1×. Eine Regel dafür gehört zur Tempo-Tabelle aller Kanten in 3.4.
+  (bei 1:12 gerechnet, seit Notiz 0038 das 1,25-Fache). Eine Regel dafür gehört
+  zur Tempo-Tabelle aller Kanten in 3.4.
 - **Wirkung auf die kalibrierten Szenarien (gemessen, Release, Seeds 1–36,
   `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage`):**
   vor #115 0 von 144 Läufen rot, nur mit der Treppe (Binary und Content von
@@ -148,6 +149,10 @@ von etwa 12 auf etwa 13 Minuten.
   über die Seeds), in `last_300` Hunger 4,2 → 3,3 und Hygiene 0,0 an Tag 8
   der Seeds 19 und 31 (vorher nirgends unter 1; `last_300` prüft Hygiene
   nicht). Durst unter 3 in `last_300` dagegen auf 2 statt 8 Seeds.
+  *Nachtrag (#132, Notiz 0053):* Über die Seeds 1–36 sind es höchstens gut 71 h,
+  davon 68 h Warten auf Reaktion und Montag. Ein einzelner Auftrag bleibt unter
+  72 h, ein zweiter am selben Montag nicht. Ob „sparsam“ auf 20 h sinkt,
+  entscheidet Peter.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

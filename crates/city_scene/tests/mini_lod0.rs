@@ -8,9 +8,10 @@ use city_nav::geometry::NavSlotPose;
 use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
 use city_scene::{Posture, Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
-use city_sim::SimWorld;
 use city_sim::body::mm_to_world;
+use city_sim::nav::REST_CHECK_TICKS;
 use city_sim::scheduler::AgentIndex;
+use city_sim::{AbortReason, SimWorld, TaskEventKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -125,6 +126,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
     let (mut idle, mut beside, mut moving) = (0, 0, 0);
+    let mut interrupted: BTreeMap<AgentId, (SimTime, [i32; 3])> = BTreeMap::new();
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
         let later = m.scenes(0.75)[0].agents.clone();
@@ -183,7 +185,13 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
                 assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
-                assert!(d < 1.002, "{} steht {d} m neben LOD 2", v.label);
+                // Unterbricht ihn ein Ruf auf der Kante, bleibt er genau
+                // dort stehen, bis er etwas tut oder heimgeht (Notiz 0042,
+                // „Heimgehen“).
+                let stranded = interrupted.get(&v.agent).is_some_and(|&(at, pos)| {
+                    m.full.now() - at <= REST_CHECK_TICKS && pos == body.pos_mm
+                });
+                assert!(d < 1.002 || stranded, "{} steht {d} m neben LOD 2", v.label);
                 idle += 1;
                 beside += usize::from(d >= 0.002);
             }
@@ -192,6 +200,12 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         last = current;
         m.full.step();
         m.plain.step();
+        for e in m.full.drain_task_events() {
+            if e.kind == TaskEventKind::Aborted(AbortReason::Interrupted) {
+                let pos = m.full.body(e.agent).unwrap().pos_mm;
+                interrupted.insert(e.agent, (e.at, pos));
+            }
+        }
     }
     let stats = m.full.nav_stats();
     assert_eq!((stats.stuck(), stats.displaced), (0, 0), "{stats:?}");
@@ -260,4 +274,73 @@ fn posture_follows_the_slot() {
     assert_eq!(posture(NavSlotPose::Kneel), Posture::Standing);
     assert_eq!(posture(NavSlotPose::Sit), Posture::Sitting);
     assert!(matches!(posture(NavSlotPose::Lie), Posture::Lying { surface } if surface > 0.0));
+}
+
+/// Issue #158: Wer vor einer verschlossenen Tür steht, sieht sie an, statt wie ein
+/// Untätiger zur Mitte des Orts zu blicken.
+#[test]
+fn abgewiesener_blickt_auf_die_tuer() {
+    let mut m = setup();
+    let layout = m.registry.district_layout(DISTRICT).unwrap();
+    let [street, bakehouse] = ["sidewalk_d", "bakehouse"].map(|k| layout.place_id(k).unwrap());
+    let sim = &mut m.full;
+    sim.run_until(SimTime::at(1, 4, 0), true);
+    let refused = |sim: &SimWorld| {
+        let index = &sim.world().resource::<AgentIndex>().0;
+        let mut ids = index.keys().copied();
+        ids.find(|&id| sim.refused_door(id) == Some((street, bakehouse)))
+    };
+    sim.set_place_locked(bakehouse, true);
+    let stands = |sim: &SimWorld| refused(sim).filter(|&id| sim.body(id).unwrap().leg.is_none());
+    while stands(sim).is_none() {
+        assert!(sim.now() < SimTime::at(1, 6, 0), "niemand kommt");
+        // Verschlossen ginge er gar nicht erst los.
+        sim.set_place_locked(bakehouse, refused(sim).is_some());
+        sim.step();
+        sim.set_place_locked(bakehouse, true);
+    }
+    let id = stands(sim).unwrap();
+    let scene = &m.scenes(0.5)[0];
+    let v = scene.agents.iter().find(|v| v.agent == id).unwrap();
+    assert!(matches!(v.state, VisualState::Travelling { next, .. } if next == bakehouse));
+    let door = m.layout.door(street, bakehouse).unwrap();
+    assert_eq!(m.layout.door(bakehouse, street), Some(door));
+    let way = Vec3::new(door.x - v.position.x, 0.0, door.z - v.position.z);
+    assert!(dist(way, Vec3::new(0.0, 0.0, 0.0)) < 0.6);
+    let ahead = city_scene::yaw_of(way).unwrap();
+    assert!((v.yaw - ahead).abs() < 0.1, "{} statt {ahead}", v.yaw);
+    assert_eq!(v.posture, Posture::Standing);
+}
+
+/// Wer noch geht, blickt in seine Richtung, auch auf dem Weg zu einer Tür.
+#[test]
+fn gehende_blicken_in_ihre_richtung() {
+    let mut m = setup();
+    m.full.run_until(SimTime::at(1, 6, 50), true);
+    let mut checked = 0;
+    while m.full.now() < SimTime::at(1, 7, 10) {
+        let [now, later] = [0.5, 0.75].map(|frac| m.scenes(frac)[0].clone());
+        for (v, w) in now.agents.iter().zip(&later.agents) {
+            let VisualState::Travelling { next, .. } = v.state else {
+                continue;
+            };
+            let way = Vec3::new(
+                w.position.x - v.position.x,
+                0.0,
+                w.position.z - v.position.z,
+            );
+            let (Some(ahead), Some(_)) = (city_scene::yaw_of(way), m.layout.door(v.place, next))
+            else {
+                continue;
+            };
+            // An einer Ecke gilt die Richtung davor oder die danach.
+            if v.yaw == w.yaw && dist(v.position, w.position) > 0.01 {
+                let off = (v.yaw - ahead + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(off.abs() < 1.0, "{}: {} statt {ahead}", v.label, v.yaw);
+                checked += 1;
+            }
+        }
+        m.full.step();
+    }
+    assert!(checked > 1_000, "{checked}");
 }

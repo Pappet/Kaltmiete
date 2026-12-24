@@ -13,6 +13,7 @@ use city_content::{AccessRule, ContainerDef, GRID_CELL_METERS, GridRect, ItemsBa
 use city_core::{ItemId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 #[cfg(any(test, feature = "test-hooks"))]
 use {super::CreateReason, city_core::SimTime};
 
@@ -22,7 +23,7 @@ const CELL_CM: i64 = (GRID_CELL_METERS * 100.0) as i64;
 /// Lage eines losen Gegenstands in Viertel-Koordinaten (wie
 /// `PlaceMeta::rect`), eingerastet auf 1 cm und 1°. Die Höhe folgt aus dem
 /// Stockwerk des Raums.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LoosePose {
     pub x_cm: i32,
     pub y_cm: i32,

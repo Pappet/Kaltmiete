@@ -23,9 +23,11 @@ use std::collections::BTreeMap;
 
 mod climate;
 mod items;
+mod player;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use items::ItemsBalance;
+pub use player::{PlayerBalance, PlayerStartDef};
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,6 +60,9 @@ pub struct BalanceDef {
     /// Gegenstände in der Welt: Taschen, Räumfrist, Obergrenzen (Issue #79).
     #[serde(default)]
     pub items: ItemsBalance,
+    /// Spieler: Startausstattung (Notiz 0050).
+    #[serde(default)]
+    pub player: PlayerBalance,
 }
 
 /// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in
@@ -536,6 +541,7 @@ impl BalanceDef {
             .chain(self.businesses.findings())
             .chain(self.household.findings())
             .chain(self.items.findings())
+            .chain(self.player.findings())
             .next()
             .map_or(Ok(()), Err)
     }

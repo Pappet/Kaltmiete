@@ -13,7 +13,7 @@
 //! (`reservations`).
 
 use crate::ai::{Location, PlaceIndex, Routes};
-use crate::components::{Agent, PlayerControlled};
+use crate::components::Agent;
 use crate::determinism::drop_rng;
 use crate::economy::AccountId;
 use crate::execution::{AbortReason, start_failure};
@@ -675,11 +675,7 @@ pub(crate) fn settle(
     interaction: &Interaction,
     item: ItemId,
 ) -> Result<GoodsPlan, AbortReason> {
-    let mode = if world.get::<PlayerControlled>(entity).is_some() {
-        ExecutionMode::PlayerAuto
-    } else {
-        ExecutionMode::Npc
-    };
+    let mode = crate::player::auto_mode(world, entity);
     let container = (active.object_id != ObjectId::NONE).then_some(active.object_id);
     plan_in_world(world, entity, interaction, mode, item, container)
         .map_err(|err| start_failure(&err))

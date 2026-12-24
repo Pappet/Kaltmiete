@@ -2665,3 +2665,49 @@ fn craft_job_chosen_at_next_decision_after_assignment() {
         }
     });
 }
+
+/// Issue #191: Im Dienst in der Werkstatt trinkt der Handwerker dort und geht
+/// dort zur Toilette, statt nach Hause zu fahren.
+#[test]
+fn craftsman_on_duty_uses_the_workshop_faucet_and_toilet() {
+    for (need, interaction) in [("thirst", "faucet.drink"), ("bladder", "toilet.use")] {
+        let reg = Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+            .unwrap();
+        let mut sim = SimWorld::new(1, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        // Dienstag vormittags, ohne Aufträge: Bereitschaft in der Werkstatt.
+        sim.run_until(SimTime::at(1, 10, 0), true);
+        let shop = reg.place_id("mini", "craft_shop").unwrap();
+        let world = sim.world();
+        let (id, entity) = world
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .find(|&(_, e)| {
+                world
+                    .get::<crate::day_plan::Role>(e)
+                    .is_some_and(|r| r.role_id == "craftsman")
+            })
+            .unwrap();
+        assert_eq!(
+            world.get::<crate::ai::Location>(entity).unwrap().place,
+            shop
+        );
+        crate::test_support::set_needs(&mut sim, entity, &[(need, 15.0)]);
+        sim.drain_task_events();
+        sim.run_until(SimTime::at(1, 11, 0), true);
+        let arrived = sim
+            .drain_task_events()
+            .into_iter()
+            .find(|e| {
+                e.agent == id
+                    && e.interaction_id.as_deref() == Some(interaction)
+                    && matches!(e.kind, crate::execution::TaskEventKind::Arrived { .. })
+            })
+            .unwrap_or_else(|| panic!("{interaction} bleibt aus"));
+        let object = sim.world().resource::<ObjectIndex>().0[&arrived.object_id.unwrap()];
+        let place = sim.world().get::<SmartObject>(object).unwrap().place;
+        assert_eq!(place, shop, "{interaction}");
+    }
+}

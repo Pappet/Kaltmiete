@@ -70,9 +70,10 @@ use crate::tasks::{
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, ExecutionMode, StepDef};
+use city_content::{AccessContext, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Objekt-Flag „defekt“ (Abbruchgrund [`AbortReason::ObjectBroken`]).
@@ -82,7 +83,7 @@ const BROKEN_FLAG: &str = "broken";
 pub const TASK_EVENT_CAPACITY: usize = 4096;
 
 /// Phase des laufenden Schritts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskPhase {
     /// Unterwegs: `next` wird bei `leg_arrival` erreicht, danach folgen die
     /// Orte in `remaining` bis zum Ziel.
@@ -108,7 +109,7 @@ pub enum TaskPhase {
 
 /// Gewählter Task eines Agenten. Gehört zum Zustand und geht vollständig in
 /// den Hash (Schritt, Rahmen mit Bindings, Kompensationen, Höchstdauer).
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrentTask {
     /// Task-ID; bei Ein-Schritt-Tasks die Interaktions-ID.
     pub task_id: String,
@@ -253,7 +254,7 @@ impl CurrentTask {
 /// Dynamisch gesperrte Orte (z. B. abgeschlossene Türen). Gehört zum Zustand.
 /// Einen Intent zum Auf- und Abschließen gibt es noch nicht; bis dahin setzen
 /// nur Tests Sperren.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceLocks(pub BTreeSet<PlaceId>);
 
 impl PlaceLocks {
@@ -269,7 +270,7 @@ impl PlaceLocks {
 /// Hash-Kennung ([`Self::hash_tag`]), weil der Grund im Warenzustand steht
 /// (Rückgaben je Grund, Issue #49). Die Sortierung folgt der Reihenfolge der
 /// Varianten.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AbortReason {
     /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
     Unreachable,
@@ -301,6 +302,11 @@ pub enum AbortReason {
     ShopClosing,
     /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
     OrderCancelled,
+    /// Der angenommene Ruf „Kunde wartet“ hat sich erledigt, bevor er bedient
+    /// wurde: Die Schlange ist leer (Issue #99, Notiz 0052).
+    CallWithdrawn,
+    /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
+    PlayerAborted,
     /// Der Gegenstand ist nicht mehr da, oder jemand anderes hebt ihn gerade
     /// auf (Issue #79).
     ItemGone,
@@ -322,7 +328,8 @@ impl AbortReason {
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
-            // 12 und 13 gehören `CallWithdrawn` und `PlayerAborted`.
+            AbortReason::CallWithdrawn => 12,
+            AbortReason::PlayerAborted => 13,
             AbortReason::ItemGone => 14,
         }
     }
@@ -341,6 +348,8 @@ impl AbortReason {
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
+            AbortReason::CallWithdrawn => "Ruf erledigt",
+            AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
             AbortReason::ItemGone => "Gegenstand nicht mehr da",
         }
     }
@@ -364,6 +373,9 @@ impl AbortReason {
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
+    /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
+    ///   #99).
+    /// - `PlayerAborted`: nein, der Spieler wollte es so.
     /// - `ItemGone`: nein, der Grund liegt am Gegenstand; sonst wäre jedes
     ///   Aufheben zwei Stunden gesperrt (Issue #79).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
@@ -371,6 +383,8 @@ impl AbortReason {
             AbortReason::Interrupted
             | AbortReason::ShopClosing
             | AbortReason::OrderCancelled
+            | AbortReason::CallWithdrawn
+            | AbortReason::PlayerAborted
             | AbortReason::ItemGone => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
@@ -500,6 +514,7 @@ impl TaskEvents {
 
 pub(crate) fn emit(world: &mut World, agent: AgentId, task: &CurrentTask, kind: TaskEventKind) {
     let at = world.resource::<Clock>().now;
+    crate::player::note_task_event(world, agent, task, &kind);
     world.resource_mut::<TaskEvents>().push(TaskEvent {
         at,
         agent,
@@ -1648,8 +1663,8 @@ fn start_at_target(
 ) -> Result<JoinOutcome, InteractionError> {
     let target = task.target.as_ref().expect("Interact hat ein Ziel");
     if let Some(item) = target.item {
-        return item_actions::start(world, entity, target, item, ExecutionMode::Npc)
-            .map(JoinOutcome::Started);
+        let mode = crate::player::auto_mode(world, entity);
+        return item_actions::start(world, entity, target, item, mode).map(JoinOutcome::Started);
     }
     // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
     start_or_join(
@@ -1660,6 +1675,7 @@ fn start_at_target(
         Some(&target.slot),
         InteractionContext {
             from_queue,
+            mode: crate::player::auto_mode(world, entity),
             ..InteractionContext::npc(true, task.is_staff)
         },
     )
@@ -1783,7 +1799,8 @@ fn await_partners(
 /// Eine Mehrpersonen-Interaktion hat begonnen (`objects::start_or_join`):
 /// Die wartenden Mitglieder `partners` wechseln in die Interaktion bis
 /// `ends_at`, jedes mit genau einem `Arrived`, und werden zu ihrem Ende
-/// geweckt. Mitglieder ohne Task (Spieler) haben nur ihre `ActiveInteraction`.
+/// geweckt. Mitglieder ohne Task (nur in Tests) haben nur ihre
+/// `ActiveInteraction`.
 pub(crate) fn joint_started(world: &mut World, partners: &[(AgentId, Entity)], ends_at: SimTime) {
     let now = world.resource::<Clock>().now;
     for &(id, entity) in partners {
@@ -2081,6 +2098,7 @@ fn arrive_at(
     let places = world.resource::<PlaceIndex>();
     if places.can_enter(next, &at_now) {
         let from = world.get::<Location>(entity).map(|l| l.place);
+        crate::nav::enter_after_all(world, id, entity);
         world.entity_mut(entity).insert(Location { place: next });
         crate::nav::arrive_without_path(world, id, entity, from, next);
         // Raumklima (Notiz 0023): Die Abbauraten des neuen Raums gelten ab
@@ -2247,7 +2265,7 @@ fn continue_from(
 
 /// Abschluss einer Interaktion (aus `advance_interactions`): Schritt beenden
 /// und im selben Tick den nächsten beginnen; nach dem letzten Schritt endet
-/// der Task. Ohne Task (Spieler) nur Neuwahl im Folgetick.
+/// der Task. Ohne Task (nur in Tests) nur Neuwahl im Folgetick.
 ///
 /// `outcome` trägt genommene und bezahlte Posten zum Schritt (Issue #49);
 /// alle Aufrufer außer dem Abschluss mit Waren übergeben den Standardwert.
@@ -2279,7 +2297,7 @@ pub(crate) fn finish_interaction(
 /// Waren-Plan geht nicht mehr auf oder die Buchung wurde abgelehnt. Mit Task
 /// bricht er mit `reason` ab ([`abort_task`]: Interaktion ohne
 /// Abschlusseffekte beenden, offene Kompensationen, Malus, Joint verlassen).
-/// Ohne Task (Spieler) endet nur die Interaktion, ohne Ereignis; der Agent
+/// Ohne Task (nur in Tests) endet nur die Interaktion, ohne Ereignis; der Agent
 /// wählt im Folgetick neu.
 pub(crate) fn fail_interaction(
     world: &mut World,

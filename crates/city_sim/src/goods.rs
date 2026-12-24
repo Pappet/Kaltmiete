@@ -27,6 +27,7 @@ use city_content::{
 };
 use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +41,7 @@ pub use loose::LoosePose;
 // ---------------------------------------------------------------------------
 
 /// Tragplatz. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CarrySlot {
     /// Tasche.
     Bag,
@@ -81,7 +82,7 @@ fn hand_conflict(slots: impl Iterator<Item = CarrySlot>) -> Option<CarrySlot> {
 }
 
 /// Wo ein Posten liegt. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ItemLocation {
     /// Bei einer Person, auf einem Tragplatz.
     Carried { agent: AgentId, slot: CarrySlot },
@@ -134,7 +135,7 @@ impl ItemLocation {
 }
 
 /// Status eines Postens. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ItemStatus {
     /// Gehört seinem Eigentümer ohne offene Zahlung (Ladenbestand, gekaufte
     /// Ware).
@@ -161,7 +162,7 @@ impl ItemStatus {
 }
 
 /// Ein Posten: Menge eines Warentyps an genau einem Ort.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     /// Warentyp-ID aus `goods.ron`.
     pub good: String,
@@ -204,7 +205,7 @@ fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
 // ---------------------------------------------------------------------------
 
 /// Warum Ware entsteht. Nur anhängen (2.5: Lieferung, Backen; Startbestand).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CreateReason {
     /// Reserviert (Kennung 0): Bis Issue #51 füllte sich eine leere Auslage
     /// beim Nehmen selbst. Wird nicht mehr erzeugt.
@@ -240,13 +241,16 @@ impl CreateReason {
 }
 
 /// Warum Ware das Viertel verlässt. Nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum DepartReason {
     /// Mit dem Haushalt weggezogen.
     MovingAway,
     /// Pauschaler Abgang an Laufkundschaft von außerhalb (Issue #51; #79
     /// nutzt denselben Grund).
     WalkIn,
+    /// Lag in einem Möbel, das der Content nicht mehr kennt; nur beim Laden
+    /// eines Speicherstands (Notiz 0051).
+    ObjectRemoved,
     /// Von der Stadtreinigung geräumt (Issue #79).
     Disposal,
     /// Leergut an den Großhandel (Issue #79); entsteht erst mit dem Pfand.
@@ -258,7 +262,7 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => 0,
             DepartReason::WalkIn => 1,
-            // 2 gehört `ObjectRemoved` (Laden eines Speicherstands, Notiz 0051).
+            DepartReason::ObjectRemoved => 2,
             DepartReason::Disposal => 3,
             DepartReason::Wholesale => 4,
         }
@@ -269,6 +273,7 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => "Wegzug",
             DepartReason::WalkIn => "Laufkundschaft",
+            DepartReason::ObjectRemoved => "Möbel entfernt",
             DepartReason::Disposal => "Entsorgung",
             DepartReason::Wholesale => "Großhandel",
         }
@@ -276,7 +281,7 @@ impl DepartReason {
 }
 
 /// Warum unbezahlte Ware zurück in die Auslage ging. Nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ReturnCause {
     /// Kompensation `ReturnGoods` beim Abbruch des Tasks.
     Aborted(AbortReason),
@@ -315,7 +320,7 @@ impl ReturnCause {
 /// Zähler je Warentyp. Erhaltungsterme (Erzeugung, Verbrauch, Abgang) und
 /// Verkaufs- und Rückgabezähler für den Report. Alles Zustand, alles im Hash;
 /// Kennzahlen lesen diese Zähler, nicht den Ereignispuffer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoodsCounters {
     /// Erzeugte Stück je (Warentyp, Grund).
     pub created: BTreeMap<(String, CreateReason), u64>,
@@ -483,6 +488,37 @@ pub struct Items {
 }
 
 impl Items {
+    /// Für den Speicherstand (Notiz 0051), ohne die Indizes.
+    pub(crate) fn saved(&self) -> crate::save::SavedItems {
+        let Self {
+            posts,
+            last_id,
+            by_agent: _,
+            by_object: _,
+            by_room: _,
+            counters,
+        } = self;
+        crate::save::SavedItems {
+            posts: posts.clone(),
+            last_id: *last_id,
+            counters: counters.clone(),
+        }
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(saved: crate::save::SavedItems) -> Self {
+        let mut items = Self {
+            last_id: saved.last_id,
+            counters: saved.counters,
+            ..Self::default()
+        };
+        for (id, item) in saved.posts {
+            items.index(id, item.location);
+            items.posts.insert(id, item);
+        }
+        items
+    }
+
     /// Der Posten `id`, falls es ihn gibt.
     pub fn get(&self, id: ItemId) -> Option<&Item> {
         self.posts.get(&id)
@@ -2126,25 +2162,25 @@ pub fn unpaid_without_task(world: &World) -> usize {
 #[derive(Resource, Default)]
 pub(crate) struct CraftedGoodsForTest;
 
-/// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt (Entwurf
-/// 1.2): Jeder Träger lebt (`AgentIndex`), jedes Objekt steht
-/// (`ObjectIndex`), und niemand ohne Task trägt unbezahlte Ware. Dazu die
-/// Größen und Lagen aus Issue #79: Jedes Stück passt auf seinen Tragplatz,
-/// Taschen und Behälter sind nicht überfüllt, lose Gegenstände liegen in
-/// einem Raum mit Grundriss und innerhalb davon. Die Verstöße als Text,
-/// leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz;
-/// geprüft wird deshalb nicht in [`Items::apply`], sondern am Tickende
-/// (Debug-Builds), in Tests und am Tagesende.
+/// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt:
+/// [`dangling_items`] und [`misfitting_items`]. Die Verstöße als Text, leer,
+/// wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
+/// nicht in [`Items::apply`], sondern am Tickende (Debug-Builds), in Tests und
+/// am Tagesende.
 pub fn world_invariant_violations(world: &World) -> Vec<String> {
+    let mut found = dangling_items(world);
+    found.extend(misfitting_items(world));
+    found
+}
+
+/// Verstöße, die allein im Zustand liegen (Entwurf 1.2): Jeder Träger lebt
+/// (`AgentIndex`), jedes Objekt steht (`ObjectIndex`), und niemand ohne Task
+/// trägt unbezahlte Ware.
+pub(crate) fn dangling_items(world: &World) -> Vec<String> {
     let agents = world.resource::<crate::scheduler::AgentIndex>();
     let objects = world.resource::<crate::objects::ObjectIndex>();
-    let places = world.resource::<crate::ai::PlaceIndex>();
-    let catalog = world.resource::<GoodsCatalog>();
     let mut found = Vec::new();
-    let mut bags: BTreeMap<AgentId, u32> = BTreeMap::new();
-    let mut contents: BTreeMap<ObjectId, u32> = BTreeMap::new();
     for (id, item) in world.resource::<Items>().iter() {
-        let size = catalog.size(&item.good);
         match item.location {
             ItemLocation::Carried { agent, .. } if !agents.0.contains_key(&agent) => {
                 found.push(format!(
@@ -2158,6 +2194,30 @@ pub fn world_invariant_violations(world: &World) -> Vec<String> {
                     item.good
                 ));
             }
+            _ => {}
+        }
+    }
+    let unpaid = unpaid_without_task(world);
+    if unpaid > 0 {
+        found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
+    }
+    found
+}
+
+/// Verstöße gegen Größen und Lagen aus dem Content (Issue #79): Jedes Stück
+/// passt auf seinen Tragplatz, Taschen und Behälter sind nicht überfüllt, lose
+/// Gegenstände liegen in einem Raum mit Grundriss und innerhalb davon. Beim
+/// Laden eines Speicherstands heißt das: Der Content hat sich geändert.
+pub(crate) fn misfitting_items(world: &World) -> Vec<String> {
+    let agents = &world.resource::<crate::scheduler::AgentIndex>().0;
+    let places = world.resource::<crate::ai::PlaceIndex>();
+    let catalog = world.resource::<GoodsCatalog>();
+    let mut found = Vec::new();
+    let mut bags: BTreeMap<AgentId, u32> = BTreeMap::new();
+    let mut contents: BTreeMap<ObjectId, u32> = BTreeMap::new();
+    for (id, item) in world.resource::<Items>().iter() {
+        let size = catalog.size(&item.good);
+        match item.location {
             ItemLocation::Carried { agent, slot } => {
                 if !carry::size_fits(slot, size) {
                     found.push(format!(
@@ -2189,7 +2249,10 @@ pub fn world_invariant_violations(world: &World) -> Vec<String> {
         }
     }
     for (agent, used) in bags {
-        let capacity = CarryCapacity::of(world, agents.0[&agent]).bag_volume;
+        let Some(&entity) = agents.get(&agent) else {
+            continue;
+        };
+        let capacity = CarryCapacity::of(world, entity).bag_volume;
         if used > capacity {
             found.push(format!(
                 "Tasche von {agent} überfüllt: Volumen {used} von {capacity}"
@@ -2197,22 +2260,13 @@ pub fn world_invariant_violations(world: &World) -> Vec<String> {
         }
     }
     for (object, used) in contents {
-        let volume = world
-            .get::<crate::objects::SmartObject>(objects.0[&object])
-            .and_then(|o| {
-                let types = &world.resource::<crate::objects::ObjectCatalog>().objects;
-                types.get(&o.type_id)?.container.as_ref()
-            })
-            .map(|c| c.volume);
-        if let Some(volume) = volume.filter(|v| used > *v) {
+        let container = loose::container_of(world, object);
+        if let Some((_, def)) = container.filter(|(_, def)| used > def.volume) {
             found.push(format!(
-                "Behälter {object} überfüllt: Volumen {used} von {volume}"
+                "Behälter {object} überfüllt: Volumen {used} von {}",
+                def.volume
             ));
         }
-    }
-    let unpaid = unpaid_without_task(world);
-    if unpaid > 0 {
-        found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
     }
     found
 }

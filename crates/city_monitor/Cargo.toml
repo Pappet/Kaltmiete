@@ -17,5 +17,9 @@ city_core.workspace = true
 city_graybox.workspace = true
 city_nav_grid.workspace = true
 
+[dev-dependencies]
+# Testhilfen: unausgeglichene Buchung und erzwungener Ausfall. Nie im Programm.
+city_sim = { workspace = true, features = ["test-hooks"] }
+
 [lints]
 workspace = true

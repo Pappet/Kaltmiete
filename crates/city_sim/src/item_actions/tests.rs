@@ -909,7 +909,7 @@ fn player_mode_holds_until_completion() {
     ));
     let player = town.entities[&1];
     let mut agent = town.sim.world_mut().entity_mut(player);
-    agent.insert(PlayerControlled);
+    agent.insert(crate::components::PlayerControlled);
     let item = town.give(1, "empty", 1, RightHand);
     let ends_at = begin(&mut town, 1, item).unwrap();
     while town.sim.now() <= ends_at {

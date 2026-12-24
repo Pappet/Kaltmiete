@@ -28,6 +28,7 @@ use city_content::{
     WaitCondition, binding_name,
 };
 use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -47,7 +48,7 @@ pub const WAIT_POLL_TICKS: u64 = SimTime::TICKS_PER_MINUTE;
 
 /// Wert eines Bindings: ein Ort, ein Smart Object oder ein Warenposten.
 /// Varianten nur anhängen (Hash-Kennung je Variante).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Binding {
     Place(PlaceId),
     Object(ObjectId),
@@ -154,7 +155,7 @@ pub(crate) fn task_spec(world: &World, id: &str) -> Option<Arc<TaskSpec>> {
 }
 
 /// Rahmen eines laufenden Tasks oder Untertasks: Position und Bindings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskFrame {
     pub task_id: String,
     /// Index des aktuellen Schritts in `TaskDef::steps`.
@@ -204,7 +205,7 @@ impl TaskFrame {
 }
 
 /// Art einer Kompensation (Spiegel von [`CompensationDef`] ohne Verweis).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompensationKind {
     /// Test-Kompensation: wirkt nicht auf die Welt, nur ein Task-Ereignis.
     Test,
@@ -233,7 +234,7 @@ impl CompensationKind {
 }
 
 /// Von einem abgeschlossenen Schritt registrierte Kompensation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisteredCompensation {
     pub kind: CompensationKind,
     /// Wert des Bindings, auf das sie sich bezieht.
@@ -257,7 +258,7 @@ impl RegisteredCompensation {
 /// geht in den Hash. Abgelaufene Einträge fallen beim nächsten Abbruch
 /// desselben Agenten heraus (nie in einem eigenen System, damit Lauf mit und
 /// ohne Ereignissprung gleich bleiben).
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskPenalties(pub BTreeMap<String, SimTime>);
 
 impl TaskPenalties {
@@ -283,11 +284,13 @@ impl TaskPenalties {
 
 /// Ziel eines `Interact`-Schritts: ein Slot an einem Objekt oder ein
 /// Gegenstand (Issue #79).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepTarget {
     /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand; lesen
     /// über [`Self::object`].
     pub object_id: ObjectId,
+    /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
+    #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur

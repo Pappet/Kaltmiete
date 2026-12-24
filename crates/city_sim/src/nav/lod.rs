@@ -20,13 +20,16 @@
 //!   hin und her, wechselt das ganze Haus jedes Mal mit.
 //! - **Nie geeignet** ist, wo es keine Kachel und keinen Körperweg gibt:
 //!   Außenwelt, Tram, Kopien des Viertels.
+//! - **Nie** bekommt der Spieler-Agent einen Körper: Seinen bewegt der
+//!   First-Person-Controller, die Simulation kennt nur die Pose.
 //! - **Budget:** Die [`LOD0_BUDGET`] Nächsten bekommen LOD 0.
 //!
 //! Auf- und Abstufen ändern nur Körper und Stufe, nie den Ablauf.
 
 use super::*;
+use crate::components::PlayerControlled;
 use crate::intents::SimInputs;
-use crate::scheduler::{AgentIndex, LodLevel};
+use crate::scheduler::LodLevel;
 use city_core::TimeScale;
 use city_nav::geometry::{leg_point_mm, project_leg_point};
 use city_nav::motion::place_at;
@@ -194,6 +197,8 @@ fn chosen(world: &World) -> (BTreeSet<AgentId>, usize) {
         .0
         .iter()
         .filter(|&(&id, _)| !is_pinned(world, id))
+        // Der Körper des Spielers ist der First-Person-Controller.
+        .filter(|&(_, &entity)| world.get::<PlayerControlled>(entity).is_none())
         .filter_map(|(&id, &entity)| Some((eligible(world, nav, &focus, id, entity)?, id)))
         .collect();
     candidates.sort_unstable();

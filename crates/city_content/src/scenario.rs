@@ -5,7 +5,8 @@
 //! Absichtlich kaputte Szenarien verändern den Content vor dem Start, z. B.
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
-use crate::district::{GRID_CELL_METERS, Occupancy};
+use crate::balance::PlayerStartDef;
+use crate::district::{DistrictDef, GRID_CELL_METERS, Occupancy};
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
 use city_core::{Intent, Money, SimTime, TimeScale};
@@ -56,6 +57,11 @@ pub struct ScenarioDef {
     /// auf und reiht sie ein.
     #[serde(default)]
     pub intents: Vec<ScenarioIntent>,
+    /// Spieler in der ersten Wohnung mit `occupancy: Player` (Notiz 0050), z. B.
+    /// `player: Some(())`. Fehlt das Feld, gibt es keinen. Kopien des Viertels
+    /// bekommen keinen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerStartDef>,
 }
 
 /// Eingabe an die Simulation zu einer Spielzeit (Issue #120). `at` ist Spieltag
@@ -267,6 +273,8 @@ impl ScenarioDef {
                 .map_err(|e| self.invalid_in_scenario(e))?;
         }
         self.apply_owners(registry)?;
+        self.check_player(registry)
+            .map_err(|e| self.invalid_in_scenario(e))?;
         // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
         registry.copy_district(&self.district, self.copies)?;
         registry.validate()?;
@@ -285,6 +293,31 @@ impl ScenarioDef {
             },
             other => other,
         }
+    }
+
+    /// Ein Spieler braucht eine Wohnung und kein negatives Startguthaben.
+    fn check_player(&self, registry: &Registry) -> Result<(), ContentError> {
+        let Some(player) = &self.player else {
+            return Ok(());
+        };
+        let has_home = registry
+            .district(&self.district)
+            .and_then(DistrictDef::player_unit)
+            .is_some();
+        if !has_home {
+            return Err(ContentError::Invalid {
+                id: self.district.clone(),
+                reason: "Spieler ohne Wohnung (`occupancy: Player`)".into(),
+            });
+        }
+        registry
+            .balance
+            .player
+            .with(player)
+            .findings()
+            .into_iter()
+            .next()
+            .map_or(Ok(()), Err)
     }
 
     /// Politik je Eigentümer (Issue #54, Ladeprüfung Regel 6): Die Politik ist
@@ -384,6 +417,7 @@ impl ScenarioDef {
             objects: BTreeMap::new(),
             owners: BTreeMap::new(),
             intents: Vec::new(),
+            player: None,
         }
     }
 }

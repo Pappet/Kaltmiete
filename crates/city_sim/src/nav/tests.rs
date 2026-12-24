@@ -737,6 +737,193 @@ fn verweigerter_eintritt() {
     assert_eq!((stats.fallbacks, stats.resyncs), (0, 0));
 }
 
+/// Bis der Körper auf der Straße ist, vor der Tür der Bäckerei. Liefert die
+/// Ankunft dort laut Simulation.
+fn approach_bakery(sim: &mut SimWorld, entity: Entity, p: &Places) -> SimTime {
+    go_to_counter(sim, entity);
+    step_smoothly(sim, |s| location(s, entity) == p.street);
+    let task = sim.world().get::<CurrentTask>(entity).unwrap();
+    match task.phase {
+        TaskPhase::Travelling {
+            next, leg_arrival, ..
+        } if next == p.bakery => leg_arrival,
+        _ => panic!("nicht auf dem Weg zur Bäckerei: {:?}", task.phase),
+    }
+}
+
+/// Steht der Körper auf der Straße abgewiesen vor der Tür der Bäckerei, dicht
+/// davor, aber ohne sie zu berühren?
+fn waits_at_shop_door(sim: &SimWorld, p: &Places) -> bool {
+    let at = body(sim);
+    let gap = len_mm(at.pos_mm, SHOP_DOOR);
+    let near = u64::from(DOOR_STOP_MM.unsigned_abs());
+    at.leg.is_none()
+        && at.tile == Some(tile(p.street))
+        && (near - MAX_MM_PER_TICK..near).contains(&gap)
+}
+
+/// Issue #158: Die Bäckerei ist zu, bevor der Körper ihre Tür erreicht. Er
+/// bleibt davor stehen, bis die Simulation ihn abweist, und geht von dort heim.
+/// Der Ablauf ist der von LOD 2.
+#[test]
+fn abgewiesen_bleibt_vor_der_tuer() {
+    let run = |full: bool| {
+        let (mut sim, entity, p) = walker();
+        if !full {
+            (sim, _, _) = fixture(StraightBackend::default(), |_, _| ());
+        }
+        let arrival = approach_bakery_or_lod2(&mut sim, entity, &p, full);
+        sim.set_place_locked(p.bakery, true);
+        let aborted = |s: &SimWorld| s.world().get::<CurrentTask>(entity).is_none();
+        if full {
+            let edge = Some((p.street, p.bakery));
+            assert_eq!(sim.refused_door(ID), edge);
+            step_smoothly(&mut sim, |s| waits_at_shop_door(s, &p));
+            let since = sim.now();
+            let stands = body(&sim);
+            assert!(since < arrival);
+            step_smoothly(&mut sim, |s| {
+                assert_eq!(body(s), stands);
+                assert_eq!(s.refused_door(ID), edge.filter(|_| !aborted(s)));
+                aborted(s)
+            });
+            assert_eq!(sim.now(), arrival + 1);
+            quiet(&mut sim, ID, entity);
+            assert!(!goes_home(&mut sim, p.street).contains(&SHOP_DOOR));
+            assert_eq!(sim.nav_stats().turned_away, 1);
+        } else {
+            while !aborted(&sim) {
+                sim.step();
+            }
+            quiet(&mut sim, ID, entity);
+        }
+        assert_eq!(location(&sim, entity), p.street);
+        sim.run_until(SimTime::at(0, 12, 0), true);
+        sim.state_hash_masked()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+/// Wie [`approach_bakery`], auch ohne Körper.
+fn approach_bakery_or_lod2(sim: &mut SimWorld, entity: Entity, p: &Places, full: bool) -> SimTime {
+    if full {
+        return approach_bakery(sim, entity, p);
+    }
+    go_to_counter(sim, entity);
+    while location(sim, entity) != p.street {
+        sim.step();
+    }
+    sim.now()
+}
+
+/// Die Tür geht auf, während der Körper davor wartet, oder erst im Tick der
+/// Ankunft: Er geht hinein bis zur Theke, ohne Sprung.
+#[test]
+fn doch_noch_eingelassen() {
+    for late in [false, true] {
+        let (mut sim, entity, p) = walker();
+        let arrival = approach_bakery(&mut sim, entity, &p);
+        sim.set_place_locked(p.bakery, true);
+        step_smoothly(&mut sim, |s| waits_at_shop_door(s, &p));
+        if late {
+            step_smoothly(&mut sim, |s| s.now() == arrival);
+            assert!(waits_at_shop_door(&sim, &p));
+        }
+        sim.set_place_locked(p.bakery, false);
+        assert_eq!(sim.refused_door(ID), None);
+        sim.step();
+        assert!(body(&sim).leg.unwrap().points_mm.contains(&SHOP_DOOR));
+        step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
+        assert_eq!(location(&sim, entity), p.bakery);
+        assert!(sim.world().get::<ActiveInteraction>(entity).is_some());
+        let stats = sim.nav_stats();
+        assert_eq!((stats.turned_away, stats.stuck()), (1, 0));
+    }
+}
+
+/// Geht der Körper bei der Ankunft noch vor der offenen Tür, beginnt sein Weg
+/// nicht neu.
+#[test]
+fn verspaetet_vor_offener_tuer() {
+    let (mut sim, entity, p) = walker();
+    let arrival = approach_bakery(&mut sim, entity, &p);
+    let mut late = body(&sim);
+    late.leg.as_mut().unwrap().arrive = arrival + 1_000;
+    let (leg, edges) = (late.leg.clone(), sim.nav_stats().edges);
+    sim.world_mut().entity_mut(entity).insert(late);
+    while location(&sim, entity) != p.bakery {
+        sim.step();
+    }
+    assert_eq!(body(&sim).tile, Some(tile(p.street)));
+    assert_eq!((body(&sim).leg, sim.nav_stats().edges), (leg, edges));
+}
+
+/// Ein Durchgang ohne Türblatt hält genauso auf.
+#[test]
+fn abgewiesen_vor_dem_durchgang() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, _| {
+        geo.portals[2].kind = EdgeKind::Passage;
+    });
+    sim.set_full_for_test(ID).unwrap();
+    approach_bakery(&mut sim, entity, &p);
+    sim.set_place_locked(p.bakery, true);
+    step_smoothly(&mut sim, |s| waits_at_shop_door(s, &p));
+}
+
+/// Es zählt die Uhrzeit der Ankunft, nicht die an der Tür: So entscheidet der
+/// Körper wie die Simulation, wenn der Laden (07:00 bis 18:00) dazwischen öffnet
+/// oder schließt.
+#[test]
+fn abgewiesen_nach_der_uhr_der_ankunft() {
+    let (mut sim, entity, p) = walker();
+    let refused_at = |sim: &mut SimWorld, leg_arrival: SimTime| {
+        let mut entity = sim.world_mut().entity_mut(entity);
+        let mut task = entity.get_mut::<CurrentTask>().unwrap();
+        let TaskPhase::Travelling {
+            leg_arrival: at, ..
+        } = &mut task.phase
+        else {
+            panic!("nicht unterwegs");
+        };
+        *at = leg_arrival;
+        sim.refused_door(ID).is_some()
+    };
+    approach_bakery(&mut sim, entity, &p);
+    for (hour, minute, refused) in [(6, 59, true), (7, 0, false), (17, 59, false), (18, 0, true)] {
+        let at = SimTime::at(0, hour, minute);
+        assert_eq!(refused_at(&mut sim, at), refused, "{hour}:{minute:02}");
+    }
+}
+
+/// Auf einer Treppe über der Tür hält niemand an, und auf einer Treppe selbst
+/// gibt es keine Tür.
+#[test]
+fn nur_vor_der_tuer_selbst() {
+    let (mut sim, entity, p) = walker();
+    approach_bakery(&mut sim, entity, &p);
+    sim.set_place_locked(p.bakery, true);
+    let [x, _, z] = SHOP_DOOR;
+    for (y, waits) in [(1_500, false), (80, true)] {
+        let from = [x, y, z + 500];
+        let leg = LegPath::new(sim.now(), 50, vec![from, SHOP_DOOR], vec![None], None, None);
+        let above = Body {
+            leg: Some(leg),
+            ..Body::standing(from, 0, Some(tile(p.street)))
+        };
+        sim.world_mut().entity_mut(entity).insert(above);
+        wait_at_door(sim.world_mut(), ID, entity);
+        assert_eq!(body(&sim).leg.is_none(), waits, "{y} mm");
+    }
+
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, _| {
+        geo.portals[2].kind = EdgeKind::Stairs;
+    });
+    sim.set_full_for_test(ID).unwrap();
+    approach_bakery(&mut sim, entity, &p);
+    sim.set_place_locked(p.bakery, true);
+    assert_eq!(sim.refused_door(ID), None);
+}
+
 /// Gibt es zu Fuß keinen Weg vom Körper zum Ort der Simulation, wird er
 /// gezählt umgesetzt.
 #[test]

@@ -20,7 +20,7 @@
 
 use city_content::{AccessContext, Registry};
 use city_core::geom::{mm_to_world, world_to_mm};
-use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime, TimeScale};
 use city_graybox::BoxKind;
 use city_graybox::colliders::stair_ramps;
 use city_graybox::stairs::Stair;
@@ -32,7 +32,7 @@ use city_scene::SceneLayout;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     ActiveInteraction, CurrentTask, Identity, LegEnd, LegPath, Location, LodError, NavStats,
-    PlaceIndex, Queues, SimWorld, TaskPhase, object_id,
+    PlaceIndex, Queues, Role, SimWorld, TaskPhase, object_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -45,7 +45,7 @@ const DISTRICT: &str = "mini";
 const SEED: u64 = 1;
 /// Peter Schwarz, der Bäcker aus `a_flat_5`.
 const BAKER: &str = "Peter Schwarz";
-/// Größter Schritt je Tick (3,0 m/s bei 1×).
+/// Größter Schritt je Tick (3,75 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
 /// Längste Gerade zurück aufs Netz nach einem Abbruch neben dem Netz.
 const MAX_BACK_MM: f64 = 500.0;
@@ -74,7 +74,7 @@ const REST_RADIUS_MM: f64 = 1_000.0;
 /// So lange dürfen zwei näher beieinander stehen: bis zur nächsten Prüfung.
 const MAX_CLOSE_TICKS: u64 = 48;
 /// So lange darf jemand nach einem Abbruch auf der Kante untätig dort stehen: bis
-/// zur nächsten Prüfung (2 s bei 1×; ungestört gemessen 1 Tick).
+/// zur nächsten Prüfung (1,6 s bei 1×; ungestört gemessen 1 Tick).
 const MAX_STRANDED_TICKS: u64 = 48;
 /// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
 const MAX_HEIGHT_MM: i32 = 80;
@@ -268,9 +268,10 @@ fn dist(a: [i32; 3], b: [i32; 3]) -> f64 {
         .sqrt()
 }
 
-/// Tempo in m/s bei 1× (24 Ticks je Sekunde).
+/// Tempo in m/s bei 1×.
 fn speed(len_mm: u64, ticks: u64) -> f64 {
-    len_mm as f64 / ticks as f64 * 24.0 / 1000.0
+    let per_second = TimeScale::X1.ticks_per_real_second().unwrap();
+    len_mm as f64 / ticks as f64 * f64::from(per_second) / 1000.0
 }
 
 fn clock(t: SimTime) -> String {
@@ -1258,8 +1259,8 @@ const KINDS: [(EdgeKind, &str); 4] = [
 ];
 
 /// Abnahme 2 und 4: jede Kante mit jedem Bewohner von Standpunkt zu
-/// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 0,75
-/// bis 3,0 m/s bei 1×. Alle Wege liegen auf dem Netz.
+/// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 31,25
+/// bis 125 mm je Tick (0,94 bis 3,75 m/s bei 1×). Alle Wege liegen auf dem Netz.
 ///
 /// Der Weg hängt nur über die `AgentId` (Standpunkt) am Bewohner, und die
 /// hängt nicht am Startwert der Welt: Ein Startwert deckt alle Bewohner ab.
@@ -1326,12 +1327,15 @@ fn tempo_je_kante() {
         );
     }
     assert_eq!(rows.len(), c.geo.pair_portal.len() * agents.len());
-    // 0,75 m/s = 31,25 mm je Tick, 3,0 m/s = 125 mm je Tick.
+    // Untergrenze 31,25 mm je Tick, Obergrenze 125 mm.
     let wrong: Vec<_> = rows
         .iter()
         .filter(|(_, _, ticks, _, len)| 4 * len <= 125 * ticks || *len >= 125 * ticks)
         .collect();
-    assert!(wrong.is_empty(), "außerhalb 0,75–3,0 m/s: {wrong:?}");
+    assert!(
+        wrong.is_empty(),
+        "außerhalb 31,25–125 mm je Tick: {wrong:?}"
+    );
 }
 
 /// Alle Bewohner drei Tage in LOD 0, dazu derselbe Lauf in LOD 2. Einmal
@@ -1462,7 +1466,7 @@ fn baecker_dienstag() {
 }
 
 /// Abnahme 2: das Tempo der wirklich gegangenen Kanten, mit Slots an
-/// den Enden. Schneller als 2,88 m/s wird geklemmt, der Verzug bleibt klein.
+/// den Enden. Schneller als 3,6 m/s wird geklemmt, der Verzug bleibt klein.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn tempo_im_lauf() {
@@ -1541,6 +1545,7 @@ fn tempo_im_lauf() {
     }
     walk.print_resting();
     let stats = walk.stats();
+    println!("Vor einer Tür abgewiesen: {}", stats.turned_away);
     // Ungestört hat jeder nach einem Abbruch gleich eine neue Aufgabe.
     assert_eq!(stats.sent_home, 0);
     assert!(!walk.idle.is_empty(), "kein Untätiger verlässt seinen Slot");
@@ -1630,22 +1635,47 @@ fn sprung_gleich_einzelschritt() {
 }
 
 /// Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
-/// während die Interaktion schon läuft.
+/// während die Interaktion schon läuft. Von selbst wechselt er selten; hier
+/// fällt immer der Ofen aus, an dem er gerade backt, und vor der Öffnung sind
+/// die Theken gesperrt. Der zweite Bäcker fehlt, damit der andere Ofen frei
+/// ist. Er backt also mehrmals, jedes Mal am anderen Ofen.
 #[test]
 fn innenweg_backstube() {
     let c = city();
-    let (walk, id) = baker_tuesday();
+    let ovens = ["bakery_oven_1", "bakery_oven_2"];
+    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+    let baker = |&a: &AgentId| component!(walk.sim, a, Role).is_some_and(|r| r.role_id == "baker");
+    let bakers: Vec<AgentId> = all_agents(&walk.sim).into_iter().filter(baker).collect();
+    for other in bakers.into_iter().filter(|&b| b != id) {
+        assert!(walk.sim.despawn_agent(other));
+    }
+    for counter in ["bakery_counter_1", "bakery_counter_2"] {
+        let counter = object_id("mini", counter);
+        assert!(walk.sim.set_object_flag(counter, "broken", true));
+    }
+    while walk.sim.now() < SimTime::at(1, 6, 45) {
+        walk.step();
+        let slot = walk.sim.body(id).unwrap().at_slot;
+        let at = slot.map_or("", |s| c.slot(s).object_key.as_str());
+        if ovens.contains(&at) {
+            for oven in ovens {
+                let oven_id = object_id("mini", oven);
+                walk.sim.set_object_flag(oven_id, "broken", oven == at);
+            }
+        }
+    }
     walk.assert_clean();
-    let ovens: Vec<&InnerWalk> = walk
+    let changes: Vec<&InnerWalk> = walk
         .inner
         .iter()
         .filter(|i| c.key(i.place) == "bakehouse" && c.slot_name(i.end_slot).contains("oven"))
         .collect();
-    assert!(!ovens.is_empty(), "kein Weg von Ofen zu Ofen");
-    for i in ovens {
+    println!("{} Wege von Ofen zu Ofen", changes.len());
+    assert!(!changes.is_empty(), "kein Weg von Ofen zu Ofen");
+    for i in changes {
         assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
         // Beginn der Interaktion und Aufbruch fallen zusammen.
-        let begun = walk.events_of(*id).find(|e| e.at == i.depart).unwrap();
+        let begun = walk.events_of(id).find(|e| e.at == i.depart).unwrap();
         let Doing::Interact { slot, .. } = &begun.doing else {
             panic!("{begun:?}");
         };
@@ -1758,6 +1788,117 @@ fn eintritt_verweigert() {
         t >= back.depart && t <= back.arrive && dist(p, door.points[0].point_mm) <= MAX_STEP_MM
     });
     assert!(at_door, "Rückweg nicht durch die Tür");
+}
+
+/// Issue #158, Abnahme [H]: Alle in LOD 0, und immer wieder ist der Ort zu, zu dem
+/// gerade jemand unterwegs ist. Wer abgewiesen wird, solange sein Körper noch vor
+/// der Tür ist, kommt nie über ihre Wandlinie: Er bleibt davor stehen und geht
+/// von dort weiter. Der Ablauf bleibt der von LOD 2.
+#[test]
+fn abgewiesen_bleibt_draussen() {
+    let c = city();
+    let start = SimTime::at(1, 5, 0);
+    let mut walk = Walk::new(c.world_with_nav());
+    walk.sim.run_until(start, true);
+    let mut twin = c.world();
+    twin.run_until(start, true);
+    walk.twin = Some(twin);
+    walk.max_lag = city_sim::LATE_TICKS;
+    let mut open = all_agents(&walk.sim);
+    let mut locked: BTreeSet<PlaceId> = BTreeSet::new();
+    // Wer wo abgewiesen wird und wie nah er der Tür danach kam.
+    let mut refused: BTreeMap<AgentId, (PlaceId, PlaceId, [f64; 2])> = BTreeMap::new();
+    // Kleinster Abstand, Abstand zu Beginn, Tür.
+    let mut gaps: Vec<(f64, f64, String)> = Vec::new();
+    let gap = |sim: &SimWorld, id: AgentId, from, next| {
+        let door = c.geo.portal_between(from, next).unwrap().points[0].point_mm;
+        dist(sim.body(id).unwrap().pos_mm, door)
+    };
+    // Wer im Tick der Sperre gerade über die Schwelle trat, und wie viele Ticks
+    // jemand vor einer Tür stand.
+    let (mut slipped, mut waits) = (0, BTreeMap::new());
+    while walk.sim.now() < SimTime::at(1, 14, 0) {
+        let t = walk.sim.now();
+        open.retain(|&id| walk.raise(id) == Err(LodError::Travelling));
+        // Teilerfremd zu 48. Jede zweite Runde ist alles offen.
+        if t.is_aligned(601) {
+            let next: BTreeSet<PlaceId> = match locked.is_empty() {
+                false => BTreeSet::new(),
+                true => all_agents(&walk.sim)
+                    .into_iter()
+                    .filter_map(|id| Some(edge_of(&walk.sim, id)?.0))
+                    .collect(),
+            };
+            for (places, on) in [(&locked, false), (&next, true)] {
+                for &place in places {
+                    for sim in [&mut walk.sim, walk.twin.as_mut().unwrap()] {
+                        sim.set_place_locked(place, on);
+                    }
+                }
+            }
+            locked = next;
+        }
+        let ids: Vec<AgentId> = walk.tracks.keys().copied().collect();
+        for &id in &ids {
+            if let Some((from, next)) = walk.sim.refused_door(id) {
+                let at = gap(&walk.sim, id, from, next);
+                refused.entry(id).or_insert((from, next, [at; 2]));
+                if walk.sim.body(id).unwrap().leg.is_none() {
+                    *waits.entry((id, edge_of(&walk.sim, id))).or_insert(0) += 1;
+                }
+            }
+        }
+        walk.step();
+        for &id in &ids {
+            let Some(case) = refused.get_mut(&id) else {
+                continue;
+            };
+            let (from, next, _) = *case;
+            let body = walk.sim.body(id).unwrap();
+            let at = gap(&walk.sim, id, from, next);
+            let inside = body.tile == c.geo.place(next).map(|p| p.tile);
+            if inside && t.is_aligned(601) && at <= MAX_STEP_MM {
+                slipped += 1;
+                refused.remove(&id);
+                continue;
+            }
+            case.2[0] = case.2[0].min(at);
+            let still = edge_of(&walk.sim, id).is_some_and(|(to, _)| to == next)
+                && place_of(&walk.sim, id) == from;
+            if still && walk.sim.refused_door(id).is_none() {
+                // Die Tür ging auf, bevor er ankam. Darin ist er noch nicht.
+                assert!(!inside);
+                refused.remove(&id);
+            } else if !still {
+                let (from, next, [least, first]) = refused.remove(&id).unwrap();
+                assert_eq!(body.tile, c.geo.place(from).map(|p| p.tile));
+                assert_eq!(place_of(&walk.sim, id), from);
+                gaps.push((least, first, format!("{} → {}", c.key(from), c.key(next))));
+            }
+        }
+    }
+    walk.assert_clean();
+    let lod2 = walk.twin.as_mut().unwrap().state_hash();
+    assert_eq!(walk.sim.state_hash_masked(), lod2);
+    let at_door = gaps.iter().filter(|g| g.0 < 600.0).count();
+    let doors: BTreeSet<&String> = gaps.iter().map(|g| &g.2).collect();
+    println!(
+        "{} abgewiesen an {} Türen, {at_door} standen davor, {slipped} gerade noch hinein",
+        gaps.len(),
+        doors.len()
+    );
+    let per_second = f64::from(TimeScale::X1.ticks_per_real_second().unwrap());
+    let [min, median, max] = min_median_max(waits.values().map(|&n| f64::from(n) / per_second));
+    println!("Sie warten {min:.1} / {median:.1} / {max:.1} s bei 1×");
+    assert_eq!(walk.stats().turned_away, waits.len() as u64);
+    assert!(at_door > 20 && doors.len() > 10, "{at_door}: {doors:?}");
+    // Wer noch weiter weg war, als die Tür zuging, hält so, dass die Kapsel (0,28 m)
+    // die Zarge (0,11 m) nicht berührt. Näher hält er auf der Stelle.
+    let early: Vec<f64> = (gaps.iter().filter(|g| g.1 >= 600.0))
+        .map(|g| g.0)
+        .collect();
+    let nearest = early.iter().copied().fold(f64::MAX, f64::min);
+    assert!(early.len() > 15 && nearest > 280.0 + 110.0, "{early:?}");
 }
 
 /// Alle paar Minuten bricht jeder ab, der unterwegs ist, und hat dann nichts zu

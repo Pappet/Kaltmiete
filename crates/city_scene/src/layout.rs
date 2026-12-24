@@ -15,6 +15,7 @@ use city_nav::motion::{
     standpoint,
 };
 use city_nav::{EdgeKind, TileId};
+use city_sim::body::mm_to_world;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Ein Ort mit Rechteck (Raum oder Außenzone).
@@ -101,6 +102,8 @@ pub struct SceneLayout {
     /// [`Self::with_nav`].
     tiles: BTreeMap<TileId, PlaceId>,
     postures: Vec<Posture>,
+    /// Mitte der Tür auf der Wandlinie je gerichtetem Ortspaar, ebenso.
+    doors: BTreeMap<(PlaceId, PlaceId), Vec3>,
 }
 
 fn place_rect(rect: &PlanRect, floor: i8) -> PlaceRect {
@@ -228,6 +231,7 @@ impl SceneLayout {
             findings,
             tiles: BTreeMap::new(),
             postures: Vec::new(),
+            doors: BTreeMap::new(),
         }
     }
 
@@ -244,6 +248,13 @@ impl SceneLayout {
             object.map_or(0.0, |p| mm_to_meters(p.height_mm))
         };
         self.tiles = geometry.places.iter().map(|p| (p.tile, p.place)).collect();
+        let door = |&((from, to), _): &((PlaceId, PlaceId), usize)| {
+            let portal = geometry.portal_between(from, to)?;
+            let at = portal.points.first()?.point_mm;
+            matches!(portal.kind, EdgeKind::Door | EdgeKind::Passage)
+                .then(|| ((from, to), mm_to_world(at)))
+        };
+        self.doors = geometry.pair_portal.iter().filter_map(door).collect();
         self.postures = geometry
             .slots
             .iter()
@@ -331,6 +342,12 @@ impl SceneLayout {
     /// Rechteck).
     pub fn portal(&self, from: PlaceId, to: PlaceId) -> Option<&ScenePortal> {
         self.portals.get(&(from, to))
+    }
+
+    /// Mitte der Tür zwischen `from` und `to` auf der Wandlinie; `None` ohne
+    /// [`Self::with_nav`] und auf anderen Kanten.
+    pub fn door(&self, from: PlaceId, to: PlaceId) -> Option<Vec3> {
+        self.doors.get(&(from, to)).copied()
     }
 
     /// Alle gewählten Portale, nach gerichtetem Ortspaar sortiert.

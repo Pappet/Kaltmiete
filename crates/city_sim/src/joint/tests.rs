@@ -35,6 +35,10 @@ const THREE: &str = "test.three_actors";
 /// und drei Akteure an einem eigenen Objekttyp.
 fn test_registry() -> Registry {
     let mut reg = registry();
+    // Im Content bleibt die Übergabe den Bewohnern; hier prüft sie das Warten des
+    // Spielers ohne Schlange.
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
     let interaction = |id: &str, slots: &[&str], effects: Vec<Effect>| Interaction {
         id: id.into(),
         name: id.into(),
@@ -666,13 +670,17 @@ TasksFile(
     assert!(!joints(&sim).contains(BAKER));
 }
 
-/// Der Spieler nutzt denselben Weg (`Intent::ChooseInteraction`). Warten
-/// kann er noch nicht: Fehlt der Mitakteur, bleibt nichts belegt; wartet das
-/// Personal schon am Slot, beginnt die Übergabe für beide.
+/// Der Spieler nutzt denselben Weg (`Intent::ChooseInteraction`) und wartet wie
+/// ein Bewohner am Slot: Kommt das Personal, beginnt die Übergabe für beide;
+/// bricht er vorher ab oder kommt niemand, ist der Slot wieder frei.
 #[test]
-fn player_joins_but_does_not_wait() {
+fn player_waits_for_partner() {
+    use crate::player::PlayerEventKind as Kind;
+    use city_core::Intent;
     let reg = test_registry();
     let (mut sim, _, baker) = setup(&reg, 15);
+    // Vor der Öffnung dürfte er im Laden nichts beginnen.
+    sim.run_until(SimTime::at(0, 9, 0), true);
     let player = AgentId(9);
     let bakery = place(&sim, "bakery_floor");
     let entity = sim.spawn_agent(player);
@@ -681,28 +689,139 @@ fn player_joins_but_does_not_wait() {
         .insert(crate::components::PlayerControlled);
     let known = home_known(&sim);
     sim.place_agent(entity, bakery, known);
-    let choose = city_core::Intent::ChooseInteraction {
+    let choose = Intent::ChooseInteraction {
         object: COUNTER,
         interaction: HANDOVER.into(),
     };
+    let send = |sim: &mut SimWorld, intent: &Intent| {
+        sim.push_intent(sim.now(), intent.clone()).unwrap();
+        sim.step();
+        let kinds = sim.drain_player_events().into_iter().map(|e| e.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    let wait = sim.world().resource::<QueueRules>().partner_wait_ticks();
 
-    sim.push_intent(sim.now(), choose.clone()).unwrap();
-    sim.step();
-    assert!(sim.world().get::<ActiveInteraction>(entity).is_none());
+    // Abbruch beim Warten. Der Bäcker ist fort: Im Laden käme er sofort, denn der
+    // wartende Spieler ruft ihn wie jede Kundin.
+    let known = home_known(&sim);
+    let street = place(&sim, "street_main");
+    sim.place_agent(baker, street, known.clone());
+    let until = sim.now() + wait;
+    assert_eq!(send(&mut sim, &choose), [Kind::AwaitingPartners { until }]);
+    assert_eq!(occupant(&sim, COUNTER, "customer"), Some(player));
+    let aborted = Kind::Aborted(crate::AbortReason::PlayerAborted);
+    assert_eq!(send(&mut sim, &Intent::AbortInteraction), [aborted]);
     assert_eq!(occupant(&sim, COUNTER, "customer"), None);
     assert!(joints(&sim).is_empty());
 
-    let outcome = begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None);
-    assert!(matches!(outcome, BeginOutcome::AwaitingPartners { .. }));
+    // Niemand kommt: dieselbe Frist wie für Bewohner.
+    let until = sim.now() + wait;
+    assert_eq!(send(&mut sim, &choose).len(), 1);
+    sim.run_until(until + 1, true);
+    let kinds: Vec<_> = sim.drain_player_events();
+    assert_eq!(kinds.len(), 1);
+    assert_eq!(kinds[0].at, until);
+    assert_eq!(
+        kinds[0].kind,
+        Kind::Aborted(crate::AbortReason::PartnerMissing)
+    );
+    assert_eq!(occupant(&sim, COUNTER, "customer"), None);
+
+    // Das Personal kommt dazu.
+    sim.place_agent(baker, bakery, known);
+    assert_eq!(send(&mut sim, &choose).len(), 1);
+    sim.run_until(sim.now() + 2, true);
+    let kinds: Vec<_> = sim.drain_player_events();
+    let [ref started] = kinds[..] else {
+        panic!("{kinds:?}");
+    };
+    let Kind::Started { ends_at } = started.kind else {
+        panic!("Übergabe beginnt nicht: {started:?}");
+    };
+    let active = sim.world().get::<ActiveInteraction>(entity).unwrap();
+    assert_eq!(active.ends_at, ends_at);
+    assert_eq!(phase(&sim, baker), Some(TaskPhase::Interacting { ends_at }));
+    sim.run_until(ends_at + 1, true);
+    let kinds: Vec<_> = sim
+        .drain_player_events()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(kinds, [Kind::Finished]);
+
+    // Das Personal wartet schon: Die Wahl des Spielers beginnt sofort, ohne
+    // „wartet“ davor.
+    let staff = begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None);
+    assert!(matches!(staff, BeginOutcome::AwaitingPartners { .. }));
+    let kinds = send(&mut sim, &choose);
+    let [Kind::Started { ends_at }] = kinds[..] else {
+        panic!("genau eine Antwort: {kinds:?}");
+    };
+    for member in [entity, baker] {
+        let active = sim.world().get::<ActiveInteraction>(member).unwrap();
+        assert_eq!(active.ends_at, ends_at);
+    }
+}
+
+/// Bricht der Spieler eine laufende Übergabe ab, endet sie auch für das Personal.
+/// Geht er beim Warten aus dem Laden, wird sein Slot frei.
+#[test]
+fn player_abort_frees_partner_and_slot() {
+    use crate::AbortReason::{PartnerMissing, PlayerAborted};
+    use city_core::Intent;
+    let reg = test_registry();
+    let (mut sim, _, baker) = setup(&reg, 15);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let player = AgentId(9);
+    let bakery = place(&sim, "bakery_floor");
+    let street = place(&sim, "street_main");
+    let known = home_known(&sim);
+    let entity = sim.spawn_agent(player);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(crate::components::PlayerControlled);
+    sim.place_agent(entity, bakery, known.clone());
+    let choose = Intent::ChooseInteraction {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    };
+    let aborts = |sim: &mut SimWorld| -> Vec<_> {
+        let events = sim.drain_task_events().into_iter();
+        events
+            .filter_map(|e| match e.kind {
+                TaskEventKind::Aborted(reason) => Some((e.agent, reason)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Der Bäcker folgt dem Ruf, die Übergabe läuft.
+    sim.push_intent(sim.now(), choose.clone()).unwrap();
+    sim.run_until(sim.now() + 3, true);
+    assert_eq!(occupant(&sim, COUNTER, "staff"), Some(BAKER));
+    aborts(&mut sim);
+    sim.push_intent(sim.now(), Intent::AbortInteraction)
+        .unwrap();
+    sim.step();
+    assert_eq!(
+        aborts(&mut sim),
+        [(player, PlayerAborted), (BAKER, PartnerMissing)]
+    );
+    assert!(joints(&sim).is_empty());
+    for slot in ["customer", "staff"] {
+        assert_eq!(occupant(&sim, COUNTER, slot), None, "{slot}");
+    }
+
+    // Der Bäcker ist fort, der Spieler wartet und geht.
+    sim.place_agent(baker, street, known.clone());
     sim.push_intent(sim.now(), choose).unwrap();
     sim.step();
-    let ends_at = sim
-        .world()
-        .get::<ActiveInteraction>(entity)
-        .expect("Spieler ist beigetreten")
-        .ends_at;
     assert_eq!(occupant(&sim, COUNTER, "customer"), Some(player));
-    assert_eq!(phase(&sim, baker), Some(TaskPhase::Interacting { ends_at }));
+    sim.place_agent(entity, street, known);
+    sim.step();
+    assert_eq!(aborts(&mut sim), [(player, PlayerAborted)]);
+    assert_eq!(occupant(&sim, COUNTER, "customer"), None);
+    assert!(joints(&sim).is_empty());
 }
 
 /// Das gemeinsame Ende ist das Minimum der Klemmen je Mitglied: Kurz vor

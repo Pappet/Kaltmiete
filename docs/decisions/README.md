@@ -40,7 +40,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0035 | Objekt-Posen und Grundflächen | vorgeschlagen |
 | 0036 | Raster-Navigation und Nav-Eingabe | vorgeschlagen |
 | 0037 | Bewegung in LOD 0 | vorgeschlagen |
-| 0038 | Raum-Zeit-Skala | vorgeschlagen, Ergebnis offen |
+| 0038 | Raum-Zeit-Skala | angenommen, vorerst 1:15 |
 | 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
 | 0040 | LOD-Zuweisung, Fokus und Protokoll | vorgeschlagen |
 | 0041 | First-Person-Controller | vorgeschlagen |
@@ -48,3 +48,8 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0043 | Zugangssperren für den Spieler | vorgeschlagen |
 | 0044 | Tageslicht in der Ansicht | vorgeschlagen |
 | 0046 | Gegenstände in der Welt und Pfand | vorgeschlagen |
+| 0049 | Monitor: Wirtschaft, Gebäude und Warnungen | vorgeschlagen |
+| 0050 | Der Spieler als Agent | vorgeschlagen |
+| 0051 | Speichern und Laden | vorgeschlagen |
+| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
+| 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Werte vorläufig |

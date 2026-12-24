@@ -4,7 +4,7 @@ use crate::ai::{
 };
 use crate::body::{Body, hash_body};
 use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
-use crate::components::{Agent, Needs};
+use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
@@ -25,7 +25,6 @@ use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
     ObjectStart, ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
-    dispatch_player_interaction_intents,
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
@@ -75,6 +74,12 @@ pub enum SimSet {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct WorldSeed(pub u64);
 
+/// Bevölkerte Viertel in der Reihenfolge des Bevölkerns. Nur für den
+/// Speicherstand (Notiz 0051): Das Laden baut daraus, was vom Content abhängt.
+/// Nicht im Hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Districts(pub Vec<String>);
+
 /// Die Simulationswelt: ECS-Welt plus feste Systemreihenfolge.
 pub struct SimWorld {
     world: World,
@@ -90,6 +95,7 @@ impl SimWorld {
         let mut world = World::new();
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
+        world.insert_resource(Districts::default());
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -119,6 +125,7 @@ impl SimWorld {
         world.insert_resource(crate::business::Businesses::default());
         world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
@@ -186,19 +193,25 @@ impl SimWorld {
         );
         // Die LOD-Zuweisung liest nur Intents und den Zustand am Tickbeginn
         // (Issue #120); ein Ortswechsel in der Ausführung wirkt im nächsten
-        // Tick.
-        schedule.add_systems((apply_intents, assign_lod).chain().in_set(SimSet::Intents));
+        // Tick. Davor folgt der Ort des Spielers seiner Pose (Notiz 0050).
+        schedule.add_systems(
+            (apply_intents, crate::player::follow_pose, assign_lod)
+                .chain()
+                .in_set(SimSet::Intents),
+        );
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
             // Die Sammelstelle der Warteschlangen schließt die Ausführung ab
             // (Issue #48): Ankünfte aus allen drei Pfaden (Aktionswahl,
             // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
+            // Der Spieler kommt nach dem Abschluss (Notiz 0050): Was in diesem
+            // Tick endet, ist fertig, bevor er abbricht oder neu wählt.
             // Danach rücken die Körper in LOD 0 auf diesen Tick vor.
             (
                 advance_tasks,
-                dispatch_player_interaction_intents,
                 advance_interactions,
+                crate::player::act,
                 settle_queues,
                 advance_bodies,
             )
@@ -251,11 +264,15 @@ impl SimWorld {
         self.world.resource::<Clock>().now
     }
 
+    /// Welt-Seed.
+    pub fn seed(&self) -> u64 {
+        self.world.resource::<WorldSeed>().0
+    }
+
     pub fn world(&self) -> &World {
         &self.world
     }
 
-    #[cfg(test)]
     pub(crate) fn world_mut(&mut self) -> &mut World {
         &mut self.world
     }
@@ -536,6 +553,14 @@ impl SimWorld {
     /// und ohne Navigation. Für die Darstellung.
     pub fn resting_body(&self, id: AgentId) -> Option<Body> {
         crate::nav::lod::resting_body(&self.world, id)
+    }
+
+    /// Kante `(von, nach)`, an deren Tür der Agent `id` abgewiesen wird (Issue
+    /// #158): Sein Körper geht auf sie zu oder steht davor, die Simulation lässt
+    /// ihn bei der Ankunft aber nicht hinein. Sonst `None`, auch ohne Körper. Für
+    /// die Darstellung.
+    pub fn refused_door(&self, id: AgentId) -> Option<(PlaceId, PlaceId)> {
+        crate::nav::refused_door(&self.world, id)
     }
 
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
@@ -857,36 +882,41 @@ impl SimWorld {
             .get(type_id)
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
-        let can_fail = self
-            .world
-            .resource::<crate::maintenance::WearCatalog>()
-            .0
-            .get(type_id)
-            .is_some_and(crate::maintenance::WearSpec::can_fail);
-        let owned = self
-            .world
-            .resource::<crate::maintenance::OwnerDirectory>()
-            .owner_of(place)
-            .is_some();
-        let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
+        let rng = self
+            .has_wear_rng(type_id, place)
+            .then(|| object_rng(self.seed(), id));
         let state = ObjectState::new(&def, start, rng);
-        let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
+        let type_id = def.id;
+        Ok(self.insert_object(SmartObject { id, type_id, place }, state))
+    }
+
+    /// Bekommt ein Objekt dieses Typs an diesem Ort einen eigenen Zufall
+    /// (`ObjectState::wear_rng`)? Nur, wenn der Typ ausfallen kann und der Ort ein
+    /// Eigentümerkonto hat.
+    pub(crate) fn has_wear_rng(&self, type_id: &str, place: PlaceId) -> bool {
+        let wear = &self.world.resource::<crate::maintenance::WearCatalog>().0;
+        let owners = self.world.resource::<crate::maintenance::OwnerDirectory>();
+        wear.get(type_id)
+            .is_some_and(crate::maintenance::WearSpec::can_fail)
+            && owners.owner_of(place).is_some()
+    }
+
+    /// Stellt ein Objekt mit fertigem Zustand auf und trägt es in alle Indizes
+    /// ein (Spawn und Laden eines Speicherstands).
+    pub(crate) fn insert_object(&mut self, object: SmartObject, state: ObjectState) -> Entity {
+        let SmartObject { id, place, .. } = object;
+        let heating = self
+            .world
+            .resource::<ObjectCatalog>()
+            .objects
+            .get(&object.type_id)
+            .is_some_and(|def| def.tags.iter().any(|t| t == city_content::HEATING_TAG));
         let wears = self
             .world
             .resource::<crate::maintenance::WearCatalog>()
             .0
-            .contains_key(type_id);
-        let entity = self
-            .world
-            .spawn((
-                SmartObject {
-                    id,
-                    type_id: def.id,
-                    place,
-                },
-                state,
-            ))
-            .id();
+            .contains_key(&object.type_id);
+        let entity = self.world.spawn((object, state)).id();
         self.world
             .resource_mut::<ObjectIndex>()
             .0
@@ -904,7 +934,7 @@ impl SimWorld {
                 .resource_mut::<crate::maintenance::WearSlots>()
                 .insert(id);
         }
-        Ok(entity)
+        entity
     }
 
     /// Stellt die Möbel des Viertels `district` auf und erzeugt aus der
@@ -1097,6 +1127,10 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        self.world
+            .resource_mut::<Districts>()
+            .0
+            .push(district.to_owned());
         settle_queues(&mut self.world);
         Ok(summary)
     }
@@ -1209,11 +1243,20 @@ impl SimWorld {
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
         let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
             .then(|| next_day_plan_window_tick(now));
-        // Ladenschluss und Bau von morgen (Issue #51).
+        // Ladenschluss und Bau von morgen (Issue #51), aus dem gepflegten
+        // Fahrplan statt über alle Betriebe (Issue #100). Steht ein Fenster
+        // in `Closing`, liegt der Eintrag nicht nach `now`: Dann gilt `now`.
         let business = self
             .world
-            .resource::<crate::business::Businesses>()
-            .next_event_tick(now);
+            .resource::<crate::business::BusinessSchedule>()
+            .next;
+        debug_assert_eq!(
+            business.map(|t| t.max(now)),
+            self.world
+                .resource::<crate::business::Businesses>()
+                .next_event_tick(now),
+            "Fahrplan der Betriebe veraltet"
+        );
         [wake, intent, interaction_end, expiry, plan_window, business]
             .into_iter()
             .flatten()
@@ -1347,7 +1390,12 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
-            (Option<&Inbox>, Option<&Interrupted>, Option<&Body>),
+            (
+                Option<&Inbox>,
+                Option<&Interrupted>,
+                Option<&Body>,
+                Has<PlayerControlled>,
+            ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -1362,7 +1410,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body),
+            (inbox, interrupted, body, is_player),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1456,6 +1504,7 @@ impl SimWorld {
             }
             // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
             hash_body(&mut h, body.filter(|_| !mask_lod0));
+            crate::player::hash_marker(&mut h, is_player);
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();

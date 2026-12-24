@@ -91,8 +91,9 @@ ohnehin besucht; einen eigenen Term in `next_event_tick` braucht es nicht.
   ab dem Ausfall (`Defects`, im Hash, mit Indizes nach Objekt und
   „ungemeldet“).
 - Gemeldet wird bei der Aktionswahl (`report_on_pick`) eines
-  Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat keinen
-  Melder; die Spieler-Meldung kommt mit 5.5.
+  Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat ohne
+  Spieler-Agenten keinen Melder; mit ihm zählt sie als Einheit mit Melder, er
+  selbst meldet aber noch nicht (Notiz 0050).
 
 **5. Eigentümer als Politik** (`OwnerPolicies`, `balance.ron`,
 Abschnitt `maintenance`).
@@ -160,6 +161,13 @@ Task `defect.order_repair` wählt in `mini` noch niemand aktiv.
   abgeschlossene Tür, nicht aber für implizite Aktivitäten.
 - `HouseholdOnly` erlaubt `Move` von innen innerhalb der Einheit und hinaus;
   niemand sitzt nach Ende oder Storno fest.
+- `StaffOnly` erlaubt dasselbe, aber nur, wer schon in einem Personalraum
+  derselben Einheit steht (#189). Der Pausenraum der Bäckerei liegt hinter der
+  Backstube: Ohne die Ausnahme blieb der Handwerker nach der Reparatur des
+  Hahns dort sitzen, bis er zufällig wieder einen Auftrag im Laden bekam.
+  Kundschaft kommt aus dem Laden weiter nicht in die Backstube, und Neues
+  beginnen (`Activity`) darf dort nur Personal. Eine Sperre (`PlaceLocks`) geht
+  vor.
 - Im Laden gilt der Handwerker mit Auftrag nicht als Kundschaft (#51).
 
 **12. Rückfall bis zur Reparatur** über `home_lacking` (Notiz 0027).
@@ -204,11 +212,14 @@ Schlafblock (`NIGHT_HYGIENE_FLOOR`). Einzelheiten im Nachtrag zu Notiz 0022.
 - `maengel_14_tage`: Ausfälle aus echten Würfen; Hahn in Haus C bei 34,
   Heizung in Haus C bei 39, Hahn in Haus B bei 20, `RepairTime(72)`;
 - `heizung_reparatur`: Heizung ab Start kaputt, Haus C „gewissenhaft“,
-  `RepairTime(24)`.
+  `RepairTime(24)`;
+- `wasserhahn_baeckerei` (#189): Hahn im Personalraum ab Start kaputt, vier
+  Tage; prüft, dass der Handwerker nach der Reparatur hinauskommt
+  (`ShiftAttendance`, `CriticalNeeds`, `ClosingTime`, `RepairTime(72)`).
 
-Alle drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
+Die ersten drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
 `--check-determinism`; dazu der Release-Test `tests/maengel.rs`
-(Seeds 1–3).
+(Seeds 1–3, `wasserhahn_baeckerei` Seeds 1–12).
 
 ### Abweichungen vom Entwurf
 
@@ -352,6 +363,8 @@ Samstags-Halbschicht). Ob `CriticalNeeds` rot wird, hängt vom Seed ab:
   Montag) und Seed 35 (Meldung gegen 23:00).
 
 Der Rückfall ohne Herd ist offen.
+*Nachtrag:* Gelöst mit Notiz 0053 (#111): Am kaputten Herd isst der Haushalt
+kalt, und der abgenutzte Herd steht wieder in `maengel_14_tage`.
 
 **Ausblick #58** (56-Tage-Lauf; gerechnet, nicht gemessen). Entwurf 15.1 und
 R2 rechneten mit 17 Nutzungen je Hahn und Tag und einer Ausfallwelle ab
@@ -406,10 +419,62 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 **Entschieden von Peter (nach 2.8b):**
 
 - Rückfall ohne Herd über den Sonntag: Das Szenario bleibt ohne Herd. Der
-  Rückfall kommt im Folge-Issue #111.
+  Rückfall kommt im Folge-Issue #111. *Nachtrag:* umgesetzt in Notiz 0053, der
+  Herd ist wieder im Szenario.
 - Der Hahn in Haus B startet im Szenario bei 20, angenommen.
 - Notdusche (Punkt 13) freigegeben.
 - Messregel 15.2: Bei kleinen Werten gilt die Grenze absolut, höchstens
   30 Minuten im Mittel je Bedürfnis und 0 `CriticalNeeds`-Verstöße. „0
   Verstöße“ gilt für die Seeds 1–36; die Seeds 37–236 sind nur Information.
   Damit ist `bladder` (0,0 → 0,6) erfüllt.
+
+## Nachtrag: Wasser und Toilette in der Werkstatt (Issue #191, 2026-12-24)
+
+**Befund.** `craft_shop` enthielt nur die Werkbank. Die Bereitschaft hält
+Durst und Blase nur auf ihrem Stand, unterwegs und bei der Reparatur sinken
+beide. An Tagen mit Aufträgen fuhr der Handwerker deshalb in der Schicht zum
+Trinken oder zur Toilette nach Hause. Eine Fahrt kostet rund 30 Minuten; mit
+zweien fällt die Schichtzeit unter 90 %.
+
+**Umgesetzt** (reiner Content): `craft_faucet` und `craft_toilet` in der
+Werkstatt, wie beim Kiosk (Notiz 0039). Anders als dort haben sie kein
+Eigentümerkonto und fallen deshalb nicht aus (O19). Der Ort bleibt abstrakt (#61, Q5): keine
+Möbel, Kollider oder Navigation.
+
+**Vorläufig, Frage an Peter:** Dürfen Hahn und Toilette in die Werkstatt?
+Empfehlung: ja, wie beim Kiosk, und die Freizeitfahrten (siehe Messung) als
+eigenes Issue beheben. Die Schwelle von 90 % bleibt.
+
+**Messung.** „Gebraucht“ sind vier temporäre Szenarien über 56 Tage mit
+zufälligen Startzuständen (30–100) für Heizung, Hahn, Herd und Bett, je Seeds
+1–18. `bakery_staff_faucet` startet dort bei 100, damit #189 nicht stört.
+Gemessen vor #183 (Notiz 0053). Seitdem deckt der Vorrang vor der Schicht einen
+Teil davon ab: In `maengel_14_tage` fährt er ohne Hahn und Toilette nur noch auf
+einem der Seeds 1–72 nach Hause (Seed 55, Trinken). Die gebrauchten Läufe sind
+danach nicht wiederholt.
+
+| | vorher | nachher |
+| --- | --- | --- |
+| Gebraucht, 72 Läufe: Heimfahrten in der Schicht | 83 | 0 |
+| Gebraucht: Schichtverstöße des Handwerkers | 3 | 0 |
+| Gebraucht: kleinster Schichtanteil | 88 % | 99 % |
+| `maengel_7_tage`, Seeds 1–36: Heimfahrten | 4 | 0 |
+| `maengel_14_tage`, Seeds 1–36: Heimfahrten | 2 | 0 |
+
+- **Nebenwirkung: Fahrten zur Werkstatt in der Freizeit.** Ist zu Hause Hahn
+  oder Toilette gerade belegt, fährt er manchmal 27 Minuten in die Werkstatt,
+  auch nachts oder sonntags: 24-mal in den 36 Läufen von `maengel_14_tage`,
+  172-mal in den 72 gebrauchten (im Mittel alle 23 Tage). Vorher kam das nicht
+  vor. Der Arbeitsplatz ist auch in der Freizeit Kandidatenort (`ai.rs`), und
+  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Das
+  braucht eine Änderung der Aktionswahl und bleibt hier offen; verwandt ist
+  #190.
+- `maengel_7_tage`, `maengel_14_tage`, `heizung_reparatur` und `mini_7_tage`
+  erfüllen auf den Seeds 1–36 alle Erwartungen, vorher und nachher.
+- In den gebrauchten Läufen bleiben andere Verstöße, vor allem Hunger. Beim
+  Handwerker sind es 25 (vorher 18, dazu die 3 Schichtverstöße). In 23 davon
+  war der Herd seiner Wohnung in den zwei Tagen davor oder am selben Tag
+  kaputt. Das ist der offene Rückfall ohne Herd (#111).
+
+Tests: `craftsman_does_not_go_home_to_drink_on_duty` (`city_headless`) und
+`craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
