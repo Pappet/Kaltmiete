@@ -164,8 +164,8 @@ fn advance(def: &StatusEffectDef, active: &mut ActiveStatus, sample: &Sample) ->
     active.intensity = (active.intensity + per_hour * share).clamp(i.min, 1.0);
 
     let elapsed = match &def.end {
-        // In der Kälte heilt nichts, auch nicht im Schlaf.
-        StatusEnd::Duration { .. } if matches!(warmth, Warmth::Cold(_)) => 0,
+        // Die Dauer läuft auch in der Kälte weiter: Sonst bliebe ein Handwerker, der
+        // seine eigene Heizung reparieren muss, für immer krank.
         StatusEnd::Duration {
             warm_percent,
             asleep_percent,

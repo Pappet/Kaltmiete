@@ -231,7 +231,7 @@ fn energy_at_the_threshold_resets_exhaustion() {
 // ---------------------------------------------------------------------------
 
 /// Wirkung eines Abschnitts auf Restdauer und Intensität je Temperatur und
-/// Schlaf: 600, 750 oder 900 Ticks, unter 16 °C im Innenraum 0.
+/// Schlaf: 600, 750 oder 900 Ticks.
 #[test]
 fn section_advances_a_cold_by_warmth_and_sleep() {
     let def = cold();
@@ -246,8 +246,8 @@ fn section_advances_a_cold_by_warmth_and_sleep() {
         asleep,
     };
     for (what, room, asleep, elapsed, per_hour) in [
-        ("kalt, wach", room(15.9), false, 0, 0.05),
-        ("kalt, schlafend", room(15.9), true, 0, 0.05),
+        ("kalt, wach", room(15.9), false, 600, 0.05),
+        ("kalt, schlafend", room(15.9), true, 750, 0.05),
         ("16 °C, wach", room(16.0), false, 600, 0.0),
         ("17 °C, schlafend", room(17.0), true, 750, 0.0),
         ("18 °C, wach", room(18.0), false, 750, -0.01),
@@ -313,7 +313,8 @@ fn courses(temp: f32) -> Vec<(u64, Option<u64>)> {
 
 /// Abnahme: Die Dauer liegt für 200 IDs in 48–96 h. Bei 17 °C wach endet die
 /// Erkältung im ersten Takt ab der gezogenen Dauer, bei 21 °C mit demselben
-/// Wurf um ein Fünftel früher, bei 14 °C steht die Restdauer.
+/// Wurf um ein Fünftel früher. In dauerhafter Kälte von 14 °C endet sie auch, und
+/// 8 h später bricht die nächste aus.
 #[test]
 fn cold_lasts_the_drawn_duration_and_warmth_shortens_it() {
     let neutral = courses(17.0);
@@ -329,15 +330,11 @@ fn cold_lasts_the_drawn_duration_and_warmth_shortens_it() {
     let (mut sim, agent) = one_in(&registry_with_cold(), 14.0);
     assert!(sim.set_status_for_test(AgentId(1), "cold", 0.4));
     let drawn = active(&sim, agent, "cold").unwrap().remaining;
-    run_through(&mut sim, SimTime::at(5, 0, 0));
-    assert_eq!(active(&sim, agent, "cold").unwrap().remaining, drawn);
-    // Aufgewärmt endet sie spätestens nach der gezogenen Dauer.
-    set_living(&mut sim, 17.0);
-    run_through(&mut sim, SimTime::at(9, 0, 5));
+    let end = SimTime(drawn.next_multiple_of(PERIOD));
+    run_through(&mut sim, end + 8 * HOUR);
     let events = events_of(&mut sim, "cold");
-    assert_eq!(events.len(), 2, "{events:?}");
-    let lasted = events[1].at - SimTime::at(5, 0, 0);
-    assert_eq!(lasted, drawn.div_ceil(PERIOD) * PERIOD);
+    let times: Vec<SimTime> = events.iter().map(|e| e.at).collect();
+    assert_eq!(times, [SimTime::ZERO, end, end + 8 * HOUR], "{events:?}");
 }
 
 /// Die Intensität steigt in der Kälte von 0,4 bis 1, überschreitet 0,7 nach
@@ -364,8 +361,35 @@ fn intensity_rises_in_the_cold_and_falls_in_warmth() {
     assert_eq!(active(&sim, agent, "cold").unwrap().intensity, 0.1);
 }
 
-/// Nach der Genesung zählt ein kalter Raum wieder von vorn; der Takt des Endes
-/// ist die erste Stichprobe.
+/// Der Takt sieht die Temperatur, die das Raumklima im selben Takt schreibt: Im
+/// ersten Takt mit unter 16 °C steht schon die erste kalte Stichprobe.
+#[test]
+fn status_sees_the_room_temperature_of_the_same_tick() {
+    let reg = registry_with_cold();
+    let mut sim = SimWorld::new(1, &reg);
+    // Ohne Heizkörper kühlt die Wohnung aus.
+    crate::climate::init_district(sim.world_mut(), &reg, "ai_test");
+    let living = place(&sim, "apt_1_living");
+    let agent = idle_at(&mut sim, 1, living);
+    let mut tick = SimTime::ZERO;
+    loop {
+        run_through(&mut sim, tick);
+        if sim.room_climate().temperature(living).unwrap() < 16.0 {
+            break;
+        }
+        assert_eq!(progress(&sim, agent, "cold"), None, "{tick:?}");
+        tick = tick + PERIOD;
+        assert!(tick < SimTime::at(1, 0, 0), "kühlt nicht aus");
+    }
+    assert!(tick > SimTime::ZERO);
+    let first = TriggerProgress {
+        ticks: 0,
+        sampled: true,
+    };
+    assert_eq!(progress(&sim, agent, "cold"), Some(first));
+}
+
+/// Nach der Genesung zählt ein kalter Raum wieder von vorn.
 #[test]
 fn counter_starts_over_after_recovery() {
     let mut reg = registry_with_cold();
@@ -378,18 +402,14 @@ fn counter_starts_over_after_recovery() {
     let (mut sim, agent) = one_in(&reg, 17.0);
     assert!(sim.set_status_for_test(AgentId(1), "cold", 0.4));
     run_through(&mut sim, SimTime::at(0, 0, 55));
-    set_living(&mut sim, 14.0);
-    run_through(&mut sim, SimTime::at(0, 3, 0));
     assert_eq!(active(&sim, agent, "cold").unwrap().remaining, PERIOD);
-    assert_eq!(progress(&sim, agent, "cold"), None);
-    set_living(&mut sim, 17.0);
-    run_through(&mut sim, SimTime::at(0, 3, 5));
+    run_through(&mut sim, SimTime::at(0, 1, 0));
     assert_eq!(active(&sim, agent, "cold"), None);
     assert!(sim.world().get::<StatusEffects>(agent).is_none());
     set_living(&mut sim, 14.0);
-    run_through(&mut sim, SimTime::at(0, 11, 5));
+    run_through(&mut sim, SimTime::at(0, 9, 0));
     assert_eq!(active(&sim, agent, "cold"), None);
-    run_through(&mut sim, SimTime::at(0, 11, 10));
+    run_through(&mut sim, SimTime::at(0, 9, 5));
     assert!(active(&sim, agent, "cold").is_some());
 }
 

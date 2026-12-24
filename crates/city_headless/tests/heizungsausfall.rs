@@ -6,6 +6,9 @@
 //! da ist, hängt am Seed und wird nur ausgegeben. Die Kennzahlen des Reports müssen
 //! zu den beobachteten Fällen passen.
 //!
+//! Zwei weitere Tests lassen die Heizung mitten im Lauf ausfallen: am Samstag beim
+//! einzigen Handwerker und unter der Woche bei zwei Pendlern.
+//!
 //! `SimWorld::run_until` rechnet bis vor sein Ziel. Der Test hält deshalb einen
 //! Tick nach jedem 5-Minuten-Takt und notiert den Takt; auf dem Takt selbst sähe er
 //! jeden Klimaschritt 5 Minuten zu spät.
@@ -417,5 +420,123 @@ fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
             longest as f64 / SimTime::TICKS_PER_HOUR as f64,
             "{ctx}"
         );
+    }
+}
+
+/// `mini_7_tage` auf `seed`, in dem der Heizkörper `radiator` zu `failure`
+/// ausfällt, bis nach der Reparatur alle gesund sind, höchstens `days` Tage. Dazu
+/// der Zeitpunkt der Reparatur und die Zeitleisten.
+struct LateFailure {
+    sim: SimWorld,
+    repaired: SimTime,
+    status: Vec<StatusEvent>,
+    lost_wages: usize,
+}
+
+fn late_failure(seed: u64, radiator: &str, failure: SimTime, days: u64) -> LateFailure {
+    let mut registry = Registry::load_dir(root().join("content")).unwrap();
+    let mut scenario = ScenarioDef::load(root().join("scenarios/mini_7_tage.ron")).unwrap();
+    scenario.seed = seed;
+    scenario.apply(&mut registry).unwrap();
+    let (mut sim, _) = build_world(&RunConfig::from_scenario(&scenario), &registry).unwrap();
+    let radiator = city_sim::object_id("mini", radiator);
+    sim.run_until(failure, true);
+    assert!(sim.fail_object_for_test(radiator));
+    let mut status = Vec::new();
+    let mut repaired = None;
+    loop {
+        let next = sim.now() + SimTime::TICKS_PER_HOUR;
+        assert!(
+            next <= SimTime::at(days, 0, 0),
+            "Seed {seed}: Reparatur {repaired:?}, {status:#?}"
+        );
+        sim.run_until(next, true);
+        status.extend(sim.drain_status_events());
+        for e in sim.drain_maintenance_events() {
+            if matches!(e.kind, Repair::Repaired { object, .. } if object == radiator) {
+                repaired = Some(e.at);
+            }
+        }
+        if let Some(repaired) = repaired
+            && illnesses(&status).iter().all(|i| i.to.is_some())
+        {
+            assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+            let lost = |e: &&StatusEvent| matches!(e.kind, Status::WageLost { .. });
+            return LateFailure {
+                lost_wages: status.iter().filter(lost).count(),
+                sim,
+                repaired,
+                status,
+            };
+        }
+    }
+}
+
+fn role_of(sim: &SimWorld, agent: AgentId) -> Option<String> {
+    let world = sim.world();
+    let entity = world.resource::<AgentIndex>().0[&agent];
+    world.get::<Role>(entity).map(|r| r.role_id.clone())
+}
+
+/// Fällt am Samstag die Heizung des einzigen Handwerkers aus, wird er krank, bevor
+/// er montags reparieren kann. Er wird trotz der Kälte gesund und repariert sie
+/// später; danach ist die ganze Wohnung gesund.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
+)]
+fn sick_craftsman_recovers_in_the_cold_and_repairs_his_own_heating() {
+    for seed in 1..=3 {
+        let run = late_failure(seed, "a_flat_5_radiator", SimTime::at(5, 13, 0), 28);
+        let colds = illnesses(&run.status);
+        println!(
+            "Seed {seed}: Reparatur {}, {} Erkältungen",
+            at(run.repaired),
+            colds.len()
+        );
+        let craftsman: Vec<_> = colds
+            .iter()
+            .filter(|i| role_of(&run.sim, i.agent).as_deref() == Some("craftsman"))
+            .collect();
+        let first = craftsman.first().expect("kranker Handwerker");
+        assert!(!first.notes.is_empty(), "Seed {seed}: {first:?}");
+        assert!(first.to.unwrap() < run.repaired, "Seed {seed}: {first:?}");
+        for i in &colds {
+            assert!(i.to.unwrap() <= i.from + LONGEST, "Seed {seed}: {i:?}");
+        }
+    }
+}
+
+/// Fällt die Heizung am Dienstagmorgen aus und ist mittwochs repariert, bleibt die
+/// Erkältung der Pendler unter der Schwelle der Krankmeldung: Sie arbeiten weiter
+/// und verlieren keinen Lohn. Ihre Energie fällt dabei tief; das ist die offene Frage
+/// 1 in Notiz 0045 und wird hier nur ausgegeben.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
+)]
+fn mild_cold_on_a_weekday_does_not_stop_work() {
+    for seed in 1..=3 {
+        let run = late_failure(seed, "b_flat_3_radiator", SimTime::at(1, 6, 0), 14);
+        let colds = illnesses(&run.status);
+        let exhausted = run
+            .status
+            .iter()
+            .filter(|e| matches!(&e.kind, Status::Started { status, .. } if status == "exhaustion"))
+            .count();
+        println!(
+            "Seed {seed}: Reparatur {}, {} Erkältungen, {exhausted}-mal Erschöpfung",
+            at(run.repaired),
+            colds.len()
+        );
+        assert_eq!(run.repaired.day(), 2, "Seed {seed}");
+        assert!(!colds.is_empty(), "Seed {seed}");
+        for i in &colds {
+            assert_eq!(role_of(&run.sim, i.agent).as_deref(), Some("commuter"));
+            assert!(i.notes.is_empty(), "Seed {seed}: {i:?}");
+        }
+        assert_eq!(run.lost_wages, 0, "Seed {seed}");
     }
 }
