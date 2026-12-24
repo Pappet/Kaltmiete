@@ -466,9 +466,8 @@ danach nicht wiederholt.
   auch nachts oder sonntags: 24-mal in den 36 Läufen von `maengel_14_tage`,
   172-mal in den 72 gebrauchten (im Mittel alle 23 Tage). Vorher kam das nicht
   vor. Der Arbeitsplatz ist auch in der Freizeit Kandidatenort (`ai.rs`), und
-  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Das
-  braucht eine Änderung der Aktionswahl und bleibt hier offen; verwandt ist
-  #190.
+  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Behoben
+  mit #190, siehe Nachtrag unten.
 - `maengel_7_tage`, `maengel_14_tage`, `heizung_reparatur` und `mini_7_tage`
   erfüllen auf den Seeds 1–36 alle Erwartungen, vorher und nachher.
 - In den gebrauchten Läufen bleiben andere Verstöße, vor allem Hunger. Beim
@@ -478,3 +477,22 @@ danach nicht wiederholt.
 
 Tests: `craftsman_does_not_go_home_to_drink_on_duty` (`city_headless`) und
 `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
+
+## Nachtrag: Keine Freizeitfahrten zur Werkstatt mehr (Issue #190, 2026-12-24)
+
+**Vorläufig, Frage an Peter.** Ist zu Hause Hahn oder Toilette belegt, wartet der
+Handwerker, wenn er in der Werkstatt nicht früher am Ziel wäre. Die Regel gilt
+für alle Bewohner und steht in Notiz 0022 (Nachtrag zu #190). Bei einem kaputten
+oder länger belegten Hahn bleibt die Werkstatt eine Möglichkeit.
+
+Gemessen gegen main 269799c:
+
+| Freizeitfahrten | vorher | nachher |
+| --- | ---: | ---: |
+| „Gebraucht 1–4“, 72 Läufe über 56 Tage | 165 | 0 |
+| `mini`, 56 Tage, Seeds 1–216 | 583 | 0 |
+| `maengel_7_tage` und `maengel_14_tage`, Seeds 1–36 | 30 | 0 |
+
+Heimfahrten in der Schicht bleiben bei 0. Empfehlung: Regel behalten.
+
+Test: `craftsman_waits_at_home_instead_of_driving_to_the_workshop`.

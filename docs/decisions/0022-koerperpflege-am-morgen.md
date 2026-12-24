@@ -4,7 +4,8 @@
 - **Datum:** 2026-12-15, nach dem Merge von main (Task-Schicht, Raumklima,
   Konten) neu gemessen am 2026-12-16
 - **Phase:** 1 (M1, Issue #64, Folge von #46)
-- **Ergänzt durch:** 0053 (Vorrang und Wiedervorlage vor der Schicht)
+- **Ergänzt durch:** 0053 (Vorrang und Wiedervorlage vor der Schicht), Nachtrag
+  zu #190 (Warten auf jedes belegte Objekt)
 
 ## Kontext
 
@@ -73,7 +74,7 @@ Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
   belegt, merkt sich die Bewertung, wann der andere Agent fertig ist. Bleibt der
   Agent untätig, wacht er spätestens dann auf statt nach 10–60 Minuten.
   - Das gilt nur für diesen Fall. Alle anderen Leerlaufzeiten bleiben
-    unverändert.
+    unverändert. (Überholt, siehe Nachtrag zu #190.)
   - Die Weckzeit ist das Ende der laufenden Interaktion, also vorab bekannt
     und deterministisch. Das passt zu #61, Frage 25: Wecker und Weckreiz
     bleiben vorab berechnet.
@@ -85,13 +86,13 @@ Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
   sitzt in `score_task` und gilt damit für Ein-Schritt-Tasks wie vorher
   (Tags und Werbung der Interaktion) und für zusammengesetzte Tasks mit dem
   Tag `morning` in `allowed_in` (Werbung des Tasks), wie der Schlafbonus.
-  - Gewartet wird nur auf Ein-Schritt-Tasks (`score_agent`, belegter Slot mit
-    `SlotOccupied`). Einen zusammengesetzten Task mit belegtem Ziel schätzt
-    `estimate_step` nicht; er fällt wie bisher heraus. Gründe: Nur der erste
-    `Interact`-Schritt auf oberster Ebene konkurriert in der Aktionswahl um
-    einen Slot, ein belegtes späteres Ziel kann bei der geschätzten Ankunft
-    längst frei sein, und Warten innerhalb eines Tasks ist Sache von `Queue`
-    (2.2, #48).
+  - (Überholt, siehe Nachtrag zu #190.) Gewartet wird nur auf
+    Ein-Schritt-Tasks (`score_agent`, belegter Slot mit `SlotOccupied`). Einen
+    zusammengesetzten Task mit belegtem Ziel schätzt `estimate_step` nicht; er
+    fällt wie bisher heraus. Gründe: Nur der erste `Interact`-Schritt auf
+    oberster Ebene konkurriert in der Aktionswahl um einen Slot, ein belegtes
+    späteres Ziel kann bei der geschätzten Ankunft längst frei sein, und
+    Warten innerhalb eines Tasks ist Sache von `Queue` (2.2, #48).
   - In `tasks.ron` gibt es noch keinen zusammengesetzten Task, den Bewohner
     selbst wählen. Das Verhalten hängt an dieser Entscheidung deshalb noch
     nicht.
@@ -320,3 +321,98 @@ Aussage oben gilt dann nicht.
 Test: `low_hygiene_wakes_sleeper_for_night_shower`. Seeds 1–3, Rentner mit
 Hygiene 18 im Bett: Er wacht zwischen 02:00 und 04:00 auf, duscht und schläft
 weiter. Höchstens 30 Minuten liegt er unter 10.
+
+## Nachtrag: Warten auf jedes belegte Objekt (Issue #190, 2026-12-24)
+
+**Befund.** Das Warten galt nur für belegte Objekte mit Morgenbonus, also die
+Dusche. War die Toilette oder der Herd belegt oder etwas nur reserviert, döste
+der Bewohner 10–60 Minuten; seit Notiz 0053 sind es vor der Schicht 5. In der
+Freizeit ging er stattdessen zum nächsten freien Objekt, der Handwerker 27
+Minuten zur Werkstatt (Notiz 0028).
+
+**Entscheidung.** Vorläufig, Frage an Peter.
+
+- **Freiwerden schätzen.** Fehlt einem Kandidaten nur der freie Slot, bleibt er
+  mit `free_at` in der Bewertung: ein Tick nach dem Ende der Interaktion oder,
+  bei einer Reservierung, nach der Ankunft des anderen. Dann steht das Ende
+  fest, und wer noch wartet, wacht dazu ein zweites Mal auf. Das gilt auch für
+  Tasks mit mehreren Schritten wie `food.cook`.
+- **Morgenroutine.** Untätige wachen auf, sobald das erste Objekt im Haus frei
+  wird, das einem spürbaren Bedürfnis abhilft, auch ohne Schicht. Für
+  entfernte Plätze gilt das nicht: Im Versuch brachen sonst mehr
+  Frühstücke in der Bäckerei ab (529 → 768).
+- **Warten statt weggehen, zu jeder Zeit.** Gibt es denselben Task woanders frei,
+  ist der Bewohner dort aber nicht früher am Ziel als nach dem Warten, tritt
+  das belegte Objekt an die Stelle des entfernten. Es nimmt mit seinem Score am
+  Wurf teil. Gewinnt es, ist der Bewohner bis zum Freiwerden untätig.
+- **Kein Vorrang für Beschäftigte** vor Mitbewohnern. Wer zuerst entscheidet,
+  bekommt das Objekt.
+- Die 5 Minuten aus Notiz 0053 bleiben als Obergrenze.
+- Kein neuer Zustand: `free_at` steht nur in der Bewertung und im
+  Entscheidungsprotokoll. Die Weckzeit ist vorab bekannt.
+
+**Verworfen.**
+
+- **Das entfernte Objekt ersatzlos streichen** (erste Fassung): Ein Verkäufer
+  mit Durst 0 sah nach Feierabend fern, weil sein heimischer Hahn wegfiel und
+  der Personalhahn belegt war („gebraucht 3“, Seed 7 rot).
+- **Nur im selben Haus warten:** Vom Kiosk aus fuhr der Handwerker weiter zur
+  Werkstatt.
+- **Feste Wartezeit oder Wegstrafe:** wäre eine neue Konstante. Der Vergleich der
+  Ankunftszeiten braucht keine.
+
+**Messung.** Vorher ist main 269799c. 360 Läufe über 56 Tage: `mini` mit den
+Seeds 1–216 und sechs Szenarien mit gebrauchten Objekten (144 Läufe: „gebraucht
+1–4“ aus Notiz 0028 und die beiden aus dem Issue).
+
+| | vorher | nachher |
+| --- | ---: | ---: |
+| Rote Läufe | 3 | 3 |
+| Freizeitfahrten zur Werkstatt | 910 | 0 |
+| Schlaf je Bewohner und Tag | 14,714 h | 14,717 h |
+| Schichten mit Hunger unter 20 beim Beginn | 136 | 69 |
+| Minuten unter 10: Hunger | 2190 | 1670 |
+| Minuten unter 10: Hygiene | 14 830 | 14 460 |
+| Minuten unter 10: Blase | 370 | 280 |
+| Minuten unter 10: Durst | 2390 | 3960 |
+| Kleinster Schichtanteil Bäcker | 92,5 % | 96,0 % |
+| Kleinster Schichtanteil Handwerker | 98,6 % | 98,7 % |
+| Kleinster Schichtanteil Pendler | 93,8 % | 93,9 % |
+| Kleinster Schichtanteil Verkäufer | 93,9 % | 94,4 % |
+
+- **Die Zahl der roten Läufe sinkt nicht.** Die Fälle aus dem Issue waren schon
+  seit Notiz 0053 grün. Rot sind jetzt andere Seeds:
+  - `mini` Seed 13, Tag 38, Pendler, Hunger: Toilette und Dusche gewinnen den
+    Wurf vor dem Kochen. Danach kochen zwei Mitbewohner nacheinander. Um 07:07
+    ist der Herd frei, bis zum Aufbruch um 07:31 passt Kochen nicht mehr.
+  - Gebraucht (Issue) 1, Seed 17, Tag 11, Handwerker, Hunger: dasselbe. Ein
+    Mitbewohner kommt eine Minute früher an den Herd, frei wird er um 06:33,
+    Aufbruch ist um 07:00.
+  - `mini` Seed 182, Tag 32, Pendler, Hygiene: Die Dusche ist bis 06:58 belegt.
+    Um 06:57 geht er in der Bäckerei frühstücken und kommt zu spät zurück.
+
+  In den ersten beiden geht dem Verstoß weiter ein belegter Herd mit Leerlauf
+  voraus. Genaueres Aufwachen hilft dort nicht, nur ein Vorrang oder eine
+  andere Mahlzeit.
+- **Durst unter 10 kommt öfter vor**, in 135 statt 106 Läufen, meist beim Bäcker.
+  Kein Lauf ist deshalb rot. In 72 Läufen mit Protokoll hatte keiner der
+  Betroffenen in den drei Stunden davor auf den Hahn gewartet; in den
+  durchgesehenen Fällen war er frei, und der Wurf fiel auf die Arbeit. Früher
+  gingen Bäcker und Verkäufer in diesen Läufen 229-mal in der Schicht zu einem
+  entfernten Hahn, jetzt nie. Ob das die Ursache ist, ist nicht geklärt.
+- `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage` und
+  `heizung_reparatur`, Seeds 1–36: vorher und nachher alle grün. `last_300`,
+  Seeds 1–3: 20,7 s → 21,1 s, 0,2 % weniger Schritte.
+- Snapshot des Bäckers: gleich bis Tag 2, 10:35. Um 06:51 wartet ein Pendler auf
+  den Herd und kocht um 06:55 statt 06:56; danach fallen die Würfe anders.
+
+**Fragen an Peter.**
+
+1. Soll das Warten für alle belegten Objekte gelten? Empfehlung: ja.
+2. Sollen Beschäftigte am Herd und im Bad Vorrang bekommen? Empfehlung: nein,
+   es betrifft 2 von 360 Läufen.
+
+Tests in `ai/tests.rs`: `occupied_morning_toilet_is_awaited`,
+`reserved_morning_toilet_is_awaited`, `occupied_stove_is_awaited_in_the_morning`,
+`two_waiters_take_turns_with_and_without_fast_path`,
+`craftsman_waits_at_home_instead_of_driving_to_the_workshop`.
