@@ -5,7 +5,8 @@
 - **Phase:** 2 (M2, Aufgabe 2.3, Issue #49)
 - **Ergänzt durch:** 0026 (Bestand aus Startbestand, Lieferung und Backen
   statt `restock_on_demand`; letzter Einlass und „heute geschlossen“;
-  Ladenschluss löst `ShopClosing` aus)
+  Ladenschluss löst `ShopClosing` aus), 0046 (lose Gegenstände, Größen,
+  Handplätze und begrenzte Tasche, herrenlose Posten)
 
 ## Kontext
 
@@ -567,4 +568,4 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   - Einkauf als Haushaltsaufgabe und Kochen mit Vorrat (2.6),
     Lieferungen und Bestände (2.5), lose Gegenstände und Pfand (2.15).
     *Nachtrag:* Lieferungen und Bestände sind mit Notiz 0026 (#51)
-    umgesetzt.
+    umgesetzt, lose Gegenstände mit Notiz 0046 (#79, Teil A).
