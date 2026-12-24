@@ -13,8 +13,7 @@ use city_core::rules::Condition;
 
 const HOUR: u64 = SimTime::TICKS_PER_HOUR;
 
-/// Erkältung mit den geplanten Werten; der echte Content enthält sie noch
-/// nicht.
+/// Erkältung mit festen Werten, unabhängig vom Balancing im Content.
 pub(super) fn cold() -> StatusEffectDef {
     StatusEffectDef {
         id: "cold".into(),
@@ -47,7 +46,7 @@ pub(super) fn cold() -> StatusEffectDef {
 
 pub(super) fn registry_with_cold() -> Registry {
     let mut reg = registry();
-    reg.insert_status_effect(cold()).unwrap();
+    reg.status_effects.insert("cold".into(), cold());
     reg.validate().unwrap();
     reg
 }

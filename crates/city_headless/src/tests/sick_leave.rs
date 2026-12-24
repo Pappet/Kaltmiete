@@ -1,6 +1,6 @@
 //! Krankmeldungen in den Erwartungen „Schichtzeit“ und „Öffnungszeit“ (Issue
-//! #57). Die Erkältung steht noch nicht im Content; die Tests fügen sie ein und
-//! setzen sie selbst.
+//! #57). Die Tests ersetzen die Erkältung aus dem Content durch eine, die nur sie
+//! selbst setzen.
 
 use super::*;
 use city_content::{IntensityDef, StatusEffectDef, StatusEnd, StatusTrigger};
@@ -9,8 +9,9 @@ use city_sim::day_plan::BlockKind;
 /// Erkältung, die im Lauf weder schwankt noch endet und nur durch Tests beginnt.
 fn registry_with_cold() -> Registry {
     let mut registry = registry();
-    registry
-        .insert_status_effect(StatusEffectDef {
+    registry.status_effects.insert(
+        "cold".into(),
+        StatusEffectDef {
             id: "cold".into(),
             name: "Erkältung".into(),
             trigger: StatusTrigger::ColdExposure {
@@ -36,8 +37,8 @@ fn registry_with_cold() -> Registry {
             utility_by_tag: BTreeMap::new(),
             work_quality: -0.3,
             sick_leave_from: Some(0.7),
-        })
-        .unwrap();
+        },
+    );
     registry
 }
 

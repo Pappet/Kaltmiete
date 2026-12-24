@@ -23,7 +23,7 @@ fn late_registry(start: u16) -> Registry {
     reg.insert_role(late).unwrap();
     let staff = &mut reg.businesses.get_mut("bakery").unwrap().staff_roles;
     staff.push("late_baker".into());
-    reg.insert_status_effect(StatusEffectDef {
+    let cold = StatusEffectDef {
         id: "cold".into(),
         name: "Erkältung".into(),
         trigger: Trigger::ColdExposure {
@@ -49,8 +49,8 @@ fn late_registry(start: u16) -> Registry {
         utility_by_tag: BTreeMap::new(),
         work_quality: 0.0,
         sick_leave_from: Some(0.7),
-    })
-    .unwrap();
+    };
+    reg.status_effects.insert(cold.id.clone(), cold);
     reg
 }
 

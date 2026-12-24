@@ -354,8 +354,7 @@ mod tests {
     use super::*;
     use crate::goods::{findings, fixture};
 
-    /// Erkältung mit den geplanten Werten. Der ausgelieferte Content enthält
-    /// sie noch nicht.
+    /// Erkältung mit festen Werten, unabhängig vom Balancing im Content.
     fn cold() -> StatusEffectDef {
         ron::from_str(
             r#"StatusEffectDef(
@@ -372,9 +371,10 @@ mod tests {
         .unwrap()
     }
 
+    /// Content, in dem `def` den Effekt gleicher ID ersetzt.
     fn with(def: StatusEffectDef) -> Registry {
         let mut reg = fixture();
-        reg.insert_status_effect(def).unwrap();
+        reg.status_effects.insert(def.id.clone(), def);
         reg
     }
 
