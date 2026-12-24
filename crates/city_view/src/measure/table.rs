@@ -49,6 +49,14 @@ impl Header {
         if !self.shadows {
             why.push("ohne Schatten");
         }
+        // Kästen sind billiger als Modelle.
+        let boxes = |(s, r): &Row| {
+            let r = r.as_ref().ok().filter(|_| s.gate);
+            r.is_some_and(|r| r.models.is_none_or(|(loaded, wanted)| loaded < wanted))
+        };
+        if rows.iter().any(boxes) {
+            why.push("Möbel als Kästen");
+        }
         if rows.iter().any(small) {
             why.push("kleiner als 1920×1080");
         }
@@ -201,6 +209,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
          - Licht {}\n\
+         - Möbel: {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
         head.date,
@@ -216,6 +225,10 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         } else {
             "fest"
         },
+        distinct(rows, |r| match r.models {
+            Some((loaded, wanted)) => format!("Modelle ({loaded} von {wanted} Typen)"),
+            None => "Kästen".into(),
+        }),
         if head.msaa == 1 {
             "aus".into()
         } else {
@@ -270,6 +283,7 @@ pub(super) mod tests {
             refresh_hz: Some(120.0),
             unfocused: false,
             invalid: None,
+            models: Some((18, 18)),
         }
     }
 
@@ -379,6 +393,30 @@ pub(super) mod tests {
             let summary = format!("zählt nicht für das Gate {why}.**");
             assert!(text.contains(&summary), "{text}");
             assert!((0..4).all(|i| row(&text, i).contains("| zählt nicht |")));
+        }
+    }
+
+    /// Kästen sind billiger: Auch ein einziges fehlendes Modell zählt nicht. Die Tabelle
+    /// sagt immer, was gemessen ist.
+    #[test]
+    fn kaesten_zaehlen_nicht() {
+        let text = table(&head(), &rows([90.0; 5]));
+        assert!(
+            text.contains("- Möbel: Modelle (18 von 18 Typen)\n"),
+            "{text}"
+        );
+        for (models, what) in [
+            (None, "- Möbel: Kästen\n"),
+            (Some((17, 18)), "- Möbel: Modelle (17 von 18 Typen)\n"),
+        ] {
+            let mut all = rows([90.0; 5]);
+            for (_, row) in &mut all {
+                row.as_mut().unwrap().models = models;
+            }
+            let text = table(&head(), &all);
+            assert!(text.contains(what), "{text}");
+            let summary = "zählt nicht für das Gate (Möbel als Kästen).**";
+            assert!(text.contains(summary), "{text}");
         }
     }
 

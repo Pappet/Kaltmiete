@@ -44,7 +44,7 @@ rmp-serde = "1.3"
 zstd = "0.13"
 rand_chacha = "0.10"
 thiserror = "2"
-gltf = { version = "1.4", features = ["extras", "names"] }
+gltf = { version = "1.4", features = ["extras", "names", "KHR_materials_emissive_strength"] }
 
 # --- Profiling (nur hinter Features, siehe docs/perf/m1.md „Profil“) ---
 # Versionen wie in bevy_log 0.20.1, damit sie zur tracing-Version von

@@ -239,6 +239,9 @@ pub struct SceneResult {
     /// Das Fenster bekam nie den Fokus.
     pub unfocused: bool,
     pub invalid: Option<Invalid>,
+    /// Möbel als Modelle: (gelesene, im Content genannte Typen); `None` mit
+    /// `--kaesten`.
+    pub models: Option<(u32, u32)>,
 }
 
 /// Warum eine Messung nicht gilt. Feste Gründe statt freiem Text: So gelangt kein

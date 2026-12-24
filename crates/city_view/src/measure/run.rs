@@ -29,6 +29,7 @@ use super::{Invalid, SceneResult, SceneView};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::frames::FrameTimes;
+use crate::models::ModelSet;
 use crate::player::Player;
 
 /// Exit-Code nach `Esc` oder geschlossenem Fenster.
@@ -219,8 +220,8 @@ impl Run {
             .then_some(Invalid::NotFullscreen { screen })
     }
 
-    /// `None`, solange die Messung läuft. `adapter` und Bildwiederholrate trägt
-    /// der Aufrufer ein.
+    /// `None`, solange die Messung läuft. `adapter`, Bildwiederholrate und
+    /// Modelle trägt der Aufrufer ein.
     fn result(&self) -> Option<SceneResult> {
         let stats = self.times.stats().filter(|_| self.phase == Phase::Done)?;
         let frames = stats.frames as f32;
@@ -239,6 +240,7 @@ impl Run {
             refresh_hz: None,
             unfocused: self.unfocused,
             invalid: self.invalid,
+            models: None,
         })
     }
 }
@@ -402,7 +404,7 @@ fn drive(
     time: Res<Time<Real>>,
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
-    adapter: Option<Res<RenderAdapterInfo>>,
+    (adapter, models): (Option<Res<RenderAdapterInfo>>, Res<ModelSet>),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -442,6 +444,7 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
+    result.models = models.count();
     if let Some(info) = adapter {
         result.gpu.clone_from(&info.name);
         result.driver = format!("{} {}", info.driver, info.driver_info);
@@ -914,6 +917,7 @@ mod tests {
             .insert_resource(Clockwork::new(TimeScale::X1))
             .insert_resource(Player::at(START_FOOT, START_YAW))
             .init_resource::<TickSpent>()
+            .init_resource::<ModelSet>()
             .init_resource::<CurrentScene>()
             .add_plugins(MeasurePlugin {
                 measure: Measure {

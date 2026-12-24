@@ -21,6 +21,8 @@
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
+//! Möbel erscheinen als Modelle aus `assets/` ([`models`]), ohne GLB oder mit
+//! `--kaesten` als Kästen.
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
@@ -45,6 +47,7 @@ mod keys;
 mod light;
 mod locks;
 mod measure;
+mod models;
 mod player;
 mod recorder;
 mod shots;
@@ -80,6 +83,7 @@ use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use measure::run::MeasurePlugin;
+use models::ModelSet;
 use recorder::{Recorder, RecorderPlugin};
 
 /// Startparameter für `setup`.
@@ -89,22 +93,35 @@ struct Start {
     cam: CamPoint,
 }
 
-/// Content-Verzeichnis: `--content`, sonst `content` im Workspace (damit
-/// `cargo run -p city_view` aus jedem Verzeichnis läuft), sonst `content`.
-fn content_dir(args: &Args) -> PathBuf {
-    if let Some(dir) = &args.content {
+/// Verzeichnis aus der Option, sonst `name` im Workspace (damit
+/// `cargo run -p city_view` aus jedem Verzeichnis läuft), sonst `name`.
+fn data_dir(given: &Option<PathBuf>, name: &str) -> PathBuf {
+    if let Some(dir) = given {
         return dir.clone();
     }
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    if workspace.is_dir() {
-        workspace
-    } else {
-        PathBuf::from("content")
-    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = workspace.join(name);
+    if dir.is_dir() { dir } else { name.into() }
 }
 
-/// Content, Szenario und Simulation laden und bis `start` vorspulen.
+fn content_dir(args: &Args) -> PathBuf {
+    data_dir(&args.content, "content")
+}
+
+/// Wie [`load_with`], alle Möbel als Kästen: Kein Test hängt davon ab, ob in `assets/`
+/// gerade GLBs liegen.
+#[cfg(test)]
 fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef), String> {
+    load_with(args, start, |_| ModelSet::default())
+        .map(|(content, sim, def, _)| (content, sim, def))
+}
+
+/// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
+fn load_with(
+    args: &Args,
+    start: SimTime,
+    models: impl FnOnce(&Registry) -> ModelSet,
+) -> Result<(Content, SimWorld, ScenarioDef, ModelSet), String> {
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
@@ -140,7 +157,8 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
         return Err(missing());
     };
     let geometry = city_graybox::nav_geometry(def, plan, &gb, &furnishing);
-    let layout = layout.with_nav(&geometry, &furnishing);
+    let models = models(&registry);
+    let layout = layout.with_nav_on(&geometry, &furnishing, |p, at| models.surface(p, at));
     sim.set_nav(Arc::new(GridBackend), geometry)
         .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
     let t0 = std::time::Instant::now();
@@ -166,6 +184,7 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
         },
         sim,
         scenario,
+        models,
     ))
 }
 
@@ -251,7 +270,11 @@ fn main() -> ExitCode {
         Some(s) => s.shots[0].at,
         None => measure::run::load_time(&args),
     };
-    let (content, mut sim, scenario) = match load(&args, start) {
+    let models = |registry: &Registry| match args.boxes {
+        true => ModelSet::default(),
+        false => ModelSet::load(registry, &data_dir(&args.assets, "assets")),
+    };
+    let (content, mut sim, scenario, models) = match load_with(&args, start, models) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -449,6 +472,7 @@ fn main() -> ExitCode {
         // Radeon 890M; für die Graubox reicht die Auflösung.
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
+        .insert_resource(models)
         .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
         .insert_resource(clock)

@@ -1,0 +1,587 @@
+//! Möbelmodelle aus `assets/` (Issue #207, Notiz 0054).
+//!
+//! `ObjectType::model` nennt je Objekttyp ein GLB. [`ModelSet::load`] liest sie beim
+//! Start, bevor Bevy läuft: Aufnahmen und Messungen müssen auf nichts warten. Fehlt
+//! eine Datei oder ist sie defekt, bleibt der Typ ein Kasten
+//! ([`crate::furniture`]). [`merge`] stellt die Modelle an ihre Pose und fasst sie je
+//! (Gebäude, Stockwerk, Oberfläche) zu einem Mesh zusammen. Das Raumlicht hängt an den
+//! Ecken ([`LightMap::uv`]), deshalb kann kein Mesh zweimal gebraucht werden.
+//!
+//! Gelesen werden Dreiecke mit Lage, Normale und einfarbigem Material, wie Sculta sie
+//! schreibt. Texturen, ausgelagerte Puffer und Animationen kennt der Leser nicht.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use bevy::{
+    asset::RenderAssetUsages,
+    light::NotShadowCaster,
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+};
+use city_content::Registry;
+use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_graybox::lit::Facing;
+use city_graybox::{Furnishing, Placement};
+use gltf::accessor::{DataType, Dimensions};
+
+use crate::furniture::{FurnitureItem, FurnitureView};
+use crate::graybox::ViewCut;
+use crate::light::LightMap;
+
+/// So tief darf ein Baum aus Knoten sein; die Crate `gltf` prüft nicht auf Kreise.
+const MAX_DEPTH: usize = 32;
+/// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
+/// nicht zu Kollider und Platzierung.
+const FIT_TOLERANCE: f32 = 0.01;
+
+/// Oberfläche eines Teils, alle Farben linear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    pub color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    /// Eigenes Leuchten, Stärke eingerechnet.
+    pub glow: [f32; 3],
+    pub see_through: bool,
+    pub double_sided: bool,
+}
+
+/// Sortierbare Form einer [`Surface`]: Gleiche Oberflächen verschiedener Modelle fallen
+/// zusammen.
+type SurfaceKey = [u32; 11];
+
+impl Surface {
+    fn key(&self) -> SurfaceKey {
+        let [r, g, b, a] = self.color.map(f32::to_bits);
+        let [x, y, z] = self.glow.map(f32::to_bits);
+        [
+            u32::from(self.see_through),
+            r,
+            g,
+            b,
+            a,
+            self.metallic.to_bits(),
+            self.roughness.to_bits(),
+            x,
+            y,
+            z,
+            u32::from(self.double_sided),
+        ]
+    }
+
+    fn glows(&self) -> bool {
+        self.glow.iter().any(|&c| c > 0.0)
+    }
+
+    /// Material im Raumlicht. Leuchtendes bleibt, wie es ist: Dort trägt `emissive`
+    /// schon das eigene Licht.
+    fn material(&self, light: &LightMap) -> StandardMaterial {
+        let [r, g, b, a] = self.color;
+        let [x, y, z] = self.glow;
+        let material = StandardMaterial {
+            base_color: LinearRgba::new(r, g, b, a).into(),
+            metallic: self.metallic,
+            perceptual_roughness: self.roughness,
+            emissive: LinearRgba::rgb(x, y, z),
+            alpha_mode: match self.see_through {
+                true => AlphaMode::Blend,
+                false => AlphaMode::Opaque,
+            },
+            double_sided: self.double_sided,
+            cull_mode: StandardMaterial::default()
+                .cull_mode
+                .filter(|_| !self.double_sided),
+            ..default()
+        };
+        match self.glows() {
+            true => material,
+            false => light.lit(material),
+        }
+    }
+}
+
+/// Teil eines Modells mit einer Oberfläche, im System des Objekts: Boden bei 0,
+/// Vorderseite +Z.
+#[derive(Clone, Debug)]
+struct Part {
+    surface: Surface,
+    positions: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+}
+
+/// Ein gelesenes Modell.
+#[derive(Clone, Debug)]
+pub struct Model {
+    parts: Vec<Part>,
+}
+
+impl Model {
+    /// Liest ein GLB. Der Fehler sagt, was daran nicht stimmt.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let file = gltf::Gltf::from_slice(bytes).map_err(|e| format!("kein lesbares GLB: {e}"))?;
+        let scene = file.default_scene().or_else(|| file.scenes().next());
+        let scene = scene.ok_or("keine Szene")?;
+        let blob = file.blob.as_deref().unwrap_or_default();
+        let mut parts = Vec::new();
+        for node in scene.nodes() {
+            read_node(&node, Mat4::IDENTITY, 0, blob, &mut parts)?;
+        }
+        if parts.is_empty() {
+            return Err("keine Dreiecke".into());
+        }
+        Ok(Self { parts })
+    }
+
+    /// Hüllquader (kleinste und größte Ecke).
+    pub fn hull(&self) -> [Vec3; 2] {
+        let points = self.parts.iter().flat_map(|p| &p.positions);
+        points.fold([Vec3::MAX, Vec3::MIN], |[min, max], &p| {
+            [min.min(p), max.max(p)]
+        })
+    }
+
+    /// Höhe der obersten Fläche senkrecht über `at` (x, z); `None` neben dem Modell.
+    pub fn top_at(&self, at: Vec2) -> Option<f32> {
+        let tops = self.parts.iter().flat_map(|part| {
+            part.triangles.iter().filter_map(|t| {
+                let [a, b, c] = t.map(|i| part.positions[i as usize]);
+                let flat = |v: Vec3| Vec2::new(v.x, v.z);
+                let (u, v, w) = (flat(b) - flat(a), flat(c) - flat(a), at - flat(a));
+                let area = u.perp_dot(v);
+                // Senkrecht stehende Flächen tragen niemanden.
+                if area.abs() < 1e-9 {
+                    return None;
+                }
+                let (s, t) = (w.perp_dot(v) / area, u.perp_dot(w) / area);
+                let inside = s >= -1e-4 && t >= -1e-4 && s + t <= 1.0 + 1e-4;
+                inside.then_some(a.y + s * (b.y - a.y) + t * (c.y - a.y))
+            })
+        });
+        tops.reduce(f32::max)
+    }
+}
+
+fn read_node(
+    node: &gltf::Node,
+    parent: Mat4,
+    depth: usize,
+    blob: &[u8],
+    out: &mut Vec<Part>,
+) -> Result<(), String> {
+    if depth >= MAX_DEPTH {
+        return Err(format!("mehr als {MAX_DEPTH} Knoten ineinander"));
+    }
+    let to_object = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    for primitive in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
+        let name = node.name().unwrap_or("ohne Namen");
+        let part = read_part(&primitive, to_object, blob);
+        out.push(part.map_err(|e| format!("Teil `{name}`: {e}"))?);
+    }
+    for child in node.children() {
+        read_node(&child, to_object, depth + 1, blob, out)?;
+    }
+    Ok(())
+}
+
+fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Result<Part, String> {
+    if primitive.mode() != gltf::mesh::Mode::Triangles {
+        return Err("besteht nicht aus Dreiecken".into());
+    }
+    let vectors = |semantic, name: &str| -> Result<Vec<Vec3>, String> {
+        let accessor = primitive.get(&semantic).ok_or(format!("ohne {name}"))?;
+        read_vectors(&accessor, blob).map_err(|e| format!("{name}: {e}"))
+    };
+    let mut positions = vectors(gltf::Semantic::Positions, "Positionen")?;
+    let mut normals = vectors(gltf::Semantic::Normals, "Normalen")?;
+    if positions.len() != normals.len() {
+        return Err("verschieden viele Positionen und Normalen".into());
+    }
+    let count = u32::try_from(positions.len()).map_err(|_| "zu viele Ecken")?;
+    let indices = match primitive.indices() {
+        Some(accessor) => read_indices(&accessor, blob).map_err(|e| format!("Indizes: {e}"))?,
+        None => (0..count).collect(),
+    };
+    if indices.is_empty() || !indices.len().is_multiple_of(3) {
+        return Err("keine ganzen Dreiecke".into());
+    }
+    if let Some(i) = indices.iter().find(|&&i| i >= count) {
+        return Err(format!("Index {i} bei {count} Ecken"));
+    }
+    let flat = Mat3::from_mat4(to_object);
+    if flat.determinant().abs() < 1e-12 {
+        return Err("Knoten staucht das Teil auf null".into());
+    }
+    let turn = flat.inverse().transpose();
+    for (p, n) in positions.iter_mut().zip(&mut normals) {
+        *p = to_object.transform_point3(*p);
+        *n = (turn * *n).normalize_or(Vec3::Y);
+        if !p.is_finite() || !n.is_finite() {
+            return Err("Ecke ohne endliche Lage oder Normale".into());
+        }
+    }
+    let mut triangles = indices.as_chunks::<3>().0.to_vec();
+    if flat.determinant() < 0.0 {
+        // Gespiegelt läge die Vorderseite sonst innen.
+        triangles.iter_mut().for_each(|t| t.swap(1, 2));
+    }
+    Ok(Part {
+        surface: read_surface(&primitive.material())?,
+        positions,
+        normals,
+        triangles,
+    })
+}
+
+fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
+    let pbr = material.pbr_metallic_roughness();
+    let textured = pbr.base_color_texture().is_some()
+        || pbr.metallic_roughness_texture().is_some()
+        || material.emissive_texture().is_some();
+    if textured {
+        return Err("hat eine Textur, das kann die Ansicht nicht".into());
+    }
+    let strength = material.emissive_strength().unwrap_or(1.0);
+    Ok(Surface {
+        color: pbr.base_color_factor(),
+        metallic: pbr.metallic_factor(),
+        roughness: pbr.roughness_factor(),
+        glow: material.emissive_factor().map(|c| c * strength),
+        see_through: material.alpha_mode() == gltf::material::AlphaMode::Blend,
+        double_sided: material.double_sided(),
+    })
+}
+
+/// Bytes je Element eines Accessors. Die Leser der Crate `gltf` prüfen die Grenzen nicht
+/// alle und brechen bei defekten Dateien mit einer Panik ab.
+fn elements<'a>(
+    accessor: &gltf::Accessor,
+    blob: &'a [u8],
+) -> Result<impl Iterator<Item = &'a [u8]> + use<'a>, String> {
+    if accessor.sparse().is_some() {
+        return Err("dünn besetzt, das kann die Ansicht nicht".into());
+    }
+    let view = accessor.view().ok_or("ohne Daten")?;
+    if !matches!(view.buffer().source(), gltf::buffer::Source::Bin) {
+        return Err("Daten liegen nicht in der Datei".into());
+    }
+    let size = accessor.size();
+    let stride = view.stride().unwrap_or(size);
+    if stride < size {
+        return Err("Elemente überlappen".into());
+    }
+    let count = accessor.count();
+    let data = (|| {
+        let view = blob.get(view.offset()..view.offset().checked_add(view.length())?)?;
+        let len = count
+            .checked_sub(1)?
+            .checked_mul(stride)?
+            .checked_add(size)?;
+        view.get(accessor.offset()..accessor.offset().checked_add(len)?)
+    })();
+    let data = data.ok_or("Daten reichen über den Puffer hinaus")?;
+    Ok(data.chunks(stride).map(move |chunk| &chunk[..size]))
+}
+
+fn read_vectors(accessor: &gltf::Accessor, blob: &[u8]) -> Result<Vec<Vec3>, String> {
+    if (accessor.data_type(), accessor.dimensions()) != (DataType::F32, Dimensions::Vec3) {
+        return Err("keine drei Kommazahlen je Ecke".into());
+    }
+    let number = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let vector = |b: &[u8]| Vec3::new(number(b), number(&b[4..]), number(&b[8..]));
+    Ok(elements(accessor, blob)?.map(vector).collect())
+}
+
+fn read_indices(accessor: &gltf::Accessor, blob: &[u8]) -> Result<Vec<u32>, String> {
+    let index: fn(&[u8]) -> u32 = match (accessor.data_type(), accessor.dimensions()) {
+        (DataType::U8, Dimensions::Scalar) => |b| u32::from(b[0]),
+        (DataType::U16, Dimensions::Scalar) => |b| u32::from(u16::from_le_bytes([b[0], b[1]])),
+        (DataType::U32, Dimensions::Scalar) => |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        _ => return Err("keine ganzen Zahlen".into()),
+    };
+    Ok(elements(accessor, blob)?.map(index).collect())
+}
+
+/// Modelle je Objekttyp. Leer (`--kaesten`, Tests) sind alle Möbel Kästen.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct ModelSet {
+    by_type: BTreeMap<String, Arc<Model>>,
+    /// Typen, für die der Content ein Modell nennt; `None` ohne Leseversuch.
+    wanted: Option<u32>,
+}
+
+/// Was beim Lesen auffiel.
+#[derive(Debug, Default, PartialEq)]
+struct Report {
+    /// Typen ohne Datei.
+    missing: Vec<String>,
+    /// Defekte Dateien mit Grund.
+    broken: Vec<String>,
+    /// Modelle, die nicht zur Grundfläche passen.
+    misfits: Vec<String>,
+}
+
+impl ModelSet {
+    /// Liest die Modelle aller Objekttypen aus `dir` und meldet auf stderr, was fehlt.
+    /// Das Log von Bevy gibt es hier noch nicht.
+    pub fn load(registry: &Registry, dir: &Path) -> Self {
+        let (set, report) = Self::read(registry, |model| match std::fs::read(dir.join(model)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            other => other.map(Some).map_err(|e| e.to_string()),
+        });
+        for line in report.broken.iter().chain(&report.misfits) {
+            eprintln!("Modell {line}");
+        }
+        let (loaded, wanted) = set.count().unwrap_or_default();
+        if loaded < wanted {
+            eprintln!("Modelle: {loaded} von {wanted} Typen, die übrigen als Kästen");
+        }
+        if !report.missing.is_empty() {
+            eprintln!(
+                "Ohne GLB in {}: {}. ./scripts/build-assets.sh baut sie.",
+                dir.display(),
+                report.missing.join(", ")
+            );
+        }
+        set
+    }
+
+    /// Wie [`Self::load`]; `file` liefert die Bytes zu einem Pfad aus dem Content,
+    /// `None` ohne Datei.
+    fn read(
+        registry: &Registry,
+        file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
+    ) -> (Self, Report) {
+        let mut files: BTreeMap<&str, Result<Option<Arc<Model>>, String>> = BTreeMap::new();
+        let (mut set, mut report) = (Self::default(), Report::default());
+        let mut wanted = 0;
+        for (id, object) in registry.objects.iter().filter(|(_, o)| !o.model.is_empty()) {
+            wanted += 1;
+            let path = object.model.as_str();
+            let known = files.contains_key(path);
+            let model = files.entry(path).or_insert_with(|| {
+                let bytes = file(path)?;
+                bytes.map(|b| Model::read(&b).map(Arc::new)).transpose()
+            });
+            match model {
+                Ok(Some(model)) => {
+                    if let Some(misfit) = object.footprint.and_then(|f| misfit(model, &f)) {
+                        report.misfits.push(format!("{id}: {misfit}"));
+                    }
+                    set.by_type.insert(id.to_string(), model.clone());
+                }
+                Ok(None) => report.missing.push(id.to_string()),
+                Err(_) if known => {}
+                Err(e) => report.broken.push(format!("{path}: {e}")),
+            }
+        }
+        set.wanted = Some(wanted);
+        (set, report)
+    }
+
+    /// (gelesene Modelle, Typen mit Modell im Content); `None` mit `--kaesten`.
+    pub fn count(&self) -> Option<(u32, u32)> {
+        Some((self.by_type.len() as u32, self.wanted?))
+    }
+
+    fn of(&self, p: &Placement) -> Option<&Model> {
+        self.by_type.get(&p.object_type).map(Arc::as_ref)
+    }
+
+    /// Möbel ohne Modell: nur sie zeichnet [`crate::furniture`] als Kasten.
+    pub fn leftover_boxes(&self, furn: &Furnishing) -> Furnishing {
+        let mut furn = furn.clone();
+        furn.boxes
+            .retain(|b| !self.by_type.contains_key(&b.object_type));
+        furn
+    }
+
+    /// Fläche des Modells senkrecht über einem Slot-Punkt (mm, Welt), in Metern über
+    /// dem Boden: Darauf liegt, wer den Slot benutzt.
+    pub fn surface(&self, p: &Placement, [x, _, z]: [i32; 3]) -> Option<f32> {
+        let from_origin = [x - p.pose.x_mm, 0, z - p.pose.y_mm].map(mm_to_meters);
+        let back = (360 - p.pose.rot % 360) % 360;
+        let at = turn(back, from_origin.into());
+        self.of(p)?.top_at(Vec2::new(at.x, at.z))
+    }
+}
+
+/// Wie weit das Modell seitlich von der Grundfläche abweicht oder wie viel ihm oben
+/// fehlt. Höher darf es sein: Auslauf und Haltestellenschild ragen mit Absicht über
+/// ihren Kollider.
+fn misfit(model: &Model, f: &city_content::Footprint) -> Option<String> {
+    let [min, max] = model.hull();
+    let (x, z) = (f.offset.0, f.offset.1);
+    let sides = [
+        ("links", x - f.width / 2.0 - min.x),
+        ("rechts", max.x - x - f.width / 2.0),
+        ("hinten", z - f.depth / 2.0 - min.z),
+        ("vorn", max.z - z - f.depth / 2.0),
+        ("Boden", -min.y),
+    ];
+    let mut off: Vec<String> = sides
+        .iter()
+        .filter(|(_, by)| by.abs() > FIT_TOLERANCE)
+        .map(|(side, by)| format!("{side} {:+.0} mm", by * 1_000.0))
+        .collect();
+    let short = f.height - max.y;
+    if short > FIT_TOLERANCE {
+        off.push(format!("oben {:+.0} mm", -short * 1_000.0));
+    }
+    (!off.is_empty()).then(|| format!("passt nicht zur Grundfläche ({})", off.join(", ")))
+}
+
+/// Dreht um die Hochachse wie `PoseDef::rot`: gegen den Uhrzeigersinn von oben, die
+/// Vorderseite +Z zeigt bei 90° nach Osten. Tabelle statt Winkelfunktionen, damit
+/// Kanten genau auf den Achsen bleiben.
+fn turn(rot: u16, v: Vec3) -> Vec3 {
+    match rot {
+        90 => Vec3::new(v.z, v.y, -v.x),
+        180 => Vec3::new(-v.x, v.y, -v.z),
+        270 => Vec3::new(-v.z, v.y, v.x),
+        _ => v,
+    }
+}
+
+/// Blickrichtung einer schrägen Fläche für das Raumlicht: die längste Achse. Bei
+/// Gleichstand (Fasen mit 45°) entscheidet die Reihenfolge und nicht die Rundung, sonst
+/// wären zwei Dreiecke derselben Fase verschieden hell.
+fn facing(normal: Vec3) -> Facing {
+    use Facing::{Down, East, North, South, Up, West};
+    let along = |f: Facing| normal.dot(Vec3::from(f.normal().map(|n| n as f32)));
+    let mut best = Up;
+    for f in [South, North, East, West, Down] {
+        if along(f) > along(best) + 0.01 {
+            best = f;
+        }
+    }
+    best
+}
+
+/// Alle Teile eines Stockwerks mit derselben Oberfläche.
+#[derive(Clone, Debug)]
+struct Batch {
+    building: Option<String>,
+    floor: i8,
+    surface: Surface,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+impl Batch {
+    /// Hängt `part` an der Pose von `p` an, im Licht seines Raums. Ecken teilen sich
+    /// nur Dreiecke, die in dieselbe Richtung blicken.
+    fn push(&mut self, part: &Part, p: &Placement, light: &LightMap) {
+        let origin =
+            Vec3::from([p.pose.x_mm, floor_elevation_mm(p.floor), p.pose.y_mm].map(mm_to_meters));
+        let points: Vec<Vec3> = part
+            .positions
+            .iter()
+            .map(|&v| origin + turn(p.pose.rot, v))
+            .collect();
+        let mut used = vec![[None::<u32>; Facing::ALL.len()]; points.len()];
+        for t in &part.triangles {
+            let [a, b, c] = t.map(|i| turn(p.pose.rot, part.positions[i as usize]));
+            let across = (b - a).cross(c - a).normalize_or(Vec3::Y);
+            let facing = facing(across);
+            for i in t.map(|i| i as usize) {
+                let index = *used[i][facing as usize].get_or_insert_with(|| {
+                    self.positions.push(points[i].into());
+                    self.normals.push(turn(p.pose.rot, part.normals[i]).into());
+                    self.uvs.push(light.uv(Some(p.place), facing));
+                    self.positions.len() as u32 - 1
+                });
+                self.indices.push(index);
+            }
+        }
+    }
+
+    fn mesh(&mut self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            std::mem::take(&mut self.positions),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, std::mem::take(&mut self.normals))
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut self.uvs))
+        .with_inserted_indices(Indices::U32(std::mem::take(&mut self.indices)))
+    }
+}
+
+/// Alle Möbel mit Modell an ihrer Pose, zusammengefasst je (Gebäude, Stockwerk,
+/// Oberfläche).
+fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
+    let mut out: BTreeMap<(Option<&str>, i8, SurfaceKey), Batch> = BTreeMap::new();
+    for p in &furn.placements {
+        for part in models.of(p).iter().flat_map(|m| &m.parts) {
+            out.entry((p.building.as_deref(), p.floor, part.surface.key()))
+                .or_insert_with(|| Batch {
+                    building: p.building.clone(),
+                    floor: p.floor,
+                    surface: part.surface,
+                    positions: Vec::new(),
+                    normals: Vec::new(),
+                    uvs: Vec::new(),
+                    indices: Vec::new(),
+                })
+                .push(part, p, light);
+        }
+    }
+    out.into_values().collect()
+}
+
+/// Legt die Meshes aller Modelle an; ein Material je Oberfläche.
+pub fn spawn(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    (furn, models): (&Furnishing, &ModelSet),
+    light: &LightMap,
+    (view, cut): (&FurnitureView, &ViewCut),
+) {
+    let mut handles: BTreeMap<SurfaceKey, Handle<StandardMaterial>> = BTreeMap::new();
+    let batches = merge(furn, models, light);
+    let (count, mut triangles) = (batches.len(), 0);
+    for mut batch in batches {
+        triangles += batch.indices.len() / 3;
+        let material = handles
+            .entry(batch.surface.key())
+            .or_insert_with(|| materials.add(batch.surface.material(light)))
+            .clone();
+        let mesh = meshes.add(batch.mesh());
+        let item = FurnitureItem {
+            building: batch.building,
+            floor: batch.floor,
+            marker: false,
+        };
+        let place = item.building.as_deref().unwrap_or("aussen");
+        let mut entity = commands.spawn((
+            Name::new(format!("modell {place} {}", item.floor)),
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            view.visibility(cut, &item),
+            item,
+        ));
+        if batch.surface.see_through {
+            // Glas verdunkelt nicht, was dahinter steht.
+            entity.insert(NotShadowCaster);
+        }
+    }
+    if count > 0 {
+        let types = models.by_type.len();
+        info!(
+            "Modelle: {types} Typen, {count} Meshes, {} Materialien, {triangles} Dreiecke",
+            handles.len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;
