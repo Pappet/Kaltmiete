@@ -20,9 +20,9 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
 
 **Geld**
 - `city_core::Money` ist ein Betrag in ganzen Cent (`i64`), keine
-  Fließkommazahl. Prozentbeträge (Säumnisgebühr, Mietminderung) entstehen nur
-  über `Money::percent` bzw. `Money::basis_points` und werden **kaufmännisch**
-  gerundet: ab einem halben Cent vom Nullpunkt weg (0,5 → 1, −0,5 → −1). Die
+  Fließkommazahl. Anteile (Säumnisgebühr, Mietminderung) entstehen nur über
+  `Money::ratio` und die Kurzformen `Money::percent` und `Money::basis_points`
+  und werden **kaufmännisch** gerundet: ab einem halben Cent vom Nullpunkt weg (0,5 → 1, −0,5 → −1). Die
   Regel ist fest im Code, nicht im Profil.
 - `RoleDef::weekly_wage` bleibt eine Ganzzahl in Euro (`u32`) in `roles.ron`;
   `RoleDef::weekly_income` rechnet in Cent um. Die Beträge stehen nur dort.
