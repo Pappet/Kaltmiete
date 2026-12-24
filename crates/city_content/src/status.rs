@@ -1,5 +1,5 @@
 //! Status-Effekte in `content/status_effects.ron` und ihre Ladeprüfung
-//! (Issue #57, Umsetzungsplan 2.11).
+//! (Issue #57).
 //!
 //! Die Arten von Auslösern und Endbedingungen sind Enums im Code, alle Werte
 //! stehen im Content. Welcher Agent welchen Effekt hat, ist Zustand der
@@ -94,8 +94,8 @@ pub struct IntensityDef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StatusEnd {
     /// Beim Beginn gezogene Restdauer zwischen `min_hours` und `max_hours`. In
-    /// Wärme läuft sie mit `warm_percent` Prozent ab, im Schlaf kommen
-    /// `asleep_percent` Prozentpunkte dazu.
+    /// Wärme läuft sie mit `warm_percent` Prozent ab, sonst (auch in der Kälte)
+    /// mit 100. Im Schlaf kommen `asleep_percent` Prozentpunkte dazu.
     Duration {
         min_hours: f32,
         max_hours: f32,
@@ -104,6 +104,15 @@ pub enum StatusEnd {
     },
     /// Nach `hours` Spielstunden Schlaf, seit dem Beginn zusammengezählt.
     Sleep { hours: f32 },
+}
+
+/// Längste erlaubte Dauer in Spielstunden: ein Spieljahr (56 Tage).
+const MAX_HOURS: f32 = 56.0 * 24.0;
+
+/// Dauer von mindestens einem Takt (5 Spielminuten) und höchstens [`MAX_HOURS`].
+/// Kürzere lösen sofort aus, sehr große sprengen die Rechnung in Ticks.
+fn valid_hours(hours: f32) -> bool {
+    hours * 60.0 >= 5.0 && hours <= MAX_HOURS
 }
 
 fn positive(value: f32) -> bool {
@@ -142,8 +151,10 @@ impl StatusEffectDef {
                     format!("`warm_from_c` {warm_from_c} liegt unter `below_c` {below_c}"),
                 );
                 require(
-                    positive(*hours),
-                    format!("Auslösedauer {hours} h ist nicht größer als null"),
+                    valid_hours(*hours),
+                    format!(
+                        "Auslösedauer {hours} h liegt nicht zwischen 5 Minuten und {MAX_HOURS} h"
+                    ),
                 );
                 require(
                     not_negative(*recovery),
@@ -156,8 +167,10 @@ impl StatusEffectDef {
                     format!("Schwelle {below} liegt nicht in 0–100"),
                 );
                 require(
-                    positive(*hours),
-                    format!("Auslösedauer {hours} h ist nicht größer als null"),
+                    valid_hours(*hours),
+                    format!(
+                        "Auslösedauer {hours} h liegt nicht zwischen 5 Minuten und {MAX_HOURS} h"
+                    ),
                 );
             }
         }
@@ -188,9 +201,10 @@ impl StatusEffectDef {
                 ..
             } => {
                 require(
-                    positive(*min_hours) && max_hours.is_finite() && min_hours <= max_hours,
+                    valid_hours(*min_hours) && valid_hours(*max_hours) && min_hours <= max_hours,
                     format!(
-                        "ungültige Dauer ({min_hours}..={max_hours} h; erwartet > 0 und min <= max)"
+                        "ungültige Dauer ({min_hours}..={max_hours} h; erwartet min <= max, \
+                         beide zwischen 5 Minuten und {MAX_HOURS} h)"
                     ),
                 );
                 require(
@@ -199,8 +213,10 @@ impl StatusEffectDef {
                 );
             }
             StatusEnd::Sleep { hours } => require(
-                positive(*hours),
-                format!("Schlaf bis zum Ende {hours} h ist nicht größer als null"),
+                valid_hours(*hours),
+                format!(
+                    "Schlaf bis zum Ende {hours} h liegt nicht zwischen 5 Minuten und {MAX_HOURS} h"
+                ),
             ),
         }
         for (field, factors) in [
@@ -402,8 +418,18 @@ mod tests {
                 asleep_percent: 25
             }
         );
+        assert_eq!(
+            def.intensity,
+            IntensityDef {
+                start: 0.4,
+                rise_cold: 0.05,
+                fall_warm: 0.01,
+                fall_warm_asleep: 0.015,
+                min: 0.1
+            }
+        );
         assert_eq!(def.need_decay, BTreeMap::from([("energy".into(), 1.5)]));
-        assert_eq!((def.intensity.start, def.work_quality), (0.4, -0.3));
+        assert_eq!(def.work_quality, -0.3);
         assert_eq!(def.sick_leave_from, Some(0.7));
         let def = &reg.status_effects["exhaustion"];
         assert_eq!(
@@ -416,7 +442,17 @@ mod tests {
         );
         assert_eq!(def.end, StatusEnd::Sleep { hours: 6.0 });
         assert_eq!(def.utility_by_tag["sleep"], 2.0);
-        assert_eq!((def.intensity.start, def.work_quality), (1.0, -0.4));
+        assert_eq!(
+            def.intensity,
+            IntensityDef {
+                start: 1.0,
+                rise_cold: 0.0,
+                fall_warm: 0.0,
+                fall_warm_asleep: 0.0,
+                min: 0.0
+            }
+        );
+        assert_eq!(def.work_quality, -0.4);
         assert!(def.need_decay.is_empty() && def.sick_leave_from.is_none());
     }
 
@@ -461,6 +497,7 @@ mod tests {
             ("Effekt-ID", |d| d.id = " ".into()),
             ("warm_from_c", |d| trigger(d, 16.0, 8.0, 15.0, 0.5)),
             ("Auslösedauer", |d| trigger(d, 16.0, 0.0, 18.0, 0.5)),
+            ("Auslösedauer", |d| trigger(d, 16.0, 1e30, 18.0, 0.5)),
             ("recovery", |d| trigger(d, 16.0, 8.0, 18.0, -0.5)),
             ("Schwelle", |d| low_need(d, 101.0, 4.0)),
             ("Auslösedauer", |d| low_need(d, 15.0, f32::NAN)),
@@ -476,6 +513,8 @@ mod tests {
             }),
             ("ungültige Dauer", |d| duration(d, 96.0, 48.0, 125)),
             ("ungültige Dauer", |d| duration(d, 0.0, 48.0, 125)),
+            ("ungültige Dauer", |d| duration(d, 0.01, 48.0, 125)),
+            ("ungültige Dauer", |d| duration(d, 48.0, 1e30, 125)),
             ("warm_percent", |d| duration(d, 48.0, 96.0, 99)),
             ("Schlaf bis zum Ende", |d| {
                 d.end = StatusEnd::Sleep { hours: 0.0 }
