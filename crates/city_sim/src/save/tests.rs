@@ -619,6 +619,14 @@ fn shifted_places_are_translated() {
         let mut jobs = world.resource::<CraftJobs>().active.values();
         jobs.next().map(|_| ())
     });
+    // Umwege um einen gesperrten Ort sind selten, hier hat jeder einen gemerkt.
+    let avoided = place(&registry);
+    let world = early.world_mut();
+    let mut tasks = world.query::<&mut CurrentTask>();
+    assert!(tasks.iter(world).next().is_some());
+    for mut task in tasks.iter_mut(world) {
+        task.avoided.insert(avoided);
+    }
     same_names(&early);
 
     // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.
