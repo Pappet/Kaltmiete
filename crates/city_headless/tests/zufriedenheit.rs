@@ -13,7 +13,7 @@
 //!   cargo test --release -p city_headless --test zufriedenheit
 //! Die Tabellen in Notiz 0047 liefert `messung` (Aufruf dort).
 
-use city_content::{Registry, ScenarioDef, content_checksum};
+use city_content::{Expectation, Registry, ScenarioDef, content_checksum};
 use city_core::{AgentId, HouseholdId, Money, SimTime};
 use city_headless::save::{Loaded, load, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
@@ -40,6 +40,11 @@ const NOTICE_AFTER: u32 = 7;
 const NOTICE_PERIOD: u64 = 7;
 /// Startwert eines Mietverhältnisses.
 const START: u32 = 80_000;
+/// Die Sätze aus Issue #56.
+const RENT_REDUCTION: Expectation = Expectation::RentReduction {
+    heating_percent: 40,
+    other_percent: 20,
+};
 
 const fn at_eight(day: u64) -> SimTime {
     SimTime::at(day, 8, 0)
@@ -62,8 +67,20 @@ fn prepare(scenario: &ScenarioDef) -> (Registry, RunConfig) {
     (registry, RunConfig::from_scenario(scenario))
 }
 
-/// Report des Laufs, in dem alle Erwartungen gelten.
-fn clean_report(registry: &Registry, config: &RunConfig, ctx: &str) -> Report {
+/// Report des Laufs, in dem alle Erwartungen gelten, darunter `required`: Fehlte
+/// eine im Szenario, prüfte sie niemand.
+fn clean_report(
+    registry: &Registry,
+    config: &RunConfig,
+    required: &[Expectation],
+    ctx: &str,
+) -> Report {
+    for expectation in required {
+        assert!(
+            config.expectations.contains(expectation),
+            "{ctx}: {expectation:?} fehlt im Szenario"
+        );
+    }
     let report = run(config, registry).unwrap();
     let violations: Vec<_> = report.violations.iter().map(ToString::to_string).collect();
     assert!(violations.is_empty(), "{ctx}: {}", violations.join("\n"));
@@ -96,8 +113,9 @@ fn members_of(sim: &SimWorld, household: HouseholdId) -> Vec<AgentId> {
 }
 
 /// Ein gemeldeter Mangel in [`UNIT`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Flaw {
+    type_id: String,
     reported: SimTime,
     fixed: Option<SimTime>,
 }
@@ -150,8 +168,12 @@ fn observe(
             hashes.push(format!("{:016x}", sim.state_hash()));
             for defect in sim.defects().of_unit(&contract.unit) {
                 if let Some(report) = &defect.report {
-                    let (reported, fixed) = (report.reported_at, defect.fixed_at);
-                    flaws.insert(defect.id, Flaw { reported, fixed });
+                    let flaw = Flaw {
+                        type_id: defect.type_id.clone(),
+                        reported: report.reported_at,
+                        fixed: defect.fixed_at,
+                    };
+                    flaws.insert(defect.id, flaw);
                 }
             }
             if let Some(parts) = sim.satisfaction_details().0.get(&contract.id) {
@@ -183,6 +205,14 @@ fn observe(
         cool_minutes,
         before_move,
     }
+}
+
+/// Der Mangel aus dem Szenario: die am ersten Tag gemeldete Heizung. Später
+/// können durch Verschleiß andere dazukommen.
+fn scenario_flaw<'a>(seen: &'a Observed, ctx: &str) -> &'a Flaw {
+    let ours = |f: &&Flaw| f.type_id == "radiator" && f.reported.day() == 0;
+    let flaw = seen.flaws.iter().find(ours);
+    flaw.unwrap_or_else(|| panic!("{ctx}: nicht gemeldet: {:?}", seen.flaws))
 }
 
 /// Vom Haushalt ist nichts übrig, Geld und Ware bleiben erhalten.
@@ -240,7 +270,7 @@ fn notices(events: &[RentEvent]) -> Vec<(u64, u32, SimTime)> {
 fn check_neglected(seed: u64) {
     let ctx = format!("{NEGLECTED}, Seed {seed}");
     let (registry, config) = prepare(&scenario(NEGLECTED, seed));
-    let report = clean_report(&registry, &config, &ctx);
+    let report = clean_report(&registry, &config, &[RENT_REDUCTION], &ctx);
 
     // Kündigung und Auszug folgen aus der Wertereihe und liegen im Lauf.
     let values = values(&report);
@@ -264,13 +294,7 @@ fn check_neglected(seed: u64) {
     );
 
     // Gemeldet am ersten Tag, nie behoben: fünf und sieben Tage zu 40 % von 144 €.
-    assert!(
-        seen.flaws
-            .iter()
-            .any(|f| f.reported.day() == 0 && f.fixed.is_none()),
-        "{ctx}: {:?}",
-        seen.flaws
-    );
+    assert_eq!(scenario_flaw(&seen, &ctx).fixed, None, "{ctx}");
     let expected = [
         (7, Money::from_cents(41_14)),
         (14, Money::from_cents(57_60)),
@@ -325,7 +349,9 @@ fn check_neglected(seed: u64) {
 fn check_repaired(seed: u64) {
     let ctx = format!("{REPAIRED}, Seed {seed}");
     let (registry, config) = prepare(&scenario(REPAIRED, seed));
-    let report = clean_report(&registry, &config, &ctx);
+    // Ob spätere Mängel der Wohnung rechtzeitig behoben werden, prüft `RepairTime`.
+    let required = [RENT_REDUCTION, Expectation::RepairTime { max_hours: 72 }];
+    let report = clean_report(&registry, &config, &required, &ctx);
     let values = values(&report);
     assert_eq!(values.len() as u64, config.days, "{ctx}: Vertrag beendet");
     let (lowest, last) = (*values.iter().min().unwrap(), *values.last().unwrap());
@@ -345,14 +371,14 @@ fn check_repaired(seed: u64) {
     let seen = observe(&registry, &config, None, &ctx);
     assert_eq!(notices(&seen.events), [], "{ctx}");
     let flaws = &seen.flaws;
-    assert!(!flaws.is_empty(), "{ctx}: nichts gemeldet");
-    assert!(
-        flaws.iter().all(|f| f.fixed.is_some()),
-        "{ctx}: offen geblieben: {flaws:?}"
-    );
+    let radiator = scenario_flaw(&seen, &ctx);
+    assert!(radiator.fixed.is_some(), "{ctx}: offen geblieben");
     // Der Meldetag ist Tag 1, ab Tag 3 wird gemindert, der Tag der Behebung
     // zählt nicht. Dauert es länger, prüft die Erwartung „Mietminderung“.
-    let in_time = |f: &Flaw| f.fixed.unwrap().day() <= f.reported.day() + 2;
+    let in_time = |f: &Flaw| {
+        f.fixed
+            .is_some_and(|fixed| fixed.day() <= f.reported.day() + 2)
+    };
     let reductions = reductions(&seen.events);
     assert_eq!(reductions.len(), 2, "{ctx}: Zahltage");
     if flaws.iter().all(in_time) {
@@ -388,8 +414,8 @@ fn repaired_flaw_keeps_the_tenant() {
 
 /// Voller Lauf (jeder Tick) und Ereignissprung gleichen sich vom Tag vor der
 /// Kündigung bis zum Tag nach dem Auszug (Tag 10 bis 19), höchstens bis zum Ende
-/// des Szenarios. Beide beginnen am
-/// selben Speicherstand; der ganze Lauf ohne Sprung dauerte doppelt so lang.
+/// des Szenarios. Beide beginnen am selben Speicherstand; der ganze Lauf ohne
+/// Sprung dauerte doppelt so lang.
 #[test]
 #[cfg_attr(
     debug_assertions,
