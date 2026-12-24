@@ -514,12 +514,11 @@ fn leaves_queue_impatient_without_staff() {
     }
 }
 
-/// Der Spieler drängelt sich nicht vor: Steht jemand an, kommt er nicht direkt an
-/// die Theke. Die Antwort nennt die Schlange.
+/// Der Spieler drängelt sich nicht vor: Steht jemand an, stellt er sich mit
+/// derselben Wahl hinten an, statt direkt an die Theke zu kommen.
 #[test]
 fn player_does_not_jump_the_queue() {
-    use crate::objects::InteractionError::QueueAhead;
-    use crate::player::PlayerEventKind;
+    use crate::player::PlayerEventKind::Queued;
     let mut reg = test_registry();
     let handover = reg.interactions.get_mut(HANDOVER).unwrap();
     handover.modes.push(city_content::ExecutionMode::PlayerAuto);
@@ -539,12 +538,8 @@ fn player_does_not_jump_the_queue() {
         object: COUNTER,
         interaction: HANDOVER.into(),
     };
-    // Ohne Schlange geht es.
-    let kinds = answer(&mut sim, choose.clone());
-    assert!(
-        matches!(kinds[..], [PlayerEventKind::AwaitingPartners { .. }]),
-        "{kinds:?}"
-    );
+    // Ohne Schlange ist er der Erste.
+    assert_eq!(answer(&mut sim, choose.clone()), [Queued { ahead: 0 }]);
     answer(&mut sim, city_core::Intent::AbortInteraction);
 
     let waiting = AgentId(3);
@@ -558,8 +553,8 @@ fn player_does_not_jump_the_queue() {
         &[("shop", shop)],
     );
     assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
-    let rejected = PlayerEventKind::Rejected(QueueAhead { queue: QUEUE });
-    assert_eq!(answer(&mut sim, choose), [rejected]);
+    assert_eq!(answer(&mut sim, choose), [Queued { ahead: 1 }]);
+    assert_eq!(queues(&sim).queue_of(player), Some(QUEUE));
     assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
 }
 

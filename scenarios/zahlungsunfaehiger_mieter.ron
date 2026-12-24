@@ -1,0 +1,30 @@
+// Szenario „Zahlungsunfähiger Mieter“ (Issue #55, Notiz 0031): Der Arbeitslose
+// in `a_flat_4` hat kein Guthaben und bekommt nur den Grundbedarf, keinen
+// Wohnkostenanteil. Er verhungert nicht, kann die Miete aber nicht zahlen.
+// Fällig ab Tag 7 (Montag 08:00), Mahnung Tag 8, zweite Mahnung Tag 14,
+// Kündigung Tag 21, Räumung Tag 28. Die Kette und die Abrechnung prüft in CI
+// der Release-Test city_headless/tests/zahlungsunfaehig.rs (Seeds 1–3):
+//   cargo test --release -p city_headless --test zahlungsunfaehig
+//   cargo run --release -p city_headless -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --report csv
+Scenario(
+    name: "Zahlungsunfähiger Mieter, 30 Tage",
+    district: "mini",
+    seed: 1,
+    days: 30,
+    households: {
+        "a_flat_4": (balance: Some(0), pantry_per_member: Some(6), housing_benefit: Some(false)),
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen). Ohne `RentOnTime`: Der
+        // Rückstand ist der Zweck. Ohne `RepairTime`: Reparaturen prüfen die
+        // Mängel-Szenarien. `CriticalNeeds` gilt für alle Bewohner, für den
+        // Geräumten bis zum Auszug.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+    ],
+)

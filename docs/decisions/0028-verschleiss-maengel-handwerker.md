@@ -398,7 +398,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
   `craft.job` keinen solchen Task.
 - `UnitIndex.with_reporter` ist ein Schnappschuss vom Start und bleibt nach
   einem Auszug stehen. Das kostet nur einen Prüfschritt; `report_on_pick`
-  prüft live.
+  prüft live. *Nachtrag:* erledigt mit #55 (Notiz 0031). Jeder entfernte Agent
+  baut den Index neu (`maintenance::reporters_changed`).
 - Die Wache in `apply_pick` (Haken nur bei laufendem Start) und die Prüfung
   `underway` in `requeue_aborted` hat kein Test rot bekommen.
 - Der Release-Pfad der Invariante
@@ -479,3 +480,11 @@ danach nicht wiederholt.
 
 Tests: `craftsman_does_not_go_home_to_drink_on_duty` (`city_headless`) und
 `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
+
+## Nachtrag: Miete (Issue #55, 2026-12-24)
+
+- Die Eigentümer nehmen seit Notiz 0031 Miete ein und führen Nebenkosten ab. In `mini`
+  bleiben ihnen zusammen 1872 € je Woche; Reparaturen zahlen sie nicht mehr nur aus
+  dem Startguthaben.
+- Ein Auszug storniert Aufträge, die der Haushalt selbst erteilt hat. Ein Mangel in der
+  leeren Wohnung bleibt offen; war er noch nicht gemeldet, meldet ihn niemand mehr.

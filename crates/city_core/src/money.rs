@@ -175,6 +175,8 @@ pub enum FlowCategory {
     /// Handwerksbetrieb in der Außenwelt: Reparaturen und Anfahrten
     /// (Issue #54).
     CraftServices,
+    /// Wohnkostenanteil der Stadt an Haushalte mit Mietvertrag (Issue #55).
+    HousingBenefit,
 }
 
 impl FlowCategory {
@@ -189,6 +191,7 @@ impl FlowCategory {
             FlowCategory::MovingAway => "wegzug",
             FlowCategory::WalkInCustomers => "laufkundschaft",
             FlowCategory::CraftServices => "handwerk",
+            FlowCategory::HousingBenefit => "wohnkostenanteil",
         }
     }
 }

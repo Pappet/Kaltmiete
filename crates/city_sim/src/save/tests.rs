@@ -2,12 +2,14 @@
 //! `city_headless/tests/speicherstand.rs`.
 
 use super::*;
+use crate::AbortReason;
 use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, WindowPhase};
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::AccountId;
 use crate::execution::{BeginOutcome, TaskPhase};
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
+use crate::player::PlayerEventKind;
 use crate::population::object_id;
 use crate::tasks::Binding;
 use city_core::{Intent, TimeScale, Vec3};
@@ -105,7 +107,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         HouseholdChores,
         Ledger,
         StandingOrders,
-        BenefitStats
+        BenefitStats,
+        Contracts
     );
     same!(
         Items,
@@ -164,7 +167,8 @@ fn same_components(a: &World, b: &World) {
     }
     let agent = |world: &World, entity: Entity| {
         let components = all!(world, entity:
-            Agent, Needs, SimLod, WakeStats, Personality, PlayerControlled, Role, DayPlans,
+            Agent, Needs, SimLod, WakeStats, Personality, PlayerControlled,
+            crate::player::PlayerActivity, Role, DayPlans,
             Location, KnownPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
             TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
             StatusEffects, SickLeave,
@@ -305,6 +309,61 @@ fn rare_state_survives() {
     assert!(bytes(&loaded) == bytes(&sim));
 }
 
+/// Mietverträge mit Rückstand, in jeder Mahnstufe, gekündigt und beendet
+/// (Issue #55): Ein Stand kurz vor und kurz nach jedem Miettakt lädt
+/// unverändert, und die geladene Welt rechnet den Takt genauso.
+#[test]
+fn rent_state_survives() {
+    use crate::rent::{ContractStatus, DunningStage, EndCause};
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    // Ohne Guthaben und Wohnkostenanteil kann nicht jeder die Miete zahlen.
+    let money = &mut registry.balance.money;
+    money.wages.first_payment_week = 0;
+    money.start_balance.household = city_core::Money::ZERO;
+    money.social_benefit.housing_cap_per_household = city_core::Money::ZERO;
+    let rent = &mut registry.balance.rent;
+    rent.reminder_after_days = 1;
+    rent.second_reminder_after_days = 2;
+    rent.termination_after_days = 3;
+    rent.eviction_after_days = 1;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let mut loaded = reload(&sim, &registry);
+    let mut stages = BTreeSet::new();
+    let mut terminated = false;
+    for day in 0..=4 {
+        for ticks in [SimTime::at(day, 7, 55), SimTime::at(day, 8, 0) + 1] {
+            sim.run_until(ticks, true);
+            loaded.run_until(ticks, day % 2 == 0);
+            assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {ticks}");
+            loaded = reload(&sim, &registry);
+            assert_eq!(loaded.state_hash(), sim.state_hash(), "{ticks}");
+            same_indexes(&sim, &loaded);
+            for contract in sim.contracts().active.values() {
+                if contract.arrears.is_positive() {
+                    stages.insert(contract.dunning);
+                }
+                terminated |= matches!(contract.status, ContractStatus::Terminated { .. });
+            }
+        }
+    }
+    let all = [
+        DunningStage::None,
+        DunningStage::Reminder,
+        DunningStage::SecondReminder,
+        DunningStage::Terminated,
+    ];
+    assert_eq!(stages, BTreeSet::from(all));
+    assert!(terminated);
+    let evicted = |c: &Contract| {
+        c.ended
+            .is_some_and(|(_, cause)| cause == EndCause::Eviction)
+    };
+    let ended = &loaded.contracts().ended;
+    assert!(!ended.is_empty() && ended.values().all(evicted));
+    assert!(!loaded.contracts().active.is_empty());
+}
+
 /// Ein Bewohner lässt sein kaputtes Bett reparieren und wartet darauf.
 fn order_repair(sim: &mut SimWorld) -> (AgentId, ObjectId) {
     let bed = object_id("mini", "b_flat_5_bed_1");
@@ -438,6 +497,8 @@ fn player_survives() {
     // Im Content bleibt die Übergabe den Bewohnern.
     let handover = registry.interactions.get_mut("counter.handover").unwrap();
     handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    // Ohne diesen Baustein geht er direkt an die Theke, statt sich anzustellen.
+    assert!(registry.tasks.remove("shop.queue_at_counter").is_some());
     let mut sim = SimWorld::new(1, &registry);
     sim.populate_district(&registry, "mini").unwrap();
     let id = spawn_player(&registry, &mut sim);
@@ -507,6 +568,96 @@ fn player_survives() {
     check(&sim, "wartet", &[]);
     check(&sim, "wartet nicht mehr", &[(1, Intent::AbortInteraction)]);
     check(&sim, "geht aus dem Laden", &[(1, street)]);
+}
+
+/// Mitten im Einkauf gespeichert, geht er weiter wie ohne Laden: mit Ware in der
+/// Hand, in der Schlange und beim aktiven Bezahlen, bis zu Untätigkeit,
+/// Weggehen und Ladenschluss.
+#[test]
+fn shopping_survives() {
+    let (registry, mut sim) = mini();
+    let id = spawn_player(&registry, &mut sim);
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
+        object: object_id("mini", key),
+        interaction: interaction.into(),
+    };
+    let check = |sim: &SimWorld, name: &str, inputs: &[(u64, Intent)]| {
+        let [mut straight, mut loaded] = [reload(sim, &registry), reload(sim, &registry)];
+        same_indexes(sim, &loaded);
+        assert_eq!(loaded.state_hash(), straight.state_hash());
+        for (after, intent) in inputs {
+            for sim in [&mut straight, &mut loaded] {
+                sim.push_intent(sim.now() + *after, intent.clone()).unwrap();
+            }
+        }
+        let mut kinds = Vec::new();
+        for step in 1..=40 {
+            let t = sim.now() + step * 1_201;
+            straight.run_until(t, false);
+            loaded.run_until(t, true);
+            assert!(bytes(&loaded) == bytes(&straight), "{name}, {t}");
+            let answers = straight.drain_player_events();
+            assert_eq!(loaded.drain_player_events(), answers, "{name}, {t}");
+            kinds.extend(answers.into_iter().map(|e| e.kind));
+            loaded = reload(&loaded, &registry);
+        }
+        kinds
+    };
+    let returned = |kinds: &[PlayerEventKind], reason: AbortReason| {
+        let back = |k: &&PlayerEventKind| matches!(k, PlayerEventKind::GoodsReturned { reason: r, .. } if *r == reason);
+        assert_eq!(kinds.iter().filter(back).count(), 1, "{kinds:?}");
+    };
+    sim.run_until(SimTime::at(1, 14, 0), true);
+    sim.push_intent(sim.now(), stand_in(&sim, "kiosk_shop"))
+        .unwrap();
+    let end = sim.now() + SimTime::TICKS_PER_HOUR;
+    while sim.world().resource::<Items>().carried_by(id).count() == 0 {
+        assert!(sim.now() < end, "er bekommt keine Ware");
+        sim.push_intent(sim.now(), choose("kiosk_display_1", "goods.take_snack"))
+            .unwrap();
+        sim.run_until(sim.now() + 60, true);
+    }
+    sim.drain_player_events();
+    let street = stand_in(&sim, "main_street");
+    returned(&check(&sim, "trägt Ware", &[]), AbortReason::ShopClosing);
+    let left = check(&sim, "geht mit Ware", &[(700, street)]);
+    returned(&left, AbortReason::PlayerAborted);
+
+    // Ohne Personal bleibt er in der Schlange, bis er untätig ist.
+    let mut waiting = reload(&sim, &registry);
+    for key in ["kiosk_counter_1", "kiosk_counter_2"] {
+        let entity = waiting.world().resource::<ObjectIndex>().0[&object_id("mini", key)];
+        let world = waiting.world_mut();
+        let mut state = world.get_mut::<ObjectState>(entity).unwrap();
+        state.occupied_slots.insert("customer".into(), AgentId(7));
+    }
+    waiting
+        .push_intent(waiting.now(), choose("kiosk_counter_1", "checkout.pay"))
+        .unwrap();
+    waiting.run_until(waiting.now() + 1, false);
+    let e = waiting.world().resource::<AgentIndex>().0[&id];
+    let task = waiting.world().get::<CurrentTask>(e).unwrap();
+    assert!(matches!(task.phase, TaskPhase::Queued { .. }));
+    returned(&check(&waiting, "steht an", &[]), AbortReason::PlayerIdle);
+
+    // Aktiv bezahlt: Die gemeldete Qualität steht im Stand.
+    sim.push_intent(sim.now(), choose("kiosk_counter_1", "checkout.pay"))
+        .unwrap();
+    while sim.world().get::<ActiveInteraction>(entity).is_none() {
+        assert!(sim.now() < end, "er wird nicht bedient");
+        sim.step();
+    }
+    let done = Intent::CompleteInteraction {
+        quality: 0.7,
+        elapsed: 170,
+    };
+    sim.push_intent(sim.now(), done).unwrap();
+    sim.step();
+    let active = sim.world().get::<ActiveInteraction>(entity).unwrap();
+    assert_eq!(active.quality, Some(700));
+    let paid = check(&sim, "bezahlt", &[]);
+    assert!(paid.contains(&PlayerEventKind::Finished), "{paid:?}");
 }
 
 /// Die Marke nach einer Unterbrechung verfällt, wenn sich der unterbrochene Task
@@ -1111,6 +1262,38 @@ fn other_changes_are_refused_by_name() {
         panic!("geladen");
     };
     assert_eq!(problems, ["Einheit `mini/a_flat_1` fehlt"]);
+
+    // Zwei Gebäude tauschen die Eigentümer: Alle Konten gibt es noch, aber die
+    // laufenden Verträge zahlten an den falschen Vermieter.
+    let swapped = edited("landlord", |file, text| {
+        let text = text.replace("\"landlord_a\"", "\"tausch\"");
+        let text = text.replace("\"landlord_b\"", "\"landlord_a\"");
+        vec![(
+            file.to_owned(),
+            text.replace("\"tausch\"", "\"landlord_b\""),
+        )]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &swapped, None)
+    else {
+        panic!("geladen");
+    };
+    let moved = |c: &&Contract| c.unit.0.starts_with("mini/a_") || c.unit.0.starts_with("mini/b_");
+    let expected = sim.contracts().active.values().filter(moved).count();
+    assert_eq!(problems.len(), expected, "{problems:#?}");
+    let first = "Vermieter von `mini/a_flat_1`: im Stand Eigentümer mini/landlord_a, \
+                 im Content Eigentümer mini/landlord_b";
+    assert!(problems.iter().any(|p| p == first), "{problems:#?}");
+
+    // Gehört das Haus jetzt der Stadt, gibt es dort keine Mietverträge.
+    let city = edited("city", |file, text| {
+        vec![(file.to_owned(), text.replace("\"landlord_c\"", "\"city\""))]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &city, None) else {
+        panic!("geladen");
+    };
+    let none = "Vermieter von `mini/c_flat_1`: im Stand Eigentümer mini/landlord_c, \
+                im Content keiner";
+    assert!(problems.iter().any(|p| p == none), "{problems:#?}");
 
     let mut unknown = state;
     unknown.districts = vec!["nirgends".into()];

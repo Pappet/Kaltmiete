@@ -34,6 +34,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |
 | 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
+| 0031 | Mietverträge, Mahnwesen und Räumung | vorgeschlagen, zwei Punkte vorläufig |
 | 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
 | 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
 | 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |

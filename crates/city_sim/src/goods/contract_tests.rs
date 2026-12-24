@@ -571,7 +571,7 @@ fn consume_prefers_task_item_then_carried_then_object() {
     );
 }
 
-/// Spieler-Pfad: `TakeGoods` ist nur für NPCs erlaubt; der Vertrag lehnt den
+/// Spieler-Pfad: Ist `TakeGoods` nur für NPCs erlaubt, lehnt der Vertrag den
 /// Spieler vor jedem Waren-Plan ab.
 #[test]
 fn player_cannot_take_goods() {

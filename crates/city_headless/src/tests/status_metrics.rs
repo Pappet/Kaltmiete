@@ -82,6 +82,7 @@ fn metrics_assign_events_to_days() {
     let resident = |role: &str| Resident {
         role: Some(role.into()),
         duty_tags: Vec::new(),
+        household: None,
         workplace: BTreeSet::new(),
     };
     let (a, b, stranger) = (AgentId(1), AgentId(2), AgentId(9));

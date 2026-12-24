@@ -93,6 +93,8 @@ werden nur angehängt.
 - `TakeGoods` erlauben nur Interaktionen mit `modes: [Npc]`. Der Spieler-Pfad
   läuft ohne Task, also ohne `ReturnGoods`; bis M4 kann er keine Ware
   nehmen.
+  *Nachtrag:* Seit Notiz 0050 nimmt der Spieler Ware im Modus `PlayerAuto`, und
+  die Simulation gibt sie selbst zurück. `PlayerActive` bleibt verboten.
 
 **Task-Schicht.**
 

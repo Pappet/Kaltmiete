@@ -1,7 +1,7 @@
-use crate::balance::BalanceDef;
+use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
 use crate::defs::{NeedDef, NeedsFile};
-use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef};
+use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef, UnitKind};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
 use crate::names::NameLists;
 use crate::objects::{
@@ -12,8 +12,8 @@ use crate::scenario::ObjectOverride;
 use crate::status::{StatusEffectDef, StatusEffectsFile, check_status_effects};
 use crate::tasks::{HouseholdKind, TaskDef, TasksFile, check_tasks};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
-use city_core::PlaceId;
 use city_core::rules::{Condition, Effect, MoneyParty};
+use city_core::{Money, PlaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -566,6 +566,9 @@ impl Registry {
         for error in self.balance.household.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
+        for error in self.balance.rent.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
         for error in self.balance.player.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
@@ -698,6 +701,7 @@ impl Registry {
         check_status_effects(self, issues);
         self.check_district_references(issues);
         self.check_households(issues);
+        self.check_area_rents(issues);
         if let Some(names) = &self.names {
             issues.check(Rule::Schema, "names.ron", names.validate());
         }
@@ -912,6 +916,39 @@ fn start_state_findings(
 }
 
 impl Registry {
+    /// Kaltmiete und Nebenkosten aus der Fläche liegen je Wohnung höchstens bei
+    /// [`MAX_WEEKLY_RENT`] (Issue #55). Eine eigene Kaltmiete (`UnitDef::rent`)
+    /// prüft schon das Viertel.
+    fn check_area_rents(&self, issues: &mut Issues) {
+        let rent = &self.balance.rent;
+        for (district_id, def) in &self.districts {
+            let units = def.buildings.iter().flat_map(|b| &b.units);
+            for unit in units.filter(|u| u.kind == UnitKind::Apartment) {
+                let cells = unit.floor_cells();
+                let cold = unit.rent.is_none().then_some(rent.cold_cents_per_sqm);
+                let amounts = [
+                    ("Kaltmiete", cold),
+                    ("Nebenkosten", Some(rent.utilities_cents_per_sqm)),
+                ];
+                for (what, price) in amounts {
+                    let amount = price.map_or(Money::ZERO, |p| cold_rent(cells, p));
+                    if amount > MAX_WEEKLY_RENT {
+                        issues.push(
+                            Rule::Schema,
+                            &district_scope(district_id),
+                            ContentError::Invalid {
+                                id: unit.id.clone(),
+                                reason: format!(
+                                    "{what} {amount} aus der Fläche liegt über {MAX_WEEKLY_RENT}"
+                                ),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Haushalt, Notunterkunft und Startwerte (Issue #52, Entwurf 2.8):
     /// höchstens ein Task je Haushaltsaufgabe; `HomelessOrLacking` mit nicht
     /// leerem `stay` und Bedürfnissen, deren Tags Objekttypen tragen;

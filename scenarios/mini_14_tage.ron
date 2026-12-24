@@ -1,0 +1,25 @@
+// Szenario „Mini-Viertel, zwei Zahltage“ (Issue #55, Notiz 0031): Mit dem
+// normalen Balancing zahlt jeder Haushalt jede Miete voll und pünktlich. 15
+// Tage, weil der zweite Zahltag Tag 14 (0-basiert, Montag 08:00) ist. Läuft in
+// CI als Release-Test im Job „Simulation“ (city_headless/tests/miete.rs,
+// Seeds 1–3):
+//   cargo test --release -p city_headless --test miete
+//   cargo run --release -p city_headless -- --scenario scenarios/mini_14_tage.ron --report csv
+Scenario(
+    name: "Mini-Viertel, zwei Zahltage",
+    district: "mini",
+    seed: 1,
+    days: 15,
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        // Jede Miete voll am Fälligkeitstag, kein Rückstand.
+        RentOnTime,
+    ],
+)

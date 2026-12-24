@@ -8,7 +8,9 @@
 //! nie mit `..`. Ein neues Feld hält so den Compiler an: Trage es ein, dann
 //! entscheidet sein Typ, ob etwas umzuschreiben ist.
 
-use super::{SavedAgent, SavedCraft, SavedDefects, SavedItems, SavedObject, SimState};
+use super::{
+    SavedAgent, SavedContracts, SavedCraft, SavedDefects, SavedItems, SavedObject, SimState,
+};
 use crate::ai::{KnownPlaces, Location, Personality};
 use crate::body::{Body, LegPath};
 use crate::business::{
@@ -35,8 +37,12 @@ use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
+use crate::player::PlayerActivity;
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
+use crate::rent::{
+    Charge, Contract, ContractStats, ContractStatus, DunningStage, EndCause, RentCounters,
+};
 use crate::reservations::{Reservation, SlotKey};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
 use crate::status::{ActiveStatus, SickLeave, StatusEffects, StatusSource, TriggerProgress};
@@ -46,8 +52,8 @@ use crate::tasks::{
 use bevy_ecs::prelude::Entity;
 use city_content::{CustomerWindow, ExecutionMode, Gender, HouseholdKind, StateValue};
 use city_core::{
-    AgentId, HouseholdId, Intent, ItemId, Money, ObjectId, PlaceId, SimTime, TimeScale, Vec3,
-    Weekday,
+    AgentId, ContractId, HouseholdId, Intent, ItemId, Money, ObjectId, PlaceId, SimTime, TimeScale,
+    Vec3, Weekday,
 };
 use city_nav::TileId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,6 +181,7 @@ plain!(
     Weekday,
     Intent,
     AgentId,
+    ContractId,
     HouseholdId,
     ItemId,
     ObjectId,
@@ -199,6 +206,8 @@ plain!(
     ModifierSource,
     CompensationKind,
     WindowPhase,
+    DunningStage,
+    EndCause,
 );
 // Private Felder; beide nennen nur Ticks, Intents, Konten und Beträge.
 plain!(IntentQueue, Ledger);
@@ -246,17 +255,18 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, items, businesses, defects, craft, outside_temp, temps, agents,
+        standing_orders, benefits, contracts, items, businesses, defects, craft, outside_temp, temps, agents,
         objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
-        id, needs, lod, rng_pos, wake_stats, personality, player, role, plans, location, known,
-        identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
+        id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
+        known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         status, sick_leave, body,
     }
     SavedItems { posts, last_id, counters }
     SavedDefects { open, closed, next_id, counters, with_reporter, unreported }
+    SavedContracts { active, ended, counters }
     SavedCraft { active, next_id, counters, staff, shop }
     // Agent
     Needs { values, updated_at }
@@ -300,10 +310,21 @@ relink! {
     // Eingaben
     SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick }
     PlayerPose { position, yaw, pitch }
+    PlayerActivity { last, pose }
     // Haushalte und Geld
     Household { id, district, unit, home, members }
     StandingOrder { from, to, amount }
-    BenefitStats { recipients }
+    BenefitStats { recipients, housing }
+    // Mietverträge
+    Contract {
+        id, unit, tenant, landlord, cold_rent, utilities, deposit, start, housing_benefit, status,
+        arrears, overdue_since, dunning, last_charge, stats, ended,
+    }
+    Charge { due, cold, reduction, utilities }
+    ContractStats {
+        charges, on_time, late, charged, paid, fees, utilities_paid, from_deposit, written_off,
+    }
+    RentCounters { utilities_unpaid, reminders, second_reminders, terminations, settled }
     HouseholdChores { days, counters }
     HouseholdDay { day, current, tried, excluded, done, unreliable, cover }
     Chore { kind, origin, status, since, target, reassigned }
@@ -383,6 +404,7 @@ impl Relink for ActiveInteraction {
             slot: _,
             started_at: _,
             ends_at: _,
+            quality: _,
         } = self;
         *object_entity = links.entity(*object_id);
     }
@@ -425,7 +447,11 @@ impl Relink for PlayerCommand {
                 object: _,
                 interaction: _,
             }
-            | Self::Abort => {}
+            | Self::Abort
+            | Self::Complete {
+                quality: _,
+                elapsed: _,
+            } => {}
         }
     }
 }
@@ -434,7 +460,19 @@ impl Relink for AccountId {
     fn relink(&mut self, _: &mut Links) {
         match self {
             Self::Household(HouseholdId(_)) | Self::Person(AgentId(_)) => {}
-            Self::Business(_) | Self::Owner(_) => {}
+            Self::Business(_) | Self::Owner(_) | Self::RentDeposit(ContractId(_)) => {}
+        }
+    }
+}
+
+impl Relink for ContractStatus {
+    fn relink(&mut self, _: &mut Links) {
+        match self {
+            Self::Active
+            | Self::Terminated {
+                at: _,
+                eviction_at: _,
+            } => {}
         }
     }
 }
