@@ -582,6 +582,7 @@ fn fill(
             ledger: &ledger,
             households: &households,
             units: &defects.with_reporter,
+            contracts: &contracts.active,
         },
     )?;
 

@@ -1162,6 +1162,38 @@ fn other_changes_are_refused_by_name() {
     };
     assert_eq!(problems, ["Einheit `mini/a_flat_1` fehlt"]);
 
+    // Zwei Gebäude tauschen die Eigentümer: Alle Konten gibt es noch, aber die
+    // laufenden Verträge zahlten an den falschen Vermieter.
+    let swapped = edited("landlord", |file, text| {
+        let text = text.replace("\"landlord_a\"", "\"tausch\"");
+        let text = text.replace("\"landlord_b\"", "\"landlord_a\"");
+        vec![(
+            file.to_owned(),
+            text.replace("\"tausch\"", "\"landlord_b\""),
+        )]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &swapped, None)
+    else {
+        panic!("geladen");
+    };
+    let moved = |c: &&Contract| c.unit.0.starts_with("mini/a_") || c.unit.0.starts_with("mini/b_");
+    let expected = sim.contracts().active.values().filter(moved).count();
+    assert_eq!(problems.len(), expected, "{problems:#?}");
+    let first = "Vermieter von `mini/a_flat_1`: im Stand Eigentümer mini/landlord_a, \
+                 im Content Eigentümer mini/landlord_b";
+    assert!(problems.iter().any(|p| p == first), "{problems:#?}");
+
+    // Gehört das Haus jetzt der Stadt, gibt es dort keine Mietverträge.
+    let city = edited("city", |file, text| {
+        vec![(file.to_owned(), text.replace("\"landlord_c\"", "\"city\""))]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &city, None) else {
+        panic!("geladen");
+    };
+    let none = "Vermieter von `mini/c_flat_1`: im Stand Eigentümer mini/landlord_c, \
+                im Content keiner";
+    assert!(problems.iter().any(|p| p == none), "{problems:#?}");
+
     let mut unknown = state;
     unknown.districts = vec!["nirgends".into()];
     let error = SimWorld::restore(unknown, &registry, None).err().unwrap();

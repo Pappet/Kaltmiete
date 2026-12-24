@@ -153,8 +153,8 @@ immer, was der Stand braucht:
   bekommen ihren Startwert, der eigene Zufall folgt derselben Regel wie beim
   Aufstellen.
 - **Alles andere** (Ort, Einheit, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
-  ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
-  den der Stand nicht nennt, stört nicht. Der
+  ist neu, eine vermietete Wohnung gehört jemand anderem): Laden scheitert mit einer Liste
+  dessen, was nicht passt. Ein neuer Ort, den der Stand nicht nennt, stört nicht. Der
   Umsetzungsplan sieht für das MVP nur fehlende Objekte vor.
 
 Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
