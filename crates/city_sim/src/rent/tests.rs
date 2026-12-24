@@ -1684,3 +1684,48 @@ fn rent_long_run_fast_path_matches_full_run() {
     assert_eq!(fast.2.iter().filter(charged).count(), 3);
     assert_eq!(fast, trace(world(), &at, false));
 }
+
+/// Fast das ganze Viertel wird im selben Takt geräumt, mitten am Morgen und mit
+/// allem Personal, das dort wohnt: Von keinem Haushalt bleibt etwas, der letzte
+/// lebt weiter, und voller Lauf und Ereignissprung sind bis zum Mittag gleich.
+#[test]
+fn many_evictions_in_one_tick() {
+    let eight = SimTime::at(1, 8, 0);
+    let run = |fast: bool| {
+        let mut sim = mini(&registry());
+        let mut leaving: Vec<(ContractId, HouseholdId)> = Vec::new();
+        for (id, contract) in &sim.contracts().active {
+            leaving.push((*id, contract.tenant));
+        }
+        let (_, staying) = leaving.pop().unwrap();
+        assert!(leaving.len() > 10);
+        let households: Vec<_> = leaving
+            .iter()
+            .map(|&(id, tenant)| {
+                assert!(sim.force_eviction_for_test(id, eight));
+                (tenant, members_of(&sim, tenant))
+            })
+            .collect();
+        sim.run_until(eight, fast);
+        let busy = sim
+            .world_mut()
+            .query::<&CurrentTask>()
+            .iter(sim.world())
+            .count();
+        assert!(busy > 10, "{busy} mit Task");
+        sim.drain_task_events();
+        let mut hashes = Vec::new();
+        for at in [eight + 1, SimTime::at(1, 9, 0), SimTime::at(1, 12, 0)] {
+            sim.run_until(at, fast);
+            hashes.push(sim.state_hash());
+            for (household, members) in &households {
+                assert_moved_out(&mut sim, *household, members);
+            }
+        }
+        let left: Vec<_> = sim.world().resource::<Households>().0.keys().collect();
+        assert_eq!(left, [&staying]);
+        assert_eq!(sim.contracts().ended.len(), households.len());
+        (hashes, sim.drain_task_events())
+    };
+    assert_eq!(run(true), run(false));
+}
