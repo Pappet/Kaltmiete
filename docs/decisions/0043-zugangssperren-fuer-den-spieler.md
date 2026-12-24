@@ -83,7 +83,7 @@ Flächen (`offene_sperren_bitgleich`).
 ### Bild und Bedienung
 
 - Das **Blatt** einer gesperrten Tür öffnet nicht für den Spieler, für Bewohner
-  schon. Die Fläche bleibt dabei stehen.
+  schon, außer für Abgewiesene in LOD 0 (#158, Notiz 0037). Die Fläche bleibt dabei stehen.
 - **Nichts schwingt durch ihn hindurch (vorläufig, Frage 1):** Öffnet ein Bewohner,
   schwingt das Blatt vom Spieler davor weg. Steht es schon auf seiner Seite, etwa
   weil er gerade herausgekommen ist, wartet es, bis er weggeht.

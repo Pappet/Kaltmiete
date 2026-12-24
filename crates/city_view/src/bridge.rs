@@ -344,7 +344,7 @@ impl Clockwork {
     }
 }
 
-/// Text des Zeitfaktors für das Overlay.
+/// Text des Zeitfaktors für die Anzeige.
 pub fn scale_text(scale: TimeScale) -> &'static str {
     match scale {
         TimeScale::X1 => "1×",

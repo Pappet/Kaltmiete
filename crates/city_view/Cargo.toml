@@ -25,6 +25,8 @@ serde_json.workspace = true
 [dev-dependencies]
 # Spielt eine aufgenommene Fahrt nach.
 city_headless.workspace = true
+# Sperren und Bewohner in LOD 0 in den Tests der Türen (Issue #158).
+city_sim = { workspace = true, features = ["test-hooks"] }
 
 [features]
 # Zeile `lod0 NAME` in Aufnahmeserien: hebt einen Bewohner über den Test-Haken
