@@ -4099,6 +4099,70 @@ fn maengel_scenarios_load() {
     );
 }
 
+/// Issue #191: Der Handwerker trinkt und geht zur Toilette in der Werkstatt
+/// und fährt dafür in der Schicht nicht nach Hause. `maengel_14_tage` mit
+/// mindestens zwei Aufträgen, auf Seeds, auf denen er ohne Wasserhahn und
+/// Toilette in der Werkstatt fuhr (Seed 31 Toilette, Seed 33 Wasser).
+#[test]
+fn craftsman_drinks_and_uses_the_toilet_at_the_workshop() {
+    for seed in [31, 33] {
+        let (mut config, registry) = scenario("maengel_14_tage.ron");
+        config.seed = seed;
+        let (mut sim, _) = build_world(&config, &registry).unwrap();
+        let shop = registry
+            .district_layout("mini")
+            .unwrap()
+            .place_id("craft_shop")
+            .unwrap();
+        let (craftsman, entity) = {
+            let world = sim.world();
+            let mut agents = world.resource::<AgentIndex>().0.iter();
+            let is_craftsman = |e| {
+                world
+                    .get::<Role>(e)
+                    .is_some_and(|r| r.role_id == "craftsman")
+            };
+            let (&id, &e) = agents.find(|&(_, &e)| is_craftsman(e)).unwrap();
+            (id, e)
+        };
+        let (mut at_shop, mut elsewhere) = (0, Vec::new());
+        while sim.now() < SimTime::at(config.days, 0, 0) {
+            let next = sim.now() + 10 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(next, true);
+            for ev in sim.drain_task_events() {
+                let used = matches!(
+                    ev.interaction_id.as_deref(),
+                    Some("faucet.drink" | "toilet.use")
+                );
+                if ev.agent != craftsman
+                    || !used
+                    || !matches!(ev.kind, TaskEventKind::Arrived { .. })
+                {
+                    continue;
+                }
+                let plans = sim.world().get::<DayPlans>(entity).unwrap();
+                let on_duty = plans
+                    .block_at(ev.at)
+                    .is_some_and(|b| b.kind == BlockKind::Work);
+                let place = ev.object_id.and_then(|o| place_of_object(&sim, o));
+                if place == Some(shop) {
+                    at_shop += 1;
+                } else if on_duty {
+                    elsewhere.push((ev.at, ev.interaction_id));
+                }
+            }
+        }
+        let jobs = sim.craft_jobs().counters.done;
+        assert!(jobs >= 2, "Seed {seed}: {jobs} Aufträge");
+        assert_eq!(
+            elsewhere,
+            Vec::new(),
+            "Seed {seed}: Heimfahrt in der Schicht"
+        );
+        assert!(at_shop > 0, "Seed {seed}: Werkstatt nie genutzt");
+    }
+}
+
 /// Issue #54 (Entwurf 9.2, Kritik 2 W8, O8): schlimmster Fall über das
 /// Wochenende bei „sparsam“ (Haus C, 24 h). Der Ausfall am Freitag liegt so,
 /// dass die Frist am Samstag nach der letzten möglichen Zuteilung der
