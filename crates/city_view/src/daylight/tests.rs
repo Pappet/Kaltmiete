@@ -51,7 +51,7 @@ fn sonne_nie_von_unten() {
 
 /// Auch im Zeitraffer läuft das Licht glatt: Zwischen zwei Minuten der Spielzeit
 /// ändern sich Richtung, Stärke, Farbe und Himmel nur wenig. Bei 120× ist das eine
-/// halbe Sekunde.
+/// Drittelsekunde.
 #[test]
 fn sonne_und_himmel_laufen_glatt() {
     let day = |at| Lighting::at(LightMode::Day, at);
@@ -128,9 +128,9 @@ fn morgens_wird_es_zuegig_hell() {
     }
 }
 
-/// Im Zeitraffer blinkt keine Lampe: Schaltet sie fünfmal je Sekunde, schwankt sie nur
-/// wenig um die Mitte. Ein einzelner Druck auf den Schalter wirkt trotzdem gleich,
-/// in Aufnahmen sofort.
+/// Im Zeitraffer blinkt keine Lampe: Schaltet sie fünf- oder sechsmal je Sekunde an und
+/// aus, schwankt sie nur wenig um die Mitte. Ein einzelner Druck auf den Schalter wirkt
+/// trotzdem gleich, in Aufnahmen sofort.
 #[test]
 fn lampen_blinken_nicht() {
     let light = |on| {
@@ -145,15 +145,17 @@ fn lampen_blinken_nicht() {
     // Beim Start gleich richtig.
     lamps.step(&light(true), frame);
     assert_eq!(lamps.of(PlaceId(1)), 1.0);
-    let mut seen = Vec::new();
-    for i in 0..240 {
-        lamps.step(&light(i / 6 % 2 == 0), frame);
-        seen.push(lamps.of(PlaceId(1)));
+    for frames in [6, 5] {
+        let mut seen = Vec::new();
+        for i in 0..240 {
+            lamps.step(&light(i / frames % 2 == 0), frame);
+            seen.push(lamps.of(PlaceId(1)));
+        }
+        let late = &seen[120..];
+        let max = late.iter().copied().fold(0.0, f32::max);
+        let min = late.iter().copied().fold(1.0, f32::min);
+        assert!(max - min < 0.25, "{min} bis {max}");
     }
-    let late = &seen[120..];
-    let max = late.iter().copied().fold(0.0, f32::max);
-    let min = late.iter().copied().fold(1.0, f32::min);
-    assert!(max - min < 0.25, "{min} bis {max}");
 
     lamps.step(&light(false), None);
     assert_eq!(lamps.of(PlaceId(1)), 0.0);
