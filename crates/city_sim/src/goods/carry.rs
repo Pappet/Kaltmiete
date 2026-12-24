@@ -87,6 +87,34 @@ pub(super) fn volume_in_bag(size: Option<ItemSize>, qty: u32) -> u32 {
     size.and_then(bag_volume).unwrap_or(0).saturating_mul(qty)
 }
 
+/// Volumen, das `held` in der Tasche belegt.
+fn bag_load(held: &[HeldGoods], catalog: &GoodsCatalog) -> u32 {
+    held.iter()
+        .filter(|h| h.slot == Some(CarrySlot::Bag))
+        .map(|h| volume_in_bag(catalog.size(&h.good), h.qty))
+        .sum()
+}
+
+/// `CarryFree` mit einem Volumen: Passt es noch in die Tasche, oder ist eine
+/// Hand frei?
+pub fn volume_free(
+    held: &[HeldGoods],
+    volume: u32,
+    capacity: CarryCapacity,
+    catalog: &GoodsCatalog,
+) -> bool {
+    bag_load(held, catalog).saturating_add(volume) <= capacity.bag_volume
+        || [CarrySlot::RightHand, CarrySlot::LeftHand]
+            .into_iter()
+            .any(|hand| hand_free(hand, held))
+}
+
+/// Ist der einzelne Handplatz `hand` frei?
+fn hand_free(hand: CarrySlot, held: &[HeldGoods]) -> bool {
+    let used = |slot: CarrySlot| held.iter().any(|h| h.slot == Some(slot));
+    !used(hand) && !used(CarrySlot::BothHands)
+}
+
 /// Ist auf `slot` neben `held` noch Platz für ein Stück der Größe `size`?
 /// Ob die Größe dorthin gehört, prüft [`size_fits`].
 fn has_room(
@@ -96,19 +124,13 @@ fn has_room(
     capacity: CarryCapacity,
     catalog: &GoodsCatalog,
 ) -> bool {
-    let used = |slot: CarrySlot| held.iter().any(|h| h.slot == Some(slot));
     match slot {
         CarrySlot::Bag => {
             let need = volume_in_bag(size, 1);
-            let load: u32 = held
-                .iter()
-                .filter(|h| h.slot == Some(CarrySlot::Bag))
-                .map(|h| volume_in_bag(catalog.size(&h.good), h.qty))
-                .sum();
             // Portionsware geht auch in eine volle Tasche.
-            need == 0 || load.saturating_add(need) <= capacity.bag_volume
+            need == 0 || bag_load(held, catalog).saturating_add(need) <= capacity.bag_volume
         }
-        CarrySlot::LeftHand | CarrySlot::RightHand => !used(slot) && !used(CarrySlot::BothHands),
+        CarrySlot::LeftHand | CarrySlot::RightHand => hand_free(slot, held),
         CarrySlot::BothHands => !held.iter().any(|h| h.slot.is_some_and(CarrySlot::is_hand)),
     }
 }
@@ -163,7 +185,7 @@ pub fn stow_slot(
 /// selben Ort `at` mit demselben Eigentümer. Einzige Stelle, an der Reste
 /// entstehen; gehört im selben Batch hinter das `Consume`. Dass der Rest
 /// dort passt, sichert die Ladeprüfung (nie größer als das Original).
-pub(super) fn remains_change(
+pub(crate) fn remains_change(
     good: &str,
     owner: Option<&AccountId>,
     at: ItemLocation,

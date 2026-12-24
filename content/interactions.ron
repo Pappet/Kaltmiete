@@ -608,5 +608,68 @@ InteractionsFile(
             ],
             advertises: {},
         ),
+        // Gegenstands-Interaktionen (Issue #79, Notiz 0046): Ziel ist ein
+        // Gegenstand statt eines Slots, deshalb der leere Slot; kein Objekttyp
+        // führt sie auf. Unbezahlte Ware sperrt die Simulation für alles außer
+        // `item.stow`. Nur `item.pick_up` wirbt: Es holt draußen Vergessenes
+        // heim. Es trägt bewusst weder `eat` (zählte als Mahlzeit) noch
+        // `morning` (Bonus vor der Dusche) noch `shop` (Vorliebe).
+        Interaction(
+            id: "item.pick_up",
+            name: "Aufheben",
+            tags: ["leisure", "rest"],
+            actors: [ Actor(slot: "", animation: "pick_up") ],
+            conditions: [ ItemOwner([Ownerless, OwnHousehold]), CarryFree() ],
+            duration: Range(Seconds(2), Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ PickUpItem ],
+            advertises: { "household": 15 },
+        ),
+        Interaction(
+            id: "item.put_down",
+            name: "Ablegen",
+            actors: [ Actor(slot: "", animation: "put_down") ],
+            conditions: [],
+            duration: Range(Seconds(2), Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ PutDownItem(give_up: false) ],
+        ),
+        Interaction(
+            id: "item.discard",
+            name: "Wegwerfen",
+            actors: [ Actor(slot: "", animation: "put_down") ],
+            conditions: [ ItemOwner([OwnHousehold]) ],
+            duration: Range(Seconds(2), Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ PutDownItem(give_up: true) ],
+        ),
+        Interaction(
+            id: "item.put_into",
+            name: "In den Behälter legen",
+            actors: [ Actor(slot: "", animation: "put_down") ],
+            conditions: [ ItemOwner([OwnHousehold]) ],
+            duration: Range(Seconds(2), Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ PutItemInto ],
+        ),
+        Interaction(
+            id: "item.stow",
+            name: "Umlagern",
+            actors: [ Actor(slot: "", animation: "pick_up") ],
+            conditions: [],
+            duration: Range(Seconds(2), Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ StowItem ],
+        ),
+        // Gewinne und Rest kommen aus dem Warentyp (`goods.ron`).
+        Interaction(
+            id: "item.consume",
+            name: "Verzehren",
+            actors: [ Actor(slot: "", animation: "drink") ],
+            conditions: [ ItemOwner([OwnHousehold]) ],
+            duration: Range(Minutes(2), Minutes(5)),
+            modes: [Npc, PlayerAuto],
+            effects: [ ConsumeItem ],
+        ),
     ],
 )

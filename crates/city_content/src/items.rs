@@ -6,9 +6,10 @@
 //! (`city_sim::goods`).
 
 use crate::goods::{GOODS, content_goods_tag};
+use crate::objects::Interaction;
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
-use city_core::rules::Effect;
+use city_core::rules::{Condition, Effect, ItemOwnership};
 use serde::{Deserialize, Serialize};
 
 /// Größenklasse eines Gegenstands; sie bestimmt, wo er getragen wird. Die
@@ -39,12 +40,130 @@ pub struct ContainerDef {
     pub public: bool,
 }
 
-/// Ladeprüfungen zu Resten, Behältern und Portionsware (aus
-/// `Registry::check`).
+/// Effekt auf den Gegenstand, der das Ziel der Interaktion ist
+/// (`PickUpItem`, `PutDownItem`, `StowItem`, `PutItemInto`, `ConsumeItem`).
+pub fn item_effect(interaction: &Interaction) -> Option<&Effect> {
+    interaction.effects.iter().find(|e| is_item_effect(e))
+}
+
+const fn is_item_effect(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto
+            | Effect::ConsumeItem
+    )
+}
+
+/// Wirkt die Interaktion auf einen Gegenstand statt an einem Slot
+/// (`item.*`)? Sie hat dann genau einen [`item_effect`].
+pub fn is_item_interaction(interaction: &Interaction) -> bool {
+    item_effect(interaction).is_some()
+}
+
+/// Legt die Interaktion einen Gegenstand in einen Behälter? Dann nennt der
+/// Taskschritt in `at` den Behälter und in `item` den Gegenstand.
+pub(crate) fn puts_into_container(interaction: &Interaction) -> bool {
+    matches!(item_effect(interaction), Some(Effect::PutItemInto))
+}
+
+/// Ladeprüfungen zu Resten, Behältern, Portionsware und
+/// Gegenstands-Interaktionen (aus `Registry::check`).
 pub(crate) fn check_items(registry: &Registry, issues: &mut Issues) {
     check_remains(registry, issues);
     check_containers(registry, issues);
     check_portions(registry, issues);
+    for interaction in registry.interactions.values() {
+        check_item_interaction(registry, interaction, issues);
+    }
+}
+
+/// Eine Gegenstands-Interaktion hat genau eine Wirkung auf den Gegenstand,
+/// dazu höchstens Bedürfnisse, und keinen Slot; kein Objekttyp bietet sie an.
+/// Umgekehrt gelten Bedingungen an den Gegenstand nur in ihr.
+fn check_item_interaction(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
+    let mut push = |rule, reason: String| {
+        let id = interaction.id.clone();
+        issues.push(
+            rule,
+            "interactions.ron",
+            ContentError::Invalid { id, reason },
+        );
+    };
+    if !is_item_interaction(interaction) {
+        for condition in &interaction.conditions {
+            let name = match condition {
+                Condition::ItemOwner(_) => "ItemOwner",
+                Condition::CarryFree { volume: 0 } => "CarryFree ohne `volume`",
+                _ => continue,
+            };
+            push(
+                Rule::Schema,
+                format!("{name} gilt nur in einer Gegenstands-Interaktion"),
+            );
+        }
+        return;
+    }
+    let count = interaction
+        .effects
+        .iter()
+        .filter(|e| is_item_effect(e))
+        .count();
+    if count > 1 {
+        push(
+            Rule::Schema,
+            format!("{count} Wirkungen auf den Gegenstand; genau eine erlaubt"),
+        );
+    }
+    if interaction.effects.iter().any(|e| {
+        !is_item_effect(e) && !matches!(e, Effect::ChangeNeed(..) | Effect::ChangeNeedOverTime(..))
+    }) {
+        push(
+            Rule::Schema,
+            "Gegenstands-Interaktion mit einem Waren-, Geld- oder Objekteffekt (erlaubt sind \
+             nur Bedürfnisse)"
+                .into(),
+        );
+    }
+    if interaction.actors.len() != 1 || !interaction.actors[0].slot.is_empty() {
+        push(
+            Rule::Slots,
+            "Gegenstands-Interaktion braucht genau einen Akteur mit leerem Slot".into(),
+        );
+    }
+    for condition in &interaction.conditions {
+        match condition {
+            Condition::ItemOwner(allowed) => {
+                if allowed.is_empty() || allowed.contains(&ItemOwnership::Foreign) {
+                    push(
+                        Rule::Schema,
+                        "ItemOwner erlaubt nur Ownerless und OwnHousehold: Fremdes ist im MVP \
+                         nicht nehmbar"
+                            .into(),
+                    );
+                }
+            }
+            Condition::CarryFree { .. } => {}
+            _ => push(
+                Rule::Schema,
+                "Gegenstands-Interaktion kennt nur die Bedingungen ItemOwner und CarryFree".into(),
+            ),
+        }
+    }
+    for object in registry.objects.values() {
+        if object.interactions.contains(&interaction.id) {
+            push(
+                Rule::References,
+                format!(
+                    "Objekttyp `{}` bietet eine Gegenstands-Interaktion an; ihr Ziel ist der \
+                     Gegenstand",
+                    object.id
+                ),
+            );
+        }
+    }
 }
 
 /// Mehrere Stück auf einmal in die Tasche gibt es nur als Portionsware: Ware
@@ -331,6 +450,140 @@ mod tests {
             let text = format!("{name}: `{good}` hat eine `size`");
             assert!(found[0].contains(&text), "{found:#?}");
         }
+    }
+
+    /// Die sechs Interaktionen des Contents (Entwurf 3.4). `item.pick_up` ist
+    /// keine Mahlzeit (Tag `eat`: Der Report zählte jede Ankunft) und gehört
+    /// nicht zur Morgenroutine (Tag `morning`: +20 im Block, Aufheben schlüge
+    /// die Dusche); `shop` gäbe ihm eine Vorliebe.
+    #[test]
+    fn pick_up_is_no_meal_and_no_morning_bonus() {
+        use ItemOwnership::{OwnHousehold, Ownerless};
+        let reg = fixture();
+        let own = || vec![Condition::ItemOwner(vec![OwnHousehold])];
+        let expected = [
+            (
+                "item.pick_up",
+                Effect::PickUpItem,
+                vec![
+                    Condition::ItemOwner(vec![Ownerless, OwnHousehold]),
+                    Condition::CarryFree { volume: 0 },
+                ],
+            ),
+            (
+                "item.put_down",
+                Effect::PutDownItem { give_up: false },
+                vec![],
+            ),
+            ("item.discard", Effect::PutDownItem { give_up: true }, own()),
+            ("item.put_into", Effect::PutItemInto, own()),
+            ("item.stow", Effect::StowItem, vec![]),
+            ("item.consume", Effect::ConsumeItem, own()),
+        ];
+        let found = reg.interactions.values().filter(|i| is_item_interaction(i));
+        assert_eq!(found.count(), expected.len());
+        for (id, effect, conditions) in expected {
+            let interaction = &reg.interactions[id];
+            assert_eq!(interaction.effects, [effect], "{id}");
+            assert_eq!(interaction.conditions, conditions, "{id}");
+            let pick_up = id == "item.pick_up";
+            let tags: &[&str] = if pick_up { &["leisure", "rest"] } else { &[] };
+            assert_eq!(interaction.tags, tags, "{id}");
+            let household = interaction.advertises.get("household").copied();
+            assert_eq!(household, pick_up.then_some(15), "{id}");
+            assert_eq!(interaction.advertises.len(), usize::from(pick_up), "{id}");
+        }
+    }
+
+    /// Eine Gegenstands-Interaktion hat genau eine Wirkung auf den
+    /// Gegenstand, keinen Slot und keinen Anbieter; `ItemOwner` und
+    /// `CarryFree` ohne Volumen gelten nur dort.
+    #[test]
+    fn item_interactions_are_checked() {
+        let edit = |id: &str, f: &dyn Fn(&mut Interaction)| {
+            let mut reg = fixture();
+            f(reg.interactions.get_mut(id).unwrap());
+            findings(&reg)
+        };
+        let fine = edit("item.consume", &|i| {
+            i.effects.push(Effect::ChangeNeed("fun".into(), 2));
+            i.conditions.push(Condition::CarryFree { volume: 2 });
+        });
+        assert_eq!(fine, Vec::<String>::new());
+        // An Objekten zählt nur ein Volumen.
+        let fine = edit("food.eat", &|i| {
+            i.conditions.push(Condition::CarryFree { volume: 2 });
+        });
+        assert_eq!(fine, Vec::<String>::new());
+        type Edit<'a> = (&'a str, &'a dyn Fn(&mut Interaction), &'a str);
+        let cases: [Edit; 10] = [
+            (
+                "item.stow",
+                &|i| i.effects.push(Effect::PickUpItem),
+                "2 Wirkungen auf den Gegenstand",
+            ),
+            (
+                "item.stow",
+                &|i| i.effects.push(Effect::SetFlag("on".into(), true)),
+                "mit einem Waren-, Geld- oder Objekteffekt",
+            ),
+            (
+                "item.stow",
+                &|i| i.effects.push(Effect::ConsumeTag("food".into())),
+                "mit einem Waren-, Geld- oder Objekteffekt",
+            ),
+            (
+                "item.stow",
+                &|i| i.actors[0].slot = "use".into(),
+                "genau einen Akteur mit leerem Slot",
+            ),
+            (
+                "item.pick_up",
+                &|i| i.conditions = vec![Condition::ItemOwner(vec![ItemOwnership::Foreign])],
+                "Fremdes ist im MVP nicht nehmbar",
+            ),
+            (
+                "item.pick_up",
+                &|i| i.conditions = vec![Condition::ItemOwner(vec![])],
+                "ItemOwner erlaubt nur",
+            ),
+            (
+                "item.pick_up",
+                &|i| i.conditions.push(Condition::NotObjectFlag("broken".into())),
+                "kennt nur die Bedingungen",
+            ),
+            (
+                "food.eat",
+                &|i| {
+                    let own = vec![ItemOwnership::OwnHousehold];
+                    i.conditions.push(Condition::ItemOwner(own));
+                },
+                "ItemOwner gilt nur in einer Gegenstands-Interaktion",
+            ),
+            (
+                "food.eat",
+                &|i| i.conditions.push(Condition::CarryFree { volume: 0 }),
+                "CarryFree ohne `volume` gilt nur",
+            ),
+            (
+                "item.pick_up",
+                &|i| {
+                    i.advertises.insert("fun".into(), 5);
+                },
+                "wirbt das Bedürfnis `fun`",
+            ),
+        ];
+        for (id, f, text) in cases {
+            let found = edit(id, f);
+            assert_eq!(found.len(), 1, "{id}, {text}: {found:#?}");
+            assert!(found[0].contains(text), "{found:#?}");
+        }
+        let mut reg = fixture();
+        let fridge = reg.objects.get_mut("fridge").unwrap();
+        fridge.interactions.push("item.stow".into());
+        let text = "Objekttyp `fridge` bietet eine Gegenstands-Interaktion an";
+        let found = findings(&reg);
+        assert!(found.iter().any(|f| f.contains(text)), "{found:#?}");
     }
 
     #[test]

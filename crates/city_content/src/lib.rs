@@ -38,7 +38,7 @@ pub use district::{
 pub use goods::{
     GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
 };
-pub use items::{ContainerDef, ItemSize};
+pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{

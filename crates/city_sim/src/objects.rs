@@ -415,6 +415,7 @@ pub(crate) fn check_contract(
             | Condition::InventoryHasTag(_)
             | Condition::MoneyCoversGoods
             | Condition::FoodBankEligible
+            | Condition::CarryFree { .. }
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -440,6 +441,19 @@ pub(crate) fn check_contract(
                 {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
+            }
+            // Platz für `volume` (Issue #79). Den Zielgegenstand (`volume` 0,
+            // `ItemOwner`) kennt nur `item_actions`; die Ladeprüfung lässt
+            // beides an Objekten nicht zu.
+            Condition::CarryFree { volume } => {
+                if *volume == 0
+                    || !goods::carry::volume_free(actor.held, *volume, actor.capacity, catalog)
+                {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            Condition::ItemOwner(_) => {
+                return Err(InteractionError::ConditionFailed(cond.clone()));
             }
         }
     }
@@ -553,7 +567,12 @@ pub fn apply_completion_effects(
             | Effect::StoreGoods(_)
             | Effect::TakeOwnGoods(_)
             | Effect::TakeGoodsForPantry { .. }
-            | Effect::ReceiveGoods { .. } => {}
+            | Effect::ReceiveGoods { .. }
+            | Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto
+            | Effect::ConsumeItem => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}

@@ -102,6 +102,7 @@ impl TaskSpec {
                     id: Some(interaction.id.clone()),
                     tag: None,
                     at: format!("${OBJECT_BINDING}"),
+                    item: None,
                     bind: None,
                     compensate: None,
                     discharges: Vec::new(),

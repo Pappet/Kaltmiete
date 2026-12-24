@@ -1679,7 +1679,13 @@ pub(crate) fn plan_effects(
                     plan.changes.extend(rest);
                 }
             }
-            Effect::SetFlag(..)
+            // Gegenstands-Interaktionen plant `item_actions::plan_item`.
+            Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto
+            | Effect::ConsumeItem
+            | Effect::SetFlag(..)
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)

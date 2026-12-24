@@ -5,7 +5,7 @@
 //! gegessen wird. Wo ein Posten liegt, wem er gehört und ob er bezahlt ist,
 //! ist Zustand der Simulation (`city_sim::goods`), nicht Content.
 
-use crate::items::ItemSize;
+use crate::items::{ItemSize, is_item_interaction};
 use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
@@ -85,9 +85,11 @@ pub(crate) fn takes_unpaid_goods(interaction: &Interaction) -> bool {
 
 /// Bindet `bind` an dieser Interaktion einen Warenposten statt eines Objekts?
 /// Unbezahlte Ware aus der Auslage, eigene Ware aus einem Objekt
-/// (`TakeOwnGoods`) und erhaltene Ware (`ReceiveGoods`, Issue #52).
+/// (`TakeOwnGoods`), erhaltene Ware (`ReceiveGoods`, Issue #52) und der
+/// Gegenstand nach einer Gegenstands-Interaktion (Issue #79).
 pub(crate) fn binds_item(interaction: &Interaction) -> bool {
     takes_unpaid_goods(interaction)
+        || is_item_interaction(interaction)
         || interaction
             .effects
             .iter()
@@ -330,7 +332,13 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                     );
                 }
             }
-            Effect::SetFlag(..)
+            // Gegenstände (Issue #79) prüft `items::check_items`.
+            Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto => goods_moves = true,
+            Effect::ConsumeItem
+            | Effect::SetFlag(..)
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..) => {}
