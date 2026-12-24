@@ -26,8 +26,8 @@ unsere Sache.
 - Kapsel 0,6 m breit und 1,75 m hoch, **einschließlich 10 mm Haut**, die sie zu
   jeder Fläche hält. Der Zustand nennt den **Fuß** (Unterkante mit Haut), die
   Pose im Intent die **Augen** 1,65 m darüber.
-- Gehen 1,5 m/s wie die Bewohner, mit Umschalt 3,0 m/s, Anlaufen und Bremsen
-  12 m/s². Kein Springen, kein Ducken.
+- Gehen 1,875 m/s wie die Bewohner, mit Umschalt 3,75 m/s (bis Notiz 0038: 1,5 und
+  3,0 m/s), Anlaufen und Bremsen 12 m/s². Kein Springen, kein Ducken.
 - Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt Maus und
   Pfeiltasten je Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
   144 Bildern je Sekunde ergeben gleich viele Schritte bitgleiche Orte.
@@ -39,7 +39,7 @@ unsere Sache.
   zählt auf Treppen: Der Kopf streift die Unterkante des Laufs darüber, und gegen
   eine lotrechte Wand liefe er dort fest. Die Treppenrampen haben 31,2°.
 - **Bodenhaftung 0,10 m:** Wer stand, wird nach dem Gleiten bis zu 0,10 m nach
-  unten gesetzt. Rennend treppab sind je Schritt 24 mm nötig.
+  unten gesetzt. Rennend treppab sind je Schritt 30 mm nötig.
 - **Tempo gilt entlang der Fläche**, damit eine Treppe so lange dauert wie bei
   den Bewohnern (Notiz 0039). Der Übergang je Schritt:
 
@@ -94,7 +94,7 @@ Die Aufnahme schreibt das volle Protokoll in eine Datei;
 `city_headless --replay` rechnet sie nach (Format und Exit-Codes in Notiz 0040).
 
 - **Abschnitte:** Geschrieben wird von Hash zu Hash, also alle 1 200 Ticks. Bei
-  1× sind das 50 s und rund 63 KiB. Nach einem Absturz oder `kill` fehlt
+  1× sind das 40 s und rund 63 KiB. Nach einem Absturz oder `kill` fehlt
   höchstens der letzte Abschnitt.
 - **Ende:** Die letzte Zeile ist immer ein Hash. Steht am letzten Tick schon ein
   neuer Intent, rechnet die Aufnahme noch einen Tick weiter. Sonst ändert sie an
@@ -170,7 +170,8 @@ und oberem Lauf bis zu 3 m, ohne Schaden.
 
 ## Folgen
 
-- Gemessen im Mini-Viertel, ohne Fenster:
+- Gemessen im Mini-Viertel, ohne Fenster, bei 1:12 (1,5 und 3,0 m/s). Was sich mit
+  1:15 ändert, steht in Notiz 0038:
   - Auf allen 7 Treppen bleibt das Tempo auf den Läufen bei 1,50 und 3,00 m/s
     (± 5 mm/s), wenn man in der Mitte geht. Mit gehaltener Taste bis 60° neben
     der Achse und bis 0,3 m neben der Mitte hängt auf 9 120 Wegen keiner, und

@@ -186,10 +186,10 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
    hielte die Treppe die 99 % nicht (98,4 %). Hart unter 1 m hieße, dass schon die
    Linie von LOD 2 Möbeln ausweichen muss. Empfehlung: so lassen.
 3. **Darf jemand kurz hinterhereilen?** Wer kurz vor der Ankunft aufgestuft wird,
-   geht mit Höchsttempo (2,88 m/s) weiter, während seine Tätigkeit schon läuft.
+   geht mit Höchsttempo (3,6 m/s) weiter, während seine Tätigkeit schon läuft.
    Am gemessenen Tag kamen drei Körper zu spät, um 35, 19 und 6 Ticks, also
-   höchstens rund 1,5 s bei 1×; mit künstlich häufigen Wechseln waren es bis 56
-   Ticks (2,3 s). Bis 12 Ticks kommen auch ohne Aufstufen unterwegs vor (Notiz
+   höchstens rund 1,2 s bei 1×; mit künstlich häufigen Wechseln waren es bis 56
+   Ticks (1,9 s). Bis 12 Ticks kommen auch ohne Aufstufen unterwegs vor (Notiz
    0037). Empfehlung: so lassen.
 4. **Passen drei kleine Lesarten bei den Werkzeugen?** Im Szenario ist eine
    einstellige Stunde erlaubt (`"2 4:00"`). Der CSV-Bericht nennt LOD-Werte nur an
@@ -269,7 +269,8 @@ nicht eingecheckt; die Regel sichert der Test `oberstes_stockwerk_von_aussen`.
 
 **Kosten in der Ansicht:** In der Bäckerei Di 07:00 bei 1×, mit im Mittel 5,5
 Bewohnern in LOD 0, braucht der Takt je Frame im Mittel 0,06 statt 0,008 ms,
-höchstens 4 ms. Gemessen ohne Bild, vor der Änderung am Blickpunkt.
+höchstens 4 ms. Gemessen ohne Bild, vor der Änderung am Blickpunkt und bei 1:12;
+seit Notiz 0038 rechnet 1× ein Viertel mehr Ticks je Echtsekunde.
 
 **Dauerlast** von 07:30 bis 08:30 je Tick: Median 5–13 µs mit Fokus gegen
 1,5–2,7 µs in LOD 2, 99 % der Ticks unter 0,34 ms, der größte 2,1 ms.
@@ -283,7 +284,7 @@ höchstens 4 ms. Gemessen ohne Bild, vor der Änderung am Blickpunkt.
 - **Ereignissprung auch mit Fokus:** Wer den Umkreis zwischen zwei Ereignissen
   erreicht, würde im Sprunglauf später gehoben als im vollen Lauf.
 - **Aufstufen erst am nächsten Ort** statt mitten auf der Kante: Bis zu 173 Ticks
-  lang (eine Treppe, rund 7 s bei 1×) glitte neben dem Spieler jemand auf der
+  lang (eine Treppe, rund 6 s bei 1×) glitte neben dem Spieler jemand auf der
   geraden Linie von LOD 2.
 - **Fokus in Metern als Kommazahl im Protokoll:** Schreiben und Lesen müssten
   bitgleich runden. Ganze mm sind es von selbst.
