@@ -1481,6 +1481,7 @@ fn staff_meal_at_own_workplace_counts_as_attendance() {
             &config(day + 1, Vec::new()),
             &registry,
             &residents,
+            &BTreeMap::new(),
             &tasks,
             0.9,
             &|id: AgentId| id.to_string(),
@@ -2058,6 +2059,7 @@ fn composite_task_rows_follow_the_task() {
     let resident = Resident {
         role: None,
         duty_tags: vec!["hygiene".into()],
+        household: None,
         workplace: BTreeSet::new(),
     };
     let ev = |at: SimTime, task: &str, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
@@ -2159,6 +2161,7 @@ fn cooking_counts_one_meal() {
     let resident = Resident {
         role: None,
         duty_tags: Vec::new(),
+        household: None,
         workplace: BTreeSet::new(),
     };
     let ev = |at: SimTime, step: u16, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
@@ -4449,5 +4452,62 @@ fn rent_metrics_match_counters() {
     for c in contracts.active.values() {
         assert_eq!(last.arrears[&c.unit.0], c.arrears);
         assert_eq!(last.dunning[&c.unit.0], c.dunning.level());
+    }
+}
+
+/// Issue #55: Wer mitten im Lauf auszieht, fehlt danach nicht in der Schicht.
+/// Die Schichten davor zählen, die laufende bis zum Auszug. Das gilt für die
+/// Räumung wie für die Auflösung des Haushalts, auch ohne Mietereignisse.
+#[test]
+fn departed_resident_skips_attendance() {
+    let registry = registry();
+    let contract = city_sim::contract_id("mini", "a_flat_5");
+    let config = config(3, vec![Expectation::ShiftAttendance { min_share: 0.9 }]);
+    let (sim, _) = build_world(&config, &registry).unwrap();
+    let residents = residents_of(&sim, &registry);
+    let home = sim.contracts().active[&contract].tenant;
+    let baker = |r: &Resident| r.household == Some(home) && r.role.as_deref() == Some("baker");
+    let (&baker, _) = residents.iter().find(|(_, r)| baker(r)).unwrap();
+    // Die Schicht am Dienstag läuft von 05:00 bis 13:00.
+    for (cause, leaves) in [
+        (EndCause::Eviction, SimTime::at(1, 8, 0)),
+        (EndCause::Dissolved, SimTime::at(1, 10, 0)),
+    ] {
+        let mut contracts = Contracts::default();
+        let report = run_with_hook(&config, &registry, |sim| {
+            sim.drain_rent_events();
+            let first = sim.now() == SimTime::at(0, 0, SAMPLE_MINUTES);
+            if first && cause == EndCause::Eviction {
+                assert!(sim.force_eviction_for_test(contract, leaves));
+            }
+            if sim.now() == leaves && cause == EndCause::Dissolved {
+                let members = sim.world().resource::<Households>().0[&home]
+                    .members
+                    .clone();
+                assert!(members.into_iter().all(|id| sim.despawn_agent(id)));
+            }
+            contracts = sim.contracts().clone();
+        })
+        .unwrap();
+        assert_eq!(contracts.ended[&contract].ended, Some((leaves, cause)));
+        assert_eq!(report.violations, Vec::new(), "{cause:?}");
+
+        // Ohne einen einzigen Task fehlt der Bäcker nur an den Tagen, an denen er
+        // noch da war.
+        let mut missing = Vec::new();
+        check_attendance(
+            &config,
+            &registry,
+            &residents,
+            &departures(&contracts),
+            &[],
+            0.9,
+            &|id: AgentId| id.to_string(),
+            &|_| None,
+            &mut missing,
+        );
+        let label = Some(baker.to_string());
+        let missing = missing.iter().filter(|v| v.agent == label);
+        assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), [1, 2]);
     }
 }

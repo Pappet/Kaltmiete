@@ -68,9 +68,9 @@ use city_sim::objects::ObjectState;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, Contract, ContractStats,
-    Contracts, CurrentTask, DayPlans, EndCause, GoodsCounters, Households, ItemLocation,
-    ItemStatus, Items, KnownPlaces, Ledger, LodStats, NavStats, ObjectIndex, PlaceIndex,
-    ReturnCause, Role, SimWorld, SmartObject, StuckKind, TaskEvent, TaskEventKind,
+    Contracts, CurrentTask, DayPlans, EndCause, GoodsCounters, HouseholdMember, Households,
+    ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats, NavStats, ObjectIndex,
+    PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StuckKind, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -968,6 +968,8 @@ impl Task {
 struct Resident {
     role: Option<String>,
     duty_tags: Vec<String>,
+    /// Haushalt beim Start; sein Abgang beendet die Schichten.
+    household: Option<HouseholdId>,
     /// Orte der Einheit seines Arbeitsorts (Laden mit Personalraum bzw.
     /// Lager), leer ohne Arbeitsort im Viertel. Für die Schichtzeit: Das
     /// Personalessen zählt nur hier (Notiz 0025, E2).
@@ -1005,6 +1007,7 @@ fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Reside
                 Resident {
                     role,
                     duty_tags,
+                    household: world.get::<HouseholdMember>(e).map(|m| m.0),
                     workplace,
                 },
             ))
@@ -1553,6 +1556,7 @@ pub(crate) fn run_with_hook(
                     config,
                     registry,
                     &residents,
+                    &departures(sim.contracts()),
                     &tasks,
                     *min_share,
                     &label,
@@ -2670,16 +2674,26 @@ const fn weekday_name(day: Weekday) -> &'static str {
     }
 }
 
+/// Wann ein Haushalt das Viertel verlassen hat: das Ende seines Mietvertrags,
+/// gleich aus welchem Grund.
+fn departures(contracts: &Contracts) -> BTreeMap<HouseholdId, SimTime> {
+    let ended = contracts.ended.values();
+    ended.filter_map(|c| Some((c.tenant, c.ended?.0))).collect()
+}
+
 /// Schichtzeit: Anteil des harten Arbeitsblocks, in dem der Agent einen
 /// Pflicht-Task hatte (Weg dorthin eingeschlossen) oder am eigenen
 /// Arbeitsort Personalessen hatte (Notiz 0025, E2: Pause im Laden). Das
 /// Personalessen zählt ab der Ankunft am Tisch und nur, wenn der Tisch in
-/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht.
+/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht. Nach dem Abgang
+/// des Haushalts (`departures`) gibt es keine Schicht mehr, eine laufende zählt
+/// bis dahin.
 #[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
     registry: &Registry,
     residents: &BTreeMap<AgentId, Resident>,
+    departures: &BTreeMap<HouseholdId, SimTime>,
     tasks: &[Task],
     min_share: f32,
     label: &dyn Fn(AgentId) -> String,
@@ -2690,6 +2704,7 @@ fn check_attendance(
         let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
             continue;
         };
+        let departure = resident.household.and_then(|h| departures.get(&h));
         for day in 0..config.days {
             let plan = generate_day_plan(config.seed, id, day, def);
             let minute = SimTime::TICKS_PER_MINUTE;
@@ -2699,10 +2714,16 @@ fn check_attendance(
                 .iter()
                 .filter(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
             {
-                let window = (
+                let mut window = (
                     SimTime::from_ticks(base + u64::from(block.start_minute) * minute),
                     SimTime::from_ticks(base + u64::from(block.end_minute) * minute),
                 );
+                if let Some(&departure) = departure {
+                    if window.0 >= departure {
+                        continue;
+                    }
+                    window.1 = window.1.min(departure);
+                }
                 let worked: u64 = tasks
                     .iter()
                     .filter(|t| t.agent == id)
