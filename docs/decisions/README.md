@@ -47,6 +47,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
 | 0043 | Zugangssperren für den Spieler | vorgeschlagen |
 | 0044 | Tageslicht in der Ansicht | vorgeschlagen |
+| 0049 | Monitor: Wirtschaft, Gebäude und Warnungen | vorgeschlagen |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
 | 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
