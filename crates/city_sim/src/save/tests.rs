@@ -653,7 +653,9 @@ fn items_in_the_world_survive() {
         let items = sim.world().resource::<Items>();
         let loose = |key| items.loose_in(place(sim, key));
         let shop = loose("kiosk_shop").filter(|(_, i)| i.owner.is_none());
-        (loose("tram_stop").count(), shop.count())
+        // Ohne das Leergut der Laufkundschaft.
+        let street = loose("tram_stop").filter(|(_, i)| i.good == "snack");
+        (street.count(), shop.count())
     };
     let households = sim.world().resource::<Households>().0.len();
     assert_eq!(ownerless(&sim), (households, 0));

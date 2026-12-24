@@ -53,7 +53,7 @@ fn received(bookings: &[Booking], to: &AccountId, pick: impl Fn(&BookingPurpose)
 
 /// Ströme der Betriebe, die im Viertel unabhängig vom Zahltag laufen:
 /// Einkäufe an der Kasse (#49), Großhandel, Zutaten und Laufkundschaft
-/// (#51).
+/// (#51), deren Getränke und das Pfand (#79).
 fn business_flow(purpose: &BookingPurpose) -> bool {
     matches!(
         purpose,
@@ -61,6 +61,10 @@ fn business_flow(purpose: &BookingPurpose) -> bool {
             | BookingPurpose::Wholesale { .. }
             | BookingPurpose::Ingredients { .. }
             | BookingPurpose::WalkIn
+            | BookingPurpose::WalkInDrinks
+            | BookingPurpose::WalkInDeposit
+            | BookingPurpose::DepositDelivery { .. }
+            | BookingPurpose::DepositRefund
     )
 }
 

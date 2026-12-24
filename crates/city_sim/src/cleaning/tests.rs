@@ -425,7 +425,9 @@ fn locked_bin_contents_are_skipped() {
 #[test]
 fn emptying_days_match_on_the_fast_path() {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    let reg = Registry::load_dir(content).unwrap();
+    let mut reg = Registry::load_dir(content).unwrap();
+    // Nur, was der Test einwirft.
+    reg.balance.businesses.walk_in_drinks.clear();
     let mut worlds = [(); 2].map(|()| {
         let mut sim = SimWorld::new(5, &reg);
         sim.populate_district(&reg, "mini").unwrap();
