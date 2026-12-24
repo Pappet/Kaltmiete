@@ -274,6 +274,17 @@ fn posture_follows_the_slot() {
     assert_eq!(posture(NavSlotPose::Kneel), Posture::Standing);
     assert_eq!(posture(NavSlotPose::Sit), Posture::Sitting);
     assert!(matches!(posture(NavSlotPose::Lie), Posture::Lying { surface } if surface > 0.0));
+    // Kennt die Ansicht die Fläche genauer, gilt ihre Höhe am Slot-Punkt.
+    let (key, at) = (
+        geometry.slots[0].object_key.clone(),
+        geometry.slots[0].point_mm,
+    );
+    let layout = SceneLayout::from_registry(&registry, DISTRICT)
+        .unwrap()
+        .with_nav_on(&geometry, &furn, |p, point| {
+            (p.object == key && point == at).then_some(0.51)
+        });
+    assert_eq!(layout.posture(0), Posture::Lying { surface: 0.51 });
 }
 
 /// Issue #158: Wer vor einer verschlossenen Tür steht, sieht sie an, statt wie ein

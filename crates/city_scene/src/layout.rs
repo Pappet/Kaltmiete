@@ -8,7 +8,7 @@
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{AgentId, PlaceId, Vec3};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
-use city_graybox::{Finding, Furnishing, PlanRect};
+use city_graybox::{Finding, Furnishing, Placement, PlanRect};
 use city_nav::geometry::{NavGeometry, NavSlotPose};
 use city_nav::motion::{
     Leg, PlaceArea, PlaceBox, PlaceRect, PortalOption, cheapest_portal, leg_polyline, place_at,
@@ -241,11 +241,26 @@ impl SceneLayout {
     ///
     /// Die Liegehöhe ist die Oberkante der Grundfläche, auf der der Slot
     /// liegt. Möbel sind Hüllquader (Bett samt Kopfteil); darunter verschwände
-    /// die Kapsel im Quader.
-    pub fn with_nav(mut self, geometry: &NavGeometry, furnishing: &Furnishing) -> Self {
-        let surface = |key: &str| {
+    /// die Kapsel im Quader. Zeigt die Ansicht ein Modell, kennt sie die Fläche
+    /// genauer ([`Self::with_nav_on`]).
+    pub fn with_nav(self, geometry: &NavGeometry, furnishing: &Furnishing) -> Self {
+        self.with_nav_on(geometry, furnishing, |_, _| None)
+    }
+
+    /// Wie [`Self::with_nav`]. `surface` nennt die Liegefläche eines Objekts an
+    /// einem Slot-Punkt (mm, Welt) in Metern über dem Boden; bei `None` gilt die
+    /// Oberkante der Grundfläche.
+    pub fn with_nav_on(
+        mut self,
+        geometry: &NavGeometry,
+        furnishing: &Furnishing,
+        surface: impl Fn(&Placement, [i32; 3]) -> Option<f32>,
+    ) -> Self {
+        let surface = |key: &str, at: [i32; 3]| {
             let object = furnishing.placements.iter().find(|p| p.object == key);
-            object.map_or(0.0, |p| mm_to_meters(p.height_mm))
+            object.map_or(0.0, |p| {
+                surface(p, at).unwrap_or_else(|| mm_to_meters(p.height_mm))
+            })
         };
         self.tiles = geometry.places.iter().map(|p| (p.tile, p.place)).collect();
         let door = |&((from, to), _): &((PlaceId, PlaceId), usize)| {
@@ -262,7 +277,7 @@ impl SceneLayout {
                 NavSlotPose::Stand | NavSlotPose::Kneel => Posture::Standing,
                 NavSlotPose::Sit => Posture::Sitting,
                 NavSlotPose::Lie => Posture::Lying {
-                    surface: surface(&s.object_key),
+                    surface: surface(&s.object_key, s.point_mm),
                 },
             })
             .collect();
