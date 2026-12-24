@@ -1,10 +1,10 @@
 //! Geld als ganze Cent (Umsetzungsplan M2, Aufgabe 2.4; Entscheidungsnotiz 0019).
 //!
 //! Die Simulation rechnet Geld nie mit Fließkommazahlen. Ein Betrag ist eine
-//! Ganzzahl in Cent ([`Money`]). Prozentbeträge (Säumnisgebühr,
-//! Mietminderung) entstehen nur über [`Money::percent`] bzw.
-//! [`Money::basis_points`] und werden **kaufmännisch** auf den Cent gerundet:
-//! ab einem halben Cent vom Nullpunkt weg (2,5 → 3, −2,5 → −3).
+//! Ganzzahl in Cent ([`Money`]). Anteile (Säumnisgebühr, Mietminderung)
+//! entstehen nur über [`Money::ratio`] und die Kurzformen [`Money::percent`]
+//! und [`Money::basis_points`]. Sie werden **kaufmännisch** auf den Cent
+//! gerundet: ab einem halben Cent vom Nullpunkt weg (2,5 → 3, −2,5 → −3).
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -64,10 +64,21 @@ impl Money {
     }
 
     /// `bp` Basispunkte (Hundertstel Prozent) des Betrags, kaufmännisch auf den
-    /// Cent gerundet. Die einzige Rundungsstelle für Geld in der Simulation.
+    /// Cent gerundet.
     pub fn basis_points(self, bp: i64) -> Self {
-        let product = i128::from(self.0) * i128::from(bp);
-        let rounded = round_half_away_from_zero(product, 10_000);
+        self.ratio(bp, 10_000)
+    }
+
+    /// `numerator / denominator` des Betrags, kaufmännisch auf den Cent
+    /// gerundet. Die einzige Rundungsstelle für Geld in der Simulation.
+    ///
+    /// # Panics
+    /// Wenn `denominator` nicht positiv ist oder das Ergebnis nicht in `i64`
+    /// passt.
+    pub fn ratio(self, numerator: i64, denominator: i64) -> Self {
+        assert!(denominator > 0, "Nenner {denominator} muss positiv sein");
+        let product = i128::from(self.0) * i128::from(numerator);
+        let rounded = round_half_away_from_zero(product, i128::from(denominator));
         Self(i64::try_from(rounded).expect("Geldbetrag außerhalb von i64"))
     }
 }
@@ -228,6 +239,29 @@ mod tests {
         assert_eq!(Money(12_345).basis_points(250), Money(309));
     }
 
+    #[test]
+    fn money_ratio_rounds_half_away() {
+        assert_eq!(Money(1).ratio(1, 2), Money(1));
+        assert_eq!(Money(-1).ratio(1, 2), Money(-1));
+        assert_eq!(Money(1).ratio(-1, 2), Money(-1));
+        assert_eq!(Money(5).ratio(1, 2), Money(3));
+        assert_eq!(Money(-5).ratio(1, 2), Money(-3));
+        // Ungerader Nenner: 1/3 ab, 2/3 auf.
+        assert_eq!(Money(1).ratio(1, 3), Money(0));
+        assert_eq!(Money(2).ratio(1, 3), Money(1));
+        // Fünf von sieben Tagen zu 40 % auf 144,00 €: 41,142… €.
+        assert_eq!(Money(14_400).ratio(200, 700), Money(4_114));
+        assert_eq!(Money(14_400).ratio(280, 700), Money(5_760));
+        assert_eq!(Money(i64::MAX).ratio(i64::MAX, i64::MAX), Money(i64::MAX));
+        assert_eq!(Money(i64::MIN).ratio(7, 7), Money(i64::MIN));
+    }
+
+    #[test]
+    #[should_panic(expected = "muss positiv sein")]
+    fn ratio_rejects_a_denominator_of_zero() {
+        let _ = Money(1).ratio(1, 0);
+    }
+
     proptest! {
         /// Der gerundete Betrag liegt höchstens einen halben Cent neben dem
         /// exakten Wert, und die Rundung ist symmetrisch um null.
@@ -238,6 +272,20 @@ mod tests {
             let diff = (i128::from(r.cents()) * 100 - exact).abs();
             prop_assert!(diff * 2 <= 100);
             prop_assert_eq!(Money(-cents).percent(p), -r);
+        }
+
+        /// Dasselbe für beliebige Nenner.
+        #[test]
+        fn ratio_is_within_half_a_cent(
+            cents in -1_000_000_000i64..1_000_000_000,
+            n in -10_000i64..=10_000,
+            d in 1i64..=10_000,
+        ) {
+            let r = Money(cents).ratio(n, d);
+            let exact = i128::from(cents) * i128::from(n);
+            let diff = (i128::from(r.cents()) * i128::from(d) - exact).abs();
+            prop_assert!(diff * 2 <= i128::from(d));
+            prop_assert_eq!(Money(-cents).ratio(n, d), -r);
         }
     }
 }
