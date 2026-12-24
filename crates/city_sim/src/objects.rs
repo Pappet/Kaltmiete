@@ -942,20 +942,60 @@ pub(crate) fn rewake_after_rate_change(world: &mut World, agent_entity: Entity) 
     let Some(wake) = need_wake_time(&interaction, &needs, &rates, now) else {
         return;
     };
-    let ends_at = wake.max(now + 1);
-    if ends_at >= active.ends_at {
-        return;
-    }
+    shorten_interaction(world, agent_entity, wake.max(now + 1));
+}
+
+/// Lässt die laufende Interaktion schon bei `ends_at` enden (regulär, mit
+/// Abschlusseffekten). Verlängert nie.
+fn shorten_interaction(world: &mut World, agent_entity: Entity, ends_at: SimTime) {
     let Some(agent_id) = world.get::<Agent>(agent_entity).map(|a| a.id) else {
         return;
     };
-    if let Some(mut act) = world.get_mut::<ActiveInteraction>(agent_entity) {
-        act.ends_at = ends_at;
+    match world.get_mut::<ActiveInteraction>(agent_entity) {
+        Some(mut act) if ends_at < act.ends_at => act.ends_at = ends_at,
+        _ => return,
     }
     world
         .resource_mut::<InteractionSchedule>()
         .record(agent_id, ends_at);
     crate::execution::reschedule_interaction_end(world, agent_id, agent_entity, ends_at);
+}
+
+/// Feierabend nach der Freigabe gehaltenen Personals (Issue #100, Notiz
+/// 0052): Eine laufende Pflicht wurde beim Start auf das gehaltene Blockende
+/// geklemmt ([`clamp_end`]) und endet jetzt mit dem neuen Planende
+/// `block_end`, frühestens im nächsten Tick. Unberührt bleiben andere
+/// Interaktionen (Essen, Toilette), Spieler und Mehrpersonen-Interaktionen:
+/// Die Kasse endet für alle gemeinsam.
+pub(crate) fn end_duty_at_block_end(world: &mut World, agent_entity: Entity, block_end: SimTime) {
+    let now = world.resource::<Clock>().now;
+    if world.get::<PlayerControlled>(agent_entity).is_some()
+        || world
+            .get::<Agent>(agent_entity)
+            .is_some_and(|a| world.resource::<Joints>().contains(a.id))
+    {
+        return;
+    }
+    let on_duty = world
+        .get::<ActiveInteraction>(agent_entity)
+        .and_then(|active| {
+            world
+                .resource::<ObjectCatalog>()
+                .interactions
+                .get(&active.interaction_id)
+        })
+        .is_some_and(|interaction| is_duty(world, agent_entity, interaction));
+    if on_duty {
+        shorten_interaction(world, agent_entity, block_end.max(now + 1));
+    }
+}
+
+/// Ist `interaction` eine Pflicht der Rolle des Agenten?
+fn is_duty(world: &World, agent_entity: Entity, interaction: &Interaction) -> bool {
+    world
+        .get::<Role>(agent_entity)
+        .and_then(|role| world.resource::<RoleCatalog>().roles.get(&role.role_id))
+        .is_some_and(|def| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
 }
 
 /// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
@@ -966,9 +1006,7 @@ fn duty_block_end(
     interaction: &Interaction,
     now: SimTime,
 ) -> Option<SimTime> {
-    let role = world.get::<Role>(agent_entity)?;
-    let def = world.resource::<RoleCatalog>().roles.get(&role.role_id)?;
-    if !interaction.tags.iter().any(|t| def.duty_tags.contains(t)) {
+    if !is_duty(world, agent_entity, interaction) {
         return None;
     }
     let block = world.get::<DayPlans>(agent_entity)?.block_at(now)?;

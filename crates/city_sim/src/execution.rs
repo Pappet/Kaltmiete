@@ -297,6 +297,9 @@ pub enum AbortReason {
     ShopClosing,
     /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
     OrderCancelled,
+    /// Der angenommene Ruf „Kunde wartet“ hat sich erledigt, bevor er bedient
+    /// wurde: Die Schlange ist leer (Issue #99, Notiz 0052).
+    CallWithdrawn,
     /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
     PlayerAborted,
     /// Der Spieler hat in der Schlange zu lange nichts getan (Notiz 0050).
@@ -319,8 +322,9 @@ impl AbortReason {
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
-            AbortReason::PlayerAborted => 12,
-            AbortReason::PlayerIdle => 13,
+            AbortReason::CallWithdrawn => 12,
+            AbortReason::PlayerAborted => 13,
+            AbortReason::PlayerIdle => 14,
         }
     }
 
@@ -338,6 +342,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
+            AbortReason::CallWithdrawn => "Ruf erledigt",
             AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
             AbortReason::PlayerIdle => "Zu lange untätig",
         }
@@ -362,12 +367,15 @@ impl AbortReason {
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
+    /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
+    ///   #99).
     /// - `PlayerAborted`, `PlayerIdle`: nein, der Spieler wählt selbst.
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
             AbortReason::Interrupted
             | AbortReason::ShopClosing
             | AbortReason::OrderCancelled
+            | AbortReason::CallWithdrawn
             | AbortReason::PlayerAborted
             | AbortReason::PlayerIdle => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),

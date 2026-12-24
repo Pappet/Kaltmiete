@@ -31,7 +31,9 @@ use crate::ai::{NeedCurves, Personality, PlaceIndex, Routes, agent_access, agent
 use crate::components::Needs;
 use crate::determinism::StateHasher;
 use crate::events::{self, CallKey, Calls};
-use crate::execution::{CurrentTask, TaskEventKind, emit, schedule_wake};
+use crate::execution::{
+    AbortReason, CurrentTask, TaskEventKind, TaskPhase, abort_task, emit, schedule_wake,
+};
 use crate::goods::{ActorGoods, ActorInWorld, ObjectInWorld};
 use crate::joint::{JointKey, Joints, QueueRules};
 use crate::objects::{
@@ -851,9 +853,9 @@ pub(crate) fn queue_ahead(
 ///    `QueueJoined` mit Platz und geschätzter Wartezeit.
 /// 3. Markierte Orte der Reihe nach (kleinste `PlaceId` zuerst) abarbeiten
 ///    ([`settle_place`]), bis keiner mehr markiert ist. Zustellungen können
-///    Orte neu markieren (frei gewordene Slots); jede Unterbrechung macht
-///    einen Agenten untätig, der danach nur noch eingereiht wird, also endet
-///    die Schleife.
+///    Orte neu markieren (frei gewordene Slots); jede Unterbrechung und jede
+///    Umkehr macht einen Agenten untätig, der danach nur noch eingereiht
+///    wird, also endet die Schleife.
 pub fn settle_queues(world: &mut World) {
     if world.resource::<Queues>().is_settled() {
         return;
@@ -910,6 +912,8 @@ pub fn settle_queues(world: &mut World) {
 /// - Rufe des Orts, die keiner mehr braucht (Quelle weg, Dienst bereit),
 ///   werden zurückgezogen; die übrigen zugestellt oder umgeleitet
 ///   ([`events::ensure_call`]).
+/// - Personal, das einen Ruf angenommen hat und hier niemanden mehr zu
+///   bedienen hat, kehrt um ([`recall_unneeded_staff`]).
 fn settle_place(world: &mut World, place: PlaceId, now: SimTime) {
     let mut wanted: BTreeMap<CallKey, (String, Option<ObjectId>)> = BTreeMap::new();
     for queue in world.resource::<Queues>().at_place(place) {
@@ -947,8 +951,69 @@ fn settle_place(world: &mut World, place: PlaceId, now: SimTime) {
             events::withdraw(world, &key);
         }
     }
+    recall_unneeded_staff(world, place);
     for (key, (slot, queue)) in wanted {
         events::ensure_call(world, key, place, slot, queue);
+    }
+}
+
+/// Umkehr nach einem erledigten Ruf (Issue #99, Notiz 0052): Wer an `place`
+/// zum Staff-Slot einer Mehrpersonen-Interaktion unterwegs ist oder dort
+/// allein wartet, bricht mit [`AbortReason::CallWithdrawn`] ab (ohne Malus),
+/// wenn keine Schlange des Orts diese Interaktion mehr bedient und am Objekt
+/// niemand im Joint steht. Steht noch jemand an, bleibt er: Der Vorderste
+/// wird vielleicht gleich hier bedient. Nach `AgentId`.
+///
+/// Das Personal kommt nur über einen Ruf in diese Lage (die Interaktionen
+/// sind keine impliziten Kandidaten). Gebraucht wird es nicht mehr, sobald
+/// das letzte Mitglied die Schlange verlässt, und das markiert den Ort; ein
+/// eigener Auslöser ist deshalb nicht nötig.
+fn recall_unneeded_staff(world: &mut World, place: PlaceId) {
+    let unneeded = |agent: AgentId| -> Option<(AgentId, Entity, CurrentTask)> {
+        let entity = *world.resource::<AgentIndex>().0.get(&agent)?;
+        let task = world.get::<CurrentTask>(entity)?;
+        let target = task.target.as_ref()?;
+        let on_call = task.place == place
+            && matches!(
+                task.phase,
+                TaskPhase::Travelling { .. } | TaskPhase::AwaitingPartners { .. }
+            )
+            && events::staff_slot(world, target.object_id, &target.interaction_id)
+                .is_some_and(|slot| slot == target.slot);
+        if !on_call {
+            return None;
+        }
+        let queues = world.resource::<Queues>();
+        let queue_waits = queues
+            .at_place(place)
+            .into_iter()
+            .any(|q| queues.serves(q) == Some(target.interaction_id.as_str()));
+        let key = JointKey {
+            object: target.object_id,
+            interaction: target.interaction_id.clone(),
+        };
+        let partner_waits = world
+            .resource::<Joints>()
+            .get(&key)
+            .is_some_and(|joint| joint.members.values().any(|m| m.agent != agent));
+        (!queue_waits && !partner_waits).then(|| (agent, entity, task.clone()))
+    };
+    // Unterwegs hält er die Reservierung des Slots, am Slot steht er im Joint.
+    let agents: BTreeSet<AgentId> = world
+        .resource::<Reservations>()
+        .iter()
+        .map(|(agent, _)| agent)
+        .chain(
+            world
+                .resource::<Joints>()
+                .iter()
+                .filter(|(_, joint)| joint.ends_at.is_none())
+                .flat_map(|(_, joint)| joint.agents()),
+        )
+        .collect();
+    let recalled: Vec<_> = agents.into_iter().filter_map(unneeded).collect();
+    for (agent, entity, task) in recalled {
+        abort_task(world, agent, entity, &task, AbortReason::CallWithdrawn);
     }
 }
 

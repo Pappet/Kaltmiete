@@ -413,13 +413,16 @@ Zu Notiz 0025 und #49-Final:
   - **Laufende Pflicht-Interaktion bei der Freigabe.** Sie endet erst am
     gehaltenen Blockende, bis zu `hold_minutes` nach dem neuen Planende, und
     zählt nicht in `extension_minutes`. Ob sie gekürzt wird, ist offen.
+    *Nachtrag:* erledigt mit Notiz 0052.
   - **Halten Spieler das Personal?** Ein Spieler in der Schlange oder an
     der Kasse hält heute das Personal, der Entwurf nahm Spieler aus.
     Entschieden in Notiz 0050: Es bleibt so, und wer ansteht, wird bedient.
   - **`ladenschluss_abbrueche`** zählt Gekehrte, auch Untätige. Der Name
     passt nicht ganz.
+    *Nachtrag:* erledigt mit Notiz 0052.
   - **`restkunden_max_min`** hat die Auflösung der Haltepunkte (meist
     10 min).
+    *Nachtrag:* erledigt mit Notiz 0052.
   - **Monitor:** `is_forced_leave` erkennt jede Entscheidung ohne Wahl, die
     einen Task beginnt, als Ladenschluss. Ein zweiter erzwungener Task
     bräuchte ein eigenes Merkmal.
@@ -430,12 +433,14 @@ Zu Notiz 0025 und #49-Final:
     10 Minuten am Slot zu warten (oder der Ruf geht je Schlange statt je
     Theke). Das berührt die Entscheidung aus #48 und ändert Hashes und
     Snapshots; als Folge-Issue vorgesehen.
+    *Nachtrag:* erledigt mit Notiz 0052.
   - **Echte Ladenschluss-Abbrüche im Viertel** sind selten (siehe oben).
     Den Weg mit Rückgabe im Viertel prüfen nur Fixtures und erzwungene
     Proben.
   - **Lieferausfall:** Getestet sind Ausverkauft-Minuten, keine Bestellung
     und die Wiederaufnahme. „`kiosk.snack` ist dann kein Kandidat“ hat
     keinen eigenen Test.
+    *Nachtrag:* erledigt mit Notiz 0052.
   - **Später:** Aushilfe und „nicht erschienen“ (4.8, 2.11), Betrieb im
     Minus (2.14), Laufkundschaft je Stück und Pfand (2.15, #79), Vorräte
     `groceries` im Kiosk (#52).

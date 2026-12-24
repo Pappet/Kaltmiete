@@ -341,6 +341,8 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
     Slot. Der Hunger (54) hätte das Essen erlaubt. Das Brot wird später
     gegessen. „Bedingung nicht erfüllt“ insgesamt 933 → 100. Ein Brotkauf
     kann so auch ohne den Tisch abbrechen (offen, nicht Teil von E4).
+    *Nachtrag:* behoben mit dem zweiten Slot am Kühlschrank (Notiz 0052,
+    #94).
   - Nebenwirkungen: 23 % mehr Imbisse (3864 → 4732 Einkäufe), Mehrfach-Imbiss
     auf Seed 1 21 → 53 (O23, so viele wie vor F7), weniger Frühstück (2341 →
     2129) und Brot (250 → 215 Stück, weiter in allen 36 Läufen). Umsatz über
