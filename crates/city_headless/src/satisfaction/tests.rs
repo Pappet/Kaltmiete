@@ -94,7 +94,7 @@ fn messages(
     rates: ReductionRates,
     end: SimTime,
 ) -> Vec<String> {
-    let keys = ["radiator", "faucet"].map(|ty| {
+    let keys = ["radiator", "faucet", "stove"].map(|ty| {
         let key = format!("c_flat_1_{ty}");
         (object_id("mini", &key), format!("mini/{key}"))
     });
@@ -163,6 +163,7 @@ fn rent_reduction_counts_day_by_day() {
         (vec![radiator(at(4, 18, 0), Some(at(7, 10, 0)))], 7, 823),
         (vec![radiator(at(4, 18, 0), Some(at(7, 10, 0)))], 14, 0),
         (vec![faucet], 14, 2_057),
+        (vec![("stove", Some(at(7, 9, 0)), None)], 14, 2_057),
         (vec![faucet, radiator(at(9, 9, 0), None)], 14, 3_291),
         (vec![("radiator", None, None)], 14, 0),
         (vec![("bed", Some(at(0, 9, 0)), None)], 14, 0),
@@ -271,7 +272,8 @@ fn satisfaction_metrics_follow_the_state() {
     const FLAT: &str = "mini/c_flat_1";
     let (config, registry) = neglected_radiator(8, Vec::new());
     let mut states = Vec::new();
-    let mut reduction = Money::ZERO;
+    let mut own = Money::ZERO;
+    let mut reduced = Vec::new();
     let report = run_with_hook(&config, &registry, |sim| {
         if sim.now().tick_of_day() == 0 {
             let contracts = &sim.contracts().active;
@@ -281,22 +283,38 @@ fn satisfaction_metrics_follow_the_state() {
                     .map(|(id, s)| (contracts[id].unit.0.clone(), s.value_milli))
                     .collect::<BTreeMap<_, _>>(),
             );
-            let charge = contracts[&contract_id("mini", "c_flat_1")].last_charge;
-            reduction = charge.map_or(Money::ZERO, |c| c.reduction);
+            // Minderungen des vergangenen Tages, hier selbst gezählt. Andere
+            // Wohnungen dürfen eigene haben; in acht Tagen endet kein Vertrag.
+            let (mut count, mut sum) = (0, Money::ZERO);
+            for contract in contracts.values() {
+                let Some(charge) = contract.last_charge else {
+                    continue;
+                };
+                if charge.due.day() + 1 == sim.now().day() && charge.reduction > Money::ZERO {
+                    count += 1;
+                    sum += charge.reduction;
+                    if contract.unit.0 == FLAT {
+                        own = charge.reduction;
+                    }
+                }
+            }
+            reduced.push((count, sum));
         }
     })
     .unwrap();
-    assert!(reduction.is_positive());
+    assert!(own.is_positive());
+    // Belastet wurden am Zahltag alle, gemindert nicht alle.
+    assert_eq!(report.days[7].rent.charges, 13);
+    assert!((1..13).contains(&reduced[7].0), "{reduced:?}");
     assert_eq!(states.len(), 8);
-    for (metrics, state) in report.days.iter().zip(&states) {
+    for ((metrics, state), reduced) in report.days.iter().zip(&states).zip(&reduced) {
         let (day, m) = (metrics.day, &metrics.satisfaction);
         assert_eq!(&m.tenants, state, "Tag {day}");
         assert_eq!(m.tenants.len(), 13);
         assert_eq!(m.mean_milli, Some(state.values().sum::<u32>() / 13));
         assert_eq!(m.min_milli, state.values().copied().min());
-        // Andere Wohnungen dürfen am Zahltag eigene Minderungen haben.
+        assert_eq!((m.reductions, m.reduction), *reduced, "Tag {day}");
         assert_eq!(m.reductions > 0, day == 8, "Tag {day}");
-        assert_eq!(m.reduction >= reduction, day == 8, "Tag {day}");
     }
     // Startwert am ersten Tag, danach fällt die Wohnung ohne Heizung ab. Wie weit
     // und ob als tiefste, hängt auch an Kälte und Mängeln anderer.

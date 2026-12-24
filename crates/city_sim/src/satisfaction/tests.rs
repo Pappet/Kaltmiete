@@ -57,7 +57,13 @@ const HOUR: u64 = SimTime::TICKS_PER_HOUR;
 const DAY: u64 = SimTime::TICKS_PER_DAY;
 
 fn mini() -> SimWorld {
-    let registry = registry();
+    mini_with(|_| {})
+}
+
+/// `mini` mit geänderten Regeln im Content.
+fn mini_with(change: impl FnOnce(&mut Registry)) -> SimWorld {
+    let mut registry = registry();
+    change(&mut registry);
     let mut sim = SimWorld::new(1, &registry);
     sim.populate_district(&registry, "mini").unwrap();
     sim
@@ -289,7 +295,10 @@ fn factors_follow_formula() {
         assert_eq!(assess_on(&mut sim, 19), (80_000, 0), "{name}");
         let now = morning(flat(), 20);
         lay(&mut sim, now);
-        assess_on(&mut sim, 20);
+        // Vom Startwert 80 läuft der Wert auf das Ziel zu, höchstens 12 hinunter
+        // und 6 hinauf: Auch Kälte allein (77.777) drückt ihn.
+        let value = (*target).clamp(68_000, 86_000);
+        assert_eq!(assess_on(&mut sim, 20), (value, 0), "{name}");
         let got = parts(&sim);
         assert_eq!(got.at, now, "{name}");
         assert_eq!(
@@ -391,6 +400,13 @@ fn neglected_faucet_alone_goes_below_threshold() {
     }
     let low: Vec<u32> = days.iter().map(|d| d.1).collect();
     assert_eq!(low, [0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+/// Der erste Morgen legt den Startwert aus dem Content an.
+#[test]
+fn first_morning_uses_the_start_from_the_content() {
+    let mut sim = mini_with(|registry| registry.balance.satisfaction.start = 63);
+    assert_eq!(assess_on(&mut sim, 0), (63_000, 0));
 }
 
 /// Zieht ein Mitglied allein aus, fehlt sein Zähler in der Summe: Der nächste
@@ -709,6 +725,20 @@ fn reduction_starts_two_days_after_report() {
     let contract = &sim.contracts().active[&flat()];
     let found = crate::rent::reduction_for(sim.world(), contract, payday(14));
     assert_eq!(found, Money::ZERO, "ungemeldet");
+}
+
+/// Der erste geminderte Tag kommt aus dem Content: Mit `from_day` 1 zählt schon
+/// der Meldetag, mit 5 erst der vierte danach.
+#[test]
+fn reduction_start_comes_from_the_content() {
+    let radiator = [("radiator", SimTime::at(5, 9, 0), None)];
+    for (from_day, cents) in [(1, 1_646), (3, 0), (5, 0)] {
+        let mut sim = mini_with(|registry| registry.balance.rent_reduction.from_day = from_day);
+        assert_eq!(reduction_at(&mut sim, &radiator, payday(7)), Money(cents));
+    }
+    let mut sim = mini_with(|registry| registry.balance.rent_reduction.from_day = 5);
+    // Tag 9 bis 13.
+    assert_eq!(reduction_at(&mut sim, &radiator, payday(14)), Money(4_114));
 }
 
 /// Heizung mindert doppelt so stark wie Hahn und Herd; 1 bis 7 volle Tage.

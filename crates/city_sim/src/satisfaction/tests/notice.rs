@@ -39,6 +39,24 @@ fn set_low(sim: &mut SimWorld, unit: &str, points: u32, low_days: u32) {
     all.0.insert(id, entry);
 }
 
+/// Genau 25 Punkte sind nicht „unter 25“: Der Zähler beginnt wieder bei 0, und
+/// niemand kündigt. Ein Tausendstel weniger zählt.
+#[test]
+fn exactly_the_threshold_is_not_below() {
+    for (start, value, low_days) in [(19_000, 25_000, 0), (18_999, 24_999, 7)] {
+        let mut sim = mini();
+        set_low(&mut sim, FLAT, 0, 6);
+        let mut all = sim.world_mut().resource_mut::<Satisfaction>();
+        all.0.get_mut(&flat()).unwrap().value_milli = start;
+        assert_eq!(assess_on(&mut sim, 20), (value, low_days));
+        let expected = match low_days {
+            0 => ContractStatus::Active,
+            _ => notice(20, 7),
+        };
+        assert_eq!(status(&sim), expected);
+    }
+}
+
 /// Der Mieter von [`FLAT`] kündigt am Tag `day`.
 fn give_up(sim: &mut SimWorld, day: u64) {
     set_low(sim, FLAT, 0, 6);
