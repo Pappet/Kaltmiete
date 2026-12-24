@@ -419,6 +419,24 @@ fn item_gone_on_arrival_has_no_penalty() {
     }
 }
 
+/// Dasselbe, wenn er während des Aufhebens verschwindet, etwa mit dem Behälter,
+/// in dem er liegt.
+#[test]
+fn item_gone_while_picking_up_has_no_penalty() {
+    let mut town = Town::calm();
+    let item = town.create("empty", 1, None, in_object(BIN));
+    town.pick_up(1, item);
+    assert_eq!(town.reserved_by(item), Some(1));
+    let change = ItemChange::Consume { item, qty: 1 };
+    let mut items = town.sim.world_mut().resource_mut::<Items>();
+    items.apply(&[change]).unwrap();
+    let events = town.finish(1);
+    assert_eq!(aborted(&events).unwrap().1, AbortReason::ItemGone);
+    assert!(!town.penalized(1));
+    assert!(town.sim.world().resource::<Reservations>().is_empty());
+    assert_eq!(town.items().carried_by(AgentId(1)).count(), 0);
+}
+
 /// Ein voller Behälter beim Abschluss: Der Zweite im selben Tick bricht ab
 /// und behält seinen Gegenstand. Das hat, anders als `ItemGone`, Malus.
 #[test]
@@ -471,6 +489,11 @@ fn foreign_item_not_takeable_and_no_candidate() {
     assert_eq!((own[0].item, own[0].object()), (Some(theirs), None));
     assert_eq!(own[0].bindings["object"], Binding::Item(theirs));
     assert!(own[0].total > 0.0);
+
+    // Gleich gute Kandidaten stehen nach der ID des Gegenstands.
+    let second = town.drop("empty", Some(household(2)), STREET);
+    let ids: Vec<_> = town.pick_up_candidates(3).iter().map(|c| c.item).collect();
+    assert_eq!(ids, [Some(theirs), Some(second)]);
 
     // Als Task gestartet, landet er bei Agent 3.
     let world = town.sim.world_mut();
@@ -604,6 +627,27 @@ fn item_reservation_in_hash() {
         assert_eq!(hashes.len(), 3);
         assert_eq!(run(Some(1), from), run(Some(1), from));
     }
+    // Auch ohne Reservierung zählt, welcher Gegenstand es ist.
+    let put_down = |i: usize| {
+        let mut town = Town::calm();
+        let items = [
+            town.give(1, "empty", 1, Bag),
+            town.give(1, "apple", 1, RightHand),
+        ];
+        town.begin(1, PUT_DOWN, &[("object", Binding::Item(items[i]))]);
+        assert!(town.sim.world().resource::<Reservations>().is_empty());
+        // Nur der Gegenstand unterscheidet die beiden Welten.
+        let entity = town.entities[&1];
+        let mut world = town.sim.world_mut().entity_mut(entity);
+        world.get_mut::<ActiveInteraction>().unwrap().item = Some(items[0]);
+        let with_task_only = town.sim.state_hash();
+        let mut world = town.sim.world_mut().entity_mut(entity);
+        world.get_mut::<ActiveInteraction>().unwrap().item = Some(items[1]);
+        (with_task_only, town.sim.state_hash())
+    };
+    let hashes = [put_down(0), put_down(1)];
+    let all: BTreeSet<u64> = hashes.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    assert_eq!(all.len(), 4);
     // Nur die Reservierung, ohne Task.
     let mut town = Town::calm();
     let item = town.drop("empty", None, STREET);
