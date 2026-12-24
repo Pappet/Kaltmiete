@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_furniture.rs
 expression: out
 ---
-189 Posen: N 68, O 62, S 30, W 20, pose 9; 0 Befunde
+195 Posen: N 68, O 62, S 30, W 20, pose 15; 0 Befunde
 a_flat_1_bed_1             bed                N     x   0.68 y  -3.88 rot   0
 a_flat_1_bed_2             bed                O     x   3.88 y  -3.52 rot 270
 a_flat_1_bed_3             bed                S     x   4.32 y  -1.11 rot 180
@@ -192,3 +192,9 @@ shelter_toilet             toilet             S     x  37.50 y  25.62 rot 180
 tram_stop_1                tram_stop          S     x  64.33 y  12.19 rot 180
 tram_stop_2                tram_stop          S     x  60.83 y  12.19 rot 180
 tram_stop_3                tram_stop          S     x  57.33 y  12.19 rot 180
+trash_bin_a                trash_bin          pose  x  14.00 y   0.50 rot   0
+trash_bin_b                trash_bin          pose  x  38.00 y   0.50 rot   0
+trash_bin_c                trash_bin          pose  x  60.00 y   0.50 rot   0
+trash_bin_d                trash_bin          pose  x  14.00 y  12.50 rot 180
+trash_bin_e                trash_bin          pose  x  38.00 y  12.50 rot 180
+trash_bin_tram             trash_bin          pose  x  48.00 y  12.50 rot 180

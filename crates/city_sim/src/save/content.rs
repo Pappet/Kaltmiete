@@ -615,8 +615,13 @@ fn remove_object(world: &mut World, object: SmartObject) -> Correction {
         .expect("die Posten liegen im Objekt");
 
     let entity = world.resource_mut::<ObjectIndex>().0.remove(&id);
-    if let Some(objects) = world.resource_mut::<ObjectsByPlace>().0.get_mut(&place) {
+    let by_place = &mut world.resource_mut::<ObjectsByPlace>().0;
+    if let Some(objects) = by_place.get_mut(&place) {
         objects.retain(|&(other, _)| other != id);
+        // Wie nach dem nächsten Laden: kein Eintrag für einen leeren Ort.
+        if objects.is_empty() {
+            by_place.remove(&place);
+        }
     }
     world.resource_mut::<RoomClimate>().remove_heater(id);
     world.resource_mut::<WearSlots>().0[wear_slot(id)].retain(|&other| other != id);

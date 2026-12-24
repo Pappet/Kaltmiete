@@ -103,8 +103,48 @@ fn fill_machine(sim: &mut SimWorld) {
     state.set_flag(crate::objects::FULL_FLAG, true);
 }
 
-/// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
-/// hat die Welt jede Komponente gesehen.
+const BIN: &str = "trash_bin_b";
+
+/// `n` weggeworfene Flaschen im Mülleimer [`BIN`].
+fn fill_bin(sim: &mut SimWorld, n: usize) -> Vec<ItemId> {
+    let bottle = ItemChange::Create {
+        good: "beer_empty".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::InObject {
+            object: object_id("mini", BIN),
+        },
+        reason: CreateReason::Remains,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&vec![bottle; n]).unwrap().ids
+}
+
+/// Ein Bewohner aus `b_flat_5` durchsucht den Mülleimer [`BIN`]. Von selbst tut
+/// das noch niemand.
+fn start_search(sim: &mut SimWorld) -> AgentId {
+    let homes = &sim.world().resource::<Households>().0;
+    let household = homes.values().find(|h| h.unit == "b_flat_5").unwrap();
+    let id = household.members[0];
+    let at = place(sim, "sidewalk_b");
+    let until = sim.now() + SimTime::TICKS_PER_HOUR;
+    assert!(sim.park_agent_for_test(id, at, until));
+    let world = sim.world_mut();
+    let entity = world.resource::<AgentIndex>().0[&id];
+    let choice = crate::execution::TaskChoice {
+        task_id: "trash_bin.search".into(),
+        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(object_id("mini", BIN)))]),
+        first_target: None,
+    };
+    let access = crate::ai::agent_access(world, entity);
+    let outcome = crate::execution::begin_task(world, id, entity, choice, &access);
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+    id
+}
+
+/// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler und
+/// jemand am Mülleimer: Danach hat die Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
     litter(sim);
@@ -113,6 +153,8 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     }
     sim.run_until(SimTime::at(2, 0, 0), true);
     fill_machine(sim);
+    fill_bin(sim, 3);
+    start_search(sim);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -621,6 +663,26 @@ fn items_in_the_world_survive() {
     let (outside, inside) = ownerless(&loaded);
     assert_eq!(outside, 0);
     assert!(inside > 0, "im Kiosk liegt nichts mehr");
+}
+
+/// Beim Durchsuchen gespeichert (Issue #79), über das Leeren um 04:00 hinweg:
+/// Beanspruchtes überlebt es, das übrige nicht, und geladen läuft es gleich.
+#[test]
+fn running_search_survives() {
+    let (registry, mut sim) = mini();
+    sim.run_until(SimTime(SimTime::at(2, 4, 0).ticks() - 20), true);
+    let all = fill_bin(&mut sim, 10);
+    let id = start_search(&mut sim);
+    let claimed = sim.world().resource::<ItemClaims>().of(id).unwrap();
+    assert_eq!(claimed.items, all[..8]);
+    check_reloads(&sim, &registry, "durchsucht", 2);
+    let mut loaded = reload(&sim, &registry);
+    loaded.run_until(SimTime::at(2, 4, 5), true);
+    let items = loaded.world().resource::<Items>();
+    let held: u32 = items.carried_by(id).map(|(_, i)| i.qty).sum();
+    assert!(held >= 8, "{held}");
+    assert_eq!(items.in_object(object_id("mini", BIN)).count(), 0);
+    assert!(loaded.world().resource::<ItemClaims>().0.is_empty());
 }
 
 /// Die Tragkapazität steht nicht im Stand und folgt der Rolle: Eine Tasche über
@@ -1323,6 +1385,65 @@ fn item_users_are_released() {
     runs_on(&loaded, &gone);
 }
 
+/// Fehlt der Mülleimer, bricht das Durchsuchen ab und bringt nichts, ob
+/// Bewohner (Task) oder Spieler; hat sich nur die Interaktion geändert, bleibt
+/// der Anteil bis dahin.
+#[test]
+fn missing_bin_takes_the_claim_along() {
+    let bin = object_id("mini", BIN);
+    let gone = without("bin", BIN, "");
+    let mut changed = Registry::load_dir(content_dir()).unwrap();
+    let search = changed.interactions.get_mut("trash_bin.search").unwrap();
+    search.tags.push("neu".into());
+    for by_player in [false, true] {
+        let (registry, mut sim) = mini();
+        let player = spawn_player(&registry, &mut sim);
+        sim.run_until(SimTime::at(1, 12, 0), true);
+        let intent = stand_in(&sim, "sidewalk_b");
+        sim.push_intent(sim.now(), intent).unwrap();
+        sim.step();
+        let all = fill_bin(&mut sim, 4);
+        let id = if by_player {
+            let search = Intent::ChooseInteraction {
+                object: bin,
+                interaction: "trash_bin.search".into(),
+            };
+            sim.push_intent(sim.now(), search).unwrap();
+            sim.step();
+            player
+        } else {
+            start_search(&mut sim)
+        };
+        let count = |sim: &SimWorld| -> u32 {
+            let items = sim.world().resource::<Items>();
+            let held = items.carried_by(id).filter(|(_, i)| i.good == "beer_empty");
+            held.map(|(_, i)| i.qty).sum()
+        };
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let active = sim.world().get::<ActiveInteraction>(entity).unwrap();
+        let (from, end) = (active.started_at.ticks(), active.ends_at.ticks());
+        sim.run_until(SimTime(from + (end - from) / 2 + 1), true);
+        assert_eq!(count(&sim), 0);
+
+        let (loaded, report) = SimWorld::restore(round_trip(&sim), &gone, None).unwrap();
+        assert_eq!(removed(&report), [bin]);
+        assert_eq!(count(&loaded), 0, "Spieler: {by_player}");
+        assert!(loaded.world().resource::<ItemClaims>().0.is_empty());
+        assert_unreferenced(&loaded, bin);
+        let items = loaded.world().resource::<Items>();
+        assert!(all.iter().all(|&item| items.get(item).is_none()));
+        assert_eq!(items.conservation_gap("beer_empty"), 0);
+        runs_on(&loaded, &gone);
+
+        let (loaded, _) = SimWorld::restore(round_trip(&sim), &changed, None).unwrap();
+        assert_eq!(count(&loaded), 2, "Spieler: {by_player}");
+        assert!(loaded.world().resource::<ItemClaims>().0.is_empty());
+        let items = loaded.world().resource::<Items>();
+        assert_eq!(items.in_object(bin).count(), 2);
+        runs_on(&loaded, &changed);
+    }
+}
+
 /// Content, in dem der Stehtisch der Behälter `container` ist, mit einem Task,
 /// der etwas hineinlegt.
 fn with_bin(container: Option<ContainerDef>) -> Registry {
@@ -1781,4 +1902,25 @@ fn contradictions_are_errors() {
     target.object_id = ObjectId::NONE;
     let error = SimWorld::restore(state, &registry, None).err().unwrap();
     assert!(matches!(error, RestoreError::Corrupt(_)), "{error}");
+
+    // Ansprüche (Issue #79): ohne Interaktion, ohne Posten, und Durchsuchen ohne
+    // Anspruch.
+    fill_bin(&mut sim, 2);
+    let searcher = start_search(&mut sim);
+    let idle = AgentId(searcher.raw() + 1);
+    let corrupt = |change: &dyn Fn(&mut ItemClaims)| {
+        let mut state = round_trip(&sim);
+        change(&mut state.claims);
+        let error = SimWorld::restore(state, &registry, None).err();
+        assert!(matches!(error, Some(RestoreError::Corrupt(_))), "{error:?}");
+    };
+    corrupt(&|claims| drop(claims.0.remove(&searcher)));
+    corrupt(&|claims| {
+        let claim = claims.0.remove(&searcher).unwrap();
+        claims.0.insert(idle, claim);
+    });
+    corrupt(&|claims| {
+        let claim = claims.0.get_mut(&searcher).unwrap();
+        claim.items.push(ItemId(u32::MAX));
+    });
 }

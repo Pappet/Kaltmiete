@@ -419,3 +419,51 @@ fn locked_bin_contents_are_skipped() {
     site.clean(2);
     assert_eq!(owned(&site), [None; 3]);
 }
+
+/// Eine Woche `mini` mit Leergut in allen Mülleimern: derselbe Zustand mit und
+/// ohne Ereignissprung, auch über die Leerungstage. Kein Bewohner rührt es an.
+#[test]
+fn emptying_days_match_on_the_fast_path() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    let reg = Registry::load_dir(content).unwrap();
+    let mut worlds = [(); 2].map(|()| {
+        let mut sim = SimWorld::new(5, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        Site(sim)
+    });
+    let bins = ["a", "b", "c", "d", "e", "tram"];
+    let bins = bins.map(|key| crate::population::object_id("mini", &format!("trash_bin_{key}")));
+    let mut thrown_away = 0;
+    for day in 0..5 {
+        // Ein Tick vor und nach der Leerung.
+        let four = SimTime::at(day, 4, 0);
+        for site in &mut worlds {
+            for bin in bins {
+                site.put(None, bin);
+            }
+        }
+        let left = |site: &Site| {
+            let in_bin = |&bin: &ObjectId| site.items().in_object(bin).count();
+            bins.iter().map(in_bin).sum::<usize>()
+        };
+        let filled = left(&worlds[0]);
+        for (until, expected) in [
+            (four, filled),
+            (four + 1, if day % 2 == 0 { 0 } else { filled }),
+            (
+                SimTime::at(day + 1, 0, 0),
+                if day % 2 == 0 { 0 } else { filled },
+            ),
+        ] {
+            let [fast, full] = &mut worlds;
+            fast.0.run_until(until, true);
+            full.0.run_until(until, false);
+            assert_eq!(left(fast), expected, "{until}");
+            assert_eq!(fast.0.state_hash(), full.0.state_hash(), "{until}");
+        }
+        if day % 2 == 0 {
+            thrown_away += filled as u64;
+        }
+        assert_eq!(worlds[0].thrown_away(), thrown_away);
+    }
+}

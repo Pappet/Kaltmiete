@@ -52,8 +52,8 @@ fn every_object_with_rect_has_one_pose() {
         .filter(|o| !keys.contains(o.key.as_str()))
         .map(|o| o.key.as_str())
         .collect();
-    assert_eq!(total, 204);
-    assert_eq!(furn.placements.len(), 189);
+    assert_eq!(total, 210);
+    assert_eq!(furn.placements.len(), 195);
     assert_eq!(abstract_places.len(), 15, "{abstract_places:?}");
     for key in abstract_places {
         let obj = layout

@@ -11,9 +11,15 @@ use city_core::{FlowCategory, ItemId};
 const RETURN: &str = "deposit.return";
 const DEPOSIT: Money = Money::from_cents(25);
 const TARGET: u32 = 12;
+const SEARCH: &str = "trash_bin.search";
 
 fn machine() -> ObjectId {
     object_id("mini", "kiosk_deposit_machine")
+}
+
+/// Der Mülleimer an `sidewalk_e`, dem Gehweg vor dem Kiosk.
+fn bin() -> ObjectId {
+    object_id("mini", "trash_bin_e")
 }
 
 fn kiosk_account() -> AccountId {
@@ -58,6 +64,25 @@ impl Shop {
         };
         let mut items = self.sim.world_mut().resource_mut::<Items>();
         items.apply(&[create]).unwrap().ids[0]
+    }
+
+    /// `n` weggeworfene Bierflaschen im Mülleimer.
+    fn litter(&mut self, n: usize) -> Vec<ItemId> {
+        let bottle = ItemChange::Create {
+            good: "beer_empty".into(),
+            qty: 1,
+            owner: None,
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object: bin() },
+            reason: CreateReason::Remains,
+        };
+        let mut items = self.sim.world_mut().resource_mut::<Items>();
+        items.apply(&vec![bottle; n]).unwrap().ids
+    }
+
+    fn walk_to(&mut self, key: &str) {
+        stand_in(&mut self.sim, key);
+        self.sim.step();
     }
 
     /// Verbraucht `item`; ein Intent dafür fehlt noch.
@@ -254,4 +279,57 @@ fn queue_at_the_counter_does_not_block_the_machine() {
         tries += 1;
         assert!(tries < 2 * SimTime::TICKS_PER_DAY, "nie eine Schlange");
     }
+}
+
+/// Der Spieler durchsucht den Mülleimer und bringt den Fund zum Automaten.
+#[test]
+fn player_searches_the_bin_and_cashes_in() {
+    let mut s = kiosk();
+    let before = s.balance();
+    s.walk_to("sidewalk_e");
+    let nothing = InteractionError::Goods(GoodsError::NothingToCollect);
+    assert_eq!(s.options(bin(), SEARCH).blocked, Some(nothing.clone()));
+    assert_eq!(s.answer(bin(), SEARCH), Rejected(nothing));
+    s.litter(3);
+    let option = s.options(bin(), SEARCH);
+    assert_eq!((option.blocked, option.ticks), (None, (40, 80)));
+    let Started { ends_at } = s.answer(bin(), SEARCH) else {
+        panic!("nicht begonnen");
+    };
+    s.sim.run_until(ends_at + 1, true);
+    assert_eq!(s.kinds(), [Finished]);
+    assert_eq!(s.carried(), [0, 3]);
+    let items = s.sim.world().resource::<Items>();
+    assert_eq!(items.in_object(bin()).count(), 0);
+
+    s.walk_to("kiosk_shop");
+    let Started { ends_at } = s.answer(machine(), RETURN) else {
+        panic!("nicht begonnen");
+    };
+    s.sim.run_until(ends_at + 1, true);
+    assert_eq!(s.kinds(), [Finished]);
+    assert_eq!(s.carried(), [0, 0]);
+    assert_eq!(s.balance(), before + Money(3 * 8));
+}
+
+/// Geht er vor dem Ende weg, behält er den Anteil bis dahin.
+#[test]
+fn leaving_the_bin_early_keeps_a_share() {
+    let mut s = kiosk();
+    s.walk_to("sidewalk_e");
+    let all = s.litter(6);
+    let started = s.sim.now();
+    let Started { ends_at } = s.answer(bin(), SEARCH) else {
+        panic!("nicht begonnen");
+    };
+    let (from, whole) = (started.ticks(), ends_at.ticks() - started.ticks());
+    s.sim.run_until(SimTime(from + whole / 2), true);
+    s.walk_to("main_street");
+    let aborted = s.kinds();
+    assert!(matches!(aborted[..], [Aborted { .. }]), "{aborted:?}");
+    let [_, taken] = s.carried();
+    assert!((2..=4).contains(&taken), "{taken} nach der halben Zeit");
+    let items = s.sim.world().resource::<Items>();
+    let left: Vec<ItemId> = items.in_object(bin()).map(|(id, _)| id).collect();
+    assert_eq!(left, all[taken as usize..]);
 }
