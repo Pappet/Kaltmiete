@@ -138,6 +138,36 @@ pub fn ownerless_misplaced(world: &World) -> usize {
         .count()
 }
 
+/// Was nach einer Änderung am Content niemand mehr nehmen könnte: Loses ohne
+/// Größe und Herrenloses in einem Objekt, das kein öffentlicher Behälter dafür
+/// ist. Eigenes darf überall lagern (Kühlschrank). Nur fürs Laden; im Lauf
+/// zählt [`ownerless_misplaced`] für die Waren-Erhaltung.
+pub(crate) fn stranded_items(world: &World) -> Vec<String> {
+    let catalog = world.resource::<GoodsCatalog>();
+    let mut found = Vec::new();
+    for (id, item) in world.resource::<Items>().iter() {
+        let (good, size) = (&item.good, catalog.size(&item.good));
+        match item.location {
+            ItemLocation::Loose { room, .. } if size.is_none() => {
+                found.push(format!("{id} ({good}) lose in {room}, ohne Größe"));
+            }
+            ItemLocation::InObject { object } if item.owner.is_none() => {
+                let fits = container_of(world, object).is_some_and(|(_, def)| {
+                    def.public && size.is_some() && accepts(def, good, catalog)
+                });
+                if !fits {
+                    found.push(format!(
+                        "{id} ({good}, Größe {size:?}) herrenlos in {object}, das kein \
+                         öffentlicher Behälter dafür ist"
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Ein Haushalt verlässt das Viertel: Was ihm lose gehört, wird überall
 /// herrenlos und bleibt liegen; was jemand für ihn trägt oder in Objekten
 /// liegt (Kühlschrank), geht als Abgang „Wegzug“ mit. Danach gehört dem

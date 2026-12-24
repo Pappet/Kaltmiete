@@ -435,7 +435,8 @@ impl SimWorld {
         content::correct(&mut sim, registry, &definitions, &mut report);
         // Erst jetzt: Ware in verschwundenen Objekten ist abgegangen, und die
         // Tasche hängt an der Rolle des Agenten.
-        let misfits = crate::goods::misfitting_items(sim.world());
+        let mut misfits = crate::goods::misfitting_items(sim.world());
+        misfits.extend(crate::goods::loose::stranded_items(sim.world()));
         if !misfits.is_empty() {
             return Err(RestoreError::Content(misfits));
         }
