@@ -27,6 +27,7 @@ use city_core::geom::world_to_mm;
 use city_core::{AgentId, HouseholdId, PlaceId, SimTime};
 use city_nav::FLOOR_HEIGHT_METERS;
 use city_nav::motion::{PlaceBox, place_at};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod interact;
@@ -53,9 +54,9 @@ pub enum PlayerError {
 }
 
 /// Der Spieler-Agent und die Grundrisse, in denen seine Pose einen Ort findet.
-/// Beides ist aus dem Content abgeleitet und steht nicht im Hash.
+/// Beides ist abgeleitet ([`relink_player`]) und steht nicht im Hash.
 #[derive(Resource, Clone, Debug)]
-struct Player {
+pub(crate) struct Player {
     id: AgentId,
     entity: Entity,
     boxes: Vec<PlaceBox>,
@@ -63,12 +64,13 @@ struct Player {
 
 /// Wann der Spieler zuletzt etwas getan hat: gewählt, abgebrochen oder sich
 /// bewegt oder umgesehen. Gehört zum Zustand.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlayerActivity {
     pub last: SimTime,
     /// Zuletzt gesehene Pose. Am Tickende gleich `SimInputs::player_pose`, daher
     /// nicht im Hash.
-    pose: Option<PlayerPose>,
+    pub(crate) pose: Option<PlayerPose>,
 }
 
 impl PlayerActivity {
@@ -175,6 +177,24 @@ impl SimWorld {
         let entity = self.world().resource::<AgentIndex>().0.get(&id)?;
         self.world().get::<HouseholdMember>(*entity).map(|m| m.0)
     }
+}
+
+/// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit
+/// dem Marker und die Grundrisse im Viertel seines Haushalts. Den Ort setzt der
+/// nächste Tick, wie ohne Laden.
+pub(crate) fn relink_player(world: &mut World) {
+    let agents = &world.resource::<AgentIndex>().0;
+    let found = agents.iter().find_map(|(&id, &entity)| {
+        world.get::<PlayerControlled>(entity)?;
+        let member = world.get::<HouseholdMember>(entity)?;
+        let household = world.resource::<Households>().0.get(&member.0)?;
+        Some((id, entity, household.district.clone()))
+    });
+    let Some((id, entity, district)) = found else {
+        return;
+    };
+    let boxes = place_boxes(world.resource::<PlaceIndex>(), &district);
+    world.insert_resource(Player { id, entity, boxes });
 }
 
 /// Grundrisse aller Orte des Viertels mit Rechteck. Sie kommen aus dem Viertel

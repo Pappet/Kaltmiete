@@ -17,6 +17,7 @@ use city_core::SimTime;
 /// der Intents.
 pub use city_core::geom::{MAX_COORD_MM, mm_to_world, world_to_mm};
 use city_nav::TileId;
+use serde::{Deserialize, Serialize};
 
 /// Höchsttempo eines Wegs in mm je Tick (2,88 m/s in der Ansicht bei 1×).
 pub const MAX_MM_PER_TICK: u64 = 120;
@@ -26,7 +27,7 @@ pub const MIN_MM_PER_TICK: u64 = 32;
 
 /// Lage und Bewegung eines Agenten mit `LodLevel::Full`. Andere Agenten haben
 /// diese Komponente nicht.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
     /// Fußpunkt in Weltkoordinaten (mm), gültig zur Zeit des letzten
     /// [`settle_body`](Body::settle_body).
@@ -122,7 +123,7 @@ impl Body {
 /// bis `arrive`. Entsteht nur über [`LegPath::new`]; dessen Zusagen (mindestens
 /// zwei Punkte, `arrive > depart`, passende Listenlängen) gelten für alle
 /// Methoden.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegPath {
     pub depart: SimTime,
     /// Ankunft des Körpers, immer nach `depart`. Kann nach der Klemme

@@ -297,8 +297,8 @@ fn einkauf_mit_eingaben() {
     let at = |hour, minute| SimTime::at(0, hour, minute);
     let day = [
         (at(12, 0), stand("kiosk_shop", 0.0)),
-        (at(12, 0), choose("kiosk_display_1", "goods.take_groceries")),
-        (at(12, 1), choose("kiosk_display_1", "goods.take_snack")),
+        (at(12, 0), choose("kiosk_display_2", "goods.take_groceries")),
+        (at(12, 1), choose("kiosk_display_2", "goods.take_snack")),
         (at(12, 2), choose("kiosk_counter_1", "checkout.pay")),
         // Umsehen hält den Platz.
         (at(12, 6), stand("kiosk_shop", 0.5)),
@@ -313,7 +313,7 @@ fn einkauf_mit_eingaben() {
             },
         ),
         (at(14, 0), stand("kiosk_shop", 0.0)),
-        (at(14, 0), choose("kiosk_display_1", "goods.take_snack")),
+        (at(14, 0), choose("kiosk_display_2", "goods.take_snack")),
         (at(14, 2), stand("main_street", 0.0)),
     ];
     let end = at(14, 30);

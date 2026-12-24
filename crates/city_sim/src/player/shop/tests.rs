@@ -90,7 +90,15 @@ impl Shop {
 
     /// Nimmt ein Stück und wartet, bis es in der Tasche ist.
     fn take(&mut self, good: &str) {
-        let got = self.answer(self.display, &format!("goods.take_{good}"));
+        let interaction = format!("goods.take_{good}");
+        // An der Auslage steht manchmal gerade jemand.
+        for _ in 0..2_000 {
+            if self.options(self.display, &interaction).blocked.is_none() {
+                break;
+            }
+            self.sim.step();
+        }
+        let got = self.answer(self.display, &interaction);
         let Started { ends_at } = got else {
             panic!("{good}: {got:?}");
         };

@@ -44,11 +44,12 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{Interruptibility, SlotBinding};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Art eines Ereignisses. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EventKind {
     /// Vor einer Theke wartet Kundschaft, und ein Pflicht-Akteur (Personal)
     /// fehlt.
@@ -123,7 +124,7 @@ pub const EVENT_POINTS_PER_PRIORITY: f32 = 2.0;
 
 /// Schlüssel eines Rufs: das bediente Objekt mit dem fehlenden Pflicht-Slot
 /// und die Interaktion.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CallKey {
     pub object: ObjectId,
     pub interaction: String,
@@ -144,7 +145,7 @@ impl CallKey {
 }
 
 /// Ein zugestelltes Ereignis.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimEvent {
     pub kind: EventKind,
     pub priority: u8,
@@ -186,7 +187,7 @@ impl SimEvent {
 /// Eingereihte und zugestellte Ereignisse eines Agenten, sortiert nach
 /// Priorität (absteigend), Zeitpunkt, Objekt und Interaktion; höchstens eins
 /// je Ruf. Zustand, im Hash; ohne Ereignisse fehlt die Komponente.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inbox(pub Vec<SimEvent>);
 
 impl Inbox {
@@ -222,7 +223,7 @@ impl Inbox {
 /// Ereignis-Task `event` und das Weitermachen (`resume_task` mit den
 /// Bindings seines Starts). Zustand, im Hash; die nächste Wahl verbraucht
 /// sie. Das Ereignis selbst liegt in der [`Inbox`].
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interrupted {
     pub event: CallKey,
     pub resume_task: String,
@@ -243,7 +244,7 @@ impl Interrupted {
 
 /// Ein Ruf an einem bedienten Objekt. Er besteht, solange er einen Empfänger
 /// hat oder `declined` nicht leer ist (ruhender Eintrag).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     pub kind: EventKind,
     /// Ort des Objekts.
@@ -283,6 +284,24 @@ pub struct Calls {
 }
 
 impl Calls {
+    /// Für den Speicherstand (Notiz 0051), ohne den Index.
+    pub(crate) fn saved(&self) -> BTreeMap<CallKey, Call> {
+        let Self {
+            by_key,
+            by_place: _,
+        } = self;
+        by_key.clone()
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(by_key: BTreeMap<CallKey, Call>) -> Self {
+        let mut calls = Self::default();
+        for (key, call) in by_key {
+            calls.insert(key, call);
+        }
+        calls
+    }
+
     pub fn get(&self, key: &CallKey) -> Option<&Call> {
         self.by_key.get(key)
     }

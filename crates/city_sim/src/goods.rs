@@ -26,6 +26,7 @@ use city_content::{
 };
 use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // ---------------------------------------------------------------------------
 
 /// Tragplatz. Varianten nur anhängen (2.15: Hände).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CarrySlot {
     /// Tasche (unbegrenzt bis 2.15).
     Bag,
@@ -49,7 +50,7 @@ impl CarrySlot {
 }
 
 /// Wo ein Posten liegt. Varianten nur anhängen (2.15: lose im Raum).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ItemLocation {
     /// Bei einer Person, auf einem Tragplatz.
     Carried { agent: AgentId, slot: CarrySlot },
@@ -78,7 +79,7 @@ impl ItemLocation {
 }
 
 /// Status eines Postens. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ItemStatus {
     /// Gehört seinem Eigentümer ohne offene Zahlung (Ladenbestand, gekaufte
     /// Ware).
@@ -105,7 +106,7 @@ impl ItemStatus {
 }
 
 /// Ein Posten: Menge eines Warentyps an genau einem Ort.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     /// Warentyp-ID aus `goods.ron`.
     pub good: String,
@@ -149,7 +150,7 @@ fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
 // ---------------------------------------------------------------------------
 
 /// Warum Ware entsteht. Nur anhängen (2.5: Lieferung, Backen; Startbestand).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CreateReason {
     /// Reserviert (Kennung 0): Bis Issue #51 füllte sich eine leere Auslage
     /// beim Nehmen selbst. Wird nicht mehr erzeugt.
@@ -182,13 +183,16 @@ impl CreateReason {
 }
 
 /// Warum Ware das Viertel verlässt. Nur anhängen (2.15: Entsorgung u. a.).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum DepartReason {
     /// Mit dem Haushalt weggezogen.
     MovingAway,
     /// Pauschaler Abgang an Laufkundschaft von außerhalb (Issue #51; #79
     /// nutzt denselben Grund).
     WalkIn,
+    /// Lag in einem Möbel, das der Content nicht mehr kennt; nur beim Laden
+    /// eines Speicherstands (Notiz 0051).
+    ObjectRemoved,
 }
 
 impl DepartReason {
@@ -196,6 +200,7 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => 0,
             DepartReason::WalkIn => 1,
+            DepartReason::ObjectRemoved => 2,
         }
     }
 
@@ -204,12 +209,13 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => "Wegzug",
             DepartReason::WalkIn => "Laufkundschaft",
+            DepartReason::ObjectRemoved => "Möbel entfernt",
         }
     }
 }
 
 /// Warum unbezahlte Ware zurück in die Auslage ging. Nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ReturnCause {
     /// Kompensation `ReturnGoods` beim Abbruch des Tasks.
     Aborted(AbortReason),
@@ -248,7 +254,7 @@ impl ReturnCause {
 /// Zähler je Warentyp. Erhaltungsterme (Erzeugung, Verbrauch, Abgang) und
 /// Verkaufs- und Rückgabezähler für den Report. Alles Zustand, alles im Hash;
 /// Kennzahlen lesen diese Zähler, nicht den Ereignispuffer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoodsCounters {
     /// Erzeugte Stück je (Warentyp, Grund).
     pub created: BTreeMap<(String, CreateReason), u64>,
@@ -411,6 +417,36 @@ pub struct Items {
 }
 
 impl Items {
+    /// Für den Speicherstand (Notiz 0051), ohne die Indizes.
+    pub(crate) fn saved(&self) -> crate::save::SavedItems {
+        let Self {
+            posts,
+            last_id,
+            by_agent: _,
+            by_object: _,
+            counters,
+        } = self;
+        crate::save::SavedItems {
+            posts: posts.clone(),
+            last_id: *last_id,
+            counters: counters.clone(),
+        }
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(saved: crate::save::SavedItems) -> Self {
+        let mut items = Self {
+            last_id: saved.last_id,
+            counters: saved.counters,
+            ..Self::default()
+        };
+        for (id, item) in saved.posts {
+            items.index(id, item.location);
+            items.posts.insert(id, item);
+        }
+        items
+    }
+
     /// Der Posten `id`, falls es ihn gibt.
     pub fn get(&self, id: ItemId) -> Option<&Item> {
         self.posts.get(&id)
