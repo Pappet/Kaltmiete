@@ -37,7 +37,9 @@ fn spawn_player(registry: &Registry, sim: &mut SimWorld) -> AgentId {
 
 /// Lose Gegenstände, wo Bewohner vorbeikommen, je Haushalt: Werkzeug, das nur in
 /// die Hand passt, im Kiosk; Brot in der Bäckerei; Herrenloses an der Haltestelle.
-fn litter(sim: &mut SimWorld) {
+/// Liefert das Werkzeug.
+fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
+    let mut tools = Vec::new();
     let homes = &sim.world().resource::<Households>().0;
     let homes: Vec<HouseholdId> = homes.keys().copied().collect();
     for (good, key, owned) in [
@@ -48,7 +50,10 @@ fn litter(sim: &mut SimWorld) {
         let at = place(sim, key);
         for &id in &homes {
             let owner = owned.then_some(AccountId::Household(id));
-            sim.place_loose_for_test(good, owner, at, sim.now());
+            let item = sim.place_loose_for_test(good, owner, at, sim.now());
+            if good == "tools" {
+                tools.push(item);
+            }
         }
     }
     // Eines gedreht, wie nach echtem Ablegen.
@@ -71,6 +76,7 @@ fn litter(sim: &mut SimWorld) {
         reason: CreateReason::Initial,
     };
     items.apply(&[turned]).unwrap();
+    tools
 }
 
 /// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
@@ -489,7 +495,7 @@ fn items_in_the_world_survive() {
     let (registry, mut sim) = mini();
     // Nicht seit Tick 0: Ein verlorenes `since` fiele sonst nicht auf.
     sim.run_until(SimTime::at(0, 1, 0), true);
-    litter(&mut sim);
+    let tools = litter(&mut sim);
     let is_loose = |world: &World, item| {
         let item = world.resource::<Items>().get(item).unwrap();
         matches!(item.location, ItemLocation::Loose { .. })
@@ -506,18 +512,14 @@ fn items_in_the_world_survive() {
     assert_eq!(reserved.key, ReservationKey::Item(item));
     check_reloads(&sim, &registry, "hebt auf", 4);
 
-    let hand = run_until_found(&mut sim, |world| {
-        let mut items = world.resource::<Items>().iter();
-        items.find_map(|(id, item)| match item.location {
-            // Nicht die Ausrüstung des Handwerkers.
-            ItemLocation::Carried { slot, .. } if slot.is_hand() => {
-                matches!(item.owner, Some(AccountId::Household(_))).then_some(id)
-            }
-            _ => None,
+    // Eines von der Straße, nicht die Ausrüstung des Handwerkers.
+    run_until_found(&mut sim, |world| {
+        let items = world.resource::<Items>();
+        tools.iter().find(|&&id| {
+            let location = items.get(id).map(|i| i.location);
+            matches!(location, Some(ItemLocation::Carried { slot, .. }) if slot.is_hand())
         })
     });
-    let held = sim.world().resource::<Items>().get(hand).unwrap();
-    assert_eq!((held.good.as_str(), held.qty), ("tools", 1));
     check_reloads(&sim, &registry, "in der Hand", 12);
 
     // An Tag 3 räumt die Stadt Herrenloses, Eigenes wird herrenlos: beides

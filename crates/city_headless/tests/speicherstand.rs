@@ -10,7 +10,7 @@
 //!   cargo test --release -p city_headless --test speicherstand
 
 use city_content::{Registry, ScenarioDef, content_checksum};
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, ItemId, SimTime};
 use city_headless::save::{Loaded, load, setup};
 use city_headless::{NavMode, RunConfig, build_world};
 use city_save::game::SavedGame;
@@ -196,8 +196,8 @@ scenarios! {
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
 }
 
-/// Lagen, in denen ein Stand etwas Besonderes trägt.
-fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
+/// Lagen, in denen ein Stand etwas Besonderes trägt. `litter` lag zu Beginn lose.
+fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
     let world = sim.world();
     let mut seen = BTreeSet::new();
     let mut note = |name, there: bool| {
@@ -257,12 +257,12 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
             .iter()
             .any(|(_, i)| matches!(i.location, ItemLocation::Loose { .. })),
     );
-    // Das Werkzeug des Handwerkers gehört dem Betrieb.
+    // Nicht die Ausrüstung des Handwerkers.
     note(
         "Aufgehobenes in der Hand",
-        items.iter().any(|(_, i)| {
-            let held = matches!(i.location, ItemLocation::Carried { slot, .. } if slot.is_hand());
-            held && matches!(i.owner, Some(AccountId::Household(_)))
+        litter.iter().any(|&id| {
+            let location = items.get(id).map(|i| i.location);
+            matches!(location, Some(ItemLocation::Carried { slot, .. }) if slot.is_hand())
         }),
     );
     for &entity in world.resource::<AgentIndex>().0.values() {
@@ -303,14 +303,15 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
 
 /// Vergessenes Werkzeug je Haushalt im Kiosk: Es passt nur in die Hand. In den
 /// Szenarien liegt noch nichts lose.
-fn litter(sim: &mut SimWorld) {
+fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
     let world = sim.world();
     let kiosk = world.resource::<PlaceIndex>().place_id("kiosk_shop");
     let homes: Vec<_> = world.resource::<Households>().0.keys().copied().collect();
-    for id in homes {
+    let drop = |id| {
         let owner = Some(AccountId::Household(id));
-        sim.place_loose_for_test("tools", owner, kiosk.unwrap(), SimTime(0));
-    }
+        sim.place_loose_for_test("tools", owner, kiosk.unwrap(), SimTime(0))
+    };
+    homes.into_iter().map(drop).collect()
 }
 
 /// Jede Lage eines Tages, Tick für Tick gesucht: An den ersten Ticks, an denen
@@ -360,14 +361,14 @@ fn every_situation() {
     let end = SimTime::at(2, 0, 0);
 
     let mut straight = case.start();
-    litter(&mut straight);
+    let litter = litter(&mut straight);
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut before = BTreeSet::new();
     let mut points = Vec::new();
     let mut saves = Vec::new();
     while straight.now() < end {
         straight.run_until(straight.now() + 1, false);
-        let seen = situations(&straight);
+        let seen = situations(&straight, &litter);
         let mut wanted = false;
         for &name in seen.difference(&before) {
             let count = counts.entry(name).or_default();
