@@ -104,7 +104,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Ledger,
         StandingOrders,
         BenefitStats,
-        Contracts
+        Contracts,
+        Satisfaction
     );
     same!(
         Items,

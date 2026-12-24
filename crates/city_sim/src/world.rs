@@ -37,6 +37,7 @@ use crate::rent::{
     open_contract,
 };
 use crate::reservations::Reservations;
+use crate::satisfaction::{Satisfaction, SatisfactionDetails};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
     hash_agent, initial_wake, next_periodic_tick, wake_agents,
@@ -179,10 +180,9 @@ impl SimWorld {
         world.insert_resource(Contracts::default());
         world.insert_resource(RentRules::from_registry(registry));
         world.insert_resource(RentEvents::default());
-        // Pflichtobjekte der Mietminderung (Issue #56), abgeleitet.
-        world.insert_resource(crate::satisfaction::RequiredObjects::from_registry(
-            registry,
-        ));
+        // Zufriedenheit und Pflichtobjekte (Issue #56): nur `Satisfaction`
+        // steht im Hash.
+        crate::satisfaction::init(&mut world, registry);
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -730,6 +730,18 @@ impl SimWorld {
     /// Laufende und beendete Mietverträge (Issue #55), nur lesend.
     pub fn contracts(&self) -> &Contracts {
         self.world.resource::<Contracts>()
+    }
+
+    /// Zufriedenheit je laufendem Mietvertrag (Issue #56), nur lesend. Ein neuer
+    /// Vertrag hat bis zur ersten Staffel am Morgen noch keinen Eintrag.
+    pub fn satisfaction(&self) -> &Satisfaction {
+        self.world.resource::<Satisfaction>()
+    }
+
+    /// Teilfaktoren der letzten Bewertung (Issue #56), Debug-Daten: leer nach
+    /// dem Laden, bis neu bewertet wird.
+    pub fn satisfaction_details(&self) -> &SatisfactionDetails {
+        self.world.resource::<SatisfactionDetails>()
     }
 
     /// Nimmt die gesammelten Ereignisse der Mietverträge (Issue #55). Ändert den

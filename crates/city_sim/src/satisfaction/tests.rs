@@ -16,7 +16,7 @@ fn expect(pairs: &[(&str, u32)]) -> Vec<(String, u32)> {
     pairs.iter().map(|(ty, p)| ((*ty).into(), *p)).collect()
 }
 
-/// Heizkörper, Wasserhahn und Herd; Bett, Toilette und Dusche nicht (#61 Q16).
+/// Heizkörper, Wasserhahn und Herd; Bett, Toilette und Dusche nicht (Festlegung 16 aus #61).
 #[test]
 fn shipped_required_objects() {
     assert_eq!(

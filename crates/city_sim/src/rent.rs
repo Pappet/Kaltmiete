@@ -921,6 +921,7 @@ pub(crate) fn end_contract(
             written_off,
         },
     );
+    crate::satisfaction::forget(world, id);
 }
 
 // ---------------------------------------------------------------------------
