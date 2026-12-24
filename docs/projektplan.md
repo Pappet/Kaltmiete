@@ -123,7 +123,7 @@ Miete ist keine abstrakte Geldsenke: Mieter haben Jobs, verdienen simuliertes Ge
 
 | Situation | Erlaubter Zeitfaktor | Was mit dem Spieler-Agenten passiert |
 | --- | --- | --- |
-| Normales Spielen | nur 1× (Spielzeit 1:12) | Spieler steuert selbst in First-Person; Gehgeschwindigkeit sichtbar wie in Spielzeit stimmig |
+| Normales Spielen | nur 1× (Spielzeit 1:15) | Spieler steuert selbst in First-Person; Gehgeschwindigkeit sichtbar wie in Spielzeit stimmig |
 | Warten (Interaktion „Warten bis …") | bis 20× | Spieler-Agent steht oder sitzt, Steuerung gesperrt, Umgebung abgestuft (siehe Simulations-LOD) |
 | Restdauer nach aktiver Interaktion | 20× | Nach dem Minispiel läuft die verbleibende Mindestdauer des Vertrags im Zeitraffer weiter |
 | Automatische Ausführung einer langen Interaktion | bis 20× | Interaktion läuft im automatischen Modus |
@@ -156,7 +156,7 @@ Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusch
 ### Balancing-Ziele (Startwerte)
 
 - Eine Wochenmiete der Startwohnung entspricht etwa zwei Arbeitstagen Aushilfslohn.
-- Ein Spieltag dauert 2 Echtstunden, eine Spielwoche 14 Echtstunden. Das erste Haus ist bei konsequentem Spiel nach **4 bis 6 Spielwochen** erreichbar (28 bis 42 Spieltage, 56 bis 84 Echtstunden). Der Spieler zahlt bis dahin also vier- bis sechsmal Miete und erlebt mindestens zwei Jahreszeiten.
+- Ein Spieltag dauert rund 1,6 Echtstunden, eine Spielwoche gut 11. Das erste Haus ist bei konsequentem Spiel nach **4 bis 6 Spielwochen** erreichbar (28 bis 42 Spieltage, 45 bis 67 Echtstunden). Der Spieler zahlt bis dahin also vier- bis sechsmal Miete und erlebt mindestens zwei Jahreszeiten.
 - Finanziert wird der erste Kauf mit einem **Bankkredit**: Eigenkapital etwa 25 % des Kaufpreises, angespart aus Lohn, Gelegenheitsarbeit und Handel. Die erste Bruchbude kostet etwa das 25- bis 35-Fache einer Wochenmiete der Startwohnung.
 - Ein renoviertes Haus mit 3 bis 4 vermieteten Wohnungen erwirtschaftet nach Kreditrate und Instandhaltung mehr als eine feste Stelle.
 - Ein vernachlässigtes Haus verliert innerhalb von zwei Spielwochen spürbar Mieter und Einnahmen.
@@ -239,7 +239,7 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 
 ## Simulationskern: Zeit, Raum und Welt
 
-Die Simulation läuft in festen Schritten von 0,5 Spielsekunden; ein Spieltag dauert bei normalem Tempo 2 Echtstunden (Zeitfaktor 1:12). Das Viertel ist eine Hierarchie von Orten bis hinunter zum einzelnen Slot an einem Objekt; jeder Raum hat ein eigenes Raumklima.
+Die Simulation läuft in festen Schritten von 0,5 Spielsekunden; ein Spieltag dauert bei normalem Tempo rund 1,6 Echtstunden (Zeitfaktor 1:15). Das Viertel ist eine Hierarchie von Orten bis hinunter zum einzelnen Slot an einem Objekt; jeder Raum hat ein eigenes Raumklima.
 
 ### Zeitmodell
 
@@ -249,13 +249,14 @@ Die Simulation läuft in festen Schritten von 0,5 Spielsekunden; ein Spieltag da
 
 | Stufe | Verhältnis Echtzeit zu Spielzeit | Ticks pro Echtsekunde | Einsatz |
 | --- | --- | --- | --- |
-| 1× | 1:12 | 24 | Normales Spielen; einziger Faktor mit manueller First-Person-Steuerung und LOD 0 |
-| 5× | 1:60 | 120 | Beobachtermodus, Warten |
-| 20× | 1:240 | 480 | Warten, Autopilot, automatische lange Interaktionen, Restdauer nach aktiven Interaktionen |
-| 120× | 1:1.440 | 2.880 (meist per Ereignissprung) | Schlafen, Pendelschicht |
+| 1× | 1:15 | 30 | Normales Spielen; einziger Faktor mit manueller First-Person-Steuerung und LOD 0 |
+| 5× | 1:75 | 150 | Beobachtermodus, Warten |
+| 20× | 1:300 | 600 | Warten, Autopilot, automatische lange Interaktionen, Restdauer nach aktiven Interaktionen |
+| 120× | 1:1.800 | 3.600 (meist per Ereignissprung) | Schlafen, Pendelschicht |
 | headless | unbegrenzt | so viele wie möglich (Ereignissprung) | Szenario-Runner, Einschwingen |
 
-- **Darstellung:** Das Frontend interpoliert zwischen zwei Ticks; bei 1× liegen etwa 42 Echtmillisekunden zwischen zwei Ticks.
+  Die Stufen über 1× sind Vielfache von 1× (vorläufig, Notiz 0038).
+- **Darstellung:** Das Frontend interpoliert zwischen zwei Ticks; bei 1× liegen etwa 33 Echtmillisekunden zwischen zwei Ticks.
 - **Systeme mit eigener Taktung:**
   - jeder Tick: Bewegung in LOD 0, laufende Interaktionen, Reservierungen, Spieler-Intents
   - alle 600 Ticks (5 Spielminuten): Bedürfnisse abbauen, Status-Effekte fortschreiben, Raumtemperatur aktualisieren
@@ -266,7 +267,7 @@ Die Simulation läuft in festen Schritten von 0,5 Spielsekunden; ein Spieltag da
 
 ### Ereignissprung (Fast Path)
 
-Ein Spieltag hat 172.800 Ticks, ein Spieljahr rund 9,7 Millionen. Würde für jeden Tick die vollständige `bevy_ecs`-Schedule laufen, fräße der Dispatch-Overhead bei 120× (96 Ticks pro Frame bei 30 FPS) und in Jahresläufen den Großteil des Budgets. Deshalb überspringt die Simulation Ticks, in denen nachweislich nichts passiert:
+Ein Spieltag hat 172.800 Ticks, ein Spieljahr rund 9,7 Millionen. Würde für jeden Tick die vollständige `bevy_ecs`-Schedule laufen, fräße der Dispatch-Overhead bei 120× (120 Ticks pro Frame bei 30 FPS) und in Jahresläufen den Großteil des Budgets. Deshalb überspringt die Simulation Ticks, in denen nachweislich nichts passiert:
 
 - **Bedingung:** Kein Agent ist in LOD 0, und es liegt kein Intent für den aktuellen Tick vor (Schlafen, Pendelschicht, Abwesenheit, headless).
 - **Sprungziel:** der kleinste der folgenden Tick-Werte: nächstes `next_wake` im LOD-2-Heap, nächster LOD-1-Takt (alle 40 Ticks), nächster periodischer Systemtakt (5-Minuten-, Stunden-, Tages-, Wochentakt), nächstes geplantes Ereignis (Lieferung, Termin, Wetterwechsel, Weckzeit des Spielers).
@@ -275,31 +276,31 @@ Ein Spieltag hat 172.800 Ticks, ein Spieljahr rund 9,7 Millionen. Würde für je
 
 ### Raum-Zeit-Skala
 
-Realistische Gehgeschwindigkeit und ein schneller Spieltag schließen sich aus: Läuft die Uhr 12-mal schneller als die Echtzeit, braucht ein sichtbar normal gehender NPC für jeden Meter 12-mal so viel Spielzeit. Die Lösung ist ein kompaktes Viertel, ein moderater Zeitfaktor und eine einheitliche Gehgeschwindigkeit in Spielzeit, die in allen LOD-Stufen gilt.
+Realistische Gehgeschwindigkeit und ein schneller Spieltag schließen sich aus: Läuft die Uhr 15-mal schneller als die Echtzeit, braucht ein sichtbar normal gehender NPC für jeden Meter 15-mal so viel Spielzeit. Die Lösung ist ein kompaktes Viertel, ein moderater Zeitfaktor und eine einheitliche Gehgeschwindigkeit in Spielzeit, die in allen LOD-Stufen gilt.
 
 | Größe | Wert | Folge |
 | --- | --- | --- |
-| Zeitfaktor bei 1× | 1:12 | Spieltag = 2 Echtstunden |
-| Sichtbare Gehgeschwindigkeit | 1,5 m pro Echtsekunde | Natürliches Gehen in First-Person und bei NPCs |
+| Zeitfaktor bei 1× | 1:15 | Spieltag = 1,6 Echtstunden (1 h 36 min) |
+| Sichtbare Gehgeschwindigkeit | 1,875 m pro Echtsekunde | Zügiges Gehen in First-Person und bei NPCs |
 | Gehgeschwindigkeit in Spielzeit | 0,125 m pro Spielsekunde (7,5 m pro Spielminute) | Gilt identisch in LOD 0, 1 und 2 |
-| Eiliges Gehen | 3,0 m pro Echtsekunde (15 m pro Spielminute) | Wenn ein NPC zu spät ist oder der Spieler rennt |
+| Eiliges Gehen | 3,75 m pro Echtsekunde (15 m pro Spielminute) | Wenn ein NPC zu spät ist oder der Spieler rennt |
 | Bewegung pro Tick | 6,25 cm (eilig 12,5 cm) | Unkritisch für Navmesh, Ausweichen und Türen |
-| Wohnung → Laden im selben Block | 30 bis 60 m | 4 bis 8 Spielminuten, 20 bis 40 Echtsekunden |
-| Quer durch das Viertel | 150 bis 250 m | 20 bis 33 Spielminuten, 1,7 bis 2,8 Echtminuten |
+| Wohnung → Laden im selben Block | 30 bis 60 m | 4 bis 8 Spielminuten, 16 bis 32 Echtsekunden |
+| Quer durch das Viertel | 150 bis 250 m | 20 bis 33 Spielminuten, 1,3 bis 2,2 Echtminuten |
 | Tram in die Außenwelt | feste Fahrzeit | 20 Spielminuten plus Wartezeit |
-| Kassieren (`checkout.pay`) | 40 bis 90 Spielsekunden | 3,3 bis 7,5 Echtsekunden |
-| Kochen einer einfachen Mahlzeit | 15 bis 30 Spielminuten | 75 bis 150 Echtsekunden, im aktiven Modus nach Spielertempo |
-| Schlafen | 7 bis 8 Spielstunden | Bei 120× etwa 20 Echtsekunden |
+| Kassieren (`checkout.pay`) | 40 bis 90 Spielsekunden | 2,7 bis 6 Echtsekunden |
+| Kochen einer einfachen Mahlzeit | 15 bis 30 Spielminuten | 60 bis 120 Echtsekunden, im aktiven Modus nach Spielertempo |
+| Schlafen | 7 bis 8 Spielstunden | Bei 120× etwa 15 Echtsekunden |
 
 Konsequenzen:
 
 - Das Viertel wird kompakt gebaut: Alltagswege liegen unter 250 m. Die Außenwelt ist nur per Tram erreichbar.
 - Alle Dauern in den Content-Dateien sind in Spielzeit angegeben; Animationsclips kurzer Interaktionen sind auf wenige Echtsekunden ausgelegt.
-- Der Zeitfaktor ist Konfiguration. Ein Prototyp in Phase 0 vergleicht 1:10, 1:12 und 1:15 an einem Testraum mit Gehweg, Laden und First-Person-Steuerung; die Entscheidung wird in `docs/decisions/` festgehalten.
+- Der Zeitfaktor ist Konfiguration. 1:15 hat Peter am 2026-12-23 nach dem Vergleich von 1:10, 1:12 und 1:15 im Spiel vorerst gewählt; mit Animationen wird noch einmal verglichen (Notiz 0038).
 
 ### Kalender
 
-- Verkürzter Spielkalender, damit Jahreszeiten im Spiel erlebbar sind: Woche = 7 Spieltage (14 Echtstunden), Jahreszeit = 14 Spieltage (28 Echtstunden), Jahr = 56 Spieltage.
+- Verkürzter Spielkalender, damit Jahreszeiten im Spiel erlebbar sind: Woche = 7 Spieltage (gut 11 Echtstunden), Jahreszeit = 14 Spieltage (gut 22 Echtstunden), Jahr = 56 Spieltage.
 - Wochentage, Feiertage und Jahreszeiten liegen als Daten in `calendar.ron`. Jahreszeit und Wetter steuern Außentemperatur, Schneefall und Heizbedarf.
 - Miete, Löhne fester Stellen, Grundsteuer und Kreditraten sind wöchentlich fällig.
 
@@ -1032,7 +1033,7 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 
 ### 4. Der Spieler als Störfaktor
 
-- **Physische Blockade:** Steht der Spieler länger als 120 Ticks (5 Echtsekunden bei 1×) in einem Durchgang, den NPCs passieren wollen, bittet ein NPC per Sprechblase um Platz. Danach behandeln NPCs den Spieler beim Ausweichen als weiches Hindernis und gleiten sichtbar an ihm vorbei, statt festzustecken.
+- **Physische Blockade:** Steht der Spieler länger als 120 Ticks (4 Echtsekunden bei 1×) in einem Durchgang, den NPCs passieren wollen, bittet ein NPC per Sprechblase um Platz. Danach behandeln NPCs den Spieler beim Ausweichen als weiches Hindernis und gleiten sichtbar an ihm vorbei, statt festzustecken.
 - **Entwendete Arbeitswerkzeuge:** Gegenstände haben Eigentümer. Nimmt der Spieler einen fremden Gegenstand unerlaubt (etwa die Schaufel des Hausmeisters), gilt das als Diebstahl. Der Eigentümer beschafft nach einem Spieltag Ersatz; bis dahin wählt die betroffene Rolle einen Ersatz-Task (Salz streuen statt schippen) oder lässt die Aufgabe aus und meldet sie.
 - **Reservierungen:** Der Spieler reserviert Slots und Warteplätze wie jeder NPC. Bleibt er 30 Echtsekunden inaktiv an einem reservierten Slot, verfällt die Reservierung.
 - **Möbel als Blockade:** Platzierungen, die Türen, Fluchtwege oder Slots versperren, lehnt die Simulation ab (siehe Einrichten).
@@ -1082,7 +1083,7 @@ Der Spieler bewegt sich nicht über das Navmesh, sondern mit dem kinematischen F
 
 Jeder Agent in LOD 0 wird auf Fortschritt zum nächsten Wegziel überwacht; die Schwellen sind in Ticks festgelegt und damit deterministisch.
 
-1. **48 Ticks** (2 Echtsekunden bei 1×) ohne Fortschritt: seitlichen Ausweichpunkt ansteuern.
+1. **48 Ticks** (1,6 Echtsekunden bei 1×) ohne Fortschritt: seitlichen Ausweichpunkt ansteuern.
 2. **96 Ticks:** Kollisionsradius gegenüber anderen Agenten halbieren.
 3. **144 Ticks:** Durchgleiten – Agent-zu-Agent-Kollision für diesen Agenten aus, bis er wieder frei ist; optisch kaschiert durch seitliches Drehen.
 4. **360 Ticks:** Pfad über eine Alternativroute neu planen oder den Task mit Abbruchgrund „Ziel unerreichbar" beenden (Rollback-Regeln greifen).
@@ -1271,7 +1272,7 @@ Das Frontend (`city_view`) ist eine Bevy-App, die das Viertel in First-Person da
 
 ### First-Person-Steuerung
 
-- Kinematischer Charakter-Controller aus `city_physics` (Avian 3D) mit Kapsel 0,6 m × 1,75 m, Gehgeschwindigkeit 1,5 m pro Echtsekunde, Rennen 3,0 m, Treppen ohne Sprung, keine Sprünge im Allgemeinen.
+- Kinematischer Charakter-Controller aus `city_physics` (Avian 3D) mit Kapsel 0,6 m × 1,75 m, Gehgeschwindigkeit 1,875 m pro Echtsekunde, Rennen 3,75 m, Treppen ohne Sprung, keine Sprünge im Allgemeinen.
 - Der Controller läuft im Frontend in Echtzeit und ist nur bei Zeitfaktor 1× aktiv; seine Pose wird pro Simulations-Tick als Intent übernommen. NPCs sehen den Spieler als dynamisches Hindernis.
 - Interaktion über Fadenkreuz und Raycast mit 2 m Reichweite; Kontexthinweis mit Taste, Radialmenü bei mehreren Möglichkeiten, ausgegraute Interaktionen mit Begründung.
 - Sichtbar sind Hände und der gehaltene Gegenstand. Handplätze, Tasche und zweihändiges Tragen regelt die Simulation (siehe Gegenstände, Tragen und Pfand).
@@ -1450,7 +1451,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 
 - Cargo-Workspace mit allen Crates als Gerüst; CI mit Build, Tests, `clippy`, `rustfmt` und dem Abhängigkeits-Check für `city_sim`.
 - Bevy 0.20 exakt pinnen, Kompatibilitätsmatrix anlegen.
-- **Spike Raum-Zeit-Skala:** Testraum mit 100 m Gehweg, Tür und Ladentheke; Zeitfaktoren 1:10, 1:12 und 1:15 bei 1,5 m pro Echtsekunde in First-Person und mit NPCs vergleichen.
+- **Spike Raum-Zeit-Skala:** Testraum mit 100 m Gehweg, Tür und Ladentheke; Zeitfaktoren 1:10, 1:12 und 1:15 in First-Person und mit NPCs vergleichen, bei festem Tempo in Spielzeit, also mit 1,25, 1,5 und 1,875 m pro Echtsekunde (Notiz 0038).
 - **Spike Navigation:** alle Kandidaten an einem Testraum prüfen (zwei Räume, Tür, Möbel, 1,2 m breiter Flur, Treppe), inklusive deterministischem Kachel-Neuaufbau nach dem Verschieben eines Möbels.
 - **Spike Blender-Import:** Testwohnung mit `UNIT_`, `ROOM_`, `PORTAL_`, Bauelement, Smart Object und Slot exportieren und alle Custom Properties in Bevy auslesen.
 - **Spike First-Person:** kinematischer Controller mit Avian 3D, Treppen, Türen, Raycast-Interaktion auf ein Smart Object.
@@ -1657,13 +1658,13 @@ Jede Phase wird durch automatische Tests abgesichert, die in CI bei jedem Commit
 | Bereich | Budget | Bedingung |
 | --- | --- | --- |
 | Frame gesamt | 16,6 ms (60 FPS) | Volles Viertel, Spieler in einem belebten Mietshaus, Zeitfaktor 1× |
-| Simulation LOD 0 | 2,5 ms pro Frame | Bis 80 Agenten in LOD 0, 24 Ticks pro Echtsekunde |
+| Simulation LOD 0 | 2,5 ms pro Frame | Bis 80 Agenten in LOD 0, 30 Ticks pro Echtsekunde |
 | Simulation LOD 1 und 2 | 1,0 ms pro Frame im Mittel | Übriges Viertel und Außenwelt |
 | Navigation | 1,5 ms pro Frame | Asynchrone Pfadanfragen; Kachel-Neuaufbau unter 50 ms im Hintergrund |
 | First-Person-Controller und Physik | 1,0 ms pro Frame | Spieler plus Kollider der geladenen Gebäude |
 | Brücke und Animation | 2,5 ms pro Frame | Alle LOD-0- und LOD-1-Figuren |
 | Rendering (CPU-Anteil) | restliches Budget | GPU separat über Tracy messen |
-| Zeitraffer 120× | mindestens 30 FPS | 2.880 Ticks pro Echtsekunde, nahezu alle Agenten in LOD 2, Ereignissprung aktiv |
+| Zeitraffer 120× | mindestens 30 FPS | 3.600 Ticks pro Echtsekunde, nahezu alle Agenten in LOD 2, Ereignissprung aktiv |
 | Headless ein Spieltag | höchstens 20 s Echtzeit | 300 Agenten, alle LOD 2 |
 | Headless ein Spieljahr | höchstens 20 min Echtzeit | 56 Spieltage, Grundlage der Wirtschafts-Jahresläufe in CI |
 | Tick-Spitze | höchstens 8 ms | Auch um 04:00 bei Tagesplanung, Verschleiß und Zufriedenheit aller Agenten |
@@ -1710,7 +1711,7 @@ Zwölf Entscheidungen sind noch offen, die Kreditfrage ist entschieden; die erst
 | --- | --- | --- | --- |
 | Projektname und Crate-Präfix | frei | Arbeitstitel mit Präfix `city_` bis zur Entscheidung | Phase 0 |
 | Grafikstil | realistisch, stilisiert, Low-Poly | Stilisiert mit Material-Parametern für Verfall: senkt Content-Aufwand, passt zu CC0-Bibliotheken | Phase 0 |
-| Zeitfaktor | 1:10, 1:12, 1:15 | 1:12 (Spieltag 2 Echtstunden), endgültig nach dem Spike | Ende Phase 0 |
+| Zeitfaktor | 1:10, 1:12, 1:15 | Vorerst 1:15 (Spieltag 1,6 Echtstunden, Peter, 2026-12-23, Notiz 0038); mit Animationen noch einmal ansehen | Ende Phase 0 |
 | Navigations-Backend | siehe Kapitel Navigation | Ergebnis des Spikes; Pflichtkriterium deterministischer Kachel-Neuaufbau | Ende Phase 0 |
 | Repository | öffentlich, privat | Privat bis Phase 3b, danach neu bewerten | Phase 0 |
 | Setting | Gründerzeit-Altbauviertel, Arbeiterviertel der 1970er, fiktive Stadt | Mitteleuropäisches Altbauviertel der Gegenwart mit Hinterhöfen, Jahreszeiten und Schnee | Phase 1 |
