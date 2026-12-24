@@ -1,7 +1,7 @@
 use super::*;
 use crate::{RunConfig, build_world, run_with_hook};
 use city_content::ScenarioDef;
-use city_core::{AgentId, Money, PlaceId};
+use city_core::{AgentId, PlaceId};
 use city_sim::maintenance::{DefectId, DefectReport, FailureOrigin, UnitKey};
 use city_sim::{AccountId, Charge, EndCause, contract_id, object_id};
 use std::path::PathBuf;
@@ -201,4 +201,97 @@ fn rent_reduction_flags_unfounded_reduction() {
     contracts.ended.insert(id, contract);
     let found = messages(&registry, &contracts, &defects(&[]), PLAN, end);
     assert_eq!(found, [expected]);
+}
+
+/// Kennzahlen eines Tages mit den Werten `tenants`.
+fn metrics(tenants: &[(&str, u32)]) -> SatisfactionMetrics {
+    let tenants: BTreeMap<String, u32> = tenants
+        .iter()
+        .map(|&(unit, milli)| (unit.to_owned(), milli))
+        .collect();
+    SatisfactionMetrics {
+        mean_milli: mean(tenants.values().copied()),
+        min_milli: tenants.values().copied().min(),
+        tenants,
+        ..SatisfactionMetrics::default()
+    }
+}
+
+/// Die CSV schneidet nach einer Stelle ab: 24,96 bleibt unter 25. Ohne Verträge
+/// gibt es nur die beiden Zeilen zur Minderung.
+#[test]
+fn csv_values_are_cut_not_rounded() {
+    let rows = |m: &SatisfactionMetrics| -> Vec<String> {
+        let rows = m.csv_rows();
+        rows.map(|(metric, key, value)| format!("{metric},{key},{value}"))
+            .collect()
+    };
+    let day = metrics(&[("mini/a_flat_1", 24_960), ("mini/a_flat_4", 100_000)]);
+    let none = ["mietminderungen,,0", "mietminderung_cent,,0"];
+    let mut expected = vec![
+        "zufriedenheit,mini/a_flat_1,24.9",
+        "zufriedenheit,mini/a_flat_4,100.0",
+        "zufriedenheit_mittel,,62.4",
+        "zufriedenheit_min,,24.9",
+    ];
+    expected.extend(none);
+    assert_eq!(rows(&day), expected);
+    assert_eq!(rows(&SatisfactionMetrics::default()), none);
+    assert_eq!(points(1_050), "1.0");
+}
+
+/// Über einen Lauf mit nie reparierter Heizung gleichen die Tageswerte dem
+/// Zustand am Tagesende, die Minderung steht am Zahltag, und die Zeile am
+/// Laufende nennt den kleinsten Wert mit Wohnung und Tag.
+#[test]
+fn satisfaction_metrics_follow_the_state() {
+    const FLAT: &str = "mini/c_flat_1";
+    let (config, registry) = neglected_radiator(8, Vec::new());
+    let mut states = Vec::new();
+    let mut reduction = Money::ZERO;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now().tick_of_day() == 0 {
+            let contracts = &sim.contracts().active;
+            let values = sim.satisfaction().0.iter();
+            states.push(
+                values
+                    .map(|(id, s)| (contracts[id].unit.0.clone(), s.value_milli))
+                    .collect::<BTreeMap<_, _>>(),
+            );
+            let charge = contracts[&contract_id("mini", "c_flat_1")].last_charge;
+            reduction = charge.map_or(Money::ZERO, |c| c.reduction);
+        }
+    })
+    .unwrap();
+    assert!(reduction.is_positive());
+    assert_eq!(states.len(), 8);
+    for (metrics, state) in report.days.iter().zip(&states) {
+        let (day, m) = (metrics.day, &metrics.satisfaction);
+        assert_eq!(&m.tenants, state, "Tag {day}");
+        assert_eq!(m.tenants.len(), 13);
+        assert_eq!(m.mean_milli, Some(state.values().sum::<u32>() / 13));
+        assert_eq!(m.min_milli, state.values().copied().min());
+        let charged = if day == 8 {
+            (1, reduction)
+        } else {
+            (0, Money::ZERO)
+        };
+        assert_eq!((m.reductions, m.reduction), charged, "Tag {day}");
+    }
+    // Startwert am ersten Tag, danach fällt die Wohnung ohne Heizung ab.
+    assert!(states[0].values().all(|&v| v == 80_000));
+    let days = (1..).zip(&states);
+    let (lowest, day) = days.map(|(day, s)| (s[FLAT], day)).min().unwrap();
+    assert!(lowest < 25_000);
+    let summary = run_summary(&report).unwrap();
+    let end = format!("kleinster Wert {} (`{FLAT}`, Tag {day})", points(lowest));
+    assert!(summary.ends_with(&end), "{summary}");
+
+    // Der Block steht vor der Miete.
+    let csv = report.to_csv();
+    let cents = reduction.cents();
+    let expected =
+        format!("\n8,mietminderungen,,1\n8,mietminderung_cent,,{cents}\n8,miete_faellig,");
+    assert!(csv.contains(&expected));
+    assert!(csv.contains(&format!("\n1,zufriedenheit,{FLAT},80.0\n")));
 }

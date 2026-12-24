@@ -4,11 +4,12 @@
 //! Alles liest am Tagesende den gehashten Zustand (`Satisfaction`, `Contracts`,
 //! `Defects`), nie die Teilfaktoren oder die Mietereignisse.
 
-use crate::{Violation, clock};
+use crate::{Report, Violation, clock};
 use city_content::{Expectation, Registry};
-use city_core::{ObjectId, SimTime};
+use city_core::{Money, ObjectId, SimTime};
 use city_sim::maintenance::{Defect, Defects};
-use city_sim::{Contract, Contracts};
+use city_sim::{Contract, Contracts, SimWorld};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Kalendertage je Fälligkeit.
@@ -16,6 +17,96 @@ const CHARGED_DAYS: u64 = 7;
 /// Tage nach dem Meldetag ohne Minderung: Der Meldetag ist Tag 1, gemindert wird
 /// ab Tag 3.
 const FREE_DAYS_AFTER_REPORT: u64 = 2;
+
+/// Zufriedenheit und Mietminderung eines Spieltags. Werte in Tausendsteln eines
+/// Punkts (0–100), Stand am Tagesende; sie ändern sich nur einmal am Tag. Der
+/// Schlüssel ist `<viertel>/<wohnung>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SatisfactionMetrics {
+    /// Jeder laufende Vertrag (`zufriedenheit`). Einer ohne Bewertung fehlt, das
+    /// ist er bis zum ersten Morgen nach seinem Beginn.
+    pub tenants: BTreeMap<String, u32>,
+    /// Mittel, abgerundet, und Minimum über `tenants` (`zufriedenheit_mittel`,
+    /// `zufriedenheit_min`); `None` ohne Verträge.
+    pub mean_milli: Option<u32>,
+    pub min_milli: Option<u32>,
+    /// Belastungen des Tages mit Minderung (`mietminderungen`) und ihre Summe
+    /// (`mietminderung_cent`).
+    pub reductions: u64,
+    pub reduction: Money,
+}
+
+impl SatisfactionMetrics {
+    /// Kennzahlen des Tages `day` (0-basiert) am Tagesende.
+    pub(crate) fn of(sim: &SimWorld, day: u64) -> Self {
+        let contracts = sim.contracts();
+        let values = &sim.satisfaction().0;
+        let tenants: BTreeMap<String, u32> = contracts
+            .active
+            .values()
+            .filter_map(|c| Some((c.unit.0.clone(), values.get(&c.id)?.value_milli)))
+            .collect();
+        let reductions: Vec<Money> = charged_on(contracts, day)
+            .filter_map(|c| Some(c.last_charge?.reduction))
+            .filter(|reduction| reduction.is_positive())
+            .collect();
+        Self {
+            mean_milli: mean(tenants.values().copied()),
+            min_milli: tenants.values().copied().min(),
+            tenants,
+            reductions: reductions.len() as u64,
+            reduction: reductions.iter().sum(),
+        }
+    }
+
+    /// CSV-Zeilen (Kennzahl, Schlüssel, Wert).
+    pub(crate) fn csv_rows(&self) -> impl Iterator<Item = (&'static str, &str, String)> {
+        let tenants = self.tenants.iter();
+        let tenants = tenants.map(|(unit, &v)| ("zufriedenheit", unit.as_str(), points(v)));
+        let total = |metric, milli: Option<u32>| milli.map(|v| (metric, "", points(v)));
+        tenants
+            .chain(total("zufriedenheit_mittel", self.mean_milli))
+            .chain(total("zufriedenheit_min", self.min_milli))
+            .chain([
+                ("mietminderungen", "", self.reductions.to_string()),
+                ("mietminderung_cent", "", self.reduction.cents().to_string()),
+            ])
+    }
+}
+
+/// Abgerundetes Mittel.
+fn mean(values: impl Iterator<Item = u32>) -> Option<u32> {
+    let (sum, n) = values.fold((0, 0), |(sum, n), v| (sum + u64::from(v), n + 1));
+    sum.checked_div(n).map(|mean| mean as u32)
+}
+
+/// Punkte mit einer Nachkommastelle, abgeschnitten: 24,96 darf nicht als 25,0
+/// über der Kündigungsschwelle erscheinen.
+fn points(milli: u32) -> String {
+    format!("{}.{}", milli / 1_000, milli % 1_000 / 100)
+}
+
+/// Zufriedenheit über den ganzen Lauf in einer Zeile: Mittel über alle
+/// Vertragstage und der kleinste Wert, bei Gleichstand der früheste. `None` ohne
+/// Mietvertrag.
+pub fn run_summary(report: &Report) -> Option<String> {
+    let values = || {
+        let days = report.days.iter();
+        days.flat_map(|d| {
+            d.satisfaction
+                .tenants
+                .iter()
+                .map(move |(unit, &v)| (v, d.day, unit))
+        })
+    };
+    let mean = mean(values().map(|(v, ..)| v))?;
+    let (lowest, day, unit) = values().min()?;
+    Some(format!(
+        "Zufriedenheit der Mieter: im Mittel {}, kleinster Wert {} (`{unit}`, Tag {day})",
+        points(mean),
+        points(lowest)
+    ))
+}
 
 /// Verträge, deren letzte Belastung am Tag `day` (0-basiert) lag, auch wenn sie
 /// seitdem endeten.
