@@ -394,9 +394,10 @@ davor wartet, blickt auf die Tür.
 
 - **Abstand:** Er hält 0,48 bis 0,6 m vor der Mitte der Tür. Empfehlung: so lassen.
 - **Wartezeit:** Er steht so lange davor, wie der Weg von der Tür zum Ziel gedauert
-  hätte: gemessen 1,0 / 1,7 / 6,1 s bei 1:12, also ein Fünftel weniger bei 1:15 (min / Median / max, Test
-  `abgewiesen_bleibt_draussen`). Kürzer ginge nur, wenn die Simulation früher
-  abbräche; dann änderten sich alle Hashes. Empfehlung: so lassen.
+  hätte: gemessen 1,0 / 1,7 / 6,1 s bei 1:12 (min / Median / max, Test
+  `abgewiesen_bleibt_draussen`), bei 1:15 ein Fünftel weniger. Kürzer ginge nur,
+  wenn die Simulation früher abbräche; dann änderten sich alle Hashes. Empfehlung:
+  so lassen.
 
 **Verworfen:** den Zutritt in der Simulation an der Tür prüfen (ändert Ankünfte und
 Haupt-Hashes); beim Aufbruch entscheiden (die Sperre kommt meist erst unterwegs).
