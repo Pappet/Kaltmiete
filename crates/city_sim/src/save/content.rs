@@ -19,7 +19,7 @@ use crate::determinism::{fingerprint, object_rng};
 use crate::economy::{AccountId, Ledger, plan_accounts};
 use crate::events::{CallKey, Calls, Inbox, Interrupted, withdraw};
 use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
-use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemStatus, Items};
+use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemClaims, ItemStatus, Items};
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::{Joints, leave_joint};
 use crate::maintenance::{
@@ -465,6 +465,13 @@ pub(super) fn correct(
     }
     for (id, entity, task) in users {
         crate::craft::release_before_abort(world, id, now);
+        // Aus einem Behälter, den es nicht mehr gibt, nimmt der Abbruch nichts.
+        let gone = world
+            .get::<ActiveInteraction>(entity)
+            .is_some_and(|active| lost_ids.contains(&active.object_id));
+        if gone {
+            world.resource_mut::<ItemClaims>().release(id);
+        }
         match world.get::<CurrentTask>(entity).cloned() {
             Some(task) => abort_task(world, id, entity, &task, AbortReason::Interrupted),
             // Ohne Task (Spieler) nur die Interaktion.

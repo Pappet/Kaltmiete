@@ -32,8 +32,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod carry;
+pub mod claims;
 pub mod loose;
 pub use carry::{CarryCapacity, ItemRules};
+pub use claims::{Claim, ItemClaims, Locks};
 pub use loose::LoosePose;
 
 // ---------------------------------------------------------------------------
@@ -1303,6 +1305,8 @@ pub struct ObjectGoods<'a> {
     pub production: Option<&'a ProductionView>,
     /// Behälter des Objekts; nur für eine Interaktion mit `ReturnDeposit`.
     pub container: Option<&'a ContainerDef>,
+    /// Sperren auf dem Bestand; nur für eine Interaktion mit `CollectDeposit`.
+    pub locks: Option<Locks<'a>>,
 }
 
 /// Was `ProduceGoods` über den Betrieb des Objekts wissen muss (Entwurf
@@ -1998,7 +2002,8 @@ pub(crate) fn plan_effects(
                 plan.held_after.retain(|h| h.qty > 0);
                 plan.payout = Some((business.clone(), household.clone(), payout));
             }
-            // Herrenloses Leergut (Issue #79), nach `ItemId` und Stück für
+            // Herrenloses Leergut (Issue #79), das kein anderer sperrt; mit
+            // laufendem Anspruch genau dessen Posten. Nach `ItemId` und Stück für
             // Stück, solange es sich tragen lässt. Was keinen Platz findet
             // (Kasten bei belegter Hand), bleibt liegen; Kleineres dahinter
             // geht noch.
@@ -2010,7 +2015,10 @@ pub(crate) fn plan_effects(
                 for s in &mut stock {
                     let free = s.owner.is_none()
                         && s.status == ItemStatus::Owned
-                        && catalog.has_tag(&s.good, DEPOSIT_TAG);
+                        && catalog.has_tag(&s.good, DEPOSIT_TAG)
+                        && s.item
+                            .zip(object.locks)
+                            .is_none_or(|(item, locks)| locks.allows(actor.agent, item));
                     if !free {
                         continue;
                     }
@@ -2265,6 +2273,7 @@ pub(crate) struct ObjectInWorld<'w> {
     pub stock: Vec<HeldGoods>,
     pub production: Option<ProductionView>,
     pub container: Option<&'w ContainerDef>,
+    pub locks: Option<Locks<'w>>,
 }
 
 impl<'w> ObjectInWorld<'w> {
@@ -2311,6 +2320,7 @@ impl<'w> ObjectInWorld<'w> {
             stock,
             production,
             container,
+            locks: city_content::collects_deposit(interaction).then(|| Locks::of(world)),
         })
     }
 
@@ -2321,6 +2331,7 @@ impl<'w> ObjectInWorld<'w> {
             stock: &self.stock,
             production: self.production.as_ref(),
             container: self.container,
+            locks: self.locks,
         }
     }
 }
@@ -2358,19 +2369,20 @@ pub fn unpaid_without_task(world: &World) -> usize {
 pub(crate) struct CraftedGoodsForTest;
 
 /// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt:
-/// [`dangling_items`] und [`misfitting_items`]. Die Verstöße als Text, leer,
+/// [`dangling_items`], [`claims::mismatched_claims`] und [`misfitting_items`]. Die Verstöße als Text, leer,
 /// wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
 /// nicht in [`Items::apply`], sondern am Tickende (Debug-Builds), in Tests und
 /// am Tagesende.
 pub fn world_invariant_violations(world: &World) -> Vec<String> {
     let mut found = dangling_items(world);
+    found.extend(claims::mismatched_claims(world));
     found.extend(misfitting_items(world));
     found
 }
 
 /// Verstöße, die allein im Zustand liegen (Entwurf 1.2): Jeder Träger lebt
-/// (`AgentIndex`), jedes Objekt steht (`ObjectIndex`), und niemand ohne Task
-/// trägt unbezahlte Ware.
+/// (`AgentIndex`), jedes Objekt steht (`ObjectIndex`), niemand ohne Task trägt
+/// unbezahlte Ware, und jeder Anspruch gilt (`claims`).
 pub(crate) fn dangling_items(world: &World) -> Vec<String> {
     let agents = world.resource::<crate::scheduler::AgentIndex>();
     let objects = world.resource::<crate::objects::ObjectIndex>();
@@ -2396,6 +2408,7 @@ pub(crate) fn dangling_items(world: &World) -> Vec<String> {
     if unpaid > 0 {
         found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
     }
+    found.extend(claims::broken_claims(world));
     found
 }
 

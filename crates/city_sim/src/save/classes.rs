@@ -64,7 +64,7 @@ fn table() -> Vec<Entry> {
             joint::Joints, events::Calls,
             population::Households, household::HouseholdChores,
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
-            goods::Items, business::Businesses,
+            goods::Items, goods::ItemClaims, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,

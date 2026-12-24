@@ -181,6 +181,7 @@ pub(super) fn object<'a>(
         stock,
         production: None,
         container: None,
+        locks: None,
     }
 }
 

@@ -131,6 +131,7 @@ impl SimWorld {
         world.insert_resource(TaskEvents::default());
         world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
+        world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
         world.insert_resource(Calls::default());
@@ -1320,6 +1321,10 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
+        // Ansprüche auf Leergut (Issue #79).
+        self.world
+            .resource::<crate::goods::ItemClaims>()
+            .hash_into(&mut h);
         // Warteschlangen und Mehrpersonen-Interaktionen (Issue #48).
         self.world.resource::<Queues>().hash_into(&mut h);
         self.world.resource::<Joints>().hash_into(&mut h);
@@ -1529,6 +1534,8 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
         return false;
     };
+    // Wer beim Sammeln verschwindet, nimmt nichts mit.
+    world.resource_mut::<crate::goods::ItemClaims>().release(id);
     let released = world.resource_mut::<Reservations>().release(id);
     if let Some(object) = released.and_then(|r| r.key.object()) {
         crate::queues::touch_object(world, object);

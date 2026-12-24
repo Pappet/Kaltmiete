@@ -25,8 +25,8 @@ use crate::economy::{AccountId, BenefitStats, Ledger, Party, StandingOrder, Stan
 use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
 use crate::goods::{
-    CarrySlot, CreateReason, DepartReason, GoodsCounters, Item, ItemLocation, ItemStatus,
-    LoosePose, ReturnCause,
+    CarrySlot, Claim, CreateReason, DepartReason, GoodsCounters, Item, ItemClaims, ItemLocation,
+    ItemStatus, LoosePose, ReturnCause,
 };
 use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
@@ -248,6 +248,7 @@ relink_inner!(
     HouseholdMember,
     Households,
     Inbox,
+    ItemClaims,
     NeedModifiers,
     PlaceLocks,
     StandingOrders,
@@ -259,7 +260,7 @@ relink! {
     // vorher herausgenommen.
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
-        place_locks, reservations, queues, joints, calls, households, chores, ledger,
+        place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
         standing_orders, benefits, contracts, items, businesses, defects, craft, outside_temp, temps, agents,
         objects,
     }
@@ -303,6 +304,7 @@ relink! {
     // Reservierungen, Schlangen, Joints
     SlotKey { object, slot }
     Reservation { key, eta, expires_at }
+    Claim { items, from }
     QueueMember { agent, joined_at, patience_until }
     QueueState { place, serves, members }
     JointKey { object, interaction }

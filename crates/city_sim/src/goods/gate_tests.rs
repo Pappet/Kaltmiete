@@ -486,6 +486,7 @@ fn full_purchase_books_and_transfers() {
                 stock: &[],
                 production: None,
                 container: None,
+                locks: None,
             };
             let catalog = world.resource::<GoodsCatalog>();
             assert!(inventory_has_tag(&view, &object, PAID_GOODS_TAG, catalog));

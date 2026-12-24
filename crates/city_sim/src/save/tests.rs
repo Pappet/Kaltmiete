@@ -168,7 +168,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         SimInputs,
         WakeCounter
     );
-    same!(PlaceLocks, Reservations, Queues, Joints, Calls);
+    same!(PlaceLocks, Reservations, ItemClaims, Queues, Joints, Calls);
     same!(
         Households,
         HouseholdChores,

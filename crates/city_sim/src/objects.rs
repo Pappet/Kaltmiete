@@ -6,7 +6,9 @@
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
-use crate::goods::{self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ObjectGoods};
+use crate::goods::{
+    self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ItemClaims, ObjectGoods,
+};
 use crate::household::EligibilityRules;
 use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
@@ -661,6 +663,9 @@ pub fn advance_interactions(world: &mut World) {
                 match settle_goods_and_money(world, agent_entity, &active, interaction) {
                     Ok(settled) => settled,
                     Err(reason) => {
+                        // Vorher: Der Abbruch übernähme sonst anteilig, und
+                        // am Ende wäre das alles.
+                        world.resource_mut::<ItemClaims>().release(agent_id);
                         crate::execution::fail_interaction(world, agent_id, agent_entity, reason);
                         continue;
                     }
@@ -750,6 +755,7 @@ pub fn advance_interactions(world: &mut World) {
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
         release_item(world, agent_id, &active);
+        world.resource_mut::<ItemClaims>().release(agent_id);
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
@@ -911,7 +917,8 @@ fn record_goods(
 /// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
 /// mit den Abbauraten des Agenten wie beim Abschluss, Abschlusseffekte
 /// nicht; der Slot wird frei, ebenso ein Gegenstand, den er gerade aufhob.
-/// Was er trägt, behält er. Ohne laufende Interaktion passiert nichts. Den
+/// Was er trägt, behält er, und vom beanspruchten Leergut bekommt er den Anteil
+/// der verstrichenen Zeit. Ohne laufende Interaktion passiert nichts. Den
 /// Joint einer Mehrpersonen-Interaktion verlässt der Agent erst in
 /// `execution::drop_task`.
 pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
@@ -937,7 +944,35 @@ pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_ent
     world.entity_mut(agent_entity).remove::<ActiveInteraction>();
     world.resource_mut::<InteractionSchedule>().remove(agent_id);
     release_item(world, agent_id, &active);
+    collect_claimed_share(world, agent_id, agent_entity, &active);
     crate::queues::touch_object(world, active.object_id);
+}
+
+/// Abbruch beim Sammeln (Issue #79): Der Anspruch endet, sein Anteil bis jetzt
+/// geht an `agent_id`, über denselben Plan wie beim Abschluss. Geht der nicht
+/// mehr auf, bleibt alles liegen.
+fn collect_claimed_share(
+    world: &mut World,
+    agent_id: AgentId,
+    agent_entity: Entity,
+    active: &ActiveInteraction,
+) {
+    let now = world.resource::<Clock>().now;
+    let any = world
+        .resource_mut::<ItemClaims>()
+        .cut(agent_id, now, active.ends_at);
+    let interaction = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(&active.interaction_id)
+        .filter(|i| any && city_content::collects_deposit(i));
+    let plan = interaction
+        .and_then(|i| goods::plan_in_world(world, agent_entity, active.object_entity, i).ok());
+    world.resource_mut::<ItemClaims>().release(agent_id);
+    if let Some(plan) = plan {
+        // `apply` prüft alles, bevor es etwas ändert.
+        let _ = world.resource_mut::<goods::Items>().apply(&plan.changes);
+    }
 }
 
 /// Gibt den Gegenstand frei, den `agent_id` in der beendeten Interaktion
@@ -1173,6 +1208,11 @@ pub(crate) fn start_interaction_in_world(
     );
 
     occupy_slot(world, prep.agent_id, object_entity, &prep.slot_id);
+    if !prep.claim.is_empty() {
+        world
+            .resource_mut::<ItemClaims>()
+            .claim(prep.agent_id, prep.claim, now);
+    }
     activate(
         world,
         agent_entity,
@@ -1196,6 +1236,8 @@ struct PreparedStart {
     slot_id: String,
     /// Zuschlag je Gegenstand ([`goods::extra_ticks`]).
     extra_ticks: u64,
+    /// Posten, die `CollectDeposit` am Ende nimmt.
+    claim: Vec<ItemId>,
 }
 
 /// Darf der Agent in diesem Modus jetzt etwas beginnen? Liefert seine ID.
@@ -1331,13 +1373,15 @@ fn prepare_start(
     {
         return Err(InteractionError::QueueAhead { queue });
     }
-    let extra_ticks = if interaction.per_item.is_some() {
+    let collects = city_content::collects_deposit(interaction);
+    let (extra_ticks, claim) = if interaction.per_item.is_some() || collects {
         let catalog = world.resource::<goods::GoodsCatalog>();
         let plan = goods::plan_effects(interaction, &actor.view(), &object.view(), catalog)
             .map_err(InteractionError::Goods)?;
-        goods::extra_ticks(interaction, &plan)
+        let claim = plan.collected.iter().filter_map(|h| h.item).collect();
+        (goods::extra_ticks(interaction, &plan), claim)
     } else {
-        0
+        (0, Vec::new())
     };
 
     Ok(PreparedStart {
@@ -1347,6 +1391,7 @@ fn prepare_start(
         interaction: interaction.clone(),
         slot_id,
         extra_ticks,
+        claim,
     })
 }
 

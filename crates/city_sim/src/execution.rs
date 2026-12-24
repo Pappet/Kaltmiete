@@ -1391,7 +1391,8 @@ fn fail(
 
 /// Bricht zum Ort `place` auf: Weg, erste Kante und bei `reserve` die
 /// Reservierung des Ziels vor dem Losgehen ([`ReservationKey::of`]). Hebt
-/// jemand anderes den Gegenstand auf, ist er weg (`ItemGone`).
+/// jemand anderes den Gegenstand auf oder sammelt ihn ein, ist er weg
+/// (`ItemGone`).
 #[allow(clippy::too_many_arguments)]
 fn depart(
     world: &mut World,
@@ -1417,15 +1418,19 @@ fn depart(
     if reserve {
         let target = task.target.as_ref().expect("Interact hat ein Ziel");
         if let Some(key) = ReservationKey::of(world, target) {
-            let taken = match key {
-                ReservationKey::Slot(_) => AbortReason::SlotTaken,
-                ReservationKey::Item(_) => AbortReason::ItemGone,
+            let (taken, claimed) = match key {
+                ReservationKey::Slot(_) => (AbortReason::SlotTaken, false),
+                ReservationKey::Item(item) => {
+                    let by = crate::item_actions::locked_by(world, item);
+                    (AbortReason::ItemGone, by.is_some_and(|by| by != id))
+                }
             };
             let object = key.object();
-            if world
-                .resource_mut::<Reservations>()
-                .reserve(id, key, arrival)
-                .is_err()
+            if claimed
+                || world
+                    .resource_mut::<Reservations>()
+                    .reserve(id, key, arrival)
+                    .is_err()
             {
                 return fail(world, id, entity, &task, taken, begun);
             }
