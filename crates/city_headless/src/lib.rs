@@ -1607,6 +1607,7 @@ pub(crate) fn run_with_hook(
                     &sim,
                     &residents,
                     &sick,
+                    &departures(sim.contracts()),
                     &tasks,
                     u64::from(*max_delay_minutes),
                     &mut violations,
@@ -2838,6 +2839,7 @@ fn check_opening(
     sim: &SimWorld,
     residents: &BTreeMap<AgentId, Resident>,
     sick: &SickDays,
+    departures: &BTreeMap<HouseholdId, SimTime>,
     tasks: &[Task],
     max_delay: u64,
     violations: &mut Vec<Violation>,
@@ -2883,7 +2885,7 @@ fn check_opening(
                 for day in 0..config.days {
                     let weekday = Weekday::from_day_index(day);
                     if !hours.days.contains(&weekday)
-                        || status::all_staff_sick(registry, residents, sick, place, day)
+                        || status::all_staff_sick(registry, residents, sick, departures, place, day)
                     {
                         continue;
                     }

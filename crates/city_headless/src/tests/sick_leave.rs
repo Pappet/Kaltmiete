@@ -185,10 +185,11 @@ fn only_own_staff_with_a_shift_excuses_the_shop() {
         .map(|(&id, _)| id)
         .collect();
     assert_eq!(staff.len(), 2);
-    let excused = |sick: &[(AgentId, u64)], day: u64| {
+    let excused_after = |left: &BTreeMap<HouseholdId, SimTime>, sick: &[(AgentId, u64)], day| {
         let sick = sick.iter().copied().collect();
-        status::all_staff_sick(&registry, &residents, &sick, shop, day)
+        status::all_staff_sick(&registry, &residents, &sick, left, shop, day)
     };
+    let excused = |sick: &[(AgentId, u64)], day| excused_after(&BTreeMap::new(), sick, day);
     assert!(!excused(&[], 0));
     assert!(!excused(&[(staff[0], 0)], 0));
     assert!(!excused(&[(staff[0], 0), (staff[1], 1)], 0));
@@ -197,5 +198,20 @@ fn only_own_staff_with_a_shift_excuses_the_shop() {
     assert!(!excused(&[(staff[0], 6), (staff[1], 6)], 6));
     let nobody = BTreeMap::new();
     let all = staff.iter().map(|&id| (id, 0)).collect();
-    assert!(!status::all_staff_sick(&registry, &nobody, &all, shop, 0));
+    let none = BTreeMap::new();
+    assert!(!status::all_staff_sick(
+        &registry, &nobody, &all, &none, shop, 0
+    ));
+    // Wer an einem früheren Tag weggezogen ist, wird nicht mehr erwartet. Sind alle
+    // weg, ist der Laden ohne Personal.
+    let home = |id: AgentId| residents[&id].household.unwrap();
+    assert_ne!(home(staff[0]), home(staff[1]));
+    let left_on = |ids: &[AgentId], day| -> BTreeMap<_, _> {
+        let at = SimTime::at(day, 8, 0);
+        ids.iter().map(|&id| (home(id), at)).collect()
+    };
+    let sick = [(staff[0], 2)];
+    assert!(!excused_after(&left_on(&staff[1..], 2), &sick, 2));
+    assert!(excused_after(&left_on(&staff[1..], 1), &sick, 2));
+    assert!(!excused_after(&left_on(&staff, 1), &sick, 2));
 }

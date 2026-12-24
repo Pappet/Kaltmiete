@@ -9,7 +9,7 @@
 
 use crate::Resident;
 use city_content::Registry;
-use city_core::{AgentId, Money, PlaceId, SimTime, Weekday};
+use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime, Weekday};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{SimWorld, StatusEffects, StatusEvent, StatusEventKind};
 use serde::Serialize;
@@ -148,11 +148,13 @@ pub(crate) fn sick_days(events: &[StatusEvent]) -> SickDays {
 
 /// Sind am Spieltag `day` alle krankgemeldet, die in der Einheit des Raums
 /// `room` arbeiten und an dem Tag Schicht haben? `false` ohne Personal: Ein
-/// Laden, in dem niemand arbeitet, ist nicht entschuldigt.
+/// Laden, in dem niemand arbeitet, ist nicht entschuldigt. Wer da schon weggezogen
+/// ist (`departures`), hat keine Schicht mehr.
 pub(crate) fn all_staff_sick(
     registry: &Registry,
     residents: &BTreeMap<AgentId, Resident>,
     sick: &SickDays,
+    departures: &BTreeMap<HouseholdId, SimTime>,
     room: PlaceId,
     day: u64,
 ) -> bool {
@@ -161,7 +163,10 @@ pub(crate) fn all_staff_sick(
         .iter()
         .filter(|(_, r)| {
             let role = r.role.as_ref().and_then(|role| registry.roles.get(role));
-            r.workplace.contains(&room) && role.is_some_and(|d| d.shift_for(weekday).is_some())
+            let departure = r.household.and_then(|h| departures.get(&h));
+            r.workplace.contains(&room)
+                && role.is_some_and(|d| d.shift_for(weekday).is_some())
+                && departure.is_none_or(|left| left.day() >= day)
         })
         .map(|(&id, _)| sick.contains(&(id, day)))
         .peekable();

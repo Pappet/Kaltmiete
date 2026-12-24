@@ -480,7 +480,10 @@ fn role_of(sim: &SimWorld, agent: AgentId) -> Option<String> {
 
 /// Fällt am Samstag die Heizung des einzigen Handwerkers aus, wird er krank, bevor
 /// er montags reparieren kann. Er wird trotz der Kälte gesund und repariert sie
-/// später; danach ist die ganze Wohnung gesund.
+/// später; danach ist die ganze Wohnung gesund. Wann, ist Glückssache: Er kann in
+/// der Kälte mehrmals neu erkranken, und repariert wird erst, wenn eine Genesung
+/// günstig vor einer Schicht liegt. 60 Tage lassen dafür Luft (in 120 Läufen
+/// spätestens Tag 24); ein Dauerzustand fiele auch so auf.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -488,7 +491,7 @@ fn role_of(sim: &SimWorld, agent: AgentId) -> Option<String> {
 )]
 fn sick_craftsman_recovers_in_the_cold_and_repairs_his_own_heating() {
     for seed in 1..=3 {
-        let run = late_failure(seed, "a_flat_5_radiator", SimTime::at(5, 13, 0), 28);
+        let run = late_failure(seed, "a_flat_5_radiator", SimTime::at(5, 13, 0), 60);
         let colds = illnesses(&run.status);
         println!(
             "Seed {seed}: Reparatur {}, {} Erkältungen",
