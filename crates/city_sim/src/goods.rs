@@ -22,8 +22,8 @@ use crate::economy::AccountId;
 use crate::execution::AbortReason;
 use bevy_ecs::prelude::*;
 use city_content::{
-    GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
-    taken_good,
+    ContainerDef, DEPOSIT_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG,
+    Registry, UNPAID_GOODS_TAG, taken_good,
 };
 use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -1301,6 +1301,8 @@ pub struct ObjectGoods<'a> {
     /// Produktionssicht (Issue #51): nur für eine Interaktion mit
     /// `ProduceGoods` an einem Objekt eines Betriebs mit Betriebsdefinition.
     pub production: Option<&'a ProductionView>,
+    /// Behälter des Objekts; nur für eine Interaktion mit `ReturnDeposit`.
+    pub container: Option<&'a ContainerDef>,
 }
 
 /// Was `ProduceGoods` über den Betrieb des Objekts wissen muss (Entwurf
@@ -1350,6 +1352,11 @@ pub struct GoodsPlan {
     pub produced: BTreeMap<String, u32>,
     /// Herstellender Betrieb, wenn etwas erzeugt wird.
     pub producer: Option<AccountId>,
+    /// Zurückgegebenes Leergut (`ReturnDeposit`, Issue #79), so wie es vorher
+    /// beim Akteur lag; `qty` ist die angenommene Menge.
+    pub returned: Vec<HeldGoods>,
+    /// `ReturnDeposit`: zahlender Betrieb, Haushaltskasse und Pfand.
+    pub payout: Option<(AccountId, AccountId, Money)>,
 }
 
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
@@ -1409,6 +1416,9 @@ pub enum GoodsError {
     ContainerRejects { good: String },
     #[error("der Behälter ist voll")]
     ContainerFull,
+    /// Kein Stück des Leerguts passt mehr in den Pfandautomaten.
+    #[error("Automat voll")]
+    MachineFull,
     #[error("`{good}` lässt sich nicht verzehren")]
     NotConsumable { good: String },
     #[error("der Gegenstand ist nicht mehr da")]
@@ -1417,7 +1427,7 @@ pub enum GoodsError {
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
 /// `StoreGoods`, `ConsumeTag`, `ProduceGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`)? `ProduceGoods` steht hier,
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`)? `ProduceGoods` steht hier,
 /// aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
 /// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
@@ -1432,6 +1442,7 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::TakeOwnGoods(_)
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
+                | Effect::ReturnDeposit
         )
     })
 }
@@ -1472,7 +1483,7 @@ pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
 
 /// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
 /// (`TakeGoods`, `PayForGoods`, `StoreGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`; ohne den Verzehr)? Solche
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`; ohne den Verzehr)? Solche
 /// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
 /// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
 pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
@@ -1485,8 +1496,18 @@ pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
                 | Effect::TakeOwnGoods(_)
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
+                | Effect::ReturnDeposit
         )
     })
+}
+
+/// Zusätzliche Dauer für die Gegenstände, die der Plan zurückgibt
+/// (`Interaction::per_item`). Start, Schätzung und Anzeige rechnen damit.
+pub(crate) fn extra_ticks(interaction: &Interaction, plan: &GoodsPlan) -> u64 {
+    let pieces: u64 = plan.returned.iter().map(|h| u64::from(h.qty)).sum();
+    interaction
+        .per_item
+        .map_or(0, |each| each.to_ticks().saturating_mul(pieces))
 }
 
 /// Werbung einer Interaktion mit den Gewinnen ihres Waren-Plans
@@ -1903,6 +1924,71 @@ pub(crate) fn plan_effects(
                     from_task: true,
                 });
             }
+            // Leergut (Issue #79): eigenes, nach `ItemId`, Stück für Stück,
+            // solange es hineinpasst. Was nicht passt, bleibt beim Akteur;
+            // Kleineres dahinter geht noch. Erwartetes Leergut der Schätzung
+            // hat die größte ID, also kommt es zuletzt.
+            Effect::ReturnDeposit => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let mut order: Vec<usize> = (0..plan.held_after.len())
+                    .filter(|&i| {
+                        plan.held_after[i].has_tag(
+                            DEPOSIT_TAG,
+                            actor.household,
+                            object.business,
+                            catalog,
+                        )
+                    })
+                    .collect();
+                if order.is_empty() {
+                    let tag = DEPOSIT_TAG.to_owned();
+                    return Err(GoodsError::NothingOwned { tag });
+                }
+                order.sort_by_key(|&i| {
+                    let item = plan.held_after[i].item;
+                    (item.is_none(), item)
+                });
+                let used = carry::container_load(stock.iter().map(|s| (&*s.good, s.qty)), catalog);
+                let mut free = object
+                    .container
+                    .map_or(0, |c| c.volume.saturating_sub(used));
+                let mut payout = Money::ZERO;
+                for i in order {
+                    let h = &mut plan.held_after[i];
+                    // Ware mit Pfand hat eine Größe (Ladeprüfung).
+                    let Some(volume) = catalog.size(&h.good).map(carry::container_volume) else {
+                        continue;
+                    };
+                    let n = h.qty.min(free / volume);
+                    if n == 0 {
+                        continue;
+                    }
+                    free -= n * volume;
+                    payout += catalog.unit_deposit(&h.good).times(n);
+                    plan.returned.push(HeldGoods {
+                        qty: n,
+                        ..h.clone()
+                    });
+                    if let Some(item) = h.item {
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: n,
+                            to: ItemLocation::InObject {
+                                object: object.object,
+                            },
+                            owner: Some(business.clone()),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                    h.qty -= n;
+                }
+                if plan.returned.is_empty() {
+                    return Err(GoodsError::MachineFull);
+                }
+                plan.held_after.retain(|h| h.qty > 0);
+                plan.payout = Some((business.clone(), household.clone(), payout));
+            }
             // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
             // Fehlbestand (nach früheren Effekten derselben Interaktion),
             // verteilt auf die Auslagen; Zutaten zum Einkaufspreis. Ohne
@@ -2105,6 +2191,7 @@ pub(crate) struct ObjectInWorld<'w> {
     pub business: Option<&'w AccountId>,
     pub stock: Vec<HeldGoods>,
     pub production: Option<ProductionView>,
+    pub container: Option<&'w ContainerDef>,
 }
 
 impl<'w> ObjectInWorld<'w> {
@@ -2138,11 +2225,19 @@ impl<'w> ObjectInWorld<'w> {
                     .any(|e| matches!(e, Effect::ProduceGoods { .. }))
             })
             .and_then(|b| crate::business::production_view(world, b, interaction));
+        // Behälter nur für die Leergutrückgabe (Issue #79).
+        let container = city_content::returns_deposit(interaction)
+            .then(|| {
+                let types = &world.resource::<crate::objects::ObjectCatalog>().objects;
+                types.get(&smart.type_id)?.container.as_ref()
+            })
+            .flatten();
         Some(Self {
             object: smart.id,
             business,
             stock,
             production,
+            container,
         })
     }
 
@@ -2152,6 +2247,7 @@ impl<'w> ObjectInWorld<'w> {
             business: self.business,
             stock: &self.stock,
             production: self.production.as_ref(),
+            container: self.container,
         }
     }
 }

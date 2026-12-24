@@ -128,6 +128,11 @@ pub enum Effect {
     /// Verbraucht den getragenen Gegenstand. Gewinne und Rest (`remains`)
     /// kommen aus dem Warentyp; der Rest bleibt am selben Platz.
     ConsumeItem,
+    /// Gibt eigenes getragenes Leergut am Behälter des Objekts zurück, soweit
+    /// es hineinpasst. Es gehört danach dem Betrieb; der zahlt das Pfand an die
+    /// Haushaltskasse des Akteurs (Issue #79). `TransferMoney` kennt nur feste
+    /// Beträge.
+    ReturnDeposit,
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

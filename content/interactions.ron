@@ -6,6 +6,7 @@
 // unbezahlte Ware aus einer Auslage, `checkout.pay` bezahlt sie an der Kasse,
 // `pantry.store` lagert eigene Ware ein, `food.eat` und `food.eat_out` essen
 // sie. Der Bedürfnisgewinn beim Essen kommt aus dem Warentyp (`goods.ron`).
+// `deposit.return` gibt Leergut zurück (Issue #79, Notiz 0046).
 InteractionsFile(
     interactions: [
         Interaction(
@@ -402,6 +403,22 @@ InteractionsFile(
             interruptible: Priority(90),
             effects: [ PayForGoods, ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
+        ),
+        // Leergut am Pfandautomaten (Issue #79, Notiz 0046): alles Eigene mit
+        // Pfand, das noch hineinpasst; `per_item` je Stück kommt zur Dauer dazu.
+        // Kein impliziter Kandidat wie alle Waren-Wechsel.
+        Interaction(
+            id: "deposit.return",
+            name: "Leergut zurückgeben",
+            tags: ["deposit.return"],
+            actors: [ Actor(slot: "use", animation: "put_down") ],
+            conditions: [ NotObjectFlag("broken"), NotObjectFlag("full"), InventoryHasTag("deposit") ],
+            duration: Range(Seconds(8), Seconds(15)),
+            per_item: Some(Seconds(4)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ ReturnDeposit ],
+            advertises: {},
         ),
         // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der
         // Tasche in den Kühlschrank.

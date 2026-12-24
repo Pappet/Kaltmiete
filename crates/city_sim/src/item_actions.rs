@@ -161,18 +161,18 @@ impl<'a> ItemSpot<'a> {
     }
 }
 
-/// Der Behälter `object`, wenn er an `place` steht und einer ist.
+/// Der Behälter `object`, wenn er an `place` steht und einer ist. Ein
+/// Pfandautomat zählt nicht: Eingelegtes bliebe Eigentum des Haushalts, bekäme
+/// kein Pfand und ginge mit keiner Lieferung ab. Er nimmt nur über
+/// `ReturnDeposit` an.
 fn container_at(world: &World, object: ObjectId, place: PlaceId) -> Option<ContainerView<'_>> {
+    if crate::business::is_deposit_machine(world, object) {
+        return None;
+    }
     let (_, def) = loose::container_of(world, object).filter(|(at, _)| *at == place)?;
     let catalog = world.resource::<GoodsCatalog>();
-    let used = world
-        .resource::<Items>()
-        .in_object(object)
-        .map(|(_, i)| {
-            let volume = catalog.size(&i.good).map_or(0, carry::container_volume);
-            volume.saturating_mul(i.qty)
-        })
-        .fold(0, u32::saturating_add);
+    let inside = world.resource::<Items>().in_object(object);
+    let used = carry::container_load(inside.map(|(_, i)| (&*i.good, i.qty)), catalog);
     Some(ContainerView { object, def, used })
 }
 

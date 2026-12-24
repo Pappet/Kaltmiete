@@ -302,7 +302,7 @@ pub enum InteractionError {
     SlotReserved { slot: String, by: AgentId },
     #[error("Gegenstand {item} ist von {by} reserviert")]
     ItemReserved { item: ItemId, by: AgentId },
-    #[error("Bedingung nicht erfüllt: {0:?}")]
+    #[error("{}", condition_text(.0))]
     ConditionFailed(Condition),
     #[error("Agent {0} führt bereits eine Interaktion aus")]
     AgentBusy(AgentId),
@@ -321,6 +321,18 @@ pub enum InteractionError {
     /// Das Objekt steht nicht im Raum des Spielers (Notiz 0050).
     #[error("Das Objekt ist nicht in diesem Raum")]
     OutOfReach,
+}
+
+/// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
+pub(crate) const FULL_FLAG: &str = "full";
+
+/// Ein voller Automat heißt wie [`GoodsError::MachineFull`], ob das Flag schon
+/// steht oder nur das getragene Stück nicht mehr passt.
+fn condition_text(condition: &Condition) -> String {
+    match condition {
+        Condition::NotObjectFlag(flag) if flag == FULL_FLAG => GoodsError::MachineFull.to_string(),
+        other => format!("Bedingung nicht erfüllt: {other:?}"),
+    }
 }
 
 /// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
@@ -581,7 +593,8 @@ pub fn apply_completion_effects(
             | Effect::PutDownItem { .. }
             | Effect::StowItem
             | Effect::PutItemInto
-            | Effect::ConsumeItem => {}
+            | Effect::ConsumeItem
+            | Effect::ReturnDeposit => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}
@@ -825,6 +838,7 @@ fn settle_goods_and_money(
     };
     // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
     crate::business::record_production(world, &plan);
+    crate::business::record_returned_deposit(world, active.object_entity, &plan, &ids);
     Ok(Settled { plan, ids })
 }
 
@@ -1145,7 +1159,7 @@ pub(crate) fn start_interaction_in_world(
             let mut rng = world
                 .get_mut::<AgentRng>(agent_entity)
                 .ok_or(InteractionError::AgentNotFound)?;
-            draw_duration_ticks(&mut rng.0, &prep.interaction)
+            draw_duration_ticks(&mut rng.0, &prep.interaction) + prep.extra_ticks
         }
     };
     let ends_at = clamp_end(
@@ -1179,6 +1193,8 @@ struct PreparedStart {
     place: PlaceId,
     interaction: Interaction,
     slot_id: String,
+    /// Zuschlag je Gegenstand ([`goods::extra_ticks`]).
+    extra_ticks: u64,
 }
 
 /// Darf der Agent in diesem Modus jetzt etwas beginnen? Liefert seine ID.
@@ -1314,6 +1330,14 @@ fn prepare_start(
     {
         return Err(InteractionError::QueueAhead { queue });
     }
+    let extra_ticks = if interaction.per_item.is_some() {
+        let catalog = world.resource::<goods::GoodsCatalog>();
+        let plan = goods::plan_effects(interaction, &actor.view(), &object.view(), catalog)
+            .map_err(InteractionError::Goods)?;
+        goods::extra_ticks(interaction, &plan)
+    } else {
+        0
+    };
 
     Ok(PreparedStart {
         agent_id,
@@ -1321,6 +1345,7 @@ fn prepare_start(
         place,
         interaction: interaction.clone(),
         slot_id,
+        extra_ticks,
     })
 }
 
@@ -1688,6 +1713,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         };
         let reg = repo_registry();
         let mut needs = Needs::default();
@@ -1733,6 +1759,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         })
         .unwrap();
         reg.objects

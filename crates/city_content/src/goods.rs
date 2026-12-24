@@ -135,6 +135,12 @@ pub(crate) fn pays_for_goods(interaction: &Interaction) -> bool {
         .any(|e| matches!(e, Effect::PayForGoods))
 }
 
+/// Gibt die Interaktion Leergut zurück? Ein Objekttyp, der sie anbietet, ist
+/// ein Pfandautomat: Sein Inhalt ist kein Bestand des Betriebs.
+pub fn returns_deposit(interaction: &Interaction) -> bool {
+    interaction.effects.contains(&Effect::ReturnDeposit)
+}
+
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
 fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
     RESERVED_GOODS_TAGS.contains(&tag) || content_goods_tag(registry, tag)
@@ -432,6 +438,10 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::PutDownItem { .. }
             | Effect::StowItem
             | Effect::PutItemInto => goods_moves = true,
+            Effect::ReturnDeposit => {
+                goods_moves = true;
+                money_effects += 1;
+            }
             Effect::ConsumeItem
             | Effect::SetFlag(..)
             | Effect::SetCondition { .. }
@@ -444,13 +454,15 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             check_goods_tag(registry, interaction, "InventoryHasTag", tag, issues);
         }
     }
+    check_deposit_return(registry, interaction, issues);
     // Eine Buchung je Interaktion: sonst wäre die Zahlung nicht atomar.
     if money_effects > 1 {
         issues.push(
             Rule::Schema,
             INTERACTIONS,
             invalid(format!(
-                "{money_effects} Geldeffekte (TransferMoney, PayForGoods); höchstens einer erlaubt"
+                "{money_effects} Geldeffekte (TransferMoney, PayForGoods, ReturnDeposit); höchstens einer \
+                 erlaubt"
             )),
         );
     }
@@ -488,6 +500,55 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                     )),
                 );
             }
+        }
+    }
+}
+
+/// Leergutrückgabe (Issue #79) und die Dauer je Gegenstand.
+fn check_deposit_return(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
+    let mut push = |rule: Rule, reason: String| {
+        let id = interaction.id.clone();
+        issues.push(rule, INTERACTIONS, ContentError::Invalid { id, reason });
+    };
+    if !returns_deposit(interaction) {
+        if interaction.per_item.is_some() {
+            push(Rule::Schema, "`per_item` nur mit `ReturnDeposit`".into());
+        }
+        return;
+    }
+    let holds = Condition::InventoryHasTag(DEPOSIT_TAG.into());
+    if !interaction.conditions.contains(&holds) {
+        push(
+            Rule::References,
+            format!("ReturnDeposit ohne Bedingung InventoryHasTag(\"{DEPOSIT_TAG}\")"),
+        );
+    }
+    // Die Dauer je Gegenstand rechnet nur der Start mit einem Akteur, und ein
+    // aktiver Abschluss klemmt auf `duration`.
+    if interaction.actors.len() != 1 || interaction.modes.contains(&ExecutionMode::PlayerActive) {
+        push(
+            Rule::Schema,
+            "ReturnDeposit braucht genau einen Akteur und kennt keinen Modus `PlayerActive`".into(),
+        );
+    }
+    for object in registry.objects.values() {
+        if !object.interactions.contains(&interaction.id) {
+            continue;
+        }
+        // Öffentlich wäre der Inhalt herrenlos statt Eigentum des Betriebs.
+        let fits = object
+            .container
+            .as_ref()
+            .is_some_and(|c| c.accepts == [DEPOSIT_TAG] && !c.public);
+        if !fits {
+            push(
+                Rule::References,
+                format!(
+                    "ReturnDeposit an `{}` braucht dort \
+                     `container: (accepts: [\"{DEPOSIT_TAG}\"], public: false)`",
+                    object.id
+                ),
+            );
         }
     }
 }
@@ -867,7 +928,10 @@ mod tests {
                 to: MoneyParty::ObjectBusiness,
                 amount: Money(50),
             });
-        only(&reg, "2 Geldeffekte (TransferMoney, PayForGoods)");
+        only(
+            &reg,
+            "2 Geldeffekte (TransferMoney, PayForGoods, ReturnDeposit)",
+        );
 
         // Je anbietender Theke ein Befund.
         let mut reg = fixture();
@@ -883,6 +947,70 @@ mod tests {
             })
             .collect();
         assert_eq!(found, expected);
+    }
+
+    /// Leergutrückgabe (Issue #79): was die Interaktion und ihr Automat brauchen,
+    /// und `per_item` nur mit ihr.
+    #[test]
+    fn deposit_return_rules() {
+        const RETURN: &str = "deposit.return";
+        type Break = fn(&mut Registry);
+        let cases: [(Break, &str); 8] = [
+            (
+                |r| interaction(r, RETURN).conditions.truncate(2),
+                "ReturnDeposit ohne Bedingung InventoryHasTag(\"deposit\")",
+            ),
+            (
+                |r| {
+                    interaction(r, RETURN)
+                        .modes
+                        .push(ExecutionMode::PlayerActive)
+                },
+                "kennt keinen Modus `PlayerActive`",
+            ),
+            (
+                |r| {
+                    interaction(r, RETURN).effects.push(Effect::TransferMoney {
+                        from: MoneyParty::ActorHousehold,
+                        to: MoneyParty::ObjectBusiness,
+                        amount: Money(50),
+                    });
+                },
+                "2 Geldeffekte",
+            ),
+            (
+                |r| {
+                    let advertises = &mut interaction(r, RETURN).advertises;
+                    advertises.insert("fun".into(), 1);
+                },
+                "Waren-Interaktion wirbt das Bedürfnis `fun`",
+            ),
+            (
+                |r| {
+                    let each = Some(crate::objects::GameDuration::Seconds(4));
+                    interaction(r, "food.eat").per_item = each;
+                },
+                "`per_item` nur mit `ReturnDeposit`",
+            ),
+            (|r| machine(r).container = None, "an `deposit_machine`"),
+            (
+                |r| machine(r).container.as_mut().unwrap().accepts.clear(),
+                "an `deposit_machine`",
+            ),
+            (
+                |r| machine(r).container.as_mut().unwrap().public = true,
+                "an `deposit_machine`",
+            ),
+        ];
+        fn machine(reg: &mut Registry) -> &mut crate::ObjectType {
+            reg.objects.get_mut("deposit_machine").unwrap()
+        }
+        assert_eq!(findings(&fixture()), Vec::<String>::new());
+        for (break_it, text) in cases {
+            let mut reg = fixture();
+            break_it(&mut reg);
+            only(&reg, text);
+        }
     }
 
     /// `ProduceGoods` (Issue #51): bekannter Warentyp, Menge größer null.

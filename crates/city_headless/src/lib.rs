@@ -56,7 +56,9 @@ use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, Si
 use city_nav::NavBackend;
 use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
-use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, DepositCounters};
+use city_sim::business::{
+    BusinessCatalog, BusinessCounters, Businesses, DepositCounters, is_deposit_machine,
+};
 use city_sim::climate::outside_temperature;
 use city_sim::components::PlayerControlled;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
@@ -2050,13 +2052,15 @@ fn business_metrics(
         return BTreeMap::new();
     }
     let businesses = world.resource::<Businesses>();
-    // Eigener Bestand je Betrieb und Ware in einem Durchlauf.
+    // Eigener Bestand je Betrieb und Ware in einem Durchlauf, ohne Leergut im
+    // Pfandautomaten.
     let mut stock: BTreeMap<(&AccountId, &str), u64> = BTreeMap::new();
     for (_, item) in world.resource::<Items>().iter() {
         if let Some(owner) = &item.owner
             && item.status == ItemStatus::Owned
-            && matches!(item.location, ItemLocation::InObject { .. })
+            && let ItemLocation::InObject { object } = item.location
             && catalog.0.contains_key(owner)
+            && !is_deposit_machine(world, object)
         {
             *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
         }

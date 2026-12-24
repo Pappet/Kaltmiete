@@ -1,7 +1,7 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
 // dazu der Heizkörper (2.7), die Warteschlange (2.2) sowie Auslagen,
-// Stehtisch und Kühlschrank (2.3, Waren und Kasse).
+// Stehtisch und Kühlschrank (2.3, Waren und Kasse) und der Pfandautomat (#79).
 // `wear` ist das Verschleißprofil (ausgewertet ab 2.8, Issue #54), `price` folgt später.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -379,6 +379,26 @@ ObjectsFile(
             // fridge.sculta: 0,60 breit, Griffe vorn bis +0,353 (Tiefe 0,653,
             // Mitte +0,026), Höhe 1,74.
             footprint: Some(Footprint(width: 0.6, depth: 0.65, height: 1.74, offset: (0.0, 0.026))),
+        ),
+        // Pfandautomat (Issue #79, Notiz 0046): nimmt Leergut nur über
+        // `deposit.return` an. Der Inhalt gehört dem Betrieb und geht mit der
+        // nächsten Lieferung an den Großhandel. `full` setzt die Simulation.
+        // Verschleiß 0: Einen Reparaturweg gibt es im MVP nicht.
+        ObjectType(
+            id: "deposit_machine",
+            name: "Pfandautomat",
+            model: "props/shop/deposit_machine.glb",
+            state: { "broken": Bool(false), "full": Bool(false) },
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.75), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["deposit.return"],
+            price: 900,
+            // deposit_machine.sculta: Schloss rechts bis +0,399, Pfandbon vorn
+            // bis +0,425; Rückseite bei −0,37.
+            footprint: Some(Footprint(width: 0.79, depth: 0.79, height: 1.72, offset: (0.005, 0.027))),
+            container: Some((volume: 200, accepts: ["deposit"])),
         ),
     ],
 )

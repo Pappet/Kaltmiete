@@ -2420,7 +2420,19 @@ fn estimate_step(
             } else {
                 None
             };
-            advance_estimate(view, places, est, interaction, place, route, claimable)?;
+            let extra = plan
+                .as_ref()
+                .map_or(0, |plan| goods::extra_ticks(interaction, plan));
+            advance_estimate(
+                view,
+                places,
+                est,
+                interaction,
+                place,
+                route,
+                extra,
+                claimable,
+            )?;
             if pays {
                 est.price += interaction_price(&interaction.effects);
             }
@@ -2610,8 +2622,9 @@ fn estimate_step(
 }
 
 /// Rückt die Schätzung um den Weg `route` nach `place` und die Dauer von
-/// `interaction` vor. `None`, ohne etwas zu ändern, wenn der Agent dort erst
+/// `interaction` samt Zuschlag `extra` vor. `None`, ohne etwas zu ändern, wenn der Agent dort erst
 /// nach seiner Weckzeit ankäme.
+#[allow(clippy::too_many_arguments)]
 fn advance_estimate(
     view: &AgentView,
     places: &PlaceIndex,
@@ -2619,6 +2632,7 @@ fn advance_estimate(
     interaction: &city_content::Interaction,
     place: PlaceId,
     route: u64,
+    extra: u64,
     claimable: bool,
 ) -> Option<()> {
     let arrival = est.clock + route;
@@ -2641,8 +2655,8 @@ fn advance_estimate(
     est.leaf_seen = true;
     est.route_ticks += route;
     est.last_arrival = arrival;
-    est.clock = arrival + expected_ticks(interaction);
-    est.worst = est.worst + route + interaction.duration.max_ticks();
+    est.clock = arrival + expected_ticks(interaction) + extra;
+    est.worst = est.worst + route + interaction.duration.max_ticks() + extra;
     est.visit(place, arrival, est.clock);
     est.pos = place;
     Some(())

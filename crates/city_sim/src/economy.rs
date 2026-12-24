@@ -751,8 +751,8 @@ pub fn household_balance(world: &World, agent: Entity) -> Option<Money> {
 
 /// Bucht die Geldeffekte einer abgeschlossenen Interaktion (Entwurf #49,
 /// 3.3): zuerst den Warenpreis `plan.price` als **eine** Buchung Haushalt →
-/// Betrieb (`BookingPurpose::Purchase`, nur bei Preis > 0), danach die
-/// `TransferMoney`-Effekte. Wird die Warenbuchung abgelehnt, bucht die
+/// Betrieb (`BookingPurpose::Purchase`, nur bei Preis > 0), dann das Pfand für
+/// Leergut (`plan.payout`), danach die `TransferMoney`-Effekte. Wird die Warenbuchung abgelehnt, bucht die
 /// Funktion nichts weiter und gibt den Grund zurück; die Ware wechselt dann
 /// nicht den Besitzer. Abgelehnte `TransferMoney`-Buchungen ändern wie bisher
 /// nichts am Ablauf (stehen nur im Protokoll). Parteien, die sich nicht
@@ -784,6 +784,22 @@ pub(crate) fn apply_money_effects(
         // Wartende Mitglieder merken die kleinere Kasse sofort (Entwurf 6.3);
         // `settle_queues` folgt in der Kette `SimSet::Execute`.
         crate::goods::funds_changed(world, payer);
+    }
+    // Pfand für zurückgegebenes Leergut (Issue #79): der Betrieb an die
+    // Haushaltskasse. Betriebe dürfen ins Minus.
+    if let Some((payer, payee, amount)) = plan.payout.as_ref().filter(|p| p.2.is_positive()) {
+        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(payer.clone()),
+                Party::Account(payee.clone()),
+                *amount,
+                BookingPurpose::DepositPayout,
+            )
+        })?;
     }
     // Zutaten der Herstellung (Issue #51, Entwurf 3.2): der Betrieb an den
     // Großhandel, nur ein positiver Betrag. Betriebe dürfen ins Minus.

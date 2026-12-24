@@ -242,5 +242,21 @@ pub(super) fn price(
     sum
 }
 
+/// Zuschlag auf die Dauer für das Leergut, das er gerade abgeben könnte.
+pub(super) fn extra_ticks(
+    world: &World,
+    player: Entity,
+    object: ObjectId,
+    interaction: &Interaction,
+) -> u64 {
+    if interaction.per_item.is_none() {
+        return 0;
+    }
+    let object = world.resource::<ObjectIndex>().0.get(&object);
+    object
+        .and_then(|&o| crate::goods::plan_in_world(world, player, o, interaction).ok())
+        .map_or(0, |plan| crate::goods::extra_ticks(interaction, &plan))
+}
+
 #[cfg(test)]
 mod tests;

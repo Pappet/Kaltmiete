@@ -12,10 +12,10 @@ use city_content::OfferDef;
 
 const TARGET: u32 = 12;
 /// Pfand einer Wasserflasche.
-const DEPOSIT: Money = Money::from_cents(25);
+pub(super) const DEPOSIT: Money = Money::from_cents(25);
 
 /// Der Kiosk führt Wasser: am Regal zu nehmen, stündlich geliefert.
-fn drinks_registry() -> Registry {
+pub(super) fn drinks_registry() -> Registry {
     let mut reg = shop_registry(7);
     let mut take = reg.interactions["goods.take_snack"].clone();
     take.id = "test.take_water".into();
@@ -40,7 +40,7 @@ fn drinks_world(seed: u64) -> SimWorld {
 }
 
 /// Buchungen mit der Außenwelt der Kategorie Pfand.
-fn deposit_bookings(sim: &SimWorld) -> Vec<Booking> {
+pub(super) fn deposit_bookings(sim: &SimWorld) -> Vec<Booking> {
     let outside = Party::OutsideWorld(FlowCategory::Deposit);
     sim.bookings()
         .iter()

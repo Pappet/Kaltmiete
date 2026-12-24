@@ -173,6 +173,7 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             advertises: gains.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect(),
             ends_before_work: false,
             wake_below: Default::default(),
+            per_item: None,
         }
     };
     let meals = [
@@ -237,6 +238,7 @@ pub(crate) fn free_cooking(reg: &mut Registry) {
         advertises: [("hunger".to_owned(), 65)].into_iter().collect(),
         ends_before_work: false,
         wake_below: Default::default(),
+        per_item: None,
     };
     reg.interactions.insert(cook.id.clone(), cook);
     let stove = reg.objects.get_mut("stove").expect("Objekttyp `stove`");

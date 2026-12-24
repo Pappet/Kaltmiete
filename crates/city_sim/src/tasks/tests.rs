@@ -1819,6 +1819,7 @@ fn goods_registry_priced(price: Money) -> Registry {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     };
     let take = Interaction {
         id: "test.take_bread".into(),

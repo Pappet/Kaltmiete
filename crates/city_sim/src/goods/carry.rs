@@ -72,6 +72,20 @@ pub const fn container_volume(size: ItemSize) -> u32 {
     }
 }
 
+/// Volumen, das `goods` (Warentyp, Stück) in einem Behälter belegen. Ware ohne
+/// Größe zählt nicht.
+pub(crate) fn container_load<'a>(
+    goods: impl Iterator<Item = (&'a str, u32)>,
+    catalog: &GoodsCatalog,
+) -> u32 {
+    goods
+        .map(|(good, qty)| {
+            let volume = catalog.size(good).map_or(0, container_volume);
+            volume.saturating_mul(qty)
+        })
+        .fold(0, u32::saturating_add)
+}
+
 /// Gehört ein Stück der Größe `size` auf den Platz `slot`? Ware ohne Größe
 /// (Portionsware) liegt nur in der Tasche.
 pub const fn size_fits(slot: CarrySlot, size: Option<ItemSize>) -> bool {

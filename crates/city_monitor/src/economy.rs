@@ -9,7 +9,7 @@
 use crate::history::{FlowKey, FlowKind, FlowSum, History, MoneyDay};
 use city_content::Registry;
 use city_core::{FlowCategory, HouseholdId, Money, SimTime};
-use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
+use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, is_deposit_machine};
 use city_sim::economy::CITY_OWNER;
 use city_sim::{
     AccountId, BookingError, Households, ItemLocation, ItemStatus, Items, Ledger, Party, SimWorld,
@@ -582,7 +582,8 @@ fn business_rows(
     for (_, item) in world.resource::<Items>().iter() {
         if let Some(owner @ AccountId::Business(_)) = &item.owner
             && item.status == ItemStatus::Owned
-            && matches!(item.location, ItemLocation::InObject { .. })
+            && let ItemLocation::InObject { object } = item.location
+            && !is_deposit_machine(world, object)
         {
             *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
         }

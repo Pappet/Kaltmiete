@@ -297,10 +297,32 @@ fn shortfall_counts_displays_unpaid_and_pending() {
             create(4, &household, ItemStatus::Owned, bag),
         ])
         .unwrap();
-    assert_eq!(business_shortfall(&items, &business, "snack", 20, 0), 8);
-    assert_eq!(business_shortfall(&items, &business, "snack", 20, 5), 3);
-    assert_eq!(business_shortfall(&items, &business, "snack", 10, 5), 0);
-    assert_eq!(business_shortfall(&items, &business, "bread", 20, 0), 20);
+    assert_eq!(
+        business_shortfall(&items, &business, &[], "snack", 20, 0),
+        8
+    );
+    assert_eq!(
+        business_shortfall(&items, &business, &[], "snack", 20, 5),
+        3
+    );
+    assert_eq!(
+        business_shortfall(&items, &business, &[], "snack", 10, 5),
+        0
+    );
+    assert_eq!(
+        business_shortfall(&items, &business, &[], "bread", 20, 0),
+        20
+    );
+    // Was in einem Pfandautomaten liegt, ist kein Bestand (Issue #79).
+    let machine = ObjectId(31);
+    let inside = ItemLocation::InObject { object: machine };
+    items
+        .apply(&[create(6, &business, ItemStatus::Owned, inside)])
+        .unwrap();
+    assert_eq!(
+        business_shortfall(&items, &business, &[machine], "snack", 20, 0),
+        8
+    );
 }
 
 #[test]
@@ -425,7 +447,7 @@ fn no_display_no_order() {
     let mut sim = shop_world_with(&reg, 6, false);
     let k = kiosk();
     assert_eq!(
-        business_shortfall(sim.world().resource::<Items>(), &k, "snack", 20, 0),
+        business_shortfall(sim.world().resource::<Items>(), &k, &[], "snack", 20, 0),
         20
     );
     sim.run_until(SimTime::at(1, 2, 0), true);

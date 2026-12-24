@@ -86,6 +86,7 @@ fn test_registry() -> Registry {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     })
     .unwrap();
     reg.insert_object(ObjectType {
