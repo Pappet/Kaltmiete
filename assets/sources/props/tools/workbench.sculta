@@ -1,0 +1,107 @@
+# Werkbank mit Schraubstock und Ablage (props/tools/workbench.glb)
+# Kaltmiete Basic Asset – Werkstatt-Werkbank (1,60×0,70×0,90 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienseite vorn (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Die Arbeitsfläche bleibt frei; der Schraubstock sitzt vorn links an der Kante.
+
+w = 1.60
+d = 0.70
+h = 0.90
+top_t = 0.055
+top_z0 = h - top_t
+# Arbeitsplatte minimal nach hinten versetzt, damit der Schraubstock vorn innerhalb ~0,70 m bleibt
+slab_d = 0.64
+slab_y = 0.03
+
+# Massive Buchenholz-Arbeitsplatte (Oberkante exakt bei z = 0,90 m)
+worktop = box(w, slab_d, top_t, z0=top_z0)
+  | move(0, slab_y, 0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+  | mat("wood_beech", color=(0.66, 0.48, 0.30), roughness=0.62)
+
+# Untere Ablageplatte zwischen den Beinen
+shelf_z0 = 0.22
+shelf_t = 0.028
+shelf = box(w - 0.14, slab_d - 0.12, shelf_t, z0=shelf_z0)
+  | move(0, slab_y, 0)
+  | bevel(top_rim, 0.003, segs=1)
+  | mat("wood_beech", color=(0.66, 0.48, 0.30), roughness=0.62)
+
+# Stabiles Stahlgestell: vier Beine, Zargen und untere Querstreben (Boden bei z = 0)
+leg_w = 0.055
+leg_x = w/2 - 0.08
+leg_yf = slab_y - slab_d/2 + 0.06
+leg_yb = slab_y + slab_d/2 - 0.06
+leg_h = top_z0 + 0.008
+
+def leg(x, y) = box(leg_w, leg_w, leg_h, z0=0)
+  | move(x, y, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+_legs = [
+    leg(-leg_x, leg_yf),
+    leg( leg_x, leg_yf),
+    leg(-leg_x, leg_yb),
+    leg( leg_x, leg_yb),
+]
+
+# Obere Zargenrahmen direkt unter der Platte
+_apron_f = box(w - 0.16, 0.04, 0.075, z0=top_z0 - 0.072) | move(0, leg_yf, 0)
+_apron_b = box(w - 0.16, 0.04, 0.075, z0=top_z0 - 0.072) | move(0, leg_yb, 0)
+_apron_l = box(0.04, leg_yb - leg_yf, 0.075, z0=top_z0 - 0.072) | move(-leg_x, slab_y, 0)
+_apron_r = box(0.04, leg_yb - leg_yf, 0.075, z0=top_z0 - 0.072) | move( leg_x, slab_y, 0)
+
+# Untere Streben unterhalb der Ablage
+_stretcher_l = box(0.04, leg_yb - leg_yf, 0.04, z0=shelf_z0 - 0.036) | move(-leg_x, slab_y, 0)
+_stretcher_r = box(0.04, leg_yb - leg_yf, 0.04, z0=shelf_z0 - 0.036) | move( leg_x, slab_y, 0)
+_stretcher_f = box(w - 0.16, 0.035, 0.035, z0=shelf_z0 - 0.034) | move(0, leg_yf, 0)
+_stretcher_b = box(w - 0.16, 0.035, 0.035, z0=shelf_z0 - 0.034) | move(0, leg_yb, 0)
+
+# Einfache Metall-Schublade vorn rechts unter der Platte
+_drawer = box(0.56, 0.025, 0.115, z0=top_z0 - 0.125)
+  | move(0.32, leg_yf - 0.026, 0)
+  | bevel(all, 0.003, segs=1)
+
+frame = union(_legs + [
+    _apron_f, _apron_b, _apron_l, _apron_r,
+    _stretcher_l, _stretcher_r, _stretcher_f, _stretcher_b,
+    _drawer,
+]) | mat("steel_dark", color=(0.20, 0.22, 0.25), metallic=0.68, roughness=0.44)
+
+# Vorderspann-Schraubstock vorn links an der Plattenkante (lässt Arbeitsfläche frei)
+vise_x = -0.56
+vise_yf = slab_y - slab_d/2  # -0.29
+
+# Feste Backe an der Vorderkante der Arbeitsplatte
+_vise_fixed = box(0.16, 0.030, 0.095, z0=top_z0 - 0.040)
+  | move(vise_x, vise_yf - 0.012, 0)
+  | bevel(all, 0.004, segs=1)
+
+# Bewegliche Backe mit leichtem Spalt nach vorn
+_vise_moving = box(0.16, 0.030, 0.095, z0=top_z0 - 0.040)
+  | move(vise_x, vise_yf - 0.068, 0)
+  | bevel(all, 0.004, segs=1)
+
+# Untere Führungsplatte / Grundkörper
+_vise_base = box(0.11, 0.090, 0.032, z0=top_z0 - 0.046)
+  | move(vise_x, vise_yf - 0.025, 0)
+  | bevel(all, 0.003, segs=1)
+
+vise_body = union([_vise_fixed, _vise_moving, _vise_base])
+  | mat("vise_blue", color=(0.18, 0.34, 0.52), metallic=0.62, roughness=0.42)
+
+# Spindel, Knebelgriff, Führungsstangen und Schubladengriff in Chrom/Stahl
+_screw = cyl(0.012, 0.11, segs=14, axis=y, at=(vise_x, vise_yf - 0.055, top_z0 - 0.008))
+_screw_head = cyl(0.020, 0.024, segs=14, axis=y, at=(vise_x, vise_yf - 0.096, top_z0 - 0.008))
+_handle_bar = cyl(0.006, 0.22, segs=10, axis=x, at=(vise_x, vise_yf - 0.100, top_z0 - 0.008))
+_handle_cap_l = sphere(0.010, segs=10, rings=8) | move(vise_x - 0.11, vise_yf - 0.100, top_z0 - 0.008)
+_handle_cap_r = sphere(0.010, segs=10, rings=8) | move(vise_x + 0.11, vise_yf - 0.100, top_z0 - 0.008)
+_guide_l = cyl(0.007, 0.08, segs=10, axis=y, at=(vise_x - 0.055, vise_yf - 0.038, top_z0 - 0.024))
+_guide_r = cyl(0.007, 0.08, segs=10, axis=y, at=(vise_x + 0.055, vise_yf - 0.038, top_z0 - 0.024))
+_drawer_pull = box(0.14, 0.022, 0.014, at=(0.32, leg_yf - 0.048, top_z0 - 0.068))
+  | bevel(all, 0.003, segs=1)
+
+hardware = union([
+    _screw, _screw_head, _handle_bar, _handle_cap_l, _handle_cap_r,
+    _guide_l, _guide_r, _drawer_pull,
+]) | smooth(35) | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.90, roughness=0.22)
