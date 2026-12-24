@@ -981,6 +981,45 @@ fn payment_keeps_the_basic_need_and_arrears_follow_daily() {
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
+/// Der Rest gilt je Mitglied: Von 400 € behält ein Haushalt zu zweit 300 €.
+#[test]
+fn every_member_keeps_the_basic_need() {
+    let euros = Money::from_euros;
+    let mut sim = mini_with_override(
+        "c_flat_2",
+        city_content::HouseholdOverride {
+            // Dazu kommen 320 € Rente.
+            balance: Some(euros(80)),
+            housing_benefit: Some(false),
+            ..Default::default()
+        },
+    );
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    assert_eq!(cash(&sim, "c_flat_2"), euros(300));
+    let c = contract_mut(&mut sim, "c_flat_2");
+    assert_eq!((c.stats.paid, c.arrears), (euros(100), euros(68)));
+}
+
+/// Auch ganz ohne Rücklage reicht in `mini` jedem Haushalt das Einkommen einer
+/// Woche für die volle Miete.
+#[test]
+fn weekly_income_covers_the_rent_of_every_household() {
+    let mut reg = registry();
+    reg.balance.money.start_balance.household = Money::ZERO;
+    let mut sim = mini(&reg);
+    for contract in sim.contracts().active.values() {
+        let account = AccountId::Household(contract.tenant);
+        assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
+    }
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    let contracts = &sim.contracts().active;
+    assert_eq!(contracts.len(), 13);
+    for contract in contracts.values() {
+        let stats = contract.stats;
+        assert_eq!((stats.on_time, stats.late), (1, 0), "{contract:?}");
+    }
+}
+
 /// Voller Lauf und Lauf mit Ereignissprung gleichen sich rund um den Zahltag
 /// und den Tag danach, mit einem Mieter im Rückstand.
 #[test]

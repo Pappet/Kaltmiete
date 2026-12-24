@@ -1840,8 +1840,10 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
 
 /// Erwartung „Miete pünktlich“ für den Spieltag, der um `end` endet: ein
 /// Verstoß je Vertrag, der an diesem Tag nicht voll zahlte oder noch einen
-/// Rückstand hat. Endete er am selben Tag, zählt der Rückstand vor der
-/// Verrechnung mit der Kaution.
+/// Rückstand hat. Ein beendeter Vertrag hat keinen Rückstand mehr; er zählt nur,
+/// wenn er am Tag des Endes noch eine Miete schuldig blieb, dann mit dem
+/// Rückstand vor der Verrechnung mit der Kaution. Bei einer Räumung kommt das
+/// nicht vor: Sie liegt vor der neuen Miete.
 fn check_rent_on_time(before: &Contracts, now: &Contracts, end: SimTime) -> Vec<Violation> {
     let late = contracts_since(before, now)
         .filter(|(c, then)| c.stats.late > then.late || c.arrears.is_positive());

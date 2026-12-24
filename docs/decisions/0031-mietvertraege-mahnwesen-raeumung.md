@@ -31,11 +31,11 @@ Empfehlungen aus #61 (Fragen 1, 2, 4, 9, 11, 12, 14 und 15).
 
 | Thema | Regel |
 | --- | --- |
-| Miethöhe | 1,50 €/m² kalt + 0,25 €/m² Nebenkosten je Woche; in `mini` 96 m² → 144 + 24 = 168 €. `UnitDef.rent` überschreibt die Kaltmiete |
+| Miethöhe | 1,50 €/m² kalt + 0,25 €/m² Nebenkosten je Woche; in `mini` 96 m² → 144 + 24 = 168 €. `UnitDef.rent` überschreibt die Kaltmiete. Über 1 Mio. € je Woche lehnt das Laden ab |
 | Empfänger | Eigentümer des Gebäudes, brutto. Er führt die Nebenkosten am Zahltag voll an den Versorger ab, auch wenn der Mieter nicht zahlt |
 | Kaution | zwei Kaltmieten (288 €) auf einem eigenen Konto je Vertrag, beim Start schon eingezahlt |
 | Zahlung | Montag 08:00, zum ersten Mal an Tag 7. Mindestens 150 € je Mitglied bleiben in der Kasse, was fehlt, wird Rückstand. Nachzahlung täglich um 08:00 nach derselben Regel |
-| Wohnkostenanteil | stockt das Einkommen bis Grundbedarf + Bruttomiete auf, höchstens 200 € je Woche. Eigenes Einkommen mindert ihn stufenlos |
+| Wohnkostenanteil | übernimmt die Bruttomiete bis 200 € je Woche, gemindert um das Einkommen über dem Grundbedarf. Die Obergrenze kappt die anerkannte Miete, nicht die Auszahlung: 250 € Miete und 50 € Einkommen über dem Grundbedarf ergeben 150 € |
 | Mahnwesen | ab der Fälligkeit: nach 1 Tag Mahnung, nach 7 Tagen zweite Mahnung mit einmalig 5 % Gebühr auf den überfälligen Rückstand, nach 14 Tagen Kündigung; Räumung 7 Tage danach |
 | Ende des Vorgangs | nur bei Rückstand 0 und nur vor der Kündigung |
 | Nach der Kündigung | die Miete läuft bis zur Räumung weiter; eine Zahlung hält die Räumung nicht mehr auf |
@@ -100,7 +100,8 @@ mit dem Grund „aufgelöst“.
 
 - **`zahlungsunfaehiger_mieter`** (30 Tage): `a_flat_4` ohne Guthaben und ohne
   Wohnkostenanteil. Der Release-Test `zahlungsunfaehig` prüft auf den Seeds 1–3 die
-  Kette, die Abrechnung und dass nichts vom Haushalt übrig bleibt.
+  Kette, die Abrechnung und dass nichts vom Haushalt übrig bleibt, auf Seed 1 auch,
+  dass voller Lauf und Ereignissprung über alle 30 Tage gleich sind.
 - **`mini_14_tage`** (15 Tage, zwei Zahltage) mit `RentOnTime`; Release-Test `miete`,
   Seeds 1–3.
 
@@ -112,20 +113,13 @@ Release, Stand dieser Notiz.
 Kette fällt überall auf dieselben Tage: Miete Tag 7, Mahnung 8, zweite Mahnung 14,
 Kündigung 21, Räumung 28. Alle anderen Mieten kommen voll und pünktlich.
 
-| Seed | Gebühr | Rückstand bei der Räumung | erstattet | abgeschrieben | „Wegzug“ |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 3,41 € | 308,81 € | 0,00 € | 20,81 € | 239,80 € |
-| 2 | 2,76 € | 294,66 € | 0,00 € | 6,66 € | 251,10 € |
-| 3 | 3,03 € | 298,73 € | 0,00 € | 10,73 € | 247,90 € |
-| 4 | 3,21 € | 303,81 € | 0,00 € | 15,81 € | 253,80 € |
-| 5 | 3,31 € | 317,61 € | 0,00 € | 29,61 € | 241,60 € |
-| 6 | 3,69 € | 323,49 € | 0,00 € | 35,49 € | 245,30 € |
-| 7 | 3,34 € | 313,44 € | 0,00 € | 25,44 € | 250,50 € |
-| 8 | 2,66 € | 279,36 € | 8,64 € | 0,00 € | 267,34 € |
-| 9 | 3,56 € | 309,66 € | 0,00 € | 21,66 € | 247,90 € |
-| 10 | 3,45 € | 310,25 € | 0,00 € | 22,25 € | 251,70 € |
-| 11 | 3,59 € | 315,29 € | 0,00 € | 27,29 € | 246,60 € |
-| 12 | 3,29 € | 298,89 € | 0,00 € | 10,89 € | 247,70 € |
+| | Seeds 1–12, Spanne | Seed 8 |
+| --- | --- | --- |
+| Gebühr | 2,66–3,69 € | 2,66 € |
+| Rückstand bei der Räumung | 279,36–323,49 € | 279,36 € |
+| erstattet | 0 €, nur Seed 8 mehr | 8,64 € |
+| abgeschrieben | 0–35,49 € | 0,00 € |
+| „Wegzug“ | 239,80–267,34 € | 267,34 € |
 
 - **Er spart ungewollt.** Vom Grundbedarf bleiben ihm je Woche 87,80 bis 114,90 €, die
   am nächsten Montag als Nachzahlung abgehen. Der Rückstand wächst deshalb langsamer als die
@@ -188,7 +182,8 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
 - **Neuer Leerstand bleibt.** Bis M5 zieht niemand nach.
 - **Geldmenge:** Je Woche nehmen die Eigentümer in `mini` 2184 € ein und führen 312 € ab; 316 €
   kommen als Wohnkostenanteil hinzu. Eine Geldsenke fehlt, Kalibrierung in #58.
-- **Laden mit geändertem Content:** Ob die Wohnung eines beendeten Vertrags noch existiert oder ein
-  Gebäude den Eigentümer gewechselt hat, prüft niemand.
+- **Laden mit geändertem Content:** Hat eine vermietete Wohnung einen anderen Eigentümer, scheitert das
+  Laden und nennt sie. Miethöhe und Fristen dürfen sich ändern: Laufende Verträge behalten ihre Beträge,
+  die Fristen gelten sofort. Beendete Verträge prüft niemand, sie zählen nur noch im Report.
 - **Monitor:** Miete, Nebenkosten und Wohnkostenanteil erscheinen unter ihrem Schlüssel, Kautionskonten
   unter „übrige Konten“. Eigene Ansicht im zweiten Teil von #60.

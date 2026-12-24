@@ -225,8 +225,8 @@ fn check_chain(events: &[RentEvent], id: ContractId, late_fee_percent: i64, ctx:
     arrears
 }
 
-fn check_seed(seed: u64) {
-    let ctx = format!("Seed {seed}");
+/// Content und Lauf des Szenarios mit `seed`.
+fn load(seed: u64) -> (Registry, RunConfig) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut registry = Registry::load_dir(root.join("content")).unwrap();
     let path = root.join("scenarios/zahlungsunfaehiger_mieter.ron");
@@ -235,6 +235,12 @@ fn check_seed(seed: u64) {
     scenario.apply(&mut registry).unwrap();
     let config = RunConfig::from_scenario(&scenario);
     assert_eq!(config.days, 30);
+    (registry, config)
+}
+
+fn check_seed(seed: u64) {
+    let ctx = format!("Seed {seed}");
+    let (registry, config) = load(seed);
     let report = run(&config, &registry).unwrap();
     // Alle Erwartungen über 30 Tage, auch `CriticalNeeds`.
     let violations = report.violations.iter().map(ToString::to_string);
@@ -318,4 +324,47 @@ fn insolvent_tenant_is_dunned_and_evicted() {
     for seed in 1..=3 {
         check_seed(seed);
     }
+}
+
+/// Voller Lauf (jeder Tick) und Ereignissprung gleichen sich im ganzen Viertel
+/// über die Mahnkette bis nach der Räumung: Hash um Mitternacht, vor und nach
+/// dem Miettakt und um 10:00, dazu alle Mietereignisse und Verträge.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
+)]
+fn event_jump_equals_full_run_until_after_the_eviction() {
+    let trace = |fast: bool| {
+        let (registry, config) = load(1);
+        let mut sim = SimWorld::new(config.seed, &registry);
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+        let mut hashes = Vec::new();
+        for day in 0..config.days {
+            let eight = at_eight(day);
+            for at in [
+                SimTime::at(day, 0, 0),
+                eight,
+                eight + 1,
+                SimTime::at(day, 10, 0),
+            ] {
+                sim.run_until(at, fast);
+                sim.drain_task_events();
+                hashes.push((at, sim.state_hash()));
+            }
+        }
+        (hashes, sim.drain_rent_events(), sim.contracts().clone())
+    };
+    let (full, jump) = std::thread::scope(|s| {
+        let full = s.spawn(|| trace(false));
+        let jump = trace(true);
+        (full.join().unwrap(), jump)
+    });
+    let differs = full.0.iter().zip(&jump.0).find(|(a, b)| a != b);
+    assert_eq!(differs, None, "erste Abweichung");
+    assert_eq!(full, jump);
+    let ended: Vec<_> = full.2.ended.values().map(|c| c.ended).collect();
+    assert_eq!(ended, [Some((at_eight(EVICTION_DAY), EndCause::Eviction))]);
 }

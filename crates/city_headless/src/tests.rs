@@ -1104,8 +1104,8 @@ fn money_conservation_reports_day_and_amount() {
     );
 
     // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung und
-    // Wohnkostenanteil fließen; dazu wie an jedem Öffnungstag Laufkundschaft herein und Wareneinkauf
-    // an den Großhandel hinaus (#51).
+    // Wohnkostenanteil fließen; dazu wie an jedem Öffnungstag Laufkundschaft
+    // herein und Wareneinkauf an den Großhandel hinaus (#51).
     let day = &report.days[7];
     let payday = &day.money;
     for cat in [
