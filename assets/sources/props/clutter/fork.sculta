@@ -1,0 +1,34 @@
+# Gabel, liegend (props/clutter/fork.glb)
+# Kaltmiete Basic Asset – Liegende Essgabel (0,025×0,19×0,02 m), Boden bei z = 0.
+# Ausrichtung: Griff zeigt nach -Y, Zinken nach +Y.
+
+# Leicht geschwungener Stiel (Ende bei y = -0.095, z = 0)
+_handle = box(0.012, 0.088, 0.0038, z0=0)
+  | move(0, -0.051, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+# Sanfter Anstieg am Hals Richtung Arbeitsende
+_neck = box(0.008, 0.044, 0.0038, at=(0, 0, 0))
+  | rot(10, 0, 0)
+  | move(0, 0.012, 0.0055)
+
+# Schulterplatte vor den Zinken
+_shoulder = box(0.025, 0.024, 0.0036, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(6, 0, 0)
+  | move(0, 0.044, 0.0095)
+
+# Vier Zinken Richtung +Y, leicht angehoben (Oberkante ~0,019 m)
+def tine(x) = box(0.0036, 0.044, 0.0032, at=(0, 0, 0))
+  | rot(12, 0, 0)
+  | move(x, 0.074, 0.0142)
+
+fork = union([
+    _handle, _neck, _shoulder,
+    tine(-0.0102),
+    tine(-0.0034),
+    tine( 0.0034),
+    tine( 0.0102),
+]) | align_z0(0)
+   | smooth(35)
+   | mat("steel_brushed", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.22)
