@@ -2483,7 +2483,10 @@ fn goods_abort_reasons() {
     assert!(!AbortReason::OrderCancelled.penalizes(&phase));
     assert_eq!(AbortReason::PlayerAborted.hash_tag(), 13);
     assert!(!AbortReason::PlayerAborted.penalizes(&phase));
-    assert_eq!(AbortReason::MovedOut.hash_tag(), 14);
+    assert_eq!(AbortReason::PlayerIdle.hash_tag(), 14);
+    assert_eq!(AbortReason::PlayerIdle.as_str(), "Zu lange untätig");
+    assert!(!AbortReason::PlayerIdle.penalizes(&phase));
+    assert_eq!(AbortReason::MovedOut.hash_tag(), 15);
     assert!(!AbortReason::MovedOut.penalizes(&phase));
 }
 

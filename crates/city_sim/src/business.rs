@@ -1778,7 +1778,7 @@ fn object_place(world: &World, object: ObjectId) -> Option<PlaceId> {
 /// Personal des Betriebs, das jetzt im Dienst ist: aus `duty` des Tages, mit
 /// einem Eintrag in `held` oder einem harten Arbeitsblock im **lebenden**
 /// Plan, der `now` enthält (Entwurf 7.2, W3; gemessen am Plan, nicht am Ort).
-fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> bool {
+pub(crate) fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> bool {
     let businesses = world.resource::<Businesses>();
     let index = &world.resource::<AgentIndex>().0;
     let Some(state) = businesses.by_account.get(account) else {

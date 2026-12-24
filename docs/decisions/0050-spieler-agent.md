@@ -117,7 +117,8 @@ Abschlusswirkung, Slot frei, Kompensationen genau einmal. Neu ist der Grund
 - **Pose und Wahl im selben Tick:** Es zählt die letzte Pose.
 
 **Ergebnis:** Jede Wahl bekommt genau eine Antwort (`PlayerEvent`): begonnen,
-wartet auf Mitakteure oder abgelehnt mit Grund. Nach dem Warten folgt „begonnen“,
+wartet auf Mitakteure, steht an oder abgelehnt mit Grund. Wer im selben Tick
+ansteht und abbricht, bekommt nur „abgebrochen“. Nach dem Warten folgt „begonnen“,
 am Ende „fertig“ oder „abgebrochen“ mit Grund. Nur wer mitten in einer
 Interaktion aus dem Viertel entfernt wird, bekommt keine Schlussantwort. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
 des Hashes. `SimWorld::player_options(object)` nennt dem Fadenkreuz alle
@@ -127,40 +128,61 @@ nutzen dieselbe Prüfung.
 **Automatischer Modus für alle:** Was ein Spieler im Alltag braucht, bekommt
 `PlayerAuto`. `pantry.take` und `stove.cook` kommen dazu, `stove.cook_player`
 (Kochen ohne Zutat) fällt weg, wie im Content vermerkt. Reparatur und Pendelschicht
-bleiben den Bewohnern vorbehalten, bis ihre Aufgaben kommen. Ware nehmen kommt mit
-dem Einkauf.
+bleiben den Bewohnern vorbehalten, bis ihre Aufgaben kommen.
 
 **Theke:** Die Übergabe `counter.handover` ist nur für Bewohner. Sie teilt sich die
 Slots mit `checkout.pay`, aber die Schlangen bedienen nur das Bezahlen. Der Spieler
 käme sonst an der Schlange vorbei. Er wird über `checkout.pay` und die Schlange
 bedient. Bricht er das Warten ab, kehrt gerufenes Personal ohne Malus um (Notiz 0052).
 
-### Einkaufen (eigener PR)
+### Einkaufen
 
-Der Spieler geht selbst vom Regal zur Kasse. Zwischen beiden trägt er unbezahlte
-Ware ohne laufenden Task; das verbietet heute eine Invariante, weil Ware sonst
-liegen bliebe. Vorgesehen:
+Der Spieler geht selbst vom Regal zur Kasse. Dazwischen trägt er unbezahlte Ware
+ohne laufenden Task (`city_sim::player::shop`).
 
-- Für den Spieler gilt die Invariante „unbezahlt nur in der Einheit des
-  Betriebs“.
-- Die Ware geht genau einmal zurück, wenn er die Einheit verlässt, sie
-  zurücklegt oder der Betrieb schließt. Diebstahl gibt es im MVP nicht.
-- Er stellt sich mit einer eigenen Wahl an der Schlange an und bezahlt über
-  `checkout.pay`. Sein Platz verfällt nach 30 Echtsekunden Inaktivität
-  (900 Ticks bei 1×). Bei 1× kommt jeden Tick eine Pose; Inaktivität heißt deshalb
-  „keine Bewegung und keine Wahl“.
+- **Nehmen:** `goods.take_*` mit `PlayerAuto`, **ein Stück je Wahl**. Bei Bewohnern
+  bestimmt die Haushaltsaufgabe die Menge an Lebensmitteln, der Spieler hat keine.
+- **Bezahlen:** Wer an der Kasse `checkout.pay` wählt, startet den Baustein
+  `shop.checkout`: anstehen, dann bezahlen. So gelten Reihenfolge, Ruf nach dem
+  Personal und Preis wie bei Bewohnern. Bezahlt wird alles, was er vom Betrieb
+  trägt, in einer Buchung.
+- **Keine Ungeduld:** In der Schlange bleibt er, bis er geht, untätig wird oder
+  die Höchstdauer des Tasks (45 Minuten) endet.
+- **Untätig:** Wer in der Schlange 30 Echtsekunden bei 1× nichts wählt, sich nicht
+  bewegt und sich nicht umsieht, verliert den Platz. Gerechnet wird in Ticks, der
+  Wert folgt `TimeScale::X1` (900 Ticks). Das Warten auf Mitakteure endet wie bisher mit
+  dessen Frist.
 
-Zu lösen bleibt dort:
+Unbezahlte Ware geht **genau einmal** zurück, sobald eines davon eintritt:
 
-- **Menge:** Lebensmittel und Tafel geben so viel, wie der laufenden
-  Haushaltsaufgabe fehlt. Der Spieler hat keine, bekäme also nie etwas. Er braucht
-  eine eigene Regel für die Menge.
-- **Ladenschluss:** `close_shop` lässt den Spieler aus. Die Rückgabe bei
-  Ladenschluss braucht einen eigenen Schritt.
-- **Festes Personal:** Der Spieler im Laden hält das Personal über den Schluss
-  hinaus (offene Frage in Notiz 0026).
-- Der Modus `Npc` steht fest in `queues.rs` und `tasks.rs`, und der Validator
-  verbietet Spieler-Modi beim Nehmen von Ware.
+| Auslöser | Grund |
+| --- | --- |
+| Abbruch, mit oder ohne laufende Interaktion | `PlayerAborted` |
+| er verlässt die Einheit des Betriebs | `PlayerAborted` |
+| ein laufender Task bricht aus anderem Grund ab | dessen Grund |
+| der Laden schließt, und er steht nicht an (auch im Lager) | `ShopClosing` |
+| er steht nach Ladenschluss an, aber niemand ist im Dienst | `ShopClosing` |
+| er steht untätig an | `PlayerIdle` |
+
+- **Ladenschluss:** Wer ansteht, wird noch bedient und hält so lange das Personal,
+  wie jede Kundschaft (beantwortet die offene Frage in Notiz 0026). Wer nur im
+  Laden steht, hält niemanden und darf bleiben.
+- **Ereignissprung:** Solange er ansteht oder unbezahlte Ware trägt, rechnet die
+  Simulation jeden Tick. Ladenschluss, Dienstende und Untätigkeit hängen dann an
+  der Uhr, ohne eigene Weckzeiten.
+- **Zustand:** neu ist nur die Komponente `PlayerActivity` mit dem Tick der letzten
+  Handlung, dazu die Qualität an der laufenden Interaktion. Die Ware selbst steht
+  in `Items`.
+- **Auswahl:** `player_options` nennt zu jeder Interaktion Preis und Dauer.
+
+### Aktive Ausführung
+
+`CompleteInteraction { quality, elapsed }` beendet eine laufende Interaktion, die
+`PlayerActive` erlaubt. Die Qualität wird auf 0 bis 1 geklemmt, die Dauer auf die
+Grenzen des Vertrags. Mit Mitakteuren endet sie höchstens früher als vorgesehen.
+Einen eigenen Start im aktiven Modus gibt es nicht: Jede Interaktion beginnt
+automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende bei
+Überschreiten der Höchstdauer kommen mit #169.
 
 ### Randfälle
 
@@ -173,8 +195,9 @@ Zu lösen bleibt dort:
   Interaktionen bleiben möglich, sonst gäbe es eine Sackgasse.
 - **Leere Kasse:** Sie wird nie negativ. Was Geld kostet, wird mit Grund
   abgelehnt.
-- **Laden schließt:** Was läuft, endet regulär, Neues beginnt nicht. Hinausgeschickt
-  wird der Spieler nicht. Das ist eine Abweichung: Bewohner brechen ab und gehen.
+- **Laden schließt:** Was läuft, endet regulär, Neues beginnt nicht, unbezahlte Ware
+  geht zurück. Hinausgeschickt wird der Spieler nicht. Das ist eine Abweichung:
+  Bewohner brechen ab und gehen.
 - **Zweiter Spieler, Viertel ohne Spielerwohnung:** Fehler beim Aufbau.
 
 ### Andockstellen
@@ -222,10 +245,15 @@ Zu lösen bleibt dort:
 7. **Ersetzt eine neue Wahl die laufende Interaktion?** Vorläufig nein, sie wird
    abgelehnt. Empfehlung: so lassen, sonst kostet ein Fehlklick den Schlaf.
 8. **Wie lange wartet er am Tresen auf Personal?** Vorläufig so lange wie ein
-   Bewohner, 10 Spielminuten (40 s bei 1×). Die 30 Sekunden aus dem Umsetzungsplan
-   gelten für Untätige. Empfehlung: so lassen, abbrechen kann er jederzeit.
-9. **Muss der Spieler nach Ladenschluss hinaus?** Vorläufig nein. Empfehlung: mit
-   dem Einkauf entscheiden, zusammen mit dem Personal, das auf ihn wartet.
+   Bewohner, 10 Spielminuten. Die 30 Sekunden aus dem Umsetzungsplan gelten für
+   Untätige in der Schlange. Empfehlung: so lassen, abbrechen kann er jederzeit.
+9. **Muss der Spieler nach Ladenschluss hinaus?** Vorläufig nein, nur die Ware geht
+   zurück. Empfehlung: so lassen.
+10. **Wie viele Lebensmittel nimmt er auf einmal?** Vorläufig ein Stück je Wahl.
+    Empfehlung: so lassen und mit dem HUD (4.3) prüfen, ob das zu viele Klicks sind.
+11. **Verliert er mit dem Platz in der Schlange auch die Ware?** Vorläufig ja, wie
+    ein Bewohner bei jedem Abbruch. Empfehlung: so lassen, solange Umsehen als Tun
+    zählt.
 
 ## Alternativen
 

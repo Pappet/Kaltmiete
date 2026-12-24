@@ -583,7 +583,7 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
         .pending_choices
         .retain(|command| match command {
             PlayerCommand::Choose { object, .. } => !lost.contains(object),
-            PlayerCommand::Abort => true,
+            PlayerCommand::Abort | PlayerCommand::Complete { .. } => true,
         });
 }
 

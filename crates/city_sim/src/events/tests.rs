@@ -1698,6 +1698,8 @@ fn player_abort_recalls_staff_on_the_way() {
     let floor = place(&sim, "bakery_floor");
     sim.spawn_object(COUNTER_2, "bakery_counter", floor)
         .unwrap();
+    // Er steht in der Schlange; frei ist nur die zweite Theke.
+    assert!(sim.set_object_flag(COUNTER, "broken", true));
     let baker = spawn_baker(&mut sim, BAKER_2, "bakehouse");
     begin_implicit(&mut sim, BAKER_2, baker, OVEN, BAKE);
     let player = spawn_customer(&mut sim, CUSTOMER);

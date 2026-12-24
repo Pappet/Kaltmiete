@@ -42,6 +42,7 @@ use crate::needs::NeedModifiers;
 use crate::objects::{
     ActiveInteraction, InteractionSchedule, ObjectIndex, ObjectState, SmartObject,
 };
+use crate::player::PlayerActivity;
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -161,6 +162,7 @@ struct SavedAgent {
     wake_stats: WakeStats,
     personality: Personality,
     player: bool,
+    activity: Option<PlayerActivity>,
     role: Option<Role>,
     plans: Option<DayPlans>,
     location: Option<Location>,
@@ -237,6 +239,7 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         wake_stats: copy(world, entity).expect(always),
         personality: copy(world, entity).expect(always),
         player: world.get::<PlayerControlled>(entity).is_some(),
+        activity: copy(world, entity),
         role: copy(world, entity),
         plans: copy(world, entity),
         location: copy(world, entity),
@@ -714,6 +717,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         wake_stats,
         personality,
         player,
+        activity,
         role,
         plans,
         location,
@@ -759,6 +763,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         DecisionLog::default(),
     ));
     put(&mut entity, player.then_some(PlayerControlled));
+    put(&mut entity, activity);
     put(&mut entity, role);
     put(&mut entity, plans);
     put(&mut entity, location);

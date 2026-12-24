@@ -10,6 +10,7 @@
 //! {"tick":180001,"pose":[10000,1650,-6000,9000,-250]}
 //! {"tick":180002,"choose":{"object":17,"interaction":"sit"}}
 //! {"tick":180900,"abort":true}
+//! {"tick":180950,"complete":{"quality":850,"elapsed":1200}}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -17,6 +18,7 @@
 //!   genau die Werte aus [`Intent::quantized`].
 //! - Die Dateireihenfolge ist die Reihenfolge der `push_intent`-Aufrufe;
 //!   Ticks steigen nie ab.
+//! - Die Qualität (`complete`) steht in ganzen Promille, die Dauer in Ticks.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
@@ -29,6 +31,7 @@
 //! als unbekannt ab, statt sie zu übergehen.
 
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
+use city_core::intent::quality_permille;
 use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
@@ -140,6 +143,9 @@ struct RawLine {
     abort: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    complete: Option<RawComplete>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -148,6 +154,14 @@ struct RawLine {
 struct RawChoose {
     object: ObjectId,
     interaction: String,
+}
+
+/// Qualität in Promille, Dauer in Ticks.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawComplete {
+    quality: u16,
+    elapsed: u64,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -208,6 +222,12 @@ impl RawLine {
             }
             Intent::SetTimeScale(scale) => raw.scale = Some(scale),
             Intent::AbortInteraction => raw.abort = Some(true),
+            Intent::CompleteInteraction { quality, elapsed } => {
+                raw.complete = Some(RawComplete {
+                    quality: quality_permille(quality)?,
+                    elapsed,
+                });
+            }
         }
         Ok(raw)
     }
@@ -232,8 +252,19 @@ impl RawLine {
             }
             abort => abort.map(|_| Intent::AbortInteraction),
         };
+        let complete = match self.complete {
+            Some(c) if c.quality > 1000 => {
+                return Err(ReplayLineError::Syntax(
+                    "`quality` liegt über 1000 Promille".into(),
+                ));
+            }
+            complete => complete.map(|c| Intent::CompleteInteraction {
+                quality: f32::from(c.quality) / 1000.0,
+                elapsed: c.elapsed,
+            }),
+        };
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
-        let mut entries = [focus, scale, pose, choose, abort]
+        let mut entries = [focus, scale, pose, choose, abort, complete]
             .into_iter()
             .flatten()
             .map(ReplayEntry::Intent)

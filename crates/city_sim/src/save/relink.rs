@@ -37,6 +37,7 @@ use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
+use crate::player::PlayerActivity;
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
@@ -258,8 +259,8 @@ relink! {
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
-        id, needs, lod, rng_pos, wake_stats, personality, player, role, plans, location, known,
-        identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
+        id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
+        known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         body,
     }
     SavedItems { posts, last_id, counters }
@@ -304,6 +305,7 @@ relink! {
     // Eingaben
     SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick }
     PlayerPose { position, yaw, pitch }
+    PlayerActivity { last, pose }
     // Haushalte und Geld
     Household { id, district, unit, home, members }
     StandingOrder { from, to, amount }
@@ -397,6 +399,7 @@ impl Relink for ActiveInteraction {
             slot: _,
             started_at: _,
             ends_at: _,
+            quality: _,
         } = self;
         *object_entity = links.entity(*object_id);
     }
@@ -439,7 +442,11 @@ impl Relink for PlayerCommand {
                 object: _,
                 interaction: _,
             }
-            | Self::Abort => {}
+            | Self::Abort
+            | Self::Complete {
+                quality: _,
+                elapsed: _,
+            } => {}
         }
     }
 }
