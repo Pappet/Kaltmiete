@@ -424,12 +424,13 @@ Trinken oder zur Toilette nach Hause. Eine Fahrt kostet rund 30 Minuten; mit
 zweien fällt die Schichtzeit unter 90 %.
 
 **Umgesetzt** (reiner Content): `craft_faucet` und `craft_toilet` in der
-Werkstatt, wie beim Kiosk (Notiz 0039). Sie haben kein Eigentümerkonto und
-fallen deshalb nicht aus (O19). Der Ort bleibt abstrakt (#61, Q5): keine
+Werkstatt, wie beim Kiosk (Notiz 0039). Anders als dort haben sie kein
+Eigentümerkonto und fallen deshalb nicht aus (O19). Der Ort bleibt abstrakt (#61, Q5): keine
 Möbel, Kollider oder Navigation.
 
 **Vorläufig, Frage an Peter:** Dürfen Hahn und Toilette in die Werkstatt?
-Empfehlung: ja, wie beim Kiosk. Die Schwelle von 90 % bleibt.
+Empfehlung: ja, wie beim Kiosk, und die Freizeitfahrten (siehe Messung) als
+eigenes Issue beheben. Die Schwelle von 90 % bleibt.
 
 **Messung.** „Gebraucht“ sind vier temporäre Szenarien über 56 Tage mit
 zufälligen Startzuständen (30–100) für Heizung, Hahn, Herd und Bett, je Seeds
@@ -443,6 +444,14 @@ zufälligen Startzuständen (30–100) für Heizung, Hahn, Herd und Bett, je See
 | `maengel_7_tage`, Seeds 1–36: Heimfahrten | 4 | 0 |
 | `maengel_14_tage`, Seeds 1–36: Heimfahrten | 2 | 0 |
 
+- **Nebenwirkung: Fahrten zur Werkstatt in der Freizeit.** Ist zu Hause Hahn
+  oder Toilette gerade belegt, fährt er manchmal 27 Minuten in die Werkstatt,
+  auch nachts oder sonntags: 24-mal in den 36 Läufen von `maengel_14_tage`,
+  172-mal in den 72 gebrauchten (im Mittel alle 23 Tage). Vorher kam das nicht
+  vor. Der Arbeitsplatz ist auch in der Freizeit Kandidatenort (`ai.rs`), und
+  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Das
+  braucht eine Änderung der Aktionswahl und bleibt hier offen; verwandt ist
+  #190.
 - `maengel_7_tage`, `maengel_14_tage`, `heizung_reparatur` und `mini_7_tage`
   erfüllen auf den Seeds 1–36 alle Erwartungen, vorher und nachher.
 - In den gebrauchten Läufen bleiben andere Verstöße, vor allem Hunger. Beim
@@ -450,4 +459,5 @@ zufälligen Startzuständen (30–100) für Heizung, Hahn, Herd und Bett, je See
   war der Herd seiner Wohnung in den zwei Tagen davor oder am selben Tag
   kaputt. Das ist der offene Rückfall ohne Herd (#111).
 
-Test: `craftsman_drinks_and_uses_the_toilet_at_the_workshop`.
+Tests: `craftsman_does_not_go_home_to_drink_on_duty` (`city_headless`) und
+`craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).

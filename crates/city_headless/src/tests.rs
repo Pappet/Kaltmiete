@@ -4099,12 +4099,13 @@ fn maengel_scenarios_load() {
     );
 }
 
-/// Issue #191: Der Handwerker trinkt und geht zur Toilette in der Werkstatt
-/// und fährt dafür in der Schicht nicht nach Hause. `maengel_14_tage` mit
-/// mindestens zwei Aufträgen, auf Seeds, auf denen er ohne Wasserhahn und
-/// Toilette in der Werkstatt fuhr (Seed 31 Toilette, Seed 33 Wasser).
+/// Issue #191: Der Handwerker fährt in der Schicht nicht zum Trinken oder zur
+/// Toilette nach Hause. `maengel_14_tage` mit mindestens zwei Aufträgen, auf
+/// Seeds, auf denen er ohne Wasserhahn und Toilette in der Werkstatt fuhr
+/// (Seed 31 Toilette, Seed 33 Wasser). Dass er beides in der Werkstatt nutzt,
+/// prüft `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
 #[test]
-fn craftsman_drinks_and_uses_the_toilet_at_the_workshop() {
+fn craftsman_does_not_go_home_to_drink_on_duty() {
     for seed in [31, 33] {
         let (mut config, registry) = scenario("maengel_14_tage.ron");
         config.seed = seed;
@@ -4125,7 +4126,7 @@ fn craftsman_drinks_and_uses_the_toilet_at_the_workshop() {
             let (&id, &e) = agents.find(|&(_, &e)| is_craftsman(e)).unwrap();
             (id, e)
         };
-        let (mut at_shop, mut elsewhere) = (0, Vec::new());
+        let mut elsewhere = Vec::new();
         while sim.now() < SimTime::at(config.days, 0, 0) {
             let next = sim.now() + 10 * SimTime::TICKS_PER_MINUTE;
             sim.run_until(next, true);
@@ -4145,9 +4146,7 @@ fn craftsman_drinks_and_uses_the_toilet_at_the_workshop() {
                     .block_at(ev.at)
                     .is_some_and(|b| b.kind == BlockKind::Work);
                 let place = ev.object_id.and_then(|o| place_of_object(&sim, o));
-                if place == Some(shop) {
-                    at_shop += 1;
-                } else if on_duty {
+                if on_duty && place != Some(shop) {
                     elsewhere.push((ev.at, ev.interaction_id));
                 }
             }
@@ -4159,7 +4158,6 @@ fn craftsman_drinks_and_uses_the_toilet_at_the_workshop() {
             Vec::new(),
             "Seed {seed}: Heimfahrt in der Schicht"
         );
-        assert!(at_shop > 0, "Seed {seed}: Werkstatt nie genutzt");
     }
 }
 
