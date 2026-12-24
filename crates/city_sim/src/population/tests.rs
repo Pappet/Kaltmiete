@@ -1611,6 +1611,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // `mini_7_tage` fällt keiner aus. Den Weg prüft
             // `ai::tests::cold_meal_only_with_a_broken_stove`.
             .filter(|id| id.as_str() != "stove.eat_cold")
+            // Leergut zurückgeben (Issue #79): Solange niemand Getränke kauft,
+            // hat in `mini` niemand Leergut. Den Weg prüfen
+            // `business::deposit_machine_tests` und `player::shop`.
+            .filter(|id| id.as_str() != "deposit.return")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

@@ -6,9 +6,9 @@
 - **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
   Projektplan, „Gegenstände, Tragen und Pfand“
 - **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
-  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung und Pfanddeckung
-  stehen, dazu die Bausteine für das Trinken am Kiosk. Noch verkauft kein Laden
-  Getränke. Teil C (Flaschensammler) folgt.
+  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung, Pfanddeckung
+  und Pfandautomat stehen, dazu die Bausteine für das Trinken am Kiosk. Noch
+  verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -151,7 +151,34 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - **Erwartung „Pfanddeckung“** (`DepositBacked`), an jedem Tagesende: Je Betrieb
   stimmen Pfandwert und Buchung überein. Über alle Betriebe zusammen erstattet
   der Großhandel höchstens das Pfand, das mit der Ware kam. Je Betrieb wäre das
-  falsch, weil eine Flasche an einem anderen Kiosk zurückgehen darf.
+  falsch, weil eine Flasche an einem anderen Kiosk zurückgehen darf. Aktiv in
+  `mini_7_tage` und `mini_14_tage`.
+
+**Pfandautomat (Teil B).**
+
+- Objekttyp `deposit_machine` mit Behälter (Volumen 200, nur Tag `deposit`) und
+  der Interaktion `deposit.return` (`Effect::ReturnDeposit`), für Bewohner und
+  Spieler. In `mini` steht einer im Kiosk, mit fester Pose an der Ostwand, damit
+  sich kein Möbel verschiebt und niemand in der Schlange steht.
+- Er nimmt alles eigene, getragene Leergut nach `ItemId`, Stück für Stück, soweit
+  es hineinpasst. Der Rest bleibt beim Träger, Kleineres dahinter geht noch. Die
+  Ware gehört danach dem Betrieb, der in **einer** Buchung (`DepositPayout`) an
+  die Haushaltskasse zahlt; dabei darf er ins Minus.
+- **Dauer:** `per_item` je angenommenes Stück zur gezogenen Dauer dazu. Start,
+  Schätzung und Anzeige rechnen aus demselben Waren-Plan
+  (`goods::extra_ticks`).
+- **Gesperrt** ist er kaputt, bei geschlossenem Laden und voll. Ohne freies
+  Volumen setzt der Abschluss das Flag `full`; passt nur das getragene Stück
+  nicht, lehnt der Vertrag ab. Beides heißt „Automat voll“.
+- `item.put_into` nimmt der Automat nicht an: Das Eingelegte bliebe Eigentum des
+  Haushalts, ohne Pfand und ohne Abholung.
+- **Abholung:** Jede ausgeführte Lieferung nimmt das Leergut mit, je Betrieb und
+  Tick einmal (Abgang `Wholesale`), und der Großhandel erstattet das Pfand in
+  einer Buchung (`DepositRefund`). Danach ist `full` gelöscht.
+- **Bestand:** Der Inhalt zählt weder bei Bestellung und Herstellung noch im
+  Report noch im Monitor als Bestand des Betriebs. Automat ist jeder Objekttyp,
+  der `ReturnDeposit` anbietet (`business::is_deposit_machine`).
+- `full_minutes` zählt die Öffnungsminuten mit vollem Automaten.
 
 **Bausteine für `tasks.ron` (Teil B).**
 
@@ -219,6 +246,10 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     gibt?** Vorläufig scheitert das Laden und nennt den Ort, wie bei jedem
     anderen fehlenden Ort (Notiz 0051). Möglich wäre, sie als Abgang zu
     streichen und das im Ladebericht zu nennen.
+
+13. **Wann wird der Pfandautomat geleert?** Vorläufig mit jeder Lieferung an den
+    Laden. Lieferungen kommen fast stündlich, voll ist er also selten lange.
+    Möglich wären feste Abholtage oder das Leeren durch das Personal.
 
 ## Alternativen
 

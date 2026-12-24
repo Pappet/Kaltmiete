@@ -985,6 +985,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_display_2", object_type: "kiosk_display"),
                                 PlacedObjectDef(id: "kiosk_table_1", object_type: "standing_table"),
                                 PlacedObjectDef(id: "kiosk_table_2", object_type: "standing_table"),
+                                // Pfandautomat (Issue #79) an der Ostwand: Wer davor steht, steht
+                                // weder in der Schlange noch vor Theke 2.
+                                PlacedObjectDef(id: "kiosk_deposit_machine", object_type: "deposit_machine", pose: Some(PoseDef(x: 21.52, y: 15.0, rot: 270))),
                             ],
                         ),
                         RoomDef(

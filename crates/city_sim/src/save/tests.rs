@@ -82,6 +82,27 @@ fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
     tools
 }
 
+/// Der Pfandautomat ist voll, wie nach vielen Rückgaben seit der letzten Lieferung.
+fn fill_machine(sim: &mut SimWorld) {
+    let machine = object_id("mini", "kiosk_deposit_machine");
+    let world = sim.world_mut();
+    let fill = ItemChange::Create {
+        good: "beer_empty".into(),
+        qty: 200,
+        owner: Some(AccountId::business("mini", "kiosk")),
+        status: ItemStatus::Owned,
+        at: ItemLocation::InObject { object: machine },
+        reason: CreateReason::Remains,
+    };
+    world
+        .resource_mut::<Items>()
+        .apply(&[fill])
+        .expect("Platz im Automaten");
+    let entity = world.resource::<ObjectIndex>().0[&machine];
+    let mut state = world.get_mut::<ObjectState>(entity).unwrap();
+    state.set_flag(crate::objects::FULL_FLAG, true);
+}
+
 /// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
 /// hat die Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
@@ -91,6 +112,7 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
     sim.run_until(SimTime::at(2, 0, 0), true);
+    fill_machine(sim);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }

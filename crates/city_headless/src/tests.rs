@@ -52,10 +52,11 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 7);
+    assert_eq!(config.expectations.len(), 8);
     for e in [
         Expectation::MoneyConservation,
         Expectation::ItemConservation,
+        Expectation::DepositBacked,
         Expectation::ClosingTime {
             max_minutes_after_close: 15,
         },

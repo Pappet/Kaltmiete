@@ -784,3 +784,5 @@ proptest! {
         prop_assert_eq!(hashes[0], hashes[1]);
     }
 }
+
+mod deposit;
