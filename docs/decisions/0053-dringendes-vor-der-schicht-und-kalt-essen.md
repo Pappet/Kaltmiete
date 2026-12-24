@@ -95,10 +95,10 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
 - **Kürzerer Leerlauf für alle am Morgen** hat Notiz 0022 verworfen, weil er
   jeden Untätigen öfter weckt. Hier trifft er nur, wer in der Stunde vor dem
   Aufbruch noch etwas braucht; gemessen sind es 0,4 % mehr Schritte.
-- **Genau warten, bis der Herd frei ist** (wie bei der Dusche; seit #190
-  umgesetzt, Notiz 0022): Die Schätzung
-  zusammengesetzter Tasks kennt den Belegten nicht (Notiz 0022). Der Umbau wäre
-  größer und deckte Reservierungen und Läden vor der Öffnung nicht ab.
+- **Genau warten, bis der Herd frei ist** (wie bei der Dusche): Die Schätzung
+  zusammengesetzter Tasks kannte den Belegten damals nicht. Der Umbau wäre hier
+  größer gewesen; #190 hat ihn nachgeholt, auch für Reservierungen (Notiz 0022,
+  Nachtrag). Läden vor der Öffnung deckt er nicht ab.
 - **Kalt essen auch vor der Schicht**, wenn der Herd zu spät frei wird: möglich,
   aber es blieben nur noch 8 von 11 000 Pendlerschichten mit Hunger unter 20.
 - **#111, Option b) Notunterkunft oder Tafel:** Die Tafel hat sonntags zu, in
@@ -125,8 +125,9 @@ Hunger unter 20 von 41 auf 11.
 unter 10, auf Seed 24 bei Hygiene (470 min) und auf Seed 62 bei Durst (540 min).
 Nachher keiner. Schichten mit Hunger unter 20: 102 → 27 von 31 680. Auf dem
 Stand von #190 (4d7780c) waren es die Seeds 55 und 65 aus dem Issue, nachher
-ebenfalls keiner. Im Tick des Freiwerdens aufzuwachen und
-das Warten von Bewohnern ohne Schicht kamen mit #190 dazu (Notiz 0022, Nachtrag).
+ebenfalls keiner. Im Tick des Freiwerdens aufzuwachen
+und das Warten von Bewohnern ohne Schicht kamen mit #190 dazu (Notiz 0022,
+Nachtrag).
 
 **Gates** (Release, Seeds 1–36, alle Szenarien; Minimum über Bewohner, Tage und
 Seeds, vorher → nachher):

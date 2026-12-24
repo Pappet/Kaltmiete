@@ -345,11 +345,16 @@ Minuten zur Werkstatt (Notiz 0028).
   ist der Bewohner dort aber nicht früher am Ziel als nach dem Warten, tritt
   das belegte Objekt an die Stelle des entfernten. Es nimmt mit seinem Score am
   Wurf teil. Gewinnt es, ist der Bewohner bis zum Freiwerden untätig.
-- **Kein Vorrang für Beschäftigte** vor Mitbewohnern. Wer zuerst entscheidet,
-  bekommt das Objekt.
+- **Fällt der Wurf in der Morgenroutine auf ein belegtes Objekt** und wird ein
+  anderes früher frei, gilt die frühere Zeit. Danach fällt ein neuer Wurf.
+- **Kein Vorrang für Beschäftigte** vor Mitbewohnern. Wer zuerst wählt, bekommt
+  das Objekt; im selben Tick, wer früher dort ist, dann die kleinere `AgentId`.
+- **Warten sichert das Objekt nicht.** Nach dem Freiwerden fällt ein neuer Wurf,
+  und ein anderer kann schneller sein.
 - Die 5 Minuten aus Notiz 0053 bleiben als Obergrenze.
 - Kein neuer Zustand: `free_at` steht nur in der Bewertung und im
-  Entscheidungsprotokoll. Die Weckzeit ist vorab bekannt.
+  Entscheidungsprotokoll. Die Weckzeit ist vorab bekannt. Der Monitor zeigt
+  „belegt, wartet bis …“, wenn der Wurf auf ein belegtes Objekt fiel.
 
 **Verworfen.**
 
@@ -361,66 +366,92 @@ Minuten zur Werkstatt (Notiz 0028).
 - **Feste Wartezeit oder Wegstrafe:** wäre eine neue Konstante. Der Vergleich der
   Ankunftszeiten braucht keine.
 
-**Messung.** Vorher ist main 269799c. 360 Läufe über 56 Tage: `mini` mit den
-Seeds 1–216 und sechs Szenarien mit gebrauchten Objekten (144 Läufe: „gebraucht
-1–4“ aus Notiz 0028 und die beiden aus dem Issue).
+**Messung.** Vorher ist main 269799c. 648 Läufe über 56 Tage: `mini` mit den
+Seeds 1–288, „gebraucht 1–4“ aus Notiz 0028 mit den Seeds 1–18 und 37–72 und die
+beiden Szenarien aus dem Issue mit den Seeds 1–72.
 
 | | vorher | nachher |
 | --- | ---: | ---: |
-| Rote Läufe | 3 | 3 |
-| Freizeitfahrten zur Werkstatt | 910 | 0 |
-| Schlaf je Bewohner und Tag | 14,714 h | 14,717 h |
-| Schichten mit Hunger unter 20 beim Beginn | 136 | 69 |
-| Minuten unter 10: Hunger | 2190 | 1670 |
-| Minuten unter 10: Hygiene | 14 830 | 14 460 |
-| Minuten unter 10: Blase | 370 | 280 |
-| Minuten unter 10: Durst | 2390 | 3960 |
-| Kleinster Schichtanteil Bäcker | 92,5 % | 96,0 % |
-| Kleinster Schichtanteil Handwerker | 98,6 % | 98,7 % |
-| Kleinster Schichtanteil Pendler | 93,8 % | 93,9 % |
+| Rote Läufe | 9 | 6 |
+| Freizeitfahrten zur Werkstatt | 1615 | 0 |
+| Schlaf je Bewohner und Tag | 14,713 h | 14,716 h |
+| Schichten mit Hunger unter 20 beim Beginn (von 451 008) | 232 | 143 |
+| Minuten unter 10: Hunger | 4520 | 2810 |
+| Minuten unter 10: Durst | 4620 | 6150 |
+| Minuten unter 10: Blase | 660 | 630 |
+| Minuten unter 10: Hygiene | 26 100 | 26 220 |
+| Kleinster Schichtanteil Bäcker | 92,5 % | 96,1 % |
+| Kleinster Schichtanteil Handwerker | 98,3 % | 98,7 % |
+| Kleinster Schichtanteil Pendler | 93,8 % | 93,8 % |
 | Kleinster Schichtanteil Verkäufer | 93,9 % | 94,4 % |
 
-- **Die Zahl der roten Läufe sinkt nicht.** Die Fälle aus dem Issue waren schon
-  seit Notiz 0053 grün. Rot sind jetzt andere Seeds:
-  - `mini` Seed 13, Tag 38, Pendler, Hunger: Toilette und Dusche gewinnen den
-    Wurf vor dem Kochen. Danach kochen zwei Mitbewohner nacheinander. Um 07:07
-    ist der Herd frei, bis zum Aufbruch um 07:31 passt Kochen nicht mehr.
-  - Gebraucht (Issue) 1, Seed 17, Tag 11, Handwerker, Hunger: dasselbe. Ein
-    Mitbewohner kommt eine Minute früher an den Herd, frei wird er um 06:33,
-    Aufbruch ist um 07:00.
-  - `mini` Seed 182, Tag 32, Pendler, Hygiene: Die Dusche ist bis 06:58 belegt.
-    Um 06:57 geht er in der Bäckerei frühstücken und kommt zu spät zurück.
+- **Durst: Ursache offen.** In den Läufen der ersten Messung (360) stiegen die
+  Minuten unter 10 von 2390 auf 3830, in den 288 später gemessenen kaum (2230 →
+  2320). Kein Lauf ist deshalb rot. In 72 Läufen mit Protokoll (vor der letzten
+  Änderung) blieb es während der Arbeit bei 7 Fällen; außerhalb stieg es von 10
+  auf 27. Bäcker und Verkäufer gingen dort vorher 229-mal in der Schicht zu
+  einem entfernten Hahn, jetzt nie. Dafür warten sie 455-mal untätig, während
+  Trinken zur Wahl steht (vorher nie).
+- **Kurze Szenarien** (`mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`,
+  `ohne_geld_14_tage`, `heizung_reparatur`), Seeds 1–36: vorher und nachher alle
+  grün. Schlechter sind dort Hunger unter 10 (60 → 240 min), Schichten mit Hunger
+  unter 20 beim Beginn (4 → 10 von 19 944) und einzelne Tiefstwerte:
 
-  In den ersten beiden geht dem Verstoß weiter ein belegter Herd mit Leerlauf
-  voraus; die Abnahme aus dem Issue („kein solcher Verstoß mehr“) ist also
-  nicht ganz erfüllt. Genaueres Aufwachen hilft dort nicht: Kochen zählt vor dem
-  Aufbruch mit seiner längsten Dauer (gut 30 min), frei waren 24 und 27 min.
-  Es bräuchte einen Vorrang oder eine andere Mahlzeit. Vorher traf dasselbe
-  Muster `mini` Seed 141.
-- Rote Läufe je Menge: `mini` Seeds 1–72 0 → 1, Seeds 73–216 2 → 1, „gebraucht
-  1–4“ 1 → 0, die beiden Szenarien aus dem Issue 0 → 1.
-- **Durst unter 10 kommt öfter vor**, in 135 statt 106 Läufen, meist beim Bäcker.
-  Kein Lauf ist deshalb rot. In 72 Läufen mit Protokoll hatte keiner der
-  Betroffenen in den drei Stunden davor auf den Hahn gewartet; in den
-  durchgesehenen Fällen war er frei, und der Wurf fiel auf die Arbeit. Früher
-  gingen Bäcker und Verkäufer in diesen Läufen 229-mal in der Schicht zu einem
-  entfernten Hahn, jetzt nie. Der Anstieg zeigt sich in allen vier Mengen und
-  ist deshalb wohl eine Folge der Regel; der Weg dorthin ist nicht geklärt.
-- `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage` und
-  `heizung_reparatur`, Seeds 1–36: vorher und nachher alle grün. Schichten mit
-  Hunger unter 20 beim Beginn: 4 → 10 von 19 944, Minuten unter Hunger 10:
-  60 → 240. Tiefster Durst in `mini_7_tage`: 11,9 → 0,0 (Seed 4, Bäcker, Hahn frei).
-- Laufzeit `last_300`, Seeds 1–3: 20,7 s → 21,1 s bei 0,2 % weniger Schritten.
-- Snapshot des Bäckers: gleich bis Tag 2, 10:35. Um 06:51 wartet ein Pendler auf
-  den Herd und kocht um 06:55 statt 06:56; danach fallen die Würfe anders.
+  | Tiefster Wert | vorher | nachher |
+  | --- | ---: | ---: |
+  | `mini_7_tage`, Durst | 11,9 | 0,0 |
+  | `maengel_7_tage`, Durst | 5,5 | 0,8 |
+  | `maengel_14_tage`, Hunger | 7,2 | 4,8 |
+  | `ohne_geld_14_tage`, Hunger | 7,4 | 2,5 |
+  | `ohne_geld_14_tage`, Blase | 10,6 | 6,2 |
+  | `ohne_geld_14_tage`, Durst | 0,0 | 7,0 |
+
+- **Laufzeit** `last_300`, Seed 1, fünfmal abwechselnd auf geteilter Maschine:
+  kleinster Wert 19,6 → 20,9 s, also bis zu 7 % mehr. Ursache nicht gefunden.
+
+**Offene Lücke: Die Weckzeit hilft nur Untätigen.** Das belegte Objekt fällt aus
+der Wahl, bevor der Vorrang aus Notiz 0053 greift. Wer dann etwas weniger
+Dringendes tun kann, beginnt es und verpasst das Freiwerden. Rot sind deshalb:
+
+- `mini` Seed 13, Tag 38, Pendler, Hunger: Er trinkt von 06:47 bis 06:50. Um 06:49
+  wird der Herd frei, und ein Mitbewohner nimmt ihn bis 07:07. Bis zum Aufbruch um
+  07:31 passt Kochen dann nicht mehr; um 06:49 hätte es gepasst.
+- `mini` Seed 182 und „gebraucht 1“ Seed 62, Pendler, Hygiene: Er geht eine Minute
+  vor dem Freiwerden der Dusche in die Bäckerei frühstücken.
+
+Der Abnahmepunkt aus dem Issue (`mini_56_tage`, Seeds 1–72, kein Verstoß mehr nach
+belegtem Objekt mit Leerlauf) ist wegen Seed 13 nicht erfüllt. Eine Probe nahm
+dringende belegte Objekte in den Vorrang auf („gebraucht 1–4“, Seeds 37–72): rote
+Läufe 3 → 2, Schichten mit Hunger unter 20 33 → 14, aber Läufe mit einem Pendler
+unter 95 % Schichtanteil 6 → 27 und Durst unter 10 1080 → 1750 min. Deshalb nicht
+übernommen.
+
+Die übrigen roten Läufe:
+
+- Issue-Szenario 1 Seed 17, Handwerker, Hunger: Ein Mitbewohner ist eine Minute
+  früher am Herd. Frei wird er um 06:33, Aufbruch ist um 07:00; Kochen zählt vor
+  dem Aufbruch mit seiner längsten Dauer (gut 30 min).
+- „Gebraucht 2“ Seed 65, Handwerker, Hunger: kein nutzbarer Hahn in der Wohnung,
+  der Weg zum Trinken kostet die Zeit zum Kochen.
+- „Gebraucht 4“ Seed 57: Reparatur dauert 82,6 statt 72 h (Meldung am
+  Freitagabend, passt zu #132).
 
 **Fragen an Peter.**
 
 1. Soll das Warten für alle belegten Objekte gelten? Empfehlung: ja.
-2. Sollen Beschäftigte am Herd und im Bad Vorrang bekommen? Empfehlung: nein,
-   es betrifft 2 von 360 Läufen.
+2. Sollen Beschäftigte am Herd und im Bad Vorrang bekommen? Empfehlung: nein.
+3. Soll die offene Lücke ein eigenes Issue werden? Empfehlung: ja, mit den Zahlen
+   der Probe; sie tauscht Hunger gegen Pünktlichkeit.
+4. Sollen die Gewichte von Trinken und Arbeit ein eigenes Issue werden?
+   Empfehlung: ja. In `mini_7_tage` Seed 4 fällt der Durst eines Bäckers auf 0,
+   obwohl der Hahn über zwei Stunden frei zur Wahl steht.
 
-Tests in `ai/tests.rs`: `occupied_morning_toilet_is_awaited`,
-`reserved_morning_toilet_is_awaited`, `occupied_stove_is_awaited_in_the_morning`,
+Tests: `occupied_morning_toilet_is_awaited`, `reserved_morning_toilet_is_awaited`,
+`occupied_stove_is_awaited_in_the_morning`,
+`busy_slot_wakes_only_in_the_morning_and_at_home`,
+`busy_sofa_does_not_replace_a_free_one_elsewhere`,
+`earliest_busy_slot_wakes_even_if_the_other_was_picked`,
 `two_waiters_take_turns_with_and_without_fast_path`,
-`craftsman_waits_at_home_instead_of_driving_to_the_workshop`.
+`craftsman_waits_at_home_instead_of_driving_to_the_workshop` (`ai/tests.rs`),
+`busy_slot_names_the_next_look` (`reservations/tests.rs`),
+`step_does_not_begin_at_an_object_that_is_only_free_later` (`tasks/tests.rs`).
