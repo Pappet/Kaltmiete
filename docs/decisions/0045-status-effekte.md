@@ -180,28 +180,26 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 
 ## Folgen
 
-**Gemessen** auf dem Stand vor dem Einmischen von main (Basis b691a85). Die Aktionswahl
-hat sich auf main seitdem geändert; die Zahlen sind dort neu zu prüfen.
+**Gemessen** mit eingemischtem main (413a01f), wo nichts anderes dabeisteht.
 
-- **Standard-Viertel:** In `mini_7_tage` und `maengel_14_tage` wird auf den Seeds 1–3
-  niemand krank oder erschöpft. Auf anderen Seeds kann in `maengel_14_tage` eine Heizung
-  ausfallen: In Seed 7 erkranken an Tag 12 zwei Bewohner, in Seed 4 an Tag 21 (Lauf über
-  28 Tage), beides ohne Verstoß. Tagesabläufe und Snapshots bleiben gleich, im Report ändern
-  sich nur Hashes, und die Kennzahlen kommen dazu.
+- **Standard-Viertel:** In `mini_7_tage` wird auf den Seeds 1–36 niemand krank oder
+  erschöpft. In `maengel_14_tage` kann eine Heizung ausfallen: Auf 8 von 36 Seeds
+  erkranken dann zwei Bewohner, ohne Verstoß. Auf Seed 1 bleibt in beiden Szenarien alles wie
+  auf main, bis auf die Hashes und die neuen Kennzahlen; Tagesabläufe und Snapshots auch.
 - **Heizungsausfall:** In `heizungsausfall` und `maengel_7_tage` (je 36 Seeds) erkranken
-  genau die drei Bewohner der kalten Wohnung. Die Erkältungen dauern 36 bis 70 Stunden,
-  im Mittel 54. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
+  genau die drei Bewohner der kalten Wohnung. Die Erkältungen dauern im Mittel
+  53 Stunden, höchstens 70. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
   verletzt, niemand ist erschöpft.
 - **Gate:** Der Release-Test `heizungsausfall` prüft die Kette auf den Seeds 1–3 mit
   Zeitstempeln und gegen einen Lauf ohne Ausfall, dazu je einen Ausfall am Samstag beim
   Handwerker und am Dienstag bei zwei Pendlern.
-- **Ausfall unter der Woche:** Fällt die Heizung in `b_flat_3` dienstags um 06:00 aus, ist
+- **Ausfall unter der Woche** (vor dem Einmischen gemessen, Basis b691a85): Fällt die Heizung in `b_flat_3` dienstags um 06:00 aus, ist
   in 8 von 8 Seeds die Erwartung „kritische Bedürfnisse“ verletzt und jemand erschöpft,
   ohne Erkältung in keinem. Mit ×1,25 oder ×1,1 statt ×1,5 sind es ebenfalls 0 von 8.
   Kein Szenario in der CI zeigt das heute; für #58 muss es entschieden sein.
-- **Knapper Abstand:** In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
+- **Knapper Abstand** (ebenfalls vorher gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
   8 Stunden. Eine etwas spätere Reparatur brächte dort Erkältungen (wichtig für #58).
-- **Laufzeit:** `last_300` braucht rund 6 % länger als vorher, die Hälfte davon
+- **Laufzeit:** `last_300` braucht rund 7 % länger als main, knapp die Hälfte davon
   entfällt auf `status_tick`.
 
 **Grenzen:**
