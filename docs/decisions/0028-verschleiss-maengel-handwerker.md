@@ -438,6 +438,10 @@ eigenes Issue beheben. Die Schwelle von 90 % bleibt.
 **Messung.** „Gebraucht“ sind vier temporäre Szenarien über 56 Tage mit
 zufälligen Startzuständen (30–100) für Heizung, Hahn, Herd und Bett, je Seeds
 1–18. `bakery_staff_faucet` startet dort bei 100, damit #189 nicht stört.
+Gemessen vor #183 (Notiz 0053). Seitdem deckt der Vorrang vor der Schicht einen
+Teil davon ab: In `maengel_14_tage` fährt er ohne Hahn und Toilette nur noch auf
+einem der Seeds 1–72 nach Hause (Seed 55, Trinken). Die gebrauchten Läufe sind
+danach nicht wiederholt.
 
 | | vorher | nachher |
 | --- | --- | --- |

@@ -4100,13 +4100,15 @@ fn maengel_scenarios_load() {
 }
 
 /// Issue #191: Der Handwerker fährt in der Schicht nicht zum Trinken oder zur
-/// Toilette nach Hause. `maengel_14_tage` mit mindestens zwei Aufträgen, auf
-/// Seeds, auf denen er ohne Wasserhahn und Toilette in der Werkstatt fuhr
-/// (Seed 31 Toilette, Seed 33 Wasser). Dass er beides in der Werkstatt nutzt,
-/// prüft `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
+/// Toilette nach Hause. `maengel_14_tage` mit mindestens zwei Aufträgen, auf dem
+/// einzigen der Seeds 1–72, auf dem er ohne Wasserhahn und Toilette in der
+/// Werkstatt fuhr (Tag 2, 14:17, Trinken). Ändert sich der Tagesablauf, ist der Seed
+/// neu zu suchen: Ohne die beiden Objekte muss der Test rot sein. Unabhängig vom
+/// Seed prüft `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`)
+/// beides einzeln.
 #[test]
 fn craftsman_does_not_go_home_to_drink_on_duty() {
-    for seed in [31, 33] {
+    for seed in [55] {
         let (mut config, registry) = scenario("maengel_14_tage.ron");
         config.seed = seed;
         let (mut sim, _) = build_world(&config, &registry).unwrap();
