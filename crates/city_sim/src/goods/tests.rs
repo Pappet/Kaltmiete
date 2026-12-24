@@ -575,8 +575,8 @@ fn loose_pose_snaps_to_centimetres_and_degrees() {
 #[test]
 fn item_enum_tags_are_stable() {
     assert_eq!(CreateReason::Remains.hash_tag(), 6);
-    assert_eq!(DepartReason::Disposal.hash_tag(), 2);
-    assert_eq!(DepartReason::Wholesale.hash_tag(), 3);
+    assert_eq!(DepartReason::Disposal.hash_tag(), 3);
+    assert_eq!(DepartReason::Wholesale.hash_tag(), 4);
     assert_eq!(DepartReason::Disposal.as_str(), "Entsorgung");
     assert_eq!(DepartReason::Wholesale.as_str(), "Großhandel");
     assert_eq!(loose(1, 0).hash_tag(), 2);

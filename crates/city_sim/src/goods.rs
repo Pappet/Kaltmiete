@@ -249,7 +249,7 @@ pub enum DepartReason {
     WalkIn,
     /// Von der Stadtreinigung geräumt (Issue #79).
     Disposal,
-    /// Leergut an den Großhandel (Issue #79, Teil B).
+    /// Leergut an den Großhandel (Issue #79); entsteht erst mit dem Pfand.
     Wholesale,
 }
 
@@ -258,8 +258,9 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => 0,
             DepartReason::WalkIn => 1,
-            DepartReason::Disposal => 2,
-            DepartReason::Wholesale => 3,
+            // 2 gehört `ObjectRemoved` (Laden eines Speicherstands, Notiz 0051).
+            DepartReason::Disposal => 3,
+            DepartReason::Wholesale => 4,
         }
     }
 

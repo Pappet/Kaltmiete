@@ -168,8 +168,11 @@ fn container_at(world: &World, object: ObjectId, place: PlaceId) -> Option<Conta
     let used = world
         .resource::<Items>()
         .in_object(object)
-        .map(|(_, i)| catalog.size(&i.good).map_or(0, carry::container_volume) * i.qty)
-        .sum();
+        .map(|(_, i)| {
+            let volume = catalog.size(&i.good).map_or(0, carry::container_volume);
+            volume.saturating_mul(i.qty)
+        })
+        .fold(0, u32::saturating_add);
     Some(ContainerView { object, def, used })
 }
 
@@ -282,7 +285,8 @@ pub fn plan_item(
                         || tags.is_some_and(|t| c.def.accepts.iter().any(|a| t.contains(a)))
                 })
                 .ok_or_else(|| GoodsError::ContainerRejects { good: good() })?;
-            if container.used + carry::container_volume(size) > container.def.volume {
+            let volume = carry::container_volume(size);
+            if container.used.saturating_add(volume) > container.def.volume {
                 return Err(GoodsError::ContainerFull);
             }
             take_piece(&mut plan.held_after, item)?;
