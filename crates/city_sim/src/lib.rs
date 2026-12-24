@@ -37,6 +37,7 @@ pub mod execution;
 pub mod goods;
 pub mod household;
 pub mod intents;
+pub mod item_actions;
 pub mod joint;
 pub mod maintenance;
 pub mod nav;

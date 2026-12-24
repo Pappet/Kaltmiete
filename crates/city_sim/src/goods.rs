@@ -1331,6 +1331,35 @@ pub enum GoodsError {
     /// Weder Tasche noch Hände fassen das Stück (Issue #79).
     #[error("kein Platz zum Tragen für `{good}`")]
     NoCarrySpace { good: String },
+    // Gegenstands-Interaktionen (Issue #79, `item_actions::plan_item`).
+    /// Unbezahlte Ware lässt sich nur umlagern; zurück geht sie über
+    /// `ReturnGoods`.
+    #[error("`{good}` ist unbezahlt")]
+    Locked { good: String },
+    #[error("`{good}` gehört jemand anderem")]
+    NotOwned { good: String },
+    /// Aufheben: weder lose in diesem Raum noch in einem öffentlichen
+    /// Behälter.
+    #[error("`{good}` liegt hier nicht zum Aufheben")]
+    NotLoose { good: String },
+    #[error("`{good}` wird nicht getragen")]
+    NotCarried { good: String },
+    /// Portionsware (ohne `size`) gibt es nicht als einzelnen Gegenstand.
+    #[error("`{good}` ist kein einzelner Gegenstand")]
+    NoSize { good: String },
+    /// Ort ohne Grundriss (Außenwelt).
+    #[error("hier lässt sich nichts ablegen")]
+    NoFloor,
+    #[error("hier liegt schon zu viel")]
+    PlaceFull,
+    #[error("der Behälter nimmt `{good}` nicht an")]
+    ContainerRejects { good: String },
+    #[error("der Behälter ist voll")]
+    ContainerFull,
+    #[error("`{good}` lässt sich nicht verzehren")]
+    NotConsumable { good: String },
+    #[error("der Gegenstand ist nicht mehr da")]
+    ItemGone,
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,

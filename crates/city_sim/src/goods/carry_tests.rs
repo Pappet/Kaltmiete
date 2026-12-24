@@ -380,6 +380,37 @@ fn has_space(items: &Items, size: Option<ItemSize>, bag_volume: u32) -> bool {
     }
 }
 
+/// Plan von `item.stow` für den n-ten getragenen Posten.
+fn plan_stow(held: &[HeldGoods], n: usize, bag_volume: u32) -> Result<GoodsPlan, GoodsError> {
+    use crate::item_actions::{ItemPlace, ItemSpot, ItemTarget, plan_item};
+    let h = &held[n];
+    let target = ItemTarget {
+        id: h.item,
+        good: h.good.clone(),
+        qty: h.qty,
+        owner: h.owner.clone(),
+        status: h.status,
+        at: ItemPlace::Held(h.slot.unwrap()),
+    };
+    let spot = ItemSpot {
+        place: PlaceId(0),
+        public: false,
+        has_floor: false,
+        loose_here: 0,
+        loose_public: 0,
+        limits: &city_content::ItemsBalance::default(),
+        pose: None,
+        container: None,
+    };
+    let household = home();
+    let actor = ActorGoods {
+        capacity: CarryCapacity { bag_volume },
+        ..actor(Some(&household), None, held)
+    };
+    let stow = npc_only(vec![Effect::StowItem]);
+    plan_item(&stow, &actor, &target, &spot, SimTime(0), &catalog())
+}
+
 proptest! {
     /// Abnahme #79: Nach jeder Folge aus Nehmen, Bezahlen, Umlagern,
     /// Verbrauchen und Einlagern sind höchstens zwei Dinge in den Händen,
@@ -433,19 +464,27 @@ proptest! {
                     let Some(h) = held.get(n) else { continue };
                     let (from, size) = (h.slot.unwrap(), catalog().size(&h.good));
                     let capacity = CarryCapacity { bag_volume };
-                    let Some(to) = stow_slot(&held, from, size, capacity, &catalog()) else {
-                        continue;
+                    let to = stow_slot(&held, from, size, capacity, &catalog());
+                    // `item.stow` geht genau dann, wenn ein Platz frei ist,
+                    // auch unbezahlt, und lässt Status und Eigentum stehen.
+                    let plan = match plan_stow(&held, n, bag_volume) {
+                        Ok(plan) => plan,
+                        Err(err) => {
+                            prop_assert_eq!(to, None, "{}", err);
+                            continue;
+                        }
                     };
+                    let to = to.expect("Umlagern ohne Platz");
                     prop_assert_ne!(from.is_hand(), to.is_hand());
-                    items
-                        .apply(&[ItemChange::Move {
-                            item: h.item.unwrap(),
-                            qty: 1,
-                            to: carry(to),
-                            owner: h.owner.clone(),
-                            status: h.status,
-                        }])
-                        .unwrap();
+                    let expected = ItemChange::Move {
+                        item: h.item.unwrap(),
+                        qty: 1,
+                        to: carry(to),
+                        owner: h.owner.clone(),
+                        status: h.status,
+                    };
+                    prop_assert_eq!(&plan.changes, &[expected]);
+                    items.apply(&plan.changes).unwrap();
                 }
                 Op::Consume | Op::StoreAll => {
                     let effect = match op {
