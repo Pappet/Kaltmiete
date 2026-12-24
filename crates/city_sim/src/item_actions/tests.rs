@@ -29,13 +29,15 @@ const CONSUME: &str = "item.consume";
 const ACTIONS: [&str; 6] = [PICK_UP, PUT_DOWN, DISCARD, PUT_INTO, STOW, CONSUME];
 
 /// (Ware, Größe, verzehrbar, Rest).
-const GOODS: [(&str, Option<ItemSize>, bool, Option<&str>); 6] = [
+const GOODS: [(&str, Option<ItemSize>, bool, Option<&str>); 8] = [
     ("can", Some(Medium), true, Some("empty")),
     ("empty", Some(Small), false, None),
     ("apple", Some(Small), true, None),
     ("spare", Some(Large), false, None),
     ("crate", Some(Bulky), false, None),
     ("portion", None, true, None),
+    ("keg", Some(Bulky), true, Some("keg_empty")),
+    ("keg_empty", Some(Bulky), false, None),
 ];
 
 /// Mülleimer auf der Straße (öffentlich, Volumen 3) und Kiste im Wohnraum
@@ -115,6 +117,15 @@ TasksFile(
             ],
             max_duration: Hours(1),
         ),
+        Task(
+            id: "test.into_box_then_stow",
+            inputs: ["item", "box", "other"],
+            steps: [
+                Interact(id: "item.put_into", at: "$box", item: "$item"),
+                Interact(id: "item.stow", at: "$other"),
+            ],
+            max_duration: Hours(1),
+        ),
     ],
 )
 "#;
@@ -153,6 +164,7 @@ fn test_registry() -> &'static Registry {
         let fridge = reg.objects.get_mut("fridge").unwrap();
         fridge.interactions.push("test.take_can".into());
         reg.load_tasks_str(TASKS).unwrap();
+        reg.roles.get_mut("baker").unwrap().gear_bag = true;
         // Klein genug, dass kurze Folgen an die Grenzen stoßen.
         let limits = &mut reg.balance.items;
         limits.max_loose_public_room = 2;
@@ -371,8 +383,7 @@ impl Town {
         assert!(!plan.changes.is_empty(), "{action}");
         let mut items = self.sim.world_mut().resource_mut::<Items>();
         let ids = items.apply(&plan.changes).unwrap().ids;
-        // Je (Ware, Platz, Eigentümer) dieselbe Zahl; beim Umlagern in die
-        // Tasche fasst `Items` zusammen.
+        // Je (Ware, Platz, Eigentümer) dieselbe Zahl.
         let count = |held: &[HeldGoods]| {
             let mut by_row: BTreeMap<_, u32> = BTreeMap::new();
             for h in held {
@@ -539,10 +550,10 @@ fn foreign_item_in_hand_can_only_be_put_down() {
 // Unbezahlte Ware
 // ---------------------------------------------------------------------------
 
-fn unpaid(town: &mut Town, agent: u32, good: &str, slot: CarrySlot) -> ItemId {
+fn unpaid(town: &mut Town, agent: u32, good: &str, qty: u32, slot: CarrySlot) -> ItemId {
     let create = ItemChange::Create {
         good: good.into(),
-        qty: 1,
+        qty,
         owner: Some(AccountId::business("ai_test", "shop_bakery")),
         status: ItemStatus::Unpaid { display: FRIDGE },
         at: held(agent, slot),
@@ -557,7 +568,7 @@ fn unpaid(town: &mut Town, agent: u32, good: &str, slot: CarrySlot) -> ItemId {
 #[test]
 fn unpaid_goods_are_locked() {
     let mut town = Town::new();
-    let item = unpaid(&mut town, 1, "can", Bag);
+    let item = unpaid(&mut town, 1, "can", 1, Bag);
     let before = town.items().clone();
     let locked = GoodsError::Locked { good: "can".into() };
     assert_eq!(town.goods_error(1, PUT_DOWN, item, None), locked);
@@ -573,7 +584,7 @@ fn unpaid_goods_are_locked() {
 #[test]
 fn unpaid_goods_can_be_stowed_and_return_from_hand() {
     let mut town = Town::new();
-    let item = unpaid(&mut town, 1, "can", Bag);
+    let item = unpaid(&mut town, 1, "can", 1, Bag);
     let before = town.item(item).clone();
     assert_eq!(town.act(1, STOW, item, None), Ok(Some(item)));
     let stowed = Item {
@@ -597,21 +608,26 @@ fn unpaid_goods_can_be_stowed_and_return_from_hand() {
 /// und ist das Ergebnis der Interaktion; ohne Rest gibt es keines.
 #[test]
 fn consume_leaves_remains_in_place() {
-    for slot in [Bag, LeftHand, RightHand] {
+    for (good, empty, slot) in [
+        ("can", "empty", Bag),
+        ("can", "empty", LeftHand),
+        ("can", "empty", RightHand),
+        ("keg", "keg_empty", BothHands),
+    ] {
         let mut town = Town::new();
-        let can = town.give(1, "can", 1, slot);
+        let can = town.give(1, good, 1, slot);
         let plan = town.plan(1, CONSUME, can, None).unwrap();
         assert_eq!(plan.gains, BTreeMap::from([("hunger".to_owned(), 7)]));
         // Ein Binding zeigt auf den Rest.
         assert!(plan.held_after[0].from_task);
         let rest = town.act(1, CONSUME, can, None).unwrap().unwrap();
         let item = town.item(rest).clone();
-        assert_eq!((item.good.as_str(), item.qty), ("empty", 1));
+        assert_eq!((item.good.as_str(), item.qty), (empty, 1));
         assert_eq!(item.owner, Some(household(1)));
         assert_eq!(item.location, held(1, slot));
         assert!(town.items().get(can).is_none());
         let err = town.goods_error(1, CONSUME, rest, None);
-        let good = "empty".into();
+        let good = empty.into();
         assert_eq!(err, GoodsError::NotConsumable { good });
         town.assert_sound();
     }
@@ -849,6 +865,60 @@ fn loose_limits_follow_the_room() {
         assert_eq!(err, GoodsError::PlaceFull, "{at}");
     }
     assert_eq!(loose::public_count(town.sim.world()), 3);
+}
+
+/// Über einen Tag findet ein Schritt mit Behälter nur das Einlegen, einer
+/// ohne nur die übrigen Interaktionen, auch wenn beide den Tag tragen.
+#[test]
+fn tag_finds_putting_in_only_with_a_container() {
+    let mut town = Town::new();
+    let mut catalog = town.sim.world_mut().resource_mut::<ObjectCatalog>();
+    for id in [PUT_INTO, STOW] {
+        let interaction = catalog.interactions.get_mut(id).unwrap();
+        interaction.tags.push("test_tag".into());
+    }
+    let item = town.give(1, "empty", 1, Bag);
+    let entity = town.entities[&1];
+    let matcher = InteractionMatch::Tag("test_tag");
+    for (container, expected) in [(Some(BIN), PUT_INTO), (None, STOW)] {
+        let world = town.sim.world();
+        let (target, _) = target_at_item(world, entity, item, matcher, container).unwrap();
+        assert_eq!(target.interaction_id, expected);
+        assert_eq!(target.object(), container);
+    }
+}
+
+/// Was nur dem Spieler erlaubt ist, beginnt kein Bewohner, und beim Spieler
+/// gilt der Modus auch im Abschluss.
+#[test]
+fn player_mode_holds_until_completion() {
+    let mut town = Town::new();
+    let mut catalog = town.sim.world_mut().resource_mut::<ObjectCatalog>();
+    catalog.interactions.get_mut(PUT_DOWN).unwrap().modes = vec![ExecutionMode::PlayerAuto];
+    let begin = |town: &mut Town, agent: u32, item: ItemId| {
+        let entity = town.entities[&agent];
+        let world = town.sim.world_mut();
+        let matcher = InteractionMatch::Id(PUT_DOWN);
+        let (target, _) = target_at_item(world, entity, item, matcher, None).unwrap();
+        start(world, entity, &target, item, ExecutionMode::PlayerAuto)
+    };
+    let theirs = town.give(2, "empty", 1, RightHand);
+    assert!(matches!(
+        begin(&mut town, 2, theirs),
+        Err(InteractionError::ModeNotAllowed { .. })
+    ));
+    let player = town.entities[&1];
+    let mut agent = town.sim.world_mut().entity_mut(player);
+    agent.insert(PlayerControlled);
+    let item = town.give(1, "empty", 1, RightHand);
+    let ends_at = begin(&mut town, 1, item).unwrap();
+    while town.sim.now() <= ends_at {
+        town.sim.step();
+    }
+    assert!(matches!(
+        town.item(item).location,
+        ItemLocation::Loose { .. }
+    ));
 }
 
 // ---------------------------------------------------------------------------

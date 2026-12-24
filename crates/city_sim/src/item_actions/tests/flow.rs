@@ -16,7 +16,7 @@ use crate::objects::ObjectState;
 use crate::reservations::RESERVATION_TOLERANCE;
 use crate::reservations::tests::{check_invariants, check_reservations, run_checked_by};
 use crate::tasks::{Binding, CompensationKind, RegisteredCompensation, TaskPenalties};
-use crate::test_support::{aborted, set_needs};
+use crate::test_support::{aborted, set_needs, spawn_role_agent};
 use std::path::Path;
 
 impl Town {
@@ -28,6 +28,28 @@ impl Town {
             set_needs(&mut town.sim, entity, &[]);
         }
         town
+    }
+
+    /// Bäcker `id` (mit Rollen-Ausrüstung) in Haushalt 1, satt und zufrieden.
+    fn hire(&mut self, id: u32, at: usize) -> Entity {
+        let shop = self.places[SHOP];
+        let entity = spawn_role_agent(&mut self.sim, id, "baker", Some(shop), self.places[at]);
+        set_needs(&mut self.sim, entity, &[]);
+        let world = self.sim.world_mut();
+        world
+            .entity_mut(entity)
+            .insert(HouseholdMember(HouseholdId(1)));
+        let mut households = world.resource_mut::<Households>();
+        let home = households.0.get_mut(&HouseholdId(1)).unwrap();
+        home.members.push(AgentId(id));
+        self.entities.insert(id, entity);
+        entity
+    }
+
+    /// Stellt die Uhr auf `now`; `agent` ist dann satt und zufrieden.
+    fn at(&mut self, now: SimTime, agent: u32) {
+        self.sim.world_mut().resource_mut::<Clock>().now = now;
+        set_needs(&mut self.sim, self.entities[&agent], &[]);
     }
 
     fn go_to(&mut self, agent: u32, key: &str) {
@@ -332,6 +354,37 @@ fn one_loose_item_two_takers() {
     }
 }
 
+/// Wer verschiedene Gegenstände holt, steht sich nicht im Weg: Im selben Tick
+/// gehen beide los.
+#[test]
+fn two_loose_items_two_takers() {
+    let mut town = Town::calm();
+    town.sim.set_decision_logging(true);
+    let street = town.places[STREET];
+    // Zwei Haushalte, damit jeder nur seinen eigenen wählen kann.
+    let items = [(1, 1), (3, 2)].map(|(agent, home)| {
+        town.go(agent, LIVING);
+        let entity = town.entities[&agent];
+        let mut known = town.sim.world_mut().get_mut::<KnownPlaces>(entity).unwrap();
+        known.remember(street);
+        (agent, town.drop("empty", Some(household(home)), STREET))
+    });
+    town.wake(&[1, 3]);
+    town.step();
+    for (agent, item) in items {
+        let outcome = town.last_outcome(agent);
+        assert!(
+            matches!(outcome, DecisionOutcome::Travelling { .. }),
+            "{agent}: {outcome:?}"
+        );
+        assert_eq!(town.reserved_by(item), Some(agent));
+    }
+    for (agent, item) in items {
+        town.run(|town| town.task(agent).is_none());
+        assert_eq!(town.item(item).location, held(agent, Bag));
+    }
+}
+
 /// Herrenloses gehört dem, der zuerst losgeht, auch wenn ein anderer
 /// Haushalt früher da wäre. Der Zweite scheitert mit „Gegenstand nicht mehr
 /// da“, ohne Malus und ohne dass der Erste etwas merkt; ein Dritter während
@@ -502,6 +555,68 @@ fn foreign_item_not_takeable_and_no_candidate() {
     assert_eq!(town.item(theirs).location, held(3, Bag));
 }
 
+/// Heimholen verlangt Zugang bei der Ankunft: Im geschlossenen Laden bleibt
+/// Eigenes liegen, auch für den, der noch darin steht.
+#[test]
+fn no_candidate_in_a_closed_shop() {
+    let mut town = Town::calm();
+    town.go(1, SHOP);
+    let item = town.drop("empty", Some(household(1)), SHOP);
+    // Die Bäckerei hat Mo–Sa von 07:00 bis 18:00 geöffnet.
+    for (hour, open) in [(12, true), (20, false)] {
+        town.at(SimTime::at(0, hour, 0), 1);
+        let found: Vec<_> = town.pick_up_candidates(1).iter().map(|c| c.item).collect();
+        let expected = if open { vec![Some(item)] } else { Vec::new() };
+        assert_eq!(found, expected, "{hour} Uhr");
+    }
+}
+
+/// Vor der Schicht holt niemand etwas, das ihn über den Aufbruch hinaus
+/// aufhielte: Weg und längstes Aufheben müssen vorher enden.
+#[test]
+fn no_candidate_shortly_before_the_shift() {
+    let mut town = Town::calm();
+    let baker = town.hire(5, STREET);
+    let world = town.sim.world();
+    let plans = world.get::<crate::day_plan::DayPlans>(baker).unwrap();
+    let shift = plans.next_shift_start(town.sim.now()).unwrap();
+    let route = world
+        .resource::<PlaceIndex>()
+        .route_ticks(
+            town.places[STREET],
+            town.places[SHOP],
+            &agent_access(world, baker),
+        )
+        .unwrap();
+    let departure = shift.ticks() - route - crate::ai::DUTY_LEAD_TICKS;
+    let longest = test_registry().interactions[PICK_UP].duration.max_ticks();
+    town.drop("empty", Some(household(1)), STREET);
+    for (now, n) in [(departure - longest, 1), (departure - longest + 1, 0)] {
+        town.at(SimTime(now), 5);
+        assert_eq!(town.pick_up_candidates(5).len(), n, "{now}");
+    }
+}
+
+/// Die Bewertung rechnet mit der Tasche der Rolle: Mit Ausrüstung passt noch
+/// etwas hinein, wenn eine gewöhnliche Tasche voll ist.
+#[test]
+fn candidates_use_the_bag_of_the_role() {
+    let mut town = Town::calm();
+    town.hire(5, STREET);
+    town.drop("empty", Some(household(1)), STREET);
+    for (agent, candidates) in [(1, 0), (5, 1)] {
+        for (good, qty, slot) in [
+            ("can", 3, Bag),
+            ("spare", 1, LeftHand),
+            ("spare", 1, RightHand),
+        ] {
+            town.create(good, qty, Some(household(1)), held(agent, slot));
+        }
+        assert_eq!(town.pick_up_candidates(agent).len(), candidates, "{agent}");
+    }
+    town.assert_sound();
+}
+
 // ---------------------------------------------------------------------------
 // Abbruch
 // ---------------------------------------------------------------------------
@@ -542,23 +657,21 @@ fn abort_keeps_carried_items() {
     assert_eq!(town.reserved_by(item), None);
 }
 
-/// Umgelagerte unbezahlte Ware geht beim Abbruch genau einmal zurück, aus der
-/// Hand, geteilt und zusammengefasst.
+/// Umgelagerte unbezahlte Ware geht beim Abbruch genau einmal zurück, aus
+/// Tasche und Hand. Aus einem Posten mit mehreren Stück nimmt das Umlagern
+/// eines heraus; die Rückgabe gilt dann für beide Teile.
 #[test]
 fn abort_returns_unpaid_once() {
     // (Stück in der Tasche, Stück in der Hand, umgelagert wird aus der Hand)
     for (bag, hand, from_hand) in [(1, 0, false), (3, 0, false), (2, 1, true)] {
         let mut town = Town::calm();
-        let bagged = unpaid(&mut town, 1, "can", Bag);
-        for _ in 1..bag {
-            unpaid(&mut town, 1, "can", Bag);
-        }
+        let bagged = unpaid(&mut town, 1, "can", bag, Bag);
         let stock = |town: &Town| -> Vec<(ItemId, u32)> {
             let own = town.items().carried_by(AgentId(1));
             own.map(|(id, i)| (id, i.qty)).collect()
         };
         if hand == 1 {
-            unpaid(&mut town, 1, "can", RightHand);
+            unpaid(&mut town, 1, "can", 1, RightHand);
         }
         let taken = stock(&town);
         let stowed = if from_hand { taken[1].0 } else { bagged };
@@ -579,7 +692,12 @@ fn abort_returns_unpaid_once() {
         let Binding::Item(bound) = bound else {
             panic!("{bound:?}")
         };
-        assert!(town.items().get(bound).is_some());
+        assert_eq!(bound, stowed);
+        assert_eq!(
+            town.item(bound).qty,
+            if from_hand { 1 } else { bag.max(2) - 1 }
+        );
+        assert_eq!(stock(&town).len(), 1 + usize::from(bag > 1));
 
         abort_for_test(town.sim.world_mut(), entity, AbortReason::TimeLimit);
         let events = town.sim.drain_task_events();
@@ -599,6 +717,39 @@ fn abort_returns_unpaid_once() {
         assert_eq!(inside, bag + hand);
         town.assert_sound();
     }
+}
+
+/// Beim Einlegen zu gleicher Ware bleibt die kleinere ID: Binding und offene
+/// Rückgabe folgen dem Gegenstand dorthin.
+#[test]
+fn bindings_follow_a_merged_item() {
+    let mut town = Town::calm();
+    town.go(1, LIVING);
+    let boxed = town.create("empty", 1, Some(household(1)), in_object(BOX));
+    let item = town.give(1, "empty", 1, RightHand);
+    let apple = town.give(1, "apple", 1, Bag);
+    let bindings = [
+        ("item", Binding::Item(item)),
+        ("box", Binding::Object(BOX)),
+        ("other", Binding::Item(apple)),
+    ];
+    town.begin(1, "test.into_box_then_stow", &bindings);
+    let entity = town.entities[&1];
+    let mut task = town.sim.world_mut().get_mut::<CurrentTask>(entity).unwrap();
+    task.compensations = vec![RegisteredCompensation {
+        kind: CompensationKind::ReturnGoods,
+        target: Binding::Item(item),
+        step: 0,
+        discharged: false,
+    }];
+    town.run(|town| town.task(1).unwrap().step == 1);
+    assert!(town.items().get(item).is_none());
+    assert_eq!(town.item(boxed).qty, 2);
+    let task = town.task(1).unwrap();
+    let merged = Binding::Item(boxed);
+    assert_eq!(task.bindings().unwrap()["item"], merged);
+    assert_eq!(task.bindings().unwrap()["other"], Binding::Item(apple));
+    assert_eq!(task.compensations[0].target, merged);
 }
 
 // ---------------------------------------------------------------------------

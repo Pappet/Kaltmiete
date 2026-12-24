@@ -646,15 +646,15 @@ impl SimWorld {
     }
 
     /// Legt `qty` Stück `good` des Eigentümers `owner` in das Objekt
-    /// `object`, ohne sie als erzeugt zu zählen, und verletzt so absichtlich
-    /// die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
+    /// `object` (`None`: herrenlos), ohne sie als erzeugt zu zählen, und
+    /// verletzt so absichtlich die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
     /// `test-hooks`); das Spiel kennt diesen Weg nicht.
     #[cfg(feature = "test-hooks")]
     pub fn inject_unbalanced_item(
         &mut self,
         good: &str,
         qty: u32,
-        owner: AccountId,
+        owner: impl Into<Option<AccountId>>,
         object: ObjectId,
     ) -> city_core::ItemId {
         self.world
@@ -662,7 +662,7 @@ impl SimWorld {
             .insert_unbalanced(crate::goods::Item {
                 good: good.to_owned(),
                 qty,
-                owner: Some(owner),
+                owner: owner.into(),
                 status: crate::goods::ItemStatus::Owned,
                 location: crate::goods::ItemLocation::InObject { object },
             })

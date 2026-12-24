@@ -238,28 +238,41 @@ fn loose_items_in_report() {
     assert_eq!(csv.matches(",entsorgt_stueck,").count(), 2);
 }
 
-/// Herrenlos getragen oder in einem privaten Objekt bleibt ein Verstoß gegen
-/// die Waren-Erhaltung (gezählt von `goods::loose::ownerless_misplaced`).
+/// Herrenlos in einem privaten Objekt ist ein Verstoß gegen die
+/// Waren-Erhaltung, lose nicht. Gemessen in der Welt, wie im Report.
 #[test]
 fn misplaced_ownerless_goods_violate_item_conservation() {
     let registry = registry();
-    let sim = SimWorld::new(1, &registry);
-    let found = |ownerless| -> Vec<String> {
-        let metrics = GoodsMetrics {
-            ownerless,
-            ..GoodsMetrics::default()
-        };
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let mut gaps = BTreeMap::new();
+    let mut found = |sim: &SimWorld| -> (u64, Vec<String>) {
         let before = GoodsCounters::default();
-        check_item_conservation(&registry, &sim, &before, &metrics, &mut BTreeMap::new(), 1)
-            .into_iter()
-            .map(|v| v.message)
-            .collect()
+        let metrics = goods_metrics(&before, sim);
+        let all = check_item_conservation(&registry, sim, &before, &metrics, &mut gaps, 1);
+        let messages = all.into_iter().map(|v| v.message).collect();
+        (metrics.ownerless, messages)
     };
-    assert_eq!(found(0), Vec::<String>::new());
-    assert_eq!(
-        found(2),
-        ["2 Posten ohne Eigentümer, weder lose noch im öffentlichen Behälter"]
-    );
+    let street = sim.world().resource::<PlaceIndex>();
+    let street = street.place_id("main_street").unwrap();
+    sim.place_loose_for_test("snack", None, street, SimTime(0));
+    assert_eq!(found(&sim), (0, Vec::new()));
+
+    let world = sim.world();
+    let objects = &world.resource::<ObjectIndex>().0;
+    let (&fridge, _) = objects
+        .iter()
+        .find(|(_, e)| world.get::<SmartObject>(**e).unwrap().type_id == "fridge")
+        .unwrap();
+    for _ in 0..2 {
+        // Ohne Buchung, deshalb kommt die Lücke dazu.
+        sim.inject_unbalanced_item("snack", 1, None, fridge);
+    }
+    let expected = [
+        "Ware `snack`: Lücke 2 (Tag 1)",
+        "2 Posten ohne Eigentümer, weder lose noch im öffentlichen Behälter",
+    ];
+    assert_eq!(found(&sim), (2, expected.map(String::from).to_vec()));
 }
 
 /// Issue #49, Entwurf 8.3: Eine Rückgabe steht mit dem Grund ihres Abbruchs

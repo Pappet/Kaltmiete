@@ -1,4 +1,4 @@
-//! Abnahme #79, Teil A: Räumen. Die Welt ist leer, damit niemand einen
+//! Abnahme #79: Räumen. Die Welt ist leer, damit niemand einen
 //! vergessenen Gegenstand heimholt.
 
 use super::*;
@@ -7,9 +7,11 @@ use crate::goods::Item;
 use crate::goods::loose::public_count;
 use crate::reservations::Reservations;
 use crate::scheduler::PERIODIC_TICKS;
-use crate::test_support::{place, registry};
+use crate::test_support::{DISTRICT, place, registry};
 use crate::world::SimWorld;
+use city_content::Registry;
 use city_core::{AgentId, HouseholdId, PlaceId};
+use std::path::Path;
 
 const DAY: u64 = SimTime::TICKS_PER_DAY;
 
@@ -33,6 +35,20 @@ struct Site(SimWorld);
 impl Site {
     fn new() -> Self {
         Self(SimWorld::new(3, &registry()))
+    }
+
+    /// Das Testviertel mit verschlossener Straße: eine Außenzone, die nicht
+    /// öffentlich ist.
+    fn with_locked_street() -> Self {
+        let zone = "            kind: Street,\n";
+        let district = DISTRICT
+            .replace("ai_test", "locked_test")
+            .replace(zone, &format!("{zone}            access: Locked,\n"));
+        assert_ne!(district, DISTRICT.replace("ai_test", "locked_test"));
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let mut reg = Registry::load_dir(content).unwrap();
+        reg.load_district_str(&district).unwrap();
+        Self(SimWorld::new(3, &reg))
     }
 
     fn place(&self, key: &str) -> PlaceId {
@@ -265,6 +281,24 @@ fn reserved_item_is_skipped() {
     let all = [ids[0], ids[1], ids[2], other[0], other[1]];
     let left = all.map(|id| site.owned(id).is_some());
     assert_eq!(left, [true, false, false, true, true]);
+}
+
+/// In einer Außenzone, die nicht öffentlich ist, räumt die Reinigung
+/// Herrenloses nach der Frist. Eigentum und Obergrenzen gelten dort nicht.
+#[test]
+fn private_outdoor_zone_is_cleared_without_limits() {
+    let mut site = Site::with_locked_street();
+    site.limit(1, 1);
+    let start = SimTime(0);
+    let own = site.drop(true, "street_main", start);
+    let old = site.drop(false, "street_main", start);
+    let fresh = [1, 2].map(|_| site.drop(false, "street_main", SimTime::at(2, 0, 0)));
+    assert_eq!(public_count(site.0.world()), 0);
+    site.clean(3);
+    assert_eq!(site.owned(old), None);
+    assert_eq!(site.owned(own), Some(true));
+    assert_eq!(fresh.map(|id| site.owned(id)), [Some(false); 2]);
+    assert_eq!(site.disposed(), 1);
 }
 
 /// Außerhalb von 04:00 geschieht nichts, auch über Frist und Grenze.
