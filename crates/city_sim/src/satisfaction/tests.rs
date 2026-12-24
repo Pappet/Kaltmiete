@@ -1,5 +1,9 @@
 use super::*;
+use crate::maintenance::{DAILY_WEAR_START, DefectId, DefectReport, FailureOrigin};
+use crate::objects::{ObjectIndex, SmartObject};
+use crate::population::{contract_id, household_id, object_id};
 use crate::world::SimWorld;
+use city_core::AgentId;
 use std::path::Path;
 
 fn registry() -> Registry {
@@ -39,4 +43,533 @@ fn highest_rate_of_several_tags_applies() {
             expect(&[("faucet", faucet), ("shower", washing)])
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Bewertung mit direkt gesetzten Defekten und Zählern
+// ---------------------------------------------------------------------------
+
+/// Wohnung der Prüfungen: drei Mitglieder, Heizkörper, Wasserhahn, Herd.
+const FLAT: &str = "c_flat_1";
+const HOUR: u64 = SimTime::TICKS_PER_HOUR;
+const DAY: u64 = SimTime::TICKS_PER_DAY;
+
+fn mini() -> SimWorld {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    sim
+}
+
+fn flat() -> ContractId {
+    contract_id("mini", FLAT)
+}
+
+/// Bewertung des Vertrags `id` am Tag `day`.
+fn morning(id: ContractId, day: u64) -> SimTime {
+    SimTime(day * DAY + DAILY_WEAR_START + slot_of(id) as u64 * SimTime::NEEDS_PERIOD)
+}
+
+/// Stellt die Uhr auf die Staffel von [`FLAT`] am Tag `day` und ruft nur das
+/// System. Liefert Wert und `low_days`.
+fn assess_on(sim: &mut SimWorld, day: u64) -> (u32, u32) {
+    let world = sim.world_mut();
+    world.resource_mut::<Clock>().now = morning(flat(), day);
+    satisfaction_tick(world);
+    let entry = &sim.satisfaction().0[&flat()];
+    (entry.value_milli, entry.low_days)
+}
+
+fn parts(sim: &SimWorld) -> SatisfactionParts {
+    sim.satisfaction_details().0[&flat()]
+}
+
+/// Setzt einen Defekt am Objekt `key`, ohne dass die Welt weiterläuft.
+fn defect(
+    sim: &mut SimWorld,
+    key: &str,
+    failed_at: SimTime,
+    reported_at: Option<SimTime>,
+    fixed_at: Option<SimTime>,
+) {
+    let world = sim.world_mut();
+    let object = object_id("mini", key);
+    let entity = world.resource::<ObjectIndex>().0[&object];
+    let SmartObject { type_id, place, .. } = world.get::<SmartObject>(entity).unwrap().clone();
+    let unit = key.split_once("_flat_").map(|(house, rest)| {
+        let nr = rest.split_once('_').unwrap().0;
+        UnitKey(format!("mini/{house}_flat_{nr}"))
+    });
+    let mut defects = world.resource_mut::<Defects>();
+    let id = DefectId(1_000 + (defects.open.len() + defects.closed.len()) as u32);
+    let defect = Defect {
+        id,
+        object,
+        type_id,
+        place,
+        unit,
+        owner: None,
+        origin: FailureOrigin::Test,
+        failed_at,
+        report: reported_at.map(|reported_at| DefectReport {
+            reported_at,
+            reporter: AgentId(1),
+            household: None,
+            deadline: None,
+        }),
+        fixed_at,
+        job: None,
+        retry_at: None,
+    };
+    let map = if fixed_at.is_some() {
+        &mut defects.closed
+    } else {
+        &mut defects.open
+    };
+    map.insert(id, defect);
+}
+
+/// Behebt alle offenen Defekte.
+fn fix_all(sim: &mut SimWorld, at: SimTime) {
+    let defects = sim.world_mut().resource_mut::<Defects>().into_inner();
+    for (id, mut defect) in std::mem::take(&mut defects.open) {
+        defect.fixed_at = Some(at);
+        defects.closed.insert(id, defect);
+    }
+}
+
+fn members(sim: &SimWorld) -> Vec<AgentId> {
+    let households = &sim.world().resource::<Households>().0;
+    households[&household_id("mini", FLAT)].members.clone()
+}
+
+/// `minutes` wache Minuten unter 18 °C mehr für ein Mitglied.
+fn chill(sim: &mut SimWorld, member: AgentId, minutes: u64) {
+    let world = sim.world_mut();
+    let entity = world.resource::<AgentIndex>().0[&member];
+    // Die Komponente kommt sonst mit dem ersten Klimatakt.
+    let mut exposure = world
+        .get::<ClimateExposure>(entity)
+        .copied()
+        .unwrap_or_default();
+    exposure.cool_awake_ticks += minutes * SimTime::TICKS_PER_MINUTE;
+    world.entity_mut(entity).insert(exposure);
+}
+
+fn chill_all(sim: &mut SimWorld, minutes: u64) {
+    for member in members(sim) {
+        chill(sim, member, minutes);
+    }
+}
+
+type Lay = fn(&mut SimWorld, SimTime);
+
+/// Jeder Teilfaktor einzeln, die beiden anderen bleiben bei 100. Bewertet wird
+/// an Tag 20, der Vergleich beginnt an Tag 19.
+#[test]
+fn factors_follow_formula() {
+    let cases: &[(&str, Lay, [u32; 4])] = &[
+        ("nichts", |_, _| {}, [FULL, FULL, FULL, 100_000]),
+        // Pflichtobjekte: 6 von 24 Stunden, auch ungemeldet.
+        (
+            "Heizung seit 6 h",
+            |sim, now| defect(sim, "c_flat_1_radiator", ago(now, 6 * HOUR), None, None),
+            [75_000, FULL, FULL, 86_111],
+        ),
+        (
+            "Herd ganz im Fenster",
+            |sim, now| {
+                let (from, to) = (ago(now, 20 * HOUR), ago(now, 8 * HOUR));
+                defect(sim, "c_flat_1_stove", from, None, Some(to));
+            },
+            [50_000, FULL, FULL, 72_222],
+        ),
+        (
+            "Hahn seit Tagen",
+            |sim, now| defect(sim, "c_flat_1_faucet", ago(now, 5 * DAY), None, None),
+            [0, FULL, FULL, 44_444],
+        ),
+        (
+            "vor dem Fenster behoben",
+            |sim, now| {
+                let (from, to) = (ago(now, 3 * DAY), ago(now, DAY));
+                defect(sim, "c_flat_1_faucet", from, None, Some(to));
+            },
+            [FULL, FULL, FULL, 100_000],
+        ),
+        (
+            "Bett ist kein Pflichtobjekt",
+            |sim, now| defect(sim, "c_flat_1_bed_1", ago(now, 5 * DAY), None, None),
+            [FULL, FULL, FULL, 100_000],
+        ),
+        (
+            "Mangel beim Nachbarn",
+            |sim, now| {
+                let failed = ago(now, 5 * DAY);
+                defect(sim, "c_flat_2_radiator", failed, Some(failed), None);
+            },
+            [FULL, FULL, FULL, 100_000],
+        ),
+        // Temperatur: bis 60 Minuten je Kopf frei, ab 120 voll.
+        (
+            "60 Minuten kühl",
+            |sim, _| chill_all(sim, 60),
+            [FULL, FULL, FULL, 100_000],
+        ),
+        (
+            "103 Minuten kühl",
+            |sim, _| chill_all(sim, 103),
+            [FULL, 28_333, FULL, 84_074],
+        ),
+        (
+            "120 Minuten kühl",
+            |sim, _| chill_all(sim, 120),
+            [FULL, 0, FULL, 77_777],
+        ),
+        (
+            "einer von dreien 270 Minuten",
+            |sim, _| {
+                let first = members(sim)[0];
+                chill(sim, first, 270);
+            },
+            [FULL, 50_000, FULL, 88_888],
+        ),
+        // Reaktionszeit: ein Tag frei, ab sieben Tagen voll.
+        (
+            "Bett seit einem Tag gemeldet",
+            |sim, now| {
+                let failed = ago(now, DAY);
+                defect(sim, "c_flat_1_bed_1", failed, Some(failed), None);
+            },
+            [FULL, FULL, FULL, 100_000],
+        ),
+        (
+            "Bett seit vier Tagen gemeldet",
+            |sim, now| {
+                let (failed, reported) = (ago(now, 6 * DAY), ago(now, 4 * DAY));
+                defect(sim, "c_flat_1_bed_1", failed, Some(reported), None);
+            },
+            [FULL, FULL, 50_000, 88_888],
+        ),
+        (
+            "nach vier Tagen behoben, vor sechs Tagen",
+            |sim, now| {
+                let (failed, fixed) = (ago(now, 10 * DAY), ago(now, 6 * DAY));
+                defect(sim, "c_flat_1_faucet", failed, Some(failed), Some(fixed));
+            },
+            [FULL, FULL, 50_000, 88_888],
+        ),
+        (
+            "nach vier Tagen behoben, vor sieben Tagen",
+            |sim, now| {
+                let (failed, fixed) = (ago(now, 11 * DAY), ago(now, 7 * DAY));
+                defect(sim, "c_flat_1_faucet", failed, Some(failed), Some(fixed));
+            },
+            [FULL, FULL, FULL, 100_000],
+        ),
+        (
+            "der langsamste Mangel zählt",
+            |sim, now| {
+                for (key, days) in [("bed_1", 2), ("bed_2", 7), ("bed_3", 3)] {
+                    let failed = ago(now, days * DAY);
+                    let key = format!("c_flat_1_{key}");
+                    defect(sim, &key, failed, Some(failed), None);
+                }
+            },
+            [FULL, FULL, 0, 77_777],
+        ),
+    ];
+    for (name, lay, [objects, temperature, reaction, target]) in cases {
+        let mut sim = mini();
+        assert_eq!(members(&sim).len(), 3);
+        // Was vor der letzten Bewertung war, zählt nicht mehr.
+        chill_all(&mut sim, 500);
+        assert_eq!(assess_on(&mut sim, 19), (80_000, 0), "{name}");
+        let now = morning(flat(), 20);
+        lay(&mut sim, now);
+        assess_on(&mut sim, 20);
+        let got = parts(&sim);
+        assert_eq!(got.at, now, "{name}");
+        assert_eq!(
+            (got.objects, got.temperature, got.reaction, got.target),
+            (*objects, *temperature, *reaction, *target),
+            "{name}"
+        );
+    }
+}
+
+fn ago(now: SimTime, ticks: u64) -> SimTime {
+    SimTime(now.ticks() - ticks)
+}
+
+/// Dieselbe Stunde mit mehreren defekten Pflichtobjekten zählt einmal; getrennte
+/// Zeiten zählen zusammen.
+#[test]
+fn overlapping_defects_count_once() {
+    let now = morning(flat(), 20);
+    let expected = |hours: u64| falling(hours * HOUR, 0, DAY);
+    // Stunden vor der Bewertung: von, bis.
+    for (spans, hours) in [
+        (&[(10, 4), (6, 0), (9, 8)][..], 10),
+        (&[(6, 0), (9, 8), (10, 4)], 10),
+        (&[(20, 18), (5, 0)], 7),
+        (&[(40, 20), (22, 19)], 5),
+        (&[(12, 6), (6, 0)], 12),
+        (&[(30, 0), (30, 0), (1, 0)], 24),
+    ] {
+        let mut sim = mini();
+        assess_on(&mut sim, 19);
+        for (key, &(from, to)) in ["radiator", "faucet", "stove"].iter().zip(spans) {
+            let fixed = (to > 0).then(|| ago(now, to * HOUR));
+            let key = format!("c_flat_1_{key}");
+            defect(&mut sim, &key, ago(now, from * HOUR), None, fixed);
+        }
+        assess_on(&mut sim, 20);
+        assert_eq!(parts(&sim).objects, expected(hours), "{spans:?}");
+    }
+}
+
+/// Höchstens 12 Punkte am Tag hinunter und 6 hinauf; `low_days` zählt in Folge
+/// und beginnt wieder bei 0, sobald der Wert 25 erreicht.
+#[test]
+fn value_drops_and_recovers_stepwise() {
+    let mut sim = mini();
+    assert_eq!(assess_on(&mut sim, 0), (80_000, 0));
+    assert!(sim.satisfaction_details().0.is_empty());
+    let start = morning(flat(), 0);
+    defect(&mut sim, "c_flat_1_radiator", start, Some(start), None);
+    let mut day = 0;
+    let mut next = |sim: &mut SimWorld, cool| {
+        day += 1;
+        chill_all(sim, cool);
+        assess_on(sim, day)
+    };
+    // Tag 5: Reaktion 33,3 und sonst 0, Ziel 7,4.
+    for expected in [
+        (68_000, 0),
+        (56_000, 0),
+        (44_000, 0),
+        (32_000, 0),
+        (20_000, 1),
+        (8_000, 2),
+        (0, 3),
+        (0, 4),
+    ] {
+        assert_eq!(next(&mut sim, 200), expected);
+    }
+    fix_all(&mut sim, morning(flat(), 8));
+    for expected in [
+        (6_000, 5),
+        (12_000, 6),
+        (18_000, 7),
+        (24_000, 8),
+        (30_000, 0),
+    ] {
+        assert_eq!(next(&mut sim, 0), expected);
+    }
+    // Die späte Behebung wirkt noch bis Tag 15 nach, danach geht es bis 100.
+    let values: Vec<u32> = (0..13).map(|_| next(&mut sim, 0).0).collect();
+    assert_eq!(values[0], 36_000);
+    assert!(values.windows(2).all(|w| w[1] == (w[0] + 6_000).min(FULL)));
+    assert_eq!(values[12], FULL);
+}
+
+/// Ein Wasserhahn, den niemand repariert, drückt den Wert allein unter 25, ohne
+/// jede Kälte: auf 22,2 ab Tag 7.
+#[test]
+fn neglected_faucet_alone_goes_below_threshold() {
+    let mut sim = mini();
+    assess_on(&mut sim, 0);
+    let start = morning(flat(), 0);
+    defect(&mut sim, "c_flat_1_faucet", start, Some(start), None);
+    let days: Vec<_> = (1..=14).map(|day| assess_on(&mut sim, day)).collect();
+    let values = [68_000, 56_000, 44_000, 33_333, 29_629, 25_925, 22_222];
+    for (day, value) in (1..).zip(values) {
+        assert_eq!(days[day - 1].0, value, "Tag {day}");
+    }
+    let low: Vec<u32> = days.iter().map(|d| d.1).collect();
+    assert_eq!(low, [0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+/// Zieht ein Mitglied allein aus, fehlt sein Zähler in der Summe: Der nächste
+/// Tag gilt als warm, danach zählt wieder jede Minute.
+#[test]
+fn leaving_member_does_not_count_as_cold() {
+    let mut sim = mini();
+    chill_all(&mut sim, 300);
+    assess_on(&mut sim, 0);
+    let leaving = members(&sim)[0];
+    assert!(sim.despawn_agent(leaving));
+    chill_all(&mut sim, 100);
+    assess_on(&mut sim, 1);
+    assert_eq!(parts(&sim).cool_minutes_per_head, 0);
+    chill_all(&mut sim, 90);
+    assess_on(&mut sim, 2);
+    assert_eq!(parts(&sim).cool_minutes_per_head, 90);
+}
+
+// ---------------------------------------------------------------------------
+// Lauf der Welt
+// ---------------------------------------------------------------------------
+
+/// Am ersten Morgen bekommt jeder Vertrag den Startwert, ab dem zweiten wird er
+/// einmal am Tag in seiner Staffel bewertet. Die Spielerwohnung ohne Vertrag hat
+/// keinen Eintrag.
+#[test]
+fn every_contract_is_assessed_once_a_day() {
+    let mut sim = mini();
+    let ids: Vec<ContractId> = sim.contracts().active.keys().copied().collect();
+    assert_eq!(ids.len(), 13);
+    let slots: std::collections::BTreeSet<usize> = ids.iter().map(|&id| slot_of(id)).collect();
+    assert!(slots.len() > 4, "gestaffelt: {slots:?}");
+    sim.run_until(SimTime::at(0, 4, 0), true);
+    assert!(sim.satisfaction().0.is_empty());
+    sim.run_until(SimTime::at(0, 5, 15) + 1, true);
+    assert!(sim.satisfaction().0.keys().eq(&ids));
+    for entry in sim.satisfaction().0.values() {
+        assert_eq!((entry.value_milli, entry.low_days), (80_000, 0));
+    }
+    assert!(sim.satisfaction_details().0.is_empty());
+    for day in 1..=2 {
+        let before = sim.satisfaction().clone();
+        sim.run_until(SimTime::at(day, 4, 0), true);
+        assert_eq!(*sim.satisfaction(), before);
+        sim.run_until(SimTime::at(day, 5, 15) + 1, true);
+        assert!(sim.satisfaction_details().0.keys().eq(&ids));
+        for (&id, parts) in &sim.satisfaction_details().0 {
+            assert_eq!(parts.at, morning(id, day));
+        }
+        for (id, entry) in &sim.satisfaction().0 {
+            let (last, now) = (before.0[id].value_milli, entry.value_milli);
+            assert!(now + 12_000 >= last && now <= last + 6_000, "{last} {now}");
+        }
+    }
+}
+
+/// Endet der Vertrag, verschwinden Zufriedenheit und Teilfaktoren: wenn das
+/// letzte Mitglied einzeln geht und nach einer Räumung. Die nächste Staffel
+/// prüft, dass kein Eintrag ohne Vertrag bleibt.
+#[test]
+fn dissolved_household_drops_satisfaction() {
+    let mut sim = mini();
+    let evicted = contract_id("mini", "b_flat_5");
+    sim.run_until(SimTime::at(1, 6, 0), true);
+    for id in [flat(), evicted] {
+        assert!(sim.satisfaction().0.contains_key(&id));
+        assert!(sim.satisfaction_details().0.contains_key(&id));
+    }
+    for member in members(&sim) {
+        assert!(sim.satisfaction().0.contains_key(&flat()));
+        assert!(sim.despawn_agent(member));
+    }
+    assert!(!sim.satisfaction().0.contains_key(&flat()));
+    assert!(!sim.satisfaction_details().0.contains_key(&flat()));
+
+    let eight = SimTime::at(1, 8, 0);
+    assert!(sim.force_eviction_for_test(evicted, eight));
+    sim.run_until(eight, true);
+    assert!(sim.satisfaction().0.contains_key(&evicted));
+    sim.run_until(eight + 1, true);
+    assert!(sim.contracts().ended.contains_key(&evicted));
+    assert!(!sim.satisfaction_details().0.contains_key(&evicted));
+
+    sim.run_until(SimTime::at(2, 6, 0), true);
+    let active = sim.contracts().active.keys();
+    assert!(sim.satisfaction().0.keys().eq(active));
+    assert_eq!(sim.satisfaction().0.len(), 11);
+}
+
+/// Wert, Zähler, Kältestand und Vertrag gehen in den Hash, ebenso, ob es einen
+/// Eintrag gibt.
+#[test]
+fn hash_changes_with_every_satisfaction_field() {
+    let entry = TenantSatisfaction {
+        value_milli: 80_000,
+        low_days: 1,
+        cool_seen: 2,
+    };
+    let (id, other) = (flat(), contract_id("mini", "c_flat_2"));
+    let with = |entry: TenantSatisfaction| BTreeMap::from([(id, entry)]);
+    let states = [
+        ("leer", BTreeMap::new()),
+        ("Eintrag", with(entry.clone())),
+        ("ID", BTreeMap::from([(other, entry.clone())])),
+        (
+            "Anzahl",
+            BTreeMap::from([(id, entry.clone()), (other, entry.clone())]),
+        ),
+        (
+            "value_milli",
+            with(TenantSatisfaction {
+                value_milli: 80_001,
+                ..entry.clone()
+            }),
+        ),
+        (
+            "low_days",
+            with(TenantSatisfaction {
+                low_days: 2,
+                ..entry.clone()
+            }),
+        ),
+        (
+            "cool_seen",
+            with(TenantSatisfaction {
+                cool_seen: 3,
+                ..entry
+            }),
+        ),
+    ];
+    let mut sim = mini();
+    let mut seen = BTreeMap::new();
+    for (name, state) in states {
+        sim.world_mut().resource_mut::<Satisfaction>().0 = state;
+        assert_eq!(seen.insert(sim.state_hash(), name), None, "{name}");
+    }
+}
+
+/// Teilfaktoren, Regeln und Pflichtobjekte sind kein Zustand.
+#[test]
+fn details_are_not_hashed() {
+    let mut sim = mini();
+    assess_on(&mut sim, 0);
+    let details = |sim: &SimWorld| sim.satisfaction_details().clone();
+    assess_on(&mut sim, 1);
+    let hash = sim.state_hash();
+    let before = details(&sim);
+    assert!(!before.0.is_empty());
+    let world = sim.world_mut();
+    world.resource_mut::<SatisfactionDetails>().0.clear();
+    world
+        .resource_mut::<SatisfactionRules>()
+        .balance
+        .notice_below = 99;
+    world.resource_mut::<RequiredObjects>().0.clear();
+    assert_ne!(details(&sim), before);
+    assert_eq!(sim.state_hash(), hash);
+}
+
+/// Voller Lauf und Ereignissprung bewerten gleich, mit Mangel und unzufriedenen
+/// Tagen, vor, in und nach der Staffel.
+#[test]
+fn satisfaction_fast_path_matches_full_run() {
+    let run = |fast: bool| {
+        let mut registry = registry();
+        registry.balance.satisfaction.notice_below = 100;
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        assert!(sim.fail_object_for_test(object_id("mini", "c_flat_1_radiator")));
+        let mut trace = Vec::new();
+        for day in 0..=2 {
+            for (hour, minute) in [(4, 0), (4, 37), (5, 15), (5, 20)] {
+                sim.run_until(SimTime::at(day, hour, minute) + 1, fast);
+                trace.push((sim.state_hash(), sim.satisfaction().clone()));
+            }
+        }
+        (trace, sim.satisfaction_details().clone())
+    };
+    let fast = run(true);
+    let last = &fast.0.last().unwrap().1.0[&flat()];
+    assert!(last.low_days == 2 && last.cool_seen > 0, "{last:?}");
+    assert_eq!(fast, run(false));
 }

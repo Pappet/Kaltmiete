@@ -360,6 +360,45 @@ fn rent_state_survives() {
     assert!(!loaded.contracts().active.is_empty());
 }
 
+/// Zufriedenheit der Mieter (Issue #56): Gespeichert wird mitten in der
+/// Staffel, ein Teil der Verträge ist an diesem Tag schon bewertet und einer
+/// zählt unzufriedene Tage. Die geladene Welt bewertet den Rest und den nächsten
+/// Morgen genauso.
+#[test]
+fn satisfaction_state_survives() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.balance.satisfaction.notice_below = 75;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    assert!(sim.fail_object_for_test(object_id("mini", "c_flat_1_radiator")));
+    sim.run_until(SimTime::at(2, 4, 37), true);
+    let today = |p: &&crate::satisfaction::SatisfactionParts| p.at.day() == 2;
+    let details = sim.satisfaction_details().0.values();
+    let assessed = details.clone().filter(today).count();
+    assert!((1..details.len()).contains(&assessed), "{assessed}");
+    assert!(sim.satisfaction().0.values().any(|s| s.low_days > 0));
+
+    let mut loaded = reload(&sim, &registry);
+    assert_eq!(loaded.satisfaction(), sim.satisfaction());
+    assert_eq!(loaded.satisfaction().0.len(), 13);
+    assert!(loaded.satisfaction_details().0.is_empty());
+    same_indexes(&sim, &loaded);
+    for (t, fast) in [
+        (SimTime::at(2, 5, 16), false),
+        (SimTime::at(3, 4, 52), true),
+        (SimTime::at(3, 5, 16), true),
+    ] {
+        let before = sim.satisfaction().clone();
+        sim.run_until(t, true);
+        loaded.run_until(t, fast);
+        assert_ne!(*sim.satisfaction(), before);
+        assert_eq!(loaded.state_hash(), sim.state_hash(), "{t}");
+        assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {t}");
+    }
+    // Die Teilfaktoren sind nach einem Morgen wieder da.
+    assert_eq!(loaded.satisfaction_details(), sim.satisfaction_details());
+}
+
 /// Ein Bewohner lässt sein kaputtes Bett reparieren und wartet darauf.
 fn order_repair(sim: &mut SimWorld) -> (AgentId, ObjectId) {
     let bed = object_id("mini", "b_flat_5_bed_1");

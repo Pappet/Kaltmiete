@@ -236,7 +236,8 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht.
+        // ausgefallene Heizung im selben Takt sieht. Die Zufriedenheit der Mieter
+        // (Issue #56) folgt der Instandhaltung und sieht deren Defekte.
         schedule.add_systems(
             (
                 generate_day_plans_system,
@@ -245,6 +246,7 @@ impl SimWorld {
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
+                crate::satisfaction::satisfaction_tick,
                 update_climate,
             )
                 .chain()
@@ -1328,6 +1330,8 @@ impl SimWorld {
         // Mietverträge mit Zählern (Issue #55); Indizes, Regeln und die
         // Zeitleiste nicht.
         self.world.resource::<Contracts>().hash_into(&mut h);
+        // Zufriedenheit der Mieter (Issue #56); Teilfaktoren und Regeln nicht.
+        self.world.resource::<Satisfaction>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
