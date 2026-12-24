@@ -103,7 +103,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         HouseholdChores,
         Ledger,
         StandingOrders,
-        BenefitStats
+        BenefitStats,
+        Contracts
     );
     same!(
         Items,
@@ -301,6 +302,61 @@ fn rare_state_survives() {
     same_indexes(&sim, &loaded);
     assert_eq!(loaded.state_hash(), sim.state_hash());
     assert!(bytes(&loaded) == bytes(&sim));
+}
+
+/// Mietverträge mit Rückstand, in jeder Mahnstufe, gekündigt und beendet
+/// (Issue #55): Ein Stand kurz vor und kurz nach jedem Miettakt lädt
+/// unverändert, und die geladene Welt rechnet den Takt genauso.
+#[test]
+fn rent_state_survives() {
+    use crate::rent::{ContractStatus, DunningStage, EndCause};
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    // Ohne Guthaben und Wohnkostenanteil kann nicht jeder die Miete zahlen.
+    let money = &mut registry.balance.money;
+    money.wages.first_payment_week = 0;
+    money.start_balance.household = city_core::Money::ZERO;
+    money.social_benefit.housing_cap_per_household = city_core::Money::ZERO;
+    let rent = &mut registry.balance.rent;
+    rent.reminder_after_days = 1;
+    rent.second_reminder_after_days = 2;
+    rent.termination_after_days = 3;
+    rent.eviction_after_days = 1;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let mut loaded = reload(&sim, &registry);
+    let mut stages = BTreeSet::new();
+    let mut terminated = false;
+    for day in 0..=4 {
+        for ticks in [SimTime::at(day, 7, 55), SimTime::at(day, 8, 0) + 1] {
+            sim.run_until(ticks, true);
+            loaded.run_until(ticks, day % 2 == 0);
+            assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {ticks}");
+            loaded = reload(&sim, &registry);
+            assert_eq!(loaded.state_hash(), sim.state_hash(), "{ticks}");
+            same_indexes(&sim, &loaded);
+            for contract in sim.contracts().active.values() {
+                if contract.arrears.is_positive() {
+                    stages.insert(contract.dunning);
+                }
+                terminated |= matches!(contract.status, ContractStatus::Terminated { .. });
+            }
+        }
+    }
+    let all = [
+        DunningStage::None,
+        DunningStage::Reminder,
+        DunningStage::SecondReminder,
+        DunningStage::Terminated,
+    ];
+    assert_eq!(stages, BTreeSet::from(all));
+    assert!(terminated);
+    let evicted = |c: &Contract| {
+        c.ended
+            .is_some_and(|(_, cause)| cause == EndCause::Eviction)
+    };
+    let ended = &loaded.contracts().ended;
+    assert!(!ended.is_empty() && ended.values().all(evicted));
+    assert!(!loaded.contracts().active.is_empty());
 }
 
 /// Ein Bewohner lässt sein kaputtes Bett reparieren und wartet darauf.
@@ -1200,6 +1256,38 @@ fn other_changes_are_refused_by_name() {
         panic!("geladen");
     };
     assert_eq!(problems, ["Einheit `mini/a_flat_1` fehlt"]);
+
+    // Zwei Gebäude tauschen die Eigentümer: Alle Konten gibt es noch, aber die
+    // laufenden Verträge zahlten an den falschen Vermieter.
+    let swapped = edited("landlord", |file, text| {
+        let text = text.replace("\"landlord_a\"", "\"tausch\"");
+        let text = text.replace("\"landlord_b\"", "\"landlord_a\"");
+        vec![(
+            file.to_owned(),
+            text.replace("\"tausch\"", "\"landlord_b\""),
+        )]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &swapped, None)
+    else {
+        panic!("geladen");
+    };
+    let moved = |c: &&Contract| c.unit.0.starts_with("mini/a_") || c.unit.0.starts_with("mini/b_");
+    let expected = sim.contracts().active.values().filter(moved).count();
+    assert_eq!(problems.len(), expected, "{problems:#?}");
+    let first = "Vermieter von `mini/a_flat_1`: im Stand Eigentümer mini/landlord_a, \
+                 im Content Eigentümer mini/landlord_b";
+    assert!(problems.iter().any(|p| p == first), "{problems:#?}");
+
+    // Gehört das Haus jetzt der Stadt, gibt es dort keine Mietverträge.
+    let city = edited("city", |file, text| {
+        vec![(file.to_owned(), text.replace("\"landlord_c\"", "\"city\""))]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &city, None) else {
+        panic!("geladen");
+    };
+    let none = "Vermieter von `mini/c_flat_1`: im Stand Eigentümer mini/landlord_c, \
+                im Content keiner";
+    assert!(problems.iter().any(|p| p == none), "{problems:#?}");
 
     let mut unknown = state;
     unknown.districts = vec!["nirgends".into()];

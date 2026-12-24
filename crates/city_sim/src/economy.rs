@@ -15,9 +15,12 @@
 //! Report und geht weder in den Hash noch in den Speicherstand.
 //!
 //! **Wochentakt** Montag 08:00 ([`weekly_payments`]): erst alle Zuflüsse
-//! (Löhne, Renten, Sozialleistung) nach Haushalt und Mitglied sortiert, dann
-//! alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
-//! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7).
+//! (Löhne, Renten, Sozialleistung mit Wohnkostenanteil) nach Haushalt und
+//! Mitglied sortiert, dann alle Abbuchungen ([`StandingOrders`]) nach ID. Der
+//! erste Zahltag ist `balance.ron` → `money.wages.first_payment_week`
+//! (Standard: Tag 7). Die Miete ist kein Dauerauftrag: Sie folgt im selben Takt
+//! danach (`rent::rent_tick`), weil der Mieter nur zahlt, was ihm über den
+//! Grundbedarf-Rest hinaus bleibt.
 //!
 //! Kein Teil dieses Moduls zieht Zufall.
 
@@ -32,7 +35,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
 use city_core::rules::{Effect, MoneyParty};
-use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -66,6 +69,9 @@ pub enum AccountId {
     /// Personenkonto. Angelegt wird es in M2 nicht (Geld liegt in der
     /// Haushaltskasse); der Spieler bekommt es in M4.
     Person(AgentId),
+    /// Kaution eines Mietvertrags (Issue #55), darf nicht ins Minus. Mit
+    /// Pfand hat das Konto nichts zu tun.
+    RentDeposit(ContractId),
 }
 
 impl AccountId {
@@ -98,6 +104,10 @@ impl AccountId {
                 h.write_u64(3);
                 h.write_u64(u64::from(id.raw()));
             }
+            AccountId::RentDeposit(id) => {
+                h.write_u64(4);
+                h.write_u64(u64::from(id.raw()));
+            }
         }
     }
 }
@@ -109,6 +119,7 @@ impl fmt::Display for AccountId {
             AccountId::Business(key) => write!(f, "Betrieb {key}"),
             AccountId::Owner(key) => write!(f, "Eigentümer {key}"),
             AccountId::Person(id) => write!(f, "Person {id}"),
+            AccountId::RentDeposit(id) => write!(f, "Kaution {id}"),
         }
     }
 }
@@ -407,6 +418,17 @@ pub enum BookingPurpose {
     },
     /// Anfahrt eines nach der Abfahrt stornierten Auftrags (Issue #54).
     CallOut { job: crate::craft::JobId },
+    /// Wohnkostenanteil der Stadt für den Mieter des Vertrags (Issue #55).
+    HousingBenefit { contract: ContractId },
+    /// Miete vom Mieter an den Eigentümer (Issue #55); `late`: Nachzahlung auf
+    /// den Rückstand.
+    Rent { contract: ContractId, late: bool },
+    /// Nebenkosten vom Eigentümer an den Versorger.
+    Utilities { contract: ContractId },
+    /// Kaution an den Eigentümer, bis zur Höhe des Rückstands bei Vertragsende.
+    RentDepositSettlement { contract: ContractId },
+    /// Rest der Kaution zurück an den Mieter.
+    RentDepositRefund { contract: ContractId },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -491,7 +513,8 @@ pub struct AccountDirectory {
 }
 
 /// Wöchentliche Abbuchung (Dauerauftrag), gebucht im Wochentakt nach allen
-/// Zuflüssen. Miete (2.9) und Nebenkosten bauen darauf auf.
+/// Zuflüssen, ganz oder gar nicht. Miete und Nebenkosten laufen nicht darüber,
+/// sondern über `rent::rent_tick` (Issue #55).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingOrder {
     pub from: AccountId,
@@ -524,15 +547,19 @@ impl StandingOrders {
     }
 }
 
-/// Bezieher der Sozialleistung (Issue #52, Entwurf 8.1), im Hash. Das
+/// Bezieher der Sozialleistung (Issue #52, Entwurf 8.1) und des
+/// Wohnkostenanteils (Issue #55), im Hash. Das
 /// Buchungsprotokoll [`Bookings`] verdrängt alte Einträge und liegt außerhalb
 /// des Hashes, taugt also nicht. Gezählt wird nur eine angenommene Buchung;
-/// die Summe steht im [`Ledger`] (`inflow(SocialBenefit)`).
+/// die Summen stehen im [`Ledger`] (`inflow(SocialBenefit)`,
+/// `inflow(HousingBenefit)`).
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BenefitStats {
     /// Zahltag (Spieltag, 0-basiert) → Haushalte mit Sozialleistung an diesem
     /// Zahltag.
     pub recipients: BTreeMap<u64, BTreeSet<HouseholdId>>,
+    /// Zahltag → Haushalte mit Wohnkostenanteil an diesem Zahltag (Issue #55).
+    pub housing: BTreeMap<u64, BTreeSet<HouseholdId>>,
 }
 
 impl BenefitStats {
@@ -541,19 +568,27 @@ impl BenefitStats {
         self.recipients.entry(day).or_default().insert(household);
     }
 
+    /// Trägt `household` als Bezieher des Wohnkostenanteils am Tag `day` ein.
+    pub fn record_housing(&mut self, household: HouseholdId, day: u64) {
+        self.housing.entry(day).or_default().insert(household);
+    }
+
     /// Bezieher am Tag `day` (0 ohne Zahltag).
     pub fn count_on(&self, day: u64) -> usize {
         self.recipients.get(&day).map_or(0, BTreeSet::len)
     }
 
-    /// Länge, dann je Zahltag (aufsteigend) der Tag und die Haushalte.
+    /// Je Leistung: Länge, dann je Zahltag (aufsteigend) der Tag und die
+    /// Haushalte.
     pub fn hash_into(&self, h: &mut StateHasher) {
-        h.write_u64(self.recipients.len() as u64);
-        for (day, households) in &self.recipients {
-            h.write_u64(*day);
-            h.write_u64(households.len() as u64);
-            for hh in households {
-                h.write_u64(u64::from(hh.raw()));
+        for days in [&self.recipients, &self.housing] {
+            h.write_u64(days.len() as u64);
+            for (day, households) in days {
+                h.write_u64(*day);
+                h.write_u64(households.len() as u64);
+                for hh in households {
+                    h.write_u64(u64::from(hh.raw()));
+                }
             }
         }
     }
@@ -570,8 +605,8 @@ impl MoneyRules {
 }
 
 /// Eigentümer-Kennung der Stadt: Ihre Gebäude gehören zur Außenwelt und
-/// bekommen kein Konto.
-pub const CITY_OWNER: &str = "city";
+/// bekommen kein Konto. Dieselbe Kennung prüft der Validator (Issue #55).
+pub const CITY_OWNER: &str = city_content::CITY_OWNER;
 
 /// Ein Konto, das `populate_district` anlegt.
 pub(crate) struct AccountPlan {
@@ -825,7 +860,8 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
 /// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
 ///    `AgentId`: Lohn vom Betrieb des Arbeitsorts oder aus der Außenwelt
 ///    (Pendler), Rente aus der Außenwelt. Danach die Sozialleistung des
-///    Haushalts, falls sein Einkommen unter der Schwelle liegt.
+///    Haushalts, falls sein Einkommen unter der Schwelle liegt, und der
+///    Wohnkostenanteil zu seinem Mietvertrag (`rent::housing_benefit`).
 /// 2. Alle Daueraufträge nach ID.
 ///
 /// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
@@ -887,16 +923,27 @@ pub fn weekly_payments(world: &mut World) {
             }
             let n = members.len() as i64;
             let benefit = &rules.social_benefit;
+            let basic_need = Money(benefit.basic_need_per_member.cents() * n);
             if income < Money(benefit.income_threshold_per_member.cents() * n) {
-                let top_up = Money(benefit.basic_need_per_member.cents() * n) - income;
+                let top_up = basic_need - income;
                 if top_up.is_positive() {
                     inflows.push((
                         Party::OutsideWorld(FlowCategory::SocialBenefit),
-                        account,
+                        account.clone(),
                         top_up,
                         BookingPurpose::SocialBenefit,
                     ));
                 }
+            }
+            if let Some((contract, share)) =
+                crate::rent::housing_benefit(world, hh_id, income, basic_need, now)
+            {
+                inflows.push((
+                    Party::OutsideWorld(FlowCategory::HousingBenefit),
+                    account,
+                    share,
+                    BookingPurpose::HousingBenefit { contract },
+                ));
             }
         }
     }
@@ -913,20 +960,25 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
-    let (debited, recipients) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+    let (debited, recipients, housed) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
         let mut debited = Vec::new();
         let mut recipients = Vec::new();
+        let mut housed = Vec::new();
         for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
             let account = match &from {
                 Party::Account(account) => Some(account.clone()),
                 Party::OutsideWorld(_) => None,
             };
-            // Bezieher der Sozialleistung (Issue #52): nur angenommene Buchungen.
+            // Bezieher der Leistungen (Issue #52, #55): nur angenommene Buchungen.
             let recipient = match (&purpose, &to) {
                 (BookingPurpose::SocialBenefit, Party::Account(AccountId::Household(hh))) => {
-                    Some(*hh)
+                    Some((&mut recipients, *hh))
                 }
+                (
+                    BookingPurpose::HousingBenefit { .. },
+                    Party::Account(AccountId::Household(hh)),
+                ) => Some((&mut housed, *hh)),
                 _ => None,
             };
             if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
@@ -935,16 +987,19 @@ pub fn weekly_payments(world: &mut World) {
             if let Some(account) = account {
                 debited.push(account);
             }
-            if let Some(hh) = recipient {
-                recipients.push(hh);
+            if let Some((list, hh)) = recipient {
+                list.push(hh);
             }
         }
-        (debited, recipients)
+        (debited, recipients, housed)
     });
     {
         let mut stats = world.resource_mut::<BenefitStats>();
         for hh in recipients {
             stats.record(hh, now.day());
+        }
+        for hh in housed {
+            stats.record_housing(hh, now.day());
         }
     }
     for account in &debited {

@@ -17,7 +17,7 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `businesses.ron` | Betriebstypen: Sortiment mit Zielbestand und Versorgung (Lieferung oder eigene Herstellung) und Rollen des Personals; Ladeneinheiten verweisen mit `business` darauf; nur sie sind Betriebe mit Kundenfenster nach Personal, Bestand, Lieferung und Ladenschluss (Notiz 0026); `groceries` im Kiosk (Notiz 0027), Zielbestand 160 (Notiz 0032) | 2a |
 | `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021); Schrittart `Queue` (Notiz 0024); Einkaufen mit Kasse `shop.buy_bread` mit `ReturnGoods` (Notiz 0025); `shop.leave` (Laden verlassen nach Schluss, feste Form, Notiz 0026); Haushaltsaufgaben mit `household: Some(Groceries)` bzw. `Some(FoodBank)` (höchstens ein Task je Art), `food.cook`, `pantry.put_away` (Notiz 0027); Auftrags-Task `craft.job` (`AssignedJob`), Schritt `Order` mit Kompensation `CancelOrder` in `defect.order_repair` (Notiz 0028); `shop.checkout` (anstehen und bezahlen, für den Spieler, Notiz 0050) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
-| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); Waren (Notiz 0025, seit Notiz 0026 leer); Betriebe mit letztem Einlass, Toleranz beim Öffnen, Halten des Personals und Laufkundschaft (Notiz 0026); Haushalt mit Startvorrat, Tagesbedarf, Reserve, Fristen der Haushaltsaufgaben und Tafel-Schwelle (Notiz 0027); Instandhaltung (`maintenance`): Eigentümer-Politik, Handwerksbetrieb mit Festpreis, Reparaturen je Typ (Notiz 0028); weitere Abschnitte je Issue | 2a |
+| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); Waren (Notiz 0025, seit Notiz 0026 leer); Betriebe mit letztem Einlass, Toleranz beim Öffnen, Halten des Personals und Laufkundschaft (Notiz 0026); Haushalt mit Startvorrat, Tagesbedarf, Reserve, Fristen der Haushaltsaufgaben und Tafel-Schwelle (Notiz 0027); Instandhaltung (`maintenance`): Eigentümer-Politik, Handwerksbetrieb mit Festpreis, Reparaturen je Typ (Notiz 0028); Miete (`rent`) mit Grundpreisen je m², Kaution, Grundbedarf-Rest und Mahnfristen (Notiz 0031); weitere Abschnitte je Issue | 2a |
 | `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020); Pflicht-Tags bestimmen auch, was in einer Wohnung „fehlt“ (`HomelessOrLacking`, Notiz 0027) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in
@@ -51,10 +51,13 @@ Regel 2.
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):
 `households: { "<einheit>": (members: Some([...]), balance: Some(<cent>),
-pantry_per_member: Some(<portionen>)) }`. `members` ersetzt die Rollen bei
-gleicher Anzahl; Einkommen folgt den Rollen, ein Betrag als Einkommen ist
-nicht vorgesehen. Die Überschreibung gilt vor dem Kopieren des Viertels.
-Beispiel: `scenarios/ohne_geld_14_tage.ron`.
+pantry_per_member: Some(<portionen>), housing_benefit: Some(false)) }`.
+`members` ersetzt die Rollen bei gleicher Anzahl; Einkommen folgt den Rollen,
+ein Betrag als Einkommen ist nicht vorgesehen. `housing_benefit: Some(false)`
+streicht den Wohnkostenanteil zur Miete (Notiz 0031). Die Überschreibung gilt
+vor dem Kopieren des Viertels.
+Beispiele: `scenarios/ohne_geld_14_tage.ron`,
+`scenarios/zahlungsunfaehiger_mieter.ron`.
 
 Seit #54 (Notiz 0028) überschreiben Szenarien auch platzierte Objekte und
 die Politik der Eigentümer: `objects: { "<objekt>": (condition: Some(<0–100>),

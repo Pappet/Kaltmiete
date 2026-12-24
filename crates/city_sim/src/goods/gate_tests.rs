@@ -1326,3 +1326,128 @@ proptest! {
         abort_anywhere(seed, hunger, per_mille, cause)?;
     }
 }
+
+// ---------------------------------------------------------------------------
+// Auszug mitten im Einkauf (Issue #55)
+// ---------------------------------------------------------------------------
+
+/// Mietvertrag der Kundin über `apt_1`, wie ihn `populate_district` anlegt.
+fn let_flat(shop: &mut Shop, reg: &Registry) -> city_core::ContractId {
+    let terms = crate::rent::contract_terms(reg, "ai_test", "apt_1").unwrap();
+    let now = shop.sim.now();
+    let world = shop.sim.world_mut();
+    world
+        .resource_mut::<Ledger>()
+        .open_account(terms.landlord.clone(), Money::ZERO, false)
+        .unwrap();
+    crate::rent::open_contract(world, terms, HouseholdId(1), false, now).unwrap()
+}
+
+/// Mitbewohner im Laden, mit eigenem unbezahltem Brot für die Kasse.
+fn add_mate_in_shop(shop: &mut Shop) -> Entity {
+    let bakery = place(&shop.sim, "bakery_floor");
+    let mate = shop.sim.spawn_agent(MATE);
+    let known = home_known(&shop.sim);
+    shop.sim.place_agent(mate, bakery, known);
+    set_needs(&mut shop.sim, mate, &[]);
+    quiet(&mut shop.sim, MATE, mate);
+    let world = shop.sim.world_mut();
+    world
+        .entity_mut(mate)
+        .insert(HouseholdMember(HouseholdId(1)));
+    let mut households = world.resource_mut::<Households>();
+    let household = households.0.get_mut(&HouseholdId(1)).unwrap();
+    household.members.push(MATE);
+    let bread = ItemChange::Create {
+        good: "bread".into(),
+        qty: 1,
+        owner: Some(shop.business.clone()),
+        status: ItemStatus::Unpaid { display: DISPLAY },
+        at: ItemLocation::Carried {
+            agent: MATE,
+            slot: CarrySlot::Bag,
+        },
+        reason: CreateReason::Initial,
+    };
+    world.resource_mut::<Items>().apply(&[bread]).unwrap();
+    mate
+}
+
+/// Räumung um 08:00, während die Kundin mit unbezahltem Brot an der Kasse steht
+/// und ihr Mitbewohner in der Schlange: Beide Brote liegen wieder in der Auslage,
+/// der Bäcker bricht ohne Malus mit „Mitakteur fehlt“ ab, und von beiden bleibt
+/// nichts. Voller Lauf und Ereignissprung sind bis 10:00 gleich.
+#[test]
+fn move_out_leaves_no_trace() {
+    let reg = test_registry();
+    let eight = SimTime::at(0, 8, 0);
+    // Startet den Einkauf um `start`, lässt den Mitbewohner anstehen, sobald die
+    // Kundin zahlt, und meldet den Tick, in dem beide so weit sind.
+    let set_up = |start: SimTime| {
+        let mut shop = buy_bread_world_with(&reg, 1, START_BALANCE);
+        let contract = let_flat(&mut shop, &reg);
+        shop.sim.run_until(start, true);
+        begin_buy(&mut shop);
+        shop.run_until("Kasse", |s| {
+            s.doing("checkout.pay") && s.baker_doing("checkout.pay")
+        });
+        let mate = add_mate_in_shop(&mut shop);
+        let bakery = Binding::Place(place(&shop.sim, "bakery_floor"));
+        let choice = TaskChoice {
+            task_id: "test.wait_at_checkout".into(),
+            bindings: BTreeMap::from([("shop".to_owned(), bakery)]),
+            first_target: None,
+        };
+        let access = agent_access(shop.sim.world(), mate);
+        begin_task(shop.sim.world_mut(), MATE, mate, choice, &access);
+        settle_queues(shop.sim.world_mut());
+        (shop, contract)
+    };
+    // Der Weg zur Kasse dauert zu jeder Startzeit gleich lang.
+    let early = SimTime::at(0, 7, 40);
+    let lead = set_up(early).0.sim.now() - early;
+    let run = |fast: bool| {
+        let (mut shop, contract) = set_up(SimTime(eight.ticks() - lead - 10));
+        assert!(shop.sim.now() < eight, "{:?}", shop.sim.now());
+        assert!(shop.sim.force_eviction_for_test(contract, eight));
+        shop.sim.run_until(eight, fast);
+        // Unmittelbar vor dem Takt ist die Lage so, wie der Test sie meint.
+        let world = shop.sim.world();
+        assert!(shop.doing("checkout.pay") && shop.baker_doing("checkout.pay"));
+        assert_eq!(world.resource::<Joints>().len(), 1);
+        assert_eq!(world.resource::<Queues>().queue_of(MATE), Some(QUEUE));
+        let bag: Vec<_> = shop.items().carried_by(CUSTOMER).collect();
+        assert!(matches!(bag[0].1.status, ItemStatus::Unpaid { .. }));
+
+        shop.sim.run_until(eight + 1, fast);
+        shop.events.extend(shop.sim.drain_task_events());
+        assert_moved_out(&mut shop.sim, HouseholdId(1), &[CUSTOMER, MATE]);
+        let display: Vec<_> = shop.items().in_object(DISPLAY).collect();
+        assert!(display.iter().all(|(_, i)| i.status == ItemStatus::Owned));
+        let bread: u32 = display.iter().map(|(_, i)| i.qty).sum();
+        assert_eq!(bread, STOCK + 1);
+        for agent in [CUSTOMER, MATE] {
+            assert_eq!(shop.aborts(agent), [AbortReason::MovedOut]);
+        }
+        assert_eq!(
+            shop.returned(),
+            [(TAKEN, ReturnCause::Aborted(AbortReason::MovedOut))]
+        );
+        assert!(
+            shop.of(CUSTOMER)
+                .any(|e| matches!(e.kind, TaskEventKind::CompensationRan { .. }))
+        );
+        assert_eq!(shop.aborts(BAKER), [AbortReason::PartnerMissing]);
+        assert!(!shop.penalized(shop.baker, "checkout.pay"));
+        assert!(shop.purchases().is_empty());
+
+        let mut hashes = vec![shop.sim.state_hash()];
+        for step in 1..=24 {
+            let at = eight + step * 5 * SimTime::TICKS_PER_MINUTE;
+            shop.sim.run_until(at, fast);
+            hashes.push(shop.sim.state_hash());
+        }
+        (hashes, shop.sim.drain_task_events())
+    };
+    assert_eq!(run(true), run(false));
+}

@@ -7,7 +7,7 @@
 //! Welt-Seed und von stabilen String-Schlüsseln ab:
 //!
 //! - **IDs** werden aus den Schlüsseln gehasht ([`object_id`], [`household_id`],
-//!   [`resident_id`]). Ein neues Objekt oder ein neuer Bewohner verschiebt keine
+//!   [`contract_id`], [`resident_id`]). Ein neues Objekt oder ein neuer Bewohner verschiebt keine
 //!   anderen IDs. Das oberste Bit ist gesetzt, damit generierte IDs nie mit
 //!   von Hand vergebenen (Tests, Last-Agenten) kollidieren.
 //! - **Namen, Geschlecht und Alter** kommen aus eigenen RNG-Strömen je Haushalt
@@ -22,7 +22,7 @@ use city_content::{
     AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, Occupancy, Registry,
     UnitDef, UnitKind,
 };
-use city_core::{AgentId, HouseholdId, ObjectId, PlaceId};
+use city_core::{AgentId, ContractId, HouseholdId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
@@ -149,6 +149,11 @@ pub fn object_id(district: &str, object_key: &str) -> ObjectId {
 /// Stabile `HouseholdId` der Wohnung `unit`.
 pub fn household_id(district: &str, unit: &str) -> HouseholdId {
     HouseholdId(generated_id("household", &format!("{district}/{unit}")))
+}
+
+/// Stabile `ContractId` des ersten Mietvertrags der Wohnung `unit`.
+pub fn contract_id(district: &str, unit: &str) -> ContractId {
+    ContractId(generated_id("contract", &format!("{district}/{unit}")))
 }
 
 /// Stabile `AgentId` des `index`-ten Mitglieds der Belegung von `unit`.

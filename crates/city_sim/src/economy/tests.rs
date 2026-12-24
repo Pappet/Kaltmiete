@@ -257,8 +257,8 @@ fn money_cost_follows_price_balance_and_thrift() {
 // ---------------------------------------------------------------------------
 
 /// Haushalte, Betriebe (Ladeneinheiten) und Eigentümer bekommen Konten mit
-/// Startguthaben aus `balance.ron`; Gebäude der Stadt nicht. Kopien des
-/// Viertels haben eigene Konten.
+/// Startguthaben aus `balance.ron`, jeder Haushalt dazu ein Kautionskonto;
+/// Gebäude der Stadt nicht. Kopien des Viertels haben eigene Konten.
 #[test]
 fn populate_opens_accounts() {
     let mut reg = registry();
@@ -290,11 +290,15 @@ fn populate_opens_accounts() {
         assert_eq!((account.balance, account.overdraft), (start.owner, false));
     }
     assert!(ledger.get(&AccountId::owner("mini", "city")).is_none());
+    // Dazu ein Kautionskonto je Haushalt (Issue #55): 13 × 288 €.
     let n = households.0.len() as i64;
-    assert_eq!(ledger.accounts().count() as i64, n + 3 + 5);
+    assert_eq!(n, 13);
+    assert_eq!(ledger.accounts().count() as i64, n + 3 + 5 + n);
+    let deposits = Money::from_euros(3_744);
     assert_eq!(
         ledger.total_opening(),
         Money(start.household.cents() * n + start.business.cents() * 3 + start.owner.cents() * 5)
+            + deposits
     );
     // Alle Räume der Bäckerei gehören zum Betriebskonto.
     let directory = sim.world().resource::<AccountDirectory>();
@@ -317,7 +321,7 @@ fn populate_opens_accounts() {
             .balance(&AccountId::business("mini_2", "bakery")),
         Some(start.business)
     );
-    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 8));
+    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 8 + n));
 }
 
 /// Abnahme #50: Am Montag 08:00 bekommt jeder Haushalt die Summe der
@@ -380,9 +384,33 @@ fn weekly_wages_reach_every_household() {
             Money::ZERO
         };
         assert_eq!(social, expected_social, "{account}");
+        // Wohnkostenanteil (Issue #55): bis Grundbedarf + 168 € Miete; ganz für
+        // den Arbeitslosen, 148 € für zwei Personen mit 320 € Rente.
+        let housing = received(&bookings, &account, |p| {
+            matches!(p, BookingPurpose::HousingBenefit { .. })
+        });
+        let own = (income - Money(benefit.basic_need_per_member.cents() * n)).max(Money::ZERO);
+        // Danach zahlt jeder Haushalt die volle Bruttomiete (Issue #55).
+        let rent: Money = bookings
+            .iter()
+            .filter(|b| b.from == Party::Account(account.clone()))
+            .map(|b| {
+                assert!(matches!(
+                    b.purpose,
+                    BookingPurpose::Rent { late: false, .. }
+                ));
+                b.amount
+            })
+            .sum();
+        assert_eq!(rent, Money::from_euros(168), "{account}");
+        assert_eq!(
+            housing,
+            (Money::from_euros(168) - own).max(Money::ZERO),
+            "{account}"
+        );
         assert_eq!(
             after.balance(&account).unwrap() - before.balance(&account).unwrap(),
-            income + social,
+            income + social + housing - rent,
             "{account}"
         );
     }
@@ -429,9 +457,18 @@ fn weekly_wages_reach_every_household() {
         Money(wage("retiree").cents() * count("retiree"))
     );
     assert!(after.inflow(FlowCategory::SocialBenefit).is_positive());
+    assert_eq!(
+        after.inflow(FlowCategory::HousingBenefit),
+        Money::from_euros(168 + 148)
+    );
+    assert_eq!(
+        after.outflow(FlowCategory::Utilities),
+        Money::from_euros(13 * 24)
+    );
     assert_eq!(after.conservation_gap(), Money::ZERO);
 
-    // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu.
+    // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu, also auch
+    // keine Nachzahlung auf eine Miete.
     sim.run_until(SimTime::at(14, 8, 0), true);
     assert!(
         sim.drain_bookings()
@@ -486,10 +523,12 @@ fn craftsman_wage_is_600_euros() {
 /// gebucht. Die Haushalte starten ohne Guthaben; eine Test-Abbuchung in Höhe
 /// des Wocheneinkommens gelingt nur, wenn das Einkommen im selben Tick schon
 /// gebucht ist. Eine Abbuchung über das Guthaben hinaus wird abgelehnt und
-/// ändert nichts.
+/// ändert nichts. Ohne Miete: Sie läuft nicht über Daueraufträge und folgt erst
+/// danach (`rent::rent_tick`).
 #[test]
 fn inflows_are_booked_before_debits() {
     let mut reg = registry();
+    reg.balance.rent = city_content::RentBalance::default();
     reg.balance.money.start_balance.household = Money::ZERO;
     let mut sim = mini(&reg);
     let incomes = household_incomes(&sim, &reg);
@@ -805,8 +844,9 @@ fn interaction_pays_the_business_of_its_object() {
     assert_eq!(paid[0].at, SimTime(10));
 }
 
-/// Verlässt das letzte Mitglied den Haushalt, geht das Restguthaben als
-/// protokollierter Abfluss „Wegzug“ hinaus; die Erhaltung bleibt.
+/// Verlässt das letzte Mitglied den Haushalt, geht das Restguthaben samt
+/// erstatteter Kaution (288 €) als protokollierter Abfluss „Wegzug“ hinaus; die
+/// Erhaltung bleibt.
 #[test]
 fn leaving_household_books_moving_away() {
     let reg = registry();
@@ -826,7 +866,10 @@ fn leaving_household_books_moving_away() {
         assert!(sim.despawn_agent(*member));
     }
     assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
-    assert_eq!(sim.ledger().outflow(FlowCategory::MovingAway), rest);
+    assert_eq!(
+        sim.ledger().outflow(FlowCategory::MovingAway),
+        rest + Money::from_euros(288)
+    );
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
@@ -985,7 +1028,8 @@ fn plan_accounts_uses_household_start() {
 
 /// Entwurf 8.2: `members` ersetzt die Rollen einer Wohnung (hier Rentnerin →
 /// arbeitslos). Am Zahltag gibt es dort weder Lohn noch Rente, nur die
-/// Sozialleistung für zwei, und der Haushalt zählt als Bezieher.
+/// Sozialleistung für zwei und den Wohnkostenanteil, und der Haushalt zählt als
+/// Bezieher.
 #[test]
 fn members_override_removes_income() {
     let (reg, mut sim) = mini_with_override(city_content::HouseholdOverride {
@@ -1010,6 +1054,16 @@ fn members_override_removes_income() {
     let benefit = &reg.balance.money.social_benefit;
     let social = received(&bookings, &account, |p| *p == BookingPurpose::SocialBenefit);
     assert_eq!(social, Money(benefit.basic_need_per_member.cents() * 2));
-    assert_eq!(sim.ledger().balance(&account).unwrap() - before, social);
-    assert!(sim.world().resource::<BenefitStats>().recipients[&7].contains(&target));
+    // Ohne Einkommen trägt der Wohnkostenanteil die ganze Miete.
+    let housing = received(&bookings, &account, |p| {
+        matches!(p, BookingPurpose::HousingBenefit { .. })
+    });
+    assert_eq!(housing, Money::from_euros(168));
+    assert_eq!(
+        sim.ledger().balance(&account).unwrap() - before,
+        social + housing
+    );
+    let stats = sim.world().resource::<BenefitStats>();
+    assert!(stats.recipients[&7].contains(&target));
+    assert!(stats.housing[&7].contains(&target));
 }

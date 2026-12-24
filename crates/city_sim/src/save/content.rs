@@ -6,7 +6,7 @@
 //!   Tasks ab, die sie gerade nutzen: Eine Schrittnummer bedeutete sonst etwas
 //!   anderes.
 //! - **Vorläufig (Frage an Peter):** Alles andere (Ort, Rolle, Ware, Bedürfnis,
-//!   Betrieb, Eigentümer) lehnt das Laden ab, mit einer Liste.
+//!   Betrieb, Eigentümer, Vermieter) lehnt das Laden ab, mit einer Liste.
 //!
 //! Ohne Änderung am Content findet nichts davon etwas zu tun.
 
@@ -31,13 +31,14 @@ use crate::objects::{
 };
 use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
+use crate::rent::{Contract, contract_terms};
 use crate::reservations::Reservations;
 use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::{Clock, Districts, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, ObjectType, Registry, TaskDef};
-use city_core::{AgentId, ItemId, ObjectId, PlaceId};
+use city_core::{AgentId, ContractId, ItemId, ObjectId, PlaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -135,6 +136,8 @@ pub(super) struct Parts<'a> {
     pub households: &'a Households,
     /// Einheiten mit möglichem Melder.
     pub units: &'a BTreeSet<UnitKey>,
+    /// Laufende Mietverträge.
+    pub contracts: &'a BTreeMap<ContractId, Contract>,
 }
 
 /// Lehnt ab, was [`correct`] nicht richten kann. `problems` sind schon bekannte
@@ -171,6 +174,20 @@ pub(super) fn check(
     let lost = used_units.iter().filter(|u| !units.contains(u));
     problems.extend(lost.map(|u| format!("Einheit `{}` fehlt", u.0)));
 
+    // Miete und Reparaturen träfen sonst verschiedene Eigentümer. Die Beträge
+    // stehen im Vertrag und dürfen im Content andere sein.
+    for contract in parts.contracts.values().filter(|c| units.contains(&c.unit)) {
+        let (district, unit) = contract.unit.0.split_once('/').unwrap_or_default();
+        let landlord = contract_terms(registry, district, unit).map(|t| t.landlord);
+        if landlord.as_ref() != Some(&contract.landlord) {
+            let now = landlord.map_or_else(|| "keiner".into(), |l| l.to_string());
+            problems.push(format!(
+                "Vermieter von `{}`: im Stand {}, im Content {now}",
+                contract.unit.0, contract.landlord
+            ));
+        }
+    }
+
     let needs: BTreeSet<&String> = registry.needs.keys().collect();
     let saved: BTreeSet<&String> = parts
         .agents
@@ -187,7 +204,7 @@ pub(super) fn check(
 
     let content_account = |id: &AccountId| match id {
         AccountId::Business(_) | AccountId::Owner(_) => true,
-        AccountId::Household(_) | AccountId::Person(_) => false,
+        AccountId::Household(_) | AccountId::Person(_) | AccountId::RentDeposit(_) => false,
     };
     let planned: Vec<AccountId> = districts
         .iter()
