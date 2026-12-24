@@ -479,7 +479,7 @@ Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
 
 ```bash
 ./scripts/build-assets.sh          # einmal, und nach jeder Änderung an einer .sculta-Quelle
-cargo run --release -p city_view   # im Terminal steht nichts, wenn alle Modelle da sind
+cargo run --release -p city_view   # nennt beim Start Modelle, die fehlen
 ```
 
 - Gesucht wird in `assets/` im Workspace, sonst im Startordner; `--assets DIR` nennt

@@ -125,6 +125,12 @@ fn hull_of(registry: &Registry, model: &str) -> Vec<u8> {
     glb(&[block([x - w, 0.0, z - d], [x + w, f.height, z + d], 0)])
 }
 
+/// Zahl der Typen, für die der Content ein Modell nennt.
+fn wanted(registry: &Registry) -> u32 {
+    let named = registry.objects.values().filter(|o| !o.model.is_empty());
+    named.count() as u32
+}
+
 fn furnished(registry: &Registry) -> Furnishing {
     city_graybox::furnish_registry(registry, "mini").unwrap().1
 }
@@ -255,7 +261,7 @@ fn ohne_glbs_bleiben_kaesten() {
     let registry = registry();
     let furn = furnished(&registry);
     let set = ModelSet::load(&registry, Path::new("/gibt/es/nicht"));
-    assert_eq!(set.count(), Some((0, 18)));
+    assert_eq!(set.count(), Some((0, wanted(&registry))));
     assert_eq!(ModelSet::default().count(), None);
     for set in [set, ModelSet::default()] {
         assert_eq!(set.leftover_boxes(&furn), furn);
@@ -287,7 +293,8 @@ fn modell_oder_kasten() {
     assert!(report.broken.iter().any(|b| b == denied), "{report:?}");
     assert_eq!(report.misfits.len(), 1, "{report:?}");
     assert!(report.misfits[0].starts_with("stove: passt nicht"));
-    assert_eq!(set.count(), Some((13, 18)));
+    let all = wanted(&registry);
+    assert_eq!(set.count(), Some((all - 5, all)));
 
     let boxes = set.leftover_boxes(&furn);
     let kept: std::collections::BTreeSet<&str> =
