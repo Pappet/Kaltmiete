@@ -127,7 +127,7 @@ fn rent_reduction_reports_wrong_rate() {
     .unwrap();
     let reported = reported.unwrap();
     let days = 7 - (reported.day() + 2) as i64;
-    let amount = |percent: i64| Money::from_euros(144).ratio(percent * days, 700);
+    let amount = |percent: i64| Money::from_euros(144).fraction(percent * days, 700);
     // Andere Wohnungen dürfen im Lauf eigene Mängel haben.
     let all = report.violations.iter().map(ToString::to_string);
     let found: Vec<String> = all.filter(|v| v.contains("`mini/c_flat_1`")).collect();

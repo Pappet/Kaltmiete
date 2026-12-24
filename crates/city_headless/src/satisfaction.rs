@@ -205,7 +205,7 @@ pub(crate) fn check_rent_reduction(
             percent_sum += i64::from(rate);
             reduced_days += u32::from(rate > 0);
         }
-        let expected = charge.cold.ratio(percent_sum, 100 * CHARGED_DAYS as i64);
+        let expected = charge.cold.fraction(percent_sum, 100 * CHARGED_DAYS as i64);
         if charge.reduction == expected {
             continue;
         }

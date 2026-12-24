@@ -195,7 +195,7 @@ impl RentBalance {
 
 /// Wochenbetrag aus der Fläche (Issue #55): `cells` Rasterzellen zu je
 /// 0,25 m² mal `cents_per_sqm`, kaufmännisch auf den Cent gerundet über die
-/// einzige Rundungsstelle [`Money::ratio`] (Notiz 0019). Für die
+/// einzige Rundungsstelle [`Money::fraction`] (Notiz 0019). Für die
 /// Kaltmiete (`cold_cents_per_sqm`) und die Nebenkosten
 /// (`utilities_cents_per_sqm`). Ein Produkt jenseits von `i64` (nur bei
 /// unsinnigen Flächen oder Preisen) sättigt, statt überzulaufen: Der Validator

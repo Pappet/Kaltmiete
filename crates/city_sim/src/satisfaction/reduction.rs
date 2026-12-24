@@ -38,7 +38,7 @@ pub(crate) fn reduction(world: &World, contract: &Contract, now: SimTime) -> Mon
     // Einmal runden: Sieben gerundete Tage ergäben 57,61 € statt 57,60 €.
     contract
         .cold_rent
-        .ratio(percent_days, 100 * WINDOW_DAYS as i64)
+        .fraction(percent_days, 100 * WINDOW_DAYS as i64)
 }
 
 /// Summe der Tagessätze in Prozent über die Kalendertage in `window`. Je Defekt
