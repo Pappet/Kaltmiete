@@ -46,6 +46,78 @@ const FRIDGE: ObjectId = ObjectId(903);
 /// 1 und 2 bilden Haushalt 1, 3 ist Haushalt 2, 4 hat keinen Haushalt.
 const AGENTS: [(u32, Option<u32>); 4] = [(1, Some(1)), (2, Some(1)), (3, Some(2)), (4, None)];
 
+/// Aufgaben für `flow`. Mit `inputs` sind sie keine Kandidaten, und die
+/// Ladeprüfung kennt die Art der Eingabe nicht.
+const TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.all_steps",
+            inputs: ["can", "apple", "box"],
+            steps: [
+                Interact(id: "item.pick_up", at: "$can", bind: "can"),
+                Interact(id: "item.stow", at: "$can"),
+                Interact(id: "item.consume", at: "$can", bind: "rest"),
+                Interact(id: "item.put_down", at: "$rest", bind: "rest"),
+                Interact(id: "item.pick_up", at: "$rest", bind: "rest"),
+                Interact(id: "item.discard", at: "$apple"),
+                Interact(id: "item.put_into", at: "$box", item: "$rest"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.all_steps_home",
+            inputs: ["can", "apple", "home"],
+            steps: [
+                Interact(id: "item.pick_up", at: "$can"),
+                Interact(id: "item.stow", at: "$can"),
+                Interact(id: "item.consume", at: "$can", bind: "rest"),
+                Interact(id: "item.put_down", at: "$rest"),
+                Interact(id: "item.pick_up", at: "$rest"),
+                Interact(id: "item.discard", at: "$apple"),
+                Interact(id: "item.put_into", at: "$home", item: "$rest"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.eat_from_fridge",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "test.take_can", at: "$home", bind: "can"),
+                Interact(id: "item.stow", at: "$can"),
+                Interact(id: "item.consume", at: "$can", bind: "rest"),
+                Interact(id: "item.put_into", at: "$home", item: "$rest"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.into_bin",
+            inputs: ["item", "bin"],
+            steps: [ Interact(id: "item.put_into", at: "$bin", item: "$item") ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.go_then_pick",
+            inputs: ["place", "item"],
+            steps: [ GoTo("$place"), Interact(id: "item.pick_up", at: "$item") ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.stow_twice",
+            inputs: ["item"],
+            steps: [
+                Interact(id: "item.stow", at: "$item"),
+                Interact(id: "item.stow", at: "$item"),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
 fn test_registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
@@ -72,6 +144,14 @@ fn test_registry() -> &'static Registry {
             });
             reg.objects.insert(id.into(), object);
         }
+        let mut take = reg.interactions["pantry.take"].clone();
+        take.id = "test.take_can".into();
+        take.effects = vec![Effect::TakeOwnGoods("can".into())];
+        take.conditions = Vec::new();
+        reg.insert_interaction(take).unwrap();
+        let fridge = reg.objects.get_mut("fridge").unwrap();
+        fridge.interactions.push("test.take_can".into());
+        reg.load_tasks_str(TASKS).unwrap();
         // Klein genug, dass kurze Folgen an die Grenzen stoßen.
         let limits = &mut reg.balance.items;
         limits.max_loose_public_room = 2;
@@ -223,6 +303,7 @@ impl Town {
     ) {
         let world = self.sim.world();
         let entity = self.entities[&agent];
+        let here = world.get::<Location>(entity).unwrap().place;
         let Ok(mut target) = ItemTarget::in_world(world, AgentId(agent), item) else {
             return;
         };
@@ -251,7 +332,7 @@ impl Town {
             ExecutionMode::Npc,
             &actor.view(),
             &target,
-            &ItemSpot::in_world(world, entity, container).unwrap(),
+            &ItemSpot::at(world, here, container).unwrap(),
             self.sim.now(),
             world.resource::<GoodsCatalog>(),
         );
@@ -1020,3 +1101,5 @@ fn sequences_reach_every_case() {
         assert!(n > 0, "`{case}` kommt nicht vor: {seen:#?}");
     }
 }
+
+mod flow;
