@@ -3,7 +3,7 @@
 
 use super::deposit_tests::{DEPOSIT, deposit_bookings, drinks_registry};
 use super::stock_tests::{
-    KIOSK_DISPLAY_1, assert_conserved, consume, kiosk, shop_world_with, state, stock,
+    KIOSK_COUNTER, KIOSK_DISPLAY_1, assert_conserved, consume, kiosk, shop_world_with, state, stock,
 };
 use super::*;
 use crate::economy::Booking;
@@ -58,7 +58,10 @@ fn bakery() -> AccountId {
 
 impl Yard {
     fn new(seed: u64) -> Self {
-        let mut reg = drinks_registry();
+        Self::with(drinks_registry(), seed)
+    }
+
+    fn with(mut reg: Registry, seed: u64) -> Self {
         // Auch die Bäckerei bekommt Ware geliefert.
         let bakery = reg.businesses.get_mut("bakery").unwrap();
         bakery.assortment[1].supply = Supply::Delivery {
@@ -543,3 +546,5 @@ fn estimate_without_ids_plans_the_same() {
     let extra = |plan| crate::goods::extra_ticks(interaction, plan);
     assert_eq!((extra(&guess), extra(&real)), (16, 16));
 }
+
+mod cycle;

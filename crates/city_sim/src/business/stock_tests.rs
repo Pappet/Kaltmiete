@@ -16,7 +16,7 @@ const OVEN: ObjectId = ObjectId(13);
 const BAKERY_COUNTER: ObjectId = ObjectId(14);
 pub(super) const KIOSK_DISPLAY_1: ObjectId = ObjectId(21);
 const KIOSK_DISPLAY_2: ObjectId = ObjectId(22);
-const KIOSK_COUNTER: ObjectId = ObjectId(23);
+pub(super) const KIOSK_COUNTER: ObjectId = ObjectId(23);
 
 /// Testviertel mit der Bäckerei als Betrieb `bakery` und einem Kiosk als
 /// Betrieb `kiosk`. Kein Nachfüllen beim Nehmen (#49-Platzhalter aus). Der
