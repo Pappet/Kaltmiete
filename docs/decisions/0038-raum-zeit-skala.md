@@ -96,10 +96,10 @@ Gerechnet, soweit nicht anders gesagt:
   der Weg darauf nicht. Gemessen bei 24 (Notiz 0037, Median): Gehweg 1,55 m/s,
   Tür 1,75 m/s, Treppe 2,04 m/s. Bei 1:10 gilt das 0,83-Fache, bei 1:15 das
   1,25-Fache, gerechnet also 1,94, 2,19 und 2,55 m/s.
-- **Begehbarkeit im anderen Tempo** (gemessen vor der Entscheidung; `mini_stufen_x1`,
-  damals 20 und 30, heute 20 und 24; gleiche Grenzen wie die
-  Lauf-Tests aus 0041: 7 Treppen, 60 Öffnungen gerade und 30° schräg, Rundgang
-  durch alle 75 Orte):
+- **Begehbarkeit im anderen Tempo** (gemessen vor der Entscheidung mit
+  `mini_stufen_x1`; gleiche Grenzen wie die Lauf-Tests aus 0041: 7 Treppen, 60
+  Öffnungen gerade und 30° schräg, Rundgang durch alle 75 Orte). Seit 1:15 gilt,
+  prüft die CI dieses Tempo und `mini_stufen_x1` 1:10 und 1:12, ohne Verstoß:
   - **Treppen und Öffnungen:** kein Verstoß bei 1:10 und 1:15, gehend und rennend.
     Auf den Läufen bleibt das Tempo auf ± 6 mm/s genau.
   - **Rundgang bei 1:10 und gehend bei 1:15:** kein Verstoß.
@@ -113,8 +113,8 @@ Gerechnet, soweit nicht anders gesagt:
       genauso mit (18,75 statt 12 m/s²), bleibt kein Verstoß. Bremst die
       Steuerung stattdessen vor jedem Punkt, hängt auch niemand mehr; der Test
       meldet dann nur das Bremsen selbst als zu langsam.
-    - **Schwelle im Test:** Für 1:15 gilt seitdem 0,2 m, damit bleibt kein
-      Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
+    - **Schwelle im Test:** Rennend gilt bei 1:15 im Rundgang seitdem 0,2 m, damit
+      bleibt kein Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
       0,25 m keinen, 0,3 m 6 (beim Gehen kurz ohne Boden, höchstens 18 mm tief).
     - **Kosten von 1:15:** Auch der Spieler lenkt und bremst rennend träger als bei
       1:12. Das kommt vom Tempo, nicht von der schnelleren Uhr. Peter hat mit
@@ -140,6 +140,10 @@ Gerechnet, soweit nicht anders gesagt:
   wie sie sind.
 - **Alte Messwerte** in den Notizen 0037 bis 0042 sind bei 1:12 gemessen und dort so
   gekennzeichnet. Sie sind nicht umgerechnet.
+- **Lauf-Tests in der leeren Testwelt:** Wer eine Rampe hinauf gerade gegen eine Decke
+  drückt, dessen Fuß springt in einzelnen Schritten bis zu 7,5 mm. Gehend kommt das mit
+  1,875 m/s öfter vor als mit 1,5 (534 statt 8 von 20 480 Schritten), bei 3,0 m/s gab es
+  das schon (229). Das übrige Verhalten ist gleich.
 - **Rechenzeit:** Jede Stufe rechnet je Echtsekunde 25 % mehr Ticks. Die Bildrate ist
   noch mit 24 Ticks gemessen, eine neue Messung steht aus.
 - **Spielzeit:** Eine Woche dauert 11,2 Echtstunden, das erste Haus 45 bis 67.

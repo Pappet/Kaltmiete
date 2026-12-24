@@ -188,8 +188,8 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
 3. **Darf jemand kurz hinterhereilen?** Wer kurz vor der Ankunft aufgestuft wird,
    geht mit Höchsttempo (3,6 m/s) weiter, während seine Tätigkeit schon läuft.
    Am gemessenen Tag kamen drei Körper zu spät, um 35, 19 und 6 Ticks, also
-   höchstens rund 1,2 s bei 1×; mit künstlich häufigen Wechseln waren es bis 56
-   Ticks (1,9 s). Bis 12 Ticks kommen auch ohne Aufstufen unterwegs vor (Notiz
+   höchstens rund 1,5 s; mit künstlich häufigen Wechseln waren es bis 56 Ticks
+   (2,3 s, beides bei 1:12). Bis 12 Ticks kommen auch ohne Aufstufen unterwegs vor (Notiz
    0037). Empfehlung: so lassen.
 4. **Passen drei kleine Lesarten bei den Werkzeugen?** Im Szenario ist eine
    einstellige Stunde erlaubt (`"2 4:00"`). Der CSV-Bericht nennt LOD-Werte nur an
@@ -284,7 +284,7 @@ seit Notiz 0038 rechnet 1× ein Viertel mehr Ticks je Echtsekunde.
 - **Ereignissprung auch mit Fokus:** Wer den Umkreis zwischen zwei Ereignissen
   erreicht, würde im Sprunglauf später gehoben als im vollen Lauf.
 - **Aufstufen erst am nächsten Ort** statt mitten auf der Kante: Bis zu 173 Ticks
-  lang (eine Treppe, rund 6 s bei 1×) glitte neben dem Spieler jemand auf der
+  lang (eine Treppe, rund 7 s bei 1:12) glitte neben dem Spieler jemand auf der
   geraden Linie von LOD 2.
 - **Fokus in Metern als Kommazahl im Protokoll:** Schreiben und Lesen müssten
   bitgleich runden. Ganze mm sind es von selbst.
