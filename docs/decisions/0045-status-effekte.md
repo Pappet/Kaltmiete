@@ -143,7 +143,7 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
    Handwerker krank, wenn am Wochenende seine eigene Heizung ausfiel, und niemand
    reparierte mehr etwas. Jetzt dauerte es noch 3 bis 10 Tage (gemessen vor dem
    Einmischen von main). Mit main sind es im Release-Test auf den Seeds 1–3 5, 18 und
-   6 Tage, auf Seed 2 mit 25 Erkältungen in der Wohnung. Eine Fremdfirma, die einspringt,
+   6 Tage, auf Seed 2 mit insgesamt 25 Erkältungen. Eine Fremdfirma, die einspringt,
    wäre eine neue Regel und ist nicht gebaut.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
