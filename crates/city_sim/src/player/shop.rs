@@ -18,8 +18,8 @@ use crate::ai::{PlaceIndex, Routes, agent_access};
 use crate::economy::{AccountDirectory, AccountId, interaction_price};
 use crate::execution::{AbortReason, CurrentTask, TaskChoice, TaskPhase};
 use crate::goods::{
-    ActorInWorld, GoodsCatalog, Item, ItemStatus, Items, ObjectInWorld, ReturnCause,
-    return_all_unpaid, unit_price, unpaid_price,
+    ActorInWorld, GoodsCatalog, Item, ItemStatus, Items, ObjectInWorld, ReturnCause, gross_price,
+    return_all_unpaid, unpaid_price,
 };
 use crate::objects::{InteractionError, ObjectIndex};
 use crate::queues::{customer_failure, is_full, select_queue};
@@ -215,7 +215,7 @@ fn checkout_task(world: &World, interaction: &str) -> Option<(String, String)> {
         })
 }
 
-/// Was `interaction` an `object` den Spieler jetzt kostet.
+/// Was `interaction` an `object` den Spieler jetzt kostet, mit Pfand.
 pub(super) fn price(
     world: &World,
     player: Entity,
@@ -225,7 +225,7 @@ pub(super) fn price(
     let catalog = world.resource::<GoodsCatalog>();
     let taken = interaction.effects.iter().filter_map(|e| match e {
         Effect::TakeGoods(good) | Effect::TakeGoodsForPantry { good, .. } => {
-            unit_price(catalog, good).ok()
+            gross_price(catalog, good).ok()
         }
         _ => None,
     });

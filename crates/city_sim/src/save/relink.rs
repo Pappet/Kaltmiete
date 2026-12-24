@@ -14,8 +14,8 @@ use super::{
 use crate::ai::{KnownPlaces, Location, Personality};
 use crate::body::{Body, LegPath};
 use crate::business::{
-    BusinessCounters, BusinessDay, BusinessState, Businesses, Hold, PendingDelivery, WindowPhase,
-    WindowState,
+    BusinessCounters, BusinessDay, BusinessState, Businesses, DepositCounters, Hold,
+    PendingDelivery, WindowPhase, WindowState,
 };
 use crate::climate::ClimateExposure;
 use crate::components::Needs;
@@ -347,6 +347,11 @@ relink! {
     BusinessCounters {
         closings, closed_days, delivered, produced, deliveries, purchase_cost, sold_out_minutes,
         open_minutes, walk_in_units, walk_in_revenue, swept, extension_minutes,
+        deposit,
+    }
+    DepositCounters {
+        initial, paid, collected, accepted, paid_out, picked_up, refunded, returned_units,
+        full_minutes,
     }
     // Instandhaltung
     Defect {

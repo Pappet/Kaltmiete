@@ -600,6 +600,22 @@ impl SimWorld {
             })
     }
 
+    /// Verstellt die Pfandzähler des Betriebs `business`, ohne Ware oder Geld
+    /// zu bewegen. Nur für Tests der Pfanddeckung (Feature `test-hooks`).
+    ///
+    /// # Panics
+    /// Wenn es den Betrieb nicht gibt.
+    #[cfg(feature = "test-hooks")]
+    pub fn bend_deposit_for_test(
+        &mut self,
+        business: &AccountId,
+        bend: impl FnOnce(&mut crate::business::DepositCounters),
+    ) {
+        let mut businesses = self.world.resource_mut::<crate::business::Businesses>();
+        let state = businesses.by_account.get_mut(business);
+        bend(&mut state.expect("Betrieb vorhanden").counters.deposit);
+    }
+
     /// Legt ein Stück `good` des Eigentümers `owner` (`None`: herrenlos) lose
     /// in die Mitte des Raums `place`, abgelegt im Tick `since`. Es zählt als
     /// Startbestand, die Erhaltung stimmt also. Nur für Tests (Feature

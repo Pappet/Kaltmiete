@@ -572,6 +572,55 @@ fn rejected_bookings_are_listed_but_not_counted() {
     assert_eq!((view.total, view.flows), (quiet.total, quiet.flows));
 }
 
+/// Pfand (Issue #79) hat eigene Etiketten, und Leergut steht mit seinem
+/// Pfandwert in der Warenliste, nicht mit 0 €.
+#[test]
+fn deposits_are_labelled_and_priced() {
+    assert_eq!(flow_label(FlowCategory::Deposit), "Pfand");
+    let labels = [
+        BookingPurpose::DepositDelivery {
+            good: "water".into(),
+            qty: 1,
+        },
+        BookingPurpose::DepositPayout,
+        BookingPurpose::DepositRefund,
+        BookingPurpose::WalkInDrinks,
+        BookingPurpose::WalkInDeposit,
+    ]
+    .map(|purpose| crate::history::flow_kind(&purpose).label().to_owned());
+    assert_eq!(
+        labels,
+        [
+            "Pfand auf Lieferungen",
+            "Pfandauszahlung",
+            "Pfanderstattung",
+            "Getränke an Laufkundschaft",
+            "Pfand von Laufkundschaft",
+        ]
+    );
+
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let first = crate::views::inventory_overview(&sim, &registry);
+    let somewhere = sim
+        .world()
+        .resource::<city_sim::objects::ObjectIndex>()
+        .0
+        .keys()
+        .next();
+    let object = *somewhere.unwrap();
+    let ids = ["water", "water_empty"].map(|g| sim.inject_unbalanced_item(g, 2, None, object));
+    let view = crate::views::inventory_overview(&sim, &registry);
+    assert_eq!(view.total_items, first.total_items + 2);
+    let price = |id| {
+        let row = view.all_items.iter().find(|r| r.id == id).unwrap();
+        (row.unit_price, row.total_price)
+    };
+    assert_eq!(price(ids[0]), (cents(125), cents(250)));
+    assert_eq!(price(ids[1]), (cents(25), cents(50)));
+}
+
 /// Was das Fenster über den Tabellen zeigt: Die Gruppen ergeben zusammen die
 /// Geldmenge, der größte Fluss füllt seinen Balken.
 #[test]

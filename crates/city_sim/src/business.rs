@@ -215,6 +215,50 @@ impl WindowPhase {
     }
 }
 
+/// Pfandzähler eines Betriebs (Issue #79; Zustand, nur hochzählend).
+/// `accepted` und `picked_up` zählen den Pfandwert der bewegten Gegenstände,
+/// `paid_out` und `refunded` die gebuchten Beträge. Aus derselben Quelle
+/// gefüllt, prüfte die Erwartung „Pfanddeckung“ nichts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepositCounters {
+    /// Pfandwert des Startbestands, ohne Buchung.
+    pub initial: Money,
+    /// An den Großhandel mit Lieferungen gezahlt.
+    pub paid: Money,
+    /// Von Kundschaft an der Kasse und Laufkundschaft eingenommen.
+    pub collected: Money,
+    /// Pfandwert des zurückgegebenen Leerguts.
+    pub accepted: Money,
+    /// Für zurückgegebenes Leergut ausgezahlt.
+    pub paid_out: Money,
+    /// Pfandwert des abgeholten Leerguts.
+    pub picked_up: Money,
+    /// Vom Großhandel für abgeholtes Leergut erstattet.
+    pub refunded: Money,
+    /// Zurückgegebene Stück je Warentyp.
+    pub returned_units: BTreeMap<String, u64>,
+    /// Minuten mit vollem Automaten bei offenem Laden (5-Minuten-Raster).
+    pub full_minutes: u64,
+}
+
+impl DepositCounters {
+    fn hash_into(&self, h: &mut StateHasher) {
+        for amount in [
+            self.initial,
+            self.paid,
+            self.collected,
+            self.accepted,
+            self.paid_out,
+            self.picked_up,
+            self.refunded,
+        ] {
+            h.write_u64(amount.cents() as u64);
+        }
+        hash_counts(h, &self.returned_units);
+        h.write_u64(self.full_minutes);
+    }
+}
+
 /// Kennzahlen eines Betriebs (Zustand, nur hochzählend).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusinessCounters {
@@ -227,8 +271,7 @@ pub struct BusinessCounters {
     pub delivered: BTreeMap<String, u64>,
     /// Selbst hergestellte Stück je Ware (`ProduceGoods`).
     pub produced: BTreeMap<String, u64>,
-    /// Anzahl der Lieferungen (Haken für #79 Teil B: Leergut bei der
-    /// nächsten Lieferung).
+    /// Anzahl der Lieferungen.
     pub deliveries: u64,
     /// Wareneinkauf beim Großhandel: Lieferungen und Zutaten (O6).
     pub purchase_cost: Money,
@@ -247,6 +290,9 @@ pub struct BusinessCounters {
     /// Summe der Minuten, die gehaltenes Personal über sein Planende hinaus
     /// blieb, gemessen bei der Freigabe (Entwurf 6.3).
     pub extension_minutes: u64,
+    /// Pfand (Issue #79).
+    #[serde(default)]
+    pub deposit: DepositCounters,
 }
 
 impl Businesses {
@@ -377,6 +423,7 @@ impl Businesses {
             h.write_u64(c.walk_in_revenue.cents() as u64);
             h.write_u64(c.swept);
             h.write_u64(c.extension_minutes);
+            c.deposit.hash_into(h);
         }
         h.write_u64(self.pending.len() as u64);
         for p in &self.pending {
@@ -976,7 +1023,7 @@ fn stock_changes(
 /// Startbestand beim Bevölkern (Entwurf 1.5): je Ware des Sortiments bis zum
 /// Zielbestand, verteilt auf die Auslagen, `CreateReason::Initial`, ohne
 /// Buchung (Startvermögen wie das Startguthaben). Ohne Auslage für eine Ware
-/// entsteht nichts.
+/// entsteht nichts. Den Pfandwert hält `DepositCounters::initial` fest.
 fn initial_stock(world: &mut World, business: &AccountId) {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(business).cloned() else {
         return;
@@ -1002,6 +1049,11 @@ fn initial_stock(world: &mut World, business: &AccountId) {
         }
         let applied = world.resource_mut::<Items>().apply(&changes);
         debug_assert!(applied.is_ok(), "Startbestand abgelehnt: {applied:?}");
+        let deposit = world.resource::<GoodsCatalog>().unit_deposit(&offer.good);
+        let mut businesses = world.resource_mut::<Businesses>();
+        if let Some(state) = businesses.by_account.get_mut(business) {
+            state.counters.deposit.initial += deposit.times(missing);
+        }
     }
 }
 
@@ -1056,17 +1108,18 @@ fn place_orders(world: &mut World, now: SimTime) -> bool {
 /// Lieferung einer fälligen Bestellung (Entwurf 1.5): verteilt auf die
 /// Auslagen (`CreateReason::Delivery`), prüft den Batch, bucht den
 /// Einkaufspreis an den Großhandel (nur einen positiven Betrag, K2) und
-/// übernimmt dann die Ware, wie der Abschluss in #49. Ohne Auslage oder
-/// Betrieb entfällt die Bestellung ohne Ware und Buchung. Markiert die Orte
-/// der Auslagen für `settle_queues`.
-fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
+/// übernimmt dann die Ware, wie der Abschluss in #49. Pfand ist eine eigene
+/// Buchung (Issue #79) und kein Wareneinkauf. Ohne Auslage oder Betrieb
+/// entfällt die Bestellung ohne Ware und Buchung. Markiert die Orte der
+/// Auslagen für `settle_queues`. `true`, wenn geliefert wurde.
+fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) -> bool {
     let Some(spec) = world
         .resource::<BusinessCatalog>()
         .0
         .get(&order.business)
         .cloned()
     else {
-        return;
+        return false;
     };
     let changes = stock_changes(
         world,
@@ -1077,19 +1130,39 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
         CreateReason::Delivery,
     );
     if changes.is_empty() {
-        return;
+        return false;
     }
     if let Err(err) = world.resource::<Items>().check(&changes) {
         debug_assert!(false, "Lieferung abgelehnt: {err}");
-        return;
+        return false;
     }
-    let unit = world
-        .resource::<GoodsCatalog>()
+    let catalog = world.resource::<GoodsCatalog>();
+    let unit = catalog
         .goods
         .get(&order.good)
         .map_or(Money::ZERO, |g| g.purchase_price);
-    let cost = Money::from_cents(unit.cents() * i64::from(order.qty));
-    if cost.is_positive() {
+    let cost = unit.times(order.qty);
+    let deposit = catalog.unit_deposit(&order.good).times(order.qty);
+    let (good, qty) = (order.good.clone(), order.qty);
+    let bookings = [
+        (
+            cost,
+            FlowCategory::Wholesale,
+            BookingPurpose::Wholesale {
+                good: good.clone(),
+                qty,
+            },
+        ),
+        (
+            deposit,
+            FlowCategory::Deposit,
+            BookingPurpose::DepositDelivery { good, qty },
+        ),
+    ];
+    for (amount, category, purpose) in bookings {
+        if !amount.is_positive() {
+            continue;
+        }
         let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
             let mut log = world.resource_mut::<Bookings>();
             post(
@@ -1097,19 +1170,16 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
                 &mut log,
                 now,
                 Party::Account(order.business.clone()),
-                Party::OutsideWorld(FlowCategory::Wholesale),
-                cost,
-                BookingPurpose::Wholesale {
-                    good: order.good.clone(),
-                    qty: order.qty,
-                },
+                Party::OutsideWorld(category),
+                amount,
+                purpose,
             )
         });
         // Betriebskonten dürfen ins Minus (Notiz 0019); scheitern kann die
         // Buchung nur an einem fehlenden Konto.
         if let Err(err) = booked {
             debug_assert!(false, "Lieferbuchung abgelehnt: {err}");
-            return;
+            return false;
         }
     }
     world
@@ -1125,8 +1195,21 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
         *c.delivered.entry(order.good.clone()).or_default() += u64::from(order.qty);
         c.deliveries += 1;
         c.purchase_cost += cost;
+        c.deposit.paid += deposit;
     }
     touch_displays(world, &changes);
+    true
+}
+
+/// Zählt das an der Kasse von `business` eingenommene Pfand (Issue #79).
+pub(crate) fn record_collected_deposit(world: &mut World, business: &AccountId, amount: Money) {
+    if !amount.is_positive() {
+        return;
+    }
+    let mut businesses = world.resource_mut::<Businesses>();
+    if let Some(state) = businesses.by_account.get_mut(business) {
+        state.counters.deposit.collected += amount;
+    }
 }
 
 /// Produktionssicht des Betriebs `business` für die Waren aus
@@ -2166,6 +2249,8 @@ pub fn business_tick(world: &mut World) {
 
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod deposit_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

@@ -122,6 +122,11 @@ pub enum FlowKind {
     WalkIn,
     Repair,
     CallOut,
+    DepositDelivery,
+    DepositPayout,
+    DepositRefund,
+    WalkInDrinks,
+    WalkInDeposit,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -141,6 +146,11 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::WalkIn => FlowKind::WalkIn,
         BookingPurpose::Repair { .. } => FlowKind::Repair,
         BookingPurpose::CallOut { .. } => FlowKind::CallOut,
+        BookingPurpose::DepositDelivery { .. } => FlowKind::DepositDelivery,
+        BookingPurpose::DepositPayout => FlowKind::DepositPayout,
+        BookingPurpose::DepositRefund => FlowKind::DepositRefund,
+        BookingPurpose::WalkInDrinks => FlowKind::WalkInDrinks,
+        BookingPurpose::WalkInDeposit => FlowKind::WalkInDeposit,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -167,6 +177,11 @@ impl FlowKind {
             FlowKind::WalkIn => "Laufkundschaft",
             FlowKind::Repair => "Reparaturen",
             FlowKind::CallOut => "Anfahrten",
+            FlowKind::DepositDelivery => "Pfand auf Lieferungen",
+            FlowKind::DepositPayout => "Pfandauszahlung",
+            FlowKind::DepositRefund => "Pfanderstattung",
+            FlowKind::WalkInDrinks => "Getränke an Laufkundschaft",
+            FlowKind::WalkInDeposit => "Pfand von Laufkundschaft",
             FlowKind::Other(name) => name,
         }
     }

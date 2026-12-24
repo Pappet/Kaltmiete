@@ -1407,7 +1407,9 @@ fn item_row(
 ) -> ItemRow {
     let def = registry.goods.get(&item.good);
     let good_name = def.map_or_else(|| item.good.clone(), |d| d.name.clone());
-    let unit_price = def.map_or(Money::ZERO, |d| d.price);
+    // Mit Pfand, sonst stünde Leergut mit 0 € da.
+    let deposit = city_content::unit_deposit(&registry.goods, &item.good);
+    let unit_price = def.map_or(Money::ZERO, |d| d.price) + deposit;
     let total_price = Money::from_cents(unit_price.cents() * i64::from(item.qty));
     let owner = owner_label(item.owner.as_ref(), sim);
     let (status_label, unpaid) = match item.status {

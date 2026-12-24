@@ -235,6 +235,12 @@ pub enum Expectation {
     /// Tagesende, ein Verstoß je Vertrag und Tag. Vor dem ersten Zahltag (Tag 8)
     /// ist nichts fällig.
     RentOnTime,
+    /// Pfanddeckung an jedem Tagesende (Issue #79): Je Betrieb ist genau das
+    /// Pfand des angenommenen Leerguts ausgezahlt und das des abgeholten
+    /// erstattet. Über alle Betriebe zusammen erstattet der Großhandel
+    /// höchstens, was mit Lieferungen und Startbestand hereinkam; eine Flasche
+    /// darf an einem anderen Kiosk zurückgehen.
+    DepositBacked,
 }
 
 impl Expectation {
@@ -252,6 +258,7 @@ impl Expectation {
             Expectation::NoUnreachable => "Erreichbarkeit",
             Expectation::NoStuckBodies { .. } => "Festhänger",
             Expectation::RentOnTime => "Miete pünktlich",
+            Expectation::DepositBacked => "Pfanddeckung",
         }
     }
 }

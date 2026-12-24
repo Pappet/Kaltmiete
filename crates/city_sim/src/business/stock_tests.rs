@@ -14,14 +14,14 @@ const BAKERY_DISPLAY_1: ObjectId = ObjectId(11);
 const BAKERY_DISPLAY_2: ObjectId = ObjectId(12);
 const OVEN: ObjectId = ObjectId(13);
 const BAKERY_COUNTER: ObjectId = ObjectId(14);
-const KIOSK_DISPLAY_1: ObjectId = ObjectId(21);
+pub(super) const KIOSK_DISPLAY_1: ObjectId = ObjectId(21);
 const KIOSK_DISPLAY_2: ObjectId = ObjectId(22);
 const KIOSK_COUNTER: ObjectId = ObjectId(23);
 
 /// Testviertel mit der Bäckerei als Betrieb `bakery` und einem Kiosk als
 /// Betrieb `kiosk`. Kein Nachfüllen beim Nehmen (#49-Platzhalter aus). Der
 /// Imbiss kommt `snack_lead` Minuten nach der Bestellung.
-fn shop_registry(snack_lead: u16) -> Registry {
+pub(super) fn shop_registry(snack_lead: u16) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     let district = DISTRICT
@@ -61,7 +61,7 @@ fn shop_registry(snack_lead: u16) -> Registry {
 /// Welt mit Wohnung, Bäckerei (zwei Auslagen, Ofen, Theke) und Kiosk (zwei
 /// Auslagen mit `kiosk_displays`, Theke), Bäcker (Agent 1) und Verkäufer
 /// (Agent 4); danach `populate_district` (Konten, Betriebe, Startbestand).
-fn shop_world_with(reg: &Registry, seed: u64, kiosk_displays: bool) -> SimWorld {
+pub(super) fn shop_world_with(reg: &Registry, seed: u64, kiosk_displays: bool) -> SimWorld {
     let mut sim = SimWorld::new(seed, reg);
     let living = place(&sim, "apt_1_living");
     let bath = place(&sim, "apt_1_bath");
@@ -193,21 +193,21 @@ fn bakery() -> AccountId {
     AccountId::business("ai_test", "shop_bakery")
 }
 
-fn kiosk() -> AccountId {
+pub(super) fn kiosk() -> AccountId {
     AccountId::business("ai_test", "shop_kiosk")
 }
 
-fn stock(sim: &SimWorld, object: ObjectId, business: &AccountId, good: &str) -> u32 {
+pub(super) fn stock(sim: &SimWorld, object: ObjectId, business: &AccountId, good: &str) -> u32 {
     display_stock(sim.world().resource::<Items>(), object, business, good)
 }
 
-fn state<'a>(sim: &'a SimWorld, business: &AccountId) -> &'a BusinessState {
+pub(super) fn state<'a>(sim: &'a SimWorld, business: &AccountId) -> &'a BusinessState {
     &sim.world().resource::<Businesses>().by_account[business]
 }
 
 /// Verbraucht `qty` Stück `good` aus der Auslage `object` (Bestand senken,
 /// ohne die Erhaltung zu verletzen).
-fn consume(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) {
+pub(super) fn consume(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) {
     let item = sim
         .world()
         .resource::<Items>()
@@ -222,7 +222,7 @@ fn consume(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) {
 }
 
 /// Erhaltung von Ware (je Warentyp) und Geld.
-fn assert_conserved(sim: &SimWorld) {
+pub(super) fn assert_conserved(sim: &SimWorld) {
     let items = sim.world().resource::<Items>();
     for good in ["bread", "breakfast", "snack", "tools", "spare_parts"] {
         assert_eq!(items.conservation_gap(good), 0, "Ware {good}");
@@ -234,7 +234,7 @@ fn assert_conserved(sim: &SimWorld) {
     );
 }
 
-fn wholesale_bookings(sim: &SimWorld) -> Vec<(AccountId, String, u32, Money)> {
+pub(super) fn wholesale_bookings(sim: &SimWorld) -> Vec<(AccountId, String, u32, Money)> {
     sim.bookings()
         .iter()
         .filter_map(|b| match (&b.purpose, &b.from) {

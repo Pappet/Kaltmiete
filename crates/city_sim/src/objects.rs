@@ -861,11 +861,15 @@ fn record_goods(
             .unwrap_or_default();
         events.push(TaskEventKind::GoodsTaken { item, good });
     }
+    // Pfand ist kein Umsatz (Issue #79); `GoodsPaid` nennt den gezahlten Betrag.
     if let Some((_, business)) = plan.payment.as_ref().filter(|_| !plan.paid.is_empty()) {
         let paid = goods::paid_by_good(&plan.paid);
-        world
-            .resource_mut::<goods::Items>()
-            .record_sale(business, &paid, plan.price);
+        world.resource_mut::<goods::Items>().record_sale(
+            business,
+            &paid,
+            plan.price - plan.deposit,
+        );
+        crate::business::record_collected_deposit(world, business, plan.deposit);
         events.push(TaskEventKind::GoodsPaid {
             business: business.clone(),
             goods: paid,

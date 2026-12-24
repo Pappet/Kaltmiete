@@ -40,6 +40,7 @@ pub(super) fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -
         size: None,
         remains: None,
         model: None,
+        deposit: Money::ZERO,
     }
 }
 

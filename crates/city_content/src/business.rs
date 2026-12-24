@@ -470,6 +470,14 @@ fn check_balance(registry: &Registry, issues: &mut Issues) {
                     )),
                 );
             }
+            // Der Zufluss ist pauschal; Pfand buchte dabei niemand.
+            if crate::goods::unit_deposit(&registry.goods, good).is_positive() {
+                issues.push(
+                    Rule::Schema,
+                    BALANCE,
+                    invalid(format!("Ware `{good}` hat Pfand")),
+                );
+            }
         }
     }
 }

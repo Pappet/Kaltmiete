@@ -308,7 +308,7 @@ mod tests {
         let mut reg = fixture();
         let file: GoodsFile = ron::from_str(&format!("GoodsFile(goods: [{text}])")).unwrap();
         for good in file.goods {
-            reg.goods.insert(good.id.clone(), good);
+            reg.goods.insert(good.id.clone(), good.with_deposit_tag());
         }
         reg
     }
@@ -348,20 +348,27 @@ mod tests {
     /// Größen des ausgelieferten Contents (Größentabelle im Projektplan).
     #[test]
     fn shipped_goods_have_their_sizes() {
-        use ItemSize::{Large, Medium, Small};
+        use ItemSize::{Bulky, Large, Medium, Small};
         let sizes: Vec<_> = fixture()
             .goods
             .values()
             .map(|g| (g.id.clone(), g.size))
             .collect();
         let expected = [
+            ("beer", Some(Small)),
+            ("beer_crate_empty", Some(Bulky)),
+            ("beer_empty", Some(Small)),
             ("bread", Some(Medium)),
             ("breakfast", Some(Small)),
             ("food_parcel", None),
             ("groceries", None),
+            ("lemonade", Some(Small)),
+            ("lemonade_empty", Some(Small)),
             ("snack", Some(Small)),
             ("spare_parts", Some(Medium)),
             ("tools", Some(Large)),
+            ("water", Some(Medium)),
+            ("water_empty", Some(Medium)),
         ];
         assert_eq!(sizes, expected.map(|(id, size)| (id.to_owned(), size)));
     }

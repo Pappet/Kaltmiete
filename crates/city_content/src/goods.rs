@@ -12,7 +12,7 @@ use crate::validator::{Issues, Rule};
 use city_core::Money;
 use city_core::rules::{Condition, Effect};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Vom Status abgeleiteter Tag: unbezahlte Ware des Betriebs, dem das Objekt
 /// gehört. Kein Warentyp darf ihn führen.
@@ -22,9 +22,11 @@ pub const UNPAID_GOODS_TAG: &str = "unpaid_goods";
 pub const PAID_GOODS_TAG: &str = "paid_goods";
 /// Die vom Status abgeleiteten Tags.
 pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
+/// Tag jedes Warentyps mit eigenem Pfand (Issue #79); beim Einfügen in die
+/// Registry gesetzt ([`GoodsDef::with_deposit_tag`]), nie von Hand.
+pub const DEPOSIT_TAG: &str = "deposit";
 
-/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Das Pfand
-/// (Issue #79) kommt mit `#[serde(default)]` dazu.
+/// Warentyp aus `content/goods.ron` (in RON `Good(...)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Good")]
 pub struct GoodsDef {
@@ -35,7 +37,8 @@ pub struct GoodsDef {
     /// Tags für `InventoryHasTag`, `StoreGoods` und `ConsumeTag`. Nicht
     /// erlaubt: `unpaid_goods`, `paid_goods` (vom Status abgeleitet).
     pub tags: Vec<String>,
-    /// Verkaufspreis je Stück (Cent, größer als null).
+    /// Verkaufspreis je Stück ohne Pfand (Cent, größer als null; null nur mit
+    /// eigenem Pfand, also bei Leergut).
     pub price: Money,
     /// Einkaufspreis je Stück beim Großhandel (Cent; genutzt ab 2.5).
     pub purchase_price: Money,
@@ -53,6 +56,34 @@ pub struct GoodsDef {
     /// Modell für die Darstellung; ohne Wirkung in der Simulation.
     #[serde(default)]
     pub model: Option<String>,
+    /// Pfandwert je Stück (Cent, Issue #79). Er steht am leeren Typ; die volle
+    /// Flasche erbt ihn über `remains` ([`unit_deposit`]).
+    #[serde(default)]
+    pub deposit: Money,
+}
+
+impl GoodsDef {
+    /// Mit Tag [`DEPOSIT_TAG`], wenn der Typ eigenes Pfand hat.
+    pub(crate) fn with_deposit_tag(mut self) -> Self {
+        if self.deposit.is_positive() && !self.tags.iter().any(|t| t == DEPOSIT_TAG) {
+            self.tags.push(DEPOSIT_TAG.into());
+        }
+        self
+    }
+}
+
+/// Pfand je Stück `good`: das eigene, sonst das des Rests (`remains`), sonst
+/// null. Der Rest zählt nur eine Stufe weit; eine längere Kette mit Pfand am
+/// Ende lehnt die Ladeprüfung ab.
+pub fn unit_deposit(goods: &BTreeMap<String, GoodsDef>, good: &str) -> Money {
+    let Some(def) = goods.get(good) else {
+        return Money::ZERO;
+    };
+    if def.deposit.is_positive() {
+        return def.deposit;
+    }
+    let rest = def.remains.as_ref().and_then(|r| goods.get(r));
+    rest.map_or(Money::ZERO, |r| r.deposit)
 }
 
 /// Inhalt von `content/goods.ron`.
@@ -141,7 +172,9 @@ fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
             invalid("Warentyp-ID darf nicht leer sein".into()),
         );
     }
-    if !good.price.is_positive() {
+    check_deposit(registry, good, issues);
+    let free_empty = good.price.cents() == 0 && good.deposit.is_positive();
+    if !good.price.is_positive() && !free_empty {
         issues.push(
             Rule::Schema,
             GOODS,
@@ -199,6 +232,57 @@ fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
     }
 }
 
+/// Pfand eines Warentyps (Issue #79).
+fn check_deposit(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
+    let mut push = |rule: Rule, reason: String| {
+        let id = good.id.clone();
+        issues.push(rule, GOODS, ContentError::Invalid { id, reason });
+    };
+    if good.deposit.is_negative() {
+        push(
+            Rule::Schema,
+            format!("Pfand {} darf nicht negativ sein", good.deposit),
+        );
+    }
+    if good.deposit.is_positive() {
+        if good.remains.is_some() {
+            push(
+                Rule::Schema,
+                "Pfand steht am leeren Typ, nicht an einer Ware mit `remains`".into(),
+            );
+        }
+        if good.size.is_none() {
+            push(Rule::Schema, "Pfand nur an Ware mit `size`".into());
+        }
+    } else if good.tags.iter().any(|t| t == DEPOSIT_TAG) {
+        push(
+            Rule::Schema,
+            format!("Tag `{DEPOSIT_TAG}` ohne Pfand (folgt aus `deposit`)"),
+        );
+    }
+    // Ab der zweiten Stufe erreicht `unit_deposit` das Pfand nicht. Kreise
+    // meldet `items::check_items`.
+    let mut seen = BTreeSet::from([good.id.as_str()]);
+    let mut next = good.remains.as_deref();
+    let mut depth = 0;
+    while let Some(def) = next
+        .filter(|id| seen.insert(id))
+        .and_then(|id| registry.goods.get(id))
+    {
+        depth += 1;
+        if depth > 1 && def.deposit.is_positive() {
+            push(
+                Rule::References,
+                format!(
+                    "Pfand von `{}` liegt mehr als eine Stufe `remains` entfernt",
+                    def.id
+                ),
+            );
+        }
+        next = def.remains.as_deref();
+    }
+}
+
 fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
     let invalid = |reason: String| ContentError::Invalid {
         id: interaction.id.clone(),
@@ -242,6 +326,17 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             }
             // Herstellung (Issue #51): kein Warenwechsel für den Akteur.
             Effect::ProduceGoods { good, qty } => {
+                // Die Rückgabe zahlte sonst mehr aus, als je einging (Issue #79).
+                // `ReceiveGoods` erlaubt nur Portionsware, also nie Pfand.
+                if unit_deposit(&registry.goods, good).is_positive() {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "ProduceGoods: `{good}` hat Pfand, das dabei niemand bezahlt"
+                        )),
+                    );
+                }
                 if !registry.goods.contains_key(good) {
                     issues.push(
                         Rule::Schema,
@@ -584,6 +679,106 @@ mod tests {
             reg.insert_good(bread),
             Err(ContentError::DuplicateId { kind: "goods", .. })
         ));
+    }
+
+    /// Pfand (Issue #79): nur am leeren Einzelstück; nur damit ist ein Preis
+    /// von null erlaubt.
+    #[test]
+    fn deposit_rules() {
+        let edit = |id: &str, f: &dyn Fn(&mut GoodsDef)| {
+            let mut reg = fixture();
+            f(reg.goods.get_mut(id).unwrap());
+            reg
+        };
+        only(
+            &edit("bread", &|g| g.deposit = Money(-1)),
+            "Schema goods.ron: ungültige Definition `bread`: Pfand -0,01 € darf nicht negativ sein",
+        );
+        only(
+            &edit("beer", &|g| g.deposit = Money(8)),
+            "`beer`: Pfand steht am leeren Typ",
+        );
+        only(
+            &edit("groceries", &|g| g.deposit = Money(8)),
+            "`groceries`: Pfand nur an Ware mit `size`",
+        );
+        only(
+            &edit("bread", &|g| g.tags.push(DEPOSIT_TAG.into())),
+            "`bread`: Tag `deposit` ohne Pfand",
+        );
+        only(
+            &edit("beer_empty", &|g| g.price = Money(-1)),
+            "Verkaufspreis -0,01 € muss größer als null sein",
+        );
+        // Zwei Stufen: Die Kasse sähe am Brot kein Pfand, die Rückgabe schon.
+        only(
+            &edit("bread", &|g| g.remains = Some("beer".into())),
+            "`bread`: Pfand von `beer_empty` liegt mehr als eine Stufe",
+        );
+        // Ein Kreis endet, auch ohne Pfand darin.
+        let found = findings(&edit("bread", &|g| g.remains = Some("bread".into())));
+        assert_eq!(found.len(), 1, "{found:#?}");
+    }
+
+    /// Den Tag setzt das Laden, das volle Getränk erbt das Pfand.
+    #[test]
+    fn full_goods_inherit_the_deposit_of_their_empties() {
+        let reg = fixture();
+        let deposits: Vec<_> = reg
+            .goods
+            .values()
+            .map(|g| (g.id.as_str(), unit_deposit(&reg.goods, &g.id).cents()))
+            .filter(|(_, cents)| *cents != 0)
+            .collect();
+        assert_eq!(
+            deposits,
+            [
+                ("beer", 8),
+                ("beer_crate_empty", 150),
+                ("beer_empty", 8),
+                ("lemonade", 25),
+                ("lemonade_empty", 25),
+                ("water", 25),
+                ("water_empty", 25),
+            ]
+        );
+        let tagged: Vec<_> = reg
+            .goods
+            .values()
+            .filter(|g| g.tags.iter().any(|t| t == DEPOSIT_TAG))
+            .map(|g| g.id.as_str())
+            .collect();
+        assert_eq!(
+            tagged,
+            [
+                "beer_crate_empty",
+                "beer_empty",
+                "lemonade_empty",
+                "water_empty"
+            ]
+        );
+        // Weder Stehtisch noch Kühlschrank greifen nach Flaschen.
+        for (id, _) in deposits {
+            let tags = &reg.goods[id].tags;
+            assert!(!tags.iter().any(|t| t == "food" || t == "pantry"), "{id}");
+        }
+        assert_eq!(unit_deposit(&reg.goods, "gibt_es_nicht"), Money::ZERO);
+    }
+
+    /// Ware mit Pfand entsteht nie, ohne dass jemand das Pfand bezahlt.
+    #[test]
+    fn unpaid_deposit_is_rejected() {
+        let mut reg = fixture();
+        let effects = &mut interaction(&mut reg, "oven.bake").effects;
+        effects.push(Effect::ProduceGoods {
+            good: "water".into(),
+            qty: 1,
+        });
+        only(&reg, "ProduceGoods: `water` hat Pfand");
+
+        let mut reg = fixture();
+        reg.goods.get_mut("snack").unwrap().remains = Some("lemonade_empty".into());
+        only(&reg, "Ware `snack` hat Pfand");
     }
 
     /// `TakeGoods`: bekannter Warentyp, kein `PlayerActive`, keine Bedürfnis-Werbung.

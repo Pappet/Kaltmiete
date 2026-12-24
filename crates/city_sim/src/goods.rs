@@ -1117,6 +1117,11 @@ impl GoodsCatalog {
     pub fn size(&self, good: &str) -> Option<ItemSize> {
         self.goods.get(good)?.size
     }
+
+    /// Pfand je Stück (Issue #79): das eigene, sonst das des Rests, sonst null.
+    pub fn unit_deposit(&self, good: &str) -> Money {
+        city_content::unit_deposit(&self.goods, good)
+    }
 }
 
 /// Abschnitt `goods` aus `balance.ron` (wie `QueueRules`).
@@ -1313,8 +1318,10 @@ pub struct GoodsPlan {
     /// Erzeugungen (`ProduceGoods`, `ReceiveGoods`, Reste). Nie aus einer
     /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
     pub changes: Vec<ItemChange>,
-    /// Preis an den Betrieb (`PayForGoods`), sonst 0.
+    /// Betrag an den Betrieb mit Pfand (`PayForGoods`), sonst 0.
     pub price: Money,
+    /// Pfand, das in `price` enthalten ist (Issue #79).
+    pub deposit: Money,
     /// Bedürfnisgewinne des verbrauchten Postens (`ConsumeTag`).
     pub gains: BTreeMap<String, i32>,
     /// Sicht des Akteurs nach dem Plan.
@@ -1492,13 +1499,19 @@ pub(crate) fn advertised_with<'a>(
     Cow::Owned(advertises)
 }
 
-/// Preis je Stück aus dem Katalog.
-pub(crate) fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+/// Preis je Stück ohne Pfand: der Umsatz des Betriebs.
+pub(crate) fn net_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
     catalog
         .goods
         .get(good)
         .map(|g| g.price)
         .ok_or_else(|| GoodsError::UnknownGood(good.to_owned()))
+}
+
+/// Preis je Stück mit Pfand: was die Kasse verlangt. Deckung, Buchung und
+/// Anzeige rechnen damit.
+pub(crate) fn gross_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+    Ok(net_price(catalog, good)? + catalog.unit_deposit(good))
 }
 
 /// Ganze Stück zum Preis `price`, die die Kasse `balance` deckt (0 ohne
@@ -1513,10 +1526,10 @@ fn affordable(balance: Option<Money>, price: Money) -> u32 {
     u32::try_from(balance.cents() / price.cents()).unwrap_or(u32::MAX)
 }
 
-/// Preis von `qty` Stück.
+/// Preis von `qty` Stück mit Pfand.
 fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
     Ok(Money::from_cents(
-        unit_price(catalog, good)?.cents() * i64::from(qty),
+        gross_price(catalog, good)?.cents() * i64::from(qty),
     ))
 }
 
@@ -1534,8 +1547,8 @@ pub(crate) fn inventory_has_tag(
         .any(|h| h.has_tag(tag, actor.household, object.business, catalog))
 }
 
-/// Preis der getragenen unbezahlten Ware des Objekt-Betriebs (Grundlage von
-/// `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
+/// Preis mit Pfand der getragenen unbezahlten Ware des Objekt-Betriebs
+/// (Grundlage von `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
 /// sie scheitern im Plan.
 pub(crate) fn unpaid_price(
     actor: &ActorGoods<'_>,
@@ -1580,7 +1593,7 @@ pub(crate) fn plan_effects(
     for effect in &interaction.effects {
         match effect {
             Effect::TakeGoods(good) => {
-                unit_price(catalog, good)?;
+                net_price(catalog, good)?;
                 let business = object.business.ok_or(GoodsError::NoBusiness)?;
                 let unpaid = ItemStatus::Unpaid {
                     display: object.object,
@@ -1628,6 +1641,7 @@ pub(crate) fn plan_effects(
                 {
                     any = true;
                     plan.price += price_of(catalog, &h.good, h.qty)?;
+                    plan.deposit += catalog.unit_deposit(&h.good).times(h.qty);
                     plan.paid.push(h.clone());
                     if let Some(item) = h.item {
                         // Gleicher Platz und gleiche ID: Bindings zeigen
@@ -1804,7 +1818,7 @@ pub(crate) fn plan_effects(
                 good,
                 max_per_member,
             } => {
-                let price = unit_price(catalog, good)?;
+                let price = gross_price(catalog, good)?;
                 let business = object.business.ok_or(GoodsError::NoBusiness)?;
                 let need = actor
                     .pantry_need
@@ -1855,7 +1869,7 @@ pub(crate) fn plan_effects(
             // Eigentümer der Haushalt, ohne Geldfluss. Die ID vergibt
             // `Items::apply`.
             Effect::ReceiveGoods { good, per_member } => {
-                unit_price(catalog, good)?;
+                net_price(catalog, good)?;
                 let household = actor.household.ok_or(GoodsError::NoHousehold)?;
                 let qty = actor
                     .pantry_need

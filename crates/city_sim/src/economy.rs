@@ -429,6 +429,16 @@ pub enum BookingPurpose {
     RentDepositSettlement { contract: ContractId },
     /// Rest der Kaution zurück an den Mieter.
     RentDepositRefund { contract: ContractId },
+    /// Pfand einer Lieferung, vom Betrieb an den Großhandel (Issue #79).
+    DepositDelivery { good: String, qty: u32 },
+    /// Pfand für zurückgegebenes Leergut, vom Betrieb an den Haushalt.
+    DepositPayout,
+    /// Pfand für abgeholtes Leergut, vom Großhandel an den Betrieb.
+    DepositRefund,
+    /// Getränke an Laufkundschaft, ohne Pfand.
+    WalkInDrinks,
+    /// Pfand auf Getränke an Laufkundschaft.
+    WalkInDeposit,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

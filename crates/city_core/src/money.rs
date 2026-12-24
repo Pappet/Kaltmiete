@@ -164,6 +164,9 @@ pub enum FlowCategory {
     CraftServices,
     /// Wohnkostenanteil der Stadt an Haushalte mit Mietvertrag (Issue #55).
     HousingBenefit,
+    /// Pfand: Betriebe an den Großhandel bei der Lieferung, zurück bei der
+    /// Abholung von Leergut, dazu Laufkundschaft (Issue #79).
+    Deposit,
 }
 
 impl FlowCategory {
@@ -179,6 +182,7 @@ impl FlowCategory {
             FlowCategory::WalkInCustomers => "laufkundschaft",
             FlowCategory::CraftServices => "handwerk",
             FlowCategory::HousingBenefit => "wohnkostenanteil",
+            FlowCategory::Deposit => "pfand",
         }
     }
 }

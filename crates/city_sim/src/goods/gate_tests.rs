@@ -932,6 +932,50 @@ fn gate_4b_money_gone_at_checkout() {
     assert_clean(&shop);
 }
 
+/// Pfand an der Kasse (Issue #79): Der Haushalt zahlt Preis und Pfand in einer
+/// Buchung, der Umsatz bleibt ohne Pfand. Deckt die Kasse nur den Preis, wird
+/// nichts gebucht, und die Ware geht zurück.
+#[test]
+fn deposit_is_paid_but_not_revenue() {
+    const DEPOSIT: Money = Money::from_cents(25);
+    let mut reg = registry();
+    reg.goods.get_mut("bread").unwrap().remains = Some("water_empty".into());
+    let gross = BREAD_PRICE + DEPOSIT;
+    for (balance, buys) in [(gross, true), (gross - Money(1), false)] {
+        let mut shop = buy_bread_world_with(&reg, 1, balance);
+        // Der Laden dieser Tests ist sonst nur ein Konto.
+        let state = crate::business::BusinessState::default();
+        let world = shop.sim.world_mut();
+        let mut businesses = world.resource_mut::<crate::business::Businesses>();
+        businesses.by_account.insert(shop.business.clone(), state);
+        begin_buy(&mut shop);
+        shop.run_until_done();
+        let world = shop.sim.world();
+        let businesses = world.resource::<crate::business::Businesses>();
+        let counters = &businesses.by_account[&shop.business].counters.deposit;
+        let revenue = shop.items().counters().revenue.get(&shop.business).copied();
+        let paid = shop.of(CUSTOMER).find_map(|e| match &e.kind {
+            TaskEventKind::GoodsPaid { amount, .. } => Some(*amount),
+            _ => None,
+        });
+        if buys {
+            assert_eq!(shop.balance(&shop.household), Money::ZERO);
+            assert_eq!(shop.balance(&shop.business), gross);
+            assert_eq!(shop.purchases().len(), 1);
+            assert_eq!((revenue, paid), (Some(BREAD_PRICE), Some(gross)));
+            assert_eq!(counters.collected, DEPOSIT);
+        } else {
+            assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::InsufficientFunds]);
+            assert_eq!(shop.balance(&shop.household), balance);
+            assert_eq!(shop.balance(&shop.business), Money::ZERO);
+            assert_eq!((revenue, paid), (None, None));
+            assert_eq!(counters.collected, Money::ZERO);
+            assert_back_on_display(&shop);
+        }
+        assert_clean(&shop);
+    }
+}
+
 /// Gate 4c: Das Personal zieht während `checkout.pay` weg. Die Kundin
 /// bricht mit „Mitakteur fehlt“ ab (in der Interaktion, ohne Malus), das
 /// Brot geht zurück, nichts wird gebucht.

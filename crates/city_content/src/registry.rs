@@ -204,7 +204,7 @@ impl Registry {
                 id: good.id,
             });
         }
-        self.goods.insert(good.id.clone(), good);
+        self.goods.insert(good.id.clone(), good.with_deposit_tag());
         Ok(())
     }
 

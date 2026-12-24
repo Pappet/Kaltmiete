@@ -339,6 +339,7 @@ pub fn flow_label(category: FlowCategory) -> &'static str {
         FlowCategory::MovingAway => "Wegzug",
         FlowCategory::WalkInCustomers => "Laufkundschaft",
         FlowCategory::CraftServices => "Handwerk",
+        FlowCategory::Deposit => "Pfand",
         other => other.as_str(),
     }
 }

@@ -1800,6 +1800,7 @@ fn goods_registry_priced(price: Money) -> Registry {
             size: None,
             remains: None,
             model: None,
+            deposit: Money::ZERO,
         },
     );
     let base = Interaction {

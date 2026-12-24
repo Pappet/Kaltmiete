@@ -276,6 +276,82 @@ fn misplaced_ownerless_goods_violate_item_conservation() {
     assert_eq!(found(&sim), (2, expected.map(String::from).to_vec()));
 }
 
+/// Pfanddeckung (Issue #79): Je Zähler eine Verletzung, und Leergut darf an
+/// einem anderen Kiosk zurückgehen.
+#[test]
+fn deposit_backing_names_each_bent_counter() {
+    let (a, b) = (
+        AccountId::business("mini", "kiosk"),
+        AccountId::business("mini_2", "kiosk"),
+    );
+    // `a` hat geliefert bekommen, `b` nahm alles zurück.
+    let mut fair = BTreeMap::from([
+        (a.clone(), BusinessCounters::default()),
+        (b.clone(), BusinessCounters::default()),
+    ]);
+    let bought = &mut fair.get_mut(&a).unwrap().deposit;
+    (bought.initial, bought.paid) = (Money(100), Money(200));
+    bought.collected = Money(300);
+    let taken = &mut fair.get_mut(&b).unwrap().deposit;
+    (taken.accepted, taken.paid_out) = (Money(300), Money(300));
+    (taken.picked_up, taken.refunded) = (Money(300), Money(300));
+    assert_eq!(check_deposit_backed(&fair), Vec::<String>::new());
+
+    type Bend = fn(&mut DepositCounters);
+    let uncovered = "alle Betriebe: 3,00 € erstattet, aber nur 2,99 € mit der Ware gekommen";
+    let cases: [(&AccountId, Bend, &str); 6] = [
+        (
+            &b,
+            |d| d.paid_out += Money(1),
+            "`mini_2/kiosk`: ausgezahlt 3,01 €, Pfandwert 3,00 €",
+        ),
+        (
+            &b,
+            |d| d.accepted += Money(1),
+            "`mini_2/kiosk`: ausgezahlt 3,00 €, Pfandwert 3,01 €",
+        ),
+        (
+            &b,
+            |d| d.refunded -= Money(1),
+            "`mini_2/kiosk`: vom Großhandel erstattet 2,99 €, Pfandwert 3,00 €",
+        ),
+        (
+            &b,
+            |d| d.picked_up -= Money(1),
+            "`mini_2/kiosk`: vom Großhandel erstattet 3,00 €, Pfandwert 2,99 €",
+        ),
+        (&a, |d| d.paid -= Money(1), uncovered),
+        (&a, |d| d.initial -= Money(1), uncovered),
+    ];
+    for (account, bend, message) in cases {
+        let mut bent = fair.clone();
+        bend(&mut bent.get_mut(account).unwrap().deposit);
+        assert_eq!(check_deposit_backed(&bent), [message]);
+    }
+}
+
+/// Die Erwartung läuft an jedem Tagesende mit: grün, bis ein Zähler nicht mehr
+/// passt.
+#[test]
+fn deposit_backing_is_checked_every_day() {
+    let registry = registry();
+    let config = config(2, vec![Expectation::DepositBacked]);
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.violations, Vec::new());
+
+    let kiosk = AccountId::business("mini", "kiosk");
+    let mut bent = false;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() > SimTime::at(1, 0, 0) && !std::mem::replace(&mut bent, true) {
+            sim.bend_deposit_for_test(&kiosk, |d| d.paid_out += Money(25));
+        }
+    })
+    .unwrap();
+    assert_eq!(rules(&report), BTreeSet::from(["Pfanddeckung"]));
+    let days: Vec<_> = report.violations.iter().map(|v| v.day).collect();
+    assert_eq!(days, [2]);
+}
+
 /// Issue #49, Entwurf 8.3: Eine Rückgabe steht mit dem Grund ihres Abbruchs
 /// im CSV, und der Abbruch steht bei den Abbrüchen. Die Rückgabe wird
 /// erzwungen: Ein erster Lauf sucht eine Kundin, die zu einem Messpunkt Ware

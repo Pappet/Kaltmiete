@@ -6,7 +6,8 @@
 - **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
   Projektplan, „Gegenstände, Tragen und Pfand“
 - **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
-  Teil B (Pfand) und Teil C (Flaschensammler) ergänzen diese Notiz.
+  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung und Pfanddeckung
+  stehen, noch verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -128,6 +129,29 @@ je Ware, wenn etwas geräumt wurde. `ware_ohne_eigentuemer` und
 `ItemConservation` nehmen Loses und den Inhalt öffentlicher Behälter aus;
 herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 
+**Pfand (Teil B).**
+
+- Der Pfandwert (`deposit`) steht am leeren Typ. Das volle Getränk erbt ihn
+  über `remains`, genau eine Stufe weit (`city_content::unit_deposit`, einzige
+  Stelle der Regel). Den Tag `deposit` setzt das Laden. Preis null ist nur mit
+  eigenem Pfand erlaubt.
+- Ware mit Pfand entsteht nur im Startbestand, durch Lieferung und als Rest.
+  Selbst hergestellt, von der Tafel oder im pauschalen Abgang an Laufkundschaft
+  gibt es sie nicht (Ladeprüfung), denn dort zahlte niemand das Pfand.
+- **Kasse:** `net_price` ist der Preis, `gross_price` Preis und Pfand. Deckung,
+  Abbuchung und Anzeige nehmen den Bruttopreis, auch beim Spieler. Bezahlt wird
+  in einer Buchung. Der Umsatz (`revenue`) zählt ohne Pfand.
+- **Lieferung:** zwei Buchungen an den Großhandel, der Einkaufspreis und das
+  Pfand (`FlowCategory::Deposit`, im Report `pfand`). Der Wareneinkauf zählt
+  ohne Pfand. Der Startbestand bringt sein Pfand ohne Buchung mit.
+- **Zähler je Betrieb** (`DepositCounters`): Pfand aus Startbestand, Lieferung
+  und Verkauf, dazu angenommenes und abgeholtes Leergut, je einmal als Pfandwert
+  der Gegenstände und als gebuchter Betrag.
+- **Erwartung „Pfanddeckung“** (`DepositBacked`), an jedem Tagesende: Je Betrieb
+  stimmen Pfandwert und Buchung überein. Über alle Betriebe zusammen erstattet
+  der Großhandel höchstens das Pfand, das mit der Ware kam. Je Betrieb wäre das
+  falsch, weil eine Flasche an einem anderen Kiosk zurückgehen darf.
+
 ### Vorläufig umgesetzt, Fragen an Peter
 
 1. **Zählt der Wocheneinkauf in der Tasche?** Vorläufig nein: Lebensmittel und
@@ -200,6 +224,8 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   Gegenständen `ObjectId::NONE`. Raumindex und `CarryCapacity` entstehen beim
   Laden neu, `ItemRules` ist Content. Die Stadtreinigung hat keinen eigenen
   Zustand.
+- **Pfand im Speicherstand:** `DepositCounters` ist ein Feld von
+  `BusinessCounters` und steht im Hash. Ältere Stände laden es leer.
 - **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
   nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
