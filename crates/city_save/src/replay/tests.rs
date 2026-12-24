@@ -63,6 +63,7 @@ fn format_ist_festgeschrieben() {
                 interaction: "sit".into(),
             },
         ),
+        (180_900, Intent::AbortInteraction),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -81,6 +82,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180000,"scale":"X1"}}
 {{"tick":180001,"pose":[10000,1650,-6000,9000,-250]}}
 {{"tick":180002,"choose":{{"object":17,"interaction":"sit"}}}}
+{{"tick":180900,"abort":true}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -198,6 +200,7 @@ fn unlesbare_eintraege() {
             r#"{"tick":5,"choose":{"object":1,"interaction":"sit","slot":0}}"#,
             "unknown field `slot`",
         ),
+        (r#"{"tick":5,"abort":false}"#, "immer `true`"),
         (r#"{"tick":5,"hash":"abcd"}"#, "16 Hex-Ziffern"),
         (r#"{"tick":5,"hash":"+bcdef0123456789"}"#, "16 Hex-Ziffern"),
         (r#"{"tick":5,"scale":"X1"} x"#, "trailing characters"),

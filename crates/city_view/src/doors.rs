@@ -1011,7 +1011,7 @@ pub(crate) mod tests {
     #[test]
     fn abgewiesene_oeffnen_nicht() {
         for (refused, reopened) in [(false, false), (true, false), (true, true)] {
-            let mut app = town(60.0, SimTime::at(1, 4, 50), TimeScale::X1, 24);
+            let mut app = town(60.0, SimTime::at(1, 4, 49), TimeScale::X1, 24);
             let layout = registry();
             let layout = layout.district_layout("mini").unwrap();
             let [street, bakehouse] =

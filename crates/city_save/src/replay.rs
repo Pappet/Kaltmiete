@@ -9,6 +9,7 @@
 //! {"tick":180000,"scale":"X1"}
 //! {"tick":180001,"pose":[10000,1650,-6000,9000,-250]}
 //! {"tick":180002,"choose":{"object":17,"interaction":"sit"}}
+//! {"tick":180900,"abort":true}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -133,6 +134,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     choose: Option<RawChoose>,
+    /// Immer `true`; `false` ist ein Fehler.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abort: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
@@ -202,6 +207,7 @@ impl RawLine {
                 })
             }
             Intent::SetTimeScale(scale) => raw.scale = Some(scale),
+            Intent::AbortInteraction => raw.abort = Some(true),
         }
         Ok(raw)
     }
@@ -220,8 +226,14 @@ impl RawLine {
             object: c.object,
             interaction: c.interaction,
         });
+        let abort = match self.abort {
+            Some(false) => {
+                return Err(ReplayLineError::Syntax("`abort` ist immer `true`".into()));
+            }
+            abort => abort.map(|_| Intent::AbortInteraction),
+        };
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
-        let mut entries = [focus, scale, pose, choose]
+        let mut entries = [focus, scale, pose, choose, abort]
             .into_iter()
             .flatten()
             .map(ReplayEntry::Intent)

@@ -4,9 +4,12 @@
 use city_content::{PlayerStartDef, Registry, ScenarioDef};
 use city_core::geom::mm_to_world;
 use city_core::{Intent, Money, SimTime, Vec3};
+use city_headless::replay::replay;
 use city_headless::{NavMode, RunConfig, build_world, run};
 use city_nav::geometry::NavPlace;
 use city_nav::motion::place_at;
+use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
+use city_sim::player::PlayerEventKind;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{Households, Location, SimWorld};
 use std::path::{Path, PathBuf};
@@ -209,4 +212,82 @@ fn szenario_braucht_eine_wohnung() {
     };
     let error = negative.apply(&mut self::registry()).unwrap_err();
     assert!(error.to_string().contains("nicht negativ"), "{error}");
+}
+
+/// Ein Tag mit Eingaben: schlafen, abbrechen, kochen, dazwischen Wege.
+/// Ohne und mit Ereignissprung und mit Navigation gleich, und das Protokoll samt
+/// Abbruch lässt sich nachspielen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn tag_mit_eingaben() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let layout = registry.district_layout("mini").unwrap();
+    let stand = |key: &str| {
+        let id = layout.place_id(key).unwrap();
+        pose(eye_in(places.iter().find(|p| p.place == id).unwrap()))
+    };
+    let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
+        object: city_sim::population::object_id("mini", &format!("a_flat_2_{key}")),
+        interaction: interaction.into(),
+    };
+    let day = [
+        (SimTime::at(0, 0, 10), choose("bed", "bed.sleep")),
+        (SimTime::at(0, 6, 0), Intent::AbortInteraction),
+        (SimTime::at(0, 6, 5), choose("fridge", "pantry.take")),
+        (SimTime::at(0, 6, 10), choose("stove", "stove.cook")),
+        (SimTime::at(0, 7, 0), stand("a_flat_2_bath")),
+        (SimTime::at(0, 7, 30), choose("toilet", "toilet.use")),
+        (SimTime::at(0, 8, 0), stand("main_street")),
+        (SimTime::at(0, 9, 0), stand("a_flat_2_room")),
+        (SimTime::at(0, 9, 0), choose("faucet", "faucet.drink")),
+        (SimTime::at(0, 10, 0), choose("bed", "bed.sleep")),
+        // Er steht auf und geht: Das bricht ab.
+        (SimTime::at(0, 11, 0), stand("a_stairs_0")),
+    ];
+    let end = SimTime::at(0, 12, 0);
+    let run = |nav: NavMode, fast: bool| {
+        let mut sim = world(&registry, nav, true);
+        for (tick, intent) in &day {
+            sim.push_intent(*tick, intent.clone()).unwrap();
+        }
+        sim.run_until(end, fast);
+        sim
+    };
+    let mut full = run(NavMode::Off, false);
+    let mut fast = run(NavMode::Off, true);
+    let mut nav = run(NavMode::Grid, true);
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert_eq!(full.state_hash_masked(), nav.state_hash_masked());
+    let events = fast.drain_player_events();
+    let count =
+        |want: fn(&PlayerEventKind) -> bool| events.iter().filter(|e| want(&e.kind)).count();
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Started { .. })), 6);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Finished)), 4);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Aborted(_))), 2);
+    assert_eq!(events.len(), 12, "{events:?}");
+    assert_eq!(events, full.drain_player_events());
+    assert_eq!(events, nav.drain_player_events());
+
+    let scenario = ScenarioDef {
+        player: Some(PlayerStartDef::default()),
+        ..ScenarioDef::ad_hoc("mini", 1, 1)
+    };
+    let header = ReplayHeader {
+        format: REPLAY_FORMAT,
+        scenario: serde_json::to_value(scenario).unwrap(),
+        content_checksum: 7,
+        load_agents: 0,
+        nav: "off".into(),
+        start_tick: 0,
+    };
+    let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
+    for (tick, intent) in &day {
+        writer.intent(*tick, intent).unwrap();
+    }
+    writer.hash(end, full.state_hash()).unwrap();
+    let file = writer.finish().unwrap();
+    let report = replay(file.as_slice(), self::registry(), 7).unwrap();
+    assert_eq!(report.divergence, None);
+    assert_eq!((report.intents, report.hashes), (11, 1));
 }

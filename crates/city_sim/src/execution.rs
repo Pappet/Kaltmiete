@@ -300,6 +300,8 @@ pub enum AbortReason {
     /// Der angenommene Ruf „Kunde wartet“ hat sich erledigt, bevor er bedient
     /// wurde: Die Schlange ist leer (Issue #99, Notiz 0052).
     CallWithdrawn,
+    /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
+    PlayerAborted,
 }
 
 impl AbortReason {
@@ -319,6 +321,7 @@ impl AbortReason {
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
             AbortReason::CallWithdrawn => 12,
+            AbortReason::PlayerAborted => 13,
         }
     }
 
@@ -337,6 +340,7 @@ impl AbortReason {
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
             AbortReason::CallWithdrawn => "Ruf erledigt",
+            AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
         }
     }
 
@@ -361,12 +365,14 @@ impl AbortReason {
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
     /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
     ///   #99).
+    /// - `PlayerAborted`: nein, der Spieler wollte es so.
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
             AbortReason::Interrupted
             | AbortReason::ShopClosing
             | AbortReason::OrderCancelled
-            | AbortReason::CallWithdrawn => false,
+            | AbortReason::CallWithdrawn
+            | AbortReason::PlayerAborted => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -495,6 +501,7 @@ impl TaskEvents {
 
 pub(crate) fn emit(world: &mut World, agent: AgentId, task: &CurrentTask, kind: TaskEventKind) {
     let at = world.resource::<Clock>().now;
+    crate::player::note_task_event(world, agent, task, &kind);
     world.resource_mut::<TaskEvents>().push(TaskEvent {
         at,
         agent,
@@ -1528,6 +1535,7 @@ fn start_at_target(
         Some(&target.slot),
         InteractionContext {
             from_queue,
+            mode: crate::player::auto_mode(world, entity),
             ..InteractionContext::npc(true, task.is_staff)
         },
     )
@@ -1651,7 +1659,8 @@ fn await_partners(
 /// Eine Mehrpersonen-Interaktion hat begonnen (`objects::start_or_join`):
 /// Die wartenden Mitglieder `partners` wechseln in die Interaktion bis
 /// `ends_at`, jedes mit genau einem `Arrived`, und werden zu ihrem Ende
-/// geweckt. Mitglieder ohne Task (Spieler) haben nur ihre `ActiveInteraction`.
+/// geweckt. Mitglieder ohne Task (nur in Tests) haben nur ihre
+/// `ActiveInteraction`.
 pub(crate) fn joint_started(world: &mut World, partners: &[(AgentId, Entity)], ends_at: SimTime) {
     let now = world.resource::<Clock>().now;
     for &(id, entity) in partners {
@@ -2115,7 +2124,7 @@ fn continue_from(
 
 /// Abschluss einer Interaktion (aus `advance_interactions`): Schritt beenden
 /// und im selben Tick den nächsten beginnen; nach dem letzten Schritt endet
-/// der Task. Ohne Task (Spieler) nur Neuwahl im Folgetick.
+/// der Task. Ohne Task (nur in Tests) nur Neuwahl im Folgetick.
 ///
 /// `outcome` trägt genommene und bezahlte Posten zum Schritt (Issue #49);
 /// alle Aufrufer außer dem Abschluss mit Waren übergeben den Standardwert.
@@ -2147,7 +2156,7 @@ pub(crate) fn finish_interaction(
 /// Waren-Plan geht nicht mehr auf oder die Buchung wurde abgelehnt. Mit Task
 /// bricht er mit `reason` ab ([`abort_task`]: Interaktion ohne
 /// Abschlusseffekte beenden, offene Kompensationen, Malus, Joint verlassen).
-/// Ohne Task (Spieler) endet nur die Interaktion, ohne Ereignis; der Agent
+/// Ohne Task (nur in Tests) endet nur die Interaktion, ohne Ereignis; der Agent
 /// wählt im Folgetick neu.
 pub(crate) fn fail_interaction(
     world: &mut World,
