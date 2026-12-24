@@ -184,7 +184,8 @@ pub fn stow_slot(
 /// Rest eines verbrauchten Stücks `good` (`GoodsDef::remains`): ein Stück am
 /// selben Ort `at` mit demselben Eigentümer. Einzige Stelle, an der Reste
 /// entstehen; gehört im selben Batch hinter das `Consume`. Dass der Rest
-/// dort passt, sichert die Ladeprüfung (nie größer als das Original).
+/// dort passt, sichert die Ladeprüfung (nie größer als das Original, nach
+/// `Bulky` wieder `Bulky`).
 pub(crate) fn remains_change(
     good: &str,
     owner: Option<&AccountId>,

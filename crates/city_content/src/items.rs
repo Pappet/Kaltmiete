@@ -1,5 +1,5 @@
 //! Gegenstände in der Welt: Größe, Behälter und ihre Ladeprüfungen (Issue
-//! #79, Umsetzungsplan 2.15).
+//! #79, Notiz 0046).
 //!
 //! Der Warentyp selbst steht in [`GoodsDef`](crate::GoodsDef); wo ein
 //! Gegenstand liegt und wem er gehört, ist Zustand der Simulation
@@ -192,8 +192,9 @@ fn check_portions(registry: &Registry, issues: &mut Issues) {
     }
 }
 
-/// `remains` nennt einen bekannten Typ mit Größe, der höchstens so groß ist
-/// wie das Original, und bildet keinen Kreis.
+/// `remains` nennt einen bekannten Typ mit Größe, der auf den Platz des
+/// Originals passt, und bildet keinen Kreis. Dafür ist er höchstens so groß;
+/// beide Hände trägt nur `Bulky`, dort muss es auch der Rest sein.
 fn check_remains(registry: &Registry, issues: &mut Issues) {
     for good in registry.goods.values() {
         let Some(rest) = &good.remains else {
@@ -232,6 +233,13 @@ fn check_remains(registry: &Registry, issues: &mut Issues) {
             (Some(size), Some(rest_size)) if rest_size > size => push(
                 Rule::Schema,
                 format!("der Rest `{rest}` ({rest_size:?}) ist größer als das Original ({size:?})"),
+            ),
+            (Some(ItemSize::Bulky), Some(rest_size)) if rest_size != ItemSize::Bulky => push(
+                Rule::Schema,
+                format!(
+                    "der Rest `{rest}` ({rest_size:?}) kann nicht in beiden Händen bleiben; \
+                     nach Bulky muss auch er Bulky sein"
+                ),
             ),
             _ => {}
         }
@@ -405,7 +413,7 @@ mod tests {
     /// Originals.
     #[test]
     fn remains_must_exist_and_fit() {
-        use ItemSize::{Medium, Small};
+        use ItemSize::{Bulky, Large, Medium, Small};
         let rest = |size| good("rest", size, None);
         let cases = [
             (
@@ -424,14 +432,24 @@ mod tests {
                 vec![good("full", Some(Small), Some("rest")), rest(Some(Medium))],
                 "der Rest `rest` (Medium) ist größer als das Original (Small)",
             ),
+            (
+                vec![good("full", Some(Bulky), Some("rest")), rest(Some(Small))],
+                "der Rest `rest` (Small) kann nicht in beiden Händen bleiben",
+            ),
+            (
+                vec![good("full", Some(Bulky), Some("rest")), rest(Some(Large))],
+                "der Rest `rest` (Large) kann nicht in beiden Händen bleiben",
+            ),
         ];
         for (goods, text) in cases {
             let found = findings(&with_goods(&goods.concat()));
             assert_eq!(found.len(), 1, "{found:#?}");
             assert!(found[0].contains(text), "{found:#?}");
         }
-        let fits = [good("full", Some(Medium), Some("rest")), rest(Some(Medium))];
-        assert_eq!(findings(&with_goods(&fits.concat())), Vec::<String>::new());
+        for (full, size) in [(Medium, Medium), (Large, Small), (Bulky, Bulky)] {
+            let fits = [good("full", Some(full), Some("rest")), rest(Some(size))];
+            assert_eq!(findings(&with_goods(&fits.concat())), Vec::<String>::new());
+        }
     }
 
     /// Vorratskauf und Tafel tragen viele Stück in einem Posten; mit einer
@@ -452,7 +470,7 @@ mod tests {
         }
     }
 
-    /// Die sechs Interaktionen des Contents (Entwurf 3.4). `item.pick_up` ist
+    /// Die sechs Interaktionen des Contents (Notiz 0046). `item.pick_up` ist
     /// keine Mahlzeit (Tag `eat`: Der Report zählte jede Ankunft) und gehört
     /// nicht zur Morgenroutine (Tag `morning`: +20 im Block, Aufheben schlüge
     /// die Dusche); `shop` gäbe ihm eine Vorliebe.
