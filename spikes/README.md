@@ -6,7 +6,7 @@ in die passende Crate.
 
 | Spike | Frage | Ergebnis |
 | --- | --- | --- |
-| Raum-Zeit-Skala | 1:10, 1:12 oder 1:15 bei gleichem Tempo in Spielzeit? | vorerst 1:15 (Notiz 0038), mit Animationen noch einmal ansehen |
+| Raum-Zeit-Skala | 1:10, 1:12 oder 1:15 bei gleichem Tempo in Spielzeit? | vorerst 1:15 (Notiz 0038), mit Animationen bestätigt (Notiz 0054) |
 | Navigation | Welches Backend erfüllt deterministischen Kachel-Neuaufbau? | offen |
 | Blender-Import | Kommen alle Custom Properties über glTF `extras` an? | offen |
 | First-Person | Kinematischer Controller mit Avian 3D, Treppen, Türen, Raycast | offen |

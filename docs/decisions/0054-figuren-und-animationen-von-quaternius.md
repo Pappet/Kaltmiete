@@ -75,8 +75,9 @@ Spiel.
 
 - Es fehlen alte Menschen und Bäcker-Kleidung. Haut, Haare und Kleidung sind
   einfarbige, benannte Materialien und lassen sich umfärben.
-- Vor Phase 3b zu klären: Wirkt das Gehen bei 1,875 m/s zu hastig? Notiz 0038 wollte
-  das Tempo mit Animationen ohnehin noch einmal ansehen.
+- Das Gehtempo bleibt vorerst bei 1,875 m/s. Notiz 0038 wollte es mit Animationen noch
+  einmal ansehen; Urteil von Peter (2026-12-24): „Tempo sieht gut aus. Lassen wir
+  erst mal so.“
 - In Phase 3b zu messen: Bildrate mit 30 Figuren. Falls nötig, Materialien je Figur zu
   einem zusammenfassen.
 - Git LFS ist auf Peters Notebook nicht installiert. Die Figuren sind deshalb nicht
