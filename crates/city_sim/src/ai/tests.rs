@@ -325,10 +325,13 @@ fn selection_shares_explain_the_roll() {
         for d in &sim.decision_log(entity).unwrap().entries {
             let shares = d.selection_shares();
             assert_eq!(shares.len(), d.candidates.len());
-            let (Some(chosen), Some(roll)) = (d.chosen, d.roll) else {
+            let Some(roll) = d.roll else {
                 assert!(shares.iter().all(|&s| s == 0.0), "{d:?}");
                 continue;
             };
+            let picked = d.chosen_candidate().or(d.awaited_candidate());
+            let picked = picked.expect("Wurf ohne Wahl");
+            let chosen = d.candidates.iter().position(|c| c == picked).unwrap();
             assert!(
                 (shares.iter().sum::<f64>() - 1.0).abs() < 1e-9,
                 "{shares:?}"
@@ -1543,15 +1546,33 @@ fn chosen_at(sim: &SimWorld, agent: Entity, at: SimTime) -> Option<String> {
 /// Montag 08:00: Rentner mit voller Blase im Wohnraum, sonst zufrieden,
 /// Mitbewohner bei `guest_at`, eine Toilette im Bad.
 fn retiree_with_toilet(guest_at: &str) -> (SimWorld, Entity, Entity, Entity) {
-    let (mut sim, retiree, _) = retiree_with_shower(SimTime::at(0, 8, 0));
-    let bath = place(&sim, "apt_1_bath");
-    let toilet = sim.spawn_object(ObjectId(3), "toilet", bath).unwrap();
+    retiree_with_toilet_at(SimTime::at(0, 8, 0), guest_at, "apt_1_bath")
+}
+
+/// [`retiree_with_toilet`] um `now`, die Toilette in `toilet_at`.
+fn retiree_with_toilet_at(
+    now: SimTime,
+    guest_at: &str,
+    toilet_at: &str,
+) -> (SimWorld, Entity, Entity, Entity) {
+    let (mut sim, retiree, _) = retiree_with_shower(now);
+    let room = place(&sim, toilet_at);
+    let toilet = sim.spawn_object(ObjectId(3), "toilet", room).unwrap();
     let flatmate = sim.spawn_agent(AgentId(2));
     let (at, known) = (place(&sim, guest_at), home_known(&sim));
     sim.place_agent(flatmate, at, known);
     set_needs(&mut sim, retiree, &[("bladder", 14.0), ("hygiene", 99.0)]);
     set_needs(&mut sim, flatmate, &[("bladder", 14.0)]);
     (sim, retiree, flatmate, toilet)
+}
+
+/// Der Bewohner ist im Wohnraum und kennt außerdem `other`.
+fn knows(sim: &mut SimWorld, agent: Entity, other: &str) -> PlaceId {
+    let (living, other) = (place(sim, "apt_1_living"), place(sim, other));
+    let mut known = home_known(sim);
+    known.permanent.push(other);
+    sim.place_agent(agent, living, known);
+    other
 }
 
 /// Issue #190 (Notiz 0022): Ist in der Morgenroutine die Toilette belegt und
@@ -1593,6 +1614,54 @@ fn reserved_morning_toilet_is_awaited() {
     sim.run_until(busy_until + 2, true);
     let chosen = chosen_at(&sim, retiree, busy_until + 1);
     assert_eq!(chosen.as_deref(), Some("toilet.use"));
+}
+
+/// Issue #190: Geweckt wird nur in der Morgenroutine und nur für ein Objekt im
+/// selben Haus. Eine belegte Toilette am Nachmittag oder an einem entfernten
+/// Ort lässt die übliche Untätigkeit.
+#[test]
+fn busy_slot_wakes_only_in_the_morning_and_at_home() {
+    for (now, room) in [
+        (SimTime::at(0, 14, 0), "apt_1_bath"),
+        (SimTime::at(0, 8, 0), "street_main"),
+    ] {
+        let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet_at(now, room, room);
+        knows(&mut sim, retiree, "street_main");
+        assert!(candidate_ids(&sim, AgentId(1)).contains(&"toilet.use".to_owned()));
+        let ticks = 4 * SimTime::TICKS_PER_MINUTE;
+        occupy(&mut sim, flatmate, toilet, "toilet.use", ticks);
+        decide_now(&mut sim, retiree);
+        let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+        assert_eq!(first.outcome, DecisionOutcome::Idle, "{room}: {first:?}");
+        let idle = IDLE_MINUTES.0 * SimTime::TICKS_PER_MINUTE;
+        assert!(first.next_wake >= now + idle, "{room}: {first:?}");
+    }
+}
+
+/// Issue #190: Gewartet wird nur für [`PRE_SHIFT_NEEDS`]. Ein kurz belegtes
+/// Sofa ersetzt das freie an einem anderen Ort nicht, eine Toilette schon.
+#[test]
+fn busy_sofa_does_not_replace_a_free_one_elsewhere() {
+    let (mut sim, retiree, flatmate, toilet) =
+        retiree_with_toilet_at(SimTime::at(0, 14, 0), "apt_1_bath", "apt_1_bath");
+    let bakery = knows(&mut sim, retiree, "bakery_floor");
+    let living = place(&sim, "apt_1_living");
+    let sofa = sim.spawn_object(ObjectId(4), "sofa", living).unwrap();
+    sim.spawn_object(ObjectId(5), "sofa", bakery).unwrap();
+    sim.spawn_object(ObjectId(6), "toilet", bakery).unwrap();
+    let needs = [("bladder", 14.0), ("comfort", 1.0), ("fun", 1.0)];
+    set_needs(&mut sim, retiree, &needs);
+    let guest = sim.spawn_agent(AgentId(3));
+    sim.place_agent(guest, living, KnownPlaces::default());
+    occupy(&mut sim, flatmate, toilet, "toilet.use", 60);
+    occupy(&mut sim, guest, sofa, "sofa.relax", 60);
+    let offered = |task: &str| -> Vec<(PlaceId, bool)> {
+        let all = candidates_for_test(sim.world(), AgentId(1));
+        let of_task = all.iter().filter(|c| c.task_id == task && c.total > 0.0);
+        of_task.map(|c| (c.place, c.free_at.is_some())).collect()
+    };
+    assert_eq!(offered("sofa.relax"), [(bakery, false)]);
+    assert_eq!(offered("toilet.use"), [(place(&sim, "apt_1_bath"), true)]);
 }
 
 /// Issue #190: Warten zwei auf dieselbe Toilette, bekommt sie einer nach dem
@@ -1682,10 +1751,12 @@ fn craftsman_waits_at_home_instead_of_driving_to_the_workshop() {
         ("thirst", "faucet", "faucet.drink"),
         ("bladder", "toilet", "toilet.use"),
     ] {
-        for (busy, broken, drives) in [
-            (Some(4 * minute + 13), false, false),
-            (Some(50 * minute), false, true),
-            (None, true, true),
+        // Nur reserviert: Der andere ist noch auf dem Weg dorthin.
+        for (busy, reserved, broken, drives) in [
+            (Some(4 * minute + 13), false, false, false),
+            (None, true, false, false),
+            (Some(50 * minute), false, false, true),
+            (None, false, true, true),
         ] {
             let mut sim = SimWorld::new(1, &registry());
             sim.set_decision_logging(true);
@@ -1711,12 +1782,25 @@ fn craftsman_waits_at_home_instead_of_driving_to_the_workshop() {
             let room = sim.world().get::<SmartObject>(object).unwrap().place;
             let guest = sim.spawn_agent(AgentId(1));
             sim.place_agent(guest, room, KnownPlaces::default());
-            let busy_until = busy.map(|t| occupy(&mut sim, guest, object, task, t));
+            let mut busy_until = busy.map(|t| occupy(&mut sim, guest, object, task, t));
+            if reserved {
+                let (stairs, mut known) = (place(&sim, "a_stairs_0"), KnownPlaces::default());
+                known.home = Some(home);
+                sim.place_agent(guest, stairs, known);
+                set_needs(&mut sim, guest, &[(need, 14.0)]);
+                let (c, outcome) =
+                    begin_candidate_for_test(sim.world_mut(), AgentId(1), task).unwrap();
+                let DecisionOutcome::Travelling { arrival } = outcome else {
+                    panic!("{outcome:?}");
+                };
+                assert_eq!(c.place, room);
+                busy_until = Some(arrival);
+            }
             if broken {
                 let mut state = sim.world_mut().get_mut::<ObjectState>(object).unwrap();
                 state.set_flag("broken", true);
             }
-            let case = format!("{task}, belegt {busy:?}, kaputt {broken}");
+            let case = format!("{task}, belegt {busy:?}, reserviert {reserved}, kaputt {broken}");
             let shop = place(&sim, "craft_shop");
             let offered = candidates_for_test(sim.world(), id);
             let offered = offered.iter().filter(|c| c.task_id == task);
@@ -1733,6 +1817,11 @@ fn craftsman_waits_at_home_instead_of_driving_to_the_workshop() {
             let first = sim.decision_log(craftsman).unwrap().latest().unwrap();
             assert_eq!(first.outcome, DecisionOutcome::Idle, "{case}: {first:?}");
             assert_eq!(first.next_wake, free, "{case}");
+            let awaited = first.awaited_candidate().map(|c| c.task_id.as_str());
+            assert_eq!(awaited, Some(task), "{case}");
+            if reserved {
+                continue;
+            }
             sim.run_until(free + 1, true);
             let chosen = sim.world().get::<CurrentTask>(craftsman).unwrap();
             assert_eq!((chosen.task_id.as_str(), chosen.place), (task, room));

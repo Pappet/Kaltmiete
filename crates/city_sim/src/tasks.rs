@@ -446,8 +446,8 @@ pub(crate) struct SelectedObject {
     pub target: StepTarget,
     pub place: PlaceId,
     pub route_ticks: u64,
-    /// Kein passendes Objekt ist frei; dieses wird es als erstes
-    /// ([`slot_free_for`]). Nur zum Warten, nicht zum Beginnen.
+    /// Kein passendes Objekt ist frei; bei diesem lohnt der neue Blick als
+    /// erstes ([`slot_free_for`]). Nur zum Warten, nicht zum Beginnen.
     pub free_at: Option<SimTime>,
 }
 

@@ -5,8 +5,8 @@ use city_content::{Registry, ScenarioDef, ScenarioIntent};
 use city_core::{ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::{
-    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats, PlanBlock,
-    SimWorld, Stuck, StuckKind,
+    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, Decision, DecisionOutcome,
+    LodLevel, NavStats, PlanBlock, SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
 
@@ -129,6 +129,26 @@ fn gantt_rows_split_travel_interaction_and_days() {
             (545.0, 570.0, BarKind::Running)
         ]
     );
+}
+
+/// Issue #190: Wer auf ein belegtes Objekt wartet, steht nicht als „nichts zu
+/// tun“ im Monitor.
+#[test]
+fn waiting_for_a_busy_object_is_named() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(0, 12, 0));
+    let mut decisions = history.agents.values().flat_map(|a| &a.decisions);
+    let picked = |d: &&Decision| d.chosen.is_some() && d.roll.is_some();
+    let mut d = decisions.find(picked).expect("Wahl mit Wurf").clone();
+    let chosen = d.chosen.take().unwrap();
+    d.outcome = DecisionOutcome::Idle;
+    d.next_wake = SimTime::at(0, 9, 17);
+    assert_eq!(outcome_text(&d), "nichts zu tun");
+    d.candidates[chosen].free_at = Some(d.next_wake);
+    let id = d.candidates[chosen].interaction_id.clone();
+    assert_eq!(outcome_text(&d), format!("{id}: belegt, wartet bis 09:17"));
 }
 
 /// Abnahme #16 und Gate M1: Jede aufgezeichnete Entscheidung lässt sich mit

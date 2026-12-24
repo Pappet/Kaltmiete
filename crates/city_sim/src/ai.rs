@@ -448,8 +448,10 @@ pub struct CandidateScore {
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
     pub event: Option<CallKey>,
-    /// Nur der Slot fehlt noch; ab dann ist er frei (`tasks::slot_free_for`).
-    /// Fällt die Wahl darauf, wartet der Agent bis dahin (`await_busy`).
+    /// Nur der Slot fehlt noch; ab dann lohnt ein neuer Blick
+    /// (`tasks::slot_free_for`): Ist er belegt, ist er dann frei; ist er
+    /// reserviert, steht dann fest, wann er es wird. Fällt die Wahl darauf,
+    /// wartet der Agent bis dahin (`await_busy`).
     pub free_at: Option<SimTime>,
 }
 
@@ -508,6 +510,17 @@ pub struct Decision {
 impl Decision {
     pub fn chosen_candidate(&self) -> Option<&CandidateScore> {
         self.chosen.and_then(|i| self.candidates.get(i))
+    }
+
+    /// Kandidat, auf den der Wurf fiel, dessen Slot aber noch nicht frei ist
+    /// ([`CandidateScore::free_at`]): Der Agent wartet untätig darauf.
+    pub fn awaited_candidate(&self) -> Option<&CandidateScore> {
+        // Der Auswahlpool steht vollständig im Protokoll.
+        const { assert!(TOP_CANDIDATES <= LOG_TOP) };
+        let roll = self.roll.filter(|_| self.chosen.is_none())?;
+        let pool = selection_pool(&self.candidates);
+        let picked = (!pool.is_empty()).then(|| weighted_pick(&self.candidates, &pool, roll))?;
+        Some(&self.candidates[picked]).filter(|c| c.free_at.is_some())
     }
 
     /// Anteil jedes protokollierten Kandidaten an der gewichteten Auswahl
@@ -1773,6 +1786,8 @@ fn score_agent(
 /// - Der Agent könnte zum selben Zweck woandershin gehen, wäre aber nicht
 ///   später am Ziel, wenn er erst hier wartet, bis der Slot frei ist: Dann
 ///   ersetzt der belegte Kandidat die entfernten (Issue #190, Notiz 0028).
+///   Bei einer Reservierung zählt dafür die Ankunft des anderen; danach sieht
+///   der Agent neu nach und vergleicht mit dem dann bekannten Ende.
 ///   Niemand fährt 27 Minuten zur Toilette der Werkstatt, weil die eigene noch
 ///   zwei Minuten belegt ist.
 /// - In der Morgenroutine weckt das früheste solche Objekt im selben Haus
@@ -1951,8 +1966,8 @@ struct TaskEstimate {
     /// `ObjectFlag(obj, "broken", false)` endet dann dort statt nach dem
     /// vollen Zeitlimit.
     order_ready: Option<(ObjectId, SimTime)>,
-    /// Einem Schritt fehlt nur der freie Slot; ab dann sind alle frei
-    /// ([`CandidateScore::free_at`]).
+    /// Einem Schritt fehlt nur der freie Slot; der späteste neue Blick aller
+    /// Schritte ([`CandidateScore::free_at`]).
     free_at: Option<SimTime>,
 }
 
@@ -2379,7 +2394,8 @@ fn estimate_step(
             for alt in alternatives {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
-                // Auf eine belegte Alternative wird nicht gewartet.
+                // Auf eine belegte Alternative wird nicht gewartet; wird ein
+                // früherer Schritt erst später frei, stört sie nicht.
                 if estimate_step(view, places, world, alt, &mut b, &mut e, false, depth).is_some()
                     && e.free_at == est.free_at
                 {
