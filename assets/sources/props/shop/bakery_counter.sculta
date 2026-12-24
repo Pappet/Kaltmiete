@@ -74,7 +74,7 @@ loaves = [
 ] | mat("bread_crust", color=(0.68, 0.42, 0.18), roughness=0.78)
 
 rolls = [
-    sphere(0.042, segs=14, rings=10)
+    sphere(0.042, segs=8, rings=6)
     | scale(1.15, 0.95, 0.72)
     | move(-0.16 + (i % 4) * 0.12, -0.20 + floor(i / 4) * 0.11, counter_h + 0.064)
     for i in range(12)
