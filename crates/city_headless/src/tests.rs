@@ -4444,7 +4444,7 @@ fn rent_metrics_match_counters() {
     assert!(cents(|r| r.written_off).is_positive());
 
     // Bestände am letzten Tag: `c_flat_3` stand schon vorher leer.
-    let last = days().last().unwrap();
+    let last = &report.days.last().unwrap().rent;
     assert_eq!(last.vacant, 1 + ended);
     let deposit = Money::from_euros(144);
     assert_eq!(last.deposits, deposit.times(contracts_total - ended as u32));
