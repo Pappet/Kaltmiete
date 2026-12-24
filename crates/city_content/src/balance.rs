@@ -55,8 +55,7 @@ pub struct BalanceDef {
     /// (2.8, Issue #54, Notiz 0028).
     #[serde(default)]
     pub maintenance: MaintenanceBalance,
-    /// Gegenstände in der Welt: Taschen, Räumfrist, Obergrenzen (2.15, Issue
-    /// #79).
+    /// Gegenstände in der Welt: Taschen, Räumfrist, Obergrenzen (Issue #79).
     #[serde(default)]
     pub items: ItemsBalance,
 }
@@ -402,7 +401,7 @@ impl BusinessBalance {
 
 /// Abschnitt „Waren“ (2.3, Issue #49). Seit Issue #51 leer: Bestand kommt
 /// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
-/// ausverkauft. Die Tragkapazität steht im Abschnitt `items` (2.15).
+/// ausverkauft. Die Tragkapazität steht im Abschnitt `items`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GoodsBalance {}

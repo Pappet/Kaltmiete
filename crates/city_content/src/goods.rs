@@ -23,8 +23,8 @@ pub const PAID_GOODS_TAG: &str = "paid_goods";
 /// Die vom Status abgeleiteten Tags.
 pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 
-/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Das Pfand (2.15,
-/// Teil B) kommt mit `#[serde(default)]` dazu.
+/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Das Pfand
+/// (Issue #79) kommt mit `#[serde(default)]` dazu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Good")]
 pub struct GoodsDef {
@@ -50,7 +50,7 @@ pub struct GoodsDef {
     /// Warentyp, der nach dem Verbrauch eines Stücks übrig bleibt.
     #[serde(default)]
     pub remains: Option<String>,
-    /// Modell für die Darstellung (3.12); ohne Wirkung in der Simulation.
+    /// Modell für die Darstellung; ohne Wirkung in der Simulation.
     #[serde(default)]
     pub model: Option<String>,
 }

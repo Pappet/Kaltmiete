@@ -205,7 +205,7 @@ Balance(
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
     ),
-    // Abschnitt Gegenstände in der Welt (2.15, Issue #79).
+    // Abschnitt Gegenstände in der Welt (Issue #79).
     items: (
         // Volumen der Tasche; mit Rollen-Ausrüstung (`gear_bag`) größer.
         bag_volume: 6,

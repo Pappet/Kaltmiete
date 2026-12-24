@@ -57,7 +57,9 @@ für Tick, Enum-Varianten werden nur angehängt.
   es passt, sonst eine freie Hand, die rechte zuerst. Das gilt auch für alle
   Warenwege aus 0025 bis 0028. Bezahlen ändert den Platz nicht.
 - Ware mit `remains` hinterlässt beim Verzehr einen Rest am selben Platz mit
-  demselben Eigentümer. Die Ladeprüfung lehnt Kreise und zu große Reste ab.
+  demselben Eigentümer. Die Ladeprüfung lehnt Kreise ab und Reste, die dort
+  nicht hinpassen: größer als das Original, oder kleiner als `Bulky` nach
+  `Bulky` (beide Hände tragen nur `Bulky`).
 
 **Vertrag.** Sechs Interaktionen, die auf einen Gegenstand statt auf einen Slot
 wirken, jede auf ein Stück:
@@ -186,12 +188,24 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   Gegenstand. Tagesabläufe und Kennzahlen sind gegenüber dem Stand davor
   gleich, der Report hat nur neue Zeilen mit 0. Die Zustands-Hashes haben sich
   einmal geändert, weil der Werkzeugkasten jetzt in der Hand steht.
-- **Kein neuer gespeicherter Typ.** Dazu kommen der Ort `Loose`, die
-  Handplätze, Reservierungen von Gegenständen und das Feld `item` an Ziel und
-  laufender Interaktion. Raumindex und Tragkapazität sind abgeleitet und beim
-  Laden neu aufzubauen. Die Stadtreinigung hat keinen eigenen Zustand.
+- **Neuer gespeicherter Zustand (Notiz 0051):** keine neue Komponente oder
+  Ressource, aber in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die
+  Handplätze, der Schlüssel `ReservationKey` (Slot oder Gegenstand) und das
+  Feld `item` an Ziel und laufender Interaktion; ihr Objekt ist bei losen und
+  getragenen Gegenständen `ObjectId::NONE`. Raumindex und `CarryCapacity` sind
+  abgeleitet und beim Laden neu aufzubauen, `ItemRules` ist Content. Die
+  Stadtreinigung hat keinen eigenen Zustand.
 - **Nie Geräumtes:** Herrenloses drinnen bleibt bis zur Obergrenze liegen, in
   privaten Räumen für immer (Frage 4).
+- **Ablegen als Schritt einer Aufgabe:** Heute legt keine Aufgabe etwas ab.
+  Legt später eine draußen etwas mit `item.put_down` ab, ist es sofort wieder
+  ein Kandidat zum Heimholen. Sie braucht dann `item.discard` oder eine
+  Sperrzeit ab `since`. Weil Heimgeholtes in der Tasche bleibt (Frage 11),
+  füllt sie sich, sobald viel verloren geht; ein Schritt „zu Hause ablegen“
+  gehört deshalb zum Pfand.
+- **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
+  Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
+  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
 - **Teil B** nutzt `remains`, Behälter mit `public`, die Abgänge „Entsorgung“
   und „Großhandel“, `drop_pose` mit einem Strom des Kiosks und hängt das Leeren
   der Mülleimer an die Stadtreinigung.

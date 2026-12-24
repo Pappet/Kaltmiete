@@ -1,4 +1,4 @@
-//! Abschnitt „Gegenstände“ von `balance.ron` (2.15, Issue #79): Taschen,
+//! Abschnitt „Gegenstände“ von `balance.ron` (Issue #79): Taschen,
 //! Räumfrist und Obergrenzen loser Gegenstände.
 
 use crate::registry::ContentError;
