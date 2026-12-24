@@ -82,7 +82,7 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
       - name: Szenario „Heizung Reparatur“ (Issue #54)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
-      - name: Mängel-Szenarien (Issue #54, Seeds 1–3)
+      - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
         run: cargo test --release -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte)
         run: cargo test --release -p city_headless --test spieler
