@@ -30,7 +30,7 @@ und Taste `M` wirken wie bei den Quadern.
 - **Schatten werfen grobe Formen**, nicht die Modelle: je Stockwerk ein Mesh, in dem
   Ecken innerhalb von 5 cm zusammenfallen und das nur die Sonne sieht. Bevy zeichnet
   alles, was Schatten wirft, für jede der zwei Stufen der Schattenkarte noch einmal; mit
-  den Modellen selbst waren das 80 % aller Dreiecke. Im Bild ist der Unterschied kaum zu
+  den Modellen selbst waren das im Treppenhaus 80 % aller Möbeldreiecke. Im Bild ist der Unterschied kaum zu
   finden (Serie „Möbelmodelle“: höchstens 0,3 % der Bildpunkte, an Schattenkanten).
 
 **2. Nur Ansicht.** Simulation, Content, Grundflächen und Kollider bleiben, wie sie
@@ -130,3 +130,5 @@ sagt das nichts.
 4. **Messung mit Kästen zählt nicht für das Gate?** Vorläufig ja.
 5. **Unsichtbare Kanten** in First-Person an Dusche, Wartehäuschen und Stehtisch:
    eigenes Issue? Empfehlung: ja, erst ansehen, ob es stört.
+6. **Grobe Schatten** (Raster 5 cm), dünne Griffe und Rohre oft ohne Schatten? Vorläufig
+   ja; im Bild ist es kaum zu sehen.
