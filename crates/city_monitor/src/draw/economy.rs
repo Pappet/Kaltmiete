@@ -19,13 +19,13 @@ pub fn show(ui: &mut egui::Ui, view: &EconomyView, day: u64, total: &mut bool) {
     ui.add_space(8.0);
     card(ui, |ui| businesses(ui, &view.businesses));
     ui.add_space(8.0);
+    card(ui, |ui| owners(ui, &view.owners));
+    ui.add_space(8.0);
     ui.columns(2, |cols| {
-        card(&mut cols[0], |ui| owners(ui, &view.owners));
+        card(&mut cols[0], |ui| households(ui, &view.households));
         if !view.other_accounts.is_empty() {
-            cols[0].add_space(8.0);
-            card(&mut cols[0], |ui| other_accounts(ui, &view.other_accounts));
+            card(&mut cols[1], |ui| other_accounts(ui, &view.other_accounts));
         }
-        card(&mut cols[1], |ui| households(ui, &view.households));
     });
     if !view.rejected.is_empty() {
         ui.add_space(8.0);
@@ -220,27 +220,45 @@ fn stock(row: &mut TableRow, business: &BusinessRow) {
 }
 
 fn owners(ui: &mut egui::Ui, rows: &[OwnerRow]) {
-    const COLUMNS: [Column; 7] = [
-        Column::text("Eigentümer", 128.0),
+    // Buchungen ohne eigenen Posten gibt es bisher keine.
+    let with_other = rows.iter().any(|r| r.other != Money::ZERO);
+    let mut columns = vec![
+        Column::text("Eigentümer", 130.0),
         Column::text("Gebäude", 0.0),
-        Column::number("Stand", 90.0),
-        Column::number("Änderung", 80.0),
-        Column::number("Reparaturen", 80.0),
-        Column::number("Reserviert", 70.0),
-        Column::number("Mängel", 50.0),
+        Column::number("Stand", 100.0),
+        Column::number("Änderung", 100.0),
+        Column::number("Mieten", 100.0),
+        Column::number("Kaution", 100.0),
+        Column::number("Nebenkosten", 100.0),
+        Column::number("Reparaturen", 100.0),
     ];
+    if with_other {
+        columns.push(Column::number("Übrige", 100.0));
+    }
+    columns.extend([
+        Column::number("Reserviert", 80.0),
+        Column::number("Mängel", 50.0),
+    ]);
     heading(
         ui,
         &format!("Eigentümer · {} · Reserviert und Mängel: jetzt", rows.len()),
     );
-    let mut table = Table::new(ui, &COLUMNS);
+    let mut table = Table::new(ui, &columns);
     for owner in rows {
         table.row(ui, |row| {
             row.mono(&owner.key, tokens::ON_SURFACE);
             row.muted(owner.buildings.join(", "));
             balance(row, owner.balance);
             change(row, owner.change);
-            amount_or_dash(row, owner.repairs, format!("-{}", owner.repairs));
+            for amount in [owner.rent, owner.deposits_kept] {
+                amount_or_dash(row, amount, amount.to_string());
+            }
+            for amount in [owner.utilities, owner.repairs] {
+                amount_or_dash(row, amount, format!("-{amount}"));
+            }
+            if with_other {
+                change(row, owner.other);
+            }
             amount_or_dash(row, owner.committed, owner.committed.to_string());
             match owner.open_defects {
                 0 => row.mono("–", tokens::ON_SURFACE_VARIANT),

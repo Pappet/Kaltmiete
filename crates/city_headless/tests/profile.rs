@@ -59,6 +59,7 @@ fn profile_keeps_the_simulation() {
         "system rent_tick",
         "system business_tick",
         "system household_tick",
+        "system satisfaction_tick",
     ] {
         assert_eq!(stats.get(key).map(|s| s.count), Some(runs), "{key}");
     }

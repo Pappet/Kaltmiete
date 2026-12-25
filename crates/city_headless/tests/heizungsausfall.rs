@@ -23,8 +23,8 @@ use city_headless::{RunConfig, build_world, run};
 use city_sim::maintenance::{FailureOrigin, MaintenanceEvent, MaintenanceEventKind as Repair};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    BlockKind, BookingPurpose, DayPlans, Households, Location, Role, SimWorld, StatusEvent,
-    StatusEventKind as Status,
+    BlockKind, BookingPurpose, DayPlans, Households, Location, RentEvent, RentEventKind, Role,
+    SimWorld, StatusEvent, StatusEventKind as Status,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -38,6 +38,13 @@ const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
 /// Längste Erkältung: 96 h gezogen. Bei der Arbeit läuft die Zeit halb so schnell;
 /// mit höchstens 8,5 h Schicht am Tag (Pendler, Handwerker) sind es unter 5 Tage.
 const LONGEST: u64 = 5 * SimTime::TICKS_PER_DAY;
+/// So viele Spieltage nach dem Start sind im Haushalt des Handwerkers wieder alle
+/// gesund (Seeds 1–40: spätestens Tag 10, 12:00, Seeds 1–3: 11:00). Das ist knapp: Reißt
+/// die Grenze nach neuen Werten für die Erkältung, muss die Regel nicht kaputt sein.
+const HEALTHY_AGAIN: u64 = 10;
+/// Bis dahin hätte ein Haushalt gekündigt, dessen Heizung seit Tag 6 kaputt ist
+/// (Notiz 0047: 12 bis 13 Tage nach dem Ausfall).
+const NOTICE_WOULD_SHOW: u64 = 20;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -433,6 +440,8 @@ struct LateFailure {
     repaired: SimTime,
     status: Vec<StatusEvent>,
     lost_wages: usize,
+    /// Mietereignisse des ganzen Viertels.
+    rent: Vec<RentEvent>,
 }
 
 fn late_failure(seed: u64, radiator: &str, failure: SimTime, days: u64) -> LateFailure {
@@ -445,6 +454,7 @@ fn late_failure(seed: u64, radiator: &str, failure: SimTime, days: u64) -> LateF
     sim.run_until(failure, true);
     assert!(sim.fail_object_for_test(radiator));
     let mut status = Vec::new();
+    let mut rent = Vec::new();
     let mut repaired = None;
     loop {
         let next = sim.now() + SimTime::TICKS_PER_HOUR;
@@ -454,6 +464,7 @@ fn late_failure(seed: u64, radiator: &str, failure: SimTime, days: u64) -> LateF
         );
         sim.run_until(next, true);
         status.extend(sim.drain_status_events());
+        rent.extend(sim.drain_rent_events());
         for e in sim.drain_maintenance_events() {
             if matches!(e.kind, Repair::Repaired { object, .. } if object == radiator) {
                 repaired = Some(e.at);
@@ -469,6 +480,7 @@ fn late_failure(seed: u64, radiator: &str, failure: SimTime, days: u64) -> LateF
                 sim,
                 repaired,
                 status,
+                rent,
             };
         }
     }
@@ -480,36 +492,60 @@ fn role_of(sim: &SimWorld, agent: AgentId) -> Option<String> {
     world.get::<Role>(entity).map(|r| r.role_id.clone())
 }
 
-/// Fällt am Samstag die Heizung des einzigen Handwerkers aus, wird er krank, bevor
-/// er montags reparieren kann. Er wird trotz der Kälte gesund und repariert sie
-/// später; danach ist die ganze Wohnung gesund. Wann, ist Glückssache: Er kann in
-/// der Kälte mehrmals neu erkranken, und repariert wird erst, wenn eine Genesung
-/// günstig vor einer Schicht liegt. 60 Tage lassen dafür Luft (in 120 Läufen
-/// spätestens Tag 34); ein Dauerzustand fiele auch so auf.
+/// Fällt am Samstag die Heizung des einzigen Handwerkers aus, ist er bis Montag so
+/// krank, dass er sich sonst krankmelden würde. Mit dem Auftrag in der eigenen
+/// Wohnung geht er trotzdem zur Schicht und repariert sie am ersten Arbeitstag.
+/// Bliebe er zu Hause, würde er in der Kälte immer neu krank, sein Haushalt
+/// kündigte, und danach reparierte im Viertel niemand mehr (Notiz 0045, Frage 3).
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
 )]
-fn sick_craftsman_recovers_in_the_cold_and_repairs_his_own_heating() {
+fn sick_craftsman_repairs_his_own_heating_on_the_first_working_day() {
     for seed in 1..=3 {
-        let run = late_failure(seed, "a_flat_5_radiator", SimTime::at(5, 13, 0), 60);
+        let mut run = late_failure(
+            seed,
+            "a_flat_5_radiator",
+            SimTime::at(5, 13, 0),
+            HEALTHY_AGAIN,
+        );
         let colds = illnesses(&run.status);
         println!(
-            "Seed {seed}: Reparatur {}, {} Erkältungen",
+            "Seed {seed}: Reparatur {}, {} Erkältungen, alle gesund {}",
             at(run.repaired),
-            colds.len()
+            colds.len(),
+            at(run.sim.now())
         );
+        // Montag, Spieltag 8.
+        assert_eq!(run.repaired.day(), 7, "Seed {seed}");
         let craftsman: Vec<_> = colds
             .iter()
             .filter(|i| role_of(&run.sim, i.agent).as_deref() == Some("craftsman"))
             .collect();
         let first = craftsman.first().expect("kranker Handwerker");
-        assert!(!first.notes.is_empty(), "Seed {seed}: {first:?}");
-        assert!(first.to.unwrap() < run.repaired, "Seed {seed}: {first:?}");
+        assert!(first.from < SimTime::at(7, 0, 0), "Seed {seed}: {first:?}");
+        assert!(first.to.unwrap() > run.repaired, "Seed {seed}: {first:?}");
+        for (noted, ..) in craftsman.iter().flat_map(|i| &i.notes) {
+            assert!(*noted > run.repaired, "Seed {seed}: {craftsman:?}");
+        }
         for i in &colds {
             assert!(i.to.unwrap() <= i.from + LONGEST, "Seed {seed}: {i:?}");
         }
+        // Im ganzen Viertel kündigt niemand und zieht niemand aus.
+        run.sim
+            .run_until(SimTime::at(NOTICE_WOULD_SHOW, 0, 0), true);
+        run.rent.extend(run.sim.drain_rent_events());
+        let left = |e: &&RentEvent| {
+            matches!(
+                e.kind,
+                RentEventKind::NoticeByTenant { .. }
+                    | RentEventKind::Terminated { .. }
+                    | RentEventKind::Ended { .. }
+            )
+        };
+        let left: Vec<_> = run.rent.iter().filter(left).collect();
+        assert!(left.is_empty(), "Seed {seed}: {left:?}");
     }
 }
 

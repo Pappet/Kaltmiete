@@ -50,7 +50,8 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0044 | Tageslicht in der Ansicht | vorgeschlagen |
 | 0045 | Status-Effekte: Erkältung und Erschöpfung | vorgeschlagen |
 | 0046 | Gegenstände in der Welt und Pfand | vorgeschlagen |
-| 0049 | Monitor: Wirtschaft, Gebäude und Warnungen | vorgeschlagen |
+| 0047 | Zufriedenheit der Mieter, Mietminderung und Auszug | vorgeschlagen, zehn Punkte vorläufig |
+| 0049 | Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen | vorgeschlagen, zehn Punkte vorläufig |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
 | 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |

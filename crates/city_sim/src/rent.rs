@@ -16,11 +16,20 @@
 //! Rückstand, den er täglich um 08:00 nachzahlt. Die Nebenkosten führt der
 //! Eigentümer am Zahltag voll an den Versorger ab.
 //!
+//! Gemeldete Mängel an Pflichtobjekten mindern die Kaltmiete der nächsten
+//! Fälligkeit ([`reduction_for`], Issue #56). Fällig wird nur der geminderte
+//! Betrag; alte Rückstände bleiben, wie sie sind.
+//!
 //! Ein Rückstand durchläuft die Mahnstufen ([`DunningStage`]) nach Tagen seit
 //! der ersten offenen Fälligkeit: Mahnung, zweite Mahnung mit Säumnisgebühr,
 //! Kündigung. Der Vorgang endet nur, wenn der Rückstand vor der Kündigung ganz
 //! beglichen ist. Sonst folgt die Räumung: Der Haushalt zieht in die Außenwelt
 //! ([`move_out`]), und die Wohnung steht leer.
+//!
+//! Kündigen kann auch der Mieter ([`give_notice`], Issue #56), wenn er lange
+//! genug unzufrieden ist (`crate::satisfaction`). Gekündigt wird nur einmal: Wer
+//! zuerst kündigt, gilt. Bis zum Auszug laufen Miete, Mahnungen und Nachzahlung
+//! weiter.
 //!
 //! Jeder Vertrag endet in [`end_contract`]: Die Kaution deckt den Rückstand,
 //! was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter.
@@ -60,6 +69,8 @@ pub enum ContractStatus {
     Active,
     /// Vom Vermieter wegen Rückstands gekündigt, Räumung um `eviction_at` (1).
     Terminated { at: SimTime, eviction_at: SimTime },
+    /// Vom Mieter wegen Unzufriedenheit gekündigt, Auszug um `moves_out_at` (2).
+    NoticeByTenant { at: SimTime, moves_out_at: SimTime },
 }
 
 impl ContractStatus {
@@ -68,6 +79,7 @@ impl ContractStatus {
         match self {
             ContractStatus::Active => None,
             ContractStatus::Terminated { eviction_at, .. } => Some(*eviction_at),
+            ContractStatus::NoticeByTenant { moves_out_at, .. } => Some(*moves_out_at),
         }
     }
 
@@ -78,6 +90,11 @@ impl ContractStatus {
                 h.write_u64(1);
                 h.write_u64(at.ticks());
                 h.write_u64(eviction_at.ticks());
+            }
+            ContractStatus::NoticeByTenant { at, moves_out_at } => {
+                h.write_u64(2);
+                h.write_u64(at.ticks());
+                h.write_u64(moves_out_at.ticks());
             }
         }
     }
@@ -116,6 +133,8 @@ pub enum EndCause {
     Eviction,
     /// Das letzte Mitglied wurde ohne geordneten Auszug entfernt (1).
     Dissolved,
+    /// Auszug nach der Kündigung durch den Mieter (2).
+    TenantNotice,
 }
 
 impl EndCause {
@@ -123,6 +142,7 @@ impl EndCause {
         match self {
             EndCause::Eviction => 0,
             EndCause::Dissolved => 1,
+            EndCause::TenantNotice => 2,
         }
     }
 }
@@ -410,6 +430,12 @@ pub enum RentEventKind {
         refund: Money,
         written_off: Money,
     },
+    /// Kündigung durch den Mieter bei `satisfaction_milli` Tausendstelpunkten.
+    /// Kommt anders als die übrigen Ereignisse zwischen 04:00 und 05:15.
+    NoticeByTenant {
+        satisfaction_milli: u32,
+        moves_out_at: SimTime,
+    },
 }
 
 /// Zeitleiste der Mietverträge für Tests, Monitor und Report. Kennzahlen lesen
@@ -444,10 +470,10 @@ impl RentEvents {
 // Wochenmiete und Wohnkostenanteil
 // ---------------------------------------------------------------------------
 
-/// Minderung der Kaltmiete zur Fälligkeit `now`. Liest nur; die einzige Stelle,
-/// an der eine Minderung entsteht. Bis Issue #56 immer 0.
-pub fn reduction_for(_world: &World, _contract: &Contract, _now: SimTime) -> Money {
-    Money::ZERO
+/// Minderung der Kaltmiete zur Fälligkeit `now` für die sieben Kalendertage
+/// davor. Liest nur; die einzige Stelle, an der eine Minderung entsteht.
+pub fn reduction_for(world: &World, contract: &Contract, now: SimTime) -> Money {
+    crate::satisfaction::reduction::reduction(world, contract, now)
 }
 
 /// Belastung des Vertrags zur Fälligkeit `now`. Liest nur. Wohnkostenanteil und
@@ -542,6 +568,7 @@ fn move_out_due(world: &mut World, now: SimTime) {
     let cause = |contract: &Contract| match contract.status {
         ContractStatus::Active => None,
         ContractStatus::Terminated { .. } => Some(EndCause::Eviction),
+        ContractStatus::NoticeByTenant { .. } => Some(EndCause::TenantNotice),
     };
     let due: Vec<(HouseholdId, EndCause)> = world
         .resource::<Contracts>()
@@ -594,7 +621,8 @@ fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<House
 }
 
 /// Rückt jeden offenen Mahnvorgang um höchstens eine Stufe vor, nach ganzen
-/// Tagen seit der ersten offenen Fälligkeit.
+/// Tagen seit der ersten offenen Fälligkeit. Hat der Mieter schon gekündigt,
+/// bleibt es bei der zweiten Mahnung.
 fn advance_dunning(world: &mut World, now: SimTime) {
     let rules = world.resource::<RentRules>().rent;
     for id in contract_ids(world, |c| c.overdue_since.is_some()) {
@@ -626,7 +654,10 @@ fn advance_dunning(world: &mut World, now: SimTime) {
                     RentEventKind::SecondReminder { arrears, fee },
                 );
             }
-            DunningStage::SecondReminder if reached(rules.termination_after_days) => {
+            DunningStage::SecondReminder
+                if reached(rules.termination_after_days)
+                    && contract.status.moves_out_at().is_none() =>
+            {
                 let notice = u64::from(rules.eviction_after_days) * SimTime::TICKS_PER_DAY;
                 terminate(world, id, now + notice, now);
             }
@@ -653,6 +684,34 @@ pub(crate) fn terminate(world: &mut World, id: ContractId, eviction_at: SimTime,
         RentEventKind::Terminated {
             arrears,
             eviction_at,
+        },
+    );
+}
+
+/// Kündigung durch den Mieter mit der Zufriedenheit `satisfaction_milli`, die
+/// einzige Stelle, die `NoticeByTenant` setzt. Nur für einen ungekündigten
+/// Vertrag.
+pub(crate) fn give_notice(
+    world: &mut World,
+    id: ContractId,
+    moves_out_at: SimTime,
+    satisfaction_milli: u32,
+    now: SimTime,
+) {
+    debug_assert_eq!(moves_out_at.tick_of_day(), PAYDAY_OFFSET_TICKS);
+    let contract = contract_mut(world, id);
+    debug_assert_eq!(contract.status, ContractStatus::Active);
+    contract.status = ContractStatus::NoticeByTenant {
+        at: now,
+        moves_out_at,
+    };
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::NoticeByTenant {
+            satisfaction_milli,
+            moves_out_at,
         },
     );
 }
@@ -922,6 +981,7 @@ pub(crate) fn end_contract(
             written_off,
         },
     );
+    crate::satisfaction::forget(world, id);
 }
 
 // ---------------------------------------------------------------------------

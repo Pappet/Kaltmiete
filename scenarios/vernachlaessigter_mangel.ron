@@ -1,0 +1,38 @@
+// Szenario „Vernachlässigter Mangel“ (Issue #56, Notiz 0047): Die Heizung in
+// `c_flat_1` ist ab Start kaputt, der Eigentümer repariert nie. Die Miete wird
+// ab dem dritten Tag gemindert, die Zufriedenheit fällt unter 25, nach sieben
+// Bewertungen in Folge kündigt der Haushalt und zieht nach einer Woche aus.
+// 21 Tage: Gemessen fallen Kündigung und Auszug auf Tag 11 und 18 (0-basiert);
+// ganz ohne Kälte, nur durch den Mangel, wären es Tag 13 und 20.
+// Kette und Abrechnung prüft in CI der Release-Test
+// city_headless/tests/zufriedenheit.rs (Seeds 1–3), dazu läuft das Szenario im
+// Job „Simulation“ mit Determinismus-Prüfung:
+//   cargo test --release -p city_headless --test zufriedenheit
+//   cargo run --release -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
+Scenario(
+    name: "Vernachlässigter Mangel, 21 Tage",
+    district: "mini",
+    seed: 1,
+    days: 21,
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    owners: {
+        "landlord_c": "nie",
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen). Ohne `RepairTime`: Der
+        // Mangel bleibt mit Absicht offen. Ohne `RentOnTime`: In der
+        // kalten Wohnung wohnen zwei Pendler; werden sie krank, fehlt Lohn, und
+        // die Miete darf dann zu spät kommen.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
+        RentReduction(heating_percent: 40, other_percent: 20),
+    ],
+)

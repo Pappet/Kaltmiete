@@ -12,15 +12,15 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das
-Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
-Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
-Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
-Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das Headless-Viertel
+(M1) läuft mit 30 Bewohnern; offen sind dort die Monitor-Abnahme (#16) und das
+Tracy-Profiling (#42). In M2 sind Einkauf, Betriebe, Haushalt/Tafel, Mängel,
+Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umgesetzt;
+Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
-Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
-„Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
-[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
+Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie „Bäcker-Morgen“
+(3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
+Fortschritt: [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
 
@@ -70,6 +70,8 @@ cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation, glei
 cargo run --release -p city_headless -- --replay fahrt.jsonl  # Intent-Protokoll nachrechnen, Hashes vergleichen
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run -p city_monitor -- --day 8 --at 12:00 --tab wirtschaft  # Konten nach dem ersten Zahltag; --help zeigt alle Ansichten
+cargo run -p city_monitor -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --day 16 --at 12:00 --tab vertraege  # Mietverträge mit Mahnstufe
+cargo run -p city_monitor -- --scenario scenarios/heizungsausfall.ron --day 3 --at 12:00 --unit mini/c_flat_1  # vom Ausfall über die Erkältung zur Reparatur
 cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo run --release -p city_view -- --fp --record fahrt.jsonl  # zu Fuß, Fahrt für --replay aufzeichnen
 cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten
@@ -122,6 +124,8 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
 | `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
 | `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `vernachlaessigter_mangel` | 21 | Heizung einer Wohnung ab Start kaputt, der Eigentümer repariert nie: Mietminderung (`RentReduction`), Zufriedenheit unter 25, Kündigung durch den Mieter, Auszug (#56, Notiz 0047) | ja, mit Determinismus-Prüfung; Release-Test `zufriedenheit`, Seeds 1–3 |
+| `behobener_mangel` | 21 | Dieselbe Ausgangslage mit normaler Politik: Reparatur am nächsten Tag, niemand zieht aus (#56) | ja, mit Determinismus-Prüfung; Release-Test `zufriedenheit`, Seeds 1–3 |
 | `wasserhahn_baeckerei` | 4 | Hahn im Personalraum der Bäckerei ab Start kaputt: Der Handwerker kommt nach der Reparatur wieder hinaus (#189) | Release-Test `maengel`, Seeds 1–12 |
 | `heizungsausfall` | 9 | Heizung einer Wohnung mit zwei Pendlern ab Start kaputt: Auskühlung, Erkältung, Krankmeldung, Lohnausfall am Zahltag, Reparatur und Genesung (#57) | ja, mit Determinismus-Prüfung; Release-Test `heizungsausfall`, Seeds 1–3 mit Kontrolllauf |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |

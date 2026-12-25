@@ -8,13 +8,14 @@ fn unit(key: &str) -> UnitRef {
     UnitRef::Unit(UnitKey(key.into()))
 }
 
-/// `--tab` kennt genau die fünf Ansichten; ein Fehler nennt sie alle.
+/// `--tab` kennt genau die sechs Ansichten; ein Fehler nennt sie alle.
 #[test]
 fn tab_option() {
     let parsed: Vec<Tab> = [
         "bewohner",
         "inventar",
         "wirtschaft",
+        "vertraege",
         "gebaeude",
         "warnungen",
     ]
