@@ -44,7 +44,8 @@ pub struct DepositMetrics {
     /// (`leergut_neu`).
     pub new_empties: BTreeMap<String, u64>,
     pub fates: EmptiesFates,
-    /// Ausgezahltes Pfand je Haushalt (`pfand_ausgezahlt_cent`).
+    /// Ausgezahltes Pfand je Haushalt (`pfand_ausgezahlt_cent`), ohne den des
+    /// Spielers. In `fates.returned` und den Zahlen der Betriebe zählt er mit.
     pub paid_out: BTreeMap<String, Money>,
     /// Je Betrieb mit Pfandware im Sortiment.
     pub businesses: BTreeMap<String, BusinessDeposit>,
@@ -191,6 +192,9 @@ impl DepositMetrics {
                 let AccountId::Household(id) = household else {
                     return;
                 };
+                if sim.player_household() == Some(id) {
+                    return;
+                }
                 let home = world.resource::<Households>().0.get(&id);
                 let key =
                     home.map_or_else(|| id.to_string(), |h| format!("{}/{}", h.district, h.unit));
@@ -255,8 +259,9 @@ impl DepositMetrics {
 }
 
 /// Erwartung „Neues Leergut“ über alle Tage eines Laufs: an jedem Öffnungstag
-/// `per_day` Stück (bei verkürzter Öffnung nur höchstens), im ganzen Lauf mindestens `least` Außenzonen und Getränke an
-/// der Kasse. Liefert Tag (1-basiert) und Meldung.
+/// `per_day` Stück (bei verkürzter Öffnung nur höchstens), im ganzen Lauf
+/// mindestens `least` Außenzonen und Getränke an der Kasse. Liefert Tag
+/// (1-basiert) und Meldung.
 pub fn check_new_empties(
     days: &[&DepositMetrics],
     per_day: &RangeInclusive<u64>,
@@ -296,6 +301,7 @@ pub fn check_new_empties(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_content::PlayerStartDef;
     use city_core::{HouseholdId, PlaceId};
     use city_sim::goods::empties::Buyer;
     use std::path::Path;
@@ -381,6 +387,27 @@ mod tests {
         let amount = Money(25);
         m.count(&sim, EmptiesEventKind::PaidOut { household, amount });
         assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
+    }
+
+    /// Das Pfand des Spielers steht nicht bei den Haushalten der Bewohner.
+    #[test]
+    fn payouts_leave_the_player_out() {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let registry = city_content::Registry::load_dir(content).unwrap();
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        let start = PlayerStartDef::default();
+        sim.spawn_player(&registry, "mini", &start).unwrap();
+        let player = sim.player_household().unwrap();
+        let households = &sim.world().resource::<Households>().0;
+        let (&resident, home) = households.iter().find(|(id, _)| **id != player).unwrap();
+        let mut m = DepositMetrics::default();
+        for (id, amount) in [(player, Money(25)), (resident, Money(8))] {
+            let household = AccountId::Household(id);
+            m.count(&sim, EmptiesEventKind::PaidOut { household, amount });
+        }
+        let home = format!("{}/{}", home.district, home.unit);
+        assert_eq!(m.paid_out, BTreeMap::from([(home, Money(8))]));
     }
 
     /// Zu wenig, zu viel, zu wenige Zonen, kein Verkauf an der Kasse; ein Tag
