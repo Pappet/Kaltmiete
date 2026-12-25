@@ -1,0 +1,26 @@
+# Schraubendreher, liegend (props/tools/screwdriver.glb)
+# Kaltmiete Basic Asset – Schlitz-Schraubendreher (0,03×0,21×0,03 m), Boden bei z = 0.
+# Ausrichtung: Griff zeigt nach -Y, Klinge/Arbeitsende nach +Y.
+
+cz = 0.015
+
+# Roter Kunststoffgriff passend zum Werkzeugkasten (y = -0.105 .. -0.010)
+handle = cyl(0.015, 0.095, segs=12, axis=y, at=(0, -0.0575, cz))
+  | bevel(all, 0.003, segs=1)
+  | align_z0(0)
+  | smooth(30)
+  | mat("tool_red", color=(0.74, 0.14, 0.13), roughness=0.44)
+
+# Dunkler Gummiring / Fingerschutz vorn am Griff
+collar = union([
+    cyl(0.014, 0.014, segs=12, axis=y, at=(0, -0.008, cz)),
+    cyl(0.011, 0.008, segs=12, axis=y, at=(0,  0.001, cz)),
+]) | smooth(30) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.76)
+
+# Stahlklinge bis y = +0.105 mit flacher Schlitzspitze
+_shaft = cyl(0.004, 0.096, segs=10, axis=y, at=(0, 0.048, cz))
+_tip = box(0.009, 0.020, 0.0028, at=(0, 0.095, cz))
+
+blade = union([_shaft, _tip])
+  | smooth(30)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.20)

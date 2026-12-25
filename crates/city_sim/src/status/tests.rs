@@ -372,10 +372,12 @@ fn remedy_registry() -> Registry {
         tags: vec!["eat".into()],
         actors: vec![Actor {
             slot: "sleep".into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: vec![Condition::HasStatus("exhaustion".into())],
         duration: DurationSpec::Fixed(GameDuration::Minutes(30)),
+        per_item: None,
         modes: vec![ExecutionMode::Npc],
         interruptible: Interruptibility::Priority(40),
         effects: vec![Effect::SetStatus {

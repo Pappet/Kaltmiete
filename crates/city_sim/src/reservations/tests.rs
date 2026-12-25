@@ -789,6 +789,7 @@ fn busy_slot_names_the_next_look() {
         guest,
         toilet,
         "toilet.use",
+        None,
         ctx,
         Some(500),
     );

@@ -153,6 +153,7 @@ fn business_registry(copies: u32) -> Registry {
     // Bestand: ohne Laufkundschaft und Backen aus dem Content (seit 8a);
     // beides prüft `stock_tests.rs`.
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg.interactions
         .get_mut("oven.bake")
         .unwrap()

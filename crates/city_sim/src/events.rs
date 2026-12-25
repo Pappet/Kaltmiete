@@ -676,8 +676,9 @@ fn deliver(world: &mut World, id: AgentId, entity: Entity, event: SimEvent) {
 /// beim impliziten Ein-Schritt-Task das Objekt. Was erst ein Schritt per
 /// `bind` setzt (Objekt hinter der Schlange, Warenposten), gehört nicht dazu,
 /// denn die Kandidaten der Aktionswahl tragen nur die Start-Bindings; ein
-/// `Binding::Item` steht nie in der Marke (Issue #49, Entwurf 4.1).
-fn start_bindings(world: &World, task: &CurrentTask) -> BTreeMap<String, Binding> {
+/// `Binding::Item` steht nie in der Marke (Issue #49, Entwurf 4.1), auch
+/// keines aus `CarriedGoods`: Der Vergleich lässt Posten aus.
+pub(crate) fn start_bindings(world: &World, task: &CurrentTask) -> BTreeMap<String, Binding> {
     let Some(frame) = task.frames.first() else {
         return BTreeMap::new();
     };

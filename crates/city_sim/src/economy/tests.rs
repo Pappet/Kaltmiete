@@ -55,7 +55,7 @@ fn received(bookings: &[Booking], to: &AccountId, pick: impl Fn(&BookingPurpose)
 
 /// Ströme der Betriebe, die im Viertel unabhängig vom Zahltag laufen:
 /// Einkäufe an der Kasse (#49), Großhandel, Zutaten und Laufkundschaft
-/// (#51).
+/// (#51), deren Getränke und das Pfand (#79).
 fn business_flow(purpose: &BookingPurpose) -> bool {
     matches!(
         purpose,
@@ -63,6 +63,11 @@ fn business_flow(purpose: &BookingPurpose) -> bool {
             | BookingPurpose::Wholesale { .. }
             | BookingPurpose::Ingredients { .. }
             | BookingPurpose::WalkIn
+            | BookingPurpose::WalkInDrinks
+            | BookingPurpose::WalkInDeposit
+            | BookingPurpose::DepositDelivery { .. }
+            | BookingPurpose::DepositRefund
+            | BookingPurpose::DepositPayout
     )
 }
 
@@ -765,6 +770,7 @@ fn interaction_pays_the_business_of_its_object() {
         tags: vec![],
         actors: vec![Actor {
             slot: "customer".into(),
+            or_slots: Vec::new(),
             animation: String::new(),
         }],
         conditions: vec![Condition::MoneyAtLeast(price)],
@@ -779,6 +785,7 @@ fn interaction_pays_the_business_of_its_object() {
         advertises: Default::default(),
         ends_before_work: false,
         wake_below: Default::default(),
+        per_item: None,
     })
     .unwrap();
     reg.objects

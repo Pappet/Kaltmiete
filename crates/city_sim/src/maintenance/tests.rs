@@ -1095,6 +1095,7 @@ fn passive_object_does_not_roll_on_use() {
         tags: vec!["test".into()],
         actors: vec![Actor {
             slot: "work".into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: Vec::new(),
@@ -1105,6 +1106,7 @@ fn passive_object_does_not_roll_on_use() {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     })
     .unwrap();
     reg.objects

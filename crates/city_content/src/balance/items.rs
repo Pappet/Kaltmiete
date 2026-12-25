@@ -1,11 +1,12 @@
 //! Abschnitt „Gegenstände“ von `balance.ron` (Issue #79): Taschen,
-//! Räumfrist und Obergrenzen loser Gegenstände.
+//! Räumfrist und Obergrenzen loser Gegenstände, Leerungstage der Mülleimer.
 
 use crate::registry::ContentError;
+use city_core::Weekday;
 use serde::{Deserialize, Serialize};
 
 /// Der Standard im Code ist der ausgelieferte Wert.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ItemsBalance {
     /// Volumen der Tasche.
@@ -22,6 +23,19 @@ pub struct ItemsBalance {
     pub max_loose_public_total: u32,
     /// Abstand abgelegter Gegenstände zur Raumkante in cm.
     pub drop_margin_cm: u32,
+    /// Wochentage, an denen die Stadtreinigung öffentliche Behälter leert,
+    /// jeder höchstens einmal; leer: nie.
+    pub bin_days: Vec<Weekday>,
+    /// Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
+    /// Pfandautomaten.
+    pub return_empties_from: u32,
+    /// Flaschensammler in der Schicht: ab diesem Volumen zum Automaten.
+    pub collector_return_from: u32,
+    /// So viele Minuten vor Schichtende bringt er auch weniger weg.
+    pub collector_last_call_minutes: u32,
+    /// So oft sieht er in der Schicht mit eigenem Leergut untätig nach, ob der
+    /// Laden offen ist.
+    pub collector_idle_recheck_minutes: u32,
 }
 
 impl Default for ItemsBalance {
@@ -34,6 +48,11 @@ impl Default for ItemsBalance {
             max_loose_private_room: 100,
             max_loose_public_total: 400,
             drop_margin_cm: 20,
+            bin_days: vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday],
+            return_empties_from: 3,
+            collector_return_from: 12,
+            collector_last_call_minutes: 30,
+            collector_idle_recheck_minutes: 10,
         }
     }
 }
@@ -54,6 +73,16 @@ impl ItemsBalance {
             ("max_loose_private_room", self.max_loose_private_room),
             ("max_loose_public_total", self.max_loose_public_total),
             ("drop_margin_cm", self.drop_margin_cm),
+            ("return_empties_from", self.return_empties_from),
+            ("collector_return_from", self.collector_return_from),
+            (
+                "collector_last_call_minutes",
+                self.collector_last_call_minutes,
+            ),
+            (
+                "collector_idle_recheck_minutes",
+                self.collector_idle_recheck_minutes,
+            ),
         ] {
             if value == 0 {
                 out.push(invalid(field, "muss größer als 0 sein".into()));
@@ -79,6 +108,11 @@ impl ItemsBalance {
                     field,
                     format!("{value} liegt unter {floor_field} ({floor})"),
                 ));
+            }
+        }
+        for (i, day) in self.bin_days.iter().enumerate() {
+            if self.bin_days[..i].contains(day) {
+                out.push(invalid("bin_days", format!("{day:?} steht mehrfach")));
             }
         }
         out
@@ -119,8 +153,13 @@ mod tests {
             max_loose_private_room: 0,
             max_loose_public_total: 0,
             drop_margin_cm: 0,
+            bin_days: Vec::new(),
+            return_empties_from: 0,
+            collector_return_from: 0,
+            collector_last_call_minutes: 0,
+            collector_idle_recheck_minutes: 0,
         };
-        assert_eq!(found(all_zero).len(), 7);
+        assert_eq!(found(all_zero).len(), 11);
         let texts = found(ItemsBalance {
             bag_volume: 21,
             max_loose_public_total: 39,
@@ -130,5 +169,12 @@ mod tests {
         assert!(texts[0].contains("balance.items.bag_volume_gear"));
         assert!(texts[0].contains("20 liegt unter bag_volume (21)"));
         assert!(texts[1].contains("39 liegt unter max_loose_public_room (40)"));
+        let texts = found(ItemsBalance {
+            bin_days: vec![Weekday::Monday, Weekday::Friday, Weekday::Monday],
+            ..ItemsBalance::default()
+        });
+        assert_eq!(texts.len(), 1, "{texts:#?}");
+        assert!(texts[0].contains("balance.items.bin_days"));
+        assert!(texts[0].contains("Monday steht mehrfach"));
     }
 }

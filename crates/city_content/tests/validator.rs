@@ -3,8 +3,8 @@
 //! ausgelieferte Content und Pflicht-Tags allein aus RON.
 
 use city_content::{
-    ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind, Rule, Severity,
-    SlotBinding, StatusTrigger, ValidationReport, validate_dir,
+    AccessRule, ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind,
+    Rule, Severity, SlotBinding, StatusTrigger, ValidationReport, validate_dir,
 };
 use city_core::rules::{Condition, Effect};
 use std::collections::BTreeSet;
@@ -460,10 +460,12 @@ fn rule_5_staff_and_customer_together_are_fine() {
         checkout.actors = vec![
             city_content::Actor {
                 slot: "staff".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             },
             city_content::Actor {
                 slot: "customer".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             },
         ];
@@ -494,6 +496,49 @@ fn rule_6_unknown_object_type() {
     let report = report_for(def);
     assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
     assert!(report.findings[0].message.contains("ghost_object"));
+}
+
+/// Ein Außenbereich (Issue #79) steht für die ganze Zone: nur draußen, nur mit
+/// Zugang `Public`, nur einmal.
+#[test]
+fn outdoor_area_needs_a_public_zone_of_its_own() {
+    let area = |id: &str| PlacedObjectDef {
+        id: id.into(),
+        object_type: "outdoor_area".into(),
+        condition: None,
+        broken: None,
+        pose: None,
+    };
+    let mut def = fixture();
+    def.outdoor[0].objects.push(area("fx_area"));
+    assert!(report_for(def.clone()).findings.is_empty());
+
+    let mut twice = def.clone();
+    twice.outdoor[0].objects.push(area("fx_area_2"));
+    let report = report_for(twice);
+    assert_only(&report, Rule::Schema, &["fx_area_2"]);
+    let message = &report.findings[0].message;
+    assert_eq!(message, "`fx_street` hat schon den Außenbereich `fx_area`");
+
+    let mut inside = def.clone();
+    room_mut(&mut inside, "fx_bakery_shop")
+        .objects
+        .push(area("fx_in"));
+    let report = report_for(inside);
+    assert_only(&report, Rule::Schema, &["fx_in"]);
+    assert!(report.findings[0].message.contains("`fx_bakery_shop`"));
+
+    // Ein Hof nur für die Bewohner, neben der Straße.
+    let mut yard = def.outdoor[0].clone();
+    yard.id = "fx_yard".into();
+    yard.rect.y += 8;
+    yard.access = AccessRule::HouseholdOnly;
+    yard.objects = vec![area("fx_yard_area")];
+    def.outdoor.push(yard);
+    def.portals.push(portal("fx_street", "fx_yard"));
+    let report = report_for(def);
+    let found = report.findings.iter().find(|f| f.id == "fx_yard_area");
+    assert!(found.unwrap().message.contains("`fx_yard`"), "{report}");
 }
 
 /// Regel 7: unbekanntes Bedürfnis in Effekt und `advertises`, unbekannte
@@ -1175,6 +1220,49 @@ TasksFile(
 /// sobald ein Haushalt sie hat, schon. Seit der Werkstatt in `mini` (Entwurf
 /// Commit 6a) hat der Handwerker einen Arbeitsort; geprüft wird deshalb eine
 /// Kopie mit einer Arbeitsort-Art, die kein Viertel kennt.
+#[test]
+fn meeting_place_must_exist_where_the_role_is_held() {
+    let mut v = validator();
+    let mut role = v.registry_mut().roles["bottle_collector"].clone();
+    role.id = "test.collector".into();
+    role.workplace_place = Some("fx_moon".into());
+    v.registry_mut().roles.insert(role.id.clone(), role);
+    assert!(v.report().findings.is_empty(), "ohne Inhaber kein Befund");
+    let mut def = fixture();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if let Some(city_content::Occupancy::Household { members }) = &mut unit.occupancy {
+            members.push("test.collector".into());
+        }
+    }
+    v.add_district(def);
+    let report = v.report();
+    assert_only(&report, Rule::References, &["test.collector"]);
+    let text = report.to_string();
+    assert!(
+        text.contains("Treffpunkt `fx_moon` ist kein Ort im Viertel `fx`"),
+        "{text}"
+    );
+    let role = v.registry_mut().roles.get_mut("test.collector").unwrap();
+    role.workplace_place = Some("fx_stairs_0".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+/// Ein Pflicht-Tag darf auch nur in `allowed_in` eines Tasks stehen (Issue #79).
+#[test]
+fn duty_tags_may_name_tasks() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    let retiree = reg.roles.get_mut("retiree").unwrap();
+    retiree.duty_tags.push("test.round".into());
+    assert_only(&v.report(), Rule::References, &["retiree"]);
+    let reg = v.registry_mut();
+    let task = reg.tasks.get_mut("deposit.return_own").unwrap();
+    task.allowed_in.push("test.round".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
 #[test]
 fn workplace_kind_only_for_held_roles() {
     let mut v = validator();

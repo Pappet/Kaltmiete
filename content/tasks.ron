@@ -56,6 +56,15 @@
 // Besuchs, aus Sicht der Kundschaft) und `StaffOnDuty("$shop")` (jemand
 // anderes ist dann im Dienst an diesem Laden).
 //
+// Trinken unterwegs (Issue #79, Notiz 0046): `FrontOf("kiosk")` bindet die
+// Außenzone vor dem Laden, `CarriedGoods("…")` einen eigenen, getragenen Posten
+// mit diesem Warentag, `MoneyAtLeast(5000)` verlangt so viele Cent in der
+// Haushaltskasse.
+//   WeightedOf(rule: "drink", steps: [ …, …, … ])
+// zieht eine ausführbare Alternative nach der Regel in `balance.ron` (Abschnitt
+// `choices`, je Alternative eine Zeile). Nur als direkter Schritt eines Tasks;
+// die teuerste Alternative steht vorn, denn sie schätzt die Bewertung.
+//
 // Bausteine mit Eingaben sind nur als Untertasks nutzbar; Tasks ohne
 // Eingaben (`shop.buy_bread`, `bakery.breakfast`, `kiosk.snack`) wählen
 // Bewohner selbst.
@@ -125,6 +134,109 @@ TasksFile(
                 Interact(id: "food.eat_out", at: "$shop"),
             ],
             max_duration: Minutes(60),
+        ),
+        // Getränk am Kiosk (Issue #79): getragenes Leergut zurückgeben, kaufen,
+        // vor dem Laden trinken, danach entscheidet die Regel `empties` in
+        // `balance.ron`. Beworben wird vor allem Spaß; Durst liegt unter der
+        // Hälfte davon und gibt deshalb keinen Anlass, dafür ist der
+        // Wasserhahn da. Wer unter 50 € in der Haushaltskasse hat, kauft nicht
+        // (vorläufig, Frage an Peter).
+        Task(
+            id: "kiosk.buy_drink",
+            name: "Getränk am Kiosk",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk"), "front": FrontOf("kiosk") },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop"), MoneyAtLeast(5000) ],
+            advertises: { "fun": 7, "thirst": 3 },
+            allowed_in: ["shop"],
+            steps: [
+                // Ohne Leergut oder mit vollem Automaten geht es gleich weiter.
+                FirstOf([ Interact(id: "deposit.return", at: "$shop"), GoTo("$shop") ]),
+                WeightedOf(rule: "drink", steps: [
+                    Interact(id: "goods.take_beer", at: "$shop", bind: "drink",
+                             compensate: ReturnGoods("$drink")),
+                    Interact(id: "goods.take_lemonade", at: "$shop", bind: "drink",
+                             compensate: ReturnGoods("$drink")),
+                    Interact(id: "goods.take_water", at: "$shop", bind: "drink",
+                             compensate: ReturnGoods("$drink")),
+                ]),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$drink"]),
+                GoTo("$front"),
+                Interact(id: "item.consume", at: "$drink", bind: "empty"),
+                // Nie `item.put_down`: Eigenes holte man gleich wieder heim.
+                WeightedOf(rule: "empties", steps: [
+                    Interact(id: "item.put_into", at: "$front", item: "$empty"), // Mülleimer
+                    Interact(id: "item.discard", at: "$empty"),                  // daneben
+                    Interact(id: "item.discard", at: "$empty"),                  // liegen lassen
+                    GoTo("$front"),                                              // behalten
+                ]),
+            ],
+            max_duration: Minutes(45),
+        ),
+        // Bezahltes Getränk austrinken, wenn `kiosk.buy_drink` nach der Kasse
+        // abbrach. Sonst bliebe die volle Flasche für immer in der Tasche.
+        // Solange der Kiosk zu ist, wartet sie dort.
+        Task(
+            id: "kiosk.finish_drink",
+            name: "Getränk austrinken",
+            bind_at_start: { "drink": CarriedGoods("drink"), "front": FrontOf("kiosk") },
+            advertises: { "fun": 7, "thirst": 3 },
+            allowed_in: ["shop"],
+            steps: [
+                GoTo("$front"),
+                Interact(id: "item.consume", at: "$drink", bind: "empty"),
+                WeightedOf(rule: "empties", steps: [
+                    Interact(id: "item.put_into", at: "$front", item: "$empty"),
+                    Interact(id: "item.discard", at: "$empty"),
+                    Interact(id: "item.discard", at: "$empty"),
+                    GoTo("$front"),
+                ]),
+            ],
+            max_duration: Minutes(30),
+        ),
+        // Behaltenes Leergut wegbringen (Issue #79), auch mit knapper Kasse.
+        // Kandidat erst ab `balance.items.return_empties_from` (Vorprüfung wie
+        // bei `pantry.put_away`); weniger geht mit dem nächsten Getränk zurück.
+        Task(
+            id: "deposit.return_own",
+            name: "Leergut wegbringen",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk"), "empty": CarriedGoods("deposit") },
+            conditions: [ AdmissionOpenOnArrival("$shop") ],
+            advertises: { "household": 15 },
+            allowed_in: ["shop"],
+            steps: [
+                GoTo("$shop"),
+                Interact(id: "deposit.return", at: "$shop"),
+            ],
+            max_duration: Minutes(45),
+        ),
+        // Runde des Flaschensammlers (Issue #79): je Runde ein Außenbereich, der
+        // am längsten nicht besuchte. Lose Flaschen und Mülleimer nimmt
+        // `area.collect_deposit`; auch eine vergebliche Suche zählt als Besuch.
+        // Pflicht der Rolle, also nur in ihrer Schicht und auf dem Weg dorthin
+        // (Pflicht-Tag in `roles.ron`).
+        Task(
+            id: "deposit.collect_round",
+            name: "Flaschen sammeln",
+            bind_at_start: { "zone": LeastRecentlyVisitedPlace("public_outdoor") },
+            conditions: [ HasRole("bottle_collector") ],
+            advertises: { "duty": 40 },
+            allowed_in: ["deposit.collect_round"],
+            steps: [ Interact(id: "area.collect_deposit", at: "$zone") ],
+            max_duration: Minutes(30),
+        ),
+        // Gesammeltes Leergut abgeben, Pflicht der Rolle: ab
+        // `balance.items.collector_return_from`, gegen Ende der Schicht auch
+        // weniger. Solange das ansteht, geht es der Runde vor.
+        Task(
+            id: "deposit.return_all",
+            name: "Pfand einlösen",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk") },
+            conditions: [ HasRole("bottle_collector"), AdmissionOpenOnArrival("$shop") ],
+            advertises: { "duty": 120 },
+            allowed_in: ["deposit.return_all"],
+            steps: [ Interact(id: "deposit.return", at: "$shop") ],
+            max_duration: Minutes(45),
         ),
         // Kochen mit Vorrat (Issue #52, #61 Q6): eine eigene Zutat aus dem
         // Kühlschrank holen, dann am Herd kochen. Ohne Zutat scheitert die

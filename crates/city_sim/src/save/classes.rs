@@ -49,7 +49,7 @@ fn table() -> Vec<Entry> {
             components::Agent, components::Needs, components::PlayerControlled,
             player::PlayerActivity,
             scheduler::SimLod, scheduler::AgentRng, scheduler::WakeStats,
-            ai::Personality, ai::Location, ai::KnownPlaces,
+            ai::Personality, ai::Location, ai::KnownPlaces, ai::VisitedPlaces,
             day_plan::Role, day_plan::DayPlans,
             population::Identity, population::HouseholdMember,
             execution::CurrentTask, objects::ActiveInteraction, tasks::TaskPenalties,
@@ -65,7 +65,7 @@ fn table() -> Vec<Entry> {
             joint::Joints, events::Calls,
             population::Households, household::HouseholdChores,
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
-            goods::Items, business::Businesses,
+            goods::Items, goods::ItemClaims, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
             satisfaction::Satisfaction,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
@@ -84,7 +84,7 @@ fn table() -> Vec<Entry> {
         }
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
-            goods::GoodsCatalog, goods::GoodsRules, goods::ItemRules, ai::NeedCurves, ai::PlaceIndex,
+            goods::GoodsCatalog, goods::GoodsRules, goods::ItemRules, choice::ChoiceRules, ai::NeedCurves, ai::PlaceIndex,
             needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
@@ -96,6 +96,7 @@ fn table() -> Vec<Entry> {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
             rent::RentEvents, satisfaction::SatisfactionDetails, status::StatusEvents,
+            goods::empties::EmptiesEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,

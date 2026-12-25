@@ -194,6 +194,7 @@ fn households_match_occupancy_and_roles_match_workplaces() {
             let def = &reg.roles[&role.role_id];
             let (min, max) = def.age_range;
             assert!((min..=max).contains(&identity.age), "{identity:?}");
+            assert_eq!(def.workplace_place, None, "in `mini` sammelt niemand");
             match (&def.workplace_kind, role.workplace) {
                 (Some(kind), Some(w)) => assert_eq!(&layout.place_meta(w).unwrap().kind, kind),
                 (None, None) => {}
@@ -1194,9 +1195,16 @@ fn housed_residents_never_use_the_shelter() {
                 starts += 1;
                 // Ohne Objekt nutzt niemand die Notunterkunft: `shop.leave`
                 // (Issue #51) ist nur ein Weg zum Ausgang des Ladens,
-                // `pantry.put_away` beginnt mit dem Weg nach Hause.
+                // `pantry.put_away` beginnt mit dem Weg nach Hause, die
+                // Aufgaben rund ums Getränk mit dem Weg zum Kiosk (Issue #79).
                 let Some(object) = ev.object_id else {
-                    let walks = [city_content::SHOP_LEAVE_TASK, "pantry.put_away"];
+                    let walks = [
+                        city_content::SHOP_LEAVE_TASK,
+                        "pantry.put_away",
+                        "kiosk.buy_drink",
+                        "kiosk.finish_drink",
+                        "deposit.return_own",
+                    ];
                     assert!(walks.contains(&ev.task_id.as_str()), "{ev:?}");
                     continue;
                 };
@@ -1499,6 +1507,8 @@ fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
                         );
                     }
                 }
+                // Jede Alternative kann als erste drankommen.
+                StepDef::WeightedOf { steps, .. } => walk(reg, steps, fallback, seen, found),
                 StepDef::SubTask { task, .. } => {
                     if let Some(def) = reg.tasks.get(task)
                         && seen.insert((def.id.as_str(), fallback))
@@ -1590,6 +1600,8 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Ware im Kiosk; ein Task nimmt sie erst mit der Selbstreparatur
             // (5.3).
             .filter(|id| !["goods.take_tools", "goods.take_spare_parts"].contains(&id.as_str()))
+            // Den leeren Kasten (Issue #79) nimmt nur die Laufkundschaft.
+            .filter(|id| id.as_str() != "goods.take_beer_crate")
             // Tafel (Issue #52, Entwurf 6.3, B3): In `mini` ist kein
             // Haushalt tafelberechtigt (Kasse überall weit über 50 € je
             // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen
@@ -1609,6 +1621,14 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // `mini_7_tage` fällt keiner aus. Den Weg prüft
             // `ai::tests::cold_meal_only_with_a_broken_stove`.
             .filter(|id| id.as_str() != "stove.eat_cold")
+            // Mülleimer durchsuchen (Issue #79): nur der Spieler; der
+            // Flaschensammler leert sie mit der ganzen Zone. Den Weg prüfen
+            // `item_actions::tests::search` und `player::shop`.
+            .filter(|id| id.as_str() != "trash_bin.search")
+            // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
+            // Flaschensammlers; `mini` hat keinen. Sein Szenario
+            // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
+            .filter(|id| id.as_str() != "area.collect_deposit")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

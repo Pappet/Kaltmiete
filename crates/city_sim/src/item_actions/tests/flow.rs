@@ -849,7 +849,9 @@ fn loose_items_fast_path_matches_full_run() {
         let places = if outdoors { &[TRAM][..] } else { &INDOORS };
         let loose = places
             .iter()
-            .flat_map(|key| items.loose_in(place(sim, key)));
+            .flat_map(|key| items.loose_in(place(sim, key)))
+            // Ohne das Leergut der Laufkundschaft.
+            .filter(|(_, i)| ["bread", "snack"].contains(&i.good.as_str()));
         loose.filter(|(_, i)| i.owner.is_some() == owned).count()
     };
     let disposed = |sim: &SimWorld, good: &str| {

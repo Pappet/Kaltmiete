@@ -9,7 +9,7 @@
 use crate::history::{FlowKey, FlowKind, FlowSum, History, MoneyDay};
 use city_content::Registry;
 use city_core::{ContractId, FlowCategory, HouseholdId, Money, SimTime};
-use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
+use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, is_deposit_machine};
 use city_sim::economy::CITY_OWNER;
 use city_sim::{
     AccountId, BookingError, Contract, Households, ItemLocation, ItemStatus, Items, Ledger, Party,
@@ -181,7 +181,7 @@ pub struct BusinessRow {
     pub name: String,
     pub balance: Money,
     pub change: Money,
-    /// Umsatz mit Bewohnern.
+    /// Umsatz mit Bewohnern, ohne Pfand.
     pub sales: Money,
     /// Umsatz mit Laufkundschaft.
     pub walk_in: Money,
@@ -189,7 +189,7 @@ pub struct BusinessRow {
     pub purchases: Money,
     /// Gezahlte Löhne, positiv.
     pub wages: Money,
-    /// Was in keinen der vier Posten gehört.
+    /// Was in keinen der vier Posten gehört, etwa Pfand.
     pub other: Money,
     /// Sortiment; leer bei einem Laden ohne Betrieb.
     pub stock: Vec<StockCell>,
@@ -357,6 +357,7 @@ pub fn flow_label(category: FlowCategory) -> &'static str {
         FlowCategory::MovingAway => "Wegzug",
         FlowCategory::WalkInCustomers => "Laufkundschaft",
         FlowCategory::CraftServices => "Handwerk",
+        FlowCategory::Deposit => "Pfand",
         other => other.as_str(),
     }
 }
@@ -618,7 +619,8 @@ fn business_rows(
     for (_, item) in world.resource::<Items>().iter() {
         if let Some(owner @ AccountId::Business(_)) = &item.owner
             && item.status == ItemStatus::Owned
-            && matches!(item.location, ItemLocation::InObject { .. })
+            && let ItemLocation::InObject { object } = item.location
+            && !is_deposit_machine(world, object)
         {
             *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
         }
@@ -629,8 +631,12 @@ fn business_rows(
             continue;
         };
         let change = period.change(id);
-        let sales = booked.received(id, &[FlowKind::Purchase]);
-        let walk_in = booked.received(id, &[FlowKind::WalkIn]);
+        // An der Kasse kommt Pfand mit in dieselbe Buchung; das ist kein Umsatz.
+        let collected = period.counted(id, |c| c.deposit.collected.cents().unsigned_abs());
+        let at_checkout =
+            Money(collected.cast_signed()) - booked.received(id, &[FlowKind::WalkInDeposit]);
+        let sales = booked.received(id, &[FlowKind::Purchase]) - at_checkout;
+        let walk_in = booked.received(id, &[FlowKind::WalkIn, FlowKind::WalkInDrinks]);
         let purchases = booked.paid(id, &[FlowKind::Wholesale, FlowKind::Ingredients]);
         let wages = booked.paid(id, &[FlowKind::Wage]);
         let spec = catalog.get(id);

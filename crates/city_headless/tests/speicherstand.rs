@@ -207,6 +207,7 @@ scenarios! {
     mini_7_tage: "mini_7_tage.ron", 47, true;
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
+    pfand_7_tage: "pfand_7_tage.ron", 47, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
@@ -281,6 +282,19 @@ fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
             matches!(location, Some(ItemLocation::Carried { slot, .. }) if slot.is_hand())
         }),
     );
+    let bins = ["a", "b", "c", "d", "e", "tram"];
+    let bins = bins.map(|name| object_id("mini", &format!("trash_bin_{name}")));
+    note(
+        "Leergut im Mülleimer",
+        bins.iter()
+            .any(|&bin| items.in_object(bin).next().is_some()),
+    );
+    note(
+        "Leergut behalten",
+        items.iter().any(|(_, i)| {
+            i.good.ends_with("_empty") && matches!(i.location, ItemLocation::Carried { .. })
+        }),
+    );
     for &entity in world.resource::<AgentIndex>().0.values() {
         note("Ereignis eingereiht", world.get::<Inbox>(entity).is_some());
         note("Unterbrochen", world.get::<Interrupted>(entity).is_some());
@@ -300,6 +314,16 @@ fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
         let Some(task) = world.get::<CurrentTask>(entity) else {
             continue;
         };
+        if task.task_id == "kiosk.buy_drink" {
+            let interaction = task.target.as_ref().map(|t| t.interaction_id.as_str());
+            let handles = matches!(task.phase, TaskPhase::Interacting { .. });
+            note(
+                "Getränk trinken",
+                handles && interaction == Some("item.consume"),
+            );
+            let first = task.frames.first();
+            note("Leergut-Regel gewählt", first.is_some_and(|f| f.index == 6));
+        }
         if task.target.as_ref().is_some_and(|t| t.item.is_some()) {
             note("Unterwegs zum Gegenstand", task.is_travelling());
             let handles = matches!(task.phase, TaskPhase::Interacting { .. });
@@ -325,7 +349,7 @@ fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
 }
 
 /// Vergessenes Werkzeug je Haushalt im Kiosk: Es passt nur in die Hand. In den
-/// Szenarien liegt noch nichts lose.
+/// Szenarien liegt nur Leergut lose, und das hebt noch niemand auf.
 fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
     let world = sim.world();
     let kiosk = world.resource::<PlaceIndex>().place_id("kiosk_shop");
@@ -349,7 +373,7 @@ fn every_situation() {
     /// mit Kundschaft, abgelehnter Ruf und `Wait` kommen in den Szenarien nicht
     /// vor; sie stellt `city_sim::save::tests::forced_situations` nach. Erschöpft
     /// ist hier niemand, das prüft `spieler_8_tage`.
-    const EXPECTED: [&str; 30] = [
+    const EXPECTED: [&str; 34] = [
         "Joint läuft",
         "Joint wartet",
         "Ruf",
@@ -380,6 +404,10 @@ fn every_situation() {
         "Unterwegs zum Gegenstand",
         "Gegenstand aufheben",
         "Aufgehobenes in der Hand",
+        "Getränk trinken",
+        "Leergut-Regel gewählt",
+        "Leergut im Mülleimer",
+        "Leergut behalten",
     ];
     let mut scenario = ScenarioDef::load(root().join("scenarios/maengel_7_tage.ron")).unwrap();
     let focus = ScenarioDef::load(root().join("scenarios/lod0_3_tage.ron")).unwrap();

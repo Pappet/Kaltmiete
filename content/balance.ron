@@ -103,6 +103,20 @@ Balance(
             "bakery": (daily_cents: 26_000, units: { "bread": 30, "breakfast": 15 }),
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
         },
+        // Getränke der Laufkundschaft (Issue #79, Notiz 0046), Stück zu jeder
+        // vollen Stunde mit offenem Kundenfenster. Bei zehn Stunden 50 am Tag,
+        // davon rund 46 im Viertel getrunken; dort bleibt das Leergut. Dazu an
+        // drei von zehn Tagen ein leerer Kasten. Gewichte je Außenort nach
+        // seiner Art, die Haltestelle vor allen anderen.
+        // Vorläufig, Frage an Peter.
+        walk_in_drinks: {
+            "kiosk": (
+                per_hour: { "beer": 2, "lemonade": 2, "water": 1 },
+                drunk_here_permille: 930,
+                crate: Some((good: "beer_crate_empty", day_permille: 300)),
+                place_weights: (tram_stop: 3, sidewalk: 2, courtyard: 1, street: 0),
+            ),
+        },
     ),
     // Abschnitt Haushalt (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
     // Portionen sind Stück der Zutat; Zeiten in Spielminuten.
@@ -225,6 +239,18 @@ Balance(
         max_loose_public_total: 400,
         // Abstand abgelegter Gegenstände zur Raumkante in cm.
         drop_margin_cm: 20,
+        // An diesen Tagen leert die Stadtreinigung um 04:00 die Mülleimer.
+        bin_days: [Monday, Wednesday, Friday],
+        // Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
+        // Pfandautomaten. Vorläufig, Frage an Peter.
+        return_empties_from: 3,
+        // Flaschensammler in der Schicht: ab diesem Volumen zum Automaten; in
+        // den letzten Minuten der Schicht auch mit weniger. Wartet er mit
+        // Leergut auf den Laden, sieht er spätestens nach so vielen Minuten
+        // wieder nach. Vorläufig, Frage an Peter.
+        collector_return_from: 12,
+        collector_last_call_minutes: 30,
+        collector_idle_recheck_minutes: 10,
     ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
@@ -274,4 +300,20 @@ Balance(
         // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
         pantry: 6,
     ),
+    // Abschnitt Wahl (Issue #79): Gewichte der Alternativen eines
+    // `WeightedOf`-Schritts, je Regel eine Zeile je Alternative in derselben
+    // Reihenfolge. Gewicht = max(0, base + thrift * Sparsamkeit
+    // + conscientiousness * Gewissenhaftigkeit).
+    choices: {
+        // Getränk am Kiosk: Bier, Limonade, Wasser.
+        "drink": [(base: 30), (base: 40), (base: 30)],
+        // Leergut nach dem Trinken. Vorläufig, Frage an Peter.
+        "empties": [
+            (base: 30, conscientiousness: 30),   // in den Mülleimer
+            (base: 10),                          // neben den Mülleimer
+            (base: 20, conscientiousness: -20),  // liegen lassen
+            // behalten, solange das Leergut höchstens so viel Volumen hat
+            (base: 40, thrift: 40, max_empties_volume: Some(4)),
+        ],
+    },
 )

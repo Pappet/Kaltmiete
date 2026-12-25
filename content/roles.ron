@@ -116,5 +116,36 @@ RolesFile(
             weekly_wage: 600,
             age_range: (22, 60),
         ),
+        // Sammelt Pfandflaschen in den Außenbereichen (Issue #79, Notiz 0046).
+        // Ohne Lohn: Das Pfand vom Automaten ist kein Einkommen, die
+        // Sozialleistung bleibt. In `mini` hat niemand diese Rolle; ein Szenario
+        // setzt sie ein.
+        RoleDef(
+            id: "bottle_collector",
+            name: "Flaschensammler",
+            // Treffpunkt für Wecker und Aufbruch. Nicht der Kiosk, sonst zählte
+            // er dort als Personal.
+            workplace_place: Some("tram_stop"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                    start_minute: 420, // 07:00
+                    end_minute: 540,   // 09:00
+                    jitter_minutes: 10,
+                ),
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                    start_minute: 900, // 15:00
+                    end_minute: 1020,  // 17:00
+                    jitter_minutes: 10,
+                ),
+            ],
+            fixed_hours: false,
+            duty_tags: ["deposit.collect_round", "deposit.return_all"],
+            weekly_wage: 0,
+            // Wie „Arbeitslos“, damit dieselbe Person entsteht.
+            age_range: (18, 63),
+            gear_bag: true,
+        ),
     ],
 )

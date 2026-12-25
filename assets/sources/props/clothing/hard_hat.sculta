@@ -1,0 +1,58 @@
+# Arbeitshelm / Bauhelm (props/clothing/hard_hat.glb)
+# Kaltmiete Basic Asset – Gelber Arbeitshelm, innen hohl (0,24×0,30×0,16 m), Öffnung unten bei z = 0.
+# Ausrichtung: Öffnung mittig um x = 0, y = 0 (Innenmaß ca. 0,20×0,22 m); Schirm zeigt nach -Y.
+
+# Gewölbte, innen hohle Helmschale (geschlossenes Rotationsprofil, unten offen bei z = 0)
+_shell = revolve([
+    (0.100, 0.000),
+    (0.118, 0.000),
+    (0.120, 0.012),
+    (0.112, 0.024),
+    (0.111, 0.072),
+    (0.094, 0.118),
+    (0.056, 0.144),
+    (0.000, 0.150),
+    (0.000, 0.136),
+    (0.050, 0.130),
+    (0.084, 0.106),
+    (0.100, 0.068),
+    (0.100, 0.000),
+], segs=20) | scale(1.0, 1.10, 1.0)
+
+# Charakteristische Mittelrippe: Streifen einer um ~8 mm größeren Schale,
+# folgt so der Wölbung von vorn nach hinten und endet in der Helmwand
+_rib = intersect(
+  revolve([
+    (0.000, 0.060),
+    (0.108, 0.060),
+    (0.117, 0.076),
+    (0.101, 0.123),
+    (0.060, 0.151),
+    (0.000, 0.158),
+  ], segs=20) | scale(1.0, 1.10, 1.0),
+  box(0.030, 0.300, 0.120, at=(0, 0, 0.110))
+)
+  | cut(revolve([
+    (0.000, 0.050),
+    (0.105, 0.050),
+    (0.105, 0.070),
+    (0.089, 0.112),
+    (0.053, 0.137),
+    (0.000, 0.143),
+  ], segs=20) | scale(1.0, 1.10, 1.0))
+
+# Nach vorn (-Y) vorgezogener Schirm (Gesamttiefe ~0,30 m, Öffnung bleibt mittig bei y = 0)
+_visor = box(0.172, 0.072, 0.010, z0=0.000)
+  | bevel(vertical, 0.022, segs=1)
+  | move(0, -0.142, 0)
+
+helmet_shell = union([_shell, _rib, _visor])
+  | smooth(45)
+  | mat("helmet_yellow", color=(0.90, 0.68, 0.14), roughness=0.34)
+
+# Schmaler dunkler Innenring / Schweißband (lässt Öffnung ~0,196×0,216 m frei)
+sweatband = pipe(0.1005, 0.0975, 0.024, segs=20)
+  | align_z0(0.002)
+  | scale(1.0, 1.10, 1.0)
+  | smooth(35)
+  | mat("harness_dark", color=(0.18, 0.19, 0.21), roughness=0.74)
