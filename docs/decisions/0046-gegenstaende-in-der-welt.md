@@ -403,8 +403,14 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   - Bewohner kaufen im Mittel 4 Getränke am Tag, samstags 10 und höchstens 20.
     Manche gehen mehrmals hintereinander, höchstens siebenmal am Tag. Eine
     Höchstzahl je Person gibt es nicht.
-  - Unter 10 fallen die Bedürfnisse so oft wie vorher, ebenso bleiben Schlaf,
-    Arbeitszeit und Miete. Aus dem Hahn trinken die Bewohner knapp 1 % seltener.
+  - Unter 10 fallen die Bedürfnisse insgesamt nicht öfter als vorher: Durst
+    seltener, Hygiene etwas öfter (170 statt 160 Minuten). Schlaf in der Summe,
+    Arbeitszeit und Miete bleiben. Aus dem Hahn trinken die Bewohner knapp 1 %
+    seltener.
+  - Die Laufzeit steigt nicht. Dafür scheidet ein Kandidat ohne Anlass schon vor
+    der Wegschätzung aus (`lacks_occasion`). Die Prüfung spiegelt die
+    Bedürfnisse und die Tags mit Planbonus aus `score_task`; ein neuer Tag mit
+    Planbonus muss auch dort stehen.
   - Das Personal wird 9 % öfter an die Kasse gerufen; das steht im Report als
     Unterbrechung.
   - Neues Leergut fällt in acht Außenzonen an, am Tagesende liegen höchstens 201
