@@ -14,7 +14,7 @@ use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, AgentRng};
-use crate::tasks::{ActorSide, actor_of};
+use crate::tasks::{ActorSide, actor_of, slot_free_for};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
@@ -1216,7 +1216,7 @@ pub(crate) fn wake_time_before_work(
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
 /// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags,
 /// Reservierung durch andere) geprüft wurden. Eine eigene Reservierung geht in
-/// die Belegung über.
+/// die Belegung über. `slot` wie bei [`prepare_start`].
 ///
 /// Interne API für Simulationssysteme und Tests; Spiel- und Tool-Eingaben laufen
 /// ausschließlich über `Intent::ChooseInteraction` (`CLAUDE.md`).
@@ -1225,6 +1225,7 @@ pub(crate) fn start_interaction_in_world(
     agent_entity: Entity,
     object_entity: Entity,
     interaction_id: &str,
+    slot: Option<&str>,
     ctx: InteractionContext,
     override_duration_ticks: Option<u64>,
 ) -> Result<SimTime, InteractionError> {
@@ -1233,7 +1234,7 @@ pub(crate) fn start_interaction_in_world(
         agent_entity,
         object_entity,
         interaction_id,
-        None,
+        slot,
         ctx,
     )?;
     let now = world.resource::<Clock>().now;
@@ -1320,8 +1321,10 @@ pub(crate) fn check_agent_free(
 /// Vertragsprüfung vor dem Start: Modus, freier Agent, angebotene
 /// Interaktion, Slot des Agenten, Bedingungen und Reservierungen. Ohne
 /// Seiteneffekte; die Reihenfolge der Prüfungen bestimmt, welcher Fehler
-/// gemeldet wird. `slot`: der Slot des Ziels (Mehrpersonen-Interaktionen);
-/// ohne ihn folgt er aus `ctx.is_staff` ([`actor_of`]).
+/// gemeldet wird. `slot`: der Slot des Ziels (Mehrpersonen-Interaktionen,
+/// Ausweich-Slots); ohne ihn folgt der Akteur aus `ctx.is_staff` ([`actor_of`])
+/// und nimmt seinen ersten freien Slot. Ist keiner frei, gilt der bevorzugte,
+/// und die Prüfungen nennen den Grund.
 fn prepare_start(
     world: &World,
     agent_entity: Entity,
@@ -1370,13 +1373,20 @@ fn prepare_start(
         Some(slot) => interaction
             .actors
             .iter()
-            .find(|a| a.slot == slot)
-            .map(|a| a.slot.clone()),
+            .any(|a| a.slots().any(|s| s == slot))
+            .then(|| slot.to_owned()),
         None => {
             let side = ActorSide::Auto {
                 is_staff: ctx.is_staff,
             };
-            actor_of(object_def, interaction, side).map(|a| a.slot.clone())
+            actor_of(object_def, interaction, side).map(|a| {
+                let state = world.get::<ObjectState>(object_entity);
+                let free = state.filter(|_| !a.or_slots.is_empty()).and_then(|state| {
+                    a.slots()
+                        .find(|s| slot_free_for(world, agent_id, object_id, state, s).is_ok())
+                });
+                free.unwrap_or(&a.slot).to_owned()
+            })
         }
     }
     .ok_or_else(|| InteractionError::MissingSlot {
@@ -1571,7 +1581,8 @@ pub(crate) enum JoinOutcome {
 /// Startet eine Interaktion oder tritt einer Mehrpersonen-Interaktion bei
 /// (Issue #48, [`crate::joint`]). Bei einem Akteur ist das
 /// [`start_interaction_in_world`] ohne Änderung, auch in Reihenfolge und Zahl
-/// der Zufallswürfe.
+/// der Zufallswürfe. Hat er Ausweich-Slots, gilt der Slot des Ziels: Den hat er
+/// reserviert.
 ///
 /// Bei mehreren Akteuren prüft der Vertrag den Slot `slot` des Agenten (ohne
 /// Vorgabe aus `ctx.is_staff`), belegt ihn und trägt den Agenten in den
@@ -1588,17 +1599,19 @@ pub(crate) fn start_or_join(
     slot: Option<&str>,
     ctx: InteractionContext,
 ) -> Result<JoinOutcome, InteractionError> {
-    let several = world
+    let actors = world
         .resource::<ObjectCatalog>()
         .interactions
         .get(interaction_id)
-        .is_some_and(|i| i.actors.len() > 1);
-    if !several {
+        .map_or(&[][..], |i| &i.actors);
+    if actors.len() <= 1 {
+        let slot = slot.filter(|_| actors.iter().any(|a| !a.or_slots.is_empty()));
         return start_interaction_in_world(
             world,
             agent_entity,
             object_entity,
             interaction_id,
+            slot,
             ctx,
             None,
         )
@@ -1794,6 +1807,7 @@ mod tests {
             tags: vec!["repair".into()],
             actors: vec![Actor {
                 slot: "sleep".into(),
+                or_slots: Vec::new(),
                 animation: "repair".into(),
             }],
             conditions: Vec::new(),
@@ -1835,6 +1849,7 @@ mod tests {
             tags: vec!["repair".into()],
             actors: vec![Actor {
                 slot: "sleep".into(),
+                or_slots: Vec::new(),
                 animation: "repair".into(),
             }],
             conditions: vec![Condition::ObjectFlag("broken".into())],

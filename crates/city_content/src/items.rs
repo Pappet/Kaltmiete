@@ -127,7 +127,7 @@ fn check_item_interaction(registry: &Registry, interaction: &Interaction, issues
                 .into(),
         );
     }
-    if interaction.actors.len() != 1 || !interaction.actors[0].slot.is_empty() {
+    if !matches!(&*interaction.actors, [a] if a.slot.is_empty() && a.or_slots.is_empty()) {
         push(
             Rule::Slots,
             "Gegenstands-Interaktion braucht genau einen Akteur mit leerem Slot".into(),

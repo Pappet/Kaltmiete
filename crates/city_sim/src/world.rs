@@ -1187,7 +1187,7 @@ impl SimWorld {
         interaction_id: &str,
         ctx: InteractionContext,
     ) -> Result<SimTime, InteractionError> {
-        start_interaction_in_world(&mut self.world, agent, object, interaction_id, ctx, None)
+        self.start_interaction_with_duration(agent, object, interaction_id, ctx, None)
     }
 
     /// Startet intern eine Interaktion mit expliziter Dauer (für deterministische Tests).
@@ -1205,6 +1205,7 @@ impl SimWorld {
             agent,
             object,
             interaction_id,
+            None,
             ctx,
             duration_ticks,
         )

@@ -47,6 +47,7 @@ fn test_registry() -> Registry {
             .iter()
             .map(|s| Actor {
                 slot: (*s).into(),
+                or_slots: Vec::new(),
                 animation: "test".into(),
             })
             .collect(),

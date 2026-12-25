@@ -460,10 +460,12 @@ fn rule_5_staff_and_customer_together_are_fine() {
         checkout.actors = vec![
             city_content::Actor {
                 slot: "staff".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             },
             city_content::Actor {
                 slot: "customer".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             },
         ];

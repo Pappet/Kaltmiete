@@ -76,6 +76,7 @@ fn test_registry() -> Registry {
         tags: vec!["test".into()],
         actors: vec![Actor {
             slot: "any".into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: Vec::new(),

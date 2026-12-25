@@ -611,6 +611,9 @@ impl Registry {
                     invalid("Interaktion muss mindestens einen Akteur-Slot definieren".into()),
                 );
             }
+            check_or_slots(interaction, &mut |reason| {
+                issues.push(Rule::Slots, INTERACTIONS, invalid(reason));
+            });
             if interaction.modes.is_empty() {
                 issues.push(
                     Rule::Schema,
@@ -763,20 +766,47 @@ impl Registry {
                     continue;
                 };
                 for actor in &interaction.actors {
-                    if !slot_ids.contains(actor.slot.as_str()) {
+                    let binding = object.slot(&actor.slot).map(|s| s.binding);
+                    for slot in actor.slots() {
+                        let reason = match object.slot(slot) {
+                            None => format!(
+                                "fehlender Slot `{slot}` für Interaktion `{}`",
+                                interaction.id
+                            ),
+                            Some(s) if binding.is_some_and(|b| b != s.binding) => format!(
+                                "Ausweich-Slot `{slot}` für Interaktion `{}` hat eine andere \
+                                 Bindung als `{}`",
+                                interaction.id, actor.slot
+                            ),
+                            Some(_) => continue,
+                        };
                         issues.push(
                             Rule::Slots,
                             OBJECTS,
                             ContentError::Invalid {
                                 id: object.id.clone(),
-                                reason: format!(
-                                    "fehlender Slot `{}` für Interaktion `{}`",
-                                    actor.slot, interaction.id
-                                ),
+                                reason,
                             },
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Ausweich-Slots ([`crate::Actor::or_slots`]): nur bei genau einem Akteur, ohne
+/// Wiederholung.
+fn check_or_slots(interaction: &Interaction, push: &mut dyn FnMut(String)) {
+    let actors = &interaction.actors;
+    if actors.len() != 1 && actors.iter().any(|a| !a.or_slots.is_empty()) {
+        push("`or_slots` nur bei genau einem Akteur".into());
+    }
+    for actor in actors {
+        let mut seen = BTreeSet::new();
+        for slot in actor.slots() {
+            if !seen.insert(slot) {
+                push(format!("Slot `{slot}` steht mehrfach beim selben Akteur"));
             }
         }
     }
@@ -1873,6 +1903,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "missing_slot".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![],
@@ -1908,6 +1939,61 @@ mod tests {
         ));
     }
 
+    /// `or_slots` (Issue #79): je Fehler eine Meldung mit Interaktion oder Typ.
+    #[test]
+    fn checks_alternative_slots() {
+        use crate::objects::SlotBinding;
+        type Break = fn(&mut Registry);
+        fn actors(reg: &mut Registry) -> &mut Vec<Actor> {
+            &mut reg.interactions.get_mut("trash_bin.search").unwrap().actors
+        }
+        fn add_slot(reg: &mut Registry, id: &str, binding: SlotBinding) {
+            let bin = reg.objects.get_mut("trash_bin").unwrap();
+            let mut slot = bin.slots[0].clone();
+            slot.id = id.into();
+            slot.binding = binding;
+            bin.slots.push(slot);
+        }
+        let result = |break_it: Break| {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            break_it(&mut reg);
+            reg.validate().map_err(|e| e.to_string())
+        };
+        let good = result(|reg| {
+            add_slot(reg, "left", SlotBinding::Any);
+            actors(reg)[0].or_slots = vec!["left".into()];
+        });
+        assert_eq!(good, Ok(()));
+        let cases: [(Break, &str); 4] = [
+            (
+                |reg| actors(reg)[0].or_slots = vec!["left".into()],
+                "fehlender Slot `left` für Interaktion `trash_bin.search`",
+            ),
+            (
+                |reg| {
+                    add_slot(reg, "left", SlotBinding::Staff);
+                    actors(reg)[0].or_slots = vec!["left".into()];
+                },
+                "Ausweich-Slot `left` für Interaktion `trash_bin.search` hat eine andere Bindung",
+            ),
+            (
+                |reg| actors(reg)[0].or_slots = vec!["use".into()],
+                "Slot `use` steht mehrfach",
+            ),
+            (
+                |reg| {
+                    let pay = reg.interactions.get_mut("checkout.pay").unwrap();
+                    pay.actors[0].or_slots = vec!["staff".into()];
+                },
+                "`or_slots` nur bei genau einem Akteur",
+            ),
+        ];
+        for (break_it, text) in cases {
+            let message = result(break_it).unwrap_err();
+            assert!(message.contains(text), "{text}: {message}");
+        }
+    }
+
     #[test]
     fn rejects_interaction_without_actors_and_invalid_set_condition() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -1936,6 +2022,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "use".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![],
@@ -1968,6 +2055,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "use".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![Condition::MoneyAtLeast(Money(min))],

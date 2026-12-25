@@ -770,6 +770,7 @@ fn interaction_pays_the_business_of_its_object() {
         tags: vec![],
         actors: vec![Actor {
             slot: "customer".into(),
+            or_slots: Vec::new(),
             animation: String::new(),
         }],
         conditions: vec![Condition::MoneyAtLeast(price)],

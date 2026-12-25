@@ -243,8 +243,23 @@ pub enum Interruptibility {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     pub slot: String,
+    /// Ausweich-Slots: Ist `slot` nicht frei, nimmt der Akteur den ersten freien
+    /// davon. Nur bei Interaktionen mit einem Akteur und mit derselben Bindung
+    /// wie `slot`. Gilt für Task-Schritte an einem Ort und für den Start; ein
+    /// am Objekt gebundener Schritt zielt immer auf `slot`.
+    #[serde(default)]
+    pub or_slots: Vec<String>,
     #[serde(default)]
     pub animation: String,
+}
+
+impl Actor {
+    /// Alle Slots, die der Akteur nehmen darf, der bevorzugte zuerst.
+    pub fn slots(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.slot)
+            .chain(&self.or_slots)
+            .map(String::as_str)
+    }
 }
 
 /// Vertrag einer Ein-Schritt-Interaktion in `content/interactions.ron`.

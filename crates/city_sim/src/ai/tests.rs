@@ -1008,6 +1008,7 @@ fn rested_resident_goes_back_to_bed_at_night() {
         retiree,
         bed.object_entity,
         "bed.sleep",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         None,
     )
@@ -1087,6 +1088,7 @@ fn thirst_wakes_the_sleeper() {
         retiree,
         bed,
         "bed.sleep",
+        None,
         InteractionContext::npc(true, false),
         None,
     )
@@ -1137,6 +1139,7 @@ fn duty_ends_with_the_shift() {
         commuter,
         work,
         "work.commuter_shift",
+        None,
         InteractionContext::npc(true, true),
         Some(4 * SimTime::TICKS_PER_HOUR),
     )
@@ -1494,6 +1497,7 @@ fn hungry_commuter_rechecks_the_busy_stove() {
         guest,
         stove,
         "stove.cook",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(12 * minute),
     )
@@ -1532,6 +1536,7 @@ fn no_leisure_while_the_shower_is_busy() {
         flatmate,
         shower,
         "shower.use",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(10 * SimTime::TICKS_PER_MINUTE),
     )
@@ -1646,6 +1651,7 @@ fn occupied_morning_shower_is_awaited() {
         flatmate,
         shower,
         "shower.use",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(10 * SimTime::TICKS_PER_MINUTE),
     )
@@ -1688,6 +1694,7 @@ fn occupy(
         guest,
         object,
         interaction,
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(ticks),
     )

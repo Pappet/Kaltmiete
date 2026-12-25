@@ -157,6 +157,7 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             tags: tags.iter().map(|t| (*t).to_owned()).collect(),
             actors: vec![Actor {
                 slot: "customer".into(),
+                or_slots: Vec::new(),
                 animation: "counter_buy".into(),
             }],
             conditions: vec![Condition::NotObjectFlag("broken".into())],
@@ -231,6 +232,7 @@ pub(crate) fn free_cooking(reg: &mut Registry) {
         tags: ["eat", "cook", "dinner"].map(String::from).to_vec(),
         actors: vec![Actor {
             slot: "cook".into(),
+            or_slots: Vec::new(),
             animation: "cook_stand".into(),
         }],
         conditions: vec![Condition::NotObjectFlag("broken".into())],

@@ -372,6 +372,7 @@ fn remedy_registry() -> Registry {
         tags: vec!["eat".into()],
         actors: vec![Actor {
             slot: "sleep".into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: vec![Condition::HasStatus("exhaustion".into())],
