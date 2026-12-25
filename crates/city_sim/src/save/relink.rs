@@ -11,7 +11,7 @@
 use super::{
     SavedAgent, SavedContracts, SavedCraft, SavedDefects, SavedItems, SavedObject, SimState,
 };
-use crate::ai::{KnownPlaces, Location, Personality};
+use crate::ai::{KnownPlaces, Location, Personality, VisitedPlaces};
 use crate::body::{Body, LegPath};
 use crate::business::{
     BusinessCounters, BusinessDay, BusinessState, Businesses, DepositCounters, Hold,
@@ -270,7 +270,7 @@ relink! {
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
         id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
-        known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
+        known, visited, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         status, sick_leave, body,
     }
     SavedItems { posts, last_id, counters }
@@ -396,6 +396,18 @@ impl Relink for KnownPlaces {
         permanent.relink(links);
         // Nach `PlaceId` sortiert, `recent` dagegen nach Alter.
         permanent.sort_unstable();
+    }
+}
+
+impl Relink for VisitedPlaces {
+    /// Ein Ort, den der Content nicht mehr kennt, fällt weg: Eine vergessene
+    /// Zone verhindert das Laden nicht.
+    fn relink(&mut self, links: &mut Links) {
+        let Self(visits) = self;
+        *visits = std::mem::take(visits)
+            .into_iter()
+            .filter_map(|(place, at)| Some((*links.places.get(&place)?, at)))
+            .collect();
     }
 }
 

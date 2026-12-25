@@ -210,6 +210,21 @@ TasksFile(
             ],
             max_duration: Minutes(45),
         ),
+        // Runde des Flaschensammlers (Issue #79): je Runde ein Außenbereich, der
+        // am längsten nicht besuchte. Lose Flaschen und Mülleimer nimmt
+        // `area.collect_deposit`; auch eine vergebliche Suche zählt als Besuch.
+        // Pflicht der Rolle, also nur in ihrer Schicht (Pflicht-Tag in
+        // `roles.ron`).
+        Task(
+            id: "deposit.collect_round",
+            name: "Flaschen sammeln",
+            bind_at_start: { "zone": LeastRecentlyVisitedPlace("public_outdoor") },
+            conditions: [ HasRole("bottle_collector") ],
+            advertises: { "duty": 40 },
+            allowed_in: ["deposit.collect_round"],
+            steps: [ Interact(id: "area.collect_deposit", at: "$zone") ],
+            max_duration: Minutes(30),
+        ),
         // Kochen mit Vorrat (Issue #52, #61 Q6): eine eigene Zutat aus dem
         // Kühlschrank holen, dann am Herd kochen. Ohne Zutat scheitert die
         // Schätzung, dann ist der Task kein Kandidat. `bind: "zutat"` bindet

@@ -15,6 +15,7 @@ use city_nav::{
     AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
     Vec3,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
@@ -289,6 +290,32 @@ pub(crate) fn stock(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) 
         }])
         .expect("Bestand anlegen");
     applied.ids[0]
+}
+
+/// Der Alleinstehende in `a_flat_4` bekommt die Rolle `role`, wie in einem
+/// Szenario.
+pub(crate) fn give_role(reg: &mut Registry, role: &str) {
+    let household = city_content::HouseholdOverride {
+        members: Some(vec![role.into()]),
+        balance: None,
+        pantry_per_member: None,
+        housing_benefit: None,
+    };
+    let scenario = city_content::ScenarioDef {
+        name: "Test".into(),
+        district: "mini".into(),
+        seed: 1,
+        days: 1,
+        role_replacements: BTreeMap::new(),
+        copies: 1,
+        expectations: Vec::new(),
+        households: BTreeMap::from([("a_flat_4".to_owned(), household)]),
+        objects: BTreeMap::new(),
+        owners: BTreeMap::new(),
+        intents: Vec::new(),
+        player: None,
+    };
+    scenario.apply(reg).unwrap();
 }
 
 pub(crate) fn place(sim: &SimWorld, key: &str) -> PlaceId {

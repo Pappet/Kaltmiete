@@ -49,7 +49,7 @@ fn table() -> Vec<Entry> {
             components::Agent, components::Needs, components::PlayerControlled,
             player::PlayerActivity,
             scheduler::SimLod, scheduler::AgentRng, scheduler::WakeStats,
-            ai::Personality, ai::Location, ai::KnownPlaces,
+            ai::Personality, ai::Location, ai::KnownPlaces, ai::VisitedPlaces,
             day_plan::Role, day_plan::DayPlans,
             population::Identity, population::HouseholdMember,
             execution::CurrentTask, objects::ActiveInteraction, tasks::TaskPenalties,

@@ -316,6 +316,22 @@ impl KnownPlaces {
     }
 }
 
+/// Besuchsgedächtnis für `LeastRecentlyVisitedPlace` (Issue #79): je Ort der
+/// Beginn der letzten Runde dort. Die Komponente entsteht mit dem ersten Besuch;
+/// wer keine Runden geht, hat keine. Ein Abbruch nimmt den Besuch nicht zurück.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisitedPlaces(pub BTreeMap<PlaceId, SimTime>);
+
+impl VisitedPlaces {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for (place, at) in &self.0 {
+            h.write_u64(u64::from(place.raw()));
+            h.write_u64(at.ticks());
+        }
+    }
+}
+
 /// Schreibt den KI-Zustand eines Agenten in den Hash (ohne [`DecisionLog`]).
 pub fn hash_ai_state(
     h: &mut StateHasher,
@@ -1027,6 +1043,7 @@ struct AgentView<'a> {
     personality: Personality,
     location: Option<PlaceId>,
     known: Option<&'a KnownPlaces>,
+    visited: Option<&'a VisitedPlaces>,
     role: Option<(&'a Role, &'a RoleDef)>,
     block: Option<(&'a PlanBlock, SimTime)>,
     /// Nächster Schichtbeginn ([`DayPlans::next_shift_start`]).
@@ -1246,13 +1263,16 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
 /// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar. `FrontOf`: siehe
 /// [`front_of`]. `CarriedGoods`: `carried` zum Warentag ([`carried_goods`]).
+/// `LeastRecentlyVisitedPlace`: siehe [`least_recently_visited`].
 #[allow(clippy::too_many_arguments)]
 fn resolve_binding_source(
+    world: &World,
     routes: &Routes,
     source: &BindingSource,
     here: PlaceId,
     depart: SimTime,
     known: Option<&KnownPlaces>,
+    visited: Option<&VisitedPlaces>,
     role: Option<(&Role, &RoleDef)>,
     job: Option<ObjectId>,
     carried: &dyn Fn(&str) -> Option<Binding>,
@@ -1272,7 +1292,41 @@ fn resolve_binding_source(
         BindingSource::AssignedJob => job.map(Binding::Object),
         BindingSource::FrontOf(kind) => front_of(routes.places, nearest(kind)?),
         BindingSource::CarriedGoods(tag) => carried(tag),
+        BindingSource::LeastRecentlyVisitedPlace(tag) => {
+            least_recently_visited(world, routes, visited, tag, here, depart)
+        }
     }
+}
+
+/// `LeastRecentlyVisitedPlace` (Issue #79): unter den Orten mit einem Objekt,
+/// dessen Typ `tag` trägt, der am längsten nicht besuchte. Nie besuchte gehen
+/// vor, bei Gleichstand der kürzere Weg, dann die kleinere `PlaceId`. Nur Orte,
+/// die bei Ankunft zugänglich sind: Das hält ihn im eigenen Viertel, und eine
+/// gesperrte Zone hält die Runde nicht auf.
+fn least_recently_visited(
+    world: &World,
+    routes: &Routes,
+    visited: Option<&VisitedPlaces>,
+    tag: &str,
+    here: PlaceId,
+    depart: SimTime,
+) -> Option<Binding> {
+    let catalog = world.resource::<ObjectCatalog>();
+    let tagged = |&(_, entity): &(ObjectId, Entity)| {
+        (world.get::<SmartObject>(entity))
+            .and_then(|o| catalog.objects.get(&o.type_id))
+            .is_some_and(|def| def.tags.iter().any(|t| t == tag))
+    };
+    objects_by_place(world)
+        .iter()
+        .filter(|(_, objects)| objects.iter().any(tagged))
+        .filter_map(|(&place, _)| {
+            let route = routes.ticks_on_arrival(here, place, depart)?;
+            let last = visited.and_then(|v| v.0.get(&place).copied());
+            Some((last, route, place))
+        })
+        .min()
+        .map(|(.., place)| Binding::Place(place))
 }
 
 /// `FrontOf` (Issue #79): die Außenzone hinter einem Ausgang der Einheit des
@@ -1345,11 +1399,13 @@ pub(crate) fn resolve_binding_source_in_world(
     access: &AccessContext,
 ) -> Option<Binding> {
     resolve_binding_source(
+        world,
         &Routes::direct(world.resource::<PlaceIndex>(), access),
         source,
         here,
         world.resource::<Clock>().now,
         world.get::<KnownPlaces>(entity),
+        world.get::<VisitedPlaces>(entity),
         agent_role(world, entity),
         world
             .get::<crate::components::Agent>(entity)
@@ -2191,6 +2247,10 @@ fn score_defined_task(
             BindingSource::CarriedGoods(tag) => {
                 carried_goods(world, &view.carried, view.household.as_ref(), tag)
             }
+            BindingSource::LeastRecentlyVisitedPlace(tag) => {
+                let routes = view.routes(places);
+                least_recently_visited(world, &routes, view.visited, tag, here, view.now)
+            }
         }?;
         bindings.insert(name.clone(), value);
     }
@@ -2589,11 +2649,13 @@ fn estimate_step(
             }
             for (name, source) in &spec.def.bind_at_start {
                 let value = resolve_binding_source(
+                    world,
                     &view.routes(places),
                     source,
                     est.pos,
                     est.clock,
                     view.known,
+                    view.visited,
                     view.role,
                     view.job.map(|j| j.object),
                     &|tag| carried_goods(world, &est.held, view.household.as_ref(), tag),
@@ -3095,6 +3157,7 @@ fn evaluate(
             .unwrap_or_default(),
         location,
         known,
+        visited: world.get::<VisitedPlaces>(entity),
         role,
         block: block.map(|(b, start, _)| (b, start)),
         next_shift,

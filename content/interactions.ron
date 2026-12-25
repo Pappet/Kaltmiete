@@ -477,7 +477,8 @@ InteractionsFile(
         ),
         // Herrenloses Leergut aus dem Mülleimer (Issue #79, Notiz 0046), so viel
         // der Akteur tragen kann; ein Abbruch bringt den Anteil bis dahin.
-        // Kein Bewohner durchsucht Mülleimer: Dafür fehlt noch der Task.
+        // Nur für den Spieler: Der Flaschensammler leert Mülleimer mit seiner
+        // Runde (`area.collect_deposit`).
         Interaction(
             id: "trash_bin.search",
             name: "Mülleimer durchsuchen",
@@ -493,7 +494,8 @@ InteractionsFile(
         // Herrenloses Leergut einer ganzen Außenzone (Issue #79): was lose liegt
         // und was in ihren Mülleimern steckt. Geht auch vergeblich; der Weg
         // zählt trotzdem. Zwei Personen können zugleich sammeln (`or_slots`),
-        // jede nur ihre Stücke. Kein Bewohner tut es: Dafür fehlt noch der Task.
+        // jede nur ihre Stücke. Bewohner tun es nur im Task
+        // `deposit.collect_round`.
         Interaction(
             id: "area.collect_deposit",
             name: "Pfand sammeln",

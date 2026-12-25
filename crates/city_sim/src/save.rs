@@ -18,7 +18,7 @@ mod relink;
 
 pub use content::{Correction, LoadReport};
 
-use crate::ai::{DecisionLog, KnownPlaces, Location, Personality, PlaceIndex};
+use crate::ai::{DecisionLog, KnownPlaces, Location, Personality, PlaceIndex, VisitedPlaces};
 use crate::body::Body;
 use crate::business::{Businesses, build_tick};
 use crate::climate::{ClimateExposure, RoomClimate};
@@ -176,6 +176,9 @@ struct SavedAgent {
     plans: Option<DayPlans>,
     location: Option<Location>,
     known: Option<KnownPlaces>,
+    /// Fehlt in Ständen von vor dem Flaschensammler.
+    #[serde(default)]
+    visited: Option<VisitedPlaces>,
     identity: Option<Identity>,
     household: Option<HouseholdMember>,
     task: Option<CurrentTask>,
@@ -255,6 +258,7 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         plans: copy(world, entity),
         location: copy(world, entity),
         known: copy(world, entity),
+        visited: copy(world, entity),
         identity: copy(world, entity),
         household: copy(world, entity),
         task: copy(world, entity),
@@ -754,6 +758,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         plans,
         location,
         known,
+        visited,
         identity,
         household,
         task,
@@ -807,6 +812,8 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
     put(&mut entity, plans);
     put(&mut entity, location);
     put(&mut entity, known);
+    // Leer nur, wenn der Content alle besuchten Orte vergessen hat.
+    put(&mut entity, visited.filter(|v| !v.0.is_empty()));
     put(&mut entity, identity);
     put(&mut entity, household);
     put(&mut entity, task);

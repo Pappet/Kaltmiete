@@ -785,6 +785,7 @@ fn bare_view<'a>(
         personality: Personality::default(),
         location: None,
         known: None,
+        visited: None,
         role: None,
         block: block.map(|b| (b, now)),
         next_shift: None,

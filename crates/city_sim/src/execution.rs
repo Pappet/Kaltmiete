@@ -44,9 +44,9 @@
 //! und Speicherstand.
 
 use crate::ai::{
-    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, Routes, agent_access,
-    agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
-    task_conditions_hold_in_world,
+    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, Routes, VisitedPlaces,
+    agent_access, agent_is_staff_at, resolve_binding_source_in_world,
+    shop_conditions_hold_in_world, task_conditions_hold_in_world,
 };
 use crate::choice;
 use crate::day_plan::Role;
@@ -73,7 +73,7 @@ use crate::tasks::{
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, EMPTIES_CHOICE, StepDef};
+use city_content::{AccessContext, BindingSource, EMPTIES_CHOICE, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
@@ -1150,7 +1150,7 @@ fn run_steps(
                             return StepRun::AwaitingPartners { until };
                         }
                         Ok(JoinOutcome::Started(ends_at)) => {
-                            remember_place(world, entity, place);
+                            remember_place(world, entity, &task);
                             task.phase = TaskPhase::Interacting { ends_at };
                             task.expected_end = ends_at;
                             task.planned_route_ticks = 0;
@@ -1702,11 +1702,38 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     leave_joint(world, id);
 }
 
-/// Merkt sich den Ort einer begonnenen Interaktion in [`KnownPlaces`].
-fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
+/// Merkt sich den Ort der eben begonnenen Interaktion von `task` in
+/// [`KnownPlaces`], bei einer Runde auch als Besuch ([`VisitedPlaces`]).
+fn remember_place(world: &mut World, entity: Entity, task: &CurrentTask) {
+    let place = task.place;
     if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
         known.remember(place);
     }
+    if on_round(world, task) {
+        let now = world.resource::<Clock>().now;
+        let mut entity = world.entity_mut(entity);
+        let mut visited = entity.entry::<VisitedPlaces>().or_default();
+        visited.get_mut().0.insert(place, now);
+    }
+}
+
+/// Ist der Ort des laufenden Schritts als `LeastRecentlyVisitedPlace` gebunden?
+fn on_round(world: &World, task: &CurrentTask) -> bool {
+    let Some(frame) = task.frames.last() else {
+        return false;
+    };
+    // Einzelne Interaktionen stehen nicht im Katalog und binden nur ihr Objekt.
+    let Some(spec) = world
+        .resource::<crate::tasks::TaskCatalog>()
+        .tasks
+        .get(&frame.task_id)
+    else {
+        return false;
+    };
+    spec.def.bind_at_start.iter().any(|(name, source)| {
+        matches!(source, BindingSource::LeastRecentlyVisitedPlace(_))
+            && frame.bindings.get(name) == Some(&Binding::Place(task.place))
+    })
 }
 
 /// Startet die Interaktion des laufenden Schritts am Ziel über den Vertrag
@@ -1869,7 +1896,7 @@ pub(crate) fn joint_started(world: &mut World, partners: &[(AgentId, Entity)], e
         let Some(mut task) = world.get::<CurrentTask>(entity).cloned() else {
             continue;
         };
-        remember_place(world, entity, task.place);
+        remember_place(world, entity, &task);
         task.phase = TaskPhase::Interacting { ends_at };
         task.expected_end = ends_at;
         emit(world, id, &task, TaskEventKind::Arrived { ends_at });
@@ -2220,7 +2247,7 @@ fn arrive_at(
                     await_partners(world, id, entity, task);
                 }
                 Ok(JoinOutcome::Started(ends_at)) => {
-                    remember_place(world, entity, task.place);
+                    remember_place(world, entity, &task);
                     task.phase = TaskPhase::Interacting { ends_at };
                     task.expected_end = ends_at;
                     emit(world, id, &task, TaskEventKind::Arrived { ends_at });
