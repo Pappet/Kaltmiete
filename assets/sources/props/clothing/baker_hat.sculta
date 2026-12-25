@@ -1,0 +1,35 @@
+# Flache Bäckermütze (props/clothing/baker_hat.glb)
+# Kaltmiete Basic Asset – Flache, innen hohle Bäckermütze (0,24×0,26×0,14 m), Öffnung unten bei z = 0.
+# Ausrichtung: Öffnung mittig um x = 0, y = 0 (Innenmaß ca. 0,20×0,22 m); Vorderseite/Schild nach -Y.
+
+# Weißes, flach gepufftes Oberteil über dem Stirnband (innen hohl bis zur Öffnung bei z = 0)
+hat_crown = revolve([
+    (0.100, 0.000),
+    (0.106, 0.000),
+    (0.107, 0.044),
+    (0.120, 0.068),
+    (0.120, 0.108),
+    (0.096, 0.136),
+    (0.000, 0.140),
+    (0.000, 0.124),
+    (0.088, 0.120),
+    (0.102, 0.064),
+    (0.100, 0.000),
+], segs=20)
+  | scale(1.0, 1.10, 1.0)
+  | smooth(45)
+  | mat("fabric_white", color=(0.96, 0.95, 0.92), roughness=0.88)
+
+# Abgesetztes unteres Stoffband (umläuft die Öffnung außen)
+_band = pipe(0.1095, 0.1055, 0.042, segs=20)
+  | align_z0(0)
+  | scale(1.0, 1.10, 1.0)
+
+# Kleines weißes/creme Zierfutter bzw. Schirmansatz vorn (-Y) zur eindeutigen Richtungslesbarkeit
+_peak = box(0.118, 0.022, 0.008, z0=0.002)
+  | bevel(vertical, 0.010, segs=1)
+  | move(0, -0.120, 0)
+
+hat_trim = union([_band, _peak])
+  | smooth(35)
+  | mat("fabric_band", color=(0.88, 0.86, 0.82), roughness=0.90)

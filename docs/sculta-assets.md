@@ -113,6 +113,7 @@ Bewährte Referenzmaterialien aus den bestehenden Assets:
    - `clutter/` – Kleinteile, Getränke, Verpackungen
    - `street/` – Straße & Hinterhof
    - `building/` – Gebäudeteile & Türen (Türblätter ohne Rahmen)
+   - `clothing/` – Kleidung & Kopfbedeckungen (unten offen, innen hohl)
 2. **Skript schreiben** (Kommentare auf Deutsch, Bezeichner auf Englisch,
    Dateikopf mit Ziel-GLB, Maßen und Ausrichtung; siehe vorhandene `.sculta`-Dateien
    als Vorlage). Alle Zwischen-/Hilfsteile mit `_` beginnen (`_leg`, `_cut`),
