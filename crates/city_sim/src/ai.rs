@@ -60,9 +60,7 @@ use crate::economy::{
     AccountId, household_account, household_balance, household_members, interaction_price,
     money_condition_met, money_cost,
 };
-use crate::events::{
-    self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
-};
+use crate::events::{self, CallKey, Calls, Inbox, Interrupted, SimEvent, can_take_call};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
@@ -430,7 +428,7 @@ pub struct CandidateScore {
     /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
     pub abort_penalty: f32,
     /// Bonus eines Ereignis-Kandidaten
-    /// ([`EVENT_POINTS_PER_PRIORITY`] mal Priorität); sonst 0.
+    /// (`decision.event_points_per_priority` mal Priorität); sonst 0.
     pub event_bonus: f32,
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
@@ -583,6 +581,11 @@ pub struct DecisionRules(pub DecisionBalance);
 impl DecisionRules {
     pub fn from_registry(registry: &Registry) -> Self {
         Self(registry.balance.decision)
+    }
+
+    /// So lange ist ein abgebrochener Task gesperrt, in Ticks.
+    pub fn abort_cooldown_ticks(&self) -> u64 {
+        u64::from(self.0.abort_cooldown_minutes) * SimTime::TICKS_PER_MINUTE
     }
 }
 
@@ -1990,7 +1993,7 @@ fn sort_candidates(out: &mut [CandidateScore]) {
 /// wenn der Ruf noch an diesen Agenten geht und er ihn annehmen kann
 /// ([`can_take_call`], dasselbe Prädikat wie die Empfängerwahl), ein Weg
 /// besteht und der Slot frei ist. Bewertet wie ein Task (Werbung der
-/// Interaktion) plus [`EVENT_POINTS_PER_PRIORITY`] je Prioritätspunkt, ohne
+/// Interaktion) plus `event_points_per_priority` je Prioritätspunkt, ohne
 /// Abbruch-Malus (Wiederholungen begrenzt `declined`). Konkurriert normal um
 /// den Staff-Slot. `None` heißt: ablehnen.
 fn event_candidate(
@@ -2064,7 +2067,7 @@ fn event_candidate(
             last_arrival: view.now + route,
             duration_ticks: route + expected_ticks(interaction),
             abort_penalty: 0.0,
-            event_bonus: EVENT_POINTS_PER_PRIORITY * f32::from(event.priority),
+            event_bonus: view.decision.event_points_per_priority * f32::from(event.priority),
             event: Some(key),
             free_at: None,
             status_bonus: 0.0,
@@ -2844,7 +2847,7 @@ fn score_task(
             if on_duty {
                 let minutes = duty_minutes;
                 c.duty = view.personality.need_weight(DUTY_PRESSURE)
-                    * duty_urgency(minutes, false)
+                    * duty_urgency(minutes, false, rules)
                     * advertised as f32;
             }
             continue;

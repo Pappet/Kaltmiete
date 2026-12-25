@@ -654,7 +654,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0["test.breakfast"],
-        aborted_at + ABORT_PENALTY_TICKS
+        aborted_at + abort_cooldown()
     );
     sim.set_place_locked(bakery, false);
 
@@ -674,13 +674,13 @@ fn aborted_task_is_not_chosen_for_two_hours() {
             })
             .map(|e| e.at)
     };
-    sim.run_until(aborted_at + ABORT_PENALTY_TICKS, true);
+    sim.run_until(aborted_at + abort_cooldown(), true);
     let during = sim.drain_task_events();
     assert_eq!(started(&during), None, "{during:?}");
     sim.run_until(aborted_at + 3 * SimTime::TICKS_PER_HOUR, true);
     let after = sim.drain_task_events();
     let again = started(&after).expect("nach dem Malus wieder gewählt");
-    assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
+    assert!(again >= aborted_at + abort_cooldown());
 }
 
 /// Abnahme #47 über die echte Aktionswahl (`decide_actions`) mit einem
@@ -723,7 +723,7 @@ fn composite_task_through_decide_with_abort_penalty() {
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0[TASK],
-        aborted_at + ABORT_PENALTY_TICKS
+        aborted_at + abort_cooldown()
     );
     sim.set_place_locked(bakery, false);
 
@@ -741,13 +741,13 @@ fn composite_task_through_decide_with_abort_penalty() {
             .find(|e| e.task_id == TASK && matches!(e.kind, TaskEventKind::Started { .. }))
             .map(|e| e.at)
     };
-    sim.run_until(aborted_at + ABORT_PENALTY_TICKS, true);
+    sim.run_until(aborted_at + abort_cooldown(), true);
     let during = sim.drain_task_events();
     assert_eq!(started(&during), None, "{during:?}");
     sim.run_until(aborted_at + 3 * SimTime::TICKS_PER_HOUR, true);
     let after = sim.drain_task_events();
     let again = started(&after).expect("nach dem Malus wieder gewählt");
-    assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
+    assert!(again >= aborted_at + abort_cooldown());
 }
 
 /// `Wait` prüft im Minutentakt und geht weiter, sobald die Bedingung gilt;
@@ -1142,7 +1142,7 @@ fn task_state_changes_the_hash() {
     sim.world_mut().entity_mut(agent).insert(task);
 
     let mut penalties = TaskPenalties::default();
-    penalties.penalize("test.three_steps", sim.now());
+    penalties.penalize("test.three_steps", sim.now(), abort_cooldown());
     sim.world_mut().entity_mut(agent).insert(penalties.clone());
     let penalty_hash = sim.state_hash();
     assert_ne!(penalty_hash, base, "Malus fehlt im Hash");
@@ -1639,7 +1639,7 @@ fn awaiting_partners_aborts_at_its_deadline_with_penalty() {
     assert_eq!(aborted(&events), Some((until, AbortReason::PartnerMissing)));
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0["test.wait"],
-        until + ABORT_PENALTY_TICKS
+        until + abort_cooldown()
     );
     assert!(holds_nothing(&sim, agent));
 }

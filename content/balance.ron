@@ -346,6 +346,21 @@ Balance(
         // Anlass: Ein Hauptbedürfnis muss mindestens so dringend sein (0 bis
         // 1), sonst steht die Handlung nicht zur Wahl (Notiz 0017).
         min_occasion_urgency: 0.1,
+        // Pflichtdruck zur Schicht: Dringlichkeit (0 bis 1) beim Aufbruch und
+        // zu Schichtbeginn. So viele Spielminuten nach Schichtbeginn hat sie
+        // den vollen Wert 1.
+        duty_ramp_start: 0.5,
+        duty_ramp_minutes: 30,
+        // Spielminuten, in denen ein Bewohner einen abgebrochenen Task nicht
+        // noch einmal wählt.
+        abort_cooldown_minutes: 120,
+        // Priorität von „Kunde wartet“ (1 bis 100). Der Ruf unterbricht nur
+        // Handlungen mit kleinerem `interruptible: Priority(n)`: Backen hat
+        // 40, die Arbeit an der Theke 60 (`interactions.ron`).
+        customer_waiting_priority: 80,
+        // Zuschlag je Prioritätspunkt für die gerufene Handlung; mit 80 also
+        // 160 Punkte, mehr als jede andere Pflicht bringt.
+        event_points_per_priority: 2.0,
     ),
     // Abschnitt Wahl (Issue #79): Gewichte der Alternativen eines
     // `WeightedOf`-Schritts, je Regel eine Zeile je Alternative in derselben

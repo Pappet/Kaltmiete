@@ -119,7 +119,7 @@ pub use status::{
     StatusEvents, StatusSource, TriggerProgress,
 };
 pub use tasks::{
-    ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
-    StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,
+    ABORT_PENALTY, Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskCatalog,
+    TaskFrame, TaskPenalties, TaskSpec,
 };
 pub use world::{Clock, SimSet, SimWorld, WorldSeed};

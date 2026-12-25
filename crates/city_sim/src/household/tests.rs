@@ -7,8 +7,8 @@ use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
 use crate::test_support::{
-    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, credit, drain_household, place,
-    set_needs,
+    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, abort_cooldown, credit, drain_household,
+    place, set_needs,
 };
 use crate::test_support::{
     household_members, household_registry, household_registry_with_food_bank, household_world,
@@ -1714,7 +1714,7 @@ fn reopened_chore_after_abort_respects_abort_penalty() {
             .is_some_and(|p| p.active(GROCERIES_TASK, aborted))
     );
     // In den zwei Stunden des Malus kein neuer Beginn.
-    let penalty_end = aborted + crate::tasks::ABORT_PENALTY_TICKS;
+    let penalty_end = aborted + abort_cooldown();
     let mut t = aborted;
     while t + 5 * SimTime::TICKS_PER_MINUTE < penalty_end {
         t = t + 5 * SimTime::TICKS_PER_MINUTE;

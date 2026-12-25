@@ -54,6 +54,18 @@ pub struct DecisionBalance {
     /// Anlass: Mindestens ein Hauptbedürfnis muss diese Dringlichkeit haben
     /// (Notiz 0017).
     pub min_occasion_urgency: f32,
+    /// Dringlichkeit des Pflichtdrucks beim Aufbruch und zu Beginn der Schicht …
+    pub duty_ramp_start: f32,
+    /// … und so viele Spielminuten nach Schichtbeginn ist er voll (1).
+    pub duty_ramp_minutes: u16,
+    /// Nach einem Abbruch wählt der Bewohner denselben Task so viele Minuten
+    /// nicht wieder.
+    pub abort_cooldown_minutes: u16,
+    /// Priorität von „Kunde wartet“: Der Ruf unterbricht Handlungen mit
+    /// `interruptible: Priority(n)`, wenn n kleiner ist.
+    pub customer_waiting_priority: u8,
+    /// Zuschlag je Prioritätspunkt für die Handlung, zu der ein Ereignis ruft.
+    pub event_points_per_priority: f32,
 }
 
 impl Default for DecisionBalance {
@@ -74,6 +86,11 @@ impl Default for DecisionBalance {
             preference_points: 5.0,
             primary_need_share: 0.5,
             min_occasion_urgency: 0.1,
+            duty_ramp_start: 0.5,
+            duty_ramp_minutes: 30,
+            abort_cooldown_minutes: 120,
+            customer_waiting_priority: 80,
+            event_points_per_priority: 2.0,
         }
     }
 }
@@ -102,8 +119,25 @@ impl DecisionBalance {
             ("preference_points", self.preference_points, MAX_POINTS),
             ("primary_need_share", self.primary_need_share, 1.0),
             ("min_occasion_urgency", self.min_occasion_urgency, 1.0),
+            ("duty_ramp_start", self.duty_ramp_start, 1.0),
+            (
+                "event_points_per_priority",
+                self.event_points_per_priority,
+                100.0,
+            ),
         ] {
             check_range(&mut out, &format!("decision.{field}"), value, 0.0, max);
+        }
+        for (field, value, max) in [
+            ("duty_ramp_minutes", self.duty_ramp_minutes, 240),
+            ("abort_cooldown_minutes", self.abort_cooldown_minutes, 1440),
+            (
+                "customer_waiting_priority",
+                u16::from(self.customer_waiting_priority),
+                100,
+            ),
+        ] {
+            check_range(&mut out, &format!("decision.{field}"), value, 1, max);
         }
         for (field, value, lower_field, lower) in [
             (
@@ -170,19 +204,22 @@ mod tests {
     /// mit Pfad, Wert und Bereich abgelehnt.
     #[test]
     fn every_field_has_a_range() {
-        assert!(fields().len() >= 15);
-        for field in fields() {
-            for value in ["-1", "100000", "NaN", "inf"] {
+        let whole = [
+            ("duty_ramp_minutes", ["0", "241"]),
+            ("abort_cooldown_minutes", ["0", "1441"]),
+            ("customer_waiting_priority", ["0", "101"]),
+        ];
+        let fields = fields();
+        assert_eq!(fields.len(), 20);
+        for field in &fields {
+            let whole = whole.iter().find(|(f, _)| f == field);
+            let values = whole.map_or(&["-1", "1001", "NaN", "inf"][..], |(_, v)| v);
+            for value in values {
                 let text = format!("Balance(decision: ({field}: {value}))");
-                // Ganzzahlige Felder lehnen manches schon beim Lesen ab.
-                let Ok(def) = ron::from_str::<BalanceDef>(&text) else {
-                    continue;
-                };
+                let def: BalanceDef = ron::from_str(&text).unwrap();
                 let error = def.validate().expect_err(&text).to_string();
-                assert!(
-                    error.contains(&format!("balance.decision.{field}`: {value}, erlaubt ")),
-                    "{error}"
-                );
+                let expected = format!("balance.decision.{field}`: {value}, erlaubt ");
+                assert!(error.contains(&expected), "{error}");
             }
         }
     }
