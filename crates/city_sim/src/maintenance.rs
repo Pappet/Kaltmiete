@@ -900,6 +900,14 @@ pub(crate) fn report_on_pick(world: &mut World, agent: AgentId, entity: Entity, 
     }
 }
 
+/// Haushalt des Agenten und die Einheit, in der er wohnt.
+pub(crate) fn home_unit(world: &World, entity: Entity) -> Option<(HouseholdId, UnitNr)> {
+    let household = world.get::<crate::population::HouseholdMember>(entity)?.0;
+    let households = &world.resource::<crate::population::Households>().0;
+    let home = households.get(&household)?.home;
+    Some((household, world.resource::<UnitIndex>().unit_of(home)?))
+}
+
 /// Gehört der Agent in die Einheit `unit`? `Some(Some(hh))` als Mitglied
 /// des Haushalts, der dort wohnt; `Some(None)` als Personal am Ort `at`;
 /// sonst `None`.
@@ -909,17 +917,9 @@ fn belongs_to(
     unit: UnitNr,
     at: PlaceId,
 ) -> Option<Option<HouseholdId>> {
-    let units = world.resource::<UnitIndex>();
-    let resident = world
-        .get::<crate::population::HouseholdMember>(entity)
-        .map(|m| m.0)
-        .filter(|hh| {
-            world
-                .resource::<crate::population::Households>()
-                .0
-                .get(hh)
-                .is_some_and(|h| units.unit_of(h.home) == Some(unit))
-        });
+    let resident = home_unit(world, entity)
+        .filter(|&(_, home)| home == unit)
+        .map(|(household, _)| household);
     if resident.is_some() {
         return Some(resident);
     }

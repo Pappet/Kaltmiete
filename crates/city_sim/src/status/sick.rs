@@ -5,6 +5,10 @@
 //! ihrem Beginn. Erreicht ein laufender Effekt dann `sick_leave_from`, meldet
 //! sich der Bewohner krank; die Krankmeldung gilt bis zum Ende dieses Effekts,
 //! auch wenn seine Intensität sinkt. Eine laufende Schicht bricht nichts ab.
+//!
+//! Ausnahme: Ein Handwerker mit offenem Auftrag in der eigenen Wohnung geht zur
+//! Schicht. Sonst repariert niemand die Heizung, die ihn krank macht. Eine laufende
+//! Krankmeldung setzt nur für diese Schicht aus.
 
 use super::{SickLeave, StatusEffects, StatusEventKind, StatusEvents};
 use crate::components::Agent;
@@ -53,9 +57,13 @@ pub(super) fn report_sick(
         .collect();
     let intensity = notes.iter().map(|&(_, i)| i).reduce(f32::max)?;
     let agent = world.get::<Agent>(entity)?.id;
-    let mut plans = world.get_mut::<DayPlans>(entity)?;
+    let plans = world.get::<DayPlans>(entity)?;
     let start = plans.next_shift_start(now).filter(|&s| is_due(s, now))?;
+    if crate::craft::has_job_at_home(world, agent, entity) {
+        return None;
+    }
     let day = start.day();
+    let mut plans = world.get_mut::<DayPlans>(entity)?;
     plans.for_day_mut(day)?.call_in_sick();
 
     let mut effects = world.get_mut::<StatusEffects>(entity)?;

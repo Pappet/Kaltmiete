@@ -241,7 +241,12 @@ Wird etwas rot: erst die Ursache klären, keine Grenze lockern.
 ## Folgen
 
 - **Fällt der Handwerker aus, kündigen nach 12 bis 13 Tagen alle Haushalte mit einem Mangel** an einem
-  Pflichtobjekt. `mini` hat nur einen. #58 sollte `auszuege_mieter` = 0 im Jahreslauf prüfen;
+  Pflichtobjekt. `mini` hat nur einen. So kam es, wenn samstags seine eigene Heizung ausfiel: Er
+  wurde in der Kälte immer neu krank, sein Haushalt kündigte in 9 von 40 Läufen und zog aus. Auf Seed 1
+  war das vor der Reparatur: Kündigung Tag 19, Auszug Tag 26. Danach reparierte niemand mehr, und
+  bis Tag 167 waren alle 13 Haushalte weg. Deshalb arbeitet er mit einem Auftrag in der
+  eigenen Wohnung jetzt auch krank (Notiz 0045, Frage 3): repariert am Montag, keine
+  Kündigung in 40 Läufen. #58 sollte `auszuege_mieter` = 0 im Jahreslauf prüfen;
   an der Formel ist dafür nichts zu ändern.
 - **Hahn und Herd landen nur 2,8 Punkte unter der Schwelle.** Jeder neue Teilfaktor (Sauberkeit, Miete,
   Lärm in M5) hebt das Ziel an, dann ist neu zu kalibrieren. Der Validator warnt, wenn ein
