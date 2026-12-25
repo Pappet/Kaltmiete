@@ -242,7 +242,7 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
   | | Freitag 18:00 | Samstag 13:00 | Sonntag 13:00 |
   | --- | --- | --- | --- |
   | repariert | 40 → 40 | 38 → 40 | 40 → 40 |
-  | Tag der Reparatur, Median | 6 → 6 | 12 → 8 | 8 → 8 |
+  | Tag der Reparatur, Median | 6 → 6 | 12,5 → 8 | 8 → 8 |
   | spätestens | 6 → 6 | 23 → 8 | 8 → 8 |
   | Kündigungen und Auszüge im Viertel | 0 → 0 | 9 → 0 | 0 → 0 |
   | „kritische Bedürfnisse“ verletzt, Erschöpfte | 0 → 0 | 0 → 0 | 0 → 0 |
