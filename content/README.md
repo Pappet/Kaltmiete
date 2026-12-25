@@ -65,3 +65,19 @@ broken: Some(true)) }` und `owners: { "<eigentümer>": "<politik>" }`.
 Beispiele: `scenarios/maengel_7_tage.ron`, `scenarios/maengel_14_tage.ron`,
 `scenarios/heizung_reparatur.ron`, `scenarios/vernachlaessigter_mangel.ron`. Überblick über alle Szenarien im
 [README](../README.md#szenarien).
+
+Die Erwartung `Band` (Notiz 0048) hält eine Kennzahl über den ganzen Lauf
+zwischen festen Grenzen, die dazugehören:
+`Band(metric: <Kennzahl>, min: Some(<n>), max: Some(<n>))`. Eine Grenze darf
+fehlen.
+
+| Kennzahl | Bedeutung |
+| --- | --- |
+| `MoneyGrowthPerWeek` | Wachstum der Geldmenge je Woche in Cent, vom Ende eines Zahltags zum nächsten; braucht mindestens 15 Tage, sonst ist das Band verletzt |
+| `Evictions` | Räumungen seit Beginn |
+| `TenantMoveOuts` | Auszüge nach Kündigung durch den Mieter seit Beginn |
+| `BusinessDaysNegative` | Tage in Folge, an denen ein Betrieb am Tagesende im Minus steht; nur `max` |
+
+Nicht geladen wird ein Band ohne Grenze, mit `min` über `max` oder mit negativer
+Grenze (außer beim Geldwachstum). Das Geldwachstum steht in jedem Report als
+`geldmenge_woche`.

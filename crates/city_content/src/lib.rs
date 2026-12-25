@@ -62,7 +62,8 @@ pub use roles::{
     RolesFile, ShiftDef, SickPay,
 };
 pub use scenario::{
-    Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,
+    BandMetric, Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent,
+    resolve_intents,
 };
 pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
