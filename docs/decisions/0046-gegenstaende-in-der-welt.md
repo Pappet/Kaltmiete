@@ -237,7 +237,7 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   `getraenke_laufkundschaft` (je Ware), `leergut_neu` (je Außenzone, sonst
   `innen`), `leergut_verbleib` (`zurueckgegeben`, `muelleimer`, `daneben`,
   `liegen_gelassen`, `behalten`, `geraeumt`), `pfand_ausgezahlt_cent` (je
-  Haushalt), `pfand_erstattet_cent`, `pfand_saldo_cent` und `automat_voll_min`
+  Haushalt, ohne den Spieler), `pfand_erstattet_cent`, `pfand_saldo_cent` und `automat_voll_min`
   (je Betrieb mit Pfandware). Entstehung, Verbleib und Auszahlung meldet die
   Simulation in `EmptiesEvents`, einem Ringpuffer außerhalb von Hash und Stand.
 - **Erwartung „Neues Leergut“** (`NewEmpties`): je Öffnungstag eine Spanne neuer
@@ -444,7 +444,11 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     Leergut in die Mülleimer oder verlässt das Viertel.
 23. **Wohin mit behaltenem Leergut?** Vorläufig in die Tasche, höchstens Volumen
     4, zurück beim nächsten Getränk oder ab Volumen 3 mit einem eigenen Gang.
-    Möglich wäre eine Kiste zu Hause.
+    Möglich wäre eine Kiste zu Hause. Beide Schwellen greifen in `mini` bisher
+    nicht: Über 60 Seeds zu 14 Tagen trug fast nie jemand mehr als ein Stück
+    (stündlich gezählt 35 185-mal eines, zweimal zwei, nie drei). Mit Schwelle 1
+    kam der eigene Gang in allen 60 Seeds vor. Die Werte gehören zum Balancing
+    (#58).
 24. **Ab welchem Kassenstand kauft jemand ein Getränk?** Vorläufig ab 50 € in der
     Haushaltskasse.
 25. **Wo liegt „neben dem Mülleimer“?** Vorläufig irgendwo im selben Außenbereich;
@@ -536,7 +540,7 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     Stücke lose. Die Grenze von 40 je Raum wird erreicht, dann nehmen die
     Mülleimer den Rest. Der Automat ist nie voll.
   - `deposit.return_own` und `kiosk.finish_drink` kamen in der Messung nicht vor:
-    Behaltenes ging immer mit dem nächsten Getränk zurück.
+    Behaltenes ging immer mit dem nächsten Getränk zurück (Frage 23).
   - Mit Status-Effekten, über je 40 Seeds von `heizungsausfall`,
     `maengel_7_tage` und `maengel_14_tage`: Zahl der Erkältungen,
     Krankmeldungen, Lohnausfall und Mietzahlungen bleiben, neues Leergut liegt
@@ -590,7 +594,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
   beschädigt. Ebenso, wenn Herrenloses in einem Objekt steckt, das kein
   öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
-  unterwegs ist, bricht ohne Malus ab.
+  unterwegs ist, bricht ohne Malus ab. Wird der Automat größer, bleibt ein
+  voller wie im laufenden Spiel bis zur nächsten Lieferung gesperrt.
 - **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
   Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
   nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
