@@ -15,6 +15,7 @@ pub enum Tab {
     Agent,
     Inventory,
     Economy,
+    Contracts,
     Buildings,
     Warnings,
 }
@@ -22,10 +23,11 @@ pub enum Tab {
 impl Tab {
     /// Alle Ansichten in der Reihenfolge der Reiter, mit ihrem Namen für
     /// `--tab`.
-    pub const ALL: [(Tab, &'static str); 5] = [
+    pub const ALL: [(Tab, &'static str); 6] = [
         (Tab::Agent, "bewohner"),
         (Tab::Inventory, "inventar"),
         (Tab::Economy, "wirtschaft"),
+        (Tab::Contracts, "vertraege"),
         (Tab::Buildings, "gebaeude"),
         (Tab::Warnings, "warnungen"),
     ];

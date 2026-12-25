@@ -1,14 +1,19 @@
 //! Ansicht Gebäude: Einheiten mit Räumen und Objekten, Mängel mit Alter und
 //! Auftragsstatus, Temperaturverlauf und die Ereigniskette vom Ausfall bis
-//! „wieder warm“.
+//! „wieder warm“, dazu die Miet-Ereignisse der Einheit und die Erkältungen ihrer
+//! Bewohner.
 //!
 //! Stände kommen aus der laufenden Simulation, Verlauf und Kette aus der
 //! Aufzeichnung ([`History`]). Auftragsstatus ([`job_cell`]) und
 //! Temperatur-Übergänge ([`temperature_crossings`]) rechnen ohne Welt.
 
+use crate::contracts::{is_notable, rent_text};
+use crate::economy::find_contract;
 use crate::history::{History, SAMPLE_MINUTES, variant_name};
-use crate::views::{agent_name, day_clock, object_label, place_name, placed_object_keys};
-use city_content::{HEATING_TAG, Registry, UnitDef};
+use crate::views::{
+    agent_name, day_clock, known_name, object_label, place_name, placed_object_keys,
+};
+use city_content::{HEATING_TAG, Registry, StatusTrigger, UnitDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_sim::craft::{Job, JobStatus};
 use city_sim::maintenance::{
@@ -16,9 +21,10 @@ use city_sim::maintenance::{
     RequeueCause, UnitIndex, UnitKey, WearCatalog,
 };
 use city_sim::{
-    AccountId, ClimateRules, Households, ObjectIndex, ObjectState, PlaceIndex, SimWorld,
-    SmartObject,
+    AccountId, ClimateRules, Households, ObjectIndex, ObjectState, PlaceIndex, RentEvent, SimWorld,
+    SmartObject, StatusEventKind, StatusSource,
 };
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -161,6 +167,19 @@ pub enum ChainKind {
     Cooling(TempLevel),
     /// Erwärmung auf die genannte Stufe.
     Warming(TempLevel),
+    /// Nicht voll gezahlte oder geminderte Miete, Nachzahlung, offene
+    /// Nebenkosten.
+    Rent,
+    /// Mahnung, oder ihr Rückstand ist beglichen.
+    Dunning,
+    /// Kündigung, gleich von wem.
+    Notice,
+    /// Vertragsende mit Auszug und Abrechnung.
+    MoveOut,
+    /// Erkältung eines Bewohners, Krankmeldung, fehlender Lohn.
+    Illness,
+    /// Die Erkältung ist vorbei.
+    Recovery,
     /// Ereignis ohne eigene Art, unter seinem Namen.
     Other,
 }
@@ -479,8 +498,19 @@ fn object_rows(sim: &SimWorld, registry: &Registry) -> BTreeMap<UnitRef, Vec<Obj
 /// Offene Mängel, der älteste zuerst, danach die behobenen, der letzte
 /// zuerst. Behobene behält die Simulation nur `retain_closed_days` lang.
 pub fn defect_rows(sim: &SimWorld, registry: &Registry) -> Vec<DefectRow> {
+    defect_rows_named(sim, registry, &|id| agent_name(sim, id))
+}
+
+/// Wie [`defect_rows`], mit eigenen Namen für Melder und Handwerker. Das
+/// Fenster nimmt [`known_name`], damit ein weggezogener Melder seinen behält.
+pub fn defect_rows_named(
+    sim: &SimWorld,
+    registry: &Registry,
+    agent_name: &dyn Fn(AgentId) -> String,
+) -> Vec<DefectRow> {
     let world = sim.world();
-    let keys = placed_object_keys(sim, registry);
+    // Teuer bei vielen Kopien, nötig nur für Zeilen mit einem Objekt.
+    let keys = LazyCell::new(|| placed_object_keys(sim, registry));
     let urgent = &world.resource::<MaintenanceRules>().urgent;
     let defects = sim.defects();
     let jobs = &sim.craft_jobs().active;
@@ -501,12 +531,10 @@ pub fn defect_rows(sim: &SimWorld, registry: &Registry) -> Vec<DefectRow> {
                 age_ticks: defect.fixed_at.unwrap_or(sim.now()) - defect.failed_at,
                 report: defect.report.as_ref().map(|r| ReportCell {
                     at: r.reported_at,
-                    reporter: agent_name(sim, r.reporter),
+                    reporter: agent_name(r.reporter),
                     deadline: r.deadline,
                 }),
-                job: job_cell(defect, defect.job.and_then(|id| jobs.get(&id)), &|id| {
-                    agent_name(sim, id)
-                }),
+                job: job_cell(defect, defect.job.and_then(|id| jobs.get(&id)), agent_name),
                 fixed_at: defect.fixed_at,
             }
         })
@@ -648,9 +676,12 @@ fn day_points(times: &[SimTime], temps: &[f32], day: u64) -> Vec<(f32, f32)> {
 }
 
 /// Ereigniskette der Spieltage `days` (ab 0), für eine Einheit oder alle:
-/// Instandhaltung und die Temperatur-Übergänge des kältesten Raums jeder
-/// beheizten Einheit, auf zehn Minuten genau. Nach Zeit, dann Einheit; im
-/// selben Moment die Instandhaltung zuerst, in ihrer Reihenfolge.
+/// Instandhaltung, die Temperatur-Übergänge des kältesten Raums jeder
+/// beheizten Einheit, auf zehn Minuten genau, Miet-Ereignisse außer voll
+/// gezahlten Mieten und die Erkältungen der Bewohner (`status_text`). Eine
+/// Erkältung steht bei der Wohnung, auch wenn sie von anderswo kommt; den Raum
+/// nennt der Text. Nach Zeit, dann Einheit; im selben Moment Instandhaltung,
+/// Temperatur, Miete, Erkältung, je in ihrer Reihenfolge.
 pub fn chain_rows(
     sim: &SimWorld,
     registry: &Registry,
@@ -659,7 +690,8 @@ pub fn chain_rows(
     days: Range<u64>,
 ) -> Vec<ChainRow> {
     let shown = |key: Option<&UnitRef>| unit.is_none() || key == unit;
-    let keys = placed_object_keys(sim, registry);
+    // Teuer bei vielen Kopien, nötig nur für Zeilen mit einem Objekt.
+    let keys = LazyCell::new(|| placed_object_keys(sim, registry));
     let mut rows = Vec::new();
     for event in &history.maintenance {
         let place = event.object.and_then(|object| unit_of_object(sim, object));
@@ -670,7 +702,7 @@ pub fn chain_rows(
             || "unbekanntes Objekt".into(),
             |object| object_label(sim, registry, &keys, object),
         );
-        let (kind, text) = event_text(&event.kind, &label, &|id| agent_name(sim, id));
+        let (kind, text) = event_text(&event.kind, &label, &|id| known_name(sim, history, id));
         rows.push(ChainRow {
             at: event.at,
             unit: place,
@@ -709,6 +741,46 @@ pub fn chain_rows(
             }
         }
     }
+    let ours = |event: &&RentEvent| days.contains(&event.at.day()) && is_notable(&event.kind);
+    for event in history.rent.iter().filter(ours) {
+        let contract = find_contract(sim, event.contract);
+        let key = contract.map(|c| UnitRef::Unit(c.unit.clone()));
+        if !shown(key.as_ref()) {
+            continue;
+        }
+        let (kind, text) = rent_text(&event.kind, &|id| known_name(sim, history, id));
+        rows.push(ChainRow {
+            at: event.at,
+            unit: key,
+            kind,
+            text,
+        });
+    }
+    for event in &history.status {
+        if !days.contains(&event.at.day()) {
+            continue;
+        }
+        let home = history.agents.get(&event.agent);
+        let home = home.and_then(|agent| agent.home.as_ref());
+        let key = home.map(|h| UnitRef::Unit(h.unit.clone()));
+        if !shown(key.as_ref()) {
+            continue;
+        }
+        let name = || known_name(sim, history, event.agent);
+        let from_cold = |status: &str| {
+            let def = registry.status_effects.get(status);
+            def.is_some_and(|d| matches!(d.trigger, StatusTrigger::ColdExposure { .. }))
+        };
+        let place = |place| place_name(sim, place);
+        if let Some((kind, text)) = status_text(&event.kind, &name, &from_cold, &place) {
+            rows.push(ChainRow {
+                at: event.at,
+                unit: key,
+                kind,
+                text,
+            });
+        }
+    }
     // Stabil: Vergabe und Zuteilung fallen oft in denselben Tick.
     rows.sort_by(|a, b| (a.at, &a.unit).cmp(&(b.at, &b.unit)));
     rows
@@ -723,6 +795,42 @@ fn crossing_text(crossing: Crossing, cold: f32, cool: f32) -> (ChainKind, String
         Crossing::AboveCold => (Warming(Cool), format!("wieder über {cold} °C")),
         Crossing::AboveCool => (Warming(Warm), format!("wieder über {cool} °C")),
     }
+}
+
+/// Art und Text eines Status-Ereignisses; `None` für Effekte, die nicht von der
+/// Kälte kommen ([`StatusTrigger::ColdExposure`]): Erschöpfung hat keine Ursache
+/// im Gebäude und steht nur beim Bewohner. Krankmeldung und fehlender Lohn nennen
+/// keinen Effekt; krank meldet sich heute nur, wer erkältet ist.
+fn status_text(
+    kind: &StatusEventKind,
+    name: &dyn Fn() -> String,
+    from_cold: &dyn Fn(&str) -> bool,
+    place_name: &dyn Fn(PlaceId) -> String,
+) -> Option<(ChainKind, String)> {
+    Some(match kind {
+        StatusEventKind::Started { status, source, .. } if from_cold(status) => {
+            let cause = match source {
+                StatusSource::Cold(place) => format!(" (Kälte in {})", place_name(*place)),
+                _ => String::new(),
+            };
+            (ChainKind::Illness, format!("{} erkältet{cause}", name()))
+        }
+        StatusEventKind::Ended { status, .. } if from_cold(status) => {
+            (ChainKind::Recovery, format!("{} wieder gesund", name()))
+        }
+        StatusEventKind::Started { .. } | StatusEventKind::Ended { .. } => return None,
+        StatusEventKind::SickNote { day, .. } => (
+            ChainKind::Illness,
+            format!("{} meldet sich für Tag {} krank", name(), day + 1),
+        ),
+        StatusEventKind::WageLost { days, amount, .. } => {
+            let shifts = if *days == 1 { "Schicht" } else { "Schichten" };
+            (
+                ChainKind::Illness,
+                format!("{} fehlt Lohn: {amount} für {days} {shifts}", name()),
+            )
+        }
+    })
 }
 
 /// Art und Text eines Ereignisses der Instandhaltung. Eine Art, die der

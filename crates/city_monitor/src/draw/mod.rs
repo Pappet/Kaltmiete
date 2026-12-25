@@ -1,16 +1,20 @@
-//! Zeichnen der Ansichten Wirtschaft, Gebäude und Warnungen. Hier wird nur
-//! formatiert und gezeichnet; gerechnet wird in der Bibliothek. Klicks gehen
-//! als Rückgabewert an das Programm.
+//! Zeichnen der Ansichten Wirtschaft, Verträge, Gebäude und Warnungen und des
+//! Verlaufs der Status-Effekte. Hier wird nur formatiert und gezeichnet;
+//! gerechnet wird in der Bibliothek. Klicks gehen als Rückgabewert an das
+//! Programm.
 
 pub mod buildings;
 pub mod chart;
+pub mod contracts;
 pub mod economy;
+pub mod status;
 pub mod warnings;
 
 use city_tools_common::{section_label, tokens};
 use eframe::egui::{self, RichText};
 
-/// Zahl mit gedämpfter Beschriftung davor.
+/// Zahl mit gedämpfter Beschriftung davor und, falls nicht leer, einer Notiz
+/// dahinter.
 fn stat(ui: &mut egui::Ui, label: &str, value: &str, note: &str) {
     ui.label(
         RichText::new(label.to_uppercase())
@@ -18,12 +22,15 @@ fn stat(ui: &mut egui::Ui, label: &str, value: &str, note: &str) {
             .color(tokens::ON_SURFACE_VARIANT),
     );
     ui.label(RichText::new(value).monospace().size(14.0));
-    ui.label(
-        RichText::new(note)
-            .monospace()
-            .size(11.0)
-            .color(tokens::ON_SURFACE_VARIANT),
-    );
+    // Ein leeres Label bringt in umbrechenden Zeilen die Position durcheinander.
+    if !note.is_empty() {
+        ui.label(
+            RichText::new(note)
+                .monospace()
+                .size(11.0)
+                .color(tokens::ON_SURFACE_VARIANT),
+        );
+    }
 }
 
 /// Überschrift einer Karte.

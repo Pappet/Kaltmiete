@@ -1,10 +1,10 @@
 use super::buildings::broken_heating;
 use super::{mini, registry};
 use crate::economy::*;
-use crate::history::{FlowKind, FlowSum, History, MoneyDay};
+use crate::history::{FlowKind, FlowSum, History, MoneyDay, flow_kind};
 use crate::setup::build_world;
 use city_content::ScenarioDef;
-use city_core::{AgentId, FlowCategory, HouseholdId, Money, SimTime};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
 use city_sim::business::Businesses;
 use city_sim::economy::post;
 use city_sim::{
@@ -173,6 +173,53 @@ fn economy_rows_from_hand_built_ledger() {
     let light = conservation(&broken);
     assert_eq!((light.ok(), light.gap), (false, cents(500)));
     assert_eq!(light.text(), "ERHALTUNG VERLETZT · +500 CENT");
+}
+
+/// Jede Buchung rund um die Miete hat ihre eigene Art.
+#[test]
+fn rent_purposes_have_their_own_kind() {
+    let contract = ContractId(7);
+    for (purpose, kind, label) in [
+        (
+            BookingPurpose::Rent {
+                contract,
+                late: false,
+            },
+            FlowKind::Rent,
+            "Mieten",
+        ),
+        (
+            BookingPurpose::Rent {
+                contract,
+                late: true,
+            },
+            FlowKind::Rent,
+            "Mieten",
+        ),
+        (
+            BookingPurpose::Utilities { contract },
+            FlowKind::Utilities,
+            "Nebenkosten",
+        ),
+        (
+            BookingPurpose::HousingBenefit { contract },
+            FlowKind::HousingBenefit,
+            "Wohnkostenanteil",
+        ),
+        (
+            BookingPurpose::RentDepositSettlement { contract },
+            FlowKind::RentDepositSettlement,
+            "Kaution an Eigentümer",
+        ),
+        (
+            BookingPurpose::RentDepositRefund { contract },
+            FlowKind::RentDepositRefund,
+            "Kaution zurück",
+        ),
+    ] {
+        assert_eq!(flow_kind(&purpose), kind);
+        assert_eq!(kind.label(), label);
+    }
 }
 
 /// Ein Zweck, den der Monitor nicht kennt, behält Namen und Betrag.
@@ -618,4 +665,80 @@ fn groups_and_shares_match_the_tables() {
     assert_eq!(signed(cents(1_250)), "+12,50 €");
     assert_eq!(signed(cents(-1_250)), "-12,50 €");
     assert_eq!(signed(Money::ZERO), "0,00 €");
+}
+
+/// Mieteinnahmen und Nebenkosten je Eigentümer sind die der Verträge, je Tag
+/// und über den ganzen Lauf, und kein Posten fehlt.
+#[test]
+fn owner_income_matches_contracts() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    // Gezahlte Mieten und Nebenkosten je Eigentümer seit dem Start.
+    let paid = |sim: &SimWorld| {
+        let contracts = sim.contracts();
+        let mut sums: BTreeMap<String, (Money, Money)> = BTreeMap::new();
+        for contract in contracts.active.values().chain(contracts.ended.values()) {
+            let AccountId::Owner(key) = &contract.landlord else {
+                panic!("{contract:?}");
+            };
+            let sum = sums.entry(key.clone()).or_default();
+            sum.0 += contract.stats.paid;
+            sum.1 += contract.stats.utilities_paid;
+        }
+        sums
+    };
+    let mut seen = vec![paid(&sim)];
+    for day in 1..=15 {
+        history.advance(&mut sim, SimTime::at(day, 0, 0));
+        seen.push(paid(&sim));
+    }
+    let owners = |scope| economy_view(&sim, &registry, &history, scope).owners;
+    let mut sums: BTreeMap<String, (Money, Money)> = BTreeMap::new();
+    for day in 0..15 {
+        for row in owners(Scope::Day(day)) {
+            let [then, now] = [day, day + 1].map(|d| {
+                let sums = &seen[usize::try_from(d).unwrap()];
+                sums.get(&row.key).copied().unwrap_or_default()
+            });
+            let expected = (now.0 - then.0, now.1 - then.1);
+            assert_eq!((row.rent, row.utilities), expected, "Tag {day}: {row:?}");
+            let posts = row.rent + row.deposits_kept - row.utilities - row.repairs;
+            assert_eq!((row.other, row.change), (Money::ZERO, posts), "{row:?}");
+            let sum = sums.entry(row.key).or_default();
+            sum.0 += row.rent;
+            sum.1 += row.utilities;
+        }
+    }
+    let income = |day| -> Money { owners(Scope::Day(day)).iter().map(|o| o.rent).sum() };
+    assert!(income(7).is_positive() && income(14).is_positive());
+    assert_eq!(income(6), Money::ZERO);
+    for row in owners(Scope::Total) {
+        assert_eq!((row.rent, row.utilities), sums[&row.key], "{row:?}");
+        assert_eq!(row.other, Money::ZERO, "{row:?}");
+    }
+}
+
+/// Kautionskonten heißen nach ihrer Wohnung, auch nach dem Vertragsende.
+#[test]
+fn deposit_accounts_are_named_after_the_flat() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    let flat = city_sim::household_id("mini", "a_flat_4");
+    let members = sim.world().resource::<Households>().0[&flat]
+        .members
+        .clone();
+    let deposits = |sim: &SimWorld, history: &History| -> Vec<String> {
+        let view = economy_view(sim, &registry, history, Scope::Total);
+        view.other_accounts.into_iter().map(|a| a.name).collect()
+    };
+    let before = deposits(&sim, &history);
+    assert!(before.contains(&"Kaution mini/a_flat_4".to_owned()));
+    assert!(before.iter().all(|n| n.starts_with("Kaution mini/")));
+    for id in members {
+        assert!(sim.despawn_agent(id));
+    }
+    history.advance(&mut sim, SimTime::at(0, 0, 10));
+    assert_eq!(deposits(&sim, &history), before);
 }
