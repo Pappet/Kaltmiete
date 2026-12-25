@@ -1621,14 +1621,13 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // `mini_7_tage` fällt keiner aus. Den Weg prüft
             // `ai::tests::cold_meal_only_with_a_broken_stove`.
             .filter(|id| id.as_str() != "stove.eat_cold")
-            // Mülleimer durchsuchen (Issue #79): Kein Bewohner tut es, bis es
-            // einen Task dafür gibt. Den Weg prüfen
+            // Mülleimer durchsuchen (Issue #79): nur der Spieler; der
+            // Flaschensammler leert sie mit der ganzen Zone. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.
             .filter(|id| id.as_str() != "trash_bin.search")
             // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
-            // Flaschensammlers; `mini` hat keinen. Sein eigenes Szenario
-            // (`pfand_7_tage`) muss sie nachweisen, bis dahin
-            // `item_actions::tests::area`.
+            // Flaschensammlers; `mini` hat keinen. Sein Szenario
+            // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
             .filter(|id| id.as_str() != "area.collect_deposit")
             .cloned()
             .collect();

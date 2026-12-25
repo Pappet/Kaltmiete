@@ -207,6 +207,7 @@ scenarios! {
     mini_7_tage: "mini_7_tage.ron", 47, true;
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
+    pfand_7_tage: "pfand_7_tage.ron", 47, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
