@@ -82,15 +82,15 @@ rolls = [
 
 # Kasse rechts auf der Theke (x = +0.68)
 _pos_base = box(0.36, 0.34, 0.09, z0=counter_h + 0.02) | bevel(top_rim, 0.008, segs=1) | move(0.66, 0.04, 0)
-_pos_neck = box(0.10, 0.08, 0.14, at=(0.66, 0.08, counter_h + 0.15))
+_pos_neck = box(0.10, 0.08, 0.14, at=(0.66, 0.02, counter_h + 0.15))
 _pos_screen = box(0.28, 0.035, 0.18, at=(0, 0, 0))
   | bevel(all, 0.006, segs=1)
-  | rot(-28, 0, 0)
+  | rot(28, 0, 0)
   | move(0.66, 0.06, counter_h + 0.24)
 cash_register = union([_pos_base, _pos_neck, _pos_screen])
   | mat("pos_anthracite", color=(0.18, 0.19, 0.21), metallic=0.25, roughness=0.40)
 
 pos_display = box(0.24, 0.012, 0.14, at=(0, 0, 0))
-  | rot(-28, 0, 0)
+  | rot(28, 0, 0)
   | move(0.66, 0.075, counter_h + 0.24)
   | mat("pos_screen", color=(0.22, 0.55, 0.72), emissive=(0.16, 0.42, 0.58), emissive_strength=0.9, roughness=0.2)
