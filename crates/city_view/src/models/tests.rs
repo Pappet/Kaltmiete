@@ -323,7 +323,7 @@ fn ohne_glbs_bleiben_kaesten() {
     }
 }
 
-/// Fehlt ein Türblatt, ist es defekt oder passt es nicht, sagt es der Start.
+/// Fehlt ein Türblatt oder ist es defekt, sagt es der Start.
 #[test]
 fn start_meldet_fehlende_tueren() {
     let file = |path: &str| match path {
@@ -355,6 +355,77 @@ fn start_meldet_fehlende_tueren() {
     assert!(all.notes(&none, Path::new("")).is_empty());
     assert!(ModelSet::default().notes(&none, Path::new("")).is_empty());
     assert_eq!(ModelSet::default().leaf_count(), None);
+}
+
+/// Steht eine Klinke zu weit vor, sagt es der Start: So fallen die Türmodelle aus #208
+/// auf. Zu sehen ist das Blatt trotzdem.
+#[test]
+fn start_meldet_zu_lange_klinken() {
+    let leaf = glb(&[
+        block([-0.45, 0.0, -0.02], [0.45, 2.05, 0.02], 0),
+        block([0.34, 1.0, 0.02], [0.42, 1.04, 0.08], 3),
+    ]);
+    let mut set = ModelSet {
+        wanted: Some(0),
+        ..default()
+    };
+    let mut report = Report::default();
+    set.read_leaves(|_| Ok(Some(leaf.clone())), &mut report);
+    assert_eq!(set.leaf_count(), Some((3, 3)));
+    let want = LeafKind::ALL.map(|kind| {
+        let path = kind.path();
+        format!("Modell {path}: passt nicht zum Türblatt (vorn +30 mm)")
+    });
+    assert_eq!(set.notes(&report, Path::new("assets")), want);
+}
+
+/// Gespiegelt liegt auch der Schatten auf der anderen Seite, mit der Vorderseite außen.
+#[test]
+fn gespiegelt_mit_schatten() {
+    let bytes = glb(&[block([0.1, 0.0, 0.1], [0.4, 0.5, 0.4], 0)]);
+    let model = Model::read(&bytes).unwrap();
+    let mirrored = model.mirrored();
+    let flip = |v: Vec3| v * Vec3::new(1.0, 1.0, -1.0);
+    let faces = |s: &Shadow| -> Vec<(Vec3, Vec3)> {
+        let face = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| s.positions[i as usize]);
+            ((a + b + c) / 3.0, (b - a).cross(c - a))
+        };
+        s.triangles.iter().map(face).collect()
+    };
+    let (before, after) = (faces(&model.shadow), faces(&mirrored.shadow));
+    assert_eq!((before.len(), after.len()), (12, 12));
+    for ((at, normal), (at_back, normal_back)) in before.into_iter().zip(after) {
+        assert!(at_back.distance(flip(at)) < 1e-6);
+        assert!(normal_back.distance(flip(normal)) < 1e-6);
+    }
+}
+
+/// Zwei Dreiecke einer Fläche in verschiedenem Licht teilen sich keine Ecke.
+#[test]
+fn ecken_trennen_verschiedenes_licht() {
+    let part = &Model::read(&glb(&[block([0.0; 3], [1.0; 3], 0)]))
+        .unwrap()
+        .parts[0];
+    let corners = |uv: &dyn Fn([Vec3; 3], Facing) -> [f32; 2]| {
+        let mut shape = Shape::default();
+        shape.push(part, (|v| v, Vec3::ZERO), uv);
+        for t in shape.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+            let at = [a, b, c].map(|i| Vec3::from(shape.positions[i]));
+            let facing = facing((at[1] - at[0]).cross(at[2] - at[0]).normalize());
+            let want = uv(at, facing);
+            assert!([a, b, c].iter().all(|&i| shape.uvs[i] == want));
+        }
+        shape.positions.len()
+    };
+    assert_eq!(corners(&|_, _| [0.0; 2]), 24);
+    // Jedes Dreieck hat sein eigenes Licht.
+    let middle = |[a, b, c]: [Vec3; 3], _| {
+        let sum = a + 2.0 * b + 4.0 * c;
+        [sum.x + 8.0 * sum.y, sum.z]
+    };
+    assert_eq!(corners(&middle), 36);
 }
 
 /// Ein Türblatt muss den Quader füllen, mit dem die Ansicht rechnet. Klinken dürfen vorn

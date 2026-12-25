@@ -323,6 +323,11 @@ impl LeafKind {
     }
 }
 
+/// Drehung eines Blatts, das vom Band aus in diese Richtung zeigt.
+fn heading(dir: Vec3) -> Quat {
+    Quat::from_rotation_y((-dir.z).atan2(dir.x))
+}
+
 /// Eine Tür des Viertels.
 #[derive(Clone, Debug)]
 pub struct Door {
@@ -427,7 +432,7 @@ impl Door {
             1.0
         };
         Transform::from_translation(hinge)
-            .with_rotation(Quat::from_rotation_y((-dir.z).atan2(dir.x)))
+            .with_rotation(heading(dir))
             .with_scale(Vec3::new(width, 1.0, 1.0))
     }
 
@@ -514,13 +519,9 @@ impl Door {
         })
     }
 
-    /// Drehung des geschlossenen Blatts.
+    /// Drehung des geschlossenen Blatts, wie es auch gerade steht.
     fn shut(&self) -> Quat {
-        let shut = Door {
-            state: DoorState::default(),
-            ..self.clone()
-        };
-        shut.leaf().rotation
+        heading(self.axes().0)
     }
 
     /// Seite der Tür, zu der die Fläche +Z des geschlossenen Blatts blickt.

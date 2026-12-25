@@ -62,6 +62,37 @@ fn jede_tuer_hat_ihr_blatt() {
     }
 }
 
+/// Ein Laden, den man vom Hausflur aus betritt: Außen ist der Flur. In `mini` gibt es das
+/// noch nicht.
+#[test]
+fn laden_am_hausflur_hat_glas() {
+    let reg = registry();
+    let layout = reg.district_layout("mini").unwrap();
+    let meta = |place: &str, unit| {
+        let meta = layout.place_meta(layout.place_id(place).unwrap()).unwrap();
+        assert_eq!(meta.unit_kind, Some(unit));
+        meta
+    };
+    let stairs = meta("a_stairs_0", UnitKind::Common);
+    let shop = meta("kiosk_shop", UnitKind::Shop);
+    let between = LeafKind::between;
+    assert_eq!(between(stairs, shop), (LeafKind::Glass, DoorSide::A));
+    assert_eq!(between(shop, stairs), (LeafKind::Glass, DoorSide::B));
+}
+
+/// Licht und Vorderseite richten sich nach dem geschlossenen Blatt, wie es auch steht.
+#[test]
+fn geschlossene_lage_haengt_nicht_am_schwung() {
+    let all = mini().all;
+    for mut d in all.iter().cloned().chain(every_way(&all[0])) {
+        let shut = d.leaf().rotation;
+        for swing in [-1.0, 0.0, 0.5] {
+            d.state.swing = swing;
+            assert_eq!(d.shut(), shut, "{}", key(&d));
+        }
+    }
+}
+
 /// Dieselbe Tür in allen Lagen: beide Wandrichtungen, `a` auf beiden Seiten der Wand,
 /// außen auf beiden Seiten.
 fn every_way(door: &Door) -> Vec<Door> {

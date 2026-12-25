@@ -242,7 +242,7 @@ impl Shape {
     }
 }
 
-/// Ein Material je Oberfläche, für alle Modelle dasselbe.
+/// Ein Material je Oberfläche, gemeinsam für alle Möbel oder alle Türblätter.
 #[derive(Default)]
 pub struct Paints(BTreeMap<SurfaceKey, Handle<StandardMaterial>>);
 
