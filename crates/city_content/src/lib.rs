@@ -41,7 +41,7 @@ pub use district::{
 };
 pub use goods::{
     DEPOSIT_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG,
-    collects_deposit, returns_deposit, taken_good, unit_deposit,
+    collect_scope, collects_deposit, returns_deposit, taken_good, unit_deposit,
 };
 pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};

@@ -2012,9 +2012,7 @@ pub(crate) fn plan_effects(
             // Stück, solange es sich tragen lässt. Was keinen Platz findet
             // (Kasten bei belegter Hand), bleibt liegen; Kleineres dahinter
             // geht noch.
-            Effect::CollectDeposit {
-                from: CollectScope::Container,
-            } => {
+            Effect::CollectDeposit { from } => {
                 let household = actor.household.ok_or(GoodsError::NoHousehold)?;
                 let mut no_space = None;
                 for s in &mut stock {
@@ -2068,7 +2066,8 @@ pub(crate) fn plan_effects(
                     }
                     s.qty -= taken;
                 }
-                if plan.collected.is_empty() {
+                // Ein Raum lässt sich auch vergeblich absuchen.
+                if plan.collected.is_empty() && *from == CollectScope::Container {
                     return Err(no_space.map_or(GoodsError::NothingToCollect, |good| {
                         GoodsError::NoCarrySpace { good }
                     }));
@@ -2216,6 +2215,28 @@ fn stock_in_world(world: &World, object: ObjectId) -> Vec<HeldGoods> {
         .collect()
 }
 
+/// Was im Raum lose liegt und in öffentlichen Behältern steckt, nach `ItemId`
+/// (`CollectScope::Place`).
+fn stock_in_room(world: &World, room: PlaceId) -> Vec<HeldGoods> {
+    let types = &world.resource::<crate::objects::ObjectCatalog>().objects;
+    let public = |&&(_, entity): &&(ObjectId, Entity)| {
+        let smart = world.get::<crate::objects::SmartObject>(entity);
+        smart
+            .and_then(|o| types.get(&o.type_id)?.container.as_ref())
+            .is_some_and(|c| c.public)
+    };
+    let items = world.resource::<Items>();
+    let objects = &world.resource::<crate::objects::ObjectsByPlace>().0;
+    let bins = objects.get(&room).into_iter().flatten().filter(public);
+    let mut stock: Vec<HeldGoods> = bins
+        .flat_map(|&(bin, _)| items.in_object(bin))
+        .chain(items.loose_in(room))
+        .map(|(id, item)| HeldGoods::of(id, item, false))
+        .collect();
+    stock.sort_unstable_by_key(|h| h.item);
+    stock
+}
+
 /// Warensicht des Akteurs aus der Welt (Kasse, Haushalt, Tasche). Die Sicht
 /// [`ActorGoods`] leiht sich daraus.
 #[derive(Clone, Debug)]
@@ -2301,10 +2322,10 @@ impl<'w> ObjectInWorld<'w> {
                     .get(&smart.place)
             })
             .flatten();
-        let stock = if needed {
-            stock_in_world(world, smart.id)
-        } else {
-            Vec::new()
+        let stock = match city_content::collect_scope(interaction) {
+            Some(CollectScope::Place) => stock_in_room(world, smart.place),
+            _ if needed => stock_in_world(world, smart.id),
+            _ => Vec::new(),
         };
         // Produktionssicht nur für `ProduceGoods` an einem Betrieb mit
         // Betriebsdefinition (Issue #51).

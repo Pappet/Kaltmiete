@@ -151,6 +151,9 @@ pub enum Effect {
 pub enum CollectScope {
     /// Im Behälter des Objekts.
     Container,
+    /// Im ganzen Raum des Objekts: lose Gegenstände und der Inhalt aller
+    /// öffentlichen Behälter. Findet sich nichts, geht die Suche leer aus.
+    Place,
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

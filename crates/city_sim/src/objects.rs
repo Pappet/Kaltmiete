@@ -1258,10 +1258,10 @@ pub(crate) fn start_interaction_in_world(
     );
 
     occupy_slot(world, prep.agent_id, object_entity, &prep.slot_id);
-    if !prep.claim.is_empty() {
+    if let Some(items) = prep.claim {
         world
             .resource_mut::<ItemClaims>()
-            .claim(prep.agent_id, prep.claim, now);
+            .claim(prep.agent_id, items, now);
     }
     activate(
         world,
@@ -1286,8 +1286,9 @@ struct PreparedStart {
     slot_id: String,
     /// Zuschlag je Gegenstand ([`goods::extra_ticks`]).
     extra_ticks: u64,
-    /// Posten, die `CollectDeposit` am Ende nimmt.
-    claim: Vec<ItemId>,
+    /// Posten, die `CollectDeposit` am Ende nimmt; leer, wenn im Raum nichts
+    /// liegt. `None` bei jeder anderen Interaktion.
+    claim: Option<Vec<ItemId>>,
 }
 
 /// Darf der Agent in diesem Modus jetzt etwas beginnen? Liefert seine ID.
@@ -1437,10 +1438,10 @@ fn prepare_start(
         let catalog = world.resource::<goods::GoodsCatalog>();
         let plan = goods::plan_effects(interaction, &actor.view(), &object.view(), catalog)
             .map_err(InteractionError::Goods)?;
-        let claim = plan.collected.iter().filter_map(|h| h.item).collect();
+        let claim = collects.then(|| plan.collected.iter().filter_map(|h| h.item).collect());
         (goods::extra_ticks(interaction, &plan), claim)
     } else {
-        (0, Vec::new())
+        (0, None)
     };
 
     Ok(PreparedStart {

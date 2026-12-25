@@ -10,7 +10,7 @@ use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use city_core::Money;
-use city_core::rules::{Condition, Effect};
+use city_core::rules::{CollectScope, Condition, Effect};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -144,10 +144,15 @@ pub fn returns_deposit(interaction: &Interaction) -> bool {
 /// Nimmt die Interaktion herrenloses Leergut (`CollectDeposit`)? Solange sie
 /// läuft, hält der Akteur einen Anspruch darauf.
 pub fn collects_deposit(interaction: &Interaction) -> bool {
-    interaction
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::CollectDeposit { .. }))
+    collect_scope(interaction).is_some()
+}
+
+/// Wo die Interaktion herrenloses Leergut sucht (`CollectDeposit`).
+pub fn collect_scope(interaction: &Interaction) -> Option<CollectScope> {
+    interaction.effects.iter().find_map(|e| match e {
+        Effect::CollectDeposit { from } => Some(*from),
+        _ => None,
+    })
 }
 
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
@@ -572,7 +577,8 @@ fn check_deposit_return(registry: &Registry, interaction: &Interaction, issues: 
     }
 }
 
-/// Sammeln von Leergut aus einem Behälter (Issue #79).
+/// Sammeln von Leergut aus einem Behälter oder einem Raum (Issue #79). Wo
+/// Objekte für den Raum stehen dürfen, prüft der Validator am Viertel.
 fn check_deposit_collection(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
     if !collects_deposit(interaction) {
         return;
@@ -613,6 +619,9 @@ fn check_deposit_collection(registry: &Registry, interaction: &Interaction, issu
             Rule::References,
             "CollectDeposit ohne Bedingung CarryFree(volume: 1)".into(),
         );
+    }
+    if collect_scope(interaction) == Some(CollectScope::Place) {
+        return;
     }
     for object in registry.objects.values() {
         if !object.interactions.contains(&interaction.id) {
@@ -1100,6 +1109,15 @@ mod tests {
         search.per_item = Some(crate::objects::GameDuration::Seconds(4));
         search.effects.push(Effect::ChangeNeed("fun".into(), -1));
         assert_eq!(findings(&reg), Vec::<String>::new());
+
+        // Wer den Raum absucht, braucht keinen Behälter, sonst dasselbe.
+        let from = CollectScope::Place;
+        let search = interaction(&mut reg, SEARCH);
+        search.effects = vec![Effect::CollectDeposit { from }];
+        bin(&mut reg).container = None;
+        assert_eq!(findings(&reg), Vec::<String>::new());
+        interaction(&mut reg, SEARCH).conditions.clear();
+        only(&reg, "CollectDeposit ohne Bedingung CarryFree(volume: 1)");
     }
 
     /// Notiz 0050: Was der Spieler aus dem Mülleimer nimmt, wird er am
