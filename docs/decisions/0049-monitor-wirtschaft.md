@@ -17,17 +17,18 @@ in zwei Teilen: zuerst Wirtschaft, Gebäude und Warnungen, dann Verträge (#55),
 Zufriedenheit (#56) und Status-Effekte (#57).
 
 Der Monitor darf die Simulation nicht verändern. Ihre Ringpuffer (Buchungen,
-Ereignisse zu Instandhaltung, Miete und Status) halten aber nur die letzten Einträge, und alte
-Kontostände gibt es gar nicht.
+Ereignisse zu Instandhaltung, Miete und Status) halten aber nur die letzten
+Einträge, und alte Kontostände gibt es gar nicht.
 
 ## Entscheidung
 
 **Aufzeichnen und Ansehen getrennt.** `History` rückt die Simulation in
 Abschnitten von höchstens 10 Spielminuten vor und sammelt danach ein:
 Buchungen je Spieltag, Kontostände am Tagesbeginn, Temperaturen,
-Ereignisse zu Instandhaltung, Miete und Status, Warnungen. Nur sie leiht `SimWorld` veränderlich,
-alle Ansichten lesen. Nichts davon steht in Hash oder Speicherstand. Gerechnet
-wird in der Bibliothek, `src/draw/` formatiert und zeichnet.
+Ereignisse zu Instandhaltung, Miete und Status, Warnungen. Nur sie leiht
+`SimWorld` veränderlich, alle Ansichten lesen. Nichts davon steht in Hash oder
+Speicherstand. Gerechnet wird in der Bibliothek, `src/draw/` formatiert und
+zeichnet.
 
 **Wirtschaft.**
 
@@ -59,15 +60,15 @@ mit der Kaution; die Simulation setzt ihn dann auf 0.
   Instandhaltung mit den Übergängen des kältesten Raums bei 16 und 18 °C und
   zeigt zuerst den ganzen Lauf, weil zwischen Ausfall und Reparatur oft Tage
   liegen.
-- Dazu kommen in der Kette einer Wohnung Mahnstufen, Kündigung, Auszug und nicht
-  voll gezahlte oder geminderte Mieten, außerdem die Erkältungen der Bewohner
-  mit Krankmeldung, Lohnausfall und Genesung. Eine voll gezahlte Miete steht
-  nicht darin.
+- Dazu kommen in der Kette einer Wohnung Mahnstufen, Kündigung, Auszug und
+  nicht voll gezahlte oder geminderte Mieten, außerdem die Erkältungen der
+  Bewohner mit Krankmeldung, Lohnausfall und Genesung. Eine voll gezahlte
+  Miete steht nicht darin.
 - Die Karte „Mietverhältnis“ zeigt die Zufriedenheit mit ihren drei Teilfaktoren
-  und die Tage bis zur Kündigung. Vor der ersten Bewertung fehlt der Wert, danach
-  und nach dem Laden bis zum nächsten Morgen fehlen die Teilfaktoren; die Karte
-  sagt beides. Werte werden abgeschnitten, nicht gerundet: 24,96 erscheint nie
-  als die Grenze 25.
+  und die Tage bis zur Kündigung. Vor der ersten Bewertung fehlt der Wert,
+  danach und nach dem Laden bis zum nächsten Morgen fehlen die Teilfaktoren; die
+  Karte sagt beides. Werte werden abgeschnitten, nicht gerundet: 24,96 erscheint
+  nie als die Grenze 25.
 
 **Status-Effekte.** Die Bewohnerliste zeigt laufende Effekte mit Intensität und
 „KRANKGEMELDET“ und filtert nach beidem. Der Verlauf steht unter den
@@ -76,7 +77,9 @@ Bedürfnissen auf derselben Zeitachse, mit der Grenze zur Krankmeldung.
 **Weggezogene.** Die Simulation vergisst sie mit dem Auszug. Der Monitor behält
 Namen, Wohnung und Aufzeichnung und rechnet für sie bis zum Wegzug statt bis
 jetzt. Die Bewohnerliste führt nur, wer noch da ist; zu Weggezogenen führt ein
-Klick auf den Mieter in VERTRÄGE oder in der Karte „Mietverhältnis“.
+Klick auf den Mieter in VERTRÄGE oder in der Karte „Mietverhältnis“ und einer
+auf eine vergangene Warnung. Das Fenster zeigt dann den Tag des Wegzugs; ein
+Klick in VERTRÄGE auf jemanden, der noch da ist, führt zurück zum laufenden Tag.
 
 **Warnungen.** Zustände prüft der Monitor alle 10 Spielminuten, unabhängig von
 Tempo und Schrittweite im Fenster.
@@ -105,7 +108,8 @@ Tempo und Schrittweite im Fenster.
 **Neue Varianten gehen nicht verloren.** Jedes `match` über Buchungszwecke,
 Kontoarten und Ereignisse der Instandhaltung hat einen Rückfall-Arm:
 Unbekanntes erscheint unter seinem englischen Namen und zählt in den Summen mit.
-Unbekannte Ströme zur Außenwelt erscheinen unter dem Schlüssel des Reports, z. B. `versorger`.
+Unbekannte Ströme zur Außenwelt erscheinen unter dem Schlüssel des Reports,
+z. B. `versorger`.
 
 **Bewusst doppelte Logik.** Der Monitor bildet Teile von `city_headless` nach,
 statt sie zu teilen:
@@ -177,16 +181,10 @@ Stellen nachgezogen werden.
 - **Eine Erkältung auch in der Kette der Einheit zeigen, aus der die Kälte
   kommt:** verworfen. Jede Zeile gehört zu genau einer Einheit, sonst ist deren
   Kette kein Ausschnitt der Gesamtkette mehr.
-- **Ansichten zwischenspeichern:** nicht nötig. Mit `last_300` (Release) kostet
-  der Reiter GEBÄUDE an Tag 8, 28 und 56 je Bild 3,2 bis 4,3 ms im besten Fall,
-  VERTRÄGE rund 0,2 ms. Der Median von GEBÄUDE lag auf dem ausgelasteten
-  Messrechner zwischen 3,6 und 7,8 ms, im selben Lauf stets 10 bis 27 % unter dem
-  Stand vor dem zweiten Teil. Das gilt für eine Wohnung ohne Mangel: Die Namen
-  aller Objekte baut der Monitor nur auf, wenn eine Zeile sie braucht. In einer
-  Wohnung mit Mangel und Erkältungen war GEBÄUDE vor dieser Vorauswahl 3 bis 5 %
-  langsamer als vor dem zweiten Teil; danach ist der Fall nicht neu gemessen.
-  WIRTSCHAFT über den ganzen Lauf wächst mit
-  ihm, bis Tag 56 auf 3 bis 5 ms; daran ändert der zweite Teil nichts.
+- **Ansichten zwischenspeichern:** nicht nötig. In `last_300` und
+  `vernachlaessigter_mangel` mit zehn Kopien kostet GEBÄUDE im besten Fall rund
+  3 bis 4,6 ms je Bild, mit offenem Mangel höchstens 0,15 ms mehr als vor dem
+  zweiten Teil, ohne Mangel weniger. Messreihen stehen im PR zum zweiten Teil.
 
 ## Folgen
 
@@ -203,8 +201,8 @@ Stellen nachgezogen werden.
   bleiben sie.
 - Verträge und Zufriedenheit zeigen wie Bestand und Mängel nur den Stand von
   jetzt.
-- Verschwindet ein Bewohner ohne geordneten Auszug, kennt der Monitor den Wegzug auf 10
-  Minuten genau.
+- Verschwindet ein Bewohner ohne geordneten Auszug, kennt der Monitor den Wegzug
+  auf 10 Minuten genau.
 - Neue Varianten von `RentEventKind`, `StatusEventKind`, `DunningStage`,
   `ContractStatus` und `EndCause` brechen den Bau des Monitors: Ihre `match`
   haben keinen Rückfall-Arm. So bekommt jede einen eigenen Text.
