@@ -333,3 +333,21 @@ impl Town {
         cash(self) - before
     }
 }
+
+/// Verschwindet ein Mülleimer samt Inhalt (Laden mit geändertem Viertel), macht
+/// der Sammler mit dem übrigen weiter, notfalls ohne einen Posten.
+#[test]
+fn forgotten_items_leave_the_claim() {
+    let mut town = street();
+    let binned = [0, 1].map(|bin| town.create("empty", 1, None, in_object(TRASH[bin])));
+    let loose = town.drop("empty", None, STREET);
+    town.collect(1).unwrap();
+    let mut forget = |gone: &[ItemId]| {
+        let mut claims = town.sim.world_mut().resource_mut::<ItemClaims>();
+        claims.forget(gone);
+        town.claim_of(1)
+    };
+    assert_eq!(forget(&binned[..1]), Some(vec![binned[1], loose]));
+    assert_eq!(forget(&[binned[1], loose]), Some(vec![]));
+    town.assert_sound();
+}

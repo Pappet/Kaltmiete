@@ -54,6 +54,14 @@ impl ItemClaims {
         self.0.remove(&agent)
     }
 
+    /// Nimmt Posten, die es nicht mehr gibt, aus allen Ansprüchen. Wer nur sie
+    /// beanspruchte, sucht mit leerem Anspruch weiter.
+    pub(crate) fn forget(&mut self, gone: &[ItemId]) {
+        for claim in self.0.values_mut() {
+            claim.items.retain(|item| !gone.contains(item));
+        }
+    }
+
     /// Kürzt den Anspruch bei einem Abbruch zur Zeit `now` auf den Anteil der
     /// verstrichenen Zeit bis `ends_at`, abgerundet und in der Reihenfolge des
     /// Plans. `false`, wenn nichts davon übrig bleibt.
