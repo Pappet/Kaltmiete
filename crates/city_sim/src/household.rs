@@ -113,7 +113,10 @@ impl ChoreKind {
             .values()
             .filter_map(|s| match s {
                 BindingSource::BestPlaceOfType(kind) => Some(kind.clone()),
-                BindingSource::Home | BindingSource::AssignedJob => None,
+                BindingSource::Home
+                | BindingSource::AssignedJob
+                | BindingSource::FrontOf(_)
+                | BindingSource::CarriedGoods(_) => None,
             })
             .collect();
         place_kinds.sort();
@@ -132,7 +135,7 @@ impl ChoreKind {
     }
 }
 
-/// Erste Ware, die ein `Interact` per ID (auch in `FirstOf`) aus einer
+/// Erste Ware, die ein `Interact` per ID (auch in einer Wahl) aus einer
 /// Auslage nimmt.
 fn bought_good<'a>(registry: &'a Registry, steps: &'a [StepDef]) -> Option<&'a str> {
     steps.iter().find_map(|step| match step {
@@ -140,8 +143,7 @@ fn bought_good<'a>(registry: &'a Registry, steps: &'a [StepDef]) -> Option<&'a s
             .interactions
             .get(id)
             .and_then(|i| i.effects.iter().find_map(taken_good)),
-        StepDef::FirstOf(alternatives) => bought_good(registry, alternatives),
-        _ => None,
+        _ => bought_good(registry, step.alternatives()?),
     })
 }
 

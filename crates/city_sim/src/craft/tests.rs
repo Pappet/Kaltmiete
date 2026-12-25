@@ -28,6 +28,7 @@ fn registry_from(district: &str) -> Registry {
     let mut reg = content();
     reg.load_district_str(district).unwrap();
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg
 }
 

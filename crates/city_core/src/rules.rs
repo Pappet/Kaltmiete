@@ -136,6 +136,21 @@ pub enum Effect {
     /// Issue #57). Läuft er schon, gilt die höhere Intensität. Gilt bei
     /// mehreren Akteuren nur für den ersten.
     SetStatus { status: String, intensity: f32 },
+    /// Gibt eigenes getragenes Leergut am Behälter des Objekts zurück, soweit
+    /// es hineinpasst. Es gehört danach dem Betrieb; der zahlt das Pfand an die
+    /// Haushaltskasse des Akteurs (Issue #79). `TransferMoney` kennt nur feste
+    /// Beträge.
+    ReturnDeposit,
+    /// Nimmt herrenloses Leergut aus `from`, solange der Akteur es tragen kann.
+    /// Es gehört danach seinem Haushalt (Issue #79).
+    CollectDeposit { from: CollectScope },
+}
+
+/// Wo [`Effect::CollectDeposit`] sucht. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CollectScope {
+    /// Im Behälter des Objekts.
+    Container,
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

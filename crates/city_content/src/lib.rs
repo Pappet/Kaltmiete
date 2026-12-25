@@ -21,11 +21,12 @@ mod tasks;
 mod validator;
 
 pub use balance::{
-    BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
-    HOURS_PER_DAY, HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS,
-    MAX_WEEKLY_RENT, MaintenanceBalance, MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef,
-    QueueBalance, RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance,
-    SocialBenefitDef, StartBalances, WagesDef, WalkInDef, cold_rent,
+    BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef, CraftBalance,
+    CrateDef, GoodsBalance, HOURS_PER_DAY, HouseholdBalance, ItemsBalance,
+    MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT, MaintenanceBalance,
+    MoneyBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
+    RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
+    StartBalances, WagesDef, WalkInDef, WalkInDrinksDef, cold_rent,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
@@ -39,7 +40,8 @@ pub use district::{
     UnitDef, UnitKind,
 };
 pub use goods::{
-    GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
+    DEPOSIT_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG,
+    collects_deposit, returns_deposit, taken_good, unit_deposit,
 };
 pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
@@ -64,8 +66,8 @@ pub use scenario::{
 };
 pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
-    BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
-    TasksFile, WaitCondition, binding_name,
+    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, HouseholdKind, StepDef,
+    TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
 };
 pub use validator::district_scope;
 pub use validator::{

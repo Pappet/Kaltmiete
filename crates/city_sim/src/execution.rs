@@ -16,7 +16,8 @@
 //! - **`GoTo`:** zum gebundenen Ort reisen, ohne Reservierung.
 //! - **`Wait`:** die Bedingung an ausgerichteten Ticks prüfen
 //!   ([`WAIT_POLL_TICKS`]); nach dem Zeitlimit Abbruch.
-//! - **`FirstOf`** und **`SubTask`** werden beim Erreichen aufgelöst und sind
+//! - **`FirstOf`**, **`WeightedOf`** und **`SubTask`** werden beim Erreichen
+//!   aufgelöst und sind
 //!   keine eigenen Schritte im Zähler `CurrentTask::step`.
 //!
 //! **Reisen** laufen Kante für Kante über den Ortsgraph. Jede Ankunft ist ein
@@ -47,10 +48,12 @@ use crate::ai::{
     agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
     task_conditions_hold_in_world,
 };
+use crate::choice;
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::events::{self, EventKind};
+use crate::goods::empties::{EmptiesEventKind, EmptiesEvents, EmptiesFate};
 use crate::goods::{ActorInWorld, GoodsError, Items, ReturnCause};
 use crate::item_actions::{self, ItemTarget};
 use crate::joint::{QueueRules, leave_joint};
@@ -70,7 +73,7 @@ use crate::tasks::{
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, StepDef};
+use city_content::{AccessContext, EMPTIES_CHOICE, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
@@ -705,9 +708,9 @@ enum StepRun {
     NotBegun(AbortReason),
 }
 
-/// Geht durch `FirstOf` und `SubTask` bis zum nächsten ausführbaren Schritt
-/// (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen werden entfernt; `Ok(None)`,
-/// wenn der Task fertig ist.
+/// Geht durch `FirstOf`, `WeightedOf` und `SubTask` bis zum nächsten
+/// ausführbaren Schritt (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen
+/// werden entfernt; `Ok(None)`, wenn der Task fertig ist.
 fn descend(
     world: &World,
     entity: Entity,
@@ -728,20 +731,29 @@ fn descend(
             continue;
         };
         for &alt in &frame.alternatives {
-            step = match step {
-                StepDef::FirstOf(alternatives) => alternatives
-                    .get(usize::from(alt))
-                    .ok_or(AbortReason::ContractFailed)?,
-                _ => return Err(AbortReason::ContractFailed),
-            };
+            step = step
+                .alternatives()
+                .and_then(|alternatives| alternatives.get(usize::from(alt)))
+                .ok_or(AbortReason::ContractFailed)?;
         }
         match step {
-            StepDef::FirstOf(alternatives) => {
+            StepDef::FirstOf(alternatives)
+            | StepDef::WeightedOf {
+                steps: alternatives,
+                ..
+            } => {
                 let frame = task.frames.last().expect("Rahmen vorhanden");
-                let chosen = alternatives
+                let mut startable = alternatives
                     .iter()
-                    .position(|alt| applicable(world, entity, frame, alt, access))
-                    .ok_or(AbortReason::ContractFailed)?;
+                    .enumerate()
+                    .filter(|(_, alt)| applicable(world, entity, frame, alt, access))
+                    .map(|(i, _)| i);
+                let chosen = if let StepDef::WeightedOf { rule, .. } = step {
+                    choice::choose(world, entity, task, rule, &startable.collect::<Vec<_>>())
+                } else {
+                    startable.next()
+                }
+                .ok_or(AbortReason::ContractFailed)?;
                 task.frames
                     .last_mut()
                     .expect("Rahmen vorhanden")
@@ -847,7 +859,12 @@ fn applicable(
                     .is_some_and(|first| applicable(world, entity, &sub, &first, access))
             })
         }
-        StepDef::FirstOf(alternatives) => alternatives
+        // Auch `WeightedOf` würfelt hier nicht.
+        StepDef::FirstOf(alternatives)
+        | StepDef::WeightedOf {
+            steps: alternatives,
+            ..
+        } => alternatives
             .iter()
             .any(|alt| applicable(world, entity, frame, alt, access)),
         // Schlange erreichbar, bei Ankunft zugänglich und nicht voll.
@@ -1315,7 +1332,7 @@ fn run_steps(
                 complete_step(world, id, &mut task, &step, StepOutcome::default());
                 continue;
             }
-            StepDef::FirstOf(_) | StepDef::SubTask { .. } => {
+            StepDef::FirstOf(_) | StepDef::WeightedOf { .. } | StepDef::SubTask { .. } => {
                 unreachable!("`descend` liefert nur ausführbare Schritte")
             }
         }
@@ -1346,6 +1363,7 @@ fn step_place(
         StepDef::Queue { at, .. } => at,
         StepDef::Wait { .. }
         | StepDef::FirstOf(_)
+        | StepDef::WeightedOf { .. }
         | StepDef::SubTask { .. }
         | StepDef::Order { .. } => return None,
     };
@@ -1374,7 +1392,8 @@ fn fail(
 
 /// Bricht zum Ort `place` auf: Weg, erste Kante und bei `reserve` die
 /// Reservierung des Ziels vor dem Losgehen ([`ReservationKey::of`]). Hebt
-/// jemand anderes den Gegenstand auf, ist er weg (`ItemGone`).
+/// jemand anderes den Gegenstand auf oder sammelt ihn ein, ist er weg
+/// (`ItemGone`).
 #[allow(clippy::too_many_arguments)]
 fn depart(
     world: &mut World,
@@ -1400,15 +1419,19 @@ fn depart(
     if reserve {
         let target = task.target.as_ref().expect("Interact hat ein Ziel");
         if let Some(key) = ReservationKey::of(world, target) {
-            let taken = match key {
-                ReservationKey::Slot(_) => AbortReason::SlotTaken,
-                ReservationKey::Item(_) => AbortReason::ItemGone,
+            let (taken, claimed) = match key {
+                ReservationKey::Slot(_) => (AbortReason::SlotTaken, false),
+                ReservationKey::Item(item) => {
+                    let by = crate::item_actions::locked_by(world, item);
+                    (AbortReason::ItemGone, by.is_some_and(|by| by != id))
+                }
             };
             let object = key.object();
-            if world
-                .resource_mut::<Reservations>()
-                .reserve(id, key, arrival)
-                .is_err()
+            if claimed
+                || world
+                    .resource_mut::<Reservations>()
+                    .reserve(id, key, arrival)
+                    .is_err()
             {
                 return fail(world, id, entity, &task, taken, begun);
             }
@@ -1467,10 +1490,7 @@ pub(crate) fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef>
     let spec = task_spec(world, &frame.task_id)?;
     let mut step = spec.def.steps.get(usize::from(frame.index))?;
     for &alt in &frame.alternatives {
-        let StepDef::FirstOf(alternatives) = step else {
-            return None;
-        };
-        step = alternatives.get(usize::from(alt))?;
+        step = step.alternatives()?.get(usize::from(alt))?;
     }
     Some(step.clone())
 }
@@ -1509,6 +1529,7 @@ fn complete_step(
     outcome: StepOutcome,
 ) {
     emit(world, id, task, TaskEventKind::StepFinished);
+    note_empties_fate(world, task);
     // `Queue` bindet das bediente Objekt (Ziel beim Verlassen der Schlange).
     if let StepDef::Queue {
         bind: Some(name), ..
@@ -1562,6 +1583,27 @@ fn complete_step(
     let frame = task.frames.last_mut().expect("Rahmen vorhanden");
     frame.index += 1;
     frame.alternatives.clear();
+}
+
+/// Meldet dem Report, wo neues Leergut blieb, wenn der Schritt eine Alternative
+/// der Regel [`EMPTIES_CHOICE`] war.
+fn note_empties_fate(world: &mut World, task: &CurrentTask) {
+    let Some(frame) = task.frames.last() else {
+        return;
+    };
+    // Die Regel steht nur direkt im Task, ihre Wahl also an erster Stelle.
+    let Some(&index) = frame.alternatives.first() else {
+        return;
+    };
+    let chose = task_spec(world, &frame.task_id).is_some_and(|spec| {
+        let step = spec.def.steps.get(usize::from(frame.index));
+        matches!(step, Some(StepDef::WeightedOf { rule, .. }) if rule == EMPTIES_CHOICE)
+    });
+    if let Some(fate) = EmptiesFate::of_choice(index).filter(|_| chose) {
+        let now = world.resource::<Clock>().now;
+        let mut events = world.resource_mut::<EmptiesEvents>();
+        events.push(now, EmptiesEventKind::Fate(fate));
+    }
 }
 
 /// Ein Stück von `from` liegt jetzt bei `to`. Gibt es `from` nicht mehr,

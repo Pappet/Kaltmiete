@@ -280,6 +280,10 @@ pub struct Interaction {
     /// der sich sonst nicht unterbrechen lässt.
     #[serde(default)]
     pub wake_below: BTreeMap<String, f32>,
+    /// Zusätzliche Dauer je Gegenstand, den die Interaktion bewegt (Issue #79);
+    /// nur mit `ReturnDeposit` und `CollectDeposit`.
+    #[serde(default)]
+    pub per_item: Option<GameDuration>,
 }
 
 fn default_modes() -> Vec<ExecutionMode> {

@@ -173,6 +173,7 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             advertises: gains.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect(),
             ends_before_work: false,
             wake_below: Default::default(),
+            per_item: None,
         }
     };
     let meals = [
@@ -247,6 +248,7 @@ pub(crate) fn free_cooking(reg: &mut Registry) {
         advertises: [("hunger".to_owned(), 65)].into_iter().collect(),
         ends_before_work: false,
         wake_below: Default::default(),
+        per_item: None,
     };
     reg.interactions.insert(cook.id.clone(), cook);
     let stove = reg.objects.get_mut("stove").expect("Objekttyp `stove`");
@@ -646,6 +648,7 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
     reg.roles.insert(weekday.id.clone(), weekday);
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg.balance.household.start_pantry_per_member = 0;
     let offer = reg
         .businesses

@@ -159,7 +159,7 @@ pub(super) fn estimate_item_step(
         .routes(places)
         .ticks_on_arrival(est.pos, place, est.clock)?;
     let plan = plan_at(world, interaction, &est.actor(view), &found, place, object)?;
-    advance_estimate(view, places, est, interaction, place, route, claimable)?;
+    advance_estimate(view, places, est, interaction, place, route, 0, claimable)?;
     let left = left_after(world, interaction, &found, &plan.held_after);
     est.price += interaction_price(&interaction.effects);
     est.held = plan.held_after;

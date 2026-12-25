@@ -58,6 +58,7 @@ fn test_registry() -> Registry {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     };
     reg.insert_interaction(interaction(
         OVER_TIME,

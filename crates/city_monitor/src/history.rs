@@ -190,6 +190,11 @@ pub enum FlowKind {
     RentDepositSettlement,
     /// Rest der Mietkaution an den Mieter.
     RentDepositRefund,
+    DepositDelivery,
+    DepositPayout,
+    DepositRefund,
+    WalkInDrinks,
+    WalkInDeposit,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -214,6 +219,11 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::HousingBenefit { .. } => FlowKind::HousingBenefit,
         BookingPurpose::RentDepositSettlement { .. } => FlowKind::RentDepositSettlement,
         BookingPurpose::RentDepositRefund { .. } => FlowKind::RentDepositRefund,
+        BookingPurpose::DepositDelivery { .. } => FlowKind::DepositDelivery,
+        BookingPurpose::DepositPayout => FlowKind::DepositPayout,
+        BookingPurpose::DepositRefund => FlowKind::DepositRefund,
+        BookingPurpose::WalkInDrinks => FlowKind::WalkInDrinks,
+        BookingPurpose::WalkInDeposit => FlowKind::WalkInDeposit,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -245,6 +255,11 @@ impl FlowKind {
             FlowKind::HousingBenefit => "Wohnkostenanteil",
             FlowKind::RentDepositSettlement => "Kaution an Eigentümer",
             FlowKind::RentDepositRefund => "Kaution zurück",
+            FlowKind::DepositDelivery => "Pfand auf Lieferungen",
+            FlowKind::DepositPayout => "Pfandauszahlung",
+            FlowKind::DepositRefund => "Pfanderstattung",
+            FlowKind::WalkInDrinks => "Getränke an Laufkundschaft",
+            FlowKind::WalkInDeposit => "Pfand von Laufkundschaft",
             FlowKind::Other(name) => name,
         }
     }

@@ -1,7 +1,8 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
 // dazu der Heizkörper (2.7), die Warteschlange (2.2) sowie Auslagen,
-// Stehtisch und Kühlschrank (2.3, Waren und Kasse).
+// Stehtisch und Kühlschrank (2.3, Waren und Kasse), Getränkekühlschrank,
+// Pfandautomat und Mülleimer (#79).
 // `wear` ist das Verschleißprofil (ausgewertet ab 2.8, Issue #54), `price` folgt später.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -305,6 +306,23 @@ ObjectsFile(
             // shop_shelf.sculta: 1,24 × 0,439 × 1,56.
             footprint: Some(Footprint(width: 1.24, depth: 0.44, height: 1.56)),
         ),
+        // Kühlschrank für Getränke mit Pfand (Issue #79, Notiz 0046), neben den
+        // Regalen, damit Imbiss und Einkauf dort nicht warten. Auch der Bestand an
+        // leeren Kästen liegt hier; zu sehen ist er nicht.
+        ObjectType(
+            id: "drink_cooler",
+            name: "Getränkekühlschrank",
+            model: "props/shop/drink_cooler.glb",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (0.0, 0.0, 0.85), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_beer", "goods.take_lemonade", "goods.take_water", "goods.take_beer_crate"],
+            price: 700,
+            // drink_cooler.sculta: 0,68 breit, Türgriff vorn bis +0,386.
+            footprint: Some(Footprint(width: 0.68, depth: 0.71, height: 1.94, offset: (0.0, 0.033))),
+        ),
         // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am
         // Kunden-Slot der Theke. Ein Platz je Objekt; mehrere Gäste bekommen
         // mehrere Tische.
@@ -379,6 +397,46 @@ ObjectsFile(
             // fridge.sculta: 0,60 breit, Griffe vorn bis +0,353 (Tiefe 0,653,
             // Mitte +0,026), Höhe 1,74.
             footprint: Some(Footprint(width: 0.6, depth: 0.65, height: 1.74, offset: (0.0, 0.026))),
+        ),
+        // Pfandautomat (Issue #79, Notiz 0046): nimmt Leergut nur über
+        // `deposit.return` an. Der Inhalt gehört dem Betrieb und geht mit der
+        // nächsten Lieferung an den Großhandel. `full` setzt die Simulation.
+        // Verschleiß 0: Einen Reparaturweg gibt es im MVP nicht.
+        ObjectType(
+            id: "deposit_machine",
+            name: "Pfandautomat",
+            model: "props/shop/deposit_machine.glb",
+            state: { "broken": Bool(false), "full": Bool(false) },
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.75), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["deposit.return"],
+            price: 900,
+            // deposit_machine.sculta: Schloss rechts bis +0,399, Pfandbon vorn
+            // bis +0,425; Rückseite bei −0,37.
+            footprint: Some(Footprint(width: 0.79, depth: 0.79, height: 1.72, offset: (0.005, 0.027))),
+            container: Some((volume: 200, accepts: ["deposit"])),
+        ),
+        // Mülleimer (Issue #79, Notiz 0046): öffentlich, der Inhalt ist
+        // herrenlos. Die Stadtreinigung leert ihn an den Tagen `bin_days`
+        // (`balance.ron`).
+        ObjectType(
+            id: "trash_bin",
+            name: "Mülleimer",
+            model: "props/street/trash_bin.glb",
+            tags: ["trash"],
+            state: {},
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["trash_bin.search"],
+            price: 60,
+            // trash_bin.sculta: Deckel 0,61 breit, Deckellippe vorn bis +0,361,
+            // Griff hinten bis −0,391.
+            footprint: Some(Footprint(width: 0.61, depth: 0.75, height: 1.06, offset: (0.0, -0.015))),
+            container: Some((volume: 40, accepts: ["deposit"], public: true)),
         ),
     ],
 )

@@ -16,11 +16,12 @@
 //! Enum-Varianten hier nur anhängen, nie umbenennen: Content und später
 //! Speicherstände referenzieren sie über ihren Namen.
 
-use crate::goods::{binds_item, pays_for_goods, takes_unpaid_goods};
+use crate::goods::{binds_item, content_goods_tag, pays_for_goods, takes_unpaid_goods};
 use crate::items::{is_item_interaction, puts_into_container};
 use crate::objects::{GameDuration, Interaction, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
+use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,6 +41,12 @@ pub enum BindingSource {
     /// unterwegs, Issue #54) als Objekt-Binding. Ohne Auftrag nicht
     /// auflösbar: Der Task ist dann kein Kandidat.
     AssignedJob,
+    /// Die Außenzone vor dem Laden, den `BestPlaceOfType` mit diesem Raumtyp
+    /// fände (Issue #79).
+    FrontOf(String),
+    /// Eigener, bezahlter, getragener Posten mit diesem Warentag und der
+    /// kleinsten ID als Waren-Binding (Issue #79). Ohne ihn nicht auflösbar.
+    CarriedGoods(String),
 }
 
 /// Bedingung für den ganzen Task, geprüft vor der Wahl.
@@ -57,6 +64,9 @@ pub enum TaskCondition {
     /// Bei der erwarteten Ankunft und bis zum erwarteten Ende ist jemand
     /// anderes als der Agent selbst an diesem Laden im Dienst (Issue #49).
     StaffOnDuty(String),
+    /// In der Haushaltskasse liegt mindestens dieser Betrag (Issue #79).
+    /// Ohne Haushalt zählt die Kasse als leer.
+    MoneyAtLeast(Money),
 }
 
 /// Bedingung, auf die ein `Wait`-Schritt wartet.
@@ -160,7 +170,18 @@ pub enum StepDef {
         #[serde(default)]
         compensate: Option<CompensationDef>,
     },
+    /// Eine der ausführbaren Alternativen, gezogen nach den Gewichten der
+    /// Regel `rule` aus `balance.ron` (`choices`), je Alternative eine Zeile
+    /// (Issue #79). Nur als direkter Schritt eines Tasks. Die Bewertung
+    /// schätzt die erste ausführbare Alternative, die teuerste gehört also
+    /// nach vorn.
+    WeightedOf { rule: String, steps: Vec<StepDef> },
 }
+
+/// Regel für das Leergut nach dem Trinken. Ihre letzte Alternative ist ein
+/// `GoTo`: Die Flasche ist da schon bezahlt, eine Wahl muss immer gelingen.
+/// Reihenfolge der Alternativen: Mülleimer, daneben, liegen lassen, behalten.
+pub const EMPTIES_CHOICE: &str = "empties";
 
 impl StepDef {
     /// Kurzname der Schrittart (für Meldungen und Ereignisse).
@@ -173,6 +194,15 @@ impl StepDef {
             StepDef::SubTask { .. } => "SubTask",
             StepDef::Queue { .. } => "Queue",
             StepDef::Order { .. } => "Order",
+            StepDef::WeightedOf { .. } => "WeightedOf",
+        }
+    }
+
+    /// Alternativen einer Wahl (`FirstOf`, `WeightedOf`), sonst `None`.
+    pub fn alternatives(&self) -> Option<&[StepDef]> {
+        match self {
+            StepDef::FirstOf(steps) | StepDef::WeightedOf { steps, .. } => Some(steps),
+            _ => None,
         }
     }
 }
@@ -247,8 +277,8 @@ pub fn binding_name(reference: &str) -> Option<&str> {
 /// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort
 /// (mit `AssignedJob` ein Objekt), `bind` ein Objekt (bei `Queue` das bediente
 /// Objekt, bei einer Interaktion mit Waren-Bindung, `binds_item`, den Posten);
-/// Eingaben (`inputs`) und Bindings, die nach `FirstOf` je nach Alternative
-/// verschieden sind, bleiben offen.
+/// `CarriedGoods` liefert einen Posten. Eingaben (`inputs`) und Bindings, die
+/// nach einer Wahl je nach Alternative verschieden sind, bleiben offen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BindingKind {
     Place,
@@ -267,7 +297,7 @@ impl BindingKind {
         matches!(self, BindingKind::Object | BindingKind::QueueObject)
     }
 
-    /// Art nach zwei Alternativen eines `FirstOf`.
+    /// Art nach zwei Alternativen einer Wahl.
     fn merge(self, other: BindingKind) -> BindingKind {
         if self == other {
             self
@@ -347,6 +377,14 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
             TaskCondition::StaffOnDuty(shop) => {
                 check_shop_binding(task, "StaffOnDuty", shop)?;
             }
+            TaskCondition::MoneyAtLeast(min) => {
+                if *min < Money::ZERO {
+                    return Err(invalid(
+                        task,
+                        format!("MoneyAtLeast({min}) darf nicht negativ sein"),
+                    ));
+                }
+            }
         }
     }
     let mut bound = BTreeMap::new();
@@ -357,18 +395,27 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                 format!("ungültiger Binding-Name `{name}` (ohne `$`)"),
             ));
         }
-        if let BindingSource::BestPlaceOfType(kind) = source
-            && kind.trim().is_empty()
-        {
-            return Err(invalid(
-                task,
-                format!("BestPlaceOfType für `{name}` ohne Raumtyp"),
-            ));
-        }
-        // `AssignedJob` bindet das Objekt des Auftrags (Issue #54).
+        let place_of = |source: &str, kind: &str| {
+            if kind.trim().is_empty() {
+                return Err(invalid(task, format!("{source} für `{name}` ohne Raumtyp")));
+            }
+            Ok(BindingKind::Place)
+        };
         let kind = match source {
+            BindingSource::Home => BindingKind::Place,
+            BindingSource::BestPlaceOfType(kind) => place_of("BestPlaceOfType", kind)?,
+            BindingSource::FrontOf(kind) => place_of("FrontOf", kind)?,
+            // Das Objekt des Auftrags (Issue #54).
             BindingSource::AssignedJob => BindingKind::Object,
-            BindingSource::Home | BindingSource::BestPlaceOfType(_) => BindingKind::Place,
+            BindingSource::CarriedGoods(tag) => {
+                if !content_goods_tag(registry, tag) {
+                    return Err(invalid(
+                        task,
+                        format!("CarriedGoods für `{name}`: keine Ware mit Tag `{tag}`"),
+                    ));
+                }
+                BindingKind::Item
+            }
         };
         bound.insert(name.clone(), kind);
     }
@@ -504,6 +551,38 @@ impl StepChecker<'_> {
                 }
             })
             .collect()
+    }
+
+    /// Die Regel eines `WeightedOf` ist bekannt und hat je Alternative eine
+    /// Zeile.
+    fn check_weights(
+        &self,
+        rule: &str,
+        alternatives: &[StepDef],
+        place: &str,
+    ) -> Result<(), ContentError> {
+        let fail = |reason: String| {
+            Err(invalid(
+                self.task,
+                format!("{place} (WeightedOf): {reason}"),
+            ))
+        };
+        let Some(rows) = self.registry.balance.choices.get(rule) else {
+            return fail(format!("unbekannte Regel `{rule}` (balance.ron, choices)"));
+        };
+        if rows.len() != alternatives.len() {
+            return fail(format!(
+                "Regel `{rule}` hat {} Zeilen für {} Alternativen",
+                rows.len(),
+                alternatives.len()
+            ));
+        }
+        if rule == EMPTIES_CHOICE && !matches!(alternatives.last(), Some(StepDef::GoTo(_))) {
+            return fail(format!(
+                "die letzte Alternative von `{rule}` muss immer gelingen (GoTo)"
+            ));
+        }
+        Ok(())
     }
 
     fn step(
@@ -712,11 +791,35 @@ impl StepChecker<'_> {
                     ));
                 }
             }
-            StepDef::FirstOf(alternatives) => {
+            StepDef::FirstOf(alternatives)
+            | StepDef::WeightedOf {
+                steps: alternatives,
+                ..
+            } => {
                 if alternatives.is_empty() {
                     return Err(invalid(
                         self.task,
-                        format!("{place} (FirstOf): mindestens eine Alternative nötig"),
+                        format!(
+                            "{place} ({}): mindestens eine Alternative nötig",
+                            step.kind_name()
+                        ),
+                    ));
+                }
+                if let StepDef::WeightedOf { rule, .. } = step {
+                    self.check_weights(rule, alternatives, place)?;
+                }
+                // `FirstOf` fragt seine Alternativen mehrfach ab, eine Ziehung
+                // darin wäre nicht eindeutig.
+                if alternatives
+                    .iter()
+                    .any(|a| matches!(a, StepDef::WeightedOf { .. }))
+                {
+                    return Err(invalid(
+                        self.task,
+                        format!(
+                            "{place} ({}): WeightedOf nur als direkter Schritt eines Tasks",
+                            step.kind_name()
+                        ),
                     ));
                 }
                 // Danach gilt nur, was jede Alternative setzt; ist die Art
@@ -834,13 +937,10 @@ impl StepChecker<'_> {
 fn check_subtask_cycles(registry: &Registry) -> Result<(), ContentError> {
     fn calls(steps: &[StepDef], out: &mut BTreeSet<String>) {
         for step in steps {
-            match step {
-                StepDef::SubTask { task, .. } => {
-                    out.insert(task.clone());
-                }
-                StepDef::FirstOf(alternatives) => calls(alternatives, out),
-                _ => {}
+            if let StepDef::SubTask { task, .. } = step {
+                out.insert(task.clone());
             }
+            calls(step.alternatives().unwrap_or_default(), out);
         }
     }
     let graph: BTreeMap<&str, BTreeSet<String>> = registry
@@ -1816,5 +1916,142 @@ mod tests {
             "Schritt 1 (Interact): Tag `einkauf` gemischt mit und ohne Waren-Bindung \
              (TakeGoods, TakeGoodsForPantry, TakeOwnGoods, ReceiveGoods)"
         );
+    }
+
+    /// Die Bausteine für das Trinken am Kiosk laden zusammen.
+    #[test]
+    fn weighted_choice_and_new_bindings_load() {
+        with_tasks(
+            r#"
+            Task(
+                id: "test.trinken",
+                bind_at_start: { "drink": CarriedGoods("deposit"), "front": FrontOf("kiosk") },
+                conditions: [ MoneyAtLeast(5000) ],
+                steps: [
+                    GoTo("$front"),
+                    WeightedOf(rule: "empties", steps: [
+                        Interact(id: "item.put_into", at: "$front", item: "$drink"),
+                        Interact(id: "item.put_down", at: "$drink"),
+                        Interact(id: "item.discard", at: "$drink"),
+                        GoTo("$front"),
+                    ]),
+                ],
+                max_duration: Minutes(30),
+            ),
+            "#,
+        )
+        .unwrap();
+    }
+
+    /// Fehler in den neuen Bausteinen haben je einen lesbaren Befund.
+    #[test]
+    fn weighted_choice_and_new_bindings_are_checked() {
+        let go = r#"GoTo("$home")"#;
+        let three = format!("[{go}, {go}, {go}]");
+        let wash = r#"Interact(id: "faucet.wash_hands", at: "$home")"#;
+        for (bind, conditions, step, expected) in [
+            (
+                r#""front": FrontOf(" ")"#,
+                "",
+                go.to_owned(),
+                "FrontOf für `front` ohne Raumtyp",
+            ),
+            (
+                r#""x": CarriedGoods("nix")"#,
+                "",
+                go.to_owned(),
+                "keine Ware mit Tag `nix`",
+            ),
+            (
+                r#""x": CarriedGoods("deposit")"#,
+                "",
+                r#"GoTo("$x")"#.to_owned(),
+                "`$x` ist eine Ware",
+            ),
+            (
+                "",
+                "MoneyAtLeast(-1)",
+                go.to_owned(),
+                "darf nicht negativ sein",
+            ),
+            (
+                "",
+                "",
+                format!(r#"WeightedOf(rule: "drunk", steps: {three})"#),
+                "unbekannte Regel `drunk`",
+            ),
+            (
+                "",
+                "",
+                format!(r#"WeightedOf(rule: "drink", steps: [{go}, {go}])"#),
+                "Regel `drink` hat 3 Zeilen für 2 Alternativen",
+            ),
+            (
+                "",
+                "",
+                r#"WeightedOf(rule: "drink", steps: [])"#.to_owned(),
+                "mindestens eine Alternative nötig",
+            ),
+            (
+                "",
+                "",
+                format!(r#"WeightedOf(rule: "empties", steps: [{go}, {go}, {go}, {wash}])"#),
+                "die letzte Alternative von `empties` muss immer gelingen (GoTo)",
+            ),
+            (
+                "",
+                "",
+                format!(r#"FirstOf([WeightedOf(rule: "drink", steps: {three})])"#),
+                "(FirstOf): WeightedOf nur als direkter Schritt",
+            ),
+            (
+                "",
+                "",
+                format!(
+                    r#"WeightedOf(rule: "drink", steps:
+                        [{go}, WeightedOf(rule: "drink", steps: {three}), {go}])"#
+                ),
+                "(WeightedOf): WeightedOf nur als direkter Schritt",
+            ),
+            // Wie bei `FirstOf` gilt danach nur, was jede Alternative setzt.
+            (
+                "",
+                "",
+                format!(
+                    r#"WeightedOf(rule: "drink", steps:
+                        [{go}, {go}, Interact(id: "faucet.drink", at: "$home", bind: "tap")]),
+                       GoTo("$tap")"#
+                ),
+                "Schritt 2 (GoTo) liest `$tap`, bevor es gesetzt ist",
+            ),
+        ] {
+            let err = with_tasks(&format!(
+                r#"Task(id: "test.fehler", bind_at_start: {{ "home": Home, {bind} }},
+                        conditions: [{conditions}], steps: [ {step} ], max_duration: Minutes(5))"#
+            ))
+            .unwrap_err();
+            let (id, reason) = invalid_parts(err);
+            assert_eq!(id, "test.fehler");
+            assert!(reason.contains(expected), "{expected}: {reason}");
+        }
+    }
+
+    /// Ein SubTask-Kreis über `WeightedOf` fällt auf.
+    #[test]
+    fn subtask_cycle_through_weighted_choice_is_found() {
+        let err = with_tasks(
+            r#"
+            Task(
+                id: "test.kreis",
+                bind_at_start: { "home": Home },
+                steps: [ WeightedOf(rule: "drink", steps: [
+                    SubTask(task: "test.kreis"), GoTo("$home"), GoTo("$home"),
+                ]) ],
+                max_duration: Minutes(5),
+            ),
+            "#,
+        )
+        .unwrap_err();
+        assert!(invalid_parts(err).1.contains("SubTask-Kreis"));
     }
 }

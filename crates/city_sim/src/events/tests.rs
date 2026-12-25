@@ -163,6 +163,7 @@ fn interaction(
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     }
 }
 

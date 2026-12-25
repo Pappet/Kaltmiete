@@ -376,6 +376,7 @@ fn remedy_registry() -> Registry {
         }],
         conditions: vec![Condition::HasStatus("exhaustion".into())],
         duration: DurationSpec::Fixed(GameDuration::Minutes(30)),
+        per_item: None,
         modes: vec![ExecutionMode::Npc],
         interruptible: Interruptibility::Priority(40),
         effects: vec![Effect::SetStatus {

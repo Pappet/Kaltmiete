@@ -248,6 +248,25 @@ pub enum Expectation {
         heating_percent: u32,
         other_percent: u32,
     },
+    /// Pfanddeckung an jedem Tagesende (Issue #79): Je Betrieb ist genau das
+    /// Pfand des angenommenen Leerguts ausgezahlt und das des abgeholten
+    /// erstattet. Über alle Betriebe zusammen erstattet der Großhandel
+    /// höchstens, was mit Lieferungen und Startbestand hereinkam; eine Flasche
+    /// darf an einem anderen Kiosk zurückgehen.
+    DepositBacked,
+    /// Neues Leergut mit Pfand (Issue #79): An jedem Öffnungstag entstehen
+    /// `min_per_open_day` bis `max_per_open_day` Stück, Kästen eingeschlossen.
+    /// Über den ganzen Lauf sind es mindestens `min_zones` Außenzonen, und an
+    /// der Kasse gehen mindestens `min_resident_drinks` Getränke mit Pfand weg.
+    /// Ein Öffnungstag hat ein offenes Kundenfenster bei einem Betrieb, der
+    /// Ware mit Pfand führt. Fehlt gegenüber den festen Öffnungszeiten eine
+    /// Stunde oder mehr, etwa ohne Personal, gilt an dem Tag nur die Obergrenze.
+    NewEmpties {
+        min_per_open_day: u32,
+        max_per_open_day: u32,
+        min_zones: u32,
+        min_resident_drinks: u32,
+    },
 }
 
 impl Expectation {
@@ -266,6 +285,8 @@ impl Expectation {
             Expectation::NoStuckBodies { .. } => "Festhänger",
             Expectation::RentOnTime => "Miete pünktlich",
             Expectation::RentReduction { .. } => "Mietminderung",
+            Expectation::DepositBacked => "Pfanddeckung",
+            Expectation::NewEmpties { .. } => "Neues Leergut",
         }
     }
 }
@@ -866,6 +887,26 @@ mod tests {
         };
         assert_eq!(e, expected);
         assert_eq!(e.rule(), "Mietminderung");
+    }
+
+    /// „Pfanddeckung“ und „Neues Leergut“ lesen sich aus RON (Issue #79).
+    #[test]
+    fn deposit_expectations_parse_from_ron() {
+        let text = "[DepositBacked, NewEmpties(min_per_open_day: 40, max_per_open_day: 80, \
+                    min_zones: 4, min_resident_drinks: 1)]";
+        let all: Vec<Expectation> = ron::from_str(text).unwrap();
+        let expected = [
+            Expectation::DepositBacked,
+            Expectation::NewEmpties {
+                min_per_open_day: 40,
+                max_per_open_day: 80,
+                min_zones: 4,
+                min_resident_drinks: 1,
+            },
+        ];
+        assert_eq!(all, expected);
+        let rules = ["Pfanddeckung", "Neues Leergut"];
+        assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
     }
 
     /// Die Erwartungen an LOD 0 lesen sich aus RON wie in `lod0_3_tage`

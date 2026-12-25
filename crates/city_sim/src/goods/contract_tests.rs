@@ -40,6 +40,7 @@ pub(super) fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -
         size: None,
         remains: None,
         model: None,
+        deposit: Money::ZERO,
     }
 }
 
@@ -102,6 +103,7 @@ fn interaction(
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     }
 }
 
@@ -179,6 +181,8 @@ pub(super) fn object<'a>(
         business,
         stock,
         production: None,
+        container: None,
+        locks: None,
     }
 }
 

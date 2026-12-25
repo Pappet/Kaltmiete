@@ -520,6 +520,19 @@ pub(crate) fn select_object(
     let catalog = world.resource::<ObjectCatalog>();
     let goods = goods_rules(world);
     let by_place = &world.resource::<ObjectsByPlace>().0;
+    // Eine gesuchte ID wird nur einmal nachgeschlagen, nicht je Objekt.
+    let wanted = match matcher {
+        InteractionMatch::Id(id) => Some(catalog.interactions.get(id)?),
+        InteractionMatch::Tag(_) => None,
+    };
+    let matching = |def: &ObjectType| {
+        let ids = def.interactions.iter();
+        ids.filter_map(|id| match wanted {
+            Some(wanted) => (*id == wanted.id).then_some(wanted),
+            None => (catalog.interactions.get(id)).filter(|i| matcher.matches(i)),
+        })
+        .collect::<Vec<_>>()
+    };
     let mut best: Option<(Option<SimTime>, u64, ObjectId, String, SelectedObject)> = None;
     for place in places.places_in_unit(at) {
         let Some(objects) = by_place.get(&place) else {
@@ -530,12 +543,7 @@ pub(crate) fn select_object(
             world
                 .get::<SmartObject>(entity)
                 .and_then(|smart| catalog.objects.get(&smart.type_id))
-                .is_some_and(|def| {
-                    def.interactions
-                        .iter()
-                        .filter_map(|id| catalog.interactions.get(id))
-                        .any(|i| matcher.matches(i))
-                })
+                .is_some_and(|def| !matching(def).is_empty())
         };
         if !objects.iter().any(offers) {
             continue;
@@ -555,12 +563,7 @@ pub(crate) fn select_object(
             let Some(def) = catalog.objects.get(&smart.type_id) else {
                 continue;
             };
-            for interaction in def
-                .interactions
-                .iter()
-                .filter_map(|id| catalog.interactions.get(id))
-                .filter(|i| matcher.matches(i))
-            {
+            for interaction in matching(def) {
                 let side = ActorSide::Auto {
                     is_staff: staff_here,
                 };

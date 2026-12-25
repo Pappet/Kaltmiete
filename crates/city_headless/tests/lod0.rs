@@ -963,10 +963,14 @@ impl Walk {
             }
         }
         // Der Slot der Simulation, nicht nur das Ende des eigenen Wegs.
+        // Handgriffe an Gegenständen haben im Content keinen Slot (`slot: ""`,
+        // Issue #79); dann steht auch der Körper an keinem.
+        let with_item = matches!(&new.doing, Doing::Interact { interaction, slot: None }
+            if interaction.starts_with("item."));
         if let Doing::Interact { slot, .. } | Doing::Await { slot } | Doing::Queue { slot } =
             &new.doing
             && c.geo.place(new.place).is_some()
-            && (slot.is_none() || new.bound_for() != *slot)
+            && ((slot.is_none() && !with_item) || new.bound_for() != *slot)
         {
             let what = format!("{:?}, Körper an/nach {:?}", new.doing, new.bound_for());
             self.fault(id, t, what);

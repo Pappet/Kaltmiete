@@ -43,6 +43,8 @@
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
 //!
+//! Kennzahlen zu Pfand und Leergut (Issue #79) stehen in [`deposit_report`].
+//!
 //! Miet-Kennzahlen (Issue #55) lesen am Ende jedes Tages die gehashten
 //! Verträge (`Contracts`), nie die Mietereignisse: Ströme sind
 //! Tagesdifferenzen der Summen je Vertrag und der Zähler, Räumungen und
@@ -64,7 +66,9 @@ use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, Si
 use city_nav::NavBackend;
 use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
-use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
+use city_sim::business::{
+    BusinessCatalog, BusinessCounters, Businesses, DepositCounters, is_deposit_machine,
+};
 use city_sim::climate::outside_temperature;
 use city_sim::components::PlayerControlled;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
@@ -88,6 +92,7 @@ pub use status::StatusMetrics;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub mod deposit_report;
 mod items_report;
 pub mod perf;
 #[cfg(feature = "profile")]
@@ -97,6 +102,7 @@ pub mod satisfaction;
 pub mod save;
 mod status;
 
+pub use deposit_report::DepositMetrics;
 pub use items_report::LooseMetrics;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
@@ -158,6 +164,8 @@ pub struct DayMetrics {
     pub rent: RentMetrics,
     /// Status-Effekte, Krankmeldungen und Lohnausfall (Issue #57).
     pub status: StatusMetrics,
+    /// Pfand und Leergut (Issue #79).
+    pub deposit: DepositMetrics,
 }
 
 /// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
@@ -724,6 +732,9 @@ impl Report {
             for (metric, key, n) in g.loose.csv_rows() {
                 row(d.day, metric, key, n.to_string());
             }
+            for (metric, key, value) in d.deposit.csv_rows() {
+                row(d.day, metric, key, value);
+            }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
             for (business, b) in &d.businesses {
                 row(
@@ -1197,6 +1208,7 @@ pub(crate) fn run_with_hook(
     let mut money_days: Vec<MoneyMetrics> = Vec::new();
     let mut money_before = sim.ledger().clone();
     let conserve_items = config.expectations.contains(&Expectation::ItemConservation);
+    let deposit_backed = config.expectations.contains(&Expectation::DepositBacked);
     let mut goods_days: Vec<GoodsMetrics> = Vec::new();
     let mut goods_before = sim.world().resource::<Items>().counters().clone();
     let mut item_gaps: BTreeMap<String, i64> = BTreeMap::new();
@@ -1251,6 +1263,8 @@ pub(crate) fn run_with_hook(
     // Status-Effekte (Issue #57): alle Ereignisse des Laufs.
     let mut status_events: Vec<StatusEvent> = Vec::new();
     let mut status_days: Vec<StatusMetrics> = Vec::new();
+    let mut deposit_days: Vec<DepositMetrics> = Vec::new();
+    let mut empties = deposit_report::EmptiesLog::default();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1290,6 +1304,7 @@ pub(crate) fn run_with_hook(
             }
         }
         status_events.extend(sim.drain_status_events());
+        empties.extend(sim.drain_empties_events());
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
         let climate = sim.room_climate();
@@ -1381,6 +1396,18 @@ pub(crate) fn run_with_hook(
             ));
             money_before = ledger;
             let goods = goods_metrics(&goods_before, &sim);
+            if deposit_backed {
+                let counters = business_counters(&sim);
+                for message in check_deposit_backed(&counters) {
+                    violations.push(Violation {
+                        day,
+                        at: now,
+                        agent: None,
+                        rule: Expectation::DepositBacked.rule().into(),
+                        message,
+                    });
+                }
+            }
             if conserve_items {
                 for v in check_item_conservation(
                     registry,
@@ -1393,6 +1420,13 @@ pub(crate) fn run_with_hook(
                     violations.push(Violation { at: now, ..v });
                 }
             }
+            deposit_days.push(DepositMetrics::measure(
+                &goods_before,
+                &business_before,
+                &mut empties,
+                &sim,
+                day - 1,
+            ));
             goods_before = sim.world().resource::<Items>().counters().clone();
             household_days.push(household_metrics(
                 registry,
@@ -1540,6 +1574,7 @@ pub(crate) fn run_with_hook(
             impatience: wait_stats.impatience.get(&day).copied().unwrap_or(0),
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
+            deposit: deposit_days.get(day as usize).cloned().unwrap_or_default(),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
@@ -1638,6 +1673,25 @@ pub(crate) fn run_with_hook(
                     &mut violations,
                 );
             }
+            Expectation::NewEmpties {
+                min_per_open_day,
+                max_per_open_day,
+                min_zones,
+                min_resident_drinks,
+            } => {
+                let deposit: Vec<&DepositMetrics> = days.iter().map(|d| &d.deposit).collect();
+                let per_day = u64::from(*min_per_open_day)..=u64::from(*max_per_open_day);
+                let least = [*min_zones, *min_resident_drinks].map(u64::from);
+                for (day, message) in deposit_report::check_new_empties(&deposit, &per_day, least) {
+                    violations.push(Violation {
+                        day,
+                        at: SimTime::at(day, 0, 0),
+                        agent: None,
+                        rule: expectation.rule().into(),
+                        message,
+                    });
+                }
+            }
             // während des Laufs geprüft
             Expectation::CriticalNeeds { .. }
             | Expectation::MoneyConservation
@@ -1647,7 +1701,8 @@ pub(crate) fn run_with_hook(
             | Expectation::NoUnreachable
             | Expectation::NoStuckBodies { .. }
             | Expectation::RentOnTime
-            | Expectation::RentReduction { .. } => {}
+            | Expectation::RentReduction { .. }
+            | Expectation::DepositBacked => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -2103,13 +2158,15 @@ fn business_metrics(
         return BTreeMap::new();
     }
     let businesses = world.resource::<Businesses>();
-    // Eigener Bestand je Betrieb und Ware in einem Durchlauf.
+    // Eigener Bestand je Betrieb und Ware in einem Durchlauf, ohne Leergut im
+    // Pfandautomaten.
     let mut stock: BTreeMap<(&AccountId, &str), u64> = BTreeMap::new();
     for (_, item) in world.resource::<Items>().iter() {
         if let Some(owner) = &item.owner
             && item.status == ItemStatus::Owned
-            && matches!(item.location, ItemLocation::InObject { .. })
+            && let ItemLocation::InObject { object } = item.location
             && catalog.0.contains_key(owner)
+            && !is_deposit_machine(world, object)
         {
             *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
         }
@@ -2344,6 +2401,35 @@ impl ClosingWatch {
         let keep = |closes: &SimTime| closes.day() + 1 >= now.day();
         self.seen.retain(|(_, c)| keep(c));
     }
+}
+
+/// Pfanddeckung (Issue #79): Je Betrieb entsprechen die gebuchten Beträge dem
+/// Pfandwert der bewegten Gegenstände. Die Ungleichung gilt über alle Betriebe
+/// zusammen, denn Leergut darf an einem anderen Kiosk zurückgehen.
+pub fn check_deposit_backed(counters: &BTreeMap<AccountId, BusinessCounters>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (account, c) in counters {
+        let d = &c.deposit;
+        for (what, booked, value) in [
+            ("ausgezahlt", d.paid_out, d.accepted),
+            ("vom Großhandel erstattet", d.refunded, d.picked_up),
+        ] {
+            if booked != value {
+                let key = account_key(account);
+                out.push(format!("`{key}`: {what} {booked}, Pfandwert {value}"));
+            }
+        }
+    }
+    let total = |of: fn(&DepositCounters) -> Money| -> Money {
+        counters.values().map(|c| of(&c.deposit)).sum()
+    };
+    let (refunded, backed) = (total(|d| d.refunded), total(|d| d.paid + d.initial));
+    if refunded > backed {
+        out.push(format!(
+            "alle Betriebe: {refunded} erstattet, aber nur {backed} mit der Ware gekommen"
+        ));
+    }
+    out
 }
 
 /// Waren-Erhaltung am Ende des Tages `day` (1-basiert, Issue #49): je

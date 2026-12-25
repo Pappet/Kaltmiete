@@ -125,7 +125,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     m.plain.run_until(SimTime::at(1, 3, 30), true);
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
-    let (mut idle, mut beside, mut moving) = (0, 0, 0);
+    let (mut idle, mut beside, mut moving, mut next_door) = (0, 0, 0, 0);
     let mut interrupted: BTreeMap<AgentId, (SimTime, [i32; 3])> = BTreeMap::new();
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
@@ -183,15 +183,27 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
                 moving += 1;
             }
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
-                assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
-                // Unterbricht ihn ein Ruf auf der Kante, bleibt er genau
-                // dort stehen, bis er etwas tut oder heimgeht (Notiz 0042,
-                // „Heimgehen“).
+                // Unterbricht ihn ein Ruf auf der Kante oder erledigt sich
+                // der Ruf, zu dem er geht, bleibt er genau dort stehen, bis er
+                // etwas tut oder heimgeht (Notiz 0042, „Heimgehen“).
                 let stranded = interrupted.get(&v.agent).is_some_and(|&(at, pos)| {
                     m.full.now() - at <= REST_CHECK_TICKS && pos == body.pos_mm
                 });
                 assert!(d < 1.002 || stranded, "{} steht {d} m neben LOD 2", v.label);
+                // Steht er dabei noch im Nachbarort, blickt er wie ein
+                // Untätiger dort: vom Standpunkt zur Mitte.
+                let shown_in = m.layout.place_of_tile(tile).unwrap();
+                let ahead = if stranded && shown_in != v.place {
+                    next_door += 1;
+                    let from = m.layout.standpoint(v.agent, shown_in).unwrap();
+                    let to = on.rect.center();
+                    let way = Vec3::new(to.x - from.x, 0.0, to.z - from.z);
+                    city_scene::yaw_of(way).unwrap()
+                } else {
+                    w.yaw
+                };
+                assert_eq!(v.yaw, ahead, "{} um {}", v.label, full.clock);
                 idle += 1;
                 beside += usize::from(d >= 0.002);
             }
@@ -201,7 +213,9 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         m.full.step();
         m.plain.step();
         for e in m.full.drain_task_events() {
-            if e.kind == TaskEventKind::Aborted(AbortReason::Interrupted) {
+            if let TaskEventKind::Aborted(AbortReason::Interrupted | AbortReason::CallWithdrawn) =
+                e.kind
+            {
                 let pos = m.full.body(e.agent).unwrap().pos_mm;
                 interrupted.insert(e.agent, (e.at, pos));
             }
@@ -213,7 +227,8 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
     // ihr Ort.
     println!("unsichtbar {hidden}, Treppe {stairs}, sitzend {sitting}, versetzt {apart}");
-    println!("untätig {idle}, davon neben dem Standpunkt {beside}, unterwegs im Tick {moving}");
+    println!("untätig {idle}, davon neben dem Standpunkt {beside}, im Nachbarort {next_door}");
+    println!("unterwegs im Tick {moving}");
     assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
     // Neben dem Standpunkt zu stehen ist die Ausnahme.
     assert!(moving > 0 && beside * 10 < idle, "{beside} von {idle}");

@@ -14,8 +14,8 @@ use super::{
 use crate::ai::{KnownPlaces, Location, Personality};
 use crate::body::{Body, LegPath};
 use crate::business::{
-    BusinessCounters, BusinessDay, BusinessState, Businesses, Hold, PendingDelivery, WindowPhase,
-    WindowState,
+    BusinessCounters, BusinessDay, BusinessState, Businesses, DepositCounters, Hold,
+    PendingDelivery, WindowPhase, WindowState,
 };
 use crate::climate::ClimateExposure;
 use crate::components::Needs;
@@ -25,8 +25,8 @@ use crate::economy::{AccountId, BenefitStats, Ledger, Party, StandingOrder, Stan
 use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
 use crate::goods::{
-    CarrySlot, CreateReason, DepartReason, GoodsCounters, Item, ItemLocation, ItemStatus,
-    LoosePose, ReturnCause,
+    CarrySlot, Claim, CreateReason, DepartReason, GoodsCounters, Item, ItemClaims, ItemLocation,
+    ItemStatus, LoosePose, ReturnCause,
 };
 use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
@@ -250,6 +250,7 @@ relink_inner!(
     HouseholdMember,
     Households,
     Inbox,
+    ItemClaims,
     NeedModifiers,
     PlaceLocks,
     Satisfaction,
@@ -262,7 +263,7 @@ relink! {
     // vorher herausgenommen.
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
-        place_locks, reservations, queues, joints, calls, households, chores, ledger,
+        place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
         standing_orders, benefits, contracts, satisfaction, items, businesses, defects, craft, outside_temp, temps, agents,
         objects,
     }
@@ -310,6 +311,7 @@ relink! {
     // Reservierungen, Schlangen, Joints
     SlotKey { object, slot }
     Reservation { key, eta, expires_at }
+    Claim { items, from }
     QueueMember { agent, joined_at, patience_until }
     QueueState { place, serves, members }
     JointKey { object, interaction }
@@ -355,6 +357,11 @@ relink! {
     BusinessCounters {
         closings, closed_days, delivered, produced, deliveries, purchase_cost, sold_out_minutes,
         open_minutes, walk_in_units, walk_in_revenue, swept, extension_minutes,
+        deposit,
+    }
+    DepositCounters {
+        initial, paid, collected, accepted, paid_out, picked_up, refunded, returned_units,
+        full_minutes,
     }
     // Instandhaltung
     Defect {

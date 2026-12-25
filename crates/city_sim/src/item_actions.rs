@@ -21,13 +21,13 @@ use crate::goods::carry::{self, ItemRules};
 use crate::goods::loose::{self, LoosePose};
 use crate::goods::{
     ActorGoods, ActorInWorld, CarrySlot, GoodsCatalog, GoodsError, GoodsPlan, HeldGoods, Item,
-    ItemChange, ItemLocation, ItemStatus, Items, task_items_in_world,
+    ItemChange, ItemLocation, ItemStatus, Items, Locks, task_items_in_world,
 };
 use crate::objects::{
     ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectsByPlace, activate,
     check_agent_free, clamp_end, draw_duration_ticks,
 };
-use crate::reservations::{ReservationKey, Reservations};
+use crate::reservations::Reservations;
 use crate::scheduler::AgentRng;
 use crate::tasks::{InteractionMatch, StepTarget};
 use crate::world::{Clock, WorldSeed};
@@ -161,18 +161,18 @@ impl<'a> ItemSpot<'a> {
     }
 }
 
-/// Der Behälter `object`, wenn er an `place` steht und einer ist.
+/// Der Behälter `object`, wenn er an `place` steht und einer ist. Ein
+/// Pfandautomat zählt nicht: Eingelegtes bliebe Eigentum des Haushalts, bekäme
+/// kein Pfand und ginge mit keiner Lieferung ab. Er nimmt nur über
+/// `ReturnDeposit` an.
 fn container_at(world: &World, object: ObjectId, place: PlaceId) -> Option<ContainerView<'_>> {
+    if crate::business::is_deposit_machine(world, object) {
+        return None;
+    }
     let (_, def) = loose::container_of(world, object).filter(|(at, _)| *at == place)?;
     let catalog = world.resource::<GoodsCatalog>();
-    let used = world
-        .resource::<Items>()
-        .in_object(object)
-        .map(|(_, i)| {
-            let volume = catalog.size(&i.good).map_or(0, carry::container_volume);
-            volume.saturating_mul(i.qty)
-        })
-        .fold(0, u32::saturating_add);
+    let inside = world.resource::<Items>().in_object(object);
+    let used = carry::container_load(inside.map(|(_, i)| (&*i.good, i.qty)), catalog);
     Some(ContainerView { object, def, used })
 }
 
@@ -442,12 +442,10 @@ pub fn plan_in_world(
     )
 }
 
-/// Wer den Gegenstand reserviert hat. Ein loser Gegenstand ist damit für alle
-/// anderen gesperrt.
+/// Wer den Gegenstand sperrt: durch einen Anspruch (`goods::claims`) oder eine
+/// Reservierung. Für alle anderen ist er damit tabu.
 pub fn locked_by(world: &World, item: ItemId) -> Option<AgentId> {
-    world
-        .resource::<Reservations>()
-        .holder(&ReservationKey::Item(item))
+    Locks::of(world).holder(item)
 }
 
 // ---------------------------------------------------------------------------
@@ -594,7 +592,7 @@ pub(crate) fn startable(
 }
 
 /// Startet die Interaktion des Ziels `target` am Gegenstand `item`, wie
-/// `objects::start_or_join` an einem Slot: Modus, freier Agent, Reservierung,
+/// `objects::start_or_join` an einem Slot: Modus, freier Agent, Sperre,
 /// Ort und Vertrag prüfen, Dauer ziehen, laufen lassen. Beim Aufheben bleibt
 /// der Gegenstand bis zum Ende reserviert, auch ohne Anreise.
 pub(crate) fn start(
@@ -612,9 +610,9 @@ pub(crate) fn start(
         .cloned()
         .ok_or_else(|| InteractionError::UnknownInteraction(target.interaction_id.clone()))?;
     let picks_up = item_effect(&interaction) == Some(&Effect::PickUpItem);
-    world
-        .resource::<Reservations>()
-        .check(&ReservationKey::Item(item), agent)?;
+    if let Some(by) = locked_by(world, item).filter(|&by| by != agent) {
+        return Err(InteractionError::ItemReserved { item, by });
+    }
     let here = world
         .get::<Location>(entity)
         .map(|l| l.place)

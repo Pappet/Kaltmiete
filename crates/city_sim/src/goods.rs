@@ -22,18 +22,21 @@ use crate::economy::AccountId;
 use crate::execution::AbortReason;
 use bevy_ecs::prelude::*;
 use city_content::{
-    GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
-    taken_good,
+    ContainerDef, DEPOSIT_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG,
+    Registry, UNPAID_GOODS_TAG, taken_good,
 };
-use city_core::rules::{Condition, Effect};
+use city_core::rules::{CollectScope, Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod carry;
+pub mod claims;
+pub mod empties;
 pub mod loose;
 pub use carry::{CarryCapacity, ItemRules};
+pub use claims::{Claim, ItemClaims, Locks};
 pub use loose::LoosePose;
 
 // ---------------------------------------------------------------------------
@@ -1117,6 +1120,18 @@ impl GoodsCatalog {
     pub fn size(&self, good: &str) -> Option<ItemSize> {
         self.goods.get(good)?.size
     }
+
+    /// Hat der Warentyp den Tag `tag`?
+    pub(crate) fn has_tag(&self, good: &str, tag: &str) -> bool {
+        self.goods
+            .get(good)
+            .is_some_and(|g| g.tags.iter().any(|t| t == tag))
+    }
+
+    /// Pfand je Stück (Issue #79): das eigene, sonst das des Rests, sonst null.
+    pub fn unit_deposit(&self, good: &str) -> Money {
+        city_content::unit_deposit(&self.goods, good)
+    }
 }
 
 /// Abschnitt `goods` aus `balance.ron` (wie `QueueRules`).
@@ -1170,7 +1185,7 @@ impl HeldGoods {
 
     /// Eigene Ware: Eigentümer ist die Haushaltskasse des Akteurs. Ohne
     /// Haushalt ist keine Ware eigen, auch keine herrenlose.
-    fn is_own(&self, household: Option<&AccountId>) -> bool {
+    pub(crate) fn is_own(&self, household: Option<&AccountId>) -> bool {
         matches!((self.owner.as_ref(), household), (Some(o), Some(h)) if o == h)
     }
 
@@ -1292,6 +1307,10 @@ pub struct ObjectGoods<'a> {
     /// Produktionssicht (Issue #51): nur für eine Interaktion mit
     /// `ProduceGoods` an einem Objekt eines Betriebs mit Betriebsdefinition.
     pub production: Option<&'a ProductionView>,
+    /// Behälter des Objekts; nur für eine Interaktion mit `ReturnDeposit`.
+    pub container: Option<&'a ContainerDef>,
+    /// Sperren auf dem Bestand; nur für eine Interaktion mit `CollectDeposit`.
+    pub locks: Option<Locks<'a>>,
 }
 
 /// Was `ProduceGoods` über den Betrieb des Objekts wissen muss (Entwurf
@@ -1316,8 +1335,10 @@ pub struct GoodsPlan {
     /// Erzeugungen (`ProduceGoods`, `ReceiveGoods`, Reste). Nie aus einer
     /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
     pub changes: Vec<ItemChange>,
-    /// Preis an den Betrieb (`PayForGoods`), sonst 0.
+    /// Betrag an den Betrieb mit Pfand (`PayForGoods`), sonst 0.
     pub price: Money,
+    /// Pfand, das in `price` enthalten ist (Issue #79).
+    pub deposit: Money,
     /// Bedürfnisgewinne des verbrauchten Postens (`ConsumeTag`).
     pub gains: BTreeMap<String, i32>,
     /// Sicht des Akteurs nach dem Plan.
@@ -1339,6 +1360,14 @@ pub struct GoodsPlan {
     pub produced: BTreeMap<String, u32>,
     /// Herstellender Betrieb, wenn etwas erzeugt wird.
     pub producer: Option<AccountId>,
+    /// Zurückgegebenes Leergut (`ReturnDeposit`, Issue #79), so wie es vorher
+    /// beim Akteur lag; `qty` ist die angenommene Menge.
+    pub returned: Vec<HeldGoods>,
+    /// `ReturnDeposit`: zahlender Betrieb, Haushaltskasse und Pfand.
+    pub payout: Option<(AccountId, AccountId, Money)>,
+    /// Genommenes Leergut (`CollectDeposit`, Issue #79), so wie es vorher lag;
+    /// `qty` ist die genommene Menge.
+    pub collected: Vec<HeldGoods>,
 }
 
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
@@ -1398,16 +1427,22 @@ pub enum GoodsError {
     ContainerRejects { good: String },
     #[error("der Behälter ist voll")]
     ContainerFull,
+    /// Kein Stück des Leerguts passt mehr in den Pfandautomaten.
+    #[error("Automat voll")]
+    MachineFull,
     #[error("`{good}` lässt sich nicht verzehren")]
     NotConsumable { good: String },
     #[error("der Gegenstand ist nicht mehr da")]
     ItemGone,
+    /// Nichts Herrenloses mit Pfand da, das nicht schon jemand nimmt.
+    #[error("kein Pfand darin")]
+    NothingToCollect,
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
 /// `StoreGoods`, `ConsumeTag`, `ProduceGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`)? `ProduceGoods` steht hier,
-/// aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit`)?
+/// `ProduceGoods` steht hier, aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
 /// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
@@ -1421,6 +1456,8 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::TakeOwnGoods(_)
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
+                | Effect::ReturnDeposit
+                | Effect::CollectDeposit { .. }
         )
     })
 }
@@ -1461,8 +1498,8 @@ pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
 
 /// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
 /// (`TakeGoods`, `PayForGoods`, `StoreGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`; ohne den Verzehr)? Solche
-/// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit`; ohne
+/// den Verzehr)? Solche Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
 /// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
 pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
@@ -1474,8 +1511,20 @@ pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
                 | Effect::TakeOwnGoods(_)
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
+                | Effect::ReturnDeposit
+                | Effect::CollectDeposit { .. }
         )
     })
+}
+
+/// Zusätzliche Dauer für das Leergut, das der Plan zurückgibt oder nimmt
+/// (`Interaction::per_item`). Start, Schätzung und Anzeige rechnen damit.
+pub(crate) fn extra_ticks(interaction: &Interaction, plan: &GoodsPlan) -> u64 {
+    let moved = plan.returned.iter().chain(&plan.collected);
+    let pieces: u64 = moved.map(|h| u64::from(h.qty)).sum();
+    interaction
+        .per_item
+        .map_or(0, |each| each.to_ticks().saturating_mul(pieces))
 }
 
 /// Werbung einer Interaktion mit den Gewinnen ihres Waren-Plans
@@ -1495,13 +1544,19 @@ pub(crate) fn advertised_with<'a>(
     Cow::Owned(advertises)
 }
 
-/// Preis je Stück aus dem Katalog.
-pub(crate) fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+/// Preis je Stück ohne Pfand: der Umsatz des Betriebs.
+pub(crate) fn net_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
     catalog
         .goods
         .get(good)
         .map(|g| g.price)
         .ok_or_else(|| GoodsError::UnknownGood(good.to_owned()))
+}
+
+/// Preis je Stück mit Pfand: was die Kasse verlangt. Deckung, Buchung und
+/// Anzeige rechnen damit.
+pub(crate) fn gross_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+    Ok(net_price(catalog, good)? + catalog.unit_deposit(good))
 }
 
 /// Ganze Stück zum Preis `price`, die die Kasse `balance` deckt (0 ohne
@@ -1516,10 +1571,10 @@ fn affordable(balance: Option<Money>, price: Money) -> u32 {
     u32::try_from(balance.cents() / price.cents()).unwrap_or(u32::MAX)
 }
 
-/// Preis von `qty` Stück.
+/// Preis von `qty` Stück mit Pfand.
 fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
     Ok(Money::from_cents(
-        unit_price(catalog, good)?.cents() * i64::from(qty),
+        gross_price(catalog, good)?.cents() * i64::from(qty),
     ))
 }
 
@@ -1537,8 +1592,8 @@ pub(crate) fn inventory_has_tag(
         .any(|h| h.has_tag(tag, actor.household, object.business, catalog))
 }
 
-/// Preis der getragenen unbezahlten Ware des Objekt-Betriebs (Grundlage von
-/// `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
+/// Preis mit Pfand der getragenen unbezahlten Ware des Objekt-Betriebs
+/// (Grundlage von `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
 /// sie scheitern im Plan.
 pub(crate) fn unpaid_price(
     actor: &ActorGoods<'_>,
@@ -1583,7 +1638,7 @@ pub(crate) fn plan_effects(
     for effect in &interaction.effects {
         match effect {
             Effect::TakeGoods(good) => {
-                unit_price(catalog, good)?;
+                net_price(catalog, good)?;
                 let business = object.business.ok_or(GoodsError::NoBusiness)?;
                 let unpaid = ItemStatus::Unpaid {
                     display: object.object,
@@ -1631,6 +1686,7 @@ pub(crate) fn plan_effects(
                 {
                     any = true;
                     plan.price += price_of(catalog, &h.good, h.qty)?;
+                    plan.deposit += catalog.unit_deposit(&h.good).times(h.qty);
                     plan.paid.push(h.clone());
                     if let Some(item) = h.item {
                         // Gleicher Platz und gleiche ID: Bindings zeigen
@@ -1808,7 +1864,7 @@ pub(crate) fn plan_effects(
                 good,
                 max_per_member,
             } => {
-                let price = unit_price(catalog, good)?;
+                let price = gross_price(catalog, good)?;
                 let business = object.business.ok_or(GoodsError::NoBusiness)?;
                 let need = actor
                     .pantry_need
@@ -1859,7 +1915,7 @@ pub(crate) fn plan_effects(
             // Eigentümer der Haushalt, ohne Geldfluss. Die ID vergibt
             // `Items::apply`.
             Effect::ReceiveGoods { good, per_member } => {
-                unit_price(catalog, good)?;
+                net_price(catalog, good)?;
                 let household = actor.household.ok_or(GoodsError::NoHousehold)?;
                 let qty = actor
                     .pantry_need
@@ -1885,6 +1941,139 @@ pub(crate) fn plan_effects(
                     slot: Some(CarrySlot::Bag),
                     from_task: true,
                 });
+            }
+            // Leergut (Issue #79): eigenes, nach `ItemId`, Stück für Stück,
+            // solange es hineinpasst. Was nicht passt, bleibt beim Akteur;
+            // Kleineres dahinter geht noch. Erwartetes Leergut der Schätzung
+            // hat die größte ID, also kommt es zuletzt.
+            Effect::ReturnDeposit => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let mut order: Vec<usize> = (0..plan.held_after.len())
+                    .filter(|&i| {
+                        plan.held_after[i].has_tag(
+                            DEPOSIT_TAG,
+                            actor.household,
+                            object.business,
+                            catalog,
+                        )
+                    })
+                    .collect();
+                if order.is_empty() {
+                    let tag = DEPOSIT_TAG.to_owned();
+                    return Err(GoodsError::NothingOwned { tag });
+                }
+                order.sort_by_key(|&i| {
+                    let item = plan.held_after[i].item;
+                    (item.is_none(), item)
+                });
+                let used = carry::container_load(stock.iter().map(|s| (&*s.good, s.qty)), catalog);
+                let mut free = object
+                    .container
+                    .map_or(0, |c| c.volume.saturating_sub(used));
+                let mut payout = Money::ZERO;
+                for i in order {
+                    let h = &mut plan.held_after[i];
+                    // Ware mit Pfand hat eine Größe (Ladeprüfung).
+                    let Some(volume) = catalog.size(&h.good).map(carry::container_volume) else {
+                        continue;
+                    };
+                    let n = h.qty.min(free / volume);
+                    if n == 0 {
+                        continue;
+                    }
+                    free -= n * volume;
+                    payout += catalog.unit_deposit(&h.good).times(n);
+                    plan.returned.push(HeldGoods {
+                        qty: n,
+                        ..h.clone()
+                    });
+                    if let Some(item) = h.item {
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: n,
+                            to: ItemLocation::InObject {
+                                object: object.object,
+                            },
+                            owner: Some(business.clone()),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                    h.qty -= n;
+                }
+                if plan.returned.is_empty() {
+                    return Err(GoodsError::MachineFull);
+                }
+                plan.held_after.retain(|h| h.qty > 0);
+                plan.payout = Some((business.clone(), household.clone(), payout));
+            }
+            // Herrenloses Leergut (Issue #79), das kein anderer sperrt; mit
+            // laufendem Anspruch genau dessen Posten. Nach `ItemId` und Stück für
+            // Stück, solange es sich tragen lässt. Was keinen Platz findet
+            // (Kasten bei belegter Hand), bleibt liegen; Kleineres dahinter
+            // geht noch.
+            Effect::CollectDeposit {
+                from: CollectScope::Container,
+            } => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let mut no_space = None;
+                for s in &mut stock {
+                    let free = s.owner.is_none()
+                        && s.status == ItemStatus::Owned
+                        && catalog.has_tag(&s.good, DEPOSIT_TAG)
+                        && s.item
+                            .zip(object.locks)
+                            .is_none_or(|(item, locks)| locks.allows(actor.agent, item));
+                    if !free {
+                        continue;
+                    }
+                    let mut slots: Vec<(CarrySlot, u32)> = Vec::new();
+                    for _ in 0..s.qty {
+                        let Ok(slot) = slot_for(&plan.held_after, &s.good) else {
+                            no_space.get_or_insert_with(|| s.good.clone());
+                            break;
+                        };
+                        plan.held_after.push(HeldGoods {
+                            item: None,
+                            good: s.good.clone(),
+                            qty: 1,
+                            owner: Some(household.clone()),
+                            status: ItemStatus::Owned,
+                            slot: Some(slot),
+                            from_task: false,
+                        });
+                        match slots.last_mut() {
+                            Some((last, n)) if *last == slot => *n += 1,
+                            _ => slots.push((slot, 1)),
+                        }
+                    }
+                    let taken: u32 = slots.iter().map(|(_, n)| n).sum();
+                    if taken == 0 {
+                        continue;
+                    }
+                    plan.collected.push(HeldGoods {
+                        qty: taken,
+                        ..s.clone()
+                    });
+                    if let Some(item) = s.item {
+                        plan.changes.extend(slots.into_iter().map(|(slot, qty)| {
+                            ItemChange::Move {
+                                item,
+                                qty,
+                                to: carried(slot),
+                                owner: Some(household.clone()),
+                                status: ItemStatus::Owned,
+                            }
+                        }));
+                    }
+                    s.qty -= taken;
+                }
+                if plan.collected.is_empty() {
+                    return Err(no_space.map_or(GoodsError::NothingToCollect, |good| {
+                        GoodsError::NoCarrySpace { good }
+                    }));
+                }
+                stock.retain(|s| s.qty > 0);
             }
             // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
             // Fehlbestand (nach früheren Effekten derselben Interaktion),
@@ -2092,6 +2281,8 @@ pub(crate) struct ObjectInWorld<'w> {
     pub business: Option<&'w AccountId>,
     pub stock: Vec<HeldGoods>,
     pub production: Option<ProductionView>,
+    pub container: Option<&'w ContainerDef>,
+    pub locks: Option<Locks<'w>>,
 }
 
 impl<'w> ObjectInWorld<'w> {
@@ -2125,11 +2316,20 @@ impl<'w> ObjectInWorld<'w> {
                     .any(|e| matches!(e, Effect::ProduceGoods { .. }))
             })
             .and_then(|b| crate::business::production_view(world, b, interaction));
+        // Behälter nur für die Leergutrückgabe (Issue #79).
+        let container = city_content::returns_deposit(interaction)
+            .then(|| {
+                let types = &world.resource::<crate::objects::ObjectCatalog>().objects;
+                types.get(&smart.type_id)?.container.as_ref()
+            })
+            .flatten();
         Some(Self {
             object: smart.id,
             business,
             stock,
             production,
+            container,
+            locks: city_content::collects_deposit(interaction).then(|| Locks::of(world)),
         })
     }
 
@@ -2139,6 +2339,8 @@ impl<'w> ObjectInWorld<'w> {
             business: self.business,
             stock: &self.stock,
             production: self.production.as_ref(),
+            container: self.container,
+            locks: self.locks,
         }
     }
 }
@@ -2176,19 +2378,20 @@ pub fn unpaid_without_task(world: &World) -> usize {
 pub(crate) struct CraftedGoodsForTest;
 
 /// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt:
-/// [`dangling_items`] und [`misfitting_items`]. Die Verstöße als Text, leer,
-/// wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
+/// [`dangling_items`], [`claims::mismatched_claims`] und [`misfitting_items`].
+/// Die Verstöße als Text, leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
 /// nicht in [`Items::apply`], sondern am Tickende (Debug-Builds), in Tests und
 /// am Tagesende.
 pub fn world_invariant_violations(world: &World) -> Vec<String> {
     let mut found = dangling_items(world);
+    found.extend(claims::mismatched_claims(world));
     found.extend(misfitting_items(world));
     found
 }
 
 /// Verstöße, die allein im Zustand liegen (Entwurf 1.2): Jeder Träger lebt
-/// (`AgentIndex`), jedes Objekt steht (`ObjectIndex`), und niemand ohne Task
-/// trägt unbezahlte Ware.
+/// (`AgentIndex`), jedes Objekt steht (`ObjectIndex`), niemand ohne Task trägt
+/// unbezahlte Ware, und jeder Anspruch gilt (`claims`).
 pub(crate) fn dangling_items(world: &World) -> Vec<String> {
     let agents = world.resource::<crate::scheduler::AgentIndex>();
     let objects = world.resource::<crate::objects::ObjectIndex>();
@@ -2214,6 +2417,7 @@ pub(crate) fn dangling_items(world: &World) -> Vec<String> {
     if unpaid > 0 {
         found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
     }
+    found.extend(claims::broken_claims(world));
     found
 }
 
