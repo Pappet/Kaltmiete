@@ -1,18 +1,20 @@
 //! Datenaufbereitung der Monitor-Ansichten, ohne Fenster testbar:
 //! Gantt-Zeilen, Kandidatentabelle, Agentenliste mit Filter,
-//! Bedürfnisverläufe, Bewohner-Steckbrief und Sprung zu Uhrzeit.
+//! Verläufe der Bedürfnisse und Status-Effekte, Bewohner-Steckbrief und Sprung
+//! zu Uhrzeit.
 
 use crate::history::{AgentHistory, History, NeedSample, TaskBar, TaskPhaseKind};
 use city_content::{Registry, SHOP_LEAVE_TASK, taken_good};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::economy::AccountDirectory;
+use city_sim::maintenance::UnitKey;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, BlockHardness, BlockKind, CandidateTier, CarrySlot, CurrentTask, DayPlan, Decision,
     DecisionOutcome, DecisionTrigger, GoodsCounters, HouseholdMember, Households, Identity, Item,
     ItemLocation, ItemStatus, Items, KnownPlaces, Location, LodLevel, NavStats, ObjectIndex,
-    Personality, PlaceIndex, ReturnCause, Role, SimLod, SimWorld, SmartObject, StuckKind,
-    TaskPhase,
+    Personality, PlaceIndex, ReturnCause, Role, SickLeave, SimLod, SimWorld, SmartObject,
+    StatusEffects, StuckKind, TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,10 +66,11 @@ pub struct GanttDay {
 }
 
 /// Baut die Gantt-Zeilen für Spieltag `day` (0-basiert). Tasks über
-/// Mitternacht werden auf den Tag gekappt; laufende Tasks enden bei `now`.
+/// Mitternacht werden auf den Tag gekappt; laufende Tasks enden bei `now`. Nach
+/// dem Tag von `now` gibt es keinen Plan: Wer wegzieht, hat den für morgen schon.
 pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTime) -> GanttDay {
     let mut out = GanttDay::default();
-    if let Some(plan) = plan.filter(|p| p.day == Some(day)) {
+    if let Some(plan) = plan.filter(|p| p.day == Some(day) && day <= now.day()) {
         out.plan = plan
             .blocks
             .iter()
@@ -322,8 +325,9 @@ fn format_duration(ticks: u64) -> String {
 }
 
 /// Detail-Tooltip für einen Task im Gantt (Interaktion, Phasen, Objekt, Ort,
-/// Dauer, Waren, Abbruchgrund).
-pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
+/// Dauer, Waren, Abbruchgrund). Ein offener Task reicht bis `now`, bei
+/// Weggezogenen also bis zum Wegzug ([`AgentHistory::until`]).
+pub fn task_tooltip(task: &TaskBar, sim: &SimWorld, now: SimTime) -> String {
     let mut lines = Vec::new();
     match task.object {
         Some(object) => {
@@ -341,7 +345,7 @@ pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
     if !task.task_id.is_empty() && task.task_id != task.interaction {
         lines.push(format!("Task: {}", task.task_id));
     }
-    let end = task.end.unwrap_or_else(|| sim.now());
+    let end = task.end.unwrap_or(now);
     if !task.phases.is_empty() {
         for phase in &task.phases {
             let p_end = phase.end.unwrap_or(end).min(end);
@@ -681,6 +685,10 @@ pub struct AgentRow {
     pub travelling: bool,
     /// Bedürfnisse unter [`CRITICAL_NEED`].
     pub critical: Vec<String>,
+    /// Laufende Status-Effekte.
+    pub status: Vec<StatusCell>,
+    /// Krankgemeldet ([`is_sick`]).
+    pub sick: bool,
     /// Gesamtzahl getragener Stücke in der Tasche.
     pub bag_qty: u32,
     /// Anzahl unbezahlter Stücke in der Tasche.
@@ -689,6 +697,34 @@ pub struct AgentRow {
     pub unpaid_summary: Option<String>,
     /// Detailstufe der Simulation.
     pub lod: LodLevel,
+}
+
+/// Ein laufender Status-Effekt in der Agentenliste.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusCell {
+    /// Effekt-ID (Filter) und Anzeigename.
+    pub id: String,
+    pub name: String,
+    /// 0–1.
+    pub intensity: f32,
+}
+
+/// So heißt eine Krankmeldung in Liste und Suche.
+pub const SICK_LABEL: &str = "krankgemeldet";
+
+/// Krankgemeldet ab der Krankmeldung bis zur Genesung, mindestens bis zum Ende
+/// des Tages, dessen Schicht ausfällt. Aus der Intensität folgt das nicht: Über
+/// die Meldung entscheidet die Simulation vor der Schicht, und sie gilt weiter,
+/// wenn die Intensität sinkt.
+pub fn is_sick(effects: Option<&StatusEffects>, leave: Option<&SickLeave>, today: u64) -> bool {
+    effects.is_some_and(|e| e.active.values().any(|a| a.sick_note))
+        || leave.is_some_and(|l| l.days.range(today..).next().is_some())
+}
+
+/// Anzeigename eines Status-Effekts; ohne Definition seine ID.
+pub fn status_name(registry: &Registry, id: &str) -> String {
+    let def = registry.status_effects.get(id);
+    def.map_or_else(|| id.to_owned(), |d| d.name.clone())
 }
 
 /// Anzeigename einer Detailstufe.
@@ -781,6 +817,16 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 }
             }
             let unpaid_summary = (!unpaid_parts.is_empty()).then(|| unpaid_parts.join(", "));
+            let effects = world.get::<StatusEffects>(e);
+            let status = effects
+                .into_iter()
+                .flat_map(|e| &e.active)
+                .map(|(id, active)| StatusCell {
+                    id: id.clone(),
+                    name: status_name(registry, id),
+                    intensity: active.intensity,
+                })
+                .collect();
             AgentRow {
                 id,
                 name: world
@@ -793,6 +839,8 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 task,
                 travelling,
                 critical,
+                status,
+                sick: is_sick(effects, world.get::<SickLeave>(e), sim.now().day()),
                 bag_qty,
                 unpaid_qty,
                 unpaid_summary,
@@ -917,6 +965,36 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
     })
 }
 
+/// Kopf der Ansicht eines weggezogenen Bewohners. Alles Weitere steht in seiner
+/// [`AgentHistory`], mit [`AgentHistory::until`] statt „jetzt“.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Departed {
+    pub name: String,
+    /// Letzte Wohnung.
+    pub unit: Option<UnitKey>,
+    pub left: SimTime,
+}
+
+/// Der Bewohner, wenn er weggezogen ist; sonst `None`.
+pub fn departed(history: &History, id: AgentId) -> Option<Departed> {
+    let agent = history.agents.get(&id)?;
+    Some(Departed {
+        name: match agent.name.as_str() {
+            "" => id.to_string(),
+            name => name.to_owned(),
+        },
+        unit: agent.home.as_ref().map(|h| h.unit.clone()),
+        left: agent.left?,
+    })
+}
+
+/// Welchen Tag das Fenster nach dem Klick auf einen Bewohner zeigt, wenn vorher
+/// `shown` gewählt war (`None`: der laufende). Ein weggezogener hat nur bis zum
+/// Wegzug etwas zu zeigen, deshalb springt der Tag dorthin.
+pub fn day_for_agent(history: &History, id: AgentId, shown: Option<u64>) -> Option<u64> {
+    departed(history, id).map_or(shown, |gone| Some(gone.left.day()))
+}
+
 /// Kennzahlen eines Bewohners für einen Spieltag (aus der Historie).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DaySummary {
@@ -979,18 +1057,25 @@ pub fn day_summary(agent: &AgentHistory, day: u64, now: SimTime) -> DaySummary {
 pub struct AgentFilter {
     pub role: Option<String>,
     pub building: Option<String>,
-    /// Teiltext in Name, Rolle, Ort oder aktuellem Task (ohne Groß/Klein).
+    /// Effekt-ID eines laufenden Status-Effekts.
+    pub status: Option<String>,
+    /// Teiltext in Name, Rolle, Ort, aktuellem Task, Status-Effekt oder
+    /// [`SICK_LABEL`] (ohne Groß/Klein).
     pub text: String,
     pub critical_only: bool,
     pub unpaid_only: bool,
+    /// Nur Krankgemeldete.
+    pub sick_only: bool,
 }
 
 impl AgentFilter {
     pub fn is_active(&self) -> bool {
         self.role.is_some()
             || self.building.is_some()
+            || self.status.is_some()
             || self.critical_only
             || self.unpaid_only
+            || self.sick_only
             || !self.text.trim().is_empty()
     }
 
@@ -1003,13 +1088,23 @@ impl AgentFilter {
                 .building
                 .as_ref()
                 .is_none_or(|b| row.building.as_ref() == Some(b))
+            && self
+                .status
+                .as_ref()
+                .is_none_or(|s| row.status.iter().any(|cell| cell.id == *s))
             && (!self.critical_only || !row.critical.is_empty())
             && (!self.unpaid_only || row.unpaid_qty > 0)
+            && (!self.sick_only || row.sick)
             && (text.is_empty()
                 || row.name.to_lowercase().contains(&text)
                 || row.role_name.to_lowercase().contains(&text)
                 || row.place.to_lowercase().contains(&text)
                 || row.task.to_lowercase().contains(&text)
+                || row
+                    .status
+                    .iter()
+                    .any(|s| s.name.to_lowercase().contains(&text))
+                || (row.sick && SICK_LABEL.contains(&text))
                 || row
                     .unpaid_summary
                     .as_ref()
@@ -1708,6 +1803,73 @@ pub fn need_series_with_live(
     out
 }
 
+/// Verlauf eines Status-Effekts an einem Spieltag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusSeries {
+    /// Effekt-ID und Anzeigename.
+    pub status: String,
+    pub name: String,
+    /// Ab dieser Intensität (0–100) meldet sich ein Bewohner vor der Schicht
+    /// krank; `None`: nie.
+    pub sick_from: Option<f32>,
+    /// Eine Strecke je Erkrankung: Punkte (Minute seit Mitternacht, 0–100).
+    pub runs: Vec<Vec<(f32, f32)>>,
+}
+
+/// Verlauf je Status-Effekt für Spieltag `day`, nur Effekte mit Werten an diesem
+/// Tag. Eine beendete Strecke reicht mit ihrem letzten Wert bis zum Ende, auch
+/// zwischen zwei Rasterpunkten; eine laufende bis `now`, wenn `live` die jetzigen
+/// Effekte nennt.
+pub fn status_series(
+    agent: &AgentHistory,
+    registry: &Registry,
+    day: u64,
+    now: SimTime,
+    live: Option<&StatusEffects>,
+) -> Vec<StatusSeries> {
+    let from = SimTime::at(day, 0, 0);
+    let to = SimTime::at(day + 1, 0, 0);
+    let mut out: BTreeMap<&str, Vec<Vec<(f32, f32)>>> = BTreeMap::new();
+    for span in &agent.status {
+        // Was um Mitternacht endet oder beginnt, gehört nur zu einem der Tage.
+        if span.since >= to || span.end.is_some_and(|end| end <= from) {
+            continue;
+        }
+        let mut samples = span.samples.clone();
+        let last = match span.end {
+            Some(end) => samples.last().map(|&(_, value)| (end, value)),
+            None => live
+                .and_then(|l| l.active.get(&span.status))
+                .filter(|active| active.since == span.since)
+                .map(|active| (now, active.intensity)),
+        };
+        samples.extend(last.filter(|(at, _)| samples.last().is_some_and(|(t, _)| t < at)));
+        let points: Vec<(f32, f32)> = samples
+            .into_iter()
+            .filter(|&(at, _)| at >= from && at <= to)
+            .map(|(at, value)| {
+                let minute = (at - from) as f32 / SimTime::TICKS_PER_MINUTE as f32;
+                (minute, value * 100.0)
+            })
+            .collect();
+        if !points.is_empty() {
+            out.entry(&span.status).or_default().push(points);
+        }
+    }
+    out.into_iter()
+        .map(|(status, runs)| StatusSeries {
+            status: status.to_owned(),
+            name: status_name(registry, status),
+            sick_from: registry
+                .status_effects
+                .get(status)
+                .and_then(|d| d.sick_leave_from)
+                .map(|from| from * 100.0),
+            runs,
+        })
+        .collect()
+}
+
 /// Liest den (linear interpolierten) Bedürfniswert zu `minute` aus einer
 /// sortierten Punktreihe; `None`, wenn `minute` außerhalb des aufgezeichneten
 /// Bereichs liegt.
@@ -1800,6 +1962,18 @@ pub fn agent_name(sim: &SimWorld, agent: AgentId) -> String {
         .get(&agent)
         .and_then(|&e| world.get::<Identity>(e))
         .map_or_else(|| agent.to_string(), Identity::full_name)
+}
+
+/// Voller Name eines Bewohners, nach einem Wegzug der aufgezeichnete; die ID
+/// nur, wenn die Aufzeichnung ihn nie gesehen hat.
+pub fn known_name(sim: &SimWorld, history: &History, agent: AgentId) -> String {
+    if !sim.world().resource::<AgentIndex>().0.contains_key(&agent)
+        && let Some(recorded) = history.agents.get(&agent)
+        && !recorded.name.is_empty()
+    {
+        return recorded.name.clone();
+    }
+    agent_name(sim, agent)
 }
 
 /// Lesbarer Ortsname eines Objekts, falls das Objekt existiert.

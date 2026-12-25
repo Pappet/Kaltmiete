@@ -2,6 +2,7 @@ use super::registry;
 use crate::buildings::*;
 use crate::history::{History, ObjectEvent, SAMPLE_MINUTES};
 use crate::setup::build_world;
+use crate::views::known_name;
 use city_content::{ObjectOverride, Registry, ScenarioDef};
 use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, SimTime};
 use city_sim::craft::{Job, JobId, JobOrigin, JobPrice, JobStatus};
@@ -536,4 +537,44 @@ fn age_as_text() {
     assert_eq!(minutes(65), "1 h 05 min");
     assert_eq!(minutes(24 * 60), "1 T 00 h");
     assert_eq!(minutes(4 * 24 * 60 + 12 * 60 + 59), "4 T 12 h");
+}
+
+/// Wer nach seiner Meldung wegzieht, bleibt in Mängeltabelle und Kette mit
+/// Namen stehen. Name, Wohnung und Wegzug stehen in der Aufzeichnung.
+#[test]
+fn departed_reporter_keeps_the_name() {
+    let (registry, mut sim) = broken_heating(1, Some("nie"));
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 12, 0));
+    let flat = unit("mini/c_flat_1");
+    let lines = |sim: &SimWorld, history: &History| {
+        let defects = defect_rows_named(sim, &registry, &|id| known_name(sim, history, id));
+        let defect = defects.into_iter().find(|d| d.unit == flat).unwrap();
+        let mut chain = chain_rows(sim, &registry, history, Some(&flat), 0..1);
+        chain.retain(|r| r.kind == ChainKind::Report);
+        (defect.report.unwrap().reporter, chain)
+    };
+    let before = lines(&sim, &history);
+    let reporter = {
+        let defects = &sim.defects().open;
+        let defect = defects.values().find(|d| d.unit.is_some()).unwrap();
+        defect.report.as_ref().unwrap().reporter
+    };
+    let home = history.agents[&reporter].home.clone().unwrap();
+    assert_eq!(UnitRef::Unit(home.unit.clone()), flat);
+    assert_eq!(home.household, city_sim::household_id("mini", "c_flat_1"));
+    assert_eq!(history.agents[&reporter].left, None);
+
+    assert!(sim.despawn_agent(reporter));
+    history.advance(&mut sim, SimTime::at(1, 13, 0));
+    assert_eq!(lines(&sim, &history), before);
+    assert_eq!(before.0, history.agents[&reporter].name);
+    assert_eq!(history.agents[&reporter].home, Some(home));
+    // Ohne geordneten Auszug zählt der erste Abschnitt danach.
+    let left = history.agents[&reporter].left;
+    assert_eq!(left, Some(SimTime::at(1, 12, 10)));
+    let unnamed = defect_rows(&sim, &registry);
+    let unnamed = unnamed.iter().find(|d| d.unit == flat).unwrap();
+    let id = &unnamed.report.as_ref().unwrap().reporter;
+    assert_eq!(*id, reporter.to_string());
 }

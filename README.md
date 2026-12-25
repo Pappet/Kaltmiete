@@ -70,6 +70,8 @@ cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation, glei
 cargo run --release -p city_headless -- --replay fahrt.jsonl  # Intent-Protokoll nachrechnen, Hashes vergleichen
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run -p city_monitor -- --day 8 --at 12:00 --tab wirtschaft  # Konten nach dem ersten Zahltag; --help zeigt alle Ansichten
+cargo run -p city_monitor -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --day 16 --at 12:00 --tab vertraege  # Mietverträge mit Mahnstufe
+cargo run -p city_monitor -- --scenario scenarios/heizungsausfall.ron --day 3 --at 12:00 --unit mini/c_flat_1  # vom Ausfall über die Erkältung zur Reparatur
 cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo run --release -p city_view -- --fp --record fahrt.jsonl  # zu Fuß, Fahrt für --replay aufzeichnen
 cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten
