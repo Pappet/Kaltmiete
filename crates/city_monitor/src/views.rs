@@ -1802,6 +1802,18 @@ pub fn agent_name(sim: &SimWorld, agent: AgentId) -> String {
         .map_or_else(|| agent.to_string(), Identity::full_name)
 }
 
+/// Voller Name eines Bewohners, nach einem Wegzug der aufgezeichnete; die ID
+/// nur, wenn die Aufzeichnung ihn nie gesehen hat.
+pub fn known_name(sim: &SimWorld, history: &History, agent: AgentId) -> String {
+    if !sim.world().resource::<AgentIndex>().0.contains_key(&agent)
+        && let Some(recorded) = history.agents.get(&agent)
+        && !recorded.name.is_empty()
+    {
+        return recorded.name.clone();
+    }
+    agent_name(sim, agent)
+}
+
 /// Lesbarer Ortsname eines Objekts, falls das Objekt existiert.
 pub fn object_place_name(sim: &SimWorld, object: ObjectId) -> Option<String> {
     let world = sim.world();

@@ -744,7 +744,8 @@ impl App {
         let coldest = buildings::coldest_room(unit).map(|room| room.place);
         let room = self.room.or(coldest);
         let (sim, registry, history) = (&self.sim, &self.registry, &self.history);
-        let mut defects = buildings::defect_rows(sim, registry);
+        let mut defects =
+            buildings::defect_rows_named(sim, registry, &|id| views::known_name(sim, history, id));
         defects.retain(|defect| defect.unit == unit.key);
         let selected = draw::buildings::Selected {
             unit,

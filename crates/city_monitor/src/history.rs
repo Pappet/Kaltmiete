@@ -1,24 +1,25 @@
 //! Aufzeichnung des Monitors: Tasks, Entscheidungen, Tagespläne und
 //! Bedürfnisse jedes Bewohners über den ganzen Lauf, dazu Buchungen und
 //! Kontostände je Spieltag, Raumtemperaturen, die Zeitleiste der
-//! Instandhaltung und die Warnungen.
+//! Instandhaltung, die der Mietverträge und die Warnungen.
 //!
 //! Die Simulation hält nur kurze Ringpuffer (`DecisionLog` mit 16 Einträgen,
-//! `Bookings`, Task- und Instandhaltungs-Ereignisse bis zum Abholen). Der
+//! `Bookings`, Ereignisse bis zum Abholen). Der
 //! Monitor rückt deshalb in Abschnitten von höchstens [`SAMPLE_MINUTES`]
 //! Spielminuten vor und sammelt nach jedem Abschnitt ein. Alles hier ist
 //! Debug-Datenhaltung des Monitors: nicht im Hash, nicht im Speicherstand.
 //! Die Simulation wird nur gelesen.
 
 use crate::warnings::{WarningLog, conditions};
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, HouseholdId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::business::{BusinessCounters, Businesses};
 use city_sim::craft::JobId;
-use city_sim::maintenance::{DefectId, MaintenanceEvent, MaintenanceEventKind, UnitIndex};
+use city_sim::maintenance::{DefectId, MaintenanceEvent, MaintenanceEventKind, UnitIndex, UnitKey};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, Booking, BookingPurpose, DayPlan, DayPlans, Decision, GoodsCounters,
-    Items, Ledger, Party, SimWorld, TaskEvent, TaskEventKind,
+    HouseholdMember, Households, Identity, Items, Ledger, Party, RentEvent, RentEventKind,
+    SimWorld, TaskEvent, TaskEventKind,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -94,9 +95,23 @@ pub struct NeedSample {
     pub values: BTreeMap<String, f32>,
 }
 
+/// Haushalt und Wohnung eines Bewohners.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeRef {
+    pub household: HouseholdId,
+    pub unit: UnitKey,
+}
+
 /// Alles Aufgezeichnete eines Bewohners.
 #[derive(Clone, Debug, Default)]
 pub struct AgentHistory {
+    /// Voller Name: Die Simulation vergisst ihn mit dem Wegzug. Leer, bis er
+    /// erfasst ist.
+    pub name: String,
+    pub home: Option<HomeRef>,
+    /// Zeitpunkt des Wegzugs; ohne geordneten Auszug der erste Abschnitt, in
+    /// dem der Bewohner fehlt. Ein dabei laufender Task kann offen bleiben.
+    pub left: Option<SimTime>,
     pub tasks: Vec<TaskBar>,
     /// Alle Entscheidungen in zeitlicher Reihenfolge.
     pub decisions: Vec<Decision>,
@@ -122,6 +137,13 @@ pub enum FlowKind {
     WalkIn,
     Repair,
     CallOut,
+    Rent,
+    Utilities,
+    HousingBenefit,
+    /// Mietkaution, bei Vertragsende mit dem Rückstand verrechnet.
+    RentDepositSettlement,
+    /// Rest der Mietkaution an den Mieter.
+    RentDepositRefund,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -141,6 +163,11 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::WalkIn => FlowKind::WalkIn,
         BookingPurpose::Repair { .. } => FlowKind::Repair,
         BookingPurpose::CallOut { .. } => FlowKind::CallOut,
+        BookingPurpose::Rent { .. } => FlowKind::Rent,
+        BookingPurpose::Utilities { .. } => FlowKind::Utilities,
+        BookingPurpose::HousingBenefit { .. } => FlowKind::HousingBenefit,
+        BookingPurpose::RentDepositSettlement { .. } => FlowKind::RentDepositSettlement,
+        BookingPurpose::RentDepositRefund { .. } => FlowKind::RentDepositRefund,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -167,6 +194,11 @@ impl FlowKind {
             FlowKind::WalkIn => "Laufkundschaft",
             FlowKind::Repair => "Reparaturen",
             FlowKind::CallOut => "Anfahrten",
+            FlowKind::Rent => "Mieten",
+            FlowKind::Utilities => "Nebenkosten",
+            FlowKind::HousingBenefit => "Wohnkostenanteil",
+            FlowKind::RentDepositSettlement => "Kaution an Eigentümer",
+            FlowKind::RentDepositRefund => "Kaution zurück",
             FlowKind::Other(name) => name,
         }
     }
@@ -273,6 +305,8 @@ pub struct History {
     pub climate: ClimateHistory,
     /// Zeitleiste der Instandhaltung in zeitlicher Reihenfolge.
     pub maintenance: Vec<ObjectEvent>,
+    /// Zeitleiste der Mietverträge in zeitlicher Reihenfolge.
+    pub rent: Vec<RentEvent>,
     pub warnings: WarningLog,
     /// Objekt je Auftrag, auch nach dessen Ende.
     job_objects: BTreeMap<JobId, ObjectId>,
@@ -312,6 +346,8 @@ impl History {
         self.lost_bookings = sim.bookings().dropped;
         let events = sim.drain_maintenance_events();
         self.collect_maintenance(sim, events);
+        let events = sim.drain_rent_events();
+        self.collect_rent(events);
         let now = sim.now();
         let sample = now
             .ticks()
@@ -339,6 +375,20 @@ impl History {
             });
         for (&id, &entity) in &world.resource::<AgentIndex>().0 {
             let agent = self.agents.entry(id).or_default();
+            if agent.name.is_empty()
+                && let Some(identity) = world.get::<Identity>(entity)
+            {
+                agent.name = identity.full_name();
+            }
+            if agent.home.is_none()
+                && let Some(member) = world.get::<HouseholdMember>(entity)
+                && let Some(household) = world.resource::<Households>().0.get(&member.0)
+            {
+                agent.home = Some(HomeRef {
+                    household: member.0,
+                    unit: UnitKey(format!("{}/{}", household.district, household.unit)),
+                });
+            }
             if let Some(log) = sim.decision_log(entity) {
                 let start = match agent.decisions.last() {
                     None => 0,
@@ -369,6 +419,12 @@ impl History {
                     at: now,
                     values: needs.values,
                 });
+            }
+        }
+        let living = &world.resource::<AgentIndex>().0;
+        for (id, agent) in &mut self.agents {
+            if agent.left.is_none() && !living.contains_key(id) {
+                agent.left = Some(now);
             }
         }
         // Erst jetzt: Die Warnungen lesen die Bedürfnisse dieses Punkts.
@@ -404,6 +460,17 @@ impl History {
             let object = named.or_else(|| self.job_objects.get(&job?).copied());
             self.maintenance.push(ObjectEvent { at, object, kind });
         }
+    }
+
+    fn collect_rent(&mut self, events: Vec<RentEvent>) {
+        for event in &events {
+            if let RentEventKind::Ended { members, .. } = &event.kind {
+                for &member in members {
+                    self.agents.entry(member).or_default().left = Some(event.at);
+                }
+            }
+        }
+        self.rent.extend(events);
     }
 
     pub(crate) fn apply_event(&mut self, event: &TaskEvent) {

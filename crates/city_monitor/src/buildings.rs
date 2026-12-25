@@ -7,7 +7,9 @@
 //! Temperatur-Übergänge ([`temperature_crossings`]) rechnen ohne Welt.
 
 use crate::history::{History, SAMPLE_MINUTES, variant_name};
-use crate::views::{agent_name, day_clock, object_label, place_name, placed_object_keys};
+use crate::views::{
+    agent_name, day_clock, known_name, object_label, place_name, placed_object_keys,
+};
 use city_content::{HEATING_TAG, Registry, UnitDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_sim::craft::{Job, JobStatus};
@@ -479,6 +481,16 @@ fn object_rows(sim: &SimWorld, registry: &Registry) -> BTreeMap<UnitRef, Vec<Obj
 /// Offene Mängel, der älteste zuerst, danach die behobenen, der letzte
 /// zuerst. Behobene behält die Simulation nur `retain_closed_days` lang.
 pub fn defect_rows(sim: &SimWorld, registry: &Registry) -> Vec<DefectRow> {
+    defect_rows_named(sim, registry, &|id| agent_name(sim, id))
+}
+
+/// Wie [`defect_rows`], mit eigenen Namen für Melder und Handwerker. Das
+/// Fenster nimmt [`known_name`], damit ein weggezogener Melder seinen behält.
+pub fn defect_rows_named(
+    sim: &SimWorld,
+    registry: &Registry,
+    agent_name: &dyn Fn(AgentId) -> String,
+) -> Vec<DefectRow> {
     let world = sim.world();
     let keys = placed_object_keys(sim, registry);
     let urgent = &world.resource::<MaintenanceRules>().urgent;
@@ -501,12 +513,10 @@ pub fn defect_rows(sim: &SimWorld, registry: &Registry) -> Vec<DefectRow> {
                 age_ticks: defect.fixed_at.unwrap_or(sim.now()) - defect.failed_at,
                 report: defect.report.as_ref().map(|r| ReportCell {
                     at: r.reported_at,
-                    reporter: agent_name(sim, r.reporter),
+                    reporter: agent_name(r.reporter),
                     deadline: r.deadline,
                 }),
-                job: job_cell(defect, defect.job.and_then(|id| jobs.get(&id)), &|id| {
-                    agent_name(sim, id)
-                }),
+                job: job_cell(defect, defect.job.and_then(|id| jobs.get(&id)), agent_name),
                 fixed_at: defect.fixed_at,
             }
         })
@@ -670,7 +680,7 @@ pub fn chain_rows(
             || "unbekanntes Objekt".into(),
             |object| object_label(sim, registry, &keys, object),
         );
-        let (kind, text) = event_text(&event.kind, &label, &|id| agent_name(sim, id));
+        let (kind, text) = event_text(&event.kind, &label, &|id| known_name(sim, history, id));
         rows.push(ChainRow {
             at: event.at,
             unit: place,
