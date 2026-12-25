@@ -1645,6 +1645,76 @@ fn pre_shift_floor_and_gain_come_from_the_balance() {
     assert_ne!(offered(45.0, 100.0), thirst);
 }
 
+/// Issue #58: Gibt es gerade keine Abhilfe, hält `pre_shift_floor` aus
+/// `balance.ron` die Freizeit aus der Wahl.
+#[test]
+fn pre_shift_floor_from_the_balance_keeps_leisure_out() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let mut offered = |floor| {
+        let mut rules = m.sim.world_mut().resource_mut::<DecisionRules>();
+        rules.0.pre_shift_floor = floor;
+        // Mehr, als irgendeine Handlung bringt: Nichts gilt als Abhilfe.
+        rules.0.pre_shift_min_gain = 200.0;
+        // Ohne Abzug steht das Sofa auch am Morgen zur Wahl.
+        rules.0.plan_penalty_soft = 0.0;
+        m.offered(soon, &[("thirst", 40.0), ("fun", 5.0)])
+    };
+    assert!(offered(30.0).contains("sofa.relax"));
+    let waiting = offered(45.0);
+    assert!(waiting.contains("faucet.drink") && !waiting.contains("sofa.relax"));
+}
+
+/// Issue #58: Ob jemand vor der Schicht bald wieder nachsieht, hängt an
+/// `min_occasion_urgency` aus `balance.ron`.
+#[test]
+fn pre_shift_recheck_follows_the_occasion_urgency() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let mut recheck = |min_urgency| {
+        let mut rules = m.sim.world_mut().resource_mut::<DecisionRules>();
+        rules.0.min_occasion_urgency = min_urgency;
+        m.offered(soon, &[("thirst", 40.0)]);
+        let world = m.sim.world();
+        evaluate(world, m.id, m.commuter, objects_by_place(world)).pre_shift_recheck
+    };
+    assert!(recheck(0.1));
+    assert!(!recheck(1.0));
+}
+
+/// Issue #58: Wer in die engere Wahl kommt, entscheidet `min_share_of_best` aus
+/// `balance.ron`, und das Protokoll nennt den Wert. Bei 1 gewinnt immer der beste
+/// Score.
+#[test]
+fn choice_and_log_use_the_share_from_the_balance() {
+    let run = |share: f32| {
+        let mut reg = registry();
+        reg.balance.decision.min_share_of_best = share;
+        let mut sim = SimWorld::new(1, &reg);
+        sim.set_decision_logging(true);
+        sim.populate_district(&reg, "mini").unwrap();
+        sim.run_until(SimTime::at(0, 12, 0), true);
+        let world = sim.world();
+        let agents = world.resource::<AgentIndex>().0.values();
+        let logs = agents.flat_map(|&e| &world.get::<DecisionLog>(e).unwrap().entries);
+        // Je Wahl: Hat ein schlechterer als der beste gewonnen?
+        logs.filter_map(|d| {
+            assert_eq!(d.min_share_of_best, share);
+            let chosen = &d.candidates[d.chosen?];
+            Some(chosen.total < d.candidates[0].total)
+        })
+        .collect::<Vec<bool>>()
+    };
+    let shipped = run(0.5);
+    assert!(shipped.contains(&true), "{} Wahlen", shipped.len());
+    let best = run(1.0);
+    assert!(
+        best.len() > 50 && !best.contains(&true),
+        "{} Wahlen",
+        best.len()
+    );
+}
+
 /// Notiz 0053 (Issues #111, #134): Auch die kleineren Mahlzeiten haben
 /// Vorrang, gerade bei großem Hunger: kalt essen am kaputten Herd und das
 /// Personalessen des Bäckers, der vor der Schicht schon im Laden ist.

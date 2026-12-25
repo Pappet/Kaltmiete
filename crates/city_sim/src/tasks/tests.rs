@@ -1360,6 +1360,43 @@ fn money_cost_and_money_condition_in_composite_tasks() {
     );
 }
 
+/// Issue #58: Geldabzug und Dringlichkeit des Haushalts kommen aus `balance.ron`,
+/// für Interaktionen am Objekt wie für Tasks mit mehreren Schritten.
+#[test]
+fn candidates_take_money_cost_and_base_urgency_from_the_balance() {
+    use crate::needs::HOUSEHOLD_PRESSURE;
+    let (single, task) = ("test.drink_paid", "test.paid_twice");
+    let candidates = |points: f32, base: f32| {
+        let mut reg = money_registry();
+        reg.balance.decision.money_cost_points = points;
+        reg.balance.household.base_urgency = base;
+        let advertised = [
+            &mut reg.interactions.get_mut(single).unwrap().advertises,
+            &mut reg.tasks.get_mut(task).unwrap().advertises,
+        ];
+        for advertises in advertised {
+            advertises.insert(HOUSEHOLD_PRESSURE.to_owned(), 15);
+        }
+        let (sim, ..) = money_world(&reg, Money::from_euros(7));
+        let all = candidates_for_test(sim.world(), AGENT);
+        [single, task].map(|id| {
+            let found = all.iter().find(|c| c.task_id == id).expect(id);
+            let mut terms = found.need_terms.iter();
+            let household = terms.find(|t| t.need == HOUSEHOLD_PRESSURE);
+            (found.money_cost, household.expect(id).urgency)
+        })
+    };
+    let [shipped, changed] = [(40.0, 0.5), (80.0, 0.75)].map(|(p, b)| candidates(p, b));
+    for ((cost, urgency), (changed_cost, changed_urgency)) in shipped.into_iter().zip(changed) {
+        assert!(cost > 0.0);
+        assert!(
+            (changed_cost - 2.0 * cost).abs() < 1e-4,
+            "{cost} {changed_cost}"
+        );
+        assert_eq!((urgency, changed_urgency), (0.5, 0.75));
+    }
+}
+
 /// Ausführung: Jeder abgeschlossene Schritt bucht seine `TransferMoney`-
 /// Effekte, und ein späterer Schritt mit `MoneyAtLeast` scheitert an der
 /// Kasse nach den früheren Buchungen wie in der Schätzung, mit dem Grund

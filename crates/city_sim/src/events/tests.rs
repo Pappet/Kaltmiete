@@ -579,13 +579,18 @@ fn customer_waiting_priority_30_does_not_interrupt() {
     assert_eq!(candidate.abort_penalty, 0.0);
 }
 
-/// Issue #58: Priorität und Punkte des Rufs kommen aus `balance.ron`. Mit 30
-/// stört die wartende Kundin das Backen (40) nicht.
+/// Issue #58: Priorität und Punkte des Rufs und die Dringlichkeit des Haushalts
+/// kommen aus `balance.ron`. Mit 30 stört die wartende Kundin das Backen (40)
+/// nicht.
 #[test]
 fn customer_waiting_priority_and_points_come_from_the_balance() {
     let mut reg = test_registry();
     reg.balance.decision.customer_waiting_priority = 30;
     reg.balance.decision.event_points_per_priority = 3.0;
+    reg.balance.household.base_urgency = 0.75;
+    let household = crate::needs::HOUSEHOLD_PRESSURE;
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.advertises.insert(household.to_owned(), 15);
     reg.interactions.get_mut(BAKE).unwrap().duration =
         DurationSpec::Fixed(GameDuration::Minutes(5));
     let mut sim = setup(&reg, 3);
@@ -609,6 +614,9 @@ fn customer_waiting_priority_and_points_come_from_the_balance() {
         .find(|c| c.event == Some(key()))
         .expect("Ereignis-Kandidat");
     assert_eq!(candidate.event_bonus, 90.0);
+    let mut terms = candidate.need_terms.iter();
+    let term = terms.find(|t| t.need == household).expect("Haushalt");
+    assert_eq!(term.urgency, 0.75);
 }
 
 /// Review zu Abnahme 2: Ein Ruf, der nur eingereiht wurde, weil der aktuelle

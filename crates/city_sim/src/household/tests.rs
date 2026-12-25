@@ -995,8 +995,23 @@ fn lead_and_base_urgency_come_from_the_balance() {
     let home = place(&sim, "apt_1_living");
     sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0));
     sim.run_until(lead + 1, true);
-    let lod = sim.world().get::<SimLod>(entity(&sim, agent)).unwrap();
-    assert_eq!(lod.next_wake, lead + 1);
+    let next_wake = |sim: &SimWorld| {
+        let lod = sim.world().get::<SimLod>(entity(sim, agent)).unwrap();
+        lod.next_wake
+    };
+    assert_eq!(next_wake(&sim), lead + 1);
+
+    // Ebenso der Weckruf beim Zuweisen, für ein Fenster am Nachmittag.
+    let later = ChoreStatus::Assigned {
+        agent,
+        from: SimTime::at(0, 14, 0),
+        deadline: SimTime::at(0, 16, 0),
+    };
+    set_status(&mut sim, hh, later);
+    assert!(sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0)));
+    let now = sim.now();
+    wake_for(sim.world_mut(), hh, now);
+    assert_eq!(next_wake(&sim), SimTime::at(0, 13, 15));
 }
 
 /// Issue #58: Wie viel Zeit bis zur letzten Startzeit für eine offene Aufgabe
@@ -1024,6 +1039,33 @@ fn min_remaining_minutes_come_from_the_balance() {
         set_status(&mut sim, hh, assigned);
         sim.run_until(deadline + 1, true);
         matches!(status(&sim, hh), Some(ChoreStatus::Open { .. }))
+    };
+    assert!(opened(45));
+    assert!(!opened(50));
+}
+
+/// Issue #58: Dieselbe Mindestzeit gilt, wenn der Vorrat tagsüber ausgeht und eine
+/// spontane Aufgabe entstünde.
+#[test]
+fn min_remaining_minutes_limit_spontaneous_chores() {
+    let opened = |min_remaining: u16| {
+        let mut reg = household_registry(&["unemployed"], 30);
+        let balance = &mut reg.balance.household;
+        (balance.lead_minutes, balance.min_remaining_minutes) = (0, min_remaining);
+        let mut sim = household_world(&reg, 2);
+        let (hh, _) = household_members(&sim);
+        run_to_distribution(&mut sim, 0);
+        // Der Vorrat ist leer, die Aufgabe des Morgens gab es nicht.
+        assert_eq!(pantry_stock(sim.world(), hh), 0);
+        let mut chores = sim.world_mut().resource_mut::<HouseholdChores>();
+        let day = chores.days.get_mut(&hh).unwrap();
+        day.current = None;
+        assert!(day.tried.is_empty());
+        // 45 Minuten vor der letzten Startzeit.
+        let last = last_groceries_start(&sim, 0);
+        let now = SimTime(last.ticks() - 45 * SimTime::TICKS_PER_MINUTE);
+        open_on_demand(sim.world_mut(), now);
+        matches!(status(&sim, hh), Some(ChoreStatus::Open { until }) if until == last)
     };
     assert!(opened(45));
     assert!(!opened(50));
