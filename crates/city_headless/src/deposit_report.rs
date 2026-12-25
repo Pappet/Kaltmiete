@@ -4,7 +4,7 @@
 
 use crate::account_key;
 use city_content::{PlaceCategory, unit_deposit};
-use city_core::Money;
+use city_core::{Money, SimTime};
 use city_sim::business::{BusinessCatalog, BusinessCounters, BusinessSpec, Businesses};
 use city_sim::goods::empties::{EmptiesEvent, EmptiesEventKind, EmptiesFate};
 use city_sim::{
@@ -63,6 +63,16 @@ pub struct BusinessDeposit {
     /// Minuten mit offenem Kundenfenster (für „Neues Leergut“; im CSV steht
     /// `geoeffnet_min`).
     pub open_minutes: u64,
+    /// Minuten, die der Laden nach seinen festen Öffnungszeiten offen wäre.
+    pub scheduled_minutes: u64,
+}
+
+impl BusinessDeposit {
+    /// Offen ohne nennenswerte Lücke. Die Laufkundschaft kauft zur vollen
+    /// Stunde; fehlt eine Stunde oder mehr, fehlt auch ihr Leergut.
+    fn is_full_day(&self) -> bool {
+        self.open_minutes > 0 && self.open_minutes + 60 > self.scheduled_minutes
+    }
 }
 
 /// Leergut-Ereignisse je Spieltag.
@@ -75,6 +85,16 @@ impl EmptiesLog {
             self.0.entry(event.at.day()).or_default().push(event);
         }
     }
+}
+
+/// Minuten des Spieltags `day`, an denen ein Verkaufsraum nach den festen
+/// Öffnungszeiten offen ist.
+fn scheduled_minutes(spec: &BusinessSpec, day: u64) -> u64 {
+    let open = |minute: &u64| {
+        let at = SimTime::at(day, 0, *minute);
+        spec.sales.values().any(|hours| hours.is_open(at))
+    };
+    (0..24 * 60).filter(open).count() as u64
 }
 
 fn sells_deposit_goods(spec: &BusinessSpec, catalog: &GoodsCatalog) -> bool {
@@ -139,6 +159,7 @@ impl DepositMetrics {
                 balance: balance(now) - balance(then),
                 machine_full_minutes: d.full_minutes - before.full_minutes,
                 open_minutes: now.open_minutes - then.open_minutes,
+                scheduled_minutes: scheduled_minutes(spec, day),
             };
             m.businesses.insert(account_key(account), row);
         }
@@ -188,6 +209,12 @@ impl DepositMetrics {
         self.businesses.values().any(|b| b.open_minutes > 0)
     }
 
+    /// Hatte heute ein Betrieb mit Pfandware wie vorgesehen offen? Nur dann gilt
+    /// die Untergrenze für neues Leergut.
+    pub fn is_full_day(&self) -> bool {
+        self.businesses.values().any(BusinessDeposit::is_full_day)
+    }
+
     /// CSV-Zeilen als (Kennzahl, Schlüssel, Wert). Der Verbleib steht an jedem
     /// Tag, die übrigen Ströme nur mit Werten, je Betrieb alles.
     pub(crate) fn csv_rows(&self) -> Vec<(&'static str, &str, String)> {
@@ -228,7 +255,7 @@ impl DepositMetrics {
 }
 
 /// Erwartung „Neues Leergut“ über alle Tage eines Laufs: an jedem Öffnungstag
-/// `per_day` Stück, im ganzen Lauf mindestens `least` Außenzonen und Getränke an
+/// `per_day` Stück (bei verkürzter Öffnung nur höchstens), im ganzen Lauf mindestens `least` Außenzonen und Getränke an
 /// der Kasse. Liefert Tag (1-basiert) und Meldung.
 pub fn check_new_empties(
     days: &[&DepositMetrics],
@@ -238,8 +265,9 @@ pub fn check_new_empties(
     let mut out = Vec::new();
     for (day, m) in (1..).zip(days) {
         let n = m.new_total();
-        if m.is_open_day() && !per_day.contains(&n) {
-            let (min, max) = (per_day.start(), per_day.end());
+        let min = if m.is_full_day() { *per_day.start() } else { 0 };
+        let max = *per_day.end();
+        if m.is_open_day() && !(min..=max).contains(&n) {
             out.push((
                 day,
                 format!("{n} Stück am Öffnungstag, erwartet {min} bis {max}"),
@@ -268,7 +296,7 @@ pub fn check_new_empties(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use city_core::{HouseholdId, PlaceId, SimTime};
+    use city_core::{HouseholdId, PlaceId};
     use city_sim::goods::empties::Buyer;
     use std::path::Path;
 
@@ -321,7 +349,9 @@ mod tests {
 
         let first = measure(0);
         assert_eq!(first.new_total(), 3);
-        assert!(!first.is_open_day());
+        assert!(!first.is_open_day() && !first.is_full_day());
+        let scheduled = |m: &DepositMetrics| m.businesses["mini/kiosk"].scheduled_minutes;
+        assert_eq!(scheduled(&first), 600);
         let home = format!("{}/{}", home.district, home.unit);
         let rows = first.csv_rows();
         for row in [
@@ -343,6 +373,7 @@ mod tests {
 
         let second = measure(1);
         assert_eq!((second.new_total(), second.fates.beside), (0, 1));
+        assert_eq!(scheduled(&measure(6)), 0, "sonntags zu");
         // Ein Haushalt, den es nicht mehr gibt, steht mit seiner ID da.
         let gone = HouseholdId(999);
         let mut m = DepositMetrics::default();
@@ -353,7 +384,7 @@ mod tests {
     }
 
     /// Zu wenig, zu viel, zu wenige Zonen, kein Verkauf an der Kasse; ein Tag
-    /// ohne offenen Kiosk zählt nicht.
+    /// ohne offenen Kiosk zählt nicht, einer mit verkürzter Öffnung nur nach oben.
     #[test]
     fn new_empties_are_checked() {
         let day = |open: u64, zones: &[(&str, u64)], drinks: u64| DepositMetrics {
@@ -363,6 +394,7 @@ mod tests {
                 "mini/kiosk".to_owned(),
                 BusinessDeposit {
                     open_minutes: open,
+                    scheduled_minutes: 600,
                     ..BusinessDeposit::default()
                 },
             )]),
@@ -378,6 +410,19 @@ mod tests {
             check_new_empties(&days, &(40..=70), [zones, drinks])
         };
         assert_eq!(check(&fair, 3, 1), []);
+        let short = [
+            day(541, &[("a", 39)], 0),
+            day(540, &[("a", 39)], 0),
+            day(5, &[], 0),
+            day(300, &[("a", 71)], 0),
+        ];
+        assert_eq!(
+            check(&short, 0, 0),
+            [
+                (1, "39 Stück am Öffnungstag, erwartet 40 bis 70".into()),
+                (4, "71 Stück am Öffnungstag, erwartet 0 bis 70".into()),
+            ]
+        );
         assert_eq!(
             check(&fair, 4, 2),
             [

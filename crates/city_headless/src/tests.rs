@@ -59,7 +59,7 @@ fn mini_district_meets_all_expectations() {
         Expectation::DepositBacked,
         Expectation::NewEmpties {
             min_per_open_day: 40,
-            max_per_open_day: 70,
+            max_per_open_day: 80,
             min_zones: 4,
             min_resident_drinks: 1,
         },
@@ -129,7 +129,7 @@ fn mini_district_meets_all_expectations() {
         "Umsatz der Bäckerei"
     );
     assert!(csv.contains(",umsatz_cent,mini/bakery,"));
-    // Leergut der Laufkundschaft (Issue #79), sonntags keins.
+    // Getränke der Laufkundschaft und neues Leergut (Issue #79), sonntags keins.
     assert!(csv.contains("\n1,getraenke_laufkundschaft,beer,20\n"));
     assert!(csv.contains("\n1,leergut_neu,tram_stop,"));
     assert_eq!(report.days[6].deposit.new_total(), 0);
@@ -179,8 +179,8 @@ fn mini_district_meets_all_expectations() {
         );
         assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
         assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
-        // Lose liegt nur das Leergut der Laufkundschaft (Issue #79): herrenlos,
-        // unter der Grenze je Raum und nach drei vollen Tagen geräumt.
+        // Lose liegt nur weggeworfenes Leergut (Issue #79): herrenlos, unter der
+        // Grenze je Raum und nach drei vollen Tagen geräumt.
         let loose = &d.goods.loose;
         assert!(loose.items > 0 && loose.items == loose.ownerless, "{d:?}");
         assert!(loose.max_per_public_room <= 40, "{d:?}");

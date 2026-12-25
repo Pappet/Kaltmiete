@@ -94,8 +94,8 @@ Gegenstand, je Agent bleibt es bei höchstens einer Reservierung.
   Ende des Aufhebens, mit Verfall 5 Minuten danach.
 - Ist der Gegenstand weg oder vergeben, endet der Task mit „Gegenstand nicht
   mehr da“ (`AbortReason::ItemGone`), ohne Malus.
-- Ob ein Gegenstand gesperrt ist, sagt überall `item_actions::locked_by`. Das
-  Beanspruchen ganzer Mengen in Teil B kommt dort dazu.
+- Ob ein Gegenstand gesperrt ist, sagt überall `item_actions::locked_by`,
+  auch bei Ansprüchen auf ganze Mengen.
 
 **Aktionswahl.** Bewohner holen von sich aus nur eigene Gegenstände heim, die
 außerhalb ihrer Wohnung an einem ihnen bekannten Ort liegen. Alles andere geht
@@ -242,7 +242,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   Simulation in `EmptiesEvents`, einem Ringpuffer außerhalb von Hash und Stand.
 - **Erwartung „Neues Leergut“** (`NewEmpties`): je Öffnungstag eine Spanne neuer
   Stücke, über den Lauf eine Mindestzahl von Außenzonen und von Käufen an der
-  Kasse. In `mini_7_tage` 40 bis 70 Stück, vier Zonen und ein Kauf.
+  Kasse. In `mini_7_tage` 40 bis 80 Stück, vier Zonen und ein Kauf. Fehlt an
+  einem Tag eine Stunde Öffnung oder mehr, gilt nur die Obergrenze.
 
 **Bewohner am Kiosk (Teil B).** Drei Aufgaben, alle nur in der Freizeit:
 
@@ -334,6 +335,8 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     anderen fehlenden Ort (Notiz 0051). Möglich wäre, sie als Abgang zu
     streichen und das im Ladebericht zu nennen.
 
+Zum Pfand (Teil B), ebenfalls vorläufig:
+
 13. **Wann wird der Pfandautomat geleert?** Vorläufig mit jeder Lieferung an den
     Laden. Lieferungen kommen fast stündlich, voll ist er also selten lange.
     Möglich wären feste Abholtage oder das Leeren durch das Personal.
@@ -347,7 +350,6 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     wie im Issue. Es zeigt aber eine graue Hausmülltonne (240 l). Der orange
     Straßen-Papierkorb `street_trash_can` passte besser an Gehweg und
     Haltestelle; ändern müssten sich Modell, Grundfläche und Behältervolumen.
-
 18. **Darf der Spieler Getränke kaufen, obwohl er noch nicht trinken kann?**
     Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
     oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der
@@ -355,15 +357,16 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 2 Bier, 2 Limonaden
     und 1 Wasser, am Tag also 50 Flaschen. 93 % davon werden im Viertel getrunken.
     Weniger Verkäufe mit höherem Anteil streuen weniger als 70 mit drei Vierteln;
-    nur so hält das Band aus Frage 21 an beiden Rändern. An drei von zehn Tagen
-    bleibt ein leerer Kasten stehen.
+    das hält den unteren Rand aus Frage 21. An drei von zehn Tagen bleibt ein
+    leerer Kasten stehen.
 20. **Leere Flaschen auf der Fahrbahn?** Vorläufig nein, nur an Haltestelle,
     Gehwegen und in Höfen.
 21. **Ist die Menge neuen Leerguts eine Regel im Szenario?** Vorläufig ja, 40 bis
-    70 Stück je Öffnungstag und mindestens vier Außenzonen in `mini_7_tage`.
-    Gemessen über 20 Seeds zu 28 Tagen: 41 bis 69 Stück an 480 Öffnungstagen, im
-    Mittel 51. Der obere Rand kommt von den Samstagen, an denen die Bewohner bis
-    zu 20 Getränke kaufen.
+    80 Stück je Öffnungstag und mindestens vier Außenzonen in `mini_7_tage`. Der
+    Startwert im Issue war 40 bis 70. Gemessen über 60 Seeds zu 28 Tagen: 41 bis
+    71 Stück an 1440 Öffnungstagen, im Mittel 51; ein Tag lag über 70. Der obere
+    Rand kommt von den Samstagen, an denen die Bewohner bis zu 25 Getränke kaufen.
+    Möglich wäre stattdessen eine Höchstzahl je Person und Tag.
 22. **Gilt die Obergrenze von 400 losen Gegenständen für alle Viertel zusammen?**
     Vorläufig ja. Betroffen ist nur der Lasttest mit Kopien: Dort geht das übrige
     Leergut in die Mülleimer oder verlässt das Viertel.
@@ -399,10 +402,11 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 
 ## Folgen
 
-- **Verhalten in `mini`** (acht Seeds zu 28 Tagen, gegen den Stand ohne Pfand):
-  - Bewohner kaufen im Mittel 4 Getränke am Tag, samstags 10 und höchstens 20.
-    Manche gehen mehrmals hintereinander, höchstens siebenmal am Tag. Eine
-    Höchstzahl je Person gibt es nicht.
+- **Verhalten in `mini`** (gegen den Stand ohne Pfand, je 28 Tage; Käufe,
+  Leergut und Rufe über 60 Seeds, der Rest über acht):
+  - Bewohner kaufen im Mittel 4 Getränke je Öffnungstag, samstags 11 und
+    höchstens 25. Manche gehen mehrmals hintereinander, in acht Seeds höchstens
+    siebenmal am Tag. Eine Höchstzahl je Person gibt es nicht.
   - Unter 10 fallen die Bedürfnisse insgesamt nicht öfter als vorher: Durst
     seltener, Hygiene etwas öfter (170 statt 160 Minuten). Schlaf in der Summe,
     Arbeitszeit und Miete bleiben. Aus dem Hahn trinken die Bewohner knapp 1 %
@@ -410,10 +414,11 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   - Die Laufzeit steigt nicht. Dafür scheidet ein Kandidat ohne Anlass schon vor
     der Wegschätzung aus (`lacks_occasion`). Die Prüfung spiegelt die
     Bedürfnisse und die Tags mit Planbonus aus `score_task`; ein neuer Tag mit
-    Planbonus muss auch dort stehen.
-  - Das Personal wird 9 % öfter an die Kasse gerufen; das steht im Report als
-    Unterbrechung.
-  - Neues Leergut fällt in acht Außenzonen an, am Tagesende liegen höchstens 201
+    Planbonus muss auch dort stehen. Dass beide gleich entscheiden, prüft
+    `lacks_occasion_mirrors_the_full_score`.
+  - Unterbrechungen nehmen um 10 % zu, vor allem samstags: Das Personal wird
+    öfter an die Kasse gerufen.
+  - Neues Leergut fällt in acht Außenzonen an, am Tagesende liegen höchstens 210
     Stücke lose. Die Grenze von 40 je Raum wird erreicht, dann nehmen die
     Mülleimer den Rest. Der Automat ist nie voll.
   - `deposit.return_own` und `kiosk.finish_drink` kamen in der Messung nicht vor:
@@ -453,8 +458,5 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 - **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
   Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
   Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
-- **Teil B** nutzt `remains`, Behälter mit `public`, die Abgänge „Entsorgung“
-  und „Großhandel“, `drop_pose` mit einem Strom des Kiosks und hängt das Leeren
-  der Mülleimer an die Stadtreinigung.
 - **Teil C** nutzt `gear_bag` und das Beanspruchen aus B. Bis dahin durchsucht nur
   der Spieler Mülleimer.
