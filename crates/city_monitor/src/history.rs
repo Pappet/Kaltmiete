@@ -1,7 +1,8 @@
 //! Aufzeichnung des Monitors: Tasks, Entscheidungen, Tagespläne und
 //! Bedürfnisse jedes Bewohners über den ganzen Lauf, dazu Buchungen und
 //! Kontostände je Spieltag, Raumtemperaturen, die Zeitleiste der
-//! Instandhaltung, die der Mietverträge und die Warnungen.
+//! Instandhaltung, die der Mietverträge, die der Status-Effekte und die
+//! Warnungen.
 //!
 //! Die Simulation hält nur kurze Ringpuffer (`DecisionLog` mit 16 Einträgen,
 //! `Bookings`, Ereignisse bis zum Abholen). Der
@@ -19,7 +20,7 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, Booking, BookingPurpose, DayPlan, DayPlans, Decision, GoodsCounters,
     HouseholdMember, Households, Identity, Items, Ledger, Party, RentEvent, RentEventKind,
-    SimWorld, TaskEvent, TaskEventKind,
+    SimWorld, StatusEffects, StatusEvent, StatusEventKind, TaskEvent, TaskEventKind,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -102,6 +103,19 @@ pub struct HomeRef {
     pub unit: UnitKey,
 }
 
+/// Ein Status-Effekt eines Bewohners vom Beginn bis zum Ende.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusSpan {
+    /// Effekt-ID (z. B. `cold`).
+    pub status: String,
+    pub since: SimTime,
+    /// Genesung oder Wegzug; `None`, solange der Effekt läuft.
+    pub end: Option<SimTime>,
+    /// Intensität 0–1: beim Beginn, dann je Rasterpunkt. Lief der Effekt schon
+    /// vor der Aufzeichnung, fehlt der Anfang.
+    pub samples: Vec<(SimTime, f32)>,
+}
+
 /// Alles Aufgezeichnete eines Bewohners.
 #[derive(Clone, Debug, Default)]
 pub struct AgentHistory {
@@ -121,6 +135,38 @@ pub struct AgentHistory {
     /// Tagespläne nach Spieltag.
     pub plans: BTreeMap<u64, DayPlan>,
     pub needs: Vec<NeedSample>,
+    /// Status-Effekte in der Reihenfolge ihres Beginns.
+    pub status: Vec<StatusSpan>,
+}
+
+impl AgentHistory {
+    /// Bis wann die Aufzeichnung reicht: `now`, nach einem Wegzug dessen
+    /// Zeitpunkt. Was dabei offen blieb, endet dort und läuft nicht weiter.
+    pub fn until(&self, now: SimTime) -> SimTime {
+        self.left.unwrap_or(now)
+    }
+
+    /// Schreibt die jetzige Intensität laufender Effekte fort. Ein Effekt, der
+    /// schon vor der Aufzeichnung begann, bekommt hier seine Spanne.
+    fn sample_status(&mut self, now: SimTime, effects: &StatusEffects) {
+        for (id, active) in &effects.active {
+            let known = self
+                .status
+                .iter_mut()
+                .rfind(|s| s.status == *id && s.since == active.since);
+            let sample = (now, active.intensity);
+            match known {
+                Some(span) if span.samples.last().is_some_and(|&(at, _)| at >= now) => {}
+                Some(span) => span.samples.push(sample),
+                None => self.status.push(StatusSpan {
+                    status: id.clone(),
+                    since: active.since,
+                    end: None,
+                    samples: vec![sample],
+                }),
+            }
+        }
+    }
 }
 
 /// Art einer Buchung im Monitor: [`BookingPurpose`] ohne die IDs darin.
@@ -307,6 +353,8 @@ pub struct History {
     pub maintenance: Vec<ObjectEvent>,
     /// Zeitleiste der Mietverträge in zeitlicher Reihenfolge.
     pub rent: Vec<RentEvent>,
+    /// Zeitleiste der Status-Effekte in zeitlicher Reihenfolge.
+    pub status: Vec<StatusEvent>,
     pub warnings: WarningLog,
     /// Objekt je Auftrag, auch nach dessen Ende.
     job_objects: BTreeMap<JobId, ObjectId>,
@@ -348,6 +396,9 @@ impl History {
         self.collect_maintenance(sim, events);
         let events = sim.drain_rent_events();
         self.collect_rent(events);
+        for event in sim.drain_status_events() {
+            self.apply_status(event);
+        }
         let now = sim.now();
         let sample = now
             .ticks()
@@ -420,11 +471,19 @@ impl History {
                     values: needs.values,
                 });
             }
+            if sample && let Some(effects) = world.get::<StatusEffects>(entity) {
+                agent.sample_status(now, effects);
+            }
         }
         let living = &world.resource::<AgentIndex>().0;
         for (id, agent) in &mut self.agents {
-            if agent.left.is_none() && !living.contains_key(id) {
-                agent.left = Some(now);
+            if living.contains_key(id) {
+                continue;
+            }
+            let left = *agent.left.get_or_insert(now);
+            // Mit dem Wegzug endet ein Effekt ohne Ereignis.
+            for span in agent.status.iter_mut().filter(|s| s.end.is_none()) {
+                span.end = Some(left);
             }
         }
         // Erst jetzt: Die Warnungen lesen die Bedürfnisse dieses Punkts.
@@ -471,6 +530,29 @@ impl History {
             }
         }
         self.rent.extend(events);
+    }
+
+    /// Öffnet und schließt die Spannen der Status-Effekte.
+    pub(crate) fn apply_status(&mut self, event: StatusEvent) {
+        let spans = &mut self.agents.entry(event.agent).or_default().status;
+        match &event.kind {
+            StatusEventKind::Started {
+                status, intensity, ..
+            } => spans.push(StatusSpan {
+                status: status.clone(),
+                since: event.at,
+                end: None,
+                samples: vec![(event.at, *intensity)],
+            }),
+            StatusEventKind::Ended { status, since } => {
+                let ended = |s: &&mut StatusSpan| s.status == *status && s.since == *since;
+                if let Some(span) = spans.iter_mut().rfind(ended) {
+                    span.end = Some(event.at);
+                }
+            }
+            StatusEventKind::SickNote { .. } | StatusEventKind::WageLost { .. } => {}
+        }
+        self.status.push(event);
     }
 
     pub(crate) fn apply_event(&mut self, event: &TaskEvent) {
