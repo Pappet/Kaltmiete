@@ -1,5 +1,5 @@
 //! Viertel-Monitor – Simulation beobachten, verstehen, debuggen: Bewohner,
-//! Inventar, Wirtschaft, Gebäude und Warnungen.
+//! Inventar, Wirtschaft, Mietverträge, Gebäude und Warnungen.
 //!
 //! ```text
 //! cargo run -p city_monitor                                   # Mini-Viertel, Seed 1
@@ -8,10 +8,12 @@
 //! cargo run -p city_monitor -- --day 2 --at 09:30 --search rentner
 //! cargo run -p city_monitor -- --day 8 --at 12:00 --tab wirtschaft
 //! cargo run -p city_monitor -- --scenario scenarios/heizung_reparatur.ron --day 2 --at 12:00 --unit mini/c_flat_1
+//! cargo run -p city_monitor -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --day 16 --at 12:00 --tab vertraege
+//! cargo run -p city_monitor -- --scenario scenarios/heizungsausfall.ron --day 3 --at 12:00 --search erkältung
 //! ```
 //!
-//! `--tab` nimmt `bewohner`, `inventar`, `wirtschaft`, `gebaeude` oder
-//! `warnungen`. `--unit` öffnet die Gebäude; steht `--tab` daneben, ist die
+//! `--tab` nimmt `bewohner`, `inventar`, `wirtschaft`, `vertraege`, `gebaeude`
+//! oder `warnungen`. `--unit` öffnet die Gebäude; steht `--tab` daneben, ist die
 //! Einheit dort nur vorgewählt.
 //!
 //! Intents im Szenario (Fokus, Zeitfaktor) wendet der Monitor an; die

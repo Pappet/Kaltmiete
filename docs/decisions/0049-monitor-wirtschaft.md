@@ -1,21 +1,23 @@
-# 0049 – Monitor: Wirtschaft, Gebäude und Warnungen
+# 0049 – Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen
 
-- **Status:** vorgeschlagen
-- **Datum:** 2026-12-24
+- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Datum:** 2026-12-24, ergänzt 2026-12-25 (zweiter Teil)
 - **Phase:** 2 (M2, Aufgabe 2.14)
-- **Bezug:** Issue #60 (erster Teil), 0008 (`TaskEvents` für Monitor und
-  Report), 0009 (Reservierungen), 0019 (Konten), 0023 (Raumklima), 0026
-  (Betriebe), 0028 (Mängel und Aufträge)
+- **Bezug:** Issue #60, 0008 (`TaskEvents` für Monitor und Report), 0009
+  (Reservierungen), 0019 (Konten), 0023 (Raumklima), 0026 (Betriebe), 0028
+  (Mängel und Aufträge), 0031 (Mietverträge), 0045 (Status-Effekte), 0047
+  (Zufriedenheit und Mietminderung)
 
 ## Kontext
 
-Der Monitor zeigte bisher Bewohner und Inventar. Geld, Betriebe, Raumklima und
-Mängel rechnet die Simulation schon, sichtbar waren sie nur als Kennzahlen im
-Report. Mietverträge (#55), Zufriedenheit (#56) und Status-Effekte (#57)
-entstehen parallel; sie kommen in einem zweiten Teil.
+Der Monitor zeigte bisher Bewohner und Inventar. Geld, Betriebe, Raumklima,
+Mängel, Mietverträge, Zufriedenheit und Status-Effekte rechnet die Simulation
+schon, sichtbar waren sie nur als Kennzahlen im Report. Gebaut ist der Monitor
+in zwei Teilen: zuerst Wirtschaft, Gebäude und Warnungen, dann Verträge (#55),
+Zufriedenheit (#56) und Status-Effekte (#57).
 
 Der Monitor darf die Simulation nicht verändern. Ihre Ringpuffer (Buchungen,
-Instandhaltungs-Ereignisse) halten aber nur die letzten Einträge, und alte
+Ereignisse zu Instandhaltung, Miete und Status) halten aber nur die letzten Einträge, und alte
 Kontostände gibt es gar nicht.
 
 ## Entscheidung
@@ -23,7 +25,7 @@ Kontostände gibt es gar nicht.
 **Aufzeichnen und Ansehen getrennt.** `History` rückt die Simulation in
 Abschnitten von höchstens 10 Spielminuten vor und sammelt danach ein:
 Buchungen je Spieltag, Kontostände am Tagesbeginn, Temperaturen,
-Instandhaltungs-Ereignisse, Warnungen. Nur sie leiht `SimWorld` veränderlich,
+Ereignisse zu Instandhaltung, Miete und Status, Warnungen. Nur sie leiht `SimWorld` veränderlich,
 alle Ansichten lesen. Nichts davon steht in Hash oder Speicherstand. Gerechnet
 wird in der Bibliothek, `src/draw/` formatiert und zeichnet.
 
@@ -37,7 +39,17 @@ wird in der Bibliothek, `src/draw/` formatiert und zeichnet.
 - Je Betrieb steht, wie er heute öffnet: nach Plan, außerplanmäßig zu oder
   Ruhetag. Ob er gerade offen ist, sagt die Spalte nicht.
 - Jedes Konto steht in genau einer Tabelle. Was weder Haushalt noch Betrieb
-  noch Eigentümer ist, erscheint unter „übrige Konten“.
+  noch Eigentümer ist, erscheint unter „übrige Konten“; Kautionskonten heißen
+  dort nach der Wohnung.
+- Je Eigentümer stehen Mieten, einbehaltene Kaution, Nebenkosten und
+  Reparaturen getrennt. Was in keinen Posten passt, steht unter „Übrige“, die
+  Spalte erscheint nur dann.
+
+**Verträge.** Eine eigene Ansicht führt laufende und beendete Mietverträge:
+Miete, Minderung, Rückstand, Mahnstufe, Zufriedenheit, Kündigung mit Urheber,
+Räumung oder Auszug mit Datum. Oben steht, wer zuerst auszieht, dann Mahnstufe
+und Rückstand. Nach dem Ende zeigt die Zeile den Rückstand vor der Verrechnung
+mit der Kaution; die Simulation setzt ihn dann auf 0.
 
 **Gebäude.**
 
@@ -47,6 +59,24 @@ wird in der Bibliothek, `src/draw/` formatiert und zeichnet.
   Instandhaltung mit den Übergängen des kältesten Raums bei 16 und 18 °C und
   zeigt zuerst den ganzen Lauf, weil zwischen Ausfall und Reparatur oft Tage
   liegen.
+- Dazu kommen in der Kette einer Wohnung Mahnstufen, Kündigung, Auszug und nicht
+  voll gezahlte oder geminderte Mieten, außerdem die Erkältungen der Bewohner
+  mit Krankmeldung, Lohnausfall und Genesung. Eine voll gezahlte Miete steht
+  nicht darin.
+- Die Karte „Mietverhältnis“ zeigt die Zufriedenheit mit ihren drei Teilfaktoren
+  und die Tage bis zur Kündigung. Vor der ersten Bewertung fehlt der Wert, danach
+  und nach dem Laden bis zum nächsten Morgen fehlen die Teilfaktoren; die Karte
+  sagt beides. Werte werden abgeschnitten, nicht gerundet: 24,96 erscheint nie
+  als die Grenze 25.
+
+**Status-Effekte.** Die Bewohnerliste zeigt laufende Effekte mit Intensität und
+„KRANKGEMELDET“ und filtert nach beidem. Der Verlauf steht unter den
+Bedürfnissen auf derselben Zeitachse, mit der Grenze zur Krankmeldung.
+
+**Weggezogene.** Die Simulation vergisst sie mit dem Auszug. Der Monitor behält
+Namen, Wohnung und Aufzeichnung und rechnet für sie bis zum Wegzug statt bis
+jetzt. Die Bewohnerliste führt nur, wer noch da ist; zu Weggezogenen führt ein
+Klick auf den Mieter in VERTRÄGE oder in der Karte „Mietverhältnis“.
 
 **Warnungen.** Zustände prüft der Monitor alle 10 Spielminuten, unabhängig von
 Tempo und Schrittweite im Fenster.
@@ -73,9 +103,9 @@ Tempo und Schrittweite im Fenster.
   Aufzeichnung einen Task ohne Ende.
 
 **Neue Varianten gehen nicht verloren.** Jedes `match` über Buchungszwecke,
-Kontoarten und Ereignisarten hat einen Rückfall-Arm: Unbekanntes erscheint
-unter seinem englischen Namen und zählt in den Summen mit. Unbekannte Ströme
-zur Außenwelt erscheinen unter dem Schlüssel des Reports, z. B. `versorger`.
+Kontoarten und Ereignisse der Instandhaltung hat einen Rückfall-Arm:
+Unbekanntes erscheint unter seinem englischen Namen und zählt in den Summen mit.
+Unbekannte Ströme zur Außenwelt erscheinen unter dem Schlüssel des Reports, z. B. `versorger`.
 
 **Bewusst doppelte Logik.** Der Monitor bildet Teile von `city_headless` nach,
 statt sie zu teilen:
@@ -86,6 +116,8 @@ statt sie zu teilen:
 | Auftragsstatus `job_cell` | `job_state` |
 | „ausfallgefährdet“ | `below_threshold` in `maintenance_metrics` |
 | Tags eines Tasks (`task_tags`) | `task_label` und `tags_of` |
+| Mieteinnahmen je Eigentümer (`OwnerRow::rent`) | `RentMetrics::gross_by_owner` |
+| „krankgemeldet“ (`is_sick`) | `StatusMetrics::sick_shifts` zählt nur ausgefallene Schichten |
 
 Teilen hieße, `city_sim` zu erweitern oder den Report umzubauen, während
 mehrere Stränge dort arbeiten. Ändert sich eine der Regeln, muss sie an beiden
@@ -115,6 +147,24 @@ Stellen nachgezogen werden.
    *Vorläufig, Frage an Peter:* Temperatur gedämpft mit dem Wort „unbeheizt“,
    ohne Warnfarbe und ohne Temperatur-Einträge in der Kette. Sie folgen der
    Außentemperatur und wären sonst immer rot.
+6. **Zeigt die Vertragsansicht den Stand von jetzt oder vom gewählten Tag?**
+   *Vorläufig, Frage an Peter:* von jetzt. Vergangenes steht in der
+   Ereigniskette der Wohnung.
+7. **Welche Minderung steht im Vertrag?** *Vorläufig, Frage an Peter:* die der
+   letzten Fälligkeit, wie gebucht. Eine Vorschau auf den nächsten Montag gibt
+   es nicht; bis zum ersten Zahltag steht dort nichts.
+8. **Was heißt „krankgemeldet“ im Filter?** *Vorläufig, Frage an Peter:* von der
+   Krankmeldung bis zur Genesung, mindestens bis zum Ende des Tages, dessen
+   Schicht ausfällt, auch am Wochenende. Die Meldung gilt weiter, wenn die
+   Intensität unter die Schwelle fällt.
+9. **Welche Status-Effekte stehen in der Ereigniskette der Wohnung?**
+   *Vorläufig, Frage an Peter:* die Erkältung mit Krankmeldung, Lohnausfall und
+   Genesung. Erschöpfung steht nur beim Bewohner, sie kommt nicht vom Gebäude.
+   Wer sich am Arbeitsplatz erkältet, steht in der Kette seiner Wohnung, nicht
+   in der des Betriebs; den Raum nennt der Text.
+10. **Was zählt als Mieteinnahme eines Eigentümers?** *Vorläufig, Frage an
+    Peter:* gezahlte Miete samt Nachzahlungen, ohne einbehaltene Kaution. Die
+    steht in einer eigenen Spalte.
 
 ## Alternativen
 
@@ -122,26 +172,38 @@ Stellen nachgezogen werden.
   Viertel.
 - **Gemeinsames Modul mit dem Report:** verschoben, siehe „Bewusst doppelte
   Logik“.
-- **Leere Spalten für Miete, Zufriedenheit und Status-Effekte:** verworfen. Sie
-  kommen mit ihren Daten.
+- **Leere Spalten im ersten Teil für Miete, Zufriedenheit und Status-Effekte:**
+  verworfen. Sie kamen mit ihren Daten im zweiten.
+- **Eine Erkältung auch in der Kette der Einheit zeigen, aus der die Kälte
+  kommt:** verworfen. Jede Zeile gehört zu genau einer Einheit, sonst ist deren
+  Kette kein Ausschnitt der Gesamtkette mehr.
 - **Ansichten zwischenspeichern:** nicht nötig. Mit `last_300` (Release) kostet
-  der Reiter GEBÄUDE an Tag 8, 28 und 56 je Bild gut 4 ms im Median, WIRTSCHAFT
-  über den ganzen Lauf bis zu 2 ms.
+  der Reiter GEBÄUDE an Tag 8, 28 und 56 je Bild 3,2 bis 4,3 ms im besten Fall,
+  VERTRÄGE rund 0,2 ms. Der Median lag auf dem ausgelasteten Messrechner zwischen
+  3,6 und 7,8 ms, im selben Lauf stets 10 bis 27 % unter dem Stand vor dem
+  zweiten Teil. Die Namen aller Objekte baut der Monitor dafür nur auf, wenn eine
+  Zeile sie braucht.
 
 ## Folgen
 
-- Auskühlung, Meldung, Auftrag und Reparatur sind ohne Report nachvollziehbar.
+- Die Kette vom Ausfall über Auskühlung, Meldung, Erkältung und Reparatur bis
+  zum Lohnausfall ist ohne Report nachvollziehbar, ebenso der Weg vom Rückstand
+  zur Räumung und vom Mangel zur Kündigung durch den Mieter.
+- Wer sich täglich krankmeldet, füllt die Kette: In `vernachlaessigter_mangel`
+  hat die Wohnung an Tag 20 67 Einträge. Der Umschalter auf den Tag hilft.
 - Übergänge und Warnungen sind auf 10 Minuten genau. Ein Task, der zwischen
   zwei Prüfungen endet, warnt nicht, auch wenn er knapp über 60 Minuten lag;
   `TaskDuration` im Report meldet ihn.
 - Bestand, reserviertes Geld, offene Mängel und Zahl der Personen gibt es nur
   für jetzt. Behobene Mängel fallen nach 14 Tagen aus der Tabelle, in der Kette
   bleiben sie.
-- Wo der zweite Teil andockt:
-  - #55: eigene Ansicht, Mieteinnahmen je Eigentümer, Mahnstufen in der Kette;
-  - #56: Zufriedenheit am Kopf der Einheit;
-  - #57: Filter der Bewohnerliste, Verlauf neben den Bedürfnissen, Erkältung in
-    der Kette.
+- Verträge und Zufriedenheit zeigen wie Bestand und Mängel nur den Stand von
+  jetzt.
+- Verschwindet ein Bewohner ohne geordneten Auszug, kennt der Monitor den Wegzug auf 10
+  Minuten genau.
+- Neue Varianten von `RentEventKind`, `StatusEventKind`, `DunningStage`,
+  `ContractStatus` und `EndCause` brechen den Bau des Monitors: Ihre `match`
+  haben keinen Rückfall-Arm. So bekommt jede einen eigenen Text.
 - Der Spieler zählt nicht als Bewohner: `conditions` lässt ihn aus, sonst
   warnten seine Bedürfnisse, sobald er nichts tut. Sein Konto steht bei den
   Haushaltskassen.
