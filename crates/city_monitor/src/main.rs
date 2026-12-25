@@ -36,7 +36,7 @@ use city_monitor::views::{
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, SICK_LABEL, clock, day_clock,
     lod_label, lod_summary, stuck_summary,
 };
-use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows};
+use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows_named};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld, StatusEffects};
 use city_tools_common::{
@@ -730,10 +730,15 @@ impl App {
 
     fn contracts_view(&mut self, ui: &mut egui::Ui) {
         let view = contracts_view(&self.sim, &self.registry, &self.history);
-        match draw::contracts::show(ui, &view) {
-            Some(draw::contracts::Click::Agent(agent)) => self.jump_to_agent(agent),
-            Some(draw::contracts::Click::Unit(unit)) => self.open_unit(UnitRef::Unit(unit)),
-            None => {}
+        let Some(click) = draw::contracts::show(ui, &view) else {
+            return;
+        };
+        // Die Verträge zeigen jetzt, also auch das Ziel: Sonst bliebe nach einem
+        // Weggezogenen dessen letzter Tag stehen.
+        self.day = None;
+        match click {
+            draw::contracts::Click::Agent(agent) => self.jump_to_agent(agent),
+            draw::contracts::Click::Unit(unit) => self.open_unit(UnitRef::Unit(unit)),
         }
     }
 
@@ -808,11 +813,13 @@ impl App {
     }
 
     fn warnings_view(&mut self, ui: &mut egui::Ui) {
-        let log = &self.history.warnings;
-        let rows: Vec<_> = warning_rows(&self.sim, &self.registry, log, self.warning_kind)
+        let (sim, history) = (&self.sim, &self.history);
+        let log = &history.warnings;
+        let name = |id| views::known_name(sim, history, id);
+        let rows: Vec<_> = warning_rows_named(sim, &self.registry, log, self.warning_kind, &name)
             .into_iter()
             .map(|row| {
-                let target = jump_target(&self.sim, &row);
+                let target = jump_target(sim, history, &row);
                 (row, target)
             })
             .collect();
@@ -828,12 +835,9 @@ impl App {
         }
     }
 
-    /// Öffnet den Bewohner. Ein weggezogener hat nur bis zum Wegzug etwas zu
-    /// zeigen, deshalb springt der Tag dorthin.
+    /// Öffnet den Bewohner.
     fn jump_to_agent(&mut self, agent: AgentId) {
-        if let Some(departed) = views::departed(&self.history, agent) {
-            self.day = Some(departed.left.day());
-        }
+        self.day = views::day_for_agent(&self.history, agent, self.day);
         self.selected = Some(agent);
         self.decision = None;
         self.tab = Tab::Agent;

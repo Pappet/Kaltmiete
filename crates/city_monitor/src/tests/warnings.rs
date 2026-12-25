@@ -8,7 +8,7 @@ use crate::history::{
     AgentHistory, History, NeedSample, SAMPLE_MINUTES, TaskPhaseKind, TaskPhaseSpan,
 };
 use crate::setup::build_world;
-use crate::views::agent_name;
+use crate::views::{agent_name, known_name};
 use crate::warnings::*;
 use city_content::{ObjectOverride, PlayerStartDef, Registry, ScenarioDef};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
@@ -358,8 +358,13 @@ fn warning_rows_sort_filter_and_count() {
     let flat = UnitRef::Unit(UnitKey("mini/c_flat_1".into()));
     assert_eq!(rows[0].unit, Some(flat));
     assert!(rows[1..].iter().all(|r| r.unit.is_none()));
-    // Ein Klick führt zum Objekt, zum lebenden Bewohner oder zum Geld.
-    let targets: Vec<_> = rows.iter().map(|r| jump_target(&sim, r)).collect();
+    // Ein Klick führt zum Objekt, zum Bewohner oder zum Geld, nicht zu einem
+    // Bewohner, den die Aufzeichnung nicht kennt.
+    let unknown = History::default();
+    let targets: Vec<_> = rows
+        .iter()
+        .map(|r| jump_target(&sim, &unknown, r))
+        .collect();
     assert_eq!(
         targets,
         [
@@ -392,6 +397,31 @@ fn warning_rows_sort_filter_and_count() {
 // ---------------------------------------------------------------------------
 // In der Welt
 // ---------------------------------------------------------------------------
+
+/// Eine vergangene Warnung behält nach dem Wegzug den Namen des Bewohners und
+/// führt weiter zu ihm.
+#[test]
+fn warning_of_departed_resident_keeps_name_and_target() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    let [id] = residents(&sim);
+    let name = agent_name(&sim, id);
+    let expired = AbortReason::ReservationExpired;
+    history
+        .warnings
+        .record_abort(sim.now(), id, "x.do", expired);
+    assert!(sim.despawn_agent(id));
+    history.advance(&mut sim, at(0, 0, 10));
+
+    let known = |id| known_name(&sim, &history, id);
+    let kind = Some(WarningKind::ReservationExpired);
+    let rows = warning_rows_named(&sim, &registry, &history.warnings, kind, &known);
+    let row = rows.iter().find(|r| r.subject == Subject::Agent(id));
+    let row = row.unwrap();
+    assert_eq!(row.subject_name, name);
+    assert_eq!(jump_target(&sim, &history, row), Some(Jump::Agent(id)));
+}
 
 /// Die Prüfung findet Task und Bedürfnis eines lebenden Bewohners, und nach
 /// seinem Wegzug nichts mehr.

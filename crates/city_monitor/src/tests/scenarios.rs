@@ -5,7 +5,8 @@ use crate::buildings::{
     temp_chart, unit_rows,
 };
 use crate::contracts::{
-    ContractRow, NoticeBy, SatisfactionState, contracts_view, satisfaction_rules, tenancy,
+    ContractRow, NoticeBy, SatisfactionState, contracts_view, is_notable, satisfaction_rules,
+    tenancy,
 };
 use crate::economy::{Scope, economy_view};
 use crate::history::History;
@@ -14,7 +15,9 @@ use crate::views::{
     agent_detail, agent_rows, day_summary, departed, gantt_day, inventory_overview, known_name,
     need_series, status_series, task_tooltip,
 };
-use crate::warnings::{Subject, WarningKind, WarningRow, conditions, warning_rows};
+use crate::warnings::{
+    Subject, WarningKind, WarningRow, conditions, jump_target, warning_rows, warning_rows_named,
+};
 use city_content::{Registry, ScenarioDef};
 use city_core::{Money, SimTime};
 use city_sim::maintenance::UnitKey;
@@ -55,9 +58,12 @@ pub(super) fn look_at_everything(sim: &SimWorld, registry: &Registry, history: &
         }
     }
     chain_rows(sim, registry, history, None, 0..day + 1);
-    defect_rows_named(sim, registry, &|id| known_name(sim, history, id));
+    let name = |id| known_name(sim, history, id);
+    defect_rows_named(sim, registry, &name);
     conditions(sim, history);
-    warning_rows(sim, registry, &history.warnings, None);
+    for row in warning_rows_named(sim, registry, &history.warnings, None, &name) {
+        jump_target(sim, history, &row);
+    }
     inventory_overview(sim, registry);
     agent_rows(sim, registry);
     for (&id, agent) in &history.agents {
@@ -172,6 +178,27 @@ fn insolvent_tenant_goes_through_all_stages() {
     let paid_late = history.rent.iter().filter(|e| late(&e.kind)).count();
     assert!(paid_late > 0);
     assert_eq!(times(ChainKind::Rent, "nachgezahlt").len(), paid_late);
+
+    // Eine zahlende Wohnung hat für dieselben Zahltage keine Zeile: Eine voll
+    // gezahlte Miete steht nicht in der Kette.
+    let contracts = contracts_view(&sim, &registry, &history).active;
+    let is_rent = |c: &ContractRow| {
+        let mine = history.rent.iter().filter(|e| e.contract == c.id);
+        let paid: Vec<_> = mine.map(|e| is_notable(&e.kind)).collect();
+        paid.len() >= 4 && !paid.contains(&true)
+    };
+    let quiet: Vec<_> = contracts.iter().filter(|c| is_rent(c)).collect();
+    assert!(!quiet.is_empty(), "{:#?}", history.rent);
+    for contract in quiet {
+        let key = UnitRef::Unit(contract.unit.clone());
+        let chain = chain_rows(&sim, &registry, &history, Some(&key), 0..29);
+        assert!(
+            chain.iter().all(|r| r.kind != ChainKind::Rent),
+            "{chain:#?}"
+        );
+    }
+    let all = chain_rows(&sim, &registry, &history, None, 0..29);
+    assert!(all.iter().all(|r| !r.text.is_empty()), "{all:#?}");
 
     // Beim Eigentümer steht die einbehaltene Kaution getrennt von der Miete.
     let view = economy_view(&sim, &registry, &history, Scope::Day(28));
@@ -388,7 +415,12 @@ fn neglected_scenario_warns_from_day_four() {
             let gone = departed(&history, *id).unwrap();
             assert_eq!((&gone.name, gone.left), (name, out));
             assert_eq!(gone.unit, Some(UnitKey(FLAT.into())));
-            assert!(history.agents[id].status.iter().all(|s| s.end.is_some()));
+            let agent = &history.agents[id];
+            assert!(agent.status.iter().all(|s| s.end.is_some()));
+            // Am Tag nach dem Auszug steht kein Tagesplan mehr.
+            let day = sim.now().day();
+            let plan = gantt_day(agent.plans.get(&day), &agent.tasks, day, gone.left).plan;
+            assert_eq!(plan.is_empty(), day > out.day(), "{name} {end}");
         }
         // Der Mangel bleibt offen, die Warnung dieselbe.
         let mut warnings = old_defects(&sim, &history);

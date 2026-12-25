@@ -66,10 +66,11 @@ pub struct GanttDay {
 }
 
 /// Baut die Gantt-Zeilen für Spieltag `day` (0-basiert). Tasks über
-/// Mitternacht werden auf den Tag gekappt; laufende Tasks enden bei `now`.
+/// Mitternacht werden auf den Tag gekappt; laufende Tasks enden bei `now`. Nach
+/// dem Tag von `now` gibt es keinen Plan: Wer wegzieht, hat den für morgen schon.
 pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTime) -> GanttDay {
     let mut out = GanttDay::default();
-    if let Some(plan) = plan.filter(|p| p.day == Some(day)) {
+    if let Some(plan) = plan.filter(|p| p.day == Some(day) && day <= now.day()) {
         out.plan = plan
             .blocks
             .iter()
@@ -985,6 +986,13 @@ pub fn departed(history: &History, id: AgentId) -> Option<Departed> {
         unit: agent.home.as_ref().map(|h| h.unit.clone()),
         left: agent.left?,
     })
+}
+
+/// Welchen Tag das Fenster nach dem Klick auf einen Bewohner zeigt, wenn vorher
+/// `shown` gewählt war (`None`: der laufende). Ein weggezogener hat nur bis zum
+/// Wegzug etwas zu zeigen, deshalb springt der Tag dorthin.
+pub fn day_for_agent(history: &History, id: AgentId, shown: Option<u64>) -> Option<u64> {
+    departed(history, id).map_or(shown, |gone| Some(gone.left.day()))
 }
 
 /// Kennzahlen eines Bewohners für einen Spieltag (aus der Historie).

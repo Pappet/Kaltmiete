@@ -9,13 +9,14 @@ use crate::contracts::{
 };
 use crate::history::{AgentHistory, History};
 use crate::views::*;
+use city_content::SatisfactionBalance;
 use city_core::{AgentId, Money, PlaceId, SimTime};
 use city_sim::maintenance::UnitKey;
-use city_sim::satisfaction::TenantSatisfaction;
+use city_sim::satisfaction::{SatisfactionParts, TenantSatisfaction};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    ActiveStatus, EndCause, PlaceIndex, SickLeave, SimWorld, StatusEffects, StatusEvent,
-    StatusEventKind, StatusSource,
+    ActiveStatus, EndCause, PlaceIndex, RentEvent, RentEventKind, SickLeave, SimWorld,
+    StatusEffects, StatusEvent, StatusEventKind, StatusSource,
 };
 use std::collections::BTreeSet;
 
@@ -113,13 +114,26 @@ fn satisfaction_has_three_states() {
     assert_eq!(Some(value_milli), second.contract.satisfaction_milli);
     assert_eq!(parts, sim.satisfaction_details().0[&id]);
     assert_eq!(parts.at.day(), 1);
-    let shown = part_rows(&parts, &rules);
+    // Hier können Werte gleich sein, deshalb noch einmal mit lauter
+    // verschiedenen.
+    let parts = SatisfactionParts {
+        objects: 11_000,
+        temperature: 22_000,
+        reaction: 33_000,
+        ..parts
+    };
+    let weights = SatisfactionBalance {
+        weight_objects: 1,
+        weight_temperature: 2,
+        weight_reaction: 3,
+        ..rules
+    };
     assert_eq!(
-        shown.map(|p| (p.value_milli, p.weight)),
+        part_rows(&parts, &weights).map(|p| (p.label, p.value_milli, p.weight)),
         [
-            (parts.objects, rules.weight_objects),
-            (parts.temperature, rules.weight_temperature),
-            (parts.reaction, rules.weight_reaction),
+            ("Pflichtobjekte", 11_000, 1),
+            ("Temperatur", 22_000, 2),
+            ("Reaktionszeit", 33_000, 3),
         ]
     );
 
@@ -325,6 +339,55 @@ fn status_series_follows_the_effect() {
     assert_eq!(minutes, [(541.0, 544.0, 2), (1435.0, 1440.0, 2)]);
     assert_eq!(status_series(agent, &registry, 1, at(1, 9, 0), None), []);
     assert_eq!(history.status.len(), 4);
+
+    // Fehlt das Ende einer Erkrankung, bekommt sie nicht den jetzigen Wert der
+    // nächsten.
+    let mut history = History::default();
+    history.apply_status(StatusEvent {
+        at: at(0, 9, 0),
+        agent: AgentId(1),
+        kind: started("cold", 0.4, StatusSource::Test),
+    });
+    let runs = |since| {
+        let live = effects("cold", since, 0.9, false);
+        let agent = &history.agents[&AgentId(1)];
+        let [series] = status_series(agent, &registry, 0, at(0, 11, 0), Some(&live))
+            .try_into()
+            .unwrap();
+        series.runs
+    };
+    assert_eq!(runs(at(0, 10, 0)), [vec![(540.0, 40.0)]]);
+    assert_eq!(runs(at(0, 9, 0)), [vec![(540.0, 40.0), (660.0, 90.0)]]);
+}
+
+/// Lief ein Effekt schon vor der Aufzeichnung, wie nach dem Laden, beginnt seine
+/// Spanne mit dem ersten Rasterwert.
+#[test]
+fn status_from_before_the_recording_is_shown() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    sim.run_until(at(0, 9, 3), true);
+    let id = *sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .keys()
+        .next()
+        .unwrap();
+    assert!(sim.set_status_for_test(id, "cold", 0.5));
+    // Der Beginn ist kein Ereignis dieser Aufzeichnung.
+    sim.drain_status_events();
+    let mut history = History::start(&mut sim);
+    assert_eq!(history.status, []);
+    history.advance(&mut sim, at(0, 9, 30));
+
+    let agent = &history.agents[&id];
+    let [span] = agent.status.as_slice() else {
+        panic!("{:#?}", agent.status);
+    };
+    assert_eq!((span.since, span.end), (at(0, 9, 3), None));
+    let times: Vec<_> = span.samples.iter().map(|&(at, _)| at).collect();
+    assert_eq!(times, [at(0, 9, 10), at(0, 9, 20), at(0, 9, 30)]);
 }
 
 /// Wer weggezogen ist, behält Namen, Wohnung und Verlauf bis zu diesem
@@ -357,6 +420,13 @@ fn departed_resident_keeps_his_history() {
     let day = gone.left.day();
     let now = agent.until(sim.now());
     assert_eq!((day, now), (0, left));
+    assert_eq!(day_for_agent(&history, id, None), Some(0));
+    assert_eq!(day_for_agent(&history, id, Some(1)), Some(0));
+    // Bei allen anderen bleibt der gewählte Tag.
+    let other = *history.agents.keys().find(|&&other| other != id).unwrap();
+    for shown in [None, Some(1)] {
+        assert_eq!(day_for_agent(&history, other, shown), shown);
+    }
 
     let [span] = agent.status.as_slice() else {
         panic!("{:#?}", agent.status);
@@ -375,7 +445,10 @@ fn departed_resident_keeps_his_history() {
     assert_eq!(gantt.tasks.last().unwrap().end_minute, 1120.0);
     let tip = task_tooltip(open, &sim, now);
     assert!(tip.contains("18:20–18:40 (20 min)"), "{tip}");
-    assert!(gantt_day(None, &agent.tasks, 1, now).tasks.is_empty());
+    // Den Plan für morgen gab es schon, gelebt hat er ihn nicht.
+    assert!(agent.plans.contains_key(&1));
+    let tomorrow = gantt_day(agent.plans.get(&1), &agent.tasks, 1, now);
+    assert_eq!(tomorrow, GanttDay::default());
     assert!(day_summary(agent, day, now).decisions > 0);
     assert!(!need_series(&agent.needs, day).is_empty());
     look_at_everything(&sim, &registry, &history);
@@ -405,10 +478,10 @@ fn cold_belongs_to_the_home() {
     let room = &sim.world().resource::<PlaceIndex>().meta(shop).unwrap().key;
 
     let since = at(0, 9, 0);
-    let lost = StatusEventKind::WageLost {
+    let lost = |days, cents| StatusEventKind::WageLost {
         week: 1,
-        days: 2,
-        amount: Money::from_cents(16_000),
+        days,
+        amount: Money::from_cents(cents),
     };
     for (time, kind) in [
         (since, started("cold", 0.4, StatusSource::Cold(shop))),
@@ -425,7 +498,8 @@ fn cold_belongs_to_the_home() {
         ),
         (at(1, 7, 0), ended("exhaustion", at(0, 10, 0))),
         (at(2, 9, 0), ended("cold", since)),
-        (at(7, 8, 0), lost),
+        (at(7, 8, 0), lost(2, 16_000)),
+        (at(7, 8, 1), lost(1, 8_000)),
     ] {
         history.apply_status(StatusEvent {
             at: time,
@@ -433,6 +507,19 @@ fn cold_belongs_to_the_home() {
             kind,
         });
     }
+    // Im selben Tick wie der Ausbruch eine Mahnung.
+    let contracts = sim.contracts().active.values();
+    let contract = contracts
+        .map(|c| (UnitRef::Unit(c.unit.clone()), c.id))
+        .find_map(|(unit, id)| (unit == home).then_some(id))
+        .unwrap();
+    history.rent.push(RentEvent {
+        at: since,
+        contract,
+        kind: RentEventKind::Reminder {
+            arrears: Money::from_cents(100),
+        },
+    });
     let chain = |unit| chain_rows(&sim, &registry, &history, unit, 0..8);
     let ill = |rows: Vec<crate::buildings::ChainRow>| -> Vec<_> {
         rows.into_iter()
@@ -462,12 +549,22 @@ fn cold_belongs_to_the_home() {
             ChainKind::Illness,
             format!("{name} fehlt Lohn: 160,00 € für 2 Schichten"),
         ),
+        (
+            at(7, 8, 1),
+            ChainKind::Illness,
+            format!("{name} fehlt Lohn: 80,00 € für 1 Schicht"),
+        ),
     ];
     let shown: Vec<_> = at_home
         .iter()
         .map(|r| (r.at, r.kind, r.text.clone()))
         .collect();
     assert_eq!(shown, expected);
+    // Im selben Tick steht die Miete vor der Erkältung.
+    let mut same_tick = chain(Some(&home));
+    same_tick.retain(|r| r.at == since);
+    let kinds: Vec<_> = same_tick.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, [ChainKind::Dunning, ChainKind::Illness]);
     assert_eq!(ill(chain(Some(&bakery))), []);
     // Die Kette der Wohnung ist ein Ausschnitt der ganzen, und jede Zeile steht
     // dort genau einmal.
