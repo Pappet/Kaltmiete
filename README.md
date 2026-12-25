@@ -12,15 +12,15 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das
-Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
-Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
-Betriebe, Haushalt/Tafel, Mängel, Mietverträge und die Zufriedenheit der Mieter
-umgesetzt; Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das Headless-Viertel
+(M1) läuft mit 30 Bewohnern; offen sind dort die Monitor-Abnahme (#16) und das
+Tracy-Profiling (#42). In M2 sind Einkauf, Betriebe, Haushalt/Tafel, Mängel,
+Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umgesetzt;
+Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
-Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
-„Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
-[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
+Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie „Bäcker-Morgen“
+(3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
+Fortschritt: [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
 
