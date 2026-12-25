@@ -1,9 +1,12 @@
 //! Die echten Szenarien aus `scenarios/`, mit Aufzeichnung und allen Ansichten.
 
 use crate::buildings::{
-    ChainKind, UnitRef, chain_rows, coldest_room, defect_rows_named, temp_chart, unit_rows,
+    ChainKind, ChainRow, TempLevel, UnitRef, chain_rows, coldest_room, defect_rows_named,
+    temp_chart, unit_rows,
 };
-use crate::contracts::{ContractRow, NoticeBy, SatisfactionState, contracts_view, tenancy};
+use crate::contracts::{
+    ContractRow, NoticeBy, SatisfactionState, contracts_view, satisfaction_rules, tenancy,
+};
 use crate::economy::{Scope, economy_view};
 use crate::history::History;
 use crate::setup::build_world;
@@ -11,11 +14,11 @@ use crate::views::{
     agent_detail, agent_rows, day_summary, departed, gantt_day, inventory_overview, known_name,
     need_series, status_series, task_tooltip,
 };
-use crate::warnings::{conditions, warning_rows};
+use crate::warnings::{Subject, WarningKind, WarningRow, conditions, warning_rows};
 use city_content::{Registry, ScenarioDef};
 use city_core::{Money, SimTime};
 use city_sim::maintenance::UnitKey;
-use city_sim::{DunningStage, EndCause, RentEventKind, SimWorld};
+use city_sim::{DunningStage, EndCause, RentEventKind, SimWorld, object_id};
 use std::path::PathBuf;
 
 /// Welt aus `scenarios/<name>.ron`.
@@ -149,15 +152,9 @@ fn insolvent_tenant_goes_through_all_stages() {
     assert_eq!((gone.left, &gone.name), (Some(at(28)), name));
 
     // Dieselben Zeiten in der Kette der Einheit, jede Stufe genau einmal.
-    let flat = UnitRef::Unit(UnitKey(FLAT.into()));
-    let chain = chain_rows(&sim, &registry, &history, Some(&flat), 0..29);
+    let chain = chain_rows(&sim, &registry, &history, Some(&unit(FLAT)), 0..29);
     assert!(chain.is_sorted_by_key(|r| r.at));
-    let times = |kind: ChainKind, text: &str| -> Vec<SimTime> {
-        let hits = chain
-            .iter()
-            .filter(|r| r.kind == kind && r.text.contains(text));
-        hits.map(|r| r.at).collect()
-    };
+    let times = |kind: ChainKind, text: &str| times(&chain, kind, &[text]);
     let unpaid = times(ChainKind::Rent, "0,00 € von");
     assert_eq!(unpaid.first(), Some(&at(7)), "{chain:#?}");
     for (kind, text, day) in [
@@ -182,4 +179,221 @@ fn insolvent_tenant_goes_through_all_stages() {
     assert_eq!(owner.deposits_kept, end.from_deposit);
     assert!(owner.deposits_kept.is_positive());
     assert_eq!(owner.other, Money::ZERO);
+}
+
+fn unit(key: &str) -> UnitRef {
+    UnitRef::Unit(UnitKey(key.into()))
+}
+
+/// Zeiten der Zeilen dieser Art, deren Text alle Teile enthält.
+fn times(chain: &[ChainRow], kind: ChainKind, parts: &[&str]) -> Vec<SimTime> {
+    let hits = chain
+        .iter()
+        .filter(|r| r.kind == kind && parts.iter().all(|part| r.text.contains(part)));
+    hits.map(|r| r.at).collect()
+}
+
+/// „Heizungsausfall“: Ausfall, Auskühlung, Meldung, Erkältung, Krankmeldung,
+/// Reparatur, Genesung und Lohnausfall stehen in der Kette der Wohnung. Geprüft
+/// werden Paare aus Ursache und Wirkung; die Meldung liegt zum Beispiel vor der
+/// Auskühlung.
+#[test]
+fn heating_failure_chain_with_cold() {
+    /// Ende des Szenarios.
+    const DAYS: u64 = 9;
+    let (registry, mut sim) = scenario("heizungsausfall");
+    let (_, mut plain) = scenario("heizungsausfall");
+    let mut history = History::start(&mut sim);
+    let flat = unit("mini/c_flat_1");
+    let ill =
+        |chain: &[ChainRow], name: &str| times(chain, ChainKind::Illness, &[name, "erkältet"]);
+    let well = |chain: &[ChainRow], name: &str| times(chain, ChainKind::Recovery, &[name]);
+
+    let mut seen_sick = false;
+    let mut chain = Vec::new();
+    for day in 1..=DAYS {
+        let end = SimTime::at(day, 0, 0);
+        advance_and_look((&registry, &mut sim, &mut history), &mut plain, end);
+        chain = chain_rows(&sim, &registry, &history, Some(&flat), 0..day);
+        // Bewohnerliste und Kette sagen dasselbe.
+        for row in agent_rows(&sim, &registry) {
+            let home = history.agents[&row.id].home.as_ref();
+            if home.map(|h| UnitRef::Unit(h.unit.clone())) != Some(flat.clone()) {
+                continue;
+            }
+            let running = ill(&chain, &row.name).len() - well(&chain, &row.name).len();
+            let shown = row.status.iter().filter(|s| s.id == "cold").count();
+            assert_eq!(shown, running, "{} {end}: {chain:#?}", row.name);
+            let notes = times(&chain, ChainKind::Illness, &[&row.name, "meldet sich"]);
+            assert!(!row.sick || !notes.is_empty(), "{} {end}", row.name);
+            seen_sick |= row.sick;
+        }
+        let colds = times(&chain, ChainKind::Illness, &["erkältet"]).len();
+        let healthy = colds > 0 && colds == times(&chain, ChainKind::Recovery, &[]).len();
+        let unpaid = times(&chain, ChainKind::Illness, &["fehlt Lohn"]);
+        if healthy && !unpaid.is_empty() {
+            break;
+        }
+    }
+    assert!(seen_sick, "niemand als krankgemeldet gezeigt");
+
+    let first = |kind: ChainKind, parts: &[&str]| -> SimTime {
+        let at = times(&chain, kind, parts).first().copied();
+        at.unwrap_or_else(|| panic!("{parts:?} fehlt: {chain:#?}"))
+    };
+    let radiator = "c_flat_1_radiator";
+    let failure = first(ChainKind::Failure, &[radiator, "ab Start kaputt"]);
+    let report = first(ChainKind::Report, &[radiator]);
+    let order = first(ChainKind::Order, &[radiator, "vergeben"]);
+    let repair = first(ChainKind::Repair, &[radiator]);
+    let cold = first(ChainKind::Cooling(TempLevel::Cold), &["unter 16 °C"]);
+    let warm = times(&chain, ChainKind::Warming(TempLevel::Warm), &["18 °C"]);
+    let outbreak = first(ChainKind::Illness, &["erkältet"]);
+    assert!(failure < cold && cold < repair, "{chain:#?}");
+    assert!(failure < report && report < order, "{chain:#?}");
+    assert!(order < repair, "{chain:#?}");
+    assert!(warm.iter().any(|&at| repair < at), "{chain:#?}");
+    assert!(cold < outbreak && outbreak < repair, "{chain:#?}");
+
+    // Je Bewohner: Jede Erkältung endet, und jede Krankmeldung fällt in eine.
+    let (mut noted, mut starts) = (0, 0);
+    for agent in history.agents.values() {
+        let name = agent.name.as_str();
+        let (from, to) = (ill(&chain, name), well(&chain, name));
+        if from.is_empty() {
+            continue;
+        }
+        let spans: Vec<_> = agent.status.iter().filter(|s| s.status == "cold").collect();
+        assert_eq!(from, spans.iter().map(|s| s.since).collect::<Vec<_>>());
+        let ends: Vec<_> = spans.iter().filter_map(|s| s.end).collect();
+        assert_eq!(to, ends, "{name}: {chain:#?}");
+        assert_eq!(from.len(), to.len(), "{name}: {chain:#?}");
+        let within = |at: SimTime| from.iter().zip(&to).any(|(&a, &b)| a < at && at < b);
+        let notes = times(&chain, ChainKind::Illness, &[name, "meldet sich"]);
+        assert!(notes.iter().all(|&at| within(at)), "{name}: {chain:#?}");
+        // Wer Schichten verpasst hat, dem fehlt danach Lohn.
+        for lost in times(&chain, ChainKind::Illness, &[name, "fehlt Lohn"]) {
+            assert!(notes.iter().any(|&at| at < lost), "{name}: {chain:#?}");
+            noted += 1;
+        }
+        starts += from.len();
+    }
+    assert!(noted > 0, "kein Lohnausfall: {chain:#?}");
+    // Alle Erkältungen gehören Bewohnern dieser Wohnung und kommen von dort.
+    let here = times(&chain, ChainKind::Illness, &["(Kälte in c_flat_1"]);
+    assert_eq!(here.len(), starts, "{chain:#?}");
+}
+
+/// „Vernachlässigter Mangel“, Abnahme #60: Die Warnung kommt nach 72 Stunden,
+/// also ab dem vierten Tag. Danach kündigt der Mieter und zieht aus; Termine
+/// nennt der Vertrag. Alle Namen und Verläufe bleiben danach stehen.
+#[test]
+fn neglected_scenario_warns_from_day_four() {
+    const FLAT: &str = "mini/c_flat_1";
+    let (registry, mut sim) = scenario("vernachlaessigter_mangel");
+    let (_, mut plain) = scenario("vernachlaessigter_mangel");
+    let mut history = History::start(&mut sim);
+    let flat = unit(FLAT);
+    let mut see = |sim: &mut SimWorld, history: &mut History, end: SimTime| {
+        advance_and_look((&registry, sim, history), &mut plain, end);
+    };
+    let old_defects = |sim: &SimWorld, history: &History| -> Vec<WarningRow> {
+        let mut rows = warning_rows(sim, &registry, &history.warnings, None);
+        rows.retain(|r| r.kind == WarningKind::OldDefect);
+        rows
+    };
+    let chain = |sim: &SimWorld, history: &History| {
+        chain_rows(sim, &registry, history, Some(&flat), 0..sim.now().day() + 1)
+    };
+
+    see(&mut sim, &mut history, SimTime::at(3, 0, 0));
+    assert_eq!(old_defects(&sim, &history), []);
+    let raised = SimTime::at(3, 0, 10);
+    see(&mut sim, &mut history, raised);
+    let warnings = old_defects(&sim, &history);
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:#?}");
+    };
+    let radiator = Subject::Object(object_id("mini", "c_flat_1_radiator"));
+    assert_eq!(warning.subject, radiator);
+    assert_eq!((warning.since, warning.raised), (SimTime::ZERO, raised));
+    assert_eq!((warning.ended, warning.unit.as_ref()), (None, Some(&flat)));
+
+    // Tag für Tag bis zur Kündigung.
+    let (row, notice) = loop {
+        let view = contracts_view(&sim, &registry, &history);
+        let row = view.active.into_iter().find(|r| r.unit.0 == FLAT).unwrap();
+        if let Some(notice) = row.notice {
+            break (row, notice);
+        }
+        let next = SimTime::at(sim.now().day() + 1, 12, 0);
+        assert!(next.day() < 21, "keine Kündigung: {row:#?}");
+        see(&mut sim, &mut history, next);
+    };
+    assert_eq!(notice.by, NoticeBy::Tenant);
+    assert!(raised < notice.at && notice.at < notice.moves_out_at);
+    assert!(row.last_charge.unwrap().reduction.is_positive());
+    let before = tenancy(&sim, &registry, &history, &flat).unwrap();
+    let SatisfactionState::Rated {
+        value_milli,
+        low_days,
+        ..
+    } = before.satisfaction
+    else {
+        panic!("{before:#?}");
+    };
+    let rules = satisfaction_rules(&sim);
+    assert!(value_milli < rules.notice_below * 1000, "{before:#?}");
+    assert!(low_days >= rules.notice_after_days, "{before:#?}");
+    let report = |chain: &[ChainRow]| -> ChainRow {
+        let row = chain.iter().find(|r| r.kind == ChainKind::Report);
+        row.unwrap_or_else(|| panic!("keine Meldung: {chain:#?}"))
+            .clone()
+    };
+    let reported = report(&chain(&sim, &history));
+    assert!(row.tenants.iter().all(|(_, _, here)| *here));
+    let by_tenant = |(_, name, _): &(_, String, _)| reported.text.contains(name.as_str());
+    assert!(row.tenants.iter().any(by_tenant), "{}", reported.text);
+
+    // Nach dem Auszug und einen Tag später, wenn niemand mehr da ist.
+    let out = notice.moves_out_at;
+    for end in [
+        out + 10 * SimTime::TICKS_PER_MINUTE,
+        out + SimTime::TICKS_PER_DAY,
+    ] {
+        see(&mut sim, &mut history, end);
+        let view = contracts_view(&sim, &registry, &history);
+        assert!(view.active.iter().all(|r| r.unit.0 != FLAT));
+        let gone = view.ended.iter().find(|r| r.unit.0 == FLAT).unwrap();
+        let ended = gone.end.unwrap();
+        assert_eq!((ended.at, ended.cause), (out, EndCause::TenantNotice));
+        let names = |row: &ContractRow, here| {
+            let names = row.tenants.iter().map(|t| (t.0, t.1.clone(), here));
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(gone.tenants, names(&row, false));
+        let after = tenancy(&sim, &registry, &history, &flat).unwrap();
+        assert_eq!(after.satisfaction, SatisfactionState::Ended);
+
+        let chain = chain(&sim, &history);
+        assert_eq!(report(&chain), reported);
+        let by_tenant = times(&chain, ChainKind::Notice, &["durch den Mieter"]);
+        assert_eq!(by_tenant, [notice.at], "{chain:#?}");
+        assert!(!times(&chain, ChainKind::Rent, &["gemindert"]).is_empty());
+        let mut parts = vec!["ausgezogen"];
+        parts.extend(row.tenants.iter().map(|(_, name, _)| name.as_str()));
+        let moved = times(&chain, ChainKind::MoveOut, &parts);
+        assert_eq!(moved, [out], "{chain:#?}");
+        for (id, name, _) in &row.tenants {
+            let gone = departed(&history, *id).unwrap();
+            assert_eq!((&gone.name, gone.left), (name, out));
+            assert_eq!(gone.unit, Some(UnitKey(FLAT.into())));
+            assert!(history.agents[id].status.iter().all(|s| s.end.is_some()));
+        }
+        // Der Mangel bleibt offen, die Warnung dieselbe.
+        let mut warnings = old_defects(&sim, &history);
+        warnings.retain(|r| r.subject == radiator);
+        assert_eq!(warnings.len(), 1, "{warnings:#?}");
+        assert_eq!((warnings[0].raised, warnings[0].ended), (raised, None));
+    }
 }

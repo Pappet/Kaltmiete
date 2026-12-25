@@ -327,8 +327,8 @@ fn history_is_complete_beyond_the_ring_buffer() {
 
 /// Der Monitor beobachtet nur: gleicher Hash wie ein Lauf ohne Monitor, auch
 /// über einen Zahltag, mit Mängeln, mit einer Warnung und mit allen Ansichten
-/// nach jedem Abschnitt. Den Lauf mit einem alten Mangel vergleicht
-/// `neglected_defect_warns_from_day_four`.
+/// nach jedem Abschnitt. Läufe mit altem Mangel, Kündigung, Auszug und
+/// Erkältung vergleichen die Tests in `scenarios`.
 #[test]
 fn monitor_does_not_change_the_simulation() {
     let (registry, mut watched) = buildings::broken_heating(1, None);
@@ -367,6 +367,8 @@ fn monitor_does_not_change_the_simulation() {
         );
         conditions(&watched, &history);
         warning_rows(&watched, &registry, &history.warnings, None);
+        // Dazu jede Einheit und jeder Bewohner mit Verlauf und Tagesablauf.
+        scenarios::look_at_everything(&watched, &registry, &history);
         plain.run_until(end, true);
         assert_eq!(watched.state_hash(), plain.state_hash(), "{end}");
         // Ein zweiter Mangel mitten im Lauf, in beiden Welten.
