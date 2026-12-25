@@ -53,8 +53,9 @@ Randbedingungen:
   - `Wait(until, timeout)`;
   - `FirstOf([…])`;
   - `SubTask(task, pass)`.
-- Seit Notiz 0046 kommen dazu: die Quellen `FrontOf` und `CarriedGoods`, die
-  Bedingung `MoneyAtLeast` und der Schritt `WeightedOf`.
+- Seit Notiz 0046 kommen dazu: die Quellen `FrontOf`, `CarriedGoods` und
+  `LeastRecentlyVisitedPlace`, die Bedingung `MoneyAtLeast` und der Schritt
+  `WeightedOf`.
 - Bindings werden als Zeichenkette `"$name"` gelesen.
 - Ladeprüfungen:
   - Jedes Binding ist gesetzt, bevor es gelesen wird. Nach `FirstOf` zählen
