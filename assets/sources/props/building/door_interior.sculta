@@ -1,15 +1,17 @@
 # Zimmertür (props/building/door_interior.glb)
 # Kaltmiete Basic Asset – Schlichtes, glattes Türblatt (0,90×0,04×2,05 m exakt), Boden bei z = 0.
-# Nur Türblatt ohne Rahmen, mittig um x = 0. Klinken ragen beidseitig über die Tiefe hinaus.
+# Nur Türblatt ohne Rahmen, mittig um x = 0.
+# Klinken ragen beidseitig 3 cm über die Tiefe hinaus: Offen bleibt das Blatt damit in dem
+# Feld vor der Tür, das frei von Möbeln ist (0,5 m neben der Mitte).
 # Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn sitzt die Klinke rechts (+X).
 
 w = 0.90
 d = 0.04
 h = 2.05
 
-# Schlichtes glattes Türblatt mit minimaler Kantenfase
+# Schlichtes glattes Türblatt in Buche, damit es sich von der weißen Wand abhebt
 door_leaf = box(w, d, h, z0=0)
-  | mat("door_white", color=(0.88, 0.87, 0.84), roughness=0.50)
+  | mat("door_beech", color=(0.78, 0.62, 0.44), roughness=0.50)
 
 # Moderne Rosetten-Garnitur in Chrom rechts (+X)
 hx = 0.375
@@ -17,13 +19,13 @@ hz = 1.03
 
 def handle_side(sign) = union([
     # Drückerrosette
-    cyl(0.026, 0.008, segs=16, axis=y, at=(hx, sign * (d/2 + 0.003), hz)),
+    cyl(0.026, 0.008, segs=12, axis=y, at=(hx, sign * (d/2 + 0.003), hz)),
     # Schlüsselrosette
-    cyl(0.024, 0.008, segs=16, axis=y, at=(hx, sign * (d/2 + 0.003), hz - 0.072)),
+    cyl(0.024, 0.008, segs=12, axis=y, at=(hx, sign * (d/2 + 0.003), hz - 0.072)),
     # Hals
-    cyl(0.010, 0.044, segs=12, axis=y, at=(hx, sign * (d/2 + 0.024), hz)),
+    cyl(0.010, 0.022, segs=6, axis=y, at=(hx, sign * (d/2 + 0.013), hz)),
     # Drücker zeigt nach innen (-X)
-    box(0.118, 0.018, 0.016, at=(hx - 0.052, sign * (d/2 + 0.048), hz)) | bevel(all, 0.005, segs=1),
+    box(0.118, 0.014, 0.016, at=(hx - 0.052, sign * (d/2 + 0.023), hz)) | bevel(all, 0.005, segs=1),
 ])
 
 hardware = union([handle_side(-1), handle_side(1)])
