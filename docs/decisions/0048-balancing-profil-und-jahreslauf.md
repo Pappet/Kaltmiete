@@ -117,7 +117,7 @@ Ein rotes Band ist kein Grund, es zu weiten, solange Schritt 3 offen ist.
 
 | Zufluss | | Abfluss | |
 | --- | ---: | --- | ---: |
-| Löhne der Pendler | 7.640 | Großhandel | 1.229 |
+| Löhne von außen (Pendler, Handwerker) | 7.640 | Großhandel | 1.229 |
 | Laufkundschaft | 3.336 | Nebenkosten | 312 |
 | Renten | 2.240 | Pfand | 63 |
 | Wohnkostenanteil | 316 | | |
@@ -199,7 +199,7 @@ bleibt die 3.
   | sein Vermieter repariert nie | 12 von 12, Tag 19 | nichts | 3 bis 6 |
   | alle Eigentümer starten mit 0 € | 12 von 12, Tag 19 | nichts | 2 bis 6 |
 
-  In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er zahlt. Ohne die kaputte
+  In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er reparieren lässt, sobald er Geld hat. Ohne die kaputte
   Heizung verliert er keinen. Kein Umbau in M2, eigenes Issue.
 - **Reaktion über 72 Stunden bleibt denkbar:** freitags gemeldet, 24 Stunden Frist, sonntags
   keine Arbeit. Gemessen sind höchstens 53 Stunden, in der Vorstudie einmal 73,4. Das wäre
