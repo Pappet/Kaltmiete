@@ -25,10 +25,11 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
-use super::{Invalid, SceneResult, SceneView};
+use super::{Invalid, SceneResult, SceneView, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::frames::FrameTimes;
+use crate::furniture::Furniture;
 use crate::models::ModelSet;
 use crate::player::Player;
 
@@ -404,7 +405,8 @@ fn drive(
     time: Res<Time<Real>>,
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
-    (adapter, models): (Option<Res<RenderAdapterInfo>>, Res<ModelSet>),
+    adapter: Option<Res<RenderAdapterInfo>>,
+    (models, furniture): (Res<ModelSet>, Option<Res<Furniture>>),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -444,7 +446,11 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
-    result.models = models.count();
+    result.models = models.count().map(|(loaded, wanted)| ShownModels {
+        loaded,
+        wanted,
+        triangles: furniture.map_or(0, |f| models.triangles(&f.0)),
+    });
     if let Some(info) = adapter {
         result.gpu.clone_from(&info.name);
         result.driver = format!("{} {}", info.driver, info.driver_info);
@@ -948,6 +954,8 @@ mod tests {
         #[derive(Resource, Default)]
         struct Paused(Vec<bool>);
         let (mut app, out) = plugin_app("ganz");
+        let registry = crate::walk_tests::registry();
+        app.insert_resource(ModelSet::load(&registry, "/gibt/es/nicht".as_ref()));
         app.init_resource::<Paused>().add_systems(
             Update,
             |mut seen: ResMut<Paused>, mut clock: ResMut<Clockwork>| {
@@ -998,6 +1006,8 @@ mod tests {
         assert_eq!((r.lod0_mean, r.dropped, r.refused), (7.0, 40, 4));
         assert_eq!((r.width, r.height), SIZE);
         assert_eq!((r.unfocused, r.invalid), (false, None));
+        let models = r.models.unwrap();
+        assert!(models.loaded == 0 && models.wanted > 0);
     }
 
     fn press(app: &mut App, key: KeyCode) {

@@ -116,6 +116,14 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
         .map(|(content, sim, def, _)| (content, sim, def))
 }
 
+/// Modelle nach `--kaesten` und `--assets`.
+fn read_models(args: &Args, registry: &Registry) -> ModelSet {
+    match args.boxes {
+        true => ModelSet::default(),
+        false => ModelSet::load(registry, &data_dir(&args.assets, "assets")),
+    }
+}
+
 /// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
 fn load_with(
     args: &Args,
@@ -270,17 +278,14 @@ fn main() -> ExitCode {
         Some(s) => s.shots[0].at,
         None => measure::run::load_time(&args),
     };
-    let models = |registry: &Registry| match args.boxes {
-        true => ModelSet::default(),
-        false => ModelSet::load(registry, &data_dir(&args.assets, "assets")),
-    };
-    let (content, mut sim, scenario, models) = match load_with(&args, start, models) {
-        Ok(x) => x,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
+    let (content, mut sim, scenario, models) =
+        match load_with(&args, start, |r| read_models(&args, r)) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        };
     if let Some(Err(e)) = series.as_ref().map(|s| raise_to_lod0(&mut sim, &s.lod0)) {
         eprintln!("--shots, {e}");
         return ExitCode::from(2);

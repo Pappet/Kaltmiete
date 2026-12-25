@@ -4,7 +4,13 @@ use super::*;
 use city_graybox::Side;
 use serde_json::{Value, json};
 
+use crate::args;
+use crate::bridge::Content;
+use crate::furniture::Furniture;
+use crate::light::tests::town_with;
 use crate::walk_tests::registry;
+use city_core::{SimTime, TimeScale};
+use city_scene::Posture;
 
 /// Teil eines Test-GLB: ein Quader.
 struct Block {
@@ -161,6 +167,7 @@ fn liest_knoten_und_oberflaechen() {
     assert_eq!(triangles.sum::<usize>(), 36);
     let hull = Model {
         parts: vec![model.parts[0].clone()],
+        shadow: Shadow::default(),
     }
     .hull();
     assert!(
@@ -210,7 +217,11 @@ fn defekte_glbs() {
     assert!(Model::read(b"kein GLB, sondern Text").is_err());
 
     type Break = fn(&mut Value, &mut Vec<u8>);
-    let cases: [(&str, Break); 12] = [
+    let cases: [(&str, Break); 13] = [
+        // Daran bricht die Crate `gltf` mit einer Panik ab.
+        ("kein lesbares GLB", |j, _| {
+            j["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(99);
+        }),
         ("reichen über den Puffer", |j, _| {
             j["accessors"][0]["count"] = json!(25);
         }),
@@ -328,14 +339,22 @@ fn modelle_decken_ihre_grundflaeche() {
         let [batch] = &merge(&one, &set, &light)[..] else {
             panic!("{}", p.object);
         };
-        let points = || batch.positions.iter().copied().map(Vec3::from);
-        let (min, max) = (points().reduce(Vec3::min), points().reduce(Vec3::max));
+        let points: Vec<Vec3> = batch.positions.iter().copied().map(Vec3::from).collect();
         let b = furn.boxes.iter().find(|b| b.object == p.object).unwrap();
-        for (got, want) in [(min, b.min_mm), (max, b.max_mm)] {
-            let off = got.unwrap() - Vec3::from(want.map(mm_to_meters));
-            assert!(off.abs().max_element() < 0.0015, "{}: {off}", p.object);
+        let level = (p.building.as_deref(), p.floor);
+        let shadows = merge_shadows(&one, &set);
+        assert!(shadows.keys().eq([&level]));
+        // Der Schatten eines Quaders ist genau dieser Quader.
+        assert_eq!(shadows[&level].triangles.len(), 12);
+        for points in [&points, &shadows[&level].positions] {
+            let points = || points.iter().copied();
+            let (min, max) = (points().reduce(Vec3::min), points().reduce(Vec3::max));
+            for (got, want) in [(min, b.min_mm), (max, b.max_mm)] {
+                let off = got.unwrap() - Vec3::from(want.map(mm_to_meters));
+                assert!(off.abs().max_element() < 0.0015, "{}: {off}", p.object);
+            }
         }
-        assert_eq!((&batch.building, batch.floor), (&p.building, p.floor));
+        assert_eq!((batch.building.as_deref(), batch.floor), level);
         turns.insert(p.pose.rot);
     }
     assert_eq!(turns.len(), 4);
@@ -397,7 +416,8 @@ fn licht_je_raum_und_richtung() {
     }
 }
 
-/// Gleiche Oberflächen fallen zusammen, Glas bleibt getrennt und wirft keinen Schatten.
+/// Gleiche Oberflächen fallen zusammen, Glas bleibt getrennt. Schatten wirft je Stockwerk
+/// nur eine eigene Form, die die Kamera nicht sieht.
 /// Modelle folgen Schnitt und Taste `M` wie Kästen.
 #[test]
 fn meshes_folgen_schnitt_und_taste() {
@@ -444,23 +464,35 @@ fn meshes_folgen_schnitt_und_taste() {
         .filter(|p| p.footprint.is_some())
         .map(|p| (&p.building, p.floor))
         .collect();
-    assert_eq!(meshes.len(), 3 * levels.len());
-    assert_eq!(materials.len(), 3, "ein Material je Oberfläche");
+    assert_eq!(meshes.len(), (3 + 1) * levels.len());
+    assert_eq!(materials.len(), 3 + 1, "je Oberfläche und für die Schatten");
+    let world = app.world_mut();
+    let mut items = world.query::<(&FurnitureItem, &Visibility)>();
+    for (item, visible) in items.iter(world) {
+        assert_eq!(*visible, view.visibility(&cut, item), "schon beim Anlegen");
+    }
 
     let state = |app: &mut App| {
         app.update();
         let world = app.world_mut();
-        let mut items = world.query::<(&FurnitureItem, &Visibility, Has<NotShadowCaster>)>();
+        let mut items = world.query::<(
+            &FurnitureItem,
+            &Visibility,
+            Has<NotShadowCaster>,
+            Option<&RenderLayers>,
+        )>();
         let mut shown = std::collections::BTreeSet::new();
-        let mut no_shadow = 0;
-        for (item, visible, clear) in items.iter(world) {
-            no_shadow += usize::from(clear);
+        let mut casters = 0;
+        for (item, visible, no_shadow, layers) in items.iter(world) {
+            casters += usize::from(!no_shadow);
+            let hidden = RenderLayers::layer(SHADOW_LAYER);
+            assert_eq!(layers, (!no_shadow).then_some(&hidden));
             if *visible != Visibility::Hidden {
                 shown.insert(item.floor);
                 assert!(item.building.is_none() || item.floor <= 0);
             }
         }
-        assert_eq!(no_shadow, levels.len());
+        assert_eq!(casters, levels.len());
         shown.len()
     };
     let first = state(&mut app);
@@ -497,6 +529,140 @@ fn material_im_raumlicht() {
     };
     assert_eq!(glass.material(&map).alpha_mode, AlphaMode::Blend);
     assert_ne!(glass.key(), plain.key());
+    let metal = Surface {
+        metallic: 0.75,
+        double_sided: true,
+        ..plain
+    };
+    let material = metal.material(&map);
+    assert_eq!(
+        (material.metallic, material.perceptual_roughness),
+        (0.75, 0.75)
+    );
+    assert!(material.double_sided && material.cull_mode.is_none());
+    assert!(plain.material(&map).cull_mode.is_some());
+}
+
+/// Ein Teil aus einem Mesh von Bevy.
+fn part_of(mesh: &Mesh, surface: Surface) -> Part {
+    let vectors = |id| -> Vec<Vec3> {
+        let values = mesh.attribute(id).unwrap().as_float3().unwrap();
+        values.iter().copied().map(Vec3::from).collect()
+    };
+    let indices: Vec<u32> = mesh.indices().unwrap().iter().map(|i| i as u32).collect();
+    Part {
+        surface,
+        positions: vectors(Mesh::ATTRIBUTE_POSITION),
+        normals: vectors(Mesh::ATTRIBUTE_NORMAL),
+        triangles: indices.as_chunks::<3>().0.to_vec(),
+    }
+}
+
+/// Die Schattenform ist gröber und liegt im Modell, sonst verdunkelte sie es. Dünnes und
+/// Glas werfen keinen Schatten.
+#[test]
+fn schattenform_ist_grob_und_liegt_innen() {
+    let surface = Surface {
+        color: [1.0; 4],
+        metallic: 0.0,
+        roughness: 0.5,
+        glow: [0.0; 3],
+        see_through: false,
+        double_sided: false,
+    };
+    let ball = part_of(&Sphere::new(0.3).mesh().uv(64, 32), surface);
+    let shadow = Shadow::of(std::slice::from_ref(&ball));
+    let (fine, coarse) = (ball.triangles.len(), shadow.triangles.len());
+    assert!(coarse > 100 && 2 * coarse < fine, "{coarse} statt {fine}");
+    for p in &shadow.positions {
+        let r = p.length();
+        assert!(r < 0.3 + 1e-4 && r > 0.3 - SHADOW_GRID / 2.0, "{r}");
+    }
+    let glass = Surface {
+        see_through: true,
+        ..surface
+    };
+    let rod = Cylinder::new(0.01, 0.8).mesh().build();
+    let rod = rod.translated_by(Vec3::splat(0.025));
+    for part in [
+        part_of(&rod, surface),
+        Part {
+            surface: glass,
+            ..ball
+        },
+    ] {
+        assert!(Shadow::of(&[part]).triangles.is_empty());
+    }
+}
+
+/// Bett mit Matratze in 0,5 m und Kopfteil bis 0,92 m.
+fn bed() -> Vec<u8> {
+    glb(&[
+        block([-0.58, 0.0, -1.015], [0.58, 0.5, 1.015], 0),
+        block([-0.58, 0.5, -1.015], [0.58, 0.92, -0.95], 0),
+    ])
+}
+
+/// Die ganze Ansicht, wie `main` sie aufbaut: Jedes Möbel ist genau einmal gezeichnet,
+/// als Modell oder als Kasten, und wer im Bett liegt, liegt auf der Matratze.
+#[test]
+fn ansicht_zeigt_modell_oder_kasten() {
+    let mut app = town_with(SimTime::at(1, 3, 30), TimeScale::X1, |registry| {
+        let file = |model: &str| match model {
+            "props/furniture/sofa.glb" => None,
+            "props/furniture/bed.glb" => Some(bed()),
+            model => Some(hull_of(registry, model)),
+        };
+        ModelSet::read(registry, |model| Ok(file(model))).0
+    });
+    let world = app.world_mut();
+    let mut drawn: BTreeMap<String, usize> = BTreeMap::new();
+    let mut things = world.query::<(&Name, &Mesh3d)>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    for (name, mesh) in things.iter(world) {
+        let kind = name.split(' ').next().unwrap();
+        let quaders = meshes.get(&mesh.0).unwrap().indices().unwrap().len() / 36;
+        *drawn.entry(kind.to_owned()).or_default() += quaders;
+    }
+    let furn = &world.resource::<Furniture>().0;
+    let of = |kind: &str| furn.boxes.iter().filter(|b| b.object_type == kind).count();
+    let (sofas, beds) = (of("sofa"), of("bed"));
+    let models = furn.boxes.len() - sofas + beds;
+    assert!(sofas > 0 && beds > 0);
+    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (sofas, sofas));
+    assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));
+    let triangles = world.resource::<ModelSet>().triangles(furn);
+    assert_eq!(triangles as usize, 12 * models);
+
+    let layout = &world.resource::<Content>().layout;
+    let postures = (0..10_000).map(|slot| layout.posture(slot));
+    let lying: Vec<f32> = postures
+        .filter_map(|p| match p {
+            Posture::Lying { surface } => Some(surface),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lying.len(), beds);
+    assert!(lying.iter().all(|y| (y - 0.5).abs() < 1e-4), "{lying:?}");
+}
+
+/// `--assets` nennt den Ordner, `--kaesten` liest gar nichts.
+#[test]
+fn optionen_waehlen_die_modelle() {
+    let registry = registry();
+    let dir = std::env::temp_dir().join(format!("modelle-{}", std::process::id()));
+    let file = dir.join("props/furniture/bed.glb");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, bed()).unwrap();
+    let count = |more: &[&str]| {
+        let list = ["--assets", dir.to_str().unwrap()];
+        let list = list.iter().chain(more).map(|&s| s.to_owned());
+        crate::read_models(&args::parse(list).unwrap(), &registry).count()
+    };
+    let (with, without) = (count(&[]), count(&["--kaesten"]));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(with, Some((1, wanted(&registry))));
+    assert_eq!(without, None);
 }
 
 /// Wer liegt, liegt auf der Matratze und nicht auf dem Kopfteil, in jeder Drehung.
@@ -504,13 +670,10 @@ fn material_im_raumlicht() {
 fn liegehoehe_kommt_aus_dem_modell() {
     let registry = registry();
     let furn = furnished(&registry);
-    let bed = glb(&[
-        block([-0.58, 0.0, -1.015], [0.58, 0.5, 1.015], 0),
-        block([-0.58, 0.5, -1.015], [0.58, 0.92, -0.95], 0),
-    ]);
-    let (set, _) = ModelSet::read(&registry, |m| {
-        Ok((m == "props/furniture/bed.glb").then(|| bed.clone()))
-    });
+    let (set, _) = ModelSet::read(
+        &registry,
+        |m| Ok((m == "props/furniture/bed.glb").then(bed)),
+    );
     let beds = furn.placements.iter().filter(|p| p.object_type == "bed");
     let mut count = 0;
     for p in beds {

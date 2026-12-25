@@ -3,7 +3,7 @@
 use city_core::TimeScale;
 
 use super::run::ROUNDING;
-use super::{FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, TARGET_FPS};
+use super::{FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownModels, TARGET_FPS};
 use crate::bridge::scale_text;
 
 /// Ergebnis oder Grund, warum es fehlt.
@@ -52,7 +52,7 @@ impl Header {
         // Kästen sind billiger als Modelle.
         let boxes = |(s, r): &Row| {
             let r = r.as_ref().ok().filter(|_| s.gate);
-            r.is_some_and(|r| r.models.is_none_or(|(loaded, wanted)| loaded < wanted))
+            r.is_some_and(|r| r.models.is_none_or(|m| m.loaded < m.wanted))
         };
         if rows.iter().any(boxes) {
             why.push("Möbel als Kästen");
@@ -226,7 +226,13 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
             "fest"
         },
         distinct(rows, |r| match r.models {
-            Some((loaded, wanted)) => format!("Modelle ({loaded} von {wanted} Typen)"),
+            Some(ShownModels {
+                loaded,
+                wanted,
+                triangles,
+            }) => {
+                format!("Modelle ({loaded} von {wanted} Typen, {triangles} Dreiecke)")
+            }
             None => "Kästen".into(),
         }),
         if head.msaa == 1 {
@@ -283,7 +289,11 @@ pub(super) mod tests {
             refresh_hz: Some(120.0),
             unfocused: false,
             invalid: None,
-            models: Some((18, 18)),
+            models: Some(ShownModels {
+                loaded: 18,
+                wanted: 18,
+                triangles: 193_090,
+            }),
         }
     }
 
@@ -402,12 +412,19 @@ pub(super) mod tests {
     fn kaesten_zaehlen_nicht() {
         let text = table(&head(), &rows([90.0; 5]));
         assert!(
-            text.contains("- Möbel: Modelle (18 von 18 Typen)\n"),
+            text.contains("- Möbel: Modelle (18 von 18 Typen, 193090 Dreiecke)\n"),
             "{text}"
         );
         for (models, what) in [
             (None, "- Möbel: Kästen\n"),
-            (Some((17, 18)), "- Möbel: Modelle (17 von 18 Typen)\n"),
+            (
+                Some(ShownModels {
+                    loaded: 17,
+                    wanted: 18,
+                    triangles: 9,
+                }),
+                "- Möbel: Modelle (17 von 18 Typen, 9 Dreiecke)\n",
+            ),
         ] {
             let mut all = rows([90.0; 5]);
             for (_, row) in &mut all {

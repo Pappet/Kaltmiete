@@ -239,9 +239,19 @@ pub struct SceneResult {
     /// Das Fenster bekam nie den Fokus.
     pub unfocused: bool,
     pub invalid: Option<Invalid>,
-    /// Möbel als Modelle: (gelesene, im Content genannte Typen); `None` mit
-    /// `--kaesten`.
-    pub models: Option<(u32, u32)>,
+    /// Möbel als Modelle; `None` mit `--kaesten`.
+    pub models: Option<ShownModels>,
+}
+
+/// Welche Möbelmodelle im Bild waren.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownModels {
+    /// Gelesene Typen.
+    pub loaded: u32,
+    /// Typen, für die der Content ein Modell nennt.
+    pub wanted: u32,
+    /// Dreiecke im ganzen Viertel: Daran sind GLBs aus alten Quellen zu erkennen.
+    pub triangles: u32,
 }
 
 /// Warum eine Messung nicht gilt. Feste Gründe statt freiem Text: So gelangt kein

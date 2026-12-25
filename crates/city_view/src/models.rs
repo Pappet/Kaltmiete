@@ -7,15 +7,20 @@
 //! (Gebäude, Stockwerk, Oberfläche) zu einem Mesh zusammen. Das Raumlicht hängt an den
 //! Ecken ([`LightMap::uv`]), deshalb kann kein Mesh zweimal gebraucht werden.
 //!
+//! Schatten werfen nicht die Modelle, sondern vergröberte Formen davon ([`Shadow`]), je
+//! (Gebäude, Stockwerk) ein Mesh, das nur die Sonne sieht.
+//!
 //! Gelesen werden Dreiecke mit Lage, Normale und einfarbigem Material, wie Sculta sie
 //! schreibt. Texturen, ausgelagerte Puffer und Animationen kennt der Leser nicht.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::Arc;
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::visibility::RenderLayers,
     light::NotShadowCaster,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
@@ -27,7 +32,7 @@ use city_graybox::{Furnishing, Placement};
 use gltf::accessor::{DataType, Dimensions};
 
 use crate::furniture::{FurnitureItem, FurnitureView};
-use crate::graybox::ViewCut;
+use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
 /// So tief darf ein Baum aus Knoten sein; die Crate `gltf` prüft nicht auf Kreise.
@@ -35,6 +40,10 @@ const MAX_DEPTH: usize = 32;
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
 const FIT_TOLERANCE: f32 = 0.01;
+
+/// Raster, auf das die Ecken der Schattenform zusammenfallen (Meter). Ein Punkt der
+/// Schattenkarte ist drinnen einige Zentimeter groß, Feineres zeigt sie nicht.
+const SHADOW_GRID: f32 = 0.05;
 
 /// Oberfläche eines Teils, alle Farben linear.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,15 +121,66 @@ struct Part {
     triangles: Vec<[u32; 3]>,
 }
 
+/// Vergröberte Form eines Modells, nur für den Schatten: Ecken eines Teils in derselben
+/// Zelle von [`SHADOW_GRID`] fallen auf ihren Mittelpunkt, was dabei keine Fläche behält,
+/// entfällt. So rücken gewölbte Flächen nach innen und verdunkeln das Modell nicht selbst;
+/// der Hüllquader täte das (Bett bis zum Kopfteil, Dusche mit Bewohner).
+#[derive(Clone, Debug, Default)]
+struct Shadow {
+    positions: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+}
+
+impl Shadow {
+    /// Glas verdunkelt nicht, was dahinter steht.
+    fn of(parts: &[Part]) -> Self {
+        let mut out = Self::default();
+        for part in parts.iter().filter(|p| !p.surface.see_through) {
+            let mut cells: BTreeMap<[i32; 3], (u32, f32)> = BTreeMap::new();
+            let mut corner = Vec::with_capacity(part.positions.len());
+            for &p in &part.positions {
+                let cell = (p / SHADOW_GRID).floor().as_ivec3().to_array();
+                let (index, count) = cells.entry(cell).or_insert_with(|| {
+                    out.positions.push(Vec3::ZERO);
+                    (out.positions.len() as u32 - 1, 0.0)
+                });
+                *count += 1.0;
+                let mean = &mut out.positions[*index as usize];
+                *mean += (p - *mean) / *count;
+                corner.push(*index);
+            }
+            let mut seen = BTreeSet::new();
+            for t in &part.triangles {
+                let mut t = t.map(|i| corner[i as usize]);
+                // Dieselbe Fläche beginnt immer mit derselben Ecke.
+                while t[0] > t[1] || t[0] > t[2] {
+                    t.rotate_left(1);
+                }
+                let [a, b, c] = t;
+                if a != b && b != c && a != c && seen.insert(t) {
+                    out.triangles.push(t);
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Ein gelesenes Modell.
 #[derive(Clone, Debug)]
 pub struct Model {
     parts: Vec<Part>,
+    shadow: Shadow,
 }
 
 impl Model {
     /// Liest ein GLB. Der Fehler sagt, was daran nicht stimmt.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        // Die Crate `gltf` bricht bei manchen Verweisen ins Leere mit einer Panik ab.
+        catch_unwind(|| Self::parse(bytes)).unwrap_or_else(|_| Err("kein lesbares GLB".into()))
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
         let file = gltf::Gltf::from_slice(bytes).map_err(|e| format!("kein lesbares GLB: {e}"))?;
         let scene = file.default_scene().or_else(|| file.scenes().next());
         let scene = scene.ok_or("keine Szene")?;
@@ -132,7 +192,12 @@ impl Model {
         if parts.is_empty() {
             return Err("keine Dreiecke".into());
         }
-        Ok(Self { parts })
+        let shadow = Shadow::of(&parts);
+        Ok(Self { parts, shadow })
+    }
+
+    fn triangles(&self) -> u32 {
+        self.parts.iter().map(|p| p.triangles.len() as u32).sum()
     }
 
     /// Hüllquader (kleinste und größte Ecke).
@@ -386,6 +451,12 @@ impl ModelSet {
         Some((self.by_type.len() as u32, self.wanted?))
     }
 
+    /// Dreiecke aller Modelle an ihren Posen, ohne die Schatten.
+    pub fn triangles(&self, furn: &Furnishing) -> u32 {
+        let models = furn.placements.iter().filter_map(|p| self.of(p));
+        models.map(Model::triangles).sum()
+    }
+
     fn of(&self, p: &Placement) -> Option<&Model> {
         self.by_type.get(&p.object_type).map(Arc::as_ref)
     }
@@ -460,6 +531,13 @@ fn facing(normal: Vec3) -> Facing {
     best
 }
 
+/// Ursprung eines Möbels in der Welt (Meter).
+fn origin(p: &Placement) -> Vec3 {
+    [p.pose.x_mm, floor_elevation_mm(p.floor), p.pose.y_mm]
+        .map(mm_to_meters)
+        .into()
+}
+
 /// Alle Teile eines Stockwerks mit derselben Oberfläche.
 #[derive(Clone, Debug)]
 struct Batch {
@@ -476,8 +554,7 @@ impl Batch {
     /// Hängt `part` an der Pose von `p` an, im Licht seines Raums. Ecken teilen sich
     /// nur Dreiecke, die in dieselbe Richtung blicken.
     fn push(&mut self, part: &Part, p: &Placement, light: &LightMap) {
-        let origin =
-            Vec3::from([p.pose.x_mm, floor_elevation_mm(p.floor), p.pose.y_mm].map(mm_to_meters));
+        let origin = origin(p);
         let points: Vec<Vec3> = part
             .positions
             .iter()
@@ -537,7 +614,30 @@ fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
     out.into_values().collect()
 }
 
-/// Legt die Meshes aller Modelle an; ein Material je Oberfläche.
+/// Schattenformen aller Möbel mit Modell, je (Gebäude, Stockwerk).
+fn merge_shadows<'a>(
+    furn: &'a Furnishing,
+    models: &ModelSet,
+) -> BTreeMap<(Option<&'a str>, i8), Shadow> {
+    let mut out: BTreeMap<_, Shadow> = BTreeMap::new();
+    for p in &furn.placements {
+        let Some(model) = models.of(p) else {
+            continue;
+        };
+        let all = out.entry((p.building.as_deref(), p.floor)).or_default();
+        let (base, origin) = (all.positions.len() as u32, origin(p));
+        let points = model.shadow.positions.iter();
+        all.positions
+            .extend(points.map(|&v| origin + turn(p.pose.rot, v)));
+        let triangles = model.shadow.triangles.iter();
+        all.triangles.extend(triangles.map(|t| t.map(|i| base + i)));
+    }
+    out
+}
+
+/// Legt die Meshes aller Modelle an; ein Material je Oberfläche. Schatten werfen nur die
+/// vergröberten Formen: Mit den Modellen selbst wäre der größte Teil aller Dreiecke für
+/// die beiden Stufen der Schattenkarte.
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -562,22 +662,52 @@ pub fn spawn(
             marker: false,
         };
         let place = item.building.as_deref().unwrap_or("aussen");
-        let mut entity = commands.spawn((
+        commands.spawn((
             Name::new(format!("modell {place} {}", item.floor)),
             Mesh3d(mesh),
             MeshMaterial3d(material),
+            NotShadowCaster,
             view.visibility(cut, &item),
             item,
         ));
-        if batch.surface.see_through {
-            // Glas verdunkelt nicht, was dahinter steht.
-            entity.insert(NotShadowCaster);
+    }
+    let shadows = merge_shadows(furn, models);
+    let mut shadow_triangles = 0;
+    if !shadows.is_empty() {
+        // Zu sehen ist davon nur der Schatten. Flaches, das zu einer Schicht zusammenfiel,
+        // wirft ihn von beiden Seiten.
+        let material = materials.add(StandardMaterial {
+            cull_mode: None,
+            ..default()
+        });
+        for ((building, floor), shadow) in shadows {
+            shadow_triangles += shadow.triangles.len();
+            let mesh = Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::RENDER_WORLD,
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, shadow.positions)
+            .with_inserted_indices(Indices::U32(shadow.triangles.into_flattened()));
+            let item = FurnitureItem {
+                building: building.map(str::to_owned),
+                floor,
+                marker: false,
+            };
+            commands.spawn((
+                Name::new(format!("schatten {} {floor}", building.unwrap_or("aussen"))),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                RenderLayers::layer(SHADOW_LAYER),
+                view.visibility(cut, &item),
+                item,
+            ));
         }
     }
     if count > 0 {
         let types = models.by_type.len();
         info!(
-            "Modelle: {types} Typen, {count} Meshes, {} Materialien, {triangles} Dreiecke",
+            "Modelle: {types} Typen, {count} Meshes, {} Materialien, {triangles} Dreiecke, \
+             {shadow_triangles} für die Schatten",
             handles.len()
         );
     }
