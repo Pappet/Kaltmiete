@@ -927,7 +927,33 @@ fn three_members_empty_pantry_exactly_one_shops() {
     assert!((term.weight - (1.0 + 0.4 * c)).abs() < 1e-6);
     assert!((0.5..=1.0).contains(&term.urgency), "{term:?}");
     assert!((term.gain - 40.0).abs() < 1e-6);
-    assert!(chosen.money_cost <= crate::ai::HOUSEHOLD_MONEY_COST_CAP);
+    let cap = city_content::DecisionBalance::default().household_money_cost_cap;
+    assert!(0.0 < chosen.money_cost && chosen.money_cost <= cap);
+}
+
+/// Issue #58: Die Obergrenze der Geldkosten kommt aus `balance.ron`.
+#[test]
+fn household_money_cost_is_capped_by_the_balance() {
+    let mut reg = household_registry(&["unemployed"], 30);
+    reg.balance.decision.household_money_cost_cap = 0.25;
+    let mut sim = household_world(&reg, 3);
+    let (hh, _) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let buyer = assignee(&sim, hh);
+    sim.run_until(SimTime::at(0, 4, 5), true);
+    let now = sim.now();
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Open {
+            until: SimTime::at(0, 18, 0),
+        },
+    );
+    sim.world_mut().resource_mut::<Clock>().now = SimTime::at(0, 12, 0);
+    let candidates = crate::ai::candidates_for_test(sim.world(), buyer);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    let shop = candidates.iter().find(|c| c.task_id == GROCERIES_TASK);
+    assert_eq!(shop.expect("Einkauf im Angebot").money_cost, 0.25);
 }
 
 /// Kriterium 2: Die Zuständige ist blockiert (geparkt, Fenster schon offen,

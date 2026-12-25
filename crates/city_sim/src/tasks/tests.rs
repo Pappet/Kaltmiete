@@ -17,7 +17,7 @@ use crate::objects::{ActiveInteraction, InteractionContext, InteractionError, Ob
 use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
-use city_content::{DurationSpec, GameDuration};
+use city_content::{DecisionBalance, DurationSpec, GameDuration};
 use city_core::{HouseholdId, Money};
 use proptest::prelude::*;
 
@@ -1332,7 +1332,8 @@ fn money_cost_and_money_condition_in_composite_tasks() {
         money_cost(
             DRINK_PRICE + DRINK_PRICE,
             Some(Money::from_euros(7)),
-            thrift
+            thrift,
+            &DecisionBalance::default()
         )
     );
     assert!(twice.money_cost > 0.0);
@@ -1350,7 +1351,12 @@ fn money_cost_and_money_condition_in_composite_tasks() {
     let rich = task(&candidates, "test.paid_then_rich").expect("Kandidat");
     assert_eq!(
         rich.money_cost,
-        money_cost(DRINK_PRICE, Some(Money::from_euros(9)), thrift)
+        money_cost(
+            DRINK_PRICE,
+            Some(Money::from_euros(9)),
+            thrift,
+            &DecisionBalance::default()
+        )
     );
 }
 
@@ -2882,7 +2888,12 @@ fn virtual_bag_makes_the_purchase_a_candidate() {
         .thrift;
     assert_eq!(
         buy.money_cost,
-        money_cost(BREAD_PRICE, Some(Money::from_euros(50)), thrift)
+        money_cost(
+            BREAD_PRICE,
+            Some(Money::from_euros(50)),
+            thrift,
+            &DecisionBalance::default()
+        )
     );
     assert!(buy.money_cost > 0.0);
     // Die Bewertung ändert keine Ware: nur der Startbestand.

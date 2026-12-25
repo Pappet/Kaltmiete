@@ -300,6 +300,53 @@ Balance(
         // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
         pantry: 6,
     ),
+    // Abschnitt Aktionswahl (Issue #58, Notiz 0048): Wie ein Bewohner seine
+    // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis
+    // 100) bei voller Dringlichkeit und durchschnittlicher Persönlichkeit; der
+    // Score ist die Summe aus Gewinn, Zuschlägen und Abzügen.
+    decision: (
+        // Abzug in Punkten je Spielminute Weg.
+        route_cost_per_minute: 0.2,
+        // Abzug in Punkten, wenn der Preis die ganze Haushaltskasse kostet;
+        // sonst anteilig.
+        money_cost_points: 40.0,
+        // Einfluss der Sparsamkeit auf den Geldabzug, als Anteil: 0,5 heißt
+        // halber Abzug beim Verschwender, anderthalbfacher beim Sparsamen.
+        money_cost_thrift: 0.5,
+        // Höchster Geldabzug in Punkten beim Einkauf für den Haushalt: Er soll
+        // nicht an der Sparsamkeit scheitern, solange die Kasse ihn trägt.
+        household_money_cost_cap: 10.0,
+        // Abzug in Punkten, wenn die Handlung nicht zum Planblock passt, je
+        // Härte des Blocks. Hart ist mindestens weich, weich mindestens offen.
+        plan_penalty_hard: 60.0,
+        plan_penalty_soft: 20.0,
+        plan_penalty_open: 5.0,
+        // Zuschlag in Punkten für Körperpflege in der Morgenroutine, auch ohne
+        // spürbares Bedürfnis (Notiz 0022).
+        plan_bonus_morning: 20.0,
+        // Er gilt nur, solange noch dieser Anteil des beworbenen Gewinns
+        // möglich ist. Wer geduscht hat, duscht nicht gleich noch einmal.
+        morning_min_gain_share: 0.15,
+        // In der Stunde vor dem Aufbruch zur Schicht hat ein Bedürfnis unter
+        // diesem Wert (0 bis 100) Vorrang (Notiz 0053). In der Schicht gibt es
+        // dafür oft keine Gelegenheit. Vorläufig, Frage an Peter.
+        pre_shift_floor: 30.0,
+        // So viele Bedürfnispunkte muss die Handlung dafür bringen: Mahlzeit,
+        // Dusche, Wasser und Toilette, nicht aber Händewaschen (15).
+        pre_shift_min_gain: 30.0,
+        // Gewählt wird unter den besten drei; wer weniger als diesen Anteil
+        // des besten Scores hat, fällt heraus.
+        min_share_of_best: 0.5,
+        // Zuschlag oder Abzug in Punkten für Vorlieben bei voller Ausprägung:
+        // Sparsame kochen lieber, als einzukaufen.
+        preference_points: 5.0,
+        // Hauptbedürfnis einer Handlung ist, was mindestens diesen Anteil
+        // ihres größten beworbenen Gewinns bringt (Notiz 0017).
+        primary_need_share: 0.5,
+        // Anlass: Ein Hauptbedürfnis muss mindestens so dringend sein (0 bis
+        // 1), sonst steht die Handlung nicht zur Wahl (Notiz 0017).
+        min_occasion_urgency: 0.1,
+    ),
     // Abschnitt Wahl (Issue #79): Gewichte der Alternativen eines
     // `WeightedOf`-Schritts, je Regel eine Zeile je Alternative in derselben
     // Reihenfolge. Gewicht = max(0, base + thrift * Sparsamkeit

@@ -20,18 +20,38 @@ use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt::Display;
 
 pub(crate) mod choices;
 mod climate;
+mod decision;
 mod items;
 mod player;
 mod satisfaction;
 pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+pub use decision::DecisionBalance;
 pub use items::ItemsBalance;
 pub use player::{PlayerBalance, PlayerStartDef};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
+
+/// Meldet `value`, wenn er nicht in `min..=max` liegt (auch NaN), mit Pfad unter
+/// `balance`, Wert und Bereich.
+fn check_range<T: PartialOrd + Display + Copy>(
+    out: &mut Vec<ContentError>,
+    field: &str,
+    value: T,
+    min: T,
+    max: T,
+) {
+    if !(min..=max).contains(&value) {
+        out.push(ContentError::Invalid {
+            id: format!("balance.{field}"),
+            reason: format!("{value}, erlaubt {min} bis {max}"),
+        });
+    }
+}
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -79,6 +99,9 @@ pub struct BalanceDef {
     /// Spieler: Startausstattung (Notiz 0050).
     #[serde(default)]
     pub player: PlayerBalance,
+    /// Aktionswahl: Gewichte und Schwellen der Bewertung (Issue #58, Notiz 0048).
+    #[serde(default)]
+    pub decision: DecisionBalance,
     /// Gewichte für `WeightedOf`: je Regel eine Zeile je Alternative, in
     /// derselben Reihenfolge (Issue #79).
     #[serde(default)]
@@ -776,6 +799,7 @@ impl BalanceDef {
             .chain(self.rent_reduction.findings())
             .chain(self.satisfaction.findings())
             .chain(self.player.findings())
+            .chain(self.decision.findings())
             .chain(choices::findings(&self.choices))
             .next()
             .map_or(Ok(()), Err)

@@ -107,7 +107,9 @@ pub(super) fn score_loose_items(
                     free_at: None,
                 },
             );
-            if scored.total.is_finite() && has_occasion(&scored, &interaction.advertises) {
+            if scored.total.is_finite()
+                && has_occasion(view.decision, &scored, &interaction.advertises)
+            {
                 out.push(scored);
             }
         }

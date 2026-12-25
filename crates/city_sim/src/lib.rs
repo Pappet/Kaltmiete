@@ -64,7 +64,8 @@ mod test_support;
 
 pub use ai::{
     CandidateScore, CandidateTier, Decision, DecisionLog, DecisionLogging, DecisionOutcome,
-    DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex, VisitedPlaces,
+    DecisionRules, DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
+    VisitedPlaces,
 };
 pub use body::{Body, LegPath};
 pub use business::CustomerHoursView;
