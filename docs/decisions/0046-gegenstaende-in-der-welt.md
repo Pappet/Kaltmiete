@@ -5,11 +5,9 @@
 - **Phase:** 2 (M2, Aufgabe 2.15, Issue #79)
 - **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
   Projektplan, „Gegenstände, Tragen und Pfand“
-- **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
-  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung, Pfanddeckung,
-  Pfandautomat, Mülleimer, Laufkundschaft mit Getränken und Report stehen, dazu
-  die Bausteine für das Trinken am Kiosk. Noch kauft kein Bewohner ein Getränk.
-  Teil C (Flaschensammler) folgt.
+- **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) und Teil B
+  (Pfand: Getränke, Automat, Mülleimer, Laufkundschaft, Bewohner) sind
+  umgesetzt. Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -244,7 +242,30 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   Simulation in `EmptiesEvents`, einem Ringpuffer außerhalb von Hash und Stand.
 - **Erwartung „Neues Leergut“** (`NewEmpties`): je Öffnungstag eine Spanne neuer
   Stücke, über den Lauf eine Mindestzahl von Außenzonen und von Käufen an der
-  Kasse. In `mini_7_tage` 40 bis 70 Stück und vier Zonen.
+  Kasse. In `mini_7_tage` 40 bis 70 Stück, vier Zonen und ein Kauf.
+
+**Bewohner am Kiosk (Teil B).** Drei Aufgaben, alle nur in der Freizeit:
+
+- `kiosk.buy_drink`: getragenes Leergut zurückgeben, falls der Automat es nimmt;
+  Getränk nehmen, anstehen, zahlen, vor dem Laden trinken. Welches Getränk,
+  entscheidet die Regel `drink`, was mit dem Leergut geschieht, die Regel
+  `empties` (beide in `balance.ron`).
+  - Beworben wird vor allem Spaß. Durst liegt unter der Hälfte davon
+    (`PRIMARY_NEED_SHARE`) und gibt deshalb nie den Anlass; gegen Durst bleibt der
+    Wasserhahn. Niemand trinkt zu Hause.
+  - Nur mit mindestens 50 € in der Haushaltskasse (Frage 24).
+- **Leergut-Regel:** in den Mülleimer, daneben, liegen lassen oder behalten.
+  Sparsame behalten öfter, Gewissenhafte nehmen öfter den Mülleimer und lassen
+  seltener etwas liegen. Ein voller Mülleimer fällt aus der Wahl. Weggeworfen
+  wird immer mit `item.discard`: Was nach `item.put_down` noch dem Haushalt
+  gehört, holte der Bewohner gleich wieder heim.
+- **Behaltenes** bleibt in der Tasche, höchstens Volumen 4 von 6. Zurück geht es
+  mit dem nächsten Getränk oder ab Volumen 3 (`return_empties_from`) mit einem
+  eigenen Gang, `deposit.return_own`, der nicht am Geld hängt. Ohne die Schwelle
+  brächte jeder die Flasche sofort zurück, und Behalten gäbe es nicht.
+- `kiosk.finish_drink`: Bricht der Kauf nach der Kasse ab, trinkt der Bewohner
+  die bezahlte Flasche später vor dem Kiosk aus, solange der offen ist. Sonst
+  bliebe sie für immer in der Tasche.
 
 **Bausteine für `tasks.ron` (Teil B).**
 
@@ -331,19 +352,33 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
     oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der
     Modus `PlayerAuto` an den drei Interaktionen.
-19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 3 Bier, 2 Limonaden
-    und 2 Wasser, am Tag also 70 Flaschen. Drei Viertel davon werden im Viertel
-    getrunken. An drei von zehn Tagen bleibt ein leerer Kasten stehen.
+19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 2 Bier, 2 Limonaden
+    und 1 Wasser, am Tag also 50 Flaschen. 93 % davon werden im Viertel getrunken.
+    Weniger Verkäufe mit höherem Anteil streuen weniger als 70 mit drei Vierteln;
+    nur so hält das Band aus Frage 21 an beiden Rändern. An drei von zehn Tagen
+    bleibt ein leerer Kasten stehen.
 20. **Leere Flaschen auf der Fahrbahn?** Vorläufig nein, nur an Haltestelle,
     Gehwegen und in Höfen.
 21. **Ist die Menge neuen Leerguts eine Regel im Szenario?** Vorläufig ja, 40 bis
     70 Stück je Öffnungstag und mindestens vier Außenzonen in `mini_7_tage`.
-    Der Rand ist knapp: Laufkundschaft allein streut um 52 mit rund 4. In 192
-    gemessenen Öffnungstagen lag einer mit 39 darunter (Seed 4, Tag 8), nicht im
-    Szenario selbst. Mit den Käufen der Bewohner rückt die Menge nach oben.
+    Gemessen über 20 Seeds zu 28 Tagen: 41 bis 69 Stück an 480 Öffnungstagen, im
+    Mittel 51. Der obere Rand kommt von den Samstagen, an denen die Bewohner bis
+    zu 20 Getränke kaufen.
 22. **Gilt die Obergrenze von 400 losen Gegenständen für alle Viertel zusammen?**
     Vorläufig ja. Betroffen ist nur der Lasttest mit Kopien: Dort geht das übrige
     Leergut in die Mülleimer oder verlässt das Viertel.
+23. **Wohin mit behaltenem Leergut?** Vorläufig in die Tasche, höchstens Volumen
+    4, zurück beim nächsten Getränk oder ab Volumen 3 mit einem eigenen Gang.
+    Möglich wäre eine Kiste zu Hause.
+24. **Ab welchem Kassenstand kauft jemand ein Getränk?** Vorläufig ab 50 € in der
+    Haushaltskasse.
+25. **Wo liegt „neben dem Mülleimer“?** Vorläufig irgendwo im selben Außenbereich;
+    nur der Report trennt es vom Liegenlassen. Die genaue Lage kommt mit 3.12.
+26. **Wie oft bleibt Leergut liegen?** Vorläufig bei durchschnittlicher
+    Persönlichkeit 30 % Mülleimer, 10 % daneben, 20 % liegen gelassen und 40 %
+    behalten.
+27. **Leerer Kasten als eigenes Modell?** Vorläufig `beer_crate_empty` statt des im
+    Issue genannten `beer_crate`; das Modell gibt es schon.
 
 ## Alternativen
 
@@ -364,12 +399,19 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 
 ## Folgen
 
-- **Verhalten in `mini`:** Schlaf, Mahlzeiten, Arbeitszeit und Abbrüche der
-  Bewohner sind mit der Laufkundschaft an jedem Tag gleich wie ohne (acht Seeds
-  zu 28 Tagen, dazu zwei Läufe zu 14). Neu sind Geld und Bestand des Kiosks und
-  das Leergut: im Mittel gut 52 Stück je Öffnungstag in acht Außenzonen, am
-  Tagesende höchstens 224 lose. Die Grenze von 40 je Raum wird erreicht, dann
-  nehmen die Mülleimer den Rest.
+- **Verhalten in `mini`** (acht Seeds zu 28 Tagen, gegen den Stand ohne Pfand):
+  - Bewohner kaufen im Mittel 4 Getränke am Tag, samstags 10 und höchstens 20.
+    Manche gehen mehrmals hintereinander, höchstens siebenmal am Tag. Eine
+    Höchstzahl je Person gibt es nicht.
+  - Unter 10 fallen die Bedürfnisse so oft wie vorher, ebenso bleiben Schlaf,
+    Arbeitszeit und Miete. Aus dem Hahn trinken die Bewohner knapp 1 % seltener.
+  - Das Personal wird 9 % öfter an die Kasse gerufen; das steht im Report als
+    Unterbrechung.
+  - Neues Leergut fällt in acht Außenzonen an, am Tagesende liegen höchstens 201
+    Stücke lose. Die Grenze von 40 je Raum wird erreicht, dann nehmen die
+    Mülleimer den Rest. Der Automat ist nie voll.
+  - `deposit.return_own` und `kiosk.finish_drink` kamen in der Messung nicht vor:
+    Behaltenes ging immer mit dem nächsten Getränk zurück.
 - **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
   in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
   Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
@@ -396,12 +438,12 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   nur eine Auswahl für Gegenstände und das Zielen darauf.
 - **Nie Geräumtes:** Herrenloses drinnen bleibt bis zur Obergrenze liegen, in
   privaten Räumen für immer (Frage 4).
-- **Ablegen als Schritt einer Aufgabe:** Heute legt keine Aufgabe etwas ab.
-  Legt später eine draußen etwas mit `item.put_down` ab, ist es sofort wieder
-  ein Kandidat zum Heimholen. Sie braucht dann `item.discard` oder eine
-  Sperrzeit ab `since`. Weil Heimgeholtes in der Tasche bleibt (Frage 11),
-  füllt sie sich, sobald viel verloren geht; ein Schritt „zu Hause ablegen“
-  gehört deshalb zum Pfand.
+- **Ablegen als Schritt einer Aufgabe:** Legt eine Aufgabe draußen etwas mit
+  `item.put_down` ab, ist es sofort wieder ein Kandidat zum Heimholen. Die
+  Aufgaben rund ums Getränk nehmen deshalb nur `item.discard` und
+  `item.put_into`, beides macht herrenlos. Einen Schritt „zu Hause ablegen“ gibt
+  es nicht: Heimgeholtes bleibt in der Tasche (Frage 11), Leergut geht zum
+  Automaten.
 - **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
   Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
   Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
