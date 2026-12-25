@@ -4,8 +4,8 @@ use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
 use crate::status::SickLeave;
-use crate::test_support::{self, assert_moved_out, household_members, place};
-use crate::world::{Clock, SimWorld};
+use crate::test_support::{self, assert_moved_out, household_members, pay_at, place, rent_at};
+use crate::world::SimWorld;
 use city_content::Occupancy;
 use city_core::FlowCategory;
 use proptest::prelude::*;
@@ -454,7 +454,7 @@ fn hash_with(change: impl FnOnce(&mut Contracts)) -> u64 {
 #[test]
 fn hash_changes_with_every_contract_field() {
     type Change = fn(&mut Contract);
-    let changes: [(&str, Change); 27] = [
+    let changes: [(&str, Change); 30] = [
         ("unverändert", |_| {}),
         ("unit", |c| c.unit.0.push('x')),
         ("tenant", |c| c.tenant = HouseholdId(1)),
@@ -474,6 +474,25 @@ fn hash_changes_with_every_contract_field() {
             c.status = ContractStatus::Terminated {
                 at: SimTime::at(21, 8, 0),
                 eviction_at: SimTime::at(29, 8, 0),
+            }
+        }),
+        // Dieselben Zeiten wie bei `status`: Nur die Kennung ist anders.
+        ("NoticeByTenant", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 4, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.moves_out_at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(29, 8, 0),
             }
         }),
         ("arrears", |c| c.arrears = Money(1)),
@@ -525,6 +544,7 @@ fn hash_changes_with_every_contract_field() {
     };
     end("ended Eviction", EndCause::Eviction);
     end("ended Dissolved", EndCause::Dissolved);
+    end("ended TenantNotice", EndCause::TenantNotice);
 }
 
 /// Die Zähler gehen in den Hash; Indizes, Regeln und Ereignisse nicht.
@@ -577,7 +597,7 @@ fn housing_recipients_are_hashed() {
     assert_ne!(housing, social);
 }
 
-/// `moves_out_at` nennt bei einer Kündigung den Tag der Räumung; die
+/// `moves_out_at` nennt bei einer Kündigung den Tag des Auszugs; die
 /// Belastung rechnet die Minderung nur gegen die Kaltmiete.
 #[test]
 fn status_and_charge_helpers() {
@@ -588,6 +608,11 @@ fn status_and_charge_helpers() {
         eviction_at: SimTime::at(28, 8, 0),
     };
     assert_eq!(c.status.moves_out_at(), Some(SimTime::at(28, 8, 0)));
+    let notice = ContractStatus::NoticeByTenant {
+        at: SimTime::at(11, 4, 0),
+        moves_out_at: SimTime::at(18, 8, 0),
+    };
+    assert_eq!(notice.moves_out_at(), Some(SimTime::at(18, 8, 0)));
     let charge = Charge {
         due: SimTime::at(7, 8, 0),
         cold: Money(14_400),
@@ -609,12 +634,6 @@ fn mini_with_override(unit: &str, change: city_content::HouseholdOverride) -> Si
     scenario.households.insert(unit.into(), change);
     scenario.apply(&mut reg).unwrap();
     mini(&reg)
-}
-
-/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
-fn pay_at(sim: &mut SimWorld, at: SimTime) {
-    sim.world_mut().resource_mut::<Clock>().now = at;
-    crate::economy::weekly_payments(sim.world_mut());
 }
 
 /// Wohnkostenanteil je Haushalt am ersten Zahltag. Prüft nebenbei Quelle, Vertrag
@@ -731,12 +750,6 @@ fn no_housing_benefit_on_the_day_of_moving_out() {
 // ---------------------------------------------------------------------------
 // Miettakt
 // ---------------------------------------------------------------------------
-
-/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
-fn rent_at(sim: &mut SimWorld, at: SimTime) {
-    pay_at(sim, at);
-    rent_tick(sim.world_mut());
-}
 
 /// Angenommene Buchungen mit dem Zweck `pick`, zusammengezählt.
 fn booked(bookings: &[Booking], pick: impl Fn(&BookingPurpose) -> bool) -> (usize, Money) {

@@ -37,6 +37,7 @@ use crate::rent::{
     open_contract,
 };
 use crate::reservations::Reservations;
+use crate::satisfaction::{Satisfaction, SatisfactionDetails};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
     hash_agent, initial_wake, next_periodic_tick, wake_agents,
@@ -180,6 +181,9 @@ impl SimWorld {
         world.insert_resource(Contracts::default());
         world.insert_resource(RentRules::from_registry(registry));
         world.insert_resource(RentEvents::default());
+        // Zufriedenheit und Pflichtobjekte (Issue #56): nur `Satisfaction`
+        // steht im Hash.
+        crate::satisfaction::init(&mut world, registry);
         // Status-Effekte (Issue #57): Katalog abgeleitet, Zeitleiste nicht im
         // Hash; der Zustand liegt an den Agenten.
         world.insert_resource(crate::status::StatusCatalog::from_registry(registry));
@@ -237,9 +241,10 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht; nach dem Klima die Status-
-        // Effekte (Issue #57) mit der Temperatur desselben Takts. Die
-        // Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
+        // ausgefallene Heizung im selben Takt sieht. Die Zufriedenheit der Mieter
+        // (Issue #56) folgt der Instandhaltung und sieht deren Defekte; nach dem
+        // Klima die Status-Effekte (Issue #57) mit der Temperatur desselben
+        // Takts. Die Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
         schedule.add_systems(
             (
                 generate_day_plans_system,
@@ -248,6 +253,7 @@ impl SimWorld {
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
+                crate::satisfaction::satisfaction_tick,
                 update_climate,
                 crate::status::status_tick,
                 crate::cleaning::city_cleaning,
@@ -758,6 +764,18 @@ impl SimWorld {
     /// Laufende und beendete Mietverträge (Issue #55), nur lesend.
     pub fn contracts(&self) -> &Contracts {
         self.world.resource::<Contracts>()
+    }
+
+    /// Zufriedenheit je laufendem Mietvertrag (Issue #56), nur lesend. Ein neuer
+    /// Vertrag hat bis zur ersten Staffel am Morgen noch keinen Eintrag.
+    pub fn satisfaction(&self) -> &Satisfaction {
+        self.world.resource::<Satisfaction>()
+    }
+
+    /// Teilfaktoren der letzten Bewertung (Issue #56), Debug-Daten: leer nach
+    /// dem Laden, bis neu bewertet wird.
+    pub fn satisfaction_details(&self) -> &SatisfactionDetails {
+        self.world.resource::<SatisfactionDetails>()
     }
 
     /// Nimmt die gesammelten Ereignisse der Mietverträge (Issue #55). Ändert den
@@ -1374,6 +1392,8 @@ impl SimWorld {
         // Mietverträge mit Zählern (Issue #55); Indizes, Regeln und die
         // Zeitleiste nicht.
         self.world.resource::<Contracts>().hash_into(&mut h);
+        // Zufriedenheit der Mieter (Issue #56); Teilfaktoren und Regeln nicht.
+        self.world.resource::<Satisfaction>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,

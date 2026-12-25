@@ -379,7 +379,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 (O15).
 
 **#56** rechnet Zufriedenheit und Minderung aus `Defects` (`reported_at`,
-`fixed_at`, 14 Tage behalten) und nutzt die Politik „nie“.
+`fixed_at`, 14 Tage behalten) und nutzt die Politik „nie“. *Nachtrag:*
+umgesetzt, siehe Notiz 0047.
 
 **Weiter:**
 

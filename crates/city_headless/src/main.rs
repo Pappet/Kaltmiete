@@ -69,6 +69,7 @@ use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, reso
 use city_core::SimTime;
 use city_headless::perf::{TickMode, measure};
 use city_headless::replay::{Divergence, replay};
+use city_headless::satisfaction::run_summary;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, run};
 use city_save::game::SavedGame;
@@ -484,6 +485,9 @@ fn run_main() -> ExitCode {
             report.days.len(),
             report.seed
         );
+        if let Some(line) = run_summary(&report) {
+            eprintln!("{line}");
+        }
         Ok::<Report, ExitCode>(report)
     };
     let first = match run_checked() {

@@ -2,8 +2,10 @@ use super::super::StatusEvent;
 use super::super::tests::registry_with_cold;
 use super::*;
 use crate::business::Businesses;
+use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::day_plan::{BlockHardness, BlockKind, PlanBlock, Role, SICK_TAGS};
 use crate::economy::AccountId;
+use crate::population::HouseholdMember;
 use crate::scheduler::AgentIndex;
 use crate::test_support::{home_known, place};
 use crate::world::SimWorld;
@@ -241,6 +243,87 @@ fn with_role(sim: &SimWorld, role: &str) -> Vec<AgentId> {
         })
         .map(|(&id, _)| id)
         .collect()
+}
+
+/// Ein Handwerker mit offenem Auftrag in der eigenen Wohnung arbeitet trotz
+/// Krankheit, auch wenn schon eine Krankmeldung läuft. Ein Defekt ohne Auftrag und
+/// ein Auftrag anderswo ändern nichts, ein anderer Kranker im Haushalt bleibt zu
+/// Hause. Nach der Reparatur meldet auch er sich wieder krank.
+#[test]
+fn craftsman_with_a_job_at_home_works_until_it_is_done() {
+    let reg = registry_with_cold();
+    // Kaputter Heizkörper, Auftrag vergeben, laufende Krankmeldung; meldet er sich krank?
+    let cases = [
+        (None, false, false, true),
+        (Some("a_flat_5_radiator"), false, false, true),
+        (Some("a_flat_1_radiator"), true, false, true),
+        (Some("a_flat_5_radiator"), true, false, false),
+        (Some("a_flat_5_radiator"), true, true, false),
+    ];
+    for case in cases {
+        let (radiator, ordered, noted, absent) = case;
+        let mut sim = SimWorld::new(1, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        let craftsman = with_role(&sim, "craftsman")[0];
+        let agent = entity(&sim, craftsman);
+        let household = |id| {
+            let member = sim.world().get::<HouseholdMember>(entity(&sim, id));
+            member.unwrap().0
+        };
+        let mut commuters = with_role(&sim, "commuter").into_iter();
+        let flatmate = commuters
+            .find(|&id| household(id) == household(craftsman))
+            .unwrap();
+        for id in [craftsman, flatmate] {
+            assert!(sim.set_status_for_test(id, "cold", 0.9));
+        }
+        let due = decision(start_of(&sim, agent, 0));
+        sim.run_until(due, true);
+        if noted {
+            // Unter der Schwelle: Nur die laufende Krankmeldung zählte.
+            set_intensity(&mut sim, agent, 0.3);
+            let mut effects = sim.world_mut().get_mut::<StatusEffects>(agent).unwrap();
+            effects.active.get_mut("cold").unwrap().sick_note = true;
+        }
+        let radiator = radiator.map(|key| crate::population::object_id("mini", key));
+        if let Some(object) = radiator {
+            assert!(sim.fail_object_for_test(object));
+            if ordered {
+                let order = OrderRequest {
+                    object,
+                    payer: AccountId::owner("mini", "landlord_a"),
+                    origin: JobOrigin::OwnerPolicy,
+                    defect: None,
+                };
+                place_order(sim.world_mut(), order, due).unwrap();
+            }
+        }
+        sim.run_until(due + 1, true);
+        assert_eq!(on_sick_leave(sim.world(), agent, 0), absent, "{case:?}");
+        let expected = if absent {
+            BlockKind::Sick
+        } else {
+            BlockKind::Work
+        };
+        assert_eq!(shift_block(&sim, agent, 0).kind, expected, "{case:?}");
+        let flatmate = entity(&sim, flatmate);
+        let commuting = decision(start_of(&sim, flatmate, 0));
+        sim.run_until(commuting + 1, true);
+        assert!(on_sick_leave(sim.world(), flatmate, 0), "{case:?}");
+        if absent {
+            continue;
+        }
+
+        let next = decision(start_of(&sim, agent, 1));
+        sim.run_until(next, true);
+        assert!(
+            sim.defects().open_at(radiator.unwrap()).is_none(),
+            "{case:?}"
+        );
+        set_intensity(&mut sim, agent, if noted { 0.3 } else { 0.9 });
+        sim.run_until(next + 1, true);
+        assert!(on_sick_leave(sim.world(), agent, 1), "{case:?}");
+    }
 }
 
 /// Voller Lauf und Ereignissprung sind über drei Tage an jedem Halt gleich:

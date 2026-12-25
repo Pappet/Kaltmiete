@@ -48,6 +48,9 @@
 //! Tagesdifferenzen der Summen je Vertrag und der Zähler, Räumungen und
 //! Auflösungen zählen aus den beendeten Verträgen.
 //!
+//! Zufriedenheit, Mietminderung und Auszüge aus Unzufriedenheit (Issue #56)
+//! stehen in [`satisfaction`].
+//!
 //! Krankmeldungen (Issue #57) kommen aus den Ereignissen der Status-Effekte und
 //! nehmen Tage aus „Schichtzeit“ und „Öffnungszeit“ aus. Aus denselben Ereignissen
 //! und den laufenden Effekten am Tagesende entstehen die Kennzahlen zu Fällen,
@@ -78,6 +81,7 @@ use city_sim::{
     PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StatusEvent, StuckKind, TaskEvent,
     TaskEventKind,
 };
+use satisfaction::SatisfactionMetrics;
 use serde::Serialize;
 use status::SickDays;
 pub use status::StatusMetrics;
@@ -89,6 +93,7 @@ pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
+pub mod satisfaction;
 pub mod save;
 mod status;
 
@@ -147,6 +152,8 @@ pub struct DayMetrics {
     pub maintenance: MaintenanceMetrics,
     /// Agenten in LOD 0 (Issue #120); ohne Fokus alles 0.
     pub lod: LodMetrics,
+    /// Zufriedenheit der Mieter und Mietminderung (Issue #56).
+    pub satisfaction: SatisfactionMetrics,
     /// Mietverträge (Issue #55).
     pub rent: RentMetrics,
     /// Status-Effekte, Krankmeldungen und Lohnausfall (Issue #57).
@@ -839,6 +846,10 @@ impl Report {
                     row(d.day, metric, "", value.to_string());
                 }
             }
+            // Zufriedenheit, Mietminderung, Auszüge daraus (Issue #56).
+            for (metric, key, value) in d.satisfaction.csv_rows() {
+                row(d.day, metric, key, value);
+            }
             // Miete (Issue #55): angehängt; je Eigentümer nur mit Werten.
             let r = &d.rent;
             let cents = |amount: Money| amount.cents().to_string();
@@ -1222,9 +1233,21 @@ pub(crate) fn run_with_hook(
         .collect();
     let mut repair_checked = sim.now();
     let lettable = lettable_units(registry, &config.districts);
+    let mut satisfaction_days: Vec<SatisfactionMetrics> = Vec::new();
     let mut rent_days: Vec<RentMetrics> = Vec::new();
     let mut rent_before = sim.contracts().clone();
     let rent_on_time = config.expectations.contains(&Expectation::RentOnTime);
+    let reduction_rates: Vec<satisfaction::ReductionRates> = config
+        .expectations
+        .iter()
+        .filter_map(|e| match *e {
+            Expectation::RentReduction {
+                heating_percent: heating,
+                other_percent: other,
+            } => Some(satisfaction::ReductionRates { heating, other }),
+            _ => None,
+        })
+        .collect();
     // Status-Effekte (Issue #57): alle Ereignisse des Laufs.
     let mut status_events: Vec<StatusEvent> = Vec::new();
     let mut status_days: Vec<StatusMetrics> = Vec::new();
@@ -1399,9 +1422,20 @@ pub(crate) fn run_with_hook(
             }
             repair_checked = now;
             maintenance_days.push(maintenance);
+            satisfaction_days.push(SatisfactionMetrics::of(&sim, day - 1));
             rent_days.push(rent_metrics(&rent_before, &sim, &lettable, day - 1));
             if rent_on_time {
                 violations.extend(check_rent_on_time(&rent_before, sim.contracts(), now));
+            }
+            for &rates in &reduction_rates {
+                violations.extend(satisfaction::check_rent_reduction(
+                    sim.contracts(),
+                    sim.defects(),
+                    registry,
+                    &object_keys,
+                    rates,
+                    now,
+                ));
             }
             rent_before = sim.contracts().clone();
             let active = status::active_cases(&sim, &residents);
@@ -1551,6 +1585,10 @@ pub(crate) fn run_with_hook(
                     .collect(),
             },
             lod: lod_days.get(day as usize).copied().unwrap_or_default(),
+            satisfaction: satisfaction_days
+                .get(day as usize)
+                .cloned()
+                .unwrap_or_default(),
             rent: rent_days.get(day as usize).cloned().unwrap_or_default(),
             status: status_days.get(day as usize).cloned().unwrap_or_default(),
         });
@@ -1608,7 +1646,8 @@ pub(crate) fn run_with_hook(
             | Expectation::RepairTime { .. }
             | Expectation::NoUnreachable
             | Expectation::NoStuckBodies { .. }
-            | Expectation::RentOnTime => {}
+            | Expectation::RentOnTime
+            | Expectation::RentReduction { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1862,6 +1901,8 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
             Some((at, cause)) if at.day() == day => match cause {
                 EndCause::Eviction => m.evictions += 1,
                 EndCause::Dissolved => m.dissolutions += 1,
+                // Steht in `SatisfactionMetrics`.
+                EndCause::TenantNotice => {}
             },
             Some(_) => {}
             None => {
