@@ -7,7 +7,7 @@ use crate::execution::{AbortReason, CurrentTask, TaskEvent, TaskEventKind};
 use crate::goods::{CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::objects::{ObjectIndex, SmartObject};
 use crate::scheduler::{SimLod, WakeQueue};
-use crate::world::SimWorld;
+use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -467,6 +467,18 @@ pub(crate) fn credit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
         })
         .unwrap();
     crate::goods::funds_changed(sim.world_mut(), household);
+}
+
+/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
+pub(crate) fn pay_at(sim: &mut SimWorld, at: SimTime) {
+    sim.world_mut().resource_mut::<Clock>().now = at;
+    crate::economy::weekly_payments(sim.world_mut());
+}
+
+/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
+pub(crate) fn rent_at(sim: &mut SimWorld, at: SimTime) {
+    pay_at(sim, at);
+    crate::rent::rent_tick(sim.world_mut());
 }
 
 /// Von einem ausgezogenen Haushalt ist nichts übrig (Issue #55): kein Mitglied

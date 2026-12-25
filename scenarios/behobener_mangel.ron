@@ -1,0 +1,30 @@
+// Szenario „Behobener Mangel“ (Issue #56, Notiz 0047): dieselbe Ausgangslage
+// wie `vernachlaessigter_mangel` (Heizung in `c_flat_1` ab Start kaputt), aber
+// mit der normalen Politik des Eigentümers (`landlord_c`, „sparsam“, 24 h).
+// Repariert wird am nächsten Tag, die Zufriedenheit erholt sich, niemand zieht
+// aus. Gleich lang, damit „kein Auszug“ denselben Zeitraum abdeckt.
+// In CI prüft das der Release-Test city_headless/tests/zufriedenheit.rs (Seeds
+// 1–3), dazu läuft das Szenario im Job „Simulation“ mit Determinismus-Prüfung:
+//   cargo test --release -p city_headless --test zufriedenheit
+//   cargo run --release -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
+Scenario(
+    name: "Behobener Mangel, 21 Tage",
+    district: "mini",
+    seed: 1,
+    days: 21,
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    expectations: [
+        // Wie `vernachlaessigter_mangel`, dazu die Reparaturzeit.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentReduction(heating_percent: 40, other_percent: 20),
+        RepairTime(max_hours: 72),
+    ],
+)

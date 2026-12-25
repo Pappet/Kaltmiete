@@ -47,6 +47,7 @@ use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
 use crate::reservations::{Reservation, Reservations};
+use crate::satisfaction::Satisfaction;
 use crate::scheduler::{AgentIndex, AgentRng, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats};
 use crate::status::{SickLeave, StatusEffects};
 use crate::tasks::TaskPenalties;
@@ -94,6 +95,9 @@ pub struct SimState {
     standing_orders: StandingOrders,
     benefits: BenefitStats,
     contracts: SavedContracts,
+    /// Leer in Ständen vor Issue #56; der nächste Morgen legt die Einträge an.
+    #[serde(default)]
+    satisfaction: Satisfaction,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -417,6 +421,7 @@ impl SimWorld {
             standing_orders: world.resource::<StandingOrders>().clone(),
             benefits: world.resource::<BenefitStats>().clone(),
             contracts: saved_contracts(world),
+            satisfaction: world.resource::<Satisfaction>().clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -562,6 +567,7 @@ fn fill(
         standing_orders,
         benefits,
         contracts,
+        satisfaction,
         items,
         businesses,
         defects,
@@ -621,6 +627,7 @@ fn fill(
     world.insert_resource(standing_orders);
     world.insert_resource(benefits);
     restore_contracts(world, contracts);
+    world.insert_resource(satisfaction);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world

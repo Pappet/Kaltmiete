@@ -44,6 +44,7 @@ use crate::rent::{
     Charge, Contract, ContractStats, ContractStatus, DunningStage, EndCause, RentCounters,
 };
 use crate::reservations::{Reservation, ReservationKey, SlotKey};
+use crate::satisfaction::{Satisfaction, TenantSatisfaction};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
 use crate::status::{ActiveStatus, SickLeave, StatusEffects, StatusSource, TriggerProgress};
 use crate::tasks::{
@@ -251,6 +252,7 @@ relink_inner!(
     Inbox,
     NeedModifiers,
     PlaceLocks,
+    Satisfaction,
     StandingOrders,
     TaskPenalties,
 );
@@ -261,7 +263,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, items, businesses, defects, craft, outside_temp, temps, agents,
+        standing_orders, benefits, contracts, satisfaction, items, businesses, defects, craft, outside_temp, temps, agents,
         objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -331,6 +333,7 @@ relink! {
         charges, on_time, late, charged, paid, fees, utilities_paid, from_deposit, written_off,
     }
     RentCounters { utilities_unpaid, reminders, second_reminders, terminations, settled }
+    TenantSatisfaction { value_milli, low_days, cool_seen }
     HouseholdChores { days, counters }
     HouseholdDay { day, current, tried, excluded, done, unreliable, cover }
     Chore { kind, origin, status, since, target, reassigned }
@@ -480,6 +483,10 @@ impl Relink for ContractStatus {
             | Self::Terminated {
                 at: _,
                 eviction_at: _,
+            }
+            | Self::NoticeByTenant {
+                at: _,
+                moves_out_at: _,
             } => {}
         }
     }

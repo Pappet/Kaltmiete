@@ -67,6 +67,7 @@ fn table() -> Vec<Entry> {
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
             goods::Items, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
+            satisfaction::Satisfaction,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
@@ -88,12 +89,13 @@ fn table() -> Vec<Entry> {
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
+            satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
             status::StatusCatalog,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
-            rent::RentEvents, status::StatusEvents,
+            rent::RentEvents, satisfaction::SatisfactionDetails, status::StatusEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,
