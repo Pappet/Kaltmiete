@@ -50,7 +50,7 @@
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::business::CustomerHoursView;
-use crate::choice::{self, RETURN_EMPTIES_TASK};
+use crate::choice::{self, COLLECT_ROUND_TASK, RETURN_ALL_TASK, RETURN_EMPTIES_TASK};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -2353,7 +2353,9 @@ fn score_defined_task(
 /// Entwurf 5.12), in dieser Reihenfolge: Haushaltsaufgabe nur für wen
 /// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
 /// nur mit getragener eigener Vorratsware; ein eigener Gang mit Leergut erst ab
-/// `return_empties_from` (Issue #79). `None`: kein Kandidat; sonst die
+/// `return_empties_from`, die Runde des Flaschensammlers nur mit Platz für ein
+/// weiteres Stück, sein Gang zum Automaten nach [`collector_return_due`]
+/// (Issue #79). `None`: kein Kandidat; sonst die
 /// Dringlichkeit des Terms „household“.
 fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
     if let Some(kind) = def.household {
@@ -2370,19 +2372,60 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             .iter()
             .any(|h| (!own || h.is_own(view.household.as_ref())) && catalog.has_tag(&h.good, tag))
     };
+    let empties =
+        || choice::empties_volume(world.resource(), &view.carried, view.household.as_ref());
     match def.id.as_str() {
         household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
             None
         }
         household::PANTRY_PUT_AWAY_TASK if !carries(PANTRY_TAG, true) => None,
-        RETURN_EMPTIES_TASK
-            if choice::empties_volume(world.resource(), &view.carried, view.household.as_ref())
-                < world.resource::<ItemRules>().0.return_empties_from =>
+        RETURN_EMPTIES_TASK if empties() < world.resource::<ItemRules>().0.return_empties_from => {
+            None
+        }
+        COLLECT_ROUND_TASK
+            if !goods::carry::volume_free(&view.carried, 1, view.capacity, world.resource()) =>
         {
             None
         }
+        RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
         _ => Some(household::BASE_URGENCY),
     }
+}
+
+/// Bringt der Flaschensammler sein Leergut jetzt weg? Ab
+/// `collector_return_from`, in den letzten `collector_last_call_minutes` der
+/// Schicht schon ab dem ersten Stück.
+fn collector_return_due(view: &AgentView, world: &World, empties: u32) -> bool {
+    let rules = &world.resource::<ItemRules>().0;
+    let last_call = view.block.is_some_and(|(block, start)| {
+        let minutes = u64::from(block.end_minute - block.start_minute);
+        let end = start + minutes * SimTime::TICKS_PER_MINUTE;
+        let lead = u64::from(rules.collector_last_call_minutes) * SimTime::TICKS_PER_MINUTE;
+        block.kind == BlockKind::Work
+            && block.hardness == BlockHardness::Hard
+            && view.now + lead >= end
+    });
+    empties >= rules.collector_return_from || (last_call && empties > 0)
+}
+
+/// Wiedervorlage des untätigen Flaschensammlers (Issue #79): Hat er in der
+/// Schicht eigenes Leergut, wartet er höchstens `collector_idle_recheck_minutes`
+/// (in Ticks). Sonst verschliefe er mit voller Tasche das Öffnen des Ladens.
+fn collector_idle_recheck_ticks(world: &World, entity: Entity, now: SimTime) -> Option<u64> {
+    let (_, def) = agent_role(world, entity)?;
+    if !def.duty_tags.iter().any(|t| t == RETURN_ALL_TASK) {
+        return None;
+    }
+    let block = world.get::<DayPlans>(entity)?.block_at(now)?;
+    if block.kind != BlockKind::Work || block.hardness != BlockHardness::Hard {
+        return None;
+    }
+    let actor = goods::ActorInWorld::of(world, entity, &[])?;
+    let actor = actor.view();
+    (choice::empties_volume(world.resource(), actor.held, actor.household) > 0).then(|| {
+        let rules = &world.resource::<ItemRules>().0;
+        u64::from(rules.collector_idle_recheck_minutes) * SimTime::TICKS_PER_MINUTE
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3672,6 +3715,9 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             // Zufallszustand bleibt gleich, nur der Zeitpunkt ändert sich.
             let wait = household::assigned_idle_recheck_ticks(world, id, entity, now)
                 .map_or(drawn, |cap| drawn.min(cap));
+            // Ebenso der Flaschensammler mit Leergut vor dem Laden (Issue #79).
+            let wait =
+                collector_idle_recheck_ticks(world, entity, now).map_or(wait, |cap| wait.min(cap));
             // Ebenso vor der Schicht, solange etwas spürbar fehlt (Notiz
             // 0053): Herd, Dusche oder Toilette werden gleich wieder frei.
             let wait = if pre_shift_recheck {
@@ -3891,6 +3937,14 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
         return Vec::new();
     };
     evaluate(world, id, entity, objects_by_place(world)).candidates
+}
+
+/// Testhilfe: die Task-IDs, unter denen der Agent jetzt wählt, die beste zuerst.
+#[cfg(test)]
+pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
+    let candidates = candidates_for_test(world, id);
+    let pool = selection_pool(&candidates);
+    (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 
 mod items;

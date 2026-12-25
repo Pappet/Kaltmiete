@@ -1,20 +1,28 @@
-//! Der Flaschensammler im Grundviertel (Issue #79): Runden, Besuchsgedächtnis.
+//! Der Flaschensammler im Grundviertel (Issue #79): Runden, Besuchsgedächtnis,
+//! Einlösen am Pfandautomaten.
 
+use crate::ai::DecisionOutcome;
 use crate::ai::{VisitedPlaces, resolve_binding_source_in_world};
-use crate::day_plan::Role;
+use crate::choice::{COLLECT_ROUND_TASK as ROUND, RETURN_ALL_TASK as RETURN};
+use crate::day_plan::{BlockKind, DayPlans, Role};
+use crate::economy::{AccountId, BookingPurpose, Party};
 use crate::execution::TaskEventKind;
+use crate::goods::ItemRules;
+use crate::goods::empties::EmptiesEventKind;
+use crate::goods::{
+    CarrySlot, CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items,
+};
 use crate::objects::ObjectsByPlace;
 use crate::population::Households;
-use crate::scheduler::AgentIndex;
+use crate::scheduler::{AgentIndex, AgentRng};
 use crate::tasks::Binding;
-use crate::test_support::{give_role, place};
+use crate::test_support::{decide_now, give_role, place, set_needs};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::Entity;
 use city_content::{BindingSource, Registry};
-use city_core::{AgentId, PlaceId, SimTime, Weekday};
+use city_core::{AgentId, Money, PlaceId, SimTime, Weekday};
 use std::collections::BTreeMap;
 
-const ROUND: &str = "deposit.collect_round";
 const COLLECTOR: &str = "bottle_collector";
 /// Alle Außenbereiche des Grundviertels.
 const ZONES: [&str; 11] = [
@@ -185,6 +193,9 @@ fn collector_walks_all_zones_in_his_shifts() {
     for hour in 1..=7 * 24 {
         sim.run_until(SimTime(hour * SimTime::TICKS_PER_HOUR), true);
         let events = sim.drain_task_events();
+        for e in events.iter().filter(|e| e.task_id == RETURN) {
+            assert!(e.agent == id && e.at.weekday() != Weekday::Sunday, "{e:?}");
+        }
         for e in events.iter().filter(|e| e.task_id == ROUND) {
             assert_eq!(e.agent, id, "{e:?}");
             match e.kind {
@@ -213,9 +224,9 @@ fn collector_walks_all_zones_in_his_shifts() {
     }
 }
 
-/// Ohne die Rolle ist die Runde für niemanden ein Kandidat.
+/// Ohne die Rolle sind Runde und Einlösen für niemanden Kandidaten.
 #[test]
-fn round_needs_the_role() {
+fn collector_tasks_need_the_role() {
     for role in [COLLECTOR, "unemployed"] {
         let reg = registry(role);
         let mut sim = world_at(&reg, SimTime::ZERO);
@@ -224,7 +235,10 @@ fn round_needs_the_role() {
             sim.run_until(SimTime::at(0, 0, minute), true);
             for (&id, &entity) in &sim.world().resource::<AgentIndex>().0 {
                 let candidates = crate::ai::candidates_for_test(sim.world(), id);
-                if candidates.iter().any(|c| c.task_id == ROUND) {
+                if candidates
+                    .iter()
+                    .any(|c| [ROUND, RETURN].contains(&c.task_id.as_str()))
+                {
                     let role = sim.world().get::<Role>(entity).unwrap();
                     assert_eq!(role.role_id, COLLECTOR);
                     offered += 1;
@@ -233,4 +247,257 @@ fn round_needs_the_role() {
         }
         assert_eq!(offered > 0, role == COLLECTOR, "{offered}");
     }
+}
+
+/// Kasse des Haushalts in `a_flat_4`.
+fn account(sim: &SimWorld) -> AccountId {
+    let homes = &sim.world().resource::<Households>().0;
+    let home = homes.values().find(|h| h.unit == "a_flat_4").unwrap();
+    AccountId::Household(home.id)
+}
+
+/// `id` trägt danach genau `bag` leere Flaschen des Haushalts in der Tasche und
+/// je eine in den ersten `hands` Händen.
+fn carry(sim: &mut SimWorld, id: AgentId, bag: u32, hands: usize) {
+    let owner = account(sim);
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    let mut changes: Vec<ItemChange> = (items.carried_by(id))
+        .map(|(item, _)| ItemChange::Depart {
+            item,
+            reason: DepartReason::Disposal,
+        })
+        .collect();
+    let slots = [CarrySlot::RightHand, CarrySlot::LeftHand];
+    let filled = slots.into_iter().take(hands).map(|slot| (slot, 1));
+    for (slot, qty) in std::iter::once((CarrySlot::Bag, bag)).chain(filled) {
+        if qty > 0 {
+            changes.push(ItemChange::Create {
+                good: "beer_empty".into(),
+                qty,
+                owner: Some(owner.clone()),
+                status: ItemStatus::Owned,
+                at: ItemLocation::Carried { agent: id, slot },
+                reason: CreateReason::Remains,
+            });
+        }
+    }
+    items.apply(&changes).unwrap();
+}
+
+/// Ende der Frühschicht von heute.
+fn morning_end(sim: &SimWorld, entity: Entity) -> SimTime {
+    let plans = sim.world().get::<DayPlans>(entity).unwrap();
+    let day = sim.now().day();
+    let blocks = &plans.for_day(day).unwrap().blocks;
+    let mut work = blocks.iter().filter(|b| b.kind == BlockKind::Work);
+    SimTime::at(day, 0, u64::from(work.next().unwrap().end_minute))
+}
+
+/// Der Sammler steht untätig um `now` auf dem Gehweg vor dem Kiosk.
+fn collector_at(now: SimTime) -> (SimWorld, AgentId, Entity) {
+    let reg = registry(COLLECTOR);
+    let mut sim = world_at(&reg, SimTime::ZERO);
+    sim.set_decision_logging(true);
+    sim.run_until(now, true);
+    let (id, entity) = resident(&sim);
+    let at = place(&sim, "sidewalk_d");
+    assert!(sim.park_agent_for_test(id, at, now + SimTime::TICKS_PER_HOUR));
+    set_needs(&mut sim, entity, &[]);
+    (sim, id, entity)
+}
+
+/// Mit genug Leergut und offenem Laden steht nur das Einlösen zur Wahl. Mit
+/// weniger geht die Runde weiter, bis zu den letzten Minuten der Schicht. Bei
+/// geschlossenem Laden bleibt die Runde, mit voller Tasche und vollen Händen
+/// nichts von beidem.
+#[test]
+fn return_goes_before_the_round_when_due() {
+    let choices = |now: SimTime, bag: u32, hands: usize| {
+        let (mut sim, id, _) = collector_at(now);
+        carry(&mut sim, id, bag, hands);
+        crate::ai::pool_for_test(sim.world(), id)
+    };
+    let open = SimTime::at(0, 8, 10);
+    assert_eq!(choices(open, 12, 0), [RETURN]);
+    assert_eq!(choices(open, 20, 2), [RETURN]);
+    assert_eq!(choices(open, 11, 0), [ROUND]);
+    let closed = SimTime::at(0, 7, 20);
+    assert_eq!(choices(closed, 12, 0), [ROUND]);
+    assert_eq!(choices(closed, 20, 1), [ROUND]);
+    assert_eq!(choices(closed, 20, 2), Vec::<String>::new());
+
+    let (sim, _, entity) = collector_at(open);
+    let end = morning_end(&sim, entity).ticks();
+    let last_call = SimTime(end - 30 * SimTime::TICKS_PER_MINUTE);
+    let before = SimTime(last_call.ticks() - 1);
+    assert_eq!(choices(before, 1, 0), [ROUND]);
+    assert_eq!(choices(last_call, 1, 0), [RETURN]);
+    assert_eq!(choices(last_call, 0, 0), [ROUND]);
+}
+
+/// Voll beladen vor dem geschlossenen Laden sieht er alle paar Minuten nach und
+/// löst bald nach dem Öffnen ein. Der Deckel ändert nur den Zeitpunkt, nicht den
+/// Zufallszug, und gilt nur in der Schicht.
+#[test]
+fn collector_waits_for_the_kiosk() {
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let wait = |now: SimTime, cap: u32| {
+        let (mut sim, id, entity) = collector_at(now);
+        let mut rules = sim.world_mut().resource_mut::<ItemRules>();
+        assert_eq!(rules.0.collector_idle_recheck_minutes, 10);
+        rules.0.collector_idle_recheck_minutes = cap;
+        carry(&mut sim, id, 20, 2);
+        decide_now(&mut sim, entity);
+        let decision = sim.decision_log(entity).unwrap().latest().unwrap();
+        assert_eq!(decision.outcome, DecisionOutcome::Idle, "{decision:?}");
+        let ticks = decision.next_wake - now;
+        let rng = sim.world().get::<AgentRng>(entity).unwrap().0.clone();
+        (ticks, rng, sim, id)
+    };
+    let early = SimTime::at(0, 7, 20);
+    let (capped, rng, mut sim, id) = wait(early, 3);
+    assert_eq!(capped, 3 * minute);
+    let (free, other, ..) = wait(early, 60);
+    assert!(free >= 10 * minute);
+    assert!(rng == other, "derselbe Zufallszug");
+
+    sim.world_mut().resource_mut::<ItemRules>().0 = registry(COLLECTOR).balance.items;
+    sim.run_until(SimTime::at(0, 8, 30), true);
+    let events = sim.drain_task_events();
+    let done = events
+        .iter()
+        .find(|e| e.agent == id && e.task_id == RETURN && e.kind == TaskEventKind::Finished);
+    assert!(done.is_some(), "{events:?}");
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    // Vor 08:00 vergehen nie mehr als zehn Minuten zwischen zwei Blicken.
+    let looks: Vec<SimTime> = (sim.decision_log(entity).unwrap().entries.iter())
+        .map(|d| d.at)
+        .filter(|&t| t >= early && t < SimTime::at(0, 8, 0))
+        .collect();
+    assert!(looks.len() >= 4, "{looks:?}");
+    assert!(looks.windows(2).all(|w| w[1] - w[0] <= 10 * minute));
+
+    // Sonntag früh: gleich lang, ob der Deckel klein oder groß ist.
+    let sunday = SimTime::at(6, 7, 20);
+    let waits = [3, 60].map(|cap| {
+        let (mut sim, id, entity) = collector_at(sunday);
+        let mut rules = sim.world_mut().resource_mut::<ItemRules>();
+        rules.0.collector_idle_recheck_minutes = cap;
+        carry(&mut sim, id, 20, 2);
+        decide_now(&mut sim, entity);
+        sim.decision_log(entity)
+            .unwrap()
+            .latest()
+            .unwrap()
+            .next_wake
+    });
+    assert_eq!(waits[0], waits[1]);
+}
+
+/// Auszahlungen an den Haushalt in `a_flat_4`.
+fn payouts(sim: &mut SimWorld) -> Vec<(SimTime, Money)> {
+    let own = account(sim);
+    (sim.drain_empties_events().into_iter())
+        .filter_map(|e| match e.kind {
+            EmptiesEventKind::PaidOut { household, amount } if household == own => {
+                Some((e.at, amount))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Runden und Auszahlungen sind mit und ohne Ereignissprung dieselben.
+#[test]
+fn event_jump_equals_full_run_with_a_collector() {
+    let reg = registry(COLLECTOR);
+    let run = |fast: bool| {
+        let mut sim = world_at(&reg, SimTime::ZERO);
+        let (id, _) = resident(&sim);
+        let mut hashes = Vec::new();
+        let mut events = Vec::new();
+        let mut paid = Vec::new();
+        for half_hour in 1..=36 {
+            sim.run_until(SimTime::at(0, 0, 30 * half_hour), fast);
+            hashes.push(sim.state_hash());
+            events.extend(sim.drain_task_events());
+            paid.extend(payouts(&mut sim));
+        }
+        events.retain(|e| e.agent == id);
+        (hashes, events, paid)
+    };
+    let fast = run(true);
+    let rounds =
+        (fast.1.iter()).filter(|e| e.task_id == ROUND && e.kind == TaskEventKind::Finished);
+    assert!(rounds.count() > 20);
+    assert!(!fast.2.is_empty());
+    assert_eq!(fast, run(false));
+}
+
+/// Das Pfand ist kein Einkommen: Am Zahltag bekommt der Sammler dieselben
+/// Leistungen wie als Arbeitsloser.
+#[test]
+fn deposit_does_not_reduce_the_benefit() {
+    let benefits = |role: &str| {
+        let reg = registry(role);
+        let mut sim = world_at(&reg, SimTime::ZERO);
+        let own = Party::Account(account(&sim));
+        let mut found = Vec::new();
+        let mut paid = 0;
+        for hour in 1..=7 * 24 + 9 {
+            sim.run_until(SimTime(hour * SimTime::TICKS_PER_HOUR), true);
+            found.extend(sim.drain_bookings().into_iter().filter(|b| {
+                let benefit = matches!(
+                    b.purpose,
+                    BookingPurpose::SocialBenefit | BookingPurpose::HousingBenefit { .. }
+                );
+                benefit && b.to == own
+            }));
+            paid += payouts(&mut sim).len();
+        }
+        let found: Vec<_> = (found.into_iter())
+            .map(|b| (b.at, b.amount, b.purpose, b.result))
+            .collect();
+        (found, paid)
+    };
+    let (collector, paid) = benefits(COLLECTOR);
+    let (jobless, _) = benefits("unemployed");
+    assert!(paid > 10, "{paid}");
+    let payday = SimTime::at(7, 8, 0);
+    assert!(
+        collector
+            .iter()
+            .any(|b| b.0 == payday && b.2 == BookingPurpose::SocialBenefit),
+        "{collector:?}"
+    );
+    assert_eq!(collector, jobless);
+}
+
+/// Wer sich krankmeldet, sammelt nicht: morgens krank den ganzen Tag nicht,
+/// mittags krank nur vormittags.
+#[test]
+fn sick_collector_stays_away() {
+    let rounds = |sick_from: Option<SimTime>| {
+        let reg = registry(COLLECTOR);
+        let mut sim = world_at(&reg, SimTime::ZERO);
+        let (id, _) = resident(&sim);
+        let mut counts = [0, 0];
+        for hour in 1..=48 {
+            let now = SimTime(hour * SimTime::TICKS_PER_HOUR);
+            sim.run_until(now, true);
+            if Some(now) == sick_from {
+                assert!(sim.set_status_for_test(id, "cold", 0.9));
+            }
+            for e in sim.drain_task_events() {
+                let began = matches!(e.kind, TaskEventKind::Arrived { .. });
+                if e.agent == id && e.task_id == ROUND && began && e.at.day() == 1 {
+                    counts[usize::from(e.at.hour() >= 12)] += 1;
+                }
+            }
+        }
+        counts.map(|n| n > 0)
+    };
+    assert_eq!(rounds(None), [true, true]);
+    assert_eq!(rounds(Some(SimTime::at(1, 2, 0))), [false, false]);
+    assert_eq!(rounds(Some(SimTime::at(1, 11, 0))), [true, false]);
 }

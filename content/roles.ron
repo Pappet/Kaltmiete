@@ -141,7 +141,7 @@ RolesFile(
                 ),
             ],
             fixed_hours: false,
-            duty_tags: ["deposit.collect_round"],
+            duty_tags: ["deposit.collect_round", "deposit.return_all"],
             weekly_wage: 0,
             // Wie „Arbeitslos“, damit dieselbe Person entsteht.
             age_range: (18, 63),

@@ -29,6 +29,13 @@ pub struct ItemsBalance {
     /// Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
     /// Pfandautomaten.
     pub return_empties_from: u32,
+    /// Flaschensammler in der Schicht: ab diesem Volumen zum Automaten.
+    pub collector_return_from: u32,
+    /// So viele Minuten vor Schichtende bringt er auch weniger weg.
+    pub collector_last_call_minutes: u32,
+    /// So oft sieht er in der Schicht mit eigenem Leergut untätig nach, ob der
+    /// Laden offen ist.
+    pub collector_idle_recheck_minutes: u32,
 }
 
 impl Default for ItemsBalance {
@@ -43,6 +50,9 @@ impl Default for ItemsBalance {
             drop_margin_cm: 20,
             bin_days: vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday],
             return_empties_from: 3,
+            collector_return_from: 12,
+            collector_last_call_minutes: 30,
+            collector_idle_recheck_minutes: 10,
         }
     }
 }
@@ -64,6 +74,15 @@ impl ItemsBalance {
             ("max_loose_public_total", self.max_loose_public_total),
             ("drop_margin_cm", self.drop_margin_cm),
             ("return_empties_from", self.return_empties_from),
+            ("collector_return_from", self.collector_return_from),
+            (
+                "collector_last_call_minutes",
+                self.collector_last_call_minutes,
+            ),
+            (
+                "collector_idle_recheck_minutes",
+                self.collector_idle_recheck_minutes,
+            ),
         ] {
             if value == 0 {
                 out.push(invalid(field, "muss größer als 0 sein".into()));
@@ -136,8 +155,11 @@ mod tests {
             drop_margin_cm: 0,
             bin_days: Vec::new(),
             return_empties_from: 0,
+            collector_return_from: 0,
+            collector_last_call_minutes: 0,
+            collector_idle_recheck_minutes: 0,
         };
-        assert_eq!(found(all_zero).len(), 8);
+        assert_eq!(found(all_zero).len(), 11);
         let texts = found(ItemsBalance {
             bag_volume: 21,
             max_loose_public_total: 39,

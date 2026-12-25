@@ -225,6 +225,19 @@ TasksFile(
             steps: [ Interact(id: "area.collect_deposit", at: "$zone") ],
             max_duration: Minutes(30),
         ),
+        // Gesammeltes Leergut abgeben, Pflicht der Rolle: ab
+        // `balance.items.collector_return_from`, gegen Ende der Schicht auch
+        // weniger. Solange das ansteht, geht es der Runde vor.
+        Task(
+            id: "deposit.return_all",
+            name: "Pfand einlösen",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk") },
+            conditions: [ HasRole("bottle_collector"), AdmissionOpenOnArrival("$shop") ],
+            advertises: { "duty": 120 },
+            allowed_in: ["deposit.return_all"],
+            steps: [ Interact(id: "deposit.return", at: "$shop") ],
+            max_duration: Minutes(45),
+        ),
         // Kochen mit Vorrat (Issue #52, #61 Q6): eine eigene Zutat aus dem
         // Kühlschrank holen, dann am Herd kochen. Ohne Zutat scheitert die
         // Schätzung, dann ist der Task kein Kandidat. `bind: "zutat"` bindet
