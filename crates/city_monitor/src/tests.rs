@@ -1,7 +1,6 @@
 use crate::buildings::{
     chain_rows, defect_rows, outside_series, temp_chart, temperature_series, unit_rows,
 };
-use crate::contracts::{contracts_view, tenancy};
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
@@ -345,14 +344,7 @@ fn monitor_does_not_change_the_simulation() {
         for scope in [Scope::Day(end.day()), Scope::Total] {
             economy_view(&watched, &registry, &history, scope);
         }
-        contracts_view(&watched, &registry, &history);
-        for agent in history.agents.values() {
-            status_series(agent, &registry, end.day(), end, None);
-        }
         let units = unit_rows(&watched, &registry);
-        for unit in &units {
-            tenancy(&watched, &registry, &history, &unit.key);
-        }
         defect_rows(&watched, &registry);
         chain_rows(&watched, &registry, &history, None, 0..end.day() + 1);
         chain_rows(&watched, &registry, &history, Some(&units[0].key), 0..1);
@@ -367,7 +359,8 @@ fn monitor_does_not_change_the_simulation() {
         );
         conditions(&watched, &history);
         warning_rows(&watched, &registry, &history.warnings, None);
-        // Dazu jede Einheit und jeder Bewohner mit Verlauf und Tagesablauf.
+        // Dazu Verträge, jede Einheit und jeder Bewohner mit Verlauf und
+        // Tagesablauf.
         scenarios::look_at_everything(&watched, &registry, &history);
         plain.run_until(end, true);
         assert_eq!(watched.state_hash(), plain.state_hash(), "{end}");

@@ -678,7 +678,7 @@ fn day_points(times: &[SimTime], temps: &[f32], day: u64) -> Vec<(f32, f32)> {
 /// Ereigniskette der Spieltage `days` (ab 0), für eine Einheit oder alle:
 /// Instandhaltung, die Temperatur-Übergänge des kältesten Raums jeder
 /// beheizten Einheit, auf zehn Minuten genau, Miet-Ereignisse außer voll
-/// gezahlten Mieten und die Erkältungen der Bewohner ([`status_text`]). Eine
+/// gezahlten Mieten und die Erkältungen der Bewohner (`status_text`). Eine
 /// Erkältung steht bei der Wohnung, auch wenn sie von anderswo kommt; den Raum
 /// nennt der Text. Nach Zeit, dann Einheit; im selben Moment Instandhaltung,
 /// Temperatur, Miete, Erkältung, je in ihrer Reihenfolge.

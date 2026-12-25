@@ -1,10 +1,10 @@
 use super::buildings::broken_heating;
 use super::{mini, registry};
 use crate::economy::*;
-use crate::history::{FlowKind, FlowSum, History, MoneyDay};
+use crate::history::{FlowKind, FlowSum, History, MoneyDay, flow_kind};
 use crate::setup::build_world;
 use city_content::ScenarioDef;
-use city_core::{AgentId, FlowCategory, HouseholdId, Money, SimTime};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
 use city_sim::business::Businesses;
 use city_sim::economy::post;
 use city_sim::{
@@ -173,6 +173,53 @@ fn economy_rows_from_hand_built_ledger() {
     let light = conservation(&broken);
     assert_eq!((light.ok(), light.gap), (false, cents(500)));
     assert_eq!(light.text(), "ERHALTUNG VERLETZT · +500 CENT");
+}
+
+/// Jede Buchung rund um die Miete hat ihre eigene Art.
+#[test]
+fn rent_purposes_have_their_own_kind() {
+    let contract = ContractId(7);
+    for (purpose, kind, label) in [
+        (
+            BookingPurpose::Rent {
+                contract,
+                late: false,
+            },
+            FlowKind::Rent,
+            "Mieten",
+        ),
+        (
+            BookingPurpose::Rent {
+                contract,
+                late: true,
+            },
+            FlowKind::Rent,
+            "Mieten",
+        ),
+        (
+            BookingPurpose::Utilities { contract },
+            FlowKind::Utilities,
+            "Nebenkosten",
+        ),
+        (
+            BookingPurpose::HousingBenefit { contract },
+            FlowKind::HousingBenefit,
+            "Wohnkostenanteil",
+        ),
+        (
+            BookingPurpose::RentDepositSettlement { contract },
+            FlowKind::RentDepositSettlement,
+            "Kaution an Eigentümer",
+        ),
+        (
+            BookingPurpose::RentDepositRefund { contract },
+            FlowKind::RentDepositRefund,
+            "Kaution zurück",
+        ),
+    ] {
+        assert_eq!(flow_kind(&purpose), kind);
+        assert_eq!(kind.label(), label);
+    }
 }
 
 /// Ein Zweck, den der Monitor nicht kennt, behält Namen und Betrag.
