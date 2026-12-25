@@ -1221,6 +1221,49 @@ TasksFile(
 /// Commit 6a) hat der Handwerker einen Arbeitsort; geprüft wird deshalb eine
 /// Kopie mit einer Arbeitsort-Art, die kein Viertel kennt.
 #[test]
+fn meeting_place_must_exist_where_the_role_is_held() {
+    let mut v = validator();
+    let mut role = v.registry_mut().roles["bottle_collector"].clone();
+    role.id = "test.collector".into();
+    role.workplace_place = Some("fx_moon".into());
+    v.registry_mut().roles.insert(role.id.clone(), role);
+    assert!(v.report().findings.is_empty(), "ohne Inhaber kein Befund");
+    let mut def = fixture();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if let Some(city_content::Occupancy::Household { members }) = &mut unit.occupancy {
+            members.push("test.collector".into());
+        }
+    }
+    v.add_district(def);
+    let report = v.report();
+    assert_only(&report, Rule::References, &["test.collector"]);
+    let text = report.to_string();
+    assert!(
+        text.contains("Treffpunkt `fx_moon` ist kein Ort im Viertel `fx`"),
+        "{text}"
+    );
+    let role = v.registry_mut().roles.get_mut("test.collector").unwrap();
+    role.workplace_place = Some("fx_stairs_0".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+/// Ein Pflicht-Tag darf auch nur in `allowed_in` eines Tasks stehen (Issue #79).
+#[test]
+fn duty_tags_may_name_tasks() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    let retiree = reg.roles.get_mut("retiree").unwrap();
+    retiree.duty_tags.push("test.round".into());
+    assert_only(&v.report(), Rule::References, &["retiree"]);
+    let reg = v.registry_mut();
+    let task = reg.tasks.get_mut("deposit.return_own").unwrap();
+    task.allowed_in.push("test.round".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+#[test]
 fn workplace_kind_only_for_held_roles() {
     let mut v = validator();
     assert!(v.report().findings.is_empty());

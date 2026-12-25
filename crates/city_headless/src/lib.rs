@@ -2900,6 +2900,9 @@ fn check_attendance(
         let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
             continue;
         };
+        if !def.fixed_hours {
+            continue; // niemand wartet auf ihn (Issue #79)
+        }
         let departure = resident.household.and_then(|h| departures.get(&h));
         for day in (0..config.days).filter(|&day| !sick.contains(&(id, day))) {
             let plan = generate_day_plan(config.seed, id, day, def);

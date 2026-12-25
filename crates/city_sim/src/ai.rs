@@ -1201,7 +1201,7 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
 }
 
 /// Rolle eines Agenten mit ihrer Definition.
-fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
+pub(crate) fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     world.get::<Role>(entity).and_then(|r| {
         world
             .resource::<RoleCatalog>()

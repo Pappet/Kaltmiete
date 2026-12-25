@@ -36,11 +36,21 @@ pub struct RoleDef {
     /// Arbeitsort-Typ (z. B. `"bakery"`, `"kiosk"`, `"outside_world"`), falls vorhanden.
     #[serde(default)]
     pub workplace_kind: Option<String>,
+    /// Treffpunkt statt eines Arbeitsort-Typs: Schlüssel eines einzelnen Orts im
+    /// Viertel (z. B. `"tram_stop"`, Issue #79). Wecker und Aufbruch zielen
+    /// dorthin; gearbeitet wird in allen Außenbereichen.
+    #[serde(default)]
+    pub workplace_place: Option<String>,
     /// Schichtmuster je Wochentag; mehrere an einem Tag mit Abstand
     /// ([`MIN_SHIFT_GAP_MINUTES`]).
     #[serde(default)]
     pub shifts: Vec<ShiftDef>,
-    /// Pflichtaufgaben als Interaktions-Tags (z. B. `["oven.bake", "counter.serve"]`).
+    /// Feste Arbeitszeit. `false`: Die Schicht ist eigene Sache und zählt nicht
+    /// für die Erwartung `ShiftAttendance` (Issue #79).
+    #[serde(default = "default_fixed_hours")]
+    pub fixed_hours: bool,
+    /// Pflichtaufgaben als Tags von Interaktionen (z. B. `["oven.bake",
+    /// "counter.serve"]`) oder aus `allowed_in` eines Tasks.
     #[serde(default)]
     pub duty_tags: Vec<String>,
     /// Zugangsrechte für Personalräume (z. B. `["bakery"]`).
@@ -85,6 +95,10 @@ pub enum SickPay {
     Continued,
     /// Kein Lohn für ausgefallene Schichten, anteilig am Wochenlohn.
     Unpaid,
+}
+
+const fn default_fixed_hours() -> bool {
+    true
 }
 
 fn default_age_range() -> (u8, u8) {
@@ -145,6 +159,13 @@ impl RoleDef {
                 reason: format!(
                     "ungültige Altersspanne ({min_age}..={max_age}; erlaubt {MIN_AGE}..={MAX_AGE})"
                 ),
+            });
+        }
+        if self.workplace_kind.is_some() && self.workplace_place.is_some() {
+            return Err(ContentError::Invalid {
+                id: self.id.clone(),
+                reason: "Arbeitsort doppelt: entweder `workplace_kind` oder `workplace_place`"
+                    .into(),
             });
         }
         if self.income == IncomeKind::Wage && self.weekly_wage > 0 && self.workplace_kind.is_none()
@@ -247,7 +268,9 @@ mod tests {
             id: "split".into(),
             name: "Test".into(),
             workplace_kind: None,
+            workplace_place: None,
             shifts: shifts.collect(),
+            fixed_hours: true,
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
@@ -256,6 +279,21 @@ mod tests {
             age_range: default_age_range(),
             gear_bag: false,
         }
+    }
+
+    /// Ein Treffpunkt ersetzt die Art des Arbeitsorts und zahlt keinen Lohn.
+    #[test]
+    fn meeting_place_excludes_workplace_kind_and_wage() {
+        let mut role = role(&[]);
+        role.workplace_place = Some("tram_stop".into());
+        role.validate().unwrap();
+        let mut both = role.clone();
+        both.workplace_kind = Some("kiosk".into());
+        let message = both.validate().unwrap_err().to_string();
+        assert!(message.contains("Arbeitsort doppelt"), "{message}");
+        role.weekly_wage = 100;
+        let message = role.validate().unwrap_err().to_string();
+        assert!(message.contains("Lohn ohne Arbeitsort"), "{message}");
     }
 
     /// Mehrere Schichten am Tag (Issue #79): nach Beginn sortiert, mit

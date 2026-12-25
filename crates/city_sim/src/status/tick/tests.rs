@@ -452,6 +452,43 @@ fn working_while_sick_slows_the_recovery() {
     assert!(end > normal + 4 * HOUR, "{end}");
 }
 
+/// Wer Flaschen sammelt, arbeitet in der Schicht an jedem Außenort, nicht nur am
+/// Treffpunkt (Issue #79): Zwei Stunden davon kosten eine. Drinnen, in der
+/// Freizeit und in anderen Rollen heilt dieselbe Erkältung auf dem Gehweg normal.
+#[test]
+fn collector_works_outdoors_everywhere() {
+    let reg = ten_hours();
+    let end = |role: &str, at: &str, day: u64| {
+        let mut sim = SimWorld::new(1, &reg);
+        sim.world_mut().resource_mut::<Clock>().now = SimTime::at(day, 0, 0);
+        let meeting = place(&sim, "bakery_floor");
+        let here = place(&sim, at);
+        let id = AgentId(1);
+        let agent = sim.spawn_agent_with_role(id, role, Some(meeting)).unwrap();
+        sim.place_agent(agent, here, crate::ai::KnownPlaces::default());
+        // Innen neutral: weder kalt noch warm.
+        if at != "street_main" {
+            fixed_room(&mut sim, at, 17.0);
+        }
+        assert!(sim.set_status_for_test(id, "cold", 0.4));
+        run_through(&mut sim, SimTime::at(day, 13, 0));
+        assert_eq!(sim.world().get::<Location>(agent).unwrap().place, here);
+        let events = events_of(&mut sim, "cold");
+        assert_eq!(events.len(), 2, "{events:?}");
+        events[1].at
+    };
+    // Abschnitte zu 5 Minuten: Zwei Stunden Schicht sind 24, gleich wo sie im
+    // Raster beginnt.
+    let normal = SimTime::at(0, 10, 0);
+    assert_eq!(end("bottle_collector", "street_main", 0), normal + HOUR);
+    assert_eq!(end("bottle_collector", "bakery_floor", 0), normal + HOUR);
+    assert_eq!(end("bottle_collector", "apt_1_living", 0), normal);
+    assert_eq!(end("unemployed", "street_main", 0), normal);
+    assert_eq!(end("baker", "street_main", 0), normal);
+    let sunday = SimTime::at(6, 10, 0);
+    assert_eq!(end("bottle_collector", "street_main", 6), sunday);
+}
+
 /// Im Mini-Viertel arbeiten drei leicht Kranke wirklich: Bäcker im Laden, Pendler
 /// auswärts, Handwerker in der Werkstatt und beim Kunden. Jeder Abschnitt dort
 /// zählt halb, jeder andere mindestens voll, auch in der Schicht auf dem Weg.

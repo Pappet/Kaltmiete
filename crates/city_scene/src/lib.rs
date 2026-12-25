@@ -76,7 +76,7 @@ impl RoleColor {
 }
 
 /// Farbe nach Rolle (Bäcker, Verkäufer, Pendler, Rentner, Handwerker,
-/// arbeitslos; ohne oder mit unbekannter Rolle grau). Reine Darstellung,
+/// arbeitslos, Flaschensammler; ohne oder mit unbekannter Rolle grau). Reine Darstellung,
 /// deshalb im Code und nicht im Content.
 pub fn role_color(role_id: Option<&str>) -> RoleColor {
     match role_id {
@@ -86,6 +86,7 @@ pub fn role_color(role_id: Option<&str>) -> RoleColor {
         Some("retiree") => RoleColor::new(0x9B, 0x59, 0xB6),
         Some("craftsman") => RoleColor::new(0x8D, 0x5A, 0x2B),
         Some("unemployed") => RoleColor::new(0xC0, 0x39, 0x2B),
+        Some("bottle_collector") => RoleColor::new(0x5F, 0x8A, 0x1E),
         _ => RoleColor::new(0x9E, 0x9E, 0x9E),
     }
 }
@@ -485,6 +486,7 @@ mod tests {
             "retiree",
             "craftsman",
             "unemployed",
+            "bottle_collector",
         ];
         let mut colors: Vec<_> = roles.iter().map(|r| role_color(Some(r))).collect();
         colors.push(role_color(None));

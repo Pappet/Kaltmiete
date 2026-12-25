@@ -194,6 +194,7 @@ fn households_match_occupancy_and_roles_match_workplaces() {
             let def = &reg.roles[&role.role_id];
             let (min, max) = def.age_range;
             assert!((min..=max).contains(&identity.age), "{identity:?}");
+            assert_eq!(def.workplace_place, None, "in `mini` sammelt niemand");
             match (&def.workplace_kind, role.workplace) {
                 (Some(kind), Some(w)) => assert_eq!(&layout.place_meta(w).unwrap().kind, kind),
                 (None, None) => {}

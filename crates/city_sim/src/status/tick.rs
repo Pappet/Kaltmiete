@@ -11,7 +11,7 @@
 
 use super::{ActiveStatus, StatusCatalog, StatusEffects, StatusSource, TriggerProgress};
 use super::{end_status, hours_to_ticks, set_status};
-use crate::ai::{Location, agent_is_staff_at};
+use crate::ai::{Location, PlaceIndex, agent_is_staff_at, agent_role};
 use crate::business::working_at;
 use crate::climate::{indoor_temperature, is_asleep};
 use crate::components::{Agent, Needs};
@@ -22,7 +22,7 @@ use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
 use crate::scheduler::AgentIndex;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{StatusEffectDef, StatusEnd, StatusTrigger};
+use city_content::{PlaceCategory, StatusEffectDef, StatusEnd, StatusTrigger};
 use city_core::{PlaceId, SimTime};
 use std::collections::BTreeMap;
 
@@ -63,7 +63,8 @@ struct Sample {
 
 /// Arbeitet der Agent gerade: in der eigenen Schicht und am Arbeitsplatz? Dazu
 /// zählen alle Räume des Betriebs, beim Pendler die Außenwelt und beim Handwerker
-/// auch die Einheit seines Auftrags. Der Weg und die Pause zu Hause zählen nicht.
+/// auch die Einheit seines Auftrags. Wer nur einen Treffpunkt hat
+/// (`RoleDef::workplace_place`), arbeitet draußen überall. Der Weg und die Pause zu Hause zählen nicht.
 /// Eine Krankmeldung nimmt den Arbeitsblock aus dem Plan. Abgeleitet aus Plan und
 /// Ort, kein eigener Zustand.
 fn is_working(world: &World, entity: Entity, now: SimTime) -> bool {
@@ -75,9 +76,18 @@ fn is_working(world: &World, entity: Entity, now: SimTime) -> bool {
     };
     in_shift
         && (agent_is_staff_at(world, entity, here)
+            || works_outdoors(world, entity, here)
             || world
                 .get::<Agent>(entity)
                 .is_some_and(|agent| job_places(world, agent.id).contains(&here)))
+}
+
+/// Ist `here` ein Außenort und der Agent in einer Rolle mit Treffpunkt? Der
+/// Flaschensammler (Issue #79) arbeitet in allen Außenbereichen, nicht im Kiosk.
+fn works_outdoors(world: &World, entity: Entity, here: PlaceId) -> bool {
+    agent_role(world, entity).is_some_and(|(_, def)| def.workplace_place.is_some())
+        && (world.resource::<PlaceIndex>().meta(here))
+            .is_some_and(|m| matches!(m.category, PlaceCategory::Outdoor(_)))
 }
 
 /// Wärme am Ort des Agenten nach den Schwellen eines Kälte-Auslösers.

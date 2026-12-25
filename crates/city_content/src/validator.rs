@@ -739,19 +739,16 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
     let held_roles: BTreeSet<&str> = registry
         .districts()
         .values()
-        .flat_map(|def| &def.buildings)
-        .flat_map(|b| &b.units)
-        .filter_map(|u| match &u.occupancy {
-            Some(Occupancy::Household { members }) => Some(members),
-            _ => None,
-        })
-        .flatten()
-        .map(String::as_str)
+        .flat_map(residents_roles)
+        .collect();
+    // Ein Pflicht-Tag nennt Interaktionen oder ganze Tasks.
+    let task_tags: BTreeSet<&str> = (registry.tasks.values())
+        .flat_map(|t| t.allowed_in.iter().map(String::as_str))
         .collect();
     for role in registry.roles.values() {
         if !registry.interactions.is_empty() {
             for tag in &role.duty_tags {
-                if !interaction_tags.contains(tag.as_str()) {
+                if !interaction_tags.contains(tag.as_str()) && !task_tags.contains(tag.as_str()) {
                     out.push(error(
                         Rule::References,
                         "roles.ron",
@@ -787,7 +784,35 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
                 format!("Arbeitsort-Art `{kind}` kommt in keinem Viertel vor"),
             ));
         }
+        // Der Treffpunkt ist ein einzelner Ort: Jedes Viertel mit Inhabern
+        // braucht ihn.
+        if let Some(place) = &role.workplace_place {
+            for (district, def) in registry.districts() {
+                let held = residents_roles(def).any(|r| r == role.id);
+                let layout = registry.district_layout(district);
+                if held && layout.is_some_and(|l| l.place_id(place).is_none()) {
+                    out.push(error(
+                        Rule::References,
+                        "roles.ron",
+                        &role.id,
+                        format!("Treffpunkt `{place}` ist kein Ort im Viertel `{district}`"),
+                    ));
+                }
+            }
+        }
     }
+}
+
+/// Rollen aller Bewohner eines Viertels, je Person eine.
+fn residents_roles(def: &DistrictDef) -> impl Iterator<Item = &str> {
+    (def.buildings.iter())
+        .flat_map(|b| &b.units)
+        .filter_map(|u| match &u.occupancy {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
 }
 
 /// Prüfkontext eines Viertels mit (ggf. teilweisem) Layout.

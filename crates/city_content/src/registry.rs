@@ -1535,13 +1535,30 @@ mod tests {
     fn loads_repository_content_with_all_mvp_roles() {
         let registry = Registry::load_dir(content_dir()).expect("Content muss gültig sein");
         assert!(registry.needs.contains_key("hunger"));
-        for role_id in ["baker", "shopkeeper", "commuter", "retiree", "unemployed"] {
+        for role_id in [
+            "baker",
+            "shopkeeper",
+            "commuter",
+            "retiree",
+            "unemployed",
+            "bottle_collector",
+        ] {
             assert!(
                 registry.roles.contains_key(role_id),
                 "erwartete Rolle `{role_id}` fehlt"
             );
         }
         assert_eq!(registry.roles["retiree"].age_range, (66, 88));
+        // Aus einem Arbeitslosen wird im Szenario dieselbe Person als Sammler.
+        assert_eq!(
+            registry.roles["bottle_collector"].age_range,
+            registry.roles["unemployed"].age_range
+        );
+        let free: Vec<&str> = (registry.roles.values())
+            .filter(|r| !r.fixed_hours)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(free, ["bottle_collector"]);
         let names = registry.names.as_ref().expect("names.ron fehlt");
         assert!(names.female.len() >= 30 && names.male.len() >= 30);
         // Sonntag: nur Bäcker hat Schicht.
@@ -1615,12 +1632,14 @@ mod tests {
             id: "broken_role".into(),
             name: "Fehler".into(),
             workplace_kind: None,
+            workplace_place: None,
             shifts: vec![ShiftDef {
                 days: vec![Weekday::Monday, Weekday::Monday],
                 start_minute: 480,
                 end_minute: 960,
                 jitter_minutes: 10,
             }],
+            fixed_hours: true,
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
