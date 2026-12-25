@@ -2145,6 +2145,10 @@ fn score_defined_task(
     if !task_conditions_hold(&def.conditions, &view.needs, view.role, view.money) {
         return None;
     }
+    let is_duty = view.is_duty(&def.allowed_in);
+    if !is_duty && lacks_occasion(view, curves, def, household_urgency) {
+        return None;
+    }
     let mut bindings = BTreeMap::new();
     for (name, source) in &def.bind_at_start {
         // Wie `resolve_binding_source`, aber mit den Kandidatenorten der
@@ -2204,7 +2208,6 @@ fn score_defined_task(
     if spec.max_ticks.is_some_and(|max| duration_ticks > max) {
         return None; // liefe sicher in das Zeitlimit
     }
-    let is_duty = view.is_duty(&def.allowed_in);
     if !is_duty && view.must_leave_before(est.worst) {
         return None;
     }
@@ -2519,7 +2522,8 @@ fn estimate_step(
             // Untertasks (Notiz 0021) und bei `Queue` die Geduld (Wartezeit
             // über der Geduld: kein Kandidat; die Ausführung reiht sich
             // trotzdem ein).
-            for alt in alternatives {
+            let (last, others) = alternatives.split_last()?;
+            for alt in others {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
                 // Auf eine belegte Alternative wird nicht gewartet; wird ein
@@ -2532,7 +2536,13 @@ fn estimate_step(
                     return Some(());
                 }
             }
-            return None;
+            // Ohne Kopie: Geht auch die letzte nicht, verwirft der Aufrufer
+            // die ganze Schätzung.
+            let free_at = est.free_at;
+            estimate_step(view, places, world, last, bindings, est, false, depth)?;
+            if est.free_at != free_at {
+                return None;
+            }
         }
         StepDef::SubTask { task, pass } => {
             if depth >= MAX_SUBTASK_DEPTH {
@@ -2839,6 +2849,33 @@ fn has_occasion(c: &CandidateScore, advertises: &BTreeMap<String, i32>) -> bool 
         return true;
     }
     primary.any(|(t, _)| t.urgency >= MIN_OCCASION_URGENCY)
+}
+
+/// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe ohne
+/// Pflicht ablehnt? Dringlichkeit und Werbung hängen nicht vom Weg ab. Nur eine
+/// Abkürzung: Kann ein Planbonus gelten, entscheidet erst die Bewertung.
+fn lacks_occasion(
+    view: &AgentView,
+    curves: &NeedCurves,
+    def: &city_content::TaskDef,
+    household_urgency: f32,
+) -> bool {
+    if (def.allowed_in.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
+        return false;
+    }
+    let terms = def.advertises.iter().filter_map(|(need, &advertised)| {
+        let urgency = match need.as_str() {
+            DUTY_PRESSURE => return None,
+            HOUSEHOLD_PRESSURE => household_urgency,
+            _ => (curves.0.get(need)?).urgency_at(*view.needs.values.get(need)?),
+        };
+        Some((urgency, advertised))
+    });
+    let largest = terms.clone().map(|(_, a)| a).max().unwrap_or(0);
+    largest > 0
+        && terms
+            .filter(|&(_, a)| a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
+            .all(|(urgency, _)| urgency < MIN_OCCASION_URGENCY)
 }
 
 /// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:

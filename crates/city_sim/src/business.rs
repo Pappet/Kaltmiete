@@ -1492,6 +1492,8 @@ fn measure(world: &mut World, now: SimTime) {
         let catalog = &world.resource::<BusinessCatalog>().0;
         let businesses = world.resource::<Businesses>();
         let items = world.resource::<Items>();
+        let by_place = &world.resource::<ObjectsByPlace>().0;
+        let object_catalog = world.resource::<ObjectCatalog>();
         for (account, spec) in catalog {
             let Some(plan) = businesses
                 .by_account
@@ -1503,22 +1505,29 @@ fn measure(world: &mut World, now: SimTime) {
             if !plan.is_open(now) {
                 continue;
             }
-            let sold_out = spec
-                .def
-                .assortment
-                .iter()
-                .filter(|offer| {
-                    displays(world, spec, &offer.good)
-                        .into_iter()
-                        .all(|o| display_stock(items, o, account, &offer.good) == 0)
+            // Ein Gang über die Objekte für alle Angebote: Auslagen wie in
+            // [`displays`], Automaten wie in [`deposit_machines`].
+            let mut shelves: Vec<(&str, ObjectId)> = Vec::new();
+            let mut machine_full = false;
+            for &(object, entity) in spec.places.iter().filter_map(|p| by_place.get(p)).flatten() {
+                let def = (world.get::<SmartObject>(entity))
+                    .and_then(|o| object_catalog.objects.get(&o.type_id));
+                let ids = def.into_iter().flat_map(|d| &d.interactions);
+                for interaction in ids.filter_map(|id| object_catalog.interactions.get(id)) {
+                    let goods = interaction.effects.iter().filter_map(taken_good);
+                    shelves.extend(goods.map(|good| (good, object)));
+                    machine_full |= returns_deposit(interaction)
+                        && (world.get::<ObjectState>(entity)).is_some_and(|s| s.flag(FULL_FLAG));
+                }
+            }
+            let sold_out = (spec.def.assortment.iter())
+                .map(|offer| &offer.good)
+                .filter(|good| {
+                    (shelves.iter().filter(|(taken, _)| taken == good))
+                        .all(|&(_, o)| display_stock(items, o, account, good) == 0)
                 })
-                .map(|offer| offer.good.clone())
+                .cloned()
                 .collect();
-            let objects = &world.resource::<ObjectIndex>().0;
-            let machine_full = deposit_machines(world, spec)
-                .iter()
-                .filter_map(|o| world.get::<ObjectState>(*objects.get(o)?))
-                .any(|s| s.flag(FULL_FLAG));
             updates.push((account.clone(), sold_out, machine_full));
         }
     }
