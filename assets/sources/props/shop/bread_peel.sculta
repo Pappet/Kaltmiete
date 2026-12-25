@@ -1,0 +1,27 @@
+# Brotschieber, liegend (props/shop/bread_peel.glb)
+# Kaltmiete Basic Asset – Hölzerner Bäcker-Brotschieber (0,30×1,50×0,04 m), Boden bei z = 0.
+# Ausrichtung: Griff zeigt nach -Y, Schaufel/Arbeitsende nach +Y.
+
+# Flaches Schaufelblatt aus hellem Birkenholz vorn (+Y: y = +0.34 .. +0.75, Breite 0,30 m)
+_blade = loft([
+    (0.000, [(-0.025, 0.340), (0.025, 0.340), (0.148, 0.440), (0.148, 0.720), (0.118, 0.750), (-0.118, 0.750), (-0.148, 0.720), (-0.148, 0.440)]),
+    (0.014, [(-0.025, 0.340), (0.025, 0.340), (0.148, 0.440), (0.148, 0.715), (0.118, 0.742), (-0.118, 0.742), (-0.148, 0.715), (-0.148, 0.440)]),
+], segs=1) | bevel(vertical, 0.008, segs=1)
+
+# Abgeflachte Vorderkante am Blatt (+Y) zum leichten Einschieben unter Brotlaibe
+_edge = box(0.240, 0.028, 0.005, z0=0) | move(0, 0.736, 0)
+
+paddle = union([_blade, _edge])
+  | align_z0(0)
+  | smooth(30)
+  | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.68)
+
+# Langer Buchenholz-Stiel nach hinten (-Y: y = -0.75 .. +0.44, Ø 0,038 m -> Höhe 0,038 m)
+_shaft = cyl(0.018, 1.190, segs=10, axis=y, at=(0, -0.155, 0.019))
+# Leicht abgerundetes Griffende bei -Y
+_end_cap = sphere(0.019, segs=10, rings=6) | move(0, -0.731, 0.019)
+
+handle = union([_shaft, _end_cap])
+  | align_z0(0)
+  | smooth(35)
+  | mat("wood_beech", color=(0.58, 0.41, 0.25), roughness=0.64)

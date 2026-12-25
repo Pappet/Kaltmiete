@@ -1,0 +1,16 @@
+# Brotscheibe, liegend (props/clutter/bread_slice.glb)
+# Kaltmiete Basic Asset – Einzelne Scheibe Mischbrot (0,11×0,10×0,015 m), Boden bei z = 0.
+# Ausrichtung: -Y ist flache Unterkante, +Y leicht gewölbte Oberkruste.
+
+# Dunklere Kruste rundum (0,11×0,10×0,015 m)
+crust = box(0.110, 0.098, 0.0145, z0=0)
+  | bevel(vertical, 0.016, segs=2)
+  | smooth(30)
+  | mat("bread_crust", color=(0.56, 0.34, 0.16), roughness=0.84)
+
+# Hellere Krume innen (minimal höher/tiefer damit sauber sichtbar ohne Z-Fighting)
+crumb = box(0.094, 0.082, 0.0155, z0=0)
+  | bevel(vertical, 0.012, segs=2)
+  | align_z0(0)
+  | smooth(30)
+  | mat("bread_crumb", color=(0.84, 0.72, 0.50), roughness=0.90)

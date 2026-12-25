@@ -1,0 +1,32 @@
+# Schüssel mit Suppe (props/clutter/soup_bowl.glb)
+# Kaltmiete Basic Asset – Keramik-Suppenschüssel mit heißer Suppe (0,16×0,16×0,07 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF).
+
+# Runde Keramikschüssel als wasserdichtes Rotationsprofil (Standring bei z = 0, Ø 16 cm, H 7 cm)
+bowl = revolve([
+    (0.038, 0.000),
+    (0.045, 0.000),
+    (0.056, 0.012),
+    (0.072, 0.036),
+    (0.080, 0.066),
+    (0.079, 0.070),
+    (0.073, 0.070),
+    (0.066, 0.040),
+    (0.050, 0.018),
+    (0.034, 0.012),
+    (0.000, 0.012),
+], segs=20)
+  | smooth(45)
+  | mat("ceramic_white", color=(0.94, 0.93, 0.90), roughness=0.18)
+
+# Warme Suppe im Inneren (glänzende Brühe/Cremesuppe knapp unter dem Rand)
+soup_surface = cyl(0.070, 0.006, segs=16, z0=0.050)
+  | mat("soup_broth", color=(0.84, 0.54, 0.18), roughness=0.14)
+
+# Ein paar Kräuter- und Gemüsestückchen auf der Suppe
+garnish = union([
+    box(0.011, 0.011, 0.005, z0=0.054) | rot(0, 0, 22) | move(-0.018, 0.012, 0),
+    box(0.009, 0.012, 0.005, z0=0.054) | rot(0, 0, -35) | move(0.016, 0.016, 0),
+    box(0.010, 0.008, 0.005, z0=0.054) | rot(0, 0, 14) | move(0.008, -0.020, 0),
+    box(0.008, 0.009, 0.005, z0=0.054) | rot(0, 0, 48) | move(-0.022, -0.016, 0),
+]) | mat("soup_garnish", color=(0.34, 0.56, 0.24), roughness=0.72)

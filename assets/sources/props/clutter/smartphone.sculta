@@ -1,0 +1,23 @@
+# Smartphone, liegend (props/clutter/smartphone.glb)
+# Kaltmiete Basic Asset – Modernes Smartphone liegend, Display oben (0,075×0,155×0,01 m), Boden bei z = 0.
+# Ausrichtung: Display zeigt nach oben (+Z), -Y ist Unterseite/Vorderkante. Keine Logos oder Schrift.
+
+# Schlankes Metallgehäuse mit gerundeten Ecken (Boden bei z = 0)
+frame = box(0.075, 0.155, 0.009, z0=0)
+  | bevel(vertical, 0.009, segs=2)
+  | bevel(top_rim, 0.001, segs=1)
+  | mat("phone_frame", color=(0.16, 0.17, 0.20), metallic=0.75, roughness=0.30)
+
+# Schwarze Display-Glasfläche oben drauf (Gesamthöhe exakt 0,010 m)
+screen = box(0.068, 0.146, 0.0014, z0=0.0086)
+  | bevel(vertical, 0.006, segs=1)
+  | mat("screen_glass", color=(0.06, 0.08, 0.11), metallic=0.10, roughness=0.08)
+
+# Abstrakte, ruhige UI-Kacheln ohne Text oder Markenlogos
+_wall = box(0.062, 0.132, 0.0008, z0=0.0094)
+  | bevel(vertical, 0.004, segs=1)
+_dock = box(0.056, 0.016, 0.0009, z0=0.0095) | move(0, -0.052, 0)
+_bar = box(0.022, 0.004, 0.0009, z0=0.0095) | move(0, 0.060, 0)
+
+screen_ui = union([_wall, _dock, _bar])
+  | mat("screen_ui", color=(0.24, 0.40, 0.56), emissive=(0.16, 0.28, 0.42), emissive_strength=0.45, roughness=0.14)

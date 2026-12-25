@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 127 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 141 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -39,7 +39,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Küchen-Unterschrank](props/kitchen/base_cabinet.sculta)<br>`props/kitchen/base_cabinet.glb` | ![Küchen-Unterschrank](previews/base_cabinet.png) | [Treppenhaus-Wandleuchte](props/heating/wall_lamp_stairwell.sculta)<br>`props/heating/wall_lamp_stairwell.glb` | ![Treppenhaus-Wandleuchte](previews/wall_lamp_stairwell.png) |
 | [Kellerleuchte](props/heating/cellar_lamp.sculta)<br>`props/heating/cellar_lamp.glb` | ![Kellerleuchte](previews/cellar_lamp.png) | | |
 
-## Werkzeug, Handwerk & Keller (12)
+## Werkzeug, Handwerk & Keller (15)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -49,8 +49,10 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Thermostatventil](props/tools/part_valve.sculta)<br>`props/tools/part_valve.glb` | ![Thermostatventil](previews/part_valve.png) | [Ersatzteil-Schachtel](props/tools/spare_part_box.sculta)<br>`props/tools/spare_part_box.glb` | ![Ersatzteil-Schachtel](previews/spare_part_box.png) |
 | [Mischer-Kartusche](props/tools/part_faucet_cartridge.sculta)<br>`props/tools/part_faucet_cartridge.glb` | ![Mischer-Kartusche](previews/part_faucet_cartridge.png) | [Ersatz-Kochplatte](props/tools/part_hotplate.sculta)<br>`props/tools/part_hotplate.glb` | ![Ersatz-Kochplatte](previews/part_hotplate.png) |
 | [Lattenrost-Ersatzleisten](props/tools/part_bed_slats.sculta)<br>`props/tools/part_bed_slats.glb` | ![Lattenrost-Ersatzleisten](previews/part_bed_slats.png) | [Werkbank](props/tools/workbench.sculta)<br>`props/tools/workbench.glb` | ![Werkbank](previews/workbench.png) |
+| [Schraubenschlüssel](props/tools/wrench.sculta)<br>`props/tools/wrench.glb` | ![Schraubenschlüssel](previews/wrench.png) | [Schraubendreher](props/tools/screwdriver.sculta)<br>`props/tools/screwdriver.glb` | ![Schraubendreher](previews/screwdriver.png) |
+| [Werkzeugkasten (offen)](props/tools/toolbox_open.sculta)<br>`props/tools/toolbox_open.glb` | ![Werkzeugkasten offen](previews/toolbox_open.png) | | |
 
-## Alltag, Getränke & Verpackungen (33)
+## Alltag, Getränke & Verpackungen (40)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -70,9 +72,12 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Zerknautschte PET-Flasche](props/clutter/water_bottle_crushed.sculta)<br>`props/clutter/water_bottle_crushed.glb` | ![Zerknautschte PET-Flasche](previews/water_bottle_crushed.png) | [Zerknüllte Snacktüte](props/clutter/chips_bag.sculta)<br>`props/clutter/chips_bag.glb` | ![Zerknüllte Snacktüte](previews/chips_bag.png) |
 | [Stoffbeutel](props/clutter/tote_bag.sculta)<br>`props/clutter/tote_bag.glb` | ![Stoffbeutel](previews/tote_bag.png) | [Alter Koffer](props/clutter/suitcase.sculta)<br>`props/clutter/suitcase.glb` | ![Alter Koffer](previews/suitcase.png) |
 | [Münzhaufen](props/clutter/coin_pile.sculta)<br>`props/clutter/coin_pile.glb` | ![Münzhaufen](previews/coin_pile.png) | [Scheinbündel](props/clutter/banknote_stack.sculta)<br>`props/clutter/banknote_stack.glb` | ![Scheinbündel](previews/banknote_stack.png) |
-| [Schlüsselbund](props/clutter/key_ring.sculta)<br>`props/clutter/key_ring.glb` | ![Schlüsselbund](previews/key_ring.png) | | |
+| [Schlüsselbund](props/clutter/key_ring.sculta)<br>`props/clutter/key_ring.glb` | ![Schlüsselbund](previews/key_ring.png) | [Teller mit warmem Essen](props/clutter/plate_meal.sculta)<br>`props/clutter/plate_meal.glb` | ![Teller mit warmem Essen](previews/plate_meal.png) |
+| [Gabel](props/clutter/fork.sculta)<br>`props/clutter/fork.glb` | ![Gabel](previews/fork.png) | [Suppenschüssel](props/clutter/soup_bowl.sculta)<br>`props/clutter/soup_bowl.glb` | ![Suppenschüssel](previews/soup_bowl.png) |
+| [Brotscheibe](props/clutter/bread_slice.sculta)<br>`props/clutter/bread_slice.glb` | ![Brotscheibe](previews/bread_slice.png) | [Kochlöffel](props/clutter/wooden_spoon.sculta)<br>`props/clutter/wooden_spoon.glb` | ![Kochlöffel](previews/wooden_spoon.png) |
+| [Smartphone](props/clutter/smartphone.sculta)<br>`props/clutter/smartphone.glb` | ![Smartphone](previews/smartphone.png) | [Zeitung](props/clutter/newspaper.sculta)<br>`props/clutter/newspaper.glb` | ![Zeitung](previews/newspaper.png) |
 
-## Gewerbe, Straße & Hof (34)
+## Gewerbe, Straße & Hof (35)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -93,6 +98,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Sackkarre](props/street/hand_truck.sculta)<br>`props/street/hand_truck.glb` | ![Sackkarre](previews/hand_truck.png) | [Kassenlade (offen)](props/shop/cash_drawer.sculta)<br>`props/shop/cash_drawer.glb` | ![Kassenlade](previews/cash_drawer.png) |
 | [Barcode-Scanner](props/shop/barcode_scanner.sculta)<br>`props/shop/barcode_scanner.glb` | ![Barcode-Scanner](previews/barcode_scanner.png) | [Mehlsack](props/shop/flour_sack.sculta)<br>`props/shop/flour_sack.glb` | ![Mehlsack](previews/flour_sack.png) |
 | [Backblech mit Brötchen](props/shop/baking_tray.sculta)<br>`props/shop/baking_tray.glb` | ![Backblech mit Brötchen](previews/baking_tray.png) | [Teigknetmaschine](props/shop/dough_mixer.sculta)<br>`props/shop/dough_mixer.glb` | ![Teigknetmaschine](previews/dough_mixer.png) |
+| [Brotschieber](props/shop/bread_peel.sculta)<br>`props/shop/bread_peel.glb` | ![Brotschieber](previews/bread_peel.png) | | |
 
 ## Gebäude & Türen (3)
 
@@ -100,3 +106,10 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | --- | --- | --- | --- |
 | [Altbau-Wohnungstür](props/building/door_apartment.sculta)<br>`props/building/door_apartment.glb` | ![Altbau-Wohnungstür](previews/door_apartment.png) | [Zimmertür](props/building/door_interior.sculta)<br>`props/building/door_interior.glb` | ![Zimmertür](previews/door_interior.png) |
 | [Ladentür](props/building/door_shop.sculta)<br>`props/building/door_shop.glb` | ![Ladentür](previews/door_shop.png) | | |
+
+## Kleidung & Kopfbedeckungen (3)
+
+| Asset | Vorschau | Asset | Vorschau |
+| --- | --- | --- | --- |
+| [Flache Bäckermütze](props/clothing/baker_hat.sculta)<br>`props/clothing/baker_hat.glb` | ![Flache Bäckermütze](previews/baker_hat.png) | [Arbeitshelm](props/clothing/hard_hat.sculta)<br>`props/clothing/hard_hat.glb` | ![Arbeitshelm](previews/hard_hat.png) |
+| [Wollmütze](props/clothing/beanie.sculta)<br>`props/clothing/beanie.glb` | ![Wollmütze](previews/beanie.png) | | |

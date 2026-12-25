@@ -1,0 +1,31 @@
+# Wollmütze / Beanie (props/clothing/beanie.glb)
+# Kaltmiete Basic Asset – Gestrickte Wollmütze mit Umschlag, innen hohl (0,22×0,24×0,18 m), Öffnung bei z = 0.
+# Ausrichtung: Öffnung mittig um x = 0, y = 0 (Innenmaß ca. 0,20×0,22 m); Vorderseite nach -Y.
+
+# Innen hohle Mützenkappe (geschlossenes Rotationsprofil, unten offen bei z = 0)
+beanie_crown = revolve([
+    (0.100, 0.000),
+    (0.106, 0.000),
+    (0.108, 0.056),
+    (0.108, 0.108),
+    (0.092, 0.148),
+    (0.058, 0.172),
+    (0.000, 0.180),
+    (0.000, 0.164),
+    (0.050, 0.156),
+    (0.082, 0.136),
+    (0.098, 0.100),
+    (0.100, 0.000),
+], segs=18)
+  | scale(1.0, 1.10, 1.0)
+  | smooth(45)
+  | mat("knit_blue", color=(0.30, 0.42, 0.52), roughness=0.92)
+
+# Umgeschlagener Rippenbund unten (Breite 0,22 m, Tiefe 0,242 m)
+beanie_cuff = pipe(0.111, 0.105, 0.052, segs=18)
+  | bevel(top_rim, 0.0025, segs=1)
+  | bevel(bottom_rim, 0.0025, segs=1)
+  | align_z0(0)
+  | scale(1.0, 1.10, 1.0)
+  | smooth(40)
+  | mat("knit_cuff", color=(0.24, 0.34, 0.44), roughness=0.94)
