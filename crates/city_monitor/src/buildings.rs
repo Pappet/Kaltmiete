@@ -1,11 +1,13 @@
 //! Ansicht Gebäude: Einheiten mit Räumen und Objekten, Mängel mit Alter und
 //! Auftragsstatus, Temperaturverlauf und die Ereigniskette vom Ausfall bis
-//! „wieder warm“.
+//! „wieder warm“, dazu die Miet-Ereignisse der Einheit.
 //!
 //! Stände kommen aus der laufenden Simulation, Verlauf und Kette aus der
 //! Aufzeichnung ([`History`]). Auftragsstatus ([`job_cell`]) und
 //! Temperatur-Übergänge ([`temperature_crossings`]) rechnen ohne Welt.
 
+use crate::contracts::{is_notable, rent_text};
+use crate::economy::find_contract;
 use crate::history::{History, SAMPLE_MINUTES, variant_name};
 use crate::views::{
     agent_name, day_clock, known_name, object_label, place_name, placed_object_keys,
@@ -18,7 +20,7 @@ use city_sim::maintenance::{
     RequeueCause, UnitIndex, UnitKey, WearCatalog,
 };
 use city_sim::{
-    AccountId, ClimateRules, Households, ObjectIndex, ObjectState, PlaceIndex, SimWorld,
+    AccountId, ClimateRules, Households, ObjectIndex, ObjectState, PlaceIndex, RentEvent, SimWorld,
     SmartObject,
 };
 use std::cmp::Reverse;
@@ -163,6 +165,15 @@ pub enum ChainKind {
     Cooling(TempLevel),
     /// Erwärmung auf die genannte Stufe.
     Warming(TempLevel),
+    /// Nicht voll gezahlte oder geminderte Miete, Nachzahlung, offene
+    /// Nebenkosten.
+    Rent,
+    /// Mahnung, oder ihr Rückstand ist beglichen.
+    Dunning,
+    /// Kündigung, gleich von wem.
+    Notice,
+    /// Vertragsende mit Auszug und Abrechnung.
+    MoveOut,
     /// Ereignis ohne eigene Art, unter seinem Namen.
     Other,
 }
@@ -658,9 +669,10 @@ fn day_points(times: &[SimTime], temps: &[f32], day: u64) -> Vec<(f32, f32)> {
 }
 
 /// Ereigniskette der Spieltage `days` (ab 0), für eine Einheit oder alle:
-/// Instandhaltung und die Temperatur-Übergänge des kältesten Raums jeder
-/// beheizten Einheit, auf zehn Minuten genau. Nach Zeit, dann Einheit; im
-/// selben Moment die Instandhaltung zuerst, in ihrer Reihenfolge.
+/// Instandhaltung, die Temperatur-Übergänge des kältesten Raums jeder
+/// beheizten Einheit, auf zehn Minuten genau, und Miet-Ereignisse außer voll
+/// gezahlten Mieten. Nach Zeit, dann Einheit; im selben Moment die
+/// Instandhaltung zuerst und die Miete zuletzt, je in ihrer Reihenfolge.
 pub fn chain_rows(
     sim: &SimWorld,
     registry: &Registry,
@@ -718,6 +730,21 @@ pub fn chain_rows(
                 });
             }
         }
+    }
+    let ours = |event: &&RentEvent| days.contains(&event.at.day()) && is_notable(&event.kind);
+    for event in history.rent.iter().filter(ours) {
+        let contract = find_contract(sim, event.contract);
+        let key = contract.map(|c| UnitRef::Unit(c.unit.clone()));
+        if !shown(key.as_ref()) {
+            continue;
+        }
+        let (kind, text) = rent_text(&event.kind, &|id| known_name(sim, history, id));
+        rows.push(ChainRow {
+            at: event.at,
+            unit: key,
+            kind,
+            text,
+        });
     }
     // Stabil: Vergabe und Zuteilung fallen oft in denselben Tick.
     rows.sort_by(|a, b| (a.at, &a.unit).cmp(&(b.at, &b.unit)));

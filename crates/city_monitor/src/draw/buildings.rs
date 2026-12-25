@@ -48,6 +48,10 @@ fn chain_style(kind: ChainKind) -> (&'static str, Color32) {
         ChainKind::Repair => ("REPARATUR", tokens::PRIMARY),
         ChainKind::Cooling(level) => ("KÜHLT AUS", level_color(level)),
         ChainKind::Warming(level) => ("WÄRMT AUF", level_color(level)),
+        ChainKind::Rent => ("MIETE", tokens::TERTIARY),
+        ChainKind::Dunning => ("MAHNUNG", tokens::TERTIARY),
+        ChainKind::Notice => ("KÜNDIGUNG", tokens::ERROR),
+        ChainKind::MoveOut => ("AUSZUG", tokens::ERROR),
         ChainKind::Other => ("EREIGNIS", tokens::ON_SURFACE_VARIANT),
     }
 }

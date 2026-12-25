@@ -25,6 +25,7 @@
 use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, PlaceId, SimTime};
 use city_monitor::buildings::{self, UnitRef, UnitRow};
+use city_monitor::contracts::contracts_view;
 use city_monitor::economy::{Scope, economy_view};
 use city_monitor::history::{AgentHistory, History};
 use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
@@ -224,6 +225,7 @@ impl eframe::App for App {
                     Tab::Agent => self.detail(ui),
                     Tab::Inventory => self.inventory_view(ui),
                     Tab::Economy => self.economy_view(ui),
+                    Tab::Contracts => self.contracts_view(ui),
                     Tab::Warnings => self.warnings_view(ui),
                     // Hat eine eigene Seitenleiste, siehe oben.
                     Tab::Buildings => {}
@@ -545,6 +547,7 @@ impl App {
                     Tab::Inventory if total_qty > 0 => format!("INVENTAR ({total_qty})"),
                     Tab::Inventory => "INVENTAR".into(),
                     Tab::Economy => "WIRTSCHAFT".into(),
+                    Tab::Contracts => "VERTRÄGE".into(),
                     Tab::Buildings => "GEBÄUDE".into(),
                     Tab::Warnings => {
                         format!("WARNUNGEN ({} / {})", warnings.active, warnings.total)
@@ -567,8 +570,8 @@ impl App {
             if unpaid_qty > 0 {
                 status_pill(ui, &format!("{unpaid_qty} unbezahlt"), tokens::TERTIARY);
             }
-            // Die Warnungen gelten für den ganzen Lauf.
-            if self.tab == Tab::Warnings {
+            // Die Warnungen gelten für den ganzen Lauf, die Verträge für jetzt.
+            if matches!(self.tab, Tab::Contracts | Tab::Warnings) {
                 return;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -680,7 +683,7 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
-    // Wirtschaft, Gebäude, Warnungen
+    // Wirtschaft, Verträge, Gebäude, Warnungen
     // -----------------------------------------------------------------------
 
     fn economy_view(&mut self, ui: &mut egui::Ui) {
@@ -692,6 +695,15 @@ impl App {
         };
         let view = economy_view(&self.sim, &self.registry, &self.history, scope);
         draw::economy::show(ui, &view, day, &mut self.economy_total);
+    }
+
+    fn contracts_view(&mut self, ui: &mut egui::Ui) {
+        let view = contracts_view(&self.sim, &self.registry, &self.history);
+        match draw::contracts::show(ui, &view) {
+            Some(draw::contracts::Click::Agent(agent)) => self.jump_to_agent(agent),
+            Some(draw::contracts::Click::Unit(unit)) => self.open_unit(UnitRef::Unit(unit)),
+            None => {}
+        }
     }
 
     /// Links die Einheiten, rechts die gewählte.
@@ -778,11 +790,7 @@ impl App {
         self.day = jump.day_after(self.day);
         match jump {
             Jump::Agent(agent) => self.jump_to_agent(agent),
-            Jump::Unit(unit) => {
-                self.show_unit(unit);
-                self.reveal_unit = true;
-                self.tab = Tab::Buildings;
-            }
+            Jump::Unit(unit) => self.open_unit(unit),
             Jump::Economy => self.tab = Tab::Economy,
         }
     }
@@ -791,6 +799,13 @@ impl App {
         self.selected = Some(agent);
         self.decision = None;
         self.tab = Tab::Agent;
+    }
+
+    /// Wechselt zu den Gebäuden und rollt zur Einheit.
+    fn open_unit(&mut self, unit: UnitRef) {
+        self.show_unit(unit);
+        self.reveal_unit = true;
+        self.tab = Tab::Buildings;
     }
 
     fn show_unit(&mut self, unit: UnitRef) {

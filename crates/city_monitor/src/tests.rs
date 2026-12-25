@@ -1,6 +1,7 @@
 use crate::buildings::{
     chain_rows, defect_rows, outside_series, temp_chart, temperature_series, unit_rows,
 };
+use crate::contracts::contracts_view;
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
@@ -17,6 +18,7 @@ use city_sim::{
 use std::path::PathBuf;
 
 mod buildings;
+mod contracts;
 mod economy;
 mod setup;
 mod warnings;
@@ -341,6 +343,7 @@ fn monitor_does_not_change_the_simulation() {
         for scope in [Scope::Day(end.day()), Scope::Total] {
             economy_view(&watched, &registry, &history, scope);
         }
+        contracts_view(&watched, &registry, &history);
         let units = unit_rows(&watched, &registry);
         defect_rows(&watched, &registry);
         chain_rows(&watched, &registry, &history, None, 0..end.day() + 1);
