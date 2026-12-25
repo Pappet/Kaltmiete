@@ -1,0 +1,36 @@
+// Szenario „Mini-Viertel, 56 Tage“ (Issue #58, Notiz 0048): Wirtschafts-Jahreslauf
+// des Viertels, wie es ausgeliefert wird, mit allen festen Erwartungen und mit
+// Bändern für Geldmenge, Wohnungen und Betriebe. Bänder sind Messergebnisse:
+// Ändert sich ein Geldstrom mit Absicht, werden sie neu kalibriert (Notiz 0048).
+// Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:
+//   cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Mini-Viertel, 56 Tage",
+    district: "mini",
+    seed: 1,
+    days: 56,
+    expectations: [
+        // Wie `mini_7_tage` und `mini_14_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        RepairTime(max_hours: 72),
+        RentOnTime,
+        // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
+        RentReduction(heating_percent: 40, other_percent: 20),
+        // Cent je Woche. Gemessen über 72 Seeds: 12.107 bis 12.170 €, dazu je 2 % des
+        // Medians, nach außen auf 50 € gerundet.
+        Band(metric: MoneyGrowthPerWeek, min: Some(1_185_000), max: Some(1_245_000)),
+        // Mit dem normalen Balancing verliert niemand seine Wohnung, und niemand
+        // zieht aus Unzufriedenheit aus.
+        Band(metric: Evictions, max: Some(0)),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+        // Kein Betrieb ist dauerhaft im Minus: Eine Woche überbrückt einen Zahltag.
+        Band(metric: BusinessDaysNegative, max: Some(7)),
+    ],
+)
