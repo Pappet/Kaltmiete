@@ -50,7 +50,9 @@ pub(super) fn look_at_everything(sim: &SimWorld, registry: &Registry, history: &
     for (&id, agent) in &history.agents {
         let detail = agent_detail(sim, registry, id);
         assert_eq!(detail.is_none(), agent.left.is_some(), "{id}");
-        assert!(!known_name(sim, history, id).starts_with("agent#"), "{id}");
+        // Nur der Spieler hat keinen Namen.
+        let unnamed = known_name(sim, history, id) == id.to_string();
+        assert_eq!(unnamed, sim.player() == Some(id), "{id}");
         for day in [0, day] {
             day_summary(agent, day, sim.now());
             gantt_day(agent.plans.get(&day), &agent.tasks, day, sim.now());
