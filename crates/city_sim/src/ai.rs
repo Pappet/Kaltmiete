@@ -1317,10 +1317,12 @@ fn least_recently_visited(
             .and_then(|o| catalog.objects.get(&o.type_id))
             .is_some_and(|def| def.tags.iter().any(|t| t == tag))
     };
-    objects_by_place(world)
-        .iter()
-        .filter(|(_, objects)| objects.iter().any(tagged))
-        .filter_map(|(&place, _)| {
+    let objects = objects_by_place(world);
+    // Wege führen nie in ein anderes Viertel.
+    (routes.places.district_places(here))
+        .map(|meta| meta.id)
+        .filter(|place| objects.get(place).is_some_and(|o| o.iter().any(tagged)))
+        .filter_map(|place| {
             let route = routes.ticks_on_arrival(here, place, depart)?;
             let last = visited.and_then(|v| v.0.get(&place).copied());
             Some((last, route, place))

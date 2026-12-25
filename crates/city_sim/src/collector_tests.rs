@@ -2,7 +2,7 @@
 //! Einlösen am Pfandautomaten.
 
 use crate::ai::DecisionOutcome;
-use crate::ai::{VisitedPlaces, resolve_binding_source_in_world};
+use crate::ai::{PlaceIndex, VisitedPlaces, resolve_binding_source_in_world};
 use crate::choice::RETURN_ALL_TASK as RETURN;
 use crate::day_plan::{BlockKind, DayPlans, Role};
 use crate::economy::{AccountId, BookingPurpose, Party};
@@ -91,7 +91,7 @@ fn round_binds_the_zone_visited_longest_ago() {
     let (_, entity) = resident(&sim);
     let here = place(&sim, "sidewalk_a");
     let source = BindingSource::LeastRecentlyVisitedPlace("public_outdoor".into());
-    let next = |sim: &SimWorld| {
+    let next_from = |sim: &SimWorld, here: PlaceId| {
         let access = crate::ai::agent_access(sim.world(), entity);
         let world = sim.world();
         match resolve_binding_source_in_world(world, entity, &source, here, &access) {
@@ -100,6 +100,7 @@ fn round_binds_the_zone_visited_longest_ago() {
             other => panic!("{other:?}"),
         }
     };
+    let next = |sim: &SimWorld| next_from(sim, here);
     let visit = |sim: &mut SimWorld, place: PlaceId, at: u64| {
         let mut entity = sim.world_mut().entity_mut(entity);
         let mut visited = entity.entry::<VisitedPlaces>().or_default();
@@ -141,11 +142,41 @@ fn round_binds_the_zone_visited_longest_ago() {
         visit(&mut sim, zone, 5);
     }
     assert_eq!(next(&sim), Some(here));
+    // Zwei gleich alte und gleich weite: Die kleinere Kennung entscheidet.
+    let access = crate::ai::agent_access(sim.world(), entity);
+    let places = sim.world().resource::<PlaceIndex>().clone();
+    let (from, [low, high]) = (places.places())
+        .find_map(|from| {
+            let mut by_route = BTreeMap::new();
+            names.keys().find_map(|&zone| {
+                let route = places.route_ticks(from, zone, &access)?;
+                let nearer = by_route.insert(route, zone)?;
+                Some((from, [nearer, zone]))
+            })
+        })
+        .expect("zwei gleich weite Außenbereiche");
+    assert!(low < high);
+    for &zone in names.keys() {
+        let at = if [low, high].contains(&zone) { 5 } else { 6 };
+        visit(&mut sim, zone, at);
+    }
+    assert_eq!(next_from(&sim, from), Some(low));
     // Ohne ein Objekt mit dem Tag gibt es kein Ziel.
     let none = BindingSource::LeastRecentlyVisitedPlace("unbekannt".into());
     let access = crate::ai::agent_access(sim.world(), entity);
     let bound = resolve_binding_source_in_world(sim.world(), entity, &none, here, &access);
     assert_eq!(bound, None);
+}
+
+/// Personal ist er am Treffpunkt, aber nie im Kiosk: Dort stünde er sonst hinter
+/// der Kasse und hielte den Laden offen.
+#[test]
+fn collector_is_no_kiosk_staff() {
+    let sim = world_at(&registry(COLLECTOR), SimTime::ZERO);
+    let (_, entity) = resident(&sim);
+    let staff = |key: &str| crate::ai::agent_is_staff_at(sim.world(), entity, place(&sim, key));
+    assert!(staff("tram_stop"));
+    assert!(!staff("kiosk_shop"));
 }
 
 /// Das Besuchsgedächtnis geht in den Hash ein, je Ort und Zeit. Ohne die
