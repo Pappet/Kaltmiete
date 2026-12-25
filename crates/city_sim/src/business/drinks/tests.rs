@@ -298,12 +298,20 @@ fn full_rooms_use_the_bin_and_then_nothing() {
     assert_eq!(count(&sale), [5, 0, 7]);
 }
 
+/// Wie [`registry`]; Bewohner kaufen keine Getränke. Für Rechnungen, die nur die
+/// Laufkundschaft kennen.
+fn walk_ins_only(edit: impl Fn(&mut WalkInDrinksDef)) -> Registry {
+    let mut reg = registry(edit);
+    reg.tasks.remove("kiosk.buy_drink").unwrap();
+    reg
+}
+
 /// Höchstens ein Kasten am Tag, in der Stunde aus den festen Öffnungszeiten;
 /// auch wenn der Tagesplan mittags neu gebaut wird. Er bleibt herrenlos stehen,
 /// bezahlt mit Pfand.
 #[test]
 fn one_crate_a_day() {
-    let reg = registry(|def| {
+    let reg = walk_ins_only(|def| {
         with_crate(1_000)(def);
         def.per_hour.clear();
     });
@@ -427,7 +435,7 @@ fn residents_draw_the_same_numbers() {
 /// Getränke und Leergut der Laufkundschaft bleiben durch Pfand gedeckt.
 #[test]
 fn walk_in_deposit_stays_backed() {
-    let mut sim = world(&registry(with_crate(1_000)), 11);
+    let mut sim = world(&walk_ins_only(with_crate(1_000)), 11);
     sim.run_until(SimTime::at(2, 3, 0), true);
     let d = &counters(&sim).deposit;
     let sold: Money = counters(&sim)

@@ -61,7 +61,7 @@ fn mini_district_meets_all_expectations() {
             min_per_open_day: 40,
             max_per_open_day: 70,
             min_zones: 4,
-            min_resident_drinks: 0,
+            min_resident_drinks: 1,
         },
         Expectation::ClosingTime {
             max_minutes_after_close: 15,
@@ -130,7 +130,7 @@ fn mini_district_meets_all_expectations() {
     );
     assert!(csv.contains(",umsatz_cent,mini/bakery,"));
     // Leergut der Laufkundschaft (Issue #79), sonntags keins.
-    assert!(csv.contains("\n1,getraenke_laufkundschaft,beer,30\n"));
+    assert!(csv.contains("\n1,getraenke_laufkundschaft,beer,20\n"));
     assert!(csv.contains("\n1,leergut_neu,tram_stop,"));
     assert_eq!(report.days[6].deposit.new_total(), 0);
     // Einkäufe, Rückgaben und Verzehr (Issue #49): Über die Kasse kaufen die
@@ -213,6 +213,7 @@ fn loose_items_in_report() {
     let mut registry = registry();
     // Nur, was der Test hinlegt.
     registry.balance.businesses.walk_in_drinks.clear();
+    registry.tasks.remove("kiosk.buy_drink");
     let config = config(5, vec![Expectation::ItemConservation]);
     let mut placed = false;
     let report = run_with_hook(&config, &registry, |sim| {
@@ -380,12 +381,13 @@ fn deposit_backing_is_checked_every_day() {
     assert_eq!(days, [2]);
 }
 
-/// „Neues Leergut“ im Lauf: Ohne Laufkundschaft fehlt an jedem Öffnungstag
+/// „Neues Leergut“ im Lauf: Kauft niemand Getränke, fehlt an jedem Öffnungstag
 /// alles, am Laufende auch die Zonen und die Käufe an der Kasse.
 #[test]
 fn missing_empties_break_the_expectation() {
     let mut registry = registry();
     registry.balance.businesses.walk_in_drinks.clear();
+    registry.tasks.remove("kiosk.buy_drink");
     let expectation = Expectation::NewEmpties {
         min_per_open_day: 1,
         max_per_open_day: 70,
@@ -1346,11 +1348,20 @@ fn money_conservation_reports_day_and_amount() {
     let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
     let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
     assert_eq!(payday.inflows["laufkundschaft"], walk_in);
-    // Pfand geht an den Großhandel und kommt von der Laufkundschaft (#79).
+    // Pfand geht an den Großhandel und kommt von der Laufkundschaft (#79); an
+    // Kasse und Automat fließt es zwischen Kiosk und Haushalten.
     let kiosk = &day.deposit.businesses["mini/kiosk"];
     let (paid, taken) = (payday.outflows["pfand"], payday.inflows["pfand"]);
     assert!(paid.is_positive() && taken.is_positive());
-    assert_eq!(kiosk.balance, taken - paid);
+    let drinks = day.deposit.resident_drinks.iter();
+    let at_checkout: Money = drinks
+        .map(|(good, n)| {
+            let each = city_content::unit_deposit(&registry.goods, good);
+            each.times(u32::try_from(*n).unwrap())
+        })
+        .sum();
+    let returned: Money = day.deposit.paid_out.values().copied().sum();
+    assert_eq!(kiosk.balance, taken - paid + at_checkout - returned);
     // Die Eigentümer führen 24 € Nebenkosten je Vertrag ab (#55).
     let utilities = Money::from_euros(13 * 24);
     assert_eq!(

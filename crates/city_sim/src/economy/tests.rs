@@ -65,6 +65,7 @@ fn business_flow(purpose: &BookingPurpose) -> bool {
             | BookingPurpose::WalkInDeposit
             | BookingPurpose::DepositDelivery { .. }
             | BookingPurpose::DepositRefund
+            | BookingPurpose::DepositPayout
     )
 }
 

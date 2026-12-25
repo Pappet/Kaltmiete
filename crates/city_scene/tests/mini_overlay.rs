@@ -115,7 +115,7 @@ fn agent_lines_follow_the_phase() {
     let who = "Peter Schwarz · Bäcker · LOD 2";
     let baker = m.baker;
     // Ein-Schritt-Tasks tragen die ID ihrer Interaktion.
-    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:01:02"]);
+    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:05:53"]);
     m.sim.run_until(SimTime::at(1, 4, 40), true);
     assert_eq!(m.lines(baker), [who, "—"]);
 
@@ -248,7 +248,7 @@ fn path_starts_at_the_body() {
     assert!(ahead > 400, "{ahead}");
 }
 
-/// LOD 2, acht Kanten bis zur Backstube: Die laufende Kante beginnt an der
+/// LOD 2, sieben Kanten bis zur Backstube: Die laufende Kante beginnt an der
 /// Kapsel, die geplanten schließen an und enden im Zielort. Treppen steigen
 /// gleichmäßig.
 #[test]
@@ -270,7 +270,7 @@ fn path_reaches_the_target() {
         m.sim.step();
     }
     legs.dedup();
-    assert_eq!(legs, [7, 6, 5, 4, 3, 2, 1, 0]);
+    assert_eq!(legs, [6, 5, 4, 3, 2, 1, 0]);
     assert_eq!(m.path(baker, 0.5).unwrap().1, PathAhead::default());
 }
 

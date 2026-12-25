@@ -1194,9 +1194,16 @@ fn housed_residents_never_use_the_shelter() {
                 starts += 1;
                 // Ohne Objekt nutzt niemand die Notunterkunft: `shop.leave`
                 // (Issue #51) ist nur ein Weg zum Ausgang des Ladens,
-                // `pantry.put_away` beginnt mit dem Weg nach Hause.
+                // `pantry.put_away` beginnt mit dem Weg nach Hause, die
+                // Aufgaben rund ums Getränk mit dem Weg zum Kiosk (Issue #79).
                 let Some(object) = ev.object_id else {
-                    let walks = [city_content::SHOP_LEAVE_TASK, "pantry.put_away"];
+                    let walks = [
+                        city_content::SHOP_LEAVE_TASK,
+                        "pantry.put_away",
+                        "kiosk.buy_drink",
+                        "kiosk.finish_drink",
+                        "deposit.return_own",
+                    ];
                     assert!(walks.contains(&ev.task_id.as_str()), "{ev:?}");
                     continue;
                 };
@@ -1594,11 +1601,6 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             .filter(|id| !["goods.take_tools", "goods.take_spare_parts"].contains(&id.as_str()))
             // Den leeren Kasten (Issue #79) nimmt nur die Laufkundschaft.
             .filter(|id| id.as_str() != "goods.take_beer_crate")
-            // Getränke mit Pfand (Issue #79): Noch kauft sie kein Bewohner.
-            .filter(|id| {
-                let drinks = ["goods.take_beer", "goods.take_lemonade", "goods.take_water"];
-                !drinks.contains(&id.as_str())
-            })
             // Tafel (Issue #52, Entwurf 6.3, B3): In `mini` ist kein
             // Haushalt tafelberechtigt (Kasse überall weit über 50 € je
             // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen
@@ -1618,10 +1620,6 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // `mini_7_tage` fällt keiner aus. Den Weg prüft
             // `ai::tests::cold_meal_only_with_a_broken_stove`.
             .filter(|id| id.as_str() != "stove.eat_cold")
-            // Leergut zurückgeben (Issue #79): Solange niemand Getränke kauft,
-            // hat in `mini` niemand Leergut. Den Weg prüfen
-            // `business::deposit_machine_tests` und `player::shop`.
-            .filter(|id| id.as_str() != "deposit.return")
             // Mülleimer durchsuchen (Issue #79): Kein Bewohner tut es, bis es
             // einen Task dafür gibt. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.

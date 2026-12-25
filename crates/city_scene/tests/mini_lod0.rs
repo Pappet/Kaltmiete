@@ -183,15 +183,24 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
                 moving += 1;
             }
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
-                assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
-                // Unterbricht ihn ein Ruf auf der Kante, bleibt er genau
-                // dort stehen, bis er etwas tut oder heimgeht (Notiz 0042,
-                // „Heimgehen“).
+                // Unterbricht ihn ein Ruf auf der Kante oder erledigt sich
+                // der Ruf, zu dem er geht, bleibt er genau dort stehen, bis er
+                // etwas tut oder heimgeht (Notiz 0042, „Heimgehen“).
                 let stranded = interrupted.get(&v.agent).is_some_and(|&(at, pos)| {
                     m.full.now() - at <= REST_CHECK_TICKS && pos == body.pos_mm
                 });
                 assert!(d < 1.002 || stranded, "{} steht {d} m neben LOD 2", v.label);
+                // Steht er dabei noch im Nachbarort, blickt er zu dessen Mitte.
+                let next_door = m.layout.place_of_tile(tile) != Some(v.place);
+                assert!(
+                    v.yaw == w.yaw || (stranded && next_door),
+                    "{} blickt nach {} statt {} um {}",
+                    v.label,
+                    v.yaw,
+                    w.yaw,
+                    full.clock
+                );
                 idle += 1;
                 beside += usize::from(d >= 0.002);
             }
@@ -201,7 +210,9 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         m.full.step();
         m.plain.step();
         for e in m.full.drain_task_events() {
-            if e.kind == TaskEventKind::Aborted(AbortReason::Interrupted) {
+            if let TaskEventKind::Aborted(AbortReason::Interrupted | AbortReason::CallWithdrawn) =
+                e.kind
+            {
                 let pos = m.full.body(e.agent).unwrap().pos_mm;
                 interrupted.insert(e.agent, (e.at, pos));
             }

@@ -555,3 +555,4 @@ fn estimate_without_ids_plans_the_same() {
 }
 
 mod cycle;
+mod drink;

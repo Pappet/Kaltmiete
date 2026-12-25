@@ -31,8 +31,9 @@ fn with_water() -> Registry {
     let mut reg = registry();
     let take = reg.interactions.get_mut("goods.take_water").unwrap();
     take.modes.push(ExecutionMode::PlayerAuto);
-    // Andere Ware mit Pfand und Laufkundschaft blieben nur in den Zählern hängen.
+    // Andere Ware mit Pfand und andere Käufer blieben nur in den Zählern hängen.
     reg.balance.businesses.walk_in_drinks.clear();
+    reg.tasks.remove("kiosk.buy_drink").unwrap();
     let other = ["beer", "lemonade", "beer_crate_empty"];
     let kiosk = reg.businesses.get_mut("kiosk").unwrap();
     kiosk

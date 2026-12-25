@@ -24,8 +24,8 @@ Scenario(
         // gedeckt (Issue #79, Notiz 0046).
         DepositBacked,
         // Laufkundschaft lässt an jedem Öffnungstag Leergut zurück, verteilt über
-        // das Viertel. Noch kauft kein Bewohner ein Getränk.
-        NewEmpties(min_per_open_day: 40, max_per_open_day: 70, min_zones: 4, min_resident_drinks: 0),
+        // das Viertel, und Bewohner kaufen selbst Getränke.
+        NewEmpties(min_per_open_day: 40, max_per_open_day: 70, min_zones: 4, min_resident_drinks: 1),
         // Randfall-Regel 1 (Issue #51): 15 Minuten nach Ladenschluss ist
         // niemand mehr ohne Dienst im Laden.
         ClosingTime(max_minutes_after_close: 15),

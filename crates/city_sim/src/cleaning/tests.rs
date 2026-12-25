@@ -428,6 +428,7 @@ fn emptying_days_match_on_the_fast_path() {
     let mut reg = Registry::load_dir(content).unwrap();
     // Nur, was der Test einwirft.
     reg.balance.businesses.walk_in_drinks.clear();
+    reg.tasks.remove("kiosk.buy_drink").unwrap();
     let mut worlds = [(); 2].map(|()| {
         let mut sim = SimWorld::new(5, &reg);
         sim.populate_district(&reg, "mini").unwrap();
