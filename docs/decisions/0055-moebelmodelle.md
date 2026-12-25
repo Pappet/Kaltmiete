@@ -66,7 +66,7 @@ drei Pfade stehen in `doors.rs`:
 | sonst, eine Seite ist eine Wohnung | Wohnungstür mit Spion | 15 |
 | alles Übrige: Läden, Büro, Gemeindezentrum, Haus- und Hoftüren | Tür mit Glas | 10 |
 
-- **Haustüren haben Glas.** Mit der Wohnungstür hätten sie einen Spion zur Straße und
+- **Haustüren haben Glas** (vorläufig, Frage an Peter 7). Mit der Wohnungstür hätten sie einen Spion zur Straße und
   sähen innen aus wie die Türen daneben. Mit Glas sieht man vom Flur die Straße und
   erkennt den Ausgang.
 - **Klinke gegenüber dem Band, Spion außen:** Das Band steht immer an derselben Seite der
@@ -76,7 +76,7 @@ drei Pfade stehen in `doors.rs`:
   (0,90 × 2,05 × 0,04 m). Auch Türen mit Glas halten Fadenkreuz und Namensschilder auf,
   obwohl man hindurchsieht: Der Hinweis soll nicht durch eine geschlossene Tür greifen,
   und die Regel soll nicht davon abhängen, ob ein GLB gebaut ist. Ab 0,9 m geht die Tür
-  ohnehin auf. Fenster lassen Schilder dagegen durch.
+  ohnehin auf. Fenster lassen Schilder dagegen durch. Vorläufig, Frage an Peter 8.
 - **Licht je Dreieck** nach dem Raum, in den es bei geschlossener Tür ragt. Deshalb hat
   jede Tür eigene Meshes, eines je Oberfläche; Materialien sind geteilt.
 - **Schatten** wirft der Quader, bei Glas die grobe Form des Rahmens ohne die Scheibe: Die
@@ -180,7 +180,7 @@ Treppenhaus 21 statt 15.
    Sofa steckt sie zu gut zwei Dritteln im Polster und steht dabei auf dem Boden
    (`modelle_25_fp_sofa`), weil der Slot dort liegt. So lassen, bis es Figuren gibt? Vorläufig ja; den
    Slot zu verschieben ändert die Simulation.
-4. **Messung mit Kästen zählt nicht für das Gate?** Vorläufig ja.
+4. **Messung mit Kästen oder mit Türen als Quader zählt nicht für das Gate?** Vorläufig ja.
 5. **Unsichtbare Kanten** in First-Person an Dusche, Wartehäuschen und Stehtisch:
    eigenes Issue? Empfehlung: ja, erst ansehen, ob es stört.
 6. **Grobe Schatten** (Raster 5 cm), dünne Griffe und Rohre oft ohne Schatten? Vorläufig

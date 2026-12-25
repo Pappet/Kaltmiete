@@ -9,7 +9,7 @@ w = 0.90
 d = 0.04
 h = 2.05
 
-# Schlichtes glattes Türblatt in Buche, damit es sich von der weißen Wand abhebt
+# Schlichtes glattes Türblatt in Buche, damit es sich von der hellen Wand abhebt
 door_leaf = box(w, d, h, z0=0)
   | mat("door_beech", color=(0.78, 0.62, 0.44), roughness=0.50)
 
