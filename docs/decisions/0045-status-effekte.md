@@ -302,6 +302,6 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
 - **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet weiter und ist länger
   krank. Dauerhaft krank bleibt dadurch niemand: Auch mit 96 gezogenen Stunden, täglich
   10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens
-  93 Stunden, beim Handwerker mit 12 Aufträgen vor dem eigenen.
+  93 Stunden, in einem Lauf mit 12 Aufträgen vor dem des Handwerkers.
 - **Testviertel ohne Heizung.** In `test_support::DISTRICT` gibt es keinen Heizkörper;
   Tests über mehrere Tage nehmen die Erkältung mit `without_cold` heraus.
