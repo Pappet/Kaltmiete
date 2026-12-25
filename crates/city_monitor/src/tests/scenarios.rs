@@ -3,12 +3,13 @@
 use crate::buildings::{
     ChainKind, UnitRef, chain_rows, coldest_room, defect_rows_named, temp_chart, unit_rows,
 };
-use crate::contracts::{ContractRow, NoticeBy, contracts_view};
+use crate::contracts::{ContractRow, NoticeBy, SatisfactionState, contracts_view, tenancy};
 use crate::economy::{Scope, economy_view};
 use crate::history::History;
 use crate::setup::build_world;
 use crate::views::{
-    agent_detail, agent_rows, day_summary, gantt_day, inventory_overview, known_name, need_series,
+    agent_detail, agent_rows, day_summary, departed, gantt_day, inventory_overview, known_name,
+    need_series, status_series, task_tooltip,
 };
 use crate::warnings::{conditions, warning_rows};
 use city_content::{Registry, ScenarioDef};
@@ -33,13 +34,22 @@ pub(super) fn look_at_everything(sim: &SimWorld, registry: &Registry, history: &
     for scope in [Scope::Day(day), Scope::Total] {
         economy_view(sim, registry, history, scope).groups();
     }
-    contracts_view(sim, registry, history);
+    let contracts = contracts_view(sim, registry, history);
     let units = unit_rows(sim, registry);
     for unit in &units {
         if let Some(room) = coldest_room(unit) {
             temp_chart(sim, history, room.place, unit.heated, day);
         }
         chain_rows(sim, registry, history, Some(&unit.key), day..day + 1);
+        // Jede Einheit mit Vertrag hat ein Mietverhältnis, sonst keine.
+        let here = tenancy(sim, registry, history, &unit.key);
+        let mut rows = contracts.active.iter().chain(&contracts.ended);
+        let listed = rows.find(|c| UnitRef::Unit(c.unit.clone()) == unit.key);
+        assert_eq!(here.as_ref().map(|t| &t.contract), listed);
+        if let Some(here) = here {
+            let ended = here.satisfaction == SatisfactionState::Ended;
+            assert_eq!(ended, here.contract.end.is_some());
+        }
     }
     chain_rows(sim, registry, history, None, 0..day + 1);
     defect_rows_named(sim, registry, &|id| known_name(sim, history, id));
@@ -50,13 +60,20 @@ pub(super) fn look_at_everything(sim: &SimWorld, registry: &Registry, history: &
     for (&id, agent) in &history.agents {
         let detail = agent_detail(sim, registry, id);
         assert_eq!(detail.is_none(), agent.left.is_some(), "{id}");
+        let gone = departed(history, id);
+        assert_eq!(gone.map(|d| d.left), agent.left, "{id}");
         // Nur der Spieler hat keinen Namen.
         let unnamed = known_name(sim, history, id) == id.to_string();
         assert_eq!(unnamed, sim.player() == Some(id), "{id}");
-        for day in [0, day] {
-            day_summary(agent, day, sim.now());
-            gantt_day(agent.plans.get(&day), &agent.tasks, day, sim.now());
+        let now = agent.until(sim.now());
+        for day in [0, now.day(), day] {
+            day_summary(agent, day, now);
+            gantt_day(agent.plans.get(&day), &agent.tasks, day, now);
             need_series(&agent.needs, day);
+            status_series(agent, registry, day, now, None);
+        }
+        if let Some(task) = agent.tasks.last() {
+            task_tooltip(task, sim, now);
         }
     }
 }

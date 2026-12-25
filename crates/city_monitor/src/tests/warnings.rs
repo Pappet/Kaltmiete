@@ -2,7 +2,7 @@ use super::buildings::broken_heating;
 use super::scenarios::look_at_everything;
 use super::{mini, registry, task};
 use crate::buildings::UnitRef;
-use crate::contracts::contracts_view;
+use crate::contracts::{contracts_view, tenancy};
 use crate::economy::{Scope, economy_view};
 use crate::history::{
     AgentHistory, History, NeedSample, SAMPLE_MINUTES, TaskPhaseKind, TaskPhaseSpan,
@@ -639,6 +639,8 @@ fn player_does_not_warn() {
     let contracts = contracts_view(&sim, &registry, &history);
     assert!(!contracts.active.is_empty());
     assert!(contracts.active.iter().all(|c| c.unit != *home));
+    let home = UnitRef::Unit(home.clone());
+    assert_eq!(tenancy(&sim, &registry, &history, &home), None);
     let mut plain = build_world(&registry, &scenario).unwrap();
     plain.run_until(at(1, 6, 0), true);
     assert_eq!(sim.state_hash(), plain.state_hash());
