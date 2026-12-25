@@ -1225,6 +1225,26 @@ mod tests {
         }
     }
 
+    /// Notiz 0050: Was der Spieler aus der Auslage nehmen kann, muss er auch
+    /// wieder loswerden, sonst sind Hände und Tasche dauerhaft belegt. Essbares
+    /// verzehrt er, Ware ohne Größe belegt keinen Platz.
+    #[test]
+    fn player_can_get_rid_of_what_they_take() {
+        let reg = fixture();
+        let taken: Vec<&str> = reg
+            .interactions
+            .values()
+            .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
+            .flat_map(|i| i.effects.iter().filter_map(taken_good))
+            .collect();
+        assert!(taken.contains(&"bread") && taken.contains(&"groceries"));
+        for good in taken {
+            let def = &reg.goods[good];
+            let edible = def.tags.iter().any(|t| t == "food");
+            assert!(edible || def.size.is_none(), "{good}");
+        }
+    }
+
     /// Issue #52 (Entwurf 1.3): `taken_good` erkennt beide Arten, Ware aus
     /// der Auslage zu nehmen, und sonst nichts.
     #[test]
