@@ -26,6 +26,9 @@ pub struct ItemsBalance {
     /// Wochentage, an denen die Stadtreinigung öffentliche Behälter leert,
     /// jeder höchstens einmal; leer: nie.
     pub bin_days: Vec<Weekday>,
+    /// Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
+    /// Pfandautomaten.
+    pub return_empties_from: u32,
 }
 
 impl Default for ItemsBalance {
@@ -39,6 +42,7 @@ impl Default for ItemsBalance {
             max_loose_public_total: 400,
             drop_margin_cm: 20,
             bin_days: vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday],
+            return_empties_from: 3,
         }
     }
 }
@@ -59,6 +63,7 @@ impl ItemsBalance {
             ("max_loose_private_room", self.max_loose_private_room),
             ("max_loose_public_total", self.max_loose_public_total),
             ("drop_margin_cm", self.drop_margin_cm),
+            ("return_empties_from", self.return_empties_from),
         ] {
             if value == 0 {
                 out.push(invalid(field, "muss größer als 0 sein".into()));
@@ -130,8 +135,9 @@ mod tests {
             max_loose_public_total: 0,
             drop_margin_cm: 0,
             bin_days: Vec::new(),
+            return_empties_from: 0,
         };
-        assert_eq!(found(all_zero).len(), 7);
+        assert_eq!(found(all_zero).len(), 8);
         let texts = found(ItemsBalance {
             bag_volume: 21,
             max_loose_public_total: 39,

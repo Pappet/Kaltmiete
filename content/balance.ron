@@ -239,6 +239,9 @@ Balance(
         drop_margin_cm: 20,
         // An diesen Tagen leert die Stadtreinigung um 04:00 die Mülleimer.
         bin_days: [Monday, Wednesday, Friday],
+        // Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
+        // Pfandautomaten. Vorläufig, Frage an Peter.
+        return_empties_from: 3,
     ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im

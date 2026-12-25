@@ -48,6 +48,7 @@
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::business::CustomerHoursView;
+use crate::choice::{self, RETURN_EMPTIES_TASK};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -65,7 +66,8 @@ use crate::execution::{
     interaction_wake, schedule_wake,
 };
 use crate::goods::{
-    self, ActorGoods, ActorRights, CarryCapacity, HeldGoods, ObjectInWorld, held_in_world,
+    self, ActorGoods, ActorRights, CarryCapacity, HeldGoods, ItemRules, ObjectInWorld,
+    held_in_world,
 };
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
@@ -710,7 +712,6 @@ impl PlaceIndex {
             .map(|d| self.layouts[d].0.as_str())
     }
 
-    /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
     /// Alle Orte des Viertels von `place` (mit ihm selbst), nach `PlaceId`.
     pub(crate) fn district_places(&self, place: PlaceId) -> impl Iterator<Item = &PlaceMeta> {
         let district = self.district_index(place);
@@ -720,6 +721,7 @@ impl PlaceIndex {
             .filter_map(|(_, meta)| meta.as_ref())
     }
 
+    /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
         match self.layout_of(place) {
             Some(layout) => layout.can_enter(place, ctx),
@@ -2257,7 +2259,8 @@ fn score_defined_task(
 /// Vorprüfungen eines zusammengesetzten Tasks vor der Schätzung (Issue #52,
 /// Entwurf 5.12), in dieser Reihenfolge: Haushaltsaufgabe nur für wen
 /// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
-/// nur mit getragener eigener Vorratsware. `None`: kein Kandidat; sonst die
+/// nur mit getragener eigener Vorratsware; ein eigener Gang mit Leergut erst ab
+/// `return_empties_from` (Issue #79). `None`: kein Kandidat; sonst die
 /// Dringlichkeit des Terms „household“.
 fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
     if let Some(kind) = def.household {
@@ -2279,6 +2282,12 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             None
         }
         household::PANTRY_PUT_AWAY_TASK if !carries(PANTRY_TAG, true) => None,
+        RETURN_EMPTIES_TASK
+            if choice::empties_volume(world.resource(), &view.carried, view.household.as_ref())
+                < world.resource::<ItemRules>().0.return_empties_from =>
+        {
+            None
+        }
         _ => Some(household::BASE_URGENCY),
     }
 }

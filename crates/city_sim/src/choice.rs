@@ -5,8 +5,9 @@
 use crate::ai::Personality;
 use crate::components::Agent;
 use crate::determinism::{choice_rng, splitmix64};
+use crate::economy::AccountId;
 use crate::execution::CurrentTask;
-use crate::goods::{ActorInWorld, GoodsCatalog, carry};
+use crate::goods::{ActorInWorld, GoodsCatalog, HeldGoods, carry};
 use crate::world::WorldSeed;
 use bevy_ecs::prelude::*;
 use city_content::{ChoiceWeight, DEPOSIT_TAG, Registry};
@@ -23,6 +24,10 @@ impl ChoiceRules {
         Self(registry.balance.choices.clone())
     }
 }
+
+/// Eigener Gang zum Pfandautomaten mit behaltenem Leergut. Kandidat erst ab dem
+/// Volumen `balance.items.return_empties_from`.
+pub const RETURN_EMPTIES_TASK: &str = "deposit.return_own";
 
 /// Gewicht in Tausendsteln.
 fn weight(row: &ChoiceWeight, personality: &Personality, empties_volume: u32) -> u64 {
@@ -52,18 +57,15 @@ fn pick(weights: &[(usize, u64)], draw: u64) -> Option<usize> {
     weights.last().map(|(index, _)| *index)
 }
 
-/// Volumen des eigenen Leerguts, das `entity` trägt. Was in keine Tasche
-/// passt, sprengt jede Grenze.
-fn empties_volume(world: &World, entity: Entity) -> u32 {
-    let Some(actor) = ActorInWorld::of(world, entity, &[]) else {
-        return 0;
-    };
-    let actor = actor.view();
-    let catalog = world.resource::<GoodsCatalog>();
-    actor
-        .held
-        .iter()
-        .filter(|h| h.is_own(actor.household) && catalog.has_tag(&h.good, DEPOSIT_TAG))
+/// Volumen des eigenen Leerguts unter dem Getragenen `held`. Was in keine
+/// Tasche passt, sprengt jede Grenze.
+pub(crate) fn empties_volume(
+    catalog: &GoodsCatalog,
+    held: &[HeldGoods],
+    household: Option<&AccountId>,
+) -> u32 {
+    held.iter()
+        .filter(|h| h.is_own(household) && catalog.has_tag(&h.good, DEPOSIT_TAG))
         .map(|h| {
             let volume = catalog.size(&h.good).and_then(carry::bag_volume);
             volume.map_or(u32::MAX, |v| v.saturating_mul(h.qty))
@@ -88,7 +90,10 @@ pub(crate) fn choose(
     let rows = world.resource::<ChoiceRules>().0.get(rule);
     let limited = rows.is_some_and(|r| r.iter().any(|w| w.max_empties_volume.is_some()));
     let empties = if limited {
-        empties_volume(world, entity)
+        ActorInWorld::of(world, entity, &[]).map_or(0, |actor| {
+            let actor = actor.view();
+            empties_volume(world.resource(), actor.held, actor.household)
+        })
     } else {
         0
     };
