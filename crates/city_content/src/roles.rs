@@ -307,7 +307,7 @@ mod tests {
             shifts.iter().map(|s| s.start_minute).collect()
         };
         assert_eq!(starts(Weekday::Monday), [420, 900]);
-        assert_eq!(starts(Weekday::Sunday), []);
+        assert_eq!(starts(Weekday::Sunday), [0_u16; 0]);
         assert_eq!(split.shift_for(Weekday::Monday).unwrap().start_minute, 420);
         assert_eq!(split.shift_for(Weekday::Sunday), None);
 

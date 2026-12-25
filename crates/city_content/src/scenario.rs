@@ -161,6 +161,11 @@ pub struct HouseholdOverride {
     /// bekommt Rollen ohne Einkommen (z. B. `unemployed`).
     #[serde(default)]
     pub members: Option<Vec<String>>,
+    /// Neue Rolle einzelner Mitglieder: Platz im Haushalt ab 1 → Rolle (Issue
+    /// #79), z. B. `{1: "bottle_collector"}`. Die übrigen behalten ihre. Nicht
+    /// zusammen mit `members`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub member_roles: BTreeMap<u32, String>,
     /// Startguthaben in Cent (wie [`crate::HouseholdStartDef::balance`]).
     #[serde(default)]
     pub balance: Option<Money>,
@@ -407,9 +412,13 @@ impl ScenarioDef {
             id: unit_id.to_owned(),
             reason: format!("Szenario `{}`: {reason}", self.name),
         };
-        if let Some(members) = &change.members
-            && let Some(unknown) = members.iter().find(|m| !registry.roles.contains_key(*m))
-        {
+        if change.members.is_some() && !change.member_roles.is_empty() {
+            return Err(invalid(
+                "`members` und `member_roles` schließen sich aus".into(),
+            ));
+        }
+        let mut roles = (change.members.iter().flatten()).chain(change.member_roles.values());
+        if let Some(unknown) = roles.find(|r| !registry.roles.contains_key(*r)) {
             return Err(invalid(format!("unbekannte Rolle `{unknown}`")));
         }
         if change.balance.is_some_and(Money::is_negative) {
@@ -430,6 +439,16 @@ impl ScenarioDef {
                 )));
             }
             members.clone_from(new);
+        }
+        let count = members.len();
+        for (&person, role) in &change.member_roles {
+            let index = (person as usize).checked_sub(1);
+            let Some(member) = index.and_then(|i| members.get_mut(i)) else {
+                return Err(invalid(format!(
+                    "Person {person} gibt es nicht, die Wohnung hat {count}"
+                )));
+            };
+            member.clone_from(role);
         }
         if change.balance.is_some() {
             unit.start.balance = change.balance;
@@ -499,6 +518,7 @@ mod tests {
             "c_flat_2".into(),
             HouseholdOverride {
                 members,
+                member_roles: BTreeMap::new(),
                 balance: Some(Money::ZERO),
                 pantry_per_member: Some(6),
                 housing_benefit: None,
@@ -673,6 +693,63 @@ mod tests {
             reason(negative),
             "c_flat_2: Szenario `ad hoc`: `balance` darf nicht negativ sein"
         );
+    }
+
+    /// `member_roles` ändert nur die genannte Person, auch in Kopien, und
+    /// übersteht JSON: So hält der Speicherstand das Szenario, dort sind die
+    /// Schlüssel Zeichenketten.
+    #[test]
+    fn member_roles_change_one_person() {
+        let text = |change: &str| {
+            format!(
+                r#"Scenario(name: "x", district: "mini", seed: 1, days: 1, copies: 2,
+                    households: {{ "c_flat_2": ({change}) }})"#
+            )
+        };
+        let parse = |change: &str| ron::from_str::<ScenarioDef>(&text(change)).unwrap();
+        let scenario = parse(r#"member_roles: {2: "bottle_collector"}"#);
+        let json = serde_json::to_value(&scenario).unwrap();
+        assert_eq!(
+            json["households"]["c_flat_2"]["member_roles"],
+            serde_json::json!({ "2": "bottle_collector" })
+        );
+        let back: ScenarioDef = serde_json::from_value(json).unwrap();
+        assert_eq!(back, scenario);
+        let mut reg = content();
+        back.apply(&mut reg).unwrap();
+        for district in ["mini", "mini_2"] {
+            assert!(matches!(
+                &members(&reg, district, "c_flat_2").occupancy,
+                Some(Occupancy::Household { members })
+                    if members == &["retiree", "bottle_collector"]
+            ));
+        }
+        // Ohne das Feld steht nichts davon im Szenario.
+        let json = serde_json::to_value(parse("balance: Some(0)")).unwrap();
+        assert_eq!(json["households"]["c_flat_2"].get("member_roles"), None);
+
+        for (change, expected) in [
+            (
+                r#"member_roles: {3: "unemployed"}"#,
+                "Person 3 gibt es nicht, die Wohnung hat 2",
+            ),
+            (
+                r#"member_roles: {0: "unemployed"}"#,
+                "Person 0 gibt es nicht, die Wohnung hat 2",
+            ),
+            (r#"member_roles: {1: "pirat"}"#, "unbekannte Rolle `pirat`"),
+            (
+                r#"members: Some(["retiree", "unemployed"]), member_roles: {1: "unemployed"}"#,
+                "`members` und `member_roles` schließen sich aus",
+            ),
+        ] {
+            let error = parse(change).apply(&mut content()).unwrap_err().to_string();
+            let expected = format!("Szenario `x`: {expected}");
+            assert!(
+                error.contains("c_flat_2") && error.contains(&expected),
+                "{error}"
+            );
+        }
     }
 
     /// Unbekannte Wohnung, Laden und Spielerwohnung werden abgewiesen.

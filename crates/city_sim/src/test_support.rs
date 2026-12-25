@@ -296,10 +296,8 @@ pub(crate) fn stock(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) 
 /// Szenario.
 pub(crate) fn give_role(reg: &mut Registry, role: &str) {
     let household = city_content::HouseholdOverride {
-        members: Some(vec![role.into()]),
-        balance: None,
-        pantry_per_member: None,
-        housing_benefit: None,
+        member_roles: BTreeMap::from([(1, role.into())]),
+        ..Default::default()
     };
     let scenario = city_content::ScenarioDef {
         name: "Test".into(),
