@@ -25,7 +25,7 @@
 use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, PlaceId, SimTime};
 use city_monitor::buildings::{self, UnitRef, UnitRow};
-use city_monitor::contracts::contracts_view;
+use city_monitor::contracts::{contracts_view, satisfaction_rules, tenancy};
 use city_monitor::economy::{Scope, economy_view};
 use city_monitor::history::{AgentHistory, History};
 use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
@@ -761,6 +761,8 @@ impl App {
         defects.retain(|defect| defect.unit == unit.key);
         let selected = draw::buildings::Selected {
             unit,
+            tenancy: tenancy(sim, registry, history, &unit.key),
+            rules: satisfaction_rules(sim),
             room,
             chart: room.map(|room| buildings::temp_chart(sim, history, room, unit.heated, day)),
             defects,

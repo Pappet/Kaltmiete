@@ -1,16 +1,18 @@
 //! Ansicht Mietverträge: laufende und beendete Verträge mit Miete, Minderung,
-//! Rückstand, Mahnstufe, Kündigung und Auszug.
+//! Rückstand, Mahnstufe, Kündigung und Auszug. Dazu das Mietverhältnis einer
+//! Einheit mit der Zufriedenheit und ihren Teilfaktoren ([`tenancy`]).
 //!
 //! Die Zeilen zeigen den Stand von jetzt; den Verlauf zeigt die Ereigniskette
 //! der Einheit ([`crate::buildings::chain_rows`]). [`contract_row`], die Texte
 //! und die Sortierung rechnen ohne Welt.
 
-use crate::buildings::ChainKind;
+use crate::buildings::{ChainKind, UnitRef};
 use crate::history::History;
 use crate::views::{day_clock, known_name};
-use city_content::Registry;
+use city_content::{Registry, SatisfactionBalance};
 use city_core::{AgentId, ContractId, HouseholdId, Money, SimTime};
 use city_sim::maintenance::UnitKey;
+use city_sim::satisfaction::{SatisfactionParts, SatisfactionRules, TenantSatisfaction};
 use city_sim::{
     AccountId, Charge, Contract, ContractStatus, DunningStage, EndCause, RentEventKind, SimWorld,
 };
@@ -93,6 +95,39 @@ pub struct ContractEnd {
     /// Aus der Kaution gedeckter Rückstand.
     pub from_deposit: Money,
     pub written_off: Money,
+}
+
+/// Mietverhältnis einer Einheit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tenancy {
+    pub contract: ContractRow,
+    pub satisfaction: SatisfactionState,
+}
+
+/// Was über die Zufriedenheit der Mieter bekannt ist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SatisfactionState {
+    /// Der Vertrag ist beendet.
+    Ended,
+    /// Vor der ersten Bewertung.
+    Pending,
+    Rated {
+        /// In Tausendsteln eines Punkts.
+        value_milli: u32,
+        /// Bewertungen in Folge unter der Grenze zur Kündigung.
+        low_days: u32,
+        /// `None` nach der ersten Bewertung und nach dem Laden, jeweils bis zum
+        /// nächsten Morgen.
+        parts: Option<SatisfactionParts>,
+    },
+}
+
+/// Ein Teilfaktor der letzten Bewertung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartRow {
+    pub label: &'static str,
+    pub value_milli: u32,
+    pub weight: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +256,48 @@ pub fn satisfaction_text(milli: u32) -> String {
     format!("{},{}", milli / 1000, milli % 1000 / 100)
 }
 
+/// Zustand der Zufriedenheit. Ein beendeter Vertrag hat in der Simulation
+/// keinen Eintrag mehr, ein neuer noch keinen.
+pub fn satisfaction_state(
+    ended: bool,
+    rating: Option<&TenantSatisfaction>,
+    parts: Option<SatisfactionParts>,
+) -> SatisfactionState {
+    match rating {
+        _ if ended => SatisfactionState::Ended,
+        None => SatisfactionState::Pending,
+        Some(rating) => SatisfactionState::Rated {
+            value_milli: rating.value_milli,
+            low_days: rating.low_days,
+            parts,
+        },
+    }
+}
+
+/// Wie nah die Mieter einer Kündigung sind, z. B. „3 von 7 Tagen unter 25“, und
+/// danach „8 Tage unter 25, Kündigung nach 7“.
+pub fn low_days_text(low_days: u32, rules: &SatisfactionBalance) -> String {
+    let (after, below) = (rules.notice_after_days, rules.notice_below);
+    if low_days > after {
+        return format!("{low_days} Tage unter {below}, Kündigung nach {after}");
+    }
+    format!("{low_days} von {after} Tagen unter {below}")
+}
+
+/// Die drei Teilfaktoren mit ihrem Gewicht.
+pub fn part_rows(parts: &SatisfactionParts, rules: &SatisfactionBalance) -> [PartRow; 3] {
+    let row = |label, value_milli, weight| PartRow {
+        label,
+        value_milli,
+        weight,
+    };
+    [
+        row("Pflichtobjekte", parts.objects, rules.weight_objects),
+        row("Temperatur", parts.temperature, rules.weight_temperature),
+        row("Reaktionszeit", parts.reaction, rules.weight_reaction),
+    ]
+}
+
 /// Steht das Ereignis in der Kette? Eine voll und ungemindert gezahlte Miete
 /// nicht, sie wäre jede Woche dieselbe Zeile.
 pub fn is_notable(kind: &RentEventKind) -> bool {
@@ -326,6 +403,72 @@ pub fn rent_text(
 
 /// Alle Verträge mit ihrem Stand von jetzt. Liest nur.
 pub fn contracts_view(sim: &SimWorld, registry: &Registry, history: &History) -> ContractsView {
+    let buildings = building_names(registry);
+    let tenants = tenants_by_household(sim, history, None);
+    let row =
+        |contract: &Contract| contract_row(contract, context(sim, contract, &buildings, &tenants));
+    let contracts = sim.contracts();
+    arrange(
+        contracts.active.values().map(row).collect(),
+        contracts.ended.values().map(row).collect(),
+    )
+}
+
+/// Mietverhältnis einer Einheit: der laufende Vertrag, sonst der zuletzt
+/// beendete. `None` ohne Vertrag: leere Wohnung, Betrieb, Gebäude der Stadt,
+/// Wohnung des Spielers.
+pub fn tenancy(
+    sim: &SimWorld,
+    registry: &Registry,
+    history: &History,
+    unit: &UnitRef,
+) -> Option<Tenancy> {
+    let UnitRef::Unit(unit) = unit else {
+        return None;
+    };
+    let contracts = sim.contracts();
+    let running = contracts.active.values().find(|c| c.unit == *unit);
+    let contract = running.or_else(|| {
+        let ended = contracts.ended.values().filter(|c| c.unit == *unit);
+        ended.max_by_key(|c| c.ended.map(|(at, _)| at))
+    })?;
+    let buildings = building_names(registry);
+    let tenants = tenants_by_household(sim, history, Some(contract.tenant));
+    let satisfaction = satisfaction_state(
+        contract.ended.is_some(),
+        sim.satisfaction().0.get(&contract.id),
+        sim.satisfaction_details().0.get(&contract.id).copied(),
+    );
+    Some(Tenancy {
+        contract: contract_row(contract, context(sim, contract, &buildings, &tenants)),
+        satisfaction,
+    })
+}
+
+/// Regeln der Zufriedenheit, für Grenzen und Gewichte in der Anzeige.
+pub fn satisfaction_rules(sim: &SimWorld) -> SatisfactionBalance {
+    sim.world().resource::<SatisfactionRules>().balance
+}
+
+type Tenants = BTreeMap<HouseholdId, Vec<(AgentId, String, bool)>>;
+
+fn context(
+    sim: &SimWorld,
+    contract: &Contract,
+    buildings: &BTreeMap<String, &str>,
+    tenants: &Tenants,
+) -> ContractContext {
+    let building = buildings.get(&contract.unit.0);
+    let rating = sim.satisfaction().0.get(&contract.id);
+    ContractContext {
+        building: building.map_or_else(String::new, |name| (*name).to_owned()),
+        tenants: tenants.get(&contract.tenant).cloned().unwrap_or_default(),
+        satisfaction_milli: rating.map(|s| s.value_milli),
+    }
+}
+
+/// Name des Gebäudes je Einheit.
+fn building_names(registry: &Registry) -> BTreeMap<String, &str> {
     let mut buildings: BTreeMap<String, &str> = BTreeMap::new();
     for (district, def) in registry.districts() {
         for building in &def.buildings {
@@ -334,29 +477,20 @@ pub fn contracts_view(sim: &SimWorld, registry: &Registry, history: &History) ->
             }
         }
     }
-    // Aus der Aufzeichnung: `Households` vergisst einen Haushalt mit dem Auszug.
-    let mut tenants: BTreeMap<HouseholdId, Vec<(AgentId, String, bool)>> = BTreeMap::new();
+    buildings
+}
+
+/// Bewohner je Haushalt, auch weggezogene, oder nur die von `only`. Aus der
+/// Aufzeichnung: `Households` vergisst einen Haushalt mit dem Auszug.
+fn tenants_by_household(sim: &SimWorld, history: &History, only: Option<HouseholdId>) -> Tenants {
+    let mut tenants = Tenants::new();
     for (&id, agent) in &history.agents {
-        if let Some(home) = &agent.home {
+        if let Some(home) = &agent.home
+            && only.is_none_or(|household| household == home.household)
+        {
             let tenant = (id, known_name(sim, history, id), agent.left.is_none());
             tenants.entry(home.household).or_default().push(tenant);
         }
     }
-    let satisfaction = &sim.satisfaction().0;
-    let row = |contract: &Contract| {
-        let context = ContractContext {
-            building: buildings
-                .get(&contract.unit.0)
-                .map(|name| (*name).to_owned())
-                .unwrap_or_default(),
-            tenants: tenants.get(&contract.tenant).cloned().unwrap_or_default(),
-            satisfaction_milli: satisfaction.get(&contract.id).map(|s| s.value_milli),
-        };
-        contract_row(contract, context)
-    };
-    let contracts = sim.contracts();
-    arrange(
-        contracts.active.values().map(row).collect(),
-        contracts.ended.values().map(row).collect(),
-    )
+    tenants
 }

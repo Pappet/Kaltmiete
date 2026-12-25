@@ -1,10 +1,15 @@
 //! Ansicht GEBÄUDE.
 
-use super::{chart, empty, heading, toggle_right};
-use city_core::{AgentId, PlaceId};
+use super::{chart, empty, heading, stat, toggle_right};
+use city_content::SatisfactionBalance;
+use city_core::{AgentId, Money, PlaceId};
 use city_monitor::buildings::{
     ChainKind, ChainRow, DefectRow, JobState, ObjectRow, TempChart, TempLevel, UnitRef, UnitRow,
     age_text, coldest_room,
+};
+use city_monitor::contracts::{
+    ContractRow, SatisfactionState, Tenancy, dunning_label, end_label, low_days_text,
+    moves_out_text, notice_text, part_rows, satisfaction_text,
 };
 use city_monitor::views::day_clock;
 use city_tools_common::{Column, Table, card, section_label, status_pill, tokens};
@@ -52,6 +57,8 @@ fn chain_style(kind: ChainKind) -> (&'static str, Color32) {
         ChainKind::Dunning => ("MAHNUNG", tokens::TERTIARY),
         ChainKind::Notice => ("KÜNDIGUNG", tokens::ERROR),
         ChainKind::MoveOut => ("AUSZUG", tokens::ERROR),
+        ChainKind::Illness => ("KRANK", tokens::ERROR),
+        ChainKind::Recovery => ("GESUND", tokens::PRIMARY),
         ChainKind::Other => ("EREIGNIS", tokens::ON_SURFACE_VARIANT),
     }
 }
@@ -167,6 +174,9 @@ fn unit_entry(ui: &mut egui::Ui, unit: &UnitRow, selected: bool) -> egui::Respon
 /// Die gewählte Einheit und ihre Daten.
 pub struct Selected<'a> {
     pub unit: &'a UnitRow,
+    pub tenancy: Option<Tenancy>,
+    /// Grenzen und Gewichte der Zufriedenheit.
+    pub rules: SatisfactionBalance,
     /// Raum der Kurve.
     pub room: Option<PlaceId>,
     pub chart: Option<TempChart>,
@@ -187,6 +197,18 @@ pub enum Click {
 pub fn unit(ui: &mut egui::Ui, selected: &Selected, chain_day: &mut bool) -> Option<Click> {
     let mut clicked = unit_head(ui, selected.unit).map(Click::Agent);
     ui.add_space(8.0);
+    if matches!(selected.unit.key, UnitRef::Unit(_)) {
+        let former = card(ui, |ui| match &selected.tenancy {
+            Some(tenancy) => show_tenancy(ui, tenancy, &selected.rules),
+            None => {
+                heading(ui, "Mietverhältnis");
+                empty(ui, "kein Mietvertrag");
+                None
+            }
+        });
+        clicked = clicked.or(former.map(Click::Agent));
+        ui.add_space(8.0);
+    }
     if !selected.unit.rooms.is_empty() {
         side_by_side(ui, 290.0, |left, right| {
             if let Some(place) = card(left, |ui| rooms(ui, selected)) {
@@ -264,6 +286,113 @@ fn unit_head(ui: &mut egui::Ui, unit: &UnitRow) -> Option<AgentId> {
                 .on_hover_text("Bewohner im Detail anzeigen")
                 .clicked()
             {
+                clicked = Some(*id);
+            }
+        }
+    });
+    clicked
+}
+
+/// Vertrag, Zufriedenheit und Teilfaktoren. Gibt einen angeklickten früheren
+/// Mieter zurück; die jetzigen stehen im Kopf.
+fn show_tenancy(
+    ui: &mut egui::Ui,
+    tenancy: &Tenancy,
+    rules: &SatisfactionBalance,
+) -> Option<AgentId> {
+    let contract = &tenancy.contract;
+    match &contract.end {
+        Some(end) => heading(
+            ui,
+            &format!(
+                "Mietverhältnis · beendet {}: {}",
+                day_clock(end.at),
+                end_label(end.cause)
+            ),
+        ),
+        None => heading(ui, "Mietverhältnis · Beträge je Woche"),
+    }
+    ui.horizontal_wrapped(|ui| terms(ui, contract));
+    ui.add_space(4.0);
+    match &tenancy.satisfaction {
+        SatisfactionState::Ended => return former_tenants(ui, contract),
+        SatisfactionState::Pending => empty(ui, "Zufriedenheit: ab der ersten Bewertung am Morgen"),
+        SatisfactionState::Rated {
+            value_milli,
+            low_days,
+            parts,
+        } => {
+            ui.horizontal_wrapped(|ui| {
+                stat(ui, "Zufriedenheit", &satisfaction_text(*value_milli), "");
+                let color = if *low_days > 0 {
+                    tokens::ERROR
+                } else {
+                    tokens::ON_SURFACE_VARIANT
+                };
+                let low = low_days_text(*low_days, rules);
+                ui.label(RichText::new(low).size(11.0).color(color));
+                let Some(parts) = parts else {
+                    empty(ui, "· Teilfaktoren ab der nächsten Bewertung");
+                    return;
+                };
+                for part in part_rows(parts, rules) {
+                    ui.add_space(16.0);
+                    let weight = format!("Gewicht {}", part.weight);
+                    stat(
+                        ui,
+                        part.label,
+                        &satisfaction_text(part.value_milli),
+                        &weight,
+                    );
+                }
+                ui.add_space(16.0);
+                stat(ui, "Ziel", &satisfaction_text(parts.target), "");
+            });
+            if let Some(parts) = parts {
+                empty(
+                    ui,
+                    &format!(
+                        "Bewertet {} · {} min je Kopf wach im Kühlen seit der Bewertung davor",
+                        day_clock(parts.at),
+                        parts.cool_minutes_per_head
+                    ),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn terms(ui: &mut egui::Ui, contract: &ContractRow) {
+    let utilities = format!("+ {} Nebenkosten", contract.utilities);
+    stat(ui, "Kaltmiete", &contract.cold.to_string(), &utilities);
+    ui.add_space(16.0);
+    let reduction = contract.last_charge.map_or(Money::ZERO, |c| c.reduction);
+    if reduction.is_positive() {
+        stat(ui, "Minderung", &format!("-{reduction}"), "letzte Miete");
+        ui.add_space(16.0);
+    }
+    stat(ui, "Rückstand", &contract.arrears.to_string(), "");
+    ui.add_space(16.0);
+    stat(ui, "Mahnstufe", dunning_label(contract.dunning), "");
+    if let Some(notice) = &contract.notice {
+        ui.add_space(16.0);
+        let text = format!("⚠ gekündigt: {}", notice_text(notice));
+        let text = match contract.end {
+            Some(_) => text,
+            None => format!("{text} · {}", moves_out_text(notice)),
+        };
+        ui.label(RichText::new(text).size(12.0).color(tokens::ERROR));
+    }
+}
+
+fn former_tenants(ui: &mut egui::Ui, contract: &ContractRow) -> Option<AgentId> {
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        section_label(ui, "Frühere Mieter");
+        for (id, name, _) in &contract.tenants {
+            let button = ui.small_button(name);
+            if button.on_hover_text("Aufzeichnung zeigen").clicked() {
                 clicked = Some(*id);
             }
         }
