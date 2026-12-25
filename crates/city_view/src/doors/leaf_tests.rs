@@ -339,8 +339,8 @@ fn schatten_sind_billig_und_geteilt() {
     assert_eq!(materials.len(), 4 + 1 + 2);
 }
 
-/// Alle Teile folgen dem Blatt: Sie hängen unverschoben daran, und verborgen wird es am
-/// Stück.
+/// Alle Teile folgen dem Blatt: Sie hängen unverschoben daran, beginnen am Band, und
+/// verborgen wird es am Stück.
 #[test]
 fn teile_folgen_dem_blatt() {
     let mut app = spawned(leaf_set(|kind| Some(leaf_glb(kind))));
@@ -355,8 +355,9 @@ fn teile_folgen_dem_blatt() {
     app.world_mut().run_system_once(draw).unwrap();
     let world = app.world_mut();
     let mut leaves = world.query::<(&Leaf, &Transform, &Visibility, &Children)>();
-    let mut parts = world.query::<(&Transform, &Visibility)>();
+    let mut parts = world.query::<(&Transform, &Visibility, &Mesh3d)>();
     let doors = world.resource::<Doors>();
+    let meshes = world.resource::<Assets<Mesh>>();
     let mut hidden = 0;
     for (leaf, at, visible, children) in leaves.iter(world) {
         let door = &doors.all[leaf.0];
@@ -364,10 +365,15 @@ fn teile_folgen_dem_blatt() {
         let gone = door.sliding || door.opening.floor > 1;
         assert_eq!(*visible == Visibility::Hidden, gone);
         hidden += u32::from(gone);
+        let (mut left, mut right) = (f32::MAX, f32::MIN);
         for child in children {
-            let (at, visible) = parts.get(world, *child).unwrap();
+            let (at, visible, mesh) = parts.get(world, *child).unwrap();
             assert_eq!((*at, *visible), default());
+            for p in points(meshes.get(mesh).unwrap()) {
+                (left, right) = (left.min(p.x), right.max(p.x));
+            }
         }
+        assert!(left.abs() < 1e-4 && (right - LEAF_WIDTH).abs() < 1e-4);
     }
     assert!(hidden > 3 && hidden < 60);
 }
