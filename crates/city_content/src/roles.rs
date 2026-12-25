@@ -121,8 +121,10 @@ pub const MAX_EFFECTIVE_SHIFT_END_MINUTE: u16 = 1410;
 pub const MIN_SHIFT_DURATION_MINUTES: u16 = 30;
 
 /// Mindestabstand zweier Schichten am selben Tag in Spielminuten, auch wenn die
-/// Abweichungen sie aufeinander zu schieben.
-pub const MIN_SHIFT_GAP_MINUTES: u16 = 60;
+/// Abweichungen sie aufeinander zu schieben. So lange vor einer Schicht fällt die
+/// Entscheidung über eine Krankmeldung, die alle Schichten des Tages streicht:
+/// Kürzer träfe sie die laufende.
+pub const MIN_SHIFT_GAP_MINUTES: u16 = 180;
 
 impl RoleDef {
     /// Die erste Schicht an `weekday`, falls an diesem Tag gearbeitet wird.
@@ -297,7 +299,7 @@ mod tests {
     }
 
     /// Mehrere Schichten am Tag (Issue #79): nach Beginn sortiert, mit
-    /// mindestens einer Stunde dazwischen, auch bei ungünstigem Jitter.
+    /// mindestens drei Stunden dazwischen, auch bei ungünstigem Jitter.
     #[test]
     fn several_shifts_a_day_need_a_gap() {
         let split = role(&[(900, 1020, 10), (420, 540, 10)]);
@@ -311,10 +313,10 @@ mod tests {
         assert_eq!(split.shift_for(Weekday::Monday).unwrap().start_minute, 420);
         assert_eq!(split.shift_for(Weekday::Sunday), None);
 
-        assert!(role(&[(420, 540, 10), (620, 700, 10)]).validate().is_ok());
+        assert!(role(&[(420, 540, 10), (740, 820, 10)]).validate().is_ok());
         for second in [
-            (619, 700, 10),
-            (620, 700, 11),
+            (739, 820, 10),
+            (740, 820, 11),
             (500, 700, 0),
             (420, 540, 10),
         ] {

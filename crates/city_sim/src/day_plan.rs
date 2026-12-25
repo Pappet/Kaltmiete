@@ -1241,7 +1241,7 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
 
     proptest! {
         /// Zwei gültige Schichten am Tag (Issue #79): lückenlos, beide mit
-        /// ihrer Dauer, dazwischen mindestens eine Stunde.
+        /// ihrer Dauer, dazwischen der Mindestabstand.
         #[test]
         fn two_valid_shifts_produce_contiguous_plan(
             jitters in (0u16..=MAX_SHIFT_JITTER_MINUTES, 0u16..=MAX_SHIFT_JITTER_MINUTES),
