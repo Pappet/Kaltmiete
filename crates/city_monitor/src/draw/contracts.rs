@@ -65,8 +65,8 @@ fn active(ui: &mut egui::Ui, rows: &[ContractRow], clicked: &mut Option<Click>) 
         Column::text("Rückstand (seit)", 166.0),
         Column::text("Mahnstufe", 74.0),
         Column::number("Zufr.", 38.0),
-        Column::text("Kündigung", 134.0),
-        Column::text("Auszug", 126.0),
+        Column::text("Kündigung", 124.0),
+        Column::text("Auszug", 120.0),
     ];
     heading(
         ui,
@@ -186,7 +186,7 @@ fn dunning(row: &mut TableRow, stage: DunningStage) {
 /// Alle Mieter in einer Zelle, jeder für sich anklickbar.
 fn tenants(row: &mut TableRow, contract: &ContractRow, clicked: &mut Option<Click>) {
     row.cell(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
         for (id, name, lives_here) in &contract.tenants {
             let color = if *lives_here {
                 tokens::SECONDARY
