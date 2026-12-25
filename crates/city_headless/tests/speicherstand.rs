@@ -17,10 +17,11 @@ use city_save::game::SavedGame;
 use city_sim::business::{Businesses, WindowPhase};
 use city_sim::craft::JobStatus;
 use city_sim::events::{Calls, Inbox, Interrupted};
+use city_sim::maintenance::MaintenanceEventKind as Repair;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, Body, CurrentTask, Households, ItemLocation, ItemStatus, Items, Joints, LoadReport,
-    PlaceIndex, SickLeave, SimWorld, StatusEffects, TaskPenalties, TaskPhase,
+    PlaceIndex, Role, SickLeave, SimWorld, StatusEffects, TaskPenalties, TaskPhase, object_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -423,6 +424,87 @@ fn every_situation() {
             case.save(&mut sim) == *saves.last().unwrap(),
             "Stand von {from}"
         );
+    }
+}
+
+/// Der einzige Handwerker ist krank, wenn morgens über seine Schicht entschieden
+/// wird: mit und ohne Auftrag in der eigenen Wohnung (Notiz 0045). Kein Szenario
+/// kommt dorthin. Geladene Stände laufen gleich weiter, mit und ohne Ereignissprung.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn sick_craftsman() {
+    const MONDAY: u64 = 7;
+    // Heizkörper, Ausfall, dabei schon krank, am Montag ein Auftrag zu Hause (sonst
+    // krankgemeldet), Tage. `a_flat_5` ist seine Wohnung.
+    let cases = [
+        ("a_flat_5_radiator", SimTime::at(5, 13, 0), false, true, 9),
+        // Der Auftrag kommt erst nach der Meldezeit und hebt die Krankmeldung am
+        // Dienstag auf.
+        ("a_flat_5_radiator", SimTime::at(7, 3, 0), true, false, 9),
+        // Der Nachbar wartet, bis der Handwerker gesund ist.
+        ("a_flat_1_radiator", SimTime::at(6, 13, 0), true, false, 12),
+    ];
+    for (seed, (radiator, failure, ill, job_on_monday, days)) in
+        (1..=3).flat_map(|seed| cases.map(|case| (seed, case)))
+    {
+        let name = format!("Seed {seed}, {radiator} ab {failure}");
+        let own = radiator.starts_with("a_flat_5");
+        let radiator = object_id("mini", radiator);
+        let mut case = Case::file("mini_7_tage.ron");
+        case.scenario.seed = seed;
+        let mut sim = case.start();
+        sim.run_until(failure, true);
+        let index = &sim.world().resource::<AgentIndex>().0;
+        let craftsman = |entity| {
+            let role = sim.world().get::<Role>(entity);
+            role.is_some_and(|r| r.role_id == "craftsman")
+        };
+        let craftsman = *index.iter().find(|&(_, &e)| craftsman(e)).unwrap().0;
+        assert!(sim.fail_object_for_test(radiator));
+        if ill {
+            assert!(sim.set_status_for_test(craftsman, "cold", 1.0));
+        }
+
+        let mut points = crooked_points(days, 37);
+        points.retain(|&t| t >= failure);
+        let mut saves = Vec::new();
+        let mut decisions = 0;
+        let mut repaired = None;
+        for &t in &points {
+            sim.run_until(t, true);
+            saves.push(case.save(&mut sim));
+            for e in sim.drain_maintenance_events() {
+                if matches!(e.kind, Repair::Repaired { object, .. } if object == radiator) {
+                    repaired = Some(e.at);
+                }
+            }
+            // Vor und nach der Entscheidung am Montag, drei Stunden vor 07:30.
+            if (SimTime::at(MONDAY, 3, 30)..SimTime::at(MONDAY, 5, 30)).contains(&t) {
+                let entity = sim.world().resource::<AgentIndex>().0[&craftsman];
+                let effects = sim.world().get::<StatusEffects>(entity).unwrap();
+                assert!(effects.active["cold"].intensity >= 0.7, "{name}: {t}");
+                let job = own && sim.craft_jobs().for_object(radiator).is_some();
+                assert_eq!(job, job_on_monday, "{name}: {t}");
+                decisions += 1;
+            }
+        }
+        assert!(decisions >= 2, "{name}");
+        let entity = sim.world().resource::<AgentIndex>().0[&craftsman];
+        let leave = sim.world().get::<SickLeave>(entity);
+        let absent = |day| leave.is_some_and(|l| l.days.contains(&day));
+        assert_eq!(absent(MONDAY), !job_on_monday, "{name}");
+        let repaired = repaired.unwrap_or_else(|| panic!("{name}: nicht repariert"));
+        println!("{name}: repariert {repaired}, {} Stände", points.len());
+        assert!(!absent(repaired.day()), "{name}");
+        if own {
+            let expected = if job_on_monday { MONDAY } else { MONDAY + 1 };
+            assert_eq!(repaired.day(), expected, "{name}");
+        } else {
+            assert!((MONDAY..repaired.day()).all(absent), "{name}");
+        }
+
+        case.check_chain(&points, &saves, true);
+        case.check_chain(&points, &saves, false);
     }
 }
 

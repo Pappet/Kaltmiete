@@ -1053,6 +1053,19 @@ pub(crate) fn has_commission_in(
     commission_place(world, agent).is_some_and(in_unit)
 }
 
+/// Hat `agent` als Handwerker einen offenen Auftrag in der eigenen Wohnung? Auch
+/// einer in der Schlange zählt: Vor der Schicht ist noch keiner zugeteilt.
+pub(crate) fn has_job_at_home(world: &World, agent: AgentId, entity: Entity) -> bool {
+    let units = world.resource::<UnitIndex>();
+    let Some(home) = crate::maintenance::home_unit(world, entity).and_then(|(_, nr)| units.key(nr))
+    else {
+        return false;
+    };
+    let catalog = world.resource::<CraftCatalog>();
+    let mut jobs = world.resource::<CraftJobs>().active.values();
+    jobs.any(|j| j.unit.as_ref() == Some(home) && catalog.staff_of(&j.district).contains(&agent))
+}
+
 /// Ende des harten Arbeitsblocks, der jetzt im lebenden Tagesplan des
 /// Agenten läuft; `None` außerhalb der Schicht.
 fn hard_work_block_end(world: &World, entity: Entity, now: SimTime) -> Option<SimTime> {
