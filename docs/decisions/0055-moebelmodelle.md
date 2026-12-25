@@ -1,4 +1,4 @@
-# 0054 – Möbelmodelle in der Ansicht
+# 0055 – Möbelmodelle in der Ansicht
 
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-24

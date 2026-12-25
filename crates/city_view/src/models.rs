@@ -1,4 +1,4 @@
-//! Möbelmodelle aus `assets/` (Issue #207, Notiz 0054).
+//! Möbelmodelle aus `assets/` (Issue #207, Notiz 0055).
 //!
 //! `ObjectType::model` nennt je Objekttyp ein GLB. [`ModelSet::load`] liest sie beim
 //! Start, bevor Bevy läuft: Aufnahmen und Messungen müssen auf nichts warten. Fehlt

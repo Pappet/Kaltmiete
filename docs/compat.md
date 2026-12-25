@@ -475,7 +475,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
 Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
-(Notiz 0035) und erscheinen als **Modelle** (Notiz 0054), sobald die GLBs gebaut sind:
+(Notiz 0035) und erscheinen als **Modelle** (Notiz 0055), sobald die GLBs gebaut sind:
 
 ```bash
 ./scripts/build-assets.sh          # einmal, und nach jeder Änderung an einer .sculta-Quelle

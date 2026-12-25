@@ -285,7 +285,7 @@ Festgelegt hat Peter:
    0,92 bis zum Kopfteil). An zwei Stellen gilt statt dessen Peters Zahl, in
    #141 bestätigt: Wasserhahn 1,05 (Hals; der Auslaufbogen reicht bis
    1,115) und Haltestelle nur das Dach (ohne das Schild darauf bis 3,00;
-   bis Notiz 0054 stand es an einem Mast daneben).
+   bis Notiz 0055 stand es an einem Mast daneben).
    Gemessen an den GLBs (Sculta 0.4.7), gegengerechnet an den Skripten:
 
    | Typ | vorher | nach der Quelle (B × T × H, m) | Bemerkung |

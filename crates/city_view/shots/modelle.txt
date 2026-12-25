@@ -1,4 +1,4 @@
-# Aufnahmeserie „Möbelmodelle“ (#207, Notiz 0054): jeder Typ mit Modell von nahem.
+# Aufnahmeserie „Möbelmodelle“ (#207, Notiz 0055): jeder Typ mit Modell von nahem.
 #
 # Mini-Viertel, Seed 1, Dienstag (Tag 2). Vorher `./scripts/build-assets.sh`, sonst
 # stehen Kästen da. Zum Vergleich:

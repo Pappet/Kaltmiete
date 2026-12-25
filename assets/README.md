@@ -34,7 +34,7 @@ Vorschauen bitgleich reproduzierbar:
 ./scripts/build-assets.sh --render assets/sources/previews
 ```
 
-`city_view` zeigt die Möbel mit diesen Modellen (Notiz 0054): Der Pfad steht je
+`city_view` zeigt die Möbel mit diesen Modellen (Notiz 0055): Der Pfad steht je
 Objekttyp als `model` in `content/objects.ron`. Wer nach einer Änderung an einer Quelle
 nicht neu baut, sieht das alte Modell. Fehlt ein GLB, bleibt das Möbel ein Kasten.
 Was ein Modell dafür braucht:
