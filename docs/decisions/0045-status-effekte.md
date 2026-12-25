@@ -158,7 +158,8 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
    auch für Hahn, Herd und das Bett, obwohl ein kaputtes Bett nie zum Auszug führt. Eine Fremdfirma,
    die einspringt, wäre eine neue Regel und ist nicht gebaut. Offen ist auch, ob der eigene
    Auftrag Vorrang bekommen soll: Bei langer Schlange arbeitet er sich sonst krank herunter
-   (siehe „Grenzen“). Empfehlung: vorerst nicht, so lange Schlangen kamen von selbst nicht vor.
+   (siehe „Grenzen“). Empfehlung: vorerst nicht. In den Läufen ohne
+   künstliche Schlange stand nie ein Auftrag vor seinem.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
 5. **Vorläufig, Frage an Peter: Wann meldet man sich krank?** 3 Stunden vor der Schicht.
