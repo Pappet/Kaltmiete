@@ -58,8 +58,8 @@ pub use objects::{
 pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
-    MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
-    SickPay,
+    MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, MIN_SHIFT_GAP_MINUTES, RoleDef,
+    RolesFile, ShiftDef, SickPay,
 };
 pub use scenario::{
     Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,

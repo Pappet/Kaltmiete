@@ -4,7 +4,6 @@
 use crate::registry::ContentError;
 use city_core::{Money, Weekday};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 /// Maximale erlaubte zufällige Startzeit-Abweichung in Minuten.
 pub const MAX_SHIFT_JITTER_MINUTES: u16 = 60;
@@ -37,7 +36,8 @@ pub struct RoleDef {
     /// Arbeitsort-Typ (z. B. `"bakery"`, `"kiosk"`, `"outside_world"`), falls vorhanden.
     #[serde(default)]
     pub workplace_kind: Option<String>,
-    /// Schichtmuster je Wochentag.
+    /// Schichtmuster je Wochentag; mehrere an einem Tag mit Abstand
+    /// ([`MIN_SHIFT_GAP_MINUTES`]).
     #[serde(default)]
     pub shifts: Vec<ShiftDef>,
     /// Pflichtaufgaben als Interaktions-Tags (z. B. `["oven.bake", "counter.serve"]`).
@@ -106,10 +106,24 @@ pub const MAX_EFFECTIVE_SHIFT_END_MINUTE: u16 = 1410;
 /// Mindestdauer einer Schicht in Spielminuten.
 pub const MIN_SHIFT_DURATION_MINUTES: u16 = 30;
 
+/// Mindestabstand zweier Schichten am selben Tag in Spielminuten, auch wenn die
+/// Abweichungen sie aufeinander zu schieben.
+pub const MIN_SHIFT_GAP_MINUTES: u16 = 60;
+
 impl RoleDef {
-    /// Liefert das Schichtmuster für `weekday`, falls an diesem Tag gearbeitet wird.
+    /// Die erste Schicht an `weekday`, falls an diesem Tag gearbeitet wird.
     pub fn shift_for(&self, weekday: Weekday) -> Option<&ShiftDef> {
-        self.shifts.iter().find(|s| s.days.contains(&weekday))
+        self.shifts_for(weekday).first().copied()
+    }
+
+    /// Alle Schichten an `weekday` nach Beginn.
+    pub fn shifts_for(&self, weekday: Weekday) -> Vec<&ShiftDef> {
+        let on_day = |s: &ShiftDef| s.days.iter().filter(|&&d| d == weekday).count();
+        let mut shifts: Vec<&ShiftDef> = (self.shifts.iter())
+            .flat_map(|s| std::iter::repeat_n(s, on_day(s)))
+            .collect();
+        shifts.sort_by_key(|s| s.start_minute);
+        shifts
     }
 
     /// Wocheneinkommen in Cent (`weekly_wage` ist in ganzen Euro).
@@ -141,21 +155,12 @@ impl RoleDef {
                     .into(),
             });
         }
-        let mut seen_days = BTreeSet::new();
         for shift in &self.shifts {
             if shift.days.is_empty() {
                 return Err(ContentError::Invalid {
                     id: self.id.clone(),
                     reason: "Schichtmuster muss mindestens einen Wochentag enthalten".into(),
                 });
-            }
-            for &day in &shift.days {
-                if !seen_days.insert(day) {
-                    return Err(ContentError::Invalid {
-                        id: self.id.clone(),
-                        reason: format!("doppelte Schicht am Wochentag {day:?}"),
-                    });
-                }
             }
             if shift.start_minute >= shift.end_minute || shift.end_minute > 1440 {
                 return Err(ContentError::Invalid {
@@ -202,6 +207,21 @@ impl RoleDef {
                 });
             }
         }
+        for day in Weekday::ALL {
+            let too_close = |pair: &[&ShiftDef]| {
+                let end = pair[0].end_minute + pair[0].jitter_minutes;
+                pair[1].start_minute < end + pair[1].jitter_minutes + MIN_SHIFT_GAP_MINUTES
+            };
+            if self.shifts_for(day).windows(2).any(too_close) {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "doppelte Schicht am Wochentag {day:?}: zwischen zwei Schichten bleiben \
+                         auch mit Jitter mindestens {MIN_SHIFT_GAP_MINUTES} min"
+                    ),
+                });
+            }
+        }
         Ok(())
     }
 }
@@ -210,4 +230,66 @@ impl RoleDef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RolesFile {
     pub roles: Vec<RoleDef>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role(shifts: &[(u16, u16, u16)]) -> RoleDef {
+        let shifts = shifts.iter().map(|&(start, end, jitter)| ShiftDef {
+            days: vec![Weekday::Monday, Weekday::Tuesday],
+            start_minute: start,
+            end_minute: end,
+            jitter_minutes: jitter,
+        });
+        RoleDef {
+            id: "split".into(),
+            name: "Test".into(),
+            workplace_kind: None,
+            shifts: shifts.collect(),
+            duty_tags: vec![],
+            staff_access: vec![],
+            weekly_wage: 0,
+            income: IncomeKind::default(),
+            sick_pay: SickPay::default(),
+            age_range: default_age_range(),
+            gear_bag: false,
+        }
+    }
+
+    /// Mehrere Schichten am Tag (Issue #79): nach Beginn sortiert, mit
+    /// mindestens einer Stunde dazwischen, auch bei ungünstigem Jitter.
+    #[test]
+    fn several_shifts_a_day_need_a_gap() {
+        let split = role(&[(900, 1020, 10), (420, 540, 10)]);
+        assert_eq!(split.validate().map_err(|e| e.to_string()), Ok(()));
+        let starts = |day| -> Vec<u16> {
+            let shifts = split.shifts_for(day);
+            shifts.iter().map(|s| s.start_minute).collect()
+        };
+        assert_eq!(starts(Weekday::Monday), [420, 900]);
+        assert_eq!(starts(Weekday::Sunday), []);
+        assert_eq!(split.shift_for(Weekday::Monday).unwrap().start_minute, 420);
+        assert_eq!(split.shift_for(Weekday::Sunday), None);
+
+        assert!(role(&[(420, 540, 10), (620, 700, 10)]).validate().is_ok());
+        for second in [
+            (619, 700, 10),
+            (620, 700, 11),
+            (500, 700, 0),
+            (420, 540, 10),
+        ] {
+            let message = role(&[(420, 540, 10), second]).validate().unwrap_err();
+            let message = message.to_string();
+            assert!(
+                message.contains("doppelte Schicht am Wochentag Monday"),
+                "{second:?}: {message}"
+            );
+        }
+        // Derselbe Tag zweimal in einem Muster ist auch doppelt.
+        let mut twice = role(&[(420, 540, 10)]);
+        twice.shifts[0].days.push(Weekday::Monday);
+        assert!(twice.validate().is_err());
+    }
 }
