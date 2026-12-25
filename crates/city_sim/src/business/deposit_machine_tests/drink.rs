@@ -117,6 +117,21 @@ fn buying_a_drink_returns_old_empties_first() {
     assert_eq!(events.iter().filter(fates).count(), 1);
 }
 
+/// Durst gibt nie den Anlass, nur fehlender Spaß: Gegen Durst ist der Wasserhahn
+/// da (Notiz 0046).
+#[test]
+fn thirst_alone_offers_no_drink() {
+    let mut yard = yard(6);
+    yard.hold("beer", 1, Bag);
+    assert!(yard.offers(BUY) && yard.offers(FINISH));
+    set_needs(
+        &mut yard.sim,
+        yard.guest,
+        &[("fun", 100.0), ("thirst", 5.0)],
+    );
+    assert!(!yard.offers(BUY) && !yard.offers(FINISH));
+}
+
 /// Mit weniger als 50 € in der Kasse kauft niemand. Der eigene Gang mit dem
 /// Leergut hängt nicht am Geld.
 #[test]

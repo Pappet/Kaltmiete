@@ -752,9 +752,9 @@ pub fn household_balance(world: &World, agent: Entity) -> Option<Money> {
 /// Bucht die Geldeffekte einer abgeschlossenen Interaktion (Entwurf #49,
 /// 3.3): zuerst den Warenpreis `plan.price` als **eine** Buchung Haushalt →
 /// Betrieb (`BookingPurpose::Purchase`, nur bei Preis > 0), dann das Pfand für
-/// Leergut (`plan.payout`), danach die `TransferMoney`-Effekte. Wird die Warenbuchung abgelehnt, bucht die
-/// Funktion nichts weiter und gibt den Grund zurück; die Ware wechselt dann
-/// nicht den Besitzer. Abgelehnte `TransferMoney`-Buchungen ändern wie bisher
+/// Leergut (`plan.payout`), danach die `TransferMoney`-Effekte. Wird die
+/// Warenbuchung abgelehnt, bucht die Funktion nichts weiter und gibt den Grund
+/// zurück; die Ware wechselt dann nicht den Besitzer. Abgelehnte `TransferMoney`-Buchungen ändern wie bisher
 /// nichts am Ablauf (stehen nur im Protokoll). Parteien, die sich nicht
 /// auflösen lassen (kein Haushalt, Objekt nicht in einem Betrieb), werden
 /// bei `TransferMoney` übersprungen.

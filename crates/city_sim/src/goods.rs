@@ -2370,8 +2370,8 @@ pub fn unpaid_without_task(world: &World) -> usize {
 pub(crate) struct CraftedGoodsForTest;
 
 /// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt:
-/// [`dangling_items`], [`claims::mismatched_claims`] und [`misfitting_items`]. Die Verstöße als Text, leer,
-/// wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
+/// [`dangling_items`], [`claims::mismatched_claims`] und [`misfitting_items`].
+/// Die Verstöße als Text, leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz; geprüft wird deshalb
 /// nicht in [`Items::apply`], sondern am Tickende (Debug-Builds), in Tests und
 /// am Tagesende.
 pub fn world_invariant_violations(world: &World) -> Vec<String> {

@@ -2372,9 +2372,10 @@ fn release_closing_windows(world: &mut World, now: SimTime) -> bool {
 /// Haltepunkte sind; so sind voller Lauf und Ereignissprung gleich.
 ///
 /// In dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit, Betrieb,
-/// Ware) samt Abholung des Leerguts, der Ruf bei Schichtbeginn, das Halten des Personals ab dem letzten
-/// Einlass, der Ladenschluss (Fenster `Open` → `Closing` bei `closes`), zur
-/// vollen Stunde die Getränke der Laufkundschaft und die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
+/// Ware) samt Abholung des Leerguts, der Ruf bei Schichtbeginn, das Halten des
+/// Personals ab dem letzten Einlass, der Ladenschluss (Fenster `Open` →
+/// `Closing` bei `closes`), zur vollen Stunde die Getränke der Laufkundschaft
+/// und die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
 /// Ausverkauft-Minuten, die Freigabe (`Closing` → `Done`), um 23:00 die
 /// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen.
 /// Jeder Schritt läuft über alle Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab

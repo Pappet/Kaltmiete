@@ -328,11 +328,15 @@ pub enum InteractionError {
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
 pub(crate) const FULL_FLAG: &str = "full";
 
-/// Ein voller Automat heißt wie [`GoodsError::MachineFull`], ob das Flag schon
-/// steht oder nur das getragene Stück nicht mehr passt.
+/// Lesbarer Grund für die Sperren, die im Spiel vorkommen. Ein voller Automat
+/// heißt wie [`GoodsError::MachineFull`], ob das Flag schon steht oder nur das
+/// getragene Stück nicht mehr passt.
 fn condition_text(condition: &Condition) -> String {
     match condition {
         Condition::NotObjectFlag(flag) if flag == FULL_FLAG => GoodsError::MachineFull.to_string(),
+        Condition::NotObjectFlag(flag) if flag == crate::household::BROKEN_FLAG => {
+            "Kaputt".to_owned()
+        }
         other => format!("Bedingung nicht erfüllt: {other:?}"),
     }
 }

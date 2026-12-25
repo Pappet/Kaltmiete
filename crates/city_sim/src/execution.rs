@@ -709,8 +709,8 @@ enum StepRun {
 }
 
 /// Geht durch `FirstOf`, `WeightedOf` und `SubTask` bis zum nächsten
-/// ausführbaren Schritt (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen werden entfernt; `Ok(None)`,
-/// wenn der Task fertig ist.
+/// ausführbaren Schritt (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen
+/// werden entfernt; `Ok(None)`, wenn der Task fertig ist.
 fn descend(
     world: &World,
     entity: Entity,

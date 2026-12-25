@@ -224,14 +224,14 @@ fn locked_machine_names_its_reason() {
     s.own("water_empty", 1);
     assert_eq!(s.options(machine(), RETURN).blocked, None);
     let entity = s.sim.world().resource::<ObjectIndex>().0[&machine()];
-    for (flag, text) in [("full", "Automat voll"), ("broken", "broken")] {
+    for (flag, text) in [("full", "Automat voll"), ("broken", "Kaputt")] {
         let set = |s: &mut Shop, on| {
             let mut state = s.sim.world_mut().get_mut::<ObjectState>(entity).unwrap();
             state.set_flag(flag, on);
         };
         set(&mut s, true);
         let locked = InteractionError::ConditionFailed(Condition::NotObjectFlag(flag.into()));
-        assert!(locked.to_string().contains(text), "{locked}");
+        assert_eq!(locked.to_string(), text);
         let option = s.options(machine(), RETURN);
         assert_eq!(option.blocked, Some(locked.clone()));
         assert_eq!(s.answer(machine(), RETURN), Rejected(locked));

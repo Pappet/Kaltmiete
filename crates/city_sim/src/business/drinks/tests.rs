@@ -410,10 +410,11 @@ fn event_jumps_change_nothing() {
 }
 
 /// Ein eigener Strom: Mit Laufkundschaft oder ohne ziehen die Bewohner dieselben
-/// Zahlen, solange sie noch keine Flasche sehen.
+/// Zahlen. Eigene Käufe am Kiosk sind aus dem Spiel, sonst hinge der Vergleich
+/// an deren Gewichten.
 #[test]
 fn residents_draw_the_same_numbers() {
-    let mut without = registry(|_| ());
+    let mut without = walk_ins_only(|_| ());
     without.balance.businesses.walk_in_drinks.clear();
     let state = |reg: &Registry| {
         let mut sim = world(reg, 7);
@@ -426,7 +427,7 @@ fn residents_draw_the_same_numbers() {
         let all: Vec<(AgentId, u128)> = all.collect();
         (all, loose(&sim).len())
     };
-    let (with, bottles) = state(&registry(with_crate(1_000)));
+    let (with, bottles) = state(&walk_ins_only(with_crate(1_000)));
     let (plain, none) = state(&without);
     assert_eq!(with, plain);
     assert!(bottles > 0 && none == 0);

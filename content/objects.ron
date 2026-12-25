@@ -420,7 +420,7 @@ ObjectsFile(
         ),
         // Mülleimer (Issue #79, Notiz 0046): öffentlich, der Inhalt ist
         // herrenlos. Die Stadtreinigung leert ihn an den Tagen `bin_days`
-        // (`balance.ron`). Solange niemand wegwirft, bleibt er leer.
+        // (`balance.ron`).
         ObjectType(
             id: "trash_bin",
             name: "Mülleimer",

@@ -748,6 +748,147 @@ fn front_of_the_kiosk_is_its_sidewalk() {
     assert!(bound.iter().all(|b| *b == front), "{bound:?}");
 }
 
+/// `FrontOf` nimmt nur Außenzonen: Ein Ausgang ins Haus zählt nicht, auch mit
+/// der kleineren `PlaceId`.
+#[test]
+fn front_of_a_shop_is_outdoors() {
+    let door = "PortalDef(a: \"bakery_floor\", b: \"street_main\"";
+    let inner = "PortalDef(a: \"bakery_floor\", b: \"apt_1_bath\", kind: Passage, \
+                 position: Some((6.0, 2.0))),";
+    let district = DISTRICT.replace(door, &format!("{inner}\n        {door}"));
+    let mut reg = Registry::load_dir("../../content").unwrap();
+    reg.load_district_str(&district).unwrap();
+    let places = PlaceIndex::from_registry(&reg);
+    let [shop, bath, street] =
+        ["bakery_floor", "apt_1_bath", "street_main"].map(|key| places.place_id(key).unwrap());
+    assert_eq!(places.unit_exits(shop), [bath, street]);
+    let front = front_of(&places, Binding::Place(shop));
+    assert_eq!(front, Some(Binding::Place(street)));
+}
+
+/// Sicht eines Agenten ohne Rolle, Haushalt und Ort, nur für die Bewertung.
+fn bare_view<'a>(
+    needs: &[(&str, f32)],
+    block: Option<&'a PlanBlock>,
+    rates: &'a NeedRates,
+) -> AgentView<'a> {
+    let now = SimTime::at(0, 8, 0);
+    let access = AccessContext::default();
+    AgentView {
+        id: AgentId(1),
+        now,
+        needs: Needs {
+            values: needs.iter().map(|&(n, v)| (n.to_owned(), v)).collect(),
+            updated_at: now,
+        },
+        personality: Personality::default(),
+        location: None,
+        known: None,
+        role: None,
+        block: block.map(|b| (b, now)),
+        next_shift: None,
+        departure: None,
+        bedtime_end: None,
+        route_memo: RouteMemo::new(&access),
+        access,
+        penalties: None,
+        money: None,
+        household: None,
+        members: 0,
+        pantry_need: 0,
+        household_id: None,
+        pantry_stock: 0,
+        carried: Vec::new(),
+        capacity: CarryCapacity { bag_volume: 0 },
+        rates: Cow::Borrowed(rates),
+        rights: ActorRights::default(),
+        job: None,
+        job_places: Vec::new(),
+        access_without_job: None,
+    }
+}
+
+/// `lacks_occasion` ist nur eine Abkürzung für [`has_occasion`]: Für jede
+/// ausgelieferte Aufgabe, jeden Planblock und viele Bedürfnisstände lehnt sie
+/// nichts ab, was die volle Bewertung anbietet. Umgekehrt übersieht sie nur
+/// Aufgaben, denen ein Planbonus helfen könnte.
+#[test]
+fn lacks_occasion_mirrors_the_full_score() {
+    let mut reg = registry();
+    // Zwei Aufgaben, die allein vom Planbonus leben können.
+    for (id, need, tag) in [
+        ("test.wash", HYGIENE_NEED, MORNING_TAG),
+        ("test.nap", "energy", SLEEP_TAG),
+    ] {
+        let mut def = reg.tasks["kiosk.buy_drink"].clone();
+        def.id = id.into();
+        def.advertises = BTreeMap::from([(need.to_owned(), 60)]);
+        def.allowed_in = vec![tag.into()];
+        reg.tasks.insert(id.into(), def);
+    }
+    let curves = NeedCurves::from_registry(&reg);
+    let rates = NeedRates::default();
+    let block = |kind, hardness| PlanBlock {
+        kind,
+        hardness,
+        start_minute: 0,
+        end_minute: 1440,
+        allowed_tags: Vec::new(),
+    };
+    let blocks = [
+        None,
+        Some(block(BlockKind::MorningRoutine, BlockHardness::Soft)),
+        Some(block(BlockKind::Sleep, BlockHardness::Hard)),
+        Some(block(BlockKind::Leisure, BlockHardness::Open)),
+    ];
+    let names: Vec<&str> = curves.0.keys().map(String::as_str).collect();
+    let (mut skipped, mut saved) = (0, BTreeSet::new());
+    for def in reg.tasks.values().filter(|t| t.inputs.is_empty()) {
+        for low in &names {
+            for value in 0..=100 {
+                let needs: Vec<(&str, f32)> = names
+                    .iter()
+                    .map(|&n| (n, if n == *low { value as f32 } else { 100.0 }))
+                    .collect();
+                for block in &blocks {
+                    let view = bare_view(&needs, block.as_ref(), &rates);
+                    for household in [0.0, 1.0] {
+                        let scored = score_task(
+                            &view,
+                            &curves,
+                            &def.advertises,
+                            &def.allowed_in,
+                            false,
+                            None,
+                            household,
+                            candidate(0.0),
+                        );
+                        let offered = has_occasion(&scored, &def.advertises);
+                        let lacks = lacks_occasion(&view, &curves, def, household);
+                        let bonus = [SLEEP_TAG, MORNING_TAG]
+                            .iter()
+                            .any(|tag| def.allowed_in.iter().any(|t| t == tag));
+                        let at = format!("{} bei {low} {value} in {block:?}", def.id);
+                        assert!(!(lacks && offered), "{at}");
+                        assert!(lacks || offered || bonus, "{at}");
+                        skipped += usize::from(lacks);
+                        let terms = scored.need_terms.iter();
+                        let quiet = terms.fold(0.0, |max: f32, t| max.max(t.urgency));
+                        if offered && quiet < MIN_OCCASION_URGENCY && scored.plan_bonus > 0.0 {
+                            saved.insert(def.id.as_str());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(skipped > 0);
+    assert!(
+        saved.contains("test.wash") && saved.contains("test.nap"),
+        "{saved:?}"
+    );
+}
+
 /// Notiz 0012: Nach der Weckzeit bietet die Bewertung keinen Schlaf mehr an,
 /// sonst schliefe ein erschöpfter NPC bis Schichtbeginn immer wieder einen
 /// Tick lang. Vorher ist Schlaf im Angebot.
