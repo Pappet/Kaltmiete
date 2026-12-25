@@ -18,6 +18,9 @@ Scenario(
         MoneyConservation,
         ItemConservation,
         DepositBacked,
+        // Dieselben Grenzen wie dort. Von 72 Seeds ist einer rot: Seed 4 hat an Tag 52
+        // nur 38 neue Stücke (Notiz 0048, Frage 9).
+        NewEmpties(min_per_open_day: 40, max_per_open_day: 80, min_zones: 4, min_resident_drinks: 1),
         ClosingTime(max_minutes_after_close: 15),
         RepairTime(max_hours: 72),
         RentOnTime,

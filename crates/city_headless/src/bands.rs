@@ -125,8 +125,8 @@ pub(crate) fn check_negative_days(
 mod tests {
     use super::*;
     use crate::{RunConfig, run};
-    use city_content::{BandMetric, Expectation, Registry, ScenarioDef};
-    use std::path::Path;
+    use city_content::{BalanceDef, BandMetric, Expectation, Registry, ScenarioDef};
+    use std::path::{Path, PathBuf};
 
     fn limits(min: impl Into<Option<i64>>, max: impl Into<Option<i64>>) -> Limits {
         let (min, max) = (min.into(), max.into());
@@ -233,10 +233,25 @@ mod tests {
         assert_eq!(check_negative_days(&gap, limits(None, 7)), []);
     }
 
+    fn repo(path: &str) -> PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        root.join(path)
+    }
+
     /// Lauf im Grundviertel mit genau einem Band.
     fn report(days: u64, metric: BandMetric, limits: Limits) -> crate::Report {
-        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let mut registry = Registry::load_dir(content).unwrap();
+        report_with(days, metric, limits, |_| {})
+    }
+
+    /// Wie [`report`], mit geändertem Balancing-Profil.
+    fn report_with(
+        days: u64,
+        metric: BandMetric,
+        limits: Limits,
+        change: fn(&mut BalanceDef),
+    ) -> crate::Report {
+        let mut registry = Registry::load_dir(repo("content")).unwrap();
+        change(&mut registry.balance);
         let mut scenario = ScenarioDef::ad_hoc("mini", 1, days);
         let Limits { min, max } = limits;
         scenario.expectations = vec![Expectation::Band { metric, min, max }];
@@ -282,5 +297,94 @@ mod tests {
             found,
             ["Tag 2, Regel „Band“: Geldmenge: keine ganze Woche nach dem ersten Zahltag"]
         );
+    }
+
+    /// Die erste Woche richtet sich nach dem ersten Zahltag aus `balance.ron`: Ist er
+    /// am ersten Tag, endet sie an Tag 8.
+    #[test]
+    fn growth_starts_with_the_first_payday() {
+        let metric = BandMetric::MoneyGrowthPerWeek;
+        let report = report_with(8, metric, limits(0, None), |balance| {
+            balance.money.wages.first_payment_week = 0;
+        });
+        let found: Vec<String> = report.violations.iter().map(|v| v.to_string()).collect();
+        assert_eq!(found, [""; 0]);
+        let total = |day: usize| report.days[day - 1].money.total;
+        assert_eq!(report.days[7].money.week_growth, Some(total(8) - total(1)));
+    }
+
+    /// Ohne Startguthaben und Laufkundschaft rutscht ein Betrieb mit den ersten Löhnen
+    /// ins Minus.
+    #[test]
+    fn a_business_in_the_red_violates_the_band() {
+        let metric = BandMetric::BusinessDaysNegative;
+        let report = report_with(8, metric, limits(None, 0), |balance| {
+            balance.money.start_balance.business = Money::ZERO;
+            balance.businesses.walk_in.clear();
+        });
+        let businesses = |day: usize| &report.days[day - 1].money.businesses;
+        let first = (1..=8).find_map(|day| {
+            let mut all = businesses(day).iter();
+            all.find(|(_, balance)| balance.is_negative())
+                .map(|(key, balance)| (day, key, balance))
+        });
+        let (day, key, balance) = first.expect("Betrieb im Minus");
+        let found: Vec<String> = report.violations.iter().map(|v| v.to_string()).collect();
+        let expected = format!(
+            "Tag {day}, Regel „Band“: Betrieb `{key}` im Minus ({balance}), Tage in Folge: 1, \
+             erlaubt höchstens 0"
+        );
+        assert!(found.contains(&expected), "{expected}: {found:#?}");
+    }
+
+    /// Beide Jahresläufe prüfen alles, was das Gate von M2 verlangt. Fehlte dort eine
+    /// Erwartung, wäre der CI-Schritt trotzdem grün.
+    #[test]
+    fn yearly_scenarios_keep_their_expectations() {
+        let load = |file: &str| ScenarioDef::load(repo("scenarios").join(file)).unwrap();
+        let week = load("mini_7_tage.ron").expectations;
+        assert!(week.contains(&Expectation::MoneyConservation));
+        let empties = |e: &Expectation| matches!(e, Expectation::NewEmpties { .. });
+        assert_eq!(week.iter().filter(|e| empties(e)).count(), 1);
+        for (file, with_empties) in [
+            ("mini_56_tage.ron", true),
+            ("mini_56_tage_gebraucht.ron", false),
+        ] {
+            let scenario = load(file);
+            assert_eq!((scenario.days, scenario.seed), (56, 1), "{file}");
+            // Alles aus `mini_7_tage` mit denselben Grenzen, „Neues Leergut“ mit
+            // gebrauchter Einrichtung noch nicht (Notiz 0048, Frage 9).
+            let mut required: Vec<Expectation> = (week.iter())
+                .filter(|e| with_empties || !empties(e))
+                .cloned()
+                .collect();
+            required.extend([
+                Expectation::RepairTime { max_hours: 72 },
+                Expectation::RentOnTime,
+                Expectation::RentReduction {
+                    heating_percent: 40,
+                    other_percent: 20,
+                },
+            ]);
+            for (metric, max) in [
+                (BandMetric::Evictions, 0),
+                (BandMetric::TenantMoveOuts, 0),
+                (BandMetric::BusinessDaysNegative, 7),
+            ] {
+                let (min, max) = (None, Some(max));
+                required.push(Expectation::Band { metric, min, max });
+            }
+            for expectation in required {
+                assert!(
+                    scenario.expectations.contains(&expectation),
+                    "{file}: {expectation:?} fehlt"
+                );
+            }
+            let growth = scenario.expectations.iter().any(|e| {
+                let metric = BandMetric::MoneyGrowthPerWeek;
+                matches!(e, Expectation::Band { metric: m, min: Some(_), max: Some(_) } if *m == metric)
+            });
+            assert!(growth, "{file}: Band für die Geldmenge fehlt");
+        }
     }
 }

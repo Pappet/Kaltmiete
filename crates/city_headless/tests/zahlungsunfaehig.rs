@@ -7,7 +7,7 @@
 //! eigenen Release-Schritt aus:
 //!   cargo test --release -p city_headless --test zahlungsunfaehig
 
-use city_content::{Registry, ScenarioDef};
+use city_content::{BandMetric, Expectation, Registry, ScenarioDef};
 use city_core::{AgentId, ContractId, HouseholdId, Money, SimTime};
 use city_headless::{RunConfig, run};
 use city_sim::events::Calls;
@@ -233,8 +233,14 @@ fn load(seed: u64) -> (Registry, RunConfig) {
     let mut scenario = ScenarioDef::load(path).unwrap();
     scenario.seed = seed;
     scenario.apply(&mut registry).unwrap();
-    let config = RunConfig::from_scenario(&scenario);
+    let mut config = RunConfig::from_scenario(&scenario);
     assert_eq!(config.days, 30);
+    // Die Räumung zählt als Räumung, nicht als Auszug (Issue #58).
+    for (metric, count) in [(BandMetric::Evictions, 1), (BandMetric::TenantMoveOuts, 0)] {
+        let (min, max) = (Some(count), Some(count));
+        let band = Expectation::Band { metric, min, max };
+        config.expectations.push(band);
+    }
     (registry, config)
 }
 

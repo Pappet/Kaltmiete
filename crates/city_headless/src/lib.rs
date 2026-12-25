@@ -1753,7 +1753,7 @@ pub(crate) fn run_with_hook(
                     violations.push(Violation {
                         day,
                         at: SimTime::at(day, 0, 0),
-                        agent: agent.map(&label),
+                        agent: agent.map(label),
                         rule: expectation.rule().into(),
                         message,
                     });

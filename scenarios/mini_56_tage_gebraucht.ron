@@ -91,7 +91,9 @@ Scenario(
         "community_radiator": (condition: Some(82)),
     },
     expectations: [
-        // Wie `mini_7_tage` und `mini_14_tage` (dort mit Begründungen).
+        // Wie `mini_7_tage` und `mini_14_tage` (dort mit Begründungen). Ohne
+        // `NewEmpties`: Seed 1 hat an Tag 26 durch Zufall nur 39 neue Stücke statt
+        // mindestens 40 (Notiz 0048, Frage 9).
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
         ShiftAttendance(min_share: 0.9),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
