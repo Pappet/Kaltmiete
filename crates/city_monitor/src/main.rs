@@ -31,14 +31,14 @@ use city_monitor::history::{AgentHistory, History};
 use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
-    GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock, lod_label, lod_summary,
-    stuck_summary,
+    GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, SICK_LABEL, clock, day_clock,
+    lod_label, lod_summary, stuck_summary,
 };
 use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows};
 use city_sim::scheduler::AgentIndex;
-use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld};
+use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld, StatusEffects};
 use city_tools_common::{
-    apply_spectrum, pill_button, section_label, status_pill, studio_header, tokens,
+    apply_spectrum, card, pill_button, section_label, status_pill, studio_header, tokens,
 };
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -366,10 +366,16 @@ impl App {
                 |id| id.to_owned(),
             );
             ui.end_row();
+            ui.label("Status");
+            let effects: Vec<String> = self.registry.status_effects.keys().cloned().collect();
+            combo(ui, "status", &mut self.filter.status, &effects, |id| {
+                views::status_name(&self.registry, id)
+            });
+            ui.end_row();
             ui.label("Suche");
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)
-                    .hint_text("Name, Rolle, Ort oder Task")
+                    .hint_text("Name, Rolle, Ort, Task, Status")
                     .desired_width(160.0),
             );
             ui.end_row();
@@ -379,6 +385,7 @@ impl App {
             format!("nur Bedürfnis kritisch (< {CRITICAL_NEED:.0})"),
         );
         ui.checkbox(&mut self.filter.unpaid_only, "nur mit unbezahlter Ware");
+        ui.checkbox(&mut self.filter.sick_only, format!("nur {SICK_LABEL}"));
         ui.add_space(6.0);
         let shown: Vec<&AgentRow> = self
             .rows
@@ -495,6 +502,28 @@ impl App {
                                         .size(10.0)
                                         .color(tokens::ON_SURFACE_VARIANT),
                                 );
+                            }
+                            if row.sick || !row.status.is_empty() {
+                                ui.horizontal(|ui| {
+                                    if row.sick {
+                                        ui.label(
+                                            RichText::new(SICK_LABEL.to_uppercase())
+                                                .size(11.0)
+                                                .color(tokens::ERROR),
+                                        );
+                                    }
+                                    for s in &row.status {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "● {} {:.0} %",
+                                                s.name,
+                                                s.intensity * 100.0
+                                            ))
+                                            .size(11.0)
+                                            .color(tokens::TERTIARY),
+                                        );
+                                    }
+                                });
                             }
                             if !row.critical.is_empty() {
                                 ui.label(
@@ -797,7 +826,12 @@ impl App {
         }
     }
 
+    /// Öffnet den Bewohner. Ein weggezogener hat nur bis zum Wegzug etwas zu
+    /// zeigen, deshalb springt der Tag dorthin.
     fn jump_to_agent(&mut self, agent: AgentId) {
+        if let Some(departed) = views::departed(&self.history, agent) {
+            self.day = Some(departed.left.day());
+        }
         self.selected = Some(agent);
         self.decision = None;
         self.tab = Tab::Agent;
@@ -824,36 +858,33 @@ impl App {
             ui.label("Kein Bewohner ausgewählt.");
             return;
         };
-        let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) else {
-            return;
-        };
-        let day = self.shown_day();
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&detail.name).size(20.0).strong());
-            let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
-            ui.label(
-                RichText::new(format!(
-                    "{age}{} · {} · {}",
-                    detail.role_name, detail.place, id
-                ))
-                .color(tokens::ON_SURFACE_VARIANT),
-            );
-        });
-        ui.add_space(6.0);
-
         let Some(agent) = self.history.agents.get(&id) else {
             return;
         };
-        let summary = views::day_summary(agent, day, self.sim.now());
-        draw_profile(ui, &detail, &summary);
+        // Für Weggezogene steht die Zeit still.
+        let now = agent.until(self.sim.now());
+        let day = self.shown_day();
+        ui.add_space(4.0);
+        let summary = views::day_summary(agent, day, now);
+        if let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) {
+            let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
+            let about = format!("{age}{} · {} · {id}", detail.role_name, detail.place);
+            draw_agent_head(ui, &detail.name, &about);
+            draw_profile(ui, &detail, &summary);
+        } else if let Some(departed) = views::departed(&self.history, id) {
+            let from = departed.unit.map(|u| format!(" aus {}", u.0));
+            let left = day_clock(departed.left);
+            let about = format!("weggezogen {left}{} · {id}", from.unwrap_or_default());
+            draw_agent_head(ui, &departed.name, &about);
+            card(ui, |ui| draw_day_summary(ui, &summary));
+        }
         ui.add_space(10.0);
 
         section_label(
             ui,
             "Tagesablauf · Plan oben, Tasks unten · Klick wählt Entscheidung",
         );
-        let gantt = views::gantt_day(agent.plans.get(&day), &agent.tasks, day, self.sim.now());
+        let gantt = views::gantt_day(agent.plans.get(&day), &agent.tasks, day, now);
         let from = SimTime::at(day, 0, 0);
         let to = SimTime::at(day + 1, 0, 0);
         let today: Vec<usize> = (0..agent.decisions.len())
@@ -874,7 +905,7 @@ impl App {
             &gantt.tasks,
             &agent.tasks,
             day,
-            self.sim.now(),
+            now,
             highlight,
             selected_task,
         ) && let Some(dec_idx) =
@@ -891,22 +922,22 @@ impl App {
             ui,
             &format!("Bedürfnisse · kritische Schwelle bei {CRITICAL_NEED:.0}"),
         );
-        let live_needs = self
-            .sim
-            .world()
-            .resource::<AgentIndex>()
-            .0
-            .get(&id)
-            .and_then(|&e| self.sim.needs_now(e))
-            .map(|n| n.values);
-        draw_needs(
-            ui,
-            agent,
-            day,
-            self.sim.now(),
-            live_needs.as_ref(),
-            highlight,
-        );
+        let world = self.sim.world();
+        let entity = world.resource::<AgentIndex>().0.get(&id).copied();
+        let live_needs = entity.and_then(|e| self.sim.needs_now(e)).map(|n| n.values);
+        draw_needs(ui, agent, day, now, live_needs.as_ref(), highlight);
+        let live_status = entity.and_then(|e| world.get::<StatusEffects>(e));
+        let status = views::status_series(agent, &self.registry, day, now, live_status);
+        if !status.is_empty() {
+            ui.add_space(12.0);
+            section_label(
+                ui,
+                "Status-Effekte · Intensität · rote Linie: Grenze für die Krankmeldung",
+            );
+            let mut marks = vec![(now, tokens::SECONDARY)];
+            marks.extend(highlight.map(|at| (at, tokens::PRIMARY)));
+            draw::status::show(ui, &status, day, &marks);
+        }
         ui.add_space(12.0);
 
         let mut picked = None;
@@ -1001,6 +1032,58 @@ impl App {
     }
 }
 
+/// Name und eine gedämpfte Zeile dahinter.
+fn draw_agent_head(ui: &mut egui::Ui, name: &str, about: &str) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(name).size(20.0).strong());
+        ui.label(RichText::new(about).color(tokens::ON_SURFACE_VARIANT));
+    });
+    ui.add_space(6.0);
+}
+
+/// Kennzahlen des Tages.
+fn draw_day_summary(ui: &mut egui::Ui, summary: &DaySummary) {
+    ui.horizontal_wrapped(|ui| {
+        let mut line = format!(
+            "TAG: {} Entsch. · Weg {:.0} min · Schlaf {:.1} h",
+            summary.decisions,
+            summary.travel_minutes,
+            summary.sleep_minutes / 60.0
+        );
+        if summary.queued_minutes > 0.05 {
+            line.push_str(&format!(" · Schlange {:.1} min", summary.queued_minutes));
+        }
+        if summary.waiting_minutes > 0.05 {
+            line.push_str(&format!(" · wartet {:.1} min", summary.waiting_minutes));
+        }
+        ui.label(
+            RichText::new(line)
+                .monospace()
+                .size(11.0)
+                .color(tokens::ON_SURFACE_VARIANT),
+        );
+        if summary.aborts > 0 {
+            ui.label(
+                RichText::new(format!("· ⚠ {} ABBR.", summary.aborts))
+                    .monospace()
+                    .size(11.0)
+                    .color(tokens::ERROR),
+            );
+        }
+        if !summary.critical_needs.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "· ⚠ KRITISCH: {}",
+                    summary.critical_needs.join(", ")
+                ))
+                .size(11.0)
+                .color(tokens::ERROR),
+            );
+        }
+    });
+}
+
 fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
     egui::Frame::new()
         .fill(tokens::SURFACE_LOW)
@@ -1044,44 +1127,7 @@ fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
                     );
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                let mut line = format!(
-                    "TAG: {} Entsch. · Weg {:.0} min · Schlaf {:.1} h",
-                    summary.decisions,
-                    summary.travel_minutes,
-                    summary.sleep_minutes / 60.0
-                );
-                if summary.queued_minutes > 0.05 {
-                    line.push_str(&format!(" · Schlange {:.1} min", summary.queued_minutes));
-                }
-                if summary.waiting_minutes > 0.05 {
-                    line.push_str(&format!(" · wartet {:.1} min", summary.waiting_minutes));
-                }
-                ui.label(
-                    RichText::new(line)
-                        .monospace()
-                        .size(11.0)
-                        .color(tokens::ON_SURFACE_VARIANT),
-                );
-                if summary.aborts > 0 {
-                    ui.label(
-                        RichText::new(format!("· ⚠ {} ABBR.", summary.aborts))
-                            .monospace()
-                            .size(11.0)
-                            .color(tokens::ERROR),
-                    );
-                }
-                if !summary.critical_needs.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "· ⚠ KRITISCH: {}",
-                            summary.critical_needs.join(", ")
-                        ))
-                        .size(11.0)
-                        .color(tokens::ERROR),
-                    );
-                }
-            });
+            draw_day_summary(ui, summary);
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("TASCHE")
@@ -1850,7 +1896,7 @@ fn draw_gantt(
     };
     if let Some(bar) = hovered {
         let tip = match bar.task.and_then(|idx| task_history.get(idx)) {
-            Some(task) => views::task_tooltip(task, sim),
+            Some(task) => views::task_tooltip(task, sim, now),
             None => format!(
                 "{}  {:02}:{:02}–{:02}:{:02}",
                 bar.label,

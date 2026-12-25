@@ -1,7 +1,7 @@
 use crate::buildings::{
     chain_rows, defect_rows, outside_series, temp_chart, temperature_series, unit_rows,
 };
-use crate::contracts::contracts_view;
+use crate::contracts::{contracts_view, tenancy};
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
@@ -22,6 +22,7 @@ mod contracts;
 mod economy;
 mod scenarios;
 mod setup;
+mod status;
 mod warnings;
 
 fn registry() -> Registry {
@@ -345,7 +346,13 @@ fn monitor_does_not_change_the_simulation() {
             economy_view(&watched, &registry, &history, scope);
         }
         contracts_view(&watched, &registry, &history);
+        for agent in history.agents.values() {
+            status_series(agent, &registry, end.day(), end, None);
+        }
         let units = unit_rows(&watched, &registry);
+        for unit in &units {
+            tenancy(&watched, &registry, &history, &unit.key);
+        }
         defect_rows(&watched, &registry);
         chain_rows(&watched, &registry, &history, None, 0..end.day() + 1);
         chain_rows(&watched, &registry, &history, Some(&units[0].key), 0..1);
@@ -516,7 +523,7 @@ fn gantt_links_tasks_and_decisions() {
                 assert_eq!(Some(chosen.object_id), t.object);
             }
             assert_eq!(task_for_decision(&agent.tasks, dec), Some(task_idx));
-            let tip = task_tooltip(t, &sim);
+            let tip = task_tooltip(t, &sim, sim.now());
             assert!(tip.contains(&t.interaction), "{tip}");
             linked += 1;
         }
@@ -633,7 +640,7 @@ fn goods_events_as_text() {
     let mut bar = task(SimTime::ZERO, None, None);
     bar.goods.push("nimmt bread".into());
     let sim = SimWorld::new(1, &registry());
-    assert!(task_tooltip(&bar, &sim).contains("nimmt bread"));
+    assert!(task_tooltip(&bar, &sim, sim.now()).contains("nimmt bread"));
 }
 
 #[test]
@@ -770,7 +777,7 @@ fn gantt_wait_and_queue_phases_and_tooltips() {
     assert_eq!(summary.queued_minutes, 5.0);
     assert_eq!(summary.interaction_minutes, 3.0);
     assert_eq!(summary.aborts, 0);
-    let tip = task_tooltip(&ah.tasks[0], &empty_sim);
+    let tip = task_tooltip(&ah.tasks[0], &empty_sim, empty_sim.now());
     assert!(tip.contains("in der Schlange"), "tooltip: {tip}");
     assert!(tip.contains("Platz 3"), "tooltip: {tip}");
     assert!(
@@ -894,7 +901,7 @@ fn gantt_wait_and_queue_phases_and_tooltips() {
     let sum_abort = day_summary(ah_abort, 0, SimTime::at(0, 11, 0));
     assert_eq!(sum_abort.aborts, 2);
     assert_eq!(sum_abort.queued_minutes, 5.0);
-    let tip_abort = task_tooltip(&ah_abort.tasks[0], &empty_sim);
+    let tip_abort = task_tooltip(&ah_abort.tasks[0], &empty_sim, empty_sim.now());
     assert!(
         tip_abort.contains("gibt bread zurück (Ungeduld)"),
         "tooltip: {tip_abort}"

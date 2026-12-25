@@ -1,11 +1,13 @@
-//! Zeichnen der Ansichten Wirtschaft, Verträge, Gebäude und Warnungen. Hier wird nur
-//! formatiert und gezeichnet; gerechnet wird in der Bibliothek. Klicks gehen
-//! als Rückgabewert an das Programm.
+//! Zeichnen der Ansichten Wirtschaft, Verträge, Gebäude und Warnungen und des
+//! Verlaufs der Status-Effekte. Hier wird nur formatiert und gezeichnet;
+//! gerechnet wird in der Bibliothek. Klicks gehen als Rückgabewert an das
+//! Programm.
 
 pub mod buildings;
 pub mod chart;
 pub mod contracts;
 pub mod economy;
+pub mod status;
 pub mod warnings;
 
 use city_tools_common::{section_label, tokens};
