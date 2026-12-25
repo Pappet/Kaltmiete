@@ -19,6 +19,7 @@ use city_content::ContainerDef;
 use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
 
+mod deposit;
 mod status;
 
 fn content_dir() -> PathBuf {
@@ -1895,6 +1896,8 @@ fn other_changes_are_refused_by_name() {
     assert_eq!(role, "Rolle `baker` fehlt");
     let good = refusal(&|r| drop(r.goods.remove("bread")));
     assert_eq!(good, "Ware `bread` fehlt");
+    let empties = refusal(&|r| drop(r.goods.remove("beer_crate_empty")));
+    assert_eq!(empties, "Ware `beer_crate_empty` fehlt");
     let need = refusal(&|r| drop(r.needs.remove("fun")));
     assert_eq!(need, "Bedürfnis `fun` fehlt im Content");
 
