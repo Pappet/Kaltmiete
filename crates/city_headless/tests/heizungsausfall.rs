@@ -39,7 +39,8 @@ const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
 /// mit höchstens 8,5 h Schicht am Tag (Pendler, Handwerker) sind es unter 5 Tage.
 const LONGEST: u64 = 5 * SimTime::TICKS_PER_DAY;
 /// So viele Spieltage nach dem Start sind im Haushalt des Handwerkers wieder alle
-/// gesund (Seeds 1–40: spätestens Tag 10, 12:00).
+/// gesund (Seeds 1–40: spätestens Tag 10, 12:00, Seeds 1–3: 11:00). Das ist knapp: Reißt
+/// die Grenze nach neuen Werten für die Erkältung, muss die Regel nicht kaputt sein.
 const HEALTHY_AGAIN: u64 = 10;
 /// Bis dahin hätte ein Haushalt gekündigt, dessen Heizung seit Tag 6 kaputt ist
 /// (Notiz 0047: 12 bis 13 Tage nach dem Ausfall).
