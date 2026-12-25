@@ -181,8 +181,11 @@ Stellen nachgezogen werden.
   der Reiter GEBÄUDE an Tag 8, 28 und 56 je Bild 3,2 bis 4,3 ms im besten Fall,
   VERTRÄGE rund 0,2 ms. Der Median von GEBÄUDE lag auf dem ausgelasteten
   Messrechner zwischen 3,6 und 7,8 ms, im selben Lauf stets 10 bis 27 % unter dem
-  Stand vor dem zweiten Teil. Die Namen aller Objekte baut der Monitor dafür nur
-  auf, wenn eine Zeile sie braucht. WIRTSCHAFT über den ganzen Lauf wächst mit
+  Stand vor dem zweiten Teil. Das gilt für eine Wohnung ohne Mangel: Die Namen
+  aller Objekte baut der Monitor nur auf, wenn eine Zeile sie braucht. In einer
+  Wohnung mit Mangel und Erkältungen war GEBÄUDE vor dieser Vorauswahl 3 bis 5 %
+  langsamer als vor dem zweiten Teil; danach ist der Fall nicht neu gemessen.
+  WIRTSCHAFT über den ganzen Lauf wächst mit
   ihm, bis Tag 56 auf 3 bis 5 ms; daran ändert der zweite Teil nichts.
 
 ## Folgen
