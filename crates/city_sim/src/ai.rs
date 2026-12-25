@@ -1108,6 +1108,15 @@ impl AgentView<'_> {
             .is_some_and(|(_, def)| tags.iter().any(|t| def.duty_tags.contains(t)))
     }
 
+    /// Verlangt eine der Bedingungen die eigene Rolle (`HasRole`)?
+    fn has_own_role_condition(&self, conditions: &[TaskCondition]) -> bool {
+        self.role.is_some_and(|(role, _)| {
+            let own =
+                |c: &TaskCondition| matches!(c, TaskCondition::HasRole(id) if *id == role.role_id);
+            conditions.iter().any(own)
+        })
+    }
+
     /// Malus für `task` nach einem Abbruch (0, wenn keiner gilt).
     fn abort_penalty(&self, task: &str) -> f32 {
         if self.penalties.is_some_and(|p| p.active(task, self.now)) {
@@ -1816,6 +1825,7 @@ fn score_agent(
                     &advertises,
                     &interaction.tags,
                     view.is_duty(&interaction.tags),
+                    false,
                     alarm,
                     household::BASE_URGENCY,
                     CandidateScore {
@@ -1989,6 +1999,7 @@ fn event_candidate(
         &interaction.advertises,
         &interaction.tags,
         view.is_duty(&interaction.tags),
+        false,
         None,
         household::BASE_URGENCY,
         CandidateScore {
@@ -2156,11 +2167,12 @@ fn score_defined_task(
     if !def.inputs.is_empty() {
         return None;
     }
-    // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12).
-    let household_urgency = household_precheck(view, world, def)?;
+    // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12), die
+    // Rolle zuerst.
     if !task_conditions_hold(&def.conditions, &view.needs, view.role, view.money) {
         return None;
     }
+    let household_urgency = household_precheck(view, world, def)?;
     let is_duty = view.is_duty(&def.allowed_in);
     if !is_duty && lacks_occasion(view, curves, def, household_urgency) {
         return None;
@@ -2234,6 +2246,7 @@ fn score_defined_task(
         &def.advertises,
         &def.allowed_in,
         is_duty,
+        view.has_own_role_condition(&def.conditions),
         None,
         household_urgency,
         CandidateScore {
@@ -2711,6 +2724,8 @@ fn advance_estimate(
 /// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
 /// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
 /// `household_urgency`: Dringlichkeit des Terms „household“ (Issue #52).
+/// `own_role`: Der Task verlangt die eigene Rolle (`HasRole`). Als Pflicht zählt
+/// er überall, sonst nur, wo der Agent Personal ist (Issue #79).
 #[allow(clippy::too_many_arguments)]
 fn score_task(
     view: &AgentView,
@@ -2718,10 +2733,12 @@ fn score_task(
     advertises: &BTreeMap<String, i32>,
     tags: &[String],
     is_duty: bool,
+    own_role: bool,
     alarm: Option<SimTime>,
     household_urgency: f32,
     mut c: CandidateScore,
 ) -> CandidateScore {
+    let on_duty = is_duty && (c.is_staff || own_role);
     // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
     // aufzubrechen (Weg plus Vorlauf, Notiz 0013).
     let in_shift = view.block.and_then(|(block, start)| {
@@ -2739,7 +2756,7 @@ fn score_task(
     let duty_minutes = in_shift.or(leaving_for_shift.then_some(0));
     for (need, &advertised) in advertises {
         if need == DUTY_PRESSURE {
-            if is_duty && c.is_staff {
+            if on_duty {
                 let minutes = duty_minutes;
                 c.duty = view.personality.need_weight(DUTY_PRESSURE)
                     * duty_urgency(minutes, false)
@@ -2792,7 +2809,7 @@ fn score_task(
         Some((block, _)) if !tags.iter().any(|t| block.allowed_tags.contains(t)) => {
             match block.hardness {
                 // Der Weg zur Schicht beginnt noch im Block davor.
-                _ if is_duty && c.is_staff && leaving_for_shift => 0.0,
+                _ if on_duty && leaving_for_shift => 0.0,
                 BlockHardness::Hard => PLAN_PENALTY_HARD,
                 BlockHardness::Soft => PLAN_PENALTY_SOFT,
                 BlockHardness::Open => PLAN_PENALTY_OPEN,
