@@ -5,7 +5,7 @@
 // behobene Mängel je Lauf). Die Startzustände sind einmal gewürfelt, gleichverteilt
 // zwischen Ausfallschwelle und 100, und seitdem fest.
 // Auf den Seeds 23 und 28 von 72 verletzt der Handwerker „kritische Bedürfnisse“
-// (Hunger), siehe Notiz 0048.
+// (Hunger): In der Werkstatt gibt es nichts zu essen (Notiz 0048).
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung; dass wirklich
 // repariert wird, prüft city_headless/tests/jahreslauf.rs:
 //   cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv

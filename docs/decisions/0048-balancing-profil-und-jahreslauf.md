@@ -1,0 +1,229 @@
+# 0048 – Balancing-Profil und Jahreslauf über 56 Tage
+
+- **Status:** vorgeschlagen, acht Punkte vorläufig (siehe Fragen an Peter)
+- **Datum:** 2026-12-25
+- **Phase:** 2 (M2, Aufgabe 2.12)
+- **Bezug:** Issue #58, 0007 (Aktionswahl), 0019 (Geld), 0024 (Warteschlangen),
+  0027 (Haushaltsaufgaben), 0028 (Mängel und Handwerker), 0031 (Miete), 0045
+  (Status-Effekte), 0046 (Pfand), 0047 (Zufriedenheit), 0053 (Dringendes vor der
+  Schicht); Projektplan, „Balancing-Ziele (Startwerte)“
+
+## Kontext
+
+Viele Gewichte der Aktionswahl standen als Konstanten im Code. Wer am Balancing
+drehen wollte, musste neu bauen, und einen falschen Wert bemerkte niemand. Außerdem
+lief kein Szenario länger als 14 Tage: Ob die Wirtschaft über Wochen stabil bleibt,
+war nicht geprüft. Der Projektplan verlangt Jahresläufe in CI „mit Bändern für
+Geldmenge und Preisniveau“ und nennt als Warnzeichen eine Drift der Geldmenge über
+10 %. Ein Spieljahr sind 56 Tage.
+
+## Entscheidung
+
+### Was in `balance.ron` steht
+
+In RON steht ein Wert, wenn er das Verhalten **graduell** ändert und jemand ihn beim
+Balancing drehen würde. Neu dort: der Abschnitt `decision` (Aktionswahl), Vorlauf und
+Grunddringlichkeit in `household`, drei Anteile der Geduld in `queues`. Alle Werte sind
+unverändert umgezogen, die Tages-Hashes blieben gleich.
+
+- Die Einheit steht am Feldnamen oder im Kommentar.
+- Jeder Abschnitt prüft seine Bereiche. `--validate` nennt Pfad, Wert und erlaubten
+  Bereich. Ein unbekannter Feldname ist ein Fehler, sonst wirkte ein Tippfehler still
+  nicht.
+- Die Regeln stehen nicht im Zustands-Hash. Die Prüfsumme des Contents ändert sich mit
+  jedem Byte, auch in Kommentaren.
+
+### Was im Code bleibt
+
+| Konstante | Grund |
+| --- | --- |
+| `DUTY_LEAD_TICKS` | steckt in `WAKE_BUFFER_TICKS` (65 = 5 + 60 Minuten). Allein gedreht, verschöbe es die Stunde vor dem Aufbruch und liefe ab 66 Minuten unter null |
+| `PLAN_BONUS_BEDTIME`, `MIN_ALARM_WINDOW_TICKS`, `WAKE_BUFFER_TICKS` | Schlafverhalten, zurückgestellt (#159) |
+| Streuungen und Blockzeiten in `day_plan.rs` | reine Funktion aus Seed, Person, Tag und Rolle mit vielen Aufrufern, nah am Schlaf. Die Schichten stehen schon in `roles.ron` |
+| `NIGHT_HYGIENE_FLOOR` | muss gleich `wake_below` von `bed.sleep` sein (Test) |
+| `TOP_CANDIDATES` | an die Länge des Entscheidungsprotokolls gebunden, der Monitor zeigt genau diese Liste |
+| `PRE_SHIFT_NEEDS`, `SICK_TAGS` | Listen, keine Zahlen |
+| `PRE_SHIFT_RECHECK_TICKS`, `WAIT_POLL_TICKS`, `IDLE_MINUTES`, `GRID_MINUTES` | Takt des Ereignissprungs |
+| `ABORT_PENALTY` | Sperre, kein Gewicht. Ihre Dauer steht in RON (`abort_cooldown_minutes`) |
+| `SHOP_CLOSING_PRIORITY`, `URGENT_DEFECT_PRIORITY` | nur Anzeige bzw. ohne Empfänger. Ein Regler ohne Wirkung täuscht |
+| Faktoren in `Personality::need_weight` | Formel, gehört zur Bewohner-Generierung |
+| `PAYDAY_OFFSET_TICKS`, Stadtreinigung, Takte um 04:00 und 23:00 | Kalender und Haltepunkte |
+| `SICK_NOTE_LEAD_TICKS` | im Code an die Rollen gebunden |
+| `KEEP_DAYS`, `WINDOW_DAYS`, `ADVANCE_HORIZON_DAYS`, `IDLE_SECONDS`, `MAX_WORK_END_MINUTE` | Aufbewahrung, Kalender, Technik |
+| Halbierungen in `craft.rs` und `household.rs` | Schätzregel, kein eigener Wert |
+| `RESERVATION_TOLERANCE`, Kapazitäten der Protokolle, LOD-Radien, Gehtempo | Technik und Darstellung (Notiz 0038) |
+
+### Zwei Jahresläufe in CI
+
+- **`mini_56_tage`:** das Viertel, wie es ausgeliefert wird.
+- **`mini_56_tage_gebraucht`:** Heizungen, Hähne, Herde und Betten sind verschieden stark
+  abgenutzt, einmal gewürfelt und seitdem fest. Mit neuer Einrichtung fällt in 56 Tagen
+  kaum etwas aus, der Lauf wäre für Reparatur und Erkältung blind.
+
+Beide laufen in CI auf Seed 1, mit Determinismus-Prüfung.
+
+### Band auf das Wachstum je Woche
+
+Die neue Erwartung `Band` hält eine Kennzahl zwischen `min` und `max`. Für das Geld ist
+das **der Zuwachs der Geldmenge von Zahltag zu Zahltag**, nicht die Drift in Prozent:
+
+- Die Geldmenge wächst in 56 Tagen um rund 116 %. ±10 % sind ohne eine Geldsenke nicht
+  zu erreichen, und die Senke kommt mit M5.
+- Ein Prozentwert hängt am Startbestand. Dieselbe Reihe ergibt 116 % mit und 119 % ohne
+  die Kautionskonten (13 × 288 €) im Startbestand. Der Wochenwert hängt daran nicht.
+- Er ist sehr gleichmäßig und reagiert schnell. Zieht ein Haushalt aus, wächst die
+  Geldmenge in dieser Woche nur um 7.700 bis 8.300 €, danach um rund 11.000 €.
+
+**Regel für die Grenzen:** kleinster und größter Wochenwert über 72 Seeds, dazu je 2 % des
+Medians, nach außen auf 50 € gerundet, je Szenario ein eigenes Band.
+
+| Szenario | gemessen (kleinster / mittlerer / größter) | Band |
+| --- | --- | --- |
+| `mini_56_tage` | 12.107 / 12.140 / 12.170 € | 11.850 bis 12.450 € |
+| `mini_56_tage_gebraucht` | 11.071 / 11.932 / 12.159 € | 10.800 bis 12.400 € |
+
+Dazu in beiden: keine Räumung, kein Auszug eines Mieters, kein Betrieb länger als sieben
+Tage in Folge im Minus.
+
+**Neu kalibrieren**, wenn sich ein Geldstrom mit Absicht ändert (Löhne, Miete, Preise,
+Laufkundschaft, Reparaturen) oder wenn neuer Content die Zufallsfolge verschiebt:
+
+1. Beide Szenarien auf den Seeds 1 bis 72 laufen lassen, je Seed eine Datei:
+   `city_headless --scenario scenarios/mini_56_tage.ron --seed N --report json > N.json`
+2. Wochenwerte in Cent lesen: `jq '.days[].money.week_growth // empty' N.json`
+3. Die Änderung aus den Geldströmen erklären (`money.inflows` und `money.outflows`). Ist
+   sie nicht gewollt, ist sie ein Fehler, und das Band bleibt.
+4. Grenzen nach der Regel ausrechnen, in beide Szenarien und in die Tabelle oben eintragen.
+
+Ein rotes Band ist kein Grund, es zu weiten, solange Schritt 3 offen ist.
+
+## Messung
+
+72 Seeds je Szenario, 56 Tage:
+
+| | neu | gebraucht |
+| --- | --- | --- |
+| rote Seeds | 0 | 2 (23 und 28) |
+| Räumungen, Kündigungen, Auszüge | 0 | 0 |
+| verspätete Mieten, Mietminderungen | 0 | 0 |
+| Betriebstage im Minus | 0 | 0 |
+| behobene Mängel je Lauf | 0 bis 1 | 15 bis 23, Median 19 |
+| längste Reaktion je Lauf | bis 3 h | 26 bis 53 h |
+| kleinster Kassenstand eines Haushalts | 348 bis 393 € | 348 bis 393 € |
+| Erkältungen / ausgefallene Schichten, zusammen | 0 / 0 | 315 / 110 |
+| neues Leergut je Werktag | 38 bis 72 | 39 bis 75 |
+
+**Woher das Wachstum kommt** (neu, Seed 1, Tag 9 bis 50, Euro je Woche):
+
+| Zufluss | | Abfluss | |
+| --- | ---: | --- | ---: |
+| Löhne der Pendler | 7.640 | Großhandel | 1.229 |
+| Laufkundschaft | 3.336 | Nebenkosten | 312 |
+| Renten | 2.240 | Pfand | 63 |
+| Wohnkostenanteil | 316 | | |
+| Sozialleistung | 150 | | |
+| Pfand | 60 | | |
+
+Zusammen 12.139 €. Davon bleiben 9.172 € bei den Haushalten, 1.872 € bei den Eigentümern und
+1.094 € in den Betrieben. Die Vorstudie kam auf 11.887 €. Der Unterschied: Laufkundschaft
++456 € (Getränke am Kiosk, #79), Großhandel −205 €, Wohnkostenanteil minus Nebenkosten
++4 €, Pfand −3 €. Löhne und Renten sind gleich. Mit gebrauchter Einrichtung gehen
+Reparaturen ab, auf Seed 1 rund 163 € je Woche.
+
+### Balancing-Ziele
+
+| Ziel | Stand |
+| --- | --- |
+| Wochenmiete der Startwohnung ≈ zwei Arbeitstage Aushilfslohn | Startwohnung `a_flat_2`, 71 m²: 106,50 € kalt, 124,25 € mit Nebenkosten. Dazu passt ein Tageslohn von rund 62 €. **Nicht prüfbar:** Eine Aushilfe gibt es in M2 nicht. Zum Vergleich: Pendler 128 €, Verkäufer 87 € je Arbeitstag |
+| Miete aus eigenem Einkommen | 11 von 13 Haushalten zahlen sie ganz aus Lohn oder Rente. Zwei bekommen Wohnkostenanteil: `a_flat_4` (arbeitslos) die vollen 168 €, der Haushalt aus Rentner und Arbeitslosem 148 € |
+| Niemand rutscht ab | Alle 6.552 Mieten mit neuer Einrichtung pünktlich, ebenso alle 6.552 mit gebrauchter. Der kleinste Kassenstand fällt in allen Läufen auf Tag 6, kurz vor dem ersten Zahltag |
+| Betriebe tragen sich | Sie fallen nie unter ihr Startguthaben von 5.000 €. Am Ende im Median: Bäckerei 8.117 €, Kiosk 12.787 € |
+| Aufstieg, Hauskauf, Kredit | in M2 noch nicht vorhanden, nicht gemessen |
+
+Haushalte sparen ungebremst: Der mittlere Kassenstand liegt am Ende bei 6.684 €, der
+kleinste bei 1.122 € (Mediane über 72 Seeds).
+
+### Rote Seeds
+
+Seed 23 (Tag 36) und Seed 28 (Tag 54) verletzen „kritische Bedürfnisse“: Der Hunger des
+Handwerkers liegt länger als 120 Minuten unter 10. Beide haben **eine Ursache: In der
+Werkstatt gibt es nichts zu essen.** `craft_shop` hat keinen Personaltisch. Die Bereitschaft hält den
+Hunger nur, Wege und Reparaturen senken ihn, und auswärts essen kostet im harten
+Arbeitsblock 60 Punkte. Seed 23 hat vier Aufträge hintereinander, Seed 28 zwei Morgen ohne
+Frühstück, weil ein Mitbewohner kochte. Der an Tag 36 ausgefallene Herd steht in `a_flat_1`;
+das Muster aus #111 ist es also nicht.
+
+In 4.032 Tagen des Handwerkers sind das die einzigen unter 10. Die Erwartung bleibt, wie sie
+ist, behoben wird der Fehler in einem eigenen Issue. CI läuft auf Seed 1 und ist grün.
+
+### Leergut (Notiz 0046, Frage 23)
+
+`mini_56_tage`, je 24 Seeds:
+
+| `return_empties_from` | Seeds mit eigenem Gang | Gänge | behaltene Stücke | Zeit in der Tasche, Median | mindestens ein Tag |
+| --- | --- | ---: | ---: | --- | --- |
+| 1 | 24 | 1.263 | 1.274 | 2 min | 0 von 1.274 |
+| 2 | 24 | 351 | 1.237 | 19 min | 357 von 1.153 |
+| **3** (heute) | 2 | 4 | 1.289 | 3,5 h | 461 von 1.170 |
+
+Median und letzte Spalte zählen nur zurückgegebene Stücke. Gesucht war ein Wert mit eigenem
+Gang in den meisten Seeds **und** mindestens einem Tag in der Tasche. Keiner liefert beides, also
+bleibt die 3.
+
+## Alternativen
+
+- **±10 % Drift der Geldmenge** (Projektplan): ohne Senke unerreichbar, und der
+  Prozentwert hängt am Startbestand.
+- **Eine Geldsenke jetzt einbauen**, etwa eine Lebenshaltungspauschale: Sie wäre nach M5
+  wieder zu entfernen und änderte jede andere Messung.
+- **Ein gemeinsames Band für beide Szenarien:** müsste so weit sein wie das zweite und
+  übersähe Fehler im ersten.
+- **Alle Konstanten nach RON:** böte Regler an, die nichts tun oder den Ereignissprung
+  brechen.
+- **Grenzwert für Hunger anheben, bis die Seeds 23 und 28 grün sind:** versteckt den Fehler.
+
+## Folgen
+
+- Werte der Aktionswahl lassen sich ohne neuen Bau drehen. Jede Änderung daran verschiebt
+  Hashes und Snapshots und verlangt, die Bänder zu prüfen.
+- **Das Band mit gebrauchter Einrichtung kann durch Zufall reißen.** In einer Probe mit einem
+  zusätzlichen Möbelstück, also anderen Würfen, lag einer von 72 Seeds bei 10.694 €: Neun
+  Schichten erkälteter Pendler fielen aus (−1.152 €). Auf Seed 1 passiert das nur, wenn sich
+  die Zufallsfolge ändert. Dann hilft Schritt 3 oben.
+- **Ausfall des einzigen Handwerkers (Restrisiko aus 0045 und 0047).** Zieht er aus,
+  repariert im Viertel niemand mehr. Von selbst kam das in den 144 Läufen nicht vor. Künstlich
+  herbeigeführt, mit kaputter Heizung in seiner Wohnung und gebrauchter Einrichtung, je 12 Seeds:
+
+  | Lage | er zieht aus | danach repariert | weitere Auszüge |
+  | --- | --- | --- | --- |
+  | sein Vermieter repariert nie | 12 von 12, Tag 19 | nichts | 3 bis 6 |
+  | alle Eigentümer starten mit 0 € | 12 von 12, Tag 19 | nichts | 2 bis 6 |
+
+  In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er zahlt. Ohne die kaputte
+  Heizung verliert er keinen. Kein Umbau in M2, eigenes Issue.
+- **Reaktion über 72 Stunden bleibt denkbar:** freitags gemeldet, 24 Stunden Frist, sonntags
+  keine Arbeit. Gemessen sind höchstens 53 Stunden, in der Vorstudie einmal 73,4. Das wäre
+  kein Fehler der Mechanik; die Grenze von `RepairTime` bleibt trotzdem.
+- **Nicht geprüft:** das Preisniveau aus dem Projektplan. Preise sind in M2 fest.
+
+## Fragen an Peter
+
+1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?** Empfehlung: ja.
+   Ohne Senke sind ±10 % nicht erreichbar.
+2. **Vorläufig, Frage an Peter: Geldsenke für Haushalte erst mit M5?** Empfehlung: ja, zusammen mit
+   Neuvermietung und Grundsteuer. Bis dahin auch keine Pauschale für Eigentümer.
+3. **Vorläufig, Frage an Peter: Wie weit darf das Band sein?** Empfehlung: Messwerte über 72 Seeds
+   plus 2 %, je Szenario eigenes Band. Ein seltener Ausreißer durch viele Kranke wird
+   erklärt, nicht eingerechnet.
+4. **Vorläufig, Frage an Peter: Schwellen für Leergut lassen (Notiz 0046, Frage 23)?** Empfehlung: ja, bis
+   Bewohner öfter trinken oder eine Kiste zu Hause haben.
+5. **Vorläufig, Frage an Peter: Nehmen wir hin, dass nach dem Auszug des einzigen Handwerkers niemand
+   mehr repariert?** Empfehlung: für M2 ja. Später ein Betrieb von außen, teurer und
+   langsamer, oder die Neuvermietung in M5.
+6. **Vorläufig, Frage an Peter: Bleiben schlafnahe Werte und Blockzeiten im Code?** Empfehlung: ja, bis
+   #159 entschieden ist.
+7. **Vorläufig, Frage an Peter: Darf ein Betrieb höchstens sieben Tage in Folge im Minus sein?** Empfehlung:
+   ja, eine Woche überbrückt einen Zahltag. Gemessen kam kein einziger Tag vor.
+8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja, als eigenes Issue und
+   nur rund um die Schicht. In einer Probe aß der Handwerker in der Schicht rechtzeitig, fuhr aber auch am
+   Wochenende zum Essen in die Werkstatt.
