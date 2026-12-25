@@ -297,9 +297,10 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 
 - Objekttyp `outdoor_area` mit dem Tag `public_outdoor`, zwei Slots, ohne Körper
   und Grundfläche. In `mini` steht einer in jeder der elf Außenzonen, mit fester
-  Pose, damit sich kein Möbel verschiebt. Die Ladeprüfung verlangt einen je
-  öffentlicher Außenzone; der Befund läuft unter der Regel „Schema“, ohne eigene
-  Nummer.
+  Pose, damit sich kein Möbel verschiebt. Der Validator erlaubt höchstens einen je
+  Außenzone und nur bei Zugang `Public`; der Befund läuft unter der Regel „Schema“,
+  ohne eigene Nummer. Eine Zone ohne Außenbereich meldet er nicht, sie gehört dann
+  nicht zur Runde. Für `mini` prüft der Test `pfand`, dass es elf sind.
 - `area.collect_deposit` (`CollectDeposit(from: Place)`), für Bewohner und
   Spieler: nimmt loses und in den Mülleimern des Raums liegendes herrenloses
   Leergut nach `ItemId`, soweit Platz ist, mit dem Anspruch und dem anteiligen
@@ -318,13 +319,18 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   `mini` hat niemand die Rolle; ein Szenario setzt sie ein.
 - Zwei Schichten am Tag, Montag bis Samstag 07:00 bis 09:00 und 15:00 bis 17:00.
   Eine Rolle darf dafür mehrere Schichten je Tag haben, nach Abzug der
-  Abweichungen mindestens 60 Minuten auseinander.
+  Abweichungen mindestens 180 Minuten auseinander. So lange vor der Schicht fällt
+  die Entscheidung über eine Krankmeldung, und sie streicht alle Schichten des
+  Tages; bei weniger Abstand träfe sie die laufende. Bekommt eine Rolle mit
+  mehreren Schichten einmal Lohn, fehlt bei Krankheit am Mittag trotzdem der ganze
+  Tageslohn; das ist dann zu regeln.
 - `workplace_place` nennt statt eines Arbeitsorts einen Treffpunkt, hier die
   Haltestelle, für Wecker und Aufbruch. Der Kiosk ginge nicht: Dort zählte er als
   Personal. `fixed_hours: false` nimmt ihn aus der Pünktlichkeit
   (`ShiftAttendance`) aus.
 - **Pflicht über die Rolle:** Ein Task mit `HasRole` der eigenen Rolle zählt in der
-  Schicht überall als Pflicht, nicht nur am Arbeitsort.
+  Schicht überall als Pflicht, nicht nur am Arbeitsort. Der Aufbruch zur Schicht
+  gehört dazu: Auf dem Weg zum Treffpunkt sucht er schon (Frage 37).
 
 **Runde und Einlösen (Teil C).**
 
@@ -349,7 +355,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - `PaidOut` nennt Agent und Pfandwert der angekommenen Stücke, `Collected` jede
   beendete Suche, auch eine vergebliche oder abgebrochene.
 - **Erwartung „Ertrag des Sammlers“** (`CollectorIncome`): je Sammler und voller
-  Woche eine Spanne. Ohne Sammler oder ohne volle Woche ist sie verletzt.
+  Woche eine Spanne. Fällt eine Krankmeldung in die Woche, gilt für ihn nur die
+  Obergrenze (Frage 36). Ohne Sammler oder ohne volle Woche ist sie verletzt.
 - `member_roles` in einem Szenario ändert die Rolle einzelner Personen eines
   Haushalts, gezählt ab 1; `members` besetzt weiter den ganzen.
 - `pfand_7_tage`: Der Alleinstehende in `a_flat_4` ist Sammler statt arbeitslos.
@@ -458,7 +465,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     Ohne sie entfielen drei von elf Wegen.
 30. **Wann bringt er Flaschen weg?** Vorläufig, Frage an Peter: ab Volumen 12 von
     20 und in der letzten halben Stunde jeder Schicht auch eine einzelne Flasche.
-    Das ergibt sechs bis sieben Gänge am Tag.
+    Das ergibt sechs bis sieben Gänge am Tag, im Mittel zu 1,45 €. Der Projektplan
+    rechnet bei ganz voller Tasche und vollen Händen mit etwa 5 €.
 31. **Was tut ein kranker Sammler?** Vorläufig, Frage an Peter: Er bleibt zu Hause
     wie jede Rolle mit Schicht, ohne Ersatz. Wer nur leicht krank ist, sammelt
     weiter und heilt dabei langsamer.
@@ -466,7 +474,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     er am Automaten bekommt.
 33. **Stimmen Suchzeit und Ertragsband?** Vorläufig, Frage an Peter: 60 bis 120
     Sekunden je Zone, 5 je Stück; Band 20 bis 75 € je Woche aus dem Issue, oben
-    also die halbe Sozialleistung. Gemessen 53 bis 61 € und rund 2 € je Stunde. Das
+    also die halbe Sozialleistung. Gemessen 53 bis 61 €, in der Nachprüfung über 24
+    Seeds zu 28 Tagen 52 bis 64 €, und rund 2 € je Stunde. Das
     sind 24 % vom Stundenlohn des Verkäufers (520 € für 60 Stunden); der
     Projektplan nennt 20 bis 30 % einer Aushilfe, die es als Rolle noch nicht gibt.
 34. **Darf ein einziger Sammler das Viertel leer räumen?** Vorläufig, Frage an
@@ -475,8 +484,18 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     Projektplan will dem Spieler etwa die Hälfte lassen. Zu klären mit 4.15, etwa
     über kürzere Schichten oder weniger Zonen je Tag.
 35. **Leidet der Spaß des Sammlers zu sehr?** Vorläufig, Frage an Peter: so
-    belassen. Spaß liegt bei ihm etwa 390 Minuten je Woche unter 10, bei
-    derselben Person ohne Arbeit etwa 100.
+    belassen. Spaß liegt bei ihm in der ersten Woche im Mittel 390 Minuten unter
+    10, über vier Wochen 580 Minuten je Woche (je Seed 380 bis 840). Bei derselben
+    Person ohne Arbeit sind es in beiden Fällen etwa 100.
+36. **Gilt der Mindestertrag auch in einer Krankheitswoche?** Vorläufig, Frage an
+    Peter: nein, dann gilt nur die Obergrenze. Er bleibt ja zu Hause (Frage 31). Mit
+    Erkältung kamen in der Prüfung Wochen mit 0 bis 15 € vor. In `pfand_7_tage` wird
+    er nicht krank.
+37. **Darf er länger als vier Stunden am Tag sammeln?** Vorläufig, Frage an Peter:
+    ja. Der Projektplan nennt höchstens zwei Blöcke zu je zwei Stunden, also 24
+    Stunden je Woche; gemessen sind 27 bis 28. Er sucht schon auf dem Weg zum
+    Treffpunkt, und eine begonnene Aufgabe läuft nach Schichtende zu Ende. Strenger
+    ginge es mit kürzeren Schichten.
 
 ## Alternativen
 
@@ -540,8 +559,7 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   - Der Ertrag liegt im Band, kein Content-Wert musste geändert werden. Kein Lauf
     verletzt eine Erwartung, jede Auszahlung gleicht dem Pfandwert, der Automat ist
     nie voll.
-  - Die Stunden übersteigen die 24 der Schichten: Auf dem Weg zum Treffpunkt sucht
-    er schon, und eine begonnene Aufgabe läuft nach Schichtende zu Ende. Leerlauf
+  - Die Stunden übersteigen die 24 der Schichten (Frage 37). Leerlauf
     im Dienst höchstens 6 Minuten je Woche, abgebrochene Runden oder Rückgaben
     keine.
   - Die Miete kommt immer pünktlich. Nach 28 Tagen hat er 910 bis 969 € in der
@@ -564,9 +582,9 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   `BusinessCounters` und steht im Hash. Ältere Stände laden es leer.
 - **Ansprüche im Speicherstand:** `ItemClaims` ist eine neue Ressource, im Hash
   und im Stand; ältere Stände laden sie leer. Ein Anspruch besteht genau
-  dann, wenn der Agent gerade Leergut sammelt; an einem Außenbereich darf er leer
-  sein. Tut er das beim Laden nicht, gilt der Stand als beschädigt. Mülleimer, die ein älterer Stand nicht kennt, stellt
-  das Laden leer auf.
+  dann, wenn der Agent gerade Leergut sammelt. Sammelt er beim Laden nicht, gilt
+  der Stand als beschädigt. An einem Außenbereich darf der Anspruch leer sein.
+  Mülleimer, die ein älterer Stand nicht kennt, stellt das Laden leer auf.
 - **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
   nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als

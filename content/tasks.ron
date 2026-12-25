@@ -213,8 +213,8 @@ TasksFile(
         // Runde des Flaschensammlers (Issue #79): je Runde ein Außenbereich, der
         // am längsten nicht besuchte. Lose Flaschen und Mülleimer nimmt
         // `area.collect_deposit`; auch eine vergebliche Suche zählt als Besuch.
-        // Pflicht der Rolle, also nur in ihrer Schicht (Pflicht-Tag in
-        // `roles.ron`).
+        // Pflicht der Rolle, also nur in ihrer Schicht und auf dem Weg dorthin
+        // (Pflicht-Tag in `roles.ron`).
         Task(
             id: "deposit.collect_round",
             name: "Flaschen sammeln",
