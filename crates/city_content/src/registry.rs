@@ -557,36 +557,8 @@ impl Registry {
         for role in self.roles.values() {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
-        // Je Abschnitt von `balance.ron` alle Befunde (Notiz 0020).
-        issues.check(Rule::Schema, "balance.ron", self.balance.money.validate());
-        issues.check(Rule::Schema, "balance.ron", self.balance.queues.validate());
-        for error in self.balance.climate.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.household.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.items.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.rent.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.rent_reduction.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.satisfaction.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        let retention = self.balance.check_defect_retention();
-        issues.check(Rule::Schema, "balance.ron", retention);
-        for error in self.balance.player.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in self.balance.decision.findings() {
-            issues.push(Rule::Schema, "balance.ron", error);
-        }
-        for error in crate::balance::choices::findings(&self.balance.choices) {
+        // Alle Befunde von `balance.ron` (Notiz 0020).
+        for error in self.balance.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
 

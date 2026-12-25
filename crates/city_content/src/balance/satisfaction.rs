@@ -13,7 +13,7 @@ const MIN_RETAIN_CLOSED_DAYS: u32 = 8;
 /// Mietminderung für gemeldete, nicht behobene Defekte an Pflichtobjekten.
 /// Der Standard im Code ist der ausgelieferte Wert; ohne Miete wirkt er nicht.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RentReductionBalance {
     /// Tag des Objekttyps → Satz in Prozent der Kaltmiete. Wer eines der Tags
     /// trägt, ist Pflichtobjekt, auch für die Zufriedenheit.
@@ -64,7 +64,7 @@ impl RentReductionBalance {
 /// Zufriedenheit der Mieter in Punkten von 0 bis 100. Der Standard im Code ist
 /// der ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SatisfactionBalance {
     /// Wert eines neuen Mietverhältnisses.
     pub start: u32,

@@ -27,6 +27,8 @@ mod climate;
 mod decision;
 mod items;
 mod player;
+#[cfg(test)]
+mod range_tests;
 mod satisfaction;
 pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
@@ -53,9 +55,14 @@ fn check_range<T: PartialOrd + Display + Copy>(
     }
 }
 
+/// Obergrenzen gegen Tippfehler, weit über den ausgelieferten Werten.
+const MINUTES_PER_DAY: u32 = 1_440;
+const MAX_FEE: Money = Money::from_euros(10_000);
+const MAX_START_BALANCE: Money = Money::from_euros(1_000_000);
+
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "Balance")]
+#[serde(rename = "Balance", deny_unknown_fields)]
 pub struct BalanceDef {
     /// Geld: Startguthaben, Sozialleistung, Lohntakt (2.4).
     #[serde(default)]
@@ -116,7 +123,7 @@ pub struct BalanceDef {
 /// ein Profil ohne Abschnitt kennt also keine Miete. Die Fristen und die
 /// Gebühr haben gültige Standards, damit ein Teilabschnitt lädt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RentBalance {
     /// Kaltmiete je m² und Woche in Cent; 0 = keine Kaltmiete. Gilt für jede
     /// Wohnung ohne eigenes `UnitDef::rent`.
@@ -175,12 +182,37 @@ impl RentBalance {
             reason,
         };
         let mut out = Vec::new();
-        if self.reminder_after_days == 0 {
-            out.push(invalid(
-                "reminder_after_days",
-                "muss mindestens 1 sein".into(),
-            ));
+        for (field, value, min, max) in [
+            // 20.000 € je m² und Woche; ob die Miete einer Wohnung zu hoch ist,
+            // prüft das Viertel ([`MAX_WEEKLY_RENT`]).
+            ("cold_cents_per_sqm", self.cold_cents_per_sqm, 0, 2_000_000),
+            (
+                "utilities_cents_per_sqm",
+                self.utilities_cents_per_sqm,
+                0,
+                2_000_000,
+            ),
+            ("deposit_weeks", self.deposit_weeks, 0, MAX_DEPOSIT_WEEKS),
+            ("late_fee_percent", self.late_fee_percent, 0, 100),
+            ("reminder_after_days", self.reminder_after_days, 1, 365),
+            (
+                "second_reminder_after_days",
+                self.second_reminder_after_days,
+                0,
+                365,
+            ),
+            (
+                "termination_after_days",
+                self.termination_after_days,
+                0,
+                365,
+            ),
+            ("eviction_after_days", self.eviction_after_days, 1, 365),
+        ] {
+            check_range(&mut out, &format!("rent.{field}"), value, min, max);
         }
+        let keep = self.keep_per_member;
+        check_range(&mut out, "rent.keep_per_member", keep, Money::ZERO, MAX_FEE);
         if self.second_reminder_after_days <= self.reminder_after_days {
             out.push(invalid(
                 "second_reminder_after_days",
@@ -197,30 +229,6 @@ impl RentBalance {
                     "{} liegt nicht nach second_reminder_after_days ({})",
                     self.termination_after_days, self.second_reminder_after_days
                 ),
-            ));
-        }
-        if self.eviction_after_days == 0 {
-            out.push(invalid(
-                "eviction_after_days",
-                "muss mindestens 1 sein".into(),
-            ));
-        }
-        if self.late_fee_percent > 100 {
-            out.push(invalid(
-                "late_fee_percent",
-                format!("{} liegt über 100", self.late_fee_percent),
-            ));
-        }
-        if self.deposit_weeks > MAX_DEPOSIT_WEEKS {
-            out.push(invalid(
-                "deposit_weeks",
-                format!("{} liegt über {MAX_DEPOSIT_WEEKS}", self.deposit_weeks),
-            ));
-        }
-        if self.keep_per_member.is_negative() {
-            out.push(invalid(
-                "keep_per_member",
-                format!("Betrag {} darf nicht negativ sein", self.keep_per_member),
             ));
         }
         out
@@ -243,7 +251,7 @@ pub fn cold_rent(cells: u64, cents_per_sqm: u32) -> Money {
 /// Spielminuten, Beträge in Cent. Der Standard im Code ist der ausgelieferte
 /// Wert, damit Testinhalte ohne Abschnitt dasselbe laden wie das Repo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MaintenanceBalance {
     /// Eigentümer-Politik je Name.
     pub policies: BTreeMap<String, PolicyDef>,
@@ -265,7 +273,7 @@ pub struct MaintenanceBalance {
 
 /// Politik eines Eigentümers: Reaktionszeit ab Meldung.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PolicyDef {
     /// Minuten ab Meldung bis zum Auftrag; `None` = nie (#56
     /// „Vernachlässigter Mangel“).
@@ -274,7 +282,7 @@ pub struct PolicyDef {
 
 /// Handwerksbetrieb (Issue #54, Entwurf 6.2): Preise und Zeiten.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CraftBalance {
     /// Rolle der Handwerker (`roles.ron`).
     pub role: String,
@@ -312,7 +320,7 @@ impl Default for CraftBalance {
 /// Reparatur eines Objekttyps: Arbeitszeit für Preis und Schätzung,
 /// Ersatzteil als Ware aus `goods.ron` (Materialpreis = deren `price`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RepairDef {
     pub labor_minutes: u32,
     pub part: String,
@@ -366,11 +374,53 @@ impl Default for MaintenanceBalance {
     }
 }
 
+impl MaintenanceBalance {
+    /// Alle Befunde der Wertebereiche. Verweise auf Politiken, Rolle und
+    /// Ersatzteile prüft `Registry::check`.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let mut out = Vec::new();
+        for (name, policy) in &self.policies {
+            // Zwei Wochen; `None` heißt nie.
+            if let Some(minutes) = policy.reaction_minutes {
+                let field = format!("maintenance.policies.{name}.reaction_minutes");
+                check_range(&mut out, &field, minutes, 0, 14 * MINUTES_PER_DAY);
+            }
+        }
+        let craft = &self.craft;
+        for (field, value) in [
+            ("call_out_fee", craft.call_out_fee),
+            ("labor_per_hour", craft.labor_per_hour),
+        ] {
+            let field = format!("maintenance.craft.{field}");
+            check_range(&mut out, &field, value, Money::ZERO, MAX_FEE);
+        }
+        for (field, value, min) in [
+            ("overhead_minutes", craft.overhead_minutes, 0),
+            ("lead_minutes", craft.lead_minutes, 0),
+            ("assign_timeout_minutes", craft.assign_timeout_minutes, 1),
+        ] {
+            let field = format!("maintenance.craft.{field}");
+            check_range(&mut out, &field, value, min, MINUTES_PER_DAY);
+        }
+        let attempts = craft.max_attempts;
+        check_range(&mut out, "maintenance.craft.max_attempts", attempts, 1, 100);
+        for (ty, repair) in &self.repairs {
+            let field = format!("maintenance.repairs.{ty}.labor_minutes");
+            check_range(&mut out, &field, repair.labor_minutes, 1, MINUTES_PER_DAY);
+        }
+        // Die Untergrenze hängt an der Zufriedenheit
+        // (`BalanceDef::check_defect_retention`).
+        let days = self.retain_closed_days;
+        check_range(&mut out, "maintenance.retain_closed_days", days, 0, 365);
+        out
+    }
+}
+
 /// Abschnitt „Haushalt“ (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
 /// Portionen sind Stück der Zutat (`groceries`, Tafel-Portion); Zeiten in
 /// Spielminuten. Der Standard im Code ist der ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct HouseholdBalance {
     /// Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
     /// nichts anderes sagen. Ohne Vorgabe bekommt ein Haushalt mindestens
@@ -455,39 +505,59 @@ impl HouseholdBalance {
             reason,
         };
         let mut out = Vec::new();
-        for (field, value) in [
-            ("daily_portions_per_member", self.daily_portions_per_member),
+        for (field, value, min, max) in [
+            (
+                "start_pantry_per_member",
+                self.start_pantry_per_member,
+                0,
+                100,
+            ),
+            (
+                "daily_portions_per_member",
+                self.daily_portions_per_member,
+                1,
+                100,
+            ),
             (
                 "extended_daily_portions_per_member",
                 self.extended_daily_portions_per_member,
+                1,
+                100,
             ),
-            ("max_chores_per_day", self.max_chores_per_day),
+            ("reserve_per_member", self.reserve_per_member, 0, 100),
+            ("open_extra_days", self.open_extra_days, 0, 14),
+            ("max_chores_per_day", self.max_chores_per_day, 1, 24),
         ] {
-            if value == 0 {
-                out.push(invalid(field, "muss mindestens 1 sein".into()));
-            }
+            check_range(&mut out, &format!("household.{field}"), value, min, max);
         }
-        for (field, value) in [
-            ("min_window_minutes", self.min_window_minutes),
-            ("assignment_window_minutes", self.assignment_window_minutes),
-            ("min_deadline_minutes", self.min_deadline_minutes),
+        for (field, value, min, max) in [
+            ("min_window_minutes", self.min_window_minutes, 1, 1440),
+            ("after_shift_minutes", self.after_shift_minutes, 0, 1440),
+            (
+                "assignment_window_minutes",
+                self.assignment_window_minutes,
+                1,
+                1440,
+            ),
+            ("min_deadline_minutes", self.min_deadline_minutes, 1, 1440),
+            (
+                "reassign_slack_minutes",
+                self.reassign_slack_minutes,
+                0,
+                1440,
+            ),
+            ("start_margin_minutes", self.start_margin_minutes, 0, 1440),
+            // 60 ist die längste Untätigkeit (`IDLE_MINUTES` in `city_sim`).
             (
                 "assigned_idle_recheck_minutes",
                 self.assigned_idle_recheck_minutes,
+                1,
+                60,
             ),
+            ("lead_minutes", self.lead_minutes, 0, 240),
+            ("min_remaining_minutes", self.min_remaining_minutes, 0, 240),
         ] {
-            if value == 0 {
-                out.push(invalid(field, "muss größer als 0 sein".into()));
-            }
-        }
-        if self.assigned_idle_recheck_minutes > 60 {
-            out.push(invalid(
-                "assigned_idle_recheck_minutes",
-                format!(
-                    "{} liegt über 60 (die längste Untätigkeit)",
-                    self.assigned_idle_recheck_minutes
-                ),
-            ));
+            check_range(&mut out, &format!("household.{field}"), value, min, max);
         }
         if self.min_deadline_minutes > self.assignment_window_minutes {
             out.push(invalid(
@@ -510,21 +580,18 @@ impl HouseholdBalance {
                 ),
             ));
         }
-        if self.food_bank_threshold_per_member.is_negative() {
-            out.push(invalid(
-                "food_bank_threshold_per_member",
-                format!(
-                    "Betrag {} darf nicht negativ sein",
-                    self.food_bank_threshold_per_member
-                ),
-            ));
-        }
+        check_range(
+            &mut out,
+            "household.food_bank_threshold_per_member",
+            self.food_bank_threshold_per_member,
+            Money::ZERO,
+            MAX_FEE,
+        );
         // Weckruf und Aufgaben laufen im 5-Minuten-Raster.
         for (field, value) in [
             ("lead_minutes", self.lead_minutes),
             ("min_remaining_minutes", self.min_remaining_minutes),
         ] {
-            check_range(&mut out, &format!("household.{field}"), value, 0, 240);
             if value % 5 != 0 {
                 out.push(invalid(field, format!("{value} ist kein Vielfaches von 5")));
             }
@@ -537,7 +604,7 @@ impl HouseholdBalance {
 
 /// Abschnitt „Betriebe“ (2.5, Issue #51). Alle Zeiten in Spielminuten.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct BusinessBalance {
     /// Letzter Einlass vor Ladenschluss (Projektplan, Randfall 1).
     pub last_entry_minutes: u16,
@@ -568,7 +635,7 @@ impl Default for BusinessBalance {
 
 /// Laufkundschaft von außerhalb je Öffnungstag (Kulisse, Issue #51).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WalkInDef {
     /// Zufluss je Öffnungstag (Cent) von `WalkInCustomers` an den Betrieb.
     pub daily_cents: u32,
@@ -579,7 +646,7 @@ pub struct WalkInDef {
 /// Getränke mit Pfand, die Laufkundschaft zu jeder vollen Stunde mit offenem
 /// Kundenfenster kauft (Issue #79). Bezahlt werden Preis und Pfand.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WalkInDrinksDef {
     /// Stück je Stunde und Ware, höchstens der Bestand.
     pub per_hour: BTreeMap<String, u32>,
@@ -594,6 +661,7 @@ pub struct WalkInDrinksDef {
 
 /// Der stehen gelassene Kasten aus [`WalkInDrinksDef`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CrateDef {
     pub good: String,
     /// Wahrscheinlichkeit je Öffnungstag.
@@ -603,7 +671,7 @@ pub struct CrateDef {
 /// Wo getrunken wird: Gewicht je Außenort nach seiner Art. So gilt der Abschnitt
 /// für jedes Viertel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PlaceWeights {
     /// Außenort mit einer Haltestelle, gleich welcher Art.
     pub tram_stop: u32,
@@ -630,25 +698,36 @@ impl BusinessBalance {
             reason,
         };
         let mut out = Vec::new();
-        if self.hold_minutes <= 5 {
-            out.push(invalid(
-                "hold_minutes",
-                format!(
-                    "{} muss größer als 5 sein (5-Minuten-Takt des Haltens)",
-                    self.hold_minutes
-                ),
-            ));
-        }
-        for (field, value) in [
-            ("last_entry_minutes", self.last_entry_minutes),
-            ("open_tolerance_minutes", self.open_tolerance_minutes),
+        for (field, value, min, max) in [
+            // Länger als der 5-Minuten-Takt des Haltens.
+            ("hold_minutes", self.hold_minutes, 6, 240),
+            ("last_entry_minutes", self.last_entry_minutes, 0, 59),
+            ("open_tolerance_minutes", self.open_tolerance_minutes, 0, 59),
         ] {
-            if value >= 60 {
-                out.push(invalid(field, format!("{value} muss unter 60 liegen")));
+            check_range(&mut out, &format!("businesses.{field}"), value, min, max);
+        }
+        for (business, def) in &self.walk_in {
+            let field = format!("businesses.walk_in.{business}");
+            // 100.000 € je Öffnungstag.
+            let cents = def.daily_cents;
+            check_range(
+                &mut out,
+                &format!("{field}.daily_cents"),
+                cents,
+                0,
+                10_000_000,
+            );
+            for (good, &units) in &def.units {
+                let field = format!("{field}.units.{good}");
+                check_range(&mut out, &field, units, 1, 10_000);
             }
         }
         for (business, def) in &self.walk_in_drinks {
             let field = |name: &str| format!("walk_in_drinks.{business}.{name}");
+            for (good, &pieces) in &def.per_hour {
+                let field = format!("businesses.{}.{good}", field("per_hour"));
+                check_range(&mut out, &field, pieces, 0, 1_000);
+            }
             let day = def.crate_offer.as_ref().map_or(0, |c| c.day_permille);
             for (name, value) in [
                 ("drunk_here_permille", def.drunk_here_permille),
@@ -677,11 +756,12 @@ impl BusinessBalance {
 /// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
 /// ausverkauft. Die Tragkapazität steht im Abschnitt `items`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GoodsBalance {}
 
 /// Abschnitt „Geld“ (2.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MoneyBalance {
     #[serde(default)]
     pub start_balance: StartBalances,
@@ -693,7 +773,7 @@ pub struct MoneyBalance {
 
 /// Startguthaben je Kontoart in Cent. Negative Werte sind ungültig.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct StartBalances {
     /// Haushaltskasse eines Haushalts.
     pub household: Money,
@@ -716,7 +796,7 @@ pub struct StartBalances {
 /// Grundbedarf. Die Minderung wirkt Cent für Cent, es gibt also keine Schwelle,
 /// an der mehr Lohn weniger Geld bedeutet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SocialBenefitDef {
     /// Wöchentlicher Grundbedarf je Haushaltsmitglied in Cent.
     pub basic_need_per_member: Money,
@@ -730,7 +810,7 @@ pub struct SocialBenefitDef {
 /// Lohntakt. Die Beträge stehen in `roles.ron`, der Zahltag ist der
 /// Wochentakt Montag 08:00 (`PERIODIC_TICKS` in `city_sim`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WagesDef {
     /// Erste Spielwoche mit Zahltag: `0` heißt Tag 0 (Montag 08:00 des
     /// Starttags), `1` heißt Tag 7. Das Startguthaben deckt die Wochen davor.
@@ -753,7 +833,7 @@ impl Default for WagesDef {
 /// Mehrpersonen-Interaktion zuerst am Slot steht, wartet höchstens
 /// `partner_wait_minutes` auf die übrigen Akteure.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct QueueBalance {
     /// Grundwert der Ungeduldsgrenze.
     pub patience_base_minutes: u32,
@@ -789,30 +869,22 @@ impl Default for QueueBalance {
 }
 
 impl QueueBalance {
-    pub fn validate(&self) -> Result<(), ContentError> {
-        let invalid = |field: &str, reason: String| ContentError::Invalid {
-            id: format!("balance.queues.{field}"),
-            reason,
-        };
+    /// Alle Befunde der Wertebereiche.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let mut out = Vec::new();
+        let (base, min, max) = (
+            self.patience_base_minutes,
+            self.patience_min_minutes,
+            self.patience_max_minutes,
+        );
         for (field, value) in [
-            ("patience_base_minutes", self.patience_base_minutes),
-            ("patience_min_minutes", self.patience_min_minutes),
+            ("patience_base_minutes", base),
+            ("patience_min_minutes", min),
+            ("patience_max_minutes", max),
             ("partner_wait_minutes", self.partner_wait_minutes),
         ] {
-            if value == 0 {
-                return Err(invalid(field, "muss größer als null sein".into()));
-            }
+            check_range(&mut out, &format!("queues.{field}"), value, 1, 240);
         }
-        if self.patience_max_minutes < self.patience_min_minutes {
-            return Err(invalid(
-                "patience_max_minutes",
-                format!(
-                    "{} liegt unter patience_min_minutes ({})",
-                    self.patience_max_minutes, self.patience_min_minutes
-                ),
-            ));
-        }
-        let mut shares = Vec::new();
         for (field, value) in [
             (
                 "patience_conscientiousness",
@@ -821,74 +893,98 @@ impl QueueBalance {
             ("patience_activity", self.patience_activity),
             ("patience_urgency", self.patience_urgency),
         ] {
-            check_range(&mut shares, &format!("queues.{field}"), value, 0.0, 1.0);
+            check_range(&mut out, &format!("queues.{field}"), value, 0.0, 1.0);
+        }
+        let mut invalid = |field: &str, reason: String| {
+            out.push(ContentError::Invalid {
+                id: format!("balance.queues.{field}"),
+                reason,
+            });
+        };
+        if max < min {
+            let reason = format!("{max} liegt unter patience_min_minutes ({min})");
+            invalid("patience_max_minutes", reason);
+        } else if !(min..=max).contains(&base) {
+            let reason = format!(
+                "{base} liegt nicht zwischen patience_min_minutes ({min}) und \
+                 patience_max_minutes ({max})"
+            );
+            invalid("patience_base_minutes", reason);
         }
         // Persönlichkeitswerte reichen von −1 bis 1: Darüber könnte die Geduld
         // negativ werden.
         let sum = self.patience_conscientiousness + self.patience_activity;
-        if shares.is_empty() && sum > 1.0 {
-            shares.push(invalid(
+        if sum > 1.0 {
+            invalid(
                 "patience_activity",
                 format!("mit patience_conscientiousness zusammen {sum}, erlaubt höchstens 1"),
-            ));
+            );
         }
-        shares.into_iter().next().map_or(Ok(()), Err)
+        out
     }
 }
 
 impl BalanceDef {
-    /// Erster Befund aller Abschnitte. Der Validator (`Registry::check`)
-    /// prüft die Abschnitte einzeln und meldet alle Befunde.
+    /// Alle Befunde der Wertebereiche, Abschnitt für Abschnitt. Verweise auf
+    /// anderen Content prüft der Validator (`Registry::check`).
+    pub fn findings(&self) -> Vec<ContentError> {
+        let mut out = self.money.findings();
+        out.extend(self.climate.findings());
+        out.extend(self.queues.findings());
+        out.extend(self.businesses.findings());
+        out.extend(self.household.findings());
+        out.extend(self.maintenance.findings());
+        out.extend(self.check_defect_retention().err());
+        out.extend(self.items.findings());
+        out.extend(self.rent.findings());
+        out.extend(self.rent_reduction.findings());
+        out.extend(self.satisfaction.findings());
+        out.extend(self.player.findings());
+        out.extend(self.decision.findings());
+        out.extend(choices::findings(&self.choices));
+        out
+    }
+
+    /// Erster Befund aller Abschnitte.
     pub fn validate(&self) -> Result<(), ContentError> {
-        self.money.validate()?;
-        self.queues.validate()?;
-        self.check_defect_retention()?;
-        self.climate
-            .findings()
-            .into_iter()
-            .chain(self.businesses.findings())
-            .chain(self.household.findings())
-            .chain(self.items.findings())
-            .chain(self.rent.findings())
-            .chain(self.rent_reduction.findings())
-            .chain(self.satisfaction.findings())
-            .chain(self.player.findings())
-            .chain(self.decision.findings())
-            .chain(choices::findings(&self.choices))
-            .next()
-            .map_or(Ok(()), Err)
+        self.findings().into_iter().next().map_or(Ok(()), Err)
     }
 }
 
 impl MoneyBalance {
-    pub fn validate(&self) -> Result<(), ContentError> {
-        let invalid = |field: &str, value: Money| ContentError::Invalid {
-            id: format!("balance.money.{field}"),
-            reason: format!("Betrag {value} darf nicht negativ sein"),
-        };
-        let start = &self.start_balance;
-        for (field, value) in [
-            ("start_balance.household", start.household),
-            ("start_balance.business", start.business),
-            ("start_balance.owner", start.owner),
+    /// Alle Befunde der Wertebereiche.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let mut out = Vec::new();
+        let (start, benefit) = (&self.start_balance, &self.social_benefit);
+        for (field, value, max) in [
+            (
+                "start_balance.household",
+                start.household,
+                MAX_START_BALANCE,
+            ),
+            ("start_balance.business", start.business, MAX_START_BALANCE),
+            ("start_balance.owner", start.owner, MAX_START_BALANCE),
             (
                 "social_benefit.basic_need_per_member",
-                self.social_benefit.basic_need_per_member,
+                benefit.basic_need_per_member,
+                MAX_FEE,
             ),
             (
                 "social_benefit.income_threshold_per_member",
-                self.social_benefit.income_threshold_per_member,
+                benefit.income_threshold_per_member,
+                MAX_FEE,
             ),
             (
                 "social_benefit.housing_cap_per_household",
-                self.social_benefit.housing_cap_per_household,
+                benefit.housing_cap_per_household,
+                MAX_FEE,
             ),
         ] {
-            if value.is_negative() {
-                return Err(invalid(field, value));
-            }
+            check_range(&mut out, &format!("money.{field}"), value, Money::ZERO, max);
         }
-        Ok(())
+        let week = self.wages.first_payment_week;
+        check_range(&mut out, "money.wages.first_payment_week", week, 0, 8);
+        out
     }
 }
 
@@ -956,9 +1052,12 @@ mod tests {
             found[1].contains("liegt über assignment_window_minutes"),
             "{found:#?}"
         );
-        assert!(found[2].contains("darf nicht negativ sein"), "{found:#?}");
+        assert!(
+            found[2].contains("-0,01 €, erlaubt 0,00 € bis "),
+            "{found:#?}"
+        );
         // Wiedervorlage (#105, E11): größer als 0, höchstens 60.
-        for (value, reason) in [(0, "muss größer als 0 sein"), (61, "liegt über 60")] {
+        for (value, reason) in [(0, "0, erlaubt 1 bis 60"), (61, "61, erlaubt 1 bis 60")] {
             let def = HouseholdBalance {
                 assigned_idle_recheck_minutes: value,
                 ..HouseholdBalance::default()
@@ -973,7 +1072,7 @@ mod tests {
         }
         // Verlängerte Deckung (#105): mindestens 1, höchstens der volle Satz.
         for (value, reason) in [
-            (0, "muss mindestens 1 sein"),
+            (0, "0, erlaubt 1 bis 100"),
             (4, "liegt über daily_portions_per_member"),
         ] {
             let def = HouseholdBalance {

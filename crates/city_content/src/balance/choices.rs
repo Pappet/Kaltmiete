@@ -12,7 +12,7 @@ const MAX_WEIGHT: f32 = 1_000.0;
 /// Gewicht einer Alternative: `max(0, base + thrift * Sparsamkeit +
 /// conscientiousness * Gewissenhaftigkeit)`, Eigenschaften von −1 bis +1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChoiceWeight {
     pub base: f32,
     pub thrift: f32,

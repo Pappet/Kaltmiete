@@ -25,7 +25,7 @@ const TEMP_RANGE: std::ops::RangeInclusive<f32> = -50.0..=50.0;
 
 /// Abschnitt „Raumklima“ (2.7).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ClimateBalance {
     /// Temperatur aller Innenräume beim Bevölkern des Viertels in °C.
     /// Außenzonen und Außenwelt starten mit der Außentemperatur.
@@ -48,7 +48,7 @@ pub struct ClimateBalance {
 /// Komfort-Abbau nach Raumtemperatur (Projektplan „Raumklima“: unter 16 °C
 /// sinkt der Komfort stark). Gilt nur in Innenräumen.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ComfortClimateDef {
     /// Unter dieser Temperatur (°C) ist ein Raum kalt.
     pub cold_below: f32,

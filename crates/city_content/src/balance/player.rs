@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// Womit der Spieler beginnt. Der Standard im Code ist der ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PlayerBalance {
     /// Startguthaben der Haushaltskasse in Cent.
     pub balance: Money,
