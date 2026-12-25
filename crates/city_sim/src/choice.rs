@@ -29,9 +29,6 @@ impl ChoiceRules {
 /// Volumen `balance.items.return_empties_from`.
 pub const RETURN_EMPTIES_TASK: &str = "deposit.return_own";
 
-/// Runde des Flaschensammlers. Kandidat nur mit Platz für ein weiteres Stück.
-pub const COLLECT_ROUND_TASK: &str = "deposit.collect_round";
-
 /// Der Flaschensammler löst sein Leergut ein. Kandidat ab
 /// `balance.items.collector_return_from`, gegen Ende der Schicht ab dem ersten
 /// Stück.

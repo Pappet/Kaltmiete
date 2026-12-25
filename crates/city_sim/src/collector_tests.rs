@@ -3,7 +3,7 @@
 
 use crate::ai::DecisionOutcome;
 use crate::ai::{VisitedPlaces, resolve_binding_source_in_world};
-use crate::choice::{COLLECT_ROUND_TASK as ROUND, RETURN_ALL_TASK as RETURN};
+use crate::choice::RETURN_ALL_TASK as RETURN;
 use crate::day_plan::{BlockKind, DayPlans, Role};
 use crate::economy::{AccountId, BookingPurpose, Party};
 use crate::execution::TaskEventKind;
@@ -23,6 +23,7 @@ use city_content::{BindingSource, Registry};
 use city_core::{AgentId, Money, PlaceId, SimTime, Weekday};
 use std::collections::BTreeMap;
 
+const ROUND: &str = "deposit.collect_round";
 const COLLECTOR: &str = "bottle_collector";
 /// Alle Außenbereiche des Grundviertels.
 const ZONES: [&str; 11] = [

@@ -50,7 +50,7 @@
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::business::CustomerHoursView;
-use crate::choice::{self, COLLECT_ROUND_TASK, RETURN_ALL_TASK, RETURN_EMPTIES_TASK};
+use crate::choice::{self, RETURN_ALL_TASK, RETURN_EMPTIES_TASK};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -2353,8 +2353,7 @@ fn score_defined_task(
 /// Entwurf 5.12), in dieser Reihenfolge: Haushaltsaufgabe nur für wen
 /// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
 /// nur mit getragener eigener Vorratsware; ein eigener Gang mit Leergut erst ab
-/// `return_empties_from`, die Runde des Flaschensammlers nur mit Platz für ein
-/// weiteres Stück, sein Gang zum Automaten nach [`collector_return_due`]
+/// `return_empties_from`, der des Flaschensammlers nach [`collector_return_due`]
 /// (Issue #79). `None`: kein Kandidat; sonst die
 /// Dringlichkeit des Terms „household“.
 fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
@@ -2380,11 +2379,6 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
         }
         household::PANTRY_PUT_AWAY_TASK if !carries(PANTRY_TAG, true) => None,
         RETURN_EMPTIES_TASK if empties() < world.resource::<ItemRules>().0.return_empties_from => {
-            None
-        }
-        COLLECT_ROUND_TASK
-            if !goods::carry::volume_free(&view.carried, 1, view.capacity, world.resource()) =>
-        {
             None
         }
         RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
