@@ -55,6 +55,7 @@ fn table() -> Vec<Entry> {
             execution::CurrentTask, objects::ActiveInteraction, tasks::TaskPenalties,
             events::Inbox, events::Interrupted,
             needs::NeedModifiers, climate::ClimateExposure, body::Body,
+            status::StatusEffects, status::SickLeave,
             objects::SmartObject, objects::ObjectState,
             // Welt
             world::Clock, world::WorldSeed, world::Districts,
@@ -66,6 +67,7 @@ fn table() -> Vec<Entry> {
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
             goods::Items, goods::ItemClaims, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
+            satisfaction::Satisfaction,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
@@ -87,11 +89,14 @@ fn table() -> Vec<Entry> {
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
+            satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
+            status::StatusCatalog,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
-            rent::RentEvents, goods::empties::EmptiesEvents,
+            rent::RentEvents, satisfaction::SatisfactionDetails, status::StatusEvents,
+            goods::empties::EmptiesEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,

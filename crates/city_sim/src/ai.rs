@@ -17,10 +17,12 @@
 //!    Öffnungszeiten **bei Ankunft**, Anlass (ein Hauptbedürfnis der
 //!    Interaktion muss spürbar sein, Notiz 0017).
 //! 3. **Bewerten**: `Σ w_b · s_b · u_b(Wert_b) · Δ_b − Wegkosten − Planabweichung
-//!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` (Status-Effekte) ist in
-//!    M1 immer 1, `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
-//!    (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben der eigenen Rolle
-//!    am eigenen Arbeitsplatz bewerten den Pflichtdruck (`needs::duty_urgency`).
+//!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` aus den Status-Effekten
+//!    (Faktor je Tag des Kandidaten, sonst 1; als eigener Teilscore
+//!    [`CandidateScore::status_bonus`]), `u` ist die Dringlichkeitskurve, `Δ` der
+//!    beworbene Gewinn (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben
+//!    der eigenen Rolle am eigenen Arbeitsplatz bewerten den Pflichtdruck
+//!    (`needs::duty_urgency`).
 //! 4. **Auswählen**: je Task nur die beste Instanz (gleicher Task an mehreren
 //!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
 //!    `ObjectId`; Notiz 0030, Issue #65), dann gewichtete Zufallswahl unter
@@ -457,6 +459,9 @@ pub struct CandidateScore {
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
     pub event: Option<CallKey>,
+    /// Einfluss der Status-Effekte (Issue #57): Zuschlag auf die Summe der
+    /// `need_terms`, `(Faktor − 1) · Summe`. Ohne passenden Effekt 0.
+    pub status_bonus: f32,
     /// Nur der Slot fehlt noch; ab dann lohnt ein neuer Blick
     /// (`tasks::slot_free_for`): Ist er belegt, ist er dann frei; ist er
     /// reserviert, steht dann fest, wann er es wird. Fällt die Wahl darauf,
@@ -1062,6 +1067,13 @@ struct AgentView<'a> {
     rates: Cow<'a, NeedRates>,
     /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
     rights: ActorRights,
+    /// Laufende Status-Effekte (`HasStatus`, Issue #57). Die Schätzung
+    /// zusammengesetzter Tasks rechnet mit diesem Stand; ein `SetStatus` in
+    /// einem früheren Schritt sieht sie nicht voraus.
+    statuses: Vec<String>,
+    /// Faktoren auf den Bedürfnisanteil je Tag aus den laufenden
+    /// Status-Effekten (`status::utility_factors`), leer ohne Effekt.
+    status_factors: BTreeMap<String, f32>,
     /// Eigener Auftrag (Assigned oder Underway, Issue #54).
     job: Option<crate::craft::JobView>,
     /// Orte der Einheit des eigenen Auftrags (`craft::job_places`,
@@ -1086,6 +1098,7 @@ impl AgentView<'_> {
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
+            statuses: &self.statuses,
         }
     }
 
@@ -1839,6 +1852,7 @@ fn score_agent(
                         event_bonus: 0.0,
                         event: None,
                         free_at,
+                        status_bonus: 0.0,
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
@@ -2007,6 +2021,7 @@ fn event_candidate(
             event_bonus: EVENT_POINTS_PER_PRIORITY * f32::from(event.priority),
             event: Some(key),
             free_at: None,
+            status_bonus: 0.0,
         },
     );
     scored.total.is_finite().then_some(scored)
@@ -2086,6 +2101,7 @@ impl TaskEstimate {
             members: view.members,
             pantry_need: view.pantry_need,
             rights: view.rights,
+            statuses: &view.statuses,
         }
     }
 
@@ -2254,6 +2270,7 @@ fn score_defined_task(
             event_bonus: 0.0,
             event: None,
             free_at: est.free_at,
+            status_bonus: 0.0,
         },
     );
     (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
@@ -2752,7 +2769,6 @@ fn score_task(
         let urgency = curve.urgency_at(value);
         let weight = view.personality.need_weight(need);
         let gain = (advertised as f32).min(100.0 - value).max(0.0);
-        // Status-Multiplikator s_b ist in M1 immer 1.
         c.need_terms.push(NeedTerm {
             need: need.clone(),
             value,
@@ -2762,6 +2778,14 @@ fn score_task(
             score: weight * urgency * gain,
         });
     }
+    let need_score = c.need_terms.iter().map(|t| t.score).sum::<f32>();
+    // Status-Effekte (Issue #57): der größte Faktor unter den Tags des
+    // Kandidaten auf den Bedürfnisanteil; Weg, Plan und Pflicht bleiben.
+    c.status_bonus = tags
+        .iter()
+        .filter_map(|t| view.status_factors.get(t).copied())
+        .reduce(f32::max)
+        .map_or(0.0, |factor| (factor - 1.0) * need_score);
     c.route_cost =
         ROUTE_COST_PER_MINUTE * (c.route_ticks as f32 / SimTime::TICKS_PER_MINUTE as f32);
     c.plan_penalty = match view.block {
@@ -2824,13 +2848,11 @@ fn score_task(
         _ => 0.0,
     };
     c.preference = view.personality.preference(tags);
-    c.total =
-        c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
-            + c.plan_bonus
-            + c.preference
-            - c.money_cost
-            - c.abort_penalty
-            + c.event_bonus;
+    c.total = need_score + c.duty - c.route_cost - c.plan_penalty + c.plan_bonus + c.preference
+        - c.money_cost
+        - c.abort_penalty
+        + c.event_bonus
+        + c.status_bonus;
     c
 }
 
@@ -3077,6 +3099,8 @@ fn evaluate(
         capacity: CarryCapacity::of(world, entity),
         rates,
         rights: ActorRights::of(world, id),
+        statuses: crate::status::active_ids(world, entity),
+        status_factors: crate::status::utility_factors(world, entity),
         job,
         job_places,
         access_without_job,

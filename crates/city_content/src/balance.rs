@@ -25,11 +25,13 @@ pub(crate) mod choices;
 mod climate;
 mod items;
 mod player;
+mod satisfaction;
 pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use items::ItemsBalance;
 pub use player::{PlayerBalance, PlayerStartDef};
+pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -66,6 +68,14 @@ pub struct BalanceDef {
     /// Issue #55, Notiz 0031). Ohne Abschnitt gibt es keine Miete.
     #[serde(default)]
     pub rent: RentBalance,
+    /// Mietminderung: Pflichtobjekte und ihre Sätze (2.10, Issue #56, Notiz
+    /// 0047).
+    #[serde(default)]
+    pub rent_reduction: RentReductionBalance,
+    /// Zufriedenheit der Mieter: Gewichte, Tagesschritte, Kündigung (2.10,
+    /// Issue #56, Notiz 0047).
+    #[serde(default)]
+    pub satisfaction: SatisfactionBalance,
     /// Spieler: Startausstattung (Notiz 0050).
     #[serde(default)]
     pub player: PlayerBalance,
@@ -196,7 +206,7 @@ impl RentBalance {
 
 /// Wochenbetrag aus der Fläche (Issue #55): `cells` Rasterzellen zu je
 /// 0,25 m² mal `cents_per_sqm`, kaufmännisch auf den Cent gerundet über die
-/// einzige Rundungsstelle [`Money::basis_points`] (Notiz 0019). Für die
+/// einzige Rundungsstelle [`Money::fraction`] (Notiz 0019). Für die
 /// Kaltmiete (`cold_cents_per_sqm`) und die Nebenkosten
 /// (`utilities_cents_per_sqm`). Ein Produkt jenseits von `i64` (nur bei
 /// unsinnigen Flächen oder Preisen) sättigt, statt überzulaufen: Der Validator
@@ -223,7 +233,8 @@ pub struct MaintenanceBalance {
     pub craft: CraftBalance,
     /// Je Objekttyp: Arbeitszeit und Ersatzteil.
     pub repairs: BTreeMap<String, RepairDef>,
-    /// Behobene Defekte so viele Tage behalten (für #56).
+    /// Behobene Defekte so viele Tage behalten. Mindestens 8 und mehr als
+    /// `satisfaction.reaction_memory_days`.
     pub retain_closed_days: u32,
     /// Objekttypen, deren Meldung als dringend gilt (Report, Monitor).
     pub urgent: Vec<String>,
@@ -754,6 +765,7 @@ impl BalanceDef {
     pub fn validate(&self) -> Result<(), ContentError> {
         self.money.validate()?;
         self.queues.validate()?;
+        self.check_defect_retention()?;
         self.climate
             .findings()
             .into_iter()
@@ -761,6 +773,8 @@ impl BalanceDef {
             .chain(self.household.findings())
             .chain(self.items.findings())
             .chain(self.rent.findings())
+            .chain(self.rent_reduction.findings())
+            .chain(self.satisfaction.findings())
             .chain(self.player.findings())
             .chain(choices::findings(&self.choices))
             .next()

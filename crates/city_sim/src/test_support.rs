@@ -7,7 +7,7 @@ use crate::execution::{AbortReason, CurrentTask, TaskEvent, TaskEventKind};
 use crate::goods::{CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::objects::{ObjectIndex, SmartObject};
 use crate::scheduler::{SimLod, WakeQueue};
-use crate::world::SimWorld;
+use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -203,6 +203,16 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
         reg.insert_interaction(interaction).unwrap();
         reg.objects.get_mut(object).unwrap().interactions.push(id);
     }
+}
+
+/// Nimmt die Erkältung aus `reg` (Issue #57). Das kleine Testviertel hat keine
+/// Heizung: Seine Räume liegen schon am ersten Tag unter 16 °C, und alle würden
+/// krank. Für Tests zu Betrieben und Haushalten, die mehrere Tage mit gesunden
+/// Bewohnern brauchen.
+pub(crate) fn without_cold(reg: &mut Registry) {
+    reg.status_effects
+        .remove("cold")
+        .expect("Status-Effekt `cold`");
 }
 
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
@@ -461,6 +471,18 @@ pub(crate) fn credit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
     crate::goods::funds_changed(sim.world_mut(), household);
 }
 
+/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
+pub(crate) fn pay_at(sim: &mut SimWorld, at: SimTime) {
+    sim.world_mut().resource_mut::<Clock>().now = at;
+    crate::economy::weekly_payments(sim.world_mut());
+}
+
+/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
+pub(crate) fn rent_at(sim: &mut SimWorld, at: SimTime) {
+    pay_at(sim, at);
+    crate::rent::rent_tick(sim.world_mut());
+}
+
 /// Von einem ausgezogenen Haushalt ist nichts übrig (Issue #55): kein Mitglied
 /// in den Indizes, in Schlangen, Joints oder Rufen, keine Ware, kein laufender
 /// Vertrag, leere Konten, abgeleitete Indizes wie neu gebaut. Geld und Waren
@@ -588,6 +610,7 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
     use city_content::Supply;
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    without_cold(&mut reg);
     let members = roles
         .iter()
         .map(|r| format!("\"{r}\""))

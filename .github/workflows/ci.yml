@@ -90,10 +90,20 @@ jobs:
         run: cargo test --release -p city_headless --test zahlungsunfaehig
       - name: Determinismus-Prüfung über Zahltage und Räumung (Issue #55, 30 Tage)
         run: cargo run --release -p city_headless -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --check-determinism --report csv
+      - name: Zufriedenheit, Mietminderung und Auszug (Issue #56, beide Szenarien und Standard-Viertel über 28 Tage, Seeds 1–3)
+        run: cargo test --release -p city_headless --test zufriedenheit
+      - name: Szenario „Vernachlässigter Mangel“ (Issue #56, Minderung, Kündigung, Auszug, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
+      - name: Szenario „Behobener Mangel“ (Issue #56, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
       - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
         run: cargo test --release -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte)
         run: cargo test --release -p city_headless --test spieler
+      - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
+      - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)
+        run: cargo test --release -p city_headless --test heizungsausfall
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)

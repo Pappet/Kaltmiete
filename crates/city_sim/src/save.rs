@@ -49,7 +49,9 @@ use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
 use crate::reservations::{Reservation, Reservations};
+use crate::satisfaction::Satisfaction;
 use crate::scheduler::{AgentIndex, AgentRng, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats};
+use crate::status::{SickLeave, StatusEffects};
 use crate::tasks::TaskPenalties;
 use crate::world::{Clock, Districts, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
@@ -97,6 +99,9 @@ pub struct SimState {
     standing_orders: StandingOrders,
     benefits: BenefitStats,
     contracts: SavedContracts,
+    /// Leer in Ständen vor Issue #56; der nächste Morgen legt die Einträge an.
+    #[serde(default)]
+    satisfaction: Satisfaction,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -180,6 +185,8 @@ struct SavedAgent {
     interrupted: Option<Interrupted>,
     modifiers: Option<NeedModifiers>,
     exposure: Option<ClimateExposure>,
+    status: Option<StatusEffects>,
+    sick_leave: Option<SickLeave>,
     body: Option<Body>,
 }
 
@@ -257,6 +264,8 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         interrupted: copy(world, entity),
         modifiers: copy(world, entity),
         exposure: copy(world, entity),
+        status: copy(world, entity),
+        sick_leave: copy(world, entity),
         body: copy(world, entity),
     }
 }
@@ -417,6 +426,7 @@ impl SimWorld {
             standing_orders: world.resource::<StandingOrders>().clone(),
             benefits: world.resource::<BenefitStats>().clone(),
             contracts: saved_contracts(world),
+            satisfaction: world.resource::<Satisfaction>().clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -569,6 +579,7 @@ fn fill(
         standing_orders,
         benefits,
         contracts,
+        satisfaction,
         items,
         businesses,
         defects,
@@ -629,6 +640,7 @@ fn fill(
     world.insert_resource(standing_orders);
     world.insert_resource(benefits);
     restore_contracts(world, contracts);
+    world.insert_resource(satisfaction);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world
@@ -751,6 +763,8 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         interrupted,
         modifiers,
         exposure,
+        status,
+        sick_leave,
         body,
     } = saved;
     if let Some(active) = &active {
@@ -802,6 +816,8 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
     put(&mut entity, interrupted);
     put(&mut entity, modifiers);
     put(&mut entity, exposure);
+    put(&mut entity, status);
+    put(&mut entity, sick_leave);
     put(&mut entity, body);
     let entity = entity.id();
     world.resource_mut::<AgentIndex>().0.insert(id, entity);

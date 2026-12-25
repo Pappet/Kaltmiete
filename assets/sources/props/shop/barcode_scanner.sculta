@@ -1,0 +1,52 @@
+# Barcode-Handscanner auf Ständer (props/shop/barcode_scanner.glb)
+# Kaltmiete Basic Asset – Handscanner im Thekenständer (0,08×0,17×0,20 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Scan-Richtung / Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Beschwerte Standplatte (Boden bei z = 0)
+_base = box(0.078, 0.130, 0.018, z0=0)
+  | move(0, 0.010, 0)
+  | bevel(vertical, 0.024, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+
+# Schräg nach oben-vorn laufender Ständerhals
+_arm = arc_tube(center=(0, 0, 0), rx=0.048, rz=0.105, start=0, end=120, r=0.007)
+  | rot(0, 0, 90)
+  | move(0, 0.020, 0.014)
+
+# Haltegabel unter dem Scannerkopf
+_cradle = box(0.056, 0.048, 0.016, at=(0, 0, 0))
+  | bevel(all, 0.004, segs=1)
+  | rot(-20, 0, 0)
+  | move(0, -0.018, 0.136)
+
+stand = union([_base, _arm, _cradle])
+  | smooth(35)
+  | mat("stand_grey", color=(0.28, 0.30, 0.33), roughness=0.52)
+
+# Handscanner-Körper: ergonomischer Griff + nach vorn (-Y) gerichteter Scankopf
+_grip = cyl(0.015, 0.105, segs=14, at=(0, 0, 0))
+  | move(0, 0, -0.052)
+  | rot(-24, 0, 0)
+  | move(0, 0.012, 0.112)
+
+_head = box(0.054, 0.095, 0.048, at=(0, 0, 0))
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(bottom_rim, 0.006, segs=1)
+  | rot(18, 0, 0)
+  | move(0, -0.032, 0.168)
+
+# Trigger-Taste unter dem Kopf (in derselben Scanner-Farbe)
+_trigger = box(0.014, 0.020, 0.022, at=(0, 0, 0))
+  | rot(-24, 0, 0)
+  | move(0, -0.008, 0.128)
+
+scanner_body = union([_grip, _head, _trigger])
+  | smooth(35)
+  | mat("scanner_dark", color=(0.15, 0.16, 0.18), roughness=0.44)
+
+# Rote Scan-Linse vorn am Kopf (-Y)
+scan_window = box(0.040, 0.008, 0.024, at=(0, 0, 0))
+  | rot(18, 0, 0)
+  | move(0, -0.076, 0.155)
+  | mat("scan_lens", color=(0.85, 0.12, 0.10), emissive=(0.90, 0.12, 0.08), emissive_strength=0.8, roughness=0.14)

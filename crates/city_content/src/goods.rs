@@ -456,7 +456,8 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::SetFlag(..)
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
-            | Effect::ChangeNeedOverTime(..) => {}
+            | Effect::ChangeNeedOverTime(..)
+            | Effect::SetStatus { .. } => {}
         }
     }
     for condition in &interaction.conditions {

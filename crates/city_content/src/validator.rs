@@ -6,7 +6,8 @@
 //! nutzt dieselben Prüfungen wie [`Registry::load_dir`] und
 //! [`DistrictLayout::compile`] (dort führt der erste Befund zum Fehler) und
 //! ergänzt die Regeln, die nur der Validator prüft (3, 4, 5, 7, 8, 9, 12).
-//! Dazu kommen die Warnungen zur Miete (Issue #55, unter [`Rule::Schema`]).
+//! Dazu kommen die Warnungen zur Miete (Issue #55) und zur Zufriedenheit der
+//! Mieter (Issue #56), beide unter [`Rule::Schema`].
 //!
 //! Die Regeln 3, 4, 8, 9 und 12 gelten bewusst nicht beim Laden: Test-Fixtures
 //! der Simulation dürfen unvollständige Wohnungen haben.
@@ -355,6 +356,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
     check_slot_bindings(registry, out);
     check_references(registry, rules, out);
     check_rent(registry, out);
+    check_satisfaction(registry, out);
     for (district_id, def) in registry.districts() {
         let Some(layout) = registry.district_layout(district_id) else {
             continue;
@@ -462,6 +464,46 @@ fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
             "Kaltmiete über 0, aber kein Wohnkostenanteil: Haushalte ohne \
              Einkommen werden auf Dauer geräumt"
                 .into(),
+        ));
+    }
+}
+
+/// Mietminderung und Zufriedenheit (Issue #56): Hinweise auf gültige Werte, mit
+/// denen ein Teil der Mechanik nie greift.
+fn check_satisfaction(registry: &Registry, out: &mut Vec<Finding>) {
+    const BALANCE: &str = "balance.ron";
+    // Ohne Objekttypen (kaputte `objects.ron`) wäre jedes Tag ein Folgebefund.
+    if !registry.objects.is_empty() {
+        for tag in registry.balance.rent_reduction.required.keys() {
+            if !registry.objects.values().any(|ty| ty.tags.contains(tag)) {
+                out.push(warning(
+                    Rule::Schema,
+                    BALANCE,
+                    &format!("balance.rent_reduction.required.{tag}"),
+                    format!(
+                        "kein Objekttyp trägt das Tag `{tag}`: Dieses Pflichtobjekt \
+                         mindert nie die Miete"
+                    ),
+                ));
+            }
+        }
+    }
+    // Ein nie behobener Mangel ohne Kälte (Wasser, Herd) lässt nur den
+    // Teilfaktor Temperatur übrig.
+    let satisfaction = &registry.balance.satisfaction;
+    let sum = satisfaction.weight_sum();
+    let rest = 100 * u64::from(satisfaction.weight_temperature);
+    if sum > 0 && rest >= u64::from(satisfaction.notice_below) * sum {
+        out.push(warning(
+            Rule::Schema,
+            BALANCE,
+            "balance.satisfaction.weight_temperature",
+            format!(
+                "Gewicht {} von {sum} hält die Zufriedenheit auch bei einem nie behobenen \
+                 Mangel ohne Kälte auf notice_below ({}) oder darüber: Ein kaputter \
+                 Wasserhahn führt nie zur Kündigung",
+                satisfaction.weight_temperature, satisfaction.notice_below
+            ),
         ));
     }
 }

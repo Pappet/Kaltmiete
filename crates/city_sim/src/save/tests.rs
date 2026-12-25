@@ -19,6 +19,8 @@ use city_content::ContainerDef;
 use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
 
+mod status;
+
 fn content_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
 }
@@ -143,14 +145,16 @@ fn start_search(sim: &mut SimWorld) -> AgentId {
     id
 }
 
-/// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler und
-/// jemand am Mülleimer: Danach hat die Welt jede Komponente gesehen.
+/// Zwei Spieltage mit Ausfällen, kranken Bäckern und losen Gegenständen, dazu der
+/// Spieler und jemand am Mülleimer: Danach hat die Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
     litter(sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
+    sim.run_until(SimTime::at(1, 0, 0), true);
+    status::catch_cold(sim, "baker", 0.9);
     sim.run_until(SimTime::at(2, 0, 0), true);
     fill_machine(sim);
     fill_bin(sim, 3);
@@ -217,7 +221,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Ledger,
         StandingOrders,
         BenefitStats,
-        Contracts
+        Contracts,
+        Satisfaction
     );
     same!(
         Items,
@@ -281,6 +286,7 @@ fn same_components(a: &World, b: &World) {
             Location, KnownPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
             TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
             CarryCapacity,
+            StatusEffects, SickLeave,
         );
         let rng = &world.get::<AgentRng>(entity).unwrap().0;
         (components, rng.clone())
@@ -473,6 +479,92 @@ fn rent_state_survives() {
     let ended = &loaded.contracts().ended;
     assert!(!ended.is_empty() && ended.values().all(evicted));
     assert!(!loaded.contracts().active.is_empty());
+}
+
+/// Zufriedenheit der Mieter (Issue #56): Gespeichert wird mitten in der
+/// Staffel, ein Teil der Verträge ist an diesem Tag schon bewertet und einer
+/// zählt unzufriedene Tage. Die geladene Welt bewertet den Rest und den nächsten
+/// Morgen genauso.
+#[test]
+fn satisfaction_state_survives() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.balance.satisfaction.notice_below = 75;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    assert!(sim.fail_object_for_test(object_id("mini", "c_flat_1_radiator")));
+    sim.run_until(SimTime::at(2, 4, 37), true);
+    let today = |p: &&crate::satisfaction::SatisfactionParts| p.at.day() == 2;
+    let details = sim.satisfaction_details().0.values();
+    let assessed = details.clone().filter(today).count();
+    assert!((1..details.len()).contains(&assessed), "{assessed}");
+    assert!(sim.satisfaction().0.values().any(|s| s.low_days > 0));
+
+    let mut loaded = reload(&sim, &registry);
+    assert_eq!(loaded.satisfaction(), sim.satisfaction());
+    assert_eq!(loaded.satisfaction().0.len(), 13);
+    assert!(loaded.satisfaction_details().0.is_empty());
+    same_indexes(&sim, &loaded);
+    for (t, fast) in [
+        (SimTime::at(2, 5, 16), false),
+        (SimTime::at(3, 4, 52), true),
+        (SimTime::at(3, 5, 16), true),
+    ] {
+        let before = sim.satisfaction().clone();
+        sim.run_until(t, true);
+        loaded.run_until(t, fast);
+        assert_ne!(*sim.satisfaction(), before);
+        assert_eq!(loaded.state_hash(), sim.state_hash(), "{t}");
+        assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {t}");
+    }
+    // Die Teilfaktoren sind nach einem Morgen wieder da.
+    assert_eq!(loaded.satisfaction_details(), sim.satisfaction_details());
+}
+
+/// Eine Kündigung durch den Mieter steht im Stand: Kurz nach der Kündigung, am
+/// Morgen des Auszugs und danach lädt er unverändert, und die geladene Welt
+/// vollzieht den Auszug genauso. Die Wohnung ohne Heizung liegt ohne Rücksicht
+/// auf die Kälte an Tag 1 und 2 unter 75.
+#[test]
+fn tenant_notice_survives() {
+    use crate::rent::{ContractStatus, EndCause};
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    let rules = &mut registry.balance.satisfaction;
+    rules.notice_below = 75;
+    rules.notice_after_days = 2;
+    rules.notice_period_days = 1;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    assert!(sim.fail_object_for_test(object_id("mini", "c_flat_1_radiator")));
+    let id = crate::population::contract_id("mini", "c_flat_1");
+    sim.run_until(SimTime::at(2, 5, 16), true);
+    let leaves = SimTime::at(3, 8, 0);
+    let mut loaded = reload(&sim, &registry);
+    for (t, fast) in [
+        (SimTime::at(2, 5, 17), true),
+        (SimTime::at(3, 5, 16), true),
+        (leaves, false),
+        (leaves + 1, false),
+        (SimTime::at(3, 12, 0), true),
+    ] {
+        sim.run_until(t, true);
+        loaded.run_until(t, fast);
+        assert_eq!(loaded.state_hash(), sim.state_hash(), "{t}");
+        assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {t}");
+        loaded = reload(&sim, &registry);
+        same_indexes(&sim, &loaded);
+        for sim in [&sim, &loaded] {
+            let contracts = sim.contracts();
+            if t <= leaves {
+                let status = contracts.active[&id].status;
+                assert!(matches!(status, ContractStatus::NoticeByTenant { .. }));
+                assert_eq!(status.moves_out_at(), Some(leaves));
+            } else {
+                let ended = contracts.ended[&id].ended;
+                assert_eq!(ended, Some((leaves, EndCause::TenantNotice)));
+                assert!(!sim.satisfaction().0.contains_key(&id));
+            }
+        }
+    }
 }
 
 /// Ein Bewohner lässt sein kaputtes Bett reparieren und wartet darauf.
@@ -1049,6 +1141,7 @@ fn shifted_places_are_translated() {
     for mut task in tasks.iter_mut(world) {
         task.avoided.insert(avoided);
     }
+    status::cold_from(&mut early, avoided);
     same_names(&early);
 
     // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.

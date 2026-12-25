@@ -102,6 +102,7 @@ pub(super) fn score_loose_items(
                     abort_penalty: view.abort_penalty(&interaction.id),
                     event_bonus: 0.0,
                     event: None,
+                    status_bonus: 0.0,
                     free_at: None,
                 },
             );

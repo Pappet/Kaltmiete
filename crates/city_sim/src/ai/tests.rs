@@ -456,6 +456,7 @@ fn candidate(total: f32) -> CandidateScore {
         event_bonus: 0.0,
         event: None,
         free_at: None,
+        status_bonus: 0.0,
     }
 }
 
@@ -802,6 +803,8 @@ fn bare_view<'a>(
         capacity: CarryCapacity { bag_volume: 0 },
         rates: Cow::Borrowed(rates),
         rights: ActorRights::default(),
+        statuses: Vec::new(),
+        status_factors: BTreeMap::new(),
         job: None,
         job_places: Vec::new(),
         access_without_job: None,
@@ -811,7 +814,8 @@ fn bare_view<'a>(
 /// `lacks_occasion` ist nur eine Abkürzung für [`has_occasion`]: Für jede
 /// ausgelieferte Aufgabe, jeden Planblock und viele Bedürfnisstände lehnt sie
 /// nichts ab, was die volle Bewertung anbietet. Umgekehrt übersieht sie nur
-/// Aufgaben, denen ein Planbonus helfen könnte.
+/// Aufgaben, denen ein Planbonus helfen könnte. Der Zuschlag eines
+/// Status-Effekts schafft keinen Anlass.
 #[test]
 fn lacks_occasion_mirrors_the_full_score() {
     let mut reg = registry();
@@ -828,6 +832,7 @@ fn lacks_occasion_mirrors_the_full_score() {
     }
     let curves = NeedCurves::from_registry(&reg);
     let rates = NeedRates::default();
+    let factors = BTreeMap::from([SLEEP_TAG, "shop"].map(|tag| (tag.to_owned(), 2.0)));
     let block = |kind, hardness| PlanBlock {
         kind,
         hardness,
@@ -851,7 +856,8 @@ fn lacks_occasion_mirrors_the_full_score() {
                     .map(|&n| (n, if n == *low { value as f32 } else { 100.0 }))
                     .collect();
                 for block in &blocks {
-                    let view = bare_view(&needs, block.as_ref(), &rates);
+                    let mut view = bare_view(&needs, block.as_ref(), &rates);
+                    view.status_factors = factors.clone();
                     for household in [0.0, 1.0] {
                         let scored = score_task(
                             &view,

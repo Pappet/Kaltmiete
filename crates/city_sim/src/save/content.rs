@@ -5,8 +5,9 @@
 //! - **Geänderte Definitionen** (Task, Interaktion, Objekttyp) brechen die
 //!   Tasks ab, die sie gerade nutzen: Eine Schrittnummer bedeutete sonst etwas
 //!   anderes.
+//! - **Geänderte Werte eines Status-Effekts** gelten ab dem Laden, wie Preise.
 //! - **Vorläufig (Frage an Peter):** Alles andere (Ort, Rolle, Ware, Bedürfnis,
-//!   Betrieb, Eigentümer, Vermieter) lehnt das Laden ab, mit einer Liste.
+//!   Status-Effekt, Betrieb, Eigentümer, Vermieter) lehnt das Laden ab, mit einer Liste.
 //!
 //! Ohne Änderung am Content findet nichts davon etwas zu tun.
 
@@ -34,6 +35,7 @@ use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
 use crate::reservations::Reservations;
 use crate::scheduler::AgentIndex;
+use crate::status::{StatusCatalog, StatusEffects, refresh_modifiers};
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::{Clock, Districts, SimWorld};
 use bevy_ecs::prelude::*;
@@ -164,6 +166,14 @@ pub(super) fn check(
     let used_goods: BTreeSet<&String> = held.chain(ordered).collect();
     let lost = used_goods.into_iter().filter(|g| !goods.contains_key(*g));
     problems.extend(lost.map(|g| format!("Ware `{g}` fehlt")));
+
+    let statuses = &world.resource::<StatusCatalog>().0;
+    let used = parts.agents.iter().filter_map(|a| a.status.as_ref());
+    let used: BTreeSet<&String> = used
+        .flat_map(|s| s.active.keys().chain(s.progress.keys()))
+        .collect();
+    let lost = used.into_iter().filter(|s| !statuses.contains_key(*s));
+    problems.extend(lost.map(|s| format!("Status-Effekt `{s}` fehlt")));
 
     // Die Räume einer umbenannten Einheit gibt es noch, die Einheit nicht mehr:
     // Ihre Bewohner könnten nichts mehr melden.
@@ -392,6 +402,7 @@ pub(super) fn correct(
     definitions: &BTreeMap<String, u64>,
     report: &mut LoadReport,
 ) {
+    refresh_status(sim.world_mut());
     let world = sim.world();
     let placed = placed_objects(registry, &world.resource::<Districts>().0);
     // Von Hand aufgestellte Objekte (Tests) kennt das Viertel nicht; für sie
@@ -508,6 +519,17 @@ pub(super) fn correct(
         });
     }
     settle_queues(sim.world_mut());
+}
+
+/// Die Abbauraten laufender Status-Effekte stehen mit ihren Faktoren im Stand
+/// ([`crate::needs::NeedModifiers`]); neu bestimmt werden sie sonst erst beim Ende.
+fn refresh_status(world: &mut World) {
+    let agents: Vec<Entity> = world.resource::<AgentIndex>().0.values().copied().collect();
+    for entity in agents {
+        if world.get::<StatusEffects>(entity).is_some() {
+            refresh_modifiers(world, entity);
+        }
+    }
 }
 
 /// Typ und Zustandsteil eines Objekts, dazu ob es einen eigenen Zufall braucht.

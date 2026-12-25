@@ -12,7 +12,7 @@
 use crate::buildings::{UnitRef, unit_of_object};
 use crate::economy::{business_name, conservation};
 use crate::history::{History, NeedSample, TaskBar, TaskPhaseKind};
-use crate::views::{agent_name, day_clock, object_label, placed_object_keys};
+use crate::views::{agent_name, day_clock, departed, object_label, placed_object_keys};
 use city_content::Registry;
 use city_core::{AgentId, Money, ObjectId, SimTime};
 use city_sim::maintenance::{Defect, UnitIndex};
@@ -389,13 +389,13 @@ impl Jump {
     }
 }
 
-/// Sprungziel einer Warnung; `None` für einen weggezogenen Bewohner und ein
-/// Objekt ohne Einheit.
-pub fn jump_target(sim: &SimWorld, row: &WarningRow) -> Option<Jump> {
+/// Sprungziel einer Warnung, auch zu einem weggezogenen Bewohner; `None` für
+/// einen, den die Aufzeichnung nicht kennt, und für ein Objekt ohne Einheit.
+pub fn jump_target(sim: &SimWorld, history: &History, row: &WarningRow) -> Option<Jump> {
     match &row.subject {
         Subject::Agent(id) => {
-            let agents = &sim.world().resource::<AgentIndex>().0;
-            agents.contains_key(id).then_some(Jump::Agent(*id))
+            let here = sim.world().resource::<AgentIndex>().0.contains_key(id);
+            (here || departed(history, *id).is_some()).then_some(Jump::Agent(*id))
         }
         Subject::Object(_) => row.unit.clone().map(Jump::Unit),
         Subject::Account(_) | Subject::District => Some(Jump::Economy),
@@ -410,6 +410,18 @@ pub fn warning_rows(
     log: &WarningLog,
     kind: Option<WarningKind>,
 ) -> Vec<WarningRow> {
+    warning_rows_named(sim, registry, log, kind, &|id| agent_name(sim, id))
+}
+
+/// Wie [`warning_rows`], mit eigenen Namen der Bewohner: Das Fenster nimmt
+/// [`crate::views::known_name`], damit ein Weggezogener seinen behält.
+pub fn warning_rows_named(
+    sim: &SimWorld,
+    registry: &Registry,
+    log: &WarningLog,
+    kind: Option<WarningKind>,
+    agent_name: &dyn Fn(AgentId) -> String,
+) -> Vec<WarningRow> {
     let mut active: Vec<&Warning> = log.active.values().collect();
     active.sort_by_key(|w| (w.since, w.raised));
     let mut closed: Vec<&Warning> = log.closed.iter().collect();
@@ -422,7 +434,7 @@ pub fn warning_rows(
         .map(|w| {
             let subject = w.key.subject.clone();
             let (subject_name, unit) = match &subject {
-                Subject::Agent(id) => (agent_name(sim, *id), None),
+                Subject::Agent(id) => (agent_name(*id), None),
                 Subject::Object(id) => (
                     object_label(sim, registry, &keys, *id),
                     unit_of_object(sim, *id),

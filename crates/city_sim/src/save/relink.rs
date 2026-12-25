@@ -44,7 +44,9 @@ use crate::rent::{
     Charge, Contract, ContractStats, ContractStatus, DunningStage, EndCause, RentCounters,
 };
 use crate::reservations::{Reservation, ReservationKey, SlotKey};
+use crate::satisfaction::{Satisfaction, TenantSatisfaction};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
+use crate::status::{ActiveStatus, SickLeave, StatusEffects, StatusSource, TriggerProgress};
 use crate::tasks::{
     Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskFrame, TaskPenalties,
 };
@@ -251,6 +253,7 @@ relink_inner!(
     ItemClaims,
     NeedModifiers,
     PlaceLocks,
+    Satisfaction,
     StandingOrders,
     TaskPenalties,
 );
@@ -261,14 +264,14 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, items, businesses, defects, craft, outside_temp, temps, agents,
+        standing_orders, benefits, contracts, satisfaction, items, businesses, defects, craft, outside_temp, temps, agents,
         objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
         id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
         known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
-        body,
+        status, sick_leave, body,
     }
     SavedItems { posts, last_id, counters }
     SavedDefects { open, closed, next_id, counters, with_reporter, unreported }
@@ -287,6 +290,10 @@ relink! {
     Identity { first_name, last_name, gender, age }
     ClimateExposure { cold_ticks, cool_awake_ticks }
     RateModifier { factor, extra_per_hour }
+    StatusEffects { active, progress }
+    ActiveStatus { intensity, remaining, since, source, sick_note, asleep }
+    TriggerProgress { ticks, sampled }
+    SickLeave { days }
     Body { pos_mm, yaw_cdeg, tile, at_slot, leg }
     LegPath { depart, arrive, points_mm, cum_len_mm, tiles, end_tile, end_slot }
     // Laufender Task
@@ -328,6 +335,7 @@ relink! {
         charges, on_time, late, charged, paid, fees, utilities_paid, from_deposit, written_off,
     }
     RentCounters { utilities_unpaid, reminders, second_reminders, terminations, settled }
+    TenantSatisfaction { value_milli, low_days, cool_seen }
     HouseholdChores { days, counters }
     HouseholdDay { day, current, tried, excluded, done, unreliable, cover }
     Chore { kind, origin, status, since, target, reassigned }
@@ -482,6 +490,10 @@ impl Relink for ContractStatus {
             | Self::Terminated {
                 at: _,
                 eviction_at: _,
+            }
+            | Self::NoticeByTenant {
+                at: _,
+                moves_out_at: _,
             } => {}
         }
     }
@@ -546,6 +558,15 @@ impl Relink for ChoreStatus {
             | Self::InProgress { agent: _, since: _ }
             | Self::Done { agent: _, at: _ }
             | Self::Expired { at: _, reason: _ } => {}
+        }
+    }
+}
+
+impl Relink for StatusSource {
+    fn relink(&mut self, links: &mut Links) {
+        match self {
+            Self::Cold(place) => place.relink(links),
+            Self::LowNeed | Self::Interaction(ObjectId(_)) | Self::Test => {}
         }
     }
 }

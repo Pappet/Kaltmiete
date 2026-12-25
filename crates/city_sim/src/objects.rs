@@ -443,6 +443,7 @@ pub(crate) fn check_contract(
             | Condition::MoneyCoversGoods
             | Condition::FoodBankEligible
             | Condition::CarryFree { .. }
+            | Condition::HasStatus(_)
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -457,6 +458,12 @@ pub(crate) fn check_contract(
             Condition::MoneyCoversGoods => {
                 let price = goods::unpaid_price(actor, object, catalog);
                 if !crate::economy::money_condition_met(price, actor.balance) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            // Status-Effekte (Issue #57).
+            Condition::HasStatus(status) => {
+                if !actor.statuses.contains(status) {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
@@ -607,6 +614,8 @@ pub fn apply_completion_effects(
             Effect::ProduceGoods { .. } => {}
             // Bucht `economy::apply_money_effects` über das Kontenbuch.
             Effect::TransferMoney { .. } => {}
+            // Status-Effekte (Issue #57): setzt `advance_interactions`.
+            Effect::SetStatus { .. } => {}
         }
     }
 }
@@ -768,6 +777,11 @@ pub fn advance_interactions(world: &mut World) {
         // abrechnen (Variante b, O20), Defekt schließen.
         if repaired {
             crate::craft::on_repaired(world, Some(agent_id), active.object_id, now);
+        }
+        // Status-Effekte (`SetStatus`, Issue #57) vor dem nächsten Schritt und
+        // der nächsten Wahl, die sie schon sehen. Nur beim ersten Akteur.
+        if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
+            crate::status::apply_set_status(world, agent_entity, active.object_id, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene

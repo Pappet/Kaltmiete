@@ -8,11 +8,12 @@
 
 use crate::history::{FlowKey, FlowKind, FlowSum, History, MoneyDay};
 use city_content::Registry;
-use city_core::{FlowCategory, HouseholdId, Money, SimTime};
+use city_core::{ContractId, FlowCategory, HouseholdId, Money, SimTime};
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, is_deposit_machine};
 use city_sim::economy::CITY_OWNER;
 use city_sim::{
-    AccountId, BookingError, Households, ItemLocation, ItemStatus, Items, Ledger, Party, SimWorld,
+    AccountId, BookingError, Contract, Households, ItemLocation, ItemStatus, Items, Ledger, Party,
+    SimWorld,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -231,7 +232,8 @@ pub struct StockCell {
     pub sold_out_minutes: u64,
 }
 
-/// Das Konto eines Eigentümers.
+/// Das Konto eines Eigentümers. Es gilt
+/// `change = rent + deposits_kept − utilities − repairs + other`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerRow {
     pub key: String,
@@ -239,8 +241,16 @@ pub struct OwnerRow {
     pub buildings: Vec<String>,
     pub balance: Money,
     pub change: Money,
+    /// Erhaltene Mieten samt Nachzahlungen, ohne verrechnete Kaution.
+    pub rent: Money,
+    /// Bei Vertragsende mit dem Rückstand verrechnete Kaution.
+    pub deposits_kept: Money,
+    /// An den Versorger abgeführte Nebenkosten, positiv.
+    pub utilities: Money,
     /// Gezahlte Reparaturen und Anfahrten, positiv.
     pub repairs: Money,
+    /// Was in keinen der vier Posten gehört.
+    pub other: Money,
     /// Für laufende Aufträge reserviert, jetzt.
     pub committed: Money,
     /// Offene Mängel an seinen Objekten, jetzt.
@@ -318,11 +328,19 @@ pub fn account_change(before: Option<&Ledger>, after: &Ledger, id: &AccountId) -
 
 /// Konten, die in keine der drei anderen Tabellen gehören, nach `AccountId`.
 pub fn other_account_rows(before: Option<&Ledger>, after: &Ledger) -> Vec<AccountRow> {
+    other_account_rows_named(before, after, &AccountId::to_string)
+}
+
+fn other_account_rows_named(
+    before: Option<&Ledger>,
+    after: &Ledger,
+    name: &dyn Fn(&AccountId) -> String,
+) -> Vec<AccountRow> {
     after
         .accounts()
         .filter(|(id, _)| account_group(id) == AccountGroup::Other)
         .map(|(id, account)| AccountRow {
-            name: id.to_string(),
+            name: name(id),
             balance: account.balance,
             change: account_change(before, after, id),
         })
@@ -543,10 +561,29 @@ pub fn economy_view(
         businesses: business_rows(sim, registry, &period, &booked),
         owners: owner_rows(sim, registry, &period, &booked),
         households: household_rows,
-        other_accounts: other_account_rows(period.before, period.after),
+        other_accounts: other_account_rows_named(period.before, period.after, &|id| {
+            other_account_name(sim, id)
+        }),
         rejected: rejected_rows(&period.days, &homes),
         lost_bookings: history.lost_bookings,
     }
+}
+
+/// Ein Kautionskonto heißt nach der Wohnung statt nach der ID seines
+/// Vertrags, auch nach dessen Ende.
+fn other_account_name(sim: &SimWorld, id: &AccountId) -> String {
+    let contract = match id {
+        AccountId::RentDeposit(contract) => find_contract(sim, *contract),
+        _ => None,
+    };
+    contract.map_or_else(|| id.to_string(), |c| format!("Kaution {}", c.unit.0))
+}
+
+/// Laufender oder beendeter Vertrag.
+pub(crate) fn find_contract(sim: &SimWorld, id: ContractId) -> Option<&Contract> {
+    let contracts = sim.contracts();
+    let ended = || contracts.ended.get(&id);
+    contracts.active.get(&id).or_else(ended)
 }
 
 /// Wohnung je Haushalt aus dem Content: `Households` kennt weggezogene nicht
@@ -708,12 +745,21 @@ fn owner_rows(
         let AccountId::Owner(key) = id else {
             continue;
         };
+        let change = period.change(id);
+        let rent = booked.received(id, &[FlowKind::Rent]);
+        let deposits_kept = booked.received(id, &[FlowKind::RentDepositSettlement]);
+        let utilities = booked.paid(id, &[FlowKind::Utilities]);
+        let repairs = booked.paid(id, &[FlowKind::Repair, FlowKind::CallOut]);
         rows.push(OwnerRow {
             key: key.clone(),
             buildings: buildings.remove(id).unwrap_or_default(),
             balance: account.balance,
-            change: period.change(id),
-            repairs: booked.paid(id, &[FlowKind::Repair, FlowKind::CallOut]),
+            change,
+            rent,
+            deposits_kept,
+            utilities,
+            repairs,
+            other: change - (rent + deposits_kept - utilities - repairs),
             committed: sim.craft_jobs().committed(id),
             open_defects: open_defects.get(id).copied().unwrap_or(0),
         });

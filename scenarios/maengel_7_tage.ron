@@ -4,7 +4,8 @@
 // Aktionswahl eines Haushaltsmitglieds; nach der Frist vergibt der
 // Eigentümer den Auftrag, der Handwerker aus `a_flat_5` repariert.
 // Bis dahin gelten die Rückfallregeln: Wasser und Schlaf in der
-// Notunterkunft (8.1, 8.2), kalter Raum ohne Heizung (8.4).
+// Notunterkunft (8.1, 8.2), kalter Raum ohne Heizung (8.4). Die drei Bewohner von
+// `c_flat_1` erkälten sich dabei, die zwei Pendler melden sich krank (Issue #57).
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:
 //   cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
 Scenario(

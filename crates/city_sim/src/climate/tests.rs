@@ -406,8 +406,7 @@ fn exposure_counts_cold_and_awake_cool_time() {
     );
 }
 
-/// Im Freien zählt keine Exposition, auch wenn es draußen unter 16 °C ist
-/// (Kälte draußen ist ein eigener Auslöser in 2.11).
+/// Im Freien zählt keine Exposition, auch wenn es draußen unter 16 °C ist.
 #[test]
 fn exposure_ignores_the_outdoors() {
     let reg = registry();

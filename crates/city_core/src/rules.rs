@@ -48,6 +48,10 @@ pub enum Condition {
     /// Wem der Gegenstand gehört, auf den die Interaktion wirkt: Einer der
     /// Fälle muss gelten (Issue #79).
     ItemOwner(Vec<ItemOwnership>),
+    /// Der Akteur hat diesen Status-Effekt aus `status_effects.ron` (z. B.
+    /// `"exhaustion"`, Issue #57). Gilt bei mehreren Akteuren nur für den
+    /// ersten.
+    HasStatus(String),
 }
 
 /// Eigentum an einem Gegenstand aus der Sicht des Akteurs (Issue #79).
@@ -128,6 +132,10 @@ pub enum Effect {
     /// Verbraucht den getragenen Gegenstand. Gewinne und Rest (`remains`)
     /// kommen aus dem Warentyp; der Rest bleibt am selben Platz.
     ConsumeItem,
+    /// Setzt beim Akteur den Status-Effekt `status` mit `intensity` (0–1,
+    /// Issue #57). Läuft er schon, gilt die höhere Intensität. Gilt bei
+    /// mehreren Akteuren nur für den ersten.
+    SetStatus { status: String, intensity: f32 },
     /// Gibt eigenes getragenes Leergut am Behälter des Objekts zurück, soweit
     /// es hineinpasst. Es gehört danach dem Betrieb; der zahlt das Pfand an die
     /// Haushaltskasse des Akteurs (Issue #79). `TransferMoney` kennt nur feste

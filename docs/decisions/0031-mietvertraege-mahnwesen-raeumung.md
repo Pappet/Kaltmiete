@@ -174,7 +174,8 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
 ## Folgen
 
 - **#56** ergänzt `ContractStatus` und `EndCause`, füllt `reduction_for` und ruft `move_out`. Der
-  Compiler verlangt dann je einen Arm in `rent_metrics` und `save/relink.rs`.
+  Compiler verlangt dann je einen Arm in `rent_metrics` und `save/relink.rs`. *Nachtrag:* umgesetzt,
+  siehe Notiz 0047. Kündigen kann jetzt auch der Mieter; wer zuerst kündigt, gilt.
 - **Umzug im Viertel:** `check_attendance` liest den Abgang am Haushalt ab. Zöge jemand innerhalb des
   Viertels um, gälte er als fort. Das gibt es heute nicht.
 - **Spieler:** Seine Wohnung hat noch keinen Vertrag. Wer ihn anlegt, muss entscheiden, was

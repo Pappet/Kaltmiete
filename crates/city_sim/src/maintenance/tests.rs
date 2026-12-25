@@ -556,6 +556,37 @@ fn closed_defects_pruned_after_retention() {
     assert_eq!(sim.defects().open_at(ObjectId(21)).unwrap().id, DefectId(1));
 }
 
+/// Offene vor behobenen Defekten, nur die der Einheit; Defekte ohne Einheit
+/// gehören zu keiner.
+#[test]
+fn defects_of_unit_lists_open_then_closed() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let [first, second, other] =
+        ["c_flat_1_faucet", "c_flat_1_stove", "c_flat_2_faucet"].map(|key| object_id("mini", key));
+    for object in [first, second, other] {
+        assert!(sim.fail_object_for_test(object));
+    }
+    assert!(sim.set_object_flag(first, "broken", false));
+    // Ein Defekt ohne Einheit, wie an einem Objekt auf der Straße.
+    let mut defects = sim.defects().clone();
+    let mut street = defects.open_at(other).unwrap().clone();
+    street.id = DefectId(99);
+    street.unit = None;
+    defects.open.insert(street.id, street);
+
+    let of = |unit: &str| -> Vec<(ObjectId, bool)> {
+        defects
+            .of_unit(&UnitKey(unit.into()))
+            .map(|d| (d.object, d.fixed_at.is_some()))
+            .collect()
+    };
+    assert_eq!(of("mini/c_flat_1"), [(second, false), (first, true)]);
+    assert_eq!(of("mini/c_flat_2"), [(other, false)]);
+    assert!(of("mini/a_flat_1").is_empty());
+    assert!(of("c_flat_1").is_empty(), "Schlüssel ohne Viertel");
+}
+
 /// 13.2: Die Zeitleiste ist auf 4096 Einträge gekappt, die ältesten fallen
 /// heraus.
 #[test]

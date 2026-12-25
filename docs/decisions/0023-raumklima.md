@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-15
 - **Phase:** 2a (M2, Aufgabe 2.7, Issue #53)
+- **Ergänzt durch:** 0045 (eigener Zähler der Erkältung, Weckreiz)
 
 ## Kontext
 
@@ -78,7 +79,7 @@ Festlegungen aus dem M2-Überblick (#61, Abschnitt 3, jeweils die Empfehlung):
   Raumtemperatur; draußen und in der Außenwelt wären Pendler sonst jeden Tag
   acht Stunden „unter 16 °C“, und 2.11 würde bei allen Erkältungen auslösen.
   Kälte draußen (unter 0 °C ohne Winterkleidung) ist ein eigener Auslöser in
-  2.11.
+  2.11. *Nachtrag:* Er entfällt im MVP (#57).
 - **Abbauraten-Modifikatoren je Agent** (`needs::NeedModifiers`, im Hash):
   je Quelle (`ModifierSource`, nur anhängen) und Bedürfnis ein Faktor und ein
   Zuschlag pro Stunde, `rate = grundrate · factor + extra_per_hour`. Komfort
@@ -97,7 +98,7 @@ Festlegungen aus dem M2-Überblick (#61, Abschnitt 3, jeweils die Empfehlung):
   (frühestens auf den nächsten Tick), nie verlängern. Das gezogene Ende und
   der Wecker vor der Schicht bleiben Obergrenzen, und `ActiveInteraction`
   braucht kein zusätzliches, gehashtes „Ende ohne Weckreiz“. Heute steht
-  Komfort in keinem `wake_below`; der Weg ist für 2.11 (Energie ×1,5) da.
+  Komfort in keinem `wake_below`; der Weg ist für 2.11 (Energie ×1,25) da.
 - **Kälte-Exposition** (`ClimateExposure`, im Hash): Zeit in Innenräumen
   unter 16 °C und wache Zeit unter 18 °C (ohne Interaktion mit Tag `sleep`),
   in Ticks. Gezählt wird je 5-Minuten-Takt am Ort zum Taktzeitpunkt, als
@@ -150,8 +151,10 @@ dazu die Außentemperatur je volle Stunde. CSV: `temp_min_wohnung`,
   Balancing (2.12).
 - Offen für 2.11: Der Weckreiz wird nach einer Ratenänderung nur vorgezogen.
   Sobald eine Rate wieder sinken kann und ein betroffenes Bedürfnis in einem
-  `wake_below` steht (etwa Energie ×1,5 endet), endet die Interaktion sonst
+  `wake_below` steht (etwa Energie ×1,25 endet), endet die Interaktion sonst
   zu früh. Dann speichert `ActiveInteraction` das Ende ohne Weckreiz als
   gehashten Zustand, und der Weckreiz wird in beide Richtungen neu
   berechnet. Heute wirkt das nicht: `wake_below` hat nur `bed.sleep` mit
   Hunger, Durst und Blase, und das Raumklima ändert nur Komfort.
+  *Nachtrag:* Notiz 0045 (#57) löst das mit einer Ladeprüfung: Status-Effekte
+  dürfen keine Abbaurate ändern, deren Bedürfnis in einem `wake_below` steht.

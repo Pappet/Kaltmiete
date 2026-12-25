@@ -3,8 +3,9 @@ use crate::ai::KnownPlaces;
 use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
-use crate::test_support::{self, assert_moved_out, household_members, place};
-use crate::world::{Clock, SimWorld};
+use crate::status::SickLeave;
+use crate::test_support::{self, assert_moved_out, household_members, pay_at, place, rent_at};
+use crate::world::SimWorld;
 use city_content::Occupancy;
 use city_core::FlowCategory;
 use proptest::prelude::*;
@@ -453,7 +454,7 @@ fn hash_with(change: impl FnOnce(&mut Contracts)) -> u64 {
 #[test]
 fn hash_changes_with_every_contract_field() {
     type Change = fn(&mut Contract);
-    let changes: [(&str, Change); 27] = [
+    let changes: [(&str, Change); 30] = [
         ("unverändert", |_| {}),
         ("unit", |c| c.unit.0.push('x')),
         ("tenant", |c| c.tenant = HouseholdId(1)),
@@ -473,6 +474,25 @@ fn hash_changes_with_every_contract_field() {
             c.status = ContractStatus::Terminated {
                 at: SimTime::at(21, 8, 0),
                 eviction_at: SimTime::at(29, 8, 0),
+            }
+        }),
+        // Dieselben Zeiten wie bei `status`: Nur die Kennung ist anders.
+        ("NoticeByTenant", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 4, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.moves_out_at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(29, 8, 0),
             }
         }),
         ("arrears", |c| c.arrears = Money(1)),
@@ -524,6 +544,7 @@ fn hash_changes_with_every_contract_field() {
     };
     end("ended Eviction", EndCause::Eviction);
     end("ended Dissolved", EndCause::Dissolved);
+    end("ended TenantNotice", EndCause::TenantNotice);
 }
 
 /// Die Zähler gehen in den Hash; Indizes, Regeln und Ereignisse nicht.
@@ -576,7 +597,7 @@ fn housing_recipients_are_hashed() {
     assert_ne!(housing, social);
 }
 
-/// `moves_out_at` nennt bei einer Kündigung den Tag der Räumung; die
+/// `moves_out_at` nennt bei einer Kündigung den Tag des Auszugs; die
 /// Belastung rechnet die Minderung nur gegen die Kaltmiete.
 #[test]
 fn status_and_charge_helpers() {
@@ -587,6 +608,11 @@ fn status_and_charge_helpers() {
         eviction_at: SimTime::at(28, 8, 0),
     };
     assert_eq!(c.status.moves_out_at(), Some(SimTime::at(28, 8, 0)));
+    let notice = ContractStatus::NoticeByTenant {
+        at: SimTime::at(11, 4, 0),
+        moves_out_at: SimTime::at(18, 8, 0),
+    };
+    assert_eq!(notice.moves_out_at(), Some(SimTime::at(18, 8, 0)));
     let charge = Charge {
         due: SimTime::at(7, 8, 0),
         cold: Money(14_400),
@@ -608,12 +634,6 @@ fn mini_with_override(unit: &str, change: city_content::HouseholdOverride) -> Si
     scenario.households.insert(unit.into(), change);
     scenario.apply(&mut reg).unwrap();
     mini(&reg)
-}
-
-/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
-fn pay_at(sim: &mut SimWorld, at: SimTime) {
-    sim.world_mut().resource_mut::<Clock>().now = at;
-    crate::economy::weekly_payments(sim.world_mut());
 }
 
 /// Wohnkostenanteil je Haushalt am ersten Zahltag. Prüft nebenbei Quelle, Vertrag
@@ -730,12 +750,6 @@ fn no_housing_benefit_on_the_day_of_moving_out() {
 // ---------------------------------------------------------------------------
 // Miettakt
 // ---------------------------------------------------------------------------
-
-/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
-fn rent_at(sim: &mut SimWorld, at: SimTime) {
-    pay_at(sim, at);
-    rent_tick(sim.world_mut());
-}
 
 /// Angenommene Buchungen mit dem Zweck `pick`, zusammengezählt.
 fn booked(bookings: &[Booking], pick: impl Fn(&BookingPurpose) -> bool) -> (usize, Money) {
@@ -998,6 +1012,53 @@ fn every_member_keeps_the_basic_need() {
     assert_eq!(cash(&sim, "c_flat_2"), euros(300));
     let c = contract_mut(&mut sim, "c_flat_2");
     assert_eq!((c.stats.paid, c.arrears), (euros(100), euros(68)));
+}
+
+/// Kette Krankmeldung → Lohnausfall → Miete am selben Zahltag: Fehlt zwei
+/// Pendlern ohne Rücklage der ganze Wochenlohn, deckt der Wohnkostenanteil die
+/// Miete. Ohne ihn bleibt nur der Grundbedarf, und die Miete wird Rückstand. Ein
+/// Lohn genügt für beide.
+#[test]
+fn wages_lost_to_sickness_reach_the_rent() {
+    let euros = Money::from_euros;
+    // Kranke, Wohnkostenanteil erlaubt → Lohn, Grundbedarf, Anteil, Rückstand.
+    for (sick, housing, [wages, basic, share, arrears]) in [
+        (0, false, [1280, 0, 0, 0]),
+        (1, false, [640, 0, 0, 0]),
+        (2, true, [0, 300, 168, 0]),
+        (2, false, [0, 300, 0, 168]),
+    ] {
+        let mut sim = mini_with_override(
+            "b_flat_3",
+            city_content::HouseholdOverride {
+                balance: Some(Money::ZERO),
+                housing_benefit: Some(housing),
+                ..Default::default()
+            },
+        );
+        let household = household_id("mini", "b_flat_3");
+        for agent in members_of(&sim, household).into_iter().take(sick) {
+            let entity = sim.world().resource::<AgentIndex>().0[&agent];
+            let days = (0..5).collect();
+            let world = sim.world_mut();
+            world.entity_mut(entity).insert(SickLeave { days });
+        }
+        rent_at(&mut sim, SimTime::at(7, 8, 0));
+        let ctx = format!("{sick} krank, Anteil {housing}");
+        let mut own = sim.drain_bookings();
+        own.retain(|b| b.to == Party::Account(AccountId::Household(household)));
+        let paid = |pick: fn(&BookingPurpose) -> bool| booked(&own, pick).1;
+        let got = [
+            paid(|p| matches!(p, BookingPurpose::Wage(_))),
+            paid(|p| matches!(p, BookingPurpose::SocialBenefit)),
+            paid(|p| matches!(p, BookingPurpose::HousingBenefit { .. })),
+        ];
+        assert_eq!(got, [wages, basic, share].map(euros), "{ctx}");
+        let c = &sim.contracts().active[&contract_id("mini", "b_flat_3")];
+        assert_eq!(c.arrears, euros(arrears), "{ctx}");
+        assert_eq!(c.stats.on_time, u32::from(arrears == 0), "{ctx}");
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO, "{ctx}");
+    }
 }
 
 /// Auch ganz ohne Rücklage reicht in `mini` jedem Haushalt das Einkommen einer

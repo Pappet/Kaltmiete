@@ -2,9 +2,10 @@
 //!
 //! Die Simulation rechnet Geld nie mit Fließkommazahlen. Ein Betrag ist eine
 //! Ganzzahl in Cent ([`Money`]). Prozentbeträge (Säumnisgebühr,
-//! Mietminderung) entstehen nur über [`Money::percent`] bzw.
-//! [`Money::basis_points`] und werden **kaufmännisch** auf den Cent gerundet:
-//! ab einem halben Cent vom Nullpunkt weg (2,5 → 3, −2,5 → −3).
+//! Mietminderung) und Anteile (Lohnausfall) entstehen nur über
+//! [`Money::percent`], [`Money::basis_points`] bzw. [`Money::fraction`] und
+//! werden **kaufmännisch** auf den Cent gerundet: ab einem halben Cent vom
+//! Nullpunkt weg (2,5 → 3, −2,5 → −3).
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -64,10 +65,22 @@ impl Money {
     }
 
     /// `bp` Basispunkte (Hundertstel Prozent) des Betrags, kaufmännisch auf den
-    /// Cent gerundet. Die einzige Rundungsstelle für Geld in der Simulation.
+    /// Cent gerundet.
     pub fn basis_points(self, bp: i64) -> Self {
-        let product = i128::from(self.0) * i128::from(bp);
-        let rounded = round_half_away_from_zero(product, 10_000);
+        self.fraction(bp, 10_000)
+    }
+
+    /// `numerator / denominator` des Betrags (z. B. 2 von 5 Schichten),
+    /// kaufmännisch auf den Cent gerundet. Die einzige Rundungsstelle für Geld
+    /// in der Simulation.
+    ///
+    /// # Panics
+    /// Wenn `denominator` nicht positiv ist oder das Ergebnis nicht in `i64`
+    /// passt.
+    pub fn fraction(self, numerator: i64, denominator: i64) -> Self {
+        assert!(denominator > 0, "Nenner {denominator} ist nicht positiv");
+        let product = i128::from(self.0) * i128::from(numerator);
+        let rounded = round_half_away_from_zero(product, i128::from(denominator));
         Self(i64::try_from(rounded).expect("Geldbetrag außerhalb von i64"))
     }
 }
@@ -232,6 +245,51 @@ mod tests {
         assert_eq!(Money(12_345).basis_points(250), Money(309));
     }
 
+    #[test]
+    fn fraction_rounds_commercially() {
+        assert_eq!(Money(64_000).fraction(2, 5), Money(25_600));
+        assert_eq!(Money(64_000).fraction(5, 5), Money(64_000));
+        assert_eq!(Money(64_000).fraction(0, 5), Money::ZERO);
+        // 1,00 € in Dritteln: 33,33… → 33, 66,66… → 67 Cent.
+        assert_eq!(Money(100).fraction(1, 3), Money(33));
+        assert_eq!(Money(100).fraction(2, 3), Money(67));
+        // Genau ein halber Cent geht vom Nullpunkt weg.
+        assert_eq!(Money(1).fraction(1, 2), Money(1));
+        assert_eq!(Money(-1).fraction(1, 2), Money(-1));
+        // Kein Überlauf im Zwischenschritt.
+        assert_eq!(Money(i64::MAX).fraction(7, 7), Money(i64::MAX));
+        assert_eq!(
+            Money(12_345).basis_points(250),
+            Money(12_345).fraction(250, 10_000)
+        );
+    }
+
+    #[test]
+    fn fraction_rounds_half_away() {
+        assert_eq!(Money(1).fraction(1, 2), Money(1));
+        assert_eq!(Money(-1).fraction(1, 2), Money(-1));
+        assert_eq!(Money(1).fraction(-1, 2), Money(-1));
+        assert_eq!(Money(5).fraction(1, 2), Money(3));
+        assert_eq!(Money(-5).fraction(1, 2), Money(-3));
+        // Ungerader Nenner: 1/3 ab, 2/3 auf.
+        assert_eq!(Money(1).fraction(1, 3), Money(0));
+        assert_eq!(Money(2).fraction(1, 3), Money(1));
+        // Fünf von sieben Tagen zu 40 % auf 144,00 €: 41,142… €.
+        assert_eq!(Money(14_400).fraction(200, 700), Money(4_114));
+        assert_eq!(Money(14_400).fraction(280, 700), Money(5_760));
+        assert_eq!(
+            Money(i64::MAX).fraction(i64::MAX, i64::MAX),
+            Money(i64::MAX)
+        );
+        assert_eq!(Money(i64::MIN).fraction(7, 7), Money(i64::MIN));
+    }
+
+    #[test]
+    #[should_panic(expected = "ist nicht positiv")]
+    fn fraction_rejects_a_denominator_of_zero() {
+        let _ = Money(1).fraction(1, 0);
+    }
+
     proptest! {
         /// Der gerundete Betrag liegt höchstens einen halben Cent neben dem
         /// exakten Wert, und die Rundung ist symmetrisch um null.
@@ -242,6 +300,20 @@ mod tests {
             let diff = (i128::from(r.cents()) * 100 - exact).abs();
             prop_assert!(diff * 2 <= 100);
             prop_assert_eq!(Money(-cents).percent(p), -r);
+        }
+
+        /// Dasselbe für beliebige Nenner.
+        #[test]
+        fn fraction_is_within_half_a_cent(
+            cents in -1_000_000_000i64..1_000_000_000,
+            n in -10_000i64..=10_000,
+            d in 1i64..=10_000,
+        ) {
+            let r = Money(cents).fraction(n, d);
+            let exact = i128::from(cents) * i128::from(n);
+            let diff = (i128::from(r.cents()) * i128::from(d) - exact).abs();
+            prop_assert!(diff * 2 <= i128::from(d));
+            prop_assert_eq!(Money(-cents).fraction(n, d), -r);
         }
     }
 }

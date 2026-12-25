@@ -60,6 +60,8 @@ Balance(
         // 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
         heat_loss_per_hour: 0.055,
         // Komfort-Abbau in Innenräumen: unter 16 °C stark, unter 18 °C leicht.
+        // Die Erkältung hat eigene Schwellen (`status_effects.ron`), heute mit
+        // denselben Zahlen.
         comfort: (
             cold_below: 16.0,
             cold_decay_per_hour: 6.0,
@@ -218,7 +220,7 @@ Balance(
             "stove": (labor_minutes: 60, part: "spare_parts"),
             "bed": (labor_minutes: 40, part: "spare_parts"),
         },
-        // Behobene Defekte so lange behalten (für #56).
+        // Behobene Defekte so lange behalten (Mietminderung, Zufriedenheit).
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
@@ -256,6 +258,31 @@ Balance(
         second_reminder_after_days: 7,
         termination_after_days: 14,
         eviction_after_days: 7,        // ab der Kündigung
+    ),
+    // Abschnitt Mietminderung (2.10, Issue #56, Notiz 0047): Pflichtobjekte
+    // über das Tag des Objekttyps, Satz in Prozent der Kaltmiete. Dieselbe
+    // Liste gilt für die Zufriedenheit. Das Bett zählt nicht dazu.
+    rent_reduction: (
+        required: { "heating": 40, "water": 20, "cooking": 20 },
+        from_day: 3,                   // Meldetag = Tag 1
+    ),
+    // Abschnitt Zufriedenheit der Mieter (2.10, Issue #56, Notiz 0047),
+    // Punkte von 0 bis 100.
+    satisfaction: (
+        start: 80,
+        weight_objects: 50,            // Pflichtobjekte funktionieren
+        weight_temperature: 20,        // Wachzeit in kühlen Räumen
+        weight_reaction: 20,           // Reaktionszeit auf Mängel
+        max_drop_per_day: 12,
+        max_rise_per_day: 6,
+        cool_free_minutes: 60,         // je Kopf und Tag wach unter 18 °C: ohne Abzug
+        cool_full_minutes: 120,        // ab hier voller Abzug
+        reaction_free_days: 1,
+        reaction_zero_days: 7,
+        reaction_memory_days: 7,       // so lange zählt ein behobener Mangel mit
+        notice_below: 25,
+        notice_after_days: 7,          // Tage in Folge unter der Grenze
+        notice_period_days: 7,
     ),
     // Abschnitt Spieler (Notiz 0050): Startausstattung. Wirkt nur in Läufen mit
     // Spieler (Szenario-Feld `player`).

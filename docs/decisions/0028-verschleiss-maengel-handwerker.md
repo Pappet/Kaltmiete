@@ -5,6 +5,7 @@
 - **Phase:** 2 (M2, Aufgabe 2.8, Issue #54)
 - **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
   Nachtrag zum Szenario „Ohne Geld“)
+- **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers)
 
 ## Kontext
 
@@ -378,7 +379,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 (O15).
 
 **#56** rechnet Zufriedenheit und Minderung aus `Defects` (`reported_at`,
-`fixed_at`, 14 Tage behalten) und nutzt die Politik „nie“.
+`fixed_at`, 14 Tage behalten) und nutzt die Politik „nie“. *Nachtrag:*
+umgesetzt, siehe Notiz 0047.
 
 **Weiter:**
 

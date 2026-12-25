@@ -186,6 +186,7 @@ pub enum Expectation {
     },
     /// Jeder Erwerbstätige ist an Arbeitstagen mindestens `min_share` seiner
     /// Schichtzeit mit Pflichtaufgaben beschäftigt (Weg dorthin eingeschlossen).
+    /// Krankgemeldete Schichten zählen nicht.
     ShiftAttendance { min_share: f32 },
     /// Kein Bedürfnis aus `needs` liegt länger als `max_minutes` am Stück
     /// unter `below`.
@@ -196,7 +197,7 @@ pub enum Expectation {
     },
     /// Jeder Betrieb, für den eine Rolle Personal stellt, hat an jedem
     /// Öffnungstag spätestens `max_delay_minutes` nach Öffnung Personal im
-    /// Dienst.
+    /// Dienst. Entfällt an Tagen, an denen das ganze Personal krankgemeldet ist.
     OpeningTime { max_delay_minutes: u32 },
     /// Die Summe aller Konten im Viertel ändert sich an jedem Spieltag nur um
     /// die protokollierten Ströme zur und von der Außenwelt (geprüft am Ende
@@ -235,6 +236,18 @@ pub enum Expectation {
     /// Tagesende, ein Verstoß je Vertrag und Tag. Vor dem ersten Zahltag (Tag 8)
     /// ist nichts fällig.
     RentOnTime,
+    /// Jede Wochenmiete ist genau um das gemindert, was gemeldete, nicht behobene
+    /// Mängel an Pflichtobjekten der Wohnung ergeben (Issue #56): je Kalendertag
+    /// ab dem dritten (Meldetag = Tag 1) `heating_percent` der Kaltmiete für die
+    /// Heizung, `other_percent` für Wasserhahn und Herd, bei mehreren der höchste
+    /// Satz. Die Sätze stehen hier und nicht aus `balance.ron`, damit eine
+    /// Änderung dort auffällt. Verletzt ist sie auch, wenn grundlos gemindert
+    /// wurde. Geprüft am Ende jedes Zahltags; ohne Zahltag im Lauf prüft sie
+    /// nichts.
+    RentReduction {
+        heating_percent: u32,
+        other_percent: u32,
+    },
     /// Pfanddeckung an jedem Tagesende (Issue #79): Je Betrieb ist genau das
     /// Pfand des angenommenen Leerguts ausgezahlt und das des abgeholten
     /// erstattet. Über alle Betriebe zusammen erstattet der Großhandel
@@ -271,6 +284,7 @@ impl Expectation {
             Expectation::NoUnreachable => "Erreichbarkeit",
             Expectation::NoStuckBodies { .. } => "Festhänger",
             Expectation::RentOnTime => "Miete pünktlich",
+            Expectation::RentReduction { .. } => "Mietminderung",
             Expectation::DepositBacked => "Pfanddeckung",
             Expectation::NewEmpties { .. } => "Neues Leergut",
         }
@@ -860,6 +874,19 @@ mod tests {
         let e: Expectation = ron::from_str("RentOnTime").unwrap();
         assert_eq!(e, Expectation::RentOnTime);
         assert_eq!(e.rule(), "Miete pünktlich");
+    }
+
+    /// „Mietminderung“ liest sich mit beiden Sätzen aus RON (Issue #56).
+    #[test]
+    fn rent_reduction_parses_from_ron() {
+        let text = "RentReduction(heating_percent: 40, other_percent: 20)";
+        let e: Expectation = ron::from_str(text).unwrap();
+        let expected = Expectation::RentReduction {
+            heating_percent: 40,
+            other_percent: 20,
+        };
+        assert_eq!(e, expected);
+        assert_eq!(e.rule(), "Mietminderung");
     }
 
     /// „Pfanddeckung“ und „Neues Leergut“ lesen sich aus RON (Issue #79).
