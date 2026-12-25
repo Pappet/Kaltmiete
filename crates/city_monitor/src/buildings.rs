@@ -24,6 +24,7 @@ use city_sim::{
     AccountId, ClimateRules, Households, ObjectIndex, ObjectState, PlaceIndex, RentEvent, SimWorld,
     SmartObject, StatusEventKind, StatusSource,
 };
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -508,7 +509,8 @@ pub fn defect_rows_named(
     agent_name: &dyn Fn(AgentId) -> String,
 ) -> Vec<DefectRow> {
     let world = sim.world();
-    let keys = placed_object_keys(sim, registry);
+    // Teuer bei vielen Kopien, nötig nur für Zeilen mit einem Objekt.
+    let keys = LazyCell::new(|| placed_object_keys(sim, registry));
     let urgent = &world.resource::<MaintenanceRules>().urgent;
     let defects = sim.defects();
     let jobs = &sim.craft_jobs().active;
@@ -688,7 +690,8 @@ pub fn chain_rows(
     days: Range<u64>,
 ) -> Vec<ChainRow> {
     let shown = |key: Option<&UnitRef>| unit.is_none() || key == unit;
-    let keys = placed_object_keys(sim, registry);
+    // Teuer bei vielen Kopien, nötig nur für Zeilen mit einem Objekt.
+    let keys = LazyCell::new(|| placed_object_keys(sim, registry));
     let mut rows = Vec::new();
     for event in &history.maintenance {
         let place = event.object.and_then(|object| unit_of_object(sim, object));

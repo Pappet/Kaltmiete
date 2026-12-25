@@ -60,7 +60,7 @@ pub fn show(ui: &mut egui::Ui, series: &[StatusSeries], day: u64, marks: &[(SimT
                 false,
             ),
             (
-                format!("{last:.0} %  MAX {max:.0} %"),
+                format!("ZULETZT {last:.0} %  MAX {max:.0} %"),
                 tokens::ON_SURFACE,
                 true,
             ),
