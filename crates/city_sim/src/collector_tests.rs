@@ -66,12 +66,13 @@ fn resident(sim: &SimWorld) -> (AgentId, Entity) {
 }
 
 /// Liegt `at` in einer Schicht des Sammlers, samt Streuung? Er bricht so früh auf,
-/// dass er rechtzeitig am Treffpunkt wäre, und sucht unterwegs schon.
+/// dass er rechtzeitig am Treffpunkt wäre, und sucht unterwegs schon; dafür eine
+/// halbe Stunde.
 fn in_some_shift(reg: &Registry, at: SimTime) -> bool {
     let minute = u16::try_from(at.hour() * 60 + at.minute()).unwrap();
     reg.roles[COLLECTOR].shifts.iter().any(|s| {
         s.days.contains(&at.weekday())
-            && (s.start_minute - s.jitter_minutes - 10..=s.end_minute + s.jitter_minutes)
+            && (s.start_minute - s.jitter_minutes - 30..=s.end_minute + s.jitter_minutes)
                 .contains(&minute)
     })
 }
@@ -377,6 +378,21 @@ fn collector_waits_for_the_kiosk() {
         .collect();
     assert!(looks.len() >= 4, "{looks:?}");
     assert!(looks.windows(2).all(|w| w[1] - w[0] <= 10 * minute));
+
+    // Dieselbe Zeit mit und ohne Ereignissprung.
+    let [fast, full] = [true, false].map(|fast| {
+        let (mut sim, id, entity) = collector_at(early);
+        carry(&mut sim, id, 20, 2);
+        decide_now(&mut sim, entity);
+        let mut hashes = Vec::new();
+        for minute in 21..=30 + 60 {
+            sim.run_until(SimTime::at(0, 7, minute), fast);
+            hashes.push(sim.state_hash());
+        }
+        assert!(!payouts(&mut sim).is_empty());
+        hashes
+    });
+    assert_eq!(fast, full);
 
     // Sonntag früh: gleich lang, ob der Deckel klein oder groß ist.
     let sunday = SimTime::at(6, 7, 20);
