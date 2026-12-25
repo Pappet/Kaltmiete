@@ -481,6 +481,29 @@ pub(crate) fn slot_free_for(
     }
 }
 
+/// Slot für `agent` unter denen, die `actor` nehmen darf: der erste freie, sonst
+/// der, bei dem der neue Blick als erstes lohnt ([`slot_free_for`]), mit dieser
+/// Zeit. `None`, wenn keiner frei und kein Ende bekannt ist. Ohne
+/// [`Actor::or_slots`] zählt nur der eine Slot.
+fn pick_slot<'d>(
+    world: &World,
+    agent: AgentId,
+    object: ObjectId,
+    state: &ObjectState,
+    def: &'d ObjectType,
+    actor: &Actor,
+) -> Option<(&'d Slot, Option<SimTime>)> {
+    let mut soonest: Option<(&Slot, SimTime)> = None;
+    for slot in actor.slots().filter_map(|id| def.slot(id)) {
+        match slot_free_for(world, agent, object, state, &slot.id) {
+            Ok(()) => return Some((slot, None)),
+            Err(Some(at)) if soonest.is_none_or(|(_, t)| at < t) => soonest = Some((slot, at)),
+            Err(_) => {}
+        }
+    }
+    soonest.map(|(slot, at)| (slot, Some(at)))
+}
+
 /// Ergebnis der Objektwahl eines `Interact`-Schritts an einem Ort.
 #[derive(Clone, Debug)]
 pub(crate) struct SelectedObject {
@@ -520,6 +543,19 @@ pub(crate) fn select_object(
     let catalog = world.resource::<ObjectCatalog>();
     let goods = goods_rules(world);
     let by_place = &world.resource::<ObjectsByPlace>().0;
+    // Eine gesuchte ID wird nur einmal nachgeschlagen, nicht je Objekt.
+    let wanted = match matcher {
+        InteractionMatch::Id(id) => Some(catalog.interactions.get(id)?),
+        InteractionMatch::Tag(_) => None,
+    };
+    let matching = |def: &ObjectType| {
+        let ids = def.interactions.iter();
+        ids.filter_map(|id| match wanted {
+            Some(wanted) => (*id == wanted.id).then_some(wanted),
+            None => (catalog.interactions.get(id)).filter(|i| matcher.matches(i)),
+        })
+        .collect::<Vec<_>>()
+    };
     let mut best: Option<(Option<SimTime>, u64, ObjectId, String, SelectedObject)> = None;
     for place in places.places_in_unit(at) {
         let Some(objects) = by_place.get(&place) else {
@@ -530,12 +566,7 @@ pub(crate) fn select_object(
             world
                 .get::<SmartObject>(entity)
                 .and_then(|smart| catalog.objects.get(&smart.type_id))
-                .is_some_and(|def| {
-                    def.interactions
-                        .iter()
-                        .filter_map(|id| catalog.interactions.get(id))
-                        .any(|i| matcher.matches(i))
-                })
+                .is_some_and(|def| !matching(def).is_empty())
         };
         if !objects.iter().any(offers) {
             continue;
@@ -555,16 +586,15 @@ pub(crate) fn select_object(
             let Some(def) = catalog.objects.get(&smart.type_id) else {
                 continue;
             };
-            for interaction in def
-                .interactions
-                .iter()
-                .filter_map(|id| catalog.interactions.get(id))
-                .filter(|i| matcher.matches(i))
-            {
+            for interaction in matching(def) {
                 let side = ActorSide::Auto {
                     is_staff: staff_here,
                 };
-                let Some(slot) = actor_slot(def, interaction, side) else {
+                let Some(taking) = actor_of(def, interaction, side) else {
+                    continue;
+                };
+                // Alle Slots eines Akteurs haben dieselbe Bindung.
+                let Some(slot) = def.slot(&taking.slot) else {
                     continue;
                 };
                 // Kunden-Slots für Personal nur zur Kundenzeit (Issue #65,
@@ -586,10 +616,9 @@ pub(crate) fn select_object(
                 let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
                     continue;
                 };
-                let free_at = match slot_free_for(world, agent, object_id, state, &slot.id) {
-                    Ok(()) => None,
-                    Err(Some(free_at)) => Some(free_at),
-                    Err(None) => continue,
+                let Some((slot, free_at)) = pick_slot(world, agent, object_id, state, def, taking)
+                else {
+                    continue;
                 };
                 if check_contract(
                     interaction,

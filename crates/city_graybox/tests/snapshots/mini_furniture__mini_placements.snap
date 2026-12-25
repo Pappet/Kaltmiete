@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_furniture.rs
 expression: out
 ---
-188 Posen: N 68, O 62, S 30, W 20, pose 8; 0 Befunde
+207 Posen: N 68, O 62, S 30, W 20, pose 27; 0 Befunde
 a_flat_1_bed_1             bed                N     x   0.68 y  -3.88 rot   0
 a_flat_1_bed_2             bed                O     x   3.88 y  -3.52 rot 270
 a_flat_1_bed_3             bed                S     x   4.32 y  -1.11 rot 180
@@ -61,6 +61,17 @@ a_flat_6_sofa              sofa               W     x  12.52 y  -6.02 rot  90
 a_flat_6_stove             stove              O     x  19.60 y -10.90 rot 270
 a_flat_6_toilet            toilet             O     x  14.62 y  -3.80 rot 270
 a_flat_6_tv                tv                 N     x  13.49 y -11.69 rot   0
+area_backyard              outdoor_area       pose  x  11.00 y -16.00 rot   0
+area_backyard_east         outdoor_area       pose  x  33.00 y -16.00 rot   0
+area_main_street           outdoor_area       pose  x  33.00 y   6.50 rot   0
+area_main_street_east      outdoor_area       pose  x  55.00 y   6.50 rot   0
+area_main_street_west      outdoor_area       pose  x  11.00 y   6.50 rot   0
+area_sidewalk_a            outdoor_area       pose  x  11.00 y   1.50 rot   0
+area_sidewalk_b            outdoor_area       pose  x  33.00 y   1.50 rot   0
+area_sidewalk_c            outdoor_area       pose  x  55.00 y   1.50 rot   0
+area_sidewalk_d            outdoor_area       pose  x  11.00 y  11.50 rot   0
+area_sidewalk_e            outdoor_area       pose  x  33.00 y  11.50 rot   0
+area_tram_stop             outdoor_area       pose  x  51.50 y  11.50 rot   0
 b_flat_1_bed_1             bed                N     x  22.68 y  -3.88 rot   0
 b_flat_1_bed_2             bed                O     x  25.89 y  -3.52 rot 270
 b_flat_1_bed_3             bed                S     x  26.32 y  -1.11 rot 180
@@ -169,8 +180,10 @@ community_radiator         radiator           N     x  24.57 y  13.17 rot   0
 community_sofa             sofa               O     x  33.48 y  14.02 rot 270
 food_bank_counter_1        food_bank_counter  N     x  35.30 y  13.50 rot   0
 food_bank_counter_2        food_bank_counter  O     x  41.50 y  14.30 rot 270
+kiosk_cooler               drink_cooler       pose  x  19.95 y  13.44 rot   0
 kiosk_counter_1            kiosk_counter      pose  x  16.30 y  17.60 rot 180
 kiosk_counter_2            kiosk_counter      pose  x  20.70 y  17.60 rot 180
+kiosk_deposit_machine      deposit_machine    pose  x  21.52 y  15.00 rot 270
 kiosk_display_1            kiosk_display      N     x  15.72 y  13.32 rot   0
 kiosk_display_2            kiosk_display      O     x  21.68 y  13.72 rot 270
 kiosk_queue_1              queue              pose  x  15.20 y  15.60 rot  90
@@ -191,3 +204,9 @@ shelter_toilet             toilet             S     x  37.50 y  25.62 rot 180
 tram_stop_1                tram_stop          S     x  64.33 y  12.19 rot 180
 tram_stop_2                tram_stop          S     x  60.83 y  12.19 rot 180
 tram_stop_3                tram_stop          S     x  57.33 y  12.19 rot 180
+trash_bin_a                trash_bin          pose  x  14.00 y   0.50 rot   0
+trash_bin_b                trash_bin          pose  x  38.00 y   0.50 rot   0
+trash_bin_c                trash_bin          pose  x  60.00 y   0.50 rot   0
+trash_bin_d                trash_bin          pose  x  14.00 y  12.50 rot 180
+trash_bin_e                trash_bin          pose  x  38.00 y  12.50 rot 180
+trash_bin_tram             trash_bin          pose  x  48.00 y  12.50 rot 180

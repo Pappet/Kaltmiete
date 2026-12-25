@@ -18,6 +18,7 @@ Scenario(
         OpeningTime(max_delay_minutes: 5),
         MoneyConservation,
         ItemConservation,
+        DepositBacked,
         ClosingTime(max_minutes_after_close: 15),
         // Jede Miete voll am Fälligkeitstag, kein Rückstand.
         RentOnTime,

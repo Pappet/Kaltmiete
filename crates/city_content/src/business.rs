@@ -470,6 +470,48 @@ fn check_balance(registry: &Registry, issues: &mut Issues) {
                     )),
                 );
             }
+            // Der Zufluss ist pauschal; Pfand buchte dabei niemand.
+            if crate::goods::unit_deposit(&registry.goods, good).is_positive() {
+                issues.push(
+                    Rule::Schema,
+                    BALANCE,
+                    invalid(format!("Ware `{good}` hat Pfand")),
+                );
+            }
+        }
+    }
+    for (business_id, drinks) in &registry.balance.businesses.walk_in_drinks {
+        let mut found = |reason: String| {
+            let id = format!("balance.businesses.walk_in_drinks.{business_id}");
+            issues.push(Rule::Schema, BALANCE, ContentError::Invalid { id, reason });
+        };
+        let Some(business) = registry.businesses.get(business_id) else {
+            found(format!("unbekannter Betriebstyp `{business_id}`"));
+            continue;
+        };
+        let own_deposit = |good: &str| {
+            let def = registry.goods.get(good)?;
+            Some(def.deposit.is_positive())
+        };
+        let container = drinks.crate_offer.as_ref().map(|c| &c.good);
+        for good in drinks.per_hour.keys().chain(container) {
+            if business.offer(good).is_none() {
+                found(format!(
+                    "Ware `{good}` steht nicht im Sortiment von `{business_id}`"
+                ));
+            }
+        }
+        for good in drinks.per_hour.keys() {
+            // Übrig bleiben muss Leergut, sonst ginge das Pfand verloren.
+            let rest = registry.goods.get(good).and_then(|g| g.remains.as_deref());
+            if rest.and_then(own_deposit) != Some(true) {
+                found(format!("Ware `{good}` hinterlässt kein Leergut mit Pfand"));
+            }
+        }
+        if let Some(good) = container
+            && own_deposit(good) != Some(true)
+        {
+            found(format!("Kasten `{good}` hat kein eigenes Pfand"));
         }
     }
 }
@@ -513,6 +555,7 @@ DistrictDef(
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "corner_display", object_type: "kiosk_display"),
+                                PlacedObjectDef(id: "corner_cooler", object_type: "drink_cooler"),
                             ],
                         ),
                         RoomDef(
@@ -583,7 +626,7 @@ DistrictDef(
             reg.businesses.keys().collect::<Vec<_>>(),
             ["bakery", "kiosk"]
         );
-        assert_eq!(reg.businesses["kiosk"].assortment.len(), 4);
+        assert_eq!(reg.businesses["kiosk"].assortment.len(), 8);
         let reg = with_shop(|_| {});
         assert_eq!(findings(&reg), Vec::<String>::new());
     }
@@ -803,5 +846,63 @@ DistrictDef(
         let mut reg = fixture();
         reg.balance.businesses.hold_minutes = 5;
         assert_found(&reg, "balance.businesses.hold_minutes");
+    }
+
+    /// Getränke der Laufkundschaft: Verweise, Leergut mit Pfand und Wertebereiche.
+    #[test]
+    fn walk_in_drinks_are_checked() {
+        use crate::balance::{CrateDef, PlaceWeights, WalkInDrinksDef};
+        let load = |business: &str, edit: &dyn Fn(&mut WalkInDrinksDef)| {
+            let mut def = WalkInDrinksDef {
+                per_hour: BTreeMap::from([("beer".to_owned(), 3)]),
+                drunk_here_permille: 1_000,
+                crate_offer: Some(CrateDef {
+                    good: "beer_crate_empty".into(),
+                    day_permille: 1_000,
+                }),
+                place_weights: PlaceWeights {
+                    sidewalk: 1,
+                    ..PlaceWeights::default()
+                },
+            };
+            edit(&mut def);
+            let mut reg = fixture();
+            let drinks = &mut reg.balance.businesses.walk_in_drinks;
+            drinks.insert(business.into(), def);
+            reg
+        };
+        assert_eq!(findings(&load("kiosk", &|_| ())), Vec::<String>::new());
+        assert_found(&load("metzgerei", &|_| ()), "unbekannter Betriebstyp");
+        assert_found(&load("bakery", &|_| ()), "`beer` steht nicht im Sortiment");
+        type Case<'a> = (&'a str, &'a dyn Fn(&mut WalkInDrinksDef));
+        let crate_good = |def: &mut WalkInDrinksDef, good: &str| {
+            def.crate_offer.as_mut().unwrap().good = good.into();
+        };
+        let cases: [Case; 7] = [
+            ("`snack` hinterlässt kein Leergut mit Pfand", &|d| {
+                d.per_hour.insert("snack".into(), 1);
+            }),
+            ("Kasten `beer` hat kein eigenes Pfand", &|d| {
+                crate_good(d, "beer")
+            }),
+            ("Ware `bread` steht nicht im Sortiment", &|d| {
+                crate_good(d, "bread")
+            }),
+            ("walk_in_drinks.kiosk.drunk_here_permille", &|d| {
+                d.drunk_here_permille = 1_001;
+            }),
+            ("walk_in_drinks.kiosk.crate.day_permille", &|d| {
+                d.crate_offer.as_mut().unwrap().day_permille = 1_001;
+            }),
+            ("1001 liegt über 1000", &|d| {
+                d.place_weights.courtyard = 1_001;
+            }),
+            ("das Leergut hat keinen Ort", &|d| {
+                d.place_weights = PlaceWeights::default();
+            }),
+        ];
+        for (text, edit) in cases {
+            assert_found(&load("kiosk", edit), text);
+        }
     }
 }

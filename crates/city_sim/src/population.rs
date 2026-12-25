@@ -123,8 +123,9 @@ pub enum PopulationError {
     UnknownRole(String),
     #[error("Wohnung `{0}` hat keine Räume")]
     EmptyUnit(String),
-    #[error("kein Arbeitsort der Art `{kind}` für Rolle `{role}` im Viertel")]
-    NoWorkplace { role: String, kind: String },
+    /// `workplace`: Art oder Schlüssel des Orts.
+    #[error("kein Arbeitsort `{workplace}` für Rolle `{role}` im Viertel")]
+    NoWorkplace { role: String, workplace: String },
     #[error("ID-Kollision bei {kind} `{key}`")]
     IdCollision { kind: &'static str, key: String },
     #[error(transparent)]
@@ -337,16 +338,19 @@ fn plan_household(
             .roles
             .get(role_id)
             .ok_or_else(|| PopulationError::UnknownRole(role_id.clone()))?;
-        let workplace =
-            match &role.workplace_kind {
-                Some(kind) => Some(workplace_of(layout, kind).ok_or_else(|| {
-                    PopulationError::NoWorkplace {
-                        role: role_id.clone(),
-                        kind: kind.clone(),
-                    }
-                })?),
-                None => None,
-            };
+        let workplace = match (&role.workplace_kind, &role.workplace_place) {
+            (Some(kind), _) => Some((kind, workplace_of(layout, kind))),
+            (None, Some(key)) => Some((key, layout.place_id(key))),
+            (None, None) => None,
+        };
+        let workplace = workplace
+            .map(|(name, place)| {
+                place.ok_or_else(|| PopulationError::NoWorkplace {
+                    role: role_id.clone(),
+                    workplace: name.clone(),
+                })
+            })
+            .transpose()?;
         let id = resident_id(district_id, &unit.id, index);
         let mut rng = agent_rng(seed ^ IDENTITY_STREAM, id);
         let gender = if rng.next_u64() & 1 == 0 {

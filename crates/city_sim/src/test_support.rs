@@ -15,6 +15,7 @@ use city_nav::{
     AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
     Vec3,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
@@ -157,6 +158,7 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             tags: tags.iter().map(|t| (*t).to_owned()).collect(),
             actors: vec![Actor {
                 slot: "customer".into(),
+                or_slots: Vec::new(),
                 animation: "counter_buy".into(),
             }],
             conditions: vec![Condition::NotObjectFlag("broken".into())],
@@ -173,6 +175,7 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             advertises: gains.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect(),
             ends_before_work: false,
             wake_below: Default::default(),
+            per_item: None,
         }
     };
     let meals = [
@@ -230,6 +233,7 @@ pub(crate) fn free_cooking(reg: &mut Registry) {
         tags: ["eat", "cook", "dinner"].map(String::from).to_vec(),
         actors: vec![Actor {
             slot: "cook".into(),
+            or_slots: Vec::new(),
             animation: "cook_stand".into(),
         }],
         conditions: vec![Condition::NotObjectFlag("broken".into())],
@@ -247,6 +251,7 @@ pub(crate) fn free_cooking(reg: &mut Registry) {
         advertises: [("hunger".to_owned(), 65)].into_iter().collect(),
         ends_before_work: false,
         wake_below: Default::default(),
+        per_item: None,
     };
     reg.interactions.insert(cook.id.clone(), cook);
     let stove = reg.objects.get_mut("stove").expect("Objekttyp `stove`");
@@ -285,6 +290,30 @@ pub(crate) fn stock(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) 
         }])
         .expect("Bestand anlegen");
     applied.ids[0]
+}
+
+/// Der Alleinstehende in `a_flat_4` bekommt die Rolle `role`, wie in einem
+/// Szenario.
+pub(crate) fn give_role(reg: &mut Registry, role: &str) {
+    let household = city_content::HouseholdOverride {
+        member_roles: BTreeMap::from([(1, role.into())]),
+        ..Default::default()
+    };
+    let scenario = city_content::ScenarioDef {
+        name: "Test".into(),
+        district: "mini".into(),
+        seed: 1,
+        days: 1,
+        role_replacements: BTreeMap::new(),
+        copies: 1,
+        expectations: Vec::new(),
+        households: BTreeMap::from([("a_flat_4".to_owned(), household)]),
+        objects: BTreeMap::new(),
+        owners: BTreeMap::new(),
+        intents: Vec::new(),
+        player: None,
+    };
+    scenario.apply(reg).unwrap();
 }
 
 pub(crate) fn place(sim: &SimWorld, key: &str) -> PlaceId {
@@ -646,6 +675,7 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
     reg.roles.insert(weekday.id.clone(), weekday);
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg.balance.household.start_pantry_per_member = 0;
     let offer = reg
         .businesses

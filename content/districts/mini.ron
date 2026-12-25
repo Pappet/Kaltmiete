@@ -985,6 +985,12 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_display_2", object_type: "kiosk_display"),
                                 PlacedObjectDef(id: "kiosk_table_1", object_type: "standing_table"),
                                 PlacedObjectDef(id: "kiosk_table_2", object_type: "standing_table"),
+                                // Getränke (Issue #79) an der Nordwand zwischen Tür und Regal 2,
+                                // mit fester Pose, damit kein anderes Möbel wandert.
+                                PlacedObjectDef(id: "kiosk_cooler", object_type: "drink_cooler", pose: Some(PoseDef(x: 19.95, y: 13.44, rot: 0))),
+                                // Pfandautomat (Issue #79) an der Ostwand: Wer davor steht, steht
+                                // weder in der Schlange noch vor Theke 2.
+                                PlacedObjectDef(id: "kiosk_deposit_machine", object_type: "deposit_machine", pose: Some(PoseDef(x: 21.52, y: 15.0, rot: 270))),
                             ],
                         ),
                         RoomDef(
@@ -1102,64 +1108,104 @@ DistrictDef(
         // Die Wegkosten laufen über den Mittelpunkt jeder Zone; bei längeren Zonen
         // läge er weit von den Übergängen. Straße und Hof sind deshalb geteilt, die
         // Abschnitte über `Sidewalk`-Portale verbunden.
+        // Jede öffentliche Zone hat ein `outdoor_area` (#79) mit fester Pose:
+        // zum Absammeln der ganzen Zone, ohne Modell und Grundfläche.
         OutdoorZoneDef(
             id: "backyard", // West, hinter Haus A
             kind: Courtyard,
             rect: GridRect(x: 0, y: -40, w: 44, h: 16),
+            objects: [
+                PlacedObjectDef(id: "area_backyard", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: -16.0, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "backyard_east", // hinter Haus B
             kind: Courtyard,
             rect: GridRect(x: 44, y: -40, w: 44, h: 16),
+            objects: [
+                PlacedObjectDef(id: "area_backyard_east", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: -16.0, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "sidewalk_a",
             kind: Sidewalk,
             rect: GridRect(x: 0, y: 0, w: 44, h: 6),
+            // Mülleimer (#79) mit dem Rücken zur Hauswand, neben den Türen.
+            objects: [
+                PlacedObjectDef(id: "area_sidewalk_a", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 1.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_a", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 0.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "sidewalk_b",
             kind: Sidewalk,
             rect: GridRect(x: 44, y: 0, w: 44, h: 6),
+            objects: [
+                PlacedObjectDef(id: "area_sidewalk_b", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 1.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_b", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 0.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "sidewalk_c",
             kind: Sidewalk,
             rect: GridRect(x: 88, y: 0, w: 44, h: 6),
+            objects: [
+                PlacedObjectDef(id: "area_sidewalk_c", object_type: "outdoor_area", pose: Some(PoseDef(x: 55.0, y: 1.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_c", object_type: "trash_bin", pose: Some(PoseDef(x: 60.0, y: 0.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "main_street_west", // vor Haus A und der Bäckerei
             kind: Street,
             rect: GridRect(x: 0, y: 6, w: 44, h: 14),
+            objects: [
+                PlacedObjectDef(id: "area_main_street_west", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 6.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "main_street", // Mitte, vor Haus B und dem Gemeindezentrum
             kind: Street,
             rect: GridRect(x: 44, y: 6, w: 44, h: 14),
+            objects: [
+                PlacedObjectDef(id: "area_main_street", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 6.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "main_street_east", // vor Haus C und der Haltestelle
             kind: Street,
             rect: GridRect(x: 88, y: 6, w: 44, h: 14),
+            objects: [
+                PlacedObjectDef(id: "area_main_street_east", object_type: "outdoor_area", pose: Some(PoseDef(x: 55.0, y: 6.5, rot: 0))),
+            ],
         ),
         OutdoorZoneDef(
             id: "sidewalk_d",
             kind: Sidewalk,
             rect: GridRect(x: 0, y: 20, w: 44, h: 6),
+            objects: [
+                PlacedObjectDef(id: "area_sidewalk_d", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 11.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_d", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
+            ],
         ),
         OutdoorZoneDef(
             id: "sidewalk_e",
             kind: Sidewalk,
             rect: GridRect(x: 44, y: 20, w: 44, h: 6),
+            objects: [
+                PlacedObjectDef(id: "area_sidewalk_e", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 11.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_e", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 12.5, rot: 180))),
+            ],
         ),
         OutdoorZoneDef(
             id: "tram_stop",
             kind: Sidewalk,
             rect: GridRect(x: 88, y: 20, w: 44, h: 6),
             objects: [
+                PlacedObjectDef(id: "area_tram_stop", object_type: "outdoor_area", pose: Some(PoseDef(x: 51.5, y: 11.5, rot: 0))),
                 PlacedObjectDef(id: "tram_stop_1", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_2", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_3", object_type: "tram_stop"),
+                PlacedObjectDef(id: "trash_bin_tram", object_type: "trash_bin", pose: Some(PoseDef(x: 48.0, y: 12.5, rot: 180))),
             ],
         ),
     ],

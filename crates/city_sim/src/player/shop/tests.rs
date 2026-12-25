@@ -10,7 +10,7 @@ use crate::population::object_id;
 use crate::queues::Queues;
 use crate::scheduler::AgentIndex;
 use crate::world::SimWorld;
-use city_content::PlayerStartDef;
+use city_content::{PlayerStartDef, Registry};
 use city_core::rules::{Condition, Effect};
 use city_core::{Intent, SimTime, TimeScale, Vec3};
 use proptest::prelude::*;
@@ -45,7 +45,11 @@ struct Shop {
 
 /// Dienstagmittag im Kiosk.
 fn kiosk_with(start: &PlayerStartDef) -> Shop {
-    let (mut sim, player) = with_player(&registry(), start);
+    kiosk_from(&registry(), start)
+}
+
+fn kiosk_from(registry: &Registry, start: &PlayerStartDef) -> Shop {
+    let (mut sim, player) = with_player(registry, start);
     sim.run_until(NOON, true);
     stand_in(&mut sim, "kiosk_shop");
     sim.step();
@@ -210,6 +214,57 @@ fn einkaufen_mit_kasse() {
     s.sim.step();
     assert_eq!(s.kinds(), []);
     assert_eq!(s.carried(), [0, 2]);
+}
+
+/// Pfand (Issue #79): Anzeige, Deckung und Abbuchung enthalten es, der Umsatz
+/// des Kiosks nicht.
+#[test]
+fn pfand_an_der_kasse() {
+    let mut reg = registry();
+    reg.goods.get_mut("snack").unwrap().remains = Some("lemonade_empty".into());
+    let start = |balance| PlayerStartDef {
+        balance: Some(Money(balance)),
+        pantry: None,
+    };
+    let mut s = kiosk_from(&reg, &start(324));
+    assert_eq!(s.options(s.display, "goods.take_snack").price, Money(325));
+    s.take("snack");
+    let refused = InteractionError::ConditionFailed(Condition::MoneyCoversGoods);
+    assert_eq!(s.options(s.counter, PAY).blocked, Some(refused.clone()));
+    assert_eq!(s.answer(s.counter, PAY), Rejected(refused));
+    assert_eq!(s.balance(), Money(324));
+
+    let mut s = kiosk_from(&reg, &start(325));
+    let shop = AccountId::business("mini", "kiosk");
+    let sold = |s: &Shop| {
+        let world = s.sim.world();
+        let items = world.resource::<Items>().counters();
+        let state = &world.resource::<crate::business::Businesses>().by_account[&shop];
+        let revenue = items.revenue.get(&shop).copied().unwrap_or(Money::ZERO);
+        let snacks = items.sold.get(&(shop.clone(), "snack".to_owned()));
+        let deposit = state.counters.deposit.collected;
+        (revenue, deposit, snacks.copied().unwrap_or(0))
+    };
+    s.take("snack");
+    assert_eq!(s.options(s.counter, PAY).price, Money(325));
+    s.choose(s.counter, PAY);
+    let before = sold(&s);
+    s.wait_for(|k| matches!(k, Finished));
+    assert_eq!(s.balance(), Money::ZERO);
+    let after = sold(&s);
+    // Andere kaufen inzwischen auch; Pfand gibt es nur auf den Imbiss.
+    let snacks = after.2 - before.2;
+    assert!(snacks >= 1);
+    let count = u32::try_from(snacks).unwrap();
+    assert_eq!(after.1 - before.1, Money(25).times(count));
+    let price = |g: &str| s.sim.world().resource::<GoodsCatalog>().goods[g].price;
+    let sales = &s.sim.world().resource::<Items>().counters().sold;
+    let net: Money = sales
+        .iter()
+        .filter(|((business, _), _)| *business == shop)
+        .map(|((_, good), &n)| price(good).times(u32::try_from(n).unwrap()))
+        .sum();
+    assert_eq!(after.0, net);
 }
 
 /// Abbruch an jeder Stelle: Die Ware geht genau einmal zurück.
@@ -729,3 +784,5 @@ proptest! {
         prop_assert_eq!(hashes[0], hashes[1]);
     }
 }
+
+mod deposit;

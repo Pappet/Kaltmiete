@@ -1,0 +1,39 @@
+# Gefaltete Zeitung (props/clutter/newspaper.glb)
+# Kaltmiete Basic Asset – Gefaltete Tageszeitung nur mit grauen Streifen (0,28×0,20×0,02 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderkante mit Falz, +Y offene Blattkanten. Keine lesbaren Texte oder Marken.
+
+# Zeitungskörper aus leicht vergilbtem Papier (zwei leicht versetzte Lagen für Falz-Optik)
+_sheet_bot = box(0.280, 0.198, 0.010, z0=0)
+  | bevel(vertical, 0.003, segs=1)
+_sheet_top = box(0.276, 0.196, 0.0095, z0=0.0095)
+  | move(0.001, -0.001, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+paper = union([_sheet_bot, _sheet_top])
+  | mat("newsprint", color=(0.84, 0.82, 0.77), roughness=0.92)
+
+# Dunkelgraue Balken für Kopfzeile und Schlagzeile (rein abstrakt, kein Text)
+ink_dark = union([
+    box(0.246, 0.022, 0.0012, z0=0.0188, at=(0,  0.072, 0)),
+    box(0.168, 0.014, 0.0012, z0=0.0188, at=(-0.039, 0.044, 0)),
+    box(0.246, 0.003, 0.0012, z0=0.0188, at=(0,  0.056, 0)),
+]) | mat("ink_dark", color=(0.28, 0.29, 0.31), roughness=0.88)
+
+# Graue Textspalten-Streifen und ein abstraktes Bildfeld rechts
+def col_stripe(x, y, w) = box(w, 0.006, 0.0011, z0=0.0187, at=(x, y, 0))
+
+ink_grey = union([
+    # Abstrakter Fotokasten rechts oben
+    box(0.088, 0.068, 0.0011, z0=0.0187, at=(0.079, -0.004, 0)),
+    # Linke Spalte
+    col_stripe(-0.076,  0.022, 0.094),
+    col_stripe(-0.076,  0.008, 0.094),
+    col_stripe(-0.076, -0.006, 0.094),
+    col_stripe(-0.076, -0.020, 0.094),
+    col_stripe(-0.076, -0.034, 0.094),
+    # Untere breite Spalte
+    col_stripe(-0.076, -0.056, 0.094),
+    col_stripe(-0.076, -0.070, 0.072),
+    col_stripe( 0.048, -0.056, 0.148),
+    col_stripe( 0.048, -0.070, 0.120),
+]) | mat("ink_grey", color=(0.54, 0.55, 0.57), roughness=0.90)

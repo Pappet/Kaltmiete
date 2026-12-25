@@ -16,6 +16,7 @@ use crate::economy::{
 };
 use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
+use crate::goods::empties::{EmptiesEvent, EmptiesEvents};
 use crate::goods::{CarryCapacity, GoodsCatalog, GoodsRules, ItemRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
@@ -130,8 +131,10 @@ impl SimWorld {
         world.insert_resource(crate::business::Businesses::default());
         world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(EmptiesEvents::default());
         world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
+        world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
         world.insert_resource(Calls::default());
@@ -149,6 +152,7 @@ impl SimWorld {
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
         world.insert_resource(ItemRules::from_registry(registry));
+        world.insert_resource(crate::choice::ChoiceRules::from_registry(registry));
         // Tafel-Schwelle (Issue #52).
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
@@ -533,6 +537,12 @@ impl SimWorld {
         self.world.resource_mut::<TaskEvents>().drain()
     }
 
+    /// Entnimmt alle gepufferten Leergut-Ereignisse (Report). Ändert den
+    /// Zustands-Hash nicht.
+    pub fn drain_empties_events(&mut self) -> Vec<EmptiesEvent> {
+        self.world.resource_mut::<EmptiesEvents>().drain()
+    }
+
     /// Kontenbuch mit Kontoständen und Außenwelt-Summen (Zustand).
     pub fn ledger(&self) -> &Ledger {
         self.world.resource::<Ledger>()
@@ -610,6 +620,22 @@ impl SimWorld {
                 status: crate::goods::ItemStatus::Owned,
                 location: crate::goods::ItemLocation::InObject { object },
             })
+    }
+
+    /// Verstellt die Pfandzähler des Betriebs `business`, ohne Ware oder Geld
+    /// zu bewegen. Nur für Tests der Pfanddeckung (Feature `test-hooks`).
+    ///
+    /// # Panics
+    /// Wenn es den Betrieb nicht gibt.
+    #[cfg(feature = "test-hooks")]
+    pub fn bend_deposit_for_test(
+        &mut self,
+        business: &AccountId,
+        bend: impl FnOnce(&mut crate::business::DepositCounters),
+    ) {
+        let mut businesses = self.world.resource_mut::<crate::business::Businesses>();
+        let state = businesses.by_account.get_mut(business);
+        bend(&mut state.expect("Betrieb vorhanden").counters.deposit);
     }
 
     /// Legt ein Stück `good` des Eigentümers `owner` (`None`: herrenlos) lose
@@ -1161,7 +1187,7 @@ impl SimWorld {
         interaction_id: &str,
         ctx: InteractionContext,
     ) -> Result<SimTime, InteractionError> {
-        start_interaction_in_world(&mut self.world, agent, object, interaction_id, ctx, None)
+        self.start_interaction_with_duration(agent, object, interaction_id, ctx, None)
     }
 
     /// Startet intern eine Interaktion mit expliziter Dauer (für deterministische Tests).
@@ -1179,6 +1205,7 @@ impl SimWorld {
             agent,
             object,
             interaction_id,
+            None,
             ctx,
             duration_ticks,
         )
@@ -1354,6 +1381,10 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
+        // Ansprüche auf Leergut (Issue #79).
+        self.world
+            .resource::<crate::goods::ItemClaims>()
+            .hash_into(&mut h);
         // Warteschlangen und Mehrpersonen-Interaktionen (Issue #48).
         self.world.resource::<Queues>().hash_into(&mut h);
         self.world.resource::<Joints>().hash_into(&mut h);
@@ -1421,6 +1452,7 @@ impl SimWorld {
                 Option<&Body>,
                 Has<PlayerControlled>,
                 Option<&crate::player::PlayerActivity>,
+                Option<&crate::ai::VisitedPlaces>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1436,7 +1468,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player, activity),
+            (inbox, interrupted, body, is_player, activity, visited),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1538,6 +1570,10 @@ impl SimWorld {
             if let Some(activity) = activity {
                 activity.hash_into(&mut h);
             }
+            // Nur wer Runden geht (Issue #79).
+            if let Some(visited) = visited {
+                visited.hash_into(&mut h);
+            }
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
@@ -1567,6 +1603,8 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
         return false;
     };
+    // Wer beim Sammeln verschwindet, nimmt nichts mit.
+    world.resource_mut::<crate::goods::ItemClaims>().release(id);
     let released = world.resource_mut::<Reservations>().release(id);
     if let Some(object) = released.and_then(|r| r.key.object()) {
         crate::queues::touch_object(world, object);

@@ -1,0 +1,30 @@
+// Szenario „Flaschensammler, 7 Tage“ (Issue #79, Notiz 0046): Der
+// Alleinstehende in `a_flat_4` ist statt arbeitslos Flaschensammler und lebt eine
+// Woche lang auch vom Pfand. Läuft in CI im Job „Simulation“ mit
+// Determinismus-Prüfung, die Abnahme über die Seeds 1–3 in
+// city_headless/tests/pfand.rs:
+//   cargo run --release -p city_headless -- --scenario scenarios/pfand_7_tage.ron --check-determinism --report csv
+//   cargo test --release -p city_headless --test pfand
+Scenario(
+    name: "Flaschensammler, 7 Tage",
+    district: "mini",
+    seed: 1,
+    days: 7,
+    // Er wohnt allein: Kasse und Pfand des Haushalts sind seine.
+    households: { "a_flat_4": (member_roles: {1: "bottle_collector"}) },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen). Schichtzeit und Öffnung
+        // zeigen, dass die Rolle ohne feste Arbeitszeit niemanden stört.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        // Je Sammler und Woche 20 bis 75 €; die Obergrenze ist die halbe
+        // Sozialleistung.
+        CollectorIncome(min: 2000, max: 7500),
+    ],
+)

@@ -9,6 +9,7 @@ use crate::goods::carry::ItemRules;
 use crate::goods::loose::{disown, is_public, room_limit};
 use crate::goods::{DepartReason, ItemChange, ItemLocation, Items};
 use crate::item_actions::locked_by;
+use crate::objects::{ObjectCatalog, ObjectIndex, SmartObject};
 use crate::world::Clock;
 use bevy_ecs::prelude::World;
 use city_content::PlaceCategory;
@@ -18,13 +19,14 @@ use std::collections::BTreeSet;
 /// 04:00 in Ticks ab Mitternacht.
 pub const CLEANING_TICK_OF_DAY: u64 = 4 * SimTime::TICKS_PER_HOUR;
 
-/// Räumt lose Gegenstände, in dieser Reihenfolge:
+/// Räumt lose Gegenstände und leert Mülleimer, in dieser Reihenfolge:
 ///
 /// 1. Herrenloses in Außenzonen, dessen Räumfrist um ist.
 /// 2. Über den Obergrenzen (je öffentlichem Raum, dann alle zusammen) das
 ///    älteste Herrenlose, bis die Grenze hält.
 /// 3. Eigenes in öffentlichen Räumen, dessen Räumfrist um ist, wird
 ///    herrenlos. Weil das zuletzt kommt, räumt es erst der nächste Morgen.
+/// 4. An den Tagen `bin_days` alles Herrenlose in öffentlichen Behältern.
 ///
 /// Geräumtes ist ein Abgang „Entsorgung“. Gesperrte Gegenstände
 /// (`item_actions::locked_by`) kommen erst am nächsten Tag dran.
@@ -44,7 +46,7 @@ pub fn city_cleaning(world: &mut World) {
 fn plan_cleaning(world: &World, now: SimTime) -> Vec<ItemChange> {
     let items = world.resource::<Items>();
     let places = world.resource::<PlaceIndex>();
-    let rules = world.resource::<ItemRules>().0;
+    let rules = &world.resource::<ItemRules>().0;
     let deadline = u64::from(rules.clear_after_days) * SimTime::TICKS_PER_DAY;
     let expired = |since: SimTime| since + deadline <= now;
 
@@ -86,19 +88,39 @@ fn plan_cleaning(world: &World, now: SimTime) -> Vec<ItemChange> {
         if !public {
             continue;
         }
-        let surplus = left.saturating_sub(room_limit(&rules, true) as usize);
+        let surplus = left.saturating_sub(room_limit(rules, true) as usize);
         let taken = take_oldest(&mut ownerless, surplus, &mut cleared);
         public_total += left - taken;
         public_ownerless.append(&mut ownerless);
     }
     let surplus = public_total.saturating_sub(rules.max_loose_public_total as usize);
     take_oldest(&mut public_ownerless, surplus, &mut cleared);
+    if rules.bin_days.contains(&now.weekday()) {
+        cleared.extend(bin_contents(world));
+    }
 
     let depart = |item| ItemChange::Depart {
         item,
         reason: DepartReason::Disposal,
     };
     cleared.into_iter().map(depart).chain(disowned).collect()
+}
+
+/// Herrenlose, nicht gesperrte Posten in öffentlichen Behältern.
+fn bin_contents(world: &World) -> Vec<ItemId> {
+    let items = world.resource::<Items>();
+    let types = &world.resource::<ObjectCatalog>().objects;
+    let public = |entity| {
+        let object = world.get::<SmartObject>(entity)?;
+        let container = types.get(&object.type_id)?.container.as_ref()?;
+        container.public.then_some(object.id)
+    };
+    let bins = world.resource::<ObjectIndex>().0.values();
+    bins.filter_map(|&entity| public(entity))
+        .flat_map(|bin| items.in_object(bin))
+        .filter(|&(id, item)| item.owner.is_none() && locked_by(world, id).is_none())
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// Verschiebt höchstens `n` Gegenstände aus `from` nach `cleared`, die

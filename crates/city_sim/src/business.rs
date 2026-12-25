@@ -37,22 +37,28 @@ use crate::execution::{
     AbortReason, CurrentTask, TaskEventKind, TaskPhase, abort_task, emit, schedule_wake,
 };
 use crate::goods::{
-    BusinessStaff, CreateReason, GoodsCatalog, ItemChange, ItemLocation, ItemStatus, Items,
+    BusinessStaff, CreateReason, DepartReason, GoodsCatalog, Item, ItemChange, ItemLocation,
+    ItemStatus, Items, carry::container_load,
 };
-use crate::objects::{ObjectCatalog, ObjectIndex, ObjectsByPlace, SmartObject};
+use crate::objects::{
+    FULL_FLAG, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
+};
 use crate::scheduler::AgentIndex;
 use crate::tasks::{CompensationKind, binding_place, task_spec};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry,
-    SHOP_LEAVE_TASK, Supply, TaskCondition, UnitKind, WalkInDef, taken_good,
+    AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, Interaction,
+    OpeningHours, Registry, SHOP_LEAVE_TASK, Supply, TaskCondition, UnitKind, WalkInDef,
+    WalkInDrinksDef, returns_deposit, taken_good,
 };
 use city_core::rules::Effect;
-use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, FlowCategory, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+mod drinks;
 
 // ---------------------------------------------------------------------------
 // Abgeleitet aus dem Content (nicht im Hash)
@@ -74,6 +80,8 @@ pub struct BusinessSpec {
     pub sales: BTreeMap<PlaceId, OpeningHours>,
     /// Laufkundschaft des Betriebstyps (`balance.ron`, leer ohne Eintrag).
     pub walk_in: WalkInDef,
+    /// Getränke der Laufkundschaft (`balance.ron`, leer ohne Eintrag).
+    pub walk_in_drinks: WalkInDrinksDef,
 }
 
 /// Balance-Werte der Betriebe in Ticks (`balance.ron`, Abschnitt `businesses`).
@@ -186,6 +194,16 @@ pub struct BusinessDay {
     pub walk_in_done: bool,
 }
 
+impl BusinessDay {
+    /// Hat jetzt ein Verkaufsraum ein Kundenfenster in Phase `Open`?
+    fn is_open(&self, now: SimTime) -> bool {
+        self.windows
+            .values()
+            .flatten()
+            .any(|w| w.phase == WindowPhase::Open && w.window.opens <= now && now < w.window.closes)
+    }
+}
+
 /// Ein Kundenfenster mit seiner Phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -216,6 +234,50 @@ impl WindowPhase {
     }
 }
 
+/// Pfandzähler eines Betriebs (Issue #79; Zustand, nur hochzählend).
+/// `accepted` und `picked_up` zählen den Pfandwert der bewegten Gegenstände,
+/// `paid_out` und `refunded` die gebuchten Beträge. Aus derselben Quelle
+/// gefüllt, prüfte die Erwartung „Pfanddeckung“ nichts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepositCounters {
+    /// Pfandwert des Startbestands, ohne Buchung.
+    pub initial: Money,
+    /// An den Großhandel mit Lieferungen gezahlt.
+    pub paid: Money,
+    /// Von Kundschaft an der Kasse und Laufkundschaft eingenommen.
+    pub collected: Money,
+    /// Pfandwert des zurückgegebenen Leerguts.
+    pub accepted: Money,
+    /// Für zurückgegebenes Leergut ausgezahlt.
+    pub paid_out: Money,
+    /// Pfandwert des abgeholten Leerguts.
+    pub picked_up: Money,
+    /// Vom Großhandel für abgeholtes Leergut erstattet.
+    pub refunded: Money,
+    /// Zurückgegebene Stück je Warentyp.
+    pub returned_units: BTreeMap<String, u64>,
+    /// Minuten mit vollem Automaten bei offenem Laden (5-Minuten-Raster).
+    pub full_minutes: u64,
+}
+
+impl DepositCounters {
+    fn hash_into(&self, h: &mut StateHasher) {
+        for amount in [
+            self.initial,
+            self.paid,
+            self.collected,
+            self.accepted,
+            self.paid_out,
+            self.picked_up,
+            self.refunded,
+        ] {
+            h.write_u64(amount.cents() as u64);
+        }
+        hash_counts(h, &self.returned_units);
+        h.write_u64(self.full_minutes);
+    }
+}
+
 /// Kennzahlen eines Betriebs (Zustand, nur hochzählend).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusinessCounters {
@@ -228,8 +290,7 @@ pub struct BusinessCounters {
     pub delivered: BTreeMap<String, u64>,
     /// Selbst hergestellte Stück je Ware (`ProduceGoods`).
     pub produced: BTreeMap<String, u64>,
-    /// Anzahl der Lieferungen (Haken für #79 Teil B: Leergut bei der
-    /// nächsten Lieferung).
+    /// Anzahl der Lieferungen.
     pub deliveries: u64,
     /// Wareneinkauf beim Großhandel: Lieferungen und Zutaten (O6).
     pub purchase_cost: Money,
@@ -248,6 +309,9 @@ pub struct BusinessCounters {
     /// Summe der Minuten, die gehaltenes Personal über sein Planende hinaus
     /// blieb, gemessen bei der Freigabe (Entwurf 6.3).
     pub extension_minutes: u64,
+    /// Pfand (Issue #79).
+    #[serde(default)]
+    pub deposit: DepositCounters,
 }
 
 impl Businesses {
@@ -378,6 +442,7 @@ impl Businesses {
             h.write_u64(c.walk_in_revenue.cents() as u64);
             h.write_u64(c.swept);
             h.write_u64(c.extension_minutes);
+            c.deposit.hash_into(h);
         }
         h.write_u64(self.pending.len() as u64);
         for p in &self.pending {
@@ -806,13 +871,9 @@ pub(crate) fn add_catalog(
             .filter_map(|r| Some((layout.place_id(&r.id)?, r.opening_hours.clone()?)))
             .collect();
         let account = AccountId::business(district, &unit.id);
-        let walk_in = registry
-            .balance
-            .businesses
-            .walk_in
-            .get(&business.id)
-            .cloned()
-            .unwrap_or_default();
+        let balance = &registry.balance.businesses;
+        let walk_in = balance.walk_in.get(&business.id);
+        let walk_in_drinks = balance.walk_in_drinks.get(&business.id);
         world.resource_mut::<BusinessCatalog>().0.insert(
             account.clone(),
             BusinessSpec {
@@ -820,7 +881,8 @@ pub(crate) fn add_catalog(
                 unit: unit.id.clone(),
                 places,
                 sales,
-                walk_in,
+                walk_in: walk_in.cloned().unwrap_or_default(),
+                walk_in_drinks: walk_in_drinks.cloned().unwrap_or_default(),
             },
         );
         added.push(account);
@@ -896,22 +958,25 @@ pub(crate) fn refresh_derived(world: &mut World, from: SimTime) {
 // Bestand, Bestellung, Lieferung (Entwurf 1.5)
 // ---------------------------------------------------------------------------
 
-/// Bietet der Objekttyp `type_id` eine Interaktion an, die `good` aus der
-/// Auslage nimmt (`TakeGoods(good)` oder `TakeGoodsForPantry`, Issue #52)?
-fn offers_take(catalog: &ObjectCatalog, type_id: &str, good: &str) -> bool {
+/// Bietet der Objekttyp `type_id` eine Interaktion an, auf die `wanted` passt?
+fn offers(catalog: &ObjectCatalog, type_id: &str, wanted: impl Fn(&Interaction) -> bool) -> bool {
     catalog.objects.get(type_id).is_some_and(|def| {
         def.interactions
             .iter()
             .filter_map(|id| catalog.interactions.get(id))
-            .any(|i| i.effects.iter().any(|e| taken_good(e) == Some(good)))
+            .any(wanted)
     })
 }
 
-/// Auslagen des Betriebs für `good`: Objekte an den Orten der Einheit, deren
-/// Typ `TakeGoods(good)` anbietet, nach `ObjectId`. Gelesen aus dem
-/// gepflegten Index `ObjectsByPlace` (W6): Objekte, die nach dem Bevölkern
-/// gespawnt werden, sind sofort dabei.
-pub(crate) fn displays(world: &World, spec: &BusinessSpec, good: &str) -> Vec<ObjectId> {
+/// Objekte an den Orten der Einheit, deren Typ eine Interaktion mit `wanted`
+/// anbietet, nach `ObjectId`. Gelesen aus dem gepflegten Index
+/// `ObjectsByPlace` (W6): Objekte, die nach dem Bevölkern gespawnt werden, sind
+/// sofort dabei.
+fn unit_objects(
+    world: &World,
+    spec: &BusinessSpec,
+    wanted: impl Fn(&Interaction) -> bool,
+) -> Vec<ObjectId> {
     let by_place = &world.resource::<ObjectsByPlace>().0;
     let catalog = world.resource::<ObjectCatalog>();
     let mut out: Vec<ObjectId> = spec
@@ -922,12 +987,41 @@ pub(crate) fn displays(world: &World, spec: &BusinessSpec, good: &str) -> Vec<Ob
         .filter(|&&(_, entity)| {
             world
                 .get::<SmartObject>(entity)
-                .is_some_and(|o| offers_take(catalog, &o.type_id, good))
+                .is_some_and(|o| offers(catalog, &o.type_id, &wanted))
         })
         .map(|&(id, _)| id)
         .collect();
     out.sort_unstable();
     out
+}
+
+/// Pfandautomaten des Betriebs (Issue #79), nach `ObjectId`.
+pub(crate) fn deposit_machines(world: &World, spec: &BusinessSpec) -> Vec<ObjectId> {
+    unit_objects(world, spec, returns_deposit)
+}
+
+/// Ist `object` ein Pfandautomat? Leergut darin gehört dem Betrieb, ist aber kein
+/// Bestand, den er verkauft.
+pub fn is_deposit_machine(world: &World, object: ObjectId) -> bool {
+    let entity = world.resource::<ObjectIndex>().0.get(&object);
+    entity
+        .and_then(|&e| world.get::<SmartObject>(e))
+        .is_some_and(|o| {
+            offers(
+                world.resource::<ObjectCatalog>(),
+                &o.type_id,
+                returns_deposit,
+            )
+        })
+}
+
+/// Auslagen des Betriebs für `good`: Objekte der Einheit, deren Typ
+/// `TakeGoods(good)` oder `TakeGoodsForPantry` (Issue #52) anbietet, nach
+/// `ObjectId`.
+pub(crate) fn displays(world: &World, spec: &BusinessSpec, good: &str) -> Vec<ObjectId> {
+    unit_objects(world, spec, |i| {
+        i.effects.iter().any(|e| taken_good(e) == Some(good))
+    })
 }
 
 /// Bestand des Betriebs `business` an `good` im Objekt `object` (Status
@@ -972,19 +1066,22 @@ pub(crate) fn distribute(stocks: &[(ObjectId, u32)], qty: u32) -> Vec<(ObjectId,
 
 /// Rein: Fehlbestand des Betriebs `business` an `good`: Zielbestand minus
 /// alles, was der Betrieb von der Ware besitzt (Bestand in den Auslagen und
-/// unbezahlt Getragenes; anderswo besitzt ein Betrieb keine Ware), minus
-/// `pending` (offene Bestellungen; bei eigener Herstellung 0). Nie negativ.
+/// unbezahlt Getragenes), minus `pending` (offene Bestellungen; bei eigener
+/// Herstellung 0). Nie negativ. Leergut in den Pfandautomaten `machines` zählt
+/// nicht, sonst verhinderte ein zurückgegebener Kasten die Bestellung.
 /// Backen und Bestellung nutzen dieselbe Rechnung (Entwurf 1.5, W1).
 pub(crate) fn business_shortfall(
     items: &Items,
     business: &AccountId,
+    machines: &[ObjectId],
     good: &str,
     target: u32,
     pending: u32,
 ) -> u32 {
+    let empties = |i: &Item| matches!(i.location, ItemLocation::InObject { object } if machines.contains(&object));
     let held: u64 = items
         .iter()
-        .filter(|(_, i)| i.good == good && i.owner.as_ref() == Some(business))
+        .filter(|(_, i)| i.good == good && i.owner.as_ref() == Some(business) && !empties(i))
         .map(|(_, i)| u64::from(i.qty))
         .sum();
     let have = held.saturating_add(u64::from(pending));
@@ -1031,15 +1128,17 @@ fn stock_changes(
 /// Startbestand beim Bevölkern (Entwurf 1.5): je Ware des Sortiments bis zum
 /// Zielbestand, verteilt auf die Auslagen, `CreateReason::Initial`, ohne
 /// Buchung (Startvermögen wie das Startguthaben). Ohne Auslage für eine Ware
-/// entsteht nichts.
+/// entsteht nichts. Den Pfandwert hält `DepositCounters::initial` fest.
 fn initial_stock(world: &mut World, business: &AccountId) {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(business).cloned() else {
         return;
     };
+    let machines = deposit_machines(world, &spec);
     for offer in &spec.def.assortment {
         let missing = business_shortfall(
             world.resource::<Items>(),
             business,
+            &machines,
             &offer.good,
             offer.target,
             0,
@@ -1057,6 +1156,11 @@ fn initial_stock(world: &mut World, business: &AccountId) {
         }
         let applied = world.resource_mut::<Items>().apply(&changes);
         debug_assert!(applied.is_ok(), "Startbestand abgelehnt: {applied:?}");
+        let deposit = world.resource::<GoodsCatalog>().unit_deposit(&offer.good);
+        let mut businesses = world.resource_mut::<Businesses>();
+        if let Some(state) = businesses.by_account.get_mut(business) {
+            state.counters.deposit.initial += deposit.times(missing);
+        }
     }
 }
 
@@ -1072,6 +1176,7 @@ fn place_orders(world: &mut World, now: SimTime) -> bool {
         let businesses = world.resource::<Businesses>();
         let items = world.resource::<Items>();
         for (account, spec) in catalog {
+            let machines = deposit_machines(world, spec);
             for offer in &spec.def.assortment {
                 let Supply::Delivery {
                     every_hours,
@@ -1090,7 +1195,14 @@ fn place_orders(world: &mut World, now: SimTime) -> bool {
                     continue;
                 }
                 let pending = businesses.pending_qty(account, &offer.good);
-                let qty = business_shortfall(items, account, &offer.good, offer.target, pending);
+                let qty = business_shortfall(
+                    items,
+                    account,
+                    &machines,
+                    &offer.good,
+                    offer.target,
+                    pending,
+                );
                 if qty > 0 {
                     orders.push(PendingDelivery {
                         due: now + u64::from(lead_minutes) * SimTime::TICKS_PER_MINUTE,
@@ -1111,17 +1223,18 @@ fn place_orders(world: &mut World, now: SimTime) -> bool {
 /// Lieferung einer fälligen Bestellung (Entwurf 1.5): verteilt auf die
 /// Auslagen (`CreateReason::Delivery`), prüft den Batch, bucht den
 /// Einkaufspreis an den Großhandel (nur einen positiven Betrag, K2) und
-/// übernimmt dann die Ware, wie der Abschluss in #49. Ohne Auslage oder
-/// Betrieb entfällt die Bestellung ohne Ware und Buchung. Markiert die Orte
-/// der Auslagen für `settle_queues`.
-fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
+/// übernimmt dann die Ware, wie der Abschluss in #49. Pfand ist eine eigene
+/// Buchung (Issue #79) und kein Wareneinkauf. Ohne Auslage oder Betrieb
+/// entfällt die Bestellung ohne Ware und Buchung. Markiert die Orte der
+/// Auslagen für `settle_queues`. `true`, wenn geliefert wurde.
+fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) -> bool {
     let Some(spec) = world
         .resource::<BusinessCatalog>()
         .0
         .get(&order.business)
         .cloned()
     else {
-        return;
+        return false;
     };
     let changes = stock_changes(
         world,
@@ -1132,19 +1245,39 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
         CreateReason::Delivery,
     );
     if changes.is_empty() {
-        return;
+        return false;
     }
     if let Err(err) = world.resource::<Items>().check(&changes) {
         debug_assert!(false, "Lieferung abgelehnt: {err}");
-        return;
+        return false;
     }
-    let unit = world
-        .resource::<GoodsCatalog>()
+    let catalog = world.resource::<GoodsCatalog>();
+    let unit = catalog
         .goods
         .get(&order.good)
         .map_or(Money::ZERO, |g| g.purchase_price);
-    let cost = Money::from_cents(unit.cents() * i64::from(order.qty));
-    if cost.is_positive() {
+    let cost = unit.times(order.qty);
+    let deposit = catalog.unit_deposit(&order.good).times(order.qty);
+    let (good, qty) = (order.good.clone(), order.qty);
+    let bookings = [
+        (
+            cost,
+            FlowCategory::Wholesale,
+            BookingPurpose::Wholesale {
+                good: good.clone(),
+                qty,
+            },
+        ),
+        (
+            deposit,
+            FlowCategory::Deposit,
+            BookingPurpose::DepositDelivery { good, qty },
+        ),
+    ];
+    for (amount, category, purpose) in bookings {
+        if !amount.is_positive() {
+            continue;
+        }
         let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
             let mut log = world.resource_mut::<Bookings>();
             post(
@@ -1152,19 +1285,16 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
                 &mut log,
                 now,
                 Party::Account(order.business.clone()),
-                Party::OutsideWorld(FlowCategory::Wholesale),
-                cost,
-                BookingPurpose::Wholesale {
-                    good: order.good.clone(),
-                    qty: order.qty,
-                },
+                Party::OutsideWorld(category),
+                amount,
+                purpose,
             )
         });
         // Betriebskonten dürfen ins Minus (Notiz 0019); scheitern kann die
         // Buchung nur an einem fehlenden Konto.
         if let Err(err) = booked {
             debug_assert!(false, "Lieferbuchung abgelehnt: {err}");
-            return;
+            return false;
         }
     }
     world
@@ -1180,8 +1310,156 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
         *c.delivered.entry(order.good.clone()).or_default() += u64::from(order.qty);
         c.deliveries += 1;
         c.purchase_cost += cost;
+        c.deposit.paid += deposit;
     }
     touch_displays(world, &changes);
+    true
+}
+
+/// Zählt das an der Kasse von `business` eingenommene Pfand (Issue #79).
+pub(crate) fn record_collected_deposit(world: &mut World, business: &AccountId, amount: Money) {
+    if !amount.is_positive() {
+        return;
+    }
+    let mut businesses = world.resource_mut::<Businesses>();
+    if let Some(state) = businesses.by_account.get_mut(business) {
+        state.counters.deposit.collected += amount;
+    }
+}
+
+/// Nach dem Abschluss einer Leergutrückgabe an `machine` (Issue #79): Zähler am
+/// Betrieb und Flag `full`, wenn nichts mehr hineinpasst. Der Pfandwert kommt aus
+/// den Posten, die im Automaten angekommen sind (`ids`), der Betrag aus der
+/// Buchung; nur so prüft `DepositBacked` etwas. Liefert den Pfandwert.
+pub(crate) fn record_returned_deposit(
+    world: &mut World,
+    machine: Entity,
+    plan: &crate::goods::GoodsPlan,
+    ids: &[ItemId],
+) -> Money {
+    let Some((business, _, paid_out)) = plan.payout.as_ref() else {
+        return Money::ZERO;
+    };
+    let Some(machine_id) = world.get::<SmartObject>(machine).map(|o| o.id) else {
+        return Money::ZERO;
+    };
+    let items = world.resource::<Items>();
+    let catalog = world.resource::<GoodsCatalog>();
+    let mut accepted = Money::ZERO;
+    let mut units: BTreeMap<String, u64> = BTreeMap::new();
+    for (change, id) in plan.changes.iter().zip(ids) {
+        if let ItemChange::Move { qty, to, .. } = change
+            && *to == (ItemLocation::InObject { object: machine_id })
+            && let Some(item) = items.get(*id)
+        {
+            accepted += catalog.unit_deposit(&item.good).times(*qty);
+            *units.entry(item.good.clone()).or_default() += u64::from(*qty);
+        }
+    }
+    let used = container_load(
+        items.in_object(machine_id).map(|(_, i)| (&*i.good, i.qty)),
+        catalog,
+    );
+    let full = crate::goods::loose::container_of(world, machine_id)
+        .is_some_and(|(_, def)| used >= def.volume);
+    let mut businesses = world.resource_mut::<Businesses>();
+    if let Some(state) = businesses.by_account.get_mut(business) {
+        let d = &mut state.counters.deposit;
+        d.accepted += accepted;
+        d.paid_out += *paid_out;
+        for (good, n) in units {
+            *d.returned_units.entry(good).or_default() += n;
+        }
+    }
+    if full && let Some(mut state) = world.get_mut::<ObjectState>(machine) {
+        state.set_flag(FULL_FLAG, true);
+    }
+    accepted
+}
+
+/// Der Großhandel nimmt mit einer Lieferung alles Leergut aus den Automaten des
+/// Betriebs mit und erstattet das Pfand in einer Buchung (Issue #79). Danach ist
+/// kein Automat mehr voll. Leere Automaten buchen nichts.
+fn pick_up_empties(world: &mut World, account: &AccountId, now: SimTime) {
+    let Some(spec) = world.resource::<BusinessCatalog>().0.get(account).cloned() else {
+        return;
+    };
+    let machines = deposit_machines(world, &spec);
+    let items = world.resource::<Items>();
+    let mut found: Vec<(ItemId, &Item)> = machines
+        .iter()
+        .flat_map(|&object| items.in_object(object))
+        .filter(|(_, i)| i.owner.as_ref() == Some(account))
+        .collect();
+    found.sort_unstable_by_key(|(id, _)| *id);
+    let catalog = world.resource::<GoodsCatalog>();
+    let refund: Money = found
+        .iter()
+        .map(|(_, i)| catalog.unit_deposit(&i.good).times(i.qty))
+        .sum();
+    let changes: Vec<ItemChange> = found
+        .iter()
+        .map(|&(item, _)| ItemChange::Depart {
+            item,
+            reason: DepartReason::Wholesale,
+        })
+        .collect();
+    if !changes.is_empty() {
+        if let Err(err) = items.check(&changes) {
+            debug_assert!(false, "Abholung abgelehnt: {err}");
+            return;
+        }
+        let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::OutsideWorld(FlowCategory::Deposit),
+                Party::Account(account.clone()),
+                refund,
+                BookingPurpose::DepositRefund,
+            )
+        });
+        if let Err(err) = booked {
+            debug_assert!(false, "Pfanderstattung abgelehnt: {err}");
+            return;
+        }
+        // Der Pfandwert zählt, was wirklich abging, nicht den gebuchten Betrag.
+        let before = wholesale_value(world);
+        world
+            .resource_mut::<Items>()
+            .apply(&changes)
+            .expect("Abholung vorher geprüft");
+        let picked_up = wholesale_value(world) - before;
+        let mut businesses = world.resource_mut::<Businesses>();
+        if let Some(state) = businesses.by_account.get_mut(account) {
+            state.counters.deposit.picked_up += picked_up;
+            state.counters.deposit.refunded += refund;
+        }
+    }
+    for machine in machines {
+        let Some(&entity) = world.resource::<ObjectIndex>().0.get(&machine) else {
+            continue;
+        };
+        if let Some(mut state) = world.get_mut::<ObjectState>(entity)
+            && state.flag(FULL_FLAG)
+        {
+            state.set_flag(FULL_FLAG, false);
+        }
+        crate::queues::touch_object(world, machine);
+    }
+}
+
+/// Pfandwert allen Leerguts, das je an den Großhandel ging (Warenzähler).
+fn wholesale_value(world: &World) -> Money {
+    let catalog = world.resource::<GoodsCatalog>();
+    let departed = &world.resource::<Items>().counters().departed;
+    departed
+        .iter()
+        .filter(|((_, reason), _)| *reason == DepartReason::Wholesale)
+        .map(|((good, _), &n)| Money(catalog.unit_deposit(good).cents() * n as i64))
+        .sum()
 }
 
 /// Produktionssicht des Betriebs `business` für die Waren aus
@@ -1195,6 +1473,7 @@ pub(crate) fn production_view(
 ) -> Option<crate::goods::ProductionView> {
     let spec = world.resource::<BusinessCatalog>().0.get(business)?;
     let items = world.resource::<Items>();
+    let machines = deposit_machines(world, spec);
     let mut shortfall = BTreeMap::new();
     let mut displays = BTreeMap::new();
     for effect in &interaction.effects {
@@ -1207,7 +1486,7 @@ pub(crate) fn production_view(
         let target = spec.def.offer(good).map_or(0, |o| o.target);
         shortfall.insert(
             good.clone(),
-            business_shortfall(items, business, good, target, 0),
+            business_shortfall(items, business, &machines, good, target, 0),
         );
         displays.insert(good.clone(), display_stocks(world, spec, business, good));
     }
@@ -1258,16 +1537,19 @@ pub(crate) fn touch_displays(world: &mut World, changes: &[ItemChange]) {
 
 /// Messung an jedem 5-Minuten-Takt (Entwurf 5.2): Hat ein Verkaufsraum des
 /// Betriebs gerade ein Fenster in Phase `Open` mit `opens <= now < closes`,
-/// zählen 5 Öffnungsminuten (Betrieb und Tag) und je Ware ohne Bestand in
-/// allen Auslagen 5 Ausverkauft-Minuten.
+/// zählen 5 Öffnungsminuten (Betrieb und Tag), je Ware ohne Bestand in
+/// allen Auslagen 5 Ausverkauft-Minuten und, wenn ein Pfandautomat voll ist,
+/// 5 Minuten „Automat voll“.
 fn measure(world: &mut World, now: SimTime) {
     const STEP: u64 = SimTime::NEEDS_PERIOD / SimTime::TICKS_PER_MINUTE;
     let today = now.day();
-    let mut updates: Vec<(AccountId, Vec<String>)> = Vec::new();
+    let mut updates: Vec<(AccountId, Vec<String>, bool)> = Vec::new();
     {
         let catalog = &world.resource::<BusinessCatalog>().0;
         let businesses = world.resource::<Businesses>();
         let items = world.resource::<Items>();
+        let by_place = &world.resource::<ObjectsByPlace>().0;
+        let object_catalog = world.resource::<ObjectCatalog>();
         for (account, spec) in catalog {
             let Some(plan) = businesses
                 .by_account
@@ -1276,32 +1558,44 @@ fn measure(world: &mut World, now: SimTime) {
             else {
                 continue;
             };
-            let open = plan.windows.values().flatten().any(|w| {
-                w.phase == WindowPhase::Open && w.window.opens <= now && now < w.window.closes
-            });
-            if !open {
+            if !plan.is_open(now) {
                 continue;
             }
-            let sold_out = spec
-                .def
-                .assortment
-                .iter()
-                .filter(|offer| {
-                    displays(world, spec, &offer.good)
-                        .into_iter()
-                        .all(|o| display_stock(items, o, account, &offer.good) == 0)
+            // Ein Gang über die Objekte für alle Angebote: Auslagen wie in
+            // [`displays`], Automaten wie in [`deposit_machines`].
+            let mut shelves: Vec<(&str, ObjectId)> = Vec::new();
+            let mut machine_full = false;
+            for &(object, entity) in spec.places.iter().filter_map(|p| by_place.get(p)).flatten() {
+                let def = (world.get::<SmartObject>(entity))
+                    .and_then(|o| object_catalog.objects.get(&o.type_id));
+                let ids = def.into_iter().flat_map(|d| &d.interactions);
+                for interaction in ids.filter_map(|id| object_catalog.interactions.get(id)) {
+                    let goods = interaction.effects.iter().filter_map(taken_good);
+                    shelves.extend(goods.map(|good| (good, object)));
+                    machine_full |= returns_deposit(interaction)
+                        && (world.get::<ObjectState>(entity)).is_some_and(|s| s.flag(FULL_FLAG));
+                }
+            }
+            let sold_out = (spec.def.assortment.iter())
+                .map(|offer| &offer.good)
+                .filter(|good| {
+                    (shelves.iter().filter(|(taken, _)| taken == good))
+                        .all(|&(_, o)| display_stock(items, o, account, good) == 0)
                 })
-                .map(|offer| offer.good.clone())
+                .cloned()
                 .collect();
-            updates.push((account.clone(), sold_out));
+            updates.push((account.clone(), sold_out, machine_full));
         }
     }
     let mut businesses = world.resource_mut::<Businesses>();
-    for (account, sold_out) in updates {
+    for (account, sold_out, machine_full) in updates {
         let Some(state) = businesses.by_account.get_mut(&account) else {
             continue;
         };
         state.counters.open_minutes += STEP;
+        if machine_full {
+            state.counters.deposit.full_minutes += STEP;
+        }
         if let Some(plan) = state.days.get_mut(&today) {
             plan.open_minutes += STEP;
         }
@@ -1320,61 +1614,73 @@ fn measure(world: &mut World, now: SimTime) {
 const WALK_IN_TICK_OF_DAY: u64 = 23 * SimTime::TICKS_PER_HOUR;
 
 /// Ein Posten in einer Auslage beim Abgang: ID, Menge, davon genommen.
-type Shelved = (city_core::ItemId, u32, u32);
+type Shelved = (ItemId, u32, u32);
+
+/// Bestand einer Ware in den Auslagen eines Betriebs, aus dem Laufkundschaft
+/// Stück für Stück nimmt: je Auslage (nach `ObjectId`) die Posten nach `ItemId`.
+struct Shelves(Vec<(ObjectId, Vec<Shelved>)>);
+
+impl Shelves {
+    fn new(world: &World, spec: &BusinessSpec, business: &AccountId, good: &str) -> Self {
+        let items = world.resource::<Items>();
+        let posts = |object| {
+            items
+                .in_object(object)
+                .filter(|(_, i)| {
+                    i.good == good
+                        && i.owner.as_ref() == Some(business)
+                        && i.status == ItemStatus::Owned
+                })
+                .map(|(id, i)| (id, i.qty, 0))
+                .collect()
+        };
+        let objects = displays(world, spec, good).into_iter();
+        Self(objects.map(|o| (o, posts(o))).collect())
+    }
+
+    /// Nimmt ein Stück aus der Auslage mit dem größten Bestand (Gleichstand:
+    /// kleinste `ObjectId`), darin aus dem Posten mit der kleinsten `ItemId`.
+    /// `None`: ausverkauft.
+    fn take(&mut self) -> Option<(ObjectId, ItemId)> {
+        let left =
+            |posts: &[Shelved]| -> u32 { posts.iter().map(|&(_, qty, taken)| qty - taken).sum() };
+        let (object, posts) = self
+            .0
+            .iter_mut()
+            .filter(|(_, posts)| left(posts) > 0)
+            .max_by_key(|(object, posts)| (left(posts), std::cmp::Reverse(*object)))?;
+        let post = posts
+            .iter_mut()
+            .find(|(_, qty, taken)| taken < qty)
+            .expect("Auslage hat Bestand");
+        post.2 += 1;
+        Some((*object, post.0))
+    }
+}
 
 /// Rein bis auf das Lesen der Welt: pauschaler Abgang je Ware aus
-/// `units` (höchstens der Bestand). Stück für Stück aus der Auslage mit dem
-/// größten Bestand (Gleichstand: kleinste `ObjectId`), darin aus dem Posten
-/// mit der kleinsten `ItemId`. Ganze Posten gehen als `Depart`, Teile als
-/// `DepartPart`, beide mit `DepartReason::WalkIn`. Liefert die Änderungen,
-/// die Stück je Ware und die berührten Auslagen.
+/// `units` (höchstens der Bestand), gewählt von [`Shelves::take`]. Ganze Posten
+/// gehen als `Depart`, Teile als `DepartPart`, beide mit
+/// `DepartReason::WalkIn`. Liefert die Änderungen, die Stück je Ware und die
+/// berührten Auslagen.
 fn walk_in_changes(
     world: &World,
     spec: &BusinessSpec,
     business: &AccountId,
 ) -> (Vec<ItemChange>, BTreeMap<String, u32>, BTreeSet<ObjectId>) {
-    use crate::goods::DepartReason;
-    let items = world.resource::<Items>();
     let mut changes = Vec::new();
     let mut units = BTreeMap::new();
     let mut touched = BTreeSet::new();
     for (good, &want) in &spec.walk_in.units {
-        // Je Auslage die Posten (nach `ItemId`) mit verbleibender Menge.
-        let mut shelves: Vec<(ObjectId, Vec<Shelved>)> = displays(world, spec, good)
-            .into_iter()
-            .map(|object| {
-                let posts = items
-                    .in_object(object)
-                    .filter(|(_, i)| {
-                        &i.good == good
-                            && i.owner.as_ref() == Some(business)
-                            && i.status == ItemStatus::Owned
-                    })
-                    .map(|(id, i)| (id, i.qty, 0))
-                    .collect();
-                (object, posts)
-            })
-            .collect();
-        let left =
-            |posts: &[Shelved]| -> u32 { posts.iter().map(|&(_, qty, taken)| qty - taken).sum() };
+        let mut shelves = Shelves::new(world, spec, business, good);
         let mut taken_total = 0;
-        while taken_total < want {
-            let Some((object, posts)) = shelves
-                .iter_mut()
-                .filter(|(_, posts)| left(posts) > 0)
-                .max_by_key(|(object, posts)| (left(posts), std::cmp::Reverse(*object)))
-            else {
-                break;
-            };
-            let post = posts
-                .iter_mut()
-                .find(|(_, qty, taken)| taken < qty)
-                .expect("Auslage hat Bestand");
-            post.2 += 1;
-            touched.insert(*object);
+        while taken_total < want
+            && let Some((object, _)) = shelves.take()
+        {
+            touched.insert(object);
             taken_total += 1;
         }
-        for (_, posts) in &shelves {
+        for (_, posts) in &shelves.0 {
             for &(item, qty, taken) in posts.iter().filter(|p| p.2 > 0) {
                 changes.push(if taken == qty {
                     ItemChange::Depart {
@@ -2122,9 +2428,10 @@ fn release_closing_windows(world: &mut World, now: SimTime) -> bool {
 /// Haltepunkte sind; so sind voller Lauf und Ereignissprung gleich.
 ///
 /// In dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit, Betrieb,
-/// Ware), der Ruf bei Schichtbeginn, das Halten des Personals ab dem letzten
-/// Einlass, der Ladenschluss (Fenster `Open` → `Closing` bei `closes`), zur
-/// vollen Stunde die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
+/// Ware) samt Abholung des Leerguts, der Ruf bei Schichtbeginn, das Halten des
+/// Personals ab dem letzten Einlass, der Ladenschluss (Fenster `Open` →
+/// `Closing` bei `closes`), zur vollen Stunde die Getränke der Laufkundschaft
+/// und die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
 /// Ausverkauft-Minuten, die Freigabe (`Closing` → `Done`), um 23:00 die
 /// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen.
 /// Jeder Schritt läuft über alle Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab
@@ -2166,8 +2473,15 @@ pub fn business_tick(world: &mut World) {
         }
         due
     };
+    let mut supplied: BTreeSet<AccountId> = BTreeSet::new();
     for order in &arrived {
-        deliver(world, order, now);
+        if deliver(world, order, now) {
+            supplied.insert(order.business.clone());
+        }
+    }
+    // Jede Lieferung nimmt das Leergut mit, je Betrieb einmal.
+    for account in &supplied {
+        pick_up_empties(world, account, now);
     }
     changed |= !arrived.is_empty();
     // Schichtbeginne: Ruf für Anwesende (Schritt 2).
@@ -2176,8 +2490,10 @@ pub fn business_tick(world: &mut World) {
     changed |= hold_staff(world, now, five_minutes);
     // Ladenschluss je Fenster (Schritt 4).
     changed |= close_due_windows(world, now);
-    // Bestellungen zur vollen Stunde (Schritt 5).
+    // Zur vollen Stunde die Getränke der Laufkundschaft und danach die
+    // Bestellungen (Schritt 5).
     if now.is_aligned(SimTime::TICKS_PER_HOUR) {
+        drinks::walk_in_drinks(world, now);
         changed |= place_orders(world, now);
     }
     // Öffnungs- und Ausverkauft-Minuten (Schritt 6).
@@ -2221,6 +2537,10 @@ pub fn business_tick(world: &mut World) {
 
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod deposit_machine_tests;
+#[cfg(test)]
+mod deposit_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

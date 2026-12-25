@@ -1,0 +1,23 @@
+# Schraubenschlüssel, liegend (props/tools/wrench.glb)
+# Kaltmiete Basic Asset – Maulschlüssel (0,05×0,22×0,015 m), Boden bei z = 0.
+# Ausrichtung: Griff zeigt nach -Y, Maul/Arbeitsende nach +Y.
+
+# Schaft (Griffseite -Y, leicht abgerundetes Ende)
+_shaft = box(0.020, 0.175, 0.009, z0=0.003)
+  | bevel(vertical, 0.005, segs=1)
+  | move(0, -0.022, 0)
+
+# Griffende hinten (-Y) etwas breiter für klaren Schwerpunkt
+_butt = cyl(0.014, 0.011, segs=12, z0=0.002, at=(0, -0.096, 0))
+
+# Kräftiges Maul vorne (+Y, Breite ~0,05 m, Höhe 0,015 m) mit ausgeschnittenem Schlitz
+_head_raw = cyl(0.025, 0.015, segs=14, z0=0, at=(0, 0, 0))
+_jaw_cut = box(0.021, 0.036, 0.030, at=(0, 0.020, 0.0075))
+_head = (_head_raw | cut(_jaw_cut))
+  | rot(0, 0, -15)
+  | move(0, 0.085, 0)
+
+wrench = union([_shaft, _butt, _head])
+  | align_z0(0)
+  | smooth(30)
+  | mat("steel_chrome", color=(0.76, 0.78, 0.81), metallic=0.90, roughness=0.26)

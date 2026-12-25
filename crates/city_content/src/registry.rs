@@ -218,7 +218,7 @@ impl Registry {
                 id: good.id,
             });
         }
-        self.goods.insert(good.id.clone(), good);
+        self.goods.insert(good.id.clone(), good.with_deposit_tag());
         Ok(())
     }
 
@@ -583,6 +583,9 @@ impl Registry {
         for error in self.balance.player.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
+        for error in crate::balance::choices::findings(&self.balance.choices) {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
 
         const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
@@ -608,6 +611,9 @@ impl Registry {
                     invalid("Interaktion muss mindestens einen Akteur-Slot definieren".into()),
                 );
             }
+            check_or_slots(interaction, &mut |reason| {
+                issues.push(Rule::Slots, INTERACTIONS, invalid(reason));
+            });
             if interaction.modes.is_empty() {
                 issues.push(
                     Rule::Schema,
@@ -760,16 +766,26 @@ impl Registry {
                     continue;
                 };
                 for actor in &interaction.actors {
-                    if !slot_ids.contains(actor.slot.as_str()) {
+                    let binding = object.slot(&actor.slot).map(|s| s.binding);
+                    for slot in actor.slots() {
+                        let reason = match object.slot(slot) {
+                            None => format!(
+                                "fehlender Slot `{slot}` für Interaktion `{}`",
+                                interaction.id
+                            ),
+                            Some(s) if binding.is_some_and(|b| b != s.binding) => format!(
+                                "Ausweich-Slot `{slot}` für Interaktion `{}` hat eine andere \
+                                 Bindung als `{}`",
+                                interaction.id, actor.slot
+                            ),
+                            Some(_) => continue,
+                        };
                         issues.push(
                             Rule::Slots,
                             OBJECTS,
                             ContentError::Invalid {
                                 id: object.id.clone(),
-                                reason: format!(
-                                    "fehlender Slot `{}` für Interaktion `{}`",
-                                    actor.slot, interaction.id
-                                ),
+                                reason,
                             },
                         );
                     }
@@ -779,8 +795,29 @@ impl Registry {
     }
 }
 
+/// Ausweich-Slots ([`crate::Actor::or_slots`]): nur bei genau einem Akteur, ohne
+/// Wiederholung.
+fn check_or_slots(interaction: &Interaction, push: &mut dyn FnMut(String)) {
+    let actors = &interaction.actors;
+    if actors.len() != 1 && actors.iter().any(|a| !a.or_slots.is_empty()) {
+        push("`or_slots` nur bei genau einem Akteur".into());
+    }
+    for actor in actors {
+        let mut seen = BTreeSet::new();
+        for slot in actor.slots() {
+            if !seen.insert(slot) {
+                push(format!("Slot `{slot}` steht mehrfach beim selben Akteur"));
+            }
+        }
+    }
+}
+
 /// Objekt-Tag einer Heizquelle (Raumklima 2.7, Validator-Regel 4).
 pub const HEATING_TAG: &str = "heating";
+
+/// Objekt-Tag eines Außenbereichs (Issue #79): höchstens eines je Außenzone,
+/// nur in Zonen mit Zugang `Public`; geprüft im `validator`.
+pub const PUBLIC_OUTDOOR_TAG: &str = "public_outdoor";
 
 /// Eine Heizquelle (Objekt-Tag [`HEATING_TAG`]) braucht die Zustandsfelder
 /// `on` (`Bool`) und `target_temp` (`Float`, 5–30 °C); das Raumklima liest
@@ -1498,13 +1535,30 @@ mod tests {
     fn loads_repository_content_with_all_mvp_roles() {
         let registry = Registry::load_dir(content_dir()).expect("Content muss gültig sein");
         assert!(registry.needs.contains_key("hunger"));
-        for role_id in ["baker", "shopkeeper", "commuter", "retiree", "unemployed"] {
+        for role_id in [
+            "baker",
+            "shopkeeper",
+            "commuter",
+            "retiree",
+            "unemployed",
+            "bottle_collector",
+        ] {
             assert!(
                 registry.roles.contains_key(role_id),
                 "erwartete Rolle `{role_id}` fehlt"
             );
         }
         assert_eq!(registry.roles["retiree"].age_range, (66, 88));
+        // Aus einem Arbeitslosen wird im Szenario dieselbe Person als Sammler.
+        assert_eq!(
+            registry.roles["bottle_collector"].age_range,
+            registry.roles["unemployed"].age_range
+        );
+        let free: Vec<&str> = (registry.roles.values())
+            .filter(|r| !r.fixed_hours)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(free, ["bottle_collector"]);
         let names = registry.names.as_ref().expect("names.ron fehlt");
         assert!(names.female.len() >= 30 && names.male.len() >= 30);
         // Sonntag: nur Bäcker hat Schicht.
@@ -1578,12 +1632,14 @@ mod tests {
             id: "broken_role".into(),
             name: "Fehler".into(),
             workplace_kind: None,
+            workplace_place: None,
             shifts: vec![ShiftDef {
                 days: vec![Weekday::Monday, Weekday::Monday],
                 start_minute: 480,
                 end_minute: 960,
                 jitter_minutes: 10,
             }],
+            fixed_hours: true,
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
@@ -1633,7 +1689,7 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange) haben keine.
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();
@@ -1647,7 +1703,7 @@ mod tests {
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 18);
+        assert_eq!(with, 21);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1656,11 +1712,13 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 18] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 21] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
         ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
+        ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
+        ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
         (
             "food_bank_counter",
@@ -1677,6 +1735,7 @@ mod tests {
         ("stove", [-0.3, 0.3, -0.3, 0.3557, 0.9095]),
         ("toilet", [-0.2, 0.2, -0.28, 0.3001, 0.836]),
         ("tram_stop", [-1.675, 1.675, -0.815, 0.815, 2.485]),
+        ("trash_bin", [-0.305, 0.305, -0.3906, 0.361, 1.057]),
         ("tv", [-0.59, 0.59, -0.21, 0.24, 1.13]),
     ];
 
@@ -1867,6 +1926,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "missing_slot".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![],
@@ -1877,6 +1937,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         })
         .unwrap();
         reg.insert_object(ObjectType {
@@ -1901,6 +1962,61 @@ mod tests {
         ));
     }
 
+    /// `or_slots` (Issue #79): je Fehler eine Meldung mit Interaktion oder Typ.
+    #[test]
+    fn checks_alternative_slots() {
+        use crate::objects::SlotBinding;
+        type Break = fn(&mut Registry);
+        fn actors(reg: &mut Registry) -> &mut Vec<Actor> {
+            &mut reg.interactions.get_mut("trash_bin.search").unwrap().actors
+        }
+        fn add_slot(reg: &mut Registry, id: &str, binding: SlotBinding) {
+            let bin = reg.objects.get_mut("trash_bin").unwrap();
+            let mut slot = bin.slots[0].clone();
+            slot.id = id.into();
+            slot.binding = binding;
+            bin.slots.push(slot);
+        }
+        let result = |break_it: Break| {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            break_it(&mut reg);
+            reg.validate().map_err(|e| e.to_string())
+        };
+        let good = result(|reg| {
+            add_slot(reg, "left", SlotBinding::Any);
+            actors(reg)[0].or_slots = vec!["left".into()];
+        });
+        assert_eq!(good, Ok(()));
+        let cases: [(Break, &str); 4] = [
+            (
+                |reg| actors(reg)[0].or_slots = vec!["left".into()],
+                "fehlender Slot `left` für Interaktion `trash_bin.search`",
+            ),
+            (
+                |reg| {
+                    add_slot(reg, "left", SlotBinding::Staff);
+                    actors(reg)[0].or_slots = vec!["left".into()];
+                },
+                "Ausweich-Slot `left` für Interaktion `trash_bin.search` hat eine andere Bindung",
+            ),
+            (
+                |reg| actors(reg)[0].or_slots = vec!["use".into()],
+                "Slot `use` steht mehrfach",
+            ),
+            (
+                |reg| {
+                    let pay = reg.interactions.get_mut("checkout.pay").unwrap();
+                    pay.actors[0].or_slots = vec!["staff".into()];
+                },
+                "`or_slots` nur bei genau einem Akteur",
+            ),
+        ];
+        for (break_it, text) in cases {
+            let message = result(break_it).unwrap_err();
+            assert!(message.contains(text), "{text}: {message}");
+        }
+    }
+
     #[test]
     fn rejects_interaction_without_actors_and_invalid_set_condition() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -1917,6 +2033,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         })
         .unwrap();
         assert!(reg.validate().is_err());
@@ -1928,6 +2045,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "use".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![],
@@ -1942,6 +2060,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         })
         .unwrap();
         assert!(reg2.validate().is_err());
@@ -1959,6 +2078,7 @@ mod tests {
             tags: vec![],
             actors: vec![Actor {
                 slot: "use".into(),
+                or_slots: Vec::new(),
                 animation: String::new(),
             }],
             conditions: vec![Condition::MoneyAtLeast(Money(min))],
@@ -1973,6 +2093,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            per_item: None,
         };
         let household = MoneyParty::ActorHousehold;
         let business = MoneyParty::ObjectBusiness;

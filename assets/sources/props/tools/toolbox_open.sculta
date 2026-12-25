@@ -1,0 +1,107 @@
+# Offener Werkzeugkasten mit Werkzeug (props/tools/toolbox_open.glb)
+# Kaltmiete Basic Asset – Offener roter Stahlblech-Werkzeugkasten (0,45×0,25×0,30 m), Boden bei z = 0.
+# Passt in Farben und Form zum vorhandenen tools/toolbox.glb.
+# Ausrichtung: -Y ist Vorderseite mit Schnallen (+Z in glTF), +Y ist Scharnierseite (-Z in glTF).
+
+w = 0.435
+d = 0.175
+body_h = 0.110
+lid_z = 0.116
+
+# Werkzeuge werden zuerst im lokalen Ursprung zusammengesetzt und erst dann als Ganzes gedreht/platziert
+# Hammer (Stiel in rubber_dark, Kopf in chrome)
+_hammer_grip_loc = cyl(0.011, 0.170, segs=8, at=(0, 0, 0))
+_hammer_head_loc = box(0.026, 0.082, 0.026, at=(0, 0, 0.082))
+
+_hammer_grip = _hammer_grip_loc | rot(10, -56, 8) | move(-0.085, 0.008, 0.095)
+_hammer_head = _hammer_head_loc | rot(10, -56, 8) | move(-0.085, 0.008, 0.095)
+
+# Schraubendreher (Griff in tool_red, Klinge in chrome)
+_sd_handle_loc = cyl(0.013, 0.090, segs=8, at=(0, 0, -0.045))
+_sd_blade_loc = cyl(0.004, 0.100, segs=8, at=(0, 0, 0.048))
+
+_sd_handle = _sd_handle_loc | rot(-18, 42, -10) | move(0.075, -0.022, 0.125)
+_sd_blade = _sd_blade_loc | rot(-18, 42, -10) | move(0.075, -0.022, 0.125)
+
+# Schraubenschlüssel komplett in chrome (Schaft + Maul fest verbunden)
+_wrench_loc = union([
+    box(0.016, 0.165, 0.009, at=(0, 0, 0)),
+    cyl(0.011, 0.010, segs=8, at=(0, -0.080, 0)),
+    cyl(0.020, 0.010, segs=8, at=(0,  0.080, 0)),
+])
+_wrench = _wrench_loc | rot(-14, 18, 72) | move(0.015, 0.028, 0.108)
+
+# Vier Gummipuffer an den Bodenecken (Boden bei z = 0)
+_pad = box(0.032, 0.032, 0.008, z0=0)
+_pads = [
+    _pad | move(-w/2 + 0.028, -d/2 + 0.026, 0),
+    _pad | move( w/2 - 0.028, -d/2 + 0.026, 0),
+    _pad | move(-w/2 + 0.028,  d/2 - 0.026, 0),
+    _pad | move( w/2 - 0.028,  d/2 - 0.026, 0),
+]
+
+rubber_parts = union(_pads + [_hammer_grip])
+  | align_z0(0)
+  | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.80)
+
+# Hohler unterer Stahlblechkasten mit zwei Sicken (Verstärkungsrippen wie toolbox.sculta)
+_tray_outer = box(w, d, body_h, z0=0.006)
+  | bevel(vertical, 0.008, segs=1)
+_tray_inner = box(w - 0.020, d - 0.020, body_h, z0=0.016)
+_tray = _tray_outer | cut(_tray_inner)
+
+_rib_1 = box(w + 0.006, d + 0.006, 0.009, at=(0, 0, 0.038)) | bevel(vertical, 0.008, segs=1)
+_rib_2 = box(w + 0.006, d + 0.006, 0.009, at=(0, 0, 0.080)) | bevel(vertical, 0.008, segs=1)
+_rib_cut = box(w - 0.020, d - 0.020, body_h + 0.02, z0=0.016)
+_ribs = union([_rib_1, _rib_2]) | cut(_rib_cut)
+
+# Aufgeklappter Deckel hinten (+Y), ca. 90° nach oben geöffnet, mit geschlossener Rückwand!
+_lid_rim = box(w + 0.010, d + 0.010, 0.020, z0=0)
+_lid_crown = box(w - 0.024, d - 0.026, 0.022, z0=0.016)
+_lid_outer = union([_lid_rim, _lid_crown])
+# Nur die Innenseite flach ausfräsen (lässt 16 mm Deckelrückwand vollständig geschlossen)
+_lid_inner = box(w - 0.024, d - 0.024, 0.026, z0=-0.010)
+_lid_shell = (_lid_outer | cut(_lid_inner))
+  | move(0, -d/2, 0)
+  | rot(-90, 0, 0)
+  | move(0, d/2 - 0.002, lid_z - 0.002)
+
+# Trennwand innen
+_divider = box(w - 0.022, 0.008, 0.056, z0=0.018) | move(0, 0.012, 0)
+
+toolbox_red = union([_tray, _ribs, _lid_shell, _divider, _sd_handle])
+  | mat("tool_red", color=(0.74, 0.14, 0.13), metallic=0.45, roughness=0.34)
+
+# Chrom-Beschläge: Schnallenunterteile vorn, Scharniere hinten, Seitenbügel, Griffhalterungen, Werkzeuge
+def latch_base(x_pos) = union([
+    box(0.030, 0.010, 0.030, at=(x_pos, -d/2 - 0.005, lid_z - 0.020)),
+    box(0.024, 0.012, 0.036, at=(x_pos, -d/2 - 0.012, lid_z - 0.004)),
+])
+
+_hinges = [
+    cyl(0.006, 0.038, segs=8, axis=x, at=(-0.13, d/2 + 0.002, lid_z)),
+    cyl(0.006, 0.038, segs=8, axis=x, at=( 0.13, d/2 + 0.002, lid_z)),
+]
+
+# Seitliche Tragebügel (-X / +X)
+_side_l = box(0.009, 0.070, 0.016, at=(-w/2 - 0.004, 0, 0.062))
+_side_r = box(0.009, 0.070, 0.016, at=( w/2 + 0.004, 0, 0.062))
+
+# Obere Griffhalterungen fest auf der geschlossenen Deckelrückwand (+Y)
+_top_bracket_l = box(0.020, 0.026, 0.022, at=(-0.090, d/2 + 0.042, lid_z + d/2))
+_top_bracket_r = box(0.020, 0.026, 0.022, at=( 0.090, d/2 + 0.042, lid_z + d/2))
+_top_bar = cyl(0.006, 0.200, segs=8, axis=x, at=(0, d/2 + 0.052, lid_z + d/2))
+
+hardware = union([
+    latch_base(-0.125),
+    latch_base( 0.125),
+    _side_l, _side_r,
+    _top_bracket_l, _top_bracket_r, _top_bar,
+    _hammer_head, _sd_blade, _wrench,
+] + _hinges)
+  | smooth(30)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.20)
+
+# Schwarzer Tragegriff außen am aufgeklappten Deckel (passend zu toolbox.sculta)
+top_grip = cyl(0.013, 0.120, segs=12, axis=x, at=(0, d/2 + 0.052, lid_z + d/2))
+  | mat("handle_dark", color=(0.14, 0.15, 0.16), roughness=0.68)

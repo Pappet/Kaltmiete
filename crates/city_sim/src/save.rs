@@ -18,7 +18,7 @@ mod relink;
 
 pub use content::{Correction, LoadReport};
 
-use crate::ai::{DecisionLog, KnownPlaces, Location, Personality, PlaceIndex};
+use crate::ai::{DecisionLog, KnownPlaces, Location, Personality, PlaceIndex, VisitedPlaces};
 use crate::body::Body;
 use crate::business::{Businesses, build_tick};
 use crate::climate::{ClimateExposure, RoomClimate};
@@ -29,7 +29,9 @@ use crate::determinism::{agent_rng, object_rng};
 use crate::economy::{AccountDirectory, BenefitStats, Ledger, StandingOrders, plan_accounts};
 use crate::events::{Call, CallKey, Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks};
-use crate::goods::{BusinessStaff, CarryCapacity, GoodsCounters, Item, ItemRules, Items};
+use crate::goods::{
+    BusinessStaff, CarryCapacity, GoodsCounters, Item, ItemClaims, ItemRules, Items,
+};
 use crate::household::HouseholdChores;
 use crate::intents::{IntentQueue, SimInputs};
 use crate::joint::{Joint, JointKey, Joints};
@@ -86,6 +88,8 @@ pub struct SimState {
     wake_counter: u64,
     place_locks: PlaceLocks,
     reservations: BTreeMap<AgentId, Reservation>,
+    #[serde(default)]
+    claims: ItemClaims,
     queues: BTreeMap<ObjectId, QueueState>,
     joints: BTreeMap<JointKey, Joint>,
     calls: BTreeMap<CallKey, Call>,
@@ -172,6 +176,9 @@ struct SavedAgent {
     plans: Option<DayPlans>,
     location: Option<Location>,
     known: Option<KnownPlaces>,
+    /// Fehlt in Ständen von vor dem Flaschensammler.
+    #[serde(default)]
+    visited: Option<VisitedPlaces>,
     identity: Option<Identity>,
     household: Option<HouseholdMember>,
     task: Option<CurrentTask>,
@@ -251,6 +258,7 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         plans: copy(world, entity),
         location: copy(world, entity),
         known: copy(world, entity),
+        visited: copy(world, entity),
         identity: copy(world, entity),
         household: copy(world, entity),
         task: copy(world, entity),
@@ -412,6 +420,7 @@ impl SimWorld {
             wake_counter: world.resource::<WakeCounter>().0,
             place_locks: world.resource::<PlaceLocks>().clone(),
             reservations: world.resource::<Reservations>().saved(),
+            claims: world.resource::<ItemClaims>().clone(),
             queues: world.resource::<Queues>().saved(),
             joints: world.resource::<Joints>().saved(),
             calls: world.resource::<Calls>().saved(),
@@ -473,6 +482,12 @@ impl SimWorld {
             report.corrections.push(Correction::BodiesDropped { count });
         }
         content::correct(&mut sim, registry, &definitions, &mut report);
+        // Wessen Definition sich geändert hat, der hat eben abgebrochen; was noch
+        // abweicht, stand schon so im Stand.
+        let claims = crate::goods::claims::mismatched_claims(sim.world());
+        if !claims.is_empty() {
+            return Err(RestoreError::Corrupt(claims.join("; ")));
+        }
         // Erst jetzt: Ware in verschwundenen Objekten ist abgegangen, und die
         // Tasche hängt an der Rolle des Agenten.
         let mut misfits = crate::goods::misfitting_items(sim.world());
@@ -558,6 +573,7 @@ fn fill(
         wake_counter,
         place_locks,
         reservations,
+        claims,
         queues,
         joints,
         calls,
@@ -618,6 +634,7 @@ fn fill(
     world.insert_resource(WakeCounter(wake_counter));
     world.insert_resource(place_locks);
     world.insert_resource(Reservations::restored(reservations));
+    world.insert_resource(claims);
     world.insert_resource(Queues::restored(queues));
     world.insert_resource(Joints::restored(joints));
     world.insert_resource(Calls::restored(calls));
@@ -741,6 +758,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         plans,
         location,
         known,
+        visited,
         identity,
         household,
         task,
@@ -794,6 +812,8 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
     put(&mut entity, plans);
     put(&mut entity, location);
     put(&mut entity, known);
+    // Leer nur, wenn der Content alle besuchten Orte vergessen hat.
+    put(&mut entity, visited.filter(|v| !v.0.is_empty()));
     put(&mut entity, identity);
     put(&mut entity, household);
     put(&mut entity, task);

@@ -1,0 +1,46 @@
+# Teller mit warmem Essen (props/clutter/plate_meal.glb)
+# Kaltmiete Basic Asset – Essteller mit warmer Mahlzeit (0,24×0,24×0,05 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF).
+
+# Flacher Keramik-Essteller (Standring bei z = 0, Ø 24 cm, Randhöhe 2,4 cm)
+plate = revolve([
+    (0.062, 0.000),
+    (0.070, 0.000),
+    (0.092, 0.006),
+    (0.118, 0.019),
+    (0.120, 0.022),
+    (0.118, 0.024),
+    (0.112, 0.024),
+    (0.084, 0.013),
+    (0.068, 0.009),
+    (0.000, 0.009),
+], segs=20)
+  | smooth(45)
+  | mat("ceramic_white", color=(0.94, 0.93, 0.90), roughness=0.18)
+
+# Warme Beilage (Kartoffelpüree-Hügel hinten links, Höhe bis ~0,049 m)
+_mash_main = box(0.105, 0.092, 0.040, z0=0.009)
+  | bevel(vertical, 0.028, segs=2)
+  | bevel(top_rim, 0.018, segs=2)
+  | rot(0, 0, -14)
+  | move(-0.028, 0.024, 0)
+_mash_side = box(0.066, 0.058, 0.032, z0=0.009)
+  | bevel(vertical, 0.018, segs=1)
+  | bevel(top_rim, 0.012, segs=1)
+  | move(0.034, 0.028, 0)
+
+meal_side = union([_mash_main, _mash_side])
+  | smooth(40)
+  | mat("meal_potato", color=(0.86, 0.72, 0.40), roughness=0.78)
+
+# Gebratenes Hauptgericht mit Bratensoße vorn
+_gravy = cyl(0.062, 0.006, segs=14, z0=0.009, at=(0.008, -0.024, 0))
+_patty = box(0.096, 0.056, 0.026, z0=0.012)
+  | bevel(vertical, 0.016, segs=1)
+  | bevel(top_rim, 0.008, segs=1)
+  | rot(0, 0, 12)
+  | move(0.014, -0.026, 0)
+
+meal_main = union([_gravy, _patty])
+  | smooth(35)
+  | mat("meal_roast", color=(0.54, 0.30, 0.16), roughness=0.62)

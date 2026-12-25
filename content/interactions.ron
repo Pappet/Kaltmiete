@@ -6,6 +6,7 @@
 // unbezahlte Ware aus einer Auslage, `checkout.pay` bezahlt sie an der Kasse,
 // `pantry.store` lagert eigene Ware ein, `food.eat` und `food.eat_out` essen
 // sie. Der Bedürfnisgewinn beim Essen kommt aus dem Warentyp (`goods.ron`).
+// `deposit.return` gibt Leergut zurück (Issue #79, Notiz 0046).
 InteractionsFile(
     interactions: [
         Interaction(
@@ -352,6 +353,59 @@ InteractionsFile(
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
+        // Getränke mit Pfand (Issue #79, Notiz 0046). Nur Bewohner: Der Spieler
+        // kann noch nichts trinken oder ablegen, eine volle Flasche belegte seine
+        // Tasche für immer.
+        Interaction(
+            id: "goods.take_beer",
+            name: "Bier aus dem Kühlschrank nehmen",
+            tags: ["goods.take_beer"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("beer") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_lemonade",
+            name: "Limonade aus dem Kühlschrank nehmen",
+            tags: ["goods.take_lemonade"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("lemonade") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_water",
+            name: "Wasser aus dem Kühlschrank nehmen",
+            tags: ["goods.take_water"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("water") ],
+            advertises: {},
+        ),
+        // Der leere Kasten ist nur Ware für die Laufkundschaft; kein Task nimmt
+        // ihn. Die Interaktion weist die Auslage nach, wie bei Werkzeug.
+        Interaction(
+            id: "goods.take_beer_crate",
+            name: "Leeren Kasten nehmen",
+            tags: ["goods.take_beer_crate"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("beer_crate_empty") ],
+            advertises: {},
+        ),
         // Zutaten für den Haushalt aus dem Regal nehmen (Issue #52). Menge
         // aus dem Bedarf des Haushalts bis zum Ziel der Aufgabe, höchstens 12
         // je Mitglied, so viel der Posten hat und die Kasse bezahlen kann.
@@ -404,6 +458,56 @@ InteractionsFile(
             interruptible: Priority(90),
             effects: [ PayForGoods, ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
+        ),
+        // Leergut am Pfandautomaten (Issue #79, Notiz 0046): alles Eigene mit
+        // Pfand, das noch hineinpasst; `per_item` je Stück kommt zur Dauer dazu.
+        // Kein impliziter Kandidat wie alle Waren-Wechsel.
+        Interaction(
+            id: "deposit.return",
+            name: "Leergut zurückgeben",
+            tags: ["deposit.return"],
+            actors: [ Actor(slot: "use", animation: "put_down") ],
+            conditions: [ NotObjectFlag("broken"), NotObjectFlag("full"), InventoryHasTag("deposit") ],
+            duration: Range(Seconds(8), Seconds(15)),
+            per_item: Some(Seconds(4)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ ReturnDeposit ],
+            advertises: {},
+        ),
+        // Herrenloses Leergut aus dem Mülleimer (Issue #79, Notiz 0046), so viel
+        // der Akteur tragen kann; ein Abbruch bringt den Anteil bis dahin.
+        // Nur für den Spieler: Der Flaschensammler leert Mülleimer mit seiner
+        // Runde (`area.collect_deposit`).
+        Interaction(
+            id: "trash_bin.search",
+            name: "Mülleimer durchsuchen",
+            tags: ["trash_bin.search"],
+            actors: [ Actor(slot: "use", animation: "search_bin") ],
+            conditions: [ CarryFree(volume: 1) ],
+            duration: Range(Seconds(20), Seconds(40)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ CollectDeposit(from: Container) ],
+            advertises: {},
+        ),
+        // Herrenloses Leergut einer ganzen Außenzone (Issue #79): was lose liegt
+        // und was in ihren Mülleimern steckt. Geht auch vergeblich; der Weg
+        // zählt trotzdem. Zwei Personen können zugleich sammeln (`or_slots`),
+        // jede nur ihre Stücke. Bewohner tun es nur im Task
+        // `deposit.collect_round`.
+        Interaction(
+            id: "area.collect_deposit",
+            name: "Pfand sammeln",
+            tags: ["area.collect_deposit"],
+            actors: [ Actor(slot: "a", or_slots: ["b"], animation: "search_ground") ],
+            conditions: [ CarryFree(volume: 1) ],
+            duration: Range(Seconds(60), Seconds(120)),
+            per_item: Some(Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ CollectDeposit(from: Place) ],
+            advertises: {},
         ),
         // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der
         // Tasche in den Kühlschrank.

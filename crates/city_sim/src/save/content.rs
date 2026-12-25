@@ -20,7 +20,7 @@ use crate::determinism::{fingerprint, object_rng};
 use crate::economy::{AccountId, Ledger, plan_accounts};
 use crate::events::{CallKey, Calls, Inbox, Interrupted, withdraw};
 use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
-use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemStatus, Items};
+use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemClaims, ItemStatus, Items};
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::{Joints, leave_joint};
 use crate::maintenance::{
@@ -476,6 +476,13 @@ pub(super) fn correct(
     }
     for (id, entity, task) in users {
         crate::craft::release_before_abort(world, id, now);
+        // Aus einem Behälter, den es nicht mehr gibt, nimmt der Abbruch nichts.
+        let gone = world
+            .get::<ActiveInteraction>(entity)
+            .is_some_and(|active| lost_ids.contains(&active.object_id));
+        if gone {
+            world.resource_mut::<ItemClaims>().release(id);
+        }
         match world.get::<CurrentTask>(entity).cloned() {
             Some(task) => abort_task(world, id, entity, &task, AbortReason::Interrupted),
             // Ohne Task (Spieler) nur die Interaktion.
@@ -628,10 +635,19 @@ fn remove_object(world: &mut World, object: SmartObject) -> Correction {
         .resource_mut::<Items>()
         .apply(&departures)
         .expect("die Posten liegen im Objekt");
+    // Wer das Objekt selbst durchsuchte, hat schon abgebrochen. Wer den Raum
+    // absucht, macht mit dem übrigen weiter.
+    let gone: Vec<ItemId> = held.iter().map(|&(item, _)| item).collect();
+    world.resource_mut::<ItemClaims>().forget(&gone);
 
     let entity = world.resource_mut::<ObjectIndex>().0.remove(&id);
-    if let Some(objects) = world.resource_mut::<ObjectsByPlace>().0.get_mut(&place) {
+    let by_place = &mut world.resource_mut::<ObjectsByPlace>().0;
+    if let Some(objects) = by_place.get_mut(&place) {
         objects.retain(|&(other, _)| other != id);
+        // Wie nach dem nächsten Laden: kein Eintrag für einen leeren Ort.
+        if objects.is_empty() {
+            by_place.remove(&place);
+        }
     }
     world.resource_mut::<RoomClimate>().remove_heater(id);
     world.resource_mut::<WearSlots>().0[wear_slot(id)].retain(|&other| other != id);

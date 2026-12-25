@@ -275,12 +275,14 @@ fn is_leave_task(task: &TaskBar) -> bool {
 /// Findet die Entscheidung in `decisions`, die `task` gestartet hat.
 ///
 /// Bevorzugt die exakte Übereinstimmung am Starttick des Tasks (`at == start`,
-/// gewählte Interaktion und Objekt passen, beim Ladenschluss die erzwungene
+/// gleiche Task-ID, beim Ladenschluss die erzwungene
 /// Entscheidung zu `shop.leave`); fällt sonst auf die letzte passende
-/// Entscheidung bis einschließlich `task.start` zurück.
+/// Entscheidung bis einschließlich `task.start` zurück. Das erste Objekt taugt
+/// nicht zum Vergleich: `FirstOf` und `WeightedOf` legen sich erst unterwegs
+/// fest.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
     let matches_target = |d: &Decision| match d.chosen_candidate() {
-        Some(c) => c.interaction_id == task.interaction && c.object() == task.object,
+        Some(c) => c.task_id == task.task_id,
         None => is_forced_leave(d) && is_leave_task(task),
     };
     let is_started = |d: &Decision| begins_task(&d.outcome);
@@ -307,11 +309,9 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
             .rposition(|t| t.start == decision.at && is_leave_task(t));
     }
     let chosen = decision.chosen_candidate()?;
-    tasks.iter().rposition(|t| {
-        t.start == decision.at
-            && t.interaction == chosen.interaction_id
-            && t.object == chosen.object()
-    })
+    tasks
+        .iter()
+        .rposition(|t| t.start == decision.at && t.task_id == chosen.task_id)
 }
 
 fn format_duration(ticks: u64) -> String {
@@ -1507,7 +1507,9 @@ fn item_row(
 ) -> ItemRow {
     let def = registry.goods.get(&item.good);
     let good_name = def.map_or_else(|| item.good.clone(), |d| d.name.clone());
-    let unit_price = def.map_or(Money::ZERO, |d| d.price);
+    // Mit Pfand, sonst stünde Leergut mit 0 € da.
+    let deposit = city_content::unit_deposit(&registry.goods, &item.good);
+    let unit_price = def.map_or(Money::ZERO, |d| d.price) + deposit;
     let total_price = Money::from_cents(unit_price.cents() * i64::from(item.qty));
     let owner = owner_label(item.owner.as_ref(), sim);
     let (status_label, unpaid) = match item.status {

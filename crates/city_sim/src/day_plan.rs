@@ -12,7 +12,7 @@ use crate::components::Agent;
 use crate::determinism::{StateHasher, agent_rng, splitmix64};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
-use city_content::{Registry, RoleDef};
+use city_content::{Registry, RoleDef, ShiftDef};
 use city_core::{AgentId, PlaceId, SimTime, Weekday};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
@@ -476,16 +476,13 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     let sleep_tags = vec_strings(&[SLEEP_TAG, "bladder", "thirst", "eat"]);
     let night_tags = vec_strings(&[SLEEP_TAG, "rest", "bladder", "hygiene", "thirst", "eat"]);
 
-    let blocks = if let Some(shift) = role.shift_for(weekday) {
+    let shifts = role.shifts_for(weekday);
+    let blocks = if let Some((shift, later)) = shifts.split_first() {
         let shift_jitter = draw_signed_jitter(&mut rng, shift.jitter_minutes);
         let dinner_jitter = draw_signed_jitter(&mut rng, DINNER_JITTER_MINUTES);
         let night_jitter = draw_signed_jitter(&mut rng, NIGHT_JITTER_MINUTES);
 
-        let work_start = (i32::from(shift.start_minute) + shift_jitter).clamp(270, 1380) as u16;
-        let shift_len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
-        let work_end = work_start
-            .saturating_add(shift_len)
-            .min(MAX_WORK_END_MINUTE);
+        let (work_start, mut work_end) = shift_span(shift, shift_jitter);
 
         // Toilette und Wasser gehören zur Arbeitszeit (Notiz 0016), dazu das
         // Personalessen im Personalraum (`staff.meal`, Notiz 0025, E1). Anderes
@@ -549,8 +546,31 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
             hardness: BlockHardness::Hard,
             start_minute: work_start,
             end_minute: work_end,
-            allowed_tags: work_tags,
+            allowed_tags: work_tags.clone(),
         });
+
+        // Weitere Schichten des Tages (Issue #79), dazwischen Freizeit. Ihre
+        // Züge kommen nach allen anderen, damit Rollen mit einer Schicht ihre
+        // Pläne behalten.
+        for shift in later {
+            let jitter = draw_signed_jitter(&mut rng, shift.jitter_minutes);
+            let (start, end) = shift_span(shift, jitter);
+            out.push(PlanBlock {
+                kind: BlockKind::Leisure,
+                hardness: BlockHardness::Open,
+                start_minute: work_end,
+                end_minute: start,
+                allowed_tags: leisure_tags.clone(),
+            });
+            out.push(PlanBlock {
+                kind: BlockKind::Work,
+                hardness: BlockHardness::Hard,
+                start_minute: start,
+                end_minute: end,
+                allowed_tags: work_tags.clone(),
+            });
+            work_end = end;
+        }
 
         // Blöcke nach der Schicht: regulärer Feierabend, Spätschicht oder sehr späte Schicht.
         let dinner_start = ((1110 + dinner_jitter) as u16).max(work_end.saturating_add(30));
@@ -714,6 +734,13 @@ pub fn generate_day_plans_system(
     });
 }
 
+/// Beginn und Ende einer Schicht mit gezogener Abweichung; die Dauer bleibt.
+fn shift_span(shift: &ShiftDef, jitter: i32) -> (u16, u16) {
+    let start = (i32::from(shift.start_minute) + jitter).clamp(270, 1380) as u16;
+    let len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
+    (start, start.saturating_add(len).min(MAX_WORK_END_MINUTE))
+}
+
 fn draw_signed_jitter(rng: &mut ChaCha8Rng, max_minutes: u16) -> i32 {
     if max_minutes == 0 {
         return 0;
@@ -733,7 +760,7 @@ mod tests {
     use crate::world::SimWorld;
     use city_content::{
         MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_EFFECTIVE_SHIFT_START_MINUTE,
-        MIN_SHIFT_DURATION_MINUTES, ShiftDef,
+        MIN_SHIFT_DURATION_MINUTES, MIN_SHIFT_GAP_MINUTES,
     };
     use proptest::prelude::*;
     use std::path::Path;
@@ -1175,7 +1202,77 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
         assert_eq!(sim.agent_count(), 0);
     }
 
+    fn split_role(shifts: &[(u16, u16, u16)]) -> RoleDef {
+        let shifts = shifts.iter().map(|&(start, end, jitter)| ShiftDef {
+            days: Weekday::ALL.to_vec(),
+            start_minute: start,
+            end_minute: end,
+            jitter_minutes: jitter,
+        });
+        RoleDef {
+            id: "split".into(),
+            shifts: shifts.collect(),
+            ..repo_registry().roles["baker"].clone()
+        }
+    }
+
+    /// Eine zweite Schicht (Issue #79) ändert nur, was zwischen erster Schicht
+    /// und Abendessen liegt: Alle Züge der ersten bleiben.
+    #[test]
+    fn second_shift_keeps_the_draws_of_the_first() {
+        use BlockKind::{Leisure, Work};
+        let one = split_role(&[(420, 540, 10)]);
+        let two = split_role(&[(900, 1020, 10), (420, 540, 10)]);
+        let mut starts = std::collections::BTreeSet::new();
+        for day in 0..30 {
+            let [one, two] = [&one, &two].map(|r| generate_day_plan(7, AgentId(3), day, r).blocks);
+            assert_eq!(two[..3], one[..3], "bis zum Ende der ersten Schicht");
+            assert_eq!(two[6..], one[4..], "ab dem Abendessen");
+            let kinds: Vec<_> = two[2..6].iter().map(|b| b.kind).collect();
+            assert_eq!(kinds, [Work, Leisure, Work, Leisure]);
+            assert_eq!(two[4].allowed_tags, two[2].allowed_tags);
+            assert_eq!(two[4].hardness, BlockHardness::Hard);
+            assert_eq!(two[4].end_minute - two[4].start_minute, 120);
+            starts.insert(two[4].start_minute);
+        }
+        assert!(starts.len() > 5, "{starts:?}");
+        assert!(starts.iter().all(|s| (890..=910).contains(s)), "{starts:?}");
+    }
+
     proptest! {
+        /// Zwei gültige Schichten am Tag (Issue #79): lückenlos, beide mit
+        /// ihrer Dauer, dazwischen der Mindestabstand.
+        #[test]
+        fn two_valid_shifts_produce_contiguous_plan(
+            jitters in (0u16..=MAX_SHIFT_JITTER_MINUTES, 0u16..=MAX_SHIFT_JITTER_MINUTES),
+            early in 0u16..300,
+            durations in (MIN_SHIFT_DURATION_MINUTES..=300u16, MIN_SHIFT_DURATION_MINUTES..=300u16),
+            wait in 0u16..200,
+            seed in any::<u64>(),
+            day in 0u64..14,
+        ) {
+            let first = MIN_EFFECTIVE_SHIFT_START_MINUTE + jitters.0 + early;
+            let first_end = first + durations.0;
+            let second = first_end + jitters.0 + jitters.1 + MIN_SHIFT_GAP_MINUTES + wait;
+            let second_end = second + durations.1;
+            prop_assume!(second_end + jitters.1 <= MAX_EFFECTIVE_SHIFT_END_MINUTE);
+            let role = split_role(&[(first, first_end, jitters.0), (second, second_end, jitters.1)]);
+            prop_assert!(role.validate().is_ok());
+
+            let plan = generate_day_plan(seed, AgentId(1), day, &role);
+            assert_plan_is_contiguous_and_monotonic(&plan);
+            let work: Vec<_> = plan.blocks.iter().filter(|b| b.kind == BlockKind::Work).collect();
+            prop_assert_eq!(work.len(), 2);
+            for (block, (start, end, jitter)) in work.iter().zip([
+                (first, first_end, jitters.0),
+                (second, second_end, jitters.1),
+            ]) {
+                prop_assert_eq!(block.end_minute - block.start_minute, end - start);
+                prop_assert!(block.start_minute.abs_diff(start) <= jitter);
+            }
+            prop_assert!(work[1].start_minute - work[0].end_minute >= MIN_SHIFT_GAP_MINUTES);
+        }
+
         /// Property-Test (Review #22): Jede von `RoleDef::validate` akzeptierte Schicht
         /// (inkl. Spätschichten bis 23:30) ergibt einen lückenlosen, streng aufsteigenden
         /// Tagesplan mit exakter Schichtdauer.
@@ -1193,6 +1290,8 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
                 id: "custom".into(),
                 name: "Test".into(),
                 workplace_kind: Some("shop".into()),
+                workplace_place: None,
+                fixed_hours: true,
                 shifts: vec![ShiftDef {
                     days: Weekday::ALL.to_vec(),
                     start_minute: start,

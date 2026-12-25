@@ -15,12 +15,12 @@ use city_content::{ItemSize, ItemsBalance, Registry, RoleDef};
 
 /// Abschnitt `items` aus `balance.ron` (wie `GoodsRules`); aus dem Content
 /// abgeleitet, nicht im Hash.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Debug)]
 pub struct ItemRules(pub ItemsBalance);
 
 impl ItemRules {
     pub fn from_registry(registry: &Registry) -> Self {
-        Self(registry.balance.items)
+        Self(registry.balance.items.clone())
     }
 }
 
@@ -54,7 +54,7 @@ impl CarryCapacity {
 }
 
 /// Volumen eines Stücks in der Tasche; `None`: passt nicht hinein.
-const fn bag_volume(size: ItemSize) -> Option<u32> {
+pub(crate) const fn bag_volume(size: ItemSize) -> Option<u32> {
     match size {
         ItemSize::Small => Some(1),
         ItemSize::Medium => Some(2),
@@ -70,6 +70,20 @@ pub const fn container_volume(size: ItemSize) -> u32 {
         ItemSize::Large => 4,
         ItemSize::Bulky => 6,
     }
+}
+
+/// Volumen, das `goods` (Warentyp, Stück) in einem Behälter belegen. Ware ohne
+/// Größe zählt nicht.
+pub(crate) fn container_load<'a>(
+    goods: impl Iterator<Item = (&'a str, u32)>,
+    catalog: &GoodsCatalog,
+) -> u32 {
+    goods
+        .map(|(good, qty)| {
+            let volume = catalog.size(good).map_or(0, container_volume);
+            volume.saturating_mul(qty)
+        })
+        .fold(0, u32::saturating_add)
 }
 
 /// Gehört ein Stück der Größe `size` auf den Platz `slot`? Ware ohne Größe

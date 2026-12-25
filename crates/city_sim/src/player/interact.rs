@@ -137,7 +137,13 @@ impl SimWorld {
             .map(|i| PlayerOption {
                 interaction: i.id.clone(),
                 price: shop::price(world, player, object, i),
-                ticks: (i.duration.min_ticks(), i.duration.max_ticks()),
+                ticks: {
+                    let extra = shop::extra_ticks(world, player, object, i);
+                    (
+                        i.duration.min_ticks() + extra,
+                        i.duration.max_ticks() + extra,
+                    )
+                },
                 blocked: check(world, player, object, &i.id).err(),
             })
             .collect()

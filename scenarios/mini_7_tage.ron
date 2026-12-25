@@ -20,6 +20,13 @@ Scenario(
         MoneyConservation,
         // Waren entstehen und verschwinden nur über gezählte Wege (#49).
         ItemConservation,
+        // Je Betrieb ist ausgezahltes und erstattetes Pfand durch Gegenstände
+        // gedeckt (Issue #79, Notiz 0046).
+        DepositBacked,
+        // Laufkundschaft lässt an jedem Öffnungstag Leergut zurück, verteilt über
+        // das Viertel, und Bewohner kaufen selbst Getränke. Obergrenze 80 statt
+        // 70: Samstags kaufen Bewohner bis zu 25 Getränke (Notiz 0046, Frage 21).
+        NewEmpties(min_per_open_day: 40, max_per_open_day: 80, min_zones: 4, min_resident_drinks: 1),
         // Randfall-Regel 1 (Issue #51): 15 Minuten nach Ladenschluss ist
         // niemand mehr ohne Dienst im Laden.
         ClosingTime(max_minutes_after_close: 15),

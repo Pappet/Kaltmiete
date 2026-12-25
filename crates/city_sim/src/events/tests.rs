@@ -153,6 +153,7 @@ fn interaction(
         tags: vec!["test".into()],
         actors: vec![Actor {
             slot: slot.into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: Vec::new(),
@@ -163,6 +164,7 @@ fn interaction(
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     }
 }
 

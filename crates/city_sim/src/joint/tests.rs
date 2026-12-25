@@ -47,6 +47,7 @@ fn test_registry() -> Registry {
             .iter()
             .map(|s| Actor {
                 slot: (*s).into(),
+                or_slots: Vec::new(),
                 animation: "test".into(),
             })
             .collect(),
@@ -58,6 +59,7 @@ fn test_registry() -> Registry {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        per_item: None,
     };
     reg.insert_interaction(interaction(
         OVER_TIME,

@@ -132,46 +132,48 @@ TasksFile(
 
 fn test_registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        let mut reg = registry();
-        for (id, size, edible, remains) in GOODS {
-            let mut good = reg.goods["bread"].clone();
-            good.id = id.into();
-            good.tags = vec![id.into()];
-            good.size = size;
-            good.remains = remains.map(Into::into);
-            good.gains = edible.then(|| ("hunger".into(), 7)).into_iter().collect();
-            reg.goods.insert(id.into(), good);
-        }
-        for (id, accepts, public) in [
-            ("test_bin", vec![], true),
-            ("test_box", vec!["empty".into(), "spare".into()], false),
-        ] {
-            let mut object = reg.objects["fridge"].clone();
-            object.id = id.into();
-            object.container = Some(ContainerDef {
-                volume: 3,
-                accepts,
-                public,
-            });
-            reg.objects.insert(id.into(), object);
-        }
-        let mut take = reg.interactions["pantry.take"].clone();
-        take.id = "test.take_can".into();
-        take.effects = vec![Effect::TakeOwnGoods("can".into())];
-        take.conditions = Vec::new();
-        reg.insert_interaction(take).unwrap();
-        let fridge = reg.objects.get_mut("fridge").unwrap();
-        fridge.interactions.push("test.take_can".into());
-        reg.load_tasks_str(TASKS).unwrap();
-        reg.roles.get_mut("baker").unwrap().gear_bag = true;
-        // Klein genug, dass kurze Folgen an die Grenzen stoßen.
-        let limits = &mut reg.balance.items;
-        limits.max_loose_public_room = 2;
-        limits.max_loose_private_room = 3;
-        limits.max_loose_public_total = 3;
-        reg
-    })
+    REGISTRY.get_or_init(build_registry)
+}
+
+fn build_registry() -> Registry {
+    let mut reg = registry();
+    for (id, size, edible, remains) in GOODS {
+        let mut good = reg.goods["bread"].clone();
+        good.id = id.into();
+        good.tags = vec![id.into()];
+        good.size = size;
+        good.remains = remains.map(Into::into);
+        good.gains = edible.then(|| ("hunger".into(), 7)).into_iter().collect();
+        reg.goods.insert(id.into(), good);
+    }
+    for (id, accepts, public) in [
+        ("test_bin", vec![], true),
+        ("test_box", vec!["empty".into(), "spare".into()], false),
+    ] {
+        let mut object = reg.objects["fridge"].clone();
+        object.id = id.into();
+        object.container = Some(ContainerDef {
+            volume: 3,
+            accepts,
+            public,
+        });
+        reg.objects.insert(id.into(), object);
+    }
+    let mut take = reg.interactions["pantry.take"].clone();
+    take.id = "test.take_can".into();
+    take.effects = vec![Effect::TakeOwnGoods("can".into())];
+    take.conditions = Vec::new();
+    reg.insert_interaction(take).unwrap();
+    let fridge = reg.objects.get_mut("fridge").unwrap();
+    fridge.interactions.push("test.take_can".into());
+    reg.load_tasks_str(TASKS).unwrap();
+    reg.roles.get_mut("baker").unwrap().gear_bag = true;
+    // Klein genug, dass kurze Folgen an die Grenzen stoßen.
+    let limits = &mut reg.balance.items;
+    limits.max_loose_public_room = 2;
+    limits.max_loose_private_room = 3;
+    limits.max_loose_public_total = 3;
+    reg
 }
 
 fn household(n: u32) -> AccountId {
@@ -192,7 +194,11 @@ const OUTSIDE: usize = 3;
 
 impl Town {
     fn new() -> Self {
-        let mut sim = SimWorld::new(7, test_registry());
+        Self::with(test_registry(), 7)
+    }
+
+    fn with(registry: &Registry, seed: u64) -> Self {
+        let mut sim = SimWorld::new(seed, registry);
         let places = [
             "street_main",
             "bakery_floor",
@@ -1064,7 +1070,8 @@ fn stocked_town() -> Town {
 /// als die Räumfrist erlaubt, und Privates ist unberührt.
 fn clean(town: &mut Town, seen: &mut BTreeMap<String, u32>) {
     let now = town.sim.now();
-    let limits = town.sim.world().resource::<ItemRules>().0;
+    let limits = town.sim.world().resource::<ItemRules>().0.clone();
+    let empties_bins = limits.bin_days.contains(&now.weekday());
     let deadline = u64::from(limits.clear_after_days) * SimTime::TICKS_PER_DAY;
     let before = town.items().clone();
     city_cleaning(town.sim.world_mut());
@@ -1082,7 +1089,9 @@ fn clean(town: &mut Town, seen: &mut BTreeMap<String, u32>) {
         };
         let in_street = matches!(old.location,
             ItemLocation::Loose { room, .. } if room == town.places[STREET]);
+        let emptied = empties_bins && old.location == in_object(BIN);
         let (expected, case) = match (expired, old.owner.is_some()) {
+            (false, false) if emptied => (None, Some("Geleert")),
             (true, true) => (Some(&disowned), Some("Aufgegeben")),
             (true, false) if in_street => (None, Some("Entsorgt")),
             _ => (Some(old), None),
@@ -1213,6 +1222,7 @@ fn sequences_reach_every_case() {
         "Wegzug",
         "Aufgegeben",
         "Entsorgt",
+        "Geleert",
     ];
     let goods = [
         "NotLoose",
@@ -1239,4 +1249,7 @@ fn sequences_reach_every_case() {
     }
 }
 
+mod area;
 mod flow;
+mod search;
+mod weighted;
