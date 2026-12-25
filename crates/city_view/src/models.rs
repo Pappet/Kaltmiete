@@ -1,4 +1,4 @@
-//! Möbelmodelle aus `assets/` (Issue #207, Notiz 0055).
+//! Modelle für Möbel und Türblätter aus `assets/` (Issue #207, Notiz 0055).
 //!
 //! `ObjectType::model` nennt je Objekttyp ein GLB. [`ModelSet::load`] liest sie beim
 //! Start, bevor Bevy läuft: Aufnahmen und Messungen müssen auf nichts warten. Fehlt
@@ -9,6 +9,9 @@
 //!
 //! Schatten werfen nicht die Modelle, sondern vergröberte Formen davon ([`Shadow`]), je
 //! (Gebäude, Stockwerk) ein Mesh, das nur die Sonne sieht.
+//!
+//! Türblätter ([`LeafKind`]) nennt der Content nicht, ihre Pfade stehen in [`crate::doors`].
+//! Jedes bleibt ein eigenes Mesh, denn es schwingt ([`Model::leaf_meshes`]).
 //!
 //! Gelesen werden Dreiecke mit Lage, Normale und einfarbigem Material, wie Sculta sie
 //! schreibt. Texturen, ausgelagerte Puffer und Animationen kennt der Leser nicht.
@@ -31,6 +34,7 @@ use city_graybox::lit::Facing;
 use city_graybox::{Furnishing, Placement};
 use gltf::accessor::{DataType, Dimensions};
 
+use crate::doors::{HANDLE_REACH, LEAF, LeafKind};
 use crate::furniture::{FurnitureItem, FurnitureView};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
@@ -164,6 +168,94 @@ impl Shadow {
         }
         out
     }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_indices(Indices::U32(self.triangles.into_flattened()))
+    }
+}
+
+/// Material dessen, wovon nur der Schatten zu sehen ist. Flaches, das zu einer Schicht
+/// zusammenfiel, wirft ihn von beiden Seiten.
+pub fn shadow_material() -> StandardMaterial {
+    StandardMaterial {
+        cull_mode: None,
+        ..default()
+    }
+}
+
+/// Dreiecke im Raumlicht, aus denen ein Mesh wird.
+#[derive(Clone, Debug, Default)]
+struct Shape {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+impl Shape {
+    /// Hängt `part` an, mit `turn` gedreht und dann um `origin` verschoben. `uv` nennt
+    /// das Licht eines gedrehten Dreiecks, das in diese Richtung blickt. Ecken teilen
+    /// sich nur Dreiecke mit derselben Richtung und demselben Licht.
+    fn push(
+        &mut self,
+        part: &Part,
+        (turn, origin): (impl Fn(Vec3) -> Vec3, Vec3),
+        uv: impl Fn([Vec3; 3], Facing) -> [f32; 2],
+    ) {
+        let points: Vec<Vec3> = part.positions.iter().map(|&v| turn(v)).collect();
+        let mut used = vec![[None::<([f32; 2], u32)>; Facing::ALL.len()]; points.len()];
+        for t in &part.triangles {
+            let corners @ [a, b, c] = t.map(|i| points[i as usize]);
+            let across = (b - a).cross(c - a).normalize_or(Vec3::Y);
+            let facing = facing(across);
+            let uv = uv(corners, facing);
+            for i in t.map(|i| i as usize) {
+                let index = match used[i][facing as usize] {
+                    Some((known, index)) if known == uv => index,
+                    _ => {
+                        self.positions.push((origin + points[i]).into());
+                        self.normals.push(turn(part.normals[i]).into());
+                        self.uvs.push(uv);
+                        self.positions.len() as u32 - 1
+                    }
+                };
+                used[i][facing as usize] = Some((uv, index));
+                self.indices.push(index);
+            }
+        }
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+/// Ein Material je Oberfläche, für alle Modelle dasselbe.
+#[derive(Default)]
+pub struct Paints(BTreeMap<SurfaceKey, Handle<StandardMaterial>>);
+
+impl Paints {
+    pub fn of(
+        &mut self,
+        surface: &Surface,
+        materials: &mut Assets<StandardMaterial>,
+        light: &LightMap,
+    ) -> Handle<StandardMaterial> {
+        let new = || materials.add(surface.material(light));
+        self.0.entry(surface.key()).or_insert_with(new).clone()
+    }
 }
 
 /// Ein gelesenes Modell.
@@ -198,6 +290,56 @@ impl Model {
 
     fn triangles(&self) -> u32 {
         self.parts.iter().map(|p| p.triangles.len() as u32).sum()
+    }
+
+    /// Vorn und hinten vertauscht. Gespiegelt und nicht gedreht: So bleibt rechts rechts
+    /// und die Klinke eines Türblatts dem Band gegenüber.
+    pub fn mirrored(&self) -> Self {
+        let back = |v: &mut Vec3| v.z = -v.z;
+        let mut out = self.clone();
+        for part in &mut out.parts {
+            part.positions.iter_mut().for_each(back);
+            part.normals.iter_mut().for_each(back);
+            // Sonst läge die Vorderseite innen.
+            part.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        }
+        out.shadow.positions.iter_mut().for_each(back);
+        out.shadow.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        out
+    }
+
+    /// Das Modell als bewegliches Türblatt, um `by` verschoben: ein Mesh je Oberfläche.
+    /// `uv` nennt das Licht eines Dreiecks (ohne die Verschiebung).
+    pub fn leaf_meshes(
+        &self,
+        by: Vec3,
+        uv: impl Fn([Vec3; 3], Facing) -> [f32; 2],
+    ) -> Vec<(Surface, Mesh)> {
+        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+        for part in &self.parts {
+            out.entry(part.surface.key())
+                .or_insert_with(|| (part.surface, Shape::default()))
+                .1
+                .push(part, (|v| v, by), &uv);
+        }
+        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
+        meshes.collect()
+    }
+
+    /// Was ein Türblatt mit diesem Modell an Schatten wirft, um `by` verschoben: der
+    /// Quader des Blatts, bei Glas die grobe Form ohne die Scheibe. Ihr Material ist
+    /// [`shadow_material`].
+    pub fn leaf_shadow(&self, by: Vec3) -> Mesh {
+        if self.parts.iter().any(|p| p.surface.see_through) {
+            let mut shadow = self.shadow.clone();
+            shadow.positions.iter_mut().for_each(|p| *p += by);
+            shadow.mesh()
+        } else {
+            // Dieselben Attribute wie die groben Formen: So bleibt es ein Sammelaufruf.
+            let mut leaf = crate::graybox::cuboids_mesh(&[LEAF]);
+            leaf.remove_attribute(Mesh::ATTRIBUTE_NORMAL);
+            leaf
+        }
     }
 
     /// Hüllquader (kleinste und größte Ecke).
@@ -375,12 +517,13 @@ pub struct ModelSet {
     by_type: BTreeMap<String, Arc<Model>>,
     /// Typen, für die der Content ein Modell nennt; `None` ohne Leseversuch.
     wanted: Option<u32>,
+    leaves: BTreeMap<LeafKind, Arc<Model>>,
 }
 
 /// Was beim Lesen auffiel.
 #[derive(Debug, Default, PartialEq)]
 struct Report {
-    /// Typen ohne Datei.
+    /// Typen und Türblätter ohne Datei.
     missing: Vec<String>,
     /// Defekte Dateien mit Grund.
     broken: Vec<String>,
@@ -392,28 +535,83 @@ impl ModelSet {
     /// Liest die Modelle aller Objekttypen aus `dir` und meldet auf stderr, was fehlt.
     /// Das Log von Bevy gibt es hier noch nicht.
     pub fn load(registry: &Registry, dir: &Path) -> Self {
-        let (set, report) = Self::read(registry, |model| match std::fs::read(dir.join(model)) {
+        let file = |model: &str| match std::fs::read(dir.join(model)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             other => other.map(Some).map_err(|e| e.to_string()),
-        });
-        for line in report.broken.iter().chain(&report.misfits) {
-            eprintln!("Modell {line}");
-        }
-        let (loaded, wanted) = set.count().unwrap_or_default();
-        if loaded < wanted {
-            eprintln!("Modelle: {loaded} von {wanted} Typen, die übrigen als Kästen");
-        }
-        if !report.missing.is_empty() {
-            eprintln!(
-                "Ohne GLB in {}: {}. ./scripts/build-assets.sh baut sie.",
-                dir.display(),
-                report.missing.join(", ")
-            );
+        };
+        let (mut set, mut report) = Self::read(registry, file);
+        set.read_leaves(file, &mut report);
+        for line in set.notes(&report, dir) {
+            eprintln!("{line}");
         }
         set
     }
 
-    /// Wie [`Self::load`]; `file` liefert die Bytes zu einem Pfad aus dem Content,
+    /// Was der Start dazu sagt.
+    fn notes(&self, report: &Report, dir: &Path) -> Vec<String> {
+        let odd = report.broken.iter().chain(&report.misfits);
+        let mut out: Vec<String> = odd.map(|line| format!("Modell {line}")).collect();
+        let (loaded, wanted) = self.count().unwrap_or_default();
+        if loaded < wanted {
+            out.push(format!(
+                "Modelle: {loaded} von {wanted} Typen, die übrigen als Kästen"
+            ));
+        }
+        let (loaded, wanted) = self.leaf_count().unwrap_or_default();
+        if loaded < wanted {
+            out.push(format!(
+                "Türblätter: {loaded} von {wanted} Arten, die übrigen als Quader"
+            ));
+        }
+        if !report.missing.is_empty() {
+            out.push(format!(
+                "Ohne GLB in {}: {}. ./scripts/build-assets.sh baut sie.",
+                dir.display(),
+                report.missing.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// Liest die Türblätter; `file` wie bei [`Self::read`].
+    fn read_leaves(
+        &mut self,
+        file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
+        report: &mut Report,
+    ) {
+        for kind in LeafKind::ALL {
+            let path = kind.path();
+            let read = || file(path)?.map(|b| Model::read(&b)).transpose();
+            match read() {
+                Ok(Some(model)) => {
+                    let misfit = leaf_misfit(&model).map(|m| format!("{path}: {m}"));
+                    report.misfits.extend(misfit);
+                    self.leaves.insert(kind, Arc::new(model));
+                }
+                Ok(None) => report.missing.push(path.to_owned()),
+                Err(e) => report.broken.push(format!("{path}: {e}")),
+            }
+        }
+    }
+
+    /// Modell eines Türblatts; ohne bleibt es ein Quader.
+    pub fn leaf(&self, kind: LeafKind) -> Option<&Model> {
+        self.leaves.get(&kind).map(Arc::as_ref)
+    }
+
+    /// (gelesene Türblätter, Arten); `None` mit `--kaesten`.
+    pub fn leaf_count(&self) -> Option<(u32, u32)> {
+        self.wanted?;
+        Some((self.leaves.len() as u32, LeafKind::ALL.len() as u32))
+    }
+
+    /// Dreiecke der Türblätter mit Modell, ohne die Schatten.
+    pub fn leaf_triangles(&self, doors: impl Iterator<Item = LeafKind>) -> u32 {
+        let models = doors.filter_map(|kind| self.leaf(kind));
+        models.map(Model::triangles).sum()
+    }
+
+    /// Möbelmodelle wie [`Self::load`]; `file` liefert die Bytes zu einem Pfad aus dem Content,
     /// `None` ohne Datei.
     fn read(
         registry: &Registry,
@@ -492,16 +690,36 @@ fn misfit(model: &Model, f: &city_content::Footprint) -> Option<String> {
         ("vorn", max.z - z - f.depth / 2.0),
         ("Boden", -min.y),
     ];
-    let mut off: Vec<String> = sides
-        .iter()
-        .filter(|(_, by)| by.abs() > FIT_TOLERANCE)
-        .map(|(side, by)| format!("{side} {:+.0} mm", by * 1_000.0))
-        .collect();
+    let mut off = deviations(&sides);
     let short = f.height - max.y;
     if short > FIT_TOLERANCE {
         off.push(format!("oben {:+.0} mm", -short * 1_000.0));
     }
     (!off.is_empty()).then(|| format!("passt nicht zur Grundfläche ({})", off.join(", ")))
+}
+
+fn deviations(sides: &[(&str, f32)]) -> Vec<String> {
+    let far = sides.iter().filter(|(_, by)| by.abs() > FIT_TOLERANCE);
+    far.map(|(side, by)| format!("{side} {:+.0} mm", by * 1_000.0))
+        .collect()
+}
+
+/// Wie weit ein Türblatt von dem Quader abweicht, mit dem die Ansicht rechnet. Klinken
+/// dürfen vorn und hinten bis [`HANDLE_REACH`] vorstehen.
+fn leaf_misfit(model: &Model) -> Option<String> {
+    let [min, max] = model.hull();
+    let [_, [width, height, half]] = LEAF;
+    // Unter der Dicke des Blatts fehlt etwas, über der Klinke steht etwas vor.
+    let deep = |z: f32| z - z.clamp(half, HANDLE_REACH);
+    let off = deviations(&[
+        ("links", -width / 2.0 - min.x),
+        ("rechts", max.x - width / 2.0),
+        ("hinten", deep(-min.z)),
+        ("vorn", deep(max.z)),
+        ("Boden", -min.y),
+        ("oben", max.y - height),
+    ]);
+    (!off.is_empty()).then(|| format!("passt nicht zum Türblatt ({})", off.join(", ")))
 }
 
 /// Dreht um die Hochachse wie `PoseDef::rot`: gegen den Uhrzeigersinn von oben, die
@@ -544,51 +762,15 @@ struct Batch {
     building: Option<String>,
     floor: i8,
     surface: Surface,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+    shape: Shape,
 }
 
 impl Batch {
-    /// Hängt `part` an der Pose von `p` an, im Licht seines Raums. Ecken teilen sich
-    /// nur Dreiecke, die in dieselbe Richtung blicken.
+    /// Hängt `part` an der Pose von `p` an, im Licht seines Raums.
     fn push(&mut self, part: &Part, p: &Placement, light: &LightMap) {
-        let origin = origin(p);
-        let points: Vec<Vec3> = part
-            .positions
-            .iter()
-            .map(|&v| origin + turn(p.pose.rot, v))
-            .collect();
-        let mut used = vec![[None::<u32>; Facing::ALL.len()]; points.len()];
-        for t in &part.triangles {
-            let [a, b, c] = t.map(|i| turn(p.pose.rot, part.positions[i as usize]));
-            let across = (b - a).cross(c - a).normalize_or(Vec3::Y);
-            let facing = facing(across);
-            for i in t.map(|i| i as usize) {
-                let index = *used[i][facing as usize].get_or_insert_with(|| {
-                    self.positions.push(points[i].into());
-                    self.normals.push(turn(p.pose.rot, part.normals[i]).into());
-                    self.uvs.push(light.uv(Some(p.place), facing));
-                    self.positions.len() as u32 - 1
-                });
-                self.indices.push(index);
-            }
-        }
-    }
-
-    fn mesh(&mut self) -> Mesh {
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(
-            Mesh::ATTRIBUTE_POSITION,
-            std::mem::take(&mut self.positions),
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, std::mem::take(&mut self.normals))
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut self.uvs))
-        .with_inserted_indices(Indices::U32(std::mem::take(&mut self.indices)))
+        let at = (|v| turn(p.pose.rot, v), origin(p));
+        self.shape
+            .push(part, at, |_, facing| light.uv(Some(p.place), facing));
     }
 }
 
@@ -603,10 +785,7 @@ fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
                     building: p.building.clone(),
                     floor: p.floor,
                     surface: part.surface,
-                    positions: Vec::new(),
-                    normals: Vec::new(),
-                    uvs: Vec::new(),
-                    indices: Vec::new(),
+                    shape: Shape::default(),
                 })
                 .push(part, p, light);
         }
@@ -646,16 +825,13 @@ pub fn spawn(
     light: &LightMap,
     (view, cut): (&FurnitureView, &ViewCut),
 ) {
-    let mut handles: BTreeMap<SurfaceKey, Handle<StandardMaterial>> = BTreeMap::new();
+    let mut paints = Paints::default();
     let batches = merge(furn, models, light);
     let (count, mut triangles) = (batches.len(), 0);
-    for mut batch in batches {
-        triangles += batch.indices.len() / 3;
-        let material = handles
-            .entry(batch.surface.key())
-            .or_insert_with(|| materials.add(batch.surface.material(light)))
-            .clone();
-        let mesh = meshes.add(batch.mesh());
+    for batch in batches {
+        triangles += batch.shape.indices.len() / 3;
+        let material = paints.of(&batch.surface, materials, light);
+        let mesh = meshes.add(batch.shape.mesh());
         let item = FurnitureItem {
             building: batch.building,
             floor: batch.floor,
@@ -674,20 +850,9 @@ pub fn spawn(
     let shadows = merge_shadows(furn, models);
     let mut shadow_triangles = 0;
     if !shadows.is_empty() {
-        // Zu sehen ist davon nur der Schatten. Flaches, das zu einer Schicht zusammenfiel,
-        // wirft ihn von beiden Seiten.
-        let material = materials.add(StandardMaterial {
-            cull_mode: None,
-            ..default()
-        });
+        let material = materials.add(shadow_material());
         for ((building, floor), shadow) in shadows {
             shadow_triangles += shadow.triangles.len();
-            let mesh = Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::RENDER_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, shadow.positions)
-            .with_inserted_indices(Indices::U32(shadow.triangles.into_flattened()));
             let item = FurnitureItem {
                 building: building.map(str::to_owned),
                 floor,
@@ -695,7 +860,7 @@ pub fn spawn(
             };
             commands.spawn((
                 Name::new(format!("schatten {} {floor}", building.unwrap_or("aussen"))),
-                Mesh3d(meshes.add(mesh)),
+                Mesh3d(meshes.add(shadow.mesh())),
                 MeshMaterial3d(material.clone()),
                 RenderLayers::layer(SHADOW_LAYER),
                 view.visibility(cut, &item),
@@ -708,10 +873,10 @@ pub fn spawn(
         info!(
             "Modelle: {types} Typen, {count} Meshes, {} Materialien, {triangles} Dreiecke, \
              {shadow_triangles} für die Schatten",
-            handles.len()
+            paints.0.len()
         );
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -20,14 +20,17 @@
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
 //!   4 m je Frame ([`Walker`]).
 //! - Blatt und Zarge verdecken Namensschilder und den Strahl des Fadenkreuzes dort,
-//!   wo sie gerade stehen, offen wie geschlossen (`Occluders::doors`).
+//!   wo sie gerade stehen, offen wie geschlossen (`Occluders::doors`). Das gilt auch
+//!   für Ladentüren mit Glas (Notiz 0055).
+//!
+//! Zu sehen ist das Modell der Türart ([`LeafKind`], Notiz 0055), ohne GLB der Quader
+//! [`LEAF`]. Alles andere rechnet immer mit dem Quader.
 
 use std::collections::BTreeMap;
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::math::Affine3A;
-use bevy::prelude::*;
-use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind};
+use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, math::Affine3A, prelude::*};
+use city_content::{AccessRule, DistrictDef, DistrictLayout, PlaceMeta, PortalKind, UnitKind};
 use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
@@ -36,9 +39,12 @@ use city_scene::{AgentVisual, VisualState};
 use city_sim::SimWorld;
 
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
-use crate::graybox::{Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, segment_hits_box};
+use crate::graybox::{
+    Cuboid, DoorPart, GrayPart, Look, Occluders, SHADOW_LAYER, ViewCut, segment_hits_box,
+};
 use crate::light::{LightMap, Sides};
 use crate::locks::Locks;
+use crate::models::{Model, ModelSet, Paints, shadow_material};
 use crate::player::{Player, ViewMode};
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
@@ -64,10 +70,13 @@ const LEAF_WIDTH: f32 = 0.9;
 const LEAF_HEIGHT: f32 = 2.05;
 const LEAF_THICKNESS: f32 = 0.04;
 /// Das Blatt in seinem Raum: vom Band aus nach +X, auf dem Boden stehend.
-const LEAF: Cuboid = [
+pub const LEAF: Cuboid = [
     [0.0, 0.0, -LEAF_THICKNESS / 2.0],
     [LEAF_WIDTH, LEAF_HEIGHT, LEAF_THICKNESS / 2.0],
 ];
+/// So weit dürfen Klinken vor der Mitte des Blatts stehen, auf beiden Seiten (Meter):
+/// Offen reichen sie damit bis an den Rand des möbelfreien Felds.
+pub const HANDLE_REACH: f32 = 0.05;
 /// Zarge: füllt den Rest der Öffnung und steht so weit aus der Wand vor.
 const FRAME_WIDTH: f32 = 0.05;
 const FRAME_DEPTH: f32 = 0.22;
@@ -266,6 +275,54 @@ impl DoorState {
     }
 }
 
+/// Art des Türblatts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LeafKind {
+    /// Wohnungstür mit Spion.
+    Apartment,
+    /// Zimmertür zwischen Räumen derselben Einheit.
+    Interior,
+    /// Tür mit Glas: Läden, andere Betriebe und Haustüren.
+    Glass,
+}
+
+impl LeafKind {
+    pub const ALL: [Self; 3] = [Self::Apartment, Self::Interior, Self::Glass];
+
+    /// Modell unter `assets/`. Mittig um x = 0, Klinke bei +X, außen +Z.
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Apartment => "props/building/door_apartment.glb",
+            Self::Interior => "props/building/door_interior.glb",
+            Self::Glass => "props/building/door_shop.glb",
+        }
+    }
+
+    /// Art einer Tür zwischen diesen Orten und die Seite, die außen ist. Es zählen nur
+    /// die Einheiten: Innerhalb einer sind es Zimmertüren, in eine Wohnung führt eine
+    /// Wohnungstür, alles Übrige führt von der Straße oder dem Hof hinein.
+    fn between(a: &PlaceMeta, b: &PlaceMeta) -> (Self, DoorSide) {
+        // Je kleiner, desto weiter draußen.
+        let depth = |m: &PlaceMeta| match m.unit_kind {
+            None => 0,
+            Some(UnitKind::Common) => 1,
+            Some(UnitKind::Shop | UnitKind::Staff) => 2,
+            Some(UnitKind::Apartment) => 3,
+        };
+        let same = a.unit_id.is_some() && a.unit_id == b.unit_id;
+        let kind = match (same, depth(a).max(depth(b))) {
+            (true, _) => Self::Interior,
+            (false, 3) => Self::Apartment,
+            _ => Self::Glass,
+        };
+        let outside = match depth(a) <= depth(b) {
+            true => DoorSide::A,
+            false => DoorSide::B,
+        };
+        (kind, outside)
+    }
+}
+
 /// Eine Tür des Viertels.
 #[derive(Clone, Debug)]
 pub struct Door {
@@ -273,6 +330,9 @@ pub struct Door {
     pub state: DoorState,
     /// Schiebetür an einem Ladeneingang.
     pub sliding: bool,
+    pub kind: LeafKind,
+    /// Diese Seite ist außen: Dorthin blickt die Vorderseite des Blatts.
+    pub outside: DoorSide,
     /// Gebäude und Stockwerk, für den Schnitt.
     pub part: GrayPart,
 }
@@ -454,26 +514,73 @@ impl Door {
         })
     }
 
-    /// Licht des Blatts: jede Seite wie ihr Raum bei geschlossener Tür, auch wenn es
-    /// gerade in den anderen schwingt. Die Kanten zählen zu `a`.
-    fn leaf_sides(&self) -> Sides {
-        let (_, across) = self.axes();
+    /// Drehung des geschlossenen Blatts.
+    fn shut(&self) -> Quat {
         let shut = Door {
             state: DoorState::default(),
             ..self.clone()
         };
-        let turned = shut.leaf().rotation;
+        shut.leaf().rotation
+    }
+
+    /// Seite der Tür, zu der die Fläche +Z des geschlossenen Blatts blickt.
+    fn plus_z(&self) -> DoorSide {
+        match (self.shut() * Vec3::Z).dot(self.axes().1) > 0.0 {
+            true => DoorSide::B,
+            false => DoorSide::A,
+        }
+    }
+
+    const fn place(&self, side: DoorSide) -> PlaceId {
+        match side {
+            DoorSide::A => self.opening.a,
+            DoorSide::B => self.opening.b,
+        }
+    }
+
+    /// Wohin eine Fläche des Blatts blickt, wenn es geschlossen ist.
+    fn facing_shut(&self, side: Facing) -> Facing {
+        let vec = |f: Facing| Vec3::from(f.normal().map(|n| n as f32));
+        let normal = self.shut() * vec(side);
+        let is = |f: &Facing| normal.dot(vec(*f)) > 0.5;
+        Facing::ALL.into_iter().find(is).unwrap_or(side)
+    }
+
+    /// Licht des Blatts: jede Seite wie ihr Raum bei geschlossener Tür, auch wenn es
+    /// gerade in den anderen schwingt. Die Kanten zählen zu `a`.
+    fn leaf_sides(&self) -> Sides {
         Facing::ALL.map(|side| {
-            let normal = turned * Vec3::from(side.normal().map(|n| n as f32));
-            let place = if normal.dot(across) > 0.5 {
-                self.opening.b
-            } else {
-                self.opening.a
-            };
-            let is = |f: &Facing| normal.dot(Vec3::from(f.normal().map(|n| n as f32))) > 0.5;
-            let facing = Facing::ALL.into_iter().find(is).unwrap_or(side);
-            Some((Some(place), facing))
+            let normal = self.shut() * Vec3::from(side.normal().map(|n| n as f32));
+            let to_b = normal.dot(self.axes().1) > 0.5;
+            let place = self.place(if to_b { DoorSide::B } else { DoorSide::A });
+            Some((Some(place), self.facing_shut(side)))
         })
+    }
+
+    /// Licht eines Dreiecks am Modell, wie bei [`Self::leaf_sides`]. Es zählt, auf
+    /// welcher Seite der Blattmitte es liegt: Auch der Drücker von unten gehört zu dem
+    /// Raum, in den er ragt. Was durch das ganze Blatt geht, ist eine Kante.
+    fn triangle_light(&self, corners: [Vec3; 3], side: Facing) -> (PlaceId, Facing) {
+        let (plus, minus) = match self.plus_z() {
+            DoorSide::A => (DoorSide::A, DoorSide::B),
+            DoorSide::B => (DoorSide::B, DoorSide::A),
+        };
+        let side_of_leaf = if corners.iter().all(|p| p.z >= -1e-4) {
+            plus
+        } else if corners.iter().all(|p| p.z <= 1e-4) {
+            minus
+        } else {
+            DoorSide::A
+        };
+        (self.place(side_of_leaf), self.facing_shut(side))
+    }
+
+    /// Das Modell mit der Vorderseite nach außen. Die Klinke bleibt bei +X.
+    fn outward(&self, model: &Model) -> Model {
+        match self.plus_z() == self.outside {
+            true => model.clone(),
+            false => model.mirrored(),
+        }
     }
 }
 
@@ -505,7 +612,11 @@ impl Doors {
             .filter(|o| matches!(def.portals[o.portal].kind, PortalKind::Door { .. }))
             .map(|o| {
                 let (a, b) = (building(o.a), building(o.b));
+                let meta = |p| layout.place_meta(p).expect("Ort der Tür im Viertel");
+                let (kind, outside) = LeafKind::between(meta(o.a), meta(o.b));
                 Door {
+                    kind,
+                    outside,
                     sliding: shop(o.a) && b.is_none() || shop(o.b) && a.is_none(),
                     part: GrayPart {
                         building: a.or(b),
@@ -545,17 +656,19 @@ impl Plugin for DoorsPlugin {
     }
 }
 
-/// Blatt der Tür mit dieser Nummer in [`Doors::all`].
+/// Blatt der Tür mit dieser Nummer in [`Doors::all`]. Hat die Art ein Modell, trägt
+/// diese Entität nur den Schatten, und die sichtbaren Teile hängen an ihr.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Leaf(usize);
 
 /// Türen des Viertels: je Tür ein Blatt, je Gebäude und Stockwerk ein Mesh mit
-/// den Zargen, alle im Licht ihrer Räume. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
+/// den Zargen, alle im Licht ihrer Räume. Schatten wirft immer nur ein Quader, bei Glas
+/// die grobe Form des Rahmens. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    doors: Doors,
+    (doors, models): (Doors, &ModelSet),
     cut: &ViewCut,
     light: &LightMap,
 ) {
@@ -576,16 +689,50 @@ pub fn spawn(
         }
     };
     let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let shadow_paint = materials.add(shadow_material());
+    let mut paints = Paints::default();
+    let mut shadows: BTreeMap<LeafKind, _> = BTreeMap::new();
     for (i, door) in doors.all.iter().enumerate() {
         let (a, b) = (&door.opening.a_key, &door.opening.b_key);
-        commands.spawn((
+        let mut leaf = commands.spawn((
             Name::new(format!("tür {a} {b}")),
             Leaf(i),
-            Mesh3d(meshes.add(light.sided_mesh([(LEAF, door.leaf_sides())]))),
-            MeshMaterial3d(wood.clone()),
             door.leaf(),
             visibility(door.leaf_shown(cut)),
         ));
+        if let Some(model) = models.leaf(door.kind) {
+            // Das Modell steht mittig, das Blatt beginnt am Band.
+            let by = Vec3::X * (LEAF_WIDTH / 2.0);
+            let shadow = shadows
+                .entry(door.kind)
+                .or_insert_with(|| meshes.add(model.leaf_shadow(by)))
+                .clone();
+            let uv = |corners, side| {
+                let (place, facing) = door.triangle_light(corners, side);
+                light.uv(Some(place), facing)
+            };
+            leaf.insert((
+                Mesh3d(shadow),
+                MeshMaterial3d(shadow_paint.clone()),
+                RenderLayers::layer(SHADOW_LAYER),
+            ))
+            .with_children(|parts| {
+                for (surface, mesh) in door.outward(model).leaf_meshes(by, uv) {
+                    parts.spawn((
+                        Name::new(format!("türblatt {a} {b}")),
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(paints.of(&surface, materials, light)),
+                        NotShadowCaster,
+                        Visibility::Inherited,
+                    ));
+                }
+            });
+        } else {
+            leaf.insert((
+                Mesh3d(meshes.add(light.sided_mesh([(LEAF, door.leaf_sides())]))),
+                MeshMaterial3d(wood.clone()),
+            ));
+        }
         let key = (door.part.building.clone(), door.part.floor);
         frames.entry(key).or_default().extend(door.frame_halves());
     }
@@ -689,6 +836,9 @@ pub fn update(
         occluders.doors = doors.all.iter().flat_map(Door::blocks).collect();
     }
 }
+
+#[cfg(test)]
+mod leaf_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1588,7 +1738,7 @@ pub(crate) mod tests {
                 &mut commands,
                 &mut meshes,
                 &mut materials,
-                mini(),
+                (mini(), &ModelSet::default()),
                 &first,
                 &light,
             );
