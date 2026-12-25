@@ -274,10 +274,12 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
 - **Eigener Auftrag hinter anderen.** Aufträge gehen weiter der Reihe nach. Stehen Mängel aus
   Haus A davor, geht der Handwerker so lange täglich krank arbeiten. Je 40 Seeds, Ausfall am
   Samstag und am Sonntag: mit 3 Aufträgen davor ist seine Wohnung spätestens an Tag 9 warm, mit
-  6 an Tag 10, mit 12 an Tag 12. In keinem Lauf kündigt jemand. Sein Energiewert fällt
-  dabei öfter länger als zwei Stunden unter 10: bei 3 Aufträgen in 8 von 80 Läufen, bei 6 in
-  61 von 80. Bei 3 Aufträgen ist es ohne die Ausnahme gleich oft so (Seeds 1–20: je 3 von 40); die
-  übrigen sind ohne sie nicht gemessen.
+  6 an Tag 10, mit 12 an Tag 12. In keinem Lauf kündigt jemand.
+  **Der Preis bei langer Schlange:** Er arbeitet krank ganze Schichten durch. Mit 6 Aufträgen davor sind die
+  „kritischen Bedürfnisse“ bei ihm in 61 von 80 Läufen verletzt (fast immer Energie), ohne die
+  Ausnahme in 31; erschöpft ist jemand in 34 statt in 1. Dafür kündigt niemand, ohne sie kündigen
+  Mieter in 51 von 80 Läufen. Mit 3 Aufträgen davor macht die Ausnahme dabei keinen Unterschied (Seeds
+  1–20: je 3 von 40 Läufen verletzt, niemand erschöpft).
 - **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet weiter und ist länger
   krank. Dauerhaft krank bleibt dadurch niemand: Auch mit 96 gezogenen Stunden, täglich
   10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens 91 Stunden.
