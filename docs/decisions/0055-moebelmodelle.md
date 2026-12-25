@@ -76,7 +76,8 @@ drei Pfade stehen in `doors.rs`:
   (0,90 × 2,05 × 0,04 m). Auch Türen mit Glas halten Fadenkreuz und Namensschilder auf,
   obwohl man hindurchsieht: Der Hinweis soll nicht durch eine geschlossene Tür greifen,
   und die Regel soll nicht davon abhängen, ob ein GLB gebaut ist. Ab 0,9 m geht die Tür
-  ohnehin auf. Fenster lassen Schilder dagegen durch. Vorläufig, Frage an Peter 8.
+  ohnehin auf, außer sie ist gesperrt (Notiz 0043); dann soll der Hinweis erst recht nicht
+  hindurchgreifen. Fenster lassen Schilder dagegen durch. Vorläufig, Frage an Peter 8.
 - **Licht je Dreieck** nach dem Raum, in den es bei geschlossener Tür ragt. Deshalb hat
   jede Tür eigene Meshes, eines je Oberfläche; Materialien sind geteilt.
 - **Schatten** wirft der Quader, bei Glas die grobe Form des Rahmens ohne die Scheibe: Die
@@ -151,11 +152,13 @@ Treppenhaus 21 statt 15.
 
 - **Bildrate offen.** Ob das Ziel von 55 FPS im Treppenhaus hält (dort waren es mit
   Kästen 68), zeigt nur `--messen` auf der Radeon.
-- **Alte GLBs fallen nicht von selbst auf.** Vor der Messung `./scripts/build-assets.sh`
-  neu laufen lassen, acht Quellen der Möbel und drei der Türen sind geändert. In der
-  Messtabelle müssen in `mini` 193090 Dreiecke für die Möbel und 23460 für die Türen
-  stehen; mit alten Dateien sind es rund 60 000 und 6 000 mehr. Ein Vergleich der
-  Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu.
+- **Alte GLBs erkennt sicher nur die Zahl der Dreiecke.** Vor der Messung
+  `./scripts/build-assets.sh` neu laufen lassen, acht Quellen der Möbel und drei der Türen
+  sind geändert. In der Messtabelle müssen in `mini` 193090 Dreiecke für die Möbel und
+  23460 für die Türen stehen; mit alten Dateien sind es rund 60 000 und 6 000 mehr. Ein
+  Vergleich der Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu. Die ersten
+  Türmodelle (#208) meldet schon der Start („passt nicht zum Türblatt“), weil ihre Klinken
+  zu weit vorstehen. Zu sehen sind sie trotzdem, und sie zählen als „3 von 3 Arten“.
 - Was dünner als 5 cm ist (Griffe, Rohre), wirft oft keinen Schatten.
 - Der Leser kennt nur, was die Modelle nutzen: Dreiecke, Farben und Werte als Zahlen.
   Ein Modell mit Textur gilt als defekt.

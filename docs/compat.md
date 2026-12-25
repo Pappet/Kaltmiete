@@ -454,8 +454,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
   ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
   Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
-  erkennt nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055). Für **Türen**
-  gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“.
+  erkennt sicher nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055). Für
+  **Türen** gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“. Die
+  ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
