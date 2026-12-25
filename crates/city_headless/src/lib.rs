@@ -1664,8 +1664,8 @@ pub(crate) fn run_with_hook(
     let departed = departures(sim.contracts());
     let left = |agent| departed.get(&residents.get(&agent)?.household?).copied();
     let collector_days: Vec<&CollectorMetrics> = days.iter().map(|d| &d.collectors).collect();
-    let collector_weeks = collectors.weeks(&collector_days, left);
     let sick = status::sick_days(&status_events);
+    let collector_weeks = collectors.weeks(&collector_days, left, &sick);
     for expectation in &config.expectations {
         match expectation {
             Expectation::TaskDuration {

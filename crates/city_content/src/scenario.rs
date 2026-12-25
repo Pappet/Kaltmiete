@@ -274,8 +274,9 @@ pub enum Expectation {
     },
     /// Jeder Flaschensammler bekommt in jeder vollen Woche des Laufs (Montag
     /// bis Sonntag) `min` bis `max` Pfand ausgezahlt, eigenes Leergut
-    /// eingeschlossen (Issue #79). Wer in der Woche auszieht, zählt nicht. Ohne
-    /// Sammler oder volle Woche ist die Regel verletzt.
+    /// eingeschlossen (Issue #79). Wer in der Woche auszieht, zählt nicht; für
+    /// wen eine Krankmeldung in die Woche fällt, gilt nur `max`. Ohne Sammler
+    /// oder volle Woche ist die Regel verletzt.
     CollectorIncome { min: Money, max: Money },
 }
 
