@@ -134,7 +134,7 @@ impl CollectorLog {
         left: impl Fn(AgentId) -> Option<SimTime>,
     ) -> Vec<CollectorWeek> {
         let mut weeks = Vec::new();
-        for (week, days) in (1..).zip(days.chunks_exact(DAYS_PER_WEEK)) {
+        for (week, days) in (1..).zip(days.as_chunks::<DAYS_PER_WEEK>().0) {
             let end = SimTime::at(week * DAYS_PER_WEEK as u64, 0, 0);
             for &agent in &self.agents {
                 if left(agent).is_some_and(|at| at < end) {
