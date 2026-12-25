@@ -18,8 +18,8 @@ use crate::tasks::{ActorSide, actor_of, slot_free_for};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
-use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
+use city_core::rules::{CollectScope, Condition, Effect};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
@@ -772,7 +772,7 @@ pub fn advance_interactions(world: &mut World) {
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
-        let outcome = record_goods(world, agent_id, agent_entity, active.item, settled);
+        let outcome = record_goods(world, agent_id, agent_entity, &active, settled);
         // Reparaturweg nach den Effekten und vor dem nächsten Schritt: Auftrag
         // abrechnen (Variante b, O20), Defekt schließen.
         if repaired {
@@ -802,6 +802,8 @@ pub fn advance_interactions(world: &mut World) {
 struct Settled {
     plan: goods::GoodsPlan,
     ids: Vec<ItemId>,
+    /// Pfandwert des Leerguts, das ein Automat annahm.
+    returned_value: Money,
 }
 
 /// Abschluss für das zahlende Mitglied, Schritte 1–3 aus Entwurf #49, 3.3:
@@ -863,25 +865,35 @@ fn settle_goods_and_money(
     };
     // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
     crate::business::record_production(world, &plan);
-    crate::business::record_returned_deposit(world, active.object_entity, &plan, &ids);
-    Ok(Settled { plan, ids })
+    let returned_value =
+        crate::business::record_returned_deposit(world, active.object_entity, &plan, &ids);
+    Ok(Settled {
+        plan,
+        ids,
+        returned_value,
+    })
 }
 
 /// Schritt 6 aus Entwurf #49, 3.3: Verkaufszähler (Zustand) und, wenn der
 /// Agent einen Task hat, die Ereignisse `GoodsTaken` und `GoodsPaid` (nur
 /// für Monitor und Tagesablauf). Liefert, was der Schritt davon braucht
-/// (Schritt 7: genommener und bezahlte Posten). `item`: der Gegenstand der
-/// Interaktion (Issue #79); ihn aufzuheben oder umzulagern ist kein
+/// (Schritt 7: genommener und bezahlte Posten). Den Gegenstand der
+/// Interaktion `active` (Issue #79) aufzuheben oder umzulagern ist kein
 /// `GoodsTaken`.
 fn record_goods(
     world: &mut World,
     agent_id: AgentId,
     agent_entity: Entity,
-    item: Option<ItemId>,
+    active: &ActiveInteraction,
     settled: Settled,
 ) -> crate::execution::StepOutcome {
     use crate::execution::TaskEventKind;
-    let Settled { plan, ids } = settled;
+    let item = active.item;
+    let Settled {
+        plan,
+        ids,
+        returned_value,
+    } = settled;
     let taken = plan.bind_change.and_then(|i| ids.get(i).copied());
     let is_move = plan
         .bind_change
@@ -915,7 +927,8 @@ fn record_goods(
             amount: plan.price,
         });
     }
-    note_empties(world, agent_entity, &plan);
+    note_empties(world, agent_id, agent_entity, &plan, returned_value);
+    note_collected(world, agent_id, active, goods::units(&plan.collected));
     // Haushaltsaufgabe erledigt, wenn gebucht wurde (Issue #52).
     crate::household::on_settled(world, agent_id, agent_entity, &plan);
     if events.is_empty() {
@@ -933,7 +946,13 @@ fn record_goods(
 }
 
 /// Meldet dem Report neues Leergut mit Pfand und ausgezahltes Pfand (Issue #79).
-fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan) {
+fn note_empties(
+    world: &mut World,
+    agent: AgentId,
+    agent_entity: Entity,
+    plan: &goods::GoodsPlan,
+    value: Money,
+) {
     use goods::empties::{Buyer, EmptiesEventKind, EmptiesEvents};
     let catalog = world.resource::<goods::GoodsCatalog>();
     let here = world.get::<crate::ai::Location>(agent_entity);
@@ -951,8 +970,10 @@ fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan
     });
     let payout = plan.payout.as_ref().filter(|p| p.2.is_positive());
     let paid = payout.map(|(_, household, amount)| EmptiesEventKind::PaidOut {
+        agent,
         household: household.clone(),
         amount: *amount,
+        value,
     });
     let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
     let now = world.resource::<Clock>().now;
@@ -960,6 +981,32 @@ fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan
     for kind in kinds {
         events.push(now, kind);
     }
+}
+
+/// Meldet dem Report, dass `agent` mit `active` einen ganzen Außenbereich
+/// abgesucht hat (Issue #79); andere Interaktionen melden nichts.
+fn note_collected(world: &mut World, agent: AgentId, active: &ActiveInteraction, units: u32) {
+    use goods::empties::{EmptiesEventKind, EmptiesEvents};
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let scope = interactions
+        .get(&active.interaction_id)
+        .and_then(city_content::collect_scope);
+    if scope != Some(CollectScope::Place) {
+        return;
+    }
+    let Some(place) = world
+        .get::<SmartObject>(active.object_entity)
+        .map(|o| o.place)
+    else {
+        return;
+    };
+    let now = world.resource::<Clock>().now;
+    let kind = EmptiesEventKind::Collected {
+        agent,
+        place,
+        units,
+    };
+    world.resource_mut::<EmptiesEvents>().push(now, kind);
 }
 
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
@@ -1018,10 +1065,13 @@ fn collect_claimed_share(
     let plan = interaction
         .and_then(|i| goods::plan_in_world(world, agent_entity, active.object_entity, i).ok());
     world.resource_mut::<ItemClaims>().release(agent_id);
-    if let Some(plan) = plan {
-        // `apply` prüft alles, bevor es etwas ändert.
-        let _ = world.resource_mut::<goods::Items>().apply(&plan.changes);
-    }
+    // `apply` prüft alles, bevor es etwas ändert.
+    let taken = plan.filter(|plan| {
+        let mut items = world.resource_mut::<goods::Items>();
+        items.apply(&plan.changes).is_ok()
+    });
+    let units = taken.map_or(0, |plan| goods::units(&plan.collected));
+    note_collected(world, agent_id, active, units);
 }
 
 /// Gibt den Gegenstand frei, den `agent_id` in der beendeten Interaktion

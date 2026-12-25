@@ -2,7 +2,7 @@
 //! bleibt es, wer bekommt Pfand zurück.
 
 use bevy_ecs::prelude::Resource;
-use city_core::{Money, PlaceId, SimTime};
+use city_core::{AgentId, Money, PlaceId, SimTime};
 use std::collections::VecDeque;
 
 use crate::economy::AccountId;
@@ -49,8 +49,22 @@ pub enum EmptiesEventKind {
     },
     /// Was mit neuem Leergut geschah.
     Fate(EmptiesFate),
-    /// Ein Automat hat Pfand an die Kasse `household` ausgezahlt.
-    PaidOut { household: AccountId, amount: Money },
+    /// Ein Automat hat `agent` Pfand an die Kasse `household` ausgezahlt.
+    /// `amount` ist gebucht, `value` der Pfandwert der Posten, die im Automaten
+    /// ankamen.
+    PaidOut {
+        agent: AgentId,
+        household: AccountId,
+        amount: Money,
+        value: Money,
+    },
+    /// `agent` hat aufgehört, den ganzen Außenbereich `place` abzusuchen, auch
+    /// durch Abbruch, und dabei `units` Stück genommen, auch keins.
+    Collected {
+        agent: AgentId,
+        place: PlaceId,
+        units: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

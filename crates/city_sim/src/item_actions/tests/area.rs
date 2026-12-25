@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::economy::AccountDirectory;
+use crate::goods::empties::EmptiesEventKind;
 use crate::goods::{ItemClaims, plan_in_world as plan_goods};
 use crate::objects::{
     InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
@@ -94,6 +95,20 @@ impl Town {
         cancel_interaction(world, AgentId(agent), entity);
     }
 
+    /// Seit dem letzten Aufruf beendete Runden: Agent, Ort und Stück.
+    fn rounds(&mut self) -> Vec<(u32, PlaceId, u32)> {
+        let events = self.sim.drain_empties_events().into_iter();
+        let round = |kind| match kind {
+            EmptiesEventKind::Collected {
+                agent,
+                place,
+                units,
+            } => Some((agent.raw(), place, units)),
+            _ => None,
+        };
+        events.filter_map(|e| round(e.kind)).collect()
+    }
+
     /// (Ware, Stück) bei `agent`, je Ware zusammen.
     fn holds(&self, agent: u32) -> BTreeMap<String, u32> {
         let mut held = BTreeMap::new();
@@ -174,6 +189,7 @@ fn empty_area_can_be_searched_in_vain() {
     town.sim.run_until(end + 1, true);
     assert_eq!(town.holds(1), BTreeMap::new());
     assert_eq!(town.item(late).owner, None);
+    assert_eq!(town.rounds(), [(1, town.places[STREET], 0)]);
     town.assert_sound();
 
     let mut town = street();
@@ -184,6 +200,7 @@ fn empty_area_can_be_searched_in_vain() {
     town.stop_after(1, TICKS / 2);
     assert_eq!(town.claim_of(1), None);
     assert_eq!(town.left_outside(), 1);
+    assert_eq!(town.rounds(), [(1, town.places[STREET], 0)]);
     town.assert_sound();
 
     let mut town = street();
@@ -211,6 +228,7 @@ fn abort_takes_half_and_frees_the_rest() {
     town.stop_after(1, TICKS / 2);
     assert_eq!(town.holds(1), BTreeMap::from([("empty".into(), 3)]));
     assert_eq!(town.left_outside(), 4);
+    assert_eq!(town.rounds(), [(1, town.places[STREET], 3)]);
     assert_eq!(town.claim_of(1), None);
     town.assert_sound();
     town.collect(3).unwrap();
@@ -266,6 +284,12 @@ fn simultaneous_collectors_never_share_a_bottle() {
         town.assert_sound();
         let taken: u32 = (1..=3).flat_map(|a| town.holds(a).into_values()).sum();
         assert_eq!(taken as usize, claimed.len());
+        // Der Mülleimer allein ist keine Runde.
+        let mut rounds = town.rounds();
+        rounds.sort_unstable();
+        let place = town.places[STREET];
+        let want = [1, 3].map(|a: u32| (a, place, claims[a as usize - 1].len() as u32));
+        assert_eq!(rounds, want);
         assert_eq!(town.left_outside(), all.len() - claimed.len());
 
         // Was noch liegt, holt Agent 3 in weiteren Runden; alle geben zurück.

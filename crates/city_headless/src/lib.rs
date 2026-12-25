@@ -43,7 +43,8 @@
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
 //!
-//! Kennzahlen zu Pfand und Leergut (Issue #79) stehen in [`deposit_report`].
+//! Kennzahlen zu Pfand und Leergut (Issue #79) stehen in [`deposit_report`], die
+//! der Flaschensammler in [`collector_report`].
 //!
 //! Miet-Kennzahlen (Issue #55) lesen am Ende jedes Tages die gehashten
 //! Verträge (`Contracts`), nie die Mietereignisse: Ströme sind
@@ -92,6 +93,7 @@ pub use status::StatusMetrics;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub mod collector_report;
 pub mod deposit_report;
 mod items_report;
 pub mod perf;
@@ -102,6 +104,7 @@ pub mod satisfaction;
 pub mod save;
 mod status;
 
+pub use collector_report::{CollectorDay, CollectorMetrics, CollectorWeek};
 pub use deposit_report::DepositMetrics;
 pub use items_report::LooseMetrics;
 
@@ -166,6 +169,9 @@ pub struct DayMetrics {
     pub status: StatusMetrics,
     /// Pfand und Leergut (Issue #79).
     pub deposit: DepositMetrics,
+    /// Flaschensammler (Issue #79); ohne Sammler fehlt der Schlüssel.
+    #[serde(skip_serializing_if = "CollectorMetrics::is_empty")]
+    pub collectors: CollectorMetrics,
 }
 
 /// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
@@ -618,6 +624,10 @@ pub struct Report {
     pub seed: u64,
     pub residents: usize,
     pub days: Vec<DayMetrics>,
+    /// Ertrag der Flaschensammler je voller Woche (Issue #79); ohne fehlt der
+    /// Schlüssel.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collector_weeks: Vec<CollectorWeek>,
     /// Alle Verstöße, nach Tag sortiert; der erste ist der früheste.
     pub violations: Vec<Violation>,
 }
@@ -733,6 +743,9 @@ impl Report {
                 row(d.day, metric, key, n.to_string());
             }
             for (metric, key, value) in d.deposit.csv_rows() {
+                row(d.day, metric, key, value);
+            }
+            for (metric, key, value) in d.collectors.csv_rows() {
                 row(d.day, metric, key, value);
             }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
@@ -1265,6 +1278,14 @@ pub(crate) fn run_with_hook(
     let mut status_days: Vec<StatusMetrics> = Vec::new();
     let mut deposit_days: Vec<DepositMetrics> = Vec::new();
     let mut empties = deposit_report::EmptiesLog::default();
+    let round = |r: &Resident| {
+        r.duty_tags
+            .iter()
+            .any(|t| t == collector_report::ROUND_TASK)
+    };
+    let collectors = residents.iter().filter(|(_, r)| round(r));
+    let mut collectors =
+        collector_report::CollectorLog::new(collectors.map(|(&id, _)| id).collect());
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1304,7 +1325,9 @@ pub(crate) fn run_with_hook(
             }
         }
         status_events.extend(sim.drain_status_events());
-        empties.extend(sim.drain_empties_events());
+        let empties_events = sim.drain_empties_events();
+        collectors.observe(&sim, &empties_events);
+        empties.extend(empties_events);
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
         let climate = sim.room_climate();
@@ -1552,6 +1575,14 @@ pub(crate) fn run_with_hook(
                 *work.entry(role).or_default() += overlap((t.start, t.end), window);
             }
         }
+        let collected = |agent: AgentId| -> u64 {
+            let own = tasks.iter().filter(|t| {
+                let task = t.interaction.as_str();
+                t.agent == agent
+                    && [collector_report::ROUND_TASK, collector_report::RETURN_TASK].contains(&task)
+            });
+            own.map(|t| overlap((t.start, t.end), window)).sum()
+        };
         let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
         days.push(DayMetrics {
             day: day + 1,
@@ -1575,6 +1606,7 @@ pub(crate) fn run_with_hook(
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
             deposit: deposit_days.get(day as usize).cloned().unwrap_or_default(),
+            collectors: collectors.finish_day(day, collected),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
@@ -1629,6 +1661,10 @@ pub(crate) fn run_with_hook(
         });
     }
 
+    let departed = departures(sim.contracts());
+    let left = |agent| departed.get(&residents.get(&agent)?.household?).copied();
+    let collector_days: Vec<&CollectorMetrics> = days.iter().map(|d| &d.collectors).collect();
+    let collector_weeks = collectors.weeks(&collector_days, left);
     let sick = status::sick_days(&status_events);
     for expectation in &config.expectations {
         match expectation {
@@ -1728,6 +1764,7 @@ pub(crate) fn run_with_hook(
         seed: config.seed,
         residents: resident_count,
         days,
+        collector_weeks,
         violations,
     })
 }

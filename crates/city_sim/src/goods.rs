@@ -1370,6 +1370,11 @@ pub struct GoodsPlan {
     pub collected: Vec<HeldGoods>,
 }
 
+/// Stück über alle Posten.
+pub(crate) fn units(held: &[HeldGoods]) -> u32 {
+    held.iter().map(|h| h.qty).sum()
+}
+
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GoodsError {

@@ -187,7 +187,9 @@ impl DepositMetrics {
                     EmptiesFate::Kept => &mut f.kept,
                 } += 1;
             }
-            EmptiesEventKind::PaidOut { household, amount } => {
+            EmptiesEventKind::PaidOut {
+                household, amount, ..
+            } => {
                 let AccountId::Household(id) = household else {
                     return;
                 };
@@ -196,6 +198,8 @@ impl DepositMetrics {
                     home.map_or_else(|| id.to_string(), |h| format!("{}/{}", h.district, h.unit));
                 *self.paid_out.entry(key).or_default() += amount;
             }
+            // Zählt `collector_report`.
+            EmptiesEventKind::Collected { .. } => {}
         }
     }
 
@@ -296,7 +300,7 @@ pub fn check_new_empties(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use city_core::{HouseholdId, PlaceId};
+    use city_core::{AgentId, HouseholdId, PlaceId};
     use city_sim::goods::empties::Buyer;
     use std::path::Path;
 
@@ -332,8 +336,10 @@ mod tests {
             new("kiosk_shop", Buyer::Resident),
             EmptiesEventKind::Fate(EmptiesFate::Bin),
             EmptiesEventKind::PaidOut {
+                agent: home.members[0],
                 household: AccountId::Household(id),
                 amount: Money(8),
+                value: Money(8),
             },
         ];
         let mut log = EmptiesLog::default();
@@ -379,7 +385,13 @@ mod tests {
         let mut m = DepositMetrics::default();
         let household = AccountId::Household(gone);
         let amount = Money(25);
-        m.count(&sim, EmptiesEventKind::PaidOut { household, amount });
+        let gone_paid = EmptiesEventKind::PaidOut {
+            agent: AgentId(999),
+            household,
+            amount,
+            value: amount,
+        };
+        m.count(&sim, gone_paid);
         assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
     }
 

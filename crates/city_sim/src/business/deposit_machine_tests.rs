@@ -242,8 +242,15 @@ fn return_moves_the_empties_and_pays_once() {
     assert_eq!((parties, booked[0].amount), (want, paid));
     let told = yard.sim.drain_empties_events();
     let want = EmptiesEventKind::PaidOut {
+        agent: yard
+            .sim
+            .world()
+            .get::<crate::components::Agent>(yard.guest)
+            .unwrap()
+            .id,
         household: household(),
         amount: paid,
+        value: paid,
     };
     assert_eq!(told.into_iter().map(|e| e.kind).collect::<Vec<_>>(), [want]);
     assert_eq!(yard.sim.ledger().balance(&k), Some(shop - paid));

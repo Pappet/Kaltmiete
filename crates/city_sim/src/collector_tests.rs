@@ -416,9 +416,9 @@ fn payouts(sim: &mut SimWorld) -> Vec<(SimTime, Money)> {
     let own = account(sim);
     (sim.drain_empties_events().into_iter())
         .filter_map(|e| match e.kind {
-            EmptiesEventKind::PaidOut { household, amount } if household == own => {
-                Some((e.at, amount))
-            }
+            EmptiesEventKind::PaidOut {
+                household, amount, ..
+            } if household == own => Some((e.at, amount)),
             _ => None,
         })
         .collect()
