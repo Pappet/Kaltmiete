@@ -317,7 +317,7 @@ Balance(
         // Etwa eine Wochenmiete und Lebensmittel für einige Tage. Vorläufig,
         // Frage an Peter: nachstellen, sobald die Miete feststeht.
         balance: 25_000,  // 250,00 €
-        // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
+        // Portionen im Kühlschrank der Spielerwohnung, knapp drei Tage.
         pantry: 6,
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine

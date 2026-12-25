@@ -27,9 +27,10 @@ Grunddringlichkeit in `household`, drei Anteile der Geduld in `queues`. Alle Wer
 unverändert umgezogen, die Tages-Hashes blieben gleich.
 
 - Die Einheit steht am Feldnamen oder im Kommentar.
-- Jeder Abschnitt prüft seine Bereiche. `--validate` nennt Pfad, Wert und erlaubten
-  Bereich. Ein unbekannter Feldname ist ein Fehler, sonst wirkte ein Tippfehler still
-  nicht.
+- Jede Zahl hat einen Bereich, ein Test setzt jede einmal auf plus und minus eine Milliarde.
+  Beim Laden und mit `--validate` nennt die Meldung Pfad, Wert und erlaubten Bereich. Die
+  Obergrenzen liegen weit über den Startwerten, sie fangen Tippfehler. Ein unbekannter
+  Feldname ist ein Fehler, sonst wirkte ein Tippfehler still nicht.
 - Die Regeln stehen nicht im Zustands-Hash. Die Prüfsumme des Contents ändert sich mit
   jedem Byte, auch in Kommentaren.
 
@@ -103,11 +104,11 @@ Ein rotes Band ist kein Grund, es zu weiten, solange Schritt 3 offen ist.
 
 | | neu | gebraucht |
 | --- | --- | --- |
-| rote Seeds | 0 | 2 (23 und 28) |
+| rote Seeds | 1 (4, „Neues Leergut“) | 2 (23 und 28, Hunger) |
 | Räumungen, Kündigungen, Auszüge | 0 | 0 |
 | verspätete Mieten, Mietminderungen | 0 | 0 |
 | Betriebstage im Minus | 0 | 0 |
-| behobene Mängel je Lauf | 0 bis 1 | 15 bis 23, Median 19 |
+| behobene Mängel je Lauf | 0 bis 1 | 15 bis 23, Median 18,5 |
 | längste Reaktion je Lauf | bis 3 h | 26 bis 53 h |
 | kleinster Kassenstand eines Haushalts | 348 bis 393 € | 348 bis 393 € |
 | Erkältungen / ausgefallene Schichten, zusammen | 0 / 0 | 315 / 110 |
@@ -134,11 +135,18 @@ Reparaturen ab, auf Seed 1 rund 163 € je Woche.
 
 | Ziel | Stand |
 | --- | --- |
-| Wochenmiete der Startwohnung ≈ zwei Arbeitstage Aushilfslohn | Startwohnung `a_flat_2`, 71 m²: 106,50 € kalt, 124,25 € mit Nebenkosten. Dazu passt ein Tageslohn von rund 62 €. **Nicht prüfbar:** Eine Aushilfe gibt es in M2 nicht. Zum Vergleich: Pendler 128 €, Verkäufer 87 € je Arbeitstag |
-| Miete aus eigenem Einkommen | 11 von 13 Haushalten zahlen sie ganz aus Lohn oder Rente. Zwei bekommen Wohnkostenanteil: `a_flat_4` (arbeitslos) die vollen 168 €, der Haushalt aus Rentner und Arbeitslosem 148 € |
-| Niemand rutscht ab | Alle 6.552 Mieten mit neuer Einrichtung pünktlich, ebenso alle 6.552 mit gebrauchter. Der kleinste Kassenstand fällt in allen Läufen auf Tag 6, kurz vor dem ersten Zahltag |
-| Betriebe tragen sich | Sie fallen nie unter ihr Startguthaben von 5.000 €. Am Ende im Median: Bäckerei 8.117 €, Kiosk 12.787 € |
+| Wochenmiete der Startwohnung ≈ zwei Arbeitstage Aushilfslohn | **nicht prüfbar**, in M2 gibt es keine Aushilfe (siehe unten) |
+| Miete aus eigenem Einkommen | 11 von 13 Haushalten, zwei bekommen Wohnkostenanteil |
+| Niemand rutscht ab | je Szenario alle 6.552 Mieten pünktlich |
+| Betriebe tragen sich | nie unter dem Startguthaben von 5.000 € |
 | Aufstieg, Hauskauf, Kredit | in M2 noch nicht vorhanden, nicht gemessen |
+
+- **Startwohnung** `a_flat_2`, 71 m²: 106,50 € kalt, 124,25 € mit Nebenkosten. Dazu passt
+  ein Tageslohn von rund 62 €. Zum Vergleich: Pendler 128 €, Verkäufer 87 € je Arbeitstag.
+- **Wohnkostenanteil:** `a_flat_4` (arbeitslos) bekommt die vollen 168 €, der Haushalt aus
+  Rentner und Arbeitslosem 148 €.
+- **Kleinster Kassenstand:** in allen Läufen an Tag 6, kurz vor dem ersten Zahltag.
+- **Betriebe am Ende**, Median: Bäckerei 8.117 €, Kiosk 12.787 €.
 
 Haushalte sparen ungebremst: Der mittlere Kassenstand liegt am Ende bei 6.684 €, der
 kleinste bei 1.122 € (Mediane über 72 Seeds).
@@ -147,8 +155,8 @@ kleinste bei 1.122 € (Mediane über 72 Seeds).
 
 Seed 23 (Tag 36) und Seed 28 (Tag 54) verletzen „kritische Bedürfnisse“: Der Hunger des
 Handwerkers liegt länger als 120 Minuten unter 10. Beide haben **eine Ursache: In der
-Werkstatt gibt es nichts zu essen.** `craft_shop` hat keinen Personaltisch. Die Bereitschaft hält den
-Hunger nur, Wege und Reparaturen senken ihn, und auswärts essen kostet im harten
+Werkstatt gibt es nichts zu essen.** `craft_shop` hat keinen Personaltisch. Die Bereitschaft
+hält den Hunger nur, Wege und Reparaturen senken ihn, und auswärts essen kostet im harten
 Arbeitsblock 60 Punkte. Seed 23 hat vier Aufträge hintereinander, Seed 28 zwei Morgen ohne
 Frühstück, weil ein Mitbewohner kochte. Der an Tag 36 ausgefallene Herd steht in `a_flat_1`;
 das Muster aus #111 ist es also nicht.
@@ -199,41 +207,54 @@ bleibt die 3.
   | sein Vermieter repariert nie | 12 von 12, Tag 19 | nichts | 3 bis 6 |
   | alle Eigentümer starten mit 0 € | 12 von 12, Tag 19 | nichts | 2 bis 6 |
 
-  In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er reparieren lässt, sobald er Geld hat. Ohne die kaputte
-  Heizung verliert er keinen. Kein Umbau in M2, eigenes Issue.
+  In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er reparieren
+  lässt, sobald er Geld hat. Ohne die kaputte Heizung verliert er keinen. Kein Umbau in M2,
+  eigenes Issue.
 - **Reaktion über 72 Stunden bleibt denkbar:** freitags gemeldet, 24 Stunden Frist, sonntags
   keine Arbeit. Gemessen sind höchstens 53 Stunden, in der Vorstudie einmal 73,4. Das wäre
   kein Fehler der Mechanik; die Grenze von `RepairTime` bleibt trotzdem.
-- **„Neues Leergut“ (`NewEmpties`) steht in keinem der beiden Jahresläufe,** obwohl der Umsetzungsplan
-  unter dem Gate von M2 verlangt, dass `mini_56_tage` auch mit den Erwartungen aus 2.15 grün ist. Mit den
-  Grenzen aus `mini_7_tage` (40 bis 80 Stück je Öffnungstag) wäre in jedem Szenario einer von 72 Seeds rot:
-  neu Seed 4 mit 38 Stück an Tag 52, gebraucht Seed 1 mit 39 Stück an Tag 26. Die Grenzen sind an
-  sieben Tagen gemessen. „Pfanddeckung“ steht in beiden, „Ertrag des Sammlers“ braucht einen Sammler, den das
-  Viertel nicht hat.
+- **„Neues Leergut“ (`NewEmpties`) steht nur in `mini_56_tage`,** mit den Grenzen aus
+  `mini_7_tage` (40 bis 80 Stück je Öffnungstag). Der Umsetzungsplan verlangt unter dem Gate
+  von M2, dass dieses Szenario auch mit den Erwartungen aus 2.15 grün ist. Seed 1 ist es,
+  von 72 Seeds ist Seed 4 rot (38 Stück an Tag 52). Mit gebrauchter Einrichtung wäre es der
+  CI-Seed 1 (39 Stück an Tag 26); dort fehlt die Regel (Frage 9). **Beide Brüche sind
+  Zufall, kein Fehler:** An beiden Tagen kaufte die Laufkundschaft wie vorgesehen 50
+  Getränke, aber kein Bewohner eines. Jedes Getränk bleibt mit 93 % als Leergut im Viertel,
+  im Mittel also 46 bis 47. Kauft kein Bewohner etwas, sind weniger als 40 an rund einem von
+  1.700 Tagen zu erwarten; gemessen ist es je Szenario ein Tag von 3.456. „Pfanddeckung“
+  steht in beiden Jahresläufen, „Ertrag des Sammlers“ braucht einen Sammler, den das Viertel
+  nicht hat.
+- **Das Geldband fängt nur grobe Änderungen.** Proben auf Seed 1: 15 % mehr Laufkundschaft am
+  Kiosk oder Nebenkosten von 0 bleiben in beiden Szenarien grün. Halbierte Laufkundschaft der
+  Bäckerei macht `mini_56_tage` rot (11.350 €), das gebrauchte Szenario nicht. Wer einen
+  einzelnen Wert ändert, vergleicht deshalb die Geldströme und verlässt sich nicht auf das Band.
 - **Laufzeit:** `docs/perf/m2.md`.
 - **Nicht geprüft:** das Preisniveau aus dem Projektplan. Preise sind in M2 fest.
 
 ## Fragen an Peter
 
-1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?** Empfehlung: ja.
-   Ohne Senke sind ±10 % nicht erreichbar.
-2. **Vorläufig, Frage an Peter: Geldsenke für Haushalte erst mit M5?** Empfehlung: ja, zusammen mit
-   Neuvermietung und Grundsteuer. Bis dahin auch keine Pauschale für Eigentümer.
-3. **Vorläufig, Frage an Peter: Wie weit darf das Band sein?** Empfehlung: Messwerte über 72 Seeds
-   plus 2 %, je Szenario eigenes Band. Ein seltener Ausreißer durch viele Kranke wird
+1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?**
+   Empfehlung: ja. Ohne Senke sind ±10 % nicht erreichbar.
+2. **Vorläufig, Frage an Peter: Geldsenke für Haushalte erst mit M5?** Empfehlung: ja,
+   zusammen mit Neuvermietung und Grundsteuer. Bis dahin auch keine Pauschale für
+   Eigentümer.
+3. **Vorläufig, Frage an Peter: Wie weit darf das Band sein?** Empfehlung: Messwerte über 72
+   Seeds plus 2 %, je Szenario eigenes Band. Ein seltener Ausreißer durch viele Kranke wird
    erklärt, nicht eingerechnet.
-4. **Vorläufig, Frage an Peter: Schwellen für Leergut lassen (Notiz 0046, Frage 23)?** Empfehlung: ja, bis
-   Bewohner öfter trinken oder eine Kiste zu Hause haben.
-5. **Vorläufig, Frage an Peter: Nehmen wir hin, dass nach dem Auszug des einzigen Handwerkers niemand
-   mehr repariert?** Empfehlung: für M2 ja. Später ein Betrieb von außen, teurer und
-   langsamer, oder die Neuvermietung in M5.
-6. **Vorläufig, Frage an Peter: Bleiben schlafnahe Werte und Blockzeiten im Code?** Empfehlung: ja, bis
-   #159 entschieden ist.
-7. **Vorläufig, Frage an Peter: Darf ein Betrieb höchstens sieben Tage in Folge im Minus sein?** Empfehlung:
-   ja, eine Woche überbrückt einen Zahltag. Gemessen kam kein einziger Tag vor.
-8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja, als eigenes Issue und
-   nur rund um die Schicht. In einer Probe aß der Handwerker in der Schicht rechtzeitig, fuhr aber auch am
-   Wochenende zum Essen in die Werkstatt.
-9. **Vorläufig, Frage an Peter: Reicht „Neues Leergut“ in `mini_7_tage`, oder soll die Regel auch in die
-   Jahresläufe?** Empfehlung: reicht, die Regel prüft den Wochentakt. Für 56 Tage bräuchte sie eigene, neu
-   gemessene Grenzen; die alten einfach zu weiten, damit beide grün sind, ist kein Weg.
+4. **Vorläufig, Frage an Peter: Schwellen für Leergut lassen (Notiz 0046, Frage 23)?**
+   Empfehlung: ja, bis Bewohner öfter trinken oder eine Kiste zu Hause haben.
+5. **Vorläufig, Frage an Peter: Nehmen wir hin, dass nach dem Auszug des einzigen
+   Handwerkers niemand mehr repariert?** Empfehlung: für M2 ja. Später ein Betrieb von
+   außen, teurer und langsamer, oder die Neuvermietung in M5.
+6. **Vorläufig, Frage an Peter: Bleiben schlafnahe Werte und Blockzeiten im Code?**
+   Empfehlung: ja, bis zur Entscheidung über das Schlafverhalten (#159).
+7. **Vorläufig, Frage an Peter: Darf ein Betrieb höchstens sieben Tage in Folge im Minus
+   sein?** Empfehlung: ja, eine Woche überbrückt einen Zahltag. Gemessen kam kein einziger
+   Tag vor.
+8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja,
+   als eigenes Issue und nur rund um die Schicht. In einer Probe aß der Handwerker in der
+   Schicht rechtzeitig, fuhr aber auch am Wochenende zum Essen in die Werkstatt.
+9. **Vorläufig, Frage an Peter: Soll „Neues Leergut“ auch in den Jahreslauf mit gebrauchter
+   Einrichtung?** Empfehlung: nein. `mini_7_tage` und `mini_56_tage` prüfen die Regel. Für
+   56 Tage auf vielen Seeds bräuchte sie eine Untergrenze, die den Zufall einrechnet; das
+   wäre eine eigene Messung. Die 40 einfach zu senken, damit alles grün ist, ist kein Weg.

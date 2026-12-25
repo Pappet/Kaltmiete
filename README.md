@@ -136,7 +136,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 
 Die drei Mängel-Szenarien aus #54 prüft zusätzlich der Release-Test `maengel` auf
 den Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
-Abgenutzte Startwerte stehen nur in `maengel_14_tage` und `mini_56_tage_gebraucht`; `mini_7_tage` bleibt
+Abgenutzte Startwerte setzen nur die Szenarien `maengel_14_tage` und `mini_56_tage_gebraucht`; im Viertel selbst ist nur die leere Startwohnung `a_flat_2` abgenutzt. `mini_7_tage` bleibt
 die Grundlinie für Messungen über die Seeds 1–36.
 
 ## Arbeitsweise
