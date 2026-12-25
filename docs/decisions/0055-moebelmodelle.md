@@ -12,9 +12,8 @@
 `mini` gibt es Modelle (`model` in `content/objects.ron`), gebaut aus den
 `.sculta`-Quellen. Die GLBs liegen nicht im Repository; CI und Tests haben keine.
 
-Das Umgebungslicht kommt am Tag aus einer Textur mit einem Texel je Raum und
-Blickrichtung (Notiz 0044). Alle Ecken eines Dreiecks müssen auf dasselbe Texel zeigen.
-Die Lichtkoordinate hängt also am einzelnen Möbel, nicht am Modell.
+Das Raumlicht (Notiz 0044) hängt am einzelnen Möbel, je nach Raum und Drehung. Deshalb
+kann ein Modell nicht einfach mehrfach verwendet werden.
 
 ## Entscheidung
 
@@ -28,6 +27,11 @@ und Taste `M` wirken wie bei den Quadern.
 - Metall spiegelt das Raumlicht in seiner Farbe, wie in Bevys Shader. Für alles andere
   bleibt die Rechnung gleich.
 - Glas liegt in eigenen Meshes und wirft keinen Schatten.
+- **Schatten werfen grobe Formen**, nicht die Modelle: je Stockwerk ein Mesh, in dem
+  Ecken innerhalb von 5 cm zusammenfallen und das nur die Sonne sieht. Bevy zeichnet
+  alles, was Schatten wirft, für jede der zwei Stufen der Schattenkarte noch einmal; mit
+  den Modellen selbst waren das 80 % aller Dreiecke. Im Bild ist der Unterschied kaum zu
+  finden (Serie „Möbelmodelle“: höchstens 0,3 % der Bildpunkte, an Schattenkanten).
 
 **2. Nur Ansicht.** Simulation, Content, Grundflächen und Kollider bleiben, wie sie
 sind. Bedienung und Fadenkreuz rechnen weiter mit der Grundfläche.
@@ -42,14 +46,15 @@ GLBs aus `assets/`.
 beim Bett dem Kopfteil in 0,92 m. Mit Modell liegen sie auf der obersten Fläche unter
 dem Slot-Punkt, der Decke in 0,51 m.
 
-**5. `--messen` sagt, was im Bild war.** Die Tabelle nennt „Modelle (n von m Typen)“
-oder „Kästen“. Fehlt ein Modell, zählt die Messung nicht für das Gate.
+**5. `--messen` sagt, was im Bild war.** Die Tabelle nennt „Modelle (n von m Typen, x
+Dreiecke)“ oder „Kästen“. Fehlt ein Modell, zählt die Messung nicht für das Gate.
 
 **6. Modelle geändert.** Die Haltestelle hat keinen eigenen Mast mehr: Er stand 41 cm
 neben der Grundfläche und steckte im nächsten Wartehäuschen. Das H-Schild sitzt auf dem
 Dach, der Fahrplankasten am hinteren Pfosten. Sieben Modelle haben weniger Dreiecke bei
 gleicher Hülle (Heizkörper, Tafelausgabe, Theke und Brotregal der Bäckerei, Stehtisch,
-Dusche, Wasserhahn).
+Dusche, Wasserhahn). Der Bildschirm der Kasse in der Bäckerei zeigt jetzt zum Personal;
+er war nach vorn unten gekippt.
 
 ## Alternativen
 
@@ -57,8 +62,11 @@ Dusche, Wasserhahn).
   und Lichtkoordinaten ersetzt werden. Aufnahmen und Messung müssten auf das Laden warten.
 - **Ein geteiltes Mesh je Modell:** Es kann keinen Raum tragen. Dafür bräuchte es ein
   Mesh je Typ, Raum und Drehung oder einen eigenen Shader.
-- **Kästen als unsichtbare Schattenwerfer, je Raum statt je Stockwerk zusammenführen:**
-  Gegenmittel, falls die Messung auf der Radeon das Ziel verfehlt. Bis dahin nicht gebaut.
+- **Kästen als unsichtbare Schattenwerfer:** noch weniger Dreiecke, aber der Kasten
+  umschließt das Modell und verdunkelt es selbst. Das Bett ginge bis zum Kopfteil, der
+  Schlafende läge im Schatten.
+- **Je Raum statt je Stockwerk zusammenführen:** Gegenmittel, falls die Messung auf der
+  Radeon das Ziel verfehlt. Bis dahin nicht gebaut.
 
 ## Folgen
 
@@ -66,16 +74,38 @@ Dusche, Wasserhahn).
 | --- | ---: | ---: |
 | Meshes der Möbel | 83 | 430 |
 | Dreiecke der Möbel | 4 464 | 193 090 |
+| dazu je Stufe der Schattenkarte, höchstens | 4 464 | 58 450 |
 
-Mit den alten Quellen wären es rund 253 000 Dreiecke. 99 verschiedene Materialien.
-Unter Lavapipe kostet ein Bild (1280 × 720, Rechenzeit, kleinster von drei Läufen auf
-einem ausgelasteten Rechner) in der Übersicht 516 statt 368 ms und im Treppenhaus 844
-statt 705 ms. Über eine echte Grafikkarte sagt das nichts.
+Dazu kommt mit Modellen je Stockwerk ein Mesh für die Schatten. Mit den alten Quellen
+wären es rund 253 000 Dreiecke. 99 verschiedene Materialien.
+
+Dreiecke der Möbel je Bild, an den Kamerapunkten von `--messen` (Arbeitslicht):
+
+| Szene | im Bild | mit Schatten der Modelle | mit groben Schatten (höchstens) |
+| --- | ---: | ---: | ---: |
+| Treppenhaus | 98 748 | 483 784 | 215 648 |
+| Bäckerei | 55 024 | 225 316 | 171 924 |
+| Übersicht | 193 090 | 577 614 | 309 990 |
+
+Die ersten beiden Spalten sind in Bevys Sichtbarkeitslisten gezählt, die letzte ist
+gerechnet: Bild plus zweimal alle groben Formen. Mit Kästen sind es höchstens rund
+13 000. Zeichenaufrufe sind kein Engpass, Bevy fasst die Meshes zu wenigen
+Sammelaufrufen zusammen.
+
+Unter Lavapipe kostet ein Bild (1280 × 720, Rechenzeit, kleinster von zwei Läufen auf
+einem ausgelasteten Rechner) in der Übersicht 514 statt 374 ms und im Treppenhaus 894
+statt 744 ms. Die groben Schatten sparen dort nur 1 bis 3 %. Über eine echte Grafikkarte
+sagt das nichts.
 
 **Grenzen:**
 
 - **Bildrate offen.** Ob das Ziel von 55 FPS im Treppenhaus hält (dort waren es mit
   Kästen 68), zeigt nur `--messen` auf der Radeon.
+- **Alte GLBs fallen nicht von selbst auf.** Vor der Messung `./scripts/build-assets.sh`
+  neu laufen lassen, acht Quellen sind geändert. In der Messtabelle müssen in `mini`
+  193090 Dreiecke stehen; mit alten Dateien sind es rund 60 000 mehr. Ein Vergleich der
+  Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu.
+- Was dünner als 5 cm ist (Griffe, Rohre), wirft oft keinen Schatten.
 - Der Leser kennt nur, was die Modelle nutzen: Dreiecke, Farben und Werte als Zahlen.
   Ein Modell mit Textur gilt als defekt.
 - Leuchtendes beleuchtet nichts anderes und kennt keinen Zustand.
@@ -89,11 +119,13 @@ statt 705 ms. Über eine echte Grafikkarte sagt das nichts.
 
 ## Fragen an Peter
 
-1. **H-Schild auf dem Dach statt am Mast?** Vorläufig ja.
+1. **H-Schild auf dem Dach statt am Mast?** Vorläufig ja. Drei Häuschen nebeneinander
+   tragen damit drei Schilder.
 2. **Backofen, Kassen, Anzeigen und Fahrplan leuchten immer,** auch nachts und bei
    kaltem Ofen? Vorläufig ja, bis es Zustandsstufen gibt.
-3. **Sitzende auf Toilette und Sofa:** Die Kapsel sitzt vor dem Becken und an der
-   Sofakante, weil der Slot dort liegt. So lassen, bis es Figuren gibt? Vorläufig ja; den
+3. **Sitzende auf Toilette und Sofa:** Die Kapsel sitzt vor dem Becken; auf dem
+   Sofa steckt sie zu gut zwei Dritteln im Polster und steht dabei auf dem Boden
+   (`modelle_25_fp_sofa`), weil der Slot dort liegt. So lassen, bis es Figuren gibt? Vorläufig ja; den
    Slot zu verschieben ändert die Simulation.
 4. **Messung mit Kästen zählt nicht für das Gate?** Vorläufig ja.
 5. **Unsichtbare Kanten** in First-Person an Dusche, Wartehäuschen und Stehtisch:

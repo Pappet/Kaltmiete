@@ -39,9 +39,10 @@ Objekttyp als `model` in `content/objects.ron`. Wer nach einer Änderung an eine
 nicht neu baut, sieht das alte Modell. Fehlt ein GLB, bleibt das Möbel ein Kasten.
 Was ein Modell dafür braucht:
 
-- Boden bei `Y = 0`, Ursprung wie in der Quelle, Vorderseite `+Z`; Breite, Tiefe und
-  Lage wie `footprint` (auf 1 cm, `city_view` meldet mehr beim Start). Höher darf es
-  sein (Auslauf, Schild).
+- Boden bei `Y = 0`, Vorderseite `+Z`. Der Ursprung ist der des Objekts im Content; liegt
+  die Mitte der Grundfläche daneben, steht der Versatz in `footprint` als `offset`.
+- Breite, Tiefe und Lage wie `footprint` (auf 1 cm, `city_view` meldet mehr beim Start).
+  Höher darf es sein (Auslauf, Schild).
 - Farbe, `metallic`, `roughness`, Alpha und Leuchten als Zahlen. Texturen kennt der
   Leser nicht.
 - Wenige Dreiecke: Ein Heizkörper steht 18-mal im Mini-Viertel. An Rohren und kleinen

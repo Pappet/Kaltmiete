@@ -449,11 +449,13 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   liegt und diese bekannt ist.
 - `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
-- **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren. Fehlt auch nur
+- **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
   ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
-  Also vorher `./scripts/build-assets.sh`.
+  Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
+  erkennt nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055).
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
-  `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle. Alle anderen Optionen lehnt `--messen` ab.
+  `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
+  Alle anderen Optionen lehnt `--messen` ab.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -487,7 +489,9 @@ cargo run --release -p city_view   # nennt beim Start Modelle, die fehlen
 - `--kaesten` zeigt alle Möbel als Kästen, auch in Aufnahmen, Serien und `--messen`.
 - Fehlt ein GLB oder ist es defekt, bleibt dieser Typ ein Kasten, und beim Start steht
   im Terminal, welcher und warum. Weicht ein Modell mehr als 1 cm von der Grundfläche
-  ab, erscheint es trotzdem, mit Meldung.
+  ab, erscheint es trotzdem, mit Meldung; höher darf es sein.
+- Schatten werfen vergröberte Formen der Modelle. Was dünner als 5 cm ist, wirft oft
+  keinen.
 - Bedienung, Fadenkreuz und Kollider rechnen weiter mit der Grundfläche: An der offenen
   Dusche oder neben dem Fuß des Stehtischs stößt man an Luft.
 
@@ -516,7 +520,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/moebel.txt --out bilder/ --slots
 ```
 
-Die Serie „Möbelmodelle“ (`shots/modelle.txt`, 24 Bilder) zeigt jeden Typ von nahem,
+Die Serie „Möbelmodelle“ (`shots/modelle.txt`, 27 Bilder) zeigt jeden Typ von nahem,
 teils mit Bewohnern; mit `--kaesten` dieselben Blicke zum Vergleich:
 
 ```bash
