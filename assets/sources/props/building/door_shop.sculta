@@ -1,0 +1,39 @@
+# Ladentür (props/building/door_shop.glb)
+# Kaltmiete Basic Asset – Ladentürblatt mit großer Glasscheibe (0,90×0,04×2,05 m exakt), Boden bei z = 0.
+# Nur Türblatt ohne Rahmen, mittig um x = 0. Klinken ragen beidseitig über die Tiefe hinaus.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn sitzt die Klinke rechts (+X).
+
+w = 0.90
+d = 0.04
+h = 2.05
+
+# Großer Fensterausschnitt: unten geschlossener Sockel (0,52 m), seitlich je 0,13 m Fries, oben 0,14 m
+glass_w = 0.64
+glass_h = 1.39
+glass_z0 = 0.52
+
+_cutout = box(glass_w, d + 0.04, glass_h, z0=glass_z0)
+door_frame_leaf = box(w, d, h, z0=0)
+  | cut(_cutout)
+  | mat("shop_anthracite", color=(0.20, 0.24, 0.26), metallic=0.35, roughness=0.42)
+
+# Große Glasscheibe mittig in der Öffnung
+glass_pane = box(glass_w + 0.01, 0.012, glass_h + 0.01, z0=glass_z0 - 0.005)
+  | mat("glass_clear", color=(0.80, 0.89, 0.92), alpha=0.32, roughness=0.08, metallic=0.05)
+
+# Klinke und Schlossrosette auf dem rechten Fries (+X)
+hx = 0.39
+hz = 1.03
+
+def handle_side(sign) = union([
+    # Schlankes Langschild auf dem Fries
+    box(0.036, 0.008, 0.19, at=(hx, sign * (d/2 + 0.003), hz - 0.02)) | bevel(vertical, 0.0035, segs=1),
+    # Hals
+    cyl(0.010, 0.046, segs=12, axis=y, at=(hx, sign * (d/2 + 0.024), hz)),
+    # Kräftiger Drücker nach links (-X)
+    box(0.118, 0.019, 0.019, at=(hx - 0.052, sign * (d/2 + 0.050), hz)) | bevel(all, 0.005, segs=1),
+])
+
+hardware = union([handle_side(-1), handle_side(1)])
+  | smooth(35)
+  | mat("steel_brushed", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
