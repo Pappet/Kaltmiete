@@ -151,7 +151,8 @@ Diese drei Lesarten sind nicht festgelegt:
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
   `city_view` den Quader durchscheinend und samt Leiste ohne Schatten; sonst
   steckte die Figur unsichtbar darin. Die Regel liest nur die Möbeldaten. In
-  `mini` trifft sie Duschen und Haltestellendächer. Sie gilt auch ohne LOD 0,
+  `mini` trifft sie Duschen und Haltestellendächer; seit Notiz 0055 nur noch
+  dort, wo statt des Modells ein Quader steht. Sie gilt auch ohne LOD 0,
   die Serie `m3.txt` sieht dort also anders aus als bei ihrer Abnahme.
 - **Blick am Standpunkt.** Wer an keinem Slot steht und nicht geht, blickt wie
   in LOD 2 vom Standpunkt zur Mitte des Orts. Das rechnet nur die Ansicht;

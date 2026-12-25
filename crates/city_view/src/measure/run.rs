@@ -25,10 +25,12 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
-use super::{Invalid, SceneResult, SceneView};
+use super::{Invalid, SceneResult, SceneView, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::frames::FrameTimes;
+use crate::furniture::Furniture;
+use crate::models::ModelSet;
 use crate::player::Player;
 
 /// Exit-Code nach `Esc` oder geschlossenem Fenster.
@@ -219,8 +221,8 @@ impl Run {
             .then_some(Invalid::NotFullscreen { screen })
     }
 
-    /// `None`, solange die Messung läuft. `adapter` und Bildwiederholrate trägt
-    /// der Aufrufer ein.
+    /// `None`, solange die Messung läuft. `adapter`, Bildwiederholrate und
+    /// Modelle trägt der Aufrufer ein.
     fn result(&self) -> Option<SceneResult> {
         let stats = self.times.stats().filter(|_| self.phase == Phase::Done)?;
         let frames = stats.frames as f32;
@@ -239,6 +241,7 @@ impl Run {
             refresh_hz: None,
             unfocused: self.unfocused,
             invalid: self.invalid,
+            models: None,
         })
     }
 }
@@ -403,6 +406,7 @@ fn drive(
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
     adapter: Option<Res<RenderAdapterInfo>>,
+    (models, furniture): (Res<ModelSet>, Option<Res<Furniture>>),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -442,6 +446,11 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
+    result.models = models.count().map(|(loaded, wanted)| ShownModels {
+        loaded,
+        wanted,
+        triangles: furniture.map_or(0, |f| models.triangles(&f.0)),
+    });
     if let Some(info) = adapter {
         result.gpu.clone_from(&info.name);
         result.driver = format!("{} {}", info.driver, info.driver_info);
@@ -914,6 +923,7 @@ mod tests {
             .insert_resource(Clockwork::new(TimeScale::X1))
             .insert_resource(Player::at(START_FOOT, START_YAW))
             .init_resource::<TickSpent>()
+            .init_resource::<ModelSet>()
             .init_resource::<CurrentScene>()
             .add_plugins(MeasurePlugin {
                 measure: Measure {
@@ -944,6 +954,8 @@ mod tests {
         #[derive(Resource, Default)]
         struct Paused(Vec<bool>);
         let (mut app, out) = plugin_app("ganz");
+        let registry = crate::walk_tests::registry();
+        app.insert_resource(ModelSet::load(&registry, "/gibt/es/nicht".as_ref()));
         app.init_resource::<Paused>().add_systems(
             Update,
             |mut seen: ResMut<Paused>, mut clock: ResMut<Clockwork>| {
@@ -994,6 +1006,8 @@ mod tests {
         assert_eq!((r.lod0_mean, r.dropped, r.refused), (7.0, 40, 4));
         assert_eq!((r.width, r.height), SIZE);
         assert_eq!((r.unfocused, r.invalid), (false, None));
+        let models = r.models.unwrap();
+        assert!(models.loaded == 0 && models.wanted > 0);
     }
 
     fn press(app: &mut App, key: KeyCode) {

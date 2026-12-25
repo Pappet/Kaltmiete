@@ -1646,7 +1646,7 @@ mod tests {
 
     /// Hüllquader der mit Sculta 0.4.7 gebauten Modelle (Issue #137, m):
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
-    /// das Dach (ohne Mast bis x +2,09 und Schild bis 2,70), Wasserhahn nur bis
+    /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
     const MODEL_HULLS: [(&str, [f64; 5]); 18] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),

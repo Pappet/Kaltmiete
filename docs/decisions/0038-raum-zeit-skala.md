@@ -149,22 +149,18 @@ Gerechnet, soweit nicht anders gesagt:
 - **Alte Messwerte** in den Notizen 0037 bis 0042 sind bei 1:12 gemessen und dort so
   gekennzeichnet. Sie sind nicht umgerechnet.
 - **Lauf-Tests in der leeren Testwelt:** Zwei alte Tests sahen nur einen günstigen
-  Schritt an. Beim neuen Tempo fielen sie durch; mit dem alten Tempo fallen sie auch
-  durch, sobald man andere Schritte prüft. Sie prüfen jetzt viele Schritte
-  nacheinander. Der Controller ist unverändert.
-  - **Spitze Ecke** (`ecke_v`): Wer in eine Ecke drückt und umkehrt, verliert bei 90°
-    höchstens 0,5, bei 60° 2,5 und bei 40° 5,5 Schritte (0,09 s), bei jedem Tempo gleich
-    viel. Erlaubt sind 1, 2,7 und 6. Umgerechnet erlaubte der alte Test 4,5 Schritte
-    gehend und 2,7 rennend. Für 40° ist die neue Grenze also lockerer. Die alte riss
-    dort auch bei 1,5 und 3,0 m/s, in 23 und 73 von je 160 Versuchen.
-  - **Rampe unter einer Decke** (`rampe_unter_decke`): Wer dagegen drückt, dessen Fuß
-    springt in einzelnen Schritten und gleich zurück, gemessen bis zu 8,5 mm, bei 1,5
-    und 3,0 m/s bis zu 11,2 mm. Gerade gegen die Decke kommt das gehend mit 1,875 m/s
-    öfter vor als mit 1,5 (534 statt 8 von 20 480 Schritten), bei 3,0 m/s waren es 229.
-    Erlaubt sind 10 mm in höchstens jedem zwanzigsten Schritt; die Ruhelage dazwischen
-    darf in 6 s nur 0,1 mm wandern. Der alte Test verlangte 1 mm, aber nur in einem
-    einzigen Schritt. Rennend bei 60° fehlen quer 1,8 % des Wegs (bei 3,0 m/s 1,4 %),
-    erlaubt sind dort 2 % statt 0,02 m.
+  Schritt an. Seit sie viele Schritte nacheinander prüfen, zeigten sie zwei Schwächen
+  des Controllers, die es schon bei 1,5 und 3,0 m/s gab. Beide sind behoben (#195,
+  Regel „Anliegende Wände“ in Notiz 0041), die Werte gelten gehend und rennend:
+  - **Spitze Ecke** (`ecke_v`): Wer in eine Ecke drückte und umkehrte, verlor bei 90°
+    0,5, bei 60° 2,5 und bei 40° 5,5 Schritte. Jetzt sind es 0,0, erlaubt ist 1.
+  - **Rampe unter einer Decke** (`rampe_unter_decke`): Der Fuß sprang in einzelnen
+    Schritten um bis zu 8,5 mm, und rennend bei 60° fehlten quer 28 mm in 0,5 s. Jetzt
+    sind es höchstens 0,02 mm und quer 0,2 mm, erlaubt sind 0,2 mm und 0,02 m. Das gilt
+    für die geprüfte Lage: eine Rampe von 31,2° unter einer waagerechten Decke. Unter
+    schrägen Decken bleiben Sprünge über 1 mm, wenn sie im Grundriss 20 bis 60° gedreht
+    stehen: in 142 von 1 689 Lagen (vorher 1 258 von 1 758), bis 7 mm und einmal
+    106 mm. Ohne Drehung sind es keine (vorher 529).
 - **Rechenzeit:** Jede Stufe rechnet je Echtsekunde 25 % mehr Ticks. Die Bildrate ist
   noch mit 24 Ticks gemessen, eine neue Messung steht aus.
 - **Spielzeit:** Eine Woche dauert 11,2 Echtstunden, das erste Haus 45 bis 67.

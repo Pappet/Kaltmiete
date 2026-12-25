@@ -69,24 +69,27 @@ bench_slats = [
     for i in range(4)
 ] | mat("bench_wood", color=(0.56, 0.38, 0.22), roughness=0.68)
 
-# Klassischer Haltestellenmast rechts (+X) mit gelb-grünem „H“-Schild & Fahrplankasten
-pole_x = w/2 + 0.32
-pole_y = -0.30
-sign_pole = union([
-    cyl(0.036, 2.28, segs=18, z0=0) | move(pole_x, pole_y, 0),
-    cyl(0.075, 0.04, segs=18, z0=0) | move(pole_x, pole_y, 0),
-    box(0.24, 0.055, 0.42, at=(pole_x, pole_y - 0.05, 1.38)) | bevel(all, 0.006, segs=1),
+# Haltestellenschild rechts vorn auf dem Dach: zwei kurze Stützen auf der Blende,
+# dazu der Fahrplankasten am rechten Rückpfosten. Kein eigener Mast neben dem Dach:
+# Die Häuschen stehen im Viertel nur 15 cm auseinander, er steckte im nächsten.
+sign_x = w/2 - 0.17
+sign_y = -d/2 - 0.04
+sign_z = roof_z + 0.40
+sign_mount = union([
+    box(0.030, 0.026, 0.20, z0=roof_z + 0.08) | move(sign_x - 0.10, sign_y, 0),
+    box(0.030, 0.026, 0.20, z0=roof_z + 0.08) | move(sign_x + 0.10, sign_y, 0),
+    box(0.24, 0.055, 0.42, at=(w/2 - 0.08, d/2 - 0.165, 1.38)) | bevel(all, 0.006, segs=1),
 ]) | mat("pole_silver", color=(0.70, 0.73, 0.76), metallic=0.84, roughness=0.30)
 
 # Gelbe Haltestellenscheibe (Verkehrszeichen 224)
-h_sign_disc = cyl(0.22, 0.024, segs=28, axis=y, at=(pole_x, pole_y, 2.48))
+h_sign_disc = cyl(0.22, 0.024, segs=28, axis=y, at=(sign_x, sign_y, sign_z))
   | mat("transit_yellow", color=(0.94, 0.78, 0.14), roughness=0.35)
 
 # Grüner Außenring des „H“-Schildes (beidseitig)
 _ring_outer = cyl(0.20, 0.030, segs=28, axis=y)
 _ring_inner = cyl(0.155, 0.05, segs=28, axis=y)
 h_sign_ring = (_ring_outer | cut(_ring_inner))
-  | move(pole_x, pole_y, 2.48)
+  | move(sign_x, sign_y, sign_z)
   | mat("transit_green", color=(0.10, 0.46, 0.22), roughness=0.35)
 
 # Grünes „H“ in der Mitte des Schildes (beidseitig lesbar)
@@ -94,5 +97,5 @@ _h_l = box(0.038, 0.032, 0.19, at=(-0.055, 0, 0))
 _h_r = box(0.038, 0.032, 0.19, at=( 0.055, 0, 0))
 _h_mid = box(0.11, 0.032, 0.036, at=(0, 0, 0))
 h_letter = union([_h_l, _h_r, _h_mid])
-  | move(pole_x, pole_y, 2.48)
+  | move(sign_x, sign_y, sign_z)
   | mat("transit_green", color=(0.10, 0.46, 0.22), roughness=0.35)

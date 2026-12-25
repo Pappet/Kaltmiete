@@ -35,7 +35,7 @@ lod0 Anna_Schulz
 2 03:45    2.3,14.5,-0.6,0,-72         2     lod0_01_bett.png              # die ganze Familie schläft
 2 03:50:00 folge:Peter_Schwarz@1,8,4   auto  lod0_02_schlafzimmertuer.png  # aus dem Schlafzimmer
 2 03:51:06 folge:Peter_Schwarz@1,8,3   auto  lod0_03_bad.png               # im Bad auf dem Weg zur Dusche
-2 03:55    folge:Peter_Schwarz@1,8,3   auto  lod0_03b_dusche.png           # duscht, durch den Quader zu sehen
+2 03:55    folge:Peter_Schwarz@1,8,3   auto  lod0_03b_dusche.png           # duscht, durch die Glasscheibe zu sehen
 2 04:15    folge:Peter_Schwarz@-3,8,4  auto  lod0_04_herd.png              # kocht, Blick zum Herd
 2 04:27    folge:Peter_Schwarz@-1,8,3  auto  lod0_05_toilette.png          # sitzt
 2 04:40    folge:Peter_Schwarz@-3,8,4  auto  lod0_05b_standpunkt.png       # ohne Aufgabe: vom Slot zum Standpunkt gegangen, Blick zur Raummitte
@@ -50,5 +50,5 @@ lod0 Anna_Schulz
 2 05:00    folge:Peter_Schwarz@2,8,4   auto  lod0_14_ofen.png              # an Ofen 1
 2 07:03:15 3.2,10.5,13.6,180,-65       0     lod0_15_theke.png             # Peter und Tobias hinter den Theken, Frank zahlt
 2 07:25:45 folge:Petra_Schwarz@0,8,4   auto  lod0_16_schlange.png          # Petra am ersten Warteplatz, Tobias kommt zur Theke
-2 07:29:59 folge:Amira_Ferrari@1,8,7   auto  lod0_17_unter_dach.png        # Amira unter dem Dach, durch den Quader zu sehen
+2 07:29:59 folge:Amira_Ferrari@1,8,7   auto  lod0_17_unter_dach.png        # Amira unter dem Dach, durch das Glas zu sehen
 2 07:48:55 folge:Karin_Şahin@1,9,8     auto  lod0_18_haltestelle.png       # Karin und Anna kommen zur Tram, vor den Dächern
