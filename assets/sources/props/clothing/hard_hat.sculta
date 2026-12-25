@@ -19,10 +19,27 @@ _shell = revolve([
     (0.100, 0.000),
 ], segs=20) | scale(1.0, 1.10, 1.0)
 
-# Charakteristische Mittelrippe oben über die Helmschale
-_rib = box(0.030, 0.192, 0.020, at=(0, 0.004, 0.142))
-  | bevel(vertical, 0.010, segs=1)
-  | bevel(top_rim, 0.006, segs=1)
+# Charakteristische Mittelrippe: Streifen einer um ~8 mm größeren Schale,
+# folgt so der Wölbung von vorn nach hinten und endet in der Helmwand
+_rib = intersect(
+  revolve([
+    (0.000, 0.060),
+    (0.108, 0.060),
+    (0.117, 0.076),
+    (0.101, 0.123),
+    (0.060, 0.151),
+    (0.000, 0.158),
+  ], segs=20) | scale(1.0, 1.10, 1.0),
+  box(0.030, 0.300, 0.120, at=(0, 0, 0.110))
+)
+  | cut(revolve([
+    (0.000, 0.050),
+    (0.105, 0.050),
+    (0.105, 0.070),
+    (0.089, 0.112),
+    (0.053, 0.137),
+    (0.000, 0.143),
+  ], segs=20) | scale(1.0, 1.10, 1.0))
 
 # Nach vorn (-Y) vorgezogener Schirm (Gesamttiefe ~0,30 m, Öffnung bleibt mittig bei y = 0)
 _visor = box(0.172, 0.072, 0.010, z0=0.000)
