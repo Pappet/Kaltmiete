@@ -7,7 +7,8 @@
 //! [`DistrictLayout::compile`] (dort führt der erste Befund zum Fehler) und
 //! ergänzt die Regeln, die nur der Validator prüft (3, 4, 5, 7, 8, 9, 12).
 //! Dazu kommen die Warnungen zur Miete (Issue #55) und zur Zufriedenheit der
-//! Mieter (Issue #56), beide unter [`Rule::Schema`].
+//! Mieter (Issue #56) sowie der Standort der Außenbereiche (Issue #79), alle
+//! unter [`Rule::Schema`].
 //!
 //! Die Regeln 3, 4, 8, 9 und 12 gelten bewusst nicht beim Laden: Test-Fixtures
 //! der Simulation dürfen unvollständige Wohnungen haben.
@@ -15,7 +16,7 @@
 use crate::balance::cold_rent;
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, OutdoorZoneKind, PlaceCategory};
 use crate::district::{CITY_OWNER, GRID_CELL_METERS, Occupancy, UnitKind};
-use crate::registry::{ContentError, Registry};
+use crate::registry::{ContentError, PUBLIC_OUTDOOR_TAG, Registry};
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -368,6 +369,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
             scope: district_scope(district_id),
         };
         ctx.check_apartments(out);
+        ctx.check_outdoor_areas(out);
         if let Some(rules) = rules {
             ctx.check_required_objects(rules, out);
             ctx.check_capacity(rules, out);
@@ -814,6 +816,34 @@ impl DistrictCheck<'_> {
         self.layout
             .place_id(key)
             .and_then(|id| self.layout.place_meta(id))
+    }
+
+    /// Außenbereiche (Tag [`PUBLIC_OUTDOOR_TAG`], Issue #79) stehen nur in
+    /// Außenzonen mit Zugang `Public`, höchstens einer je Zone: Er steht für
+    /// die ganze Zone.
+    fn check_outdoor_areas(&self, out: &mut Vec<Finding>) {
+        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
+        for obj in self.layout.placed_objects() {
+            let types = &self.registry.objects;
+            let is_area = types
+                .get(&obj.object_type)
+                .is_some_and(|o| o.tags.iter().any(|t| t == PUBLIC_OUTDOOR_TAG));
+            let Some(meta) = self.layout.place_meta(obj.place).filter(|_| is_area) else {
+                continue;
+            };
+            let zone = self.def.outdoor.iter().find(|z| z.id == meta.key);
+            let message = if zone.is_none_or(|z| z.access != AccessRule::Public) {
+                format!(
+                    "Außenbereich an `{}`: erlaubt nur in einer Außenzone mit Zugang `Public`",
+                    meta.key
+                )
+            } else if let Some(other) = first.insert(&meta.key, &obj.key) {
+                format!("`{}` hat schon den Außenbereich `{other}`", meta.key)
+            } else {
+                continue;
+            };
+            out.push(self.error(Rule::Schema, &obj.key, message));
+        }
     }
 
     /// Regel 3 (Festlegung 22): nur Wohnungen. Ihre Räume hängen über Portale

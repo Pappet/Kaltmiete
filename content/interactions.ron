@@ -490,6 +490,23 @@ InteractionsFile(
             effects: [ CollectDeposit(from: Container) ],
             advertises: {},
         ),
+        // Herrenloses Leergut einer ganzen Außenzone (Issue #79): was lose liegt
+        // und was in ihren Mülleimern steckt. Geht auch vergeblich; der Weg
+        // zählt trotzdem. Zwei Personen können zugleich sammeln (`or_slots`),
+        // jede nur ihre Stücke. Kein Bewohner tut es: Dafür fehlt noch der Task.
+        Interaction(
+            id: "area.collect_deposit",
+            name: "Pfand sammeln",
+            tags: ["area.collect_deposit"],
+            actors: [ Actor(slot: "a", or_slots: ["b"], animation: "search_ground") ],
+            conditions: [ CarryFree(volume: 1) ],
+            duration: Range(Seconds(60), Seconds(120)),
+            per_item: Some(Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ CollectDeposit(from: Place) ],
+            advertises: {},
+        ),
         // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der
         // Tasche in den Kühlschrank.
         Interaction(

@@ -338,3 +338,40 @@ fn leaving_the_bin_early_keeps_a_share() {
     let left: Vec<ItemId> = items.in_object(bin()).map(|(id, _)| id).collect();
     assert_eq!(left, all[taken as usize..]);
 }
+
+/// Die ganze Zone auf einmal: Loses und Mülleimer, dann noch einmal vergeblich.
+#[test]
+fn area_is_collected_automatically() {
+    const COLLECT: &str = "area.collect_deposit";
+    let mut s = kiosk();
+    s.walk_to("sidewalk_e");
+    let area = object_id("mini", "area_sidewalk_e");
+    let at = place(&s.sim, "sidewalk_e");
+    // Nur was der Test hinlegt, liegt da.
+    let mut items = s.sim.world_mut().resource_mut::<Items>();
+    let swept: Vec<ItemChange> = items
+        .loose_in(at)
+        .map(|(item, _)| ItemChange::Depart {
+            item,
+            reason: DepartReason::Disposal,
+        })
+        .collect();
+    items.apply(&swept).unwrap();
+    s.litter(2);
+    let now = s.sim.now();
+    s.sim.place_loose_for_test("beer_empty", None, at, now);
+    // Ein bis zwei Minuten und 5 s je Stück, dann nur noch die Suchzeit.
+    for ticks in [(150, 270), (120, 240)] {
+        let option = s.options(area, COLLECT);
+        assert_eq!((option.blocked, option.ticks), (None, ticks));
+        let Started { ends_at } = s.answer(area, COLLECT) else {
+            panic!("nicht begonnen");
+        };
+        s.sim.run_until(ends_at + 1, true);
+        assert_eq!(s.kinds(), [Finished]);
+        assert_eq!(s.carried(), [0, 3]);
+    }
+    let items = s.sim.world().resource::<Items>();
+    assert_eq!(items.in_object(bin()).count(), 0);
+    assert_eq!(items.loose_in(at).count(), 0);
+}

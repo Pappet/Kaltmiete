@@ -8,8 +8,6 @@ use crate::objects::{
     InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
 };
 use crate::test_support::set_needs;
-use city_content::{Actor, GameDuration};
-use city_core::rules::CollectScope;
 
 const COLLECT: &str = "area.collect_deposit";
 const SEARCH: &str = "trash_bin.search";
@@ -28,28 +26,6 @@ fn area_registry() -> &'static Registry {
             def.deposit = Money(cents);
             def.tags.push("deposit".into());
         }
-        let mut collect = reg.interactions[SEARCH].clone();
-        collect.id = COLLECT.into();
-        collect.actors = vec![Actor {
-            slot: "a".into(),
-            or_slots: vec!["b".into()],
-            animation: String::new(),
-        }];
-        collect.per_item = Some(GameDuration::Seconds(5));
-        collect.effects = vec![Effect::CollectDeposit {
-            from: CollectScope::Place,
-        }];
-        let mut area = reg.objects["trash_bin"].clone();
-        area.id = "outdoor_area".into();
-        area.container = None;
-        area.interactions = vec![COLLECT.into()];
-        let mut b = area.slots[0].clone();
-        area.slots[0].id = "a".into();
-        b.id = "b".into();
-        b.offset.0 += 1.0;
-        area.slots.push(b);
-        reg.insert_interaction(collect).unwrap();
-        reg.objects.insert(area.id.clone(), area);
         // Mehr loses Leergut, als eine Tasche fasst.
         let limits = &mut reg.balance.items;
         limits.max_loose_public_room = 40;

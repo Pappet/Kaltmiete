@@ -815,6 +815,10 @@ fn check_or_slots(interaction: &Interaction, push: &mut dyn FnMut(String)) {
 /// Objekt-Tag einer Heizquelle (Raumklima 2.7, Validator-Regel 4).
 pub const HEATING_TAG: &str = "heating";
 
+/// Objekt-Tag eines Außenbereichs (Issue #79): höchstens eines je Außenzone,
+/// nur in Zonen mit Zugang `Public`; geprüft im `validator`.
+pub const PUBLIC_OUTDOOR_TAG: &str = "public_outdoor";
+
 /// Eine Heizquelle (Objekt-Tag [`HEATING_TAG`]) braucht die Zustandsfelder
 /// `on` (`Bool`) und `target_temp` (`Float`, 5–30 °C); das Raumklima liest
 /// sie (Notiz 0023).
@@ -1666,7 +1670,7 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange) haben keine.
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();

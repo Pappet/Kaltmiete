@@ -7,7 +7,9 @@ use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, Wind
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::AccountId;
 use crate::execution::{BeginOutcome, TaskPhase};
-use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, LoosePose};
+use crate::goods::{
+    CarrySlot, CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, LoosePose,
+};
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::player::PlayerEventKind;
@@ -127,6 +129,12 @@ fn fill_bin(sim: &mut SimWorld, n: usize) -> Vec<ItemId> {
 /// Ein Bewohner aus `b_flat_5` durchsucht den Mülleimer [`BIN`]. Von selbst tut
 /// das noch niemand.
 fn start_search(sim: &mut SimWorld) -> AgentId {
+    start_on_sidewalk(sim, "trash_bin.search", BIN)
+}
+
+/// Ein Bewohner aus `b_flat_5` steht auf `sidewalk_b` und beginnt `interaction`
+/// am Objekt `key`.
+fn start_on_sidewalk(sim: &mut SimWorld, interaction: &str, key: &str) -> AgentId {
     let homes = &sim.world().resource::<Households>().0;
     let household = homes.values().find(|h| h.unit == "b_flat_5").unwrap();
     let id = household.members[0];
@@ -136,8 +144,8 @@ fn start_search(sim: &mut SimWorld) -> AgentId {
     let world = sim.world_mut();
     let entity = world.resource::<AgentIndex>().0[&id];
     let choice = crate::execution::TaskChoice {
-        task_id: "trash_bin.search".into(),
-        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(object_id("mini", BIN)))]),
+        task_id: interaction.into(),
+        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(object_id("mini", key)))]),
         first_target: None,
     };
     let access = crate::ai::agent_access(world, entity);
@@ -1537,6 +1545,69 @@ fn missing_bin_takes_the_claim_along() {
         let items = loaded.world().resource::<Items>();
         assert_eq!(items.in_object(bin).count(), 2);
         runs_on(&loaded, &changed);
+    }
+}
+
+/// Sammelt jemand die ganze Zone ab und fehlt danach ihr Mülleimer, macht er mit
+/// dem weiter, was lose liegt, auch wenn das nichts ist.
+#[test]
+fn area_collector_goes_on_without_the_bin() {
+    let (registry, mut sim) = mini();
+    let gone = without("bin", BIN, "");
+    sim.run_until(SimTime::at(1, 12, 0), true);
+    let start = round_trip(&sim);
+    for loose in [0, 2] {
+        let mut sim = SimWorld::restore(start.clone(), &registry, None).unwrap().0;
+        let at = place(&sim, "sidewalk_b");
+        // Nur was der Test hinlegt, liegt da.
+        let mut items = sim.world_mut().resource_mut::<Items>();
+        let bin = items.in_object(object_id("mini", BIN));
+        let swept: Vec<ItemChange> = items
+            .loose_in(at)
+            .chain(bin)
+            .map(|(item, _)| ItemChange::Depart {
+                item,
+                reason: DepartReason::Disposal,
+            })
+            .collect();
+        items.apply(&swept).unwrap();
+        let binned = fill_bin(&mut sim, 2);
+        let now = sim.now();
+        let lying: Vec<ItemId> = (0..loose)
+            .map(|_| sim.place_loose_for_test("beer_empty", None, at, now))
+            .collect();
+        let id = start_on_sidewalk(&mut sim, "area.collect_deposit", "area_sidewalk_b");
+        let claim = |sim: &SimWorld| {
+            let claims = sim.world().resource::<ItemClaims>();
+            claims.of(id).map(|c| c.items.clone())
+        };
+        let all: Vec<ItemId> = binned.iter().chain(&lying).copied().collect();
+        assert_eq!(claim(&sim), Some(all));
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let ends_at = sim
+            .world()
+            .get::<ActiveInteraction>(entity)
+            .unwrap()
+            .ends_at;
+
+        let (mut loaded, report) = SimWorld::restore(round_trip(&sim), &gone, None).unwrap();
+        assert_eq!(removed(&report), [object_id("mini", BIN)]);
+        assert!(!aborted(&report).contains(&id));
+        assert_eq!(claim(&loaded), Some(lying.clone()));
+        assert_eq!(
+            crate::goods::world_invariant_violations(loaded.world()),
+            Vec::<String>::new()
+        );
+        runs_on(&loaded, &gone);
+
+        loaded.run_until(ends_at + 1, true);
+        assert_eq!(claim(&loaded), None);
+        let items = loaded.world().resource::<Items>();
+        let held = items.carried_by(id).filter(|(_, i)| i.good == "beer_empty");
+        assert_eq!(held.map(|(_, i)| i.qty).sum::<u32>(), loose);
+        // Inzwischen kann die Laufkundschaft Neues abgestellt haben.
+        assert!(items.loose_in(at).all(|(item, _)| !lying.contains(&item)));
+        assert_eq!(items.conservation_gap("beer_empty"), 0);
     }
 }
 

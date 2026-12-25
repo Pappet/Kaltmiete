@@ -1624,6 +1624,11 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // einen Task dafür gibt. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.
             .filter(|id| id.as_str() != "trash_bin.search")
+            // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
+            // Flaschensammlers; `mini` hat keinen. Sein eigenes Szenario
+            // (`pfand_7_tage`) muss sie nachweisen, bis dahin
+            // `item_actions::tests::area`.
+            .filter(|id| id.as_str() != "area.collect_deposit")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

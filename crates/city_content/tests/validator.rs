@@ -3,8 +3,8 @@
 //! ausgelieferte Content und Pflicht-Tags allein aus RON.
 
 use city_content::{
-    ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind, Rule, Severity,
-    SlotBinding, StatusTrigger, ValidationReport, validate_dir,
+    AccessRule, ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind,
+    Rule, Severity, SlotBinding, StatusTrigger, ValidationReport, validate_dir,
 };
 use city_core::rules::{Condition, Effect};
 use std::collections::BTreeSet;
@@ -496,6 +496,49 @@ fn rule_6_unknown_object_type() {
     let report = report_for(def);
     assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
     assert!(report.findings[0].message.contains("ghost_object"));
+}
+
+/// Ein Außenbereich (Issue #79) steht für die ganze Zone: nur draußen, nur mit
+/// Zugang `Public`, nur einmal.
+#[test]
+fn outdoor_area_needs_a_public_zone_of_its_own() {
+    let area = |id: &str| PlacedObjectDef {
+        id: id.into(),
+        object_type: "outdoor_area".into(),
+        condition: None,
+        broken: None,
+        pose: None,
+    };
+    let mut def = fixture();
+    def.outdoor[0].objects.push(area("fx_area"));
+    assert!(report_for(def.clone()).findings.is_empty());
+
+    let mut twice = def.clone();
+    twice.outdoor[0].objects.push(area("fx_area_2"));
+    let report = report_for(twice);
+    assert_only(&report, Rule::Schema, &["fx_area_2"]);
+    let message = &report.findings[0].message;
+    assert_eq!(message, "`fx_street` hat schon den Außenbereich `fx_area`");
+
+    let mut inside = def.clone();
+    room_mut(&mut inside, "fx_bakery_shop")
+        .objects
+        .push(area("fx_in"));
+    let report = report_for(inside);
+    assert_only(&report, Rule::Schema, &["fx_in"]);
+    assert!(report.findings[0].message.contains("`fx_bakery_shop`"));
+
+    // Ein Hof nur für die Bewohner, neben der Straße.
+    let mut yard = def.outdoor[0].clone();
+    yard.id = "fx_yard".into();
+    yard.rect.y += 8;
+    yard.access = AccessRule::HouseholdOnly;
+    yard.objects = vec![area("fx_yard_area")];
+    def.outdoor.push(yard);
+    def.portals.push(portal("fx_street", "fx_yard"));
+    let report = report_for(def);
+    let found = report.findings.iter().find(|f| f.id == "fx_yard_area");
+    assert!(found.unwrap().message.contains("`fx_yard`"), "{report}");
 }
 
 /// Regel 7: unbekanntes Bedürfnis in Effekt und `advertises`, unbekannte
