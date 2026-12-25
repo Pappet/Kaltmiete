@@ -1,6 +1,6 @@
 # 0048 – Balancing-Profil und Jahreslauf über 56 Tage
 
-- **Status:** vorgeschlagen, acht Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-25
 - **Phase:** 2 (M2, Aufgabe 2.12)
 - **Bezug:** Issue #58, 0007 (Aktionswahl), 0019 (Geld), 0024 (Warteschlangen),
@@ -204,6 +204,13 @@ bleibt die 3.
 - **Reaktion über 72 Stunden bleibt denkbar:** freitags gemeldet, 24 Stunden Frist, sonntags
   keine Arbeit. Gemessen sind höchstens 53 Stunden, in der Vorstudie einmal 73,4. Das wäre
   kein Fehler der Mechanik; die Grenze von `RepairTime` bleibt trotzdem.
+- **„Neues Leergut“ (`NewEmpties`) steht in keinem der beiden Jahresläufe,** obwohl der Umsetzungsplan
+  unter dem Gate von M2 verlangt, dass `mini_56_tage` auch mit den Erwartungen aus 2.15 grün ist. Mit den
+  Grenzen aus `mini_7_tage` (40 bis 80 Stück je Öffnungstag) wäre in jedem Szenario einer von 72 Seeds rot:
+  neu Seed 4 mit 38 Stück an Tag 52, gebraucht Seed 1 mit 39 Stück an Tag 26. Die Grenzen sind an
+  sieben Tagen gemessen. „Pfanddeckung“ steht in beiden, „Ertrag des Sammlers“ braucht einen Sammler, den das
+  Viertel nicht hat.
+- **Laufzeit:** `docs/perf/m2.md`.
 - **Nicht geprüft:** das Preisniveau aus dem Projektplan. Preise sind in M2 fest.
 
 ## Fragen an Peter
@@ -227,3 +234,6 @@ bleibt die 3.
 8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja, als eigenes Issue und
    nur rund um die Schicht. In einer Probe aß der Handwerker in der Schicht rechtzeitig, fuhr aber auch am
    Wochenende zum Essen in die Werkstatt.
+9. **Vorläufig, Frage an Peter: Reicht „Neues Leergut“ in `mini_7_tage`, oder soll die Regel auch in die
+   Jahresläufe?** Empfehlung: reicht, die Regel prüft den Wochentakt. Für 56 Tage bräuchte sie eigene, neu
+   gemessene Grenzen; die alten einfach zu weiten, damit beide grün sind, ist kein Weg.

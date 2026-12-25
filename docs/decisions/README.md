@@ -51,7 +51,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0045 | Status-Effekte: Erkältung und Erschöpfung | vorgeschlagen |
 | 0046 | Gegenstände in der Welt und Pfand | vorgeschlagen |
 | 0047 | Zufriedenheit der Mieter, Mietminderung und Auszug | vorgeschlagen, zehn Punkte vorläufig |
-| 0048 | Balancing-Profil und Jahreslauf über 56 Tage | vorgeschlagen, acht Punkte vorläufig |
+| 0048 | Balancing-Profil und Jahreslauf über 56 Tage | vorgeschlagen, neun Punkte vorläufig |
 | 0049 | Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen | vorgeschlagen, zehn Punkte vorläufig |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
