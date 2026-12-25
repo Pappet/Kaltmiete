@@ -1,5 +1,6 @@
 //! Abschnitt „Spieler“ des Balancing-Profils: Startausstattung (Notiz 0050).
 
+use super::{MAX_START_BALANCE, check_range};
 use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
@@ -27,12 +28,15 @@ impl PlayerBalance {
     /// Alle Befunde der Wertebereiche.
     pub fn findings(&self) -> Vec<ContentError> {
         let mut out = Vec::new();
-        if self.balance.is_negative() {
-            out.push(ContentError::Invalid {
-                id: "balance.player.balance".into(),
-                reason: format!("Startguthaben {} darf nicht negativ sein", self.balance),
-            });
-        }
+        let balance = self.balance;
+        check_range(
+            &mut out,
+            "player.balance",
+            balance,
+            Money::ZERO,
+            MAX_START_BALANCE,
+        );
+        check_range(&mut out, "player.pantry", self.pantry, 0, 1_000);
         out
     }
 

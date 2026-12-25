@@ -1,7 +1,7 @@
 //! Abschnitte „Mietminderung“ und „Zufriedenheit“ des Balancing-Profils
 //! (2.10, Issue #56, Notiz 0047).
 
-use super::BalanceDef;
+use super::{BalanceDef, MINUTES_PER_DAY, check_range};
 use crate::registry::ContentError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,6 +9,12 @@ use std::collections::BTreeMap;
 /// So viele Tage müssen behobene Defekte mindestens stehen bleiben: Die
 /// Fälligkeit rechnet die Minderung der sieben Tage davor.
 const MIN_RETAIN_CLOSED_DAYS: u32 = 8;
+
+/// Obergrenzen gegen Tippfehler. Fristen enden nach einem Jahr; das Gedächtnis
+/// einen Tag früher, weil behobene Defekte länger als dieses stehen bleiben.
+const MAX_DAYS: u32 = 365;
+const MAX_MEMORY_DAYS: u32 = MAX_DAYS - 1;
+const MAX_WEIGHT: u32 = 1_000;
 
 /// Mietminderung für gemeldete, nicht behobene Defekte an Pflichtobjekten.
 /// Der Standard im Code ist der ausgelieferte Wert; ohne Miete wirkt er nicht.
@@ -38,25 +44,13 @@ impl RentReductionBalance {
     /// Alle Befunde der Wertebereiche. Ob es Objekttypen mit den Tags gibt,
     /// meldet der Validator als Warnung.
     pub fn findings(&self) -> Vec<ContentError> {
-        let invalid = |field: String, reason: String| ContentError::Invalid {
-            id: format!("balance.rent_reduction.{field}"),
-            reason,
-        };
         let mut out = Vec::new();
-        for (tag, percent) in &self.required {
-            if !(1..=100).contains(percent) {
-                out.push(invalid(
-                    format!("required.{tag}"),
-                    format!("Satz {percent} % liegt nicht in 1–100"),
-                ));
-            }
+        for (tag, &percent) in &self.required {
+            let field = format!("rent_reduction.required.{tag}");
+            check_range(&mut out, &field, percent, 1, 100);
         }
-        if self.from_day == 0 {
-            out.push(invalid(
-                "from_day".into(),
-                "muss mindestens 1 sein (Meldetag = Tag 1)".into(),
-            ));
-        }
+        let from_day = self.from_day;
+        check_range(&mut out, "rent_reduction.from_day", from_day, 1, MAX_DAYS);
         out
     }
 }
@@ -144,20 +138,38 @@ impl SatisfactionBalance {
                 "mindestens ein Gewicht muss größer als 0 sein".into(),
             ));
         }
-        for (field, value) in [("start", self.start), ("notice_below", self.notice_below)] {
-            if value > 100 {
-                out.push(invalid(field, format!("{value} liegt über 100 Punkten")));
-            }
-        }
-        for (field, value) in [
-            ("max_drop_per_day", self.max_drop_per_day),
-            ("max_rise_per_day", self.max_rise_per_day),
-            ("notice_after_days", self.notice_after_days),
-            ("notice_period_days", self.notice_period_days),
+        for (field, value, min, max) in [
+            ("start", self.start, 0, 100),
+            ("weight_objects", self.weight_objects, 0, MAX_WEIGHT),
+            ("weight_temperature", self.weight_temperature, 0, MAX_WEIGHT),
+            ("weight_reaction", self.weight_reaction, 0, MAX_WEIGHT),
+            ("max_drop_per_day", self.max_drop_per_day, 1, 100),
+            ("max_rise_per_day", self.max_rise_per_day, 1, 100),
+            (
+                "cool_free_minutes",
+                self.cool_free_minutes,
+                0,
+                MINUTES_PER_DAY,
+            ),
+            (
+                "cool_full_minutes",
+                self.cool_full_minutes,
+                1,
+                MINUTES_PER_DAY,
+            ),
+            ("reaction_free_days", self.reaction_free_days, 0, MAX_DAYS),
+            ("reaction_zero_days", self.reaction_zero_days, 1, MAX_DAYS),
+            (
+                "reaction_memory_days",
+                self.reaction_memory_days,
+                0,
+                MAX_MEMORY_DAYS,
+            ),
+            ("notice_below", self.notice_below, 0, 100),
+            ("notice_after_days", self.notice_after_days, 1, MAX_DAYS),
+            ("notice_period_days", self.notice_period_days, 1, MAX_DAYS),
         ] {
-            if value == 0 {
-                out.push(invalid(field, "muss mindestens 1 sein".into()));
-            }
+            check_range(&mut out, &format!("satisfaction.{field}"), value, min, max);
         }
         for (field, value, free_field, free) in [
             (

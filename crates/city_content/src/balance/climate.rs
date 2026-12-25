@@ -20,6 +20,9 @@ pub const HOURS_PER_DAY: usize = 24;
 /// damit höchstens die ganze Differenz (12 × 5 min = 1 h), nie mehr.
 pub const MAX_CLIMATE_RATE_PER_HOUR: f32 = 12.0;
 
+/// Höchster Komfort-Abbau in Punkten je Spielstunde: die ganze Skala.
+const MAX_COMFORT_DECAY_PER_HOUR: f32 = 100.0;
+
 /// Plausibler Bereich für Temperaturen in °C (Kurve, Start, Schwellen).
 const TEMP_RANGE: std::ops::RangeInclusive<f32> = -50.0..=50.0;
 
@@ -144,10 +147,10 @@ impl ClimateBalance {
             ("comfort.cold_decay_per_hour", c.cold_decay_per_hour),
             ("comfort.cool_decay_per_hour", c.cool_decay_per_hour),
         ] {
-            if !decay.is_finite() || decay < 0.0 {
+            if !(0.0..=MAX_COMFORT_DECAY_PER_HOUR).contains(&decay) {
                 invalid(
                     field,
-                    format!("Abbau {decay} pro Stunde ist negativ oder nicht endlich"),
+                    format!("{decay}, erlaubt 0 bis {MAX_COMFORT_DECAY_PER_HOUR}"),
                 );
             }
         }

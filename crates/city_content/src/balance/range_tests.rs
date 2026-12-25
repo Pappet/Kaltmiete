@@ -75,6 +75,26 @@ const RANGES: &[Range] = &[
     ("rent.late_fee_percent", "rent: (late_fee_percent: ?)", 0, 100, ["0", "100"]),
     ("rent.reminder_after_days", "rent: (second_reminder_after_days: 364, termination_after_days: 365, reminder_after_days: ?)", 1, 363, ["1", "365"]),
     ("rent.eviction_after_days", "rent: (eviction_after_days: ?)", 1, 365, ["1", "365"]),
+    ("rent_reduction.required.water", r#"rent_reduction: (required: { "water": ? })"#, 1, 100, ["1", "100"]),
+    ("rent_reduction.from_day", "rent_reduction: (from_day: ?)", 1, 365, ["1", "365"]),
+    ("satisfaction.start", "satisfaction: (start: ?)", 0, 100, ["0", "100"]),
+    ("satisfaction.weight_objects", "satisfaction: (weight_objects: ?)", 0, 1_000, ["0", "1000"]),
+    ("satisfaction.weight_temperature", "satisfaction: (weight_temperature: ?)", 0, 1_000, ["0", "1000"]),
+    ("satisfaction.weight_reaction", "satisfaction: (weight_reaction: ?)", 0, 1_000, ["0", "1000"]),
+    ("satisfaction.max_drop_per_day", "satisfaction: (max_drop_per_day: ?)", 1, 100, ["1", "100"]),
+    ("satisfaction.max_rise_per_day", "satisfaction: (max_rise_per_day: ?)", 1, 100, ["1", "100"]),
+    ("satisfaction.cool_full_minutes", "satisfaction: (cool_free_minutes: 0, cool_full_minutes: ?)", 1, 1_440, ["1", "1440"]),
+    ("satisfaction.reaction_zero_days", "satisfaction: (reaction_free_days: 0, reaction_zero_days: ?)", 1, 365, ["1", "365"]),
+    ("satisfaction.reaction_memory_days", "maintenance: (retain_closed_days: 365), satisfaction: (reaction_memory_days: ?)", 0, 364, ["0", "364"]),
+    ("satisfaction.notice_below", "satisfaction: (notice_below: ?)", 0, 100, ["0", "100"]),
+    ("satisfaction.notice_after_days", "satisfaction: (notice_after_days: ?)", 1, 365, ["1", "365"]),
+    ("satisfaction.notice_period_days", "satisfaction: (notice_period_days: ?)", 1, 365, ["1", "365"]),
+    ("player.balance", "player: (balance: ?)", 0, 100_000_000, EUR_MILLION),
+    ("player.pantry", "player: (pantry: ?)", 0, 1_000, ["0", "1000"]),
+    ("climate.comfort.cold_decay_per_hour", "climate: (comfort: (cold_decay_per_hour: ?))", 0, 100, ["0", "100"]),
+    ("climate.comfort.cool_decay_per_hour", "climate: (comfort: (cool_decay_per_hour: ?))", 0, 100, ["0", "100"]),
+    ("decision.primary_need_share", "decision: (primary_need_share: ?)", 0, 1, ["0", "1"]),
+    ("choices.c[0].max_empties_volume", r#"choices: { "c": [(max_empties_volume: Some(?))] }"#, 0, 1_000, ["0", "1000"]),
 ];
 
 /// Die Grenzen selbst sind erlaubt; eins darunter und eins darüber lehnen das
@@ -151,6 +171,85 @@ fn rent_deadlines_end_within_a_year() {
         let expected = format!("balance.rent.{field}`: 366, erlaubt 0 bis 365");
         assert!(text.contains(&expected), "{text}");
     }
+}
+
+/// Grenzen, die sich nicht einzeln anfahren lassen: Die freie Zeit liegt unter der
+/// vollen, und behobene Defekte bleiben mindestens acht Tage stehen.
+#[test]
+fn paired_limits_have_an_upper_end() {
+    for (section, expected) in [
+        (
+            "satisfaction: (cool_free_minutes: 1441)",
+            "satisfaction.cool_free_minutes`: 1441, erlaubt 0 bis 1440",
+        ),
+        (
+            "satisfaction: (reaction_free_days: 366)",
+            "satisfaction.reaction_free_days`: 366, erlaubt 0 bis 365",
+        ),
+        (
+            "maintenance: (retain_closed_days: 366)",
+            "maintenance.retain_closed_days`: 366, erlaubt 0 bis 365",
+        ),
+    ] {
+        let def = parse(&format!("Balance({section})"));
+        let found: Vec<String> = def.findings().iter().map(ToString::to_string).collect();
+        assert!(
+            found.iter().any(|text| text.contains(expected)),
+            "{section}: {found:?}"
+        );
+    }
+    assert!(
+        parse("Balance(maintenance: (retain_closed_days: 365))")
+            .findings()
+            .is_empty()
+    );
+}
+
+/// Jede Zahl in `balance.ron` hat einen Bereich: Plus und minus eine Milliarde lehnt
+/// das Laden an jeder Stelle ab. Fehlt einem neuen Feld die Prüfung, fällt es hier auf.
+#[test]
+fn every_shipped_number_has_a_range() {
+    let text = std::fs::read_to_string(format!("{CONTENT}/balance.ron")).unwrap();
+    let mut checked = 0;
+    let mut accepted = Vec::new();
+    let mut start = 0;
+    for (number, line) in (1..).zip(text.split_inclusive('\n')) {
+        let code = &line[..line.find("//").unwrap_or(line.len())];
+        for (from, to) in numbers(code) {
+            for value in ["1000000000", "-1000000000"] {
+                let (before, after) = (&text[..start + from], &text[start + to..]);
+                let changed = format!("{before}{value}{after}");
+                let loads = ron::from_str::<BalanceDef>(&changed);
+                if loads.is_ok_and(|def| def.findings().is_empty()) {
+                    accepted.push(format!("Zeile {number}: {} mit {value}", code.trim()));
+                }
+            }
+            checked += 1;
+        }
+        start += line.len();
+    }
+    assert!(checked > 150, "nur {checked} Zahlen gefunden");
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+/// Anfang und Ende jeder Zahl in `code`, ohne Ziffern in Namen und Texten.
+fn numbers(code: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut quoted = false;
+    let mut word: Option<usize> = None;
+    for (i, c) in code.char_indices().chain([(code.len(), ' ')]) {
+        if !quoted && (c.is_alphanumeric() || "_.-".contains(c)) {
+            word.get_or_insert(i);
+            continue;
+        }
+        if let Some(from) = word.take()
+            && code[from..i].starts_with(|c: char| c == '-' || c.is_ascii_digit())
+        {
+            out.push((from, i));
+        }
+        quoted ^= c == '"';
+    }
+    out
 }
 
 /// Ein Tippfehler im Feldnamen gilt nirgends still als Standardwert.
