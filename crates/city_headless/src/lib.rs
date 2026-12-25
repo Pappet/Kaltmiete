@@ -1728,6 +1728,19 @@ pub(crate) fn run_with_hook(
                     });
                 }
             }
+            Expectation::CollectorIncome { min, max } => {
+                let found =
+                    collector_report::check_income(&collector_weeks, (*min, *max), config.days);
+                for (day, agent, message) in found {
+                    violations.push(Violation {
+                        day,
+                        at: SimTime::at(day, 0, 0),
+                        agent: agent.map(&label),
+                        rule: expectation.rule().into(),
+                        message,
+                    });
+                }
+            }
             // während des Laufs geprüft
             Expectation::CriticalNeeds { .. }
             | Expectation::MoneyConservation

@@ -272,6 +272,11 @@ pub enum Expectation {
         min_zones: u32,
         min_resident_drinks: u32,
     },
+    /// Jeder Flaschensammler bekommt in jeder vollen Woche des Laufs (Montag
+    /// bis Sonntag) `min` bis `max` Pfand ausgezahlt, eigenes Leergut
+    /// eingeschlossen (Issue #79). Wer in der Woche auszieht, zählt nicht. Ohne
+    /// Sammler oder volle Woche ist die Regel verletzt.
+    CollectorIncome { min: Money, max: Money },
 }
 
 impl Expectation {
@@ -292,6 +297,7 @@ impl Expectation {
             Expectation::RentReduction { .. } => "Mietminderung",
             Expectation::DepositBacked => "Pfanddeckung",
             Expectation::NewEmpties { .. } => "Neues Leergut",
+            Expectation::CollectorIncome { .. } => "Ertrag des Sammlers",
         }
     }
 }
@@ -966,11 +972,11 @@ mod tests {
         assert_eq!(e.rule(), "Mietminderung");
     }
 
-    /// „Pfanddeckung“ und „Neues Leergut“ lesen sich aus RON (Issue #79).
+    /// Die Erwartungen rund um Pfand lesen sich aus RON (Issue #79).
     #[test]
     fn deposit_expectations_parse_from_ron() {
         let text = "[DepositBacked, NewEmpties(min_per_open_day: 40, max_per_open_day: 80, \
-                    min_zones: 4, min_resident_drinks: 1)]";
+                    min_zones: 4, min_resident_drinks: 1), CollectorIncome(min: 2000, max: 7500)]";
         let all: Vec<Expectation> = ron::from_str(text).unwrap();
         let expected = [
             Expectation::DepositBacked,
@@ -980,9 +986,13 @@ mod tests {
                 min_zones: 4,
                 min_resident_drinks: 1,
             },
+            Expectation::CollectorIncome {
+                min: Money::from_euros(20),
+                max: Money::from_euros(75),
+            },
         ];
         assert_eq!(all, expected);
-        let rules = ["Pfanddeckung", "Neues Leergut"];
+        let rules = ["Pfanddeckung", "Neues Leergut", "Ertrag des Sammlers"];
         assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
     }
 

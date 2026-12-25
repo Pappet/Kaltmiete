@@ -187,7 +187,7 @@ pub(crate) fn check_income(
 mod tests {
     use super::*;
     use crate::{RunConfig, run};
-    use city_content::{HouseholdOverride, Registry, ScenarioDef};
+    use city_content::{Expectation, HouseholdOverride, Registry, ScenarioDef};
     use city_core::PlaceId;
     use city_sim::AccountId;
     use std::path::Path;
@@ -199,6 +199,10 @@ mod tests {
 
     /// Zwei Tage im Grundviertel, mit und ohne Sammler in `a_flat_4`.
     fn report(collector: bool) -> crate::Report {
+        report_with(collector, Vec::new())
+    }
+
+    fn report_with(collector: bool, expectations: Vec<Expectation>) -> crate::Report {
         let mut scenario = ScenarioDef::ad_hoc("mini", 1, 2);
         if collector {
             let home = HouseholdOverride {
@@ -207,6 +211,7 @@ mod tests {
             };
             scenario.households.insert("a_flat_4".into(), home);
         }
+        scenario.expectations = expectations;
         let mut registry = content();
         scenario.apply(&mut registry).unwrap();
         run(&RunConfig::from_scenario(&scenario), &registry).unwrap()
@@ -246,6 +251,24 @@ mod tests {
         let json = serde_json::to_value(&without).unwrap();
         assert_eq!(json.get("collector_weeks"), None);
         assert_eq!(json["days"][0].get("collectors"), None);
+    }
+
+    /// Ohne volle Woche ist die Erwartung verletzt, nicht leer erfüllt.
+    #[test]
+    fn income_without_a_full_week_is_a_violation() {
+        let expectation = Expectation::CollectorIncome {
+            min: Money::ZERO,
+            max: Money(i64::MAX),
+        };
+        let report = report_with(true, vec![expectation]);
+        let found: Vec<String> = report.violations.iter().map(|v| v.to_string()).collect();
+        assert_eq!(
+            found,
+            [
+                "Tag 2, Regel „Ertrag des Sammlers“: kein Sammler über eine volle Woche, \
+              Montag bis Sonntag"
+            ]
+        );
     }
 
     /// Nur Sammler zählen, volle Wochen von Montag bis Sonntag, und wer vor
