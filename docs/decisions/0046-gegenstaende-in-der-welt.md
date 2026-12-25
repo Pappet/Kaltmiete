@@ -252,7 +252,7 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   entscheidet die Regel `drink`, was mit dem Leergut geschieht, die Regel
   `empties` (beide in `balance.ron`).
   - Beworben wird vor allem Spaß. Durst liegt unter der Hälfte davon
-    (`PRIMARY_NEED_SHARE`) und gibt deshalb nie den Anlass; gegen Durst bleibt der
+    (`primary_need_share`) und gibt deshalb nie den Anlass; gegen Durst bleibt der
     Wasserhahn. Niemand trinkt zu Hause.
   - Nur mit mindestens 50 € in der Haushaltskasse (Frage 24).
 - **Leergut-Regel:** in den Mülleimer, daneben, liegen lassen oder behalten.
