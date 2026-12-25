@@ -1864,7 +1864,7 @@ fn score_agent(
                     view.is_duty(&interaction.tags),
                     false,
                     alarm,
-                    household::BASE_URGENCY,
+                    household::base_urgency(world),
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -2039,7 +2039,7 @@ fn event_candidate(
         view.is_duty(&interaction.tags),
         false,
         None,
-        household::BASE_URGENCY,
+        household::base_urgency(world),
         CandidateScore {
             object_id: target.object_id,
             object_entity: target.object_entity,
@@ -2348,10 +2348,11 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     if let Some(kind) = def.household {
         let hh = view.household_id?;
         let chores = world.resource::<HouseholdChores>();
-        if !chores.may_take(hh, kind, view.id, view.now) {
+        let balance = &world.resource::<ChoreRules>().balance;
+        if !chores.may_take(balance, hh, kind, view.id, view.now) {
             return None;
         }
-        return Some(chores.urgency(hh, view.now).unwrap_or(1.0));
+        return Some(chores.urgency(balance, hh, view.now).unwrap_or(1.0));
     }
     let carries = |tag: &str, own: bool| {
         let catalog = world.resource::<goods::GoodsCatalog>();
@@ -2370,7 +2371,7 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             None
         }
         RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
-        _ => Some(household::BASE_URGENCY),
+        _ => Some(household::base_urgency(world)),
     }
 }
 

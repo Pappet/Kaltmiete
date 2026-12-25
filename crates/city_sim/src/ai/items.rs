@@ -76,7 +76,7 @@ pub(super) fn score_loose_items(
                 false,
                 false,
                 None,
-                household::BASE_URGENCY,
+                household::base_urgency(world),
                 CandidateScore {
                     object_id: target.object_id,
                     object_entity: target.object_entity,

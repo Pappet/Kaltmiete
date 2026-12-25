@@ -369,7 +369,7 @@ impl Default for MaintenanceBalance {
 /// Abschnitt „Haushalt“ (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
 /// Portionen sind Stück der Zutat (`groceries`, Tafel-Portion); Zeiten in
 /// Spielminuten. Der Standard im Code ist der ausgelieferte Wert.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HouseholdBalance {
     /// Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
@@ -411,6 +411,15 @@ pub struct HouseholdBalance {
     /// Tafel: berechtigt, wenn die Haushaltskasse unter diesem Betrag mal der
     /// Zahl der Mitglieder liegt (Cent).
     pub food_bank_threshold_per_member: Money,
+    /// Vorlauf für den Weg: So lange vor Beginn ihres Fensters darf die
+    /// Zuständige beginnen, und dann weckt sie der Weckruf.
+    pub lead_minutes: u16,
+    /// Eine offene Aufgabe wird nur angelegt, wenn bis zur letzten Startzeit
+    /// noch so viel Zeit bleibt.
+    pub min_remaining_minutes: u16,
+    /// Dringlichkeit (0 bis 1) der Aufgabe zu Beginn ihrer Rampe. Auch der
+    /// Festwert für Einräumen, Leergutgang, Aufheben und Ereignis-Tasks.
+    pub base_urgency: f32,
 }
 
 impl Default for HouseholdBalance {
@@ -431,6 +440,9 @@ impl Default for HouseholdBalance {
             start_margin_minutes: 10,
             assigned_idle_recheck_minutes: 5,
             food_bank_threshold_per_member: Money::from_euros(50),
+            lead_minutes: 30,
+            min_remaining_minutes: 30,
+            base_urgency: 0.5,
         }
     }
 }
@@ -507,6 +519,18 @@ impl HouseholdBalance {
                 ),
             ));
         }
+        // Weckruf und Aufgaben laufen im 5-Minuten-Raster.
+        for (field, value) in [
+            ("lead_minutes", self.lead_minutes),
+            ("min_remaining_minutes", self.min_remaining_minutes),
+        ] {
+            check_range(&mut out, &format!("household.{field}"), value, 0, 240);
+            if value % 5 != 0 {
+                out.push(invalid(field, format!("{value} ist kein Vielfaches von 5")));
+            }
+        }
+        let base = self.base_urgency;
+        check_range(&mut out, "household.base_urgency", base, 0.0, 1.0);
         out
     }
 }
@@ -721,14 +745,14 @@ impl Default for WagesDef {
     }
 }
 
-/// Abschnitt „Warteschlangen“ (2.2, Issue #48). Alle Werte in Spielminuten.
+/// Abschnitt „Warteschlangen“ (2.2, Issue #48). Zeiten in Spielminuten.
 ///
 /// Die Ungeduldsgrenze beim Einreihen ist `patience_base_minutes` mal einem
 /// Faktor aus Persönlichkeit und Dringlichkeit, begrenzt auf
 /// `patience_min_minutes` bis `patience_max_minutes`. Wer bei einer
 /// Mehrpersonen-Interaktion zuerst am Slot steht, wartet höchstens
 /// `partner_wait_minutes` auf die übrigen Akteure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueueBalance {
     /// Grundwert der Ungeduldsgrenze.
@@ -739,6 +763,13 @@ pub struct QueueBalance {
     pub patience_max_minutes: u32,
     /// Höchste Wartezeit am Slot auf fehlende Mitakteure (größer als null).
     pub partner_wait_minutes: u32,
+    /// So viel länger (Anteil) wartet, wer ganz gewissenhaft ist (1.0).
+    pub patience_conscientiousness: f32,
+    /// So viel kürzer (Anteil) wartet, wer ganz aktiv ist (1.0).
+    pub patience_activity: f32,
+    /// So viel länger (Anteil) wartet, wessen beworbenes Bedürfnis ganz
+    /// dringend ist (1).
+    pub patience_urgency: f32,
 }
 
 impl Default for QueueBalance {
@@ -750,6 +781,9 @@ impl Default for QueueBalance {
             patience_min_minutes: 2,
             patience_max_minutes: 20,
             partner_wait_minutes: 10,
+            patience_conscientiousness: 0.3,
+            patience_activity: 0.3,
+            patience_urgency: 0.5,
         }
     }
 }
@@ -778,7 +812,27 @@ impl QueueBalance {
                 ),
             ));
         }
-        Ok(())
+        let mut shares = Vec::new();
+        for (field, value) in [
+            (
+                "patience_conscientiousness",
+                self.patience_conscientiousness,
+            ),
+            ("patience_activity", self.patience_activity),
+            ("patience_urgency", self.patience_urgency),
+        ] {
+            check_range(&mut shares, &format!("queues.{field}"), value, 0.0, 1.0);
+        }
+        // Persönlichkeitswerte reichen von −1 bis 1: Darüber könnte die Geduld
+        // negativ werden.
+        let sum = self.patience_conscientiousness + self.patience_activity;
+        if shares.is_empty() && sum > 1.0 {
+            shares.push(invalid(
+                "patience_activity",
+                format!("mit patience_conscientiousness zusammen {sum}, erlaubt höchstens 1"),
+            ));
+        }
+        shares.into_iter().next().map_or(Ok(()), Err)
     }
 }
 
@@ -989,6 +1043,9 @@ mod tests {
                 patience_min_minutes: 2,
                 patience_max_minutes: 20,
                 partner_wait_minutes: 10,
+                patience_conscientiousness: 0.3,
+                patience_activity: 0.3,
+                patience_urgency: 0.5,
             }
         );
         let def = parse("Balance(queues: (partner_wait_minutes: 5))");
@@ -1006,6 +1063,53 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("balance.queues.patience_max_minutes"), "{err}");
+    }
+
+    /// Issue #58: Die Geduldsfaktoren sind Anteile und zusammen nie so groß,
+    /// dass die Geduld negativ wird.
+    #[test]
+    fn patience_shares_are_checked() {
+        let error = |section: &str| {
+            let def = parse(&format!("Balance(queues: ({section}))"));
+            def.validate().expect_err(section).to_string()
+        };
+        for field in [
+            "patience_conscientiousness",
+            "patience_activity",
+            "patience_urgency",
+        ] {
+            for value in ["-0.5", "1.5", "NaN", "inf"] {
+                let error = error(&format!("{field}: {value}"));
+                let expected = format!("balance.queues.{field}`: {value}, erlaubt 0 bis 1");
+                assert!(error.contains(&expected), "{error}");
+            }
+        }
+        let error = error("patience_conscientiousness: 0.75, patience_activity: 0.5");
+        assert!(error.contains("zusammen 1.25"), "{error}");
+    }
+
+    /// Issue #58: Vorlauf und Rest im 5-Minuten-Raster, Dringlichkeit als Anteil.
+    #[test]
+    fn household_lead_and_urgency_are_checked() {
+        for (field, value, reason) in [
+            ("lead_minutes", "245", "245, erlaubt 0 bis 240"),
+            ("lead_minutes", "33", "33 ist kein Vielfaches von 5"),
+            ("min_remaining_minutes", "245", "245, erlaubt 0 bis 240"),
+            (
+                "min_remaining_minutes",
+                "33",
+                "33 ist kein Vielfaches von 5",
+            ),
+            ("base_urgency", "-0.5", "-0.5, erlaubt 0 bis 1"),
+            ("base_urgency", "1.5", "1.5, erlaubt 0 bis 1"),
+            ("base_urgency", "NaN", "NaN, erlaubt 0 bis 1"),
+            ("base_urgency", "inf", "inf, erlaubt 0 bis 1"),
+        ] {
+            let def = parse(&format!("Balance(household: ({field}: {value}))"));
+            let error = def.validate().unwrap_err().to_string();
+            let expected = format!("balance.household.{field}`: {reason}");
+            assert!(error.contains(&expected), "{error}");
+        }
     }
 
     #[test]

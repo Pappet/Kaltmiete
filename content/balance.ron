@@ -69,7 +69,7 @@ Balance(
             cool_decay_per_hour: 1.5,
         ),
     ),
-    // Abschnitt Warteschlangen (2.2, Issue #48). Alle Werte in Spielminuten.
+    // Abschnitt Warteschlangen (2.2, Issue #48). Zeiten in Spielminuten.
     queues: (
         // Ungeduldsgrenze beim Einreihen: Grundwert mal Faktor aus
         // Persönlichkeit (gewissenhaft länger, aktiv kürzer) und Dringlichkeit
@@ -80,6 +80,13 @@ Balance(
         // Höchste Wartezeit am Slot einer Mehrpersonen-Interaktion auf die
         // übrigen Akteure (z. B. Personal an der Theke).
         partner_wait_minutes: 10,
+        // Faktor der Ungeduldsgrenze als Anteile: Ganz Gewissenhafte warten so
+        // viel länger, ganz Aktive so viel kürzer; bei größter Dringlichkeit
+        // des beworbenen Bedürfnisses noch einmal so viel länger. Die ersten
+        // beiden zusammen höchstens 1.
+        patience_conscientiousness: 0.3,
+        patience_activity: 0.3,
+        patience_urgency: 0.5,
     ),
     // Abschnitt Waren (2.3, Issue #49, Notiz 0025). Seit Issue #51 leer:
     // Bestand kommt aus Startbestand, Lieferung und Backen; eine leere
@@ -174,6 +181,17 @@ Balance(
         // Tafel: berechtigt, wenn die Haushaltskasse unter Schwelle ×
         // Mitglieder liegt (O2: 50,00 € je Mitglied).
         food_bank_threshold_per_member: 5_000,
+        // Vorlauf für den Weg: So viele Minuten vor Beginn ihres Fensters darf
+        // die Zuständige los, und dann weckt sie der Weckruf. Vielfaches von 5.
+        lead_minutes: 30,
+        // Eine offene Aufgabe entsteht nur, wenn bis zur letzten Startzeit
+        // noch so viele Minuten bleiben. Vielfaches von 5.
+        min_remaining_minutes: 30,
+        // Dringlichkeit (0 bis 1) der Aufgabe zu Beginn ihres Fensters; bis zur
+        // Frist steigt sie auf 1. Mit diesem festen Wert zählen auch Vorräte
+        // einräumen, Leergut wegbringen, Aufheben und Handlungen, zu denen ein
+        // Ereignis ruft.
+        base_urgency: 0.5,
     ),
     // Abschnitt Instandhaltung (2.8, Issue #54, Notiz 0028): Eigentümer-
     // Politik, Handwerksbetrieb, Reparaturen. Zeiten in Spielminuten,
