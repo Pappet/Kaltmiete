@@ -423,6 +423,11 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     Mülleimer den Rest. Der Automat ist nie voll.
   - `deposit.return_own` und `kiosk.finish_drink` kamen in der Messung nicht vor:
     Behaltenes ging immer mit dem nächsten Getränk zurück.
+  - Mit Status-Effekten, über je 40 Seeds von `heizungsausfall`,
+    `maengel_7_tage` und `maengel_14_tage`: Zahl der Erkältungen,
+    Krankmeldungen, Lohnausfall und Mietzahlungen bleiben, neues Leergut liegt
+    bei 41 bis 71 Stück. Kranke gehen etwa so oft zum Kiosk wie Gesunde und
+    trinken öfter aus dem Hahn.
 - **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
   in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
   Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
