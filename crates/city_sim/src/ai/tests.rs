@@ -785,6 +785,7 @@ fn bare_view<'a>(
         personality: Personality::default(),
         location: None,
         known: None,
+        visited: None,
         role: None,
         block: block.map(|b| (b, now)),
         next_shift: None,
@@ -865,6 +866,7 @@ fn lacks_occasion_mirrors_the_full_score() {
                             &def.advertises,
                             &def.allowed_in,
                             false,
+                            false,
                             None,
                             household,
                             candidate(0.0),
@@ -893,6 +895,84 @@ fn lacks_occasion_mirrors_the_full_score() {
         saved.contains("test.wash") && saved.contains("test.nap"),
         "{saved:?}"
     );
+}
+
+/// Ein Task, der die eigene Rolle verlangt, ist auch fern vom Arbeitsort Pflicht
+/// (Issue #79): voller Pflichtdruck in der Schicht, kein Planmalus auf dem Weg zu
+/// ihr, außerhalb kein Druck. Ohne `HasRole` zählt weiter nur, wer Personal ist;
+/// für Personal ändert `HasRole` nichts.
+#[test]
+fn own_role_tasks_are_duty_everywhere() {
+    let reg = registry();
+    let def = &reg.roles["craftsman"];
+    let role = Role {
+        role_id: def.id.clone(),
+        workplace: None,
+    };
+    let job = &reg.tasks["craft.job"];
+    let curves = NeedCurves::from_registry(&reg);
+    let rates = NeedRates::default();
+    let block = |kind, hardness| PlanBlock {
+        kind,
+        hardness,
+        start_minute: 0,
+        end_minute: 1440,
+        allowed_tags: match kind {
+            BlockKind::Work => def.duty_tags.clone(),
+            _ => Vec::new(),
+        },
+    };
+    let shift = block(BlockKind::Work, BlockHardness::Hard);
+    let morning = block(BlockKind::MorningRoutine, BlockHardness::Soft);
+    let score = |conditions: &[TaskCondition], is_staff, block, departure| {
+        let mut view = bare_view(&[], Some(block), &rates);
+        view.role = Some((&role, def));
+        view.departure = departure;
+        view.next_shift = departure;
+        assert!(view.is_duty(&job.allowed_in));
+        let c = CandidateScore {
+            is_staff,
+            ..candidate(0.0)
+        };
+        let own_role = view.has_own_role_condition(conditions);
+        let c = score_task(
+            &view,
+            &curves,
+            &job.advertises,
+            &job.allowed_in,
+            true,
+            own_role,
+            None,
+            0.0,
+            c,
+        );
+        (c.duty, c.plan_penalty)
+    };
+    let own = &job.conditions[..];
+    let foreign = [TaskCondition::HasRole("baker".into())];
+    let now = Some(SimTime::at(0, 8, 0));
+    // Zu Beginn der Schicht gilt der halbe Druck, die Werbung ist 60.
+    let pressure = |c: (f32, f32)| c.0 >= 30.0 && c.1 == 0.0;
+    assert!(pressure(score(own, true, &shift, None)));
+    for conditions in [own, &foreign, &[]] {
+        assert_eq!(
+            score(conditions, true, &shift, None),
+            score(own, true, &shift, None),
+            "am Arbeitsort"
+        );
+    }
+    assert_eq!(
+        score(own, false, &shift, None),
+        score(own, true, &shift, None)
+    );
+    assert!(pressure(score(own, false, &morning, now)), "Aufbruch");
+    for conditions in [&foreign[..], &[]] {
+        assert_eq!(score(conditions, false, &shift, None), (0.0, 0.0));
+        let leaving = score(conditions, false, &morning, now);
+        assert_eq!(leaving, (0.0, PLAN_PENALTY_SOFT));
+    }
+    // Nach der Schicht drückt nichts mehr.
+    assert_eq!(score(own, false, &morning, None), (0.0, PLAN_PENALTY_SOFT));
 }
 
 /// Notiz 0012: Nach der Weckzeit bietet die Bewertung keinen Schlaf mehr an,
@@ -1008,6 +1088,7 @@ fn rested_resident_goes_back_to_bed_at_night() {
         retiree,
         bed.object_entity,
         "bed.sleep",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         None,
     )
@@ -1087,6 +1168,7 @@ fn thirst_wakes_the_sleeper() {
         retiree,
         bed,
         "bed.sleep",
+        None,
         InteractionContext::npc(true, false),
         None,
     )
@@ -1137,6 +1219,7 @@ fn duty_ends_with_the_shift() {
         commuter,
         work,
         "work.commuter_shift",
+        None,
         InteractionContext::npc(true, true),
         Some(4 * SimTime::TICKS_PER_HOUR),
     )
@@ -1494,6 +1577,7 @@ fn hungry_commuter_rechecks_the_busy_stove() {
         guest,
         stove,
         "stove.cook",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(12 * minute),
     )
@@ -1532,6 +1616,7 @@ fn no_leisure_while_the_shower_is_busy() {
         flatmate,
         shower,
         "shower.use",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(10 * SimTime::TICKS_PER_MINUTE),
     )
@@ -1646,6 +1731,7 @@ fn occupied_morning_shower_is_awaited() {
         flatmate,
         shower,
         "shower.use",
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(10 * SimTime::TICKS_PER_MINUTE),
     )
@@ -1688,6 +1774,7 @@ fn occupy(
         guest,
         object,
         interaction,
+        None,
         crate::objects::InteractionContext::npc(true, false),
         Some(ticks),
     )

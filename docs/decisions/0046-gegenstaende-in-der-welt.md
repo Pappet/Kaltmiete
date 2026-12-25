@@ -5,9 +5,9 @@
 - **Phase:** 2 (M2, Aufgabe 2.15, Issue #79)
 - **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
   Projektplan, „Gegenstände, Tragen und Pfand“
-- **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) und Teil B
-  (Pfand: Getränke, Automat, Mülleimer, Laufkundschaft, Bewohner) sind
-  umgesetzt. Teil C (Flaschensammler) folgt.
+- **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen), Teil B (Pfand:
+  Getränke, Automat, Mülleimer, Laufkundschaft, Bewohner) und Teil C
+  (Flaschensammler) sind umgesetzt.
 
 ## Kontext
 
@@ -204,8 +204,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   verkürzte Suche richtig rechnet.
 - **Nichts** bringt eine Suche, deren Abschluss scheitert, deren Agent aus der
   Welt verschwindet oder deren Mülleimer beim Laden im Content fehlt.
-- `CollectScope` kennt bisher nur `Container`. Das Sammeln an einem Ort hängt
-  Teil C dort an und nutzt denselben Anspruch.
+- `CollectScope::Container` meint den Mülleimer. Das Sammeln an einem ganzen Ort
+  (`Place`, Teil C) nutzt denselben Anspruch.
 
 **Getränke am Kiosk und Laufkundschaft (Teil B).**
 
@@ -293,6 +293,77 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   - `max_empties_volume` setzt das Gewicht auf 0, wenn die Person mit dem neuen
     Stück mehr eigenes Leergut trüge.
 
+**Sammeln in einem Außenbereich (Teil C).**
+
+- Objekttyp `outdoor_area` mit dem Tag `public_outdoor`, zwei Slots, ohne Körper
+  und Grundfläche. In `mini` steht einer in jeder der elf Außenzonen, mit fester
+  Pose, damit sich kein Möbel verschiebt. Der Validator erlaubt höchstens einen je
+  Außenzone und nur bei Zugang `Public`; der Befund läuft unter der Regel „Schema“,
+  ohne eigene Nummer. Eine Zone ohne Außenbereich meldet er nicht, sie gehört dann
+  nicht zur Runde. Für `mini` prüft der Test `pfand`, dass es elf sind.
+- `area.collect_deposit` (`CollectDeposit(from: Place)`), für Bewohner und
+  Spieler: nimmt loses und in den Mülleimern des Raums liegendes herrenloses
+  Leergut nach `ItemId`, soweit Platz ist, mit dem Anspruch und dem anteiligen
+  Abbruch von `trash_bin.search`. Dauer 60 bis 120 Sekunden plus 5 je Stück.
+- Anders als am Mülleimer ist **eine vergebliche Suche gültig**. Ihr Anspruch ist
+  leer; „ohne Posten“ gilt nur noch beim Mülleimer als beschädigter Stand.
+- Zwei Personen können zugleich suchen: `or_slots` nennt weitere Slots, die der
+  eine Akteur einer Interaktion nehmen darf. Der erste freie gilt, und wer einen
+  reserviert hat, bekommt genau den.
+- Fehlt beim Laden ein Mülleimer der Zone, geht die Suche mit dem übrigen Anspruch
+  weiter (`ItemClaims::forget`).
+
+**Rolle `bottle_collector` (Teil C).**
+
+- Kein Lohn; das Pfand ist kein Einkommen, die Sozialleistung bleibt gleich. In
+  `mini` hat niemand die Rolle; ein Szenario setzt sie ein.
+- Zwei Schichten am Tag, Montag bis Samstag 07:00 bis 09:00 und 15:00 bis 17:00.
+  Eine Rolle darf dafür mehrere Schichten je Tag haben, nach Abzug der
+  Abweichungen mindestens 180 Minuten auseinander. So lange vor der Schicht fällt
+  die Entscheidung über eine Krankmeldung, und sie streicht alle Schichten des
+  Tages; bei weniger Abstand träfe sie die laufende. Bekommt eine Rolle mit
+  mehreren Schichten einmal Lohn, fehlt bei Krankheit am Mittag trotzdem der ganze
+  Tageslohn; das ist dann zu regeln.
+- `workplace_place` nennt statt eines Arbeitsorts einen Treffpunkt, hier die
+  Haltestelle, für Wecker und Aufbruch. Der Kiosk ginge nicht: Dort zählte er als
+  Personal. `fixed_hours: false` nimmt ihn aus der Pünktlichkeit
+  (`ShiftAttendance`) aus.
+- **Pflicht über die Rolle:** Ein Task mit `HasRole` der eigenen Rolle zählt in der
+  Schicht überall als Pflicht, nicht nur am Arbeitsort. Der Aufbruch zur Schicht
+  gehört dazu: Auf dem Weg zum Treffpunkt sucht er schon (Frage 37).
+
+**Runde und Einlösen (Teil C).**
+
+- `deposit.collect_round`: je Runde ein Außenbereich. Die Quelle
+  `LeastRecentlyVisitedPlace(Tag)` nimmt nie besuchte Orte zuerst, dann den
+  ältesten Besuch, den kürzesten Weg und die kleinste `PlaceId`; unerreichbare
+  fallen aus. Wo Flaschen liegen, weiß der Sammler nicht.
+- Das Gedächtnis (`VisitedPlaces`, je Agent Ort und Zeit) bekommt den Eintrag beim
+  Beginn der Suche. So zählt auch eine abgebrochene oder vergebliche, und keine Zone
+  hält ihn fest.
+- `deposit.return_all`: ab Volumen 12, in den letzten 30 Minuten der Schicht schon
+  mit einem Stück. Es wirbt mit 120 Pflichtpunkten gegen 40 der Runde. Die Runde
+  fällt damit unter die Hälfte des besten Kandidaten und wird nicht mitgelost.
+- Wartet er mit Leergut vor geschlossenem Kiosk, sieht er spätestens alle 10 Minuten
+  nach. Die drei Werte stehen in `balance.ron` (`collector_*`).
+
+**Kennzahlen und Szenario (Teil C).**
+
+- Je Sammler `sammler_pfand_cent`, `sammler_stunden` (Zeit in beiden Aufgaben samt
+  Wegen) und `sammler_stueck`, je Außenzone `sammler_runden`. Ohne Sammler fehlen
+  die Zeilen, im JSON auch die Schlüssel.
+- `PaidOut` nennt Agent und Pfandwert der angekommenen Stücke, `Collected` jede
+  beendete Suche, auch eine vergebliche oder abgebrochene.
+- **Erwartung „Ertrag des Sammlers“** (`CollectorIncome`): je Sammler und voller
+  Woche eine Spanne. Fällt eine Krankmeldung in die Woche, gilt für ihn nur die
+  Obergrenze (Frage 36). Ohne Sammler oder ohne volle Woche ist sie verletzt.
+- `member_roles` in einem Szenario ändert die Rolle einzelner Personen eines
+  Haushalts, gezählt ab 1; `members` besetzt weiter den ganzen.
+- `pfand_7_tage`: Der Alleinstehende in `a_flat_4` ist Sammler statt arbeitslos.
+  Der Release-Test `pfand` prüft auf drei Seeds Auszahlung an mindestens fünf der
+  sechs Öffnungstage, jede genau eine Buchung in Höhe des Pfandwerts, alle elf
+  Außenbereiche und einen nie vollen Automaten.
+
 ### Vorläufig umgesetzt, Fragen an Peter
 
 1. **Zählt der Wocheneinkauf in der Tasche?** Vorläufig nein: Lebensmittel und
@@ -340,8 +411,9 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
 13. **Wann wird der Pfandautomat geleert?** Vorläufig mit jeder Lieferung an den
     Laden. Lieferungen kommen fast stündlich, voll ist er also selten lange.
     Möglich wären feste Abholtage oder das Leeren durch das Personal.
-14. **Durchsuchen Bewohner Mülleimer?** Vorläufig nein, erst der
-    Flaschensammler.
+14. **Durchsuchen Bewohner Mülleimer?** Vorläufig nein, nur der
+    Flaschensammler, und zwar mit der ganzen Zone. `trash_bin.search` nutzt nur
+    der Spieler.
 15. **Wann werden Mülleimer geleert?** Vorläufig Montag, Mittwoch und Freitag um
     04:00.
 16. **Nehmen Mülleimer nur Pfandflaschen an?** Vorläufig ja, anderen Abfall gibt
@@ -386,6 +458,48 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     behalten.
 27. **Leerer Kasten als eigenes Modell?** Vorläufig `beer_crate_empty` statt des im
     Issue genannten `beer_crate`; das Modell gibt es schon.
+
+Zum Flaschensammler (Teil C), ebenfalls vorläufig:
+
+28. **Darf eine Runde nichts finden?** Vorläufig, Frage an Peter: ja. Er sucht,
+    findet nichts, und die Zone gilt als besucht. Gemessen bleiben 65 von 100
+    Suchen leer.
+29. **Gehören Fahrbahnen zur Runde?** Vorläufig, Frage an Peter: ja, alle elf
+    Außenzonen, obwohl auf den drei Fahrbahnen nie Leergut entsteht (Frage 20).
+    Ohne sie entfielen drei von elf Wegen.
+30. **Wann bringt er Flaschen weg?** Vorläufig, Frage an Peter: ab Volumen 12 von
+    20 und in der letzten halben Stunde jeder Schicht auch eine einzelne Flasche.
+    Das ergibt sechs bis sieben Gänge am Tag, im Mittel zu 1,45 €. Der Projektplan
+    rechnet bei ganz voller Tasche und vollen Händen mit etwa 5 €.
+31. **Was tut ein kranker Sammler?** Vorläufig, Frage an Peter: Er bleibt zu Hause
+    wie jede Rolle mit Schicht, ohne Ersatz. Wer nur leicht krank ist, sammelt
+    weiter und heilt dabei langsamer.
+32. **Zählt eigenes Leergut zum Ertrag?** Vorläufig, Frage an Peter: ja, alles, was
+    er am Automaten bekommt.
+33. **Stimmen Suchzeit und Ertragsband?** Vorläufig, Frage an Peter: 60 bis 120
+    Sekunden je Zone, 5 je Stück; Band 20 bis 75 € je Woche aus dem Issue, oben
+    also die halbe Sozialleistung. Gemessen 53 bis 61 €, in der Nachprüfung über 24
+    Seeds zu 28 Tagen 52 bis 64 €, und rund 2 € je Stunde. Das
+    sind 24 % vom Stundenlohn des Verkäufers (520 € für 60 Stunden); der
+    Projektplan nennt 20 bis 30 % einer Aushilfe, die es als Rolle noch nicht gibt.
+34. **Darf ein einziger Sammler das Viertel leer räumen?** Vorläufig, Frage an
+    Peter: ja. Er bringt 97 % des neuen Leerguts zurück; für die Stadtreinigung
+    bleibt nichts, für einen sammelnden Spieler nur, was er vor ihm findet. Der
+    Projektplan will dem Spieler etwa die Hälfte lassen. Zu klären mit 4.15, etwa
+    über kürzere Schichten oder weniger Zonen je Tag.
+35. **Leidet der Spaß des Sammlers zu sehr?** Vorläufig, Frage an Peter: so
+    belassen. Spaß liegt bei ihm in der ersten Woche im Mittel 390 Minuten unter
+    10, über vier Wochen 580 Minuten je Woche (je Seed 380 bis 840). Bei derselben
+    Person ohne Arbeit sind es in beiden Fällen etwa 100.
+36. **Gilt der Mindestertrag auch in einer Krankheitswoche?** Vorläufig, Frage an
+    Peter: nein, dann gilt nur die Obergrenze. Er bleibt ja zu Hause (Frage 31). Mit
+    Erkältung kamen in der Prüfung Wochen mit 0 bis 15 € vor. In `pfand_7_tage` wird
+    er nicht krank.
+37. **Darf er länger als vier Stunden am Tag sammeln?** Vorläufig, Frage an Peter:
+    ja. Der Projektplan nennt höchstens zwei Blöcke zu je zwei Stunden, also 24
+    Stunden je Woche; gemessen sind 27 bis 28. Er sucht schon auf dem Weg zum
+    Treffpunkt, und eine begonnene Aufgabe läuft nach Schichtende zu Ende. Strenger
+    ginge es mit kürzeren Schichten.
 
 ## Alternativen
 
@@ -432,6 +546,35 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     Krankmeldungen, Lohnausfall und Mietzahlungen bleiben, neues Leergut liegt
     bei 41 bis 71 Stück. Kranke gehen etwa so oft zum Kiosk wie Gesunde und
     trinken öfter aus dem Hahn.
+- **Der Flaschensammler, gemessen** in `pfand_7_tage` über 20 Seeds zu 7 Tagen und
+  acht Seeds zu 28 Tagen, daneben dieselben Seeds mit derselben Person als
+  Arbeitslosem:
+
+  | Größe | 7 Tage, 20 Seeds | 28 Tage, 8 Seeds |
+  | --- | --- | --- |
+  | Ertrag je Woche | 52,86 bis 59,35 €, Mittel 56,24 € | 52,86 bis 60,77 €, Mittel 56,90 € |
+  | Stunden je Woche | 27,3 bis 27,7 | 27,2 bis 27,9 |
+  | Ertrag je Stunde | 1,91 bis 2,14 € | 1,91 bis 2,20 € |
+  | Tage mit Auszahlung | 6 von 6 | 24 von 24 |
+  | Suchen, davon vergeblich | 319, 207 | 1254, 804 |
+  | Suchen je Außenzone | 27 bis 31 | 112 bis 117 |
+  | Neues Leergut, zurückgegeben | 304, 297 | 1216, 1207 |
+
+  - Der Ertrag liegt im Band, kein Content-Wert musste geändert werden. Kein Lauf
+    verletzt eine Erwartung, jede Auszahlung gleicht dem Pfandwert, der Automat ist
+    nie voll.
+  - Die Stunden übersteigen die 24 der Schichten (Frage 37). Leerlauf
+    im Dienst höchstens 6 Minuten je Woche, abgebrochene Runden oder Rückgaben
+    keine.
+  - Die Miete kommt immer pünktlich. Nach 28 Tagen hat er 910 bis 969 € in der
+    Kasse, als Arbeitsloser 726 bis 778 €.
+  - Hunger, Durst, Energie und Blase fallen nie unter 10. Hygiene liegt in 28 Tagen
+    im Mittel 18, höchstens 50 Minuten darunter, als Arbeitsloser nie. Zu Spaß
+    siehe Frage 35. Geselligkeit bleibt bei beiden fast immer auf 0; er lebt allein,
+    das war schon vorher so.
+- **Ohne Sammler ändert sich nichts:** Alle vorhandenen Szenarien liefern dieselben
+  Kennzahlen wie vor Teil C. Nur der Hash ist anders, weil elf Objekte
+  dazugekommen sind.
 - **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
   in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
   Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
@@ -443,9 +586,9 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
   `BusinessCounters` und steht im Hash. Ältere Stände laden es leer.
 - **Ansprüche im Speicherstand:** `ItemClaims` ist eine neue Ressource, im Hash
   und im Stand; ältere Stände laden sie leer. Ein Anspruch besteht genau
-  dann, wenn der Agent gerade Leergut sammelt. Tut er das beim Laden nicht, gilt
-  der Stand als beschädigt. Mülleimer, die ein älterer Stand nicht kennt, stellt
-  das Laden leer auf.
+  dann, wenn der Agent gerade Leergut sammelt. Sammelt er beim Laden nicht, gilt
+  der Stand als beschädigt. An einem Außenbereich darf der Anspruch leer sein.
+  Mülleimer, die ein älterer Stand nicht kennt, stellt das Laden leer auf.
 - **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
   nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
@@ -468,5 +611,7 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
 - **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
   Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
   Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
-- **Teil C** nutzt `gear_bag` und das Beanspruchen aus B. Bis dahin durchsucht nur
-  der Spieler Mülleimer.
+- **Besuchsgedächtnis im Speicherstand:** `VisitedPlaces` ist eine neue Komponente,
+  im Hash und im Stand, nur bei Agenten, die schon eine Runde begonnen haben.
+- **Spieler am Außenbereich:** In der Simulation kann er ihn absuchen. Das
+  Fadenkreuz trifft ihn nicht, weil er keinen Körper hat; das kommt mit 4.15.

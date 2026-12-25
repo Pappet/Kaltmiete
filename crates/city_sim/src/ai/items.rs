@@ -74,6 +74,7 @@ pub(super) fn score_loose_items(
                 &interaction.advertises,
                 &interaction.tags,
                 false,
+                false,
                 None,
                 household::BASE_URGENCY,
                 CandidateScore {

@@ -41,7 +41,7 @@ pub use district::{
 };
 pub use goods::{
     DEPOSIT_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG,
-    collects_deposit, returns_deposit, taken_good, unit_deposit,
+    collect_scope, collects_deposit, returns_deposit, taken_good, unit_deposit,
 };
 pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
@@ -55,11 +55,11 @@ pub use objects::{
     DEFAULT_FOOTPRINT_HEIGHT_METERS, Footprint, MAX_FOOTPRINT_HEIGHT_METERS,
     MAX_FOOTPRINT_SIDE_METERS, MIN_FOOTPRINT_SIDE_MM,
 };
-pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
+pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, PUBLIC_OUTDOOR_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
-    MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
-    SickPay,
+    MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, MIN_SHIFT_GAP_MINUTES, RoleDef,
+    RolesFile, ShiftDef, SickPay,
 };
 pub use scenario::{
     Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,

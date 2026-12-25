@@ -14,12 +14,12 @@ use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, AgentRng};
-use crate::tasks::{ActorSide, actor_of};
+use crate::tasks::{ActorSide, actor_of, slot_free_for};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
-use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
+use city_core::rules::{CollectScope, Condition, Effect};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
@@ -772,7 +772,7 @@ pub fn advance_interactions(world: &mut World) {
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
-        let outcome = record_goods(world, agent_id, agent_entity, active.item, settled);
+        let outcome = record_goods(world, agent_id, agent_entity, &active, settled);
         // Reparaturweg nach den Effekten und vor dem nächsten Schritt: Auftrag
         // abrechnen (Variante b, O20), Defekt schließen.
         if repaired {
@@ -802,6 +802,8 @@ pub fn advance_interactions(world: &mut World) {
 struct Settled {
     plan: goods::GoodsPlan,
     ids: Vec<ItemId>,
+    /// Pfandwert des Leerguts, das ein Automat annahm.
+    returned_value: Money,
 }
 
 /// Abschluss für das zahlende Mitglied, Schritte 1–3 aus Entwurf #49, 3.3:
@@ -863,25 +865,35 @@ fn settle_goods_and_money(
     };
     // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
     crate::business::record_production(world, &plan);
-    crate::business::record_returned_deposit(world, active.object_entity, &plan, &ids);
-    Ok(Settled { plan, ids })
+    let returned_value =
+        crate::business::record_returned_deposit(world, active.object_entity, &plan, &ids);
+    Ok(Settled {
+        plan,
+        ids,
+        returned_value,
+    })
 }
 
 /// Schritt 6 aus Entwurf #49, 3.3: Verkaufszähler (Zustand) und, wenn der
 /// Agent einen Task hat, die Ereignisse `GoodsTaken` und `GoodsPaid` (nur
 /// für Monitor und Tagesablauf). Liefert, was der Schritt davon braucht
-/// (Schritt 7: genommener und bezahlte Posten). `item`: der Gegenstand der
-/// Interaktion (Issue #79); ihn aufzuheben oder umzulagern ist kein
+/// (Schritt 7: genommener und bezahlte Posten). Den Gegenstand der
+/// Interaktion `active` (Issue #79) aufzuheben oder umzulagern ist kein
 /// `GoodsTaken`.
 fn record_goods(
     world: &mut World,
     agent_id: AgentId,
     agent_entity: Entity,
-    item: Option<ItemId>,
+    active: &ActiveInteraction,
     settled: Settled,
 ) -> crate::execution::StepOutcome {
     use crate::execution::TaskEventKind;
-    let Settled { plan, ids } = settled;
+    let item = active.item;
+    let Settled {
+        plan,
+        ids,
+        returned_value,
+    } = settled;
     let taken = plan.bind_change.and_then(|i| ids.get(i).copied());
     let is_move = plan
         .bind_change
@@ -915,7 +927,8 @@ fn record_goods(
             amount: plan.price,
         });
     }
-    note_empties(world, agent_entity, &plan);
+    note_empties(world, agent_id, agent_entity, &plan, returned_value);
+    note_collected(world, agent_id, active, goods::units(&plan.collected));
     // Haushaltsaufgabe erledigt, wenn gebucht wurde (Issue #52).
     crate::household::on_settled(world, agent_id, agent_entity, &plan);
     if events.is_empty() {
@@ -933,7 +946,13 @@ fn record_goods(
 }
 
 /// Meldet dem Report neues Leergut mit Pfand und ausgezahltes Pfand (Issue #79).
-fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan) {
+fn note_empties(
+    world: &mut World,
+    agent: AgentId,
+    agent_entity: Entity,
+    plan: &goods::GoodsPlan,
+    value: Money,
+) {
     use goods::empties::{Buyer, EmptiesEventKind, EmptiesEvents};
     let catalog = world.resource::<goods::GoodsCatalog>();
     let here = world.get::<crate::ai::Location>(agent_entity);
@@ -951,8 +970,10 @@ fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan
     });
     let payout = plan.payout.as_ref().filter(|p| p.2.is_positive());
     let paid = payout.map(|(_, household, amount)| EmptiesEventKind::PaidOut {
+        agent,
         household: household.clone(),
         amount: *amount,
+        value,
     });
     let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
     let now = world.resource::<Clock>().now;
@@ -960,6 +981,32 @@ fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan
     for kind in kinds {
         events.push(now, kind);
     }
+}
+
+/// Meldet dem Report, dass `agent` mit `active` einen ganzen Außenbereich
+/// abgesucht hat (Issue #79); andere Interaktionen melden nichts.
+fn note_collected(world: &mut World, agent: AgentId, active: &ActiveInteraction, units: u32) {
+    use goods::empties::{EmptiesEventKind, EmptiesEvents};
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let scope = interactions
+        .get(&active.interaction_id)
+        .and_then(city_content::collect_scope);
+    if scope != Some(CollectScope::Place) {
+        return;
+    }
+    let Some(place) = world
+        .get::<SmartObject>(active.object_entity)
+        .map(|o| o.place)
+    else {
+        return;
+    };
+    let now = world.resource::<Clock>().now;
+    let kind = EmptiesEventKind::Collected {
+        agent,
+        place,
+        units,
+    };
+    world.resource_mut::<EmptiesEvents>().push(now, kind);
 }
 
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
@@ -1018,10 +1065,13 @@ fn collect_claimed_share(
     let plan = interaction
         .and_then(|i| goods::plan_in_world(world, agent_entity, active.object_entity, i).ok());
     world.resource_mut::<ItemClaims>().release(agent_id);
-    if let Some(plan) = plan {
-        // `apply` prüft alles, bevor es etwas ändert.
-        let _ = world.resource_mut::<goods::Items>().apply(&plan.changes);
-    }
+    // `apply` prüft alles, bevor es etwas ändert.
+    let taken = plan.filter(|plan| {
+        let mut items = world.resource_mut::<goods::Items>();
+        items.apply(&plan.changes).is_ok()
+    });
+    let units = taken.map_or(0, |plan| goods::units(&plan.collected));
+    note_collected(world, agent_id, active, units);
 }
 
 /// Gibt den Gegenstand frei, den `agent_id` in der beendeten Interaktion
@@ -1216,7 +1266,7 @@ pub(crate) fn wake_time_before_work(
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
 /// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags,
 /// Reservierung durch andere) geprüft wurden. Eine eigene Reservierung geht in
-/// die Belegung über.
+/// die Belegung über. `slot` wie bei [`prepare_start`].
 ///
 /// Interne API für Simulationssysteme und Tests; Spiel- und Tool-Eingaben laufen
 /// ausschließlich über `Intent::ChooseInteraction` (`CLAUDE.md`).
@@ -1225,6 +1275,7 @@ pub(crate) fn start_interaction_in_world(
     agent_entity: Entity,
     object_entity: Entity,
     interaction_id: &str,
+    slot: Option<&str>,
     ctx: InteractionContext,
     override_duration_ticks: Option<u64>,
 ) -> Result<SimTime, InteractionError> {
@@ -1233,7 +1284,7 @@ pub(crate) fn start_interaction_in_world(
         agent_entity,
         object_entity,
         interaction_id,
-        None,
+        slot,
         ctx,
     )?;
     let now = world.resource::<Clock>().now;
@@ -1257,10 +1308,10 @@ pub(crate) fn start_interaction_in_world(
     );
 
     occupy_slot(world, prep.agent_id, object_entity, &prep.slot_id);
-    if !prep.claim.is_empty() {
+    if let Some(items) = prep.claim {
         world
             .resource_mut::<ItemClaims>()
-            .claim(prep.agent_id, prep.claim, now);
+            .claim(prep.agent_id, items, now);
     }
     activate(
         world,
@@ -1285,8 +1336,9 @@ struct PreparedStart {
     slot_id: String,
     /// Zuschlag je Gegenstand ([`goods::extra_ticks`]).
     extra_ticks: u64,
-    /// Posten, die `CollectDeposit` am Ende nimmt.
-    claim: Vec<ItemId>,
+    /// Posten, die `CollectDeposit` am Ende nimmt; leer, wenn im Raum nichts
+    /// liegt. `None` bei jeder anderen Interaktion.
+    claim: Option<Vec<ItemId>>,
 }
 
 /// Darf der Agent in diesem Modus jetzt etwas beginnen? Liefert seine ID.
@@ -1320,8 +1372,10 @@ pub(crate) fn check_agent_free(
 /// Vertragsprüfung vor dem Start: Modus, freier Agent, angebotene
 /// Interaktion, Slot des Agenten, Bedingungen und Reservierungen. Ohne
 /// Seiteneffekte; die Reihenfolge der Prüfungen bestimmt, welcher Fehler
-/// gemeldet wird. `slot`: der Slot des Ziels (Mehrpersonen-Interaktionen);
-/// ohne ihn folgt er aus `ctx.is_staff` ([`actor_of`]).
+/// gemeldet wird. `slot`: der Slot des Ziels (Mehrpersonen-Interaktionen,
+/// Ausweich-Slots); ohne ihn folgt der Akteur aus `ctx.is_staff` ([`actor_of`])
+/// und nimmt seinen ersten freien Slot. Ist keiner frei, gilt der bevorzugte,
+/// und die Prüfungen nennen den Grund.
 fn prepare_start(
     world: &World,
     agent_entity: Entity,
@@ -1370,13 +1424,20 @@ fn prepare_start(
         Some(slot) => interaction
             .actors
             .iter()
-            .find(|a| a.slot == slot)
-            .map(|a| a.slot.clone()),
+            .any(|a| a.slots().any(|s| s == slot))
+            .then(|| slot.to_owned()),
         None => {
             let side = ActorSide::Auto {
                 is_staff: ctx.is_staff,
             };
-            actor_of(object_def, interaction, side).map(|a| a.slot.clone())
+            actor_of(object_def, interaction, side).map(|a| {
+                let state = world.get::<ObjectState>(object_entity);
+                let free = state.filter(|_| !a.or_slots.is_empty()).and_then(|state| {
+                    a.slots()
+                        .find(|s| slot_free_for(world, agent_id, object_id, state, s).is_ok())
+                });
+                free.unwrap_or(&a.slot).to_owned()
+            })
         }
     }
     .ok_or_else(|| InteractionError::MissingSlot {
@@ -1427,10 +1488,10 @@ fn prepare_start(
         let catalog = world.resource::<goods::GoodsCatalog>();
         let plan = goods::plan_effects(interaction, &actor.view(), &object.view(), catalog)
             .map_err(InteractionError::Goods)?;
-        let claim = plan.collected.iter().filter_map(|h| h.item).collect();
+        let claim = collects.then(|| plan.collected.iter().filter_map(|h| h.item).collect());
         (goods::extra_ticks(interaction, &plan), claim)
     } else {
-        (0, Vec::new())
+        (0, None)
     };
 
     Ok(PreparedStart {
@@ -1571,7 +1632,8 @@ pub(crate) enum JoinOutcome {
 /// Startet eine Interaktion oder tritt einer Mehrpersonen-Interaktion bei
 /// (Issue #48, [`crate::joint`]). Bei einem Akteur ist das
 /// [`start_interaction_in_world`] ohne Änderung, auch in Reihenfolge und Zahl
-/// der Zufallswürfe.
+/// der Zufallswürfe. Hat er Ausweich-Slots, gilt der Slot des Ziels: Den hat er
+/// reserviert.
 ///
 /// Bei mehreren Akteuren prüft der Vertrag den Slot `slot` des Agenten (ohne
 /// Vorgabe aus `ctx.is_staff`), belegt ihn und trägt den Agenten in den
@@ -1588,17 +1650,19 @@ pub(crate) fn start_or_join(
     slot: Option<&str>,
     ctx: InteractionContext,
 ) -> Result<JoinOutcome, InteractionError> {
-    let several = world
+    let actors = world
         .resource::<ObjectCatalog>()
         .interactions
         .get(interaction_id)
-        .is_some_and(|i| i.actors.len() > 1);
-    if !several {
+        .map_or(&[][..], |i| &i.actors);
+    if actors.len() <= 1 {
+        let slot = slot.filter(|_| actors.iter().any(|a| !a.or_slots.is_empty()));
         return start_interaction_in_world(
             world,
             agent_entity,
             object_entity,
             interaction_id,
+            slot,
             ctx,
             None,
         )
@@ -1794,6 +1858,7 @@ mod tests {
             tags: vec!["repair".into()],
             actors: vec![Actor {
                 slot: "sleep".into(),
+                or_slots: Vec::new(),
                 animation: "repair".into(),
             }],
             conditions: Vec::new(),
@@ -1835,6 +1900,7 @@ mod tests {
             tags: vec!["repair".into()],
             actors: vec![Actor {
                 slot: "sleep".into(),
+                or_slots: Vec::new(),
                 animation: "repair".into(),
             }],
             conditions: vec![Condition::ObjectFlag("broken".into())],

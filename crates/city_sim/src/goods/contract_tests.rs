@@ -82,11 +82,13 @@ fn interaction(
 ) -> Interaction {
     let mut actors = vec![Actor {
         slot: "customer".into(),
+        or_slots: Vec::new(),
         animation: "use".into(),
     }];
     if staff {
         actors.push(Actor {
             slot: "staff".into(),
+            or_slots: Vec::new(),
             animation: "serve".into(),
         });
     }

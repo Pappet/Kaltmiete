@@ -50,7 +50,7 @@
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::business::CustomerHoursView;
-use crate::choice::{self, RETURN_EMPTIES_TASK};
+use crate::choice::{self, RETURN_ALL_TASK, RETURN_EMPTIES_TASK};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -312,6 +312,22 @@ impl KnownPlaces {
         h.write_u64(self.permanent.len() as u64);
         for p in &self.permanent {
             h.write_u64(u64::from(p.raw()));
+        }
+    }
+}
+
+/// Besuchsgedächtnis für `LeastRecentlyVisitedPlace` (Issue #79): je Ort der
+/// Beginn der letzten Runde dort. Die Komponente entsteht mit dem ersten Besuch;
+/// wer keine Runden geht, hat keine. Ein Abbruch nimmt den Besuch nicht zurück.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisitedPlaces(pub BTreeMap<PlaceId, SimTime>);
+
+impl VisitedPlaces {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for (place, at) in &self.0 {
+            h.write_u64(u64::from(place.raw()));
+            h.write_u64(at.ticks());
         }
     }
 }
@@ -1027,6 +1043,7 @@ struct AgentView<'a> {
     personality: Personality,
     location: Option<PlaceId>,
     known: Option<&'a KnownPlaces>,
+    visited: Option<&'a VisitedPlaces>,
     role: Option<(&'a Role, &'a RoleDef)>,
     block: Option<(&'a PlanBlock, SimTime)>,
     /// Nächster Schichtbeginn ([`DayPlans::next_shift_start`]).
@@ -1106,6 +1123,15 @@ impl AgentView<'_> {
     fn is_duty(&self, tags: &[String]) -> bool {
         self.role
             .is_some_and(|(_, def)| tags.iter().any(|t| def.duty_tags.contains(t)))
+    }
+
+    /// Verlangt eine der Bedingungen die eigene Rolle (`HasRole`)?
+    fn has_own_role_condition(&self, conditions: &[TaskCondition]) -> bool {
+        self.role.is_some_and(|(role, _)| {
+            let own =
+                |c: &TaskCondition| matches!(c, TaskCondition::HasRole(id) if *id == role.role_id);
+            conditions.iter().any(own)
+        })
     }
 
     /// Malus für `task` nach einem Abbruch (0, wenn keiner gilt).
@@ -1192,7 +1218,7 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
 }
 
 /// Rolle eines Agenten mit ihrer Definition.
-fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
+pub(crate) fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     world.get::<Role>(entity).and_then(|r| {
         world
             .resource::<RoleCatalog>()
@@ -1237,13 +1263,16 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
 /// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar. `FrontOf`: siehe
 /// [`front_of`]. `CarriedGoods`: `carried` zum Warentag ([`carried_goods`]).
+/// `LeastRecentlyVisitedPlace`: siehe [`least_recently_visited`].
 #[allow(clippy::too_many_arguments)]
 fn resolve_binding_source(
+    world: &World,
     routes: &Routes,
     source: &BindingSource,
     here: PlaceId,
     depart: SimTime,
     known: Option<&KnownPlaces>,
+    visited: Option<&VisitedPlaces>,
     role: Option<(&Role, &RoleDef)>,
     job: Option<ObjectId>,
     carried: &dyn Fn(&str) -> Option<Binding>,
@@ -1263,7 +1292,43 @@ fn resolve_binding_source(
         BindingSource::AssignedJob => job.map(Binding::Object),
         BindingSource::FrontOf(kind) => front_of(routes.places, nearest(kind)?),
         BindingSource::CarriedGoods(tag) => carried(tag),
+        BindingSource::LeastRecentlyVisitedPlace(tag) => {
+            least_recently_visited(world, routes, visited, tag, here, depart)
+        }
     }
+}
+
+/// `LeastRecentlyVisitedPlace` (Issue #79): unter den Orten mit einem Objekt,
+/// dessen Typ `tag` trägt, der am längsten nicht besuchte. Nie besuchte gehen
+/// vor, bei Gleichstand der kürzere Weg, dann die kleinere `PlaceId`. Nur Orte,
+/// die bei Ankunft zugänglich sind: Das hält ihn im eigenen Viertel, und eine
+/// gesperrte Zone hält die Runde nicht auf.
+fn least_recently_visited(
+    world: &World,
+    routes: &Routes,
+    visited: Option<&VisitedPlaces>,
+    tag: &str,
+    here: PlaceId,
+    depart: SimTime,
+) -> Option<Binding> {
+    let catalog = world.resource::<ObjectCatalog>();
+    let tagged = |&(_, entity): &(ObjectId, Entity)| {
+        (world.get::<SmartObject>(entity))
+            .and_then(|o| catalog.objects.get(&o.type_id))
+            .is_some_and(|def| def.tags.iter().any(|t| t == tag))
+    };
+    let objects = objects_by_place(world);
+    // Wege führen nie in ein anderes Viertel.
+    (routes.places.district_places(here))
+        .map(|meta| meta.id)
+        .filter(|place| objects.get(place).is_some_and(|o| o.iter().any(tagged)))
+        .filter_map(|place| {
+            let route = routes.ticks_on_arrival(here, place, depart)?;
+            let last = visited.and_then(|v| v.0.get(&place).copied());
+            Some((last, route, place))
+        })
+        .min()
+        .map(|(.., place)| Binding::Place(place))
 }
 
 /// `FrontOf` (Issue #79): die Außenzone hinter einem Ausgang der Einheit des
@@ -1336,11 +1401,13 @@ pub(crate) fn resolve_binding_source_in_world(
     access: &AccessContext,
 ) -> Option<Binding> {
     resolve_binding_source(
+        world,
         &Routes::direct(world.resource::<PlaceIndex>(), access),
         source,
         here,
         world.resource::<Clock>().now,
         world.get::<KnownPlaces>(entity),
+        world.get::<VisitedPlaces>(entity),
         agent_role(world, entity),
         world
             .get::<crate::components::Agent>(entity)
@@ -1816,6 +1883,7 @@ fn score_agent(
                     &advertises,
                     &interaction.tags,
                     view.is_duty(&interaction.tags),
+                    false,
                     alarm,
                     household::BASE_URGENCY,
                     CandidateScore {
@@ -1989,6 +2057,7 @@ fn event_candidate(
         &interaction.advertises,
         &interaction.tags,
         view.is_duty(&interaction.tags),
+        false,
         None,
         household::BASE_URGENCY,
         CandidateScore {
@@ -2156,11 +2225,12 @@ fn score_defined_task(
     if !def.inputs.is_empty() {
         return None;
     }
-    // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12).
-    let household_urgency = household_precheck(view, world, def)?;
+    // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12), die
+    // Rolle zuerst.
     if !task_conditions_hold(&def.conditions, &view.needs, view.role, view.money) {
         return None;
     }
+    let household_urgency = household_precheck(view, world, def)?;
     let is_duty = view.is_duty(&def.allowed_in);
     if !is_duty && lacks_occasion(view, curves, def, household_urgency) {
         return None;
@@ -2178,6 +2248,10 @@ fn score_defined_task(
             BindingSource::FrontOf(kind) => front_of(places, nearest(kind)?),
             BindingSource::CarriedGoods(tag) => {
                 carried_goods(world, &view.carried, view.household.as_ref(), tag)
+            }
+            BindingSource::LeastRecentlyVisitedPlace(tag) => {
+                let routes = view.routes(places);
+                least_recently_visited(world, &routes, view.visited, tag, here, view.now)
             }
         }?;
         bindings.insert(name.clone(), value);
@@ -2234,6 +2308,7 @@ fn score_defined_task(
         &def.advertises,
         &def.allowed_in,
         is_duty,
+        view.has_own_role_condition(&def.conditions),
         None,
         household_urgency,
         CandidateScore {
@@ -2280,7 +2355,8 @@ fn score_defined_task(
 /// Entwurf 5.12), in dieser Reihenfolge: Haushaltsaufgabe nur für wen
 /// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
 /// nur mit getragener eigener Vorratsware; ein eigener Gang mit Leergut erst ab
-/// `return_empties_from` (Issue #79). `None`: kein Kandidat; sonst die
+/// `return_empties_from`, der des Flaschensammlers nach [`collector_return_due`]
+/// (Issue #79). `None`: kein Kandidat; sonst die
 /// Dringlichkeit des Terms „household“.
 fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
     if let Some(kind) = def.household {
@@ -2297,19 +2373,55 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             .iter()
             .any(|h| (!own || h.is_own(view.household.as_ref())) && catalog.has_tag(&h.good, tag))
     };
+    let empties =
+        || choice::empties_volume(world.resource(), &view.carried, view.household.as_ref());
     match def.id.as_str() {
         household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
             None
         }
         household::PANTRY_PUT_AWAY_TASK if !carries(PANTRY_TAG, true) => None,
-        RETURN_EMPTIES_TASK
-            if choice::empties_volume(world.resource(), &view.carried, view.household.as_ref())
-                < world.resource::<ItemRules>().0.return_empties_from =>
-        {
+        RETURN_EMPTIES_TASK if empties() < world.resource::<ItemRules>().0.return_empties_from => {
             None
         }
+        RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
         _ => Some(household::BASE_URGENCY),
     }
+}
+
+/// Bringt der Flaschensammler sein Leergut jetzt weg? Ab
+/// `collector_return_from`, in den letzten `collector_last_call_minutes` der
+/// Schicht schon ab dem ersten Stück.
+fn collector_return_due(view: &AgentView, world: &World, empties: u32) -> bool {
+    let rules = &world.resource::<ItemRules>().0;
+    let last_call = view.block.is_some_and(|(block, start)| {
+        let minutes = u64::from(block.end_minute - block.start_minute);
+        let end = start + minutes * SimTime::TICKS_PER_MINUTE;
+        let lead = u64::from(rules.collector_last_call_minutes) * SimTime::TICKS_PER_MINUTE;
+        block.kind == BlockKind::Work
+            && block.hardness == BlockHardness::Hard
+            && view.now + lead >= end
+    });
+    empties >= rules.collector_return_from || (last_call && empties > 0)
+}
+
+/// Wiedervorlage des untätigen Flaschensammlers (Issue #79): Hat er in der
+/// Schicht eigenes Leergut, wartet er höchstens `collector_idle_recheck_minutes`
+/// (in Ticks). Sonst verschliefe er mit voller Tasche das Öffnen des Ladens.
+fn collector_idle_recheck_ticks(world: &World, entity: Entity, now: SimTime) -> Option<u64> {
+    let (_, def) = agent_role(world, entity)?;
+    if !def.duty_tags.iter().any(|t| t == RETURN_ALL_TASK) {
+        return None;
+    }
+    let block = world.get::<DayPlans>(entity)?.block_at(now)?;
+    if block.kind != BlockKind::Work || block.hardness != BlockHardness::Hard {
+        return None;
+    }
+    let actor = goods::ActorInWorld::of(world, entity, &[])?;
+    let actor = actor.view();
+    (choice::empties_volume(world.resource(), actor.held, actor.household) > 0).then(|| {
+        let rules = &world.resource::<ItemRules>().0;
+        u64::from(rules.collector_idle_recheck_minutes) * SimTime::TICKS_PER_MINUTE
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2576,11 +2688,13 @@ fn estimate_step(
             }
             for (name, source) in &spec.def.bind_at_start {
                 let value = resolve_binding_source(
+                    world,
                     &view.routes(places),
                     source,
                     est.pos,
                     est.clock,
                     view.known,
+                    view.visited,
                     view.role,
                     view.job.map(|j| j.object),
                     &|tag| carried_goods(world, &est.held, view.household.as_ref(), tag),
@@ -2711,6 +2825,8 @@ fn advance_estimate(
 /// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
 /// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
 /// `household_urgency`: Dringlichkeit des Terms „household“ (Issue #52).
+/// `own_role`: Der Task verlangt die eigene Rolle (`HasRole`). Als Pflicht zählt
+/// er überall, sonst nur, wo der Agent Personal ist (Issue #79).
 #[allow(clippy::too_many_arguments)]
 fn score_task(
     view: &AgentView,
@@ -2718,10 +2834,12 @@ fn score_task(
     advertises: &BTreeMap<String, i32>,
     tags: &[String],
     is_duty: bool,
+    own_role: bool,
     alarm: Option<SimTime>,
     household_urgency: f32,
     mut c: CandidateScore,
 ) -> CandidateScore {
+    let on_duty = is_duty && (c.is_staff || own_role);
     // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
     // aufzubrechen (Weg plus Vorlauf, Notiz 0013).
     let in_shift = view.block.and_then(|(block, start)| {
@@ -2739,7 +2857,7 @@ fn score_task(
     let duty_minutes = in_shift.or(leaving_for_shift.then_some(0));
     for (need, &advertised) in advertises {
         if need == DUTY_PRESSURE {
-            if is_duty && c.is_staff {
+            if on_duty {
                 let minutes = duty_minutes;
                 c.duty = view.personality.need_weight(DUTY_PRESSURE)
                     * duty_urgency(minutes, false)
@@ -2792,7 +2910,7 @@ fn score_task(
         Some((block, _)) if !tags.iter().any(|t| block.allowed_tags.contains(t)) => {
             match block.hardness {
                 // Der Weg zur Schicht beginnt noch im Block davor.
-                _ if is_duty && c.is_staff && leaving_for_shift => 0.0,
+                _ if on_duty && leaving_for_shift => 0.0,
                 BlockHardness::Hard => PLAN_PENALTY_HARD,
                 BlockHardness::Soft => PLAN_PENALTY_SOFT,
                 BlockHardness::Open => PLAN_PENALTY_OPEN,
@@ -3078,6 +3196,7 @@ fn evaluate(
             .unwrap_or_default(),
         location,
         known,
+        visited: world.get::<VisitedPlaces>(entity),
         role,
         block: block.map(|(b, start, _)| (b, start)),
         next_shift,
@@ -3592,6 +3711,9 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             // Zufallszustand bleibt gleich, nur der Zeitpunkt ändert sich.
             let wait = household::assigned_idle_recheck_ticks(world, id, entity, now)
                 .map_or(drawn, |cap| drawn.min(cap));
+            // Ebenso der Flaschensammler mit Leergut vor dem Laden (Issue #79).
+            let wait =
+                collector_idle_recheck_ticks(world, entity, now).map_or(wait, |cap| wait.min(cap));
             // Ebenso vor der Schicht, solange etwas spürbar fehlt (Notiz
             // 0053): Herd, Dusche oder Toilette werden gleich wieder frei.
             let wait = if pre_shift_recheck {
@@ -3811,6 +3933,14 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
         return Vec::new();
     };
     evaluate(world, id, entity, objects_by_place(world)).candidates
+}
+
+/// Testhilfe: die Task-IDs, unter denen der Agent jetzt wählt, die beste zuerst.
+#[cfg(test)]
+pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
+    let candidates = candidates_for_test(world, id);
+    let pool = selection_pool(&candidates);
+    (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 
 mod items;

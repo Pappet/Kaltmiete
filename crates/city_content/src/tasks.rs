@@ -18,7 +18,7 @@
 
 use crate::goods::{binds_item, content_goods_tag, pays_for_goods, takes_unpaid_goods};
 use crate::items::{is_item_interaction, puts_into_container};
-use crate::objects::{GameDuration, Interaction, StateValue};
+use crate::objects::{GameDuration, Interaction, ObjectType, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use city_core::Money;
@@ -47,6 +47,11 @@ pub enum BindingSource {
     /// Eigener, bezahlter, getragener Posten mit diesem Warentag und der
     /// kleinsten ID als Waren-Binding (Issue #79). Ohne ihn nicht auflösbar.
     CarriedGoods(String),
+    /// Unter den bei Ankunft zugänglichen Orten mit einem Objekt, dessen Typ
+    /// diesen Tag trägt, der am längsten nicht besuchte (Issue #79). Besucht ist
+    /// ein Ort, sobald dort eine Interaktion mit diesem Binding begonnen hat. Nie
+    /// besuchte zuerst, dann der nähere.
+    LeastRecentlyVisitedPlace(String),
 }
 
 /// Bedingung für den ganzen Task, geprüft vor der Wahl.
@@ -415,6 +420,18 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                     ));
                 }
                 BindingKind::Item
+            }
+            BindingSource::LeastRecentlyVisitedPlace(tag) => {
+                let tagged = |o: &ObjectType| o.tags.contains(tag);
+                if !registry.objects.is_empty() && !registry.objects.values().any(tagged) {
+                    return Err(invalid(
+                        task,
+                        format!(
+                            "LeastRecentlyVisitedPlace für `{name}`: kein Objekttyp mit Tag `{tag}`"
+                        ),
+                    ));
+                }
+                BindingKind::Place
             }
         };
         bound.insert(name.clone(), kind);
@@ -1081,6 +1098,33 @@ mod tests {
         );
         assert_eq!(task.steps.len(), 4);
         assert!(matches!(&task.steps[3], StepDef::FirstOf(alts) if alts.len() == 2));
+    }
+
+    /// Das Ziel einer Runde ist ein Ort; ohne Objekttyp mit dem Tag fände sie nie
+    /// einen, die Meldung nennt Task, Binding und Tag (Issue #79).
+    #[test]
+    fn visited_place_needs_a_tagged_object_type() {
+        let task = |tag: &str| {
+            with_tasks(&format!(
+                r#"
+                Task(
+                    id: "test.runde",
+                    bind_at_start: {{ "zone": LeastRecentlyVisitedPlace("{tag}") }},
+                    steps: [ GoTo("$zone") ],
+                    max_duration: Minutes(30),
+                ),
+                "#
+            ))
+        };
+        let reg = task("public_outdoor").unwrap();
+        assert_eq!(
+            reg.tasks["test.runde"].bind_at_start["zone"],
+            BindingSource::LeastRecentlyVisitedPlace("public_outdoor".into())
+        );
+        let message = task("nirgends").unwrap_err().to_string();
+        for part in ["test.runde", "`zone`", "`nirgends`"] {
+            assert!(message.contains(part), "{message}");
+        }
     }
 
     /// Abnahme #47: Ein ungesetztes `$binding` wird mit lesbarer Meldung

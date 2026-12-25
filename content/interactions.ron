@@ -477,7 +477,8 @@ InteractionsFile(
         ),
         // Herrenloses Leergut aus dem Mülleimer (Issue #79, Notiz 0046), so viel
         // der Akteur tragen kann; ein Abbruch bringt den Anteil bis dahin.
-        // Kein Bewohner durchsucht Mülleimer: Dafür fehlt noch der Task.
+        // Nur für den Spieler: Der Flaschensammler leert Mülleimer mit seiner
+        // Runde (`area.collect_deposit`).
         Interaction(
             id: "trash_bin.search",
             name: "Mülleimer durchsuchen",
@@ -488,6 +489,24 @@ InteractionsFile(
             modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ CollectDeposit(from: Container) ],
+            advertises: {},
+        ),
+        // Herrenloses Leergut einer ganzen Außenzone (Issue #79): was lose liegt
+        // und was in ihren Mülleimern steckt. Geht auch vergeblich; der Weg
+        // zählt trotzdem. Zwei Personen können zugleich sammeln (`or_slots`),
+        // jede nur ihre Stücke. Bewohner tun es nur im Task
+        // `deposit.collect_round`.
+        Interaction(
+            id: "area.collect_deposit",
+            name: "Pfand sammeln",
+            tags: ["area.collect_deposit"],
+            actors: [ Actor(slot: "a", or_slots: ["b"], animation: "search_ground") ],
+            conditions: [ CarryFree(volume: 1) ],
+            duration: Range(Seconds(60), Seconds(120)),
+            per_item: Some(Seconds(5)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ CollectDeposit(from: Place) ],
             advertises: {},
         ),
         // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der

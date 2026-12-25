@@ -10,6 +10,7 @@ use crate::objects::{ActiveInteraction, ObjectCatalog};
 use crate::reservations::{ReservationKey, Reservations};
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
+use city_core::rules::CollectScope;
 use city_core::{AgentId, ItemId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -18,7 +19,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Claim {
-    /// Die Posten in der Reihenfolge des Plans.
+    /// Die Posten in der Reihenfolge des Plans. Leer nur beim Absuchen eines
+    /// Raums (`CollectScope::Place`), in dem nichts zu holen war.
     pub items: Vec<ItemId>,
     /// Beginn; `ActiveInteraction::started_at` steht nicht im Hash.
     pub from: SimTime,
@@ -50,6 +52,14 @@ impl ItemClaims {
 
     pub(crate) fn release(&mut self, agent: AgentId) -> Option<Claim> {
         self.0.remove(&agent)
+    }
+
+    /// Nimmt Posten, die es nicht mehr gibt, aus allen Ansprüchen. Wer nur sie
+    /// beanspruchte, sucht mit leerem Anspruch weiter.
+    pub(crate) fn forget(&mut self, gone: &[ItemId]) {
+        for claim in self.0.values_mut() {
+            claim.items.retain(|item| !gone.contains(item));
+        }
     }
 
     /// Kürzt den Anspruch bei einem Abbruch zur Zeit `now` auf den Anteil der
@@ -128,9 +138,6 @@ pub(super) fn broken_claims(world: &World) -> Vec<String> {
         if !busy {
             found.push(format!("Anspruch von {agent}, der nichts tut"));
         }
-        if claim.items.is_empty() {
-            found.push(format!("Anspruch von {agent} ohne Posten"));
-        }
         for (i, &item) in claim.items.iter().enumerate() {
             match items.get(item) {
                 None => found.push(format!("{agent} beansprucht {item}, den es nicht gibt")),
@@ -150,19 +157,23 @@ pub(super) fn broken_claims(world: &World) -> Vec<String> {
 }
 
 /// Widersprüche zwischen Zustand und Content: Einen Anspruch hat genau, wer eine
-/// Interaktion mit `CollectDeposit` ausführt.
+/// Interaktion mit `CollectDeposit` ausführt. An einem Behälter hat er Posten.
 pub(crate) fn mismatched_claims(world: &World) -> Vec<String> {
     let interactions = &world.resource::<ObjectCatalog>().interactions;
     let claims = world.resource::<ItemClaims>();
     let mut found = Vec::new();
     for (&agent, &entity) in &world.resource::<AgentIndex>().0 {
-        let collects = world
+        let scope = world
             .get::<ActiveInteraction>(entity)
             .and_then(|active| interactions.get(&active.interaction_id))
-            .is_some_and(city_content::collects_deposit);
-        if collects != claims.of(agent).is_some() {
-            let what = if collects { "ohne" } else { "nur mit" };
+            .and_then(city_content::collect_scope);
+        let claim = claims.of(agent);
+        if scope.is_some() != claim.is_some() {
+            let what = if scope.is_some() { "ohne" } else { "nur mit" };
             found.push(format!("{agent} sammelt {what} Anspruch"));
+        }
+        if scope == Some(CollectScope::Container) && claim.is_some_and(|c| c.items.is_empty()) {
+            found.push(format!("Anspruch von {agent} ohne Posten"));
         }
     }
     found

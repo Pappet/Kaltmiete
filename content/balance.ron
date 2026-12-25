@@ -244,6 +244,13 @@ Balance(
         // Ab diesem Volumen an eigenem Leergut geht jemand eigens zum
         // Pfandautomaten. Vorläufig, Frage an Peter.
         return_empties_from: 3,
+        // Flaschensammler in der Schicht: ab diesem Volumen zum Automaten; in
+        // den letzten Minuten der Schicht auch mit weniger. Wartet er mit
+        // Leergut auf den Laden, sieht er spätestens nach so vielen Minuten
+        // wieder nach. Vorläufig, Frage an Peter.
+        collector_return_from: 12,
+        collector_last_call_minutes: 30,
+        collector_idle_recheck_minutes: 10,
     ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im

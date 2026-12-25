@@ -13,7 +13,7 @@ use crate::execution::{
     abort_task, begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
-use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex};
+use crate::objects::{ActiveInteraction, InteractionContext, InteractionError, ObjectIndex};
 use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -908,6 +908,7 @@ fn step_does_not_begin_at_an_object_that_is_only_free_later() {
                 guest,
                 counter,
                 "test.breakfast",
+                None,
                 InteractionContext::npc(true, false),
                 Some(SimTime::TICKS_PER_HOUR),
             )
@@ -1683,6 +1684,7 @@ fn two_actor_registry() -> Registry {
     handover.actors = ["customer", "staff"]
         .map(|slot| Actor {
             slot: slot.into(),
+            or_slots: Vec::new(),
             animation: String::new(),
         })
         .to_vec();
@@ -1809,6 +1811,7 @@ fn goods_registry_priced(price: Money) -> Registry {
         tags: Vec::new(),
         actors: vec![city_content::Actor {
             slot: "customer".into(),
+            or_slots: Vec::new(),
             animation: "counter_buy".into(),
         }],
         conditions: vec![Condition::NotObjectFlag("broken".into())],
@@ -3151,4 +3154,200 @@ fn business_staff_matches_rebuild() {
         *sim.world().resource::<BusinessStaff>(),
         BusinessStaff::default()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Ausweich-Slots (Issue #79)
+// ---------------------------------------------------------------------------
+
+const BENCH: ObjectId = ObjectId(90);
+const SIT: &str = "test.sit";
+
+/// Bank mit den Slots `a` und `b`: Ein Akteur nimmt einen von beiden.
+fn bench_registry(or_slots: &[&str]) -> Registry {
+    let mut reg = registry();
+    let mut sit = reg.interactions["trash_bin.search"].clone();
+    sit.id = SIT.into();
+    sit.tags.clear();
+    sit.conditions.clear();
+    sit.effects.clear();
+    sit.per_item = None;
+    sit.duration = DurationSpec::Fixed(GameDuration::Minutes(20));
+    sit.actors[0].slot = "a".into();
+    sit.actors[0].or_slots = or_slots.iter().map(|s| (*s).to_owned()).collect();
+    let mut bench = reg.objects["trash_bin"].clone();
+    bench.id = "test_bench".into();
+    bench.container = None;
+    bench.interactions = vec![SIT.into()];
+    let mut b = bench.slots[0].clone();
+    bench.slots[0].id = "a".into();
+    b.id = "b".into();
+    b.offset.0 += 1.0;
+    bench.slots.push(b);
+    reg.interactions.insert(sit.id.clone(), sit);
+    reg.objects.insert(bench.id.clone(), bench);
+    reg.load_tasks_str(
+        r#"
+        #![enable(implicit_some)]
+        TasksFile(tasks: [ Task(
+            id: "test.go_sit",
+            inputs: ["at"],
+            steps: [ Interact(id: "test.sit", at: "$at") ],
+            max_duration: Hours(1),
+        ) ])"#,
+    )
+    .unwrap();
+    reg
+}
+
+/// Eine Bank auf dem Gehweg, Agent 1 zu Hause, 2 bis 4 an der Bank.
+fn bench_world(reg: &Registry) -> (SimWorld, Vec<Entity>) {
+    let mut sim = SimWorld::new(3, reg);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let (home, street) = (place(&sim, "apt_1_living"), place(&sim, "street_main"));
+    sim.spawn_object(BENCH, "test_bench", street).unwrap();
+    let agents = (1..=4)
+        .map(|id| {
+            let agent = sim.spawn_agent(AgentId(id));
+            let at = if id == 1 { home } else { street };
+            sim.place_agent(agent, at, crate::KnownPlaces::default());
+            agent
+        })
+        .collect();
+    (sim, agents)
+}
+
+fn sit_at(sim: &mut SimWorld, agent: Entity, minutes: u64) -> Result<SimTime, InteractionError> {
+    let bench = sim.world().resource::<ObjectIndex>().0[&BENCH];
+    let ctx = InteractionContext::npc(true, false);
+    let ticks = Some(minutes * SimTime::TICKS_PER_MINUTE);
+    sim.start_interaction_with_duration(agent, bench, SIT, ctx, ticks)
+}
+
+fn go_sit(sim: &mut SimWorld, agent: Entity) -> BeginOutcome {
+    let id = sim
+        .world()
+        .get::<crate::components::Agent>(agent)
+        .unwrap()
+        .id;
+    let access = agent_access(sim.world(), agent);
+    let choice = TaskChoice {
+        task_id: "test.go_sit".into(),
+        bindings: BTreeMap::from([("at".into(), Binding::Place(place(sim, "street_main")))]),
+        first_target: None,
+    };
+    begin_task(sim.world_mut(), id, agent, choice, &access)
+}
+
+fn sits_on(sim: &SimWorld, agent: Entity) -> Option<String> {
+    let active = sim.world().get::<ActiveInteraction>(agent)?;
+    let target = sim.world().get::<CurrentTask>(agent);
+    if let Some(target) = target.and_then(|t| t.target.as_ref()) {
+        assert_eq!(target.slot, active.slot, "Ziel und Belegung");
+    }
+    Some(active.slot.clone())
+}
+
+/// Wer unterwegs `b` reserviert hat, belegt `b`, auch wenn `a` inzwischen frei
+/// ist oder ein anderer es reserviert hat.
+#[test]
+fn reserved_alternative_slot_is_the_one_taken() {
+    let reg = bench_registry(&["b"]);
+    for a_is_reserved in [false, true] {
+        let (mut sim, agents) = bench_world(&reg);
+        sit_at(&mut sim, agents[1], 60).unwrap();
+        assert_eq!(sits_on(&sim, agents[1]).as_deref(), Some("a"));
+        let begun = go_sit(&mut sim, agents[0]);
+        assert!(
+            matches!(begun, BeginOutcome::Travelling { .. }),
+            "{begun:?}"
+        );
+        let held = |sim: &SimWorld, slot: &str| {
+            let key = SlotKey::new(BENCH, slot).into();
+            sim.world().resource::<Reservations>().holder(&key)
+        };
+        assert_eq!(held(&sim, "b"), Some(AgentId(1)));
+
+        crate::objects::cancel_interaction(sim.world_mut(), AgentId(2), agents[1]);
+        if a_is_reserved {
+            let far = sim.now() + SimTime::TICKS_PER_HOUR;
+            let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+            let a = SlotKey::new(BENCH, "a");
+            reservations.reserve(AgentId(3), a, far).unwrap();
+        }
+        let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+        while sits_on(&sim, agents[0]).is_none() {
+            assert!(sim.now() < limit, "kommt nicht an");
+            sim.step();
+        }
+        assert_eq!(sits_on(&sim, agents[0]).as_deref(), Some("b"));
+        assert_eq!(
+            held(&sim, "b"),
+            None,
+            "Reservierung ging in die Belegung über"
+        );
+        assert_eq!(held(&sim, "a").is_some(), a_is_reserved);
+    }
+}
+
+/// Der Reihe nach `a`, dann `b`, dann keiner; ein von anderen reservierter Slot
+/// zählt als belegt. Ohne `or_slots` bleibt es bei `a`.
+#[test]
+fn alternative_slots_fill_in_order() {
+    let reg = bench_registry(&["b"]);
+    let (mut sim, agents) = bench_world(&reg);
+    sit_at(&mut sim, agents[1], 30).unwrap();
+    assert!(matches!(
+        go_sit(&mut sim, agents[2]),
+        BeginOutcome::Interacting { .. }
+    ));
+    let slots = [1, 2].map(|i| sits_on(&sim, agents[i]).unwrap());
+    assert_eq!(slots, ["a", "b"]);
+    let refused = sit_at(&mut sim, agents[3], 10);
+    let taken = InteractionError::SlotOccupied {
+        slot: "a".into(),
+        by: AgentId(2),
+    };
+    assert_eq!(refused, Err(taken));
+
+    // Beide belegt: Zum Warten zählt der Slot, der zuerst frei wird.
+    let choose = |sim: &SimWorld| {
+        let world = sim.world();
+        let access = agent_access(world, agents[3]);
+        let actor = crate::goods::ActorInWorld::of(world, agents[3], &[]).unwrap();
+        let street = place(sim, "street_main");
+        let chosen = select_object(
+            world,
+            AgentId(4),
+            street,
+            sim.now(),
+            street,
+            InteractionMatch::Id(SIT),
+            &crate::ai::Routes::direct(world.resource::<PlaceIndex>(), &access),
+            &|_| false,
+            &actor.view(),
+        );
+        chosen.map(|s| (s.target.slot, s.free_at))
+    };
+    let ends = |i: usize| {
+        sim.world()
+            .get::<ActiveInteraction>(agents[i])
+            .unwrap()
+            .ends_at
+    };
+    assert!(ends(2) < ends(1));
+    assert_eq!(choose(&sim), Some(("b".into(), Some(ends(2) + 1))));
+
+    let (mut sim, agents) = bench_world(&reg);
+    let far = sim.now() + SimTime::TICKS_PER_HOUR;
+    let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+    let a = SlotKey::new(BENCH, "a");
+    reservations.reserve(AgentId(4), a, far).unwrap();
+    sit_at(&mut sim, agents[1], 10).unwrap();
+    assert_eq!(sits_on(&sim, agents[1]).as_deref(), Some("b"));
+
+    let (mut sim, agents) = bench_world(&bench_registry(&[]));
+    sit_at(&mut sim, agents[1], 10).unwrap();
+    assert!(sit_at(&mut sim, agents[2], 10).is_err());
+    assert_eq!(go_sit(&mut sim, agents[2]), BeginOutcome::SlotTaken);
 }

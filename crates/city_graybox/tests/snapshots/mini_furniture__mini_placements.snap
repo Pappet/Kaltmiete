@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_furniture.rs
 expression: out
 ---
-196 Posen: N 68, O 62, S 30, W 20, pose 16; 0 Befunde
+207 Posen: N 68, O 62, S 30, W 20, pose 27; 0 Befunde
 a_flat_1_bed_1             bed                N     x   0.68 y  -3.88 rot   0
 a_flat_1_bed_2             bed                O     x   3.88 y  -3.52 rot 270
 a_flat_1_bed_3             bed                S     x   4.32 y  -1.11 rot 180
@@ -61,6 +61,17 @@ a_flat_6_sofa              sofa               W     x  12.52 y  -6.02 rot  90
 a_flat_6_stove             stove              O     x  19.60 y -10.90 rot 270
 a_flat_6_toilet            toilet             O     x  14.62 y  -3.80 rot 270
 a_flat_6_tv                tv                 N     x  13.49 y -11.69 rot   0
+area_backyard              outdoor_area       pose  x  11.00 y -16.00 rot   0
+area_backyard_east         outdoor_area       pose  x  33.00 y -16.00 rot   0
+area_main_street           outdoor_area       pose  x  33.00 y   6.50 rot   0
+area_main_street_east      outdoor_area       pose  x  55.00 y   6.50 rot   0
+area_main_street_west      outdoor_area       pose  x  11.00 y   6.50 rot   0
+area_sidewalk_a            outdoor_area       pose  x  11.00 y   1.50 rot   0
+area_sidewalk_b            outdoor_area       pose  x  33.00 y   1.50 rot   0
+area_sidewalk_c            outdoor_area       pose  x  55.00 y   1.50 rot   0
+area_sidewalk_d            outdoor_area       pose  x  11.00 y  11.50 rot   0
+area_sidewalk_e            outdoor_area       pose  x  33.00 y  11.50 rot   0
+area_tram_stop             outdoor_area       pose  x  51.50 y  11.50 rot   0
 b_flat_1_bed_1             bed                N     x  22.68 y  -3.88 rot   0
 b_flat_1_bed_2             bed                O     x  25.89 y  -3.52 rot 270
 b_flat_1_bed_3             bed                S     x  26.32 y  -1.11 rot 180

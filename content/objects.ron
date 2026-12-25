@@ -438,5 +438,23 @@ ObjectsFile(
             footprint: Some(Footprint(width: 0.61, depth: 0.75, height: 1.06, offset: (0.0, -0.015))),
             container: Some((volume: 40, accepts: ["deposit"], public: true)),
         ),
+        // Außenbereich (Issue #79): je öffentlicher Außenzone höchstens einer.
+        // Kein Ding, sondern der Anfasser für Arbeiten an der ganzen Zone,
+        // daher ohne Modell und Grundfläche. Zwei Plätze, damit zwei Personen
+        // zugleich sammeln können.
+        ObjectType(
+            id: "outdoor_area",
+            name: "Außenbereich",
+            model: "",
+            tags: ["public_outdoor"],
+            state: {},
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "a", offset: (-0.5, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+                Slot(id: "b", offset: (0.5, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["area.collect_deposit"],
+            price: 0,
+        ),
     ],
 )

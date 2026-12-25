@@ -29,6 +29,11 @@ impl ChoiceRules {
 /// Volumen `balance.items.return_empties_from`.
 pub const RETURN_EMPTIES_TASK: &str = "deposit.return_own";
 
+/// Der Flaschensammler löst sein Leergut ein. Kandidat ab
+/// `balance.items.collector_return_from`, gegen Ende der Schicht ab dem ersten
+/// Stück.
+pub const RETURN_ALL_TASK: &str = "deposit.return_all";
+
 /// Gewicht in Tausendsteln.
 fn weight(row: &ChoiceWeight, personality: &Personality, empties_volume: u32) -> u64 {
     if row

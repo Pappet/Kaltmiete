@@ -153,6 +153,7 @@ fn interaction(
         tags: vec!["test".into()],
         actors: vec![Actor {
             slot: slot.into(),
+            or_slots: Vec::new(),
             animation: "test".into(),
         }],
         conditions: Vec::new(),

@@ -7,7 +7,8 @@
 //! [`DistrictLayout::compile`] (dort führt der erste Befund zum Fehler) und
 //! ergänzt die Regeln, die nur der Validator prüft (3, 4, 5, 7, 8, 9, 12).
 //! Dazu kommen die Warnungen zur Miete (Issue #55) und zur Zufriedenheit der
-//! Mieter (Issue #56), beide unter [`Rule::Schema`].
+//! Mieter (Issue #56) sowie der Standort der Außenbereiche (Issue #79), alle
+//! unter [`Rule::Schema`].
 //!
 //! Die Regeln 3, 4, 8, 9 und 12 gelten bewusst nicht beim Laden: Test-Fixtures
 //! der Simulation dürfen unvollständige Wohnungen haben.
@@ -15,7 +16,7 @@
 use crate::balance::cold_rent;
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, OutdoorZoneKind, PlaceCategory};
 use crate::district::{CITY_OWNER, GRID_CELL_METERS, Occupancy, UnitKind};
-use crate::registry::{ContentError, Registry};
+use crate::registry::{ContentError, PUBLIC_OUTDOOR_TAG, Registry};
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -368,6 +369,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
             scope: district_scope(district_id),
         };
         ctx.check_apartments(out);
+        ctx.check_outdoor_areas(out);
         if let Some(rules) = rules {
             ctx.check_required_objects(rules, out);
             ctx.check_capacity(rules, out);
@@ -737,19 +739,16 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
     let held_roles: BTreeSet<&str> = registry
         .districts()
         .values()
-        .flat_map(|def| &def.buildings)
-        .flat_map(|b| &b.units)
-        .filter_map(|u| match &u.occupancy {
-            Some(Occupancy::Household { members }) => Some(members),
-            _ => None,
-        })
-        .flatten()
-        .map(String::as_str)
+        .flat_map(residents_roles)
+        .collect();
+    // Ein Pflicht-Tag nennt Interaktionen oder ganze Tasks.
+    let task_tags: BTreeSet<&str> = (registry.tasks.values())
+        .flat_map(|t| t.allowed_in.iter().map(String::as_str))
         .collect();
     for role in registry.roles.values() {
         if !registry.interactions.is_empty() {
             for tag in &role.duty_tags {
-                if !interaction_tags.contains(tag.as_str()) {
+                if !interaction_tags.contains(tag.as_str()) && !task_tags.contains(tag.as_str()) {
                     out.push(error(
                         Rule::References,
                         "roles.ron",
@@ -785,7 +784,35 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
                 format!("Arbeitsort-Art `{kind}` kommt in keinem Viertel vor"),
             ));
         }
+        // Der Treffpunkt ist ein einzelner Ort: Jedes Viertel mit Inhabern
+        // braucht ihn.
+        if let Some(place) = &role.workplace_place {
+            for (district, def) in registry.districts() {
+                let held = residents_roles(def).any(|r| r == role.id);
+                let layout = registry.district_layout(district);
+                if held && layout.is_some_and(|l| l.place_id(place).is_none()) {
+                    out.push(error(
+                        Rule::References,
+                        "roles.ron",
+                        &role.id,
+                        format!("Treffpunkt `{place}` ist kein Ort im Viertel `{district}`"),
+                    ));
+                }
+            }
+        }
     }
+}
+
+/// Rollen aller Bewohner eines Viertels, je Person eine.
+fn residents_roles(def: &DistrictDef) -> impl Iterator<Item = &str> {
+    (def.buildings.iter())
+        .flat_map(|b| &b.units)
+        .filter_map(|u| match &u.occupancy {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
 }
 
 /// Prüfkontext eines Viertels mit (ggf. teilweisem) Layout.
@@ -814,6 +841,34 @@ impl DistrictCheck<'_> {
         self.layout
             .place_id(key)
             .and_then(|id| self.layout.place_meta(id))
+    }
+
+    /// Außenbereiche (Tag [`PUBLIC_OUTDOOR_TAG`], Issue #79) stehen nur in
+    /// Außenzonen mit Zugang `Public`, höchstens einer je Zone: Er steht für
+    /// die ganze Zone.
+    fn check_outdoor_areas(&self, out: &mut Vec<Finding>) {
+        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
+        for obj in self.layout.placed_objects() {
+            let types = &self.registry.objects;
+            let is_area = types
+                .get(&obj.object_type)
+                .is_some_and(|o| o.tags.iter().any(|t| t == PUBLIC_OUTDOOR_TAG));
+            let Some(meta) = self.layout.place_meta(obj.place).filter(|_| is_area) else {
+                continue;
+            };
+            let zone = self.def.outdoor.iter().find(|z| z.id == meta.key);
+            let message = if zone.is_none_or(|z| z.access != AccessRule::Public) {
+                format!(
+                    "Außenbereich an `{}`: erlaubt nur in einer Außenzone mit Zugang `Public`",
+                    meta.key
+                )
+            } else if let Some(other) = first.insert(&meta.key, &obj.key) {
+                format!("`{}` hat schon den Außenbereich `{other}`", meta.key)
+            } else {
+                continue;
+            };
+            out.push(self.error(Rule::Schema, &obj.key, message));
+        }
     }
 
     /// Regel 3 (Festlegung 22): nur Wohnungen. Ihre Räume hängen über Portale

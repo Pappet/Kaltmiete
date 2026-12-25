@@ -14,7 +14,7 @@ use super::{SickLeave, StatusEffects, StatusEventKind, StatusEvents};
 use crate::components::Agent;
 use crate::day_plan::DayPlans;
 use bevy_ecs::prelude::*;
-use city_content::{IncomeKind, RoleDef, SickPay, StatusEffectDef};
+use city_content::{IncomeKind, MIN_SHIFT_GAP_MINUTES, RoleDef, SickPay, StatusEffectDef};
 use city_core::calendar::DAYS_PER_WEEK;
 use city_core::{AgentId, Money, SimTime, Weekday};
 use std::collections::BTreeMap;
@@ -22,6 +22,10 @@ use std::collections::BTreeMap;
 /// So lange vor Schichtbeginn fällt die Entscheidung. Das liegt vor dem Wecker
 /// (`objects::WAKE_BUFFER_TICKS` plus Weg): Niemand ist schon unterwegs.
 pub(crate) const SICK_NOTE_LEAD_TICKS: u64 = 3 * SimTime::TICKS_PER_HOUR;
+
+// Bei mehreren Schichten am Tag (Issue #79) ist die vorige dann schon zu Ende.
+const _: () =
+    assert!(MIN_SHIFT_GAP_MINUTES as u64 * SimTime::TICKS_PER_MINUTE >= SICK_NOTE_LEAD_TICKS);
 
 /// So viele Spieltage behält [`SickLeave`]. Der Zahltag blickt höchstens sieben
 /// Tage zurück.

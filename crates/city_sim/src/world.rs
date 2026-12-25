@@ -1187,7 +1187,7 @@ impl SimWorld {
         interaction_id: &str,
         ctx: InteractionContext,
     ) -> Result<SimTime, InteractionError> {
-        start_interaction_in_world(&mut self.world, agent, object, interaction_id, ctx, None)
+        self.start_interaction_with_duration(agent, object, interaction_id, ctx, None)
     }
 
     /// Startet intern eine Interaktion mit expliziter Dauer (für deterministische Tests).
@@ -1205,6 +1205,7 @@ impl SimWorld {
             agent,
             object,
             interaction_id,
+            None,
             ctx,
             duration_ticks,
         )
@@ -1451,6 +1452,7 @@ impl SimWorld {
                 Option<&Body>,
                 Has<PlayerControlled>,
                 Option<&crate::player::PlayerActivity>,
+                Option<&crate::ai::VisitedPlaces>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1466,7 +1468,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player, activity),
+            (inbox, interrupted, body, is_player, activity, visited),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1567,6 +1569,10 @@ impl SimWorld {
             crate::player::hash_marker(&mut h, is_player);
             if let Some(activity) = activity {
                 activity.hash_into(&mut h);
+            }
+            // Nur wer Runden geht (Issue #79).
+            if let Some(visited) = visited {
+                visited.hash_into(&mut h);
             }
         }
 

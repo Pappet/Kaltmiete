@@ -4807,6 +4807,40 @@ fn departed_resident_skips_attendance() {
     }
 }
 
+/// Issue #79: Eine Rolle ohne feste Arbeitszeit zählt nicht für `ShiftAttendance`,
+/// dieselbe Rolle mit fester schon, je Schicht einmal.
+#[test]
+fn roles_without_fixed_hours_skip_attendance() {
+    let mut registry = registry();
+    let resident = Resident {
+        role: Some("bottle_collector".into()),
+        duty_tags: Vec::new(),
+        household: None,
+        workplace: BTreeSet::new(),
+    };
+    let residents = BTreeMap::from([(AgentId(1), resident)]);
+    let missing = |registry: &Registry| {
+        let mut missing = Vec::new();
+        check_attendance(
+            &config(7, Vec::new()),
+            registry,
+            &residents,
+            &SickDays::new(),
+            &BTreeMap::new(),
+            &[],
+            0.9,
+            &|id: AgentId| id.to_string(),
+            &|_| None,
+            &mut missing,
+        );
+        missing.len()
+    };
+    assert_eq!(missing(&registry), 0);
+    let role = registry.roles.get_mut("bottle_collector").unwrap();
+    role.fixed_hours = true;
+    assert_eq!(missing(&registry), 6 * 2, "Montag bis Samstag");
+}
+
 /// Issue #55: „Miete pünktlich“ nennt Wohnung, Betrag, Fälligkeit und Mahnstufe,
 /// einmal je Tag mit Rückstand. Eine zu teure Wohnung (2.000 € kalt) reicht dafür.
 /// Löst sich der Haushalt am Zahltag auf, zählt der Rückstand davor.

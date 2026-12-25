@@ -194,6 +194,7 @@ fn households_match_occupancy_and_roles_match_workplaces() {
             let def = &reg.roles[&role.role_id];
             let (min, max) = def.age_range;
             assert!((min..=max).contains(&identity.age), "{identity:?}");
+            assert_eq!(def.workplace_place, None, "in `mini` sammelt niemand");
             match (&def.workplace_kind, role.workplace) {
                 (Some(kind), Some(w)) => assert_eq!(&layout.place_meta(w).unwrap().kind, kind),
                 (None, None) => {}
@@ -1620,10 +1621,14 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // `mini_7_tage` fällt keiner aus. Den Weg prüft
             // `ai::tests::cold_meal_only_with_a_broken_stove`.
             .filter(|id| id.as_str() != "stove.eat_cold")
-            // Mülleimer durchsuchen (Issue #79): Kein Bewohner tut es, bis es
-            // einen Task dafür gibt. Den Weg prüfen
+            // Mülleimer durchsuchen (Issue #79): nur der Spieler; der
+            // Flaschensammler leert sie mit der ganzen Zone. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.
             .filter(|id| id.as_str() != "trash_bin.search")
+            // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
+            // Flaschensammlers; `mini` hat keinen. Sein Szenario
+            // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
+            .filter(|id| id.as_str() != "area.collect_deposit")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

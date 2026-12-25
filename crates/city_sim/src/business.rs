@@ -1330,18 +1330,18 @@ pub(crate) fn record_collected_deposit(world: &mut World, business: &AccountId, 
 /// Nach dem Abschluss einer Leergutrückgabe an `machine` (Issue #79): Zähler am
 /// Betrieb und Flag `full`, wenn nichts mehr hineinpasst. Der Pfandwert kommt aus
 /// den Posten, die im Automaten angekommen sind (`ids`), der Betrag aus der
-/// Buchung; nur so prüft `DepositBacked` etwas.
+/// Buchung; nur so prüft `DepositBacked` etwas. Liefert den Pfandwert.
 pub(crate) fn record_returned_deposit(
     world: &mut World,
     machine: Entity,
     plan: &crate::goods::GoodsPlan,
     ids: &[ItemId],
-) {
+) -> Money {
     let Some((business, _, paid_out)) = plan.payout.as_ref() else {
-        return;
+        return Money::ZERO;
     };
     let Some(machine_id) = world.get::<SmartObject>(machine).map(|o| o.id) else {
-        return;
+        return Money::ZERO;
     };
     let items = world.resource::<Items>();
     let catalog = world.resource::<GoodsCatalog>();
@@ -1374,6 +1374,7 @@ pub(crate) fn record_returned_deposit(
     if full && let Some(mut state) = world.get_mut::<ObjectState>(machine) {
         state.set_flag(FULL_FLAG, true);
     }
+    accepted
 }
 
 /// Der Großhandel nimmt mit einer Lieferung alles Leergut aus den Automaten des

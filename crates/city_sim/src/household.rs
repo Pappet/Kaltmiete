@@ -116,7 +116,8 @@ impl ChoreKind {
                 BindingSource::Home
                 | BindingSource::AssignedJob
                 | BindingSource::FrontOf(_)
-                | BindingSource::CarriedGoods(_) => None,
+                | BindingSource::CarriedGoods(_)
+                | BindingSource::LeastRecentlyVisitedPlace(_) => None,
             })
             .collect();
         place_kinds.sort();
