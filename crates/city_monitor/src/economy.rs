@@ -180,7 +180,7 @@ pub struct BusinessRow {
     pub name: String,
     pub balance: Money,
     pub change: Money,
-    /// Umsatz mit Bewohnern.
+    /// Umsatz mit Bewohnern, ohne Pfand.
     pub sales: Money,
     /// Umsatz mit Laufkundschaft.
     pub walk_in: Money,
@@ -188,7 +188,7 @@ pub struct BusinessRow {
     pub purchases: Money,
     /// Gezahlte Löhne, positiv.
     pub wages: Money,
-    /// Was in keinen der vier Posten gehört.
+    /// Was in keinen der vier Posten gehört, etwa Pfand.
     pub other: Money,
     /// Sortiment; leer bei einem Laden ohne Betrieb.
     pub stock: Vec<StockCell>,
@@ -594,7 +594,11 @@ fn business_rows(
             continue;
         };
         let change = period.change(id);
-        let sales = booked.received(id, &[FlowKind::Purchase]);
+        // An der Kasse kommt Pfand mit in dieselbe Buchung; das ist kein Umsatz.
+        let collected = period.counted(id, |c| c.deposit.collected.cents().unsigned_abs());
+        let at_checkout =
+            Money(collected.cast_signed()) - booked.received(id, &[FlowKind::WalkInDeposit]);
+        let sales = booked.received(id, &[FlowKind::Purchase]) - at_checkout;
         let walk_in = booked.received(id, &[FlowKind::WalkIn, FlowKind::WalkInDrinks]);
         let purchases = booked.paid(id, &[FlowKind::Wholesale, FlowKind::Ingredients]);
         let wages = booked.paid(id, &[FlowKind::Wage]);
