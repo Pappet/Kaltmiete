@@ -1,6 +1,6 @@
 # 0047 – Zufriedenheit der Mieter, Mietminderung und Auszug
 
-- **Status:** vorgeschlagen, elf Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-24
 - **Phase:** 2 (M2, Aufgabe 2.10, Issue #56)
 - **Ergänzt:** 0019 (Rundung von Anteilen), 0023 (Zähler der kühlen Wachzeit), 0028
@@ -93,10 +93,11 @@ und nach dem Laden bis zum nächsten Morgen leer.
 
 ## Messung
 
-Release, auf dem Stand vor #57 (ohne Erkältung). Wiederholen:
+Release, mit main 6a89701 und damit mit Erkältungen (#57). Wiederholen:
 `cargo test --release -p city_headless --test zufriedenheit messung -- --ignored --nocapture`
 
-**`vernachlaessigter_mangel`, Seeds 1–12:** alle Erwartungen auf allen Seeds erfüllt.
+**`vernachlaessigter_mangel`, Seeds 1–12:** alle Erwartungen auf allen Seeds erfüllt, auch
+„kritische Bedürfnisse“ und „Schichtzeit“; niemand ist erschöpft.
 
 | | Seeds 1–12 |
 | --- | --- |
@@ -104,29 +105,29 @@ Release, auf dem Stand vor #57 (ohne Erkältung). Wiederholen:
 | unter 25 ab | Tag 5, ohne Unterbrechung |
 | Kündigung, Auszug | Tag 11, Tag 18 (Freitag) 08:00 |
 | Minderung | 41,14 € an Tag 7, 57,60 € an Tag 14 |
-| Rückstand beim Auszug | 0 €; die Kaution von 288 € kommt voll zurück |
-| „Wegzug“ | 2769,94–2845,64 € |
-| kühle Minuten je Kopf an Tag 5 (nötig: mehr als 71) | 111–260 |
-| kühle Minuten je Kopf an Tag 6 (nötig: mehr als 61) | 241–463 |
+| Rückstand, Mahnstufe | im ganzen Lauf 0; die Kaution von 288 € kommt voll zurück |
+| Erkältungen, Krankmeldungstage | 18–20 und 20–26 je Lauf |
+| Lohnausfall | 1664–2048 € |
+| „Wegzug“ | 1336,50–1406,40 € (ohne Erkältungen waren es 2769,94–2845,64 €) |
+| kühle Minuten je Kopf an Tag 5 (nötig: mehr als 71) | 198–423 |
+| kühle Minuten je Kopf an Tag 6 (nötig: mehr als 61) | 265–411 |
 
 Nur an diesen zwei Tagen kann der Verlauf kippen. Wäre es an Tag 5 zu warm, läge der Wert
 erst ab Tag 6 oder 7 unter 25. An Tag 6 risse die Zählung, und die Kündigung käme an Tag 13.
 Ganz ohne Kälte gälte der Verlauf des Wasserhahns. Alle Fälle passen in die 21 Tage.
 
-**`behobener_mangel`, Seeds 1–12:** alle Erwartungen erfüllt, keine Minderung, keine
-Kündigung. Repariert wird 32,2 bis 33,1 Stunden nach der Meldung.
+**`behobener_mangel`, Seeds 1–24:** alle Erwartungen erfüllt, keine Minderung, keine
+Kündigung. Repariert wird 32,2 bis 33,1 Stunden nach der Meldung (Seeds 1–12). Die drei
+Bewohner erkranken dort je einmal, der Handwerker nicht.
 
-| | Minimum | Tag 7 | ab Tag 9 |
-| --- | --- | --- | --- |
-| 11 Seeds | 68,0 (Tag 1) | 98,1–98,7 | 100 |
-| Seed 8 | 64,7 (Tag 2) | 94,7 | 100 |
+| | Tag 1 | Tag 2 (Minimum) | Tag 7 | ab Tag 9 |
+| --- | --- | --- | --- | --- |
+| Seeds 1–24 | 68,0 | 64,4–65,9 | 94,4–95,9 | 100 |
 
-Auf Seed 8 war es am zweiten Tag länger kühl (121 Minuten je Kopf), deshalb fällt der Wert
-noch einmal.
-
-Das ist kein Einzelfall: Von den Seeds 13–24 fallen auch 13 (65,3) und 16 (65,5) erst an Tag 2 auf ihr
-Minimum, die übrigen zehn an Tag 1 auf 68,0. Auch dort sind alle Erwartungen erfüllt, ohne Minderung
-und ohne Auszug.
+An Tag 2 fällt der Wert noch einmal, weil es am zweiten Tag länger als zwei Stunden kühl war
+(155–218 Minuten je Kopf, Seeds 1–12). Ohne Erkältungen war das nur auf 3 von 24 Seeds so,
+sonst lag das Minimum bei 68,0. Jetzt sind beide Pendler tags zuvor krankgemeldet und
+sitzen in der kalten Wohnung.
 
 **Andere Mängel in `c_flat_1`, nie repariert**, 28 Tage, Seeds 1–3, je Mangel überall gleich:
 
@@ -145,8 +146,12 @@ durch Mieter.
 | `mini_14_tage` | 1–3 | 26 | 100 |
 | `ohne_geld_14_tage` | 1–3 | 13 | 100 |
 | `zahlungsunfaehiger_mieter` | 1–3 | 51 | 100 |
-| `maengel_14_tage` | 1–3 | 13 | 86,0 |
+| `maengel_14_tage` | 1–3 | 13 | 73,4 |
+| `heizungsausfall`, 9 Tage | 1–3 | 13 | 76,5 |
 | `last_300` | 1 | 130 | 100 |
+
+Die 73,4 stehen auf Seed 1 in `b_flat_4`, ohne Erkältung: Der Wasserhahn fällt in der Nacht auf Samstag aus und wird
+erst am Montag repariert. In den übrigen Läufen ohne Heizungsausfall wird niemand krank.
 
 Der Startwert steigt im Standard-Viertel in vier Tagen auf 100 (80 · 86 · 92 · 98 · 100).
 
@@ -204,49 +209,44 @@ Alles ist mit der Empfehlung eingebaut. Wichtig sind 1, 2, 5 und 9.
 10. **Vorläufig, Frage an Peter: „7 Spieltage unter 25“, zählt der erste Tag mit?** Dann kommt die
     Kündigung sechs Tage nach dem ersten Tag unter 25, sonst einen Tag später. Empfehlung: ja,
     wie beim Meldetag.
-11. **Vorläufig, Frage an Peter, nur falls nach #57 nötig:** Bleibt die 21 Tage kalte Wohnung mit
-    Erkältungen trotz geklärter Ursache rot, soll das Szenario dann den Wasserhahn statt der
-    Heizung nehmen? Empfehlung: ja. Heute bleibt es bei der Heizung.
+11. **Erledigt:** Der Wechsel des Szenarios auf den Wasserhahn war nur für den Fall gedacht, dass
+    die 21 Tage kalte Wohnung mit Erkältungen rot wird. Sie ist auf den Seeds 1–12 grün, es bleibt bei der
+    Heizung.
 
-## Nach dem Einmischen von #57 neu messen
+## Mit Erkältungen nachgemessen
 
-Der Bau lief ohne Erkältungen. Eine frühe Probe mit #57 (Seeds 1–3, noch mit Energie ×1,5
-und ohne Miete) war grün, ersetzt die Messung aber nicht. Beide Szenarien, Seeds 1–8, mit dem
-Messaufruf oben:
+Gebaut wurde ohne Erkältungen, die Zahlen oben stammen vom Stand nach dem Einmischen von #57. Geprüft:
 
-1. kühle Minuten je Kopf an Tag 5 (nötig mehr als 71) und Tag 6 (mehr als 61), Tage von „unter
-   25“, Kündigung, Auszug;
-2. Verstöße gegen `CriticalNeeds` (Energie, Hunger) und `ShiftAttendance`;
-3. Rückstand und Mahnstufe in `c_flat_1` beim Auszug;
-4. Reparaturdauer in `behobener_mangel`, wenn der Handwerker krank wird: `RepairTime(72)`, Minimum
-   (heute je nach Seed 64,7 bis 68,0), Minderung (heute 0);
-5. die Läufe ohne Minderung aus der Tabelle oben, dazu `heizungsausfall`: Ein kranker Handwerker
-   kann eine Reparatur über zwei Kalendertage schieben;
-6. die festen Beträge in `zahlungsunfaehig.rs`, falls `a_flat_4` einen zählenden Mangel bekommt;
-7. `standard_quarter_stays_at_or_above_the_start` (Release-Test `zufriedenheit`): verlangt für alle
-   13 Wohnungen über 28 Tage mindestens 80. Ein einziger Mangel, der wegen eines kranken
-   Handwerkers liegen bleibt, genügt für Rot, ohne dass eine Regel verletzt ist;
-8. Läufe mit verkürzten Fristen: `notice_fast_path_matches_full_run`, `tenant_notice_survives` und
-   `notices_and_move_outs_are_counted_on_their_day`. Neuer Zustand je Bewohner muss beim
-   Auszug mit verschwinden;
-9. `satisfaction_fast_path_matches_full_run` verlangt echte Kälte (`cool_seen > 0`), `rent_long_run`
-   genau eine Kündigung, nämlich die des Vermieters.
+| Frage | Ergebnis |
+| --- | --- |
+| Kippt der Verlauf in `vernachlaessigter_mangel`? | Nein, auf den Seeds 1–12 derselbe Wert, dieselben Tage |
+| Verstöße gegen `CriticalNeeds` und `ShiftAttendance` | keine auf den Seeds 1–12 beider Szenarien |
+| Rückstand in `c_flat_1` trotz Lohnausfall | 0 € |
+| Reparatur in `behobener_mangel` | unverändert 32–33 Stunden, Minderung 0 |
+| Läufe ohne Minderung, dazu `heizungsausfall` | weiter keine Minderung, Kündigung oder Auszug |
+| Feste Beträge in `zahlungsunfaehig.rs` | gelten weiter |
+| Standard-Viertel 28 Tage bei mindestens 80 | hält (Release-Test, Seeds 1–3), im Bericht auch auf 4 und 5 |
+| Tests mit verkürzten Fristen, Ereignissprung mit Kälte, `rent_long_run` | grün |
+| Release-Test `heizungsausfall` | **rot**: Der kranke Handwerker mit kaputter eigener Heizung zog aus. Behoben, siehe „Folgen“ |
+
+Die Zahlen sind vor dieser Behebung gemessen und gelten unverändert: 45 der Läufe, darunter beide Szenarien
+auf den Seeds 1–12, geben danach Byte für Byte denselben Bericht aus, auch dieselben Hashes. Die Seeds 13–24 und
+die anderen Mängel sind danach gemessen.
 
 `repaired_flaw_keeps_the_tenant` verlangt nur für die Heizung aus dem Szenario, dass sie am Ende heil
 ist. Spätere Verschleißmängel der Wohnung dürfen am Laufende offen sein, höchstens 72 Stunden:
 Das prüft `RepairTime`.
-
-Wird etwas rot: erst die Ursache klären, keine Grenze lockern.
 
 ## Folgen
 
 - **Fällt der Handwerker aus, kündigen nach 12 bis 13 Tagen alle Haushalte mit einem Mangel** an einem
   Pflichtobjekt. `mini` hat nur einen. So kam es, wenn samstags seine eigene Heizung ausfiel: Er
   wurde in der Kälte immer neu krank, sein Haushalt kündigte in 9 von 40 Läufen und zog aus. Auf Seed 1
-  war das vor der Reparatur: Kündigung Tag 19, Auszug Tag 26. Danach reparierte niemand mehr, und
-  bis Tag 167 waren alle 13 Haushalte weg. Deshalb arbeitet er mit einem Auftrag in der
+  war das vor der Reparatur: Kündigung Tag 18, Auszug Tag 25. Danach reparierte niemand mehr, und
+  bis Tag 166 waren alle 13 Haushalte weg. Deshalb arbeitet er mit einem Auftrag in der
   eigenen Wohnung jetzt auch krank (Notiz 0045, Frage 3): repariert am Montag, keine
-  Kündigung in 40 Läufen. #58 sollte `auszuege_mieter` = 0 im Jahreslauf prüfen;
+  Kündigung in 40 Läufen. Kommt der Auftrag erst nach gut einer Woche oder nie, zieht er weiter aus.
+  #58 sollte `auszuege_mieter` = 0 im Jahreslauf prüfen;
   an der Formel ist dafür nichts zu ändern.
 - **Hahn und Herd landen nur 2,8 Punkte unter der Schwelle.** Jeder neue Teilfaktor (Sauberkeit, Miete,
   Lärm in M5) hebt das Ziel an, dann ist neu zu kalibrieren. Der Validator warnt, wenn ein

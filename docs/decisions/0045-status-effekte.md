@@ -154,8 +154,11 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
    danach erkrankte er in der Kälte immer neu und meldete sich weiter krank. Mit der
    Zufriedenheit (Notiz 0047) wurde das zur Falle: Sein Haushalt kündigte und zog weg,
    danach reparierte im Viertel niemand mehr. Jetzt geht er mit einem offenen Auftrag in der
-   eigenen Wohnung trotz Krankheit zur Schicht (Zahlen unter „Folgen“). Eine Fremdfirma,
-   die einspringt, wäre eine neue Regel und ist nicht gebaut.
+   eigenen Wohnung trotz Krankheit zur Schicht (Zahlen unter „Folgen“). Das gilt für jeden Auftrag dort,
+   auch für Hahn, Herd und das Bett, obwohl ein kaputtes Bett nie zum Auszug führt. Eine Fremdfirma,
+   die einspringt, wäre eine neue Regel und ist nicht gebaut. Offen ist auch, ob der eigene
+   Auftrag Vorrang bekommen soll: Bei langer Schlange arbeitet er sich sonst krank herunter
+   (siehe „Grenzen“). Empfehlung: vorerst nicht, so lange Schlangen kamen von selbst nicht vor.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
 5. **Vorläufig, Frage an Peter: Wann meldet man sich krank?** 3 Stunden vor der Schicht.
@@ -221,6 +224,9 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
 - **Gate:** Der Release-Test `heizungsausfall` prüft die Kette auf den Seeds 1–3 mit
   Zeitstempeln und gegen einen Lauf ohne Ausfall, dazu je einen Ausfall am Samstag beim
   Handwerker (am Montag repariert, niemand kündigt) und am Dienstag bei zwei Pendlern.
+  Kein Szenario kommt in die Ausnahme für die eigene Wohnung (15 Szenarien, Seeds 1–3). Deshalb stellt
+  `sick_craftsman` im Release-Test `speicherstand` sie nach und vergleicht vollen Lauf, Ereignissprung
+  und geladene Stände.
 - **Ausfall unter der Woche:** Die Kranken bleiben meist unter 0,7 und arbeiten weiter.
   Je 40 Seeds über 14 Tage (Handwerker 32 Tage). „Vorher“ ist der Stand 57f378b mit main
   3fe0f66, ×1,5 und ohne die Regel zum Arbeiten:
@@ -239,18 +245,20 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
 - **Heizungsausfall beim Handwerker** (`a_flat_5`), je 40 Seeds über 28 Tage, mit main 6a89701 und der
   Zufriedenheit, ohne → mit der Ausnahme für die eigene Wohnung:
 
-  | | Freitag 18:00 | Samstag 13:00 | Sonntag 13:00 |
-  | --- | --- | --- | --- |
-  | repariert | 40 → 40 | 38 → 40 | 40 → 40 |
-  | Tag der Reparatur, Median | 6 → 6 | 12,5 → 8 | 8 → 8 |
-  | spätestens | 6 → 6 | 23 → 8 | 8 → 8 |
-  | Kündigungen und Auszüge im Viertel | 0 → 0 | 9 → 0 | 0 → 0 |
-  | „kritische Bedürfnisse“ verletzt, Erschöpfte | 0 → 0 | 0 → 0 | 0 → 0 |
-  | Erkältungen je Lauf | 1,9 → 1,9 | 10,2 → 4,0 | 3,5 → 3,5 |
-  | Dauer Mittel/höchstens | 56/77 h → 56/77 h | 61/87 h → 56/78 h | 63/88 h → 63/88 h |
+  | | Freitag 18:00 | Samstag 13:00 | Sonntag 04:00 | Sonntag 13:00 |
+  | --- | --- | --- | --- | --- |
+  | repariert | 40 → 40 | 38 → 40 | 40 → 40 | 40 → 40 |
+  | Tag der Reparatur, Median | 6 → 6 | 12,5 → 8 | 11 → 8 | 8 → 8 |
+  | spätestens | 6 → 6 | 23 → 8 | 16 → 8 | 8 → 8 |
+  | Kündigungen und Auszüge im Viertel | 0 → 0 | 9 → 0 | 1 → 0 | 0 → 0 |
+  | „kritische Bedürfnisse“ verletzt, Erschöpfte | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+  | Erkältungen je Lauf | 1,9 → 1,9 | 10,2 → 4,0 | 7,5 → 4,0 | 3,5 → 3,5 |
+  | Dauer Mittel/höchstens | 56/77 h → 56/77 h | 61/87 h → 56/78 h | 61/85 h → 56/75 h | 63/88 h → 63/88 h |
 
-  Tag 8 ist der Montag, der erste Arbeitstag. Freitags und sonntags ist er zur Meldezeit
-  noch nicht krank genug, dort ändert die Ausnahme nichts.
+  Tag 8 ist der Montag, der erste Arbeitstag. Ob die Ausnahme greift, hängt an der Uhrzeit: Bei Ausfall am
+  Freitag um 18:00 und am Sonntag um 13:00 ist er zur Meldezeit nicht krank genug, bei Ausfall am Sonntag
+  um 04:00 schon. Das ist der wichtigere Fall, denn durch Tagesverschleiß fallen Heizungen
+  zwischen 04:00 und 05:15 aus (Notiz 0028).
 - **Knapper Abstand** (mit main b691a85 gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
   8 Stunden. Eine etwas spätere Reparatur brächte dort Erkältungen (wichtig für #58).
 - **Laufzeit** (mit main 413a01f gemessen, vor der Regel zum Arbeiten): `last_300` braucht rund 7 % länger als
@@ -275,13 +283,25 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
   Haus A davor, geht der Handwerker so lange täglich krank arbeiten. Je 40 Seeds, Ausfall am
   Samstag und am Sonntag: mit 3 Aufträgen davor ist seine Wohnung spätestens an Tag 9 warm, mit
   6 an Tag 10, mit 12 an Tag 12. In keinem Lauf kündigt jemand.
-  **Der Preis bei langer Schlange:** Er arbeitet krank ganze Schichten durch. Mit 6 Aufträgen davor sind die
-  „kritischen Bedürfnisse“ bei ihm in 61 von 80 Läufen verletzt (fast immer Energie), ohne die
-  Ausnahme in 31; erschöpft ist jemand in 34 statt in 1. Dafür kündigt niemand, ohne sie kündigen
-  Mieter in 51 von 80 Läufen. Mit 3 Aufträgen davor macht die Ausnahme dabei keinen Unterschied (Seeds
-  1–20: je 3 von 40 Läufen verletzt, niemand erschöpft).
+  **Der Preis bei langer Schlange:** Er arbeitet krank ganze Schichten durch. Je 80 Läufe, ohne → mit der
+  Ausnahme:
+
+  | Aufträge davor | „kritische Bedürfnisse“ verletzt (fast immer Energie) | jemand erschöpft | Mieter kündigen |
+  | --- | --- | --- | --- |
+  | 6 | 31 → 61 | 1 → 34 | 51 → 0 |
+  | 12 | 40 → 69 | 0 → 47 | 80 → 0 |
+
+  Mit 3 Aufträgen davor macht die Ausnahme bei den Bedürfnissen keinen Unterschied (Seeds 1–20: je 3 von 40
+  Läufen verletzt, niemand erschöpft).
+- **Die Ausnahme hilft nur, wenn ein Auftrag vergeben ist.** Hat der Eigentümer bis Tag 9 kein Geld (je 8 Seeds,
+  Ausfall am Samstag), kommt der Auftrag erst an Tag 16, repariert wird am selben Tag, und der Haushalt
+  kündigt trotzdem (Notiz 0047, Frage 5). Bei der Politik „nie“ ist es ebenso, und auch, wenn die Reparatur bis
+  Tag 15 jeden Tag scheitert. Danach repariert im Viertel niemand mehr. Dasselbe droht, wenn der einzige
+  Handwerker aus einem anderen Grund wegzieht, etwa durch Räumung. Alle diese Lagen waren künstlich, in 56 Tagen
+  kam keine von selbst vor (je 12 Seeds, vier Startlagen). Restrisiko für #58.
 - **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet weiter und ist länger
   krank. Dauerhaft krank bleibt dadurch niemand: Auch mit 96 gezogenen Stunden, täglich
-  10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens 91 Stunden.
+  10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens
+  93 Stunden, beim Handwerker mit 12 Aufträgen vor dem eigenen.
 - **Testviertel ohne Heizung.** In `test_support::DISTRICT` gibt es keinen Heizkörper;
   Tests über mehrere Tage nehmen die Erkältung mit `without_cold` heraus.
