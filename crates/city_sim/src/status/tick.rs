@@ -64,9 +64,9 @@ struct Sample {
 /// Arbeitet der Agent gerade: in der eigenen Schicht und am Arbeitsplatz? Dazu
 /// zählen alle Räume des Betriebs, beim Pendler die Außenwelt und beim Handwerker
 /// auch die Einheit seines Auftrags. Wer nur einen Treffpunkt hat
-/// (`RoleDef::workplace_place`), arbeitet draußen überall. Der Weg und die Pause zu Hause zählen nicht.
-/// Eine Krankmeldung nimmt den Arbeitsblock aus dem Plan. Abgeleitet aus Plan und
-/// Ort, kein eigener Zustand.
+/// (`RoleDef::workplace_place`), arbeitet draußen überall. Der Weg und die Pause zu
+/// Hause zählen nicht. Eine Krankmeldung nimmt den Arbeitsblock aus dem Plan.
+/// Abgeleitet aus Plan und Ort, kein eigener Zustand.
 fn is_working(world: &World, entity: Entity, now: SimTime) -> bool {
     let in_shift = world
         .get::<DayPlans>(entity)

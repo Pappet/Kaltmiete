@@ -9,6 +9,7 @@
 use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{HouseholdId, Money, SimTime};
 use city_headless::{Report, RunConfig, build_world, run};
+use city_sim::business::Businesses;
 use city_sim::goods::empties::EmptiesEventKind;
 use city_sim::{AccountId, BookingPurpose, Households, Party, PlaceIndex, SimWorld};
 use std::collections::BTreeSet;
@@ -30,6 +31,10 @@ struct Observed {
     bookings: Vec<(SimTime, Party, Money)>,
     /// Orte, an denen er `area.collect_deposit` beendet hat.
     zones: BTreeSet<String>,
+    /// Auszahlungen an alle im Viertel, zusammen.
+    paid_out: Money,
+    /// Pfandwert aller Stücke, die der Automat angenommen hat.
+    accepted: Money,
 }
 
 fn home(sim: &SimWorld) -> HouseholdId {
@@ -48,6 +53,9 @@ fn observe(registry: &Registry, config: &RunConfig) -> Observed {
     for hour in 1..=config.days * 24 {
         sim.run_until(SimTime::from_ticks(hour * SimTime::TICKS_PER_HOUR), true);
         for event in sim.drain_empties_events() {
+            if let EmptiesEventKind::PaidOut { amount, .. } = event.kind {
+                seen.paid_out += amount;
+            }
             match event.kind {
                 EmptiesEventKind::PaidOut {
                     agent,
@@ -78,6 +86,9 @@ fn observe(registry: &Registry, config: &RunConfig) -> Observed {
             seen.hashes.push(format!("{:016x}", sim.state_hash()));
         }
     }
+    let businesses = &sim.world().resource::<Businesses>().by_account;
+    let kiosk = &businesses[&AccountId::business("mini", "kiosk")];
+    seen.accepted = kiosk.counters.deposit.accepted;
     seen
 }
 
@@ -111,6 +122,8 @@ fn check(report: &Report, seen: &Observed, ctx: &str) {
         total += amount;
     }
     assert_eq!(seen.bookings, expected, "{ctx}");
+    // Der Zähler des Automaten kommt aus den Stücken, nicht aus der Buchung.
+    assert_eq!(seen.paid_out, seen.accepted, "{ctx}");
 
     // Der Report nennt denselben Ertrag; im Band prüft ihn die Erwartung.
     let [week] = &report.collector_weeks[..] else {

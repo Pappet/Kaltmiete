@@ -76,8 +76,8 @@ impl RoleColor {
 }
 
 /// Farbe nach Rolle (Bäcker, Verkäufer, Pendler, Rentner, Handwerker,
-/// arbeitslos, Flaschensammler; ohne oder mit unbekannter Rolle grau). Reine Darstellung,
-/// deshalb im Code und nicht im Content.
+/// arbeitslos, Flaschensammler; ohne oder mit unbekannter Rolle grau). Reine
+/// Darstellung, deshalb im Code und nicht im Content.
 pub fn role_color(role_id: Option<&str>) -> RoleColor {
     match role_id {
         Some("baker") => RoleColor::new(0xE0, 0x8A, 0x1E),

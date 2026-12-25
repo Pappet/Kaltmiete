@@ -174,7 +174,8 @@ fn begin_on_sidewalk(sim: &mut SimWorld, id: AgentId, task: &str, binding: (&str
 }
 
 /// Zwei Spieltage mit Ausfällen, kranken Bäckern und losen Gegenständen, dazu der
-/// Spieler, jemand am Mülleimer und jemand auf der Flaschenrunde: Danach hat die Welt jede Komponente gesehen.
+/// Spieler, jemand am Mülleimer und jemand auf der Flaschenrunde: Danach hat die
+/// Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
     litter(sim);
@@ -1695,6 +1696,41 @@ fn collector_round_survives_saving() {
         sim.run_until(SimTime::at(1, 12, 0), true);
     }
     assert!(bytes(&loaded) == bytes(&left));
+}
+
+/// Ersetzt jedes Vorkommen von `from` und zählt sie.
+fn replace_bytes(bytes: &[u8], from: &[u8], to: &[u8]) -> (Vec<u8>, usize) {
+    let (mut out, mut found, mut rest) = (Vec::new(), 0, bytes);
+    while let Some(&first) = rest.first() {
+        if rest.starts_with(from) {
+            out.extend_from_slice(to);
+            (found, rest) = (found + 1, &rest[from.len()..]);
+        } else {
+            out.push(first);
+            rest = &rest[1..];
+        }
+    }
+    (out, found)
+}
+
+/// Ein Stand von vor dem Besuchsgedächtnis kennt das Feld `visited` nicht. Er lädt
+/// wie einer, in dem noch niemand eine Runde begonnen hat.
+#[test]
+fn state_without_visits_loads_them_empty() {
+    let registry = collector_registry();
+    let (mut sim, id) = collector_world(&registry);
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    sim.world_mut().entity_mut(entity).remove::<VisitedPlaces>();
+    let agents = sim.world().resource::<AgentIndex>().0.len();
+    // MessagePack: Schlüssel samt leerem Wert fort, je Agent ein Feld weniger.
+    let (old, fields) = replace_bytes(&bytes(&sim), b"\xa7visited\xc0", b"");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x19\xa2id", b"\xde\x00\x18\xa2id");
+    assert_eq!((fields, headers), (agents, agents));
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    assert!(bytes(&loaded) == bytes(&sim));
+    runs_on(&loaded, &registry);
 }
 
 /// Ein Besuch an einem Ort, den der Content vergessen hat, verhindert das Laden
