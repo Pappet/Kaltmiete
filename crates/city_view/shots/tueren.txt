@@ -1,0 +1,34 @@
+# Aufnahmeserie „Türen“ (Refs #207, Notiz 0055): jede Türart von beiden Seiten.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Vorher `./scripts/build-assets.sh`, sonst
+# stehen die alten Blätter da. Zum Vergleich mit den alten Türen und Kästen `--kaesten`:
+#
+#   city_view --headless --shots crates/city_view/shots/tueren.txt --out MODELLE
+#   city_view --headless --shots crates/city_view/shots/tueren.txt --out KAESTEN --kaesten
+#
+# Wer im Feld einer Tür steht (0,9 m), sieht sie offen; ihr Blatt steht dann auf der
+# anderen Seite. Um 02:00 schlafen alle, sonst ginge eine Tür für Bewohner auf.
+#
+# Spalten wie in m3.txt.
+
+licht fest
+
+2 02:00     fp:9.5,6,-8.5,90,-14      alle  tuer_01_wohnungstuer_aussen_zu.png      # A5, Spion
+2 02:00     fp:6.5,6,-8.5,-90,-14     alle  tuer_02_wohnungstuer_innen_zu.png
+2 02:00     fp:8.85,6,-8.3,62,-14     alle  tuer_03_wohnungstuer_aussen_offen.png   # Blatt in der Wohnung
+2 02:00     fp:7.15,6,-8.3,-62,-14    alle  tuer_04_wohnungstuer_innen_offen.png    # Blatt im Treppenhaus
+2 02:00     fp:10.5,6,-8.5,-90,-14    alle  tuer_05_wohnungstuer_gegenueber.png     # A6, andere Wandseite
+2 02:00     fp:2.5,6,-6.5,180,-14     alle  tuer_06_zimmertuer_zu.png
+2 02:00     fp:2.7,6,-5.85,152,-14    alle  tuer_07_zimmertuer_offen.png
+2 02:00     fp:4.0,0,11.3,180,-6      alle  tuer_08_baeckerei_aussen.png
+2 02:00     fp:4.0,0,14.7,0,-6        alle  tuer_09_baeckerei_innen.png
+2 02:00     fp:11.0,0,11.3,180,-6     alle  tuer_10_backstube_aussen.png            # Drehtür
+2 02:00     fp:18.5,0,11.3,180,-6     alle  tuer_11_kiosk_aussen.png
+2 02:00     fp:26.0,0,1.7,0,-6        alle  tuer_12_buero_aussen.png
+2 02:00     fp:29.0,0,11.3,180,-6     alle  tuer_13_gemeindezentrum_aussen.png
+2 02:00     fp:10.0,0,1.7,0,-6        alle  tuer_14_haustuer_aussen.png
+2 02:00     fp:10.0,0,-1.7,180,-6     alle  tuer_15_haustuer_innen.png
+2 02:00     fp:10.2,0,-0.85,152,-10   alle  tuer_16_haustuer_offen.png
+2 04:49     fp:8.6,0,-10.5,-160,0     alle  tuer_17_treppenhaus.png                 # Blick wie --messen
+2 07:00     baeckerei                 0     tuer_18_baeckerei_oben.png
+2 07:00     uebersicht                alle  tuer_19_uebersicht.png
