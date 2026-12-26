@@ -582,7 +582,7 @@ Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
 - **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
   Bilds bleibt die letzte Pose, auch in seinem Schatten.
 - Namensschild und Fadenkreuz rechnen weiter mit der Kapsel, auch wenn man sie nicht
-  sieht. Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
+  sieht, aber so hoch, wie die Figur steht (in der Dusche 0,07 m). Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
 ```bash
 cargo run --release -p city_view -- --figuren

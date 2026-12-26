@@ -235,8 +235,10 @@ steht in Notiz 0044. Die Simulation liest sie nicht.
 Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert sich nichts.
 
 - **Die Kapsel bleibt der Körper, mit dem die Ansicht rechnet**, für Schild und
-  Fadenkreuz. Steht dort eine Figur, ist die Kapsel nur unsichtbar. Beide haben denselben
-  Fußpunkt und Blick; immer ist genau eine von beiden gemeint, auch hinter dem Schnitt.
+  Fadenkreuz. Steht dort eine Figur, ist die Kapsel nur unsichtbar. Beide stehen am selben
+  Punkt mit demselben Blick; immer ist genau eine von beiden gemeint, auch hinter dem
+  Schnitt. Höher steht die Figur nur, wo ihr Platz höher liegt als der Boden, in der Dusche
+  0,07 m. Schild und Fadenkreuz rechnen diese Höhe dazu.
 - **Haltung:** Jede Figur entsteht im ersten Bild von `Idle_Loop`. Danach bewegt sie sich
   mit ihrem Bewohner (Notiz 0054).
 - **In der Pause ruht auch das Gleiten**, aber nur mit Figuren. Sonst rutschte jemand mit
