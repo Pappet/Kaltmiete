@@ -47,3 +47,107 @@ npx -y sculta-3d@0.4.7 eval --strict --scene assets/sources/props/kitchen/stove.
 ```bash
 cargo run -p city_import -- assets/props/shop/bakery_counter.glb
 ```
+
+## Figuren
+
+Die Bewohner entstehen aus vier CC0-Paketen von Quaternius (Notiz 0054, Quellen in
+[`LICENSES.md`](LICENSES.md)). Pakete und fertige GLBs liegen nicht im Repository.
+
+```bash
+# Voraussetzung: Blender 5.2.1, unzip und die vier ZIPs in ~/Downloads
+./scripts/build-figures.sh
+./scripts/build-figures.sh /anderer/ordner
+```
+
+| Paket | gesuchte Datei |
+| --- | --- |
+| Universal Animation Library (Standard) | `Universal Animation Library[*.zip` |
+| Universal Animation Library 2 (Standard) | `Universal Animation Library 2[*.zip` |
+| Ultimate Modular Men | `Ultimate Modular Men*.zip` |
+| Ultimate Modular Women | `Ultimate Modular Women*.zip` |
+
+`build-assets.sh` ruft das Skript am Ende selbst auf. Fehlt Blender oder ein Paket,
+sagt es das in einer Zeile und endet trotzdem erfolgreich. Liegt Blender nicht im
+`PATH`, hilft `BLENDER=/pfad/zu/blender`. Ohne das Programm geht es auch mit dem
+Python-Paket (`pip install bpy==5.2.1`, Python 3.13): `BPY_PYTHON=/pfad/zu/python`.
+
+### Bericht und Abbruch
+
+Das Skript druckt je Figur Dreiecke, Farben, Knochen und den tiefsten Punkt je Clip
+und legt den Bericht als `assets/figures/masse.txt` ab. Ein weiterer Lauf vergleicht
+sich damit. Es misst immer alle Figuren und bricht erst danach ab; `assets/figures/`
+bleibt dann, wie es war. Gründe für einen Abbruch:
+
+- **Sohle neben dem Boden:** im Stehen und Sitzen mehr als 1 cm, beim Gehen mehr als
+  3 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. Laufen hat
+  eine Flugphase, dort zählt nur der tiefste Punkt (3 cm). `LayToIdle` hat keine Grenze.
+  *Vorläufig, Frage an Peter: Passen die Grenzen für Laufen, Hinsetzen und Aufstehen?*
+- **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
+  (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
+  Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
+- **Farben:** Ein Material hat eine Textur, oder nach dem Export stimmt eine Farbe nicht.
+
+Unterschiede in Rauheit, Metall oder Deckkraft sind nur ein Hinweis. Die Figur bekommt
+dann die Rauheit mit der größten Fläche.
+
+„Beach“ wird nicht gebaut, weil im Viertel Spätherbst ist. *Vorläufig, Frage an Peter.*
+
+### Aufbau der Dateien
+
+Meter, Boden bei `Y = 0`, **Blick nach −Z** (anders als die Möbel, aber wie die Kapseln).
+
+| Datei | Inhalt |
+| --- | --- |
+| `figures/man_<outfit>.glb` | `casual`, `casual_2`, `suit`, `worker`, `farmer`, `punk` |
+| `figures/woman_<outfit>.glb` | `casual`, `formal`, `suit`, `worker`, `punk` |
+| `figures/man_clips.glb`, `figures/woman_clips.glb` | Skelett ohne Mesh, dazu die Clips |
+
+In beiden Arten heißt der oberste Knoten `skeleton`; darunter hängen die Knochen.
+Clips und Figuren finden über die **Knochennamen** zusammen, nicht über Nummern.
+
+Eine Figur hat unter `skeleton` vier Mesh-Knoten am selben Skin, je mit genau einem
+Primitive:
+
+| Knoten | Dreiecke | Farben |
+| --- | ---: | --- |
+| `lod0` | wie im Paket | `COLOR_0` |
+| `lod1` | rund 2.000 | `COLOR_0` |
+| `lod2` | rund 600 | `COLOR_0` |
+| `shadow` | rund 600 | keine, ohne Material |
+
+`COLOR_0` ist linear und je Fläche genau eine Farbe der Palette. UVs gibt es nicht.
+
+Kennwerte stehen in den `extras` des Knotens `skeleton`. In einer Figur:
+
+```json
+{"figure": {"name": "man_suit", "leg_factor": 1.042, "roughness": 0.8,
+            "palette": [{"name": "Skin", "color": [0.8, 0.5, 0.35]}]}}
+```
+
+In einer Clip-Datei (Beispielwerte):
+
+```json
+{"rig": {"leg_factor": 1.042,
+         "clips": {"Idle_Loop": {"seconds": 2.0},
+                   "Walk_Loop": {"seconds": 1.3333, "stride_m": 1.355}}}}
+```
+
+- `leg_factor`: Beinlänge im Verhältnis zur Bibliothek.
+- `stride_m`: Weg je Zyklus, bei dem der Fuß nicht rutscht; nur bei `Walk_Loop` und
+  `Jog_Fwd_Loop`.
+
+Clips: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`,
+`Sitting_Exit`, `LayToIdle`. Sie haben 30 Bilder je Sekunde. Bleibt ein Wert im ganzen
+Clip gleich, hat sein Kanal nur zwei Stützstellen, meist mit `STEP` statt `LINEAR`.
+Outfits, Clips und Grenzen stehen in
+`scripts/figures/plan.py`.
+
+### Tests
+
+```bash
+python3 scripts/figures/tests/test_figures.py                # ohne Blender, wie in der CI
+/pfad/zu/python-mit-bpy scripts/figures/tests/test_figures.py  # baut eine Kunstfigur, rund 2 Minuten
+```
+
+Der zweite Aufruf erzeugt vier ZIPs mit einer eigenen, unsymmetrischen Figur, baut sie
+zweimal, rechnet Posen allein aus den fertigen Dateien nach und löst die Abbrüche aus.
