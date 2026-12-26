@@ -461,3 +461,30 @@ fn stehende_plaetze() {
     assert_eq!(v, raw);
     assert!(figure.is_none());
 }
+
+/// Nach dem Fernsehen ist jeder einen Tick lang ohne Aufgabe. Im Spiel bleibt er so lange
+/// stehen, wo er war. Eine Aufnahme zeigt ihn, wo die Szene ihn zeigt, auch wenn das Bild
+/// davor ihn beim Fernsehen hatte.
+#[test]
+fn aufnahme_erinnert_sich_an_keinen_platz() {
+    let mut app = town_of(SimTime::at(1, 9, 0), TimeScale::X5, solid_set, mini_set());
+    clock(&mut app).held = true;
+    let mut watching = BTreeSet::new();
+    let mut gaps = 0;
+    while gaps < 3 {
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let next = sim.now() + 1;
+        assert!(next < SimTime::at(1, 14, 0), "nur {gaps} Lücken");
+        sim.run_until(next, true);
+        app.update();
+        let world = app.world();
+        for (v, raw) in scene(world).agents.iter().zip(&raw(world).agents) {
+            if raw.action.as_ref().is_some_and(|a| a.tag == "sit_watch") {
+                watching.insert(v.agent);
+            } else if watching.remove(&v.agent) {
+                assert_eq!((v.position, v.posture), (raw.position, raw.posture));
+                gaps += usize::from(raw.action.is_none());
+            }
+        }
+    }
+}
