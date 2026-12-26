@@ -603,6 +603,8 @@ Wiederholung auf 0,001 % gleich):
 1. **Schwelle 15?** Empfehlung: ja. In 144 Läufen (`mini` und „gebraucht“, Seeds
    1–72) bleiben von 1470 min bei 10 noch 760, bei 15 noch 100, bei 20 noch 10. Bei
    20 ändert sich aber jeder Lauf, bei 15 sind es 93.
+   15 ist auch der Wert, bei dem Durst Schläfer weckt (`wake_below`): Wer deshalb
+   aufwacht, trinkt dann sicher, wenn Trinken in der engeren Wahl steht.
 2. **Dieselbe Regel für Hunger, Blase und Hygiene?** Empfehlung: erst nach weiterer
    Messung. In 288 Läufen ist sie besser (Durst 70 min, Hunger 1340 → 970, rote
    Läufe 10 → 5), ändert aber mehr Verhalten.
