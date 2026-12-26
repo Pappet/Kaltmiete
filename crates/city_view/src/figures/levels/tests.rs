@@ -6,14 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::camera::visibility::SetViewVisibility;
 use bevy::ecs::change_detection::Tick;
-use bevy::mesh::skinning::SkinnedMesh;
+use bevy::mesh::{VertexAttributeValues, skinning::SkinnedMesh};
 use city_core::{AgentId, SimTime, TimeScale};
 
 use super::*;
-use crate::camera::{CamPoint, FlyCam};
+use crate::bridge::{BridgeSet, CurrentScene};
+use crate::camera::{CamPoint, FlyCam, Follow};
+use crate::figures::FigureSet;
 use crate::figures::cost::tests::{Counted, counting};
 use crate::figures::show::FigurePart;
-use crate::figures::tests::resting_set;
+use crate::figures::tests::{resting_set, set_without_parts};
+use crate::glide;
 use crate::graybox::ViewCut;
 use crate::light::tests::town_of;
 use crate::models::ModelSet;
@@ -95,6 +98,12 @@ struct Seen {
     changed: Tick,
 }
 
+impl Seen {
+    fn middle(&self) -> Vec3 {
+        self.kept.at.translation + Vec3::Y * (CAPSULE_HEIGHT / 2.0)
+    }
+}
+
 fn figures(app: &mut App) -> BTreeMap<AgentId, Seen> {
     let world = app.world_mut();
     let mut roots = world.query::<(&FigureRoot, &Transform, &Visibility, &Children)>();
@@ -138,14 +147,15 @@ fn aim(app: &mut App, eye: Vec3, at: Vec3) {
     (*cam, *place) = (FlyCam::new(&point), point.transform());
 }
 
+/// `mini` in der Nacht, nach dem ersten Bild.
+fn night(set: FigureSet) -> App {
+    let at = SimTime::at(1, 2, 0);
+    town_of(at, TimeScale::X1, |_| ModelSet::default(), set)
+}
+
 /// `mini` in der Nacht, die Zeit steht. Dazu die Körpermitten aller Figuren.
 fn asleep() -> (App, Vec<Vec3>) {
-    let mut app = town_of(
-        SimTime::at(1, 2, 0),
-        TimeScale::X1,
-        |_| ModelSet::default(),
-        resting_set(),
-    );
+    let mut app = night(resting_set());
     counting(&mut app);
     app.world_mut().resource_mut::<ViewCut>().floor = None;
     // Alle im Bild, damit jeder seine Pose bekommt.
@@ -156,10 +166,7 @@ fn asleep() -> (App, Vec<Vec3>) {
     }
     app.world_mut().resource_mut::<Clockwork>().paused = true;
     app.update();
-    let middles = figures(&mut app)
-        .values()
-        .map(|f| f.kept.at.translation + Vec3::Y * (CAPSULE_HEIGHT / 2.0))
-        .collect();
+    let middles = figures(&mut app).values().map(Seen::middle).collect();
     (app, middles)
 }
 
@@ -231,6 +238,110 @@ fn aufnahmen_kennen_kein_bild_davor() {
             figures(&mut app)[&who].levels.shown.unwrap()
         });
         assert_eq!(found, want, "Aufnahme: {held}");
+    }
+}
+
+/// Stufen aller Figuren. Sie müssen zu dem Platz gehören, an dem Kamera und Figur im letzten
+/// Bild standen. Nur für Aufnahmen und das erste Bild: Sonst zählt auch das davor.
+#[track_caller]
+fn fitting(app: &mut App) -> BTreeMap<AgentId, Level> {
+    let world = app.world_mut();
+    let mut cams = world.query_filtered::<&Transform, With<FlyCam>>();
+    let eye = cams.single(world).unwrap().translation;
+    let mut out = BTreeMap::new();
+    for (agent, f) in figures(app) {
+        let want = level(None, eye.distance(f.middle()));
+        assert_eq!(f.levels.shown, Some(want), "{agent:?}");
+        let (mesh, triangles) = &f.levels.parts[want as usize];
+        assert_eq!((&f.mesh, &f.triangles), (mesh, triangles), "{agent:?}");
+        out.insert(agent, want);
+    }
+    out
+}
+
+/// Wer neu erscheint, hat gleich die Stufe zu seinem Platz.
+#[test]
+fn neue_figur_hat_sofort_ihre_stufe() {
+    let first = fitting(&mut night(resting_set()));
+    assert!(first.len() > 10 && first.values().all(|l| *l == Coarse));
+}
+
+/// Um so viele Meter sind alle Bewohner in der Szene versetzt.
+#[derive(Resource)]
+struct Leap(f32);
+
+/// Springt eine Figur, zählt schon in diesem Bild ihr neuer Platz.
+#[test]
+fn versetzte_figur_hat_sofort_ihre_stufe() {
+    let (mut app, middles) = asleep();
+    let who = *figures(&mut app).keys().next().unwrap();
+    app.world_mut().resource_mut::<Clockwork>().held = true;
+    let leap = |by: Res<Leap>, mut scene: ResMut<CurrentScene>| {
+        for v in &mut scene.0.agents {
+            v.position.x += by.0;
+        }
+    };
+    app.add_systems(Update, leap.in_set(BridgeSet::Scene).after(glide::soften));
+    aim(&mut app, middles[0] + Vec3::X, middles[0]);
+    for (by, want) in [(0.0, Full), (15.0, Middle), (60.0, Coarse), (0.0, Full)] {
+        app.insert_resource(Leap(by));
+        app.update();
+        assert_eq!(fitting(&mut app)[&who], want, "{by} m versetzt");
+    }
+}
+
+/// Springt die Kamera, zählt schon in diesem Bild ihr neuer Platz. Gestellt wird sie von der
+/// Folgekamera, nicht vom Test.
+#[test]
+fn nach_einem_kamerasprung_passt_die_stufe_sofort() {
+    let (mut app, _) = asleep();
+    let who = *figures(&mut app).keys().next().unwrap();
+    app.world_mut().resource_mut::<Clockwork>().held = true;
+    for (away, want) in [(3.0, Full), (15.0, Middle), (60.0, Coarse), (3.0, Full)] {
+        app.insert_resource(Follow {
+            agent: Some(who),
+            offset: Vec3::new(away, 1.0, 0.0),
+            auto_floor: false,
+        });
+        app.update();
+        assert_eq!(fitting(&mut app)[&who], want, "Kamera in {away} m");
+    }
+}
+
+/// Was gezeichnet wird, wenn der Datei Stufen fehlen. Erkannt an der Mini-Figur selbst, nicht
+/// daran, was [`Levels`] über sie sagt.
+#[test]
+fn datei_ohne_stufe_zeichnet_die_feinere() {
+    for (gone, want) in [
+        (&[][..], [Full, Middle, Coarse]),
+        (&["lod1"], [Full, Full, Coarse]),
+        (&["lod2"], [Full, Middle, Middle]),
+        (&["lod1", "lod2"], [Full, Full, Full]),
+    ] {
+        let mut app = night(set_without_parts(gone));
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        app.update();
+        let (who, seen) = figures(&mut app).pop_first().unwrap();
+        let drawn = [4.0, 15.0, 30.0].map(|distance| {
+            aim(&mut app, seen.middle() + Vec3::X * distance, seen.middle());
+            app.update();
+            let f = &figures(&mut app)[&who];
+            let mesh = app.world().resource::<Assets<Mesh>>().get(&f.mesh).unwrap();
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("ohne Farben");
+            };
+            assert_eq!(colors.len(), 3 * f.triangles.0 as usize);
+            let white = colors.iter().filter(|c| **c == [1.0; 4]).count();
+            match (colors.len() - white, white) {
+                (3, 3) => Full,
+                (3, 0) => Middle,
+                (0, 3) => Coarse,
+                other => panic!("{other:?}"),
+            }
+        });
+        assert_eq!(drawn, want, "ohne {gone:?}");
     }
 }
 

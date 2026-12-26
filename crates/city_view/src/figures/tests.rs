@@ -27,6 +27,15 @@ pub(crate) fn resting_set() -> FigureSet {
     FigureSet::read(file).0
 }
 
+/// Wie [`mini_set`], aber jeder Figur fehlen die Teile `gone`.
+pub(crate) fn set_without_parts(gone: &[&str]) -> FigureSet {
+    let file = |path: &str| match path.ends_with("_clips.glb") {
+        true => good(path),
+        false => Ok(Some(figure_without(gone).bytes())),
+    };
+    FigureSet::read(file).0
+}
+
 /// Wie [`mini_set`] ohne die Datei zu `outfit`.
 pub(crate) fn set_without(outfit: &str) -> FigureSet {
     let gone = path(outfit);
