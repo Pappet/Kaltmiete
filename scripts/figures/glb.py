@@ -25,6 +25,7 @@ class Glb:
         size = struct.unpack_from("<I", data, 12)[0]
         self.json = json.loads(data[20 : 20 + size])
         self.bin = data[20 + size + 8 :]
+        self.extras = self.json["scenes"][self.json.get("scene", 0)].get("extras", {})
         self.nodes = {n.get("name"): n for n in self.json.get("nodes", [])}
 
     def array(self, index):
@@ -59,10 +60,9 @@ class Glb:
 
 
 def check_figure(path):
-    """Prüft eine Figur und liefert ihre Maße: Dreiecke und Farben je Mesh."""
+    """Prüft eine Figur und liefert Knochen und Maße je Mesh."""
     glb = Glb(path)
-    info = glb.nodes[plan.SKELETON]["extras"]["figure"]
-    palette = np.array([entry["color"] for entry in info["palette"]])
+    palette = np.array([entry["color"] for entry in glb.extras["palette"]])
     skins = glb.json.get("skins", [])
     if len(skins) != 1:
         raise Problem(f"{len(skins)} Skelette statt einem")
@@ -103,18 +103,20 @@ def check_figure(path):
         }
     if sizes["lod0"]["colors"] != len(palette):
         raise Problem("Nicht jede Farbe der Palette kommt in der vollen Stufe vor")
-    return {"joints": names, "sizes": sizes, "info": info}
+    return {"joints": names, "sizes": sizes}
 
 
 def check_clips(path):
-    """Prüft eine Clip-Datei und liefert Knochen, Kennwerte und Längen."""
+    """Prüft eine Clip-Datei und liefert ihre Knochen."""
     glb = Glb(path)
-    info = glb.nodes[plan.SKELETON]["extras"]["rig"]
     animations = {a["name"]: a for a in glb.json.get("animations", [])}
     if sorted(animations) != sorted(plan.CLIPS):
         raise Problem(f"Clips in der Datei: {', '.join(sorted(animations)) or 'keine'}")
     for name, animation in animations.items():
         ends = [glb.array(s["input"])[-1, 0] for s in animation["samplers"]]
-        if abs(max(ends) - info["clips"][name]["seconds"]) > 1e-3:
-            raise Problem(f"{name}: Clip endet bei {max(ends):.3f} s statt {info['clips'][name]['seconds']:.3f} s")
-    return {"joints": glb.joints(), "info": info}
+        want = glb.extras["clip_s"][name]
+        if abs(max(ends) - want) > 1e-3:
+            raise Problem(f"{name}: Clip endet bei {max(ends):.3f} s statt {want:.3f} s")
+    if sorted(glb.extras["stride_m"]) != sorted(plan.STRIDE_CLIPS):
+        raise Problem("Schrittlängen fehlen in den extras")
+    return {"joints": glb.joints()}

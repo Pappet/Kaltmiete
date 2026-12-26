@@ -250,11 +250,12 @@ class WithBpy(Workdir):
 
         with self.subTest("Schrittlänge"):
             for sex, factor in (("man", 1.05), ("woman", 1.15)):
-                rig = Pose(self.out, f"{sex}_casual").clips.nodes[plan.SKELETON]["extras"]["rig"]
+                rig = Pose(self.out, f"{sex}_casual").clips.extras
+                self.assertEqual(set(rig), {"leg_factor", "stride_m", "clip_s"})
                 self.assertAlmostEqual(rig["leg_factor"], factor, 3)
-                self.assertAlmostEqual(rig["clips"]["Walk_Loop"]["stride_m"], 1.30 * factor, 2)
-                self.assertAlmostEqual(rig["clips"]["Jog_Fwd_Loop"]["stride_m"], 3.0 * factor, 2)
-                self.assertAlmostEqual(rig["clips"]["Sitting_Exit"]["seconds"], 31 / 30, 3)
+                self.assertAlmostEqual(rig["stride_m"]["Walk_Loop"], 1.30 * factor, 2)
+                self.assertAlmostEqual(rig["stride_m"]["Jog_Fwd_Loop"], 3.0 * factor, 2)
+                self.assertAlmostEqual(rig["clip_s"]["Sitting_Exit"], 31 / 30, 3)
 
         with self.subTest("Farben, Seiten und Blick"):
             self.check_colors(good)
@@ -300,7 +301,8 @@ class WithBpy(Workdir):
         source = next((packs / "roh/woman").rglob("Suit.gltf"))
         wanted = {m["name"]: m["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1])[:3] for m in json.loads(source.read_text())["materials"]}
         figure = Pose(self.out, "woman_suit").figure
-        palette = figure.nodes[plan.SKELETON]["extras"]["figure"]["palette"]
+        self.assertEqual(set(figure.extras), {"name", "leg_factor", "palette"})
+        palette = figure.extras["palette"]
         self.assertEqual({p["name"] for p in palette}, set(wanted))
         for entry in palette:
             np.testing.assert_allclose(entry["color"], wanted[entry["name"]], atol=1e-4)
@@ -352,7 +354,7 @@ class WithBpy(Workdir):
         cases = {
             "keine Vertexfarben": lambda d: attributes(d, "lod1").pop("COLOR_0"),
             "Schattenform trägt": lambda d: attributes(d, "shadow").update(COLOR_0=attributes(d, "lod2")["COLOR_0"]),
-            "außerhalb der Palette": lambda d: node(d, "skeleton")["extras"]["figure"]["palette"].pop(),
+            "außerhalb der Palette": lambda d: d["scenes"][0]["extras"]["palette"].pop(),
             "Mesh „lod2“ fehlt": lambda d: node(d, "lod2").update(name="weg"),
             "2 Teile statt einem": lambda d: d["meshes"][node(d, "lod0")["mesh"]]["primitives"].append({}),
             "hängt nicht am Skelett": lambda d: node(d, "shadow").pop("skin"),

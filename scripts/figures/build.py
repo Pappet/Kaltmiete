@@ -471,7 +471,12 @@ def stride(obj, track):
 # --- Ablauf -----------------------------------------------------------------
 
 
-def export(objects, path, animations):
+def export(objects, path, extras, animations):
+    scene = bpy.context.scene
+    for key in list(scene.keys()):
+        del scene[key]
+    for key, value in extras.items():
+        scene[key] = value
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
@@ -548,15 +553,13 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
         paint(obj, palette, material)
 
     arm.name = plan.SKELETON
-    arm["figure"] = {
+    extras = {
         "name": name,
         "leg_factor": round(leg_factor, 4),
-        "roughness": roughness,
         "palette": [{"name": n, "color": list(c)} for n, c in palette],
     }
     path = out_dir / f"{name}.glb"
-    export([arm, *levels, shadow], path, animations=False)
-    del arm["figure"]
+    export([arm, *levels, shadow], path, extras, animations=False)
     checked = glb.check_figure(path)
     sizes = checked["sizes"]
     counts = " / ".join(str(sizes[k]["triangles"]) for k in plan.LEVELS)
@@ -572,30 +575,32 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
 
 
 def build_clips(sex, arm, leg_factor, strides, out_dir, report):
-    clips = {}
+    lengths = {}
     for clip in plan.CLIPS:
         seconds = round(bpy.data.actions[clip].frame_range[1]) / FPS
-        clips[clip] = {"seconds": round(seconds, 4)}
+        lengths[clip] = round(seconds, 4)
         line = f"  {clip}: {number(seconds)} s"
         if clip in strides:
-            length = strides[clip]
-            clips[clip]["stride_m"] = round(length, 4)
-            line += f", Schrittlänge {number(length)} m, also {number(length / seconds)} m/s"
+            stride_m = strides[clip]
+            line += f", Schrittlänge {number(stride_m)} m, also {number(stride_m / seconds)} m/s"
             known = plan.STRIDE_CLIPS[clip]
             if known:
                 want = known * leg_factor
                 line += f" (nach Notiz 0054 {number(want)} m)"
-                if abs(length - want) > 0.05 * want:
+                if abs(stride_m - want) > 0.05 * want:
                     report.hint(f"{sex}_clips", f"{clip}: Schrittlänge weicht über 5 % von Notiz 0054 ab, Messung prüfen")
         report.add(line)
     # Ohne aktive Action exportiert Blender keine einzige.
     arm.animation_data_create()
     arm.animation_data.action = bpy.data.actions[next(iter(plan.CLIPS))]
     arm.animation_data.action_slot = arm.animation_data.action.slots[0]
-    arm["rig"] = {"leg_factor": round(leg_factor, 4), "clips": clips}
+    extras = {
+        "leg_factor": round(leg_factor, 4),
+        "stride_m": {clip: round(value, 4) for clip, value in strides.items()},
+        "clip_s": lengths,
+    }
     path = out_dir / f"{sex}_clips.glb"
-    export([arm], path, animations=True)
-    del arm["rig"]
+    export([arm], path, extras, animations=True)
     return glb.check_clips(path)["joints"]
 
 

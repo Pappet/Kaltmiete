@@ -115,26 +115,27 @@ Primitive:
 | `lod2` | rund 600 | `COLOR_0` |
 | `shadow` | rund 600 | keine, ohne Material |
 
-`COLOR_0` ist linear und je Fläche genau eine Farbe der Palette. UVs gibt es nicht.
+`COLOR_0` ist linear und je Fläche genau eine Farbe der Palette. Das Material ist weiß und
+in allen Stufen gleich, es trägt nur die Rauheit. UVs gibt es nicht.
 
-Kennwerte stehen in den `extras` des Knotens `skeleton`. In einer Figur:
+Kennwerte stehen in den `extras` der Szene. In einer Figur:
 
 ```json
-{"figure": {"name": "man_suit", "leg_factor": 1.042, "roughness": 0.8,
-            "palette": [{"name": "Skin", "color": [0.8, 0.5, 0.35]}]}}
+{"name": "man_suit", "leg_factor": 1.042,
+ "palette": [{"name": "Skin", "color": [0.8, 0.5, 0.35]}]}
 ```
 
-In einer Clip-Datei (Beispielwerte):
+In einer Clip-Datei (Beispielwerte, `clip_s` nennt jeden Clip):
 
 ```json
-{"rig": {"leg_factor": 1.042,
-         "clips": {"Idle_Loop": {"seconds": 2.0},
-                   "Walk_Loop": {"seconds": 1.3333, "stride_m": 1.355}}}}
+{"leg_factor": 1.042,
+ "stride_m": {"Walk_Loop": 1.355, "Jog_Fwd_Loop": 3.6},
+ "clip_s": {"Idle_Loop": 2.0, "Walk_Loop": 1.3333}}
 ```
 
 - `leg_factor`: Beinlänge im Verhältnis zur Bibliothek.
-- `stride_m`: Weg je Zyklus, bei dem der Fuß nicht rutscht; nur bei `Walk_Loop` und
-  `Jog_Fwd_Loop`.
+- `stride_m`: Weg je Zyklus in Metern, bei dem der Fuß nicht rutscht.
+- `clip_s`: Länge in Sekunden.
 
 Clips: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`,
 `Sitting_Exit`, `LayToIdle`. Sie haben 30 Bilder je Sekunde. Bleibt ein Wert im ganzen
