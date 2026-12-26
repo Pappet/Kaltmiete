@@ -84,6 +84,10 @@ struct Track {
 /// Gedächtnis der Übergänge, je sichtbarem Bewohner.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Glide {
+    /// In der Pause steht auch, wer gerade gleitet. Das setzen nur die Figuren
+    /// ([`crate::figures::show`]): Ihre Beine stehen dann, und der Körper rutschte weiter.
+    /// Kapseln gleiten zu Ende, wie es ohne `--figuren` immer war.
+    pub rests_in_pause: bool,
     time: f64,
     tracks: BTreeMap<AgentId, Track>,
 }
@@ -104,10 +108,6 @@ impl Glide {
     }
 
     /// Waagerechte Länge des Übergangs, in dem ein Bewohner gerade gleitet (Meter).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "das fragt erst, was die Figuren bewegt")
-    )]
     pub fn way(&self, agent: AgentId) -> Option<f32> {
         let rest = self.tracks.get(&agent)?.rest?;
         Some(rest.way.xz().length())
@@ -183,7 +183,9 @@ pub fn soften(
         return;
     }
     let t = scene_time(sim.0.now(), clock.fraction());
-    glide.apply(&mut current.0, t, time.delta_secs());
+    let rests = glide.rests_in_pause && clock.paused;
+    let seconds = if rests { 0.0 } else { time.delta_secs() };
+    glide.apply(&mut current.0, t, seconds);
 }
 
 #[cfg(test)]
@@ -216,6 +218,7 @@ mod tests {
             gender: None,
             action: None,
             walked: None,
+            slot_step: None,
         }
     }
 
@@ -402,6 +405,31 @@ mod tests {
         let home = layout.standpoint(first.agent, first.place).unwrap();
         let away = at(&first).distance(Vec3::new(home.x, home.y, home.z));
         assert!(away > 3.0, "der Standpunkt ist {away} m weg");
+    }
+
+    /// Pause mitten im Gleiten: Kapseln gleiten zu Ende. Nur mit Figuren bleibt jeder
+    /// stehen, bis es weitergeht.
+    #[test]
+    fn gleiten_in_der_pause() {
+        for rests in [false, true] {
+            let mut app = app(SimTime::at(1, 7, 0), Clockwork::new(TimeScale::X5));
+            app.world_mut().resource_mut::<Glide>().rests_in_pause = rests;
+            let gliding = |app: &App| {
+                let glide = app.world().resource::<Glide>();
+                let all = scene(app).agents.iter();
+                all.filter(|v| glide.way(v.agent).is_some()).count()
+            };
+            while gliding(&app) == 0 {
+                app.update();
+            }
+            app.world_mut().resource_mut::<Clockwork>().paused = true;
+            let before = scene(&app).clone();
+            for _ in 0..30 {
+                app.update();
+                assert!(!rests || scene(&app) == &before);
+            }
+            assert_eq!(gliding(&app) > 0, rests);
+        }
     }
 
     /// Im Spiel gleitet jeder, der im Zeitraffer an seinem Platz ankommt: Nach

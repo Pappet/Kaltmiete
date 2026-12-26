@@ -11,11 +11,12 @@ use super::*;
 use std::time::{Duration, Instant};
 
 use bevy::{
+    animation::AnimationPlugin,
     app::PluginsState,
     audio::AudioPlugin,
-    camera::RenderTarget,
+    camera::{RenderTarget, visibility::RenderLayers},
     log::LogPlugin,
-    mesh::VertexAttributeValues,
+    mesh::{VertexAttributeValues, skinning::SkinnedMesh},
     render::{
         RenderApp, RenderPlugin,
         erased_render_asset::ExtractedAssets,
@@ -37,6 +38,7 @@ use city_graybox::{GrayBox, Graybox, Space, drawn_faces, lit_faces};
 use city_content::Registry;
 use city_core::{SimTime, TimeScale};
 use city_graybox::coords::meters_to_mm;
+use city_sim::SimWorld;
 
 use crate::agents::{AgentsPlugin, Capsules};
 use crate::args::Args;
@@ -44,8 +46,9 @@ use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, named_points};
 use crate::daylight::{DaylightPlugin, LightMode, ShownLight};
 use crate::doors::{Doors, DoorsPlugin, Leaf};
+use crate::figures::{FigureSet, show::FiguresPlugin};
 use crate::furniture::Furniture;
-use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
+use crate::graybox::{GrayPart, Look, SHADOW_LAYER, ViewCut, segment_hits_box};
 use crate::models::ModelSet;
 use crate::player::tests::view_app_with;
 use crate::player::{Player, ViewMode};
@@ -55,7 +58,7 @@ const ROOM: &str = "a_flat_4_living";
 const SIZE: UVec2 = UVec2::new(640, 360);
 
 /// Graubox von `mini` mit Räumen und Außenzonen.
-fn mini() -> (Graybox, Vec<Space>) {
+pub(crate) fn mini() -> (Graybox, Vec<Space>) {
     let reg = registry();
     let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
     let (def, layout) = (def.unwrap(), layout.unwrap());
@@ -63,11 +66,11 @@ fn mini() -> (Graybox, Vec<Space>) {
     (city_graybox::build(def, layout), spaces)
 }
 
-fn rooms(spaces: &[Space]) -> impl Iterator<Item = PlaceId> {
+pub(crate) fn rooms(spaces: &[Space]) -> impl Iterator<Item = PlaceId> {
     spaces.iter().filter(|s| !s.is_outdoor()).map(|s| s.place)
 }
 
-fn uvs(mesh: &Mesh) -> &[[f32; 2]] {
+pub(crate) fn uvs(mesh: &Mesh) -> &[[f32; 2]] {
     match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
         Some(VertexAttributeValues::Float32x2(uvs)) => uvs,
         other => panic!("{other:?}"),
@@ -241,27 +244,51 @@ pub(crate) fn town(at: SimTime, scale: TimeScale) -> App {
 
 /// Wie [`town`], mit Möbelmodellen.
 pub(crate) fn town_with(at: SimTime, scale: TimeScale, models: fn(&Registry) -> ModelSet) -> App {
+    town_of(at, scale, models, FigureSet::default())
+}
+
+/// Wie [`town_with`], dazu mit Figuren.
+pub(crate) fn town_of(
+    at: SimTime,
+    scale: TimeScale,
+    models: fn(&Registry) -> ModelSet,
+    figures: FigureSet,
+) -> App {
+    town_swapped(at, scale, models, figures, |_, sim| sim)
+}
+
+/// Wie [`town_of`]; `swap` darf die Simulation austauschen, bevor das erste Bild entsteht.
+pub(crate) fn town_swapped(
+    at: SimTime,
+    scale: TimeScale,
+    models: fn(&Registry) -> ModelSet,
+    figures: FigureSet,
+    swap: impl FnOnce(&Registry, SimWorld) -> SimWorld,
+) -> App {
     view_app_with(60.0, false, false, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
         let old = cams.single(app.world()).unwrap();
         app.world_mut().despawn(old);
         let loaded = crate::load_with(&Args::default(), at, models);
-        let (content, mut sim, _, models) = loaded.unwrap();
+        let (content, sim, _, models) = loaded.unwrap();
+        let mut sim = swap(&content.registry, sim);
         let mut clock = Clockwork::new(scale);
         clock.set_scale(&mut sim, scale);
-        app.init_asset::<StandardMaterial>()
+        app.add_plugins(AnimationPlugin)
+            .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
             .init_asset::<Font>()
             .insert_resource(content)
             .insert_resource(models)
+            .insert_resource(figures)
             .insert_resource(Sim(sim))
             .insert_resource(clock)
             .insert_resource(crate::Start {
                 args: Args::default(),
                 cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
             })
-            .add_plugins((DoorsPlugin, AgentsPlugin, DaylightPlugin))
+            .add_plugins((DoorsPlugin, AgentsPlugin, FiguresPlugin, DaylightPlugin))
             .add_systems(
                 Startup,
                 (crate::setup, crate::hud::spawn, crate::furniture::spawn).chain(),
@@ -418,32 +445,55 @@ fn texel_je_raum() {
 
 /// Jedes beleuchtete Material nimmt sein Umgebungslicht aus der Lichttextur, auch
 /// das von Türen, Scheiben und Kapseln. Sonst wäre es bei Tag nur in der Sonne hell.
+/// Figuren haben ihre eigene, und nur sie. Ihre Schattenform braucht keines: Die Kamera
+/// zeigt deren Ebene nicht.
 #[test]
 fn jedes_material_hat_die_lichttextur() {
-    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
-    app.update();
-    let world = app.world_mut();
-    let mut used = world.query::<(&MeshMaterial3d<StandardMaterial>, Option<&Name>)>();
-    let map = world.resource::<LightMap>();
-    let materials = world.resource::<Assets<StandardMaterial>>();
-    let mut count = 0;
-    for (material, name) in used.iter(world) {
-        let material = materials.get(&material.0).unwrap();
-        if !material.unlit {
-            assert_eq!(
-                material.emissive_texture.as_ref(),
-                Some(&map.image),
-                "{name:?}"
-            );
-            assert_ne!(material.emissive, LinearRgba::BLACK, "{name:?}");
-            count += 1;
+    for figures in [false, true] {
+        let set = match figures {
+            true => crate::figures::tests::mini_set(),
+            false => FigureSet::default(),
+        };
+        let at = SimTime::at(1, 6, 25);
+        let mut app = town_of(at, TimeScale::X1, |_| ModelSet::default(), set);
+        app.update();
+        let world = app.world_mut();
+        let mut used = world.query::<(
+            &MeshMaterial3d<StandardMaterial>,
+            Option<&Name>,
+            Has<SkinnedMesh>,
+            Option<&RenderLayers>,
+        )>();
+        let map = world.resource::<LightMap>();
+        let of_figures = world.get_resource::<figure::FigureLight>();
+        assert_eq!(of_figures.is_some(), figures);
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let (mut count, mut skinned, mut shadows) = (0, 0, 0);
+        for (material, name, skin, layers) in used.iter(world) {
+            if skin && layers == Some(&RenderLayers::layer(SHADOW_LAYER)) {
+                shadows += 1;
+                continue;
+            }
+            let material = materials.get(&material.0).unwrap();
+            if !material.unlit {
+                let want = match skin {
+                    true => of_figures.unwrap().image(),
+                    false => &map.image,
+                };
+                assert_eq!(material.emissive_texture.as_ref(), Some(want), "{name:?}");
+                assert_ne!(material.emissive, LinearRgba::BLACK, "{name:?}");
+                count += 1;
+                skinned += usize::from(skin);
+            }
         }
+        let capsules = world.resource::<Capsules>().0.len();
+        assert!(
+            capsules > 5 && count > 150 + 2 * capsules,
+            "{count}, {capsules}"
+        );
+        assert_eq!(skinned > 3, figures, "{skinned}");
+        assert_eq!(shadows, skinned, "je Figur eine Schattenform");
     }
-    let capsules = world.resource::<Capsules>().0.len();
-    assert!(
-        capsules > 5 && count > 150 + 2 * capsules,
-        "{count}, {capsules}"
-    );
 }
 
 /// Farbe eines Bodens in der fertigen Textur; `None` ist draußen.
@@ -631,23 +681,23 @@ fn paint_schreibt_nur_aenderungen() {
 
 /// Die Graubox von `mini` in einer App, die ohne Fenster zeichnet. Kein Licht
 /// außer dem Umgebungslicht, damit nur dieses zählt.
-struct Studio {
-    app: App,
+pub(crate) struct Studio {
+    pub(crate) app: App,
     camera: Entity,
     target: Handle<Image>,
-    map: Option<LightMap>,
+    pub(crate) map: Option<LightMap>,
 }
 
 #[derive(Resource, Default)]
 struct Captured(Option<Image>);
 
 /// Bild als Pixel, zeilenweise.
-type Pixels = Vec<[u8; 3]>;
+pub(crate) type Pixels = Vec<[u8; 3]>;
 
 impl Studio {
     /// `textured`: mit Lichttextur, sonst wie im Spiel bisher. `bindless`: die
     /// Materialien teilen sich Bindungen, soweit die Grafikkarte das kann.
-    fn new(textured: bool, bindless: bool, ambient: GlobalAmbientLight) -> Self {
+    pub(crate) fn new(textured: bool, bindless: bool, ambient: GlobalAmbientLight) -> Self {
         let without = WgpuFeatures::TEXTURE_BINDING_ARRAY | WgpuFeatures::BUFFER_BINDING_ARRAY;
         let settings = WgpuSettings {
             disabled_features: (!bindless).then_some(without),
@@ -736,12 +786,12 @@ impl Studio {
         }
     }
 
-    fn paint(&mut self, light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba) -> bool {
+    pub(crate) fn paint(&mut self, light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba) -> bool {
         let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
         self.map.as_ref().unwrap().paint(&mut images, light)
     }
 
-    fn look(&mut self, view: &View) {
+    pub(crate) fn look(&mut self, view: &View) {
         let world = self.app.world_mut();
         *world.get_mut::<Transform>(self.camera).unwrap() = view.cam.transform();
         let mut cut = world.resource_mut::<ViewCut>();
@@ -749,7 +799,7 @@ impl Studio {
     }
 
     /// Ein Bild nach ein paar Frames, `name` ist die Datei in `LICHT_BILDER`.
-    fn shoot(&mut self, name: &str) -> Pixels {
+    pub(crate) fn shoot(&mut self, name: &str) -> Pixels {
         for _ in 0..5 {
             self.app.update();
         }
@@ -774,11 +824,11 @@ impl Studio {
     }
 }
 
-struct View {
-    name: &'static str,
-    cam: CamPoint,
-    floor: Option<i8>,
-    covers: bool,
+pub(crate) struct View {
+    pub(crate) name: &'static str,
+    pub(crate) cam: CamPoint,
+    pub(crate) floor: Option<i8>,
+    pub(crate) covers: bool,
 }
 
 /// Schnitt durch Haus A im 1. OG, dazu aus dem Wohnzimmer durch ein Fenster nach
@@ -803,7 +853,7 @@ fn views() -> [View; 2] {
 }
 
 /// Nichts als die Lichttextur, und das Umgebungslicht aus.
-const DARK: GlobalAmbientLight = GlobalAmbientLight {
+pub(crate) const DARK: GlobalAmbientLight = GlobalAmbientLight {
     color: Color::WHITE,
     brightness: 0.0,
     affects_lightmapped_meshes: true,

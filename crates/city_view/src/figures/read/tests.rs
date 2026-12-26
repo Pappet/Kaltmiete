@@ -5,6 +5,7 @@
 //! gehoben, damit auffällt, wer sie vergisst. Am `Root` hängt ein rotes Dreieck, am
 //! `Arm.L` ein weißes, dessen erste Ecke 1 m über dem Gelenk liegt.
 
+use super::super::acts;
 use super::*;
 use crate::glb::pack;
 use bevy::animation::AnimatedBy;
@@ -197,6 +198,53 @@ pub fn clips() -> Draft {
         "clip_s": BTreeMap::from(CLIPS.map(|name| (name, 1.0))),
         "Notiz": "stört nicht",
     });
+    out
+}
+
+/// Wie [`clips`], dazu alle Clips für Tätigkeiten, ebenfalls 1 s lang. Nur im Knien hält der
+/// Arm still, um 90° nach hinten gekippt.
+pub fn acting_clips() -> Draft {
+    let mut out = clips();
+    let times = out.add(F32, &[[0.0], [1.0]]);
+    let still = out.add(F32, &[[0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2]; 2]);
+    let turns = out.json["animations"][0].clone();
+    for act in acts::Clip::ALL {
+        let mut clip = turns.clone();
+        clip["name"] = json!(act.name());
+        if act == acts::Clip::Kneel {
+            clip["samplers"] = json!([{ "input": times, "output": still }]);
+        }
+        push(&mut out.json["animations"], clip);
+        out.json["scenes"][0]["extras"]["clip_s"][act.name()] = json!(1.0);
+    }
+    out
+}
+
+/// Wie [`acting_clips`], aber im Sitzen kippt der Arm um 90° nach hinten, und im Liegen liegt die
+/// ganze Figur auf dem Boden, die Füße im Ursprung und der Kopf hinten (+Z).
+pub fn resting_clips() -> Draft {
+    let mut out = acting_clips();
+    let times = out.add(F32, &[[0.0], [1.0]]);
+    // Um die Z-Achse des Knochens; die Armature dreht sie auf die X-Achse der Figur.
+    let turns = out.add(F32, &[[0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2]; 2]);
+    let still = out.add(F32, &[[0.0, 0.0, 0.0, 1.0]; 2]);
+    // Der Wurzelknochen sitzt im Stehen auf 0,5 m. Im Liegen ist er am Boden und so weit hinter
+    // den Füßen; die Armature hebt um 0,25 m und dreht um 90°.
+    let down = out.add(F32, &[[-0.5, -0.25, 0.0]; 2]);
+    let channel = |sampler: usize, node: usize, path: &str| json!({ "sampler": sampler, "target": { "node": node, "path": path } });
+    let sampler = |output: usize| json!({ "input": times, "output": output });
+    for clip in out.json["animations"].as_array_mut().unwrap() {
+        if clip["name"] == "Sitting_Idle_Loop" {
+            clip["samplers"] = json!([sampler(turns)]);
+        } else if clip["name"] == "LayToIdle" {
+            clip["samplers"] = json!([sampler(turns), sampler(still), sampler(down)]);
+            clip["channels"] = json!([
+                channel(0, 1, "rotation"),
+                channel(1, 2, "rotation"),
+                channel(2, 1, "translation"),
+            ]);
+        }
+    }
     out
 }
 

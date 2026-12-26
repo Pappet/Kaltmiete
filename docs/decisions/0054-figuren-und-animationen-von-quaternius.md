@@ -86,8 +86,7 @@ Spiel.
 ## Nachtrag 2026-12-26: Plätze an Möbeln
 
 `city_view::figures::seats` sagt je Objekttyp und Slot, wo eine Figur sitzt, liegt oder
-steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot. Noch zeichnet
-die Ansicht keine Figuren, das Bild bleibt gleich.
+steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot.
 
 | Möbel | Fußpunkt vor der Mitte, Mann / Frau | Höhe mit Modell / als Kasten |
 | --- | ---: | ---: |
@@ -119,7 +118,7 @@ die Ansicht keine Figuren, das Bild bleibt gleich.
 
 `city_view::figures::pose` rechnet je Bild und Bewohner aus, welche Clips er zeigt, mit
 Zeit und Gewicht. Bevys Uhr kennt weder unsere Pause noch das Tempo, und Aufnahmen wären
-mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
+mit ihr nicht wiederholbar.
 
 | Stufe | Verhalten |
 | --- | --- |
@@ -155,17 +154,68 @@ mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
   der Clip außerdem nur etwa halb so schnell wie gedacht. Eine höhere Schwelle ließe
   dafür die Beine beim Gehen schneller wirbeln.
 
+## Nachtrag 2026-12-26: Bewegung im Bild
+
+Mit `--figuren` bewegen sich die Figuren (`city_view::figures::motion`). Die Ansicht setzt
+je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
+
+- **Eine feste Pose** wertet Bevy einmal aus. Danach laufen keine Clips mehr, und die
+  Knochen bleiben, wie sie sind. An einem Morgen in `mini` bei 20× ist das rund 1 % der
+  sichtbaren Figuren je Bild, bei 120× sind es 2 %.
+- **Ausgewertet wird nur, wen man sehen kann**, bis 2 m neben dem Bildrand. Gerechnet
+  wird die Pose für alle: Wer wieder erscheint, zeigt im selben Bild die richtige.
+- **Verborgene werfen den Schatten ihrer letzten Pose**, am Tag also auch, wer außerhalb
+  des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
+  stimmen alle.
+- **Jeder Platz gilt, sobald sein Bewohner dorthin gleitet.** Wer noch gleitet, steht
+  oder geht. Am Platz wechselt er die Haltung ohne eigene Bewegung dafür, bei 1× in 0,2 s
+  übergeblendet, sonst sofort.
+- **Das Licht** richtet sich nach dem Fußpunkt am Boden, nicht nach der Höhe im Bett. Alle
+  Plätze liegen im selben Raum wie ihr Slot.
+
+**Vorläufig, Frage an Peter:** Soll außerhalb des Bilds auch bewegt werden, wessen Schatten
+man sehen könnte? Empfehlung: erst, wenn es auffällt. Es kostet Rechenzeit für jeden, der
+nicht im Bild ist.
+
+## Nachtrag 2026-12-26: Sitzen und Liegen
+
+Mit `--figuren` sitzen Bewohner auf Sofa und Toilette und liegen im Bett, an den Plätzen
+aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
+
+- **Mit gebauten Möbelmodellen** sitzen und liegen die Kunstfiguren auf den Möbeln, nicht
+  grob darüber oder darin. Aus der Nähe ist auf der Toilette etwas Luft unter dem Gesäß zu
+  sehen. Echte Figuren hat dabei noch niemand gesehen.
+- **Der Ursprung im Liegen** muss etwa in der Körpermitte sein, wie bei der Figur im Spike.
+  Bei den Kunstfiguren ist er an den Füßen, ihr Kopf ragt deshalb über das Kopfteil. Für
+  die Bilder war das korrigiert. Die Tabelle richtet sich nach dem Spike.
+- **Mit `--kaesten`** steckt die Figur auf Sofa und Toilette im Kasten. Der ist 0,80 und
+  0,84 m hoch, eine Sitzfläche hat er nicht.
+- **Reparatur am Bett:** Der Slot liegt mitten im Bett. Die Figur kniet am Fußende
+  (Nachtrag „Tätigkeiten“).
+
+**Vorläufig, Fragen an Peter:**
+
+- **Tiefer sitzen?** Sofa und Toilette sind 5 bis 6 cm niedriger als der Stuhl, zu dem der
+  Clip passt. Um so viel schwebt das Gesäß, wenn die Füße am Boden stehen. Geplant waren
+  höchstens 3 cm Luft am Sitz und höchstens 1 cm zwischen Füßen und Boden. Entweder gilt am
+  Sitz also mehr als geplant, oder es braucht eine tiefere Fassung des Clips. Empfehlung:
+  erst die Bilder mit den echten Figuren ansehen, die Fassung nur bauen, wenn der Abstand
+  auffällt, und sonst die 5 bis 6 cm hinnehmen. An echten Figuren ist keine der beiden
+  Grenzen geprüft.
+- **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
+  für fehlende Modelle.
+
 ## Nachtrag 2026-12-26: Tätigkeiten
 
 `city_view::figures::acts` ordnet jedem Animations-Tag des Contents Clip, Zeit und Standort
-zu. `scripts/build-figures.sh` überträgt dafür sieben weitere Clips. Noch ist nichts davon im
-Bild.
+zu. `scripts/build-figures.sh` überträgt dafür sieben weitere Clips. Mit `--figuren` sind sie zu
+sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, sonst Stehen.
 
 | Tag | Clip | dazwischen |
 | --- | --- | --- |
 | `repair`, `search_ground` | `Fixing_Kneeling`, ohne Pause | – |
 | `eat_stand`, `drink_stand` | `Consume` | Stehen |
-| `drink` | `Consume`, kommt nur bei `item.consume` vor und ist deshalb noch nicht zu sehen | Stehen |
+| `drink` | `Consume`, aus der Hand (`item.consume`) | Stehen |
 | `cook_stand`, `oven_bake`, `wash_stand` | `Interact` | Stehen |
 | `counter_buy`, `counter_serve` | `Interact` | `Idle_Talking_Loop` |
 | `pick_up`, `put_down`, `search_bin` | `PickUp_Table` | Stehen |
@@ -194,24 +244,40 @@ Bild.
   die Uhr. Ein Wechsel zwischen 1× und 5× ändert das Tempo einer laufenden Geste nicht. Ab
   20× gibt es keine, danach beginnt nach einer Pause eine neue. Aufnahmen rechnen allein aus
   Tick, ID und Tätigkeit.
-- **Weg vom Bett:** Der Körper steht beim Reparieren auf dem Bett und geht danach gut 1 m
-  herunter, über die Stelle, an der die Figur kniet. Damit sie nicht hineinspringt, muss sie
-  beim Anschluss auf diesem Stück stehen bleiben, auf dem Hinweg ebenso. Die Szene meldet dort
-  noch keine Tätigkeit.
+- **Weg ans Bett und zurück:** In LOD 0 geht der Körper bis zum Slot, das letzte Stück von
+  gut 1 m also ins Bett, über die Stelle, an der die Figur kniet. Die Szene nennt dieses Stück
+  (`slot_step`, Notiz 0034). So lange bleibt die Figur am Fußende: Auf dem Hinweg steht sie und
+  kniet, sobald die Reparatur läuft, auf dem Rückweg steht sie wieder und geht erst dann los.
+  Schild und Fadenkreuz folgen ihr. Aufnahmen kennen auf dem Rückweg die Vorgeschichte nicht,
+  dort kommt der Handwerker aus dem Bett.
+- **Überblenden** wie bei allen Wechseln: nur bei 1×, in 0,2 s. Der ausblendende Clip bleibt
+  dabei an seiner letzten Stelle stehen.
+- **Aus der Hand** ist nur das Trinken zu sehen. Aufheben, Ablegen und in einen Behälter Legen
+  (`item.*`) haben keinen Slot und zeigen nichts, auch wenn ein Behälter im Spiel ist.
 - **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei
-  dieser Tätigkeit nur (`Idle_Loop`). Eine Zeile auf stderr sagt es, ebenso einmal je Tag, den
-  die Tabelle nicht kennt.
+  dieser Tätigkeit nur (`Idle_Loop`). Eine Zeile je Geschlecht sagt es auf stderr, ebenso einmal je Tag,
+  den die Tabelle nicht kennt.
 - **Welche Bibliothek welchen Clip enthält,** steht oben nicht und ließ sich ohne die Pakete
   nicht prüfen. Der Bau sucht in beiden, sein Bericht nennt es.
 
-**Vorläufig, Frage an Peter:**
+- **Geprüft** ist das nur an Kunstfiguren, deren Clips je Tätigkeit den linken Arm und beim
+  Knien die Beine anders stellen. Ob die Hände der echten Figuren Theke, Regal und Wasserhahn
+  treffen, ist offen.
+- **Nicht zu sehen** sind in `mini` zwei Zeilen: `search_bin` kam auch mit Flaschensammlerin
+  nicht vor, und `stand_wait` gehört nur zum Einsteigen in die Tram, das niemand ausführt. Bett
+  und Herd gehen selten kaputt; für die Aufnahmen sind sie es im Szenario
+  `figuren_taetigkeiten.ron` von Anfang an.
+
+**Vorläufig, Frage an Peter** (gebaut ist jeweils, was hier als Empfehlung steht):
 
 - **Pfand suchen:** Knien am Boden (4 bis 8 s bei 1×), Griff wie auf einen Tisch in den
   Mülleimer, der gut 1 m hoch ist? Einen Clip zum Bücken nennt die Liste oben nicht.
+  Empfehlung: so lassen.
 - **Gegenstände in der Hand oder am Boden** (`item.*`) zeigen keine Geste. Aufheben und
-  Ablegen sind mit 0,13 bis 0,33 s zu kurz. Trinken (`item.consume`) dauert aber 8 bis 20 s und
-  wäre mit `Consume` zu sehen. Dafür müsste nur eine Bedingung weg.
-- **Notbehelfe:** Reicht `Interact` an Herd, Ofen, Wasserhahn und Theke?
+  Ablegen sind mit 0,13 bis 0,33 s zu kurz. Trinken dauert 8 bis 20 s und zeigt `Consume`,
+  ohne Flasche in der Hand. Empfehlung: so lassen.
+- **Notbehelfe:** Reicht `Interact` an Herd, Ofen, Wasserhahn und Theke? Empfehlung: ja, bis die
+  Bilder mit echten Figuren etwas anderes zeigen.
 - **Beginn erst am Slot:** Sollen Gesten warten, bis der Bewohner dasteht, auch wenn die
-  Simulation schon weiter ist?
-- **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt?
+  Simulation schon weiter ist? Empfehlung: ja.
+- **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt? Empfehlung: ja.

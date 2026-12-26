@@ -9,7 +9,8 @@
 //! - angelegt beim ersten Erscheinen in der Szene, danach Pose, Sichtbarkeit
 //!   und Rollenfarbe je Frame nachgeführt;
 //! - verborgen, solange der Agent unsichtbar ist (Außenwelt, Tram) oder sein
-//!   Stockwerk über dem Schnitt liegt;
+//!   Stockwerk über dem Schnitt liegt, und solange eine Figur an ihrer Stelle steht
+//!   ([`crate::figures::show`]). Schild und Fadenkreuz folgen dem [`Body`], den man sieht;
 //! - hell wie der Raum, in dem die Kapsel zu sehen ist: Je Raum gibt es ein Mesh
 //!   ([`LightMap`]), beim Wechsel wird nur das Mesh getauscht;
 //! - entfernt, wenn der Agent nicht mehr im `AgentIndex` steht (Räumung
@@ -25,6 +26,7 @@ use city_scene::{AgentVisual, Posture, RoleColor, SceneLayout};
 use city_sim::scheduler::AgentIndex;
 
 use crate::bridge::{BridgeSet, Content, CurrentScene, Sim};
+use crate::figures::show::Figures;
 use crate::graybox::ViewCut;
 use crate::hud::{self, HudRoot, Labels};
 use crate::light::LightMap;
@@ -57,7 +59,7 @@ pub struct CapsuleEntities {
 
 /// Gemeinsame Meshes und eine Material-Instanz je Rollenfarbe.
 #[derive(Resource)]
-struct CapsuleAssets {
+pub struct CapsuleAssets {
     /// Je Raum ein Mesh, das dessen Licht zeigt, `None` für draußen.
     shapes: BTreeMap<Option<PlaceId>, Shape>,
     nose_material: Handle<StandardMaterial>,
@@ -70,9 +72,9 @@ struct Shape {
     nose: Handle<Mesh>,
 }
 
-/// Raum, in dem eine Kapsel gerade zu sehen ist, für ihr Licht. Es zählt die Lage im
-/// Bild, auch mitten im Gleiten, wie bei `city_scene::light::room_lights`.
-fn room_of(v: &AgentVisual, layout: &SceneLayout, light: &LightMap) -> Option<PlaceId> {
+/// Raum, in dem eine Kapsel oder Figur gerade zu sehen ist, für ihr Licht. Es zählt die
+/// Lage im Bild, auch mitten im Gleiten, wie bei `city_scene::light::room_lights`.
+pub fn room_of(v: &AgentVisual, layout: &SceneLayout, light: &LightMap) -> Option<PlaceId> {
     let foot = [v.position.x, v.position.y, v.position.z];
     let foot = foot.map(|m| meters_to_mm(f64::from(m)));
     light.room(layout.place_at_mm(foot))
@@ -118,6 +120,45 @@ pub fn capsule_top(v: &AgentVisual) -> f32 {
     }
 }
 
+/// Der Körper, den man von einem Bewohner sieht, so grob, wie Schild und Fadenkreuz ihn
+/// brauchen: alles im Abstand [`CAPSULE_RADIUS`] um eine Strecke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    /// Von den Füßen zum Kopf, zwischen den Mitten der runden Enden.
+    pub axis: (Vec3, Vec3),
+    /// Oberkante; darüber sitzt die Beschriftung.
+    pub top: Vec3,
+}
+
+impl Body {
+    /// Wie [`capsule_transform`] ihn zeichnet.
+    pub fn capsule(v: &AgentVisual) -> Self {
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        Self {
+            axis: capsule_axis(v),
+            top: foot + Vec3::Y * capsule_top(v),
+        }
+    }
+
+    /// Aufrecht mit den Füßen im Ursprung.
+    pub fn upright() -> Self {
+        let end = Vec3::Y * CAPSULE_RADIUS;
+        let top = Vec3::Y * CAPSULE_HEIGHT;
+        Self {
+            axis: (end, top - end),
+            top,
+        }
+    }
+
+    pub fn at(&self, place: &Transform) -> Self {
+        let to = |p: Vec3| place.transform_point(p);
+        Self {
+            axis: (to(self.axis.0), to(self.axis.1)),
+            top: to(self.top),
+        }
+    }
+}
+
 /// Liegt die Kapsel auf einem gezeigten Stockwerk?
 pub fn capsule_shown(cut: &ViewCut, v: &AgentVisual) -> bool {
     cut.shows_level(v.building.is_some(), v.floor)
@@ -128,6 +169,7 @@ pub struct AgentsPlugin;
 impl Plugin for AgentsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Capsules>()
+            .init_resource::<Figures>()
             .add_systems(Startup, init_assets.after(crate::setup))
             .add_systems(
                 Update,
@@ -200,11 +242,11 @@ type CapsuleParts = (
 );
 
 #[allow(clippy::too_many_arguments)]
-fn sync_capsules(
+pub fn sync_capsules(
     mut commands: Commands,
     scene: Res<CurrentScene>,
     sim: Res<Sim>,
-    cut: Res<ViewCut>,
+    (cut, figures): (Res<ViewCut>, Res<Figures>),
     (content, light): (Res<Content>, Res<LightMap>),
     root: Res<HudRoot>,
     labels: Res<Labels>,
@@ -218,7 +260,7 @@ fn sync_capsules(
     for v in &scene.0.agents {
         seen.insert(v.agent);
         let tf = capsule_transform(v);
-        let visibility = if capsule_shown(&cut, v) {
+        let visibility = if capsule_shown(&cut, v) && !figures.shows(v.agent) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -315,6 +357,7 @@ pub(crate) mod tests {
             gender: None,
             action: None,
             walked: None,
+            slot_step: None,
         }
     }
 

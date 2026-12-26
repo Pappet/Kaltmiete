@@ -52,6 +52,20 @@ impl FrameTimes {
         }
     }
 
+    /// Mittel und der Wert, unter dem 99 % aller Bilder bleiben, in Millisekunden. Für
+    /// Teilzeiten, die auch null sein können; `None` ohne Bilder.
+    pub fn mean_and_p99(&self) -> Option<(f32, f32)> {
+        let mut slowest: Vec<f32> = self.ms.iter().copied().collect();
+        let n = slowest.len();
+        if n == 0 {
+            return None;
+        }
+        let (_, p99, _) = slowest.select_nth_unstable_by(n / 100, |a, b| b.total_cmp(a));
+        let p99 = *p99;
+        let sum: f64 = slowest.iter().copied().map(f64::from).sum();
+        Some(((sum / n as f64) as f32, p99))
+    }
+
     /// `None` ohne Bilder.
     pub fn stats(&self) -> Option<FrameStats> {
         let mut slowest: Vec<f32> = self.ms.iter().copied().collect();
@@ -109,6 +123,22 @@ mod tests {
         // Ab dem 101. Bild zählen zwei.
         let s = stats((0..101).map(|i| if i == 50 { 30.0 } else { 10.0 }));
         assert_eq!((s.low1_fps, s.p99_fps), (50.0, 100.0));
+    }
+
+    /// Wie bei [`FrameStats::p99_fps`] liegen genau 1 % der Bilder darüber.
+    #[test]
+    fn mean_and_p99_of_parts() {
+        let of = |ms: &[f32]| {
+            let mut times = FrameTimes::default();
+            ms.iter().for_each(|ms| times.push(*ms));
+            times.mean_and_p99()
+        };
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[0.0, 0.0]), Some((0.0, 0.0)));
+        assert_eq!(of(&[1.0, 3.0]), Some((2.0, 3.0)));
+        let mut ms = [1.0; 200];
+        (ms[7], ms[90], ms[150]) = (41.0, 31.0, 11.0);
+        assert_eq!(of(&ms), Some((1.4, 11.0)));
     }
 
     /// Nur die letzten zehn Sekunden zählen; ohne Fenster zählt alles.

@@ -243,10 +243,10 @@ fn unbekannter_tag_meldet_sich_einmal() {
     assert_eq!(Film::new("juggle", 5.0, TimeScale::X1).frame(), None);
 }
 
-/// Alle `item.*` haben kein Möbel, und bei keinem ist etwas zu sehen. Alle anderen
+/// Alle `item.*` haben kein Möbel, und nur beim Trinken ist etwas zu sehen. Alle anderen
 /// brauchen einen Slot, sonst fielen auch sie weg.
 #[test]
-fn gegenstaende_spielen_nichts() {
+fn von_gegenstaenden_nur_das_trinken() {
     let mut items = 0;
     for (id, interaction) in &registry().interactions {
         for actor in &interaction.actors {
@@ -254,8 +254,10 @@ fn gegenstaende_spielen_nichts() {
             assert_eq!(actor.slot.is_empty(), item, "{}", id);
             if item {
                 let mut film = Film::new(&actor.animation, 3.0, TimeScale::X1);
-                film.action.object_type = None;
-                assert!(film.run().iter().all(Option::is_none));
+                film.action.slot.clear();
+                let drinks = film.run().iter().flatten().any(|p| p.clip == Clip::Consume);
+                assert_eq!(drinks, id == "item.consume", "{id}");
+                assert_eq!(motion(&film.action) == Motion::Stand, !drinks, "{id}");
                 items += 1;
             }
         }
@@ -328,8 +330,8 @@ fn handwerker_kniet_neben_dem_bett() {
 
 /// Ein Bett geht kaputt und wird repariert. Die Szene zeigt den Handwerker dabei liegend auf
 /// dem Bett, die Zuordnung kniend davor. Danach geht sein Körper vom Bett herunter, über die
-/// Stelle, an der er kniet, und die Szene meldet auf diesem Stück keine Tätigkeit mehr: Der
-/// Anschluss muss die Figur so lange dort halten.
+/// Stelle, an der er kniet, und die Szene meldet auf diesem Stück keine Tätigkeit mehr. Wo die
+/// Figur so lange bleibt, prüft `motion::tests::handwerker_am_bett`.
 #[test]
 fn reparatur_am_bett_in_mini() {
     let args = crate::args::parse(std::iter::empty()).unwrap();

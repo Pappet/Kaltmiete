@@ -2,15 +2,47 @@
 
 use super::*;
 use crate::args;
-use read::tests::{clips, figure};
+use read::tests::{acting_clips, clips, figure, resting_clips};
 
 type File = Result<Option<Vec<u8>>, String>;
 
 fn good(path: &str) -> File {
     Ok(Some(match path.ends_with("_clips.glb") {
-        true => clips().bytes(),
+        true => acting_clips().bytes(),
         false => figure().bytes(),
     }))
+}
+
+/// Alle elf Outfits als dieselbe Mini-Figur.
+pub(crate) fn mini_set() -> FigureSet {
+    FigureSet::read(good).0
+}
+
+/// Wie [`mini_set`] von einem Bauskript, das die Clips für Tätigkeiten noch nicht kannte.
+fn older(path: &str) -> File {
+    match path.ends_with("_clips.glb") {
+        true => Ok(Some(clips().bytes())),
+        false => good(path),
+    }
+}
+
+pub(crate) fn older_set() -> FigureSet {
+    FigureSet::read(older).0
+}
+
+/// Wie [`mini_set`], aber wer sitzt oder liegt, hat eine andere Haltung als im Stehen.
+pub(crate) fn resting_set() -> FigureSet {
+    let file = |path: &str| match path.ends_with("_clips.glb") {
+        true => Ok(Some(resting_clips().bytes())),
+        false => good(path),
+    };
+    FigureSet::read(file).0
+}
+
+/// Wie [`mini_set`] ohne die Datei zu `outfit`.
+pub(crate) fn set_without(outfit: &str) -> FigureSet {
+    let gone = path(outfit);
+    FigureSet::read(|path| if path == gone { Ok(None) } else { good(path) }).0
 }
 
 fn notes(file: impl Fn(&str) -> File) -> (FigureSet, Vec<String>) {
@@ -22,7 +54,8 @@ fn notes(file: impl Fn(&str) -> File) -> (FigureSet, Vec<String>) {
 /// Welche Outfits eine Figur haben.
 fn shown(set: &FigureSet) -> Vec<&'static str> {
     let all = OUTFITS.iter().flat_map(|(_, names)| *names).copied();
-    all.filter(|name| set.of(name).is_some()).collect()
+    all.filter(|name| set.iter().any(|(o, ..)| o == *name))
+        .collect()
 }
 
 #[test]
@@ -31,6 +64,23 @@ fn alle_figuren() {
     assert_eq!(shown(&set).len(), 11);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("Figuren: 11 von 11 gelesen."));
+}
+
+/// Ältere Clips genügen für alles außer den Tätigkeiten. Der Start sagt es je Datei einmal,
+/// wenn es dazu Figuren gibt.
+#[test]
+fn aeltere_clips() {
+    let (set, all) = notes(older);
+    assert_eq!(shown(&set).len(), 11);
+    assert_eq!(all.len(), 3, "{all:?}");
+    for (note, file) in all.iter().zip(["man", "woman"]) {
+        let start = format!("In figures/{file}_clips.glb fehlen Fixing_Kneeling, Consume, ");
+        assert!(note.starts_with(&start), "{note}");
+    }
+    let women = |path: &str| path.contains("/woman_") && !path.contains("clips");
+    let (_, few) = notes(|path| if women(path) { Ok(None) } else { older(path) });
+    let told = few.iter().filter(|n| n.contains("Fixing_Kneeling"));
+    assert_eq!(told.collect::<Vec<_>>(), [&all[0]], "{few:?}");
 }
 
 /// Ohne Dateien bleibt alles wie vorher, und der Start sagt es in einer Zeile. Der Ordner
@@ -132,10 +182,10 @@ fn option_waehlt_die_figuren() {
     let found = |more: &[&str]| {
         let list = [&["--assets", dir.to_str().unwrap()], more].concat();
         let args = args::parse(list.into_iter().map(str::to_owned)).unwrap();
-        shown(&crate::read_figures(&args))
+        crate::read_figures(&args).map(|set| shown(&set))
     };
     let (with, without) = (found(&["--figuren"]), found(&[]));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(with, ["man_worker"]);
-    assert!(without.is_empty());
+    assert_eq!(with, Some(vec!["man_worker"]));
+    assert_eq!(without, None);
 }

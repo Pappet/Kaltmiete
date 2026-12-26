@@ -26,7 +26,9 @@ use bevy::{
 use gltf::animation::{Interpolation, Property};
 use serde::Deserialize;
 
+use super::acts;
 use crate::glb::{self, MAX_DEPTH};
+use crate::light::figure::MAX_COLORS;
 use crate::models::{Surface, read_surface};
 
 /// Knoten der Stufen, von voll bis grob.
@@ -46,8 +48,6 @@ pub const CLIPS: [&str; 7] = [
 /// Zu diesen gehört eine Schrittlänge.
 const STRIDES: [&str; 2] = ["Walk_Loop", "Jog_Fwd_Loop"];
 
-/// Mehr Farben hat kein Outfit. Sind es doch mehr, hat das Reduzieren sie gemischt.
-const MAX_COLORS: usize = 16;
 /// So weit darf die Summe der Gewichte einer Ecke von 1 abweichen, ebenso die Länge einer
 /// Drehung.
 const UNIT_TOLERANCE: f32 = 0.01;
@@ -64,10 +64,6 @@ pub struct Bone {
 
 /// Die Knochen in der Reihenfolge, auf die sich die Ecken beziehen.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Skeleton {
     /// Lage der Knoten über dem Wurzelknochen. Clips bewegen sie nicht.
     pub base: Transform,
@@ -77,14 +73,11 @@ pub struct Skeleton {
 
 /// Eine gelesene Figur. Ihre Meshes haben noch kein Raumlicht (`ATTRIBUTE_UV_0`).
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Figure {
     pub skeleton: Skeleton,
     /// Zu [`STAGES`], mit den Farben an den Ecken.
     pub stages: [Mesh; STAGES.len()],
+    /// Zu [`SHADOW`], nur Lage und Knochen.
     pub shadow: Mesh,
     /// Alle Farben der Figur (linear), in der Reihenfolge ihres ersten Auftretens.
     pub colors: Vec<[f32; 3]>,
@@ -105,10 +98,6 @@ pub struct Measures {
 
 /// Die Clips eines Geschlechts.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Clips {
     pub by_name: BTreeMap<String, AnimationClip>,
     pub measures: Measures,
@@ -362,6 +351,7 @@ fn read_stage(
         if !palette.contains(color) {
             palette.push(*color);
         }
+        // Sind es mehr, hat das Reduzieren sie gemischt.
         if palette.len() > MAX_COLORS {
             return Err(format!("mehr als {MAX_COLORS} Farben"));
         }
@@ -593,6 +583,12 @@ impl Measures {
 }
 
 impl Clips {
+    /// Die Clips für Tätigkeiten, die da sind.
+    pub fn acts(&self) -> acts::Lengths {
+        let clips = self.by_name.iter();
+        acts::Lengths::new(clips.map(|(name, clip)| (name.as_str(), clip.duration())))
+    }
+
     /// Liest die Clips eines Geschlechts. Der Fehler sagt, was daran nicht stimmt.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         glb::read(bytes, Self::parse)
@@ -661,6 +657,29 @@ impl Clips {
             parents,
             moved: tracks.into_iter().map(|(bone, _)| bone).collect(),
         })
+    }
+
+    /// Lage eines Knochens gegenüber dem über ihm, `at` Sekunden nach dem Anfang von `clip`.
+    /// Was kein Clip bewegt, bleibt in Ruhe.
+    pub fn pose(&self, clip: &str, bone: &Bone, at: f32) -> Transform {
+        let mut pose = bone.rest;
+        let Some(clip) = self.by_name.get(clip) else {
+            return pose;
+        };
+        let bone = target(&bone.name);
+        let place = animated_field!(Transform::translation);
+        if let Some(place) = clip.sample_clamped(place, bone, at) {
+            pose.translation = place;
+        }
+        let turn = animated_field!(Transform::rotation);
+        if let Some(turn) = clip.sample_clamped(turn, bone, at) {
+            pose.rotation = turn;
+        }
+        let size = animated_field!(Transform::scale);
+        if let Some(size) = clip.sample_clamped(size, bone, at) {
+            pose.scale = size;
+        }
+        pose
     }
 
     /// Passen die Clips zu diesem Skelett? Der Fehler nennt den ersten Knochen, an dem es

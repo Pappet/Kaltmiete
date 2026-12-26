@@ -197,6 +197,7 @@ macro_rules! scenarios {
 scenarios! {
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
+    figuren_taetigkeiten: "figuren_taetigkeiten.ron", 47, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
     last_300: "last_300.ron", 1_111, false;

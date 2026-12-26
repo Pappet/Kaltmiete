@@ -236,6 +236,27 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
   Sonne, Vergleich mit dem letzten Stand). Kommt ein Neumalen der Textur dazu, sind
   es 0,07 ms mehr. Bei 55 FPS hat ein Bild 18 ms. Festes Licht kostet nichts.
 
+## Nachtrag: Figuren im Raumlicht (#210, 2026-12-26)
+
+Eine Kapsel hat eine Farbe, eine Figur mehrere. Das Leuchten trägt aber die Farbe des
+Körpers schon in sich, denn Bevy rechnet die Farbe der Ecken nur in die Grundfarbe ein,
+nicht ins Leuchten. In der `LightMap` hätte also jede Farbe eine eigene Zeile gebraucht.
+
+- **Figuren haben eine zweite Textur**, `FigureLight`: eine Spalte je Bewohner und je
+  Farbe ein Block mit 16 Zeilen von den Füßen bis zum Scheitel. Darin steht das Licht des
+  Raums aus der `LightMap`, mal der Farbe. Eine Ecke zeigt mit ihrer UV auf Farbe und
+  Höhe, das Material verschiebt nur die Spalte. Das Mesh kennt weder Raum noch Bewohner,
+  und an der Tür wird kein Mesh getauscht. Gemalt wird nur, was sich ändert.
+- **Die Textur rechnet mit 16 Bit Gleitkomma**, bei 64 Spalten 128 KB. Mit 8 Bit gäbe es
+  im Dunkeln Stufen, weil Licht und Farbe zusammen darin stehen.
+- Die Breite steht beim Start fest (nächstes Vielfaches von 64). Wer keine Spalte mehr
+  bekommt, bleibt Kapsel. In `mini` kommt das nicht vor.
+- **Geprüft:** Derselbe Körper als Kapsel und als Figur, mit Lavapipe gezeichnet, mit und
+  ohne Sonne: höchstens 1 von 255 Unterschied (`figur_ist_so_hell_wie_die_kapsel`).
+
+- Schatten wirft eine grobe Form auf der Schattenebene, vorläufig auch dann, wenn der
+  Schnitt den Bewohner verbirgt (Notiz 0034, Frage 3 an Peter).
+
 ## Offene Fragen an Peter
 
 1. **Gefallen Farben und Helligkeiten?** Beantwortet am 2026-12-23, siehe oben.
@@ -264,6 +285,6 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 - Steht die Sonne einmal im Norden, etwa morgens im Sommer, muss `drawn_faces` auch die
   Nordseiten behalten. Der Test `sonne_nie_von_unten` schlägt dann an.
 - Die Simulation liest nichts davon; Hashes und Snapshots bleiben gleich.
-- Neue Körper in der Ansicht brauchen ein Material aus der `LightMap` und eine
-  Spalte. Ohne sie sind sie bei Tag nur dort hell, wo die Sonne hinscheint.
+- Neue Körper in der Ansicht brauchen ein Material aus der `LightMap` (Figuren: aus
+  `FigureLight`) und eine Spalte. Ohne sie sind sie bei Tag nur dort hell, wo die Sonne hinscheint.
 - Neue Serien zeigen Tageslicht. Wer Lage und Form prüft, setzt `licht fest`.

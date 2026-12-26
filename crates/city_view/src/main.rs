@@ -22,8 +22,8 @@
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 //! Möbel erscheinen als Modelle aus `assets/` ([`models`]), ohne GLB oder mit
-//! `--kaesten` als Kästen. `--figuren` liest dazu die Figuren der Bewohner
-//! ([`figures`]), zu sehen sind noch Kapseln.
+//! `--kaesten` als Kästen. Bewohner sind Kapseln, mit `--figuren` stehen an ihrer
+//! Stelle Figuren ([`figures`]).
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
@@ -128,12 +128,10 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
     }
 }
 
-/// Figuren nach `--figuren` und `--assets`.
-fn read_figures(args: &Args) -> FigureSet {
-    match args.figures {
-        true => FigureSet::load(&data_dir(&args.assets, "assets")),
-        false => FigureSet::default(),
-    }
+/// Figuren nach `--assets`; `None` ohne `--figuren`.
+fn read_figures(args: &Args) -> Option<FigureSet> {
+    let read = || FigureSet::load(&data_dir(&args.assets, "assets"));
+    args.figures.then(read)
 }
 
 /// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
@@ -491,7 +489,6 @@ fn main() -> ExitCode {
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
         .insert_resource(models)
-        .insert_resource(figures)
         .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
         .insert_resource(clock)
@@ -539,6 +536,12 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
+    // Nur bei Bedarf: Schon das leerlaufende Plugin änderte einzelne Pixel an
+    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    if let Some(figures) = figures {
+        app.insert_resource(figures)
+            .add_plugins(figures::show::FiguresPlugin);
+    }
     let exit = app.run();
     if paths.is_empty() {
         // Eine abgebrochene Messung hat einen eigenen Code.

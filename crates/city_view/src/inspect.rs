@@ -15,10 +15,11 @@ use bevy::prelude::*;
 use city_core::AgentId;
 use city_scene::{PathAhead, Scene, agent_lines, path_ahead, scene_time};
 
-use crate::agents::{CAPSULE_RADIUS, capsule_axis, capsule_shown};
+use crate::agents::{CAPSULE_RADIUS, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{FlyCam, Follow, ViewWindow};
 use crate::doors::Doors;
+use crate::figures::show::Figures;
 use crate::graybox::{Occluders, ViewCut};
 use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND};
 use crate::keys::KeySet;
@@ -66,6 +67,7 @@ impl Plugin for InspectPlugin {
         // Bild, das er zeigt.
         app.insert_resource(self.0)
             .init_resource::<Occluders>()
+            .init_resource::<Figures>()
             .add_systems(
                 Update,
                 (select, show_field)
@@ -104,11 +106,12 @@ pub fn pick(
     scene: &Scene,
     cut: &ViewCut,
     walls: &Occluders,
+    figures: &Figures,
 ) -> Option<AgentId> {
     // Abstand vom Strahl im Bild (0 = Treffer), Weg, wer, Punkt.
     let mut found: Vec<(f32, f32, AgentId, Vec3)> = Vec::new();
     for v in scene.agents.iter().filter(|v| capsule_shown(cut, v)) {
-        let (a, b) = capsule_axis(v);
+        let (a, b) = figures.body(v).axis;
         let (way, near) = closest(origin, *dir, range, a, b);
         let on_ray = origin + dir * way;
         let off = on_ray.distance(near);
@@ -140,7 +143,7 @@ fn select(
     clock: Res<Clockwork>,
     scene: Res<CurrentScene>,
     follow: Res<Follow>,
-    (cut, walls): (Res<ViewCut>, Res<Occluders>),
+    (cut, walls, figures): (Res<ViewCut>, Res<Occluders>, Res<Figures>),
     doors: Option<Res<Doors>>,
     window: ViewWindow,
     cam: Single<(&Transform, Option<&Camera>), With<FlyCam>>,
@@ -186,7 +189,8 @@ fn select(
                 ray.ok().map(|r| (r.origin, r.direction, CURSOR_RANGE))
             })
     };
-    let hit = ray.and_then(|(eye, dir, range)| pick(eye, dir, range, &scene.0, &cut, &walls));
+    let hit =
+        ray.and_then(|(eye, dir, range)| pick(eye, dir, range, &scene.0, &cut, &walls, &figures));
     inspected.set_if_neq(Inspected {
         agent: hit.or(follow.agent),
         hit: hit.is_some(),
@@ -323,7 +327,7 @@ fn draw_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::tests::visual;
+    use crate::agents::{Body, capsule_axis, tests::visual};
     use crate::camera::CamPoint;
     use crate::doors::tests::drawn_app;
     use crate::graybox::{GrayPart, Look};
@@ -365,10 +369,50 @@ mod tests {
     /// Trifft ein waagerechter Strahl aus 5 m Entfernung nach Westen, der durch
     /// `through` geht?
     fn hits(v: &AgentVisual, through: Vec3) -> bool {
+        hits_with(v, &default(), through)
+    }
+
+    fn hits_with(v: &AgentVisual, figures: &Figures, through: Vec3) -> bool {
         let scene = scene(vec![v.clone()]);
         let from = through + 5.0 * Vec3::X;
-        let found = pick(from, Dir3::NEG_X, 40.0, &scene, &cut(None), &default());
+        let found = pick(
+            from,
+            Dir3::NEG_X,
+            40.0,
+            &scene,
+            &cut(None),
+            &default(),
+            figures,
+        );
         found.is_some()
+    }
+
+    /// Steht die Figur höher als die Kapsel, zählt, wo man die Figur sieht.
+    #[test]
+    fn pick_follows_the_raised_figure() {
+        let v = at(1, [0.0, 0.0, 0.0]);
+        let (over, under) = (Vec3::Y * 2.0, Vec3::Y * 0.2);
+        assert!(!hits(&v, over) && hits(&v, under));
+        let raised = Figures::only(v.agent, 0.5, Body::upright());
+        assert!(hits_with(&v, &raised, over) && !hits_with(&v, &raised, under));
+        let other = Figures::only(AgentId(2), 0.5, Body::upright());
+        assert!(!hits_with(&v, &other, over) && hits_with(&v, &other, under));
+    }
+
+    /// Liegt die Figur, zählt der liegende Körper auf der Höhe des Betts, auch ihr Kopf.
+    #[test]
+    fn pick_follows_the_lying_figure() {
+        let v = at(1, [0.0, 0.0, 0.0]);
+        let lying = Body {
+            axis: (Vec3::ZERO, 1.7 * Vec3::Z),
+            top: 0.85 * Vec3::Z,
+        };
+        let lying = Figures::only(v.agent, 0.6, lying);
+        // Der Blick geht nach Norden, der Kopf liegt also im Süden (+Z).
+        for (z, hit) in [(-0.4, false), (0.1, true), (1.7, true), (2.1, false)] {
+            assert_eq!(hits_with(&v, &lying, Vec3::new(0.0, 0.6, z)), hit, "{z}");
+        }
+        assert!(!hits_with(&v, &lying, Vec3::Y * 1.4), "wo sie stünde");
     }
 
     /// Es zählt die gezeichnete Kapsel, nicht eine stehende.
@@ -397,7 +441,16 @@ mod tests {
         let behind = at(3, [-3.0, 0.0, 0.0]);
         let pick = |agents: &[&AgentVisual], range| {
             let scene = scene(agents.iter().map(|&v| v.clone()).collect());
-            pick(eye, Dir3::X, range, &scene, &cut(None), &default()).map(|id| id.0)
+            pick(
+                eye,
+                Dir3::X,
+                range,
+                &scene,
+                &cut(None),
+                &default(),
+                &default(),
+            )
+            .map(|id| id.0)
         };
         assert_eq!(pick(&[&beside, &behind], CURSOR_RANGE), Some(1));
         assert_eq!(pick(&[&beside, &exact], CURSOR_RANGE), Some(2));
@@ -434,7 +487,15 @@ mod tests {
                 ..default()
             };
             let scene = scene(vec![at(1, [60.0, 0.0, z])]);
-            let found = pick(eye, Dir3::X, CURSOR_RANGE, &scene, &cut(None), &walls);
+            let found = pick(
+                eye,
+                Dir3::X,
+                CURSOR_RANGE,
+                &scene,
+                &cut(None),
+                &walls,
+                &default(),
+            );
             assert_eq!(found, Some(AgentId(1)), "{z}");
         }
     }
@@ -463,7 +524,7 @@ mod tests {
         let pick = |eye: Vec3, agents: &[&AgentVisual], cut: &ViewCut| {
             let scene = scene(agents.iter().map(|&v| v.clone()).collect());
             let dir = Dir3::new(chest - eye).unwrap();
-            pick(eye, dir, CURSOR_RANGE, &scene, cut, walls).map(|id| id.0)
+            pick(eye, dir, CURSOR_RANGE, &scene, cut, walls, &default()).map(|id| id.0)
         };
         let shown = cut(Some(1));
         assert_eq!(pick(street, &[&inside], &shown), None, "durch die Wand");
