@@ -1,7 +1,7 @@
 //! Welche Clips eine Figur bei einer Tätigkeit zeigt und wo sie dabei steht.
 //!
 //! Die Tabelle [`ACTS`] ordnet jedem Animations-Tag des Contents eine [`Motion`] zu,
-//! [`play`] macht daraus Clip und Zeit. Ergibt sich dabei nichts (`None`), zeigt die Figur,
+//! [`advance`] macht daraus Clip und Zeit. Ergibt sich dabei nichts (`None`), zeigt die Figur,
 //! was [`super::pose`] ohne Tätigkeit zeigt: Sitzen und Liegen am Platz
 //! ([`super::seats`]), sonst Stehen mit `Idle_Loop`.
 //!
@@ -18,12 +18,17 @@
 //! | ab 20× | feste Posen, keine Gesten |
 //! | Aufnahme | nur aus Tick, ID und Tätigkeit, wie bei 1× |
 //!
+//! **Die Uhr beginnt, wenn man die Tätigkeit zum ersten Mal sieht,** nicht mit
+//! `started_at`: Wer noch zum Slot geht, während sie schon läuft, holt die erste Geste dort
+//! nach. An der Kasse fiele sie sonst ganz in den Weg. Aufnahmen und wer mittendrin in die
+//! Szene kommt, kennen die Ankunft nicht und rechnen ab `started_at`.
+//!
 //! Fehlt ein Clip, weil die Figuren von einem älteren Bau stammen, steht die Figur dabei;
 //! [`missing`] sagt es beim Start.
 //!
 //! Vorläufig, Frage an Peter: `Interact` als Notbehelf am Herd, am Wasserhahn und an der
 //! Kasse, die Clips zum Suchen von Pfand und dass bei Gegenständen in der Hand nichts zu
-//! sehen ist.
+//! sehen ist. Ebenso, dass Gesten erst am Slot beginnen.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -243,22 +248,6 @@ pub fn missing(lengths: &Lengths, file: &str) -> Option<String> {
     })
 }
 
-/// Uhr einer laufenden Tätigkeit. Bei 1× und 5× läuft sie in Echtzeit, in Pause und ab 20×
-/// steht sie; so springt beim Wechsel der Stufe nichts.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Clock {
-    started_at: SimTime,
-    /// Echtsekunden seit dem Beginn.
-    seconds: f64,
-    /// So lange dauert die Tätigkeit nach Plan, wenn die Stufe bleibt (Echtsekunden).
-    /// Ändert sich nur mit der Stufe und dem geplanten Ende: Je Bild neu gerechnet,
-    /// schwankte es, und eine Geste, die gerade so passt, bräche ab.
-    planned: f64,
-    scale: TimeScale,
-    /// Die Simulation kann es vorziehen.
-    ends_at: SimTime,
-}
-
 /// Ticks je Echtsekunde; `None`, wenn es kein Tempo gibt.
 fn rate(now: &Now) -> Option<f64> {
     let ticks = match (now.held, now.scale) {
@@ -268,40 +257,6 @@ fn rate(now: &Now) -> Option<f64> {
         (false, scale) => scale.ticks_per_real_second(),
     };
     ticks.map(f64::from)
-}
-
-impl Clock {
-    /// Die Uhr in diesem Bild. `last` ist die aus dem letzten, wenn es eine gab; eine
-    /// andere Tätigkeit beginnt von vorn. Wer mittendrin erscheint, ist so weit, wie er es
-    /// mit dieser Stufe von Anfang an wäre.
-    pub fn next(last: Option<&Self>, now: &Now, action: &VisualAction) -> Self {
-        let started_at = action.started_at;
-        let same = last.filter(|l| !now.held && l.started_at == started_at);
-        let seconds = match same {
-            Some(last) if now.paused || now.is_still() => last.seconds,
-            Some(last) => last.seconds + f64::from(now.seconds),
-            None => {
-                // Die Szene liegt bis zu einen Tick hinter der Simulation.
-                let ticks = (now.t - started_at.ticks() as f64).max(0.0);
-                rate(now).map_or(0.0, |rate| ticks / rate)
-            }
-        };
-        let planned = match same {
-            Some(l) if (l.scale, l.ends_at) == (now.scale, action.ends_at) => l.planned,
-            _ => {
-                let from = now.t.max(started_at.ticks() as f64);
-                let left = (action.ends_at.ticks() as f64 - from).max(0.0);
-                seconds + rate(now).map_or(0.0, |rate| left / rate)
-            }
-        };
-        Self {
-            started_at,
-            seconds,
-            planned,
-            scale: now.scale,
-            ends_at: action.ends_at,
-        }
-    }
 }
 
 /// Ein Clip an der Stelle `seconds`.
@@ -314,66 +269,156 @@ pub struct Play {
     pub fixed: bool,
 }
 
+/// Eine Geste und die Pause danach. Ihr Tempo steht mit dem Beginn fest: Würde es mit der
+/// Stufe neu gerechnet, spränge sie mittendrin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gesture {
+    /// Beginn auf der Uhr der Tätigkeit.
+    begun: f64,
+    /// Sekunden im Clip je Echtsekunde.
+    speed: f64,
+    /// Dauer in Echtsekunden; 0, wenn keine passte.
+    took: f64,
+}
+
+impl Gesture {
+    /// Die erste einer Tätigkeit, die noch `left` Echtsekunden dauert: notfalls schneller.
+    /// Ist die Zeit selbst dafür zu kurz, bricht sie am Ende ab. Bei 1× blendet sie dann
+    /// aus, bei 5× wäre es ein Zucken, dort fängt sie nicht an.
+    fn first(length: f64, left: f64, now: &Now) -> Self {
+        let speed = (length / left).clamp(1.0, MAX_SPEED);
+        let cut = length > left * MAX_SPEED;
+        let twitch = cut && now.scale == TimeScale::X5 && !now.held;
+        Self {
+            begun: 0.0,
+            speed,
+            took: if twitch { 0.0 } else { length / speed },
+        }
+    }
+
+    /// Jede weitere beginnt nur, wenn sie auch fertig wird.
+    fn later(length: f64, begun: f64, left: f64) -> Self {
+        Self {
+            begun,
+            speed: 1.0,
+            took: if length <= left { length } else { 0.0 },
+        }
+    }
+
+    /// Stelle im Clip, `None` in der Pause danach.
+    fn at(&self, seconds: f64) -> Option<f64> {
+        let into = seconds - self.begun;
+        (into < self.took).then_some(into * self.speed)
+    }
+}
+
+/// Stand eines Bewohners von Bild zu Bild, auch ohne Tätigkeit: Nur so ist klar, ob er
+/// gerade am Slot ankommt oder mittendrin erscheint. Wer aus der Szene fällt, verliert ihn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    /// Was zu sehen ist. `None`: Es gilt, was der Bewohner ohne Tätigkeit zeigte, also sein
+    /// Platz oder `Idle_Loop`.
+    pub play: Option<Play>,
+    /// Die Tätigkeit; `None` ohne.
+    started_at: Option<SimTime>,
+    /// Echtsekunden, seit man sie sieht. In der Pause und ab 20× steht die Uhr.
+    seconds: f64,
+    gesture: Option<Gesture>,
+}
+
+impl State {
+    /// Die Stelle in der Geste `length`; dabei beginnt die nächste, wenn es so weit ist.
+    fn gesture(&mut self, agent: AgentId, length: f64, left: f64, now: &Now) -> Option<f64> {
+        if now.is_still() && !now.held {
+            // Danach beginnt nach einer Pause eine neue, statt mittendrin einzusetzen.
+            if let Some(running) = &mut self.gesture {
+                (running.begun, running.took) = (self.seconds, 0.0);
+            }
+            return None;
+        }
+        // Wer mittendrin erscheint, hat die erste schon hinter sich.
+        let mut gesture = self
+            .gesture
+            .unwrap_or_else(|| Gesture::first(length, self.seconds + left, now));
+        let every = gesture.took + PAUSE_SECONDS + PAUSE_SPREAD * share(agent, 2);
+        let rounds = ((self.seconds - gesture.begun) / every).floor();
+        if rounds >= 1.0 {
+            let begun = gesture.begun + rounds * every;
+            gesture = Gesture::later(length, begun, self.seconds + left - begun);
+        }
+        self.gesture = Some(gesture);
+        gesture.at(self.seconds)
+    }
+}
+
 /// Fester Bruchteil `[0, 1)` je Bewohner.
 fn share(agent: AgentId, what: u64) -> f64 {
     splitmix64((u64::from(agent.raw()) ^ SALT).wrapping_add(what << 32)) as f64 / 2_f64.powi(64)
 }
 
-/// Clip und Zeit einer Tätigkeit in diesem Bild. `None`: Es gilt, was der Bewohner ohne sie
-/// zeigte, also sein Platz oder `Idle_Loop`.
-pub fn play(
-    agent: AgentId,
-    action: &VisualAction,
-    clock: &Clock,
+/// Der nächste Stand eines Bewohners; `last` fehlt, wenn er gerade erst erscheint. Dann ist
+/// er so weit, wie er es mit dieser Stufe von Anfang an wäre. Was zu sehen ist, steht in
+/// [`State::play`].
+pub fn advance(
+    last: Option<&State>,
     now: &Now,
+    agent: AgentId,
+    action: Option<&VisualAction>,
     lengths: &Lengths,
-) -> Option<Play> {
+) -> State {
+    let last = last.filter(|_| !now.held);
+    if let Some(last) = last.filter(|_| now.paused) {
+        let play = last.play.map(|p| Play { fixed: true, ..p });
+        return State { play, ..*last };
+    }
+    let Some(action) = action else {
+        return State::default();
+    };
+    let started_at = Some(action.started_at);
+    // Die Szene liegt bis zu einen Tick hinter der Simulation.
+    let start = action.started_at.ticks() as f64;
+    let t = now.t.max(start);
+    let real = |ticks: f64| rate(now).map_or(0.0, |rate| ticks / rate);
+    let mut state = match last {
+        Some(last) if last.started_at == started_at => *last,
+        Some(_) => State::default(),
+        None => State {
+            seconds: real(t - start),
+            ..State::default()
+        },
+    };
+    if state.started_at == started_at && !now.is_still() {
+        state.seconds += f64::from(now.seconds);
+    }
+    state.started_at = started_at;
+
     let shown = |clip, seconds: f64| Play {
         clip,
         seconds: seconds as f32,
         fixed: now.paused || now.held || now.is_still(),
     };
+    let seconds = state.seconds;
     let rest = |clip: Clip| {
         let length = lengths.of(clip)?;
         // Versetzt, sonst bewegten sich Wartende im Takt.
-        let cycle = clock.seconds / length + share(agent, 0);
+        let cycle = seconds / length + share(agent, 0);
         Some(shown(clip, cycle.rem_euclid(1.0) * length))
     };
-    let (gesture, between) = match motion(action) {
-        Motion::Seat | Motion::Stand => return None,
-        Motion::Loop(clip) => return rest(clip),
-        Motion::Wait if share(agent, 1) < 0.5 => return rest(Clip::FoldArms),
-        Motion::Wait => return rest(Clip::Phone),
-        Motion::Gesture(gesture, between) => (gesture, between),
+    state.play = match motion(action) {
+        Motion::Seat | Motion::Stand => None,
+        Motion::Loop(clip) => rest(clip),
+        Motion::Wait if share(agent, 1) < 0.5 => rest(Clip::FoldArms),
+        Motion::Wait => rest(Clip::Phone),
+        Motion::Gesture(clip, between) => {
+            let left = real((action.ends_at.ticks() as f64 - t).max(0.0));
+            let length = lengths.of(clip);
+            match length.and_then(|length| state.gesture(agent, length, left, now)) {
+                Some(seconds) => Some(shown(clip, seconds)),
+                None => between.and_then(rest),
+            }
+        }
     };
-    let length = lengths.of(gesture);
-    match length.and_then(|length| gesture_at(agent, length, clock, now)) {
-        Some(seconds) => Some(shown(gesture, seconds)),
-        None => between.and_then(rest),
-    }
-}
-
-/// Stelle in einer Geste der Länge `length`, `None` in den Pausen und wenn keine passt.
-fn gesture_at(agent: AgentId, length: f64, clock: &Clock, now: &Now) -> Option<f64> {
-    if now.is_still() && !now.held {
-        return None;
-    }
-    let speed = (length / clock.planned).clamp(1.0, MAX_SPEED);
-    // Ist die Zeit selbst dafür zu kurz, bricht die Geste ab. Bei 1× blendet sie dann aus,
-    // bei 5× wäre es ein Zucken.
-    let cut = length > clock.planned * MAX_SPEED;
-    if cut && now.scale == TimeScale::X5 && !now.held {
-        return None;
-    }
-    let took = length / speed;
-    let every = took + PAUSE_SECONDS + PAUSE_SPREAD * share(agent, 2);
-    let start = (clock.seconds / every).floor() * every;
-    // Nach der ersten beginnt nur noch eine, die auch fertig wird.
-    if start > 0.0 && start + took > clock.planned {
-        return None;
-    }
-    let into = clock.seconds - start;
-    (into < took).then_some(into * speed)
+    state
 }
 
 #[cfg(test)]

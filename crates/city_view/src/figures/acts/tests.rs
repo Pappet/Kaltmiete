@@ -6,7 +6,9 @@ use city_content::Registry;
 use city_graybox::Furnishing;
 use city_nav::{NavBackend, NavSettings};
 use city_nav_grid::{GridBackend, GridView};
-use city_scene::{agent_visuals, scene_time};
+use city_scene::{Posture, agent_visuals, scene_time};
+use city_sim::SimWorld;
+use city_sim::population::object_id;
 use city_sim::scheduler::AgentIndex;
 
 use super::super::read::{Clips, tests::clips};
@@ -65,7 +67,7 @@ struct Film {
     agent: AgentId,
     action: VisualAction,
     now: Now,
-    clock: Option<Clock>,
+    state: Option<State>,
     lengths: Lengths,
 }
 
@@ -75,18 +77,31 @@ impl Film {
             agent: AgentId(7),
             action: action(tag, seconds),
             now: now(scale),
-            clock: None,
+            state: None,
             lengths: lengths(),
         }
     }
 
     fn frame(&mut self) -> Option<Play> {
-        if self.clock.is_some() && !self.now.paused {
+        if self.state.is_some() && !self.now.paused {
             self.now.t += rate(&self.now).unwrap() / HZ;
         }
-        let clock = Clock::next(self.clock.as_ref(), &self.now, &self.action);
-        self.clock = Some(clock);
-        play(self.agent, &self.action, &clock, &self.now, &self.lengths)
+        self.show(true)
+    }
+
+    /// Dasselbe Bild, ohne dass Zeit vergeht; `acts`, ob die Szene die Tätigkeit meldet.
+    fn show(&mut self, acts: bool) -> Option<Play> {
+        let action = acts.then_some(&self.action);
+        let last = self.state.as_ref();
+        let state = advance(last, &self.now, self.agent, action, &self.lengths);
+        self.state = Some(state);
+        state.play
+    }
+
+    /// War schon da und kommt erst jetzt am Slot an, `ticks` nach dem Beginn.
+    fn arrive(&mut self, ticks: u64) {
+        self.show(false);
+        self.now.t += ticks as f64;
     }
 
     /// Alle Bilder bis zum geplanten Ende.
@@ -94,7 +109,7 @@ impl Film {
         let end = self.action.ends_at.ticks() as f64;
         let step = rate(&self.now).unwrap() / HZ;
         let mut out = Vec::new();
-        while self.clock.is_none() || self.now.t + step < end {
+        while self.state.is_none() || self.now.t + step < end {
             out.push(self.frame());
         }
         out
@@ -137,13 +152,49 @@ fn jeder_tag_steht_in_der_tabelle() {
         for agent in 0..20 {
             for tenth in 0..200 {
                 let (action, now) = (action(tag, 20.0), held(f64::from(tenth) / 10.0));
-                let clock = Clock::next(None, &now, &action);
-                let shown = play(AgentId(agent), &action, &clock, &now, &lengths());
-                used.extend(shown.map(|p| p.clip));
+                let state = advance(None, &now, AgentId(agent), Some(&action), &lengths());
+                used.extend(state.play.map(|p| p.clip));
             }
         }
     }
     assert_eq!(used, BTreeSet::from(Clip::ALL));
+}
+
+/// Welche Clips zu welchem Tag zu sehen sind, wie in Notiz 0054.
+#[test]
+fn clips_je_tag() {
+    use Clip::*;
+    let table: [(&str, &[Clip]); 20] = [
+        ("sleep_lie", &[]),
+        ("sit_relax", &[]),
+        ("toilet_sit", &[]),
+        ("shower_stand", &[]),
+        ("work_abstract", &[]),
+        ("sit_watch", &[FoldArms]),
+        ("repair", &[Kneel]),
+        ("search_ground", &[Kneel]),
+        ("search_bin", &[PickUp]),
+        ("pick_up", &[PickUp]),
+        ("put_down", &[PickUp]),
+        ("eat_stand", &[Consume]),
+        ("drink_stand", &[Consume]),
+        ("drink", &[Consume]),
+        ("stand_wait", &[FoldArms, Phone]),
+        ("counter_serve", &[Interact, Talk]),
+        ("counter_buy", &[Interact, Talk]),
+        ("cook_stand", &[Interact]),
+        ("oven_bake", &[Interact]),
+        ("wash_stand", &[Interact]),
+    ];
+    for (tag, want) in table {
+        let mut shown = BTreeSet::new();
+        for agent in 0..20 {
+            let mut film = Film::new(tag, 20.0, TimeScale::X1);
+            film.agent = AgentId(agent);
+            shown.extend(film.run().into_iter().flatten().map(|p| p.clip));
+        }
+        assert_eq!(shown, want.iter().copied().collect(), "{tag}");
+    }
 }
 
 /// Dieselben Clips, die das Bauskript überträgt.
@@ -275,6 +326,69 @@ fn handwerker_kniet_neben_dem_bett() {
     assert_eq!(site("repair", SlotPose::Stand), Site::Slot);
 }
 
+/// Ein Bett geht kaputt und wird repariert. Die Szene zeigt den Handwerker dabei liegend auf
+/// dem Bett, die Zuordnung kniend davor. Danach geht sein Körper vom Bett herunter, über die
+/// Stelle, an der er kniet, und die Szene meldet auf diesem Stück keine Tätigkeit mehr: Der
+/// Anschluss muss die Figur so lange dort halten.
+#[test]
+fn reparatur_am_bett_in_mini() {
+    let args = crate::args::parse(std::iter::empty()).unwrap();
+    let (content, mut sim, _) = crate::load(&args, SimTime::at(0, 6, 0)).unwrap();
+    let furnishing = furnished(&content.registry);
+    let mut beds = furnishing.placements.iter();
+    let bed = beds.find(|p| p.object == "b_flat_3_bed_1").unwrap();
+    assert!(sim.fail_object_for_test(object_id("mini", &bed.object)));
+    let see = |sim: &SimWorld| {
+        let t = scene_time(sim.now(), 0.0);
+        agent_visuals(sim, &content.registry, "mini", &content.layout, t)
+    };
+    let slot = &bed.slots[0];
+    let worker = loop {
+        assert!(sim.now() < SimTime::at(5, 0, 0), "niemand repariert");
+        sim.run_until(sim.now() + 600, true);
+        let repairs = |a: &VisualAction| {
+            a.tag == "repair" && a.object_type.as_deref() == Some("bed") && a.slot == slot.slot
+        };
+        let mut found = see(&sim).into_iter();
+        if let Some(v) = found.find(|v| v.action.as_ref().is_some_and(repairs)) {
+            break v;
+        }
+    };
+    let action = worker.action.as_ref().unwrap();
+    assert!(matches!(worker.posture, Posture::Lying { .. }));
+    assert_eq!(site(&action.tag, slot.pose), Site::Access);
+    let mut now = now(TimeScale::X1);
+    now.t = scene_time(sim.now(), 0.0);
+    let state = advance(None, &now, worker.agent, Some(action), &lengths());
+    assert_eq!(state.play.unwrap().clip, Clip::Kneel);
+
+    sim.set_full_for_test(worker.agent).unwrap();
+    sim.run_until(action.ends_at, true);
+    let (foot, _) = beside(bed, slot).unwrap();
+    let mut on_bed = 0;
+    loop {
+        sim.run_until(sim.now() + 1, true);
+        let v = see(&sim).into_iter().find(|v| v.agent == worker.agent);
+        let v = v.unwrap();
+        if v.walked.is_none() {
+            assert_eq!(on_bed, 0);
+            continue;
+        }
+        assert_eq!(v.action, None);
+        let at = Vec3::new(v.position.x, v.position.y, v.position.z);
+        if at.distance(foot) < 0.1 {
+            break;
+        }
+        on_bed += 1;
+        assert!(
+            on_bed < 30,
+            "kommt nicht am Zugangspunkt vorbei: {at} {foot}"
+        );
+    }
+    // 1,3 m in weniger als einer halben Sekunde.
+    assert!((10..16).contains(&on_bed), "{on_bed} Ticks");
+}
+
 /// Schleifen laufen bei 1× und 5× in Echtzeit, ohne Sprung am Ende des Clips.
 #[test]
 fn schleifen_in_echtzeit() {
@@ -404,20 +518,22 @@ fn vorgezogenes_ende() {
 /// Die Szene liefert, was die Zuordnung annimmt. Kein Tag ist unbekannt, und genau
 /// Gegenstände haben kein Möbel.
 ///
-/// Eine Interaktion kann schon laufen, während der Körper noch zum Slot geht. Dann fehlt
-/// der Anfang der ersten Geste. Beim Greifen ins Regal kommt das nicht vor, dort bliebe
-/// sonst kaum etwas übrig.
+/// Eine Interaktion kann schon laufen, während der Körper noch zum Slot geht. An der Kasse
+/// ist trotzdem eine ganze Geste zu sehen. Beim Greifen ins Regal kommt das nicht vor, dort
+/// bliebe sonst kaum etwas übrig.
 #[test]
 fn ein_tag_in_mini() {
     let (mut items, mut unknown) = (0, Unknown::default());
-    let mut late: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut late: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    // Je Kauf die Stellen in `Interact`.
+    let mut paid: BTreeMap<(AgentId, SimTime), Vec<f32>> = BTreeMap::new();
     for (start, hours, step, full) in [
         (SimTime::at(1, 6, 30), 1, 1, true),
         (SimTime::at(1, 6, 0), 10, 4, false),
     ] {
         let args = crate::args::parse(std::iter::empty()).unwrap();
         let (content, mut sim, _) = crate::load(&args, start).unwrap();
-        let mut clocks: BTreeMap<AgentId, Clock> = BTreeMap::new();
+        let mut states: BTreeMap<AgentId, State> = BTreeMap::new();
         for _ in 0..hours * SimTime::TICKS_PER_HOUR / step {
             if full {
                 let index = sim.world().resource::<AgentIndex>();
@@ -429,31 +545,45 @@ fn ein_tag_in_mini() {
             sim.run_until(to, true);
             let mut now = now(TimeScale::X1);
             (now.t, now.seconds) = (scene_time(to, 0.0), step as f32 / 30.0);
-            let before = std::mem::take(&mut clocks);
+            let before = std::mem::take(&mut states);
             for v in agent_visuals(&sim, &content.registry, "mini", &content.layout, now.t) {
+                let last = before.get(&v.agent);
+                let state = advance(last, &now, v.agent, v.action.as_ref(), &lengths());
+                states.insert(v.agent, state);
                 let Some(action) = &v.action else {
                     continue;
                 };
                 assert_eq!(unknown.note(&action.tag), None, "{}", v.label);
                 assert_eq!(action.object_type.is_none(), action.slot.is_empty());
                 items += usize::from(action.object_type.is_none());
-                let last = before.get(&v.agent);
-                let clock = Clock::next(last, &now, action);
-                let new = last.is_none_or(|l| l.started_at != action.started_at);
-                if full && new && matches!(motion(action), Motion::Gesture(..)) {
-                    let list = late.entry(action.tag.clone()).or_default();
-                    list.push(clock.seconds);
+                // Was vorher schon lief, sagt nichts über die Ankunft.
+                if !full || action.started_at < start {
+                    continue;
                 }
-                clocks.insert(v.agent, clock);
+                if last.is_none_or(|l| l.started_at != state.started_at) {
+                    let ticks = to - action.started_at;
+                    late.entry(action.tag.clone()).or_default().push(ticks);
+                }
+                if action.tag == "counter_buy" {
+                    let times = paid.entry((v.agent, action.started_at)).or_default();
+                    let shown = state.play.filter(|p| p.clip == Clip::Interact);
+                    times.extend(shown.map(|p| p.seconds));
+                }
             }
         }
     }
     assert!(items > 0);
     for (tag, late) in &late {
-        let most = late.iter().copied().fold(0.0, f64::max);
-        println!("{tag}: {} mal, höchstens {most:.2} s zu spät", late.len());
+        let most = late.iter().max().unwrap();
+        println!("{tag}: {} mal, höchstens {most} Ticks zu spät", late.len());
     }
-    assert!(late["pick_up"].iter().all(|s| *s < 0.1), "{late:?}");
+    assert!(late["pick_up"].iter().all(|ticks| *ticks <= 3), "{late:?}");
+    assert!(late["counter_buy"].iter().all(|ticks| *ticks > 30));
+    assert!(paid.len() >= 4);
+    for (who, times) in &paid {
+        let whole = times.iter().any(|s| *s < 0.05) && times.iter().any(|s| *s > 0.95);
+        assert!(whole, "{who:?}: {times:?}");
+    }
 }
 
 /// Pause und Zeitraffer halten die Uhr an; danach geht es an derselben Stelle weiter.
@@ -494,6 +624,108 @@ fn pause_und_zeitraffer() {
     assert!((step - 1.0 / 60.0).abs() < 1e-4 && !after.fixed);
 }
 
+/// In der Pause ändert auch eine andere Stufe nichts, weder an einer Geste noch zwischen
+/// zweien. Danach geht es dort weiter.
+#[test]
+fn stufe_in_der_pause_aendert_nichts() {
+    for (tag, seconds) in [("pick_up", 2.0), ("cook_stand", 20.0), ("counter_buy", 5.0)] {
+        for frames in [30, 100] {
+            for scale in [TimeScale::X5, TimeScale::X20, TimeScale::Headless] {
+                let mut film = Film::new(tag, seconds, TimeScale::X1);
+                let before = (0..frames).map(|_| film.frame()).last().unwrap();
+                film.now.paused = true;
+                for scale in [scale, TimeScale::X1, scale] {
+                    film.now.scale = scale;
+                    let shown = film.frame();
+                    assert!(shown.is_none_or(|p| p.fixed));
+                    let at = |p: Option<Play>| p.map(|p| (p.clip, p.seconds));
+                    assert_eq!(at(shown), at(before), "{tag} {frames} {scale:?}");
+                }
+                (film.now.paused, film.now.scale) = (false, TimeScale::X1);
+                if let (Some(before), Some(after)) = (before, film.frame()) {
+                    let step = after.seconds - before.seconds;
+                    assert!((step - 1.0 / 60.0).abs() < 1e-4, "{tag}: {step}");
+                }
+            }
+        }
+    }
+}
+
+/// Zwischen 1× und 5× läuft eine Geste ohne Sprung in ihrem Tempo weiter, und keine setzt
+/// mittendrin ein. Nach dem Zeitraffer beginnt eine neue.
+#[test]
+fn stufenwechsel_ohne_sprung() {
+    // Bei 1,5 s Dauer ist sie auf das Doppelte beschleunigt.
+    for (tag, seconds, length, speed) in [
+        ("pick_up", 4.0, 2.0, 1.0),
+        ("pick_up", 1.5, 3.0, 2.0),
+        ("cook_stand", 30.0, 1.0, 1.0),
+    ] {
+        for (from, to) in [
+            (TimeScale::X1, TimeScale::X5),
+            (TimeScale::X5, TimeScale::X1),
+        ] {
+            for frames in 1..60 {
+                let mut film = Film::new(tag, seconds, from);
+                film.lengths = Lengths::new([("PickUp_Table", length), ("Interact", length)]);
+                let mut last = (0..frames).map(|_| film.frame()).last().unwrap();
+                film.now.scale = to;
+                while film.now.t < film.action.ends_at.ticks() as f64 {
+                    let shown = film.frame();
+                    match (last, shown) {
+                        (Some(last), Some(shown)) => {
+                            let step = f64::from(shown.seconds - last.seconds);
+                            let ok = (step - speed / HZ).abs() < 1e-3;
+                            assert!(ok, "{tag} {from:?} Bild {frames}: {step}");
+                        }
+                        (None, Some(shown)) => assert!(shown.seconds < 0.04, "{shown:?}"),
+                        (Some(last), None) => assert!(last.seconds > length - 0.05),
+                        (None, None) => {}
+                    }
+                    last = shown;
+                }
+            }
+        }
+    }
+
+    let mut film = Film::new("cook_stand", 100.0, TimeScale::X1);
+    let before = (0..30).map(|_| film.frame()).last().unwrap();
+    assert!(before.is_some());
+    film.now.scale = TimeScale::X20;
+    assert_eq!(film.frame(), None);
+    film.now.scale = TimeScale::X1;
+    let film: Vec<_> = (0..300).map(|_| film.frame()).collect();
+    let runs = gestures(&film, Clip::Interact);
+    assert!((85..=211).contains(&runs[0].0), "{}", runs[0].0);
+    assert!(runs[0].1[0] < 0.02 && runs[0].1.len() >= 59);
+}
+
+/// Mit `--x1 60` vergehen doppelt so viele Ticks je Echtsekunde. Die Gesten bleiben gleich
+/// schnell, es passen nur weniger hinein.
+#[test]
+fn vergleichstempo() {
+    let film = |tag, seconds| {
+        let mut film = Film::new(tag, seconds, TimeScale::X1);
+        film.now.x1 = 60;
+        film
+    };
+    let shown = film("cook_stand", 20.0).run();
+    assert!((595..=600).contains(&shown.len()), "{}", shown.len());
+    let runs = gestures(&shown, Clip::Interact);
+    assert!(
+        runs.iter()
+            .all(|(_, times)| (59..=61).contains(&times.len()))
+    );
+    // Von 2 s bleibt eine, der Clip dauert 1,5 s.
+    let shown = film("pick_up", 2.0).run();
+    let times = &gestures(&shown, Clip::PickUp)[0].1;
+    assert!((f64::from(times[1] - times[0]) - 1.5 / HZ).abs() < 1e-3);
+    // Wer mittendrin erscheint, rechnet mit demselben Tempo.
+    let mut film = film("cook_stand", 20.0);
+    film.now.t += 30.0;
+    assert_eq!(film.show(true).unwrap().seconds, 0.5);
+}
+
 /// Ab 20× keine Gesten, nur was dazwischen zu sehen ist.
 #[test]
 fn feste_posen_ab_20x() {
@@ -507,14 +739,11 @@ fn feste_posen_ab_20x() {
             let mut film = Film::new(tag, 600.0, scale);
             film.now.t += 100.0;
             let mut shown = BTreeSet::new();
-            let mut clock = None;
             for _ in 0..50 {
                 film.now.t += 10.0;
-                let next = Clock::next(clock.as_ref(), &film.now, &film.action);
-                let play = play(film.agent, &film.action, &next, &film.now, &film.lengths);
+                let play = film.show(true);
                 assert!(play.is_none_or(|p| p.fixed));
                 shown.insert(play.map(|p| (p.clip, p.seconds.to_bits())));
-                clock = Some(next);
             }
             assert_eq!(shown.len(), 1, "{tag} bewegt sich");
             assert_eq!(shown.pop_first().unwrap().map(|(c, _)| c), want, "{tag}");
@@ -526,43 +755,39 @@ fn feste_posen_ab_20x() {
 /// und zeigen dasselbe wie das laufende Spiel bei 1×.
 #[test]
 fn aufnahmen_sind_wiederholbar() {
-    for tag in [
-        "repair",
-        "cook_stand",
-        "counter_serve",
-        "pick_up",
-        "stand_wait",
+    for (tag, seconds) in [
+        ("repair", 12.0),
+        ("cook_stand", 12.0),
+        ("counter_serve", 12.0),
+        ("pick_up", 12.0),
+        // Bei 5× passte sie nicht.
+        ("pick_up", 0.7),
+        ("stand_wait", 12.0),
     ] {
-        let mut film = Film::new(tag, 12.0, TimeScale::X1);
-        for _ in 0..700 {
+        let mut film = Film::new(tag, seconds, TimeScale::X1);
+        for _ in 0..(seconds * HZ) as u32 - 20 {
             let live = film.frame();
             let mut still = Now {
                 held: true,
                 ..film.now
             };
-            let old = Clock::next(None, &held(9.0), &film.action);
             let mut shots = Vec::new();
             for (scale, x1, last) in [
                 (TimeScale::X1, 30, None),
-                (TimeScale::X20, 30, Some(&old)),
-                (TimeScale::Headless, 60, Some(&old)),
+                (TimeScale::X5, 30, film.state.as_ref()),
+                (TimeScale::X20, 30, film.state.as_ref()),
+                (TimeScale::Headless, 60, film.state.as_ref()),
             ] {
                 (still.scale, still.x1) = (scale, x1);
-                let clock = Clock::next(last, &still, &film.action);
-                shots.push(play(
-                    film.agent,
-                    &film.action,
-                    &clock,
-                    &still,
-                    &film.lengths,
-                ));
+                let action = Some(&film.action);
+                shots.push(advance(last, &still, film.agent, action, &film.lengths).play);
             }
             assert!(shots.iter().all(|s| *s == shots[0]), "{tag}: {shots:?}");
             assert!(shots[0].is_none_or(|s| s.fixed));
+            assert_eq!(live.map(|p| p.clip), shots[0].map(|p| p.clip), "{tag}");
             if let (Some(live), Some(shot)) = (live, shots[0]) {
                 let length = film.lengths.of(shot.clip).unwrap() as f32;
                 let apart = (live.seconds - shot.seconds).rem_euclid(length);
-                assert_eq!(live.clip, shot.clip);
                 assert!(apart.min(length - apart) < 1e-3, "{tag}: {live:?} {shot:?}");
             }
         }
@@ -580,13 +805,8 @@ fn warten_je_bewohner() {
         let shown: Vec<Clip> = film.run().iter().map(|p| p.unwrap().clip).collect();
         assert!(shown.iter().all(|c| *c == shown[0]));
         *count.entry(shown[0]).or_insert(0) += 1;
-        let first = play(
-            film.agent,
-            &film.action,
-            &Clock::next(None, &now(TimeScale::X1), &film.action),
-            &now(TimeScale::X1),
-            &film.lengths,
-        );
+        (film.state, film.now.t) = (None, START as f64);
+        let first = film.frame();
         starts.insert(first.unwrap().seconds.to_bits());
     }
     let count: Vec<_> = count.into_iter().collect();
@@ -603,18 +823,50 @@ fn warten_je_bewohner() {
 fn neue_taetigkeit_beginnt_von_vorn() {
     let mut film = Film::new("cook_stand", 8.0, TimeScale::X1);
     film.run();
-    let last = film.clock.unwrap();
-    let mut next = film.action.clone();
-    (next.started_at, next.ends_at) = (next.ends_at, next.ends_at + 240);
-    film.now.t = next.started_at.ticks() as f64;
-    let clock = Clock::next(Some(&last), &film.now, &next);
-    assert_eq!((clock.seconds, clock.planned), (0.0, 8.0));
+    let ends = film.action.ends_at;
+    (film.action.started_at, film.action.ends_at) = (ends, ends + 240);
+    film.now.t = ends.ticks() as f64;
+    assert_eq!(film.show(true).unwrap().seconds, 0.0);
 
     film.now.t += 15.0;
-    let clock = Clock::next(None, &film.now, &next);
-    assert_eq!((clock.seconds, clock.planned), (0.5, 8.0));
-    let shown = play(film.agent, &next, &clock, &film.now, &film.lengths);
-    assert_eq!(shown.unwrap().seconds, 0.5);
+    film.state = None;
+    let shown = film.show(true).unwrap();
+    assert_eq!((shown.clip, shown.seconds), (Clip::Interact, 0.5));
+}
+
+/// An der Kasse läuft die Interaktion schon rund 47 Ticks, bis der Kunde dasteht. Er zeigt
+/// trotzdem bei jeder Dauer aus dem Content eine ganze Geste, und das sofort.
+#[test]
+fn wer_spaet_ankommt_zeigt_eine_ganze_geste() {
+    let duration = registry().interactions["checkout.pay"].duration.min_ticks();
+    assert_eq!(duration, 80);
+    for length in [1.0, 1.5, 2.0] {
+        for ticks in duration..=2 * duration + 20 {
+            for agent in 0..20 {
+                let mut film = Film::new("counter_buy", ticks as f64 / 30.0, TimeScale::X1);
+                film.agent = AgentId(agent);
+                film.lengths = Lengths::new([("Interact", length), ("Idle_Talking_Loop", 2.5)]);
+                film.arrive(47);
+                let shown = film.run();
+                let runs = gestures(&shown, Clip::Interact);
+                assert_eq!(runs[0].0, 0);
+                for (_, times) in runs {
+                    let whole = times[0] < 0.04 && *times.last().unwrap() > length - 0.07;
+                    assert!(whole, "{length} s, {ticks} Ticks: {times:?}");
+                }
+            }
+        }
+    }
+    // Beim Schnellerwerden zählt nur, was noch übrig ist: 33 Ticks für 1,5 s.
+    let mut film = Film::new("counter_buy", 80.0 / 30.0, TimeScale::X1);
+    film.lengths = Lengths::new([("Interact", 1.5)]);
+    film.arrive(47);
+    let (first, second) = (film.show(true).unwrap(), film.frame().unwrap());
+    let speed = f64::from(second.seconds - first.seconds) * HZ;
+    assert!((speed - 1.5 / 1.1).abs() < 1e-3, "{speed}");
+    // Aufnahmen kennen die Ankunft nicht, für sie ist die Geste nach 1,5 s vorbei.
+    film.now.held = true;
+    assert_eq!(film.show(true), None);
 }
 
 /// Vor dem Beginn, nach dem Ende und ohne Dauer kommt nichts Unsinniges heraus.
@@ -638,9 +890,8 @@ fn am_rand_der_zeit() {
                             ..now(scale)
                         };
                         now.t += at * 30.0;
-                        let clock = Clock::next(None, &now, &action);
-                        let shown = play(AgentId(3), &action, &clock, &now, &lengths());
-                        if let Some(shown) = shown {
+                        let state = advance(None, &now, AgentId(3), Some(&action), &lengths());
+                        if let Some(shown) = state.play {
                             let length = lengths().of(shown.clip).unwrap() as f32;
                             let ok = (0.0..=length).contains(&shown.seconds);
                             assert!(ok, "{tag} {seconds} {at} {scale:?}: {shown:?}");
