@@ -38,6 +38,7 @@ mod doors;
 mod focus;
 mod frames;
 mod furniture;
+mod glb;
 mod glide;
 mod graybox;
 mod hud;

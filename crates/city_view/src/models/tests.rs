@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::args;
 use crate::bridge::Content;
 use crate::furniture::Furniture;
+use crate::glb::pack;
 use crate::light::tests::town_with;
 use crate::walk_tests::registry;
 use city_core::{SimTime, TimeScale};
@@ -95,27 +96,6 @@ fn parts(blocks: &[Block]) -> (Value, Vec<u8>) {
         "buffers": [{ "byteLength": bin.len() }],
     });
     (json, bin)
-}
-
-fn pack(json: &Value, bin: &[u8]) -> Vec<u8> {
-    let pad = |mut data: Vec<u8>, with: u8| {
-        data.resize(data.len().next_multiple_of(4), with);
-        data
-    };
-    let chunks = [
-        (0x4E4F_534A_u32, pad(json.to_string().into_bytes(), b' ')),
-        (0x004E_4942, pad(bin.to_vec(), 0)),
-    ];
-    let len = 12 + chunks.iter().map(|(_, c)| 8 + c.len()).sum::<usize>();
-    let mut out = b"glTF".to_vec();
-    out.extend(2_u32.to_le_bytes());
-    out.extend((len as u32).to_le_bytes());
-    for (kind, data) in chunks {
-        out.extend((data.len() as u32).to_le_bytes());
-        out.extend(kind.to_le_bytes());
-        out.extend(data);
-    }
-    out
 }
 
 fn glb(blocks: &[Block]) -> Vec<u8> {
@@ -257,8 +237,8 @@ fn defekte_glbs() {
 
     type Break = fn(&mut Value, &mut Vec<u8>);
     let cases: [(&str, Break); 13] = [
-        // Daran bricht die Crate `gltf` mit einer Panik ab.
-        ("kein lesbares GLB", |j, _| {
+        // Daran bräche die Crate `gltf` mit einer Panik ab.
+        ("Positionen, die es nicht gibt", |j, _| {
             j["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(99);
         }),
         ("reichen über den Puffer", |j, _| {
