@@ -75,16 +75,41 @@ bleiben warm, die Nacht bleibt so dunkel, wie sie ist.
   bis zu 0,2 m vor der Fläche nach, und mit der Sonne im Rücken liegt dieser Punkt
   hinter der Kamera.
 
-### Lampen blenden über
+### Lampen blenden über und leuchten im Zeitraffer nach
 
 Eine Lampe braucht rund eine Viertelsekunde Echtzeit bis zwei Drittel. Bei 120×
 schaltete ein Treppenhaus sonst bis zu sechsmal je Sekunde an und aus. In Aufnahmen
 gilt der Zustand sofort.
 
-Gemessen über zwei Tage, Seed 1, 60 Bilder/s: Überblendet wird ein Treppenhaus höchstens
-dreimal je Sekunde um mehr als 20 % heller und wieder dunkler. Mit 2 880 Ticks je
-Sekunde (bis Notiz 0038) waren es viermal. Dreimal je Sekunde liegt an der Grenze, ab
-der Blitze schaden können (siehe „Max“), wenn auch nur in einem Teil des Bildes: Frage 3.
+Das Überblenden allein reichte bei 120× nicht: Ein Treppenhaus wurde trotzdem mehrmals je
+Sekunde hell und dunkel, und ab etwa drei Blitzen je Sekunde kann das schaden (siehe
+„Max“). Deshalb brennt eine Lampe bei 20× und 120× nach dem letzten Bewohner noch eine
+Echtsekunde weiter (`LAMP_HOLD`, Issue #196), wie an einem Zeitschalter. Zwischen zweimal
+Ausgehen liegt damit immer mehr als eine Sekunde. In jeder Sekunde gibt es also höchstens
+zwei Wechsel, egal wie die Bewohner gehen. Vorläufig, Frage 3.
+
+- Bei 120× ist eine Echtsekunde eine halbe Spielstunde. So lange bleibt es auch hell,
+  wenn jemand zu Bett geht oder ein Laden schließt.
+- Bei 1× und 5× ändert sich nichts. Beim Wechsel dorthin endet das Nachleuchten sofort.
+- Die Sekunde läuft auch in der Pause ab. Danach hängt das Bild wie in Aufnahmen nur vom
+  Tick ab. Die Regel in `city_scene::light` bleibt ohne Gedächtnis.
+
+Gemessen an der Textur über alle 64 Räume von `mini`. Ein Wechsel ist hier eine Änderung um
+mehr als 20 % in **eine** Richtung, einmal Aufblitzen zählt also zweimal. Angegeben sind
+die meisten Wechsel eines Raums in einer Echtsekunde und die Räume mit mehr als zwei:
+
+| Tempo | Seed | Spieltage | Bilder/s | vorher | nachher |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 120× | 1 | 7 | 60 | 9 (46 Räume) | 2 (0) |
+| 120× | 2 | 3 | 60 | 9 (44) | 2 (0) |
+| 120× | 3 | 3 | 60 | 9 (41) | 2 (0) |
+| 120× | 1 | 3 | 30 | 9 (38) | 2 (0) |
+| 120× | 1 | 2 | 144 | 9 (32) | 2 (0) |
+| 20× | 1 | 1 | 60 | 5 (16) | 2 (0) |
+| 5× | 1 | 1 | 60 | 3 (4) | unverändert |
+
+Die frühere Angabe „dreimal je Sekunde heller und wieder dunkler“ war anders gezählt und
+ist mit diesen Zahlen nicht vergleichbar.
 
 ### Arbeitslicht
 
@@ -215,9 +240,11 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 2. **Reicht das Restlicht auf der Fahrbahn?** Die Nacht bleibt, wie sie ist (Peter,
    2026-12-23). Die Fahrbahn ist fast schwarz, weil ihr Asphalt so dunkel ist; wenn
    das stört, wird der Asphalt heller, nicht die Nacht.
-3. **Sollen Lampen überblenden?** Vorläufig ja, eine Viertelsekunde. Bei 120× bleiben im
-   Treppenhaus bis zu drei deutliche Wechsel je Sekunde. Empfehlung: dort länger
-   überblenden.
+3. **Sollen Lampen überblenden und im Zeitraffer nachleuchten?** Vorläufig ja: eine
+   Viertelsekunde überblenden, bei 20× und 120× eine Echtsekunde nachleuchten (Issue #196).
+   Die Alternative, länger zu überblenden, ist nicht gebaut. Viel kürzer als eine Sekunde
+   darf es nicht sein, sonst sind höchstens zwei Wechsel je Sekunde nicht mehr sicher.
+   Soll auch 5× nachleuchten? Dort gibt es vereinzelt drei Wechsel.
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
 5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein
    festes Mittagslicht; die Uhrzeit sähe man in beiden Fällen nur an der Uhr.
