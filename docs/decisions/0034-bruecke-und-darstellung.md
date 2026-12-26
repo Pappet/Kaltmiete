@@ -256,6 +256,8 @@ Mit `--figuren` sieht man die Bewohner als Figur. Ohne die Option ändert sich n
 - **Auch wen der Schnitt verbirgt, der wirft am Tag Schatten**, wie die verborgenen Wände
   und Decken um ihn (Notiz 0044). Bei verborgenen Kapseln und Möbeln ist das nicht so.
   Vorläufig, siehe Frage 2.
+- **Weiter weg genügen gröbere Formen** aus derselben Datei. Dabei wechselt nur das Mesh
+  (Notiz 0054, Entfernungsstufen).
 - Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
 
 **Vorläufig, Fragen an Peter:**

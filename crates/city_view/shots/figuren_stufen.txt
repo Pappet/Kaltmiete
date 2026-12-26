@@ -1,0 +1,32 @@
+# Aufnahmeserie „Entfernungsstufen“ (#210): Figuren knapp vor und hinter jeder Grenze.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2).
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --figuren --shots crates/city_view/shots/figuren_stufen.txt --out DIR
+#
+# Je vier Bilder derselben Figur aus 7,9 m (voll), 8,1 m (mittel), 24,7 m (mittel) und
+# 25,3 m (grob), gemessen bis 0,9 m über ihrem Fußpunkt. Danach das ganze Viertel mit allen
+# 30 Bewohnern und das Treppenhaus.
+#
+# Worauf zu achten ist:
+# - Im Paar aus 7,9 und 8,1 m und in dem aus 24,7 und 25,3 m soll man den Wechsel nicht
+#   sehen: Umriss, Haltung und Farben sind gleich, nichts fehlt.
+# - Haltung und Licht hängen nicht an der Stufe.
+
+licht tag
+
+2 03:00  folge:Petra@1.97,7.46,3.94     auto  stufen_01_bett_voll.png
+2 03:00  folge:Petra@2.02,7.63,4.04     auto  stufen_02_bett_mittel_nah.png
+2 03:00  folge:Petra@6.15,21.41,12.31   auto  stufen_03_bett_mittel_fern.png
+2 03:00  folge:Petra@6.30,21.91,12.61   auto  stufen_04_bett_grob.png
+2 04:49  uebersicht                     alle  stufen_05_uebersicht.png
+2 04:49  fp:8.6,0,-10.5,-160,0          alle  stufen_06_treppenhaus.png
+2 09:00  folge:Jan@2.18,8.17,-2.18      auto  stufen_07_sofa_voll.png
+2 09:00  folge:Jan@2.24,8.36,-2.24      auto  stufen_08_sofa_mittel_nah.png
+2 09:00  folge:Jan@6.82,23.64,-6.82     auto  stufen_09_sofa_mittel_fern.png
+2 09:00  folge:Jan@6.99,24.19,-6.99     auto  stufen_10_sofa_grob.png
+2 13:28  folge:Sofia@2.02,6.30,5.40     auto  stufen_11_strasse_voll.png
+2 13:28  folge:Sofia@2.08,6.44,5.54     auto  stufen_12_strasse_mittel_nah.png
+2 13:28  folge:Sofia@6.33,17.78,16.88   auto  stufen_13_strasse_mittel_fern.png
+2 13:28  folge:Sofia@6.48,18.19,17.29   auto  stufen_14_strasse_grob.png

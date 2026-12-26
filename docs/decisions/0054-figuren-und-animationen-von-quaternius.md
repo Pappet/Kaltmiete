@@ -204,3 +204,50 @@ aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
   Grenzen geprüft.
 - **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
   für fehlende Modelle.
+
+## Nachtrag 2026-12-26: Entfernungsstufen
+
+`city_view::figures::levels` wählt je Bild und Figur eine von drei Stufen aus derselben
+Datei.
+
+| Stufe | Dreiecke | gröber ab | wieder feiner unter |
+| --- | ---: | ---: | ---: |
+| voll | alle | 8 m | – |
+| mittel | rund 2.000 | 25 m | 7,2 m |
+| grob | rund 600 | – | 22,5 m |
+
+- **Entfernung** von der Kamera bis 0,9 m über dem Fußpunkt, auch im Sitzen und Liegen. Das
+  Sichtfeld zählt nicht mit.
+- **10 % Hysterese**, damit an der Grenze nichts flackert. Aufnahmen kennen kein Bild davor,
+  dort zählt allein die Entfernung.
+- **Es wechselt nur das Mesh.** Skelett, Pose, Material und Lichtspalte bleiben, die
+  Begrenzung folgt weiter dem Skelett. Alle Meshes sind ab dem ersten Bild auf der
+  Grafikkarte. Geprüft an 21 Wechseln mit Bildern aus genau dem Bild des Wechsels: Die
+  Figuren sind dort schon dieselben wie einige Bilder später.
+- **Schatten** wirft in jeder Entfernung dieselbe grobe Form.
+- **Fehlt eine gröbere Stufe**, gilt die nächstfeinere. Der Start sagt es.
+
+Dreiecke der Figuren im Sichtkegel, mit `--messen 5` und Kunstfiguren (10.824 / 2.000 / 600):
+
+| Szene | Figuren im Bild | nur volle Stufe | mit Stufen |
+| --- | ---: | ---: | ---: |
+| Treppenhaus 04:49 | 9 | 97.416 | 15.200 |
+| Übersicht 07:00 | 18 | 194.832 | 10.800 |
+
+Echte Figuren haben 5.200 bis 7.700 Dreiecke, dort ist der Gewinn kleiner. Die Bildrate auf
+einer Grafikkarte ist nicht gemessen, und die Rechenzeit der Posen ändert sich nicht.
+
+**Starre Hände** (Fingerknochen zu einem festen Teil zusammengefasst) sind nicht gebaut.
+38 der 62 Knochen sind Finger. Ohne sie entfielen höchstens rund 60 % der Arbeit je Knochen auf
+der CPU, aber kein einziges Dreieck. Die Hände wären dann überall starr, auch aus der Nähe
+und beim Greifen. Das Bauskript müsste die Gewichte umlegen. Es lohnt sich nur, wenn eine
+Messung mit Figuren zeigt, dass die CPU bremst.
+
+**Vorläufig, Fragen an Peter:**
+
+- **Fällt der Wechsel auf?** Mit den Kunstfiguren kaum, bei 25 m werden Füße und Unterarme
+  etwas dünner. Echte Figuren haben mehr Einzelheiten. Empfehlung: die Serie
+  `shots/figuren_stufen.txt` mit ihnen ansehen und die Grenzen nur dann verschieben.
+- **Hysterese nur auf dem Rückweg?** Gröber wird es genau bei 8 und 25 m, feiner erst bei 7,2
+  und 22,5 m. Empfehlung: so lassen, dann stimmen Aufnahmen und Hinweg überein.
+- **Starre Hände?** Empfehlung: nein, erst nach der Messung entscheiden.
