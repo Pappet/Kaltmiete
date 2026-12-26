@@ -10,6 +10,7 @@
 //!
 //! Gezeichnet werden sie in [`show`], vorerst in fester Standhaltung.
 
+pub mod cost;
 mod read;
 pub mod show;
 
@@ -112,8 +113,8 @@ impl FigureSet {
     /// Was der Start dazu sagt.
     fn notes(&self, report: &Report, assets: &Path) -> Vec<String> {
         const SCRIPT: &str = "./scripts/build-figures.sh baut sie.";
-        let all: usize = OUTFITS.iter().map(|(_, outfits)| outfits.len()).sum();
-        if report.missing.len() == all + OUTFITS.len() {
+        let (read, all) = self.count();
+        if report.missing.len() == all as usize + OUTFITS.len() {
             let dir = assets.join(DIR);
             return vec![format!(
                 "Keine Figuren in {}, alle Bewohner bleiben Kapseln. {SCRIPT}",
@@ -134,11 +135,16 @@ impl FigureSet {
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));
         }
         out.push(format!(
-            "Figuren: {} von {all} gelesen. Sie bewegen sich noch nicht; wer sitzt oder liegt, \
-             ist eine Kapsel.",
-            self.figures.len()
+            "Figuren: {read} von {all} gelesen. Sie bewegen sich noch nicht; wer sitzt oder \
+             liegt, ist eine Kapsel."
         ));
         out
+    }
+
+    /// Outfits, die sich zeigen lassen, und wie viele es sein sollen.
+    pub fn count(&self) -> (u32, u32) {
+        let all: usize = OUTFITS.iter().map(|(_, outfits)| outfits.len()).sum();
+        (self.figures.len() as u32, all as u32)
     }
 
     /// Alle Outfits, zu denen es Figur und Clips gibt.

@@ -16,12 +16,13 @@
 //! Schnitt das Stockwerk, bleibt am Tag ihr Schatten, wie der von Wänden und Decken.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use bevy::{
     camera::visibility::{DynamicSkinnedMeshBounds, RenderLayers},
     light::NotShadowCaster,
     mesh::{
-        VertexAttributeValues,
+        Indices, VertexAttributeValues,
         skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     },
     prelude::*,
@@ -31,6 +32,7 @@ use city_scene::{AgentVisual, Posture};
 use city_sim::scheduler::AgentIndex;
 
 use super::FigureSet;
+use super::cost::{PoseSpent, Triangles};
 use super::read::{Clips, Figure, Skeleton};
 use crate::agents::{self, CAPSULE_HEIGHT, capsule_shown};
 use crate::bridge::{BridgeSet, Content, CurrentScene, Sim};
@@ -63,8 +65,8 @@ pub enum FigurePart {
 /// Was sich alle mit demselben Outfit teilen.
 #[derive(Clone, Debug)]
 struct Look {
-    mesh: Handle<Mesh>,
-    shadow: Handle<Mesh>,
+    mesh: (Handle<Mesh>, Triangles),
+    shadow: (Handle<Mesh>, Triangles),
     /// Für die Schatten aller Outfits dasselbe.
     shadow_paint: Handle<StandardMaterial>,
     bindposes: Handle<SkinnedMeshInverseBindposes>,
@@ -88,10 +90,14 @@ impl Look {
         let pose = stand(&figure.skeleton, clips);
         // Noch zeigt jede Entfernung die volle Stufe.
         let mesh = with_light(figure.stages[0].clone(), figure, &pose);
+        let mut add = |mesh: Mesh| {
+            let corners = mesh.indices().map_or(0, Indices::len);
+            (meshes.add(mesh), Triangles((corners / 3) as u32))
+        };
         let parents = figure.skeleton.bones.iter().map(|b| b.parent);
         Self {
-            mesh: meshes.add(mesh),
-            shadow: meshes.add(figure.shadow.clone()),
+            mesh: add(mesh),
+            shadow: add(figure.shadow.clone()),
             shadow_paint: shadow_paint.clone(),
             bindposes: bindposes.add(figure.skeleton.inverse_bind.clone()),
             base: figure.skeleton.base,
@@ -134,7 +140,8 @@ pub struct FiguresPlugin;
 
 impl Plugin for FiguresPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, init.after(crate::setup))
+        app.init_resource::<PoseSpent>()
+            .add_systems(Startup, init.after(crate::setup))
             .add_systems(
                 Update,
                 (
@@ -286,7 +293,8 @@ fn spawn(
     };
     commands.spawn((
         FigurePart::Body,
-        Mesh3d(look.mesh.clone()),
+        Mesh3d(look.mesh.0.clone()),
+        look.mesh.1,
         MeshMaterial3d(material),
         skin.clone(),
         // Sonst gälte am Rand des Bilds und der Schattenkarte die Lage, in der das Mesh
@@ -297,7 +305,8 @@ fn spawn(
     ));
     let shadow = commands.spawn((
         FigurePart::Shadow,
-        Mesh3d(look.shadow.clone()),
+        Mesh3d(look.shadow.0.clone()),
+        look.shadow.1,
         MeshMaterial3d(look.shadow_paint.clone()),
         skin,
         DynamicSkinnedMeshBounds,
@@ -319,10 +328,11 @@ fn sync_figures(
     looks: Res<Looks>,
     mut light: ResMut<FigureLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut figures: ResMut<Figures>,
+    (mut figures, mut spent): (ResMut<Figures>, ResMut<PoseSpent>),
     mut roots: Query<(&mut Transform, &mut Visibility), With<FigureRoot>>,
     mut shadows: Query<&mut Visibility, OnlyShadow>,
 ) {
+    let start = Instant::now();
     let mut stand = BTreeSet::new();
     for v in &scene.0.agents {
         let Some(outfit) = standing(v, &looks) else {
@@ -377,6 +387,7 @@ fn sync_figures(
         }
         true
     });
+    spent.own = start.elapsed();
 }
 
 /// Gibt jeder Figur das Licht des Raums, in dem die Kapsel stünde.

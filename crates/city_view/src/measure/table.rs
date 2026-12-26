@@ -3,7 +3,9 @@
 use city_core::TimeScale;
 
 use super::run::ROUNDING;
-use super::{FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownModels, TARGET_FPS};
+use super::{
+    FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownFigures, ShownModels, TARGET_FPS,
+};
 use crate::bridge::scale_text;
 
 /// Ergebnis oder Grund, warum es fehlt.
@@ -205,6 +207,53 @@ fn shown_text(models: Option<ShownModels>, unit: &str, without: &str) -> String 
     format!("Modelle ({loaded} von {wanted} {unit}, {triangles} Dreiecke)")
 }
 
+/// Kapseln sind noch der Standard: Sie machen keine Messung ungültig, auch einzelne
+/// fehlende Figuren nicht.
+fn figures_text(figures: Option<ShownFigures>) -> String {
+    match figures {
+        None => "Kapseln".into(),
+        Some(f) if f.loaded == 0 => format!("Kapseln (0 von {} Modellen)", f.wanted),
+        Some(f) => format!("{} von {} Modellen", f.loaded, f.wanted),
+    }
+}
+
+/// Eigene Tabelle, denn die Werte sind in jeder Szene andere. Leer, wenn keine Figur
+/// gelesen ist.
+fn figures_table(rows: &[Row]) -> String {
+    let mut out = String::new();
+    for (scene, row) in rows {
+        let shown = row.as_ref().ok().and_then(|r| r.figures);
+        let Some(f) = shown.filter(|f| f.loaded > 0) else {
+            continue;
+        };
+        let part = |ms: f32| format!("{ms:.2}").replace('.', ",");
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {:.0} | {:.0} | {} / {} ms |\n",
+            scene.title,
+            scale_text(scene.scale),
+            ms(f.drawn),
+            ms(f.animated),
+            f.triangles,
+            f.shadow_triangles,
+            part(f.pose_ms_mean),
+            part(f.pose_ms_p99),
+        ));
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n| Figuren | Tempo | im Bild | animiert | Dreiecke | dazu Schatten | Posen |\n\
+         | --- | --- | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
+         Figuren, Dreiecke und Posen je Bild, im Mittel. Im Bild: was im Sichtkegel liegt, auch \
+         hinter Wänden. Animiert: Figuren, deren Knochen sich bewegen, auch außerhalb des \
+         Bilds. Schatten: Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens so \
+         viele. Posen: Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel / 99 % \
+         aller Bilder, eher zu hoch als zu niedrig. Wer sitzt oder liegt, ist eine Kapsel und \
+         zählt nicht mit.\n"
+    )
+}
+
 /// Ganze Tabelle. Nennt weder Rechner noch Nutzer noch Pfade.
 pub fn table(head: &Header, rows: &[Row]) -> String {
     let void = head.void(rows);
@@ -223,6 +272,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Licht {}\n\
          - Möbel: {}\n\
          - Türen: {}\n\
+         - Figuren: {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
         head.date,
@@ -240,6 +290,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
+        distinct(rows, |r| figures_text(r.figures)),
         if head.msaa == 1 {
             "aus".into()
         } else {
@@ -263,6 +314,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Simulation, Mittel / höchster Wert. LOD 0: Bewohner auf echten Wegen, im Mittel. \
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
+    out.push_str(&figures_table(rows));
     out
 }
 
@@ -304,6 +356,7 @@ pub(super) mod tests {
                 wanted: 3,
                 triangles: 20_000,
             }),
+            figures: None,
         }
     }
 
@@ -465,6 +518,54 @@ pub(super) mod tests {
             assert!(text.contains(what), "{text}");
             let summary = "zählt nicht für das Gate (Türen als Quader).**";
             assert!(text.contains(summary), "{text}");
+        }
+    }
+
+    /// Kapseln sind der Standard und zählen, ebenso Figuren, auch wenn welche fehlen. Der
+    /// Kopf sagt, was im Bild war, die Werte stehen je Szene in einer eigenen Tabelle.
+    #[test]
+    fn figuren_und_kapseln_zaehlen() {
+        let text = table(&head(), &rows([90.0; 5]));
+        assert!(text.contains("- Figuren: Kapseln\n"), "{text}");
+        assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
+        assert!(!text.contains("| Figuren |"), "{text}");
+
+        for (loaded, what) in [
+            (11, "- Figuren: 11 von 11 Modellen\n"),
+            (10, "- Figuren: 10 von 11 Modellen\n"),
+            (0, "- Figuren: Kapseln (0 von 11 Modellen)\n"),
+        ] {
+            let mut all = rows([90.0; 5]);
+            for (i, (_, row)) in all.iter_mut().enumerate() {
+                row.as_mut().unwrap().figures = Some(ShownFigures {
+                    loaded,
+                    wanted: 11,
+                    drawn: 6.04 + i as f32,
+                    animated: 4.0,
+                    triangles: 21_000.4,
+                    shadow_triangles: 3_600.0,
+                    pose_ms_mean: 0.123,
+                    pose_ms_p99: 0.456,
+                });
+            }
+            let text = table(&head(), &all);
+            assert!(text.contains(what), "{text}");
+            assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
+            // Eine Szene ohne Ergebnis hat auch hier keine Werte.
+            all[1].1 = Err(Gap::NoResult);
+            let text = table(&head(), &all);
+            let lines: Vec<_> = text.lines().filter(|l| l.ends_with(" ms |")).collect();
+            if loaded == 0 {
+                assert!(lines.is_empty() && !text.contains("| Figuren |"), "{text}");
+                continue;
+            }
+            let want = [
+                "| Treppenhaus Haus A, First-Person | 1× | 6,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+                "| Übersicht | 5× | 8,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+                "| Übersicht | Max | 9,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+                "| Übersicht, alle Bewohner in LOD 0 | 1× | 10,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+            ];
+            assert_eq!(lines, want, "{text}");
         }
     }
 

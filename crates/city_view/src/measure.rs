@@ -243,6 +243,29 @@ pub struct SceneResult {
     pub models: Option<ShownModels>,
     /// Türblätter als Modelle; `None` mit `--kaesten`.
     pub doors: Option<ShownModels>,
+    /// Bewohner als Figuren; `None` ohne `--figuren`.
+    pub figures: Option<ShownFigures>,
+}
+
+/// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über
+/// alle Bilder.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownFigures {
+    /// Gelesene Outfits.
+    pub loaded: u32,
+    pub wanted: u32,
+    /// Im Sichtkegel, auch hinter Wänden.
+    pub drawn: f32,
+    /// Mit Knochen, die sich bewegen, auch außerhalb des Bilds.
+    pub animated: f32,
+    /// Dreiecke der gezeichneten.
+    pub triangles: f32,
+    /// Dreiecke der Schattenformen je Stufe der Schattenkarte, höchstens.
+    pub shadow_triangles: f32,
+    /// Rechenzeit für Lage und Haltung (Millisekunden): Mittel, und was 99 % aller Bilder
+    /// schaffen.
+    pub pose_ms_mean: f32,
+    pub pose_ms_p99: f32,
 }
 
 /// Welche Möbelmodelle oder Türblätter im Bild waren.

@@ -461,9 +461,18 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
-  Mit `--figuren` sind die Figuren mit im Bild. Die Tabelle nennt sie noch nicht, so
-  eine Messung also von Hand kennzeichnen.
   Alle anderen Optionen lehnt `--messen` ab.
+- **Figuren:** Der Kopf nennt „Kapseln“ oder mit `--figuren`, wie viele der 11 Modelle
+  gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
+  Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
+  - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**.
+  - **animiert:** Figuren, deren Knochen sich bewegen, auch außerhalb des Bilds. Solange
+    alle nur stehen, ist das 0.
+  - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
+  - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %. Was
+    daneben läuft und aufhält, zählt mit, die Zahl ist also eher zu hoch.
+
+  Wer sitzt oder liegt, ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er

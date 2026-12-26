@@ -11,6 +11,7 @@
 # - Die Figur ist so hell wie die Kapsel im selben Bild, in jedem Raum.
 # - Füße am Boden, Blick wie die Nase der Kapsel, Schild an derselben Stelle.
 # - Wer sitzt oder liegt, ist auch mit `--figuren` eine Kapsel.
+# - In der Sonne: Der Schatten passt zur Figur, und auf ihr selbst sind keine Flecken.
 
 licht tag
 

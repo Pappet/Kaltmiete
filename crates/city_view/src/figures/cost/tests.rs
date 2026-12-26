@@ -1,0 +1,137 @@
+//! Alle mit der Mini-Figur, ohne Dateien und ohne Grafikkarte: Was im Bild ist, setzen die
+//! Tests selbst.
+
+use super::*;
+use bevy::animation::AnimationPlugin;
+use bevy::camera::visibility::SetViewVisibility;
+use city_core::{SimTime, TimeScale};
+
+use crate::figures::show::FigureRoot;
+use crate::figures::tests::mini_set;
+use crate::light::tests::{town_of, town_with};
+use crate::models::ModelSet;
+
+/// Was [`FigureCost`] am Ende des letzten Bilds gezählt hat.
+#[derive(Resource, Default)]
+struct Counted(Option<FigureLoad>);
+
+fn counting(app: &mut App) {
+    let count = |cost: FigureCost, mut out: ResMut<Counted>| out.0 = cost.load();
+    app.init_resource::<Counted>().add_systems(Last, count);
+}
+
+/// Zeigt die ersten `count` Teile dieser Art, die anderen nicht.
+fn show(app: &mut App, which: FigurePart, count: usize) {
+    let world = app.world_mut();
+    let mut parts = world.query::<(Entity, &FigurePart)>();
+    let parts = parts.iter(world).filter(|(_, p)| **p == which);
+    let parts: Vec<_> = parts.map(|(e, _)| e).collect();
+    assert!(parts.len() > count);
+    for (i, part) in parts.into_iter().enumerate() {
+        world.entity_mut(part).insert(ViewVisibility::HIDDEN);
+        if i < count {
+            world.get_mut::<ViewVisibility>(part).unwrap().set_visible();
+        }
+    }
+}
+
+#[test]
+fn zaehlt_gezeichnete_und_bewegte() {
+    // Es steht die Simulation: Niemand kommt zwischen den Bildern dazu.
+    let mut app = town_of(
+        SimTime::at(1, 6, 25),
+        TimeScale::X1,
+        |_| ModelSet::default(),
+        mini_set(),
+    );
+    counting(&mut app);
+    app.world_mut()
+        .resource_mut::<crate::bridge::Clockwork>()
+        .paused = true;
+    let next = |app: &mut App| {
+        app.update();
+        app.world().resource::<Counted>().0.unwrap()
+    };
+    // Neue Figuren gelten nicht als bewegt.
+    show_none(&mut app);
+    let load = next(&mut app);
+    assert_eq!((load.drawn, load.animated), (0, 0), "{load:?}");
+    assert!(load.pose > Duration::ZERO, "{load:?}");
+
+    show(&mut app, FigurePart::Body, 3);
+    show(&mut app, FigurePart::Shadow, 5);
+    let load = next(&mut app);
+    // Die Mini-Figur hat zwei Dreiecke, im Schatten eines.
+    assert_eq!((load.drawn, load.triangles), (3, 6), "{load:?}");
+    assert_eq!((load.shadow_triangles, load.animated), (5, 0), "{load:?}");
+
+    // Zwei Figuren bewegen je beide Knochen, keine wird deshalb doppelt gezählt.
+    let world = app.world_mut();
+    let mut skins = world.query::<(&FigurePart, &SkinnedMesh)>();
+    let skins = skins.iter(world).filter(|(p, _)| **p == FigurePart::Body);
+    let bones: Vec<_> = skins.take(2).flat_map(|(_, s)| s.joints.clone()).collect();
+    assert_eq!(bones.len(), 4);
+    for bone in bones {
+        let mut at = world.get_mut::<Transform>(bone).unwrap();
+        at.translation.x += 0.1;
+    }
+    assert_eq!(next(&mut app).animated, 2);
+    assert_eq!(next(&mut app).animated, 0);
+
+    // Verschiebt sich die ganze Figur, bewegt sich kein Knochen.
+    let world = app.world_mut();
+    let mut roots = world.query_filtered::<&mut Transform, With<FigureRoot>>();
+    roots.iter_mut(world).for_each(|mut at| at.set_changed());
+    assert_eq!(next(&mut app).animated, 0);
+}
+
+fn show_none(app: &mut App) {
+    // Vor dem ersten Bild gibt es noch keine Figur.
+    app.update();
+    show(app, FigurePart::Body, 0);
+    show(app, FigurePart::Shadow, 0);
+}
+
+/// Ohne `--figuren` gibt es nichts zu zählen.
+#[test]
+fn kapseln_kosten_nichts() {
+    let mut app = town_with(SimTime::at(1, 6, 25), TimeScale::X1, |_| {
+        ModelSet::default()
+    });
+    app.world_mut().remove_resource::<FigureSet>();
+    app.world_mut().remove_resource::<PoseSpent>();
+    counting(&mut app);
+    time_animation(&mut app);
+    app.update();
+    assert_eq!(app.world().resource::<Counted>().0, None);
+}
+
+/// Bevys Animation zählt zur Posenzeit, in jedem Bild neu und nur, wenn es etwas zu
+/// bewegen gibt.
+#[test]
+fn bevys_animation_zaehlt_mit() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+        .init_resource::<PoseSpent>()
+        .init_resource::<FigureSet>();
+    counting(&mut app);
+    time_animation(&mut app);
+    let part = || std::thread::sleep(Duration::from_millis(20));
+    app.add_systems(PostUpdate, part.in_set(AnimationSystems));
+    // Was davor oder danach läuft, zählt nicht. Das ist lang genug für eine volle Maschine.
+    let other = || std::thread::sleep(Duration::from_millis(300));
+    app.add_systems(Update, other).add_systems(Last, other);
+    let next = |app: &mut App| {
+        app.update();
+        app.world().resource::<Counted>().0.unwrap().pose
+    };
+    assert_eq!(next(&mut app), Duration::ZERO);
+    let player = app.world_mut().spawn(AnimationPlayer::default()).id();
+    for _ in 0..3 {
+        let pose = next(&mut app);
+        assert!(pose >= Duration::from_millis(20), "{pose:?}");
+        assert!(pose < Duration::from_millis(300), "{pose:?}");
+    }
+    app.world_mut().despawn(player);
+    assert_eq!(next(&mut app), Duration::ZERO);
+}

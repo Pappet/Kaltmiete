@@ -25,10 +25,11 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
-use super::{Invalid, SceneResult, SceneView, ShownModels};
+use super::{Invalid, SceneResult, SceneView, ShownFigures, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::doors::Doors;
+use crate::figures::cost::{self, FigureCost, FigureLoad};
 use crate::frames::FrameTimes;
 use crate::furniture::Furniture;
 use crate::models::ModelSet;
@@ -68,6 +69,43 @@ struct Frame {
     lod0: usize,
     /// Verworfene Ticks seit dem Start.
     dropped: u64,
+    figures: Option<FigureLoad>,
+}
+
+/// Summen über das Messfenster.
+#[derive(Debug, Default)]
+struct FigureSums {
+    drawn: u64,
+    animated: u64,
+    triangles: u64,
+    shadow_triangles: u64,
+    pose: FrameTimes,
+}
+
+impl FigureSums {
+    fn count(&mut self, f: &FigureLoad) {
+        self.drawn += u64::from(f.drawn);
+        self.animated += u64::from(f.animated);
+        self.triangles += u64::from(f.triangles);
+        self.shadow_triangles += u64::from(f.shadow_triangles);
+        self.pose.push(1_000.0 * f.pose.as_secs_f32());
+    }
+
+    /// Wie viele es zu lesen gab, trägt der Aufrufer ein.
+    fn result(&self, frames: u32) -> Option<ShownFigures> {
+        let (pose_ms_mean, pose_ms_p99) = self.pose.mean_and_p99()?;
+        let mean = |sum: u64| (sum as f64 / f64::from(frames)) as f32;
+        Some(ShownFigures {
+            loaded: 0,
+            wanted: 0,
+            drawn: mean(self.drawn),
+            animated: mean(self.animated),
+            triangles: mean(self.triangles),
+            shadow_triangles: mean(self.shadow_triangles),
+            pose_ms_mean,
+            pose_ms_p99,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +142,7 @@ struct Run {
     tick_sum: Duration,
     tick_max: Duration,
     lod0_sum: usize,
+    figures: FigureSums,
     dropped_before: u64,
     dropped: u64,
     invalid: Option<Invalid>,
@@ -126,6 +165,7 @@ impl Run {
             tick_sum: Duration::ZERO,
             tick_max: Duration::ZERO,
             lod0_sum: 0,
+            figures: FigureSums::default(),
             dropped_before: 0,
             dropped: 0,
             invalid: None,
@@ -198,6 +238,9 @@ impl Run {
         self.tick_sum += f.tick;
         self.tick_max = self.tick_max.max(f.tick);
         self.lod0_sum += f.lod0;
+        if let Some(figures) = &f.figures {
+            self.figures.count(figures);
+        }
         self.dropped = f.dropped - self.dropped_before;
         let wrong = [
             (lost, Invalid::FocusLost),
@@ -244,6 +287,7 @@ impl Run {
             invalid: self.invalid,
             models: None,
             doors: None,
+            figures: self.figures.result(stats.frames),
         })
     }
 }
@@ -349,6 +393,7 @@ impl Plugin for MeasurePlugin {
             .add_systems(Startup, start)
             .add_systems(PreUpdate, (abort, mute).chain().after(InputSystems))
             .add_systems(Last, drive);
+        cost::time_animation(app);
     }
 }
 
@@ -409,6 +454,7 @@ fn drive(
     scene: Res<CurrentScene>,
     adapter: Option<Res<RenderAdapterInfo>>,
     (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
+    figures: FigureCost,
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -441,6 +487,7 @@ fn drive(
         tick: spent.0,
         lod0: scene.0.counters.full,
         dropped: clock.dropped,
+        figures: figures.load(),
     });
     clock.paused = session.run.holds();
     let Some(mut result) = session.run.result() else {
@@ -461,6 +508,9 @@ fn drive(
             triangles: models.leaf_triangles(kinds),
         }
     });
+    if let (Some(shown), Some((loaded, wanted))) = (&mut result.figures, figures.count()) {
+        (shown.loaded, shown.wanted) = (loaded, wanted);
+    }
     if let Some(info) = adapter {
         result.gpu.clone_from(&info.name);
         result.driver = format!("{} {}", info.driver, info.driver_info);
@@ -485,12 +535,15 @@ mod tests {
     use super::*;
     use crate::bridge::Content;
     use crate::camera::{CamPoint, CamSpec, find_agent, named_points, parse_cam_spec};
+    use crate::figures::{cost::Triangles, show::FigurePart};
     use crate::graybox::{self, Occluders, ViewCut};
     use crate::intent_log::ViewPose;
     use crate::measure::{MeasureScene, SCENES};
     use crate::player::{EYE_HEIGHT, START_FOOT, START_YAW, projection};
+    use bevy::camera::visibility::SetViewVisibility;
     use bevy::input::InputPlugin;
     use bevy::input::mouse::MouseMotion;
+    use bevy::mesh::skinning::SkinnedMesh;
     use bevy::time::TimeUpdateStrategy;
     use bevy::winit::UpdateMode;
     use city_core::TimeScale;
@@ -558,6 +611,44 @@ mod tests {
         assert_eq!((r.sim_ms_mean, r.sim_ms_max), (0.1, 8.0));
         assert!((r.lod0_mean - 81.0 / 80.0).abs() < 1e-6);
         assert_eq!((r.unfocused, r.invalid), (false, None));
+    }
+
+    /// Figuren zählen nur im Messfenster, im Mittel über alle Bilder.
+    #[test]
+    fn figures_in_the_window() {
+        let load = |n: u32| {
+            Some(FigureLoad {
+                drawn: n,
+                animated: 2 * n,
+                triangles: 1_000 * n,
+                shadow_triangles: 100 * n,
+                pose: Duration::from_millis(n.into()),
+            })
+        };
+        let mut run = Run::new(2, None);
+        run.frame(&with_focus(true));
+        while !measuring(run.phase) {
+            run.frame(&Frame {
+                figures: load(50),
+                ..frame()
+            });
+        }
+        for i in 0..80 {
+            run.frame(&Frame {
+                figures: load(if i < 20 { 4 } else { 0 }),
+                ..frame()
+            });
+        }
+        let r = run.result().unwrap().figures.unwrap();
+        assert_eq!((r.drawn, r.animated), (1.0, 2.0));
+        assert_eq!((r.triangles, r.shadow_triangles), (1_000.0, 100.0));
+        assert_eq!((r.pose_ms_mean, r.pose_ms_p99), (1.0, 4.0));
+
+        // Mit Kapseln gibt es nichts zu zählen.
+        let mut run = Run::new(1, None);
+        run.frame(&with_focus(true));
+        frames_until(&mut run, |p| p == Phase::Done);
+        assert_eq!(run.result().unwrap().figures, None);
     }
 
     /// Bei wenigen Bildern je Sekunde läuft die Szene länger ein.
@@ -965,7 +1056,15 @@ mod tests {
         struct Paused(Vec<bool>);
         let (mut app, out) = plugin_app("ganz");
         let registry = crate::walk_tests::registry();
-        app.insert_resource(ModelSet::load(&registry, "/gibt/es/nicht".as_ref()));
+        app.insert_resource(ModelSet::load(&registry, "/gibt/es/nicht".as_ref()))
+            .insert_resource(crate::figures::tests::mini_set());
+        // Wie im Bild: Bevy entscheidet erst in `PostUpdate`, was zu sehen ist.
+        for (part, triangles) in [(FigurePart::Body, 70), (FigurePart::Shadow, 6)] {
+            let skin = SkinnedMesh::default();
+            let mut part = app.world_mut().spawn((part, Triangles(triangles), skin));
+            part.insert(ViewVisibility::HIDDEN);
+            part.get_mut::<ViewVisibility>().unwrap().set_visible();
+        }
         app.init_resource::<Paused>().add_systems(
             Update,
             |mut seen: ResMut<Paused>, mut clock: ResMut<Clockwork>| {
@@ -1020,6 +1119,11 @@ mod tests {
         assert!(models.loaded == 0 && models.wanted > 0);
         let doors = r.doors.unwrap();
         assert_eq!((doors.loaded, doors.wanted, doors.triangles), (0, 3, 0));
+        let figures = r.figures.unwrap();
+        assert_eq!((figures.loaded, figures.wanted), (11, 11));
+        assert_eq!((figures.drawn, figures.animated), (1.0, 0.0));
+        let triangles = (figures.triangles, figures.shadow_triangles);
+        assert_eq!(triangles, (70.0, 6.0));
     }
 
     fn press(app: &mut App, key: KeyCode) {
