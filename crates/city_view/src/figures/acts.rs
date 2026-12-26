@@ -269,7 +269,7 @@ pub fn missing(lengths: &Lengths, file: &str) -> Option<String> {
 }
 
 /// Ticks je Echtsekunde; `None`, wenn es kein Tempo gibt.
-fn rate(now: &Now) -> Option<f64> {
+pub fn rate(now: &Now) -> Option<f64> {
     let ticks = match (now.held, now.scale) {
         // Aufnahmen hängen weder am Vergleichstempo noch an der Stufe.
         (true, _) => Some(X1_TICKS),

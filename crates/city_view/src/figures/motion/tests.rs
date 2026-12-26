@@ -486,7 +486,16 @@ fn jeder_platz_im_bild() {
             world.insert_resource(light);
             world.insert_resource(Figures::default());
         }
-        let raw = until(&mut app, tag);
+        let mut raw = until(&mut app, tag);
+        if let Some(action) = raw.action.filter(|_| tag.contains("sit")) {
+            // In der Mitte sitzt er, davor und danach setzt er sich oder steht auf.
+            let middle = action.started_at + (action.ends_at - action.started_at) / 2;
+            app.world_mut()
+                .resource_mut::<Sim>()
+                .0
+                .run_until(middle, true);
+        }
+        raw = doing(&app, tag).unwrap();
         app.update();
         app.update();
         let agents = scene(app.world()).agents.iter();
@@ -560,7 +569,8 @@ fn tempowechsel_im_sitzen() {
     };
     let mut app = town(start, TimeScale::X1);
     let sitter = doing(&app, "sit_relax").unwrap().agent;
-    for _ in 0..30 {
+    // Hinsetzen dauert 60 Bilder.
+    for _ in 0..90 {
         app.update();
     }
     let mut last = looks(&mut app).remove(&sitter).unwrap();
@@ -623,24 +633,15 @@ fn geladen_mitten_im_sitzen() {
             let mut played = town_of(from, scale, solid_set, mini_set());
             from_above(&mut played);
             let who = until(&mut played, tag).agent;
-            // So lange, dass niemand mehr überblendet.
-            for _ in 0..20 {
+            // So lange, dass niemand mehr überblendet, auch wer eben noch lag.
+            for _ in 0..30 {
                 played.update();
             }
             assert_eq!(doing(&played, tag).map(|v| v.agent), Some(who), "{tag}");
             let before = looks(&mut played).remove(&who).unwrap();
             let state = played.world().resource::<Sim>().0.snapshot();
 
-            let load = |registry: &Registry, _| {
-                let (def, plan) = (
-                    registry.district("mini").unwrap(),
-                    registry.district_layout("mini").unwrap(),
-                );
-                let (graybox, furnishing) = furnish_registry(registry, "mini").unwrap();
-                let geometry = city_graybox::nav_geometry(def, plan, &graybox, &furnishing);
-                let nav = Some((Arc::new(GridBackend) as _, geometry));
-                SimWorld::restore(state, registry, nav).unwrap().0
-            };
+            let load = |registry: &Registry, _| restored(registry, state);
             let mut app = town_swapped(SimTime::at(1, 0, 0), scale, solid_set, mini_set(), load);
             app.update();
             let world = app.world_mut();
@@ -1267,6 +1268,284 @@ fn handwerker_am_bett() {
         match full {
             true => assert!(inside.iter().all(|n| *n > 15) && glides == 0),
             false => assert_eq!(inside, [0, 0]),
+        }
+    }
+}
+
+/// Wer als Erster nach `from` mit `tag` anfängt, und von wann bis wann.
+fn sitter(tag: &str, from: SimTime) -> (AgentId, SimTime, SimTime) {
+    let args = crate::args::parse(std::iter::empty()).unwrap();
+    let (content, mut sim, _) = crate::load(&args, from).unwrap();
+    loop {
+        assert!(sim.now() < from + SimTime::TICKS_PER_DAY, "niemand");
+        sim.run_until(sim.now() + 60, true);
+        for v in CurrentScene::at(&sim, &content, 0.0).0.agents {
+            let action = v.action.filter(|a| a.tag == tag && a.started_at > from);
+            if let Some(a) = action {
+                return (v.agent, a.started_at, a.ends_at);
+            }
+        }
+    }
+}
+
+/// `mini` bei 1×, 2 s bevor sich `who` um `starts` setzt, auf Wunsch mit ihm in LOD 0.
+fn before_sitting(who: AgentId, starts: SimTime, full: bool) -> App {
+    let from = SimTime(starts.ticks() - 7_200);
+    let set = resting_set();
+    let mut app = town_swapped(from, TimeScale::X1, solid_set, set, |_, mut sim| {
+        while sim.now() + 60 < starts {
+            sim.run_until((sim.now() + 20).min(SimTime(starts.ticks() - 60)), true);
+            if full {
+                // Unterwegs geht es nicht immer.
+                let _ = sim.set_full_for_test(who);
+            }
+        }
+        sim
+    });
+    from_above(&mut app);
+    app
+}
+
+/// Ein Bild von einem Bewohner.
+struct Shot {
+    t: f64,
+    /// Wie die Szene ihn ohne Platz und Gleiten zeigt.
+    raw: AgentVisual,
+    v: AgentVisual,
+    look: Look,
+    gliding: bool,
+    body: Body,
+}
+
+impl Shot {
+    fn next(app: &mut App, who: AgentId) -> Self {
+        app.update();
+        let look = looks(app).remove(&who).unwrap();
+        let world = app.world();
+        let of = |scene: &Scene| {
+            let v = scene.agents.iter().find(|v| v.agent == who);
+            v.unwrap().clone()
+        };
+        let (sim, clock) = (world.resource::<Sim>(), world.resource::<Clockwork>());
+        let v = of(scene(world));
+        Self {
+            t: scene_time(sim.0.now(), clock.fraction()),
+            raw: of(&raw(world)),
+            body: world.resource::<Figures>().body(&v),
+            v,
+            look,
+            gliding: world.resource::<Glide>().way(who).is_some(),
+        }
+    }
+
+    fn pose(&self) -> Pose {
+        self.look.want.unwrap()
+    }
+
+    /// Wie sehr `clip` zu sehen ist.
+    fn weight(&self, clip: Clip) -> f32 {
+        let plays = [Some(self.pose().play), self.pose().fading];
+        let of = plays.into_iter().flatten().filter(|p| p.clip == clip);
+        of.map(|p| p.weight).sum()
+    }
+}
+
+/// Sofa und Toilette von der Ankunft bis zum Weggehen: Zwischen dem ersten Bild vom Hinsetzen
+/// und `ends_at` rührt sich der Fußpunkt nicht, danach geht niemand mehr sitzend. Auf echten
+/// Wegen geht auch niemand ins Polster oder dreht sich in einem Bild um. Der erste an der
+/// Toilette kommt 2 s zu spät und setzt sich trotzdem ganz.
+#[test]
+fn hinsetzen_und_aufstehen() {
+    let mut again = 0;
+    for (tag, from) in [
+        ("toilet_sit", SimTime::at(1, 3, 0)),
+        ("toilet_sit", SimTime::at(1, 4, 20)),
+        ("sit_relax", SimTime::at(1, 6, 0)),
+        ("sit_relax", SimTime::at(1, 8, 30)),
+    ] {
+        let (who, starts, ends) = sitter(tag, from);
+        for full in [true, false] {
+            let mut app = before_sitting(who, starts, full);
+            let mut stages: Vec<Clip> = Vec::new();
+            let mut place = None;
+            let mut last: Option<Shot> = None;
+            let (mut skipped, mut heights) = (false, Vec::new());
+            loop {
+                let shot = Shot::next(&mut app, who);
+                assert_eq!(app.world().resource::<Sim>().0.body(who).is_some(), full);
+                let (t, pose) = (shot.t, shot.pose());
+                if t > ends.ticks() as f64 + 45.0 {
+                    break;
+                }
+                if pose.play.clip == Clip::Sit && pose.fading.is_none() && !skipped {
+                    skipped = true;
+                    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+                    sim.run_until(SimTime(ends.ticks() - 60), true);
+                    last = None;
+                    continue;
+                }
+                if t < ends.ticks() as f64 && stages.last() != Some(&pose.play.clip) {
+                    stages.push(pose.play.clip);
+                }
+                let foot = shot.look.at.translation;
+                if pose.play.clip == Clip::SitDown {
+                    place.get_or_insert(shot.look.at);
+                }
+                if let Some(place) = place
+                    && t < ends.ticks() as f64
+                {
+                    assert_eq!(shot.look.at, place, "{tag} {t}");
+                    assert!(!shot.gliding);
+                }
+                if t >= ends.ticks() as f64 {
+                    assert_eq!(shot.weight(Clip::Sit), 0.0, "{tag} {t}");
+                    // Der erste auf dem Sofa setzt sich gleich noch einmal, von vorn.
+                    if pose.play.clip == Clip::SitDown {
+                        assert!(pose.play.seconds < 0.3, "{pose:?}");
+                        again += 1;
+                        break;
+                    }
+                    let last = last.as_ref().unwrap();
+                    if last.t < ends.ticks() as f64 {
+                        assert_eq!(last.pose().play.clip, Clip::StandUp);
+                        assert!(last.pose().play.seconds > 1.0 - 1.5 / 60.0);
+                    }
+                }
+                if let Some(last) = &last {
+                    let turn = (shot.v.yaw - last.v.yaw + 180.0).rem_euclid(360.0) - 180.0;
+                    let arrives = t < ends.ticks() as f64 && shot.v.walked.is_none();
+                    assert!(!arrives || turn.abs() < 25.0, "{tag} {t}: {turn}°");
+                    let step = foot.distance(last.look.at.translation);
+                    assert!(!full || step < 0.1, "{tag} {t}: {step} m");
+                    // Das Schild sinkt und steigt ohne Sprung.
+                    let drop = (shot.body.top.y - last.body.top.y).abs();
+                    let low = place.is_some() && t < ends.ticks() as f64;
+                    assert!(!low || drop < 0.05, "{tag} {t}: {drop} m");
+                    heights.push(shot.body.top.y - shot.v.position.y);
+                }
+                // Das Polster reicht bis 0,40 m vor die Mitte, der Fußpunkt liegt bei 0,46.
+                if let Some(spot) = app.world().resource::<Moves>().tracks[&who].seen.spot
+                    && full
+                    && tag == "sit_relax"
+                {
+                    // Beim Umdrehen holt er höchstens noch den Schritt nach, mit dem er kam.
+                    let off = foot.distance(spot.foot(LEG));
+                    assert!(off < if shot.gliding { 0.07 } else { 1e-3 }, "{t}: {off}");
+                }
+                last = Some(shot);
+            }
+            let end = [Clip::SitDown, Clip::Sit, Clip::StandUp];
+            assert!(stages.ends_with(&end), "{tag} {full}: {stages:?}");
+            assert!(
+                heights.iter().any(|h| (h - 1.5).abs() < 1e-3),
+                "{heights:?}"
+            );
+        }
+    }
+    assert_eq!(again, 2);
+}
+
+/// Mitten im Hinsetzen und im Aufstehen geladen, zeigt schon das erste Bild die richtige
+/// Stelle, ohne Überblenden. Eine Aufnahme zeigt dieselbe.
+#[test]
+fn geladen_mitten_im_uebergang() {
+    for (tag, from) in [
+        ("toilet_sit", SimTime::at(1, 4, 20)),
+        ("sit_relax", SimTime::at(1, 6, 0)),
+    ] {
+        let (who, starts, ends) = sitter(tag, from);
+        for (at, clip, seconds) in [
+            (starts + 13, Clip::SitDown, 12.0 / 30.0),
+            (SimTime(ends.ticks() - 9), Clip::StandUp, 20.0 / 30.0),
+        ] {
+            let state = {
+                let mut app = town(from, TimeScale::X1);
+                let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+                sim.run_until(at, true);
+                sim.snapshot()
+            };
+            for held in [false, true] {
+                let state = state.clone();
+                let load = |registry: &Registry, _| restored(registry, state);
+                let start = SimTime::at(1, 0, 0);
+                let scale = TimeScale::X1;
+                let mut app = town_swapped(start, scale, solid_set, mini_set(), load);
+                clock(&mut app).held = held;
+                app.update();
+                let world = app.world_mut();
+                let mut roots = world.query::<(&FigureRoot, &Puppet)>();
+                let first = roots.iter(world).find(|(root, _)| root.agent == who);
+                let pose = first.unwrap().1.want.unwrap();
+                assert_eq!((pose.play.clip, pose.play.weight), (clip, 1.0), "{tag}");
+                assert!(pose.fading.is_none(), "{tag}");
+                // Höchstens zwei Ticks Takt sind seither vergangen.
+                let late = pose.play.seconds - seconds;
+                assert!((-1e-3..0.07).contains(&late), "{tag} {held}: {late} s");
+            }
+        }
+    }
+}
+
+/// Der gespeicherte Stand als neue Simulation.
+fn restored(registry: &Registry, state: city_sim::save::SimState) -> SimWorld {
+    let (def, plan) = (
+        registry.district("mini").unwrap(),
+        registry.district_layout("mini").unwrap(),
+    );
+    let (graybox, furnishing) = furnish_registry(registry, "mini").unwrap();
+    let geometry = city_graybox::nav_geometry(def, plan, &graybox, &furnishing);
+    let nav = Some((Arc::new(GridBackend) as _, geometry));
+    SimWorld::restore(state, registry, nav).unwrap().0
+}
+
+/// Bricht jemand mitten im Hinsetzen, im Sitzen oder im Aufstehen ab, blendet die Haltung in
+/// 0,2 s aus. Der alte Clip bleibt dabei stehen, und ganz hingesetzt sieht man ihn nicht mehr.
+#[test]
+fn abbruch_mitten_im_uebergang() {
+    let tag = "sit_relax";
+    let (who, starts, ends) = sitter(tag, SimTime::at(1, 6, 0));
+    for full in [true, false] {
+        for clip in [Clip::SitDown, Clip::Sit, Clip::StandUp] {
+            let mut app = before_sitting(who, starts, full);
+            let mut shot = Shot::next(&mut app, who);
+            loop {
+                let pose = shot.pose();
+                if pose.play.clip == clip && pose.fading.is_none() && pose.play.seconds > 0.4 {
+                    break;
+                }
+                if pose.play.clip == Clip::Sit && pose.fading.is_none() {
+                    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+                    sim.run_until(SimTime(ends.ticks() - 60), true);
+                }
+                assert!(shot.t < ends.ticks() as f64, "{clip:?}");
+                shot = Shot::next(&mut app, who);
+            }
+            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+            let soon = sim.now() + 1;
+            assert!(sim.strand_agent_for_test(who, soon));
+            let (mut frozen, mut out, mut moving) = (None, 0, 0);
+            for _ in 0..40 {
+                shot = Shot::next(&mut app, who);
+                let pose = shot.pose();
+                if pose.play.clip == clip {
+                    // Manchmal setzt er sich gleich wieder, aber erst danach.
+                    let again = shot.raw.action.as_ref().map(|a| a.started_at);
+                    assert!(again.is_some_and(|at| at >= soon) && out >= 10);
+                    break;
+                }
+                if let Some(old) = pose.fading.filter(|p| p.clip == clip) {
+                    // Nur das Sitzen atmet weiter.
+                    let still = *frozen.get_or_insert(old.seconds) == old.seconds;
+                    assert!(still || clip == Clip::Sit);
+                    out += 1;
+                    moving += u32::from(shot.v.walked.is_some());
+                }
+                if clip != Clip::Sit {
+                    assert_eq!(shot.weight(Clip::Sit), 0.0);
+                }
+            }
+            println!("{clip:?}, LOD 0 {full}: {out} Bilder, davon {moving} im Gehen");
+            assert!((10..=12).contains(&out), "{clip:?}: {out}");
         }
     }
 }

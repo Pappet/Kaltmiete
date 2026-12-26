@@ -38,7 +38,7 @@ use super::FigureSet;
 use super::acts;
 use super::cost::{PoseSpent, PoseSystems, Triangles};
 use super::motion::{self, Motion, Moves, Puppet};
-use super::pose::{Clip, Pose};
+use super::pose::{Clip, Play, Pose};
 use super::read::{Clips, Figure, Skeleton, target};
 use super::seats::Spots;
 use crate::agents::{self, Body, CAPSULE_HEIGHT, CAPSULE_RADIUS, capsule_shown};
@@ -141,10 +141,19 @@ impl Look {
         }
     }
 
-    /// Umriss der Figur, solange sie `clip` zeigt.
-    fn body(&self, clip: Clip) -> Body {
-        let rest = self.rests.iter().find(|(c, _)| *c == clip);
-        rest.map_or_else(Body::upright, |(_, body)| *body)
+    /// Umriss der Figur, solange sie `play` zeigt. Beim Hinsetzen und Aufstehen geht er
+    /// gleichmäßig in den anderen über, damit das Schild nicht springt.
+    fn body(&self, play: &Play) -> Body {
+        let rest = |clip: Clip| {
+            let rest = self.rests.iter().find(|(c, _)| *c == clip);
+            rest.map_or_else(Body::upright, |(_, body)| *body)
+        };
+        let (down, up) = (self.motion.lengths.sit_down, self.motion.lengths.stand_up);
+        match play.clip {
+            Clip::SitDown => rest(Clip::Idle).toward(&rest(Clip::Sit), play.seconds / down),
+            Clip::StandUp => rest(Clip::Sit).toward(&rest(Clip::Idle), play.seconds / up),
+            clip => rest(clip),
+        }
     }
 }
 
@@ -487,7 +496,7 @@ fn sync_figures(
         let visibility = visibility(shown, daylight.0);
         let want = (shown || clock.held).then_some(pose);
         if let Some(figure) = figures.0.get_mut(&v.agent) {
-            (figure.lift, figure.body) = (pose.lift, look.body(pose.play.clip));
+            (figure.lift, figure.body) = (pose.lift, look.body(&pose.play));
             if let Ok((mut at, mut visible, mut puppet)) = roots.get_mut(figure.root) {
                 at.set_if_neq(place(v, pose.lift));
                 visible.set_if_neq(visibility[0]);
@@ -511,7 +520,7 @@ fn sync_figures(
                 outfit,
                 column,
                 lift: pose.lift,
-                body: look.body(pose.play.clip),
+                body: look.body(&pose.play),
                 stands: true,
             };
             figures.0.insert(v.agent, figure);

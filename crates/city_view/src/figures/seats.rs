@@ -10,6 +10,9 @@
 //! Stück beginnt, und geht von dort weiter, wenn er wieder heraus ist
 //! ([`city_scene::SlotStep`]).
 //!
+//! Auch der Slot des Sofas liegt hinter dem Fußpunkt. Wer kommt oder geht, bleibt so lange
+//! am Fußpunkt, wie der Körper weiter hinten ist, und läuft deshalb nicht ins Polster.
+//!
 //! Die Werte sind an den Modellen gemessen; `tests::masse_der_modelle` prüft sie an den
 //! GLBs, wenn sie gebaut sind. Die oberste Fläche am Slot-Punkt
 //! ([`crate::models::ModelSet::surface`]) taugt nicht: Beim Sofa ist das die Fuge zwischen
@@ -148,6 +151,14 @@ impl Spot {
         *self.seat == BESIDE
     }
 
+    /// Bleibt die Figur hier, während der Körper `v` auf dem festen Stück zwischen Slot und
+    /// Netz geht?
+    fn keeps(&self, v: &AgentVisual, leg_factor: f32) -> bool {
+        let body = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let behind = (body - self.foot(leg_factor)).dot(self.forward) < 0.0;
+        self.is_beside() || (self.stance() == Stance::Sit && behind)
+    }
+
     /// Um so viel höher als der Boden steht die Figur, sobald sie die Haltung einnimmt.
     pub fn height(&self) -> f32 {
         self.height
@@ -247,10 +258,10 @@ impl Spots {
 
     /// Platz eines Bewohners in der Szene zur Zeit `t` (Ticks), bevor [`crate::glide`] sie
     /// glättet. `last` ist der aus dem letzten Bild, in Aufnahmen `None`. An allen anderen
-    /// Slots gibt es keinen, unterwegs nur vor einem Möbel, durch das der Körper geht. Ohne
-    /// `last` ist nicht klar, was jemand dort getan hat, der weggeht: In Aufnahmen kommt er
-    /// dann aus dem Möbel.
-    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, t: f64) -> Seen {
+    /// Slots gibt es keinen, unterwegs nur vor einem Möbel, durch das der Körper geht
+    /// ([`Spot::keeps`], `leg_factor` wie bei [`Spot::foot`]). Ohne `last` ist nicht klar, was
+    /// jemand dort getan hat, der weggeht: In Aufnahmen kommt er dann aus dem Möbel.
+    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, leg_factor: f32, t: f64) -> Seen {
         let idle = v.state == VisualState::Idle;
         let idle_since = idle.then(|| last.and_then(|l| l.idle_since).unwrap_or(t));
         // Zwischen zwei Aufgaben fehlt der Task einen Tick lang, und in LOD 2 springt die
@@ -266,11 +277,10 @@ impl Spots {
         }
         let at = key(v.position);
         let kept = last.and_then(|l| l.spot);
+        let keeps = |spot: &Spot| spot.keeps(v, leg_factor);
         let spot = match (&v.slot_step, &v.action) {
-            (Some(SlotStep::Arriving { slot, tag }), _) => {
-                self.at(key(*slot), tag).filter(Spot::is_beside)
-            }
-            (Some(SlotStep::Leaving), _) => kept.filter(Spot::is_beside),
+            (Some(SlotStep::Arriving { slot, tag }), _) => self.at(key(*slot), tag).filter(keeps),
+            (Some(SlotStep::Leaving), _) => kept.filter(keeps),
             (None, _) if v.walked.is_some() => None,
             (None, Some(action)) => self.at(at, &action.tag),
             // In LOD 0 bleibt er danach am Slot. Wer das Bett repariert hat, liegt dann
