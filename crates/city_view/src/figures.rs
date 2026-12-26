@@ -8,9 +8,11 @@
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
 //!
-//! Gezeichnet werden sie in [`show`], bewegt in [`motion`].
+//! Gezeichnet werden sie in [`show`], bewegt in [`motion`]. Weiter weg genügen gröbere
+//! Formen ([`levels`]).
 
 pub mod cost;
+mod levels;
 mod motion;
 mod pose;
 mod read;
@@ -61,6 +63,8 @@ struct Report {
     broken: Vec<String>,
     /// Geschlechter, denen die Clips fehlen, obwohl Figuren da sind.
     still: Vec<Gender>,
+    /// Figuren, denen eine Entfernungsstufe fehlt.
+    uneven: Vec<String>,
 }
 
 fn path(name: &str) -> String {
@@ -100,6 +104,10 @@ impl FigureSet {
                 };
                 match load(outfit, &file, read, &mut report) {
                     Some(figure) if clips.is_some() => {
+                        for stage in figure.missing() {
+                            let file = path(outfit);
+                            report.uneven.push(format!("{file} ohne `{stage}`"));
+                        }
                         set.figures.insert(outfit, (gender, figure));
                     }
                     figure => idle |= figure.is_some(),
@@ -133,6 +141,9 @@ impl FigureSet {
                 "Ohne die Clips aus {clips} bleiben alle {people} Kapseln"
             ));
         }
+        let finer = "stattdessen gilt die nächstfeinere Stufe";
+        let uneven = report.uneven.iter();
+        out.extend(uneven.map(|line| format!("Figur {line}, {finer}")));
         if !report.missing.is_empty() {
             let (dir, files) = (assets.display(), report.missing.join(", "));
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));

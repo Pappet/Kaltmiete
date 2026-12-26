@@ -2,7 +2,8 @@
 //!
 //! **Figur:** vier Knoten mit Mesh, drei Stufen ([`STAGES`]) und die Schattenform
 //! ([`SHADOW`]), alle am selben Skin. Je Mesh ein Primitiv, die Farbe der früheren
-//! Materialien steht an den Ecken (`COLOR_0`).
+//! Materialien steht an den Ecken (`COLOR_0`). Die gröberen Stufen dürfen fehlen, dann gilt
+//! die nächstfeinere ([`Figure::drawn`]).
 //!
 //! **Clips:** liegen je Geschlecht einmal in einer eigenen Datei. Was sie bewegen, finden
 //! sie über den Namen des Knochens ([`target`]); deshalb müssen beide Dateien dasselbe
@@ -74,8 +75,11 @@ pub struct Skeleton {
 #[derive(Clone, Debug)]
 pub struct Figure {
     pub skeleton: Skeleton,
-    /// Zu [`STAGES`], mit den Farben an den Ecken.
-    pub stages: [Mesh; STAGES.len()],
+    /// Die vorhandenen Stufen, von voll bis grob, mit den Farben an den Ecken. Die volle ist
+    /// immer dabei.
+    pub stages: Vec<Mesh>,
+    /// Zu [`STAGES`]: welche aus `stages` dafür gilt.
+    pub drawn: [usize; STAGES.len()],
     /// Zu [`SHADOW`], nur Lage und Knochen.
     pub shadow: Mesh,
     /// Alle Farben der Figur (linear), in der Reihenfolge ihres ersten Auftretens.
@@ -363,6 +367,14 @@ fn read_stage(
 }
 
 impl Figure {
+    /// Stufen, die in der Datei fehlen.
+    pub fn missing(&self) -> impl Iterator<Item = &'static str> {
+        let drawn = STAGES.into_iter().enumerate();
+        drawn
+            .filter(|&(i, _)| i > 0 && self.drawn[i] == self.drawn[i - 1])
+            .map(|(_, name)| name)
+    }
+
     /// Liest ein GLB. Der Fehler sagt, was daran nicht stimmt.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         glb::read(bytes, Self::parse)
@@ -400,24 +412,31 @@ impl Figure {
         let joints = skeleton.bones.len();
 
         let (mut stages, mut colors, mut surface) = (Vec::new(), Vec::new(), None);
-        for name in STAGES {
-            let (_, primitive) = part(name)?;
+        let mut drawn = [0; STAGES.len()];
+        for (name, drawn) in STAGES.into_iter().zip(&mut drawn) {
+            // Dass es die volle gibt, steht schon fest.
+            let Some((_, primitive)) = parts.get(name) else {
+                *drawn = stages.len() - 1;
+                continue;
+            };
             let (mesh, found) = read_stage(primitive, joints, &mut colors, blob)
                 .map_err(|e| format!("Teil `{name}`: {e}"))?;
             if *surface.get_or_insert(found) != found {
                 return Err(format!("Teil `{name}` hat eine andere Oberfläche"));
             }
+            *drawn = stages.len();
             stages.push(mesh);
         }
         let (_, primitive) = part(SHADOW)?;
         let (shadow, _) =
             read_shape(primitive, joints, blob).map_err(|e| format!("Teil `{SHADOW}`: {e}"))?;
-        let (Ok(stages), Some(surface)) = (stages.try_into(), surface) else {
-            unreachable!("die Schleife liest jede Stufe");
+        let Some(surface) = surface else {
+            unreachable!("die Schleife liest die volle Stufe");
         };
         Ok(Self {
             skeleton,
             stages,
+            drawn,
             shadow,
             colors,
             surface,

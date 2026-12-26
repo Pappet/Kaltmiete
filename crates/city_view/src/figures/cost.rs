@@ -9,7 +9,8 @@ use bevy::{
 use super::FigureSet;
 use super::show::FigurePart;
 
-/// Dreiecke eines Teils der Figur. Das Mesh selbst liegt nur noch bei der Grafikkarte.
+/// Dreiecke eines Teils der Figur, in der gezeigten Stufe. Das Mesh selbst liegt nur noch
+/// bei der Grafikkarte.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Triangles(pub u32);
 
@@ -60,7 +61,7 @@ pub struct FigureLoad {
     pub drawn: u32,
     /// Deren Clips Bevy in diesem Bild ausgewertet hat. Feste Posen zählen nur einmal.
     pub animated: u32,
-    /// Dreiecke der gezeichneten.
+    /// Dreiecke der gezeichneten, jede in der Stufe, die sie gerade zeigt.
     pub triangles: u32,
     /// Dreiecke der Schattenformen, die in der Schattenkarte liegen, einfach gezählt.
     pub shadow_triangles: u32,

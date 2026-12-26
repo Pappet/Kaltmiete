@@ -7,8 +7,9 @@
 //!
 //! Was sie tut, sagt [`super::motion`], und wo am Möbel sie das tut, [`super::seats`].
 //!
-//! Je Outfit gibt es ein Mesh, je Bewohner ein Material mit eigener Spalte in der
-//! Lichttextur und eigene Knochen. Das Mesh kennt damit weder Raum noch Bewohner.
+//! Je Outfit gibt es ein Mesh je Entfernungsstufe ([`super::levels`]), je Bewohner ein
+//! Material mit eigener Spalte in der Lichttextur und eigene Knochen. Das Mesh kennt damit
+//! weder Raum noch Bewohner.
 //!
 //! Schatten wirft nur eine grobe Form an denselben Knochen, wie bei den Möbeln
 //! ([`crate::models`]). Die Kamera sieht sie nicht ([`SHADOW_LAYER`]). Verbirgt der
@@ -36,6 +37,7 @@ use city_sim::scheduler::AgentIndex;
 
 use super::FigureSet;
 use super::cost::{PoseSpent, PoseSystems, Triangles};
+use super::levels::{self, Levels, Part};
 use super::motion::{self, Motion, Moves, Puppet};
 use super::pose::{Clip, Pose};
 use super::read::{Clips, Figure, Skeleton, target};
@@ -84,8 +86,8 @@ struct Joint {
 /// Was sich alle mit demselben Outfit teilen.
 #[derive(Clone, Debug)]
 pub struct Look {
-    mesh: (Handle<Mesh>, Triangles),
-    shadow: (Handle<Mesh>, Triangles),
+    levels: Levels,
+    shadow: Part,
     /// Für die Schatten aller Outfits dasselbe.
     shadow_paint: Handle<StandardMaterial>,
     bindposes: Handle<SkinnedMeshInverseBindposes>,
@@ -109,13 +111,15 @@ impl Look {
         shadow_paint: &Handle<StandardMaterial>,
     ) -> Self {
         let pose = first(&figure.skeleton, clips, STAND);
-        // Noch zeigt jede Entfernung die volle Stufe.
-        let mesh = with_light(figure.stages[0].clone(), figure, &pose);
         let rests = [Clip::Sit, Clip::Lie].map(|clip| outline(figure, clips, clip));
         let mut add = |mesh: Mesh| {
             let corners = mesh.indices().map_or(0, Indices::len);
             (meshes.add(mesh), Triangles((corners / 3) as u32))
         };
+        let stages = figure.stages.iter().cloned();
+        let stages: Vec<Part> = stages
+            .map(|mesh| add(with_light(mesh, figure, &pose)))
+            .collect();
         let joints = figure.skeleton.bones.iter().zip(pose);
         let joints = joints.map(|(bone, at)| Joint {
             parent: bone.parent,
@@ -123,7 +127,7 @@ impl Look {
             target: target(&bone.name),
         });
         Self {
-            mesh: add(mesh),
+            levels: Levels::new(figure.drawn.map(|stage| stages[stage].clone())),
             shadow: add(figure.shadow.clone()),
             shadow_paint: shadow_paint.clone(),
             bindposes: bindposes.add(figure.skeleton.inverse_bind.clone()),
@@ -239,7 +243,7 @@ impl Plugin for FiguresPlugin {
             )
             .add_systems(
                 PostUpdate,
-                motion::play
+                (motion::play, levels::choose)
                     .in_set(PoseSystems)
                     .before(AnimationSystems)
                     // Wie Bevys Vorbereitung der Graphen: Beide hören im selben Bild von
@@ -430,8 +434,7 @@ fn spawn(
     };
     commands.spawn((
         FigurePart::Body,
-        Mesh3d(look.mesh.0.clone()),
-        look.mesh.1,
+        look.levels.bundle(),
         MeshMaterial3d(material),
         skin.clone(),
         // Sonst gälte am Rand des Bilds und der Schattenkarte die Lage, in der das Mesh
