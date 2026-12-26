@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::args;
-use read::tests::{clips, figure, resting_clips};
+use read::tests::{clips, figure, figure_without, resting_clips};
 
 type File = Result<Option<Vec<u8>>, String>;
 
@@ -103,6 +103,21 @@ fn gemischter_rueckfall() {
         "In assets fehlen: figures/man_suit.glb. ./scripts/build-figures.sh baut sie."
     );
     assert!(notes[3].starts_with("Figuren: 8 von 11 gelesen."));
+}
+
+/// Fehlt einer Datei eine Entfernungsstufe, sagt es der Start. Die Figur gibt es trotzdem.
+#[test]
+fn fehlende_stufe_steht_in_der_meldung() {
+    let (set, notes) = notes(|path| match path {
+        "figures/man_suit.glb" => Ok(Some(figure_without(&["lod2"]).bytes())),
+        path => good(path),
+    });
+    assert_eq!(shown(&set).len(), 11);
+    assert_eq!(
+        notes[0],
+        "Figur figures/man_suit.glb ohne `lod2`, stattdessen gilt die nächstfeinere Stufe"
+    );
+    assert_eq!(notes.len(), 2, "{notes:?}");
 }
 
 /// Ohne die Clips könnte sich eine Figur nicht bewegen: Dann bleiben alle dieses
