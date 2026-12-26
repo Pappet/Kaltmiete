@@ -117,6 +117,25 @@ fn schritte_passen_zum_weg() {
     }
 }
 
+/// Dasselbe beim Laufen, mit seiner Schrittlänge und seinem Clip.
+#[test]
+fn laufschritte_passen_zum_weg() {
+    let mut film = Film::new(TimeScale::X1);
+    film.who.walked = Some(0.0);
+    film.frame();
+    let start = film.who.position.x;
+    for leg in 0..3 {
+        film.who.walked = Some(0.0);
+        for _ in 0..70 + 13 * leg {
+            let pose = film.walk(3.0);
+            let want = f64::from(film.who.position.x - start) / 3.0;
+            assert!(apart(film.cycle(), want) < 1e-4, "{want}");
+            assert_eq!(pose.play.clip, Clip::Jog);
+            assert!(apart((pose.play.seconds / 0.75).into(), want) < 1e-4);
+        }
+    }
+}
+
 /// Auf der Treppe zählt der Grundriss; wer seitlich ausweicht, macht auch Schritte.
 #[test]
 fn hoehe_ist_kein_schritt() {
@@ -207,6 +226,70 @@ fn neuer_weg_aendert_den_gang_nicht() {
     assert_eq!(film.walk(3.0).play.clip, Clip::Jog);
 }
 
+/// Nach einer Rast weiß keiner mehr, dass er vorher lief.
+#[test]
+fn nach_dem_stehen_wird_gegangen() {
+    for scale in [TimeScale::X1, TimeScale::X5] {
+        let mut film = Film::new(scale);
+        for _ in 0..30 {
+            film.walk(3.0);
+        }
+        for _ in 0..30 {
+            film.stop();
+        }
+        assert_eq!(film.walk(1.0).play.clip, Clip::Walk, "{scale:?}");
+    }
+}
+
+/// Bei 5× hält für einen ganz kurzen Halt nur der Schritt an, auch beim Laufen. Wer länger
+/// bleibt, steht, und wer einen Platz hat, nimmt ihn sofort ein.
+#[test]
+fn kurzer_halt_bei_5x() {
+    for (hz, frames) in [(30.0, 2), (144.0, 8)] {
+        for (speed, gait) in [(1.875, Clip::Walk), (3.0, Clip::Jog)] {
+            let start = || {
+                let mut film = Film::new(TimeScale::X5);
+                film.now.seconds = 1.0 / hz;
+                for _ in 0..20 {
+                    film.walk(speed);
+                }
+                film
+            };
+            let mut film = start();
+            for _ in 0..3 {
+                let before = film.state.as_ref().unwrap().pose;
+                for _ in 0..frames {
+                    // Ein kleiner Ruck am Platz ist kein Schritt.
+                    film.who.position.x += 0.01;
+                    film.who.glide = Some(0.1);
+                    assert_eq!(film.stop(), before, "{hz} Hz");
+                }
+                film.who.glide = None;
+                assert_eq!(film.walk(speed).play.clip, gait);
+            }
+            for _ in 0..frames {
+                assert_eq!(film.stop().play.clip, gait);
+            }
+            for _ in 0..30 {
+                assert_eq!(film.stop().play.clip, Clip::Idle, "{hz} Hz");
+            }
+
+            for (object, clip, lift) in [("sofa", Clip::Sit, 0.0), ("shower", Clip::Idle, 0.07)] {
+                let spot = spot(object, true);
+                let mut film = start();
+                film.who.spot = Some(&spot);
+                let pose = film.stop();
+                assert_eq!((pose.play.clip, pose.lift), (clip, lift), "{object}");
+            }
+            for (scale, clip) in [(TimeScale::X1, Clip::Idle), (TimeScale::X20, Clip::Idle)] {
+                let mut film = start();
+                film.now.scale = scale;
+                assert_eq!(film.stop().play.clip, clip, "{scale:?}");
+            }
+        }
+    }
+}
+
 /// Bei 5× drehen die Beine höchstens dreimal je Sekunde, bei jeder Bildrate.
 #[test]
 fn deckel_bei_5x() {
@@ -279,6 +362,16 @@ fn feste_gehpose_ist_immer_dieselbe() {
     }
 }
 
+/// Auch wer erst im Zeitraffer erscheint, mitten auf seinem Weg.
+#[test]
+fn erscheint_im_zeitraffer() {
+    let mut film = Film::new(TimeScale::X20);
+    film.who.walked = Some(0.7);
+    let first = film.frame();
+    assert_eq!((first.play.clip, first.play.seconds), (Clip::Walk, 0.0));
+    assert_eq!(film.walk(1.875), first);
+}
+
 /// Auch wer schnell ist oder gerade noch lief, zeigt ab 20× die Gehpose.
 #[test]
 fn feste_pose_kennt_kein_laufen() {
@@ -341,6 +434,7 @@ fn erscheint_in_der_pause() {
 #[test]
 fn aufnahmen_ohne_vorgeschichte() {
     let sofa = spot("sofa", true);
+    let bed = spot("bed", true);
     let mut film = Film::new(TimeScale::X1);
     let mut pasts = vec![None];
     for i in 0..60 {
@@ -354,10 +448,16 @@ fn aufnahmen_ohne_vorgeschichte() {
         (Some(4.0), None, Clip::Walk),
         (None, None, Clip::Idle),
         (None, Some(&sofa), Clip::Sit),
+        (None, Some(&bed), Clip::Lie),
     ] {
         let mut poses = Vec::new();
         for past in &pasts {
-            for (scale, seconds) in [(TimeScale::X1, 0.0), (TimeScale::X20, 0.1)] {
+            // Ein Rest vom Gleiten zählt auch nicht.
+            for (scale, seconds, glide) in [
+                (TimeScale::X1, 0.0, None),
+                (TimeScale::X20, 0.1, Some(0.1)),
+                (TimeScale::X5, 0.1, Some(3.0)),
+            ] {
                 let now = Now {
                     held: true,
                     scale,
@@ -367,6 +467,7 @@ fn aufnahmen_ohne_vorgeschichte() {
                 let who = Resident {
                     walked,
                     spot,
+                    glide,
                     ..film.who
                 };
                 poses.push(advance(past.as_ref(), &now, &who, &L).pose);
@@ -447,6 +548,55 @@ fn gleiten() {
     }
     film.who.glide = None;
     assert_eq!(film.frame().play.clip, Clip::Sit);
+
+    for scale in [TimeScale::X1, TimeScale::X5] {
+        for (way, clip) in [(0.35, Clip::Idle), (0.45, Clip::Walk)] {
+            let mut film = Film::new(scale);
+            film.frame();
+            film.who.glide = Some(way);
+            assert_eq!(film.frame().play.clip, clip, "{way} m, {scale:?}");
+        }
+    }
+}
+
+/// Aufs Bett steigt erst, wer dort angekommen ist.
+#[test]
+fn hoehe_wartet_auf_das_gleiten() {
+    let bed = spot("bed", true);
+    for scale in [TimeScale::X1, TimeScale::X5] {
+        let mut film = Film::new(scale);
+        film.frame();
+        (film.who.glide, film.who.spot) = (Some(0.15), Some(&bed));
+        for _ in 0..15 {
+            let pose = film.frame();
+            assert_eq!((pose.play.clip, pose.lift), (Clip::Idle, 0.0), "{scale:?}");
+        }
+        film.who.glide = None;
+        assert!(film.frame().lift > 0.0);
+    }
+}
+
+/// Und nicht, solange das Liegen noch auf das Ende der vorigen Überblendung wartet.
+#[test]
+fn hoehe_wartet_auf_den_dritten_clip() {
+    let bed = spot("bed", true);
+    let mut film = Film::new(TimeScale::X1);
+    film.frame();
+    for _ in 0..4 {
+        film.walk(1.0);
+    }
+    film.who.spot = Some(&bed);
+    let mut waited = 0;
+    loop {
+        let pose = film.stop();
+        if pose.play.clip == Clip::Lie {
+            assert!(pose.lift > 0.0);
+            break;
+        }
+        assert_eq!(pose.lift, 0.0);
+        waited += 1;
+    }
+    assert!((5..10).contains(&waited), "{waited}");
 }
 
 /// Bei 1× wechselt kein Gewicht schneller als in [`BLEND_SECONDS`], egal wie schnell
@@ -587,6 +737,25 @@ fn liegen_ist_fest() {
     }
     assert_eq!(film.walk(1.0).lift, 0.0);
 
+    // Kaum aufgestanden, wieder hingelegt: Das Überblenden ist vor der Höhe fertig. Fest
+    // ist die Pose erst mit beidem.
+    let mut film = Film::new(TimeScale::X1);
+    film.who.spot = Some(&bed);
+    assert!(film.frame().fixed);
+    film.who.spot = None;
+    for _ in 0..3 {
+        film.walk(1.0);
+    }
+    film.who.spot = Some(&bed);
+    let mut rising = 0;
+    for _ in 0..20 {
+        let pose = film.stop();
+        let blended = pose.fading.is_none();
+        assert!(!pose.fixed || (blended && pose.lift == 0.58));
+        rising += u32::from(blended && pose.lift != 0.58);
+    }
+    assert!(rising > 5 && film.stop().fixed, "{rising}");
+
     // Bei 5× sofort, in der Dusche auf dem Boden der Wanne.
     let shower = spot("shower", true);
     let mut film = Film::new(TimeScale::X5);
@@ -670,7 +839,11 @@ fn ein_morgen_in_mini() {
                     let step = who.position - old.position;
                     if scale == TimeScale::X1 && to > from && step.length() < reach(0.5) {
                         let cycles = (state.cycle - old.cycle).rem_euclid(1.0);
-                        let want = f64::from(step.xz().length()) / L.stride(state.gait);
+                        let stride = match state.gait {
+                            Clip::Jog => 3.0,
+                            _ => 1.5,
+                        };
+                        let want = f64::from(step.xz().length()) / stride;
                         assert!((cycles - want).abs() < 1e-9, "{}: {cycles}", v.label);
                     }
                 }
@@ -683,14 +856,16 @@ fn ein_morgen_in_mini() {
 }
 
 /// Szene, Plätze, Gleiten und Pose hintereinander, wie die Ansicht sie verbinden soll: Eine
-/// Nacht lang bei 5× steht niemand zwischendurch neben seinem Bett auf, auch nicht in den
-/// Lücken zwischen zwei Aufgaben. Bei 1× dasselbe am Morgen auf echten Wegen.
+/// Nacht und einen Vormittag lang bei 5× steht niemand zwischendurch neben seinem Bett auf,
+/// auch nicht in den Lücken zwischen zwei Aufgaben. Bei 1× dasselbe am Morgen auf echten
+/// Wegen. Und niemand steht nur für einen Wimpernschlag zwischen zwei Wegen.
 #[test]
 fn die_ganze_kette_in_mini() {
     let args = crate::args::parse(std::iter::empty()).unwrap();
-    for (scale, start, frames) in [
-        (TimeScale::X5, SimTime::at(1, 0, 0), 14_400_u32),
-        (TimeScale::X1, SimTime::at(1, 6, 0), 14_400),
+    for (scale, start, hz) in [
+        (TimeScale::X5, SimTime::at(1, 0, 0), 144_u32),
+        (TimeScale::X5, SimTime::at(1, 6, 0), 144),
+        (TimeScale::X1, SimTime::at(1, 6, 0), 60),
     ] {
         let (content, mut sim, _) = crate::load(&args, start).unwrap();
         let furnishing = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
@@ -699,9 +874,11 @@ fn die_ganze_kette_in_mini() {
         let mut seen: BTreeMap<AgentId, Seen> = BTreeMap::new();
         let mut states: BTreeMap<AgentId, State> = BTreeMap::new();
         let mut glide = Glide::default();
+        let mut stood: BTreeMap<AgentId, u32> = BTreeMap::new();
         let (mut lying, mut seated, mut gaps) = (0, 0, 0);
-        for frame in 1..=frames {
-            let ticks = f64::from(frame * rate) / f64::from(HZ);
+        // Vier Echtminuten.
+        for frame in 1..=240 * hz {
+            let ticks = f64::from(frame * rate) / f64::from(hz);
             sim.run_until(start + ticks as u64, true);
             if scale == TimeScale::X1 && frame % 60 == 1 {
                 let index = sim.world().resource::<AgentIndex>();
@@ -712,6 +889,7 @@ fn die_ganze_kette_in_mini() {
             let now = Now {
                 t: scene_time(sim.now(), ticks.fract()),
                 scale,
+                seconds: 1.0 / hz as f32,
                 ..Film::new(scale).now
             };
             let mut scene = CurrentScene::at(&sim, &content, ticks.fract()).0;
@@ -734,6 +912,14 @@ fn die_ganze_kette_in_mini() {
                 };
                 let last = old.get(&v.agent);
                 let state = advance(last, &now, &who, &L);
+                // Wie viele Bilder er steht, seit er sich zuletzt bewegt hat.
+                if state.clip.moves() {
+                    let frames = stood.insert(v.agent, 0).unwrap_or(0);
+                    let blink = frames > 0 && frames * 30 < hz;
+                    assert!(!blink, "{} zuckt, {scale:?}: {frames} Bilder", v.label);
+                } else if let Some(frames) = stood.get_mut(&v.agent) {
+                    *frames += 1;
+                }
                 let sleeps = |s: &State| s.clip == Clip::Lie;
                 lying += u32::from(sleeps(&state));
                 seated += u32::from(state.clip == Clip::Sit);
@@ -753,6 +939,6 @@ fn die_ganze_kette_in_mini() {
             }
         }
         println!("{scale:?}: {lying} liegend, {seated} sitzend, {gaps} Lücken");
-        assert!(lying > 1_000 && seated > 100 && (scale == TimeScale::X1 || gaps > 0));
+        assert!(lying > 1_000 && seated > 100 && gaps >= 10);
     }
 }

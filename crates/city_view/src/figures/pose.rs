@@ -19,6 +19,8 @@
 //! - **Laufen:** ab [`JOG_FROM`], zurück unter [`WALK_BELOW`]. Es zählt das Tempo, das der
 //!   Bewohner bei 1× hätte, sonst liefen bei 5× alle. Aufnahmen kennen kein Tempo und
 //!   zeigen immer Gehen.
+//! - **Kurze Halte bei 5×:** Wer im Regal zugreift, ist kaum angekommen, da geht es schon
+//!   weiter. Dafür stellt er sich nicht hin ([`STOP_SECONDS`]).
 //! - **Sprünge** (Laden, Stockwerk, wer zu weit weg ist zum Gleiten) sind kein Weg.
 //! - **Sitzen, Liegen, Dusche** sagt der Platz ([`super::seats`]). Alles andere ist vorerst
 //!   Stehen.
@@ -46,6 +48,10 @@ const JOG_FROM: f64 = 2.4;
 const WALK_BELOW: f64 = 2.2;
 /// Wer am Platz nur so weit rückt (Meter), macht dafür keinen Schritt.
 const SHORT_GLIDE: f32 = 0.4;
+/// So lange (Echtsekunden) hält bei 5× mitten im Schritt inne, wer stehen bleibt. Erst
+/// danach steht er. Wer 10 bis 20 s Spielzeit ins Regal greift, steht nach dem Gleiten nur
+/// noch bis zu 0,035 s; ohne Überblenden wäre das ein Zucken.
+const STOP_SECONDS: f32 = 0.05;
 /// Phase der festen Gehpose: Am Anfang des Clips stehen die Beine am weitesten
 /// auseinander.
 const STILL_CYCLE: f64 = 0.0;
@@ -133,7 +139,8 @@ pub struct Resident<'a> {
     pub position: Vec3,
     /// `AgentVisual::walked`
     pub walked: Option<f32>,
-    /// Waagerechte Länge des Übergangs, in dem er gerade gleitet (Meter).
+    /// Waagerechte Länge des Übergangs, in dem er gerade gleitet (Meter). Zählt in
+    /// Aufnahmen nicht, dort gleitet niemand.
     pub glide: Option<f32>,
     pub spot: Option<&'a Spot>,
 }
@@ -221,6 +228,8 @@ pub struct State {
     cycle: f64,
     /// Uhr für Stehen und Sitzen (Echtsekunden).
     seconds: f64,
+    /// So lange bewegt er sich schon nicht mehr (Echtsekunden).
+    stopped: f32,
     lift: Lift,
 }
 
@@ -252,6 +261,7 @@ impl State {
             weight: 1.0,
             cycle: (way / lengths.stride(gait)).rem_euclid(1.0),
             seconds: 0.0,
+            stopped: 0.0,
             lift: Lift::at(height(who, clip)),
         }
     }
@@ -355,7 +365,11 @@ fn speed(last: &State, now: &Now, who: &Resident) -> Option<f64> {
 /// steht in [`State::pose`].
 pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Lengths) -> State {
     if now.held {
-        let mut state = State::new(now, who, lengths);
+        let who = Resident {
+            glide: None,
+            ..*who
+        };
+        let mut state = State::new(now, &who, lengths);
         // Nicht `x1`: Aufnahmen hängen nicht am Vergleichstempo.
         state.seconds = now.t / f64::from(X1_TICKS);
         return state.finish(lengths, true);
@@ -373,15 +387,30 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         return state;
     }
 
+    let stops = wanted(who, last.gait) == Clip::Idle;
+    let pauses = stops
+        && now.scale == TimeScale::X5
+        && last.clip.moves()
+        && who.spot.is_none()
+        && last.stopped < STOP_SECONDS;
+    state.stopped = if stops {
+        last.stopped + now.seconds
+    } else {
+        0.0
+    };
     state.gait = match (speed(last, now, who), last.gait) {
         // Es gibt nur eine feste Gehpose.
         _ if now.is_still() => Clip::Walk,
+        (_, gait) if pauses => gait,
         (Some(v), Clip::Jog) if v < WALK_BELOW => Clip::Walk,
         (Some(v), Clip::Walk) if v >= JOG_FROM => Clip::Jog,
         (None, _) if who.walked.is_none() && who.glide.is_none() => Clip::Walk,
         (_, gait) => gait,
     };
-    let want = wanted(who, state.gait);
+    let want = match pauses {
+        true => state.gait,
+        false => wanted(who, state.gait),
+    };
 
     if now.is_still() {
         // Die Uhr bleibt stehen, damit nach dem Zeitraffer niemand zuckt.
@@ -390,7 +419,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.seconds += f64::from(now.seconds);
         let step = who.position - last.position;
         let walks = who.glide.is_some() || step.length() <= reach((now.t - last.t).max(0.0));
-        if want.moves() && walks {
+        if want.moves() && walks && !pauses {
             let cycles = f64::from(step.xz().length()) / lengths.stride(state.gait);
             let most = MAX_CYCLES_PER_S * f64::from(now.seconds);
             state.cycle = (state.cycle + cycles.min(most)).rem_euclid(1.0);

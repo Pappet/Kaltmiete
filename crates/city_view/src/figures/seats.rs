@@ -161,7 +161,8 @@ impl Seen {
 pub struct Spots(BTreeMap<[i32; 3], Spot>);
 
 impl Spots {
-    /// `modelled` sagt, ob ein Möbel als Modell erscheint oder als Kasten.
+    /// `modelled` sagt, ob ein Möbel als Modell erscheint oder als Kasten
+    /// ([`crate::models::ModelSet::has`]).
     pub fn new(furnishing: &Furnishing, modelled: impl Fn(&Placement) -> bool) -> Self {
         let slots = furnishing.placements.iter();
         let slots = slots.flat_map(|p| p.slots.iter().map(move |s| (p, s)));

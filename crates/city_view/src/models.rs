@@ -588,11 +588,15 @@ impl ModelSet {
         self.by_type.get(&p.object_type).map(Arc::as_ref)
     }
 
+    /// Ob Möbel dieses Typs als Modell erscheinen, sonst als Kasten.
+    pub fn has(&self, object_type: &str) -> bool {
+        self.by_type.contains_key(object_type)
+    }
+
     /// Möbel ohne Modell: nur sie zeichnet [`crate::furniture`] als Kasten.
     pub fn leftover_boxes(&self, furn: &Furnishing) -> Furnishing {
         let mut furn = furn.clone();
-        furn.boxes
-            .retain(|b| !self.by_type.contains_key(&b.object_type));
+        furn.boxes.retain(|b| !self.has(&b.object_type));
         furn
     }
 

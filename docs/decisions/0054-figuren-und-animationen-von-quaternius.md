@@ -107,6 +107,8 @@ die Ansicht keine Figuren, das Bild bleibt gleich.
   trotzdem nicht.
 - **Zwischen zwei Aufgaben** fehlt der Task einen Tick lang, in LOD 2 springt die Szene
   dafür zum Standpunkt. So lange bleibt die Figur an ihrem Platz, wie sie war.
+  Paare wechseln zwischen zwei Schlafblöcken manchmal das Bett. Dann steht die Figur auf
+  und gleitet hinüber.
 - **Vorläufig, Frage an Peter:** Vor dem Fernseher steht man. Der Slot liegt 1,8 m davor
   frei im Raum, eine sitzende Figur säße in der Luft. Den Sitz müsste der Content
   schaffen.
@@ -134,6 +136,11 @@ mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
   Bewohner bei 1× hat, auf der Treppe entlang der Schräge. Aufnahmen kennen aus einem
   einzelnen Zeitpunkt kein Tempo und zeigen immer Gehen.
 - **Stehen und Sitzen** laufen in Echtzeit, je Bewohner versetzt. Liegen ist fest.
+- **Kurze Halte bei 5×:** Wer 10 bis 20 s Spielzeit ins Regal greift, steht nach dem
+  Gleiten nur noch bis zu 0,035 s, dann geht es weiter. Das sähe wie ein Zucken aus. Bei
+  5× hält deshalb für 0,05 s erst der Schritt an, danach steht die Figur. In 50
+  Spielstunden in `mini` waren 32 Halte so kurz. Fünf weitere von 0,08 bis 0,15 s bleiben
+  als kurzes Stehen sichtbar.
 - **Rückt jemand am Platz** weniger als 0,4 m, macht er dafür keinen Schritt.
 - **Feste Gehpose:** der Anfang von `Walk_Loop`. Dass die Beine dort am weitesten
   auseinander stehen, ist an den echten Figuren noch nicht geprüft.
