@@ -13,7 +13,10 @@ use super::show::FigurePart;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Triangles(pub u32);
 
-/// Rechenzeit für Lage und Haltung aller Figuren in diesem Bild.
+/// Rechenzeit, um Lage und Haltung aller Figuren in diesem Bild zu bestimmen. Was Bevy
+/// danach mit den Knochen tut, fehlt darin: die Lagen weitergeben, die Begrenzungen
+/// nachführen und beides an die Grafikkarte übergeben. Die Zahl steht also nicht für alles,
+/// was Figuren kosten.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct PoseSpent {
     /// Eigene Rechnung, in [`super::show`].
@@ -25,8 +28,8 @@ pub struct PoseSpent {
 }
 
 /// Misst Bevys Animation mit, sobald es einen [`AnimationPlayer`] gibt. Zwischen den beiden
-/// Marken können andere Systeme laufen und sie aufhalten: Die Zahl ist eher zu hoch als zu
-/// niedrig. Ohne etwas zu bewegen, wäre sie nur dieses Warten.
+/// Marken können andere Systeme laufen und sie aufhalten: Dieser Anteil ist eher zu hoch
+/// als zu niedrig. Ohne etwas zu bewegen, wäre er nur dieses Warten.
 pub fn time_animation(app: &mut App) {
     let start = |mut spent: ResMut<PoseSpent>, players: Query<(), With<AnimationPlayer>>| {
         spent.started = (!players.is_empty()).then(Instant::now);

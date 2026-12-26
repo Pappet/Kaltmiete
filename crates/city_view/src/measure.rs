@@ -263,7 +263,7 @@ pub struct ShownFigures {
     /// Dreiecke der Schattenformen je Stufe der Schattenkarte, höchstens.
     pub shadow_triangles: f32,
     /// Rechenzeit für Lage und Haltung (Millisekunden): Mittel, und was 99 % aller Bilder
-    /// schaffen.
+    /// schaffen. Nicht alles, was Figuren kosten, siehe [`crate::figures::cost::PoseSpent`].
     pub pose_ms_mean: f32,
     pub pose_ms_p99: f32,
 }

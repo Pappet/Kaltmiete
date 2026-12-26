@@ -469,8 +469,13 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   - **animiert:** Figuren, deren Knochen sich bewegen, auch außerhalb des Bilds. Solange
     alle nur stehen, ist das 0.
   - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
-  - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %. Was
-    daneben läuft und aufhält, zählt mit, die Zahl ist also eher zu hoch.
+  - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %.
+    Bevys Anteil ist eher zu hoch, denn was ihn aufhält, zählt mit.
+
+  Die Posenzeit ist nur ein Teil der Kosten. Es fehlt, was Bevy danach mit den Knochen
+  tut: Lagen weitergeben, Begrenzungen nachführen, Übergabe an die Grafikkarte. Was
+  Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, mit und ohne
+  `--figuren`.
 
   Wer sitzt oder liegt, ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in

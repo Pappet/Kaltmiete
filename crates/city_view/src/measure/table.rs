@@ -249,8 +249,10 @@ fn figures_table(rows: &[Row]) -> String {
          hinter Wänden. Animiert: Figuren, deren Knochen sich bewegen, auch außerhalb des \
          Bilds. Schatten: Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens so \
          viele. Posen: Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel / 99 % \
-         aller Bilder, eher zu hoch als zu niedrig. Wer sitzt oder liegt, ist eine Kapsel und \
-         zählt nicht mit.\n"
+         aller Bilder. Darin fehlt, was Bevy danach mit den Knochen tut: Lagen weitergeben, \
+         Begrenzungen nachführen, Übergabe an die Grafikkarte. Was Figuren insgesamt kosten, \
+         zeigt nur der Vergleich mit einer Messung ohne `--figuren`. Wer sitzt oder liegt, \
+         ist eine Kapsel und zählt nicht mit.\n"
     )
 }
 
@@ -566,6 +568,8 @@ pub(super) mod tests {
                 "| Übersicht, alle Bewohner in LOD 0 | 1× | 10,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
             ];
             assert_eq!(lines, want, "{text}");
+            // Die Posenzeit darf nicht als alles gelten, was Figuren kosten.
+            assert!(text.contains("Vergleich mit einer Messung ohne `--figuren`"));
         }
     }
 
