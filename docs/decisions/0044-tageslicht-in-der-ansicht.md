@@ -108,8 +108,8 @@ die meisten Wechsel eines Raums in einer Echtsekunde und die Räume mit mehr als
 | 20× | 1 | 1 | 60 | 5 (16) | 2 (0) |
 | 5× | 1 | 1 | 60 | 3 (4) | unverändert |
 
-Die frühere Angabe „dreimal je Sekunde heller und wieder dunkler“ war anders gezählt und
-ist mit diesen Zahlen nicht vergleichbar.
+Hier stand vorher „höchstens dreimal je Sekunde heller und wieder dunkler“. Diese Zahl ließ
+sich nicht nachstellen; mit der Zählung oben ergab derselbe Stand 9 Wechsel in eine Richtung.
 
 ### Arbeitslicht
 
