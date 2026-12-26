@@ -126,6 +126,8 @@ Portalpunkt).
   - **Wer geht, tut nichts.** In LOD 0 läuft eine Interaktion oft schon, während der
     Körper noch zum Slot geht. Bis dahin fehlt `action`, wie auch Sitzen und
     Liegen erst am Slot beginnen; `started_at` liegt dann in der Vergangenheit.
+    Manche sehr kurze Interaktion (Snack nehmen) ist vorher zu Ende und erscheint
+    nie als `action`.
   - `walked`: waagerechte Strecke in Metern auf der laufenden Kante, in LOD 0 auf
     dem Weg des Körpers, auf jedem Weg neu ab 0. Fehlt sie, steht er, auch vor
     einer verschlossenen Tür. Das Gleiten der Ansicht zählt nicht dazu.
