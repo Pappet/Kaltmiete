@@ -114,8 +114,11 @@ bleibt dann, wie es war. Gründe für einen Abbruch:
   ein Knie: Der tiefste Punkt liegt höchstens 3 cm neben dem Boden, und in jedem Bild ist
   auch ein Knie oder Schienbein höchstens 5 cm davon weg. Sonst fiele nicht auf, wenn die
   Figur dabei steht. *Vorläufig, Frage an Peter: Die Grenzen sind nur an einer Kunstfigur
-  geprüft.* Scheitert der Bau daran, geht er weiter, wenn man den Clip in
-  `scripts/figures/plan.py` aus `ACTIVITY_CLIPS` und `SEAMLESS` streicht.
+  geprüft. Offen ist auch, ob `Fixing_Kneeling` durchgehend kniet: Steht die Figur am
+  Anfang oder Ende, bricht der Bau ab.* Scheitert er an einem dieser Clips, geht er weiter,
+  wenn man ihn in `scripts/figures/plan.py` aus `ACTIVITY_CLIPS` und `SEAMLESS` streicht.
+  Bei der Tätigkeit steht die Figur dann nur. Der Test `clips_wie_im_bauskript` in
+  `city_view` schlägt fehl, bis auch `figures/acts.rs` den Clip nicht mehr nennt.
 - **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
   (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.

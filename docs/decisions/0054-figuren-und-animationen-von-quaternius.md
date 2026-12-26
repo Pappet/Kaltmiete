@@ -164,7 +164,8 @@ Bild.
 | Tag | Clip | dazwischen |
 | --- | --- | --- |
 | `repair`, `search_ground` | `Fixing_Kneeling`, ohne Pause | – |
-| `eat_stand`, `drink_stand`, `drink` | `Consume` | Stehen |
+| `eat_stand`, `drink_stand` | `Consume` | Stehen |
+| `drink` | `Consume`, kommt nur bei `item.consume` vor und ist deshalb noch nicht zu sehen | Stehen |
 | `cook_stand`, `oven_bake`, `wash_stand` | `Interact` | Stehen |
 | `counter_buy`, `counter_serve` | `Interact` | `Idle_Talking_Loop` |
 | `pick_up`, `put_down`, `search_bin` | `PickUp_Table` | Stehen |
@@ -181,6 +182,9 @@ Bild.
 - **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
   schneller, höchstens doppelt so schnell. Reicht auch das nicht, bricht sie bei 1× ab und
   blendet aus. Bei 5× fängt sie nicht erst an, das wäre ein Zucken.
+- **Beginn während des Wegs:** Eine Tätigkeit kann schon laufen, während der Körper noch zum
+  Slot geht. Die Uhr läuft dabei mit, der Anfang der ersten Geste fehlt dann. In einer Stunde
+  am Morgen in `mini` traf das Kochen, Backen, Bezahlen und Essen, nicht das Greifen ins Regal.
 - **Zeitstufen:** Bei 1× und 5× laufen die Clips in Echtzeit, in der Pause und ab 20× steht
   die Uhr. Ab 20× gibt es keine Gesten. Aufnahmen rechnen allein aus Tick, ID und Tätigkeit.
 - **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei

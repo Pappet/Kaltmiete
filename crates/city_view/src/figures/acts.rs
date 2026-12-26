@@ -251,10 +251,12 @@ pub struct Clock {
     /// Echtsekunden seit dem Beginn.
     seconds: f64,
     /// So lange dauert die Tätigkeit nach Plan, wenn die Stufe bleibt (Echtsekunden).
-    /// Ändert sich nur mit der Stufe: Je Bild neu gerechnet, schwankte es, und eine Geste,
-    /// die gerade so passt, flackerte.
+    /// Ändert sich nur mit der Stufe und dem geplanten Ende: Je Bild neu gerechnet,
+    /// schwankte es, und eine Geste, die gerade so passt, bräche ab.
     planned: f64,
     scale: TimeScale,
+    /// Die Simulation kann es vorziehen.
+    ends_at: SimTime,
 }
 
 /// Ticks je Echtsekunde; `None`, wenn es kein Tempo gibt.
@@ -285,7 +287,7 @@ impl Clock {
             }
         };
         let planned = match same {
-            Some(last) if last.scale == now.scale => last.planned,
+            Some(l) if (l.scale, l.ends_at) == (now.scale, action.ends_at) => l.planned,
             _ => {
                 let from = now.t.max(started_at.ticks() as f64);
                 let left = (action.ends_at.ticks() as f64 - from).max(0.0);
@@ -297,6 +299,7 @@ impl Clock {
             seconds,
             planned,
             scale: now.scale,
+            ends_at: action.ends_at,
         }
     }
 }

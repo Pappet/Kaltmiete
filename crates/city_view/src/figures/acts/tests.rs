@@ -6,6 +6,8 @@ use city_content::Registry;
 use city_graybox::Furnishing;
 use city_nav::{NavBackend, NavSettings};
 use city_nav_grid::{GridBackend, GridView};
+use city_scene::{agent_visuals, scene_time};
+use city_sim::scheduler::AgentIndex;
 
 use super::super::read::{Clips, tests::clips};
 use super::*;
@@ -376,6 +378,82 @@ fn gerade_passend_bricht_nicht_ab() {
         let last = film[shown - 1].unwrap().seconds;
         assert!(last > 1.45, "{drift}: endet bei {last}");
     }
+}
+
+/// Zieht die Simulation das Ende vor, fängt keine Geste mehr an, die nicht fertig wird.
+#[test]
+fn vorgezogenes_ende() {
+    for ticks in 200..400 {
+        let mut film = Film::new("cook_stand", 60.0, TimeScale::X1);
+        film.frame();
+        film.action.ends_at = SimTime(START + ticks);
+        let film = film.run();
+        let runs = gestures(&film, Clip::Interact);
+        assert!(runs.len() >= 2);
+        for (first, times) in runs {
+            let last = *times.last().unwrap();
+            assert!(
+                last > 0.9,
+                "Ende nach {ticks}: ab Bild {first} nur bis {last}"
+            );
+        }
+    }
+}
+
+/// Eine Stunde am Morgen in `mini` auf echten Wegen und zehn Stunden auf den Linien von LOD 2:
+/// Die Szene liefert, was die Zuordnung annimmt. Kein Tag ist unbekannt, und genau
+/// Gegenstände haben kein Möbel.
+///
+/// Eine Interaktion kann schon laufen, während der Körper noch zum Slot geht. Dann fehlt
+/// der Anfang der ersten Geste. Beim Greifen ins Regal kommt das nicht vor, dort bliebe
+/// sonst kaum etwas übrig.
+#[test]
+fn ein_tag_in_mini() {
+    let (mut items, mut unknown) = (0, Unknown::default());
+    let mut late: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for (start, hours, step, full) in [
+        (SimTime::at(1, 6, 30), 1, 1, true),
+        (SimTime::at(1, 6, 0), 10, 4, false),
+    ] {
+        let args = crate::args::parse(std::iter::empty()).unwrap();
+        let (content, mut sim, _) = crate::load(&args, start).unwrap();
+        let mut clocks: BTreeMap<AgentId, Clock> = BTreeMap::new();
+        for _ in 0..hours * SimTime::TICKS_PER_HOUR / step {
+            if full {
+                let index = sim.world().resource::<AgentIndex>();
+                for id in index.0.keys().copied().collect::<Vec<_>>() {
+                    let _ = sim.set_full_for_test(id);
+                }
+            }
+            let to = sim.now() + step;
+            sim.run_until(to, true);
+            let mut now = now(TimeScale::X1);
+            (now.t, now.seconds) = (scene_time(to, 0.0), step as f32 / 30.0);
+            let before = std::mem::take(&mut clocks);
+            for v in agent_visuals(&sim, &content.registry, "mini", &content.layout, now.t) {
+                let Some(action) = &v.action else {
+                    continue;
+                };
+                assert_eq!(unknown.note(&action.tag), None, "{}", v.label);
+                assert_eq!(action.object_type.is_none(), action.slot.is_empty());
+                items += usize::from(action.object_type.is_none());
+                let last = before.get(&v.agent);
+                let clock = Clock::next(last, &now, action);
+                let new = last.is_none_or(|l| l.started_at != action.started_at);
+                if full && new && matches!(motion(action), Motion::Gesture(..)) {
+                    let list = late.entry(action.tag.clone()).or_default();
+                    list.push(clock.seconds);
+                }
+                clocks.insert(v.agent, clock);
+            }
+        }
+    }
+    assert!(items > 0);
+    for (tag, late) in &late {
+        let most = late.iter().copied().fold(0.0, f64::max);
+        println!("{tag}: {} mal, höchstens {most:.2} s zu spät", late.len());
+    }
+    assert!(late["pick_up"].iter().all(|s| *s < 0.1), "{late:?}");
 }
 
 /// Pause und Zeitraffer halten die Uhr an; danach geht es an derselben Stelle weiter.
