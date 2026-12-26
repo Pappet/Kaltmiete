@@ -195,8 +195,11 @@ aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
 **Vorläufig, Fragen an Peter:**
 
 - **Tiefer sitzen?** Sofa und Toilette sind 5 bis 6 cm niedriger als der Stuhl, zu dem der
-  Clip passt. Um so viel schwebt das Gesäß, wenn die Füße am Boden stehen. Eine tiefere
-  Fassung des Clips gibt es noch nicht. Empfehlung: erst die Bilder mit den echten Figuren
-  ansehen und nur bauen, wenn es auffällt.
+  Clip passt. Um so viel schwebt das Gesäß, wenn die Füße am Boden stehen. Geplant waren
+  höchstens 3 cm Luft am Sitz und höchstens 1 cm zwischen Füßen und Boden. Entweder gilt am
+  Sitz also mehr als geplant, oder es braucht eine tiefere Fassung des Clips. Empfehlung:
+  erst die Bilder mit den echten Figuren ansehen, die Fassung nur bauen, wenn der Abstand
+  auffällt, und sonst die 5 bis 6 cm hinnehmen. An echten Figuren ist keine der beiden
+  Grenzen geprüft.
 - **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
   für fehlende Modelle.
