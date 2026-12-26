@@ -59,6 +59,29 @@ struct Look {
     double_sided: bool,
 }
 
+impl Look {
+    fn new(
+        figure: &Figure,
+        clips: &Clips,
+        meshes: &mut Assets<Mesh>,
+        bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+    ) -> Self {
+        let pose = stand(&figure.skeleton, clips);
+        // Noch zeigt jede Entfernung die volle Stufe.
+        let mesh = with_light(figure.stages[0].clone(), figure, &pose);
+        let parents = figure.skeleton.bones.iter().map(|b| b.parent);
+        Self {
+            mesh: meshes.add(mesh),
+            bindposes: bindposes.add(figure.skeleton.inverse_bind.clone()),
+            base: figure.skeleton.base,
+            bones: parents.zip(pose).collect(),
+            colors: Reflections::new(&figure.colors, figure.surface.roughness),
+            roughness: figure.surface.roughness,
+            double_sided: figure.surface.double_sided,
+        }
+    }
+}
+
 /// Alle Outfits. Fehlt, wenn es keine Figuren gibt; dann bleibt alles bei Kapseln.
 #[derive(Resource, Debug)]
 struct Looks(BTreeMap<&'static str, Look>);
@@ -171,19 +194,7 @@ fn init(
 ) {
     let mut looks = BTreeMap::new();
     for (outfit, figure, clips) in set.iter() {
-        let pose = stand(&figure.skeleton, clips);
-        // Noch zeigt jede Entfernung die volle Stufe.
-        let mesh = with_light(figure.stages[0].clone(), figure, &pose);
-        let parents = figure.skeleton.bones.iter().map(|b| b.parent);
-        let look = Look {
-            mesh: meshes.add(mesh),
-            bindposes: bindposes.add(figure.skeleton.inverse_bind.clone()),
-            base: figure.skeleton.base,
-            bones: parents.zip(pose).collect(),
-            colors: Reflections::new(&figure.colors, figure.surface.roughness),
-            roughness: figure.surface.roughness,
-            double_sided: figure.surface.double_sided,
-        };
+        let look = Look::new(figure, clips, &mut meshes, &mut bindposes);
         looks.insert(outfit, look);
     }
     if looks.is_empty() {

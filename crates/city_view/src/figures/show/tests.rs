@@ -5,12 +5,14 @@ use bevy::camera::{primitives::Aabb, visibility::VisibilityPlugin};
 use bevy::mesh::MeshPlugin;
 use city_content::Gender;
 use city_core::{SimTime, TimeScale};
+use serde_json::json;
 
 use crate::agents::Capsules;
 use crate::agents::tests::visual;
 use crate::bridge::Clockwork;
 use crate::figures::read::tests as glb;
 use crate::figures::tests::{mini_set, set_without};
+use crate::figures::{OUTFITS, Report};
 use crate::light::figure::tests::glow;
 use crate::light::tests::town_of;
 use crate::models::ModelSet;
@@ -204,20 +206,153 @@ fn ohne_freie_spalte_kapsel() {
     }
 }
 
-/// Mini-Figur, deren Arm im ersten Bild von [`STAND`] um 90° gekippt ist und danach noch
-/// weiter dreht.
-fn tilted() -> (Figure, Clips) {
+/// Clips, in denen der Arm im ersten Bild von [`STAND`] um `angle` Grad gekippt ist und
+/// danach noch weiter dreht.
+fn tilted_clips(angle: f32) -> Vec<u8> {
     let mut draft = glb::clips();
     let idle = &mut draft.json["animations"][0];
     assert_eq!(idle["name"], STAND);
-    let (half, output) = (45_f32.to_radians(), idle["samplers"][0]["output"].clone());
+    let half = (angle / 2.0).to_radians();
+    let output = idle["samplers"][0]["output"].clone();
     let view = draft.json["accessors"][output.as_u64().unwrap() as usize]["bufferView"].clone();
     let view = &draft.json["bufferViews"][view.as_u64().unwrap() as usize];
     let start = view["byteOffset"].as_u64().unwrap() as usize;
     let first = [0.0, 0.0, half.sin(), half.cos()].map(f32::to_le_bytes);
     draft.bin[start..start + 16].copy_from_slice(first.as_flattened());
-    let clips = Clips::read(&draft.bytes()).unwrap();
+    draft.bytes()
+}
+
+/// Mini-Figur mit einem um 90° gekippten Arm.
+fn tilted() -> (Figure, Clips) {
+    let clips = Clips::read(&tilted_clips(90.0)).unwrap();
     (Figure::read(&glb::figure().bytes()).unwrap(), clips)
+}
+
+/// Woran die Tests ein Outfit erkennen: Helligkeit der Farben, Rauheit und ob es
+/// zweiseitig ist.
+fn marks(outfit: &str) -> (f32, f32, bool) {
+    let mut all = OUTFITS.iter().flat_map(|(_, names)| *names);
+    let i = all.position(|name| *name == outfit).unwrap();
+    (1.0 - 0.05 * i as f32, 0.3 + 0.05 * i as f32, i % 2 == 1)
+}
+
+/// Um wie viel Grad der Arm in Standhaltung gekippt ist.
+fn tilt(gender: Gender) -> f32 {
+    match gender {
+        Gender::Male => 90.0,
+        Gender::Female => 50.0,
+    }
+}
+
+/// Elf unterscheidbare Outfits, und Männer stehen anders da als Frauen.
+fn distinct_set() -> FigureSet {
+    let (set, report) = FigureSet::read(|path| {
+        let name = path.strip_prefix("figures/").unwrap();
+        let name = name.strip_suffix(".glb").unwrap();
+        Ok(Some(match name {
+            "man_clips" => tilted_clips(tilt(Gender::Male)),
+            "woman_clips" => tilted_clips(tilt(Gender::Female)),
+            outfit => {
+                let (shade, roughness, double_sided) = marks(outfit);
+                let mut draft = glb::figure();
+                draft.json["materials"][0] = json!({
+                    "doubleSided": double_sided,
+                    "pbrMetallicRoughness": {
+                        "baseColorFactor": [shade, shade, shade, 1.0],
+                        "metallicFactor": 0.0,
+                        "roughnessFactor": roughness,
+                    },
+                });
+                draft.bytes()
+            }
+        }))
+    });
+    assert_eq!(report, Report::default());
+    set
+}
+
+/// Jeder Bewohner trägt sein eigenes Outfit, mit dessen Oberfläche und im Licht für dessen
+/// Farben. Alle Knochen stehen wie im ersten Bild von [`STAND`], unter der Armature.
+#[test]
+fn jeder_traegt_sein_outfit_in_standhaltung() {
+    let mut app = town(SimTime::at(1, 6, 25), distinct_set());
+    let (mut outfits, mut people) = (BTreeSet::new(), BTreeSet::new());
+    for _ in 0..400 {
+        app.update();
+        let world = app.world();
+        let (map, content) = (world.resource::<LightMap>(), world.resource::<Content>());
+        let images = world.resource::<Assets<Image>>();
+        for v in &world.resource::<CurrentScene>().0.agents {
+            if v.posture != Posture::Standing {
+                continue;
+            }
+            let gender = v.gender.unwrap();
+            let outfit = city_scene::figure(v.agent, gender);
+            let (shade, roughness, double_sided) = marks(outfit);
+            let root = world.resource::<Figures>().0[&v.agent].root;
+            let skin = skin(world, root);
+
+            // Oberfläche und Licht
+            let material = world.get::<MeshMaterial3d<StandardMaterial>>(skin).unwrap();
+            let materials = world.resource::<Assets<StandardMaterial>>();
+            let material = materials.get(&material.0).unwrap();
+            let found = material.perceptual_roughness;
+            assert!((found - roughness).abs() < 1e-6, "{outfit}: {found}");
+            assert_eq!(material.double_sided, double_sided, "{outfit}");
+            assert_eq!(material.cull_mode.is_none(), double_sided, "{outfit}");
+            let room = agents::room_of(v, &content.layout, map);
+            let capsule = map.lit(StandardMaterial {
+                base_color: LinearRgba::rgb(shade, shade, shade).into(),
+                perceptual_roughness: roughness,
+                ..default()
+            });
+            let want = glow(images, &capsule, map.body_uv(room, 0.4));
+            let got = glow(images, material, FigureLight::uv(1, 0.4));
+            assert!(got.distance(want) < 2e-3 * want.length(), "{outfit}");
+
+            // Mesh: Farbe des Outfits, und die Höhe im Verlauf nach der Haltung
+            let mesh = &world.get::<Mesh3d>(skin).unwrap().0;
+            let mesh = world.resource::<Assets<Mesh>>().get(mesh).unwrap();
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("ohne Farben");
+            };
+            assert_eq!(colors[3], [shade, shade, shade, 1.0], "{outfit}");
+            let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("ohne UV");
+            };
+            // Die Spitze des Arms liegt 1 m vom Gelenk, das Gelenk auf 1,5 m.
+            let tilt = tilt(gender).to_radians();
+            let tip = Vec2::from(FigureLight::uv(1, (1.5 + tilt.cos()) / CAPSULE_HEIGHT));
+            assert!(Vec2::from(uvs[3]).distance(tip) < 1e-5, "{outfit}");
+
+            // Knochen, von oben nach unten: Figur, Armature, `Root`, `Arm.L`
+            let joints = &world.get::<SkinnedMesh>(skin).unwrap().joints;
+            let above = |e| world.get::<ChildOf>(e).unwrap().parent();
+            let armature = above(joints[0]);
+            assert_eq!((above(armature), above(joints[1])), (root, joints[0]));
+            let quarter = Quat::from_rotation_y(90_f32.to_radians());
+            for (bone, height, turn) in [
+                (armature, 0.25, quarter),
+                (joints[0], 0.25, Quat::IDENTITY),
+                (joints[1], 1.0, Quat::from_rotation_z(tilt)),
+            ] {
+                let at = world.get::<Transform>(bone).unwrap();
+                let place = Vec3::Y * height;
+                assert!(at.translation.distance(place) < 1e-5, "{outfit}: {at:?}");
+                assert!(at.rotation.angle_between(turn) < 1e-3, "{outfit}: {at:?}");
+            }
+            outfits.insert(outfit);
+            people.insert(v.agent);
+        }
+    }
+    println!("{} Bewohner mit {outfits:?}", people.len());
+    assert!(outfits.len() > 5, "nur {outfits:?}");
+    for prefix in ["man_", "woman_"] {
+        assert!(outfits.iter().any(|o| o.starts_with(prefix)));
+    }
 }
 
 /// Die Haltung ist das erste Bild des Clips, und danach richtet sich die Höhe im Verlauf.
@@ -262,29 +397,12 @@ fn begrenzung_folgt_dem_skelett() {
     ))
     .init_asset::<SkinnedMeshInverseBindposes>()
     .init_asset::<StandardMaterial>();
-    let pose = stand(&figure.skeleton, &clips);
+    let look = app
+        .world_mut()
+        .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+            Look::new(&figure, &clips, &mut meshes, &mut world.resource_mut())
+        });
     let world = app.world_mut();
-    let look = Look {
-        mesh: world.resource_mut::<Assets<Mesh>>().add(with_light(
-            figure.stages[0].clone(),
-            &figure,
-            &pose,
-        )),
-        bindposes: world
-            .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
-            .add(figure.skeleton.inverse_bind.clone()),
-        base: figure.skeleton.base,
-        bones: figure
-            .skeleton
-            .bones
-            .iter()
-            .map(|b| b.parent)
-            .zip(pose)
-            .collect(),
-        colors: Reflections::new(&figure.colors, 0.5),
-        roughness: 0.5,
-        double_sided: false,
-    };
     let at = Transform::from_xyz(10.0, 3.0, 0.0);
     let material = Handle::default();
     let who = (AgentId(1), &look);
