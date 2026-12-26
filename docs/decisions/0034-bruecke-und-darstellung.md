@@ -230,6 +230,26 @@ steht in Notiz 0044. Die Simulation liest sie nicht.
   Notiz 0039: Mit den neuen Wegkosten steht er um 03:49 auf und geht um
   04:50 los, ab 03:30 also nach etwa 20 s bzw. 80 s.)
 
+## Nachtrag: Figuren statt Kapseln (#210, 2026-12-26)
+
+Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert sich nichts.
+
+- **Die Kapsel bleibt der Körper, mit dem die Ansicht rechnet**, für Schild und
+  Fadenkreuz. Steht dort eine Figur, ist die Kapsel nur unsichtbar. Beide haben denselben
+  Fußpunkt und Blick; immer ist genau eine von beiden gemeint, auch hinter dem Schnitt.
+- **Die Haltung ist fest**: das erste Bild von `Idle_Loop`. Sie wird beim Anlegen einmal
+  in die Knochen geschrieben. Bewegung folgt in einem eigenen Schritt.
+- **Die Begrenzung einer Figur folgt ihrem Skelett.** Sonst gälte die Lage, in der das
+  Mesh gebaut ist, und die Figur verschwände am Bildrand zu früh.
+- Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
+
+**Vorläufig, Fragen an Peter:**
+
+1. Sitzende und Liegende bleiben Kapseln, bis es ihre Haltung gibt. Eine stehende Figur
+   ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe daneben.
+2. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen, die Kleidung
+   unterscheidet genug.
+
 ## Folgen
 
 - Die Simulation bleibt unverändert; Hashes und Snapshots sind gleich.

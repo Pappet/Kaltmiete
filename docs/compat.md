@@ -461,7 +461,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
-  `--figuren` liest nur die Dateien; gemessen werden weiter Kapseln.
+  Mit `--figuren` sind die Figuren mit im Bild. Die Tabelle nennt sie noch nicht, so
+  eine Messung also von Hand kennzeichnen.
   Alle anderen Optionen lehnt `--messen` ab.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
@@ -546,9 +547,15 @@ sagt das nichts.
 
 ## `city_view`: Figuren der Bewohner (ab 3b)
 
-`--figuren` liest beim Start die animierten Figuren aus `assets/figures/` und sagt im
-Terminal, was fehlt oder defekt ist. **Zu sehen sind sie noch nicht**, alle Bewohner sind
-weiter Kapseln. Ohne die Option liest der Start nichts und sagt nichts.
+`--figuren` liest beim Start die Figuren aus `assets/figures/`, sagt im Terminal, was
+fehlt oder defekt ist, und zeigt **stehende Bewohner als Figur statt als Kapsel**, im
+Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
+
+- **Noch bewegt sich keine Figur.** Alle stehen in derselben Haltung, auch unterwegs.
+- **Wer sitzt oder liegt, ist weiter eine Kapsel** (vorläufig, Frage an Peter). Eine
+  stehende Figur ragte aus Bett, Sofa und Toilette.
+- Namensschild und Fadenkreuz rechnen weiter mit der Kapsel, auch wenn man sie nicht
+  sieht. Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
 ```bash
 cargo run --release -p city_view -- --figuren
@@ -560,3 +567,12 @@ cargo run --release -p city_view -- --figuren
 - Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
   Fehlen die Clips, betrifft es alle dieses Geschlechts.
 - `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
+
+Die Serie „Figuren“ (`shots/figuren.txt`, 13 Bilder) zeigt sie nachts und am Tag, in
+hellen und dunklen Räumen und in der Sonne. Zum Vergleich einmal mit und einmal ohne
+`--figuren` aufnehmen, je in ein eigenes Verzeichnis:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
+```
