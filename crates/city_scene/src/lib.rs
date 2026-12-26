@@ -338,11 +338,8 @@ fn slot_step(
     };
     let (id, at) = match interaction {
         Some(a) => (a.interaction_id.as_str(), a.slot.as_str()),
-        // Wer ansteht, geht zum Warteplatz und nicht zu seinem Ziel.
-        None => {
-            let task = task.filter(|t| !matches!(t.phase, TaskPhase::Queued { .. }))?;
-            (task.interaction_id()?, task.slot()?)
-        }
+        // Wer zu einem Warteplatz geht, hat noch kein Ziel.
+        None => (task?.interaction_id()?, task?.slot()?),
     };
     let tag = animation(registry, id, at)?.to_owned();
     Some(SlotStep::Arriving { slot, tag })
