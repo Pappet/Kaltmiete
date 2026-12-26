@@ -26,6 +26,7 @@ use bevy::{
 use gltf::animation::{Interpolation, Property};
 use serde::Deserialize;
 
+use super::acts;
 use crate::glb::{self, MAX_DEPTH};
 use crate::light::figure::MAX_COLORS;
 use crate::models::{Surface, read_surface};
@@ -582,6 +583,12 @@ impl Measures {
 }
 
 impl Clips {
+    /// Die Clips für Tätigkeiten, die da sind.
+    pub fn acts(&self) -> acts::Lengths {
+        let clips = self.by_name.iter();
+        acts::Lengths::new(clips.map(|(name, clip)| (name.as_str(), clip.duration())))
+    }
+
     /// Liest die Clips eines Geschlechts. Der Fehler sagt, was daran nicht stimmt.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         glb::read(bytes, Self::parse)

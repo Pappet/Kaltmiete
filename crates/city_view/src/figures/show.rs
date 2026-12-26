@@ -2,8 +2,8 @@
 //!
 //! Hat ein Bewohner eine Figur, vertritt sie immer die Kapsel ([`crate::agents`]). Die ist
 //! dann nur unsichtbar ([`Figures::shows`]). Schild und Fadenkreuz folgen dem Körper, den
-//! man sieht ([`Figures::body`]): Wer sitzt, dessen Rumpf ist hinter den Füßen, und wer
-//! liegt, liegt so hoch wie sein Bett.
+//! man sieht ([`Figures::body`]): Wer sitzt, dessen Rumpf ist hinter den Füßen, wer kniet,
+//! ist kleiner, und wer liegt, liegt so hoch wie sein Bett.
 //!
 //! Was sie tut, sagt [`super::motion`], und wo am Möbel sie das tut, [`super::seats`].
 //!
@@ -35,6 +35,7 @@ use city_scene::AgentVisual;
 use city_sim::scheduler::AgentIndex;
 
 use super::FigureSet;
+use super::acts;
 use super::cost::{PoseSpent, PoseSystems, Triangles};
 use super::motion::{self, Motion, Moves, Puppet};
 use super::pose::{Clip, Pose};
@@ -93,8 +94,9 @@ pub struct Look {
     base: Transform,
     joints: Vec<Joint>,
     pub motion: Motion,
-    /// Umriss im Sitzen und im Liegen, gegenüber dem Ursprung der Figur.
-    rests: [Body; 2],
+    /// Umriss gegenüber dem Ursprung der Figur in jeder Haltung, die nicht aufrecht ist.
+    /// Das Knien fehlt in Figuren von einem älteren Bau.
+    rests: Vec<(Clip, Body)>,
     colors: Reflections,
     roughness: f32,
     double_sided: bool,
@@ -111,7 +113,9 @@ impl Look {
         let pose = first(&figure.skeleton, clips, STAND);
         // Noch zeigt jede Entfernung die volle Stufe.
         let mesh = with_light(figure.stages[0].clone(), figure, &pose);
-        let rests = [Clip::Sit, Clip::Lie].map(|clip| outline(figure, clips, clip));
+        let rests = [Clip::Sit, Clip::Lie, Clip::Act(acts::Clip::Kneel)].into_iter();
+        let rests = rests.filter(|clip| clips.by_name.contains_key(clip.name()));
+        let rests = rests.map(|clip| (clip, outline(figure, clips, clip)));
         let mut add = |mesh: Mesh| {
             let corners = mesh.indices().map_or(0, Indices::len);
             (meshes.add(mesh), Triangles((corners / 3) as u32))
@@ -130,7 +134,7 @@ impl Look {
             base: figure.skeleton.base,
             joints: joints.collect(),
             motion: motion.clone(),
-            rests,
+            rests: rests.collect(),
             colors: Reflections::new(&figure.colors, figure.surface.roughness),
             roughness: figure.surface.roughness,
             double_sided: figure.surface.double_sided,
@@ -139,11 +143,8 @@ impl Look {
 
     /// Umriss der Figur, solange sie `clip` zeigt.
     fn body(&self, clip: Clip) -> Body {
-        match clip {
-            Clip::Sit => self.rests[0],
-            Clip::Lie => self.rests[1],
-            Clip::Idle | Clip::Walk | Clip::Jog => Body::upright(),
-        }
+        let rest = self.rests.iter().find(|(c, _)| *c == clip);
+        rest.map_or_else(Body::upright, |(_, body)| *body)
     }
 }
 

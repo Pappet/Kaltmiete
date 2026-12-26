@@ -10,10 +10,6 @@
 //!
 //! Gezeichnet werden sie in [`show`], bewegt in [`motion`].
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Tätigkeiten zeigt die Ansicht noch nicht")
-)]
 mod acts;
 pub mod cost;
 mod motion;
@@ -141,6 +137,12 @@ impl FigureSet {
         if !report.missing.is_empty() {
             let (dir, files) = (assets.display(), report.missing.join(", "));
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));
+        }
+        for (gender, _) in OUTFITS {
+            // Ohne Figur dazu fällt es niemandem auf.
+            let clips = self.iter().find(|(_, g, ..)| *g == gender);
+            let file = path(clips_of(gender).0);
+            out.extend(clips.and_then(|(.., clips)| acts::missing(&clips.acts(), &file)));
         }
         out.push(format!("Figuren: {read} von {all} gelesen."));
         out

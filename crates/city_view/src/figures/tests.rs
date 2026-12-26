@@ -2,13 +2,13 @@
 
 use super::*;
 use crate::args;
-use read::tests::{clips, figure, resting_clips};
+use read::tests::{acting_clips, clips, figure, resting_clips};
 
 type File = Result<Option<Vec<u8>>, String>;
 
 fn good(path: &str) -> File {
     Ok(Some(match path.ends_with("_clips.glb") {
-        true => clips().bytes(),
+        true => acting_clips().bytes(),
         false => figure().bytes(),
     }))
 }
@@ -16,6 +16,18 @@ fn good(path: &str) -> File {
 /// Alle elf Outfits als dieselbe Mini-Figur.
 pub(crate) fn mini_set() -> FigureSet {
     FigureSet::read(good).0
+}
+
+/// Wie [`mini_set`] von einem Bauskript, das die Clips für Tätigkeiten noch nicht kannte.
+fn older(path: &str) -> File {
+    match path.ends_with("_clips.glb") {
+        true => Ok(Some(clips().bytes())),
+        false => good(path),
+    }
+}
+
+pub(crate) fn older_set() -> FigureSet {
+    FigureSet::read(older).0
 }
 
 /// Wie [`mini_set`], aber wer sitzt oder liegt, hat eine andere Haltung als im Stehen.
@@ -52,6 +64,23 @@ fn alle_figuren() {
     assert_eq!(shown(&set).len(), 11);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("Figuren: 11 von 11 gelesen."));
+}
+
+/// Ältere Clips genügen für alles außer den Tätigkeiten. Der Start sagt es je Datei einmal,
+/// wenn es dazu Figuren gibt.
+#[test]
+fn aeltere_clips() {
+    let (set, all) = notes(older);
+    assert_eq!(shown(&set).len(), 11);
+    assert_eq!(all.len(), 3, "{all:?}");
+    for (note, file) in all.iter().zip(["man", "woman"]) {
+        let start = format!("In figures/{file}_clips.glb fehlen Fixing_Kneeling, Consume, ");
+        assert!(note.starts_with(&start), "{note}");
+    }
+    let women = |path: &str| path.contains("/woman_") && !path.contains("clips");
+    let (_, few) = notes(|path| if women(path) { Ok(None) } else { older(path) });
+    let told = few.iter().filter(|n| n.contains("Fixing_Kneeling"));
+    assert_eq!(told.collect::<Vec<_>>(), [&all[0]], "{few:?}");
 }
 
 /// Ohne Dateien bleibt alles wie vorher, und der Start sagt es in einer Zeile. Der Ordner

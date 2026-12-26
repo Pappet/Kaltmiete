@@ -27,8 +27,8 @@
 //! [`missing`] sagt es beim Start.
 //!
 //! Vorläufig, Frage an Peter: `Interact` als Notbehelf am Herd, am Wasserhahn und an der
-//! Kasse, die Clips zum Suchen von Pfand und dass bei Gegenständen in der Hand nichts zu
-//! sehen ist. Ebenso, dass Gesten erst am Slot beginnen.
+//! Kasse, die Clips zum Suchen von Pfand und dass bei Gegenständen in der Hand nur das
+//! Trinken zu sehen ist. Ebenso, dass Gesten erst am Slot beginnen.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,6 +89,7 @@ impl Clip {
     }
 
     /// Läuft ohne Pause weiter. Sonst ist es eine Geste: Sie beginnt und endet im Stehen.
+    #[cfg(test)]
     pub const fn loops(self) -> bool {
         match self {
             Self::Kneel | Self::FoldArms | Self::Phone | Self::Talk => true,
@@ -155,9 +156,10 @@ fn entry(tag: &str) -> Option<Motion> {
 /// Was bei dieser Tätigkeit zu sehen ist; bei einem unbekannten Tag Stehen
 /// ([`Unknown`] meldet ihn).
 pub fn motion(action: &VisualAction) -> Motion {
-    // Lose oder in der Hand: Aufheben und Ablegen dauern bei 1× höchstens 0,33 s. Für
-    // Getränke gilt vorerst dasselbe, obwohl sie 8 bis 20 s brauchen.
-    if action.object_type.is_none() {
+    // Ohne Slot geht es um einen Gegenstand, lose oder in der Hand, auch wenn er in einen
+    // Behälter kommt. Aufheben und Ablegen dauern bei 1× höchstens 0,33 s. Nur getrunken
+    // wird länger, 8 bis 20 s.
+    if action.slot.is_empty() && action.tag != "drink" {
         return Motion::Stand;
     }
     entry(&action.tag).unwrap_or(Motion::Stand)

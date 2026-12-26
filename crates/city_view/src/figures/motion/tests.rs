@@ -20,10 +20,11 @@ use super::*;
 use crate::agents::{Body, CAPSULE_RADIUS};
 use crate::bridge::Content;
 use crate::camera::{CamPoint, FlyCam};
+use crate::figures::acts::Clip as ActClip;
 use crate::figures::cost::tests::{Counted, counting};
 use crate::figures::seats::Stance;
 use crate::figures::show::{FigurePart, FigureRoot};
-use crate::figures::tests::{mini_set, resting_set};
+use crate::figures::tests::{mini_set, older_set, resting_set};
 use crate::graybox::ViewCut;
 use crate::light::tests::{town_of, town_swapped};
 use crate::models::{ModelSet, tests::solid_set};
@@ -511,7 +512,13 @@ fn jeder_platz_im_bild() {
     let foot = 0.25 * LEG;
     for (tag, clip, ahead, height, outline) in [
         ("shower_stand", Clip::Idle, 0.0, [0.07, 0.0], upright),
-        ("sit_watch", Clip::Idle, 0.0, [0.0, 0.0], upright),
+        (
+            "sit_watch",
+            Clip::Act(ActClip::FoldArms),
+            0.0,
+            [0.0, 0.0],
+            upright,
+        ),
         ("sit_relax", Clip::Sit, 0.2 + foot - 0.3, [0.0, 0.0], sits),
         ("toilet_sit", Clip::Sit, 0.13 + foot - 0.5, [0.0, 0.0], sits),
         ("sleep_lie", Clip::Lie, 0.15, [0.58, 0.92], lies),
@@ -893,4 +900,260 @@ fn am_bildrand_laufen_die_clips_weiter() {
         }
     }
     assert!(seen > 15, "{seen}");
+}
+
+/// Was in `mini` von selbst vorkommt, in einer Aufnahme 0,4 s nach dem Beginn. Der Arm steht
+/// dort, wo ihn der Clip der Mini-Figur zu dieser Zeit hat.
+#[test]
+fn taetigkeiten_im_bild() {
+    use ActClip::{Consume, FoldArms, Interact, PickUp};
+    for (tag, want) in [
+        ("sit_watch", FoldArms),
+        ("eat_stand", Consume),
+        ("drink_stand", Consume),
+        // Aus der Hand, ohne Möbel.
+        ("drink", Consume),
+        ("counter_serve", Interact),
+        ("counter_buy", Interact),
+        ("cook_stand", Interact),
+        ("oven_bake", Interact),
+        ("wash_stand", Interact),
+        ("pick_up", PickUp),
+        ("put_down", PickUp),
+    ] {
+        let mut app = town_of(SimTime::at(1, 0, 0), TimeScale::X1, solid_set, mini_set());
+        from_above(&mut app);
+        clock(&mut app).held = true;
+        // Von einem losen Gegenstand ist nichts zu sehen, außer beim Trinken.
+        let fits = |v: &AgentVisual| {
+            let action = v.action.as_ref();
+            action.is_some_and(|a| a.tag == tag && (a.object_type.is_some() || tag == "drink"))
+        };
+        let who = loop {
+            let found = raw(app.world()).agents.into_iter().find(fits);
+            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+            // Die Szene liegt einen Tick zurück.
+            if let Some(v) = found {
+                let action = v.action.unwrap();
+                let at = action.started_at + 13;
+                if sim.now() <= at && at < action.ends_at {
+                    sim.run_until(at, true);
+                    break v.agent;
+                }
+            }
+            let next = sim.now() + 10;
+            assert!(next < SimTime::at(4, 0, 0), "niemand mit {tag}");
+            sim.run_until(next, true);
+        };
+        app.update();
+        app.update();
+        let look = looks(&mut app).remove(&who).unwrap();
+        let pose = look.want.unwrap();
+        let Clip::Act(clip) = pose.play.clip else {
+            panic!("{tag}: {pose:?}");
+        };
+        assert_eq!(clip, want, "{tag}");
+        assert_eq!((pose.play.weight, pose.fading), (1.0, None));
+        assert!((look.seconds() - pose.play.seconds).abs() < 1e-3, "{tag}");
+        if clip != FoldArms {
+            // Kurze Gesten laufen bis doppelt so schnell.
+            assert!((0.39..0.81).contains(&pose.play.seconds), "{tag}: {pose:?}");
+        }
+    }
+}
+
+/// Mitten im Bild wechselt am Arm nur dann etwas sprunghaft, wenn das Tempo es will: Bei 1×
+/// blendet jede Tätigkeit ein und aus, und der ausblendende Clip bleibt stehen.
+#[test]
+fn taetigkeiten_blenden_bei_1x() {
+    let mut app = town(SimTime::at(1, 6, 30), TimeScale::X1);
+    let (mut last, mut out, mut into) = (looks(&mut app), 0, 0);
+    for _ in 0..3_600 {
+        app.update();
+        let now = looks(&mut app);
+        for (agent, look) in &now {
+            let (Some(pose), Some(old)) = (look.want, last.get(agent).and_then(|l| l.want)) else {
+                continue;
+            };
+            let weight = |pose: &Pose, clip| {
+                let plays = [Some(pose.play), pose.fading];
+                let mut of = plays.into_iter().flatten().filter(|p| p.clip == clip);
+                of.next().map_or(0.0, |p| p.weight)
+            };
+            for clip in ActClip::ALL.map(Clip::Act) {
+                let step = (weight(&pose, clip) - weight(&old, clip)).abs();
+                assert!(step < 1.0 / 60.0 / pose::BLEND_SECONDS + 1e-4, "{clip:?}");
+            }
+            if let (Clip::Act(_), Some(fades)) = (pose.play.clip, pose.fading) {
+                into += u32::from(!matches!(fades.clip, Clip::Act(_)));
+            }
+            if let (Some(a), Some(b)) = (old.fading, pose.fading)
+                && a.clip == b.clip
+                && matches!(a.clip, Clip::Act(_))
+            {
+                assert_eq!(a.seconds, b.seconds);
+                out += 1;
+            }
+        }
+        last = now;
+    }
+    println!("{into} Bilder beim Einblenden, {out} beim Ausblenden");
+    assert!(into > 50 && out > 50);
+}
+
+/// Einen Tag kennt die Ansicht nicht: Sie meldet ihn, einmal für alle.
+#[test]
+fn unbekannter_tag_aus_der_szene() {
+    let mut app = town(SimTime::at(1, 9, 0), TimeScale::X1);
+    let mut v = until(&mut app, "sit_relax");
+    app.update();
+    v.action.as_mut().unwrap().tag = "tanzen".into();
+    let world = app.world_mut();
+    let now = now(world.resource(), world.resource(), world.resource());
+    let (mut moves, looks) = (
+        world.remove_resource::<Moves>().unwrap(),
+        world.remove_resource::<Looks>().unwrap(),
+    );
+    assert!(moves.unknown.clone().note("tanzen").is_some());
+    let motion = &looks.of(&v).unwrap().1.motion;
+    let pose = moves.advance(&v, &now, &Glide::default(), motion);
+    assert!(pose.is_some());
+    assert_eq!(moves.unknown.note("tanzen"), None);
+}
+
+/// Bett in `mini`, das kaputtgeht, und wann wer es repariert.
+const BED: &str = "a_flat_1_bed_1";
+
+fn break_bed(sim: &mut SimWorld) {
+    assert!(sim.fail_object_for_test(city_sim::object_id("mini", BED)));
+}
+
+fn repairer(from: SimTime) -> (AgentId, SimTime, SimTime) {
+    let args = crate::args::parse(std::iter::empty()).unwrap();
+    let (content, mut sim, _) = crate::load(&args, from).unwrap();
+    break_bed(&mut sim);
+    loop {
+        assert!(sim.now() < from + 5 * SimTime::TICKS_PER_DAY, "niemand");
+        sim.run_until(sim.now() + 600, true);
+        let scene = CurrentScene::at(&sim, &content, 0.0).0;
+        for v in scene.agents {
+            let action = v.action.filter(|a| a.tag == "repair");
+            if let Some(a) = action.filter(|a| a.object_type.as_deref() == Some("bed")) {
+                return (v.agent, a.started_at, a.ends_at);
+            }
+        }
+    }
+}
+
+/// Wer das Bett repariert, kniet am Fußende. In LOD 0 geht sein Körper vorher und nachher
+/// durch das Bett bis zum Slot; die Figur bleibt so lange am Fußende, ohne Sprung und ohne
+/// Gleiten. In LOD 2 gleitet sie dorthin. Schild und Fadenkreuz folgen ihr. Mit älteren
+/// Clips dasselbe im Stehen.
+#[test]
+fn handwerker_am_bett() {
+    let from = SimTime::at(0, 6, 0);
+    let (worker, starts, ends) = repairer(from);
+    for (scale, set, clip) in [
+        (TimeScale::X1, mini_set(), Clip::Act(ActClip::Kneel)),
+        (TimeScale::X1, older_set(), Clip::Idle),
+        (TimeScale::X5, mini_set(), Clip::Act(ActClip::Kneel)),
+    ] {
+        let full = scale == TimeScale::X1;
+        let mut foot = None;
+        let mut app = town_swapped(from, scale, solid_set, set, |registry, mut sim| {
+            let furnishing = furnish_registry(registry, "mini").unwrap().1;
+            let mut beds = furnishing.placements.iter();
+            let bed = beds.find(|p| p.object == BED).unwrap();
+            let slot = bed.slots[0]
+                .point_mm
+                .map(city_graybox::coords::mm_to_meters);
+            foot = acts::beside(bed, &bed.slots[0]).map(|(at, _)| (at, Vec3::from(slot)));
+            break_bed(&mut sim);
+            while sim.now() + 60 < starts {
+                sim.run_until((sim.now() + 20).min(SimTime(starts.ticks() - 60)), true);
+                if full {
+                    // Unterwegs geht es nicht immer.
+                    let _ = sim.set_full_for_test(worker);
+                }
+            }
+            sim
+        });
+        let (foot, slot) = foot.unwrap();
+        from_above(&mut app);
+        app.update();
+        let (mut last, mut inside, mut busy, mut glides) = (None, [0, 0], 0, 0);
+        // Ein halber Tick je Bild bei 1×; bei 5× sind es fünfmal so viele.
+        let most = if full { 0.09 } else { 0.45 };
+        let mut skipped = false;
+        loop {
+            app.update();
+            let (t, body) = {
+                let sim = &app.world().resource::<Sim>().0;
+                (sim.now(), sim.body(worker).is_some())
+            };
+            assert_eq!(body, full);
+            if t > starts + 60 && !skipped {
+                // Die Mitte der Arbeit ist immer dieselbe.
+                let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+                sim.run_until(SimTime(ends.ticks() - 30), true);
+                skipped = true;
+                continue;
+            }
+            if t > ends + 60 {
+                break;
+            }
+            let of = |scene: &Scene| {
+                let v = scene.agents.iter().find(|v| v.agent == worker);
+                v.unwrap().clone()
+            };
+            let (raw, v) = (of(&raw(app.world())), of(scene(app.world())));
+            let gliding = app.world().resource::<Glide>().way(worker).is_some();
+            let look = looks(&mut app).remove(&worker).unwrap();
+            let pose = look.want.unwrap();
+            let shown = look.at.translation;
+            // Nie näher am Kopfende als das Fußende. Im Gleiten kommt er von der Seite.
+            let deep = |p: Vec3| (p - foot).dot((slot - foot).normalize());
+            let on_bed = raw.slot_step.is_some() || raw.action.is_some();
+            if on_bed && !gliding {
+                assert!(shown.distance(foot) < 2e-3, "{t:?}: {shown} statt {foot}");
+                assert!(!matches!(pose.play.clip, Clip::Lie), "{t:?}");
+                assert_eq!(v.posture, Posture::Standing);
+                assert_eq!(v.walked, None);
+                let look = Quat::from_rotation_y(v.yaw.to_radians()) * Vec3::NEG_Z;
+                assert!(look.dot((slot - foot).normalize()) > 0.999);
+            }
+            if on_bed && deep(at(raw.position)) > 0.1 {
+                inside[usize::from(t > ends)] += u32::from(raw.walked.is_some());
+            }
+            if let Some(last) = last {
+                let step = shown.distance(last);
+                assert!(gliding || step < most, "{t:?}: Sprung um {step} m");
+            }
+            glides += u32::from(gliding);
+            last = Some(shown);
+            // Überblenden dauert 0,2 s, das sind sechs Ticks.
+            let since = t.ticks().saturating_sub(starts.ticks());
+            if raw.action.is_some() && (!full || since > 8) && !gliding {
+                busy += 1;
+                assert_eq!((pose.play.clip, pose.fading), (clip, None), "{t:?}");
+                let body = app.world().resource::<Figures>().body(&v);
+                let outline = match clip {
+                    Clip::Idle => Body::upright(),
+                    _ => Body {
+                        axis: (Vec3::new(0.5, 0.0, 0.0), Vec3::new(0.0, 1.5, 1.0)),
+                        top: Vec3::new(0.0, 1.5, 1.0),
+                    },
+                }
+                .at(&look.at);
+                assert!(body.top.distance(outline.top) < 1e-3, "{body:?}");
+                assert!(body.axis.1.distance(outline.axis.1) < 1e-3, "{body:?}");
+            }
+        }
+        println!("{scale:?} {clip:?}: {inside:?} im Bett, {busy} dabei, {glides} gleitend");
+        assert!(busy > 5);
+        match full {
+            true => assert!(inside.iter().all(|n| *n > 15) && glides == 0),
+            false => assert_eq!(inside, [0, 0]),
+        }
+    }
 }
