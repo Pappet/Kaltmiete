@@ -144,10 +144,10 @@ fn option_waehlt_die_figuren() {
     let found = |more: &[&str]| {
         let list = [&["--assets", dir.to_str().unwrap()], more].concat();
         let args = args::parse(list.into_iter().map(str::to_owned)).unwrap();
-        shown(&crate::read_figures(&args))
+        crate::read_figures(&args).map(|set| shown(&set))
     };
     let (with, without) = (found(&["--figuren"]), found(&[]));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(with, ["man_worker"]);
-    assert!(without.is_empty());
+    assert_eq!(with, Some(vec!["man_worker"]));
+    assert_eq!(without, None);
 }

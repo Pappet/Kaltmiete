@@ -248,9 +248,7 @@ fn spawn(
 /// Stellt die Figuren dorthin, wo die Szene die Bewohner zeigt.
 fn sync_figures(
     mut commands: Commands,
-    scene: Res<CurrentScene>,
-    sim: Res<Sim>,
-    cut: Res<ViewCut>,
+    (scene, sim, cut): (Res<CurrentScene>, Res<Sim>, Res<ViewCut>),
     looks: Res<Looks>,
     mut light: ResMut<FigureLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,

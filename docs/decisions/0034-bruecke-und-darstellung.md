@@ -247,8 +247,8 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
 
 1. Sitzende und Liegende bleiben Kapseln, bis es ihre Haltung gibt. Eine stehende Figur
    ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe daneben.
-2. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen, die Kleidung
-   unterscheidet genug.
+2. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen. Die Kapsel zeigt sie
+   weiter, und bei Bedarf käme ein Farbpunkt ans Schild.
 
 ## Folgen
 

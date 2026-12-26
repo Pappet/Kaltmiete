@@ -128,12 +128,10 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
     }
 }
 
-/// Figuren nach `--figuren` und `--assets`.
-fn read_figures(args: &Args) -> FigureSet {
-    match args.figures {
-        true => FigureSet::load(&data_dir(&args.assets, "assets")),
-        false => FigureSet::default(),
-    }
+/// Figuren nach `--assets`; `None` ohne `--figuren`.
+fn read_figures(args: &Args) -> Option<FigureSet> {
+    let read = || FigureSet::load(&data_dir(&args.assets, "assets"));
+    args.figures.then(read)
 }
 
 /// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
@@ -491,18 +489,12 @@ fn main() -> ExitCode {
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
         .insert_resource(models)
-        .insert_resource(figures)
         .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
         .insert_resource(follow)
-        .add_plugins((
-            BridgePlugin,
-            agents::AgentsPlugin,
-            figures::show::FiguresPlugin,
-            hud::HudPlugin,
-        ))
+        .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
             compass::CompassPlugin,
@@ -544,6 +536,12 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
+    // Nur bei Bedarf: Schon das leerlaufende Plugin änderte einzelne Pixel an
+    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    if let Some(figures) = figures {
+        app.insert_resource(figures)
+            .add_plugins(figures::show::FiguresPlugin);
+    }
     let exit = app.run();
     if paths.is_empty() {
         // Eine abgebrochene Messung hat einen eigenen Code.
