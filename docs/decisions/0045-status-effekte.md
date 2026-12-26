@@ -299,7 +299,8 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
   kündigt trotzdem (Notiz 0047, Frage 5). Bei der Politik „nie“ ist es ebenso, und auch, wenn die Reparatur bis
   Tag 15 jeden Tag scheitert. Danach repariert im Viertel niemand mehr. Dasselbe droht, wenn der einzige
   Handwerker aus einem anderen Grund wegzieht, etwa durch Räumung. Alle diese Lagen waren künstlich, in 56 Tagen
-  kam keine von selbst vor (je 12 Seeds, vier Startlagen). Restrisiko für #58.
+  kam keine von selbst vor (je 12 Seeds, vier Startlagen). Die Folgen für das Viertel sind in
+  Notiz 0048 gemessen.
 - **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet weiter und ist länger
   krank. Dauerhaft krank bleibt dadurch niemand: Auch mit 96 gezogenen Stunden, täglich
   10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens

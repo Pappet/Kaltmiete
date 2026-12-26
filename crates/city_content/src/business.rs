@@ -440,13 +440,10 @@ fn check_unit(registry: &Registry, def: &DistrictDef, unit: &UnitDef, issues: &m
     }
 }
 
-/// Balance-Abschnitt `businesses`: Wertebereiche und Verweise der
-/// Laufkundschaft auf Betriebstypen und deren Sortiment.
+/// Balance-Abschnitt `businesses`: Verweise der Laufkundschaft auf Betriebstypen
+/// und deren Sortiment. Die Wertebereiche prüft `BusinessBalance::findings`.
 fn check_balance(registry: &Registry, issues: &mut Issues) {
     const BALANCE: &str = "balance.ron";
-    for error in registry.balance.businesses.findings() {
-        issues.push(Rule::Schema, BALANCE, error);
-    }
     for (business_id, walk_in) in &registry.balance.businesses.walk_in {
         let invalid = |reason: String| ContentError::Invalid {
             id: format!("balance.businesses.walk_in.{business_id}"),

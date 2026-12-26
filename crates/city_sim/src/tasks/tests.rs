@@ -17,7 +17,7 @@ use crate::objects::{ActiveInteraction, InteractionContext, InteractionError, Ob
 use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
-use city_content::{DurationSpec, GameDuration};
+use city_content::{DecisionBalance, DurationSpec, GameDuration};
 use city_core::{HouseholdId, Money};
 use proptest::prelude::*;
 
@@ -654,7 +654,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0["test.breakfast"],
-        aborted_at + ABORT_PENALTY_TICKS
+        aborted_at + abort_cooldown()
     );
     sim.set_place_locked(bakery, false);
 
@@ -674,13 +674,13 @@ fn aborted_task_is_not_chosen_for_two_hours() {
             })
             .map(|e| e.at)
     };
-    sim.run_until(aborted_at + ABORT_PENALTY_TICKS, true);
+    sim.run_until(aborted_at + abort_cooldown(), true);
     let during = sim.drain_task_events();
     assert_eq!(started(&during), None, "{during:?}");
     sim.run_until(aborted_at + 3 * SimTime::TICKS_PER_HOUR, true);
     let after = sim.drain_task_events();
     let again = started(&after).expect("nach dem Malus wieder gewählt");
-    assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
+    assert!(again >= aborted_at + abort_cooldown());
 }
 
 /// Abnahme #47 über die echte Aktionswahl (`decide_actions`) mit einem
@@ -723,7 +723,7 @@ fn composite_task_through_decide_with_abort_penalty() {
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0[TASK],
-        aborted_at + ABORT_PENALTY_TICKS
+        aborted_at + abort_cooldown()
     );
     sim.set_place_locked(bakery, false);
 
@@ -741,13 +741,13 @@ fn composite_task_through_decide_with_abort_penalty() {
             .find(|e| e.task_id == TASK && matches!(e.kind, TaskEventKind::Started { .. }))
             .map(|e| e.at)
     };
-    sim.run_until(aborted_at + ABORT_PENALTY_TICKS, true);
+    sim.run_until(aborted_at + abort_cooldown(), true);
     let during = sim.drain_task_events();
     assert_eq!(started(&during), None, "{during:?}");
     sim.run_until(aborted_at + 3 * SimTime::TICKS_PER_HOUR, true);
     let after = sim.drain_task_events();
     let again = started(&after).expect("nach dem Malus wieder gewählt");
-    assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
+    assert!(again >= aborted_at + abort_cooldown());
 }
 
 /// `Wait` prüft im Minutentakt und geht weiter, sobald die Bedingung gilt;
@@ -1142,7 +1142,7 @@ fn task_state_changes_the_hash() {
     sim.world_mut().entity_mut(agent).insert(task);
 
     let mut penalties = TaskPenalties::default();
-    penalties.penalize("test.three_steps", sim.now());
+    penalties.penalize("test.three_steps", sim.now(), abort_cooldown());
     sim.world_mut().entity_mut(agent).insert(penalties.clone());
     let penalty_hash = sim.state_hash();
     assert_ne!(penalty_hash, base, "Malus fehlt im Hash");
@@ -1332,7 +1332,8 @@ fn money_cost_and_money_condition_in_composite_tasks() {
         money_cost(
             DRINK_PRICE + DRINK_PRICE,
             Some(Money::from_euros(7)),
-            thrift
+            thrift,
+            &DecisionBalance::default()
         )
     );
     assert!(twice.money_cost > 0.0);
@@ -1350,8 +1351,50 @@ fn money_cost_and_money_condition_in_composite_tasks() {
     let rich = task(&candidates, "test.paid_then_rich").expect("Kandidat");
     assert_eq!(
         rich.money_cost,
-        money_cost(DRINK_PRICE, Some(Money::from_euros(9)), thrift)
+        money_cost(
+            DRINK_PRICE,
+            Some(Money::from_euros(9)),
+            thrift,
+            &DecisionBalance::default()
+        )
     );
+}
+
+/// Issue #58: Geldabzug und Dringlichkeit des Haushalts kommen aus `balance.ron`,
+/// für Interaktionen am Objekt wie für Tasks mit mehreren Schritten.
+#[test]
+fn candidates_take_money_cost_and_base_urgency_from_the_balance() {
+    use crate::needs::HOUSEHOLD_PRESSURE;
+    let (single, task) = ("test.drink_paid", "test.paid_twice");
+    let candidates = |points: f32, base: f32| {
+        let mut reg = money_registry();
+        reg.balance.decision.money_cost_points = points;
+        reg.balance.household.base_urgency = base;
+        let advertised = [
+            &mut reg.interactions.get_mut(single).unwrap().advertises,
+            &mut reg.tasks.get_mut(task).unwrap().advertises,
+        ];
+        for advertises in advertised {
+            advertises.insert(HOUSEHOLD_PRESSURE.to_owned(), 15);
+        }
+        let (sim, ..) = money_world(&reg, Money::from_euros(7));
+        let all = candidates_for_test(sim.world(), AGENT);
+        [single, task].map(|id| {
+            let found = all.iter().find(|c| c.task_id == id).expect(id);
+            let mut terms = found.need_terms.iter();
+            let household = terms.find(|t| t.need == HOUSEHOLD_PRESSURE);
+            (found.money_cost, household.expect(id).urgency)
+        })
+    };
+    let [shipped, changed] = [(40.0, 0.5), (80.0, 0.75)].map(|(p, b)| candidates(p, b));
+    for ((cost, urgency), (changed_cost, changed_urgency)) in shipped.into_iter().zip(changed) {
+        assert!(cost > 0.0);
+        assert!(
+            (changed_cost - 2.0 * cost).abs() < 1e-4,
+            "{cost} {changed_cost}"
+        );
+        assert_eq!((urgency, changed_urgency), (0.5, 0.75));
+    }
 }
 
 /// Ausführung: Jeder abgeschlossene Schritt bucht seine `TransferMoney`-
@@ -1633,7 +1676,7 @@ fn awaiting_partners_aborts_at_its_deadline_with_penalty() {
     assert_eq!(aborted(&events), Some((until, AbortReason::PartnerMissing)));
     assert_eq!(
         sim.world().get::<TaskPenalties>(agent).unwrap().0["test.wait"],
-        until + ABORT_PENALTY_TICKS
+        until + abort_cooldown()
     );
     assert!(holds_nothing(&sim, agent));
 }
@@ -2882,7 +2925,12 @@ fn virtual_bag_makes_the_purchase_a_candidate() {
         .thrift;
     assert_eq!(
         buy.money_cost,
-        money_cost(BREAD_PRICE, Some(Money::from_euros(50)), thrift)
+        money_cost(
+            BREAD_PRICE,
+            Some(Money::from_euros(50)),
+            thrift,
+            &DecisionBalance::default()
+        )
     );
     assert!(buy.money_cost > 0.0);
     // Die Bewertung ändert keine Ware: nur der Startbestand.

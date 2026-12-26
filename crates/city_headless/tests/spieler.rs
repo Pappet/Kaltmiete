@@ -203,15 +203,25 @@ fn szenario_braucht_eine_wohnung() {
     let error = homeless.apply(&mut registry).unwrap_err().to_string();
     assert!(error.contains("Spieler ohne Wohnung"), "{error}");
 
-    let negative = ScenarioDef {
-        player: Some(PlayerStartDef {
-            balance: Some(Money(-1)),
-            pantry: None,
-        }),
-        ..scenario()
-    };
-    let error = negative.apply(&mut self::registry()).unwrap_err();
-    assert!(error.to_string().contains("nicht negativ"), "{error}");
+    // Das Startguthaben im Szenario hat denselben Bereich wie in `balance.ron`.
+    for balance in [Money(-1), Money(i64::MAX)] {
+        let outside = ScenarioDef {
+            player: Some(PlayerStartDef {
+                balance: Some(balance),
+                pantry: None,
+            }),
+            ..scenario()
+        };
+        let error = outside
+            .apply(&mut self::registry())
+            .unwrap_err()
+            .to_string();
+        let range = format!("{balance}, erlaubt 0,00 € bis 1000000,00 €");
+        assert!(
+            error.contains("balance.player.balance") && error.contains(&range),
+            "{error}"
+        );
+    }
 }
 
 /// Ein Tag mit Eingaben: schlafen, abbrechen, kochen, dazwischen Wege.

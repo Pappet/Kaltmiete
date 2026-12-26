@@ -22,7 +22,7 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef, CraftBalance,
-    CrateDef, GoodsBalance, HOURS_PER_DAY, HouseholdBalance, ItemsBalance,
+    CrateDef, DecisionBalance, GoodsBalance, HOURS_PER_DAY, HouseholdBalance, ItemsBalance,
     MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT, MaintenanceBalance,
     MoneyBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
     RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
@@ -62,7 +62,8 @@ pub use roles::{
     RolesFile, ShiftDef, SickPay,
 };
 pub use scenario::{
-    Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,
+    BandMetric, Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent,
+    resolve_intents,
 };
 pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
