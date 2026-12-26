@@ -55,7 +55,7 @@ const ROOM: &str = "a_flat_4_living";
 const SIZE: UVec2 = UVec2::new(640, 360);
 
 /// Graubox von `mini` mit Räumen und Außenzonen.
-fn mini() -> (Graybox, Vec<Space>) {
+pub(crate) fn mini() -> (Graybox, Vec<Space>) {
     let reg = registry();
     let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
     let (def, layout) = (def.unwrap(), layout.unwrap());
@@ -63,11 +63,11 @@ fn mini() -> (Graybox, Vec<Space>) {
     (city_graybox::build(def, layout), spaces)
 }
 
-fn rooms(spaces: &[Space]) -> impl Iterator<Item = PlaceId> {
+pub(crate) fn rooms(spaces: &[Space]) -> impl Iterator<Item = PlaceId> {
     spaces.iter().filter(|s| !s.is_outdoor()).map(|s| s.place)
 }
 
-fn uvs(mesh: &Mesh) -> &[[f32; 2]] {
+pub(crate) fn uvs(mesh: &Mesh) -> &[[f32; 2]] {
     match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
         Some(VertexAttributeValues::Float32x2(uvs)) => uvs,
         other => panic!("{other:?}"),
@@ -631,23 +631,23 @@ fn paint_schreibt_nur_aenderungen() {
 
 /// Die Graubox von `mini` in einer App, die ohne Fenster zeichnet. Kein Licht
 /// außer dem Umgebungslicht, damit nur dieses zählt.
-struct Studio {
-    app: App,
+pub(crate) struct Studio {
+    pub(crate) app: App,
     camera: Entity,
     target: Handle<Image>,
-    map: Option<LightMap>,
+    pub(crate) map: Option<LightMap>,
 }
 
 #[derive(Resource, Default)]
 struct Captured(Option<Image>);
 
 /// Bild als Pixel, zeilenweise.
-type Pixels = Vec<[u8; 3]>;
+pub(crate) type Pixels = Vec<[u8; 3]>;
 
 impl Studio {
     /// `textured`: mit Lichttextur, sonst wie im Spiel bisher. `bindless`: die
     /// Materialien teilen sich Bindungen, soweit die Grafikkarte das kann.
-    fn new(textured: bool, bindless: bool, ambient: GlobalAmbientLight) -> Self {
+    pub(crate) fn new(textured: bool, bindless: bool, ambient: GlobalAmbientLight) -> Self {
         let without = WgpuFeatures::TEXTURE_BINDING_ARRAY | WgpuFeatures::BUFFER_BINDING_ARRAY;
         let settings = WgpuSettings {
             disabled_features: (!bindless).then_some(without),
@@ -736,12 +736,12 @@ impl Studio {
         }
     }
 
-    fn paint(&mut self, light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba) -> bool {
+    pub(crate) fn paint(&mut self, light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba) -> bool {
         let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
         self.map.as_ref().unwrap().paint(&mut images, light)
     }
 
-    fn look(&mut self, view: &View) {
+    pub(crate) fn look(&mut self, view: &View) {
         let world = self.app.world_mut();
         *world.get_mut::<Transform>(self.camera).unwrap() = view.cam.transform();
         let mut cut = world.resource_mut::<ViewCut>();
@@ -749,7 +749,7 @@ impl Studio {
     }
 
     /// Ein Bild nach ein paar Frames, `name` ist die Datei in `LICHT_BILDER`.
-    fn shoot(&mut self, name: &str) -> Pixels {
+    pub(crate) fn shoot(&mut self, name: &str) -> Pixels {
         for _ in 0..5 {
             self.app.update();
         }
@@ -774,11 +774,11 @@ impl Studio {
     }
 }
 
-struct View {
-    name: &'static str,
-    cam: CamPoint,
-    floor: Option<i8>,
-    covers: bool,
+pub(crate) struct View {
+    pub(crate) name: &'static str,
+    pub(crate) cam: CamPoint,
+    pub(crate) floor: Option<i8>,
+    pub(crate) covers: bool,
 }
 
 /// Schnitt durch Haus A im 1. OG, dazu aus dem Wohnzimmer durch ein Fenster nach
@@ -803,7 +803,7 @@ fn views() -> [View; 2] {
 }
 
 /// Nichts als die Lichttextur, und das Umgebungslicht aus.
-const DARK: GlobalAmbientLight = GlobalAmbientLight {
+pub(crate) const DARK: GlobalAmbientLight = GlobalAmbientLight {
     color: Color::WHITE,
     brightness: 0.0,
     affects_lightmapped_meshes: true,

@@ -27,6 +27,7 @@ use gltf::animation::{Interpolation, Property};
 use serde::Deserialize;
 
 use crate::glb::{self, MAX_DEPTH};
+use crate::light::figure::MAX_COLORS;
 use crate::models::{Surface, read_surface};
 
 /// Knoten der Stufen, von voll bis grob.
@@ -46,8 +47,6 @@ pub const CLIPS: [&str; 7] = [
 /// Zu diesen gehört eine Schrittlänge.
 const STRIDES: [&str; 2] = ["Walk_Loop", "Jog_Fwd_Loop"];
 
-/// Mehr Farben hat kein Outfit. Sind es doch mehr, hat das Reduzieren sie gemischt.
-const MAX_COLORS: usize = 16;
 /// So weit darf die Summe der Gewichte einer Ecke von 1 abweichen, ebenso die Länge einer
 /// Drehung.
 const UNIT_TOLERANCE: f32 = 0.01;
@@ -362,6 +361,7 @@ fn read_stage(
         if !palette.contains(color) {
             palette.push(*color);
         }
+        // Sind es mehr, hat das Reduzieren sie gemischt.
         if palette.len() > MAX_COLORS {
             return Err(format!("mehr als {MAX_COLORS} Farben"));
         }
