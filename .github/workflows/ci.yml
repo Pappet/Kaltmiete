@@ -28,6 +28,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: ./scripts/check-sim-deps.sh
 
+  figures:
+    name: Figurenbau (ohne Blender)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/figures/tests/test_figures.py
+
   sim:
     name: Simulation (headless, ohne Bevy)
     runs-on: ubuntu-latest

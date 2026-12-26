@@ -6,6 +6,8 @@
 #   ./scripts/build-assets.sh                  # erzeugt alle .glb-Dateien
 #   ./scripts/build-assets.sh --render /tmp/p  # erzeugt zusätzlich 4-Ansichten-PNGs
 #
+# Danach folgen die Figuren (`build-figures.sh`), falls Blender und die Pakete da sind.
+#
 # Die Sculta-Version ist fest: Nur mit ihr sind die GLBs bitgleich
 # reproduzierbar. Ein natives `sculta` im PATH wird nur in genau dieser
 # Version benutzt, sonst lädt `npx` die gepinnte npm-Version.
@@ -80,3 +82,9 @@ while IFS= read -r -d '' src; do
 done < <(find "$SRC_ROOT" -type f -name '*.sculta' -print0 | sort -z)
 
 echo "Fertig: $count GLB-Assets mit Sculta $SCULTA_VERSION erzeugt."
+
+# Die Figuren brauchen Blender und die Pakete von Quaternius. Fehlt etwas davon
+# (Ende mit 3), nennt das Skript es in einer Zeile, und die Props genügen.
+status=0
+"$ROOT/scripts/build-figures.sh" || status=$?
+[[ $status -eq 3 ]] || exit "$status"
