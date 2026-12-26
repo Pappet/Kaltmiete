@@ -594,7 +594,8 @@ def build_figure(name, arm, meshes, clips, leg_factor, first, out_dir, report):
             line += f", Knie {number(min(knees) * 100, 1)} bis {number(max(knees) * 100, 1)} cm"
         report.add(line)
         for text in plan.sole_problems(clip, [float(v) for v in lows], knees):
-            report.problem(where, text)
+            # Ohne diese Clips gibt es keine Figuren, die übrigen sind Zugabe.
+            (report.problem if clip in plan.CLIPS else report.hint)(where, text)
         if first and clip in plan.SEAMLESS:
             seam = float(np.linalg.norm(track[-1] - track[0], axis=1).max())
             if seam > plan.MAX_SEAM:

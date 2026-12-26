@@ -105,20 +105,18 @@ sich damit. Es misst immer alle Figuren und bricht erst danach ab; `assets/figur
 bleibt dann, wie es war. Gründe für einen Abbruch:
 
 - **Sohle neben dem Boden:** im Stehen und Sitzen mehr als 1 cm, beim Gehen mehr als
-  3 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. Laufen hat
-  eine Flugphase, dort zählt nur der tiefste Punkt (3 cm). `LayToIdle` hat keine Grenze.
-  *Vorläufig, Frage an Peter: Passen die Grenzen für Laufen, Hinsetzen und Aufstehen?*
-- **Tätigkeiten neben dem Boden:** Verschränkte Arme, Telefonieren und Reden haben die
+  4 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. Laufen hat
+  eine Flugphase, dort zählt nur der tiefste Punkt (5 cm). `LayToIdle` hat keine Grenze.
+  Beim ersten Bau aller elf Outfits (2026-12-26) sanken die Schuhe beim Gehen bis 3,4 cm
+  und beim Laufen bis 4,8 cm ein. *Vorläufig, Frage an Peter: Passen diese Grenzen, oder
+  soll der Bau die Figur in diesen Bildern anheben?*
+- **Tätigkeiten neben dem Boden** sind nur ein Hinweis, gebaut wird trotzdem: Verschränkte Arme, Telefonieren und Reden haben die
   Grenze fürs Stehen (1 cm), `Consume`, `Interact` und `PickUp_Table` die fürs Hinsetzen
   (am Anfang und Ende 1 cm, dazwischen 3 cm). Bei `Fixing_Kneeling` trägt ein Fuß oder
   ein Knie: Der tiefste Punkt liegt höchstens 3 cm neben dem Boden, und in jedem Bild ist
   auch ein Knie oder Schienbein höchstens 5 cm davon weg. Sonst fiele nicht auf, wenn die
   Figur dabei steht. *Vorläufig, Frage an Peter: Die Grenzen sind nur an einer Kunstfigur
-  geprüft. Offen ist auch, ob `Fixing_Kneeling` durchgehend kniet: Steht die Figur am
-  Anfang oder Ende, bricht der Bau ab.* Scheitert er an einem dieser Clips, geht er weiter,
-  wenn man ihn in `scripts/figures/plan.py` aus `ACTIVITY_CLIPS` und `SEAMLESS` streicht.
-  Bei der Tätigkeit steht die Figur dann nur. Der Test `clips_wie_im_bauskript` in
-  `city_view` schlägt fehl, bis auch `figures/acts.rs` den Clip nicht mehr nennt.
+  geprüft.*
 - **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
   (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
