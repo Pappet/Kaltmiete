@@ -126,7 +126,7 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 | 3a | Graubox-Viertel, Brücke, Kapseln, First-Person, Türen | **ja** | Graubox statt Baukasten |
 | 3a | Navmesh, Engstellen, Festhänger-Erkennung | **reduziert** | Raster-Backend, Festhänger-Stufen 1 und 4 |
 | 3a | Laufzeit-Kachelaktualisierung | **nein** | keine Möbelverschiebung im MVP |
-| 3b | Figuren, Animation, Materialstufen | **teilweise** | Figuren und Animation ja, direkt nach M2 (Peter, 2026-12-24, Issue #210). Mit `--figuren` stehen, gehen und laufen Bewohner als Figur; wer sitzt oder liegt, ist noch Kapsel. Materialstufen nicht |
+| 3b | Figuren, Animation, Materialstufen | **teilweise** | Figuren und Animation ja, direkt nach M2 (Peter, 2026-12-24, Issue #210). Mit `--figuren` stehen, gehen, laufen, sitzen und liegen Bewohner als Figur. Materialstufen nicht |
 | 4 | Spieler-Agent, HUD, Bedürfnisse, Konto, Mietvertrag | **ja** | |
 | 4 | Aktive Ausführung | **reduziert** | nur Kassieren aktiv, alles andere automatisch |
 | 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett, Pfand sammeln |

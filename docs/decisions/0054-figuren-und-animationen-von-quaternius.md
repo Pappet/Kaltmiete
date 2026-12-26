@@ -167,11 +167,35 @@ je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
 - **Verborgene werfen den Schatten ihrer letzten Pose**, am Tag also auch, wer außerhalb
   des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
   stimmen alle.
-- **Sitzende und Liegende** bleiben Kapseln an ihrem Slot. Von den Plätzen an Möbeln
-  gelten deshalb erst die im Stehen: Dusche und Fernseher.
-- **Schild und Fadenkreuz** rechnen weiter mit der Kapsel, aber so hoch, wie die Figur
-  steht. In der Dusche sind das 0,07 m.
+- **Jeder Platz gilt, sobald sein Bewohner dorthin gleitet.** Wer noch gleitet, steht
+  oder geht; am Platz sitzt oder liegt er dann ohne Zwischenbewegung.
+- **Das Licht** richtet sich nach dem Fußpunkt am Boden, nicht nach der Höhe im Bett. Alle
+  Plätze liegen im selben Raum wie ihr Slot.
 
 **Vorläufig, Frage an Peter:** Soll außerhalb des Bilds auch bewegt werden, wessen Schatten
 man sehen könnte? Empfehlung: erst, wenn es auffällt. Es kostet Rechenzeit für jeden, der
 nicht im Bild ist.
+
+## Nachtrag 2026-12-26: Sitzen und Liegen
+
+Mit `--figuren` sitzen Bewohner auf Sofa und Toilette und liegen im Bett, an den Plätzen
+aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
+
+- **Mit gebauten Möbelmodellen** sitzen und liegen die Kunstfiguren auf den Möbeln, nicht
+  darüber oder darin. Echte Figuren hat dabei noch niemand gesehen.
+- **Der Ursprung im Liegen** muss etwa in der Körpermitte sein, wie bei der Figur im Spike.
+  Bei den Kunstfiguren ist er an den Füßen, ihr Kopf ragt deshalb über das Kopfteil. Für
+  die Bilder war das korrigiert. Die Tabelle richtet sich nach dem Spike.
+- **Mit `--kaesten`** steckt die Figur auf Sofa und Toilette im Kasten. Der ist 0,80 und
+  0,84 m hoch, eine Sitzfläche hat er nicht.
+- **Reparatur am Bett:** Der Slot liegt mitten im Bett, und die Figur steht darin. Dafür
+  braucht es einen eigenen Platz neben dem Bett.
+
+**Vorläufig, Fragen an Peter:**
+
+- **Tiefer sitzen?** Sofa und Toilette sind 5 bis 6 cm niedriger als der Stuhl, zu dem der
+  Clip passt. Um so viel schwebt das Gesäß, wenn die Füße am Boden stehen. Eine tiefere
+  Fassung des Clips gibt es noch nicht. Empfehlung: erst die Bilder mit den echten Figuren
+  ansehen und nur bauen, wenn es auffällt.
+- **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
+  für fehlende Modelle.

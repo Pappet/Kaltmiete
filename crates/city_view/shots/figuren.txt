@@ -8,9 +8,12 @@
 #   city_view --headless --figuren --shots crates/city_view/shots/figuren.txt --out DIR
 #
 # Worauf zu achten ist:
-# - Die Figur ist so hell wie die Kapsel im selben Bild, in jedem Raum.
-# - Füße am Boden, Blick wie die Nase der Kapsel, Schild an derselben Stelle.
-# - Wer sitzt oder liegt, ist auch mit `--figuren` eine Kapsel.
+# - Mit `--figuren` ist keine Kapsel mehr zu sehen.
+# - Die Figur ist so hell wie die Kapsel im Bild ohne `--figuren`, in jedem Raum.
+# - Füße am Boden, Blick wie die Nase der Kapsel, Schild über dem Kopf.
+# - Ab Bild 14: Niemand schwebt über dem Möbel oder steckt darin. Kopf am Kopfteil, Gesäß
+#   auf Sofa und Brille, in der Dusche Füße auf dem Wannenboden. Vor dem Fernseher steht
+#   man. Im Liegen steht das Schild über der Körpermitte.
 # - In der Sonne: Der Schatten passt zur Figur, und auf ihr selbst sind keine Flecken.
 
 licht tag
@@ -28,3 +31,15 @@ licht tag
 2 12:00    fp:3.4,0,15.0,180,-10             alle  figuren_11_tag_baeckerei.png     # hinter den Theken
 2 13:28    folge:Sofia@1,2,4                 auto  figuren_12_tag_strasse.png       # in der Sonne, mit Schatten
 2 13:31    folge:Sofia@1,2,4                 auto  figuren_13_tag_treppenhaus.png   # dunkel
+
+# Posen an Möbeln, je ein Mann und eine Frau.
+2 03:00    folge:Peter_Schwarz@1.6,1.8,0.8   auto  figuren_14_bett_mann.png
+2 03:00    folge:Petra@-1.2,1.6,1.6          auto  figuren_15_bett_frau.png
+2 03:55    folge:Peter_Schwarz@0.8,1.3,2.1   auto  figuren_16_dusche_mann.png
+2 04:26:40 folge:Peter_Schwarz@-1.9,0.9,1.0  auto  figuren_17_toilette_mann.png
+2 06:25    folge:Elif@0.8,1.3,2.1            auto  figuren_18_dusche_frau.png
+2 06:29    folge:Petra@-1.9,0.9,1.0          auto  figuren_19_toilette_frau.png
+2 09:00    folge:Jan@1.2,1.2,-1.6            auto  figuren_20_sofa_mann.png
+2 09:00    folge:Ayşe@1.2,1.2,-1.6           auto  figuren_21_sofa_frau.png
+2 09:00    folge:Marco@1.3,1.5,2.0           auto  figuren_22_fernsehen_mann.png
+2 09:00    folge:Sofia@1.3,1.5,2.0           auto  figuren_23_fernsehen_frau.png

@@ -232,13 +232,16 @@ steht in Notiz 0044. Die Simulation liest sie nicht.
 
 ## Nachtrag: Figuren statt Kapseln (#210, 2026-12-26)
 
-Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert sich nichts.
+Mit `--figuren` sieht man die Bewohner als Figur. Ohne die Option ändert sich nichts.
 
-- **Die Kapsel bleibt der Körper, mit dem die Ansicht rechnet**, für Schild und
-  Fadenkreuz. Steht dort eine Figur, ist die Kapsel nur unsichtbar. Beide stehen am selben
-  Punkt mit demselben Blick; immer ist genau eine von beiden gemeint, auch hinter dem
-  Schnitt. Höher steht die Figur nur, wo ihr Platz höher liegt als der Boden, in der Dusche
-  0,07 m. Schild und Fadenkreuz rechnen diese Höhe dazu.
+- **Die Kapsel bleibt für alle bestehen.** Hat jemand eine Figur, ist sie nur unsichtbar;
+  immer ist genau eine von beiden gemeint, auch hinter dem Schnitt. Fehlt eine Figur oder
+  die freie Spalte in der Lichttextur, bleibt die Kapsel genau dort, wo sie ohne die Option
+  steht.
+- **Schild und Fadenkreuz folgen dem, was man sieht.** Eine stehende Figur hat die Maße der
+  Kapsel, auf der Höhe ihres Platzes. Im Sitzen und Liegen misst die Ansicht beim Start je
+  Outfit von den Füßen bis zum Kopf, im ersten Bild des Clips. Über Liegenden steht das
+  Schild über der Körpermitte.
 - **Haltung:** Jede Figur entsteht im ersten Bild von `Idle_Loop`. Danach bewegt sie sich
   mit ihrem Bewohner (Notiz 0054).
 - **In der Pause ruht auch das Gleiten**, aber nur mit Figuren. Sonst rutschte jemand mit
@@ -252,16 +255,14 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
   der Grenze zwischen Licht und Schatten auf der Figur (Lavapipe, Kunstfiguren).
 - **Auch wen der Schnitt verbirgt, der wirft am Tag Schatten**, wie die verborgenen Wände
   und Decken um ihn (Notiz 0044). Bei verborgenen Kapseln und Möbeln ist das nicht so.
-  Vorläufig, siehe Frage 3.
+  Vorläufig, siehe Frage 2.
 - Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
 
 **Vorläufig, Fragen an Peter:**
 
-1. Sitzende und Liegende bleiben Kapseln, bis es ihre Haltung gibt. Eine stehende Figur
-   ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe daneben.
-2. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen. Die Kapsel zeigt sie
+1. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen. Die Kapsel zeigt sie
    weiter, und bei Bedarf käme ein Farbpunkt ans Schild.
-3. Sollen Figuren am Tag auch dann Schatten werfen, wenn der Schnitt sie verbirgt?
+2. Sollen Figuren am Tag auch dann Schatten werfen, wenn der Schnitt sie verbirgt?
    Empfehlung: ja, wie bei Wänden und Decken. Es kostet Schattendreiecke auch für
    verborgene Stockwerke. In sechs Probebildern mit Schnitt war kein Unterschied zu sehen.
 

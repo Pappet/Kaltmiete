@@ -563,8 +563,8 @@ sagt das nichts.
 ## `city_view`: Figuren der Bewohner (ab 3b)
 
 `--figuren` liest beim Start die Figuren aus `assets/figures/`, sagt im Terminal, was
-fehlt oder defekt ist, und zeigt **stehende Bewohner als Figur statt als Kapsel**, im
-Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
+fehlt oder defekt ist, und zeigt die **Bewohner als Figur statt als Kapsel**, im Licht
+ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die Option liest der Start nichts und zeigt Kapseln.
 
 - **Bewegung** hängt vom Tempo ab (vorläufig, Frage an Peter):
   - **1×:** Die Schritte passen zum Weg. Über 2,4 m/s laufen sie. Stehende atmen.
@@ -574,15 +574,20 @@ Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
     der Pause wie bisher zu Ende.
   - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Unterwegs ist es immer Gehen,
     nie Laufen.
-- **Wer sitzt oder liegt, ist weiter eine Kapsel** (vorläufig, Frage an Peter). Eine
-  stehende Figur ragte aus Bett, Sofa und Toilette.
+- **Sitzen und Liegen:** Auf Sofa und Toilette sitzt die Figur, im Bett liegt sie auf der
+  Decke. Wie und wo, sagt Notiz 0054.
+  - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
+    so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
+  - Beim Hinsetzen, Hinlegen und Aufstehen wechselt die Haltung ohne Zwischenbewegung.
+  - Wer ein Bett repariert, steht noch mitten darin.
 - Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
 - Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
   Sitz. In der Dusche steht sie auf dem Boden der Wanne.
 - **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
   Bilds bleibt die letzte Pose, auch in seinem Schatten.
-- Namensschild und Fadenkreuz rechnen weiter mit der Kapsel, auch wenn man sie nicht
-  sieht, aber so hoch, wie die Figur steht (in der Dusche 0,07 m). Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
+- Namensschild und Fadenkreuz folgen der Figur: im Stehen mit den Maßen der Kapsel, im
+  Sitzen und Liegen dem Körper. Über Liegenden steht das Schild über der Körpermitte.
+- Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
 ```bash
 cargo run --release -p city_view -- --figuren
@@ -595,8 +600,9 @@ cargo run --release -p city_view -- --figuren
   Fehlen die Clips, betrifft es alle dieses Geschlechts.
 - `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
 
-Die Serie „Figuren“ (`shots/figuren.txt`, 13 Bilder) zeigt sie nachts und am Tag, in
-hellen und dunklen Räumen und in der Sonne. Zum Vergleich einmal mit und einmal ohne
+Die Serie „Figuren“ (`shots/figuren.txt`, 23 Bilder) zeigt sie nachts und am Tag, in
+hellen und dunklen Räumen und in der Sonne, dazu je einen Mann und eine Frau im Bett, in
+der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich einmal mit und einmal ohne
 `--figuren` aufnehmen, je in ein eigenes Verzeichnis:
 
 ```bash
