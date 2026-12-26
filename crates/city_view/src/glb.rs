@@ -207,3 +207,17 @@ pub(crate) fn pack(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Was weder `open` noch der Leser bemerkt, darf die Ansicht nicht beenden.
+    #[test]
+    fn panik_wird_zur_meldung() {
+        let glb = pack(&serde_json::json!({ "asset": { "version": "2.0" } }), &[]);
+        assert_eq!(read(&glb, |_, _| Ok(1)), Ok(1));
+        let caught = read::<()>(&glb, |_, _| panic!("Absicht"));
+        assert_eq!(caught, Err("kein lesbares GLB".into()));
+    }
+}
