@@ -22,7 +22,8 @@
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 //! Möbel erscheinen als Modelle aus `assets/` ([`models`]), ohne GLB oder mit
-//! `--kaesten` als Kästen.
+//! `--kaesten` als Kästen. Bewohner sind Kapseln, mit `--figuren` stehen an ihrer
+//! Stelle Figuren ([`figures`]).
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
@@ -35,9 +36,11 @@ mod colliders;
 mod compass;
 mod daylight;
 mod doors;
+mod figures;
 mod focus;
 mod frames;
 mod furniture;
+mod glb;
 mod glide;
 mod graybox;
 mod hud;
@@ -82,6 +85,7 @@ use args::Args;
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use figures::FigureSet;
 use measure::run::MeasurePlugin;
 use models::ModelSet;
 use recorder::{Recorder, RecorderPlugin};
@@ -122,6 +126,12 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
         true => ModelSet::default(),
         false => ModelSet::load(registry, &data_dir(&args.assets, "assets")),
     }
+}
+
+/// Figuren nach `--assets`; `None` ohne `--figuren`.
+fn read_figures(args: &Args) -> Option<FigureSet> {
+    let read = || FigureSet::load(&data_dir(&args.assets, "assets"));
+    args.figures.then(read)
 }
 
 /// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
@@ -286,6 +296,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
+    let figures = read_figures(&args);
     if let Some(Err(e)) = series.as_ref().map(|s| raise_to_lod0(&mut sim, &s.lod0)) {
         eprintln!("--shots, {e}");
         return ExitCode::from(2);
@@ -525,6 +536,12 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
+    // Nur bei Bedarf: Schon das leerlaufende Plugin änderte einzelne Pixel an
+    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    if let Some(figures) = figures {
+        app.insert_resource(figures)
+            .add_plugins(figures::show::FiguresPlugin);
+    }
     let exit = app.run();
     if paths.is_empty() {
         // Eine abgebrochene Messung hat einen eigenen Code.

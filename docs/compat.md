@@ -462,6 +462,24 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
+- **Figuren:** Der Kopf nennt „Kapseln“ oder mit `--figuren`, wie viele der 11 Modelle
+  gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
+  Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
+  - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**.
+  - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
+    hinter dem Schnitt sind das keine. Feste Posen (Liegen immer,
+    alle anderen ab 20×) zählen nur in dem Bild, in dem
+    sie sich ändern.
+  - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
+  - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %.
+    Bevys Anteil ist eher zu hoch, denn was ihn aufhält, zählt mit.
+
+  Die Posenzeit ist nur ein Teil der Kosten. Es fehlt, was Bevy danach mit den Knochen
+  tut: Lagen weitergeben, Begrenzungen nachführen, Übergabe an die Grafikkarte. Was
+  Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, mit und ohne
+  `--figuren`.
+
+  Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -542,3 +560,58 @@ und offen, dazu Läden, Haustür und Treppenhaus; der Aufruf ist derselbe.
 **Lavapipe** (Container, ausgelastet, 2026-12-24): Mit Modellen braucht ein Bild der
 Übersicht etwa 40 % mehr Rechenzeit als mit Kästen, im Treppenhaus 20 %. Für echte GPUs
 sagt das nichts.
+
+## `city_view`: Figuren der Bewohner (ab 3b)
+
+`--figuren` liest beim Start die Figuren aus `assets/figures/`, sagt im Terminal, was
+fehlt oder defekt ist, und zeigt die **Bewohner als Figur statt als Kapsel**, im Licht
+ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die Option liest der Start nichts und zeigt Kapseln.
+
+- **Bewegung** hängt vom Tempo ab (vorläufig, Frage an Peter):
+  - **1×:** Die Schritte passen zum Weg. Über 2,4 m/s laufen sie. Stehende atmen.
+  - **5×:** Die Beine sind langsamer als der Weg, die Füße rutschen.
+  - **ab 20×:** feste Posen. Wer geht, gleitet im Schritt erstarrt.
+  - **Pause:** Alles steht, auch wer gerade gleitet. Kapseln gleiten ohne `--figuren` in
+    der Pause wie bisher zu Ende.
+  - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Unterwegs ist es immer Gehen,
+    nie Laufen.
+- **Sitzen und Liegen:** Auf Sofa und Toilette sitzt die Figur, im Bett liegt sie auf der
+  Decke. Wie und wo, sagt Notiz 0054.
+  - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
+    so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
+  - Beim Hinsetzen, Hinlegen und Aufstehen gibt es noch keine eigene Bewegung: Bei 1× geht die
+    Haltung in 0,2 s in die andere über, sonst wechselt sie sofort.
+  - Wer ein Bett repariert, steht noch mitten darin.
+- Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
+- Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
+  Sitz. In der Dusche steht sie auf dem Boden der Wanne.
+- **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
+  Bilds bleibt die letzte Pose, auch in seinem Schatten.
+- Namensschild und Fadenkreuz folgen der Figur: im Stehen mit den Maßen der Kapsel, im
+  Sitzen und Liegen dem Körper. Über Liegenden steht das Schild über der Körpermitte.
+- Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
+
+```bash
+cargo run --release -p city_view -- --figuren
+```
+
+- Erwartet werden je Outfit eine Datei (`man_casual.glb`, `woman_suit.glb` …, zusammen 11)
+  und je Geschlecht eine mit den Clips (`man_clips.glb`, `woman_clips.glb`). Sie entstehen
+  aus den Paketen in `assets/LICENSES.md` und liegen nicht im Repository.
+- Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
+  Fehlen die Clips, betrifft es alle dieses Geschlechts.
+- `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
+
+Die Serie „Figuren“ (`shots/figuren.txt`, 23 Bilder) zeigt sie nachts und am Tag, in
+hellen und dunklen Räumen und in der Sonne, dazu je einen Mann und eine Frau im Bett, in
+der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich einmal mit und einmal ohne
+`--figuren` aufnehmen, je in ein eigenes Verzeichnis:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
+```
+
+Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
+dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
+2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.

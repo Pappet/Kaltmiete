@@ -39,8 +39,9 @@ sind. Bedienung und Fadenkreuz rechnen weiter mit der Grundfläche.
 **3. Ohne GLB ein Kasten.** Fehlt eine Datei oder ist sie defekt, bleibt dieser Typ
 der Quader von vorher, und der Start meldet Typ und Grund. Ein Modell, das mehr als 1 cm
 von der Grundfläche abweicht, erscheint mit Meldung; höher darf es sein. `--kaesten`
-schaltet alle Modelle ab, `--assets DIR` nennt einen anderen Ordner. Kein Test liest
-GLBs aus `assets/`.
+schaltet alle Modelle ab, `--assets DIR` nennt einen anderen Ordner. Kein Test braucht
+GLBs aus `assets/`; einer misst dort Sofa, Toilette, Bett und Dusche nach, wenn sie
+gebaut sind (Plätze der Figuren, Notiz 0054).
 
 **4. Liegehöhe aus dem Modell.** Schlafende lagen auf der Oberkante der Grundfläche,
 beim Bett dem Kopfteil in 0,92 m. Mit Modell liegen sie auf der obersten Fläche unter

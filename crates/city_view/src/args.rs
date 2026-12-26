@@ -8,9 +8,9 @@
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--locks] [--licht tag|fest]
-//!           [--kaesten] [--assets DIR]
+//!           [--kaesten] [--figuren] [--assets DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
-//!           [--kaesten] [--assets DIR]
+//!           [--kaesten] [--figuren] [--assets DIR]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -63,6 +63,8 @@ pub struct Args {
     pub assets: Option<PathBuf>,
     /// Alle Möbel als Kästen (`--kaesten`), auch wenn ihre Modelle da sind.
     pub boxes: bool,
+    /// Figuren statt Kapseln (`--figuren`), wo es eine gibt.
+    pub figures: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,
     /// Starttag, 1-basiert.
@@ -113,7 +115,7 @@ pub struct Measure {
 }
 
 /// Was neben `--messen` gilt; den Rest legen die Szenen fest.
-const MEASURE_OPTIONS: [&str; 8] = [
+const MEASURE_OPTIONS: [&str; 9] = [
     "--messen",
     "--messszene",
     "--messdatei",
@@ -121,6 +123,7 @@ const MEASURE_OPTIONS: [&str; 8] = [
     "--msaa",
     "--no-shadows",
     "--kaesten",
+    "--figuren",
     "--assets",
 ];
 
@@ -183,6 +186,7 @@ impl Default for Args {
             content: None,
             assets: None,
             boxes: false,
+            figures: false,
             scenario: None,
             day: None,
             at: None,
@@ -210,9 +214,10 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--locks] [--licht tag|fest] [--kaesten] [--assets DIR]\n\
+[--x1 20|24|30] [--locks] [--licht tag|fest] [--kaesten] [--figuren] \
+[--assets DIR]\n\
 city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] \
-[--assets DIR]";
+[--figuren] [--assets DIR]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -302,6 +307,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--content" => out.content = Some(PathBuf::from(value("--content")?)),
             "--assets" => out.assets = Some(PathBuf::from(value("--assets")?)),
             "--kaesten" => out.boxes = true,
+            "--figuren" => out.figures = true,
             "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
             "--day" => {
                 let v = value("--day")?;
@@ -369,7 +375,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
             return Err(format!(
                 "--messen legt Zeit, Tempo, Kamera und Licht selbst fest; {other} gilt dort nicht \
-                 (nur --size, --msaa, --no-shadows, --kaesten und --assets)"
+                 (nur --size, --msaa, --no-shadows, --kaesten, --figuren und --assets)"
             ));
         }
         let size = seen.iter().any(|o| o == "--size");
@@ -517,6 +523,21 @@ mod tests {
             assert_eq!(a.assets, Some(PathBuf::from("x")));
         }
         assert!(p(&["--assets"]).is_err());
+    }
+
+    /// Die Figuren sind vorerst aus; `--figuren` gilt im Fenster, in Aufnahmen und in der
+    /// Messung.
+    #[test]
+    fn figuren_nur_auf_wunsch() {
+        for more in [
+            &[][..],
+            &["--fp"],
+            &["--headless", "--shots", "a.txt"],
+            &["--messen", "5"],
+        ] {
+            assert!(!p(more).unwrap().figures);
+            assert!(p(&[more, &["--figuren"]].concat()).unwrap().figures);
+        }
     }
 
     /// `--info` ist ein Schalter der Aufnahmen; sonst hieße es, das Feld sei ohne

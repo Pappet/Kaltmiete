@@ -17,7 +17,6 @@
 //! schreibt. Texturen, ausgelagerte Puffer und Animationen kennt der Leser nicht.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,15 +31,13 @@ use city_content::Registry;
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
 use city_graybox::{Furnishing, Placement};
-use gltf::accessor::{DataType, Dimensions};
 
 use crate::doors::{HANDLE_REACH, LEAF, LeafKind};
 use crate::furniture::{FurnitureItem, FurnitureView};
+use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
-/// So tief darf ein Baum aus Knoten sein; die Crate `gltf` prüft nicht auf Kreise.
-const MAX_DEPTH: usize = 32;
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
 const FIT_TOLERANCE: f32 = 0.01;
@@ -268,15 +265,11 @@ pub struct Model {
 impl Model {
     /// Liest ein GLB. Der Fehler sagt, was daran nicht stimmt.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        // Die Crate `gltf` bricht bei manchen Verweisen ins Leere mit einer Panik ab.
-        catch_unwind(|| Self::parse(bytes)).unwrap_or_else(|_| Err("kein lesbares GLB".into()))
+        glb::read(bytes, Self::parse)
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let file = gltf::Gltf::from_slice(bytes).map_err(|e| format!("kein lesbares GLB: {e}"))?;
-        let scene = file.default_scene().or_else(|| file.scenes().next());
-        let scene = scene.ok_or("keine Szene")?;
-        let blob = file.blob.as_deref().unwrap_or_default();
+    fn parse(document: &gltf::Document, blob: &[u8]) -> Result<Self, String> {
+        let scene = glb::scene(document)?;
         let mut parts = Vec::new();
         for node in scene.nodes() {
             read_node(&node, Mat4::IDENTITY, 0, blob, &mut parts)?;
@@ -394,29 +387,16 @@ fn read_node(
 }
 
 fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Result<Part, String> {
-    if primitive.mode() != gltf::mesh::Mode::Triangles {
-        return Err("besteht nicht aus Dreiecken".into());
-    }
-    let vectors = |semantic, name: &str| -> Result<Vec<Vec3>, String> {
-        let accessor = primitive.get(&semantic).ok_or(format!("ohne {name}"))?;
-        read_vectors(&accessor, blob).map_err(|e| format!("{name}: {e}"))
+    let vectors = |semantic, name| {
+        let read = |a: &gltf::Accessor| glb::vectors(a, blob);
+        glb::attribute(primitive, (semantic, name), read)
     };
     let mut positions = vectors(gltf::Semantic::Positions, "Positionen")?;
     let mut normals = vectors(gltf::Semantic::Normals, "Normalen")?;
     if positions.len() != normals.len() {
         return Err("verschieden viele Positionen und Normalen".into());
     }
-    let count = u32::try_from(positions.len()).map_err(|_| "zu viele Ecken")?;
-    let indices = match primitive.indices() {
-        Some(accessor) => read_indices(&accessor, blob).map_err(|e| format!("Indizes: {e}"))?,
-        None => (0..count).collect(),
-    };
-    if indices.is_empty() || !indices.len().is_multiple_of(3) {
-        return Err("keine ganzen Dreiecke".into());
-    }
-    if let Some(i) = indices.iter().find(|&&i| i >= count) {
-        return Err(format!("Index {i} bei {count} Ecken"));
-    }
+    let mut triangles = glb::triangles(primitive, positions.len(), blob)?;
     let flat = Mat3::from_mat4(to_object);
     if flat.determinant().abs() < 1e-12 {
         return Err("Knoten staucht das Teil auf null".into());
@@ -429,7 +409,6 @@ fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Resul
             return Err("Ecke ohne endliche Lage oder Normale".into());
         }
     }
-    let mut triangles = indices.as_chunks::<3>().0.to_vec();
     if flat.determinant() < 0.0 {
         // Gespiegelt läge die Vorderseite sonst innen.
         triangles.iter_mut().for_each(|t| t.swap(1, 2));
@@ -442,7 +421,7 @@ fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Resul
     })
 }
 
-fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
+pub fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
     let pbr = material.pbr_metallic_roughness();
     let textured = pbr.base_color_texture().is_some()
         || pbr.metallic_roughness_texture().is_some()
@@ -459,56 +438,6 @@ fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
         see_through: material.alpha_mode() == gltf::material::AlphaMode::Blend,
         double_sided: material.double_sided(),
     })
-}
-
-/// Bytes je Element eines Accessors. Die Leser der Crate `gltf` prüfen die Grenzen nicht
-/// alle und brechen bei defekten Dateien mit einer Panik ab.
-fn elements<'a>(
-    accessor: &gltf::Accessor,
-    blob: &'a [u8],
-) -> Result<impl Iterator<Item = &'a [u8]> + use<'a>, String> {
-    if accessor.sparse().is_some() {
-        return Err("dünn besetzt, das kann die Ansicht nicht".into());
-    }
-    let view = accessor.view().ok_or("ohne Daten")?;
-    if !matches!(view.buffer().source(), gltf::buffer::Source::Bin) {
-        return Err("Daten liegen nicht in der Datei".into());
-    }
-    let size = accessor.size();
-    let stride = view.stride().unwrap_or(size);
-    if stride < size {
-        return Err("Elemente überlappen".into());
-    }
-    let count = accessor.count();
-    let data = (|| {
-        let view = blob.get(view.offset()..view.offset().checked_add(view.length())?)?;
-        let len = count
-            .checked_sub(1)?
-            .checked_mul(stride)?
-            .checked_add(size)?;
-        view.get(accessor.offset()..accessor.offset().checked_add(len)?)
-    })();
-    let data = data.ok_or("Daten reichen über den Puffer hinaus")?;
-    Ok(data.chunks(stride).map(move |chunk| &chunk[..size]))
-}
-
-fn read_vectors(accessor: &gltf::Accessor, blob: &[u8]) -> Result<Vec<Vec3>, String> {
-    if (accessor.data_type(), accessor.dimensions()) != (DataType::F32, Dimensions::Vec3) {
-        return Err("keine drei Kommazahlen je Ecke".into());
-    }
-    let number = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    let vector = |b: &[u8]| Vec3::new(number(b), number(&b[4..]), number(&b[8..]));
-    Ok(elements(accessor, blob)?.map(vector).collect())
-}
-
-fn read_indices(accessor: &gltf::Accessor, blob: &[u8]) -> Result<Vec<u32>, String> {
-    let index: fn(&[u8]) -> u32 = match (accessor.data_type(), accessor.dimensions()) {
-        (DataType::U8, Dimensions::Scalar) => |b| u32::from(b[0]),
-        (DataType::U16, Dimensions::Scalar) => |b| u32::from(u16::from_le_bytes([b[0], b[1]])),
-        (DataType::U32, Dimensions::Scalar) => |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-        _ => return Err("keine ganzen Zahlen".into()),
-    };
-    Ok(elements(accessor, blob)?.map(index).collect())
 }
 
 /// Modelle je Objekttyp. Leer (`--kaesten`, Tests) sind alle Möbel Kästen.
@@ -659,11 +588,15 @@ impl ModelSet {
         self.by_type.get(&p.object_type).map(Arc::as_ref)
     }
 
+    /// Ob Möbel dieses Typs als Modell erscheinen, sonst als Kasten.
+    pub fn has(&self, object_type: &str) -> bool {
+        self.by_type.contains_key(object_type)
+    }
+
     /// Möbel ohne Modell: nur sie zeichnet [`crate::furniture`] als Kasten.
     pub fn leftover_boxes(&self, furn: &Furnishing) -> Furnishing {
         let mut furn = furn.clone();
-        furn.boxes
-            .retain(|b| !self.by_type.contains_key(&b.object_type));
+        furn.boxes.retain(|b| !self.has(&b.object_type));
         furn
     }
 
@@ -725,7 +658,7 @@ fn leaf_misfit(model: &Model) -> Option<String> {
 /// Dreht um die Hochachse wie `PoseDef::rot`: gegen den Uhrzeigersinn von oben, die
 /// Vorderseite +Z zeigt bei 90° nach Osten. Tabelle statt Winkelfunktionen, damit
 /// Kanten genau auf den Achsen bleiben.
-fn turn(rot: u16, v: Vec3) -> Vec3 {
+pub fn turn(rot: u16, v: Vec3) -> Vec3 {
     match rot {
         90 => Vec3::new(v.z, v.y, -v.x),
         180 => Vec3::new(-v.x, v.y, -v.z),
@@ -750,7 +683,7 @@ fn facing(normal: Vec3) -> Facing {
 }
 
 /// Ursprung eines Möbels in der Welt (Meter).
-fn origin(p: &Placement) -> Vec3 {
+pub fn origin(p: &Placement) -> Vec3 {
     [p.pose.x_mm, floor_elevation_mm(p.floor), p.pose.y_mm]
         .map(mm_to_meters)
         .into()
