@@ -502,6 +502,7 @@ pub fn agent_visuals(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_sim::ObjectIndex;
 
     #[test]
     fn yaw_convention() {
@@ -513,6 +514,49 @@ mod tests {
         // Knapp östlich von Norden: knapp unter 360°, nie 360° selbst.
         let yaw = yaw_of(Vec3::new(1e-9, 0.0, -1.0)).unwrap();
         assert!((0.0..360.0).contains(&yaw), "{yaw}");
+    }
+
+    /// Beim Pfandsammeln steht der zweite Sammler auf dem Ausweich-Slot `b`
+    /// (`or_slots`) und tut dasselbe wie der erste. An einem fremden Slot gibt es
+    /// keinen Akteur.
+    #[test]
+    fn fallback_slots_have_an_action() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+        let registry = Registry::load_dir(dir).unwrap();
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        let world = sim.world();
+        let area = (world.resource::<ObjectIndex>().0.iter())
+            .map(|(&id, &entity)| (id, entity, world.get::<SmartObject>(entity).unwrap()))
+            .find(|(_, _, o)| {
+                let offered = &registry.objects[&o.type_id].interactions;
+                offered.iter().any(|i| i == "area.collect_deposit")
+            });
+        let (object_id, object_entity, area) = area.unwrap();
+        let action = |slot: &str| {
+            let active = ActiveInteraction {
+                object_id,
+                object_entity,
+                interaction_id: "area.collect_deposit".into(),
+                slot: slot.into(),
+                item: None,
+                started_at: SimTime::from_ticks(10),
+                ends_at: SimTime::from_ticks(130),
+                quality: None,
+            };
+            visual_action(&sim, &registry, &active)
+        };
+        for slot in ["a", "b"] {
+            let expected = VisualAction {
+                tag: "search_ground".into(),
+                object_type: Some(area.type_id.clone()),
+                slot: slot.into(),
+                started_at: SimTime::from_ticks(10),
+                ends_at: SimTime::from_ticks(130),
+            };
+            assert_eq!(action(slot), Some(expected));
+        }
+        assert_eq!(action("c"), None);
     }
 
     #[test]
