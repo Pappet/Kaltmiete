@@ -35,7 +35,7 @@
 //! **Abbruch** ([`abort_task`]): Alle registrierten, nicht erledigten
 //! Kompensationen laufen genau einmal in umgekehrter Reihenfolge, die
 //! Reservierung wird immer freigegeben (`drop_task`), und der Task bekommt für
-//! zwei Spielstunden einen Malus ([`TaskPenalties`]), sofern der Grund ihn
+//! `abort_cooldown_minutes` einen Malus ([`TaskPenalties`]), sofern der Grund ihn
 //! verlangt ([`AbortReason::penalizes`]; nicht bei einer Unterbrechung und
 //! nicht, wenn ein Mitakteur eine laufende Interaktion abbricht).
 //!
@@ -44,8 +44,8 @@
 //! und Speicherstand.
 
 use crate::ai::{
-    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, Routes, VisitedPlaces,
-    agent_access, agent_is_staff_at, resolve_binding_source_in_world,
+    DecisionLog, DecisionRules, DecisionTrigger, KnownPlaces, Location, PlaceIndex, Routes,
+    VisitedPlaces, agent_access, agent_is_staff_at, resolve_binding_source_in_world,
     shop_conditions_hold_in_world, task_conditions_hold_in_world,
 };
 use crate::choice;
@@ -1955,11 +1955,12 @@ pub(crate) fn abort_task(
         }
     }
     if reason.penalizes(&task.phase) {
+        let cooldown = world.resource::<DecisionRules>().abort_cooldown_ticks();
         match world.get_mut::<TaskPenalties>(entity) {
-            Some(mut penalties) => penalties.penalize(&task.task_id, now),
+            Some(mut penalties) => penalties.penalize(&task.task_id, now, cooldown),
             None => {
                 let mut penalties = TaskPenalties::default();
-                penalties.penalize(&task.task_id, now);
+                penalties.penalize(&task.task_id, now, cooldown);
                 world.entity_mut(entity).insert(penalties);
             }
         }

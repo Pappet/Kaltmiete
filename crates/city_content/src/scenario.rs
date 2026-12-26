@@ -278,6 +278,36 @@ pub enum Expectation {
     /// wen eine Krankmeldung in die Woche fällt, gilt nur `max`. Ohne Sammler
     /// oder volle Woche ist die Regel verletzt.
     CollectorIncome { min: Money, max: Money },
+    /// Eine Kennzahl bleibt über den ganzen Lauf im Band, Grenzen eingeschlossen,
+    /// z. B. `Band(metric: Evictions, max: Some(0))`. Mindestens eine Grenze ist
+    /// gesetzt. Sie gilt für alle Viertel zusammen: Mit `copies` wächst die
+    /// Geldmenge entsprechend stärker.
+    Band {
+        metric: BandMetric,
+        #[serde(default)]
+        min: Option<i64>,
+        #[serde(default)]
+        max: Option<i64>,
+    },
+}
+
+/// Kennzahl eines Bands ([`Expectation::Band`]). Varianten nur anhängen, nie
+/// umbenennen: Spielstände tragen das Szenario mit ihren Namen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BandMetric {
+    /// Wachstum der Geldmenge je Spielwoche in Cent, vom Ende des ersten Zahltags
+    /// an (mit `first_payment_week` 1 von Tag 8 bis 15, 15 bis 22 …). Jede Woche
+    /// enthält so genau einen Zahltag. Tage vor der ersten und nach der letzten
+    /// ganzen Woche prüft das Band nicht; ohne ganze Woche ist es verletzt.
+    MoneyGrowthPerWeek,
+    /// Räumungen seit Beginn. Eine untere Grenze gilt am Laufende.
+    Evictions,
+    /// Auszüge nach Kündigung durch den Mieter seit Beginn. Eine untere Grenze
+    /// gilt am Laufende.
+    TenantMoveOuts,
+    /// Tage in Folge, an deren Ende ein Betrieb im Minus steht. Nur mit oberer
+    /// Grenze.
+    BusinessDaysNegative,
 }
 
 impl Expectation {
@@ -299,7 +329,36 @@ impl Expectation {
             Expectation::DepositBacked => "Pfanddeckung",
             Expectation::NewEmpties { .. } => "Neues Leergut",
             Expectation::CollectorIncome { .. } => "Ertrag des Sammlers",
+            Expectation::Band { .. } => "Band",
         }
+    }
+
+    /// Prüft die Parameter eines Bands: Ein Band, das nie oder immer verletzt
+    /// wäre, ist ein Schreibfehler.
+    fn check_band(&self) -> Result<(), ContentError> {
+        let Expectation::Band { metric, min, max } = *self else {
+            return Ok(());
+        };
+        let negative = [min, max].into_iter().flatten().find(|&limit| limit < 0);
+        let reason = match (min, max) {
+            (None, None) => "Band ohne Grenze, `min` oder `max` fehlt".into(),
+            (Some(min), Some(max)) if min > max => {
+                format!("Band mit `min` {min} über `max` {max}")
+            }
+            (Some(_), _) if metric == BandMetric::BusinessDaysNegative => {
+                "Band kennt hier nur `max`".into()
+            }
+            _ => match negative {
+                Some(limit) if metric != BandMetric::MoneyGrowthPerWeek => {
+                    format!("Band mit negativer Grenze {limit}")
+                }
+                _ => return Ok(()),
+            },
+        };
+        Err(ContentError::Invalid {
+            id: format!("{metric:?}"),
+            reason,
+        })
     }
 }
 
@@ -317,6 +376,11 @@ impl ScenarioDef {
                 id: self.district.clone(),
                 reason: format!("Szenario `{}`: unbekanntes Viertel", self.name),
             });
+        }
+        for expectation in &self.expectations {
+            expectation
+                .check_band()
+                .map_err(|e| self.invalid_in_scenario(e))?;
         }
         for (from, to) in &self.role_replacements {
             registry.replace_household_role(&self.district, from, to)?;
@@ -561,6 +625,71 @@ mod tests {
                 Some(Occupancy::Household { members }) if members == &["retiree", "retiree"]
             ));
         }
+    }
+
+    /// Bänder aus RON: Fehlende Grenzen sind `None`, und als JSON (Spielstand,
+    /// Protokollkopf) kommt dasselbe zurück.
+    #[test]
+    fn band_reads_from_ron_and_json() {
+        let text = r#"Scenario(name: "x", district: "mini", seed: 1, days: 1, expectations: [
+            Band(metric: MoneyGrowthPerWeek, min: Some(-1_185_000), max: Some(1_245_000)),
+            Band(metric: Evictions, max: Some(0)),
+            Band(metric: TenantMoveOuts, min: Some(1)),
+            Band(metric: BusinessDaysNegative, max: Some(7)),
+        ])"#;
+        let scenario: ScenarioDef = ron::from_str(text).unwrap();
+        let band = |metric, min, max| Expectation::Band { metric, min, max };
+        assert_eq!(
+            scenario.expectations,
+            [
+                band(
+                    BandMetric::MoneyGrowthPerWeek,
+                    Some(-1_185_000),
+                    Some(1_245_000)
+                ),
+                band(BandMetric::Evictions, None, Some(0)),
+                band(BandMetric::TenantMoveOuts, Some(1), None),
+                band(BandMetric::BusinessDaysNegative, None, Some(7)),
+            ]
+        );
+        assert!(scenario.expectations.iter().all(|e| e.rule() == "Band"));
+        scenario.apply(&mut content()).unwrap();
+        let json = serde_json::to_value(&scenario).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ScenarioDef>(json).unwrap(),
+            scenario
+        );
+    }
+
+    /// Ein sinnloses Band lehnt schon `apply` ab, mit Kennzahl und Szenario.
+    #[test]
+    fn senseless_bands_are_rejected() {
+        use BandMetric::*;
+        for (metric, min, max, expected) in [
+            (Evictions, None, None, "Band ohne Grenze"),
+            (MoneyGrowthPerWeek, Some(2), Some(1), "`min` 2 über `max` 1"),
+            (Evictions, None, Some(-1), "negativer Grenze -1"),
+            (TenantMoveOuts, Some(-2), Some(3), "negativer Grenze -2"),
+            (BusinessDaysNegative, None, Some(-3), "negativer Grenze -3"),
+            (BusinessDaysNegative, Some(0), Some(7), "nur `max`"),
+        ] {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            scenario
+                .expectations
+                .push(Expectation::Band { metric, min, max });
+            let error = scenario.apply(&mut content()).unwrap_err().to_string();
+            for part in [expected, &format!("{metric:?}"), "Szenario `ad hoc`"] {
+                assert!(error.contains(part), "{part}: {error}");
+            }
+        }
+        // Gleiche Grenzen sind erlaubt.
+        let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+        scenario.expectations.push(Expectation::Band {
+            metric: MoneyGrowthPerWeek,
+            min: Some(-5),
+            max: Some(-5),
+        });
+        scenario.apply(&mut content()).unwrap();
     }
 
     /// Eingaben aus RON: nach Tick sortiert, im selben Tick in der Reihenfolge

@@ -1,6 +1,7 @@
 //! Abschnitt „Wahl“ von `balance.ron` (Issue #79): Gewichte der Alternativen
 //! eines `WeightedOf`-Schritts nach Persönlichkeit.
 
+use super::check_range;
 use crate::registry::ContentError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -12,7 +13,7 @@ const MAX_WEIGHT: f32 = 1_000.0;
 /// Gewicht einer Alternative: `max(0, base + thrift * Sparsamkeit +
 /// conscientiousness * Gewissenhaftigkeit)`, Eigenschaften von −1 bis +1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChoiceWeight {
     pub base: f32,
     pub thrift: f32,
@@ -39,6 +40,10 @@ pub(crate) fn findings(choices: &BTreeMap<String, Vec<ChoiceWeight>>) -> Vec<Con
                         reason: format!("{value} liegt nicht in {min}–{MAX_WEIGHT}"),
                     });
                 }
+            }
+            if let Some(volume) = row.max_empties_volume {
+                let field = format!("choices.{rule}[{i}].max_empties_volume");
+                check_range(&mut out, &field, volume, 0, 1_000);
             }
         }
     }
