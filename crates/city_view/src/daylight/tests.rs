@@ -417,23 +417,28 @@ fn lampen_bei_1x_und_5x_wie_frueher() {
     }
 }
 
+/// Läuft bei 120× ab Di 06:00, bis ein Raum deutlich heller ist, als die Szene verlangt.
+fn glowing_town() -> App {
+    let mut app = town(SimTime::at(1, 6, 0), TimeScale::X120);
+    let glows = |app: &App| {
+        let mut rooms = brightness(app).into_iter().zip(settled(app));
+        rooms.any(|(is, want)| is > 2.0 * want)
+    };
+    let mut frames = 0;
+    while !glows(&app) {
+        app.update();
+        frames += 1;
+        assert!(frames < 600, "nichts leuchtet nach");
+    }
+    app
+}
+
 /// Aufnahmen und Pause hängen nur vom Tick ab. Eine Aufnahme zeigt mitten im
 /// Nachleuchten sofort den Zustand der Szene, die Pause nach dem Ablauf der Restzeit.
 #[test]
 fn nachleuchten_verfaelscht_weder_aufnahme_noch_pause() {
     for held in [true, false] {
-        let mut app = town(SimTime::at(1, 6, 0), TimeScale::X120);
-        // Bis ein Raum deutlich heller ist, als die Szene verlangt.
-        let glows = |app: &App| {
-            let rooms = brightness(app).into_iter().zip(settled(app));
-            rooms.into_iter().any(|(is, want)| is > 2.0 * want)
-        };
-        let mut frames = 0;
-        while !glows(&app) {
-            app.update();
-            frames += 1;
-            assert!(frames < 600, "nichts leuchtet nach");
-        }
+        let mut app = glowing_town();
         let mut clock = app.world_mut().resource_mut::<Clockwork>();
         (clock.held, clock.paused) = (held, !held);
         app.update();
@@ -442,6 +447,19 @@ fn nachleuchten_verfaelscht_weder_aufnahme_noch_pause() {
             crate::player::tests::frames(&mut app, 200);
             assert_eq!(brightness(&app), settled(&app));
         }
+    }
+}
+
+/// Wer mitten im Nachleuchten ins Arbeitslicht schaltet, findet danach keine Lampe mehr,
+/// die in einem leeren Raum weiterbrennt, auch nicht in der Pause.
+#[test]
+fn arbeitslicht_beendet_das_nachleuchten() {
+    for paused in [true, false] {
+        let mut app = glowing_town();
+        app.world_mut().resource_mut::<Clockwork>().paused = paused;
+        switch(&mut app, LightMode::Fixed);
+        switch(&mut app, LightMode::Day);
+        assert_eq!(brightness(&app), settled(&app), "Pause: {paused}");
     }
 }
 

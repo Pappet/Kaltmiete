@@ -93,6 +93,8 @@ zwei Wechsel, egal wie die Bewohner gehen. Vorläufig, Frage 3.
 - Bei 1× und 5× ändert sich nichts. Beim Wechsel dorthin endet das Nachleuchten sofort.
 - Die Sekunde läuft auch in der Pause ab. Danach hängt das Bild wie in Aufnahmen nur vom
   Tick ab. Die Regel in `city_scene::light` bleibt ohne Gedächtnis.
+- Das Arbeitslicht beendet Nachleuchten und Überblenden. Wer zurückschaltet, sieht bei
+  jedem Tempo sofort den Zustand der Szene.
 
 Gemessen an der Textur über alle 64 Räume von `mini`. Ein Wechsel ist hier eine Änderung um
 mehr als 20 % in **eine** Richtung, einmal Aufblitzen zählt also zweimal. Angegeben sind
@@ -244,7 +246,8 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
    Viertelsekunde überblenden, bei 20× und 120× eine Echtsekunde nachleuchten (Issue #196).
    Die Alternative, länger zu überblenden, ist nicht gebaut. Viel kürzer als eine Sekunde
    darf es nicht sein, sonst sind höchstens zwei Wechsel je Sekunde nicht mehr sicher.
-   Soll auch 5× nachleuchten? Dort gibt es vereinzelt drei Wechsel.
+   Soll auch 5× nachleuchten? Dort gibt es vereinzelt drei Wechsel. Und stört es, dass es
+   bei 120× nach Zubettgehen und Ladenschluss eine halbe Spielstunde hell bleibt?
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
 5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein
    festes Mittagslicht; die Uhrzeit sähe man in beiden Fällen nur an der Uhr.

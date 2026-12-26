@@ -266,7 +266,7 @@ fn holds(scale: TimeScale) -> bool {
 /// 120× ginge das Licht dort bis zu sechsmal je Sekunde an und aus. Deshalb folgt die
 /// Lampe weich und bleibt wie an einem Zeitschalter noch [`LAMP_HOLD`] an.
 ///
-/// Die Restzeit läuft auch in der Pause ab. Danach zeigt das Bild wie eine Aufnahme nur
+/// Die Restzeit läuft auch in der Pause ab, das Arbeitslicht löscht sie. Danach zeigt das Bild wie eine Aufnahme nur
 /// den Zustand des Ticks, egal was davor war.
 #[derive(Default, Debug)]
 pub struct Lamps(BTreeMap<PlaceId, Lamp>);
@@ -441,6 +441,9 @@ pub fn apply(
 
     if mode == LightMode::Fixed {
         map.paint(&mut images, |_, _| LinearRgba::BLACK);
+        // Hier läuft keine Restzeit ab. Zurück im Tageslicht stehen alle Lampen gleich
+        // richtig, wie beim Start.
+        *lamps = Lamps::default();
         return;
     }
     let player = doors.player();
