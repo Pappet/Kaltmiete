@@ -144,9 +144,11 @@ fn bevys_animation_zaehlt_mit() {
         between.0 = Instant::now();
     });
     app.add_systems(First, || std::thread::sleep(Duration::from_millis(50)));
-    app.add_systems(Last, |mut between: ResMut<Between>| {
+    let after = |mut between: ResMut<Between>| {
         between.1 = between.0.elapsed();
-    });
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    app.add_systems(PostUpdate, after.in_set(TransformSystems::Propagate));
     let next = |app: &mut App| {
         app.update();
         let between = app.world().resource::<Between>().1;
