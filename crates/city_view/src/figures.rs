@@ -8,25 +8,12 @@
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
 //!
-//! Gezeichnet werden sie in [`show`], vorerst in fester Standhaltung.
+//! Gezeichnet werden sie in [`show`], bewegt in [`motion`].
 
 pub mod cost;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Figuren in Bewegung zeichnet die Ansicht noch nicht"
-    )
-)]
+mod motion;
 mod pose;
 mod read;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Figuren an Möbeln zeichnet die Ansicht noch nicht"
-    )
-)]
 mod seats;
 pub mod show;
 
@@ -151,8 +138,7 @@ impl FigureSet {
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));
         }
         out.push(format!(
-            "Figuren: {read} von {all} gelesen. Sie bewegen sich noch nicht; wer sitzt oder \
-             liegt, ist eine Kapsel."
+            "Figuren: {read} von {all} gelesen. Wer sitzt oder liegt, ist eine Kapsel."
         ));
         out
     }
@@ -163,10 +149,12 @@ impl FigureSet {
         (self.figures.len() as u32, all as u32)
     }
 
-    /// Alle Outfits, zu denen es Figur und Clips gibt.
-    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Figure, &Clips)> {
+    /// Alle Outfits, zu denen es Figur und Clips gibt, mit dem Geschlecht.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, Gender, &Figure, &Clips)> {
         let figures = self.figures.iter();
-        figures.filter_map(|(outfit, (gender, f))| Some((*outfit, f, self.clips.get(gender)?)))
+        figures.filter_map(|(outfit, (gender, figure))| {
+            Some((*outfit, *gender, figure, self.clips.get(gender)?))
+        })
     }
 }
 

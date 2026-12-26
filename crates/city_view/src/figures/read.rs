@@ -99,10 +99,6 @@ pub struct Measures {
 #[derive(Clone, Debug)]
 pub struct Clips {
     pub by_name: BTreeMap<String, AnimationClip>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "das liest erst, wer die Figuren bewegt")
-    )]
     pub measures: Measures,
     /// Knoten der Datei und wie der über ihnen heißt.
     parents: BTreeMap<String, Option<String>>,

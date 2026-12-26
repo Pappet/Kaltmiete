@@ -1,6 +1,7 @@
 //! Alle mit der Mini-Figur aus den Tests des Lesers, ohne Dateien und ohne Grafikkarte.
 
 use super::*;
+use bevy::animation::graph::AnimationGraph;
 use bevy::camera::{
     primitives::Aabb,
     visibility::{RenderLayers, VisibilityPlugin},
@@ -14,6 +15,7 @@ use serde_json::json;
 use crate::agents::Capsules;
 use crate::agents::tests::visual;
 use crate::bridge::Clockwork;
+use crate::figures::motion::tests::from_above;
 use crate::figures::read::tests as glb;
 use crate::figures::tests::{mini_set, set_without};
 use crate::figures::{OUTFITS, Report};
@@ -375,12 +377,25 @@ fn distinct_set() -> FigureSet {
     set
 }
 
+/// Um wie viel Grad der Arm in `pose` gekippt ist. Jeder Clip aus [`tilted_clips`] dreht ihn
+/// in 1 s gleichmäßig von `start` bis 120°.
+fn arm(pose: &Pose, start: f32) -> f32 {
+    let plays = [Some(pose.play), pose.fading];
+    let plays = plays.iter().flatten();
+    plays
+        .map(|p| p.weight * (start + (120.0 - start) * p.seconds))
+        .sum()
+}
+
 /// Jeder Bewohner trägt sein eigenes Outfit, mit dessen Oberfläche und im Licht für dessen
-/// Farben. Alle Knochen stehen wie im ersten Bild von [`STAND`], unter der Armature.
+/// Farben. Wen man sieht, dessen Knochen stehen unter der Armature wie in seiner Pose, auch
+/// mitten im Überblenden.
 #[test]
-fn jeder_traegt_sein_outfit_in_standhaltung() {
+fn jeder_traegt_sein_outfit_in_seiner_pose() {
     let mut app = town(SimTime::at(1, 6, 25), distinct_set());
     let (mut outfits, mut people) = (BTreeSet::new(), BTreeSet::new());
+    let (mut posed, mut blended) = (0, 0);
+    from_above(&mut app);
     for _ in 0..400 {
         app.update();
         let world = app.world();
@@ -428,7 +443,8 @@ fn jeder_traegt_sein_outfit_in_standhaltung() {
                 panic!("ohne UV");
             };
             // Die Spitze des Arms liegt 1 m vom Gelenk, das Gelenk auf 1,5 m.
-            let tilt = tilt(gender).to_radians();
+            let degrees = tilt(gender);
+            let tilt = degrees.to_radians();
             let tip = Vec2::from(FigureLight::uv(1, (1.5 + tilt.cos()) / CAPSULE_HEIGHT));
             assert!(Vec2::from(uvs[3]).distance(tip) < 1e-5, "{outfit}");
 
@@ -438,21 +454,28 @@ fn jeder_traegt_sein_outfit_in_standhaltung() {
             let armature = above(joints[0]);
             assert_eq!((above(armature), above(joints[1])), (root, joints[0]));
             let quarter = Quat::from_rotation_y(90_f32.to_radians());
+            let pose = world.get::<Puppet>(root).unwrap().want.unwrap();
+            let turn = arm(&pose, degrees).to_radians();
+            posed += 1;
+            blended += usize::from(pose.fading.is_some());
             for (bone, height, turn) in [
                 (armature, 0.25, quarter),
                 (joints[0], 0.25, Quat::IDENTITY),
-                (joints[1], 1.0, Quat::from_rotation_z(tilt)),
+                (joints[1], 1.0, Quat::from_rotation_z(turn)),
             ] {
                 let at = world.get::<Transform>(bone).unwrap();
                 let place = Vec3::Y * height;
                 assert!(at.translation.distance(place) < 1e-5, "{outfit}: {at:?}");
-                assert!(at.rotation.angle_between(turn) < 1e-3, "{outfit}: {at:?}");
+                let off = (at.rotation - turn).length();
+                assert!(off < 1e-4, "{outfit}: {at:?} statt {turn} in {pose:?}");
             }
             outfits.insert(outfit);
             people.insert(v.agent);
         }
     }
     println!("{} Bewohner mit {outfits:?}", people.len());
+    println!("{posed} Posen, {blended} davon beim Überblenden");
+    assert!(posed > 2_000 && blended > 20);
     assert!(outfits.len() > 5, "nur {outfits:?}");
     for prefix in ["man_", "woman_"] {
         assert!(outfits.iter().any(|o| o.starts_with(prefix)));
@@ -505,13 +528,18 @@ fn begrenzung_folgt_dem_skelett() {
     ))
     .init_asset::<SkinnedMeshInverseBindposes>()
     .init_asset::<StandardMaterial>();
+    let motion = Motion::new(
+        &clips,
+        &mut Assets::default(),
+        &mut Assets::<AnimationGraph>::default(),
+    );
     let look = app
         .world_mut()
         .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             let paint = Handle::default();
             Look::new(
                 &figure,
-                &clips,
+                (&clips, &motion),
                 &mut meshes,
                 &mut world.resource_mut(),
                 &paint,
@@ -525,7 +553,7 @@ fn begrenzung_folgt_dem_skelett() {
         &mut world.commands(),
         who,
         material,
-        (at, [Visibility::Inherited; 2]),
+        (at, [Visibility::Inherited; 2], None),
     );
     world.flush();
     let skin = skin(world, root);

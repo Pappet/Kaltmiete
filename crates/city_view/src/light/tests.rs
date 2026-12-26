@@ -11,6 +11,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 use bevy::{
+    animation::AnimationPlugin,
     app::PluginsState,
     audio::AudioPlugin,
     camera::{RenderTarget, visibility::RenderLayers},
@@ -261,7 +262,8 @@ pub(crate) fn town_of(
         let (content, mut sim, _, models) = loaded.unwrap();
         let mut clock = Clockwork::new(scale);
         clock.set_scale(&mut sim, scale);
-        app.init_asset::<StandardMaterial>()
+        app.add_plugins(AnimationPlugin)
+            .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
             .init_asset::<Font>()
             .insert_resource(content)

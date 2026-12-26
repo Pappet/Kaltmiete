@@ -19,13 +19,18 @@ pub struct Triangles(pub u32);
 /// was Figuren kosten.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct PoseSpent {
-    /// Eigene Rechnung, in [`super::show`].
+    /// Eigene Rechnung: Plätze und Clips in [`super::motion`], Pose und Lage in
+    /// [`super::show`].
     pub own: Duration,
     /// Bevys Animation. Nur während einer Messung ([`time_animation`]).
     bevy: Duration,
     /// Beginn von Bevys Animation in diesem Bild.
     started: Option<Instant>,
 }
+
+/// Setzt in `PostUpdate` die Clips, vor Bevys Animation. Zählt zu [`PoseSpent::own`].
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PoseSystems;
 
 /// Misst Bevys Animation mit, sobald es einen [`AnimationPlayer`] gibt. Zwischen den beiden
 /// Marken können andere Systeme laufen und sie aufhalten: Dieser Anteil ist eher zu hoch
@@ -40,7 +45,7 @@ pub fn time_animation(app: &mut App) {
     app.add_systems(
         PostUpdate,
         (
-            start.before(AnimationSystems),
+            start.after(PoseSystems).before(AnimationSystems),
             stop.after(AnimationSystems)
                 .before(TransformSystems::Propagate),
         )
@@ -53,7 +58,7 @@ pub fn time_animation(app: &mut App) {
 pub struct FigureLoad {
     /// Im Sichtkegel der Kamera, auch hinter Wänden.
     pub drawn: u32,
-    /// Mit Knochen, die sich in diesem Bild bewegt haben, auch außerhalb des Bilds.
+    /// Deren Clips Bevy in diesem Bild ausgewertet hat. Feste Posen zählen nur einmal.
     pub animated: u32,
     /// Dreiecke der gezeichneten.
     pub triangles: u32,
@@ -94,10 +99,10 @@ impl FigureCost<'_, '_> {
             pose: spent.own + spent.bevy,
             ..default()
         };
-        // Eine neue Figur bewegt sich noch nicht.
+        // Das Anlegen einer Figur bewegt noch keinen Knochen.
         let moved = |bone: &Entity| {
             let bone = self.bones.get(*bone);
-            bone.is_ok_and(|bone| bone.is_changed() && !bone.is_added())
+            bone.is_ok_and(|b| b.is_changed() && b.last_changed() != b.added())
         };
         for (part, triangles, visible, skin) in &self.parts {
             let triangles = if visible.get() { triangles.0 } else { 0 };
@@ -115,4 +120,4 @@ impl FigureCost<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

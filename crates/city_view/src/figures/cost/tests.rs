@@ -8,16 +8,27 @@ use city_core::{SimTime, TimeScale};
 
 use crate::figures::show::{FigureRoot, Figures};
 use crate::figures::tests::mini_set;
+use crate::graybox::ViewCut;
 use crate::light::tests::{town_of, town_with};
 use crate::models::ModelSet;
 
 /// Was [`FigureCost`] am Ende des letzten Bilds gezählt hat.
 #[derive(Resource, Default)]
-struct Counted(Option<FigureLoad>);
+pub(crate) struct Counted(pub Option<FigureLoad>);
 
-fn counting(app: &mut App) {
+pub(crate) fn counting(app: &mut App) {
     let count = |cost: FigureCost, mut out: ResMut<Counted>| out.0 = cost.load();
     app.init_resource::<Counted>().add_systems(Last, count);
+    // Das macht sonst Bevys Plugin, das der Test-App fehlt.
+    type Fresh = (With<FigurePart>, Without<ViewVisibility>);
+    app.add_systems(
+        PostUpdate,
+        |mut commands: Commands, fresh: Query<Entity, Fresh>| {
+            for part in &fresh {
+                commands.entity(part).insert(ViewVisibility::HIDDEN);
+            }
+        },
+    );
 }
 
 /// Zeigt die ersten `count` Teile dieser Art, die anderen nicht.
@@ -45,16 +56,6 @@ fn zaehlt_gezeichnete_und_bewegte() {
         mini_set(),
     );
     counting(&mut app);
-    // Das macht sonst Bevys Plugin, das der Test-App fehlt.
-    type Fresh = (With<FigurePart>, Without<ViewVisibility>);
-    app.add_systems(
-        PostUpdate,
-        |mut commands: Commands, fresh: Query<Entity, Fresh>| {
-            for part in &fresh {
-                commands.entity(part).insert(ViewVisibility::HIDDEN);
-            }
-        },
-    );
     app.world_mut()
         .resource_mut::<crate::bridge::Clockwork>()
         .paused = true;
@@ -62,7 +63,8 @@ fn zaehlt_gezeichnete_und_bewegte() {
         app.update();
         app.world().resource::<Counted>().0.unwrap()
     };
-    // Sind alle Figuren neu, haben sie sich damit noch nicht bewegt.
+    // Sind alle Figuren neu, zählt nur, wen Bevy gleich ausgewertet hat: wer nicht hinter
+    // dem Schnitt entsteht.
     next(&mut app);
     let world = app.world_mut();
     let mut roots = world.query_filtered::<Entity, With<FigureRoot>>();
@@ -70,11 +72,20 @@ fn zaehlt_gezeichnete_und_bewegte() {
     old.iter()
         .for_each(|&root| world.entity_mut(root).despawn());
     world.insert_resource(Figures::default());
+    world.resource_mut::<ViewCut>().floor = Some(0);
     let load = next(&mut app);
     let new = roots.iter(app.world()).count();
     assert!(new == old.len() && new > 5, "{new}");
-    assert_eq!(load.animated, 0, "{load:?}");
+    let mut players = app.world_mut().query::<&AnimationPlayer>();
+    let players = players.iter(app.world());
+    let active = players.filter(|p| p.playing_animations().count() > 0);
+    let active = active.count();
+    assert_eq!(load.animated as usize, active, "{load:?}");
+    assert!(active > 0 && active < new, "{active}");
 
+    // Es steht die Zeit, also bleibt danach jede Pose.
+    app.world_mut().resource_mut::<ViewCut>().floor = None;
+    next(&mut app);
     show(&mut app, FigurePart::Body, 0);
     show(&mut app, FigurePart::Shadow, 0);
     let load = next(&mut app);

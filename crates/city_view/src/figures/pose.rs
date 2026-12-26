@@ -68,6 +68,8 @@ pub enum Clip {
 }
 
 impl Clip {
+    pub const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Jog, Self::Sit, Self::Lie];
+
     /// Name in der Datei ([`super::read::CLIPS`]).
     pub const fn name(self) -> &'static str {
         match self {

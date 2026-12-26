@@ -111,6 +111,11 @@ fn hull_of(registry: &Registry, model: &str) -> Vec<u8> {
     glb(&[block([x - w, 0.0, z - d], [x + w, f.height, z + d], 0)])
 }
 
+/// Jedes Möbel als Modell, so groß wie seine Grundfläche.
+pub(crate) fn solid_set(registry: &Registry) -> ModelSet {
+    ModelSet::read(registry, |m| Ok(Some(hull_of(registry, m)))).0
+}
+
 /// Türblatt mit einer Klinke je Seite bei +X und einem leuchtenden Spion vorn. Das der
 /// Ladentür hat über dem Sockel nur Glas.
 pub(crate) fn leaf_glb(kind: LeafKind) -> Vec<u8> {

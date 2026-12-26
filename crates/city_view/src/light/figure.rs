@@ -98,6 +98,11 @@ impl FigureLight {
         Some(free)
     }
 
+    /// Ist noch eine Spalte frei?
+    pub fn has_free(&self) -> bool {
+        self.columns.iter().any(Option::is_none)
+    }
+
     /// Gibt eine Spalte zurück. Wer sie als Nächster bekommt, malt sie neu.
     pub fn release(&mut self, column: usize) {
         self.columns[column] = None;

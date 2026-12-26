@@ -414,7 +414,7 @@ fn tick(
     spent.0 = start.elapsed();
 }
 
-fn update_scene(
+pub fn update_scene(
     sim: Res<Sim>,
     content: Res<Content>,
     clock: Res<Clockwork>,
