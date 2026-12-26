@@ -12,6 +12,11 @@
 
 #[cfg_attr(
     not(test),
+    expect(dead_code, reason = "Tätigkeiten zeigt die Ansicht noch nicht")
+)]
+mod acts;
+#[cfg_attr(
+    not(test),
     expect(
         dead_code,
         reason = "Figuren in Bewegung zeichnet die Ansicht noch nicht"

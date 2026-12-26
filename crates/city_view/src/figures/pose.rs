@@ -123,7 +123,7 @@ pub struct Now {
 
 impl Now {
     /// Ab 20× bewegen sich die Glieder nicht mehr.
-    fn is_still(&self) -> bool {
+    pub fn is_still(&self) -> bool {
         match self.scale {
             TimeScale::X1 | TimeScale::X5 => false,
             TimeScale::X20 | TimeScale::X120 | TimeScale::Headless => true,

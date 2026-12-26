@@ -154,3 +154,47 @@ mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
   Wegen in der Wohnung: Die Simulation gibt dem Weg eine feste Dauer. Bei 2,4 m/s spielt
   der Clip außerdem nur etwa halb so schnell wie gedacht. Eine höhere Schwelle ließe
   dafür die Beine beim Gehen schneller wirbeln.
+
+## Nachtrag 2026-12-26: Tätigkeiten
+
+`city_view::figures::acts` ordnet jedem Animations-Tag des Contents Clip, Zeit und Standort
+zu. `scripts/build-figures.sh` überträgt dafür sieben weitere Clips. Noch ist nichts davon im
+Bild.
+
+| Tag | Clip | dazwischen |
+| --- | --- | --- |
+| `repair`, `search_ground` | `Fixing_Kneeling`, ohne Pause | – |
+| `eat_stand`, `drink_stand`, `drink` | `Consume` | Stehen |
+| `cook_stand`, `oven_bake`, `wash_stand` | `Interact` | Stehen |
+| `counter_buy`, `counter_serve` | `Interact` | `Idle_Talking_Loop` |
+| `pick_up`, `put_down`, `search_bin` | `PickUp_Table` | Stehen |
+| `stand_wait` | `Idle_FoldArms_Loop` oder `Idle_TalkingPhone_Loop`, je Bewohner | – |
+| `sit_watch` | `Idle_FoldArms_Loop` | – |
+| `sleep_lie`, `sit_relax`, `toilet_sit`, `shower_stand` | sagt der Platz | – |
+| `work_abstract` | Stehen, liegt in der Außenwelt | – |
+
+- **Tag vor Haltung:** Wer an einem Slot zum Sitzen oder Liegen etwas anderes tut, steht am
+  Zugangspunkt. Das betrifft nur `repair.bed`: Der Handwerker kniet am Fußende und blickt zum
+  Bett. In `mini` ist dieser Punkt bei jedem Bett begehbar.
+- **Gesten** beginnen mit der Tätigkeit und wiederholen sich nach 1,5 bis 3,5 s Pause, je
+  Bewohner verschieden. Nach der ersten fängt nur noch eine an, die auch fertig wird.
+- **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
+  schneller, höchstens doppelt so schnell. Reicht auch das nicht, bricht sie bei 1× ab und
+  blendet aus. Bei 5× fängt sie nicht erst an, das wäre ein Zucken.
+- **Zeitstufen:** Bei 1× und 5× laufen die Clips in Echtzeit, in der Pause und ab 20× steht
+  die Uhr. Ab 20× gibt es keine Gesten. Aufnahmen rechnen allein aus Tick, ID und Tätigkeit.
+- **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei
+  dieser Tätigkeit nur (`Idle_Loop`). Eine Zeile auf stderr sagt es, ebenso einmal je Tag, den
+  die Tabelle nicht kennt.
+- **Welche Bibliothek welchen Clip enthält,** steht oben nicht und ließ sich ohne die Pakete
+  nicht prüfen. Der Bau sucht in beiden, sein Bericht nennt es.
+
+**Vorläufig, Frage an Peter:**
+
+- **Pfand suchen:** Knien am Boden (4 bis 8 s bei 1×), Griff wie auf einen Tisch in den
+  Mülleimer, der gut 1 m hoch ist? Einen Clip zum Bücken nennt die Liste oben nicht.
+- **Gegenstände in der Hand oder am Boden** (`item.*`) zeigen keine Geste. Aufheben und
+  Ablegen sind mit 0,13 bis 0,33 s zu kurz. Trinken (`item.consume`) dauert aber 8 bis 20 s und
+  wäre mit `Consume` zu sehen. Dafür müsste nur eine Bedingung weg.
+- **Notbehelfe:** Reicht `Interact` an Herd, Ofen, Wasserhahn und Theke?
+- **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt?
