@@ -1,0 +1,275 @@
+//! Ohne GLB und ohne Bevy-App. Nur [`masse_der_modelle`] liest die Modelle, wenn sie gebaut
+//! sind.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use city_content::{Registry, SlotPose};
+use city_core::SimTime;
+use city_scene::{SceneLayout, scene, scene_time};
+use city_sim::SimWorld;
+
+use super::*;
+use crate::models::Model;
+use crate::walk_tests::registry;
+
+/// Beinfaktoren der Männer und Frauen aus dem Spike (Notiz 0054).
+const LEGS: [f32; 2] = [1.042, 1.160];
+
+fn furnished(registry: &Registry) -> Furnishing {
+    city_graybox::furnish_registry(registry, "mini").unwrap().1
+}
+
+/// Ein Platz an einem Möbel dieser Art in `mini`.
+pub fn spot(object: &str, modelled: bool) -> Spot {
+    let spots = Spots::new(&furnished(&registry()), |_| modelled);
+    *spots.0.values().find(|s| s.seat.object == object).unwrap()
+}
+
+/// Jeder Slot in `mini`, an dem jemand sitzt, liegt oder duscht, hat einen Eintrag mit dem
+/// Tag seiner Tätigkeit. Und jeder Eintrag wird gebraucht.
+#[test]
+fn jeder_platz_steht_in_der_tabelle() {
+    let registry = registry();
+    let furnishing = furnished(&registry);
+    let mut wanted = BTreeSet::new();
+    let mut points = BTreeSet::new();
+    for p in &furnishing.placements {
+        for s in &p.slots {
+            let object = &registry.objects[p.object_type.as_str()];
+            let interactions = object.interactions.iter();
+            let actors = interactions.flat_map(|id| &registry.interactions[id.as_str()].actors);
+            let here = actors.filter(|a| a.slots().any(|slot| slot == s.slot));
+            let resting = matches!(s.pose, SlotPose::Sit | SlotPose::Lie);
+            for actor in here {
+                let tag = actor.animation.as_str();
+                let known = SEATS.iter().any(|seat| seat.tag == tag);
+                let rests = ["sit", "lie", "shower"].iter().any(|w| tag.contains(w));
+                assert_eq!(known, rests, "`{tag}` an {}", p.object);
+                if resting || known {
+                    // Am Bett arbeitet auch der Handwerker; für ihn gilt der Platz nicht.
+                    if tag != "repair" {
+                        wanted.insert((p.object_type.clone(), s.slot.clone(), tag.to_owned()));
+                    }
+                    points.insert(s.point_mm);
+                }
+            }
+        }
+    }
+    let table = SEATS.map(|s| (s.object.to_owned(), s.slot.to_owned(), s.tag.to_owned()));
+    assert_eq!(wanted, BTreeSet::from(table));
+    // Jeder Platz hat seinen eigenen Punkt.
+    let spots = Spots::new(&furnishing, |_| true);
+    assert_eq!(spots.0.keys().copied().collect::<BTreeSet<_>>(), points);
+    assert!(points.len() > 60, "{}", points.len());
+}
+
+/// Der Platz liegt vor dem Möbel oder auf ihm, in jeder Drehung, und sitzt gegenüber dem
+/// Slot, wie die Tabelle es sagt.
+#[test]
+fn plaetze_drehen_mit_dem_moebel() {
+    let registry = registry();
+    let furnishing = furnished(&registry);
+    let spots = Spots::new(&furnishing, |_| true);
+    // Abstand vor der Mitte: Männer und Frauen.
+    let want = |object: &str| match object {
+        "sofa" => [0.4605, 0.49],
+        "toilet" => [0.3905, 0.42],
+        "bed" => [0.15; 2],
+        "shower" => [0.0; 2],
+        _ => [1.8; 2],
+    };
+    let mut turns = BTreeSet::new();
+    for p in &furnishing.placements {
+        for spot in p.slots.iter().filter_map(|s| spots.0.get(&s.point_mm)) {
+            let yaw = p.slots[0].yaw_cdeg as f32 / 100.0;
+            // Yaw 0 blickt nach −Z.
+            let look = Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z;
+            let away = if p.object_type == "tv" { -1.0 } else { 1.0 };
+            assert!((look * away).distance(spot.forward) < 1e-5, "{}", p.object);
+            for (leg, want) in LEGS.into_iter().zip(want(&p.object_type)) {
+                let way = spot.foot(leg) - origin(p);
+                assert!(
+                    way.distance(spot.forward * want) < 1e-3,
+                    "{}: {way}",
+                    p.object
+                );
+            }
+            turns.insert((p.object_type.clone(), p.pose.rot));
+        }
+    }
+    assert!(turns.len() > SEATS.len(), "nur eine Drehung: {turns:?}");
+}
+
+/// Ohne Modell liegt der Schlafende auf dem Kasten und der Duschende steht am Boden.
+#[test]
+fn hoehe_als_kasten() {
+    for (object, model, boxed) in [
+        ("bed", 0.58, 0.92),
+        ("shower", 0.07, 0.0),
+        ("sofa", 0.0, 0.0),
+        ("toilet", 0.0, 0.0),
+        ("tv", 0.0, 0.0),
+    ] {
+        let heights = [true, false].map(|modelled| spot(object, modelled).height());
+        assert_eq!(heights, [model, boxed], "{object}");
+    }
+    let bed = &registry().objects["bed"];
+    assert_eq!(bed.footprint.unwrap().height, 0.92);
+}
+
+/// `mini` am Tag 2 mit allem, was die Szene braucht.
+struct Mini {
+    registry: Registry,
+    layout: SceneLayout,
+    sim: SimWorld,
+    spots: Spots,
+}
+
+impl Mini {
+    fn load() -> Self {
+        let args = crate::args::parse(std::iter::empty()).unwrap();
+        let (content, sim, _) = crate::load(&args, SimTime::at(1, 0, 0)).unwrap();
+        let spots = Spots::new(&furnished(&content.registry), |_| true);
+        Self {
+            registry: content.registry,
+            layout: content.layout,
+            sim,
+            spots,
+        }
+    }
+
+    fn agents(&self) -> Vec<AgentVisual> {
+        let t = scene_time(self.sim.now(), 0.0);
+        scene(&self.sim, &self.registry, "mini", &self.layout, t).agents
+    }
+}
+
+/// Ein Tag in `mini`: Wer schläft, liegt; wer sitzt, sitzt; wer duscht, steht in der
+/// Wanne; alle anderen haben keinen Platz.
+#[test]
+fn ein_tag_an_den_plaetzen() {
+    let mut mini = Mini::load();
+    let mut used = BTreeSet::new();
+    for _ in 0..24 * 30 {
+        let to = mini.sim.now() + 2 * SimTime::TICKS_PER_MINUTE;
+        mini.sim.run_until(to, true);
+        for v in mini.agents() {
+            let seen = mini.spots.follow(None, &v);
+            let tag = v.action.as_ref().map(|a| a.tag.as_str());
+            let want = tag.and_then(|tag| SEATS.iter().find(|s| s.tag == tag));
+            let found = seen.spot.map(|s| s.seat);
+            if tag.is_some() {
+                assert_eq!(found, want, "{}", v.label);
+            }
+            if let Some(spot) = seen.spot {
+                assert!(v.walked.is_none(), "{}", v.label);
+                let foot = spot.foot(LEGS[0]);
+                let way = foot - Vec3::new(v.position.x, v.position.y, v.position.z);
+                assert!(way.y == 0.0 && way.length() < 0.2, "{}: {way}", v.label);
+                used.insert(spot.seat.object);
+            }
+        }
+    }
+    assert_eq!(used.len(), SEATS.len(), "{used:?}");
+}
+
+/// In der Lücke zwischen zwei Aufgaben fehlt die Tätigkeit: Der Platz bleibt, bis er sich
+/// bewegt. Wer das Bett repariert, liegt weder dabei noch danach darin.
+#[test]
+fn luecke_zwischen_zwei_aufgaben() {
+    let mut mini = Mini::load();
+    mini.sim.run_until(SimTime::at(1, 2, 0), true);
+    let agents = mini.agents();
+    let sleeper = agents.iter().find(|v| v.asleep).unwrap();
+    let asleep = mini.spots.follow(None, sleeper);
+    assert_eq!(asleep.spot.unwrap().stance(), Stance::Lie);
+
+    let mut gap = sleeper.clone();
+    gap.action = None;
+    assert_eq!(mini.spots.follow(Some(&asleep), &gap), asleep);
+    // Ohne Erinnerung (Aufnahme) sagt es die Haltung.
+    assert_eq!(mini.spots.follow(None, &gap), asleep);
+
+    // Was woanders galt, zählt hier nicht.
+    let mut elsewhere = sleeper.clone();
+    elsewhere.position.x += 5.0;
+    let elsewhere = mini.spots.follow(None, &elsewhere);
+    assert_eq!(elsewhere.spot, None);
+    assert_eq!(mini.spots.follow(Some(&elsewhere), &gap), asleep);
+
+    let mut repair = sleeper.clone();
+    repair.action.as_mut().unwrap().tag = "repair".into();
+    let busy = mini.spots.follow(Some(&asleep), &repair);
+    assert_eq!(busy.spot, None);
+    assert_eq!(mini.spots.follow(Some(&busy), &gap).spot, None);
+
+    let mut gone = gap.clone();
+    gone.walked = Some(0.0);
+    assert_eq!(mini.spots.follow(Some(&asleep), &gone).spot, None);
+    gone.walked = None;
+    gone.position.x += 0.01;
+    assert_eq!(mini.spots.follow(Some(&asleep), &gone).spot, None);
+}
+
+/// Was die Tabelle über die Modelle annimmt, gegen die gebauten GLBs. Fehlen sie, meldet
+/// der Test das und prüft nichts.
+#[test]
+fn masse_der_modelle() {
+    let registry = registry();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut missing = Vec::new();
+    for (object, points, height) in [
+        // Links und rechts der Fuge zwischen den Kissen.
+        (
+            "sofa",
+            &[(-0.15, 0.2), (0.15, 0.2), (-0.15, 0.0), (0.15, 0.35)][..],
+            0.445,
+        ),
+        // Auf der Brille; dazwischen ist das Loch.
+        (
+            "toilet",
+            &[(-0.15, 0.07), (0.15, 0.07), (-0.15, 0.13), (0.15, 0.13)],
+            0.436,
+        ),
+        // Auf dem Kissen.
+        ("bed", &[(0.0, -0.7), (-0.2, -0.7), (0.2, -0.7)], 0.58),
+        ("shower", &[(0.0, 0.0), (-0.15, 0.1), (0.15, 0.1)], 0.07),
+    ] {
+        let path = assets.join(&registry.objects[object].model);
+        let bytes = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(object);
+                continue;
+            }
+            read => read.unwrap(),
+        };
+        let model = Model::read(&bytes).unwrap();
+        let hint = "Mit ./scripts/build-assets.sh neu gebaut?";
+        for &(x, z) in points {
+            let top = model.top_at(Vec2::new(x, z)).unwrap_or(f32::NAN);
+            assert!(
+                (top - height).abs() <= 0.02,
+                "{object} {x} {z}: {top}. {hint}"
+            );
+        }
+        let seat = SEATS.iter().find(|s| s.object == object).unwrap();
+        match seat.stance {
+            // Die Unterschenkel stehen knapp vor dem Möbel, nicht darin.
+            Stance::Sit => {
+                let front = model.hull()[1].z;
+                for leg in LEGS {
+                    let gap = seat.ahead.unwrap() + HIPS_TO_FOOT * leg - front;
+                    assert!((0.05..0.13).contains(&gap), "{object}: {gap}. {hint}");
+                }
+            }
+            Stance::Lie | Stance::Stand => assert_eq!(seat.height[0], height),
+        }
+    }
+    if !missing.is_empty() {
+        eprintln!(
+            "Übersprungen, ohne Modell: {}. ./scripts/build-assets.sh baut sie.",
+            missing.join(", ")
+        );
+    }
+}

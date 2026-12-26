@@ -10,7 +10,23 @@
 //!
 //! Noch zeichnet die Ansicht die Figuren nicht: Alle Bewohner sind Kapseln.
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Figuren in Bewegung zeichnet die Ansicht noch nicht"
+    )
+)]
+mod pose;
 mod read;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Figuren an Möbeln zeichnet die Ansicht noch nicht"
+    )
+)]
+mod seats;
 
 use std::collections::BTreeMap;
 use std::path::Path;

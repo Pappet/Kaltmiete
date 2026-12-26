@@ -105,7 +105,7 @@ impl Glide {
 }
 
 /// So weit kann jemand in `ticks` gehen.
-fn reach(ticks: f64) -> f32 {
+pub fn reach(ticks: f64) -> f32 {
     REACH_MIN + REACH_PER_TICK * ticks as f32
 }
 

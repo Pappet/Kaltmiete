@@ -654,7 +654,7 @@ fn leaf_misfit(model: &Model) -> Option<String> {
 /// Dreht um die Hochachse wie `PoseDef::rot`: gegen den Uhrzeigersinn von oben, die
 /// Vorderseite +Z zeigt bei 90° nach Osten. Tabelle statt Winkelfunktionen, damit
 /// Kanten genau auf den Achsen bleiben.
-fn turn(rot: u16, v: Vec3) -> Vec3 {
+pub fn turn(rot: u16, v: Vec3) -> Vec3 {
     match rot {
         90 => Vec3::new(v.z, v.y, -v.x),
         180 => Vec3::new(-v.x, v.y, -v.z),
@@ -679,7 +679,7 @@ fn facing(normal: Vec3) -> Facing {
 }
 
 /// Ursprung eines Möbels in der Welt (Meter).
-fn origin(p: &Placement) -> Vec3 {
+pub fn origin(p: &Placement) -> Vec3 {
     [p.pose.x_mm, floor_elevation_mm(p.floor), p.pose.y_mm]
         .map(mm_to_meters)
         .into()
