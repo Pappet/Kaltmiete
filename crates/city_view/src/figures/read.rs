@@ -63,10 +63,6 @@ pub struct Bone {
 
 /// Die Knochen in der Reihenfolge, auf die sich die Ecken beziehen.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Skeleton {
     /// Lage der Knoten über dem Wurzelknochen. Clips bewegen sie nicht.
     pub base: Transform,
@@ -76,14 +72,14 @@ pub struct Skeleton {
 
 /// Eine gelesene Figur. Ihre Meshes haben noch kein Raumlicht (`ATTRIBUTE_UV_0`).
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Figure {
     pub skeleton: Skeleton,
     /// Zu [`STAGES`], mit den Farben an den Ecken.
     pub stages: [Mesh; STAGES.len()],
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "noch wirft die volle Stufe den Schatten")
+    )]
     pub shadow: Mesh,
     /// Alle Farben der Figur (linear), in der Reihenfolge ihres ersten Auftretens.
     pub colors: Vec<[f32; 3]>,
@@ -104,12 +100,12 @@ pub struct Measures {
 
 /// Die Clips eines Geschlechts.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-)]
 pub struct Clips {
     pub by_name: BTreeMap<String, AnimationClip>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "das liest erst, wer die Figuren bewegt")
+    )]
     pub measures: Measures,
     /// Knoten der Datei und wie der über ihnen heißt.
     parents: BTreeMap<String, Option<String>>,
@@ -661,6 +657,29 @@ impl Clips {
             parents,
             moved: tracks.into_iter().map(|(bone, _)| bone).collect(),
         })
+    }
+
+    /// Lage eines Knochens gegenüber dem über ihm, `at` Sekunden nach dem Anfang von `clip`.
+    /// Was kein Clip bewegt, bleibt in Ruhe.
+    pub fn pose(&self, clip: &str, bone: &Bone, at: f32) -> Transform {
+        let mut pose = bone.rest;
+        let Some(clip) = self.by_name.get(clip) else {
+            return pose;
+        };
+        let bone = target(&bone.name);
+        let place = animated_field!(Transform::translation);
+        if let Some(place) = clip.sample_clamped(place, bone, at) {
+            pose.translation = place;
+        }
+        let turn = animated_field!(Transform::rotation);
+        if let Some(turn) = clip.sample_clamped(turn, bone, at) {
+            pose.rotation = turn;
+        }
+        let size = animated_field!(Transform::scale);
+        if let Some(size) = clip.sample_clamped(size, bone, at) {
+            pose.scale = size;
+        }
+        pose
     }
 
     /// Passen die Clips zu diesem Skelett? Der Fehler nennt den ersten Knochen, an dem es

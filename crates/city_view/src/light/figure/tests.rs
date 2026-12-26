@@ -34,7 +34,7 @@ fn room_light(warm: bool, cold: bool, facing: Facing) -> LinearRgba {
 }
 
 /// Was die Grafikkarte an einer Ecke aus der Textur liest, mal `emissive`.
-fn glow(images: &Assets<Image>, material: &StandardMaterial, uv: [f32; 2]) -> Vec3 {
+pub(crate) fn glow(images: &Assets<Image>, material: &StandardMaterial, uv: [f32; 2]) -> Vec3 {
     let image = images.get(material.emissive_texture.as_ref().unwrap());
     let image = image.unwrap();
     let uv = material.uv_transform.transform_point2(Vec2::from(uv));

@@ -1,0 +1,330 @@
+//! Alle mit der Mini-Figur aus den Tests des Lesers, ohne Dateien und ohne Grafikkarte.
+
+use super::*;
+use bevy::camera::{primitives::Aabb, visibility::VisibilityPlugin};
+use bevy::mesh::MeshPlugin;
+use city_content::Gender;
+use city_core::{SimTime, TimeScale};
+
+use crate::agents::Capsules;
+use crate::agents::tests::visual;
+use crate::bridge::Clockwork;
+use crate::figures::read::tests as glb;
+use crate::figures::tests::{mini_set, set_without};
+use crate::light::figure::tests::glow;
+use crate::light::tests::town_of;
+use crate::models::ModelSet;
+
+fn town(at: SimTime, set: FigureSet) -> App {
+    town_of(at, TimeScale::X1, |_| ModelSet::default(), set)
+}
+
+fn hidden(world: &World, e: Entity) -> bool {
+    *world.get::<Visibility>(e).unwrap() == Visibility::Hidden
+}
+
+/// Mesh-Entity einer Figur.
+fn skin(world: &World, root: Entity) -> Entity {
+    let parts = world.get::<Children>(root).unwrap().iter();
+    let mut skins = parts.filter(|&e| world.get::<SkinnedMesh>(e).is_some());
+    skins.next().unwrap()
+}
+
+/// Im Bild ist immer genau eins von beiden: wer steht, als Figur am Fußpunkt der Kapsel
+/// und im Licht seines Raums, alle anderen als Kapsel. Auch an der Tür, im Gleiten, im
+/// Zeitraffer und wenn der Schnitt das Stockwerk verbirgt.
+#[test]
+fn figur_oder_kapsel() {
+    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    let (mut standing, mut resting, mut cut_away, mut changes) = (0, 0, 0, 0);
+    let mut last = BTreeMap::new();
+    let paces = [
+        TimeScale::X5,
+        TimeScale::X20,
+        TimeScale::X120,
+        TimeScale::X1,
+    ];
+    for i in 0..4 * 400 {
+        if i % 400 == 0 {
+            app.world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    clock.set_scale(&mut world.resource_mut::<Sim>().0, paces[i / 400]);
+                });
+        }
+        if i % 25 == 0 {
+            let floor = [None, Some(0)][i / 25 % 2];
+            app.world_mut().resource_mut::<ViewCut>().floor = floor;
+        }
+        app.update();
+        let world = app.world();
+        let (map, cut) = (world.resource::<LightMap>(), world.resource::<ViewCut>());
+        let layout = &world.resource::<Content>().layout;
+        let images = world.resource::<Assets<Image>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let figures = world.resource::<Figures>();
+        let capsules = &world.resource::<Capsules>().0;
+        let mut seen = BTreeSet::new();
+        for v in &world.resource::<CurrentScene>().0.agents {
+            seen.insert(v.agent);
+            let capsule = hidden(world, capsules[&v.agent].capsule);
+            let shown = capsule_shown(cut, v);
+            cut_away += usize::from(!shown);
+            let figure = figures.0.get(&v.agent);
+            if v.posture != Posture::Standing {
+                assert_eq!(capsule, !shown, "{}", v.label);
+                assert!(figure.is_none_or(|f| hidden(world, f.root)), "{}", v.label);
+                resting += 1;
+                continue;
+            }
+            let root = figure.unwrap().root;
+            assert!(capsule, "{}", v.label);
+            assert_eq!(hidden(world, root), !shown, "{}", v.label);
+            standing += 1;
+            let at = world.get::<Transform>(root).unwrap();
+            let body = agents::capsule_transform(v);
+            let foot = body.translation - Vec3::Y * (CAPSULE_HEIGHT / 2.0);
+            assert!(at.translation.distance(foot) < 1e-4, "{}", v.label);
+            assert!(at.forward().dot(*body.forward()) > 0.9999, "{}", v.label);
+
+            // Die Mini-Figur hat zwei Farben, Weiß ist die zweite.
+            let room = agents::room_of(v, layout, map);
+            let material = &world.get::<MeshMaterial3d<StandardMaterial>>(skin(world, root));
+            let figure = materials.get(&material.unwrap().0).unwrap();
+            let capsule = map.lit(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: figure.perceptual_roughness,
+                ..default()
+            });
+            for height in [0.0, 0.4, 1.0] {
+                let want = glow(images, &capsule, map.body_uv(room, height));
+                let got = glow(images, figure, FigureLight::uv(1, height));
+                assert!(got.distance(want) < 2e-3 * want.length(), "{}", v.label);
+            }
+            let before = last.insert(v.agent, room);
+            changes += usize::from(before.is_some_and(|b| b != room));
+        }
+        // Wer in der Außenwelt ist, ist auch als Figur weg.
+        for (agent, figure) in &figures.0 {
+            assert!(seen.contains(agent) || hidden(world, figure.root));
+        }
+    }
+    println!("{standing} mal Figur, {resting} mal Kapsel, {changes} Wechsel des Raums");
+    assert!(standing > 5_000 && resting > 1_000 && cut_away > 1_000);
+    assert!(changes > 40, "nur {changes} Wechsel");
+}
+
+/// Ohne Figuren entsteht nichts Neues, alle bleiben Kapseln.
+#[test]
+fn ohne_figuren_wie_bisher() {
+    let mut app = town(SimTime::at(1, 6, 25), FigureSet::default());
+    app.update();
+    let world = app.world_mut();
+    assert!(!world.contains_resource::<Looks>() && !world.contains_resource::<FigureLight>());
+    let mut skins = world.query::<&SkinnedMesh>();
+    assert_eq!(skins.iter(world).count(), 0);
+    let cut = world.resource::<ViewCut>();
+    for v in &world.resource::<CurrentScene>().0.agents {
+        let capsule = world.resource::<Capsules>().0[&v.agent].capsule;
+        assert_eq!(hidden(world, capsule), !capsule_shown(cut, v));
+    }
+}
+
+/// Kapsel bleibt, wessen Outfit fehlt, wer kein Geschlecht hat, sitzt oder liegt.
+#[test]
+fn wer_kapsel_bleibt() {
+    let mut v = visual(Some("house_a"), 1, 0.0);
+    v.gender = Some(Gender::Male);
+    let outfit = city_scene::figure(v.agent, Gender::Male);
+    let looks = |set: FigureSet| {
+        let mut app = town(SimTime::at(1, 3, 30), set);
+        app.world_mut().remove_resource::<Looks>().unwrap()
+    };
+    let (all, without) = (looks(mini_set()), looks(set_without(outfit)));
+    assert_eq!((all.0.len(), without.0.len()), (11, 10));
+    assert_eq!(super::standing(&v, &all), Some(outfit));
+    assert_eq!(super::standing(&v, &without), None);
+    for posture in [Posture::Sitting, Posture::Lying { surface: 0.5 }] {
+        v.posture = posture;
+        assert_eq!(super::standing(&v, &all), None);
+    }
+    v.posture = Posture::Standing;
+    v.gender = None;
+    assert_eq!(super::standing(&v, &all), None);
+}
+
+/// Zieht jemand weg, gehen Figur, Knochen, Material und Spalte mit.
+#[test]
+fn wegzug_raeumt_auf() {
+    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    app.update();
+    let world = app.world_mut();
+    let count = |world: &mut World| {
+        let entities = world.query::<&FigureRoot>().iter(world).count();
+        let materials = world.resource::<Assets<StandardMaterial>>().len();
+        (entities, materials)
+    };
+    let (figures, materials) = count(world);
+    let (&agent, &gone) = world.resource::<Figures>().0.iter().next().unwrap();
+    let joints = world.get::<SkinnedMesh>(skin(world, gone.root)).unwrap();
+    let joints = joints.joints.clone();
+    assert_eq!(joints.len(), 2);
+    assert!(world.resource_mut::<Sim>().0.despawn_agent(agent));
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    assert!(!world.resource::<Figures>().0.contains_key(&agent));
+    let all = joints.iter().chain([&gone.root]);
+    assert!(all.copied().all(|e| world.get_entity(e).is_err()));
+    // Andere Figuren können in den zwei Frames dazugekommen sein, nie weg.
+    let (figures_now, materials_now) = count(world);
+    assert_eq!(materials_now - figures_now, materials - figures);
+    assert_eq!(figures_now, world.resource::<Figures>().0.len());
+    let mut light = world.resource_mut::<FigureLight>();
+    let next = light.claim();
+    assert!(next <= Some(gone.column), "{next:?} statt {}", gone.column);
+}
+
+/// Mehr Bewohner als Spalten: Wer keine mehr bekommt, bleibt Kapsel.
+#[test]
+fn ohne_freie_spalte_kapsel() {
+    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    let world = app.world_mut();
+    let small = FigureLight::new(&mut world.resource_mut::<Assets<Image>>(), 1);
+    world.insert_resource(small);
+    world.insert_resource(Figures::default());
+    app.update();
+    let world = app.world();
+    let figures = world.resource::<Figures>();
+    assert_eq!(figures.0.len(), 1);
+    let cut = world.resource::<ViewCut>();
+    for v in &world.resource::<CurrentScene>().0.agents {
+        let capsule = world.resource::<Capsules>().0[&v.agent].capsule;
+        let want = capsule_shown(cut, v) && !figures.0.contains_key(&v.agent);
+        assert_eq!(hidden(world, capsule), !want, "{}", v.label);
+    }
+}
+
+/// Mini-Figur, deren Arm im ersten Bild von [`STAND`] um 90° gekippt ist und danach noch
+/// weiter dreht.
+fn tilted() -> (Figure, Clips) {
+    let mut draft = glb::clips();
+    let idle = &mut draft.json["animations"][0];
+    assert_eq!(idle["name"], STAND);
+    let (half, output) = (45_f32.to_radians(), idle["samplers"][0]["output"].clone());
+    let view = draft.json["accessors"][output.as_u64().unwrap() as usize]["bufferView"].clone();
+    let view = &draft.json["bufferViews"][view.as_u64().unwrap() as usize];
+    let start = view["byteOffset"].as_u64().unwrap() as usize;
+    let first = [0.0, 0.0, half.sin(), half.cos()].map(f32::to_le_bytes);
+    draft.bin[start..start + 16].copy_from_slice(first.as_flattened());
+    let clips = Clips::read(&draft.bytes()).unwrap();
+    (Figure::read(&glb::figure().bytes()).unwrap(), clips)
+}
+
+/// Die Haltung ist das erste Bild des Clips, und danach richtet sich die Höhe im Verlauf.
+#[test]
+fn haltung_und_hoehe_aus_dem_ersten_bild() {
+    let (figure, clips) = tilted();
+    let pose = stand(&figure.skeleton, &clips);
+    assert_eq!(pose[0], figure.skeleton.bones[0].rest);
+    let quarter = Quat::from_rotation_z(90_f32.to_radians());
+    assert!(pose[1].rotation.angle_between(quarter) < 1e-3);
+    assert_eq!(
+        pose[1].translation,
+        figure.skeleton.bones[1].rest.translation
+    );
+
+    let mesh = with_light(figure.stages[0].clone(), &figure, &pose);
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+        panic!("ohne UV");
+    };
+    // Das rote Dreieck hängt am ruhenden Knochen. Das weiße liegt gekippt ganz auf der
+    // Höhe des Gelenks; aufrecht reichte es bis 2,5 m.
+    let want = [(0, 0.0), (0, 0.0), (0, 0.5), (1, 1.5), (1, 1.5), (1, 1.5)];
+    for (uv, (color, height)) in uvs.iter().zip(want) {
+        let want = Vec2::from(FigureLight::uv(color, height / 1.8));
+        assert!(Vec2::from(*uv).distance(want) < 1e-5, "{uv:?} statt {want}");
+    }
+    assert_eq!(uvs.len(), want.len());
+}
+
+/// Bewegt sich ein Knochen, folgt die Begrenzung. Sonst verschwände die Figur am Bildrand,
+/// obwohl ein Teil von ihr noch im Bild ist.
+#[test]
+fn begrenzung_folgt_dem_skelett() {
+    let (figure, clips) = tilted();
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        TransformPlugin,
+        MeshPlugin,
+        VisibilityPlugin,
+    ))
+    .init_asset::<SkinnedMeshInverseBindposes>()
+    .init_asset::<StandardMaterial>();
+    let pose = stand(&figure.skeleton, &clips);
+    let world = app.world_mut();
+    let look = Look {
+        mesh: world.resource_mut::<Assets<Mesh>>().add(with_light(
+            figure.stages[0].clone(),
+            &figure,
+            &pose,
+        )),
+        bindposes: world
+            .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
+            .add(figure.skeleton.inverse_bind.clone()),
+        base: figure.skeleton.base,
+        bones: figure
+            .skeleton
+            .bones
+            .iter()
+            .map(|b| b.parent)
+            .zip(pose)
+            .collect(),
+        colors: Reflections::new(&figure.colors, 0.5),
+        roughness: 0.5,
+        double_sided: false,
+    };
+    let at = Transform::from_xyz(10.0, 3.0, 0.0);
+    let material = Handle::default();
+    let who = (AgentId(1), &look);
+    let root = spawn(
+        &mut world.commands(),
+        who,
+        material,
+        (at, Visibility::Inherited),
+    );
+    world.flush();
+    let skin = skin(world, root);
+    let arm = world.get::<SkinnedMesh>(skin).unwrap().joints[1];
+    let bounds = |app: &mut App| {
+        app.update();
+        app.update();
+        let aabb = app.world().get::<Aabb>(skin).unwrap();
+        let at = app.world().get::<GlobalTransform>(skin).unwrap();
+        // Die Figur steht ungedreht, also genügt das Verschieben.
+        let (min, max) = (aabb.min(), aabb.max());
+        (
+            Vec3::from(min) + at.translation(),
+            Vec3::from(max) + at.translation(),
+        )
+    };
+    // Gekippt endet sie beim Gelenk, 1,5 m über dem Boden. Aufrecht gebaut wären es 2,5 m.
+    let (low, high) = bounds(&mut app);
+    assert!(
+        (high.y - 4.5).abs() < 1e-3 && (low.y - 3.0).abs() < 1e-3,
+        "{low} {high}"
+    );
+    // Richtet sich der Arm auf, wächst sie mit.
+    app.world_mut().get_mut::<Transform>(arm).unwrap().rotation = Quat::IDENTITY;
+    let (_, high) = bounds(&mut app);
+    assert!((high.y - 5.5).abs() < 1e-3, "{high}");
+    // Und geht die Figur, geht sie mit.
+    app.world_mut()
+        .get_mut::<Transform>(root)
+        .unwrap()
+        .translation
+        .x = 20.0;
+    let (low, high) = bounds(&mut app);
+    assert!(low.x > 18.0 && high.x < 22.0, "{low} {high}");
+}

@@ -15,7 +15,7 @@ use bevy::{
     audio::AudioPlugin,
     camera::RenderTarget,
     log::LogPlugin,
-    mesh::VertexAttributeValues,
+    mesh::{VertexAttributeValues, skinning::SkinnedMesh},
     render::{
         RenderApp, RenderPlugin,
         erased_render_asset::ExtractedAssets,
@@ -44,6 +44,7 @@ use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, named_points};
 use crate::daylight::{DaylightPlugin, LightMode, ShownLight};
 use crate::doors::{Doors, DoorsPlugin, Leaf};
+use crate::figures::{FigureSet, show::FiguresPlugin};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
 use crate::models::ModelSet;
@@ -241,6 +242,16 @@ pub(crate) fn town(at: SimTime, scale: TimeScale) -> App {
 
 /// Wie [`town`], mit Möbelmodellen.
 pub(crate) fn town_with(at: SimTime, scale: TimeScale, models: fn(&Registry) -> ModelSet) -> App {
+    town_of(at, scale, models, FigureSet::default())
+}
+
+/// Wie [`town_with`], dazu mit Figuren.
+pub(crate) fn town_of(
+    at: SimTime,
+    scale: TimeScale,
+    models: fn(&Registry) -> ModelSet,
+    figures: FigureSet,
+) -> App {
     view_app_with(60.0, false, false, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
@@ -255,13 +266,14 @@ pub(crate) fn town_with(at: SimTime, scale: TimeScale, models: fn(&Registry) -> 
             .init_asset::<Font>()
             .insert_resource(content)
             .insert_resource(models)
+            .insert_resource(figures)
             .insert_resource(Sim(sim))
             .insert_resource(clock)
             .insert_resource(crate::Start {
                 args: Args::default(),
                 cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
             })
-            .add_plugins((DoorsPlugin, AgentsPlugin, DaylightPlugin))
+            .add_plugins((DoorsPlugin, AgentsPlugin, FiguresPlugin, DaylightPlugin))
             .add_systems(
                 Startup,
                 (crate::setup, crate::hud::spawn, crate::furniture::spawn).chain(),
@@ -418,32 +430,48 @@ fn texel_je_raum() {
 
 /// Jedes beleuchtete Material nimmt sein Umgebungslicht aus der Lichttextur, auch
 /// das von Türen, Scheiben und Kapseln. Sonst wäre es bei Tag nur in der Sonne hell.
+/// Figuren haben ihre eigene, und nur sie.
 #[test]
 fn jedes_material_hat_die_lichttextur() {
-    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
-    app.update();
-    let world = app.world_mut();
-    let mut used = world.query::<(&MeshMaterial3d<StandardMaterial>, Option<&Name>)>();
-    let map = world.resource::<LightMap>();
-    let materials = world.resource::<Assets<StandardMaterial>>();
-    let mut count = 0;
-    for (material, name) in used.iter(world) {
-        let material = materials.get(&material.0).unwrap();
-        if !material.unlit {
-            assert_eq!(
-                material.emissive_texture.as_ref(),
-                Some(&map.image),
-                "{name:?}"
-            );
-            assert_ne!(material.emissive, LinearRgba::BLACK, "{name:?}");
-            count += 1;
+    for figures in [false, true] {
+        let set = match figures {
+            true => crate::figures::tests::mini_set(),
+            false => FigureSet::default(),
+        };
+        let at = SimTime::at(1, 6, 25);
+        let mut app = town_of(at, TimeScale::X1, |_| ModelSet::default(), set);
+        app.update();
+        let world = app.world_mut();
+        let mut used = world.query::<(
+            &MeshMaterial3d<StandardMaterial>,
+            Option<&Name>,
+            Has<SkinnedMesh>,
+        )>();
+        let map = world.resource::<LightMap>();
+        let of_figures = world.get_resource::<figure::FigureLight>();
+        assert_eq!(of_figures.is_some(), figures);
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let (mut count, mut skinned) = (0, 0);
+        for (material, name, skin) in used.iter(world) {
+            let material = materials.get(&material.0).unwrap();
+            if !material.unlit {
+                let want = match skin {
+                    true => of_figures.unwrap().image(),
+                    false => &map.image,
+                };
+                assert_eq!(material.emissive_texture.as_ref(), Some(want), "{name:?}");
+                assert_ne!(material.emissive, LinearRgba::BLACK, "{name:?}");
+                count += 1;
+                skinned += usize::from(skin);
+            }
         }
+        let capsules = world.resource::<Capsules>().0.len();
+        assert!(
+            capsules > 5 && count > 150 + 2 * capsules,
+            "{count}, {capsules}"
+        );
+        assert_eq!(skinned > 3, figures, "{skinned}");
     }
-    let capsules = world.resource::<Capsules>().0.len();
-    assert!(
-        capsules > 5 && count > 150 + 2 * capsules,
-        "{count}, {capsules}"
-    );
 }
 
 /// Farbe eines Bodens in der fertigen Textur; `None` ist draußen.

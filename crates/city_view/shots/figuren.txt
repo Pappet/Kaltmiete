@@ -1,0 +1,29 @@
+# Aufnahmeserie „Figuren“ (#210): Bewohner im Stehen, nachts und am Tag, in hellen
+# und dunklen Räumen und in der Sonne.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2).
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), einmal mit und einmal ohne
+# `--figuren`, je in ein eigenes Verzeichnis:
+#   city_view --headless --figuren --shots crates/city_view/shots/figuren.txt --out DIR
+#
+# Worauf zu achten ist:
+# - Die Figur ist so hell wie die Kapsel im selben Bild, in jedem Raum.
+# - Füße am Boden, Blick wie die Nase der Kapsel, Schild an derselben Stelle.
+# - Wer sitzt oder liegt, ist auch mit `--figuren` eine Kapsel.
+
+licht tag
+
+2 03:45    folge:Peter_Schwarz@0,6,4         auto  figuren_01_nacht_schlafend.png   # dunkel, alle liegen
+2 03:55    folge:Peter_Schwarz@1,3,3         auto  figuren_02_nacht_dusche.png      # Lampe, hinter Glas
+2 04:27    folge:Peter_Schwarz@-1,8,3        auto  figuren_03_nacht_toilette.png    # sitzt
+2 04:40    folge:Peter_Schwarz@-1.5,1.5,2.5  auto  figuren_04_nacht_wohnzimmer.png  # Lampe
+2 04:55:40 folge:Peter_Schwarz@1,1.5,3       auto  figuren_05_nacht_strasse.png     # dunkel
+2 05:00    folge:Peter_Schwarz@1,1.5,2.5     auto  figuren_06_nacht_backstube.png   # Lampe
+2 07:29:59 folge:Amira_Ferrari@1,2,4         auto  figuren_07_daemmerung.png        # Haltestelle, durch Glas
+2 08:30    folge:Tobias_Becker@1.2,1.2,3     auto  figuren_08_tag_backstube.png     # Raum ohne Lampe
+2 10:30    folge:Sofia@1.2,1.2,3             auto  figuren_09_tag_wohnzimmer.png    # Raum ohne Lampe, Ayşe sitzt
+2 10:30    folge:Petra_Schwarz@1.2,1.2,3     auto  figuren_10_tag_kiosk.png         # offener Laden mit Lampe
+2 12:00    fp:3.4,0,15.0,180,-10             alle  figuren_11_tag_baeckerei.png     # hinter den Theken
+2 13:28    folge:Sofia@1,2,4                 auto  figuren_12_tag_strasse.png       # in der Sonne, mit Schatten
+2 13:31    folge:Sofia@1,2,4                 auto  figuren_13_tag_treppenhaus.png   # dunkel

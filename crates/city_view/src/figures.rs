@@ -8,46 +8,28 @@
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
 //!
-//! Noch zeichnet die Ansicht die Figuren nicht: Alle Bewohner sind Kapseln.
+//! Gezeichnet werden sie in [`show`], vorerst in fester Standhaltung.
 
 mod read;
+pub mod show;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevy::prelude::*;
 use city_content::Gender;
+use city_scene::{FIGURES_FEMALE, FIGURES_MALE};
 
 use read::{Clips, Figure};
 
 /// Verzeichnis unter `assets/`.
 const DIR: &str = "figures";
 
-/// Outfits je Geschlecht, zugleich Name der Datei. Nur anhängen: Welcher Bewohner welches
-/// trägt, zählt nach dem Platz in der Liste. Deshalb rückt auch nichts nach, wenn eine
-/// Datei fehlt.
+/// Outfits je Geschlecht, zugleich Name der Datei. Welcher Bewohner welches trägt,
+/// entscheidet [`city_scene::figure()`] aus denselben Listen.
 pub const OUTFITS: [(Gender, &[&str]); 2] = [
-    (
-        Gender::Male,
-        &[
-            "man_casual",
-            "man_casual_2",
-            "man_suit",
-            "man_worker",
-            "man_farmer",
-            "man_punk",
-        ],
-    ),
-    (
-        Gender::Female,
-        &[
-            "woman_casual",
-            "woman_formal",
-            "woman_suit",
-            "woman_worker",
-            "woman_punk",
-        ],
-    ),
+    (Gender::Male, &FIGURES_MALE),
+    (Gender::Female, &FIGURES_FEMALE),
 ];
 
 /// Datei mit den Clips eines Geschlechts, dazu wie es in Meldungen heißt.
@@ -58,8 +40,7 @@ fn clips_of(gender: Gender) -> (&'static str, &'static str) {
     }
 }
 
-/// Alle Figuren, die sich zeigen lassen. Leer (ohne `--figuren`, Tests) sind alle Bewohner
-/// Kapseln.
+/// Alle Figuren, die sich zeigen lassen. Leer (ohne `--figuren`) sind alle Bewohner Kapseln.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct FigureSet {
     /// Nur Outfits, zu denen auch die Clips da sind.
@@ -153,21 +134,17 @@ impl FigureSet {
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));
         }
         out.push(format!(
-            "Figuren: {} von {all} gelesen. Die Ansicht zeigt sie noch nicht, alle Bewohner \
-             bleiben Kapseln.",
+            "Figuren: {} von {all} gelesen. Sie bewegen sich noch nicht; wer sitzt oder liegt, \
+             ist eine Kapsel.",
             self.figures.len()
         ));
         out
     }
 
-    /// Figur und Clips zu einem Outfit; ohne bleibt der Bewohner eine Kapsel.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "das liest erst, was die Figuren zeichnet")
-    )]
-    pub fn of(&self, outfit: &str) -> Option<(&Figure, &Clips)> {
-        let (gender, figure) = self.figures.get(outfit)?;
-        Some((figure, self.clips.get(gender)?))
+    /// Alle Outfits, zu denen es Figur und Clips gibt.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Figure, &Clips)> {
+        let figures = self.figures.iter();
+        figures.filter_map(|(outfit, (gender, f))| Some((*outfit, f, self.clips.get(gender)?)))
     }
 }
 
@@ -195,4 +172,4 @@ fn load<T>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

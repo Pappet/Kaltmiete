@@ -22,8 +22,8 @@
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 //! Möbel erscheinen als Modelle aus `assets/` ([`models`]), ohne GLB oder mit
-//! `--kaesten` als Kästen. `--figuren` liest dazu die Figuren der Bewohner
-//! ([`figures`]), zu sehen sind noch Kapseln.
+//! `--kaesten` als Kästen. Bewohner sind Kapseln, mit `--figuren` stehen an ihrer
+//! Stelle Figuren ([`figures`]).
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
@@ -497,7 +497,12 @@ fn main() -> ExitCode {
         .insert_resource(clock)
         .insert_resource(first_scene)
         .insert_resource(follow)
-        .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
+        .add_plugins((
+            BridgePlugin,
+            agents::AgentsPlugin,
+            figures::show::FiguresPlugin,
+            hud::HudPlugin,
+        ))
         .add_plugins((
             keys::KeysPlugin,
             compass::CompassPlugin,

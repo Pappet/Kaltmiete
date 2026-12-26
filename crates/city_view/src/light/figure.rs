@@ -86,6 +86,11 @@ impl FigureLight {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn image(&self) -> &Handle<Image> {
+        &self.image
+    }
+
     /// Vergibt eine freie Spalte. `None`, wenn alle vergeben sind.
     pub fn claim(&mut self) -> Option<usize> {
         let free = self.columns.iter().position(Option::is_none)?;

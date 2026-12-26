@@ -29,10 +29,6 @@ use city_graybox::lit::{Facing, LitFace};
 
 use crate::graybox::{self, Cuboid};
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "das nutzt erst, was die Figuren zeichnet")
-)]
 pub mod figure;
 
 /// Farbe des Umgebungslichts.
@@ -120,7 +116,7 @@ impl LightMap {
     }
 
     /// Stelle im Verlauf für runde Körper; `height` läuft von 0 (unten) bis 1.
-    fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
+    pub(crate) fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
         let [u, _] = self.uv(place, Facing::Up);
         let row = Facing::ALL.len() as f32 + body_row(height);
         [u, (row + 0.5) / ROWS as f32]

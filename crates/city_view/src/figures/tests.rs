@@ -13,6 +13,17 @@ fn good(path: &str) -> File {
     }))
 }
 
+/// Alle elf Outfits als dieselbe Mini-Figur.
+pub(crate) fn mini_set() -> FigureSet {
+    FigureSet::read(good).0
+}
+
+/// Wie [`mini_set`] ohne die Datei zu `outfit`.
+pub(crate) fn set_without(outfit: &str) -> FigureSet {
+    let gone = path(outfit);
+    FigureSet::read(|path| if path == gone { Ok(None) } else { good(path) }).0
+}
+
 fn notes(file: impl Fn(&str) -> File) -> (FigureSet, Vec<String>) {
     let (set, report) = FigureSet::read(file);
     let notes = set.notes(&report, Path::new("assets"));
@@ -22,7 +33,8 @@ fn notes(file: impl Fn(&str) -> File) -> (FigureSet, Vec<String>) {
 /// Welche Outfits eine Figur haben.
 fn shown(set: &FigureSet) -> Vec<&'static str> {
     let all = OUTFITS.iter().flat_map(|(_, names)| *names).copied();
-    all.filter(|name| set.of(name).is_some()).collect()
+    all.filter(|name| set.iter().any(|(o, ..)| o == *name))
+        .collect()
 }
 
 #[test]
