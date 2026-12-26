@@ -284,7 +284,8 @@ Festgelegt hat Peter:
    eine offene Frage an Peter (Kiosk-Theke 1,37 bis zur Kundenanzeige, Bett
    0,92 bis zum Kopfteil). An zwei Stellen gilt statt dessen Peters Zahl, in
    #141 bestätigt: Wasserhahn 1,05 (Hals; der Auslaufbogen reicht bis
-   1,115) und Haltestelle nur das Dach (ohne Mast und Schild bis 2,70).
+   1,115) und Haltestelle nur das Dach (ohne das Schild darauf bis 3,00;
+   bis Notiz 0055 stand es an einem Mast daneben).
    Gemessen an den GLBs (Sculta 0.4.7), gegengerechnet an den Skripten:
 
    | Typ | vorher | nach der Quelle (B × T × H, m) | Bemerkung |
@@ -300,7 +301,7 @@ Festgelegt hat Peter:
    | `bakery_counter` | 2,0 × 0,85 × 1,25 | 2,04 × 0,88 × 1,26 | Arbeitsplatte |
    | `bakery_oven` | 1,5 × 0,95 × 2,0 | 1,52 × 1,12 × 2,17 | Haube vorn über, Mitte z +0,09 |
    | `kiosk_counter` | 1,8 × 0,8 × 0,95 | 1,84 × 0,91 × 1,37 | Vorbauregal, Mitte z +0,0435; Höhe = Kundenanzeige der Kasse |
-   | `tram_stop` | 3,1 × 1,5 × 2,4 | 3,35 × 1,63 × 2,49 | Dach; Mast und Schild nicht |
+   | `tram_stop` | 3,1 × 1,5 × 2,4 | 3,35 × 1,63 × 2,49 | Dach; das Schild darauf nicht |
    | `bakery_display` | 1,2 × 0,5 × 1,95 | 1,24 × 0,52 × 1,96 | Kranz, Mitte z +0,011 |
    | `kiosk_display` | 1,25 × 0,45 × 1,55 | 1,24 × 0,44 × 1,56 | |
    | `standing_table`, `staff_table` | 0,75 × 0,75 × 1,1 | 0,72 × 0,72 × 1,08 | |

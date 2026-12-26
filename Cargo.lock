@@ -2788,6 +2788,7 @@ dependencies = [
  "city_scene",
  "city_sim",
  "epaint_default_fonts",
+ "gltf",
  "serde",
  "serde_json",
 ]

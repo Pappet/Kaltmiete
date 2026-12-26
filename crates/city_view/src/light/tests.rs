@@ -34,6 +34,7 @@ use bevy::{
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{GrayBox, Graybox, Space, drawn_faces, lit_faces};
 
+use city_content::Registry;
 use city_core::{SimTime, TimeScale};
 use city_graybox::coords::meters_to_mm;
 
@@ -45,6 +46,7 @@ use crate::daylight::{DaylightPlugin, LightMode, ShownLight};
 use crate::doors::{Doors, DoorsPlugin, Leaf};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
+use crate::models::ModelSet;
 use crate::player::tests::view_app_with;
 use crate::player::{Player, ViewMode};
 use crate::walk_tests::registry;
@@ -234,18 +236,25 @@ fn gezeichnet_ist_alles_was_frei_liegt() {
 
 /// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.
 pub(crate) fn town(at: SimTime, scale: TimeScale) -> App {
+    town_with(at, scale, |_| ModelSet::default())
+}
+
+/// Wie [`town`], mit Möbelmodellen.
+pub(crate) fn town_with(at: SimTime, scale: TimeScale, models: fn(&Registry) -> ModelSet) -> App {
     view_app_with(60.0, false, false, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
         let old = cams.single(app.world()).unwrap();
         app.world_mut().despawn(old);
-        let (content, mut sim, _) = crate::load(&Args::default(), at).unwrap();
+        let loaded = crate::load_with(&Args::default(), at, models);
+        let (content, mut sim, _, models) = loaded.unwrap();
         let mut clock = Clockwork::new(scale);
         clock.set_scale(&mut sim, scale);
         app.init_asset::<StandardMaterial>()
             .init_asset::<Image>()
             .init_asset::<Font>()
             .insert_resource(content)
+            .insert_resource(models)
             .insert_resource(Sim(sim))
             .insert_resource(clock)
             .insert_resource(crate::Start {
@@ -948,6 +957,26 @@ fn ein_texel_aendert_genau_einen_raum() {
                 assert!(wrong.len() < got.len() / 500);
             }
         }
+    }
+}
+
+/// Werte von Hand nach Bevys Formel (`pbr_ambient.wesl`): Ohne Metall bleibt es beim
+/// matten Anteil, Metall spiegelt in seiner Farbe.
+#[test]
+fn umgebungslicht_auf_metall() {
+    for (color, metallic, roughness, want) in [
+        ([0.5, 0.25, 0.125], 0.0, 0.75, [0.24981, 0.13671, 0.08016]),
+        ([0.5, 0.25, 0.125], 1.0, 0.25, [0.4332, 0.21853, 0.11119]),
+        ([0.8, 0.8, 0.8], 0.5, 0.5, [0.48652, 0.48652, 0.48652]),
+    ] {
+        let got = ambient_reflection(&StandardMaterial {
+            base_color: LinearRgba::from_f32_array_no_alpha(color).into(),
+            metallic,
+            perceptual_roughness: roughness,
+            ..default()
+        });
+        let off = (got.to_vec3() - Vec3::from_array(want)).abs().max_element();
+        assert!(off < 1e-4, "{metallic}: {got:?}");
     }
 }
 

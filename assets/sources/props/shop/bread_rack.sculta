@@ -76,7 +76,7 @@ loaves = [
 ] | mat("bread_crust", color=(0.68, 0.42, 0.18), roughness=0.78)
 
 # Goldene Brötchen und Baguettes in der obersten Ebene (Ebene 3, z = 1,35)
-_roll = sphere(0.042, segs=12, rings=8) | scale(1.12, 0.95, 0.72)
+_roll = sphere(0.042, segs=8, rings=6) | scale(1.12, 0.95, 0.72)
 rolls = [
     _roll | move(-0.43 + (i % 3) * 0.11, -0.07 + floor(i / 3) * 0.11, 1.38 + floor(i / 3) * 0.036)
     for i in range(6)
