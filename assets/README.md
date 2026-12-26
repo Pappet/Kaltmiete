@@ -98,6 +98,14 @@ bleibt dann, wie es war. Gründe für einen Abbruch:
   3 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. Laufen hat
   eine Flugphase, dort zählt nur der tiefste Punkt (3 cm). `LayToIdle` hat keine Grenze.
   *Vorläufig, Frage an Peter: Passen die Grenzen für Laufen, Hinsetzen und Aufstehen?*
+- **Tätigkeiten neben dem Boden:** Verschränkte Arme, Telefonieren und Reden haben die
+  Grenze fürs Stehen (1 cm), `Consume`, `Interact` und `PickUp_Table` die fürs Hinsetzen
+  (am Anfang und Ende 1 cm, dazwischen 3 cm). Bei `Fixing_Kneeling` trägt ein Fuß oder
+  ein Knie: Der tiefste Punkt liegt höchstens 3 cm neben dem Boden, und in jedem Bild ist
+  auch ein Knie oder Schienbein höchstens 5 cm davon weg. Sonst fiele nicht auf, wenn die
+  Figur dabei steht. *Vorläufig, Frage an Peter: Die Grenzen sind nur an einer Kunstfigur
+  geprüft.* Scheitert der Bau daran, geht er weiter, wenn man den Clip in
+  `scripts/figures/plan.py` aus `ACTIVITY_CLIPS` und `SEAMLESS` streicht.
 - **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
   (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
@@ -108,6 +116,12 @@ bleibt dann, wie es war. Gründe für einen Abbruch:
 Verschiedene Rauheit, Metall, Leuchten oder Deckkraft unter 1 sind nur ein Hinweis. Die
 Figur wird dann deckend, ohne Metall und Leuchten gebaut, mit der Rauheit der größten
 Fläche.
+
+Auch das ist nur ein Hinweis:
+
+- **Ein Clip für Tätigkeiten fehlt** in den Paketen. Der Bericht nennt dann alle Namen, die
+  es dort gibt, und die Ansicht zeigt bei dieser Tätigkeit `Idle_Loop`.
+- **Ein Clip, der sich ohne Pause wiederholt,** endet mehr als 2 cm neben seinem Anfang.
 
 „Beach“ wird nicht gebaut, weil im Viertel Spätherbst ist. *Vorläufig, Frage an Peter.*
 
@@ -160,8 +174,14 @@ In einer Clip-Datei (Beispielwerte, `clip_s` nennt jeden Clip):
 - `stride_m`: Weg je Zyklus in Metern, bei dem der Fuß nicht rutscht.
 - `clip_s`: Länge in Sekunden.
 
-Clips: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`,
-`Sitting_Exit`, `LayToIdle`. Sie haben 30 Bilder je Sekunde. Bleibt ein Wert im ganzen
+Diese Clips müssen da sein, sonst liest die Ansicht die Datei nicht: `Idle_Loop`,
+`Walk_Loop`, `Jog_Fwd_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`, `Sitting_Exit`,
+`LayToIdle`. Für Tätigkeiten kommen dazu: `Fixing_Kneeling`, `Consume`,
+`Idle_FoldArms_Loop`, `Idle_TalkingPhone_Loop`, `Interact`, `Idle_Talking_Loop`,
+`PickUp_Table`. Ohne sie geht eine Datei weiter, auch eine aus einem älteren Bau. Aus
+welcher der beiden Bibliotheken ein Clip kommt, ist egal, der Bericht nennt es.
+
+Alle haben 30 Bilder je Sekunde. Bleibt ein Wert im ganzen
 Clip gleich, hat sein Kanal nur zwei Stützstellen, meist mit `STEP` statt `LINEAR`.
 Outfits, Clips und Grenzen stehen in
 `scripts/figures/plan.py`.
@@ -170,7 +190,7 @@ Outfits, Clips und Grenzen stehen in
 
 ```bash
 python3 scripts/figures/tests/test_figures.py                # ohne Blender, wie in der CI
-/pfad/zu/python-mit-bpy scripts/figures/tests/test_figures.py  # baut eine Kunstfigur, rund 2 Minuten
+/pfad/zu/python-mit-bpy scripts/figures/tests/test_figures.py  # baut eine Kunstfigur, rund 3 Minuten
 ```
 
 Der zweite Aufruf erzeugt vier ZIPs mit einer eigenen, unsymmetrischen Figur, baut sie
