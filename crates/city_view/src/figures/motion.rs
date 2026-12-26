@@ -6,7 +6,8 @@
 //! 1. [`seat`] sucht vor dem Gleiten den Platz jedes Bewohners ([`super::seats`]). Nur wen
 //!    man als Figur sieht, der rückt dorthin.
 //! 2. [`super::show`] rechnet nach dem Gleiten Tätigkeit ([`super::acts`]) und Pose weiter
-//!    ([`Moves::advance`]), auch für Verborgene. Wer wieder erscheint, hat deshalb sofort die richtige.
+//!    ([`Moves::advance`]), auch für Verborgene. Wer wieder erscheint, hat deshalb sofort
+//!    die richtige.
 //! 3. [`play`] stellt die Clips, wenn die Kamera steht und bevor Bevy sie auswertet. Bevys
 //!    Uhr bewegt nichts, alle Clips sind angehalten.
 //!

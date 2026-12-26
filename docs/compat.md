@@ -589,8 +589,8 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
   - Gegenstände in der Hand sind nicht zu sehen.
 - Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
-- Vor dem Fernseher steht die Figur mit verschränkten Armen (vorläufig, Frage an Peter), denn dort fehlt ein
-  Sitz. In der Dusche steht sie auf dem Boden der Wanne.
+- Vor dem Fernseher steht die Figur mit verschränkten Armen (vorläufig, Frage an Peter),
+  denn dort fehlt ein Sitz. In der Dusche steht sie auf dem Boden der Wanne.
 - **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
   Bilds bleibt die letzte Pose, auch in seinem Schatten.
 - Namensschild und Fadenkreuz folgen der Figur: im Stehen mit den Maßen der Kapsel, im
