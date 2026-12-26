@@ -33,6 +33,9 @@ FAULTS = (
     "verdreht",  # man_suit hat einen nur verdrehten Brustknochen
     "bunt",  # woman_suit hat ein Hemd mit farbigen Vertexfarben
     "farben",  # man_farmer hat 17 Farben
+    "stehknien",  # Fixing_Kneeling steht
+    "naht",  # Idle_Talking_Loop endet anders, als er beginnt
+    "ohne-geste",  # Consume fehlt in der Bibliothek
     "wurzel",  # alle Frauen haben einen zweiten Knochen ohne Eltern
 )
 
@@ -45,6 +48,13 @@ SINK = {
     "Sitting_Enter": (40, 0.02),
     "Sitting_Idle_Loop": (11, 0.02),
     "Sitting_Exit": (10, 0.04),
+    "Fixing_Kneeling": (17, 0.05),
+    "Consume": (22, 0.04),
+    "Idle_FoldArms_Loop": (7, 0.02),
+    "Idle_TalkingPhone_Loop": (8, 0.02),
+    "Interact": (24, 0.02),
+    "Idle_Talking_Loop": (10, 0.02),
+    "PickUp_Table": (13, 0.04),
 }
 
 FPS = 30
@@ -59,6 +69,17 @@ FACTORS = {"man": 1.05, "woman": 1.15}
 # Clip -> (Bilder, Schrittlänge, Anteil am Boden, Höhe der Flugphase)
 MOVES = {"Walk_Loop": (40, 1.30, 0.6, 0.0), "Jog_Fwd_Loop": (20, 3.0, 0.3, 0.06)}
 STILL = {"Idle_Loop": 30, "Sitting_Enter": 40, "Sitting_Idle_Loop": 30, "Sitting_Exit": 31, "LayToIdle": 20}
+STILL |= {"Fixing_Kneeling": 36, "Consume": 45, "Idle_FoldArms_Loop": 30, "Idle_TalkingPhone_Loop": 60}
+STILL |= {"Interact": 24, "Idle_Talking_Loop": 40, "PickUp_Table": 27}
+# So weit (Grad) hebt sich der rechte Arm; Gesten beginnen und enden ohne.
+ARMS = {"Idle_FoldArms_Loop": 20, "Idle_TalkingPhone_Loop": 60}
+GESTURES = {"Consume": 70, "Interact": 40, "PickUp_Table": -50}
+# Kniend liegt das linke Knie am Boden. So hoch ist dabei der Kniepunkt, denn das
+# Hosenbein ist dicker; so weit rollt der linke Fuß über die Zehen, und so weit steht der
+# rechte vorn.
+KNEE = 0.03
+KNEEL_ROLL = math.radians(70)
+KNEEL_STEP = 0.35
 SEAT_DROP = 0.4
 # Beim Gehen rollt der Fuß am Ende des Bodenkontakts über die Zehen ab.
 ROLL = math.radians(30)
@@ -320,6 +341,13 @@ def animate(arm, name, faults):
         elif name.startswith("Sitting"):
             share = {"Sitting_Enter": t, "Sitting_Idle_Loop": 1.0, "Sitting_Exit": 1 - t}[name]
             drop, back = 0.03 + (SEAT_DROP - 0.03) * share, 0.3 * share
+        elif name == "Fixing_Kneeling" and "stehknien" not in faults:
+            drop = HIP - THIGH - KNEE
+            roll["l"], shift = rolled(KNEEL_ROLL)
+            height = feet["l"].z + shift.z
+            feet["l"].z = height
+            feet["l"].y = math.sqrt(SHIN**2 - (height - KNEE) ** 2)
+            feet["r"].y -= KNEEL_STEP
         move = Vector((0.02 * math.sin(2 * math.pi * t) if moving else 0, back, -drop))
         sink_at, depth = SINK.get(name, (None, 0.0)) if "einsinken" in faults else (None, 0.0)
         if f == sink_at:
@@ -330,6 +358,9 @@ def animate(arm, name, faults):
         if name == "LayToIdle":
             # Liegt auf dem Rücken und dreht sich in den Stand.
             turn = Matrix.Rotation(math.radians(-90 * (1 - t)), 4, "X")
+        raised = ARMS.get(name, 0) + GESTURES.get(name, 0) * math.sin(math.pi * t)
+        if name == "Idle_Talking_Loop":
+            raised = 30 * t if "naht" in faults else 15 * math.sin(2 * math.pi * t)
         world = {}
         for bone in arm.data.bones:
             n = bone.name
@@ -341,6 +372,9 @@ def animate(arm, name, faults):
                 # Nur der linke Arm hängt herunter.
                 at = world[n].translation.copy()
                 world[n] = Matrix.Translation(at) @ Matrix.Rotation(math.radians(80), 4, "Y") @ Matrix.Translation(-at) @ world[n]
+            elif n == "upperarm_r" and raised:
+                at = world[n].translation.copy()
+                world[n] = Matrix.Translation(at) @ Matrix.Rotation(math.radians(raised), 4, "Y") @ Matrix.Translation(-at) @ world[n]
             elif name != "LayToIdle" and n[:-2] in ("thigh", "calf", "foot"):
                 s = n[-1]
                 hip = rest[f"thigh_{s}"].translation + move
@@ -398,14 +432,19 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     work = out / "roh"
 
-    halves = (["Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sitting_Enter"], ["Sitting_Idle_Loop", "Sitting_Exit", "LayToIdle"])
+    # Welches der echten Pakete welchen Clip enthält, zählt für den Bau nicht.
+    halves = (
+        ["Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sitting_Enter", "Fixing_Kneeling", "Interact", "Idle_Talking_Loop", "PickUp_Table"],
+        ["Sitting_Idle_Loop", "Sitting_Exit", "LayToIdle", "Consume", "Idle_FoldArms_Loop", "Idle_TalkingPhone_Loop"],
+    )
+    left_out = {name for fault, name in (("clip", "Sitting_Exit"), ("ohne-geste", "Consume")) if fault in faults}
     for number, names in enumerate(halves, 1):
         reset()
         table = bones(1.0)
         arm = armature("Armature", table)
         part(arm, "Mannequin", [("pelvis", Vector((0, 0, HIP)), (0.1, 0.1, 0.1), False)], [material("M", (1, 1, 1))])
         for name in names:
-            if not (name == "Sitting_Exit" and "clip" in faults):
+            if name not in left_out:
                 animate(arm, name, faults)
         folder = work / f"ual{number}"
         save(folder / "Universal Animation Library" / "Unreal-Godot" / f"UAL{number}_Standard.glb", "GLB")
