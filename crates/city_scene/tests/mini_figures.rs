@@ -6,7 +6,9 @@ use city_core::{AgentId, SimTime, Vec3};
 use city_graybox::nav_geometry;
 use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
-use city_scene::{AgentVisual, Scene, SceneLayout, VisualState, figure, scene, scene_time};
+use city_scene::{
+    AgentVisual, Scene, SceneLayout, SlotStep, VisualState, figure, scene, scene_time,
+};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{ActiveInteraction, Identity, SimWorld};
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,6 +155,11 @@ struct Seen {
     arriving: u32,
     walking: u32,
     walked_on_stairs: u32,
+    /// Wer gerade am Slot ankommt: dessen Punkt, der Tag und seine Entfernung davon.
+    coming: BTreeMap<AgentId, (Vec3, String, f32)>,
+    /// Wer dort danach etwas tut, und wer durch einen Abbruch nicht.
+    came: [u32; 2],
+    leaving: u32,
 }
 
 impl Seen {
@@ -162,6 +169,7 @@ impl Seen {
             let what = format!("{} um {}", v.label, scene.clock);
             let travelling = matches!(v.state, VisualState::Travelling { .. });
             self.walking += u32::from(v.walked.is_some());
+            self.follow_step(v, &what);
             let active = active(sim, v.agent);
             let Some(action) = &v.action else {
                 self.arriving += u32::from(active.is_some());
@@ -183,6 +191,35 @@ impl Seen {
                 action.object_type.clone(),
                 action.slot.clone(),
             ));
+        }
+    }
+
+    /// Wer am Slot ankommt, geht geradewegs hin und tut dort, was angekündigt war.
+    fn follow_step(&mut self, v: &AgentVisual, what: &str) {
+        let flat = |a: Vec3, b: Vec3| (b.x - a.x).hypot(b.z - a.z);
+        let came = self.coming.remove(&v.agent);
+        match &v.slot_step {
+            Some(SlotStep::Arriving { slot, tag }) => {
+                assert!(v.walked.is_some(), "{what}");
+                let left = flat(v.position, *slot);
+                if let Some((old, _, before)) = &came
+                    && old == slot
+                {
+                    assert!(left <= *before, "{what}: {before} m, dann {left} m");
+                }
+                self.coming.insert(v.agent, (*slot, tag.clone(), left));
+            }
+            Some(SlotStep::Leaving) => {
+                assert!(v.walked.is_some() && v.action.is_none(), "{what}");
+                self.leaving += 1;
+            }
+            None => {
+                if let Some((slot, tag, _)) = came {
+                    let there = v.action.as_ref().is_some_and(|a| a.tag == tag);
+                    assert!(!there || v.position == slot, "{what}");
+                    self.came[usize::from(!there)] += 1;
+                }
+            }
         }
     }
 
@@ -236,6 +273,7 @@ fn actions_follow_the_simulation() {
     assert!(seen.walking > 1_000, "{}", seen.walking);
     assert!(seen.walked_on_stairs > 100, "{}", seen.walked_on_stairs);
     assert_eq!(seen.arriving, 0, "in LOD 2 beginnt sie am Slot");
+    assert_eq!((seen.came, seen.leaving), ([0; 2], 0));
 }
 
 /// Dienstagmorgen in LOD 0: Solange der Körper noch zum Slot geht, gibt es keine
@@ -261,6 +299,11 @@ fn walked_distance_matches_the_visible_way() {
     assert!(seen.walking > 10_000, "{}", seen.walking);
     assert!(seen.walked_on_stairs > 1_000, "{}", seen.walked_on_stairs);
     assert!(seen.saw("shower_stand", Some("shower"), "use"));
+    println!(
+        "{:?} angekommen, {} Bilder beim Weggehen",
+        seen.came, seen.leaving
+    );
+    assert!(seen.came[0] > 30 && seen.came[1] < seen.came[0] / 4 && seen.leaving > 300);
 }
 
 /// Vergleicht zwei Bilder desselben Ticks. `true`, wenn er dabei auf einer
