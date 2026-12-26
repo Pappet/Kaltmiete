@@ -30,8 +30,9 @@ pub const FIGURES_FEMALE: [&str; 5] = [
     "woman_punk",
 ];
 
-/// Trennt die Wahl von den Standpunkten, die denselben Mischer nutzen („figur“).
-const SALT: u64 = 0x66_6967_7572;
+/// Trennt die Wahl von den Standpunkten, die denselben Mischer nutzen. Eine
+/// beliebige Zahl, aber fest: Eine andere gäbe allen Bewohnern neue Figuren.
+const SALT: u64 = 0x6967_7572_0000_0000;
 
 /// Figur des Bewohners. Kein Zufallsstrom der Simulation: Der Mischer hat keinen
 /// Zustand.
@@ -40,7 +41,7 @@ pub fn figure(agent: AgentId, gender: Gender) -> &'static str {
         Gender::Female => &FIGURES_FEMALE,
         Gender::Male => &FIGURES_MALE,
     };
-    let hash = splitmix64(u64::from(agent.raw()) ^ (SALT << 32));
+    let hash = splitmix64(u64::from(agent.raw()) ^ SALT);
     figures[(hash % figures.len() as u64) as usize]
 }
 
