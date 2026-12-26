@@ -248,6 +248,7 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
   der Grenze zwischen Licht und Schatten auf der Figur (Lavapipe, Kunstfiguren).
 - **Auch wen der Schnitt verbirgt, der wirft am Tag Schatten**, wie die verborgenen Wände
   und Decken um ihn (Notiz 0044). Bei verborgenen Kapseln und Möbeln ist das nicht so.
+  Vorläufig, siehe Frage 3.
 - Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
 
 **Vorläufig, Fragen an Peter:**
@@ -256,6 +257,9 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
    ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe daneben.
 2. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen. Die Kapsel zeigt sie
    weiter, und bei Bedarf käme ein Farbpunkt ans Schild.
+3. Sollen Figuren am Tag auch dann Schatten werfen, wenn der Schnitt sie verbirgt?
+   Empfehlung: ja, wie bei Wänden und Decken. Es kostet Schattendreiecke auch für
+   verborgene Stockwerke. In sechs Probebildern mit Schnitt war kein Unterschied zu sehen.
 
 ## Folgen
 
