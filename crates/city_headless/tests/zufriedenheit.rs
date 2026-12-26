@@ -13,7 +13,7 @@
 //!   cargo test --release -p city_headless --test zufriedenheit
 //! Die Tabellen in Notiz 0047 liefert `messung` (Aufruf dort).
 
-use city_content::{Expectation, Registry, ScenarioDef, content_checksum};
+use city_content::{BandMetric, Expectation, Registry, ScenarioDef, content_checksum};
 use city_core::{AgentId, HouseholdId, Money, SimTime};
 use city_headless::save::{Loaded, load, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
@@ -269,7 +269,13 @@ fn notices(events: &[RentEvent]) -> Vec<(u64, u32, SimTime)> {
 
 fn check_neglected(seed: u64) {
     let ctx = format!("{NEGLECTED}, Seed {seed}");
-    let (registry, config) = prepare(&scenario(NEGLECTED, seed));
+    let (registry, mut config) = prepare(&scenario(NEGLECTED, seed));
+    // Der Auszug zählt als Auszug, nicht als Räumung (Issue #58).
+    for (metric, count) in [(BandMetric::Evictions, 0), (BandMetric::TenantMoveOuts, 1)] {
+        let (min, max) = (Some(count), Some(count));
+        let band = Expectation::Band { metric, min, max };
+        config.expectations.push(band);
+    }
     let report = clean_report(&registry, &config, &[RENT_REDUCTION], &ctx);
 
     // Kündigung und Auszug folgen aus der Wertereihe und liegen im Lauf.

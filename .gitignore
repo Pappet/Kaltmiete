@@ -26,3 +26,8 @@ Thumbs.db
 # Quellen sind die Wahrheit. Ein eingecheckter Prop (z. B. aus Blender)
 # braucht hier eine `!`-Ausnahme.
 /assets/props/**/*.glb
+
+# Von scripts/build-figures.sh aus den Quaternius-Paketen erzeugt, dazu der
+# Bericht für den Vergleich mit dem nächsten Bau
+/assets/figures/**/*.glb
+/assets/figures/masse.txt

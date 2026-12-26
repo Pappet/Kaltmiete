@@ -26,6 +26,7 @@ use crate::determinism::StateHasher;
 use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
+use city_content::DecisionBalance;
 use city_core::SimTime;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -241,24 +242,26 @@ pub const DUTY_PRESSURE: &str = "duty";
 /// Dringlichkeit der Aufgabe statt mit einem Bedürfnis des Agenten.
 pub const HOUSEHOLD_PRESSURE: &str = "household";
 
-/// Minuten, bis der Pflichtdruck in einem nicht erfüllten Pflichtblock seine
-/// volle Dringlichkeit erreicht.
-pub const DUTY_PRESSURE_RAMP_MINUTES: u16 = 30;
-
 /// Dringlichkeit des Pflichtdrucks (0 bis 1).
 ///
 /// `minutes_into_hard_block` ist `Some(m)`, wenn seit `m` Spielminuten ein
 /// Pflichtblock (Arbeit, Termin) läuft, sonst `None`. Erfüllt der Agent den
 /// Block gerade (`fulfilling`), gibt es keinen Druck. Sonst beginnt der Druck
-/// bei 0,5 und steigt über [`DUTY_PRESSURE_RAMP_MINUTES`] linear auf 1.
+/// bei `duty_ramp_start` und steigt über `duty_ramp_minutes` linear auf 1
+/// (`balance.ron`, Abschnitt `decision`).
 /// Genutzt wird er ab der Aktionswahl (#10).
-pub fn duty_urgency(minutes_into_hard_block: Option<u16>, fulfilling: bool) -> f32 {
+pub fn duty_urgency(
+    minutes_into_hard_block: Option<u16>,
+    fulfilling: bool,
+    rules: &DecisionBalance,
+) -> f32 {
     match minutes_into_hard_block {
         Some(_) if fulfilling => 0.0,
         Some(m) => {
-            let ramp = f32::from(m.min(DUTY_PRESSURE_RAMP_MINUTES))
-                / f32::from(DUTY_PRESSURE_RAMP_MINUTES);
-            0.5 + 0.5 * ramp
+            let full = rules.duty_ramp_minutes;
+            let ramp = f32::from(m.min(full)) / f32::from(full);
+            let start = rules.duty_ramp_start;
+            start + (1.0 - start) * ramp
         }
         None => 0.0,
     }
@@ -339,11 +342,21 @@ mod tests {
 
     #[test]
     fn duty_pressure_ramps_while_unfulfilled() {
-        assert_eq!(duty_urgency(None, false), 0.0);
-        assert_eq!(duty_urgency(Some(10), true), 0.0);
-        assert_eq!(duty_urgency(Some(0), false), 0.5);
-        assert!((duty_urgency(Some(15), false) - 0.75).abs() < 1e-6);
-        assert_eq!(duty_urgency(Some(300), false), 1.0);
+        let rules = DecisionBalance::default();
+        let urgency = |minutes, fulfilling| duty_urgency(minutes, fulfilling, &rules);
+        assert_eq!(urgency(None, false), 0.0);
+        assert_eq!(urgency(Some(10), true), 0.0);
+        assert_eq!(urgency(Some(0), false), 0.5);
+        assert!((urgency(Some(15), false) - 0.75).abs() < 1e-6);
+        assert_eq!(urgency(Some(300), false), 1.0);
+        // Issue #58: Anfang und Länge der Rampe kommen aus `balance.ron`.
+        let slow = DecisionBalance {
+            duty_ramp_start: 0.25,
+            duty_ramp_minutes: 60,
+            ..rules
+        };
+        let slow = [0, 30, 60, 61].map(|m| duty_urgency(Some(m), false, &slow));
+        assert_eq!(slow, [0.25, 0.625, 1.0, 1.0]);
     }
 
     proptest! {

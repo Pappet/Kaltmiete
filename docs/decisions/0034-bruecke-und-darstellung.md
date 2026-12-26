@@ -115,6 +115,30 @@ Portalpunkt).
   - Der Übergang ist gerade und kann durch Möbel führen, in einer Wohnung auch
     durch eine Wand.
 
+- **Nachtrag 2026-12-26, Angaben für Figuren** (Issue #210, Notiz 0054):
+  `AgentVisual` nennt zusätzlich, was animierte Figuren brauchen. Die Kapseln
+  lesen davon nichts, das Bild bleibt gleich.
+  - `gender` aus der `Identity`.
+  - `action`: Animations-Tag, Objekttyp, Slot, Beginn und geplantes Ende der
+    laufenden Interaktion. Bei mehreren Akteuren zählt der Tag des eigenen Slots
+    (an der Theke `counter_buy` und `counter_serve`). Bei losen und getragenen
+    Gegenständen fehlen Objekt und Slot.
+  - **Wer geht, tut nichts.** In LOD 0 läuft eine Interaktion oft schon, während der
+    Körper noch zum Slot geht. Bis dahin fehlt `action`, wie auch Sitzen und
+    Liegen erst am Slot beginnen; `started_at` liegt dann in der Vergangenheit.
+    Manche sehr kurze Interaktion (Snack nehmen) ist vorher zu Ende und erscheint
+    nie als `action`.
+  - `walked`: waagerechte Strecke in Metern auf der laufenden Kante, in LOD 0 auf
+    dem Weg des Körpers, auf jedem Weg neu ab 0. Fehlt sie, steht er, auch vor
+    einer verschlossenen Tür. Das Gleiten der Ansicht zählt nicht dazu.
+  - `figure(AgentId, Gender)` wählt aus einer festen Liste je Geschlecht (6 Männer,
+    5 Frauen aus Notiz 0054). Gespeichert wird nichts; Laden und der Wegzug anderer
+    ändern nichts. Nur anhängen; auch das ändert einmalig die Zuordnung.
+  - **Vorläufig, Frage an Peter:** Soll die Kleidung zur Rolle passen? Gebaut ist
+    nein, sonst wechselte jemand mit dem Job sein Aussehen. Ein Pendler kann also
+    im Farmer-Hemd zur Arbeit gehen.
+  - **Vorläufig, Frage an Peter:** „Beach“ fehlt in der Liste, es ist Spätherbst.
+
 - **Standpunkt** (`city_nav::motion::standpoint`): Mittelpunkt plus ein
   Versatz von höchstens 1,5 m je Achse auf einem Raster von 0,25 m, aus
   einem zustandslosen SplitMix64 über `(AgentId, PlaceId)`. Das ist kein
