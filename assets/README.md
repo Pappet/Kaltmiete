@@ -34,6 +34,20 @@ Vorschauen bitgleich reproduzierbar:
 ./scripts/build-assets.sh --render assets/sources/previews
 ```
 
+`city_view` zeigt die Möbel mit diesen Modellen (Notiz 0055): Der Pfad steht je
+Objekttyp als `model` in `content/objects.ron`. Wer nach einer Änderung an einer Quelle
+nicht neu baut, sieht das alte Modell. Fehlt ein GLB, bleibt das Möbel ein Kasten.
+Was ein Modell dafür braucht:
+
+- Boden bei `Y = 0`, Vorderseite `+Z`. Der Ursprung ist der des Objekts im Content; liegt
+  die Mitte der Grundfläche daneben, steht der Versatz in `footprint` als `offset`.
+- Breite, Tiefe und Lage wie `footprint` (auf 1 cm, `city_view` meldet mehr beim Start).
+  Höher darf es sein (Auslauf, Schild).
+- Farbe, `metallic`, `roughness`, Alpha und Leuchten als Zahlen. Texturen kennt der
+  Leser nicht.
+- Wenige Dreiecke: Ein Heizkörper steht 18-mal im Mini-Viertel. An Rohren und kleinen
+  Rundungen reichen meist 6 bis 8 Segmente (`segs`, `rings`).
+
 Die Geometrie prüft Sculta beim Bauen (`--strict`: wasserdicht, mannigfaltig,
 keine entarteten Flächen); den Bericht je Teil zeigt z. B.:
 

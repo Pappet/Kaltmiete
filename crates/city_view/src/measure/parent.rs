@@ -146,6 +146,12 @@ fn child_args(args: &Args, measure: &Measure, scene: &MeasureScene, out: &Path) 
     if !args.shadows {
         list.push("--no-shadows".into());
     }
+    if args.boxes {
+        list.push("--kaesten".into());
+    }
+    if let Some(dir) = &args.assets {
+        list.extend(["--assets".into(), dir.into()]);
+    }
     list
 }
 
@@ -305,6 +311,7 @@ mod tests {
         for extra in [
             &[][..],
             &["--size", "640x360", "--msaa", "1", "--no-shadows"],
+            &["--kaesten", "--assets", "modelle"],
         ] {
             let list = [&["--messen", "5", "licht"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();

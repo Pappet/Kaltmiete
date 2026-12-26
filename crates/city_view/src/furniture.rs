@@ -1,6 +1,9 @@
 //! Möbel als Quader, Slot-Marker und Beschriftungen (Aufgabe 3.1b,
 //! Notiz 0035).
 //!
+//! Typen mit gelesenem Modell zeichnet [`crate::models`]; die Quader hier sind der
+//! Rest: Typen ohne GLB oder alle mit `--kaesten`.
+//!
 //! `city_graybox::furnish_registry` liefert je Objekt mit Rechteck eine
 //! Pose und je Pose mit Grundfläche einen Quader. Hier entsteht daraus:
 //!
@@ -34,6 +37,7 @@ use crate::camera::FlyCam;
 use crate::graybox::{Cuboid, Occluders, ViewCut, cuboids_mesh};
 use crate::hud::{self, HudRoot, Labels};
 use crate::light::LightMap;
+use crate::models::{self, ModelSet};
 use crate::player::ViewMode;
 
 /// Beschriftungen der Möbel nur bis zu diesem Abstand zur Kamera (Meter).
@@ -139,6 +143,14 @@ impl FurnitureView {
             self.furniture
         };
         on && cut.shows_level(item.building.is_some(), item.floor)
+    }
+
+    /// Sichtbarkeit eines Teils nach [`Self::shows`].
+    pub fn visibility(&self, cut: &ViewCut, item: &FurnitureItem) -> Visibility {
+        match self.shows(cut, item) {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        }
     }
 }
 
@@ -317,21 +329,27 @@ pub fn spawn(
     content: Res<crate::bridge::Content>,
     view: Res<FurnitureView>,
     cut: Res<ViewCut>,
-    light: Res<LightMap>,
+    (light, models): (Res<LightMap>, Option<Res<ModelSet>>),
     root: Res<HudRoot>,
     labels: Res<Labels>,
 ) {
     let furn = &furniture.0;
+    // Tests ohne `main` haben keine Modelle.
+    let none = ModelSet::default();
+    let models = models.as_deref().unwrap_or(&none);
+    let boxes_only = models.leftover_boxes(furn);
+    models::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        (furn, models),
+        &light,
+        (&view, &cut),
+    );
     let in_rooms = |boxes: Vec<(Cuboid, PlaceId)>| {
         light.cuboids_mesh(boxes.into_iter().map(|(b, place)| (b, Some(place))))
     };
-    let visibility = |item: &FurnitureItem| {
-        if view.shows(&cut, item) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
-    };
+    let visibility = |item: &FurnitureItem| view.visibility(&cut, item);
     let solid = |materials: &mut Assets<StandardMaterial>, color: Color| {
         materials.add(light.lit(StandardMaterial {
             base_color: color,
@@ -343,7 +361,7 @@ pub fn spawn(
 
     let mut mesh_count = 0usize;
     let mut kinds: BTreeMap<(Kind, bool), Handle<StandardMaterial>> = BTreeMap::new();
-    for ((building, floor, kind, clear), boxes) in group(furn) {
+    for ((building, floor, kind, clear), boxes) in group(&boxes_only) {
         let material = kinds
             .entry((kind, clear))
             .or_insert_with(|| match clear {
@@ -383,7 +401,7 @@ pub fn spawn(
     }
 
     let strip_material = solid(&mut materials, STRIP_COLOR);
-    for ((building, floor, clear), boxes) in strips(furn) {
+    for ((building, floor, clear), boxes) in strips(&boxes_only) {
         let item = FurnitureItem {
             building: building.clone(),
             floor,
@@ -463,7 +481,7 @@ pub fn spawn(
     info!(
         "Möbel: {} Posen, {} Quader, {} Meshes, {} Slot-Marker, {} Befunde",
         furn.placements.len(),
-        furn.boxes.len(),
+        boxes_only.boxes.len(),
         mesh_count,
         all_markers.len(),
         furn.findings.len()
@@ -500,12 +518,7 @@ pub fn apply_view(
         return;
     }
     for (item, mut vis) in &mut items {
-        let want = if view.shows(&cut, item) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        vis.set_if_neq(want);
+        vis.set_if_neq(view.visibility(&cut, item));
     }
 }
 

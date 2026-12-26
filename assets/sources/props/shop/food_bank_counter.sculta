@@ -10,18 +10,18 @@ top_t = 0.026
 
 # Klapptisch-Metallgestelle (2 Tische bei x = -0,605 und x = +0,605; Füße stehen satt bei z = 0)
 def leg_frame(cx) = union([
-    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx - tw/2 + 0.09, -td/2 + 0.08, 0),
-    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx + tw/2 - 0.09, -td/2 + 0.08, 0),
-    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx - tw/2 + 0.09,  td/2 - 0.08, 0),
-    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx + tw/2 - 0.09,  td/2 - 0.08, 0),
-    cyl(0.012, td - 0.16, segs=10, axis=y, at=(cx - tw/2 + 0.09, 0, 0.18)),
-    cyl(0.012, td - 0.16, segs=10, axis=y, at=(cx + tw/2 - 0.09, 0, 0.18)),
+    cyl(0.014, th - top_t, segs=6, z0=0.008) | move(cx - tw/2 + 0.09, -td/2 + 0.08, 0),
+    cyl(0.014, th - top_t, segs=6, z0=0.008) | move(cx + tw/2 - 0.09, -td/2 + 0.08, 0),
+    cyl(0.014, th - top_t, segs=6, z0=0.008) | move(cx - tw/2 + 0.09,  td/2 - 0.08, 0),
+    cyl(0.014, th - top_t, segs=6, z0=0.008) | move(cx + tw/2 - 0.09,  td/2 - 0.08, 0),
+    cyl(0.012, td - 0.16, segs=6, axis=y, at=(cx - tw/2 + 0.09, 0, 0.18)),
+    cyl(0.012, td - 0.16, segs=6, axis=y, at=(cx + tw/2 - 0.09, 0, 0.18)),
     box(tw - 0.14, 0.024, 0.036, at=(cx, -td/2 + 0.08, th - top_t - 0.018)),
     box(tw - 0.14, 0.024, 0.036, at=(cx,  td/2 - 0.08, th - top_t - 0.018)),
-    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23, -td/2 + 0.08, th - 0.16),
-    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23, -td/2 + 0.08, th - 0.16),
-    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23,  td/2 - 0.08, th - 0.16),
-    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23,  td/2 - 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=6, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23, -td/2 + 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=6, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23, -td/2 + 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=6, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23,  td/2 - 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=6, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23,  td/2 - 0.08, th - 0.16),
 ])
 
 steel_frames = union([leg_frame(-0.605), leg_frame(0.605)])
@@ -29,7 +29,7 @@ steel_frames = union([leg_frame(-0.605), leg_frame(0.605)])
   | mat("dark_metal", color=(0.20, 0.22, 0.24), metallic=0.68, roughness=0.44)
 
 # 8 Gummikappen unter den Tischbeinen exakt auf z = 0
-_cap = cyl(0.017, 0.020, segs=12, z0=0)
+_cap = cyl(0.017, 0.020, segs=6, z0=0)
 foot_caps = union([
     _cap | move(-0.605 - tw/2 + 0.09, -td/2 + 0.08, 0),
     _cap | move(-0.605 + tw/2 - 0.09, -td/2 + 0.08, 0),
@@ -91,31 +91,31 @@ crates = union([
 
 # Obst & Gemüse in den drei Kisten (Äpfel, Möhren, Kohlköpfe; Gesamthöhe 90 cm)
 apples = union([
-    sphere(0.036, segs=14, rings=10) | move(-0.96 + (i % 3) * 0.078, -0.08 + floor(i / 3) * 0.078, table_top_z + 0.065)
+    sphere(0.036, segs=8, rings=6) | move(-0.96 + (i % 3) * 0.078, -0.08 + floor(i / 3) * 0.078, table_top_z + 0.065)
     for i in range(9)
 ] + [
-    sphere(0.035, segs=14, rings=10) | move(-0.92 + (i % 2) * 0.082, -0.04 + floor(i / 2) * 0.075, table_top_z + 0.112)
+    sphere(0.035, segs=8, rings=6) | move(-0.92 + (i % 2) * 0.082, -0.04 + floor(i / 2) * 0.075, table_top_z + 0.112)
     for i in range(4)
 ]) | smooth(35) | mat("apple_red", color=(0.76, 0.18, 0.16), roughness=0.42)
 
 carrots = union([
-    cone(0.018, 0.008, 0.145, segs=12)
+    cone(0.018, 0.008, 0.145, segs=6)
     | rot(86, 0, 12 - i * 8)
     | move(-0.47 + (i % 3) * 0.065, -0.05 + floor(i / 3) * 0.075, table_top_z + 0.078)
     for i in range(6)
 ] + [
-    cone(0.017, 0.007, 0.14, segs=12)
+    cone(0.017, 0.007, 0.14, segs=6)
     | rot(88, 0, -18 + i * 12)
     | move(-0.44 + i * 0.055, 0.01, table_top_z + 0.120)
     for i in range(3)
 ]) | smooth(35) | mat("carrot_orange", color=(0.86, 0.40, 0.12), roughness=0.56)
 
 cabbage_greens = union([
-    sphere(0.056, segs=14, rings=10) | scale(1.05, 1.0, 0.88) | move(-0.01, -0.08, table_top_z + 0.075),
-    sphere(0.058, segs=14, rings=10) | scale(1.0, 1.05, 0.90) | move( 0.13, -0.07, table_top_z + 0.078),
-    sphere(0.054, segs=14, rings=10) | scale(1.05, 0.95, 0.88) | move( 0.04,  0.03, table_top_z + 0.076),
-    sphere(0.052, segs=14, rings=10) | scale(1.0, 1.0, 0.88) | move( 0.16,  0.04, table_top_z + 0.074),
-    sphere(0.050, segs=14, rings=10) | scale(1.05, 1.0, 0.86) | move( 0.08, -0.02, table_top_z + 0.105),
+    sphere(0.056, segs=10, rings=7) | scale(1.05, 1.0, 0.88) | move(-0.01, -0.08, table_top_z + 0.075),
+    sphere(0.058, segs=10, rings=7) | scale(1.0, 1.05, 0.90) | move( 0.13, -0.07, table_top_z + 0.078),
+    sphere(0.054, segs=10, rings=7) | scale(1.05, 0.95, 0.88) | move( 0.04,  0.03, table_top_z + 0.076),
+    sphere(0.052, segs=10, rings=7) | scale(1.0, 1.0, 0.88) | move( 0.16,  0.04, table_top_z + 0.074),
+    sphere(0.050, segs=10, rings=7) | scale(1.05, 1.0, 0.86) | move( 0.08, -0.02, table_top_z + 0.105),
 ]) | smooth(35) | mat("veg_green", color=(0.24, 0.52, 0.22), roughness=0.66)
 
 # Großer Flecht-Brotkorb rechts-mittig (x = +0,56)
@@ -140,8 +140,8 @@ bread_loaves = union([
 # Zwei gepackte Papiertüten ganz rechts (x = +0,96, bis z = 0,90 m)
 def parcel_bag(px, py, ang) = union([
     box(0.16, 0.11, 0.115, z0=0) | bevel(vertical, 0.006, segs=1),
-    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004) | move(0, -0.051, 0.112),
-    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004) | move(0,  0.051, 0.112),
+    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004, segs=4) | move(0, -0.051, 0.112),
+    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004, segs=4) | move(0,  0.051, 0.112),
 ]) | rot(0, 0, ang) | move(px, py, table_top_z)
 
 paper_parcels = union([

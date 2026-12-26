@@ -14,13 +14,13 @@ _base = revolve([
     (0.048, 0.068),
     (0.032, 0.085),
     (0.000, 0.085),
-], segs=28)
-_pole = cyl(0.032, h - top_t - 0.06, segs=22, z0=0.06)
-_spider = cyl(0.14, 0.022, segs=20, z0=h - top_t - 0.018)
+], segs=24)
+_pole = cyl(0.032, h - top_t - 0.06, segs=12, z0=0.06)
+_spider = cyl(0.14, 0.022, segs=16, z0=h - top_t - 0.018)
 
-_foot_ring = torus(0.185, 0.011, segs=28, rings=12) | move(0, 0, 0.30)
+_foot_ring = torus(0.185, 0.011, segs=20, rings=6) | move(0, 0, 0.30)
 _foot_spokes = [
-    cyl(0.009, 0.185, segs=10, axis=x, at=(0.092, 0, 0.30)) | rot(0, 0, i * 90)
+    cyl(0.009, 0.185, segs=6, axis=x, at=(0.092, 0, 0.30)) | rot(0, 0, i * 90)
     for i in range(4)
 ]
 

@@ -57,7 +57,7 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder V / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
-| M | Möbel ein- und ausblenden (ab 3.1b) |
+| M | Möbel ein- und ausblenden (ab 3.1b), Modelle wie Kästen |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
 | G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
 
@@ -451,8 +451,13 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   liegt und diese bekannt ist.
 - `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
-- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
-  zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.
+- **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
+  ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
+  Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
+  erkennt nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055).
+- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
+  `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
+  Alle anderen Optionen lehnt `--messen` ab.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -474,7 +479,25 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
 Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
-(Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
+(Notiz 0035) und erscheinen als **Modelle** (Notiz 0055), sobald die GLBs gebaut sind:
+
+```bash
+./scripts/build-assets.sh          # einmal, und nach jeder Änderung an einer .sculta-Quelle
+cargo run --release -p city_view   # nennt beim Start Modelle, die fehlen
+```
+
+- Gesucht wird in `assets/` im Workspace, sonst im Startordner; `--assets DIR` nennt
+  einen anderen Ordner. Gelesen wird nur beim Start.
+- `--kaesten` zeigt alle Möbel als Kästen, auch in Aufnahmen, Serien und `--messen`.
+- Fehlt ein GLB oder ist es defekt, bleibt dieser Typ ein Kasten, und beim Start steht
+  im Terminal, welcher und warum. Weicht ein Modell mehr als 1 cm von der Grundfläche
+  ab, erscheint es trotzdem, mit Meldung; höher darf es sein.
+- Schatten werfen vergröberte Formen der Modelle. Was dünner als 5 cm ist, wirft oft
+  keinen.
+- Bedienung, Fadenkreuz und Kollider rechnen weiter mit der Grundfläche: An der offenen
+  Dusche oder neben dem Fuß des Stehtischs stößt man an Luft.
+
+Der Kasten ist je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
 Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
 an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
 Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem
@@ -498,3 +521,15 @@ Treppenhaus A):
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/moebel.txt --out bilder/ --slots
 ```
+
+Die Serie „Möbelmodelle“ (`shots/modelle.txt`, 27 Bilder) zeigt jeden Typ von nahem,
+teils mit Bewohnern; mit `--kaesten` dieselben Blicke zum Vergleich:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view --features lod0-hook -- --headless --shots crates/city_view/shots/modelle.txt --out bilder/
+```
+
+**Lavapipe** (Container, ausgelastet, 2026-12-24): Mit Modellen braucht ein Bild der
+Übersicht etwa 40 % mehr Rechenzeit als mit Kästen, im Treppenhaus 20 %. Für echte GPUs
+sagt das nichts.
