@@ -227,15 +227,21 @@ Datei.
 - **Schatten** wirft in jeder Entfernung dieselbe grobe Form.
 - **Fehlt eine gröbere Stufe**, gilt die nächstfeinere. Der Start sagt es.
 
-Dreiecke der Figuren im Sichtkegel, mit `--messen 5` und Kunstfiguren (10.824 / 2.000 / 600):
+Dreiecke der Figuren im Sichtkegel, im Mittel je Bild, mit `--messen 5 licht` und Kunstfiguren
+(10.824 / 2.000 / 600):
 
 | Szene | Figuren im Bild | nur volle Stufe | mit Stufen |
 | --- | ---: | ---: | ---: |
 | Treppenhaus 04:49 | 9 | 97.416 | 15.200 |
 | Übersicht 07:00 | 18 | 194.832 | 10.800 |
+| Übersicht 07:00, alle auf echten Wegen | 29 | 313.896 | 17.400 |
+| Treppenhaus 08:00, festes Licht | rund 6 | 69.274 | 11.408 |
 
-Echte Figuren haben 5.200 bis 7.700 Dreiecke, dort ist der Gewinn kleiner. Die Bildrate auf
-einer Grafikkarte ist nicht gemessen, und die Rechenzeit der Posen ändert sich nicht.
+Um 08:00 gehen Bewohner durchs Bild, deshalb waren es dort in den beiden Läufen nicht
+genau gleich viele. Echte Figuren haben 5.200 bis 7.700 Dreiecke, dort ist der Gewinn kleiner.
+
+Die Rechenzeit der Posen ändert sich nicht. Die Bildrate auf einer Grafikkarte ist nicht
+gemessen: **Ob das Treppenhaus mit Figuren 55 FPS im 1-%-Tief hält, ist offen.**
 
 **Starre Hände** (Fingerknochen zu einem festen Teil zusammengefasst) sind nicht gebaut.
 38 der 62 Knochen sind Finger. Ohne sie entfielen höchstens rund 60 % der Arbeit je Knochen auf

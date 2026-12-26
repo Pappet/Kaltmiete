@@ -9,7 +9,8 @@ use bevy::{
 use super::FigureSet;
 use super::show::FigurePart;
 
-/// Dreiecke eines Teils der Figur, in der gezeigten Stufe. Das Mesh selbst liegt nur noch bei der Grafikkarte.
+/// Dreiecke eines Teils der Figur, in der gezeigten Stufe. Das Mesh selbst liegt nur noch
+/// bei der Grafikkarte.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Triangles(pub u32);
 

@@ -7,8 +7,12 @@
 #
 # Je vier Bilder derselben Figur aus 7,9 m (voll), 8,1 m (mittel), 24,7 m (mittel) und
 # 25,3 m (grob), gemessen bis 0,9 m über ihrem Fußpunkt, im Bett bis 0,9 m über der
-# Liegefläche (0,58 m). Danach das ganze Viertel mit allen
-# 30 Bewohnern und das Treppenhaus.
+# Liegefläche (0,58 m).
+#
+# Dazu die Übersicht und das Treppenhaus, zwei Ansichten aus `--messen`. Alle 30 Bewohner
+# sind in der Szene, aber nur wenige zu sehen: in der Übersicht die in den obersten
+# Geschossen, winzig und dunkel, im Treppenhaus fast niemand. Für den Wechsel taugen diese
+# beiden Bilder nicht, dort zählt die Zahl der Dreiecke.
 #
 # Worauf zu achten ist:
 # - Im Paar aus 7,9 und 8,1 m und in dem aus 24,7 und 25,3 m soll man den Wechsel nicht

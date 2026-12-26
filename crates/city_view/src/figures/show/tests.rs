@@ -156,9 +156,10 @@ fn inherited(world: &World, e: Entity) -> bool {
     }
 }
 
-/// Von jeder Figur sieht die Kamera nur eine ihrer Entfernungsstufen, und Schatten wirft nur die grobe
-/// Form am selben Skelett. Verbirgt der Schnitt das Stockwerk, bleibt am Tag der Schatten,
-/// im Arbeitslicht nichts. Ist jemand in der Außenwelt, ist auch sein Schatten weg.
+/// Von jeder Figur sieht die Kamera nur eine ihrer Entfernungsstufen, und Schatten wirft
+/// nur die grobe Form am selben Skelett. Verbirgt der Schnitt das Stockwerk, bleibt am Tag
+/// der Schatten, im Arbeitslicht nichts. Ist jemand in der Außenwelt, ist auch sein Schatten
+/// weg.
 #[test]
 fn schatten_wirft_nur_die_grobe_form() {
     // Schnell genug, dass jemand zur Arbeit fährt.

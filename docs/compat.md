@@ -620,8 +620,9 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ```
 
 Die Serie „Entfernungsstufen“ (`shots/figuren_stufen.txt`, 14 Bilder) zeigt eine Liegende,
-einen Sitzenden und eine Gehende knapp vor und hinter jeder Grenze, dazu das ganze Viertel
-mit allen Bewohnern und das Treppenhaus. Der Aufruf ist derselbe.
+einen Sitzenden und eine Gehende knapp vor und hinter jeder Grenze. Dazu kommen Übersicht und
+Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den obersten
+Geschossen. Der Aufruf ist derselbe.
 
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
 dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
