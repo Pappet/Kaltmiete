@@ -6,7 +6,7 @@
 //! Backstube“). Dazu kommen der Uhrtext und die Zähler „Außenwelt“ und
 //! „unterwegs“. Für animierte Figuren (Issue #210) nennt die Szene Geschlecht,
 //! Tätigkeit samt Zeiten und zurückgelegten Weg; welche Figur jemand bekommt,
-//! steht in [`figure`]. Kapseln brauchen davon nichts.
+//! steht in [`figure()`]. Kapseln brauchen davon nichts.
 //!
 //! - **Rein und ohne Zustand.** Gelesen wird wie im Monitor über
 //!   `AgentIndex` und `world.get` (`Location`, `CurrentTask`,
@@ -157,7 +157,7 @@ pub struct AgentVisual {
     /// Schläft: führt gerade eine Interaktion mit dem Tag `sleep` aus. Die
     /// Haltung taugt dafür nicht, ohne Navigation liegt niemand.
     pub asleep: bool,
-    /// Für die Wahl der [`figure`]; `None` ohne [`Identity`].
+    /// Für die Wahl der [`figure()`]; `None` ohne [`Identity`].
     pub gender: Option<Gender>,
     /// Was er gerade an Ort und Stelle tut. `None`, solange er geht: In LOD 0
     /// kann der Körper noch auf dem Weg zum Slot sein, wenn die Interaktion

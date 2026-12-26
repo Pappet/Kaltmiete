@@ -186,6 +186,15 @@ impl Seen {
         }
     }
 
+    /// Zwei Bilder desselben Ticks: prüft das erste und den Weg dazwischen.
+    fn compare(&mut self, mini: &Mini, sim: &SimWorld, max_step: f32) {
+        let [a, b] = [0.25, 0.75].map(|frac| mini.scene(sim, frac));
+        self.check(sim, &a, scene_time(sim.now(), 0.25));
+        for (v, w) in a.agents.iter().zip(&b.agents) {
+            self.walked_on_stairs += u32::from(follows(v, w, &a.clock, max_step));
+        }
+    }
+
     fn saw(&self, tag: &str, object: Option<&str>, slot: &str) -> bool {
         let key = (tag.to_owned(), object.map(str::to_owned), slot.to_owned());
         self.actions.contains(&key)
@@ -203,8 +212,8 @@ fn actions_follow_the_simulation() {
     sim.run_until(SimTime::at(1, 0, 0), true);
     let mut seen = Seen::default();
     while sim.now() < SimTime::at(2, 0, 0) {
-        let t = scene_time(sim.now(), 0.5);
-        seen.check(&sim, &mini.scene(&sim, 0.5), t);
+        // Die Linie in LOD 2 kennt kein Höchsttempo.
+        seen.compare(&mini, &sim, f32::INFINITY);
         sim.run_until(sim.now() + 7, true);
     }
     for (tag, object, slot) in [
@@ -225,6 +234,7 @@ fn actions_follow_the_simulation() {
         );
     }
     assert!(seen.walking > 1_000, "{}", seen.walking);
+    assert!(seen.walked_on_stairs > 100, "{}", seen.walked_on_stairs);
     assert_eq!(seen.arriving, 0, "in LOD 2 beginnt sie am Slot");
 }
 
@@ -243,11 +253,8 @@ fn walked_distance_matches_the_visible_way() {
     }
     let mut seen = Seen::default();
     while sim.now() < SimTime::at(1, 8, 0) {
-        let [a, b] = [0.25, 0.75].map(|frac| mini.scene(&sim, frac));
-        seen.check(&sim, &a, scene_time(sim.now(), 0.25));
-        for (v, w) in a.agents.iter().zip(&b.agents) {
-            seen.walked_on_stairs += u32::from(follows(v, w, &a.clock));
-        }
+        // Höchsttempo 120 mm je Tick, hier ein halber.
+        seen.compare(&mini, &sim, 0.061);
         sim.step();
     }
     assert!(seen.arriving > 1_000, "{}", seen.arriving);
@@ -258,7 +265,7 @@ fn walked_distance_matches_the_visible_way() {
 
 /// Vergleicht zwei Bilder desselben Ticks. `true`, wenn er dabei auf einer
 /// Treppe ging.
-fn follows(v: &AgentVisual, w: &AgentVisual, clock: &str) -> bool {
+fn follows(v: &AgentVisual, w: &AgentVisual, clock: &str, max_step: f32) -> bool {
     let flat = |a: Vec3, b: Vec3| (b.x - a.x).hypot(b.z - a.z);
     let way = flat(v.position, w.position);
     let what = format!("{} um {clock}", v.label);
@@ -267,8 +274,7 @@ fn follows(v: &AgentVisual, w: &AgentVisual, clock: &str) -> bool {
             // An einer Ecke ist die Luftlinie kürzer als der Weg, nie länger.
             let step = b - a;
             assert!(step >= way - 1e-3, "{what}: {step} statt {way}");
-            // Höchsttempo 120 mm je Tick, hier ein halber.
-            assert!(step <= 0.061, "{what}: {step}");
+            assert!(step <= max_step, "{what}: {step}");
             if v.yaw == w.yaw {
                 assert!((step - way).abs() < 1e-3, "{what}: {step} statt {way}");
             }
