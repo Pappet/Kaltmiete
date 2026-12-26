@@ -67,6 +67,7 @@ impl Plugin for InspectPlugin {
         // Bild, das er zeigt.
         app.insert_resource(self.0)
             .init_resource::<Occluders>()
+            .init_resource::<Figures>()
             .add_systems(
                 Update,
                 (select, show_field)
