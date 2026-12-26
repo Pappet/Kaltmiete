@@ -1,6 +1,7 @@
 # 0038 – Raum-Zeit-Skala
 
-- **Status:** angenommen, vorerst; mit Animationen noch einmal ansehen
+- **Status:** angenommen, vorerst; Gehtempo mit Animationen bestätigt (Peter,
+  2026-12-24, Notiz 0054)
 - **Datum:** 2026-12-22
 - **Phase:** 3 (M3, Aufgabe 3.10, Issue #125)
 - **Bezug:** 0034 (Brücke und Zeitfaktor), 0037 (Bewegung in LOD 0), 0039

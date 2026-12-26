@@ -57,7 +57,7 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder V / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
-| M | Möbel ein- und ausblenden (ab 3.1b) |
+| M | Möbel ein- und ausblenden (ab 3.1b), Modelle wie Kästen |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
 | G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
 
@@ -283,6 +283,8 @@ es keinen Punkt.
 Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
 und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
 Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
+Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und Beschriftungen
+halten sie trotzdem auf (vorläufig, Notiz 0055).
 
 **Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
 hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
@@ -451,8 +453,34 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   liegt und diese bekannt ist.
 - `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
-- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
-  zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.
+- **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
+  ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
+  Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
+  erkennt sicher nur die Zahl der Dreiecke (in `mini` 207932, Stand Notiz 0055). Für
+  **Türen** gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“. Die
+  ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
+- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
+  `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
+  Alle anderen Optionen lehnt `--messen` ab.
+- **Figuren:** Der Kopf nennt „Kapseln“ oder mit `--figuren`, wie viele der 11 Modelle
+  gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
+  Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
+  - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**, jede in
+    der Entfernungsstufe, in der sie gezeichnet wird.
+  - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
+    hinter dem Schnitt sind das keine. Feste Posen (Liegen immer,
+    alle anderen ab 20×) zählen nur in dem Bild, in dem
+    sie sich ändern.
+  - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
+  - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %.
+    Bevys Anteil ist eher zu hoch, denn was ihn aufhält, zählt mit.
+
+  Die Posenzeit ist nur ein Teil der Kosten. Es fehlt, was Bevy danach mit den Knochen
+  tut: Lagen weitergeben, Begrenzungen nachführen, Übergabe an die Grafikkarte. Was
+  Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, mit und ohne
+  `--figuren`.
+
+  Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -474,7 +502,27 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
 Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
-(Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
+(Notiz 0035) und erscheinen als **Modelle** (Notiz 0055), sobald die GLBs gebaut sind:
+
+```bash
+./scripts/build-assets.sh          # einmal, und nach jeder Änderung an einer .sculta-Quelle
+cargo run --release -p city_view   # nennt beim Start Modelle, die fehlen
+```
+
+- Gesucht wird in `assets/` im Workspace, sonst im Startordner; `--assets DIR` nennt
+  einen anderen Ordner. Gelesen wird nur beim Start.
+- `--kaesten` zeigt alle Möbel als Kästen und die alten einfarbigen Türblätter, auch in Aufnahmen, Serien und `--messen`.
+- Fehlt ein GLB oder ist es defekt, bleibt dieser Typ ein Kasten, und beim Start steht
+  im Terminal, welcher und warum. Weicht ein Modell mehr als 1 cm von der Grundfläche
+  ab, erscheint es trotzdem, mit Meldung; höher darf es sein.
+- Türblätter ebenso: Ohne GLB bleibt das einfarbige Blatt. Wohnungstüren haben einen
+  Spion, Läden und Haustüren Glas.
+- Schatten werfen vergröberte Formen der Modelle. Was dünner als 5 cm ist, wirft oft
+  keinen.
+- Bedienung, Fadenkreuz und Kollider rechnen weiter mit der Grundfläche: An der offenen
+  Dusche oder neben dem Fuß des Stehtischs stößt man an Luft.
+
+Der Kasten ist je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
 Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
 an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
 Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem
@@ -498,3 +546,84 @@ Treppenhaus A):
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/moebel.txt --out bilder/ --slots
 ```
+
+Die Serie „Möbelmodelle“ (`shots/modelle.txt`, 27 Bilder) zeigt jeden Typ von nahem,
+teils mit Bewohnern; mit `--kaesten` dieselben Blicke zum Vergleich:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view --features lod0-hook -- --headless --shots crates/city_view/shots/modelle.txt --out bilder/
+```
+
+Die Serie „Türen“ (`shots/tueren.txt`, 19 Bilder) zeigt jede Türart von beiden Seiten, zu
+und offen, dazu Läden, Haustür und Treppenhaus; der Aufruf ist derselbe.
+
+**Lavapipe** (Container, ausgelastet, 2026-12-24): Mit Modellen braucht ein Bild der
+Übersicht etwa 40 % mehr Rechenzeit als mit Kästen, im Treppenhaus 20 %. Für echte GPUs
+sagt das nichts.
+
+## `city_view`: Figuren der Bewohner (ab 3b)
+
+`--figuren` liest beim Start die Figuren aus `assets/figures/`, sagt im Terminal, was
+fehlt oder defekt ist, und zeigt die **Bewohner als Figur statt als Kapsel**, im Licht
+ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die Option liest der Start nichts und zeigt Kapseln.
+
+- **Bewegung** hängt vom Tempo ab (vorläufig, Frage an Peter):
+  - **1×:** Die Schritte passen zum Weg. Über 2,4 m/s laufen sie. Stehende atmen.
+  - **5×:** Die Beine sind langsamer als der Weg, die Füße rutschen.
+  - **ab 20×:** feste Posen. Wer geht, gleitet im Schritt erstarrt.
+  - **Pause:** Alles steht, auch wer gerade gleitet. Kapseln gleiten ohne `--figuren` in
+    der Pause wie bisher zu Ende.
+  - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Unterwegs ist es immer Gehen,
+    nie Laufen.
+- **Sitzen und Liegen:** Auf Sofa und Toilette sitzt die Figur, im Bett liegt sie auf der
+  Decke. Wie und wo, sagt Notiz 0054.
+  - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
+    so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
+  - Beim Hinsetzen, Hinlegen und Aufstehen gibt es noch keine eigene Bewegung: Bei 1× geht die
+    Haltung in 0,2 s in die andere über, sonst wechselt sie sofort.
+  - Wer ein Bett repariert, steht noch mitten darin.
+- **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
+  dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
+  22,5 m. In Aufnahmen zählt allein die Entfernung.
+- Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln, in jeder Entfernung
+  dieselbe.
+- Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
+  Sitz. In der Dusche steht sie auf dem Boden der Wanne.
+- **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
+  Bilds bleibt die letzte Pose, auch in seinem Schatten.
+- Namensschild und Fadenkreuz folgen der Figur: im Stehen mit den Maßen der Kapsel, im
+  Sitzen und Liegen dem Körper. Über Liegenden steht das Schild über der Körpermitte.
+- Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
+
+```bash
+cargo run --release -p city_view -- --figuren
+```
+
+- Erwartet werden je Outfit eine Datei (`man_casual.glb`, `woman_suit.glb` …, zusammen 11)
+  und je Geschlecht eine mit den Clips (`man_clips.glb`, `woman_clips.glb`). Sie entstehen
+  aus den Paketen in `assets/LICENSES.md` und liegen nicht im Repository.
+- Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
+  Fehlen die Clips, betrifft es alle dieses Geschlechts.
+- Fehlt in einer Datei nur eine der gröberen Stufen (`lod1`, `lod2`), gilt dafür die
+  nächstfeinere, und der Start nennt sie. Ohne `lod0` oder `shadow` ist die Datei defekt.
+- `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
+
+Die Serie „Figuren“ (`shots/figuren.txt`, 23 Bilder) zeigt sie nachts und am Tag, in
+hellen und dunklen Räumen und in der Sonne, dazu je einen Mann und eine Frau im Bett, in
+der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich einmal mit und einmal ohne
+`--figuren` aufnehmen, je in ein eigenes Verzeichnis:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
+```
+
+Die Serie „Entfernungsstufen“ (`shots/figuren_stufen.txt`, 14 Bilder) zeigt eine Liegende,
+einen Sitzenden und eine Gehende knapp vor und hinter jeder Grenze. Dazu kommen Übersicht und
+Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den obersten
+Geschossen. Der Aufruf ist derselbe.
+
+Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
+dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
+2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.

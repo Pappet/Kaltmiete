@@ -8,7 +8,9 @@
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--locks] [--licht tag|fest]
+//!           [--kaesten] [--figuren] [--assets DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
+//!           [--kaesten] [--figuren] [--assets DIR]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -57,6 +59,12 @@ pub struct Args {
     pub frames: u32,
     /// Content-Verzeichnis; sonst `content` neben dem Workspace.
     pub content: Option<PathBuf>,
+    /// Verzeichnis der Modelle; sonst `assets` neben dem Workspace.
+    pub assets: Option<PathBuf>,
+    /// Alle Möbel als Kästen (`--kaesten`), auch wenn ihre Modelle da sind.
+    pub boxes: bool,
+    /// Figuren statt Kapseln (`--figuren`), wo es eine gibt.
+    pub figures: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,
     /// Starttag, 1-basiert.
@@ -107,13 +115,16 @@ pub struct Measure {
 }
 
 /// Was neben `--messen` gilt; den Rest legen die Szenen fest.
-const MEASURE_OPTIONS: [&str; 6] = [
+const MEASURE_OPTIONS: [&str; 9] = [
     "--messen",
     "--messszene",
     "--messdatei",
     "--size",
     "--msaa",
     "--no-shadows",
+    "--kaesten",
+    "--figuren",
+    "--assets",
 ];
 
 impl Args {
@@ -173,6 +184,9 @@ impl Default for Args {
             shadows: true,
             frames: 3,
             content: None,
+            assets: None,
+            boxes: false,
+            figures: false,
             scenario: None,
             day: None,
             at: None,
@@ -200,8 +214,10 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--locks] [--licht tag|fest]\n\
-city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]";
+[--x1 20|24|30] [--locks] [--licht tag|fest] [--kaesten] [--figuren] \
+[--assets DIR]\n\
+city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] \
+[--figuren] [--assets DIR]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -289,6 +305,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     })?;
             }
             "--content" => out.content = Some(PathBuf::from(value("--content")?)),
+            "--assets" => out.assets = Some(PathBuf::from(value("--assets")?)),
+            "--kaesten" => out.boxes = true,
+            "--figuren" => out.figures = true,
             "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
             "--day" => {
                 let v = value("--day")?;
@@ -356,7 +375,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
             return Err(format!(
                 "--messen legt Zeit, Tempo, Kamera und Licht selbst fest; {other} gilt dort nicht \
-                 (nur --size, --msaa und --no-shadows)"
+                 (nur --size, --msaa, --no-shadows, --kaesten, --figuren und --assets)"
             ));
         }
         let size = seen.iter().any(|o| o == "--size");
@@ -486,6 +505,39 @@ mod tests {
         // Gelten auch mit einer Serie.
         let a = p(&["--headless", "--shots", "a.txt", "--slots"]).unwrap();
         assert!(a.slots);
+    }
+
+    /// Kästen statt Modelle gibt es im Fenster, in Aufnahmen und in der Messung.
+    #[test]
+    fn kaesten_und_assets() {
+        let a = p(&[]).unwrap();
+        assert!(!a.boxes && a.assets.is_none());
+        for more in [
+            &[][..],
+            &["--fp"],
+            &["--headless", "--shots", "a.txt"],
+            &["--messen", "5"],
+        ] {
+            let a = p(&[more, &["--kaesten", "--assets", "x"]].concat()).unwrap();
+            assert!(a.boxes);
+            assert_eq!(a.assets, Some(PathBuf::from("x")));
+        }
+        assert!(p(&["--assets"]).is_err());
+    }
+
+    /// Die Figuren sind vorerst aus; `--figuren` gilt im Fenster, in Aufnahmen und in der
+    /// Messung.
+    #[test]
+    fn figuren_nur_auf_wunsch() {
+        for more in [
+            &[][..],
+            &["--fp"],
+            &["--headless", "--shots", "a.txt"],
+            &["--messen", "5"],
+        ] {
+            assert!(!p(more).unwrap().figures);
+            assert!(p(&[more, &["--figuren"]].concat()).unwrap().figures);
+        }
     }
 
     /// `--info` ist ein Schalter der Aufnahmen; sonst hieße es, das Feld sei ohne

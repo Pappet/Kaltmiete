@@ -6,6 +6,7 @@
 Alles läuft in einer Kopie der Skripte, assets/ im Repository bleibt unberührt.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -189,13 +190,34 @@ class WithoutBlender(Workdir):
         self.assertEqual(plan.sole_problems("Idle_Loop", [0.0, 0.01, -0.0104]), [])
         self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, 0.011])), 1)
         self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, -0.011])), 1)
-        self.assertEqual(plan.sole_problems("Walk_Loop", [-0.03, 0.03]), [])
-        self.assertEqual(len(plan.sole_problems("Walk_Loop", [-0.031])), 1)
-        self.assertEqual(plan.sole_problems("Jog_Fwd_Loop", [0.0, 0.2]), [])
-        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [0.05, 0.2])), 1)
+        self.assertEqual(plan.sole_problems("Walk_Loop", [-0.04, 0.04]), [])
+        self.assertEqual(len(plan.sole_problems("Walk_Loop", [-0.041])), 1)
+        self.assertEqual(plan.sole_problems("Jog_Fwd_Loop", [-0.05, 0.2]), [])
+        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [-0.051, 0.2])), 1)
+        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [0.06, 0.2])), 1)
         self.assertEqual(plan.sole_problems("Sitting_Enter", [0.01, 0.03, 0.0]), [])
         self.assertEqual(len(plan.sole_problems("Sitting_Enter", [0.0, 0.0, 0.02])), 1)
         self.assertEqual(plan.sole_problems("LayToIdle", [-0.5]), [])
+        self.assertEqual(plan.sole_problems("Interact", [0.01, 0.03, 0.0]), [])
+        self.assertEqual(plan.sole_problems("Interact", [0.0, 0.0, 0.02]), ["Interact: Sohle am Anfang oder Ende +2,0 cm neben dem Boden, erlaubt 1 cm"])
+
+    def test_knien_braucht_ein_knie_am_boden(self):
+        clip = "Fixing_Kneeling"
+        self.assertEqual(plan.sole_problems(clip, [-0.03, 0.03], [0.05, -0.03]), [])
+        # Die Sohle allein sagt nichts: Auch wer steht, hat sie am Boden.
+        self.assertEqual(plan.sole_problems(clip, [0.0, 0.0], [0.0, 0.08]), [f"{clip}: Knie +8,0 cm neben dem Boden, erlaubt 5 cm"])
+        self.assertEqual(plan.sole_problems(clip, [0.04, 0.0], [0.04, 0.0]), [f"{clip}: Sohle +4,0 cm neben dem Boden, erlaubt 3 cm"])
+
+    def test_pflicht_clips_wie_im_leser(self):
+        """Fehlt ein Clip, ohne den die Ansicht die Datei ablehnt, muss schon der Bau scheitern."""
+        path = SCRIPTS.parent / "crates/city_view/src/figures/read.rs"
+        if not path.exists():
+            self.skipTest("die Ansicht liest noch keine Figuren")
+        reader = path.read_text()
+        names = re.search(r"pub const CLIPS: [^=]*= \[(.*?)\];", reader, re.S).group(1)
+        self.assertEqual(re.findall(r'"(\w+)"', names), list(plan.CLIPS))
+        self.assertFalse(set(plan.CLIPS) & set(plan.ACTIVITY_CLIPS))
+        self.assertLessEqual(set(plan.SEAMLESS), set(plan.ACTIVITY_CLIPS))
 
 
 class Pose:
@@ -270,6 +292,10 @@ class Pose:
         return np.einsum("vk,vkij,vj->vi", weight, joints[index], at)[:, :3]
 
 
+def length_of(pose, clip):
+    return pose.clips.extras["clip_s"][clip]
+
+
 @unittest.skipUnless(HAS_BPY, "ohne das Python-Paket bpy")
 class WithBpy(Workdir):
     @classmethod
@@ -287,6 +313,10 @@ class WithBpy(Workdir):
     def build(self, folder):
         return self.run_script("build-figures.sh", folder, BPY_PYTHON=sys.executable)
 
+    def hashes(self):
+        """Prüfsummen statt Bytes: Bei Megabytes sucht unittest sehr lange nach dem Unterschied."""
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.out.iterdir()}
+
     def test_bau(self):
         """Ein langer Ablauf, weil jeder Schritt auf dem Bau davor aufsetzt."""
         good = self.make("gut")
@@ -301,13 +331,16 @@ class WithBpy(Workdir):
         ):
             self.assertIn("\n  " + hint, first.stdout.split("\nHinweise")[1])
         self.assertIn("Leuchten 0,040: Trousers", first.stdout)
-        files = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertNotIn("fehlen", first.stdout)
+        self.assertNotIn("auseinander", first.stdout)
+        self.assertRegex(first.stdout, r"\nUAL2_Standard\.glb: .*Consume")
+        files = self.hashes()
         self.assertEqual(sorted(files), sorted([*(f"{n}.glb" for n in FIGURES), "man_clips.glb", "woman_clips.glb", "masse.txt"]))
 
         with self.subTest("zweiter Lauf"):
             second = self.build(good)
             self.assertIn("Maße wie beim vorigen Bau.", second.stdout)
-            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+            self.assertEqual(files, self.hashes())
 
         with self.subTest("Schrittlänge"):
             for sex, factor in (("man", 1.05), ("woman", 1.15)):
@@ -317,6 +350,8 @@ class WithBpy(Workdir):
                 self.assertAlmostEqual(rig["stride_m"]["Walk_Loop"], 1.30 * factor, 2)
                 self.assertAlmostEqual(rig["stride_m"]["Jog_Fwd_Loop"], 3.0 * factor, 2)
                 self.assertAlmostEqual(rig["clip_s"]["Sitting_Exit"], 31 / 30, 3)
+                self.assertAlmostEqual(rig["clip_s"]["Consume"], 45 / 30, 3)
+                self.assertEqual(set(rig["clip_s"]), set(plan.ALL_CLIPS))
 
         with self.subTest("Farben, Seiten und Blick"):
             self.check_colors(good)
@@ -345,18 +380,25 @@ class WithBpy(Workdir):
                 self.assertIn("\n  " + text, bad.stdout)
             hints, errors = bad.stdout.split("\nFehler:\n")
             self.assert_soles(errors, "man_worker", {"Idle_Loop": -2.0, "Sitting_Idle_Loop": -2.0, "Sitting_Enter": -2.0, "Sitting_Exit": -2.0})
+            self.assert_soles(self.soles_only(hints), "man_worker", {clip: -2.0 for clip in plan.ACTIVITY_CLIPS if clip != "Fixing_Kneeling"})
             self.assertIn("woman_worker: Materialien", hints)
             for name in ("man_casual:", "woman_casual:", "woman_worker:"):
                 self.assertNotIn(name, errors)
         with self.subTest("weitere Fehler"):
-            bad = self.build(self.make("schlecht-2", "einsinken", "verdreht", "bunt", "farben", "wurzel"))
+            bad = self.build(self.make("schlecht-2", "einsinken", "naht", "verdreht", "bunt", "farben", "wurzel"))
             self.assertEqual(bad.returncode, 1)
-            errors = bad.stdout.split("\nFehler:\n")[1]
+            hints, errors = bad.stdout.split("\nFehler:\n")
             # Jeder Clip mit Grenze sinkt in einem einzigen Bild ein, und jeder fällt auf.
             # Tiefe wie SINK in make_packs.py, mal Beinfaktor.
             soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Jog_Fwd_Loop": 5, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
+            extra = {"Fixing_Kneeling": 5, "Consume": 4, "Interact": 2, "PickUp_Table": 4}
+            extra |= {"Idle_FoldArms_Loop": 2, "Idle_TalkingPhone_Loop": 2, "Idle_Talking_Loop": 2}
             for name in ("man_casual", "man_punk"):
                 self.assert_soles(errors, name, {clip: -1.05 * cm for clip, cm in soles.items()})
+                self.assert_soles(self.soles_only(hints), name, {clip: -1.05 * cm for clip, cm in extra.items()})
+            hints = [line for line in hints.splitlines() if "auseinander" in line]
+            self.assertEqual(len(hints), 2, "je Geschlecht einmal")
+            self.assertRegex(hints[0], r"man_casual: Idle_Talking_Loop: Ende und Anfang liegen \d+,\d cm auseinander")
             for text in (
                 "man_suit: andere Ruhepose als das erste Outfit, am meisten bei Chest: 0,0 cm, 5,0°",
                 "man_farmer: 17 Farben, erlaubt sind 16",
@@ -368,13 +410,38 @@ class WithBpy(Workdir):
             bad = self.build(self.make("ohne-clip", "clip"))
             self.assertEqual(bad.returncode, 1)
             self.assertIn("Clips: Clips fehlen: Sitting_Exit", bad.stdout)
+            self.assertNotIn("für Tätigkeiten fehlen", bad.stdout)
         with self.subTest("nach Fehlern liegt noch der alte Stand"):
-            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+            self.assertEqual(files, self.hashes())
 
         with self.subTest("andere Maße fallen auf"):
             report = self.out / "masse.txt"
             report.write_text(report.read_text().replace("Knochen 61", "Knochen 60", 1))
             self.assertIn("Maße anders als beim vorigen Bau", self.build(good).stdout)
+
+        with self.subTest("Knien im Stehen"):
+            done = self.build(self.make("stehknien", "stehknien"))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            lines = self.soles_only(done.stdout, "Knie").splitlines()
+            self.assertEqual(len(lines), len(FIGURES), lines)
+            for line in lines:
+                self.assertRegex(line, r"Fixing_Kneeling: Knie \+\d+,\d cm neben dem Boden, erlaubt 5 cm")
+
+        with self.subTest("ohne eine Geste wird trotzdem gebaut"):
+            done = self.build(self.make("ohne-geste", "ohne-geste"))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            hint = "Clips: für Tätigkeiten fehlen Consume, dabei stehen die Figuren nur. In den Paketen: "
+            line = next(line for line in done.stdout.splitlines() if hint in line)
+            self.assertIn("PickUp_Table", line)
+            self.assertIn("Idle_FoldArms_Loop", line)
+            clips = Pose.of(self.out, "man_casual").clips
+            self.assertEqual({a["name"] for a in clips.json["animations"]}, set(plan.ALL_CLIPS) - {"Consume"})
+            self.assertEqual(set(clips.extras["clip_s"]), set(plan.ALL_CLIPS) - {"Consume"})
+
+    @staticmethod
+    def soles_only(text, part="Sohle"):
+        """Nur die Zeilen über Sohlen oder Knie neben dem Boden."""
+        return "\n".join(line for line in text.splitlines() if re.match(rf"  \w+: \w+: {part}\b.* neben dem Boden", line))
 
     def assert_soles(self, errors, name, want):
         """Genau diese Clips verfehlen den Boden, auf 2 mm so weit wie eingebaut."""
@@ -411,7 +478,7 @@ class WithBpy(Workdir):
         # Farmer steht in Zentimetern im Paket, Casual ist die Vorlage der Clips.
         for name in ("man_casual", "man_farmer", "woman_punk"):
             pose = Pose.of(self.out, name)
-            for clip, time in (("Idle_Loop", 0.5), ("Walk_Loop", 0.4), ("Walk_Loop", 1.1), ("Sitting_Idle_Loop", 0.3), ("Sitting_Exit", 1.0)):
+            for clip, time in (("Idle_Loop", 0.5), ("Walk_Loop", 0.4), ("Walk_Loop", 1.1), ("Sitting_Idle_Loop", 0.3), ("Sitting_Exit", 1.0), ("Fixing_Kneeling", 0.5), ("Interact", 0.4)):
                 self.assertAlmostEqual(pose.points(clip, time)[:, 1].min(), 0, 2, f"{name} {clip}")
             stand, sit, lie = pose.world("Idle_Loop", 0), pose.world("Sitting_Idle_Loop", 0), pose.world("LayToIdle", 0)
             self.assertGreater(sit["Hips"][2, 3], 0.25, "Gesäß geht beim Sitzen nach hinten (+Z)")
@@ -422,7 +489,17 @@ class WithBpy(Workdir):
             # Der Fuß am Boden zieht nach hinten, also +Z.
             early, late = pose.world("Walk_Loop", 0.1), pose.world("Walk_Loop", 0.5)
             self.assertGreater(late["Foot.L"][2, 3], early["Foot.L"][2, 3] + 0.3)
-            for clip in plan.CLIPS:
+            kneel = pose.world("Fixing_Kneeling", 0.5)
+            self.assertLess(kneel["LowerLeg.L"][1, 3], 0.08, "Das linke Knie liegt am Boden")
+            self.assertGreater(kneel["LowerLeg.R"][1, 3], 0.35, "das rechte ist aufgestellt")
+            self.assertGreater(kneel["Foot.L"][2, 3], kneel["LowerLeg.L"][2, 3] + 0.3, "Der Unterschenkel zeigt nach hinten")
+            self.assertGreater(kneel["Head"][1, 3] - kneel["Hips"][1, 3], 0.5, "Der Oberkörper bleibt aufrecht")
+            # Gesten beginnen und enden im Stehen und heben dazwischen nur den rechten Arm.
+            for clip, middle in (("Interact", 12), ("Consume", 22), ("PickUp_Table", 14)):
+                ends = [pose.world(clip, t)["Wrist.R"] for t in (0, length_of(pose, clip))]
+                np.testing.assert_allclose(ends[0], ends[1], atol=2e-3, err_msg=clip)
+                self.assertGreater(abs(pose.world(clip, middle / 30)["Wrist.R"][1, 3] - ends[0][1, 3]), 0.2, clip)
+            for clip in plan.ALL_CLIPS:
                 self.assertTrue(np.isfinite(pose.points(clip, 0.2, "shadow")).all())
 
     def check_joints(self, packs):
@@ -439,6 +516,7 @@ class WithBpy(Workdir):
             pose = Pose(path, path)
             library |= {a["name"]: pose for a in pose.clips.json["animations"]}
         moments = [("Idle_Loop", 0), ("Jog_Fwd_Loop", 5), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
+        moments += [("Fixing_Kneeling", 12), ("Consume", 20), ("PickUp_Table", 10), ("Idle_TalkingPhone_Loop", 5)]
         moments += [("Walk_Loop", f) for f in range(0, 41, 2)]
         unit = lambda v: v / np.linalg.norm(v)  # noqa: E731
         most_roll = 0

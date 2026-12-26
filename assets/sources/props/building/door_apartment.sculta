@@ -1,6 +1,8 @@
 # Altbau-Wohnungstür (props/building/door_apartment.glb)
 # Kaltmiete Basic Asset – Klassisches Türblatt mit Kassetten und Spion (0,90×0,04×2,05 m exakt), Boden bei z = 0.
-# Nur Türblatt ohne Rahmen, mittig um x = 0. Klinken ragen beidseitig über die Tiefe hinaus.
+# Nur Türblatt ohne Rahmen, mittig um x = 0.
+# Klinken ragen beidseitig 3 cm über die Tiefe hinaus: Offen bleibt das Blatt damit in dem
+# Feld vor der Tür, das frei von Möbeln ist (0,5 m neben der Mitte).
 # Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn sitzt die Klinke rechts (+X).
 
 w = 0.90
@@ -25,8 +27,9 @@ _panel_top_b = box(0.46, 0.008, 0.74, z0=1.01) | move(0,  d/2 - 0.008, 0) | beve
 _panel_bot_f = box(0.46, 0.008, 0.46, z0=0.27) | move(0, -d/2 + 0.008, 0) | bevel(all, 0.002, segs=1)
 _panel_bot_b = box(0.46, 0.008, 0.46, z0=0.27) | move(0,  d/2 - 0.008, 0) | bevel(all, 0.002, segs=1)
 
+# Braun gebeizt, damit sie sich im Treppenhaus von Wand und Zarge abhebt
 door_leaf = union([_leaf_cut, _panel_top_f, _panel_top_b, _panel_bot_f, _panel_bot_b])
-  | mat("door_cream", color=(0.88, 0.87, 0.84), roughness=0.46)
+  | mat("door_stained", color=(0.52, 0.34, 0.20), roughness=0.46)
 
 # Beschläge in gealtertem Messing: Langschilder, Drücker rechts (+X) und Spion-Ring
 hx = 0.375
@@ -36,19 +39,19 @@ def handle_side(sign) = union([
     # Langschild
     box(0.044, 0.006, 0.22, at=(hx, sign * (d/2 + 0.002), hz - 0.02)) | bevel(vertical, 0.0025, segs=1),
     # Spindel / Hals
-    cyl(0.010, 0.046, segs=12, axis=y, at=(hx, sign * (d/2 + 0.024), hz)),
+    cyl(0.010, 0.022, segs=6, axis=y, at=(hx, sign * (d/2 + 0.013), hz)),
     # Türdrücker zeigt zur Türmitte (-X)
-    box(0.118, 0.018, 0.018, at=(hx - 0.052, sign * (d/2 + 0.050), hz)) | bevel(all, 0.005, segs=1),
+    box(0.118, 0.014, 0.018, at=(hx - 0.052, sign * (d/2 + 0.023), hz)) | bevel(all, 0.005, segs=1),
 ])
 
 # Spion mittig im oberen Bereich (Ring auf beiden Seiten)
-_peep_f = cyl(0.014, 0.010, segs=14, axis=y, at=(0, -d/2 - 0.002, 1.56))
-_peep_b = cyl(0.012, 0.010, segs=14, axis=y, at=(0,  d/2 + 0.002, 1.56))
+_peep_f = cyl(0.014, 0.010, segs=10, axis=y, at=(0, -d/2 - 0.002, 1.56))
+_peep_b = cyl(0.012, 0.010, segs=8, axis=y, at=(0,  d/2 + 0.002, 1.56))
 
 hardware = union([handle_side(-1), handle_side(1), _peep_f, _peep_b])
   | smooth(35)
   | mat("brass_aged", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
 
 # Dunkle Glaslinse im Spion
-peep_lens = cyl(0.008, 0.004, segs=12, axis=y, at=(0, -d/2 - 0.007, 1.56))
+peep_lens = cyl(0.008, 0.004, segs=8, axis=y, at=(0, -d/2 - 0.007, 1.56))
   | mat("lens_dark", color=(0.08, 0.10, 0.12), metallic=0.20, roughness=0.12)

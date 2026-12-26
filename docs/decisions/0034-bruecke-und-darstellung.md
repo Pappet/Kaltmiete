@@ -230,6 +230,44 @@ steht in Notiz 0044. Die Simulation liest sie nicht.
   Notiz 0039: Mit den neuen Wegkosten steht er um 03:49 auf und geht um
   04:50 los, ab 03:30 also nach etwa 20 s bzw. 80 s.)
 
+## Nachtrag: Figuren statt Kapseln (#210, 2026-12-26)
+
+Mit `--figuren` sieht man die Bewohner als Figur. Ohne die Option ändert sich nichts.
+
+- **Die Kapsel bleibt für alle bestehen.** Hat jemand eine Figur, ist sie nur unsichtbar;
+  immer ist genau eine von beiden gemeint, auch hinter dem Schnitt. Fehlt eine Figur oder
+  die freie Spalte in der Lichttextur, bleibt die Kapsel genau dort, wo sie ohne die Option
+  steht.
+- **Schild und Fadenkreuz folgen dem, was man sieht.** Eine stehende Figur hat die Maße der
+  Kapsel, auf der Höhe ihres Platzes. Im Sitzen und Liegen misst die Ansicht beim Start je
+  Outfit von den Füßen bis zum Kopf, im ersten Bild des Clips. Über Liegenden steht das
+  Schild über der Körpermitte.
+- **Haltung:** Jede Figur entsteht im ersten Bild von `Idle_Loop`. Danach bewegt sie sich
+  mit ihrem Bewohner (Notiz 0054).
+- **In der Pause ruht auch das Gleiten**, aber nur mit Figuren. Sonst rutschte jemand mit
+  stehenden Beinen weiter. Kapseln gleiten wie bisher zu Ende.
+- **Die Begrenzung einer Figur folgt ihrem Skelett.** Sonst gälte die Lage, in der das
+  Mesh gebaut ist, und die Figur verschwände am Bildrand zu früh.
+- **Den Schatten wirft eine grobe Form** am selben Skelett, nicht die Figur selbst, wie bei
+  den Möbeln (Notiz 0055). Die Kamera sieht sie nicht. Sie hat rund 600 Dreiecke statt
+  der vollen Stufe, und die Schattenkarte zeichnet sie in bis zu zwei Stufen. Im
+  Tageslicht weichen die Bilder um höchstens 10 von 255 ab, am Rand des Schattens und an
+  der Grenze zwischen Licht und Schatten auf der Figur (Lavapipe, Kunstfiguren).
+- **Auch wen der Schnitt verbirgt, der wirft am Tag Schatten**, wie die verborgenen Wände
+  und Decken um ihn (Notiz 0044). Bei verborgenen Kapseln und Möbeln ist das nicht so.
+  Vorläufig, siehe Frage 2.
+- **Weiter weg genügen gröbere Formen** aus derselben Datei. Dabei wechselt nur das Mesh
+  (Notiz 0054, Entfernungsstufen).
+- Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
+
+**Vorläufig, Fragen an Peter:**
+
+1. Die Farbe der Rolle fällt am Körper weg. Empfehlung: so lassen. Die Kapsel zeigt sie
+   weiter, und bei Bedarf käme ein Farbpunkt ans Schild.
+2. Sollen Figuren am Tag auch dann Schatten werfen, wenn der Schnitt sie verbirgt?
+   Empfehlung: ja, wie bei Wänden und Decken. Es kostet Schattendreiecke auch für
+   verborgene Stockwerke. In sechs Probebildern mit Schnitt war kein Unterschied zu sehen.
+
 ## Folgen
 
 - Die Simulation bleibt unverändert; Hashes und Snapshots sind gleich.

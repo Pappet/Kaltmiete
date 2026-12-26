@@ -1,0 +1,52 @@
+# Aufnahmeserie „Möbelmodelle“ (#207, Notiz 0055): jeder Typ mit Modell von nahem.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Vorher `./scripts/build-assets.sh`, sonst
+# stehen Kästen da. Zum Vergleich:
+#
+#   city_view --headless --shots crates/city_view/shots/modelle.txt --out MODELLE
+#   city_view --headless --shots crates/city_view/shots/modelle.txt --out KAESTEN --kaesten
+#
+# mit einem Build mit `--features lod0-hook`; `--licht tag` zeigt das Licht der Uhr.
+# Peter Schwarz (Wohnung A5, Haus A, 2. OG) duscht um 04:00, Tobias Becker (B4, 2. OG)
+# sitzt um 03:54 auf der Toilette, Mustafa Ferrari (A6, 2. OG) sieht
+# um 09:00 fern, Ayşe (A3, 1. OG) ruht auf dem Sofa aus.
+#
+# Spalten wie in m3.txt.
+
+licht fest
+
+lod0 Peter_Schwarz
+lod0 Petra_Schwarz
+lod0 Florian_Schwarz
+lod0 Elif_Schwarz
+lod0 Tobias_Becker
+lod0 Mustafa_Ferrari
+lod0 Ayşe
+
+2 03:30     2.5,13.5,-1.5,0,-80         2     modelle_01_schlafzimmer.png      # vier Betten, Schlafende
+2 03:30     fp:2.6,6,-0.7,25,-20      alle  modelle_02_fp_schlafzimmer.png
+2 04:00     fp:6.6,6,-1.4,15,-18      alle  modelle_03_fp_bad_dusche.png     # Peter duscht
+2 03:54     fp:34.6,6,-1.3,-38,-22    alle  modelle_04_fp_bad_toilette.png   # Tobias sitzt (Haus B)
+2 04:40     fp:3.8,6,-6.2,62,-14      alle  modelle_05_fp_wohnzimmer.png     # Sofa, Fernseher
+2 04:40     fp:4.6,6,-8.0,-45,-12     alle  modelle_06_fp_kueche.png         # Herd, Kühlschrank
+2 04:40     fp:3.0,6,-8.5,40,-18      alle  modelle_07_fp_waschbecken.png
+2 04:40     fp:5.4,6,-8.0,180,-20     alle  modelle_08_fp_heizkoerper.png
+2 05:00     fp:11.2,0,17.0,-10,-5     alle  modelle_09_fp_backstube.png      # zwei Öfen
+2 07:05     4.0,10.5,16.5,0,-89       0     modelle_10_baeckerei_oben.png
+2 07:05     fp:3.4,0,15.0,180,-10     alle  modelle_11_fp_baeckerei.png      # Theken
+2 07:05     fp:2.8,0,19.2,8,-22       alle  modelle_27_fp_kasse.png          # Bildschirm zum Personal
+2 07:05     fp:3.4,0,15.5,90,-5       alle  modelle_12_fp_brotregal.png
+2 07:05     fp:5.0,0,15.6,-50,-10     alle  modelle_13_fp_stehtisch.png
+2 07:05     18.5,10.0,16.0,0,-89      0     modelle_14_kiosk_oben.png
+2 07:05     fp:18.5,0,14.2,180,-8     alle  modelle_15_fp_kiosk.png          # Theken
+2 07:05     fp:18.6,0,16.4,-40,-8     alle  modelle_16_fp_kioskregal.png
+2 07:05     fp:36.5,0,16.0,25,-18     alle  modelle_17_fp_tafel.png
+2 07:05     60,8,1.5,180,-34          alle  modelle_18_haltestelle.png
+2 07:05     fp:62.0,0,6.5,165,0       alle  modelle_19_fp_haltestelle.png
+2 07:05     haus_a                    2     modelle_20_haus_a.png
+2 07:05     uebersicht                alle  modelle_21_uebersicht.png
+2 09:00     fp:17.5,6,-6.2,52,-16     alle  modelle_22_fp_fernsehen.png     # Mustafa
+2 09:00     fp:3.2,3,-7.6,121,-18     alle  modelle_25_fp_sofa.png           # Ayşe ruht aus
+2 09:00     fp:18.4,0,21.2,-65,-12    alle  modelle_26_fp_personaltisch.png  # Kiosk-Lager
+2 12:00     fp:3.4,0,15.0,180,-10     alle  modelle_23_fp_baeckerei_mittag.png
+2 12:00     uebersicht                alle  modelle_24_uebersicht_mittag.png

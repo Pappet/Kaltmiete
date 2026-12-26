@@ -1,0 +1,231 @@
+//! Wo eine Figur steht, sitzt oder liegt, wenn der Slot allein es nicht sagt.
+//!
+//! Die Simulation behält ihre Slots; der Slot des Sofas liegt im Polster, der der Toilette
+//! weit vor dem Becken. Die Tabelle [`SEATS`] sagt je Objekttyp und Slot, wohin die Figur
+//! gehört, gegenüber der Mitte des Möbels. Es blickt jeder wie sein Slot.
+//!
+//! Die Werte sind an den Modellen gemessen; `tests::masse_der_modelle` prüft sie an den
+//! GLBs, wenn sie gebaut sind. Die oberste Fläche am Slot-Punkt
+//! ([`crate::models::ModelSet::surface`]) taugt nicht: Beim Sofa ist das die Fuge zwischen
+//! den Kissen, vor der Toilette liegt dort nichts.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+use city_core::PlaceId;
+use city_graybox::coords::{meters_to_mm, mm_to_meters};
+use city_graybox::{Furnishing, Placement, SlotPlacement};
+use city_scene::{AgentVisual, Posture, VisualState};
+
+use crate::glide::HOLD_TICKS;
+use crate::models::{origin, turn};
+
+/// So weit steht der Fußpunkt beim Sitzen vor der Hüfte (Meter), bei der Beinlänge der
+/// Clip-Bibliothek. Aus dem Spike: 0,25 m vor der Mitte des Stuhls, mal Beinfaktor.
+const HIPS_TO_FOOT: f32 = 0.25;
+
+/// Haltung einer Figur an ihrem Platz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stance {
+    Stand,
+    Sit,
+    Lie,
+}
+
+/// Platz an einem Möbel. Längen in Metern.
+#[derive(Debug, PartialEq)]
+struct Seat {
+    object: &'static str,
+    slot: &'static str,
+    /// Nur für diese Tätigkeit: Wer das Bett repariert, nutzt denselben Slot und liegt
+    /// nicht.
+    tag: &'static str,
+    stance: Stance,
+    /// Punkt vor der Mitte des Möbels: beim Sitzen die Hüfte, sonst der Ursprung der Figur.
+    /// Ohne gilt der Slot.
+    ahead: Option<f32>,
+    /// Höhe des Ursprungs der Figur über dem Boden, mit Modell und als Kasten.
+    height: [f32; 2],
+}
+
+/// Alle Plätze. `tests::jeder_platz_steht_in_der_tabelle` hält sie mit dem Content zusammen.
+const SEATS: [Seat; 5] = [
+    // Die Sitzfläche reicht bis 0,40 vor die Mitte und liegt 0,445 hoch.
+    Seat {
+        object: "sofa",
+        slot: "sit",
+        tag: "sit_relax",
+        stance: Stance::Sit,
+        ahead: Some(0.20),
+        height: [0.0, 0.0],
+    },
+    // Das Becken reicht bis 0,30 vor die Mitte, die Brille liegt 0,436 hoch.
+    Seat {
+        object: "toilet",
+        slot: "use",
+        tag: "toilet_sit",
+        stance: Stance::Sit,
+        ahead: Some(0.13),
+        height: [0.0, 0.0],
+    },
+    // Wie im Spike. Die Decke liegt 0,51 hoch, das Kissen 0,58. Der Kasten ist so hoch wie
+    // das Kopfteil.
+    Seat {
+        object: "bed",
+        slot: "sleep",
+        tag: "sleep_lie",
+        stance: Stance::Lie,
+        ahead: Some(0.15),
+        height: [0.58, 0.92],
+    },
+    // Auf dem Boden der Wanne.
+    Seat {
+        object: "shower",
+        slot: "use",
+        tag: "shower_stand",
+        stance: Stance::Stand,
+        ahead: None,
+        height: [0.07, 0.0],
+    },
+    // Der Slot liegt 1,8 m vor dem Fernseher frei im Raum, dort gibt es keinen Sitz.
+    // Vorläufig, Frage an Peter: stehend fernsehen, bis das Sofa gegenüber steht.
+    Seat {
+        object: "tv",
+        slot: "watch",
+        tag: "sit_watch",
+        stance: Stance::Stand,
+        ahead: None,
+        height: [0.0, 0.0],
+    },
+];
+
+/// Ein Platz in der Welt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    seat: &'static Seat,
+    /// [`Seat::ahead`] am Boden.
+    base: Vec3,
+    /// Nach vorn, waagerecht.
+    forward: Vec3,
+    /// Blick des Slots in Grad wie `AgentVisual::yaw`.
+    yaw: f32,
+    height: f32,
+}
+
+impl Spot {
+    pub fn stance(&self) -> Stance {
+        self.seat.stance
+    }
+
+    /// Ursprung der Figur am Boden. `leg_factor` ist ihre Beinlänge gegenüber der
+    /// Clip-Bibliothek ([`super::read::Measures`]).
+    pub fn foot(&self, leg_factor: f32) -> Vec3 {
+        match self.seat.stance {
+            Stance::Sit => self.base + self.forward * (HIPS_TO_FOOT * leg_factor),
+            Stance::Stand | Stance::Lie => self.base,
+        }
+    }
+
+    /// Um so viel höher als der Boden steht die Figur, sobald sie die Haltung einnimmt.
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+}
+
+/// Wo ein Bewohner in diesem Bild ist, zugleich die Erinnerung für das nächste.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    /// Fußpunkt aus der Szene (mm).
+    at: [i32; 3],
+    place: PlaceId,
+    posture: Posture,
+    /// Seit wann er keinen Task hat (Ticks).
+    idle_since: Option<f64>,
+    pub spot: Option<Spot>,
+}
+
+impl Seen {
+    /// Rückt den Bewohner in der Szene an seinen Platz. Die Höhe des Bodens bleibt, auf den
+    /// Platz hebt ihn erst die Pose ([`super::pose::Pose::lift`]).
+    pub fn apply(&self, v: &mut AgentVisual, leg_factor: f32) {
+        if let Some(spot) = &self.spot {
+            let foot = spot.foot(leg_factor);
+            (v.position.x, v.position.z) = (foot.x, foot.z);
+            (v.yaw, v.posture) = (spot.yaw, self.posture);
+        }
+    }
+}
+
+/// Alle Plätze eines Viertels nach dem Weltpunkt ihres Slots (mm).
+#[derive(Clone, Debug, Default)]
+pub struct Spots(BTreeMap<[i32; 3], Spot>);
+
+impl Spots {
+    /// `modelled` sagt, ob ein Möbel als Modell erscheint oder als Kasten
+    /// ([`crate::models::ModelSet::has`]).
+    pub fn new(furnishing: &Furnishing, modelled: impl Fn(&Placement) -> bool) -> Self {
+        let slots = furnishing.placements.iter();
+        let slots = slots.flat_map(|p| p.slots.iter().map(move |s| (p, s)));
+        let spot = |(p, s): (&Placement, &SlotPlacement)| {
+            let of = |seat: &&Seat| seat.object == p.object_type && seat.slot == s.slot;
+            let seat = SEATS.iter().find(of)?;
+            let forward = turn(p.pose.rot, Vec3::Z);
+            let base = match seat.ahead {
+                Some(ahead) => origin(p) + forward * ahead,
+                None => s.point_mm.map(mm_to_meters).into(),
+            };
+            let height = seat.height[usize::from(!modelled(p))];
+            let spot = Spot {
+                seat,
+                base,
+                forward,
+                yaw: s.yaw_cdeg as f32 / 100.0,
+                height,
+            };
+            Some((s.point_mm, spot))
+        };
+        Self(slots.filter_map(spot).collect())
+    }
+
+    /// Platz eines Bewohners in der Szene zur Zeit `t` (Ticks), bevor [`crate::glide`] sie
+    /// glättet. `last` ist der aus dem letzten Bild, in Aufnahmen `None`. Unterwegs und an
+    /// allen anderen Slots gibt es keinen.
+    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, t: f64) -> Seen {
+        let idle = v.state == VisualState::Idle;
+        let idle_since = idle.then(|| last.and_then(|l| l.idle_since).unwrap_or(t));
+        // Zwischen zwei Aufgaben fehlt der Task einen Tick lang, und in LOD 2 springt die
+        // Szene dafür zum Standpunkt. So lange bleibt er, wie er war.
+        if let Some(last) = last
+            && idle_since.is_some_and(|since| t < since + HOLD_TICKS)
+            && last.place == v.place
+        {
+            return Seen {
+                idle_since,
+                ..*last
+            };
+        }
+        let at = [v.position.x, v.position.y, v.position.z];
+        let at = at.map(|m| meters_to_mm(f64::from(m)));
+        let here = self.0.get(&at).filter(|_| v.walked.is_none()).copied();
+        let spot = match (&v.action, last) {
+            (Some(action), _) => here.filter(|s| s.seat.tag == action.tag),
+            // In LOD 0 bleibt er danach am Slot. Wer das Bett repariert hat, liegt dann
+            // trotzdem nicht darin.
+            (None, Some(last)) if last.at == at => last.spot.filter(|_| here.is_some()),
+            (None, _) => here.filter(|_| v.posture != Posture::Standing),
+        };
+        Seen {
+            at,
+            place: v.place,
+            posture: match spot.map(|s| s.stance()) {
+                Some(Stance::Stand) => Posture::Standing,
+                _ => v.posture,
+            },
+            idle_since,
+            spot,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

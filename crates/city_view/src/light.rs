@@ -29,6 +29,8 @@ use city_graybox::lit::{Facing, LitFace};
 
 use crate::graybox::{self, Cuboid};
 
+pub mod figure;
+
 /// Farbe des Umgebungslichts.
 pub const AMBIENT_COLOR: Color = Color::srgb(0.85, 0.90, 1.0);
 /// Stärke des Umgebungslichts.
@@ -42,6 +44,11 @@ pub const TEXEL_BRIGHTNESS: f32 = 900.0;
 const BODY_ROWS: u32 = 16;
 /// Zeilen der Textur.
 const ROWS: u32 = Facing::ALL.len() as u32 + BODY_ROWS;
+
+/// Zeile im Verlauf für runde Körper, von 0 (oben) an; `height` läuft von 0 (unten) bis 1.
+fn body_row(height: f32) -> f32 {
+    (1.0 - height.clamp(0.0, 1.0)) * (BODY_ROWS - 1) as f32
+}
 
 /// Licht je Seite eines Quaders: der Raum und die Richtung, in die sie blickt.
 pub type Sides = [Option<(Option<PlaceId>, Facing)>; 6];
@@ -109,11 +116,26 @@ impl LightMap {
     }
 
     /// Stelle im Verlauf für runde Körper; `height` läuft von 0 (unten) bis 1.
-    fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
+    pub(crate) fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
         let [u, _] = self.uv(place, Facing::Up);
-        let last = (BODY_ROWS - 1) as f32;
-        let row = Facing::ALL.len() as f32 + (1.0 - height.clamp(0.0, 1.0)) * last;
+        let row = Facing::ALL.len() as f32 + body_row(height);
         [u, (row + 0.5) / ROWS as f32]
+    }
+
+    /// Farben des Verlaufs für runde Körper, von oben nach unten.
+    fn body_light(
+        &self,
+        images: &Assets<Image>,
+        place: Option<PlaceId>,
+    ) -> Option<[[u8; 4]; BODY_ROWS as usize]> {
+        let image = images.get(&self.image)?;
+        let (column, first) = (self.column(place), Facing::ALL.len() as u32);
+        let mut out = [[0; 4]; BODY_ROWS as usize];
+        for (texel, row) in out.iter_mut().zip(first..) {
+            let bytes = image.pixel_bytes(UVec3::new(column, row, 0)).ok()?;
+            *texel = bytes.try_into().ok()?;
+        }
+        Some(out)
     }
 
     /// Schreibt alle Texel neu: `light` nennt das Licht je Raum (`None` =
@@ -232,12 +254,12 @@ impl LightMap {
     }
 }
 
-/// Anteil des Umgebungslichts, den ein nicht metallisches Material zurückwirft,
-/// wie in Bevys Shader (`ambient_light` in `pbr_ambient.wesl`, `F_AB` ohne das
-/// Feature `dfg_lut`): rund 45 % der Farbe und ein grauer Glanz. Der Glanz hängt
-/// dort vom Blickwinkel ab, hier gilt der senkrechte Blick. Bei matten Materialien
-/// wie denen der Graubox sieht man das nicht; an glänzenden wie den Kapseln fehlt
-/// der helle Rand.
+/// Anteil des Umgebungslichts, den ein Material zurückwirft, wie in Bevys Shader
+/// (`ambient_light` in `pbr_ambient.wesl`, `F_AB` ohne das Feature `dfg_lut`): rund
+/// 45 % der Farbe und ein grauer Glanz, bei Metall ein Glanz in seiner Farbe. Der
+/// Glanz hängt dort vom Blickwinkel ab, hier gilt der senkrechte Blick. Bei matten
+/// Materialien wie denen der Graubox sieht man das nicht; an glänzenden wie den
+/// Kapseln fehlt der helle Rand.
 fn ambient_reflection(material: &StandardMaterial) -> LinearRgba {
     /// `F_AB` bei senkrechtem Blick (`NdotV` = 1).
     fn f_ab(roughness: f32) -> [f32; 2] {
@@ -251,12 +273,14 @@ fn ambient_reflection(material: &StandardMaterial) -> LinearRgba {
         [-1.04 * a004 + r[2], 1.04 * a004 + r[3]].map(|x| x.max(0.00005))
     }
     let [diffuse, offset] = f_ab(1.0);
-    let f0 = 0.16 * material.reflectance * material.reflectance;
     let [scale, bias] = f_ab(material.perceptual_roughness);
-    let gloss = (f0 * scale + bias) * (3.0 * 50.0 * 0.33 * f0).min(1.0);
-    let color = material.base_color.to_linear() * diffuse;
-    let grey = offset + gloss;
-    LinearRgba::rgb(color.red + grey, color.green + grey, color.blue + grey)
+    let color = material.base_color.to_linear().to_vec3();
+    // Metall streut nichts und spiegelt in seiner Farbe.
+    let plain = 0.16 * material.reflectance * material.reflectance;
+    let f0 = Vec3::splat(plain).lerp(color, material.metallic);
+    let gloss = (f0 * scale + bias) * (50.0 * 0.33 * f0.element_sum()).min(1.0);
+    let sum = color * (1.0 - material.metallic) * diffuse + offset + gloss;
+    LinearRgba::rgb(sum.x, sum.y, sum.z)
 }
 
 #[cfg(test)]

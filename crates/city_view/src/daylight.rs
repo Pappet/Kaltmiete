@@ -149,6 +149,12 @@ const LAMP: LinearRgba = LinearRgba::rgb(1.56, 1.26, 0.85);
 /// Nach dieser Zeit (Echtsekunden) hat eine Lampe beim Ein- und Ausschalten zwei
 /// Drittel des Wegs hinter sich.
 const LAMP_SECONDS: f32 = 0.25;
+/// So lange (Echtsekunden) brennt eine Lampe im Zeitraffer nach dem letzten Bewohner
+/// weiter. Damit liegen zwischen zweimal Ausgehen immer mehr als eine Sekunde und
+/// höchstens zwei Wechsel, hell und dunkel, in jeder Sekunde. Ab etwa drei Blitzen je
+/// Sekunde kann Licht empfindlichen Menschen schaden (Issue #196). Vorläufig, Frage an
+/// Peter.
+const LAMP_HOLD: f32 = 1.0;
 
 /// Sonne und Gegenlicht im Arbeitslicht (Lux).
 const FIXED_SUN_LUX: f32 = 4_000.0;
@@ -248,21 +254,47 @@ pub fn texel(outside: u16, room: Option<(u16, f32)>, facing: Facing) -> LinearRg
     LinearRgba::rgb(r, g, b)
 }
 
-/// Stärke der Lampen im Bild, von 0 bis 1.
+/// Lässt dieser Zeitfaktor Lampen nachleuchten? Bei 1× und 5× blenden sie nur über, bei
+/// „Max“ steht das Arbeitslicht. 20× ist vorläufig, Frage an Peter.
+fn holds(scale: TimeScale) -> bool {
+    matches!(scale, TimeScale::X20 | TimeScale::X120)
+}
+
+/// Stärke der Lampen im Bild.
 ///
 /// Im Zeitraffer laufen Bewohner in Sekundenbruchteilen durch ein Treppenhaus: Bei
 /// 120× ginge das Licht dort bis zu sechsmal je Sekunde an und aus. Deshalb folgt die
-/// Lampe weich.
+/// Lampe weich und bleibt wie an einem Zeitschalter noch [`LAMP_HOLD`] an.
+///
+/// Die Restzeit läuft auch in der Pause ab, das Arbeitslicht löscht sie. Danach zeigt das Bild wie eine Aufnahme nur
+/// den Zustand des Ticks, egal was davor war.
 #[derive(Default, Debug)]
-pub struct Lamps(BTreeMap<PlaceId, f32>);
+pub struct Lamps(BTreeMap<PlaceId, Lamp>);
+
+#[derive(Clone, Copy, Debug)]
+struct Lamp {
+    /// Von 0 bis 1.
+    level: f32,
+    /// So lange (Echtsekunden) brennt sie noch ohne Bewohner.
+    hold: f32,
+}
 
 impl Lamps {
-    /// Ein Frame von `dt` Echtsekunden; `None` schaltet sofort, für Aufnahmen.
-    fn step(&mut self, lights: &[RoomLight], dt: Option<f32>) {
+    /// Ein Frame von `dt` Echtsekunden; `None` schaltet sofort, für Aufnahmen. `holds`:
+    /// Die Lampen leuchten nach ([`holds`]).
+    fn step(&mut self, lights: &[RoomLight], dt: Option<f32>, holds: bool) {
+        let left = dt.map_or(0.0, |dt| (-dt / LAMP_SECONDS).exp());
         for l in lights {
-            let want = f32::from(l.on);
-            let level = self.0.entry(l.place).or_insert(want);
-            let left = dt.map_or(0.0, |dt| (-dt / LAMP_SECONDS).exp());
+            let Lamp { level, hold } = self.0.entry(l.place).or_insert(Lamp {
+                level: f32::from(l.on),
+                hold: 0.0,
+            });
+            *hold = match dt.filter(|_| holds) {
+                Some(_) if l.on => LAMP_HOLD,
+                Some(dt) => (*hold - dt).max(0.0),
+                None => 0.0,
+            };
+            let want = f32::from(l.on || *hold > 0.0);
             *level = want + (*level - want) * left;
             // Den Rest sieht man nicht; so kommt die Textur zur Ruhe.
             if (*level - want).abs() < 0.002 {
@@ -272,7 +304,7 @@ impl Lamps {
     }
 
     fn of(&self, place: PlaceId) -> f32 {
-        self.0.get(&place).copied().unwrap_or(0.0)
+        self.0.get(&place).map_or(0.0, |lamp| lamp.level)
     }
 }
 
@@ -409,6 +441,9 @@ pub fn apply(
 
     if mode == LightMode::Fixed {
         map.paint(&mut images, |_, _| LinearRgba::BLACK);
+        // Hier läuft keine Restzeit ab. Zurück im Tageslicht stehen alle Lampen gleich
+        // richtig, wie beim Start.
+        *lamps = Lamps::default();
         return;
     }
     let player = doors.player();
@@ -416,7 +451,8 @@ pub fn apply(
     let (layout, registry) = (&content.layout, &content.registry);
     let lights = room_lights(&scene.0, layout, registry, &rooms.0, now, player);
     let outside = sky(now).outside;
-    lamps.step(&lights, (!clock.held).then(|| time.delta_secs()));
+    let dt = (!clock.held).then(|| time.delta_secs());
+    lamps.step(&lights, dt, holds(clock.scale));
     let room = |place: PlaceId| {
         let i = lights.binary_search_by_key(&place, |l| l.place).ok()?;
         Some((lights[i].share, lamps.of(place)))

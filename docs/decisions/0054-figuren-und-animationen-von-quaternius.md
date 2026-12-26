@@ -82,3 +82,178 @@ Spiel.
   einem zusammenfassen.
 - Git LFS ist auf Peters Notebook nicht installiert. Die Figuren sind deshalb nicht
   eingecheckt, sondern werden wie die Props per Skript gebaut.
+
+## Nachtrag 2026-12-26: Plätze an Möbeln
+
+`city_view::figures::seats` sagt je Objekttyp und Slot, wo eine Figur sitzt, liegt oder
+steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot.
+
+| Möbel | Fußpunkt vor der Mitte, Mann / Frau | Höhe mit Modell / als Kasten |
+| --- | ---: | ---: |
+| Sofa (Slot 0,30 m) | 0,46 / 0,49 m | Boden |
+| Toilette (Slot 0,50 m) | 0,39 / 0,42 m | Boden |
+| Bett (Slot in der Mitte) | 0,15 m | 0,58 / 0,92 m |
+| Dusche | Mitte | 0,07 m / Boden |
+| Fernseher (Slot 1,80 m) | am Slot, stehend | Boden |
+
+- **Gemessen** an den gebauten Modellen: Sofa vorn bis 0,40 m, Sitz 0,445 m hoch;
+  Toilette bis 0,30 m, Brille 0,436 m; Decke 0,51 m, Kissen 0,58 m; Wannenboden 0,07 m.
+- **Sitzen:** Der Fußpunkt liegt 0,25 m mal Beinfaktor vor der Hüfte, wie im Spike am
+  Stuhl. Der Stuhl ist 0,494 m hoch, Sofa und Toilette sind 5 bis 6 cm niedriger. Stehen
+  die Füße am Boden, schwebt das Gesäß um so viel. Ob das stört, zeigen erst Bilder mit
+  den echten Figuren.
+- **Tätigkeit vor Haltung:** Wer das Bett repariert, nutzt den Slot zum Schlafen und liegt
+  trotzdem nicht.
+- **Zwischen zwei Aufgaben** fehlt der Task einen Tick lang, in LOD 2 springt die Szene
+  dafür zum Standpunkt. So lange bleibt die Figur an ihrem Platz, wie sie war.
+  Paare wechseln zwischen zwei Schlafblöcken manchmal das Bett. Dann steht die Figur auf
+  und gleitet hinüber.
+- **Vorläufig, Frage an Peter:** Vor dem Fernseher steht man. Der Slot liegt 1,8 m davor
+  frei im Raum, eine sitzende Figur säße in der Luft. Den Sitz müsste der Content
+  schaffen.
+- **Vorläufig, Frage an Peter:** Schlafende liegen auf der Decke, Duschende tragen
+  Kleidung.
+
+## Nachtrag 2026-12-26: Gehen, Stehen und Zeitstufen
+
+`city_view::figures::pose` rechnet je Bild und Bewohner aus, welche Clips er zeigt, mit
+Zeit und Gewicht. Bevys Uhr kennt weder unsere Pause noch das Tempo, und Aufnahmen wären
+mit ihr nicht wiederholbar.
+
+| Stufe | Verhalten |
+| --- | --- |
+| Pause | alles steht, auch das Atmen |
+| 1× | schrittgenau, Wechsel blenden in 0,2 s über |
+| 5× | höchstens 3 Durchläufe je Sekunde (Gehen: viermal so schnell wie der Clip), die Füße rutschen; Wechsel ohne Überblenden |
+| ab 20× | feste Posen: Gehen, Stehen, Sitzen, Liegen je ein Bild |
+| Aufnahme | allein aus Tick, ID und Strecke, unabhängig von der Stufe |
+
+- **Phase beim Gehen** = im Bild zurückgelegter waagerechter Weg / Schrittlänge. Sie
+  zählt in Durchläufen, damit Gehen und Laufen ohne Sprung ineinander übergehen.
+  Aufnahmen nehmen die Strecke auf dem laufenden Weg. Sprünge zählen nicht als Weg.
+- **Laufen** (`Jog_Fwd_Loop`) ab 2,4 m/s, zurück unter 2,2 m/s. Es zählt das Tempo, das der
+  Bewohner bei 1× hat, auf der Treppe entlang der Schräge. Aufnahmen kennen aus einem
+  einzelnen Zeitpunkt kein Tempo und zeigen immer Gehen.
+- **Stehen und Sitzen** laufen in Echtzeit, je Bewohner versetzt. Liegen ist fest.
+- **Kurze Halte bei 5×:** Wer 10 bis 20 s Spielzeit ins Regal greift, steht nach dem
+  Gleiten nur noch bis zu 0,035 s, dann geht es weiter. Das sähe wie ein Zucken aus. Bei
+  5× hält deshalb für 0,05 s erst der Schritt an, danach steht die Figur. In 50
+  Spielstunden in `mini` waren 32 Halte so kurz. Fünf weitere von 0,08 bis 0,15 s bleiben
+  als kurzes Stehen sichtbar.
+- **Rückt jemand am Platz** weniger als 0,4 m, macht er dafür keinen Schritt.
+- **Feste Gehpose:** der Anfang von `Walk_Loop`. Dass die Beine dort am weitesten
+  auseinander stehen, ist an den echten Figuren noch nicht geprüft.
+
+**Vorläufig, Frage an Peter:**
+
+- **Zeitraffer:** Bewegte, rutschende Beine bei 5× und feste Posen ab 20×? Der Projektplan
+  sieht schon bei 5× nur Standposen vor.
+- **Laufen ab 2,4 m/s?** An einem Morgen in `mini` (Di ab 06:30, fünf Minuten bei 1×, alle
+  auf echten Wegen) läuft so in 29 % der Bilder, wer unterwegs ist, meist auf kurzen
+  Wegen in der Wohnung: Die Simulation gibt dem Weg eine feste Dauer. Bei 2,4 m/s spielt
+  der Clip außerdem nur etwa halb so schnell wie gedacht. Eine höhere Schwelle ließe
+  dafür die Beine beim Gehen schneller wirbeln.
+
+## Nachtrag 2026-12-26: Bewegung im Bild
+
+Mit `--figuren` bewegen sich die Figuren (`city_view::figures::motion`). Die Ansicht setzt
+je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
+
+- **Eine feste Pose** wertet Bevy einmal aus. Danach laufen keine Clips mehr, und die
+  Knochen bleiben, wie sie sind. An einem Morgen in `mini` bei 20× ist das rund 1 % der
+  sichtbaren Figuren je Bild, bei 120× sind es 2 %.
+- **Ausgewertet wird nur, wen man sehen kann**, bis 2 m neben dem Bildrand. Gerechnet
+  wird die Pose für alle: Wer wieder erscheint, zeigt im selben Bild die richtige.
+- **Verborgene werfen den Schatten ihrer letzten Pose**, am Tag also auch, wer außerhalb
+  des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
+  stimmen alle.
+- **Jeder Platz gilt, sobald sein Bewohner dorthin gleitet.** Wer noch gleitet, steht
+  oder geht. Am Platz wechselt er die Haltung ohne eigene Bewegung dafür, bei 1× in 0,2 s
+  übergeblendet, sonst sofort.
+- **Das Licht** richtet sich nach dem Fußpunkt am Boden, nicht nach der Höhe im Bett. Alle
+  Plätze liegen im selben Raum wie ihr Slot.
+
+**Vorläufig, Frage an Peter:** Soll außerhalb des Bilds auch bewegt werden, wessen Schatten
+man sehen könnte? Empfehlung: erst, wenn es auffällt. Es kostet Rechenzeit für jeden, der
+nicht im Bild ist.
+
+## Nachtrag 2026-12-26: Sitzen und Liegen
+
+Mit `--figuren` sitzen Bewohner auf Sofa und Toilette und liegen im Bett, an den Plätzen
+aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
+
+- **Mit gebauten Möbelmodellen** sitzen und liegen die Kunstfiguren auf den Möbeln, nicht
+  grob darüber oder darin. Aus der Nähe ist auf der Toilette etwas Luft unter dem Gesäß zu
+  sehen. Echte Figuren hat dabei noch niemand gesehen.
+- **Der Ursprung im Liegen** muss etwa in der Körpermitte sein, wie bei der Figur im Spike.
+  Bei den Kunstfiguren ist er an den Füßen, ihr Kopf ragt deshalb über das Kopfteil. Für
+  die Bilder war das korrigiert. Die Tabelle richtet sich nach dem Spike.
+- **Mit `--kaesten`** steckt die Figur auf Sofa und Toilette im Kasten. Der ist 0,80 und
+  0,84 m hoch, eine Sitzfläche hat er nicht.
+- **Reparatur am Bett:** Der Slot liegt mitten im Bett, und die Figur steht darin. Dafür
+  braucht es einen eigenen Platz neben dem Bett.
+
+**Vorläufig, Fragen an Peter:**
+
+- **Tiefer sitzen?** Sofa und Toilette sind 5 bis 6 cm niedriger als der Stuhl, zu dem der
+  Clip passt. Um so viel schwebt das Gesäß, wenn die Füße am Boden stehen. Geplant waren
+  höchstens 3 cm Luft am Sitz und höchstens 1 cm zwischen Füßen und Boden. Entweder gilt am
+  Sitz also mehr als geplant, oder es braucht eine tiefere Fassung des Clips. Empfehlung:
+  erst die Bilder mit den echten Figuren ansehen, die Fassung nur bauen, wenn der Abstand
+  auffällt, und sonst die 5 bis 6 cm hinnehmen. An echten Figuren ist keine der beiden
+  Grenzen geprüft.
+- **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
+  für fehlende Modelle.
+
+## Nachtrag 2026-12-26: Entfernungsstufen
+
+`city_view::figures::levels` wählt je Bild und Figur eine von drei Stufen aus derselben
+Datei.
+
+| Stufe | Dreiecke | gröber ab | wieder feiner unter |
+| --- | ---: | ---: | ---: |
+| voll | alle | 8 m | – |
+| mittel | rund 2.000 | 25 m | 7,2 m |
+| grob | rund 600 | – | 22,5 m |
+
+- **Entfernung** von der Kamera bis 0,9 m über dem Fußpunkt, auch im Sitzen. Wer
+  liegt, dessen Fußpunkt ist auf der Liegefläche. Das Sichtfeld zählt nicht mit.
+- **10 % Hysterese**, damit an der Grenze nichts flackert. Aufnahmen kennen kein Bild davor,
+  dort zählt allein die Entfernung.
+- **Es wechselt nur das Mesh.** Skelett, Pose, Material und Lichtspalte bleiben, die
+  Begrenzung folgt weiter dem Skelett. Alle Meshes sind ab dem ersten Bild auf der
+  Grafikkarte. Geprüft an 21 Wechseln mit Bildern aus genau dem Bild des Wechsels: Die
+  Figuren sind dort schon dieselben wie einige Bilder später.
+- **Schatten** wirft in jeder Entfernung dieselbe grobe Form.
+- **Fehlt eine gröbere Stufe**, gilt die nächstfeinere. Der Start sagt es.
+
+Dreiecke der Figuren im Sichtkegel, im Mittel je Bild, mit `--messen 5 licht` und Kunstfiguren
+(10.824 / 2.000 / 600):
+
+| Szene | Figuren im Bild | nur volle Stufe | mit Stufen |
+| --- | ---: | ---: | ---: |
+| Treppenhaus 04:49 | 9 | 97.416 | 15.200 |
+| Übersicht 07:00 | 18 | 194.832 | 10.800 |
+| Übersicht 07:00, alle auf echten Wegen | 29 | 313.896 | 17.400 |
+| Treppenhaus 08:00, festes Licht | rund 6 | 69.274 | 11.408 |
+
+Um 08:00 gehen Bewohner durchs Bild, deshalb waren es dort in den beiden Läufen nicht
+genau gleich viele. Echte Figuren haben 5.200 bis 7.700 Dreiecke, dort ist der Gewinn kleiner.
+
+Die Rechenzeit der Posen ändert sich nicht. Die Bildrate auf einer Grafikkarte ist nicht
+gemessen: **Ob das Treppenhaus mit Figuren 55 FPS im 1-%-Tief hält, ist offen.**
+
+**Starre Hände** (Fingerknochen zu einem festen Teil zusammengefasst) sind nicht gebaut.
+38 der 62 Knochen sind Finger. Ohne sie entfielen höchstens rund 60 % der Arbeit je Knochen auf
+der CPU, aber kein einziges Dreieck. Die Hände wären dann überall starr, auch aus der Nähe
+und beim Greifen. Das Bauskript müsste die Gewichte umlegen. Es lohnt sich nur, wenn eine
+Messung mit Figuren zeigt, dass die CPU bremst.
+
+**Vorläufig, Fragen an Peter:**
+
+- **Fällt der Wechsel auf?** Mit den Kunstfiguren kaum, bei 25 m werden Füße und Unterarme
+  etwas dünner. Echte Figuren haben mehr Einzelheiten. Empfehlung: die Serie
+  `shots/figuren_stufen.txt` mit ihnen ansehen und die Grenzen nur dann verschieben.
+- **Hysterese nur auf dem Rückweg?** Gröber wird es genau bei 8 und 25 m, feiner erst bei 7,2
+  und 22,5 m. Empfehlung: so lassen, dann stimmen Aufnahmen und Hinweg überein.
+- **Starre Hände?** Empfehlung: nein, erst nach der Messung entscheiden.

@@ -166,7 +166,8 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
   Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und
   Türblätter halten den Blick auf, auch ein offenes Blatt dort, wo es steht. Für
-  Namensschilder gilt dasselbe.
+  Namensschilder gilt dasselbe. Seit Notiz 0055 zeigen die Türen Modelle; Türen mit Glas
+  halten beides weiter auf.
 - **Vorläufig, bis Peter es im Fenster gesehen hat:** Maße und Tempo der Türen,
   Schiebetüren an den Läden, die Zarge und dass Türblätter den Hinweis
   sperren.

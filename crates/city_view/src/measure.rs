@@ -239,6 +239,44 @@ pub struct SceneResult {
     /// Das Fenster bekam nie den Fokus.
     pub unfocused: bool,
     pub invalid: Option<Invalid>,
+    /// Möbel als Modelle; `None` mit `--kaesten`.
+    pub models: Option<ShownModels>,
+    /// Türblätter als Modelle; `None` mit `--kaesten`.
+    pub doors: Option<ShownModels>,
+    /// Bewohner als Figuren; `None` ohne `--figuren`.
+    pub figures: Option<ShownFigures>,
+}
+
+/// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über
+/// alle Bilder.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownFigures {
+    /// Gelesene Outfits.
+    pub loaded: u32,
+    pub wanted: u32,
+    /// Im Sichtkegel, auch hinter Wänden.
+    pub drawn: f32,
+    /// Deren Clips Bevy ausgewertet hat. Feste Posen zählen nur einmal.
+    pub animated: f32,
+    /// Dreiecke der gezeichneten, jede in ihrer Entfernungsstufe.
+    pub triangles: f32,
+    /// Dreiecke der Schattenformen je Stufe der Schattenkarte, höchstens.
+    pub shadow_triangles: f32,
+    /// Rechenzeit für Lage und Haltung (Millisekunden): Mittel, und was 99 % aller Bilder
+    /// schaffen. Nicht alles, was Figuren kosten, siehe [`crate::figures::cost::PoseSpent`].
+    pub pose_ms_mean: f32,
+    pub pose_ms_p99: f32,
+}
+
+/// Welche Möbelmodelle oder Türblätter im Bild waren.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownModels {
+    /// Gelesene Typen.
+    pub loaded: u32,
+    /// Typen, für die der Content ein Modell nennt, oder Arten von Türen.
+    pub wanted: u32,
+    /// Dreiecke im ganzen Viertel: Daran sind GLBs aus alten Quellen zu erkennen.
+    pub triangles: u32,
 }
 
 /// Warum eine Messung nicht gilt. Feste Gründe statt freiem Text: So gelangt kein
