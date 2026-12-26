@@ -963,13 +963,21 @@ fn taetigkeiten_im_bild() {
 }
 
 /// Mitten im Bild wechselt am Arm nur dann etwas sprunghaft, wenn das Tempo es will: Bei 1×
-/// blendet jede Tätigkeit ein und aus, und der ausblendende Clip bleibt stehen.
+/// blendet jede Tätigkeit ein und aus, und der ausblendende Clip bleibt stehen. Jede Geste
+/// beginnt erst, wenn der Bewohner steht, auch wenn die Tätigkeit im Gleiten schon lief.
 #[test]
 fn taetigkeiten_blenden_bei_1x() {
     let mut app = town(SimTime::at(1, 6, 30), TimeScale::X1);
-    let (mut last, mut out, mut into) = (looks(&mut app), 0, 0);
+    let (mut last, mut out, mut into, mut late) = (looks(&mut app), 0, 0, 0);
+    let mut still = BTreeMap::new();
     for _ in 0..3_600 {
         app.update();
+        let glide = app.world().resource::<Glide>();
+        for v in &scene(app.world()).agents {
+            let still = still.entry(v.agent).or_insert(0_u32);
+            let rests = v.walked.is_none() && glide.way(v.agent).is_none();
+            *still = if rests { *still + 1 } else { 0 };
+        }
         let now = looks(&mut app);
         for (agent, look) in &now {
             let (Some(pose), Some(old)) = (look.want, last.get(agent).and_then(|l| l.want)) else {
@@ -984,6 +992,21 @@ fn taetigkeiten_blenden_bei_1x() {
                 let step = (weight(&pose, clip) - weight(&old, clip)).abs();
                 assert!(step < 1.0 / 60.0 / pose::BLEND_SECONDS + 1e-4, "{clip:?}");
             }
+            if let Clip::Act(act) = pose.play.clip
+                && !act.loops()
+                && !matches!(old.play.clip, Clip::Act(_))
+            {
+                // Blendet noch der Schritt aus, ist sie im ersten Bild schon weiter. Schneller
+                // als doppelt läuft keine.
+                let most = 2.0 * still[agent] as f32 / 60.0 + 1e-3;
+                let seconds = pose.play.seconds;
+                assert!(
+                    seconds <= most,
+                    "{act:?} beginnt bei {seconds} s statt {most} s"
+                );
+                let moved = matches!(old.play.clip, Clip::Walk | Clip::Jog);
+                late += u32::from(moved);
+            }
             if let (Clip::Act(_), Some(fades)) = (pose.play.clip, pose.fading) {
                 into += u32::from(!matches!(fades.clip, Clip::Act(_)));
             }
@@ -997,8 +1020,8 @@ fn taetigkeiten_blenden_bei_1x() {
         }
         last = now;
     }
-    println!("{into} Bilder beim Einblenden, {out} beim Ausblenden");
-    assert!(into > 50 && out > 50);
+    println!("{into} Bilder beim Einblenden, {out} beim Ausblenden, {late} nach einem Weg");
+    assert!(into > 50 && out > 50 && late > 5);
 }
 
 /// Einen Tag kennt die Ansicht nicht: Sie meldet ihn, einmal für alle.
