@@ -98,6 +98,24 @@ impl Film {
         state.play
     }
 
+    /// Ein Bild zwischen zwei Aufgaben, in dem er ohne Tätigkeit dasteht.
+    fn gap(&mut self) -> Option<Play> {
+        self.now.t += rate(&self.now).unwrap() / HZ;
+        let state = between(self.state.as_ref(), &self.now, self.agent, &self.lengths);
+        self.state = Some(state);
+        state.play
+    }
+
+    /// Die nächste Tätigkeit beginnt sofort.
+    fn next(&mut self, tag: &str, seconds: f64) {
+        let start = SimTime(self.now.t.ceil() as u64);
+        self.action = VisualAction {
+            started_at: start,
+            ends_at: start + (seconds * 30.0) as u64,
+            ..action(tag, seconds)
+        };
+    }
+
     /// War schon da und kommt erst jetzt am Slot an, `ticks` nach dem Beginn.
     fn arrive(&mut self, ticks: u64) {
         self.show(false);
@@ -677,7 +695,9 @@ fn stufenwechsel_ohne_sprung() {
                     match (last, shown) {
                         (Some(last), Some(shown)) => {
                             let step = f64::from(shown.seconds - last.seconds);
-                            let ok = (step - speed / HZ).abs() < 1e-3;
+                            // Ganz am Schluss der Tätigkeit bleibt ihr letztes Bild stehen.
+                            let ended = shown.seconds == length && step >= 0.0;
+                            let ok = ended || (step - speed / HZ).abs() < 1e-3;
                             assert!(ok, "{tag} {from:?} Bild {frames}: {step}");
                         }
                         (None, Some(shown)) => assert!(shown.seconds < 0.04, "{shown:?}"),
@@ -834,6 +854,105 @@ fn neue_taetigkeit_beginnt_von_vorn() {
     film.state = None;
     let shown = film.show(true).unwrap();
     assert_eq!((shown.clip, shown.seconds), (Clip::Interact, 0.5));
+}
+
+/// Unterbricht die nächste Aufgabe eine Geste, endet sie erst und beginnt dann neu, mit und
+/// ohne Lücke dazwischen. Eine Schleife läuft weiter, wo sie war. Eine andere Geste und was
+/// nach einem Weg kommt, beginnt dagegen von vorn.
+#[test]
+fn naechste_aufgabe_ohne_sprung() {
+    for (scale, gap) in [
+        (TimeScale::X1, 0),
+        (TimeScale::X1, 4),
+        (TimeScale::X5, 0),
+        (TimeScale::X5, 1),
+    ] {
+        let mut film = Film::new("counter_serve", 600.0, scale);
+        for _ in 0..30 {
+            film.frame();
+        }
+        let mut shown = vec![film.state.unwrap().play.unwrap()];
+        shown.extend((0..gap).map(|_| film.gap().unwrap()));
+        film.next("counter_buy", 100.0);
+        shown.extend((0..80).map(|_| film.frame().unwrap()));
+        assert!(shown.iter().all(|p| p.clip == Clip::Interact));
+        let mut again = 0;
+        for pair in shown.windows(2) {
+            let step = f64::from(pair[1].seconds - pair[0].seconds);
+            if step < 0.0 {
+                assert!(pair[0].seconds > 0.98 && pair[1].seconds < 0.02, "{pair:?}");
+                again += 1;
+            } else {
+                assert!((step - 1.0 / HZ).abs() < 1e-3, "{pair:?}");
+            }
+        }
+        assert_eq!(again, 1, "{scale:?} {gap}");
+
+        let mut film = Film::new("sit_watch", 600.0, scale);
+        let mut last = (0..50).map(|_| film.frame()).last().unwrap().unwrap();
+        for bild in 0..gap + 20 {
+            if bild == gap {
+                film.next("sit_watch", 600.0);
+            }
+            let play = if bild < gap { film.gap() } else { film.frame() };
+            let play = play.unwrap();
+            let step = f64::from(play.seconds - last.seconds).rem_euclid(2.0);
+            assert!((step - 1.0 / HZ).abs() < 1e-3, "{last:?} {play:?}");
+            last = play;
+        }
+
+        let mut film = Film::new("counter_serve", 600.0, scale);
+        for _ in 0..30 {
+            film.frame();
+        }
+        film.next("eat_stand", 100.0);
+        let eats = film.frame().unwrap();
+        assert_eq!((eats.clip, eats.seconds), (Clip::Consume, 0.0));
+        film.show(false);
+        film.next("eat_stand", 100.0);
+        assert_eq!(film.show(true).unwrap().seconds, 0.0);
+    }
+}
+
+/// Ohne nächste Aufgabe endet die Anzeige nach zwei Ticks, und so lange beginnt keine Geste.
+/// Endet eine gerade, bleibt ihr letztes Bild stehen, statt dass er kurz redet. In der Pause
+/// ändert sich nichts, in Aufnahmen gibt es das alles nicht.
+#[test]
+fn luecke_haelt_zwei_ticks() {
+    // Mitten in der Geste (1 s), an ihrem Ende und beim Reden.
+    for (frames, want) in [(30, Clip::Interact), (60, Clip::Interact), (90, Clip::Talk)] {
+        let mut film = Film::new("counter_serve", 600.0, TimeScale::X1);
+        for _ in 0..frames {
+            film.frame();
+        }
+        let shown: Vec<_> = (0..4).map(|_| film.gap().unwrap()).collect();
+        assert!(shown.iter().all(|p| p.clip == want), "{frames}: {shown:?}");
+        assert!(shown.is_sorted_by(|a, b| a.seconds <= b.seconds));
+
+        let held = Now {
+            held: true,
+            ..film.now
+        };
+        let last = film.state.as_ref();
+        assert_eq!(between(last, &held, film.agent, &film.lengths).play, None);
+        film.now.paused = true;
+        for _ in 0..9 {
+            let still = film.gap().unwrap();
+            assert_eq!((still.seconds, still.fixed), (shown[3].seconds, true));
+        }
+        film.now.t = START as f64 + 2_000.0;
+        film.now.paused = false;
+        assert_eq!(film.gap(), None);
+        assert_eq!(film.state, Some(State::default()));
+    }
+
+    // Vor der ersten Geste einer Tätigkeit, die schon vorbei ist.
+    let mut film = Film::new("counter_serve", 600.0, TimeScale::X20);
+    film.frame();
+    film.now.scale = TimeScale::X1;
+    for _ in 0..4 {
+        assert_eq!(film.gap().unwrap().clip, Clip::Talk);
+    }
 }
 
 /// An der Kasse läuft die Interaktion schon rund 47 Ticks, bis der Kunde dasteht. Er zeigt
