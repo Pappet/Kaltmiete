@@ -233,7 +233,7 @@ fn tilted() -> (Figure, Clips) {
 fn marks(outfit: &str) -> (f32, f32, bool) {
     let mut all = OUTFITS.iter().flat_map(|(_, names)| *names);
     let i = all.position(|name| *name == outfit).unwrap();
-    (1.0 - 0.05 * i as f32, 0.3 + 0.05 * i as f32, i % 2 == 1)
+    (1.0 - 0.05 * i as f32, 0.3 + 0.05 * i as f32, i / 2 % 2 == 0)
 }
 
 /// Um wie viel Grad der Arm in Standhaltung gekippt ist.
@@ -352,6 +352,10 @@ fn jeder_traegt_sein_outfit_in_standhaltung() {
     assert!(outfits.len() > 5, "nur {outfits:?}");
     for prefix in ["man_", "woman_"] {
         assert!(outfits.iter().any(|o| o.starts_with(prefix)));
+    }
+    for double_sided in [true, false] {
+        let mut seen = outfits.iter().filter(|o| marks(o).2 == double_sided);
+        assert!(seen.nth(1).is_some(), "{outfits:?}");
     }
 }
 
