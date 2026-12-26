@@ -153,6 +153,8 @@ struct Seen {
     actions: BTreeSet<(String, Option<String>, String)>,
     /// Bilder, in denen jemand geht, während die Interaktion schon läuft.
     arriving: u32,
+    /// Davon auf dem letzten Stück zum Slot.
+    late: u32,
     walking: u32,
     walked_on_stairs: u32,
     /// Wer gerade am Slot ankommt: dessen Punkt, der Tag und seine Entfernung davon.
@@ -164,13 +166,19 @@ struct Seen {
 
 impl Seen {
     /// Prüft die Szene gegen den Zustand der Simulation.
-    fn check(&mut self, sim: &SimWorld, scene: &Scene, t: f64) {
+    fn check(&mut self, registry: &Registry, sim: &SimWorld, scene: &Scene, t: f64) {
         for v in &scene.agents {
             let what = format!("{} um {}", v.label, scene.clock);
             let travelling = matches!(v.state, VisualState::Travelling { .. });
             self.walking += u32::from(v.walked.is_some());
             self.follow_step(v, &what);
             let active = active(sim, v.agent);
+            if let (Some(a), Some(SlotStep::Arriving { tag, .. })) = (active, &v.slot_step) {
+                let actors = &registry.interactions[a.interaction_id.as_str()].actors;
+                let mut actors = actors.iter().filter(|r| r.slots().any(|s| s == a.slot));
+                assert_eq!(*tag, actors.next().unwrap().animation, "{what}");
+                self.late += 1;
+            }
             let Some(action) = &v.action else {
                 self.arriving += u32::from(active.is_some());
                 assert!(active.is_none() || v.walked.is_some(), "{what}");
@@ -226,7 +234,7 @@ impl Seen {
     /// Zwei Bilder desselben Ticks: prüft das erste und den Weg dazwischen.
     fn compare(&mut self, mini: &Mini, sim: &SimWorld, max_step: f32) {
         let [a, b] = [0.25, 0.75].map(|frac| mini.scene(sim, frac));
-        self.check(sim, &a, scene_time(sim.now(), 0.25));
+        self.check(&mini.registry, sim, &a, scene_time(sim.now(), 0.25));
         for (v, w) in a.agents.iter().zip(&b.agents) {
             self.walked_on_stairs += u32::from(follows(v, w, &a.clock, max_step));
         }
@@ -296,6 +304,11 @@ fn walked_distance_matches_the_visible_way() {
         sim.step();
     }
     assert!(seen.arriving > 1_000, "{}", seen.arriving);
+    println!(
+        "{} Bilder mit laufender Tätigkeit am Slot angekommen",
+        seen.late
+    );
+    assert!(seen.late > 50, "{}", seen.late);
     assert!(seen.walking > 10_000, "{}", seen.walking);
     assert!(seen.walked_on_stairs > 1_000, "{}", seen.walked_on_stairs);
     assert!(seen.saw("shower_stand", Some("shower"), "use"));
