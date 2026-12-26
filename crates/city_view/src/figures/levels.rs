@@ -90,7 +90,8 @@ pub fn choose(
         let Ok(at) = roots.get(above.parent()) else {
             continue;
         };
-        // Halbe Körperhöhe über dem Fußpunkt, auch im Sitzen und Liegen.
+        // Halbe Körperhöhe über dem Fußpunkt, auch im Sitzen. Im Liegen ist er auf der
+        // Liegefläche.
         let middle = at.translation + Vec3::Y * (CAPSULE_HEIGHT / 2.0);
         let distances = cams.iter().map(|cam| cam.translation.distance(middle));
         let Some(distance) = distances.min_by(f32::total_cmp) else {

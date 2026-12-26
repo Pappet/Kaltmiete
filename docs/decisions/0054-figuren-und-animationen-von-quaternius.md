@@ -216,8 +216,8 @@ Datei.
 | mittel | rund 2.000 | 25 m | 7,2 m |
 | grob | rund 600 | – | 22,5 m |
 
-- **Entfernung** von der Kamera bis 0,9 m über dem Fußpunkt, auch im Sitzen und Liegen. Das
-  Sichtfeld zählt nicht mit.
+- **Entfernung** von der Kamera bis 0,9 m über dem Fußpunkt, auch im Sitzen. Wer
+  liegt, dessen Fußpunkt ist auf der Liegefläche. Das Sichtfeld zählt nicht mit.
 - **10 % Hysterese**, damit an der Grenze nichts flackert. Aufnahmen kennen kein Bild davor,
   dort zählt allein die Entfernung.
 - **Es wechselt nur das Mesh.** Skelett, Pose, Material und Lichtspalte bleiben, die

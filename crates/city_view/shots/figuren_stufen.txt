@@ -6,7 +6,8 @@
 #   city_view --headless --figuren --shots crates/city_view/shots/figuren_stufen.txt --out DIR
 #
 # Je vier Bilder derselben Figur aus 7,9 m (voll), 8,1 m (mittel), 24,7 m (mittel) und
-# 25,3 m (grob), gemessen bis 0,9 m über ihrem Fußpunkt. Danach das ganze Viertel mit allen
+# 25,3 m (grob), gemessen bis 0,9 m über ihrem Fußpunkt, im Bett bis 0,9 m über der
+# Liegefläche (0,58 m). Danach das ganze Viertel mit allen
 # 30 Bewohnern und das Treppenhaus.
 #
 # Worauf zu achten ist:
@@ -16,10 +17,10 @@
 
 licht tag
 
-2 03:00  folge:Petra@1.97,7.46,3.94     auto  stufen_01_bett_voll.png
-2 03:00  folge:Petra@2.02,7.63,4.04     auto  stufen_02_bett_mittel_nah.png
-2 03:00  folge:Petra@6.15,21.41,12.31   auto  stufen_03_bett_mittel_fern.png
-2 03:00  folge:Petra@6.30,21.91,12.61   auto  stufen_04_bett_grob.png
+2 03:00  folge:Petra@1.97,8.04,3.94     auto  stufen_01_bett_voll.png
+2 03:00  folge:Petra@2.02,8.21,4.04     auto  stufen_02_bett_mittel_nah.png
+2 03:00  folge:Petra@6.15,21.99,12.31   auto  stufen_03_bett_mittel_fern.png
+2 03:00  folge:Petra@6.30,22.49,12.61   auto  stufen_04_bett_grob.png
 2 04:49  uebersicht                     alle  stufen_05_uebersicht.png
 2 04:49  fp:8.6,0,-10.5,-160,0          alle  stufen_06_treppenhaus.png
 2 09:00  folge:Jan@2.18,8.17,-2.18      auto  stufen_07_sofa_voll.png
