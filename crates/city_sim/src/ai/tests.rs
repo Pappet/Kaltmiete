@@ -652,8 +652,8 @@ fn relief(total: f32, need: &str, value: f32, gain: f32) -> CandidateScore {
 
 /// Issue #203: Steht bei Durst unter `critical_thirst` Trinken in der engeren
 /// Wahl, gewinnt es bei jedem Wurf, auch vom letzten Platz aus. An der
-/// Schwelle, bei zu kleinem Gewinn, für andere Bedürfnisse und mit Schwelle 0
-/// gilt der gewöhnliche Wurf.
+/// Schwelle, bei zu kleinem Gewinn, für andere Bedürfnisse, mit Schwelle 0 und
+/// ab Platz 4 gilt der gewöhnliche Wurf. Mehrere Durstlöscher losen unter sich.
 #[test]
 fn critical_thirst_beats_every_roll() {
     let rules = PoolRules::from(&*RULES);
@@ -663,14 +663,15 @@ fn critical_thirst_beats_every_roll() {
     };
     let floor = rules.critical_thirst;
     let gain = rules.pre_shift_min_gain;
-    // Alle Plätze, die irgendein Wurf trifft, mit `third` als drittem Kandidaten.
-    let picked = |rules: &PoolRules, third: CandidateScore| -> BTreeSet<usize> {
-        let c = [relief(50.0, "hunger", 5.0, 60.0), candidate(45.0), third];
-        let pool = selection_pool(&c, rules);
+    // Alle Plätze, die irgendein Wurf trifft.
+    let hit = |rules: &PoolRules, c: &[CandidateScore]| -> BTreeSet<usize> {
+        let pool = selection_pool(c, rules);
         (0..1000)
-            .map(|i| weighted_pick(&c, &pool, f64::from(i) / 1000.0))
+            .map(|i| weighted_pick(c, &pool, f64::from(i) / 1000.0))
             .collect()
     };
+    let hungry = || relief(50.0, "hunger", 5.0, 60.0);
+    let picked = |rules: &PoolRules, third| hit(rules, &[hungry(), candidate(45.0), third]);
     let all = BTreeSet::from([0, 1, 2]);
     let water = |value, gain| relief(40.0, "thirst", value, gain);
     assert_eq!(picked(&rules, water(floor - 1.0, gain)), [2].into());
@@ -680,6 +681,18 @@ fn critical_thirst_beats_every_roll() {
     // Außerhalb der engeren Wahl ändert Durst nichts: Dringenderes geht vor.
     let far = relief(20.0, "thirst", 0.0, gain);
     assert_eq!(picked(&rules, far), [0, 1].into());
+    // Platz 4 gehört auch über dem Mindestanteil nicht zur engeren Wahl.
+    let thirsty = || water(floor - 1.0, gain);
+    let fourth = [hungry(), candidate(45.0), candidate(42.0), thirsty()];
+    assert!(fourth[3].total >= rules.min_share_of_best * fourth[0].total);
+    assert_eq!(hit(&rules, &fourth), all);
+    // Zwei Durstlöscher: Der Wurf trifft beide, den Fremden dazwischen nie.
+    let two = [
+        relief(50.0, "thirst", floor - 1.0, gain),
+        candidate(45.0),
+        thirsty(),
+    ];
+    assert_eq!(hit(&rules, &two), [0, 2].into());
 }
 
 /// Issue #203 mit echtem Content: Durstig und hungrig zwischen Hahn und Herd
