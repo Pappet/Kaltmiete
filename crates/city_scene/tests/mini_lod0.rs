@@ -325,6 +325,8 @@ fn abgewiesener_blickt_auf_die_tuer() {
     let ahead = city_scene::yaw_of(way).unwrap();
     assert!((v.yaw - ahead).abs() < 0.1, "{} statt {ahead}", v.yaw);
     assert_eq!(v.posture, Posture::Standing);
+    // Er steht, obwohl sein Zustand „unterwegs“ heißt.
+    assert_eq!((v.walked, &v.action), (None, &None));
 }
 
 /// Wer noch geht, blickt in seine Richtung, auch auf dem Weg zu einer Tür.
