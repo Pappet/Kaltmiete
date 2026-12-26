@@ -123,7 +123,8 @@ Primitive:
 `COLOR_0` ist linear und je Fläche genau eine Farbe der Palette. Das Material ist weiß und
 in allen Stufen gleich, es trägt nur die Rauheit und `doubleSided`: Ist im Paket auch nur
 ein Material der Figur zweiseitig, ist es die ganze Figur, damit dünne Teile wie Haare
-keine Löcher zeigen. Der Bericht nennt es (`einseitig`, `zweiseitig`). UVs gibt es nicht. Blender schreibt
+keine Löcher zeigen (*vorläufig, Frage an Peter*). Der Bericht nennt es (`einseitig`,
+`zweiseitig`). UVs gibt es nicht. Blender schreibt
 Farben als normierte `u16` mit vier Werten, Knochennummern als `u8`, Gewichte als `f32`.
 
 Kennwerte stehen in den `extras` der Szene. In einer Figur:
