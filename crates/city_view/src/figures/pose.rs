@@ -22,8 +22,10 @@
 //! - **Kurze Halte bei 5×:** Wer im Regal zugreift, ist kaum angekommen, da geht es schon
 //!   weiter. Dafür stellt er sich nicht hin ([`STOP_SECONDS`]).
 //! - **Sprünge** (Laden, Stockwerk, wer zu weit weg ist zum Gleiten) sind kein Weg.
-//! - **Sitzen, Liegen, Dusche** sagt der Platz ([`super::seats`]). Alles andere ist vorerst
-//!   Stehen.
+//! - **Reihenfolge:** Gehen und Gleiten, dann die Tätigkeit ([`super::acts`]), dann Sitzen,
+//!   Liegen und Dusche am Platz ([`super::seats`]), sonst Stehen.
+//! - **Tätigkeiten** bringen Clip und Zeit mit. Blendet einer aus, bleibt er stehen, wo er
+//!   zuletzt war. Beginnt derselbe dabei neu, wartet er, bis der alte ganz ausgeblendet ist.
 //!
 //! Vorläufig, Frage an Peter: wie sich Figuren im Zeitraffer bewegen und ab welchem Tempo
 //! sie laufen.
@@ -32,6 +34,7 @@ use bevy::prelude::*;
 use city_core::hash::splitmix64;
 use city_core::{AgentId, TimeScale};
 
+use super::acts;
 use super::read::Measures;
 use super::seats::{Spot, Stance};
 use crate::bridge::X1_TICKS;
@@ -65,10 +68,13 @@ pub enum Clip {
     Jog,
     Sit,
     Lie,
+    /// Zu einer Tätigkeit. Fehlt in Figuren von einem älteren Bau.
+    Act(acts::Clip),
 }
 
 impl Clip {
-    pub const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Jog, Self::Sit, Self::Lie];
+    /// Alle, die eine Datei haben muss.
+    pub const ALWAYS: [Self; 5] = [Self::Idle, Self::Walk, Self::Jog, Self::Sit, Self::Lie];
 
     /// Name in der Datei ([`super::read::CLIPS`]).
     pub const fn name(self) -> &'static str {
@@ -78,6 +84,7 @@ impl Clip {
             Self::Jog => "Jog_Fwd_Loop",
             Self::Sit => "Sitting_Idle_Loop",
             Self::Lie => "LayToIdle",
+            Self::Act(act) => act.name(),
         }
     }
 
@@ -125,7 +132,7 @@ pub struct Now {
 
 impl Now {
     /// Ab 20× bewegen sich die Glieder nicht mehr.
-    fn is_still(&self) -> bool {
+    pub fn is_still(&self) -> bool {
         match self.scale {
             TimeScale::X1 | TimeScale::X5 => false,
             TimeScale::X20 | TimeScale::X120 | TimeScale::Headless => true,
@@ -145,6 +152,15 @@ pub struct Resident<'a> {
     /// Aufnahmen nicht, dort gleitet niemand.
     pub glide: Option<f32>,
     pub spot: Option<&'a Spot>,
+    /// Was seine Tätigkeit zeigt. Zählt nur, solange er [`rests`](Self::rests).
+    pub act: Option<acts::Play>,
+}
+
+impl Resident<'_> {
+    /// Steht er still, wo er hingehört? Vorher sitzt, liegt und tut er nichts.
+    pub fn rests(&self) -> bool {
+        self.walked.is_none() && self.glide.is_none()
+    }
 }
 
 /// Kennwerte der Clips eines Geschlechts, Längen in Metern und Sekunden.
@@ -232,6 +248,8 @@ pub struct State {
     seconds: f64,
     /// So lange bewegt er sich schon nicht mehr (Echtsekunden).
     stopped: f32,
+    /// Letzte Stelle in jedem Clip zu einer Tätigkeit, nach [`acts::Clip::ALL`].
+    acts: [f32; acts::Clip::ALL.len()],
     lift: Lift,
 }
 
@@ -264,12 +282,25 @@ impl State {
             cycle: (way / lengths.stride(gait)).rem_euclid(1.0),
             seconds: 0.0,
             stopped: 0.0,
+            acts: Default::default(),
             lift: Lift::at(height(who, clip)),
         }
+        .acting(who, now)
+    }
+
+    /// Merkt sich die Stelle im Clip der Tätigkeit. Die anderen bleiben, wo sie waren, und
+    /// auch er, solange er noch ausblendet.
+    fn acting(mut self, who: &Resident, now: &Now) -> Self {
+        let fades = |clip| now.scale == TimeScale::X1 && self.fading == Some(Clip::Act(clip));
+        if let Some(act) = who.act.filter(|act| !fades(act.clip)) {
+            self.acts[act.clip as usize] = act.seconds;
+        }
+        self
     }
 
     /// Blendet in Richtung `want`. Mehr als zwei Clips gibt es nie: Wer mittendrin umkehrt,
-    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist.
+    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist. Auch eine
+    /// Tätigkeit wartet, wenn ihr Clip noch ausblendet: Sie beginnt an einer anderen Stelle.
     fn blend(&mut self, want: Clip, seconds: f32) {
         if want != self.clip {
             match self.fading {
@@ -277,7 +308,7 @@ impl State {
                     (self.fading, self.weight) = (Some(self.clip), 0.0);
                     self.clip = want;
                 }
-                Some(old) if old == want => {
+                Some(old) if old == want && !matches!(want, Clip::Act(_)) => {
                     (self.fading, self.weight) = (Some(self.clip), 1.0 - self.weight);
                     self.clip = want;
                 }
@@ -322,6 +353,7 @@ impl State {
             Clip::Sit => (self.seconds / f64::from(lengths.sit) + offset, lengths.sit),
             // Nur das erste Bild: Danach steht der Clip auf.
             Clip::Lie => return 0.0,
+            Clip::Act(act) => return self.acts[act as usize],
         };
         cycle.rem_euclid(1.0) as f32 * length
     }
@@ -332,9 +364,13 @@ fn wanted(who: &Resident, gait: Clip) -> Clip {
     if who.walked.is_some() || who.glide.is_some_and(|way| way >= SHORT_GLIDE) {
         return gait;
     }
-    // Wer noch an seinen Platz rückt, sitzt oder liegt nicht.
-    let spot = who.spot.filter(|_| who.glide.is_none());
-    match spot.map(Spot::stance) {
+    if !who.rests() {
+        return Clip::Idle;
+    }
+    if let Some(act) = who.act {
+        return Clip::Act(act.clip);
+    }
+    match who.spot.map(Spot::stance) {
         Some(Stance::Sit) => Clip::Sit,
         Some(Stance::Lie) => Clip::Lie,
         Some(Stance::Stand) | None => Clip::Idle,
@@ -388,6 +424,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.pose.fixed = true;
         return state;
     }
+    state = state.acting(who, now);
 
     let stops = wanted(who, last.gait) == Clip::Idle;
     let pauses = stops

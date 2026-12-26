@@ -130,6 +130,17 @@ pub struct VisualAction {
     pub ends_at: SimTime,
 }
 
+/// Das feste Stück zwischen einem Slot und dem Netz, auf dem ein Körper in LOD 0 gerade
+/// geht. Liegt der Slot auf einem Möbel, führt es durch das Möbel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SlotStep {
+    /// Zum Slot am Punkt `slot`, um dort zu tun, was das Animations-Tag `tag` nennt. Die
+    /// Interaktion kann schon laufen.
+    Arriving { slot: Vec3, tag: String },
+    /// Von einem Slot weg.
+    Leaving,
+}
+
 /// Eine sichtbare Kapsel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentVisual {
@@ -167,6 +178,9 @@ pub struct AgentVisual {
     /// auf dem laufenden Weg des Körpers; beginnt auf jedem Weg bei 0. `None`,
     /// wer steht, auch unterwegs vor einer verschlossenen Tür.
     pub walked: Option<f32>,
+    /// Kommt er in LOD 0 gerade am Slot an, oder verlässt er ihn? In LOD 2 gibt es dieses
+    /// Stück nicht.
+    pub slot_step: Option<SlotStep>,
 }
 
 /// Zähler für das Wertefeld.
@@ -303,6 +317,34 @@ fn activity(
     }
 }
 
+/// Animations-Tag des Akteurs am Slot `slot`.
+fn animation<'a>(registry: &'a Registry, interaction: &str, slot: &str) -> Option<&'a str> {
+    let mut actors = registry.interactions.get(interaction)?.actors.iter();
+    let actor = actors.find(|a| a.slots().any(|s| s == slot))?;
+    Some(&actor.animation)
+}
+
+/// Was der Körper am Ende seines Wegs tut: die laufende Interaktion, sonst das Ziel der
+/// Reise.
+fn slot_step(
+    registry: &Registry,
+    end: body::Piece,
+    task: Option<&CurrentTask>,
+    interaction: Option<&ActiveInteraction>,
+) -> Option<SlotStep> {
+    let slot = match end {
+        body::Piece::Leaving => return Some(SlotStep::Leaving),
+        body::Piece::Arriving(slot) => slot,
+    };
+    let (id, at) = match interaction {
+        Some(a) => (a.interaction_id.as_str(), a.slot.as_str()),
+        // Wer zu einem Warteplatz geht, hat noch kein Ziel.
+        None => (task?.interaction_id()?, task?.slot()?),
+    };
+    let tag = animation(registry, id, at)?.to_owned();
+    Some(SlotStep::Arriving { slot, tag })
+}
+
 /// Die laufende Interaktion `active` für die Darstellung; `None`, wenn der
 /// Content sie nicht mehr kennt.
 fn visual_action(
@@ -310,14 +352,12 @@ fn visual_action(
     registry: &Registry,
     active: &ActiveInteraction,
 ) -> Option<VisualAction> {
-    let interaction = registry.interactions.get(&active.interaction_id)?;
-    let mut actors = interaction.actors.iter();
-    let actor = actors.find(|a| a.slots().any(|s| s == active.slot))?;
+    let tag = animation(registry, &active.interaction_id, &active.slot)?;
     let object = (active.object())
         .and_then(|_| sim.world().get::<SmartObject>(active.object_entity))
         .map(|o| o.type_id.clone());
     Some(VisualAction {
-        tag: actor.animation.clone(),
+        tag: tag.to_owned(),
         object_type: object,
         slot: active.slot.clone(),
         started_at: active.started_at,
@@ -381,7 +421,7 @@ pub fn scene(
             let (position, yaw) = rest();
             (position, yaw, here.floor, here.building.clone(), state)
         };
-        let mut walked = None;
+        let (mut walked, mut piece) = (None, None);
         let (mut position, mut yaw, mut floor, mut building, state) = match task.map(|t| &t.phase) {
             Some(TaskPhase::Travelling {
                 next, leg_arrival, ..
@@ -437,7 +477,7 @@ pub fn scene(
             let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
-            walked = pose.walked;
+            (walked, piece) = (pose.walked, pose.piece);
             // Wer vor einer verschlossenen Tür steht, sieht sie an.
             if let VisualState::Travelling { next, .. } = state
                 && body.leg.is_none()
@@ -477,6 +517,7 @@ pub fn scene(
             gender: identity.map(|i| i.gender),
             action,
             walked,
+            slot_step: piece.and_then(|p| slot_step(registry, p, task, interaction)),
         });
     }
     counters.visible = agents.len();

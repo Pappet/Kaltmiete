@@ -582,14 +582,20 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
     so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
   - Beim Hinsetzen, Hinlegen und Aufstehen gibt es noch keine eigene Bewegung: Bei 1× geht die
     Haltung in 0,2 s in die andere über, sonst wechselt sie sofort.
-  - Wer ein Bett repariert, steht noch mitten darin.
+- **Tätigkeiten** (Tabelle in Notiz 0054, vorläufig, Fragen an Peter): Essen, Trinken, Kochen,
+  Bezahlen, ins Regal Greifen und so weiter zeigen eine Geste, die sich nach einer kurzen Pause
+  wiederholt. Wer repariert oder Pfand sucht, kniet, am Bett am Fußende.
+  - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
+  - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
+    Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
+  - Gegenstände in der Hand sind nicht zu sehen.
 - **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
   dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
   22,5 m. In Aufnahmen zählt allein die Entfernung.
 - Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln, in jeder Entfernung
   dieselbe.
-- Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
-  Sitz. In der Dusche steht sie auf dem Boden der Wanne.
+- Vor dem Fernseher steht die Figur mit verschränkten Armen (vorläufig, Frage an Peter),
+  denn dort fehlt ein Sitz. In der Dusche steht sie auf dem Boden der Wanne.
 - **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
   Bilds bleibt die letzte Pose, auch in seinem Schatten.
 - Namensschild und Fadenkreuz folgen der Figur: im Stehen mit den Maßen der Kapsel, im
@@ -627,3 +633,14 @@ Geschossen. Der Aufruf ist derselbe.
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
 dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
 2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
+
+Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 22 Bilder) zeigt je
+Tätigkeit ein Bild, mitten in der Geste. Sie braucht ihr eigenes Szenario mit kaputtem Bett,
+kaputtem Herd und einer Flaschensammlerin:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --figuren \
+  --scenario scenarios/figuren_taetigkeiten.ron \
+  --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
+```

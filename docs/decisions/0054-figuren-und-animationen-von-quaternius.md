@@ -190,8 +190,8 @@ aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
   die Bilder war das korrigiert. Die Tabelle richtet sich nach dem Spike.
 - **Mit `--kaesten`** steckt die Figur auf Sofa und Toilette im Kasten. Der ist 0,80 und
   0,84 m hoch, eine Sitzfläche hat er nicht.
-- **Reparatur am Bett:** Der Slot liegt mitten im Bett, und die Figur steht darin. Dafür
-  braucht es einen eigenen Platz neben dem Bett.
+- **Reparatur am Bett:** Der Slot liegt mitten im Bett. Die Figur kniet am Fußende
+  (Nachtrag „Tätigkeiten“).
 
 **Vorläufig, Fragen an Peter:**
 
@@ -257,3 +257,89 @@ Messung mit Figuren zeigt, dass die CPU bremst.
 - **Hysterese nur auf dem Rückweg?** Gröber wird es genau bei 8 und 25 m, feiner erst bei 7,2
   und 22,5 m. Empfehlung: so lassen, dann stimmen Aufnahmen und Hinweg überein.
 - **Starre Hände?** Empfehlung: nein, erst nach der Messung entscheiden.
+
+## Nachtrag 2026-12-26: Tätigkeiten
+
+`city_view::figures::acts` ordnet jedem Animations-Tag des Contents Clip, Zeit und Standort
+zu. `scripts/build-figures.sh` überträgt dafür sieben weitere Clips. Mit `--figuren` sind sie zu
+sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, sonst Stehen.
+
+| Tag | Clip | dazwischen |
+| --- | --- | --- |
+| `repair`, `search_ground` | `Fixing_Kneeling`, ohne Pause | – |
+| `eat_stand`, `drink_stand` | `Consume` | Stehen |
+| `drink` | `Consume`, aus der Hand (`item.consume`) | Stehen |
+| `cook_stand`, `oven_bake`, `wash_stand` | `Interact` | Stehen |
+| `counter_buy`, `counter_serve` | `Interact` | `Idle_Talking_Loop` |
+| `pick_up`, `put_down`, `search_bin` | `PickUp_Table` | Stehen |
+| `stand_wait` | `Idle_FoldArms_Loop` oder `Idle_TalkingPhone_Loop`, je Bewohner | – |
+| `sit_watch` | `Idle_FoldArms_Loop` | – |
+| `sleep_lie`, `sit_relax`, `toilet_sit`, `shower_stand` | sagt der Platz | – |
+| `work_abstract` | Stehen, liegt in der Außenwelt | – |
+
+- **Tag vor Haltung:** Wer an einem Slot zum Sitzen oder Liegen etwas anderes tut, steht am
+  Zugangspunkt. Das betrifft nur `repair.bed`: Der Handwerker kniet am Fußende und blickt zum
+  Bett. In `mini` ist dieser Punkt bei jedem Bett begehbar.
+- **Gesten** beginnen, sobald man die Tätigkeit sieht, und wiederholen sich nach 1,5 bis 3,5 s Pause, je
+  Bewohner verschieden. Nach der ersten fängt nur noch eine an, die nach Plan auch fertig wird.
+- **Folgt eine Tätigkeit gleich auf die nächste,** kennt die Szene dazwischen bis zu zwei Ticks lang
+  keine. So lange läuft weiter, was zu sehen war. Danach behält ein Clip ohne Pause seine Stelle.
+  Eine Geste, die mittendrin war, endet erst, dann beginnt dieselbe für die neue Tätigkeit. Das
+  betrifft vor allem die Verkäufer: Jeder Kunde unterbricht das Bedienen.
+  Kommt er, kurz nachdem eine Geste fertig ist, beginnt die nächste sofort. Bei 5× ist das Reden
+  dazwischen dann manchmal nur zwei Bilder lang, in 16 Spielstunden in `mini` einmal.
+- **Abgebrochen wird eine Geste** nur noch, wenn danach etwas anderes kommt: ein Weg, eine andere
+  Geste oder nichts. Bei 1× blendet sie aus, bei 5× endet sie sofort.
+- **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
+  schneller, höchstens doppelt so schnell. Reicht auch das nicht, bricht sie bei 1× ab und
+  blendet aus. Bei 5× fängt sie nicht erst an, das wäre ein Zucken.
+- **Beginn während des Wegs:** Eine Tätigkeit kann schon laufen, während der Körper noch zum
+  Slot geht. Die Uhr der Gesten beginnt deshalb erst, wenn er dort ist, mit der Restzeit. An
+  der Kasse läge sonst meist die ganze Geste im Weg. In einer Stunde am Morgen in `mini` kam
+  der Körper beim Kochen bis zu 2,8 s zu spät, beim Essen 3,7 s und beim Bezahlen 1,6 s.
+  Beim Backen und beim Greifen ins Regal gab es keine Verspätung.
+- **Ohne Vorgeschichte,** also in Aufnahmen und für alle, die mittendrin in die Szene kommen,
+  ist die Ankunft unbekannt. Dort zählt `started_at`. Ein Bild kann deshalb eine andere
+  Stelle zeigen als das laufende Spiel.
+- **Zeitstufen:** Bei 1× und 5× laufen die Clips in Echtzeit, in der Pause und ab 20× steht
+  die Uhr. Ein Wechsel zwischen 1× und 5× ändert das Tempo einer laufenden Geste nicht. Ab
+  20× gibt es keine, danach beginnt nach einer Pause eine neue. Aufnahmen rechnen allein aus
+  Tick, ID und Tätigkeit.
+- **Weg ans Bett und zurück:** In LOD 0 geht der Körper bis zum Slot, das letzte Stück von
+  gut 1 m also ins Bett, über die Stelle, an der die Figur kniet. Die Szene nennt dieses Stück
+  (`slot_step`, Notiz 0034). So lange bleibt die Figur am Fußende: Auf dem Hinweg steht sie und
+  kniet, sobald die Reparatur läuft, auf dem Rückweg steht sie wieder und geht erst dann los.
+  Schild und Fadenkreuz folgen ihr. Aufnahmen kennen auf dem Rückweg die Vorgeschichte nicht,
+  dort kommt der Handwerker aus dem Bett.
+- **Überblenden** wie bei allen Wechseln: nur bei 1×, in 0,2 s. Der ausblendende Clip bleibt
+  dabei an seiner letzten Stelle stehen. Soll er währenddessen neu beginnen, wartet er, bis er ganz
+  ausgeblendet ist.
+- **Aus der Hand** ist nur das Trinken zu sehen. Aufheben, Ablegen und in einen Behälter Legen
+  (`item.*`) haben keinen Slot und zeigen nichts, auch wenn ein Behälter im Spiel ist.
+- **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei
+  dieser Tätigkeit nur (`Idle_Loop`). Eine Zeile je Geschlecht sagt es auf stderr, ebenso einmal je Tag,
+  den die Tabelle nicht kennt.
+- **Welche Bibliothek welchen Clip enthält,** steht oben nicht und ließ sich ohne die Pakete
+  nicht prüfen. Der Bau sucht in beiden, sein Bericht nennt es.
+
+- **Geprüft** ist das nur an Kunstfiguren, deren Clips je Tätigkeit den linken Arm und beim
+  Knien die Beine anders stellen. Ob die Hände der echten Figuren Theke, Regal und Wasserhahn
+  treffen, ist offen.
+- **Nicht zu sehen** sind in `mini` zwei Zeilen: `search_bin` kam auch mit Flaschensammlerin
+  nicht vor, und `stand_wait` gehört nur zum Einsteigen in die Tram, das niemand ausführt. Bett
+  und Herd gehen selten kaputt; für die Aufnahmen sind sie es im Szenario
+  `figuren_taetigkeiten.ron` von Anfang an.
+
+**Vorläufig, Frage an Peter** (gebaut ist jeweils, was hier als Empfehlung steht):
+
+- **Pfand suchen:** Knien am Boden (4 bis 8 s bei 1×), Griff wie auf einen Tisch in den
+  Mülleimer, der gut 1 m hoch ist? Einen Clip zum Bücken nennt die Liste oben nicht.
+  Empfehlung: so lassen.
+- **Gegenstände in der Hand oder am Boden** (`item.*`) zeigen keine Geste. Aufheben und
+  Ablegen sind mit 0,13 bis 0,33 s zu kurz. Trinken dauert 8 bis 20 s und zeigt `Consume`,
+  ohne Flasche in der Hand. Empfehlung: so lassen.
+- **Notbehelfe:** Reicht `Interact` an Herd, Ofen, Wasserhahn und Theke? Empfehlung: ja, bis die
+  Bilder mit echten Figuren etwas anderes zeigen.
+- **Beginn erst am Slot:** Sollen Gesten warten, bis der Bewohner dasteht, auch wenn die
+  Simulation schon weiter ist? Empfehlung: ja.
+- **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt? Empfehlung: ja.

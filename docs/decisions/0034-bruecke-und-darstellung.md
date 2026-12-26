@@ -241,9 +241,13 @@ Mit `--figuren` sieht man die Bewohner als Figur. Ohne die Option ändert sich n
 - **Schild und Fadenkreuz folgen dem, was man sieht.** Eine stehende Figur hat die Maße der
   Kapsel, auf der Höhe ihres Platzes. Im Sitzen und Liegen misst die Ansicht beim Start je
   Outfit von den Füßen bis zum Kopf, im ersten Bild des Clips. Über Liegenden steht das
-  Schild über der Körpermitte.
+  Schild über der Körpermitte. Wer kniet, wird wie Sitzende gemessen.
 - **Haltung:** Jede Figur entsteht im ersten Bild von `Idle_Loop`. Danach bewegt sie sich
   mit ihrem Bewohner (Notiz 0054).
+- **Das letzte Stück zum Slot** (`AgentVisual::slot_step`): In LOD 0 meldet die Szene, wenn
+  ein Körper auf dem festen Stück zum Slot geht, samt Slot und Animations-Tag, oder wenn er
+  von dort kommt. Am Bett bleibt die Figur damit vor dem Möbel (Notiz 0054). Kapseln nutzen
+  es nicht, `action` und `walked` sind unverändert.
 - **In der Pause ruht auch das Gleiten**, aber nur mit Figuren. Sonst rutschte jemand mit
   stehenden Beinen weiter. Kapseln gleiten wie bisher zu Ende.
 - **Die Begrenzung einer Figur folgt ihrem Skelett.** Sonst gälte die Lage, in der das

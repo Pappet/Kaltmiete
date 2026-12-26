@@ -218,6 +218,7 @@ mod tests {
             gender: None,
             action: None,
             walked: None,
+            slot_step: None,
         }
     }
 

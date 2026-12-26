@@ -1,0 +1,17 @@
+// Szenario „Figuren bei Tätigkeiten“ (Issue #210, Notiz 0054): In `mini` wird selten
+// etwas repariert, ein Bett in vielen Wochen nicht, und niemand sammelt Pfand. Hier sind
+// ein Bett und ein Herd ab Start kaputt, und der Alleinstehende in `a_flat_4` ist
+// Flaschensammler. Für die Aufnahmeserie crates/city_view/shots/figuren_taetigkeiten.txt:
+//   city_view --headless --figuren --scenario scenarios/figuren_taetigkeiten.ron --shots crates/city_view/shots/figuren_taetigkeiten.txt --out DIR
+Scenario(
+    name: "Figuren bei Tätigkeiten",
+    district: "mini",
+    seed: 1,
+    days: 3,
+    households: { "a_flat_4": (member_roles: {1: "bottle_collector"}) },
+    objects: {
+        "b_flat_3_bed_1": (broken: Some(true)),
+        "a_flat_1_stove": (broken: Some(true)),
+    },
+    expectations: [],
+)

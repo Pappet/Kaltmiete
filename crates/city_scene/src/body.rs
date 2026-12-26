@@ -10,13 +10,22 @@ use city_core::Vec3;
 use city_sim::body::mm_to_world;
 use city_sim::{Body, LegPath};
 
-/// Lage, Blick in Grad ([`crate::AgentVisual::yaw`]), Haltung und
-/// [`crate::AgentVisual::walked`].
+/// Festes Stück eines Wegs zwischen einem Slot und dem Netz.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Piece {
+    /// Zum Slot an diesem Punkt.
+    Arriving(Vec3),
+    Leaving,
+}
+
+/// Lage, Blick in Grad ([`crate::AgentVisual::yaw`]), Haltung,
+/// [`crate::AgentVisual::walked`] und das Stück am Slot.
 pub(crate) struct Pose {
     pub position: Vec3,
     pub yaw: f32,
     pub posture: Posture,
     pub walked: Option<f32>,
+    pub piece: Option<Piece>,
 }
 
 /// Pose zur Darstellungszeit `t` (Ticks). Unterwegs blickt der Körper in
@@ -37,6 +46,7 @@ pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> 
                 yaw: yaw.unwrap_or(standing_yaw),
                 posture: Posture::Standing,
                 walked: walked(leg, t),
+                piece: piece(leg, t),
             }
         }
         None => Pose {
@@ -46,7 +56,23 @@ pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> 
                 .at_slot
                 .map_or(Posture::Standing, |slot| layout.posture(slot)),
             walked: None,
+            piece: None,
         },
+    }
+}
+
+/// Das Stück am Slot zur Zeit `t`. Nur feste Stücke haben keine Kachel; das letzte führt
+/// zum Slot, wenn der Weg dort endet, das erste kommt von einem.
+fn piece(leg: &LegPath, t: f64) -> Option<Piece> {
+    let (i, _) = segment(leg, t);
+    let last = leg.points_mm.len() - 2;
+    if leg.tiles[i].is_some() {
+        return None;
+    }
+    match (leg.end_slot, i) {
+        (Some(_), i) if i == last => Some(Piece::Arriving(mm_to_world(leg.points_mm[i + 1]))),
+        (_, 0) => Some(Piece::Leaving),
+        _ => None,
     }
 }
 
