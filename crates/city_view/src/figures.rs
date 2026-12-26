@@ -10,6 +10,11 @@
 //!
 //! Gezeichnet werden sie in [`show`], bewegt in [`motion`].
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Tätigkeiten zeigt die Ansicht noch nicht")
+)]
+mod acts;
 pub mod cost;
 mod motion;
 mod pose;

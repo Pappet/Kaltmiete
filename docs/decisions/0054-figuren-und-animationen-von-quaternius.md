@@ -204,3 +204,64 @@ aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
   Grenzen geprüft.
 - **Sitzen im Kasten** mit `--kaesten`? Empfehlung: so lassen, die Kästen sind nur Ersatz
   für fehlende Modelle.
+
+## Nachtrag 2026-12-26: Tätigkeiten
+
+`city_view::figures::acts` ordnet jedem Animations-Tag des Contents Clip, Zeit und Standort
+zu. `scripts/build-figures.sh` überträgt dafür sieben weitere Clips. Noch ist nichts davon im
+Bild.
+
+| Tag | Clip | dazwischen |
+| --- | --- | --- |
+| `repair`, `search_ground` | `Fixing_Kneeling`, ohne Pause | – |
+| `eat_stand`, `drink_stand` | `Consume` | Stehen |
+| `drink` | `Consume`, kommt nur bei `item.consume` vor und ist deshalb noch nicht zu sehen | Stehen |
+| `cook_stand`, `oven_bake`, `wash_stand` | `Interact` | Stehen |
+| `counter_buy`, `counter_serve` | `Interact` | `Idle_Talking_Loop` |
+| `pick_up`, `put_down`, `search_bin` | `PickUp_Table` | Stehen |
+| `stand_wait` | `Idle_FoldArms_Loop` oder `Idle_TalkingPhone_Loop`, je Bewohner | – |
+| `sit_watch` | `Idle_FoldArms_Loop` | – |
+| `sleep_lie`, `sit_relax`, `toilet_sit`, `shower_stand` | sagt der Platz | – |
+| `work_abstract` | Stehen, liegt in der Außenwelt | – |
+
+- **Tag vor Haltung:** Wer an einem Slot zum Sitzen oder Liegen etwas anderes tut, steht am
+  Zugangspunkt. Das betrifft nur `repair.bed`: Der Handwerker kniet am Fußende und blickt zum
+  Bett. In `mini` ist dieser Punkt bei jedem Bett begehbar.
+- **Gesten** beginnen, sobald man die Tätigkeit sieht, und wiederholen sich nach 1,5 bis 3,5 s Pause, je
+  Bewohner verschieden. Nach der ersten fängt nur noch eine an, die auch fertig wird.
+- **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
+  schneller, höchstens doppelt so schnell. Reicht auch das nicht, bricht sie bei 1× ab und
+  blendet aus. Bei 5× fängt sie nicht erst an, das wäre ein Zucken.
+- **Beginn während des Wegs:** Eine Tätigkeit kann schon laufen, während der Körper noch zum
+  Slot geht. Die Uhr der Gesten beginnt deshalb erst, wenn er dort ist, mit der Restzeit. An
+  der Kasse läge sonst meist die ganze Geste im Weg. In einer Stunde am Morgen in `mini` kam
+  der Körper beim Kochen bis zu 2,8 s zu spät, beim Essen 3,7 s und beim Bezahlen 1,6 s.
+  Beim Backen und beim Greifen ins Regal gab es keine Verspätung.
+- **Ohne Vorgeschichte,** also in Aufnahmen und für alle, die mittendrin in die Szene kommen,
+  ist die Ankunft unbekannt. Dort zählt `started_at`. Ein Bild kann deshalb eine andere
+  Stelle zeigen als das laufende Spiel.
+- **Zeitstufen:** Bei 1× und 5× laufen die Clips in Echtzeit, in der Pause und ab 20× steht
+  die Uhr. Ein Wechsel zwischen 1× und 5× ändert das Tempo einer laufenden Geste nicht. Ab
+  20× gibt es keine, danach beginnt nach einer Pause eine neue. Aufnahmen rechnen allein aus
+  Tick, ID und Tätigkeit.
+- **Weg vom Bett:** Der Körper steht beim Reparieren auf dem Bett und geht danach gut 1 m
+  herunter, über die Stelle, an der die Figur kniet. Damit sie nicht hineinspringt, muss sie
+  beim Anschluss auf diesem Stück stehen bleiben, auf dem Hinweg ebenso. Die Szene meldet dort
+  noch keine Tätigkeit.
+- **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei
+  dieser Tätigkeit nur (`Idle_Loop`). Eine Zeile auf stderr sagt es, ebenso einmal je Tag, den
+  die Tabelle nicht kennt.
+- **Welche Bibliothek welchen Clip enthält,** steht oben nicht und ließ sich ohne die Pakete
+  nicht prüfen. Der Bau sucht in beiden, sein Bericht nennt es.
+
+**Vorläufig, Frage an Peter:**
+
+- **Pfand suchen:** Knien am Boden (4 bis 8 s bei 1×), Griff wie auf einen Tisch in den
+  Mülleimer, der gut 1 m hoch ist? Einen Clip zum Bücken nennt die Liste oben nicht.
+- **Gegenstände in der Hand oder am Boden** (`item.*`) zeigen keine Geste. Aufheben und
+  Ablegen sind mit 0,13 bis 0,33 s zu kurz. Trinken (`item.consume`) dauert aber 8 bis 20 s und
+  wäre mit `Consume` zu sehen. Dafür müsste nur eine Bedingung weg.
+- **Notbehelfe:** Reicht `Interact` an Herd, Ofen, Wasserhahn und Theke?
+- **Beginn erst am Slot:** Sollen Gesten warten, bis der Bewohner dasteht, auch wenn die
+  Simulation schon weiter ist?
+- **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt?
