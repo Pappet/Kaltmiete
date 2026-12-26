@@ -604,6 +604,6 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
 ```
 
-Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 13 Bilder) zeigt Peter Schwarz auf
-dem Weg zur Arbeit, auf Treppe und Straße im Abstand von 2 bis 3 s Spielzeit. Sie braucht
-zusätzlich `--features lod0-hook`.
+Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
+dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
+2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.

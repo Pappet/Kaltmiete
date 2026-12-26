@@ -159,6 +159,8 @@ struct Shown {
     outfit: &'static str,
     /// Spalte in [`FigureLight`].
     column: usize,
+    /// Höhe über dem Fußpunkt der Kapsel (Meter).
+    lift: f32,
     /// Vertritt sie gerade die Kapsel? Auch dann kann der Schnitt sie verbergen.
     stands: bool,
 }
@@ -171,6 +173,13 @@ impl Figures {
     /// Ist statt der Kapsel die Figur zu sehen?
     pub fn shows(&self, agent: AgentId) -> bool {
         self.0.get(&agent).is_some_and(|f| f.stands)
+    }
+
+    /// So viel höher als die Kapsel steht sein sichtbarer Körper (Meter), etwa in der
+    /// Dusche. Schild und Fadenkreuz rechnen damit.
+    pub fn lift(&self, agent: AgentId) -> f32 {
+        let figure = self.0.get(&agent).filter(|f| f.stands);
+        figure.map_or(0.0, |f| f.lift)
     }
 
     /// Hat er eine, auch wenn sie gerade verborgen ist?
@@ -418,7 +427,8 @@ fn sync_figures(
         let shown = capsule_shown(&cut, v);
         let visibility = visibility(shown, daylight.0);
         let want = (shown || clock.held).then_some(pose);
-        if let Some(figure) = figures.0.get(&v.agent) {
+        if let Some(figure) = figures.0.get_mut(&v.agent) {
+            figure.lift = pose.lift;
             if let Ok((mut at, mut visible, mut puppet)) = roots.get_mut(figure.root) {
                 at.set_if_neq(place(v, pose.lift));
                 visible.set_if_neq(visibility[0]);
@@ -442,6 +452,7 @@ fn sync_figures(
                 shadow,
                 outfit,
                 column,
+                lift: pose.lift,
                 stands: true,
             };
             figures.0.insert(v.agent, figure);

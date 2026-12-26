@@ -169,8 +169,8 @@ je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
   stimmen alle.
 - **Sitzende und Liegende** bleiben Kapseln an ihrem Slot. Von den Plätzen an Möbeln
   gelten deshalb erst die im Stehen: Dusche und Fernseher.
-- **Schild und Fadenkreuz** folgen dem Körper. In der Dusche steht die Figur 0,07 m höher
-  als die unsichtbare Kapsel, mit der sie rechnen.
+- **Schild und Fadenkreuz** rechnen weiter mit der Kapsel, aber so hoch, wie die Figur
+  steht. In der Dusche sind das 0,07 m.
 
 **Vorläufig, Frage an Peter:** Soll außerhalb des Bilds auch bewegt werden, wessen Schatten
 man sehen könnte? Empfehlung: erst, wenn es auffällt. Es kostet Rechenzeit für jeden, der

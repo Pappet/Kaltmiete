@@ -19,6 +19,7 @@ use crate::agents::{CAPSULE_RADIUS, capsule_axis, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{FlyCam, Follow, ViewWindow};
 use crate::doors::Doors;
+use crate::figures::show::Figures;
 use crate::graybox::{Occluders, ViewCut};
 use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND};
 use crate::keys::KeySet;
@@ -104,11 +105,14 @@ pub fn pick(
     scene: &Scene,
     cut: &ViewCut,
     walls: &Occluders,
+    figures: &Figures,
 ) -> Option<AgentId> {
     // Abstand vom Strahl im Bild (0 = Treffer), Weg, wer, Punkt.
     let mut found: Vec<(f32, f32, AgentId, Vec3)> = Vec::new();
     for v in scene.agents.iter().filter(|v| capsule_shown(cut, v)) {
+        let up = Vec3::Y * figures.lift(v.agent);
         let (a, b) = capsule_axis(v);
+        let (a, b) = (a + up, b + up);
         let (way, near) = closest(origin, *dir, range, a, b);
         let on_ray = origin + dir * way;
         let off = on_ray.distance(near);
@@ -140,7 +144,7 @@ fn select(
     clock: Res<Clockwork>,
     scene: Res<CurrentScene>,
     follow: Res<Follow>,
-    (cut, walls): (Res<ViewCut>, Res<Occluders>),
+    (cut, walls, figures): (Res<ViewCut>, Res<Occluders>, Res<Figures>),
     doors: Option<Res<Doors>>,
     window: ViewWindow,
     cam: Single<(&Transform, Option<&Camera>), With<FlyCam>>,
@@ -186,7 +190,8 @@ fn select(
                 ray.ok().map(|r| (r.origin, r.direction, CURSOR_RANGE))
             })
     };
-    let hit = ray.and_then(|(eye, dir, range)| pick(eye, dir, range, &scene.0, &cut, &walls));
+    let hit =
+        ray.and_then(|(eye, dir, range)| pick(eye, dir, range, &scene.0, &cut, &walls, &figures));
     inspected.set_if_neq(Inspected {
         agent: hit.or(follow.agent),
         hit: hit.is_some(),
@@ -367,7 +372,15 @@ mod tests {
     fn hits(v: &AgentVisual, through: Vec3) -> bool {
         let scene = scene(vec![v.clone()]);
         let from = through + 5.0 * Vec3::X;
-        let found = pick(from, Dir3::NEG_X, 40.0, &scene, &cut(None), &default());
+        let found = pick(
+            from,
+            Dir3::NEG_X,
+            40.0,
+            &scene,
+            &cut(None),
+            &default(),
+            &default(),
+        );
         found.is_some()
     }
 
@@ -397,7 +410,16 @@ mod tests {
         let behind = at(3, [-3.0, 0.0, 0.0]);
         let pick = |agents: &[&AgentVisual], range| {
             let scene = scene(agents.iter().map(|&v| v.clone()).collect());
-            pick(eye, Dir3::X, range, &scene, &cut(None), &default()).map(|id| id.0)
+            pick(
+                eye,
+                Dir3::X,
+                range,
+                &scene,
+                &cut(None),
+                &default(),
+                &default(),
+            )
+            .map(|id| id.0)
         };
         assert_eq!(pick(&[&beside, &behind], CURSOR_RANGE), Some(1));
         assert_eq!(pick(&[&beside, &exact], CURSOR_RANGE), Some(2));
@@ -434,7 +456,15 @@ mod tests {
                 ..default()
             };
             let scene = scene(vec![at(1, [60.0, 0.0, z])]);
-            let found = pick(eye, Dir3::X, CURSOR_RANGE, &scene, &cut(None), &walls);
+            let found = pick(
+                eye,
+                Dir3::X,
+                CURSOR_RANGE,
+                &scene,
+                &cut(None),
+                &walls,
+                &default(),
+            );
             assert_eq!(found, Some(AgentId(1)), "{z}");
         }
     }
@@ -463,7 +493,7 @@ mod tests {
         let pick = |eye: Vec3, agents: &[&AgentVisual], cut: &ViewCut| {
             let scene = scene(agents.iter().map(|&v| v.clone()).collect());
             let dir = Dir3::new(chest - eye).unwrap();
-            pick(eye, dir, CURSOR_RANGE, &scene, cut, walls).map(|id| id.0)
+            pick(eye, dir, CURSOR_RANGE, &scene, cut, walls, &default()).map(|id| id.0)
         };
         let shown = cut(Some(1));
         assert_eq!(pick(street, &[&inside], &shown), None, "durch die Wand");

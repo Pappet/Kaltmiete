@@ -446,20 +446,22 @@ fn stehende_plaetze() {
         let v = v.clone().find(|v| v.agent == raw.agent).unwrap().clone();
         assert_eq!((v.position, v.yaw), (raw.position, raw.yaw));
         let figure = looks(&mut app).remove(&v.agent);
-        (raw, v, figure)
+        let shown = app.world().resource::<Figures>().lift(v.agent);
+        (raw, v, figure, shown)
     };
     for (tag, lift, posture) in [
         ("shower_stand", 0.07, Posture::Standing),
         ("sit_watch", 0.0, Posture::Sitting),
     ] {
-        let (raw, v, figure) = run(tag, None);
+        let (raw, v, figure, shown) = run(tag, None);
         assert_eq!((raw.posture, v.posture), (posture, Posture::Standing));
         let height = figure.unwrap().at.translation.y - v.position.y;
         assert!((height - lift).abs() < 1e-5, "{tag}: {height}");
+        assert_eq!(shown, lift, "Schild und Fadenkreuz");
     }
-    let (raw, v, figure) = run("sit_watch", Some(1));
+    let (raw, v, figure, shown) = run("sit_watch", Some(1));
     assert_eq!(v, raw);
-    assert!(figure.is_none());
+    assert!(figure.is_none() && shown == 0.0);
 }
 
 /// Nach dem Fernsehen ist jeder einen Tick lang ohne Aufgabe. Im Spiel bleibt er so lange

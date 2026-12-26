@@ -1,5 +1,5 @@
 # Aufnahmeserie „Figuren gehen“ (#210): Peter Schwarz auf dem Weg zur Arbeit, in der
-# Wohnung, auf der Treppe und auf der Straße.
+# Wohnung, auf der Treppe und auf der Straße, dann Sofia in der Sonne.
 #
 # Mini-Viertel, Seed 1, Dienstag (Tag 2).
 #
@@ -25,9 +25,10 @@ lod0 Tobias_Becker
 2 04:51:50 folge:Peter_Schwarz@2,4,1         auto  gehen_04_treppe.png
 2 04:51:53 folge:Peter_Schwarz@2,4,1         auto  gehen_05_treppe.png
 2 04:51:56 folge:Peter_Schwarz@2,4,1         auto  gehen_06_treppe.png
-2 04:55:34 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_07_strasse.png     # über die Fahrbahn, sechs
-2 04:55:36 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_08_strasse.png     # Bilder für einen Schritt
-2 04:55:38 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_09_strasse.png
-2 04:55:40 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_10_strasse.png
-2 04:55:42 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_11_strasse.png
-2 04:55:44 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_12_strasse.png
+2 04:55:40 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_07_strasse.png     # nachts über die Fahrbahn
+2 13:28:00 folge:Sofia@0,2,4                 auto  gehen_08_sonne.png       # Sofia am Tag, sechs Bilder für einen
+2 13:28:02 folge:Sofia@0,2,4                 auto  gehen_09_sonne.png       # Schritt. Der Schatten geht mit.
+2 13:28:04 folge:Sofia@0,2,4                 auto  gehen_10_sonne.png
+2 13:28:06 folge:Sofia@0,2,4                 auto  gehen_11_sonne.png
+2 13:28:08 folge:Sofia@0,2,4                 auto  gehen_12_sonne.png
+2 13:28:10 folge:Sofia@0,2,4                 auto  gehen_13_sonne.png

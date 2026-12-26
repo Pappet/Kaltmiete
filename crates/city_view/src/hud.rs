@@ -27,6 +27,7 @@ use city_scene::{ValueData, stuck_text, value_lines};
 use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
+use crate::figures::show::Figures;
 use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
 use crate::player::ViewMode;
@@ -442,7 +443,7 @@ pub struct AgentLabelRects(pub Vec<Rect>);
 #[allow(clippy::too_many_arguments)]
 pub fn place_labels(
     scene: Res<CurrentScene>,
-    capsules: Res<Capsules>,
+    (capsules, figures): (Res<Capsules>, Res<Figures>),
     labels: Res<Labels>,
     cut: Res<ViewCut>,
     occluders: Res<Occluders>,
@@ -475,6 +476,7 @@ pub fn place_labels(
             continue;
         };
         let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let foot = foot + Vec3::Y * figures.lift(v.agent);
         let head = foot + Vec3::Y * (capsule_top(v) - 0.2);
         let anchor = foot + Vec3::Y * (capsule_top(v) + 0.25);
         let distance = anchor.distance(eye);
