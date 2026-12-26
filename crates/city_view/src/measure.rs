@@ -241,14 +241,16 @@ pub struct SceneResult {
     pub invalid: Option<Invalid>,
     /// Möbel als Modelle; `None` mit `--kaesten`.
     pub models: Option<ShownModels>,
+    /// Türblätter als Modelle; `None` mit `--kaesten`.
+    pub doors: Option<ShownModels>,
 }
 
-/// Welche Möbelmodelle im Bild waren.
+/// Welche Möbelmodelle oder Türblätter im Bild waren.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownModels {
     /// Gelesene Typen.
     pub loaded: u32,
-    /// Typen, für die der Content ein Modell nennt.
+    /// Typen, für die der Content ein Modell nennt, oder Arten von Türen.
     pub wanted: u32,
     /// Dreiecke im ganzen Viertel: Daran sind GLBs aus alten Quellen zu erkennen.
     pub triangles: u32,

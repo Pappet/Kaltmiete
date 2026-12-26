@@ -48,6 +48,16 @@ Was ein Modell dafür braucht:
 - Wenige Dreiecke: Ein Heizkörper steht 18-mal im Mini-Viertel. An Rohren und kleinen
   Rundungen reichen meist 6 bis 8 Segmente (`segs`, `rings`).
 
+Auch die Türblätter sind Modelle: `props/building/door_apartment.glb`,
+`door_interior.glb` und `door_shop.glb`. Welche Tür welches bekommt, entscheidet
+`city_view` nach den Räumen auf beiden Seiten. Für sie gilt zusätzlich:
+
+- Blatt 0,90 × 2,05 × 0,04 m, mittig um `X = 0` und `Z = 0`, ohne Zarge.
+- Klinke bei `+X`, außen ist `+Z` (dorthin zeigt der Spion). Das Band liegt bei `-X`.
+- Klinken ragen höchstens bis 5 cm vor die Mitte des Blatts, sonst stecken sie bei offener
+  Tür in Möbeln.
+- Was Alpha unter 1 hat, wirft keinen Schatten.
+
 Die Geometrie prüft Sculta beim Bauen (`--strict`: wasserdicht, mannigfaltig,
 keine entarteten Flächen); den Bericht je Teil zeigt z. B.:
 
