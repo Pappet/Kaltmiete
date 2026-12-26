@@ -317,12 +317,12 @@ def merge(meshes, where, report):
             entry, roughness = slots[poly.material_index]
             area[roughness] = area.get(roughness, 0.0) + poly.area
             poly.material_index = entry
-    if len(looks) > 1:
+    if len(looks) > 1 or any(metal > 0 or alpha < 1 for _, metal, alpha in looks):
         parts = "; ".join(
             f"Rauheit {number(r)}, Metall {number(m)}, Deckkraft {number(a)}: {', '.join(sorted(set(names)))}"
             for (r, m, a), names in sorted(looks.items())
         )
-        report.hint(where, f"Materialien unterscheiden sich nicht nur in der Farbe ({parts})")
+        report.hint(where, f"Materialien haben mehr als eine Farbe, gebaut wird deckend, ohne Metall und mit einer Rauheit ({parts})")
 
     # Der Materialindex bleibt nur gültig, wenn alle Teile dieselben Fächer haben.
     fills = [bpy.data.materials.new(f"palette_{i}") for i in range(len(palette))]
@@ -613,7 +613,7 @@ def build_sex(sex, folder, clips, dirs, source_leg, out_dir, report):
         kept = set(bpy.data.objects)
         try:
             path = plan.find_outfit(folder, wanted, outfits.values())
-            report.add(f"\n{name} ({path.name})")
+            report.add(f"\n{name} ({path.relative_to(folder)})")
             arm, meshes = load_figure(path)
             if reference is None:
                 leg = retarget(arm, clips, dirs)

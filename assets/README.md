@@ -87,8 +87,8 @@ bleibt dann, wie es war. Gründe für einen Abbruch:
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
 - **Farben:** Ein Material hat eine Textur, oder nach dem Export stimmt eine Farbe nicht.
 
-Unterschiede in Rauheit, Metall oder Deckkraft sind nur ein Hinweis. Die Figur bekommt
-dann die Rauheit mit der größten Fläche.
+Verschiedene Rauheit, Metall oder Deckkraft unter 1 sind nur ein Hinweis. Die Figur wird
+dann deckend und ohne Metall gebaut, mit der Rauheit der größten Fläche.
 
 „Beach“ wird nicht gebaut, weil im Viertel Spätherbst ist. *Vorläufig, Frage an Peter.*
 
@@ -100,7 +100,7 @@ Meter, Boden bei `Y = 0`, **Blick nach −Z** (anders als die Möbel, aber wie d
 | --- | --- |
 | `figures/man_<outfit>.glb` | `casual`, `casual_2`, `suit`, `worker`, `farmer`, `punk` |
 | `figures/woman_<outfit>.glb` | `casual`, `formal`, `suit`, `worker`, `punk` |
-| `figures/man_clips.glb`, `figures/woman_clips.glb` | Skelett ohne Mesh, dazu die Clips |
+| `figures/man_clips.glb`, `figures/woman_clips.glb` | Skelett und Skin ohne Mesh, dazu die Clips |
 
 In beiden Arten heißt der oberste Knoten `skeleton`; darunter hängen die Knochen.
 Clips und Figuren finden über die **Knochennamen** zusammen, nicht über Nummern.
@@ -116,7 +116,8 @@ Primitive:
 | `shadow` | rund 600 | keine, ohne Material |
 
 `COLOR_0` ist linear und je Fläche genau eine Farbe der Palette. Das Material ist weiß und
-in allen Stufen gleich, es trägt nur die Rauheit. UVs gibt es nicht.
+in allen Stufen gleich, es trägt nur die Rauheit. UVs gibt es nicht. Blender schreibt
+Farben als normierte `u16` mit vier Werten, Knochennummern als `u8`, Gewichte als `f32`.
 
 Kennwerte stehen in den `extras` der Szene. In einer Figur:
 

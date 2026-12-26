@@ -276,7 +276,7 @@ class WithBpy(Workdir):
                 "woman_formal: Outfit „Formal“ nicht eindeutig gefunden, im Paket: Casual, Punk, Suit, Witch, Worker",
                 "man_punk: ",
                 "man_casual_2: blickt nicht nach −Z",
-                "woman_worker: Materialien unterscheiden sich nicht nur in der Farbe",
+                "woman_worker: Materialien haben mehr als eine Farbe",
             ):
                 self.assertIn("\n  " + text, bad.stdout)
             hints, errors = bad.stdout.split("\nFehler:\n")
@@ -351,7 +351,14 @@ class WithBpy(Workdir):
         def attributes(doc, name):
             return doc["meshes"][node(doc, name)["mesh"]]["primitives"][0]["attributes"]
 
+        def two_colors(doc):
+            # Ein Punkt früher angefangen: Dreiecke reichen über die Farbgrenzen.
+            accessor = doc["accessors"][doc["meshes"][node(doc, "lod0")["mesh"]]["primitives"][0]["indices"]]
+            accessor["byteOffset"] = {5123: 2, 5125: 4}[accessor["componentType"]]
+            accessor["count"] -= 3
+
         cases = {
+            "Dreiecke mit zwei Farben": two_colors,
             "keine Vertexfarben": lambda d: attributes(d, "lod1").pop("COLOR_0"),
             "Schattenform trägt": lambda d: attributes(d, "shadow").update(COLOR_0=attributes(d, "lod2")["COLOR_0"]),
             "außerhalb der Palette": lambda d: d["scenes"][0]["extras"]["palette"].pop(),

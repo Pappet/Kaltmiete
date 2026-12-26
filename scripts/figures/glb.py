@@ -95,7 +95,11 @@ def check_figure(path):
             gap = np.abs(rgb[:, None, :] - palette[None, :, :]).max(axis=2)
             if gap.min(axis=1).max() > 1e-3:
                 raise Problem(f"„{name}“ enthält Farben außerhalb der Palette")
-            colors = len(np.unique(gap.argmin(axis=1)))
+            entry = gap.argmin(axis=1)
+            colors = len(np.unique(entry))
+            corners = entry[glb.array(prim["indices"])[:, 0].astype(int)].reshape(-1, 3)
+            if (corners != corners[:, :1]).any():
+                raise Problem(f"„{name}“ hat Dreiecke mit zwei Farben")
         sizes[name] = {
             "triangles": glb.json["accessors"][prim["indices"]]["count"] // 3,
             "vertices": len(weights),
