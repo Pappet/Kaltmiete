@@ -8,9 +8,11 @@
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
 //!
-//! Gezeichnet werden sie in [`show`], bewegt in [`motion`].
+//! Gezeichnet werden sie in [`show`], bewegt in [`motion`]. Weiter weg genügen gröbere
+//! Formen ([`levels`]).
 
 pub mod cost;
+mod levels;
 mod motion;
 mod pose;
 mod read;

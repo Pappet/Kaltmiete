@@ -4,7 +4,7 @@ use super::*;
 use bevy::animation::graph::AnimationGraph;
 use bevy::camera::{
     primitives::Aabb,
-    visibility::{RenderLayers, VisibilityPlugin},
+    visibility::{RenderLayers, VisibilityPlugin, VisibilitySystems},
 };
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshPlugin;
@@ -156,7 +156,7 @@ fn inherited(world: &World, e: Entity) -> bool {
     }
 }
 
-/// Von jeder Figur sieht die Kamera nur die volle Stufe, und Schatten wirft nur die grobe
+/// Von jeder Figur sieht die Kamera nur eine ihrer Entfernungsstufen, und Schatten wirft nur die grobe
 /// Form am selben Skelett. Verbirgt der Schnitt das Stockwerk, bleibt am Tag der Schatten,
 /// im Arbeitslicht nichts. Ist jemand in der Außenwelt, ist auch sein Schatten weg.
 #[test]
@@ -183,10 +183,7 @@ fn schatten_wirft_nur_die_grobe_form() {
         let cut = world.resource::<ViewCut>();
         let meshes = world.resource::<Assets<Mesh>>();
         let materials = world.resource::<Assets<StandardMaterial>>();
-        let triangles = |e| {
-            let mesh = meshes.get(&world.get::<Mesh3d>(e).unwrap().0).unwrap();
-            mesh.indices().unwrap().len() / 3
-        };
+        let shape = |e| meshes.get(&world.get::<Mesh3d>(e).unwrap().0).unwrap();
         let agents = &world.resource::<CurrentScene>().0.agents;
         for (agent, figure) in &world.resource::<Figures>().0 {
             let v = agents.iter().find(|v| v.agent == *agent);
@@ -205,8 +202,10 @@ fn schatten_wirft_nur_die_grobe_form() {
             assert_eq!(drawn(body, &camera), shown, "{agent:?}");
             assert_eq!(casts(shadow), there && (shown || day), "{agent:?}");
             assert!(!drawn(shadow, &camera) && !casts(body), "{agent:?}");
-            // Die Mini-Figur hat voll zwei Dreiecke, im Schatten eines.
-            assert_eq!((triangles(body), triangles(shadow)), (2, 1));
+            // Nur die Schattenform der Mini-Figur kennt keine Farben.
+            let colors = [body, shadow].map(|e| shape(e).contains_attribute(Mesh::ATTRIBUTE_COLOR));
+            assert_eq!(colors, [true, false], "{agent:?}");
+            assert_eq!(world.get::<Triangles>(shadow), Some(&Triangles(1)));
             // Beidseitig, sonst hätte der Schatten offener Teile Lücken.
             let paint = world.get::<MeshMaterial3d<StandardMaterial>>(shadow);
             let paint = materials.get(&paint.unwrap().0).unwrap();
@@ -448,7 +447,8 @@ fn jeder_traegt_sein_outfit_in_seiner_pose() {
             let got = glow(images, material, FigureLight::uv(1, 0.4));
             assert!(got.distance(want) < 2e-3 * want.length(), "{outfit}");
 
-            // Mesh: Farbe des Outfits, und die Höhe im Verlauf nach der Haltung
+            // Mesh: Farbe des Outfits, und die Höhe im Verlauf nach der Haltung. Von so weit
+            // oben sieht man die grobe Stufe, sie hat nur das Dreieck am Arm.
             let mesh = &world.get::<Mesh3d>(skin).unwrap().0;
             let mesh = world.resource::<Assets<Mesh>>().get(mesh).unwrap();
             let Some(VertexAttributeValues::Float32x4(colors)) =
@@ -456,7 +456,7 @@ fn jeder_traegt_sein_outfit_in_seiner_pose() {
             else {
                 panic!("ohne Farben");
             };
-            assert_eq!(colors[3], [shade, shade, shade, 1.0], "{outfit}");
+            assert_eq!(colors[..], [[shade, shade, shade, 1.0]; 3], "{outfit}");
             let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
             else {
                 panic!("ohne UV");
@@ -465,7 +465,7 @@ fn jeder_traegt_sein_outfit_in_seiner_pose() {
             let degrees = tilt(gender);
             let tilt = degrees.to_radians();
             let tip = Vec2::from(FigureLight::uv(1, (1.5 + tilt.cos()) / CAPSULE_HEIGHT));
-            assert!(Vec2::from(uvs[3]).distance(tip) < 1e-5, "{outfit}");
+            assert!(Vec2::from(uvs[0]).distance(tip) < 1e-5, "{outfit}");
 
             // Knochen, von oben nach unten: Figur, Armature, `Root`, `Arm.L`
             let joints = &world.get::<SkinnedMesh>(skin).unwrap().joints;
@@ -629,6 +629,47 @@ fn begrenzung_folgt_dem_skelett() {
     joint.translation.y += 1.0;
     let (low, _) = bounds_of(&mut app, shadow);
     assert!((low.y - 4.0).abs() < 1e-3, "{low}");
+}
+
+/// Wechselt die Entfernungsstufe, gilt schon in diesem Bild die Begrenzung des neuen Meshes,
+/// in der Haltung, die die Knochen gerade haben. Danach folgt sie ihnen weiter.
+#[test]
+fn begrenzung_nach_dem_wechsel_der_stufe() {
+    let (figure, clips) = tilted();
+    let (mut app, root, _) = alone(&figure, &clips, Transform::default());
+    let camera = Transform::from_xyz(0.0, 1.0, 5.0);
+    app.insert_resource(Clockwork::new(TimeScale::X1))
+        .init_resource::<PoseSpent>()
+        .add_systems(
+            PostUpdate,
+            levels::choose.before(VisibilitySystems::CalculateBounds),
+        );
+    let camera = app.world_mut().spawn((Camera3d::default(), camera)).id();
+    let skin = skin(app.world(), root);
+    let arm = app.world().get::<SkinnedMesh>(skin).unwrap().joints[1];
+    let heights = |app: &mut App| {
+        app.update();
+        let aabb = app.world().get::<Aabb>(skin).unwrap();
+        (aabb.min().y, aabb.max().y)
+    };
+    let near = |found: (f32, f32), want: (f32, f32)| {
+        let off = (found.0 - want.0).abs() + (found.1 - want.1).abs();
+        assert!(off < 1e-3, "{found:?} statt {want:?}");
+    };
+    heights(&mut app);
+    near(heights(&mut app), (0.0, 1.5));
+    // Die grobe Stufe hat nur den Arm, und der ist um 90° gekippt.
+    let go = |app: &mut App, z: f32| {
+        let mut at = app.world_mut().get_mut::<Transform>(camera).unwrap();
+        at.translation.z = z;
+    };
+    go(&mut app, 40.0);
+    near(heights(&mut app), (1.5, 1.5));
+    app.world_mut().get_mut::<Transform>(arm).unwrap().rotation = Quat::IDENTITY;
+    near(heights(&mut app), (1.5, 2.5));
+    // Die mittlere hat nur das Dreieck am Boden.
+    go(&mut app, 15.0);
+    near(heights(&mut app), (0.0, 0.5));
 }
 
 /// Wer im Bett liegt, ist nach hinten so lang, wie er stehend hoch ist, und genau das umfasst

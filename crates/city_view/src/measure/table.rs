@@ -246,7 +246,7 @@ fn figures_table(rows: &[Row]) -> String {
         "\n| Figuren | Tempo | im Bild | animiert | Dreiecke | dazu Schatten | Posen |\n\
          | --- | --- | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
          Figuren, Dreiecke und Posen je Bild, im Mittel. Im Bild: was im Sichtkegel liegt, auch \
-         hinter Wänden. Animiert: Figuren, deren Clips ausgewertet wurden; feste \
+         hinter Wänden. Dreiecke: die der Entfernungsstufen, die gezeichnet wurden. Animiert: Figuren, deren Clips ausgewertet wurden; feste \
          Posen zählen nur einmal. Schatten: Dreiecke der groben Formen, je Stufe der \
          Schattenkarte höchstens so viele. Posen: Rechenzeit für Lage und Haltung samt Bevys \
          Animation, Mittel / 99 % aller Bilder. Darin fehlt, was Bevy danach mit den Knochen tut: \
