@@ -1,4 +1,5 @@
-//! Lesen von GLB-Dateien, vorerst für die Modelle ([`crate::models`]).
+//! Gemeinsames Lesen von GLB-Dateien für Modelle ([`crate::models`]) und Figuren
+//! ([`crate::figures`]).
 //!
 //! Die Dateien liegen nur lokal und können alt, abgebrochen oder falsch gebaut sein.
 //! Deshalb gibt hier jeder Fehler einen Grund zurück und keine Panik.
@@ -127,6 +128,16 @@ pub fn floats<const N: usize>(
             _ => return Err("keine Kommazahlen".into()),
         };
     let element = |b: &[u8]| std::array::from_fn(|i| number(&b[i * size..]));
+    Ok(elements(accessor, blob)?.map(element).collect())
+}
+
+/// Vier kleine ganze Zahlen je Element.
+pub fn quadruples(accessor: &gltf::Accessor, blob: &[u8]) -> Result<Vec<[u16; 4]>, String> {
+    let element: fn(&[u8]) -> [u16; 4] = match (accessor.data_type(), accessor.dimensions()) {
+        (DataType::U8, Dimensions::Vec4) => |b| std::array::from_fn(|i| u16::from(b[i])),
+        (DataType::U16, Dimensions::Vec4) => |b| std::array::from_fn(|i| u16_at(&b[2 * i..])),
+        _ => return Err("keine vier ganzen Zahlen je Ecke".into()),
+    };
     Ok(elements(accessor, blob)?.map(element).collect())
 }
 

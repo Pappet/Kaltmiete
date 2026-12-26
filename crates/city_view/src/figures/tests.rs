@@ -1,0 +1,136 @@
+//! Alle GLBs entstehen hier im Speicher; keine Datei aus `assets/` ist nötig.
+
+use super::*;
+use crate::args;
+use read::tests::{clips, figure};
+
+type File = Result<Option<Vec<u8>>, String>;
+
+fn good(path: &str) -> File {
+    Ok(Some(match path.ends_with("_clips.glb") {
+        true => clips().bytes(),
+        false => figure().bytes(),
+    }))
+}
+
+fn notes(file: impl Fn(&str) -> File) -> (FigureSet, Vec<String>) {
+    let (set, report) = FigureSet::read(file);
+    let notes = set.notes(&report, Path::new("assets"));
+    (set, notes)
+}
+
+/// Welche Outfits eine Figur haben.
+fn shown(set: &FigureSet) -> Vec<&'static str> {
+    let all = OUTFITS.iter().flat_map(|(_, names)| *names).copied();
+    all.filter(|name| set.of(name).is_some()).collect()
+}
+
+#[test]
+fn alle_figuren() {
+    let (set, notes) = notes(good);
+    assert_eq!(shown(&set).len(), 11);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("Figuren: 11 von 11 gelesen."));
+}
+
+/// Ohne Dateien bleibt alles wie vorher, und der Start sagt es in einer Zeile. Der Ordner
+/// muss nicht einmal da sein.
+#[test]
+fn ohne_dateien_nur_kapseln() {
+    let (set, notes) = notes(|_| Ok(None));
+    assert!(shown(&set).is_empty());
+    assert_eq!(
+        notes,
+        [
+            "Keine Figuren in assets/figures, alle Bewohner bleiben Kapseln. \
+          ./scripts/build-figures.sh baut sie."
+        ]
+    );
+    assert!(shown(&FigureSet::load(Path::new("/gibt/es/nicht"))).is_empty());
+}
+
+/// Fehlt eine Figur oder ist sie defekt, betrifft das nur dieses Outfit.
+#[test]
+fn gemischter_rueckfall() {
+    let (set, notes) = notes(|path| match path {
+        "figures/man_suit.glb" => Ok(None),
+        "figures/man_punk.glb" => Ok(Some(b"glTF".to_vec())),
+        "figures/woman_suit.glb" => Err("Zugriff verweigert".into()),
+        path => good(path),
+    });
+    let want = [
+        "man_casual",
+        "man_casual_2",
+        "man_worker",
+        "man_farmer",
+        "woman_casual",
+        "woman_formal",
+        "woman_worker",
+        "woman_punk",
+    ];
+    assert_eq!(shown(&set), want);
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    assert!(notes[0].starts_with("Figur figures/man_punk.glb: kein lesbares GLB"));
+    assert_eq!(notes[1], "Figur figures/woman_suit.glb: Zugriff verweigert");
+    assert_eq!(
+        notes[2],
+        "In assets fehlen: figures/man_suit.glb. ./scripts/build-figures.sh baut sie."
+    );
+    assert!(notes[3].starts_with("Figuren: 8 von 11 gelesen."));
+}
+
+/// Ohne die Clips könnte sich eine Figur nicht bewegen: Dann bleiben alle dieses
+/// Geschlechts Kapseln, die anderen nicht.
+#[test]
+fn ohne_clips_keine_figur() {
+    for (file, first) in [
+        (Ok(None), "Ohne die Clips aus"),
+        (Ok(Some(vec![0; 99])), "Figur figures/woman_clips.glb: "),
+    ] {
+        let (set, notes) = notes(|path| match path {
+            "figures/woman_clips.glb" => file.clone(),
+            path => good(path),
+        });
+        assert_eq!(shown(&set), OUTFITS[0].1);
+        assert!(notes[0].starts_with(first), "{notes:?}");
+        let why = "Ohne die Clips aus figures/woman_clips.glb bleiben alle Frauen Kapseln";
+        assert_eq!(notes.iter().filter(|n| *n == why).count(), 1, "{notes:?}");
+        assert!(notes[2].starts_with("Figuren: 6 von 11"), "{notes:?}");
+    }
+}
+
+/// Eine Figur mit anderem Skelett als die Clips stünde falsch da.
+#[test]
+fn fremdes_skelett_bleibt_kapsel() {
+    let (set, notes) = notes(|path| {
+        let mut draft = figure();
+        draft.json["nodes"][2]["name"] = serde_json::json!("Arm_L");
+        match path {
+            "figures/man_casual.glb" => Ok(Some(draft.bytes())),
+            path => good(path),
+        }
+    });
+    assert_eq!(shown(&set).len(), 10);
+    assert_eq!(
+        notes[0],
+        "Figur figures/man_casual.glb: Knochen `Arm_L` fehlt bei den Clips"
+    );
+}
+
+/// Ohne `--figuren` liest der Start nichts, `--assets` nennt den Ordner.
+#[test]
+fn option_waehlt_die_figuren() {
+    let dir = std::env::temp_dir().join(format!("figuren-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(DIR)).unwrap();
+    std::fs::write(dir.join(path("man_clips")), clips().bytes()).unwrap();
+    std::fs::write(dir.join(path("man_worker")), figure().bytes()).unwrap();
+    let found = |more: &[&str]| {
+        let list = [&["--assets", dir.to_str().unwrap()], more].concat();
+        let args = args::parse(list.into_iter().map(str::to_owned)).unwrap();
+        shown(&crate::read_figures(&args))
+    };
+    let (with, without) = (found(&["--figuren"]), found(&[]));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(with, ["man_worker"]);
+    assert!(without.is_empty());
+}

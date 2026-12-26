@@ -421,7 +421,7 @@ fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Resul
     })
 }
 
-fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
+pub fn read_surface(material: &gltf::Material) -> Result<Surface, String> {
     let pbr = material.pbr_metallic_roughness();
     let textured = pbr.base_color_texture().is_some()
         || pbr.metallic_roughness_texture().is_some()

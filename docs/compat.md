@@ -459,6 +459,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
+  `--figuren` liest nur die Dateien; gemessen werden weiter Kapseln.
   Alle anderen Optionen lehnt `--messen` ab.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
@@ -540,3 +541,20 @@ und offen, dazu Läden, Haustür und Treppenhaus; der Aufruf ist derselbe.
 **Lavapipe** (Container, ausgelastet, 2026-12-24): Mit Modellen braucht ein Bild der
 Übersicht etwa 40 % mehr Rechenzeit als mit Kästen, im Treppenhaus 20 %. Für echte GPUs
 sagt das nichts.
+
+## `city_view`: Figuren der Bewohner (ab 3b)
+
+`--figuren` liest beim Start die animierten Figuren aus `assets/figures/` und sagt im
+Terminal, was fehlt oder defekt ist. **Zu sehen sind sie noch nicht**, alle Bewohner sind
+weiter Kapseln. Ohne die Option liest der Start nichts und sagt nichts.
+
+```bash
+cargo run --release -p city_view -- --figuren
+```
+
+- Erwartet werden je Outfit eine Datei (`man_casual.glb`, `woman_suit.glb` …, zusammen 11)
+  und je Geschlecht eine mit den Clips (`man_clips.glb`, `woman_clips.glb`). Sie entstehen
+  aus den Paketen in `assets/LICENSES.md` und liegen nicht im Repository.
+- Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
+  Fehlen die Clips, betrifft es alle dieses Geschlechts.
+- `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
