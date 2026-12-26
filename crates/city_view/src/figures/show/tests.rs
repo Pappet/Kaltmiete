@@ -1,7 +1,11 @@
 //! Alle mit der Mini-Figur aus den Tests des Lesers, ohne Dateien und ohne Grafikkarte.
 
 use super::*;
-use bevy::camera::{primitives::Aabb, visibility::VisibilityPlugin};
+use bevy::camera::{
+    primitives::Aabb,
+    visibility::{RenderLayers, VisibilityPlugin},
+};
+use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshPlugin;
 use city_content::Gender;
 use city_core::{SimTime, TimeScale};
@@ -25,11 +29,24 @@ fn hidden(world: &World, e: Entity) -> bool {
     *world.get::<Visibility>(e).unwrap() == Visibility::Hidden
 }
 
-/// Mesh-Entity einer Figur.
+/// Eines der Meshes einer Figur. Jedes gibt es genau einmal.
+fn part(world: &World, root: Entity, which: FigurePart) -> Entity {
+    let children = world.get::<Children>(root).unwrap().iter();
+    let skins: Vec<_> = children
+        .filter(|&e| world.get::<SkinnedMesh>(e).is_some())
+        .collect();
+    assert_eq!(skins.len(), 2, "Figur und Schatten");
+    let mut parts = skins
+        .into_iter()
+        .filter(|&e| world.get::<FigurePart>(e) == Some(&which));
+    let found = parts.next().unwrap();
+    assert_eq!(parts.next(), None);
+    found
+}
+
+/// Mesh-Entity, die man von einer Figur sieht.
 fn skin(world: &World, root: Entity) -> Entity {
-    let parts = world.get::<Children>(root).unwrap().iter();
-    let mut skins = parts.filter(|&e| world.get::<SkinnedMesh>(e).is_some());
-    skins.next().unwrap()
+    part(world, root, FigurePart::Body)
 }
 
 /// Im Bild ist immer genau eins von beiden: wer steht, als Figur am Fußpunkt der Kapsel
@@ -115,6 +132,87 @@ fn figur_oder_kapsel() {
     assert!(changes > 40, "nur {changes} Wechsel");
 }
 
+/// Sichtbar nach der Regel, nach der Bevy vererbt. Der Test-App fehlt das Plugin dazu, das
+/// auch jedem Mesh eine `Visibility` gibt.
+fn inherited(world: &World, e: Entity) -> bool {
+    match world.get::<Visibility>(e).copied().unwrap_or_default() {
+        Visibility::Visible => true,
+        Visibility::Hidden => false,
+        Visibility::Inherited => {
+            let above = world.get::<ChildOf>(e);
+            above.is_none_or(|above| inherited(world, above.parent()))
+        }
+    }
+}
+
+/// Von jeder Figur sieht die Kamera nur die volle Stufe, und Schatten wirft nur die grobe
+/// Form am selben Skelett. Verbirgt der Schnitt das Stockwerk, bleibt am Tag der Schatten,
+/// im Arbeitslicht nichts. Ist wieder die Kapsel da, ist auch der Schatten weg.
+#[test]
+fn schatten_wirft_nur_die_grobe_form() {
+    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    app.update();
+    let world = app.world_mut();
+    let mut suns = world.query_filtered::<&RenderLayers, With<daylight::Sun>>();
+    let sun = suns.single(world).unwrap().clone();
+    let mut cams = world.query_filtered::<Option<&RenderLayers>, With<Camera3d>>();
+    let camera = cams.single(world).unwrap().cloned().unwrap_or_default();
+    // Je Fall, wie oft er vorkam: steht, gezeigtes Stockwerk, Tag.
+    let mut seen = BTreeMap::<(bool, bool, bool), usize>::new();
+    for i in 0..800 {
+        if i % 20 == 0 {
+            app.insert_resource([LightMode::Day, LightMode::Fixed][i / 20 % 2]);
+            app.world_mut().resource_mut::<ViewCut>().floor = [None, Some(0)][i / 40 % 2];
+        }
+        app.update();
+        let world = app.world();
+        let day = world.resource::<ShownLight>().0 == LightMode::Day;
+        let cut = world.resource::<ViewCut>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let triangles = |e| {
+            let mesh = meshes.get(&world.get::<Mesh3d>(e).unwrap().0).unwrap();
+            mesh.indices().unwrap().len() / 3
+        };
+        let agents = &world.resource::<CurrentScene>().0.agents;
+        for (agent, figure) in &world.resource::<Figures>().0 {
+            let v = agents.iter().find(|v| v.agent == *agent);
+            let stands = v.is_some_and(|v| v.posture == Posture::Standing);
+            let shown = v.is_some_and(|v| capsule_shown(cut, v));
+            let (body, shadow) = (
+                part(world, figure.root, FigurePart::Body),
+                part(world, figure.root, FigurePart::Shadow),
+            );
+            let default = RenderLayers::default();
+            let drawn = |e, by: &RenderLayers| {
+                let layers = world.get::<RenderLayers>(e).unwrap_or(&default);
+                inherited(world, e) && layers.intersects(by)
+            };
+            let casts = |e| drawn(e, &sun) && !world.entity(e).contains::<NotShadowCaster>();
+            assert_eq!(drawn(body, &camera), stands && shown, "{agent:?}");
+            assert_eq!(casts(shadow), stands && (shown || day), "{agent:?}");
+            assert!(!drawn(shadow, &camera) && !casts(body), "{agent:?}");
+            // Die Mini-Figur hat voll zwei Dreiecke, im Schatten eines.
+            assert_eq!((triangles(body), triangles(shadow)), (2, 1));
+            let skins = [body, shadow].map(|e| world.get::<SkinnedMesh>(e).unwrap());
+            assert_eq!(skins[0].joints, skins[1].joints);
+            assert_eq!(skins[0].inverse_bindposes, skins[1].inverse_bindposes);
+            *seen.entry((stands, shown, day)).or_default() += 1;
+        }
+    }
+    println!("steht, gezeigt, Tag: {seen:?}");
+    for (stands, shown, day) in [
+        (true, true, true),
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+        (false, true, true),
+        (false, false, true),
+    ] {
+        let count = seen.get(&(stands, shown, day));
+        assert!(count.is_some_and(|n| *n > 20), "{seen:?}");
+    }
+}
+
 /// Ohne Figuren entsteht nichts Neues, alle bleiben Kapseln.
 #[test]
 fn ohne_figuren_wie_bisher() {
@@ -170,12 +268,13 @@ fn wegzug_raeumt_auf() {
     let joints = world.get::<SkinnedMesh>(skin(world, gone.root)).unwrap();
     let joints = joints.joints.clone();
     assert_eq!(joints.len(), 2);
+    assert_eq!(gone.shadow, part(world, gone.root, FigurePart::Shadow));
     assert!(world.resource_mut::<Sim>().0.despawn_agent(agent));
     app.update();
     app.update();
     let world = app.world_mut();
     assert!(!world.resource::<Figures>().0.contains_key(&agent));
-    let all = joints.iter().chain([&gone.root]);
+    let all = joints.iter().chain([&gone.root, &gone.shadow]);
     assert!(all.copied().all(|e| world.get_entity(e).is_err()));
     // Andere Figuren können in den zwei Frames dazugekommen sein, nie weg.
     let (figures_now, materials_now) = count(world);
@@ -404,26 +503,34 @@ fn begrenzung_folgt_dem_skelett() {
     let look = app
         .world_mut()
         .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
-            Look::new(&figure, &clips, &mut meshes, &mut world.resource_mut())
+            let paint = Handle::default();
+            Look::new(
+                &figure,
+                &clips,
+                &mut meshes,
+                &mut world.resource_mut(),
+                &paint,
+            )
         });
     let world = app.world_mut();
     let at = Transform::from_xyz(10.0, 3.0, 0.0);
     let material = Handle::default();
     let who = (AgentId(1), &look);
-    let root = spawn(
+    let (root, shadow) = spawn(
         &mut world.commands(),
         who,
         material,
-        (at, Visibility::Inherited),
+        (at, [Visibility::Inherited; 2]),
     );
     world.flush();
     let skin = skin(world, root);
-    let arm = world.get::<SkinnedMesh>(skin).unwrap().joints[1];
-    let bounds = |app: &mut App| {
+    let joints = &world.get::<SkinnedMesh>(skin).unwrap().joints;
+    let (root_bone, arm) = (joints[0], joints[1]);
+    let bounds_of = |app: &mut App, part: Entity| {
         app.update();
         app.update();
-        let aabb = app.world().get::<Aabb>(skin).unwrap();
-        let at = app.world().get::<GlobalTransform>(skin).unwrap();
+        let aabb = app.world().get::<Aabb>(part).unwrap();
+        let at = app.world().get::<GlobalTransform>(part).unwrap();
         // Die Figur steht ungedreht, also genügt das Verschieben.
         let (min, max) = (aabb.min(), aabb.max());
         (
@@ -431,6 +538,7 @@ fn begrenzung_folgt_dem_skelett() {
             Vec3::from(max) + at.translation(),
         )
     };
+    let bounds = |app: &mut App| bounds_of(app, skin);
     // Gekippt endet sie beim Gelenk, 1,5 m über dem Boden. Aufrecht gebaut wären es 2,5 m.
     let (low, high) = bounds(&mut app);
     assert!(
@@ -449,4 +557,16 @@ fn begrenzung_folgt_dem_skelett() {
         .x = 20.0;
     let (low, high) = bounds(&mut app);
     assert!(low.x > 18.0 && high.x < 22.0, "{low} {high}");
+    // Ebenso die Schattenform, sonst fehlte der Schatten am Rand seiner Karte. Von ihr
+    // gibt es nur das untere Dreieck.
+    let (low, high) = bounds_of(&mut app, shadow);
+    assert!(low.x > 18.0 && high.x < 22.0, "{low} {high}");
+    assert!(
+        (high.y - 3.5).abs() < 1e-3 && (low.y - 3.0).abs() < 1e-3,
+        "{low} {high}"
+    );
+    let mut joint = app.world_mut().get_mut::<Transform>(root_bone).unwrap();
+    joint.translation.y += 1.0;
+    let (low, _) = bounds_of(&mut app, shadow);
+    assert!((low.y - 4.0).abs() < 1e-3, "{low}");
 }

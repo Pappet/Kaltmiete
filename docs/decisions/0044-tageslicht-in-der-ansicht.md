@@ -227,6 +227,9 @@ nicht ins Leuchten. In der `LightMap` hätte also jede Farbe eine eigene Zeile g
 - **Geprüft:** Derselbe Körper als Kapsel und als Figur, mit Lavapipe gezeichnet, mit und
   ohne Sonne: höchstens 1 von 255 Unterschied (`figur_ist_so_hell_wie_die_kapsel`).
 
+- Schatten wirft eine grobe Form auf der Schattenebene, auch wenn der Schnitt den
+  Bewohner verbirgt (Notiz 0034).
+
 ## Offene Fragen an Peter
 
 1. **Gefallen Farben und Helligkeiten?** Beantwortet am 2026-12-23, siehe oben.

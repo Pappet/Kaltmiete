@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use bevy::{
     app::PluginsState,
     audio::AudioPlugin,
-    camera::RenderTarget,
+    camera::{RenderTarget, visibility::RenderLayers},
     log::LogPlugin,
     mesh::{VertexAttributeValues, skinning::SkinnedMesh},
     render::{
@@ -46,7 +46,7 @@ use crate::daylight::{DaylightPlugin, LightMode, ShownLight};
 use crate::doors::{Doors, DoorsPlugin, Leaf};
 use crate::figures::{FigureSet, show::FiguresPlugin};
 use crate::furniture::Furniture;
-use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
+use crate::graybox::{GrayPart, Look, SHADOW_LAYER, ViewCut, segment_hits_box};
 use crate::models::ModelSet;
 use crate::player::tests::view_app_with;
 use crate::player::{Player, ViewMode};
@@ -430,7 +430,8 @@ fn texel_je_raum() {
 
 /// Jedes beleuchtete Material nimmt sein Umgebungslicht aus der Lichttextur, auch
 /// das von Türen, Scheiben und Kapseln. Sonst wäre es bei Tag nur in der Sonne hell.
-/// Figuren haben ihre eigene, und nur sie.
+/// Figuren haben ihre eigene, und nur sie. Ihre Schattenform braucht keines: Die Kamera
+/// zeigt deren Ebene nicht.
 #[test]
 fn jedes_material_hat_die_lichttextur() {
     for figures in [false, true] {
@@ -446,13 +447,18 @@ fn jedes_material_hat_die_lichttextur() {
             &MeshMaterial3d<StandardMaterial>,
             Option<&Name>,
             Has<SkinnedMesh>,
+            Option<&RenderLayers>,
         )>();
         let map = world.resource::<LightMap>();
         let of_figures = world.get_resource::<figure::FigureLight>();
         assert_eq!(of_figures.is_some(), figures);
         let materials = world.resource::<Assets<StandardMaterial>>();
-        let (mut count, mut skinned) = (0, 0);
-        for (material, name, skin) in used.iter(world) {
+        let (mut count, mut skinned, mut shadows) = (0, 0, 0);
+        for (material, name, skin, layers) in used.iter(world) {
+            if skin && layers == Some(&RenderLayers::layer(SHADOW_LAYER)) {
+                shadows += 1;
+                continue;
+            }
             let material = materials.get(&material.0).unwrap();
             if !material.unlit {
                 let want = match skin {
@@ -471,6 +477,7 @@ fn jedes_material_hat_die_lichttextur() {
             "{count}, {capsules}"
         );
         assert_eq!(skinned > 3, figures, "{skinned}");
+        assert_eq!(shadows, skinned, "je Figur eine Schattenform");
     }
 }
 

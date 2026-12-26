@@ -10,11 +10,16 @@
 //!
 //! Je Outfit gibt es ein Mesh, je Bewohner ein Material mit eigener Spalte in der
 //! Lichttextur und eigene Knochen. Das Mesh kennt damit weder Raum noch Bewohner.
+//!
+//! Schatten wirft nur eine grobe Form an denselben Knochen, wie bei den Möbeln
+//! ([`crate::models`]). Die Kamera sieht sie nicht ([`SHADOW_LAYER`]). Verbirgt der
+//! Schnitt das Stockwerk, bleibt am Tag ihr Schatten, wie der von Wänden und Decken.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::{
-    camera::visibility::DynamicSkinnedMeshBounds,
+    camera::visibility::{DynamicSkinnedMeshBounds, RenderLayers},
+    light::NotShadowCaster,
     mesh::{
         VertexAttributeValues,
         skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
@@ -29,10 +34,11 @@ use super::FigureSet;
 use super::read::{Clips, Figure, Skeleton};
 use crate::agents::{self, CAPSULE_HEIGHT, capsule_shown};
 use crate::bridge::{BridgeSet, Content, CurrentScene, Sim};
-use crate::daylight;
-use crate::graybox::ViewCut;
+use crate::daylight::{self, LightMode, ShownLight};
+use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 use crate::light::figure::{FigureLight, Reflections};
+use crate::models::shadow_material;
 
 /// Clip, dessen erstes Bild die Standhaltung ist.
 const STAND: &str = "Idle_Loop";
@@ -45,10 +51,22 @@ pub struct FigureRoot {
     pub agent: AgentId,
 }
 
+/// Die beiden Meshes einer Figur, unter [`FigureRoot`] und am selben Skelett.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FigurePart {
+    /// Was man sieht. Wirft keinen Schatten.
+    Body,
+    /// Die grobe Form, von der nur der Schatten zu sehen ist.
+    Shadow,
+}
+
 /// Was sich alle mit demselben Outfit teilen.
 #[derive(Clone, Debug)]
 struct Look {
     mesh: Handle<Mesh>,
+    shadow: Handle<Mesh>,
+    /// Für die Schatten aller Outfits dasselbe.
+    shadow_paint: Handle<StandardMaterial>,
     bindposes: Handle<SkinnedMeshInverseBindposes>,
     /// Lage über dem Wurzelknochen.
     base: Transform,
@@ -65,6 +83,7 @@ impl Look {
         clips: &Clips,
         meshes: &mut Assets<Mesh>,
         bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+        shadow_paint: &Handle<StandardMaterial>,
     ) -> Self {
         let pose = stand(&figure.skeleton, clips);
         // Noch zeigt jede Entfernung die volle Stufe.
@@ -72,6 +91,8 @@ impl Look {
         let parents = figure.skeleton.bones.iter().map(|b| b.parent);
         Self {
             mesh: meshes.add(mesh),
+            shadow: meshes.add(figure.shadow.clone()),
+            shadow_paint: shadow_paint.clone(),
             bindposes: bindposes.add(figure.skeleton.inverse_bind.clone()),
             base: figure.skeleton.base,
             bones: parents.zip(pose).collect(),
@@ -89,6 +110,8 @@ struct Looks(BTreeMap<&'static str, Look>);
 #[derive(Clone, Copy, Debug)]
 struct Shown {
     root: Entity,
+    /// [`FigurePart::Shadow`]
+    shadow: Entity,
     outfit: &'static str,
     /// Spalte in [`FigureLight`].
     column: usize,
@@ -190,11 +213,13 @@ fn init(
     sim: Res<Sim>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let mut looks = BTreeMap::new();
+    let shadow_paint = materials.add(shadow_material());
     for (outfit, figure, clips) in set.iter() {
-        let look = Look::new(figure, clips, &mut meshes, &mut bindposes);
+        let look = Look::new(figure, clips, &mut meshes, &mut bindposes, &shadow_paint);
         looks.insert(outfit, look);
     }
     if looks.is_empty() {
@@ -217,18 +242,31 @@ fn place(v: &AgentVisual) -> Transform {
         .with_rotation(Quat::from_rotation_y(v.yaw.to_radians()))
 }
 
-/// Legt eine Figur mit allen Knochen an.
+/// Sichtbarkeit der Figur und ihrer Schattenform. Am Tag wirft auch Schatten, wen der
+/// Schnitt verbirgt: Die verborgenen Wände und Decken um ihn tun es ebenso
+/// ([`crate::graybox::apply_cut`]).
+fn visibility(shown: bool, light: LightMode) -> [Visibility; 2] {
+    match (shown, light) {
+        (true, _) => [Visibility::Inherited; 2],
+        // `Visible` gilt auch unter der verborgenen Figur.
+        (false, LightMode::Day) => [Visibility::Hidden, Visibility::Visible],
+        (false, LightMode::Fixed) => [Visibility::Hidden, Visibility::Inherited],
+    }
+}
+
+/// Legt eine Figur mit allen Knochen an. Gibt sie und ihre Schattenform zurück.
 fn spawn(
     commands: &mut Commands,
     (agent, look): (AgentId, &Look),
     material: Handle<StandardMaterial>,
-    at: (Transform, Visibility),
-) -> Entity {
+    (at, [visible, shadow_visible]): (Transform, [Visibility; 2]),
+) -> (Entity, Entity) {
     let root = commands
         .spawn((
             Name::new(format!("figur {}", agent.raw())),
             FigureRoot { agent },
             at,
+            visible,
         ))
         .id();
     let base = commands.spawn((look.base, ChildOf(root))).id();
@@ -242,43 +280,62 @@ fn spawn(
         let above = parent.map_or(base, |p| joints[p]);
         commands.entity(bone).insert(ChildOf(above));
     }
+    let skin = SkinnedMesh {
+        inverse_bindposes: look.bindposes.clone(),
+        joints,
+    };
     commands.spawn((
+        FigurePart::Body,
         Mesh3d(look.mesh.clone()),
         MeshMaterial3d(material),
-        SkinnedMesh {
-            inverse_bindposes: look.bindposes.clone(),
-            joints,
-        },
-        // Sonst gälte am Bildrand die Lage, in der das Mesh gebaut ist.
+        skin.clone(),
+        // Sonst gälte am Rand des Bilds und der Schattenkarte die Lage, in der das Mesh
+        // gebaut ist.
         DynamicSkinnedMeshBounds,
+        NotShadowCaster,
         ChildOf(root),
     ));
-    root
+    let shadow = commands.spawn((
+        FigurePart::Shadow,
+        Mesh3d(look.shadow.clone()),
+        MeshMaterial3d(look.shadow_paint.clone()),
+        skin,
+        DynamicSkinnedMeshBounds,
+        RenderLayers::layer(SHADOW_LAYER),
+        shadow_visible,
+        ChildOf(root),
+    ));
+    (root, shadow.id())
 }
 
+type OnlyShadow = (With<FigurePart>, Without<FigureRoot>);
+
 /// Stellt die Figuren dorthin, wo die Szene die Bewohner zeigt.
+#[allow(clippy::too_many_arguments)]
 fn sync_figures(
     mut commands: Commands,
-    (scene, sim, cut): (Res<CurrentScene>, Res<Sim>, Res<ViewCut>),
+    (scene, sim): (Res<CurrentScene>, Res<Sim>),
+    (cut, daylight): (Res<ViewCut>, Res<ShownLight>),
     looks: Res<Looks>,
     mut light: ResMut<FigureLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut figures: ResMut<Figures>,
     mut roots: Query<(&mut Transform, &mut Visibility), With<FigureRoot>>,
+    mut shadows: Query<&mut Visibility, OnlyShadow>,
 ) {
     let mut stand = BTreeSet::new();
     for v in &scene.0.agents {
         let Some(outfit) = standing(v, &looks) else {
             continue;
         };
-        let visibility = match capsule_shown(&cut, v) {
-            true => Visibility::Inherited,
-            false => Visibility::Hidden,
-        };
+        let visibility = visibility(capsule_shown(&cut, v), daylight.0);
         if let Some(figure) = figures.0.get(&v.agent) {
             if let Ok((mut at, mut visible)) = roots.get_mut(figure.root) {
                 at.set_if_neq(place(v));
-                visible.set_if_neq(visibility);
+                visible.set_if_neq(visibility[0]);
+            }
+            if let Ok(mut visible) = shadows.get_mut(figure.shadow) {
+                visible.set_if_neq(visibility[1]);
             }
         } else {
             // Mehr Bewohner als Spalten: Wer zu viel ist, bleibt Kapsel.
@@ -289,9 +346,10 @@ fn sync_figures(
             let material = light.material(column, look.roughness, look.double_sided);
             let material = materials.add(material);
             let at = (place(v), visibility);
-            let root = spawn(&mut commands, (v.agent, look), material, at);
+            let (root, shadow) = spawn(&mut commands, (v.agent, look), material, at);
             let figure = Shown {
                 root,
+                shadow,
                 outfit,
                 column,
                 stands: true,
@@ -309,10 +367,13 @@ fn sync_figures(
             light.release(figure.column);
             return false;
         }
-        if !figure.stands
-            && let Ok((_, mut visible)) = roots.get_mut(figure.root)
-        {
-            visible.set_if_neq(Visibility::Hidden);
+        if !figure.stands {
+            if let Ok((_, mut visible)) = roots.get_mut(figure.root) {
+                visible.set_if_neq(Visibility::Hidden);
+            }
+            if let Ok(mut visible) = shadows.get_mut(figure.shadow) {
+                visible.set_if_neq(Visibility::Inherited);
+            }
         }
         true
     });

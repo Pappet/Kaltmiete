@@ -76,10 +76,7 @@ pub struct Figure {
     pub skeleton: Skeleton,
     /// Zu [`STAGES`], mit den Farben an den Ecken.
     pub stages: [Mesh; STAGES.len()],
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "noch wirft die volle Stufe den Schatten")
-    )]
+    /// Zu [`SHADOW`], nur Lage und Knochen.
     pub shadow: Mesh,
     /// Alle Farben der Figur (linear), in der Reihenfolge ihres ersten Auftretens.
     pub colors: Vec<[f32; 3]>,

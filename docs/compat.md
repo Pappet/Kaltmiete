@@ -554,6 +554,7 @@ Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
 - **Noch bewegt sich keine Figur.** Alle stehen in derselben Haltung, auch unterwegs.
 - **Wer sitzt oder liegt, ist weiter eine Kapsel** (vorläufig, Frage an Peter). Eine
   stehende Figur ragte aus Bett, Sofa und Toilette.
+- Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
 - Namensschild und Fadenkreuz rechnen weiter mit der Kapsel, auch wenn man sie nicht
   sieht. Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 

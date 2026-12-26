@@ -241,6 +241,13 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
   in die Knochen geschrieben. Bewegung folgt in einem eigenen Schritt.
 - **Die Begrenzung einer Figur folgt ihrem Skelett.** Sonst gälte die Lage, in der das
   Mesh gebaut ist, und die Figur verschwände am Bildrand zu früh.
+- **Den Schatten wirft eine grobe Form** am selben Skelett, nicht die Figur selbst, wie bei
+  den Möbeln (Notiz 0055). Die Kamera sieht sie nicht. Sie hat rund 600 Dreiecke statt
+  der vollen Stufe, und die Schattenkarte zeichnet sie in bis zu zwei Stufen. Im
+  Tageslicht weichen die Bilder um höchstens 10 von 255 ab, am Rand des Schattens und an
+  der Grenze zwischen Licht und Schatten auf der Figur (Lavapipe, Kunstfiguren).
+- **Auch wen der Schnitt verbirgt, der wirft am Tag Schatten**, wie die verborgenen Wände
+  und Decken um ihn (Notiz 0044). Bei verborgenen Kapseln und Möbeln ist das nicht so.
 - Zieht ein Bewohner weg, gehen Figur, Material und Spalte in der Lichttextur mit.
 
 **Vorläufig, Fragen an Peter:**
