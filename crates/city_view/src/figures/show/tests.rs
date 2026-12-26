@@ -10,6 +10,7 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshPlugin;
 use city_content::Gender;
 use city_core::{SimTime, TimeScale};
+use city_scene::Posture;
 use serde_json::json;
 
 use crate::agents::Capsules;
@@ -51,13 +52,15 @@ fn skin(world: &World, root: Entity) -> Entity {
     part(world, root, FigurePart::Body)
 }
 
-/// Im Bild ist immer genau eins von beiden: wer steht, als Figur am Fußpunkt der Kapsel
-/// und im Licht seines Raums, alle anderen als Kapsel. Auch an der Tür, im Gleiten, im
-/// Zeitraffer und wenn der Schnitt das Stockwerk verbirgt.
+/// Im Bild ist immer genau eins von beiden: wer eine Figur hat, als Figur im Licht seines
+/// Raums, wessen Outfit fehlt, als Kapsel. Auch an der Tür, im Gleiten, im Sitzen und Liegen,
+/// im Zeitraffer und wenn der Schnitt das Stockwerk verbirgt.
 #[test]
 fn figur_oder_kapsel() {
-    let mut app = town(SimTime::at(1, 6, 25), mini_set());
-    let (mut standing, mut resting, mut cut_away, mut changes) = (0, 0, 0, 0);
+    const GONE: &str = "woman_suit";
+    let mut app = town(SimTime::at(1, 6, 0), set_without(GONE));
+    let (mut standing, mut resting, mut without) = (0, 0, 0);
+    let (mut cut_away, mut changes) = (0, 0);
     let mut last = BTreeMap::new();
     let paces = [
         TimeScale::X5,
@@ -91,21 +94,24 @@ fn figur_oder_kapsel() {
             let shown = capsule_shown(cut, v);
             cut_away += usize::from(!shown);
             let figure = figures.0.get(&v.agent);
-            if v.posture != Posture::Standing {
+            if city_scene::figure(v.agent, v.gender.unwrap()) == GONE {
+                assert!(figure.is_none(), "{}", v.label);
                 assert_eq!(capsule, !shown, "{}", v.label);
-                assert!(figure.is_none_or(|f| hidden(world, f.root)), "{}", v.label);
-                resting += 1;
+                without += 1;
                 continue;
             }
-            let root = figure.unwrap().root;
+            let figure = figure.unwrap();
+            let root = figure.root;
             assert!(capsule, "{}", v.label);
             assert_eq!(hidden(world, root), !shown, "{}", v.label);
-            standing += 1;
+            match v.posture {
+                Posture::Standing => standing += 1,
+                Posture::Sitting | Posture::Lying { .. } => resting += 1,
+            }
             let at = world.get::<Transform>(root).unwrap();
-            let body = agents::capsule_transform(v);
-            let foot = body.translation - Vec3::Y * (CAPSULE_HEIGHT / 2.0);
-            assert!(at.translation.distance(foot) < 1e-4, "{}", v.label);
-            assert!(at.forward().dot(*body.forward()) > 0.9999, "{}", v.label);
+            assert_eq!(*at, place(v, figure.lift), "{}", v.label);
+            let look = Quat::from_rotation_y(v.yaw.to_radians()) * Vec3::NEG_Z;
+            assert!(at.forward().dot(look) > 0.9999, "{}", v.label);
 
             // Die Mini-Figur hat zwei Farben, Weiß ist die zweite.
             let room = agents::room_of(v, layout, map);
@@ -129,8 +135,11 @@ fn figur_oder_kapsel() {
             assert!(seen.contains(agent) || hidden(world, figure.root));
         }
     }
-    println!("{standing} mal Figur, {resting} mal Kapsel, {changes} Wechsel des Raums");
-    assert!(standing > 5_000 && resting > 1_000 && cut_away > 1_000);
+    println!(
+        "{standing} mal Figur im Stehen, {resting} im Sitzen und Liegen, {without} mal ohne, \
+         {changes} Wechsel des Raums"
+    );
+    assert!(standing > 5_000 && resting > 1_000 && without > 500 && cut_away > 1_000);
     assert!(changes > 40, "nur {changes} Wechsel");
 }
 
@@ -149,17 +158,19 @@ fn inherited(world: &World, e: Entity) -> bool {
 
 /// Von jeder Figur sieht die Kamera nur die volle Stufe, und Schatten wirft nur die grobe
 /// Form am selben Skelett. Verbirgt der Schnitt das Stockwerk, bleibt am Tag der Schatten,
-/// im Arbeitslicht nichts. Ist wieder die Kapsel da, ist auch der Schatten weg.
+/// im Arbeitslicht nichts. Ist jemand in der Außenwelt, ist auch sein Schatten weg.
 #[test]
 fn schatten_wirft_nur_die_grobe_form() {
-    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    // Schnell genug, dass jemand zur Arbeit fährt.
+    let start = SimTime::at(1, 6, 25);
+    let mut app = town_of(start, TimeScale::X20, |_| ModelSet::default(), mini_set());
     app.update();
     let world = app.world_mut();
     let mut suns = world.query_filtered::<&RenderLayers, With<daylight::Sun>>();
     let sun = suns.single(world).unwrap().clone();
     let mut cams = world.query_filtered::<Option<&RenderLayers>, With<Camera3d>>();
     let camera = cams.single(world).unwrap().cloned().unwrap_or_default();
-    // Je Fall, wie oft er vorkam: steht, gezeigtes Stockwerk, Tag.
+    // Je Fall, wie oft er vorkam: in der Szene, gezeigtes Stockwerk, Tag.
     let mut seen = BTreeMap::<(bool, bool, bool), usize>::new();
     for i in 0..800 {
         if i % 20 == 0 {
@@ -179,7 +190,7 @@ fn schatten_wirft_nur_die_grobe_form() {
         let agents = &world.resource::<CurrentScene>().0.agents;
         for (agent, figure) in &world.resource::<Figures>().0 {
             let v = agents.iter().find(|v| v.agent == *agent);
-            let stands = v.is_some_and(|v| v.posture == Posture::Standing);
+            let there = v.is_some();
             let shown = v.is_some_and(|v| capsule_shown(cut, v));
             let (body, shadow) = (
                 part(world, figure.root, FigurePart::Body),
@@ -191,8 +202,8 @@ fn schatten_wirft_nur_die_grobe_form() {
                 inherited(world, e) && layers.intersects(by)
             };
             let casts = |e| drawn(e, &sun) && !world.entity(e).contains::<NotShadowCaster>();
-            assert_eq!(drawn(body, &camera), stands && shown, "{agent:?}");
-            assert_eq!(casts(shadow), stands && (shown || day), "{agent:?}");
+            assert_eq!(drawn(body, &camera), shown, "{agent:?}");
+            assert_eq!(casts(shadow), there && (shown || day), "{agent:?}");
             assert!(!drawn(shadow, &camera) && !casts(body), "{agent:?}");
             // Die Mini-Figur hat voll zwei Dreiecke, im Schatten eines.
             assert_eq!((triangles(body), triangles(shadow)), (2, 1));
@@ -203,19 +214,19 @@ fn schatten_wirft_nur_die_grobe_form() {
             let skins = [body, shadow].map(|e| world.get::<SkinnedMesh>(e).unwrap());
             assert_eq!(skins[0].joints, skins[1].joints);
             assert_eq!(skins[0].inverse_bindposes, skins[1].inverse_bindposes);
-            *seen.entry((stands, shown, day)).or_default() += 1;
+            *seen.entry((there, shown, day)).or_default() += 1;
         }
     }
-    println!("steht, gezeigt, Tag: {seen:?}");
-    for (stands, shown, day) in [
+    println!("in der Szene, gezeigt, Tag: {seen:?}");
+    for (there, shown, day) in [
         (true, true, true),
         (true, true, false),
         (true, false, true),
         (true, false, false),
-        (false, true, true),
         (false, false, true),
+        (false, false, false),
     ] {
-        let count = seen.get(&(stands, shown, day));
+        let count = seen.get(&(there, shown, day));
         assert!(count.is_some_and(|n| *n > 20), "{seen:?}");
     }
 }
@@ -245,7 +256,7 @@ fn mit_figuren_ruht_das_gleiten_in_der_pause() {
     assert!(app.world().resource::<Glide>().rests_in_pause);
 }
 
-/// Kapsel bleibt, wessen Outfit fehlt, wer kein Geschlecht hat, sitzt oder liegt.
+/// Kapsel bleibt, wessen Outfit fehlt und wer kein Geschlecht hat. Die Haltung ist gleich.
 #[test]
 fn wer_kapsel_bleibt() {
     let mut v = visual(Some("house_a"), 1, 0.0);
@@ -257,15 +268,17 @@ fn wer_kapsel_bleibt() {
     };
     let (all, without) = (looks(mini_set()), looks(set_without(outfit)));
     assert_eq!((all.0.len(), without.0.len()), (11, 10));
-    assert_eq!(super::standing(&v, &all), Some(outfit));
-    assert_eq!(super::standing(&v, &without), None);
-    for posture in [Posture::Sitting, Posture::Lying { surface: 0.5 }] {
+    for posture in [
+        Posture::Standing,
+        Posture::Sitting,
+        Posture::Lying { surface: 0.5 },
+    ] {
         v.posture = posture;
-        assert_eq!(super::standing(&v, &all), None);
+        assert_eq!(all.of(&v).map(|(name, _)| name), Some(outfit));
+        assert!(without.of(&v).is_none());
     }
-    v.posture = Posture::Standing;
     v.gender = None;
-    assert_eq!(super::standing(&v, &all), None);
+    assert!(all.of(&v).is_none());
 }
 
 /// Zieht jemand weg, gehen Figur, Knochen, Material und Spalte mit.
@@ -411,9 +424,6 @@ fn jeder_traegt_sein_outfit_in_seiner_pose() {
         let (map, content) = (world.resource::<LightMap>(), world.resource::<Content>());
         let images = world.resource::<Assets<Image>>();
         for v in &world.resource::<CurrentScene>().0.agents {
-            if v.posture != Posture::Standing {
-                continue;
-            }
             let gender = v.gender.unwrap();
             let outfit = city_scene::figure(v.agent, gender);
             let (shade, roughness, double_sided) = marks(outfit);
@@ -499,7 +509,7 @@ fn jeder_traegt_sein_outfit_in_seiner_pose() {
 #[test]
 fn haltung_und_hoehe_aus_dem_ersten_bild() {
     let (figure, clips) = tilted();
-    let pose = stand(&figure.skeleton, &clips);
+    let pose = first(&figure.skeleton, &clips, STAND);
     assert_eq!(pose[0], figure.skeleton.bones[0].rest);
     let quarter = Quat::from_rotation_z(90_f32.to_radians());
     assert!(pose[1].rotation.angle_between(quarter) < 1e-3);
@@ -522,11 +532,9 @@ fn haltung_und_hoehe_aus_dem_ersten_bild() {
     assert_eq!(uvs.len(), want.len());
 }
 
-/// Bewegt sich ein Knochen, folgt die Begrenzung. Sonst verschwände die Figur am Bildrand,
-/// obwohl ein Teil von ihr noch im Bild ist.
-#[test]
-fn begrenzung_folgt_dem_skelett() {
-    let (figure, clips) = tilted();
+/// Eine Figur allein, mit Bevys Begrenzung und ohne Clips. Gibt sie und ihre Schattenform
+/// zurück.
+fn alone(figure: &Figure, clips: &Clips, at: Transform) -> (App, Entity, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -538,7 +546,7 @@ fn begrenzung_folgt_dem_skelett() {
     .init_asset::<SkinnedMeshInverseBindposes>()
     .init_asset::<StandardMaterial>();
     let motion = Motion::new(
-        &clips,
+        clips,
         &mut Assets::default(),
         &mut Assets::<AnimationGraph>::default(),
     );
@@ -547,15 +555,14 @@ fn begrenzung_folgt_dem_skelett() {
         .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             let paint = Handle::default();
             Look::new(
-                &figure,
-                (&clips, &motion),
+                figure,
+                (clips, &motion),
                 &mut meshes,
                 &mut world.resource_mut(),
                 &paint,
             )
         });
     let world = app.world_mut();
-    let at = Transform::from_xyz(10.0, 3.0, 0.0);
     let material = Handle::default();
     let who = (AgentId(1), &look);
     let (root, shadow) = spawn(
@@ -565,6 +572,17 @@ fn begrenzung_folgt_dem_skelett() {
         (at, [Visibility::Inherited; 2], None),
     );
     world.flush();
+    (app, root, shadow)
+}
+
+/// Bewegt sich ein Knochen, folgt die Begrenzung. Sonst verschwände die Figur am Bildrand,
+/// obwohl ein Teil von ihr noch im Bild ist.
+#[test]
+fn begrenzung_folgt_dem_skelett() {
+    let (figure, clips) = tilted();
+    let at = Transform::from_xyz(10.0, 3.0, 0.0);
+    let (mut app, root, shadow) = alone(&figure, &clips, at);
+    let world = app.world_mut();
     let skin = skin(world, root);
     let joints = &world.get::<SkinnedMesh>(skin).unwrap().joints;
     let (root_bone, arm) = (joints[0], joints[1]);
@@ -611,4 +629,71 @@ fn begrenzung_folgt_dem_skelett() {
     joint.translation.y += 1.0;
     let (low, _) = bounds_of(&mut app, shadow);
     assert!((low.y - 4.0).abs() < 1e-3, "{low}");
+}
+
+/// Wer im Bett liegt, ist nach hinten so lang, wie er stehend hoch ist, und genau das umfasst
+/// die Begrenzung. Mit der aus dem Stehen verschwände er, sobald das Bett am Bildrand liegt.
+#[test]
+fn begrenzung_im_liegen() {
+    let figure = Figure::read(&glb::figure().bytes()).unwrap();
+    let clips = Clips::read(&glb::resting_clips().bytes()).unwrap();
+    let at = Transform::from_xyz(10.0, 3.0, 0.0);
+    let (mut app, root, _) = alone(&figure, &clips, at);
+    let skin = skin(app.world(), root);
+    let mut bounds = |clip: &str| {
+        let world = app.world_mut();
+        let joints = world.get::<SkinnedMesh>(skin).unwrap().joints.clone();
+        for (joint, at) in joints.iter().zip(first(&figure.skeleton, &clips, clip)) {
+            *world.get_mut::<Transform>(*joint).unwrap() = at;
+        }
+        app.update();
+        app.update();
+        let aabb = app.world().get::<Aabb>(skin).unwrap();
+        let foot = app.world().get::<GlobalTransform>(skin).unwrap();
+        let foot = foot.translation() - at.translation;
+        [aabb.min(), aabb.max()].map(|p| Vec3::from(p) + foot)
+    };
+    let near = |found: [Vec3; 2], want: [Vec3; 2]| {
+        let off = found[0].distance(want[0]) + found[1].distance(want[1]);
+        assert!(off < 1e-3, "{found:?} statt {want:?}");
+    };
+    near(bounds(STAND), [Vec3::ZERO, Vec3::new(1.0, 2.5, 0.0)]);
+    near(
+        bounds(Clip::Lie.name()),
+        [Vec3::ZERO, Vec3::new(1.0, 0.0, 2.5)],
+    );
+}
+
+/// Umriss für Schild und Fadenkreuz: von den Füßen zum Kopf, gemessen im ersten Bild des
+/// Clips. Im Liegen steht das Schild über der Mitte.
+#[test]
+fn umriss_aus_dem_clip() {
+    let figure = Figure::read(&glb::figure().bytes()).unwrap();
+    let clips = Clips::read(&glb::resting_clips().bytes()).unwrap();
+    let near = |clip, want: Body| {
+        let found = outline(&figure, &clips, clip);
+        let off = found.axis.0.distance(want.axis.0)
+            + found.axis.1.distance(want.axis.1)
+            + found.top.distance(want.top);
+        assert!(off < 1e-5, "{clip:?}: {found:?} statt {want:?}");
+    };
+    // Die beiden unteren Ecken der Mini-Figur liegen 1 m auseinander.
+    let feet = Vec3::X * 0.5;
+    // Im Sitzen kippt der Arm auf 1,5 m Höhe nach hinten.
+    let head = Vec3::new(0.0, 1.5, 1.0);
+    near(
+        Clip::Sit,
+        Body {
+            axis: (feet, head),
+            top: head,
+        },
+    );
+    let head = Vec3::Z * 2.5;
+    near(
+        Clip::Lie,
+        Body {
+            axis: (feet, head),
+            top: Vec3::new(0.25, 0.0, 1.25),
+        },
+    );
 }

@@ -38,6 +38,7 @@ use city_graybox::{GrayBox, Graybox, Space, drawn_faces, lit_faces};
 use city_content::Registry;
 use city_core::{SimTime, TimeScale};
 use city_graybox::coords::meters_to_mm;
+use city_sim::SimWorld;
 
 use crate::agents::{AgentsPlugin, Capsules};
 use crate::args::Args;
@@ -253,13 +254,25 @@ pub(crate) fn town_of(
     models: fn(&Registry) -> ModelSet,
     figures: FigureSet,
 ) -> App {
+    town_swapped(at, scale, models, figures, |_, sim| sim)
+}
+
+/// Wie [`town_of`]; `swap` darf die Simulation austauschen, bevor das erste Bild entsteht.
+pub(crate) fn town_swapped(
+    at: SimTime,
+    scale: TimeScale,
+    models: fn(&Registry) -> ModelSet,
+    figures: FigureSet,
+    swap: impl FnOnce(&Registry, SimWorld) -> SimWorld,
+) -> App {
     view_app_with(60.0, false, false, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
         let old = cams.single(app.world()).unwrap();
         app.world_mut().despawn(old);
         let loaded = crate::load_with(&Args::default(), at, models);
-        let (content, mut sim, _, models) = loaded.unwrap();
+        let (content, sim, _, models) = loaded.unwrap();
+        let mut sim = swap(&content.registry, sim);
         let mut clock = Clockwork::new(scale);
         clock.set_scale(&mut sim, scale);
         app.add_plugins(AnimationPlugin)

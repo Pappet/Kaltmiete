@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use city_core::AgentId;
 use city_scene::{PathAhead, Scene, agent_lines, path_ahead, scene_time};
 
-use crate::agents::{CAPSULE_RADIUS, capsule_axis, capsule_shown};
+use crate::agents::{CAPSULE_RADIUS, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{FlyCam, Follow, ViewWindow};
 use crate::doors::Doors;
@@ -111,9 +111,7 @@ pub fn pick(
     // Abstand vom Strahl im Bild (0 = Treffer), Weg, wer, Punkt.
     let mut found: Vec<(f32, f32, AgentId, Vec3)> = Vec::new();
     for v in scene.agents.iter().filter(|v| capsule_shown(cut, v)) {
-        let up = Vec3::Y * figures.lift(v.agent);
-        let (a, b) = capsule_axis(v);
-        let (a, b) = (a + up, b + up);
+        let (a, b) = figures.body(v).axis;
         let (way, near) = closest(origin, *dir, range, a, b);
         let on_ray = origin + dir * way;
         let off = on_ray.distance(near);
@@ -329,7 +327,7 @@ fn draw_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::tests::visual;
+    use crate::agents::{Body, capsule_axis, tests::visual};
     use crate::camera::CamPoint;
     use crate::doors::tests::drawn_app;
     use crate::graybox::{GrayPart, Look};
@@ -395,10 +393,26 @@ mod tests {
         let v = at(1, [0.0, 0.0, 0.0]);
         let (over, under) = (Vec3::Y * 2.0, Vec3::Y * 0.2);
         assert!(!hits(&v, over) && hits(&v, under));
-        let raised = Figures::raised(v.agent, 0.5);
+        let raised = Figures::only(v.agent, 0.5, Body::upright());
         assert!(hits_with(&v, &raised, over) && !hits_with(&v, &raised, under));
-        let other = Figures::raised(AgentId(2), 0.5);
+        let other = Figures::only(AgentId(2), 0.5, Body::upright());
         assert!(!hits_with(&v, &other, over) && hits_with(&v, &other, under));
+    }
+
+    /// Liegt die Figur, zählt der liegende Körper auf der Höhe des Betts, auch ihr Kopf.
+    #[test]
+    fn pick_follows_the_lying_figure() {
+        let v = at(1, [0.0, 0.0, 0.0]);
+        let lying = Body {
+            axis: (Vec3::ZERO, 1.7 * Vec3::Z),
+            top: 0.85 * Vec3::Z,
+        };
+        let lying = Figures::only(v.agent, 0.6, lying);
+        // Der Blick geht nach Norden, der Kopf liegt also im Süden (+Z).
+        for (z, hit) in [(-0.4, false), (0.1, true), (1.7, true), (2.1, false)] {
+            assert_eq!(hits_with(&v, &lying, Vec3::new(0.0, 0.6, z)), hit, "{z}");
+        }
+        assert!(!hits_with(&v, &lying, Vec3::Y * 1.4), "wo sie stünde");
     }
 
     /// Es zählt die gezeichnete Kapsel, nicht eine stehende.

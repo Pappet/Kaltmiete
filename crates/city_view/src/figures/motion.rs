@@ -28,7 +28,7 @@ use city_scene::{AgentVisual, scene_time};
 use super::cost::PoseSpent;
 use super::pose::{self, Clip, Lengths, Now, Play, Pose, Resident, State};
 use super::read::Clips;
-use super::seats::{Seen, Spot, Spots, Stance};
+use super::seats::{Seen, Spots};
 use super::show::{Figures, Looks};
 use crate::agents::CAPSULE_HEIGHT;
 use crate::bridge::{Clockwork, CurrentScene, Sim};
@@ -106,15 +106,6 @@ struct Track {
     state: Option<State>,
 }
 
-impl Track {
-    /// Platz, an dem die Figur steht. Wer sitzt oder liegt, ist noch eine Kapsel und bleibt
-    /// am Slot; seine Figur wartet stehend, bis er aufsteht.
-    fn spot(&self) -> Option<&Spot> {
-        let spot = self.seen.spot.as_ref();
-        spot.filter(|spot| spot.stance() == Stance::Stand)
-    }
-}
-
 /// Alle Bewohner der Szene, zu denen es eine Figur gibt. Wer in der Szene fehlt
 /// (Außenwelt, Tram), fällt heraus und fängt danach neu an.
 #[derive(Resource, Debug)]
@@ -158,7 +149,7 @@ impl Moves {
             position: Vec3::new(v.position.x, v.position.y, v.position.z),
             walked: v.walked,
             glide: glide.way(v.agent),
-            spot: track.spot(),
+            spot: track.seen.spot.as_ref(),
         };
         let state = pose::advance(track.state.as_ref(), now, &who, &motion.lengths);
         let pose = state.pose;
@@ -180,7 +171,7 @@ pub fn seat(
     let t = scene_time(sim.0.now(), clock.fraction());
     let mut old = std::mem::take(&mut moves.tracks);
     for v in &mut current.0.agents {
-        let Some(look) = looks.of(v) else {
+        let Some((_, look)) = looks.of(v) else {
             continue;
         };
         let last = old.remove(&v.agent);
@@ -191,7 +182,7 @@ pub fn seat(
         };
         // Ohne freie Spalte in der Lichttextur bleibt er Kapsel.
         let has_figure = figures.has(v.agent) || light.has_free();
-        if has_figure && track.spot().is_some() {
+        if has_figure {
             track.seen.apply(v, look.motion.leg_factor);
         }
         moves.tracks.insert(v.agent, track);

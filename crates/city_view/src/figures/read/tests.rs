@@ -200,6 +200,34 @@ pub fn clips() -> Draft {
     out
 }
 
+/// Wie [`clips`], aber im Sitzen kippt der Arm um 90° nach hinten, und im Liegen liegt die
+/// ganze Figur auf dem Boden, die Füße im Ursprung und der Kopf hinten (+Z).
+pub fn resting_clips() -> Draft {
+    let mut out = clips();
+    let times = out.add(F32, &[[0.0], [1.0]]);
+    // Um die Z-Achse des Knochens; die Armature dreht sie auf die X-Achse der Figur.
+    let turns = out.add(F32, &[[0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2]; 2]);
+    let still = out.add(F32, &[[0.0, 0.0, 0.0, 1.0]; 2]);
+    // Der Wurzelknochen sitzt im Stehen auf 0,5 m. Im Liegen ist er am Boden und so weit hinter
+    // den Füßen; die Armature hebt um 0,25 m und dreht um 90°.
+    let down = out.add(F32, &[[-0.5, -0.25, 0.0]; 2]);
+    let channel = |sampler: usize, node: usize, path: &str| json!({ "sampler": sampler, "target": { "node": node, "path": path } });
+    let sampler = |output: usize| json!({ "input": times, "output": output });
+    for clip in out.json["animations"].as_array_mut().unwrap() {
+        if clip["name"] == "Sitting_Idle_Loop" {
+            clip["samplers"] = json!([sampler(turns)]);
+        } else if clip["name"] == "LayToIdle" {
+            clip["samplers"] = json!([sampler(turns), sampler(still), sampler(down)]);
+            clip["channels"] = json!([
+                channel(0, 1, "rotation"),
+                channel(1, 2, "rotation"),
+                channel(2, 1, "translation"),
+            ]);
+        }
+    }
+    out
+}
+
 /// Wohin die Knochen eine Ecke tragen, wie es der Shader rechnet. `local` liefert die
 /// Lage eines Knochens gegenüber dem über ihm.
 fn carried(skeleton: &Skeleton, bone: usize, at: Vec3, local: impl Fn(&Bone) -> Mat4) -> Vec3 {

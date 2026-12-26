@@ -10,7 +10,7 @@
 //!   und Rollenfarbe je Frame nachgeführt;
 //! - verborgen, solange der Agent unsichtbar ist (Außenwelt, Tram) oder sein
 //!   Stockwerk über dem Schnitt liegt, und solange eine Figur an ihrer Stelle steht
-//!   ([`crate::figures::show`]). Schild und Fadenkreuz rechnen auch dann mit der Kapsel;
+//!   ([`crate::figures::show`]). Schild und Fadenkreuz folgen dem [`Body`], den man sieht;
 //! - hell wie der Raum, in dem die Kapsel zu sehen ist: Je Raum gibt es ein Mesh
 //!   ([`LightMap`]), beim Wechsel wird nur das Mesh getauscht;
 //! - entfernt, wenn der Agent nicht mehr im `AgentIndex` steht (Räumung
@@ -117,6 +117,45 @@ pub fn capsule_top(v: &AgentVisual) -> f32 {
         Posture::Standing => CAPSULE_HEIGHT,
         Posture::Sitting => CAPSULE_HEIGHT - SEAT_HEIGHT,
         Posture::Lying { surface } => surface + 2.0 * CAPSULE_RADIUS,
+    }
+}
+
+/// Der Körper, den man von einem Bewohner sieht, so grob, wie Schild und Fadenkreuz ihn
+/// brauchen: alles im Abstand [`CAPSULE_RADIUS`] um eine Strecke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    /// Von den Füßen zum Kopf, zwischen den Mitten der runden Enden.
+    pub axis: (Vec3, Vec3),
+    /// Oberkante; darüber sitzt die Beschriftung.
+    pub top: Vec3,
+}
+
+impl Body {
+    /// Wie [`capsule_transform`] ihn zeichnet.
+    pub fn capsule(v: &AgentVisual) -> Self {
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        Self {
+            axis: capsule_axis(v),
+            top: foot + Vec3::Y * capsule_top(v),
+        }
+    }
+
+    /// Aufrecht mit den Füßen im Ursprung.
+    pub fn upright() -> Self {
+        let end = Vec3::Y * CAPSULE_RADIUS;
+        let top = Vec3::Y * CAPSULE_HEIGHT;
+        Self {
+            axis: (end, top - end),
+            top,
+        }
+    }
+
+    pub fn at(&self, place: &Transform) -> Self {
+        let to = |p: Vec3| place.transform_point(p);
+        Self {
+            axis: (to(self.axis.0), to(self.axis.1)),
+            top: to(self.top),
+        }
     }
 }
 

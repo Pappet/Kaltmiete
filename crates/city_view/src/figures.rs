@@ -137,9 +137,7 @@ impl FigureSet {
             let (dir, files) = (assets.display(), report.missing.join(", "));
             out.push(format!("In {dir} fehlen: {files}. {SCRIPT}"));
         }
-        out.push(format!(
-            "Figuren: {read} von {all} gelesen. Wer sitzt oder liegt, ist eine Kapsel."
-        ));
+        out.push(format!("Figuren: {read} von {all} gelesen."));
         out
     }
 

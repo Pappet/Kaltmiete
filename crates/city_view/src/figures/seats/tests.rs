@@ -120,6 +120,25 @@ fn hoehe_als_kasten() {
     assert_eq!(bed.footprint.unwrap().height, 0.92);
 }
 
+/// Der Platz liegt im selben Raum wie sein Slot, also auch in dessen Licht: Das richtet sich
+/// nach dem Fußpunkt am Boden. Bis zu 0,2 m weiter vorn könnte schon eine Wand kommen.
+#[test]
+fn platz_im_raum_des_slots() {
+    let mini = Mini::load();
+    let mm = |at: Vec3| at.to_array().map(|m| meters_to_mm(f64::from(m)));
+    let mut spots = 0;
+    for p in &furnished(&mini.registry).placements {
+        for spot in p.slots.iter().filter_map(|s| mini.spots.0.get(&s.point_mm)) {
+            for leg in LEGS {
+                let place = mini.layout.place_at_mm(mm(spot.foot(leg)));
+                assert_eq!(place, Some(p.place), "{}", p.object);
+                spots += 1;
+            }
+        }
+    }
+    assert!(spots > 120, "{spots}");
+}
+
 const T: f64 = 100.0;
 
 /// `mini` am Tag 2 mit allem, was die Szene braucht.

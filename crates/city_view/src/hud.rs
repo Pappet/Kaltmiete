@@ -24,7 +24,7 @@ use city_core::{SimTime, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
 use city_scene::{ValueData, stuck_text, value_lines};
 
-use crate::agents::{Capsules, capsule_shown, capsule_top};
+use crate::agents::{Capsules, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
 use crate::figures::show::Figures;
@@ -475,10 +475,9 @@ pub fn place_labels(
         let Some(e) = capsules.0.get(&v.agent) else {
             continue;
         };
-        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
-        let foot = foot + Vec3::Y * figures.lift(v.agent);
-        let head = foot + Vec3::Y * (capsule_top(v) - 0.2);
-        let anchor = foot + Vec3::Y * (capsule_top(v) + 0.25);
+        let top = figures.body(v).top;
+        let head = top - Vec3::Y * 0.2;
+        let anchor = top + Vec3::Y * 0.25;
         let distance = anchor.distance(eye);
         if !labels.on || !capsule_shown(&cut, v) || distance > LABEL_RANGE {
             continue;
@@ -781,7 +780,7 @@ mod tests {
     fn label_follows_the_raised_figure() {
         let v = crate::agents::tests::visual(None, 0, 0.0);
         let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
-        let anchor = foot + Vec3::Y * (capsule_top(&v) + 0.25);
+        let anchor = foot + Vec3::Y * (crate::agents::capsule_top(&v) + 0.25);
         let at = Transform::from_translation(anchor + 6.0 * Vec3::Z);
         let mut camera = Camera::default();
         camera.computed.clip_from_view = Projection::default().get_clip_from_view();
@@ -831,12 +830,23 @@ mod tests {
         };
         for (figures, lift) in [
             (Figures::default(), 0.0),
-            (Figures::raised(v.agent, 0.5), 0.5),
+            (
+                Figures::only(v.agent, 0.5, crate::agents::Body::upright()),
+                0.5,
+            ),
         ] {
             let want = on_screen(lift).unwrap().y;
             let top = place(figures);
             assert!((top - want).abs() < 0.1, "{lift}: {top} statt {want}");
         }
+        // Im Liegen steht das Schild über der Körpermitte, nicht über der Kapsel.
+        let lying = crate::agents::Body {
+            axis: (Vec3::ZERO, 1.7 * Vec3::Z),
+            top: 0.1 * Vec3::Y,
+        };
+        let top = place(Figures::only(v.agent, 0.6, lying));
+        let want = on_screen(0.7 - crate::agents::capsule_top(&v)).unwrap().y;
+        assert!((top - want).abs() < 0.1, "{top} statt {want}");
         let higher = on_screen(0.0).unwrap().y - on_screen(0.5).unwrap().y;
         assert!(higher > 50.0, "{higher} Pixel");
     }

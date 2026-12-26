@@ -63,7 +63,7 @@ pub struct Args {
     pub assets: Option<PathBuf>,
     /// Alle Möbel als Kästen (`--kaesten`), auch wenn ihre Modelle da sind.
     pub boxes: bool,
-    /// Figuren statt Kapseln (`--figuren`), wo es eine gibt und der Bewohner steht.
+    /// Figuren statt Kapseln (`--figuren`), wo es eine gibt.
     pub figures: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,

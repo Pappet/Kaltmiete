@@ -5,24 +5,33 @@
 //! liest man also ab, wie weit der Clip ist.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use bevy::mesh::skinning::SkinnedMesh;
+use city_content::Registry;
+use city_core::Vec3 as SimVec3;
 use city_core::{SimTime, TimeScale};
+use city_graybox::furnish_registry;
+use city_nav_grid::GridBackend;
 use city_scene::{Posture, Scene};
+use city_sim::SimWorld;
 
 use super::*;
+use crate::agents::{Body, CAPSULE_RADIUS};
 use crate::bridge::Content;
 use crate::camera::{CamPoint, FlyCam};
 use crate::figures::cost::tests::{Counted, counting};
+use crate::figures::seats::Stance;
 use crate::figures::show::{FigurePart, FigureRoot};
-use crate::figures::tests::mini_set;
+use crate::figures::tests::{mini_set, resting_set};
 use crate::graybox::ViewCut;
-use crate::light::tests::town_of;
+use crate::light::tests::{town_of, town_swapped};
 use crate::models::{ModelSet, tests::solid_set};
 
 /// Kennwerte der Mini-Clips, für Männer und Frauen gleich.
 const WALK_STRIDE: f32 = 1.355;
 const JOG_STRIDE: f32 = 4.2;
+const LEG: f32 = 1.042;
 
 /// Von weit oben, so sieht die Kamera das ganze Viertel.
 pub(crate) fn from_above(app: &mut App) {
@@ -322,15 +331,23 @@ fn schritte_passen_zum_weg() {
 }
 
 /// Wen man nicht sehen kann, für den laufen keine Clips: hinter dem Schnitt, außerhalb des
-/// Sichtkegels und solange er Kapsel ist. Kommt er zurück, stimmt schon das erste Bild.
+/// Sichtkegels und solange er in der Außenwelt ist. Kommt er zurück, stimmt schon das erste
+/// Bild. Wer liegt, hält still: Seine Knochen stimmen auch ohne Clips.
 #[test]
 fn verborgene_ohne_clips() {
-    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
-    let (mut cut, mut away, mut capsule, mut back) = (0, 0, 0, 0);
+    let mut app = town(SimTime::at(1, 7, 0), TimeScale::X1);
+    let (mut cut, mut away, mut gone, mut back) = (0, 0, 0, 0);
     let mut last: BTreeMap<AgentId, Look> = BTreeMap::new();
     for i in 0..1_200 {
         if i % 40 == 0 {
             app.world_mut().resource_mut::<ViewCut>().floor = [None, Some(0)][i / 40 % 2];
+        }
+        if i == 300 {
+            // Schnell genug, dass jemand zur Arbeit fährt.
+            app.world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    clock.set_scale(&mut world.resource_mut::<Sim>().0, TimeScale::X5);
+                });
         }
         let looks_away = i / 100 % 2 == 0;
         if looks_away {
@@ -346,12 +363,11 @@ fn verborgene_ohne_clips() {
         let shown = world.resource::<ViewCut>();
         for (agent, look) in &now {
             let v = scene(world).agents.iter().find(|v| v.agent == *agent);
-            let stands = v.is_some_and(|v| v.posture == Posture::Standing);
             let in_cut = v.is_some_and(|v| crate::agents::capsule_shown(shown, v));
-            assert_eq!(look.want.is_some(), stands && in_cut);
-            if stands && in_cut && !looks_away {
-                assert!(look.clips > 0, "{agent:?}");
+            assert_eq!(look.want.is_some(), in_cut);
+            if in_cut && !looks_away {
                 let pose = look.want.unwrap();
+                assert!(look.clips > 0 || pose.fixed, "{agent:?}");
                 let plays = [Some(pose.play), pose.fading];
                 let seconds = plays.iter().flatten().map(|p| p.weight * p.seconds);
                 let seconds: f32 = seconds.sum();
@@ -363,67 +379,103 @@ fn verborgene_ohne_clips() {
             if let Some(old) = last.get(agent) {
                 assert_eq!(look.bones, old.bones, "{agent:?}");
             }
-            cut += usize::from(stands && !in_cut);
-            away += usize::from(stands && in_cut);
-            capsule += usize::from(!stands);
+            cut += usize::from(v.is_some() && !in_cut);
+            away += usize::from(in_cut);
+            gone += usize::from(v.is_none());
         }
         last = now;
     }
-    println!("{cut} hinter dem Schnitt, {away} außer Sicht, {capsule} Kapsel, {back} zurück");
-    assert!(cut > 500 && away > 500 && capsule > 100 && back > 20);
+    println!(
+        "{cut} hinter dem Schnitt, {away} außer Sicht, {gone} in der Außenwelt, {back} zurück"
+    );
+    assert!(cut > 500 && away > 500 && gone > 100 && back > 20);
 }
 
-/// Wer sitzt oder liegt, ist eine Kapsel und bleibt genau, wo die Szene ihn zeigt. Steht er
-/// auf, erscheint seine Figur stehend oder gehend am Boden, nie noch halb im Liegen.
+fn at(v: SimVec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// Von 6 Uhr an bei 5×: Wer in der Szene sitzt oder liegt, tut es auch als Figur, an seinem
+/// Platz und so hoch wie sein Möbel. Steht er auf, steht oder geht sie am Boden, nie noch
+/// halb im Liegen.
 #[test]
-fn sitzende_bleiben_kapseln_am_slot() {
-    let mut app = town(SimTime::at(1, 6, 0), TimeScale::X5);
-    let (mut resting, mut risen) = (0, 0);
-    let mut lying = BTreeSet::new();
+fn ruhende_an_ihrem_platz() {
+    let mut app = town_of(SimTime::at(1, 6, 0), TimeScale::X5, solid_set, mini_set());
+    from_above(&mut app);
+    let (mut sitting, mut lying, mut risen) = (0, 0, 0);
+    let mut resting = BTreeSet::new();
     for _ in 0..3_000 {
         app.update();
         let now = looks(&mut app);
         let world = app.world();
-        let glide = world.resource::<Glide>();
+        let (glide, moves) = (world.resource::<Glide>(), world.resource::<Moves>());
         for (v, raw) in scene(world).agents.iter().zip(&raw(world).agents) {
             assert_eq!(v.agent, raw.agent);
-            if v.posture != Posture::Standing {
-                lying.insert(v.agent);
-                // In der Lücke zwischen zwei Aufgaben hält ihn schon das Gleiten fest.
-                if raw.posture != Posture::Standing && glide.way(v.agent).is_none() {
-                    assert_eq!(v.position, raw.position, "{}", v.label);
-                    assert_eq!(v.yaw, raw.yaw, "{}", v.label);
-                    resting += 1;
+            let look = &now[&v.agent];
+            let pose = look.want.unwrap();
+            assert!(pose.fading.is_none(), "{}: überblendet", v.label);
+            let rests = matches!(pose.play.clip, Clip::Lie | Clip::Sit);
+            if rests {
+                let spot = moves.tracks[&v.agent].seen.spot.unwrap();
+                let (stance, height) = match pose.play.clip {
+                    Clip::Sit => (Stance::Sit, 0.0),
+                    _ => (Stance::Lie, 0.58),
+                };
+                assert_eq!(spot.stance(), stance, "{}", v.label);
+                let foot = spot.foot(LEG) + Vec3::Y * height;
+                let off = look.at.translation.distance(foot);
+                assert!(off < 1e-4, "{}: {off} m daneben", v.label);
+                match stance {
+                    Stance::Sit => sitting += 1,
+                    _ => lying += 1,
                 }
-                continue;
-            }
-            if lying.remove(&v.agent) {
-                let look = &now[&v.agent];
-                let pose = look.want.unwrap();
-                for play in [Some(pose.play), pose.fading].into_iter().flatten() {
-                    assert!(!matches!(play.clip, Clip::Lie | Clip::Sit), "{}", v.label);
-                }
-                assert_eq!(look.at.translation.y, v.position.y);
+                resting.insert(v.agent);
+            } else if resting.remove(&v.agent) {
+                assert_eq!(look.at.translation.y, v.position.y, "{}", v.label);
                 risen += 1;
+            }
+            // Vor dem Fernseher steht man, wie auch immer die Szene es nennt.
+            let watches = raw.action.as_ref().is_some_and(|a| a.tag == "sit_watch");
+            if raw.posture != Posture::Standing && !watches && glide.way(v.agent).is_none() {
+                assert!(rests, "{}: {:?}", v.label, pose.play.clip);
             }
         }
     }
-    println!("{resting} mal in Ruhe, {risen} mal aufgestanden");
-    assert!(resting > 5_000 && risen > 5);
+    println!("{sitting} mal im Sitzen, {lying} im Liegen, {risen} mal aufgestanden");
+    assert!(sitting > 200 && lying > 5_000 && risen > 5);
 }
 
-/// Unter der Dusche steht die Figur auf dem Boden der Wanne, die Szene behält den Slot. Vor
-/// dem Fernseher steht sie, wo die Kapsel säße. Ohne freie Spalte in der Lichttextur bleibt
-/// dort die sitzende Kapsel.
+/// Der erste in der Szene ohne Gleiten, der `tag` tut.
+fn doing(app: &App, tag: &str) -> Option<AgentVisual> {
+    let tag = |v: &AgentVisual| v.action.as_ref().is_some_and(|a| a.tag == tag);
+    raw(app.world()).agents.into_iter().find(tag)
+}
+
+/// Rechnet `app` ab ihrer Zeit weiter, bis jemand `tag` tut, ohne Bilder dazwischen.
+fn until(app: &mut App, tag: &str) -> AgentVisual {
+    loop {
+        if let Some(v) = doing(app, tag) {
+            return v;
+        }
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let next = sim.now() + SimTime::TICKS_PER_MINUTE;
+        assert!(next < SimTime::at(3, 0, 0), "niemand mit {tag}");
+        sim.run_until(next, true);
+    }
+}
+
+/// Alle Plätze in einer Aufnahme: Haltung, Fußpunkt vor dem Slot und Höhe, mit Modell und als
+/// Kasten. Schild und Fadenkreuz folgen dem Körper. Ohne freie Spalte in der Lichttextur
+/// bleibt dort die Kapsel, wo und wie die Szene sie zeigt.
 #[test]
-fn stehende_plaetze() {
-    let find = |app: &App, tag: &str| {
-        let raw = raw(app.world()).agents;
-        let tag = |v: &AgentVisual| v.action.as_ref().is_some_and(|a| a.tag == tag);
-        raw.into_iter().find(tag)
-    };
-    let run = |tag: &str, columns: Option<usize>| {
-        let mut app = town_of(SimTime::at(1, 3, 0), TimeScale::X5, solid_set, mini_set());
+fn jeder_platz_im_bild() {
+    let run = |tag: &str, boxed: bool, columns: Option<usize>| {
+        let models = if boxed {
+            |_: &_| ModelSet::default()
+        } else {
+            solid_set
+        };
+        let mut app = town_of(SimTime::at(1, 3, 0), TimeScale::X5, models, resting_set());
         from_above(&mut app);
         clock(&mut app).held = true;
         if let Some(columns) = columns {
@@ -433,35 +485,216 @@ fn stehende_plaetze() {
             world.insert_resource(light);
             world.insert_resource(Figures::default());
         }
-        while find(&app, tag).is_none() {
-            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
-            let next = sim.now() + SimTime::TICKS_PER_MINUTE;
-            assert!(next < SimTime::at(3, 0, 0), "niemand mit {tag}");
-            sim.run_until(next, true);
-        }
+        let raw = until(&mut app, tag);
         app.update();
         app.update();
-        let raw = find(&app, tag).unwrap();
-        let v = scene(app.world()).agents.iter();
-        let v = v.clone().find(|v| v.agent == raw.agent).unwrap().clone();
-        assert_eq!((v.position, v.yaw), (raw.position, raw.yaw));
-        let figure = looks(&mut app).remove(&v.agent);
-        let shown = app.world().resource::<Figures>().lift(v.agent);
-        (raw, v, figure, shown)
+        let agents = scene(app.world()).agents.iter();
+        let v = agents.clone().find(|v| v.agent == raw.agent).unwrap();
+        let v = v.clone();
+        let body = app.world().resource::<Figures>().body(&v);
+        let has_figure = app.world().resource::<Figures>().has(v.agent);
+        let figure = looks(&mut app).remove(&v.agent).filter(|_| has_figure);
+        (raw, v, figure, body)
     };
-    for (tag, lift, posture) in [
-        ("shower_stand", 0.07, Posture::Standing),
-        ("sit_watch", 0.0, Posture::Sitting),
+    // Umrisse der Mini-Figur gegenüber dem Ursprung, der Blick geht nach −Z.
+    let upright = Body::upright();
+    let sits = (Vec3::new(0.5, 0.0, 0.0), Vec3::new(0.0, 1.5, 1.0));
+    let sits = Body {
+        axis: sits,
+        top: sits.1,
+    };
+    let lies = Body {
+        axis: (Vec3::new(0.5, 0.0, 0.0), Vec3::Z * 2.5),
+        top: Vec3::new(0.25, 0.0, 1.25),
+    };
+    // Weg vom Slot nach vorn: Fußpunkt vor der Mitte des Möbels weniger Slot.
+    let foot = 0.25 * LEG;
+    for (tag, clip, ahead, height, outline) in [
+        ("shower_stand", Clip::Idle, 0.0, [0.07, 0.0], upright),
+        ("sit_watch", Clip::Idle, 0.0, [0.0, 0.0], upright),
+        ("sit_relax", Clip::Sit, 0.2 + foot - 0.3, [0.0, 0.0], sits),
+        ("toilet_sit", Clip::Sit, 0.13 + foot - 0.5, [0.0, 0.0], sits),
+        ("sleep_lie", Clip::Lie, 0.15, [0.58, 0.92], lies),
     ] {
-        let (raw, v, figure, shown) = run(tag, None);
-        assert_eq!((raw.posture, v.posture), (posture, Posture::Standing));
-        let height = figure.unwrap().at.translation.y - v.position.y;
-        assert!((height - lift).abs() < 1e-5, "{tag}: {height}");
-        assert_eq!(shown, lift, "Schild und Fadenkreuz");
+        for (boxed, height) in [false, true].into_iter().zip(height) {
+            let (raw, v, figure, body) = run(tag, boxed, None);
+            let figure = figure.unwrap();
+            let pose = figure.want.unwrap();
+            assert_eq!((pose.play.clip, pose.play.weight), (clip, 1.0), "{tag}");
+            let ahead = Quat::from_rotation_y(raw.yaw.to_radians()) * Vec3::NEG_Z * ahead;
+            let want = at(raw.position) + ahead + Vec3::Y * height;
+            let found = figure.at.translation;
+            assert!(found.distance(want) < 2e-3, "{tag}: {found} statt {want}");
+            assert_eq!(v.yaw, raw.yaw, "{tag}");
+            let want = outline.at(&figure.at);
+            for (found, want) in [
+                (body.axis.0, want.axis.0),
+                (body.axis.1, want.axis.1),
+                (body.top, want.top),
+            ] {
+                assert!(found.distance(want) < 1e-4, "{tag}: {found} statt {want}");
+            }
+        }
+        let (raw, v, figure, body) = run(tag, false, Some(1));
+        assert_eq!(v, raw);
+        assert!(figure.is_none());
+        assert_eq!(body, Body::capsule(&v));
     }
-    let (raw, v, figure, shown) = run("sit_watch", Some(1));
-    assert_eq!(v, raw);
-    assert!(figure.is_none() && shown == 0.0);
+}
+
+/// Wer sitzt, bleibt bei jedem Wechsel des Tempos und in der Pause genau dort sitzen: kein
+/// Gleiten, keine andere Haltung, und die Uhr des Clips springt nicht. Ab 20× ruht er.
+#[test]
+fn tempowechsel_im_sitzen() {
+    let start = {
+        let mut app = town(SimTime::at(1, 9, 0), TimeScale::X1);
+        until(&mut app, "sit_relax");
+        app.world().resource::<Sim>().0.now()
+    };
+    let mut app = town(start, TimeScale::X1);
+    let sitter = doing(&app, "sit_relax").unwrap().agent;
+    for _ in 0..30 {
+        app.update();
+    }
+    let mut last = looks(&mut app).remove(&sitter).unwrap();
+    let place = last.at;
+    let mut frames = 0;
+    let paces = [
+        TimeScale::X1,
+        TimeScale::X5,
+        TimeScale::X20,
+        TimeScale::X5,
+        TimeScale::X20,
+        TimeScale::X1,
+        TimeScale::X20,
+        TimeScale::X1,
+    ];
+    for (i, scale) in paces.into_iter().enumerate() {
+        for paused in [false, true] {
+            app.world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    clock.set_scale(&mut world.resource_mut::<Sim>().0, scale);
+                    clock.paused = paused;
+                });
+            for frame in 0..6 {
+                app.update();
+                if doing(&app, "sit_relax").is_none_or(|v| v.agent != sitter) {
+                    panic!("steht nach {i} Wechseln schon auf");
+                }
+                assert!(app.world().resource::<Glide>().way(sitter).is_none());
+                let now = looks(&mut app).remove(&sitter).unwrap();
+                let pose = now.want.unwrap();
+                assert_eq!(now.at, place, "{scale:?}");
+                assert_eq!((pose.play.clip, pose.play.weight), (Clip::Sit, 1.0));
+                assert!(pose.fading.is_none());
+                let still = paused || scale == TimeScale::X20;
+                // Ein Bild dauert 1/60 s, der Clip der Mini-Figur 1 s.
+                let step = (now.seconds() - last.seconds()).rem_euclid(1.0);
+                let want = if still { 0.0 } else { 1.0 / 60.0 };
+                let off = (step - want).rem_euclid(1.0);
+                assert!(off.min(1.0 - off) < 1e-3, "{scale:?} {paused}: {step} s");
+                assert!(!still || frame == 0 || now.clips == 0, "{scale:?}");
+                last = now;
+                frames += 1;
+            }
+        }
+    }
+    assert_eq!(frames, 8 * 2 * 6);
+}
+
+/// Mitten im Sitzen, Liegen und Duschen gespeichert und geladen: Schon das erste Bild zeigt
+/// jeden an seinem Platz in seiner Haltung, ohne Überblenden und ohne Gleiten.
+#[test]
+fn geladen_mitten_im_sitzen() {
+    for (tag, from, clip) in [
+        ("sit_relax", SimTime::at(1, 9, 0), Clip::Sit),
+        ("toilet_sit", SimTime::at(1, 3, 0), Clip::Sit),
+        ("sleep_lie", SimTime::at(1, 2, 0), Clip::Lie),
+        ("shower_stand", SimTime::at(1, 3, 0), Clip::Idle),
+    ] {
+        for scale in [TimeScale::X1, TimeScale::X20] {
+            let mut played = town_of(from, scale, solid_set, mini_set());
+            from_above(&mut played);
+            let who = until(&mut played, tag).agent;
+            // So lange, dass niemand mehr überblendet.
+            for _ in 0..20 {
+                played.update();
+            }
+            assert_eq!(doing(&played, tag).map(|v| v.agent), Some(who), "{tag}");
+            let before = looks(&mut played).remove(&who).unwrap();
+            let state = played.world().resource::<Sim>().0.snapshot();
+
+            let load = |registry: &Registry, _| {
+                let (def, plan) = (
+                    registry.district("mini").unwrap(),
+                    registry.district_layout("mini").unwrap(),
+                );
+                let (graybox, furnishing) = furnish_registry(registry, "mini").unwrap();
+                let geometry = city_graybox::nav_geometry(def, plan, &graybox, &furnishing);
+                let nav = Some((Arc::new(GridBackend) as _, geometry));
+                SimWorld::restore(state, registry, nav).unwrap().0
+            };
+            let mut app = town_swapped(SimTime::at(1, 0, 0), scale, solid_set, mini_set(), load);
+            app.update();
+            let world = app.world_mut();
+            let mut roots = world.query::<(&FigureRoot, &Transform, &Puppet)>();
+            let first = roots.iter(world).find(|(root, ..)| root.agent == who);
+            let (_, at, puppet) = first.unwrap();
+            let pose = puppet.want.unwrap();
+            assert_eq!((pose.play.clip, pose.play.weight), (clip, 1.0), "{tag}");
+            assert!(pose.fading.is_none(), "{tag}");
+            let off = at.translation.distance(before.at.translation);
+            assert!(
+                off < 1e-4 && at.rotation == before.at.rotation,
+                "{tag}: {off}"
+            );
+        }
+    }
+}
+
+/// Liegt jemand am unteren Rand des Bilds, wertet Bevy seine Pose trotzdem aus, solange der
+/// Kopf noch hineinragen kann.
+#[test]
+fn liegende_am_bildrand() {
+    let mut app = town_of(
+        SimTime::at(1, 2, 0),
+        TimeScale::X1,
+        solid_set,
+        resting_set(),
+    );
+    look_away(&mut app);
+    app.update();
+    app.update();
+    let lies = |l: &&Look| l.want.is_some_and(|p| p.play.clip == Clip::Lie);
+    let lying = looks(&mut app);
+    let beds: Vec<Transform> = lying.values().filter(lies).map(|l| l.at).collect();
+    assert!(beds.len() > 10, "{}", beds.len());
+    for bed in beds {
+        look_away(&mut app);
+        app.update();
+        // Senkrecht von oben. Der Ursprung liegt außerhalb des Bilds, der Körper reicht 1 m
+        // hinein.
+        let world = app.world_mut();
+        let mut lens = world.query_filtered::<&Projection, With<FlyCam>>();
+        let Projection::Perspective(lens) = lens.single(world).unwrap() else {
+            panic!("ohne Perspektive");
+        };
+        let up = 6.0;
+        let half = up * (lens.fov / 2.0).tan();
+        let back = bed.back().as_vec3();
+        let eye = bed.translation + back * (half + 0.3) + Vec3::Y * up;
+        let point = CamPoint::looking(eye, eye - Vec3::Y + bed.forward() * 1e-3);
+        aim(&mut app, point);
+        app.update();
+        let now = looks(&mut app);
+        let look = now.values().find(|l| l.at == bed).unwrap();
+        // Entweder jetzt ausgewertet oder schon vorher.
+        let turned = look.bones[0].rotation.z;
+        assert!(
+            (turned - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3,
+            "{turned}"
+        );
+    }
 }
 
 /// Nach dem Fernsehen ist jeder einen Tick lang ohne Aufgabe. Im Spiel bleibt er so lange
@@ -522,7 +755,10 @@ fn just_before(tag: &str, from: SimTime) -> App {
 fn platz_gilt_schon_im_gleiten() {
     for (tag, from) in [
         ("shower_stand", SimTime::at(1, 3, 0)),
+        ("toilet_sit", SimTime::at(1, 3, 0)),
         ("sit_watch", SimTime::at(1, 9, 0)),
+        ("sit_relax", SimTime::at(1, 9, 0)),
+        ("sleep_lie", SimTime::at(1, 18, 0)),
     ] {
         let mut app = just_before(tag, from);
         let (mut gliding, mut there) = (0, 0);
@@ -537,7 +773,7 @@ fn platz_gilt_schon_im_gleiten() {
                     last.remove(&v.agent);
                     continue;
                 };
-                let foot = track.spot().map(|spot| spot.foot(1.0));
+                let foot = track.seen.spot.map(|spot| spot.foot(LEG));
                 let foot = foot.unwrap_or_else(|| panic!("{tag}: ohne Platz"));
                 let shown = Vec3::new(v.position.x, v.position.y, v.position.z);
                 let rest = shown.xz().distance(foot.xz());
@@ -556,8 +792,8 @@ fn platz_gilt_schon_im_gleiten() {
     }
 }
 
-/// Wer schon als Figur zu sehen ist und duscht, steigt auf den Boden der Wanne und danach
-/// wieder herunter. Schild und Fadenkreuz erfahren in jedem Bild dieselbe Höhe.
+/// Wer duscht, steigt auf den Boden der Wanne und danach wieder herunter. Schild und
+/// Fadenkreuz erfahren in jedem Bild dieselbe Höhe.
 #[test]
 fn hoehe_folgt_in_die_dusche_und_heraus() {
     let mut app = just_before("shower_stand", SimTime::at(1, 3, 0));
@@ -572,9 +808,15 @@ fn hoehe_folgt_in_die_dusche_und_heraus() {
             if !figures.shows(v.agent) {
                 continue;
             }
-            let lift = figures.lift(v.agent);
-            let real = now[&v.agent].at.translation.y - v.position.y;
+            let look = &now[&v.agent];
+            let lift = look.want.unwrap().lift;
+            let real = look.at.translation.y - v.position.y;
             assert!((lift - real).abs() < 1e-5, "{}: {lift}, {real}", v.label);
+            // Der Umriss beginnt bei jeder Haltung an den Füßen.
+            if look.want.unwrap().play.clip == Clip::Idle {
+                let feet = figures.body(v).axis.0.y - CAPSULE_RADIUS;
+                assert!((feet - look.at.translation.y).abs() < 1e-4, "{}", v.label);
+            }
             let seen = heights.entry(v.agent).or_default();
             if seen.last() != Some(&lift) {
                 seen.push(lift);
@@ -643,8 +885,8 @@ fn am_bildrand_laufen_die_clips_weiter() {
             aim(&mut app, CamPoint::looking(eye, eye - Vec3::Z));
             app.update();
             let now = &looks(&mut app)[&agent];
-            // Wer sich inzwischen gesetzt hat, ist Kapsel.
-            if now.want.is_some() {
+            // Wer liegt, hält still.
+            if now.want.is_some_and(|p| !p.fixed) {
                 assert_eq!(now.clips > 0, runs, "{agent:?}: {outside} m daneben");
                 seen += 1;
             }

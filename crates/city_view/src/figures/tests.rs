@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::args;
-use read::tests::{clips, figure};
+use read::tests::{clips, figure, resting_clips};
 
 type File = Result<Option<Vec<u8>>, String>;
 
@@ -16,6 +16,15 @@ fn good(path: &str) -> File {
 /// Alle elf Outfits als dieselbe Mini-Figur.
 pub(crate) fn mini_set() -> FigureSet {
     FigureSet::read(good).0
+}
+
+/// Wie [`mini_set`], aber wer sitzt oder liegt, hat eine andere Haltung als im Stehen.
+pub(crate) fn resting_set() -> FigureSet {
+    let file = |path: &str| match path.ends_with("_clips.glb") {
+        true => Ok(Some(resting_clips().bytes())),
+        false => good(path),
+    };
+    FigureSet::read(file).0
 }
 
 /// Wie [`mini_set`] ohne die Datei zu `outfit`.

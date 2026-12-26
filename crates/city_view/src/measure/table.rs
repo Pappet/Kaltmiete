@@ -252,7 +252,7 @@ fn figures_table(rows: &[Row]) -> String {
          Animation, Mittel / 99 % aller Bilder. Darin fehlt, was Bevy danach mit den Knochen tut: \
          Lagen weitergeben, \
          Begrenzungen nachführen, Übergabe an die Grafikkarte. Was Figuren insgesamt kosten, \
-         zeigt nur der Vergleich mit einer Messung ohne `--figuren`. Wer sitzt oder liegt, \
+         zeigt nur der Vergleich mit einer Messung ohne `--figuren`. Wessen Figur fehlt, der \
          ist eine Kapsel und zählt nicht mit.\n"
     )
 }

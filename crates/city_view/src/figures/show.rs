@@ -1,14 +1,11 @@
 //! Zeichnet die Figuren aus [`FigureSet`] im Licht ihres Raums ([`FigureLight`]).
 //!
-//! Die Kapsel ([`crate::agents`]) bleibt der logische Körper: Schild und Fadenkreuz
-//! rechnen mit ihr. Hat ein Bewohner eine Figur, steht diese am selben Punkt mit demselben
-//! Blick, und die Kapsel ist nur unsichtbar ([`Figures::shows`]). Höher als die Kapsel steht
-//! nur, wessen Platz höher liegt, etwa in der Dusche. Schild und Fadenkreuz rechnen das dazu
-//! ([`Figures::lift`]).
+//! Hat ein Bewohner eine Figur, vertritt sie immer die Kapsel ([`crate::agents`]). Die ist
+//! dann nur unsichtbar ([`Figures::shows`]). Schild und Fadenkreuz folgen dem Körper, den
+//! man sieht ([`Figures::body`]): Wer sitzt, dessen Rumpf ist hinter den Füßen, und wer
+//! liegt, liegt so hoch wie sein Bett.
 //!
-//! Was sie tut, sagt [`super::motion`]. Wer sitzt oder liegt, ist noch eine Kapsel: Eine
-//! stehende Figur ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe sie nicht,
-//! wo man sie sieht.
+//! Was sie tut, sagt [`super::motion`], und wo am Möbel sie das tut, [`super::seats`].
 //!
 //! Je Outfit gibt es ein Mesh, je Bewohner ein Material mit eigener Spalte in der
 //! Lichttextur und eigene Knochen. Das Mesh kennt damit weder Raum noch Bewohner.
@@ -34,7 +31,7 @@ use bevy::{
 };
 use city_content::Gender;
 use city_core::AgentId;
-use city_scene::{AgentVisual, Posture};
+use city_scene::AgentVisual;
 use city_sim::scheduler::AgentIndex;
 
 use super::FigureSet;
@@ -43,7 +40,7 @@ use super::motion::{self, Motion, Moves, Puppet};
 use super::pose::{Clip, Pose};
 use super::read::{Clips, Figure, Skeleton, target};
 use super::seats::Spots;
-use crate::agents::{self, CAPSULE_HEIGHT, capsule_shown};
+use crate::agents::{self, Body, CAPSULE_HEIGHT, CAPSULE_RADIUS, capsule_shown};
 use crate::bridge::{self, BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::daylight::{self, LightMode, ShownLight};
 use crate::furniture::Furniture;
@@ -96,6 +93,8 @@ pub struct Look {
     base: Transform,
     joints: Vec<Joint>,
     pub motion: Motion,
+    /// Umriss im Sitzen und im Liegen, gegenüber dem Ursprung der Figur.
+    rests: [Body; 2],
     colors: Reflections,
     roughness: f32,
     double_sided: bool,
@@ -109,9 +108,10 @@ impl Look {
         bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
         shadow_paint: &Handle<StandardMaterial>,
     ) -> Self {
-        let pose = stand(&figure.skeleton, clips);
+        let pose = first(&figure.skeleton, clips, STAND);
         // Noch zeigt jede Entfernung die volle Stufe.
         let mesh = with_light(figure.stages[0].clone(), figure, &pose);
+        let rests = [Clip::Sit, Clip::Lie].map(|clip| outline(figure, clips, clip));
         let mut add = |mesh: Mesh| {
             let corners = mesh.indices().map_or(0, Indices::len);
             (meshes.add(mesh), Triangles((corners / 3) as u32))
@@ -130,9 +130,19 @@ impl Look {
             base: figure.skeleton.base,
             joints: joints.collect(),
             motion: motion.clone(),
+            rests,
             colors: Reflections::new(&figure.colors, figure.surface.roughness),
             roughness: figure.surface.roughness,
             double_sided: figure.surface.double_sided,
+        }
+    }
+
+    /// Umriss der Figur, solange sie `clip` zeigt.
+    fn body(&self, clip: Clip) -> Body {
+        match clip {
+            Clip::Sit => self.rests[0],
+            Clip::Lie => self.rests[1],
+            Clip::Idle | Clip::Walk | Clip::Jog => Body::upright(),
         }
     }
 }
@@ -142,14 +152,10 @@ impl Look {
 pub struct Looks(BTreeMap<&'static str, Look>);
 
 impl Looks {
-    /// Outfit eines Bewohners. `None`, wenn es dazu keine Figur gibt.
-    fn outfit(&self, v: &AgentVisual) -> Option<&'static str> {
+    /// Outfit eines Bewohners. `None`, wenn es dazu keine Figur gibt; dann ist er Kapsel.
+    pub fn of(&self, v: &AgentVisual) -> Option<(&'static str, &Look)> {
         let outfit = city_scene::figure(v.agent, v.gender?);
-        self.0.contains_key(outfit).then_some(outfit)
-    }
-
-    pub fn of(&self, v: &AgentVisual) -> Option<&Look> {
-        self.0.get(self.outfit(v)?)
+        Some((outfit, self.0.get(outfit)?))
     }
 }
 
@@ -161,13 +167,15 @@ struct Shown {
     outfit: &'static str,
     /// Spalte in [`FigureLight`].
     column: usize,
-    /// Höhe über dem Fußpunkt der Kapsel (Meter).
+    /// Höhe über dem Boden (Meter).
     lift: f32,
+    /// Umriss in ihrer Haltung, gegenüber ihrem Ursprung.
+    body: Body,
     /// Vertritt sie gerade die Kapsel? Auch dann kann der Schnitt sie verbergen.
     stands: bool,
 }
 
-/// Die Figuren im Bild, je Bewohner. Angelegt beim ersten Mal, dass er steht.
+/// Die Figuren im Bild, je Bewohner. Angelegt, wenn er zum ersten Mal erscheint.
 #[derive(Resource, Default, Debug)]
 pub struct Figures(BTreeMap<AgentId, Shown>);
 
@@ -177,11 +185,12 @@ impl Figures {
         self.0.get(&agent).is_some_and(|f| f.stands)
     }
 
-    /// So viel höher als die Kapsel steht sein sichtbarer Körper (Meter), etwa in der
-    /// Dusche. Schild und Fadenkreuz rechnen damit.
-    pub fn lift(&self, agent: AgentId) -> f32 {
-        let figure = self.0.get(&agent).filter(|f| f.stands);
-        figure.map_or(0.0, |f| f.lift)
+    /// Der Körper, den man von ihm sieht: der seiner Figur, sonst der seiner Kapsel.
+    pub fn body(&self, v: &AgentVisual) -> Body {
+        match self.0.get(&v.agent).filter(|f| f.stands) {
+            Some(figure) => figure.body.at(&place(v, figure.lift)),
+            None => Body::capsule(v),
+        }
     }
 
     /// Hat er eine, auch wenn sie gerade verborgen ist?
@@ -189,15 +198,17 @@ impl Figures {
         self.0.contains_key(&agent)
     }
 
-    /// Nur der Eintrag, ohne Entities: `agent` steht als Figur um `lift` Meter höher.
+    /// Nur der Eintrag, ohne Entities: `agent` ist als Figur zu sehen, um `lift` Meter
+    /// höher und mit dem Umriss `body`.
     #[cfg(test)]
-    pub(crate) fn raised(agent: AgentId, lift: f32) -> Self {
+    pub(crate) fn only(agent: AgentId, lift: f32, body: Body) -> Self {
         let shown = Shown {
             root: Entity::PLACEHOLDER,
             shadow: Entity::PLACEHOLDER,
             outfit: "",
             column: 0,
             lift,
+            body,
             stands: true,
         };
         Self(BTreeMap::from([(agent, shown)]))
@@ -239,11 +250,11 @@ impl Plugin for FiguresPlugin {
     }
 }
 
-/// Lage aller Knochen in Standhaltung, je gegenüber dem über ihm. Was kein Clip bewegt,
-/// bleibt in Ruhe.
-fn stand(skeleton: &Skeleton, clips: &Clips) -> Vec<Transform> {
+/// Lage aller Knochen im ersten Bild eines Clips, je gegenüber dem über ihm. Was kein Clip
+/// bewegt, bleibt in Ruhe.
+fn first(skeleton: &Skeleton, clips: &Clips, clip: &str) -> Vec<Transform> {
     let bones = skeleton.bones.iter();
-    bones.map(|bone| clips.pose(STAND, bone, 0.0)).collect()
+    bones.map(|bone| clips.pose(clip, bone, 0.0)).collect()
 }
 
 /// Wohin die Knochen eine Ecke des Meshes tragen, gegenüber der Mitte zwischen den Füßen.
@@ -259,39 +270,76 @@ fn carriers(skeleton: &Skeleton, pose: &[Transform]) -> Vec<Mat4> {
     (0..pose.len()).map(place).collect()
 }
 
-/// `mesh` mit den Stellen in der Lichttextur: die Farbe wählt den Block, die Höhe in
-/// Standhaltung die Zeile darin, auf derselben Skala wie bei der Kapsel.
-fn with_light(mesh: Mesh, figure: &Figure, pose: &[Transform]) -> Mesh {
-    let carriers = carriers(&figure.skeleton, pose);
+/// Wo alle Ecken eines Meshes liegen, wenn die Knochen in `pose` stehen.
+fn posed(mesh: &Mesh, skeleton: &Skeleton, pose: &[Transform]) -> Vec<Vec3> {
+    let carriers = carriers(skeleton, pose);
     let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION);
     let positions = positions.and_then(|p| p.as_float3());
     let (
         Some(positions),
         Some(VertexAttributeValues::Uint16x4(joints)),
         Some(VertexAttributeValues::Float32x4(weights)),
-        Some(VertexAttributeValues::Float32x4(colors)),
     ) = (
         positions,
         mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX),
         mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT),
-        mesh.attribute(Mesh::ATTRIBUTE_COLOR),
     )
     else {
         unreachable!("so baut es der Leser");
     };
-    let height = |i: usize| -> f32 {
-        let at = Vec3::from(positions[i]);
+    let corner = |(i, &at): (usize, &[f32; 3])| -> Vec3 {
         let parts = joints[i].iter().zip(weights[i]);
         parts
-            .map(|(&bone, weight)| weight * carriers[usize::from(bone)].transform_point3(at).y)
+            .map(|(&bone, weight)| weight * carriers[usize::from(bone)].transform_point3(at.into()))
             .sum()
+    };
+    positions.iter().enumerate().map(corner).collect()
+}
+
+/// Umriss der Figur im ersten Bild von `clip`. Füße und Kopf sind, was im Stehen ganz unten
+/// und ganz oben ist. Gemessen statt festgelegt, denn wo der Körper gegenüber dem Ursprung
+/// liegt, sagt nur der Clip.
+fn outline(figure: &Figure, clips: &Clips, clip: Clip) -> Body {
+    let (mesh, skeleton) = (&figure.stages[0], &figure.skeleton);
+    let corners = |name: &str| posed(mesh, skeleton, &first(skeleton, clips, name));
+    let (standing, resting) = (corners(STAND), corners(clip.name()));
+    let height = standing.iter().map(|p| p.y).fold(0.0, f32::max);
+    // So viel vom Körper, wie an der Kapsel zu einem runden Ende gehört.
+    let end = CAPSULE_RADIUS.min(height / 2.0);
+    let part = |inside: &dyn Fn(f32) -> bool| -> Vec<Vec3> {
+        let both = standing.iter().zip(&resting);
+        both.filter(|(s, _)| inside(s.y)).map(|(_, r)| *r).collect()
+    };
+    let middle = |part: &[Vec3]| part.iter().sum::<Vec3>() / part.len().max(1) as f32;
+    let (feet, head) = (part(&|y| y <= end), part(&|y| y >= height - end));
+    let axis = (middle(&feet), middle(&head));
+    // Im Liegen steht das Schild über der Mitte, wie bei der Kapsel.
+    let above = match clip {
+        Clip::Lie => axis.0.midpoint(axis.1),
+        _ => axis.1,
+    };
+    let top = head.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    Body {
+        axis,
+        top: above.with_y(top),
+    }
+}
+
+/// `mesh` mit den Stellen in der Lichttextur: die Farbe wählt den Block, die Höhe in
+/// Standhaltung die Zeile darin, auf derselben Skala wie bei der Kapsel.
+fn with_light(mesh: Mesh, figure: &Figure, pose: &[Transform]) -> Mesh {
+    let corners = posed(&mesh, &figure.skeleton, pose);
+    let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        unreachable!("so baut es der Leser");
     };
     let color = |i: usize| {
         let mut palette = figure.colors.iter();
         palette.position(|c| c[..] == colors[i][..3]).unwrap_or(0)
     };
-    let uvs: Vec<[f32; 2]> = (0..positions.len())
-        .map(|i| FigureLight::uv(color(i), height(i) / CAPSULE_HEIGHT))
+    let uvs = corners.iter().enumerate();
+    let uvs: Vec<[f32; 2]> = uvs
+        .map(|(i, at)| FigureLight::uv(color(i), at.y / CAPSULE_HEIGHT))
         .collect();
     mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
 }
@@ -331,11 +379,6 @@ fn init(
     let spots = Spots::new(&furniture.0, |p| modelled(&p.object_type));
     commands.insert_resource(Moves::new(spots));
     glide.rests_in_pause = true;
-}
-
-/// Outfit, mit dem ein Bewohner gerade als Figur dasteht; `None` heißt Kapsel.
-fn standing(v: &AgentVisual, looks: &Looks) -> Option<&'static str> {
-    looks.outfit(v).filter(|_| v.posture == Posture::Standing)
 }
 
 fn place(v: &AgentVisual, lift: f32) -> Transform {
@@ -432,19 +475,18 @@ fn sync_figures(
     let now = motion::now(&sim, &clock, &time);
     let mut stand = BTreeSet::new();
     for v in &scene.0.agents {
-        // Auch wer Kapsel oder verborgen ist: Erscheint seine Figur, stimmt ihre Pose.
-        let pose = looks.of(v);
-        let Some(pose) = pose.and_then(|look| moves.advance(v, &now, &glide, &look.motion)) else {
+        let Some((outfit, look)) = looks.of(v) else {
             continue;
         };
-        let Some(outfit) = standing(v, &looks) else {
+        // Auch wer verborgen ist: Erscheint seine Figur, stimmt ihre Pose.
+        let Some(pose) = moves.advance(v, &now, &glide, &look.motion) else {
             continue;
         };
         let shown = capsule_shown(&cut, v);
         let visibility = visibility(shown, daylight.0);
         let want = (shown || clock.held).then_some(pose);
         if let Some(figure) = figures.0.get_mut(&v.agent) {
-            figure.lift = pose.lift;
+            (figure.lift, figure.body) = (pose.lift, look.body(pose.play.clip));
             if let Ok((mut at, mut visible, mut puppet)) = roots.get_mut(figure.root) {
                 at.set_if_neq(place(v, pose.lift));
                 visible.set_if_neq(visibility[0]);
@@ -458,7 +500,6 @@ fn sync_figures(
             let Some(column) = light.claim() else {
                 continue;
             };
-            let look = &looks.0[outfit];
             let material = light.material(column, look.roughness, look.double_sided);
             let material = materials.add(material);
             let at = (place(v, pose.lift), visibility, want);
@@ -469,6 +510,7 @@ fn sync_figures(
                 outfit,
                 column,
                 lift: pose.lift,
+                body: look.body(pose.play.clip),
                 stands: true,
             };
             figures.0.insert(v.agent, figure);
@@ -498,7 +540,7 @@ fn sync_figures(
     spent.own += start.elapsed();
 }
 
-/// Gibt jeder Figur das Licht des Raums, in dem die Kapsel stünde.
+/// Gibt jeder Figur das Licht des Raums, in dem ihr Fußpunkt am Boden liegt.
 fn light_figures(
     scene: Res<CurrentScene>,
     (content, map): (Res<Content>, Res<LightMap>),
