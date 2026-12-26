@@ -318,15 +318,16 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
   bleibt die Figur am Fußpunkt, solange der Körper weiter hinten ist.
 - **Umdrehen** vor dem Möbel dauert 0,25 s, auch wenn sich die Lage kaum ändert. Vorher stand sie
   an der Toilette manchmal von einem Bild zum nächsten andersherum. Kapseln betrifft das nicht.
-- **Das Schild** sinkt und steigt gleichmäßig mit.
+- **Das Schild** sinkt und steigt gleichmäßig mit. Wird nur übergeblendet, auch beim Abbruch,
+  springt es wie bisher.
 
 **Was ohne weitere Clips bleibt:**
 
 - Umgedreht wird im Stehen, ohne Schritte.
 - In LOD 2 gleitet der Körper in 0,25 s zum Platz, geradeaus und notfalls durch Möbel. Danach
   setzt er sich wie sonst.
-- Bricht jemand im Sitzen ab und geht sofort los, ist er bis zu 0,2 s lang im Gehen noch halb
-  in der alten Haltung.
+- Bricht jemand im Sitzen ab und geht sofort los, wäre er bis zu 0,2 s lang im Gehen noch halb
+  in der alten Haltung. Beobachtet ist das nicht, die Tests brechen nur ab und lassen ihn stehen.
 - Ins Bett und heraus geht und sinkt die Figur durch die Decke. Wer in LOD 2 vom Bett weggleitet,
   schwebt dabei kurz.
 - Aufnahmen kennen den Platz nicht mehr, wenn jemand gerade vom Sofa weggeht: Dort kommt er aus
