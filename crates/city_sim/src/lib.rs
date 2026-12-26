@@ -64,7 +64,8 @@ mod test_support;
 
 pub use ai::{
     CandidateScore, CandidateTier, Decision, DecisionLog, DecisionLogging, DecisionOutcome,
-    DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex, VisitedPlaces,
+    DecisionRules, DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
+    VisitedPlaces,
 };
 pub use body::{Body, LegPath};
 pub use business::CustomerHoursView;
@@ -118,7 +119,7 @@ pub use status::{
     StatusEvents, StatusSource, TriggerProgress,
 };
 pub use tasks::{
-    ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
-    StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,
+    ABORT_PENALTY, Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskCatalog,
+    TaskFrame, TaskPenalties, TaskSpec,
 };
 pub use world::{Clock, SimSet, SimWorld, WorldSeed};

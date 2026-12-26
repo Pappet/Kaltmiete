@@ -1,0 +1,119 @@
+// Szenario „Gebrauchte Einrichtung, 56 Tage“ (Issue #58, Notiz 0048): Jahreslauf wie
+// `mini_56_tage`, aber Heizungen, Wasserhähne, Herde und Betten sind verschieden
+// stark abgenutzt. Mit neuer Einrichtung fällt in 56 Tagen kaum etwas aus; hier
+// laufen Ausfall, Meldung, Reparatur und Erkältung mit (gemessen 15 bis 23
+// behobene Mängel je Lauf). Die Startzustände sind einmal gewürfelt, gleichverteilt
+// zwischen Ausfallschwelle und 100, und seitdem fest.
+// Auf den Seeds 23 und 28 von 72 verletzt der Handwerker „kritische Bedürfnisse“
+// (Hunger): In der Werkstatt gibt es nichts zu essen (Notiz 0048).
+// Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung; dass wirklich
+// repariert wird, prüft city_headless/tests/jahreslauf.rs:
+//   cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv
+Scenario(
+    name: "Gebrauchte Einrichtung, 56 Tage",
+    district: "mini",
+    seed: 1,
+    days: 56,
+    objects: {
+        "a_flat_1_radiator": (condition: Some(48)),
+        "a_flat_1_stove": (condition: Some(43)),
+        "a_flat_1_faucet": (condition: Some(67)),
+        "a_flat_1_bed_1": (condition: Some(40)),
+        "a_flat_1_bed_2": (condition: Some(88)),
+        "a_flat_1_bed_3": (condition: Some(82)),
+        "a_flat_3_radiator": (condition: Some(70)),
+        "a_flat_3_stove": (condition: Some(83)),
+        "a_flat_3_faucet": (condition: Some(61)),
+        "a_flat_3_bed_1": (condition: Some(37)),
+        "a_flat_3_bed_2": (condition: Some(87)),
+        "a_flat_4_radiator": (condition: Some(41)),
+        "a_flat_4_stove": (condition: Some(84)),
+        "a_flat_4_faucet": (condition: Some(90)),
+        "a_flat_4_bed_1": (condition: Some(25)),
+        "a_flat_5_radiator": (condition: Some(84)),
+        "a_flat_5_stove": (condition: Some(92)),
+        "a_flat_5_faucet": (condition: Some(69)),
+        "a_flat_5_bed_1": (condition: Some(54)),
+        "a_flat_5_bed_2": (condition: Some(100)),
+        "a_flat_5_bed_3": (condition: Some(38)),
+        "a_flat_5_bed_4": (condition: Some(65)),
+        "a_flat_6_radiator": (condition: Some(41)),
+        "a_flat_6_stove": (condition: Some(37)),
+        "a_flat_6_faucet": (condition: Some(38)),
+        "a_flat_6_bed_1": (condition: Some(94)),
+        "a_flat_6_bed_2": (condition: Some(26)),
+        "b_flat_1_radiator": (condition: Some(100)),
+        "b_flat_1_stove": (condition: Some(83)),
+        "b_flat_1_faucet": (condition: Some(62)),
+        "b_flat_1_bed_1": (condition: Some(79)),
+        "b_flat_1_bed_2": (condition: Some(28)),
+        "b_flat_1_bed_3": (condition: Some(92)),
+        "b_flat_2_radiator": (condition: Some(54)),
+        "b_flat_2_stove": (condition: Some(91)),
+        "b_flat_2_faucet": (condition: Some(98)),
+        "b_flat_2_bed_1": (condition: Some(95)),
+        "b_flat_3_radiator": (condition: Some(54)),
+        "b_flat_3_stove": (condition: Some(79)),
+        "b_flat_3_faucet": (condition: Some(64)),
+        "b_flat_3_bed_1": (condition: Some(53)),
+        "b_flat_3_bed_2": (condition: Some(83)),
+        "b_flat_4_radiator": (condition: Some(100)),
+        "b_flat_4_stove": (condition: Some(72)),
+        "b_flat_4_faucet": (condition: Some(37)),
+        "b_flat_4_bed_1": (condition: Some(78)),
+        "b_flat_4_bed_2": (condition: Some(96)),
+        "b_flat_4_bed_3": (condition: Some(37)),
+        "b_flat_5_radiator": (condition: Some(51)),
+        "b_flat_5_stove": (condition: Some(72)),
+        "b_flat_5_faucet": (condition: Some(50)),
+        "b_flat_5_bed_1": (condition: Some(67)),
+        "b_flat_5_bed_2": (condition: Some(89)),
+        "b_flat_6_radiator": (condition: Some(99)),
+        "b_flat_6_stove": (condition: Some(89)),
+        "b_flat_6_faucet": (condition: Some(99)),
+        "b_flat_6_bed_1": (condition: Some(49)),
+        "b_flat_6_bed_2": (condition: Some(63)),
+        "c_flat_1_radiator": (condition: Some(58)),
+        "c_flat_1_stove": (condition: Some(98)),
+        "c_flat_1_faucet": (condition: Some(99)),
+        "c_flat_1_bed_1": (condition: Some(75)),
+        "c_flat_1_bed_2": (condition: Some(100)),
+        "c_flat_1_bed_3": (condition: Some(29)),
+        "c_flat_2_radiator": (condition: Some(70)),
+        "c_flat_2_stove": (condition: Some(66)),
+        "c_flat_2_faucet": (condition: Some(86)),
+        "c_flat_2_bed_1": (condition: Some(78)),
+        "c_flat_2_bed_2": (condition: Some(47)),
+        "bakery_radiator": (condition: Some(63)),
+        "bakery_staff_faucet": (condition: Some(82)),
+        "kiosk_radiator": (condition: Some(45)),
+        "kiosk_staff_faucet": (condition: Some(91)),
+        "community_radiator": (condition: Some(82)),
+    },
+    expectations: [
+        // Wie `mini_7_tage` und `mini_14_tage` (dort mit Begründungen). Ohne
+        // `NewEmpties`: Seed 1 hat an Tag 26 durch Zufall nur 39 neue Stücke statt
+        // mindestens 40 (Notiz 0048, Frage 9).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        RepairTime(max_hours: 72),
+        RentOnTime,
+        // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
+        RentReduction(heating_percent: 40, other_percent: 20),
+        // Cent je Woche. Gemessen über 72 Seeds: 11.071 bis 12.159 €, Reparaturen
+        // eingeschlossen, dazu je 2 % des Medians, nach außen auf 50 € gerundet.
+        Band(metric: MoneyGrowthPerWeek, min: Some(1_080_000), max: Some(1_240_000)),
+        // Mit dem normalen Balancing verliert niemand seine Wohnung, und niemand
+        // zieht aus Unzufriedenheit aus.
+        Band(metric: Evictions, max: Some(0)),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+        // Kein Betrieb ist dauerhaft im Minus: Eine Woche überbrückt einen Zahltag.
+        Band(metric: BusinessDaysNegative, max: Some(7)),
+    ],
+)

@@ -54,14 +54,17 @@
 //! Zufriedenheit, Mietminderung und Auszüge aus Unzufriedenheit (Issue #56)
 //! stehen in [`satisfaction`].
 //!
+//! Bänder über den ganzen Lauf und das Geldwachstum je Woche (Issue #58) stehen in
+//! `bands`.
+//!
 //! Krankmeldungen (Issue #57) kommen aus den Ereignissen der Status-Effekte und
 //! nehmen Tage aus „Schichtzeit“ und „Öffnungszeit“ aus. Aus denselben Ereignissen
 //! und den laufenden Effekten am Tagesende entstehen die Kennzahlen zu Fällen,
 //! Dauer, Krankmeldungen und Lohnausfall (Modul `status`).
 
 use city_content::{
-    AccessRule, Expectation, HouseholdKind, Occupancy, PlayerStartDef, Registry, ScenarioDef,
-    ScenarioIntent, Supply, UnitKind, resolve_intents,
+    AccessRule, BandMetric, Expectation, HouseholdKind, Occupancy, PlayerStartDef, Registry,
+    ScenarioDef, ScenarioIntent, Supply, UnitKind, resolve_intents,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_nav::NavBackend;
@@ -93,6 +96,7 @@ pub use status::StatusMetrics;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod bands;
 pub mod collector_report;
 pub mod deposit_report;
 mod items_report;
@@ -576,6 +580,11 @@ struct ClimateSamples {
 pub struct MoneyMetrics {
     /// Geldmenge im Viertel: Summe aller Konten am Ende des Tages.
     pub total: Money,
+    /// Wachstum der Geldmenge in der Woche, die mit diesem Tag endet, vom Ende
+    /// des ersten Zahltags an (`geldmenge_woche`, in Cent; Issue #58). An allen
+    /// anderen Tagen fehlt der Schlüssel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub week_growth: Option<Money>,
     /// Zuflüsse aus der Außenwelt an diesem Tag, je Kategorie.
     pub inflows: BTreeMap<String, Money>,
     /// Abflüsse in die Außenwelt an diesem Tag, je Kategorie.
@@ -922,6 +931,9 @@ impl Report {
             }
             for (metric, key, value) in d.status.csv_rows() {
                 row(d.day, metric, key, value);
+            }
+            if let Some(growth) = d.money.week_growth {
+                row(d.day, "geldmenge_woche", "", cents(growth));
             }
         }
         for v in &self.violations {
@@ -1661,6 +1673,12 @@ pub(crate) fn run_with_hook(
         });
     }
 
+    let totals: Vec<Money> = days.iter().map(|d| d.money.total).collect();
+    let first_payment_week = registry.balance.money.wages.first_payment_week;
+    let weeks = bands::weekly_growth(&totals, first_payment_week);
+    for &(day, growth) in &weeks {
+        days[day as usize - 1].money.week_growth = Some(growth);
+    }
     let departed = departures(sim.contracts());
     let left = |agent| departed.get(&residents.get(&agent)?.household?).copied();
     let collector_days: Vec<&CollectorMetrics> = days.iter().map(|d| &d.collectors).collect();
@@ -1736,6 +1754,39 @@ pub(crate) fn run_with_hook(
                         day,
                         at: SimTime::at(day, 0, 0),
                         agent: agent.map(label),
+                        rule: expectation.rule().into(),
+                        message,
+                    });
+                }
+            }
+            Expectation::Band { metric, min, max } => {
+                let limits = bands::Limits {
+                    min: *min,
+                    max: *max,
+                };
+                let found = match metric {
+                    BandMetric::MoneyGrowthPerWeek => {
+                        bands::check_growth(&weeks, limits, config.days)
+                    }
+                    BandMetric::Evictions => {
+                        let per_day: Vec<u64> = days.iter().map(|d| d.rent.evictions).collect();
+                        bands::check_total("Räumungen", &per_day, limits)
+                    }
+                    BandMetric::TenantMoveOuts => {
+                        let per_day = days.iter().map(|d| d.satisfaction.move_outs);
+                        let per_day: Vec<u64> = per_day.collect();
+                        bands::check_total("Auszüge nach Kündigung des Mieters", &per_day, limits)
+                    }
+                    BandMetric::BusinessDaysNegative => {
+                        let balances: Vec<_> = days.iter().map(|d| &d.money.businesses).collect();
+                        bands::check_negative_days(&balances, limits)
+                    }
+                };
+                for (day, message) in found {
+                    violations.push(Violation {
+                        day,
+                        at: SimTime::at(day, 0, 0),
+                        agent: None,
                         rule: expectation.rule().into(),
                         message,
                     });
@@ -2580,6 +2631,7 @@ fn money_metrics(
     households.sort_unstable();
     MoneyMetrics {
         total: after.total_balance(),
+        week_growth: None,
         inflows: diff(after.inflows(), before.inflows()),
         outflows: diff(after.outflows(), before.outflows()),
         household_min: households.first().copied().unwrap_or_default(),

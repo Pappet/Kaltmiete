@@ -91,6 +91,12 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
       - name: Szenario „Mängel, 14 Tage“ (Issue #54, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
+      - name: Gate Jahreslauf „Mini-Viertel, 56 Tage“ (Issue #58, Geld-Erhaltung, Bänder, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage.ron --check-determinism --report csv
+      - name: Gate Jahreslauf „Gebrauchte Einrichtung, 56 Tage“ (Issue #58, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv
+      - name: Jahreslauf mit und ohne Ereignissprung (Issue #58, gebrauchte Einrichtung, mindestens 10 Reparaturen)
+        run: cargo test --release -p city_headless --test jahreslauf
       - name: Szenario „Heizung Reparatur“ (Issue #54)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
       - name: Miete, Langlauf (Issue #55, Mahnkette bis zur Räumung, voller Lauf gegen Ereignissprung)

@@ -226,6 +226,8 @@ fn payday_is_monday_eight_on_absolute_weeks() {
 
 #[test]
 fn money_cost_follows_price_balance_and_thrift() {
+    let rules = DecisionBalance::default();
+    let money_cost = |price, balance, thrift| super::money_cost(price, balance, thrift, &rules);
     assert_eq!(money_cost(Money::ZERO, Some(Money(100)), 1.0), 0.0);
     let cheap = money_cost(Money(100), Some(Money(10_000)), 0.0);
     let dear = money_cost(Money(5_000), Some(Money(10_000)), 0.0);
@@ -236,9 +238,17 @@ fn money_cost_follows_price_balance_and_thrift() {
     assert_eq!(thrifty, 3.0 * spendthrift);
     assert_eq!(
         money_cost(Money(100), Some(Money(50)), 0.0),
-        MONEY_COST_POINTS
+        rules.money_cost_points
     );
-    assert_eq!(money_cost(Money(100), None, 0.0), MONEY_COST_POINTS);
+    assert_eq!(money_cost(Money(100), None, 0.0), rules.money_cost_points);
+    // Issue #58: Höhe und Einfluss der Sparsamkeit kommen aus `balance.ron`.
+    let steep = DecisionBalance {
+        money_cost_points: 80.0,
+        money_cost_thrift: 0.25,
+        ..rules
+    };
+    let steep = |thrift| super::money_cost(Money(100), None, thrift, &steep);
+    assert_eq!([steep(-1.0), steep(0.0), steep(1.0)], [60.0, 80.0, 100.0]);
 
     let pay = |from, amount| Effect::TransferMoney {
         from,
