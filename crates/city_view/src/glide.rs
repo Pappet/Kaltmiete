@@ -10,7 +10,7 @@
 //! Läuft gleich nach der Szene und vor allem, was sie liest: Kapseln, Schilder
 //! und Folgekamera sehen dieselbe Lage. Nur Ansicht, in Aufnahmen aus.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use city_core::{AgentId, PlaceId};
@@ -29,6 +29,8 @@ const MAX_GLIDE: f32 = 6.75;
 const REACH_PER_TICK: f32 = 0.125;
 /// Sprünge darunter sieht man nicht (Meter).
 const REACH_MIN: f32 = 0.02;
+/// Kosinus der kleinsten Drehung, für die sich [`Glide::turning`] Zeit nimmt (10°).
+const TURN_COS: f32 = 0.985;
 /// Laufen mehr Ticks je Echtsekunde, gleitet niemand: Bei 120× (3600) dauern
 /// Wege kaum länger als der Übergang. Bei 20× sind es 600.
 const MAX_TICKS_PER_S: f64 = 1_000.0;
@@ -88,6 +90,10 @@ pub struct Glide {
     /// ([`crate::figures::show`]): Ihre Beine stehen dann, und der Körper rutschte weiter.
     /// Kapseln gleiten zu Ende, wie es ohne `--figuren` immer war.
     pub rests_in_pause: bool,
+    /// Wer an einem Platz zum Sitzen steht. Er dreht sich dort in [`GLIDE_SECONDS`] um, auch
+    /// wenn die Lage kaum springt; sonst stünde er im nächsten Bild andersherum. Auch das
+    /// setzen nur die Figuren ([`crate::figures`]), je Bild.
+    pub turning: BTreeSet<AgentId>,
     time: f64,
     tracks: BTreeMap<AgentId, Track>,
 }
@@ -102,7 +108,8 @@ impl Glide {
         let last = std::mem::take(&mut self.tracks);
         for v in &mut scene.agents {
             let track = last.get(&v.agent);
-            let track = follow(track, v, t, ticks, seconds);
+            let turns = self.turning.contains(&v.agent);
+            let track = follow(track, v, turns, t, (ticks, seconds));
             self.tracks.insert(v.agent, track);
         }
     }
@@ -119,7 +126,13 @@ pub fn reach(ticks: f64) -> f32 {
     REACH_MIN + REACH_PER_TICK * ticks as f32
 }
 
-fn follow(last: Option<&Track>, v: &mut AgentVisual, t: f64, ticks: f64, seconds: f32) -> Track {
+fn follow(
+    last: Option<&Track>,
+    v: &mut AgentVisual,
+    turns: bool,
+    t: f64,
+    (ticks, seconds): (f64, f32),
+) -> Track {
     let mut pose = Pose::of(v);
     let idle = v.state == VisualState::Idle;
     let idle_since = idle.then(|| last.and_then(|l| l.idle_since).unwrap_or(t));
@@ -134,7 +147,11 @@ fn follow(last: Option<&Track>, v: &mut AgentVisual, t: f64, ticks: f64, seconds
             pose = old;
         }
         rest = last.rest;
-        if old.position.distance(pose.position) > reach(ticks) {
+        let turned = turns
+            && (Vec2::from_angle(old.yaw.to_radians()))
+                .dot(Vec2::from_angle(pose.yaw.to_radians()))
+                < TURN_COS;
+        if turned || old.position.distance(pose.position) > reach(ticks) {
             let way = last.shown - pose.position;
             rest = (old.floor == pose.floor && way.length() <= MAX_GLIDE).then(|| Rest {
                 way,
@@ -266,6 +283,35 @@ mod tests {
             }
             let end = (GLIDE_SECONDS * hz).ceil() as i32;
             assert!((end..=end + 1).contains(&frames), "{hz} Hz: {frames}");
+        }
+    }
+
+    /// Am Platz zum Sitzen dreht er sich weich um, ohne vom Fleck zu kommen, und wackelt bei
+    /// kleinen Drehungen nicht. Ohne Figuren steht er wie immer sofort andersherum.
+    #[test]
+    fn umdrehen_am_platz() {
+        for (yaw, turns, soft) in [
+            (180.0, true, true),
+            (8.0, true, false),
+            (180.0, false, false),
+        ] {
+            let mut glide = Glide::default();
+            if turns {
+                glide.turning.insert(AgentId(7));
+            }
+            show(&mut glide, visual(START, 0.0), 0.0, 1.0 / 60.0);
+            let (mut last, mut frames) = (0.0, 0);
+            while last != yaw {
+                frames += 1;
+                let t = f64::from(frames) / 2.0;
+                let v = show(&mut glide, visual(START, yaw), t, 1.0 / 60.0);
+                let turned = (v.yaw - last + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(!soft || turned.abs() < 25.0, "{turned}°");
+                assert_eq!(at(&v), START);
+                last = v.yaw;
+            }
+            let want = if soft { 15..=16 } else { 1..=1 };
+            assert!(want.contains(&frames), "{yaw}°, {turns}: {frames}");
         }
     }
 
