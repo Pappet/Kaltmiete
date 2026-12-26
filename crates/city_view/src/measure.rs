@@ -256,7 +256,7 @@ pub struct ShownFigures {
     pub wanted: u32,
     /// Im Sichtkegel, auch hinter Wänden.
     pub drawn: f32,
-    /// Mit Knochen, die sich bewegen, auch außerhalb des Bilds.
+    /// Deren Clips Bevy ausgewertet hat. Feste Posen zählen nur einmal.
     pub animated: f32,
     /// Dreiecke der gezeichneten.
     pub triangles: f32,
