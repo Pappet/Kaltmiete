@@ -233,6 +233,8 @@ sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, son
   keine. So lange läuft weiter, was zu sehen war. Danach behält ein Clip ohne Pause seine Stelle.
   Eine Geste, die mittendrin war, endet erst, dann beginnt dieselbe für die neue Tätigkeit. Das
   betrifft vor allem die Verkäufer: Jeder Kunde unterbricht das Bedienen.
+  Kommt er, kurz nachdem eine Geste fertig ist, beginnt die nächste sofort. Bei 5× ist das Reden
+  dazwischen dann manchmal nur zwei Bilder lang, in 16 Spielstunden in `mini` einmal.
 - **Abgebrochen wird eine Geste** nur noch, wenn danach etwas anderes kommt: ein Weg, eine andere
   Geste oder nichts. Bei 1× blendet sie aus, bei 5× endet sie sofort.
 - **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
