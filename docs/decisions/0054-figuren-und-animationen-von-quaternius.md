@@ -86,8 +86,7 @@ Spiel.
 ## Nachtrag 2026-12-26: Plätze an Möbeln
 
 `city_view::figures::seats` sagt je Objekttyp und Slot, wo eine Figur sitzt, liegt oder
-steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot. Noch zeichnet
-die Ansicht keine Figuren, das Bild bleibt gleich.
+steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot.
 
 | Möbel | Fußpunkt vor der Mitte, Mann / Frau | Höhe mit Modell / als Kasten |
 | --- | ---: | ---: |
@@ -119,7 +118,7 @@ die Ansicht keine Figuren, das Bild bleibt gleich.
 
 `city_view::figures::pose` rechnet je Bild und Bewohner aus, welche Clips er zeigt, mit
 Zeit und Gewicht. Bevys Uhr kennt weder unsere Pause noch das Tempo, und Aufnahmen wären
-mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
+mit ihr nicht wiederholbar.
 
 | Stufe | Verhalten |
 | --- | --- |
@@ -154,3 +153,25 @@ mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
   Wegen in der Wohnung: Die Simulation gibt dem Weg eine feste Dauer. Bei 2,4 m/s spielt
   der Clip außerdem nur etwa halb so schnell wie gedacht. Eine höhere Schwelle ließe
   dafür die Beine beim Gehen schneller wirbeln.
+
+## Nachtrag 2026-12-26: Bewegung im Bild
+
+Mit `--figuren` bewegen sich die Figuren (`city_view::figures::motion`). Die Ansicht setzt
+je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
+
+- **Eine feste Pose** wertet Bevy einmal aus. Danach laufen keine Clips mehr, und die
+  Knochen bleiben, wie sie sind. An einem Morgen in `mini` bei 20× ist das rund 1 % der
+  sichtbaren Figuren je Bild, bei 120× sind es 2 %.
+- **Ausgewertet wird nur, wen man sehen kann**, bis 2 m neben dem Bildrand. Gerechnet
+  wird die Pose für alle: Wer wieder erscheint, zeigt im selben Bild die richtige.
+- **Verborgene werfen den Schatten ihrer letzten Pose**, am Tag also auch, wer außerhalb
+  des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
+  stimmen alle.
+- **Sitzende und Liegende** bleiben Kapseln an ihrem Slot. Von den Plätzen an Möbeln
+  gelten deshalb erst die im Stehen: Dusche und Fernseher.
+- **Schild und Fadenkreuz** folgen dem Körper. In der Dusche steht die Figur 0,07 m höher
+  als die unsichtbare Kapsel, mit der sie rechnen.
+
+**Vorläufig, Frage an Peter:** Soll außerhalb des Bilds auch bewegt werden, wessen Schatten
+man sehen könnte? Empfehlung: erst, wenn es auffällt. Es kostet Rechenzeit für jeden, der
+nicht im Bild ist.

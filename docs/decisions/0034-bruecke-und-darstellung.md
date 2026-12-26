@@ -237,8 +237,10 @@ Mit `--figuren` sieht man stehende Bewohner als Figur. Ohne die Option ändert s
 - **Die Kapsel bleibt der Körper, mit dem die Ansicht rechnet**, für Schild und
   Fadenkreuz. Steht dort eine Figur, ist die Kapsel nur unsichtbar. Beide haben denselben
   Fußpunkt und Blick; immer ist genau eine von beiden gemeint, auch hinter dem Schnitt.
-- **Die Haltung ist fest**: das erste Bild von `Idle_Loop`. Sie wird beim Anlegen einmal
-  in die Knochen geschrieben. Bewegung folgt in einem eigenen Schritt.
+- **Haltung:** Jede Figur entsteht im ersten Bild von `Idle_Loop`. Danach bewegt sie sich
+  mit ihrem Bewohner (Notiz 0054).
+- **In der Pause ruht auch das Gleiten**, aber nur mit Figuren. Sonst rutschte jemand mit
+  stehenden Beinen weiter. Kapseln gleiten wie bisher zu Ende.
 - **Die Begrenzung einer Figur folgt ihrem Skelett.** Sonst gälte die Lage, in der das
   Mesh gebaut ist, und die Figur verschwände am Bildrand zu früh.
 - **Den Schatten wirft eine grobe Form** am selben Skelett, nicht die Figur selbst, wie bei

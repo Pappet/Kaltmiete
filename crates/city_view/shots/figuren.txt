@@ -1,4 +1,4 @@
-# Aufnahmeserie „Figuren“ (#210): Bewohner im Stehen, nachts und am Tag, in hellen
+# Aufnahmeserie „Figuren“ (#210): Bewohner als Figur, nachts und am Tag, in hellen
 # und dunklen Räumen und in der Sonne.
 #
 # Mini-Viertel, Seed 1, Dienstag (Tag 2).
@@ -23,7 +23,7 @@ licht tag
 2 05:00    folge:Peter_Schwarz@1,1.5,2.5     auto  figuren_06_nacht_backstube.png   # Lampe
 2 07:29:59 folge:Amira_Ferrari@1,2,4         auto  figuren_07_daemmerung.png        # Haltestelle, durch Glas
 2 08:30    folge:Tobias_Becker@1.2,1.2,3     auto  figuren_08_tag_backstube.png     # Raum ohne Lampe
-2 10:30    folge:Sofia@1.2,1.2,3             auto  figuren_09_tag_wohnzimmer.png    # Raum ohne Lampe, Ayşe sitzt
+2 10:30    folge:Sofia@1.2,1.2,3             auto  figuren_09_tag_wohnzimmer.png    # Raum ohne Lampe, Ayşe steht vor dem Fernseher
 2 10:30    folge:Petra_Schwarz@1.2,1.2,3     auto  figuren_10_tag_kiosk.png         # offener Laden mit Lampe
 2 12:00    fp:3.4,0,15.0,180,-10             alle  figuren_11_tag_baeckerei.png     # hinter den Theken
 2 13:28    folge:Sofia@1,2,4                 auto  figuren_12_tag_strasse.png       # in der Sonne, mit Schatten

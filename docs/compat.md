@@ -466,8 +466,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
   Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
   - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**.
-  - **animiert:** Figuren, deren Knochen sich bewegen, auch außerhalb des Bilds. Solange
-    alle nur stehen, ist das 0.
+  - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
+    hinter dem Schnitt sind das keine. Feste Posen (ab 20×) zählen nur in dem Bild, in dem
+    sie sich ändern.
   - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
   - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %.
     Bevys Anteil ist eher zu hoch, denn was ihn aufhält, zählt mit.
@@ -565,10 +566,21 @@ sagt das nichts.
 fehlt oder defekt ist, und zeigt **stehende Bewohner als Figur statt als Kapsel**, im
 Licht ihres Raums. Ohne die Option liest der Start nichts und zeigt Kapseln.
 
-- **Noch bewegt sich keine Figur.** Alle stehen in derselben Haltung, auch unterwegs.
+- **Bewegung** hängt vom Tempo ab (vorläufig, Frage an Peter):
+  - **1×:** Die Schritte passen zum Weg. Über 2,4 m/s laufen sie. Stehende atmen.
+  - **5×:** Die Beine sind langsamer als der Weg, die Füße rutschen.
+  - **ab 20×:** feste Posen. Wer geht, gleitet im Schritt erstarrt.
+  - **Pause:** Alles steht, auch wer gerade gleitet. Kapseln gleiten ohne `--figuren` in
+    der Pause wie bisher zu Ende.
+  - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Unterwegs ist es immer Gehen,
+    nie Laufen.
 - **Wer sitzt oder liegt, ist weiter eine Kapsel** (vorläufig, Frage an Peter). Eine
   stehende Figur ragte aus Bett, Sofa und Toilette.
 - Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
+- Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
+  Sitz. In der Dusche steht sie auf dem Boden der Wanne.
+- **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
+  Bilds bleibt die letzte Pose, auch in seinem Schatten.
 - Namensschild und Fadenkreuz rechnen weiter mit der Kapsel, auch wenn man sie nicht
   sieht. Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
@@ -591,3 +603,7 @@ hellen und dunklen Räumen und in der Sonne. Zum Vergleich einmal mit und einmal
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
 ```
+
+Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 13 Bilder) zeigt Peter Schwarz auf
+dem Weg zur Arbeit, auf Treppe und Straße im Abstand von 2 bis 3 s Spielzeit. Sie braucht
+zusätzlich `--features lod0-hook`.
