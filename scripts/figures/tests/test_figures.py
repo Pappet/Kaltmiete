@@ -6,6 +6,7 @@
 Alles läuft in einer Kopie der Skripte, assets/ im Repository bleibt unberührt.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -308,6 +309,10 @@ class WithBpy(Workdir):
     def build(self, folder):
         return self.run_script("build-figures.sh", folder, BPY_PYTHON=sys.executable)
 
+    def hashes(self):
+        """Prüfsummen statt Bytes: Bei Megabytes sucht unittest sehr lange nach dem Unterschied."""
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.out.iterdir()}
+
     def test_bau(self):
         """Ein langer Ablauf, weil jeder Schritt auf dem Bau davor aufsetzt."""
         good = self.make("gut")
@@ -325,13 +330,13 @@ class WithBpy(Workdir):
         self.assertNotIn("fehlen", first.stdout)
         self.assertNotIn("auseinander", first.stdout)
         self.assertRegex(first.stdout, r"\nUAL2_Standard\.glb: .*Consume")
-        files = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        files = self.hashes()
         self.assertEqual(sorted(files), sorted([*(f"{n}.glb" for n in FIGURES), "man_clips.glb", "woman_clips.glb", "masse.txt"]))
 
         with self.subTest("zweiter Lauf"):
             second = self.build(good)
             self.assertIn("Maße wie beim vorigen Bau.", second.stdout)
-            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+            self.assertEqual(files, self.hashes())
 
         with self.subTest("Schrittlänge"):
             for sex, factor in (("man", 1.05), ("woman", 1.15)):
@@ -410,7 +415,7 @@ class WithBpy(Workdir):
             for line in errors:
                 self.assertRegex(line, r"Fixing_Kneeling: Knie \+\d+,\d cm neben dem Boden, erlaubt 5 cm")
         with self.subTest("nach Fehlern liegt noch der alte Stand"):
-            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+            self.assertEqual(files, self.hashes())
 
         with self.subTest("andere Maße fallen auf"):
             report = self.out / "masse.txt"
