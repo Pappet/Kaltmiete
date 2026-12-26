@@ -316,8 +316,9 @@ def surface(material, white):
     inputs = shaders[0].inputs
     names = ("Base Color", "Roughness", "Metallic", "Alpha", "Emission Strength", "Emission Color")
     values = [value(inputs[k], white) for k in names]
-    if any(v is None for v in values):
-        raise Problem(f"Material {material.name} hat eine Textur statt einer Farbe")
+    linked = [f"{k}: {inputs[k].links[0].from_node.type}" for k, v in zip(names, values) if v is None]
+    if linked:
+        raise Problem(f"Material {material.name} hat eine Textur statt einer Farbe ({', '.join(linked)})")
     color, *look, strength, glow = values
     color = tuple(round(float(c), 5) for c in np.broadcast_to(color, 3))
     look = tuple(round(float(v), 3) for v in (*look, strength * np.max(glow)))

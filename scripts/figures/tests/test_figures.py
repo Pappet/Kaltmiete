@@ -334,7 +334,7 @@ class WithBpy(Workdir):
             self.assertEqual(bad.returncode, 1)
             for text in (
                 "man_suit: Knochen fehlen: Thumb3.R",
-                "woman_punk: Material Shirt hat eine Textur statt einer Farbe",
+                "woman_punk: Material Shirt hat eine Textur statt einer Farbe (Base Color: TEX_IMAGE)",
                 "woman_suit: andere Ruhepose als das erste Outfit, am meisten bei LowerLeg.L",
                 "man_farmer: Punkte ohne Knochen",
                 "woman_formal: Outfit „Formal“ nicht eindeutig gefunden, im Paket: Casual, Punk, Suit, Witch, Worker",
