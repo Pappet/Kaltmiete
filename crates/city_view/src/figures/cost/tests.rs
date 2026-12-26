@@ -134,20 +134,31 @@ fn bevys_animation_zaehlt_mit() {
     time_animation(&mut app);
     let part = || std::thread::sleep(Duration::from_millis(20));
     app.add_systems(PostUpdate, part.in_set(AnimationSystems));
-    // Was davor oder danach läuft, zählt nicht. Das ist lang genug für eine volle Maschine.
-    let other = || std::thread::sleep(Duration::from_millis(300));
-    app.add_systems(Update, other).add_systems(Last, other);
+    // Was davor oder danach läuft, zählt nicht. Verglichen wird mit der Zeit dazwischen,
+    // nicht mit einer festen Grenze: Auf einer vollen Maschine dauert alles länger.
+    #[derive(Resource)]
+    struct Between(Instant, Duration);
+    app.insert_resource(Between(Instant::now(), Duration::ZERO));
+    app.add_systems(Update, |mut between: ResMut<Between>| {
+        std::thread::sleep(Duration::from_millis(50));
+        between.0 = Instant::now();
+    });
+    app.add_systems(First, || std::thread::sleep(Duration::from_millis(50)));
+    app.add_systems(Last, |mut between: ResMut<Between>| {
+        between.1 = between.0.elapsed();
+    });
     let next = |app: &mut App| {
         app.update();
-        app.world().resource::<Counted>().0.unwrap().pose
+        let between = app.world().resource::<Between>().1;
+        (app.world().resource::<Counted>().0.unwrap().pose, between)
     };
-    assert_eq!(next(&mut app), Duration::ZERO);
+    assert_eq!(next(&mut app).0, Duration::ZERO);
     let player = app.world_mut().spawn(AnimationPlayer::default()).id();
     for _ in 0..3 {
-        let pose = next(&mut app);
+        let (pose, between) = next(&mut app);
         assert!(pose >= Duration::from_millis(20), "{pose:?}");
-        assert!(pose < Duration::from_millis(300), "{pose:?}");
+        assert!(pose <= between, "{pose:?} von {between:?}");
     }
     app.world_mut().despawn(player);
-    assert_eq!(next(&mut app), Duration::ZERO);
+    assert_eq!(next(&mut app).0, Duration::ZERO);
 }

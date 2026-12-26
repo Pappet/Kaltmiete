@@ -535,11 +535,13 @@ mod tests {
     use super::*;
     use crate::bridge::Content;
     use crate::camera::{CamPoint, CamSpec, find_agent, named_points, parse_cam_spec};
-    use crate::figures::{cost::Triangles, show::FigurePart};
+    use crate::figures::cost::{PoseSpent, Triangles};
+    use crate::figures::{show::FigurePart, tests::set_without};
     use crate::graybox::{self, Occluders, ViewCut};
     use crate::intent_log::ViewPose;
     use crate::measure::{MeasureScene, SCENES};
     use crate::player::{EYE_HEIGHT, START_FOOT, START_YAW, projection};
+    use bevy::app::AnimationSystems;
     use bevy::camera::visibility::SetViewVisibility;
     use bevy::input::InputPlugin;
     use bevy::input::mouse::MouseMotion;
@@ -547,6 +549,7 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use bevy::winit::UpdateMode;
     use city_core::TimeScale;
+    use city_scene::FIGURES_MALE;
     use std::collections::BTreeSet;
 
     const SIZE: (u32, u32) = (1_920, 1_080);
@@ -1057,7 +1060,13 @@ mod tests {
         let (mut app, out) = plugin_app("ganz");
         let registry = crate::walk_tests::registry();
         app.insert_resource(ModelSet::load(&registry, "/gibt/es/nicht".as_ref()))
-            .insert_resource(crate::figures::tests::mini_set());
+            .insert_resource(set_without(FIGURES_MALE[0]))
+            .init_resource::<PoseSpent>();
+        // Bevys Animation, die je Bild so lange braucht.
+        const ANIMATION: Duration = Duration::from_millis(2);
+        app.world_mut().spawn(AnimationPlayer::default());
+        let animate = || std::thread::sleep(ANIMATION);
+        app.add_systems(PostUpdate, animate.in_set(AnimationSystems));
         // Wie im Bild: Bevy entscheidet erst in `PostUpdate`, was zu sehen ist.
         for (part, triangles) in [(FigurePart::Body, 70), (FigurePart::Shadow, 6)] {
             let skin = SkinnedMesh::default();
@@ -1120,7 +1129,8 @@ mod tests {
         let doors = r.doors.unwrap();
         assert_eq!((doors.loaded, doors.wanted, doors.triangles), (0, 3, 0));
         let figures = r.figures.unwrap();
-        assert_eq!((figures.loaded, figures.wanted), (11, 11));
+        assert_eq!((figures.loaded, figures.wanted), (10, 11));
+        assert!(figures.pose_ms_mean >= 2.0, "{figures:?}");
         assert_eq!((figures.drawn, figures.animated), (1.0, 0.0));
         let triangles = (figures.triangles, figures.shadow_triangles);
         assert_eq!(triangles, (70.0, 6.0));

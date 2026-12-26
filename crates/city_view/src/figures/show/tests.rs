@@ -169,6 +169,7 @@ fn schatten_wirft_nur_die_grobe_form() {
         let day = world.resource::<ShownLight>().0 == LightMode::Day;
         let cut = world.resource::<ViewCut>();
         let meshes = world.resource::<Assets<Mesh>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
         let triangles = |e| {
             let mesh = meshes.get(&world.get::<Mesh3d>(e).unwrap().0).unwrap();
             mesh.indices().unwrap().len() / 3
@@ -193,6 +194,10 @@ fn schatten_wirft_nur_die_grobe_form() {
             assert!(!drawn(shadow, &camera) && !casts(body), "{agent:?}");
             // Die Mini-Figur hat voll zwei Dreiecke, im Schatten eines.
             assert_eq!((triangles(body), triangles(shadow)), (2, 1));
+            // Beidseitig, sonst hätte der Schatten offener Teile Lücken.
+            let paint = world.get::<MeshMaterial3d<StandardMaterial>>(shadow);
+            let paint = materials.get(&paint.unwrap().0).unwrap();
+            assert_eq!(paint.cull_mode, None);
             let skins = [body, shadow].map(|e| world.get::<SkinnedMesh>(e).unwrap());
             assert_eq!(skins[0].joints, skins[1].joints);
             assert_eq!(skins[0].inverse_bindposes, skins[1].inverse_bindposes);
