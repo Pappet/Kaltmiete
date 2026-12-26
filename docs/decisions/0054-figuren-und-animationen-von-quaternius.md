@@ -168,7 +168,8 @@ je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
   des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
   stimmen alle.
 - **Jeder Platz gilt, sobald sein Bewohner dorthin gleitet.** Wer noch gleitet, steht
-  oder geht; am Platz sitzt oder liegt er dann ohne Zwischenbewegung.
+  oder geht. Am Platz wechselt er die Haltung ohne eigene Bewegung dafür, bei 1× in 0,2 s
+  übergeblendet, sonst sofort.
 - **Das Licht** richtet sich nach dem Fußpunkt am Boden, nicht nach der Höhe im Bett. Alle
   Plätze liegen im selben Raum wie ihr Slot.
 

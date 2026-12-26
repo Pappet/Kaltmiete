@@ -467,7 +467,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
   - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**.
   - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
-    hinter dem Schnitt sind das keine. Feste Posen (ab 20×) zählen nur in dem Bild, in dem
+    hinter dem Schnitt sind das keine. Feste Posen (Liegen immer,
+    alle anderen ab 20×) zählen nur in dem Bild, in dem
     sie sich ändern.
   - **dazu Schatten:** Dreiecke der groben Formen, je Stufe der Schattenkarte höchstens.
   - **Posen:** Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel und 99 %.
@@ -478,7 +479,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, mit und ohne
   `--figuren`.
 
-  Wer sitzt oder liegt, ist eine Kapsel und zählt hier nicht.
+  Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -578,7 +579,8 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
   Decke. Wie und wo, sagt Notiz 0054.
   - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
     so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
-  - Beim Hinsetzen, Hinlegen und Aufstehen wechselt die Haltung ohne Zwischenbewegung.
+  - Beim Hinsetzen, Hinlegen und Aufstehen gibt es noch keine eigene Bewegung: Bei 1× geht die
+    Haltung in 0,2 s in die andere über, sonst wechselt sie sofort.
   - Wer ein Bett repariert, steht noch mitten darin.
 - Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
 - Vor dem Fernseher steht die Figur (vorläufig, Frage an Peter), denn dort fehlt ein
