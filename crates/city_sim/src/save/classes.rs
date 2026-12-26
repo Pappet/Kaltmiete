@@ -85,6 +85,7 @@ fn table() -> Vec<Entry> {
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
             goods::GoodsCatalog, goods::GoodsRules, goods::ItemRules, choice::ChoiceRules, ai::NeedCurves, ai::PlaceIndex,
+            ai::DecisionRules,
             needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,

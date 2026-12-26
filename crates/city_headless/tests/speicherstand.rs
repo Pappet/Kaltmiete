@@ -204,6 +204,8 @@ scenarios! {
     maengel_14_tage: "maengel_14_tage.ron", 97, true;
     maengel_7_tage: "maengel_7_tage.ron", 97, true;
     mini_14_tage: "mini_14_tage.ron", 97, true;
+    mini_56_tage: "mini_56_tage.ron", 2_503, false;
+    mini_56_tage_gebraucht: "mini_56_tage_gebraucht.ron", 2_503, true;
     mini_7_tage: "mini_7_tage.ron", 47, true;
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;

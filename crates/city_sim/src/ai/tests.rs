@@ -5,6 +5,10 @@ use crate::scheduler::{SimLod, WakeQueue};
 use crate::test_support::*;
 use crate::world::SimWorld;
 use city_core::Weekday;
+use std::sync::LazyLock;
+
+/// Die ausgelieferten Gewichte der Bewertung (`balance.ron`, `decision`).
+static RULES: LazyLock<DecisionBalance> = LazyLock::new(DecisionBalance::default);
 
 /// Abnahme #10: Hungriger Agent wählt Essen vor Fernsehen (und umgekehrt,
 /// wenn Spaß fehlt, nicht Hunger).
@@ -140,7 +144,7 @@ fn duty_wins_during_hard_work_block() {
         .iter()
         .find(|c| c.interaction_id == "test.breakfast")
         .expect("Frühstück ist ein Kandidat (Laden offen)");
-    assert_eq!(breakfast.plan_penalty, PLAN_PENALTY_HARD);
+    assert_eq!(breakfast.plan_penalty, RULES.plan_penalty_hard);
     assert!(breakfast.total < 0.0, "{breakfast:?}");
     let duty = decision.chosen_candidate().unwrap();
     assert!(duty.duty > 0.0 && duty.plan_penalty == 0.0, "{duty:?}");
@@ -609,12 +613,14 @@ fn duplicate_objects_do_not_raise_the_odds() {
 #[test]
 fn selection_pool_takes_top_three_positive_near_best() {
     let c: Vec<_> = [50.0, 40.0, 30.0, 29.0].map(candidate).into();
-    assert_eq!(selection_pool(&c), vec![0, 1, 2]);
+    assert_eq!(selection_pool(&c, RULES.min_share_of_best), vec![0, 1, 2]);
+    // Der Anteil kommt aus `balance.ron`.
+    assert_eq!(selection_pool(&c, 0.7), vec![0, 1]);
     let c: Vec<_> = [50.0, 20.0, 10.0].map(candidate).into();
-    assert_eq!(selection_pool(&c), vec![0]);
+    assert_eq!(selection_pool(&c, RULES.min_share_of_best), vec![0]);
     let c: Vec<_> = [-1.0, -2.0].map(candidate).into();
-    assert!(selection_pool(&c).is_empty());
-    assert!(selection_pool(&[]).is_empty());
+    assert!(selection_pool(&c, RULES.min_share_of_best).is_empty());
+    assert!(selection_pool(&[], RULES.min_share_of_best).is_empty());
 
     let c: Vec<_> = [30.0, 20.0, 10.0].map(candidate).into();
     let pool = [0, 1, 2];
@@ -778,6 +784,7 @@ fn bare_view<'a>(
     AgentView {
         id: AgentId(1),
         now,
+        decision: &RULES,
         needs: Needs {
             values: needs.iter().map(|&(n, v)| (n.to_owned(), v)).collect(),
             updated_at: now,
@@ -810,6 +817,133 @@ fn bare_view<'a>(
         job_places: Vec::new(),
         access_without_job: None,
     }
+}
+
+/// Issue #58: Die Werte aus `decision` erreichen die Welt und die Bewertung.
+/// Jeder Wert ist hier ein anderer, damit eine Verwechslung auffällt.
+#[test]
+fn balance_decision_reaches_the_score() {
+    let rules = DecisionBalance {
+        route_cost_per_minute: 2.0,
+        plan_penalty_hard: 7.0,
+        plan_penalty_soft: 5.0,
+        plan_penalty_open: 3.0,
+        plan_bonus_morning: 11.0,
+        preference_points: 4.0,
+        ..DecisionBalance::default()
+    };
+    let mut reg = registry();
+    reg.balance.decision = rules;
+    let sim = SimWorld::new(1, &reg);
+    assert_eq!(sim.world().resource::<DecisionRules>().0, rules);
+
+    let curves = NeedCurves::from_registry(&reg);
+    let rates = NeedRates::default();
+    let block = |kind, hardness, tags: &[&str]| PlanBlock {
+        kind,
+        hardness,
+        start_minute: 0,
+        end_minute: 1440,
+        allowed_tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+    };
+    let score = |rules: &'static DecisionBalance,
+                 block: &PlanBlock,
+                 needs: &[(&str, f32)],
+                 tag: &str,
+                 alarm| {
+        let mut view = bare_view(needs, Some(block), &rates);
+        view.decision = rules;
+        view.personality.thrift = 1.0;
+        let c = CandidateScore {
+            route_ticks: 10 * SimTime::TICKS_PER_MINUTE,
+            ..candidate(0.0)
+        };
+        let advertises = BTreeMap::from([(HYGIENE_NEED.to_owned(), 60)]);
+        let tags = [tag.to_owned()];
+        score_task(
+            &view,
+            &curves,
+            &advertises,
+            &tags,
+            false,
+            false,
+            alarm,
+            0.0,
+            c,
+        )
+    };
+    let rules: &'static DecisionBalance = Box::leak(Box::new(rules));
+    let needs = [(HYGIENE_NEED, 80.0)];
+    for (hardness, penalty) in [
+        (BlockHardness::Hard, 7.0),
+        (BlockHardness::Soft, 5.0),
+        (BlockHardness::Open, 3.0),
+    ] {
+        let block = block(BlockKind::Leisure, hardness, &[]);
+        let c = score(rules, &block, &needs, "cook", None);
+        assert_eq!((c.route_cost, c.plan_penalty), (20.0, penalty));
+        assert_eq!((c.plan_bonus, c.preference), (0.0, 4.0));
+    }
+    // Zu wenig Zeit bis zum Wecker zählt wie ein harter Block.
+    let free = block(BlockKind::Leisure, BlockHardness::Open, &["cook"]);
+    let alarm = Some(SimTime::at(0, 8, 30));
+    assert_eq!(score(rules, &free, &needs, "cook", alarm).plan_penalty, 7.0);
+
+    // Der Morgenbonus gilt bis zum geforderten Anteil: 20 von 60 Punkten.
+    let morning = block(
+        BlockKind::MorningRoutine,
+        BlockHardness::Soft,
+        &[MORNING_TAG],
+    );
+    let bonus = |rules| score(rules, &morning, &needs, MORNING_TAG, None).plan_bonus;
+    assert_eq!(bonus(rules), 11.0);
+    let strict = DecisionBalance {
+        morning_min_gain_share: 0.4,
+        ..*rules
+    };
+    assert_eq!(bonus(Box::leak(Box::new(strict))), 0.0);
+}
+
+/// Issue #58: Anlass und Hauptbedürfnis folgen `min_occasion_urgency` und
+/// `primary_need_share`, in der Bewertung wie in der Abkürzung davor.
+#[test]
+fn balance_decision_shapes_the_occasion() {
+    let reg = registry();
+    let curves = NeedCurves::from_registry(&reg);
+    let rates = NeedRates::default();
+    let mut def = reg.tasks["kiosk.buy_drink"].clone();
+    def.advertises = BTreeMap::from([("hunger".to_owned(), 60), ("fun".to_owned(), 20)]);
+    let offered = |share, min, needs: &[(&str, f32)]| {
+        let rules = DecisionBalance {
+            primary_need_share: share,
+            min_occasion_urgency: min,
+            ..DecisionBalance::default()
+        };
+        let mut view = bare_view(needs, None, &rates);
+        view.decision = Box::leak(Box::new(rules));
+        let scored = score_task(
+            &view,
+            &curves,
+            &def.advertises,
+            &def.allowed_in,
+            false,
+            false,
+            None,
+            0.0,
+            candidate(0.0),
+        );
+        let offered = has_occasion(view.decision, &scored, &def.advertises);
+        assert_eq!(offered, !lacks_occasion(&view, &curves, &def, 0.0));
+        offered
+    };
+    // Satt, aber gelangweilt: `fun` bringt ein Drittel des größten Gewinns.
+    let bored = [("hunger", 100.0), ("fun", 0.0)];
+    assert!(!offered(0.5, 0.1, &bored));
+    assert!(offered(0.3, 0.1, &bored));
+    // Hunger 40 ist halb dringend.
+    let peckish = [("hunger", 40.0), ("fun", 100.0)];
+    assert!(offered(0.5, 0.4, &peckish));
+    assert!(!offered(0.5, 0.6, &peckish));
 }
 
 /// `lacks_occasion` ist nur eine Abkürzung für [`has_occasion`]: Für jede
@@ -871,7 +1005,7 @@ fn lacks_occasion_mirrors_the_full_score() {
                             household,
                             candidate(0.0),
                         );
-                        let offered = has_occasion(&scored, &def.advertises);
+                        let offered = has_occasion(&RULES, &scored, &def.advertises);
                         let lacks = lacks_occasion(&view, &curves, def, household);
                         let bonus = [SLEEP_TAG, MORNING_TAG]
                             .iter()
@@ -882,7 +1016,8 @@ fn lacks_occasion_mirrors_the_full_score() {
                         skipped += usize::from(lacks);
                         let terms = scored.need_terms.iter();
                         let quiet = terms.fold(0.0, |max: f32, t| max.max(t.urgency));
-                        if offered && quiet < MIN_OCCASION_URGENCY && scored.plan_bonus > 0.0 {
+                        if offered && quiet < RULES.min_occasion_urgency && scored.plan_bonus > 0.0
+                        {
                             saved.insert(def.id.as_str());
                         }
                     }
@@ -969,10 +1104,13 @@ fn own_role_tasks_are_duty_everywhere() {
     for conditions in [&foreign[..], &[]] {
         assert_eq!(score(conditions, false, &shift, None), (0.0, 0.0));
         let leaving = score(conditions, false, &morning, now);
-        assert_eq!(leaving, (0.0, PLAN_PENALTY_SOFT));
+        assert_eq!(leaving, (0.0, RULES.plan_penalty_soft));
     }
     // Nach der Schicht drückt nichts mehr.
-    assert_eq!(score(own, false, &morning, None), (0.0, PLAN_PENALTY_SOFT));
+    assert_eq!(
+        score(own, false, &morning, None),
+        (0.0, RULES.plan_penalty_soft)
+    );
 }
 
 /// Notiz 0012: Nach der Weckzeit bietet die Bewertung keinen Schlaf mehr an,
@@ -1261,7 +1399,7 @@ fn alarm_starts_the_morning_routine() {
         (
             SimTime(alarm.ticks() - SimTime::TICKS_PER_MINUTE),
             BlockKind::Sleep,
-            PLAN_PENALTY_HARD,
+            RULES.plan_penalty_hard,
         ),
         (alarm, BlockKind::MorningRoutine, 0.0),
     ] {
@@ -1437,7 +1575,7 @@ impl PreShift {
 }
 
 /// Notiz 0053 (Issue #134): In der Stunde vor dem Aufbruch verdrängen
-/// Bedürfnisse unter `PRE_SHIFT_FLOOR` alles andere aus der Wahl, auch das
+/// Bedürfnisse unter `pre_shift_floor` alles andere aus der Wahl, auch das
 /// Händewaschen, das kaum hilft. Über der Schwelle und außerhalb dieser
 /// Stunde bleibt die Auswahl offen.
 #[test]
@@ -1445,7 +1583,7 @@ fn urgent_needs_come_first_before_the_shift() {
     let set = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>();
     let mut m = pre_shift_morning();
     let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
-    let low = PRE_SHIFT_FLOOR - 1.0;
+    let low = RULES.pre_shift_floor - 1.0;
     // Dusche und Kochen fehlen beide: Durst und Blase warten.
     let needs = [
         ("hunger", low),
@@ -1463,8 +1601,8 @@ fn urgent_needs_come_first_before_the_shift() {
     assert_eq!(m.offered(soon, &hungry), set(&["food.cook"]));
     // Knapp über der Schwelle gilt die gewöhnliche Auswahl.
     let above = [
-        ("hunger", PRE_SHIFT_FLOOR),
-        ("hygiene", PRE_SHIFT_FLOOR),
+        ("hunger", RULES.pre_shift_floor),
+        ("hygiene", RULES.pre_shift_floor),
         ("thirst", 35.0),
         ("bladder", 40.0),
     ];
@@ -1484,6 +1622,97 @@ fn urgent_needs_come_first_before_the_shift() {
             "um {at}: {ids:?}"
         );
     }
+}
+
+/// Issue #58: Schwelle und geforderter Gewinn vor der Schicht kommen aus
+/// `balance.ron` und sind zwei verschiedene Werte.
+#[test]
+fn pre_shift_floor_and_gain_come_from_the_balance() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let needs = [("thirst", 40.0), ("hygiene", 60.0)];
+    let mut offered = |floor, gain| {
+        let mut rules = m.sim.world_mut().resource_mut::<DecisionRules>();
+        rules.0.pre_shift_floor = floor;
+        rules.0.pre_shift_min_gain = gain;
+        m.offered(soon, &needs)
+    };
+    assert!(offered(30.0, 30.0).len() > 1);
+    // Durst liegt jetzt unter der Schwelle, das Wasser bringt genug.
+    let thirst = BTreeSet::from(["faucet.drink".to_owned()]);
+    assert_eq!(offered(45.0, 30.0), thirst);
+    // Verlangt die Regel mehr, als das Wasser bringt, hilft nichts mehr ab.
+    assert_ne!(offered(45.0, 100.0), thirst);
+}
+
+/// Issue #58: Gibt es gerade keine Abhilfe, hält `pre_shift_floor` aus
+/// `balance.ron` die Freizeit aus der Wahl.
+#[test]
+fn pre_shift_floor_from_the_balance_keeps_leisure_out() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let mut offered = |floor| {
+        let mut rules = m.sim.world_mut().resource_mut::<DecisionRules>();
+        rules.0.pre_shift_floor = floor;
+        // Mehr, als irgendeine Handlung bringt: Nichts gilt als Abhilfe.
+        rules.0.pre_shift_min_gain = 200.0;
+        // Ohne Abzug steht das Sofa auch am Morgen zur Wahl.
+        rules.0.plan_penalty_soft = 0.0;
+        m.offered(soon, &[("thirst", 40.0), ("fun", 5.0)])
+    };
+    assert!(offered(30.0).contains("sofa.relax"));
+    let waiting = offered(45.0);
+    assert!(waiting.contains("faucet.drink") && !waiting.contains("sofa.relax"));
+}
+
+/// Issue #58: Ob jemand vor der Schicht bald wieder nachsieht, hängt an
+/// `min_occasion_urgency` aus `balance.ron`.
+#[test]
+fn pre_shift_recheck_follows_the_occasion_urgency() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let mut recheck = |min_urgency| {
+        let mut rules = m.sim.world_mut().resource_mut::<DecisionRules>();
+        rules.0.min_occasion_urgency = min_urgency;
+        m.offered(soon, &[("thirst", 40.0)]);
+        let world = m.sim.world();
+        evaluate(world, m.id, m.commuter, objects_by_place(world)).pre_shift_recheck
+    };
+    assert!(recheck(0.1));
+    assert!(!recheck(1.0));
+}
+
+/// Issue #58: Wer in die engere Wahl kommt, entscheidet `min_share_of_best` aus
+/// `balance.ron`, und das Protokoll nennt den Wert. Bei 1 gewinnt immer der beste
+/// Score.
+#[test]
+fn choice_and_log_use_the_share_from_the_balance() {
+    let run = |share: f32| {
+        let mut reg = registry();
+        reg.balance.decision.min_share_of_best = share;
+        let mut sim = SimWorld::new(1, &reg);
+        sim.set_decision_logging(true);
+        sim.populate_district(&reg, "mini").unwrap();
+        sim.run_until(SimTime::at(0, 12, 0), true);
+        let world = sim.world();
+        let agents = world.resource::<AgentIndex>().0.values();
+        let logs = agents.flat_map(|&e| &world.get::<DecisionLog>(e).unwrap().entries);
+        // Je Wahl: Hat ein schlechterer als der beste gewonnen?
+        logs.filter_map(|d| {
+            assert_eq!(d.min_share_of_best, share);
+            let chosen = &d.candidates[d.chosen?];
+            Some(chosen.total < d.candidates[0].total)
+        })
+        .collect::<Vec<bool>>()
+    };
+    let shipped = run(0.5);
+    assert!(shipped.contains(&true), "{} Wahlen", shipped.len());
+    let best = run(1.0);
+    assert!(
+        best.len() > 50 && !best.contains(&true),
+        "{} Wahlen",
+        best.len()
+    );
 }
 
 /// Notiz 0053 (Issues #111, #134): Auch die kleineren Mahlzeiten haben
@@ -1687,7 +1916,7 @@ fn morning_routine_showers_once_without_occasion() {
             SimTime::at(0, 8, 0),
             BlockKind::MorningRoutine,
             75.0,
-            Some(PLAN_BONUS_MORNING),
+            Some(RULES.plan_bonus_morning),
         ),
         (SimTime::at(0, 8, 0), BlockKind::MorningRoutine, 95.0, None),
         (SimTime::at(0, 14, 0), BlockKind::Leisure, 75.0, None),
@@ -2182,7 +2411,10 @@ fn money_cost_and_money_condition_shape_candidates() {
     let (free, paid) = (find("stove.cook").unwrap(), find("test.cook_paid").unwrap());
     assert_eq!(free.object_id, paid.object_id);
     assert_eq!(free.money_cost, 0.0);
-    assert_eq!(paid.money_cost, money_cost(price, Some(balance), thrift));
+    assert_eq!(
+        paid.money_cost,
+        money_cost(price, Some(balance), thrift, &RULES)
+    );
     assert!(paid.money_cost > 0.0);
     assert!(
         (free.total - paid.total - paid.money_cost).abs() < 1e-4,

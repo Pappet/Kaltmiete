@@ -374,6 +374,11 @@ pub(crate) fn spawn_role_agent(
     agent
 }
 
+/// Sperre nach einem Abbruch in Ticks, wie ausgeliefert.
+pub(crate) fn abort_cooldown() -> u64 {
+    crate::ai::DecisionRules::default().abort_cooldown_ticks()
+}
+
 /// Kleine Welt mit Wohnungen, Bäckerei, Bäcker, Arbeitslosen und Rentnern.
 pub(crate) fn busy_world(seed: u64, logging: bool) -> SimWorld {
     let mut reg = registry();

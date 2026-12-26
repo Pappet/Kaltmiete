@@ -4,7 +4,9 @@
 //! jeden sichtbaren Agenten eine Kapsel: Position, Blickrichtung, Stockwerk,
 //! Rollenfarbe und Beschriftung („Lena · Duschen“, „Tom · unterwegs →
 //! Backstube“). Dazu kommen der Uhrtext und die Zähler „Außenwelt“ und
-//! „unterwegs“.
+//! „unterwegs“. Für animierte Figuren (Issue #210) nennt die Szene Geschlecht,
+//! Tätigkeit samt Zeiten und zurückgelegten Weg; welche Figur jemand bekommt,
+//! steht in [`figure()`]. Kapseln brauchen davon nichts.
 //!
 //! - **Rein und ohne Zustand.** Gelesen wird wie im Monitor über
 //!   `AgentIndex` und `world.get` (`Location`, `CurrentTask`,
@@ -42,22 +44,25 @@
 pub mod light;
 
 mod body;
+mod figure;
 mod layout;
 mod overlay;
 mod path;
 
+pub use figure::{FIGURES_FEMALE, FIGURES_MALE, figure};
 pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
 pub use overlay::{ValueData, agent_lines, floor_name, group_thousands, stuck_text, value_lines};
 pub use path::{PathAhead, path_ahead};
 
-use city_content::Registry;
+use city_content::{Gender, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};
 use city_nav::EdgeKind;
 use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
 use city_sim::climate::SLEEP_TAG;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    ActiveInteraction, Body, CurrentTask, Identity, Location, Role, SimWorld, TaskPhase,
+    ActiveInteraction, Body, CurrentTask, Identity, Location, Role, SimWorld, SmartObject,
+    TaskPhase,
 };
 use std::collections::BTreeMap;
 
@@ -109,6 +114,22 @@ pub enum VisualState {
     },
 }
 
+/// Laufende Interaktion, wie eine Animation sie braucht.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisualAction {
+    /// Animations-Tag des Akteurs aus dem Content („sit_relax“). Bei mehreren
+    /// Akteuren der des eigenen Slots: An der Theke kauft der eine und
+    /// bedient der andere.
+    pub tag: String,
+    /// Typ des Objekts; `None` bei einem losen oder getragenen Gegenstand.
+    pub object_type: Option<String>,
+    /// Slot am Objekt; leer bei einem Gegenstand.
+    pub slot: String,
+    pub started_at: SimTime,
+    /// Geplantes Ende. Ein Abbruch kann früher kommen.
+    pub ends_at: SimTime,
+}
+
 /// Eine sichtbare Kapsel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentVisual {
@@ -136,6 +157,16 @@ pub struct AgentVisual {
     /// Schläft: führt gerade eine Interaktion mit dem Tag `sleep` aus. Die
     /// Haltung taugt dafür nicht, ohne Navigation liegt niemand.
     pub asleep: bool,
+    /// Für die Wahl der [`figure()`]; `None` ohne [`Identity`].
+    pub gender: Option<Gender>,
+    /// Was er gerade an Ort und Stelle tut. `None`, solange er geht: In LOD 0
+    /// kann der Körper noch auf dem Weg zum Slot sein, wenn die Interaktion
+    /// schon läuft. Beschriftung und `state` nennen sie dann bereits.
+    pub action: Option<VisualAction>,
+    /// Waagerecht gegangene Strecke (Meter) auf der laufenden Kante, in LOD 0
+    /// auf dem laufenden Weg des Körpers; beginnt auf jedem Weg bei 0. `None`,
+    /// wer steht, auch unterwegs vor einer verschlossenen Tür.
+    pub walked: Option<f32>,
 }
 
 /// Zähler für das Wertefeld.
@@ -272,6 +303,28 @@ fn activity(
     }
 }
 
+/// Die laufende Interaktion `active` für die Darstellung; `None`, wenn der
+/// Content sie nicht mehr kennt.
+fn visual_action(
+    sim: &SimWorld,
+    registry: &Registry,
+    active: &ActiveInteraction,
+) -> Option<VisualAction> {
+    let interaction = registry.interactions.get(&active.interaction_id)?;
+    let mut actors = interaction.actors.iter();
+    let actor = actors.find(|a| a.slots().any(|s| s == active.slot))?;
+    let object = (active.object())
+        .and_then(|_| sim.world().get::<SmartObject>(active.object_entity))
+        .map(|o| o.type_id.clone());
+    Some(VisualAction {
+        tag: actor.animation.clone(),
+        object_type: object,
+        slot: active.slot.clone(),
+        started_at: active.started_at,
+        ends_at: active.ends_at,
+    })
+}
+
 /// Szene zur Darstellungszeit `t` (Ticks, siehe [`scene_time`]) für das
 /// Viertel `district`. Liest nur; Agenten außerhalb des Viertels fehlen und
 /// zählen nicht.
@@ -328,6 +381,7 @@ pub fn scene(
             let (position, yaw) = rest();
             (position, yaw, here.floor, here.building.clone(), state)
         };
+        let mut walked = None;
         let (mut position, mut yaw, mut floor, mut building, state) = match task.map(|t| &t.phase) {
             Some(TaskPhase::Travelling {
                 next, leg_arrival, ..
@@ -346,6 +400,8 @@ pub fn scene(
                 let cost = edge.map_or(1, |e| e.cost_ticks);
                 let fraction = leg_fraction(t, leg_arrival.ticks(), cost);
                 let lp = point_on_leg(&leg, fraction);
+                let length = leg.lengths[0] + leg.lengths[1];
+                walked = (length > 0.0).then_some(fraction * length);
                 let yaw = yaw_of(lp.direction)
                     .or_else(|| yaw_of(sub(leg.points[2], leg.points[0])))
                     .unwrap_or(0.0);
@@ -381,6 +437,7 @@ pub fn scene(
             let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
+            walked = pose.walked;
             // Wer vor einer verschlossenen Tür steht, sieht sie an.
             if let VisualState::Travelling { next, .. } = state
                 && body.leg.is_none()
@@ -393,11 +450,16 @@ pub fn scene(
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;
         }
-        let name = world.get::<Identity>(entity).map_or_else(
+        let identity = world.get::<Identity>(entity);
+        let name = identity.map_or_else(
             || agent.to_string(),
             |i| display_name(i, first_names.get(i.first_name.as_str()) > Some(&1)),
         );
         let label = format!("{name} · {}", activity(registry, layout, task, interaction));
+        let travelling = matches!(state, VisualState::Travelling { .. });
+        let action = interaction
+            .filter(|_| !travelling && walked.is_none())
+            .and_then(|a| visual_action(sim, registry, a));
         agents.push(AgentVisual {
             agent,
             position,
@@ -412,6 +474,9 @@ pub fn scene(
             asleep: interaction
                 .and_then(|a| registry.interactions.get(&a.interaction_id))
                 .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG)),
+            gender: identity.map(|i| i.gender),
+            action,
+            walked,
         });
     }
     counters.visible = agents.len();
@@ -437,6 +502,7 @@ pub fn agent_visuals(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_sim::ObjectIndex;
 
     #[test]
     fn yaw_convention() {
@@ -448,6 +514,49 @@ mod tests {
         // Knapp östlich von Norden: knapp unter 360°, nie 360° selbst.
         let yaw = yaw_of(Vec3::new(1e-9, 0.0, -1.0)).unwrap();
         assert!((0.0..360.0).contains(&yaw), "{yaw}");
+    }
+
+    /// Beim Pfandsammeln steht der zweite Sammler auf dem Ausweich-Slot `b`
+    /// (`or_slots`) und tut dasselbe wie der erste. An einem fremden Slot gibt es
+    /// keinen Akteur.
+    #[test]
+    fn fallback_slots_have_an_action() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+        let registry = Registry::load_dir(dir).unwrap();
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        let world = sim.world();
+        let area = (world.resource::<ObjectIndex>().0.iter())
+            .map(|(&id, &entity)| (id, entity, world.get::<SmartObject>(entity).unwrap()))
+            .find(|(_, _, o)| {
+                let offered = &registry.objects[&o.type_id].interactions;
+                offered.iter().any(|i| i == "area.collect_deposit")
+            });
+        let (object_id, object_entity, area) = area.unwrap();
+        let action = |slot: &str| {
+            let active = ActiveInteraction {
+                object_id,
+                object_entity,
+                interaction_id: "area.collect_deposit".into(),
+                slot: slot.into(),
+                item: None,
+                started_at: SimTime::from_ticks(10),
+                ends_at: SimTime::from_ticks(130),
+                quality: None,
+            };
+            visual_action(&sim, &registry, &active)
+        };
+        for slot in ["a", "b"] {
+            let expected = VisualAction {
+                tag: "search_ground".into(),
+                object_type: Some(area.type_id.clone()),
+                slot: slot.into(),
+                started_at: SimTime::from_ticks(10),
+                ends_at: SimTime::from_ticks(130),
+            };
+            assert_eq!(action(slot), Some(expected));
+        }
+        assert_eq!(action("c"), None);
     }
 
     #[test]

@@ -10,11 +10,13 @@ use city_core::Vec3;
 use city_sim::body::mm_to_world;
 use city_sim::{Body, LegPath};
 
-/// Lage, Blick in Grad ([`crate::AgentVisual::yaw`]) und Haltung.
+/// Lage, Blick in Grad ([`crate::AgentVisual::yaw`]), Haltung und
+/// [`crate::AgentVisual::walked`].
 pub(crate) struct Pose {
     pub position: Vec3,
     pub yaw: f32,
     pub posture: Posture,
+    pub walked: Option<f32>,
 }
 
 /// Pose zur Darstellungszeit `t` (Ticks). Unterwegs blickt der Körper in
@@ -34,6 +36,7 @@ pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> 
                 position,
                 yaw: yaw.unwrap_or(standing_yaw),
                 posture: Posture::Standing,
+                walked: walked(leg, t),
             }
         }
         None => Pose {
@@ -42,6 +45,7 @@ pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> 
             posture: body
                 .at_slot
                 .map_or(Posture::Standing, |slot| layout.posture(slot)),
+            walked: None,
         },
     }
 }
@@ -60,18 +64,38 @@ pub(crate) fn segment(leg: &LegPath, t: f64) -> (usize, f64) {
     (i, s)
 }
 
+/// Anteil des Stücks `i` bei der Strecke `s` aus [`segment`].
+fn share(leg: &LegPath, i: usize, s: f64) -> f64 {
+    let (from, to) = (leg.cum_len_mm[i] as f64, leg.cum_len_mm[i + 1] as f64);
+    if to > from {
+        (s - from) / (to - from)
+    } else {
+        1.0
+    }
+}
+
+/// Waagerechte Strecke bis zur Zeit `t` in Metern; `cum_len_mm` zählt auf
+/// Treppen die Schräge. `None`, wenn der Weg auf der Stelle bleibt.
+fn walked(leg: &LegPath, t: f64) -> Option<f32> {
+    let flat = |i: usize| {
+        let [a, b] = [leg.points_mm[i], leg.points_mm[i + 1]];
+        f64::from(b[0] - a[0]).hypot(f64::from(b[2] - a[2]))
+    };
+    let segments = leg.points_mm.len() - 1;
+    (0..segments).any(|i| flat(i) > 0.0).then(|| {
+        let (i, s) = segment(leg, t);
+        let before: f64 = (0..i).map(flat).sum();
+        ((before + flat(i) * share(leg, i, s)) / 1000.0) as f32
+    })
+}
+
 /// Punkt des Wegs und Laufrichtung zur Zeit `t`, wie
 /// [`LegPath::position`] zwischen den Ticks. Ohne Richtung nur, wenn der
 /// ganze Weg auf einem Punkt bleibt.
 fn on_leg(leg: &LegPath, t: f64) -> (Vec3, Option<f32>) {
     let points = &leg.points_mm;
     let (i, s) = segment(leg, t);
-    let (from, to) = (leg.cum_len_mm[i] as f64, leg.cum_len_mm[i + 1] as f64);
-    let f = if to > from {
-        (s - from) / (to - from)
-    } else {
-        1.0
-    };
+    let f = share(leg, i, s);
     let position = std::array::from_fn(|k| {
         let (a, b) = (f64::from(points[i][k]), f64::from(points[i + 1][k]));
         ((a + (b - a) * f) / 1000.0) as f32
@@ -137,6 +161,21 @@ mod tests {
             let d = crate::sub(at(tick as f64).0, want);
             assert!(d.x.abs() + d.y.abs() + d.z.abs() < 2e-3, "{tick}: {d:?}");
         }
+    }
+
+    /// Auf der Treppe zählt der Grundriss, nicht die Schräge. Wer nur wartet,
+    /// geht nicht.
+    #[test]
+    fn walked_is_horizontal_and_grows_with_time() {
+        // 1 m eben, dann 3 m vor und 4 m hinauf (5 m Schräge), in 60 Ticks.
+        let stairs = leg(vec![[0, 0, 0], [1000, 0, 0], [1000, 4000, 3000]], 60);
+        let at = |t: f64| walked(&stairs, t).unwrap();
+        assert_eq!((at(99.0), at(100.0)), (0.0, 0.0));
+        assert!((at(105.0) - 0.5).abs() < 1e-6);
+        assert!((at(110.0) - 1.0).abs() < 1e-6);
+        assert!((at(135.0) - 2.5).abs() < 1e-6);
+        assert!((at(160.0) - 4.0).abs() < 1e-6 && at(170.0) == at(160.0));
+        assert_eq!(walked(&leg(vec![[5, 0, 5]], 3), 101.0), None);
     }
 
     #[test]

@@ -203,6 +203,9 @@ mod tests {
             label: String::new(),
             state: VisualState::Interacting,
             asleep: false,
+            gender: None,
+            action: None,
+            walked: None,
         }
     }
 

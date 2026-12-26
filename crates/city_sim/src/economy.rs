@@ -34,7 +34,9 @@ use crate::scheduler::AgentIndex;
 use crate::status::{StatusEventKind, StatusEvents, wage_after_sick_leave};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
+use city_content::{
+    DecisionBalance, HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind,
+};
 use city_core::rules::{Effect, MoneyParty};
 use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
@@ -44,10 +46,6 @@ use thiserror::Error;
 
 /// Einträge im Ringpuffer [`Bookings`].
 pub const BOOKING_LOG_CAPACITY: usize = 4096;
-
-/// Geldkosten-Term der Aktionswahl bei voller Ausprägung: So viele Punkte
-/// kostet ein Kandidat, dessen Preis die ganze Haushaltskasse verbraucht.
-pub const MONEY_COST_POINTS: f32 = 40.0;
 
 /// Versatz des Wochentakts: Montag 08:00 (Tag 0 ist ein Montag), wie in
 /// [`crate::scheduler::PERIODIC_TICKS`].
@@ -694,9 +692,15 @@ pub fn payday_week(now: SimTime) -> Option<u64> {
 }
 
 /// Geldkosten-Term der Aktionswahl: Anteil des Preises an der Haushaltskasse
-/// (höchstens 1), gewichtet mit Sparsamkeit (−1 → halb, +1 → anderthalbfach).
+/// (höchstens 1) mal `money_cost_points`, gewichtet mit Sparsamkeit (volle
+/// Ausprägung ändert ihn um den Anteil `money_cost_thrift`).
 /// Ohne Preis immer 0; ohne Kasse oder bei leerer Kasse zählt der volle Term.
-pub fn money_cost(price: Money, balance: Option<Money>, thrift: f32) -> f32 {
+pub fn money_cost(
+    price: Money,
+    balance: Option<Money>,
+    thrift: f32,
+    rules: &DecisionBalance,
+) -> f32 {
     if !price.is_positive() {
         return 0.0;
     }
@@ -704,7 +708,7 @@ pub fn money_cost(price: Money, balance: Option<Money>, thrift: f32) -> f32 {
         Some(b) if b.is_positive() => (price.cents() as f64 / b.cents() as f64).min(1.0) as f32,
         _ => 1.0,
     };
-    MONEY_COST_POINTS * (1.0 + 0.5 * thrift).max(0.0) * share
+    rules.money_cost_points * (1.0 + rules.money_cost_thrift * thrift).max(0.0) * share
 }
 
 /// Was die Haushaltskasse des Akteurs für eine Interaktion zahlt

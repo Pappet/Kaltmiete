@@ -246,8 +246,8 @@ Das prüft `RepairTime`.
   bis Tag 166 waren alle 13 Haushalte weg. Deshalb arbeitet er mit einem Auftrag in der
   eigenen Wohnung jetzt auch krank (Notiz 0045, Frage 3): repariert am Montag, keine
   Kündigung in 40 Läufen. Kommt der Auftrag erst nach gut einer Woche oder nie, zieht er weiter aus.
-  #58 sollte `auszuege_mieter` = 0 im Jahreslauf prüfen;
-  an der Formel ist dafür nichts zu ändern.
+  Der Jahreslauf prüft, dass niemand auszieht (Notiz 0048, dort auch die Folgen für
+  die übrigen Haushalte); an der Formel ist dafür nichts zu ändern.
 - **Hahn und Herd landen nur 2,8 Punkte unter der Schwelle.** Jeder neue Teilfaktor (Sauberkeit, Miete,
   Lärm in M5) hebt das Ziel an, dann ist neu zu kalibrieren. Der Validator warnt, wenn ein
   einzelner Mangel nicht mehr genügt, zählt aber nur die Temperatur als Rest. Ein neuer

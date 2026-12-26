@@ -252,7 +252,7 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   entscheidet die Regel `drink`, was mit dem Leergut geschieht, die Regel
   `empties` (beide in `balance.ron`).
   - Beworben wird vor allem Spaß. Durst liegt unter der Hälfte davon
-    (`PRIMARY_NEED_SHARE`) und gibt deshalb nie den Anlass; gegen Durst bleibt der
+    (`primary_need_share`) und gibt deshalb nie den Anlass; gegen Durst bleibt der
     Wasserhahn. Niemand trinkt zu Hause.
   - Nur mit mindestens 50 € in der Haushaltskasse (Frage 24).
 - **Leergut-Regel:** in den Mülleimer, daneben, liegen lassen oder behalten.
@@ -447,8 +447,9 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     Möglich wäre eine Kiste zu Hause. Beide Schwellen greifen in `mini` bisher
     nicht: Über 60 Seeds zu 14 Tagen trug fast nie jemand mehr als ein Stück
     (stündlich gezählt 35 185-mal eines, zweimal zwei, nie drei). Mit Schwelle 1
-    kam der eigene Gang in allen 60 Seeds vor. Die Werte gehören zum Balancing
-    (#58).
+    kam der eigene Gang in allen 60 Seeds vor. *Nachtrag (#58):* Über 56 Tage
+    nachgemessen bleiben die Werte. Keine Schwelle bringt zugleich eigene Gänge
+    und längeres Behalten (Notiz 0048, „Leergut“).
 24. **Ab welchem Kassenstand kauft jemand ein Getränk?** Vorläufig ab 50 € in der
     Haushaltskasse.
 25. **Wo liegt „neben dem Mülleimer“?** Vorläufig irgendwo im selben Außenbereich;

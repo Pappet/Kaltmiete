@@ -656,6 +656,9 @@ mod tests {
             label: String::new(),
             state: VisualState::Idle,
             asleep: false,
+            gender: None,
+            action: None,
+            walked: None,
         };
         let mut scene = app.world_mut().resource_mut::<CurrentScene>();
         scene.0.agents.push(visual);

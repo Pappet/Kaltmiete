@@ -13,7 +13,9 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 | bevy_egui | – | noch nicht eingebunden | 0.43.1 passt zu Bevy 0.20 |
 | Navigations-Backend | eigenes Raster, Format-Version 1 | `city_nav_grid` | keine Drittcrate; Notizen 0004 und 0036 |
 
-**Letzte Prüfung:** 2026-12-19 (Aufgabe 0.2, lokaler Start der Fensterprogramme)
+**Letzte Prüfung:** 2026-12-26 (Ende von M2: alle Versionen unverändert; Clippy
+läuft lokal auch mit Rust 1.101, das die CI als `stable` nutzt). Letzter
+dokumentierter Start der Fensterprogramme: 2026-12-19 (Aufgabe 0.2).
 
 ## Geprüfte Plattformen
 

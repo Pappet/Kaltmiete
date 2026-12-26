@@ -120,6 +120,8 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `last_300` | 14 | Lasttest: zehn Kopien des Mini-Viertels, 300 Bewohner, `--perf days` (Notiz 0032) | nur geladen (Unit-Test) |
 | `ohne_geld_14_tage` | 14 | Zwei Haushalte ohne Geld: Tafel, Sozialleistung, Einkauf (#52, Notiz 0027) | Release-Test `ohne_geld`, Seeds 1–3 |
 | `mini_14_tage` | 15 | Zwei Zahltage mit normalem Balancing: Jede Miete kommt voll und pünktlich, `RentOnTime` (#55, Notiz 0031) | Release-Test `miete`, Seeds 1–3 |
+| `mini_56_tage` | 56 | Wirtschafts-Jahreslauf des Viertels, wie es ausgeliefert wird: alle festen Erwartungen, dazu Bänder für Geldwachstum je Woche, Räumungen, Auszüge und Betriebe im Minus (#58, Notiz 0048) | ja, mit Determinismus-Prüfung |
+| `mini_56_tage_gebraucht` | 56 | Derselbe Jahreslauf mit verschieden stark abgenutzter Einrichtung: Ausfälle, Reparaturen und Erkältungen laufen mit (#58) | ja, mit Determinismus-Prüfung; Release-Test `jahreslauf` |
 | `zahlungsunfaehiger_mieter` | 30 | Ein Mieter ohne Einkommen und Wohnkostenanteil: Mahnung, zweite Mahnung, Kündigung, Räumung (#55, Notiz 0031) | Release-Test `zahlungsunfaehig`, Seeds 1–3; Determinismus-Prüfung |
 | `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
 | `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
@@ -134,7 +136,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 
 Die drei Mängel-Szenarien aus #54 prüft zusätzlich der Release-Test `maengel` auf
 den Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
-Abgenutzte Startwerte stehen nur in `maengel_14_tage`; `mini_7_tage` bleibt
+Abgenutzte Startwerte setzen nur die Szenarien `maengel_14_tage` und `mini_56_tage_gebraucht`; im Viertel selbst ist nur die leere Startwohnung `a_flat_2` abgenutzt. `mini_7_tage` bleibt
 die Grundlinie für Messungen über die Seeds 1–36.
 
 ## Arbeitsweise

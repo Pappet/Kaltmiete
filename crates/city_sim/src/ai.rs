@@ -27,7 +27,7 @@
 //!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
 //!    `ObjectId`; Notiz 0030, Issue #65), dann gewichtete Zufallswahl unter
 //!    den besten drei Kandidaten (mit positivem Score und mindestens
-//!    [`MIN_SHARE_OF_BEST`] des besten), genau ein Wurf aus dem `AgentRng`.
+//!    `min_share_of_best` des besten), genau ein Wurf aus dem `AgentRng`.
 //! 5. **Protokollieren** im [`DecisionLog`]. Das Protokoll geht weder in den
 //!    Zustands-Hash noch in den Speicherstand und ändert keine Entscheidung.
 //!
@@ -60,9 +60,7 @@ use crate::economy::{
     AccountId, household_account, household_balance, household_members, interaction_price,
     money_condition_met, money_cost,
 };
-use crate::events::{
-    self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
-};
+use crate::events::{self, CallKey, Calls, Inbox, Interrupted, SimEvent, can_take_call};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
@@ -100,9 +98,9 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceCategory, PlaceMeta,
-    Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition,
-    binding_name,
+    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, NeedDef,
+    PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
+    TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -113,22 +111,9 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// Wegkosten pro Spielminute Reisezeit.
-pub const ROUTE_COST_PER_MINUTE: f32 = 0.2;
-/// Planabweichung, wenn kein Tag der Interaktion im aktiven Planblock erlaubt ist.
-pub const PLAN_PENALTY_HARD: f32 = 60.0;
-pub const PLAN_PENALTY_SOFT: f32 = 20.0;
-pub const PLAN_PENALTY_OPEN: f32 = 5.0;
 /// Bonus für Schlaf in der Schlafenszeit (harter Schlaf- oder Nachtblock),
 /// auch bei voller Energie (Notiz 0014).
 pub const PLAN_BONUS_BEDTIME: f32 = 20.0;
-/// Bonus für Körperpflege (Tag `morning`) in der Morgenroutine, auch ohne
-/// spürbares Bedürfnis (Notiz 0022).
-pub const PLAN_BONUS_MORNING: f32 = 20.0;
-/// Der Morgenbonus gilt nur, solange ein Hauptbedürfnis noch mindestens
-/// diesen Anteil des beworbenen Gewinns aufnehmen kann. Wer an diesem Morgen
-/// schon geduscht hat, duscht nicht noch einmal (Notiz 0022).
-pub const MORNING_MIN_GAIN_SHARE: f32 = 0.15;
 /// Notdusche in der Schlafenszeit (Issue #54, Nachtrag zu Notiz 0022): Liegt
 /// die Hygiene im harten Schlaf- oder Nachtblock unter diesem Wert, entfällt
 /// die Planstrafe für Kandidaten, die Hygiene bringen. `bed.sleep` weckt mit
@@ -147,41 +132,13 @@ pub const DUTY_LEAD_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 /// die sich das Warten auf ein belegtes Objekt lohnt (Notiz 0022).
 /// Energie fehlt: Vor dem Aufbruch hilft gegen Müdigkeit nichts mehr.
 const PRE_SHIFT_NEEDS: [&str; 4] = ["hunger", "thirst", "bladder", "hygiene"];
-/// In der Stunde vor dem Aufbruch hat ein Bedürfnis unter diesem Wert Vorrang
-/// (Notiz 0053): In der Schicht gibt es dafür oft keine Gelegenheit mehr.
-/// Vorläufig, Frage an Peter.
-pub const PRE_SHIFT_FLOOR: f32 = 30.0;
-/// So viel muss ein Kandidat dem Bedürfnis bringen, damit er vor der Schicht
-/// Vorrang bekommt (Notiz 0053): Dusche, Mahlzeit (auch kalt oder im
-/// Personalraum), Wasser und Toilette, nicht aber Händewaschen (+15).
-pub const PRE_SHIFT_MIN_GAIN: f32 = 30.0;
 /// Wiedervorlage vor der Schicht (Notiz 0053): Wer in der Stunde vor dem
 /// Aufbruch untätig ist, obwohl ein Bedürfnis spürbar ist
-/// ([`MIN_OCCASION_URGENCY`]), sieht spätestens nach dieser Zeit wieder nach
+/// (`decision.min_occasion_urgency`), sieht spätestens nach dieser Zeit wieder nach
 /// (Herd, Dusche oder Toilette eben noch belegt).
 pub const PRE_SHIFT_RECHECK_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 /// Größe der Auswahl für die gewichtete Zufallswahl.
 pub const TOP_CANDIDATES: usize = 3;
-/// Kandidaten unter diesem Anteil des besten Scores fallen aus der Auswahl,
-/// damit ein knapp positiver dritter Platz nicht regelmäßig gewinnt.
-pub const MIN_SHARE_OF_BEST: f32 = 0.5;
-/// Vorlieben-Zuschlag bei voller Ausprägung einer Persönlichkeitsachse.
-pub const PREFERENCE_POINTS: f32 = 5.0;
-/// Hauptbedürfnisse einer Interaktion (Notiz 0017): beworbener Gewinn
-/// mindestens dieser Anteil des größten beworbenen Gewinns. Kleinere
-/// Nebengewinne (z. B. `social` und `thirst` beim Frühstück) ordnen Kandidaten
-/// nur, sie geben keinen Anlass.
-pub const PRIMARY_NEED_SHARE: f32 = 0.5;
-/// Anlass (Notiz 0017): Ein Kandidat wird nur angeboten, wenn mindestens ein
-/// Hauptbedürfnis diese Dringlichkeit erreicht. Sonst würden ein Rest
-/// (z. B. `social` beim Frühstück) oder eine Vorliebe allein dieselbe Mahlzeit
-/// immer wieder wählen lassen.
-pub const MIN_OCCASION_URGENCY: f32 = 0.1;
-/// Höchste Geldkosten einer Haushaltsaufgabe in der Bewertung (Issue #52,
-/// Entwurf 5.12): Der Einkauf für den Haushalt soll nicht an der Sparsamkeit
-/// scheitern, solange die Kasse ihn trägt (die Erreichbarkeit prüft
-/// `household`).
-pub const HOUSEHOLD_MONEY_COST_CAP: f32 = 10.0;
 /// Höchste Schachtelung von Untertasks in der Schätzung (Kreise lehnt schon
 /// `city_content` ab; das ist nur eine Absicherung).
 const MAX_SUBTASK_DEPTH: u8 = 8;
@@ -246,12 +203,13 @@ impl Personality {
 
     /// Vorlieben aus der Persönlichkeit (in M1 nur Sparsamkeit: selbst kochen
     /// statt kaufen). Vorlieben-Tags folgen mit der Bewohner-Generierung (1.10).
-    pub fn preference(&self, tags: &[String]) -> f32 {
+    /// `points`: Zuschlag bei voller Ausprägung (`decision.preference_points`).
+    pub fn preference(&self, tags: &[String], points: f32) -> f32 {
         let mut bonus = 0.0;
         for tag in tags {
             match tag.as_str() {
-                "cook" => bonus += PREFERENCE_POINTS * self.thrift,
-                "shop" => bonus -= PREFERENCE_POINTS * self.thrift,
+                "cook" => bonus += points * self.thrift,
+                "shop" => bonus -= points * self.thrift,
                 _ => {}
             }
         }
@@ -470,7 +428,7 @@ pub struct CandidateScore {
     /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
     pub abort_penalty: f32,
     /// Bonus eines Ereignis-Kandidaten
-    /// ([`EVENT_POINTS_PER_PRIORITY`] mal Priorität); sonst 0.
+    /// (`decision.event_points_per_priority` mal Priorität); sonst 0.
     pub event_bonus: f32,
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
@@ -540,6 +498,9 @@ pub struct Decision {
     pub chosen: Option<usize>,
     /// Zufallswurf in `[0, 1)` der gewichteten Auswahl.
     pub roll: Option<f64>,
+    /// `decision.min_share_of_best` dieser Wahl, damit das Protokoll seinen
+    /// Auswahlpool ohne Welt nachrechnen kann.
+    pub min_share_of_best: f32,
     pub outcome: DecisionOutcome,
     pub next_wake: SimTime,
 }
@@ -555,7 +516,7 @@ impl Decision {
         // Der Auswahlpool steht vollständig im Protokoll.
         const { assert!(TOP_CANDIDATES <= LOG_TOP) };
         let roll = self.roll.filter(|_| self.chosen.is_none())?;
-        let pool = selection_pool(&self.candidates);
+        let pool = selection_pool(&self.candidates, self.min_share_of_best);
         let picked = (!pool.is_empty()).then(|| weighted_pick(&self.candidates, &pool, roll))?;
         Some(&self.candidates[picked]).filter(|c| c.free_at.is_some())
     }
@@ -564,7 +525,7 @@ impl Decision {
     /// (gleiche Reihenfolge wie `candidates`): Score geteilt durch die Summe
     /// des Auswahlpools, außerhalb des Pools `0`. Für Monitor und Tests.
     pub fn selection_shares(&self) -> Vec<f64> {
-        let pool = selection_pool(&self.candidates);
+        let pool = selection_pool(&self.candidates, self.min_share_of_best);
         let sum: f64 = pool
             .iter()
             .map(|&i| f64::from(self.candidates[i].total))
@@ -611,6 +572,22 @@ pub struct DecisionLogging(pub bool);
 // ---------------------------------------------------------------------------
 // Ressourcen
 // ---------------------------------------------------------------------------
+
+/// Gewichte und Schwellen der Bewertung aus `balance.ron` (Abschnitt
+/// `decision`, Notiz 0048). Konfiguration, nicht im Hash.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct DecisionRules(pub DecisionBalance);
+
+impl DecisionRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self(registry.balance.decision)
+    }
+
+    /// So lange ist ein abgebrochener Task gesperrt, in Ticks.
+    pub fn abort_cooldown_ticks(&self) -> u64 {
+        u64::from(self.0.abort_cooldown_minutes) * SimTime::TICKS_PER_MINUTE
+    }
+}
 
 /// Dringlichkeitskurven aller Bedürfnisse aus der Registry.
 #[derive(Resource, Clone, Debug, Default)]
@@ -1039,6 +1016,8 @@ struct Evaluation {
 struct AgentView<'a> {
     id: AgentId,
     now: SimTime,
+    /// Gewichte und Schwellen der Bewertung.
+    decision: &'a DecisionBalance,
     needs: Needs,
     personality: Personality,
     location: Option<PlaceId>,
@@ -1885,7 +1864,7 @@ fn score_agent(
                     view.is_duty(&interaction.tags),
                     false,
                     alarm,
-                    household::BASE_URGENCY,
+                    household::base_urgency(world),
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -1903,6 +1882,7 @@ fn score_agent(
                             interaction_price(&interaction.effects),
                             view.money,
                             view.personality.thrift,
+                            view.decision,
                         ),
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
@@ -1924,7 +1904,7 @@ fn score_agent(
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
-                if scored.total.is_finite() && has_occasion(&scored, &advertises) {
+                if scored.total.is_finite() && has_occasion(view.decision, &scored, &advertises) {
                     out.push(scored);
                 }
             }
@@ -2013,7 +1993,7 @@ fn sort_candidates(out: &mut [CandidateScore]) {
 /// wenn der Ruf noch an diesen Agenten geht und er ihn annehmen kann
 /// ([`can_take_call`], dasselbe Prädikat wie die Empfängerwahl), ein Weg
 /// besteht und der Slot frei ist. Bewertet wie ein Task (Werbung der
-/// Interaktion) plus [`EVENT_POINTS_PER_PRIORITY`] je Prioritätspunkt, ohne
+/// Interaktion) plus `event_points_per_priority` je Prioritätspunkt, ohne
 /// Abbruch-Malus (Wiederholungen begrenzt `declined`). Konkurriert normal um
 /// den Staff-Slot. `None` heißt: ablehnen.
 fn event_candidate(
@@ -2059,7 +2039,7 @@ fn event_candidate(
         view.is_duty(&interaction.tags),
         false,
         None,
-        household::BASE_URGENCY,
+        household::base_urgency(world),
         CandidateScore {
             object_id: target.object_id,
             object_entity: target.object_entity,
@@ -2087,7 +2067,7 @@ fn event_candidate(
             last_arrival: view.now + route,
             duration_ticks: route + expected_ticks(interaction),
             abort_penalty: 0.0,
-            event_bonus: EVENT_POINTS_PER_PRIORITY * f32::from(event.priority),
+            event_bonus: view.decision.event_points_per_priority * f32::from(event.priority),
             event: Some(key),
             free_at: None,
             status_bonus: 0.0,
@@ -2301,7 +2281,12 @@ fn score_defined_task(
     if !is_duty && view.must_leave_before(est.worst) {
         return None;
     }
-    let money = money_cost(est.price, view.money, view.personality.thrift);
+    let money = money_cost(
+        est.price,
+        view.money,
+        view.personality.thrift,
+        view.decision,
+    );
     let scored = score_task(
         view,
         curves,
@@ -2328,7 +2313,7 @@ fn score_defined_task(
             duty: 0.0,
             route_cost: 0.0,
             money_cost: if def.household.is_some() {
-                money.min(HOUSEHOLD_MONEY_COST_CAP)
+                money.min(view.decision.household_money_cost_cap)
             } else {
                 money
             },
@@ -2348,7 +2333,8 @@ fn score_defined_task(
             status_bonus: 0.0,
         },
     );
-    (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
+    (scored.total.is_finite() && has_occasion(view.decision, &scored, &def.advertises))
+        .then_some(scored)
 }
 
 /// Vorprüfungen eines zusammengesetzten Tasks vor der Schätzung (Issue #52,
@@ -2362,10 +2348,11 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     if let Some(kind) = def.household {
         let hh = view.household_id?;
         let chores = world.resource::<HouseholdChores>();
-        if !chores.may_take(hh, kind, view.id, view.now) {
+        let balance = &world.resource::<ChoreRules>().balance;
+        if !chores.may_take(balance, hh, kind, view.id, view.now) {
             return None;
         }
-        return Some(chores.urgency(hh, view.now).unwrap_or(1.0));
+        return Some(chores.urgency(balance, hh, view.now).unwrap_or(1.0));
     }
     let carries = |tag: &str, own: bool| {
         let catalog = world.resource::<goods::GoodsCatalog>();
@@ -2384,7 +2371,7 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             None
         }
         RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
-        _ => Some(household::BASE_URGENCY),
+        _ => Some(household::base_urgency(world)),
     }
 }
 
@@ -2839,6 +2826,7 @@ fn score_task(
     household_urgency: f32,
     mut c: CandidateScore,
 ) -> CandidateScore {
+    let rules = view.decision;
     let on_duty = is_duty && (c.is_staff || own_role);
     // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
     // aufzubrechen (Weg plus Vorlauf, Notiz 0013).
@@ -2860,7 +2848,7 @@ fn score_task(
             if on_duty {
                 let minutes = duty_minutes;
                 c.duty = view.personality.need_weight(DUTY_PRESSURE)
-                    * duty_urgency(minutes, false)
+                    * duty_urgency(minutes, false, rules)
                     * advertised as f32;
             }
             continue;
@@ -2905,15 +2893,15 @@ fn score_task(
         .reduce(f32::max)
         .map_or(0.0, |factor| (factor - 1.0) * need_score);
     c.route_cost =
-        ROUTE_COST_PER_MINUTE * (c.route_ticks as f32 / SimTime::TICKS_PER_MINUTE as f32);
+        rules.route_cost_per_minute * (c.route_ticks as f32 / SimTime::TICKS_PER_MINUTE as f32);
     c.plan_penalty = match view.block {
         Some((block, _)) if !tags.iter().any(|t| block.allowed_tags.contains(t)) => {
             match block.hardness {
                 // Der Weg zur Schicht beginnt noch im Block davor.
                 _ if on_duty && leaving_for_shift => 0.0,
-                BlockHardness::Hard => PLAN_PENALTY_HARD,
-                BlockHardness::Soft => PLAN_PENALTY_SOFT,
-                BlockHardness::Open => PLAN_PENALTY_OPEN,
+                BlockHardness::Hard => rules.plan_penalty_hard,
+                BlockHardness::Soft => rules.plan_penalty_soft,
+                BlockHardness::Open => rules.plan_penalty_open,
             }
         }
         _ => 0.0,
@@ -2940,7 +2928,7 @@ fn score_task(
     let too_short =
         alarm.is_some_and(|alarm| view.now + c.route_ticks + MIN_ALARM_WINDOW_TICKS > alarm);
     if !is_duty && too_short {
-        c.plan_penalty = c.plan_penalty.max(PLAN_PENALTY_HARD);
+        c.plan_penalty = c.plan_penalty.max(rules.plan_penalty_hard);
     }
     // Schlafenszeit (Notiz 0014): Wer nachts aufwacht, legt sich wieder hin,
     // auch wenn die Energie dafür kaum noch zählt.
@@ -2957,15 +2945,15 @@ fn score_task(
         Some((block, _))
             if block.kind == BlockKind::MorningRoutine
                 && tags.iter().any(|t| t == MORNING_TAG)
-                && primary_terms(&c, advertises).any(|(t, advertised)| {
-                    t.gain >= MORNING_MIN_GAIN_SHARE * advertised as f32
+                && primary_terms(rules, &c, advertises).any(|(t, advertised)| {
+                    t.gain >= rules.morning_min_gain_share * advertised as f32
                 }) =>
         {
-            PLAN_BONUS_MORNING
+            rules.plan_bonus_morning
         }
         _ => 0.0,
     };
-    c.preference = view.personality.preference(tags);
+    c.preference = view.personality.preference(tags, rules.preference_points);
     c.total = need_score + c.duty - c.route_cost - c.plan_penalty + c.plan_bonus + c.preference
         - c.money_cost
         - c.abort_penalty
@@ -2975,20 +2963,24 @@ fn score_task(
 }
 
 /// Anlass (Notiz 0017): Angeboten wird nur, was ein spürbares Hauptbedürfnis
-/// bedient (Dringlichkeit mindestens [`MIN_OCCASION_URGENCY`], Hauptbedürfnis
-/// nach [`PRIMARY_NEED_SHARE`]). Ausgenommen sind Pflichten, Interaktionen ohne
+/// bedient (Dringlichkeit mindestens `min_occasion_urgency`, Hauptbedürfnis
+/// nach `primary_need_share`). Ausgenommen sind Pflichten, Interaktionen ohne
 /// bewertetes Bedürfnis (z. B. Reisen) und Tasks mit Planbonus: Schlaf in der
 /// Schlafenszeit (Notiz 0014), Körperpflege in der Morgenroutine (Notiz 0022).
-fn has_occasion(c: &CandidateScore, advertises: &BTreeMap<String, i32>) -> bool {
+fn has_occasion(
+    rules: &DecisionBalance,
+    c: &CandidateScore,
+    advertises: &BTreeMap<String, i32>,
+) -> bool {
     if c.duty > 0.0 || c.plan_bonus > 0.0 {
         return true;
     }
-    let mut primary = primary_terms(c, advertises).peekable();
+    let mut primary = primary_terms(rules, c, advertises).peekable();
     // Kein bewertetes Bedürfnis mit beworbenem Gewinn: kein Anlass nötig.
     if primary.peek().is_none() {
         return true;
     }
-    primary.any(|(t, _)| t.urgency >= MIN_OCCASION_URGENCY)
+    primary.any(|(t, _)| t.urgency >= rules.min_occasion_urgency)
 }
 
 /// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe ohne
@@ -3011,36 +3003,39 @@ fn lacks_occasion(
         };
         Some((urgency, advertised))
     });
+    let rules = view.decision;
     let largest = terms.clone().map(|(_, a)| a).max().unwrap_or(0);
     largest > 0
         && terms
-            .filter(|&(_, a)| a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
-            .all(|(urgency, _)| urgency < MIN_OCCASION_URGENCY)
+            .filter(|&(_, a)| a as f32 >= rules.primary_need_share * largest as f32)
+            .all(|(urgency, _)| urgency < rules.min_occasion_urgency)
 }
 
 /// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:
-/// mindestens [`PRIMARY_NEED_SHARE`] des größten beworbenen Gewinns (Notiz
+/// mindestens `primary_need_share` des größten beworbenen Gewinns (Notiz
 /// 0017).
 fn primary_terms<'a>(
+    rules: &DecisionBalance,
     c: &'a CandidateScore,
     advertises: &'a BTreeMap<String, i32>,
 ) -> impl Iterator<Item = (&'a NeedTerm, i32)> + 'a {
+    let share = rules.primary_need_share;
     let advertised = |t: &NeedTerm| advertises.get(&t.need).map_or(0, |&a| a);
     let largest = c.need_terms.iter().map(advertised).max().unwrap_or(0);
     c.need_terms
         .iter()
         .map(move |t| (t, advertised(t)))
-        .filter(move |&(_, a)| largest > 0 && a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
+        .filter(move |&(_, a)| largest > 0 && a as f32 >= share * largest as f32)
 }
 
-/// Hilft der Kandidat einem Bedürfnis unter [`PRE_SHIFT_FLOOR`] wirklich ab,
-/// also um mindestens [`PRE_SHIFT_MIN_GAIN`] (Notiz 0053)?
-fn relieves_before_shift(c: &CandidateScore) -> bool {
+/// Hilft der Kandidat einem Bedürfnis unter `pre_shift_floor` wirklich ab,
+/// also um mindestens `pre_shift_min_gain` (Notiz 0053)?
+fn relieves_before_shift(rules: &DecisionBalance, c: &CandidateScore) -> bool {
     c.total > 0.0
         && c.need_terms.iter().any(|t| {
             PRE_SHIFT_NEEDS.contains(&t.need.as_str())
-                && t.value < PRE_SHIFT_FLOOR
-                && t.gain >= PRE_SHIFT_MIN_GAIN
+                && t.value < rules.pre_shift_floor
+                && t.gain >= rules.pre_shift_min_gain
         })
 }
 
@@ -3186,9 +3181,11 @@ fn evaluate(
     }
     let rates = agent_rates(world, entity);
     let household_id = world.get::<HouseholdMember>(entity).map(|m| m.0);
+    let decision = &world.resource::<DecisionRules>().0;
     let view = AgentView {
         id,
         now,
+        decision,
         needs: needs_at(needs, now, &rates, &NeedGains::new()),
         personality: world
             .get::<Personality>(entity)
@@ -3268,16 +3265,21 @@ fn evaluate(
             curves
                 .get(need)
                 .zip(view.needs.values.get(need))
-                .is_some_and(|(curve, &v)| curve.urgency_at(v) >= MIN_OCCASION_URGENCY)
+                .is_some_and(|(curve, &v)| curve.urgency_at(v) >= decision.min_occasion_urgency)
         });
-        if eval.candidates.iter().any(relieves_before_shift) {
+        if eval
+            .candidates
+            .iter()
+            .any(|c| relieves_before_shift(decision, c))
+        {
             // Rufe gibt es nur im harten Arbeitsblock, hier also keine.
-            eval.candidates.retain(relieves_before_shift);
+            eval.candidates
+                .retain(|c| relieves_before_shift(decision, c));
         } else if PRE_SHIFT_NEEDS.iter().any(|&need| {
             view.needs
                 .values
                 .get(need)
-                .is_some_and(|&v| v < PRE_SHIFT_FLOOR)
+                .is_some_and(|&v| v < decision.pre_shift_floor)
         }) {
             // Die Abhilfe ist gerade belegt: Freizeit begänne jetzt oft bis
             // zum Aufbruch (Fernsehen bis 60 min) und nähme die Gelegenheit.
@@ -3335,8 +3337,8 @@ pub(crate) fn distinct_candidates(mut candidates: Vec<CandidateScore>) -> Vec<Ca
 }
 
 /// Indizes der Auswahl: höchstens [`TOP_CANDIDATES`] mit positivem Score und
-/// mindestens [`MIN_SHARE_OF_BEST`] des besten.
-fn selection_pool(candidates: &[CandidateScore]) -> Vec<usize> {
+/// mindestens dem Anteil `min_share` des besten (`decision.min_share_of_best`).
+fn selection_pool(candidates: &[CandidateScore], min_share: f32) -> Vec<usize> {
     let Some(best) = candidates.first().map(|c| c.total) else {
         return Vec::new();
     };
@@ -3344,7 +3346,7 @@ fn selection_pool(candidates: &[CandidateScore]) -> Vec<usize> {
         .iter()
         .take(TOP_CANDIDATES)
         .enumerate()
-        .filter(|(_, c)| c.total > 0.0 && c.total >= MIN_SHARE_OF_BEST * best)
+        .filter(|(_, c)| c.total > 0.0 && c.total >= min_share * best)
         .map(|(i, _)| i)
         .collect()
 }
@@ -3536,7 +3538,8 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     // (gleicher Verbrauch an Zufallszahlen).
     let considered = candidates.len();
     let candidates = distinct_candidates(candidates);
-    let pool = selection_pool(&candidates);
+    let min_share = world.resource::<DecisionRules>().0.min_share_of_best;
+    let pool = selection_pool(&candidates, min_share);
     let (chosen, roll) = if pool.is_empty() || forced.is_some() {
         (None, None)
     } else {
@@ -3797,6 +3800,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         schedule_wake(world, id, entity, next_wake);
     }
 
+    let min_share_of_best = world.resource::<DecisionRules>().0.min_share_of_best;
     if let (Some(trigger), Some(mut log)) = (trigger, world.get_mut::<DecisionLog>(entity)) {
         log.next_trigger = next_trigger;
         if logging {
@@ -3810,6 +3814,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 considered,
                 chosen,
                 roll,
+                min_share_of_best,
                 outcome,
                 next_wake,
             });
@@ -3939,7 +3944,8 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
 #[cfg(test)]
 pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
     let candidates = candidates_for_test(world, id);
-    let pool = selection_pool(&candidates);
+    let min_share = world.resource::<DecisionRules>().0.min_share_of_best;
+    let pool = selection_pool(&candidates, min_share);
     (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 

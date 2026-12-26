@@ -44,12 +44,6 @@ pub const INGREDIENT_TAG: &str = "ingredient";
 
 /// Raster aller Zeiten der Haushaltsaufgaben in Minuten (Entwurf 11.2).
 const GRID_MINUTES: u16 = 5;
-/// Vorlauf für den Weg: So lange vor `from` darf die Zuständige beginnen
-/// (Entwurf 5.5), und so lange vorher weckt sie der Weckruf (5.11).
-pub const LEAD_MINUTES: u16 = 30;
-/// Eine Aufgabe wird nur angelegt oder offen neu verteilt, wenn bis zur
-/// letzten Startzeit noch so viel Zeit bleibt (Entwurf 5.7, 5.10).
-const MIN_REMAINING_MINUTES: u16 = 30;
 /// Reihenfolge der Arten bei der Wahl (Entwurf 5.4 Schritt 2): erst die
 /// Tafel, dann der Kiosk.
 const KIND_ORDER: [HouseholdKind; 2] = [HouseholdKind::FoodBank, HouseholdKind::Groceries];
@@ -154,9 +148,12 @@ pub const FOOD_COOK_TASK: &str = "food.cook";
 pub const PANTRY_PUT_AWAY_TASK: &str = "pantry.put_away";
 /// Warentag der Ware, die in den Vorrat gehört.
 pub const PANTRY_TAG: &str = "pantry";
+
 /// Dringlichkeit des Terms „household“ ohne aktive Aufgabe (`pantry.put_away`)
 /// und am Beginn der Rampe (Entwurf 5.8).
-pub const BASE_URGENCY: f32 = 0.5;
+pub(crate) fn base_urgency(world: &World) -> f32 {
+    world.resource::<ChoreRules>().balance.base_urgency
+}
 
 /// Balance-Werte und die Arten der Haushaltsaufgaben aus dem Content.
 /// Abgeleitet, nicht im Hash. Ohne Art bleibt [`household_tick`] stumm.
@@ -486,12 +483,13 @@ impl HouseholdChores {
     }
 
     /// Darf `agent` (Mitglied von `household`) den Task der Art `kind` jetzt
-    /// wählen? (Entwurf 5.5) Die Zuständige ab [`LEAD_MINUTES`] vor ihrem
+    /// wählen? (Entwurf 5.5) Die Zuständige ab `lead_minutes` vor ihrem
     /// Fenster, wer sie begonnen hat, oder bei offener Aufgabe jedes
     /// Mitglied, auch ein ausgeschlossenes (#105, E10: der Ausschluss sperrt
     /// nur die Zuweisung).
     pub fn may_take(
         &self,
+        balance: &HouseholdBalance,
         household: HouseholdId,
         kind: HouseholdKind,
         agent: AgentId,
@@ -505,7 +503,7 @@ impl HouseholdChores {
         };
         match chore.status {
             ChoreStatus::Assigned { agent: a, from, .. } => {
-                a == agent && now + minutes(LEAD_MINUTES) >= from
+                a == agent && now + minutes(balance.lead_minutes) >= from
             }
             ChoreStatus::InProgress { agent: a, .. } => a == agent,
             ChoreStatus::Open { .. } => true,
@@ -514,19 +512,25 @@ impl HouseholdChores {
     }
 
     /// Dringlichkeit der aktiven Aufgabe (Entwurf 5.8): zugewiesen linear von
-    /// 0,5 bei `from` bis 1,0 an der Frist, offen von 0,5 beim Anlegen bis
-    /// 1,0 an der letzten Startzeit, in Arbeit 1,0. `None` ohne aktive
-    /// Aufgabe.
-    pub fn urgency(&self, household: HouseholdId, now: SimTime) -> Option<f32> {
+    /// `base_urgency` bei `from` bis 1,0 an der Frist, offen von
+    /// `base_urgency` beim Anlegen bis 1,0 an der letzten Startzeit, in Arbeit
+    /// 1,0. `None` ohne aktive Aufgabe.
+    pub fn urgency(
+        &self,
+        balance: &HouseholdBalance,
+        household: HouseholdId,
+        now: SimTime,
+    ) -> Option<f32> {
         let chore = self.active(household)?;
+        let base = balance.base_urgency;
         let ramp = |start: SimTime, end: SimTime| {
             if end <= start || now >= end {
                 return 1.0;
             }
             if now <= start {
-                return 0.5;
+                return base;
             }
-            0.5 + 0.5 * ((now - start) as f32 / (end - start) as f32)
+            base + (1.0 - base) * ((now - start) as f32 / (end - start) as f32)
         };
         Some(match chore.status {
             ChoreStatus::Assigned { from, deadline, .. } => ramp(from, deadline),
@@ -1572,7 +1576,7 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
             chore.reassigned += 1;
             HouseholdChores::count(&mut chores.counters.reassigned, kind);
         }
-        None if last >= from_minute.saturating_add(MIN_REMAINING_MINUTES) => {
+        None if last >= from_minute.saturating_add(bal.min_remaining_minutes) => {
             chore.status = ChoreStatus::Open {
                 until: at_minute(day, last),
             };
@@ -1615,7 +1619,7 @@ fn open_on_demand(world: &mut World, now: SimTime) {
             }
             let spec = rules.kinds.get(&kind)?;
             let last = last_start(&place_windows(world, spec, hh.home, day))?;
-            (last >= now_min.saturating_add(MIN_REMAINING_MINUTES)
+            (last >= now_min.saturating_add(bal.min_remaining_minutes)
                 && reachable(world, kind, &hh).is_ok())
             .then_some((kind, spec, last))
         });
@@ -1947,14 +1951,9 @@ pub(crate) fn assigned_idle_recheck_ticks(
     let chores = world.resource::<HouseholdChores>();
     let chore = chores.active(household)?;
     let assigned = matches!(chore.status, ChoreStatus::Assigned { agent: a, .. } if a == agent);
-    (assigned && chores.may_take(household, chore.kind, agent, now)).then(|| {
-        minutes(
-            world
-                .resource::<ChoreRules>()
-                .balance
-                .assigned_idle_recheck_minutes,
-        )
-    })
+    let balance = &world.resource::<ChoreRules>().balance;
+    (assigned && chores.may_take(balance, household, chore.kind, agent, now))
+        .then(|| minutes(balance.assigned_idle_recheck_minutes))
 }
 
 // ---------------------------------------------------------------------------
@@ -1981,9 +1980,9 @@ fn wake_member(world: &mut World, agent: AgentId, at: SimTime) {
     }
 }
 
-/// Erster Weckzeitpunkt einer Zuständigen: `max(now + 1, from − 30 min)`.
-fn lead_wake(from: SimTime, now: SimTime) -> SimTime {
-    SimTime(from.ticks().saturating_sub(minutes(LEAD_MINUTES))).max(now + 1)
+/// Erster Weckzeitpunkt einer Zuständigen: `max(now + 1, from − lead_minutes)`.
+fn lead_wake(from: SimTime, now: SimTime, lead_minutes: u16) -> SimTime {
+    SimTime(from.ticks().saturating_sub(minutes(lead_minutes))).max(now + 1)
 }
 
 /// Weckruf nach dem Zuweisen oder Öffnen der aktiven Aufgabe von
@@ -1998,7 +1997,10 @@ fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
         return;
     };
     let targets: Vec<(AgentId, SimTime)> = match chore.status {
-        ChoreStatus::Assigned { agent, from, .. } => vec![(agent, lead_wake(from, now))],
+        ChoreStatus::Assigned { agent, from, .. } => {
+            let lead = world.resource::<ChoreRules>().balance.lead_minutes;
+            vec![(agent, lead_wake(from, now, lead))]
+        }
         ChoreStatus::Open { .. } => {
             let mut members = world
                 .resource::<Households>()
@@ -2017,16 +2019,17 @@ fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
 }
 
 /// Weckruf vor dem Fenster (Entwurf 5.11): am ersten Rastertick ab `from −
-/// 30 min` die Zuständige, falls sie dann untätig ist. Um 04:00 schlafen
+/// lead_minutes` die Zuständige, falls sie dann untätig ist. Um 04:00 schlafen
 /// fast alle, der Weckruf beim Zuweisen greift dann nicht.
 fn wake_before_window(world: &mut World, now: SimTime) {
+    let lead_minutes = world.resource::<ChoreRules>().balance.lead_minutes;
     let due: Vec<AgentId> = world
         .resource::<HouseholdChores>()
         .days
         .values()
         .filter_map(|day| match day.active()?.status {
             ChoreStatus::Assigned { agent, from, .. } => {
-                let lead = from.ticks().saturating_sub(minutes(LEAD_MINUTES));
+                let lead = from.ticks().saturating_sub(minutes(lead_minutes));
                 let grid = SimTime::NEEDS_PERIOD;
                 (now.ticks() == lead.div_ceil(grid) * grid).then_some(agent)
             }

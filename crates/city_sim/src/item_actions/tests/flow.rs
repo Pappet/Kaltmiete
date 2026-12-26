@@ -555,6 +555,24 @@ fn foreign_item_not_takeable_and_no_candidate() {
     assert_eq!(town.item(theirs).location, held(3, Bag));
 }
 
+/// Issue #58: Aufheben zählt ohne Aufgabe des Haushalts mit
+/// `household.base_urgency` aus `balance.ron`.
+#[test]
+fn picking_up_counts_with_the_base_urgency() {
+    let mut town = Town::calm();
+    town.go(1, STREET);
+    town.drop("can", Some(household(1)), STREET);
+    for base in [0.5, 0.75] {
+        let world = town.sim.world_mut();
+        let mut rules = world.resource_mut::<crate::household::ChoreRules>();
+        rules.balance.base_urgency = base;
+        let candidates = town.pick_up_candidates(1);
+        let terms = &candidates[0].need_terms;
+        let urgencies: Vec<f32> = terms.iter().map(|t| t.urgency).collect();
+        assert_eq!(urgencies, [base]);
+    }
+}
+
 /// Heimholen verlangt Zugang bei der Ankunft: Im geschlossenen Laden bleibt
 /// Eigenes liegen, auch für den, der noch darin steht.
 #[test]

@@ -76,7 +76,7 @@ pub(super) fn score_loose_items(
                 false,
                 false,
                 None,
-                household::BASE_URGENCY,
+                household::base_urgency(world),
                 CandidateScore {
                     object_id: target.object_id,
                     object_entity: target.object_entity,
@@ -107,7 +107,9 @@ pub(super) fn score_loose_items(
                     free_at: None,
                 },
             );
-            if scored.total.is_finite() && has_occasion(&scored, &interaction.advertises) {
+            if scored.total.is_finite()
+                && has_occasion(view.decision, &scored, &interaction.advertises)
+            {
                 out.push(scored);
             }
         }

@@ -19,6 +19,11 @@ use city_content::{
 use city_core::rules::Effect;
 use std::path::Path;
 
+/// Ausgelieferte Priorität von „Kunde wartet“.
+fn customer_waiting() -> u8 {
+    DecisionRules::default().0.customer_waiting_priority
+}
+
 const COUNTER: ObjectId = ObjectId(1);
 const QUEUE: ObjectId = ObjectId(2);
 const OVEN: ObjectId = ObjectId(3);
@@ -574,6 +579,46 @@ fn customer_waiting_priority_30_does_not_interrupt() {
     assert_eq!(candidate.abort_penalty, 0.0);
 }
 
+/// Issue #58: Priorität und Punkte des Rufs und die Dringlichkeit des Haushalts
+/// kommen aus `balance.ron`. Mit 30 stört die wartende Kundin das Backen (40)
+/// nicht.
+#[test]
+fn customer_waiting_priority_and_points_come_from_the_balance() {
+    let mut reg = test_registry();
+    reg.balance.decision.customer_waiting_priority = 30;
+    reg.balance.decision.event_points_per_priority = 3.0;
+    reg.balance.household.base_urgency = 0.75;
+    let household = crate::needs::HOUSEHOLD_PRESSURE;
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.advertises.insert(household.to_owned(), 15);
+    reg.interactions.get_mut(BAKE).unwrap().duration =
+        DurationSpec::Fixed(GameDuration::Minutes(5));
+    let mut sim = setup(&reg, 3);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    let BeginOutcome::Interacting { ends_at } = begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE)
+    else {
+        panic!("backt nicht");
+    };
+    begin_queue(&mut sim, CUSTOMER, customer);
+    settle_queues(sim.world_mut());
+    let events = sim.drain_task_events();
+    assert!(interrupted_by(&events, BAKER).is_empty(), "{events:?}");
+    let c = call(&sim).unwrap();
+    assert_eq!((c.recipient, c.priority), (Some(BAKER), 30));
+
+    run(&mut sim, ends_at + 2);
+    let log = sim.world().get::<DecisionLog>(baker).unwrap();
+    let candidate = (log.entries.iter().filter(|d| d.at >= ends_at))
+        .flat_map(|d| &d.candidates)
+        .find(|c| c.event == Some(key()))
+        .expect("Ereignis-Kandidat");
+    assert_eq!(candidate.event_bonus, 90.0);
+    let mut terms = candidate.need_terms.iter();
+    let term = terms.find(|t| t.need == household).expect("Haushalt");
+    assert_eq!(term.urgency, 0.75);
+}
+
 /// Review zu Abnahme 2: Ein Ruf, der nur eingereiht wurde, weil der aktuelle
 /// Schritt nicht unterbrechbar ist (`test.touch`, `Priority(90)`), unterbricht
 /// den Empfänger, sobald dessen nächster Schritt es erlaubt (`oven.bake`,
@@ -1108,7 +1153,7 @@ fn test_call(sim: &SimWorld, recipient: Option<AgentId>, declined: &[AgentId]) -
         queue: Some(QUEUE),
         recipient,
         raised_at: sim.now(),
-        priority: CUSTOMER_WAITING_PRIORITY,
+        priority: customer_waiting(),
         declined: declined.iter().copied().collect(),
     }
 }
@@ -1139,7 +1184,7 @@ fn queues_and_events_change_the_hash() {
 
     let event = |sim: &SimWorld| SimEvent {
         kind: EventKind::CustomerWaiting,
-        priority: CUSTOMER_WAITING_PRIORITY,
+        priority: customer_waiting(),
         raised_at: sim.now(),
         object: COUNTER,
         interaction: HANDOVER.into(),
@@ -1266,7 +1311,7 @@ fn inbox_and_marker_contents_change_the_hash() {
         let mut sim = setup(&reg, 2);
         let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
         off_duty(&mut sim, baker);
-        let e = event(&sim, CUSTOMER_WAITING_PRIORITY, COUNTER);
+        let e = event(&sim, customer_waiting(), COUNTER);
         sim.world_mut()
             .entity_mut(baker)
             .insert((Inbox(vec![e]), marker(BAKE, OVEN)));
@@ -1287,14 +1332,14 @@ fn inbox_and_marker_contents_change_the_hash() {
         (
             "anderes Objekt",
             Box::new(|sim, baker| {
-                let e = event(sim, CUSTOMER_WAITING_PRIORITY, FLOOR_SPOT);
+                let e = event(sim, customer_waiting(), FLOOR_SPOT);
                 sim.world_mut().entity_mut(baker).insert(Inbox(vec![e]));
             }),
         ),
         (
             "zweites Ereignis",
             Box::new(|sim, baker| {
-                let mut inbox = Inbox(vec![event(sim, CUSTOMER_WAITING_PRIORITY, COUNTER)]);
+                let mut inbox = Inbox(vec![event(sim, customer_waiting(), COUNTER)]);
                 inbox.insert(event(sim, 30, FLOOR_SPOT));
                 sim.world_mut().entity_mut(baker).insert(inbox);
             }),

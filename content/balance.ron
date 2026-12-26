@@ -1,20 +1,21 @@
 // Balancing-Profil (Projektplan, „Balancing-Ziele (Startwerte)“;
 // Entscheidungsnotiz 0019). Gelesen über `city_content` (`BalanceDef`).
 //
-// Jedes Issue ergänzt hier einen eigenen Abschnitt (z. B. Außentemperatur in
-// 2.7, Verschleiß und Handwerker in 2.8, Miete in 2.9); bestehende Abschnitte
-// bleiben unverändert. Fehlende Abschnitte und Felder bekommen Standardwerte.
+// Regeln für neue Werte: Die Einheit steht am Feldnamen oder im Kommentar. Jeder
+// Wert bekommt eine Bereichsprüfung (`findings()` des Abschnitts); `--validate`
+// meldet Werte außerhalb mit Pfad und Bereich. Fehlende Abschnitte und Felder
+// bekommen Standardwerte, ein unbekannter Feldname ist ein Fehler.
 //
 // Geld: Beträge in ganzen Cent (z. B. 50_000 = 500,00 €). Prozentbeträge
 // (Säumnisgebühr, Mietminderung) werden kaufmännisch auf den Cent gerundet
 // (ab einem halben Cent vom Nullpunkt weg; `Money::percent`).
 Balance(
-    // Abschnitt Geld (2.4): Konten, Sozialleistung, Lohntakt.
+    // Abschnitt Geld (Notiz 0019): Konten, Sozialleistung, Lohntakt.
     money: (
         // Startguthaben je Kontoart. Das Haushaltsguthaben deckt die erste
         // Woche bis zum ersten Zahltag (Grundbedarf eines Mitglieds plus
-        // Reserve); Betriebe zahlen davon die Löhne, bis sie Einnahmen haben
-        // (Einkäufe ab 2.3, Laufkundschaft ab 2.5).
+        // Reserve); Betriebe zahlen davon die Löhne, bis sie Einnahmen aus
+        // Einkäufen und Laufkundschaft haben.
         start_balance: (
             household: 50_000,  // 500,00 €
             business: 500_000,  // 5.000,00 €
@@ -26,18 +27,18 @@ Balance(
         social_benefit: (
             basic_need_per_member: 15_000,       // 150,00 € pro Woche
             income_threshold_per_member: 15_000, // 150,00 € pro Woche
-            // Wohnkostenanteil (2.9, Issue #55), nur mit Mietvertrag:
+            // Wohnkostenanteil (Notiz 0031), nur mit Mietvertrag:
             // Die Stadt übernimmt die Bruttomiete bis zu diesem Betrag je
             // Woche, gemindert um das Einkommen über dem Grundbedarf.
             housing_cap_per_household: 20_000,   // 200,00 €
         ),
         // Lohntakt: Zahltag ist Montag 08:00. Woche 1 heißt erster Zahltag an
-        // Tag 7; Tag 0 (auch ein Montag) deckt das Startguthaben.
+        // Tag 7; die Woche ab Tag 0 (auch ein Montag) deckt das Startguthaben.
         wages: (
             first_payment_week: 1,
         ),
     ),
-    // Abschnitt Raumklima (2.7, Notiz 0023). Das MVP spielt fest im
+    // Abschnitt Raumklima (Notiz 0023). Das MVP spielt fest im
     // Spätherbst; die Jahreszeit des Kalenders wird nicht gelesen.
     // Raten sind Anteile der Temperaturdifferenz pro Spielstunde; die
     // Simulation nimmt alle 5 Spielminuten ein Zwölftel davon.
@@ -52,14 +53,15 @@ Balance(
             8.0, 8.6, 8.8, 8.5, 7.8, 6.9, //  12–17 Uhr
             6.1, 5.5, 5.0, 4.7, 4.4, 4.2, //  18–23 Uhr
         ],
-        // Laufende Heizung: Annäherung an `target_temp` des Heizkörpers
-        // (von 14 °C auf 20 °C in knapp zwei Stunden).
+        // Laufende Heizung, Anteil je Spielstunde: Annäherung an `target_temp`
+        // des Heizkörpers (von 14 °C auf 20 °C in knapp zwei Stunden).
         heating_rate_per_hour: 1.0,
-        // Wärmeverlust ohne Heizung, wenn Gebäude oder Raum nichts anderes
-        // angeben. Kalibriert auf den Projektplan („über Nacht von 20 °C auf
-        // 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
+        // Wärmeverlust ohne Heizung, Anteil je Spielstunde, wenn Gebäude oder
+        // Raum nichts anderes angeben. Kalibriert auf den Projektplan („über
+        // Nacht von 20 °C auf 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
         heat_loss_per_hour: 0.055,
-        // Komfort-Abbau in Innenräumen: unter 16 °C stark, unter 18 °C leicht.
+        // Zusätzlicher Komfort-Abbau in Innenräumen, in Bedürfnispunkten je
+        // Spielstunde: unter `cold_below` (°C) stark, unter `cool_below` leicht.
         // Die Erkältung hat eigene Schwellen (`status_effects.ron`), heute mit
         // denselben Zahlen.
         comfort: (
@@ -69,7 +71,7 @@ Balance(
             cool_decay_per_hour: 1.5,
         ),
     ),
-    // Abschnitt Warteschlangen (2.2, Issue #48). Alle Werte in Spielminuten.
+    // Abschnitt Warteschlangen (Notiz 0024). Zeiten in Spielminuten.
     queues: (
         // Ungeduldsgrenze beim Einreihen: Grundwert mal Faktor aus
         // Persönlichkeit (gewissenhaft länger, aktiv kürzer) und Dringlichkeit
@@ -80,14 +82,20 @@ Balance(
         // Höchste Wartezeit am Slot einer Mehrpersonen-Interaktion auf die
         // übrigen Akteure (z. B. Personal an der Theke).
         partner_wait_minutes: 10,
+        // Faktor der Ungeduldsgrenze als Anteile: Ganz Gewissenhafte warten so
+        // viel länger, ganz Aktive so viel kürzer; bei größter Dringlichkeit
+        // des beworbenen Bedürfnisses noch einmal so viel länger. Die ersten
+        // beiden zusammen höchstens 1.
+        patience_conscientiousness: 0.3,
+        patience_activity: 0.3,
+        patience_urgency: 0.5,
     ),
-    // Abschnitt Waren (2.3, Issue #49, Notiz 0025). Seit Issue #51 leer:
-    // Bestand kommt aus Startbestand, Lieferung und Backen; eine leere
-    // Auslage ist ausverkauft.
+    // Abschnitt Waren (Notiz 0025), seit Notiz 0026 leer: Bestand kommt aus
+    // Startbestand, Lieferung und Backen; eine leere Auslage ist ausverkauft.
     goods: (),
-    // Abschnitt Betriebe (2.5, Issue #51). Alle Zeiten in Spielminuten.
+    // Abschnitt Betriebe (Notiz 0026). Alle Zeiten in Spielminuten.
     businesses: (
-        // Letzter Einlass vor Ladenschluss (Randfall-Regel 1).
+        // Letzter Einlass so lange vor Ladenschluss.
         last_entry_minutes: 15,
         // Beginnt der erste Dienst höchstens so spät nach der Öffnungszeit,
         // öffnet das Kundenfenster schon mit der Öffnungszeit.
@@ -95,7 +103,7 @@ Balance(
         // Gehaltenes Personal gilt so lange über jetzt hinaus als im Dienst;
         // erneuert alle 5 Minuten, solange Kundschaft im Laden ist.
         hold_minutes: 10,
-        // Laufkundschaft je Betriebstyp (O2): fester Zufluss je Öffnungstag
+        // Laufkundschaft je Betriebstyp: fester Zufluss je Öffnungstag
         // (Cent) und pauschaler Abgang (Stück je Ware, höchstens der
         // Bestand), beides um 23:00. Der Wochensaldo ohne die Marge der
         // Bewohner ist nicht negativ (Test `walk_in_covers_wages_and_goods`).
@@ -103,12 +111,12 @@ Balance(
             "bakery": (daily_cents: 26_000, units: { "bread": 30, "breakfast": 15 }),
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
         },
-        // Getränke der Laufkundschaft (Issue #79, Notiz 0046), Stück zu jeder
+        // Getränke der Laufkundschaft (Notiz 0046), Stück zu jeder
         // vollen Stunde mit offenem Kundenfenster. Bei zehn Stunden 50 am Tag,
         // davon rund 46 im Viertel getrunken; dort bleibt das Leergut. Dazu an
-        // drei von zehn Tagen ein leerer Kasten. Gewichte je Außenort nach
-        // seiner Art, die Haltestelle vor allen anderen.
-        // Vorläufig, Frage an Peter.
+        // drei von zehn Tagen ein leerer Kasten (beide Anteile in Promille).
+        // Gewichte je Außenort nach seiner Art, die Haltestelle vor allen
+        // anderen. Vorläufig, Frage an Peter.
         walk_in_drinks: {
             "kiosk": (
                 per_hour: { "beer": 2, "lemonade": 2, "water": 1 },
@@ -118,28 +126,27 @@ Balance(
             ),
         },
     ),
-    // Abschnitt Haushalt (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
+    // Abschnitt Haushalt (Notiz 0027): Vorrat, Haushaltsaufgaben, Tafel.
     // Portionen sind Stück der Zutat; Zeiten in Spielminuten.
     household: (
         // Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
-        // nichts anderes sagen (O9: Messung entscheidet). 6 statt 4: Mit 4
-        // reichte der Vorrat von Haushalten, die nur samstags einkaufen
-        // können (Verkäufer und Pendler, `b_flat_6`), nicht bis zum ersten
-        // Samstag (Messung zu Commit 7 von #52, Seeds 1–36). Ohne Vorgabe
-        // aus Viertel oder Szenario mindestens das Ziel bis zum ersten
-        // Fenstertag (s1, #105, Notiz 0032).
+        // nichts anderes sagen. 6 statt 4: Mit 4 reichte der Vorrat von
+        // Haushalten, die nur samstags einkaufen können (Verkäufer und
+        // Pendler, `b_flat_6`), nicht bis zum ersten Samstag (gemessen, Seeds
+        // 1–36). Ohne Vorgabe aus Viertel oder Szenario mindestens das Ziel
+        // bis zum ersten Fenstertag (Notiz 0032).
         start_pantry_per_member: 6,
         // Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
         // Hunger sinkt rund 6 je Stunde, Kochen bringt 65, also rund 2,2
-        // Portionen am Tag, wenn nur gekocht wird (O16).
+        // Portionen am Tag, wenn nur gekocht wird.
         daily_portions_per_member: 3,
         // Auslöser bei verlängerter Deckung bis zum nächsten Fenstertag
-        // (#105, Entwurf 2.5): Portionen je Mitglied und Tag für die Tage
-        // über die nächste Öffnung hinaus. Gemessen (Sonde #105, 45 Läufe)
+        // (Notiz 0032): Portionen je Mitglied und Tag für die Tage über die
+        // nächste Öffnung hinaus. Gemessen (45 Läufe)
         // kochen Haushalte, in denen alle arbeiten, über eine Woche 0,8–0,9
         // Portionen je Mitglied und Tag (p90 der Zwei-Wochen-Mittel 1,0).
         extended_daily_portions_per_member: 1,
-        // Reserve über den Auslöser hinaus, je Mitglied.
+        // Reserve über den Auslöser hinaus, Portionen je Mitglied.
         reserve_per_member: 2,
         // Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden
         // kann (Haushalt nur mit offener Aufgabe).
@@ -164,23 +171,33 @@ Balance(
         reassign_slack_minutes: 60,
         // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
         start_margin_minutes: 10,
-        // Wiedervorlage (#105, E11): Eine untätige Zuständige, die ihre
+        // Wiedervorlage (Notiz 0032): Eine untätige Zuständige, die ihre
         // zugewiesene Aufgabe jetzt nehmen dürfte, entscheidet spätestens
         // nach so vielen Minuten neu statt nach 10–60 min. Wird eine
         // reservierte Auslage frei oder kommt die Lieferung, weckt sie sonst
-        // nichts (Diagnose #105: verpasste Samstagsfristen 323 → 98 von rund
+        // nichts (gemessen: verpasste Samstagsfristen 323 → 98 von rund
         // 2 300 in 45 Läufen).
         assigned_idle_recheck_minutes: 5,
         // Tafel: berechtigt, wenn die Haushaltskasse unter Schwelle ×
-        // Mitglieder liegt (O2: 50,00 € je Mitglied).
-        food_bank_threshold_per_member: 5_000,
+        // Mitglieder liegt.
+        food_bank_threshold_per_member: 5_000,  // 50,00 €
+        // Vorlauf für den Weg: So viele Minuten vor Beginn ihres Fensters darf
+        // die Zuständige los, und dann weckt sie der Weckruf. Vielfaches von 5.
+        lead_minutes: 30,
+        // Eine offene Aufgabe entsteht nur, wenn bis zur letzten Startzeit
+        // noch so viele Minuten bleiben. Vielfaches von 5.
+        min_remaining_minutes: 30,
+        // Dringlichkeit (0 bis 1) der Aufgabe zu Beginn ihres Fensters; bis zur
+        // Frist steigt sie auf 1. Mit diesem festen Wert zählen auch Vorräte
+        // einräumen, Leergut wegbringen, Aufheben und Handlungen, zu denen ein
+        // Ereignis ruft.
+        base_urgency: 0.5,
     ),
-    // Abschnitt Instandhaltung (2.8, Issue #54, Notiz 0028): Eigentümer-
-    // Politik, Handwerksbetrieb, Reparaturen. Zeiten in Spielminuten,
-    // Beträge in Cent.
+    // Abschnitt Instandhaltung (Notiz 0028): Eigentümer-Politik,
+    // Handwerksbetrieb, Reparaturen. Zeiten in Spielminuten, Beträge in Cent.
     maintenance: (
-        // Eigentümer-Politik: Reaktionszeit ab Meldung; `None` = nie
-        // (#56 „Vernachlässigter Mangel“).
+        // Eigentümer-Politik: Reaktionszeit ab Meldung in Spielminuten;
+        // `None` = nie (vernachlässigter Mangel).
         policies: {
             "gewissenhaft": (reaction_minutes: Some(120)),
             "normal": (reaction_minutes: Some(480)),
@@ -188,18 +205,19 @@ Balance(
             "nie": (reaction_minutes: None),
         },
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
-        // `default_policy`. Haus C ist die „Bruchbude“ (O3).
+        // `default_policy`. Haus C ist die „Bruchbude“.
         owners: {
             "landlord_a": "gewissenhaft",
             "landlord_b": "normal",
             "landlord_c": "sparsam",
         },
         default_policy: "normal",
-        // Handwerksbetrieb (O4: Festpreis bei der Vergabe).
+        // Handwerksbetrieb. Der Preis steht bei der Vergabe fest: Anfahrt, dazu
+        // Arbeitszeit und Material.
         craft: (
             role: "craftsman",
-            call_out_fee: 3_500,
-            labor_per_hour: 4_800,
+            call_out_fee: 3_500,    // Anfahrt je Auftrag: 35,00 €
+            labor_per_hour: 4_800,  // Arbeitszeit je Spielstunde: 48,00 €
             // Fester Aufschlag je Auftrag für Vorbereiten, Abschluss und
             // Wege, in der Wartezeit-Schätzung (nicht im Preis).
             overhead_minutes: 60,
@@ -220,20 +238,22 @@ Balance(
             "stove": (labor_minutes: 60, part: "spare_parts"),
             "bed": (labor_minutes: 40, part: "spare_parts"),
         },
-        // Behobene Defekte so lange behalten (Mietminderung, Zufriedenheit).
+        // Behobene Defekte so viele Spieltage behalten; Mietminderung und
+        // Zufriedenheit rechnen damit.
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
     ),
-    // Abschnitt Gegenstände in der Welt (Issue #79).
+    // Abschnitt Gegenstände in der Welt (Notiz 0046).
     items: (
-        // Volumen der Tasche; mit Rollen-Ausrüstung (`gear_bag`) größer.
+        // Volumen der Tasche in Einheiten (kleines Stück 1, mittleres 2); mit
+        // Rollen-Ausrüstung (`gear_bag`) größer.
         bag_volume: 6,
         bag_volume_gear: 20,
         // Räumfrist loser Gegenstände in Spieltagen.
         clear_after_days: 3,
-        // Obergrenzen loser Gegenstände: je öffentlichem Raum, je privatem
-        // Raum, in allen öffentlichen Räumen zusammen.
+        // Obergrenzen loser Gegenstände in Stück: je öffentlichem Raum, je
+        // privatem Raum, in allen öffentlichen Räumen zusammen.
         max_loose_public_room: 40,
         max_loose_private_room: 100,
         max_loose_public_total: 400,
@@ -252,44 +272,44 @@ Balance(
         collector_last_call_minutes: 30,
         collector_idle_recheck_minutes: 10,
     ),
-    // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
+    // Abschnitt Miete (Notiz 0031): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
     // Viertel nimmt diese Kaltmiete statt des Grundpreises.
     rent: (
         cold_cents_per_sqm: 150,       // je m² und Woche: 96 m² → 144,00 €
         utilities_cents_per_sqm: 25,   // 96 m² → 24,00 €
-        deposit_weeks: 2,              // Kaltmieten: 288,00 €
-        keep_per_member: 15_000,       // bleibt bei der Abbuchung in der Kasse
-        late_fee_percent: 5,           // vom überfälligen Rückstand, einmal je Vorgang
-        reminder_after_days: 1,        // ab der Fälligkeit
-        second_reminder_after_days: 7,
-        termination_after_days: 14,
-        eviction_after_days: 7,        // ab der Kündigung
+        deposit_weeks: 2,              // Kaution in Wochen-Kaltmieten: 288,00 €
+        keep_per_member: 15_000,       // 150,00 € bleiben bei der Abbuchung in der Kasse
+        late_fee_percent: 5,           // Prozent vom überfälligen Rückstand, einmal je Vorgang
+        reminder_after_days: 1,        // Mahnung, Tage ab der Fälligkeit
+        second_reminder_after_days: 7, // zweite Mahnung, ab der Fälligkeit
+        termination_after_days: 14,    // Kündigung, ab der Fälligkeit
+        eviction_after_days: 7,        // Räumung, Tage ab der Kündigung
     ),
-    // Abschnitt Mietminderung (2.10, Issue #56, Notiz 0047): Pflichtobjekte
+    // Abschnitt Mietminderung (Notiz 0047): Pflichtobjekte
     // über das Tag des Objekttyps, Satz in Prozent der Kaltmiete. Dieselbe
     // Liste gilt für die Zufriedenheit. Das Bett zählt nicht dazu.
     rent_reduction: (
         required: { "heating": 40, "water": 20, "cooking": 20 },
-        from_day: 3,                   // Meldetag = Tag 1
+        from_day: 3,                   // gilt ab diesem Tag; der Meldetag ist Tag 1
     ),
-    // Abschnitt Zufriedenheit der Mieter (2.10, Issue #56, Notiz 0047),
-    // Punkte von 0 bis 100.
+    // Abschnitt Zufriedenheit der Mieter (Notiz 0047), Punkte von 0 bis 100.
+    // Die Gewichte zählen im Verhältnis zueinander.
     satisfaction: (
-        start: 80,
+        start: 80,                     // Punkte bei neuem Mietvertrag
         weight_objects: 50,            // Pflichtobjekte funktionieren
         weight_temperature: 20,        // Wachzeit in kühlen Räumen
         weight_reaction: 20,           // Reaktionszeit auf Mängel
-        max_drop_per_day: 12,
-        max_rise_per_day: 6,
-        cool_free_minutes: 60,         // je Kopf und Tag wach unter 18 °C: ohne Abzug
-        cool_full_minutes: 120,        // ab hier voller Abzug
-        reaction_free_days: 1,
-        reaction_zero_days: 7,
-        reaction_memory_days: 7,       // so lange zählt ein behobener Mangel mit
-        notice_below: 25,
-        notice_after_days: 7,          // Tage in Folge unter der Grenze
-        notice_period_days: 7,
+        max_drop_per_day: 12,          // höchstens so viele Punkte Verlust am Tag
+        max_rise_per_day: 6,           // höchstens so viele Punkte Gewinn am Tag
+        cool_free_minutes: 60,         // Minuten je Kopf und Tag wach unter 18 °C: ohne Abzug
+        cool_full_minutes: 120,        // ab so vielen Minuten voller Abzug
+        reaction_free_days: 1,         // Reaktionszeit in Tagen ohne Abzug
+        reaction_zero_days: 7,         // ab so vielen Tagen voller Abzug
+        reaction_memory_days: 7,       // so viele Tage zählt ein behobener Mangel mit
+        notice_below: 25,              // unter so vielen Punkten ist ein Tag unzufrieden
+        notice_after_days: 7,          // Kündigung nach so vielen solchen Tagen in Folge
+        notice_period_days: 7,         // Kündigungsfrist des Haushalts in Tagen
     ),
     // Abschnitt Spieler (Notiz 0050): Startausstattung. Wirkt nur in Läufen mit
     // Spieler (Szenario-Feld `player`).
@@ -297,13 +317,75 @@ Balance(
         // Etwa eine Wochenmiete und Lebensmittel für einige Tage. Vorläufig,
         // Frage an Peter: nachstellen, sobald die Miete feststeht.
         balance: 25_000,  // 250,00 €
-        // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
+        // Portionen im Kühlschrank der Spielerwohnung, knapp drei Tage.
         pantry: 6,
     ),
-    // Abschnitt Wahl (Issue #79): Gewichte der Alternativen eines
+    // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
+    // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis
+    // 100) bei voller Dringlichkeit und durchschnittlicher Persönlichkeit; der
+    // Score ist die Summe aus Gewinn, Zuschlägen und Abzügen.
+    decision: (
+        // Abzug in Punkten je Spielminute Weg.
+        route_cost_per_minute: 0.2,
+        // Abzug in Punkten, wenn der Preis die ganze Haushaltskasse kostet;
+        // sonst anteilig.
+        money_cost_points: 40.0,
+        // Einfluss der Sparsamkeit auf den Geldabzug, als Anteil: 0,5 heißt
+        // halber Abzug beim Verschwender, anderthalbfacher beim Sparsamen.
+        money_cost_thrift: 0.5,
+        // Höchster Geldabzug in Punkten beim Einkauf für den Haushalt: Er soll
+        // nicht an der Sparsamkeit scheitern, solange die Kasse ihn trägt.
+        household_money_cost_cap: 10.0,
+        // Abzug in Punkten, wenn die Handlung nicht zum Planblock passt, je
+        // Härte des Blocks. Hart ist mindestens weich, weich mindestens offen.
+        plan_penalty_hard: 60.0,
+        plan_penalty_soft: 20.0,
+        plan_penalty_open: 5.0,
+        // Zuschlag in Punkten für Körperpflege in der Morgenroutine, auch ohne
+        // spürbares Bedürfnis (Notiz 0022).
+        plan_bonus_morning: 20.0,
+        // Er gilt nur, solange noch dieser Anteil des beworbenen Gewinns
+        // möglich ist. Wer geduscht hat, duscht nicht gleich noch einmal.
+        morning_min_gain_share: 0.15,
+        // In der Stunde vor dem Aufbruch zur Schicht hat ein Bedürfnis unter
+        // diesem Wert (0 bis 100) Vorrang (Notiz 0053). In der Schicht gibt es
+        // dafür oft keine Gelegenheit. Vorläufig, Frage an Peter.
+        pre_shift_floor: 30.0,
+        // So viele Bedürfnispunkte muss die Handlung dafür bringen: Mahlzeit,
+        // Dusche, Wasser und Toilette, nicht aber Händewaschen (15).
+        pre_shift_min_gain: 30.0,
+        // Gewählt wird unter den besten drei; wer weniger als diesen Anteil
+        // des besten Scores hat, fällt heraus.
+        min_share_of_best: 0.5,
+        // Zuschlag oder Abzug in Punkten für Vorlieben bei voller Ausprägung:
+        // Sparsame kochen lieber, als einzukaufen.
+        preference_points: 5.0,
+        // Hauptbedürfnis einer Handlung ist, was mindestens diesen Anteil
+        // ihres größten beworbenen Gewinns bringt (Notiz 0017).
+        primary_need_share: 0.5,
+        // Anlass: Ein Hauptbedürfnis muss mindestens so dringend sein (0 bis
+        // 1), sonst steht die Handlung nicht zur Wahl (Notiz 0017).
+        min_occasion_urgency: 0.1,
+        // Pflichtdruck zur Schicht: Dringlichkeit (0 bis 1) beim Aufbruch und
+        // zu Schichtbeginn. So viele Spielminuten nach Schichtbeginn hat sie
+        // den vollen Wert 1.
+        duty_ramp_start: 0.5,
+        duty_ramp_minutes: 30,
+        // Spielminuten, in denen ein Bewohner einen abgebrochenen Task nicht
+        // noch einmal wählt.
+        abort_cooldown_minutes: 120,
+        // Priorität von „Kunde wartet“ (1 bis 100). Der Ruf unterbricht nur
+        // Handlungen mit kleinerem `interruptible: Priority(n)`: Backen hat
+        // 40, die Arbeit an der Theke 60 (`interactions.ron`).
+        customer_waiting_priority: 80,
+        // Zuschlag je Prioritätspunkt für die gerufene Handlung; mit 80 also
+        // 160 Punkte, mehr als jede andere Pflicht bringt.
+        event_points_per_priority: 2.0,
+    ),
+    // Abschnitt Wahl (Notiz 0046): Gewichte der Alternativen eines
     // `WeightedOf`-Schritts, je Regel eine Zeile je Alternative in derselben
     // Reihenfolge. Gewicht = max(0, base + thrift * Sparsamkeit
-    // + conscientiousness * Gewissenhaftigkeit).
+    // + conscientiousness * Gewissenhaftigkeit), beide Eigenschaften −1 bis 1.
     choices: {
         // Getränk am Kiosk: Bier, Limonade, Wasser.
         "drink": [(base: 30), (base: 40), (base: 30)],

@@ -51,9 +51,10 @@ Die Kandidatentabellen im `DecisionLog` zeigen jeweils die Ursache.
 - **Anlass.** Die Aktionswahl bietet eine Interaktion nur an, wenn eines
   ihrer Hauptbedürfnisse spürbar ist.
   - Hauptbedürfnisse sind die bewerteten Bedürfnisse, deren beworbener Gewinn
-    mindestens halb so groß ist wie der größte (`PRIMARY_NEED_SHARE` = 0,5).
+    mindestens halb so groß ist wie der größte (`primary_need_share` = 0,5).
   - Spürbar heißt: Dringlichkeit laut Kurve aus `needs.ron` mindestens
-    `MIN_OCCASION_URGENCY` = 0,1.
+    `min_occasion_urgency` = 0,1. Beide Werte stehen seit Notiz 0048 in
+    `balance.ron`, Abschnitt `decision`.
   - Nebengewinne wie `social` und `thirst` beim Frühstück oder `comfort` bei
     Schlaf, Fernsehen und Dusche ordnen die Kandidaten weiter, geben aber
     keinen Anlass. Dasselbe gilt für Vorlieben.

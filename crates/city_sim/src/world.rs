@@ -139,6 +139,7 @@ impl SimWorld {
         world.insert_resource(Joints::default());
         world.insert_resource(Calls::default());
         world.insert_resource(QueueRules::from_registry(registry));
+        world.insert_resource(crate::ai::DecisionRules::from_registry(registry));
         world.insert_resource(Households::default());
         world.insert_resource(Ledger::default());
         world.insert_resource(Bookings::default());

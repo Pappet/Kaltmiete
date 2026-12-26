@@ -312,6 +312,9 @@ pub(crate) mod tests {
             label: "Peter · Duschen".into(),
             state: VisualState::Interacting,
             asleep: false,
+            gender: None,
+            action: None,
+            walked: None,
         }
     }
 

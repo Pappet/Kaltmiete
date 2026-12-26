@@ -1243,4 +1243,13 @@ fn patience_grows_with_urgency_and_is_clamped() {
         ..calm
     };
     assert_eq!(minutes(&restless, &hunger(100.0), &eat, &short), 2.0);
+
+    // Issue #58: Jeder Faktor kommt aus `balance.ron` und wirkt an seiner Stelle.
+    let mut own = rules.clone();
+    own.0.patience_conscientiousness = 0.25;
+    own.0.patience_activity = 0.125;
+    own.0.patience_urgency = 1.0;
+    assert_eq!(minutes(&careful, &hunger(100.0), &eat, &own), 10.0);
+    assert_eq!(minutes(&restless, &hunger(100.0), &eat, &own), 7.0);
+    assert_eq!(minutes(&calm, &hunger(0.0), &eat, &own), 16.0);
 }

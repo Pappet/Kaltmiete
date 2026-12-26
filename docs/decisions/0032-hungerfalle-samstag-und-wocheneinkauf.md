@@ -162,8 +162,8 @@ entschieden (Entwurf Abschnitt 14, 2026-12-17):
   noch die Neuverteilung (`best_candidate` in `reassign`).
 - Findet `reassign` kein anderes Mitglied mit Fenster, wird die Aufgabe
   offen. Das gilt, solange bis zur letzten Startzeit mindestens
-  `MIN_REMAINING_MINUTES` bleiben, auch wenn alle Mitglieder
-  ausgeschlossen sind. `someone_left` entfällt.
+  `min_remaining_minutes` (Notiz 0048, `household`) bleiben, auch wenn
+  alle Mitglieder ausgeschlossen sind. `someone_left` entfällt.
 - `may_take` und `wake_for` übergehen den Ausschluss bei offener Aufgabe.
 - Das setzt den Gedanken aus 0027 fort (Frist prüft zuerst die
   Erreichbarkeit): Der Ausschluss soll einen Haushalt nicht um den Einkauf

@@ -7,8 +7,8 @@ use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
 use crate::test_support::{
-    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, credit, drain_household, place,
-    set_needs,
+    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, abort_cooldown, credit, drain_household,
+    place, set_needs,
 };
 use crate::test_support::{
     household_members, household_registry, household_registry_with_food_bank, household_world,
@@ -383,15 +383,16 @@ fn unemployed_household_gets_assignment() {
     assert_eq!(c.counters.assigned[&HouseholdKind::Groceries], 1);
     assert!(c.counters.opened.is_empty());
     // `may_take`: nur die Zuständige, und erst 30 Minuten vor dem Fenster.
-    let early = SimTime(from.ticks() - u64::from(LEAD_MINUTES) * SimTime::TICKS_PER_MINUTE - 1);
-    assert!(!c.may_take(hh, HouseholdKind::Groceries, agent, early));
-    assert!(c.may_take(hh, HouseholdKind::Groceries, agent, from));
+    let early =
+        SimTime(from.ticks() - u64::from(bal().lead_minutes) * SimTime::TICKS_PER_MINUTE - 1);
+    assert!(!c.may_take(&bal(), hh, HouseholdKind::Groceries, agent, early));
+    assert!(c.may_take(&bal(), hh, HouseholdKind::Groceries, agent, from));
     for other in members.iter().filter(|&&m| m != agent) {
-        assert!(!c.may_take(hh, HouseholdKind::Groceries, *other, from));
+        assert!(!c.may_take(&bal(), hh, HouseholdKind::Groceries, *other, from));
     }
     // Die Rampe der Dringlichkeit endet an der Frist.
-    let u_from = c.urgency(hh, from).unwrap();
-    let u_end = c.urgency(hh, deadline).unwrap();
+    let u_from = c.urgency(&bal(), hh, from).unwrap();
+    let u_end = c.urgency(&bal(), hh, deadline).unwrap();
     assert!((0.5..1.0).contains(&u_from) && (u_end - 1.0).abs() < 1e-6);
 }
 
@@ -433,9 +434,15 @@ fn shift_workers_only_get_open_chore_and_expire() {
     assert_eq!(c.counters.opened[&HouseholdKind::Groceries], 1);
     // Offen darf jeder (nicht Ausgeschlossene) übernehmen.
     for m in &members {
-        assert!(c.may_take(hh, HouseholdKind::Groceries, *m, SimTime(until.ticks() - 1)));
+        assert!(c.may_take(
+            &bal(),
+            hh,
+            HouseholdKind::Groceries,
+            *m,
+            SimTime(until.ticks() - 1)
+        ));
     }
-    assert!(c.urgency(hh, until).is_some());
+    assert!(c.urgency(&bal(), hh, until).is_some());
     // Niemand kauft (die Verkäufer stehen bis Ladenschluss an der Theke):
     // Verfall zur letzten Startzeit, danach kein spontaner Bedarf mehr für
     // die Art.
@@ -853,7 +860,7 @@ fn three_members_empty_pantry_exactly_one_shops() {
             seen_in_progress |= matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. }));
             for &m in members.iter().filter(|&&m| m != buyer) {
                 assert!(
-                    !chores(&sim).may_take(hh, HouseholdKind::Groceries, m, sim.now()),
+                    !chores(&sim).may_take(&bal(), hh, HouseholdKind::Groceries, m, sim.now()),
                     "{m:?} darf den Einkauf nehmen: {:?}",
                     status(&sim, hh)
                 );
@@ -927,7 +934,174 @@ fn three_members_empty_pantry_exactly_one_shops() {
     assert!((term.weight - (1.0 + 0.4 * c)).abs() < 1e-6);
     assert!((0.5..=1.0).contains(&term.urgency), "{term:?}");
     assert!((term.gain - 40.0).abs() < 1e-6);
-    assert!(chosen.money_cost <= crate::ai::HOUSEHOLD_MONEY_COST_CAP);
+    let cap = city_content::DecisionBalance::default().household_money_cost_cap;
+    assert!(0.0 < chosen.money_cost && chosen.money_cost <= cap);
+}
+
+/// Issue #58: Die Obergrenze der Geldkosten kommt aus `balance.ron`.
+#[test]
+fn household_money_cost_is_capped_by_the_balance() {
+    let mut reg = household_registry(&["unemployed"], 30);
+    reg.balance.decision.household_money_cost_cap = 0.25;
+    let mut sim = household_world(&reg, 3);
+    let (hh, _) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let buyer = assignee(&sim, hh);
+    sim.run_until(SimTime::at(0, 4, 5), true);
+    let now = sim.now();
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Open {
+            until: SimTime::at(0, 18, 0),
+        },
+    );
+    sim.world_mut().resource_mut::<Clock>().now = SimTime::at(0, 12, 0);
+    let candidates = crate::ai::candidates_for_test(sim.world(), buyer);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    let shop = candidates.iter().find(|c| c.task_id == GROCERIES_TASK);
+    assert_eq!(shop.expect("Einkauf im Angebot").money_cost, 0.25);
+}
+
+/// Issue #58: Vorlauf und Anfang der Rampe kommen aus `balance.ron`.
+#[test]
+fn lead_and_base_urgency_come_from_the_balance() {
+    let mut reg = household_registry(&["unemployed"], 30);
+    let balance = &mut reg.balance.household;
+    (balance.lead_minutes, balance.base_urgency) = (45, 0.25);
+    let balance = *balance;
+    let mut sim = household_world(&reg, 3);
+    let (hh, _) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let agent = assignee(&sim, hh);
+    let (from, deadline) = (SimTime::at(0, 9, 0), SimTime::at(0, 11, 0));
+    let assigned = ChoreStatus::Assigned {
+        agent,
+        from,
+        deadline,
+    };
+    set_status(&mut sim, hh, assigned);
+
+    let c = chores(&sim);
+    let urgency = |h, m| c.urgency(&balance, hh, SimTime::at(0, h, m));
+    assert_eq!(urgency(9, 0), Some(0.25));
+    assert_eq!(urgency(10, 0), Some(0.625));
+    assert_eq!(urgency(11, 0), Some(1.0));
+    let lead = SimTime::at(0, 8, 15);
+    let may = |at| c.may_take(&balance, hh, HouseholdKind::Groceries, agent, at);
+    assert!(may(lead) && !may(SimTime(lead.ticks() - 1)));
+
+    // Auch der Weckruf vor dem Fenster richtet sich nach dem Vorlauf.
+    let home = place(&sim, "apt_1_living");
+    sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0));
+    sim.run_until(lead + 1, true);
+    let next_wake = |sim: &SimWorld| {
+        let lod = sim.world().get::<SimLod>(entity(sim, agent)).unwrap();
+        lod.next_wake
+    };
+    assert_eq!(next_wake(&sim), lead + 1);
+
+    // Ebenso der Weckruf beim Zuweisen, für ein Fenster am Nachmittag.
+    let later = ChoreStatus::Assigned {
+        agent,
+        from: SimTime::at(0, 14, 0),
+        deadline: SimTime::at(0, 16, 0),
+    };
+    set_status(&mut sim, hh, later);
+    assert!(sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0)));
+    let now = sim.now();
+    wake_for(sim.world_mut(), hh, now);
+    assert_eq!(next_wake(&sim), SimTime::at(0, 13, 15));
+}
+
+/// Issue #58: Wie viel Zeit bis zur letzten Startzeit für eine offene Aufgabe
+/// bleiben muss, kommt aus `balance.ron`; der Vorlauf ändert daran nichts.
+#[test]
+fn min_remaining_minutes_come_from_the_balance() {
+    let opened = |min_remaining: u16| {
+        let mut reg = household_registry(&["unemployed"], 30);
+        let balance = &mut reg.balance.household;
+        (balance.lead_minutes, balance.min_remaining_minutes) = (0, min_remaining);
+        let mut sim = household_world(&reg, 2);
+        let (hh, _) = household_members(&sim);
+        run_to_distribution(&mut sim, 0);
+        let agent = assignee(&sim, hh);
+        let home = place(&sim, "apt_1_living");
+        assert!(sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0)));
+        // Die Zuständige verpasst ihre Frist 45 Minuten vor der letzten Startzeit.
+        let last = last_groceries_start(&sim, 0);
+        let deadline = SimTime(last.ticks() - 45 * SimTime::TICKS_PER_MINUTE);
+        let assigned = ChoreStatus::Assigned {
+            agent,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        };
+        set_status(&mut sim, hh, assigned);
+        sim.run_until(deadline + 1, true);
+        matches!(status(&sim, hh), Some(ChoreStatus::Open { .. }))
+    };
+    assert!(opened(45));
+    assert!(!opened(50));
+}
+
+/// Issue #58: Dieselbe Mindestzeit gilt, wenn der Vorrat tagsüber ausgeht und eine
+/// spontane Aufgabe entstünde.
+#[test]
+fn min_remaining_minutes_limit_spontaneous_chores() {
+    let opened = |min_remaining: u16| {
+        let mut reg = household_registry(&["unemployed"], 30);
+        let balance = &mut reg.balance.household;
+        (balance.lead_minutes, balance.min_remaining_minutes) = (0, min_remaining);
+        let mut sim = household_world(&reg, 2);
+        let (hh, _) = household_members(&sim);
+        run_to_distribution(&mut sim, 0);
+        // Der Vorrat ist leer, die Aufgabe des Morgens gab es nicht.
+        assert_eq!(pantry_stock(sim.world(), hh), 0);
+        let mut chores = sim.world_mut().resource_mut::<HouseholdChores>();
+        let day = chores.days.get_mut(&hh).unwrap();
+        day.current = None;
+        assert!(day.tried.is_empty());
+        // 45 Minuten vor der letzten Startzeit.
+        let last = last_groceries_start(&sim, 0);
+        let now = SimTime(last.ticks() - 45 * SimTime::TICKS_PER_MINUTE);
+        open_on_demand(sim.world_mut(), now);
+        matches!(status(&sim, hh), Some(ChoreStatus::Open { until }) if until == last)
+    };
+    assert!(opened(45));
+    assert!(!opened(50));
+}
+
+/// Issue #58: Mit einem anderen Vorlauf (35 Minuten) ergibt der Ereignissprung
+/// denselben Zustand wie der volle Lauf.
+#[test]
+fn event_jump_equals_full_run_with_another_lead() {
+    let run = |lead_minutes: u16, fast: bool| {
+        let mut reg = household_registry(&["unemployed", "unemployed", "unemployed"], 3);
+        reg.balance.household.lead_minutes = lead_minutes;
+        let mut sim = household_world(&reg, 9);
+        [(0, 12), (1, 0), (1, 12), (2, 0)].map(|(day, h)| {
+            sim.run_until(SimTime::at(day, h, 0), fast);
+            sim.state_hash()
+        })
+    };
+    let fast = run(35, true);
+    assert_ne!(fast, run(30, true));
+    assert_eq!(fast, run(35, false));
+}
+
+/// Issue #58: Die Ladeprüfung erlaubt die Wiedervorlage bis zur längsten
+/// gezogenen Untätigkeit; `city_content` kennt die Konstante nicht.
+#[test]
+fn recheck_limit_matches_the_longest_idle_time() {
+    let longest = u16::try_from(crate::scheduler::IDLE_MINUTES.1).unwrap();
+    let findings = |minutes| {
+        let balance = HouseholdBalance {
+            assigned_idle_recheck_minutes: minutes,
+            ..bal()
+        };
+        balance.findings().len()
+    };
+    assert_eq!([longest, longest + 1].map(findings), [0, 1]);
 }
 
 /// Kriterium 2: Die Zuständige ist blockiert (geparkt, Fenster schon offen,
@@ -1268,7 +1442,7 @@ fn assignee_woken_before_window() {
         panic!("zugewiesen erwartet");
     };
     let e = entity(&sim, agent);
-    let lead = SimTime(from.ticks() - u64::from(LEAD_MINUTES) * SimTime::TICKS_PER_MINUTE);
+    let lead = SimTime(from.ticks() - u64::from(bal().lead_minutes) * SimTime::TICKS_PER_MINUTE);
     let busy = sim.world().get::<CurrentTask>(e).is_some()
         || sim
             .world()
@@ -1502,7 +1676,7 @@ fn missed_deadline_opens_chore_for_excluded_member() {
     let day = &c.days[&hh];
     assert!(day.excluded.contains(&only));
     assert!(!day.tried.contains(&HouseholdKind::Groceries));
-    assert!(c.may_take(hh, HouseholdKind::Groceries, only, deadline + 1));
+    assert!(c.may_take(&bal(), hh, HouseholdKind::Groceries, only, deadline + 1));
     assert_eq!(c.counters.opened[&HouseholdKind::Groceries], 1);
     assert!(c.counters.reassigned.is_empty());
     assert!(c.counters.expired.is_empty());
@@ -1598,8 +1772,8 @@ fn missed_deadline_still_reassigns_first() {
     };
     assert_eq!(agent, other);
     assert!(c.days[&hh].excluded.contains(&first));
-    assert!(!c.may_take(hh, HouseholdKind::Groceries, first, from));
-    assert!(c.may_take(hh, HouseholdKind::Groceries, other, from));
+    assert!(!c.may_take(&bal(), hh, HouseholdKind::Groceries, first, from));
+    assert!(c.may_take(&bal(), hh, HouseholdKind::Groceries, other, from));
     assert!(!c.counters.opened.contains_key(&HouseholdKind::Groceries));
     assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
 }
@@ -1642,8 +1816,8 @@ fn saturday_chore_stays_open_for_commuter_beside_working_shopkeeper() {
     assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
     assert!(c.days[&hh].excluded.contains(&free));
     assert!(!c.days[&hh].excluded.contains(&seller));
-    assert!(c.may_take(hh, HouseholdKind::Groceries, free, deadline + 1));
-    assert!(c.may_take(hh, HouseholdKind::Groceries, seller, deadline + 1));
+    assert!(c.may_take(&bal(), hh, HouseholdKind::Groceries, free, deadline + 1));
+    assert!(c.may_take(&bal(), hh, HouseholdKind::Groceries, seller, deadline + 1));
     sim.run_until(SimTime::at(5, 17, 0), true);
     assert!(
         matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == free),
@@ -1688,7 +1862,7 @@ fn reopened_chore_after_abort_respects_abort_penalty() {
             .is_some_and(|p| p.active(GROCERIES_TASK, aborted))
     );
     // In den zwei Stunden des Malus kein neuer Beginn.
-    let penalty_end = aborted + crate::tasks::ABORT_PENALTY_TICKS;
+    let penalty_end = aborted + abort_cooldown();
     let mut t = aborted;
     while t + 5 * SimTime::TICKS_PER_MINUTE < penalty_end {
         t = t + 5 * SimTime::TICKS_PER_MINUTE;

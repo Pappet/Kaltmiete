@@ -68,8 +68,8 @@ datengetriebene Form dieser Unterbrechung: Er steht vorab fest, deshalb gibt es
 keinen Abbruch während der Interaktion und kein neues Ereignis im Zeitplan.
 
 **Schichtgrenze in der Bewertung.** In `score_interaction` gilt als Verstoß
-gegen den harten Arbeitsblock (Strafe `PLAN_PENALTY_HARD`), was über den
-nächsten Schichtbeginn hinaus laufen könnte: `now + Weg + Höchstdauer >
+gegen den harten Arbeitsblock (Strafe `plan_penalty_hard`, seit Notiz 0048 in
+`balance.ron`, Abschnitt `decision`), was über den nächsten Schichtbeginn hinaus laufen könnte: `now + Weg + Höchstdauer >
 Schichtbeginn`. Ausgenommen sind:
 
 - Pflicht-Interaktionen der eigenen Rolle;

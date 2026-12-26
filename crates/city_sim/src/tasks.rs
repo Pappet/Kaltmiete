@@ -41,8 +41,6 @@ pub const OBJECT_BINDING: &str = "object";
 /// Bedürfnisgewinne sind je Bedürfnis auf 100 begrenzt, der Pflicht-Term
 /// wächst mit `advertises` ohne Obergrenze (Notiz 0021).
 pub const ABORT_PENALTY: f32 = 1000.0;
-/// Dauer des Malus nach einem Abbruch (2 Spielstunden).
-pub const ABORT_PENALTY_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
 /// Takt, in dem ein `Wait`-Schritt seine Bedingung prüft (an absoluten Ticks
 /// ausgerichtet, damit Lauf mit und ohne Ereignissprung gleich bleiben).
 pub const WAIT_POLL_TICKS: u64 = SimTime::TICKS_PER_MINUTE;
@@ -268,10 +266,11 @@ impl TaskPenalties {
         self.0.get(task).is_some_and(|&until| now < until)
     }
 
-    /// Malus für `task` bis `now + ABORT_PENALTY_TICKS`.
-    pub(crate) fn penalize(&mut self, task: &str, now: SimTime) {
+    /// Malus für `task` bis `now + cooldown_ticks`
+    /// (`DecisionRules::abort_cooldown_ticks`).
+    pub(crate) fn penalize(&mut self, task: &str, now: SimTime, cooldown_ticks: u64) {
         self.0.retain(|_, until| *until > now);
-        self.0.insert(task.to_owned(), now + ABORT_PENALTY_TICKS);
+        self.0.insert(task.to_owned(), now + cooldown_ticks);
     }
 
     pub fn hash_into(&self, h: &mut StateHasher) {
