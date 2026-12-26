@@ -562,7 +562,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    start: Res<Start>,
+    (start, models): (Res<Start>, Option<Res<ModelSet>>),
     content: Res<Content>,
 ) {
     let reg = &content.registry;
@@ -598,7 +598,7 @@ fn setup(
         &mut commands,
         &mut meshes,
         &mut materials,
-        doors,
+        (doors, models.as_deref().unwrap_or(&ModelSet::default())),
         &cut,
         &light,
     );

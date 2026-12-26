@@ -28,6 +28,7 @@ use city_sim::SimWorld;
 use super::{Invalid, SceneResult, SceneView, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
+use crate::doors::Doors;
 use crate::frames::FrameTimes;
 use crate::furniture::Furniture;
 use crate::models::ModelSet;
@@ -242,6 +243,7 @@ impl Run {
             unfocused: self.unfocused,
             invalid: self.invalid,
             models: None,
+            doors: None,
         })
     }
 }
@@ -406,7 +408,7 @@ fn drive(
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
     adapter: Option<Res<RenderAdapterInfo>>,
-    (models, furniture): (Res<ModelSet>, Option<Res<Furniture>>),
+    (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -450,6 +452,14 @@ fn drive(
         loaded,
         wanted,
         triangles: furniture.map_or(0, |f| models.triangles(&f.0)),
+    });
+    result.doors = models.leaf_count().map(|(loaded, wanted)| {
+        let kinds = doors.iter().flat_map(|d| d.all.iter().map(|d| d.kind));
+        ShownModels {
+            loaded,
+            wanted,
+            triangles: models.leaf_triangles(kinds),
+        }
     });
     if let Some(info) = adapter {
         result.gpu.clone_from(&info.name);
@@ -1008,6 +1018,8 @@ mod tests {
         assert_eq!((r.unfocused, r.invalid), (false, None));
         let models = r.models.unwrap();
         assert!(models.loaded == 0 && models.wanted > 0);
+        let doors = r.doors.unwrap();
+        assert_eq!((doors.loaded, doors.wanted, doors.triangles), (0, 3, 0));
     }
 
     fn press(app: &mut App, key: KeyCode) {

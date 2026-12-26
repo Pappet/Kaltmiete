@@ -283,6 +283,8 @@ es keinen Punkt.
 Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
 und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
 Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
+Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und Beschriftungen
+halten sie trotzdem auf (vorläufig, Notiz 0055).
 
 **Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
 hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
@@ -454,7 +456,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
   ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
   Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
-  erkennt nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055).
+  erkennt sicher nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055). Für
+  **Türen** gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“. Die
+  ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
   `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
@@ -488,10 +492,12 @@ cargo run --release -p city_view   # nennt beim Start Modelle, die fehlen
 
 - Gesucht wird in `assets/` im Workspace, sonst im Startordner; `--assets DIR` nennt
   einen anderen Ordner. Gelesen wird nur beim Start.
-- `--kaesten` zeigt alle Möbel als Kästen, auch in Aufnahmen, Serien und `--messen`.
+- `--kaesten` zeigt alle Möbel als Kästen und die alten einfarbigen Türblätter, auch in Aufnahmen, Serien und `--messen`.
 - Fehlt ein GLB oder ist es defekt, bleibt dieser Typ ein Kasten, und beim Start steht
   im Terminal, welcher und warum. Weicht ein Modell mehr als 1 cm von der Grundfläche
   ab, erscheint es trotzdem, mit Meldung; höher darf es sein.
+- Türblätter ebenso: Ohne GLB bleibt das einfarbige Blatt. Wohnungstüren haben einen
+  Spion, Läden und Haustüren Glas.
 - Schatten werfen vergröberte Formen der Modelle. Was dünner als 5 cm ist, wirft oft
   keinen.
 - Bedienung, Fadenkreuz und Kollider rechnen weiter mit der Grundfläche: An der offenen
@@ -529,6 +535,9 @@ teils mit Bewohnern; mit `--kaesten` dieselben Blicke zum Vergleich:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view --features lod0-hook -- --headless --shots crates/city_view/shots/modelle.txt --out bilder/
 ```
+
+Die Serie „Türen“ (`shots/tueren.txt`, 19 Bilder) zeigt jede Türart von beiden Seiten, zu
+und offen, dazu Läden, Haustür und Treppenhaus; der Aufruf ist derselbe.
 
 **Lavapipe** (Container, ausgelastet, 2026-12-24): Mit Modellen braucht ein Bild der
 Übersicht etwa 40 % mehr Rechenzeit als mit Kästen, im Treppenhaus 20 %. Für echte GPUs

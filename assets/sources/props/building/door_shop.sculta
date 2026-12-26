@@ -1,6 +1,8 @@
 # Ladentür (props/building/door_shop.glb)
 # Kaltmiete Basic Asset – Ladentürblatt mit großer Glasscheibe (0,90×0,04×2,05 m exakt), Boden bei z = 0.
-# Nur Türblatt ohne Rahmen, mittig um x = 0. Klinken ragen beidseitig über die Tiefe hinaus.
+# Nur Türblatt ohne Rahmen, mittig um x = 0.
+# Klinken ragen beidseitig 3 cm über die Tiefe hinaus: Offen bleibt das Blatt damit in dem
+# Feld vor der Tür, das frei von Möbeln ist (0,5 m neben der Mitte).
 # Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn sitzt die Klinke rechts (+X).
 
 w = 0.90
@@ -29,9 +31,9 @@ def handle_side(sign) = union([
     # Schlankes Langschild auf dem Fries
     box(0.036, 0.008, 0.19, at=(hx, sign * (d/2 + 0.003), hz - 0.02)) | bevel(vertical, 0.0035, segs=1),
     # Hals
-    cyl(0.010, 0.046, segs=12, axis=y, at=(hx, sign * (d/2 + 0.024), hz)),
+    cyl(0.010, 0.022, segs=6, axis=y, at=(hx, sign * (d/2 + 0.013), hz)),
     # Kräftiger Drücker nach links (-X)
-    box(0.118, 0.019, 0.019, at=(hx - 0.052, sign * (d/2 + 0.050), hz)) | bevel(all, 0.005, segs=1),
+    box(0.118, 0.014, 0.019, at=(hx - 0.052, sign * (d/2 + 0.023), hz)) | bevel(all, 0.005, segs=1),
 ])
 
 hardware = union([handle_side(-1), handle_side(1)])

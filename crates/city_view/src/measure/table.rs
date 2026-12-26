@@ -50,12 +50,16 @@ impl Header {
             why.push("ohne Schatten");
         }
         // Kästen sind billiger als Modelle.
-        let boxes = |(s, r): &Row| {
-            let r = r.as_ref().ok().filter(|_| s.gate);
-            r.is_some_and(|r| r.models.is_none_or(|m| m.loaded < m.wanted))
+        let boxes = |of: fn(&SceneResult) -> Option<ShownModels>| {
+            let gate = rows.iter().filter(|(s, _)| s.gate);
+            let mut shown = gate.filter_map(|(_, r)| r.as_ref().ok()).map(of);
+            shown.any(|m| m.is_none_or(|m| m.loaded < m.wanted))
         };
-        if rows.iter().any(boxes) {
+        if boxes(|r| r.models) {
             why.push("Möbel als Kästen");
+        }
+        if boxes(|r| r.doors) {
+            why.push("Türen als Quader");
         }
         if rows.iter().any(small) {
             why.push("kleiner als 1920×1080");
@@ -193,6 +197,14 @@ fn summary(rows: &[Row], void: &[&str]) -> String {
     }
 }
 
+fn shown_text(models: Option<ShownModels>, unit: &str, without: &str) -> String {
+    let Some(m) = models else {
+        return without.into();
+    };
+    let (loaded, wanted, triangles) = (m.loaded, m.wanted, m.triangles);
+    format!("Modelle ({loaded} von {wanted} {unit}, {triangles} Dreiecke)")
+}
+
 /// Ganze Tabelle. Nennt weder Rechner noch Nutzer noch Pfade.
 pub fn table(head: &Header, rows: &[Row]) -> String {
     let void = head.void(rows);
@@ -210,6 +222,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
          - Licht {}\n\
          - Möbel: {}\n\
+         - Türen: {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
         head.date,
@@ -225,16 +238,8 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         } else {
             "fest"
         },
-        distinct(rows, |r| match r.models {
-            Some(ShownModels {
-                loaded,
-                wanted,
-                triangles,
-            }) => {
-                format!("Modelle ({loaded} von {wanted} Typen, {triangles} Dreiecke)")
-            }
-            None => "Kästen".into(),
-        }),
+        distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
+        distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
         if head.msaa == 1 {
             "aus".into()
         } else {
@@ -293,6 +298,11 @@ pub(super) mod tests {
                 loaded: 18,
                 wanted: 18,
                 triangles: 193_090,
+            }),
+            doors: Some(ShownModels {
+                loaded: 3,
+                wanted: 3,
+                triangles: 20_000,
             }),
         }
     }
@@ -415,6 +425,7 @@ pub(super) mod tests {
             text.contains("- Möbel: Modelle (18 von 18 Typen, 193090 Dreiecke)\n"),
             "{text}"
         );
+        assert!(text.contains("- Türen: Modelle (3 von 3 Arten, 20000 Dreiecke)\n"));
         for (models, what) in [
             (None, "- Möbel: Kästen\n"),
             (
@@ -433,6 +444,26 @@ pub(super) mod tests {
             let text = table(&head(), &all);
             assert!(text.contains(what), "{text}");
             let summary = "zählt nicht für das Gate (Möbel als Kästen).**";
+            assert!(text.contains(summary), "{text}");
+        }
+        for (doors, what) in [
+            (None, "- Türen: Quader\n"),
+            (
+                Some(ShownModels {
+                    loaded: 2,
+                    wanted: 3,
+                    triangles: 9,
+                }),
+                "- Türen: Modelle (2 von 3 Arten, 9 Dreiecke)\n",
+            ),
+        ] {
+            let mut all = rows([90.0; 5]);
+            for (_, row) in &mut all {
+                row.as_mut().unwrap().doors = doors;
+            }
+            let text = table(&head(), &all);
+            assert!(text.contains(what), "{text}");
+            let summary = "zählt nicht für das Gate (Türen als Quader).**";
             assert!(text.contains(summary), "{text}");
         }
     }

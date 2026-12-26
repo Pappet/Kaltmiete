@@ -1,10 +1,10 @@
-# 0055 – Möbelmodelle in der Ansicht
+# 0055 – Modelle für Möbel und Türblätter in der Ansicht
 
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-24
 - **Phase:** 3 (Issue #207)
 - **Ergänzt:** 0033 und 0034 (Ansicht), 0035 (Posen und Grundflächen), 0037
-  (Haltungen), 0044 (Tageslicht)
+  (Haltungen), 0041 (Türen), 0044 (Tageslicht)
 
 ## Kontext
 
@@ -56,12 +56,49 @@ gleicher Hülle (Heizkörper, Tafelausgabe, Theke und Brotregal der Bäckerei, S
 Dusche, Wasserhahn). Der Bildschirm der Kasse in der Bäckerei zeigt jetzt zum Personal;
 er war nach vorn unten gekippt.
 
+**7. Türblätter (ergänzt 2026-12-25).** Jede der 60 Türen in `mini` zeigt das Blatt ihrer
+Art. Es zählen nur die Einheiten der beiden Orte; der Content bleibt unverändert, die
+drei Pfade stehen in `doors.rs`:
+
+| Regel | Blatt | in `mini` |
+| --- | --- | ---: |
+| gleiche Einheit auf beiden Seiten | Zimmertür | 35 |
+| sonst, eine Seite ist eine Wohnung | Wohnungstür mit Spion | 15 |
+| alles Übrige: Läden, Büro, Gemeindezentrum, Haus- und Hoftüren | Tür mit Glas | 10 |
+
+- **Haustüren haben Glas** (vorläufig, Frage an Peter 7). Mit der Wohnungstür hätten sie einen Spion zur Straße und
+  sähen innen aus wie die Türen daneben. Mit Glas sieht man vom Flur die Straße und
+  erkennt den Ausgang.
+- **Klinke gegenüber dem Band, Spion außen:** Das Band steht immer an derselben Seite der
+  Öffnung, außen ist mal die eine, mal die andere Seite der Wand. Das Modell wird dafür
+  vorn und hinten gespiegelt. Drehen brächte die Klinke ans Band.
+- **Öffnen, Verdecken und Kollider rechnen weiter mit dem Quader** des Blatts
+  (0,90 × 2,05 × 0,04 m). Auch Türen mit Glas halten Fadenkreuz und Namensschilder auf,
+  obwohl man hindurchsieht: Der Hinweis soll nicht durch eine geschlossene Tür greifen,
+  und die Regel soll nicht davon abhängen, ob ein GLB gebaut ist. Ab 0,9 m geht die Tür
+  ohnehin auf, außer sie ist gesperrt (Notiz 0043); dann soll der Hinweis erst recht nicht
+  hindurchgreifen. Fenster lassen Schilder dagegen durch. Vorläufig, Frage an Peter 8.
+- **Licht je Dreieck** nach dem Raum, in den es bei geschlossener Tür ragt. Deshalb hat
+  jede Tür eigene Meshes, eines je Oberfläche; Materialien sind geteilt.
+- **Schatten** wirft der Quader, bei Glas die grobe Form des Rahmens ohne die Scheibe: Die
+  Sonne scheint durch die Ladentür auf den Boden. Beides ist je Art ein geteiltes Mesh.
+- **Ohne GLB,** mit defektem GLB oder `--kaesten` bleibt das einfarbige Blatt von vorher.
+  `--messen` nennt „Türen“ in einer eigenen Zeile; fehlt eines der drei Blätter, zählt die
+  Messung nicht für das Gate.
+- **Quellen geändert:** Die Klinken ragen 3 statt rund 6 cm vor. Vorher steckten sie bei
+  offener Tür in Möbeln, die gleich neben dem freien Feld stehen (Dusche in A1). Sie
+  haben weniger Segmente (Wohnungstür 552 statt 648 Dreiecke, Zimmertür 348 statt 460,
+  Ladentür 300 statt 380). Wohnungstüren sind braun und Zimmertüren buchefarben; cremeweiß
+  verschwanden sie vor den hellen Wänden.
+
 ## Alternativen
 
 - **Bevys glTF-Lader, eine Szene je Möbel:** 1 305 Teile, und an jedem müssten Material
   und Lichtkoordinaten ersetzt werden. Aufnahmen und Messung müssten auf das Laden warten.
 - **Ein geteiltes Mesh je Modell:** Es kann keinen Raum tragen. Dafür bräuchte es ein
   Mesh je Typ, Raum und Drehung oder einen eigenen Shader.
+- **Türart im Content nennen:** Das änderte die Prüfsumme, ältere Aufnahmen und
+  Spielstände gälten als „anderer Content“. Die Einheiten sagen schon alles.
 - **Kästen als unsichtbare Schattenwerfer:** noch weniger Dreiecke, aber der Kasten
   umschließt das Modell und verdunkelt es selbst. Das Bett ginge bis zum Kopfteil, der
   Schlafende läge im Schatten.
@@ -97,20 +134,39 @@ einem ausgelasteten Rechner) in der Übersicht 514 statt 374 ms und im Treppenha
 statt 744 ms. Die groben Schatten sparen dort nur 1 bis 3 %. Über eine echte Grafikkarte
 sagt das nichts.
 
+**Türblätter** an denselben Kamerapunkten (`--licht fest`), alles mit Möbelmodellen,
+gezählt in Bevys Sichtbarkeitslisten. Meshes und Dreiecke sind die des ganzen Bilds:
+
+| Szene | Türen als Quader | Türen als Modelle | davon Türblätter |
+| --- | ---: | ---: | ---: |
+| Treppenhaus | 277 / 119 812 | 304 / 126 540 | 47 / 6 968 |
+| Bäckerei | 175 / 69 130 | 195 / 73 666 | 33 / 4 692 |
+| Übersicht | 616 / 240 874 | 701 / 263 614 | 145 / 23 460 |
+
+Je Stufe der Schattenkarte kommen höchstens 720 Dreiecke dazu, die Zahl der Meshes bleibt
+dort gleich. Deckendes bleibt bei 2 Sammelaufrufen, die Schatten bei zusammen 6.
+Durchsichtiges zeichnet Bevy einzeln: in der Übersicht bis zu 35 statt 25 Aufrufe, im
+Treppenhaus 21 statt 15.
+
 **Grenzen:**
 
 - **Bildrate offen.** Ob das Ziel von 55 FPS im Treppenhaus hält (dort waren es mit
   Kästen 68), zeigt nur `--messen` auf der Radeon.
-- **Alte GLBs fallen nicht von selbst auf.** Vor der Messung `./scripts/build-assets.sh`
-  neu laufen lassen, acht Quellen sind geändert. In der Messtabelle müssen in `mini`
-  193090 Dreiecke stehen; mit alten Dateien sind es rund 60 000 mehr. Ein Vergleich der
-  Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu.
+- **Alte GLBs erkennt sicher nur die Zahl der Dreiecke.** Vor der Messung
+  `./scripts/build-assets.sh` neu laufen lassen, acht Quellen der Möbel und drei der Türen
+  sind geändert. In der Messtabelle müssen in `mini` 193090 Dreiecke für die Möbel und
+  23460 für die Türen stehen; mit alten Dateien sind es rund 60 000 und 6 000 mehr. Ein
+  Vergleich der Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu. Die ersten
+  Türmodelle (#208) meldet schon der Start („passt nicht zum Türblatt“), weil ihre Klinken
+  zu weit vorstehen. Zu sehen sind sie trotzdem, und sie zählen als „3 von 3 Arten“.
 - Was dünner als 5 cm ist (Griffe, Rohre), wirft oft keinen Schatten.
 - Der Leser kennt nur, was die Modelle nutzen: Dreiecke, Farben und Werte als Zahlen.
   Ein Modell mit Textur gilt als defekt.
 - Leuchtendes beleuchtet nichts anderes und kennt keinen Zustand.
 - Im Arbeitslicht (`--licht fest`) glänzt Metall auch in geschlossenen Räumen: Das
   Gegenlicht dort wirft keinen Schatten. Im Tageslicht gibt es dieses Licht nicht.
+- Schiebetüren an den Läden werden beim Öffnen schmaler (0,25 s), Glas und Klinke mit
+  ihnen.
 - Slot-Marker (`N`) auf Bett, Sofa, Dusche und Haltestelle sitzen auf der Oberkante der
   Grundfläche und schweben über dem Modell.
 - Der Kommentar zur Haltestelle in `content/objects.ron` spricht noch vom Mast. Die
@@ -127,8 +183,14 @@ sagt das nichts.
    Sofa steckt sie zu gut zwei Dritteln im Polster und steht dabei auf dem Boden
    (`modelle_25_fp_sofa`), weil der Slot dort liegt. So lassen, bis es Figuren gibt? Vorläufig ja; den
    Slot zu verschieben ändert die Simulation.
-4. **Messung mit Kästen zählt nicht für das Gate?** Vorläufig ja.
+4. **Messung mit Kästen oder mit Türen als Quader zählt nicht für das Gate?** Vorläufig ja.
 5. **Unsichtbare Kanten** in First-Person an Dusche, Wartehäuschen und Stehtisch:
    eigenes Issue? Empfehlung: ja, erst ansehen, ob es stört.
 6. **Grobe Schatten** (Raster 5 cm), dünne Griffe und Rohre oft ohne Schatten? Vorläufig
    ja; im Bild ist es kaum zu sehen.
+7. **Haustüren und Gemeindezentrum mit der Ladentür aus Glas?** Vorläufig ja.
+8. **Halten Türen mit Glas Fadenkreuz und Namensschilder weiter auf?** Vorläufig ja.
+9. **Farben:** Wohnungstüren braun, Zimmertüren Buche? Vorläufig ja; im hellen Creme der
+   ersten Fassung waren sie vor den Wänden kaum zu sehen.
+10. **Klinke an den Schiebetüren der Läden?** Vorläufig ja, ein eigenes Blatt mit
+    Griffstange wäre ein neues Modell.

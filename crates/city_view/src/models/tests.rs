@@ -131,6 +131,45 @@ fn hull_of(registry: &Registry, model: &str) -> Vec<u8> {
     glb(&[block([x - w, 0.0, z - d], [x + w, f.height, z + d], 0)])
 }
 
+/// Türblatt mit einer Klinke je Seite bei +X und einem leuchtenden Spion vorn. Das der
+/// Ladentür hat über dem Sockel nur Glas.
+pub(crate) fn leaf_glb(kind: LeafKind) -> Vec<u8> {
+    let handle = |z: [f32; 2]| block([0.34, 1.0, z[0]], [0.42, 1.04, z[1]], 3);
+    let handles = [handle([-0.05, -0.02]), handle([0.02, 0.05])];
+    let leaf = match kind {
+        LeafKind::Glass => vec![
+            block([-0.45, 0.0, -0.02], [0.45, 0.5, 0.02], 0),
+            block([-0.45, 0.5, -0.01], [0.45, 2.05, 0.01], 1),
+        ],
+        _ => vec![
+            block([-0.45, 0.0, -0.02], [0.45, 2.05, 0.02], 0),
+            block([-0.01, 1.5, 0.02], [0.01, 1.52, 0.03], 2),
+        ],
+    };
+    glb(&leaf.into_iter().chain(handles).collect::<Vec<_>>())
+}
+
+/// Nur Türblätter; `file` liefert das GLB einer Art.
+pub(crate) fn leaf_set(file: impl Fn(LeafKind) -> Option<Vec<u8>>) -> ModelSet {
+    let mut set = ModelSet {
+        wanted: Some(0),
+        ..default()
+    };
+    let kind = |path: &str| LeafKind::ALL.into_iter().find(|k| k.path() == path);
+    set.read_leaves(|path| Ok(file(kind(path).unwrap())), &mut Report::default());
+    set
+}
+
+impl Model {
+    /// Hülle dessen, was leuchtet.
+    pub(crate) fn hull_of_glow(&self) -> [Vec3; 2] {
+        let parts = self.parts.iter().filter(|p| p.surface.glows());
+        let parts = parts.cloned().collect();
+        let shadow = Shadow::default();
+        Model { parts, shadow }.hull()
+    }
+}
+
 /// Zahl der Typen, für die der Content ein Modell nennt.
 fn wanted(registry: &Registry) -> u32 {
     let named = registry.objects.values().filter(|o| !o.model.is_empty());
@@ -284,6 +323,133 @@ fn ohne_glbs_bleiben_kaesten() {
     }
 }
 
+/// Fehlt ein Türblatt oder ist es defekt, sagt es der Start.
+#[test]
+fn start_meldet_fehlende_tueren() {
+    let file = |path: &str| match path {
+        "props/building/door_apartment.glb" => Ok(None),
+        "props/building/door_interior.glb" => Ok(Some(b"glTF".to_vec())),
+        _ => Ok(Some(leaf_glb(LeafKind::Glass))),
+    };
+    let mut set = ModelSet {
+        wanted: Some(0),
+        ..default()
+    };
+    let mut report = Report::default();
+    set.read_leaves(file, &mut report);
+    assert_eq!(set.leaf_count(), Some((1, 3)));
+    assert!(set.leaf(LeafKind::Glass).is_some());
+    assert!(set.leaf(LeafKind::Apartment).is_none() && set.leaf(LeafKind::Interior).is_none());
+    let notes = set.notes(&report, Path::new("assets"));
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert!(notes[0].starts_with("Modell props/building/door_interior.glb: kein lesbares GLB"));
+    assert_eq!(
+        notes[1],
+        "Türblätter: 1 von 3 Arten, die übrigen als Quader"
+    );
+    let missing = "Ohne GLB in assets: props/building/door_apartment.glb. ";
+    assert!(notes[2].starts_with(missing), "{}", notes[2]);
+    // Vollständig oder mit `--kaesten` sagt er nichts.
+    let all = leaf_set(|kind| Some(leaf_glb(kind)));
+    let none = Report::default();
+    assert!(all.notes(&none, Path::new("")).is_empty());
+    assert!(ModelSet::default().notes(&none, Path::new("")).is_empty());
+    assert_eq!(ModelSet::default().leaf_count(), None);
+}
+
+/// Steht eine Klinke zu weit vor, sagt es der Start: So fallen die Türmodelle aus #208
+/// auf. Zu sehen ist das Blatt trotzdem.
+#[test]
+fn start_meldet_zu_lange_klinken() {
+    let leaf = glb(&[
+        block([-0.45, 0.0, -0.02], [0.45, 2.05, 0.02], 0),
+        block([0.34, 1.0, 0.02], [0.42, 1.04, 0.08], 3),
+    ]);
+    let mut set = ModelSet {
+        wanted: Some(0),
+        ..default()
+    };
+    let mut report = Report::default();
+    set.read_leaves(|_| Ok(Some(leaf.clone())), &mut report);
+    assert_eq!(set.leaf_count(), Some((3, 3)));
+    let want = LeafKind::ALL.map(|kind| {
+        let path = kind.path();
+        format!("Modell {path}: passt nicht zum Türblatt (vorn +30 mm)")
+    });
+    assert_eq!(set.notes(&report, Path::new("assets")), want);
+}
+
+/// Gespiegelt liegt auch der Schatten auf der anderen Seite, mit der Vorderseite außen.
+#[test]
+fn gespiegelt_mit_schatten() {
+    let bytes = glb(&[block([0.1, 0.0, 0.1], [0.4, 0.5, 0.4], 0)]);
+    let model = Model::read(&bytes).unwrap();
+    let mirrored = model.mirrored();
+    let flip = |v: Vec3| v * Vec3::new(1.0, 1.0, -1.0);
+    let faces = |s: &Shadow| -> Vec<(Vec3, Vec3)> {
+        let face = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| s.positions[i as usize]);
+            ((a + b + c) / 3.0, (b - a).cross(c - a))
+        };
+        s.triangles.iter().map(face).collect()
+    };
+    let (before, after) = (faces(&model.shadow), faces(&mirrored.shadow));
+    assert_eq!((before.len(), after.len()), (12, 12));
+    for ((at, normal), (at_back, normal_back)) in before.into_iter().zip(after) {
+        assert!(at_back.distance(flip(at)) < 1e-6);
+        assert!(normal_back.distance(flip(normal)) < 1e-6);
+    }
+}
+
+/// Zwei Dreiecke einer Fläche in verschiedenem Licht teilen sich keine Ecke.
+#[test]
+fn ecken_trennen_verschiedenes_licht() {
+    let part = &Model::read(&glb(&[block([0.0; 3], [1.0; 3], 0)]))
+        .unwrap()
+        .parts[0];
+    let corners = |uv: &dyn Fn([Vec3; 3], Facing) -> [f32; 2]| {
+        let mut shape = Shape::default();
+        shape.push(part, (|v| v, Vec3::ZERO), uv);
+        for t in shape.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+            let at = [a, b, c].map(|i| Vec3::from(shape.positions[i]));
+            let facing = facing((at[1] - at[0]).cross(at[2] - at[0]).normalize());
+            let want = uv(at, facing);
+            assert!([a, b, c].iter().all(|&i| shape.uvs[i] == want));
+        }
+        shape.positions.len()
+    };
+    assert_eq!(corners(&|_, _| [0.0; 2]), 24);
+    // Jedes Dreieck hat sein eigenes Licht.
+    let middle = |[a, b, c]: [Vec3; 3], _| {
+        let sum = a + 2.0 * b + 4.0 * c;
+        [sum.x + 8.0 * sum.y, sum.z]
+    };
+    assert_eq!(corners(&middle), 36);
+}
+
+/// Ein Türblatt muss den Quader füllen, mit dem die Ansicht rechnet. Klinken dürfen vorn
+/// und hinten vorstehen, aber nicht weiter als bis [`HANDLE_REACH`].
+#[test]
+fn tuerblatt_muss_passen() {
+    let misfit = |min, max| leaf_misfit(&Model::read(&glb(&[block(min, max, 0)])).unwrap());
+    assert_eq!(misfit([-0.45, 0.0, -0.02], [0.45, 2.05, 0.02]), None);
+    assert_eq!(misfit([-0.45, 0.0, -0.05], [0.45, 2.05, 0.05]), None);
+    for (min, max, want) in [
+        ([-0.45, 0.0, -0.02], [0.45, 2.05, 0.08], "vorn +30 mm"),
+        ([-0.45, 0.0, 0.0], [0.45, 2.05, 0.02], "hinten -20 mm"),
+        (
+            [-0.4, 0.0, -0.02],
+            [0.5, 2.05, 0.02],
+            "links -50 mm, rechts +50 mm",
+        ),
+        ([-0.45, 0.0, -0.02], [0.45, 2.1, 0.02], "oben +50 mm"),
+    ] {
+        let want = format!("passt nicht zum Türblatt ({want})");
+        assert_eq!(misfit(min, max), Some(want));
+    }
+}
+
 /// Jedes Möbel erscheint genau einmal: als Modell oder, wenn die Datei fehlt oder defekt
 /// ist, als Kasten. Zwei Typen können sich eine Datei teilen.
 #[test]
@@ -316,7 +482,7 @@ fn modell_oder_kasten() {
     assert_eq!(boxes.placements, furn.placements);
     let drawn: usize = merge(&furn, &set, &light(&furn))
         .iter()
-        .map(|b| b.indices.len() / 36)
+        .map(|b| b.shape.indices.len() / 36)
         .sum();
     assert_eq!(drawn + boxes.boxes.len(), furn.boxes.len());
 }
@@ -339,7 +505,13 @@ fn modelle_decken_ihre_grundflaeche() {
         let [batch] = &merge(&one, &set, &light)[..] else {
             panic!("{}", p.object);
         };
-        let points: Vec<Vec3> = batch.positions.iter().copied().map(Vec3::from).collect();
+        let points: Vec<Vec3> = batch
+            .shape
+            .positions
+            .iter()
+            .copied()
+            .map(Vec3::from)
+            .collect();
         let b = furn.boxes.iter().find(|b| b.object == p.object).unwrap();
         let level = (p.building.as_deref(), p.floor);
         let shadows = merge_shadows(&one, &set);
@@ -389,15 +561,15 @@ fn licht_je_raum_und_richtung() {
             ..default()
         };
         let batch = &merge(&one, &set, &light)[0];
-        assert_eq!(batch.uvs.len(), batch.positions.len());
-        for t in batch.indices.chunks(3) {
-            let normal = Vec3::from(batch.normals[t[0] as usize]);
+        assert_eq!(batch.shape.uvs.len(), batch.shape.positions.len());
+        for t in batch.shape.indices.chunks(3) {
+            let normal = Vec3::from(batch.shape.normals[t[0] as usize]);
             let facing = Facing::ALL
                 .into_iter()
                 .find(|f| normal.dot(Vec3::from(f.normal().map(|n| n as f32))) > 0.999);
             let want = light.uv(Some(p.place), facing.unwrap());
             assert!(
-                t.iter().all(|&i| batch.uvs[i as usize] == want),
+                t.iter().all(|&i| batch.shape.uvs[i as usize] == want),
                 "{}",
                 p.object
             );
@@ -613,7 +785,9 @@ fn ansicht_zeigt_modell_oder_kasten() {
             "props/furniture/bed.glb" => Some(bed()),
             model => Some(hull_of(registry, model)),
         };
-        ModelSet::read(registry, |model| Ok(file(model))).0
+        let mut set = ModelSet::read(registry, |model| Ok(file(model))).0;
+        set.leaves = leaf_set(|kind| (kind != LeafKind::Interior).then(|| leaf_glb(kind))).leaves;
+        set
     });
     let world = app.world_mut();
     let mut drawn: BTreeMap<String, usize> = BTreeMap::new();
@@ -633,6 +807,16 @@ fn ansicht_zeigt_modell_oder_kasten() {
     assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));
     let triangles = world.resource::<ModelSet>().triangles(furn);
     assert_eq!(triangles as usize, 12 * models);
+
+    // Vier Quader je Modell. Dazu kommt je Tür die Form für den Schatten oder, bei den
+    // Zimmertüren, das alte Blatt.
+    let doors = &world.resource::<crate::doors::Doors>().all;
+    let of = |kind| doors.iter().filter(|d| d.kind == kind).count();
+    assert_eq!(drawn["türblatt"], 4 * (60 - of(LeafKind::Interior)));
+    assert_eq!(drawn["tür"], 60);
+    let kinds = doors.iter().map(|d| d.kind);
+    let triangles = world.resource::<ModelSet>().leaf_triangles(kinds);
+    assert_eq!(triangles as usize, 12 * drawn["türblatt"]);
 
     let layout = &world.resource::<Content>().layout;
     let postures = (0..10_000).map(|slot| layout.posture(slot));
@@ -654,15 +838,19 @@ fn optionen_waehlen_die_modelle() {
     let file = dir.join("props/furniture/bed.glb");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, bed()).unwrap();
+    let door = dir.join(LeafKind::Glass.path());
+    std::fs::create_dir_all(door.parent().unwrap()).unwrap();
+    std::fs::write(&door, leaf_glb(LeafKind::Glass)).unwrap();
     let count = |more: &[&str]| {
         let list = ["--assets", dir.to_str().unwrap()];
         let list = list.iter().chain(more).map(|&s| s.to_owned());
-        crate::read_models(&args::parse(list).unwrap(), &registry).count()
+        let set = crate::read_models(&args::parse(list).unwrap(), &registry);
+        (set.count(), set.leaf_count())
     };
     let (with, without) = (count(&[]), count(&["--kaesten"]));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(with, Some((1, wanted(&registry))));
-    assert_eq!(without, None);
+    assert_eq!(with, (Some((1, wanted(&registry))), Some((1, 3))));
+    assert_eq!(without, (None, None));
 }
 
 /// Wer liegt, liegt auf der Matratze und nicht auf dem Kopfteil, in jeder Drehung.
