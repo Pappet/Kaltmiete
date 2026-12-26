@@ -217,6 +217,13 @@ fn actions_follow_the_simulation() {
     ] {
         assert!(seen.saw(tag, object, slot), "{tag}: {seen:#?}");
     }
+    // Beim gemeinsamen Verkauf steht der Käufer zuerst im Content.
+    for counter in ["bakery_counter", "kiosk_counter"] {
+        assert!(
+            !seen.saw("counter_buy", Some(counter), "staff"),
+            "{seen:#?}"
+        );
+    }
     assert!(seen.walking > 1_000, "{}", seen.walking);
     assert_eq!(seen.arriving, 0, "in LOD 2 beginnt sie am Slot");
 }
