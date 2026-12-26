@@ -183,7 +183,8 @@ Mit `--figuren` sitzen Bewohner auf Sofa und Toilette und liegen im Bett, an den
 aus der Tabelle oben. Schild und Fadenkreuz folgen ihnen (Notiz 0034).
 
 - **Mit gebauten Möbelmodellen** sitzen und liegen die Kunstfiguren auf den Möbeln, nicht
-  darüber oder darin. Echte Figuren hat dabei noch niemand gesehen.
+  grob darüber oder darin. Aus der Nähe ist auf der Toilette etwas Luft unter dem Gesäß zu
+  sehen. Echte Figuren hat dabei noch niemand gesehen.
 - **Der Ursprung im Liegen** muss etwa in der Körpermitte sein, wie bei der Figur im Spike.
   Bei den Kunstfiguren ist er an den Füßen, ihr Kopf ragt deshalb über das Kopfteil. Für
   die Bilder war das korrigiert. Die Tabelle richtet sich nach dem Spike.
