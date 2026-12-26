@@ -164,6 +164,17 @@ pub fn figure() -> Draft {
     out
 }
 
+/// Wie [`figure`] ohne die genannten Teile.
+pub fn figure_without(gone: &[&str]) -> Draft {
+    let mut out = figure();
+    for node in out.json["nodes"].as_array_mut().unwrap() {
+        if gone.iter().any(|name| node["name"] == *name) {
+            node.as_object_mut().unwrap().remove("mesh");
+        }
+    }
+    out
+}
+
 /// Gültige Clips. In allen dreht sich `Arm.L` in 1 s um 120° um seine Z-Achse; nur
 /// `Walk_Loop` hebt dazu `Root` an, in Stufen.
 pub fn clips() -> Draft {
@@ -269,7 +280,10 @@ fn liest_stufen_und_farben() {
     let figure = Figure::read(&figure().bytes()).unwrap();
     assert_eq!(figure.colors, [RED, WHITE]);
     assert_eq!(figure.surface.roughness, 0.75);
-    let [full, middle, coarse] = &figure.stages;
+    let [full, middle, coarse] = &figure.stages[..] else {
+        panic!("{} Stufen", figure.stages.len());
+    };
+    assert_eq!(figure.drawn, [0, 1, 2]);
     let corners = [full, middle, coarse, &figure.shadow].map(Mesh::count_vertices);
     assert_eq!(corners, [6, 3, 3, 3]);
 
@@ -307,6 +321,23 @@ fn liest_stufen_und_farben() {
     }
     let indices: Vec<usize> = full.indices().unwrap().iter().collect();
     assert_eq!(indices, [0, 1, 2, 3, 4, 5]);
+}
+
+/// Fehlt eine der gröberen Stufen, gilt die nächstfeinere, und die Figur bleibt brauchbar.
+#[test]
+fn fehlende_stufe_gilt_die_feinere() {
+    for (gone, drawn, corners, missing) in [
+        (&[][..], [0, 1, 2], &[6, 3, 3][..], &[][..]),
+        (&["lod1"], [0, 0, 1], &[6, 3], &["lod1"]),
+        (&["lod2"], [0, 1, 1], &[6, 3], &["lod2"]),
+        (&["lod1", "lod2"], [0, 0, 0], &[6], &["lod1", "lod2"]),
+    ] {
+        let figure = Figure::read(&figure_without(gone).bytes()).unwrap();
+        assert_eq!(figure.drawn, drawn, "ohne {gone:?}");
+        let found: Vec<usize> = figure.stages.iter().map(Mesh::count_vertices).collect();
+        assert_eq!(found, corners, "ohne {gone:?}");
+        assert_eq!(figure.missing().collect::<Vec<_>>(), missing);
+    }
 }
 
 /// Die Grundfarbe des Materials gilt zusätzlich zu der an der Ecke.
@@ -565,8 +596,8 @@ fn defekte_figuren() {
             ("Teil `lod0` ohne Skin", |d| {
                 d.json["nodes"][4].as_object_mut().unwrap().remove("skin");
             }),
-            ("Teil `lod2` fehlt", |d| {
-                d.json["nodes"][6].as_object_mut().unwrap().remove("mesh");
+            ("Teil `lod0` fehlt", |d| {
+                d.json["nodes"][4].as_object_mut().unwrap().remove("mesh");
             }),
             ("Teil `shadow` fehlt", |d| {
                 d.json["nodes"][3].as_object_mut().unwrap().remove("mesh");

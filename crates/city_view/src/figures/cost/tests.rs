@@ -95,8 +95,8 @@ fn zaehlt_gezeichnete_und_bewegte() {
     show(&mut app, FigurePart::Body, 3);
     show(&mut app, FigurePart::Shadow, 5);
     let load = next(&mut app);
-    // Die Mini-Figur hat zwei Dreiecke, im Schatten eines.
-    assert_eq!((load.drawn, load.triangles), (3, 6), "{load:?}");
+    // Von so weit oben hat die Mini-Figur ein Dreieck, im Schatten auch.
+    assert_eq!((load.drawn, load.triangles), (3, 3), "{load:?}");
     assert_eq!((load.shadow_triangles, load.animated), (5, 0), "{load:?}");
 
     // Zwei Figuren bewegen je beide Knochen, keine wird deshalb doppelt gezählt.

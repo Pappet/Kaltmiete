@@ -258,7 +258,7 @@ pub struct ShownFigures {
     pub drawn: f32,
     /// Deren Clips Bevy ausgewertet hat. Feste Posen zählen nur einmal.
     pub animated: f32,
-    /// Dreiecke der gezeichneten.
+    /// Dreiecke der gezeichneten, jede in ihrer Entfernungsstufe.
     pub triangles: f32,
     /// Dreiecke der Schattenformen je Stufe der Schattenkarte, höchstens.
     pub shadow_triangles: f32,
