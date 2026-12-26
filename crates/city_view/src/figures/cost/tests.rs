@@ -6,7 +6,7 @@ use bevy::animation::AnimationPlugin;
 use bevy::camera::visibility::SetViewVisibility;
 use city_core::{SimTime, TimeScale};
 
-use crate::figures::show::FigureRoot;
+use crate::figures::show::{FigureRoot, Figures};
 use crate::figures::tests::mini_set;
 use crate::light::tests::{town_of, town_with};
 use crate::models::ModelSet;
@@ -45,6 +45,16 @@ fn zaehlt_gezeichnete_und_bewegte() {
         mini_set(),
     );
     counting(&mut app);
+    // Das macht sonst Bevys Plugin, das der Test-App fehlt.
+    type Fresh = (With<FigurePart>, Without<ViewVisibility>);
+    app.add_systems(
+        PostUpdate,
+        |mut commands: Commands, fresh: Query<Entity, Fresh>| {
+            for part in &fresh {
+                commands.entity(part).insert(ViewVisibility::HIDDEN);
+            }
+        },
+    );
     app.world_mut()
         .resource_mut::<crate::bridge::Clockwork>()
         .paused = true;
@@ -52,8 +62,21 @@ fn zaehlt_gezeichnete_und_bewegte() {
         app.update();
         app.world().resource::<Counted>().0.unwrap()
     };
-    // Neue Figuren gelten nicht als bewegt.
-    show_none(&mut app);
+    // Sind alle Figuren neu, haben sie sich damit noch nicht bewegt.
+    next(&mut app);
+    let world = app.world_mut();
+    let mut roots = world.query_filtered::<Entity, With<FigureRoot>>();
+    let old: Vec<_> = roots.iter(world).collect();
+    old.iter()
+        .for_each(|&root| world.entity_mut(root).despawn());
+    world.insert_resource(Figures::default());
+    let load = next(&mut app);
+    let new = roots.iter(app.world()).count();
+    assert!(new == old.len() && new > 5, "{new}");
+    assert_eq!(load.animated, 0, "{load:?}");
+
+    show(&mut app, FigurePart::Body, 0);
+    show(&mut app, FigurePart::Shadow, 0);
     let load = next(&mut app);
     assert_eq!((load.drawn, load.animated), (0, 0), "{load:?}");
     assert!(load.pose > Duration::ZERO, "{load:?}");
@@ -83,13 +106,6 @@ fn zaehlt_gezeichnete_und_bewegte() {
     let mut roots = world.query_filtered::<&mut Transform, With<FigureRoot>>();
     roots.iter_mut(world).for_each(|mut at| at.set_changed());
     assert_eq!(next(&mut app).animated, 0);
-}
-
-fn show_none(app: &mut App) {
-    // Vor dem ersten Bild gibt es noch keine Figur.
-    app.update();
-    show(app, FigurePart::Body, 0);
-    show(app, FigurePart::Shadow, 0);
 }
 
 /// Ohne `--figuren` gibt es nichts zu zählen.
