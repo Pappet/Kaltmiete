@@ -574,6 +574,9 @@ Trinken die Reihenfolge; der Endhash ist derselbe.
   Der Handwerker geht um 06:13 zwölf Minuten weit zum Trinken, um 06:23 wird der
   Herd frei. Das ist ein Lauf von 504. In Seed 469 sind Herd und Dusche frei, und
   der Wurf fällt auf die Dusche.
+- **Mit der Durstregel** ist auf den Seeds 1–504 kein Lauf mehr aus dieser Ursache rot.
+  Seed 349 ist grün, weil er anders verläuft; die Lücke selbst besteht weiter. Rot
+  sind die Seeds 4 und 113 (Leergut) und 469.
 - **Freizeitfahrten zur Werkstatt:** 0 in allen Läufen.
 - **Abhilfe kostet mehr, als sie bringt.** 144 Läufe (`mini` und „gebraucht“,
   Seeds 1–72):
