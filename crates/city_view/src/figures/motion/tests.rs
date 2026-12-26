@@ -490,3 +490,165 @@ fn aufnahme_erinnert_sich_an_keinen_platz() {
         }
     }
 }
+
+/// `mini` bei 5×, kurz bevor nach `from` jemand mit `tag` anfängt.
+fn just_before(tag: &str, from: SimTime) -> App {
+    let doing = |app: &App| -> BTreeSet<AgentId> {
+        let agents = raw(app.world()).agents.into_iter();
+        let busy = agents.filter(|v| v.action.as_ref().is_some_and(|a| a.tag == tag));
+        busy.map(|v| v.agent).collect()
+    };
+    let mut app = town_of(from, TimeScale::X5, solid_set, mini_set());
+    let (mut at, mut before) = (from, doing(&app));
+    loop {
+        at = at + SimTime::TICKS_PER_MINUTE;
+        assert!(at < SimTime::at(3, 0, 0), "niemand mit {tag}");
+        app.world_mut().resource_mut::<Sim>().0.run_until(at, true);
+        let now = doing(&app);
+        if !now.is_subset(&before) {
+            break;
+        }
+        before = now;
+    }
+    let start = SimTime::from_ticks(at.ticks() - 2 * SimTime::TICKS_PER_MINUTE);
+    let mut app = town_of(start, TimeScale::X5, solid_set, mini_set());
+    from_above(&mut app);
+    app
+}
+
+/// Der Platz gilt schon, während der Bewohner noch dorthin gleitet: Das Gleiten führt ihn
+/// zum Platz. Stünde der Platz erst danach fest, spränge er am Ende dorthin.
+#[test]
+fn platz_gilt_schon_im_gleiten() {
+    for (tag, from) in [
+        ("shower_stand", SimTime::at(1, 3, 0)),
+        ("sit_watch", SimTime::at(1, 9, 0)),
+    ] {
+        let mut app = just_before(tag, from);
+        let (mut gliding, mut there) = (0, 0);
+        let mut last: BTreeMap<AgentId, f32> = BTreeMap::new();
+        for _ in 0..400 {
+            app.update();
+            let world = app.world();
+            let (glide, moves) = (world.resource::<Glide>(), world.resource::<Moves>());
+            for (v, raw) in scene(world).agents.iter().zip(&raw(world).agents) {
+                let at_slot = raw.action.as_ref().is_some_and(|a| a.tag == tag);
+                let Some(track) = moves.tracks.get(&v.agent).filter(|_| at_slot) else {
+                    last.remove(&v.agent);
+                    continue;
+                };
+                let foot = track.spot().map(|spot| spot.foot(1.0));
+                let foot = foot.unwrap_or_else(|| panic!("{tag}: ohne Platz"));
+                let shown = Vec3::new(v.position.x, v.position.y, v.position.z);
+                let rest = shown.xz().distance(foot.xz());
+                if glide.way(v.agent).is_some() {
+                    let before = last.insert(v.agent, rest).unwrap_or(f32::MAX);
+                    assert!(rest <= before, "{tag}: {rest} m nach {before} m");
+                    gliding += 1;
+                } else {
+                    assert!(rest < 1e-3, "{tag}: {rest} m daneben");
+                    there += 1;
+                }
+            }
+        }
+        println!("{tag}: {gliding} mal gleitend, {there} mal am Platz");
+        assert!(gliding > 5 && there > 50, "{tag}: {gliding}, {there}");
+    }
+}
+
+/// Wer schon als Figur zu sehen ist und duscht, steigt auf den Boden der Wanne und danach
+/// wieder herunter. Schild und Fadenkreuz erfahren in jedem Bild dieselbe Höhe.
+#[test]
+fn hoehe_folgt_in_die_dusche_und_heraus() {
+    let mut app = just_before("shower_stand", SimTime::at(1, 3, 0));
+    // Höhen in der Reihenfolge, in der sie vorkommen.
+    let mut heights: BTreeMap<AgentId, Vec<f32>> = BTreeMap::new();
+    for _ in 0..1_500 {
+        app.update();
+        let now = looks(&mut app);
+        let world = app.world();
+        let figures = world.resource::<Figures>();
+        for v in &scene(world).agents {
+            if !figures.shows(v.agent) {
+                continue;
+            }
+            let lift = figures.lift(v.agent);
+            let real = now[&v.agent].at.translation.y - v.position.y;
+            assert!((lift - real).abs() < 1e-5, "{}: {lift}, {real}", v.label);
+            let seen = heights.entry(v.agent).or_default();
+            if seen.last() != Some(&lift) {
+                seen.push(lift);
+            }
+        }
+    }
+    println!("{heights:?}");
+    let whole = |h: &&Vec<f32>| h.windows(3).any(|h| h == [0.0, 0.07, 0.0]);
+    assert!(heights.values().filter(whole).count() > 0, "{heights:?}");
+}
+
+/// Auch das Setzen der Clips zählt zur Zeit der Posen.
+#[test]
+fn setzen_der_clips_zaehlt_zur_posenzeit() {
+    #[derive(Resource, Default)]
+    struct Before(std::time::Duration);
+    #[derive(Resource, Default)]
+    struct After(std::time::Duration);
+    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
+    app.init_resource::<Before>()
+        .init_resource::<After>()
+        .add_systems(
+            PostUpdate,
+            (
+                (|spent: Res<PoseSpent>, mut out: ResMut<Before>| out.0 = spent.own).before(play),
+                (|spent: Res<PoseSpent>, mut out: ResMut<After>| out.0 = spent.own).after(play),
+            ),
+        );
+    for _ in 0..5 {
+        app.update();
+    }
+    assert!(animated(&app) > 0);
+    let (before, after) = (
+        app.world().resource::<Before>().0,
+        app.world().resource::<After>().0,
+    );
+    assert!(!before.is_zero() && after > before, "{before:?}, {after:?}");
+}
+
+/// Knapp neben dem Bild läuft eine Figur weiter: Arm oder Bein können noch darin sein.
+/// Weiter draußen nicht mehr.
+#[test]
+fn am_bildrand_laufen_die_clips_weiter() {
+    /// Abstand der Kamera in Blickrichtung (Meter).
+    const AWAY: f32 = 10.0;
+    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
+    app.update();
+    app.update();
+    let agents: Vec<_> = looks(&mut app).into_keys().collect();
+    let mut seen = 0;
+    for agent in agents {
+        // So weit liegt die Mitte der Figur unter dem unteren Rand des Bilds.
+        for (outside, runs) in [(0.5, true), (1.5, true), (3.0, false)] {
+            let Some(look) = looks(&mut app).remove(&agent) else {
+                continue;
+            };
+            let world = app.world_mut();
+            let mut lens = world.query_filtered::<&Projection, With<FlyCam>>();
+            let Projection::Perspective(lens) = lens.single(world).unwrap() else {
+                panic!("ohne Perspektive");
+            };
+            let half = lens.fov / 2.0;
+            let up = (outside + AWAY * half.sin()) / half.cos();
+            let middle = look.at.translation + Vec3::Y * 0.9;
+            let eye = middle + Vec3::new(0.0, up, AWAY);
+            aim(&mut app, CamPoint::looking(eye, eye - Vec3::Z));
+            app.update();
+            let now = &looks(&mut app)[&agent];
+            // Wer sich inzwischen gesetzt hat, ist Kapsel.
+            if now.want.is_some() {
+                assert_eq!(now.clips > 0, runs, "{agent:?}: {outside} m daneben");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 15, "{seen}");
+}

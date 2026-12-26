@@ -1,8 +1,10 @@
 //! Zeichnet die Figuren aus [`FigureSet`] im Licht ihres Raums ([`FigureLight`]).
 //!
 //! Die Kapsel ([`crate::agents`]) bleibt der logische Körper: Schild und Fadenkreuz
-//! rechnen mit ihr. Hat ein Bewohner eine Figur, steht diese am selben Fußpunkt mit
-//! demselben Blick, und die Kapsel ist nur unsichtbar ([`Figures::shows`]).
+//! rechnen mit ihr. Hat ein Bewohner eine Figur, steht diese am selben Punkt mit demselben
+//! Blick, und die Kapsel ist nur unsichtbar ([`Figures::shows`]). Höher als die Kapsel steht
+//! nur, wessen Platz höher liegt, etwa in der Dusche. Schild und Fadenkreuz rechnen das dazu
+//! ([`Figures::lift`]).
 //!
 //! Was sie tut, sagt [`super::motion`]. Wer sitzt oder liegt, ist noch eine Kapsel: Eine
 //! stehende Figur ragte aus Bett, Sofa und Toilette, und das Fadenkreuz träfe sie nicht,
@@ -185,6 +187,20 @@ impl Figures {
     /// Hat er eine, auch wenn sie gerade verborgen ist?
     pub fn has(&self, agent: AgentId) -> bool {
         self.0.contains_key(&agent)
+    }
+
+    /// Nur der Eintrag, ohne Entities: `agent` steht als Figur um `lift` Meter höher.
+    #[cfg(test)]
+    pub(crate) fn raised(agent: AgentId, lift: f32) -> Self {
+        let shown = Shown {
+            root: Entity::PLACEHOLDER,
+            shadow: Entity::PLACEHOLDER,
+            outfit: "",
+            column: 0,
+            lift,
+            stands: true,
+        };
+        Self(BTreeMap::from([(agent, shown)]))
     }
 }
 

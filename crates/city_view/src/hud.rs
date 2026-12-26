@@ -775,6 +775,72 @@ mod tests {
         assert!((fps.shown.unwrap().0 - 50.0).abs() < 0.1);
     }
 
+    /// Das Schild steht über dem Kopf, den man sieht: um so viel höher als bei der Kapsel,
+    /// wie die Figur über ihr steht.
+    #[test]
+    fn label_follows_the_raised_figure() {
+        let v = crate::agents::tests::visual(None, 0, 0.0);
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let anchor = foot + Vec3::Y * (capsule_top(&v) + 0.25);
+        let at = Transform::from_translation(anchor + 6.0 * Vec3::Z);
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = Projection::default().get_clip_from_view();
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: UVec2::new(1280, 720),
+            scale_factor: 1.0,
+        });
+        let on_screen = |lift: f32| {
+            let at = GlobalTransform::from(at);
+            camera.world_to_viewport(&at, anchor + Vec3::Y * lift)
+        };
+        let place = |figures: Figures| {
+            let mut world = World::new();
+            let label = (
+                AgentLabel,
+                Node::default(),
+                Text::new(""),
+                ComputedNode::default(),
+            );
+            let label = world.spawn(label).id();
+            let entities = crate::agents::CapsuleEntities {
+                capsule: Entity::PLACEHOLDER,
+                label,
+            };
+            world.insert_resource(Capsules([(v.agent, entities)].into()));
+            world.insert_resource(CurrentScene(Scene {
+                agents: vec![v.clone()],
+                counters: SceneCounters::default(),
+                clock: String::new(),
+            }));
+            world.insert_resource(Labels {
+                on: true,
+                font: default(),
+            });
+            world.insert_resource(cut(None));
+            world.insert_resource(figures);
+            world.init_resource::<Occluders>();
+            world.init_resource::<AgentLabelRects>();
+            let pose = crate::camera::CamPoint::looking(at.translation, anchor);
+            world.spawn((camera.clone(), at, FlyCam::new(&pose)));
+            world.run_system_cached(place_labels).unwrap();
+            assert_eq!(world.get(label), Some(&Visibility::Inherited));
+            let Val::Px(top) = world.get::<Node>(label).unwrap().top else {
+                panic!("ohne Lage im Bild");
+            };
+            top
+        };
+        for (figures, lift) in [
+            (Figures::default(), 0.0),
+            (Figures::raised(v.agent, 0.5), 0.5),
+        ] {
+            let want = on_screen(lift).unwrap().y;
+            let top = place(figures);
+            assert!((top - want).abs() < 0.1, "{lift}: {top} statt {want}");
+        }
+        let higher = on_screen(0.0).unwrap().y - on_screen(0.5).unwrap().y;
+        assert!(higher > 50.0, "{higher} Pixel");
+    }
+
     /// Findet nirgends einen Weg.
     struct NoWay;
 

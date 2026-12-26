@@ -371,6 +371,10 @@ mod tests {
     /// Trifft ein waagerechter Strahl aus 5 m Entfernung nach Westen, der durch
     /// `through` geht?
     fn hits(v: &AgentVisual, through: Vec3) -> bool {
+        hits_with(v, &default(), through)
+    }
+
+    fn hits_with(v: &AgentVisual, figures: &Figures, through: Vec3) -> bool {
         let scene = scene(vec![v.clone()]);
         let from = through + 5.0 * Vec3::X;
         let found = pick(
@@ -380,9 +384,21 @@ mod tests {
             &scene,
             &cut(None),
             &default(),
-            &default(),
+            figures,
         );
         found.is_some()
+    }
+
+    /// Steht die Figur höher als die Kapsel, zählt, wo man die Figur sieht.
+    #[test]
+    fn pick_follows_the_raised_figure() {
+        let v = at(1, [0.0, 0.0, 0.0]);
+        let (over, under) = (Vec3::Y * 2.0, Vec3::Y * 0.2);
+        assert!(!hits(&v, over) && hits(&v, under));
+        let raised = Figures::raised(v.agent, 0.5);
+        assert!(hits_with(&v, &raised, over) && !hits_with(&v, &raised, under));
+        let other = Figures::raised(AgentId(2), 0.5);
+        assert!(!hits_with(&v, &other, over) && hits_with(&v, &other, under));
     }
 
     /// Es zählt die gezeichnete Kapsel, nicht eine stehende.

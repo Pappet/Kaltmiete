@@ -229,11 +229,20 @@ fn ohne_figuren_wie_bisher() {
     assert!(!world.contains_resource::<Looks>() && !world.contains_resource::<FigureLight>());
     let mut skins = world.query::<&SkinnedMesh>();
     assert_eq!(skins.iter(world).count(), 0);
+    assert!(!world.resource::<Glide>().rests_in_pause, "Kapseln gleiten");
     let cut = world.resource::<ViewCut>();
     for v in &world.resource::<CurrentScene>().0.agents {
         let capsule = world.resource::<Capsules>().0[&v.agent].capsule;
         assert_eq!(hidden(world, capsule), !capsule_shown(cut, v));
     }
+}
+
+/// Nur mit Figuren ruht in der Pause auch das Gleiten.
+#[test]
+fn mit_figuren_ruht_das_gleiten_in_der_pause() {
+    let mut app = town(SimTime::at(1, 6, 25), mini_set());
+    app.update();
+    assert!(app.world().resource::<Glide>().rests_in_pause);
 }
 
 /// Kapsel bleibt, wessen Outfit fehlt, wer kein Geschlecht hat, sitzt oder liegt.
