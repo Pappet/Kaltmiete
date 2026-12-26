@@ -86,18 +86,22 @@ impl FigureSet {
     /// Liest alle Figuren unter `assets` und meldet auf stderr, was fehlt. Das Log von
     /// Bevy gibt es hier noch nicht.
     pub fn load(assets: &Path) -> Self {
-        let file = |path: &str| match std::fs::read(assets.join(path)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            other => other.map(Some).map_err(|e| e.to_string()),
-        };
-        let (set, report) = Self::read(file);
+        let (set, report) = Self::read_dir(assets);
         for line in set.notes(&report, assets) {
             eprintln!("{line}");
         }
         set
     }
 
-    /// Wie [`Self::load`]; `file` liefert die Bytes zu einem Pfad, `None` ohne Datei.
+    /// Wie [`Self::load`], ohne etwas zu melden.
+    fn read_dir(assets: &Path) -> (Self, Report) {
+        Self::read(|path| match std::fs::read(assets.join(path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            other => other.map(Some).map_err(|e| e.to_string()),
+        })
+    }
+
+    /// Alle Figuren; `file` liefert die Bytes zu einem Pfad, `None` ohne Datei.
     fn read(file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>) -> (Self, Report) {
         let (mut set, mut report) = (Self::default(), Report::default());
         for (gender, outfits) in OUTFITS {

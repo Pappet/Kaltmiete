@@ -46,7 +46,12 @@ fn ohne_dateien_nur_kapseln() {
           ./scripts/build-figures.sh baut sie."
         ]
     );
-    assert!(shown(&FigureSet::load(Path::new("/gibt/es/nicht"))).is_empty());
+    let assets = Path::new("/gibt/es/nicht");
+    let (set, report) = FigureSet::read_dir(assets);
+    assert!(shown(&set).is_empty());
+    let notes = set.notes(&report, assets);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("Keine Figuren in "), "{notes:?}");
 }
 
 /// Fehlt eine Figur oder ist sie defekt, betrifft das nur dieses Outfit.

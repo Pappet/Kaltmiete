@@ -272,6 +272,24 @@ fn material_faerbt_die_ecken() {
     assert_eq!(figure.surface.color, [1.0; 4]);
 }
 
+/// Kleine Rundungsfehler der Gewichte gleicht der Leser aus.
+#[test]
+fn gewichte_ergeben_genau_eins() {
+    let mut draft = figure();
+    let weights = draft.add(F32, &[[0.597, 0.398, 0.0, 0.0]; 6]);
+    *draft.attribute(1, "WEIGHTS_0") = json!(weights);
+    let figure = Figure::read(&draft.bytes()).unwrap();
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        figure.stages[0].attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("Gewichte fehlen");
+    };
+    for found in weights {
+        let want = Vec4::new(0.6, 0.4, 0.0, 0.0);
+        assert!(Vec4::from(*found).distance(want) < 1e-6, "{found:?}");
+    }
+}
+
 /// In Ruhe tragen die Knochen jede Ecke genau dorthin, wo sie schon ist. Mit gedrehtem
 /// Arm stimmt sie mit der Rechnung von Hand überein.
 #[test]
@@ -334,6 +352,52 @@ fn liest_clips_und_kennwerte() {
     // Die anderen Clips heben `Root` nicht; nach dem Gehen muss er wieder herunter.
     for at in [0.0, 1.0] {
         assert_eq!(height("Idle_Loop", at), 0.25);
+    }
+}
+
+/// `Walk_Loop` ändert Größe und Drehung von `Arm.L`, `Idle_Loop` keins von beiden: Dort
+/// gilt die Ruhepose, auch wenn sie gedreht und nicht 1 groß ist.
+#[test]
+fn groesse_und_ruhepose() {
+    let mut draft = clips();
+    let rest = Quat::from_rotation_x(40_f32.to_radians());
+    draft.json["nodes"][2]["rotation"] = json!(rest.to_array());
+    draft.json["nodes"][2]["scale"] = json!([2.0, 3.0, 4.0]);
+    let sizes = draft.add(F32, &[[1.0, 2.0, 3.0], [2.0, 3.0, 5.0]]);
+    // Die Stützstellen, mit denen `Walk_Loop` `Root` hebt, hier ohne Stufen.
+    let lift = draft.json["animations"][1]["samplers"][1].clone();
+    let (times, lifts) = (&lift["input"], &lift["output"]);
+    let idle = &mut draft.json["animations"][0];
+    idle["channels"][0]["target"] = json!({ "node": 1, "path": "translation" });
+    idle["samplers"][0]["output"] = lifts.clone();
+    let walk = &mut draft.json["animations"][1];
+    push(
+        &mut walk["channels"],
+        json!({ "sampler": 2, "target": { "node": 2, "path": "scale" } }),
+    );
+    push(
+        &mut walk["samplers"],
+        json!({ "input": times, "output": sizes }),
+    );
+    let clips = Clips::read(&draft.bytes()).unwrap();
+
+    let size = |clip: &str, at| {
+        let field = animated_field!(Transform::scale);
+        let clip = &clips.by_name[clip];
+        clip.sample_clamped(field, target("Arm.L"), at).unwrap()
+    };
+    assert_near(size("Walk_Loop", 0.0), Vec3::new(1.0, 2.0, 3.0));
+    assert_near(size("Walk_Loop", 0.25), Vec3::new(1.25, 2.25, 3.5));
+    assert_near(size("Walk_Loop", 1.0), Vec3::new(2.0, 3.0, 5.0));
+    let idle = &clips.by_name["Idle_Loop"];
+    for at in [0.0, 0.5, 1.0] {
+        assert_near(size("Idle_Loop", at), Vec3::new(2.0, 3.0, 4.0));
+        let field = animated_field!(Transform::rotation);
+        let turn = idle.sample_clamped(field, target("Arm.L"), at).unwrap();
+        assert!(turn.angle_between(rest) < 1e-3, "{at}: {turn}");
+        let field = animated_field!(Transform::translation);
+        let place = idle.sample_clamped(field, target("Root"), at).unwrap();
+        assert_near(place, Vec3::Y * (0.25 + 0.5 * at));
     }
 }
 
@@ -517,8 +581,8 @@ fn defekte_figuren() {
             ("an zwei Stellen", |d| {
                 d.json["nodes"][0]["children"] = json!([1, 2, 3, 4, 5, 6]);
             }),
-            ("300 Knochen, höchstens 256", |d| {
-                d.json["skins"][0]["joints"] = json!(vec![1; 300]);
+            ("257 Knochen, höchstens 256", |d| {
+                d.json["skins"][0]["joints"] = json!(vec![1; 257]);
             }),
             ("Ecke am Knochen 7, es gibt 2", |d| {
                 *d.attribute(1, "JOINTS_0") = json!(d.add(U16, &[[7.0, 0.0, 0.0, 0.0]; 6]));
@@ -561,6 +625,21 @@ fn defekte_figuren() {
                     .as_object_mut()
                     .unwrap()
                     .remove("NORMAL");
+            }),
+            ("Teil `lod0`: Farbe [NaN, 0.0, 0.0]", |d| {
+                *d.attribute(1, "COLOR_0") = json!(d.add(F32, &[[f32::NAN, 0.0, 0.0]; 6]));
+            }),
+            ("Teil `lod0`: Farbe [0.0, -0.5, 0.0]", |d| {
+                *d.attribute(1, "COLOR_0") = json!(d.add(F32, &[[0.0, -0.5, 0.0]; 6]));
+            }),
+            ("Teil `lod0`: Ecke ohne endliche Normale", |d| {
+                *d.attribute(1, "NORMAL") = json!(d.add(F32, &[[0.0, f32::NAN, 0.0]; 6]));
+            }),
+            ("Teil `lod0`: nicht zu jeder Ecke Normale", |d| {
+                *d.attribute(1, "NORMAL") = json!(d.add(F32, &[[0.0, 0.0, 1.0]; 5]));
+            }),
+            ("Teil `lod0`: nicht zu jeder Ecke Normale", |d| {
+                *d.attribute(1, "COLOR_0") = json!(d.add(F32, &[RED; 7]));
             }),
             ("Dreieck mit zwei Farben", |d| {
                 let colors = [RED, RED, WHITE, WHITE, WHITE, WHITE];
@@ -702,6 +781,9 @@ fn defekte_clips() {
             }),
             ("Kennwert `stride_m` ohne `Walk_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Jog_Fwd_Loop": 1.0 });
+            }),
+            ("Kennwert `stride_m` ohne `Jog_Fwd_Loop`", |d| {
+                d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Walk_Loop": 1.0 });
             }),
             ("Kennwert `clip_s` ohne `Idle_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["clip_s"] = json!({});
