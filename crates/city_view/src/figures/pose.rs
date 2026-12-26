@@ -32,6 +32,7 @@ use city_core::{AgentId, TimeScale};
 
 use super::read::Measures;
 use super::seats::{Spot, Stance};
+use crate::bridge::X1_TICKS;
 use crate::glide::reach;
 
 /// Dauer einer Überblendung bei 1× (Echtsekunden).
@@ -355,7 +356,8 @@ fn speed(last: &State, now: &Now, who: &Resident) -> Option<f64> {
 pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Lengths) -> State {
     if now.held {
         let mut state = State::new(now, who, lengths);
-        state.seconds = now.t / f64::from(now.x1);
+        // Nicht `x1`: Aufnahmen hängen nicht am Vergleichstempo.
+        state.seconds = now.t / f64::from(X1_TICKS);
         return state.finish(lengths, true);
     }
     let Some(last) = last else {
@@ -372,6 +374,8 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
     }
 
     state.gait = match (speed(last, now, who), last.gait) {
+        // Es gibt nur eine feste Gehpose.
+        _ if now.is_still() => Clip::Walk,
         (Some(v), Clip::Jog) if v < WALK_BELOW => Clip::Walk,
         (Some(v), Clip::Walk) if v >= JOG_FROM => Clip::Jog,
         (None, _) if who.walked.is_none() && who.glide.is_none() => Clip::Walk,

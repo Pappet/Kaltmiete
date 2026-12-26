@@ -12,10 +12,12 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use city_core::PlaceId;
 use city_graybox::coords::{meters_to_mm, mm_to_meters};
 use city_graybox::{Furnishing, Placement, SlotPlacement};
-use city_scene::{AgentVisual, Posture};
+use city_scene::{AgentVisual, Posture, VisualState};
 
+use crate::glide::HOLD_TICKS;
 use crate::models::{origin, turn};
 
 /// So weit steht der Fußpunkt beim Sitzen vor der Hüfte (Meter), bei der Beinlänge der
@@ -105,6 +107,8 @@ pub struct Spot {
     base: Vec3,
     /// Nach vorn, waagerecht.
     forward: Vec3,
+    /// Blick des Slots in Grad wie `AgentVisual::yaw`.
+    yaw: f32,
     height: f32,
 }
 
@@ -128,12 +132,28 @@ impl Spot {
     }
 }
 
-/// Wo ein Bewohner zuletzt war, für die Lücke zwischen zwei Aufgaben.
+/// Wo ein Bewohner in diesem Bild ist, zugleich die Erinnerung für das nächste.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
     /// Fußpunkt aus der Szene (mm).
     at: [i32; 3],
+    place: PlaceId,
+    posture: Posture,
+    /// Seit wann er keinen Task hat (Ticks).
+    idle_since: Option<f64>,
     pub spot: Option<Spot>,
+}
+
+impl Seen {
+    /// Rückt den Bewohner in der Szene an seinen Platz. Die Höhe des Bodens bleibt, auf den
+    /// Platz hebt ihn erst die Pose ([`super::pose::Pose::lift`]).
+    pub fn apply(&self, v: &mut AgentVisual, leg_factor: f32) {
+        if let Some(spot) = &self.spot {
+            let foot = spot.foot(leg_factor);
+            (v.position.x, v.position.z) = (foot.x, foot.z);
+            (v.yaw, v.posture) = (spot.yaw, self.posture);
+        }
+    }
 }
 
 /// Alle Plätze eines Viertels nach dem Weltpunkt ihres Slots (mm).
@@ -158,6 +178,7 @@ impl Spots {
                 seat,
                 base,
                 forward,
+                yaw: s.yaw_cdeg as f32 / 100.0,
                 height,
             };
             Some((s.point_mm, spot))
@@ -165,20 +186,43 @@ impl Spots {
         Self(slots.filter_map(spot).collect())
     }
 
-    /// Platz eines Bewohners in der ungeglätteten Szene, `last` ist der aus dem letzten
-    /// Bild (in Aufnahmen `None`). Unterwegs und an allen anderen Slots gibt es keinen.
-    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual) -> Seen {
+    /// Platz eines Bewohners in der Szene zur Zeit `t` (Ticks), bevor [`crate::glide`] sie
+    /// glättet. `last` ist der aus dem letzten Bild, in Aufnahmen `None`. Unterwegs und an
+    /// allen anderen Slots gibt es keinen.
+    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, t: f64) -> Seen {
+        let idle = v.state == VisualState::Idle;
+        let idle_since = idle.then(|| last.and_then(|l| l.idle_since).unwrap_or(t));
+        // Zwischen zwei Aufgaben fehlt der Task einen Tick lang, und in LOD 2 springt die
+        // Szene dafür zum Standpunkt. So lange bleibt er, wie er war.
+        if let Some(last) = last
+            && idle_since.is_some_and(|since| t < since + HOLD_TICKS)
+            && last.place == v.place
+        {
+            return Seen {
+                idle_since,
+                ..*last
+            };
+        }
         let at = [v.position.x, v.position.y, v.position.z];
         let at = at.map(|m| meters_to_mm(f64::from(m)));
         let here = self.0.get(&at).filter(|_| v.walked.is_none()).copied();
         let spot = match (&v.action, last) {
             (Some(action), _) => here.filter(|s| s.seat.tag == action.tag),
-            // Zwischen zwei Aufgaben fehlt die Tätigkeit einen Tick lang; so lange bleibt er,
-            // wie er war. Auch wer das Bett repariert hat, liegt dann nicht kurz darin.
+            // In LOD 0 bleibt er danach am Slot. Wer das Bett repariert hat, liegt dann
+            // trotzdem nicht darin.
             (None, Some(last)) if last.at == at => last.spot.filter(|_| here.is_some()),
             (None, _) => here.filter(|_| v.posture != Posture::Standing),
         };
-        Seen { at, spot }
+        Seen {
+            at,
+            place: v.place,
+            posture: match spot.map(|s| s.stance()) {
+                Some(Stance::Stand) => Posture::Standing,
+                _ => v.posture,
+            },
+            idle_since,
+            spot,
+        }
     }
 }
 

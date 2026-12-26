@@ -51,7 +51,7 @@ pub const MAX_CHUNK_TICKS: u64 = 600;
 pub const FRAME_BUDGET: Duration = Duration::from_millis(8);
 
 /// Ticks je Echtsekunde bei 1× im Spiel.
-const X1_TICKS: u32 = match TimeScale::X1.ticks_per_real_second() {
+pub const X1_TICKS: u32 = match TimeScale::X1.ticks_per_real_second() {
     Some(n) => n,
     None => unreachable!(),
 };

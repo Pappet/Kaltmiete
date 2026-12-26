@@ -1,8 +1,10 @@
 use super::super::read::{CLIPS, Clips, tests::clips};
-use super::super::seats::tests::spot;
+use super::super::seats::{Seen, Spots, tests::spot};
 use super::*;
+use crate::bridge::CurrentScene;
+use crate::glide::Glide;
 use city_core::SimTime;
-use city_scene::{agent_visuals, scene_time};
+use city_scene::{VisualState, agent_visuals, scene_time};
 use city_sim::scheduler::AgentIndex;
 use std::collections::BTreeMap;
 
@@ -277,6 +279,20 @@ fn feste_gehpose_ist_immer_dieselbe() {
     }
 }
 
+/// Auch wer schnell ist oder gerade noch lief, zeigt ab 20× die Gehpose.
+#[test]
+fn feste_pose_kennt_kein_laufen() {
+    let mut film = Film::new(TimeScale::X1);
+    for _ in 0..30 {
+        film.walk(3.0);
+    }
+    film.now.scale = TimeScale::X20;
+    for _ in 0..30 {
+        let pose = film.walk(3.0);
+        assert_eq!((pose.play.clip, pose.play.seconds), (Clip::Walk, 0.0));
+    }
+}
+
 /// In der Pause ändert sich nichts, auch nicht mitten im Überblenden. Danach geht es dort
 /// weiter.
 #[test]
@@ -369,8 +385,14 @@ fn aufnahmen_ohne_vorgeschichte() {
         (film.now.t, film.who.walked) = (t, None);
         advance(None, &film.now, &film.who, &L).pose.play.seconds
     };
-    let step = (at(1_015.0) - at(1_000.0)).rem_euclid(2.0);
+    let first = at(1_000.0);
+    let step = (at(1_015.0) - first).rem_euclid(2.0);
     assert!((step - 0.5).abs() < 1e-4, "{step}");
+    // Auch mit `--x1` dasselbe Bild.
+    film.now.x1 = 24;
+    (film.now.t, film.who.walked) = (1_000.0, None);
+    let state = advance(None, &film.now, &film.who, &L);
+    assert_eq!(state.pose.play.seconds, first);
 }
 
 /// Ein Sprung ist kein Weg, ein Übergang schon.
@@ -657,5 +679,80 @@ fn ein_morgen_in_mini() {
         }
         println!("{scale:?}: {walked} Bilder gegangen, {jogged} gelaufen");
         assert!(walked > 10_000 && jogged > 500);
+    }
+}
+
+/// Szene, Plätze, Gleiten und Pose hintereinander, wie die Ansicht sie verbinden soll: Eine
+/// Nacht lang bei 5× steht niemand zwischendurch neben seinem Bett auf, auch nicht in den
+/// Lücken zwischen zwei Aufgaben. Bei 1× dasselbe am Morgen auf echten Wegen.
+#[test]
+fn die_ganze_kette_in_mini() {
+    let args = crate::args::parse(std::iter::empty()).unwrap();
+    for (scale, start, frames) in [
+        (TimeScale::X5, SimTime::at(1, 0, 0), 14_400_u32),
+        (TimeScale::X1, SimTime::at(1, 6, 0), 14_400),
+    ] {
+        let (content, mut sim, _) = crate::load(&args, start).unwrap();
+        let furnishing = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
+        let spots = Spots::new(&furnishing.1, |_| true);
+        let rate = scale.ticks_per_real_second().unwrap();
+        let mut seen: BTreeMap<AgentId, Seen> = BTreeMap::new();
+        let mut states: BTreeMap<AgentId, State> = BTreeMap::new();
+        let mut glide = Glide::default();
+        let (mut lying, mut seated, mut gaps) = (0, 0, 0);
+        for frame in 1..=frames {
+            let ticks = f64::from(frame * rate) / f64::from(HZ);
+            sim.run_until(start + ticks as u64, true);
+            if scale == TimeScale::X1 && frame % 60 == 1 {
+                let index = sim.world().resource::<AgentIndex>();
+                for id in index.0.keys().copied().collect::<Vec<_>>() {
+                    let _ = sim.set_full_for_test(id);
+                }
+            }
+            let now = Now {
+                t: scene_time(sim.now(), ticks.fract()),
+                scale,
+                ..Film::new(scale).now
+            };
+            let mut scene = CurrentScene::at(&sim, &content, ticks.fract()).0;
+            let raw = scene.clone();
+            let old_seen = std::mem::take(&mut seen);
+            for v in &mut scene.agents {
+                let at = spots.follow(old_seen.get(&v.agent), v, now.t);
+                at.apply(v, 1.0);
+                seen.insert(v.agent, at);
+            }
+            glide.apply(&mut scene, now.t, now.seconds);
+            let old = std::mem::take(&mut states);
+            for (v, raw) in scene.agents.iter().zip(&raw.agents) {
+                let who = Resident {
+                    agent: v.agent,
+                    position: Vec3::new(v.position.x, v.position.y, v.position.z),
+                    walked: v.walked,
+                    glide: glide.way(v.agent),
+                    spot: seen[&v.agent].spot.as_ref(),
+                };
+                let last = old.get(&v.agent);
+                let state = advance(last, &now, &who, &L);
+                let sleeps = |s: &State| s.clip == Clip::Lie;
+                lying += u32::from(sleeps(&state));
+                seated += u32::from(state.clip == Clip::Sit);
+                if let Some(last) = last {
+                    let gap = raw.state == VisualState::Idle && raw.action.is_none();
+                    if sleeps(last) && gap && last.walked.is_none() {
+                        gaps += 1;
+                        assert_eq!(state.pose, last.pose, "{}", v.label);
+                        assert_eq!(state.position, last.position, "{}", v.label);
+                    }
+                    // Der Schlaf endet nur mit einer anderen Tätigkeit.
+                    if sleeps(last) && !sleeps(&state) {
+                        assert!(!raw.asleep, "{} ist aufgestanden", v.label);
+                    }
+                }
+                states.insert(v.agent, state);
+            }
+        }
+        println!("{scale:?}: {lying} liegend, {seated} sitzend, {gaps} Lücken");
+        assert!(lying > 1_000 && seated > 100 && (scale == TimeScale::X1 || gaps > 0));
     }
 }

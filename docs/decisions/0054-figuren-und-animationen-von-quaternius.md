@@ -105,6 +105,8 @@ die Ansicht keine Figuren, das Bild bleibt gleich.
   den echten Figuren.
 - **Tätigkeit vor Haltung:** Wer das Bett repariert, nutzt den Slot zum Schlafen und liegt
   trotzdem nicht.
+- **Zwischen zwei Aufgaben** fehlt der Task einen Tick lang, in LOD 2 springt die Szene
+  dafür zum Standpunkt. So lange bleibt die Figur an ihrem Platz, wie sie war.
 - **Vorläufig, Frage an Peter:** Vor dem Fernseher steht man. Der Slot liegt 1,8 m davor
   frei im Raum, eine sitzende Figur säße in der Luft. Den Sitz müsste der Content
   schaffen.
