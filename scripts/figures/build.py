@@ -278,28 +278,76 @@ def retarget(arm, clips, dirs):
 # --- Farben und Stufen ------------------------------------------------------
 
 
-def surface(material):
-    """(Farbe, Rauheit, Metall, Deckkraft) eines einfarbigen Materials."""
+MATH = {"MULTIPLY": lambda a, b: a * b, "SUBTRACT": lambda a, b: a - b, "LESS_THAN": lambda a, b: float(a < b)}
+
+
+def value(socket, white):
+    """Der feste Wert eines Eingangs, None bei einer Textur.
+
+    Hat ein Teil Vertexfarben, hängt der Import sie vor Farbe und Deckkraft und
+    rechnet den Wert des Materials mit einem eigenen Knoten hinein. Sind sie
+    überall weiß (`white`), zählen sie als 1.
+    """
+    if not socket.is_linked:
+        fixed = socket.default_value
+        return fixed if isinstance(fixed, float) else np.array(fixed[:3])
+    node = socket.links[0].from_node
+    # Ab Blender 5.3 liest der Import die Vertexfarben über „Attribute“.
+    if node.type in ("VERTEX_COLOR", "ATTRIBUTE") and white:
+        return 1.0
+    if node.type == "MIX" and node.data_type == "RGBA" and node.blend_type == "MULTIPLY":
+        parts, combine = [s for s in node.inputs if s.enabled and s.type == "RGBA"], MATH["MULTIPLY"]
+    elif node.type == "MATH" and node.operation in MATH:
+        parts, combine = node.inputs[:2], MATH[node.operation]
+    else:
+        return None
+    a, b = (value(part, white) for part in parts)
+    return None if a is None or b is None else combine(a, b)
+
+
+def surface(material, white):
+    """Farbe, Aussehen (Rauheit, Metall, Deckkraft, Leuchten) und ob nur die
+    Vorderseite zählt, für ein einfarbiges Material."""
     if material is None:
         raise Problem("Flächen ohne Material")
     shaders = [n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"] if material.node_tree else []
     if len(shaders) != 1:
         raise Problem(f"Material {material.name} ist nicht lesbar")
     inputs = shaders[0].inputs
-    if inputs["Base Color"].is_linked:
+    names = ("Base Color", "Roughness", "Metallic", "Alpha", "Emission Strength", "Emission Color")
+    values = [value(inputs[k], white) for k in names]
+    if any(v is None for v in values):
         raise Problem(f"Material {material.name} hat eine Textur statt einer Farbe")
-    color = tuple(round(c, 5) for c in inputs["Base Color"].default_value[:3])
-    return color, *(round(inputs[k].default_value, 3) for k in ("Roughness", "Metallic", "Alpha"))
+    color, *look, strength, glow = values
+    color = tuple(round(float(c), 5) for c in np.broadcast_to(color, 3))
+    look = tuple(round(float(v), 3) for v in (*look, strength * np.max(glow)))
+    return color, look, material.use_backface_culling
+
+
+def white_colors(obj):
+    """Hat das Teil Vertexfarben, die nichts ändern? Andere wären mit der Farbe
+    des Materials zu verrechnen, das kann der Bau nicht."""
+    layers = obj.data.color_attributes
+    if not layers:
+        return False
+    # Für das Material zählt nur die erste Schicht (COLOR_0).
+    values = np.empty(len(layers[0].data) * 4, dtype=np.float32)
+    layers[0].data.foreach_get("color", values)
+    if np.abs(values - 1).max(initial=0) > 1e-3:
+        raise Problem(f"{obj.name} hat eigene Vertexfarben, die nicht weiß sind")
+    return True
 
 
 def merge(meshes, where, report):
     """Fasst die Teile zu einem Mesh zusammen. Der Materialindex jeder Fläche
-    zeigt danach in die Palette."""
-    palette, looks, area = [], {}, {}
+    zeigt danach in die Palette. Liefert Mesh, Palette, die Rauheit der größten
+    Fläche und ob nur Vorderseiten zu sehen sind."""
+    palette, looks, area, front_only = [], {}, {}, True
     for obj in sorted(meshes, key=lambda o: o.name):
         mesh = obj.data
-        if mesh.color_attributes:
-            report.hint(where, f"{obj.name} hat eigene Vertexfarben, sie werden ersetzt")
+        white = white_colors(obj)
+        if white:
+            report.hint(where, f"{obj.name} hat weiße Vertexfarben, es gilt die Farbe des Materials")
         for layer in list(mesh.uv_layers):
             mesh.uv_layers.remove(layer)
         for layer in list(mesh.color_attributes):
@@ -307,22 +355,26 @@ def merge(meshes, where, report):
         slots = []
         for index in range(max(1, len(mesh.materials))):
             material = mesh.materials[index] if mesh.materials else None
-            look = surface(material)
+            color, look, one_sided = surface(material, white)
+            front_only = front_only and one_sided
             name = re.sub(r"\.\d{3}$", "", material.name)
-            looks.setdefault(look[1:], []).append(name)
-            if look[0] not in [c for _, c in palette]:
-                palette.append((name, look[0]))
-            slots.append(([c for _, c in palette].index(look[0]), look[1]))
+            looks.setdefault(look, []).append(name)
+            if color not in [c for _, c in palette]:
+                palette.append((name, color))
+            slots.append(([c for _, c in palette].index(color), look[0]))
         for poly in mesh.polygons:
             entry, roughness = slots[poly.material_index]
             area[roughness] = area.get(roughness, 0.0) + poly.area
             poly.material_index = entry
-    if len(looks) > 1 or any(metal > 0 or alpha < 1 for _, metal, alpha in looks):
+    if len(looks) > 1 or any(metal > 0 or alpha < 1 or glow > 0 for _, metal, alpha, glow in looks):
         parts = "; ".join(
-            f"Rauheit {number(r)}, Metall {number(m)}, Deckkraft {number(a)}: {', '.join(sorted(set(names)))}"
-            for (r, m, a), names in sorted(looks.items())
+            f"Rauheit {number(r)}, Metall {number(m)}, Deckkraft {number(a)}, Leuchten {number(g)}: {', '.join(sorted(set(names)))}"
+            for (r, m, a, g), names in sorted(looks.items())
         )
-        report.hint(where, f"Materialien haben mehr als eine Farbe, gebaut wird deckend, ohne Metall und mit einer Rauheit ({parts})")
+        report.hint(
+            where,
+            f"Materialien haben mehr als eine Farbe, gebaut wird deckend, ohne Metall und Leuchten und mit einer Rauheit ({parts})",
+        )
 
     # Der Materialindex bleibt nur gültig, wenn alle Teile dieselben Fächer haben.
     fills = [bpy.data.materials.new(f"palette_{i}") for i in range(len(palette))]
@@ -340,7 +392,7 @@ def merge(meshes, where, report):
     bpy.context.view_layer.objects.active = body
     bpy.ops.object.join()
     body.name = body.data.name = "lod0"
-    return body, palette, max(area, key=area.get)
+    return body, palette, max(area, key=area.get), front_only
 
 
 def triangles(mesh):
@@ -513,7 +565,7 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
         unknown = [g.name for g in mesh.vertex_groups if g.name not in arm.data.bones]
         if unknown:
             raise Problem(f"Gewichte für unbekannte Knochen: {', '.join(unknown)}")
-    body, palette, roughness = merge(meshes, where, report)
+    body, palette, roughness, front_only = merge(meshes, where, report)
     clean_weights(body)
 
     low = points(body)[:, 2].min()
@@ -529,7 +581,10 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
         for text in plan.sole_problems(clip, [float(v) for v in lows]):
             report.problem(where, text)
         if clip in plan.STRIDE_CLIPS:
-            strides[clip] = stride(body, track)
+            try:
+                strides[clip] = stride(body, track)
+            except Problem as problem:  # Die übrigen Clips sollen trotzdem gemessen werden.
+                report.problem(where, f"{clip}: {problem}")
     relax(arm)
 
     material = bpy.data.materials.new("figure")
@@ -537,6 +592,9 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
     shader = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     shader.inputs["Base Color"].default_value = (1, 1, 1, 1)
     shader.inputs["Roughness"].default_value = roughness
+    # Dünne Teile wie Haare oder Säume brauchen oft beide Seiten: Eine einzige
+    # zweiseitige Fläche im Paket macht deshalb die ganze Figur zweiseitig.
+    material.use_backface_culling = front_only
     levels = [body]
     for level, target in plan.LEVELS.items():
         if target is not None:
@@ -566,7 +624,7 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
     colors = " / ".join(str(sizes[k]["colors"]) for k in plan.LEVELS)
     report.add(f"  Dreiecke {counts}, Schatten {sizes[plan.SHADOW]['triangles']}")
     report.add(f"  Punkte {' / '.join(str(sizes[k]['vertices']) for k in plan.LEVELS)}, Schatten {sizes[plan.SHADOW]['vertices']}")
-    report.add(f"  Farben {colors}: {', '.join(n for n, _ in palette)}; Rauheit {number(roughness)}")
+    report.add(f"  Farben {colors}: {', '.join(n for n, _ in palette)}; Rauheit {number(roughness)}, {'einseitig' if front_only else 'zweiseitig'}")
     report.add(f"  Knochen {len(checked['joints'])}")
     for key, target in [*plan.LEVELS.items(), (plan.SHADOW, plan.SHADOW_TRIANGLES)]:
         if target and sizes[key]["triangles"] > target * 1.1:

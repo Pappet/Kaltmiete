@@ -5,11 +5,12 @@
 # Aufruf: ./scripts/build-figures.sh [ordner-mit-den-zips]   (sonst ~/Downloads)
 #
 # Voraussetzung: unzip und Blender 5.2.1 (`blender` im PATH oder BLENDER=/pfad).
+# Gelaufen ist der Bau mit 5.1.2, 5.2.1 und 5.3.1; älteres als 5.1 lehnt das Skript ab.
 # Statt des Programms geht das Python-Paket: BPY_PYTHON=/pfad/zu/python, in dem
 # `pip install bpy==5.2.1` lief.
 #
 # Ende mit 0: gebaut. 1: Bau gescheitert, assets/figures/ bleibt wie es war.
-# 3: Blender, unzip oder ein Paket fehlt, nichts getan.
+# 3: Blender, unzip oder ein Paket fehlt oder Blender ist zu alt, nichts getan.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,13 +23,27 @@ fi
 ZIPS="${1:-${HOME:-}/Downloads}"
 
 missing=()
+version=""
 if [[ -n "${BPY_PYTHON:-}" ]]; then
-  "$BPY_PYTHON" -c 'import bpy' >/dev/null 2>&1 || missing+=("Python mit bpy (BPY_PYTHON=$BPY_PYTHON)")
+  version="$("$BPY_PYTHON" -c 'import bpy; print("Blender", bpy.app.version_string)' 2>/dev/null)" ||
+    missing+=("Python mit bpy (BPY_PYTHON=$BPY_PYTHON)")
   RUN=("$BPY_PYTHON")
 else
   BLENDER="${BLENDER:-blender}"
-  command -v "$BLENDER" >/dev/null 2>&1 || missing+=("Blender ($BLENDER)")
+  if command -v "$BLENDER" >/dev/null 2>&1; then
+    version="$("$BLENDER" --version 2>/dev/null)" || missing+=("ein lauffähiges Blender ($BLENDER)")
+  else
+    missing+=("Blender ($BLENDER)")
+  fi
   RUN=("$BLENDER" -b --factory-startup --python-exit-code 1 -P)
+fi
+if [[ "$version" =~ Blender\ ([0-9]+)\.([0-9]+)[^[:space:]]* ]]; then
+  version="${BASH_REMATCH[0]}"
+  if ((BASH_REMATCH[1] < 5 || (BASH_REMATCH[1] == 5 && BASH_REMATCH[2] < 1))); then
+    missing+=("Blender 5.2.1 (gefunden: $version)")
+  fi
+else
+  version=""
 fi
 command -v unzip >/dev/null 2>&1 || missing+=("unzip")
 
@@ -39,7 +54,7 @@ FOUND=()
 for pattern in "${PATTERNS[@]}"; do
   zip=""
   if [[ -d "$ZIPS" ]]; then
-    zip="$(find "$ZIPS/" -maxdepth 1 -type f -name "$pattern" | sort | tail -n 1)"
+    zip="$(find -L "$ZIPS/" -maxdepth 1 -type f -name "$pattern" | sort | tail -n 1)"
   fi
   if [[ -n "$zip" ]]; then
     FOUND+=("$zip")
@@ -73,7 +88,7 @@ status=0
 
 if [[ ! -s "$TMP/out/masse.txt" ]]; then
   cat "$TMP/log" >&2
-  echo "Fehler: Blender brach ohne Bericht ab. assets/figures/ ist unverändert." >&2
+  echo "Fehler: ${version:-Blender} brach ohne Bericht ab, gebraucht wird Blender 5.2.1. assets/figures/ ist unverändert." >&2
   exit 1
 fi
 cat "$TMP/out/masse.txt"

@@ -57,7 +57,9 @@ SHADOW = "shadow"
 SHADOW_TRIANGLES = 600
 
 SKELETON = "skeleton"
+# Mehr nimmt die Ansicht nicht an.
 MAX_JOINTS = 256
+MAX_COLORS = 16
 
 
 class Problem(Exception):

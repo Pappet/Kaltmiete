@@ -63,6 +63,8 @@ def check_figure(path):
     """Prüft eine Figur und liefert Knochen und Maße je Mesh."""
     glb = Glb(path)
     palette = np.array([entry["color"] for entry in glb.extras["palette"]])
+    if len(palette) > plan.MAX_COLORS:
+        raise Problem(f"{len(palette)} Farben, erlaubt sind {plan.MAX_COLORS}")
     skins = glb.json.get("skins", [])
     if len(skins) != 1:
         raise Problem(f"{len(skins)} Skelette statt einem")
@@ -71,6 +73,11 @@ def check_figure(path):
         raise Problem("Skin und Skelett haben nicht dieselben Knochen")
     if len(names) > plan.MAX_JOINTS:
         raise Problem(f"{len(names)} Knochen, erlaubt sind {plan.MAX_JOINTS}")
+    joints = set(skins[0]["joints"])
+    below = {c for j in joints for c in glb.json["nodes"][j].get("children", [])}
+    roots = sorted(glb.json["nodes"][j]["name"] for j in joints - below)
+    if len(roots) != 1:
+        raise Problem(f"{len(roots)} Wurzelknochen statt einem: {', '.join(roots)}")
     sizes = {}
     for name in (*plan.LEVELS, plan.SHADOW):
         prim = glb.primitive(name)

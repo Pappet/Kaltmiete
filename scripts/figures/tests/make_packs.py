@@ -5,8 +5,9 @@ Aufruf: python make_packs.py <ordner> [fehler …]
 
 Die Knochennamen stammen aus der Abbildung in build.py. Die Figur ist
 absichtlich unsymmetrisch (langer linker Arm, Zehen nach vorn, roter linker
-Schuh), damit vertauschte Seiten und Vorzeichen auffallen. Jeder `fehler` baut
-genau einen Mangel ein, siehe FAULTS.
+Schuh), damit vertauschte Seiten und Vorzeichen auffallen. Ellbogen, Knie und
+Fußansatz liegen etwas anders als in der Bibliothek, wie bei den echten Paketen.
+Jeder `fehler` baut genau einen Mangel ein, siehe FAULTS.
 """
 
 import json
@@ -28,8 +29,23 @@ FAULTS = (
     "blick",  # man_casual_2 blickt nach hinten
     "outfit",  # Formal.gltf fehlt
     "kaputt",  # man_punk ist keine glTF-Datei
-    "rauheit",  # woman_worker hat ein glänzendes Material (nur ein Hinweis)
+    "einsinken",  # die Clips der Bibliothek sinken in einzelnen Bildern ein, siehe SINK
+    "verdreht",  # man_suit hat einen nur verdrehten Brustknochen
+    "bunt",  # woman_suit hat ein Hemd mit farbigen Vertexfarben
+    "farben",  # man_farmer hat 17 Farben
+    "wurzel",  # alle Frauen haben einen zweiten Knochen ohne Eltern
 )
+
+# Clip -> (Bild, Meter). Kein Bild ist durch 3 teilbar, das letzte von
+# Sitting_Enter ist 40 von 0 bis 40.
+SINK = {
+    "Idle_Loop": (7, 0.02),
+    "Walk_Loop": (13, 0.04),
+    "Jog_Fwd_Loop": (4, 0.05),
+    "Sitting_Enter": (40, 0.02),
+    "Sitting_Idle_Loop": (11, 0.02),
+    "Sitting_Exit": (10, 0.04),
+}
 
 FPS = 30
 # Quelle: Hüfte 0,9 m, Ober- und Unterschenkel je 0,42 m, Knöchel bei 0,08 m
@@ -42,8 +58,20 @@ FACTORS = {"man": 1.05, "woman": 1.15}
 
 # Clip -> (Bilder, Schrittlänge, Anteil am Boden, Höhe der Flugphase)
 MOVES = {"Walk_Loop": (40, 1.30, 0.6, 0.0), "Jog_Fwd_Loop": (20, 3.0, 0.3, 0.06)}
-STILL = {"Idle_Loop": 30, "Sitting_Enter": 39, "Sitting_Idle_Loop": 30, "Sitting_Exit": 31, "LayToIdle": 20}
+STILL = {"Idle_Loop": 30, "Sitting_Enter": 40, "Sitting_Idle_Loop": 30, "Sitting_Exit": 31, "LayToIdle": 20}
 SEAT_DROP = 0.4
+# Beim Gehen rollt der Fuß am Ende des Bodenkontakts über die Zehen ab.
+ROLL = math.radians(30)
+ROLL_FROM = 0.75
+TOE = Vector((0, -0.17, -ANKLE))
+
+# So liegen die Gelenke der Figur gegenüber der Bibliothek (vor dem Vergrößern).
+ELBOW_SHIFT = Vector((0, 0, -0.03))
+KNEE_SHIFT = Vector((0, -0.02, 0))
+# Vom Ende des Schienbeins zum Fußansatz. Der Test rechnet mit derselben Zahl.
+# Ein Ende steht nicht im glTF: Hat ein Knochen kein Kind, gibt ihm der Import die
+# Länge des Elternknochens. Das Schienbein ist deshalb so lang wie der Oberschenkel.
+FOOT_GAP = Vector((0, 0.04, 0))
 
 
 def reset():
@@ -106,6 +134,13 @@ def figure_bones(scale, longer_shin=0.0):
     out["Hips"] = ("Body", *out["Hips"][1:])
     for side in ("L", "R"):
         out[f"Foot.{side}"] = ("Root", *out[f"Foot.{side}"][1:])
+        for upper, lower, shift in (("UpperArm", "LowerArm", ELBOW_SHIFT), ("UpperLeg", "LowerLeg", KNEE_SHIFT)):
+            parent, head, tail = out[f"{upper}.{side}"]
+            out[f"{upper}.{side}"] = (parent, head, tail + shift * scale)
+            parent, head, tail = out[f"{lower}.{side}"]
+            out[f"{lower}.{side}"] = (parent, head + shift * scale, tail)
+        parent, head, tail = out[f"LowerLeg.{side}"]
+        out[f"LowerLeg.{side}"] = (parent, head, tail - FOOT_GAP * scale)
         wrist = out[f"Wrist.{side}"]
         for finger in ("Index", "Middle", "Ring", "Pinky"):
             _, head, tail = out[f"{finger}2.{side}"]
@@ -134,12 +169,15 @@ def armature(name, table):
     return arm
 
 
-def material(name, color, roughness=0.8, texture=False):
+def material(name, color, roughness=0.8, texture=False, glow=0.0, one_sided=False):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     shader = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     shader.inputs["Base Color"].default_value = (*color, 1)
     shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Emission Color"].default_value = (*color, 1)
+    shader.inputs["Emission Strength"].default_value = glow
+    mat.use_backface_culling = one_sided
     if texture:
         node = mat.node_tree.nodes.new("ShaderNodeTexImage")
         node.image = bpy.data.images.new("bild", 4, 4)
@@ -148,8 +186,10 @@ def material(name, color, roughness=0.8, texture=False):
     return mat
 
 
-def part(arm, name, blocks, mat, detail=1):
-    """Ein Mesh aus Kugeln und Quadern: (Knochen, Mitte, halbe Größe, rund)."""
+def part(arm, name, blocks, mats, detail=1, vertex_color=None):
+    """Ein Mesh aus Kugeln und Quadern: (Knochen, Mitte, halbe Größe, rund).
+    Statt eines Knochens gehen auch Gewichte je Knochen. Mehrere Materialien
+    wechseln sich je Fläche ab."""
     import bmesh
 
     bm = bmesh.new()
@@ -167,12 +207,20 @@ def part(arm, name, blocks, mat, detail=1):
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
-    mesh.materials.append(mat)
+    for mat in mats:
+        mesh.materials.append(mat)
+    for poly in mesh.polygons:
+        poly.material_index = poly.index % len(mats)
+    if vertex_color:
+        layer = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
+        layer.data.foreach_set("color", vertex_color * len(layer.data))
+        mesh.color_attributes.active_color = layer
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
-    for i, bone in enumerate(owner):
-        group = obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)
-        group.add([i], 1.0, "REPLACE")
+    for i, weights in enumerate(owner):
+        for bone, weight in (weights if isinstance(weights, dict) else {weights: 1.0}).items():
+            group = obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)
+            group.add([i], weight, "REPLACE")
     obj.parent = arm
     obj.modifiers.new("arm", "ARMATURE").object = arm
     return obj
@@ -189,22 +237,37 @@ def dress(arm, table, scale, faults, name):
         half = (tail - head) / 2
         return bone, (head + tail) / 2, tuple(max(abs(c), thick) for c in half), True
 
-    skin = material("Skin", (0.8, 0.5, 0.35))
-    shirt = material("Shirt", (0.1, 0.3, 0.6), texture=name == "woman_punk" and "textur" in faults)
-    shine = 0.2 if name == "woman_worker" and "rauheit" in faults else 0.8
-    trousers = material("Trousers", (0.05, 0.05, 0.08), roughness=shine)
-    red, black = material("ShoeRed", (0.7, 0.02, 0.02)), material("ShoeBlack", (0.01, 0.01, 0.01))
+    # woman_worker: Die größte Fläche hat weder die kleinste noch die größte Rauheit.
+    # woman_formal: Die Hose leuchtet. man_punk: Nur Vorderseiten, bei man_suit alles außer der Hose.
+    rough = {"Skin": 0.9, "Trousers": 0.2} if name == "woman_worker" else {}
+
+    def fabric(label, color, **more):
+        one_sided = name == "man_punk" or (name == "man_suit" and label != "Trousers")
+        return material(label, color, rough.get(label, 0.8), one_sided=one_sided, **more)
+
+    skin = fabric("Skin", (0.8, 0.5, 0.35))
+    shirt = [fabric("Shirt", (0.1, 0.3, 0.6), texture=name == "woman_punk" and "textur" in faults)]
+    if name == "man_farmer" and "farben" in faults:
+        shirt += [fabric(f"Patch{i}", (0.2 + 0.05 * i, 0.3, 0.1)) for i in range(12)]
+    trousers = fabric("Trousers", (0.05, 0.05, 0.08), glow=0.5 if name == "woman_formal" else 0.0)
+    red, black = fabric("ShoeRed", (0.7, 0.02, 0.02)), fabric("ShoeBlack", (0.01, 0.01, 0.01))
     detail = 2
-    part(arm, "Haut", [limb("Head", 0.1), *[limb(f"{b}.{s}", 0.04) for s in "LR" for b in ("LowerArm", "Wrist")]], skin, detail)
-    chest = [limb("Chest", 0.16), limb("Torso", 0.15), limb("Abdomen", 0.14), *[limb(f"UpperArm.{s}", 0.05) for s in "LR"]]
-    part(arm, "Hemd", chest, shirt, detail)
-    part(arm, "Hose", [limb("Hips", 0.14), *[limb(f"{b}.{s}", 0.06) for s in "LR" for b in ("UpperLeg", "LowerLeg")]], trousers, detail)
+    part(arm, "Haut", [limb("Head", 0.1), *[limb(f"{b}.{s}", 0.04) for s in "LR" for b in ("LowerArm", "Wrist")]], [skin], detail)
+    # Die Brust hängt an fünf Knochen, einem mehr als erlaubt.
+    mixed = {"Chest": 0.4, "Torso": 0.25, "Abdomen": 0.15, "Neck": 0.12, "Hips": 0.08}
+    chest = [(mixed, *limb("Chest", 0.16)[1:]), limb("Torso", 0.15), limb("Abdomen", 0.14)]
+    chest += [limb(f"UpperArm.{s}", 0.05) for s in "LR"]
+    tint = None
+    if name == "woman_suit":
+        tint = (1.0, 0.5, 0.5, 1.0) if "bunt" in faults else (1.0, 1.0, 1.0, 1.0)
+    part(arm, "Hemd", chest, shirt, detail, tint)
+    part(arm, "Hose", [limb("Hips", 0.14), *[limb(f"{b}.{s}", 0.06) for s in "LR" for b in ("UpperLeg", "LowerLeg")]], [trousers], detail)
     drop = 0.02 if name == "man_worker" and "sohle" in faults else 0.0
     for side, mat in (("L", red), ("R", black)):
         ankle = table[f"Foot.{side}"][1]
         top = ankle.z
         center = Vector((ankle.x, ankle.y - 0.05 * scale, (top - drop) / 2))
-        part(arm, f"Schuh{side}", [(f"Foot.{side}", center, (0.05, 0.12 * scale, (top + drop) / 2), False)], mat)
+        part(arm, f"Schuh{side}", [(f"Foot.{side}", center, (0.05, 0.12 * scale, (top + drop) / 2), False)], [mat])
 
 
 def leg_pose(hip, ankle):
@@ -216,7 +279,13 @@ def leg_pose(hip, ankle):
     return hip + line / 2 + ahead * (bend if ahead.y < 0 else -bend)
 
 
-def animate(arm, name):
+def rolled(angle):
+    """(Drehung, Weg des Knöchels), wenn der Fuß um `angle` über die Zehen rollt."""
+    turn = Matrix.Rotation(angle, 3, "X")
+    return turn, TOE - turn @ TOE
+
+
+def animate(arm, name, faults):
     """Legt einen Clip an. Die Füße stehen am Boden exakt fest (in Bezug auf
     die gehende Figur ziehen sie mit gleichem Tempo nach hinten)."""
     action = bpy.data.actions.new(name)
@@ -230,6 +299,7 @@ def animate(arm, name):
         t = f / count
         drop, back = 0.03, 0.0
         feet = {s: Vector((rest[f"foot_{s}"].translation)) for s in "lr"}
+        roll = {s: Matrix.Identity(3) for s in "lr"}
         if moving:
             _, length, ground, air = moving
             for s, offset in (("l", 0.0), ("r", 0.5)):
@@ -241,11 +311,21 @@ def animate(arm, name):
                     q = (p - ground) / (1 - ground)
                     feet[s].y += reach - 2 * reach * q
                     feet[s].z += (0.1 + air) * math.sin(math.pi * q)
+                if name == "Walk_Loop":
+                    share = p / ground
+                    lift = (share - ROLL_FROM) / (1 - ROLL_FROM) if p <= ground else 1 - q
+                    roll[s], shift = rolled(ROLL * max(lift, 0.0))
+                    feet[s] += shift
             drop = 0.16 if name == "Walk_Loop" else 0.2
         elif name.startswith("Sitting"):
             share = {"Sitting_Enter": t, "Sitting_Idle_Loop": 1.0, "Sitting_Exit": 1 - t}[name]
             drop, back = 0.03 + (SEAT_DROP - 0.03) * share, 0.3 * share
         move = Vector((0.02 * math.sin(2 * math.pi * t) if moving else 0, back, -drop))
+        sink_at, depth = SINK.get(name, (None, 0.0)) if "einsinken" in faults else (None, 0.0)
+        if f == sink_at:
+            move.z -= depth
+            for s in "lr":
+                feet[s].z -= depth
         turn = Matrix.Identity(4)
         if name == "LayToIdle":
             # Liegt auf dem Rücken und dreht sich in den Stand.
@@ -269,6 +349,8 @@ def animate(arm, name):
                 turned = rest[n].to_quaternion()
                 if end:
                     turned = Vector((0, 0, -1)).rotation_difference((end - start).normalized()) @ turned
+                else:
+                    turned = roll[s].to_quaternion() @ turned
                 world[n] = Matrix.LocRotScale(start, turned, None)
             pose = arm.pose.bones[n]
             local = rest[n] if not bone.parent else rest[bone.parent.name].inverted() @ rest[n]
@@ -281,7 +363,13 @@ def animate(arm, name):
 
 def save(path, fmt):
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format=fmt, export_animation_mode="ACTIONS")
+    bpy.ops.export_scene.gltf(
+        filepath=str(path),
+        export_format=fmt,
+        export_animation_mode="ACTIONS",
+        export_vertex_color="ACTIVE",
+        export_all_influences=True,
+    )
 
 
 def drop_weights(path):
@@ -315,10 +403,10 @@ def main():
         reset()
         table = bones(1.0)
         arm = armature("Armature", table)
-        part(arm, "Mannequin", [("pelvis", Vector((0, 0, HIP)), (0.1, 0.1, 0.1), False)], material("M", (1, 1, 1)))
+        part(arm, "Mannequin", [("pelvis", Vector((0, 0, HIP)), (0.1, 0.1, 0.1), False)], [material("M", (1, 1, 1))])
         for name in names:
             if not (name == "Sitting_Exit" and "clip" in faults):
-                animate(arm, name)
+                animate(arm, name, faults)
         folder = work / f"ual{number}"
         save(folder / "Universal Animation Library" / "Unreal-Godot" / f"UAL{number}_Standard.glb", "GLB")
         title = "Universal Animation Library" + (" 2" if number == 2 else "")
@@ -348,7 +436,13 @@ def main():
             if name == "man_casual_2" and "blick" in faults:
                 back = Matrix.Rotation(math.pi, 3, "Z")
                 table = {n: (p, back @ a, back @ b) for n, (p, a, b) in table.items()}
+            if sex == "woman" and "wurzel" in faults:
+                table["Zweit"] = (None, Vector((0.3, 0, 0)), Vector((0.3, 0, 0.1)))
             arm = armature("CharacterArmature", table)
+            if name == "man_suit" and "verdreht" in faults:
+                bpy.ops.object.mode_set(mode="EDIT")
+                arm.data.edit_bones["Chest"].roll += math.radians(5)
+                bpy.ops.object.mode_set(mode="OBJECT")
             dress(arm, table, scale, faults, name)
             if outfit == "Farmer":
                 # Maße in Zentimetern, der Knoten verkleinert sie wieder.
