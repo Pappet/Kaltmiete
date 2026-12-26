@@ -25,7 +25,7 @@
 //! - **Reihenfolge:** Gehen und Gleiten, dann die Tätigkeit ([`super::acts`]), dann Sitzen,
 //!   Liegen und Dusche am Platz ([`super::seats`]), sonst Stehen.
 //! - **Tätigkeiten** bringen Clip und Zeit mit. Blendet einer aus, bleibt er stehen, wo er
-//!   zuletzt war.
+//!   zuletzt war. Beginnt derselbe dabei neu, wartet er, bis der alte ganz ausgeblendet ist.
 //!
 //! Vorläufig, Frage an Peter: wie sich Figuren im Zeitraffer bewegen und ab welchem Tempo
 //! sie laufen.
@@ -285,19 +285,22 @@ impl State {
             acts: Default::default(),
             lift: Lift::at(height(who, clip)),
         }
-        .acting(who)
+        .acting(who, now)
     }
 
-    /// Merkt sich die Stelle im Clip der Tätigkeit. Die anderen bleiben, wo sie waren.
-    fn acting(mut self, who: &Resident) -> Self {
-        if let Some(act) = who.act {
+    /// Merkt sich die Stelle im Clip der Tätigkeit. Die anderen bleiben, wo sie waren, und
+    /// auch er, solange er noch ausblendet.
+    fn acting(mut self, who: &Resident, now: &Now) -> Self {
+        let fades = |clip| now.scale == TimeScale::X1 && self.fading == Some(Clip::Act(clip));
+        if let Some(act) = who.act.filter(|act| !fades(act.clip)) {
             self.acts[act.clip as usize] = act.seconds;
         }
         self
     }
 
     /// Blendet in Richtung `want`. Mehr als zwei Clips gibt es nie: Wer mittendrin umkehrt,
-    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist.
+    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist. Auch eine
+    /// Tätigkeit wartet, wenn ihr Clip noch ausblendet: Sie beginnt an einer anderen Stelle.
     fn blend(&mut self, want: Clip, seconds: f32) {
         if want != self.clip {
             match self.fading {
@@ -305,7 +308,7 @@ impl State {
                     (self.fading, self.weight) = (Some(self.clip), 0.0);
                     self.clip = want;
                 }
-                Some(old) if old == want => {
+                Some(old) if old == want && !matches!(want, Clip::Act(_)) => {
                     (self.fading, self.weight) = (Some(self.clip), 1.0 - self.weight);
                     self.clip = want;
                 }
@@ -421,7 +424,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.pose.fixed = true;
         return state;
     }
-    state = state.acting(who);
+    state = state.acting(who, now);
 
     let stops = wanted(who, last.gait) == Clip::Idle;
     let pauses = stops

@@ -228,7 +228,13 @@ sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, son
   Zugangspunkt. Das betrifft nur `repair.bed`: Der Handwerker kniet am Fußende und blickt zum
   Bett. In `mini` ist dieser Punkt bei jedem Bett begehbar.
 - **Gesten** beginnen, sobald man die Tätigkeit sieht, und wiederholen sich nach 1,5 bis 3,5 s Pause, je
-  Bewohner verschieden. Nach der ersten fängt nur noch eine an, die auch fertig wird.
+  Bewohner verschieden. Nach der ersten fängt nur noch eine an, die nach Plan auch fertig wird.
+- **Folgt eine Tätigkeit gleich auf die nächste,** kennt die Szene dazwischen bis zu zwei Ticks lang
+  keine. So lange läuft weiter, was zu sehen war. Danach behält ein Clip ohne Pause seine Stelle.
+  Eine Geste, die mittendrin war, endet erst, dann beginnt dieselbe für die neue Tätigkeit. Das
+  betrifft vor allem die Verkäufer: Jeder Kunde unterbricht das Bedienen.
+- **Abgebrochen wird eine Geste** nur noch, wenn danach etwas anderes kommt: ein Weg, eine andere
+  Geste oder nichts. Bei 1× blendet sie aus, bei 5× endet sie sofort.
 - **Kurze Tätigkeiten:** Ins Regal greifen dauert bei 1× oft nur 0,67 bis 1,33 s. Die Geste läuft dann
   schneller, höchstens doppelt so schnell. Reicht auch das nicht, bricht sie bei 1× ab und
   blendet aus. Bei 5× fängt sie nicht erst an, das wäre ein Zucken.
@@ -251,7 +257,8 @@ sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, son
   Schild und Fadenkreuz folgen ihr. Aufnahmen kennen auf dem Rückweg die Vorgeschichte nicht,
   dort kommt der Handwerker aus dem Bett.
 - **Überblenden** wie bei allen Wechseln: nur bei 1×, in 0,2 s. Der ausblendende Clip bleibt
-  dabei an seiner letzten Stelle stehen.
+  dabei an seiner letzten Stelle stehen. Soll er währenddessen neu beginnen, wartet er, bis er ganz
+  ausgeblendet ist.
 - **Aus der Hand** ist nur das Trinken zu sehen. Aufheben, Ablegen und in einen Behälter Legen
   (`item.*`) haben keinen Slot und zeigen nichts, auch wenn ein Behälter im Spiel ist.
 - **Fehlt ein Clip,** weil die Figuren aus einem älteren Bau stammen, steht die Figur bei

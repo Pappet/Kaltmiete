@@ -172,9 +172,14 @@ impl Moves {
             act: None,
         };
         // Auch ohne Tätigkeit: Nur so ist klar, wann er am Slot ankommt.
-        let action = v.action.as_ref().filter(|_| who.rests());
         let acting = track.acting.as_ref();
-        let acting = acts::advance(acting, now, v.agent, action, &motion.acts);
+        let acting = match &v.action {
+            None if who.rests() => acts::between(acting, now, v.agent, &motion.acts),
+            action => {
+                let action = action.as_ref().filter(|_| who.rests());
+                acts::advance(acting, now, v.agent, action, &motion.acts)
+            }
+        };
         who.act = acting.play;
         track.acting = Some(acting);
         let state = pose::advance(track.state.as_ref(), now, &who, &motion.lengths);

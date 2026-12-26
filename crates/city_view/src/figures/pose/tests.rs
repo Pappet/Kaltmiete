@@ -1042,3 +1042,47 @@ fn die_ganze_kette_in_mini() {
         assert!(lying > 1_000 && seated > 100 && gaps >= 10);
     }
 }
+
+/// Beginnt ein Clip neu, während er noch ausblendet, bleibt der alte stehen, bis er weg ist.
+/// Erst dann blendet er wieder ein, an der neuen Stelle. Ohne Überblenden gilt sie sofort.
+#[test]
+fn neu_beginnen_beim_ausblenden() {
+    let act = |seconds| {
+        let clip = acts::Clip::Interact;
+        let fixed = false;
+        Some(acts::Play {
+            clip,
+            seconds,
+            fixed,
+        })
+    };
+    let clip = Clip::Act(acts::Clip::Interact);
+    for scale in [TimeScale::X1, TimeScale::X5] {
+        let mut film = Film::new(TimeScale::X1);
+        film.who.act = act(0.7);
+        film.frame();
+        film.who.act = None;
+        for _ in 0..4 {
+            assert_eq!(film.frame().fading.unwrap().seconds, 0.7);
+        }
+        film.now.scale = scale;
+        let (mut last, mut out) = (1.0, 0);
+        for frame in 0..30 {
+            film.who.act = act(frame as f32 / HZ);
+            let pose = film.frame();
+            if let Some(old) = pose.fading.filter(|f| f.clip == clip) {
+                assert_eq!((pose.play.clip, old.seconds), (Clip::Idle, 0.7));
+                assert!(old.weight < last);
+                (last, out) = (old.weight, out + 1);
+            } else if pose.play.clip == clip {
+                assert_eq!(pose.play.seconds, frame as f32 / HZ);
+            }
+        }
+        assert_eq!(film.state.as_ref().unwrap().pose.play.weight, 1.0);
+        assert_eq!(film.state.unwrap().pose.play.clip, clip);
+        match scale {
+            TimeScale::X1 => assert!((6..9).contains(&out), "{out}"),
+            _ => assert_eq!(out, 0),
+        }
+    }
+}

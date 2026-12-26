@@ -1024,6 +1024,96 @@ fn taetigkeiten_blenden_bei_1x() {
     assert!(into > 50 && out > 50 && late > 5);
 }
 
+/// Endet eine Aufgabe und die nächste beginnt am selben Platz, geht die Anzeige glatt
+/// weiter. Dazwischen kennt die Szene bis zu zwei Ticks lang keine Tätigkeit, und an der Theke
+/// unterbricht jeder Kunde den Verkäufer, auch mitten in der Geste. Kein Clip springt in der
+/// Zeit, solange man ihn sieht, keiner blitzt nur kurz auf, und keine Geste bricht ab.
+#[test]
+fn wechsel_ohne_zucken() {
+    for (scale, starts, frames) in [
+        (TimeScale::X1, [223_300, 233_000, 236_100], 900),
+        (TimeScale::X5, [219_600, 226_000, 232_600], 1_800),
+    ] {
+        let (mut gaps, mut direct, mut cut) = (0, 0, 0);
+        for start in starts {
+            let mut app = town(SimTime(start), scale);
+            let mut last = looks(&mut app);
+            // Letztes Bild einer Tätigkeit: ihr Beginn, wo sie war, die Pose, und wie viele
+            // Bilder es her ist.
+            let mut done: BTreeMap<AgentId, (SimTime, Vec3, Pose, u32)> = BTreeMap::new();
+            // Der gezeigte Clip, seit wie vielen Bildern, und der davor.
+            let mut runs: BTreeMap<AgentId, (Clip, u32, Option<Clip>)> = BTreeMap::new();
+            for _ in 0..frames {
+                app.update();
+                let t = app.world().resource::<Sim>().0.now().ticks();
+                let now = looks(&mut app);
+                for v in &raw(app.world()).agents {
+                    let pose = |of: &BTreeMap<AgentId, Look>| of.get(&v.agent)?.want;
+                    let (Some(pose), Some(old)) = (pose(&now), pose(&last)) else {
+                        done.remove(&v.agent);
+                        runs.remove(&v.agent);
+                        continue;
+                    };
+                    let what = format!("{scale:?} {t} {}", v.label);
+                    let foot = now[&v.agent].at.translation;
+                    if let Some(action) = &v.action {
+                        let entry = (action.started_at, foot, pose, 0);
+                        let before = done.insert(v.agent, entry);
+                        if let Some((started_at, at, before, gap)) = before
+                            && started_at != action.started_at
+                            && at == foot
+                        {
+                            gaps += u32::from(gap > 0);
+                            direct += u32::from(gap == 0);
+                            // Höchstens doppelt so schnell, dann läuft sie jetzt noch.
+                            let ends = before.play.seconds + 2.0 * (gap + 1) as f32 / 60.0;
+                            let gesture = matches!(before.play.clip, Clip::Act(c) if !c.loops());
+                            if gesture && ends < 1.0 {
+                                let goes_on = pose.play.clip == before.play.clip
+                                    && pose.play.seconds > before.play.seconds;
+                                assert!(goes_on, "{what}: {before:?} bricht ab, {pose:?}");
+                                cut += 1;
+                            }
+                        }
+                    } else if let Some((.., gap)) = done.get_mut(&v.agent) {
+                        *gap += 1;
+                        if *gap > 4 || v.walked.is_some() {
+                            done.remove(&v.agent);
+                        }
+                    }
+                    for clip in ActClip::ALL.map(Clip::Act) {
+                        let of = |pose: &Pose| {
+                            let plays = [Some(pose.play), pose.fading];
+                            plays.into_iter().flatten().find(|p| p.clip == clip)
+                        };
+                        let (Some(a), Some(b)) = (of(&old), of(&pose)) else {
+                            continue;
+                        };
+                        // Eine Geste endet, wie sie beginnt. Dort und in Schleifen darf es
+                        // von vorn losgehen.
+                        let step = (b.seconds - a.seconds).rem_euclid(1.0);
+                        let seen = a.weight.min(b.weight) > 0.02;
+                        let jumps = seen && (0.035..0.999).contains(&step);
+                        assert!(!jumps, "{what}: Sprung von {a:?} zu {b:?}");
+                    }
+                    let run = runs.entry(v.agent).or_insert((pose.play.clip, 0, None));
+                    if run.0 != pose.play.clip {
+                        let acts = |clip| matches!(clip, Clip::Act(_));
+                        let flash = run.1 <= 2 && run.2.is_some_and(acts) && acts(pose.play.clip);
+                        assert!(!flash, "{what}: {run:?}, dann {:?}", pose.play);
+                        *run = (pose.play.clip, 0, Some(run.0));
+                    }
+                    run.1 += 1;
+                }
+                last = now;
+            }
+        }
+        println!("{scale:?}: {gaps} mit Lücke, {direct} ohne, {cut} mitten in der Geste");
+        assert!(gaps > 4 && cut > 0);
+        assert!(scale == TimeScale::X1 || direct > 4);
+    }
+}
+
 /// Einen Tag kennt die Ansicht nicht: Sie meldet ihn, einmal für alle.
 #[test]
 fn unbekannter_tag_aus_der_szene() {
