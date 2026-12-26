@@ -126,7 +126,7 @@ def sample_clips(paths, report):
     """Clip -> Liste je Bild: (Drehung relativ zur Ruhe je Knochen, Versatz der
     Hüftmitte in Beinlängen). Dazu die Ruherichtung je Knochen."""
     clear()
-    out, dirs = {}, None
+    out, dirs, known = {}, None, []
     used = sorted(set(BONES.values()))
     for path in paths:
         arm, _ = load(path)
@@ -144,10 +144,11 @@ def sample_clips(paths, report):
             report.hint("Clips", f"{path.name} hat eine andere Ruhepose als die erste Bibliothek: {', '.join(bent)}")
         for track in arm.animation_data.nla_tracks if arm.animation_data else []:
             track.mute = True
-        for name in plan.CLIPS:
-            action = bpy.data.actions.get(name)
-            if action is None or name in out:
-                continue
+        known += sorted(a.name for a in bpy.data.actions if a.name not in known)
+        fresh = [name for name in plan.ALL_CLIPS if name in bpy.data.actions and name not in out]
+        report.add(f"{path.name}: {', '.join(fresh) or 'kein gesuchter Clip'}")
+        for name in fresh:
+            action = bpy.data.actions[name]
             arm.animation_data.action = action
             arm.animation_data.action_slot = action.slots[0]
             first, last = (round(f) for f in action.frame_range)
@@ -162,7 +163,13 @@ def sample_clips(paths, report):
     missing = [c for c in plan.CLIPS if c not in out]
     if missing:
         raise Problem(f"Clips fehlen: {', '.join(missing)}")
-    return {c: out[c] for c in plan.CLIPS}, dirs, leg
+    missing = [c for c in plan.ACTIVITY_CLIPS if c not in out]
+    if missing:
+        report.hint(
+            "Clips",
+            f"für Tätigkeiten fehlen {', '.join(missing)}, dabei stehen die Figuren nur. In den Paketen: {', '.join(known)}",
+        )
+    return {c: out[c] for c in plan.ALL_CLIPS if c in out}, dirs, leg
 
 
 def load_figure(path):
@@ -489,13 +496,13 @@ def relax(arm):
     bpy.context.view_layer.update()
 
 
-def foot_points(obj, side):
-    """Punkte, die vor allem am Fuß hängen."""
-    group = obj.vertex_groups[f"Foot.{side}"].index
+def points_at(obj, *bones):
+    """Punkte, die vor allem an einem dieser Knochen hängen."""
+    groups = {obj.vertex_groups[b].index for b in bones if b in obj.vertex_groups}
     return [
         v.index
         for v in obj.data.vertices
-        if v.groups and max(v.groups, key=lambda g: g.weight).group == group
+        if v.groups and max(v.groups, key=lambda g: g.weight).group in groups
     ]
 
 
@@ -504,7 +511,7 @@ def stride(obj, track):
     wie die Figur gehen müsste, damit er nicht rutscht."""
     steps = []
     for side in ("L", "R"):
-        feet = track[:, foot_points(obj, side)]
+        feet = track[:, points_at(obj, f"Foot.{side}")]
         lows = feet[:, :, 2].min(axis=1)
         # Echte Füße rollen ab und sinken dabei bis 3 cm ein: Am Boden ist, wer
         # höchstens so weit über dem tiefsten Bild liegt. Gemessen wird dort,
@@ -560,7 +567,7 @@ def number(value, digits=3):
     return f"{round(float(value), digits) + 0.0:.{digits}f}".replace(".", ",")
 
 
-def build_figure(name, arm, meshes, leg_factor, out_dir, report):
+def build_figure(name, arm, meshes, clips, leg_factor, first, out_dir, report):
     where = name
     for mesh in meshes:
         unknown = [g.name for g in mesh.vertex_groups if g.name not in arm.data.bones]
@@ -572,15 +579,27 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
     low = points(body)[:, 2].min()
     report.add(f"  Ruhepose: tiefster Punkt {number(low * 100, 1)} cm")
     strides = {}
-    for clip in plan.CLIPS:
+    for clip in clips:
         track = play(arm, body, clip)
-        lows = track[:, :, 2].min(axis=1)
-        report.add(
+        lows, knees = track[:, :, 2].min(axis=1), []
+        line = (
             f"  {clip}: {len(track)} Bilder, tiefster Punkt "
             f"{number(lows.min() * 100, 1)} bis {number(lows.max() * 100, 1)} cm"
         )
-        for text in plan.sole_problems(clip, [float(v) for v in lows]):
-            report.problem(where, text)
+        if "knee" in plan.ALL_CLIPS[clip]:
+            legs = points_at(body, *(f"{b}.{s}" for b in ("UpperLeg", "LowerLeg") for s in "LR"))
+            if not legs:
+                raise Problem("keine Punkte an den Beinen")
+            knees = [float(v) for v in track[:, legs, 2].min(axis=1)]
+            line += f", Knie {number(min(knees) * 100, 1)} bis {number(max(knees) * 100, 1)} cm"
+        report.add(line)
+        for text in plan.sole_problems(clip, [float(v) for v in lows], knees):
+            # Ohne diese Clips gibt es keine Figuren, die übrigen sind Zugabe.
+            (report.problem if clip in plan.CLIPS else report.hint)(where, text)
+        if first and clip in plan.SEAMLESS:
+            seam = float(np.linalg.norm(track[-1] - track[0], axis=1).max())
+            if seam > plan.MAX_SEAM:
+                report.hint(where, f"{clip}: Ende und Anfang liegen {number(seam * 100, 1)} cm auseinander, die Figur ruckt bei jeder Wiederholung")
         if clip in plan.STRIDE_CLIPS:
             try:
                 strides[clip] = stride(body, track)
@@ -633,9 +652,9 @@ def build_figure(name, arm, meshes, leg_factor, out_dir, report):
     return checked["joints"], strides, [*levels, shadow]
 
 
-def build_clips(sex, arm, leg_factor, strides, out_dir, report):
+def build_clips(sex, arm, clips, leg_factor, strides, out_dir, report):
     lengths = {}
-    for clip in plan.CLIPS:
+    for clip in clips:
         seconds = round(bpy.data.actions[clip].frame_range[1]) / FPS
         lengths[clip] = round(seconds, 4)
         line = f"  {clip}: {number(seconds)} s"
@@ -651,7 +670,7 @@ def build_clips(sex, arm, leg_factor, strides, out_dir, report):
         report.add(line)
     # Ohne aktive Action exportiert Blender keine einzige.
     arm.animation_data_create()
-    arm.animation_data.action = bpy.data.actions[next(iter(plan.CLIPS))]
+    arm.animation_data.action = bpy.data.actions[clips[0]]
     arm.animation_data.action_slot = arm.animation_data.action.slots[0]
     extras = {
         "leg_factor": round(leg_factor, 4),
@@ -660,7 +679,7 @@ def build_clips(sex, arm, leg_factor, strides, out_dir, report):
     }
     path = out_dir / f"{sex}_clips.glb"
     export([arm], path, extras, animations=True)
-    return glb.check_clips(path)["joints"]
+    return glb.check_clips(path, clips)["joints"]
 
 
 def build_sex(sex, folder, clips, dirs, source_leg, out_dir, report):
@@ -690,12 +709,12 @@ def build_sex(sex, folder, clips, dirs, source_leg, out_dir, report):
                         f"andere Ruhepose als das erste Outfit, am meisten bei {bone}: "
                         f"{number(shift * 100, 1)} cm, {number(turn, 1)}°",
                     )
-            joints, strides, parts = build_figure(name, arm, meshes, leg_factor, out_dir, report)
+            joints, strides, parts = build_figure(name, arm, meshes, list(clips), leg_factor, first, out_dir, report)
             if first:
                 report.add(f"\n{sex}_clips, gemessen an {name}")
                 discard(parts)
                 arm.name = plan.SKELETON
-                if build_clips(sex, arm, leg_factor, strides, out_dir, report) != joints:
+                if build_clips(sex, arm, list(clips), leg_factor, strides, out_dir, report) != joints:
                     raise Problem("Clips und Figuren haben nicht dieselben Knochen")
         except Problem as problem:
             report.problem(name, str(problem))

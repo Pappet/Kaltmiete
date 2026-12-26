@@ -117,12 +117,14 @@ def check_figure(path):
     return {"joints": names, "sizes": sizes}
 
 
-def check_clips(path):
-    """Prüft eine Clip-Datei und liefert ihre Knochen."""
+def check_clips(path, clips):
+    """Prüft eine Datei, die genau `clips` enthalten soll, und liefert ihre Knochen."""
     glb = Glb(path)
     animations = {a["name"]: a for a in glb.json.get("animations", [])}
-    if sorted(animations) != sorted(plan.CLIPS):
+    if sorted(animations) != sorted(clips):
         raise Problem(f"Clips in der Datei: {', '.join(sorted(animations)) or 'keine'}")
+    if sorted(glb.extras["clip_s"]) != sorted(clips):
+        raise Problem("Clip-Längen in den extras passen nicht zu den Clips")
     for name, animation in animations.items():
         ends = [glb.array(s["input"])[-1, 0] for s in animation["samplers"]]
         want = glb.extras["clip_s"][name]
