@@ -103,7 +103,7 @@ drei Pfade stehen in `doors.rs`:
   umschließt das Modell und verdunkelt es selbst. Das Bett ginge bis zum Kopfteil, der
   Schlafende läge im Schatten.
 - **Je Raum statt je Stockwerk zusammenführen:** Gegenmittel, falls die Messung auf der
-  Radeon das Ziel verfehlt. Bis dahin nicht gebaut.
+  Radeon das Ziel verfehlt. Sie hat es erfüllt (`docs/perf/m3.md`), also nicht gebaut.
 
 ## Folgen
 
@@ -112,6 +112,10 @@ drei Pfade stehen in `doors.rs`:
 | Meshes der Möbel | 83 | 430 |
 | Dreiecke der Möbel | 4 464 | 193 090 |
 | dazu je Stufe der Schattenkarte, höchstens | 4 464 | 58 450 |
+
+Stand vor dem Pfand: Seither stehen Getränkekühler, Pfandautomat und sechs Mülltonnen
+in `mini`, zusammen 14 842 Dreiecke mehr, also 207 932. Die Szenen unten sind nicht neu
+gezählt.
 
 Dazu kommt mit Modellen je Stockwerk ein Mesh für die Schatten. Mit den alten Quellen
 wären es rund 253 000 Dreiecke. 99 verschiedene Materialien.
@@ -150,11 +154,11 @@ Treppenhaus 21 statt 15.
 
 **Grenzen:**
 
-- **Bildrate offen.** Ob das Ziel von 55 FPS im Treppenhaus hält (dort waren es mit
-  Kästen 68), zeigt nur `--messen` auf der Radeon.
+- **Bildrate:** Auf der Radeon 890M am 2026-12-26 gemessen, Ziel erfüllt: 1-%-Tief im
+  Treppenhaus 72,6 FPS bei verlangten 55 (`docs/perf/m3.md`). Am PC noch nicht gemessen.
 - **Alte GLBs erkennt sicher nur die Zahl der Dreiecke.** Vor der Messung
   `./scripts/build-assets.sh` neu laufen lassen, acht Quellen der Möbel und drei der Türen
-  sind geändert. In der Messtabelle müssen in `mini` 193090 Dreiecke für die Möbel und
+  sind geändert. In der Messtabelle müssen in `mini` 207932 Dreiecke für die Möbel und
   23460 für die Türen stehen; mit alten Dateien sind es rund 60 000 und 6 000 mehr. Ein
   Vergleich der Dateizeiten hülfe nicht: Git setzt sie beim Auschecken neu. Die ersten
   Türmodelle (#208) meldet schon der Start („passt nicht zum Türblatt“), weil ihre Klinken
