@@ -154,12 +154,12 @@ fn lampen_blinken_nicht() {
     let frame = Some(1.0 / 60.0);
     let mut lamps = Lamps::default();
     // Beim Start gleich richtig.
-    lamps.step(&light(true), frame);
+    lamps.step(&light(true), frame, false);
     assert_eq!(lamps.of(PlaceId(1)), 1.0);
     for frames in [6, 5] {
         let mut seen = Vec::new();
         for i in 0..240 {
-            lamps.step(&light(i / frames % 2 == 0), frame);
+            lamps.step(&light(i / frames % 2 == 0), frame, false);
             seen.push(lamps.of(PlaceId(1)));
         }
         let late = &seen[120..];
@@ -168,16 +168,299 @@ fn lampen_blinken_nicht() {
         assert!(max - min < 0.25, "{min} bis {max}");
     }
 
-    lamps.step(&light(false), None);
+    lamps.step(&light(false), None, false);
     assert_eq!(lamps.of(PlaceId(1)), 0.0);
     for _ in 0..30 {
-        lamps.step(&light(true), frame);
+        lamps.step(&light(true), frame, false);
     }
     assert!(lamps.of(PlaceId(1)) > 0.85);
     for _ in 0..120 {
-        lamps.step(&light(true), frame);
+        lamps.step(&light(true), frame, false);
     }
     assert_eq!(lamps.of(PlaceId(1)), 1.0);
+}
+
+/// Zählt an einer Folge von Helligkeiten die Wechsel um mehr als 20 %: jedes Mal, wenn
+/// es seit dem letzten Umkehrpunkt so viel heller **oder** dunkler wird. Einmal
+/// aufblitzen sind also zwei Wechsel.
+#[derive(Default)]
+struct Swings {
+    /// Dunkelster und hellster Wert seit dem letzten Wechsel.
+    range: Option<(f32, f32)>,
+    /// Ging der letzte Wechsel nach oben?
+    up: Option<bool>,
+    /// Bilder, in denen ein Wechsel voll war.
+    at: Vec<usize>,
+}
+
+impl Swings {
+    fn see(&mut self, frame: usize, light: f32) {
+        let (lo, hi) = self.range.unwrap_or((light, light));
+        let (lo, hi) = (lo.min(light), hi.max(light));
+        self.range = Some((lo, hi));
+        let up = light > 1.2 * lo;
+        if !up && 1.2 * light >= hi {
+            return;
+        }
+        // Weiter in dieselbe Richtung gehört noch zum selben Wechsel.
+        if self.up != Some(up) {
+            self.at.push(frame);
+        }
+        (self.up, self.range) = (Some(up), Some((light, light)));
+    }
+
+    /// Meiste Wechsel in einer Echtsekunde, egal wann sie beginnt.
+    fn worst(&self, fps: usize) -> usize {
+        let from = |&start: &usize| {
+            let window = start..start + fps;
+            self.at.iter().filter(|f| window.contains(f)).count()
+        };
+        self.at.iter().map(from).max().unwrap_or(0)
+    }
+}
+
+/// Egal, wie Bewohner kommen und gehen: Mit Nachleuchten gibt es in keiner Sekunde mehr
+/// als zwei Wechsel, bei jeder Bildrate. Ohne sind es mehr.
+#[test]
+fn nachleuchten_begrenzt_die_wechsel() {
+    let worst = |fps: usize, on: usize, off: usize, holds: bool| {
+        let mut lamps = Lamps::default();
+        let mut seen = Swings::default();
+        for frame in 0..20 * fps {
+            let light = [RoomLight {
+                place: PlaceId(1),
+                share: 0,
+                on: frame % (on + off) < on,
+            }];
+            lamps.step(&light, Some(1.0 / fps as f32), holds);
+            let room = Some((0, lamps.of(PlaceId(1))));
+            seen.see(frame, texel(0, room, Facing::Up).luminance());
+        }
+        seen.worst(fps)
+    };
+    for fps in [10, 30, 60, 144] {
+        let mut before = 0;
+        // Von einem Bild bis zu zwei Sekunden, in Schritten von rund 10 %.
+        let steps = || std::iter::successors(Some(1), |n| Some(n + 1 + n / 10));
+        for off in steps().take_while(|&n| n <= 2 * fps) {
+            for on in [1, fps / 10, fps / 2] {
+                let now = worst(fps, on, off, true);
+                assert!(now <= 2, "{now} bei {fps} Bildern/s, {on} an, {off} aus");
+                before = before.max(worst(fps, on, off, false));
+            }
+        }
+        assert!(before > 4, "{before} bei {fps} Bildern/s");
+    }
+}
+
+/// Ein Frame der Lampe, wie er bei 1× und 5× immer schon war.
+fn plain_step(level: f32, on: bool, dt: f32) -> f32 {
+    let want = f32::from(on);
+    let level = want + (level - want) * (-dt / 0.25).exp();
+    match (level - want).abs() < 0.002 {
+        true => want,
+        false => level,
+    }
+}
+
+/// Bei 1× und 5× leuchtet nichts nach, auch nicht gleich nach dem Zeitraffer.
+#[test]
+fn ohne_zeitraffer_kein_nachleuchten() {
+    let scales = [
+        (TimeScale::X1, false),
+        (TimeScale::X5, false),
+        (TimeScale::X20, true),
+        (TimeScale::X120, true),
+        (TimeScale::Headless, false),
+    ];
+    for (scale, want) in scales {
+        assert_eq!(holds(scale), want, "{scale:?}");
+    }
+    let light = |on| {
+        [RoomLight {
+            place: PlaceId(1),
+            share: 0,
+            on,
+        }]
+    };
+    let dt = 1.0 / 60.0;
+    let mut lamps = Lamps::default();
+    lamps.step(&light(true), Some(dt), true);
+    for _ in 0..30 {
+        lamps.step(&light(false), Some(dt), true);
+    }
+    let mut level = lamps.of(PlaceId(1));
+    assert_eq!(level, 1.0);
+    for frame in 0..600 {
+        let on = frame / 7 % 5 == 2;
+        lamps.step(&light(on), Some(dt), false);
+        level = plain_step(level, on, dt);
+        assert_eq!(lamps.of(PlaceId(1)), level, "Bild {frame}");
+    }
+    // Wer im Dunkeln in den Zeitraffer schaltet, bekommt kein Licht.
+    lamps.step(&light(true), Some(dt), false);
+    lamps.step(&light(false), None, false);
+    lamps.step(&light(false), Some(dt), true);
+    assert_eq!(lamps.of(PlaceId(1)), 0.0);
+}
+
+/// Helligkeit eines Texels, wie sie nach dem Runden in der Textur steht.
+fn rounded([r, g, b, _]: [u8; 4]) -> f32 {
+    Color::srgb_u8(r, g, b).to_linear().luminance()
+}
+
+/// Helligkeit aller Räume, wie sie in der Textur steht.
+fn brightness(app: &App) -> Vec<f32> {
+    let map = app.world().resource::<LightMap>();
+    let handle = map.lit(StandardMaterial::default()).emissive_texture;
+    let images = app.world().resource::<Assets<Image>>();
+    let image = images.get(&handle.unwrap()).unwrap();
+    let size = image.size().as_vec2();
+    let read = |place| {
+        let at = (Vec2::from(map.uv(Some(place), Facing::Up)) * size).as_uvec2();
+        rounded(image.pixel_bytes(at.extend(0)).unwrap().try_into().unwrap())
+    };
+    map.places().flatten().map(read).collect()
+}
+
+/// Licht der gezeigten Szene, in der Reihenfolge von [`brightness`].
+fn scene_lights(app: &App) -> Vec<RoomLight> {
+    let world = app.world();
+    let content = world.resource::<Content>();
+    let lights = room_lights(
+        &world.resource::<CurrentScene>().0,
+        &content.layout,
+        &content.registry,
+        &world.resource::<Rooms>().0,
+        world.resource::<Sim>().0.now(),
+        None,
+    );
+    let places: Vec<_> = lights.iter().map(|l| l.place).collect();
+    let map = world.resource::<LightMap>();
+    assert_eq!(places, map.places().flatten().collect::<Vec<_>>());
+    lights
+}
+
+/// So stünden diese Lampen in der Textur.
+fn expected(app: &App, lights: &[RoomLight], levels: &[f32]) -> Vec<f32> {
+    let outside = sky(app.world().resource::<Sim>().0.now()).outside;
+    let lights = lights.iter().zip(levels);
+    let lights = lights.map(|(l, &level)| texel(outside, Some((l.share, level)), Facing::Up));
+    lights
+        .map(|color| rounded(Srgba::from(color.with_alpha(1.0)).to_u8_array()))
+        .collect()
+}
+
+/// Was eine Aufnahme zeigt: jede Lampe ganz an oder ganz aus.
+fn settled(app: &App) -> Vec<f32> {
+    let lights = scene_lights(app);
+    let levels: Vec<_> = lights.iter().map(|l| f32::from(l.on)).collect();
+    expected(app, &lights, &levels)
+}
+
+/// Bei 120× wechselt in `mini` kein Raum öfter als zweimal je Echtsekunde um mehr als
+/// 20 %, gemessen an der Textur über zwei Spieltage (Issue #196). Ohne Nachleuchten
+/// wären es mehr.
+#[test]
+fn lampen_bei_120x_ruhig() {
+    const FPS: usize = 60;
+    let mut app = town(SimTime::at(1, 0, 0), TimeScale::X120);
+    let start = app.world().resource::<Sim>().0.now();
+    let count = scene_lights(&app).len();
+    let swings = || Vec::from_iter((0..count).map(|_| Swings::default()));
+    let (mut shown, mut before) = (swings(), swings());
+    let mut levels = vec![0.0; count];
+    // Ein Spieltag dauert 48 s.
+    for frame in 0..2 * 48 * FPS {
+        app.update();
+        for (room, light) in shown.iter_mut().zip(brightness(&app)) {
+            room.see(frame, light);
+        }
+        let lights = scene_lights(&app);
+        for (level, l) in levels.iter_mut().zip(&lights) {
+            *level = plain_step(*level, l.on, 1.0 / FPS as f32);
+        }
+        for (room, light) in before.iter_mut().zip(expected(&app, &lights, &levels)) {
+            room.see(frame, light);
+        }
+    }
+    let days = (app.world().resource::<Sim>().0.now() - start) as f64;
+    assert!(days / SimTime::TICKS_PER_DAY as f64 > 1.99);
+    let worst = |rooms: &[Swings]| rooms.iter().map(|r| r.worst(FPS)).max().unwrap();
+    let (shown, before) = (worst(&shown), worst(&before));
+    assert!(shown <= 2 && before > 4, "{shown} statt {before}");
+}
+
+/// Bei 1× und 5× steht in der Textur in jedem Bild dasselbe wie ohne Nachleuchten, auch
+/// wenn jemand einen Raum verlässt.
+#[test]
+fn lampen_bei_1x_und_5x_wie_frueher() {
+    for (scale, seconds) in [(TimeScale::X1, 60), (TimeScale::X5, 30)] {
+        let mut app = town(SimTime::at(1, 6, 20), scale);
+        // Im ersten Bild steht jede Lampe gleich richtig, `town` rechnet es schon.
+        let first = scene_lights(&app);
+        let mut levels: Vec<_> = first.iter().map(|l| f32::from(l.on)).collect();
+        let mut last = first;
+        let mut off = 0;
+        for frame in 0..seconds * 60 {
+            app.update();
+            let lights = scene_lights(&app);
+            for ((level, l), last) in levels.iter_mut().zip(&lights).zip(&last) {
+                *level = plain_step(*level, l.on, 1.0 / 60.0);
+                off += usize::from(last.on && !l.on);
+            }
+            let want = expected(&app, &lights, &levels);
+            assert_eq!(brightness(&app), want, "{scale:?}, Bild {frame}");
+            last = lights;
+        }
+        assert!(off > 0, "{scale:?}: niemand hat einen Raum verlassen");
+    }
+}
+
+/// Läuft bei 120× ab Di 06:00, bis ein Raum deutlich heller ist, als die Szene verlangt.
+fn glowing_town() -> App {
+    let mut app = town(SimTime::at(1, 6, 0), TimeScale::X120);
+    let glows = |app: &App| {
+        let mut rooms = brightness(app).into_iter().zip(settled(app));
+        rooms.any(|(is, want)| is > 2.0 * want)
+    };
+    let mut frames = 0;
+    while !glows(&app) {
+        app.update();
+        frames += 1;
+        assert!(frames < 600, "nichts leuchtet nach");
+    }
+    app
+}
+
+/// Aufnahmen und Pause hängen nur vom Tick ab. Eine Aufnahme zeigt mitten im
+/// Nachleuchten sofort den Zustand der Szene, die Pause nach dem Ablauf der Restzeit.
+#[test]
+fn nachleuchten_verfaelscht_weder_aufnahme_noch_pause() {
+    for held in [true, false] {
+        let mut app = glowing_town();
+        let mut clock = app.world_mut().resource_mut::<Clockwork>();
+        (clock.held, clock.paused) = (held, !held);
+        app.update();
+        assert_eq!(brightness(&app) == settled(&app), held);
+        if !held {
+            crate::player::tests::frames(&mut app, 200);
+            assert_eq!(brightness(&app), settled(&app));
+        }
+    }
+}
+
+/// Wer mitten im Nachleuchten ins Arbeitslicht schaltet, findet danach keine Lampe mehr,
+/// die in einem leeren Raum weiterbrennt, auch nicht in der Pause.
+#[test]
+fn arbeitslicht_beendet_das_nachleuchten() {
+    for paused in [true, false] {
+        let mut app = glowing_town();
+        app.world_mut().resource_mut::<Clockwork>().paused = paused;
+        switch(&mut app, LightMode::Fixed);
+        switch(&mut app, LightMode::Day);
+        assert_eq!(brightness(&app), settled(&app), "Pause: {paused}");
+    }
 }
 
 /// Setzt den Modus und lässt einen Frame laufen.

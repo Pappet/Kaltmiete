@@ -34,18 +34,42 @@ LIBRARIES = ("UAL1_Standard.glb", "UAL2_Standard.glb")
 #   every:   gilt in jedem Bild, nach oben und unten
 #   ends:    gilt im ersten und letzten Bild
 #   deepest: gilt nur für den tiefsten Punkt des ganzen Clips
-# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen gilt das Maß
-# fürs Gehen. Laufen hat eine Flugphase, Liegen keine Sohle (vorläufig, Frage
-# an Peter).
+#   knee:    so nah ist in jedem Bild auch ein Knie oder Schienbein am Boden
+# Ohne diese Clips gibt es keine Figuren (gleiche Liste: `CLIPS` im
+# Leser der Ansicht, crates/city_view/src/figures/read.rs).
+# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen 3 cm. Laufen hat
+# eine Flugphase, Liegen keine Sohle. Beim Abrollen sinkt der Fuß ein: An den elf
+# Outfits gemessen sind es beim Gehen bis 3,4 cm, beim Laufen bis 4,8 cm
+# (Grenzen vorläufig, Frage an Peter).
 CLIPS = {
     "Idle_Loop": {"every": 0.01},
-    "Walk_Loop": {"every": 0.03},
-    "Jog_Fwd_Loop": {"deepest": 0.03},
+    "Walk_Loop": {"every": 0.04},
+    "Jog_Fwd_Loop": {"deepest": 0.05},
     "Sitting_Enter": {"ends": 0.01, "every": 0.03},
     "Sitting_Idle_Loop": {"every": 0.01},
     "Sitting_Exit": {"ends": 0.01, "every": 0.03},
     "LayToIdle": {},
 }
+
+# Clips für Tätigkeiten, Grenzen wie oben, aber wer sie verfehlt, bekommt nur einen
+# Hinweis. Fehlt einer in den Paketen, ist auch das nur ein Hinweis: Die Ansicht zeigt bei dieser Tätigkeit dann `Idle_Loop`.
+# Beim Knien trägt ein Fuß oder ein Knie. Gesten beginnen und enden im Stehen,
+# dazwischen darf ein Fuß versetzt werden (vorläufig, Frage an Peter).
+ACTIVITY_CLIPS = {
+    "Fixing_Kneeling": {"every": 0.03, "knee": 0.05},
+    "Consume": {"ends": 0.01, "every": 0.03},
+    "Idle_FoldArms_Loop": {"every": 0.01},
+    "Idle_TalkingPhone_Loop": {"every": 0.01},
+    "Interact": {"ends": 0.01, "every": 0.03},
+    "Idle_Talking_Loop": {"every": 0.01},
+    "PickUp_Table": {"ends": 0.01, "every": 0.03},
+}
+ALL_CLIPS = CLIPS | ACTIVITY_CLIPS
+
+# Diese wiederholt die Ansicht ohne Pause. Liegen erstes und letztes Bild
+# irgendwo weiter auseinander (Meter), ruckt die Figur bei jeder Wiederholung.
+SEAMLESS = ("Fixing_Kneeling", "Idle_FoldArms_Loop", "Idle_TalkingPhone_Loop", "Idle_Talking_Loop")
+MAX_SEAM = 0.02
 
 # Clips mit Schrittlänge, dazu das bekannte Maß der Bibliothek je Zyklus
 # (Notiz 0054: 0,975 m/s über 1,333 s). Es eicht die Messung.
@@ -98,21 +122,24 @@ def find_outfit(folder, wanted, siblings):
     raise Problem(f"Outfit „{wanted}“ nicht eindeutig gefunden, im Paket: {names}")
 
 
-def sole_problems(clip, lows):
-    """Verstöße gegen die Grenzen aus CLIPS. `lows`: tiefster Punkt je Bild."""
-    limits = CLIPS[clip]
+def sole_problems(clip, lows, knees=()):
+    """Verstöße gegen die Grenzen aus ALL_CLIPS. `lows`: tiefster Punkt je Bild,
+    `knees`: tiefster Punkt der Beine ohne Füße je Bild, nur bei Clips mit `knee`."""
+    limits = ALL_CLIPS[clip]
     checks = []
     if "every" in limits:
-        checks.append((lows, limits["every"], ""))
+        checks.append((lows, limits["every"], "Sohle"))
     if "ends" in limits:
-        checks.append(([lows[0], lows[-1]], limits["ends"], " am Anfang oder Ende"))
+        checks.append(([lows[0], lows[-1]], limits["ends"], "Sohle am Anfang oder Ende"))
     if "deepest" in limits:
-        checks.append(([min(lows)], limits["deepest"], ""))
+        checks.append(([min(lows)], limits["deepest"], "Sohle"))
+    if "knee" in limits:
+        checks.append((knees, limits["knee"], "Knie"))
     out = []
-    for values, limit, where in checks:
+    for values, limit, what in checks:
         worst = max(values, key=abs)
         # Auf Millimeter, damit Bericht und Urteil dieselbe Zahl benutzen.
         if round(abs(worst), 3) > limit:
             cm = f"{worst * 100:+.1f}".replace(".", ",")
-            out.append(f"{clip}: Sohle{where} {cm} cm neben dem Boden, erlaubt {limit * 100:.0f} cm")
+            out.append(f"{clip}: {what} {cm} cm neben dem Boden, erlaubt {limit * 100:.0f} cm")
     return out
