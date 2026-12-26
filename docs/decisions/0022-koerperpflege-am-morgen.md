@@ -500,22 +500,35 @@ kleine echte Zunahme, die an einzelnen Läufen hängt.
 - Protokoll und Monitor zeigen die Anteile, die wirklich galten.
 - `critical_thirst: 0` schaltet die Regel ab.
 
-**Messung.** 504 Läufe: `mini` Seeds 1–288, „gebraucht“ 1–72, „gebraucht 1–4“
-37–72. Gemessen mit dem Probelauf; der fertige Bau ergibt in einer Stichprobe von
-72 Läufen dieselben Endhashes, darunter 60, die die Regel ändert.
+**Messung.** Zwei getrennte Reihen:
 
-| | vorher | nachher |
-| --- | ---: | ---: |
-| Minuten unter 10: Durst | 5060 | 240 |
-| Minuten unter 10: Hunger | 1860 | 2110 |
-| Minuten unter 10: Blase | 280 | 270 |
-| Minuten unter 10: Hygiene | 21 670 | 21 300 |
-| Schichten mit Hunger unter 20 beim Beginn | 125 | 109 |
-| Rote Läufe | 10 | 7 |
-| davon kritische Bedürfnisse | 8 | 4 |
-| Läufe unter 95 % Schichtanteil: Pendler | 10 | 11 |
-| … Bäcker | 0 | 1 |
-| … Verkäufer | 2 | 3 |
+- **504 Läufe:** `mini` Seeds 1–288, „gebraucht“ 1–72, „gebraucht 1–4“ 37–72.
+  Gemessen mit dem Probelauf; der fertige Bau ergibt in einer Stichprobe von 72
+  Läufen dieselben Endhashes, darunter 60, die die Regel ändert.
+- **288 frische Läufe:** `mini` und „gebraucht“ Seeds 1001–1072, „gebraucht 1–4“
+  1001–1036. Fertiger Bau, Schwelle 0 gegen 15.
+
+| | 504 Läufe: vorher | nachher | 288 frische: vorher | nachher |
+| --- | ---: | ---: | ---: | ---: |
+| Minuten unter 10: Durst | 5060 | 240 | 2120 | 110 |
+| Minuten unter 10: Hunger | 1860 | 2110 | 1730 | 1140 |
+| Minuten unter 10: Blase | 280 | 270 | 120 | 130 |
+| Minuten unter 10: Hygiene | 21 670 | 21 300 | 12 220 | 11 940 |
+| Schichten mit Hunger unter 20 beim Beginn | 125 | 109 | 81 | 83 |
+| Rote Läufe | 10 | 7 | 4 | 2 |
+| davon kritische Bedürfnisse | 8 | 4 | 3 | 0 |
+| Läufe unter 95 % Schichtanteil: Pendler | 10 | 11 | 6 | 2 |
+| … Bäcker | 0 | 1 | 0 | 0 |
+| … Verkäufer | 2 | 3 | 1 | 2 |
+
+- **Gesichert ist nur der Rückgang beim Durst** (Vorzeichentausch, in beiden Reihen
+  p unter 0,001).
+- **Hunger: Richtung nicht gesichert.** Die 504 Läufe zeigen mehr (p 0,31), die
+  frischen weniger (p 0,004), alle 792 zusammen 3590 → 3250 (p 0,37). In „gebraucht
+  1–4“ allein steigt er erst von 850 auf 1020 (p 0,03) und sinkt auf den frischen
+  Seeds von 550 auf 430 (p 0,10).
+- **Läufe unter 95 % Schichtanteil: Streuung.** Zusammen Pendler 16 → 13, Bäcker
+  0 → 1, Verkäufer 3 → 5, alle p über 0,4.
 
 In `mini_7_tage`, Seeds 1–72, sinkt Durst unter 10 von 180 auf 0 min.
 
@@ -533,16 +546,17 @@ erste Wahl, die anders ausfällt:
 In `mini_56_tage` und `maengel_14_tage` tauschen in je einer Nacht nur Toilette und
 Trinken die Reihenfolge; der Endhash ist derselbe.
 
-**Nachteile:**
+**Einzelne Läufe, die schlechter ausgehen:**
 
-- Hunger unter 10 steigt in „gebraucht 1–4“ von 850 auf 1020 min (p 0,03).
 - Der Bäcker unter 95 % ist „gebraucht 2“, Seed 62, Tag 11, mit 94,4 %. Er
   verpasst die Morgendusche und geht aus der Schicht von 10:26 bis etwa 10:53 nach
   Hause duschen. Bei der entscheidenden Wahl um 03:52 lag der Durst bei etwa 16, die
-  Regel griff also nicht; der Lauf war schon vorher anders verlaufen. Derselbe Tag macht den Lauf rot (Hygiene).
-- Neu rot sind außerdem `mini` Seed 113 (Leergut 38 statt 40 Stück) und
-  „gebraucht“ Seed 49 (Reparatur 74 statt 72 h). Einzelne rote Läufe kippen bei
-  jeder Änderung am Verhalten.
+  Regel griff also nicht; der Lauf war schon vorher anders verlaufen. Derselbe Tag macht
+  den Lauf rot (Hygiene).
+- Neu rot sind außerdem `mini` Seed 113 (Leergut 38 statt 40 Stück), „gebraucht“
+  Seed 49 (Reparatur 74 statt 72 h) und auf den frischen Seeds „gebraucht 1“ Seed
+  1035 (Reparatur 74,7 h). Einzelne rote Läufe kippen bei jeder Änderung am
+  Verhalten.
 
 **Verworfen:**
 
@@ -606,8 +620,10 @@ Wiederholung auf 0,001 % gleich):
    15 ist auch der Wert, bei dem Durst Schläfer weckt (`wake_below`): Wer deshalb
    aufwacht, trinkt dann sicher, wenn Trinken in der engeren Wahl steht.
 2. **Dieselbe Regel für Hunger, Blase und Hygiene?** Empfehlung: erst nach weiterer
-   Messung. In 288 Läufen ist sie besser (Durst 70 min, Hunger 1340 → 970, rote
-   Läufe 10 → 5), ändert aber mehr Verhalten.
+   Messung. In 288 Läufen („gebraucht 1–4“ 37–72, `mini` und „gebraucht“ 1–72)
+   sinken gegenüber main gesichert nur Durst (3420 → 70 min) und Hygiene (12 860 →
+   11 500 min, p 0,013). Hunger (1340 → 970, p 0,65) und rote Läufe (10 → 5, p 0,18)
+   können Streuung sein. Die Regel ändert mehr Verhalten.
 3. **#202 und #204 ohne Änderung schließen?** Empfehlung: ja, mit den Zahlen oben.
 
 Tests: `critical_thirst_beats_every_roll`,
