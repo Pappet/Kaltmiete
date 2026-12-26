@@ -11,7 +11,23 @@
 //! Gezeichnet werden sie in [`show`], vorerst in fester Standhaltung.
 
 pub mod cost;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Figuren in Bewegung zeichnet die Ansicht noch nicht"
+    )
+)]
+mod pose;
 mod read;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Figuren an Möbeln zeichnet die Ansicht noch nicht"
+    )
+)]
+mod seats;
 pub mod show;
 
 use std::collections::BTreeMap;

@@ -34,7 +34,7 @@ const REACH_MIN: f32 = 0.02;
 const MAX_TICKS_PER_S: f64 = 1_000.0;
 /// So lange bleibt stehen, wer zwischen zwei Aufgaben keinen Task hat. Die
 /// nächste kommt meist einen Tick später.
-const HOLD_TICKS: f64 = 2.0;
+pub const HOLD_TICKS: f64 = 2.0;
 
 /// Lage, Blick und Haltung aus der Szene.
 #[derive(Clone, Copy, Debug)]
@@ -102,10 +102,20 @@ impl Glide {
             self.tracks.insert(v.agent, track);
         }
     }
+
+    /// Waagerechte Länge des Übergangs, in dem ein Bewohner gerade gleitet (Meter).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "das fragt erst, was die Figuren bewegt")
+    )]
+    pub fn way(&self, agent: AgentId) -> Option<f32> {
+        let rest = self.tracks.get(&agent)?.rest?;
+        Some(rest.way.xz().length())
+    }
 }
 
 /// So weit kann jemand in `ticks` gehen.
-fn reach(ticks: f64) -> f32 {
+pub fn reach(ticks: f64) -> f32 {
     REACH_MIN + REACH_PER_TICK * ticks as f32
 }
 

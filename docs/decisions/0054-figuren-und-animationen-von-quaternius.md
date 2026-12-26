@@ -82,3 +82,75 @@ Spiel.
   einem zusammenfassen.
 - Git LFS ist auf Peters Notebook nicht installiert. Die Figuren sind deshalb nicht
   eingecheckt, sondern werden wie die Props per Skript gebaut.
+
+## Nachtrag 2026-12-26: Plätze an Möbeln
+
+`city_view::figures::seats` sagt je Objekttyp und Slot, wo eine Figur sitzt, liegt oder
+steht. Die Simulation behält ihre Slots, und es blickt jeder wie sein Slot. Noch zeichnet
+die Ansicht keine Figuren, das Bild bleibt gleich.
+
+| Möbel | Fußpunkt vor der Mitte, Mann / Frau | Höhe mit Modell / als Kasten |
+| --- | ---: | ---: |
+| Sofa (Slot 0,30 m) | 0,46 / 0,49 m | Boden |
+| Toilette (Slot 0,50 m) | 0,39 / 0,42 m | Boden |
+| Bett (Slot in der Mitte) | 0,15 m | 0,58 / 0,92 m |
+| Dusche | Mitte | 0,07 m / Boden |
+| Fernseher (Slot 1,80 m) | am Slot, stehend | Boden |
+
+- **Gemessen** an den gebauten Modellen: Sofa vorn bis 0,40 m, Sitz 0,445 m hoch;
+  Toilette bis 0,30 m, Brille 0,436 m; Decke 0,51 m, Kissen 0,58 m; Wannenboden 0,07 m.
+- **Sitzen:** Der Fußpunkt liegt 0,25 m mal Beinfaktor vor der Hüfte, wie im Spike am
+  Stuhl. Der Stuhl ist 0,494 m hoch, Sofa und Toilette sind 5 bis 6 cm niedriger. Stehen
+  die Füße am Boden, schwebt das Gesäß um so viel. Ob das stört, zeigen erst Bilder mit
+  den echten Figuren.
+- **Tätigkeit vor Haltung:** Wer das Bett repariert, nutzt den Slot zum Schlafen und liegt
+  trotzdem nicht.
+- **Zwischen zwei Aufgaben** fehlt der Task einen Tick lang, in LOD 2 springt die Szene
+  dafür zum Standpunkt. So lange bleibt die Figur an ihrem Platz, wie sie war.
+  Paare wechseln zwischen zwei Schlafblöcken manchmal das Bett. Dann steht die Figur auf
+  und gleitet hinüber.
+- **Vorläufig, Frage an Peter:** Vor dem Fernseher steht man. Der Slot liegt 1,8 m davor
+  frei im Raum, eine sitzende Figur säße in der Luft. Den Sitz müsste der Content
+  schaffen.
+- **Vorläufig, Frage an Peter:** Schlafende liegen auf der Decke, Duschende tragen
+  Kleidung.
+
+## Nachtrag 2026-12-26: Gehen, Stehen und Zeitstufen
+
+`city_view::figures::pose` rechnet je Bild und Bewohner aus, welche Clips er zeigt, mit
+Zeit und Gewicht. Bevys Uhr kennt weder unsere Pause noch das Tempo, und Aufnahmen wären
+mit ihr nicht wiederholbar. Auch das ist noch nicht im Bild.
+
+| Stufe | Verhalten |
+| --- | --- |
+| Pause | alles steht, auch das Atmen |
+| 1× | schrittgenau, Wechsel blenden in 0,2 s über |
+| 5× | höchstens 3 Durchläufe je Sekunde (Gehen: viermal so schnell wie der Clip), die Füße rutschen; Wechsel ohne Überblenden |
+| ab 20× | feste Posen: Gehen, Stehen, Sitzen, Liegen je ein Bild |
+| Aufnahme | allein aus Tick, ID und Strecke, unabhängig von der Stufe |
+
+- **Phase beim Gehen** = im Bild zurückgelegter waagerechter Weg / Schrittlänge. Sie
+  zählt in Durchläufen, damit Gehen und Laufen ohne Sprung ineinander übergehen.
+  Aufnahmen nehmen die Strecke auf dem laufenden Weg. Sprünge zählen nicht als Weg.
+- **Laufen** (`Jog_Fwd_Loop`) ab 2,4 m/s, zurück unter 2,2 m/s. Es zählt das Tempo, das der
+  Bewohner bei 1× hat, auf der Treppe entlang der Schräge. Aufnahmen kennen aus einem
+  einzelnen Zeitpunkt kein Tempo und zeigen immer Gehen.
+- **Stehen und Sitzen** laufen in Echtzeit, je Bewohner versetzt. Liegen ist fest.
+- **Kurze Halte bei 5×:** Wer 10 bis 20 s Spielzeit ins Regal greift, steht nach dem
+  Gleiten nur noch bis zu 0,035 s, dann geht es weiter. Das sähe wie ein Zucken aus. Bei
+  5× hält deshalb für 0,05 s erst der Schritt an, danach steht die Figur. In 50
+  Spielstunden in `mini` waren 32 Halte so kurz. Fünf weitere von 0,08 bis 0,15 s bleiben
+  als kurzes Stehen sichtbar.
+- **Rückt jemand am Platz** weniger als 0,4 m, macht er dafür keinen Schritt.
+- **Feste Gehpose:** der Anfang von `Walk_Loop`. Dass die Beine dort am weitesten
+  auseinander stehen, ist an den echten Figuren noch nicht geprüft.
+
+**Vorläufig, Frage an Peter:**
+
+- **Zeitraffer:** Bewegte, rutschende Beine bei 5× und feste Posen ab 20×? Der Projektplan
+  sieht schon bei 5× nur Standposen vor.
+- **Laufen ab 2,4 m/s?** An einem Morgen in `mini` (Di ab 06:30, fünf Minuten bei 1×, alle
+  auf echten Wegen) läuft so in 29 % der Bilder, wer unterwegs ist, meist auf kurzen
+  Wegen in der Wohnung: Die Simulation gibt dem Weg eine feste Dauer. Bei 2,4 m/s spielt
+  der Clip außerdem nur etwa halb so schnell wie gedacht. Eine höhere Schwelle ließe
+  dafür die Beine beim Gehen schneller wirbeln.
