@@ -42,10 +42,12 @@
 pub mod light;
 
 mod body;
+mod figure;
 mod layout;
 mod overlay;
 mod path;
 
+pub use figure::{FIGURES_FEMALE, FIGURES_MALE, figure};
 pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
 pub use overlay::{ValueData, agent_lines, floor_name, group_thousands, stuck_text, value_lines};
 pub use path::{PathAhead, path_ahead};
