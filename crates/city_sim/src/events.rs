@@ -26,7 +26,8 @@
 //! Umleiten und Zurückziehen geschieht nur in `queues::settle_queues`.
 
 use crate::ai::{
-    DecisionLog, DecisionTrigger, Location, PlaceIndex, agent_access, agent_is_staff_at,
+    DecisionLog, DecisionRules, DecisionTrigger, Location, PlaceIndex, agent_access,
+    agent_is_staff_at,
 };
 use crate::components::PlayerControlled;
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role};
@@ -103,10 +104,6 @@ impl EventKind {
     }
 }
 
-/// Priorität von „Kunde wartet“ (Projektplan, Durchspiel „Einkaufen mit
-/// Kasse“): über dem Backen (40) und der Thekenarbeit (60).
-pub const CUSTOMER_WAITING_PRIORITY: u8 = 80;
-
 /// Priorität von „Laden schließt“ (Issue #51): über allem, was Kundschaft im
 /// Laden tut. Der Abbruch hängt nicht an der Unterbrechbarkeit; die Zahl
 /// steht nur in `InterruptedBy`.
@@ -115,12 +112,6 @@ pub const SHOP_CLOSING_PRIORITY: u8 = 100;
 /// Priorität von „Dringender Mangel“ (Issue #54, Entwurf 1.11): über „Kunde
 /// wartet“ (80), unter „Laden schließt“ (100). Bis 5.5 ohne Empfänger.
 pub const URGENT_DEFECT_PRIORITY: u8 = 85;
-
-/// Bonus des Ereignis-Kandidaten je Prioritätspunkt. Mit 80 sind das 160
-/// Punkte: mehr als das Doppelte jedes Pflicht-Terms, nach einer
-/// Unterbrechung steht also nur der Ereignis-Task im Auswahlpool (Entwurf
-/// #48, Abschnitt 4.3).
-pub const EVENT_POINTS_PER_PRIORITY: f32 = 2.0;
 
 /// Schlüssel eines Rufs: das bediente Objekt mit dem fehlenden Pflicht-Slot
 /// und die Interaktion.
@@ -744,6 +735,10 @@ pub(crate) fn ensure_call(
         }
         return;
     }
+    let priority = world
+        .resource::<DecisionRules>()
+        .0
+        .customer_waiting_priority;
     let mut call = existing.unwrap_or(Call {
         kind: EventKind::CustomerWaiting,
         place,
@@ -751,7 +746,7 @@ pub(crate) fn ensure_call(
         queue,
         recipient: None,
         raised_at: now,
-        priority: CUSTOMER_WAITING_PRIORITY,
+        priority,
         declined: BTreeSet::new(),
     });
     call.slot = slot;
@@ -925,7 +920,7 @@ pub(crate) fn forget_agent(world: &mut World, id: AgentId) {
 
 /// Testhilfe: legt für `event` einen Ruf mit Empfänger `id` (Quelle
 /// `queue`) an, stellt ihn zu und schließt die Schlangen ab (Entwurf #48,
-/// Abschnitt 2.4). Für Prioritäten außer [`CUSTOMER_WAITING_PRIORITY`].
+/// Abschnitt 2.4). Für andere Prioritäten als „Kunde wartet“.
 #[cfg(test)]
 pub(crate) fn deliver_event_for_test(
     world: &mut World,

@@ -120,10 +120,11 @@ in den Notizen 0021, 0024, 0025 und 0026:
   verteilt, wenn bis zur letzten Startzeit noch 60 Minuten bleiben, oder
   die Aufgabe wird offen oder verfällt.
   *Nachtrag:* Seit Notiz 0032 (#105, E10) wird sie offen, solange bis zur
-  letzten Startzeit noch `MIN_REMAINING_MINUTES` bleiben, auch wenn alle
+  letzten Startzeit noch `min_remaining_minutes` bleiben, auch wenn alle
   Mitglieder ausgeschlossen sind (`someone_left` entfällt). Vorher
   verfielen Einpersonenhaushalte und `b_flat_6` samstags an der ersten
-  verpassten Frist.
+  verpassten Frist. Der Wert steht seit Notiz 0048 in `balance.ron`,
+  Abschnitt `household`.
 - **Verfall:** `NoOneAvailable`, `ClosedForToday`, `CannotAfford` oder
   `NotEligible` (die beiden letzten ohne Ausschluss, bei der Freigabe wie
   an der Frist). Eine verfallene Art kommt am selben Tag nicht wieder
@@ -139,7 +140,7 @@ in den Notizen 0021, 0024, 0025 und 0026:
   statt 10–60 Minuten.
 - **Bewertung:** Pseudo-Bedürfnis `household` (Gewicht 1 + 0,4 c,
   Dringlichkeit aus der Frist). Geldkosten in der Bewertung gekappt
-  (`HOUSEHOLD_MONEY_COST_CAP`). Vorprüfungen vor der Schätzung:
+  (`decision.household_money_cost_cap`). Vorprüfungen vor der Schätzung:
   `may_take`, `food.cook` nur mit Vorrat, `pantry.put_away` nur mit
   getragener Ware.
 - **Zustand im Hash:** `HouseholdChores` (Tagesdatensatz je Haushalt mit

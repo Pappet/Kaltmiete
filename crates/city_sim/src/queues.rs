@@ -588,13 +588,14 @@ pub(crate) fn expected_wait_ticks(world: &World, queue: ObjectId, serves: &str) 
 ///
 /// ```text
 /// u        = größte Dringlichkeit unter den beworbenen Bedürfnissen
-/// factor   = (1 + 0.3·Gewissenhaftigkeit − 0.3·Aktivität) · (1 + 0.5·u)
+/// factor   = (1 + pc·Gewissenhaftigkeit − pa·Aktivität) · (1 + pu·u)
 /// patience = clamp(base · factor, min, max)   (Minuten aus balance.ron)
 /// ```
 ///
-/// Wer Hunger hat, wartet länger, wer gewissenhaft ist auch; wer aktiv ist,
-/// wartet kürzer. `needs` gilt zum Zeitpunkt des Einreihens bzw. der
-/// Bewertung; der Pflichtdruck (`duty`) ist kein Bedürfnis.
+/// pc, pa und pu sind `patience_conscientiousness`, `patience_activity` und
+/// `patience_urgency`. Wer Hunger hat, wartet länger, wer gewissenhaft ist
+/// auch; wer aktiv ist, wartet kürzer. `needs` gilt zum Zeitpunkt des
+/// Einreihens bzw. der Bewertung; der Pflichtdruck (`duty`) ist kein Bedürfnis.
 pub(crate) fn patience_ticks(
     personality: &Personality,
     needs: &Needs,
@@ -610,9 +611,10 @@ pub(crate) fn patience_ticks(
             Some(curve.urgency_at(value))
         })
         .fold(0.0_f32, f32::max);
-    let factor = (1.0 + 0.3 * personality.conscientiousness - 0.3 * personality.activity)
-        * (1.0 + 0.5 * urgency);
     let b = &rules.0;
+    let factor = (1.0 + b.patience_conscientiousness * personality.conscientiousness
+        - b.patience_activity * personality.activity)
+        * (1.0 + b.patience_urgency * urgency);
     let minutes = (b.patience_base_minutes as f32 * factor)
         .clamp(b.patience_min_minutes as f32, b.patience_max_minutes as f32);
     (minutes * SimTime::TICKS_PER_MINUTE as f32) as u64

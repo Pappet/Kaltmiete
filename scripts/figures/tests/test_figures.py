@@ -1,0 +1,559 @@
+"""Tests des Figurenbaus.
+
+  python3 scripts/figures/tests/test_figures.py      # ohne Blender: Suche, Meldungen
+  <python-mit-bpy> scripts/figures/tests/test_figures.py   # dazu Bau einer Kunstfigur
+
+Alles läuft in einer Kopie der Skripte, assets/ im Repository bleibt unberührt.
+"""
+
+import importlib.util
+import json
+import os
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+SCRIPTS = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(SCRIPTS / "figures"))
+
+import plan  # noqa: E402
+from plan import Problem  # noqa: E402
+
+HAS_BPY = importlib.util.find_spec("bpy") is not None
+FIGURES = sorted(f"{sex}_{outfit}" for sex, outfits in plan.OUTFITS.items() for outfit in outfits)
+
+
+class Workdir(unittest.TestCase):
+    """Eine Kopie der Skripte in einem leeren Projektordner."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.root = Path(cls.tmp.name) / "projekt"
+        shutil.copytree(SCRIPTS, cls.root / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        cls.home = Path(cls.tmp.name) / "home"
+        cls.home.mkdir()
+
+    def run_script(self, name, *args, **env):
+        base = {k: v for k, v in os.environ.items() if k not in ("BLENDER", "BPY_PYTHON")}
+        return subprocess.run(
+            [str(self.root / "scripts" / name), *map(str, args)],
+            env=base | {"HOME": str(self.home)} | {k: str(v) for k, v in env.items()},
+            capture_output=True,
+            text=True,
+        )
+
+
+class WithoutBlender(Workdir):
+    def tool(self, folder, name, text="#!/bin/sh\nexit 0\n"):
+        folder.mkdir(exist_ok=True)
+        path = folder / name
+        path.write_text(text)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def packs(self, folder):
+        folder.mkdir(exist_ok=True)
+        for name in (
+            "Universal Animation Library[Standard].zip",
+            "Universal Animation Library 2[Standard].zip",
+            "Ultimate Modular Men - Feb 2022.zip",
+            "Ultimate Modular Women - April 2022.zip",
+        ):
+            (folder / name).write_bytes(b"kein zip")
+        return folder
+
+    def test_alles_fehlt(self):
+        """Auch ohne ~/Downloads kommt die eigene Meldung, in einer Zeile."""
+        done = self.run_script("build-figures.sh", BLENDER="gibt-es-nicht")
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stderr.count("\n"), 1, done.stderr)
+        for part in ("Blender (gibt-es-nicht)", "Universal Animation Library 2[*.zip in ", "Ultimate Modular Women*.zip"):
+            self.assertIn(part, done.stderr)
+
+    def test_nur_ein_paket_fehlt(self):
+        folder = self.packs(self.home / "drei")
+        (folder / "Ultimate Modular Men - Feb 2022.zip").unlink()
+        done = self.run_script("build-figures.sh", folder, BLENDER="true")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("es fehlt: Ultimate Modular Men*.zip in", done.stderr)
+        self.assertNotIn("Women", done.stderr)
+
+    def test_nur_blender_fehlt(self):
+        done = self.run_script("build-figures.sh", self.packs(self.home / "vier"), BLENDER="gibt-es-nicht")
+        self.assertEqual(done.returncode, 3)
+        self.assertNotIn(".zip", done.stderr)
+
+    def test_verlinkte_pakete_zaehlen(self):
+        folder = self.home / "links"
+        folder.mkdir()
+        for path in self.packs(self.home / "ziel").iterdir():
+            (folder / path.name).symlink_to(path)
+        done = self.run_script("build-figures.sh", folder, BLENDER="gibt-es-nicht")
+        self.assertEqual(done.returncode, 3)
+        self.assertNotIn(".zip", done.stderr)
+
+    def blender(self, version):
+        """Ein Ersatz, der nur seine Version kennt."""
+        text = f"#!/bin/sh\n[ \"$1\" = --version ] && printf 'Blender {version}\\n\\tbuild date: heute\\n'\nexit 0\n"
+        return self.tool(self.home / f"blender-{version.split()[0]}", "blender", text)
+
+    def test_version_von_blender(self):
+        folder = self.packs(self.home / "version")
+        for version in ("4.5.3 LTS", "5.0.1"):
+            done = self.run_script("build-figures.sh", folder, BLENDER=self.blender(version))
+            self.assertEqual(done.returncode, 3, version)
+            self.assertIn(f"es fehlt: Blender 5.2.1 (gefunden: Blender {version.split()[0]}).", done.stderr)
+        # Diese kommen bis zum Entpacken der falschen ZIPs.
+        for version in ("5.1.2", "5.2.1 LTS", "10.0.0"):
+            done = self.run_script("build-figures.sh", folder, BLENDER=self.blender(version))
+            self.assertEqual(done.returncode, 1, version)
+            self.assertIn("Nicht entpackbar", done.stderr)
+        done = self.run_script("build-figures.sh", folder, BLENDER="false")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("lauffähiges Blender (false)", done.stderr)
+
+    def test_abbruch_ohne_bericht_nennt_die_version(self):
+        folder = self.packs(self.home / "echte-zips")
+        for path in folder.iterdir():
+            with zipfile.ZipFile(path, "w") as out:
+                out.writestr("leer.txt", "")
+        done = self.run_script("build-figures.sh", folder, BLENDER=self.blender("6.0.0"))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Blender 6.0.0 brach ohne Bericht ab, gebraucht wird Blender 5.2.1", done.stderr)
+
+    def test_kaputtes_zip_und_abbruch_von_blender(self):
+        folder = self.packs(self.home / "kaputt")
+        done = self.run_script("build-figures.sh", folder, BLENDER="true")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Nicht entpackbar", done.stderr)
+
+    def assets(self, **env):
+        """build-assets.sh mit einer Quelle und einem Ersatz für Sculta."""
+        source = self.root / "assets/sources/props/box.sculta"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("")
+        bin_dir = self.home / "bin"
+        self.tool(bin_dir, "sculta", '#!/bin/sh\n[ "$1" = --version ] && echo "sculta 0.4.7"\nexit 0\n')
+        return self.run_script("build-assets.sh", PATH=f"{bin_dir}:{os.environ['PATH']}", **env)
+
+    def test_build_assets_ohne_blender(self):
+        done = self.assets(BLENDER="gibt-es-nicht")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Fertig: 1 GLB-Assets", done.stdout)
+        self.assertEqual(done.stderr.count("\n"), 1, done.stderr)
+        self.assertIn("Figuren nicht gebaut", done.stderr)
+
+    def test_build_assets_mit_altem_blender(self):
+        self.packs(self.home / "Downloads")
+        try:
+            done = self.assets(BLENDER=self.blender("4.0.2"))
+        finally:
+            shutil.rmtree(self.home / "Downloads")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("gefunden: Blender 4.0.2", done.stderr)
+
+    def test_build_assets_verschluckt_keinen_gescheiterten_bau(self):
+        self.packs(self.home / "Downloads")
+        try:
+            done = self.assets(BLENDER="true")
+        finally:
+            shutil.rmtree(self.home / "Downloads")
+        self.assertIn("Fertig: 1 GLB-Assets", done.stdout)
+        self.assertEqual(done.returncode, 1)
+
+    def test_suche_nach_outfits(self):
+        folder = self.home / "suche"
+        for name in ("a/glTF/Casual_Shirt.gltf", "a/glTF/casual 2.gltf", "a/glTF/Suit.gltf", "a/OBJ/Farmer.obj"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("")
+        men = plan.OUTFITS["man"].values()
+        self.assertEqual(plan.find_outfit(folder, "Casual_2", men).name, "casual 2.gltf")
+        self.assertEqual(plan.find_outfit(folder, "Casual", men).name, "Casual_Shirt.gltf")
+        with self.assertRaisesRegex(Problem, "Farmer.*im Paket: Casual_Shirt, Suit, casual 2"):
+            plan.find_outfit(folder, "Farmer", men)
+        (folder / "a/glTF/Casual_Hat.gltf").write_text("")
+        with self.assertRaisesRegex(Problem, "nicht eindeutig"):
+            plan.find_outfit(folder, "Casual", men)
+
+    def test_grenzen_der_sohle(self):
+        self.assertEqual(plan.sole_problems("Idle_Loop", [0.0, 0.01, -0.0104]), [])
+        self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, 0.011])), 1)
+        self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, -0.011])), 1)
+        self.assertEqual(plan.sole_problems("Walk_Loop", [-0.03, 0.03]), [])
+        self.assertEqual(len(plan.sole_problems("Walk_Loop", [-0.031])), 1)
+        self.assertEqual(plan.sole_problems("Jog_Fwd_Loop", [0.0, 0.2]), [])
+        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [0.05, 0.2])), 1)
+        self.assertEqual(plan.sole_problems("Sitting_Enter", [0.01, 0.03, 0.0]), [])
+        self.assertEqual(len(plan.sole_problems("Sitting_Enter", [0.0, 0.0, 0.02])), 1)
+        self.assertEqual(plan.sole_problems("LayToIdle", [-0.5]), [])
+
+
+class Pose:
+    """Rechnet Figur und Clip nur aus den beiden Dateien, wie es die Ansicht tut."""
+
+    def __init__(self, figure, clips):
+        import glb
+
+        self.figure, self.clips = glb.Glb(figure), glb.Glb(clips)
+
+    @classmethod
+    def of(cls, folder, name):
+        return cls(folder / f"{name}.glb", folder / f"{name.split('_')[0]}_clips.glb")
+
+    @staticmethod
+    def matrix(t, r, s):
+        import numpy as np
+
+        x, y, z, w = np.array(r) / np.linalg.norm(r)
+        out = np.eye(4)
+        out[:3, :3] = np.array([
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]) * np.array(s)
+        out[:3, 3] = t
+        return out
+
+    def local(self, clip, time):
+        """Knochenname -> Lage im Elternknochen, ohne Clip in Ruhe."""
+        import numpy as np
+
+        nodes = (self.clips if clip else self.figure).json["nodes"]
+        parts = {
+            n["name"]: [n.get("translation", (0, 0, 0)), n.get("rotation", (0, 0, 0, 1)), n.get("scale", (1, 1, 1))]
+            for n in nodes
+        }
+        if clip is None:
+            return {n: self.matrix(*p) for n, p in parts.items()}
+        animation = next(a for a in self.clips.json["animations"] if a["name"] == clip)
+        slot = {"translation": 0, "rotation": 1, "scale": 2}
+        for channel in animation["channels"]:
+            sampler = animation["samplers"][channel["sampler"]]
+            times, values = self.clips.array(sampler["input"])[:, 0], self.clips.array(sampler["output"])
+            value = np.array([np.interp(time, times, values[:, i]) for i in range(values.shape[1])])
+            parts[nodes[channel["target"]["node"]]["name"]][slot[channel["target"]["path"]]] = value
+        return {n: self.matrix(*p) for n, p in parts.items()}
+
+    def world(self, clip, time):
+        local, nodes = self.local(clip, time), self.figure.json["nodes"]
+        out, todo = {}, [(nodes[n], None) for n in self.figure.json["scenes"][0]["nodes"]]
+        while todo:
+            node, parent = todo.pop()
+            if "mesh" in node:
+                continue
+            out[node["name"]] = local[node["name"]] if parent is None else out[parent] @ local[node["name"]]
+            todo += [(nodes[c], node["name"]) for c in node.get("children", [])]
+        return out
+
+    def points(self, clip, time, level="lod0"):
+        import numpy as np
+
+        world, skin = self.world(clip, time), self.figure.json["skins"][0]
+        inverse = self.figure.array(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+        names = [self.figure.json["nodes"][j]["name"] for j in skin["joints"]]
+        joints = np.array([world[n] for n in names]) @ inverse
+        attrs = self.figure.primitive(level)["attributes"]
+        at = self.figure.array(attrs["POSITION"])
+        at = np.hstack([at, np.ones((len(at), 1))])
+        index = self.figure.array(attrs["JOINTS_0"]).astype(int)
+        weight = self.figure.array(attrs["WEIGHTS_0"])
+        return np.einsum("vk,vkij,vj->vi", weight, joints[index], at)[:, :3]
+
+
+@unittest.skipUnless(HAS_BPY, "ohne das Python-Paket bpy")
+class WithBpy(Workdir):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.out = cls.root / "assets/figures"
+
+    def make(self, name, *faults):
+        folder = Path(self.tmp.name) / name
+        script = Path(__file__).with_name("make_packs.py")
+        done = subprocess.run([sys.executable, "-B", script, folder, *faults], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr)
+        return folder
+
+    def build(self, folder):
+        return self.run_script("build-figures.sh", folder, BPY_PYTHON=sys.executable)
+
+    def test_bau(self):
+        """Ein langer Ablauf, weil jeder Schritt auf dem Bau davor aufsetzt."""
+        good = self.make("gut")
+        first = self.build(good)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("Fertig: 13 GLBs", first.stdout)
+        self.assertNotIn("Fehler", first.stdout)
+        for hint in (
+            "woman_suit: Hemd hat weiße Vertexfarben, es gilt die Farbe des Materials",
+            "woman_worker: Materialien haben mehr als eine Farbe",
+            "woman_formal: Materialien haben mehr als eine Farbe",
+        ):
+            self.assertIn("\n  " + hint, first.stdout.split("\nHinweise")[1])
+        self.assertIn("Leuchten 0,040: Trousers", first.stdout)
+        files = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertEqual(sorted(files), sorted([*(f"{n}.glb" for n in FIGURES), "man_clips.glb", "woman_clips.glb", "masse.txt"]))
+
+        with self.subTest("zweiter Lauf"):
+            second = self.build(good)
+            self.assertIn("Maße wie beim vorigen Bau.", second.stdout)
+            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+
+        with self.subTest("Schrittlänge"):
+            for sex, factor in (("man", 1.05), ("woman", 1.15)):
+                rig = Pose.of(self.out, f"{sex}_casual").clips.extras
+                self.assertEqual(set(rig), {"leg_factor", "stride_m", "clip_s"})
+                self.assertAlmostEqual(rig["leg_factor"], factor, 3)
+                self.assertAlmostEqual(rig["stride_m"]["Walk_Loop"], 1.30 * factor, 2)
+                self.assertAlmostEqual(rig["stride_m"]["Jog_Fwd_Loop"], 3.0 * factor, 2)
+                self.assertAlmostEqual(rig["clip_s"]["Sitting_Exit"], 31 / 30, 3)
+
+        with self.subTest("Farben, Seiten und Blick"):
+            self.check_colors(good)
+        with self.subTest("Posen"):
+            self.check_poses()
+        with self.subTest("Gelenke wie in der Bibliothek"):
+            self.check_joints(good)
+        with self.subTest("Stufen, Oberfläche und Gewichte"):
+            self.check_meshes()
+        with self.subTest("Prüfung der fertigen Datei"):
+            self.check_tampered()
+
+        with self.subTest("alle Fehler auf einmal"):
+            bad = self.build(self.make("schlecht", "sohle", "knochen", "textur", "ruhepose", "gewichte", "outfit", "kaputt", "blick"))
+            self.assertEqual(bad.returncode, 1)
+            for text in (
+                "man_suit: Knochen fehlen: Thumb3.R",
+                "woman_punk: Material Shirt hat eine Textur statt einer Farbe (Base Color: TEX_IMAGE)",
+                "woman_suit: andere Ruhepose als das erste Outfit, am meisten bei LowerLeg.L",
+                "man_farmer: Punkte ohne Knochen",
+                "woman_formal: Outfit „Formal“ nicht eindeutig gefunden, im Paket: Casual, Punk, Suit, Witch, Worker",
+                "man_punk: ",
+                "man_casual_2: blickt nicht nach −Z",
+                "woman_worker: Materialien haben mehr als eine Farbe",
+            ):
+                self.assertIn("\n  " + text, bad.stdout)
+            hints, errors = bad.stdout.split("\nFehler:\n")
+            self.assert_soles(errors, "man_worker", {"Idle_Loop": -2.0, "Sitting_Idle_Loop": -2.0, "Sitting_Enter": -2.0, "Sitting_Exit": -2.0})
+            self.assertIn("woman_worker: Materialien", hints)
+            for name in ("man_casual:", "woman_casual:", "woman_worker:"):
+                self.assertNotIn(name, errors)
+        with self.subTest("weitere Fehler"):
+            bad = self.build(self.make("schlecht-2", "einsinken", "verdreht", "bunt", "farben", "wurzel"))
+            self.assertEqual(bad.returncode, 1)
+            errors = bad.stdout.split("\nFehler:\n")[1]
+            # Jeder Clip mit Grenze sinkt in einem einzigen Bild ein, und jeder fällt auf.
+            # Tiefe wie SINK in make_packs.py, mal Beinfaktor.
+            soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Jog_Fwd_Loop": 5, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
+            for name in ("man_casual", "man_punk"):
+                self.assert_soles(errors, name, {clip: -1.05 * cm for clip, cm in soles.items()})
+            for text in (
+                "man_suit: andere Ruhepose als das erste Outfit, am meisten bei Chest: 0,0 cm, 5,0°",
+                "man_farmer: 17 Farben, erlaubt sind 16",
+                "woman_suit: Hemd hat eigene Vertexfarben, die nicht weiß sind",
+                "woman_punk: 2 Wurzelknochen statt einem: Root, Zweit",
+            ):
+                self.assertIn("\n  " + text, bad.stdout)
+        with self.subTest("Clip fehlt"):
+            bad = self.build(self.make("ohne-clip", "clip"))
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("Clips: Clips fehlen: Sitting_Exit", bad.stdout)
+        with self.subTest("nach Fehlern liegt noch der alte Stand"):
+            self.assertEqual(files, {p.name: p.read_bytes() for p in self.out.iterdir()})
+
+        with self.subTest("andere Maße fallen auf"):
+            report = self.out / "masse.txt"
+            report.write_text(report.read_text().replace("Knochen 61", "Knochen 60", 1))
+            self.assertIn("Maße anders als beim vorigen Bau", self.build(good).stdout)
+
+    def assert_soles(self, errors, name, want):
+        """Genau diese Clips verfehlen den Boden, auf 2 mm so weit wie eingebaut."""
+        found = dict(re.findall(rf"^  {name}: (\w+): Sohle\D* ([-+][\d,]+) cm", errors, re.M))
+        self.assertEqual(set(found), set(want), name)
+        self.assertEqual(errors.count(f"\n  {name}: ") + errors.startswith(f"  {name}: "), len(want), errors)
+        for clip, cm in found.items():
+            self.assertAlmostEqual(float(cm.replace(",", ".")), want[clip], delta=0.2, msg=f"{name} {clip}")
+
+    def check_colors(self, packs):
+        import numpy as np
+
+        source = next((packs / "roh/woman").rglob("Suit.gltf"))
+        wanted = {m["name"]: m["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1])[:3] for m in json.loads(source.read_text())["materials"]}
+        figure = Pose.of(self.out, "woman_suit").figure
+        self.assertEqual(set(figure.extras), {"name", "leg_factor", "palette"})
+        palette = figure.extras["palette"]
+        self.assertEqual({p["name"] for p in palette}, set(wanted))
+        for entry in palette:
+            np.testing.assert_allclose(entry["color"], wanted[entry["name"]], atol=1e-4)
+        for level in plan.LEVELS:
+            attrs = figure.primitive(level)["attributes"]
+            at, rgb = figure.array(attrs["POSITION"]), figure.array(attrs["COLOR_0"])[:, :3]
+            red = np.abs(rgb - wanted["ShoeRed"]).max(axis=1) < 1e-3
+            self.assertTrue(red.any(), level)
+            # Blick nach −Z: links ist −X, der Schuh reicht nach vorn weiter.
+            self.assertLess(at[red][:, 0].max(), 0, level)
+            self.assertLess(at[red][:, 2].min(), -0.1, level)
+            self.assertGreater(at[red][:, 2].min() + at[red][:, 2].max(), -0.2, level)
+
+    def check_poses(self):
+        import numpy as np
+
+        # Farmer steht in Zentimetern im Paket, Casual ist die Vorlage der Clips.
+        for name in ("man_casual", "man_farmer", "woman_punk"):
+            pose = Pose.of(self.out, name)
+            for clip, time in (("Idle_Loop", 0.5), ("Walk_Loop", 0.4), ("Walk_Loop", 1.1), ("Sitting_Idle_Loop", 0.3), ("Sitting_Exit", 1.0)):
+                self.assertAlmostEqual(pose.points(clip, time)[:, 1].min(), 0, 2, f"{name} {clip}")
+            stand, sit, lie = pose.world("Idle_Loop", 0), pose.world("Sitting_Idle_Loop", 0), pose.world("LayToIdle", 0)
+            self.assertGreater(sit["Hips"][2, 3], 0.25, "Gesäß geht beim Sitzen nach hinten (+Z)")
+            self.assertLess(sit["Hips"][1, 3], stand["Hips"][1, 3] - 0.3)
+            self.assertLess(sit["LowerLeg.L"][2, 3], -0.05, "Knie zeigen nach vorn")
+            self.assertGreater(lie["Head"][2, 3], 0.4, "Kopf liegt hinten")
+            self.assertLess(stand["Wrist.L"][1, 3], stand["Wrist.R"][1, 3] - 0.3, "nur der linke Arm hängt")
+            # Der Fuß am Boden zieht nach hinten, also +Z.
+            early, late = pose.world("Walk_Loop", 0.1), pose.world("Walk_Loop", 0.5)
+            self.assertGreater(late["Foot.L"][2, 3], early["Foot.L"][2, 3] + 0.3)
+            for clip in plan.CLIPS:
+                self.assertTrue(np.isfinite(pose.points(clip, 0.2, "shadow")).all())
+
+    def check_joints(self, packs):
+        """Arme, Beine und Füße stehen wie in der Bibliothek, obwohl Ellbogen,
+        Knie und Fußansatz der Figur in Ruhe woanders liegen."""
+        import numpy as np
+
+        # Die Bibliothek blickt nach +Z, die Figur nach −Z.
+        turn = np.diag([-1.0, 1.0, -1.0])
+        # FOOT_GAP aus make_packs.py, umgerechnet auf Y nach oben und Blick nach −Z.
+        gap = np.array([0, 0, 0.04])
+        library = {}
+        for path in (packs / "roh").rglob("UAL*.glb"):
+            pose = Pose(path, path)
+            library |= {a["name"]: pose for a in pose.clips.json["animations"]}
+        moments = [("Idle_Loop", 0), ("Jog_Fwd_Loop", 5), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
+        moments += [("Walk_Loop", f) for f in range(0, 41, 2)]
+        unit = lambda v: v / np.linalg.norm(v)  # noqa: E731
+        most_roll = 0
+        for name, factor in (("man_casual", 1.05), ("man_farmer", 1.05), ("woman_punk", 1.15)):
+            figure = Pose.of(self.out, name)
+            rest = figure.world(None, 0)
+            for clip, frame in moments:
+                source, source_rest = library[clip].world(clip, frame / 30), library[clip].world(None, 0)
+                now = figure.world(clip, frame / 30)
+
+                def turned(bone):
+                    return turn @ source[bone][:3, :3] @ source_rest[bone][:3, :3].T @ turn
+
+                def aim(start, end):
+                    return turn @ unit(source[end][:3, 3] - source[start][:3, 3])
+
+                for side, s in (("L", "l"), ("R", "r")):
+                    at = {b: now[f"{b}.{side}"][:3, 3] for b in ("UpperArm", "LowerArm", "Wrist", "UpperLeg", "LowerLeg", "Foot")}
+                    foot = turned(f"foot_{s}")
+                    most_roll = max(most_roll, np.degrees(np.arccos(np.clip((np.trace(foot) - 1) / 2, -1, 1))))
+                    shin_end = at["Foot"] - foot @ (gap * factor)
+                    where = f"{name} {clip} Bild {frame} {side}"
+                    for got, want in (
+                        (unit(at["LowerArm"] - at["UpperArm"]), aim(f"upperarm_{s}", f"lowerarm_{s}")),
+                        (unit(at["Wrist"] - at["LowerArm"]), aim(f"lowerarm_{s}", f"hand_{s}")),
+                        (unit(at["LowerLeg"] - at["UpperLeg"]), aim(f"thigh_{s}", f"calf_{s}")),
+                        (unit(shin_end - at["LowerLeg"]), aim(f"calf_{s}", f"foot_{s}")),
+                    ):
+                        np.testing.assert_allclose(got, want, atol=2e-3, err_msg=where)
+                    for bone, origin in ((f"Foot.{side}", f"foot_{s}"), (f"Wrist.{side}", f"hand_{s}"), ("Chest", "spine_03")):
+                        got = now[bone][:3, :3] @ rest[bone][:3, :3].T
+                        np.testing.assert_allclose(got, turned(origin), atol=2e-3, err_msg=f"{where} {bone}")
+        self.assertGreater(most_roll, 25, "Beim Gehen rollt der Fuß ab")
+
+    def check_meshes(self):
+        import numpy as np
+
+        for name in FIGURES:
+            figure = Pose.of(self.out, name).figure
+            for level, most in (("lod0", None), ("lod1", 2000), ("lod2", 600), ("shadow", 600)):
+                prim = figure.primitive(level)
+                corners = figure.array(prim["indices"])[:, 0].astype(int)
+                if most:
+                    self.assertLessEqual(len(corners) // 3, most, f"{name} {level}")
+                    self.assertGreater(len(corners) // 3, most * 0.9, f"{name} {level}")
+                # Kein Riss: Jede Kante hat zwei Dreiecke, Punkte am selben Ort zählen als einer.
+                at = np.round(figure.array(prim["attributes"]["POSITION"]), 5)
+                spot = np.unique(at, axis=0, return_inverse=True)[1].ravel()
+                tri = spot[corners].reshape(-1, 3)
+                edges = np.sort(np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+                edges = edges[edges[:, 0] != edges[:, 1]]
+                uses = np.unique(edges, axis=0, return_counts=True)[1]
+                self.assertEqual((uses == 1).sum(), 0, f"{name} {level}: offene Kanten")
+            look = figure.json["materials"]
+            self.assertEqual(len(look), 1)
+            # woman_worker hat 0,2, 0,8 und 0,9; das Hemd mit 0,8 ist am größten.
+            self.assertAlmostEqual(look[0]["pbrMetallicRoughness"]["roughnessFactor"], 0.8, 3)
+            # man_suit hat ein- und zweiseitige Materialien.
+            self.assertEqual(look[0].get("doubleSided", False), name != "man_punk", name)
+            # Die Brust hängt im Paket an fünf Knochen, die stärksten vier bleiben.
+            weights = -np.sort(-figure.array(figure.primitive("lod0")["attributes"]["WEIGHTS_0"]), axis=1)
+            want = np.array([0.4, 0.25, 0.15, 0.12]) / 0.92
+            self.assertGreater((np.abs(weights - want).max(axis=1) < 1e-3).sum(), 100, name)
+
+    def check_tampered(self):
+        """Jede Prüfung der fertigen Datei schlägt an, wenn man sie verletzt."""
+        import glb
+
+        path = self.out / "man_suit.glb"
+        data = path.read_bytes()
+        size = struct.unpack_from("<I", data, 12)[0]
+        broken = Path(self.tmp.name) / "man_suit.glb"
+
+        def node(doc, name):
+            return next(n for n in doc["nodes"] if n.get("name") == name)
+
+        def attributes(doc, name):
+            return doc["meshes"][node(doc, name)["mesh"]]["primitives"][0]["attributes"]
+
+        def two_colors(doc):
+            # Ein Punkt früher angefangen: Dreiecke reichen über die Farbgrenzen.
+            accessor = doc["accessors"][doc["meshes"][node(doc, "lod0")["mesh"]]["primitives"][0]["indices"]]
+            accessor["byteOffset"] = {5123: 2, 5125: 4}[accessor["componentType"]]
+            accessor["count"] -= 3
+
+        def second_root(doc):
+            root = node(doc, "Root")
+            node(doc, plan.SKELETON)["children"].append(root["children"].pop())
+
+        def many_colors(doc):
+            palette = doc["scenes"][0]["extras"]["palette"]
+            palette.extend({"name": f"X{i}", "color": [0.01 * i, 0, 1]} for i in range(17 - len(palette)))
+
+        cases = {
+            "17 Farben, erlaubt sind 16": many_colors,
+            "2 Wurzelknochen statt einem": second_root,
+            "Dreiecke mit zwei Farben": two_colors,
+            "keine Vertexfarben": lambda d: attributes(d, "lod1").pop("COLOR_0"),
+            "Schattenform trägt": lambda d: attributes(d, "shadow").update(COLOR_0=attributes(d, "lod2")["COLOR_0"]),
+            "außerhalb der Palette": lambda d: d["scenes"][0]["extras"]["palette"].pop(),
+            "Mesh „lod2“ fehlt": lambda d: node(d, "lod2").update(name="weg"),
+            "2 Teile statt einem": lambda d: d["meshes"][node(d, "lod0")["mesh"]]["primitives"].append({}),
+            "hängt nicht am Skelett": lambda d: node(d, "shadow").pop("skin"),
+            "dieselben Knochen": lambda d: d["skins"][0]["joints"].pop(),
+            "Gewichte ergeben": lambda d: attributes(d, "lod0").update(WEIGHTS_0=attributes(d, "lod0")["COLOR_0"]),
+        }
+        for message, change in cases.items():
+            doc = json.loads(data[20 : 20 + size])
+            change(doc)
+            text = json.dumps(doc).encode()
+            text += b" " * (-len(text) % 4)
+            broken.write_bytes(data[:12] + struct.pack("<I", len(text)) + b"JSON" + text + data[20 + size :])
+            with self.assertRaisesRegex(Problem, message):
+                glb.check_figure(broken)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

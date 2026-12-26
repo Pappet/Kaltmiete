@@ -39,11 +39,12 @@ Entscheidungsprotokoll. Vier Ursachen, jede an einzelnen Morgen nachverfolgt:
 
 **1. Vorrang vor dem Aufbruch (#134, #87).** In der Stunde vor dem Aufbruch
 (vom Wecker bis zum Aufbruch, Notizen 0013 und 0015) zählt nur, was einem
-Bedürfnis unter `PRE_SHIFT_FLOOR` = 30 abhilft, solange es so etwas gibt.
+Bedürfnis unter `pre_shift_floor` = 30 abhilft, solange es so etwas gibt.
 
+- Beide Schwellen stehen seit Notiz 0048 in `balance.ron`, Abschnitt `decision`.
 - Es gilt für Hunger, Durst, Blase und Hygiene. Unter mehreren entscheidet
   weiter der gewichtete Wurf.
-- „Abhelfen“ heißt: mindestens `PRE_SHIFT_MIN_GAIN` = 30 Punkte Gewinn. Dusche,
+- „Abhelfen“ heißt: mindestens `pre_shift_min_gain` = 30 Punkte Gewinn. Dusche,
   jede Mahlzeit, Wasser und Toilette zählen, Händewaschen (+15) nicht. Ohne
   diese Bedingung wuschen sich Wartende ein Drittel öfter die Hände.
 - Fehlt etwas Dringendes, ist die Abhilfe aber belegt, beginnt niemand
@@ -52,7 +53,7 @@ Bedürfnis unter `PRE_SHIFT_FLOOR` = 30 abhilft, solange es so etwas gibt.
 - Rufe sind nicht betroffen, sie gibt es nur im harten Arbeitsblock.
 
 **2. Wiedervorlage vor dem Aufbruch (#134).** Wer in dieser Stunde untätig ist,
-obwohl eines dieser Bedürfnisse spürbar ist (`MIN_OCCASION_URGENCY`, Notiz
+obwohl eines dieser Bedürfnisse spürbar ist (`min_occasion_urgency`, Notiz
 0017), sieht nach `PRE_SHIFT_RECHECK_TICKS` = 5 min wieder nach. Vorbild ist die
 Wiedervorlage aus Notiz 0032 (E11): erst ziehen, dann deckeln.
 

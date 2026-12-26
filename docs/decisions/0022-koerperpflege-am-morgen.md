@@ -56,12 +56,12 @@ Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
     liegt die Hygiene bei etwa 13–25.
 - **Planbonus der Morgenroutine.** In der Morgenroutine bekommt jede
   Interaktion mit dem Tag `morning` (`MORNING_TAG`) den Bonus
-  `PLAN_BONUS_MORNING` = 20, wie Schlaf in der Schlafenszeit (Notiz 0014).
+  `plan_bonus_morning` = 20, wie Schlaf in der Schlafenszeit (Notiz 0014).
   - Er steht als `plan_bonus` im Entscheidungsprotokoll und gibt einen Anlass
     (Notiz 0017).
   - Die Morgenroutine beginnt bei Beschäftigten mit dem Wecker (Notiz 0015).
 - **Nur einmal je Morgen.** Der Bonus gilt nur, solange ein Hauptbedürfnis
-  noch mindestens `MORNING_MIN_GAIN_SHARE` = 15 % seines beworbenen Gewinns
+  noch mindestens `morning_min_gain_share` = 15 % seines beworbenen Gewinns
   aufnehmen kann. Für die Dusche heißt das Hygiene bis 85.
   - Nach der Dusche (100) bleibt die Hygiene im Rest der Morgenroutine über 85,
     auch mit Toilettengang.
@@ -107,6 +107,9 @@ Festlegungen aus #61, Abschnitt 3, die hier gelten:
   den Abschnitten `money` und `climate`. Die Konstanten der Aktionswahl, auch
   `PLAN_BONUS_BEDTIME`, stehen weiter in `ai.rs`. Diese Notiz legt keinen
   Abschnitt für die Aktionswahl an.
+  *Nachtrag:* Seit Notiz 0048 stehen beide im Abschnitt `decision` als
+  `plan_bonus_morning` und `morning_min_gain_share`. `PLAN_BONUS_BEDTIME`
+  bleibt im Code (Schlafverhalten, #159), der Abbau in `needs.ron`.
 - **Frage 25:** Wie oben: Wecker und Weckreiz bleiben vorab berechnet.
 
 ## Alternativen

@@ -12,6 +12,7 @@ use crate::population::{Household, HouseholdMember, Households};
 use crate::tasks::Binding;
 use crate::test_support::{DISTRICT, place, set_needs, spawn_role_agent, without_cold};
 use crate::world::SimWorld;
+use city_content::DecisionBalance;
 use city_core::{HouseholdId, ObjectId};
 use std::path::Path;
 
@@ -2328,7 +2329,7 @@ fn real_call_aborts_baking_without_goods() {
         .position(|k| {
             *k == TaskEventKind::InterruptedBy {
                 kind: EventKind::CustomerWaiting,
-                priority: crate::events::CUSTOMER_WAITING_PRIORITY,
+                priority: DecisionBalance::default().customer_waiting_priority,
             }
         })
         .expect("unterbrochen");
