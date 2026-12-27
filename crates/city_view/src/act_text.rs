@@ -1,0 +1,385 @@
+//! Texte zum Handeln des Spielers (Issue #164): Angebot, Sperrgrund, Fortschritt,
+//! Meldungen und die Zeile mit Kasse und Bedürfnissen. Reine Funktionen, kurz und ohne
+//! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
+//! neuer Grund beim Bauen auffällt.
+
+use city_content::Registry;
+use city_core::rules::Condition;
+use city_core::{Money, SimTime};
+use city_sim::components::Needs;
+use city_sim::goods::GoodsError;
+use city_sim::player::{Carried, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
+use city_sim::{AbortReason, InteractionError};
+
+/// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
+pub const EVICTED: &str = "Du hast die Wohnung verloren";
+/// Unter dem Angebot, wenn etwas davon geht.
+pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
+/// Dasselbe bei einer einzigen Zeile: `Q` hätte nichts zu wählen.
+pub const CHOOSE_KEY: &str = "E beginnen";
+/// Unter der laufenden Interaktion.
+pub const ABORT_KEY: &str = "F bricht ab";
+
+/// Breite der Zeilen oben links in Zeichen, bis zum Kompass eines schmalen Fensters.
+pub const PURSE_CHARS: usize = 32;
+/// Bedürfnisse, die ein Mieter jeden Tag stillt. Das volle Bild kommt mit Issue #165.
+const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
+/// Rest, ab dem die Schlange vor dem Verfall warnt (Echtsekunden).
+const IDLE_WARNING: u64 = 10;
+
+/// Zeile des Angebots.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// ID der Interaktion.
+    pub id: String,
+    pub name: String,
+    pub price: Money,
+    /// Kürzeste und längste Dauer in Ticks.
+    pub ticks: (u64, u64),
+    /// Warum es gerade nicht geht.
+    pub blocked: Option<String>,
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 3_600;
+
+fn seconds(ticks: u64) -> u64 {
+    ticks.div_ceil(SimTime::TICKS_PER_SECOND)
+}
+
+/// Spieldauer von bis: „20–60 s“, „15–30 min“, „7–8 h“. Die Einheit ist die größte, in
+/// der beide Werte ganz sind; ab zehn Minuten zählen Sekunden nicht mehr.
+pub fn span((min, max): (u64, u64)) -> String {
+    let (min, max) = (seconds(min), seconds(max));
+    let whole = |unit| min % unit == 0 && max % unit == 0;
+    let (unit, name) = if whole(HOUR) {
+        (HOUR, "h")
+    } else if whole(MINUTE) || max >= 10 * MINUTE {
+        (MINUTE, "min")
+    } else {
+        (1, "s")
+    };
+    let [min, max] = [min, max].map(|s| s.div_ceil(unit));
+    if min == max {
+        format!("{max} {name}")
+    } else {
+        format!("{min}–{max} {name}")
+    }
+}
+
+/// Spielzeit bis zum Ende: „noch 40 s“, „noch 12 min“, „noch 7 h 20 min“.
+pub fn rest(ticks: u64) -> String {
+    let s = seconds(ticks);
+    if s < MINUTE {
+        return format!("noch {s} s");
+    }
+    let min = s.div_ceil(MINUTE);
+    match (min / 60, min % 60) {
+        (0, min) => format!("noch {min} min"),
+        (h, 0) => format!("noch {h} h"),
+        (h, min) => format!("noch {h} h {min} min"),
+    }
+}
+
+/// Eine Zeile unter dem Fadenkreuz, die gewählte mit „>“.
+pub fn row_line(row: &Row, selected: bool) -> String {
+    let mark = if selected { '>' } else { ' ' };
+    let mut line = format!("{mark} {}", row.name);
+    if row.price.is_positive() {
+        line += &format!(" · {}", row.price);
+    }
+    line += &format!(" · {}", span(row.ticks));
+    if let Some(why) = &row.blocked {
+        line += &format!(" – {why}");
+    }
+    line
+}
+
+/// Tasten unter dem Angebot; leer, wenn nichts geht.
+pub fn keys_line(rows: &[Row]) -> &'static str {
+    match rows {
+        rows if rows.iter().all(|r| r.blocked.is_some()) => "",
+        [_] => CHOOSE_KEY,
+        _ => CHOOSE_KEYS,
+    }
+}
+
+/// Name einer Ware ohne den Zusatz in Klammern.
+fn good_name<'a>(registry: &'a Registry, good: &str) -> &'a str {
+    let name = registry.goods.get(good).map_or("Ware", |g| g.name.as_str());
+    name.split(" (").next().unwrap_or(name)
+}
+
+fn count(registry: &Registry, good: &str, qty: u32) -> String {
+    format!("{qty} × {}", good_name(registry, good))
+}
+
+/// Warum eine Interaktion nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.
+pub fn blocked(error: &InteractionError, closed: bool) -> String {
+    match error {
+        InteractionError::OutOfReach => "nicht in diesem Raum",
+        InteractionError::RoomInaccessible if closed => "geschlossen",
+        InteractionError::RoomInaccessible => "hier nicht erlaubt",
+        InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
+        InteractionError::ItemReserved { .. } => "nimmt gerade jemand anderes",
+        InteractionError::QueueAhead { .. } => "die Schlange ist voll",
+        InteractionError::AgentBusy(_) => "erst fertig werden",
+        InteractionError::ConditionFailed(condition) => unmet(condition),
+        InteractionError::Goods(error) => goods(error),
+        InteractionError::SlotBindingMismatch { .. } | InteractionError::ModeNotAllowed { .. } => {
+            "nicht für dich"
+        }
+        // Fehler im Programm oder im Content, nichts, woran der Spieler etwas ändert.
+        InteractionError::DuplicateObjectId(_)
+        | InteractionError::ReservedObjectId(_)
+        | InteractionError::UnknownObjectType(_)
+        | InteractionError::UnknownInteraction(_)
+        | InteractionError::InteractionNotOffered { .. }
+        | InteractionError::MissingSlot { .. }
+        | InteractionError::AgentNotFound
+        | InteractionError::ObjectNotFound => "gerade nicht möglich",
+    }
+    .to_owned()
+}
+
+fn unmet(condition: &Condition) -> &'static str {
+    match condition {
+        Condition::NotObjectFlag(flag) if flag == "broken" => "kaputt",
+        Condition::NotObjectFlag(flag) if flag == "full" => "voll",
+        Condition::ObjectFlag(flag) if flag == "broken" => "nicht kaputt",
+        Condition::NotObjectFlag(_) | Condition::ObjectFlag(_) => "gerade nicht möglich",
+        Condition::InventoryHasTag(tag) => missing(tag),
+        Condition::MayModify | Condition::ItemOwner(_) => "gehört dir nicht",
+        Condition::MoneyAtLeast(_) | Condition::MoneyCoversGoods => "Geld reicht nicht",
+        Condition::FoodBankEligible => "nur mit wenig Geld",
+        Condition::CarryFree { .. } => "Hände und Tasche voll",
+        Condition::HasStatus(_) => "gerade nicht nötig",
+    }
+}
+
+fn goods(error: &GoodsError) -> &'static str {
+    match error {
+        GoodsError::OutOfStock { .. } => "ausverkauft",
+        GoodsError::NothingToPay => "nichts zu bezahlen",
+        GoodsError::NothingOwned { tag } => missing(tag),
+        GoodsError::StockFull { .. } => "genug da",
+        GoodsError::NotEligible => "nur mit wenig Geld",
+        GoodsError::NothingNeeded => "Vorrat reicht noch",
+        GoodsError::CannotAfford { .. } => "Geld reicht nicht",
+        GoodsError::NoCarrySpace { .. } => "Hände und Tasche voll",
+        GoodsError::Locked { .. } => "noch nicht bezahlt",
+        GoodsError::NotOwned { .. } => "gehört dir nicht",
+        GoodsError::NotLoose { .. } | GoodsError::ItemGone => "nicht mehr da",
+        GoodsError::NotCarried { .. } => "nicht dabei",
+        GoodsError::NoFloor => "hier nicht möglich",
+        GoodsError::PlaceFull => "hier liegt schon zu viel",
+        GoodsError::ContainerRejects { .. } => "gehört hier nicht hinein",
+        GoodsError::ContainerFull | GoodsError::MachineFull => "voll",
+        GoodsError::NotConsumable { .. } => "nicht zum Verzehr",
+        GoodsError::NothingToCollect => "kein Pfand da",
+        GoodsError::UnknownGood(_)
+        | GoodsError::NoBusiness
+        | GoodsError::NoHousehold
+        | GoodsError::NoSize { .. } => "gerade nicht möglich",
+    }
+}
+
+/// Eigene Ware mit diesem Tag fehlt. Ob in der Tasche oder im Vorrat, sagt die Simulation
+/// nicht dazu.
+fn missing(tag: &str) -> &'static str {
+    match tag {
+        "unpaid_goods" => "nichts zu bezahlen",
+        "ingredient" => "keine Zutat da",
+        "food" => "nichts zu essen dabei",
+        "pantry" => "nichts zum Einräumen dabei",
+        "deposit" => "kein Leergut dabei",
+        _ => "etwas fehlt",
+    }
+}
+
+/// Warum etwas abbrach. `asked`: Der Spieler hat die Taste gedrückt.
+pub fn aborted(reason: AbortReason, asked: bool) -> &'static str {
+    match reason {
+        AbortReason::PlayerAborted if asked => "",
+        AbortReason::PlayerAborted => "Raum verlassen",
+        AbortReason::PlayerIdle => "zu lange nichts getan",
+        AbortReason::Unreachable => "kein Weg dorthin",
+        AbortReason::SlotTaken | AbortReason::ReservationExpired => "besetzt",
+        AbortReason::ContractFailed => "geht nicht mehr",
+        AbortReason::TimeLimit | AbortReason::Impatience => "zu lange gewartet",
+        AbortReason::ObjectBroken => "kaputtgegangen",
+        AbortReason::Interrupted => "unterbrochen",
+        AbortReason::PartnerMissing => "niemand bedient",
+        AbortReason::InsufficientFunds => "Geld reicht nicht",
+        AbortReason::ShopClosing => "Laden schließt",
+        AbortReason::OrderCancelled | AbortReason::CallWithdrawn => "nicht mehr nötig",
+        AbortReason::MovedOut => "Auszug",
+        AbortReason::ItemGone => "nicht mehr da",
+    }
+}
+
+fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
+    let found = registry.interactions.get(id);
+    found.map_or("Interaktion", |i| i.name.as_str())
+}
+
+/// Meldung zu den Antworten des letzten Ticks, in dem es welche gab. `Started`,
+/// `AwaitingPartners` und `Queued` melden nichts, das zeigt schon die laufende
+/// Interaktion. Antworten auf eine Mängelmeldung gehören ins Postfach. `quit` ist der
+/// Tick des letzten Abbruchs mit der Taste.
+pub fn note(
+    events: &[PlayerEvent],
+    quit: Option<SimTime>,
+    closed: bool,
+    registry: &Registry,
+) -> Option<String> {
+    let last = events.last()?.at;
+    let asked = quit == Some(last);
+    let mut lines = Vec::new();
+    let mut returned: Vec<String> = Vec::new();
+    let mut why = "";
+    for event in events.iter().filter(|e| e.at == last) {
+        let name = interaction_name(registry, &event.interaction);
+        let line = match &event.kind {
+            PlayerEventKind::Started { .. }
+            | PlayerEventKind::AwaitingPartners { .. }
+            | PlayerEventKind::Queued { .. }
+            | PlayerEventKind::DefectReported { .. }
+            | PlayerEventKind::ReportRejected(_) => continue,
+            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
+            PlayerEventKind::Finished => format!("Fertig: {name}"),
+            PlayerEventKind::Aborted(reason) => {
+                let why = aborted(*reason, asked);
+                with_reason(format!("Abgebrochen: {name}"), why)
+            }
+            PlayerEventKind::GoodsReturned { good, qty, reason } => {
+                returned.push(count(registry, good, *qty));
+                why = aborted(*reason, asked);
+                continue;
+            }
+        };
+        lines.push(line);
+    }
+    if !returned.is_empty() {
+        // Nach einem Abbruch steht der Grund schon eine Zeile höher.
+        let why = if lines.is_empty() { why } else { "" };
+        lines.push(with_reason(
+            format!("Zurückgelegt: {}", returned.join(", ")),
+            why,
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn with_reason(line: String, why: &str) -> String {
+    if why.is_empty() {
+        line
+    } else {
+        format!("{line} – {why}")
+    }
+}
+
+/// Meldung zu einer gesperrten Wahl.
+pub fn refused(why: &str) -> String {
+    format!("Geht nicht: {why}")
+}
+
+/// Was die Anzeige der laufenden Interaktion über Takt und Ansicht wissen muss.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    pub now: SimTime,
+    /// Anteil des nächsten Ticks.
+    pub fraction: f64,
+    /// Ticks je Echtsekunde; `None` bei „Max“.
+    pub ticks_per_second: Option<u32>,
+    /// Umsehen hält den Platz in der Schlange: zu Fuß, bei 1× und ohne Pause.
+    pub counts_looking: bool,
+}
+
+/// Laufende Interaktion: Text und, wenn sie läuft, der Fortschritt von 0 bis 1.
+pub fn progress(task: &PlayerTask, pace: Pace, registry: &Registry) -> (String, Option<f32>) {
+    let name = interaction_name(registry, &task.interaction);
+    let left = |until: SimTime| until.ticks().saturating_sub(pace.now.ticks());
+    match task.phase {
+        PlayerPhase::Running {
+            started_at,
+            ends_at,
+        } => {
+            let whole = ends_at.ticks().saturating_sub(started_at.ticks()).max(1);
+            let gone = pace.now.ticks().saturating_sub(started_at.ticks()) as f64 + pace.fraction;
+            let part = (gone / whole as f64).clamp(0.0, 1.0) as f32;
+            (format!("{name} · {}", rest(left(ends_at))), Some(part))
+        }
+        PlayerPhase::AwaitingPartners { .. } => (format!("{name} · wartet auf Bedienung"), None),
+        PlayerPhase::Queued { ahead, idle_at } => {
+            let mut text = match ahead {
+                0 => "In der Schlange · du bist der Nächste".to_owned(),
+                n => format!("In der Schlange · {n} vor dir"),
+            };
+            // Bei „Max“ gibt es keine Echtzeit, in der noch etwas zu tun wäre.
+            let seconds = pace
+                .ticks_per_second
+                .map(|tps| left(idle_at).div_ceil(u64::from(tps)));
+            if let Some(s) = seconds.filter(|&s| s < IDLE_WARNING) {
+                text += &format!("\nPlatz verfällt in {s} s");
+                if pace.counts_looking {
+                    text += " – umsehen";
+                }
+            }
+            (text, None)
+        }
+    }
+}
+
+/// Setzt `parts` mit `between` aneinander und bricht vor dem Teil um, mit dem eine Zeile
+/// länger als `width` Zeichen würde.
+fn wrap(parts: impl IntoIterator<Item = String>, between: &str, width: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for part in parts {
+        match lines.last_mut() {
+            Some(line)
+                if line.chars().count() + between.chars().count() + part.chars().count()
+                    <= width =>
+            {
+                *line += between;
+                *line += &part;
+            }
+            _ => lines.push(part),
+        }
+    }
+    lines.join("\n")
+}
+
+/// Zeilen des Spielers: Kasse, was er trägt, Bedürfnisse. Vorläufig, Issue #165 ersetzt
+/// sie durch das HUD.
+pub fn purse(funds: Money, carried: &[Carried], needs: &Needs, registry: &Registry) -> String {
+    let mut lines = vec![format!("Kasse {funds}")];
+    for (unpaid, label) in [(true, "Unbezahlt"), (false, "Dabei")] {
+        // Gleiche Ware liegt oft in mehreren Posten.
+        let mut sums: Vec<(&str, u32)> = Vec::new();
+        for c in carried.iter().filter(|c| c.unpaid == unpaid) {
+            match sums.iter_mut().find(|(good, _)| *good == c.good) {
+                Some((_, qty)) => *qty += c.qty,
+                None => sums.push((&c.good, c.qty)),
+            }
+        }
+        let mut parts: Vec<_> = sums
+            .into_iter()
+            .map(|(good, qty)| count(registry, good, qty))
+            .collect();
+        if let Some(first) = parts.first_mut() {
+            *first = format!("{label}: {first}");
+            lines.push(wrap(parts, ", ", PURSE_CHARS));
+        }
+    }
+    let needs = NEEDS.into_iter().filter_map(|id| {
+        let name = &registry.needs.get(id)?.name;
+        // Abgerundet: Eine 0 soll erst leer heißen, eine 100 ganz voll.
+        Some(format!("{name} {}", needs.values.get(id)?.floor()))
+    });
+    lines.push(wrap(needs, " · ", PURSE_CHARS));
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests;

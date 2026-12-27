@@ -25,7 +25,8 @@ vergleichbar.
 (`--content`, `--scenario`, sonst das Mini-Viertel mit Seed 1), legt
 `SimWorld` als Bevy-Ressource `Sim` an und spult vor dem ersten Frame bis
 zur Startzeit vor. Start ist Tag 2 (Dienstag) 03:30 bei 5×; `--day`, `--at`
-und `--tick` setzen eine andere Startzeit.
+und `--tick` setzen eine andere Startzeit. Nachtrag 2026-12-27: So beginnt seit 4.1
+`--beobachter`, ohne Optionen beginnt das Spiel (Notiz 0050).
 
 **Takt (E6).** Ein System in `Update` vor allen Darstellungssystemen:
 

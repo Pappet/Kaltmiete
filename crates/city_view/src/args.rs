@@ -1,21 +1,26 @@
 //! Kommandozeile von `city_view`.
 //!
 //! ```text
-//! city_view [--content DIR] [--scenario DATEI.ron]
+//! city_view [--content DIR] [--scenario DATEI.ron] [--beobachter]
 //!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
-//!           [--record DATEI] [--x1 20|24|30] [--locks] [--licht tag|fest]
+//!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest]
 //!           [--kaesten] [--figuren] [--assets DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
 //!           [--kaesten] [--figuren] [--assets DIR]
 //! ```
 //!
-//! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
-//! Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5` 03:46),
-//! bei 5×. `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
+//! Ohne Optionen beginnt das Spiel: Montag 07:00 bei 1×, zu Fuß in der Wohnung des
+//! Spielers. `--beobachter` und Szenarien ohne Spieler beginnen am Dienstag um 03:30
+//! bei 5×, kurz bevor die Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5`
+//! 03:46). Messungen und Aufnahmen haben keinen Spieler: Er änderte, wer wann wo ist,
+//! und die Werte und Bilder wären nicht mehr mit den alten vergleichbar. Alle Regeln
+//! stehen in [`start_of`].
+//!
+//! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
 
 use std::path::PathBuf;
 
@@ -29,14 +34,37 @@ pub const START_DAY: u64 = 2;
 /// Standard-Startzeit (Stunde, Minute, Sekunde).
 pub const START_AT: (u64, u64, u64) = (3, 30, 0);
 
+/// Beginn des Spiels: Starttag (1-basiert, Montag) und Uhrzeit.
+pub const PLAY_DAY: u64 = 1;
+pub const PLAY_AT: (u64, u64, u64) = (7, 0, 0);
+
 /// Vergleichsstufen für `--x1` in Ticks je Echtsekunde: 1:10, 1:12 und 1:15.
 /// Peter hat vorerst 1:15 gewählt; die anderen bleiben für den Vergleich mit
 /// Animationen (Notiz 0038).
 pub const X1_STEPS: [u32; 3] = [20, 24, 30];
 
-/// Aufrufparameter.
+/// Woher der Spieler kommt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayerChoice {
+    /// Kein Spieler, auch wenn das Szenario einen hat.
+    #[default]
+    None,
+    /// Das Spiel ohne Szenario: immer einer.
+    Game,
+    /// `--scenario`: nur mit dem Feld `player`.
+    Scenario,
+}
+
+/// Aufrufparameter. [`Args::default`] ist der Beobachter ohne Spieler; nur [`parse`]
+/// wählt das Spiel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Args {
+    pub player: PlayerChoice,
+    /// `--cam`, `--floor` oder ein `--scale` außer 1: Auch das Spiel beginnt dann im
+    /// Beobachter.
+    pub observe: bool,
+    /// Mit `--scale` gewählt, sonst gilt der Standard der Ansicht.
+    pub scale_given: bool,
     /// Stockwerk-Schnitt: alle Stockwerke bis einschließlich N; `None` = alle.
     pub floor: Option<i8>,
     /// Decken und Dächer von Anfang an zeigen (sonst Taste `C`).
@@ -91,8 +119,6 @@ pub struct Args {
     /// Ticks je Echtsekunde bei 1× (`--x1`, Vergleich der Stufen); schaltet auch
     /// die Taste `X` ein. `None` = Wert des Spiels.
     pub x1: Option<u32>,
-    /// Türen sperren den Spieler nach den Zugangsregeln (`--locks`; Taste `K`).
-    pub locks: bool,
     /// Licht beim Start (`--licht`; Taste `T`). `None` = was die Serie verlangt,
     /// sonst Tageslicht.
     pub light: Option<LightMode>,
@@ -144,6 +170,40 @@ impl Args {
     }
 }
 
+/// Startregeln: Zeit, Tempo und Ansicht nach Aufruf und Szenario.
+///
+/// | Aufruf | Beginn |
+/// | --- | --- |
+/// | Spiel, Szenario mit Spieler | Mo 07:00, 1×, zu Fuß |
+/// | dazu `--day`, `--at`, `--tick` | dort, sonst ebenso |
+/// | dazu `--cam`, `--floor`, `--scale` ≠ 1 | im Beobachter, `Tab` führt zum Spieler |
+/// | `--beobachter`, Szenario ohne Spieler | Di 03:30, 5×, Beobachter |
+/// | Messung, Aufnahme | wie dort festgelegt |
+///
+/// `scenario_player`: Das Szenario hat das Feld `player`. Ohne Spieler kommt
+/// [`PlayerChoice::None`] zurück.
+pub fn start_of(args: &Args, scenario_player: bool) -> Args {
+    let mut out = args.clone();
+    let plays = match args.player {
+        PlayerChoice::None => false,
+        PlayerChoice::Game => true,
+        PlayerChoice::Scenario => scenario_player,
+    };
+    if !plays {
+        out.player = PlayerChoice::None;
+        return out;
+    }
+    if out.tick.is_none() {
+        out.day.get_or_insert(PLAY_DAY);
+        out.at.get_or_insert(PLAY_AT);
+    }
+    if !out.scale_given {
+        out.scale = TimeScale::X1;
+    }
+    out.first_person = !out.observe;
+    out
+}
+
 /// `HH:MM` oder `HH:MM:SS`.
 pub fn parse_clock(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split(':');
@@ -171,6 +231,9 @@ pub fn parse_scale(text: &str) -> Option<TimeScale> {
 impl Default for Args {
     fn default() -> Self {
         Self {
+            player: PlayerChoice::None,
+            observe: false,
+            scale_given: false,
             floor: None,
             covers: false,
             cam: None,
@@ -199,7 +262,6 @@ impl Default for Args {
             first_person: false,
             record: None,
             x1: None,
-            locks: false,
             light: None,
             measure: None,
         }
@@ -209,12 +271,12 @@ impl Default for Args {
 /// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
 pub const MAX_MIN_FRAMES: u32 = 10_000;
 
-pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day TAG] \
+pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--locks] [--licht tag|fest] [--kaesten] [--figuren] \
+[--x1 20|24|30] [--licht tag|fest] [--kaesten] [--figuren] \
 [--assets DIR]\n\
 city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] \
 [--figuren] [--assets DIR]";
@@ -222,7 +284,7 @@ city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args::default();
-    let mut scale_given = false;
+    let mut observer = false;
     let mut floor_given = false;
     let mut seen: Vec<String> = Vec::new();
     let (mut seconds, mut daylight) = (None, false);
@@ -289,7 +351,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         .ok_or_else(|| format!("--x1 erwartet 20, 24 oder 30, nicht `{v}`"))?,
                 );
             }
-            "--locks" => out.locks = true,
+            "--beobachter" => observer = true,
+            "--locks" => {
+                return Err(
+                    "--locks gibt es nicht mehr: Mit Spieler sind die Sperren immer an".into(),
+                );
+            }
             "--licht" => {
                 let v = value("--licht")?;
                 out.light = Some(LightMode::parse(&v).map_err(|e| format!("--licht: {e}"))?);
@@ -337,7 +404,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 out.scale = parse_scale(&v).ok_or_else(|| {
                     format!("--scale erwartet 1, 5, 20, 120 oder max, nicht `{v}`")
                 })?;
-                scale_given = true;
+                out.scale_given = true;
             }
             "--messen" => {
                 let given = it.next_if(|v| !v.starts_with("--") && v != "licht");
@@ -394,7 +461,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         return Err("--tick oder --day/--at, nicht beides".into());
     }
     if out.shots.is_some()
-        && (out.day.is_some() || out.at.is_some() || out.tick.is_some() || scale_given)
+        && (out.day.is_some() || out.at.is_some() || out.tick.is_some() || out.scale_given)
     {
         return Err(
             "--shots legt Tag und Uhrzeit je Zeile fest; --day, --at, --tick und --scale \
@@ -409,6 +476,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         return Err("--out gilt nur mit --shots".into());
     }
     if out.first_person {
+        if observer {
+            return Err("--fp beginnt zu Fuß, --beobachter gilt dort nicht".into());
+        }
         if out.headless || out.captures() || out.cam.is_some() || floor_given {
             return Err(
                 "--fp beginnt im Fenster beim Spieler; --headless, --screenshot, --shots, \
@@ -416,7 +486,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .into(),
             );
         }
-        if scale_given && out.scale != TimeScale::X1 {
+        if out.scale_given && out.scale != TimeScale::X1 {
             return Err("--fp läuft bei 1×, ein anderes --scale gilt dort nicht".into());
         }
         out.scale = TimeScale::X1;
@@ -438,16 +508,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if out.info && !out.captures() {
         return Err("--info gilt nur mit --screenshot oder --shots; im Fenster ist es an".into());
     }
-    if out.locks && (out.headless || out.captures()) {
-        return Err(
-            "--locks gilt nicht mit --headless, --screenshot und --shots: Dort geht niemand durch \
-             eine Tür"
-                .into(),
-        );
-    }
     if out.headless && !out.captures() {
         return Err("--headless braucht --screenshot oder --shots".into());
     }
+    out.observe =
+        out.cam.is_some() || floor_given || (out.scale_given && out.scale != TimeScale::X1);
+    out.player = if observer || out.captures() {
+        PlayerChoice::None
+    } else if out.scenario.is_some() {
+        PlayerChoice::Scenario
+    } else {
+        PlayerChoice::Game
+    };
     Ok(out)
 }
 
@@ -459,9 +531,131 @@ mod tests {
         parse(args.iter().map(|s| s.to_string()))
     }
 
+    /// Wie die Ansicht damit beginnt; `has` = das Szenario hat einen Spieler.
+    fn start(args: &[&str], has: bool) -> Args {
+        start_of(&p(args).unwrap(), has)
+    }
+
+    /// `--beobachter` ist der alte Standard, mit und ohne Spieler im Szenario.
     #[test]
     fn defaults() {
-        assert_eq!(p(&[]).unwrap(), Args::default());
+        assert_eq!(p(&["--beobachter"]).unwrap(), Args::default());
+        for has in [false, true] {
+            let a = start(&["--beobachter"], has);
+            assert_eq!(a, Args::default());
+            assert_eq!(
+                (a.start_time(), a.scale),
+                (SimTime::at(1, 3, 30), TimeScale::X5)
+            );
+            assert!(!a.first_person);
+            let a = start(&["--beobachter", "--scenario", "x.ron"], has);
+            assert_eq!(a.player, PlayerChoice::None);
+            assert_eq!(a.start_time(), SimTime::at(1, 3, 30));
+        }
+    }
+
+    /// Ohne Optionen beginnt das Spiel; Zeitangaben ändern nur die Zeit.
+    #[test]
+    fn spiel_beginnt_zu_fuss() {
+        for (args, at) in [
+            (&[][..], SimTime::at(0, 7, 0)),
+            (&["--fp"], SimTime::at(0, 7, 0)),
+            (&["--scale", "1"], SimTime::at(0, 7, 0)),
+            (&["--day", "3"], SimTime::at(2, 7, 0)),
+            (&["--at", "12:30"], SimTime::at(0, 12, 30)),
+            (&["--day", "2", "--at", "07:30"], SimTime::at(1, 7, 30)),
+            (&["--tick", "1234"], SimTime::from_ticks(1234)),
+        ] {
+            let a = start(args, false);
+            assert_eq!(
+                (a.player, a.start_time()),
+                (PlayerChoice::Game, at),
+                "{args:?}"
+            );
+            assert!(a.first_person && a.scale == TimeScale::X1, "{args:?}");
+        }
+    }
+
+    /// Kamera, Schnitt und Tempo führen in den Beobachter, der Spieler bleibt.
+    #[test]
+    fn spiel_im_beobachter() {
+        for (args, scale) in [
+            (&["--cam", "haus_a"][..], TimeScale::X1),
+            (&["--floor", "0"], TimeScale::X1),
+            (&["--floor", "alle"], TimeScale::X1),
+            (&["--scale", "20"], TimeScale::X20),
+            (&["--cam", "haus_a", "--scale", "1"], TimeScale::X1),
+        ] {
+            let a = start(args, false);
+            assert_eq!(a.player, PlayerChoice::Game, "{args:?}");
+            assert_eq!((a.start_time(), a.scale), (SimTime::at(0, 7, 0), scale));
+            assert!(!a.first_person, "{args:?}");
+        }
+    }
+
+    /// Ein Szenario entscheidet über das Feld `player`: mit ihm wie das Spiel, ohne wie
+    /// der Beobachter. `--fp` ohne Spieler beginnt wie früher.
+    #[test]
+    fn szenario_mit_und_ohne_spieler() {
+        let given = ["--scenario", "x.ron"];
+        let a = start(&given, true);
+        assert_eq!(a.player, PlayerChoice::Scenario);
+        assert_eq!(
+            (a.start_time(), a.scale),
+            (SimTime::at(0, 7, 0), TimeScale::X1)
+        );
+        assert!(a.first_person);
+        let a = start(&given, false);
+        assert_eq!(a.player, PlayerChoice::None);
+        assert_eq!(
+            (a.start_time(), a.scale),
+            (SimTime::at(1, 3, 30), TimeScale::X5)
+        );
+        assert!(!a.first_person);
+        let a = start(&["--scenario", "x.ron", "--fp"], false);
+        assert_eq!(
+            (a.start_time(), a.scale),
+            (SimTime::at(1, 3, 30), TimeScale::X1)
+        );
+        assert!(a.first_person && a.player == PlayerChoice::None);
+    }
+
+    /// Messung und Aufnahmen laufen ohne Spieler und beginnen wie bisher, gleich was im
+    /// Szenario steht.
+    #[test]
+    fn messung_und_aufnahmen_ohne_spieler() {
+        for args in [
+            &["--screenshot", "x.png"][..],
+            &["--headless", "--screenshot", "x.png"],
+            &["--headless", "--shots", "a.txt"],
+            &["--headless", "--shots", "a.txt", "--scenario", "x.ron"],
+            &["--messen"],
+            &["--messen", "5", "licht"],
+        ] {
+            for has in [false, true] {
+                let a = start(args, has);
+                assert_eq!(a, p(args).unwrap(), "{args:?}");
+                assert_eq!(a.player, PlayerChoice::None, "{args:?}");
+                assert_eq!(
+                    (a.start_time(), a.scale),
+                    (SimTime::at(1, 3, 30), TimeScale::X5)
+                );
+                assert!(!a.first_person);
+            }
+        }
+        for scene in SCENES.iter().chain(&LIGHT_SCENES) {
+            let one = [
+                "--messen",
+                "5",
+                "--messszene",
+                scene.key,
+                "--messdatei",
+                "a",
+            ];
+            let a = start(&one, false);
+            assert_eq!(a.player, PlayerChoice::None, "{}", scene.key);
+            assert_eq!(a, p(&one).unwrap());
+        }
     }
 
     #[test]
@@ -560,7 +754,12 @@ mod tests {
         let a = p(&["--fp"]).unwrap();
         assert!(a.first_person);
         assert_eq!(a.scale, TimeScale::X1);
-        assert_eq!(p(&["--fp", "--scale", "1"]).unwrap(), a);
+        let same = p(&["--fp", "--scale", "1"]).unwrap();
+        let given = Args {
+            scale_given: true,
+            ..a
+        };
+        assert_eq!(same, given);
         assert!(p(&["--at", "07:05", "--fp"]).unwrap().first_person);
         for extra in [
             &["--headless", "--screenshot", "x.png"][..],
@@ -571,6 +770,7 @@ mod tests {
             &["--floor", "0"],
             &["--floor", "alle"],
             &["--scale", "5"],
+            &["--beobachter"],
         ] {
             let args = [&["--fp"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--fp"), "{extra:?}");
@@ -622,20 +822,18 @@ mod tests {
         }
     }
 
+    /// Die Sperren hängen am Spieler, die Option gibt es nicht mehr.
     #[test]
-    fn sperren_nur_im_fenster() {
-        assert!(!p(&[]).unwrap().locks);
-        assert!(p(&["--locks"]).unwrap().locks);
-        let a = p(&["--fp", "--locks", "--record", "a.jsonl"]).unwrap();
-        assert!(a.first_person && a.locks && a.record.is_some());
+    fn locks_entfaellt() {
         for extra in [
-            &["--headless"][..],
-            &["--headless", "--screenshot", "x.png"],
-            &["--screenshot", "x.png"],
-            &["--shots", "a.txt"],
+            &[][..],
+            &["--fp"],
+            &["--beobachter"],
+            &["--headless", "--shots", "a.txt"],
+            &["--messen"],
         ] {
-            let args = [&["--locks"], extra].concat();
-            assert!(p(&args).unwrap_err().starts_with("--locks"), "{extra:?}");
+            let e = p(&[&["--locks"], extra].concat()).unwrap_err();
+            assert!(e.starts_with("--locks") && e.contains("immer an"), "{e}");
         }
     }
 
@@ -685,7 +883,7 @@ mod tests {
             &["--record", "a.jsonl"],
             &["--x1", "24"],
             &["--at", "07:00"],
-            &["--locks"],
+            &["--beobachter"],
             &["--licht", "fest"],
         ] {
             let e = p(&[&["--messen"], extra].concat()).unwrap_err();
@@ -751,8 +949,11 @@ mod tests {
 
     #[test]
     fn start_time() {
-        // Standard: Dienstag (Tag-Index 1) 03:30.
-        assert_eq!(p(&[]).unwrap().start_time(), SimTime::at(1, 3, 30));
+        // Beobachter: Dienstag (Tag-Index 1) 03:30.
+        assert_eq!(
+            p(&["--beobachter"]).unwrap().start_time(),
+            SimTime::at(1, 3, 30)
+        );
         let a = p(&["--day", "3", "--at", "06:45:30", "--scale", "max"]).unwrap();
         assert_eq!(a.start_time(), SimTime::at(2, 6, 45) + 60);
         assert_eq!(a.scale, TimeScale::Headless);

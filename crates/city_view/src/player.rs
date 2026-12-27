@@ -24,6 +24,8 @@
 //! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
 //! geht immer.
 //!
+//! **Während einer Interaktion** steht er auch, umsehen geht (`act::Doing`).
+//!
 //! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
 //! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038).
 
@@ -38,6 +40,8 @@ use city_physics::prelude::walk::{
 };
 use city_physics::prelude::*;
 
+use crate::act::Doing;
+use crate::args::PlayerChoice;
 use crate::bridge::Clockwork;
 use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
 use crate::furniture::FurnitureView;
@@ -46,11 +50,15 @@ use crate::intent_log::{OutgoingPose, ViewPose};
 
 /// Höhe der Augen über dem Fuß (Meter).
 pub const EYE_HEIGHT: f32 = 1.65;
-/// Startpunkt des Fußes: Treppenhaus von Haus A, vor der Bruchbude
-/// `a_flat_2`.
+/// Startpunkt des Fußes ohne Spieler-Agenten: Treppenhaus von Haus A, vor der
+/// Bruchbude `a_flat_2`.
 pub const START_FOOT: Vec3 = Vec3::new(11.3, 0.0, -8.5);
-/// Blick beim Start: auf die Wohnungstür (Osten).
+/// Blick dabei: auf die Wohnungstür (Osten).
 pub const START_YAW: f32 = -90.0;
+/// Startpunkt des Spielers: in der Bruchbude, frei von Möbeln.
+pub const HOME_FOOT: Vec3 = Vec3::new(15.5, 0.0, -8.5);
+/// Blick dabei: nach Südosten zu Herd und Kühlschrank.
+pub const HOME_YAW: f32 = -135.0;
 /// Sichtfeld waagerecht bei 16:9 (Grad). Noch nicht einstellbar.
 const FOV_DEG: f32 = 85.0;
 /// Vordere Grenze der Kamera (Meter). Unter der Treppe kam das Auge im
@@ -62,6 +70,14 @@ const NEAR: f32 = 0.03;
 const MAX_PITCH: f32 = 89.0;
 /// Nach so vielen Sekunden ohne Boden unter dem Startpunkt kommt eine Warnung.
 const GROUND_TIMEOUT: f32 = 5.0;
+
+/// Fuß und Blick beim Start.
+pub fn start_point(player: PlayerChoice) -> (Vec3, f32) {
+    match player {
+        PlayerChoice::None => (START_FOOT, START_YAW),
+        PlayerChoice::Game | PlayerChoice::Scenario => (HOME_FOOT, HOME_YAW),
+    }
+}
 
 /// Wer die Kamera steuert.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,6 +149,25 @@ impl Player {
             saved: None,
         }
     }
+
+    /// Fuß, wie ihn das Bild zeigt: `overstep` nach dem vorletzten Schritt.
+    fn shown_foot(&self, overstep: f32) -> Vec3 {
+        // Nicht `lerp`: Das rundet auch im Stand und ließe die Pose zittern.
+        self.prev + (self.walk.foot - self.prev) * overstep
+    }
+
+    /// Hält ihn auf der Stelle an, genau dort, wo das Bild ihn zeigt und die letzte Pose
+    /// ihn meldet. Am Fuß des letzten Schritts wäre er bis zu 6 cm weiter, vielleicht
+    /// schon im nächsten Raum. Wer fällt, fällt weiter.
+    pub fn halt(&mut self, overstep: f32) {
+        let foot = self.shown_foot(overstep);
+        (self.walk.foot, self.prev) = (foot, foot);
+        self.walk.velocity = match self.walk.ground {
+            Some(_) => Vec3::ZERO,
+            None => Vec3::Y * self.walk.velocity.y,
+        };
+        self.input = WalkInput::default();
+    }
 }
 
 /// Form des Spielers.
@@ -153,10 +188,11 @@ pub fn walk_config(x1: u32) -> WalkConfig {
 
 /// First-Person-Ansicht. Braucht die Ressourcen von Takt, Schnitt, Möbeln und
 /// Folgekamera, `CityPhysicsPlugin` und Bevys Eingabe; läuft ohne Fenster.
-#[derive(Default)]
 pub struct PlayerPlugin {
-    /// Beginnt in First-Person (`--fp`).
+    /// Beginnt in First-Person.
     pub start: bool,
+    /// Fuß und Blick, siehe [`start_point`].
+    pub at: (Vec3, f32),
 }
 
 impl Plugin for PlayerPlugin {
@@ -165,7 +201,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<OutgoingPose>()
             .insert_resource(Player {
                 enter: self.start,
-                ..Player::at(START_FOOT, START_YAW)
+                ..Player::at(self.at.0, self.at.1)
             })
             .insert_resource(PlayerBody(player_shape()))
             .add_systems(
@@ -335,15 +371,17 @@ fn look(
 const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
 
 /// Tasten zu Wunschrichtung. Steht der Takt oder läuft er schneller als 1×,
-/// steht auch der Spieler; er fällt aber zu Ende.
-fn input(
+/// steht auch der Spieler; er fällt aber zu Ende. Während einer Interaktion wirkt
+/// keine Gehtaste, auch nicht auf das Tempo.
+pub fn input(
     keys: Res<ButtonInput<KeyCode>>,
+    doing: Option<Res<Doing>>,
     mut clock: ResMut<Clockwork>,
     mut player: ResMut<Player>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     player.input = WalkInput::default();
-    if window.is_some_and(|w| !w.focused) {
+    if window.is_some_and(|w| !w.focused) || doing.is_some_and(|d| d.holds()) {
         return;
     }
     if clock.scale != TimeScale::X1 {
@@ -416,9 +454,7 @@ fn camera(
     mut pose: ResMut<OutgoingPose>,
     mut cam: Single<&mut Transform, With<FlyCam>>,
 ) {
-    // Nicht `lerp`: Das rundet auch im Stand und ließe die Pose zittern.
-    let way = player.walk.foot - player.prev;
-    let foot = player.prev + way * time.overstep_fraction();
+    let foot = player.shown_foot(time.overstep_fraction());
     let view = CamPoint {
         pos: foot + Vec3::Y * EYE_HEIGHT,
         yaw_deg: player.yaw,
@@ -485,7 +521,10 @@ pub(crate) mod tests {
             BridgePlugin,
             KeysPlugin,
             FocusPlugin,
-            PlayerPlugin { start },
+            PlayerPlugin {
+                start,
+                at: (START_FOOT, START_YAW),
+            },
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / hz,

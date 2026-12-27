@@ -1,15 +1,16 @@
 //! Zugangssperren für den Spieler (Issue #123, Notiz 0043).
 //!
-//! Anfangs aus: Ohne `--locks` und Taste `K` ist jede Tür offen. Sind die Sperren
-//! an, steht in jeder Tür, die der Haushalt der Bruchbude nicht nehmen darf, eine
-//! unsichtbare Fläche. Ob er darf, sagt `city_sim::access`, also dieselbe Regel wie
-//! für Bewohner. Bewohner stoßen an keine Fläche, sie prüft die Simulation.
+//! In jeder Tür, die der Spieler nicht nehmen darf, steht eine unsichtbare Fläche. Ob
+//! er darf, sagt sein Agent (`SimWorld::player_access`), also dieselbe Regel wie für
+//! Bewohner. Gibt es ihn nach einer Räumung nicht mehr, gilt der Zugang ohne Wohnung.
+//! Läufe ohne Spieler haben keine Sperren. Bewohner stoßen an keine Fläche, sie prüft
+//! die Simulation.
 //!
 //! - **Je Seite:** Eine Fläche kann nicht nur eine Richtung sperren. Es zählt,
 //!   auf welcher Seite der Tür der Spieler steht. Hinaus geht es so immer.
 //! - **Nie auf dem Spieler:** Eine Fläche schließt erst, wenn er [`CLOSE_DISTANCE`]
-//!   entfernt ist. Wer in der Tür steht, kommt vor und zurück, auch bei Ladenschluss
-//!   oder wenn er dort `K` drückt. Öffnen geht immer.
+//!   entfernt ist. Wer in der Tür steht, kommt vor und zurück, auch bei Ladenschluss.
+//!   Öffnen geht immer.
 //! - **Eine Quelle:** [`Locks::blocks`] sagt, ob die Fläche wirklich steht. Danach
 //!   richten sich Türblatt, Fadenkreuz und Kollider-Ansicht.
 //!
@@ -20,11 +21,10 @@ use std::collections::BTreeSet;
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use city_core::PlaceId;
 use city_graybox::coords::mm_to_meters;
 use city_graybox::{Graybox, Opening};
 use city_physics::prelude::*;
-use city_sim::access::{door_blocked, household_access, player_home};
+use city_sim::access::{door_blocked, visitor_access};
 
 use crate::bridge::{Content, Sim};
 use crate::doors::Doors;
@@ -40,31 +40,17 @@ pub const CLOSE_DISTANCE: f32 = 0.32;
 /// Zustand der Sperren.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Locks {
-    /// Mit `--locks` und Taste `K`.
-    on: bool,
-    /// Wohnung, für deren Haushalt die Regeln gelten.
-    home: Option<PlaceId>,
+    /// Der Lauf begann mit einem Spieler. Bleibt so, auch wenn es ihn nicht mehr gibt.
+    active: bool,
     /// Portale, deren Fläche gerade steht.
     closed: BTreeSet<usize>,
 }
 
 impl Locks {
-    pub fn new(on: bool, content: &Content) -> Self {
-        let mut locks = Self {
-            home: content
-                .plan()
-                .and_then(|(def, plan)| player_home(def, plan)),
+    pub fn new(active: bool) -> Self {
+        Self {
+            active,
             ..default()
-        };
-        locks.switch(on);
-        locks
-    }
-
-    /// Schaltet an oder aus. Ohne Wohnung des Spielers gibt es keine Sperren.
-    fn switch(&mut self, on: bool) {
-        self.on = on && self.home.is_some();
-        if on && !self.on {
-            warn!("Keine Wohnung des Spielers in diesem Viertel, Sperren bleiben aus");
         }
     }
 
@@ -107,22 +93,13 @@ impl Plugin for LocksPlugin {
             .add_systems(
                 RunFixedMainLoop,
                 // Nach dem Wechsel der Ansicht und vor dem nächsten Schritt.
-                (keys, update.run_if(resource_exists::<Doors>))
-                    .chain()
+                update
+                    .run_if(resource_exists::<Doors>)
                     .run_if(first_person)
                     .after(toggle)
                     .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
             )
             .add_systems(Update, show.after(KeySet).before(ColliderGizmoSet));
-    }
-}
-
-/// Taste `K`: Sperren an und aus, nur in First-Person.
-fn keys(keys: Res<ButtonInput<KeyCode>>, mut locks: ResMut<Locks>) {
-    if keys.just_pressed(KeyCode::KeyK) {
-        let on = !locks.on;
-        locks.switch(on);
-        info!("Sperren {}", if locks.on { "an" } else { "aus" });
     }
 }
 
@@ -151,8 +128,9 @@ fn update(
 ) {
     let foot = player.walk.foot;
     let mut closed = BTreeSet::new();
-    if let (true, Some(home), Some((_, plan))) = (locks.on, locks.home, content.plan()) {
-        let ctx = household_access(sim.0.world(), home);
+    if let (true, Some((_, plan))) = (locks.active, content.plan()) {
+        let access = sim.0.player_access();
+        let ctx = access.unwrap_or_else(|| visitor_access(sim.0.world()));
         for o in doors.all.iter().map(|d| &d.opening) {
             let (here, there) = o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z));
             if door_blocked(plan, here, there, &ctx)
@@ -186,10 +164,10 @@ fn show(locks: Res<Locks>, cut: Res<ViewCut>, mut faces: Query<(&LockFace, &mut 
 pub(crate) mod tests {
     use super::*;
     use crate::aim::{Aim, AimPlugin};
-    use crate::args::Args;
+    use crate::args::{Args, PlayerChoice};
     use crate::bridge::Clockwork;
     use crate::doors::DoorsPlugin;
-    use crate::doors::tests::{drawn_app, mini};
+    use crate::doors::tests::{mini, player_app};
     use crate::furniture::Furniture;
     use crate::graybox::Occluders;
     use crate::player::EYE_HEIGHT;
@@ -197,7 +175,7 @@ pub(crate) mod tests {
     use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{registry, route};
     use bevy::ecs::system::RunSystemOnce;
-    use city_core::{SimTime, TimeScale};
+    use city_core::{PlaceId, SimTime, TimeScale};
     use city_graybox::WallAxis;
     use city_physics::prelude::walk::{WalkConfig, WalkState};
 
@@ -234,12 +212,26 @@ pub(crate) mod tests {
             }
     }
 
-    /// Das Viertel in First-Person ab `at`, Sperren an oder aus.
-    fn town(hz: f64, at: SimTime, on: bool) -> App {
+    /// Aufruf ohne Optionen: das Spiel mit Spieler.
+    pub(crate) fn game() -> Args {
+        Args {
+            player: PlayerChoice::Game,
+            ..Args::default()
+        }
+    }
+
+    /// Schaltet die Sperren um, was es im Spiel nicht gibt: So ändert sich eine Tür
+    /// genau in dem Bild, das ein Test meint. Wirkt mit dem nächsten.
+    pub(crate) fn set_active(app: &mut App, active: bool) {
+        app.world_mut().resource_mut::<Locks>().active = active;
+    }
+
+    /// Das Viertel mit Spieler in First-Person ab `at`, Sperren an oder aus.
+    pub(crate) fn town(hz: f64, at: SimTime, on: bool) -> App {
         view_app_with(hz, true, true, |app| {
-            let (content, sim, _) = crate::load(&Args::default(), at).unwrap();
+            let (content, sim, _) = crate::load(&game(), at).unwrap();
             let (_, furn) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
-            app.insert_resource(Locks::new(on, &content))
+            app.insert_resource(Locks::new(on))
                 .insert_resource(content)
                 .insert_resource(Sim(sim))
                 .insert_resource(mini())
@@ -248,16 +240,16 @@ pub(crate) mod tests {
         })
     }
 
-    fn foot(app: &App) -> Vec3 {
+    pub(crate) fn foot(app: &App) -> Vec3 {
         app.world().resource::<Player>().walk.foot
     }
 
-    fn now(app: &App) -> SimTime {
+    pub(crate) fn now(app: &App) -> SimTime {
         app.world().resource::<Sim>().0.now()
     }
 
     /// Stellt den Spieler hin, mit Blick zu `goal`.
-    fn put(app: &mut App, at: Vec3, goal: Vec3) {
+    pub(crate) fn put(app: &mut App, at: Vec3, goal: Vec3) {
         let mut p = app.world_mut().resource_mut::<Player>();
         (p.walk, p.prev) = (WalkState::at(at), at);
         turn(app, goal);
@@ -269,7 +261,7 @@ pub(crate) mod tests {
         (p.walk.foot, p.prev) = (at, at);
     }
 
-    fn turn(app: &mut App, goal: Vec3) {
+    pub(crate) fn turn(app: &mut App, goal: Vec3) {
         let dir = goal - foot(app);
         app.world_mut().resource_mut::<Player>().yaw = (-dir.x).atan2(-dir.z).to_degrees();
     }
@@ -286,7 +278,7 @@ pub(crate) mod tests {
     }
 
     /// Hält `W` für `n` Frames.
-    fn walk(app: &mut App, n: u32) {
+    pub(crate) fn walk(app: &mut App, n: u32) {
         key(app, KeyCode::KeyW, true);
         frames(app, n);
         key(app, KeyCode::KeyW, false);
@@ -294,7 +286,7 @@ pub(crate) mod tests {
     }
 
     /// Geht die Wegpunkte ab. `false`, wenn es eine Sekunde nicht weitergeht.
-    fn follow(app: &mut App, path: &[Vec3]) -> bool {
+    pub(crate) fn follow(app: &mut App, path: &[Vec3]) -> bool {
         key(app, KeyCode::KeyW, true);
         let mut arrived = true;
         for &goal in path {
@@ -321,10 +313,10 @@ pub(crate) mod tests {
         arrived
     }
 
-    /// Ohne Schalter steht nirgends eine Fläche. `K` wirkt vor dem nächsten Schritt,
+    /// Ohne Sperren steht nirgends eine Fläche. Umschalten wirkt vor dem nächsten Schritt,
     /// in beide Richtungen, auch rennend und bei wenigen Bildern je Sekunde.
     #[test]
-    fn k_gilt_vor_dem_naechsten_schritt() {
+    fn sperre_gilt_vor_dem_naechsten_schritt() {
         for hz in [30.0, 144.0] {
             let mut app = town(hz, SimTime::at(1, 3, 30), false);
             frames(&mut app, 5);
@@ -340,9 +332,8 @@ pub(crate) mod tests {
             frames(&mut app, hz as u32 / 2);
             let near = beside(&o, o.b, 0.1 + CLOSE_DISTANCE + 0.01, 0.0);
             place(&mut app, near);
-            key(&mut app, KeyCode::KeyK, true);
+            set_active(&mut app, true);
             app.update();
-            key(&mut app, KeyCode::KeyK, false);
             assert!(distance(&o, foot(&app)) > BODY - 2.0 * MM, "{hz} Hz");
             assert!(stands(&mut app, &o), "{hz} Hz");
             // Zwei Sekunden dagegen drücken: Sie bleibt zu.
@@ -353,9 +344,8 @@ pub(crate) mod tests {
             }
             assert!(distance(&o, foot(&app)) < BODY + 5.0 * MM);
             assert!(stands(&mut app, &o));
-            key(&mut app, KeyCode::KeyK, true);
+            set_active(&mut app, false);
             app.update();
-            key(&mut app, KeyCode::KeyK, false);
             assert!(!stands(&mut app, &o));
             if hz < 64.0 {
                 let went = BODY - distance(&o, foot(&app));
@@ -376,7 +366,6 @@ pub(crate) mod tests {
     #[test]
     fn jede_tuer_sperrt_nach_der_regel() {
         let mut app = town(60.0, SimTime::at(1, 7, 10), true);
-        let home = app.world().resource::<Locks>().home.unwrap();
         let mut shut = 0;
         for o in mini().all.into_iter().map(|d| d.opening) {
             for (here, there) in [(o.a, o.b), (o.b, o.a)] {
@@ -386,7 +375,7 @@ pub(crate) mod tests {
                     beside(&o, there, 0.6, 0.0),
                 );
                 frames(&mut app, 3);
-                let ctx = household_access(app.world().resource::<Sim>().0.world(), home);
+                let ctx = app.world().resource::<Sim>().0.player_access().unwrap();
                 let (_, plan) = app.world().resource::<Content>().plan().unwrap();
                 let blocked = door_blocked(plan, here, there, &ctx);
                 let name = format!(
@@ -403,14 +392,16 @@ pub(crate) mod tests {
                 shut += u32::from(blocked);
             }
         }
-        // Alle 22 aus der Tabelle ohne die Bäckerei, die schon offen hat.
+        // 14 fremde Wohnungen, 4 Räume für Personal und Gäste der Notunterkunft, dazu
+        // Agentur, Kiosk und Tafel, die um diese Zeit zu haben. Mit der Bäckerei wären
+        // es die 22 der Tabelle; sie hat schon offen.
         assert_eq!(shut, 21, "bis {:?}", now(&app));
     }
 
-    /// `K` in der Tür und dicht davor: Niemand rückt von selbst, auf beiden Seiten geht
+    /// Eine Sperre kommt, während er in der Tür oder dicht davor steht: Niemand rückt von selbst, auf beiden Seiten geht
     /// es hinaus, und die Fläche schließt erst hinter ihm.
     #[test]
-    fn k_in_der_tuer_schiebt_niemanden() {
+    fn sperre_schiebt_niemanden() {
         let mut app = town(60.0, SimTime::at(1, 3, 30), false);
         for keys in [
             ["a_stairs_0", "a_flat_1_living"],
@@ -431,8 +422,8 @@ pub(crate) mod tests {
                         assert!(!stands(&mut app, &o));
                         let rest = foot(&app);
                         assert!(rest.distance(start) < MM, "{name}: {rest}");
-                        tap(&mut app, KeyCode::KeyK);
-                        frames(&mut app, 5);
+                        set_active(&mut app, true);
+                        frames(&mut app, 7);
                         assert_eq!(foot(&app), rest, "{name}: gerückt");
                         let near = distance(&o, start) < CLOSE_DISTANCE;
                         let inside = side(&o, start) == inn;
@@ -455,7 +446,8 @@ pub(crate) mod tests {
                         let at = side(&o, foot(&app));
                         assert_eq!(at == goal, through, "{name}: {}", foot(&app));
                         assert_eq!(stands(&mut app, &o), at == out, "{name}: danach");
-                        tap(&mut app, KeyCode::KeyK);
+                        set_active(&mut app, false);
+                        frames(&mut app, 2);
                     }
                 }
             }
@@ -504,6 +496,83 @@ pub(crate) mod tests {
                 assert_eq!(side(&o, foot(&app)), out, "{name}: wieder drinnen");
             }
         }
+    }
+
+    /// Wie [`sperre_gilt_vor_dem_naechsten_schritt`] mit dem echten Auslöser: Rennend
+    /// 1 cm vor der Grenze, während die Bäckerei den letzten Einlass hatte.
+    #[test]
+    fn ladenschluss_gilt_vor_dem_naechsten_schritt() {
+        for hz in [30.0, 144.0] {
+            let start = || {
+                let mut app = town(hz, SimTime::at(1, 12, 44), true);
+                let o = door(&app, "sidewalk_d", "bakery_shop");
+                let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+                let [out, shop] = ["sidewalk_d", "bakery_shop"].map(|k| plan.place_id(k).unwrap());
+                let inside = beside(&o, shop, 1.0, 0.0);
+                put(&mut app, beside(&o, out, 3.0, 0.0), inside);
+                (app, o, out, inside)
+            };
+            // In welchem Bild schließt sie?
+            let (mut app, o, ..) = start();
+            let mut closing = 0;
+            while !app.world().resource::<Locks>().blocks(o.portal) {
+                app.update();
+                closing += 1;
+                assert!(now(&app) < SimTime::at(1, 12, 51), "schließt nicht");
+            }
+            assert!(closing > 10, "war schon zu");
+            eprintln!(
+                "zu ab {}, Bild {closing}",
+                city_scene::clock_text(now(&app))
+            );
+            // Ein Bild davor ist sie noch offen, danach steht sie vor ihm.
+            for (frame, open) in [(closing - 1, true), (closing, false)] {
+                let (mut app, o, out, inside) = start();
+                frames(&mut app, frame - 1);
+                assert!(!stands(&mut app, &o));
+                let near = beside(&o, out, 0.1 + CLOSE_DISTANCE + 0.01, 0.0);
+                place(&mut app, near);
+                app.world_mut().resource_mut::<Player>().walk.velocity =
+                    (inside - near).normalize() * WalkConfig::default().run_speed;
+                key(&mut app, KeyCode::ShiftLeft, true);
+                key(&mut app, KeyCode::KeyW, true);
+                app.update();
+                assert_eq!(stands(&mut app, &o), !open, "{hz} Hz, Bild {frame}");
+                frames(&mut app, hz as u32 / 2);
+                let at = side(&o, foot(&app));
+                assert_eq!(at != out, open, "{hz} Hz, Bild {frame}: {}", foot(&app));
+                if !open {
+                    assert!(distance(&o, foot(&app)) > BODY - 2.0 * MM);
+                }
+            }
+        }
+    }
+
+    /// Verliert der Spieler die Wohnung, kommt er noch hinaus, aber nicht wieder hinein.
+    /// Andere Türen bleiben, wie sie waren.
+    #[test]
+    fn ohne_wohnung_kommt_er_nur_noch_hinaus() {
+        let mut app = town(60.0, SimTime::at(1, 10, 30), true);
+        let o = door(&app, "a_stairs_0", "a_flat_2_room");
+        let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+        let [hall, home] = ["a_stairs_0", "a_flat_2_room"].map(|k| plan.place_id(k).unwrap());
+        let [out, inn] = [hall, home].map(|place| beside(&o, place, 1.0, 0.0));
+        for goal in [inn, out] {
+            put(&mut app, out + inn - goal, goal);
+            assert!(follow(&mut app, &[goal]), "solange er dort wohnt");
+        }
+        put(&mut app, inn, out);
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let player = sim.player().unwrap();
+        assert!(sim.despawn_agent(player));
+        frames(&mut app, 2);
+        assert!(!stands(&mut app, &o));
+        assert!(follow(&mut app, &[out]), "hinaus: {}", foot(&app));
+        assert!(stands(&mut app, &o));
+        assert!(!follow(&mut app, &[inn]), "wieder drin");
+        assert_eq!(side(&o, foot(&app)), hall);
+        let other = door(&app, "a_stairs_0", "a_flat_1_living");
+        assert!(stands(&mut app, &other), "fremde Wohnung");
     }
 
     /// Schließt der Laden, während man im Beobachter ist, gilt das nach der Rückkehr
@@ -578,8 +647,7 @@ pub(crate) mod tests {
         assert!(follow(&mut app, &home), "zurück: {}", foot(&app));
     }
 
-    /// Wer ohne Sperren in den Personalraum der Bäckerei geht und dort `K` drückt,
-    /// kommt hinaus und nicht wieder hinein.
+    /// Wer im Personalraum der Bäckerei steht, wenn die Sperren kommen, kommt hinaus und nicht wieder hinein.
     #[test]
     fn personalraum_ist_keine_falle() {
         let mut app = town(60.0, SimTime::at(1, 3, 30), false);
@@ -590,7 +658,8 @@ pub(crate) mod tests {
         let path = route(&keys, beside(&o, out, 1.5, 0.0));
         put(&mut app, path[0], path[1]);
         frames(&mut app, 5);
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, true);
+        frames(&mut app, 2);
         assert!(follow(&mut app, &path), "hängt bei {}", foot(&app));
         assert!(stands(&mut app, &o));
         let mut back = path;
@@ -637,8 +706,8 @@ pub(crate) mod tests {
         assert_eq!(seen, 30, "Hinweis");
         frames(&mut app, 200);
         // Ohne Sperre öffnet er sie selbst.
-        tap(&mut app, KeyCode::KeyK);
-        frames(&mut app, 20);
+        set_active(&mut app, false);
+        frames(&mut app, 22);
         assert_eq!(open(&app), 1.0);
     }
 
@@ -658,7 +727,7 @@ pub(crate) mod tests {
 
     /// Wer aus einer fremden Wohnung kommt und dicht davor stehen bleibt, hat das
     /// Blatt auf seiner Seite: Es wartet, bis er weggeht, statt durch ihn zu schwingen.
-    /// Die Fläche steht da schon. Schaltet er vor der offenen Tür ein, steht das Blatt
+    /// Die Fläche steht da schon. Kommt die Sperre vor der offenen Tür, steht das Blatt
     /// drinnen und schließt vor ihm.
     #[test]
     fn blatt_schwingt_nicht_durch_den_spieler() {
@@ -693,7 +762,8 @@ pub(crate) mod tests {
             assert_eq!(leaf(&app, &o).0, 0.0, "{stop} m: schließt hinter ihm");
         }
 
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, false);
+        frames(&mut app, 2);
         put(
             &mut app,
             beside(&o, hall, 0.6, 0.0),
@@ -701,12 +771,17 @@ pub(crate) mod tests {
         );
         frames(&mut app, 30);
         assert_eq!(leaf(&app, &o).0, 1.0);
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, true);
+        frames(&mut app, 2);
         for i in 0..150 {
             app.update();
-            assert!(!leaf(&app, &o).1, "nach K, Frame {i}");
+            assert!(!leaf(&app, &o).1, "nach der Sperre, Frame {i}");
         }
-        assert_eq!(leaf(&app, &o).0, 0.0, "nach K schließt sie vor ihm");
+        assert_eq!(
+            leaf(&app, &o).0,
+            0.0,
+            "nach der Sperre schließt sie vor ihm"
+        );
     }
 
     /// Geht ein Bewohner durch eine gesperrte Tür hinaus, während der Spieler davor
@@ -735,9 +810,7 @@ pub(crate) mod tests {
     /// zum Schnitt. Der Schnitt der übrigen Kollider rührt sie nicht an.
     #[test]
     fn kollider_ansicht_zeigt_nur_geschlossene() {
-        let mut app = drawn_app();
-        let locks = Locks::new(true, app.world().resource());
-        app.insert_resource(locks);
+        let mut app = player_app();
         let shown = |app: &mut App| -> BTreeSet<(usize, i8)> {
             let system = crate::colliders::apply_cut;
             app.world_mut().run_system_once(system).unwrap();
@@ -757,21 +830,21 @@ pub(crate) mod tests {
         app.update();
         let cut = all.into_iter().filter(|f| f.1 <= 0).collect();
         assert_eq!(shown(&mut app), cut);
-        // `K` ruht im Beobachter.
-        tap(&mut app, KeyCode::KeyK);
+        // Im Beobachter ruht alles.
+        set_active(&mut app, false);
+        frames(&mut app, 2);
         assert_eq!(shown(&mut app), cut);
         tap(&mut app, KeyCode::Tab);
-        tap(&mut app, KeyCode::KeyK);
         assert!(shown(&mut app).is_empty());
     }
 
-    /// Eine Fahrt mit Sperren und `K` lässt sich aufnehmen und spielt sich gleich nach.
+    /// Eine Fahrt mit und ohne Sperren lässt sich aufnehmen und spielt sich gleich nach.
     /// Die Sperren selbst prüft das Nachspielen nicht: In der Aufnahme steht nur, wo
     /// der Spieler war.
     #[test]
     fn aufnahme_mit_sperren_replay() {
         let start = SimTime::at(1, 7, 38) + 20 * SimTime::TICKS_PER_SECOND;
-        let args = Args::default();
+        let args = game();
         let checksum = city_content::content_checksum(crate::content_dir(&args)).unwrap();
         let name = format!("fahrt-sperren-{}.jsonl", std::process::id());
         let path = std::env::temp_dir().join(name);
@@ -789,7 +862,7 @@ pub(crate) mod tests {
             clock.set_scale(&mut sim, TimeScale::X1);
             app.insert_resource(recorder)
                 .insert_resource(clock)
-                .insert_resource(Locks::new(true, &content))
+                .insert_resource(Locks::new(true))
                 .insert_resource(content)
                 .insert_resource(Sim(sim))
                 .insert_resource(mini())
@@ -803,11 +876,12 @@ pub(crate) mod tests {
         );
         walk(&mut app, 240);
         assert_eq!(side(&o, foot(&app)), o.b, "steht davor");
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, false);
+        frames(&mut app, 2);
         walk(&mut app, 120);
         assert_eq!(side(&o, foot(&app)), o.a, "ist drin");
-        tap(&mut app, KeyCode::KeyK);
-        frames(&mut app, 120);
+        set_active(&mut app, true);
+        frames(&mut app, 122);
         app.world_mut().write_message(AppExit::Success);
         app.update();
 

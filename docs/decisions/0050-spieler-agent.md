@@ -225,8 +225,8 @@ Nachtrag).
 2. **Interaktionen:** starten, abbrechen, Antwort, `PlayerAuto`, Kochen mit Zutat.
 3. **Einkaufen:** Ware nehmen, anstehen, bezahlen, zurückgeben.
 4. **Ansicht:** Spieler anlegen, eigene Kapsel ausblenden, Sperren fest an mit dem
-   Zugang des Agenten, Fadenkreuz mit Gründen. Bis dahin lässt `city_view` das
-   Feld `player` weg und meldet das.
+   Zugang des Agenten, Fadenkreuz mit Gründen. Die ersten drei Punkte stehen im
+   Nachtrag unten, das Fadenkreuz mit Gründen folgt.
 
 ## Vorläufig, Fragen an Peter
 
@@ -304,7 +304,7 @@ Alles liest nur und ist ohne Spieler leer (`city_sim::player`):
 
 `access::visitor_access` ist der Zugang ohne Wohnung, für die Zeit nach einer Räumung.
 Der Bruchbude fehlt nach der Regel der Notunterkunft nichts, solange ihre Möbel heil sind:
-Seine Türen sind dieselben wie bisher mit `household_access`.
+Seine Türen sind dieselben wie vorher in Notiz 0043.
 
 ### Vorläufig, Fragen an Peter
 
@@ -314,6 +314,67 @@ Seine Türen sind dieselben wie bisher mit `household_access`.
     Zufriedenheitswert. Empfehlung: so lassen.
 14. **Darf er in die Tram steigen?** Vorläufig nein, sie brächte ihn nirgends hin.
     Empfehlung: erst mit einem Ziel.
+
+## Nachtrag: Der Spieler in der Ansicht (2026-12-27)
+
+- **Start:** `city_view` ohne Optionen ist das Spiel: Montag 07:00, 1×, zu Fuß in der
+  Bruchbude. `--beobachter` zeigt das Viertel wie bisher, immer ohne Spieler. Ein Szenario
+  entscheidet mit seinem Feld `player`. Die Tabelle steht in `docs/compat.md`.
+- **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
+  `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
+  einer Aufnahme beim Nachspielen denselben Lauf.
+- **Messungen und Aufnahmen laufen ohne Spieler.** Er ändert Geld, Ware und Item-IDs und
+  damit womöglich, wer wann wo ist. Bildraten und Bilder wären nicht mehr mit den alten
+  vergleichbar.
+- **Kein eigener Körper:** `CurrentScene` lässt ihn weg, auch im Beobachter. `city_scene`
+  zeigte ihn am Platz seines Raums statt dort, wo er steht.
+- **Türen:** mit Spieler immer nach seinem Zugang (Notiz 0043).
+- **Beobachter:** `Tab` lässt ihn stehen, seine letzte Pose gilt weiter.
+
+### Vorläufig, Fragen an Peter
+
+15. **Beginnt das Programm ohne Optionen mit dem Spiel?** Vorläufig ja, das alte Verhalten
+    hat `--beobachter`. Empfehlung: so lassen.
+16. **Wie ist der erste Morgen?** Vorläufig laufen die Bedürfnisse seit 0 Uhr, er beginnt
+    also durstig. Empfehlung: so lassen, dann gibt es gleich etwas zu tun. Für einen
+    ausgeruhten Start brauchte das Szenario eigene Startwerte.
+17. **Bleibt der eigene Körper im Beobachter unsichtbar?** Vorläufig ja. Empfehlung: so
+    lassen, bis es eine Figur für ihn gibt.
+18. **Laufen Messung und bestehende Aufnahmeserien ohne Spieler?** Vorläufig ja.
+    Empfehlung: so lassen.
+
+## Nachtrag: Handeln in der Ansicht (2026-12-27)
+
+- **Die Ansicht entscheidet nichts.** Angebot und Grund kommen aus `player_options`, der
+  laufende Stand aus `player_task`, Meldungen aus `drain_player_events`. Wahl und Abbruch
+  gehen als Intents über die eine Sendestelle des Takts und stehen in jeder Aufnahme.
+- **Vor jeder Wahl geht seine Pose für denselben Tick hinaus**, bei jedem Tempo. Im
+  Zeitraffer sendet der Takt sonst keine, und wer beim Umschalten noch in den nächsten Raum
+  rollt, bekäme dort „nicht in diesem Raum“. Das Angebot zeigt diesen Grund deshalb nur
+  bei 1×.
+- **Ein Bild mit Wahl oder Abbruch rechnet im Zeitraffer genau einen Tick.** Bei „Max“
+  verfiele der Platz in der Schlange sonst im selben Bild.
+- **Er steht ab dem Tastendruck**, genau dort, wo das letzte Bild ihn zeigte, nicht erst
+  nach der Antwort. Sonst rutschte er rennend bis 0,6 m weiter und bräche an einer
+  Türschwelle ab, was er eben begonnen hat. Dasselbe gilt, wenn er in der Schlange im Gehen
+  drankommt.
+- **Eine Wahl zur Zeit:** Bis zur ersten Antwort und während etwas läuft, sendet `E` nichts.
+  In der Pause verfallen Wünsche, statt später überraschend zu wirken.
+- **Räumung:** Die Ansicht meldet sie einmal und läuft weiter; mehr bringt Issue #171.
+- **Ohne Spieler** gibt es weder die Tasten noch die Knoten. Bilder und Messungen bleiben
+  dadurch vergleichbar.
+
+### Vorläufig, Fragen an Peter
+
+19. **Passen die Tasten `E` beginnen, `Q` nächste Zeile, `F` abbrechen?** Alle drei liegen
+    neben WASD und waren zu Fuß frei. Empfehlung: so lassen.
+20. **Geht der Takt beim Anstehen von selbst auf 1×?** Vorläufig ja, einmal je Anstehen und
+    nur zu Fuß; ein danach gewähltes Tempo gilt. Empfehlung: so lassen, sonst verfiele der
+    Platz bei 5× nach 6 Sekunden.
+21. **Darf er in der Schlange herumgehen?** Vorläufig ja, im ganzen Laden, sein Platz
+    bleibt. Empfehlung: so lassen.
+22. **Bleiben Zeilen verborgen, die nur Personal darf?** Vorläufig ja. Empfehlung: so
+    lassen, bis er selbst irgendwo arbeitet.
 
 ## Alternativen
 
