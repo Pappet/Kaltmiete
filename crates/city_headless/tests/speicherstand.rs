@@ -144,6 +144,7 @@ fn check_scenario(name: &str, minutes: u64, through: bool) {
     case.check_chain(&points, &saves, true);
     // Status-Effekte (Issue #57), für die das Szenario in dieser Kette steht.
     let expected: &[&str] = match name {
+        "heizung_startwohnung.ron" => &["Kältezähler", "Erkältung"],
         "heizungsausfall.ron" => &["Kältezähler", "Erkältung", "Krankmeldung"],
         "spieler_8_tage.ron" => &["Erschöpfung"],
         _ => &[],
@@ -198,6 +199,7 @@ scenarios! {
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
+    heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
     last_300: "last_300.ron", 1_111, false;
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
