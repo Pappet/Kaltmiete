@@ -341,10 +341,7 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    let mut args = args;
-    if series.as_ref().is_some_and(|s| s.player) {
-        args.player = PlayerChoice::Game;
-    }
+    let args = args::for_series(args, series.as_ref().is_some_and(|s| s.player));
     // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
     let scenario = match read_scenario(&args) {
         Ok(x) => x,

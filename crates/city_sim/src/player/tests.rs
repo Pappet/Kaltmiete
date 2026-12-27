@@ -368,6 +368,23 @@ fn miete_des_spielers() {
     assert_eq!(hashes[0], hashes[1]);
 }
 
+/// Sein Vertrag wird nicht bewertet, die seiner Nachbarn schon: So kann die KI nicht für
+/// ihn kündigen. Vier Wochen in kalter Wohnung prüft `city_headless`.
+#[test]
+fn vertrag_des_spielers_wird_nicht_bewertet() {
+    let (mut sim, _) = with_player(&registry(), &START);
+    let household = sim.player_household().unwrap();
+    // Am ersten Morgen entstehen die Einträge, am zweiten wird bewertet.
+    for day in 0..=1 {
+        sim.run_until(SimTime::at(day, 12, 0), true);
+        let mine = sim.contracts().of_tenant(household).unwrap().id;
+        let others = sim.contracts().active.keys().filter(|&&id| id != mine);
+        let rated = sim.satisfaction().0.keys();
+        assert!(rated.eq(others), "Tag {day}");
+    }
+    assert!(!sim.satisfaction().0.is_empty());
+}
+
 /// Dieselben Formeln wie für einen gleichgestellten Bewohner: dieselbe Person ohne
 /// Marke, die von Hand untätig bleibt, in derselben kalten Wohnung. Bedürfnisse,
 /// Raumklima und Status-Effekte sind nach jeder Stunde gleich, und bei leerer Kasse
@@ -421,7 +438,7 @@ fn wie_ein_bewohner() {
         modified |= !a.1.is_empty();
     }
     assert!(modified && cooled > 0, "die Wohnung ist kalt");
-    assert!(effects.contains("exhaustion"), "{effects:?}");
+    assert!(effects.iter().eq(["cold", "exhaustion"]), "{effects:?}");
 
     let contract = |sim: &SimWorld| {
         let contracts = &sim.contracts().active;

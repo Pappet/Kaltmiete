@@ -11,6 +11,7 @@ use bevy::ecs::system::RunSystemOnce;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
 use city_sim::object_id;
+use city_sim::player::{PlayerPhase, PlayerTask};
 
 /// Das Spiel mit Anzeige, der Spieler zu Fuß in seiner Wohnung.
 fn acting() -> App {
@@ -166,6 +167,34 @@ fn fortschritt_und_meldung() {
     assert!(hint(&mut app).is_some());
     frames(&mut app, 60 * 4);
     assert!(!visible::<NoteText>(&mut app));
+}
+
+/// Dass Umsehen den Platz hält, steht nur dort, wo es stimmt: zu Fuß, bei 1× und ohne
+/// Pause.
+#[test]
+fn umsehen_haelt_den_platz() {
+    use city_core::TimeScale;
+    let mut app = acting();
+    let idle_at = app.world().resource::<Sim>().0.now() + 60;
+    let queued = PlayerTask {
+        object: object_id("mini", "kiosk_counter_1"),
+        interaction: "checkout.pay".into(),
+        phase: PlayerPhase::Queued { ahead: 0, idle_at },
+    };
+    app.world_mut().resource_mut::<Doing>().task = Some(queued);
+    let mut shown = |mode: ViewMode, scale, paused| {
+        app.insert_resource(mode);
+        let mut clock = app.world_mut().resource_mut::<Clockwork>();
+        (clock.scale, clock.paused) = (scale, paused);
+        app.world_mut().run_system_once(show_progress).unwrap();
+        let text = text::<ProgressText>(&mut app);
+        assert!(text.contains("Platz verfällt in "), "{text}");
+        text.ends_with(" – umsehen")
+    };
+    assert!(shown(ViewMode::FirstPerson, TimeScale::X1, false));
+    assert!(!shown(ViewMode::Observer, TimeScale::X1, false));
+    assert!(!shown(ViewMode::FirstPerson, TimeScale::X5, false));
+    assert!(!shown(ViewMode::FirstPerson, TimeScale::X1, true));
 }
 
 /// Kasse und Bedürfnisse stehen in der Spalte mit der Uhr und sind mit dem Spieler weg.

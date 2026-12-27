@@ -128,8 +128,8 @@ fn niemand_kuendigt_fuer_den_spieler() {
 
 /// Der Spieler kann die Miete nicht zahlen: Räumung an Tag 28 um 08:00, mitten im
 /// Schlaf. Danach gibt es ihn nicht mehr, das Viertel läuft mit seinen Eingaben
-/// weiter, und das Geld stimmt. Ohne Startgeld allein käme es nie dazu, er tilgte
-/// jeden Rückstand am nächsten Zahltag; deshalb kostet die Wohnung hier 200 € kalt.
+/// weiter, und das Geld stimmt. Ohne Startgeld allein käme es nie dazu: Jede Miete wäre
+/// spätestens am nächsten Zahltag bezahlt. Deshalb kostet die Wohnung hier 200 € kalt.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn raeumung_des_spielers() {
