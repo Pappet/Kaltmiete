@@ -404,3 +404,16 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
   weitergeht, weiß die Szene vor `ends_at` nicht. Empfehlung: so lassen.
 - **Bett:** Reicht das Überblenden, oder soll es Clips zum Hinlegen und Aufstehen geben? Empfehlung:
   reicht, bis die Bilder mit echten Figuren stören.
+
+## Nachtrag 2026-12-27: Figuren als Standard
+
+Peter hat alle elf Outfits gebaut, gemessen und angesehen. Seitdem gilt Notiz 0056:
+
+- Figuren sind der Standard. Wo oben „mit `--figuren`“ steht, ist die Option nicht mehr nötig,
+  `--kapseln` schaltet zurück.
+- **Niemand läuft mehr.** Was oben zu `Jog_Fwd_Loop`, zum Laufen ab 2,4 m/s und zum Wechsel zwischen
+  Gehen und Laufen steht, gilt nicht mehr.
+- **Beantwortet** sind Bildrate, Füße im Sitzen, „Tiefer sitzen?“, Schrittlänge beim Gehen, „Laufen ab
+  2,4 m/s?“ und die Sohlen beim Stehen und Gehen.
+- **Offen bleiben** die Hände an Theke, Regal und Wasserhahn und das Knien an echten Figuren. Alle
+  übrigen Fragen oben gelten weiter als vorläufig.
