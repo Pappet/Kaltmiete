@@ -44,7 +44,7 @@ use crate::needs::NeedModifiers;
 use crate::objects::{
     ActiveInteraction, InteractionSchedule, ObjectIndex, ObjectState, SmartObject,
 };
-use crate::player::PlayerActivity;
+use crate::player::{Mailbox, PlayerActivity};
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -102,6 +102,9 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #56; der nächste Morgen legt die Einträge an.
     #[serde(default)]
     satisfaction: Satisfaction,
+    /// Leer in Ständen vor Issue #165.
+    #[serde(default)]
+    mailbox: Mailbox,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -431,6 +434,7 @@ impl SimWorld {
             benefits: world.resource::<BenefitStats>().clone(),
             contracts: saved_contracts(world),
             satisfaction: world.resource::<Satisfaction>().clone(),
+            mailbox: world.resource::<Mailbox>().clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -584,6 +588,7 @@ fn fill(
         benefits,
         contracts,
         satisfaction,
+        mailbox,
         items,
         businesses,
         defects,
@@ -645,6 +650,7 @@ fn fill(
     world.insert_resource(benefits);
     restore_contracts(world, contracts);
     world.insert_resource(satisfaction);
+    world.insert_resource(mailbox);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world

@@ -67,7 +67,7 @@ fn table() -> Vec<Entry> {
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
             goods::Items, goods::ItemClaims, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
-            satisfaction::Satisfaction,
+            satisfaction::Satisfaction, player::mailbox::Mailbox,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
@@ -91,7 +91,7 @@ fn table() -> Vec<Entry> {
             business::BusinessRules,
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
             satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
-            status::StatusCatalog,
+            status::StatusCatalog, player::mailbox::MailboxRules,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,

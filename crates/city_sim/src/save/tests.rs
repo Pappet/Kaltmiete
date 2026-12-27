@@ -179,7 +179,13 @@ fn begin_on_sidewalk(sim: &mut SimWorld, id: AgentId, task: &str, binding: (&str
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
     litter(sim);
-    for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
+    // Der letzte ist in der Wohnung des Spielers und füllt sein Postfach.
+    for key in [
+        "a_flat_1_radiator",
+        "a_flat_1_faucet",
+        "b_flat_5_bed_1",
+        "a_flat_2_faucet",
+    ] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
     sim.run_until(SimTime::at(1, 0, 0), true);
@@ -190,6 +196,7 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     start_search(sim);
     let second = member(sim, "b_flat_5", 1);
     start_round(sim, second);
+    assert_eq!(sim.player_unread(), 1, "das Postfach ist nicht leer");
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -253,7 +260,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         StandingOrders,
         BenefitStats,
         Contracts,
-        Satisfaction
+        Satisfaction,
+        Mailbox
     );
     same!(
         Items,
@@ -2126,6 +2134,53 @@ fn missing_radiator_is_gone_from_the_climate() {
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(removed(&report), [id]);
     assert!(!heaters(&loaded).contains(&id));
+    runs_on(&loaded, &registry);
+}
+
+/// Nachrichten zu einem verschwundenen Objekt fallen weg, die übrigen bleiben. Eine
+/// Reparatur meldet das Laden nicht.
+#[test]
+fn messages_about_missing_objects_are_dropped() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    let [radiator, faucet] = ["radiator", "faucet"].map(|key| {
+        let id = object_id("mini", &format!("a_flat_2_{key}"));
+        assert!(sim.fail_object_for_test(id));
+        id
+    });
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    let messages = |sim: &SimWorld| sim.player_messages().cloned().collect::<Vec<_>>();
+    let before = messages(&sim);
+    assert_eq!(before.len(), 2);
+    let registry = without("radiator_mail", "a_flat_2_radiator", "");
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(removed(&report), [radiator]);
+    assert_eq!(messages(&loaded), before[1..]);
+    assert!(matches!(
+        &before[1].kind,
+        crate::player::MessageKind::Defect { object, .. } if *object == faucet
+    ));
+    assert_unreferenced(&loaded, radiator);
+    runs_on(&loaded, &registry);
+}
+
+/// Ein Stand von vor dem Postfach lädt mit leerem.
+#[test]
+fn state_without_mailbox_loads_it_empty() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    assert_eq!(sim.player_messages().len(), 0);
+    let new = bytes(&sim);
+    // MessagePack: Schlüssel samt leerem Wert fort, im Stand ein Feld weniger.
+    let field = b"\xa7mailbox\x82\xa8messages\x90\xa7next_id\x00";
+    let (mut old, found) = replace_bytes(&new, field, b"");
+    assert_eq!((found, old[0]), (1, 0xde), "Kopf mit 16-Bit-Länge");
+    old[2] -= 1;
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    assert!(bytes(&loaded) == new);
     runs_on(&loaded, &registry);
 }
 

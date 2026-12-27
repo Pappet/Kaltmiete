@@ -488,6 +488,22 @@ pub fn weekly_charge(world: &World, contract: &Contract, now: SimTime) -> Charge
     }
 }
 
+/// Nächste Belastung des Vertrags, wenn der Tick `now` noch aussteht: Montag
+/// 08:00, frühestens am ersten Zahltag. Eine Vorschau, denn die Minderung nimmt
+/// an, dass offene gemeldete Mängel bis dahin bleiben. `None`, wenn der Mieter
+/// vorher oder zugleich auszieht ([`rent_tick`] vollzieht Auszüge zuerst).
+pub(crate) fn next_charge(world: &World, contract: &Contract, now: SimTime) -> Option<Charge> {
+    let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
+    let since_payday = now.ticks().saturating_sub(PAYDAY_OFFSET_TICKS);
+    let week = since_payday
+        .div_ceil(SimTime::TICKS_PER_WEEK)
+        .max(first_week);
+    let due = SimTime(week * SimTime::TICKS_PER_WEEK + PAYDAY_OFFSET_TICKS);
+    debug_assert_eq!(payday_week(due), Some(week));
+    let leaves = contract.status.moves_out_at().is_some_and(|at| at <= due);
+    (!leaves).then(|| weekly_charge(world, contract, due))
+}
+
 /// Wohnkostenanteil zu einer Bruttomiete `rent`: übernimmt die Miete, soweit
 /// `cap` sie anerkennt, abzüglich dessen, was der Haushalt über den Grundbedarf
 /// hinaus verdient. Bis zu einer Miete von `cap` bleiben ihm so immer
@@ -853,7 +869,11 @@ fn contract_mut(world: &mut World, id: ContractId) -> &mut Contract {
     contracts.active.get_mut(&id).expect("laufender Vertrag")
 }
 
+/// Die einzige Stelle für Ereignisse eines Vertrags. Sie schreibt die Zeitleiste
+/// (Debug-Daten) und ändert Zustand: Den Spieler erreicht sein Ereignis als
+/// Nachricht im Postfach.
 fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEventKind) {
+    crate::player::mailbox::note_rent(world, contract, &kind, at);
     world
         .resource_mut::<RentEvents>()
         .push(RentEvent { at, contract, kind });

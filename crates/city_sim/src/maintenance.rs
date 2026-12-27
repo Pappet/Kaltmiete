@@ -686,7 +686,8 @@ impl MaintenanceEvents {
 /// weckt Schlangen am Ort, legt den Defekt an und meldet `Failed`. Ein
 /// Objekt mit offenem Defekt bleibt unverändert (`None`), ebenso ein
 /// unbekanntes. Außerhalb des Zeitplans ruft der Aufrufer danach
-/// `settle_queues`.
+/// `settle_queues`. In der Wohnung des Spielers geht eine Nachricht in sein
+/// Postfach.
 ///
 /// Hat das Objekt schon einen Auftrag, übernimmt der Defekt ihn (Verweis in
 /// beide Richtungen): Ein Ausfall nach Nutzung setzt in
@@ -766,6 +767,7 @@ pub fn register_failure(
             origin,
         },
     );
+    crate::player::mailbox::note_failure(world, id, now);
     Some(id)
 }
 
