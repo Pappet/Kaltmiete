@@ -168,6 +168,99 @@ fn fortschritt_und_meldung() {
     assert!(!visible::<NoteText>(&mut app));
 }
 
+/// Während etwas läuft, steht an einer gesperrten Tür kein „Abgeschlossen“: Beides liegt am
+/// selben Platz.
+#[test]
+fn fortschritt_statt_abgeschlossen() {
+    use crate::locks::tests::{beside, door};
+    let mut app = acting();
+    let o = door(&app, "a_stairs_0", "a_flat_1_living");
+    let at_door = |app: &mut App| {
+        let foot = beside(&o, o.b, 1.2, 0.0);
+        let dir = beside(&o, o.b, 0.0, 0.0) + Vec3::Y - foot - Vec3::Y * EYE_HEIGHT;
+        let mut player = app.world_mut().resource_mut::<Player>();
+        (player.walk, player.prev) = (WalkState::at(foot), foot);
+        player.yaw = (-dir.x).atan2(-dir.z).to_degrees();
+        player.pitch = dir.y.atan2(dir.xz().length()).to_degrees();
+        frames(app, 3);
+        assert_eq!(*app.world().resource::<Aim>(), Aim::Locked(o.portal));
+    };
+    look(&mut app, "a_flat_2_faucet");
+    tap(&mut app, KeyCode::KeyE);
+    frames(&mut app, 3);
+    // In der Pause geht keine Pose hinaus, die Interaktion bleibt.
+    tap(&mut app, KeyCode::Space);
+    at_door(&mut app);
+    assert!(app.world().resource::<Doing>().task.is_some());
+    assert!(visible::<ProgressBox>(&mut app));
+    assert_eq!(hint(&mut app), None);
+    tap(&mut app, KeyCode::Space);
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 3);
+    at_door(&mut app);
+    assert!(!visible::<ProgressBox>(&mut app));
+    assert_eq!(hint(&mut app).as_deref(), Some(aim::LOCKED));
+}
+
+/// Kästen sind die sichtbaren Knoten mit dem Hintergrund der Anzeige, in logischen Pixeln.
+/// Beschriftungen zählen nicht, sonst verbärgen sie sich selbst.
+#[test]
+fn kaesten_fuer_die_schilder() {
+    let mut world = World::new();
+    world.init_resource::<HudBoxes>();
+    let node = |visible, color| {
+        (
+            ComputedNode {
+                size: Vec2::new(200.0, 80.0),
+                inverse_scale_factor: 0.5,
+                ..ComputedNode::DEFAULT
+            },
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                300.0, 100.0,
+            ))),
+            visible,
+            BackgroundColor(color),
+        )
+    };
+    let on = InheritedVisibility::VISIBLE;
+    world.spawn(node(on, TEXT_BACKGROUND));
+    world.spawn(node(InheritedVisibility::HIDDEN, TEXT_BACKGROUND));
+    world.spawn(node(on, BAR_BACK));
+    world.spawn((node(on, TEXT_BACKGROUND), AgentLabel));
+    world.spawn((
+        ComputedNode::DEFAULT,
+        UiGlobalTransform::default(),
+        on,
+        BackgroundColor(TEXT_BACKGROUND),
+    ));
+    for _ in 0..2 {
+        world.run_system_cached(collect_boxes).unwrap();
+        let want = Rect::new(100.0, 30.0, 200.0, 70.0);
+        assert_eq!(world.resource::<HudBoxes>().0, [want]);
+    }
+}
+
+/// Rechnung zur Aufteilung, bei geschlossener Tastenliste: Über und unter dem Fadenkreuz
+/// bleibt Platz, und die Spalten oben berühren die Felder der Mitte nicht.
+#[test]
+fn mitte_bleibt_frei() {
+    let line = |size: f32| 1.2 * size;
+    for height in [530.0, 540.0, 720.0, 900.0] {
+        let middle = height / 2.0;
+        // Zwei Zeilen Text, Balken und Taste; Angebot mit Namen und allen Zeilen.
+        let progress = 2.0 * line(TEXT_SIZE) + BAR.y + line(LABEL_SIZE) + 2.0 * 3.0 + 8.0;
+        let offer = line(TEXT_SIZE) + OFFER_LINES as f32 * line(LABEL_SIZE) + 8.0;
+        assert!(HINT_GAP > 4.0, "das Fadenkreuz reicht 4 Pixel weit");
+        let below = middle + HINT_GAP + progress.max(offer);
+        // Unten rechts steht der Bewohner im Blick.
+        assert!(below < height - 100.0, "{height}: {below}");
+        // Hinweis unter dem Kompass in zwei Zeilen, Meldung in drei.
+        let hint = hud::TOP_COLUMN + 2.0 * line(TEXT_SIZE) + 8.0;
+        let note = middle - NOTE_GAP - 3.0 * line(TEXT_SIZE) - 8.0;
+        assert!(hint < note, "{height}: {hint} und {note}");
+    }
+}
+
 /// Kasse und Bedürfnisse stehen in der Spalte mit der Uhr und sind mit dem Spieler weg.
 #[test]
 fn zeile_unter_der_uhr() {
@@ -218,6 +311,14 @@ fn ohne_spieler_nur_der_name() {
     app.world_mut().resource_mut::<Clockwork>().held = true;
     app.world_mut().run_system_once(aim::spawn).unwrap();
     assert_eq!(dots(&mut app), 1, "Aufnahme ohne Spieler");
+    assert!(!app.world().contains_resource::<HudBoxes>());
+    let columns = |app: &mut App| {
+        let mut columns = app.world_mut().query::<&hud::TopColumn>();
+        columns.iter(app.world()).count()
+    };
+    assert_eq!(columns(&mut app), 1, "im Spiel");
+    app.world_mut().run_system_once(hud::spawn).unwrap();
+    assert_eq!(columns(&mut app), 1, "Aufnahme ohne Spieler");
 
     let mut held = player_app_with(|app| {
         app.world_mut().resource_mut::<Clockwork>().held = true;
@@ -227,4 +328,9 @@ fn ohne_spieler_nur_der_name() {
     assert_eq!(dots(&mut held), 1, "Aufnahme mit Spieler");
     let mut boxes = held.world_mut().query::<&ProgressBox>();
     assert_eq!(boxes.iter(held.world()).count(), 1);
+    // Der Platz unter dem Kompass ist da, der Pausenhinweis fehlt.
+    let mut columns = held
+        .world_mut()
+        .query_filtered::<Option<&Children>, With<hud::TopColumn>>();
+    assert!(columns.single(held.world()).unwrap().is_none());
 }

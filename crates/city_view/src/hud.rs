@@ -5,11 +5,12 @@
 //!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
 //!   rendert.
 //! - Jede Ecke hat eine Aufgabe, damit nichts übereinanderliegt: oben links Uhr
-//!   und Tempo, oben in der Mitte der Kompass (`compass`), oben rechts die Werte für
-//!   die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
-//!   Bewohner im Blick (`inspect`).
-//! - Werte und Tastenliste sind anfangs zu. Aufnahmen zeigen die Werte ohne
-//!   Bildrate und Festhänger und keine Tasten. Den Wortlaut der Werte gibt
+//!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter, warum es nicht
+//!   weitergeht ([`TopColumn`]), oben rechts die Werte für die Fehlersuche (Taste `F7`),
+//!   unten links die Tasten (`H`), unten rechts der Bewohner im Blick (`inspect`).
+//! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
+//!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
+//!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
 //!   `city_scene::value_lines` vor.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
@@ -120,10 +121,15 @@ pub fn walk_hint(mode: ViewMode, clock: &Clockwork, holds: bool) -> Option<&'sta
     }
 }
 /// Schriftgröße der Uhr und des Hinweises (logische Pixel).
-const CLOCK_SIZE: f32 = 22.0;
+pub const CLOCK_SIZE: f32 = 22.0;
 const HINT_SIZE: f32 = 16.0;
-/// Abstand des Hinweises vom unteren Rand.
-pub const HINT_BOTTOM: f32 = 230.0;
+/// Platz der offenen Tastenliste über dem unteren Rand. Darüber beginnt, auch in niedrigen
+/// Fenstern, der Platz der Spalte oben links.
+#[cfg(test)]
+pub const HELP_HEIGHT: f32 = 250.0;
+/// Oberkante der Spalte unter dem Kompass und ihre höchste Breite.
+pub const TOP_COLUMN: f32 = 60.0;
+const TOP_COLUMN_WIDTH: f32 = 240.0;
 /// Abstand der Felder vom Bildrand.
 pub const MARGIN: f32 = 8.0;
 /// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
@@ -134,6 +140,11 @@ const VALUES_WIDTH: f32 = 252.0;
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
 /// Wände sind hell.
 pub const TEXT_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.62);
+
+/// Fällt auf: Marke des Kompasses, knappe Bedürfnisse, Status-Effekte.
+pub const NOTICE: Color = Color::srgb(1.0, 0.85, 0.3);
+/// Dringend: kritische Bedürfnisse. Auch der Norden am Kompass.
+pub const ALARM: Color = Color::srgb(1.0, 0.62, 0.55);
 
 /// UI-Wurzel (an der Beobachterkamera).
 #[derive(Resource, Clone, Copy, Debug)]
@@ -173,6 +184,10 @@ struct Panels {
 
 #[derive(Component)]
 struct HintText;
+
+/// Mittige Spalte unter dem Kompass. In Aufnahmen gibt es sie nur mit Spieler.
+#[derive(Component)]
+pub struct TopColumn;
 
 /// Über so viele Sekunden mittelt das Wertefeld die Bildrate.
 const FPS_WINDOW: f64 = 10.0;
@@ -244,6 +259,7 @@ pub fn spawn(
     mut fonts: ResMut<Assets<Font>>,
     cams: Query<Entity, With<FlyCam>>,
     clock: Res<Clockwork>,
+    doing: Option<Res<Doing>>,
 ) {
     let font = fonts.add(Font::from_bytes(
         epaint_default_fonts::HACK_REGULAR.to_vec(),
@@ -317,35 +333,38 @@ pub fn spawn(
             }),
         ));
     }
-    if !clock.held {
-        // Mittig, auch in niedrigen Fenstern über der offenen Tastenliste.
-        commands
+    if !clock.held || doing.is_some() {
+        let column = commands
             .spawn((
+                TopColumn,
                 Node {
                     position_type: PositionType::Absolute,
                     width: percent(100),
-                    bottom: px(HINT_BOTTOM),
-                    justify_content: JustifyContent::Center,
+                    top: px(TOP_COLUMN),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(4),
                     ..default()
                 },
+                GlobalZIndex(10),
                 ChildOf(root),
             ))
-            .with_child((
+            .id();
+        if !clock.held {
+            commands.spawn((
                 HintText,
-                Text::new(""),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(HINT_SIZE),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
+                text(HINT_SIZE, Color::WHITE),
+                TextLayout::justify(Justify::Center),
                 Node {
                     padding: UiRect::axes(px(8), px(4)),
+                    max_width: px(TOP_COLUMN_WIDTH),
                     ..default()
                 },
                 BackgroundColor(TEXT_BACKGROUND),
                 Visibility::Hidden,
+                ChildOf(column),
             ));
+        }
     }
     commands.insert_resource(HudRoot(root));
     commands.insert_resource(Labels { on: true, font });
@@ -448,18 +467,23 @@ fn label_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut labels: ResMut<Labels
     }
 }
 
-/// Setzt Text und Bildposition jeder Beschriftung (über dem Kopf, mittig).
-///
-/// Gezeigt wird eine Beschriftung nur, wenn ihre Kapsel auf einem gezeigten
-/// Stockwerk steht, höchstens [`LABEL_RANGE`] entfernt ist und zwischen
-/// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
-/// nähere, rückt sie nach oben.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 /// Bildrechtecke der Bewohner-Beschriftungen dieses Frames; die
 /// Möbel-Beschriftungen weichen ihnen aus.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct AgentLabelRects(pub Vec<Rect>);
 
+/// Bildrechtecke der Kästen der Anzeige im letzten Frame (`act_hud::collect_boxes`). Nur
+/// mit Spieler; ohne sie liegen Beschriftungen auch hinter den Kästen.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct HudBoxes(pub Vec<Rect>);
+
+/// Setzt Text und Bildposition jeder Beschriftung (über dem Kopf, mittig).
+///
+/// Gezeigt wird eine Beschriftung nur, wenn ihre Kapsel auf einem gezeigten
+/// Stockwerk steht, höchstens [`LABEL_RANGE`] entfernt ist und zwischen
+/// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
+/// nähere, rückt sie nach oben. Läge sie dann hinter einem Kasten der Anzeige
+/// ([`HudBoxes`]), fehlt sie: Ihr Text schimmerte durch.
 #[allow(clippy::too_many_arguments)]
 pub fn place_labels(
     scene: Res<CurrentScene>,
@@ -467,7 +491,7 @@ pub fn place_labels(
     labels: Res<Labels>,
     cut: Res<ViewCut>,
     occluders: Res<Occluders>,
-    mut rects: ResMut<AgentLabelRects>,
+    (mut rects, boxes): (ResMut<AgentLabelRects>, Option<Res<HudBoxes>>),
     cams: Query<(&Camera, &Transform), With<FlyCam>>,
     mut nodes: Query<
         (
@@ -488,6 +512,7 @@ pub fn place_labels(
     let cam_global = GlobalTransform::from(*cam_tf);
     let eye = cam_tf.translation;
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
+    let boxes = boxes.map_or(Vec::new(), |b| b.0.clone());
 
     // Kandidaten mit Abstand, nächste zuerst (bei Gleichstand nach AgentId).
     let mut candidates = Vec::new();
@@ -522,7 +547,6 @@ pub fn place_labels(
         let Ok((mut node, mut text, mut vis, mut z, computed)) = nodes.get_mut(label) else {
             continue;
         };
-        shown.insert(v.agent);
         if text.0 != v.label {
             text.0.clone_from(&v.label);
         }
@@ -538,6 +562,10 @@ pub fn place_labels(
             rect.min.y -= size.y + 1.0;
             rect.max.y -= size.y + 1.0;
         }
+        if boxes.iter().any(|b| !b.intersect(rect).is_empty()) {
+            continue;
+        }
+        shown.insert(v.agent);
         if size.x > 0.0 {
             placed.push(rect);
         }
@@ -554,6 +582,8 @@ pub fn place_labels(
             vis.set_if_neq(Visibility::Hidden);
         }
     }
+    // Auch Möbel-Beschriftungen bleiben von den Kästen weg.
+    placed.extend(boxes);
     rects.0 = placed;
 }
 
@@ -596,7 +626,8 @@ fn state_text(clock: &Clockwork, cut: Option<&ViewCut>, stuck: u64) -> String {
     lines.join("\n")
 }
 
-fn set_text(text: &mut Mut<Text>, now: String) {
+/// Setzt einen Text nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
+pub fn set_text(text: &mut Mut<Text>, now: String) {
     if text.0 != now {
         text.0 = now;
     }
@@ -606,13 +637,19 @@ fn update_status(
     scene: Res<CurrentScene>,
     clock: Res<Clockwork>,
     (cut, mode): (Res<ViewCut>, Res<ViewMode>),
-    sim: Res<Sim>,
+    (sim, doing): (Res<Sim>, Option<Res<Doing>>),
     mut clocks: Query<&mut Text, (With<ClockText>, Without<StateText>)>,
     mut states: Query<&mut Text, With<StateText>>,
 ) {
     let time = clock_line(&scene, &clock, sim.0.now().ticks());
     let cut = (*mode == ViewMode::Observer).then_some(&*cut);
-    let state = state_text(&clock, cut, sim.0.nav_stats().stuck());
+    // Mit Spieler stehen die Festhänger nur bei den Werten.
+    let stuck = if doing.is_some() {
+        0
+    } else {
+        sim.0.nav_stats().stuck()
+    };
+    let state = state_text(&clock, cut, stuck);
     for mut t in &mut clocks {
         set_text(&mut t, time.clone());
     }
@@ -621,7 +658,7 @@ fn update_status(
     }
 }
 
-/// Text des Wertefelds, `None` heißt zu. In Aufnahmen ist es immer offen, aber ohne
+/// Text des Wertefelds, `None` heißt zu. In Aufnahmen (`held`) ist es immer offen, aber ohne
 /// Bildrate und Festhänger: Die Bildrate hängt dort an Lavapipe, und die Bilder
 /// einer Serie bleiben vergleichbar.
 fn values_text(open: bool, held: bool, values: ValueData) -> Option<String> {
@@ -636,7 +673,7 @@ fn values_text(open: bool, held: bool, values: ValueData) -> Option<String> {
 fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
-    (sim, content): (Res<Sim>, Res<Content>),
+    (sim, content, doing): (Res<Sim>, Res<Content>, Option<Res<Doing>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
@@ -648,7 +685,8 @@ fn update_values(
         fps: fps.shown,
         stuck: stuck.as_deref(),
     };
-    let now = values_text(panels.values, clock.held, data);
+    // Bilder mit Spieler zeigen, was er im Spiel sieht.
+    let now = values_text(panels.values, clock.held && doing.is_none(), data);
     for (mut text, mut vis) in &mut values {
         let Some(now) = &now else {
             vis.set_if_neq(Visibility::Hidden);
@@ -660,7 +698,7 @@ fn update_values(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use city_nav::{
         AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
@@ -678,7 +716,7 @@ mod tests {
     const NARROW: f32 = 800.0;
 
     /// Tasten der Liste sind nicht doppelt vergeben, und die Liste passt in ihren
-    /// Platz, auch unter den Hinweis in der Bildmitte.
+    /// Platz, auch in einem niedrigen Fenster unter die Spalte oben links.
     #[test]
     fn key_list_fits() {
         for mode in [ViewMode::Observer, ViewMode::FirstPerson] {
@@ -703,7 +741,7 @@ mod tests {
             if mode == ViewMode::FirstPerson {
                 // Bevys Zeilenhöhe ist das 1,2-Fache der Schriftgröße.
                 let height = (n + 1) as f32 * 1.2 * LABEL_SIZE + 8.0;
-                assert!(MARGIN + height <= HINT_BOTTOM, "{height} px");
+                assert!(MARGIN + height <= HELP_HEIGHT, "{height} px");
             }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
             assert!(
@@ -813,6 +851,92 @@ mod tests {
         assert!((fps.shown.unwrap().0 - 50.0).abs() < 0.1);
     }
 
+    /// Kamera eines Bilds von 1280 × 720 Pixeln.
+    pub(crate) fn camera() -> Camera {
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = Projection::default().get_clip_from_view();
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: UVec2::new(1280, 720),
+            scale_factor: 1.0,
+        });
+        camera
+    }
+
+    /// Ein Bewohner mit einem Schild von `size` Pixeln, die Kamera bei `at`.
+    fn labelled(
+        v: &city_scene::AgentVisual,
+        figures: Figures,
+        at: Transform,
+        anchor: Vec3,
+        size: Vec2,
+    ) -> (World, Entity) {
+        let mut world = World::new();
+        let node = ComputedNode {
+            size,
+            ..ComputedNode::DEFAULT
+        };
+        let label = (AgentLabel, Node::default(), Text::new(""), node);
+        let label = world.spawn(label).id();
+        let entities = crate::agents::CapsuleEntities {
+            capsule: Entity::PLACEHOLDER,
+            label,
+        };
+        world.insert_resource(Capsules([(v.agent, entities)].into()));
+        world.insert_resource(CurrentScene(Scene {
+            agents: vec![v.clone()],
+            counters: SceneCounters::default(),
+            clock: String::new(),
+        }));
+        world.insert_resource(Labels {
+            on: true,
+            font: default(),
+        });
+        world.insert_resource(cut(None));
+        world.insert_resource(figures);
+        world.init_resource::<Occluders>();
+        world.init_resource::<AgentLabelRects>();
+        let pose = crate::camera::CamPoint::looking(at.translation, anchor);
+        world.spawn((camera(), at, FlyCam::new(&pose)));
+        (world, label)
+    }
+
+    /// Ein Schild, das einen Kasten der Anzeige träfe, fehlt, und Möbel-Beschriftungen
+    /// erfahren von den Kästen. Ohne Spieler gibt es `HudBoxes` nicht, und es bleibt.
+    #[test]
+    fn labels_do_not_shine_through_boxes() {
+        let v = crate::agents::tests::visual(None, 0, 0.0);
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let anchor = foot + Vec3::Y * (crate::agents::capsule_top(&v) + 0.25);
+        let at = Transform::from_translation(anchor + 6.0 * Vec3::Z);
+        let size = Vec2::new(100.0, 18.0);
+        // Der Anker liegt in der Bildmitte.
+        let own = Rect::new(590.0, 342.0, 690.0, 360.0);
+        let near = Rect::new(400.0, 300.0, 595.0, 400.0);
+        let far = Rect::new(400.0, 300.0, 580.0, 400.0);
+        for (boxes, shown, rects) in [
+            (None, true, vec![own]),
+            (Some(vec![]), true, vec![own]),
+            (Some(vec![far]), true, vec![own, far]),
+            (Some(vec![far, near]), false, vec![far, near]),
+        ] {
+            let (mut world, label) = labelled(&v, Figures::default(), at, anchor, size);
+            if let Some(boxes) = boxes {
+                world.insert_resource(HudBoxes(boxes));
+            }
+            world.run_system_cached(place_labels).unwrap();
+            let vis = *world.get::<Visibility>(label).unwrap();
+            assert_eq!(vis != Visibility::Hidden, shown, "{rects:?}");
+            let got = &world.resource::<AgentLabelRects>().0;
+            assert_eq!(got.len(), rects.len());
+            for (got, want) in got.iter().zip(&rects) {
+                assert!((got.min - want.min).length() < 0.1, "{got:?} {want:?}");
+                assert!((got.max - want.max).length() < 0.1, "{got:?} {want:?}");
+            }
+            // Der Text ist trotzdem gesetzt, sonst stimmte seine Größe nicht.
+            assert_eq!(world.get::<Text>(label).unwrap().0, v.label);
+        }
+    }
+
     /// Das Schild steht über dem Kopf, den man sieht: um so viel höher als bei der Kapsel,
     /// wie die Figur über ihr steht.
     #[test]
@@ -821,45 +945,13 @@ mod tests {
         let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
         let anchor = foot + Vec3::Y * (crate::agents::capsule_top(&v) + 0.25);
         let at = Transform::from_translation(anchor + 6.0 * Vec3::Z);
-        let mut camera = Camera::default();
-        camera.computed.clip_from_view = Projection::default().get_clip_from_view();
-        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
-            physical_size: UVec2::new(1280, 720),
-            scale_factor: 1.0,
-        });
+        let camera = camera();
         let on_screen = |lift: f32| {
             let at = GlobalTransform::from(at);
             camera.world_to_viewport(&at, anchor + Vec3::Y * lift)
         };
         let place = |figures: Figures| {
-            let mut world = World::new();
-            let label = (
-                AgentLabel,
-                Node::default(),
-                Text::new(""),
-                ComputedNode::default(),
-            );
-            let label = world.spawn(label).id();
-            let entities = crate::agents::CapsuleEntities {
-                capsule: Entity::PLACEHOLDER,
-                label,
-            };
-            world.insert_resource(Capsules([(v.agent, entities)].into()));
-            world.insert_resource(CurrentScene(Scene {
-                agents: vec![v.clone()],
-                counters: SceneCounters::default(),
-                clock: String::new(),
-            }));
-            world.insert_resource(Labels {
-                on: true,
-                font: default(),
-            });
-            world.insert_resource(cut(None));
-            world.insert_resource(figures);
-            world.init_resource::<Occluders>();
-            world.init_resource::<AgentLabelRects>();
-            let pose = crate::camera::CamPoint::looking(at.translation, anchor);
-            world.spawn((camera.clone(), at, FlyCam::new(&pose)));
+            let (mut world, label) = labelled(&v, figures, at, anchor, Vec2::ZERO);
             world.run_system_cached(place_labels).unwrap();
             assert_eq!(world.get(label), Some(&Visibility::Inherited));
             let Val::Px(top) = world.get::<Node>(label).unwrap().top else {
@@ -927,6 +1019,73 @@ mod tests {
         }
     }
 
+    /// Rechnet, bis jemand festhängt: Wer nahe am Fokus in LOD 0 geht, findet keinen Weg.
+    fn strand_someone(app: &mut App) {
+        app.world_mut()
+            .resource_scope(|world, content: Mut<Content>| {
+                let registry = &content.registry;
+                let (gb, furn) = city_graybox::furnish_registry(registry, "mini").unwrap();
+                let (def, plan) = (registry.district("mini"), registry.district_layout("mini"));
+                let geometry = city_graybox::nav_geometry(def.unwrap(), plan.unwrap(), &gb, &furn);
+                let sim = &mut world.resource_mut::<Sim>().0;
+                sim.set_nav(std::sync::Arc::new(NoWay), geometry).unwrap();
+                while sim.nav_stats().stuck() == 0 {
+                    assert!(sim.now() < SimTime::at(1, 12, 0), "kein Festhänger");
+                    sim.step();
+                }
+            });
+    }
+
+    /// Mit Spieler stehen Festhänger und Zähler nur hinter `F7`, auch in Aufnahmen. Der
+    /// Pausenhinweis steht unter dem Kompass.
+    #[test]
+    fn player_sees_no_debug_lines() {
+        use crate::player::tests::{frames, tap};
+        let mut app = crate::doors::tests::player_app_with(|app| {
+            app.add_plugins(crate::act::ActPlugin)
+                .init_resource::<RecentFps>()
+                .init_resource::<Panels>()
+                .add_systems(
+                    Update,
+                    (panel_keys, update_help, update_status, update_values).chain(),
+                );
+        });
+        frames(&mut app, 5);
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        strand_someone(&mut app);
+        app.update();
+        let open = |app: &mut App| {
+            let mut found = app
+                .world_mut()
+                .query_filtered::<(&Text, &Visibility), With<ValuesText>>();
+            let (text, vis) = found.single(app.world()).unwrap();
+            (*vis != Visibility::Hidden).then(|| text.0.clone())
+        };
+        let state = |app: &mut App| {
+            let mut found = app.world_mut().query_filtered::<&Text, With<StateText>>();
+            found.single(app.world()).unwrap().0.clone()
+        };
+        assert_eq!(open(&mut app), None);
+        assert!(!state(&mut app).contains("Festhänger"));
+        tap(&mut app, KeyCode::F7);
+        assert!(open(&mut app).unwrap().contains("Festhänger"));
+        tap(&mut app, KeyCode::F7);
+        tap(&mut app, KeyCode::Tab);
+        let mut hints = app
+            .world_mut()
+            .query_filtered::<(&Text, &Visibility, &ChildOf), With<HintText>>();
+        let (text, vis, parent) = hints.single(app.world()).unwrap();
+        assert_eq!(
+            (text.0.as_str(), *vis),
+            ("Pause – Leertaste", Visibility::Inherited)
+        );
+        assert!(app.world().get::<TopColumn>(parent.0).is_some());
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        app.update();
+        assert_eq!(open(&mut app), None);
+        assert_eq!(state(&mut app), "Aufnahme");
+    }
+
     /// Bilder der App und Festhänger ihrer Simulation kommen im Wertefeld an, sobald
     /// `F7` es öffnet; `H` öffnet die Tastenliste.
     #[test]
@@ -972,20 +1131,7 @@ mod tests {
         assert_eq!(open.lines().next(), Some(fps));
         assert!(!open.contains("Festhänger"), "{open}");
 
-        // Wer nahe am Fokus in LOD 0 geht, findet keinen Weg.
-        app.world_mut()
-            .resource_scope(|world, content: Mut<Content>| {
-                let registry = &content.registry;
-                let (gb, furn) = city_graybox::furnish_registry(registry, "mini").unwrap();
-                let (def, plan) = (registry.district("mini"), registry.district_layout("mini"));
-                let geometry = city_graybox::nav_geometry(def.unwrap(), plan.unwrap(), &gb, &furn);
-                let sim = &mut world.resource_mut::<Sim>().0;
-                sim.set_nav(std::sync::Arc::new(NoWay), geometry).unwrap();
-                while sim.nav_stats().stuck() == 0 {
-                    assert!(sim.now() < SimTime::at(1, 12, 0), "kein Festhänger");
-                    sim.step();
-                }
-            });
+        strand_someone(&mut app);
         app.update();
         let n = app.world().resource::<Sim>().0.nav_stats().stuck();
         let open = values(&mut app).unwrap();

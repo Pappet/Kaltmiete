@@ -8,19 +8,20 @@ use bevy::prelude::*;
 
 use crate::act::{Doing, Note, Offer};
 use crate::act_text::{self, PURSE_CHARS, Pace};
-use crate::aim::{self, AimHint, shown};
+use crate::aim::{self, AimHint, HINT_GAP, shown};
 use crate::bridge::{Clockwork, Content, Sim};
-use crate::hud::{ClockText, HINT_BOTTOM, HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND};
+use crate::furniture::FurnitureLabel;
+use crate::hud::{
+    self, AgentLabel, ClockText, HudBoxes, HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND,
+};
 use crate::player::ViewMode;
 
 /// So viele Zeilen hat das Angebot höchstens, mit den Tasten. Mit dem Namen sind es
-/// sechs, mehr passen nicht zwischen Fadenkreuz und Pausenhinweis.
+/// sechs.
 pub const OFFER_LINES: usize = 5;
 const TEXT_SIZE: f32 = 16.0;
 /// Balken (logische Pixel).
 const BAR: Vec2 = Vec2::new(240.0, 6.0);
-/// Abstand der laufenden Interaktion vom unteren Rand: über dem Pausenhinweis.
-const PROGRESS_BOTTOM: f32 = HINT_BOTTOM + 34.0;
 /// Abstand der Meldung über dem Fadenkreuz.
 const NOTE_GAP: f32 = 40.0;
 
@@ -62,11 +63,14 @@ pub struct ActHudPlugin;
 
 impl Plugin for ActHudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<HudBoxes>().add_systems(
             Update,
-            (show_offer, show_progress, show_note, show_player_line)
-                .after(crate::act::offer)
-                .after(aim::aim),
+            (
+                (show_offer, show_progress, show_note, show_player_line)
+                    .after(crate::act::offer)
+                    .after(aim::aim),
+                collect_boxes.before(hud::place_labels),
+            ),
         );
     }
 }
@@ -99,11 +103,13 @@ pub fn spawn(
             }
         });
     }
-    let row = |bottom: Val, margin: f32| Node {
+    // An der Bildmitte verankert: So liegt in keiner Fensterhöhe etwas auf dem Fadenkreuz.
+    let row = |top: Val, bottom: Val, margin: UiRect| Node {
         position_type: PositionType::Absolute,
         width: percent(100),
+        top,
         bottom,
-        margin: UiRect::bottom(px(margin)),
+        margin,
         justify_content: JustifyContent::Center,
         ..default()
     };
@@ -115,7 +121,10 @@ pub fn spawn(
         ..default()
     };
     commands
-        .spawn((row(px(PROGRESS_BOTTOM), 0.0), ChildOf(root.0)))
+        .spawn((
+            row(percent(50), auto(), UiRect::top(px(HINT_GAP))),
+            ChildOf(root.0),
+        ))
         .with_child((
             ProgressBox,
             padded.clone(),
@@ -156,7 +165,10 @@ pub fn spawn(
             ],
         ));
     commands
-        .spawn((row(percent(50), NOTE_GAP), ChildOf(root.0)))
+        .spawn((
+            row(auto(), percent(50), UiRect::bottom(px(NOTE_GAP))),
+            ChildOf(root.0),
+        ))
         .with_child((
             NoteText,
             Text::new(""),
@@ -269,6 +281,31 @@ fn show_player_line(
     });
     for mut text in &mut texts {
         set(&mut text.0, &now);
+    }
+}
+
+/// Merkt sich die Rechtecke aller sichtbaren Kästen für die Beschriftungen. Sie gelten für
+/// den letzten Frame, das Layout dieses Frames folgt erst nach `Update`.
+#[allow(clippy::type_complexity)]
+pub fn collect_boxes(
+    nodes: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &BackgroundColor,
+        ),
+        (Without<AgentLabel>, Without<FurnitureLabel>),
+    >,
+    mut boxes: ResMut<HudBoxes>,
+) {
+    boxes.0.clear();
+    for (node, at, visible, color) in &nodes {
+        if visible.get() && color.0 == TEXT_BACKGROUND && !node.is_empty() {
+            let scale = node.inverse_scale_factor();
+            let rect = Rect::from_center_size(at.translation * scale, node.size() * scale);
+            boxes.0.push(rect);
+        }
     }
 }
 
