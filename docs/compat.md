@@ -456,7 +456,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Möbel:** Die Tabelle nennt, ob Modelle oder Kästen im Bild waren, und ihre Dreiecke. Fehlt auch nur
   ein Modell oder läuft `--kaesten`, zählt die Messung nicht für das Gate (vorläufig).
   Also vorher `./scripts/build-assets.sh`, auch wenn schon GLBs da sind: Alte Dateien
-  erkennt sicher nur die Zahl der Dreiecke (in `mini` 193090, Stand Notiz 0055). Für
+  erkennt sicher nur die Zahl der Dreiecke (in `mini` 207932, Stand Notiz 0055). Für
   **Türen** gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“. Die
   ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
@@ -465,7 +465,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Figuren:** Der Kopf nennt „Kapseln“ oder mit `--figuren`, wie viele der 11 Modelle
   gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
   Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
-  - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**.
+  - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**, jede in
+    der Entfernungsstufe, in der sie gezeichnet wird.
   - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
     hinter dem Schnitt sind das keine. Feste Posen (Liegen immer,
     alle anderen ab 20×) zählen nur in dem Bild, in dem
@@ -590,7 +591,11 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
   - Gegenstände in der Hand sind nicht zu sehen.
-- Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln.
+- **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
+  dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
+  22,5 m. In Aufnahmen zählt allein die Entfernung.
+- Den Schatten wirft eine grobe Form der Figur, wie bei den Möbeln, in jeder Entfernung
+  dieselbe.
 - Vor dem Fernseher steht die Figur mit verschränkten Armen (vorläufig, Frage an Peter),
   denn dort fehlt ein Sitz. In der Dusche steht sie auf dem Boden der Wanne.
 - **Wen man nicht sieht, der bewegt sich nicht:** Hinter dem Schnitt und außerhalb des
@@ -608,6 +613,8 @@ cargo run --release -p city_view -- --figuren
   aus den Paketen in `assets/LICENSES.md` und liegen nicht im Repository.
 - Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
   Fehlen die Clips, betrifft es alle dieses Geschlechts.
+- Fehlt in einer Datei nur eine der gröberen Stufen (`lod1`, `lod2`), gilt dafür die
+  nächstfeinere, und der Start nennt sie. Ohne `lod0` oder `shadow` ist die Datei defekt.
 - `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
 
 Die Serie „Figuren“ (`shots/figuren.txt`, 23 Bilder) zeigt sie nachts und am Tag, in
@@ -619,6 +626,11 @@ der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich 
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
 ```
+
+Die Serie „Entfernungsstufen“ (`shots/figuren_stufen.txt`, 14 Bilder) zeigt eine Liegende,
+einen Sitzenden und eine Gehende knapp vor und hinter jeder Grenze. Dazu kommen Übersicht und
+Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den obersten
+Geschossen. Der Aufruf ist derselbe.
 
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
 dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von

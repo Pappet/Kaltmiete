@@ -35,23 +35,24 @@ LIBRARIES = ("UAL1_Standard.glb", "UAL2_Standard.glb")
 #   ends:    gilt im ersten und letzten Bild
 #   deepest: gilt nur für den tiefsten Punkt des ganzen Clips
 #   knee:    so nah ist in jedem Bild auch ein Knie oder Schienbein am Boden
-# Ohne diese Clips gibt es keine Figuren (gleiche Liste: `CLIPS` in
-# crates/city_view/src/figures/read.rs).
-# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen gilt das Maß
-# fürs Gehen. Laufen hat eine Flugphase, Liegen keine Sohle (vorläufig, Frage
-# an Peter).
+# Ohne diese Clips gibt es keine Figuren (gleiche Liste: `CLIPS` im
+# Leser der Ansicht, crates/city_view/src/figures/read.rs).
+# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen 3 cm. Laufen hat
+# eine Flugphase, Liegen keine Sohle. Beim Abrollen sinkt der Fuß ein: An den elf
+# Outfits gemessen sind es beim Gehen bis 3,4 cm, beim Laufen bis 4,8 cm
+# (Grenzen vorläufig, Frage an Peter).
 CLIPS = {
     "Idle_Loop": {"every": 0.01},
-    "Walk_Loop": {"every": 0.03},
-    "Jog_Fwd_Loop": {"deepest": 0.03},
+    "Walk_Loop": {"every": 0.04},
+    "Jog_Fwd_Loop": {"deepest": 0.05},
     "Sitting_Enter": {"ends": 0.01, "every": 0.03},
     "Sitting_Idle_Loop": {"every": 0.01},
     "Sitting_Exit": {"ends": 0.01, "every": 0.03},
     "LayToIdle": {},
 }
 
-# Clips für Tätigkeiten, Grenzen wie oben. Fehlt einer in den Paketen, ist das
-# nur ein Hinweis: Die Ansicht zeigt bei dieser Tätigkeit dann `Idle_Loop`.
+# Clips für Tätigkeiten, Grenzen wie oben, aber wer sie verfehlt, bekommt nur einen
+# Hinweis. Fehlt einer in den Paketen, ist auch das nur ein Hinweis: Die Ansicht zeigt bei dieser Tätigkeit dann `Idle_Loop`.
 # Beim Knien trägt ein Fuß oder ein Knie. Gesten beginnen und enden im Stehen,
 # dazwischen darf ein Fuß versetzt werden (vorläufig, Frage an Peter).
 ACTIVITY_CLIPS = {
