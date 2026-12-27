@@ -25,14 +25,15 @@ use bevy::{
     prelude::*,
 };
 use city_core::AgentId;
-use city_scene::{AgentVisual, scene_time};
+use city_scene::{AgentVisual, SlotStep, scene_time};
 
 use super::acts;
 use super::cost::PoseSpent;
 use super::pose::{self, Clip, Lengths, Now, Play, Pose, Resident, State};
 use super::read::Clips;
-use super::seats::{Seen, Spots};
+use super::seats::{Seen, Spots, Stance};
 use super::show::{Figures, Looks};
+use super::sitting;
 use crate::agents::CAPSULE_HEIGHT;
 use crate::bridge::{Clockwork, CurrentScene, Sim};
 use crate::glide::Glide;
@@ -49,7 +50,7 @@ type Nodes = Arc<[(Clip, AnimationNodeIndex)]>;
 pub struct Motion {
     graph: Handle<AnimationGraph>,
     nodes: Nodes,
-    lengths: Lengths,
+    pub lengths: Lengths,
     acts: acts::Lengths,
     leg_factor: f32,
 }
@@ -115,6 +116,8 @@ impl Puppet {
 struct Track {
     seen: Seen,
     acting: Option<acts::State>,
+    /// Nur an einem Platz zum Sitzen.
+    sitting: Option<sitting::State>,
     state: Option<State>,
 }
 
@@ -169,8 +172,20 @@ impl Moves {
             walked: v.walked,
             glide: glide.way(v.agent),
             spot: track.seen.spot.as_ref(),
+            sits: sitting::Stage::Seated.into(),
             act: None,
         };
+        let on_seat = who.spot.is_some_and(|s| s.stance() == Stance::Sit);
+        if !on_seat {
+            track.sitting = None;
+        } else if who.rests() {
+            let times = v.action.as_ref().map(|a| (a.started_at, a.ends_at));
+            let (last, appears) = (track.sitting.as_ref(), track.state.is_none());
+            let leaves = v.slot_step == Some(SlotStep::Leaving);
+            let sitting = sitting::advance(last, appears, now, times, leaves, &motion.lengths);
+            who.sits = sitting.shown;
+            track.sitting = Some(sitting);
+        }
         // Auch ohne Tätigkeit: Nur so ist klar, wann er am Slot ankommt.
         let acting = track.acting.as_ref();
         let acting = match &v.action {
@@ -194,30 +209,38 @@ impl Moves {
 pub fn seat(
     (sim, clock): (Res<Sim>, Res<Clockwork>),
     (looks, figures, light): (Res<Looks>, Res<Figures>, Res<FigureLight>),
-    mut moves: ResMut<Moves>,
+    (mut moves, mut glide): (ResMut<Moves>, ResMut<Glide>),
     mut current: ResMut<CurrentScene>,
     mut spent: ResMut<PoseSpent>,
 ) {
     let start = Instant::now();
     let t = scene_time(sim.0.now(), clock.fraction());
     let mut old = std::mem::take(&mut moves.tracks);
+    glide.turning.clear();
     for v in &mut current.0.agents {
         let Some((_, look)) = looks.of(v) else {
             continue;
         };
         let last = old.remove(&v.agent);
         let seen = last.as_ref().map(|l| &l.seen).filter(|_| !clock.held);
-        let seen = moves.spots.follow(seen, v, t);
-        let (acting, state) = last.map_or((None, None), |l| (l.acting, l.state));
+        let seen = moves.spots.follow(seen, v, look.motion.leg_factor, t);
+        let (acting, sitting, state) = match last {
+            Some(last) => (last.acting, last.sitting, last.state),
+            None => (None, None, None),
+        };
         let track = Track {
             seen,
             acting,
+            sitting,
             state,
         };
         // Ohne freie Spalte in der Lichttextur bleibt er Kapsel.
         let has_figure = figures.has(v.agent) || light.has_free();
         if has_figure {
             track.seen.apply(v, look.motion.leg_factor);
+            if (track.seen.spot).is_some_and(|s| s.stance() == Stance::Sit) {
+                glide.turning.insert(v.agent);
+            }
         }
         moves.tracks.insert(v.agent, track);
     }

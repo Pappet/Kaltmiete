@@ -187,9 +187,9 @@ fn wege_durch_das_bett() {
         Some(SlotStep::Arriving { slot, tag })
     };
     coming.slot_step = step("sleep_lie");
-    assert_eq!(mini.spots.follow(None, &coming, T).spot, None);
+    assert_eq!(mini.spots.follow(None, &coming, LEGS[0], T).spot, None);
     coming.slot_step = step("repair");
-    let waits = mini.spots.follow(None, &coming, T);
+    let waits = mini.spots.follow(None, &coming, LEGS[0], T);
     assert!(waits.spot.unwrap().is_beside());
     let mut shown = coming.clone();
     waits.apply(&mut shown, 1.0);
@@ -197,13 +197,63 @@ fn wege_durch_das_bett() {
 
     let mut leaving = coming.clone();
     leaving.slot_step = Some(SlotStep::Leaving);
-    let left = mini.spots.follow(Some(&waits), &leaving, T);
+    let left = mini.spots.follow(Some(&waits), &leaving, LEGS[0], T);
     assert_eq!(left.spot, waits.spot);
-    assert_eq!(mini.spots.follow(None, &leaving, T).spot, None);
-    let asleep = mini.spots.follow(None, sleeper, T);
-    assert_eq!(mini.spots.follow(Some(&asleep), &leaving, T).spot, None);
+    assert_eq!(mini.spots.follow(None, &leaving, LEGS[0], T).spot, None);
+    let asleep = mini.spots.follow(None, sleeper, LEGS[0], T);
+    assert_eq!(
+        mini.spots.follow(Some(&asleep), &leaving, LEGS[0], T).spot,
+        None
+    );
     leaving.slot_step = None;
-    assert_eq!(mini.spots.follow(Some(&left), &leaving, T).spot, None);
+    assert_eq!(
+        mini.spots.follow(Some(&left), &leaving, LEGS[0], T).spot,
+        None
+    );
+}
+
+/// Der Slot des Sofas liegt im Polster, der Fußpunkt davor. Auf dem festen Stück dorthin und
+/// zurück bleibt die Figur am Fußpunkt, solange der Körper weiter hinten ist.
+#[test]
+fn nicht_ins_polster() {
+    let mut mini = Mini::load();
+    let sitter = loop {
+        assert!(mini.sim.now() < SimTime::at(2, 0, 0));
+        mini.sim.run_until(mini.sim.now() + 600, true);
+        let on_sofa = |v: &AgentVisual| v.action.as_ref().is_some_and(|a| a.tag == "sit_relax");
+        if let Some(v) = mini.agents().into_iter().find(on_sofa) {
+            break v;
+        }
+    };
+    for leg in LEGS {
+        let sits = mini.spots.follow(None, &sitter, leg, T);
+        let spot = sits.spot.unwrap();
+        let foot = spot.foot(leg);
+        let slot = Vec3::new(sitter.position.x, sitter.position.y, sitter.position.z);
+        let deep = (foot - slot).dot(spot.forward);
+        assert!((0.1..0.25).contains(&deep), "{deep}");
+        let (mut comes, mut goes) = (None, Some(sits));
+        for mm in 0..400_u16 {
+            let out = f32::from(mm) / 1_000.0;
+            let mut v = sitter.clone();
+            (v.action, v.walked) = (None, Some(0.0));
+            v.position.x += spot.forward.x * out;
+            v.position.z += spot.forward.z * out;
+            let slot = sitter.position;
+            let tag = "sit_relax".into();
+            for (step, last) in [
+                (SlotStep::Arriving { slot, tag }, &mut comes),
+                (SlotStep::Leaving, &mut goes),
+            ] {
+                v.slot_step = Some(step);
+                let seen = mini.spots.follow(last.as_ref(), &v, leg, T);
+                if (out - deep).abs() > 1e-3 {
+                    assert_eq!(seen.spot.is_some(), out < deep, "{out}");
+                }
+                *last = Some(seen);
+            }
+        }
+    }
 }
 
 const T: f64 = 100.0;
@@ -260,7 +310,7 @@ fn ein_tag(full: bool) {
         let old = std::mem::take(&mut last);
         for v in mini.agents() {
             let t = to.ticks() as f64;
-            let seen = mini.spots.follow(old.get(&v.agent), &v, t);
+            let seen = mini.spots.follow(old.get(&v.agent), &v, LEGS[0], t);
             last.insert(v.agent, seen);
             let tag = v.action.as_ref().map(|a| a.tag.as_str());
             let want = tag.and_then(|tag| SEATS.iter().find(|s| s.tag == tag));
@@ -289,30 +339,36 @@ fn luecke_zwischen_zwei_aufgaben() {
     mini.sim.run_until(SimTime::at(1, 2, 0), true);
     let agents = mini.agents();
     let sleeper = agents.iter().find(|v| v.asleep).unwrap();
-    let asleep = mini.spots.follow(None, sleeper, T);
+    let asleep = mini.spots.follow(None, sleeper, LEGS[0], T);
     assert_eq!(asleep.spot.unwrap().stance(), Stance::Lie);
 
     let mut gap = sleeper.clone();
     gap.action = None;
-    assert_eq!(mini.spots.follow(Some(&asleep), &gap, T), asleep);
+    assert_eq!(mini.spots.follow(Some(&asleep), &gap, LEGS[0], T), asleep);
     // Ohne Erinnerung (Aufnahme) sagt es die Haltung.
-    assert_eq!(mini.spots.follow(None, &gap, T), asleep);
+    assert_eq!(mini.spots.follow(None, &gap, LEGS[0], T), asleep);
 
     // Was woanders galt, zählt hier nicht.
     let mut elsewhere = sleeper.clone();
     elsewhere.position.x += 5.0;
-    let elsewhere = mini.spots.follow(None, &elsewhere, T);
+    let elsewhere = mini.spots.follow(None, &elsewhere, LEGS[0], T);
     assert_eq!(elsewhere.spot, None);
-    assert_eq!(mini.spots.follow(Some(&elsewhere), &gap, T), asleep);
+    assert_eq!(
+        mini.spots.follow(Some(&elsewhere), &gap, LEGS[0], T),
+        asleep
+    );
 
     let mut repair = sleeper.clone();
     repair.action.as_mut().unwrap().tag = "repair".into();
-    let busy = mini.spots.follow(Some(&asleep), &repair, T);
+    let busy = mini.spots.follow(Some(&asleep), &repair, LEGS[0], T);
     // Er steht davor, auch danach. Ohne Erinnerung sagt es nur die Haltung.
     let beside = busy.spot.unwrap();
     assert!(beside.is_beside() && beside.stance() == Stance::Stand);
-    assert_eq!(mini.spots.follow(Some(&busy), &gap, T).spot, Some(beside));
-    assert_eq!(mini.spots.follow(None, &gap, T), asleep);
+    assert_eq!(
+        mini.spots.follow(Some(&busy), &gap, LEGS[0], T).spot,
+        Some(beside)
+    );
+    assert_eq!(mini.spots.follow(None, &gap, LEGS[0], T), asleep);
     let mut shown = repair.clone();
     busy.apply(&mut shown, 1.0);
     assert_eq!((shown.yaw, shown.posture), (beside.yaw, Posture::Standing));
@@ -324,7 +380,7 @@ fn luecke_zwischen_zwei_aufgaben() {
     (away.state, away.posture) = (VisualState::Idle, Posture::Standing);
     let mut last = asleep;
     for t in [T, T + 0.5, T + 1.9] {
-        last = mini.spots.follow(Some(&last), &away, t);
+        last = mini.spots.follow(Some(&last), &away, LEGS[0], t);
         assert_eq!(last.spot, asleep.spot);
         let mut shown = away.clone();
         last.apply(&mut shown, 1.0);
@@ -333,18 +389,30 @@ fn luecke_zwischen_zwei_aufgaben() {
         asleep.apply(&mut want, 1.0);
         assert_eq!(shown.position, want.position);
     }
-    assert_eq!(mini.spots.follow(Some(&last), &away, T + 2.0).spot, None);
+    assert_eq!(
+        mini.spots.follow(Some(&last), &away, LEGS[0], T + 2.0).spot,
+        None
+    );
 
     let mut other = away.clone();
     other.place = PlaceId(other.place.raw() + 1);
-    assert_eq!(mini.spots.follow(Some(&asleep), &other, T).spot, None);
+    assert_eq!(
+        mini.spots.follow(Some(&asleep), &other, LEGS[0], T).spot,
+        None
+    );
 
     let mut gone = gap.clone();
     gone.walked = Some(0.0);
-    assert_eq!(mini.spots.follow(Some(&asleep), &gone, T).spot, None);
+    assert_eq!(
+        mini.spots.follow(Some(&asleep), &gone, LEGS[0], T).spot,
+        None
+    );
     gone.walked = None;
     gone.position.x += 0.01;
-    assert_eq!(mini.spots.follow(Some(&asleep), &gone, T).spot, None);
+    assert_eq!(
+        mini.spots.follow(Some(&asleep), &gone, LEGS[0], T).spot,
+        None
+    );
 }
 
 /// Was die Tabelle über die Modelle annimmt, gegen die gebauten GLBs. Fehlen sie, meldet

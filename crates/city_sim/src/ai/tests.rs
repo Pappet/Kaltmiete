@@ -612,15 +612,20 @@ fn duplicate_objects_do_not_raise_the_odds() {
 
 #[test]
 fn selection_pool_takes_top_three_positive_near_best() {
+    let rules = PoolRules::from(&*RULES);
+    let strict = PoolRules {
+        min_share_of_best: 0.7,
+        ..rules
+    };
     let c: Vec<_> = [50.0, 40.0, 30.0, 29.0].map(candidate).into();
-    assert_eq!(selection_pool(&c, RULES.min_share_of_best), vec![0, 1, 2]);
+    assert_eq!(selection_pool(&c, &rules), vec![0, 1, 2]);
     // Der Anteil kommt aus `balance.ron`.
-    assert_eq!(selection_pool(&c, 0.7), vec![0, 1]);
+    assert_eq!(selection_pool(&c, &strict), vec![0, 1]);
     let c: Vec<_> = [50.0, 20.0, 10.0].map(candidate).into();
-    assert_eq!(selection_pool(&c, RULES.min_share_of_best), vec![0]);
+    assert_eq!(selection_pool(&c, &rules), vec![0]);
     let c: Vec<_> = [-1.0, -2.0].map(candidate).into();
-    assert!(selection_pool(&c, RULES.min_share_of_best).is_empty());
-    assert!(selection_pool(&[], RULES.min_share_of_best).is_empty());
+    assert!(selection_pool(&c, &rules).is_empty());
+    assert!(selection_pool(&[], &rules).is_empty());
 
     let c: Vec<_> = [30.0, 20.0, 10.0].map(candidate).into();
     let pool = [0, 1, 2];
@@ -628,6 +633,127 @@ fn selection_pool_takes_top_three_positive_near_best() {
     assert_eq!(weighted_pick(&c, &pool, 0.49), 0);
     assert_eq!(weighted_pick(&c, &pool, 0.51), 1);
     assert_eq!(weighted_pick(&c, &pool, 0.999_999), 2);
+}
+
+/// Kandidat mit dem Score `total`, der `need` von `value` um `gain` hebt.
+fn relief(total: f32, need: &str, value: f32, gain: f32) -> CandidateScore {
+    CandidateScore {
+        need_terms: vec![NeedTerm {
+            need: need.into(),
+            value,
+            urgency: 1.0,
+            weight: 1.0,
+            gain,
+            score: total,
+        }],
+        ..candidate(total)
+    }
+}
+
+/// Issue #203: Steht bei Durst unter `critical_thirst` Trinken in der engeren
+/// Wahl, gewinnt es bei jedem Wurf, auch vom letzten Platz aus. An der
+/// Schwelle, bei zu kleinem Gewinn, für andere Bedürfnisse, mit Schwelle 0 und
+/// ab Platz 4 gilt der gewöhnliche Wurf. Mehrere Durstlöscher losen unter sich.
+#[test]
+fn critical_thirst_beats_every_roll() {
+    let rules = PoolRules::from(&*RULES);
+    let off = PoolRules {
+        critical_thirst: 0.0,
+        ..rules
+    };
+    let floor = rules.critical_thirst;
+    let gain = rules.pre_shift_min_gain;
+    // Alle Plätze, die irgendein Wurf trifft.
+    let hit = |rules: &PoolRules, c: &[CandidateScore]| -> BTreeSet<usize> {
+        let pool = selection_pool(c, rules);
+        (0..1000)
+            .map(|i| weighted_pick(c, &pool, f64::from(i) / 1000.0))
+            .collect()
+    };
+    let hungry = || relief(50.0, "hunger", 5.0, 60.0);
+    let picked = |rules: &PoolRules, third| hit(rules, &[hungry(), candidate(45.0), third]);
+    let all = BTreeSet::from([0, 1, 2]);
+    let water = |value, gain| relief(40.0, "thirst", value, gain);
+    assert_eq!(picked(&rules, water(floor - 1.0, gain)), [2].into());
+    assert_eq!(picked(&rules, water(floor, gain)), all);
+    assert_eq!(picked(&rules, water(floor - 1.0, gain - 1.0)), all);
+    assert_eq!(picked(&off, water(0.0, gain)), all);
+    // Außerhalb der engeren Wahl ändert Durst nichts: Dringenderes geht vor.
+    let far = relief(20.0, "thirst", 0.0, gain);
+    assert_eq!(picked(&rules, far), [0, 1].into());
+    // Platz 4 gehört auch über dem Mindestanteil nicht zur engeren Wahl.
+    let thirsty = || water(floor - 1.0, gain);
+    let fourth = [hungry(), candidate(45.0), candidate(42.0), thirsty()];
+    assert!(fourth[3].total >= rules.min_share_of_best * fourth[0].total);
+    assert_eq!(hit(&rules, &fourth), all);
+    // Zwei Durstlöscher: Der Wurf trifft beide, den Fremden dazwischen nie.
+    let two = [
+        relief(50.0, "thirst", floor - 1.0, gain),
+        candidate(45.0),
+        thirsty(),
+    ];
+    assert_eq!(hit(&rules, &two), [0, 2].into());
+}
+
+/// Issue #203 mit echtem Content: Durstig und hungrig zwischen Hahn und Herd
+/// trinkt der Bewohner zuerst. Die Schwelle kommt aus `balance.ron`, und das
+/// Protokoll nennt die Anteile, die wirklich galten.
+#[test]
+fn critical_thirst_comes_from_the_balance_and_shows_in_the_log() {
+    let first_choices = |critical: f32| -> BTreeSet<String> {
+        let mut reg = registry();
+        free_cooking(&mut reg);
+        reg.balance.decision.critical_thirst = critical;
+        let choice = |seed| {
+            let mut sim = SimWorld::new(seed, &reg);
+            sim.set_decision_logging(true);
+            let living = place(&sim, "apt_1_living");
+            sim.spawn_object(ObjectId(1), "stove", living).unwrap();
+            sim.spawn_object(ObjectId(2), "faucet", living).unwrap();
+            let agent = sim.spawn_agent(AgentId(1));
+            let known = home_known(&sim);
+            sim.place_agent(agent, living, known);
+            set_needs(&mut sim, agent, &[("thirst", 14.0), ("hunger", 14.0)]);
+            decide_now(&mut sim, agent);
+            let d = sim.decision_log(agent).unwrap().latest().unwrap();
+            let task = d.chosen_candidate().unwrap().task_id.clone();
+            let open = d.selection_shares().iter().filter(|&&s| s > 0.0).count();
+            assert_eq!(open, if critical > 14.0 { 1 } else { 2 }, "{d:?}");
+            task
+        };
+        (1..=20).map(choice).collect()
+    };
+    let drink = "faucet.drink".to_owned();
+    assert_eq!(first_choices(15.0), [drink.clone()].into());
+    assert_eq!(first_choices(14.0), [drink, "stove.cook".into()].into());
+}
+
+/// Issue #203: Ist der nahe Hahn nur kurz belegt, wartet der Durstige darauf,
+/// statt sich an den Herd zu stellen. Das Protokoll nennt den Hahn.
+#[test]
+fn critical_thirst_awaits_the_busy_faucet() {
+    for seed in 1..=10 {
+        let mut reg = registry();
+        free_cooking(&mut reg);
+        let mut sim = SimWorld::new(seed, &reg);
+        sim.set_decision_logging(true);
+        sim.run_until(SimTime::at(0, 14, 0), true);
+        let living = place(&sim, "apt_1_living");
+        sim.spawn_object(ObjectId(1), "stove", living).unwrap();
+        let faucet = sim.spawn_object(ObjectId(2), "faucet", living).unwrap();
+        let agent = sim.spawn_agent(AgentId(1));
+        let bakery = knows(&mut sim, agent, "bakery_floor");
+        sim.spawn_object(ObjectId(3), "faucet", bakery).unwrap();
+        let guest = sim.spawn_agent(AgentId(2));
+        sim.place_agent(guest, living, KnownPlaces::default());
+        set_needs(&mut sim, agent, &[("thirst", 14.0), ("hunger", 14.0)]);
+        let busy_until = occupy(&mut sim, guest, faucet, "faucet.drink", 60);
+        decide_now(&mut sim, agent);
+        let first = sim.decision_log(agent).unwrap().latest().unwrap();
+        let awaited = first.awaited_candidate().map(|c| c.task_id.as_str());
+        assert_eq!(awaited, Some("faucet.drink"), "Seed {seed}: {first:?}");
+        assert_eq!(first.next_wake, busy_until + 1);
+    }
 }
 
 #[test]
@@ -1699,7 +1825,7 @@ fn choice_and_log_use_the_share_from_the_balance() {
         let logs = agents.flat_map(|&e| &world.get::<DecisionLog>(e).unwrap().entries);
         // Je Wahl: Hat ein schlechterer als der beste gewonnen?
         logs.filter_map(|d| {
-            assert_eq!(d.min_share_of_best, share);
+            assert_eq!(d.pool_rules.min_share_of_best, share);
             let chosen = &d.candidates[d.chosen?];
             Some(chosen.total < d.candidates[0].total)
         })
