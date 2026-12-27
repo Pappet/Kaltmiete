@@ -70,7 +70,7 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
-`--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
+`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
 vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
 `--info` (siehe unten).
 
@@ -80,6 +80,10 @@ vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --screenshot bild.png --cam uebersicht --size 1280x720
 ```
+
+`--dichte 2` rechnet dasselbe Bild mit doppelt so vielen Pixeln je Seite: `--size
+1280x720` ergibt 2560 × 1440. Schrift und Anzeige wachsen mit, die Aufteilung bleibt.
+Im Fenster bestimmt der Bildschirm die Dichte.
 
 Die Pipelines werden immer synchron kompiliert, und die Aufnahme wartet, bis
 3 Frames lang keine Pipeline mehr aussteht. Exit-Code 3, wenn kein Bild
@@ -105,8 +109,9 @@ Bruchbude (Notiz 0050):
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
 | `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm wie die erste Zeile, ohne wie `--beobachter` |
 | `--messen`, `--screenshot`, `--shots` | nein, auch nicht aus dem Szenario | je Szene, Zeile oder Option |
+| `--shots` mit der Zeile `spieler` in der Serie | ja | je Zeile |
 
-Messungen und Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der Bewohner
+Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der Bewohner
 verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
 
 ```bash
@@ -232,6 +237,30 @@ Exit-Code 3.
 
 Die Zeile `licht fest` zeigt die ganze Serie im Arbeitslicht, `licht tag` oder keine
 Zeile im Licht der Uhr. Die Option `--licht` geht vor.
+
+**Serie mit Spieler** (Notiz 0050): Nach der Zeile `spieler` wohnt er im Viertel wie im
+Spiel. `fp:`-Bilder zeigen dann Fadenkreuz, Angebot und was er gerade tut. Dazwischen
+kann er handeln:
+
+```text
+spieler
+wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+1 07:02:30 fp:18.5,0,-7,-166,-35 alle angebot.png
+wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+abbruch 1 07:10
+1 07:11 fp:18.5,0,-7,-166,-35 alle danach.png
+```
+
+`wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
+und Uhrzeit. Lehnt die Simulation eine Wahl ab, endet die Serie mit Exit-Code 3, der
+Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
+und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
+`spieler`. Meldungen („Fertig: …“) erscheinen nicht. Der Morgen des Spielers in neun Bildern:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out bilder/
+```
 
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 

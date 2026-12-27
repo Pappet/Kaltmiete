@@ -225,8 +225,7 @@ Nachtrag).
 2. **Interaktionen:** starten, abbrechen, Antwort, `PlayerAuto`, Kochen mit Zutat.
 3. **Einkaufen:** Ware nehmen, anstehen, bezahlen, zurückgeben.
 4. **Ansicht:** Spieler anlegen, eigene Kapsel ausblenden, Sperren fest an mit dem
-   Zugang des Agenten, Fadenkreuz mit Gründen. Die ersten drei Punkte stehen im
-   Nachtrag unten, das Fadenkreuz mit Gründen folgt.
+   Zugang des Agenten, Fadenkreuz mit Gründen (siehe die Nachträge unten).
 
 ## Vorläufig, Fragen an Peter
 
@@ -263,7 +262,7 @@ Nachtrag).
 ## Nachtrag: Mietvertrag und Schnittstelle für die Ansicht (2026-12-27)
 
 Die Andockstellen für #55 und #57 sind erledigt, und die Simulation nennt der Ansicht
-alles, was sie vom Spieler anzeigt. Die Ansicht selbst folgt.
+alles, was sie vom Spieler anzeigt. Die Ansicht selbst steht in den nächsten Nachträgen.
 
 ### Mietvertrag
 
@@ -323,7 +322,8 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 - **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
   `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
   einer Aufnahme beim Nachspielen denselben Lauf.
-- **Messungen und Aufnahmen laufen ohne Spieler.** Er ändert Geld, Ware und Item-IDs und
+- **Messungen und Aufnahmen laufen ohne Spieler**, außer Serien mit der Zeile `spieler`
+  (letzter Nachtrag). Er ändert Geld, Ware und Item-IDs und
   damit womöglich, wer wann wo ist. Bildraten und Bilder wären nicht mehr mit den alten
   vergleichbar.
 - **Kein eigener Körper:** `CurrentScene` lässt ihn weg, auch im Beobachter. `city_scene`
@@ -361,7 +361,7 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 - **Eine Wahl zur Zeit:** Bis zur ersten Antwort und während etwas läuft, sendet `E` nichts.
   In der Pause verfallen Wünsche, statt später überraschend zu wirken.
 - **Räumung:** Die Ansicht meldet sie einmal und läuft weiter; mehr bringt Issue #171.
-- **Ohne Spieler** gibt es weder die Tasten noch die Knoten. Bilder und Messungen bleiben
+- **Ohne Spieler** gibt es weder diese Tasten noch die Anzeige. Bilder und Messungen bleiben
   dadurch vergleichbar.
 
 ### Vorläufig, Fragen an Peter
@@ -375,6 +375,24 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
     bleibt. Empfehlung: so lassen.
 22. **Bleiben Zeilen verborgen, die nur Personal darf?** Vorläufig ja. Empfehlung: so
     lassen, bis er selbst irgendwo arbeitet.
+
+## Nachtrag: Aufnahmeserien mit Spieler (2026-12-27)
+
+- **Eine Serie bekommt den Spieler nur mit der Zeile `spieler`.** Dann kann er mit `wahl`
+  und `abbruch` handeln, und `fp:`-Bilder zeigen Fadenkreuz, Angebot und Fortschritt. Alle
+  anderen Serien bleiben ohne ihn. Das Format steht in `docs/compat.md`.
+- **Derselbe Weg wie im Spiel:** Pose und Handlung gehen als Intents über die Sendestelle
+  des Takts. Lehnt die Simulation eine Wahl ab, endet die Serie mit Zeile und Grund. Ein
+  Bild, das etwas anderes zeigt als gemeint, entsteht so nicht.
+- **Beim Bild steht er dort, wo die Kamera steht.** Für jedes `fp:`-Bild wechselt die
+  Ansicht zu ihm und für andere zurück in den Beobachter. Angebot und Türen folgen damit
+  denselben Regeln wie im Spiel.
+- **Meldungen fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die steht
+  während einer Serie nicht fest.
+- **`--dichte 2`** zeichnet ohne Fenster alles doppelt so fein, auch Schrift und Anzeige.
+  Die Aufteilung bleibt die der angegebenen Größe.
+- `shots/spieler.txt` zeigt in neun Bildern seinen ersten Morgen: Aufstehen, Kochen,
+  Einkauf in der Bäckerei bis zum Bezahlen.
 
 ## Alternativen
 
