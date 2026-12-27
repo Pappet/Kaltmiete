@@ -343,6 +343,39 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 18. **Laufen Messung und bestehende Aufnahmeserien ohne Spieler?** Vorläufig ja.
     Empfehlung: so lassen.
 
+## Nachtrag: Handeln in der Ansicht (2026-12-27)
+
+- **Die Ansicht entscheidet nichts.** Angebot und Grund kommen aus `player_options`, der
+  laufende Stand aus `player_task`, Meldungen aus `drain_player_events`. Wahl und Abbruch
+  gehen als Intents über die eine Sendestelle des Takts und stehen in jeder Aufnahme.
+- **Vor jeder Wahl geht seine Pose für denselben Tick hinaus**, bei jedem Tempo. Im
+  Zeitraffer sendet der Takt sonst keine, und wer beim Umschalten noch in den nächsten Raum
+  rollt, bekäme dort „nicht in diesem Raum“. Das Angebot zeigt diesen Grund deshalb nur
+  bei 1×.
+- **Ein Bild mit Wahl oder Abbruch rechnet im Zeitraffer genau einen Tick.** Bei „Max“
+  verfiele der Platz in der Schlange sonst im selben Bild.
+- **Er steht ab dem Tastendruck**, genau dort, wo das letzte Bild ihn zeigte, nicht erst
+  nach der Antwort. Sonst rutschte er rennend bis 0,6 m weiter und bräche an einer
+  Türschwelle ab, was er eben begonnen hat. Dasselbe gilt, wenn er in der Schlange im Gehen
+  drankommt.
+- **Eine Wahl zur Zeit:** Bis zur ersten Antwort und während etwas läuft, sendet `E` nichts.
+  In der Pause verfallen Wünsche, statt später überraschend zu wirken.
+- **Räumung:** Die Ansicht meldet sie einmal und läuft weiter; mehr bringt Issue #171.
+- **Ohne Spieler** gibt es weder die Tasten noch die Knoten. Bilder und Messungen bleiben
+  dadurch vergleichbar.
+
+### Vorläufig, Fragen an Peter
+
+19. **Passen die Tasten `E` beginnen, `Q` nächste Zeile, `F` abbrechen?** Alle drei liegen
+    neben WASD und waren zu Fuß frei. Empfehlung: so lassen.
+20. **Geht der Takt beim Anstehen von selbst auf 1×?** Vorläufig ja, einmal je Anstehen und
+    nur zu Fuß; ein danach gewähltes Tempo gilt. Empfehlung: so lassen, sonst verfiele der
+    Platz bei 5× nach 6 Sekunden.
+21. **Darf er in der Schlange herumgehen?** Vorläufig ja, im ganzen Laden, sein Platz
+    bleibt. Empfehlung: so lassen.
+22. **Bleiben Zeilen verborgen, die nur Personal darf?** Vorläufig ja. Empfehlung: so
+    lassen, bis er selbst irgendwo arbeitet.
+
 ## Alternativen
 
 - **Spieler ohne Haushalt, mit Personenkonto:** Jede Regel für Geld, Vorrat, Tafel

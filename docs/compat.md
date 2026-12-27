@@ -266,9 +266,10 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
+| E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
@@ -290,10 +291,21 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 **Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
 gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
 auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
-dahinter sind trotzdem zu lesen. Am Möbel stehen unter dem Punkt Name und
-Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. An der Tür
-steht „Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt
-es keinen Punkt.
+dahinter sind trotzdem zu lesen. Am Möbel steht unter dem Punkt sein Name, an der Tür
+„Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen
+Punkt.
+
+**Handeln** (nur im Spiel): Unter dem Namen steht, was mit dem Möbel geht, mit Preis,
+Spieldauer und, wenn es gerade nicht geht, dem Grund. `Q` wählt die Zeile mit dem `>`, `E`
+beginnt sie, `F` bricht ab.
+
+- Während einer Interaktion steht der Spieler, umsehen geht. Unten stehen Restzeit und
+  Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
+- An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
+  verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
+  ihn verlässt, verliert Platz und unbezahlte Ware.
+- Oben links stehen Kasse, was er trägt, und fünf Bedürfnisse (vorläufig, bis zum HUD).
+- Was nur Personal darf, steht nicht da.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern
