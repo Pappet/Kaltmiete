@@ -12,7 +12,7 @@ fn len(text: &str) -> usize {
 }
 
 /// Kein Rest aus der Programmierung: keine ID, kein `{:?}`, kein Bezeichner.
-fn assert_plain(text: &str) {
+pub(crate) fn assert_plain(text: &str) {
     for bad in [
         "#", "`", "{", "\"", "::", "_", "Some", "ObjectId", "AgentId",
     ] {
@@ -98,6 +98,7 @@ fn gruende_sind_kurz_und_lesbar() {
     let registry = registry();
     let (_, furn) = city_graybox::furnish_registry(&registry, "mini").unwrap();
     let mut reasons = std::collections::BTreeSet::new();
+    let mut widest = [0; 2];
     let mut check = |sim: &SimWorld, object: ObjectId| {
         let options: Vec<_> = sim.player_options(object);
         let shown: Vec<_> = options.iter().filter(|o| !o.staff_only).collect();
@@ -117,6 +118,17 @@ fn gruende_sind_kurz_und_lesbar() {
             }
             let line = row_line(&row, true);
             assert_plain(&line);
+            if !o.staff_only {
+                use InteractionError::{AgentBusy, OutOfReach, RoomInaccessible};
+                // Beschäftigt steht kein Angebot da.
+                if !matches!(
+                    o.blocked,
+                    Some(OutOfReach | RoomInaccessible | AgentBusy(_))
+                ) {
+                    widest[0] = widest[0].max(len(&line));
+                }
+                widest[1] = widest[1].max(len(&line));
+            }
             let width = len(&line) as f32 * 0.602 * LABEL_SIZE + 16.0;
             assert!(width < 800.0, "{line}: {width} px");
         }
@@ -182,6 +194,8 @@ fn gruende_sind_kurz_und_lesbar() {
             check(&sim, object_id("mini", &b.object));
         }
     }
+    // Damit rechnet `post_hud` neben dem Postfach.
+    assert_eq!(widest, OFFER_CHARS);
     eprintln!("{reasons:?}");
     for want in [
         "besetzt",
@@ -224,7 +238,7 @@ fn meldungen() {
     use PlayerEventKind::*;
     let registry = registry();
     let say = |events: &[PlayerEvent], quit: Option<u64>| {
-        let text = note(events, quit.map(SimTime::from_ticks), false, &registry);
+        let text = note(events, quit.map(SimTime::from_ticks), false, &[], &registry);
         if let Some(text) = &text {
             assert_plain(text);
             assert!(text.lines().all(|l| len(l) <= 80), "{text}");
@@ -296,6 +310,71 @@ fn meldungen() {
     assert_eq!(say(&dropped, Some(5)).as_deref(), Some(want));
 }
 
+/// Beide Antworten auf eine Mängelmeldung, auch zusammen mit einer anderen im selben Tick.
+#[test]
+fn antwort_auf_eine_maengelmeldung() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let at = SimTime::from_ticks(5);
+    let radiator = PlayerDefect {
+        object: ObjectId(1),
+        type_id: "radiator".into(),
+        since: at,
+        reported_at: Some(at),
+        deadline: None,
+    };
+    let say = |events: &[PlayerEvent], defects: &[PlayerDefect]| {
+        let text = note(events, None, false, defects, &registry).unwrap();
+        assert_plain(&text);
+        assert!(text.lines().all(|l| len(l) <= 45), "{text}");
+        text
+    };
+    let deadline = Some(SimTime::at(1, 9, 0));
+    let done = event(5, "", DefectReported { deadline });
+    let known = std::slice::from_ref(&radiator);
+    let good = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 09:00 beauftragt";
+    assert_eq!(say(std::slice::from_ref(&done), known), good);
+    assert_eq!(
+        say(&[event(5, "", DefectReported { deadline: None })], known),
+        "Mangel gemeldet: Heizkörper\nEinen Termin gibt es nicht"
+    );
+    // Ein anderes Objekt oder im selben Tick repariert: kein falscher Name.
+    let other = PlayerDefect {
+        object: ObjectId(2),
+        ..radiator.clone()
+    };
+    assert_eq!(
+        say(std::slice::from_ref(&done), &[other]),
+        "Mangel gemeldet\nDie Reparatur wird bis Di 09:00 beauftragt"
+    );
+    let drunk = event(5, "faucet.drink", Finished);
+    let name = &registry.interactions["faucet.drink"].name;
+    assert_eq!(
+        say(&[drunk.clone(), done], known),
+        format!("Fertig: {name}\n{good}")
+    );
+    for (error, want) in [
+        (ReportError::NoDefect, "Geht nicht: dort ist nichts kaputt"),
+        (ReportError::NotYourHome, "Geht nicht: nicht deine Wohnung"),
+        (ReportError::AlreadyReported, "Geht nicht: schon gemeldet"),
+    ] {
+        let no = event(5, "", ReportRejected(error));
+        assert_eq!(say(std::slice::from_ref(&no), known), want);
+        assert_eq!(
+            say(&[drunk.clone(), no], known),
+            format!("Fertig: {name}\n{want}")
+        );
+    }
+    // Jedes Möbel, das kaputtgehen kann, passt in die Zeile.
+    for type_id in registry.objects.keys() {
+        let defect = PlayerDefect {
+            type_id: type_id.clone(),
+            ..radiator.clone()
+        };
+        say(&[event(5, "", DefectReported { deadline })], &[defect]);
+    }
+}
+
 #[test]
 fn laufende_interaktion() {
     let registry = registry();
@@ -345,7 +424,7 @@ fn laufende_interaktion() {
     };
     let line = |ahead, now, tps| progress(&queue(ahead), at(now, tps), &registry).0;
     assert_eq!(line(2, 0, x1), "In der Schlange · 2 vor dir");
-    let first = "In der Schlange · du bist der Nächste";
+    let first = "In der Schlange · du bist gleich dran";
     assert_eq!(line(0, 600, x1), first, "zehn Sekunden sind noch genug");
     // Echtsekunden nach Tempo, umsehen hilft nur bei 1×.
     let soon = format!("{first}\nPlatz verfällt in 8 s");
@@ -358,25 +437,7 @@ fn laufende_interaktion() {
 #[test]
 fn zeile_des_spielers() {
     let registry = registry();
-    let mut needs = Needs {
-        values: Default::default(),
-        updated_at: SimTime::ZERO,
-    };
-    for (id, v) in [
-        ("hunger", 38.9),
-        ("thirst", 10.0),
-        ("energy", 52.0),
-        ("hygiene", 59.2),
-        ("bladder", 24.0),
-        ("fun", 1.0),
-    ] {
-        needs.values.insert(id.into(), v);
-    }
-    let text = purse(Money(25_000), &[], &needs, &registry);
-    assert_eq!(
-        text,
-        "Kasse 250,00 €\nHunger 38 · Durst 10 · Blase 24\nEnergie 52 · Hygiene 59"
-    );
+    assert_eq!(purse(Money(25_000), &[], &registry), "Kasse 250,00 €");
     let item = |good: &str, qty, unpaid| Carried {
         good: good.into(),
         qty,
@@ -389,14 +450,11 @@ fn zeile_des_spielers() {
         item("groceries", 2, true),
         item("snack", 1, true),
     ];
-    for v in needs.values.values_mut() {
-        *v = 100.0;
-    }
-    let text = purse(Money(-1_234_567), &carried, &needs, &registry);
+    let text = purse(Money(-1_234_567), &carried, &registry);
     assert_eq!(
         text,
         "Kasse -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
-         Dabei: 1 × Brot\nHunger 100 · Durst 100\nBlase 100 · Energie 100\nHygiene 100"
+         Dabei: 1 × Brot"
     );
     assert!(text.lines().all(|l| len(l) <= PURSE_CHARS));
     // Auch die längste Ware bleibt allein in ihrer Zeile schmal genug.
@@ -404,5 +462,101 @@ fn zeile_des_spielers() {
         let line = format!("Unbezahlt: {}", count(&registry, good, 1));
         assert!(len(&line) <= PURSE_CHARS + 2, "{line}");
         assert_plain(&line);
+    }
+}
+
+/// Die Stufen wechseln genau an der Schwelle der Kurve, mit den Werten des echten Contents.
+#[test]
+fn stufen_der_beduerfnisse() {
+    use NeedLevel::*;
+    let registry = registry();
+    let rows = |value: f32| {
+        let values = NEEDS.map(|id| (id.to_owned(), value));
+        let needs = Needs {
+            values: values.into(),
+            updated_at: SimTime::ZERO,
+        };
+        need_rows(&needs, &registry)
+    };
+    // Letzter ganzer Wert, der noch knapp und noch kritisch ist.
+    let limits = [(40, 22), (44, 27), (35, 21), (35, 20), (22, 0)];
+    for value in 0..=100_u8 {
+        for ((row, id), (low, critical)) in rows(value.into()).iter().zip(NEEDS).zip(limits) {
+            let want = match value {
+                v if v <= critical => Critical,
+                v if v <= low => Low,
+                _ => Fine,
+            };
+            assert_eq!((row.level, row.percent), (want, value), "{id} {value}");
+        }
+    }
+    let names = rows(50.0).into_iter().map(|r| r.name);
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["Hunger", "Durst", "Blase", "Energie", "Hygiene"]
+    );
+    let labels = |value| rows(value).iter().map(NeedRow::label).collect::<Vec<_>>();
+    assert_eq!(labels(21.0)[..2], ["!Hunger", "!Durst"]);
+    assert_eq!(labels(23.0)[..2], ["Hunger", "!Durst"]);
+    // Auch mit „!“ passt der Name vor den Balken (`act_hud`: 63 Pixel).
+    let width = |l: String| len(&l) as f32 * 0.602 * LABEL_SIZE;
+    assert!(labels(0.0).into_iter().all(|l| width(l) <= 63.0));
+    // Abgerundet, und nie über den Rand.
+    assert_eq!(rows(99.9)[0].percent, 99);
+    assert_eq!(rows(120.0)[0].percent, 100);
+    assert_eq!(rows(-1.0)[0].percent, 0);
+    // Hygiene ist bis kurz vor null nur knapp. Der Balken zeigt trotzdem Gelb.
+    for (value, level, fill) in [
+        (0.0, Critical, 0),
+        (0.05, Low, 6),
+        (0.99, Low, 6),
+        (5.0, Low, 6),
+        (7.0, Low, 7),
+        (22.0, Low, 22),
+        (23.0, Fine, 23),
+    ] {
+        let hygiene = &rows(value)[4];
+        assert_eq!((hygiene.level, hygiene.fill()), (level, fill), "{value}");
+    }
+    assert_eq!(rows(3.0)[0].fill(), 3, "Kritisches bleibt, wie es ist");
+}
+
+#[test]
+fn status_mit_restdauer() {
+    let registry = registry();
+    let (hour, day) = (SimTime::TICKS_PER_HOUR, SimTime::TICKS_PER_DAY);
+    let line = |id: &str, remaining: u64| status(&[(id.to_owned(), remaining)], &registry);
+    for (remaining, want) in [
+        (4 * day, "noch etwa 4 Tage"),
+        (3 * day - 1, "noch etwa 3 Tage"),
+        (day + day / 4, "noch etwa 1 Tag"),
+        (day, "noch etwa 1 Tag"),
+        (day - 1, "noch etwa 24 h"),
+        (5 * hour + 1, "noch etwa 5 h"),
+        (hour, "noch etwa 1 h"),
+        (hour - 1, "bald vorbei"),
+        (0, "bald vorbei"),
+    ] {
+        assert_eq!(line("cold", remaining), format!("Erkältung · {want}"));
+    }
+    // Bei Erschöpfung fehlt Schlaf, das ist keine Uhrzeit.
+    for (remaining, want) in [(6 * hour, 6), (5 * hour + 1, 6), (1, 1), (0, 1)] {
+        let want = format!("Erschöpfung · noch {want} h Schlaf");
+        assert_eq!(line("exhaustion", remaining), want);
+    }
+    assert_eq!(status(&[], &registry), "");
+    let both = [("cold".to_owned(), day), ("exhaustion".to_owned(), hour)];
+    assert_eq!(status(&both, &registry).lines().count(), 2);
+    for (id, def) in &registry.status_effects {
+        let hours = match def.end {
+            StatusEnd::Duration { max_hours, .. } => max_hours,
+            StatusEnd::Sleep { hours } => hours,
+        };
+        let longest = (hours * hour as f32) as u64;
+        for remaining in (0..=longest).step_by(hour as usize / 2) {
+            let line = line(id, remaining);
+            assert_plain(&line);
+            assert!(len(&line) <= PURSE_CHARS, "{line}");
+        }
     }
 }

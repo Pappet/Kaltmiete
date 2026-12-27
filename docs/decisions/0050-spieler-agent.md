@@ -243,8 +243,8 @@ Nachtrag).
 5. **Wie meldet er einen Defekt?** Bewohner melden, sobald sie ihn bemerken.
    Vorläufig meldet der Spieler nichts, seine Heizung bliebe also kaputt.
    Empfehlung: eine eigene Handlung im Overlay (4.3), im Autopilot automatisch.
-   *Nachtrag (2026-12-27):* In der Simulation umgesetzt als Intent `ReportDefect`, dazu ein Postfach
-   (Notiz 0057). Die Anzeige und der Autopilot fehlen noch.
+   *Nachtrag (2026-12-27):* Umgesetzt (Notiz 0057): Intent `ReportDefect` und Postfach auf `P`. Der
+   Autopilot fehlt noch.
 6. **Name und Persönlichkeit?** Vorläufig kein Name und neutral. Empfehlung: Name
    beim Start eines neuen Spiels, Persönlichkeit bleibt neutral.
 7. **Ersetzt eine neue Wahl die laufende Interaktion?** Vorläufig nein, sie wird
@@ -392,8 +392,9 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 - **Beim Bild steht er dort, wo die Kamera steht.** Für jedes `fp:`-Bild wechselt die
   Ansicht zu ihm und für andere zurück in den Beobachter. Angebot und Türen folgen damit
   denselben Regeln wie im Spiel.
-- **Meldungen fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die steht
-  während einer Serie nicht fest.
+- **Meldungen wie „Fertig: …“ fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die
+  steht während einer Serie nicht fest. Ausnahmen seit #165 sind die Antwort auf eine
+  Mängelmeldung und die Einblendung bei neuer Post, gemessen in Spielzeit (Notiz 0057).
 - **`--dichte 2`** zeichnet ohne Fenster alles doppelt so fein, auch Schrift und Anzeige.
   Die Aufteilung bleibt die der angegebenen Größe.
 - `shots/spieler.txt` zeigt in neun Bildern seinen ersten Morgen: Aufstehen, Kochen,

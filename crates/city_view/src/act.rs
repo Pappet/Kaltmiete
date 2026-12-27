@@ -25,9 +25,9 @@
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use city_content::{AccessContext, AccessPurpose, DistrictLayout};
+use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
 use city_core::{Intent, ObjectId, PlaceId, SimTime, TimeScale};
-use city_sim::player::{PlayerEventKind, PlayerPhase, PlayerTask};
+use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
 use city_sim::{InteractionError, SimWorld};
 
 use crate::act_text::{self, Row};
@@ -36,9 +36,15 @@ use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 
 /// So lange steht eine Meldung (Echtsekunden).
-const NOTE_SECONDS: f32 = 4.0;
+pub const NOTE_SECONDS: f32 = 4.0;
 /// So lange steht die Meldung zur Räumung.
 const EVICTED_SECONDS: f32 = 12.0;
+
+/// Ticks, die bei 1× in dieser Echtzeit vergehen.
+pub fn ticks_at_x1(seconds: f32) -> u64 {
+    let rate = TimeScale::X1.ticks_per_real_second().unwrap_or_default();
+    (seconds * rate as f32) as u64
+}
 
 /// Was der Spieler tut.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
@@ -122,7 +128,29 @@ pub struct Note {
 }
 
 impl Note {
-    fn show(&mut self, text: String, seconds: f32) {
+    /// Stand für eine Aufnahme: die Antwort auf die letzte Mängelmeldung, solange sie bei 1×
+    /// stünde. Andere Meldungen gibt es in Aufnahmen nicht.
+    pub fn still(&mut self, sim: &SimWorld, registry: &Registry) {
+        let defects = sim.player_defects();
+        let last = defects.iter().filter_map(|d| Some((d.reported_at?, d)));
+        let last = last.max_by_key(|(at, _)| *at);
+        let last = last.filter(|(at, _)| sim.now() < *at + ticks_at_x1(NOTE_SECONDS));
+        *self = Note::default();
+        if let Some((at, defect)) = last {
+            let answer = PlayerEvent {
+                at,
+                object: defect.object,
+                interaction: String::new(),
+                kind: PlayerEventKind::DefectReported {
+                    deadline: defect.deadline,
+                },
+            };
+            let text = act_text::note(&[answer], None, false, &defects, registry);
+            self.show(text.unwrap_or_default(), NOTE_SECONDS);
+        }
+    }
+
+    pub fn show(&mut self, text: String, seconds: f32) {
         (self.text, self.left) = (text, seconds);
     }
 }
@@ -162,7 +190,7 @@ fn carries_unpaid(sim: &SimWorld) -> bool {
 
 /// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
 #[allow(clippy::too_many_arguments)]
-fn keys(
+pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     fixed: Res<Time<Fixed>>,
@@ -205,9 +233,9 @@ fn keys(
     }
 }
 
-/// Zeit der Meldung.
-fn fade(time: Res<Time<Real>>, mut note: ResMut<Note>) {
-    if note.text.is_empty() {
+/// Zeit der Meldung. In Aufnahmen ruht sie, sonst hinge das Bild an der Zahl der Frames.
+fn fade(time: Res<Time<Real>>, clock: Res<Clockwork>, mut note: ResMut<Note>) {
+    if clock.held || note.text.is_empty() {
         return;
     }
     note.left -= time.delta_secs();
@@ -269,7 +297,9 @@ fn answers(
     {
         clock.request = Some(TimeScale::X1);
     }
-    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &content.registry) {
+    let registry = &content.registry;
+    let defects = sim.0.player_defects();
+    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &defects, registry) {
         note.show(text, NOTE_SECONDS);
     }
     doing.set_if_neq(now);
