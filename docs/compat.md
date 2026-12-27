@@ -158,8 +158,8 @@ das Zeigen am Touchpad gut genug geht.
 | Platz | Inhalt |
 | --- | --- |
 | oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt, mit Spieler sein Stand (siehe „Handeln“) |
-| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer |
-| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
+| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer und mit Spieler sechs Sekunden lang neue Post |
+| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu; mit Spieler das Postfach (`P`), solange es offen ist statt der Werte |
 | unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
 
@@ -299,6 +299,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -339,6 +340,20 @@ beginnt sie, `F` bricht ab.
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
+
+**Postfach** (nur im Spiel, zu Fuß): `P` öffnet es rechts. Es zeigt die nächste Miete und
+den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und
+Einzelheiten zum gewählten Eintrag.
+
+- Pfeil hoch und runter wählen; der Blick folgt solange nur links und rechts. Gehen und
+  Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
+- `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
+  neuen ein „•“ und oben links „1 neue Nachricht · P“.
+- In der Pause lässt sich lesen, aber nicht melden: „Pause – erst mit der Leertaste weiter“.
+  Im Zeitraffer geht beides.
+- Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
+  das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
+- Nach der Räumung bleibt es lesbar, zu melden gibt es dann nichts mehr.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern
