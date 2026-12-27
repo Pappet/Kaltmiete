@@ -280,6 +280,19 @@ fn neuer_beginn_ersetzt() {
     begin(&mut sim, Some(SimTime(2 * HOUR)));
     sim.run_until(SimTime(HOUR), true);
     begin(&mut sim, Some(SimTime(3 * HOUR)));
+    sim.step();
+    // Das Ziel zählt im Hash, ohne Zeitraffer steht dort nichts.
+    let running = sim.state_hash();
+    let lapse = sim.world_mut().resource_mut::<Lapse>().0.take().unwrap();
+    let without = sim.state_hash();
+    let later = ActiveLapse {
+        until: None,
+        ..lapse.clone()
+    };
+    sim.world_mut().resource_mut::<Lapse>().0 = Some(later);
+    let endless = sim.state_hash();
+    sim.world_mut().resource_mut::<Lapse>().0 = Some(lapse);
+    assert_eq!(BTreeSet::from([running, without, endless]).len(), 3);
     assert_eq!(sim.run_until_halt(SimTime(4 * HOUR), true), Stop::Halt);
     assert_eq!(sim.now(), SimTime(3 * HOUR));
     assert!(sim.player_task().is_some());
