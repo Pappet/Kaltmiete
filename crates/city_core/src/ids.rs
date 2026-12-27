@@ -119,6 +119,7 @@ mod tests {
         assert!(ItemId(u32::MAX - 1) < ItemId::ESTIMATED);
         assert_eq!(ObjectId::NONE.raw(), u32::MAX);
     }
+
     /// Die Werte stehen in Speicherständen und Protokollen.
     #[test]
     fn generated_ids_are_fixed() {

@@ -7,6 +7,7 @@
 
 use crate::balance::PlayerStartDef;
 use crate::district::{DistrictDef, GRID_CELL_METERS, Occupancy};
+use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
 use city_core::ids::object_id;
@@ -114,7 +115,7 @@ impl ScenarioIntent {
 /// # Errors
 /// Unlesbare Zeit, unbekanntes Viertel, unbekannter Ort, Ort ohne Rechteck oder
 /// zu weit vom Ursprung, unbekanntes Objekt oder eine Interaktion, die sein Typ
-/// nicht anbietet. Ob es einen Spieler gibt, prüft [`ScenarioDef::apply`].
+/// nicht oder nicht für Spieler anbietet. Ob es einen Spieler gibt, prüft [`ScenarioDef::apply`].
 pub fn resolve_intents(
     registry: &Registry,
     district: &str,
@@ -160,7 +161,8 @@ pub fn resolve_intents(
     Ok(resolved)
 }
 
-/// ID des Objekts `key` im Viertel; sein Typ muss `interaction` anbieten.
+/// ID des Objekts `key` im Viertel; sein Typ muss `interaction` anbieten, und zwar im
+/// Modus `PlayerAuto`, in dem eine Wahl läuft. Sonst bliebe die Eingabe ohne Wirkung.
 fn placed_object(
     registry: &Registry,
     district: &str,
@@ -181,6 +183,12 @@ fn placed_object(
             return Err(invalid(format!(
                 "`{}` bietet `{interaction}` nicht an",
                 placed.object_type
+            )));
+        }
+        let modes = registry.interactions.get(interaction).map(|i| &i.modes);
+        if !modes.is_some_and(|m| m.contains(&ExecutionMode::PlayerAuto)) {
+            return Err(invalid(format!(
+                "`{interaction}` ist nicht für Spieler (Modus `PlayerAuto` fehlt)"
             )));
         }
     }
@@ -881,6 +889,11 @@ mod tests {
                 player,
                 r#"Choose(at: "1 09:00", object: "a_flat_2_stove", interaction: "bed.sleep")"#,
                 "`stove` bietet `bed.sleep` nicht an",
+            ),
+            (
+                player,
+                r#"Choose(at: "1 09:00", object: "a_flat_2_radiator", interaction: "repair.radiator")"#,
+                "`repair.radiator` ist nicht für Spieler",
             ),
             (
                 player,

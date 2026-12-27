@@ -6,7 +6,8 @@ use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 
-/// Womit der Spieler beginnt und was sein Postfach fasst. Der Standard im Code ist der ausgelieferte Wert.
+/// Womit der Spieler beginnt und was sein Postfach fasst. Der Standard im Code ist der
+/// ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerBalance {
