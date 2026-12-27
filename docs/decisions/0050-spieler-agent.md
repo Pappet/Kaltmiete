@@ -389,8 +389,9 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 - **Beim Bild steht er dort, wo die Kamera steht.** Für jedes `fp:`-Bild wechselt die
   Ansicht zu ihm und für andere zurück in den Beobachter. Angebot und Türen folgen damit
   denselben Regeln wie im Spiel.
-- **Meldungen fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die steht
-  während einer Serie nicht fest.
+- **Meldungen wie „Fertig: …“ fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die
+  steht während einer Serie nicht fest. Ausnahmen seit #165 sind die Antwort auf eine
+  Mängelmeldung und die Einblendung bei neuer Post, gemessen in Spielzeit (Notiz 0057).
 - **`--dichte 2`** zeichnet ohne Fenster alles doppelt so fein, auch Schrift und Anzeige.
   Die Aufteilung bleibt die der angegebenen Größe.
 - `shots/spieler.txt` zeigt in neun Bildern seinen ersten Morgen: Aufstehen, Kochen,

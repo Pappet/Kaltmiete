@@ -248,20 +248,37 @@ wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
 1 07:02:30 fp:18.5,0,-7,-166,-35 alle angebot.png
 wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
 abbruch 1 07:10
+postfach 1 07:10:30 auf
+melden 1 07:10:40 a_flat_2_radiator
 1 07:11 fp:18.5,0,-7,-166,-35 alle danach.png
+postfach 1 07:12 zu
+1 07:13 fp:18.5,0,-7,-166,-35 alle zu.png
 ```
 
 `wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
-und Uhrzeit. Lehnt die Simulation eine Wahl ab, endet die Serie mit Exit-Code 3, der
+und Uhrzeit. `melden` meldet einen Mangel seiner Wohnung (im Beispiel muss der Heizkörper also
+kaputt sein), `postfach` öffnet das Postfach oder schließt es und markiert dabei alles als
+gelesen. Lehnt die Simulation eine Wahl oder Meldung ab, endet die Serie mit Exit-Code 3, der
 Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
 und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
-`spieler`. Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
-Beobachter ohne Fadenkreuz, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im Spiel
+`spieler`. Die Antwort auf `melden` steht in Bildern bis eine Minute Spielzeit danach, die
+Einblendung bei neuer Post bis anderthalb Minuten, so lange wie bei 1×. Andere Meldungen
+(„Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
+Beobachter ohne Fadenkreuz und Postfach, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im Spiel
 sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz vergleichen. Der Morgen des Spielers in neun Bildern:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out bilder/
+```
+
+Bedürfnisse, Postfach, Mangel, Miete und Mahnung in zehn Bildern (`shots/anzeige.txt`, neun
+Spieltage, mit eigenem Szenario; in Lavapipe rund sieben Minuten):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/anzeige.ron \
+  --shots crates/city_view/shots/anzeige.txt --dichte 2 --out bilder/
 ```
 
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
