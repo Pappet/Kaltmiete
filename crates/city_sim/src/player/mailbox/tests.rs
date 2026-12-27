@@ -242,8 +242,8 @@ fn gelesen_bis() {
     assert_eq!(sim.player_unread(), 1, "erst nach dem Lesen gekommen");
 }
 
-/// Nach der Räumung gibt es keinen Spieler mehr, lesen geht trotzdem, und nichts
-/// bleibt liegen.
+/// Nach der Räumung gibt es keinen Spieler mehr, lesen geht trotzdem, und das Lesen
+/// bleibt nicht liegen. Eine Meldung hat keine Wirkung.
 #[test]
 fn lesen_nach_der_raeumung() {
     let (mut sim, _) = with_player(&registry(), &START);
@@ -265,7 +265,8 @@ fn lesen_nach_der_raeumung() {
         "{found:?}"
     );
     // Auch ein Defekt in seiner alten Wohnung betrifft ihn nicht mehr.
-    assert!(sim.fail_object_for_test(object_id("mini", "a_flat_2_stove")));
+    let stove = object_id("mini", "a_flat_2_stove");
+    assert!(sim.fail_object_for_test(stove));
     assert_eq!(sim.player_unread(), 2);
     sim.push_intent(sim.now(), Intent::MarkMessagesRead { up_to: 1 })
         .unwrap();
@@ -275,6 +276,12 @@ fn lesen_nach_der_raeumung() {
     assert_eq!(sim.player_rent(), None);
     // Der nächste Zahltag geht ihn nichts mehr an.
     sim.run_until(SimTime::at(7, 8, 0) + 1, true);
+    assert_eq!(sim.player_messages().len(), 2);
+    // Und melden kann er ihn auch nicht mehr.
+    sim.push_intent(sim.now(), Intent::ReportDefect { object: stove })
+        .unwrap();
+    sim.step();
+    assert_eq!(sim.defects().open_at(stove).unwrap().report, None);
     assert_eq!(sim.player_messages().len(), 2);
 }
 

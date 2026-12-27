@@ -438,12 +438,16 @@ fn mangel_melden() {
     use PlayerEventKind::{DefectReported, ReportRejected};
     let (mut sim, player) = at_noon();
     stand_in(&mut sim, "main_street");
+    sim.step();
+    sim.run_until(sim.now() + 60, true);
     let (radiator, faucet) = (obj("a_flat_2_radiator"), obj("a_flat_2_faucet"));
     let other = obj("a_flat_1_faucet");
     for object in [radiator, other] {
         assert!(sim.fail_object_for_test(object));
     }
     let now = sim.now();
+    let last = |sim: &SimWorld| sim.world().get::<PlayerActivity>(player).unwrap().last;
+    assert!(last(&sim) < now, "seit der Pose keine Eingabe");
     let hash = sim.state_hash();
     for object in [faucet, ObjectId(77), other, radiator, radiator] {
         report_defect(&mut sim, object);
@@ -483,9 +487,36 @@ fn mangel_melden() {
         ]
     );
     assert!(events.iter().all(|e| e.interaction.is_empty()));
-    let activity = sim.world().get::<PlayerActivity>(player).unwrap();
-    assert_eq!(activity.last, now, "Melden zählt als Eingabe");
+    assert_eq!(last(&sim), now, "Melden zählt als Eingabe");
     assert_eq!(sim.inputs().pending_choices, []);
+}
+
+/// Zur Wohnung gehört auch das Bad. Ist ein Mangel behoben und dasselbe Objekt fällt
+/// wieder aus, ist das ein neuer Mangel mit eigener Nachricht und Meldung.
+#[test]
+fn neuer_mangel_im_bad() {
+    let (mut sim, _) = at_noon();
+    let toilet = obj("a_flat_2_toilet");
+    let mut defects = Vec::new();
+    for _ in 0..2 {
+        assert!(sim.fail_object_for_test(toilet));
+        report_defect(&mut sim, toilet);
+        sim.step();
+        let got = kinds(&mut sim);
+        assert!(
+            matches!(got[..], [PlayerEventKind::DefectReported { .. }]),
+            "{got:?}"
+        );
+        let mine = sim.player_defects();
+        assert!(
+            matches!(&mine[..], [d] if d.reported_at.is_some()),
+            "{mine:?}"
+        );
+        defects.push(sim.defects().open_at(toilet).unwrap().id);
+        assert!(sim.set_object_flag(toilet, "broken", false));
+    }
+    assert_ne!(defects[0], defects[1]);
+    assert_eq!(sim.player_messages().len(), 2);
 }
 
 /// Wer im Bett liegt, schläft beim Melden weiter.
