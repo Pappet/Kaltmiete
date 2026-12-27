@@ -317,7 +317,7 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
 - **Losgehen:** Zwischen zwei Aufgaben fehlt die Tätigkeit ein bis zwei Ticks lang. Stünde die Figur
   da schon, müsste das Gehen warten, bis das Stehen eingeblendet ist, und sie rutschte mit stillen
   Beinen los. Deshalb hält sie so lange die letzte Haltung, am Sofa auch, bis der Körper aus dem
-  Polster ist. In LOD 0 rutscht sie so an der Toilette im Mittel 0,19 m statt 0,53 m, höchstens
+  Polster ist. In LOD 0 rutscht sie so an der Toilette im Median 0,19 m statt 0,53 m, höchstens
   0,23 m (24 Gänge in `mini`). Ganz ohne geht es beim Überblenden nicht.
 - **Folgt auf einen Abbruch gleich die nächste Tätigkeit am Platz,** setzt sich die Figur weiter hin,
   wo sie war, oder bleibt sitzen. Auf dem Sofa ist das der Normalfall.
