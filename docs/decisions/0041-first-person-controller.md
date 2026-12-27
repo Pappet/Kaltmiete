@@ -161,8 +161,8 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet
   sie um dessen Faktor schneller, das Schließen bleibt gleich. Ladeneingänge haben
   Schiebetüren. Für abgewiesene Bewohner bleibt sie in LOD 0 zu (#158, Notiz 0037).
-  Gesperrte Türen gibt es nur mit `--locks` oder Taste `K`; der
-  Spieler öffnet sie nicht (Notiz 0043). Bewohner haben keine Kollision, man läuft durch sie hindurch.
+  Gesperrte Türen gibt es in Läufen mit Spieler; er
+  öffnet sie nicht (Notiz 0043). Bewohner haben keine Kollision, man läuft durch sie hindurch.
 - Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
   Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und
   Türblätter halten den Blick auf, auch ein offenes Blatt dort, wo es steht. Für

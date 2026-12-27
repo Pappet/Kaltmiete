@@ -225,8 +225,8 @@ Nachtrag).
 2. **Interaktionen:** starten, abbrechen, Antwort, `PlayerAuto`, Kochen mit Zutat.
 3. **Einkaufen:** Ware nehmen, anstehen, bezahlen, zurückgeben.
 4. **Ansicht:** Spieler anlegen, eigene Kapsel ausblenden, Sperren fest an mit dem
-   Zugang des Agenten, Fadenkreuz mit Gründen. Bis dahin lässt `city_view` das
-   Feld `player` weg und meldet das.
+   Zugang des Agenten, Fadenkreuz mit Gründen. Die ersten drei Punkte stehen im
+   Nachtrag unten, das Fadenkreuz mit Gründen folgt.
 
 ## Vorläufig, Fragen an Peter
 
@@ -304,7 +304,7 @@ Alles liest nur und ist ohne Spieler leer (`city_sim::player`):
 
 `access::visitor_access` ist der Zugang ohne Wohnung, für die Zeit nach einer Räumung.
 Der Bruchbude fehlt nach der Regel der Notunterkunft nichts, solange ihre Möbel heil sind:
-Seine Türen sind dieselben wie bisher mit `household_access`.
+Seine Türen sind dieselben wie vorher in Notiz 0043.
 
 ### Vorläufig, Fragen an Peter
 
@@ -314,6 +314,34 @@ Seine Türen sind dieselben wie bisher mit `household_access`.
     Zufriedenheitswert. Empfehlung: so lassen.
 14. **Darf er in die Tram steigen?** Vorläufig nein, sie brächte ihn nirgends hin.
     Empfehlung: erst mit einem Ziel.
+
+## Nachtrag: Der Spieler in der Ansicht (2026-12-27)
+
+- **Start:** `city_view` ohne Optionen ist das Spiel: Montag 07:00, 1×, zu Fuß in der
+  Bruchbude. `--beobachter` zeigt das Viertel wie bisher, immer ohne Spieler. Ein Szenario
+  entscheidet mit seinem Feld `player`. Die Tabelle steht in `docs/compat.md`.
+- **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
+  `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
+  einer Aufnahme beim Nachspielen denselben Lauf.
+- **Messungen und Aufnahmen laufen ohne Spieler.** Er ändert Geld, Ware und Item-IDs und
+  damit womöglich, wer wann wo ist. Bildraten und Bilder wären nicht mehr mit den alten
+  vergleichbar.
+- **Kein eigener Körper:** `CurrentScene` lässt ihn weg, auch im Beobachter. `city_scene`
+  zeigte ihn am Platz seines Raums statt dort, wo er steht.
+- **Türen:** mit Spieler immer nach seinem Zugang (Notiz 0043).
+- **Beobachter:** `Tab` lässt ihn stehen, seine letzte Pose gilt weiter.
+
+### Vorläufig, Fragen an Peter
+
+15. **Beginnt das Programm ohne Optionen mit dem Spiel?** Vorläufig ja, das alte Verhalten
+    hat `--beobachter`. Empfehlung: so lassen.
+16. **Wie ist der erste Morgen?** Vorläufig laufen die Bedürfnisse seit 0 Uhr, er beginnt
+    also durstig. Empfehlung: so lassen, dann gibt es gleich etwas zu tun. Für einen
+    ausgeruhten Start brauchte das Szenario eigene Startwerte.
+17. **Bleibt der eigene Körper im Beobachter unsichtbar?** Vorläufig ja. Empfehlung: so
+    lassen, bis es eine Figur für ihn gibt.
+18. **Laufen Messung und bestehende Aufnahmeserien ohne Spieler?** Vorläufig ja.
+    Empfehlung: so lassen.
 
 ## Alternativen
 
