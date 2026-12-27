@@ -35,6 +35,7 @@ mod act_text;
 mod agents;
 mod aim;
 mod args;
+mod autopilot;
 mod bridge;
 mod camera;
 mod capture;
@@ -623,6 +624,10 @@ fn main() -> ExitCode {
     if plays {
         app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
             .add_systems(Startup, act_hud::spawn.after(aim::spawn));
+    }
+    if plays {
+        app.add_plugins(autopilot::AutopilotPlugin)
+            .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
     }
     if let Some(figures) = figures {
         app.insert_resource(figures)

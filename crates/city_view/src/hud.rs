@@ -26,6 +26,7 @@ use city_scene::{ValueData, stuck_text, value_lines};
 
 use crate::act::Doing;
 use crate::agents::{Capsules, capsule_shown};
+use crate::autopilot;
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
 use crate::figures::show::Figures;
@@ -98,7 +99,14 @@ pub fn help_text(mode: ViewMode, open: bool, plays: bool) -> String {
         ViewMode::FirstPerson if plays => &ACT_KEYS,
         _ => &[],
     };
-    let rows = [walk, act, rest, &[("H", "Liste schließen")]].concat();
+    let rows = [
+        walk,
+        act,
+        autopilot::key_row(plays),
+        rest,
+        &[("H", "Liste schließen")],
+    ]
+    .concat();
     let rows = rows.iter();
     let rows: Vec<_> = rows.map(|(key, what)| format!("{key:<13}{what}")).collect();
     rows.join("\n")
@@ -123,7 +131,7 @@ pub fn walk_hint(mode: ViewMode, clock: &Clockwork, holds: bool) -> Option<&'sta
 const CLOCK_SIZE: f32 = 22.0;
 const HINT_SIZE: f32 = 16.0;
 /// Abstand des Hinweises vom unteren Rand.
-pub const HINT_BOTTOM: f32 = 230.0;
+pub const HINT_BOTTOM: f32 = 236.0;
 /// Abstand der Felder vom Bildrand.
 pub const MARGIN: f32 = 8.0;
 /// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
@@ -686,7 +694,10 @@ mod tests {
                 ViewMode::Observer => &[],
                 ViewMode::FirstPerson => &ACT_KEYS,
             };
-            let all = key_list(mode).iter().chain(act);
+            let all = key_list(mode)
+                .iter()
+                .chain(act)
+                .chain(autopilot::key_row(true));
             let mut keys: Vec<_> = all.map(|(key, _)| *key).collect();
             assert!(keys.iter().all(|k| k.chars().count() < 12), "{mode:?}");
             for key in ["Tab", "T", "L", "F7", "Leertaste"] {
