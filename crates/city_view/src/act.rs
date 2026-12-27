@@ -269,7 +269,9 @@ fn answers(
     {
         clock.request = Some(TimeScale::X1);
     }
-    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &content.registry) {
+    let registry = &content.registry;
+    let defects = sim.0.player_defects();
+    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &defects, registry) {
         note.show(text, NOTE_SECONDS);
     }
     doing.set_if_neq(now);

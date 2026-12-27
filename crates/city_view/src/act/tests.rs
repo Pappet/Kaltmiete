@@ -326,6 +326,64 @@ fn beginnen_und_abbrechen() {
     assert_eq!(note(&app), "");
 }
 
+/// Eine Mängelmeldung ist keine Wahl: Steht deren Antwort noch aus, wartet er weiter, ob die
+/// Meldung zählt oder nicht. Kommt beides im selben Tick, zählt die Antwort auf die Wahl.
+#[test]
+fn meldung_beantwortet_keine_wahl() {
+    let mut app = town(60.0, MORNING);
+    stand_at(&mut app, "a_flat_2_faucet");
+    let [home, next_door, bed, faucet] = [
+        "a_flat_2_radiator",
+        "a_flat_1_radiator",
+        "a_flat_2_bed",
+        "a_flat_2_faucet",
+    ]
+    .map(|key| object_id("mini", key));
+    for object in [home, next_door] {
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert!(sim.0.fail_object_for_test(object));
+    }
+    let send = |app: &mut App, acts: &[Intent]| {
+        app.world_mut().resource_mut::<Note>().text.clear();
+        app.world_mut().resource_mut::<Doing>().unanswered = true;
+        app.world_mut()
+            .resource_mut::<Clockwork>()
+            .acts
+            .extend(acts.iter().cloned());
+        frames(app, 5);
+    };
+    let waits = |app: &App| {
+        assert!(doing(app).unanswered && doing(app).holds(), "{}", note(app));
+        assert_eq!(task(app), None);
+    };
+    let report = |object| Intent::ReportDefect { object };
+    send(&mut app, &[report(home)]);
+    waits(&app);
+    let deadline = sim(&app).player_defects()[0].deadline.unwrap();
+    let until = city_scene::clock_text(deadline);
+    assert_eq!(
+        note(&app),
+        format!("Mangel gemeldet: Heizkörper\nDie Reparatur wird bis {until} beauftragt")
+    );
+    for (object, want) in [
+        (home, "Geht nicht: schon gemeldet"),
+        (next_door, "Geht nicht: nicht deine Wohnung"),
+        (bed, "Geht nicht: dort ist nichts kaputt"),
+    ] {
+        send(&mut app, &[report(object)]);
+        waits(&app);
+        assert_eq!(note(&app), want);
+    }
+    let drink = Intent::ChooseInteraction {
+        object: faucet,
+        interaction: "faucet.drink".into(),
+    };
+    send(&mut app, &[report(home), drink]);
+    assert!(!doing(&app).unanswered);
+    assert_eq!(task(&app), Some(("faucet.drink", true)));
+    assert_eq!(note(&app), "Geht nicht: schon gemeldet");
+}
+
 /// Wahl rennend im letzten Bild vor der Türschwelle: Er steht noch im Raum und bleibt dort,
 /// und die Interaktion läuft. Ohne die Wahl wäre er im nächsten Bild draußen.
 #[test]

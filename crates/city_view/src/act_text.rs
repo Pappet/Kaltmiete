@@ -8,7 +8,9 @@ use city_core::rules::Condition;
 use city_core::{Money, SimTime};
 use city_sim::components::Needs;
 use city_sim::goods::GoodsError;
-use city_sim::player::{Carried, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
+use city_sim::player::{
+    Carried, PlayerDefect, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask, ReportError,
+};
 use city_sim::{AbortReason, InteractionError};
 
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
@@ -223,14 +225,34 @@ fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
     found.map_or("Interaktion", |i| i.name.as_str())
 }
 
+/// Antwort auf eine Mängelmeldung. `None`: Das Objekt steht nicht mehr unter `defects`.
+fn reported(object: Option<&str>, deadline: Option<SimTime>) -> String {
+    let what = object.map_or(String::new(), |name| format!(": {name}"));
+    let when = deadline.map_or("Einen Termin gibt es nicht".to_owned(), |at| {
+        let at = city_scene::clock_text(at);
+        format!("Die Reparatur wird bis {at} beauftragt")
+    });
+    format!("Mangel gemeldet{what}\n{when}")
+}
+
+/// Warum eine Mängelmeldung nicht zählt.
+fn not_reported(error: ReportError) -> &'static str {
+    match error {
+        ReportError::NoDefect => "dort ist nichts kaputt",
+        ReportError::NotYourHome => "nicht deine Wohnung",
+        ReportError::AlreadyReported => "schon gemeldet",
+    }
+}
+
 /// Meldung zu den Antworten des letzten Ticks, in dem es welche gab. `Started`,
 /// `AwaitingPartners` und `Queued` melden nichts, das zeigt schon die laufende
-/// Interaktion. Antworten auf eine Mängelmeldung gehören ins Postfach. `quit` ist der
-/// Tick des letzten Abbruchs mit der Taste.
+/// Interaktion. `quit` ist der Tick des letzten Abbruchs mit der Taste, `defects` sind die
+/// offenen Mängel seiner Wohnung.
 pub fn note(
     events: &[PlayerEvent],
     quit: Option<SimTime>,
     closed: bool,
+    defects: &[PlayerDefect],
     registry: &Registry,
 ) -> Option<String> {
     let last = events.last()?.at;
@@ -243,9 +265,13 @@ pub fn note(
         let line = match &event.kind {
             PlayerEventKind::Started { .. }
             | PlayerEventKind::AwaitingPartners { .. }
-            | PlayerEventKind::Queued { .. }
-            | PlayerEventKind::DefectReported { .. }
-            | PlayerEventKind::ReportRejected(_) => continue,
+            | PlayerEventKind::Queued { .. } => continue,
+            PlayerEventKind::DefectReported { deadline } => {
+                let defect = defects.iter().find(|d| d.object == event.object);
+                let object = defect.and_then(|d| registry.objects.get(&d.type_id));
+                reported(object.map(|o| o.name.as_str()), *deadline)
+            }
+            PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
             PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
             PlayerEventKind::Finished => format!("Fertig: {name}"),
             PlayerEventKind::Aborted(reason) => {
@@ -313,7 +339,7 @@ pub fn progress(task: &PlayerTask, pace: Pace, registry: &Registry) -> (String, 
         PlayerPhase::AwaitingPartners { .. } => (format!("{name} · wartet auf Bedienung"), None),
         PlayerPhase::Queued { ahead, idle_at } => {
             let mut text = match ahead {
-                0 => "In der Schlange · du bist der Nächste".to_owned(),
+                0 => "In der Schlange · du bist gleich dran".to_owned(),
                 n => format!("In der Schlange · {n} vor dir"),
             };
             // Bei „Max“ gibt es keine Echtzeit, in der noch etwas zu tun wäre.

@@ -224,7 +224,7 @@ fn meldungen() {
     use PlayerEventKind::*;
     let registry = registry();
     let say = |events: &[PlayerEvent], quit: Option<u64>| {
-        let text = note(events, quit.map(SimTime::from_ticks), false, &registry);
+        let text = note(events, quit.map(SimTime::from_ticks), false, &[], &registry);
         if let Some(text) = &text {
             assert_plain(text);
             assert!(text.lines().all(|l| len(l) <= 80), "{text}");
@@ -296,6 +296,71 @@ fn meldungen() {
     assert_eq!(say(&dropped, Some(5)).as_deref(), Some(want));
 }
 
+/// Beide Antworten auf eine Mängelmeldung, auch zusammen mit einer anderen im selben Tick.
+#[test]
+fn antwort_auf_eine_maengelmeldung() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let at = SimTime::from_ticks(5);
+    let radiator = PlayerDefect {
+        object: ObjectId(1),
+        type_id: "radiator".into(),
+        since: at,
+        reported_at: Some(at),
+        deadline: None,
+    };
+    let say = |events: &[PlayerEvent], defects: &[PlayerDefect]| {
+        let text = note(events, None, false, defects, &registry).unwrap();
+        assert_plain(&text);
+        assert!(text.lines().all(|l| len(l) <= 45), "{text}");
+        text
+    };
+    let deadline = Some(SimTime::at(1, 9, 0));
+    let done = event(5, "", DefectReported { deadline });
+    let known = std::slice::from_ref(&radiator);
+    let good = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 09:00 beauftragt";
+    assert_eq!(say(std::slice::from_ref(&done), known), good);
+    assert_eq!(
+        say(&[event(5, "", DefectReported { deadline: None })], known),
+        "Mangel gemeldet: Heizkörper\nEinen Termin gibt es nicht"
+    );
+    // Ein anderes Objekt oder im selben Tick repariert: kein falscher Name.
+    let other = PlayerDefect {
+        object: ObjectId(2),
+        ..radiator.clone()
+    };
+    assert_eq!(
+        say(std::slice::from_ref(&done), &[other]),
+        "Mangel gemeldet\nDie Reparatur wird bis Di 09:00 beauftragt"
+    );
+    let drunk = event(5, "faucet.drink", Finished);
+    let name = &registry.interactions["faucet.drink"].name;
+    assert_eq!(
+        say(&[drunk.clone(), done], known),
+        format!("Fertig: {name}\n{good}")
+    );
+    for (error, want) in [
+        (ReportError::NoDefect, "Geht nicht: dort ist nichts kaputt"),
+        (ReportError::NotYourHome, "Geht nicht: nicht deine Wohnung"),
+        (ReportError::AlreadyReported, "Geht nicht: schon gemeldet"),
+    ] {
+        let no = event(5, "", ReportRejected(error));
+        assert_eq!(say(std::slice::from_ref(&no), known), want);
+        assert_eq!(
+            say(&[drunk.clone(), no], known),
+            format!("Fertig: {name}\n{want}")
+        );
+    }
+    // Jedes Möbel, das kaputtgehen kann, passt in die Zeile.
+    for (type_id, _) in registry.objects.iter() {
+        let defect = PlayerDefect {
+            type_id: type_id.clone(),
+            ..radiator.clone()
+        };
+        say(&[event(5, "", DefectReported { deadline })], &[defect]);
+    }
+}
+
 #[test]
 fn laufende_interaktion() {
     let registry = registry();
@@ -345,7 +410,7 @@ fn laufende_interaktion() {
     };
     let line = |ahead, now, tps| progress(&queue(ahead), at(now, tps), &registry).0;
     assert_eq!(line(2, 0, x1), "In der Schlange · 2 vor dir");
-    let first = "In der Schlange · du bist der Nächste";
+    let first = "In der Schlange · du bist gleich dran";
     assert_eq!(line(0, 600, x1), first, "zehn Sekunden sind noch genug");
     // Echtsekunden nach Tempo, umsehen hilft nur bei 1×.
     let soon = format!("{first}\nPlatz verfällt in 8 s");
