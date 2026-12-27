@@ -70,9 +70,9 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
-`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
-`--info` (siehe unten).
+`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`,
+`--frames N` (Mindestzahl Frames vor der Aufnahme, höchstens 10 000), `--keine-moebel`,
+`--slots`, `--kollider`, `--info` (siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -109,10 +109,10 @@ Bruchbude (Notiz 0050):
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
 | `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm wie die erste Zeile, ohne wie `--beobachter` |
 | `--messen`, `--screenshot`, `--shots` | nein, auch nicht aus dem Szenario | je Szene, Zeile oder Option |
-| `--shots` mit der Zeile `spieler` in der Serie | ja | je Zeile |
+| `--shots` mit der Zeile `spieler` in der Serie | ja, auch mit `--beobachter` | je Zeile |
 
-Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der Bewohner
-verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
+Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der
+Bewohner verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
 
 ```bash
 cargo run --release -p city_view -- --beobachter                                # Di 03:30, 5×
@@ -256,8 +256,9 @@ und Uhrzeit. Lehnt die Simulation eine Wahl ab, endet die Serie mit Exit-Code 3,
 Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
 und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
 `spieler`. Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
-Beobachter ohne Fadenkreuz, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im Spiel
-sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz vergleichen. Der Morgen des Spielers in neun Bildern:
+Beobachter ohne Fadenkreuz, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im
+Spiel sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz vergleichen.
+Der Morgen des Spielers in neun Bildern:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
@@ -333,8 +334,8 @@ beginnt sie, `F` bricht ab.
 - Während einer Interaktion steht der Spieler, umsehen geht. Unten stehen Restzeit und
   Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
-  verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
-  ihn verlässt, verliert Platz und unbezahlte Ware.
+  verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden
+  erlaubt; wer ihn verlässt, verliert Platz und unbezahlte Ware.
 - Oben links stehen Kasse, was er trägt, und fünf Bedürfnisse (vorläufig, bis zum HUD).
 - Was nur Personal darf, steht nicht da.
 
@@ -345,9 +346,9 @@ Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und B
 halten sie trotzdem auf (vorläufig, Notiz 0055).
 
 **Sperren** (Notiz 0043) gelten mit Spieler immer; `--locks` und die Taste `K` gibt es
-nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde Wohnungen und Räume für
-Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“, auch
-wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
+nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
+Wohnungen und Räume für Personal sind zu, Läden nach Öffnungszeit; an der Tür steht
+„Abgeschlossen“, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
 Hinaus geht es immer. Wer beim Ladenschluss in der Tür steht, kommt noch vor und
 zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
 dürfen. Sperren stehen nicht in der Aufnahme und stören das Nachspielen nicht. Ohne
