@@ -31,7 +31,25 @@
 //! (Issue #126); ohne die Zeile und mit `licht tag` gilt das Licht der Uhr. Die
 //! Option `--licht` geht vor.
 //!
-//! Die Aufnahmen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
+//! **Serie mit Spieler** (Notiz 0050): `spieler` steht vor den Zeilen, die ihn brauchen.
+//! Er wohnt dann im Viertel wie im Spiel, und `fp:`-Bilder zeigen Fadenkreuz, Angebot und
+//! Stand seiner Tätigkeit. Vor den Bildern kann er handeln:
+//!
+//! ```text
+//! spieler
+//! # wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion
+//! wahl 1 07:05 15.5,0,-8.5,-135,0 a_flat_2_fridge pantry.take
+//! abbruch 1 07:05:10
+//! ```
+//!
+//! Der Ort einer `wahl` ist der Fuß, wie bei `fp:`. Pose und Wahl gehen als Intents an die
+//! Simulation wie im Spiel; lehnt sie ab, endet die Serie mit dem Grund. Weil die
+//! Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen Tick
+//! vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen Raum
+//! steht als eben noch, bricht ab, was er tat, und nach 900 Ticks ohne neue Pose verfällt
+//! sein Platz in der Schlange.
+//!
+//! Alle Zeilen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
 //! Die Simulation spult headless mit `run_until(…, true)` bis zum Zeitpunkt
 //! vor und steht während der Aufnahme; das Bild hängt nur von Seed, Szenario,
 //! Zeitpunkt und Kamera ab, nicht von der Wanduhr. Mit `lod0` weichen zwei
@@ -43,7 +61,7 @@ use std::path::{Path, PathBuf};
 use city_core::SimTime;
 
 use crate::args::parse_clock;
-use crate::camera::{CamSpec, parse_cam_spec};
+use crate::camera::{CamPoint, CamSpec, parse_cam_spec};
 use crate::daylight::LightMode;
 
 /// Stockwerk-Schnitt einer Aufnahme.
@@ -64,6 +82,43 @@ pub struct ShotLine {
     pub cam: CamSpec,
     pub floor: FloorSpec,
     pub path: PathBuf,
+    /// Was der Spieler seit dem letzten Bild tut, nach Zeit.
+    pub acts: Vec<ActLine>,
+}
+
+/// Eine Zeile `wahl` oder `abbruch`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActLine {
+    pub line: usize,
+    pub at: SimTime,
+    pub what: ActSpec,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ActSpec {
+    Choose {
+        /// Augen und Blick des Spielers dabei.
+        from: CamPoint,
+        /// Schlüssel des Objekts im Viertel.
+        object: String,
+        interaction: String,
+    },
+    Abort,
+}
+
+/// Bild oder Handlung, solange die Zeilen noch in einer Liste stehen.
+enum Entry {
+    Shot(ShotLine),
+    Act(ActLine),
+}
+
+impl Entry {
+    fn at(&self) -> SimTime {
+        match self {
+            Self::Shot(s) => s.at,
+            Self::Act(a) => a.at,
+        }
+    }
 }
 
 /// Eine gelesene Serie.
@@ -75,11 +130,83 @@ pub struct Series {
     pub lod0: Vec<(usize, String)>,
     /// Licht der Serie (Zeile `licht`).
     pub light: Option<LightMode>,
+    /// Mit Spieler (Zeile `spieler`).
+    pub player: bool,
+}
+
+/// Tag ab 1 und Uhrzeit.
+fn parse_time(day: &str, clock: &str) -> Result<SimTime, String> {
+    let day: u64 = day
+        .parse()
+        .ok()
+        .filter(|&d| d >= 1)
+        .ok_or_else(|| format!("Tag ab 1 erwartet, nicht `{day}`"))?;
+    let (h, m, s) = parse_clock(clock)
+        .ok_or_else(|| format!("Uhrzeit HH:MM[:SS] erwartet, nicht `{clock}`"))?;
+    Ok(SimTime::at(day - 1, h, m) + s * SimTime::TICKS_PER_SECOND)
+}
+
+fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
+    match cols {
+        ["wahl", day, clock, from, object, interaction] => {
+            // Ein Kamerapunkt mit Namen ist kein Ort für einen Fuß.
+            let spec = parse_cam_spec(&format!("fp:{from}"))?;
+            let (true, CamSpec::FirstPerson(from)) = (from.contains(','), spec) else {
+                return Err(format!("Ort x,y,z,yaw,pitch erwartet, nicht `{from}`"));
+            };
+            let what = ActSpec::Choose {
+                from,
+                object: (*object).to_owned(),
+                interaction: (*interaction).to_owned(),
+            };
+            Ok((parse_time(day, clock)?, what))
+        }
+        ["abbruch", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Abort)),
+        ["abbruch", ..] => Err("erwartet `abbruch Tag Uhrzeit`".into()),
+        _ => Err("erwartet `wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion`".into()),
+    }
+}
+
+/// Hängt jede Handlung an das nächste Bild. Prüft in Serien mit Spieler, dass keine Zeile
+/// vor dem Tick beginnt, bis zu dem die davor gerechnet hat.
+fn assign_acts(entries: Vec<Entry>, player: bool) -> Result<Vec<ShotLine>, String> {
+    let (mut shots, mut acts) = (Vec::new(), Vec::new());
+    let mut reached = SimTime::ZERO;
+    for entry in entries {
+        // Die Pose eines Blicks geht einen Tick vor dem Bild hinaus, die Antwort auf eine
+        // Handlung kommt mit dem Tick danach.
+        let (line, lead, ends) = match &entry {
+            Entry::Shot(s) => {
+                let eyes = matches!(s.cam, CamSpec::FirstPerson(_));
+                (s.line, u64::from(eyes), s.at)
+            }
+            Entry::Act(a) => (a.line, 0, a.at + 1),
+        };
+        if player && entry.at().ticks() < reached.ticks() + lead {
+            return Err(format!(
+                "Zeile {line}: braucht mindestens eine Sekunde Abstand zur Zeile davor (bei \
+                 `fp:` auch zu 00:00)"
+            ));
+        }
+        reached = ends;
+        match entry {
+            Entry::Act(act) => acts.push(act),
+            Entry::Shot(mut shot) => {
+                shot.acts = std::mem::take(&mut acts);
+                shots.push(shot);
+            }
+        }
+    }
+    match acts.first() {
+        Some(act) => Err(format!("Zeile {}: danach kommt kein Bild mehr", act.line)),
+        None => Ok(shots),
+    }
 }
 
 /// Liest eine Serie; `out` ist das Verzeichnis für relative Dateinamen.
 pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
-    let mut shots = Vec::new();
+    let mut entries = Vec::new();
+    let mut player = false;
     let mut lod0 = Vec::new();
     let mut light = None;
     for (i, raw) in text.lines().enumerate() {
@@ -109,19 +236,27 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
             light = Some(LightMode::parse(mode).map_err(err)?);
             continue;
         }
+        if cols[0] == "spieler" {
+            if cols.len() > 1 || player {
+                return Err(err("`spieler` steht allein und nur einmal".into()));
+            }
+            player = true;
+            continue;
+        }
+        if matches!(cols[0], "wahl" | "abbruch") {
+            if !player {
+                return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
+            }
+            let (at, what) = parse_act(&cols).map_err(err)?;
+            entries.push(Entry::Act(ActLine { line, at, what }));
+            continue;
+        }
         let [day, clock, cam, floor, path] = cols[..] else {
             return Err(err(format!(
                 "erwartet `Tag Uhrzeit Kamera Stockwerk Datei`, nicht `{content}`"
             )));
         };
-        let day: u64 = day
-            .parse()
-            .ok()
-            .filter(|&d| d >= 1)
-            .ok_or_else(|| err(format!("Tag ab 1 erwartet, nicht `{day}`")))?;
-        let (h, m, s) = parse_clock(clock)
-            .ok_or_else(|| err(format!("Uhrzeit HH:MM[:SS] erwartet, nicht `{clock}`")))?;
-        let at = SimTime::at(day - 1, h, m) + s * SimTime::TICKS_PER_SECOND;
+        let at = parse_time(day, clock).map_err(err)?;
         let cam = parse_cam_spec(cam).map_err(err)?;
         let floor = match floor {
             "alle" | "all" => FloorSpec::All,
@@ -138,24 +273,35 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
         if !path.ends_with(".png") {
             return Err(err(format!("Datei muss auf .png enden: `{path}`")));
         }
-        shots.push(ShotLine {
+        entries.push(Entry::Shot(ShotLine {
             line,
             at,
             cam,
             floor,
             path: out.join(path),
-        });
+            acts: Vec::new(),
+        }));
     }
-    if shots.is_empty() {
+    if !entries.iter().any(|e| matches!(e, Entry::Shot(_))) {
         return Err("Serie ohne Aufnahmen".into());
     }
-    shots.sort_by_key(|s| s.at);
+    if let (true, Some((line, _))) = (player, lod0.first()) {
+        // Gehoben wird zur ersten Aufnahme, seine Handlungen lägen davor.
+        return Err(format!("Zeile {line}: `lod0` geht nicht mit `spieler`"));
+    }
+    entries.sort_by_key(Entry::at);
+    let shots = assign_acts(entries, player)?;
     let mut paths: Vec<_> = shots.iter().map(|s| &s.path).collect();
     paths.sort();
     if let Some(w) = paths.windows(2).find(|w| w[0] == w[1]) {
         return Err(format!("Datei doppelt: {}", w[0].display()));
     }
-    Ok(Series { shots, lod0, light })
+    Ok(Series {
+        shots,
+        lod0,
+        light,
+        player,
+    })
 }
 
 #[cfg(test)]
@@ -236,6 +382,111 @@ lod0 Peter_Schwarz # Bäcker
         assert_eq!(series.shots.len(), 1);
         let names = [(1, "Peter_Schwarz".to_owned()), (3, "7".to_owned())];
         assert_eq!(series.lod0, names);
+    }
+
+    /// Bilder und Handlungen stehen in einer Folge nach Zeit, jede Handlung vor dem
+    /// nächsten Bild.
+    #[test]
+    fn handlungen_vor_ihrem_bild() {
+        let text = "\
+spieler
+1 07:05:30 fp:1,0,2,90,-5 alle b.png
+abbruch 1 07:05:20
+1 07:05 fp:1,0,2,90,-5 alle a.png
+wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
+";
+        let series = parse(text, Path::new("")).unwrap();
+        assert!(series.player);
+        let lines: Vec<_> = (series.shots.iter())
+            .map(|s| (s.line, s.acts.iter().map(|a| a.line).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(lines, [(4, vec![]), (2, vec![5, 3])]);
+        let [choice, abort] = &series.shots[1].acts[..] else {
+            unreachable!()
+        };
+        assert_eq!(choice.at, SimTime::at(0, 7, 5));
+        let CamSpec::FirstPerson(from) = series.shots[0].cam else {
+            unreachable!()
+        };
+        let what = ActSpec::Choose {
+            from,
+            object: "a_flat_2_fridge".into(),
+            interaction: "pantry.take".into(),
+        };
+        assert_eq!(choice.what, what);
+        assert_eq!((abort.at, &abort.what), (choice.at + 40, &ActSpec::Abort));
+    }
+
+    #[test]
+    fn handlungen_mit_fehlern() {
+        let shot = "1 08:00 uebersicht alle z.png";
+        let bad = [
+            (
+                "abbruch 1 07:00",
+                "Zeile 1: `abbruch` braucht vorher `spieler`",
+            ),
+            (
+                "abbruch 1 07:00\nspieler",
+                "Zeile 1: `abbruch` braucht vorher",
+            ),
+            ("spieler\nspieler", "Zeile 2: `spieler` steht allein"),
+            ("spieler 1", "Zeile 1: `spieler` steht allein"),
+            ("spieler\nabbruch 1", "Zeile 2: erwartet `abbruch"),
+            (
+                "spieler\nwahl 1 07:00 0,0,0,0,0 herd",
+                "Zeile 2: erwartet `wahl",
+            ),
+            ("spieler\nwahl 1 07:00 0,0 herd stove.cook", "Zeile 2: "),
+            (
+                "spieler\nwahl 1 07:00 uebersicht herd stove.cook",
+                "Zeile 2: ",
+            ),
+            ("spieler\nabbruch 0 07:00", "Zeile 2: Tag ab 1"),
+            (
+                "spieler\nabbruch 1 09:00",
+                "Zeile 2: danach kommt kein Bild",
+            ),
+            ("spieler\nlod0 Peter", "Zeile 2: `lod0` geht nicht"),
+            // Zu dicht: Die Antwort braucht einen Tick, die Pose einen davor.
+            (
+                "spieler\nabbruch 1 07:00\nabbruch 1 07:00",
+                "Zeile 3: braucht mindestens",
+            ),
+            ("spieler\nabbruch 1 08:00", "Zeile 3: braucht mindestens"),
+            (
+                "spieler\n1 00:00 fp:0,0,0,0,0 alle a.png",
+                "Zeile 2: braucht mindestens",
+            ),
+            (
+                "spieler\n1 07:00 fp:0,0,0,0,0 alle a.png\n1 07:00 fp:0,0,0,9,0 alle b.png",
+                "Zeile 3: braucht mindestens",
+            ),
+        ];
+        for (head, want) in bad {
+            let e = parse(&format!("{head}\n{shot}\n"), Path::new("")).unwrap_err();
+            assert!(e.starts_with(want), "{head}: {e}");
+        }
+        let near = "spieler\nabbruch 1 07:00\n1 07:00:01 fp:0,0,0,0,0 alle a.png";
+        parse(near, Path::new("")).unwrap();
+        // Ohne Spieler sind Bilder zur selben Zeit erlaubt wie bisher.
+        let two = "1 00:00 fp:0,0,0,0,0 alle a.png\n1 00:00 fp:0,0,0,9,0 alle b.png";
+        assert!(!parse(two, Path::new("")).unwrap().player);
+    }
+
+    /// Jede mitgelieferte Serie ist lesbar, und nur `spieler` hat einen Spieler.
+    #[test]
+    fn mitgelieferte_serien() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
+        let mut players = Vec::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let series = parse(&text, Path::new("")).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            if series.player {
+                players.push(path.file_stem().unwrap().to_owned());
+            }
+        }
+        assert_eq!(players, ["spieler"]);
     }
 
     #[test]

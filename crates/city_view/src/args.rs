@@ -5,7 +5,7 @@
 //!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
-//!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
+//!           [--size BxH] [--dichte 1|2] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest]
 //!           [--kaesten] [--figuren] [--assets DIR]
@@ -17,7 +17,8 @@
 //! Spielers. `--beobachter` und Szenarien ohne Spieler beginnen am Dienstag um 03:30
 //! bei 5×, kurz bevor die Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5`
 //! 03:46). Messungen und Aufnahmen haben keinen Spieler: Er änderte, wer wann wo ist,
-//! und die Werte und Bilder wären nicht mehr mit den alten vergleichbar. Alle Regeln
+//! und die Werte und Bilder wären nicht mehr mit den alten vergleichbar. Nur eine Serie
+//! mit der Zeile `spieler` (`shots`) hat einen. Alle Regeln
 //! stehen in [`start_of`].
 //!
 //! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
@@ -80,6 +81,9 @@ pub struct Args {
     pub out: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
+    /// Pixel je logischem Pixel ohne Fenster (`--dichte`): Mit 2 ist das Bild doppelt so
+    /// breit und hoch wie `--size`, zeigt aber denselben Ausschnitt und gleich große Schrift.
+    pub density: u32,
     /// 1 oder 4 (Lavapipe kann kein MSAA 8).
     pub msaa: u32,
     pub shadows: bool,
@@ -178,7 +182,7 @@ impl Args {
 /// | dazu `--day`, `--at`, `--tick` | dort, sonst ebenso |
 /// | dazu `--cam`, `--floor`, `--scale` ≠ 1 | im Beobachter, `Tab` führt zum Spieler |
 /// | `--beobachter`, Szenario ohne Spieler | Di 03:30, 5×, Beobachter |
-/// | Messung, Aufnahme | wie dort festgelegt |
+/// | Messung, Aufnahme | wie dort festgelegt, eine Serie mit `spieler` bei 1× |
 ///
 /// `scenario_player`: Das Szenario hat das Feld `player`. Ohne Spieler kommt
 /// [`PlayerChoice::None`] zurück.
@@ -200,7 +204,8 @@ pub fn start_of(args: &Args, scenario_player: bool) -> Args {
     if !out.scale_given {
         out.scale = TimeScale::X1;
     }
-    out.first_person = !out.observe;
+    // Eine Serie stellt den Spieler je Bild selbst hin.
+    out.first_person = !out.observe && !out.captures();
     out
 }
 
@@ -243,6 +248,7 @@ impl Default for Args {
             out: None,
             width: 1280,
             height: 720,
+            density: 1,
             msaa: 4,
             shadows: true,
             frames: 3,
@@ -274,8 +280,8 @@ pub const MAX_MIN_FRAMES: u32 = 10_000;
 pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
-[--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
+[--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--dichte 1|2] [--msaa 1|4] \
+[--no-shadows] [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
 [--x1 20|24|30] [--licht tag|fest] [--kaesten] [--figuren] \
 [--assets DIR]\n\
 city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] \
@@ -333,6 +339,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                             "--msaa erwartet 1 oder 4, nicht `{v}` (MSAA 8 kann Lavapipe nicht)"
                         ));
                     }
+                };
+            }
+            "--dichte" => {
+                let v = value("--dichte")?;
+                out.density = match v.as_str() {
+                    "1" => 1,
+                    "2" => 2,
+                    _ => return Err(format!("--dichte erwartet 1 oder 2, nicht `{v}`")),
                 };
             }
             "--no-shadows" => out.shadows = false,
@@ -511,6 +525,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if out.headless && !out.captures() {
         return Err("--headless braucht --screenshot oder --shots".into());
     }
+    if !out.headless && seen.iter().any(|o| o == "--dichte") {
+        return Err(
+            "--dichte gilt nur mit --headless; im Fenster bestimmt sie der Bildschirm".into(),
+        );
+    }
     out.observe =
         out.cam.is_some() || floor_given || (out.scale_given && out.scale != TimeScale::X1);
     out.player = if observer || out.captures() {
@@ -534,6 +553,37 @@ mod tests {
     /// Wie die Ansicht damit beginnt; `has` = das Szenario hat einen Spieler.
     fn start(args: &[&str], has: bool) -> Args {
         start_of(&p(args).unwrap(), has)
+    }
+
+    /// `--dichte` gibt es nur ohne Fenster, ohne die Option ist sie 1.
+    #[test]
+    fn dichte() {
+        let shot = ["--headless", "--screenshot", "a.png"];
+        let with = |more: &[&str]| p(&[&shot[..], more].concat()).map(|a| a.density);
+        assert_eq!(with(&[]), Ok(1));
+        assert_eq!(with(&["--dichte", "1"]), Ok(1));
+        assert_eq!(with(&["--dichte", "2"]), Ok(2));
+        for bad in ["0", "3", "1.5", "x"] {
+            assert!(with(&["--dichte", bad]).is_err(), "{bad}");
+        }
+        for bad in [
+            &["--dichte", "1"][..],
+            &["--screenshot", "a.png", "--dichte", "2"],
+            &["--messen", "--dichte", "2"],
+        ] {
+            assert!(p(bad).unwrap_err().contains("--dichte"), "{bad:?}");
+        }
+    }
+
+    /// Eine Serie mit Spieler läuft bei 1×; wo er steht, sagt jedes Bild.
+    #[test]
+    fn serie_mit_spieler() {
+        let mut args = p(&["--headless", "--shots", "a.txt"]).unwrap();
+        assert_eq!(args.player, PlayerChoice::None);
+        args.player = PlayerChoice::Game;
+        let args = start_of(&args, true);
+        assert_eq!(args.player, PlayerChoice::Game);
+        assert_eq!((args.scale, args.first_person), (TimeScale::X1, false));
     }
 
     /// `--beobachter` ist der alte Standard, mit und ohne Spieler im Szenario.

@@ -9,7 +9,7 @@
 //! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
 //! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
 //!
-//! Im Beobachter und in Aufnahmen ist beides aus. Bei Pause und Zeitraffer steht
+//! Im Beobachter und in Aufnahmen ohne Spieler ist beides aus. Bei Pause und Zeitraffer steht
 //! der Spieler, der Hinweis folgt trotzdem dem Blick. Während der Spieler etwas tut,
 //! ruht der Hinweis.
 
@@ -162,14 +162,15 @@ const DOT_EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
 const DOT_SIZE: f32 = 8.0;
 
 /// Startup (nach `hud::spawn`): Punkt in der Bildmitte und Hinweis darunter,
-/// beide verborgen. Aufnahmen bekommen keine.
+/// beide verborgen. Aufnahmen bekommen sie nur mit Spieler.
 pub fn spawn(
     mut commands: Commands,
     root: Res<HudRoot>,
     labels: Res<Labels>,
     clock: Res<Clockwork>,
+    doing: Option<Res<Doing>>,
 ) {
-    if clock.held {
+    if clock.held && doing.is_none() {
         return;
     }
     let row = |top: Val, margin: f32| Node {

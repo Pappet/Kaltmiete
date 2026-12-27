@@ -2,11 +2,12 @@
 
 use super::*;
 use crate::act::ActPlugin;
-use crate::aim::{Aim, AimPlugin, AimedObject};
+use crate::aim::{Aim, AimPlugin, AimedObject, Crosshair};
 use crate::doors::tests::{drawn_app, player_app_with};
 use crate::furniture::Furniture;
 use crate::player::tests::{frames, key, tap};
 use crate::player::{EYE_HEIGHT, Player};
+use bevy::ecs::system::RunSystemOnce;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
 use city_sim::object_id;
@@ -195,7 +196,8 @@ fn zeile_unter_der_uhr() {
     assert_eq!(text::<NoteText>(&mut app), act_text::EVICTED);
 }
 
-/// Ohne Spieler bleibt es beim Namen, und in Aufnahmen entsteht kein Knoten.
+/// Ohne Spieler bleibt es beim Namen, und in Aufnahmen entsteht nicht einmal das
+/// Fadenkreuz. Eine Aufnahme mit Spieler hat alle Knoten.
 #[test]
 fn ohne_spieler_nur_der_name() {
     let mut app = drawn_app();
@@ -208,11 +210,21 @@ fn ohne_spieler_nur_der_name() {
     let mut spans = app.world_mut().query::<&OfferLine>();
     assert_eq!(spans.iter(app.world()).count(), 0);
 
+    let dots = |app: &mut App| {
+        let mut dots = app.world_mut().query::<&Crosshair>();
+        dots.iter(app.world()).count()
+    };
+    assert_eq!(dots(&mut app), 1);
+    app.world_mut().resource_mut::<Clockwork>().held = true;
+    app.world_mut().run_system_once(aim::spawn).unwrap();
+    assert_eq!(dots(&mut app), 1, "Aufnahme ohne Spieler");
+
     let mut held = player_app_with(|app| {
         app.world_mut().resource_mut::<Clockwork>().held = true;
         app.add_plugins((ActPlugin, ActHudPlugin))
             .add_systems(Startup, spawn.after(aim::spawn));
     });
+    assert_eq!(dots(&mut held), 1, "Aufnahme mit Spieler");
     let mut boxes = held.world_mut().query::<&ProgressBox>();
-    assert_eq!(boxes.iter(held.world()).count(), 0);
+    assert_eq!(boxes.iter(held.world()).count(), 1);
 }

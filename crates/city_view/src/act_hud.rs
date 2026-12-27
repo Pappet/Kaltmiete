@@ -71,18 +71,14 @@ impl Plugin for ActHudPlugin {
     }
 }
 
-/// Startup (nach `aim::spawn`): alle Knoten, anfangs verborgen. Aufnahmen bekommen keine.
+/// Startup (nach `aim::spawn`): alle Knoten, anfangs verborgen.
 pub fn spawn(
     mut commands: Commands,
     root: Res<HudRoot>,
     labels: Res<Labels>,
-    clock: Res<Clockwork>,
     hint: Query<Entity, With<AimHint>>,
     clock_text: Query<&ChildOf, With<ClockText>>,
 ) {
-    if clock.held {
-        return;
-    }
     let font = |size: f32| TextFont {
         font: labels.font.clone().into(),
         font_size: FontSize::Px(size),
