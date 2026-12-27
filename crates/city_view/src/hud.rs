@@ -24,6 +24,7 @@ use city_core::{SimTime, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
 use city_scene::{ValueData, stuck_text, value_lines};
 
+use crate::act::Doing;
 use crate::agents::{Capsules, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
@@ -74,9 +75,17 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
     }
 }
 
+/// Tasten zu Fuß, die nur mit einem Spieler im Viertel etwas tun.
+pub const ACT_KEYS: [(&str, &str); 3] = [
+    ("E", "Gewähltes beginnen"),
+    ("Q", "nächste Zeile wählen"),
+    ("F", "abbrechen, Ware zurücklegen"),
+];
+
 /// Text unten links: zu nur das Nötigste, offen die ganze Liste. Das Spiel beginnt
-/// im Dunkeln, darum steht das Arbeitslicht auch in der kurzen Zeile.
-pub fn help_text(mode: ViewMode, open: bool) -> String {
+/// im Dunkeln, darum steht das Arbeitslicht auch in der kurzen Zeile. `plays`: Es gibt einen
+/// Spieler.
+pub fn help_text(mode: ViewMode, open: bool, plays: bool) -> String {
     if !open {
         return match mode {
             ViewMode::Observer => "H Tasten · Tab zu Fuß · T Licht",
@@ -84,17 +93,26 @@ pub fn help_text(mode: ViewMode, open: bool) -> String {
         }
         .to_owned();
     }
-    let rows = key_list(mode).iter().chain(&[("H", "Liste schließen")]);
+    let (walk, rest) = key_list(mode).split_at(2);
+    let act: &[_] = match mode {
+        ViewMode::FirstPerson if plays => &ACT_KEYS,
+        _ => &[],
+    };
+    let rows = [walk, act, rest, &[("H", "Liste schließen")]].concat();
+    let rows = rows.iter();
     let rows: Vec<_> = rows.map(|(key, what)| format!("{key:<13}{what}")).collect();
     rows.join("\n")
 }
 
-/// Hinweis in First-Person, solange der Spieler nicht gehen kann.
-pub fn walk_hint(mode: ViewMode, clock: &Clockwork) -> Option<&'static str> {
+/// Hinweis in First-Person, solange der Spieler wegen des Takts nicht gehen kann.
+/// `holds`: Eine Interaktion hält ihn, dann ändern auch die Gehtasten das Tempo nicht.
+pub fn walk_hint(mode: ViewMode, clock: &Clockwork, holds: bool) -> Option<&'static str> {
     if mode == ViewMode::Observer {
         None
     } else if clock.paused {
         Some("Pause – Leertaste")
+    } else if clock.scale != TimeScale::X1 && holds {
+        Some("Zeitraffer – Taste 1 geht auf 1×")
     } else if clock.scale != TimeScale::X1 {
         Some("Zeitraffer – WASD geht wieder bei 1×")
     } else {
@@ -105,7 +123,7 @@ pub fn walk_hint(mode: ViewMode, clock: &Clockwork) -> Option<&'static str> {
 const CLOCK_SIZE: f32 = 22.0;
 const HINT_SIZE: f32 = 16.0;
 /// Abstand des Hinweises vom unteren Rand.
-const HINT_BOTTOM: f32 = 230.0;
+pub const HINT_BOTTOM: f32 = 230.0;
 /// Abstand der Felder vom Bildrand.
 pub const MARGIN: f32 = 8.0;
 /// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
@@ -131,6 +149,10 @@ pub struct Labels {
 /// Beschriftung einer Kapsel.
 #[derive(Component)]
 pub struct AgentLabel;
+
+/// Spalte oben links mit Uhr und Tempo; `act_hud` hängt die Zeilen des Spielers an.
+#[derive(Component)]
+pub struct StatusColumn;
 
 #[derive(Component)]
 struct ClockText;
@@ -265,12 +287,15 @@ pub fn spawn(
         )
     };
     commands
-        .spawn(panel(Node {
-            left: px(MARGIN),
-            top: px(MARGIN),
-            flex_direction: FlexDirection::Column,
-            ..default()
-        }))
+        .spawn((
+            StatusColumn,
+            panel(Node {
+                left: px(MARGIN),
+                top: px(MARGIN),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            }),
+        ))
         .with_children(|status| {
             status.spawn((ClockText, text(CLOCK_SIZE, Color::WHITE)));
             status.spawn((StateText, text(LABEL_SIZE, soft)));
@@ -348,15 +373,16 @@ fn update_help(
     mode: Res<ViewMode>,
     panels: Res<Panels>,
     clock: Res<Clockwork>,
+    doing: Option<Res<Doing>>,
     mut help: Query<&mut Text, (With<HelpText>, Without<HintText>)>,
     mut hint: Query<(&mut Text, &mut Visibility), With<HintText>>,
 ) {
     if mode.is_changed() || panels.is_changed() {
         for mut text in &mut help {
-            text.0 = help_text(*mode, panels.help);
+            text.0 = help_text(*mode, panels.help, doing.is_some());
         }
     }
-    let now = walk_hint(*mode, &clock);
+    let now = walk_hint(*mode, &clock, doing.is_some_and(|d| d.holds()));
     for (mut text, mut vis) in &mut hint {
         if let Some(now) = now {
             if text.0 != now {
@@ -661,7 +687,12 @@ mod tests {
     #[test]
     fn key_list_fits() {
         for mode in [ViewMode::Observer, ViewMode::FirstPerson] {
-            let mut keys: Vec<_> = key_list(mode).iter().map(|(key, _)| *key).collect();
+            let act: &[_] = match mode {
+                ViewMode::Observer => &[],
+                ViewMode::FirstPerson => &ACT_KEYS,
+            };
+            let all = key_list(mode).iter().chain(act);
+            let mut keys: Vec<_> = all.map(|(key, _)| *key).collect();
             assert!(keys.iter().all(|k| k.chars().count() < 12), "{mode:?}");
             for key in ["Tab", "T", "L", "F7", "Leertaste"] {
                 assert!(keys.contains(&key), "{mode:?}: {key}");
@@ -670,7 +701,7 @@ mod tests {
             keys.sort_unstable();
             keys.dedup();
             assert_eq!(keys.len(), n, "{mode:?}");
-            let open = help_text(mode, true);
+            let open = help_text(mode, true, true);
             assert_eq!(open.lines().count(), n + 1);
             let width = text_width(&open, LABEL_SIZE) + 16.0;
             assert!(width <= HELP_WIDTH, "{mode:?}: {width} px");
@@ -680,24 +711,38 @@ mod tests {
                 assert!(MARGIN + height <= HINT_BOTTOM, "{height} px");
             }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
-            assert!(help_text(mode, false).ends_with(" T Licht"), "{mode:?}");
+            assert!(
+                help_text(mode, false, true).ends_with(" T Licht"),
+                "{mode:?}"
+            );
         }
         // `F` folgt nur im Beobachter.
-        assert!(help_text(ViewMode::Observer, true).contains("folgen"));
-        assert!(!help_text(ViewMode::FirstPerson, true).contains("folgen"));
+        assert!(help_text(ViewMode::Observer, true, false).contains("folgen"));
+        assert!(!help_text(ViewMode::FirstPerson, true, false).contains("folgen"));
+        // Beginnen und Abbrechen gibt es nur zu Fuß und mit Spieler.
+        for (mode, plays) in [
+            (ViewMode::Observer, true),
+            (ViewMode::FirstPerson, false),
+            (ViewMode::FirstPerson, true),
+        ] {
+            let want = plays && mode == ViewMode::FirstPerson;
+            assert_eq!(help_text(mode, true, plays).contains("beginnen"), want);
+        }
     }
 
     #[test]
     fn hint_tells_why_the_player_stands() {
         let mut clock = Clockwork::new(TimeScale::X20);
-        assert_eq!(walk_hint(ViewMode::Observer, &clock), None);
-        let hint = walk_hint(ViewMode::FirstPerson, &clock);
+        assert_eq!(walk_hint(ViewMode::Observer, &clock, false), None);
+        let hint = walk_hint(ViewMode::FirstPerson, &clock, false);
         assert!(hint.unwrap().starts_with("Zeitraffer"));
+        let hint = walk_hint(ViewMode::FirstPerson, &clock, true).unwrap();
+        assert!(hint.contains("Taste 1") && !hint.contains("WASD"), "{hint}");
         clock.paused = true;
-        let hint = walk_hint(ViewMode::FirstPerson, &clock);
+        let hint = walk_hint(ViewMode::FirstPerson, &clock, false);
         assert!(hint.unwrap().starts_with("Pause"));
         clock = Clockwork::new(TimeScale::X1);
-        assert_eq!(walk_hint(ViewMode::FirstPerson, &clock), None);
+        assert_eq!(walk_hint(ViewMode::FirstPerson, &clock, false), None);
     }
 
     fn cut(floor: Option<i8>) -> ViewCut {
@@ -913,13 +958,19 @@ mod tests {
         };
         frames(&mut app, 40);
         assert_eq!(values(&mut app), None);
-        assert_eq!(help(&mut app), help_text(ViewMode::Observer, false));
+        assert_eq!(help(&mut app), help_text(ViewMode::Observer, false, false));
         tap(&mut app, KeyCode::KeyH);
-        assert_eq!(help(&mut app), help_text(ViewMode::Observer, true));
+        assert_eq!(help(&mut app), help_text(ViewMode::Observer, true, false));
         tap(&mut app, KeyCode::Tab);
-        assert_eq!(help(&mut app), help_text(ViewMode::FirstPerson, true));
+        assert_eq!(
+            help(&mut app),
+            help_text(ViewMode::FirstPerson, true, false)
+        );
         tap(&mut app, KeyCode::KeyH);
-        assert_eq!(help(&mut app), help_text(ViewMode::FirstPerson, false));
+        assert_eq!(
+            help(&mut app),
+            help_text(ViewMode::FirstPerson, false, false)
+        );
         tap(&mut app, KeyCode::F7);
         let fps = "FPS 60 · 1-%-Tief 60";
         let open = values(&mut app).unwrap();

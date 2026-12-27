@@ -12,7 +12,8 @@
 //! Ohne Optionen wohnt der Spieler in der Bruchbude und beginnt dort zu Fuß
 //! ([`player`], Notiz 0050); `--beobachter` zeigt das Viertel ohne Spieler. Welcher
 //! Aufruf wie beginnt, steht in [`args::start_of`]. `Tab` wechselt zwischen First-Person
-//! und Beobachter. In First-Person nennt ein Fadenkreuz das Möbel im Blick ([`aim`]).
+//! und Beobachter. In First-Person nennt ein Fadenkreuz das Möbel im Blick ([`aim`]), und
+//! der Spieler wählt mit Tasten, was er damit tut ([`act`]).
 //! Türen öffnen vor jedem, der kommt ([`doors`]); fremde Wohnungen und geschlossene
 //! Läden sperren den Spieler aus ([`locks`]). Wer unter der Maus oder im Fadenkreuz
 //! steht, den beschreibt ein Feld ([`inspect`]).
@@ -28,6 +29,9 @@
 //! Stelle Figuren ([`figures`]).
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
+mod act;
+mod act_hud;
+mod act_text;
 mod agents;
 mod aim;
 mod args;
@@ -514,6 +518,7 @@ fn main() -> ExitCode {
         app.add_plugins(plugin);
     }
     let light = series.as_ref().and_then(|s| s.light);
+    let plays = args.player != PlayerChoice::None;
     app.insert_resource(daylight::LightMode::at_start(args.light, light))
         .insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
@@ -526,7 +531,7 @@ fn main() -> ExitCode {
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
         .insert_resource(models)
-        .insert_resource(locks::Locks::new(args.player != PlayerChoice::None))
+        .insert_resource(locks::Locks::new(plays))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
@@ -574,8 +579,12 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Nur bei Bedarf: Schon das leerlaufende Plugin änderte einzelne Pixel an
+    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin änderte einzelne Pixel an
     // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    if plays {
+        app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
+            .add_systems(Startup, act_hud::spawn.after(aim::spawn));
+    }
     if let Some(figures) = figures {
         app.insert_resource(figures)
             .add_plugins(figures::show::FiguresPlugin);

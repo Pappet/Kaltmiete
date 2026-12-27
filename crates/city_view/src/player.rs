@@ -24,6 +24,8 @@
 //! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
 //! geht immer.
 //!
+//! **Während einer Interaktion** steht er auch, umsehen geht (`act::Doing`).
+//!
 //! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
 //! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038).
 
@@ -38,6 +40,7 @@ use city_physics::prelude::walk::{
 };
 use city_physics::prelude::*;
 
+use crate::act::Doing;
 use crate::args::PlayerChoice;
 use crate::bridge::Clockwork;
 use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
@@ -145,6 +148,25 @@ impl Player {
             captured: false,
             saved: None,
         }
+    }
+
+    /// Fuß, wie ihn das Bild zeigt: `overstep` nach dem vorletzten Schritt.
+    fn shown_foot(&self, overstep: f32) -> Vec3 {
+        // Nicht `lerp`: Das rundet auch im Stand und ließe die Pose zittern.
+        self.prev + (self.walk.foot - self.prev) * overstep
+    }
+
+    /// Hält ihn auf der Stelle an, genau dort, wo das Bild ihn zeigt und die letzte Pose
+    /// ihn meldet. Am Fuß des letzten Schritts wäre er bis zu 6 cm weiter, vielleicht
+    /// schon im nächsten Raum. Wer fällt, fällt weiter.
+    pub fn halt(&mut self, overstep: f32) {
+        let foot = self.shown_foot(overstep);
+        (self.walk.foot, self.prev) = (foot, foot);
+        self.walk.velocity = match self.walk.ground {
+            Some(_) => Vec3::ZERO,
+            None => Vec3::Y * self.walk.velocity.y,
+        };
+        self.input = WalkInput::default();
     }
 }
 
@@ -349,15 +371,17 @@ fn look(
 const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
 
 /// Tasten zu Wunschrichtung. Steht der Takt oder läuft er schneller als 1×,
-/// steht auch der Spieler; er fällt aber zu Ende.
-fn input(
+/// steht auch der Spieler; er fällt aber zu Ende. Während einer Interaktion wirkt
+/// keine Gehtaste, auch nicht auf das Tempo.
+pub fn input(
     keys: Res<ButtonInput<KeyCode>>,
+    doing: Option<Res<Doing>>,
     mut clock: ResMut<Clockwork>,
     mut player: ResMut<Player>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     player.input = WalkInput::default();
-    if window.is_some_and(|w| !w.focused) {
+    if window.is_some_and(|w| !w.focused) || doing.is_some_and(|d| d.holds()) {
         return;
     }
     if clock.scale != TimeScale::X1 {
@@ -430,9 +454,7 @@ fn camera(
     mut pose: ResMut<OutgoingPose>,
     mut cam: Single<&mut Transform, With<FlyCam>>,
 ) {
-    // Nicht `lerp`: Das rundet auch im Stand und ließe die Pose zittern.
-    let way = player.walk.foot - player.prev;
-    let foot = player.prev + way * time.overstep_fraction();
+    let foot = player.shown_foot(time.overstep_fraction());
     let view = CamPoint {
         pos: foot + Vec3::Y * EYE_HEIGHT,
         yaw_deg: player.yaw,

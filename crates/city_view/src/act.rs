@@ -1,0 +1,322 @@
+//! Der Spieler handelt (Issue #164, Notiz 0050): Was am Möbel im Fadenkreuz geht, was er
+//! davon wählt und was er gerade tut.
+//!
+//! `E` beginnt, `Q` wählt die nächste Zeile, `F` bricht ab, alle nur zu Fuß. Die Ansicht
+//! entscheidet nichts: Angebot und Sperrgründe kommen aus `SimWorld::player_options`, der
+//! laufende Stand aus `player_task`, Antworten aus den `PlayerEvent`s. Wahl und Abbruch
+//! gehen als Wunsch an den Takt ([`Clockwork::acts`]).
+//!
+//! **Ablauf je Bild**
+//!
+//! | Zeitpunkt | System |
+//! | --- | --- |
+//! | vor den festen Schritten, vor `player::input` | [`keys`] |
+//! | `BridgeSet::Tick` | der Takt sendet Pose und Wunsch |
+//! | danach, vor der Szene | [`answers`] |
+//! | nach `aim` | [`offer`] |
+//! | danach | Anzeige (`act_hud`) |
+//!
+//! [`keys`] gilt dem Angebot und dem Ort des letzten Bilds, denn das war zu sehen. Er steht
+//! ab dem Tastendruck: Liefe er bis zur Antwort weiter, bräche an einer Türschwelle ab, was
+//! er eben begonnen hat.
+//!
+//! Das Plugin gehört nur in Läufe mit Spieler.
+
+use bevy::app::RunFixedMainLoop;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use city_content::{AccessContext, AccessPurpose, DistrictLayout};
+use city_core::{Intent, ObjectId, PlaceId, SimTime, TimeScale};
+use city_sim::player::{PlayerEventKind, PlayerPhase, PlayerTask};
+use city_sim::{InteractionError, SimWorld};
+
+use crate::act_text::{self, Row};
+use crate::aim::{self, AimedObject};
+use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::player::{self, Player, ViewMode, first_person, toggle};
+
+/// So lange steht eine Meldung (Echtsekunden).
+const NOTE_SECONDS: f32 = 4.0;
+/// So lange steht die Meldung zur Räumung.
+const EVICTED_SECONDS: f32 = 12.0;
+
+/// Was der Spieler tut.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Doing {
+    /// Laufende Interaktion, wie die Simulation sie nennt.
+    pub task: Option<PlayerTask>,
+    /// Er hat gewählt, die Antwort steht aus.
+    unanswered: bool,
+    /// Tick, für den er zuletzt abgebrochen hat.
+    quit: Option<SimTime>,
+    /// Es gab ihn in diesem Lauf.
+    lived: bool,
+}
+
+impl Doing {
+    fn queued(&self) -> bool {
+        let phase = self.task.as_ref().map(|t| t.phase);
+        matches!(phase, Some(PlayerPhase::Queued { .. }))
+    }
+
+    /// Etwas ist im Gang, auch das Anstehen. Neues beginnt er dann nicht.
+    pub fn busy(&self) -> bool {
+        self.unanswered || self.task.is_some()
+    }
+
+    /// Er steht still, ab dem Tastendruck. In der Schlange darf er gehen.
+    pub fn holds(&self) -> bool {
+        self.unanswered || (self.task.is_some() && !self.queued())
+    }
+}
+
+/// Was am Möbel im Fadenkreuz geht.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Offer {
+    object: Option<ObjectId>,
+    pub rows: Vec<Row>,
+    /// Gewählte Interaktion. Eine ID, denn die Zeilen wechseln.
+    selected: Option<String>,
+    /// Mit `Q` gewählt. Sonst folgt die Auswahl dem, was geht.
+    picked: bool,
+    /// Den Raum des Möbels sperrt nur die Uhrzeit.
+    closed: bool,
+}
+
+impl Offer {
+    pub fn selected(&self) -> Option<usize> {
+        let id = self.selected.as_ref()?;
+        self.rows.iter().position(|r| r.id == *id)
+    }
+
+    /// Setzt Ziel und Zeilen. Die Auswahl steht auf der ersten Zeile, die geht, sonst auf
+    /// der ersten; was mit `Q` gewählt ist, bleibt bis zum nächsten Ziel.
+    fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
+        if object != self.object {
+            (self.selected, self.picked) = (None, false);
+        }
+        (self.object, self.rows, self.closed) = (object, rows, closed);
+        let kept = self.selected().map(|i| &self.rows[i]);
+        if kept.is_none_or(|r| !self.picked && r.blocked.is_some()) {
+            let free = self.rows.iter().find(|r| r.blocked.is_none());
+            let first = free.or(kept).or(self.rows.first());
+            self.selected = first.map(|r| r.id.clone());
+        }
+    }
+
+    /// Nächste Zeile, nach der letzten die erste.
+    fn next(&mut self) {
+        if let Some(i) = self.selected() {
+            let row = &self.rows[(i + 1) % self.rows.len()];
+            (self.selected, self.picked) = (Some(row.id.clone()), true);
+        }
+    }
+}
+
+/// Letzte Meldung.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Note {
+    /// Leer, wenn keine steht.
+    pub text: String,
+    left: f32,
+}
+
+impl Note {
+    fn show(&mut self, text: String, seconds: f32) {
+        (self.text, self.left) = (text, seconds);
+    }
+}
+
+pub struct ActPlugin;
+
+impl Plugin for ActPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Doing>()
+            .init_resource::<Offer>()
+            .init_resource::<Note>()
+            .add_systems(
+                RunFixedMainLoop,
+                keys.run_if(first_person)
+                    .after(toggle)
+                    .before(player::input)
+                    .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            )
+            .add_systems(
+                Update,
+                (
+                    (fade, answers)
+                        .chain()
+                        .after(BridgeSet::Tick)
+                        .before(BridgeSet::Scene),
+                    offer.after(aim::aim),
+                ),
+            );
+    }
+}
+
+/// Trägt er unbezahlte Ware? Die legt `F` auch ohne laufende Interaktion zurück.
+fn carries_unpaid(sim: &SimWorld) -> bool {
+    sim.player_carried().iter().any(|c| c.unpaid)
+}
+
+/// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
+#[allow(clippy::too_many_arguments)]
+fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    fixed: Res<Time<Fixed>>,
+    sim: Res<Sim>,
+    mut clock: ResMut<Clockwork>,
+    mut offer: ResMut<Offer>,
+    mut doing: ResMut<Doing>,
+    mut note: ResMut<Note>,
+    mut player: ResMut<Player>,
+) {
+    if window.is_some_and(|w| !w.focused) {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyQ) && !doing.busy() {
+        offer.next();
+    }
+    if clock.paused || clock.held {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyE)
+        && !doing.busy()
+        && let (Some(object), Some(i)) = (offer.object, offer.selected())
+    {
+        let row = &offer.rows[i];
+        if let Some(why) = &row.blocked {
+            note.show(act_text::refused(why), NOTE_SECONDS);
+        } else {
+            clock.acts.push(Intent::ChooseInteraction {
+                object,
+                interaction: row.id.clone(),
+            });
+            doing.unanswered = true;
+            // Der Überstand ist noch der des letzten Bilds.
+            player.halt(fixed.overstep_fraction());
+        }
+    }
+    if keys.just_pressed(KeyCode::KeyF) && (doing.busy() || carries_unpaid(&sim.0)) {
+        clock.acts.push(Intent::AbortInteraction);
+        doing.quit = Some(sim.0.now());
+    }
+}
+
+/// Zeit der Meldung.
+fn fade(time: Res<Time<Real>>, mut note: ResMut<Note>) {
+    if note.text.is_empty() {
+        return;
+    }
+    note.left -= time.delta_secs();
+    if note.left <= 0.0 {
+        *note = Note::default();
+    }
+}
+
+/// Holt die Antworten der Simulation und den Stand der laufenden Interaktion.
+#[allow(clippy::too_many_arguments)]
+fn answers(
+    mode: Res<ViewMode>,
+    content: Res<Content>,
+    fixed: Res<Time<Fixed>>,
+    offer: Res<Offer>,
+    mut sim: ResMut<Sim>,
+    mut clock: ResMut<Clockwork>,
+    mut doing: ResMut<Doing>,
+    mut note: ResMut<Note>,
+    mut player: ResMut<Player>,
+) {
+    let events = sim.0.drain_player_events();
+    if sim.0.player().is_none() {
+        if doing.lived {
+            note.show(act_text::EVICTED.to_owned(), EVICTED_SECONDS);
+        }
+        // Auch „unbeantwortet“: Es kommt keine Antwort mehr.
+        doing.set_if_neq(Doing::default());
+        return;
+    }
+    let before = doing.clone();
+    let mut now = Doing {
+        task: sim.0.player_task(),
+        lived: true,
+        ..before.clone()
+    };
+    // Die erste Antwort kann auch ein Abbruch sein: Wer im selben Tick ansteht und
+    // abbricht, hört nur davon.
+    let answered = |k: &PlayerEventKind| !matches!(k, PlayerEventKind::GoodsReturned { .. });
+    if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
+        now.unanswered = false;
+    }
+    if now.holds() && !before.holds() {
+        // In der Schlange im Gehen drangekommen.
+        player.halt(fixed.overstep_fraction());
+    }
+    // Über 1× geht keine Pose hinaus, und der Platz verfiele nach wenigen Sekunden.
+    if now.queued()
+        && !before.queued()
+        && *mode == ViewMode::FirstPerson
+        && clock.scale != TimeScale::X1
+    {
+        clock.request = Some(TimeScale::X1);
+    }
+    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &content.registry) {
+        note.show(text, NOTE_SECONDS);
+    }
+    doing.set_if_neq(now);
+}
+
+/// Sperrt den Raum nur die Uhrzeit? Gefragt ist wie beim Beginnen: Neues tun.
+fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId) -> bool {
+    sim.player_access().is_some_and(|access| {
+        let now = AccessContext {
+            purpose: AccessPurpose::Activity,
+            ..access
+        };
+        let anytime = AccessContext {
+            time: None,
+            ..now.clone()
+        };
+        !plan.can_enter(place, &now) && plan.can_enter(place, &anytime)
+    })
+}
+
+/// Fragt die Simulation, was am Möbel im Fadenkreuz geht. Was nur Personal darf, fehlt.
+pub fn offer(
+    aimed: Res<AimedObject>,
+    sim: Res<Sim>,
+    clock: Res<Clockwork>,
+    content: Res<Content>,
+    mut offer: ResMut<Offer>,
+) {
+    let mut next = offer.clone();
+    let found = aimed.0.zip(content.plan());
+    if let Some((aimed, (_, plan))) = found {
+        let closed = shut_by_time(&sim.0, plan, aimed.place);
+        let options = sim.0.player_options(aimed.object).into_iter();
+        let rows = options.filter(|o| !o.staff_only).map(|o| {
+            let known = content.registry.interactions.get(&o.interaction);
+            // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
+            // rollt er noch aus. Mit der Wahl geht seine Pose hinaus, dann entscheidet sie.
+            let stale = clock.scale != TimeScale::X1;
+            let blocked = o
+                .blocked
+                .filter(|e| !(stale && *e == InteractionError::OutOfReach));
+            Row {
+                name: known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                id: o.interaction,
+                price: o.price,
+                ticks: o.ticks,
+                blocked: blocked.map(|e| act_text::blocked(&e, closed)),
+            }
+        });
+        next.set(Some(aimed.object), rows.collect(), closed);
+    } else {
+        next.set(None, Vec::new(), false);
+    }
+    offer.set_if_neq(next);
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

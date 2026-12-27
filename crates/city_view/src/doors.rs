@@ -868,16 +868,21 @@ pub(crate) mod tests {
     /// Das Viertel mit Bild und Fadenkreuz: `setup` aus `main.rs`, HUD und
     /// Fadenkreuz wie beim Start, ohne Fenster und ohne zu zeichnen.
     pub(crate) fn drawn_app() -> App {
-        drawn(false)
+        drawn(false, |_| {})
     }
 
     /// Wie [`drawn_app`], mit einem Spieler im Viertel und seinen Sperren. Er steht noch
     /// im Treppenhaus.
     pub(crate) fn player_app() -> App {
-        drawn(true)
+        player_app_with(|_| {})
     }
 
-    fn drawn(player: bool) -> App {
+    /// Wie [`player_app`]; `more` ergänzt die App vor dem ersten Frame.
+    pub(crate) fn player_app_with(more: impl FnOnce(&mut App)) -> App {
+        drawn(true, more)
+    }
+
+    fn drawn(player: bool, more: impl FnOnce(&mut App)) -> App {
         view_app_with(60.0, false, false, |app| {
             if player {
                 let start = city_content::PlayerStartDef::default();
@@ -902,6 +907,7 @@ pub(crate) mod tests {
                     Startup,
                     (crate::setup, crate::hud::spawn, crate::aim::spawn).chain(),
                 );
+            more(app);
         })
     }
 
