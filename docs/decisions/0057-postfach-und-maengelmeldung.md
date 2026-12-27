@@ -73,8 +73,10 @@ Ohne Meldung gibt es weder Auftrag noch Reparatur.
 
 ## Messung: `landlord_a` von „gewissenhaft“ auf „sparsam“
 
-Je Seed ein Lauf vorher und nachher, nur `landlord_a` geändert. **Stand A** ist dieser Zweig ohne
-#230 („Durst zuerst“), **Stand B** derselbe Zweig mit main (b621575, mit #230). Die CI rechnet B.
+Je Seed ein Lauf vorher und nachher, nur `landlord_a` geändert. **Stand A** ist ohne #230 („Durst
+zuerst“), **Stand B** ist dieser Zweig mit main (b621575, mit #230). Die CI rechnet B. In A
+stammen die Seeds 25–96 aus der Probe zum Entwurf, älter als Postfach und Meldung; die Seeds 1–24
+sind auf diesem Zweig nachgerechnet und bytegleich.
 
 | Szenario | Seeds | Läufe mit anderem Hash, A und B | Läufe mit Verstoß, vorher → nachher |
 | --- | ---: | --- | --- |
@@ -82,8 +84,8 @@ Je Seed ein Lauf vorher und nachher, nur `landlord_a` geändert. **Stand A** ist
 | `mini_56_tage` | 24 | 5, 5 (frühestens ab Tag 53) | A und B: 1 → 1 (Leergut, Seed 4, nicht durch die Politik) |
 | `mini_56_tage_gebraucht` | 96 | 96, 96 | A: 2 → 5, B: 2 → 5 |
 
-Der Report von `mini_7_tage` und beiden Mängel-Szenarien bleibt bytegleich: Dort meldet in Haus
-A niemand einen Mangel. In `mini_56_tage` wirkt die Politik erst in der letzten Woche.
+Der Report von `mini_7_tage` und beiden Mängel-Szenarien bleibt bytegleich: In Haus A wird dort kein
+Mangel gemeldet, sonst stünde eine andere Frist im Hash. In `mini_56_tage` wirkt die Politik erst in der letzten Woche.
 
 `mini_56_tage_gebraucht`, Mittel je Lauf über 96 Seeds:
 
@@ -114,7 +116,7 @@ Ein Lauf kann beides verletzen (Seed 5 nachher). Kein Mieter kündigt oder zieht
 - **Hunger des Handwerkers:** 1 → 2 und 2 → 4 von 96 Läufen sind zu wenige, um eine Wirkung der
   Politik zu belegen.
 - **`heizung_startwohnung`** gibt mit `owners` im Szenario und mit der neuen Voreinstellung denselben
-  Report; Endhash `65c015f8a5ebbcf1`.
+  Report; Endhash `65c015f8a5ebbcf1`, in A und B gleich.
 
 ## Alternativen
 
