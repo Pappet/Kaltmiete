@@ -164,6 +164,10 @@ das Muster aus #111 ist es also nicht.
 In 4.032 Tagen des Handwerkers sind das die einzigen unter 10. Die Erwartung bleibt, wie sie
 ist, behoben wird der Fehler in einem eigenen Issue. CI läuft auf Seed 1 und ist grün.
 
+*Nachtrag (2026-12-26):* Mit dem Vorrang für kritischen Durst (Notiz 0022, #203) ist Seed 23
+grün, weil der Lauf anders verläuft. Seed 28 bleibt rot, neu ist Seed 49 (Reparatur nach 74 statt
+höchstens 72 h). Die Ursache in der Werkstatt besteht weiter.
+
 ### Leergut (Notiz 0046, Frage 23)
 
 `mini_56_tage`, je 24 Seeds:

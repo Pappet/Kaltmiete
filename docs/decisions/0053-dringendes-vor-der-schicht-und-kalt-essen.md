@@ -184,7 +184,8 @@ hingen, sind angepasst.
 
 - Der Vorrang gilt nur in der Stunde vor dem Aufbruch. Am Nachmittag kann
   Fernsehen weiter gegen Durst 9 gewinnen (gesehen vor #185 in
-  `maengel_7_tage` Seed 10, Tag 4).
+  `maengel_7_tage` Seed 10, Tag 4). Für Durst unter 15 behoben mit #203
+  (Notiz 0022, letzter Nachtrag).
 - Wird der Herd erst 25 min vor dem Aufbruch frei, passt Kochen (bis 30 min)
   nicht mehr.
 - Kalt gegessen wird am Slot, an dem auch repariert wird. Isst gerade jemand,

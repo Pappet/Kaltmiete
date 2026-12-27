@@ -40,8 +40,13 @@ pub struct DecisionBalance {
     /// In der Stunde vor dem Aufbruch zur Schicht hat ein Bedürfnis unter diesem
     /// Wert Vorrang (Notiz 0053), in Bedürfnispunkten.
     pub pre_shift_floor: f32,
-    /// So viele Bedürfnispunkte muss eine Handlung dafür bringen.
+    /// So viele Bedürfnispunkte muss eine Handlung dafür bringen, ebenso bei
+    /// `critical_thirst`.
     pub pre_shift_min_gain: f32,
+    /// Durst unter diesem Wert geht zu jeder Zeit vor, sobald Trinken in der
+    /// engeren Wahl steht (Notiz 0022), in Bedürfnispunkten; 0 schaltet die
+    /// Regel ab.
+    pub critical_thirst: f32,
     /// Zur Auswahl steht nur, was mindestens diesen Anteil des besten Scores
     /// erreicht.
     pub min_share_of_best: f32,
@@ -82,6 +87,7 @@ impl Default for DecisionBalance {
             morning_min_gain_share: 0.15,
             pre_shift_floor: 30.0,
             pre_shift_min_gain: 30.0,
+            critical_thirst: 15.0,
             min_share_of_best: 0.5,
             preference_points: 5.0,
             primary_need_share: 0.5,
@@ -115,6 +121,7 @@ impl DecisionBalance {
             ("morning_min_gain_share", self.morning_min_gain_share, 1.0),
             ("pre_shift_floor", self.pre_shift_floor, 100.0),
             ("pre_shift_min_gain", self.pre_shift_min_gain, 100.0),
+            ("critical_thirst", self.critical_thirst, 100.0),
             ("min_share_of_best", self.min_share_of_best, 1.0),
             ("preference_points", self.preference_points, MAX_POINTS),
             ("primary_need_share", self.primary_need_share, 1.0),
@@ -210,7 +217,7 @@ mod tests {
             ("customer_waiting_priority", ["0", "101"]),
         ];
         let fields = fields();
-        assert_eq!(fields.len(), 20);
+        assert_eq!(fields.len(), 21);
         for field in &fields {
             let whole = whole.iter().find(|(f, _)| f == field);
             let values = whole.map_or(&["-1", "1001", "NaN", "inf"][..], |(_, v)| v);

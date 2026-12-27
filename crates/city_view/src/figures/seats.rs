@@ -4,6 +4,15 @@
 //! weit vor dem Becken. Die Tabelle [`SEATS`] sagt je Objekttyp und Slot, wohin die Figur
 //! gehört, gegenüber der Mitte des Möbels. Es blickt jeder wie sein Slot.
 //!
+//! Wer an einem Platz zum Sitzen oder Liegen etwas anderes tut, etwa das Bett repariert,
+//! steht davor ([`acts::beside`]). In LOD 0 führt der Weg des Körpers trotzdem bis zum Slot,
+//! am Bett also hinein. Die Figur bleibt dann vor dem Möbel, sobald der Körper das letzte
+//! Stück beginnt, und geht von dort weiter, wenn er wieder heraus ist
+//! ([`city_scene::SlotStep`]).
+//!
+//! Auch der Slot des Sofas liegt hinter dem Fußpunkt. Wer kommt oder geht, bleibt so lange
+//! am Fußpunkt, wie der Körper weiter hinten ist, und läuft deshalb nicht ins Polster.
+//!
 //! Die Werte sind an den Modellen gemessen; `tests::masse_der_modelle` prüft sie an den
 //! GLBs, wenn sie gebaut sind. Die oberste Fläche am Slot-Punkt
 //! ([`crate::models::ModelSet::surface`]) taugt nicht: Beim Sofa ist das die Fuge zwischen
@@ -12,11 +21,13 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use city_content::SlotPose;
 use city_core::PlaceId;
 use city_graybox::coords::{meters_to_mm, mm_to_meters};
 use city_graybox::{Furnishing, Placement, SlotPlacement};
-use city_scene::{AgentVisual, Posture, VisualState};
+use city_scene::{AgentVisual, Posture, SlotStep, VisualState};
 
+use super::acts::{self, Site};
 use crate::glide::HOLD_TICKS;
 use crate::models::{origin, turn};
 
@@ -99,6 +110,16 @@ const SEATS: [Seat; 5] = [
     },
 ];
 
+/// Kein Platz am Möbel, sondern davor auf dem Boden.
+static BESIDE: Seat = Seat {
+    object: "",
+    slot: "",
+    tag: "",
+    stance: Stance::Stand,
+    ahead: None,
+    height: [0.0, 0.0],
+};
+
 /// Ein Platz in der Welt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -126,6 +147,18 @@ impl Spot {
         }
     }
 
+    fn is_beside(&self) -> bool {
+        *self.seat == BESIDE
+    }
+
+    /// Bleibt die Figur hier, während der Körper `v` auf dem festen Stück zwischen Slot und
+    /// Netz geht?
+    fn keeps(&self, v: &AgentVisual, leg_factor: f32) -> bool {
+        let body = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let behind = (body - self.foot(leg_factor)).dot(self.forward) < 0.0;
+        self.is_beside() || (self.stance() == Stance::Sit && behind)
+    }
+
     /// Um so viel höher als der Boden steht die Figur, sobald sie die Haltung einnimmt.
     pub fn height(&self) -> f32 {
         self.height
@@ -151,6 +184,8 @@ impl Seen {
         if let Some(spot) = &self.spot {
             let foot = spot.foot(leg_factor);
             (v.position.x, v.position.z) = (foot.x, foot.z);
+            // Der Körper geht noch durch das Möbel, die Figur nicht.
+            v.walked = None;
             (v.yaw, v.posture) = (spot.yaw, self.posture);
         }
     }
@@ -158,7 +193,16 @@ impl Seen {
 
 /// Alle Plätze eines Viertels nach dem Weltpunkt ihres Slots (mm).
 #[derive(Clone, Debug, Default)]
-pub struct Spots(BTreeMap<[i32; 3], Spot>);
+pub struct Spots {
+    seats: BTreeMap<[i32; 3], Spot>,
+    /// Vor dem Möbel, zu jedem Slot zum Sitzen oder Liegen.
+    beside: BTreeMap<[i32; 3], (SlotPose, Spot)>,
+}
+
+/// Schlüssel in [`Spots`] zu einem Punkt der Szene.
+fn key(at: city_core::Vec3) -> [i32; 3] {
+    [at.x, at.y, at.z].map(|m| meters_to_mm(f64::from(m)))
+}
 
 impl Spots {
     /// `modelled` sagt, ob ein Möbel als Modell erscheint oder als Kasten
@@ -166,7 +210,21 @@ impl Spots {
     pub fn new(furnishing: &Furnishing, modelled: impl Fn(&Placement) -> bool) -> Self {
         let slots = furnishing.placements.iter();
         let slots = slots.flat_map(|p| p.slots.iter().map(move |s| (p, s)));
-        let spot = |(p, s): (&Placement, &SlotPlacement)| {
+        let beside = |(p, s): (&Placement, &SlotPlacement)| {
+            if !matches!(s.pose, SlotPose::Sit | SlotPose::Lie) {
+                return None;
+            }
+            let (base, yaw) = acts::beside(p, s)?;
+            let spot = Spot {
+                seat: &BESIDE,
+                base,
+                forward: Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z,
+                yaw,
+                height: 0.0,
+            };
+            Some((s.point_mm, (s.pose, spot)))
+        };
+        let seat = |(p, s): (&Placement, &SlotPlacement)| {
             let of = |seat: &&Seat| seat.object == p.object_type && seat.slot == s.slot;
             let seat = SEATS.iter().find(of)?;
             let forward = turn(p.pose.rot, Vec3::Z);
@@ -184,13 +242,26 @@ impl Spots {
             };
             Some((s.point_mm, spot))
         };
-        Self(slots.filter_map(spot).collect())
+        Self {
+            seats: slots.clone().filter_map(seat).collect(),
+            beside: slots.filter_map(beside).collect(),
+        }
+    }
+
+    /// Platz am Slot `at` für eine Tätigkeit.
+    fn at(&self, at: [i32; 3], tag: &str) -> Option<Spot> {
+        match self.beside.get(&at) {
+            Some((pose, spot)) if acts::site(tag, *pose) == Site::Access => Some(*spot),
+            _ => self.seats.get(&at).filter(|s| s.seat.tag == tag).copied(),
+        }
     }
 
     /// Platz eines Bewohners in der Szene zur Zeit `t` (Ticks), bevor [`crate::glide`] sie
-    /// glättet. `last` ist der aus dem letzten Bild, in Aufnahmen `None`. Unterwegs und an
-    /// allen anderen Slots gibt es keinen.
-    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, t: f64) -> Seen {
+    /// glättet. `last` ist der aus dem letzten Bild, in Aufnahmen `None`. An allen anderen
+    /// Slots gibt es keinen, unterwegs nur vor einem Möbel, durch das der Körper geht
+    /// ([`Spot::keeps`], `leg_factor` wie bei [`Spot::foot`]). Ohne `last` ist nicht klar, was
+    /// jemand dort getan hat, der weggeht: In Aufnahmen kommt er dann aus dem Möbel.
+    pub fn follow(&self, last: Option<&Seen>, v: &AgentVisual, leg_factor: f32, t: f64) -> Seen {
         let idle = v.state == VisualState::Idle;
         let idle_since = idle.then(|| last.and_then(|l| l.idle_since).unwrap_or(t));
         // Zwischen zwei Aufgaben fehlt der Task einen Tick lang, und in LOD 2 springt die
@@ -204,15 +275,21 @@ impl Spots {
                 ..*last
             };
         }
-        let at = [v.position.x, v.position.y, v.position.z];
-        let at = at.map(|m| meters_to_mm(f64::from(m)));
-        let here = self.0.get(&at).filter(|_| v.walked.is_none()).copied();
-        let spot = match (&v.action, last) {
-            (Some(action), _) => here.filter(|s| s.seat.tag == action.tag),
+        let at = key(v.position);
+        let kept = last.and_then(|l| l.spot);
+        let keeps = |spot: &Spot| spot.keeps(v, leg_factor);
+        let spot = match (&v.slot_step, &v.action) {
+            (Some(SlotStep::Arriving { slot, tag }), _) => self.at(key(*slot), tag).filter(keeps),
+            (Some(SlotStep::Leaving), _) => kept.filter(keeps),
+            (None, _) if v.walked.is_some() => None,
+            (None, Some(action)) => self.at(at, &action.tag),
             // In LOD 0 bleibt er danach am Slot. Wer das Bett repariert hat, liegt dann
             // trotzdem nicht darin.
-            (None, Some(last)) if last.at == at => last.spot.filter(|_| here.is_some()),
-            (None, _) => here.filter(|_| v.posture != Posture::Standing),
+            (None, None) if last.is_some_and(|l| l.at == at) => kept,
+            (None, None) => {
+                let here = self.seats.get(&at).copied();
+                here.filter(|_| v.posture != Posture::Standing)
+            }
         };
         Seen {
             at,

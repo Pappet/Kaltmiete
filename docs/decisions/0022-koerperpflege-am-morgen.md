@@ -5,7 +5,8 @@
   Konten) neu gemessen am 2026-12-16
 - **Phase:** 1 (M1, Issue #64, Folge von #46)
 - **Ergänzt durch:** 0053 (Vorrang und Wiedervorlage vor der Schicht), Nachtrag
-  zu #190 (Warten auf jedes belegte Objekt)
+  zu #190 (Warten auf jedes belegte Objekt), Nachtrag zu #202, #203 und #204
+  (kritischer Durst geht vor)
 
 ## Kontext
 
@@ -458,3 +459,177 @@ Tests: `occupied_morning_toilet_is_awaited`, `reserved_morning_toilet_is_awaited
 `craftsman_waits_at_home_instead_of_driving_to_the_workshop` (`ai/tests.rs`),
 `busy_slot_names_the_next_look` (`reservations/tests.rs`),
 `step_does_not_begin_at_an_object_that_is_only_free_later` (`tasks/tests.rs`).
+
+## Nachtrag: Kritischer Durst geht vor (Issues #202, #203, #204, 2026-12-26)
+
+Nachgemessen auf main 83b195e, je Lauf 56 Tage, wenn nichts anderes dasteht.
+„Gebraucht“ ist `mini_56_tage_gebraucht`, „gebraucht 1–4“ sind die vier
+Verteilungen aus Notiz 0028. Verworfene Varianten waren Probeläufe; ihre Schalter
+stehen nicht im Repository.
+
+### Durst (#203): eine Regel mehr
+
+**Befund.** Seed 4 von `mini_7_tage` fällt nicht mehr auf 0, sondern bis 14,8. Den
+Fehler zeigen dort jetzt die Seeds 53 und 62, beide mit Durst 0. Nachverfolgt ist
+Seed 53, Verkäufer, Tag 5: Der Hahn ist frei und ohne Weg erreichbar. Von 14:16 bis
+17:00 führt Trinken neunmal hintereinander die Bewertung an und verliert neunmal
+den gewichteten Wurf.
+
+- Achtmal gewinnt `counter.serve` mit 43,7 gegen 44,8 bis 53,6 Punkte, einmal
+  `staff.meal` mit 28,3 gegen 54,9.
+- Trinken hat je Wurf rund 55 %, und ein Arbeitsschritt dauert 15 bis 30 Minuten.
+- Die Bewertung stimmt also. Der Zufall übergeht sie.
+
+**Anstieg seit #200.** Auf frischen Seeds (`mini`, 289–504) 1610 → 2150 min unter
+10, in 57 Läufen mehr, in 54 weniger (Vorzeichentausch, p 0,13): als Streuung
+möglich. In den 648 Läufen von oben ist p 0,013. Zusammen spricht das für eine
+kleine echte Zunahme, die an einzelnen Läufen hängt.
+
+**Entscheidung.** Vorläufig, Frage an Peter.
+
+- Steht in der engeren Wahl eine Handlung, die einen Durst unter `critical_thirst`
+  = 15 um mindestens `pre_shift_min_gain` hebt, bleiben nur solche Handlungen in
+  der Wahl. Der Wurf findet weiter statt, der Verbrauch an Zufallszahlen bleibt
+  gleich. Kein neuer Zustand.
+- Das gilt zu jeder Zeit. Ist der nahe Hahn nur kurz belegt, wartet der Durstige
+  darauf (Nachtrag zu #190).
+- Wartende Kundschaft geht weiter vor: Der Ruf bringt rund 200 Punkte. Trinken
+  erreicht davon nicht die Hälfte und steht nicht in der engeren Wahl.
+- Hunger, Blase und Hygiene in der engeren Wahl treten dagegen zurück, auch mit
+  höherem Score. Das Trinken dauert wenige Minuten, danach fällt ein neuer Wurf.
+- Protokoll und Monitor zeigen die Anteile, die wirklich galten.
+- `critical_thirst: 0` schaltet die Regel ab.
+
+**Messung.** Zwei getrennte Reihen:
+
+- **504 Läufe:** `mini` Seeds 1–288, „gebraucht“ 1–72, „gebraucht 1–4“ 37–72.
+  Gemessen mit dem Probelauf; der fertige Bau ergibt in einer Stichprobe von 72
+  Läufen dieselben Endhashes, darunter 60, die die Regel ändert.
+- **288 frische Läufe:** `mini` und „gebraucht“ Seeds 1001–1072, „gebraucht 1–4“
+  1001–1036. Fertiger Bau, Schwelle 0 gegen 15.
+
+| | 504 Läufe: vorher | nachher | 288 frische: vorher | nachher |
+| --- | ---: | ---: | ---: | ---: |
+| Minuten unter 10: Durst | 5060 | 240 | 2120 | 110 |
+| Minuten unter 10: Hunger | 1860 | 2110 | 1730 | 1140 |
+| Minuten unter 10: Blase | 280 | 270 | 120 | 130 |
+| Minuten unter 10: Hygiene | 21 670 | 21 300 | 12 220 | 11 940 |
+| Schichten mit Hunger unter 20 beim Beginn | 125 | 109 | 81 | 83 |
+| Rote Läufe | 10 | 7 | 4 | 2 |
+| davon kritische Bedürfnisse | 8 | 4 | 3 | 0 |
+| Läufe unter 95 % Schichtanteil: Pendler | 10 | 11 | 6 | 2 |
+| … Bäcker | 0 | 1 | 0 | 0 |
+| … Verkäufer | 2 | 3 | 1 | 2 |
+
+- **Gesichert ist nur der Rückgang beim Durst** (Vorzeichentausch, in beiden Reihen
+  p unter 0,001).
+- **Hunger: Richtung nicht gesichert.** Die 504 Läufe zeigen mehr (p 0,31), die
+  frischen weniger (p 0,004), alle 792 zusammen 3590 → 3250 (p 0,37). In „gebraucht
+  1–4“ allein steigt er erst von 850 auf 1020 (p 0,03) und sinkt auf den frischen
+  Seeds von 550 auf 430 (p 0,10).
+- **Läufe unter 95 % Schichtanteil: Streuung.** Zusammen Pendler 16 → 13, Bäcker
+  0 → 1, Verkäufer 3 → 5, alle p über 0,4.
+
+In `mini_7_tage`, Seeds 1–72, sinkt Durst unter 10 von 180 auf 0 min.
+
+**Endzustände bei Seed 1.** Die ersten drei Tage von `mini` und die Snapshots
+bleiben gleich. Einen anderen Endhash haben vier Szenarien, alle bleiben grün. Die
+erste Wahl, die anders ausfällt:
+
+| Szenario | Wann | Durst | statt Trinken gewann vorher |
+| --- | --- | ---: | --- |
+| `ohne_geld_14_tage` | Tag 11, 12:33, Arbeit | 13,9 | `oven.bake` |
+| `mini_56_tage_gebraucht` | Tag 37, 12:41, Arbeit | 12,9 | `toilet.use` |
+| `zahlungsunfaehiger_mieter` | Tag 3, 12:19, Arbeit | 12,8 | `counter.serve` |
+| `vernachlaessigter_mangel` | Tag 5, 12:54, Arbeit | 13,7 | `counter.serve` |
+
+In `mini_56_tage` und `maengel_14_tage` tauschen in je einer Nacht nur Toilette und
+Trinken die Reihenfolge; der Endhash ist derselbe.
+
+**Einzelne Läufe, die schlechter ausgehen:**
+
+- Der Bäcker unter 95 % ist „gebraucht 2“, Seed 62, Tag 11, mit 94,4 %. Er
+  verpasst die Morgendusche und geht aus der Schicht von 10:26 bis etwa 10:53 nach
+  Hause duschen. Bei der entscheidenden Wahl um 03:52 lag der Durst bei etwa 16, die
+  Regel griff also nicht; der Lauf war schon vorher anders verlaufen. Derselbe Tag macht
+  den Lauf rot (Hygiene).
+- Neu rot sind außerdem `mini` Seed 113 (Leergut 38 statt 40 Stück), „gebraucht“
+  Seed 49 (Reparatur 74 statt 72 h) und auf den frischen Seeds „gebraucht 1“ Seed
+  1035 (Reparatur 74,7 h). Einzelne rote Läufe kippen bei jeder Änderung am
+  Verhalten.
+
+**Verworfen:**
+
+- **Trinken stärker gewichten** (Werbung 75 statt 55): In 144 Läufen bleiben 250
+  statt 100 min, Schichten mit Hunger unter 20 steigen von 28 auf 45, und jeder
+  Lauf ändert sich.
+- **In der Morgenroutine aussetzen:** kein Nutzen, 80 statt 50 min in „gebraucht
+  1–4“.
+
+### Morgenroutine (#202): nichts gebaut
+
+- **`mini_56_tage`, Seeds 1–72:** Seed 13 ist grün. Rot ist nur Seed 4 (Leergut 38
+  statt 40 Stück), also aus anderer Ursache.
+- **Seeds 73–504:** zwei rote Läufe. Nur Seed 349 folgt dem Muster aus dem Issue:
+  Der Handwerker geht um 06:13 zwölf Minuten weit zum Trinken, um 06:23 wird der
+  Herd frei. Das ist ein Lauf von 504. In Seed 469 sind Herd und Dusche frei, und
+  der Wurf fällt auf die Dusche.
+- **Mit der Durstregel** ist auf den Seeds 1–504 kein Lauf mehr aus dieser Ursache rot.
+  Seed 349 ist grün, weil er anders verläuft; die Lücke selbst besteht weiter. Rot
+  sind die Seeds 4 und 113 (Leergut) und 469.
+- **Freizeitfahrten zur Werkstatt:** 0 in allen Läufen.
+- **Abhilfe kostet mehr, als sie bringt.** 144 Läufe (`mini` und „gebraucht“,
+  Seeds 1–72):
+
+  | Variante | Schichten mit Hunger unter 20 | Läufe mit Pendler unter 95 % |
+  | --- | ---: | ---: |
+  | main | 28 | 5 |
+  | Belegtes in den Vorrang vor der Schicht | 50 | 27 |
+  | nichts beginnen, was über das Freiwerden hinausläuft, außer Dringenderem | 45 | 6 |
+  | dasselbe ohne Ausnahme | 44 | 4 |
+
+Die Lücke aus dem Nachtrag zu #190 bleibt damit offen, ist aber selten.
+
+### Laufzeit (#204): nichts gebaut
+
+Eine ruhige Maschine gab es nicht: Dasselbe Programm streut in der CPU-Zeit um 10
+bis 55 %. Belastbar sind die ausgeführten Instruktionen (callgrind, `last_300`,
+Wiederholung auf 0,001 % gleich):
+
+| | 3 Tage | 7 Tage |
+| --- | ---: | ---: |
+| vor #200 (3fe0f66) | 20,26 Mrd. | 47,41 Mrd. |
+| nach #200 (f9a6d35) | 21,07 Mrd. (+4,0 %) | 49,78 Mrd. (+5,0 %) |
+| main 83b195e | 19,37 Mrd. (−4,4 %) | 46,26 Mrd. (−2,4 %) |
+
+- **CPU-Zeit** abwechselnd gemessen, Median der Paare gegen den Stand vor #200:
+  nach #200 +4,8 % (3 Tage) und +10,5 % (7 Tage), main +4,1 % und +14,1 %. Bei
+  gespiegelter Reihenfolge sind es für main auf 3 Tage +0,5 %. Dass main weniger
+  Instruktionen braucht, zeigt sich in der Zeit also nicht.
+- **Ursache:** Belegte Kandidaten werden seit #200 voll bewertet statt früh
+  verworfen, vor allem mit mehr Speicheranforderungen. `slot_free_for` kostet nach
+  #200 1,5 % aller Instruktionen. Mehr Weckzeiten sind es nicht (132 620 statt
+  132 733 Durchläufe in 7 Tagen).
+- **Warum es bleibt:** Belegtes ohne dringendes Bedürfnis früh zu verwerfen spart
+  im Probelauf 0,76 % der Instruktionen und ist in der Zeit nicht messbar. Die volle
+  Bewertung braucht das Warten aus #190. Das Budget ist weit unterschritten
+  (`docs/perf/m2.md`).
+
+### Fragen an Peter
+
+1. **Schwelle 15?** Empfehlung: ja. In 144 Läufen (`mini` und „gebraucht“, Seeds
+   1–72) bleiben von 1470 min bei 10 noch 760, bei 15 noch 100, bei 20 noch 10. Bei
+   20 ändert sich aber jeder Lauf, bei 15 sind es 93.
+   15 ist auch der Wert, bei dem Durst Schläfer weckt (`wake_below`): Wer deshalb
+   aufwacht, trinkt dann sicher, wenn Trinken in der engeren Wahl steht.
+2. **Dieselbe Regel für Hunger, Blase und Hygiene?** Empfehlung: erst nach weiterer
+   Messung. In 288 Läufen („gebraucht 1–4“ 37–72, `mini` und „gebraucht“ 1–72)
+   sinken gegenüber main gesichert nur Durst (3420 → 70 min) und Hygiene (12 860 →
+   11 500 min, p 0,013). Hunger (1340 → 970, p 0,65) und rote Läufe (10 → 5, p 0,18)
+   können Streuung sein. Die Regel ändert mehr Verhalten.
+3. **#202 und #204 ohne Änderung schließen?** Empfehlung: ja, mit den Zahlen oben.
+
+Tests: `critical_thirst_beats_every_roll`,
+`critical_thirst_comes_from_the_balance_and_shows_in_the_log`,
+`critical_thirst_awaits_the_busy_faucet` (`ai/tests.rs`),
+`waiting_customer_comes_before_critical_thirst` (`events/tests.rs`).
