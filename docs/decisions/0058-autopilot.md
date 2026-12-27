@@ -218,6 +218,11 @@ Ohne eigene Regel folgt außerdem:
 - Trifft die Pose keinen Ort, entsteht er am nächsten Punkt des letzten Orts, nicht am Standpunkt.
   Das ist der kleinere Sprung.
 - `spawn_agent_with_role` und `engage` legen die ersten Pläne mit `DayPlans::from_now` an.
+- Ansicht: `CurrentScene` hält den Spieler nur im Autopilot, `take_player` nimmt ihn zu Fuß heraus,
+  statt eines eigenen Felds. Den Versatz beim Einschalten gleicht `autopilot.rs` aus, nicht `glide`.
+- Aus Bett und Sofa tritt er nach dem Ausschalten von selbst: `walk_step` allein kommt aus einem
+  Kollider nicht sicher heraus.
+- Schild und Feld nennen ihn „Du“, `folge:Spieler` folgt ihm in Serien. Beides war nicht verlangt.
 
 ## Tests
 

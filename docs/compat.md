@@ -264,7 +264,8 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out bilder/
 ```
 
-Ein Vormittag im Autopilot in sechs Bildern. `folge:Spieler` folgt ihm, bei `fp:` zählt nur
+Ein Vormittag im Autopilot in sechs Bildern. `folge:Spieler` folgt ihm (nur im
+Autopilot, von Hand ist er nicht zu sehen), bei `fp:` zählt nur
 der Blick, der Ort ist der seines Körpers:
 
 ```bash

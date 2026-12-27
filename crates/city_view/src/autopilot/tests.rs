@@ -7,6 +7,7 @@ use crate::act::tests::{
 };
 use crate::act_hud::{self, ActHudPlugin};
 use crate::args::{self, Args};
+use crate::camera::{FOLLOW_OFFSET, Follow};
 use crate::doors::tests::player_app_with;
 use crate::furniture::Furniture;
 use crate::intent_log::{LogEntry, ViewPose};
@@ -15,6 +16,7 @@ use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::middle_of;
 use city_core::SimTime;
 use city_graybox::coords::mm_to_meters;
+use city_scene::agent_lines;
 use city_sim::player::PlayerPhase;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -237,6 +239,13 @@ fn umschalten_springt_nicht() {
             most = most.max(switched(&mut app, true));
             assert!(body(&app).is_some(), "{name}: ohne Körper");
             assert!(eye(&mut app).distance(shown) < 0.6, "{name}");
+            // Umsehen bleibt frei und schaltet nicht aus.
+            let yaw = app.world().resource::<Player>().yaw;
+            key(&mut app, KeyCode::ArrowLeft, true);
+            most = most.max(watch(&mut app, hz as u32 / 4));
+            key(&mut app, KeyCode::ArrowLeft, false);
+            let turned = app.world().resource::<Player>().yaw;
+            assert!((turned - yaw).abs() > 5.0, "{name}: {yaw} -> {turned}");
             // Das gehaltene W schaltet nicht wieder aus.
             most = most.max(watch(&mut app, 8 * hz as u32));
             assert!(clock(&app).autopilot(), "{name}");
@@ -420,16 +429,29 @@ fn beobachter() {
         tap(&mut app, code);
         assert!(clock(&app).autopilot(), "{code:?}");
     }
+    // Er lässt sich verfolgen und hat ein Feld wie ein Bewohner, nur ohne Rolle.
+    let me = v.agent;
+    app.world_mut().resource_mut::<Follow>().agent = Some(me);
+    app.world_mut().resource_mut::<Follow>().offset = FOLLOW_OFFSET;
+    frames(&mut app, 5);
+    assert!(eye(&mut app).distance(foot(&app) + FOLLOW_OFFSET) < JUMP);
+    let content = app.world().resource::<Content>();
+    let field = agent_lines(sim(&app), &content.registry, &content.layout, me).unwrap();
+    assert!(field[0].starts_with("Du · ohne Rolle"), "{field:?}");
     // Zu Fuß geht es an derselben Stelle weiter.
     let before = foot(&app);
     tap(&mut app, KeyCode::Tab);
     assert!(clock(&app).autopilot() && foot(&app).distance(before) < JUMP);
     assert_eq!(shown(&app), None);
     tap(&mut app, KeyCode::Tab);
+    // Ausgeschaltet, während die Kamera ihm folgt: Sie bleibt stehen.
+    app.world_mut().resource_mut::<Follow>().agent = Some(me);
+    frames(&mut app, 5);
     press(&mut app, KeyCode::KeyO);
     switched(&mut app, false);
     frames(&mut app, 5);
     assert_eq!(shown(&app), None);
+    assert!(watch(&mut app, 30) < 1e-3);
 }
 
 /// Im Zeitraffer bleibt das Tempo, auch wenn er ansteht. In der Pause schaltet nichts um. `W`
@@ -455,6 +477,11 @@ fn zeitraffer_und_pause() {
     }
     eprintln!("{queued} Bilder in der Schlange, {} Orte", places.len());
     assert!(places.len() > 4);
+    // Ein Wunsch nach 1× wirkte erst im Bild danach.
+    for _ in 0..5 {
+        app.update();
+        assert_eq!(clock(&app).scale, TimeScale::X120);
+    }
     tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::KeyW);
     assert!(clock(&app).autopilot(), "Pause");
