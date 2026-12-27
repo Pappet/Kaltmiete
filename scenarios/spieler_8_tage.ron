@@ -1,7 +1,7 @@
 // Szenario „Spieler, 8 Tage“ (Notiz 0050): Der Spieler wohnt in der Bruchbude und
-// tut nichts. Seine Bedürfnisse laufen auf 0, am achten Tag (Montag) bekommt er
-// Sozialleistung. Das Viertel lebt daneben weiter, und Geld und Waren bleiben
-// erhalten. Geprüft im Test `spieler` (`city_headless`):
+// tut nichts. Seine Bedürfnisse laufen auf 0, am achten Tag (Montag, 08:00)
+// bekommt er Sozialleistung und zahlt die erste Miete: 250 + 150 − 124,25 €. Das
+// Viertel lebt daneben weiter, und Geld und Waren bleiben erhalten. Geprüft im Test `spieler` (`city_headless`):
 //   cargo run --release -p city_headless -- --scenario scenarios/spieler_8_tage.ron --check-determinism
 Scenario(
     name: "Spieler, 8 Tage",

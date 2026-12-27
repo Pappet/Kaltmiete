@@ -3,12 +3,14 @@ use crate::ai::{DecisionLog, PlaceIndex};
 use crate::climate::PlaceClimate;
 use crate::components::Needs;
 use crate::day_plan::Role;
+use crate::economy::CITY_OWNER;
 use crate::execution::CurrentTask;
 use crate::goods::{ItemLocation, Items};
 use crate::household::HouseholdChores;
 use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
 use crate::needs::NeedModifiers;
-use crate::population::object_id;
+use crate::population::{contract_id, object_id};
+use crate::rent::{ContractStatus, EndCause};
 use crate::scheduler::WakeStats;
 use city_content::ObjectOverride;
 use city_core::{Intent, Money, SimTime, Vec3};
@@ -110,6 +112,21 @@ fn spieler_beginnt_in_der_bruchbude() {
     // Ortswissen wie bei den Nachbarn im Haus.
     let known = world.get::<KnownPlaces>(entity).unwrap();
     assert_eq!(known.home, Some(hh.home));
+    // Der Vertrag: aus dem Content gerechnet und die Zahlen aus Issue #163.
+    let contract = sim.contracts().of_tenant(hh.id).unwrap();
+    let terms = rent::contract_terms(&reg, "mini", "a_flat_2").unwrap();
+    assert_eq!(contract.id, contract_id("mini", "a_flat_2"));
+    assert_eq!(contract.landlord, terms.landlord);
+    let sums = [contract.cold_rent, contract.utilities, contract.deposit];
+    assert_eq!(sums, [terms.cold_rent, terms.utilities, terms.deposit]);
+    // 284 Zellen sind 71 m² zu 1,50 € und 0,25 €, Kaution zwei Kaltmieten.
+    assert_eq!(sums, [10_650, 1_775, 21_300].map(Money));
+    assert!(!contract.housing_benefit);
+    assert_eq!(contract.status, ContractStatus::Active);
+    assert_eq!(
+        ledger.balance(&contract.deposit_account()),
+        Some(contract.deposit)
+    );
     let mut all = world.resource::<Households>().0.values();
     let neighbour = all.find(|h| h.unit == "a_flat_1").unwrap().members[0];
     let neighbour = world.resource::<AgentIndex>().0[&neighbour];
@@ -128,6 +145,30 @@ fn spieler_beginnt_in_der_bruchbude() {
     assert_eq!(pantry(&sim), 0);
 }
 
+/// Content mit dem zweiten Viertel `mini_x`, einer Kopie von `mini`. Das Haus der
+/// Bruchbude gehört dort `owner`.
+fn mini_x(owner: &str) -> Registry {
+    let mut reg = registry();
+    let mut def = reg.district("mini").unwrap().clone();
+    def.id = "mini_x".into();
+    let mut buildings = def.buildings.iter_mut();
+    let house = buildings.find(|b| b.units.iter().any(|u| u.id == "a_flat_2"));
+    house.unwrap().owner = owner.into();
+    reg.insert_district(def).unwrap();
+    reg
+}
+
+/// In einem Haus der Stadt wohnt er ohne Vertrag, wie jeder Bewohner.
+#[test]
+fn haus_der_stadt_ohne_vertrag() {
+    let reg = mini_x(CITY_OWNER);
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini_x").unwrap();
+    sim.spawn_player(&reg, "mini_x", &START).unwrap();
+    let hh = household(&sim).unwrap();
+    assert!(sim.contracts().of_tenant(hh).is_none());
+}
+
 /// Bei jedem Fehler bleibt die Welt, wie sie war.
 #[test]
 fn fehler_aendern_nichts() {
@@ -142,6 +183,33 @@ fn fehler_aendern_nichts() {
     }
     assert_eq!(empty.state_hash(), before);
     assert_eq!(empty.player(), None);
+
+    // Seine Wohnung ist schon vermietet.
+    let terms = rent::contract_terms(&reg, "mini", "a_flat_2").unwrap();
+    let mut taken = mini(&reg);
+    let mut contracts = taken.world_mut().resource_mut::<rent::Contracts>();
+    let other = *contracts.active.keys().next().unwrap();
+    contracts.by_unit.insert(terms.unit.clone(), other);
+    // Der Vermieter hat kein Konto: Beim Bevölkern gehörte das Haus der Stadt.
+    let mut ownerless = SimWorld::new(1, &mini_x(CITY_OWNER));
+    ownerless
+        .populate_district(&mini_x(CITY_OWNER), "mini_x")
+        .unwrap();
+    let private = mini_x("privat");
+    for (mut sim, reg, district, text) in [
+        (taken, &reg, "mini", "ist schon vermietet"),
+        (ownerless, &private, "mini_x", "Vermieterkonto"),
+    ] {
+        let before = (sim.state_hash(), sim.ledger().clone());
+        let agents = sim.world().entities().len();
+        let Err(PlayerError::Contract(reason)) = sim.spawn_player(reg, district, &START) else {
+            panic!("Vertrag trotz „{text}“");
+        };
+        assert!(reason.contains(text), "{reason}");
+        assert_eq!((sim.state_hash(), sim.ledger().clone()), before);
+        assert_eq!(sim.world().entities().len(), agents);
+        assert_eq!(sim.player(), None);
+    }
 
     let (mut sim, _) = with_player(&reg, &START);
     let before = sim.state_hash();
@@ -207,7 +275,8 @@ fn raumklima_gilt_sofort() {
 }
 
 /// Acht Tage ohne Eingabe: keine Wahl, kein Task, keine Haushaltsaufgabe. Die
-/// Bedürfnisse enden bei 0, die Sozialleistung kommt am ersten Zahltag.
+/// Bedürfnisse enden bei 0, am ersten Zahltag kommt die Sozialleistung und geht
+/// die Miete ab (106,50 € kalt, 17,75 € Nebenkosten).
 #[test]
 fn niemand_entscheidet_fuer_den_spieler() {
     let reg = registry();
@@ -231,7 +300,7 @@ fn niemand_entscheidet_fuer_den_spieler() {
     let benefit = reg.balance.money.social_benefit.basic_need_per_member;
     assert_eq!(
         sim.ledger().balance(&account),
-        Some(Money::from_euros(250) + benefit)
+        Some(Money::from_euros(250) + benefit - Money(12_425))
     );
 }
 
@@ -289,9 +358,21 @@ fn entfernter_spieler() {
     let reg = registry();
     let (mut sim, _) = with_player(&reg, &START);
     let (id, hh) = (sim.player().unwrap(), household(&sim).unwrap());
+    let contract = sim.contracts().of_tenant(hh).unwrap().clone();
     assert!(sim.despawn_agent(id));
     assert_eq!(sim.player(), None);
     assert!(!sim.world().resource::<Households>().0.contains_key(&hh));
+    // Der Vertrag endet mit ihm, die Kaution verlässt mit der Kasse das Viertel.
+    assert!(sim.contracts().of_tenant(hh).is_none());
+    let ended = &sim.contracts().ended[&contract.id];
+    assert_eq!(ended.ended, Some((sim.now(), EndCause::Dissolved)));
+    for account in [contract.deposit_account(), AccountId::Household(hh)] {
+        assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
+    }
+    assert_eq!(
+        sim.ledger().outflow(city_core::FlowCategory::MovingAway),
+        Money::from_euros(250) + contract.deposit
+    );
     stand_in(&mut sim, "backyard");
     sim.step();
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);

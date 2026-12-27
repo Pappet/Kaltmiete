@@ -18,6 +18,7 @@ use crate::maintenance::reporters_changed;
 use crate::population::{
     Household, HouseholdMember, Households, household_id, resident_id, street_of, street_shops,
 };
+use crate::rent::{self, ContractError};
 use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld};
 use crate::{Personality, access::player_home};
@@ -51,6 +52,9 @@ pub enum PlayerError {
     /// Stand null stehen (Notiz 0019), ein zweiter kommt nicht.
     #[error("Agent, Haushalt oder Konto zu `{0}` gibt es schon")]
     IdCollision(String),
+    /// Der Mietvertrag seiner Wohnung lässt sich nicht anlegen.
+    #[error("Mietvertrag: {0}")]
+    Contract(String),
 }
 
 /// Der Spieler-Agent und die Grundrisse, in denen seine Pose einen Ort findet.
@@ -113,6 +117,12 @@ impl SimWorld {
         {
             return Err(PlayerError::IdCollision(format!("{district}/{}", unit.id)));
         }
+        let refused = |e: ContractError| PlayerError::Contract(e.to_string());
+        let terms = rent::contract_terms(registry, district, &unit.id);
+        if let Some(terms) = &terms {
+            rent::check_terms_free(self.world(), terms).map_err(refused)?;
+            rent::check_landlord(self.world(), terms).map_err(refused)?;
+        }
         let start = registry.balance.player.with(start);
         let known = KnownPlaces {
             home: Some(home),
@@ -147,8 +157,12 @@ impl SimWorld {
             .resource_mut::<Ledger>()
             .open_account(account, start.balance, false)
             .expect("Konto wurde vorab geprüft");
-        // Andockstelle (Issue #55): Hier entsteht der Mietvertrag, mit derselben
-        // Funktion wie für die Haushalte aus `populate_district`.
+        if let Some(terms) = terms {
+            // Ohne Wohnkostenanteil: Sonst zahlte die Stadt seine Miete. Vorläufig,
+            // Frage an Peter (Notiz 0050).
+            rent::open_contract(world, terms, household, false, now)
+                .expect("Vertrag wurde vorab geprüft");
+        }
         stock_start_pantry(world, &[(household, Some(start.pantry))]);
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
@@ -169,10 +183,15 @@ impl SimWorld {
 
     /// Haushalt des Spielers, falls es einen gibt.
     pub fn player_household(&self) -> Option<HouseholdId> {
-        let id = self.player()?;
-        let entity = self.world().resource::<AgentIndex>().0.get(&id)?;
-        self.world().get::<HouseholdMember>(*entity).map(|m| m.0)
+        household_of_player(self.world())
     }
+}
+
+/// [`SimWorld::player_household`] aus der Welt.
+pub(crate) fn household_of_player(world: &World) -> Option<HouseholdId> {
+    let id = world.get_resource::<Player>()?.id;
+    let entity = world.resource::<AgentIndex>().0.get(&id)?;
+    world.get::<HouseholdMember>(*entity).map(|m| m.0)
 }
 
 /// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit

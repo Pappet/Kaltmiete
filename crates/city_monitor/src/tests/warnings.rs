@@ -663,14 +663,15 @@ fn player_does_not_warn() {
     let needs = &history.agents[&player].needs;
     assert!(critical_since(needs, "thirst").is_some());
     assert_eq!(rows(&sim, &registry, &history), []);
-    // Alle Ansichten kommen mit ihm zurecht; seine Wohnung hat keinen Vertrag.
+    // Alle Ansichten kommen mit ihm zurecht; er steht als Mieter in der Liste.
     look_at_everything(&sim, &registry, &history);
     let home = &history.agents[&player].home.as_ref().unwrap().unit;
     let contracts = contracts_view(&sim, &registry, &history);
-    assert!(!contracts.active.is_empty());
-    assert!(contracts.active.iter().all(|c| c.unit != *home));
+    let row = contracts.active.iter().find(|c| c.unit == *home).unwrap();
+    assert!(row.tenants.iter().map(|t| t.0).eq([player]));
     let home = UnitRef::Unit(home.clone());
-    assert_eq!(tenancy(&sim, &registry, &history, &home), None);
+    let here = tenancy(&sim, &registry, &history, &home).unwrap();
+    assert_eq!(here.contract, *row);
     let mut plain = build_world(&registry, &scenario).unwrap();
     plain.run_until(at(1, 6, 0), true);
     assert_eq!(sim.state_hash(), plain.state_hash());

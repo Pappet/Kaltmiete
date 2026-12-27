@@ -81,7 +81,9 @@ fn szenario_spieler() {
     let other = run(&without, &registry).unwrap();
     assert_ne!(report.days[0].hash, other.days[0].hash);
     // Den Bewohnern ist er egal, und in ihren Kennzahlen kommt er nicht vor. In der
-    // Geldmenge schon: am Zahltag 250 € Startgeld und 150 € Sozialleistung.
+    // Geldmenge schon: bis zum Zahltag 250 € Startgeld und 213 € Kaution, danach
+    // auch 150 € Sozialleistung, von denen 17,75 € Nebenkosten an den Versorger
+    // gehen. Die Kaltmiete bleibt beim Vermieter im Viertel.
     for (with, without) in report.days.iter().zip(&other.days) {
         assert_eq!(with.min_needs, without.min_needs);
         assert_eq!(with.money.household_min, without.money.household_min);
@@ -92,7 +94,7 @@ fn szenario_spieler() {
         );
     }
     let more = |day: usize| report.days[day].money.total - other.days[day].money.total;
-    assert_eq!([more(6), more(7)], [250, 400].map(Money::from_euros));
+    assert_eq!([more(6), more(7)], [46_300, 59_525].map(Money));
 }
 
 /// Der Ort aus der Pose ist der, den die Navigation dem Fokus gäbe: an Mitte und
