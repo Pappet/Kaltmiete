@@ -19,6 +19,7 @@ mod pose;
 mod read;
 mod seats;
 pub mod show;
+mod sitting;
 
 use std::collections::BTreeMap;
 use std::path::Path;

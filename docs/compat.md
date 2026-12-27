@@ -580,8 +580,10 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
   Decke. Wie und wo, sagt Notiz 0054.
   - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
     so hoch wie die Lehne. Im Bett liegt sie auf dem Kasten.
-  - Beim Hinsetzen, Hinlegen und Aufstehen gibt es noch keine eigene Bewegung: Bei 1× geht die
-    Haltung in 0,2 s in die andere über, sonst wechselt sie sofort.
+  - **Hinsetzen und Aufstehen** sieht man bei 1× und in Aufnahmen. Aufgestanden ist die Figur
+    genau, wenn die Tätigkeit endet. Bei allen anderen Tempi wechselt die Haltung sofort.
+  - Hinlegen und vom Bett Aufstehen haben keine eigene Bewegung (vorläufig, Frage an Peter):
+    Bei 1× geht die Haltung in 0,4 s in die andere über.
 - **Tätigkeiten** (Tabelle in Notiz 0054, vorläufig, Fragen an Peter): Essen, Trinken, Kochen,
   Bezahlen, ins Regal Greifen und so weiter zeigen eine Geste, die sich nach einer kurzen Pause
   wiederholt. Wer repariert oder Pfand sucht, kniet, am Bett am Fußende.
@@ -643,4 +645,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --figuren \
   --scenario scenarios/figuren_taetigkeiten.ron \
   --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
+```
+
+Die Serie „Hinsetzen und Aufstehen“ (`shots/figuren_setzen.txt`, 48 Bilder) zeigt je einen Mann
+und eine Frau auf Sofa und Toilette, je sechs Zeitpunkte beim Hinsetzen und beim Aufstehen:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --figuren \
+  --shots crates/city_view/shots/figuren_setzen.txt --out bilder/
 ```

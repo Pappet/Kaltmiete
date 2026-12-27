@@ -1,0 +1,69 @@
+# Aufnahmeserie „Hinsetzen und Aufstehen“ (#210): Sofa und Toilette, je ein Mann und eine
+# Frau, je sechs Zeitpunkte beim Hinsetzen und beim Aufstehen.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Eine Sekunde Spielzeit sind bei 1× 0,07 s:
+# Hinsetzen dauert 20 s Spielzeit, Aufstehen 15,5 s. Aufnahmen rechnen immer wie bei 1×.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --figuren --shots crates/city_view/shots/figuren_setzen.txt --out DIR
+#
+# Worauf zu achten ist:
+# - Je sechs Bilder: Bild 1 steht fast aufrecht vor dem Möbel, Bild 6 sitzt (oder
+#   umgekehrt). Dazwischen geht es stetig weiter.
+# - Die Füße bleiben in allen zwölf Bildern eines Platzes an derselben Stelle.
+# - Niemand steckt in Lehne, Polster oder Spülkasten.
+# - Das Schild sinkt und steigt mit dem Kopf.
+
+licht tag
+
+2 04:25:21 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_1.png
+2 04:25:25 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_2.png
+2 04:25:29 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_3.png
+2 04:25:33 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_4.png
+2 04:25:37 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_5.png
+2 04:25:41 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_hin_6.png
+2 04:28:14 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_1.png
+2 04:28:18 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_2.png
+2 04:28:21 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_3.png
+2 04:28:24 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_4.png
+2 04:28:26 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_5.png
+2 04:28:28 folge:Peter_Schwarz@0.2,2.0,2.8   auto  setzen_toilette_mann_auf_6.png
+
+2 06:27:14 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_1.png
+2 06:27:18 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_2.png
+2 06:27:22 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_3.png
+2 06:27:26 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_4.png
+2 06:27:30 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_5.png
+2 06:27:34 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_hin_6.png
+2 06:30:02 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_1.png
+2 06:30:06 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_2.png
+2 06:30:09 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_3.png
+2 06:30:12 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_4.png
+2 06:30:14 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_5.png
+2 06:30:16 folge:Petra@0.2,2.0,2.8           auto  setzen_toilette_frau_auf_6.png
+
+2 08:42:55 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_1.png
+2 08:42:59 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_2.png
+2 08:43:03 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_3.png
+2 08:43:07 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_4.png
+2 08:43:11 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_5.png
+2 08:43:15 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_hin_6.png
+2 09:24:16 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_1.png
+2 09:24:20 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_2.png
+2 09:24:23 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_3.png
+2 09:24:26 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_4.png
+2 09:24:28 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_5.png
+2 09:24:30 folge:Jan@2.3,1.6,-2.3            auto  setzen_sofa_mann_auf_6.png
+
+2 21:21:35 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_1.png
+2 21:21:39 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_2.png
+2 21:21:43 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_3.png
+2 21:21:47 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_4.png
+2 21:21:51 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_5.png
+2 21:21:55 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_hin_6.png
+2 21:59:03 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_1.png
+2 21:59:07 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_2.png
+2 21:59:10 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_3.png
+2 21:59:13 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_4.png
+2 21:59:15 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_5.png
+2 21:59:17 folge:Petra@2.3,1.6,-2.3          auto  setzen_sofa_frau_auf_6.png

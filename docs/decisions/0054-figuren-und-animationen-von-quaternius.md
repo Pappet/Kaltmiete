@@ -123,7 +123,7 @@ mit ihr nicht wiederholbar.
 | Stufe | Verhalten |
 | --- | --- |
 | Pause | alles steht, auch das Atmen |
-| 1× | schrittgenau, Wechsel blenden in 0,2 s über |
+| 1× | schrittgenau, Wechsel blenden in 0,2 s über, am Bett in 0,4 s |
 | 5× | höchstens 3 Durchläufe je Sekunde (Gehen: viermal so schnell wie der Clip), die Füße rutschen; Wechsel ohne Überblenden |
 | ab 20× | feste Posen: Gehen, Stehen, Sitzen, Liegen je ein Bild |
 | Aufnahme | allein aus Tick, ID und Strecke, unabhängig von der Stufe |
@@ -168,8 +168,8 @@ je Bild Zeit und Gewicht der Clips, Bevy wertet sie nur aus.
   des Bilds geht und seinen langen Schatten hineinwirft. In Aufnahmen gilt das nicht, dort
   stimmen alle.
 - **Jeder Platz gilt, sobald sein Bewohner dorthin gleitet.** Wer noch gleitet, steht
-  oder geht. Am Platz wechselt er die Haltung ohne eigene Bewegung dafür, bei 1× in 0,2 s
-  übergeblendet, sonst sofort.
+  oder geht. Am Platz setzt er sich bei 1× hin (Nachtrag „Hinsetzen und Aufstehen“), sonst
+  wechselt er die Haltung sofort.
 - **Das Licht** richtet sich nach dem Fußpunkt am Boden, nicht nach der Höhe im Bett. Alle
   Plätze liegen im selben Raum wie ihr Slot.
 
@@ -343,3 +343,64 @@ sehen. Je Bild gilt: Gehen und Gleiten, dann die Tätigkeit, dann der Platz, son
 - **Beginn erst am Slot:** Sollen Gesten warten, bis der Bewohner dasteht, auch wenn die
   Simulation schon weiter ist? Empfehlung: ja.
 - **Fernsehen** mit verschränkten Armen, solange es dort keinen Sitz gibt? Empfehlung: ja.
+
+## Nachtrag 2026-12-26: Hinsetzen und Aufstehen
+
+Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und steht mit
+`Sitting_Exit` auf (`city_view::figures::sitting`).
+
+| Lage | Verhalten |
+| --- | --- |
+| 1× | setzt sich, sobald sie am Platz steht; Aufstehen endet genau zu `ends_at` |
+| zu kurz für beide Clips und 1 s Sitzen dazwischen | nur überblenden, in 0,2 s |
+| danach, auch nach einem Abbruch | bleibt höchstens 3 Ticks (0,1 s), wie sie war, und blendet dann in 0,2 s ins Gehen oder Stehen; der alte Clip steht dabei |
+| ab 5× | sitzt sofort und bis zum Schluss, ohne Überblenden |
+| Wechsel auf 1× | wer schon sitzt, setzt sich nicht noch einmal; Aufstehen kommt noch |
+| Wechsel auf 5× | wer schon aufsteht, steht |
+| Pause | alles steht |
+| Aufnahme, Laden | Stelle im Clip allein aus `started_at`, `ends_at` und Tick |
+| Bett | kein Clip, blendet in 0,4 s über, die Höhe ebenso |
+
+- **Die Uhr beginnt mit der Ankunft.** In LOD 0 läuft die Tätigkeit manchmal schon, bevor der
+  Körper am Slot ist: An einem Tag in `mini` war das bei 9 von 50 Toilettengängen so, um 1,3 bis
+  2,0 s, auf dem Sofa nie. Wer nur `started_at` nähme, zeigte vom Hinsetzen dann nichts mehr. Wer
+  so jemanden kurz nach der Ankunft lädt oder aufnimmt, sieht ihn deshalb schon weiter als im
+  laufenden Spiel.
+- **Am Platz rutscht niemand:** Vom Hinsetzen bis `ends_at` bleibt der Fußpunkt gleich.
+- **Losgehen:** Zwischen zwei Aufgaben fehlt die Tätigkeit ein bis zwei Ticks lang. Stünde die Figur
+  da schon, müsste das Gehen warten, bis das Stehen eingeblendet ist, und sie rutschte mit stillen
+  Beinen los. Deshalb hält sie so lange die letzte Haltung, am Sofa auch, bis der Körper aus dem
+  Polster ist. In LOD 0 rutscht sie so an der Toilette im Median 0,19 m statt 0,53 m, höchstens
+  0,23 m (24 Gänge in `mini`). Ganz ohne geht es beim Überblenden nicht.
+- **Folgt auf einen Abbruch gleich die nächste Tätigkeit am Platz,** setzt sich die Figur weiter hin,
+  wo sie war, oder bleibt sitzen. Auf dem Sofa ist das der Normalfall.
+- **Nicht ins Polster:** Der Slot des Sofas liegt 16 bis 19 cm hinter dem Fußpunkt. In LOD 0
+  bleibt die Figur am Fußpunkt, solange der Körper weiter hinten ist.
+- **Umdrehen** vor dem Möbel dauert 0,25 s, auch wenn sich die Lage kaum ändert. Vorher stand sie
+  an der Toilette manchmal von einem Bild zum nächsten andersherum. Kapseln betrifft das nicht.
+- **Das Schild** sinkt und steigt gleichmäßig mit. Wird nur übergeblendet, auch beim Abbruch,
+  springt es wie bisher.
+
+**Was ohne weitere Clips bleibt:**
+
+- Umgedreht wird im Stehen, ohne Schritte.
+- In LOD 2 gleitet der Körper in 0,25 s zum Platz, geradeaus und notfalls durch Möbel. Danach
+  setzt er sich wie sonst.
+- Bricht jemand im Sitzen ab und geht sofort los, ist er 0,2 s lang im Gehen noch halb in der alten
+  Haltung. An der Toilette kommt das vor: 6 von 24 gingen nach einem erzwungenen Abbruch sofort los.
+  Hat er sich gerade erst hingesetzt und das Bild blendet noch, beginnen die Beine bis zu 0,2 s
+  später. Dann rutscht er in LOD 0 rund 0,3 m.
+- Ins Bett und heraus geht und sinkt die Figur durch die Decke. Wer in LOD 2 vom Bett weggleitet,
+  schwebt dabei kurz.
+- Aufnahmen kennen den Platz nicht mehr, wenn jemand gerade vom Sofa weggeht: Dort kommt er aus
+  dem Polster.
+- Gesehen hat das nur jemand an Kunstfiguren. Ob die Füße der echten Clips stehen bleiben und
+  das Gesäß an der Lehne vorbeikommt, ist offen.
+
+**Vorläufig, Fragen an Peter** (gebaut ist die Empfehlung):
+
+- **Zweimal hintereinander ausruhen:** 3 von 8 Mal folgte an diesem Tag auf das Sitzen auf dem
+  Sofa sofort ein weiteres. Die Figur steht dann auf und setzt sich gleich wieder. Dass es
+  weitergeht, weiß die Szene vor `ends_at` nicht. Empfehlung: so lassen.
+- **Bett:** Reicht das Überblenden, oder soll es Clips zum Hinlegen und Aufstehen geben? Empfehlung:
+  reicht, bis die Bilder mit echten Figuren stören.
