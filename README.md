@@ -107,7 +107,8 @@ Zeitfaktors und mit `player: Some(())` auch Eingaben des Spielers: eine Interakt
 beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). Mit
 `player: Some((autopilot: true))` steuert ihn von Anfang an der Autopilot. `at` ist
 Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts. Der Fokus
-braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an, `city_view` nicht.
+braucht `--nav grid`. Auch `city_monitor` wendet die Liste `intents` an, `city_view` nicht; den
+Schalter `autopilot` kennen alle drei.
 Von den Szenarien unten haben nur `lod0_3_tage` und `heizung_startwohnung` welche.
 
 ```ron

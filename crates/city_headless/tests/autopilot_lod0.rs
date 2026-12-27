@@ -29,6 +29,8 @@ type Point = [i32; 3];
 
 /// Größter Versatz zwischen dem Fuß des Spielers und seinem neuen Körper.
 const MAX_OFFSET_MM: f64 = 500.0;
+/// Dasselbe, wenn der Spieler nach dem Schlafen noch im Bett steckt: bis zu dessen Rand.
+const MAX_OFFSET_IN_BED_MM: f64 = 1_000.0;
 /// Größter Schritt eines Körpers je Tick (3,75 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
 /// Halbmesser der Kapsel, mit der der Spieler geht, abgerundet.
@@ -352,6 +354,35 @@ fn umschalten_am_slot() {
     assert_eq!(run.engage_at(slot), slot);
     assert_eq!(run.body().unwrap().at_slot, Some(index));
     assert_eq!(run.busy_since(), sleep, "derselbe Schlaf");
+    assert_eq!(run.sim.nav_stats().stuck(), 0);
+    run.assert_same_without_bodies(Run::new(&registry, NavMode::Off));
+}
+
+/// Im Bett ausgeschaltet, mit `F` aufgestanden und gleich wieder eingeschaltet: Dort kann
+/// niemand stehen, der Körper entsteht neben dem Bett und geht von da weiter.
+#[test]
+fn einschalten_im_bett_nach_dem_abbruch() {
+    let registry = registry();
+    let geo = geometry(&registry);
+    let bed = geo.slots.iter().find(|s| s.object_key == "a_flat_2_bed");
+    let bed = bed.unwrap();
+    let mut run = Run::new(&registry, NavMode::Grid);
+    run.stand(bed.point_mm);
+    run.choose("a_flat_2_bed", "bed.sleep");
+    run.sim.run_until(SimTime::at(0, 0, 5), true);
+    assert_eq!(run.engage_at(bed.point_mm), bed.point_mm);
+    run.stand(bed.point_mm);
+    run.send(Intent::AbortInteraction);
+    run.sim.step();
+    assert!(run.busy_since().is_none());
+    let offset = dist(run.engage_at(bed.point_mm), bed.point_mm);
+    println!("{offset:.0} mm");
+    let range = MAX_OFFSET_MM..=MAX_OFFSET_IN_BED_MM;
+    assert!(range.contains(&offset), "{offset:.0} mm");
+    assert_eq!(run.place(), bed.place);
+    run.step_until("beschäftigt", SimTime::TICKS_PER_HOUR, |r| {
+        r.busy_since().is_some()
+    });
     assert_eq!(run.sim.nav_stats().stuck(), 0);
     run.assert_same_without_bodies(Run::new(&registry, NavMode::Off));
 }

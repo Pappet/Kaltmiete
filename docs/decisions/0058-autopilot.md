@@ -1,6 +1,6 @@
 # 0058 – Autopilot des Spielers
 
-- **Status:** vorgeschlagen, dreizehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, vierzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil A, Issue #167)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -73,6 +73,11 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 - **Geduld:** Sie beginnt in der Schlange beim Einschalten neu. Beim Ausschalten zählt wieder die
   Untätigkeit, ab dem Umschalten. `renew_patience` setzt Phase, erwartetes Ende und Eintrag in
   der Schlange und weckt ihn für diesen Tick, `advance_queued` plant dann die Grenze.
+- **Getränke:** Von Hand kauft er keine, der Autopilot schon. Schaltet er zwischen Kasse und
+  letztem Schluck aus, trägt er die volle Flasche. Damit sie seine Tasche nicht für immer
+  belegt (Notiz 0050), trinkt er sie zu Hause am Kühlschrank aus: `drink.finish`, nur
+  `PlayerAuto`. `player_options` nennt es nur, solange er ein Getränk trägt. Das Leergut nimmt
+  der Pfandautomat. Alles andere aus der Tasche wird er schon jetzt los.
 - **Schlaf:** Es gilt der Weckreiz eines Bewohners. Wer von Hand schläft und schon ausgeruht oder
   hungrig ist, steht beim Einschalten gleich auf.
 
@@ -90,10 +95,11 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 - **Ausschalten:** Der Körper verschwindet im selben Tick, der Ort folgt aus der Pose.
 - Am Ablauf ändert der Körper nichts, der maskierte Hash bleibt gleich.
 - **Versatz** zwischen Fuß und Körper (`LodStats::max_engage_offset_mm`, räumlich): höchstens
-  **495 mm** an 19.735 Punkten, an denen der Spieler stehen kann (alle Orte im 40-cm-Raster, beide
-  Läufe jeder Treppe). 998 davon liegen über 100 mm. Der größte Wert steht an den Ecken der
-  Außenorte, auf den Treppen waren es
-  bei der Messung höchstens 385 mm; der Test prüft nur die Grenze von 500 mm.
+  **495 mm** an 19.735 **begehbaren** Punkten (alle Orte im 40-cm-Raster, beide Läufe jeder
+  Treppe), 998 davon über 100 mm. Der größte Wert steht an den Ecken der Außenorte, auf den
+  Treppen waren es bei der Messung höchstens 385 mm. Die Tests prüfen nur die Grenze von 500 mm.
+- Steckt er nach dem Aufstehen noch im Möbel und schaltet dort wieder ein, ist der Weg bis zum
+  nächsten Netzpunkt weiter: am Bett 971 mm, am Sofa 431 mm. Die Kamera gleitet hin.
 
 ### Szenario und Monitor
 
@@ -155,9 +161,10 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 ### Tagesplan ohne Rolle
 
 Er plant nach der **Definition** der Rolle `unemployed` (`plan_role`), ohne die Rolle zu haben.
-Personal, Sozialleistung und Zähler fragen nach `Role` und sehen ihn nicht. Beim Ausschalten
-verschwinden die Pläne; sie hängen nur an Seed, Agent und Tag, ein erneutes Einschalten ergibt
-dieselben. Ein Test hält fest, dass die Rolle weder Schichten noch Arbeitsort noch Pflichten hat.
+Personal und Zähler fragen nach `Role` und sehen ihn nicht. Sozialleistung gilt je Haushalt, er
+bekommt sie wie von Hand (Notiz 0050). Beim Ausschalten verschwinden die Pläne; sie hängen nur an
+Seed, Agent und Tag, ein erneutes Einschalten ergibt dieselben. Ein Test hält fest, dass die Rolle
+weder Schichten noch Arbeitsort noch Pflichten hat.
 
 ### Sonderregeln: `by_hand` oder Marker
 
@@ -224,30 +231,58 @@ Ohne eigene Regel folgt außerdem:
   Kollider nicht sicher heraus.
 - Schild und Feld nennen ihn „Du“, `folge:Spieler` folgt ihm in Serien. Beides war nicht verlangt.
 
+## Alternativen
+
+- **Eigene AI für den Spieler:** verworfen, das Issue verlangt dieselbe wie bei Bewohnern.
+- **Rolle „arbeitslos“ geben:** Er stünde in den Zählern der Bewohner und müsste sie mit jedem
+  Umschalten verlieren. Es reicht, nach ihrer Definition zu planen.
+- **Beim Umschalten immer abbrechen:** einfacher, kostet aber Schlaf und den Platz in der
+  Schlange. Das Issue verlangt, dass die Interaktion weiterläuft.
+- **Körper auch von Hand:** Ein zweiter stünde dem First-Person-Controller im Weg.
+- **Autopilot ohne Getränke:** löste die volle Flasche in der Tasche, aber er entschiede dann
+  nicht mehr wie ein Bewohner.
+
+## Folgen
+
+- Sonderregeln für den Spieler müssen sich entscheiden: `by_hand` für den Menschen am Bildschirm,
+  der Marker für den Mieter.
+- Was ein Task von Bewohnern in die Tasche legt, muss der Spieler von Hand loswerden. Das prüft
+  `player_can_get_rid_of_what_the_autopilot_takes` am Content.
+- **Tempo:** Der Autopilot kennt keine Grenze, headless und in der Ansicht. Wie schnell der
+  Zeitraffer im Spiel sein darf (bis 20×), regelt #166.
+- Über 1× zieht die Kamera dem Körper nach. Wer in diesem Augenblick ausschaltet, steht dort, wo er
+  zu sehen ist. Ist das noch der vorige Raum, bricht eine eben begonnene Interaktion ab. Bei der
+  Abnahme mit hohem Tempo darauf achten.
+- Dass sich ohne Autopilot kein Hash ändert, ist einmal gegen den Stand davor gemessen. Ein Test
+  mit festem Hash bräche bei jeder Regeländerung.
+- Offen bleiben Arbeit und Testspieler (Teil B) und der Wohnkostenanteil: Ohne Arbeit trägt sich
+  sein Alltag auf Dauer nicht.
+
 ## Tests
 
 `player/autopilot/tests.rs` mit `tests/switching.rs`, `intents.rs`, `save/tests.rs` und
 `city_save`.
 
 - **Zwilling:** Der Spieler im Autopilot und ein echter Arbeitsloser mit gleichem Zustand und
-  Zufall treffen bis vor den ersten Zahltag (Tag 7, 08:00) dieselben Entscheidungen, mit
+  Zufall treffen bis nach dem ersten Zahltag (Tag 7, 20:00) dieselben Entscheidungen, mit
   denselben Task-Ereignissen, Orten und Zufallszügen aller Agenten, Haushaltsaufgaben, Waren und
-  Konten. Ab dem Zahltag bekommt der Arbeitslose Sozialleistung, der Spieler ohne `Role` nicht.
-  Über den Zahltag hinaus (Tag 7, 20:00) vergleicht der zweite Zwilling deshalb mit einem
-  Bewohner ohne Rolle, der nur `Autopilot` trägt. Marker und Ressource `Player` ändern nichts.
+  Konten. Ein zweiter Zwilling ohne Rolle, der nur `Autopilot` trägt, zeigt: Marker und
+  Ressource `Player` ändern nichts.
 - **Umschalten in jedem Schritt** des Haushaltseinkaufs und eines Einkaufs von Hand: im Tick vor,
   an und nach jedem Phasenwechsel und in der Mitte jeder Phase, einmal und mehrfach. Danach zwei
   Stunden weiter: Geld und Ware stimmen, `TaskEnded` und `duplicate` bleiben leer, keine Aufgabe
   in Arbeit ohne Task, kein Slot ohne Inhaber.
 - Dieselbe Prüfung bei 200 zufälligen Folgen aus Umschalten, Pose, Wahl und Abbruch und beim
   Ausschalten in jedem Schritt jedes Tasks aus 14 Tagen. Voller Lauf gleich Ereignissprung.
-
+- **Regeln einzeln:** Warten auf Personal und auf ein Objekt, Getränk nach dem Ausschalten bis zur
+  leeren Tasche, neue Abbauraten im Schlaf, Wahl eines unbekannten Objekts, keine Bewertung des
+  Mietvertrags.
 - **Körper** (`city_headless/tests/autopilot_lod0.rs`, Raster-Navigation): Einschalten an jedem Punkt
-  von oben (Grenze 500 mm), Umschalten auf der Treppe, der Türschwelle, am Bett und in der Schlange.
+  von oben (Grenze 500 mm) und im Bett nach dem Aufstehen (Grenze 1 m), Umschalten auf der Treppe, der Türschwelle, am Bett und in der Schlange.
   Zwei Tage mit Körper in jedem Tick: kein Schritt über 125 mm, kein Festhänger. Maskierter Hash
   jeweils gleich dem Lauf ohne Navigation.
-- **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck, alle 5 Minuten geprüft; voller Lauf
-  gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
+- **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck, alle
+  5 Minuten geprüft; voller Lauf gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
 - **Protokoll:** Zwei Tage mit Umschalten durch Schalter, Gehen und Wahl, nachgespielt bitgleich
   (`tests/spieler.rs`).
 - **Ansicht** (`city_view/src/autopilot/tests.rs`): Umschalten in Wohnung, Tür und Straße mit 60 und
@@ -270,7 +305,9 @@ Ohne eigene Regel folgt außerdem:
 5. **Aus** geht er durch Gehen, Wählen und Abbrechen, nicht durch Umsehen, Tempo, Meldung oder
    Lesen. Empfehlung: so lassen.
 6. **Taste** `O` in beiden Ansichten, `P` öffnet das Postfach. Empfehlung: `O`.
-7. **Beobachter:** `Tab` schaltet nichts um. Empfehlung: so lassen.
+7. **Beobachter:** `Tab` schaltet nichts um. Das weicht vom Projektplan ab: Dort steuert die KI
+   den Spieler im Beobachtermodus immer. Empfehlung: so lassen, sonst steht man nach einem Blick
+   von oben woanders. Stimmt Peter zu, ist der Projektplan nachzuführen.
 8. **Blick:** Die Kamera folgt nur dem Ort, umsehen bleibt frei. Empfehlung: so lassen.
 9. **Einkaufen und Tafel** wie jeder Bewohner. Empfehlung: so lassen.
 10. **Angefangener Haushaltseinkauf beim Ausschalten** gilt als erledigt, wenn der Spieler noch
@@ -281,3 +318,6 @@ Ohne eigene Regel folgt außerdem:
 13. **Antwort auf eine übernommene Wahl.** Schaltet der Spieler mitten in einer eigenen Wahl ein,
     hört er ihr Ende nicht mehr. Sonst müsste der Task sich merken, wer ihn begonnen hat.
     Empfehlung: so lassen.
+14. **Getränk austrinken.** Von Hand trinkt er nur aus, was der Autopilot gekauft hat, zu Hause am
+    Kühlschrank. Damit könnte er Getränke auch selbst kaufen (Notiz 0046, Frage 18). Empfehlung:
+    Kauf von Hand erst mit 4.15, bis dahin so lassen.

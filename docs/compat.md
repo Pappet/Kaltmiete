@@ -350,7 +350,8 @@ beginnt sie, `F` bricht ab.
 - Was nur Personal darf, steht nicht da.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
-Bewohner ohne Arbeit, bei jedem Zeitfaktor. In der Pause schaltet nichts um.
+Bewohner ohne Arbeit, bei jedem Zeitfaktor (die Grenze im Spiel regelt #166). In der Pause schaltet
+nichts um.
 
 - Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
   ihm, umsehen bleibt frei. Wählen geht nicht. `Tab` schaltet nichts um; im Beobachter steht er
@@ -358,6 +359,8 @@ Bewohner ohne Arbeit, bei jedem Zeitfaktor. In der Pause schaltet nichts um.
 - Beim Ausschalten steht der Spieler dort, wo sein Körper war. Eine angefangene Interaktion
   läuft weiter, bis sie endet oder er `F` drückt. Steckt er dann in einem Möbel, etwa im Bett,
   tritt er von selbst heraus.
+- Trägt er dann noch ein Getränk, trinkt er es am Kühlschrank seiner Wohnung aus („Getränk
+  austrinken“). Ohne Getränk steht das nicht im Angebot.
 - Mit einem Szenario beginnt er im Autopilot, wenn dort `player: Some((autopilot: true))` steht:
   `cargo run --release -p city_view -- --scenario scenarios/autopilot_8_tage.ron`.
 
