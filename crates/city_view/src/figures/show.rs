@@ -60,8 +60,8 @@ const STAND: &str = Clip::Idle.name();
 const SPARE_COLUMNS: usize = 64;
 /// An so vielen Stellen des Clips misst [`Look`], wie tief eine Figur beim Knien einsinkt.
 const KNEEL_SAMPLES: usize = 16;
-/// So hoch (Meter) darf der vordere Fuß dabei höchstens über dem Boden stehen. Dieselbe
-/// Grenze gilt im Bauskript für die Sohle.
+/// So hoch (Meter) dürfen der vordere Fuß und das Knie dabei höchstens über dem Boden
+/// stehen. Dieselbe Grenze gilt im Bauskript für die Sohle.
 const KNEEL_AIR: f32 = 0.03;
 
 /// Eine gezeichnete Figur; `agent` verweist auf den Simulationsagenten.
@@ -358,17 +358,26 @@ fn outline(figure: &Figure, clips: &Clips, clip: Clip) -> Body {
 /// Wie die Beine an einer Stelle des Knie-Clips stehen, als Höhe über dem Boden (Meter).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Contact {
-    /// Tiefster Punkt der Beine samt Füßen. Hände und Oberkörper zählen nicht.
-    low: f32,
+    /// Tiefster Punkt der Beine ohne Füße, also das Knie, auf dem sie kniet. Hände und
+    /// Oberkörper zählen nirgends.
+    knee: f32,
+    /// Tiefster Punkt beider Füße.
+    feet: f32,
     /// Tiefster Punkt des vorderen Fußes. Sein Knie steht höher, auf dem anderen kniet sie.
-    foot: f32,
+    front: f32,
 }
 
 impl Contact {
+    /// Tiefster Punkt der Beine samt Füßen.
+    fn low(self) -> f32 {
+        self.knee.min(self.feet)
+    }
+
     /// So weit darf die Figur hier steigen: bis das Bein auf dem Boden liegt, aber nur so
-    /// weit, dass der vordere Fuß nicht schwebt.
+    /// weit, dass weder der vordere Fuß noch das Knie schwebt.
     fn raise(self) -> f32 {
-        (-self.low).min(KNEEL_AIR - self.foot).max(0.0)
+        let highest = self.front.max(self.knee);
+        (-self.low()).min(KNEEL_AIR - highest).max(0.0)
     }
 }
 
@@ -431,8 +440,9 @@ fn contacts(figure: &Figure, clips: &Clips) -> Vec<Contact> {
             right
         };
         Contact {
-            low: lowest(&[left, right].concat()),
-            foot: lowest(&front[2..]),
+            knee: lowest(&[&left[..2], &right[..2]].concat()),
+            feet: lowest(&[left[2], right[2]]),
+            front: lowest(&front[2..]),
         }
     };
     (0..KNEEL_SAMPLES).map(measure).collect()

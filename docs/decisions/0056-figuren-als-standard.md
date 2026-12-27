@@ -58,8 +58,8 @@ wie bei Möbeln und Türen. Der Exit-Code ändert sich dadurch nicht.
 Pistole kann auch im Mesh der Haut stecken. Ein Stück fällt weg, wenn eins gilt:
 
 - Es hängt starr an einem einzigen Knochen einer Hand (mindestens 99 % Gewicht), und an der anderen
-  Hand gibt es kein Gegenstück.
-- Teil, Mesh oder Material trägt ein Waffenwort als ganzes Wort (`pistol`, `gun`, `rifle` …).
+  Hand gibt es kein Gegenstück (gespiegelte Lage, Punktzahl bis 5 % verschieden).
+- Teil, Mesh oder Material trägt ein Waffenwort als ganzes Wort (`pistol`, `handgun`, `rifle` …).
 
 Hut, Haare und Ohrringe hängen am Kopf und bleiben, ebenso Handschuhe an beiden Händen. Im
 Zweifel wird das Stück gebaut und als Hinweis genannt. Der Bericht nennt je Figur alle Teile und
@@ -69,11 +69,14 @@ alles Weggelassene mit Grund (`assets/README.md`).
 elf Outfits etwas im Boden, 3,5 bis 13,6 cm tief. Die Beine sind je Outfit verschieden dick, der Clip
 ist für alle derselbe.
 
-- Beim Laden misst die Ansicht je Outfit an 16 Stellen des Clips den tiefsten Punkt der Beine und
-  den des vorderen Fußes. Sie hebt die Figur, bis das Bein auf dem Boden liegt, aber nur so weit,
-  dass der vordere Fuß höchstens 3 cm Luft bekommt. Es gilt der kleinste Wert aller Stellen.
-- Hände und Oberkörper zählen nicht mit. Die Anhebung blendet mit dem Knien ein und aus, jeder
-  andere Clip bleibt auf seiner Höhe.
+- Beim Laden misst die Ansicht je Outfit an 16 Stellen des Clips den tiefsten Punkt von Knie,
+  Füßen und vorderem Fuß. Sie hebt die Figur, bis das Bein auf dem Boden liegt, aber nur so weit,
+  dass weder der vordere Fuß noch das Knie mehr als 3 cm Luft bekommt. Es gilt der kleinste Wert
+  aller Stellen.
+- Hände und Oberkörper messen nicht mit, steigen aber um denselben Betrag. Bei Kunstfiguren mit 8 cm
+  Anhebung liegt die Hand am Herd näher an der Oberkante und am Bett höher über der Decke; beides
+  sieht weiter nach Reparieren aus.
+- Die Anhebung blendet mit dem Knien ein und aus, jeder andere Clip bleibt auf seiner Höhe.
 - Das wirkt auch bei schon gebauten Figuren. Wie viel es an Peters Figuren bringt, ist nicht
   bekannt: Steht der vordere Fuß dort schon richtig, bleibt das Knie bei den meisten Outfits
   einige Zentimeter im Boden.
@@ -109,7 +112,9 @@ Gebaut ist jeweils die Empfehlung.
 
 1. **Zählt eine Messung mit Kapseln oder fehlenden Figuren fürs Gate?** Empfehlung: nein, wie bei
    den Möbeln.
-2. **Knien: höchstens 3 cm Luft unter dem vorderen Fuß,** auch wenn das Knie dann noch einsinkt?
+2. **Knien: höchstens 3 cm Luft unter dem vorderen Fuß und unter dem Knie,** auch wenn dann der
+   andere von beiden noch einsinkt? Wäre bei `woman_punk` der vordere Fuß der tiefste Punkt
+   (13,6 cm, Knie 8,8 cm), stiege sie nur 11,8 cm, und der Fuß bliebe 1,8 cm im Boden.
    Empfehlung: ja. Schweben fällt mehr auf als Einsinken.
 3. **Liegen unverändert lassen,** bis Bilder stören? Empfehlung: ja.
 4. **`--kapseln` und `--figuren` zusammen ergeben Kapseln,** ohne Fehler? Empfehlung: ja.

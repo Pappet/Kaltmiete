@@ -741,23 +741,31 @@ fn umriss_aus_dem_clip() {
 }
 
 /// Regel für eine Stelle, von Hand gerechnet: anheben, bis das Bein aufliegt, aber den
-/// vorderen Fuß höchstens 3 cm hoch.
+/// vorderen Fuß und das Knie höchstens 3 cm hoch.
 #[test]
 fn anhebung_mit_handrechnung() {
-    for (low, foot, want) in [
+    for (knee, feet, front, want) in [
         // Das Knie steckt 8 cm tief, der Fuß steht richtig: Er begrenzt.
-        (-0.08, 0.0, 0.03),
+        (-0.08, 0.0, 0.0, 0.03),
         // Beide stecken: hoch, bis das Knie aufliegt. Der Fuß steht danach auf 1 cm.
-        (-0.08, -0.07, 0.08),
-        // Der Fuß ist selbst das Tiefste.
-        (-0.08, -0.08, 0.08),
-        (-0.08, 0.04, 0.0),
-        (-0.02, 0.0, 0.02),
-        (0.01, 0.01, 0.0),
-        (0.0, 0.0, 0.0),
+        (-0.08, -0.07, -0.07, 0.08),
+        (-0.08, -0.08, -0.08, 0.08),
+        // Der vordere Fuß steckt viel tiefer: Das Knie begrenzt, sonst hinge es 4,8 cm hoch.
+        (-0.088, -0.136, -0.136, 0.118),
+        // Ebenso, wenn der hintere so tief steckt.
+        (-0.02, -0.08, -0.08, 0.05),
+        (-0.02, -0.08, 0.0, 0.03),
+        (-0.08, 0.04, 0.04, 0.0),
+        (0.04, -0.05, -0.05, 0.0),
+        (-0.02, 0.0, 0.0, 0.02),
+        (0.01, 0.01, 0.01, 0.0),
+        (0.0, 0.0, 0.0, 0.0),
     ] {
-        let found = Contact { low, foot }.raise();
-        assert!((found - want).abs() < 1e-6, "{low} {foot}: {found}");
+        let found = Contact { knee, feet, front }.raise();
+        assert!(
+            (found - want).abs() < 1e-6,
+            "{knee} {feet} {front}: {found}"
+        );
     }
 }
 
@@ -779,7 +787,8 @@ fn kneel_of(keys: &[(f32, [f32; 7])]) -> f32 {
     kneel(&figure, &clips)
 }
 
-/// Gemessen wird an beiden Beinen über den ganzen Clip, und der vordere Fuß begrenzt.
+/// Gemessen wird an beiden Beinen über den ganzen Clip, und der vordere Fuß und das Knie
+/// begrenzen.
 #[test]
 fn knien_wird_gemessen() {
     let near = |found: f32, want: f32, what: &str| {
@@ -791,8 +800,10 @@ fn knien_wird_gemessen() {
         (-0.02, 0.0, 0.02),
         (-0.08, 0.0, 0.03),
         (-0.08, -0.07, 0.08),
-        // Auch der Fuß zählt zum Bein.
-        (0.0, -0.05, 0.05),
+        // Auch der Fuß zählt zum Bein, aber das Knie schwebt nicht.
+        (-0.03, -0.05, 0.05),
+        (0.0, -0.05, 0.03),
+        (-0.088, -0.136, 0.118),
     ] {
         let pose = kneeling(knee, front);
         near(all(pose), want, "links kniend");
@@ -854,8 +865,9 @@ fn ohne_beine_keine_anhebung() {
 }
 
 /// Wer kniet, steht um die gemessene Anhebung höher, beim Überblenden anteilig. Alle anderen
-/// stehen genau so hoch, wie die Pose es sagt. Wurzel, Schild und Fadenkreuz folgen, in der
-/// Pause und bei einer neu angelegten Figur ist es dasselbe.
+/// stehen genau so hoch, wie die Pose es sagt. Das gilt beim Hinknien wie beim Aufstehen.
+/// Wurzel, Schild und Fadenkreuz folgen, in der Pause und bei einer neu angelegten Figur ist
+/// es dasselbe.
 #[test]
 fn nur_knien_hebt() {
     let pose = kneeling(-0.08, -0.07);
@@ -865,16 +877,19 @@ fn nur_knien_hebt() {
             false => glb::kneeler().bytes(),
         }))
     };
-    let (worker, starts, _) = repairer(SimTime::at(0, 6, 0));
-    let models = |_: &_| ModelSet::default();
-    let set = FigureSet::read(file).0;
     let from = SimTime::at(0, 6, 0);
-    let mut app = town_swapped(from, TimeScale::X1, models, set, |_, mut sim| {
-        break_bed(&mut sim);
-        sim.run_until(SimTime(starts.ticks() - 60), true);
-        sim
-    });
-    from_above(&mut app);
+    let (worker, starts, ends) = repairer(from);
+    let town = |around: SimTime| {
+        let models = |_: &_| ModelSet::default();
+        let set = FigureSet::read(file).0;
+        let mut app = town_swapped(from, TimeScale::X1, models, set, |_, mut sim| {
+            break_bed(&mut sim);
+            sim.run_until(SimTime(around.ticks() - 60), true);
+            sim
+        });
+        from_above(&mut app);
+        app
+    };
     let (mut kneels, mut blends, mut others) = (0, 0, BTreeSet::new());
     let mut check = |app: &App| {
         let world = app.world();
@@ -907,6 +922,19 @@ fn nur_knien_hebt() {
         }
         world.resource::<Figures>().0[&worker].lift
     };
+    let mut app = town(ends);
+    app.update();
+    let lift = check(&app);
+    assert!((lift - 0.08).abs() < 1e-5, "vor dem Aufstehen: {lift}");
+    let mut steps = vec![lift];
+    for _ in 0..200 {
+        app.update();
+        steps.push(check(&app));
+    }
+    assert!(steps.last().unwrap().abs() < 1e-5, "nach dem Aufstehen");
+    let between = steps.iter().filter(|l| (0.005..0.075).contains(*l));
+    assert!(between.count() > 3, "Sie fällt beim Aufstehen: {steps:?}");
+    let mut app = town(starts);
     for _ in 0..200 {
         app.update();
         check(&app);
@@ -964,22 +992,29 @@ fn masse_der_figuren() {
             let ends = (all.clone().reduce(f32::min), all.reduce(f32::max));
             (ends.0.unwrap(), ends.1.unwrap())
         };
-        let (low, foot) = (range(|c| c.low), range(|c| c.foot));
+        let (low, front) = (range(|c| c.low()), range(|c| c.front));
+        let knee = range(|c| c.knee);
         let lift = kneel(figure, clips);
         println!(
-            "{outfit}: kniet, tiefster Punkt {} cm ({bone}), Beine {} bis {}, vorderer Fuß {} \
-             bis {}, Anhebung {}; {lies}",
+            "{outfit}: kniet, tiefster Punkt {} cm ({bone}), Beine {} bis {}, Knie {} bis {}, \
+             vorderer Fuß {} bis {}, Anhebung {}; {lies}",
             cm(deep),
             cm(low.0),
             cm(low.1),
-            cm(foot.0),
-            cm(foot.1),
+            cm(knee.0),
+            cm(knee.1),
+            cm(front.0),
+            cm(front.1),
             cm(lift)
         );
-        assert!(
-            lift == 0.0 || foot.1 + lift <= KNEEL_AIR + 1e-4,
-            "{outfit}: Der vordere Fuß schwebt {} cm",
-            cm(foot.1 + lift)
-        );
+        for (what, highest) in [("Der vordere Fuß", front.1), ("Das Knie", knee.1)] {
+            assert!(
+                lift == 0.0 || highest + lift <= KNEEL_AIR + 1e-4,
+                "{outfit}: {what} schwebt {} cm",
+                cm(highest + lift)
+            );
+        }
     }
+    let (ready, all) = set.count();
+    println!("{ready} von {all} Figuren gemessen, Fehlendes und Defektes steht hier nicht.");
 }

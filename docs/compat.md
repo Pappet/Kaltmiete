@@ -659,8 +659,8 @@ cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
 - **Tätigkeiten** (Tabelle in Notiz 0054, vorläufig, Fragen an Peter): Essen, Trinken, Kochen,
   Bezahlen, ins Regal Greifen und so weiter zeigen eine Geste, die sich nach einer kurzen Pause
   wiederholt. Wer repariert oder Pfand sucht, kniet, am Bett am Fußende. Damit das Bein
-  dabei weniger im Boden steckt, steht die Figur je Outfit etwas höher; der vordere Fuß hat bis zu
-  3 cm Luft (vorläufig, Notiz 0056).
+  dabei weniger im Boden steckt, steht die Figur je Outfit etwas höher; vorderer Fuß und Knie
+  haben bis zu 3 cm Luft (vorläufig, Notiz 0056).
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
