@@ -7,18 +7,16 @@
 //! | Stufe | Verhalten |
 //! | --- | --- |
 //! | Pause | alles steht, auch das Atmen und eine halbe Überblendung |
-//! | 1× | Schritte passen zum Weg, Wechsel blenden in [`BLEND_SECONDS`] über, am Bett in [`LIE_SECONDS`] |
+//! | 1× | Schritte passen zum Weg, höchstens [`WALK_CYCLES_PER_S`]; Wechsel blenden in [`BLEND_SECONDS`] über, am Bett in [`LIE_SECONDS`] |
 //! | 5× | höchstens [`MAX_CYCLES_PER_S`], die Füße rutschen; Wechsel ohne Überblenden |
 //! | ab 20× | feste Posen |
 //! | Aufnahme | nur aus Tick, ID und Strecke; was vorher war und die Stufe zählen nicht |
 //!
 //! - **Gehen:** Die Phase wächst mit dem waagerechten Weg, den man im Bild sieht, geteilt
 //!   durch die Schrittlänge. `AgentVisual::walked` taugt dafür nur in Aufnahmen: Es
-//!   beginnt auf jedem Weg neu bei 0 und kennt das Gleiten nicht ([`crate::glide`]). Sie
-//!   zählt in Durchläufen, damit Gehen und Laufen dieselbe haben.
-//! - **Laufen:** ab [`JOG_FROM`], zurück unter [`WALK_BELOW`]. Es zählt das Tempo, das der
-//!   Bewohner bei 1× hätte, sonst liefen bei 5× alle. Aufnahmen kennen kein Tempo und
-//!   zeigen immer Gehen.
+//!   beginnt auf jedem Weg neu bei 0 und kennt das Gleiten nicht ([`crate::glide`]).
+//! - **Niemand läuft**, auch nicht, wer schnell unterwegs ist (Peter, 2026-12-27). Über der
+//!   Grenze rutschen die Füße. Aufnahmen kennen kein Tempo und zeigen sie nicht.
 //! - **Kurze Halte bei 5×:** Wer im Regal zugreift, ist kaum angekommen, da geht es schon
 //!   weiter. Dafür stellt er sich nicht hin ([`STOP_SECONDS`]).
 //! - **Sprünge** (Laden, Stockwerk, wer zu weit weg ist zum Gleiten) sind kein Weg.
@@ -28,8 +26,8 @@
 //!   mit. Blendet so einer aus, bleibt er stehen, wo er zuletzt war. Beginnt derselbe dabei neu,
 //!   wartet er, bis der alte ganz ausgeblendet ist.
 //!
-//! Vorläufig, Frage an Peter: wie sich Figuren im Zeitraffer bewegen und ab welchem Tempo
-//! sie laufen.
+//! Vorläufig, Frage an Peter: wie sich Figuren im Zeitraffer bewegen und wie schnell sie bei
+//! 1× höchstens gehen.
 
 use bevy::prelude::*;
 use city_core::hash::splitmix64;
@@ -46,13 +44,13 @@ use crate::glide::reach;
 pub const BLEND_SECONDS: f32 = 0.2;
 /// Dasselbe ins Bett und heraus. Fürs Hinlegen und Aufstehen gibt es keinen Clip.
 const LIE_SECONDS: f32 = 0.4;
-/// Schneller bewegt niemand die Beine (Durchläufe je Echtsekunde). Beim Gehen ist das
-/// viermal so schnell wie der Clip.
+/// Schneller bewegt bei 5× und beim Gleiten niemand die Beine (Durchläufe je Echtsekunde).
+/// Das ist viermal so schnell wie der Clip.
 const MAX_CYCLES_PER_S: f64 = 3.0;
-/// Ab hier läuft, wer bisher ging (m/s bei 1×, auf der Treppe entlang der Schräge).
-const JOG_FROM: f64 = 2.4;
-/// Darunter geht, wer bisher lief.
-const WALK_BELOW: f64 = 2.2;
+/// Dasselbe bei 1× auf dem Weg, 210 Schritte je Minute; mehr wirkt wie Wirbeln. Bis 2,4 m/s
+/// passen die Schritte damit genau: Peters Männer brauchen dafür 1,72 Durchläufe, die Frauen
+/// 1,59.
+const WALK_CYCLES_PER_S: f64 = 1.75;
 /// Wer am Platz nur so weit rückt (Meter), macht dafür keinen Schritt.
 const SHORT_GLIDE: f32 = 0.4;
 /// So lange (Echtsekunden) hält bei 5× mitten im Schritt inne, wer stehen bleibt. Erst
@@ -69,7 +67,6 @@ const SALT: u64 = 0x706F_7365_0000_0000;
 pub enum Clip {
     Idle,
     Walk,
-    Jog,
     Sit,
     Lie,
     /// Vom Stehen ins Sitzen.
@@ -82,10 +79,9 @@ pub enum Clip {
 
 impl Clip {
     /// Alle, die eine Datei haben muss.
-    pub const ALWAYS: [Self; 7] = [
+    pub const ALWAYS: [Self; 6] = [
         Self::Idle,
         Self::Walk,
-        Self::Jog,
         Self::Sit,
         Self::Lie,
         Self::SitDown,
@@ -97,7 +93,6 @@ impl Clip {
         match self {
             Self::Idle => "Idle_Loop",
             Self::Walk => "Walk_Loop",
-            Self::Jog => "Jog_Fwd_Loop",
             Self::Sit => "Sitting_Idle_Loop",
             Self::Lie => "LayToIdle",
             Self::SitDown => "Sitting_Enter",
@@ -106,17 +101,13 @@ impl Clip {
         }
     }
 
-    fn moves(self) -> bool {
-        matches!(self, Self::Walk | Self::Jog)
-    }
-
     /// Platz in [`State::told`], wenn jemand anderes die Stelle im Clip vorgibt.
     fn told(self) -> Option<usize> {
         match self {
             Self::SitDown => Some(0),
             Self::StandUp => Some(1),
             Self::Act(act) => Some(2 + act as usize),
-            Self::Idle | Self::Walk | Self::Jog | Self::Sit | Self::Lie => None,
+            Self::Idle | Self::Walk | Self::Sit | Self::Lie => None,
         }
     }
 }
@@ -210,9 +201,7 @@ impl Resident<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct Lengths {
     pub walk_stride: f32,
-    pub jog_stride: f32,
     pub walk: f32,
-    pub jog: f32,
     pub idle: f32,
     pub sit: f32,
     pub sit_down: f32,
@@ -224,23 +213,12 @@ impl From<&Measures> for Lengths {
     fn from(m: &Measures) -> Self {
         Self {
             walk_stride: m.stride_m[Clip::Walk.name()],
-            jog_stride: m.stride_m[Clip::Jog.name()],
             walk: m.clip_s[Clip::Walk.name()],
-            jog: m.clip_s[Clip::Jog.name()],
             idle: m.clip_s[Clip::Idle.name()],
             sit: m.clip_s[Clip::Sit.name()],
             sit_down: m.clip_s[Clip::SitDown.name()],
             stand_up: m.clip_s[Clip::StandUp.name()],
         }
-    }
-}
-
-impl Lengths {
-    fn stride(&self, gait: Clip) -> f64 {
-        f64::from(match gait {
-            Clip::Jog => self.jog_stride,
-            _ => self.walk_stride,
-        })
     }
 }
 
@@ -283,9 +261,6 @@ pub struct State {
     agent: AgentId,
     t: f64,
     position: Vec3,
-    walked: Option<f32>,
-    /// Gehen oder Laufen.
-    gait: Clip,
     clip: Clip,
     fading: Option<Clip>,
     /// Gewicht von `clip`.
@@ -306,8 +281,7 @@ pub struct State {
 impl State {
     /// Ohne Vorgeschichte.
     fn new(now: &Now, who: &Resident, lengths: &Lengths) -> Self {
-        let gait = Clip::Walk;
-        let clip = wanted(who, gait);
+        let clip = wanted(who);
         let way = f64::from(who.walked.unwrap_or(0.0));
         let play = Play {
             clip,
@@ -324,13 +298,11 @@ impl State {
             agent: who.agent,
             t: now.t,
             position: who.position,
-            walked: who.walked,
-            gait,
             clip,
             fading: None,
             weight: 1.0,
             takes: BLEND_SECONDS,
-            cycle: (way / lengths.stride(gait)).rem_euclid(1.0),
+            cycle: (way / f64::from(lengths.walk_stride)).rem_euclid(1.0),
             seconds: 0.0,
             stopped: 0.0,
             told: Default::default(),
@@ -400,7 +372,6 @@ impl State {
         let offset = splitmix64(u64::from(self.agent.raw()) ^ SALT) as f64 / 2_f64.powi(64);
         let (cycle, length) = match clip {
             Clip::Walk => (self.cycle, lengths.walk),
-            Clip::Jog => (self.cycle, lengths.jog),
             Clip::Idle => (
                 self.seconds / f64::from(lengths.idle) + offset,
                 lengths.idle,
@@ -416,10 +387,10 @@ impl State {
     }
 }
 
-/// Der Clip zu dem, was der Bewohner tut. `gait` gilt, wenn er sich bewegt.
-fn wanted(who: &Resident, gait: Clip) -> Clip {
+/// Der Clip zu dem, was der Bewohner tut.
+fn wanted(who: &Resident) -> Clip {
     if who.walked.is_some() || who.glide.is_some_and(|way| way >= SHORT_GLIDE) {
-        return gait;
+        return Clip::Walk;
     }
     if !who.rests() {
         return Clip::Idle;
@@ -442,23 +413,9 @@ fn wanted(who: &Resident, gait: Clip) -> Clip {
 /// Höhe über dem Boden zu `clip`; auf den Platz steigt erst, wer nicht mehr geht.
 fn height(who: &Resident, clip: Clip) -> f32 {
     match who.spot {
-        Some(spot) if who.glide.is_none() && !clip.moves() => spot.height(),
+        Some(spot) if who.glide.is_none() && clip != Clip::Walk => spot.height(),
         _ => 0.0,
     }
-}
-
-/// Tempo seit dem letzten Bild in m/s bei 1×. `None` ohne Weg, am Anfang eines neuen Wegs
-/// (`walked` springt zurück) und wenn mehr dazwischenliegt, als jemand gehen kann.
-fn speed(last: &State, now: &Now, who: &Resident) -> Option<f64> {
-    let ticks = now.t - last.t;
-    let flat = who.walked? - last.walked?;
-    let up = match who.glide {
-        None => who.position.y - last.position.y,
-        Some(_) => 0.0,
-    };
-    let way = flat.hypot(up);
-    (ticks > 0.0 && flat > 0.0 && way <= reach(ticks))
-        .then(|| f64::from(way) / ticks * f64::from(now.x1))
 }
 
 /// Der nächste Stand eines Bewohners; `last` fehlt, wenn er gerade erst erscheint. Die Pose
@@ -488,10 +445,10 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
     }
     state = state.listen(who, now);
 
-    let stops = wanted(who, last.gait) == Clip::Idle;
+    let stops = wanted(who) == Clip::Idle;
     let pauses = stops
         && now.scale == TimeScale::X5
-        && last.clip.moves()
+        && last.clip == Clip::Walk
         && who.spot.is_none()
         && last.stopped < STOP_SECONDS;
     state.stopped = if stops {
@@ -499,18 +456,9 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
     } else {
         0.0
     };
-    state.gait = match (speed(last, now, who), last.gait) {
-        // Es gibt nur eine feste Gehpose.
-        _ if now.is_still() => Clip::Walk,
-        (_, gait) if pauses => gait,
-        (Some(v), Clip::Jog) if v < WALK_BELOW => Clip::Walk,
-        (Some(v), Clip::Walk) if v >= JOG_FROM => Clip::Jog,
-        (None, _) if who.walked.is_none() && who.glide.is_none() => Clip::Walk,
-        (_, gait) => gait,
-    };
     let want = match pauses {
-        true => state.gait,
-        false => wanted(who, state.gait),
+        true => Clip::Walk,
+        false => wanted(who),
     };
 
     if now.is_still() {
@@ -520,9 +468,13 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.seconds += f64::from(now.seconds);
         let step = who.position - last.position;
         let walks = who.glide.is_some() || step.length() <= reach((now.t - last.t).max(0.0));
-        if want.moves() && walks && !pauses {
-            let cycles = f64::from(step.xz().length()) / lengths.stride(state.gait);
-            let most = MAX_CYCLES_PER_S * f64::from(now.seconds);
+        if want == Clip::Walk && walks && !pauses {
+            let cycles = f64::from(step.xz().length()) / f64::from(lengths.walk_stride);
+            let most = match now.scale {
+                TimeScale::X1 if who.glide.is_none() => WALK_CYCLES_PER_S,
+                _ => MAX_CYCLES_PER_S,
+            };
+            let most = most * f64::from(now.seconds);
             state.cycle = (state.cycle + cycles.min(most)).rem_euclid(1.0);
         }
     }
@@ -541,7 +493,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         (state.clip, state.fading, state.weight) = (want, None, 1.0);
         state.lift = Lift::at(height(who, want));
     }
-    (state.t, state.position, state.walked) = (now.t, who.position, who.walked);
+    (state.t, state.position) = (now.t, who.position);
     state.finish(lengths, now.is_still())
 }
 

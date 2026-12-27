@@ -31,7 +31,6 @@ use crate::models::{ModelSet, tests::solid_set};
 
 /// Kennwerte der Mini-Clips, für Männer und Frauen gleich.
 const WALK_STRIDE: f32 = 1.355;
-const JOG_STRIDE: f32 = 4.2;
 const LEG: f32 = 1.042;
 
 /// Von weit oben, so sieht die Kamera das ganze Viertel.
@@ -294,7 +293,7 @@ fn gleiche_aufnahme_gleiche_knochen() {
 fn schritte_passen_zum_weg() {
     let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
     let mut last = looks(&mut app);
-    let mut ways: BTreeMap<(AgentId, &str), f32> = BTreeMap::new();
+    let mut ways: BTreeMap<AgentId, f32> = BTreeMap::new();
     for _ in 0..3_000 {
         app.update();
         let now = looks(&mut app);
@@ -305,30 +304,22 @@ fn schritte_passen_zum_weg() {
             let Some(old) = last.get(agent) else {
                 continue;
             };
-            let (gait, before) = (alone(look), alone(old));
-            let stride = match gait {
-                Some(Clip::Walk) if before == gait => WALK_STRIDE,
-                Some(Clip::Jog) if before == gait => JOG_STRIDE,
-                _ => continue,
-            };
+            if [look, old].map(alone) != [Some(Clip::Walk); 2] {
+                continue;
+            }
             let way = look.at.translation.xz().distance(old.at.translation.xz());
             let turned = (look.seconds() - old.seconds()).rem_euclid(1.0);
-            let off = (turned - way / stride).rem_euclid(1.0);
-            // Schneller als drei Durchläufe je Sekunde bewegt niemand die Beine.
-            if way / stride * 60.0 < 3.0 {
+            let off = (turned - way / WALK_STRIDE).rem_euclid(1.0);
+            // Schneller bewegt auf dem Weg niemand die Beine, dann rutscht er.
+            if way / WALK_STRIDE * 60.0 < 1.75 {
                 assert!(off.min(1.0 - off) < 2e-3, "{agent:?}: {turned}, {way} m");
-                *ways.entry((*agent, gait.unwrap().name())).or_default() += way;
+                *ways.entry(*agent).or_default() += way;
             }
         }
         last = now;
     }
     println!("{ways:?}");
-    for gait in [Clip::Walk, Clip::Jog] {
-        let far = ways
-            .iter()
-            .filter(|((_, g), way)| *g == gait.name() && **way > 2.0);
-        assert!(far.count() > 0, "niemand mit {gait:?}");
-    }
+    assert!(ways.values().any(|way| *way > 2.0));
 }
 
 /// Wen man nicht sehen kann, für den laufen keine Clips: hinter dem Schnitt, außerhalb des
@@ -1005,7 +996,7 @@ fn taetigkeiten_blenden_bei_1x() {
                     seconds <= most,
                     "{act:?} beginnt bei {seconds} s statt {most} s"
                 );
-                let moved = matches!(old.play.clip, Clip::Walk | Clip::Jog);
+                let moved = old.play.clip == Clip::Walk;
                 late += u32::from(moved);
             }
             if let (Clip::Act(_), Some(fades)) = (pose.play.clip, pose.fading) {
@@ -1354,9 +1345,9 @@ impl Shot {
     fn slides(&self, last: &Self) -> f32 {
         let step = (self.look.at.translation).distance(last.look.at.translation);
         let clip = self.pose().play.clip;
-        let goes = matches!(clip, Clip::Walk | Clip::Jog);
+        let goes = clip == Clip::Walk;
         assert!(step < 5e-3 || goes, "{}: {step} m mit {clip:?}", self.t);
-        step * (1.0 - self.weight(Clip::Walk) - self.weight(Clip::Jog))
+        step * (1.0 - self.weight(Clip::Walk))
     }
 }
 
@@ -1421,7 +1412,7 @@ fn hinsetzen_und_aufstehen() {
                         break;
                     }
                     let last = last.as_ref().unwrap();
-                    if last.weight(Clip::Walk) + last.weight(Clip::Jog) < 1.0 && !left {
+                    if last.weight(Clip::Walk) < 1.0 && !left {
                         slid += shot.slides(last);
                     } else {
                         // Was nach dem Losgehen kommt, zählt nicht.
@@ -1609,7 +1600,7 @@ fn abbruch_mitten_im_uebergang() {
                 if shot.raw.action.is_some() {
                     continue;
                 }
-                if last.weight(Clip::Walk) + last.weight(Clip::Jog) < 1.0 {
+                if last.weight(Clip::Walk) < 1.0 {
                     slid += shot.slides(&last);
                 }
                 let plays = [Some(pose.play), pose.fading].into_iter().flatten();

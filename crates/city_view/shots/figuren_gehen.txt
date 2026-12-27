@@ -12,7 +12,8 @@
 #   die Beine sind also jedes Mal ein Stück weiter.
 # - Wer geht, blickt in Gehrichtung, und seine Füße stehen auf dem Boden.
 # - Zwei Aufnahmen der Serie zeigen dieselben Posen.
-# - Aufnahmen zeigen immer Gehen, nie Laufen.
+# - Aufnahmen kennen kein Tempo: Dass die Füße bei hohem Tempo rutschen, sieht man nur im
+#   laufenden Spiel.
 
 licht tag
 lod0 Peter_Schwarz
