@@ -40,7 +40,7 @@ const _: () = {
 };
 
 #[derive(Component)]
-struct PostBox;
+pub struct PostBox;
 
 /// Abschnitt mit farbigen Zeilen.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,10 +62,10 @@ struct KeysText;
 
 /// Ungelesene Nachrichten, letzte Zeile der Spalte oben links.
 #[derive(Component)]
-struct UnreadLine;
+pub struct UnreadLine;
 
 #[derive(Component)]
-struct ToastBox;
+pub struct ToastBox;
 
 #[derive(Component)]
 struct ToastHeading;

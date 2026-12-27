@@ -8,6 +8,7 @@ use crate::aim;
 use crate::bridge::Clockwork;
 use crate::compass;
 use crate::doors::tests::player_app_with;
+use crate::hud::HudBoxes;
 use crate::player::tests::{frames, tap};
 use crate::post::PostPlugin;
 use city_sim::object_id;
@@ -188,6 +189,43 @@ fn einblendung_unter_dem_kompass() {
     assert_eq!(titles(&mut app).len(), 2);
     frames(&mut app, 61 * 6);
     assert!(!shown(&mut app));
+}
+
+/// Schilder weichen dem offenen Kasten und der Einblendung aus, geschlossen keinem.
+#[test]
+fn schilder_weichen_dem_postfach() {
+    // Layout und Vererbung der Sichtbarkeit fehlen hier: Beide Knoten bekommen von Hand, was
+    // Bevy aus ihrem Zustand macht.
+    fn boxes(app: &mut App) -> Vec<Rect> {
+        let toast = node::<ToastBox>(app);
+        let shown = toast.1.display != Display::None;
+        let sizes = [
+            (node::<PostBox>(app).0, open(app), POST_WIDTH),
+            (toast.0, true, if shown { 200.0 } else { 0.0 }),
+        ];
+        for (entity, visible, width) in sizes {
+            let mut node = app.world_mut().entity_mut(entity);
+            node.insert(if visible {
+                InheritedVisibility::VISIBLE
+            } else {
+                InheritedVisibility::HIDDEN
+            });
+            node.get_mut::<ComputedNode>().unwrap().size = Vec2::splat(width);
+        }
+        let world = app.world_mut();
+        world.run_system_cached(act_hud::collect_boxes).unwrap();
+        world.resource::<HudBoxes>().0.clone()
+    }
+    let widths = |app: &mut App| boxes(app).iter().map(Rect::width).collect::<Vec<_>>();
+    let mut app = living();
+    assert_eq!(widths(&mut app), [0.0; 0]);
+    fail(&mut app, "a_flat_2_radiator");
+    app.update();
+    assert_eq!(widths(&mut app), [200.0]);
+    tap(&mut app, KeyCode::KeyP);
+    assert_eq!(widths(&mut app), [POST_WIDTH]);
+    tap(&mut app, KeyCode::KeyP);
+    assert_eq!(widths(&mut app), [0.0; 0]);
 }
 
 /// Rechnung zur Aufteilung bei geschlossener Tastenliste, in logischen Pixeln: Der Kasten

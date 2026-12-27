@@ -8,6 +8,7 @@ use crate::furniture::Furniture;
 use crate::player::tests::{frames, key, tap};
 use crate::player::{EYE_HEIGHT, Player};
 use crate::post::{Post, Toast};
+use crate::post_hud::{PostBox, ToastBox, UnreadLine};
 use bevy::ecs::system::RunSystemOnce;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
@@ -415,6 +416,10 @@ fn ohne_spieler_nur_der_name() {
     assert_eq!(text::<AimHint>(&mut app), "Herd");
     let mut spans = app.world_mut().query::<&OfferLine>();
     assert_eq!(spans.iter(app.world()).count(), 0);
+    let mut post = app
+        .world_mut()
+        .query_filtered::<(), Or<(With<PostBox>, With<UnreadLine>, With<ToastBox>)>>();
+    assert_eq!(post.iter(app.world()).count(), 0);
 
     let dots = |app: &mut App| {
         let mut dots = app.world_mut().query::<&Crosshair>();
