@@ -41,7 +41,8 @@ LIBRARIES = ("UAL1_Standard.glb", "UAL2_Standard.glb")
 # Niemand läuft, deshalb fehlt `Jog_Fwd_Loop` (Peter, 2026-12-27).
 # Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen 3 cm. Liegen hat
 # keine Sohle. Beim Abrollen sinkt der Fuß ein: An den elf Outfits gemessen sind es
-# beim Gehen bis 3,4 cm (Grenzen vorläufig, Frage an Peter).
+# beim Gehen bis 3,4 cm, und so hat Peter Gehen und Sitzen abgenommen. Die Grenzwerte selbst
+# sind vorläufig (Frage an Peter).
 CLIPS = {
     "Idle_Loop": {"every": 0.01},
     "Walk_Loop": {"every": 0.04},
@@ -87,13 +88,19 @@ MAX_COLORS = 16
 
 # Trägt ein Teil, sein Mesh oder sein Material eins davon als ganzes Wort im Namen, ist es
 # eine Waffe. Niemand trägt eine (Peter, 2026-12-27).
-WEAPONS = frozenset(("pistol", "gun", "rifle", "revolver", "weapon", "sword", "knife", "axe"))
+# „gunmetal“ ist eine Farbe und fehlt mit Absicht.
+WEAPONS = frozenset(
+    "pistol pistols gun guns handgun handguns shotgun shotguns rifle rifles revolver revolvers "
+    "weapon weapons sword swords knife knives axe axes".split()
+)
 FINGERS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
 SIDES = {"L": "linken", "R": "rechten"}
 # So fest (Anteil am Gewicht) hängt jeder Punkt eines starren Stücks an einem Knochen.
 RIGID = 0.99
 # So weit (Meter) darf ein Gegenstück an der anderen Hand von der gespiegelten Stelle abweichen.
 MIRROR = 0.02
+# So weit (Anteil am größeren) dürfen sich beide in der Zahl der Punkte unterscheiden.
+TWIN_POINTS = 0.05
 
 
 class Problem(Exception):
@@ -201,7 +208,7 @@ def has_twin(piece, pieces):
     x, y, z = piece.center
     return any(
         other.hand not in (None, piece.hand)
-        and other.points == piece.points
+        and abs(other.points - piece.points) <= TWIN_POINTS * max(other.points, piece.points)
         and sum((a - b) ** 2 for a, b in zip(other.center, (-x, y, z))) <= MIRROR**2
         for other in pieces
     )

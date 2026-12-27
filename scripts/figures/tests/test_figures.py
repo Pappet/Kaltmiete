@@ -206,9 +206,9 @@ class WithoutBlender(Workdir):
         self.assertEqual(plan.sole_problems(clip, [0.04, 0.0], [0.04, 0.0]), [f"{clip}: Sohle +4,0 cm neben dem Boden, erlaubt 3 cm"])
 
     def test_waffenwort(self):
-        for name in ("Pistol", "SM_Pistol_01", "Pistol01", "HandGun", "GUN", "Punk-gun", "gun.black", "AXE"):
+        for name in ("Pistol", "SM_Pistol_01", "Pistol01", "HandGun", "GUN", "Punk-gun", "gun.black", "AXE", "Handgun", "handgun", "Shotgun", "Pistols", "Knives", "SM_Axes"):
             self.assertTrue(plan.weapon(name), name)
-        for name in ("Gundula", "Gunnar", "Begun", "Taxed", "Körper", "Haut", "Knifeless", ""):
+        for name in ("Gundula", "Gunnar", "Begun", "Taxed", "Körper", "Haut", "Knifeless", "Gunmetal", "gunmetal", ""):
             self.assertIsNone(plan.weapon(name), name)
 
     def test_haende_und_finger(self):
@@ -250,6 +250,10 @@ class WithoutBlender(Workdir):
             (piece("Head", -0.7), "weg"),
         ):
             self.assertEqual(self.sorted_out(left, twin)[0], want, twin)
+        # Von Hand gebaute Hände sind nicht auf den Punkt gleich, bis 5 % zählen sie als Paar.
+        for points, want in ((100, "bleibt"), (101, "bleibt"), (105, "bleibt"), (106, "weg"), (95, "bleibt"), (94, "weg")):
+            pair = piece("Wrist.L", points=100), piece("Wrist.R", -0.7, points)
+            self.assertEqual(self.sorted_out(*pair), [want] * 2, points)
 
     def test_zweifel_wird_gebaut(self):
         piece = self.piece

@@ -107,15 +107,17 @@ bleibt dann, wie es war. Gründe für einen Abbruch:
 - **Sohle neben dem Boden:** im Stehen und Sitzen mehr als 1 cm, beim Gehen mehr als
   4 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. `LayToIdle` hat
   keine Grenze. Beim ersten Bau aller elf Outfits sanken die Schuhe beim Gehen bis 3,4 cm
-  ein. So hat Peter das Gehen abgenommen (Notiz 0056).
-- **Tätigkeiten neben dem Boden** sind nur ein Hinweis, gebaut wird trotzdem: Verschränkte Arme, Telefonieren und Reden haben die
+  ein. So hat Peter Gehen und Sitzen abgenommen (Notiz 0056). *Die Grenzwerte selbst sind
+  vorläufig, Frage an Peter.*
+- **Tätigkeiten neben dem Boden** sind nur ein Hinweis, gebaut wird trotzdem (*Grenzen
+  vorläufig, Frage an Peter*): Verschränkte Arme, Telefonieren und Reden haben die
   Grenze fürs Stehen (1 cm), `Consume`, `Interact` und `PickUp_Table` die fürs Hinsetzen
   (am Anfang und Ende 1 cm, dazwischen 3 cm). Bei `Fixing_Kneeling` trägt ein Fuß oder
   ein Knie: Der tiefste Punkt liegt höchstens 3 cm neben dem Boden, und in jedem Bild ist
   auch ein Knie oder Schienbein höchstens 5 cm davon weg. Sonst fiele nicht auf, wenn die
   Figur dabei steht. Beim Knien liegt die Sohle bei allen elf Outfits darüber (3,5 bis
-  13,6 cm im Boden, das Knie 3,5 bis 9,3 cm). Der Hinweis ist also zu erwarten; die Ansicht hebt Kniende
-  an, so weit der vordere Fuß es zulässt (Notiz 0056).
+  13,6 cm im Boden, das Knie 3,5 bis 9,3 cm). Der Hinweis ist also zu erwarten; die Ansicht hebt
+  Kniende an, so weit vorderer Fuß und Knie dabei nicht schweben (Notiz 0056).
 - **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
   (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
@@ -148,14 +150,17 @@ schreibt je Figur in den Bericht, was sie trägt und was fehlt (Beispiel):
 Geprüft wird jedes zusammenhängende Stück eines Teils. Es fällt weg, wenn
 
 - es an einem einzigen Knochen einer Hand hängt (Handgelenk oder Finger, jeder Punkt zu
-  mindestens 99 %) und an der anderen Hand kein gespiegeltes Gegenstück hat, oder
+  mindestens 99 %) und an der anderen Hand kein gespiegeltes Gegenstück hat (Punktzahl bis 5 %
+  verschieden), oder
 - Teil, Mesh oder Material eins dieser Wörter als ganzes Wort im Namen trägt: `pistol`, `gun`,
-  `rifle`, `revolver`, `weapon`, `sword`, `knife`, `axe`.
+  `handgun`, `shotgun`, `rifle`, `revolver`, `weapon`, `sword`, `knife`, `axe`, auch in der
+  Mehrzahl. `Gunmetal` ist eine Farbe und zählt nicht.
 
 Hut, Haare und Ohrringe bleiben, ebenso alles, was es an beiden Händen gibt. Ein Stück nur an
 einer Hand, das nicht starr hängt, wird gebaut und als Hinweis genannt. Dasselbe gilt für ein
 Waffenmaterial an einem Stück, das über die Hand hinausreicht und noch andere Materialien
-hat. Eine Uhr oder ein Ring starr an nur einer Hand fiele dagegen weg. Bleibt von einer Figur nichts übrig, bricht der Bau ab.
+hat. Eine Uhr oder ein Ring starr an nur einer Hand fiele dagegen weg. Bleibt von einer Figur
+nichts übrig, bricht der Bau ab.
 *Vorläufig, Frage an Peter: Die Regel ist nur an Kunstfiguren geprüft (Notiz 0056).*
 
 ### Aufbau der Dateien
@@ -199,7 +204,7 @@ In einer Clip-Datei (Beispielwerte, `clip_s` nennt jeden Clip):
 
 ```json
 {"leg_factor": 1.042,
- "stride_m": {"Walk_Loop": 1.392},
+ "stride_m": {"Walk_Loop": 1.355},
  "clip_s": {"Idle_Loop": 2.0, "Walk_Loop": 1.3333}}
 ```
 
