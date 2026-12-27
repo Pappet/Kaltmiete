@@ -5,6 +5,7 @@
 //! gehoben, damit auffällt, wer sie vergisst. Am `Root` hängt ein rotes Dreieck, am
 //! `Arm.L` ein weißes, dessen erste Ecke 1 m über dem Gelenk liegt.
 
+use super::super::acts;
 use super::*;
 use crate::glb::pack;
 use bevy::animation::AnimatedBy;
@@ -211,10 +212,29 @@ pub fn clips() -> Draft {
     out
 }
 
-/// Wie [`clips`], aber im Sitzen kippt der Arm um 90° nach hinten, und im Liegen liegt die
+/// Wie [`clips`], dazu alle Clips für Tätigkeiten, ebenfalls 1 s lang. Nur im Knien hält der
+/// Arm still, um 90° nach hinten gekippt.
+pub fn acting_clips() -> Draft {
+    let mut out = clips();
+    let times = out.add(F32, &[[0.0], [1.0]]);
+    let still = out.add(F32, &[[0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2]; 2]);
+    let turns = out.json["animations"][0].clone();
+    for act in acts::Clip::ALL {
+        let mut clip = turns.clone();
+        clip["name"] = json!(act.name());
+        if act == acts::Clip::Kneel {
+            clip["samplers"] = json!([{ "input": times, "output": still }]);
+        }
+        push(&mut out.json["animations"], clip);
+        out.json["scenes"][0]["extras"]["clip_s"][act.name()] = json!(1.0);
+    }
+    out
+}
+
+/// Wie [`acting_clips`], aber im Sitzen kippt der Arm um 90° nach hinten, und im Liegen liegt die
 /// ganze Figur auf dem Boden, die Füße im Ursprung und der Kopf hinten (+Z).
 pub fn resting_clips() -> Draft {
-    let mut out = clips();
+    let mut out = acting_clips();
     let times = out.add(F32, &[[0.0], [1.0]]);
     // Um die Z-Achse des Knochens; die Armature dreht sie auf die X-Achse der Figur.
     let turns = out.add(F32, &[[0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2]; 2]);

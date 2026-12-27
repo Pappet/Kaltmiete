@@ -27,7 +27,8 @@
 //!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
 //!    `ObjectId`; Notiz 0030, Issue #65), dann gewichtete Zufallswahl unter
 //!    den besten drei Kandidaten (mit positivem Score und mindestens
-//!    `min_share_of_best` des besten), genau ein Wurf aus dem `AgentRng`.
+//!    `min_share_of_best` des besten), genau ein Wurf aus dem `AgentRng`. Bei
+//!    Durst unter `critical_thirst` bleibt davon nur, was ihn löscht (Notiz 0022).
 //! 5. **Protokollieren** im [`DecisionLog`]. Das Protokoll geht weder in den
 //!    Zustands-Hash noch in den Speicherstand und ändert keine Entscheidung.
 //!
@@ -483,6 +484,24 @@ pub enum DecisionOutcome {
     ChoreTaken,
 }
 
+/// Die Werte aus `balance.ron` (`decision`), die [`selection_pool`] braucht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoolRules {
+    pub min_share_of_best: f32,
+    pub critical_thirst: f32,
+    pub pre_shift_min_gain: f32,
+}
+
+impl From<&DecisionBalance> for PoolRules {
+    fn from(rules: &DecisionBalance) -> Self {
+        Self {
+            min_share_of_best: rules.min_share_of_best,
+            critical_thirst: rules.critical_thirst,
+            pre_shift_min_gain: rules.pre_shift_min_gain,
+        }
+    }
+}
+
 /// Ein Eintrag im [`DecisionLog`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decision {
@@ -498,9 +517,9 @@ pub struct Decision {
     pub chosen: Option<usize>,
     /// Zufallswurf in `[0, 1)` der gewichteten Auswahl.
     pub roll: Option<f64>,
-    /// `decision.min_share_of_best` dieser Wahl, damit das Protokoll seinen
+    /// Regeln der Auswahl bei dieser Wahl, damit das Protokoll seinen
     /// Auswahlpool ohne Welt nachrechnen kann.
-    pub min_share_of_best: f32,
+    pub pool_rules: PoolRules,
     pub outcome: DecisionOutcome,
     pub next_wake: SimTime,
 }
@@ -516,7 +535,7 @@ impl Decision {
         // Der Auswahlpool steht vollständig im Protokoll.
         const { assert!(TOP_CANDIDATES <= LOG_TOP) };
         let roll = self.roll.filter(|_| self.chosen.is_none())?;
-        let pool = selection_pool(&self.candidates, self.min_share_of_best);
+        let pool = selection_pool(&self.candidates, &self.pool_rules);
         let picked = (!pool.is_empty()).then(|| weighted_pick(&self.candidates, &pool, roll))?;
         Some(&self.candidates[picked]).filter(|c| c.free_at.is_some())
     }
@@ -525,7 +544,7 @@ impl Decision {
     /// (gleiche Reihenfolge wie `candidates`): Score geteilt durch die Summe
     /// des Auswahlpools, außerhalb des Pools `0`. Für Monitor und Tests.
     pub fn selection_shares(&self) -> Vec<f64> {
-        let pool = selection_pool(&self.candidates, self.min_share_of_best);
+        let pool = selection_pool(&self.candidates, &self.pool_rules);
         let sum: f64 = pool
             .iter()
             .map(|&i| f64::from(self.candidates[i].total))
@@ -3337,18 +3356,33 @@ pub(crate) fn distinct_candidates(mut candidates: Vec<CandidateScore>) -> Vec<Ca
 }
 
 /// Indizes der Auswahl: höchstens [`TOP_CANDIDATES`] mit positivem Score und
-/// mindestens dem Anteil `min_share` des besten (`decision.min_share_of_best`).
-fn selection_pool(candidates: &[CandidateScore], min_share: f32) -> Vec<usize> {
+/// mindestens dem Anteil `min_share_of_best` des besten. Löscht einer davon
+/// kritischen Durst, bleiben nur solche: Der Wurf soll ihn nicht übergehen
+/// (Notiz 0022, Issue #203).
+fn selection_pool(candidates: &[CandidateScore], rules: &PoolRules) -> Vec<usize> {
     let Some(best) = candidates.first().map(|c| c.total) else {
         return Vec::new();
     };
-    candidates
+    let mut pool: Vec<usize> = candidates
         .iter()
         .take(TOP_CANDIDATES)
         .enumerate()
-        .filter(|(_, c)| c.total > 0.0 && c.total >= min_share * best)
+        .filter(|(_, c)| c.total > 0.0 && c.total >= rules.min_share_of_best * best)
         .map(|(i, _)| i)
-        .collect()
+        .collect();
+    let quenches = |&i: &usize| quenches_critical_thirst(rules, &candidates[i]);
+    if pool.iter().any(quenches) {
+        pool.retain(quenches);
+    }
+    pool
+}
+
+/// Hebt der Kandidat einen Durst unter `critical_thirst` um mindestens
+/// `pre_shift_min_gain`?
+fn quenches_critical_thirst(rules: &PoolRules, c: &CandidateScore) -> bool {
+    c.need_terms.iter().any(|t| {
+        t.need == "thirst" && t.value < rules.critical_thirst && t.gain >= rules.pre_shift_min_gain
+    })
 }
 
 /// Gewichtete Wahl nach Score mit `roll` in `[0, 1)`.
@@ -3538,8 +3572,8 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     // (gleicher Verbrauch an Zufallszahlen).
     let considered = candidates.len();
     let candidates = distinct_candidates(candidates);
-    let min_share = world.resource::<DecisionRules>().0.min_share_of_best;
-    let pool = selection_pool(&candidates, min_share);
+    let rules = PoolRules::from(&world.resource::<DecisionRules>().0);
+    let pool = selection_pool(&candidates, &rules);
     let (chosen, roll) = if pool.is_empty() || forced.is_some() {
         (None, None)
     } else {
@@ -3800,7 +3834,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         schedule_wake(world, id, entity, next_wake);
     }
 
-    let min_share_of_best = world.resource::<DecisionRules>().0.min_share_of_best;
+    let pool_rules = PoolRules::from(&world.resource::<DecisionRules>().0);
     if let (Some(trigger), Some(mut log)) = (trigger, world.get_mut::<DecisionLog>(entity)) {
         log.next_trigger = next_trigger;
         if logging {
@@ -3814,7 +3848,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 considered,
                 chosen,
                 roll,
-                min_share_of_best,
+                pool_rules,
                 outcome,
                 next_wake,
             });
@@ -3944,8 +3978,8 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
 #[cfg(test)]
 pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
     let candidates = candidates_for_test(world, id);
-    let min_share = world.resource::<DecisionRules>().0.min_share_of_best;
-    let pool = selection_pool(&candidates, min_share);
+    let rules = PoolRules::from(&world.resource::<DecisionRules>().0);
+    let pool = selection_pool(&candidates, &rules);
     (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 

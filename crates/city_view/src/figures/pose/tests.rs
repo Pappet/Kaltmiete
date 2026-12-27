@@ -16,6 +16,8 @@ const L: Lengths = Lengths {
     jog: 0.75,
     idle: 2.0,
     sit: 4.0,
+    sit_down: 1.5,
+    stand_up: 1.0,
 };
 const X1: u32 = 30;
 const HZ: f32 = 60.0;
@@ -44,6 +46,8 @@ impl<'a> Film<'a> {
                 walked: None,
                 glide: None,
                 spot: None,
+                sits: Stage::Seated.into(),
+                act: None,
             },
             state: None,
         }
@@ -717,7 +721,8 @@ fn liegen_ist_fest() {
     film.frame();
     film.who.spot = Some(&bed);
     let mut last = 0.0;
-    for frame in 1..=20 {
+    // Ins Bett dauert es 0,4 s.
+    for frame in 1..=30 {
         let pose = film.frame();
         assert_eq!(pose.play.clip, Clip::Lie);
         assert_eq!(pose.play.seconds, 0.0);
@@ -727,13 +732,14 @@ fn liegen_ist_fest() {
             pose.lift
         );
         assert_eq!(pose.fixed, pose.fading.is_none() && pose.lift == 0.58);
-        assert_eq!(pose.fixed, frame >= 13, "Bild {frame}");
+        assert_eq!(pose.fixed, frame >= 24, "Bild {frame}");
         last = pose.lift;
     }
     // Aufstehen: wieder auf den Boden.
     film.who.spot = None;
-    for _ in 0..20 {
-        film.walk(1.0);
+    for frame in 1..=30 {
+        let pose = film.walk(1.0);
+        assert_eq!(pose.fading.is_none(), frame >= 24, "Bild {frame}");
     }
     assert_eq!(film.walk(1.0).lift, 0.0);
 
@@ -748,7 +754,7 @@ fn liegen_ist_fest() {
     }
     film.who.spot = Some(&bed);
     let mut rising = 0;
-    for _ in 0..20 {
+    for _ in 0..40 {
         let pose = film.stop();
         let blended = pose.fading.is_none();
         assert!(!pose.fixed || (blended && pose.lift == 0.58));
@@ -765,10 +771,107 @@ fn liegen_ist_fest() {
     assert_eq!((pose.play.clip, pose.lift), (Clip::Idle, 0.07));
 }
 
+fn act(clip: acts::Clip, seconds: f32) -> Option<acts::Play> {
+    let fixed = false;
+    Some(acts::Play {
+        clip,
+        seconds,
+        fixed,
+    })
+}
+
+/// Gehen und Gleiten vor der Tätigkeit, die vor dem Platz, der vor dem Stehen.
+#[test]
+fn reihenfolge_mit_taetigkeit() {
+    let sofa = spot("sofa", true);
+    let kneel = act(acts::Clip::Kneel, 0.3);
+    for held in [false, true] {
+        for (walked, glide, act, spot, want) in [
+            (Some(1.0), None, kneel, Some(&sofa), Clip::Walk),
+            (None, Some(2.0), kneel, Some(&sofa), Clip::Walk),
+            (None, Some(0.1), kneel, Some(&sofa), Clip::Idle),
+            (None, None, kneel, Some(&sofa), Clip::Act(acts::Clip::Kneel)),
+            (None, None, None, Some(&sofa), Clip::Sit),
+            (None, None, None, None, Clip::Idle),
+        ] {
+            if held && glide.is_some() {
+                continue;
+            }
+            let mut film = Film::new(TimeScale::X1);
+            film.now.held = held;
+            film.who = Resident {
+                walked,
+                glide,
+                act,
+                spot,
+                ..film.who
+            };
+            let play = film.frame().play;
+            assert_eq!(play.clip, want);
+            if let Clip::Act(_) = want {
+                assert_eq!(play.seconds, 0.3);
+            }
+        }
+    }
+}
+
+/// Eine Geste blendet ein und aus wie jeder andere Clip. Ausblendend bleibt sie stehen, wo
+/// sie war, auch wenn schon die nächste Tätigkeit läuft. Bei 5× blendet nichts.
+#[test]
+fn taetigkeit_blendet_ueber() {
+    use acts::Clip::{Interact, Talk};
+    let mut film = Film::new(TimeScale::X1);
+    film.frame();
+    for i in 0..30 {
+        film.who.act = act(Interact, i as f32 / HZ);
+        let pose = film.frame();
+        assert_eq!(pose.play.clip, Clip::Act(Interact));
+        assert_eq!(pose.play.seconds, i as f32 / HZ);
+        assert_eq!(pose.fading.is_some(), i < 12);
+    }
+    for i in 0..5 {
+        film.who.act = act(Talk, 0.7 + i as f32 / HZ);
+        let pose = film.frame();
+        assert_eq!(pose.play.clip, Clip::Act(Talk));
+        assert_eq!(pose.play.seconds, 0.7 + i as f32 / HZ);
+        let fading = pose.fading.unwrap();
+        assert_eq!(fading.clip, Clip::Act(Interact));
+        assert_eq!(fading.seconds, 29.0 / HZ);
+    }
+    // Er geht los: Der dritte Clip wartet, bis der zweite ganz da ist.
+    film.who.act = None;
+    let pose = film.walk(1.0);
+    assert_eq!(pose.play.clip, Clip::Act(Talk));
+    assert_eq!(pose.play.seconds, 0.7 + 4.0 / HZ);
+
+    let mut film = Film::new(TimeScale::X5);
+    film.frame();
+    film.who.act = act(Interact, 0.0);
+    assert_eq!(film.frame().play.clip, Clip::Act(Interact));
+    film.who.act = None;
+    let pose = film.frame();
+    assert_eq!((pose.play.clip, pose.fading), (Clip::Idle, None));
+}
+
+/// In der Pause und im Zeitraffer steht auch die Tätigkeit fest.
+#[test]
+fn taetigkeit_in_der_pause() {
+    let mut film = Film::new(TimeScale::X1);
+    film.who.act = act(acts::Clip::Talk, 0.4);
+    let pose = film.frame();
+    assert!(!pose.fixed);
+    film.now.paused = true;
+    let still = film.frame();
+    assert_eq!((still.play, still.fixed), (pose.play, true));
+    let mut film = Film::new(TimeScale::X20);
+    film.who.act = act(acts::Clip::Talk, 0.4);
+    assert!(film.frame().fixed);
+}
+
 /// Die Namen gibt es in jeder Clip-Datei, die der Leser annimmt.
 #[test]
 fn clips_und_kennwerte_aus_der_datei() {
-    for clip in [Clip::Idle, Clip::Walk, Clip::Jog, Clip::Sit, Clip::Lie] {
+    for clip in Clip::ALWAYS {
         assert!(CLIPS.contains(&clip.name()), "{clip:?}");
     }
     let clips = Clips::read(&clips().bytes()).unwrap();
@@ -780,6 +883,8 @@ fn clips_und_kennwerte_aus_der_datei() {
     assert_eq!(lengths.jog, m.clip_s["Jog_Fwd_Loop"]);
     assert_eq!(lengths.idle, m.clip_s["Idle_Loop"]);
     assert_eq!(lengths.sit, m.clip_s["Sitting_Idle_Loop"]);
+    assert_eq!(lengths.sit_down, m.clip_s["Sitting_Enter"]);
+    assert_eq!(lengths.stand_up, m.clip_s["Sitting_Exit"]);
 }
 
 /// Fünf Echtminuten am Morgen in `mini`, bei 1× alle auf echten Wegen, bei 5× auf den Linien
@@ -822,6 +927,8 @@ fn ein_morgen_in_mini() {
                     walked: v.walked,
                     glide: None,
                     spot: None,
+                    sits: Stage::Seated.into(),
+                    act: None,
                 };
                 let old = last.get(&v.agent);
                 let state = advance(old, &now, &who, &L);
@@ -896,7 +1003,7 @@ fn die_ganze_kette_in_mini() {
             let raw = scene.clone();
             let old_seen = std::mem::take(&mut seen);
             for v in &mut scene.agents {
-                let at = spots.follow(old_seen.get(&v.agent), v, now.t);
+                let at = spots.follow(old_seen.get(&v.agent), v, 1.0, now.t);
                 at.apply(v, 1.0);
                 seen.insert(v.agent, at);
             }
@@ -909,6 +1016,8 @@ fn die_ganze_kette_in_mini() {
                     walked: v.walked,
                     glide: glide.way(v.agent),
                     spot: seen[&v.agent].spot.as_ref(),
+                    sits: Stage::Seated.into(),
+                    act: None,
                 };
                 let last = old.get(&v.agent);
                 let state = advance(last, &now, &who, &L);
@@ -941,4 +1050,107 @@ fn die_ganze_kette_in_mini() {
         println!("{scale:?}: {lying} liegend, {seated} sitzend, {gaps} Lücken");
         assert!(lying > 1_000 && seated > 100 && gaps >= 10);
     }
+}
+
+/// Beginnt ein Clip neu, während er noch ausblendet, bleibt der alte stehen, bis er weg ist.
+/// Erst dann blendet er wieder ein, an der neuen Stelle. Ohne Überblenden gilt sie sofort.
+#[test]
+fn neu_beginnen_beim_ausblenden() {
+    let act = |seconds| {
+        let clip = acts::Clip::Interact;
+        let fixed = false;
+        Some(acts::Play {
+            clip,
+            seconds,
+            fixed,
+        })
+    };
+    let clip = Clip::Act(acts::Clip::Interact);
+    for scale in [TimeScale::X1, TimeScale::X5] {
+        let mut film = Film::new(TimeScale::X1);
+        film.who.act = act(0.7);
+        film.frame();
+        film.who.act = None;
+        for _ in 0..4 {
+            assert_eq!(film.frame().fading.unwrap().seconds, 0.7);
+        }
+        film.now.scale = scale;
+        let (mut last, mut out) = (1.0, 0);
+        for frame in 0..30 {
+            film.who.act = act(frame as f32 / HZ);
+            let pose = film.frame();
+            if let Some(old) = pose.fading.filter(|f| f.clip == clip) {
+                assert_eq!((pose.play.clip, old.seconds), (Clip::Idle, 0.7));
+                assert!(old.weight < last);
+                (last, out) = (old.weight, out + 1);
+            } else if pose.play.clip == clip {
+                assert_eq!(pose.play.seconds, frame as f32 / HZ);
+            }
+        }
+        assert_eq!(film.state.as_ref().unwrap().pose.play.weight, 1.0);
+        assert_eq!(film.state.unwrap().pose.play.clip, clip);
+        match scale {
+            TimeScale::X1 => assert!((6..9).contains(&out), "{out}"),
+            _ => assert_eq!(out, 0),
+        }
+    }
+}
+
+/// Hinsetzen, Sitzen, Aufstehen und Weggehen hintereinander: Die Stelle im Clip kommt von
+/// außen, kein Gewicht springt, und wer aufgestanden ist, sinkt nicht zurück. Beginnt das
+/// Hinsetzen neu, während es noch ausblendet, wartet es.
+#[test]
+fn hinsetzen_bis_weggehen() {
+    let sofa = spot("sofa", true);
+    let mut film = Film::new(TimeScale::X1);
+    film.walk(1.0);
+    for _ in 0..15 {
+        film.stop();
+    }
+    film.who.spot = Some(&sofa);
+    let mut seen = Vec::new();
+    for (stage, frames) in [
+        (Stage::Down, 90),
+        (Stage::Seated, 60),
+        (Stage::Up, 60),
+        (Stage::Risen, 20),
+    ] {
+        for frame in 1..=frames {
+            let seconds = frame as f32 / HZ;
+            film.who.sits = sitting::Shown { stage, seconds };
+            let pose = film.frame();
+            if matches!(stage, Stage::Down | Stage::Up) {
+                assert_eq!(pose.play.seconds, seconds);
+            }
+            // Im zwölften Bild entscheidet die Rundung.
+            let blends = pose.fading.is_some();
+            assert!(frame == 12 || blends == (frame < 12), "{stage:?} {frame}");
+            assert!(!pose.fixed && pose.lift == 0.0);
+            if seen.last() != Some(&pose.play.clip) {
+                seen.push(pose.play.clip);
+            }
+        }
+    }
+    assert_eq!(seen, [Clip::SitDown, Clip::Sit, Clip::StandUp, Clip::Idle]);
+
+    let mut film = Film::new(TimeScale::X1);
+    let down = |frame: i32| sitting::Shown {
+        stage: Stage::Down,
+        seconds: frame as f32 / HZ,
+    };
+    (film.who.spot, film.who.sits) = (Some(&sofa), down(30));
+    assert_eq!(film.frame().play.seconds, 0.5);
+    film.who.sits = Stage::Risen.into();
+    film.frame();
+    for frame in 0..30 {
+        film.who.sits = down(frame);
+        let pose = film.frame();
+        let plays = [Some(pose.play), pose.fading].into_iter().flatten();
+        for play in plays.filter(|p| p.clip == Clip::SitDown) {
+            let new = play.seconds == down(frame).seconds;
+            assert!(new || play.seconds == 0.5, "{frame}: {pose:?}");
+            assert!(new || pose.play.clip == Clip::Idle);
+        }
+    }
+    assert_eq!(film.state.unwrap().pose.play.clip, Clip::SitDown);
 }

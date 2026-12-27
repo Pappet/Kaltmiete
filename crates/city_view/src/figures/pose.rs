@@ -7,7 +7,7 @@
 //! | Stufe | Verhalten |
 //! | --- | --- |
 //! | Pause | alles steht, auch das Atmen und eine halbe Überblendung |
-//! | 1× | Schritte passen zum Weg, Wechsel blenden in [`BLEND_SECONDS`] über |
+//! | 1× | Schritte passen zum Weg, Wechsel blenden in [`BLEND_SECONDS`] über, am Bett in [`LIE_SECONDS`] |
 //! | 5× | höchstens [`MAX_CYCLES_PER_S`], die Füße rutschen; Wechsel ohne Überblenden |
 //! | ab 20× | feste Posen |
 //! | Aufnahme | nur aus Tick, ID und Strecke; was vorher war und die Stufe zählen nicht |
@@ -22,8 +22,11 @@
 //! - **Kurze Halte bei 5×:** Wer im Regal zugreift, ist kaum angekommen, da geht es schon
 //!   weiter. Dafür stellt er sich nicht hin ([`STOP_SECONDS`]).
 //! - **Sprünge** (Laden, Stockwerk, wer zu weit weg ist zum Gleiten) sind kein Weg.
-//! - **Sitzen, Liegen, Dusche** sagt der Platz ([`super::seats`]). Alles andere ist vorerst
-//!   Stehen.
+//! - **Reihenfolge:** Gehen und Gleiten, dann die Tätigkeit ([`super::acts`]), dann Sitzen,
+//!   Liegen und Dusche am Platz ([`super::seats`]), sonst Stehen.
+//! - **Tätigkeiten**, Hinsetzen und Aufstehen ([`super::sitting`]) bringen die Zeit im Clip
+//!   mit. Blendet so einer aus, bleibt er stehen, wo er zuletzt war. Beginnt derselbe dabei neu,
+//!   wartet er, bis der alte ganz ausgeblendet ist.
 //!
 //! Vorläufig, Frage an Peter: wie sich Figuren im Zeitraffer bewegen und ab welchem Tempo
 //! sie laufen.
@@ -32,13 +35,17 @@ use bevy::prelude::*;
 use city_core::hash::splitmix64;
 use city_core::{AgentId, TimeScale};
 
+use super::acts;
 use super::read::Measures;
 use super::seats::{Spot, Stance};
+use super::sitting::{self, Stage};
 use crate::bridge::X1_TICKS;
 use crate::glide::reach;
 
 /// Dauer einer Überblendung bei 1× (Echtsekunden).
 pub const BLEND_SECONDS: f32 = 0.2;
+/// Dasselbe ins Bett und heraus. Fürs Hinlegen und Aufstehen gibt es keinen Clip.
+const LIE_SECONDS: f32 = 0.4;
 /// Schneller bewegt niemand die Beine (Durchläufe je Echtsekunde). Beim Gehen ist das
 /// viermal so schnell wie der Clip.
 const MAX_CYCLES_PER_S: f64 = 3.0;
@@ -65,10 +72,25 @@ pub enum Clip {
     Jog,
     Sit,
     Lie,
+    /// Vom Stehen ins Sitzen.
+    SitDown,
+    /// Zurück auf die Beine.
+    StandUp,
+    /// Zu einer Tätigkeit. Fehlt in Figuren von einem älteren Bau.
+    Act(acts::Clip),
 }
 
 impl Clip {
-    pub const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Jog, Self::Sit, Self::Lie];
+    /// Alle, die eine Datei haben muss.
+    pub const ALWAYS: [Self; 7] = [
+        Self::Idle,
+        Self::Walk,
+        Self::Jog,
+        Self::Sit,
+        Self::Lie,
+        Self::SitDown,
+        Self::StandUp,
+    ];
 
     /// Name in der Datei ([`super::read::CLIPS`]).
     pub const fn name(self) -> &'static str {
@@ -78,11 +100,24 @@ impl Clip {
             Self::Jog => "Jog_Fwd_Loop",
             Self::Sit => "Sitting_Idle_Loop",
             Self::Lie => "LayToIdle",
+            Self::SitDown => "Sitting_Enter",
+            Self::StandUp => "Sitting_Exit",
+            Self::Act(act) => act.name(),
         }
     }
 
     fn moves(self) -> bool {
         matches!(self, Self::Walk | Self::Jog)
+    }
+
+    /// Platz in [`State::told`], wenn jemand anderes die Stelle im Clip vorgibt.
+    fn told(self) -> Option<usize> {
+        match self {
+            Self::SitDown => Some(0),
+            Self::StandUp => Some(1),
+            Self::Act(act) => Some(2 + act as usize),
+            Self::Idle | Self::Walk | Self::Jog | Self::Sit | Self::Lie => None,
+        }
     }
 }
 
@@ -125,7 +160,7 @@ pub struct Now {
 
 impl Now {
     /// Ab 20× bewegen sich die Glieder nicht mehr.
-    fn is_still(&self) -> bool {
+    pub fn is_still(&self) -> bool {
         match self.scale {
             TimeScale::X1 | TimeScale::X5 => false,
             TimeScale::X20 | TimeScale::X120 | TimeScale::Headless => true,
@@ -145,6 +180,30 @@ pub struct Resident<'a> {
     /// Aufnahmen nicht, dort gleitet niemand.
     pub glide: Option<f32>,
     pub spot: Option<&'a Spot>,
+    /// Wie weit er sich an `spot` hingesetzt hat, wenn man dort sitzt.
+    pub sits: sitting::Shown,
+    /// Was seine Tätigkeit zeigt. Zählt nur, solange er [`rests`](Self::rests).
+    pub act: Option<acts::Play>,
+}
+
+impl Resident<'_> {
+    /// Steht er still, wo er hingehört? Vorher sitzt, liegt und tut er nichts.
+    pub fn rests(&self) -> bool {
+        self.walked.is_none() && self.glide.is_none()
+    }
+
+    /// Der Clip, dessen Stelle nicht aus der Uhr hier kommt, und die Stelle.
+    fn told(&self) -> Option<(Clip, f32)> {
+        if let Some(act) = self.act {
+            return Some((Clip::Act(act.clip), act.seconds));
+        }
+        let clip = match self.sits.stage {
+            Stage::Down => Clip::SitDown,
+            Stage::Up => Clip::StandUp,
+            Stage::Seated | Stage::Risen => return None,
+        };
+        Some((clip, self.sits.seconds))
+    }
 }
 
 /// Kennwerte der Clips eines Geschlechts, Längen in Metern und Sekunden.
@@ -156,6 +215,8 @@ pub struct Lengths {
     pub jog: f32,
     pub idle: f32,
     pub sit: f32,
+    pub sit_down: f32,
+    pub stand_up: f32,
 }
 
 impl From<&Measures> for Lengths {
@@ -168,6 +229,8 @@ impl From<&Measures> for Lengths {
             jog: m.clip_s[Clip::Jog.name()],
             idle: m.clip_s[Clip::Idle.name()],
             sit: m.clip_s[Clip::Sit.name()],
+            sit_down: m.clip_s[Clip::SitDown.name()],
+            stand_up: m.clip_s[Clip::StandUp.name()],
         }
     }
 }
@@ -181,7 +244,7 @@ impl Lengths {
     }
 }
 
-/// Höhe über dem Boden, die sich in [`BLEND_SECONDS`] einstellt.
+/// Höhe über dem Boden, die sich mit dem Überblenden einstellt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Lift {
     now: f32,
@@ -199,9 +262,10 @@ impl Lift {
         }
     }
 
-    fn toward(mut self, goal: f32, seconds: f32) -> Self {
+    /// Ein neues Ziel ist nach `takes` Echtsekunden erreicht.
+    fn toward(mut self, goal: f32, takes: f32, seconds: f32) -> Self {
         if goal != self.goal {
-            (self.goal, self.left) = (goal, BLEND_SECONDS);
+            (self.goal, self.left) = (goal, takes);
         }
         if self.left <= seconds {
             return Self::at(goal);
@@ -226,12 +290,16 @@ pub struct State {
     fading: Option<Clip>,
     /// Gewicht von `clip`.
     weight: f32,
+    /// So lange dauert die Überblendung (Echtsekunden).
+    takes: f32,
     /// Phase der Beine in Durchläufen, `[0, 1)`.
     cycle: f64,
     /// Uhr für Stehen und Sitzen (Echtsekunden).
     seconds: f64,
     /// So lange bewegt er sich schon nicht mehr (Echtsekunden).
     stopped: f32,
+    /// Letzte Stelle in jedem Clip, dem jemand anderes sie vorgibt ([`Clip::told`]).
+    told: [f32; 2 + acts::Clip::ALL.len()],
     lift: Lift,
 }
 
@@ -261,30 +329,48 @@ impl State {
             clip,
             fading: None,
             weight: 1.0,
+            takes: BLEND_SECONDS,
             cycle: (way / lengths.stride(gait)).rem_euclid(1.0),
             seconds: 0.0,
             stopped: 0.0,
+            told: Default::default(),
             lift: Lift::at(height(who, clip)),
         }
+        .listen(who, now)
+    }
+
+    /// Merkt sich die vorgegebene Stelle im Clip. Die anderen bleiben, wo sie waren, und
+    /// auch er, solange er noch ausblendet.
+    fn listen(mut self, who: &Resident, now: &Now) -> Self {
+        let fades = |clip| now.scale == TimeScale::X1 && self.fading == Some(clip);
+        if let Some((clip, seconds)) = who.told().filter(|(clip, _)| !fades(*clip))
+            && let Some(i) = clip.told()
+        {
+            self.told[i] = seconds;
+        }
+        self
     }
 
     /// Blendet in Richtung `want`. Mehr als zwei Clips gibt es nie: Wer mittendrin umkehrt,
-    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist.
+    /// blendet zurück, ein dritter Clip wartet, bis der zweite ganz da ist. Auch ein
+    /// Clip mit vorgegebener Stelle wartet, wenn er noch ausblendet: Er beginnt woanders.
     fn blend(&mut self, want: Clip, seconds: f32) {
         if want != self.clip {
             match self.fading {
                 None => {
+                    let lies = [self.clip, want].contains(&Clip::Lie);
+                    self.takes = if lies { LIE_SECONDS } else { BLEND_SECONDS };
                     (self.fading, self.weight) = (Some(self.clip), 0.0);
                     self.clip = want;
                 }
-                Some(old) if old == want => {
+                Some(old) if old == want && want.told().is_none() => {
                     (self.fading, self.weight) = (Some(self.clip), 1.0 - self.weight);
                     self.clip = want;
                 }
                 Some(_) => {}
             }
         }
-        self.weight += seconds / BLEND_SECONDS;
+        self.weight += seconds / self.takes;
         if self.weight >= 1.0 {
             (self.fading, self.weight) = (None, 1.0);
         }
@@ -322,6 +408,9 @@ impl State {
             Clip::Sit => (self.seconds / f64::from(lengths.sit) + offset, lengths.sit),
             // Nur das erste Bild: Danach steht der Clip auf.
             Clip::Lie => return 0.0,
+            Clip::SitDown | Clip::StandUp | Clip::Act(_) => {
+                return clip.told().map_or(0.0, |i| self.told[i]);
+            }
         };
         cycle.rem_euclid(1.0) as f32 * length
     }
@@ -332,10 +421,19 @@ fn wanted(who: &Resident, gait: Clip) -> Clip {
     if who.walked.is_some() || who.glide.is_some_and(|way| way >= SHORT_GLIDE) {
         return gait;
     }
-    // Wer noch an seinen Platz rückt, sitzt oder liegt nicht.
-    let spot = who.spot.filter(|_| who.glide.is_none());
-    match spot.map(Spot::stance) {
-        Some(Stance::Sit) => Clip::Sit,
+    if !who.rests() {
+        return Clip::Idle;
+    }
+    if let Some(act) = who.act {
+        return Clip::Act(act.clip);
+    }
+    match who.spot.map(Spot::stance) {
+        Some(Stance::Sit) => match who.sits.stage {
+            Stage::Down => Clip::SitDown,
+            Stage::Seated => Clip::Sit,
+            Stage::Up => Clip::StandUp,
+            Stage::Risen => Clip::Idle,
+        },
         Some(Stance::Lie) => Clip::Lie,
         Some(Stance::Stand) | None => Clip::Idle,
     }
@@ -388,6 +486,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.pose.fixed = true;
         return state;
     }
+    state = state.listen(who, now);
 
     let stops = wanted(who, last.gait) == Clip::Idle;
     let pauses = stops
@@ -435,7 +534,9 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
             true => height(who, want),
             false => state.lift.goal,
         };
-        state.lift = state.lift.toward(goal, now.seconds);
+        // Ohne Überblenden steigt nur, wer duscht.
+        let takes = state.fading.map_or(BLEND_SECONDS, |_| state.takes);
+        state.lift = state.lift.toward(goal, takes, now.seconds);
     } else {
         (state.clip, state.fading, state.weight) = (want, None, 1.0);
         state.lift = Lift::at(height(who, want));

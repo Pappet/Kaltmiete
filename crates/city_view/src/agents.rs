@@ -150,6 +150,18 @@ impl Body {
         }
     }
 
+    /// Um den Anteil `share` auf dem Weg zu `other`.
+    pub fn toward(&self, other: &Self, share: f32) -> Self {
+        let mix = |a: Vec3, b: Vec3| a.lerp(b, share.clamp(0.0, 1.0));
+        Self {
+            axis: (
+                mix(self.axis.0, other.axis.0),
+                mix(self.axis.1, other.axis.1),
+            ),
+            top: mix(self.top, other.top),
+        }
+    }
+
     pub fn at(&self, place: &Transform) -> Self {
         let to = |p: Vec3| place.transform_point(p);
         Self {
@@ -357,6 +369,7 @@ pub(crate) mod tests {
             gender: None,
             action: None,
             walked: None,
+            slot_step: None,
         }
     }
 
