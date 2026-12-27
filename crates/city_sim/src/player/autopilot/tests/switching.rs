@@ -172,10 +172,15 @@ fn switch_everywhere(
                 if !fast && i > 0 {
                     return None;
                 }
-                let mut copy = copy(&sim);
+                let mut copy = self::copy(&sim);
                 for &(after, on) in *folge {
                     copy.run_until(copy.now() + after, fast);
                     switch(&mut copy, on);
+                }
+                copy.step();
+                // Einmal rechnet der gerade umgeschaltete Stand geladen weiter.
+                if fast {
+                    copy = self::copy(&copy);
                 }
                 run_checked(&mut copy, 2 * HOUR, fast);
                 Some(copy.state_hash())
@@ -358,7 +363,7 @@ fn umschalten_verliert_die_bedienung_nicht() {
         assert_eq!(phase(&sim).unwrap().1, "steht an");
         switch(&mut sim, on);
         sim.step();
-        assert_eq!(sim.autopilot(), on);
+        assert_eq!(sim.autopilot_since().is_some(), on);
         assert_eq!(phase(&sim).as_ref(), Some(next));
     }
 }
@@ -491,16 +496,116 @@ fn einschalten_mit_ware() {
     assert!(kinds(&mut queued).is_empty());
     assert_eq!(carried(&queued), [1, 0]);
 
-    send(&mut sim, choose("kiosk_table_1", "food.eat_out"));
-    sim.step();
-    let running = phase(&sim);
-    if running.is_some() {
-        kinds(&mut sim);
-        switch(&mut sim, true);
-        sim.step();
-        assert_eq!(kinds(&mut sim), [back]);
-        assert_eq!(phase(&sim), running);
+    // Einen Snack kaufen, Lebensmittel nehmen und dann erst am Stehtisch essen.
+    let mut sim = at_kiosk();
+    for (choice, want) in [
+        (choose("kiosk_display_1", "goods.take_snack"), [1, 0]),
+        (choose("kiosk_counter_1", PAY), [0, 1]),
+        (choose("kiosk_display_1", "goods.take_groceries"), [1, 1]),
+    ] {
+        while carried(&sim) != want {
+            assert!(sim.now() < NOON + HOUR, "{want:?} kommt nicht");
+            if task(&sim).is_none() {
+                send(&mut sim, choice.clone());
+            }
+            sim.step();
+        }
     }
+    let eating = (0, "food.eat_out".to_owned());
+    kinds(&mut sim);
+    while phase(&sim).as_ref() != Some(&eating) {
+        let table = ["kiosk_table_1", "kiosk_table_2"][(sim.now().ticks() % 2) as usize];
+        send(&mut sim, choose(table, &eating.1));
+        sim.step();
+        assert!(sim.now() < NOON + HOUR);
+    }
+    kinds(&mut sim);
+    switch(&mut sim, true);
+    sim.step();
+    assert_eq!(kinds(&mut sim), [back]);
+    assert_eq!(phase(&sim), Some(eating));
+    assert_eq!(carried(&sim), [0, 1]);
+}
+
+/// Führt die Schlange zu etwas, das es von Hand nicht gibt, bricht Ausschalten ab: Der
+/// Platz ist weg, die Ware einmal zurück, die Aufgabe verfallen.
+#[test]
+fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
+    let mut reg = registry();
+    let pay = reg.interactions.get_mut(PAY).unwrap();
+    pay.modes = vec![city_content::ExecutionMode::Npc];
+    let empty = PlayerStartDef {
+        balance: None,
+        pantry: Some(0),
+    };
+    let (mut sim, player) = with_player(&reg, &empty);
+    switch(&mut sim, true);
+    while !is_shopping(&mut sim) {
+        assert!(sim.now() < SimTime::at(3, 0, 0), "er geht nicht einkaufen");
+        sim.step();
+        sim.run_until(sim.next_event_tick(sim.now()), true);
+    }
+    until_doing(&mut sim, "steht an", SimTime::at(3, 0, 0));
+    let taken = carried(&sim)[0];
+    assert!(is_shopping(&mut sim) && taken > 1);
+    let household = sim.player_household().unwrap();
+    switch(&mut sim, false);
+    sim.step();
+    assert!(task(&sim).is_none());
+    let world = sim.world();
+    assert_eq!(
+        world.resource::<Queues>().queue_of(sim.player().unwrap()),
+        None
+    );
+    let cause = ReturnCause::Aborted(AbortReason::PlayerAborted);
+    let returned = &world.resource::<Items>().counters().returned;
+    assert_eq!(returned[&("groceries".to_owned(), cause)], u64::from(taken));
+    assert_eq!(carried(&sim), [0, 0]);
+    let status = chores(&sim).days[&household]
+        .current
+        .as_ref()
+        .unwrap()
+        .status;
+    assert!(matches!(status, ChoreStatus::Expired { .. }));
+    assert!(kinds(&mut sim).is_empty());
+    assert_sound(&sim);
+    sim.set_decision_logging(true);
+    assert_idle(&mut sim, player);
+}
+
+/// Ausgeschaltet an der Kasse schließt er die Zahlung selbst ab. Der Kassierer ist danach
+/// frei, bezahlt ist einmal.
+#[test]
+fn ausschalten_an_der_kasse_und_selbst_zahlen() {
+    let mut sim = sets_out();
+    until_doing(&mut sim, PAY, SimTime::at(3, 0, 0));
+    let taken = carried(&sim)[0];
+    let id = sim.player().unwrap();
+    let ends_at = sim
+        .world()
+        .get::<ActiveInteraction>(player_of(&sim))
+        .unwrap()
+        .ends_at;
+    let account = crate::economy::AccountId::Household(sim.player_household().unwrap());
+    let before = sim.ledger().balance(&account).unwrap();
+    switch(&mut sim, false);
+    sim.step();
+    assert!(sim.world().resource::<Joints>().contains(id));
+    let done = Intent::CompleteInteraction {
+        quality: 1.0,
+        elapsed: 1,
+    };
+    send(&mut sim, done);
+    while task(&sim).is_some() {
+        sim.step();
+    }
+    assert!(sim.now() < ends_at, "sein Abschluss wirkt nicht");
+    assert_eq!(kinds(&mut sim), [PlayerEventKind::Finished]);
+    assert!(!sim.world().resource::<Joints>().contains(id));
+    assert_eq!(carried(&sim), [0, taken]);
+    let price = city_core::Money(CONTENT.goods["groceries"].price.0 * i64::from(taken));
+    assert_eq!(before - sim.ledger().balance(&account).unwrap(), price);
+    assert_sound(&sim);
 }
 
 /// `[Pose in einem anderen Raum, an]`: Er hat den Raum verlassen, die Interaktion endet
@@ -579,6 +684,7 @@ fn ausschalten_in_jedem_task() {
     for want in [GROCERIES, "food.cook", "bed.sleep"] {
         assert!(tasks.contains(want), "{want} fehlt: {seen:?}");
     }
+    assert!(seen.iter().any(|(_, _, what)| what == "steht an"));
     assert!(seen.len() >= 25, "nur {}: {seen:?}", seen.len());
 }
 
@@ -739,10 +845,20 @@ fn einschalten_an_fremden_orten() {
             let unit = sim.world().resource::<PlaceIndex>().places_in_unit(here);
             switch(&mut sim, true);
             let until = sim.now() + 30 * MINUTE;
+            let open = ["bakery_shop", "kiosk_shop", "food_bank"].map(|key| place(&sim, key));
             while unit.contains(&place_of(sim.world(), player).unwrap()) {
                 assert!(sim.now() < until, "{key} um {at}: {:?}", phase(&sim));
                 sim.run_until(sim.now() + MINUTE, true);
                 assert_sound(&sim);
+                // Wo keine Kundschaft hindarf, tut er unterwegs hinaus auch nichts.
+                let interacts = |t: &&CurrentTask| matches!(t.phase, TaskPhase::Interacting { .. });
+                let doing = task(&sim).filter(interacts);
+                let here = doing.map(|t| t.place).filter(|at| unit.contains(at));
+                assert!(
+                    here.is_none_or(|at| open.contains(&at)),
+                    "{key} um {at}: {:?}",
+                    phase(&sim)
+                );
             }
         }
     }

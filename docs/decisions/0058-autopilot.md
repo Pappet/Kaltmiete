@@ -1,6 +1,6 @@
 # 0058 – Autopilot des Spielers
 
-- **Status:** vorgeschlagen, in Arbeit, zwölf Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, in Arbeit, dreizehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil A, Issue #167)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -61,6 +61,9 @@ Szenario und die Ansicht.
 - **Aus:** Der Abbruch läuft noch als Autopilot, der Spieler bekommt keine Antwort. Wie ein
   Schritt endet, der weiterläuft, hört er. Eine Wahl wird solange mit `AgentBusy` abgelehnt,
   ein Abbruch wirkt. Der Task endet in `execution::finish_interaction`.
+- **An:** Eine Wahl, die weiterläuft, gehört ab jetzt dem Autopilot. Auf ihr `Started` folgt
+  dann weder `Finished` noch `Aborted`, und durch den Weckreiz kann sie vor dem genannten
+  `ends_at` enden. Die Ansicht darf nach dem Einschalten nicht darauf warten.
 - **Unbezahlte Ware:** Beim Einschalten geht sie zurück, außer er steht an der Kasse an oder
   bezahlt gerade. Beim Ausschalten bleibt sie in der Hand, wenn der Schritt weiterläuft; bricht
   der Task ab, geht sie zurück.
@@ -150,6 +153,8 @@ Ohne eigene Regel folgt außerdem:
   geplante, mit der der Vorderste bedient wird.
 - Der Abbruch nach einer Pose in einem anderen Raum steht in `engage`. `player::act` prüft sie
   erst später im Tick, da ist er schon im Autopilot.
+- „Jede begonnene Wahl endet mit `Finished` oder `Aborted`“ gilt nicht mehr, wenn der Autopilot
+  sie übernimmt. Der Entwurf legte dazu nichts fest.
 - Beim Einschalten im Schlaf kommt nur der Weckreiz dazu, nicht die planmäßige Weckzeit.
 - `spawn_agent_with_role` und `engage` legen die ersten Pläne mit `DayPlans::from_now` an.
 
@@ -193,4 +198,7 @@ beim Umschalten kommt und geht, noch nicht der Übergang zwischen Pose und Körp
     bezahlt, sonst verfällt er. Empfehlung: so lassen.
 11. **Geduld in der Schlange** beginnt beim Einschalten neu. Empfehlung: so lassen.
 12. **Kennzahlen des Autopilot** gibt es noch nicht, sie kommen mit dem Testspieler (Teil B).
+    Empfehlung: so lassen.
+13. **Antwort auf eine übernommene Wahl.** Schaltet der Spieler mitten in einer eigenen Wahl ein,
+    hört er ihr Ende nicht mehr. Sonst müsste der Task sich merken, wer ihn begonnen hat.
     Empfehlung: so lassen.
