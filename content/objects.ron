@@ -392,7 +392,7 @@ ObjectsFile(
                 // wie `use`; seitlich versetzt rückt die Möblierung die Herde.
                 Slot(id: "shelf", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["pantry.store", "pantry.take", "food.eat"],
+            interactions: ["pantry.store", "pantry.take", "food.eat", "drink.finish"],
             price: 400,
             // fridge.sculta: 0,60 breit, Griffe vorn bis +0,353 (Tiefe 0,653,
             // Mitte +0,026), Höhe 1,74.

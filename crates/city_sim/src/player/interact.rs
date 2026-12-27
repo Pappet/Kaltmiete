@@ -13,7 +13,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
     begin_task, reschedule_interaction_end,
 };
-use crate::goods::ReturnCause;
+use crate::goods::{GoodsCatalog, Items, ReturnCause};
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::Joints;
 use crate::maintenance::{Defects, file_report, home_unit};
@@ -26,7 +26,8 @@ use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, Binding, OBJECT_BINDING, StepTarget, actor_slot};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, AccessPurpose, ExecutionMode, SlotBinding};
+use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
+use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
@@ -136,7 +137,9 @@ impl SimWorld {
 
     /// Alle Interaktionen von `object`, die es für den Spieler gibt, in der
     /// Reihenfolge des Objekttyps, je mit dem Grund, falls sie gerade nicht geht.
-    /// Dieselbe Prüfung wie beim Start. Leer ohne Spieler aus
+    /// Dieselbe Prüfung wie beim Start. Ausgelassen ist, was nur für ihn da ist, um
+    /// Übriges zu verbrauchen, solange er nichts davon hat ([`nothing_left`]). Leer ohne
+    /// Spieler aus
     /// [`SimWorld::spawn_player`] oder ohne Objekt.
     pub fn player_options(&self, object: ObjectId) -> Vec<PlayerOption> {
         let world = self.world();
@@ -164,6 +167,7 @@ impl SimWorld {
             .iter()
             .filter_map(|id| catalog.interactions.get(id))
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
+            .filter(|i| !nothing_left(world, player, i))
             .map(|i| PlayerOption {
                 interaction: i.id.clone(),
                 price: shop::price(world, player, object, i),
@@ -179,6 +183,24 @@ impl SimWorld {
             })
             .collect()
     }
+}
+
+/// Verbraucht `interaction` etwas, das der Spieler nicht trägt, und gibt es sie nur für ihn?
+/// Das ist `drink.finish`: Getränke kommen nur über den Autopilot in seine Tasche
+/// (Notiz 0058), sonst stünde es immer gesperrt am Kühlschrank.
+fn nothing_left(world: &World, player: Entity, interaction: &Interaction) -> bool {
+    if interaction.modes.contains(&ExecutionMode::Npc) {
+        return false;
+    }
+    let goods = &world.resource::<GoodsCatalog>().goods;
+    let carries = |tag: &String| {
+        let agent = world.get::<Agent>(player);
+        let mut items =
+            (agent.into_iter()).flat_map(|a| world.resource::<Items>().carried_by(a.id));
+        items.any(|(_, i)| goods.get(&i.good).is_some_and(|g| g.tags.contains(tag)))
+    };
+    let mut effects = interaction.effects.iter();
+    effects.any(|e| matches!(e, Effect::ConsumeTag(tag) if !carries(tag)))
 }
 
 /// Ausführungsmodus eines Agenten ohne aktive Eingaben.

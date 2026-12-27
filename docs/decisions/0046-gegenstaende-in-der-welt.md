@@ -426,6 +426,9 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
     oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der
     Modus `PlayerAuto` an den drei Interaktionen.
+    *Nachtrag (2026-12-27):* Im Autopilot kauft er Getränke wie ein Bewohner. Was davon beim
+    Ausschalten übrig ist, trinkt er von Hand zu Hause aus (`drink.finish`, Notiz 0058). Selbst
+    kaufen kann er weiter nicht.
 19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 2 Bier, 2 Limonaden
     und 1 Wasser, am Tag also 50 Flaschen. 93 % davon werden im Viertel getrunken.
     Weniger Verkäufe mit höherem Anteil streuen weniger als 70 mit drei Vierteln;

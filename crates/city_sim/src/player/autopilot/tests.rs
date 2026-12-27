@@ -202,6 +202,34 @@ fn eingaben_vor_dem_einschalten() {
     }
 }
 
+/// Auch eine Wahl, die es gar nicht gibt, bekommt im Autopilot `AgentBusy`.
+#[test]
+fn unbekannte_wahl_im_autopilot() {
+    let (mut sim, id, _) = engaged_at_noon();
+    let unknown = Intent::ChooseInteraction {
+        object: city_core::ObjectId(1),
+        interaction: "bed.sleep".into(),
+    };
+    send(&mut sim, unknown);
+    switch(&mut sim, true);
+    sim.step();
+    let busy = PlayerEventKind::Rejected(InteractionError::AgentBusy(id));
+    assert_eq!(kinds(&mut sim), [busy]);
+}
+
+/// Die KI kündigt die Wohnung auch im Autopilot nicht: Sein Vertrag wird nie bewertet.
+/// Die der Nachbarn schon.
+#[test]
+fn autopilot_kuendigt_nicht() {
+    let (mut sim, _) = with_player(&registry(), &START);
+    switch(&mut sim, true);
+    sim.run_until(SimTime::at(3, 0, 0), true);
+    let household = sim.player_household().unwrap();
+    let own = sim.contracts().of_tenant(household).unwrap().id;
+    let rated = &sim.satisfaction().0;
+    assert!(!rated.is_empty() && !rated.contains_key(&own));
+}
+
 /// Umsehen im Beobachter, Tempo, Meldung und Postfach lassen ihn weitermachen; die
 /// Meldung wird beantwortet.
 #[test]
@@ -568,16 +596,17 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
 
 const GROCERIES: &str = "household.groceries";
 
-/// Vor dem ersten Zahltag gleicht er einem echten Arbeitslosen, auch wenn er nach der
-/// Verteilung um 04:00 einschaltet.
+/// Er gleicht einem echten Arbeitslosen, auch wenn er nach der Verteilung um 04:00
+/// einschaltet. Der Zahltag (Tag 7, 08:00) liegt darin: Sozialleistung bekommt der
+/// Haushalt, auch ohne [`Role`].
 #[test]
 fn entscheidet_wie_ein_arbeitsloser() {
-    let payday = SimTime::at(7, 8, 0);
-    zwilling(SimTime::at(0, 0, 0), payday, true);
-    zwilling(SimTime::at(3, 13, 7), payday, true);
+    let end = SimTime::at(7, 20, 0);
+    zwilling(SimTime::at(0, 0, 0), end, true);
+    zwilling(SimTime::at(3, 13, 7), end, true);
 }
 
-/// Mit dem Zahltag: Am Marker und an der Ressource [`Player`] hängt nichts, was er
+/// Für einen Bewohner ohne Rolle, der nur [`Autopilot`] trägt, gilt dasselbe: Am Marker und an der Ressource [`Player`] hängt nichts, was er
 /// entscheidet.
 #[test]
 fn der_marker_aendert_keine_entscheidung() {

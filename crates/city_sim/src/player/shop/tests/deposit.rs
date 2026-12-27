@@ -109,7 +109,7 @@ impl Shop {
     }
 }
 
-/// Der Spieler kann noch nichts trinken: Der Kühlschrank bietet ihm nichts an.
+/// Von Hand kauft der Spieler keine Getränke: Der Kühlschrank im Laden bietet ihm nichts an.
 #[test]
 fn cooler_offers_nothing_to_the_player() {
     let s = kiosk();

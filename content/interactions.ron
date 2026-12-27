@@ -355,9 +355,9 @@ InteractionsFile(
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
-        // Getränke mit Pfand (Issue #79, Notiz 0046). Nur Bewohner: Der Spieler
-        // kann noch nichts trinken oder ablegen, eine volle Flasche belegte seine
-        // Tasche für immer.
+        // Getränke mit Pfand (Issue #79, Notiz 0046). Nur Bewohner, auch der
+        // Spieler im Autopilot (vorläufig, Frage an Peter in Notiz 0046). Von Hand
+        // wird er nur los, was der Autopilot gekauft hat (`drink.finish`).
         Interaction(
             id: "goods.take_beer",
             name: "Bier aus dem Kühlschrank nehmen",
@@ -568,6 +568,23 @@ InteractionsFile(
             interruptible: Priority(40),
             effects: [ ConsumeTag("food"), ChangeNeed("social", 5) ],
             advertises: { "social": 5 },
+        ),
+        // Ein bezahltes Getränk zu Hause austrinken, nur für den Spieler
+        // (Notiz 0058): Schaltet er den Autopilot zwischen Kasse und letztem
+        // Schluck aus, bliebe die volle Flasche sonst in seiner Tasche. Ohne
+        // Getränk bietet die Simulation es ihm nicht an. Das Leergut nimmt
+        // `deposit.return`. Bewohner trinken in `kiosk.finish_drink` aus.
+        Interaction(
+            id: "drink.finish",
+            name: "Getränk austrinken",
+            tags: ["drink"],
+            actors: [ Actor(slot: "use", animation: "drink_stand") ],
+            conditions: [],
+            duration: Range(Minutes(2), Minutes(5)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ ConsumeTag("drink") ],
+            advertises: {},
         ),
         // Reparatur durch den beauftragten Handwerker (Issue #54, 2.8). Nur als
         // Schritt von `craft.job` (`MayModify`: kein impliziter Kandidat).

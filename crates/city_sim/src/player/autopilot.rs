@@ -27,8 +27,8 @@ use city_core::{AgentId, SimTime};
 use serde::{Deserialize, Serialize};
 
 /// Mit der Definition dieser Rolle plant der Autopilot, solange der Spieler keine
-/// eigene Rolle hat. Er bekommt sie nicht: Personal, Sozialleistung und Zähler
-/// fragen nach [`Role`].
+/// eigene Rolle hat. Er bekommt sie nicht: Personal und Zähler fragen nach [`Role`].
+/// Sozialleistung bekommt sein Haushalt auch so, wie jeder ohne Einkommen.
 pub(crate) const AUTOPILOT_ROLE: &str = "unemployed";
 
 /// Der Spieler wird gerade von der Aktionswahl gesteuert. Gehört zum Zustand.

@@ -4,9 +4,10 @@ use super::*;
 use crate::execution::{TaskChoice, begin_task};
 use crate::goods::{ItemStatus, ReturnCause};
 use crate::joint::Joints;
-use crate::tasks::{Binding, TaskCatalog};
+use crate::needs::{ModifierSource, RateModifier, set_rate_modifier};
+use crate::tasks::Binding;
 use crate::test_support::set_needs;
-use city_content::Registry;
+use city_content::{GameDuration, Registry, StepDef, WaitCondition};
 use proptest::prelude::*;
 use std::sync::LazyLock;
 
@@ -67,6 +68,14 @@ fn carried(sim: &SimWorld) -> [u32; 2] {
         sum[usize::from(item.status == ItemStatus::Owned)] += item.qty;
     }
     sum
+}
+
+/// Leergut in der Tasche, in [`carried`] mitgezählt.
+fn empties(sim: &SimWorld) -> u32 {
+    let items = sim.world().resource::<Items>();
+    let carried = items.carried_by(sim.player().unwrap());
+    let empty = carried.filter(|(_, i)| CONTENT.goods[&i.good].deposit > Money::ZERO);
+    empty.map(|(_, i)| i.qty).sum()
 }
 
 /// Geld und Ware stimmen, kein Netz musste einspringen, und an jedem Slot, jedem Platz
@@ -437,6 +446,8 @@ fn geduld_laeuft_puenktlich_ab() {
             && e.at == until
             && e.kind == TaskEventKind::Aborted(AbortReason::Impatience)));
         assert_eq!(carried(&sim), [0, 0]);
+        // Alles kam mit dem Abbruch zurück, nicht erst über das Netz danach.
+        assert_sound(&sim);
         sim.state_hash()
     });
     assert_eq!(hashes[0], hashes[1]);
@@ -579,14 +590,21 @@ fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
 #[test]
 fn ausschalten_an_der_kasse_und_selbst_zahlen() {
     let mut sim = sets_out();
-    until_doing(&mut sim, PAY, SimTime::at(3, 0, 0));
-    let taken = carried(&sim)[0];
+    let shortest = CONTENT.interactions[PAY].duration.min_ticks();
+    let ends_at = loop {
+        until_doing(&mut sim, PAY, SimTime::at(14, 0, 0));
+        let world = sim.world();
+        let active = world.get::<ActiveInteraction>(player_of(&sim)).unwrap();
+        // Nur an einer Zahlung klar über der Mindestdauer kann er etwas verkürzen.
+        let ends_at = active.ends_at;
+        if ends_at > active.started_at + shortest + 5 && is_shopping(&mut sim) {
+            break ends_at;
+        }
+        sim.run_until(ends_at + 1, true);
+    };
+    let before_paying = carried(&sim);
+    let taken = before_paying[0];
     let id = sim.player().unwrap();
-    let ends_at = sim
-        .world()
-        .get::<ActiveInteraction>(player_of(&sim))
-        .unwrap()
-        .ends_at;
     let account = crate::economy::AccountId::Household(sim.player_household().unwrap());
     let before = sim.ledger().balance(&account).unwrap();
     switch(&mut sim, false);
@@ -603,7 +621,7 @@ fn ausschalten_an_der_kasse_und_selbst_zahlen() {
     assert!(sim.now() < ends_at, "sein Abschluss wirkt nicht");
     assert_eq!(kinds(&mut sim), [PlayerEventKind::Finished]);
     assert!(!sim.world().resource::<Joints>().contains(id));
-    assert_eq!(carried(&sim), [0, taken]);
+    assert_eq!(carried(&sim), [0, before_paying[1] + taken]);
     let price = city_core::Money(CONTENT.goods["groceries"].price.0 * i64::from(taken));
     assert_eq!(before - sim.ledger().balance(&account).unwrap(), price);
     assert_sound(&sim);
@@ -698,13 +716,22 @@ fn until_doing(sim: &mut SimWorld, interaction: &str, limit: SimTime) {
     }
 }
 
+/// Im Autopilot am ersten Abend, hungrig in seiner Wohnung: Die Läden haben zu, er isst aus
+/// dem Vorrat.
+fn hungry_at_home(sim: &mut SimWorld) {
+    sim.run_until(SimTime::at(0, 22, 0), true);
+    let player = player_of(sim);
+    set_needs(sim, player, &[("hunger", 5.0), ("energy", 90.0)]);
+    switch(sim, true);
+}
+
 /// Eine Wahl schaltet aus, aber was er gerade tut, läuft weiter: Sie wird abgelehnt.
 /// Abbrechen kann er es danach.
 #[test]
 fn wahl_waehrend_der_interaktion() {
     let (mut sim, _) = start(None, 3);
-    switch(&mut sim, true);
-    until_doing(&mut sim, "stove.cook", SimTime::at(2, 0, 0));
+    hungry_at_home(&mut sim);
+    until_doing(&mut sim, "stove.cook", SimTime::at(1, 0, 0));
     let id = sim.player().unwrap();
     let running = phase(&sim);
     send(&mut sim, choose("a_flat_2_bed", "bed.sleep"));
@@ -722,58 +749,244 @@ fn wahl_waehrend_der_interaktion() {
     assert_idle(&mut sim, player);
 }
 
+/// Beginnt im Autopilot den Task `task_id` mit diesen Bindungen, egal was er gerade tut.
+fn begin(sim: &mut SimWorld, task_id: &str, bindings: BTreeMap<String, Binding>) {
+    let id = sim.player().unwrap();
+    let (here, until) = (
+        place_of(sim.world(), player_of(sim)).unwrap(),
+        sim.now() + HOUR,
+    );
+    assert!(sim.park_agent_for_test(id, here, until));
+    let player = player_of(sim);
+    let choice = TaskChoice {
+        task_id: task_id.into(),
+        bindings,
+        first_target: None,
+    };
+    let world = sim.world_mut();
+    let access = crate::ai::agent_access(world, player);
+    begin_task(world, id, player, choice, &access);
+    crate::queues::settle_queues(world);
+}
+
+/// Im Autopilot am Mittag im Kiosk, er nimmt gerade ein Bier. Das wählt er selten, deshalb
+/// beginnt der Test den Kauf.
+fn takes_beer() -> SimWorld {
+    let mut sim = at_kiosk();
+    switch(&mut sim, true);
+    sim.step();
+    let [shop, front] = ["kiosk_shop", "sidewalk_b"].map(|key| Binding::Place(place(&sim, key)));
+    let bindings = [("shop", shop), ("front", front)].map(|(name, at)| (name.to_owned(), at));
+    loop {
+        begin(&mut sim, "kiosk.buy_drink", bindings.clone().into());
+        if phase(&sim).is_some_and(|(_, what)| what == "goods.take_beer") {
+            return sim;
+        }
+        assert!(sim.now() < NOON + HOUR);
+        sim.step();
+    }
+}
+
+/// Wählt von Hand `interaction`, bis sie beginnt, und wartet ihr Ende ab.
+fn does_by_hand(sim: &mut SimWorld, object: &str, interaction: &str) {
+    let until = sim.now() + HOUR;
+    kinds(sim);
+    let mut got = Vec::new();
+    while !got.contains(&PlayerEventKind::Finished) {
+        assert!(sim.now() < until, "{interaction}: {got:?}");
+        if task(sim).is_none() {
+            send(sim, choose(object, interaction));
+        }
+        sim.step();
+        got = kinds(sim);
+    }
+}
+
+/// Ausgeschaltet zwischen der Kasse und dem letzten Schluck, mit `O` oder mit `F`: Das
+/// bezahlte Getränk bleibt ihm. Er trinkt es zu Hause aus, auch wenn der Kiosk zu hat, und
+/// gibt das Leergut ab. Danach ist seine Tasche leer.
+#[test]
+fn getraenk_wird_er_von_hand_los() {
+    const FINISH: &str = "drink.finish";
+    const FRIDGE: &str = "a_flat_2_fridge";
+    let offers = |sim: &SimWorld| {
+        let all = sim.player_options(object_id("mini", FRIDGE));
+        all.into_iter().find(|o| o.interaction == FINISH)
+    };
+    let bought = takes_beer();
+    for (at, abort) in [
+        (PAY, false),
+        ("unterwegs", false),
+        ("unterwegs", true),
+        ("item.consume", false),
+        ("item.consume", true),
+    ] {
+        let mut sim = copy(&bought);
+        until_doing(&mut sim, PAY, NOON + 2 * HOUR);
+        until_doing(&mut sim, at, NOON + 2 * HOUR);
+        assert_eq!(task(&sim).unwrap().task_id, "kiosk.buy_drink");
+        switch(&mut sim, false);
+        if abort {
+            send(&mut sim, Intent::AbortInteraction);
+        }
+        sim.step();
+        while task(&sim).is_some() {
+            sim.step();
+        }
+        let what = format!("{at}, abgebrochen: {abort}");
+        assert_eq!(carried(&sim), [0, 1], "{what}");
+        let full = 1 - empties(&sim);
+        assert_eq!(full == 0, at == "item.consume" && !abort, "{what}");
+
+        // Um Mitternacht hat der Kiosk zu.
+        sim.run_until(SimTime::at(2, 0, 0), true);
+        stand_in(&mut sim, "a_flat_2_room");
+        sim.step();
+        assert_eq!(
+            offers(&sim).map(|o| o.blocked),
+            (full == 1).then_some(None),
+            "{what}"
+        );
+        if full == 1 {
+            let player = player_of(&sim);
+            let fun = |sim: &SimWorld| sim.needs_now(player).unwrap().values["fun"];
+            let before = fun(&sim);
+            does_by_hand(&mut sim, FRIDGE, FINISH);
+            assert!(fun(&sim) > before + 10.0, "{what}");
+        }
+        assert_eq!((carried(&sim), empties(&sim)), ([0, 1], 1), "{what}");
+        assert_eq!(offers(&sim), None, "{what}");
+
+        sim.run_until(SimTime::at(2, 12, 0), true);
+        stand_in(&mut sim, "kiosk_shop");
+        does_by_hand(&mut sim, "kiosk_deposit_machine", "deposit.return");
+        assert_eq!(carried(&sim), [0, 0], "{what}");
+        assert_sound(&sim);
+    }
+}
+
+/// Wartet er am Objekt auf Personal, wartet er nach dem Ausschalten weiter und hört, dass
+/// niemand kam. Wartet er auf ein Objekt, bricht der Task gleich ab, ohne Antwort.
+#[test]
+fn ausschalten_beim_warten() {
+    let mut reg = registry();
+    let wait = StepDef::Wait {
+        until: WaitCondition::ObjectFlag("$tap".into(), "broken".into(), true),
+        timeout: GameDuration::Minutes(20),
+    };
+    let handover = StepDef::Interact {
+        id: Some("counter.handover".into()),
+        tag: None,
+        at: "$shop".into(),
+        item: None,
+        bind: None,
+        compensate: None,
+        discharges: Vec::new(),
+    };
+    for (id, input, step) in [
+        ("test.wait", "tap", wait),
+        ("test.handover", "shop", handover),
+    ] {
+        let mut def = reg.tasks["shop.checkout"].clone();
+        (def.id, def.inputs, def.steps) = (id.into(), vec![input.into()], vec![step]);
+        reg.tasks.insert(id.into(), def);
+    }
+    let engaged = |name: &str, binding: fn(&SimWorld) -> Binding, id: &str| {
+        let (mut sim, _) = with_player(&reg, &START);
+        sim.run_until(NOON, true);
+        stand_in(&mut sim, "kiosk_shop");
+        sim.step();
+        send_staff_away(&mut sim);
+        switch(&mut sim, true);
+        sim.step();
+        let bindings = BTreeMap::from([(name.to_owned(), binding(&sim))]);
+        begin(&mut sim, id, bindings);
+        kinds(&mut sim);
+        sim
+    };
+
+    let shop = |sim: &SimWorld| Binding::Place(place(sim, "kiosk_shop"));
+    let mut sim = engaged("shop", shop, "test.handover");
+    let Some(TaskPhase::AwaitingPartners { until }) = task(&sim).map(|t| t.phase.clone()) else {
+        panic!("{:?}", task(&sim));
+    };
+    switch(&mut sim, false);
+    sim.run_until(until, true);
+    assert_eq!(sim.autopilot_since(), None);
+    assert!(kinds(&mut sim).is_empty() && task(&sim).is_some());
+    sim.run_until(until + 2, true);
+    let missing = PlayerEventKind::Aborted(AbortReason::PartnerMissing);
+    assert_eq!(kinds(&mut sim), [missing]);
+    assert_sound(&sim);
+
+    let tap = |_: &SimWorld| Binding::Object(object_id("mini", "a_flat_2_faucet"));
+    let mut sim = engaged("tap", tap, "test.wait");
+    let waiting = task(&sim).map(|t| t.phase.clone());
+    assert!(
+        matches!(waiting, Some(TaskPhase::Waiting { .. })),
+        "{waiting:?}"
+    );
+    switch(&mut sim, false);
+    sim.step();
+    assert!(task(&sim).is_none() && kinds(&mut sim).is_empty());
+    assert_sound(&sim);
+}
+
+/// Im Schlaf wird es kalt: Im Autopilot rechnet die Simulation den Weckreiz neu und weckt
+/// ihn früher, von Hand schläft er weiter.
+#[test]
+fn neue_raten_wecken_nur_im_autopilot() {
+    for on in [false, true] {
+        let (mut sim, _, player) = at_noon();
+        let calm = [
+            ("hunger", 90.0),
+            ("thirst", 90.0),
+            ("bladder", 90.0),
+            ("hygiene", 90.0),
+        ];
+        set_needs(&mut sim, player, &calm);
+        send(&mut sim, choose("a_flat_2_bed", "bed.sleep"));
+        sim.step();
+        switch(&mut sim, on);
+        sim.step();
+        let end = |sim: &SimWorld| {
+            let active = sim.world().get::<ActiveInteraction>(player);
+            active.map(|a| a.ends_at).unwrap()
+        };
+        let before = end(&sim);
+        assert!(before > sim.now() + HOUR);
+        let thirsty = BTreeMap::from([("thirst".to_owned(), RateModifier::extra(150.0))]);
+        let source = ModifierSource::RoomClimate;
+        assert!(set_rate_modifier(sim.world_mut(), player, source, thirsty));
+        assert_eq!(end(&sim) < before, on);
+    }
+}
+
 /// Interaktionen, die es von Hand nicht gibt, enden nach dem Ausschalten wie sonst.
 #[test]
 fn ausschalten_ohne_modus_von_hand() {
     // Kalt essen: Herd kaputt, Zutaten da.
     let (mut cold, _) = start(None, 6);
     assert!(cold.fail_object_for_test(object_id("mini", "a_flat_2_stove")));
-    switch(&mut cold, true);
-    until_doing(&mut cold, "stove.eat_cold", SimTime::at(5, 0, 0));
+    hungry_at_home(&mut cold);
+    until_doing(&mut cold, "stove.eat_cold", SimTime::at(1, 0, 0));
     // Tafel: kein Geld, kein Vorrat.
     let (mut bank, _) = start(Some(Money::ZERO), 0);
     switch(&mut bank, true);
     until_doing(&mut bank, "foodbank.take", SimTime::at(5, 0, 0));
-    // Getränk: Er wählt es selten, deshalb steht er schon im Kiosk und beginnt es.
-    let mut beer = at_kiosk();
-    switch(&mut beer, true);
-    beer.step();
-    let id = beer.player().unwrap();
-    let kiosk = place(&beer, "kiosk_shop");
-    let front = place(&beer, "sidewalk_b");
-    loop {
-        let until = beer.now() + HOUR;
-        assert!(beer.park_agent_for_test(id, kiosk, until));
-        let world = beer.world_mut();
-        let entity = world.resource::<AgentIndex>().0[&id];
-        assert!(
-            world
-                .resource::<TaskCatalog>()
-                .tasks
-                .contains_key("kiosk.buy_drink")
-        );
-        let choice = TaskChoice {
-            task_id: "kiosk.buy_drink".into(),
-            bindings: BTreeMap::from([
-                ("shop".to_owned(), Binding::Place(kiosk)),
-                ("front".to_owned(), Binding::Place(front)),
-            ]),
-            first_target: None,
-        };
-        let access = crate::ai::agent_access(world, entity);
-        begin_task(world, id, entity, choice, &access);
-        if phase(&beer).is_some_and(|(_, what)| what == "goods.take_beer") {
-            break;
-        }
-        assert!(beer.now() < NOON + HOUR);
-        beer.step();
-    }
+    // Getränk: Er hat es erst in der Hand.
+    let beer = takes_beer();
 
     for (mut sim, name, want) in [
         (cold, "stove.eat_cold", None),
         (bank, "foodbank.take", Some([0, 1])),
         (beer, "goods.take_beer", Some([1, 0])),
     ] {
+        // Leergut kann er daneben noch tragen.
+        let carried = |sim: &SimWorld| {
+            let [unpaid, owned] = carried(sim);
+            [unpaid, owned - empties(sim)]
+        };
         let before = carried(&sim);
         let player = player_of(&sim);
         let hunger = |sim: &SimWorld| sim.needs_now(player).unwrap().values["hunger"];
