@@ -179,7 +179,8 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
 - **Umzug im Viertel:** `check_attendance` liest den Abgang am Haushalt ab. Zöge jemand innerhalb des
   Viertels um, gälte er als fort. Das gibt es heute nicht.
 - **Spieler:** Seine Wohnung hat noch keinen Vertrag. Wer ihn anlegt, muss entscheiden, was
-  Kündigung und Räumung für ihn heißen; `move_out` entfernte ihn wie jeden anderen.
+  Kündigung und Räumung für ihn heißen; `move_out` entfernte ihn wie jeden anderen. *Nachtrag:*
+  umgesetzt, siehe Nachtrag in Notiz 0050. Die Räumung entfernt ihn wie jeden.
 - **Neuer Leerstand bleibt.** Bis M5 zieht niemand nach.
 - **Geldmenge:** Je Woche nehmen die Eigentümer in `mini` 2184 € ein und führen 312 € ab; 316 €
   kommen als Wohnkostenanteil hinzu. Eine Geldsenke fehlt, Kalibrierung in #58.

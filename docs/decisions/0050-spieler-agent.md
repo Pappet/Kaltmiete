@@ -207,11 +207,11 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 
 ### Andockstellen
 
-4.1 ist erst fertig, wenn Miete und Status-Effekte angedockt sind.
+4.1 ist erst fertig, wenn Miete und Status-Effekte angedockt sind (beides erledigt, siehe
+Nachtrag).
 
 - **#55 Miete:** `spawn_player` legt Haushalt und Konto an. Der Vertrag entsteht
-  gleich danach mit derselben Funktion wie für andere Haushalte. Die Stelle ist
-  im Code markiert.
+  gleich danach mit derselben Funktion wie für andere Haushalte.
 - **#57 Status-Effekte:** Der Spieler entsteht über `spawn_agent` und bekommt
   dieselben Komponenten wie alle.
 - **4.5 Autopilot:** Er hebt die Ausnahmen für `PlayerControlled` auf, statt eine
@@ -231,7 +231,7 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 ## Vorläufig, Fragen an Peter
 
 1. **Womit fängt der Spieler an?** Vorläufig 250 € und 6 Portionen im
-   Kühlschrank, genug für knapp drei Tage. Der Plan nennt „etwa eine Wochenmiete
+   Kühlschrank (jetzt 3, siehe Nachtrag), genug für knapp drei Tage. Der Plan nennt „etwa eine Wochenmiete
    und Lebensmittel für einige Tage“; die Miete steht mit #55 fest. Empfehlung:
    dann nachstellen.
 2. **Bekommt er Sozialleistung?** Vorläufig den Grundbedarf wie jeder Haushalt
@@ -259,6 +259,61 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 11. **Verliert er mit dem Platz in der Schlange auch die Ware?** Vorläufig ja, wie
     ein Bewohner bei jedem Abbruch. Empfehlung: so lassen, solange Umsehen als Tun
     zählt.
+
+## Nachtrag: Mietvertrag und Schnittstelle für die Ansicht (2026-12-27)
+
+Die Andockstellen für #55 und #57 sind erledigt, und die Simulation nennt der Ansicht
+alles, was sie vom Spieler anzeigt. Die Ansicht selbst folgt.
+
+### Mietvertrag
+
+- `spawn_player` schließt den Vertrag über die Bruchbude mit derselben Funktion wie für
+  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt schon beim Vermieter.
+  Alle Prüfungen laufen vor der ersten Änderung. Fehlt der Vermieter, oder ist die Wohnung
+  vermietet, entsteht kein Spieler.
+- **Sozialleistung ohne Wohnkostenanteil** (Frage 2): 150 € kommen montags, 124,25 €
+  gehen, es bleiben 25,75 €.
+- **Abgebucht wird nur, was über dem Grundbedarf von 150 € liegt**, wie bei den Bewohnern.
+  Von den 250 € zum Start darf er bis zum ersten Zahltag (Tag 7, 08:00) also höchstens
+  125,75 € ausgeben, sonst gerät er in Rückstand.
+- Rückstand, Mahnung, Kündigung und Räumung gelten für ihn wie für alle. Nach der Räumung
+  gibt es ihn nicht mehr, das Viertel läuft weiter. Untätig kommt es nicht dazu: Selbst ohne
+  Startgeld tilgt er jeden Rückstand am nächsten Zahltag.
+- **Die KI kündigt nicht für ihn.** Sein Vertrag wird nicht bewertet und hat keinen Wert
+  für Zufriedenheit; der Monitor sagt das. Ohne diese Ausnahme zöge er bei kaputter Heizung
+  an Tag 11 die Kündigung.
+- Die Erwartung `RentOnTime` lässt seinen Vertrag aus. Geldströme und Buchungen im Report
+  enthalten ihn, sonst ginge die Erhaltung nicht auf.
+
+### Content
+
+- Startvorrat **3 statt 6** Portionen.
+- `tram.board` ist nur für Bewohner: Beim Spieler hätte das Einsteigen keine Wirkung.
+
+### Schnittstelle
+
+Alles liest nur und ist ohne Spieler leer (`city_sim::player`):
+
+| Aufruf | Inhalt |
+| --- | --- |
+| `player_access` | Zugang des Agenten mit Uhrzeit, für die Sperren |
+| `player_task` | Objekt, Interaktion und Phase: läuft (Beginn, Ende), wartet auf Mitakteure (bis), steht an (wie viele vor ihm, wann der Platz verfällt) |
+| `player_funds`, `player_needs` | Kasse; Bedürfnisse zur aktuellen Zeit |
+| `player_carried` | Ware, Menge, bezahlt oder nicht |
+| `PlayerOption::staff_only` | nur Personal darf das (Theke bedienen), gleich welcher Grund gerade sperrt |
+
+`access::visitor_access` ist der Zugang ohne Wohnung, für die Zeit nach einer Räumung.
+Der Bruchbude fehlt nach der Regel der Notunterkunft nichts, solange ihre Möbel heil sind:
+Seine Türen sind dieselben wie bisher mit `household_access`.
+
+### Vorläufig, Fragen an Peter
+
+12. **Drei Portionen zum Start?** Ersetzt die 6 aus Frage 1. Empfehlung: so lassen, dann
+    muss er am zweiten Tag einkaufen.
+13. **Kündigt die KI nie für den Spieler?** Vorläufig nie, er hat keinen
+    Zufriedenheitswert. Empfehlung: so lassen.
+14. **Darf er in die Tram steigen?** Vorläufig nein, sie brächte ihn nirgends hin.
+    Empfehlung: erst mit einem Ziel.
 
 ## Alternativen
 
