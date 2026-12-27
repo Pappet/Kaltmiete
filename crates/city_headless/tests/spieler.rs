@@ -10,6 +10,7 @@ use city_nav::geometry::NavPlace;
 use city_nav::motion::place_at;
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::player::PlayerEventKind;
+use city_sim::population::object_id;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{AbortReason, ContractStatus, EndCause, Households, Location, SimWorld};
 use std::path::{Path, PathBuf};
@@ -104,7 +105,7 @@ fn szenario_spieler() {
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn niemand_kuendigt_fuer_den_spieler() {
     let mut sim = world(&registry(), NavMode::Off, true);
-    let radiator = city_sim::population::object_id("mini", "a_flat_2_radiator");
+    let radiator = object_id("mini", "a_flat_2_radiator");
     assert!(sim.fail_object_for_test(radiator));
     let household = sim.player_household().unwrap();
     for day in 1..=28 {
@@ -154,7 +155,7 @@ fn raeumung_des_spielers() {
     let household = sim.player_household().unwrap();
     let id = sim.contracts().of_tenant(household).unwrap().id;
     let choose = Intent::ChooseInteraction {
-        object: city_sim::population::object_id("teure_bruchbude", "a_flat_2_bed"),
+        object: object_id("teure_bruchbude", "a_flat_2_bed"),
         interaction: "bed.sleep".into(),
     };
     let eviction = SimTime::at(28, 8, 0);
@@ -336,7 +337,7 @@ fn tag_mit_eingaben() {
         pose(eye_in(places.iter().find(|p| p.place == id).unwrap()))
     };
     let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
-        object: city_sim::population::object_id("mini", &format!("a_flat_2_{key}")),
+        object: object_id("mini", &format!("a_flat_2_{key}")),
         interaction: interaction.into(),
     };
     let day = [
@@ -399,7 +400,7 @@ fn einkauf_mit_eingaben() {
         }
     };
     let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
-        object: city_sim::population::object_id("mini", key),
+        object: object_id("mini", key),
         interaction: interaction.into(),
     };
     let at = |hour, minute| SimTime::at(0, hour, minute);
@@ -495,6 +496,27 @@ fn nachricht_lesen() {
     assert_eq!([full.player_unread(), unread.player_unread()], [0, 1]);
     assert_eq!(full.state_hash(), fast.state_hash());
     assert_replay(&scenario, &day, end, full.state_hash());
+}
+
+/// Defekt, Sozialleistung und Miete kommen im vollen Lauf und mit Ereignissprung zur
+/// selben Zeit ins Postfach.
+#[test]
+fn nachrichten_am_zahltag() {
+    let registry = registry();
+    let radiator = object_id("mini", "a_flat_2_radiator");
+    let run = |fast: bool| {
+        let mut sim = world(&registry, NavMode::Off, true);
+        sim.run_until(SimTime::at(7, 7, 0), true);
+        assert!(sim.fail_object_for_test(radiator));
+        sim.run_until(SimTime::at(7, 9, 0), fast);
+        sim
+    };
+    let (mut full, mut fast) = (run(false), run(true));
+    let at: Vec<_> = full.player_messages().map(|m| m.at).collect();
+    let [seven, eight] = [7, 8].map(|hour| SimTime::at(7, hour, 0));
+    assert_eq!(at, [seven, eight, eight]);
+    assert!(full.player_messages().eq(fast.player_messages()));
+    assert_eq!(full.state_hash(), fast.state_hash());
 }
 
 /// Das Protokoll der Eingaben ergibt beim Nachspielen denselben Hash.

@@ -272,6 +272,10 @@ fn lesen_nach_der_raeumung() {
     sim.step();
     assert_eq!((sim.player_messages().len(), sim.player_unread()), (2, 0));
     assert_eq!(sim.inputs().pending_choices, []);
+    assert_eq!(sim.player_rent(), None);
+    // Der nächste Zahltag geht ihn nichts mehr an.
+    sim.run_until(SimTime::at(7, 8, 0) + 1, true);
+    assert_eq!(sim.player_messages().len(), 2);
 }
 
 fn benefit(cents: i64) -> MessageKind {
