@@ -77,6 +77,9 @@ pub enum Intent {
     /// Der Spieler meldet den Mangel an `object` seinem Vermieter. Geht von
     /// überall, aber nur für seine Wohnung und je Mangel einmal.
     ReportDefect { object: ObjectId },
+    /// Der Autopilot soll den Spieler steuern oder nicht mehr. Pose, Wahl, Abbruch
+    /// und Abschluss schalten ihn ebenfalls aus.
+    SetAutopilot(bool),
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -121,7 +124,8 @@ impl Intent {
             | Intent::SetTimeScale(_)
             | Intent::AbortInteraction
             | Intent::MarkMessagesRead { .. }
-            | Intent::ReportDefect { .. } => self,
+            | Intent::ReportDefect { .. }
+            | Intent::SetAutopilot(_) => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -292,6 +296,8 @@ mod tests {
         for intent in [
             Intent::SetTimeScale(TimeScale::X20),
             Intent::AbortInteraction,
+            Intent::SetAutopilot(true),
+            Intent::SetAutopilot(false),
             Intent::MarkMessagesRead { up_to: u64::MAX },
             Intent::ReportDefect {
                 object: ObjectId(17),

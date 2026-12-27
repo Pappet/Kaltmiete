@@ -326,7 +326,7 @@ relink! {
     JointMember { agent, mode, joined_at }
     Joint { members, opened_at, ends_at }
     // Eingaben
-    SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick }
+    SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick, autopilot }
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
     Mailbox { messages, next_id }
