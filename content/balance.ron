@@ -352,8 +352,14 @@ Balance(
         // dafür oft keine Gelegenheit. Vorläufig, Frage an Peter.
         pre_shift_floor: 30.0,
         // So viele Bedürfnispunkte muss die Handlung dafür bringen: Mahlzeit,
-        // Dusche, Wasser und Toilette, nicht aber Händewaschen (15).
+        // Dusche, Wasser und Toilette, nicht aber Händewaschen (15). Gilt auch
+        // für critical_thirst.
         pre_shift_min_gain: 30.0,
+        // Durst unter diesem Wert (0 bis 100) geht zu jeder Zeit vor, sobald
+        // Trinken in der engeren Wahl steht (min_share_of_best, Notiz 0022):
+        // Sonst übergeht der Zufall es Mal um Mal. 0 schaltet die Regel ab.
+        // Vorläufig, Frage an Peter.
+        critical_thirst: 15.0,
         // Gewählt wird unter den besten drei; wer weniger als diesen Anteil
         // des besten Scores hat, fällt heraus.
         min_share_of_best: 0.5,

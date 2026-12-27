@@ -20,6 +20,7 @@ use crate::test_support::{give_role, place};
 use city_content::ContainerDef;
 use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod deposit;
 mod status;
@@ -1241,7 +1242,11 @@ fn shifted_places_are_translated() {
 /// Lädt den Content mit Änderungen: `edit` bekommt jede Datei (relativer Pfad,
 /// Text) und liefert, was stattdessen dort steht.
 fn edited(name: &str, edit: impl Fn(&str, String) -> Vec<(String, String)>) -> Registry {
-    let name = format!("kaltmiete-save-{}-{name}", std::process::id());
+    // Tests laufen gleichzeitig: Jeder Aufruf braucht einen eigenen Ordner, auch bei
+    // gleichem Namen.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("kaltmiete-save-{}-{call}-{name}", std::process::id());
     let dir = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("districts")).unwrap();

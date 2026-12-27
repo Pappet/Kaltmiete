@@ -1,0 +1,45 @@
+# Aufnahmeserie „Tätigkeiten der Figuren“ (#210): ein Bild je sichtbarer Tätigkeit aus
+# Notiz 0054, möglichst je ein Mann und eine Frau.
+#
+# Szenario scenarios/figuren_taetigkeiten.ron: Mini-Viertel, Seed 1, dazu ein kaputtes Bett,
+# ein kaputter Herd und eine Flaschensammlerin. Tag 1 ist ein Montag.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --figuren --scenario scenarios/figuren_taetigkeiten.ron --shots crates/city_view/shots/figuren_taetigkeiten.txt --out DIR
+#
+# Worauf zu achten ist:
+# - Bild 01 und 02, Reparatur: kniet, am Bett am Fußende und nicht darin, Blick zum
+#   Möbel, Schild über dem Kopf der knienden Figur.
+# - Gesten (alle außer 01 bis 05 und 14) sind in ihrer Mitte getroffen: Eine Hand ist
+#   am Mund, über der Theke oder im Regal. Bei Figuren von einem älteren Bau stehen alle.
+# - Niemand greift ins Leere daneben oder steckt im Möbel.
+#
+# Im Leergutautomaten und im Vorrat liegt der Griff auf Tischhöhe, am Herd und am
+# Wasserhahn vertritt `Interact` einen passenden Clip (Fragen an Peter in Notiz 0054). Am
+# Mülleimer sucht im Mini-Viertel niemand, und in die Tram steigt niemand sichtbar ein; die
+# beiden Tätigkeiten fehlen deshalb.
+
+licht tag
+
+1 11:20    folge:Florian@1.9,1.5,1.6  auto  taten_01_bett_reparieren.png
+1 08:40    folge:Florian@-2.3,1.6,2.0  auto  taten_02_herd_reparieren.png
+1 14:55:27 folge:Jasmin_Zimmermann@2.2,1.4,1.2  auto  taten_03_pfand_sammeln.png   # kniet am Boden
+1 08:45    folge:Emre@2.4,1.6,0.7  auto  taten_04_fernsehen_mann.png     # Arme verschränkt
+1 08:45    folge:Petra@2.4,1.6,0.7  auto  taten_05_fernsehen_frau.png     # Arme verschränkt
+1 08:07:08 folge:Marco@-1.0,1.7,2.6  auto  taten_06_vor_ort_essen_mann.png
+1 08:11:33 folge:Ingrid@2.2,1.7,2.0  auto  taten_07_vor_ort_essen_frau.png
+1 06:41:11 folge:Günter@2.4,1.7,2.0  auto  taten_08_wasser_trinken_mann.png
+1 06:32:06 folge:Anna@2.4,1.7,2.0  auto  taten_09_wasser_trinken_frau.png
+1 08:53:19 folge:Ayşe@2.2,1.5,2.2  auto  taten_10_flasche_frau.png       # aus der Hand
+3 12:42:29 folge:Sebastian@-1.6,1.6,-2.4  auto  taten_11_flasche_mann.png       # aus der Hand
+1 07:18:40 folge:Frank@3.0,1.8,0.9  auto  taten_12_kasse_mann.png         # beide greifen über die Theke
+1 08:10:07 folge:Ingrid@3.0,1.8,0.9  auto  taten_13_kasse_frau.png
+1 08:00    folge:Mustafa_Klein@2.4,1.8,-2.2  auto  taten_14_bedienen.png           # spricht zwischen zwei Gesten
+1 06:42:53 folge:Günter@-2.4,1.7,2.0  auto  taten_15_kochen_mann.png
+1 06:46:35 folge:Amira@-2.4,1.7,2.0  auto  taten_16_kochen_frau.png
+1 07:05:14 folge:Peter_Schwarz@-2.4,1.7,2.0  auto  taten_17_backen.png
+3 06:41:59 folge:Peter_Petrović@2.4,1.7,2.0  auto  taten_18_haende_waschen_mann.png
+2 07:35:57 folge:Helga@2.4,1.7,2.0  auto  taten_19_haende_waschen_frau.png
+1 07:18:25 folge:Frank@2.4,1.7,2.0  auto  taten_20_regal_mann.png
+1 08:07:11 folge:Ayşe@2.4,1.7,2.0  auto  taten_21_regal_frau.png
+1 08:30:42 folge:Jasmin_Zimmermann@-2.2,1.7,2.2  auto  taten_22_leergut.png

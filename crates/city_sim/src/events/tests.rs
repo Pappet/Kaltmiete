@@ -427,6 +427,33 @@ fn latest_decision(sim: &SimWorld, entity: Entity) -> crate::ai::Decision {
         .expect("Entscheidung protokolliert")
 }
 
+/// Issue #203: Wartet Kundschaft, geht die Übergabe auch einem Bäcker mit
+/// kritischem Durst am freien Hahn vor: Trinken liegt weit unter dem Ruf und
+/// steht nicht in der engeren Wahl.
+#[test]
+fn waiting_customer_comes_before_critical_thirst() {
+    let reg = test_registry();
+    for seed in 1..=5 {
+        let mut sim = setup(&reg, seed);
+        let bakehouse = place(&sim, "bakehouse");
+        sim.spawn_object(ObjectId(12), "faucet", bakehouse).unwrap();
+        let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+        set_needs(&mut sim, baker, &[("thirst", 1.0)]);
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        begin_queue(&mut sim, CUSTOMER, customer);
+        settle_queues(sim.world_mut());
+        let until = sim.now() + 2;
+        run(&mut sim, until);
+        let decision = latest_decision(&sim, baker);
+        let picked = decision.chosen_candidate().unwrap();
+        assert_eq!(picked.task_id, HANDOVER, "Seed {seed}: {decision:?}");
+        let shares = decision.selection_shares();
+        let drink = |c: &crate::ai::CandidateScore| c.task_id == "faucet.drink";
+        let drink = decision.candidates.iter().position(drink).unwrap();
+        assert_eq!(shares[drink], 0.0, "Seed {seed}");
+    }
+}
+
 /// Abnahme 2: „Kunde wartet“ (80) unterbricht das Backen (40) im selben
 /// Tick: `InterruptedBy`, `Aborted(Interrupted)`, Marke, Ereignis in der
 /// `Inbox`, kein Malus, Kompensation genau einmal, kein Abschlusseffekt. Im
