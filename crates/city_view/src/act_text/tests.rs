@@ -352,7 +352,7 @@ fn antwort_auf_eine_maengelmeldung() {
         );
     }
     // Jedes Möbel, das kaputtgehen kann, passt in die Zeile.
-    for (type_id, _) in registry.objects.iter() {
+    for type_id in registry.objects.keys() {
         let defect = PlayerDefect {
             type_id: type_id.clone(),
             ..radiator.clone()

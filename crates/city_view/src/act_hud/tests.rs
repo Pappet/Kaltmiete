@@ -388,7 +388,8 @@ fn mitte_bleibt_frei() {
         // Zwei Zeilen Text, Balken und Taste; Angebot mit Namen und allen Zeilen.
         let progress = 2.0 * line(TEXT_SIZE) + BAR.y + line(LABEL_SIZE) + 2.0 * 3.0 + 8.0;
         let offer = line(TEXT_SIZE) + OFFER_LINES as f32 * line(LABEL_SIZE) + 8.0;
-        assert!(HINT_GAP > 4.0, "das Fadenkreuz reicht 4 Pixel weit");
+        // Das Fadenkreuz reicht 4 Pixel weit.
+        const { assert!(HINT_GAP > 4.0) };
         let below = middle + HINT_GAP + progress.max(offer);
         // Unten rechts steht der Bewohner im Blick.
         assert!(below < height - 100.0, "{height}: {below}");
