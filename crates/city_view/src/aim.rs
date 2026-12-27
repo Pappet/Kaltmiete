@@ -31,7 +31,7 @@ use crate::player::ViewMode;
 /// Reichweite des Strahls ab dem Auge (Meter, Projektplan).
 pub const REACH: f32 = 2.0;
 
-/// Hinweis an einer gesperrten Tür. Den Grund nennt er in M3 nicht.
+/// Hinweis an einer gesperrten Tür, ohne Grund (Notiz 0043).
 pub const LOCKED: &str = "Abgeschlossen";
 
 /// Warum die Interaktionen grau sind.
@@ -274,11 +274,10 @@ fn show_hint(
 mod tests {
     use super::*;
     use crate::camera::CamPoint;
-    use crate::doors::tests::drawn_app;
+    use crate::doors::tests::{drawn_app, player_app};
     use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
-    use crate::locks::Locks;
-    use crate::locks::tests::{beside, door};
+    use crate::locks::tests::{beside, door, set_active};
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::player::{EYE_HEIGHT, Player};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
@@ -596,9 +595,7 @@ mod tests {
     /// einem Möbel bleibt keine Zeile stehen.
     #[test]
     fn gesperrte_tuer_meldet_sich() {
-        let mut app = drawn_app();
-        let locks = Locks::new(true, app.world().resource());
-        app.insert_resource(locks);
+        let mut app = player_app();
         let o = door(&app, "a_stairs_0", "a_flat_1_living");
         let furn = app.world().resource::<Furniture>().0.clone();
         let bed = furn.boxes.iter().find(|b| b.object == "a_flat_2_bed");
@@ -647,13 +644,15 @@ mod tests {
         let beside_bed = bed.with_y(0.0) + Vec3::X * 0.9;
         assert_eq!(look(&mut app, beside_bed, bed), Aim::Object("bed".into()));
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, false);
+        frames(&mut app, 2);
         assert_eq!(
             look(&mut app, hall(1.2), goal(0.0, 1.0)),
             Aim::Nothing,
             "ohne Sperre"
         );
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, true);
+        frames(&mut app, 2);
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
         // Von innen ist sie frei.
         assert_eq!(

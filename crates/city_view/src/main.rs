@@ -9,11 +9,13 @@
 //! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]). Wo der Spieler ist
 //! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
-//! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
-//! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
-//! der kommt ([`doors`]). Mit `--locks` oder Taste `K` sperren fremde Wohnungen und
-//! geschlossene Läden den Spieler aus ([`locks`]). Wer unter der Maus oder im
-//! Fadenkreuz steht, den beschreibt ein Feld ([`inspect`]).
+//! Ohne Optionen wohnt der Spieler in der Bruchbude und beginnt dort zu Fuß
+//! ([`player`], Notiz 0050); `--beobachter` zeigt das Viertel ohne Spieler. Welcher
+//! Aufruf wie beginnt, steht in [`args::start_of`]. `Tab` wechselt zwischen First-Person
+//! und Beobachter. In First-Person nennt ein Fadenkreuz das Möbel im Blick ([`aim`]).
+//! Türen öffnen vor jedem, der kommt ([`doors`]); fremde Wohnungen und geschlossene
+//! Läden sperren den Spieler aus ([`locks`]). Wer unter der Maus oder im Fadenkreuz
+//! steht, den beschreibt ein Feld ([`inspect`]).
 //!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
@@ -55,6 +57,8 @@ mod player;
 mod recorder;
 mod shots;
 #[cfg(test)]
+mod tenant_tests;
+#[cfg(test)]
 mod walk_tests;
 
 use std::{
@@ -74,14 +78,14 @@ use bevy::{
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
-use city_content::{Registry, ScenarioDef, content_checksum};
+use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::SimTime;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
 use city_sim::SimWorld;
 
-use args::Args;
+use args::{Args, PlayerChoice};
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
@@ -120,6 +124,12 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
         .map(|(content, sim, def, _)| (content, sim, def))
 }
 
+/// [`read_scenario`] und [`build`] in einem.
+#[cfg(test)]
+fn load_with(args: &Args, start: SimTime, models: impl FnOnce(&Registry) -> ModelSet) -> Built {
+    build(args, read_scenario(args)?, start, models)
+}
+
 /// Modelle nach `--kaesten` und `--assets`.
 fn read_models(args: &Args, registry: &Registry) -> ModelSet {
     match args.boxes {
@@ -134,28 +144,41 @@ fn read_figures(args: &Args) -> Option<FigureSet> {
     args.figures.then(read)
 }
 
-/// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
-fn load_with(
-    args: &Args,
-    start: SimTime,
-    models: impl FnOnce(&Registry) -> ModelSet,
-) -> Result<(Content, SimWorld, ScenarioDef, ModelSet), String> {
-    let dir = content_dir(args);
-    let mut registry = Registry::load_dir(&dir)
-        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
+/// Szenario nach `--scenario`, sonst `mini` mit Seed 1. Sein Feld `player` sagt danach, ob
+/// es einen Spieler gibt; so steht es auch im Kopf einer Aufnahme.
+fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
     let mut scenario = match &args.scenario {
         Some(path) => ScenarioDef::load(path)
             .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
+    match args.player {
+        PlayerChoice::Game => scenario.player = Some(PlayerStartDef::default()),
+        PlayerChoice::Scenario => {}
+        PlayerChoice::None => {
+            if scenario.player.take().is_some() {
+                eprintln!("Den Spieler des Szenarios gibt es in diesem Lauf nicht");
+            }
+        }
+    }
+    Ok(scenario)
+}
+
+type Built = Result<(Content, SimWorld, ScenarioDef, ModelSet), String>;
+
+/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor.
+fn build(
+    args: &Args,
+    scenario: ScenarioDef,
+    start: SimTime,
+    models: impl FnOnce(&Registry) -> ModelSet,
+) -> Built {
+    let dir = content_dir(args);
+    let mut registry = Registry::load_dir(&dir)
+        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
     scenario
         .apply(&mut registry)
         .map_err(|e| format!("Szenario-Fehler: {e}"))?;
-    // Die Ansicht kennt den Spieler-Agenten noch nicht (Notiz 0050). Er darf
-    // dann auch nicht im Kopf einer Aufnahme stehen.
-    if scenario.player.take().is_some() {
-        eprintln!("Den Spieler des Szenarios wendet die Ansicht nicht an");
-    }
     let district = scenario.district.clone();
     let missing = || format!("Viertel `{district}` fehlt im Content");
     let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
@@ -163,6 +186,11 @@ fn load_with(
     for d in scenario.districts() {
         sim.populate_district(&registry, &d)
             .map_err(|e| format!("Viertel `{d}`: {e}"))?;
+    }
+    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
+    if let Some(player) = &scenario.player {
+        sim.spawn_player(&registry, &district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
     }
     // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
     // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
@@ -239,7 +267,7 @@ fn first_focus(
     layout: &SceneLayout,
 ) -> Option<focus::FocusWish> {
     let point = if args.first_person {
-        player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+        player::start_point(args.player).0 + Vec3::Y * player::EYE_HEIGHT
     } else {
         focus::observer_point(&cam.transform(), args.floor, followed, layout)
     };
@@ -265,6 +293,15 @@ fn main() -> ExitCode {
         }
         None => CamSpec::Point(camera::named_points()[0].1),
     };
+    // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
+    let scenario = match read_scenario(&args) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let args = args::start_of(&args, scenario.player.is_some());
     let series = match &args.shots {
         Some(path) => {
             let out = args.out.clone().unwrap_or_default();
@@ -289,7 +326,7 @@ fn main() -> ExitCode {
         None => measure::run::load_time(&args),
     };
     let (content, mut sim, scenario, models) =
-        match load_with(&args, start, |r| read_models(&args, r)) {
+        match build(&args, scenario, start, |r| read_models(&args, r)) {
             Ok(x) => x,
             Err(e) => {
                 eprintln!("{e}");
@@ -489,7 +526,7 @@ fn main() -> ExitCode {
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
         .insert_resource(models)
-        .insert_resource(locks::Locks::new(args.locks, &content))
+        .insert_resource(locks::Locks::new(args.player != PlayerChoice::None))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
@@ -510,6 +547,7 @@ fn main() -> ExitCode {
             locks::LocksPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
+                at: player::start_point(args.player),
             },
         ))
         .insert_resource(Start { args, cam })

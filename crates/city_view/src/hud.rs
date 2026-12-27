@@ -69,7 +69,6 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
             ("Leertaste", "Pause"),
             ("T", "Tageslicht oder Arbeitslicht"),
             ("L", "Namen"),
-            ("K", "Zugangssperren an und aus"),
             ("F7", "Werte"),
         ],
     }

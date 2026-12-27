@@ -38,6 +38,7 @@ use city_physics::prelude::walk::{
 };
 use city_physics::prelude::*;
 
+use crate::args::PlayerChoice;
 use crate::bridge::Clockwork;
 use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
 use crate::furniture::FurnitureView;
@@ -46,11 +47,15 @@ use crate::intent_log::{OutgoingPose, ViewPose};
 
 /// Höhe der Augen über dem Fuß (Meter).
 pub const EYE_HEIGHT: f32 = 1.65;
-/// Startpunkt des Fußes: Treppenhaus von Haus A, vor der Bruchbude
-/// `a_flat_2`.
+/// Startpunkt des Fußes ohne Spieler-Agenten: Treppenhaus von Haus A, vor der
+/// Bruchbude `a_flat_2`.
 pub const START_FOOT: Vec3 = Vec3::new(11.3, 0.0, -8.5);
-/// Blick beim Start: auf die Wohnungstür (Osten).
+/// Blick dabei: auf die Wohnungstür (Osten).
 pub const START_YAW: f32 = -90.0;
+/// Startpunkt des Spielers: in der Bruchbude, frei von Möbeln.
+pub const HOME_FOOT: Vec3 = Vec3::new(15.5, 0.0, -8.5);
+/// Blick dabei: nach Südosten zu Herd und Kühlschrank.
+pub const HOME_YAW: f32 = -135.0;
 /// Sichtfeld waagerecht bei 16:9 (Grad). Noch nicht einstellbar.
 const FOV_DEG: f32 = 85.0;
 /// Vordere Grenze der Kamera (Meter). Unter der Treppe kam das Auge im
@@ -62,6 +67,14 @@ const NEAR: f32 = 0.03;
 const MAX_PITCH: f32 = 89.0;
 /// Nach so vielen Sekunden ohne Boden unter dem Startpunkt kommt eine Warnung.
 const GROUND_TIMEOUT: f32 = 5.0;
+
+/// Fuß und Blick beim Start.
+pub fn start_point(player: PlayerChoice) -> (Vec3, f32) {
+    match player {
+        PlayerChoice::None => (START_FOOT, START_YAW),
+        PlayerChoice::Game | PlayerChoice::Scenario => (HOME_FOOT, HOME_YAW),
+    }
+}
 
 /// Wer die Kamera steuert.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,10 +166,11 @@ pub fn walk_config(x1: u32) -> WalkConfig {
 
 /// First-Person-Ansicht. Braucht die Ressourcen von Takt, Schnitt, Möbeln und
 /// Folgekamera, `CityPhysicsPlugin` und Bevys Eingabe; läuft ohne Fenster.
-#[derive(Default)]
 pub struct PlayerPlugin {
-    /// Beginnt in First-Person (`--fp`).
+    /// Beginnt in First-Person.
     pub start: bool,
+    /// Fuß und Blick, siehe [`start_point`].
+    pub at: (Vec3, f32),
 }
 
 impl Plugin for PlayerPlugin {
@@ -165,7 +179,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<OutgoingPose>()
             .insert_resource(Player {
                 enter: self.start,
-                ..Player::at(START_FOOT, START_YAW)
+                ..Player::at(self.at.0, self.at.1)
             })
             .insert_resource(PlayerBody(player_shape()))
             .add_systems(
@@ -485,7 +499,10 @@ pub(crate) mod tests {
             BridgePlugin,
             KeysPlugin,
             FocusPlugin,
-            PlayerPlugin { start },
+            PlayerPlugin {
+                start,
+                at: (START_FOOT, START_YAW),
+            },
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / hz,
