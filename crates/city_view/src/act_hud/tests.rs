@@ -202,6 +202,144 @@ fn fortschritt_statt_abgeschlossen() {
     assert_eq!(hint(&mut app).as_deref(), Some(aim::LOCKED));
 }
 
+/// Kasse, Bedürfnisse und Status-Effekte stehen in der Spalte mit der Uhr und sind mit dem
+/// Spieler weg.
+#[test]
+fn spalte_unter_der_uhr() {
+    let mut app = acting();
+    frames(&mut app, 5);
+    let sim = &app.world().resource::<Sim>().0;
+    let funds = sim.player_funds().unwrap();
+    assert_eq!(text::<PlayerLine>(&mut app), format!("Kasse {funds}"));
+    let parent = |app: &mut App, entity: Entity| app.world().get::<ChildOf>(entity).unwrap().0;
+    let mut clock = app
+        .world_mut()
+        .query_filtered::<&ChildOf, With<ClockText>>();
+    let column = clock.single(app.world()).unwrap().0;
+    let mut lines = app
+        .world_mut()
+        .query_filtered::<Entity, Or<(With<PlayerLine>, With<NeedsBox>, With<StatusLine>)>>();
+    let lines: Vec<_> = lines.iter(app.world()).collect();
+    assert_eq!(lines.len(), 3);
+    for line in lines {
+        assert_eq!(parent(&mut app, line), column);
+    }
+    let shown = |app: &mut App| {
+        [
+            node::<PlayerLine>(app).display,
+            node::<NeedsBox>(app).display,
+            node::<StatusLine>(app).display,
+        ]
+        .map(|d| d != Display::None)
+    };
+    assert_eq!(shown(&mut app), [true, true, false]);
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    let id = sim.player().unwrap();
+    assert!(sim.set_status_for_test(id, "cold", 0.4));
+    frames(&mut app, 2);
+    assert_eq!(shown(&mut app), [true, true, true]);
+    let line = text::<StatusLine>(&mut app);
+    assert!(line.starts_with("Erkältung · noch etwa "), "{line}");
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    assert!(sim.despawn_agent(id));
+    frames(&mut app, 2);
+    assert_eq!(shown(&mut app), [false; 3]);
+    assert_eq!(text::<PlayerLine>(&mut app), "");
+    assert_eq!(text::<NoteText>(&mut app), act_text::EVICTED);
+}
+
+/// Name, Breite des Balkens und die drei Farben jedes Bedürfnisses.
+fn bars(app: &mut App) -> Vec<(String, Val, [Color; 3])> {
+    let world = app.world_mut();
+    let mut names = world.query::<(&NeedName, &Text, &TextColor)>();
+    let mut backs = world.query::<(&NeedBar, &BackgroundColor)>();
+    let mut fills = world.query::<(&NeedFill, &Node, &BackgroundColor)>();
+    let mut all: Vec<_> = names
+        .iter(world)
+        .map(|(n, text, color)| {
+            let back = backs.iter(world).find(|b| b.0.0 == n.0).unwrap().1;
+            let (_, node, fill) = fills.iter(world).find(|f| f.0.0 == n.0).unwrap();
+            let colors = [color.0, fill.0, back.0];
+            (n.0, (text.0.clone(), node.width, colors))
+        })
+        .collect();
+    all.sort_by_key(|b| b.0);
+    all.into_iter().map(|b| b.1).collect()
+}
+
+/// So oft wurde ein Balken angefasst.
+#[derive(Resource, Default)]
+struct Touched(usize);
+
+/// Die Balken folgen den Bedürfnissen in Breite und Farbe und werden nur bei einem neuen
+/// ganzen Prozent angefasst.
+#[test]
+fn balken_folgen_den_beduerfnissen() {
+    let mut app = acting();
+    app.init_resource::<Touched>().add_systems(
+        Last,
+        |fills: Query<Ref<Node>, With<NeedFill>>, mut touched: ResMut<Touched>| {
+            touched.0 += fills.iter().filter(|n| n.is_changed()).count();
+        },
+    );
+    frames(&mut app, 5);
+    let mut levels = std::collections::BTreeSet::new();
+    let mut last = bars(&mut app);
+    let mut steps = 0;
+    app.world_mut().resource_mut::<Touched>().0 = 0;
+    tap(&mut app, KeyCode::Digit4);
+    for _ in 0..60 * 60 {
+        app.update();
+        let now = bars(&mut app);
+        steps += now.iter().zip(&last).filter(|(a, b)| a.1 != b.1).count();
+        let world = app.world();
+        let needs = world.resource::<Sim>().0.player_needs().unwrap();
+        let rows = act_text::need_rows(&needs, &world.resource::<Content>().registry);
+        assert_eq!(rows.len(), NEEDS.len());
+        for (bar, row) in now.iter().zip(rows) {
+            let want = match row.level {
+                NeedLevel::Fine => [FREE, FREE, BAR_BACK],
+                NeedLevel::Low => [FREE, NOTICE, BAR_BACK],
+                NeedLevel::Critical => [ALARM, ALARM, BAR_BACK_ALARM],
+            };
+            levels.insert(row.level);
+            assert_eq!(*bar, (row.label(), percent(row.percent), want));
+        }
+        last = now;
+    }
+    assert_eq!(levels.len(), 3, "alle Stufen gesehen: {levels:?}");
+    let touched = app.world().resource::<Touched>().0;
+    assert!(steps > 50, "{steps}");
+    // Der eine Schritt Spielraum: `tap` rechnet zwei Bilder vor dem ersten Vergleich.
+    assert!(touched <= steps + 5, "{touched} statt {steps}");
+}
+
+/// Erschöpfung steht da, bis genug Schlaf beisammen ist.
+#[test]
+fn erschoepfung_endet_mit_schlaf() {
+    let mut app = acting();
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    let id = sim.player().unwrap();
+    assert!(sim.set_status_for_test(id, "exhaustion", 1.0));
+    look(&mut app, "a_flat_2_bed");
+    assert_eq!(
+        text::<StatusLine>(&mut app),
+        "Erschöpfung · noch 6 h Schlaf"
+    );
+    tap(&mut app, KeyCode::KeyE);
+    frames(&mut app, 3);
+    let later = |app: &mut App, minutes: u64| {
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let until = sim.now() + minutes * city_core::SimTime::TICKS_PER_MINUTE;
+        sim.run_until(until, true);
+        frames(app, 2);
+        text::<StatusLine>(app)
+    };
+    assert_eq!(later(&mut app, 210), "Erschöpfung · noch 3 h Schlaf");
+    assert_eq!(later(&mut app, 180), "");
+    assert_eq!(node::<StatusLine>(&mut app).display, Display::None);
+}
+
 /// Kästen sind die sichtbaren Knoten mit dem Hintergrund der Anzeige, in logischen Pixeln.
 /// Beschriftungen zählen nicht, sonst verbärgen sie sich selbst.
 #[test]
@@ -259,34 +397,6 @@ fn mitte_bleibt_frei() {
         let note = middle - NOTE_GAP - 3.0 * line(TEXT_SIZE) - 8.0;
         assert!(hint < note, "{height}: {hint} und {note}");
     }
-}
-
-/// Kasse und Bedürfnisse stehen in der Spalte mit der Uhr und sind mit dem Spieler weg.
-#[test]
-fn zeile_unter_der_uhr() {
-    let mut app = acting();
-    frames(&mut app, 5);
-    let sim = &app.world().resource::<Sim>().0;
-    let funds = sim.player_funds().unwrap();
-    let line = text::<PlayerLine>(&mut app);
-    assert!(
-        line.starts_with(&format!("Kasse {funds}\nHunger ")),
-        "{line}"
-    );
-    let mut lines = app
-        .world_mut()
-        .query_filtered::<&ChildOf, With<PlayerLine>>();
-    let parent = lines.single(app.world()).unwrap().0;
-    let mut clock = app
-        .world_mut()
-        .query_filtered::<&ChildOf, With<ClockText>>();
-    assert_eq!(clock.single(app.world()).unwrap().0, parent);
-    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
-    let id = sim.player().unwrap();
-    assert!(sim.despawn_agent(id));
-    frames(&mut app, 2);
-    assert_eq!(text::<PlayerLine>(&mut app), "");
-    assert_eq!(text::<NoteText>(&mut app), act_text::EVICTED);
 }
 
 /// Ohne Spieler bleibt es beim Namen, und in Aufnahmen entsteht nicht einmal das

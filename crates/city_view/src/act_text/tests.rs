@@ -423,25 +423,7 @@ fn laufende_interaktion() {
 #[test]
 fn zeile_des_spielers() {
     let registry = registry();
-    let mut needs = Needs {
-        values: Default::default(),
-        updated_at: SimTime::ZERO,
-    };
-    for (id, v) in [
-        ("hunger", 38.9),
-        ("thirst", 10.0),
-        ("energy", 52.0),
-        ("hygiene", 59.2),
-        ("bladder", 24.0),
-        ("fun", 1.0),
-    ] {
-        needs.values.insert(id.into(), v);
-    }
-    let text = purse(Money(25_000), &[], &needs, &registry);
-    assert_eq!(
-        text,
-        "Kasse 250,00 €\nHunger 38 · Durst 10 · Blase 24\nEnergie 52 · Hygiene 59"
-    );
+    assert_eq!(purse(Money(25_000), &[], &registry), "Kasse 250,00 €");
     let item = |good: &str, qty, unpaid| Carried {
         good: good.into(),
         qty,
@@ -454,14 +436,11 @@ fn zeile_des_spielers() {
         item("groceries", 2, true),
         item("snack", 1, true),
     ];
-    for v in needs.values.values_mut() {
-        *v = 100.0;
-    }
-    let text = purse(Money(-1_234_567), &carried, &needs, &registry);
+    let text = purse(Money(-1_234_567), &carried, &registry);
     assert_eq!(
         text,
         "Kasse -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
-         Dabei: 1 × Brot\nHunger 100 · Durst 100\nBlase 100 · Energie 100\nHygiene 100"
+         Dabei: 1 × Brot"
     );
     assert!(text.lines().all(|l| len(l) <= PURSE_CHARS));
     // Auch die längste Ware bleibt allein in ihrer Zeile schmal genug.
@@ -469,5 +448,87 @@ fn zeile_des_spielers() {
         let line = format!("Unbezahlt: {}", count(&registry, good, 1));
         assert!(len(&line) <= PURSE_CHARS + 2, "{line}");
         assert_plain(&line);
+    }
+}
+
+/// Die Stufen wechseln genau an der Schwelle der Kurve, mit den Werten des echten Contents.
+#[test]
+fn stufen_der_beduerfnisse() {
+    use NeedLevel::*;
+    let registry = registry();
+    let rows = |value: f32| {
+        let values = NEEDS.map(|id| (id.to_owned(), value));
+        let needs = Needs {
+            values: values.into(),
+            updated_at: SimTime::ZERO,
+        };
+        need_rows(&needs, &registry)
+    };
+    // Letzter ganzer Wert, der noch knapp und noch kritisch ist.
+    let limits = [(40, 22), (44, 27), (35, 21), (35, 20), (22, 0)];
+    for value in 0..=100_u8 {
+        for ((row, id), (low, critical)) in rows(value.into()).iter().zip(NEEDS).zip(limits) {
+            let want = match value {
+                v if v <= critical => Critical,
+                v if v <= low => Low,
+                _ => Fine,
+            };
+            assert_eq!((row.level, row.percent), (want, value), "{id} {value}");
+        }
+    }
+    let names = rows(50.0).into_iter().map(|r| r.name);
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["Hunger", "Durst", "Blase", "Energie", "Hygiene"]
+    );
+    let labels = |value| rows(value).iter().map(NeedRow::label).collect::<Vec<_>>();
+    assert_eq!(labels(21.0)[..2], ["!Hunger", "!Durst"]);
+    assert_eq!(labels(23.0)[..2], ["Hunger", "!Durst"]);
+    // Auch mit „!“ passt der Name vor den Balken (`act_hud`: 63 Pixel).
+    let width = |l: String| len(&l) as f32 * 0.602 * LABEL_SIZE;
+    assert!(labels(0.0).into_iter().all(|l| width(l) <= 63.0));
+    // Abgerundet, und nie über den Rand.
+    assert_eq!(rows(99.9)[0].percent, 99);
+    assert_eq!(rows(120.0)[0].percent, 100);
+    assert_eq!(rows(-1.0)[0].percent, 0);
+}
+
+#[test]
+fn status_mit_restdauer() {
+    let registry = registry();
+    let (hour, day) = (SimTime::TICKS_PER_HOUR, SimTime::TICKS_PER_DAY);
+    let line = |id: &str, remaining: u64| status(&[(id.to_owned(), remaining)], &registry);
+    for (remaining, want) in [
+        (4 * day, "noch etwa 4 Tage"),
+        (3 * day - 1, "noch etwa 3 Tage"),
+        (day + day / 4, "noch etwa 1 Tag"),
+        (day, "noch etwa 1 Tag"),
+        (day - 1, "noch etwa 24 h"),
+        (5 * hour + 1, "noch etwa 5 h"),
+        (hour, "noch etwa 1 h"),
+        (hour - 1, "bald vorbei"),
+        (0, "bald vorbei"),
+    ] {
+        assert_eq!(line("cold", remaining), format!("Erkältung · {want}"));
+    }
+    // Bei Erschöpfung fehlt Schlaf, das ist keine Uhrzeit.
+    for (remaining, want) in [(6 * hour, 6), (5 * hour + 1, 6), (1, 1), (0, 1)] {
+        let want = format!("Erschöpfung · noch {want} h Schlaf");
+        assert_eq!(line("exhaustion", remaining), want);
+    }
+    assert_eq!(status(&[], &registry), "");
+    let both = [("cold".to_owned(), day), ("exhaustion".to_owned(), hour)];
+    assert_eq!(status(&both, &registry).lines().count(), 2);
+    for (id, def) in &registry.status_effects {
+        let hours = match def.end {
+            StatusEnd::Duration { max_hours, .. } => max_hours,
+            StatusEnd::Sleep { hours } => hours,
+        };
+        let longest = (hours * hour as f32) as u64;
+        for remaining in (0..=longest).step_by(hour as usize / 2) {
+            let line = line(id, remaining);
+            assert_plain(&line);
+            assert!(len(&line) <= PURSE_CHARS, "{line}");
+        }
     }
 }

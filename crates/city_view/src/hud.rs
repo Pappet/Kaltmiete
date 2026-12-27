@@ -125,7 +125,6 @@ pub const CLOCK_SIZE: f32 = 22.0;
 const HINT_SIZE: f32 = 16.0;
 /// Platz der offenen Tastenliste über dem unteren Rand. Darüber beginnt, auch in niedrigen
 /// Fenstern, der Platz der Spalte oben links.
-#[cfg(test)]
 pub const HELP_HEIGHT: f32 = 250.0;
 /// Oberkante der Spalte unter dem Kompass und ihre höchste Breite.
 pub const TOP_COLUMN: f32 = 60.0;

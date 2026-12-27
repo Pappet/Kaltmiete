@@ -6,7 +6,8 @@
 #   city_view --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out DIR
 #
 # Worauf zu achten ist:
-# - oben links Uhr, Kasse, Getragenes und Bedürfnisse;
+# - oben links Uhr, Kasse, Getragenes und Bedürfnisse als Balken, Kritisches rot mit „!“;
+# - keine Werte zur Fehlersuche, keine Schilder hinter Kästen, nichts auf dem Fadenkreuz;
 # - unter dem Fadenkreuz das Angebot: Preis, Dauer und bei Sperre der Grund;
 # - 05 und 09: Fortschritt mit Restzeit, 08: Platz in der Schlange, statt des Angebots.
 #

@@ -1,9 +1,9 @@
-//! Texte zum Handeln des Spielers (Issue #164): Angebot, Sperrgrund, Fortschritt,
-//! Meldungen und die Zeile mit Kasse und Bedürfnissen. Reine Funktionen, kurz und ohne
+//! Texte des Spielers (Issues #164, #165): Angebot, Sperrgrund, Fortschritt, Meldungen,
+//! Kasse, Bedürfnisse und Status-Effekte. Reine Funktionen, kurz und ohne
 //! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
 //! neuer Grund beim Bauen auffällt.
 
-use city_content::Registry;
+use city_content::{NeedDef, Registry, StatusEnd};
 use city_core::rules::Condition;
 use city_core::{Money, SimTime};
 use city_sim::components::Needs;
@@ -24,8 +24,14 @@ pub const ABORT_KEY: &str = "F bricht ab";
 
 /// Breite der Zeilen oben links in Zeichen, bis zum Kompass eines schmalen Fensters.
 pub const PURSE_CHARS: usize = 32;
-/// Bedürfnisse, die ein Mieter jeden Tag stillt. Das volle Bild kommt mit Issue #165.
-const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
+/// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
+pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
+/// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp und kritisch.
+/// Die Kurve treibt auch die Bewohner.
+const LOW_FROM: f32 = 0.5;
+const CRITICAL_FROM: f32 = 0.8;
+/// Spielraum beim Vergleich: Manche Kurve endet genau auf der Schwelle.
+const URGENCY_SLACK: f32 = 0.001;
 /// Rest, ab dem die Schlange vor dem Verfall warnt (Echtsekunden).
 const IDLE_WARNING: u64 = 10;
 
@@ -376,9 +382,8 @@ fn wrap(parts: impl IntoIterator<Item = String>, between: &str, width: usize) ->
     lines.join("\n")
 }
 
-/// Zeilen des Spielers: Kasse, was er trägt, Bedürfnisse. Vorläufig, Issue #165 ersetzt
-/// sie durch das HUD.
-pub fn purse(funds: Money, carried: &[Carried], needs: &Needs, registry: &Registry) -> String {
+/// Kasse und was er trägt.
+pub fn purse(funds: Money, carried: &[Carried], registry: &Registry) -> String {
     let mut lines = vec![format!("Kasse {funds}")];
     for (unpaid, label) in [(true, "Unbezahlt"), (false, "Dabei")] {
         // Gleiche Ware liegt oft in mehreren Posten.
@@ -398,13 +403,96 @@ pub fn purse(funds: Money, carried: &[Carried], needs: &Needs, registry: &Regist
             lines.push(wrap(parts, ", ", PURSE_CHARS));
         }
     }
-    let needs = NEEDS.into_iter().filter_map(|id| {
-        let name = &registry.needs.get(id)?.name;
-        // Abgerundet: Eine 0 soll erst leer heißen, eine 100 ganz voll.
-        Some(format!("{name} {}", needs.values.get(id)?.floor()))
-    });
-    lines.push(wrap(needs, " · ", PURSE_CHARS));
     lines.join("\n")
+}
+
+/// Wie sehr ein Bedürfnis drängt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NeedLevel {
+    Fine,
+    Low,
+    Critical,
+}
+
+/// Ein Bedürfnis der Anzeige.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedRow {
+    pub name: String,
+    /// Ganze Prozent, abgerundet: 100 heißt ganz voll.
+    pub percent: u8,
+    pub level: NeedLevel,
+}
+
+impl NeedRow {
+    /// Kritisches mit „!“ davor: vor rotem Hintergrund und für alle, die Rot schlecht sehen.
+    pub fn label(&self) -> String {
+        let mark = if self.level == NeedLevel::Critical {
+            "!"
+        } else {
+            ""
+        };
+        format!("{mark}{}", self.name)
+    }
+}
+
+fn need_level(def: &NeedDef, value: f32) -> NeedLevel {
+    let urgency = def.urgency_at(value) + URGENCY_SLACK;
+    if urgency >= CRITICAL_FROM {
+        NeedLevel::Critical
+    } else if urgency >= LOW_FROM {
+        NeedLevel::Low
+    } else {
+        NeedLevel::Fine
+    }
+}
+
+/// Die Bedürfnisse aus [`NEEDS`], voll heißt gut.
+pub fn need_rows(needs: &Needs, registry: &Registry) -> Vec<NeedRow> {
+    let rows = NEEDS.into_iter().filter_map(|id| {
+        let (def, value) = (registry.needs.get(id)?, *needs.values.get(id)?);
+        Some(NeedRow {
+            name: def.name.clone(),
+            percent: value.clamp(0.0, 100.0) as u8,
+            level: need_level(def, value),
+        })
+    });
+    rows.collect()
+}
+
+/// Was bis zum Ende eines Status-Effekts fehlt. Nur ungefähr: Eine Erkältung heilt in Wärme
+/// und Schlaf schneller und bei der Arbeit langsamer.
+fn status_rest(end: &StatusEnd, remaining: u64) -> String {
+    let round = |unit: u64| (remaining + unit / 2) / unit;
+    match end {
+        StatusEnd::Duration { .. } if remaining >= SimTime::TICKS_PER_DAY => {
+            match round(SimTime::TICKS_PER_DAY) {
+                1 => "noch etwa 1 Tag".to_owned(),
+                days => format!("noch etwa {days} Tage"),
+            }
+        }
+        StatusEnd::Duration { .. } if remaining >= SimTime::TICKS_PER_HOUR => {
+            format!("noch etwa {} h", round(SimTime::TICKS_PER_HOUR))
+        }
+        StatusEnd::Duration { .. } => "bald vorbei".to_owned(),
+        // Hier zählt nur Schlaf, keine Uhrzeit.
+        StatusEnd::Sleep { .. } => {
+            let hours = remaining.div_ceil(SimTime::TICKS_PER_HOUR).max(1);
+            format!("noch {hours} h Schlaf")
+        }
+    }
+}
+
+/// Je Status-Effekt (ID und Restdauer in Ticks) eine Zeile; leer ohne Effekt.
+pub fn status(effects: &[(String, u64)], registry: &Registry) -> String {
+    let lines = effects.iter().filter_map(|(id, remaining)| {
+        let def = registry.status_effects.get(id)?;
+        Some(format!(
+            "{} · {}",
+            def.name,
+            status_rest(&def.end, *remaining)
+        ))
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]

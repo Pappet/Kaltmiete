@@ -157,8 +157,8 @@ das Zeigen am Touchpad gut genug geht.
 
 | Platz | Inhalt |
 | --- | --- |
-| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt |
-| oben Mitte | Kompass |
+| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt, mit Spieler sein Stand (siehe „Handeln“) |
+| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer |
 | oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
 | unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
@@ -174,11 +174,11 @@ verworfen.
 **Festhänger** sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt wurden
 oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. Sobald es
 welche gibt, steht ihre Zahl auch bei geschlossenem Feld unter der Uhr:
-„Festhänger 2 (F7)“. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
+„Festhänger 2 (F7)“, mit Spieler nur im Feld. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
 EG, Mo 07:12“.
 
-Aufnahmen zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger, und keine
-Tasten.
+Aufnahmen ohne Spieler zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger;
+mit Spieler fehlt es. Tasten zeigt keine Aufnahme.
 
 **Kompass:** Er zeigt in beiden Ansichten und in Aufnahmen, wohin die Kamera blickt,
 als Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
@@ -330,12 +330,14 @@ Punkt.
 Spieldauer und, wenn es gerade nicht geht, dem Grund. `Q` wählt die Zeile mit dem `>`, `E`
 beginnt sie, `F` bricht ab.
 
-- Während einer Interaktion steht der Spieler, umsehen geht. Unten stehen Restzeit und
-  Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
+- Während einer Interaktion steht der Spieler, umsehen geht. Unter dem Fadenkreuz stehen
+  Restzeit und Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
   verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
   ihn verlässt, verliert Platz und unbezahlte Ware.
-- Oben links stehen Kasse, was er trägt, und fünf Bedürfnisse (vorläufig, bis zum HUD).
+- Oben links stehen Kasse, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
+  Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
+  verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
