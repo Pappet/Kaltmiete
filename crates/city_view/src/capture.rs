@@ -509,6 +509,7 @@ mod tests {
     use super::*;
     use crate::act::{ActPlugin, Note, Offer};
     use crate::aim::{Aim, AimPlugin};
+    use crate::bridge::Content;
     use crate::camera::{CamSpec, parse_cam_spec};
     use crate::doors::{DoorsPlugin, tests::mini as mini_doors};
     use crate::furniture::Furniture;
@@ -517,6 +518,9 @@ mod tests {
     use crate::shots;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
+    use city_sim::Location;
+    use city_sim::player::{PlayerPhase, PlayerTask};
+    use city_sim::scheduler::AgentIndex;
 
     fn image(pixels: &[[u8; 4]]) -> Image {
         Image::new(
@@ -593,10 +597,22 @@ mod tests {
         }
     }
 
-    /// Stellt die Bilder einer Serie mit Spieler ein wie `run_shots` und gibt je Bild das
-    /// Möbel im Fadenkreuz, die Namen im Angebot und die laufende Interaktion zurück, oder
-    /// warum die Serie endet.
-    fn play_series(text: &str) -> Result<Vec<(String, usize, Option<String>)>, String> {
+    /// Was ein Bild einer Serie mit Spieler zeigt.
+    #[derive(Debug)]
+    struct Seen {
+        /// Möbel im Fadenkreuz.
+        aim: String,
+        /// Zeilen im Angebot.
+        rows: usize,
+        /// Laufende Interaktion.
+        task: Option<PlayerTask>,
+        /// Ort des Spielers in der Simulation.
+        place: String,
+    }
+
+    /// Stellt die Bilder einer Serie mit Spieler ein wie `run_shots` und gibt zurück, was
+    /// sie zeigen, oder warum die Serie endet.
+    fn play_series(text: &str) -> Result<Vec<Seen>, String> {
         let series = shots::parse(text, std::path::Path::new("")).unwrap();
         let mut app = view_app_with(60.0, true, false, |app| {
             let (content, sim, _) = crate::load(&game(), SimTime::ZERO).unwrap();
@@ -653,8 +669,15 @@ mod tests {
                 Aim::Object(kind) => kind.clone(),
                 other => format!("{other:?}"),
             };
-            let task = sim.player_task().map(|t| t.interaction);
-            seen.push((aim, world.resource::<Offer>().rows.len(), task));
+            let agent = sim.world().resource::<AgentIndex>().0[&sim.player().unwrap()];
+            let place = sim.world().get::<Location>(agent).unwrap().place;
+            let (_, plan) = world.resource::<Content>().plan().unwrap();
+            seen.push(Seen {
+                aim,
+                rows: world.resource::<Offer>().rows.len(),
+                task: sim.player_task(),
+                place: plan.place_key(place).unwrap().to_owned(),
+            });
         }
         Ok(seen)
     }
@@ -673,16 +696,61 @@ abbruch 1 07:06
 1 07:06:01 18.5,8,-7,-166,-35 alle c.png
 1 07:07 fp:18.5,0,-7,-166,-35 alle d.png
 ";
-        let want = |aim: &str, rows, task: Option<&str>| (aim.into(), rows, task.map(String::from));
+        let seen = play_series(text).unwrap();
+        let task = |s: &Seen| s.task.as_ref().map(|t| t.interaction.clone());
+        let seen: Vec<_> = seen.iter().map(|s| (&*s.aim, s.rows, task(s))).collect();
         assert_eq!(
-            play_series(text).unwrap(),
+            seen,
             [
-                want("fridge", 3, None),
-                want("stove", 1, Some("stove.cook")),
-                want("Nothing", 0, None),
-                want("stove", 1, None),
+                ("fridge", 3, None),
+                ("stove", 1, Some("stove.cook".into())),
+                ("Nothing", 0, None),
+                ("stove", 1, None),
             ]
         );
+    }
+
+    /// Schon das erste Bild stellt ihn dorthin, wo die Kamera steht, ohne eine Handlung
+    /// davor: Sein Ort in der Simulation ist der Laden, nicht seine Wohnung.
+    #[test]
+    fn bild_ohne_handlung_stellt_ihn_hin() {
+        let seen = play_series("spieler\n1 07:49:50 fp:2,0,15.4,120,-12 alle a.png\n").unwrap();
+        let [one] = &seen[..] else { unreachable!() };
+        assert_eq!((&*one.place, &*one.aim), ("bakery_shop", "bakery_display"));
+    }
+
+    /// Die mitgelieferte Serie zeigt, was ihre Dateinamen sagen. Sie hängt an Uhrzeiten,
+    /// Bestand und Schlange: Ändern sich Tagesabläufe, sind hier ihre Zeiten nachzustellen.
+    #[test]
+    fn serie_spieler_zeigt_ihren_morgen() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/shots/spieler.txt");
+        let seen = play_series(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let doing = |s: &Seen| match &s.task {
+            None => "nichts".to_owned(),
+            Some(t) => {
+                let phase = match t.phase {
+                    PlayerPhase::Running { .. } => "läuft",
+                    PlayerPhase::AwaitingPartners { .. } => "wartet",
+                    PlayerPhase::Queued { .. } => "steht an",
+                };
+                format!("{} {phase}", t.interaction)
+            }
+        };
+        let seen: Vec<_> = (seen.iter())
+            .map(|s| (&*s.place, &*s.aim, doing(s)))
+            .collect();
+        let want = [
+            ("a_flat_2_room", "Nothing", "nichts"),
+            ("a_flat_2_room", "fridge", "nichts"),
+            ("a_flat_2_room", "stove", "nichts"),
+            ("a_flat_2_room", "stove", "nichts"),
+            ("a_flat_2_room", "stove", "stove.cook läuft"),
+            ("bakery_shop", "bakery_display", "nichts"),
+            ("bakery_shop", "bakery_counter", "nichts"),
+            ("bakery_shop", "bakery_counter", "checkout.pay steht an"),
+            ("bakery_shop", "bakery_counter", "checkout.pay läuft"),
+        ];
+        assert_eq!(seen, want.map(|(p, a, d)| (p, a, d.to_owned())));
     }
 
     /// Lehnt die Simulation ab, endet die Serie mit Zeile und Grund.
