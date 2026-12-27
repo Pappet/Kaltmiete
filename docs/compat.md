@@ -258,8 +258,8 @@ postfach 1 07:12 zu
 `wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
 und Uhrzeit. `melden` meldet einen Mangel seiner Wohnung (im Beispiel muss der Heizkörper also
 kaputt sein), `postfach` öffnet das Postfach oder schließt es und markiert dabei alles als
-gelesen. Lehnt die Simulation eine Wahl oder Meldung ab, endet die Serie mit Exit-Code 3, der
-Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
+gelesen. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet sie nicht, endet die
+Serie mit Exit-Code 3, der Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
 und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
 `spieler`. Die Antwort auf `melden` steht in Bildern bis eine Minute Spielzeit danach, die
 Einblendung bei neuer Post bis anderthalb Minuten, so lange wie bei 1×. Andere Meldungen
@@ -370,6 +370,8 @@ Einzelheiten zum gewählten Eintrag.
   Im Zeitraffer geht beides.
 - Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
   das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
+- Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die
+  Nachricht den Betrag.
 - Nach der Räumung bleibt es lesbar, zu melden gibt es dann nichts mehr.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
