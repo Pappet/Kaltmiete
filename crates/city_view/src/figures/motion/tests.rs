@@ -1348,15 +1348,29 @@ impl Shot {
         let of = plays.into_iter().flatten().filter(|p| p.clip == clip);
         of.map(|p| p.weight).sum()
     }
+
+    /// Wie weit er seit `last` kam, ohne dass sich die Beine bewegten (Meter). Sobald er mehr
+    /// als rückt, muss er wenigstens anfangen zu gehen.
+    fn slides(&self, last: &Self) -> f32 {
+        let step = (self.look.at.translation).distance(last.look.at.translation);
+        let clip = self.pose().play.clip;
+        let goes = matches!(clip, Clip::Walk | Clip::Jog);
+        assert!(step < 5e-3 || goes, "{}: {step} m mit {clip:?}", self.t);
+        step * (1.0 - self.weight(Clip::Walk) - self.weight(Clip::Jog))
+    }
 }
 
+/// So weit rutscht in LOD 0 höchstens, wer nach dem Sitzen losgeht: Bei 1,875 m/s kommt er in
+/// den 0,2 s, in denen das Gehen einblendet, 0,38 m weit, im Mittel bei halbem Gewicht.
+const MAX_SLIDE: f32 = 0.25;
+
 /// Sofa und Toilette von der Ankunft bis zum Weggehen: Zwischen dem ersten Bild vom Hinsetzen
-/// und `ends_at` rührt sich der Fußpunkt nicht, danach geht niemand mehr sitzend. Auf echten
-/// Wegen geht auch niemand ins Polster oder dreht sich in einem Bild um. Der erste an der
+/// und `ends_at` rührt sich der Fußpunkt nicht, danach geht niemand mehr sitzend, und wer
+/// losgeht, bewegt dabei vom ersten Bild an die Beine. Auf echten Wegen geht auch niemand ins Polster oder dreht sich in einem Bild um. Der erste an der
 /// Toilette kommt 2 s zu spät und setzt sich trotzdem ganz.
 #[test]
 fn hinsetzen_und_aufstehen() {
-    let mut again = 0;
+    let (mut again, mut leaving) = (0, 0);
     for (tag, from) in [
         ("toilet_sit", SimTime::at(1, 3, 0)),
         ("toilet_sit", SimTime::at(1, 4, 20)),
@@ -1370,6 +1384,7 @@ fn hinsetzen_und_aufstehen() {
             let mut place = None;
             let mut last: Option<Shot> = None;
             let (mut skipped, mut heights) = (false, Vec::new());
+            let (mut slid, mut left) = (0.0, false);
             loop {
                 let shot = Shot::next(&mut app, who);
                 assert_eq!(app.world().resource::<Sim>().0.body(who).is_some(), full);
@@ -1406,6 +1421,12 @@ fn hinsetzen_und_aufstehen() {
                         break;
                     }
                     let last = last.as_ref().unwrap();
+                    if last.weight(Clip::Walk) + last.weight(Clip::Jog) < 1.0 && !left {
+                        slid += shot.slides(last);
+                    } else {
+                        // Was nach dem Losgehen kommt, zählt nicht.
+                        left = true;
+                    }
                     if last.t < ends.ticks() as f64 {
                         assert_eq!(last.pose().play.clip, Clip::StandUp);
                         assert!(last.pose().play.seconds > 1.0 - 1.5 / 60.0);
@@ -1434,6 +1455,9 @@ fn hinsetzen_und_aufstehen() {
                 }
                 last = Some(shot);
             }
+            println!("{tag}, LOD 0 {full}: {slid:.2} m gerutscht, geht {left}");
+            assert!(!full || slid < MAX_SLIDE, "{tag}: {slid} m");
+            leaving += u32::from(full && left);
             let end = [Clip::SitDown, Clip::Sit, Clip::StandUp];
             assert!(stages.ends_with(&end), "{tag} {full}: {stages:?}");
             assert!(
@@ -1442,7 +1466,7 @@ fn hinsetzen_und_aufstehen() {
             );
         }
     }
-    assert_eq!(again, 2);
+    assert_eq!((again, leaving), (2, 3));
 }
 
 /// Mitten im Hinsetzen und im Aufstehen geladen, zeigt schon das erste Bild die richtige
@@ -1498,54 +1522,124 @@ fn restored(registry: &Registry, state: city_sim::save::SimState) -> SimWorld {
     SimWorld::restore(state, registry, nav).unwrap().0
 }
 
-/// Bricht jemand mitten im Hinsetzen, im Sitzen oder im Aufstehen ab, blendet die Haltung in
-/// 0,2 s aus. Der alte Clip bleibt dabei stehen, und ganz hingesetzt sieht man ihn nicht mehr.
+/// Wer sich nach `from` mit `tag` hinsetzt und nach einem Abbruch zur Zeit `quits` sofort
+/// losgeht, und von wann bis wann er säße.
+fn quitter(
+    tag: &str,
+    mut from: SimTime,
+    quits: impl Fn(SimTime, SimTime) -> SimTime,
+) -> (AgentId, SimTime, SimTime) {
+    let args = crate::args::parse(std::iter::empty()).unwrap();
+    for _ in 0..50 {
+        let (who, starts, ends) = sitter(tag, from);
+        let (content, mut sim, _) = crate::load(&args, from).unwrap();
+        sim.run_until(quits(starts, ends), true);
+        let soon = sim.now() + 1;
+        assert!(sim.strand_agent_for_test(who, soon));
+        sim.run_until(soon + 2, true);
+        let agents = CurrentScene::at(&sim, &content, 0.0).0.agents;
+        if agents.iter().any(|v| v.agent == who && v.walked.is_some()) {
+            return (who, starts, ends);
+        }
+        from = starts;
+    }
+    panic!("niemand geht nach einem Abbruch los");
+}
+
+/// Bricht jemand mitten im Hinsetzen, im Sitzen oder im Aufstehen ab, bleibt die Haltung kurz
+/// stehen und blendet dann in 0,2 s aus, ohne sich weiterzubewegen. Ganz hingesetzt sieht man
+/// ihn nicht mehr. An der Toilette geht er gleich los und blendet direkt ins Gehen. Auf dem Sofa
+/// ruht er einen Tick später weiter, dort springt nichts.
 #[test]
 fn abbruch_mitten_im_uebergang() {
-    let tag = "sit_relax";
-    let (who, starts, ends) = sitter(tag, SimTime::at(1, 6, 0));
-    for full in [true, false] {
-        for clip in [Clip::SitDown, Clip::Sit, Clip::StandUp] {
+    let from = SimTime::at(1, 6, 0);
+    let mid = |starts: SimTime, ends: SimTime, clip| match clip {
+        Clip::SitDown => starts + 16,
+        Clip::Sit => starts + 200,
+        _ => SimTime(ends.ticks() - 16),
+    };
+    for (tag, clip) in ["sit_relax", "toilet_sit"]
+        .into_iter()
+        .flat_map(|tag| [Clip::SitDown, Clip::Sit, Clip::StandUp].map(|clip| (tag, clip)))
+    {
+        let goes = tag == "toilet_sit";
+        let (who, starts, ends) = match goes {
+            true => quitter(tag, from, |starts, ends| mid(starts, ends, clip)),
+            false => sitter(tag, from),
+        };
+        for full in [true, false] {
+            let what = format!("{tag} {clip:?}, LOD 0 {full}");
             let mut app = before_sitting(who, starts, full);
             let mut shot = Shot::next(&mut app, who);
             loop {
                 let pose = shot.pose();
-                if pose.play.clip == clip && pose.fading.is_none() && pose.play.seconds > 0.4 {
+                let far = shot.t >= mid(starts, ends, clip).ticks() as f64;
+                if far && pose.play.clip == clip && pose.fading.is_none() {
                     break;
                 }
-                if pose.play.clip == Clip::Sit && pose.fading.is_none() {
+                if clip == Clip::StandUp && pose.play.clip == Clip::Sit && pose.fading.is_none() {
                     let sim = &mut app.world_mut().resource_mut::<Sim>().0;
                     sim.run_until(SimTime(ends.ticks() - 60), true);
                 }
-                assert!(shot.t < ends.ticks() as f64, "{clip:?}");
+                assert!(shot.t < ends.ticks() as f64, "{what}");
                 shot = Shot::next(&mut app, who);
             }
             let sim = &mut app.world_mut().resource_mut::<Sim>().0;
             let soon = sim.now() + 1;
             assert!(sim.strand_agent_for_test(who, soon));
-            let (mut frozen, mut out, mut moving) = (None, 0, 0);
+            let mut again = false;
+            let (mut frozen, mut held, mut out, mut moving, mut slid) = (None, 0, 0, 0, 0.0);
             for _ in 0..40 {
-                shot = Shot::next(&mut app, who);
+                let last = std::mem::replace(&mut shot, Shot::next(&mut app, who));
                 let pose = shot.pose();
-                if pose.play.clip == clip {
-                    // Manchmal setzt er sich gleich wieder, aber erst danach.
-                    let again = shot.raw.action.as_ref().map(|a| a.started_at);
-                    assert!(again.is_some_and(|at| at >= soon) && out >= 10);
+                let action = shot.raw.action.as_ref();
+                if action.is_some_and(|a| a.started_at >= soon) {
+                    // Auf dem Sofa ruht er gleich weiter: ohne Sprung, wo er war.
+                    let (now, before) = (pose.play, last.pose().play);
+                    let step = now.seconds - before.seconds;
+                    match clip {
+                        _ if out >= 10 => {}
+                        Clip::SitDown => assert!(now.clip == clip && (0.0..0.05).contains(&step)),
+                        Clip::Sit => assert!(now.clip == clip && pose.fading.is_none()),
+                        _ => assert!(now.clip == Clip::SitDown && now.seconds < 0.05),
+                    }
+                    again = true;
                     break;
                 }
-                if let Some(old) = pose.fading.filter(|p| p.clip == clip) {
+                if shot.raw.action.is_some() {
+                    continue;
+                }
+                if last.weight(Clip::Walk) + last.weight(Clip::Jog) < 1.0 {
+                    slid += shot.slides(&last);
+                }
+                let plays = [Some(pose.play), pose.fading].into_iter().flatten();
+                if let Some(old) = plays.into_iter().find(|p| p.clip == clip) {
                     // Nur das Sitzen atmet weiter.
                     let still = *frozen.get_or_insert(old.seconds) == old.seconds;
-                    assert!(still || clip == Clip::Sit);
-                    out += 1;
-                    moving += u32::from(shot.v.walked.is_some());
+                    assert!(still || clip == Clip::Sit, "{what}");
+                    if pose.play.clip == clip {
+                        assert!(out == 0 && shot.v.walked.is_none(), "{what}");
+                        held += 1;
+                    } else {
+                        out += 1;
+                        moving += u32::from(shot.v.walked.is_some());
+                    }
                 }
                 if clip != Clip::Sit {
                     assert_eq!(shot.weight(Clip::Sit), 0.0);
                 }
             }
-            println!("{clip:?}, LOD 0 {full}: {out} Bilder, davon {moving} im Gehen");
-            assert!((10..=12).contains(&out), "{clip:?}: {out}");
+            println!(
+                "{what}: {held} Bilder still, {out} aus, {moving} im Gehen, {slid:.2} m, wieder {again}"
+            );
+            assert!(
+                again != goes && (again || (10..=12).contains(&out)),
+                "{what}: {out}"
+            );
+            assert_eq!(moving > 0, goes, "{what}");
+            assert!(!full || slid < MAX_SLIDE, "{what}: {slid} m");
+            // Drei Ticks, wenn er stehen bleibt.
+            assert!((1..=7).contains(&held), "{what}: {held}");
         }
     }
 }

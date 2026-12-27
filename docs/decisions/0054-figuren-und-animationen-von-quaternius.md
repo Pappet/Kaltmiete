@@ -300,7 +300,7 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
 | --- | --- |
 | 1× | setzt sich, sobald sie am Platz steht; Aufstehen endet genau zu `ends_at` |
 | zu kurz für beide Clips und 1 s Sitzen dazwischen | nur überblenden, in 0,2 s |
-| Abbruch | blendet in 0,2 s aus, der alte Clip bleibt dabei stehen |
+| danach, auch nach einem Abbruch | bleibt höchstens 3 Ticks (0,1 s), wie sie war, und blendet dann in 0,2 s ins Gehen oder Stehen; der alte Clip steht dabei |
 | ab 5× | sitzt sofort und bis zum Schluss, ohne Überblenden |
 | Wechsel auf 1× | wer schon sitzt, setzt sich nicht noch einmal; Aufstehen kommt noch |
 | Wechsel auf 5× | wer schon aufsteht, steht |
@@ -314,6 +314,13 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
   so jemanden kurz nach der Ankunft lädt oder aufnimmt, sieht ihn deshalb schon weiter als im
   laufenden Spiel.
 - **Am Platz rutscht niemand:** Vom Hinsetzen bis `ends_at` bleibt der Fußpunkt gleich.
+- **Losgehen:** Zwischen zwei Aufgaben fehlt die Tätigkeit ein bis zwei Ticks lang. Stünde die Figur
+  da schon, müsste das Gehen warten, bis das Stehen eingeblendet ist, und sie rutschte mit stillen
+  Beinen los. Deshalb hält sie so lange die letzte Haltung, am Sofa auch, bis der Körper aus dem
+  Polster ist. In LOD 0 rutscht sie so an der Toilette im Mittel 0,19 m statt 0,53 m, höchstens
+  0,23 m (24 Gänge in `mini`). Ganz ohne geht es beim Überblenden nicht.
+- **Folgt auf einen Abbruch gleich die nächste Tätigkeit am Platz,** setzt sich die Figur weiter hin,
+  wo sie war, oder bleibt sitzen. Auf dem Sofa ist das der Normalfall.
 - **Nicht ins Polster:** Der Slot des Sofas liegt 16 bis 19 cm hinter dem Fußpunkt. In LOD 0
   bleibt die Figur am Fußpunkt, solange der Körper weiter hinten ist.
 - **Umdrehen** vor dem Möbel dauert 0,25 s, auch wenn sich die Lage kaum ändert. Vorher stand sie
@@ -326,8 +333,10 @@ Auf Sofa und Toilette setzt sich die Figur bei 1× mit `Sitting_Enter` hin und s
 - Umgedreht wird im Stehen, ohne Schritte.
 - In LOD 2 gleitet der Körper in 0,25 s zum Platz, geradeaus und notfalls durch Möbel. Danach
   setzt er sich wie sonst.
-- Bricht jemand im Sitzen ab und geht sofort los, wäre er bis zu 0,2 s lang im Gehen noch halb
-  in der alten Haltung. Beobachtet ist das nicht, die Tests brechen nur ab und lassen ihn stehen.
+- Bricht jemand im Sitzen ab und geht sofort los, ist er 0,2 s lang im Gehen noch halb in der alten
+  Haltung. An der Toilette kommt das vor: 6 von 24 gingen nach einem erzwungenen Abbruch sofort los.
+  Hat er sich gerade erst hingesetzt und das Bild blendet noch, beginnen die Beine bis zu 0,2 s
+  später. Dann rutscht er in LOD 0 rund 0,3 m.
 - Ins Bett und heraus geht und sinkt die Figur durch die Decke. Wer in LOD 2 vom Bett weggleitet,
   schwebt dabei kurz.
 - Aufnahmen kennen den Platz nicht mehr, wenn jemand gerade vom Sofa weggeht: Dort kommt er aus

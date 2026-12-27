@@ -25,7 +25,7 @@ use bevy::{
     prelude::*,
 };
 use city_core::AgentId;
-use city_scene::{AgentVisual, scene_time};
+use city_scene::{AgentVisual, SlotStep, scene_time};
 
 use super::acts;
 use super::cost::PoseSpent;
@@ -181,7 +181,8 @@ impl Moves {
         } else if who.rests() {
             let times = v.action.as_ref().map(|a| (a.started_at, a.ends_at));
             let (last, appears) = (track.sitting.as_ref(), track.state.is_none());
-            let sitting = sitting::advance(last, appears, now, times, &motion.lengths);
+            let leaves = v.slot_step == Some(SlotStep::Leaving);
+            let sitting = sitting::advance(last, appears, now, times, leaves, &motion.lengths);
             who.sits = sitting.shown;
             track.sitting = Some(sitting);
         }

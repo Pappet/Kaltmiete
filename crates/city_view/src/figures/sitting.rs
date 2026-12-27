@@ -19,16 +19,25 @@
 //!   aufsteht, setzt sich beim Wechsel auf 5× nicht wieder.
 //! - **Zu kurz** für beide Clips und [`SEATED_SECONDS`] dazwischen: nur überblenden, am Ende
 //!   so früh, dass sie zu `ends_at` steht.
-//! - **Abbruch:** Ohne Tätigkeit steht sie. Bei 1× blendet das über, egal wie weit sie war.
+//! - **Ohne Tätigkeit,** also nach dem Ende oder einem Abbruch, bleibt sie bei 1× erst, wie sie
+//!   war: [`HOLD`] lang und solange der Körper noch aus dem Möbel kommt. Geht sie dann los,
+//!   blendet sie von dort ins Gehen, sonst ins Stehen. Stünde sie dazwischen schon, müsste das
+//!   Gehen warten ([`super::pose`]), und sie rutschte mit stillen Beinen los.
+//! - **Folgt gleich die nächste,** geht es weiter, wo sie abbrach. Wer schon aufstand, setzt
+//!   sich neu.
 
 use city_core::{SimTime, TimeScale};
 
 use super::acts;
 use super::pose::{BLEND_SECONDS, Lengths, Now};
+use crate::glide::HOLD_TICKS;
 
 /// So lange (Echtsekunden) muss jemand zwischen Hinsetzen und Aufstehen sitzen können, sonst
 /// gibt es beides nicht.
 const SEATED_SECONDS: f64 = 1.0;
+/// So lange (Ticks) bleibt ohne Tätigkeit, wie er war, wer gleich losgehen könnte. In LOD 2
+/// geht es erst nach [`HOLD_TICKS`] los, der eine Tick mehr ist Luft.
+const HOLD: f64 = HOLD_TICKS + 1.0;
 
 /// Wie weit jemand ist, der Reihe nach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,44 +74,57 @@ pub struct State {
     started_at: Option<SimTime>,
     /// Zeit der Szene, zu der er sie begann (Ticks).
     begun: f64,
+    /// Seit wann keine Tätigkeit mehr da ist (Ticks).
+    gone_since: Option<f64>,
 }
 
 /// Der nächste Stand. `last` fehlt, wenn er noch nicht am Platz war, und `appears` sagt, dass
 /// man ihn im letzten Bild gar nicht kannte. `times` sind `started_at` und `ends_at` der
-/// Tätigkeit am Platz.
+/// Tätigkeit am Platz. `leaves` sagt, dass der Körper gerade aus dem Möbel kommt, während die
+/// Figur noch am Platz steht.
 pub fn advance(
     last: Option<&State>,
     appears: bool,
     now: &Now,
     times: Option<(SimTime, SimTime)>,
+    leaves: bool,
     lengths: &Lengths,
 ) -> State {
     let last = last.filter(|_| !now.held);
     if let Some(last) = last.filter(|_| now.paused) {
         return *last;
     }
-    let before = last.map(|l| l.shown.stage);
     let smooth = now.held || now.scale == TimeScale::X1;
+    let gone_since = last.and_then(|l| l.gone_since);
+    let just_gone = gone_since.is_none_or(|since| now.t < since + HOLD);
     let Some((started_at, ends_at)) = times else {
-        let stage = match before {
-            // Zwischen zwei Aufgaben fehlt die Tätigkeit kurz. Ohne Überblenden wäre das ein
-            // Zucken.
-            None | Some(Stage::Down | Stage::Seated) if !smooth => Stage::Seated,
-            _ => Stage::Risen,
+        let shown = match last.map(|l| l.shown) {
+            Some(shown) if smooth && (just_gone || leaves) => shown,
+            // Ohne Überblenden wäre alles andere ein Zucken.
+            None => sits_if(!smooth),
+            Some(shown) => sits_if(!smooth && shown.stage <= Stage::Seated),
         };
         return State {
-            shown: stage.into(),
+            shown,
             started_at: None,
             begun: now.t,
+            gone_since: gone_since.or(Some(now.t)),
         };
     };
     let same = last.filter(|l| l.started_at == Some(started_at));
-    let begun = match same {
-        Some(last) => last.begun,
-        None if appears || now.held => started_at.ticks() as f64,
-        None => now.t,
+    // Die vorige brach eben erst ab.
+    let resumed = last.filter(|_| gone_since.is_some() && just_gone);
+    let resumed = resumed.map(|l| l.shown);
+    let begun = match (same, resumed) {
+        (Some(last), _) => last.begun,
+        (None, _) if appears || now.held => started_at.ticks() as f64,
+        (None, Some(shown)) if shown.stage == Stage::Down => {
+            now.t - acts::rate(now).map_or(0.0, |rate| rate * f64::from(shown.seconds))
+        }
+        (None, _) => now.t,
     };
-    let before = same.map(|l| l.shown.stage);
+    let resumed = resumed.filter(|shown| shown.stage == Stage::Seated);
+    let before = same.map(|l| l.shown).or(resumed).map(|shown| shown.stage);
     let shown = match smooth {
         true => {
             let shown = by_time(begun, ends_at, now, lengths);
@@ -118,6 +140,14 @@ pub fn advance(
         shown,
         started_at: Some(started_at),
         begun,
+        gone_since: None,
+    }
+}
+
+fn sits_if(seated: bool) -> Shown {
+    match seated {
+        true => Stage::Seated.into(),
+        false => Stage::Risen.into(),
     }
 }
 

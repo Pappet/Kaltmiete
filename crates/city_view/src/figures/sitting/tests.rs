@@ -35,8 +35,8 @@ fn x1(t: f64) -> Now {
 
 /// Mit Vorgeschichte: Er kam zur Zeit `from` an, `now` sind die Bilder danach.
 fn film(from: f64, frames: impl IntoIterator<Item = Now>) -> State {
-    let first = advance(None, false, &x1(from), TIMES, &L);
-    let next = |last: State, now: Now| advance(Some(&last), false, &now, TIMES, &L);
+    let first = advance(None, false, &x1(from), TIMES, false, &L);
+    let next = |last: State, now: Now| advance(Some(&last), false, &now, TIMES, false, &L);
     frames.into_iter().fold(first, next)
 }
 
@@ -57,7 +57,7 @@ fn aufstehen_endet_bei_ends_at() {
                 x1,
                 ..at(t, TimeScale::X1)
             };
-            let next = advance(last.as_ref(), false, &now, TIMES, &L);
+            let next = advance(last.as_ref(), false, &now, TIMES, false, &L);
             let (stage, seconds) = (next.shown.stage, f64::from(next.shown.seconds));
             match stage {
                 Stage::Down => assert!((seconds - (t - 1_000.0) / f64::from(x1)).abs() < 1e-5),
@@ -79,12 +79,43 @@ fn aufstehen_endet_bei_ends_at() {
         // Ein Bild vor dem Ende fehlt höchstens ein Bild.
         let last = last.unwrap();
         assert!(f64::from(L.stand_up - last.shown.seconds) <= 1.0 / hz + 1e-5);
-        // Danach steht er, auch wenn der Platz noch gilt.
-        let gone = advance(Some(&last), false, &self::x1(1_600.0), None, &L);
-        assert_eq!(gone.shown.stage, Stage::Risen);
-        let gone = advance(Some(&gone), false, &self::x1(1_601.0), None, &L);
-        assert_eq!(gone.shown.stage, Stage::Risen);
+        // Danach bleibt er im letzten Bild, bis er losgegangen wäre, und steht dann.
+        let mut gone = last;
+        for frame in 0..100 {
+            let since = ticks * f64::from(frame);
+            let now = Now {
+                x1,
+                ..at(1_600.0 + since, TimeScale::X1)
+            };
+            gone = advance(Some(&gone), false, &now, None, false, &L);
+            let want = match since < HOLD {
+                true => last.shown,
+                false => Stage::Risen.into(),
+            };
+            assert_eq!(gone.shown, want, "{since} Ticks danach");
+        }
     }
+}
+
+/// Der Körper kommt noch aus dem Möbel, die Figur steht am Platz: So lange bleibt sie, wie sie
+/// war, auch über [`HOLD`] hinaus. Danach steht sie. Ab 5× steht oder sitzt sie wie sonst.
+#[test]
+fn koerper_noch_im_moebel() {
+    for t in [1_010.0, 1_300.0, 1_580.0] {
+        let last = film(1_000.0, [x1(t)]);
+        let mut gone = last;
+        for ticks in 1..20 {
+            let now = x1(t + f64::from(ticks));
+            gone = advance(Some(&gone), false, &now, None, true, &L);
+            assert_eq!(gone.shown, last.shown, "{t}, {ticks}");
+        }
+        let gone = advance(Some(&gone), false, &x1(t + 20.0), None, false, &L);
+        assert_eq!(gone.shown, Stage::Risen.into());
+    }
+    let up = film(1_000.0, [x1(1_580.0)]);
+    let fast = at(1_585.0, TimeScale::X5);
+    let gone = advance(Some(&up), false, &fast, None, true, &L);
+    assert_eq!(gone.shown, Stage::Risen.into());
 }
 
 /// Wer erst ankommt, wenn die Tätigkeit schon läuft, setzt sich trotzdem ganz hin, steht
@@ -111,7 +142,14 @@ fn kurze_interaktionen() {
         let mut last = None;
         for frame in 0..2 * ticks {
             let t = 1_000.0 + frame as f64 / 2.0;
-            let next = advance(last.as_ref(), false, &x1(t), Some((STARTS, ends)), &L);
+            let next = advance(
+                last.as_ref(),
+                false,
+                &x1(t),
+                Some((STARTS, ends)),
+                false,
+                &L,
+            );
             let want = match ends.ticks() as f64 - t <= 6.0 {
                 true => Stage::Risen,
                 false => Stage::Seated,
@@ -121,7 +159,7 @@ fn kurze_interaktionen() {
         }
     }
     let ends = STARTS + 102;
-    let long = advance(None, false, &x1(1_000.0), Some((STARTS, ends)), &L);
+    let long = advance(None, false, &x1(1_000.0), Some((STARTS, ends)), false, &L);
     assert_eq!(long.shown.stage, Stage::Down);
 }
 
@@ -132,8 +170,12 @@ fn geladen_und_aufgenommen() {
     let mut played = film(1_000.0, []);
     for half in 1..1_200 {
         let now = x1(1_000.0 + f64::from(half) / 2.0);
-        played = advance(Some(&played), false, &now, TIMES, &L);
-        assert_eq!(advance(None, true, &now, TIMES, &L), played, "{half}");
+        played = advance(Some(&played), false, &now, TIMES, false, &L);
+        assert_eq!(
+            advance(None, true, &now, TIMES, false, &L),
+            played,
+            "{half}"
+        );
         for scale in [TimeScale::X1, TimeScale::X5, TimeScale::X120] {
             let held = Now {
                 scale,
@@ -144,7 +186,7 @@ fn geladen_und_aufgenommen() {
             };
             let other = film(1_300.0, [at(1_400.0, TimeScale::X5)]);
             for last in [None, Some(&played), Some(&other)] {
-                let shot = advance(last, false, &held, TIMES, &L);
+                let shot = advance(last, false, &held, TIMES, false, &L);
                 assert_eq!(shot, played, "{half}, {scale:?}");
             }
         }
@@ -155,7 +197,7 @@ fn geladen_und_aufgenommen() {
         ..x1(1_600.0)
     };
     assert_eq!(
-        advance(None, true, &after, None, &L).shown.stage,
+        advance(None, true, &after, None, false, &L).shown.stage,
         Stage::Risen
     );
 }
@@ -167,7 +209,7 @@ fn tempowechsel() {
     for fast in [TimeScale::X5, TimeScale::X20, TimeScale::X120] {
         let down = film(1_000.0, [x1(1_010.0)]);
         assert_eq!(down.shown.stage, Stage::Down);
-        let step = |last: &State, now| advance(Some(last), false, &now, TIMES, &L);
+        let step = |last: &State, now| advance(Some(last), false, &now, TIMES, false, &L);
         let seated = step(&down, at(1_012.0, fast));
         assert_eq!(seated.shown.stage, Stage::Seated, "{fast:?}");
         let seated = step(&seated, x1(1_014.0));
@@ -180,11 +222,11 @@ fn tempowechsel() {
         assert_eq!(step(&risen, x1(1_590.0)).shown.stage, Stage::Risen);
         // In der Lücke danach bleibt jeder, wie er war.
         for (last, want) in [(seated, Stage::Seated), (risen, Stage::Risen)] {
-            let gap = advance(Some(&last), false, &at(1_601.0, fast), None, &L);
+            let gap = advance(Some(&last), false, &at(1_601.0, fast), None, false, &L);
             assert_eq!(gap.shown.stage, want);
         }
         // Mitten im Hinsetzen geladen.
-        let loaded = advance(None, true, &at(1_010.0, fast), TIMES, &L);
+        let loaded = advance(None, true, &at(1_010.0, fast), TIMES, false, &L);
         assert_eq!(loaded.shown.stage, Stage::Seated);
     }
 }
@@ -199,23 +241,57 @@ fn pause() {
             paused: true,
             ..at(1_010.0, scale)
         };
-        last = advance(Some(&last), false, &now, TIMES, &L);
+        last = advance(Some(&last), false, &now, TIMES, false, &L);
         assert_eq!(last, down);
     }
-    let next = advance(Some(&last), false, &x1(1_010.5), TIMES, &L).shown;
+    let next = advance(Some(&last), false, &x1(1_010.5), TIMES, false, &L).shown;
     assert!((next.seconds - down.shown.seconds - 1.0 / 60.0).abs() < 1e-5);
 }
 
-/// Bricht er ab, steht er sofort, egal wie weit er war. Setzt er sich gleich wieder, fängt er
-/// von vorn an.
+/// Bricht er ab, bleibt er für [`HOLD`] genau, wie er war, und steht dann, egal wie weit er
+/// war. Setzt er sich danach wieder, fängt er von vorn an.
 #[test]
 fn abbruch() {
     for t in [1_010.0, 1_300.0, 1_580.0] {
         let last = film(1_000.0, [x1(t)]);
-        let gone = advance(Some(&last), false, &x1(t + 0.5), None, &L);
-        assert_eq!(gone.shown.stage, Stage::Risen);
-        let again = Some((SimTime(t as u64 + 2), SimTime(3_000)));
-        let again = advance(Some(&gone), false, &x1(t + 2.0), again, &L);
-        assert_eq!(again.shown, Shown::from(Stage::Down));
+        let mut gone = last;
+        for half in 0..20 {
+            let since = f64::from(half) / 2.0;
+            gone = advance(Some(&gone), false, &x1(t + since), None, false, &L);
+            let want = match since < HOLD {
+                true => last.shown,
+                false => Stage::Risen.into(),
+            };
+            assert_eq!(gone.shown, want, "{t}, {since}");
+        }
+        let again = Some((SimTime(t as u64 + 12), SimTime(3_000)));
+        let again = advance(Some(&gone), false, &x1(t + 12.0), again, false, &L);
+        assert_eq!(again.shown, Stage::Down.into());
+    }
+}
+
+/// Folgt gleich auf den Abbruch die nächste Tätigkeit am Platz, springt nichts: Hinsetzen geht
+/// weiter, wo es abbrach, und wer saß, bleibt sitzen. Wer aufstand, setzt sich neu.
+#[test]
+fn gleich_wieder_nach_abbruch() {
+    let again = |t: f64, gap: f64| {
+        let last = film(1_000.0, [x1(t)]);
+        let gone = advance(Some(&last), false, &x1(t + 0.5), None, false, &L);
+        let times = Some((SimTime(t as u64 + 1), SimTime(3_000)));
+        let next = |last: State, t| advance(Some(&last), false, &x1(t), times, false, &L);
+        let first = next(gone, t + 0.5 + gap);
+        (last, first, next(first, t + 1.0 + gap))
+    };
+    let (last, first, then) = again(1_010.0, 1.0);
+    assert_eq!(first.shown.stage, Stage::Down);
+    assert!((first.shown.seconds - last.shown.seconds).abs() < 1e-5);
+    let step = then.shown.seconds - first.shown.seconds;
+    assert!((step - 1.0 / 60.0).abs() < 1e-5, "{step}");
+    let (_, first, then) = again(1_300.0, 1.0);
+    assert_eq!([first, then].map(|s| s.shown), [Stage::Seated.into(); 2]);
+    assert_eq!(again(1_580.0, 1.0).1.shown, Stage::Down.into());
+    // Dazwischen glitt er an einen anderen Platz.
+    for t in [1_010.0, 1_300.0] {
+        assert_eq!(again(t, 8.0).1.shown, Stage::Down.into());
     }
 }
