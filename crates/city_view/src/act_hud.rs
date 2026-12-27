@@ -443,7 +443,7 @@ fn show_needs(
 
 /// Laufende Status-Effekte des Spielers: ID und Restdauer in Ticks. Dafür hat die Simulation
 /// noch keine eigene Abfrage, deshalb hier der direkte Blick auf die Komponente.
-fn player_status(sim: &SimWorld) -> Vec<(String, u64)> {
+pub fn player_status(sim: &SimWorld) -> Vec<(String, u64)> {
     let world = sim.world();
     let entity = sim
         .player()

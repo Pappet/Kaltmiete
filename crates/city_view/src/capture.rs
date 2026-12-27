@@ -856,6 +856,34 @@ postfach 1 07:06 zu
         assert_eq!(got, want);
     }
 
+    /// Die ersten zwei Tage der mitgelieferten Serie zeigen, was ihre Dateinamen sagen. Bild 06
+    /// hängt am Zeitpunkt der Reparatur: Wird das rot, steht er im Log („Post …“).
+    #[test]
+    fn serie_anzeige_bis_zur_reparatur() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots/anzeige.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let end = text.find("anzeige_06_repariert.png").unwrap();
+        let end = end + text[end..].find('\n').unwrap();
+        let got = run_series(&broken_radiator(), &text[..end], |world| {
+            let sick = crate::act_hud::player_status(&world.resource::<Sim>().0);
+            (shown(world), sick.len())
+        });
+        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 07:05 beauftragt";
+        let still = |text: &str, open, unread| (None, text.to_owned(), open, unread);
+        let repaired = Some(vec!["Heizkörper ist repariert".to_owned()]);
+        assert_eq!(
+            got.unwrap(),
+            [
+                (still("", false, 1), 0),
+                (still("", true, 1), 0),
+                (still(answer, true, 1), 0),
+                (still("", false, 0), 0),
+                (still("", false, 0), 1),
+                ((repaired, String::new(), false, 1), 1),
+            ]
+        );
+    }
+
     /// Eine Meldung, die die Simulation nicht annimmt, beendet die Serie wie eine Wahl.
     #[test]
     fn abgelehnte_meldung_beendet_die_serie() {
