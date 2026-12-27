@@ -104,9 +104,9 @@ cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron 
 Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
 die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), Wechsel des
 Zeitfaktors und mit `player: Some(())` auch Eingaben des Spielers: eine Interaktion
-beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). Mit `player:
-Some((autopilot: true))` steuert ihn von Anfang an der Autopilot. `at` ist Spieltag ab 1
-und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts. Der Fokus
+beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). Mit
+`player: Some((autopilot: true))` steuert ihn von Anfang an der Autopilot. `at` ist
+Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts. Der Fokus
 braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an, `city_view` nicht.
 Von den Szenarien unten haben nur `lod0_3_tage` und `heizung_startwohnung` welche.
 
