@@ -242,7 +242,7 @@ fn reported(object: Option<&str>, deadline: Option<SimTime>) -> String {
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
-fn not_reported(error: ReportError) -> &'static str {
+pub fn not_reported(error: ReportError) -> &'static str {
     match error {
         ReportError::NoDefect => "dort ist nichts kaputt",
         ReportError::NotYourHome => "nicht deine Wohnung",

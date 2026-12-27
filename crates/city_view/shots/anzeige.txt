@@ -1,0 +1,59 @@
+# Aufnahmeserie „Anzeige“ (#165, Notiz 0057): Der Spieler ohne Geld und mit kaputter Heizung,
+# vom ersten Morgen bis zur Mahnung an Tag 9.
+#
+# Mini-Viertel, Seed 1, Szenario daneben. Aufruf aus dem Workspace (Lavapipe, ohne Fenster),
+# in doppelter Dichte 2560 × 1440 Pixel; dauert einige Minuten:
+#   city_view --headless --scenario crates/city_view/shots/anzeige.ron \
+#     --shots crates/city_view/shots/anzeige.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist:
+# - oben links Bedürfnisse als Balken (knapp gelb, kritisch rot mit „!“), Status-Effekte mit
+#   Restdauer und die Zahl der neuen Nachrichten;
+# - unter dem Kompass die Einblendung bei neuer Post: 06, 07 und 08;
+# - rechts das Postfach: 02 ungemeldet, 03 gemeldet, 09 gelesene und neue Nachrichten;
+# - die Bildmitte bleibt frei, auch in 10 mit Postfach und laufender Interaktion.
+#
+# Die Zeile postfach öffnet und schließt es, melden meldet einen Mangel (siehe shots.rs).
+# Die Reparatur (2 09:03) hängt an der Meldung und an den Wegen davor. Wer dort etwas ändert,
+# liest den Zeitpunkt neu aus dem Log („Post …“) und stellt Bild 06 nach.
+
+spieler
+licht tag
+
+1 07:00     fp:15.5,0,-8.5,-135,0               alle  anzeige_01_start.png
+postfach 1 07:01:50 auf
+1 07:02     fp:14.4,0,-6.5,85,-12               alle  anzeige_02_postfach.png
+melden 1 07:03 a_flat_2_radiator
+1 07:03:20  fp:14.4,0,-6.5,85,-12               alle  anzeige_03_gemeldet.png
+postfach 1 07:04 zu
+wahl 1 07:06 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+1 07:10     fp:19,0,-7.1,-160,-24               alle  anzeige_04_kuehlschrank.png
+
+wahl 1 07:11 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 1 07:30 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+wahl 1 07:32 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+wahl 1 12:00 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+1 13:10     fp:14.4,0,-6.5,85,-12               alle  anzeige_05_erkaeltung.png
+
+wahl 1 18:00 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 1 18:10 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 1 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+wahl 2 08:00 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 2 08:10 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+2 09:04     fp:14.4,0,-6.5,85,-12               alle  anzeige_06_repariert.png
+postfach 2 09:06 auf
+postfach 2 09:07 zu
+
+wahl 8 07:20 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 8 07:30 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+8 08:00:30  fp:15.5,0,-8.5,-135,0               alle  anzeige_07_miete.png
+
+wahl 8 21:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+wahl 9 07:00 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 9 07:10 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 9 07:20 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+9 08:00:30  fp:15.5,0,-8.5,-135,0               alle  anzeige_08_mahnung.png
+postfach 9 08:01 auf
+9 08:02     fp:15.5,0,-8.5,-135,0               alle  anzeige_09_postfach.png
+wahl 9 08:05 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+9 08:10     fp:18.5,0,-7,-166,-35               alle  anzeige_10_kochen.png

@@ -95,7 +95,7 @@ use city_sim::{SimWorld, object_id};
 use args::{Args, PlayerChoice};
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
-use capture::{Act, CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use capture::{Act, CapturePlugin, CaptureRequest, Deed, OffscreenTarget, Shot, ShotCam};
 use figures::FigureSet;
 use measure::run::MeasurePlugin;
 use models::ModelSet;
@@ -269,9 +269,9 @@ fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), Stri
     }
 }
 
-/// Eine Zeile `wahl` oder `abbruch` als Intent.
+/// Eine Zeile, in der der Spieler handelt.
 fn act_of(line: &ActLine, district: &str) -> Act {
-    let (pose, intent) = match &line.what {
+    let (pose, what) = match &line.what {
         ActSpec::Choose {
             from,
             object,
@@ -281,15 +281,21 @@ fn act_of(line: &ActLine, district: &str) -> Act {
                 object: object_id(district, object),
                 interaction: interaction.clone(),
             };
-            (Some(capture::view_pose(from)), choice)
+            (Some(capture::view_pose(from)), Deed::Send(choice))
         }
-        ActSpec::Abort => (None, Intent::AbortInteraction),
+        ActSpec::Abort => (None, Deed::Send(Intent::AbortInteraction)),
+        ActSpec::Report { object } => {
+            let object = object_id(district, object);
+            (None, Deed::Send(Intent::ReportDefect { object }))
+        }
+        ActSpec::Post(true) => (None, Deed::OpenPost),
+        ActSpec::Post(false) => (None, Deed::ClosePost),
     };
     Act {
         line: line.line,
         at: line.at,
         pose,
-        intent,
+        what,
     }
 }
 

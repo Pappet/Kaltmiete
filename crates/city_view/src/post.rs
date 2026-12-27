@@ -18,16 +18,17 @@
 //! | danach | Anzeige (`post_hud`) |
 //!
 //! Das Plugin gehört nur in Läufe mit Spieler. In Aufnahmen ruhen Tasten, [`sync`] und
-//! [`arrivals`].
+//! [`arrivals`]; die Serie öffnet und schließt selbst, und was neu ist, sagt [`Toast::still`].
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use city_content::Registry;
 use city_core::{Intent, ObjectId};
 use city_sim::SimWorld;
 use city_sim::player::{Message, MessageKind};
 
-use crate::act::{self, NOTE_SECONDS, Note};
+use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::player::{self, ViewMode, first_person, toggle};
 use crate::post_text::{self, Mail, Pick, ToastText};
@@ -104,6 +105,11 @@ impl Post {
         self.read_to = self.read_to.max(newest);
     }
 
+    /// Bis wohin die Simulation noch als gelesen markieren muss.
+    pub fn to_send(&self, sim: &SimWorld) -> Option<u64> {
+        self.read_to.filter(|&to| news_to(sim, to))
+    }
+
     /// Hält die Wahl fest, während sich die Zeilen verschieben.
     fn follow(&mut self, sim: &SimWorld) {
         let entries = self.mail(sim).entries();
@@ -138,6 +144,22 @@ pub struct Toast {
     from: u64,
     /// Erste Nachricht, die noch keine Einblendung hatte.
     seen: u64,
+}
+
+impl Toast {
+    /// Stand für eine Aufnahme aus seinen Augen: was in der Einblendung stünde, wenn das Spiel
+    /// bis hierher bei 1× gelaufen wäre.
+    pub fn still(&mut self, sim: &SimWorld, post: &Post, registry: &Registry) {
+        let from = sim.player_messages().filter(|m| {
+            !post.open && announced(m, post) && sim.now() < m.at + ticks_at_x1(TOAST_SECONDS)
+        });
+        self.text = post_text::toast(&from.collect::<Vec<_>>(), registry);
+    }
+}
+
+/// Gehört die Nachricht in eine Einblendung? Die Räumung meldet schon `act`.
+fn announced(message: &Message, post: &Post) -> bool {
+    post.unread(message) && !matches!(message.kind, MessageKind::Eviction { .. })
 }
 
 pub struct PostPlugin;
@@ -222,8 +244,7 @@ fn sync(mode: Res<ViewMode>, sim: Res<Sim>, mut clock: ResMut<Clockwork>, mut po
     }
     if !clock.paused
         && post.sent.is_none()
-        && let Some(up_to) = post.read_to
-        && news_to(&sim.0, up_to)
+        && let Some(up_to) = post.to_send(&sim.0)
     {
         clock.acts.push(Intent::MarkMessagesRead { up_to });
         post.sent = Some(up_to);
@@ -248,7 +269,7 @@ fn settle(sim: Res<Sim>, clock: Res<Clockwork>, mut post: ResMut<Post>, mut note
         post.reporting.clear();
     }
     post.sent = post.sent.filter(|&to| news_to(sim, to));
-    post.read_to = post.read_to.filter(|&to| news_to(sim, to));
+    post.read_to = post.to_send(sim);
     if !post.reporting.is_empty() {
         let open = sim.player_defects();
         let waits = |id: &ObjectId| {
@@ -263,7 +284,7 @@ fn settle(sim: Res<Sim>, clock: Res<Clockwork>, mut post: ResMut<Post>, mut note
 }
 
 /// Neue Nachrichten in die Einblendung. Kommt etwas dazu, solange sie steht, beginnt sie mit
-/// allen neu. Bei offenem Postfach sieht man sie dort; die Räumung meldet schon `act`.
+/// allen neu. Bei offenem Postfach sieht man sie dort.
 pub fn arrivals(
     time: Res<Time<Real>>,
     clock: Res<Clockwork>,
@@ -295,8 +316,7 @@ pub fn arrivals(
     let new: Vec<_> = sim
         .0
         .player_messages()
-        .filter(|m| m.id >= toast.from && post.unread(m))
-        .filter(|m| !matches!(m.kind, MessageKind::Eviction { .. }))
+        .filter(|m| m.id >= toast.from && announced(m, &post))
         .collect();
     if let Some(text) = post_text::toast(&new, &content.registry) {
         (toast.text, toast.left) = (Some(text), TOAST_SECONDS);
