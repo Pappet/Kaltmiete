@@ -327,7 +327,8 @@ fn radius_ohne_ereignis() {
 }
 
 /// Von Hand hat der Spieler keinen Körper, im Autopilot denselben wie ein Bewohner,
-/// und beim Ausschalten verliert er ihn im selben Tick, auch mitten auf dem Weg.
+/// aber auch fern vom Fokus, und beim Ausschalten verliert er ihn im selben Tick, auch
+/// mitten auf dem Weg.
 #[test]
 fn koerper_nur_im_autopilot() {
     use crate::components::PlayerControlled;
@@ -350,7 +351,8 @@ fn koerper_nur_im_autopilot() {
     focus(&mut sim, IN_SHOP);
     sim.step();
     assert!(!is_full(&sim, ID));
-    for round in 1..=3 {
+    for (round, at) in (1..).zip([IN_SHOP, FAR, IN_SHOP]) {
+        focus(&mut sim, at);
         push(&mut sim, Intent::SetAutopilot(true));
         sim.step();
         assert!(sim.autopilot_since().is_some());

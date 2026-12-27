@@ -6,13 +6,14 @@
 //! desselben Ticks schon gilt, [`engage`] danach, damit der Ort stimmt, bevor die Pose
 //! gelöscht wird.
 
-use super::{Player, PlayerActivity, interact, shop};
+use super::{EYE_HEIGHT_MM, Player, PlayerActivity, interact, shop};
 use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
 use crate::execution::{AbortReason, CurrentTask, TaskPhase, renew_patience, schedule_wake};
 use crate::household;
 use crate::intents::SimInputs;
+use crate::nav::lod::{self, lod0_active};
 use crate::objects::{ObjectCatalog, rewake_after_rate_change};
 use crate::population::HouseholdMember;
 use crate::queues::Queues;
@@ -20,6 +21,7 @@ use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, RoleDef};
+use city_core::geom::world_to_mm;
 use city_core::rules::Effect;
 use city_core::{AgentId, SimTime};
 use serde::{Deserialize, Serialize};
@@ -142,7 +144,8 @@ fn keeps_running(world: &World, task: &CurrentTask) -> bool {
 /// Schaltet ein, wenn der Wunsch da ist. Was der Spieler gerade tut, läuft weiter, außer
 /// [`cannot_go_on`]; unbezahlte Ware geht zurück, wenn er nicht gerade an der Kasse ist.
 /// Beides erfährt er noch als Antwort. Danach gilt die Pose nicht mehr, und ohne Task
-/// entscheidet er in diesem Tick, nach einem Abbruch im nächsten.
+/// entscheidet er in diesem Tick, nach einem Abbruch im nächsten. In LOD 0 steht sein
+/// Körper dort, wo die Pose ihn zuletzt hatte.
 pub(crate) fn engage(world: &mut World) {
     let Some((id, entity)) = living(world) else {
         return;
@@ -171,7 +174,7 @@ pub(crate) fn engage(world: &mut World) {
     if let Some(&HouseholdMember(household)) = world.get::<HouseholdMember>(entity) {
         household::resume(world, household, now);
     }
-    world.resource_mut::<SimInputs>().player_pose = None;
+    let pose = world.resource_mut::<SimInputs>().player_pose.take();
     if let Some(mut activity) = world.get_mut::<PlayerActivity>(entity) {
         activity.pose = None;
     }
@@ -181,6 +184,14 @@ pub(crate) fn engage(world: &mut World) {
     // In der Schlange beginnt die Geduld eines Bewohners, im Schlaf gilt sein Weckreiz.
     renew_patience(world, id, entity);
     rewake_after_rate_change(world, entity);
+    // Zuletzt, ohne die Pose: Als Fokus zählt sie nicht mehr. Ohne Pose hebt ihn
+    // `assign_lod` wie jeden Bewohner.
+    if let Some(pose) = pose
+        && lod0_active(world)
+    {
+        let [x, eye, z] = world_to_mm(pose.position);
+        lod::promote_at(world, id, entity, [x, eye - EYE_HEIGHT_MM, z]);
+    }
 }
 
 /// Muss abbrechen, was der Spieler gerade tut?

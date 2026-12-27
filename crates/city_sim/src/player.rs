@@ -43,6 +43,10 @@ pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
 
+/// Höhe der Augen über dem Fuß in mm. Eine Pose nennt die Augen, der Körper den Fuß.
+/// Die Ansicht rechnet mit demselben Wert (`city_view::player::EYE_HEIGHT`).
+pub const EYE_HEIGHT_MM: i32 = 1_650;
+
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PlayerError {
