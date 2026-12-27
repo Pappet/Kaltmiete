@@ -22,6 +22,8 @@
 //! - Der Fokus der LOD-Zuweisung ist ein Wunsch ([`Clockwork::focus`], gesetzt
 //!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
 //!   er Zelle oder Gebäude wechselt.
+//! - Endet der Zeitraffer des Spielers in der Simulation (Notiz 0059), sendet der Takt
+//!   für denselben Tick 1×.
 //! - Zum Vergleich der Tempi (Notiz 0038) lässt sich mit `--x1` und der Taste
 //!   `X` wählen, wie viele Ticks je Echtsekunde 1× sind ([`Clockwork::x1`]). Das
 //!   ist kein Intent: Es ändert nur, wie schnell die Ticks kommen.
@@ -36,6 +38,7 @@ use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
 use city_scene::{Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
+use city_sim::player::Stop;
 use city_sim::{IntentError, SimWorld};
 
 use crate::args::X1_STEPS;
@@ -299,7 +302,10 @@ impl Clockwork {
 
     /// Rechnet bis ausschließlich `target`, im vollen Protokoll mit Halt an
     /// jedem Vielfachen von [`HASH_EVERY`]. Jeder Tick bekommt dieselbe Pose.
-    fn advance(&mut self, sim: &mut SimWorld, target: SimTime, pose: Option<&ViewPose>) {
+    ///
+    /// Über 1× endet es mit dem Zeitraffer des Spielers. Bei 1× nicht: Die Posen des
+    /// Bilds sind schon bis `stop` gesendet.
+    fn advance(&mut self, sim: &mut SimWorld, target: SimTime, pose: Option<&ViewPose>) -> Stop {
         while sim.now() < target {
             let now = sim.now().ticks();
             let stop = if self.log.full {
@@ -312,11 +318,20 @@ impl Clockwork {
                     self.send_pose(sim, SimTime::from_ticks(tick), pose);
                 }
             }
-            sim.run_until(stop, true);
-            if self.log.full && stop.is_aligned(HASH_EVERY) {
+            let ended = if self.scale == TimeScale::X1 {
+                sim.run_until(stop, true);
+                Stop::Reached
+            } else {
+                sim.run_until_halt(stop, true)
+            };
+            if self.log.full && sim.now() == stop && stop.is_aligned(HASH_EVERY) {
                 self.log_hash(sim);
             }
+            if ended == Stop::Halt {
+                return ended;
+            }
         }
+        Stop::Reached
     }
 
     fn send_pose(&mut self, sim: &mut SimWorld, tick: SimTime, pose: &ViewPose) {
@@ -354,6 +369,10 @@ impl Clockwork {
     /// Über 1× rechnet ein Bild mit Wahl oder Abbruch genau einen Tick, der Rest
     /// entfällt: Bei „Max“ verfiele der Platz in der Schlange sonst im selben Bild,
     /// bevor die Ansicht auf 1× gehen kann.
+    ///
+    /// Endet der Zeitraffer des Spielers, gilt noch im selben Tick 1×, und der Rest des
+    /// Bilds verfällt. Solange er läuft, ist das Tempo auf [`SimWorld::max_scale`]
+    /// begrenzt.
     pub fn frame(&mut self, sim: &mut SimWorld, dt: Duration, pose: Option<&ViewPose>) -> u64 {
         self.acts_lost = (self.held || self.paused) && !self.acts.is_empty();
         if self.acts_lost {
@@ -375,18 +394,18 @@ impl Clockwork {
         }
         self.send_acts(sim, pose);
         let start = sim.now();
-        match self.ticks_per_second() {
+        let stop = match self.ticks_per_second() {
             tps if self.act_waiting && self.scale != TimeScale::X1 => {
                 if tps.is_none() {
                     self.acc = 0;
                 }
-                self.advance(sim, start + 1, None);
+                self.advance(sim, start + 1, None)
             }
             Some(tps) => {
                 let dt_ns = u64::try_from(dt.as_nanos()).unwrap_or(u64::MAX);
                 let n = self.accumulate(dt_ns, tps);
                 let pose = pose.filter(|_| self.scale == TimeScale::X1);
-                self.advance(sim, start + n, pose);
+                self.advance(sim, start + n, pose)
             }
             None => {
                 // „Max“: feste Stücke bis zum Wanduhr-Budget, mindestens eins.
@@ -394,15 +413,21 @@ impl Clockwork {
                 let t0 = Instant::now();
                 loop {
                     let now = sim.now();
-                    self.advance(sim, now + MAX_CHUNK_TICKS, None);
-                    if t0.elapsed() >= self.frame_budget {
-                        break;
+                    let stop = self.advance(sim, now + MAX_CHUNK_TICKS, None);
+                    if stop == Stop::Halt || t0.elapsed() >= self.frame_budget {
+                        break stop;
                     }
                 }
             }
-        }
+        };
         let ticks = sim.now().ticks() - start.ticks();
         self.act_waiting &= ticks == 0;
+        if stop == Stop::Halt {
+            self.acc = 0;
+            self.set_scale(sim, TimeScale::X1);
+        } else if sim.lapse().is_some() && self.scale > sim.max_scale() {
+            self.set_scale(sim, sim.max_scale());
+        }
         ticks
     }
 }
@@ -1277,5 +1302,106 @@ mod tests {
         assert!(!clock.acts_lost && clock.log.entries.is_empty());
         assert_eq!(sim.player_task(), None);
         assert!(sim.drain_player_events().is_empty());
+    }
+    fn lapse(until: SimTime) -> Intent {
+        Intent::SetLapse(Some(city_core::LapseGoal { until: Some(until) }))
+    }
+
+    /// Der Zeitraffer endet mitten im Bild: Der Rest verfällt, der Hash des Halts steht vor
+    /// dem Fokus und dem 1×, und beide gelten für denselben Tick. So in jedem Zweig, auch
+    /// im Bild der Wahl.
+    #[test]
+    fn zeitraffer_endet_im_bild() {
+        let hash_at = SimTime::at(0, 7, 0).next_aligned(HASH_EVERY);
+        let faster = [
+            TimeScale::X5,
+            TimeScale::X20,
+            TimeScale::X120,
+            TimeScale::Headless,
+        ];
+        let dt = Duration::from_millis(550);
+        for (scale, until) in faster
+            .into_iter()
+            .flat_map(|s| [(s, hash_at), (s, hash_at + 1)])
+        {
+            for ticks in [1, 4] {
+                let start = SimTime::from_ticks(until.ticks() - ticks);
+                let (mut sim, pose, _) = thirsty(start);
+                let layout = SceneLayout::from_registry(&registry(), "mini").unwrap();
+                let mut clock = recording(scale);
+                clock.focus = FocusWish::at(pose.eye, &layout);
+                if ticks == 1 {
+                    clock.acts = vec![lapse(until)];
+                } else {
+                    clock.send(&mut sim, start, lapse(until)).unwrap();
+                }
+                assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), ticks, "{scale:?}");
+                assert_eq!(
+                    (sim.now(), clock.scale, clock.acc),
+                    (until, TimeScale::X1, 0)
+                );
+                assert_eq!(sim.last_halt().unwrap().at, until);
+                assert!(!clock.act_waiting);
+                let sent = sent(&clock).split_off(1);
+                assert!(
+                    matches!(
+                        sent[..],
+                        [
+                            (a, Intent::SetFocus { .. }),
+                            (b, Intent::SetTimeScale(TimeScale::X1)),
+                        ] if (a, b) == (until, until)
+                    ),
+                    "{sent:?}"
+                );
+                // Weiter mit dem Tempo von 1×, ohne Nachholen.
+                let second = Duration::from_secs(1);
+                assert_eq!(
+                    clock.frame(&mut sim, second, Some(&pose)),
+                    tps(TimeScale::X1)
+                );
+                check_order(&clock, start, sim.now());
+            }
+        }
+    }
+
+    /// Mit Zeitraffer höchstens 20×, im Schlaf 120×; ohne ihn bleibt „Max“. Bei 1× hält ihn
+    /// der Takt nicht an.
+    #[test]
+    fn tempo_im_zeitraffer_begrenzt() {
+        let start = SimTime::at(0, 7, 0);
+        let until = start + SimTime::TICKS_PER_HOUR;
+        let bed = Intent::ChooseInteraction {
+            object: city_sim::object_id("mini", "a_flat_2_bed"),
+            interaction: "bed.sleep".into(),
+        };
+        let dt = Duration::from_millis(100);
+        for (acts, want) in [
+            (vec![lapse(until)], TimeScale::X20),
+            (vec![bed.clone(), lapse(until)], TimeScale::X120),
+            (vec![bed], TimeScale::Headless),
+        ] {
+            let (mut sim, pose, _) = thirsty(start);
+            let mut clock = recording(TimeScale::Headless);
+            clock.acts = acts;
+            assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 1);
+            assert_eq!(clock.scale, want);
+            let scales = sent(&clock)
+                .into_iter()
+                .filter(|(_, i)| matches!(i, Intent::SetTimeScale(_)));
+            let limit =
+                (want != TimeScale::Headless).then_some((start + 1, Intent::SetTimeScale(want)));
+            assert_eq!(scales.collect::<Vec<_>>(), Vec::from_iter(limit));
+        }
+
+        let (mut sim, pose, _) = thirsty(start);
+        let mut clock = recording(TimeScale::X1);
+        clock.acts = vec![lapse(start + 5)];
+        let second = Duration::from_secs(1);
+        let ticks = clock.frame(&mut sim, second, Some(&pose));
+        assert_eq!(ticks, tps(TimeScale::X1));
+        assert_eq!(sim.last_halt().unwrap().at, start + 5);
+        // Eine Pose je Tick und keine doppelt.
+        assert_eq!(poses(&clock) as u64, ticks);
+        assert_eq!(sent(&clock).len(), 1);
     }
 }
