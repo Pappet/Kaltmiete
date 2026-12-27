@@ -229,10 +229,9 @@ Nachtrag).
 
 ## Vorläufig, Fragen an Peter
 
-1. **Womit fängt der Spieler an?** Vorläufig 250 € und 6 Portionen im
-   Kühlschrank (jetzt 3, siehe Nachtrag), genug für knapp drei Tage. Der Plan nennt „etwa eine Wochenmiete
-   und Lebensmittel für einige Tage“; die Miete steht mit #55 fest. Empfehlung:
-   dann nachstellen.
+1. **Womit fängt der Spieler an?** Vorläufig 250 €, zwei Wochenmieten. Der Plan nennt
+   „etwa eine Wochenmiete und Lebensmittel für einige Tage“. Empfehlung: so lassen. Zum
+   Vorrat siehe Frage 12.
 2. **Bekommt er Sozialleistung?** Vorläufig den Grundbedarf wie jeder Haushalt
    ohne Einkommen (150 € je Woche, ab Tag 7). Empfehlung: so lassen, aber **ohne
    den Wohnkostenanteil aus #55**. Sonst zahlt die Stadt seine Miete, und
@@ -269,7 +268,8 @@ alles, was sie vom Spieler anzeigt. Die Ansicht selbst steht in den nächsten Na
 ### Mietvertrag
 
 - `spawn_player` schließt den Vertrag über die Bruchbude mit derselben Funktion wie für
-  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt von Anfang an auf dem Kautionskonto.
+  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt von Anfang an
+  auf dem Kautionskonto.
   Alle Prüfungen laufen vor der ersten Änderung. Fehlt der Vermieter, oder ist die Wohnung
   vermietet, entsteht kein Spieler.
 - **Sozialleistung ohne Wohnkostenanteil** (Frage 2): 150 € kommen montags, 124,25 €
@@ -279,7 +279,8 @@ alles, was sie vom Spieler anzeigt. Die Ansicht selbst steht in den nächsten Na
   125,75 € ausgeben, sonst gerät er in Rückstand.
 - Rückstand, Mahnung, Kündigung und Räumung gelten für ihn wie für alle. Nach der Räumung
   gibt es ihn nicht mehr, das Viertel läuft weiter. Untätig kommt es nicht dazu: Selbst ohne
-  Startgeld tilgt er jeden Rückstand am nächsten Zahltag.
+  Startgeld ist jede Miete spätestens am nächsten Zahltag bezahlt, und der Rückstand sinkt
+  von 124,25 € je Woche um 25,75 € (am sechsten Zahltag ist er weg).
 - **Die KI kündigt nicht für ihn.** Sein Vertrag wird nicht bewertet und hat keinen Wert
   für Zufriedenheit; der Monitor sagt das. Ohne diese Ausnahme zöge er bei kaputter Heizung
   an Tag 11 die Kündigung.
@@ -309,8 +310,9 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 
 ### Vorläufig, Fragen an Peter
 
-12. **Drei Portionen zum Start?** Ersetzt die 6 aus Frage 1. Empfehlung: so lassen, dann
-    muss er am zweiten Tag einkaufen.
+12. **Drei Portionen zum Start?** Vorher waren es 6, knapp drei Tage. Drei reichen gut
+    einen Tag, das ist weniger als die „Lebensmittel für einige Tage“ im Projektplan.
+    Empfehlung: bei 3 bleiben und den Plan anpassen, dann muss er am zweiten Tag einkaufen.
 13. **Kündigt die KI nie für den Spieler?** Vorläufig nie, er hat keinen
     Zufriedenheitswert. Empfehlung: so lassen.
 14. **Darf er in die Tram steigen?** Vorläufig nein, sie brächte ihn nirgends hin.
@@ -319,7 +321,7 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 ## Nachtrag: Der Spieler in der Ansicht (2026-12-27)
 
 - **Start:** `city_view` ohne Optionen ist das Spiel: Montag 07:00, 1×, zu Fuß in der
-  Bruchbude. `--beobachter` zeigt das Viertel wie bisher, immer ohne Spieler. Ein Szenario
+  Bruchbude. `--beobachter` zeigt das Viertel wie bisher, ohne Spieler. Ein Szenario
   entscheidet mit seinem Feld `player`. Die Tabelle steht in `docs/compat.md`.
 - **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
   `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
@@ -382,7 +384,8 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 
 - **Eine Serie bekommt den Spieler nur mit der Zeile `spieler`.** Dann kann er mit `wahl`
   und `abbruch` handeln, und `fp:`-Bilder zeigen Fadenkreuz, Angebot und Fortschritt. Alle
-  anderen Serien bleiben ohne ihn. Das Format steht in `docs/compat.md`.
+  anderen Serien bleiben ohne ihn. Die Zeile gilt auch neben `--beobachter`. Das Format
+  steht in `docs/compat.md`.
 - **Derselbe Weg wie im Spiel:** Pose und Handlung gehen als Intents über die Sendestelle
   des Takts. Lehnt die Simulation eine Wahl ab, endet die Serie mit Zeile und Grund. Ein
   Bild, das etwas anderes zeigt als gemeint, entsteht so nicht.

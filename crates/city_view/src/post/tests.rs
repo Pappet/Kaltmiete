@@ -677,7 +677,7 @@ fn melden_und_lesen_nachspielen() {
     tap(&mut app, KeyCode::Digit3);
     frames(&mut app, 300);
     let text = std::fs::read_to_string(&path).unwrap();
-    let report = replayed(&mut app, &args, &path);
+    let (report, _) = replayed(&mut app, &args, &path);
     assert_eq!(report.divergence, None);
     assert_eq!(report.last_equal, Some(sim(&app).now()));
     for (wish, times) in [("\"report\":", 1), ("\"read\":", 2)] {

@@ -398,8 +398,8 @@ pub(crate) mod tests {
         assert_eq!(shut, 21, "bis {:?}", now(&app));
     }
 
-    /// Eine Sperre kommt, während er in der Tür oder dicht davor steht: Niemand rückt von selbst, auf beiden Seiten geht
-    /// es hinaus, und die Fläche schließt erst hinter ihm.
+    /// Eine Sperre kommt, während er in der Tür oder dicht davor steht: Niemand rückt von
+    /// selbst, auf beiden Seiten geht es hinaus, und die Fläche schließt erst hinter ihm.
     #[test]
     fn sperre_schiebt_niemanden() {
         let mut app = town(60.0, SimTime::at(1, 3, 30), false);
@@ -647,7 +647,8 @@ pub(crate) mod tests {
         assert!(follow(&mut app, &home), "zurück: {}", foot(&app));
     }
 
-    /// Wer im Personalraum der Bäckerei steht, wenn die Sperren kommen, kommt hinaus und nicht wieder hinein.
+    /// Wer im Personalraum der Bäckerei steht, wenn die Sperren kommen, kommt hinaus und
+    /// nicht wieder hinein.
     #[test]
     fn personalraum_ist_keine_falle() {
         let mut app = town(60.0, SimTime::at(1, 3, 30), false);

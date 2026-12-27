@@ -18,8 +18,9 @@ Tracy-Profiling (#42). In M2 sind Einkauf, Betriebe, Haushalt/Tafel, Mängel,
 Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umgesetzt;
 Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
-Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie „Bäcker-Morgen“
-(3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
+Tag leben. Ohne Optionen spielt man darin als Mieter der Bruchbude: kochen, schlafen,
+einkaufen. `--beobachter` zeigt das Viertel ohne Spieler, mit freier Kamera und Folgekamera
+(Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
 Fortschritt: [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
