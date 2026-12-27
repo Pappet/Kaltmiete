@@ -22,6 +22,7 @@ import bpy  # Vor bmesh: Als Python-Paket stellt erst bpy die übrigen Module be
 import bmesh
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.kdtree import KDTree
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -282,6 +283,128 @@ def retarget(arm, clips, dirs):
     return leg_length
 
 
+# --- Teile ------------------------------------------------------------------
+
+
+def split(obj):
+    """Zerlegt ein Teil in zusammenhängende Stücke: je Stück seine Punkte im Mesh und die
+    Angaben für plan.sort_out. Punkte am selben Ort gelten als verbunden, denn glTF trennt
+    sie an Kanten und Materialien."""
+    mesh = obj.data
+    tree = KDTree(len(mesh.vertices))
+    for v in mesh.vertices:
+        tree.insert(v.co, v.index)
+    tree.balance()
+    above = list(range(len(mesh.vertices)))
+
+    def top(i):
+        while above[i] != i:
+            above[i] = above[above[i]]
+            i = above[i]
+        return i
+
+    spots = set()  # je Ort ein Punkt
+    for v in mesh.vertices:
+        same = [i for _, i, _ in tree.find_range(v.co, 1e-4)]
+        if min(same) == v.index:
+            spots.add(v.index)
+        for i in same:
+            above[top(i)] = top(v.index)
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        above[top(a)] = top(b)
+
+    groups, faces = {}, {}
+    for v in mesh.vertices:
+        groups.setdefault(top(v.index), []).append(v.index)
+    for poly in mesh.polygons:
+        faces.setdefault(top(poly.vertices[0]), set()).add(poly.material_index)
+    out = []
+    for key, members in groups.items():
+        own = [mesh.vertices[i] for i in members if i in spots]
+        bones, held = {}, 1.0
+        for v in own:
+            total = sum(g.weight for g in v.groups)
+            most = max(v.groups, key=lambda g: g.weight, default=None)
+            bone = obj.vertex_groups[most.group].name if total > 0 else "ohne Knochen"
+            bones[bone] = bones.get(bone, 0) + 1
+            held = min(held, most.weight / total if total > 0 else 0.0)
+        used = [mesh.materials[i] for i in sorted(faces.get(key, ())) if i < len(mesh.materials)]
+        names = tuple(plain(m.name) for m in used if m)
+        center = sum((v.co for v in own), Vector()) / len(own)
+        out.append((members, plan.Piece(plain(obj.name), plain(mesh.name), names, len(own), tuple(center), bones, held)))
+    return out
+
+
+def plain(name):
+    """Ein Name ohne die Nummer, die Blender an doppelte hängt."""
+    return re.sub(r"\.\d{3}$", "", name)
+
+
+def cut(obj, points):
+    """Nimmt Punkte aus dem Mesh und danach die Materialien ohne Flächen, damit deren Farbe
+    nicht in die Palette kommt."""
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in points], context="VERTS")
+    bm.to_mesh(mesh)
+    bm.free()
+    index = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", index)
+    used, index = np.unique(index, return_inverse=True)
+    materials = [mesh.materials[i] for i in used]
+    mesh.materials.clear()
+    for material in materials:
+        mesh.materials.append(material)
+    mesh.polygons.foreach_set("material_index", index.astype(np.int32))
+
+
+def tally(pieces):
+    """Punkte, Knochen und Materialien einiger Stücke als Text."""
+    bones = {}
+    for piece in pieces:
+        for bone, count in piece.bones.items():
+            bones[bone] = bones.get(bone, 0) + count
+    first = sorted(bones, key=lambda b: (-bones[b], b))
+    names = ", ".join(first[:3]) + (f" und {len(first) - 3} weitere" if len(first) > 3 else "")
+    materials = ", ".join(dict.fromkeys(m for p in pieces for m in p.materials)) or "keins"
+    return f"{sum(p.points for p in pieces)} Punkte, Knochen {names}, Material {materials}"
+
+
+def undress(meshes, where, report):
+    """Nimmt Waffen und anderes Gerät aus der Hand und schreibt in den Bericht, was die
+    Figur trägt und was wegfällt. Liefert die Teile, von denen etwas bleibt."""
+    parts = [(obj, split(obj)) for obj in sorted(meshes, key=lambda o: o.name)]
+    verdicts = iter(plan.sort_out([piece for _, pieces in parts for _, piece in pieces]))
+    kept, taken, gone = [], [], {}
+    for obj, pieces in parts:
+        stay, away = [], []
+        for members, piece in pieces:
+            drop, doubt = next(verdicts)
+            if doubt:
+                report.hint(where, f"{piece.part} ({tally([piece])}): {doubt}, wird gebaut")
+            if drop:
+                away += members
+                gone.setdefault((piece.part, piece.bone, drop), []).append(piece)
+            else:
+                stay.append(piece)
+        if stay:
+            kept.append(obj)
+            taken.append(f"{stay[0].part} ({tally(stay)})")
+            if away:
+                cut(obj, away)
+        else:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    report.add(f"  Teile: {'; '.join(taken) or 'keine'}")
+    for (part, _, reason), pieces in gone.items():
+        report.add(f"  weggelassen: {part} ({tally(pieces)}): {reason}")
+    if not kept:
+        raise Problem("kein Teil bleibt übrig")
+    return kept
+
+
 # --- Farben und Stufen ------------------------------------------------------
 
 
@@ -365,7 +488,7 @@ def merge(meshes, where, report):
             material = mesh.materials[index] if mesh.materials else None
             color, look, one_sided = surface(material, white)
             front_only = front_only and one_sided
-            name = re.sub(r"\.\d{3}$", "", material.name)
+            name = plain(material.name)
             looks.setdefault(look, []).append(name)
             if color not in [c for _, c in palette]:
                 palette.append((name, color))
@@ -573,6 +696,7 @@ def build_figure(name, arm, meshes, clips, leg_factor, first, out_dir, report):
         unknown = [g.name for g in mesh.vertex_groups if g.name not in arm.data.bones]
         if unknown:
             raise Problem(f"Gewichte für unbekannte Knochen: {', '.join(unknown)}")
+    meshes = undress(meshes, where, report)
     body, palette, roughness, front_only = merge(meshes, where, report)
     clean_weights(body)
 

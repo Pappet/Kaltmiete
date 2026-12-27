@@ -4,6 +4,8 @@ Kommt ohne Blender aus, damit sich die Suche in den Paketen auch dort testen
 lässt, wo Blender fehlt.
 """
 
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
 FPS = 30
@@ -83,6 +85,16 @@ SKELETON = "skeleton"
 MAX_JOINTS = 256
 MAX_COLORS = 16
 
+# Trägt ein Teil, sein Mesh oder sein Material eins davon als ganzes Wort im Namen, ist es
+# eine Waffe. Niemand trägt eine (Peter, 2026-12-27).
+WEAPONS = frozenset(("pistol", "gun", "rifle", "revolver", "weapon", "sword", "knife", "axe"))
+FINGERS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+SIDES = {"L": "linken", "R": "rechten"}
+# So fest (Anteil am Gewicht) hängt jeder Punkt eines starren Stücks an einem Knochen.
+RIGID = 0.99
+# So weit (Meter) darf ein Gegenstück an der anderen Hand von der gespiegelten Stelle abweichen.
+MIRROR = 0.02
+
 
 class Problem(Exception):
     """Ein Fehler, den der Bericht in einem Satz nennt."""
@@ -138,4 +150,83 @@ def sole_problems(clip, lows, knees=()):
         if round(abs(worst), 3) > limit:
             cm = f"{worst * 100:+.1f}".replace(".", ",")
             out.append(f"{clip}: {what} {cm} cm neben dem Boden, erlaubt {limit * 100:.0f} cm")
+    return out
+
+
+@dataclass
+class Piece:
+    """Ein zusammenhängendes Stück eines Teils in Ruhepose (Meter, links und rechts auf X)."""
+
+    part: str
+    mesh: str
+    materials: tuple
+    points: int
+    center: tuple
+    # Knochen -> Punkte, für die er der stärkste ist.
+    bones: dict
+    # Kleinster Anteil, den der stärkste Knochen an einem Punkt hat.
+    held: float
+
+    @property
+    def bone(self):
+        """Der Knochen mit den meisten Punkten."""
+        return max(sorted(self.bones), key=self.bones.get)
+
+    @property
+    def hand(self):
+        """„L“ oder „R“, wenn jeder Punkt vor allem an dieser Hand hängt."""
+        hands = {hand_of(bone) for bone in self.bones}
+        return hands.pop() if len(hands) == 1 else None
+
+    @property
+    def rigid(self):
+        return len(self.bones) == 1 and self.held >= RIGID
+
+
+def hand_of(bone):
+    """Seite, wenn der Knochen zu Hand oder Fingern gehört, sonst None."""
+    name, _, side = bone.partition(".")
+    return side if side in SIDES and (name == "Wrist" or name.rstrip("0123456789") in FINGERS) else None
+
+
+def weapon(name):
+    """Das Waffenwort in einem Namen. Wörter enden an allem, was kein Buchstabe ist, und vor
+    großen Buchstaben im Wort: „SM_Pistol01“ und „HandGun“ sind Waffen, „Gundula“ nicht."""
+    words = re.findall(r"[A-ZÄÖÜ]+(?![a-zäöüß])|[A-ZÄÖÜ]?[a-zäöüß]+", name)
+    return next((word for word in words if word.lower() in WEAPONS), None)
+
+
+def has_twin(piece, pieces):
+    """Gibt es dasselbe Stück gespiegelt an der anderen Hand?"""
+    x, y, z = piece.center
+    return any(
+        other.hand not in (None, piece.hand)
+        and other.points == piece.points
+        and sum((a - b) ** 2 for a, b in zip(other.center, (-x, y, z))) <= MIRROR**2
+        for other in pieces
+    )
+
+
+def sort_out(pieces):
+    """Je Stück der ganzen Figur (Grund zum Weglassen, Zweifel), beide None bei einem
+    gewöhnlichen Körperteil. Mit Zweifel wird gebaut, der Bericht nennt ihn."""
+    out = []
+    for piece in pieces:
+        named = [f"{kind} heißt „{name}“" for kind, name in (("Teil", piece.part), ("Mesh", piece.mesh)) if weapon(name)]
+        painted = [name for name in piece.materials if weapon(name)]
+        alone = piece.hand and not has_twin(piece, pieces)
+        where = f"an der {SIDES[piece.hand]} Hand, ohne Gegenstück" if alone else ""
+        drop = doubt = None
+        if named:
+            drop = named[0]
+        elif painted and (piece.hand or len(painted) == len(piece.materials)):
+            drop = f"Material heißt „{painted[0]}“"
+        elif alone and piece.rigid:
+            drop = f"starr {where}"
+        elif painted:
+            # Sonst ginge der Körper mit, wenn die Waffe an ihm festgewachsen ist.
+            doubt = f"Material heißt „{painted[0]}“, hängt aber mit anderem zusammen"
+        elif alone:
+            doubt = f"nur {where}, aber nicht starr"
+        out.append((drop, doubt))
     return out
