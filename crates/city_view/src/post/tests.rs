@@ -567,8 +567,10 @@ fn aufnahme_ruht() {
 /// Stand des gewählten Mangels, sobald die Uhr `at` zeigt.
 fn detail_at(sim: &mut SimWorld, registry: &Registry, at: SimTime) -> String {
     sim.run_until(at, true);
-    let mut post = Post::default();
-    post.pick = Some(Pick::Defect(object_id("mini", RADIATOR)));
+    let post = Post {
+        pick: Some(Pick::Defect(object_id("mini", RADIATOR))),
+        ..Post::default()
+    };
     let page = post_text::page(&post.mail(sim), registry);
     page.detail.lines().last().unwrap().to_owned()
 }
