@@ -72,6 +72,12 @@ fn format_ist_festgeschrieben() {
             },
         ),
         (180_960, Intent::MarkMessagesRead { up_to: 5 }),
+        (
+            180_970,
+            Intent::ReportDefect {
+                object: ObjectId(17),
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -93,6 +99,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180900,"abort":true}}
 {{"tick":180950,"complete":{{"quality":850,"elapsed":1200}}}}
 {{"tick":180960,"read":5}}
+{{"tick":180970,"report":17}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )

@@ -12,6 +12,7 @@
 //! {"tick":180900,"abort":true}
 //! {"tick":180950,"complete":{"quality":850,"elapsed":1200}}
 //! {"tick":180960,"read":5}
+//! {"tick":180970,"report":17}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -21,6 +22,7 @@
 //!   Ticks steigen nie ab.
 //! - Die Qualität (`complete`) steht in ganzen Promille, die Dauer in Ticks.
 //! - `read` nennt die letzte gelesene Nachricht im Postfach.
+//! - `report` nennt das Objekt, dessen Mangel der Spieler meldet.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
@@ -150,6 +152,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     read: Option<u64>,
+    /// Objekt des gemeldeten Mangels.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<ObjectId>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
@@ -235,6 +241,7 @@ impl RawLine {
                 });
             }
             Intent::MarkMessagesRead { up_to } => raw.read = Some(up_to),
+            Intent::ReportDefect { object } => raw.report = Some(object),
         }
         Ok(raw)
     }
@@ -271,8 +278,9 @@ impl RawLine {
             }),
         };
         let read = self.read.map(|up_to| Intent::MarkMessagesRead { up_to });
+        let report = self.report.map(|object| Intent::ReportDefect { object });
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
-        let mut entries = [focus, scale, pose, choose, abort, complete, read]
+        let mut entries = [focus, scale, pose, choose, abort, complete, read, report]
             .into_iter()
             .flatten()
             .map(ReplayEntry::Intent)

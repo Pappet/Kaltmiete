@@ -18,7 +18,8 @@
 //!
 //! Gemeldet wird bei der ersten Aktionswahl eines Agenten, der in der
 //! Einheit des Defekts steht und dorthin gehört ([`report_on_pick`],
-//! Entwurf 4). Die Meldung trägt die Frist der Eigentümer-Politik
+//! Entwurf 4), oder wenn der Spieler sie selbst abschickt
+//! (`Intent::ReportDefect`). Die Meldung trägt die Frist der Eigentümer-Politik
 //! ([`OwnerPolicies`], Entwurf 5.1).
 
 use crate::determinism::StateHasher;
@@ -929,8 +930,9 @@ fn belongs_to(
 }
 
 /// Die Meldung (Entwurf 4.2): Frist aus der Politik des Eigentümers, auf das
-/// Raster aufgerundet; der Defekt verlässt den Index der ungemeldeten.
-fn file_report(
+/// Raster aufgerundet; der Defekt verlässt den Index der ungemeldeten. Ein
+/// gemeldeter bleibt, wie er ist.
+pub(crate) fn file_report(
     world: &mut World,
     id: DefectId,
     reporter: AgentId,

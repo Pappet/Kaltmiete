@@ -74,6 +74,9 @@ pub enum Intent {
     /// Der Spieler hat sein Postfach bis einschließlich der Nachricht `up_to`
     /// gelesen. Geht auch nach einer Räumung.
     MarkMessagesRead { up_to: u64 },
+    /// Der Spieler meldet den Mangel an `object` seinem Vermieter. Geht von
+    /// überall, aber nur für seine Wohnung und je Mangel einmal.
+    ReportDefect { object: ObjectId },
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -117,7 +120,8 @@ impl Intent {
             Intent::ChooseInteraction { .. }
             | Intent::SetTimeScale(_)
             | Intent::AbortInteraction
-            | Intent::MarkMessagesRead { .. } => self,
+            | Intent::MarkMessagesRead { .. }
+            | Intent::ReportDefect { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -289,6 +293,9 @@ mod tests {
             Intent::SetTimeScale(TimeScale::X20),
             Intent::AbortInteraction,
             Intent::MarkMessagesRead { up_to: u64::MAX },
+            Intent::ReportDefect {
+                object: ObjectId(17),
+            },
             Intent::ChooseInteraction {
                 object: ObjectId(17),
                 interaction: "sit".into(),

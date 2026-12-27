@@ -4,6 +4,7 @@ use super::super::tests::{START, pose, registry, stand_in, with_player};
 use super::*;
 use crate::components::Needs;
 use crate::goods::Items;
+use crate::maintenance::{DefectReport, OwnerPolicies, ceil_to_grid};
 use crate::objects::{ActiveInteraction, ObjectState};
 use crate::population::object_id;
 use crate::tasks::TaskPenalties;
@@ -423,6 +424,86 @@ fn reihenfolge_im_tick() {
         matches!(got[..], [Aborted(_), Started { .. }, Aborted(_)]),
         "{got:?}"
     );
+}
+
+fn report_defect(sim: &mut SimWorld, object: ObjectId) {
+    sim.push_intent(sim.now(), Intent::ReportDefect { object })
+        .unwrap();
+}
+
+/// Gemeldet wird nur ein offener Mangel der eigenen Wohnung und nur einmal, auch von
+/// unterwegs. Die Meldung nennt ihn, seinen Haushalt und die Frist des Vermieters.
+#[test]
+fn mangel_melden() {
+    use PlayerEventKind::{DefectReported, ReportRejected};
+    let (mut sim, player) = at_noon();
+    stand_in(&mut sim, "main_street");
+    let (radiator, faucet) = (obj("a_flat_2_radiator"), obj("a_flat_2_faucet"));
+    let other = obj("a_flat_1_faucet");
+    for object in [radiator, other] {
+        assert!(sim.fail_object_for_test(object));
+    }
+    let now = sim.now();
+    let hash = sim.state_hash();
+    for object in [faucet, ObjectId(77), other, radiator, radiator] {
+        report_defect(&mut sim, object);
+    }
+    sim.step();
+    assert_ne!(sim.state_hash(), hash);
+
+    let defect = sim.defects().open_at(radiator).unwrap();
+    let policies = sim.world().resource::<OwnerPolicies>();
+    let reaction = policies.of(defect.owner.as_ref().unwrap()).reaction;
+    let deadline = Some(ceil_to_grid(now + reaction.unwrap()));
+    let filed = DefectReport {
+        reported_at: now,
+        reporter: sim.player().unwrap(),
+        household: sim.player_household(),
+        deadline,
+    };
+    assert_eq!(defect.report, Some(filed));
+    let counted: u64 = sim.defects().counters.reports.values().sum();
+    let by_others = sim.defects().open_at(other).unwrap().report.is_some();
+    assert_eq!(counted, 1 + u64::from(by_others));
+    let mine = &sim.player_defects()[..];
+    assert!(
+        matches!(mine, [d] if (d.reported_at, d.deadline) == (Some(now), deadline)),
+        "{mine:?}"
+    );
+    let events = sim.drain_player_events();
+    let got: Vec<_> = events.iter().map(|e| (e.at, e.object, &e.kind)).collect();
+    assert_eq!(
+        got,
+        [
+            (now, faucet, &ReportRejected(ReportError::NoDefect)),
+            (now, ObjectId(77), &ReportRejected(ReportError::NoDefect)),
+            (now, other, &ReportRejected(ReportError::NotYourHome)),
+            (now, radiator, &DefectReported { deadline }),
+            (now, radiator, &ReportRejected(ReportError::AlreadyReported)),
+        ]
+    );
+    assert!(events.iter().all(|e| e.interaction.is_empty()));
+    let activity = sim.world().get::<PlayerActivity>(player).unwrap();
+    assert_eq!(activity.last, now, "Melden zählt als Eingabe");
+    assert_eq!(sim.inputs().pending_choices, []);
+}
+
+/// Wer im Bett liegt, schläft beim Melden weiter.
+#[test]
+fn melden_unterbricht_nichts() {
+    let (mut sim, _) = at_noon();
+    start(&mut sim, obj("a_flat_2_bed"), "bed.sleep");
+    let task = sim.player_task();
+    let radiator = obj("a_flat_2_radiator");
+    assert!(sim.fail_object_for_test(radiator));
+    report_defect(&mut sim, radiator);
+    sim.step();
+    let got = kinds(&mut sim);
+    assert!(
+        matches!(got[..], [PlayerEventKind::DefectReported { .. }]),
+        "{got:?}"
+    );
+    assert_eq!(sim.player_task(), task);
 }
 
 /// Den Raum verlassen bricht ab, sich darin bewegen nicht.

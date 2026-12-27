@@ -491,6 +491,9 @@ impl Relink for PlayerCommand {
             | Self::Complete {
                 quality: _,
                 elapsed: _,
+            }
+            | Self::ReportDefect {
+                object: ObjectId(_),
             } => {}
         }
     }

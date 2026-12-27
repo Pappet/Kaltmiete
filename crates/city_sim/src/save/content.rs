@@ -613,7 +613,9 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
         .resource_mut::<SimInputs>()
         .pending_choices
         .retain(|command| match command {
-            PlayerCommand::Choose { object, .. } => !lost.contains(object),
+            PlayerCommand::Choose { object, .. } | PlayerCommand::ReportDefect { object } => {
+                !lost.contains(object)
+            }
             PlayerCommand::Abort | PlayerCommand::Complete { .. } => true,
         });
     world

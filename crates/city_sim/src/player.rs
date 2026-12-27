@@ -35,7 +35,7 @@ mod interact;
 pub(crate) mod mailbox;
 mod shop;
 mod view;
-pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption};
+pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};

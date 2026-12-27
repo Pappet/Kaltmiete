@@ -430,6 +430,9 @@ fn rare_state_survives() {
     sim.push_intent(SimTime(3), choose).unwrap();
     sim.push_intent(SimTime(3), Intent::AbortInteraction)
         .unwrap();
+    let object = object_id("mini", "a_flat_2_radiator");
+    sim.push_intent(SimTime(3), Intent::ReportDefect { object })
+        .unwrap();
     let hall = sim.world().resource::<PlaceIndex>().place_id("a_stairs_0");
     sim.set_place_locked(hall.unwrap(), true);
     let bakery = AccountId::business("mini", "bakery");
@@ -452,7 +455,7 @@ fn rare_state_survives() {
 
     let mut loaded = reload(&sim, &registry);
     assert_eq!(loaded.inputs(), sim.inputs());
-    assert_eq!(loaded.inputs().pending_choices.len(), 2);
+    assert_eq!(loaded.inputs().pending_choices.len(), 3);
     for sim in [&mut sim, &mut loaded] {
         sim.push_intent(later, pose(20.0)).unwrap();
         sim.push_intent(later, Intent::SetTimeScale(TimeScale::X5))
@@ -2162,6 +2165,32 @@ fn messages_about_missing_objects_are_dropped() {
     ));
     assert_unreferenced(&loaded, radiator);
     runs_on(&loaded, &registry);
+}
+
+/// Wahl und Meldung zu einem verschwundenen Objekt fallen weg, die übrigen Eingaben
+/// bleiben liegen. Ohne Spieler arbeitet sie niemand ab.
+#[test]
+fn pending_input_about_missing_objects_is_dropped() {
+    use crate::intents::PlayerCommand;
+    let (_, mut sim) = mini();
+    let [radiator, faucet] =
+        ["radiator", "faucet"].map(|key| object_id("mini", &format!("a_flat_2_{key}")));
+    for object in [radiator, faucet] {
+        let choose = Intent::ChooseInteraction {
+            object,
+            interaction: "faucet.drink".into(),
+        };
+        for intent in [choose, Intent::ReportDefect { object }] {
+            sim.push_intent(SimTime(3), intent).unwrap();
+        }
+    }
+    sim.run_until(SimTime(10), true);
+    let before = sim.inputs().pending_choices.clone();
+    assert_eq!(before.len(), 4);
+    let registry = without("radiator_input", "a_flat_2_radiator", "");
+    let (loaded, _) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(loaded.inputs().pending_choices, before[2..]);
+    assert_eq!(before[3], PlayerCommand::ReportDefect { object: faucet });
 }
 
 /// Ein Stand von vor dem Postfach lädt mit leerem.

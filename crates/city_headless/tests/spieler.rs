@@ -464,10 +464,10 @@ fn with_player() -> ScenarioDef {
     }
 }
 
-/// Der Spieler liest die Nachricht zur Heizung, die beim Einzug kaputt ist. Ohne und
-/// mit Ereignissprung und nachgespielt gleich.
+/// Der Spieler meldet die Heizung, die beim Einzug kaputt ist, und liest die Nachricht
+/// dazu. Ohne und mit Ereignissprung und nachgespielt gleich.
 #[test]
-fn nachricht_lesen() {
+fn melden_und_lesen() {
     let broken = ObjectOverride {
         broken: Some(true),
         ..ObjectOverride::default()
@@ -476,7 +476,12 @@ fn nachricht_lesen() {
     scenario.objects.insert("a_flat_2_radiator".into(), broken);
     let mut registry = registry();
     scenario.apply(&mut registry).unwrap();
-    let day = [(SimTime::at(0, 1, 0), Intent::MarkMessagesRead { up_to: 0 })];
+    let object = object_id("mini", "a_flat_2_radiator");
+    let reported_at = SimTime::at(0, 0, 30) + 7;
+    let day = [
+        (reported_at, Intent::ReportDefect { object }),
+        (SimTime::at(0, 1, 0), Intent::MarkMessagesRead { up_to: 0 }),
+    ];
     let end = SimTime::at(0, 2, 0);
     let run = |fast: bool, day: &[(SimTime, Intent)]| {
         let config = RunConfig::from_scenario(&scenario);
@@ -492,8 +497,14 @@ fn nachricht_lesen() {
     };
     let mut full = run(false, &day);
     let mut fast = run(true, &day);
-    let unread = run(true, &[]);
-    assert_eq!([full.player_unread(), unread.player_unread()], [0, 1]);
+    let silent = run(true, &[]);
+    assert_eq!([full.player_unread(), silent.player_unread()], [0, 1]);
+    let reported = |sim: &SimWorld| sim.player_defects()[0].reported_at;
+    assert_eq!(
+        [reported(&full), reported(&silent)],
+        [Some(reported_at), None]
+    );
+    assert_eq!(full.drain_player_events(), fast.drain_player_events());
     assert_eq!(full.state_hash(), fast.state_hash());
     assert_replay(&scenario, &day, end, full.state_hash());
 }

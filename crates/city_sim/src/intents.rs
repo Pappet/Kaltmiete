@@ -83,6 +83,8 @@ pub enum PlayerCommand {
     Abort,
     /// Aktiv ausgeführt und fertig: Qualität in Promille, gebrauchte Ticks.
     Complete { quality: u16, elapsed: u64 },
+    /// Den Mangel an einem Objekt melden.
+    ReportDefect { object: ObjectId },
 }
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
@@ -92,7 +94,7 @@ pub struct SimInputs {
     pub time_scale: TimeScale,
     pub player_pose: Option<PlayerPose>,
     pub focus: Option<Vec3>,
-    /// Wahl und Abbruch des Spielers in der Reihenfolge des Eingangs.
+    /// Wahl, Abbruch und Meldung des Spielers in der Reihenfolge des Eingangs.
     /// `player::act` arbeitet sie im selben Tick ab; ohne Spieler-Agenten
     /// bleiben sie liegen.
     pub pending_choices: Vec<PlayerCommand>,
@@ -136,6 +138,10 @@ impl SimInputs {
                     h.write_u64(u64::MAX - 1);
                     h.write_u64(u64::from(*quality));
                     h.write_u64(*elapsed);
+                }
+                PlayerCommand::ReportDefect { object } => {
+                    h.write_u64(u64::MAX - 2);
+                    h.write_u64(u64::from(object.raw()));
                 }
             }
         }
@@ -200,6 +206,11 @@ pub fn apply_intents(
             // Nicht über `pending_choices`: Nach einer Räumung arbeitet sie niemand
             // ab. Lesen zählt deshalb auch nicht als Lebenszeichen in der Schlange.
             Intent::MarkMessagesRead { up_to } => mailbox.mark_read(up_to),
+            Intent::ReportDefect { object } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::ReportDefect { object });
+            }
         }
     }
     inputs.last_intent_tick = Some(clock.now);
@@ -269,9 +280,9 @@ mod tests {
         }
     }
 
-    /// Wahl und Abbruch stehen mit ihrer Reihenfolge im Hash.
+    /// Wahl, Abbruch und Meldung stehen mit ihrer Reihenfolge im Hash.
     #[test]
-    fn abbruch_und_reihenfolge_im_hash() {
+    fn eingaben_und_reihenfolge_im_hash() {
         let choose = PlayerCommand::Choose {
             object: ObjectId(1),
             interaction: "sit".into(),
@@ -286,12 +297,17 @@ mod tests {
             h.finish()
         };
         let abort = PlayerCommand::Abort;
+        let report = |id| PlayerCommand::ReportDefect {
+            object: ObjectId(id),
+        };
         let hashes = [
             hash(vec![]),
             hash(vec![choose.clone()]),
             hash(vec![abort.clone()]),
             hash(vec![abort.clone(), choose.clone()]),
             hash(vec![choose, abort]),
+            hash(vec![report(1)]),
+            hash(vec![report(2)]),
         ];
         let distinct: std::collections::BTreeSet<u64> = hashes.into_iter().collect();
         assert_eq!(distinct.len(), hashes.len());
