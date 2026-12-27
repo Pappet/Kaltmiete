@@ -4,7 +4,7 @@ use crate::hud::LABEL_SIZE;
 use crate::locks::tests::game;
 use crate::walk_tests::registry;
 use city_core::{Intent, ObjectId, TimeScale, Vec3};
-use city_sim::{SimWorld, object_id};
+use city_sim::object_id;
 
 /// Zahl der Zeichen.
 fn len(text: &str) -> usize {
@@ -470,13 +470,14 @@ fn zeile_des_spielers() {
 fn stufen_der_beduerfnisse() {
     use NeedLevel::*;
     let registry = registry();
+    let sim = SimWorld::new(1, &registry);
     let rows = |value: f32| {
         let values = NEEDS.map(|id| (id.to_owned(), value));
         let needs = Needs {
             values: values.into(),
             updated_at: SimTime::ZERO,
         };
-        need_rows(&needs, &registry)
+        need_rows(&needs, &sim, &registry)
     };
     // Letzter ganzer Wert, der noch knapp und noch kritisch ist.
     let limits = [(40, 22), (44, 27), (35, 21), (35, 20), (22, 0)];
@@ -488,6 +489,9 @@ fn stufen_der_beduerfnisse() {
                 _ => Fine,
             };
             assert_eq!((row.level, row.percent), (want, value), "{id} {value}");
+            // Rot heißt: Hier endet auch ein Zeitraffer.
+            let halts = sim.need_is_critical(id, value.into());
+            assert_eq!(halts, want == Critical, "{id} {value}");
         }
     }
     let names = rows(50.0).into_iter().map(|r| r.name);

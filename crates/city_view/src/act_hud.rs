@@ -420,7 +420,7 @@ fn show_needs(
     let Some(needs) = needs else {
         return;
     };
-    let rows = act_text::need_rows(&needs, &content.registry);
+    let rows = act_text::need_rows(&needs, &sim.0, &content.registry);
     let row = |i: usize| rows.get(i).map(|r| (r, need_colors(r.level)));
     for (name, mut text, mut color) in &mut names {
         if let Some((row, [tint, ..])) = row(name.0) {
