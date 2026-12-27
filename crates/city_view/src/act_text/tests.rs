@@ -12,7 +12,7 @@ fn len(text: &str) -> usize {
 }
 
 /// Kein Rest aus der Programmierung: keine ID, kein `{:?}`, kein Bezeichner.
-fn assert_plain(text: &str) {
+pub(crate) fn assert_plain(text: &str) {
     for bad in [
         "#", "`", "{", "\"", "::", "_", "Some", "ObjectId", "AgentId",
     ] {

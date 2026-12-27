@@ -58,6 +58,7 @@ mod locks;
 mod measure;
 mod models;
 mod player;
+mod post_text;
 mod recorder;
 mod shots;
 #[cfg(test)]

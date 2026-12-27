@@ -496,4 +496,4 @@ pub fn status(effects: &[(String, u64)], registry: &Registry) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
