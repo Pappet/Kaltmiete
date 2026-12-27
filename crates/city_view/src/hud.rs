@@ -1118,6 +1118,62 @@ pub(crate) mod tests {
         assert_eq!(state(&mut app), "Aufnahme");
     }
 
+    /// Was läuft und warum es endete, steht wirklich unter dem Kompass; die Pause geht vor.
+    /// Der offene Kasten verdeckt die Werte.
+    #[test]
+    fn hint_shows_the_lapse() {
+        use crate::player::tests::tap;
+        let mut app = crate::doors::tests::player_app_with(|app| {
+            app.init_resource::<RecentFps>()
+                .init_resource::<Panels>()
+                .add_systems(
+                    Update,
+                    (panel_keys, update_help, update_values)
+                        .chain()
+                        .after(settle),
+                )
+                .add_plugins(crate::act::ActPlugin)
+                .add_plugins((crate::post::PostPlugin, crate::lapse::LapsePlugin));
+        });
+        fn hint(app: &mut App) -> Option<String> {
+            let mut found = app
+                .world_mut()
+                .query_filtered::<(&Text, &Visibility), With<HintText>>();
+            let (text, vis) = found.single(app.world()).unwrap();
+            (*vis != Visibility::Hidden).then(|| text.0.clone())
+        }
+        fn values(app: &mut App) -> bool {
+            let mut found = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<ValuesText>>();
+            *found.single(app.world()).unwrap() != Visibility::Hidden
+        }
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(hint(&mut app), None);
+        tap(&mut app, KeyCode::Digit3);
+        let waits = "Du wartest\n1 beendet";
+        assert_eq!(hint(&mut app).as_deref(), Some(waits));
+        tap(&mut app, KeyCode::Space);
+        assert_eq!(hint(&mut app).as_deref(), Some("Pause – Leertaste"));
+        tap(&mut app, KeyCode::Space);
+        assert_eq!(hint(&mut app).as_deref(), Some(waits));
+        let radiator = city_sim::object_id("mini", "a_flat_2_radiator");
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        assert!(sim.fail_object_for_test(radiator));
+        app.update();
+        let broken = "Angehalten: etwas ist kaputt";
+        assert_eq!(hint(&mut app).as_deref(), Some(broken));
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(hint(&mut app), None, "nur zu Fuß");
+        tap(&mut app, KeyCode::Tab);
+        tap(&mut app, KeyCode::F7);
+        assert!(values(&mut app));
+        tap(&mut app, KeyCode::KeyR);
+        assert!(!values(&mut app));
+        tap(&mut app, KeyCode::KeyR);
+        assert!(values(&mut app));
+    }
+
     /// Bilder der App und Festhänger ihrer Simulation kommen im Wertefeld an, sobald
     /// `F7` es öffnet; `H` öffnet die Tastenliste.
     #[test]

@@ -1,6 +1,6 @@
 # 0059 – Zeitraffer des Spielers: Warten, Schlafen und wann er endet
 
-- **Status:** vorgeschlagen, 12 Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, 13 Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.4, Issue #166)
 - **Ergänzt:** 0040 (Protokoll und Zeitfaktor), 0050 (Spieler), 0051 (Speicherstand), 0057 (Postfach)
@@ -165,6 +165,8 @@ ist für Speicherstände egal. Ein Stand von vorher lädt ohne Zeitraffer.
 12. **Vorlauf vor der Schicht?** Die Bewohner stehen 65 min plus Weg vorher auf. Das ist immer früher als eine
     Stunde, `shift_lead_minutes` wirkt also erst über 65. Vorläufig gilt der frühere Zeitpunkt. Empfehlung: mit #168
     entscheiden, dann gibt es Schichten zum Ausprobieren.
+13. **Beginnt eine Ziffer bei offenem Kasten mit dessen Ziel, am Bett auch `4`, und bestätigt `E` auch „Weiterschlafen“?**
+    Vorläufig ja, sonst ginge das eingestellte Ziel stillschweigend verloren. Empfehlung: so lassen.
 
 ## Folgen
 

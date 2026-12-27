@@ -320,8 +320,13 @@ fn rueckkehr_aus_dem_zeitraffer() {
             let off = (0..3).map(|k| near[k].abs_diff(body.pos_mm[k]));
             let off = off.max().unwrap();
             let travels = now.1.is_some();
-            // Nur wer schläft oder sitzt, ist daneben: auf seinem Möbel.
-            assert!(off <= if travels { 0 } else { 1_000 }, "{id}: {off} mm");
+            // Nur wer gerade ein Möbel benutzt, ist daneben, nämlich darauf.
+            let entity = sim.world().resource::<AgentIndex>().0[&id];
+            let task = sim.world().get::<CurrentTask>(entity);
+            let uses = task.is_some_and(|t| {
+                t.target.is_some() && matches!(t.phase, TaskPhase::Interacting { .. })
+            });
+            assert!(off <= if uses { 1_000 } else { 0 }, "{id}: {off} mm");
             off_net = off_net.max(off);
             walking += u32::from(travels);
             standing += u32::from(!travels);

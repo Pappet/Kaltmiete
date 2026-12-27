@@ -206,8 +206,10 @@ pub(crate) fn begin(app: &mut App, interaction: &str) {
 /// ihn wieder.
 fn finish(app: &mut App, speed: KeyCode) {
     tap(app, speed);
+    let mut fast = clock(app).scale != TimeScale::X1;
     for _ in 0..20_000 {
         if !doing(app).busy() {
+            assert_eq!(fast, speed != KeyCode::Digit1, "im Zeitraffer");
             tap(app, KeyCode::Digit1);
             return;
         }
@@ -215,6 +217,7 @@ fn finish(app: &mut App, speed: KeyCode) {
             tap(app, speed);
         }
         app.update();
+        fast |= clock(app).scale != TimeScale::X1;
     }
     panic!("wird nicht fertig: {:?}", doing(app));
 }
@@ -539,6 +542,7 @@ fn im_zeitraffer_ueber_die_schwelle() {
     finish(&mut app, KeyCode::Digit2);
     put(&mut app, at(hall, 1.0), at(room, 1.0));
     tap(&mut app, KeyCode::Digit2);
+    assert_eq!(clock(&app).scale, TimeScale::X5);
     point_at(&mut app, "a_flat_2_faucet");
     tap(&mut app, KeyCode::KeyE);
     frames(&mut app, 2);
@@ -598,6 +602,7 @@ fn beobachter_handelt_nicht() {
     // In einem Bild gewählt und in den Beobachter gewechselt.
     tap(&mut app, KeyCode::Digit2);
     pick(&mut app, "checkout.pay");
+    assert_eq!(clock(&app).scale, TimeScale::X5);
     key(&mut app, KeyCode::KeyE, true);
     app.update();
     assert_eq!(sent(&app).last(), Some(&"checkout.pay"));
@@ -974,6 +979,7 @@ fn tag_mit_den_tasten() {
     go(&mut app, &["bakery_shop"], "bakery_counter_1");
     tap(&mut app, KeyCode::Digit3);
     pick(&mut app, "checkout.pay");
+    assert_eq!(clock(&app).scale, TimeScale::X20);
     tap(&mut app, KeyCode::KeyE);
     app.update();
     assert_eq!(clock(&app).scale, TimeScale::X1, "{}", note(&app));
@@ -1005,9 +1011,11 @@ fn tag_mit_den_tasten() {
     go(&mut app, &way, "a_flat_2_bed");
     let energy = needs(&app, "energy");
     let slept = now(&app);
+    // Die Blase ist schon kritisch und weckt ihn deshalb nicht mehr.
+    assert!(sim(&app).need_is_critical("bladder", needs(&app, "bladder")));
     let reasons = sleep_through(&mut app);
     eprintln!("geweckt durch {reasons:?}");
-    // Früher weckt höchstens ein Bedürfnis; „Blase“ war schon vor dem Schlaf kritisch.
+    // Früher weckt ihn höchstens ein Bedürfnis.
     let (last, early) = reasons.split_last().unwrap();
     assert_eq!(*last, HaltReason::Time);
     let need = |r: &HaltReason| matches!(r, HaltReason::Need { .. });

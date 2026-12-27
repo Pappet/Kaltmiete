@@ -667,6 +667,7 @@ fn melden_und_lesen_nachspielen() {
     assert!(matches!(repaired.kind, MessageKind::Repair { .. }));
     assert_eq!(toast(&app).unwrap().1, ["Heizkörper ist repariert"]);
     tap(&mut app, KeyCode::Digit2);
+    assert_eq!(clock(&app).scale, TimeScale::X5);
     tap(&mut app, KeyCode::KeyP);
     tap(&mut app, KeyCode::KeyP);
     tap(&mut app, KeyCode::Digit1);
@@ -675,6 +676,7 @@ fn melden_und_lesen_nachspielen() {
     // Die Datei wächst abschnittsweise, von Hash zu Hash.
     tap(&mut app, KeyCode::Digit3);
     frames(&mut app, 300);
+    assert_eq!(clock(&app).scale, TimeScale::X20);
     let text = std::fs::read_to_string(&path).unwrap();
     let (report, _) = replayed(&mut app, &args, &path);
     assert_eq!(report.divergence, None);
