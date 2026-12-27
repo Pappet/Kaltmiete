@@ -1,0 +1,549 @@
+use super::super::tests::{START, registry, stand_in, with_player};
+use super::super::{PlayerEventKind, place_of};
+use super::*;
+use crate::ai::{DecisionLog, PlaceIndex};
+use crate::day_plan::DayPlanTracker;
+use crate::execution::TaskEventKind;
+use crate::goods::{Items, unpaid_without_task};
+use crate::household::HouseholdChores;
+use crate::objects::{ActiveInteraction, InteractionError, ObjectState};
+use crate::population::object_id;
+use crate::scheduler::AgentRng;
+use city_content::{PlayerStartDef, Registry};
+use city_core::{Intent, Money, PlaceId, TimeScale, Vec3};
+use std::collections::BTreeMap;
+
+const NOON: SimTime = SimTime::at(1, 12, 0);
+
+fn send(sim: &mut SimWorld, intent: Intent) {
+    sim.push_intent(sim.now(), intent).unwrap();
+}
+
+fn switch(sim: &mut SimWorld, on: bool) {
+    send(sim, Intent::SetAutopilot(on));
+}
+
+fn choose(object: &str, interaction: &str) -> Intent {
+    Intent::ChooseInteraction {
+        object: object_id("mini", object),
+        interaction: interaction.into(),
+    }
+}
+
+fn place(sim: &SimWorld, key: &str) -> PlaceId {
+    sim.world().resource::<PlaceIndex>().place_id(key).unwrap()
+}
+
+/// Entscheidungen des Spielers im Protokoll.
+fn decisions(sim: &SimWorld, player: Entity) -> Vec<crate::ai::Decision> {
+    let log = sim.world().get::<DecisionLog>(player).unwrap();
+    log.entries.iter().cloned().collect()
+}
+
+fn kinds(sim: &mut SimWorld) -> Vec<PlayerEventKind> {
+    let events = sim.drain_player_events();
+    events.into_iter().map(|e| e.kind).collect()
+}
+
+/// Dienstagmittag, von Hand, mit Protokoll der Aktionswahl.
+fn at_noon() -> (SimWorld, AgentId, Entity) {
+    let (mut sim, player) = with_player(&registry(), &START);
+    sim.set_decision_logging(true);
+    sim.run_until(NOON, true);
+    let id = sim.player().unwrap();
+    (sim, id, player)
+}
+
+/// Dasselbe, seit einem Tick im Autopilot.
+fn engaged_at_noon() -> (SimWorld, AgentId, Entity) {
+    let (mut sim, id, player) = at_noon();
+    switch(&mut sim, true);
+    sim.step();
+    assert_eq!(sim.autopilot_since(), Some(NOON));
+    (sim, id, player)
+}
+
+/// Steht der Spieler still und wählt nicht? Prüft drei Stunden lang.
+fn assert_idle(sim: &mut SimWorld, player: Entity) {
+    let before = decisions(sim, player).len();
+    sim.drain_task_events();
+    sim.run_until(sim.now() + 3 * SimTime::TICKS_PER_HOUR, true);
+    assert_eq!(decisions(sim, player).len(), before);
+    assert!(sim.world().get::<CurrentTask>(player).is_none());
+    assert!(sim.world().get::<DayPlans>(player).is_none());
+    let id = sim.player().unwrap();
+    assert!(sim.drain_task_events().iter().all(|e| e.agent != id));
+}
+
+/// Ohne Autopilot wählt der Spieler vier Tage lang nichts, auch hungrig.
+#[test]
+fn ohne_autopilot_waehlt_er_nichts() {
+    let (mut sim, player) = with_player(&registry(), &START);
+    sim.set_decision_logging(true);
+    let id = sim.player().unwrap();
+    for hour in 1..=4 * 24 {
+        sim.run_until(SimTime(hour * SimTime::TICKS_PER_HOUR), true);
+        assert!(sim.drain_task_events().iter().all(|e| e.agent != id));
+    }
+    assert!(decisions(&sim, player).is_empty());
+    assert_eq!(sim.autopilot_since(), None);
+}
+
+/// `[Pose, an]`: Die Pose gibt noch den Ort, dann gilt sie nicht mehr, und er
+/// entscheidet im selben Tick nach dem Plan eines Arbeitslosen. `[an, Pose]`: aus,
+/// an der neuen Stelle, und niemand wählt mehr für ihn.
+#[test]
+fn einschalten_und_ausschalten() {
+    let (mut sim, id, player) = at_noon();
+    stand_in(&mut sim, "kiosk_shop");
+    switch(&mut sim, true);
+    sim.step();
+    assert!(sim.autopilot());
+    assert_eq!(sim.autopilot_since(), Some(NOON));
+    assert_eq!(sim.inputs().player_pose, None);
+    let world = sim.world();
+    assert_eq!(world.get::<PlayerActivity>(player).unwrap().pose, None);
+    assert_eq!(place_of(world, player), Some(place(&sim, "kiosk_shop")));
+    let first = decisions(&sim, player);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].at, NOON);
+
+    // Derselbe Plan wie bei einem echten Arbeitslosen mit dieser ID, für heute und,
+    // weil 04:00 vorbei ist, für morgen.
+    let reg = registry();
+    let mut other = SimWorld::new(1, &reg);
+    other.run_until(NOON, true);
+    let twin = other.spawn_agent_with_role(id, AUTOPILOT_ROLE, None);
+    let twin = other.world().get::<DayPlans>(twin.unwrap());
+    let plans = sim.world().get::<DayPlans>(player);
+    assert_eq!(plans, twin);
+    assert!(plans.unwrap().for_day(2).is_some());
+
+    // Die Rolle selbst hat er nicht.
+    assert!(sim.world().get::<Role>(player).is_none());
+
+    sim.run_until(NOON + 5, true);
+    switch(&mut sim, true);
+    stand_in(&mut sim, "main_street");
+    sim.step();
+    assert!(!sim.autopilot());
+    assert_eq!(sim.autopilot_since(), None);
+    let street = place(&sim, "main_street");
+    assert_eq!(place_of(sim.world(), player), Some(street));
+    assert_idle(&mut sim, player);
+    assert_eq!(place_of(sim.world(), player), Some(street));
+}
+
+/// Schon eine unveränderte Pose schaltet aus, ebenso Wahl, Abbruch, Abschluss und der
+/// Schalter. Die Wahl gilt gleich.
+#[test]
+fn jede_steuerung_schaltet_aus() {
+    let done = Intent::CompleteInteraction {
+        quality: 1.0,
+        elapsed: 1,
+    };
+    for intent in [
+        Intent::SetAutopilot(false),
+        Intent::AbortInteraction,
+        done,
+        choose("a_flat_2_bed", "bed.sleep"),
+    ] {
+        let (mut sim, _, player) = engaged_at_noon();
+        let chose = matches!(intent, Intent::ChooseInteraction { .. });
+        send(&mut sim, intent);
+        sim.step();
+        assert_eq!(sim.autopilot_since(), None);
+        assert!(sim.world().get::<DayPlans>(player).is_none());
+        if chose {
+            assert!(matches!(
+                kinds(&mut sim)[..],
+                [PlayerEventKind::Started { .. }]
+            ));
+        } else {
+            assert!(kinds(&mut sim).is_empty());
+            assert_idle(&mut sim, player);
+        }
+    }
+}
+
+/// `[Wahl, an]`: Der Autopilot steuert, die Wahl bekommt trotzdem ihre Antwort;
+/// Abbruch und Abschluss verfallen. Bei aus- und bei schon eingeschaltetem Autopilot.
+#[test]
+fn eingaben_vor_dem_einschalten() {
+    for running in [false, true] {
+        let (mut sim, id, _) = if running {
+            engaged_at_noon()
+        } else {
+            at_noon()
+        };
+        let before = sim.autopilot_since();
+        send(&mut sim, choose("a_flat_2_bed", "bed.sleep"));
+        switch(&mut sim, true);
+        sim.step();
+        assert_eq!(
+            kinds(&mut sim),
+            [PlayerEventKind::Rejected(InteractionError::AgentBusy(id))]
+        );
+        assert!(sim.inputs().pending_choices.is_empty());
+        send(&mut sim, Intent::AbortInteraction);
+        send(
+            &mut sim,
+            Intent::CompleteInteraction {
+                quality: 1.0,
+                elapsed: 1,
+            },
+        );
+        switch(&mut sim, true);
+        sim.step();
+        assert!(kinds(&mut sim).is_empty());
+        assert!(sim.inputs().pending_choices.is_empty());
+        assert_eq!(sim.autopilot_since(), before.or(Some(NOON)));
+    }
+}
+
+/// Umsehen im Beobachter, Tempo, Meldung und Postfach lassen ihn weitermachen; die
+/// Meldung wird beantwortet.
+#[test]
+fn was_den_autopilot_nicht_stoert() {
+    let (mut sim, _, _) = engaged_at_noon();
+    let object = object_id("mini", "a_flat_2_radiator");
+    for intent in [
+        Intent::SetFocus {
+            position: Vec3::ZERO,
+        },
+        Intent::SetTimeScale(TimeScale::X5),
+        Intent::MarkMessagesRead { up_to: 1 },
+        Intent::ReportDefect { object },
+    ] {
+        send(&mut sim, intent);
+    }
+    sim.step();
+    assert_eq!(sim.autopilot_since(), Some(NOON));
+    let refused = super::super::ReportError::NoDefect;
+    assert_eq!(kinds(&mut sim), [PlayerEventKind::ReportRejected(refused)]);
+}
+
+/// Rechnet, bis der Spieler unterwegs ist.
+fn until_travelling(sim: &mut SimWorld, player: Entity) -> CurrentTask {
+    let limit = sim.now() + SimTime::TICKS_PER_DAY;
+    loop {
+        let task = sim.world().get::<CurrentTask>(player);
+        if let Some(task) = task.filter(|t| t.is_travelling()) {
+            return task.clone();
+        }
+        assert!(sim.now() < limit, "nie unterwegs");
+        sim.step();
+    }
+}
+
+/// `[Pose, an]` in jedem Tick einer Reise: Die Pose holt ihn nicht zurück, er kommt an.
+#[test]
+fn pose_haelt_die_reise_nicht_fest() {
+    let (mut sim, id, player) = engaged_at_noon();
+    let started = until_travelling(&mut sim, player).started_at;
+    let from = place_of(sim.world(), player).unwrap();
+    let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+    sim.drain_task_events();
+    loop {
+        // Eine Pose im Zimmer, auch wenn er längst weiter ist.
+        stand_in(&mut sim, "a_flat_2_room");
+        switch(&mut sim, true);
+        sim.step();
+        assert_eq!(sim.inputs().player_pose, None);
+        assert_eq!(sim.autopilot_since(), Some(NOON));
+        let task = sim.world().get::<CurrentTask>(player);
+        if task.is_none_or(|t| !t.is_travelling()) {
+            break;
+        }
+        assert!(sim.now() < limit, "hängt fest");
+    }
+    assert_ne!(place_of(sim.world(), player), Some(from));
+    let events = sim.drain_task_events();
+    let arrived = |e: &crate::execution::TaskEvent| {
+        e.agent == id && matches!(e.kind, TaskEventKind::Arrived { .. })
+    };
+    assert!(
+        events.iter().any(arrived),
+        "Reise seit {started}: {events:?}"
+    );
+}
+
+/// Zwischenstand: Einschalten bricht ab, was er von Hand begonnen hat, mit Antwort,
+/// und er entscheidet im nächsten Tick.
+#[test]
+fn einschalten_bricht_die_interaktion_ab() {
+    let (mut sim, _, player) = at_noon();
+    send(&mut sim, choose("a_flat_2_bed", "bed.sleep"));
+    sim.run_until(NOON + 100, true);
+    assert!(sim.world().get::<ActiveInteraction>(player).is_some());
+    sim.drain_player_events();
+    switch(&mut sim, true);
+    sim.step();
+    assert!(sim.world().get::<ActiveInteraction>(player).is_none());
+    assert_eq!(
+        kinds(&mut sim),
+        [PlayerEventKind::Aborted(AbortReason::PlayerAborted)]
+    );
+    let bed = object_id("mini", "a_flat_2_bed");
+    let bed = sim.world().resource::<crate::objects::ObjectIndex>().0[&bed];
+    let bed = sim.world().get::<ObjectState>(bed).unwrap();
+    assert!(bed.occupied_slots.is_empty());
+    assert!(decisions(&sim, player).is_empty());
+    sim.step();
+    assert_eq!(decisions(&sim, player)[0].at, NOON + 101);
+}
+
+/// Getragene unbezahlte Ware geht beim Einschalten genau einmal zurück.
+#[test]
+fn einschalten_gibt_ware_zurueck() {
+    let (mut sim, id, _) = at_noon();
+    stand_in(&mut sim, "kiosk_shop");
+    let mut got = Vec::new();
+    for _ in 0..200 {
+        send(&mut sim, choose("kiosk_display_1", "goods.take_snack"));
+        sim.run_until(sim.now() + 100, true);
+        got = kinds(&mut sim);
+        if got.contains(&PlayerEventKind::Finished) {
+            break;
+        }
+    }
+    assert!(got.contains(&PlayerEventKind::Finished), "{got:?}");
+    switch(&mut sim, true);
+    sim.step();
+    let reason = AbortReason::PlayerAborted;
+    let back = PlayerEventKind::GoodsReturned {
+        good: "snack".into(),
+        qty: 1,
+        reason,
+    };
+    assert_eq!(kinds(&mut sim), [back]);
+    let items = sim.world().resource::<Items>();
+    assert_eq!(items.carried_by(id).count(), 0);
+    assert_eq!(items.conservation_gap("snack"), 0);
+}
+
+/// Zwischenstand: Ausschalten bricht ab, was der Autopilot tut. Antworten bekommt der
+/// Spieler darauf nicht, er hat es nicht gewählt.
+#[test]
+fn ausschalten_bricht_den_task_ab() {
+    let (mut sim, id, player) = engaged_at_noon();
+    until_travelling(&mut sim, player);
+    let at = place_of(sim.world(), player);
+    sim.drain_task_events();
+    sim.drain_player_events();
+    switch(&mut sim, false);
+    sim.step();
+    assert!(sim.world().get::<CurrentTask>(player).is_none());
+    assert_eq!(place_of(sim.world(), player), at);
+    let events = sim.drain_task_events();
+    let mine: Vec<_> = events.into_iter().filter(|e| e.agent == id).collect();
+    assert!(matches!(
+        mine[..],
+        [crate::execution::TaskEvent {
+            kind: TaskEventKind::Aborted(AbortReason::PlayerAborted),
+            ..
+        }]
+    ));
+    assert!(kinds(&mut sim).is_empty());
+    assert!(
+        sim.world()
+            .get::<crate::tasks::TaskPenalties>(player)
+            .is_none()
+    );
+    assert_idle(&mut sim, player);
+}
+
+/// Alle 37 Minuten umgeschaltet: Geld und Ware bleiben erhalten, und mit
+/// Ereignissprung kommt dasselbe heraus.
+#[test]
+fn oft_umschalten() {
+    let run = |fast: bool, days: u64| {
+        let (mut sim, _) = with_player(&registry(), &START);
+        let mut at = SimTime::at(0, 3, 0);
+        let mut on = false;
+        while at < SimTime::at(days, 3, 0) {
+            sim.run_until(at, fast);
+            on = !on;
+            switch(&mut sim, on);
+            at = at + (37 * SimTime::TICKS_PER_MINUTE + 11);
+        }
+        sim.run_until(at, fast);
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+        assert_eq!(unpaid_without_task(sim.world()), 0);
+        for good in registry().goods.keys() {
+            let gap = sim.world().resource::<Items>().conservation_gap(good);
+            assert_eq!(gap, 0, "{good}");
+        }
+        sim.state_hash()
+    };
+    assert_eq!(run(true, 1), run(false, 1));
+    run(true, 3);
+}
+
+/// Der Ereignissprung rechnet den Tick, in dem umgeschaltet wird, auch wenn der Wunsch
+/// vor dem Spieler da war, und das Planfenster um 04:00.
+#[test]
+fn ereignissprung_verpasst_nichts() {
+    let reg = registry();
+    let run = |fast: bool| {
+        let mut sim = SimWorld::new(1, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        switch(&mut sim, true);
+        // Der Wunsch wartet, bis es einen Spieler gibt.
+        let moves_in = SimTime::at(0, 22, 3) + 7;
+        sim.run_until(moves_in, fast);
+        assert!(sim.inputs().autopilot && !sim.autopilot());
+        sim.spawn_player(&reg, "mini", &START).unwrap();
+        assert!(sim.autopilot());
+        assert_eq!(sim.next_event_tick(moves_in), moves_in);
+        sim.run_until(SimTime::at(1, 5, 0), fast);
+        assert_eq!(sim.autopilot_since(), Some(moves_in));
+        let (_, player) = living(sim.world()).unwrap();
+        let plans = sim.world().get::<DayPlans>(player).unwrap();
+        assert!(plans.for_day(2).is_some(), "Planfenster verpasst");
+        sim.state_hash()
+    };
+    assert_eq!(run(true), run(false));
+
+    // Nur der Autopilot hat einen Plan, kein Agent eine Rolle.
+    let mut sim = SimWorld::new(1, &reg);
+    let entity = sim.spawn_agent(AgentId(3));
+    sim.world_mut().entity_mut(entity).insert(PlayerControlled);
+    sim.world_mut().insert_resource(Player {
+        id: AgentId(3),
+        entity,
+        boxes: Vec::new(),
+    });
+    assert_eq!(sim.world().resource::<DayPlanTracker>().role_agents, 0);
+    switch(&mut sim, true);
+    sim.step();
+    sim.run_until(SimTime::at(0, 4, 1), true);
+    let plans = sim.world().get::<DayPlans>(entity).unwrap();
+    assert!(plans.for_day(1).is_some());
+}
+
+/// Der Stand steht im Hash, aber nur, wenn es ihn gibt.
+#[test]
+fn hash_nur_mit_autopilot() {
+    let (mut sim, player) = with_player(&registry(), &START);
+    let plain = sim.state_hash();
+    let mut hashes = vec![plain];
+    for ticks in [0, 1] {
+        let since = SimTime(ticks);
+        let mut entity = sim.world_mut().entity_mut(player);
+        entity.insert(Autopilot { since });
+        hashes.push(sim.state_hash());
+    }
+    sim.world_mut().entity_mut(player).remove::<Autopilot>();
+    assert_eq!(sim.state_hash(), plain);
+    hashes.sort_unstable();
+    hashes.dedup();
+    assert_eq!(hashes.len(), 3);
+}
+
+/// Nach einer Räumung bleibt der Wunsch stehen und bewirkt nichts.
+#[test]
+fn raeumung_im_autopilot() {
+    let (mut sim, id, _) = engaged_at_noon();
+    assert!(sim.despawn_agent(id));
+    assert!(sim.inputs().autopilot);
+    assert!(!sim.autopilot() && !switch_pending(sim.world()));
+    assert_eq!(sim.autopilot_since(), None);
+    sim.run_until(NOON + SimTime::TICKS_PER_HOUR, true);
+    switch(&mut sim, false);
+    sim.run_until(NOON + 2 * SimTime::TICKS_PER_HOUR, true);
+    assert!(!sim.inputs().autopilot);
+}
+
+/// Nach dieser Rolle plant der Autopilot. Bekäme sie Schichten, Arbeitsort oder
+/// Pflichten, ginge er ohne Stelle zur Arbeit.
+#[test]
+fn rolle_im_ausgelieferten_content() {
+    let reg = registry();
+    let role = reg.roles.get(AUTOPILOT_ROLE).expect("Rolle fehlt");
+    assert!(role.shifts.is_empty());
+    assert!(role.duty_tags.is_empty());
+    assert_eq!(
+        (&role.workplace_kind, &role.workplace_place),
+        (&None, &None)
+    );
+}
+
+/// Ort und Stand des Zufalls jedes Agenten.
+fn everyone(sim: &SimWorld) -> BTreeMap<AgentId, (Option<PlaceId>, u128)> {
+    let world = sim.world();
+    let state = |(&id, &entity): (&AgentId, &Entity)| {
+        let rng = &world.get::<AgentRng>(entity).unwrap().0;
+        (id, (place_of(world, entity), rng.get_word_pos()))
+    };
+    world.resource::<AgentIndex>().0.iter().map(state).collect()
+}
+
+/// Macht aus dem Spieler einen echten Arbeitslosen.
+fn become_resident(sim: &mut SimWorld, player: Entity) {
+    let world = sim.world_mut();
+    world.remove_resource::<Player>();
+    let mut entity = world.entity_mut(player);
+    entity.remove::<(PlayerControlled, PlayerActivity, Autopilot)>();
+    entity.insert(Role {
+        role_id: AUTOPILOT_ROLE.into(),
+        workplace: None,
+    });
+    world.resource_mut::<DayPlanTracker>().role_agents += 1;
+}
+
+/// Der Autopilot entscheidet wie ein echter Arbeitsloser mit gleichem Zustand und
+/// Zufall: zwei Tage lang dieselben Entscheidungen, Task-Ereignisse, Orte und Züge,
+/// auch bei allen Nachbarn. Der Vorrat reicht, damit keiner eine Haushaltsaufgabe
+/// bekommt; der Haushalt kommt erst mit dem nächsten Schritt dazu.
+fn zwilling(reg: &Registry, start: SimTime) -> usize {
+    let full = PlayerStartDef {
+        balance: None,
+        pantry: Some(20),
+    };
+    let mut twins = [false, true].map(|resident| {
+        let (mut sim, player) = with_player(reg, &full);
+        sim.set_decision_logging(true);
+        sim.run_until(start, true);
+        sim.drain_task_events();
+        sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
+        engage(sim.world_mut());
+        if resident {
+            become_resident(&mut sim, player);
+        }
+        (sim, player)
+    });
+    let household = twins[0].0.player_household().unwrap();
+    let mut chosen = 0;
+    let mut last = None;
+    while twins[0].0.now() < start + 2 * SimTime::TICKS_PER_DAY {
+        let [a, b] = twins.each_mut().map(|(sim, player)| {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            let chores = sim.world().resource::<HouseholdChores>();
+            assert!(chores.active(household).is_none(), "Haushaltsaufgabe");
+            (
+                decisions(sim, *player),
+                sim.drain_task_events(),
+                everyone(sim),
+            )
+        });
+        let now = twins[0].0.now();
+        assert_eq!(a.0, b.0, "Entscheidungen bis {now}");
+        assert_eq!(a.1, b.1, "Task-Ereignisse bis {now}");
+        assert_eq!(a.2, b.2, "Orte und Zufall bis {now}");
+        let new = a.0.iter().filter(|d| Some(d.at) > last);
+        chosen += new.filter(|d| d.chosen.is_some()).count();
+        last = a.0.last().map(|d| d.at).or(last);
+    }
+    assert!(twins[0].0.autopilot_since().is_some());
+    chosen
+}
+
+#[test]
+fn entscheidet_wie_ein_arbeitsloser() {
+    let reg = registry();
+    for start in [SimTime::at(0, 0, 0), SimTime::at(0, 13, 7)] {
+        let chosen = zwilling(&reg, start);
+        assert!(chosen >= 20, "nur {chosen} gewählte Tasks seit {start}");
+    }
+}

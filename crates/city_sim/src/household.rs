@@ -17,8 +17,7 @@ use crate::ai::{Personality, PlaceIndex};
 use crate::business::{BusinessRules, CustomerHoursView};
 use crate::components::PlayerControlled;
 use crate::day_plan::{
-    BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, Role, RoleCatalog,
-    generate_day_plan,
+    BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, generate_day_plan,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
@@ -26,6 +25,7 @@ use crate::execution::{CurrentTask, schedule_wake};
 use crate::goods::{CreateReason, GoodsPlan, ItemChange};
 use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
 use crate::objects::{ActiveInteraction, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject};
+use crate::player::autopilot::plan_role;
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::{Clock, WorldSeed};
@@ -826,7 +826,6 @@ fn first_window_day(
 ) -> Option<u32> {
     let seed = world.resource::<WorldSeed>().0;
     let index = &world.resource::<AgentIndex>().0;
-    let roles = &world.resource::<RoleCatalog>().roles;
     let bal = &world.resource::<ChoreRules>().balance;
     let mut ordered = members.to_vec();
     ordered.sort_unstable();
@@ -834,8 +833,7 @@ fn first_window_day(
         .into_iter()
         .filter_map(|agent| {
             let entity = *index.get(&agent)?;
-            let role = world.get::<Role>(entity)?;
-            Some((agent, roles.get(&role.role_id)?))
+            Some((agent, plan_role(world, entity)?))
         })
         .collect();
     offsets.into_iter().find(|&d| {
@@ -1209,7 +1207,6 @@ fn member_availability(
     excluded: &BTreeSet<AgentId>,
 ) -> Vec<MemberAvailability> {
     let index = &world.resource::<AgentIndex>().0;
-    let roles = &world.resource::<RoleCatalog>().roles;
     let after_shift = world.resource::<ChoreRules>().balance.after_shift_minutes;
     let weekday = SimTime::at(day, 0, 0).weekday();
     let cut = [Segment::new(from_minute, MINUTES_PER_DAY)];
@@ -1223,10 +1220,8 @@ fn member_availability(
                 &availability(plan, &kind.allowed_in, windows, after_shift),
                 &cut,
             );
-            let shift_today = world
-                .get::<Role>(entity)
-                .and_then(|r| roles.get(&r.role_id))
-                .is_some_and(|def| def.shift_for(weekday).is_some());
+            let shift_today =
+                plan_role(world, entity).is_some_and(|def| def.shift_for(weekday).is_some());
             let c = world
                 .get::<Personality>(entity)
                 .map_or(0.0, |p| p.conscientiousness);

@@ -6,8 +6,8 @@ use crate::body::{Body, hash_body};
 use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
-    DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
-    generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
+    DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, generate_day_plans_system,
+    next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng, object_rng};
 use crate::economy::{
@@ -29,6 +29,7 @@ use crate::objects::{
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
+use crate::player::autopilot::Autopilot;
 use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
 };
@@ -218,9 +219,16 @@ impl SimWorld {
         );
         // Die LOD-Zuweisung liest nur Intents und den Zustand am Tickbeginn
         // (Issue #120); ein Ortswechsel in der Ausführung wirkt im nächsten
-        // Tick. Davor folgt der Ort des Spielers seiner Pose (Notiz 0050).
+        // Tick. Davor schaltet der Autopilot um, und der Ort des Spielers folgt
+        // seiner Pose (Notizen 0050, 0058).
         schedule.add_systems(
-            (apply_intents, crate::player::follow_pose, assign_lod)
+            (
+                apply_intents,
+                crate::player::autopilot::release,
+                crate::player::follow_pose,
+                crate::player::autopilot::engage,
+                assign_lod,
+            )
                 .chain()
                 .in_set(SimSet::Intents),
         );
@@ -390,14 +398,7 @@ impl SimWorld {
 
         let now = self.now();
         let seed = self.world.resource::<WorldSeed>().0;
-        // Der Plan für heute entsteht sofort. Ist der 04:00-Slot des Agenten
-        // heute schon vorbei, auch der für morgen (sonst erzeugt ihn der Slot).
-        let today = now.day();
-        let mut plans = DayPlans::default();
-        plans.insert(generate_day_plan(seed, id, today, &role_def));
-        if now > day_plan_generation_tick(today, id) {
-            plans.insert(generate_day_plan(seed, id, today + 1, &role_def));
-        }
+        let plans = DayPlans::from_now(seed, id, now, &role_def);
 
         let entity = self.spawn_agent(id);
         let role = Role { role_id, workplace };
@@ -1273,13 +1274,14 @@ impl SimWorld {
     }
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
-    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann oder der Spieler
-    /// ansteht oder unbezahlte Ware trägt.
+    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann, der Spieler
+    /// ansteht oder unbezahlte Ware trägt oder der Autopilot umschaltet.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
         if self.world.resource::<FullCount>().0 > 0
             || lod0_active(&self.world)
             || crate::player::is_shopping(&self.world)
+            || crate::player::autopilot::switch_pending(&self.world)
         {
             return now;
         }
@@ -1292,8 +1294,9 @@ impl SimWorld {
         let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
-        let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
-            .then(|| next_day_plan_window_tick(now));
+        let plans = self.world.resource::<DayPlanTracker>().role_agents > 0
+            || crate::player::autopilot::since(&self.world).is_some();
+        let plan_window = plans.then(|| next_day_plan_window_tick(now));
         // Ladenschluss und Bau von morgen (Issue #51), aus dem gepflegten
         // Fahrplan statt über alle Betriebe (Issue #100). Steht ein Fenster
         // in `Closing`, liegt der Eintrag nicht nach `now`: Dann gilt `now`.
@@ -1461,6 +1464,7 @@ impl SimWorld {
                 Has<PlayerControlled>,
                 Option<&crate::player::PlayerActivity>,
                 Option<&crate::ai::VisitedPlaces>,
+                Option<&Autopilot>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1476,7 +1480,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player, activity, visited),
+            (inbox, interrupted, body, is_player, activity, visited, autopilot),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1575,6 +1579,9 @@ impl SimWorld {
             // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
             hash_body(&mut h, body.filter(|_| !mask_lod0));
             crate::player::hash_marker(&mut h, is_player);
+            if let Some(autopilot) = autopilot {
+                autopilot.hash_into(&mut h);
+            }
             if let Some(activity) = activity {
                 activity.hash_into(&mut h);
             }

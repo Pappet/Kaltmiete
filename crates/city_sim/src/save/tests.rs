@@ -13,6 +13,7 @@ use crate::goods::{
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::player::PlayerEventKind;
+use crate::player::autopilot::Autopilot;
 use crate::population::object_id;
 use crate::reservations::ReservationKey;
 use crate::tasks::Binding;
@@ -198,6 +199,9 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     let second = member(sim, "b_flat_5", 1);
     start_round(sim, second);
     assert_eq!(sim.player_unread(), 1, "das Postfach ist nicht leer");
+    // Ohne eigenen Tick, damit alles andere bleibt, wie es ist.
+    sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
+    crate::player::autopilot::engage(sim.world_mut());
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -322,7 +326,7 @@ fn same_components(a: &World, b: &World) {
     let agent = |world: &World, entity: Entity| {
         let components = all!(world, entity:
             Agent, Needs, SimLod, WakeStats, Personality, PlayerControlled,
-            crate::player::PlayerActivity, Role, DayPlans,
+            crate::player::PlayerActivity, Autopilot, Role, DayPlans,
             Location, KnownPlaces, VisitedPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
             TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
             CarryCapacity,
@@ -1775,11 +1779,32 @@ fn state_without_visits_loads_them_empty() {
     let agents = sim.world().resource::<AgentIndex>().0.len();
     // MessagePack: Schlüssel samt leerem Wert fort, je Agent ein Feld weniger.
     let (old, fields) = replace_bytes(&bytes(&sim), b"\xa7visited\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x19\xa2id", b"\xde\x00\x18\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1a\xa2id", b"\xde\x00\x19\xa2id");
     assert_eq!((fields, headers), (agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
+    assert!(bytes(&loaded) == bytes(&sim));
+    runs_on(&loaded, &registry);
+}
+
+/// Ein Stand von vor dem Autopilot kennt weder den Wunsch noch den Stand. Er lädt mit
+/// ausgeschaltetem Autopilot.
+#[test]
+fn state_without_autopilot_loads() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    let agents = sim.world().resource::<AgentIndex>().0.len();
+    // Wie oben, dazu ein Feld weniger in den Eingaben.
+    let (old, wish) = replace_bytes(&bytes(&sim), b"\xa9autopilot\xc2", b"");
+    let (old, inputs) = replace_bytes(&old, b"\x86\xaatime_scale", b"\x85\xaatime_scale");
+    let (old, fields) = replace_bytes(&old, b"\xa9autopilot\xc0", b"");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1a\xa2id", b"\xde\x00\x19\xa2id");
+    assert_eq!((wish, inputs, fields, headers), (1, 1, agents, agents));
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    assert!(!loaded.autopilot() && loaded.autopilot_since().is_none());
     assert!(bytes(&loaded) == bytes(&sim));
     runs_on(&loaded, &registry);
 }

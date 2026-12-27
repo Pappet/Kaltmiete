@@ -210,6 +210,15 @@ fn check(
     object: ObjectId,
     interaction: &str,
 ) -> Result<TaskChoice, InteractionError> {
+    let busy = || {
+        let id = world.get::<Agent>(player).map(|a| a.id);
+        id.map_or(InteractionError::AgentNotFound, InteractionError::AgentBusy)
+    };
+    // Im Autopilot wählt er nicht selbst. Eine Wahl schaltet ihn aus, hier kommt sie
+    // nur an, wenn im selben Tick wieder eingeschaltet wurde.
+    if !by_hand(world, player) {
+        return Err(busy());
+    }
     let index = &world.resource::<ObjectIndex>().0;
     let &object_entity = index.get(&object).ok_or(InteractionError::ObjectNotFound)?;
     let place = world
@@ -222,8 +231,7 @@ fn check(
     }
     // Auch in der Schlange ist er beschäftigt.
     if world.get::<CurrentTask>(player).is_some() {
-        let id = world.get::<Agent>(player).map(|a| a.id);
-        return Err(id.map_or(InteractionError::AgentNotFound, InteractionError::AgentBusy));
+        return Err(busy());
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     let access = AccessContext {
@@ -258,7 +266,8 @@ fn check(
 }
 
 /// Der Spieler ist am Zug: Wer den Raum verlassen hat, bricht ab, danach folgen
-/// Wahl, Abbruch und Meldungen in der Reihenfolge des Eingangs.
+/// Wahl, Abbruch und Meldungen in der Reihenfolge des Eingangs. Im Autopilot bleiben
+/// davon nur Meldungen und die Absage an eine Wahl.
 ///
 /// Läuft nach `advance_interactions` und vor `settle_queues`. Ohne Spieler
 /// passiert nichts, und die Eingaben bleiben liegen.
@@ -267,9 +276,9 @@ pub(crate) fn act(world: &mut World) {
     let Some((player, id)) = query.iter(world).next().map(|(e, a)| (e, a.id)) else {
         return;
     };
-    let left = world
-        .get::<CurrentTask>(player)
-        .is_some_and(|task| place_of(world, player) != Some(task.place));
+    let by_hand = by_hand(world, player);
+    let task = world.get::<CurrentTask>(player).filter(|_| by_hand);
+    let left = task.is_some_and(|task| place_of(world, player) != Some(task.place));
     if left {
         abort(world, id, player, AbortReason::PlayerAborted);
     }
@@ -282,6 +291,7 @@ pub(crate) fn act(world: &mut World) {
     }
     for command in commands {
         match command {
+            PlayerCommand::Abort | PlayerCommand::Complete { .. } if !by_hand => {}
             PlayerCommand::Abort => {
                 abort(world, id, player, AbortReason::PlayerAborted);
                 // Auch ohne laufenden Task: Was er trägt, geht zurück.
@@ -297,7 +307,9 @@ pub(crate) fn act(world: &mut World) {
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
         }
     }
-    shop::enforce(world, id, player);
+    if by_hand {
+        shop::enforce(world, id, player);
+    }
 }
 
 pub(super) fn abort(world: &mut World, id: AgentId, player: Entity, reason: AbortReason) {
