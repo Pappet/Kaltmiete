@@ -144,18 +144,27 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
 }
 
 /// Figuren nach `--assets`; `None` mit `--kapseln` und wenn es keine einzige gibt.
-/// Was fehlt, steht auf stderr. In einer Messung sagt es schon der Elternprozess.
+/// Was fehlt, steht auf stderr, denn das Log von Bevy gibt es hier noch nicht.
 fn read_figures(args: &Args) -> Option<FigureSet> {
+    let (set, notes) = figures_and_notes(args);
+    for line in notes {
+        eprintln!("{line}");
+    }
+    set
+}
+
+/// Die Figuren und was der Start dazu meldet. Die Szenen einer Messung melden nichts, das
+/// tut schon der Elternprozess.
+fn figures_and_notes(args: &Args) -> (Option<FigureSet>, Vec<String>) {
     if args.capsules {
-        return None;
+        return (None, Vec::new());
     }
     let assets = data_dir(&args.assets, "assets");
-    let measuring = args.measure.as_ref().is_some_and(|m| m.scene.is_some());
-    let set = match measuring {
-        true => FigureSet::load_quiet(&assets),
-        false => FigureSet::load(&assets),
-    };
-    (set.count().0 > 0).then_some(set)
+    let (set, mut notes) = FigureSet::load(&assets);
+    if args.measure.as_ref().is_some_and(|m| m.scene.is_some()) {
+        notes.clear();
+    }
+    ((set.count().0 > 0).then_some(set), notes)
 }
 
 /// Szenario nach `--scenario`, sonst `mini` mit Seed 1. Sein Feld `player` sagt danach, ob

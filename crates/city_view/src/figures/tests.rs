@@ -270,9 +270,15 @@ impl Assets {
 
     /// Was der Start mit diesem Ordner und den Optionen `more` zeigt.
     fn start(&self, more: &[&str]) -> Option<Vec<&'static str>> {
+        self.start_with_notes(more).0
+    }
+
+    /// Dazu, was er meldet.
+    fn start_with_notes(&self, more: &[&str]) -> (Option<Vec<&'static str>>, Vec<String>) {
         let list = [&["--assets", self.0.to_str().unwrap()], more].concat();
         let args = args::parse(list.into_iter().map(str::to_owned)).unwrap();
-        crate::read_figures(&args).map(|set| shown(&set))
+        let (set, notes) = crate::figures_and_notes(&args);
+        (set.map(|set| shown(&set)), notes)
     }
 }
 
@@ -306,6 +312,33 @@ fn option_waehlt_die_figuren() {
     let scene = [&scene[..], &["--messdatei", "x"]].concat();
     assert_eq!(dir.start(&scene), worker);
     assert_eq!(dir.start(&[&scene[..], &["--kapseln"]].concat()), None);
+}
+
+/// Fehlt etwas, nennt der Start genau einmal den Befehl zum Bauen. Bei `--messen` tut das der
+/// Elternprozess vor der ersten Szene, die Szenen schweigen.
+#[test]
+fn hinweis_einmal_auch_beim_messen() {
+    let key = crate::measure::SCENES[0].key;
+    let whole = ["--messen", "5"];
+    let scene = ["--messen", "5", "--messszene", key, "--messdatei", "x"];
+    let half = [
+        ("man_clips", clips().bytes()),
+        ("man_worker", figure().bytes()),
+    ];
+    for (test, files) in [("stumm-ohne", None), ("stumm-halb", Some(&half[..]))] {
+        let dir = Assets::new(test, files);
+        for (options, want) in [(&[][..], 1), (&whole, 1), (&scene, 0)] {
+            let (_, notes) = dir.start_with_notes(options);
+            let builds = notes
+                .join("\n")
+                .matches("./scripts/build-figures.sh")
+                .count();
+            assert_eq!(builds, want, "{test} {options:?}: {notes:?}");
+            assert_eq!(notes.is_empty(), want == 0, "{test} {options:?}");
+            let capsules = [options, &["--kapseln"]].concat();
+            assert_eq!(dir.start_with_notes(&capsules), (None, Vec::new()));
+        }
+    }
 }
 
 /// Ohne eine einzige Figur bekommt die App keinen leeren Satz: Schon eine Ressource mehr

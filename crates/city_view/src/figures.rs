@@ -2,8 +2,9 @@
 //!
 //! Je Geschlecht gibt es mehrere Outfits ([`OUTFITS`]) und eine Datei mit den Clips.
 //! [`FigureSet::load`] liest alle beim Start, bevor Bevy läuft, wie [`crate::models`] die
-//! Möbel; mit `--kapseln` liest niemand etwas. Fehlt eine Datei oder ist sie defekt, bleiben nur die
-//! Bewohner Kapseln ([`crate::agents`]), die sie brauchen, und der Start sagt, warum.
+//! Möbel; mit `--kapseln` liest niemand etwas. Fehlt eine Datei oder ist sie defekt,
+//! bleiben nur die Bewohner Kapseln ([`crate::agents`]), die sie brauchen, und der Start
+//! sagt, warum.
 //!
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
@@ -75,19 +76,11 @@ fn path(name: &str) -> String {
 }
 
 impl FigureSet {
-    /// Liest alle Figuren unter `assets` und meldet auf stderr, was fehlt. Das Log von
-    /// Bevy gibt es hier noch nicht.
-    pub fn load(assets: &Path) -> Self {
+    /// Liest alle Figuren unter `assets`, dazu die Zeilen, was gelesen ist und was fehlt.
+    pub fn load(assets: &Path) -> (Self, Vec<String>) {
         let (set, report) = Self::read_dir(assets);
-        for line in set.notes(&report, assets) {
-            eprintln!("{line}");
-        }
-        set
-    }
-
-    /// Wie [`Self::load`], ohne etwas zu melden.
-    pub fn load_quiet(assets: &Path) -> Self {
-        Self::read_dir(assets).0
+        let notes = set.notes(&report, assets);
+        (set, notes)
     }
 
     /// Alle Figuren unter `assets` und was dabei auffiel.

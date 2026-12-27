@@ -545,7 +545,7 @@ pub(super) mod tests {
     /// Kapseln sind billiger als Figuren: Mit ihnen zählt die Messung nicht, auch wenn nur
     /// ein Outfit fehlt. Es entscheiden nur Gate-Szenen, die ein Ergebnis haben.
     #[test]
-    fn figuren_und_kapseln_zaehlen() {
+    fn kapseln_zaehlen_nicht() {
         let of = |figures: [Option<ShownFigures>; 5], capsules| {
             let mut all = rows([90.0; 5]);
             for ((_, row), figures) in all.iter_mut().zip(figures) {
