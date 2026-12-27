@@ -59,7 +59,7 @@ fn carries_unpaid(world: &World, id: AgentId) -> bool {
     carried.any(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
 }
 
-fn is_queued(world: &World, player: Entity) -> bool {
+pub(super) fn is_queued(world: &World, player: Entity) -> bool {
     let task = world.get::<CurrentTask>(player);
     task.is_some_and(|t| matches!(t.phase, TaskPhase::Queued { .. }))
 }

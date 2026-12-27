@@ -36,8 +36,9 @@ const EVENT_CAPACITY: usize = 256;
 
 /// Was aus einer Wahl des Spielers wurde. Jede Wahl bekommt genau eine erste
 /// Antwort; eine begonnene endet mit `Finished` oder `Aborted`, außer der Spieler
-/// wird entfernt (`SimWorld::despawn_agent`). Dazu die Antwort auf eine
-/// Mängelmeldung.
+/// wird entfernt (`SimWorld::despawn_agent`) oder der Autopilot übernimmt sie. Schaltet
+/// der Spieler ihn aus, hört er umgekehrt auch, wie dessen letzter Schritt endet. Dazu
+/// die Antwort auf eine Mängelmeldung.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEventKind {
     /// Die Interaktion läuft bis `ends_at`.

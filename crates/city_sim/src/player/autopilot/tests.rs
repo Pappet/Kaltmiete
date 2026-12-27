@@ -136,7 +136,7 @@ fn einschalten_und_ausschalten() {
 }
 
 /// Schon eine unveränderte Pose schaltet aus, ebenso Wahl, Abbruch, Abschluss und der
-/// Schalter. Die Wahl gilt gleich.
+/// Schalter. Unterwegs bricht der Task ab, die Wahl gilt gleich.
 #[test]
 fn jede_steuerung_schaltet_aus() {
     let done = Intent::CompleteInteraction {
@@ -267,29 +267,31 @@ fn pose_haelt_die_reise_nicht_fest() {
     );
 }
 
-/// Zwischenstand: Einschalten bricht ab, was er von Hand begonnen hat, mit Antwort,
-/// und er entscheidet im nächsten Tick.
+/// Was er von Hand begonnen hat, geht im Autopilot weiter; danach entscheidet er selbst.
+/// Den Abschluss hört er nicht mehr, die Interaktion gehört jetzt dem Autopilot.
 #[test]
-fn einschalten_bricht_die_interaktion_ab() {
+fn einschalten_laesst_die_interaktion_laufen() {
     let (mut sim, _, player) = at_noon();
-    send(&mut sim, choose("a_flat_2_bed", "bed.sleep"));
-    sim.run_until(NOON + 100, true);
-    assert!(sim.world().get::<ActiveInteraction>(player).is_some());
+    send(&mut sim, choose("a_flat_2_fridge", "pantry.take"));
+    sim.run_until(NOON + 200, true);
+    send(&mut sim, choose("a_flat_2_stove", "stove.cook"));
+    sim.run_until(NOON + 300, true);
+    let ends_at = |sim: &SimWorld| {
+        sim.world()
+            .get::<ActiveInteraction>(player)
+            .map(|a| a.ends_at)
+    };
+    let end = ends_at(&sim).unwrap();
     sim.drain_player_events();
     switch(&mut sim, true);
     sim.step();
-    assert!(sim.world().get::<ActiveInteraction>(player).is_none());
-    assert_eq!(
-        kinds(&mut sim),
-        [PlayerEventKind::Aborted(AbortReason::PlayerAborted)]
-    );
-    let bed = object_id("mini", "a_flat_2_bed");
-    let bed = sim.world().resource::<crate::objects::ObjectIndex>().0[&bed];
-    let bed = sim.world().get::<ObjectState>(bed).unwrap();
-    assert!(bed.occupied_slots.is_empty());
+    assert_eq!(sim.autopilot_since(), Some(NOON + 300));
+    assert_eq!(ends_at(&sim), Some(end));
+    assert!(kinds(&mut sim).is_empty());
     assert!(decisions(&sim, player).is_empty());
-    sim.step();
-    assert_eq!(decisions(&sim, player)[0].at, NOON + 101);
+    sim.run_until(end + 2, true);
+    assert!(kinds(&mut sim).is_empty());
+    assert_eq!(decisions(&sim, player)[0].at, end + 1);
 }
 
 /// Getragene unbezahlte Ware geht beim Einschalten genau einmal zurück.
@@ -321,10 +323,10 @@ fn einschalten_gibt_ware_zurueck() {
     assert_eq!(items.conservation_gap("snack"), 0);
 }
 
-/// Zwischenstand: Ausschalten bricht ab, was der Autopilot tut. Antworten bekommt der
-/// Spieler darauf nicht, er hat es nicht gewählt.
+/// Ausschalten unterwegs: Er bleibt stehen, und der Task bricht ab. Eine Antwort bekommt
+/// der Spieler darauf nicht, er hat ihn nicht gewählt.
 #[test]
-fn ausschalten_bricht_den_task_ab() {
+fn ausschalten_unterwegs_bricht_ab() {
     let (mut sim, id, player) = engaged_at_noon();
     until_travelling(&mut sim, player);
     let at = place_of(sim.world(), player);
@@ -655,3 +657,5 @@ fn haushaltsaufgabe_kommt_und_geht() {
     sim.run_until(SimTime::at(0, 4, 1), true);
     assert!(chores(&sim).active(household).is_some());
 }
+
+mod switching;
