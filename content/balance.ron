@@ -205,7 +205,7 @@ Balance(
             "nie": (reaction_minutes: None),
         },
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
-        // `default_policy`. Haus C ist die „Bruchbude“.
+        // `default_policy`. Haus A (mit der Startwohnung) und Haus C sind langsam.
         owners: {
             "landlord_a": "sparsam",
             "landlord_b": "normal",
