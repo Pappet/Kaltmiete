@@ -1,6 +1,6 @@
 # 0058 – Autopilot des Spielers
 
-- **Status:** vorgeschlagen, in Arbeit, dreizehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, dreizehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil A, Issue #167)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -13,9 +13,8 @@ entscheiden wie ein Bewohner, jederzeit ein- und ausschaltbar. Bisher fragten al
 Sonderregeln nach dem Marker `PlayerControlled`. Damit war nicht zu unterscheiden, ob eine
 Regel am Menschen vor dem Bildschirm hängt oder am Mieter.
 
-**Stand:** Gebaut sind Zustand, Schalter, Aktionswahl, Haushaltsaufgaben und das Umschalten
-mitten im Tun, alles in LOD 2. Es fehlen der Übergang zum Körper in LOD 0, der Schalter im
-Szenario und die Ansicht.
+**Stand:** Die Simulation ist fertig, samt Körper in LOD 0, Szenario und Monitor. Es fehlt die
+Ansicht (`city_view`) mit Taste und Kamera.
 
 ## Entscheidung
 
@@ -76,6 +75,42 @@ Szenario und die Ansicht.
   der Schlange und weckt ihn für diesen Tick, `advance_queued` plant dann die Grenze.
 - **Schlaf:** Es gilt der Weckreiz eines Bewohners. Wer von Hand schläft und schon ausgeruht oder
   hungrig ist, steht beim Einschalten gleich auf.
+
+### Ort und Körper
+
+- **Von Hand** hat er keinen Körper in LOD 0, der Ort folgt aus der Pose (Notiz 0050).
+- **Im Autopilot** hat er immer einen, solange es LOD 0 gibt und sein Ort eine Kachel hat, egal
+  wie weit der Fokus ist. Die Kamera folgt ihm, sonst spränge das Bild.
+- **Einschalten:** Liegt eine Pose vor, entsteht der Körper am Fuß des Spielers (Augen minus
+  1,65 m) auf dem nächsten Punkt des Netzes (`lod::promote_at`). Es zählen die Kachel seines Orts,
+  die Kacheln, zu denen von dort eine Treppe führt, und der Slot, den er benutzt. Von da geht er
+  wie jeder Bewohner zu Slot, Warteplatz oder Standpunkt. Ohne Pose hebt ihn `assign_lod`.
+- `engage` nimmt die Pose weg, **bevor** es fragt, ob es LOD 0 gibt. Danach zählt nur `SetFocus`:
+  Ohne Fokus entsteht kein Körper. Die Ansicht muss ihn also weiter senden.
+- **Ausschalten:** Der Körper verschwindet im selben Tick, der Ort folgt aus der Pose.
+- Am Ablauf ändert der Körper nichts, der maskierte Hash bleibt gleich.
+- **Versatz** zwischen Fuß und Körper (`LodStats::max_engage_offset_mm`, räumlich): höchstens
+  **495 mm** an 19.735 Punkten, an denen der Spieler stehen kann (alle Orte im 40-cm-Raster, beide
+  Läufe jeder Treppe). 998 davon liegen über 100 mm. Der größte Wert steht an den Ecken der
+  Außenorte, auf den Treppen sind es höchstens 385 mm.
+
+### Szenario und Monitor
+
+- `player: Some((autopilot: true))` setzt den Wunsch beim Einzug, `false` lässt einen vorhandenen
+  stehen. Geschrieben wird das Feld nur, wenn es an ist.
+- `scenarios/autopilot_8_tage.ron`: `mini`, acht Tage, Heizung der Wohnung ab Start kaputt. Die
+  Erwartungen gelten für die Bewohner, den Spieler prüft `city_headless/tests/autopilot.rs`.
+- Der Monitor zeigt im Kopf des Spielers „Autopilot seit Tag 1 00:00“ oder „von Hand gesteuert“.
+  Entscheidungen, Kandidatentabelle und Gantt kommen aus demselben Protokoll wie bei allen.
+
+| Gemessen, 8 Tage | Seed 1 | Seed 2 | Seed 3 |
+| --- | --- | --- | --- |
+| Tasks je Tag | 16–29 | 17–31 | 16–30 |
+| Hygiene, tiefster Wert (längste Zeit unter 10) | 3,5 (30 min) | 3,7 (25 min) | 3,7 (25 min) |
+| Hunger, Durst, Energie, Blase, tiefster Wert | 38,9 | 35,6 | 33,1 |
+| Heizung gemeldet / repariert | Tag 1 00:00 / Tag 2 09:03 | Tag 1 00:00 / Tag 2 09:20 | Tag 1 00:00 / Tag 2 09:22 |
+| Einkäufe (Summe) | 32 (97,04 €) | 27 (92,13 €) | 38 (109,62 €) |
+| Miete an Tag 8 | voll, pünktlich | voll, pünktlich | voll, pünktlich |
 
 ### Haushaltsaufgaben
 
@@ -156,6 +191,10 @@ Ohne eigene Regel folgt außerdem:
 - „Jede begonnene Wahl endet mit `Finished` oder `Aborted`“ gilt nicht mehr, wenn der Autopilot
   sie übernimmt. Der Entwurf legte dazu nichts fest.
 - Beim Einschalten im Schlaf kommt nur der Weckreiz dazu, nicht die planmäßige Weckzeit.
+- Der Körper darf auch auf einer Kachel entstehen, zu der eine Treppe führt: Der Ort folgt aus der
+  Augenhöhe und wechselt auf der Treppe vor dem Fuß.
+- Trifft die Pose keinen Ort, entsteht er am nächsten Punkt des letzten Orts, nicht am Standpunkt.
+  Das ist der kleinere Sprung.
 - `spawn_agent_with_role` und `engage` legen die ersten Pläne mit `DayPlans::from_now` an.
 
 ## Tests
@@ -176,8 +215,16 @@ Ohne eigene Regel folgt außerdem:
 - Dieselbe Prüfung bei 200 zufälligen Folgen aus Umschalten, Pose, Wahl und Abbruch und beim
   Ausschalten in jedem Schritt jedes Tasks aus 14 Tagen. Voller Lauf gleich Ereignissprung.
 
-Im Fokus bekommt er im Autopilot schon einen Körper wie jeder Bewohner. Geprüft ist nur, dass er
-beim Umschalten kommt und geht, noch nicht der Übergang zwischen Pose und Körper.
+- **Körper** (`city_headless/tests/autopilot_lod0.rs`, Raster-Navigation): Einschalten an jedem Punkt
+  von oben (Grenze 500 mm), Umschalten auf der Treppe, der Türschwelle, am Bett und in der Schlange.
+  Zwei Tage mit Körper in jedem Tick: kein Schritt über 125 mm, kein Festhänger. Maskierter Hash
+  jeweils gleich dem Lauf ohne Navigation.
+- **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck; voller Lauf
+  gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
+- **Protokoll:** Zwei Tage mit Umschalten durch Schalter, Gehen und Wahl, nachgespielt bitgleich
+  (`tests/spieler.rs`).
+- **Monitor:** Jeder Task findet seine Entscheidung und umgekehrt, jede Wahl steht in der
+  Kandidatentabelle.
 
 ## Vorläufig, Fragen an Peter
 

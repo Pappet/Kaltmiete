@@ -215,7 +215,9 @@ Nachtrag).
 - **#57 Status-Effekte:** Der Spieler entsteht über `spawn_agent` und bekommt
   dieselben Komponenten wie alle.
 - **4.5 Autopilot:** Er hebt die Ausnahmen für `PlayerControlled` auf, statt eine
-  zweite Steuerung zu bauen.
+  zweite Steuerung zu bauen. *Nachtrag (2026-12-27):* In der Simulation umgesetzt (Notiz 0058).
+  Die Ausnahmen fragen jetzt `player::by_hand`: Spieler ohne Autopilot. Der Marker allein gilt nur
+  noch, wo es um den Mieter geht.
 
 ### Aufteilung
 
@@ -245,7 +247,8 @@ Nachtrag).
    Vorläufig meldet der Spieler nichts, seine Heizung bliebe also kaputt.
    Empfehlung: eine eigene Handlung im Overlay (4.3), im Autopilot automatisch.
    *Nachtrag (2026-12-27):* In der Simulation umgesetzt als Intent `ReportDefect`, dazu ein Postfach
-   (Notiz 0057). Die Anzeige und der Autopilot fehlen noch.
+   (Notiz 0057). Die Anzeige fehlt noch. Im Autopilot meldet er offene
+   Mängel seiner Wohnung von selbst, bei der ersten Wahl zu Hause (Notiz 0058).
 6. **Name und Persönlichkeit?** Vorläufig kein Name und neutral. Empfehlung: Name
    beim Start eines neuen Spiels, Persönlichkeit bleibt neutral.
 7. **Ersetzt eine neue Wahl die laufende Interaktion?** Vorläufig nein, sie wird

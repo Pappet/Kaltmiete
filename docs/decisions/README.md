@@ -60,4 +60,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0054 | Figuren und Animationen von Quaternius | angenommen |
 | 0055 | Modelle für Möbel und Türblätter in der Ansicht | vorgeschlagen |
 | 0057 | Postfach des Spielers und Mängelmeldung | vorgeschlagen, zehn Punkte vorläufig |
-| 0058 | Autopilot des Spielers | vorgeschlagen, in Arbeit, dreizehn Punkte vorläufig |
+| 0058 | Autopilot des Spielers | vorgeschlagen, dreizehn Punkte vorläufig |
