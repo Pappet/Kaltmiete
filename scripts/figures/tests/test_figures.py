@@ -192,9 +192,6 @@ class WithoutBlender(Workdir):
         self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, -0.011])), 1)
         self.assertEqual(plan.sole_problems("Walk_Loop", [-0.04, 0.04]), [])
         self.assertEqual(len(plan.sole_problems("Walk_Loop", [-0.041])), 1)
-        self.assertEqual(plan.sole_problems("Jog_Fwd_Loop", [-0.05, 0.2]), [])
-        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [-0.051, 0.2])), 1)
-        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [0.06, 0.2])), 1)
         self.assertEqual(plan.sole_problems("Sitting_Enter", [0.01, 0.03, 0.0]), [])
         self.assertEqual(len(plan.sole_problems("Sitting_Enter", [0.0, 0.0, 0.02])), 1)
         self.assertEqual(plan.sole_problems("LayToIdle", [-0.5]), [])
@@ -348,10 +345,16 @@ class WithBpy(Workdir):
                 self.assertEqual(set(rig), {"leg_factor", "stride_m", "clip_s"})
                 self.assertAlmostEqual(rig["leg_factor"], factor, 3)
                 self.assertAlmostEqual(rig["stride_m"]["Walk_Loop"], 1.30 * factor, 2)
-                self.assertAlmostEqual(rig["stride_m"]["Jog_Fwd_Loop"], 3.0 * factor, 2)
+                self.assertEqual(set(rig["stride_m"]), {"Walk_Loop"})
                 self.assertAlmostEqual(rig["clip_s"]["Sitting_Exit"], 31 / 30, 3)
                 self.assertAlmostEqual(rig["clip_s"]["Consume"], 45 / 30, 3)
                 self.assertEqual(set(rig["clip_s"]), set(plan.ALL_CLIPS))
+        with self.subTest("ohne Laufen"):
+            # Die Bibliothek hat den Clip, das Ergebnis nicht.
+            library = b"".join(p.read_bytes() for p in (good / "roh").rglob("UAL*.glb"))
+            self.assertIn(b"Jog_Fwd_Loop", library)
+            for sex in ("man", "woman"):
+                self.assertNotIn(b"Jog_Fwd_Loop", (self.out / f"{sex}_clips.glb").read_bytes())
 
         with self.subTest("Farben, Seiten und Blick"):
             self.check_colors(good)
@@ -390,7 +393,7 @@ class WithBpy(Workdir):
             hints, errors = bad.stdout.split("\nFehler:\n")
             # Jeder Clip mit Grenze sinkt in einem einzigen Bild ein, und jeder fällt auf.
             # Tiefe wie SINK in make_packs.py, mal Beinfaktor.
-            soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Jog_Fwd_Loop": 5, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
+            soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
             extra = {"Fixing_Kneeling": 5, "Consume": 4, "Interact": 2, "PickUp_Table": 4}
             extra |= {"Idle_FoldArms_Loop": 2, "Idle_TalkingPhone_Loop": 2, "Idle_Talking_Loop": 2}
             for name in ("man_casual", "man_punk"):
@@ -515,7 +518,7 @@ class WithBpy(Workdir):
         for path in (packs / "roh").rglob("UAL*.glb"):
             pose = Pose(path, path)
             library |= {a["name"]: pose for a in pose.clips.json["animations"]}
-        moments = [("Idle_Loop", 0), ("Jog_Fwd_Loop", 5), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
+        moments = [("Idle_Loop", 0), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
         moments += [("Fixing_Kneeling", 12), ("Consume", 20), ("PickUp_Table", 10), ("Idle_TalkingPhone_Loop", 5)]
         moments += [("Walk_Loop", f) for f in range(0, 41, 2)]
         unit = lambda v: v / np.linalg.norm(v)  # noqa: E731

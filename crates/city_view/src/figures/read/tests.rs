@@ -205,7 +205,7 @@ pub fn clips() -> Draft {
     );
     out.json["scenes"][0]["extras"] = json!({
         "leg_factor": 1.042,
-        "stride_m": { "Walk_Loop": 1.355, "Jog_Fwd_Loop": 4.2 },
+        "stride_m": { "Walk_Loop": 1.355 },
         "clip_s": BTreeMap::from(CLIPS.map(|name| (name, 1.0))),
         "Notiz": "stört nicht",
     });
@@ -392,6 +392,34 @@ fn bindepose_mit_handrechnung() {
         local.to_matrix()
     });
     assert_near(raised, Vec3::new(0.0, 1.5, 1.0));
+}
+
+/// Peters erste Figuren haben noch den Laufclip samt Schrittlänge. Mit und ohne ihn liest die
+/// Ansicht dasselbe.
+#[test]
+fn alte_clips_mit_laufen() {
+    let new = Clips::read(&clips().bytes()).unwrap();
+    assert!(!new.by_name.contains_key("Jog_Fwd_Loop"));
+    let mut draft = clips();
+    let mut jog = draft.json["animations"][0].clone();
+    jog["name"] = json!("Jog_Fwd_Loop");
+    draft.json["animations"]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, jog);
+    let extras = &mut draft.json["scenes"][0]["extras"];
+    extras["stride_m"]["Jog_Fwd_Loop"] = json!(4.2);
+    extras["clip_s"]["Jog_Fwd_Loop"] = json!(1.0);
+    let old = Clips::read(&draft.bytes()).unwrap();
+    assert_eq!(old.by_name.len(), CLIPS.len() + 1);
+    for clip in CLIPS {
+        let length = |of: &Clips| (of.by_name[clip].duration(), of.measures.clip_s[clip]);
+        assert_eq!(length(&old), length(&new), "{clip}");
+    }
+    let walk = |of: &Clips| of.measures.stride_m["Walk_Loop"];
+    assert_eq!(walk(&old), walk(&new));
+    let skeleton = Figure::read(&figure().bytes()).unwrap().skeleton;
+    assert_eq!(old.fits(&skeleton), Ok(()));
 }
 
 #[test]
@@ -775,7 +803,7 @@ fn defekte_clips() {
         Clips::read,
         &[
             ("ohne Clip Sitting_Exit, LayToIdle", |d| {
-                d.json["animations"].as_array_mut().unwrap().truncate(5);
+                d.json["animations"].as_array_mut().unwrap().truncate(4);
             }),
             ("ohne Clip Idle_Loop, Walk_Loop", |d| {
                 d.json.as_object_mut().unwrap().remove("animations");
@@ -860,9 +888,6 @@ fn defekte_clips() {
             }),
             ("Kennwert `stride_m` ohne `Walk_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Jog_Fwd_Loop": 1.0 });
-            }),
-            ("Kennwert `stride_m` ohne `Jog_Fwd_Loop`", |d| {
-                d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Walk_Loop": 1.0 });
             }),
             ("Kennwert `clip_s` ohne `Idle_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["clip_s"] = json!({});

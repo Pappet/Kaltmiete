@@ -661,12 +661,10 @@ def build_clips(sex, arm, clips, leg_factor, strides, out_dir, report):
         if clip in strides:
             stride_m = strides[clip]
             line += f", Schrittlänge {number(stride_m)} m, also {number(stride_m / seconds)} m/s"
-            known = plan.STRIDE_CLIPS[clip]
-            if known:
-                want = known * leg_factor
-                line += f" (nach Notiz 0054 {number(want)} m)"
-                if abs(stride_m - want) > 0.05 * want:
-                    report.hint(f"{sex}_clips", f"{clip}: Schrittlänge weicht über 5 % von Notiz 0054 ab, Messung prüfen")
+            want = plan.STRIDE_CLIPS[clip] * leg_factor
+            line += f" (nach Notiz 0054 {number(want)} m)"
+            if abs(stride_m - want) > 0.05 * want:
+                report.hint(f"{sex}_clips", f"{clip}: Schrittlänge weicht über 5 % von Notiz 0054 ab, Messung prüfen")
         report.add(line)
     # Ohne aktive Action exportiert Blender keine einzige.
     arm.animation_data_create()

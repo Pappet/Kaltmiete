@@ -33,18 +33,16 @@ LIBRARIES = ("UAL1_Standard.glb", "UAL2_Standard.glb")
 # Clip -> erlaubter Abstand des tiefsten Punkts vom Boden in Metern:
 #   every:   gilt in jedem Bild, nach oben und unten
 #   ends:    gilt im ersten und letzten Bild
-#   deepest: gilt nur für den tiefsten Punkt des ganzen Clips
 #   knee:    so nah ist in jedem Bild auch ein Knie oder Schienbein am Boden
 # Ohne diese Clips gibt es keine Figuren (gleiche Liste: `CLIPS` im
 # Leser der Ansicht, crates/city_view/src/figures/read.rs).
-# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen 3 cm. Laufen hat
-# eine Flugphase, Liegen keine Sohle. Beim Abrollen sinkt der Fuß ein: An den elf
-# Outfits gemessen sind es beim Gehen bis 3,4 cm, beim Laufen bis 4,8 cm
-# (Grenzen vorläufig, Frage an Peter).
+# Niemand läuft, deshalb fehlt `Jog_Fwd_Loop` (Peter, 2026-12-27).
+# Hinsetzen und Aufstehen beginnen und enden in Ruhe, dazwischen 3 cm. Liegen hat
+# keine Sohle. Beim Abrollen sinkt der Fuß ein: An den elf Outfits gemessen sind es
+# beim Gehen bis 3,4 cm (Grenzen vorläufig, Frage an Peter).
 CLIPS = {
     "Idle_Loop": {"every": 0.01},
     "Walk_Loop": {"every": 0.04},
-    "Jog_Fwd_Loop": {"deepest": 0.05},
     "Sitting_Enter": {"ends": 0.01, "every": 0.03},
     "Sitting_Idle_Loop": {"every": 0.01},
     "Sitting_Exit": {"ends": 0.01, "every": 0.03},
@@ -73,7 +71,7 @@ MAX_SEAM = 0.02
 
 # Clips mit Schrittlänge, dazu das bekannte Maß der Bibliothek je Zyklus
 # (Notiz 0054: 0,975 m/s über 1,333 s). Es eicht die Messung.
-STRIDE_CLIPS = {"Walk_Loop": 1.30, "Jog_Fwd_Loop": None}
+STRIDE_CLIPS = {"Walk_Loop": 1.30}
 
 # Höchstzahl der Dreiecke je Stufe; None lässt das Original.
 LEVELS = {"lod0": None, "lod1": 2000, "lod2": 600}
@@ -131,8 +129,6 @@ def sole_problems(clip, lows, knees=()):
         checks.append((lows, limits["every"], "Sohle"))
     if "ends" in limits:
         checks.append(([lows[0], lows[-1]], limits["ends"], "Sohle am Anfang oder Ende"))
-    if "deepest" in limits:
-        checks.append(([min(lows)], limits["deepest"], "Sohle"))
     if "knee" in limits:
         checks.append((knees, limits["knee"], "Knie"))
     out = []
