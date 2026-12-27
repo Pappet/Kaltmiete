@@ -579,8 +579,8 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin änderte einzelne Pixel an
-    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
+    // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
         app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
             .add_systems(Startup, act_hud::spawn.after(aim::spawn));

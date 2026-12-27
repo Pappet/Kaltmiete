@@ -10,7 +10,7 @@ use crate::act::{Doing, Note, Offer};
 use crate::act_text::{self, PURSE_CHARS, Pace};
 use crate::aim::{self, AimHint, shown};
 use crate::bridge::{Clockwork, Content, Sim};
-use crate::hud::{HINT_BOTTOM, HudRoot, LABEL_SIZE, Labels, StatusColumn, TEXT_BACKGROUND};
+use crate::hud::{ClockText, HINT_BOTTOM, HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND};
 use crate::player::ViewMode;
 
 /// So viele Zeilen hat das Angebot höchstens, mit den Tasten. Mit dem Namen sind es
@@ -78,7 +78,7 @@ pub fn spawn(
     labels: Res<Labels>,
     clock: Res<Clockwork>,
     hint: Query<Entity, With<AimHint>>,
-    status: Query<Entity, With<StatusColumn>>,
+    clock_text: Query<&ChildOf, With<ClockText>>,
 ) {
     if clock.held {
         return;
@@ -171,8 +171,8 @@ pub fn spawn(
             BackgroundColor(TEXT_BACKGROUND),
             Visibility::Hidden,
         ));
-    for status in &status {
-        commands.entity(status).with_child((
+    for column in &clock_text {
+        commands.entity(column.0).with_child((
             PlayerLine,
             Text::new(""),
             font(LABEL_SIZE),

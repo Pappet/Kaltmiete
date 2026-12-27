@@ -42,8 +42,11 @@ fn look(app: &mut App, object: &str) {
     player.yaw = (-dir.x).atan2(-dir.z).to_degrees();
     player.pitch = dir.y.atan2(dir.xz().length()).to_degrees();
     frames(app, 5);
-    let aimed = app.world().resource::<AimedObject>().0;
-    assert_eq!(aimed.map(|a| a.object), Some(object_id("mini", object)));
+    // Ohne Spieler nennt das Fadenkreuz nur den Typ.
+    if let Some(aimed) = app.world().get_resource::<AimedObject>() {
+        let object = object_id("mini", object);
+        assert_eq!(aimed.0.map(|a| a.object), Some(object));
+    }
 }
 
 /// Hinweis unter dem Fadenkreuz mit allen Zeilen; `None`, wenn er verborgen ist.
@@ -180,7 +183,10 @@ fn zeile_unter_der_uhr() {
         .world_mut()
         .query_filtered::<&ChildOf, With<PlayerLine>>();
     let parent = lines.single(app.world()).unwrap().0;
-    assert!(app.world().get::<StatusColumn>(parent).is_some());
+    let mut clock = app
+        .world_mut()
+        .query_filtered::<&ChildOf, With<ClockText>>();
+    assert_eq!(clock.single(app.world()).unwrap().0, parent);
     let sim = &mut app.world_mut().resource_mut::<Sim>().0;
     let id = sim.player().unwrap();
     assert!(sim.despawn_agent(id));
@@ -193,6 +199,8 @@ fn zeile_unter_der_uhr() {
 #[test]
 fn ohne_spieler_nur_der_name() {
     let mut app = drawn_app();
+    // Schon die Ressource änderte in Aufnahmen einzelne Pixel.
+    assert!(!app.world().contains_resource::<AimedObject>());
     tap(&mut app, KeyCode::Tab);
     look(&mut app, "a_flat_2_stove");
     assert_eq!(*app.world().resource::<Aim>(), Aim::Object("stove".into()));
