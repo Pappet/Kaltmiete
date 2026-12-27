@@ -820,8 +820,9 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
     /// Beliebige Eingaben: Jede Wahl bekommt genau eine erste Antwort, jedes genommene
-    /// Stück ist bezahlt, zurück oder in der Hand, das Geld stimmt, und mit Ereignissprung kommt dasselbe heraus. Die
-    /// Invarianten der Waren prüft jeder Tick selbst.
+    /// Stück ist bezahlt, zurück oder in der Hand, das Geld stimmt, und mit
+    /// Ereignissprung kommt dasselbe heraus. Die Invarianten der Waren prüft jeder
+    /// Tick selbst.
     #[test]
     fn beliebige_eingaben(steps in prop::collection::vec((0u8..9, 1u64..400), 1..40)) {
         let mut hashes = Vec::new();
@@ -847,7 +848,9 @@ proptest! {
                 s.sim.run_until(s.sim.now() + wait, fast);
                 seen.extend(s.sim.drain_player_events());
             }
-            // `Started` nach dem Anstehen ist keine erste Antwort.
+            // `Started` nach dem Anstehen ist keine erste Antwort. Zwischen zwei
+            // Eingaben liegt mindestens ein Tick, „abgebrochen“ als einzige Antwort
+            // kommt hier also nicht vor.
             let mut waiting = false;
             let mut answers = Vec::new();
             for e in &seen {

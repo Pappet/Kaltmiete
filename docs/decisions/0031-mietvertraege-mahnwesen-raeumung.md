@@ -40,7 +40,7 @@ Empfehlungen aus #61 (Fragen 1, 2, 4, 9, 11, 12, 14 und 15).
 | Ende des Vorgangs | nur bei Rückstand 0 und nur vor der Kündigung |
 | Nach der Kündigung | die Miete läuft bis zur Räumung weiter; eine Zahlung hält die Räumung nicht mehr auf |
 | Räumung | Die Kaution deckt den Rückstand. Was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter. Seine Kasse verlässt das Viertel als „Wegzug“ |
-| Kein Vertrag | Spielerwohnung, leere Wohnungen, Läden, Gebäude der Stadt |
+| Kein Vertrag | Spielerwohnung ohne Spieler (mit ihm: Nachtrag in Notiz 0050), leere Wohnungen, Läden, Gebäude der Stadt |
 
 Alle Beträge und Fristen stehen in `balance.ron` (Abschnitt `rent`, dazu
 `housing_cap_per_household`).

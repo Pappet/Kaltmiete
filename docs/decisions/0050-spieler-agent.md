@@ -268,7 +268,7 @@ alles, was sie vom Spieler anzeigt. Die Ansicht selbst folgt.
 ### Mietvertrag
 
 - `spawn_player` schließt den Vertrag über die Bruchbude mit derselben Funktion wie für
-  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt schon beim Vermieter.
+  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt von Anfang an auf dem Kautionskonto.
   Alle Prüfungen laufen vor der ersten Änderung. Fehlt der Vermieter, oder ist die Wohnung
   vermietet, entsteht kein Spieler.
 - **Sozialleistung ohne Wohnkostenanteil** (Frage 2): 150 € kommen montags, 124,25 €
