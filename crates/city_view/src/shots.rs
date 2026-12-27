@@ -473,7 +473,7 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur `spieler` hat einen Spieler.
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese beiden haben einen Spieler.
     #[test]
     fn mitgelieferte_serien() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
@@ -486,7 +486,8 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
                 players.push(path.file_stem().unwrap().to_owned());
             }
         }
-        assert_eq!(players, ["spieler"]);
+        players.sort();
+        assert_eq!(players, ["autopilot", "spieler"]);
     }
 
     #[test]

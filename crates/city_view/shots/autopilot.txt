@@ -1,0 +1,25 @@
+# Aufnahmeserie „Autopilot“ (#167, Notiz 0058): ein Vormittag, an dem der Spieler von selbst
+# lebt.
+#
+# Mini-Viertel, Seed 1, Montag (Tag 1), Szenario mit Autopilot ab dem Einzug. Aufruf aus dem
+# Workspace (Lavapipe, ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
+#   city_view --headless --scenario scenarios/autopilot_8_tage.ron \
+#     --shots crates/city_view/shots/autopilot.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist:
+# - unter der Uhr „Autopilot“ und was er tut;
+# - 01, 02, 04 und 06 durch seine Augen: Bei `fp:` zählt im Autopilot nur der Blick, der Ort
+#   ist der seines Körpers;
+# - 03 und 05 im Beobachter: Er steht als „Du“ im Viertel wie jeder Bewohner.
+#
+# Bilder: Tag Uhrzeit Kamera Stockwerk Datei (wie shots/m3.txt).
+
+spieler
+licht tag
+
+1 07:10     fp:15.5,0,-8.5,-135,0      alle  autopilot_01_schlafen.png
+1 07:40     fp:15.5,0,-8.5,180,-25     alle  autopilot_02_kochen.png
+1 07:40:30  folge:Spieler@-3,5,-5     auto  autopilot_03_kochen_von_oben.png
+1 08:35     fp:15.5,0,-8.5,-90,-5      alle  autopilot_04_auf_der_strasse.png
+1 08:35:01  folge:Spieler              auto  autopilot_05_unterwegs.png
+1 08:40     fp:15.5,0,-8.5,-135,-10    alle  autopilot_06_kiosk.png

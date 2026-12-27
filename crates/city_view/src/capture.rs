@@ -254,7 +254,8 @@ fn play(
         ShotCam::Keep | ShotCam::Point(_) | ShotCam::Follow { .. } => None,
     };
     if let Some(at) = shot.at {
-        if let Some(eyes) = eyes {
+        // Im Autopilot schaltete eine Pose ihn aus; `autopilot` stellt ihn an seinen Körper.
+        if let Some(eyes) = eyes.filter(|_| !sim.0.autopilot()) {
             let before = SimTime::from_ticks(at.ticks().saturating_sub(1));
             sim.0.run_until(before, true);
             clock

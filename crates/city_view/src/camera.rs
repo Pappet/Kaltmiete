@@ -159,10 +159,13 @@ pub fn parse_cam_spec(text: &str) -> Result<CamSpec, String> {
     })
 }
 
-/// Bewohner nach Nummer der `AgentId`, `Vorname_Nachname` oder Vorname
+/// `Spieler` oder ein Bewohner nach Nummer der `AgentId`, `Vorname_Nachname` oder Vorname
 /// (der erste nach `AgentId`; Vornamen sind nicht eindeutig, in `mini` mit
 /// Seed 1 gibt es zwei „Peter“).
 pub fn find_agent(sim: &SimWorld, name: &str) -> Option<AgentId> {
+    if name == "Spieler" {
+        return sim.player();
+    }
     let index = &sim.world().resource::<AgentIndex>().0;
     if let Ok(n) = name.parse::<u32>() {
         return index.contains_key(&AgentId(n)).then_some(AgentId(n));
