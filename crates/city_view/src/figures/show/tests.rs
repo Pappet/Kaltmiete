@@ -16,12 +16,12 @@ use serde_json::json;
 use crate::agents::Capsules;
 use crate::agents::tests::visual;
 use crate::bridge::Clockwork;
-use crate::figures::motion::tests::from_above;
+use crate::figures::motion::tests::{break_bed, from_above, repairer};
 use crate::figures::read::tests as glb;
 use crate::figures::tests::{mini_set, set_without};
 use crate::figures::{OUTFITS, Report};
 use crate::light::figure::tests::glow;
-use crate::light::tests::town_of;
+use crate::light::tests::{town_of, town_swapped};
 use crate::models::ModelSet;
 
 fn town(at: SimTime, set: FigureSet) -> App {
@@ -738,4 +738,248 @@ fn umriss_aus_dem_clip() {
             top: Vec3::new(0.25, 0.0, 1.25),
         },
     );
+}
+
+/// Regel für eine Stelle, von Hand gerechnet: anheben, bis das Bein aufliegt, aber den
+/// vorderen Fuß höchstens 3 cm hoch.
+#[test]
+fn anhebung_mit_handrechnung() {
+    for (low, foot, want) in [
+        // Das Knie steckt 8 cm tief, der Fuß steht richtig: Er begrenzt.
+        (-0.08, 0.0, 0.03),
+        // Beide stecken: hoch, bis das Knie aufliegt. Der Fuß steht danach auf 1 cm.
+        (-0.08, -0.07, 0.08),
+        // Der Fuß ist selbst das Tiefste.
+        (-0.08, -0.08, 0.08),
+        (-0.08, 0.04, 0.0),
+        (-0.02, 0.0, 0.02),
+        (0.01, 0.01, 0.0),
+        (0.0, 0.0, 0.0),
+    ] {
+        let found = Contact { low, foot }.raise();
+        assert!((found - want).abs() < 1e-6, "{low} {foot}: {found}");
+    }
+}
+
+/// Höhen aus [`glb::LIMBS`]: Sie kniet links, der rechte Fuß steht vorn. Der hintere ist auf
+/// den Zehen, seine Ferse steht hoch.
+fn kneeling(knee: f32, front: f32) -> [f32; 7] {
+    [0.5, knee, 0.1, 0.5, 0.5, front, 0.6]
+}
+
+fn mirrored([a, b, c, d, e, f, hand]: [f32; 7]) -> [f32; 7] {
+    [d, e, f, a, b, c, hand]
+}
+
+fn kneel_of(keys: &[(f32, [f32; 7])]) -> f32 {
+    let figure = Figure::read(&glb::kneeler().bytes()).unwrap();
+    let clips = Clips::read(&glb::kneeling_clips(keys).bytes()).unwrap();
+    clips.fits(&figure.skeleton).unwrap();
+    assert_eq!(contacts(&figure, &clips).len(), KNEEL_SAMPLES);
+    kneel(&figure, &clips)
+}
+
+/// Gemessen wird an beiden Beinen über den ganzen Clip, und der vordere Fuß begrenzt.
+#[test]
+fn knien_wird_gemessen() {
+    let near = |found: f32, want: f32, what: &str| {
+        assert!((found - want).abs() < 1e-5, "{what}: {found} statt {want}");
+    };
+    let all = |pose| kneel_of(&[(0.0, pose), (1.0, pose)]);
+    for (knee, front, want) in [
+        (0.02, 0.0, 0.0),
+        (-0.02, 0.0, 0.02),
+        (-0.08, 0.0, 0.03),
+        (-0.08, -0.07, 0.08),
+        // Auch der Fuß zählt zum Bein.
+        (0.0, -0.05, 0.05),
+    ] {
+        let pose = kneeling(knee, front);
+        near(all(pose), want, "links kniend");
+        near(all(mirrored(pose)), want, "rechts kniend");
+        let mut reaching = pose;
+        reaching[6] = -0.5;
+        near(all(reaching), want, "Hand unter dem Boden");
+    }
+    // Sinkt sie an einer Stelle weniger ein, gilt das im ganzen Clip.
+    let (deep, shallow) = (kneeling(-0.08, -0.07), kneeling(-0.01, 0.0));
+    near(
+        kneel_of(&[(0.0, deep), (0.4, shallow), (1.0, deep)]),
+        0.01,
+        "Mitte",
+    );
+    near(
+        kneel_of(&[(0.0, deep), (1.0, shallow)]),
+        0.01,
+        "letztes Bild",
+    );
+    near(
+        kneel_of(&[(0.0, shallow), (1.0, deep)]),
+        0.01,
+        "erstes Bild",
+    );
+    // Wechselt sie das Knie, wechselt auch der Fuß, der begrenzt.
+    let turned = kneel_of(&[
+        (0.0, kneeling(-0.08, 0.0)),
+        (1.0, mirrored(kneeling(-0.08, 0.0))),
+    ]);
+    assert!(turned <= 0.03, "{turned}");
+}
+
+/// Fehlt der Clip oder ein Knochen der Beine, bleibt alles, wie es ist.
+#[test]
+fn ohne_beine_keine_anhebung() {
+    let deep = kneeling(-0.08, -0.07);
+    let clips = || glb::kneeling_clips(&[(0.0, deep), (1.0, deep)]);
+    let measure = |figure: &glb::Draft, clips: &glb::Draft| {
+        let figure = Figure::read(&figure.bytes()).unwrap();
+        kneel(&figure, &Clips::read(&clips.bytes()).unwrap())
+    };
+    assert!(measure(&glb::kneeler(), &clips()) > 0.07);
+    for (i, (name, _)) in glb::LIMBS.iter().enumerate().take(6) {
+        let (mut figure, mut moved) = (glb::kneeler(), clips());
+        for draft in [&mut figure, &mut moved] {
+            assert_eq!(draft.json["nodes"][i + 2]["name"], *name);
+            draft.json["nodes"][i + 2]["name"] = json!("anders");
+        }
+        assert_eq!(measure(&figure, &moved), 0.0, "{name}");
+    }
+    let mut older = clips();
+    let animations = older.json["animations"].as_array_mut().unwrap();
+    animations.retain(|clip| clip["name"] != "Fixing_Kneeling");
+    assert_eq!(measure(&glb::kneeler(), &older), 0.0);
+    let mini = Figure::read(&glb::figure().bytes()).unwrap();
+    let clips = Clips::read(&glb::acting_clips().bytes()).unwrap();
+    assert_eq!(kneel(&mini, &clips), 0.0, "Mini-Figur ohne Beine");
+}
+
+/// Wer kniet, steht um die gemessene Anhebung höher, beim Überblenden anteilig. Alle anderen
+/// stehen genau so hoch, wie die Pose es sagt. Wurzel, Schild und Fadenkreuz folgen, in der
+/// Pause und bei einer neu angelegten Figur ist es dasselbe.
+#[test]
+fn nur_knien_hebt() {
+    let pose = kneeling(-0.08, -0.07);
+    let file = |path: &str| {
+        Ok(Some(match path.ends_with("_clips.glb") {
+            true => glb::kneeling_clips(&[(0.0, pose), (1.0, pose)]).bytes(),
+            false => glb::kneeler().bytes(),
+        }))
+    };
+    let (worker, starts, _) = repairer(SimTime::at(0, 6, 0));
+    let models = |_: &_| ModelSet::default();
+    let set = FigureSet::read(file).0;
+    let from = SimTime::at(0, 6, 0);
+    let mut app = town_swapped(from, TimeScale::X1, models, set, |_, mut sim| {
+        break_bed(&mut sim);
+        sim.run_until(SimTime(starts.ticks() - 60), true);
+        sim
+    });
+    from_above(&mut app);
+    let (mut kneels, mut blends, mut others) = (0, 0, BTreeSet::new());
+    let mut check = |app: &App| {
+        let world = app.world();
+        for v in &world.resource::<CurrentScene>().0.agents {
+            let shown = world.resource::<Figures>().0[&v.agent];
+            let look = &world.resource::<Looks>().0[shown.outfit];
+            assert!((look.kneel - 0.08).abs() < 1e-5, "{}", look.kneel);
+            let pose = world.get::<Puppet>(shown.root).unwrap().want.unwrap();
+            let plays = [Some(pose.play), pose.fading];
+            let kneeling = plays.iter().flatten();
+            let kneeling = kneeling.filter(|p| p.clip == Clip::Act(acts::Clip::Kneel));
+            let weights: Vec<f32> = kneeling.map(|p| p.weight).collect();
+            match weights[..] {
+                [] => {
+                    assert_eq!(shown.lift, pose.lift, "{}", v.label);
+                    others.insert(pose.play.clip.name());
+                }
+                [weight] => {
+                    let want = pose.lift + weight * look.kneel;
+                    assert!((shown.lift - want).abs() < 1e-6, "{}", v.label);
+                    kneels += 1;
+                    blends += usize::from(weight > 0.0 && weight < 1.0);
+                }
+                _ => panic!("{pose:?}"),
+            }
+            let at = *world.get::<Transform>(shown.root).unwrap();
+            assert_eq!(at, place(v, shown.lift), "{}", v.label);
+            let body = world.resource::<Figures>().body(v);
+            assert_eq!(body.top, look.body(&pose.play).at(&at).top, "{}", v.label);
+        }
+        world.resource::<Figures>().0[&worker].lift
+    };
+    for _ in 0..200 {
+        app.update();
+        check(&app);
+    }
+    let lift = check(&app);
+    assert!((lift - 0.08).abs() < 1e-5, "{lift}");
+    app.world_mut().resource_mut::<Clockwork>().paused = true;
+    app.update();
+    assert_eq!(check(&app), lift, "Pause");
+    app.world_mut().insert_resource(Figures::default());
+    app.update();
+    assert_eq!(check(&app), lift, "neu angelegt");
+    println!("{kneels} mal kniend, {blends} davon im Überblenden, sonst {others:?}");
+    assert!(kneels > 50 && blends > 3 && others.len() > 1);
+}
+
+/// Misst die gebauten Figuren: wie tief sie beim Knien einsinken, woran das liegt, wie weit
+/// die Ansicht sie anhebt und wie tief sie liegen. Fehlen die GLBs, meldet der Test das und
+/// prüft nichts.
+#[test]
+fn masse_der_figuren() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let (set, _) = FigureSet::read_dir(&assets);
+    if set.iter().next().is_none() {
+        eprintln!("Übersprungen, ohne Figuren. ./scripts/build-figures.sh baut sie.");
+        return;
+    }
+    let cm = |meters: f32| format!("{:+.1}", meters * 100.0);
+    for (outfit, _, figure, clips) in set.iter() {
+        let (mesh, skeleton) = (&figure.stages[0], &figure.skeleton);
+        let main = main_bones(mesh);
+        // Tiefster Punkt und der Knochen, zu dem er gehört.
+        let lowest = |clip: &str, at: f32| {
+            let bones = skeleton.bones.iter();
+            let pose: Vec<Transform> = bones.map(|b| clips.pose(clip, b, at)).collect();
+            let corners = posed(mesh, skeleton, &pose).into_iter().zip(&main);
+            let low = corners.min_by(|a, b| a.0.y.total_cmp(&b.0.y)).unwrap();
+            (low.0.y, &skeleton.bones[*low.1].name)
+        };
+        let (lies, lying) = lowest(Clip::Lie.name(), 0.0);
+        let lies = format!("liegt {} cm ({lying})", cm(lies));
+        let name = Clip::Act(acts::Clip::Kneel).name();
+        let Some(clip) = clips.by_name.get(name) else {
+            println!("{outfit}: ohne {name}, {lies}");
+            continue;
+        };
+        let samples = 0..KNEEL_SAMPLES;
+        let samples = samples.map(|i| clip.duration() * i as f32 / (KNEEL_SAMPLES - 1) as f32);
+        let deepest = samples.map(|at| lowest(name, at));
+        let (deep, bone) = deepest.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let contacts = contacts(figure, clips);
+        assert!(!contacts.is_empty(), "{outfit}: Knochen der Beine fehlen");
+        let range = |of: fn(&Contact) -> f32| {
+            let all = contacts.iter().map(of);
+            let ends = (all.clone().reduce(f32::min), all.reduce(f32::max));
+            (ends.0.unwrap(), ends.1.unwrap())
+        };
+        let (low, foot) = (range(|c| c.low), range(|c| c.foot));
+        let lift = kneel(figure, clips);
+        println!(
+            "{outfit}: kniet, tiefster Punkt {} cm ({bone}), Beine {} bis {}, vorderer Fuß {} \
+             bis {}, Anhebung {}; {lies}",
+            cm(deep),
+            cm(low.0),
+            cm(low.1),
+            cm(foot.0),
+            cm(foot.1),
+            cm(lift)
+        );
+        assert!(
+            lift == 0.0 || foot.1 + lift <= KNEEL_AIR + 1e-4,
+            "{outfit}: Der vordere Fuß schwebt {} cm",
+            cm(foot.1 + lift)
+        );
+    }
 }

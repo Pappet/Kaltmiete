@@ -58,6 +58,11 @@ use crate::models::{ModelSet, shadow_material};
 const STAND: &str = Clip::Idle.name();
 /// Die Lichttextur wächst nicht mit. Ihre Breite ist ein Vielfaches davon.
 const SPARE_COLUMNS: usize = 64;
+/// An so vielen Stellen des Clips misst [`Look`], wie tief eine Figur beim Knien einsinkt.
+const KNEEL_SAMPLES: usize = 16;
+/// So hoch (Meter) darf der vordere Fuß dabei höchstens über dem Boden stehen. Dieselbe
+/// Grenze gilt im Bauskript für die Sohle.
+const KNEEL_AIR: f32 = 0.03;
 
 /// Eine gezeichnete Figur; `agent` verweist auf den Simulationsagenten.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +104,8 @@ pub struct Look {
     /// Umriss gegenüber dem Ursprung der Figur in jeder Haltung, die nicht aufrecht ist.
     /// Das Knien fehlt in Figuren von einem älteren Bau.
     rests: Vec<(Clip, Body)>,
+    /// So weit (Meter) hebt die Figur sich beim Knien, damit ihr Bein weniger im Boden steckt.
+    kneel: f32,
     colors: Reflections,
     roughness: f32,
     double_sided: bool,
@@ -139,10 +146,19 @@ impl Look {
             joints: joints.collect(),
             motion: motion.clone(),
             rests: rests.collect(),
+            kneel: kneel(figure, clips),
             colors: Reflections::new(&figure.colors, figure.surface.roughness),
             roughness: figure.surface.roughness,
             double_sided: figure.surface.double_sided,
         }
+    }
+
+    /// Höhe über dem Boden (Meter). Zu der aus der Pose kommt beim Knien, was dieses Outfit
+    /// braucht, beim Überblenden anteilig.
+    fn lift(&self, pose: &Pose) -> f32 {
+        let plays = [Some(pose.play), pose.fading].into_iter().flatten();
+        let kneeling = plays.filter(|play| play.clip == Clip::Act(acts::Clip::Kneel));
+        pose.lift + self.kneel * kneeling.map(|play| play.weight).sum::<f32>()
     }
 
     /// Umriss der Figur, solange sie `play` zeigt. Beim Hinsetzen und Aufstehen geht er
@@ -339,6 +355,96 @@ fn outline(figure: &Figure, clips: &Clips, clip: Clip) -> Body {
     }
 }
 
+/// Wie die Beine an einer Stelle des Knie-Clips stehen, als Höhe über dem Boden (Meter).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Contact {
+    /// Tiefster Punkt der Beine samt Füßen. Hände und Oberkörper zählen nicht.
+    low: f32,
+    /// Tiefster Punkt des vorderen Fußes. Sein Knie steht höher, auf dem anderen kniet sie.
+    foot: f32,
+}
+
+impl Contact {
+    /// So weit darf die Figur hier steigen: bis das Bein auf dem Boden liegt, aber nur so
+    /// weit, dass der vordere Fuß nicht schwebt.
+    fn raise(self) -> f32 {
+        (-self.low).min(KNEEL_AIR - self.foot).max(0.0)
+    }
+}
+
+/// Der Knochen, an dem eine Ecke am stärksten hängt, je Ecke.
+fn main_bones(mesh: &Mesh) -> Vec<usize> {
+    let (
+        Some(VertexAttributeValues::Uint16x4(joints)),
+        Some(VertexAttributeValues::Float32x4(weights)),
+    ) = (
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX),
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT),
+    )
+    else {
+        unreachable!("so baut es der Leser");
+    };
+    let main = |(joints, weights): (&[u16; 4], &[f32; 4])| {
+        let most = (0..4).max_by(|&a, &b| weights[a].total_cmp(&weights[b]));
+        usize::from(joints[most.unwrap_or(0)])
+    };
+    joints.iter().zip(weights).map(main).collect()
+}
+
+/// Misst den Knie-Clip an [`KNEEL_SAMPLES`] Stellen von Anfang bis Ende. Leer, wenn es ihn,
+/// einen Knochen der Beine oder Ecken an einem der Füße nicht gibt.
+fn contacts(figure: &Figure, clips: &Clips) -> Vec<Contact> {
+    let clip = Clip::Act(acts::Clip::Kneel).name();
+    let (mesh, skeleton) = (&figure.stages[0], &figure.skeleton);
+    let bone = |name: &str| skeleton.bones.iter().position(|b| b.name == name);
+    let leg = |[upper, lower, foot]: [&str; 3]| Some([bone(upper)?, bone(lower)?, bone(foot)?]);
+    let legs = [
+        leg(["UpperLeg.L", "LowerLeg.L", "Foot.L"]),
+        leg(["UpperLeg.R", "LowerLeg.R", "Foot.R"]),
+    ];
+    let (Some(length), [Some(left), Some(right)]) =
+        (clips.by_name.get(clip).map(AnimationClip::duration), legs)
+    else {
+        return Vec::new();
+    };
+    let main = main_bones(mesh);
+    if [left, right].iter().any(|leg| !main.contains(&leg[2])) {
+        return Vec::new();
+    }
+    let measure = |sample: usize| {
+        let at = length * sample as f32 / (KNEEL_SAMPLES - 1) as f32;
+        let bones = skeleton.bones.iter();
+        let pose: Vec<Transform> = bones.map(|bone| clips.pose(clip, bone, at)).collect();
+        let (corners, carriers) = (posed(mesh, skeleton, &pose), carriers(skeleton, &pose));
+        let lowest = |bones: &[usize]| {
+            let near = corners.iter().zip(&main);
+            let near = near.filter(|(_, bone)| bones.contains(bone));
+            near.map(|(p, _)| p.y).fold(f32::INFINITY, f32::min)
+        };
+        let knee = |[_, lower, _]: [usize; 3]| {
+            let bound = skeleton.inverse_bind[lower].inverse().w_axis.truncate();
+            carriers[lower].transform_point3(bound).y
+        };
+        let front = if knee(left) > knee(right) {
+            left
+        } else {
+            right
+        };
+        Contact {
+            low: lowest(&[left, right].concat()),
+            foot: lowest(&front[2..]),
+        }
+    };
+    (0..KNEEL_SAMPLES).map(measure).collect()
+}
+
+/// Um so viel hebt die Ansicht eine kniende Figur an ([`Contact::raise`]), im ganzen Clip
+/// gleich viel. Das Bein ist je Outfit verschieden dick, der Clip aber für alle derselbe.
+fn kneel(figure: &Figure, clips: &Clips) -> f32 {
+    let raises = contacts(figure, clips).into_iter().map(Contact::raise);
+    raises.reduce(f32::min).unwrap_or(0.0)
+}
+
 /// `mesh` mit den Stellen in der Lichttextur: die Farbe wählt den Block, die Höhe in
 /// Standhaltung die Zeile darin, auf derselben Skala wie bei der Kapsel.
 fn with_light(mesh: Mesh, figure: &Figure, pose: &[Transform]) -> Mesh {
@@ -495,13 +601,14 @@ fn sync_figures(
         let Some(pose) = moves.advance(v, &now, &glide, &look.motion) else {
             continue;
         };
+        let lift = look.lift(&pose);
         let shown = capsule_shown(&cut, v);
         let visibility = visibility(shown, daylight.0);
         let want = (shown || clock.held).then_some(pose);
         if let Some(figure) = figures.0.get_mut(&v.agent) {
-            (figure.lift, figure.body) = (pose.lift, look.body(&pose.play));
+            (figure.lift, figure.body) = (lift, look.body(&pose.play));
             if let Ok((mut at, mut visible, mut puppet)) = roots.get_mut(figure.root) {
-                at.set_if_neq(place(v, pose.lift));
+                at.set_if_neq(place(v, lift));
                 visible.set_if_neq(visibility[0]);
                 puppet.want = want;
             }
@@ -515,14 +622,14 @@ fn sync_figures(
             };
             let material = light.material(column, look.roughness, look.double_sided);
             let material = materials.add(material);
-            let at = (place(v, pose.lift), visibility, want);
+            let at = (place(v, lift), visibility, want);
             let (root, shadow) = spawn(&mut commands, (v.agent, look), material, at);
             let figure = Shown {
                 root,
                 shadow,
                 outfit,
                 column,
-                lift: pose.lift,
+                lift,
                 body: look.body(&pose.play),
                 stands: true,
             };

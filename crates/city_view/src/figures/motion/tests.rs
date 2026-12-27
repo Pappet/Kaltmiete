@@ -1136,11 +1136,11 @@ fn unbekannter_tag_aus_der_szene() {
 /// Bett in `mini`, das kaputtgeht, und wann wer es repariert.
 const BED: &str = "a_flat_1_bed_1";
 
-fn break_bed(sim: &mut SimWorld) {
+pub(crate) fn break_bed(sim: &mut SimWorld) {
     assert!(sim.fail_object_for_test(city_sim::object_id("mini", BED)));
 }
 
-fn repairer(from: SimTime) -> (AgentId, SimTime, SimTime) {
+pub(crate) fn repairer(from: SimTime) -> (AgentId, SimTime, SimTime) {
     let args = crate::args::parse(std::iter::empty()).unwrap();
     let (content, mut sim, _) = crate::load(&args, from).unwrap();
     break_bed(&mut sim);
