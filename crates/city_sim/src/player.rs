@@ -95,7 +95,8 @@ impl PlayerActivity {
 
 impl SimWorld {
     /// Erzeugt den Spieler in seiner Wohnung im bevölkerten Viertel `district`.
-    /// `start` ersetzt Werte der Startausstattung aus `balance.ron`.
+    /// `start` ersetzt Werte der Startausstattung aus `balance.ron` und schaltet auf
+    /// Wunsch den Autopilot ein.
     ///
     /// # Errors
     /// Siehe [`PlayerError`]. Alle Prüfungen laufen vor der ersten Änderung.
@@ -127,13 +128,13 @@ impl SimWorld {
         {
             return Err(PlayerError::IdCollision(format!("{district}/{}", unit.id)));
         }
+        let equipment = registry.balance.player.with(start);
         let refused = |e: ContractError| PlayerError::Contract(e.to_string());
         let terms = rent::contract_terms(registry, district, &unit.id);
         if let Some(terms) = &terms {
             rent::check_terms_free(self.world(), terms).map_err(refused)?;
             rent::check_landlord(self.world(), terms).map_err(refused)?;
         }
-        let start = registry.balance.player.with(start);
         let known = KnownPlaces {
             home: Some(home),
             recent: Vec::new(),
@@ -165,7 +166,7 @@ impl SimWorld {
         );
         world
             .resource_mut::<Ledger>()
-            .open_account(account, start.balance, false)
+            .open_account(account, equipment.balance, false)
             .expect("Konto wurde vorab geprüft");
         if let Some(terms) = terms {
             // Ohne Wohnkostenanteil: Sonst zahlte die Stadt seine Miete. Vorläufig,
@@ -173,11 +174,16 @@ impl SimWorld {
             rent::open_contract(world, terms, household, false, now)
                 .expect("Vertrag wurde vorab geprüft");
         }
-        stock_start_pantry(world, &[(household, Some(start.pantry))]);
+        stock_start_pantry(world, &[(household, Some(equipment.pantry))]);
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
         reporters_changed(world);
         world.insert_resource(Player { id, entity, boxes });
+        if start.autopilot {
+            // Der nächste Tick schaltet ein. Ohne den Schalter bleibt ein Wunsch, der
+            // schon vor dem Einzug kam.
+            world.resource_mut::<SimInputs>().autopilot = true;
+        }
         // Was beim Einzug schon kaputt ist, entstand vor ihm.
         let open: Vec<DefectId> = world.resource::<Defects>().open.keys().copied().collect();
         for defect in open {

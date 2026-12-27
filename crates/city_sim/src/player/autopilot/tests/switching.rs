@@ -20,6 +20,7 @@ fn start(balance: Option<Money>, pantry: u32) -> (SimWorld, Entity) {
     let start = PlayerStartDef {
         balance,
         pantry: Some(pantry),
+        ..PlayerStartDef::default()
     };
     let (mut sim, player) = with_player(&CONTENT, &start);
     sim.set_decision_logging(true);
@@ -535,8 +536,8 @@ fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
     let pay = reg.interactions.get_mut(PAY).unwrap();
     pay.modes = vec![city_content::ExecutionMode::Npc];
     let empty = PlayerStartDef {
-        balance: None,
         pantry: Some(0),
+        ..PlayerStartDef::default()
     };
     let (mut sim, player) = with_player(&reg, &empty);
     switch(&mut sim, true);

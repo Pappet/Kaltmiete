@@ -38,10 +38,7 @@ pub(super) fn mini() -> (Registry, SimWorld) {
 }
 
 fn spawn_player(registry: &Registry, sim: &mut SimWorld) -> AgentId {
-    let start = city_content::PlayerStartDef {
-        balance: None,
-        pantry: None,
-    };
+    let start = city_content::PlayerStartDef::default();
     sim.spawn_player(registry, "mini", &start).unwrap()
 }
 
@@ -982,7 +979,7 @@ fn player_contract_survives() {
     let (registry, mut sim) = mini();
     let broke = city_content::PlayerStartDef {
         balance: Some(city_core::Money::ZERO),
-        pantry: None,
+        ..city_content::PlayerStartDef::default()
     };
     sim.spawn_player(&registry, "mini", &broke).unwrap();
     let household = sim.player_household().unwrap();

@@ -62,8 +62,8 @@ impl PlayerBalance {
     }
 }
 
-/// Ein Spieler im Szenario (`ScenarioDef::player`). Gesetzte Werte ersetzen die
-/// aus `balance.ron`.
+/// Ein Spieler im Szenario (`ScenarioDef::player`). Gesetzte Werte für Kasse und Vorrat
+/// ersetzen die aus `balance.ron`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerStartDef {
@@ -71,6 +71,9 @@ pub struct PlayerStartDef {
     pub balance: Option<Money>,
     /// Portionen im Kühlschrank der Wohnung.
     pub pantry: Option<u32>,
+    /// Mit eingeschaltetem Autopilot beginnen (Notiz 0058). Geschrieben nur, wenn an.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub autopilot: bool,
 }
 
 #[cfg(test)]
@@ -123,5 +126,12 @@ mod tests {
             ..base
         };
         assert_eq!(base.with(&changed), want);
+
+        // Der Autopilot ist aus, wenn nichts dasteht, und steht dann auch nicht da.
+        let on = parse(", player: Some((autopilot: true))");
+        assert!(!changed.autopilot && on.player.unwrap().autopilot);
+        let written = |def: &ScenarioDef| ron::to_string(def).unwrap();
+        assert!(!written(&parse(", player: Some(())")).contains("autopilot"));
+        assert_eq!(ron::from_str::<ScenarioDef>(&written(&on)).unwrap(), on);
     }
 }

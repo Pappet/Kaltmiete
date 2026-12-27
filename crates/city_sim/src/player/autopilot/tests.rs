@@ -609,8 +609,8 @@ fn chores(sim: &SimWorld) -> &HouseholdChores {
 #[test]
 fn haushaltsaufgabe_kommt_und_geht() {
     let empty = PlayerStartDef {
-        balance: None,
         pantry: Some(0),
+        ..PlayerStartDef::default()
     };
     let (mut sim, _) = with_player(&registry(), &empty);
     let household = sim.player_household().unwrap();

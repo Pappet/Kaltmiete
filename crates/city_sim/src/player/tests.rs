@@ -19,6 +19,7 @@ use city_core::{FlowCategory, Intent, Money, SimTime, Vec3};
 pub(super) const START: PlayerStartDef = PlayerStartDef {
     balance: None,
     pantry: None,
+    autopilot: false,
 };
 
 pub(super) fn registry() -> Registry {
@@ -139,6 +140,7 @@ fn spieler_beginnt_in_der_bruchbude() {
     let poor = PlayerStartDef {
         balance: Some(Money::ZERO),
         pantry: Some(0),
+        ..PlayerStartDef::default()
     };
     let (sim, _) = with_player(&reg, &poor);
     let account = AccountId::Household(household(&sim).unwrap());
@@ -377,7 +379,7 @@ fn wie_ein_bewohner() {
     let reg = registry();
     let broke = PlayerStartDef {
         balance: Some(Money::ZERO),
-        pantry: None,
+        ..PlayerStartDef::default()
     };
     let radiator = object_id("mini", "a_flat_2_radiator");
     let world = |resident: bool| {

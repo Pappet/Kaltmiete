@@ -305,7 +305,7 @@ fn pfand_an_der_kasse() {
     reg.goods.get_mut("snack").unwrap().remains = Some("lemonade_empty".into());
     let start = |balance| PlayerStartDef {
         balance: Some(Money(balance)),
-        pantry: None,
+        ..PlayerStartDef::default()
     };
     let mut s = kiosk_from(&reg, &start(324));
     assert_eq!(s.options(s.display, "goods.take_snack").price, Money(325));
@@ -411,7 +411,7 @@ fn bezahlen_braucht_ware_und_geld() {
     ));
     let mut s = kiosk_with(&PlayerStartDef {
         balance: Some(Money(299)),
-        pantry: None,
+        ..PlayerStartDef::default()
     });
     s.take("snack");
     let refused = InteractionError::ConditionFailed(Condition::MoneyCoversGoods);
@@ -449,7 +449,7 @@ fn belegte_theke_verdeckt_den_grund_nicht() {
 
     let mut s = kiosk_with(&PlayerStartDef {
         balance: Some(Money(299)),
-        pantry: None,
+        ..PlayerStartDef::default()
     });
     s.take("snack");
     occupy(&mut s);
