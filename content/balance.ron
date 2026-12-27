@@ -205,9 +205,9 @@ Balance(
             "nie": (reaction_minutes: None),
         },
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
-        // `default_policy`. Haus C ist die „Bruchbude“.
+        // `default_policy`. Haus A (mit der Startwohnung) und Haus C sind langsam.
         owners: {
-            "landlord_a": "gewissenhaft",
+            "landlord_a": "sparsam",
             "landlord_b": "normal",
             "landlord_c": "sparsam",
         },
@@ -311,14 +311,17 @@ Balance(
         notice_after_days: 7,          // Kündigung nach so vielen solchen Tagen in Folge
         notice_period_days: 7,         // Kündigungsfrist des Haushalts in Tagen
     ),
-    // Abschnitt Spieler (Notiz 0050): Startausstattung. Wirkt nur in Läufen mit
-    // Spieler (Szenario-Feld `player`).
+    // Abschnitt Spieler (Notiz 0050): Startausstattung und Postfach.
+    // Wirkt nur in Läufen mit Spieler (Szenario-Feld `player`).
     player: (
         // Zwei Wochenmieten der Bruchbude (124,25 €). Vorläufig, Frage an Peter.
         balance: 25_000,  // 250,00 €
         // Portionen im Kühlschrank der Spielerwohnung, gut ein Tag: Er soll bald
         // einkaufen gehen. Vorläufig, Frage an Peter.
         pantry: 3,
+        // Höchstzahl der Nachrichten im Postfach (1 bis 1000). Darüber fällt die
+        // älteste gelesene weg, ohne gelesene die älteste. Vorläufig, Frage an Peter.
+        mailbox_limit: 50,
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis

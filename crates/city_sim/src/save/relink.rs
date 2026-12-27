@@ -37,7 +37,7 @@ use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
-use crate::player::PlayerActivity;
+use crate::player::{Mailbox, Message, MessageKind, PlayerActivity};
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
@@ -57,7 +57,7 @@ use city_core::{
     Vec3, Weekday,
 };
 use city_nav::TileId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Übersetzung der Verweise und was sich nicht übersetzen ließ.
 #[derive(Default)]
@@ -117,6 +117,14 @@ impl<T: Relink> Relink for Option<T> {
 }
 
 impl<T: Relink> Relink for Vec<T> {
+    fn relink(&mut self, links: &mut Links) {
+        for value in self {
+            value.relink(links);
+        }
+    }
+}
+
+impl<T: Relink> Relink for VecDeque<T> {
     fn relink(&mut self, links: &mut Links) {
         for value in self {
             value.relink(links);
@@ -264,8 +272,8 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, items, businesses, defects, craft, outside_temp, temps, agents,
-        objects,
+        standing_orders, benefits, contracts, satisfaction, mailbox, items, businesses, defects, craft, outside_temp,
+        temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
@@ -321,6 +329,8 @@ relink! {
     SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick }
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
+    Mailbox { messages, next_id }
+    Message { id, at, kind, read }
     // Haushalte und Geld
     Household { id, district, unit, home, members }
     StandingOrder { from, to, amount }
@@ -481,6 +491,52 @@ impl Relink for PlayerCommand {
             | Self::Complete {
                 quality: _,
                 elapsed: _,
+            }
+            | Self::ReportDefect {
+                object: ObjectId(_),
+            } => {}
+        }
+    }
+}
+
+impl Relink for MessageKind {
+    fn relink(&mut self, _: &mut Links) {
+        match self {
+            Self::SocialBenefit { amount: Money(_) }
+            | Self::Rent {
+                contract: ContractId(_),
+                charged: Money(_),
+                paid: Money(_),
+                arrears: Money(_),
+            }
+            | Self::Reminder {
+                contract: ContractId(_),
+                arrears: Money(_),
+            }
+            | Self::SecondReminder {
+                contract: ContractId(_),
+                arrears: Money(_),
+                fee: Money(_),
+            }
+            | Self::Termination {
+                contract: ContractId(_),
+                arrears: Money(_),
+                eviction_at: _,
+            }
+            | Self::Eviction {
+                contract: ContractId(_),
+                arrears: Money(_),
+                refund: Money(_),
+            }
+            | Self::Defect {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
+            }
+            | Self::Repair {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
             } => {}
         }
     }

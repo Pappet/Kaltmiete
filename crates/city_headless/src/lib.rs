@@ -44,7 +44,7 @@
 //! Defekte und am Laufende die noch offenen (9.2).
 //!
 //! Kennzahlen zu Pfand und Leergut (Issue #79) stehen in [`deposit_report`], die
-//! der Flaschensammler in [`collector_report`].
+//! der Flaschensammler in [`collector_report`], die des Spielers in [`player_report`].
 //!
 //! Miet-Kennzahlen (Issue #55) lesen am Ende jedes Tages die gehashten
 //! Verträge (`Contracts`), nie die Mietereignisse: Ströme sind
@@ -101,6 +101,7 @@ pub mod collector_report;
 pub mod deposit_report;
 mod items_report;
 pub mod perf;
+pub mod player_report;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
@@ -111,6 +112,7 @@ mod status;
 pub use collector_report::{CollectorDay, CollectorMetrics, CollectorWeek};
 pub use deposit_report::DepositMetrics;
 pub use items_report::LooseMetrics;
+pub use player_report::PlayerMetrics;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -176,6 +178,10 @@ pub struct DayMetrics {
     /// Flaschensammler (Issue #79); ohne Sammler fehlt der Schlüssel.
     #[serde(skip_serializing_if = "CollectorMetrics::is_empty")]
     pub collectors: CollectorMetrics,
+    /// Postfach des Spielers (Issue #165); ohne Spieler im Szenario fehlt der
+    /// Schlüssel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerMetrics>,
 }
 
 /// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
@@ -757,6 +763,9 @@ impl Report {
             for (metric, key, value) in d.collectors.csv_rows() {
                 row(d.day, metric, key, value);
             }
+            for (metric, key, n) in d.player.iter().flat_map(PlayerMetrics::csv_rows) {
+                row(d.day, metric, key, n.to_string());
+            }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
             for (business, b) in &d.businesses {
                 row(
@@ -1299,6 +1308,8 @@ pub(crate) fn run_with_hook(
     let collectors = residents.iter().filter(|(_, r)| round(r));
     let mut collectors =
         collector_report::CollectorLog::new(collectors.map(|(&id, _)| id).collect());
+    let mut player_days: Vec<Option<PlayerMetrics>> = Vec::new();
+    let mut next_message = 0;
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1515,6 +1526,10 @@ pub(crate) fn run_with_hook(
             rent_before = sim.contracts().clone();
             let active = status::active_cases(&sim, &residents);
             status_days.push(status::metrics(&status_events, active, &residents, day - 1));
+            // Nach dem Szenario und nicht nach dem Agenten: Den gibt es nach einer
+            // Räumung nicht mehr, ihre Nachricht schon.
+            let has_player = config.player.is_some();
+            player_days.push(has_player.then(|| PlayerMetrics::measure(&mut next_message, &sim)));
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));
             for &min in &min_walks {
@@ -1625,6 +1640,7 @@ pub(crate) fn run_with_hook(
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
             deposit: deposit_days.get(day as usize).cloned().unwrap_or_default(),
             collectors: collectors.finish_day(day, collected),
+            player: player_days.get(day as usize).cloned().flatten(),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),

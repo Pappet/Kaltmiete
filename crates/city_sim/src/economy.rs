@@ -1031,19 +1031,22 @@ pub fn weekly_payments(world: &mut World) {
                 debited.push(account);
             }
             if let Some((list, hh)) = recipient {
-                list.push(hh);
+                list.push((hh, amount));
             }
         }
         (debited, recipients, housed)
     });
     {
         let mut stats = world.resource_mut::<BenefitStats>();
-        for hh in recipients {
+        for &(hh, _) in &recipients {
             stats.record(hh, now.day());
         }
-        for hh in housed {
+        for (hh, _) in housed {
             stats.record_housing(hh, now.day());
         }
+    }
+    for (hh, amount) in recipients {
+        crate::player::mailbox::note_benefit(world, hh, amount, now);
     }
     for account in &debited {
         crate::goods::funds_changed(world, account);

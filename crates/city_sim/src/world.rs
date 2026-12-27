@@ -133,6 +133,9 @@ impl SimWorld {
         world.insert_resource(TaskEvents::default());
         world.insert_resource(EmptiesEvents::default());
         world.insert_resource(crate::player::PlayerEvents::default());
+        // Postfach des Spielers (Issue #165): im Hash, seine Obergrenze nicht.
+        world.insert_resource(crate::player::Mailbox::default());
+        world.insert_resource(crate::player::MailboxRules::from_registry(registry));
         world.insert_resource(Reservations::default());
         world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
@@ -1426,6 +1429,10 @@ impl SimWorld {
         self.world.resource::<Contracts>().hash_into(&mut h);
         // Zufriedenheit der Mieter (Issue #56); Teilfaktoren und Regeln nicht.
         self.world.resource::<Satisfaction>().hash_into(&mut h);
+        // Postfach des Spielers (Issue #165); ohne Nachricht nichts.
+        self.world
+            .resource::<crate::player::Mailbox>()
+            .hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,

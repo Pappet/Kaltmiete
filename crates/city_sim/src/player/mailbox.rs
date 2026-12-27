@@ -1,0 +1,349 @@
+//! Postfach des Spielers: was ihm passiert ist, zum Nachlesen.
+//!
+//! Eine Nachricht entsteht dort, wo das Ereignis passiert, und nur, wenn es den
+//! Spieler betrifft. Die Zeitleisten (`RentEvents`, `MaintenanceEvents`) taugen
+//! dafür nicht: Sie verdrängen und stehen nicht im Speicherstand.
+//!
+//! Das Postfach hängt nicht an der Entity des Spielers und bleibt nach einer
+//! Räumung lesbar. Ohne Spieler bleibt es leer und ändert keinen Hash.
+
+use super::{household_of_player, lives_at};
+use crate::determinism::StateHasher;
+use crate::maintenance::{Defect, DefectId, Defects};
+use crate::rent::{Contracts, EndCause, RentEventKind};
+use bevy_ecs::prelude::*;
+use city_content::Registry;
+use city_core::{ContractId, HouseholdId, Money, ObjectId, SimTime};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+/// Nachrichten nach `id` aufsteigend, höchstens [`MailboxRules::limit`].
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mailbox {
+    pub(crate) messages: VecDeque<Message>,
+    /// `id` der nächsten Nachricht; 0 heißt, es gab noch keine.
+    pub(crate) next_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Message {
+    /// Fortlaufend ab 0, nie neu vergeben.
+    pub id: u64,
+    pub at: SimTime,
+    pub kind: MessageKind,
+    pub read: bool,
+}
+
+/// Worum es geht. Nur anhängen; feste Hash-Kennung.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MessageKind {
+    /// Sozialleistung in der Kasse (0).
+    SocialBenefit { amount: Money },
+    /// Wochenmiete fällig, davon `paid` gezahlt (1). `arrears` ist hier und bei den
+    /// folgenden der ganze Rückstand danach.
+    Rent {
+        contract: ContractId,
+        charged: Money,
+        paid: Money,
+        arrears: Money,
+    },
+    /// Erste Mahnung (2).
+    Reminder {
+        contract: ContractId,
+        arrears: Money,
+    },
+    /// Zweite Mahnung mit Säumnisgebühr (3).
+    SecondReminder {
+        contract: ContractId,
+        arrears: Money,
+        fee: Money,
+    },
+    /// Kündigung durch den Vermieter (4).
+    Termination {
+        contract: ContractId,
+        arrears: Money,
+        eviction_at: SimTime,
+    },
+    /// Räumung (5): Rückstand vor der Verrechnung und erstattete Kaution.
+    Eviction {
+        contract: ContractId,
+        arrears: Money,
+        refund: Money,
+    },
+    /// In seiner Wohnung ist etwas kaputt (6). Der Objekttyp steht dabei, weil
+    /// behobene Defekte nach einer Weile verfallen.
+    Defect {
+        defect: DefectId,
+        object: ObjectId,
+        type_id: String,
+    },
+    /// Es ist repariert (7).
+    Repair {
+        defect: DefectId,
+        object: ObjectId,
+        type_id: String,
+    },
+}
+
+/// Obergrenze aus `balance.ron`, nicht im Hash.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MailboxRules {
+    pub limit: usize,
+}
+
+impl MailboxRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self {
+            limit: registry.balance.player.mailbox_limit as usize,
+        }
+    }
+}
+
+impl Mailbox {
+    /// Legt eine Nachricht ab. Über der Obergrenze fällt die älteste gelesene weg,
+    /// ohne gelesene die älteste; die neue bleibt immer.
+    fn push(&mut self, at: SimTime, kind: MessageKind, limit: usize) {
+        // Nach dem Laden kann die Grenze kleiner sein als das Postfach.
+        while !self.messages.is_empty() && self.messages.len() >= limit {
+            let oldest_read = self.messages.iter().position(|m| m.read);
+            self.messages.remove(oldest_read.unwrap_or(0));
+        }
+        self.messages.push_back(Message {
+            id: self.next_id,
+            at,
+            kind,
+            read: false,
+        });
+        self.next_id += 1;
+    }
+
+    /// Markiert alle Nachrichten bis einschließlich `up_to` als gelesen.
+    pub(crate) fn mark_read(&mut self, up_to: u64) {
+        for message in self.messages.iter_mut().filter(|m| m.id <= up_to) {
+            message.read = true;
+        }
+    }
+
+    /// Entfernt die Nachrichten zu Objekten, für die `lost` gilt.
+    pub(crate) fn forget_objects(&mut self, lost: impl Fn(ObjectId) -> bool) {
+        self.messages.retain(|m| match &m.kind {
+            MessageKind::Defect { object, .. } | MessageKind::Repair { object, .. } => {
+                !lost(*object)
+            }
+            MessageKind::SocialBenefit { .. }
+            | MessageKind::Rent { .. }
+            | MessageKind::Reminder { .. }
+            | MessageKind::SecondReminder { .. }
+            | MessageKind::Termination { .. }
+            | MessageKind::Eviction { .. } => true,
+        });
+    }
+
+    /// Schreibt nichts, solange es nie eine Nachricht gab: Läufe ohne Spieler
+    /// behalten ihren Hash.
+    pub(crate) fn hash_into(&self, h: &mut StateHasher) {
+        if self.next_id == 0 {
+            return;
+        }
+        h.write_u64(self.next_id);
+        h.write_u64(self.messages.len() as u64);
+        for message in &self.messages {
+            h.write_u64(message.id);
+            h.write_u64(message.at.ticks());
+            h.write_u64(u64::from(message.read));
+            message.kind.hash_into(h);
+        }
+    }
+}
+
+impl MessageKind {
+    fn hash_into(&self, h: &mut StateHasher) {
+        let money = |h: &mut StateHasher, amount: Money| h.write_u64(amount.cents() as u64);
+        match self {
+            Self::SocialBenefit { amount } => {
+                h.write_u64(0);
+                money(h, *amount);
+            }
+            Self::Rent {
+                contract,
+                charged,
+                paid,
+                arrears,
+            } => {
+                h.write_u64(1);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *charged);
+                money(h, *paid);
+                money(h, *arrears);
+            }
+            Self::Reminder { contract, arrears } => {
+                h.write_u64(2);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *arrears);
+            }
+            Self::SecondReminder {
+                contract,
+                arrears,
+                fee,
+            } => {
+                h.write_u64(3);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *arrears);
+                money(h, *fee);
+            }
+            Self::Termination {
+                contract,
+                arrears,
+                eviction_at,
+            } => {
+                h.write_u64(4);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *arrears);
+                h.write_u64(eviction_at.ticks());
+            }
+            Self::Eviction {
+                contract,
+                arrears,
+                refund,
+            } => {
+                h.write_u64(5);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *arrears);
+                money(h, *refund);
+            }
+            Self::Defect {
+                defect,
+                object,
+                type_id,
+            } => {
+                h.write_u64(6);
+                h.write_u64(u64::from(defect.0));
+                h.write_u64(u64::from(object.raw()));
+                h.write_str(type_id);
+            }
+            Self::Repair {
+                defect,
+                object,
+                type_id,
+            } => {
+                h.write_u64(7);
+                h.write_u64(u64::from(defect.0));
+                h.write_u64(u64::from(object.raw()));
+                h.write_str(type_id);
+            }
+        }
+    }
+}
+
+fn deliver(world: &mut World, now: SimTime, kind: MessageKind) {
+    let limit = world.resource::<MailboxRules>().limit;
+    world.resource_mut::<Mailbox>().push(now, kind, limit);
+}
+
+/// `household` hat am Zahltag Sozialleistung bekommen.
+pub(crate) fn note_benefit(world: &mut World, household: HouseholdId, amount: Money, now: SimTime) {
+    if household_of_player(world) == Some(household) {
+        deliver(world, now, MessageKind::SocialBenefit { amount });
+    }
+}
+
+/// Ereignis eines Mietvertrags. Nachzahlungen und was der Vermieter mit dem
+/// Versorger abrechnet, geben keine Nachricht.
+pub(crate) fn note_rent(
+    world: &mut World,
+    contract: ContractId,
+    event: &RentEventKind,
+    now: SimTime,
+) {
+    let Some(household) = household_of_player(world) else {
+        return;
+    };
+    let kind = match *event {
+        RentEventKind::Charged {
+            charge,
+            paid,
+            arrears,
+        } => MessageKind::Rent {
+            contract,
+            charged: charge.total(),
+            paid,
+            arrears,
+        },
+        RentEventKind::Reminder { arrears } => MessageKind::Reminder { contract, arrears },
+        RentEventKind::SecondReminder { arrears, fee } => MessageKind::SecondReminder {
+            contract,
+            arrears,
+            fee,
+        },
+        RentEventKind::Terminated {
+            arrears,
+            eviction_at,
+        } => MessageKind::Termination {
+            contract,
+            arrears,
+            eviction_at,
+        },
+        RentEventKind::Ended {
+            cause: EndCause::Eviction,
+            arrears,
+            refund,
+            ..
+        } => MessageKind::Eviction {
+            contract,
+            arrears,
+            refund,
+        },
+        RentEventKind::Ended {
+            cause: EndCause::Dissolved | EndCause::TenantNotice,
+            ..
+        }
+        | RentEventKind::PaidLate { .. }
+        | RentEventKind::Settled
+        | RentEventKind::UtilitiesUnpaid { .. }
+        | RentEventKind::NoticeByTenant { .. } => return,
+    };
+    // Bei `Ended` steht der Vertrag schon unter den beendeten.
+    let contracts = world.resource::<Contracts>();
+    let of = contracts.active.get(&contract);
+    let of = of.or_else(|| contracts.ended.get(&contract));
+    if of.is_some_and(|c| c.tenant == household) {
+        deliver(world, now, kind);
+    }
+}
+
+/// Offener Defekt `id`: gerade entstanden oder beim Einzug schon da.
+pub(crate) fn note_failure(world: &mut World, id: DefectId, now: SimTime) {
+    let defect = world.resource::<Defects>().open.get(&id);
+    if let Some((defect, object, type_id)) = at_home(world, defect) {
+        let kind = MessageKind::Defect {
+            defect,
+            object,
+            type_id,
+        };
+        deliver(world, now, kind);
+    }
+}
+
+/// Der Defekt `id` ist eben repariert worden und geschlossen.
+pub(crate) fn note_repair(world: &mut World, id: DefectId, now: SimTime) {
+    let defect = world.resource::<Defects>().closed.get(&id);
+    if let Some((defect, object, type_id)) = at_home(world, defect) {
+        let kind = MessageKind::Repair {
+            defect,
+            object,
+            type_id,
+        };
+        deliver(world, now, kind);
+    }
+}
+
+/// Angaben zum Defekt, wenn er in der Wohnung des Spielers ist.
+fn at_home(world: &World, defect: Option<&Defect>) -> Option<(DefectId, ObjectId, String)> {
+    let defect = defect.filter(|d| lives_at(world, d.place))?;
+    Some((defect.id, defect.object, defect.type_id.clone()))
+}
+
+#[cfg(test)]
+mod tests;

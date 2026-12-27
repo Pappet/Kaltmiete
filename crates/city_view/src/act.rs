@@ -246,7 +246,14 @@ fn answers(
     };
     // Die erste Antwort kann auch ein Abbruch sein: Wer im selben Tick ansteht und
     // abbricht, hört nur davon.
-    let answered = |k: &PlayerEventKind| !matches!(k, PlayerEventKind::GoodsReturned { .. });
+    let answered = |k: &PlayerEventKind| {
+        !matches!(
+            k,
+            PlayerEventKind::GoodsReturned { .. }
+                | PlayerEventKind::DefectReported { .. }
+                | PlayerEventKind::ReportRejected(_)
+        )
+    };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
         now.unanswered = false;
     }

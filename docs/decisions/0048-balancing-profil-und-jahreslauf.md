@@ -235,6 +235,16 @@ bleibt die 3.
 - **Laufzeit:** `docs/perf/m2.md`.
 - **Nicht geprüft:** das Preisniveau aus dem Projektplan. Preise sind in M2 fest.
 
+## Nachtrag (2026-12-27): `landlord_a` reagiert nach 24 h
+
+Die Messungen oben sind der Stand vom 25.12. Seitdem haben „Durst zuerst“ (#230) und die neue Politik
+von `landlord_a` (Notiz 0057) `mini_56_tage_gebraucht` geändert, gemessen über 96 Seeds:
+
+- **Rote Seeds:** 5, 31, 40, 43 und 84. Hunger des Handwerkers auf 5 und 31, eine Reparatur nach mehr
+  als 72 h (höchstens 74,5 h) auf 5, 40, 43 und 84. Die Seeds 23 und 28 sind grün.
+- **Erkältungen** 8,5 je Lauf statt rund 4,4, dazu 25 Mietminderungen in allen Läufen zusammen.
+- **Geldband:** 10.944 bis 12.159 € je Woche, die Grenzen bleiben. Begründung und Frage in Notiz 0057.
+
 ## Fragen an Peter
 
 1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?**

@@ -140,6 +140,8 @@ Stellen nachgezogen werden.
    über 56 Tage den Heizkörper der leeren Wohnung `a_flat_2`, frühestens an
    Tag 27. Der Warntext sagt dann „niemand kann melden“. Wohnt dort der
    Spieler, steht „nicht gemeldet“: Er meldet erst mit dem Overlay (4.3).
+   *Nachtrag (2026-12-27):* Die Simulation kennt seine Meldung jetzt (Notiz 0057), die
+   Bedienung kommt mit dem Overlay.
 2. **Welche Tasks dürfen länger als eine Stunde dauern?** *Vorläufig, Frage an
    Peter:* Schlaf und Arbeit; der Weg zählt nicht mit.
 3. **Ab wann ist ein Bedürfnis dauerhaft kritisch?** *Vorläufig, Frage an

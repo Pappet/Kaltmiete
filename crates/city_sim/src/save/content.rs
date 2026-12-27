@@ -30,6 +30,7 @@ use crate::objects::{
     ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
     SmartObject, cancel_interaction,
 };
+use crate::player::Mailbox;
 use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
@@ -575,7 +576,8 @@ fn update_object(sim: &mut SimWorld, object: ObjectId, entity: Entity) -> Correc
 }
 
 /// Rufe, eingereihte Ereignisse und Marken zu verschwundenen Objekten oder
-/// geänderten Interaktionen fallen weg.
+/// geänderten Interaktionen fallen weg, ebenso Nachrichten zu verschwundenen
+/// Objekten.
 fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSet<String>) {
     let stale =
         |key: &CallKey| lost.contains(&key.object) || changed.contains(&task_key(&key.interaction));
@@ -611,9 +613,14 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
         .resource_mut::<SimInputs>()
         .pending_choices
         .retain(|command| match command {
-            PlayerCommand::Choose { object, .. } => !lost.contains(object),
+            PlayerCommand::Choose { object, .. } | PlayerCommand::ReportDefect { object } => {
+                !lost.contains(object)
+            }
             PlayerCommand::Abort | PlayerCommand::Complete { .. } => true,
         });
+    world
+        .resource_mut::<Mailbox>()
+        .forget_objects(|object| lost.contains(&object));
 }
 
 /// Entfernt ein Objekt, das niemand mehr nutzt, aus der Welt und allen Indizes.

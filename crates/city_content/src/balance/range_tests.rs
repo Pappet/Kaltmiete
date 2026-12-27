@@ -91,6 +91,7 @@ const RANGES: &[Range] = &[
     ("satisfaction.notice_period_days", "satisfaction: (notice_period_days: ?)", 1, 365, ["1", "365"]),
     ("player.balance", "player: (balance: ?)", 0, 100_000_000, EUR_MILLION),
     ("player.pantry", "player: (pantry: ?)", 0, 1_000, ["0", "1000"]),
+    ("player.mailbox_limit", "player: (mailbox_limit: ?)", 1, 1_000, ["1", "1000"]),
     ("climate.comfort.cold_decay_per_hour", "climate: (comfort: (cold_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("climate.comfort.cool_decay_per_hour", "climate: (comfort: (cool_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("decision.primary_need_share", "decision: (primary_need_share: ?)", 0, 1, ["0", "1"]),

@@ -18,7 +18,8 @@
 //!
 //! Gemeldet wird bei der ersten Aktionswahl eines Agenten, der in der
 //! Einheit des Defekts steht und dorthin gehört ([`report_on_pick`],
-//! Entwurf 4). Die Meldung trägt die Frist der Eigentümer-Politik
+//! Entwurf 4), oder wenn der Spieler sie selbst abschickt
+//! (`Intent::ReportDefect`). Die Meldung trägt die Frist der Eigentümer-Politik
 //! ([`OwnerPolicies`], Entwurf 5.1).
 
 use crate::determinism::StateHasher;
@@ -686,7 +687,8 @@ impl MaintenanceEvents {
 /// weckt Schlangen am Ort, legt den Defekt an und meldet `Failed`. Ein
 /// Objekt mit offenem Defekt bleibt unverändert (`None`), ebenso ein
 /// unbekanntes. Außerhalb des Zeitplans ruft der Aufrufer danach
-/// `settle_queues`.
+/// `settle_queues`. In der Wohnung des Spielers geht eine Nachricht in sein
+/// Postfach.
 ///
 /// Hat das Objekt schon einen Auftrag, übernimmt der Defekt ihn (Verweis in
 /// beide Richtungen): Ein Ausfall nach Nutzung setzt in
@@ -766,6 +768,7 @@ pub fn register_failure(
             origin,
         },
     );
+    crate::player::mailbox::note_failure(world, id, now);
     Some(id)
 }
 
@@ -927,8 +930,9 @@ fn belongs_to(
 }
 
 /// Die Meldung (Entwurf 4.2): Frist aus der Politik des Eigentümers, auf das
-/// Raster aufgerundet; der Defekt verlässt den Index der ungemeldeten.
-fn file_report(
+/// Raster aufgerundet; der Defekt verlässt den Index der ungemeldeten. Ein
+/// gemeldeter bleibt, wie er ist.
+pub(crate) fn file_report(
     world: &mut World,
     id: DefectId,
     reporter: AgentId,

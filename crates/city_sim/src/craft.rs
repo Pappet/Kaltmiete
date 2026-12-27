@@ -853,7 +853,8 @@ pub(crate) fn quality_drawn(interaction: &Interaction) -> bool {
 /// 3. Der offene Defekt schließt.
 /// 4. Regulär: Auftrag entfernt, `done`.
 /// 5. Schlangen am Objekt werden geweckt.
-/// 6. Ereignis `Repaired` (nur mit Agent).
+/// 6. Nur mit Agent: Ereignis `Repaired` und, in der Wohnung des Spielers, eine
+///    Nachricht an ihn. „Anders heil“ gibt es beim Laden, wenn das Objekt fehlt.
 pub(crate) fn on_repaired(
     world: &mut World,
     agent: Option<AgentId>,
@@ -875,7 +876,7 @@ pub(crate) fn on_repaired(
             cancel_stale(world, job.id, now);
         }
     }
-    crate::maintenance::close_defect(world, object, now);
+    let closed = crate::maintenance::close_defect(world, object, now);
     crate::queues::touch_object(world, object);
     if let Some(agent) = agent {
         let condition = world
@@ -893,6 +894,9 @@ pub(crate) fn on_repaired(
                 condition,
             },
         );
+        if let Some(defect) = closed {
+            crate::player::mailbox::note_repair(world, defect, now);
+        }
     }
 }
 

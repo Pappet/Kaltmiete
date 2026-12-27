@@ -5,7 +5,8 @@
 - **Phase:** 2 (M2, Aufgabe 2.8, Issue #54)
 - **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
   Nachtrag zum Szenario „Ohne Geld“)
-- **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers)
+- **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers), 0057
+  (Meldung des Spielers, `landlord_a` „sparsam“)
 
 ## Kontext
 
@@ -38,7 +39,8 @@ in der Notunterkunft, Kennzahlen, Szenarien und diese Notiz.
 
 - **O3:** Die Eigentümer reagieren nach 2 h, 8 h und 24 h
   (`gewissenhaft`, `normal`, `sparsam`); Haus C ist das langsame. Dazu
-  `nie` für #56.
+  `nie` für #56. *Nachtrag (2026-12-27):* Haus A ist jetzt auch `sparsam`, `mini` hat damit
+  kein `gewissenhaft` mehr (Notiz 0057).
 - **O4:** Festpreis bei der Vergabe: Anfahrt 35 €, 48 € je Stunde
   Arbeitszeit des Typs, Ersatzteil 8 € (Warenpreis `spare_parts`).
 - **O5:** Wasser in der Notunterkunft (Punkt 12).
@@ -93,8 +95,8 @@ ohnehin besucht; einen eigenen Term in `next_event_tick` braucht es nicht.
   „ungemeldet“).
 - Gemeldet wird bei der Aktionswahl (`report_on_pick`) eines
   Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat ohne
-  Spieler-Agenten keinen Melder; mit ihm zählt sie als Einheit mit Melder, er
-  selbst meldet aber noch nicht (Notiz 0050).
+  Spieler-Agenten keinen Melder; mit ihm zählt sie als Einheit mit Melder. Er
+  selbst meldet nicht bei der Aktionswahl, sondern mit einer eigenen Eingabe (Notiz 0057).
 
 **5. Eigentümer als Politik** (`OwnerPolicies`, `balance.ron`,
 Abschnitt `maintenance`).
@@ -384,7 +386,8 @@ umgesetzt, siehe Notiz 0047.
 
 **Weiter:**
 
-- Spieler-Meldung erst mit 5.5.
+- Spieler-Meldung erst mit 5.5. *Nachtrag (2026-12-27):* umgesetzt mit 4.3, siehe
+  Notiz 0057.
 - Die Heizung der Spielerwohnung (Start 48, 0,6 je Tag, Schwelle 40) liegt
   ab dem 14. Tag unter der Schwelle und würfelt dann täglich, ohne Melder.
   Das betrifft die 14-Tage-Läufe (`ohne_geld_14_tage`, `maengel_14_tage`)

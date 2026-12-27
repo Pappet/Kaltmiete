@@ -225,7 +225,8 @@ fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
 
 /// Meldung zu den Antworten des letzten Ticks, in dem es welche gab. `Started`,
 /// `AwaitingPartners` und `Queued` melden nichts, das zeigt schon die laufende
-/// Interaktion. `quit` ist der Tick des letzten Abbruchs mit der Taste.
+/// Interaktion. Antworten auf eine Mängelmeldung gehören ins Postfach. `quit` ist der
+/// Tick des letzten Abbruchs mit der Taste.
 pub fn note(
     events: &[PlayerEvent],
     quit: Option<SimTime>,
@@ -242,7 +243,9 @@ pub fn note(
         let line = match &event.kind {
             PlayerEventKind::Started { .. }
             | PlayerEventKind::AwaitingPartners { .. }
-            | PlayerEventKind::Queued { .. } => continue,
+            | PlayerEventKind::Queued { .. }
+            | PlayerEventKind::DefectReported { .. }
+            | PlayerEventKind::ReportRejected(_) => continue,
             PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
             PlayerEventKind::Finished => format!("Fertig: {name}"),
             PlayerEventKind::Aborted(reason) => {
