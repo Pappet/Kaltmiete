@@ -13,8 +13,8 @@ entscheiden wie ein Bewohner, jederzeit ein- und ausschaltbar. Bisher fragten al
 Sonderregeln nach dem Marker `PlayerControlled`. Damit war nicht zu unterscheiden, ob eine
 Regel am Menschen vor dem Bildschirm hängt oder am Mieter.
 
-**Stand:** Die Simulation ist fertig, samt Körper in LOD 0, Szenario und Monitor. Es fehlt die
-Ansicht (`city_view`) mit Taste und Kamera.
+**Stand:** Teil A ist fertig: Simulation, Körper in LOD 0, Szenario, Monitor und Ansicht. Offen
+sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 
 ## Entscheidung
 
@@ -112,6 +112,27 @@ Ansicht (`city_view`) mit Taste und Kamera.
 | Heizung gemeldet / repariert | Tag 1 00:00 / Tag 2 09:03 | Tag 1 00:00 / Tag 2 09:20 | Tag 1 00:00 / Tag 2 09:22 |
 | Einkäufe (Summe) | 32 (97,04 €) | 27 (92,13 €) | 38 (109,62 €) |
 | Miete an Tag 8 | voll, pünktlich | voll, pünktlich | voll, pünktlich |
+
+### Ansicht (`city_view/src/autopilot.rs`)
+
+- **Umschalten:** `O` in beiden Ansichten. Zu Fuß schalten auch ein neuer Druck auf W, A, S oder D
+  (geht auf 1×) und `F` (bricht ab) aus. Pause und Fenster ohne Fokus: nichts.
+- **Keine Pose:** `Clockwork` merkt sich den Wunsch. Beim Senden setzt es ihn selbst, danach liest
+  es `SimWorld::autopilot()` nur nach gerechneten Ticks: In einem Bild ohne Tick liegt der Intent
+  noch in der Schlange, der alte Wert schaltete ihn wieder aus. Vor `SetAutopilot` geht eine Pose
+  hinaus, damit der Körper dort entsteht, wo der Spieler steht.
+- **Kamera:** Solange Wunsch und Stand an sind, folgt die Figur in jedem Bild ihrem Körper aus der
+  Szene. Den Versatz beim Einschalten (bis 0,5 m) holt sie in 0,25 s oder mehr auf. Weiter als
+  6,75 m springt sie.
+- **Szene:** Im Autopilot steht der Spieler darin wie jeder Bewohner. Sein Schild beginnt mit
+  „Du“, denn er hat keinen Namen. Zu Fuß nimmt ihn
+  `CurrentScene::take_player` nach dem Glätten heraus, sonst steckte die Kamera in ihm.
+- **Ausschalten:** Er steht, bis die laufende Interaktion endet. Steckt er danach in einem Kollider
+  (Bett, Sofa), sucht die Ansicht den nächsten freien Punkt im selben Raum, höchstens 1,5 m weit,
+  und gleitet mit 2 m/s dorthin.
+- **Zeile unter der Uhr:** „Autopilot · Tätigkeit“, die Tätigkeit aus seinem Schild.
+- **Aufnahmen:** Mit einem Szenario im Autopilot sendet `--shots` keine Pose, `fp:` zeigt dann seine
+  Augen; vom Bild zählt nur der Blick.
 
 ### Haushaltsaufgaben
 
@@ -224,6 +245,11 @@ Ohne eigene Regel folgt außerdem:
   gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
 - **Protokoll:** Zwei Tage mit Umschalten durch Schalter, Gehen und Wahl, nachgespielt bitgleich
   (`tests/spieler.rs`).
+- **Ansicht** (`city_view/src/autopilot/tests.rs`): Umschalten in Wohnung, Tür und Straße mit 60 und
+  144 Hz, höchstens 5,4 cm je Bild (Grenze 0,3 m); keine Pose im Protokoll, auch in Bildern ohne
+  Tick; Übernahme aus Bett, Sofa, Toilette, Herd, Schlange und Theke, danach geht er weg; dasselbe
+  Weggehen von allen 247 Plätzen des Viertels (aus 105 tritt er heraus); Aufnahme mit Umschalten
+  durch Tasten, nachgespielt bitgleich.
 - **Monitor:** Jeder Task findet seine Entscheidung und umgekehrt, jede Wahl steht in der
   Kandidatentabelle.
 
@@ -238,9 +264,9 @@ Ohne eigene Regel folgt außerdem:
    bis #168 ihm eine Stelle gibt.
 5. **Aus** geht er durch Gehen, Wählen und Abbrechen, nicht durch Umsehen, Tempo, Meldung oder
    Lesen. Empfehlung: so lassen.
-6. **Taste** `O` in beiden Ansichten (geplant), `P` öffnet das Postfach. Empfehlung: `O`.
-7. **Beobachter:** `Tab` schaltet nichts um (geplant). Empfehlung: so lassen.
-8. **Blick:** Die Kamera folgt nur dem Ort, umsehen bleibt frei (geplant). Empfehlung: so lassen.
+6. **Taste** `O` in beiden Ansichten, `P` öffnet das Postfach. Empfehlung: `O`.
+7. **Beobachter:** `Tab` schaltet nichts um. Empfehlung: so lassen.
+8. **Blick:** Die Kamera folgt nur dem Ort, umsehen bleibt frei. Empfehlung: so lassen.
 9. **Einkaufen und Tafel** wie jeder Bewohner. Empfehlung: so lassen.
 10. **Angefangener Haushaltseinkauf beim Ausschalten** gilt als erledigt, wenn der Spieler noch
     bezahlt, sonst verfällt er. Empfehlung: so lassen.
