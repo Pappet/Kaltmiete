@@ -22,15 +22,14 @@ use city_content::{
     AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, Occupancy, Registry,
     UnitDef, UnitKind,
 };
+use city_core::ids::generated_id;
+pub use city_core::ids::{GENERATED_ID_BIT, object_id};
 use city_core::{AgentId, ContractId, HouseholdId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
-
-/// Bit, das generierte IDs von Hand vergebenen trennt.
-pub const GENERATED_ID_BIT: u32 = 0x8000_0000;
 
 const HOUSEHOLD_STREAM: u64 = 0x686f_7573_6568_6f6c;
 const IDENTITY_STREAM: u64 = 0x6964_656e_7469_7479;
@@ -132,19 +131,6 @@ pub enum PopulationError {
     Role(#[from] RoleError),
     #[error(transparent)]
     Object(#[from] InteractionError),
-}
-
-fn generated_id(domain: &str, key: &str) -> u32 {
-    let mut h = StateHasher::default();
-    h.write_str(domain);
-    h.write_str(key);
-    let x = h.finish();
-    GENERATED_ID_BIT | ((x ^ (x >> 32)) as u32 & !GENERATED_ID_BIT)
-}
-
-/// Stabile `ObjectId` eines platzierten Objekts.
-pub fn object_id(district: &str, object_key: &str) -> ObjectId {
-    ObjectId(generated_id("object", &format!("{district}/{object_key}")))
 }
 
 /// Stabile `HouseholdId` der Wohnung `unit`.

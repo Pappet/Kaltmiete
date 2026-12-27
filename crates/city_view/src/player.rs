@@ -47,6 +47,7 @@ use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arro
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
+use crate::post::Post;
 
 /// Höhe der Augen über dem Fuß (Meter).
 pub const EYE_HEIGHT: f32 = 1.65;
@@ -355,16 +356,21 @@ fn grab(
 }
 
 /// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
-/// mit der rechten Taste, die Pfeile immer.
-fn look(
+/// mit der rechten Taste, die Pfeile immer. Bei offenem Postfach blättern Pfeil hoch und
+/// runter darin.
+pub fn look(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: ViewWindow,
+    post: Option<Res<Post>>,
     mut player: ResMut<Player>,
 ) {
     let mut turn = arrow_turn(&keys, &window, time.delta_secs());
+    if post.is_some_and(|p| p.open) {
+        turn.y = 0.0;
+    }
     if player.captured || buttons.pressed(MouseButton::Right) {
         turn -= motion.delta * MOUSE_DEG_PER_PX;
     }

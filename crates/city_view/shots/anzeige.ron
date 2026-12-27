@@ -1,0 +1,15 @@
+// Szenario der Aufnahmeserie `anzeige.txt` (Issue #165, Notiz 0057): Der Spieler beginnt ohne
+// Geld, und die Heizung der Startwohnung ist von Anfang an kaputt. So kommen Defekt,
+// Erkältung, Reparatur, eine unbezahlte Miete und die Mahnung in neun Tagen vor.
+//
+// Es liegt bei der Serie, nicht in `scenarios/`: Es prüft nichts, es liefert nur Bilder.
+Scenario(
+    name: "Anzeige, Aufnahmeserie",
+    district: "mini",
+    seed: 1,
+    days: 10,
+    player: Some((balance: Some(0))),
+    objects: {
+        "a_flat_2_radiator": (broken: Some(true)),
+    },
+)

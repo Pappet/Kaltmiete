@@ -759,7 +759,7 @@ fn report_of(sim: &Sim, object: ObjectId) -> Option<DefectReport> {
 /// 13.2 `report_by_household_member_on_first_pick` und
 /// `deadline_rounded_to_grid`: Ein Ausfall nachts außerhalb des Rasters wird
 /// bei der ersten Aktionswahl eines Mitglieds gemeldet, mit Haushalt und
-/// Frist `ceil5(Meldung + 2 h)` (Haus A gewissenhaft). Eine Behebung danach
+/// Frist `ceil5(Meldung + 24 h)` (Haus A sparsam). Eine Behebung danach
 /// zählt die Reaktionszeit.
 #[test]
 fn report_by_household_member_on_first_pick() {
@@ -804,7 +804,7 @@ fn report_by_household_member_on_first_pick() {
     let deadline = report.deadline.unwrap();
     assert_eq!(
         deadline,
-        ceil_to_grid(report.reported_at + 2 * SimTime::TICKS_PER_HOUR)
+        ceil_to_grid(report.reported_at + 24 * SimTime::TICKS_PER_HOUR)
     );
     assert!(deadline.is_aligned(SimTime::NEEDS_PERIOD));
     let defects = sim.defects();
@@ -970,7 +970,7 @@ fn owner_policies_and_never() {
             .reaction
             .map(|t| t / SimTime::TICKS_PER_HOUR)
     };
-    assert_eq!(hours("landlord_a"), Some(2));
+    assert_eq!(hours("landlord_a"), Some(24));
     assert_eq!(hours("landlord_b"), Some(8));
     assert_eq!(hours("landlord_c"), Some(24));
     assert_eq!(hours("bakery_owner"), Some(8));
@@ -998,19 +998,17 @@ fn owner_policies_and_never() {
 /// 13.2 `policy_never_keeps_defect_open`: Mit „nie“ für `landlord_a` bleibt
 /// ein Ausfall in `a_flat_1` sieben Tage offen: gemeldet, ohne Frist, ohne
 /// Auftrag, ohne Buchung, obwohl in `mini` seit Commit 6a ein Handwerker
-/// arbeitet. Gegenprobe mit der Politik aus `balance.ron` (gewissenhaft): Am
-/// ersten Tag wird vergeben und repariert.
+/// arbeitet. Gegenprobe mit „gewissenhaft“: Am ersten Tag wird vergeben und
+/// repariert.
 #[test]
 fn policy_never_keeps_defect_open() {
     let faucet = object_id("mini", "a_flat_1_faucet");
     let owner = AccountId::owner("mini", "landlord_a");
-    let world = |never: bool| {
+    let world = |policy: &str| {
         let mut reg = registry();
-        if never {
-            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 7);
-            scenario.owners.insert("landlord_a".into(), "nie".into());
-            scenario.apply(&mut reg).unwrap();
-        }
+        let mut scenario = ScenarioDef::ad_hoc("mini", 1, 7);
+        scenario.owners.insert("landlord_a".into(), policy.into());
+        scenario.apply(&mut reg).unwrap();
         let mut sim = mini(&reg);
         assert_eq!(
             sim.world()
@@ -1034,7 +1032,7 @@ fn policy_never_keeps_defect_open() {
     };
 
     // Gegenprobe: gewissenhaft (2 h) vergibt und repariert am Montag.
-    let mut control = world(false);
+    let mut control = world("gewissenhaft");
     control.run_until(SimTime::at(1, 0, 0), true);
     let events = control.drain_maintenance_events();
     assert!(
@@ -1044,7 +1042,7 @@ fn policy_never_keeps_defect_open() {
         "{events:?}"
     );
 
-    let mut sim = world(true);
+    let mut sim = world("nie");
     let start = sim.ledger().balance(&owner).unwrap();
     let mut events = Vec::new();
     for day in 1..=7 {

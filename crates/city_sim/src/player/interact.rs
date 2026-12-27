@@ -1,4 +1,4 @@
-//! Wahl und Abbruch des Spielers (Notiz 0050).
+//! Wahl, Abbruch und Mängelmeldung des Spielers (Notiz 0050).
 //!
 //! Eine gewählte Interaktion läuft als Task mit einem Schritt über denselben Weg
 //! wie bei Bewohnern (`execution::begin_task`), nur im Modus `PlayerAuto`.
@@ -6,7 +6,7 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::{PlayerActivity, place_of, shop};
+use super::{PlayerActivity, lives_at, place_of, shop};
 use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -16,6 +16,7 @@ use crate::execution::{
 use crate::goods::ReturnCause;
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::Joints;
+use crate::maintenance::{Defects, file_report, home_unit};
 use crate::objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
     ObjectIndex, SmartObject, check_start,
@@ -28,13 +29,15 @@ use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, SlotBinding};
 use city_core::{AgentId, Money, ObjectId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
+use thiserror::Error;
 
 /// Höchstzahl gepufferter [`PlayerEvent`]s; ältere fallen heraus.
 const EVENT_CAPACITY: usize = 256;
 
 /// Was aus einer Wahl des Spielers wurde. Jede Wahl bekommt genau eine erste
 /// Antwort; eine begonnene endet mit `Finished` oder `Aborted`, außer der Spieler
-/// wird entfernt (`SimWorld::despawn_agent`).
+/// wird entfernt (`SimWorld::despawn_agent`). Dazu die Antwort auf eine
+/// Mängelmeldung.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEventKind {
     /// Die Interaktion läuft bis `ends_at`.
@@ -63,6 +66,25 @@ pub enum PlayerEventKind {
         qty: u32,
         reason: AbortReason,
     },
+    /// Der Mangel an `PlayerEvent::object` ist gemeldet; `PlayerEvent::interaction` ist
+    /// leer. Der Vermieter beauftragt den Handwerker, sobald `deadline` abgelaufen
+    /// ist; `None` heißt nie.
+    DefectReported {
+        deadline: Option<SimTime>,
+    },
+    /// Nicht gemeldet, mit Grund; `PlayerEvent::interaction` ist leer.
+    ReportRejected(ReportError),
+}
+
+/// Warum eine Mängelmeldung nicht zählt.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum ReportError {
+    #[error("dort ist nichts kaputt")]
+    NoDefect,
+    #[error("nicht in der eigenen Wohnung")]
+    NotYourHome,
+    #[error("schon gemeldet")]
+    AlreadyReported,
 }
 
 /// Antwort an den Spieler (Anzeige, Protokoll).
@@ -236,7 +258,7 @@ fn check(
 }
 
 /// Der Spieler ist am Zug: Wer den Raum verlassen hat, bricht ab, danach folgen
-/// Wahl und Abbruch in der Reihenfolge des Eingangs.
+/// Wahl, Abbruch und Meldungen in der Reihenfolge des Eingangs.
 ///
 /// Läuft nach `advance_interactions` und vor `settle_queues`. Ohne Spieler
 /// passiert nichts, und die Eingaben bleiben liegen.
@@ -272,6 +294,7 @@ pub(crate) fn act(world: &mut World) {
                 object,
                 interaction,
             } => choose(world, id, player, object, interaction),
+            PlayerCommand::ReportDefect { object } => report(world, id, player, object),
         }
     }
     shop::enforce(world, id, player);
@@ -355,6 +378,47 @@ fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, inte
         interaction,
         kind: PlayerEventKind::Rejected(rejected),
     });
+}
+
+/// Meldet den Mangel an `object` dem Vermieter, von wo auch immer der Spieler gerade
+/// ist, und antwortet ihm. Was er gerade tut, läuft weiter.
+fn report(world: &mut World, id: AgentId, player: Entity, object: ObjectId) {
+    let now = world.resource::<Clock>().now;
+    let kind = match file(world, id, player, object, now) {
+        Ok(deadline) => PlayerEventKind::DefectReported { deadline },
+        Err(error) => PlayerEventKind::ReportRejected(error),
+    };
+    world.resource_mut::<PlayerEvents>().push(PlayerEvent {
+        at: now,
+        object,
+        interaction: String::new(),
+        kind,
+    });
+}
+
+/// Prüft und meldet; liefert die Frist des Vermieters.
+fn file(
+    world: &mut World,
+    id: AgentId,
+    player: Entity,
+    object: ObjectId,
+    now: SimTime,
+) -> Result<Option<SimTime>, ReportError> {
+    let defects = world.resource::<Defects>();
+    let defect = defects.open_at(object).ok_or(ReportError::NoDefect)?;
+    let (defect_id, place, reported) = (defect.id, defect.place, defect.report.is_some());
+    if !lives_at(world, place) {
+        return Err(ReportError::NotYourHome);
+    }
+    if reported {
+        return Err(ReportError::AlreadyReported);
+    }
+    let household = home_unit(world, player).map(|(household, _)| household);
+    file_report(world, defect_id, id, household, now);
+    let filed = world.resource::<Defects>().open_at(object);
+    Ok(filed
+        .and_then(|d| d.report.as_ref())
+        .and_then(|r| r.deadline))
 }
 
 /// Objekt und Interaktion, um die es im laufenden Schritt geht. In der Schlange: sie

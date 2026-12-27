@@ -14,7 +14,7 @@ use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
 use crate::household::stock_start_pantry;
 use crate::intents::{PlayerPose, SimInputs};
-use crate::maintenance::reporters_changed;
+use crate::maintenance::{DefectId, Defects, UnitIndex, home_unit, reporters_changed};
 use crate::population::{
     Household, HouseholdMember, Households, household_id, resident_id, street_of, street_shops,
 };
@@ -32,12 +32,14 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod interact;
+pub(crate) mod mailbox;
 mod shop;
 mod view;
-pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption};
+pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
+pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
-pub use view::{Carried, PlayerPhase, PlayerTask};
+pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
 
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -170,6 +172,11 @@ impl SimWorld {
         // die schon ab Start kaputt sind.
         reporters_changed(world);
         world.insert_resource(Player { id, entity, boxes });
+        // Was beim Einzug schon kaputt ist, entstand vor ihm.
+        let open: Vec<DefectId> = world.resource::<Defects>().open.keys().copied().collect();
+        for defect in open {
+            mailbox::note_failure(world, defect, now);
+        }
         // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
         // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
         follow_pose(world);
@@ -194,6 +201,17 @@ pub(crate) fn household_of_player(world: &World) -> Option<HouseholdId> {
     let id = world.get_resource::<Player>()?.id;
     let entity = world.resource::<AgentIndex>().0.get(&id)?;
     world.get::<HouseholdMember>(*entity).map(|m| m.0)
+}
+
+/// Liegt `place` in der Wohnung des Spielers? Ohne Spieler nie.
+pub(crate) fn lives_at(world: &World, place: PlaceId) -> bool {
+    let Some(player) = world.get_resource::<Player>() else {
+        return false;
+    };
+    // Die Entity kann nach einer Räumung fort sein, der Index nennt nur lebende.
+    let entity = world.resource::<AgentIndex>().0.get(&player.id);
+    let home = entity.and_then(|&entity| home_unit(world, entity));
+    home.is_some_and(|(_, unit)| world.resource::<UnitIndex>().unit_of(place) == Some(unit))
 }
 
 /// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit

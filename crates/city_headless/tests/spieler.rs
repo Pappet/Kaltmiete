@@ -1,7 +1,7 @@
 //! Der Spieler-Agent im Mini-Viertel (Notiz 0050): Szenario, Determinismus, Ort
 //! aus der Pose mit und ohne Navigation.
 
-use city_content::{PlayerStartDef, Registry, ScenarioDef};
+use city_content::{ObjectOverride, PlayerStartDef, Registry, ScenarioDef};
 use city_core::geom::mm_to_world;
 use city_core::{Intent, Money, SimTime, Vec3};
 use city_headless::replay::replay;
@@ -10,6 +10,7 @@ use city_nav::geometry::NavPlace;
 use city_nav::motion::place_at;
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::player::PlayerEventKind;
+use city_sim::population::object_id;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{AbortReason, ContractStatus, EndCause, Households, Location, SimWorld};
 use std::path::{Path, PathBuf};
@@ -104,7 +105,7 @@ fn szenario_spieler() {
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn niemand_kuendigt_fuer_den_spieler() {
     let mut sim = world(&registry(), NavMode::Off, true);
-    let radiator = city_sim::population::object_id("mini", "a_flat_2_radiator");
+    let radiator = object_id("mini", "a_flat_2_radiator");
     assert!(sim.fail_object_for_test(radiator));
     let household = sim.player_household().unwrap();
     for day in 1..=28 {
@@ -154,7 +155,7 @@ fn raeumung_des_spielers() {
     let household = sim.player_household().unwrap();
     let id = sim.contracts().of_tenant(household).unwrap().id;
     let choose = Intent::ChooseInteraction {
-        object: city_sim::population::object_id("teure_bruchbude", "a_flat_2_bed"),
+        object: object_id("teure_bruchbude", "a_flat_2_bed"),
         interaction: "bed.sleep".into(),
     };
     let eviction = SimTime::at(28, 8, 0);
@@ -336,7 +337,7 @@ fn tag_mit_eingaben() {
         pose(eye_in(places.iter().find(|p| p.place == id).unwrap()))
     };
     let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
-        object: city_sim::population::object_id("mini", &format!("a_flat_2_{key}")),
+        object: object_id("mini", &format!("a_flat_2_{key}")),
         interaction: interaction.into(),
     };
     let day = [
@@ -377,7 +378,7 @@ fn tag_mit_eingaben() {
     assert_eq!(events, full.drain_player_events());
     assert_eq!(events, nav.drain_player_events());
 
-    assert_replay(&day, end, full.state_hash());
+    assert_replay(&with_player(), &day, end, full.state_hash());
 }
 
 /// Ein Einkauf mit Eingaben: nehmen, anstehen, bezahlen, zu Hause aktiv einräumen;
@@ -399,7 +400,7 @@ fn einkauf_mit_eingaben() {
         }
     };
     let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
-        object: city_sim::population::object_id("mini", key),
+        object: object_id("mini", key),
         interaction: interaction.into(),
     };
     let at = |hour, minute| SimTime::at(0, hour, minute);
@@ -452,15 +453,85 @@ fn einkauf_mit_eingaben() {
     assert_eq!(events.len(), 12, "{events:?}");
     assert_eq!(events, full.drain_player_events());
     assert_eq!(events, nav.drain_player_events());
-    assert_replay(&day, end, full.state_hash());
+    assert_replay(&with_player(), &day, end, full.state_hash());
+}
+
+/// Ein Tag mit Spieler im Mini-Viertel.
+fn with_player() -> ScenarioDef {
+    ScenarioDef {
+        player: Some(PlayerStartDef::default()),
+        ..ScenarioDef::ad_hoc("mini", 1, 1)
+    }
+}
+
+/// Der Spieler meldet die Heizung, die beim Einzug kaputt ist, und liest die Nachricht
+/// dazu. Ohne und mit Ereignissprung und nachgespielt gleich.
+#[test]
+fn melden_und_lesen() {
+    let broken = ObjectOverride {
+        broken: Some(true),
+        ..ObjectOverride::default()
+    };
+    let mut scenario = with_player();
+    scenario.objects.insert("a_flat_2_radiator".into(), broken);
+    let mut registry = registry();
+    scenario.apply(&mut registry).unwrap();
+    let object = object_id("mini", "a_flat_2_radiator");
+    let reported_at = SimTime::at(0, 0, 30) + 7;
+    let day = [
+        (reported_at, Intent::ReportDefect { object }),
+        (SimTime::at(0, 1, 0), Intent::MarkMessagesRead { up_to: 0 }),
+    ];
+    let end = SimTime::at(0, 2, 0);
+    let run = |fast: bool, day: &[(SimTime, Intent)]| {
+        let config = RunConfig::from_scenario(&scenario);
+        let mut sim = build_world(&config, &registry).unwrap().0;
+        for (tick, intent) in day {
+            sim.push_intent(*tick, intent.clone()).unwrap();
+        }
+        sim.run_until(SimTime::at(0, 1, 0), fast);
+        assert_eq!(sim.player_unread(), 1);
+        sim.run_until(end, fast);
+        assert_eq!(sim.player_messages().len(), 1);
+        sim
+    };
+    let mut full = run(false, &day);
+    let mut fast = run(true, &day);
+    let silent = run(true, &[]);
+    assert_eq!([full.player_unread(), silent.player_unread()], [0, 1]);
+    let reported = |sim: &SimWorld| sim.player_defects()[0].reported_at;
+    assert_eq!(
+        [reported(&full), reported(&silent)],
+        [Some(reported_at), None]
+    );
+    assert_eq!(full.drain_player_events(), fast.drain_player_events());
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert_replay(&scenario, &day, end, full.state_hash());
+}
+
+/// Defekt, Sozialleistung und Miete kommen im vollen Lauf und mit Ereignissprung zur
+/// selben Zeit ins Postfach.
+#[test]
+fn nachrichten_am_zahltag() {
+    let registry = registry();
+    let radiator = object_id("mini", "a_flat_2_radiator");
+    let run = |fast: bool| {
+        let mut sim = world(&registry, NavMode::Off, true);
+        sim.run_until(SimTime::at(7, 7, 0), true);
+        assert!(sim.fail_object_for_test(radiator));
+        sim.run_until(SimTime::at(7, 9, 0), fast);
+        sim
+    };
+    let (mut full, mut fast) = (run(false), run(true));
+    let at: Vec<_> = full.player_messages().map(|m| m.at).collect();
+    let [seven, eight] = [7, 8].map(|hour| SimTime::at(7, hour, 0));
+    assert_eq!(at, [seven, eight, eight]);
+    assert!(full.player_messages().eq(fast.player_messages()));
+    assert_eq!(full.state_hash(), fast.state_hash());
 }
 
 /// Das Protokoll der Eingaben ergibt beim Nachspielen denselben Hash.
-fn assert_replay(day: &[(SimTime, Intent)], end: SimTime, hash: u64) {
-    let scenario = ScenarioDef {
-        player: Some(PlayerStartDef::default()),
-        ..ScenarioDef::ad_hoc("mini", 1, 1)
-    };
+fn assert_replay(scenario: &ScenarioDef, day: &[(SimTime, Intent)], end: SimTime, hash: u64) {
     let header = ReplayHeader {
         format: REPLAY_FORMAT,
         scenario: serde_json::to_value(scenario).unwrap(),

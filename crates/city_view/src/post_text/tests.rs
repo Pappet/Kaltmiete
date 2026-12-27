@@ -1,0 +1,559 @@
+use super::*;
+use crate::act_text::tests::assert_plain;
+use crate::hud::LABEL_SIZE;
+use crate::walk_tests::registry;
+use city_core::ContractId;
+use city_sim::maintenance::DefectId;
+use city_sim::rent::Charge;
+
+/// Montag der zweiten Woche, 09:00.
+const NOW: SimTime = SimTime::at(7, 9, 0);
+const CONTRACT: ContractId = ContractId(1);
+/// So viel bleibt ihm vor der Miete.
+const KEEP: Money = Money(15_000);
+/// Mehr hat kein Haushalt im Viertel.
+const MUCH: Money = Money(999_999);
+
+fn len(text: &str) -> usize {
+    text.chars().count()
+}
+
+fn message(id: u64, at: SimTime, kind: MessageKind) -> Message {
+    Message {
+        id,
+        at,
+        kind,
+        read: false,
+    }
+}
+
+fn rent(charged: i64, paid: i64, arrears: i64) -> MessageKind {
+    MessageKind::Rent {
+        contract: CONTRACT,
+        charged: Money(charged),
+        paid: Money(paid),
+        arrears: Money(arrears),
+    }
+}
+
+fn broken(object: u32, type_id: &str) -> MessageKind {
+    MessageKind::Defect {
+        defect: DefectId(object),
+        object: ObjectId(object),
+        type_id: type_id.into(),
+    }
+}
+
+fn repaired(object: u32, type_id: &str) -> MessageKind {
+    MessageKind::Repair {
+        defect: DefectId(object),
+        object: ObjectId(object),
+        type_id: type_id.into(),
+    }
+}
+
+fn defect(object: u32, since: SimTime) -> PlayerDefect {
+    PlayerDefect {
+        object: ObjectId(object),
+        type_id: "radiator".into(),
+        since,
+        reported_at: None,
+        deadline: None,
+    }
+}
+
+/// Jede Art mit Titel und Einzelheiten.
+#[test]
+fn jede_art_im_klartext() {
+    let registry = registry();
+    let evict = |eviction_at| MessageKind::Termination {
+        contract: CONTRACT,
+        arrears: Money(24_850),
+        eviction_at,
+    };
+    let reminder = MessageKind::Reminder {
+        contract: CONTRACT,
+        arrears: Money(12_425),
+    };
+    let second = MessageKind::SecondReminder {
+        contract: CONTRACT,
+        arrears: Money(25_350),
+        fee: Money(500),
+    };
+    let eviction = MessageKind::Eviction {
+        contract: CONTRACT,
+        arrears: Money(24_850),
+        refund: Money(0),
+    };
+    let benefit = MessageKind::SocialBenefit {
+        amount: Money(15_000),
+    };
+    for (kind, name, detail, how) in [
+        (
+            benefit,
+            "Sozialleistung 150,00 €",
+            "Das Geld ist in deiner Kasse.",
+            Tone::Bright,
+        ),
+        (
+            rent(12_425, 12_425, 0),
+            "Miete gezahlt 124,25 €",
+            "Abgebucht.",
+            Tone::Bright,
+        ),
+        (
+            rent(12_425, 12_425, 5_000),
+            "Miete gezahlt 124,25 €",
+            "Abgebucht.\nRückstand 50,00 €.",
+            Tone::Notice,
+        ),
+        (
+            rent(12_425, 5_000, 7_425),
+            "Miete nur teils gezahlt",
+            "Fällig 124,25 €, gezahlt 50,00 €.\nRückstand 74,25 €.\n\
+             Die ersten 150,00 € bleiben dir zum Leben.",
+            Tone::Notice,
+        ),
+        (
+            rent(12_425, 0, 12_425),
+            "Miete nicht gezahlt",
+            "Fällig 124,25 €, gezahlt 0,00 €.\nRückstand 124,25 €.\n\
+             Die ersten 150,00 € bleiben dir zum Leben.",
+            Tone::Notice,
+        ),
+        // Ganz gemindert: nichts fällig, nichts offen.
+        (
+            rent(0, 0, 0),
+            "Miete gezahlt 0,00 €",
+            "Abgebucht.",
+            Tone::Bright,
+        ),
+        (
+            reminder,
+            "Mahnung",
+            "Du bist mit 124,25 € im Rückstand.\n\
+             Die ersten 150,00 € bleiben dir zum Leben.",
+            Tone::Notice,
+        ),
+        (
+            second,
+            "Zweite Mahnung",
+            "Rückstand 253,50 €.\nDarin 5,00 € Säumnisgebühr.",
+            Tone::Notice,
+        ),
+        (
+            evict(SimTime::at(14, 8, 0)),
+            "Kündigung",
+            "Rückstand 248,50 €.\nDu musst bis Mo 08:00 ausziehen, in 7 Tagen.",
+            Tone::Alarm,
+        ),
+        (
+            evict(SimTime::at(7, 8, 0)),
+            "Kündigung",
+            "Rückstand 248,50 €.\nAuszug war heute 08:00.",
+            Tone::Alarm,
+        ),
+        (
+            eviction,
+            "Du hast die Wohnung verloren",
+            "Rückstand 248,50 €.\nKaution zurück: 0,00 €.",
+            Tone::Alarm,
+        ),
+        (
+            repaired(1, "radiator"),
+            "Heizkörper ist repariert",
+            "Es funktioniert wieder.",
+            Tone::Bright,
+        ),
+        (
+            broken(1, "mond"),
+            "Etwas ist kaputt",
+            "Inzwischen repariert.",
+            Tone::Notice,
+        ),
+    ] {
+        assert_eq!((title(&kind, &registry).as_str(), tone(&kind)), (name, how));
+        let message = message(0, SimTime::at(7, 8, 0), kind);
+        assert_eq!(message_detail(&message, NOW, Some(&[]), KEEP), detail);
+        // Ohne Grundbedarf in der Balance fehlt der Satz.
+        let bare = message_detail(&message, NOW, Some(&[]), Money::ZERO);
+        assert_eq!(
+            bare,
+            detail.replace("\nDie ersten 150,00 € bleiben dir zum Leben.", "")
+        );
+    }
+    let content = registry.balance.rent.keep_per_member;
+    assert_eq!(content, KEEP);
+}
+
+/// Die Einzelheiten zu einem Defekt folgen dem Mangel, auch wenn dasselbe Objekt später
+/// wieder ausfällt oder der Spieler die Wohnung verloren hat.
+#[test]
+fn defekt_je_nach_stand() {
+    let at = SimTime::at(2, 6, 0);
+    let news = message(0, at, broken(1, "radiator"));
+    let say = |open: Option<&[PlayerDefect]>| message_detail(&news, NOW, open, KEEP);
+    let mut mine = defect(1, at);
+    assert_eq!(say(Some(&[mine.clone()])), "Melden kannst du es oben.");
+    // Schon beim Einzug kaputt: Die Nachricht ist jünger als der Ausfall.
+    let before = defect(1, SimTime::ZERO);
+    assert_eq!(say(Some(&[before])), "Melden kannst du es oben.");
+    mine.reported_at = Some(at + 1);
+    assert_eq!(say(Some(&[mine])), "Schon gemeldet.");
+    for open in [vec![], vec![defect(2, at)], vec![defect(1, at + 1)]] {
+        assert_eq!(say(Some(&open)), "Inzwischen repariert.", "{open:?}");
+    }
+    assert_eq!(say(None), "Das war in deiner alten Wohnung.");
+
+    let mut open = defect(1, at);
+    let say = |d: &PlayerDefect, now| defect_detail(d, false, now);
+    assert_eq!(say(&open, at), "Kaputt seit heute 06:00, nicht gemeldet.");
+    let late = SimTime::at(12, 6, 0);
+    assert_eq!(say(&open, late), "Kaputt seit 10 Tagen, nicht gemeldet.");
+    open.reported_at = Some(at);
+    assert_eq!(
+        say(&open, NOW),
+        "Kaputt seit Mi 06:00, gemeldet.\nEinen Termin gibt es nicht."
+    );
+    open.deadline = Some(SimTime::at(8, 9, 0));
+    assert_eq!(
+        say(&open, NOW),
+        "Kaputt seit Mi 06:00, gemeldet.\nDie Reparatur wird bis Di 09:00 beauftragt."
+    );
+    // Der Auftrag zählt, nicht die Frist.
+    let due = SimTime::at(8, 9, 0);
+    for (ordered, now, want) in [
+        (false, due, "Die Reparatur wird bis Di 09:00 beauftragt."),
+        (false, due + 1, "Noch ist niemand beauftragt."),
+        (true, NOW, "Die Reparatur ist beauftragt."),
+        (true, due + 1, "Die Reparatur ist beauftragt."),
+    ] {
+        let want = format!("Kaputt seit Mi 06:00, gemeldet.\n{want}");
+        assert_eq!(defect_detail(&open, ordered, now), want);
+    }
+}
+
+#[test]
+fn zeitpunkte() {
+    for (day, want, from) in [
+        (7, "heute 08:00", "heute 08:00"),
+        (6, "gestern 08:00", "gestern 08:00"),
+        (5, "Sa 08:00", "Sa 08:00"),
+        (1, "Di 08:00", "Di 08:00"),
+        (0, "vor 7 Tagen", "7 Tagen"),
+    ] {
+        let at = SimTime::at(day, 8, 0);
+        assert_eq!(
+            (when(at, NOW).as_str(), since(at, NOW).as_str()),
+            (want, from)
+        );
+    }
+    // Kalendertage, nicht 24 Stunden.
+    let night = SimTime::at(6, 23, 59);
+    assert_eq!(when(night, SimTime::at(7, 0, 0)), "gestern 23:59");
+    for (at, want) in [
+        (SimTime::at(7, 10, 0), "heute"),
+        (SimTime::at(8, 0, 0), "morgen"),
+        (SimTime::at(14, 8, 0), "in 7 Tagen"),
+    ] {
+        assert_eq!(due_in(at, NOW), want);
+    }
+}
+
+fn contract(reduction: i64, arrears: i64, dunning: DunningStage) -> PlayerRent {
+    PlayerRent {
+        next: Some(Charge {
+            due: SimTime::at(14, 8, 0),
+            cold: Money(10_650),
+            reduction: Money(reduction),
+            utilities: Money(1_775),
+        }),
+        arrears: Money(arrears),
+        dunning,
+        eviction_at: None,
+    }
+}
+
+#[test]
+fn miete_und_rueckstand() {
+    let say = |rent: Option<&PlayerRent>| {
+        let lines = rent_lines(rent, NOW);
+        assert!(!lines.is_empty() && lines.len() <= RENT_LINES);
+        for l in &lines {
+            assert_plain(&l.text);
+            assert!(len(&l.text) <= POST_CHARS, "{}", l.text);
+        }
+        lines
+    };
+    let texts = |rent: Option<&PlayerRent>| {
+        let lines = say(rent).into_iter().map(|l| l.text);
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(texts(None), ["Du hast keinen Mietvertrag"]);
+    let plain = "Nächste Miete 124,25 € · Mo 08:00, in 7 Tagen";
+    assert_eq!(texts(Some(&contract(0, 0, DunningStage::None))), [plain]);
+    assert_eq!(
+        texts(Some(&contract(4_260, 0, DunningStage::None))),
+        [
+            "Nächste Miete 81,65 € · Mo 08:00, in 7 Tagen",
+            "nach 42,60 € Mietminderung, voraussichtlich"
+        ]
+    );
+    for (stage, want) in [
+        (DunningStage::None, "Rückstand 124,25 €"),
+        (DunningStage::Reminder, "Rückstand 124,25 € · gemahnt"),
+        (
+            DunningStage::SecondReminder,
+            "Rückstand 124,25 € · zweimal gemahnt",
+        ),
+        (DunningStage::Terminated, "Rückstand 124,25 € · gekündigt"),
+    ] {
+        let lines = say(Some(&contract(0, 12_425, stage)));
+        assert_eq!(
+            (lines[1].text.as_str(), lines[1].tone),
+            (want, Tone::Notice)
+        );
+    }
+    // Räumung vor und nach der nächsten Fälligkeit, mit allen Zeilen zugleich.
+    let mut last = contract(4_260, MUCH.0, DunningStage::Terminated);
+    last.eviction_at = Some(SimTime::at(21, 8, 0));
+    let lines = say(Some(&last));
+    assert_eq!(lines.len(), RENT_LINES);
+    assert_eq!(lines[3], line("Auszug Mo 08:00, in 14 Tagen", Tone::Alarm));
+    (last.next, last.eviction_at) = (None, Some(SimTime::at(14, 8, 0)));
+    let lines = texts(Some(&last));
+    assert_eq!(lines[0], "Keine Miete mehr vor dem Auszug");
+    assert_eq!(lines[2], "Auszug Mo 08:00, in 7 Tagen");
+    // Alle Beträge bis unter tausend Euro je Woche passen.
+    let mut dear = contract(9_999, 0, DunningStage::None);
+    dear.next.as_mut().unwrap().cold = Money(99_999 + 9_999 - 1_775);
+    assert!(texts(Some(&dear))[0].contains("999,99 €"));
+}
+
+/// Jede Art mit jedem Möbel, das in einer Wohnung stehen kann, und hohen Beträgen passt in
+/// ihren Platz, ohne Reste aus der Programmierung.
+#[test]
+fn nachrichten_passen_in_ihren_platz() {
+    let registry = registry();
+    let (_, furn) = city_graybox::furnish_registry(&registry, "mini").unwrap();
+    let homes = furn.boxes.iter().filter(|b| b.object.contains("_flat_"));
+    let types: std::collections::BTreeSet<_> = homes.map(|b| &b.object_type).collect();
+    assert!(types.len() > 5, "{types:?}");
+    let much = MUCH.0;
+    let mut kinds = vec![
+        MessageKind::SocialBenefit { amount: MUCH },
+        rent(much, much, much),
+        rent(much, 1, much),
+        rent(much, 0, much),
+        MessageKind::Reminder {
+            contract: CONTRACT,
+            arrears: MUCH,
+        },
+        MessageKind::SecondReminder {
+            contract: CONTRACT,
+            arrears: MUCH,
+            fee: MUCH,
+        },
+        MessageKind::Eviction {
+            contract: CONTRACT,
+            arrears: MUCH,
+            refund: MUCH,
+        },
+    ];
+    for days in [0, 6, 7, 8, 21] {
+        kinds.push(MessageKind::Termination {
+            contract: CONTRACT,
+            arrears: MUCH,
+            eviction_at: SimTime::at(days, 8, 0),
+        });
+    }
+    for id in types {
+        kinds.extend([broken(1, id), repaired(1, id)]);
+    }
+    let check = |text: &str| {
+        assert_plain(text);
+        assert!(text.lines().count() <= DETAIL_LINES, "{text}");
+        assert!(text.lines().all(|l| len(l) <= POST_CHARS), "{text}");
+    };
+    for kind in kinds {
+        let name = title(&kind, &registry);
+        assert_plain(&name);
+        assert!(len(&name) <= TITLE_CHARS, "{name}: {}", len(&name));
+        for at in [6, 7] {
+            let message = message(0, SimTime::at(at, 8, 0), kind.clone());
+            for open in [None, Some(&[] as &[_]), Some(&[defect(1, SimTime::ZERO)])] {
+                check(&message_detail(&message, NOW, open, MUCH));
+            }
+        }
+    }
+    for since in [0, 6, 7] {
+        let mut d = defect(1, SimTime::at(since, 8, 0));
+        check(&defect_detail(&d, false, NOW));
+        d.reported_at = Some(d.since);
+        for deadline in [None, Some(SimTime::ZERO), Some(SimTime::at(8, 9, 0))] {
+            d.deadline = deadline;
+            for ordered in [false, true] {
+                check(&defect_detail(&d, ordered, NOW));
+            }
+        }
+    }
+}
+
+#[test]
+fn ausschnitt_folgt_der_wahl() {
+    for len in 0..12 {
+        for max in 1..8 {
+            for cursor in 0..len.max(1) {
+                let shown = window(len, cursor, max);
+                assert_eq!(shown.len(), len.min(max));
+                assert!(shown.end <= len);
+                assert!(len == 0 || shown.contains(&cursor));
+            }
+        }
+    }
+    assert_eq!(window(50, 9, 6), 6..12);
+}
+
+/// Kasten mit so vielen Mängeln und Nachrichten, die Wahl überall einmal: Die Zeilenzahl
+/// bleibt beim Blättern gleich, die Wahl ist immer zu sehen, und genau eine Zeile trägt sie.
+#[test]
+fn kasten_mit_viel_und_wenig() {
+    let registry = registry();
+    for messages in [0, 1, 6, 7, 50_u64] {
+        for defects in [0, 1, 3, 5_u32] {
+            let all: Vec<_> = (0..messages)
+                .map(|id| message(id, SimTime::at(id / 8, 8, 0), rent(12_425, 0, 12_425)))
+                .collect();
+            let mut mail = Mail {
+                now: NOW,
+                rent: Some(contract(0, 0, DunningStage::None)),
+                defects: Some((1..=defects).map(|i| defect(i, NOW)).collect()),
+                ordered: BTreeSet::new(),
+                messages: all.iter().rev().map(|m| (m, m.id > 2)).collect(),
+                pick: None,
+            };
+            let rows = |page: &Page| {
+                let lines = page.defects.iter().chain(&page.messages);
+                lines.map(|l| l.text.clone()).collect::<Vec<_>>()
+            };
+            let entries = mail.entries();
+            assert_eq!(entries.len() as u64, u64::from(defects) + messages);
+            let empty = page(&mail, &registry);
+            assert_eq!(empty.detail, "");
+            for pick in entries {
+                mail.pick = Some(pick);
+                let page = page(&mail, &registry);
+                let now = rows(&page);
+                assert_eq!(now.len(), rows(&empty).len());
+                assert!(page.defects.len() <= 1 + DEFECT_LINES);
+                assert!(page.messages.len() <= 1 + MESSAGE_LINES);
+                assert!(now.iter().all(|l| len(l) <= POST_CHARS), "{now:?}");
+                let marked = now.iter().filter(|l| l.starts_with('>')).count();
+                assert_eq!(marked, 1, "{pick:?} in {now:?}");
+                assert_ne!(page.detail, "");
+                assert!(len(page.keys) <= POST_CHARS);
+            }
+            let counts = |l: &Line, n: u64| l.text.contains(&format!(" von {n}"));
+            assert_eq!(counts(&empty.messages[0], messages), messages > 6);
+            let n = u64::from(defects);
+            assert_eq!(counts(&empty.defects[0], n), defects > 3);
+        }
+    }
+}
+
+/// Wortlaut und Farben des Kastens, wie im Entwurf.
+#[test]
+fn kasten_im_wortlaut() {
+    let registry = registry();
+    let old = message(3, SimTime::at(2, 10, 20), repaired(2, "faucet"));
+    let news = message(4, SimTime::at(6, 8, 0), rent(12_425, 0, 12_425));
+    let mut mail = Mail {
+        now: NOW,
+        rent: Some(contract(0, 12_425, DunningStage::Reminder)),
+        defects: Some(vec![defect(1, SimTime::at(7, 0, 0))]),
+        ordered: BTreeSet::new(),
+        messages: vec![(&news, true), (&old, false)],
+        pick: Some(Pick::Defect(ObjectId(1))),
+    };
+    let now = page(&mail, &registry);
+    assert_eq!(
+        now.defects,
+        [
+            line("Kaputt in deiner Wohnung", Tone::Plain),
+            line("> Heizkörper · nicht gemeldet", Tone::Notice),
+        ]
+    );
+    assert_eq!(
+        now.messages,
+        [
+            line("Nachrichten", Tone::Plain),
+            line(" • gestern 08:00 Miete nicht gezahlt", Tone::Notice),
+            line("   Mi 10:20      Wasserhahn ist repariert", Tone::Dim),
+        ]
+    );
+    assert_eq!(now.detail, "Kaputt seit heute 00:00, nicht gemeldet.");
+    assert_eq!(now.keys, "↑↓ wählen · Eingabe meldet · P schließt");
+    assert_eq!(mail.reportable(), Some(ObjectId(1)));
+    // Gemeldet: nichts mehr zu tun.
+    mail.defects.as_mut().unwrap()[0].reported_at = Some(NOW);
+    let now = page(&mail, &registry);
+    assert_eq!(now.defects[1], line("> Heizkörper · gemeldet", Tone::Plain));
+    assert_eq!(now.keys, "↑↓ wählen · P schließt");
+    assert_eq!(mail.reportable(), None);
+    mail.pick = Some(Pick::Message(3));
+    let now = page(&mail, &registry);
+    let picked = line(">  Mi 10:20      Wasserhahn ist repariert", Tone::Plain);
+    assert_eq!(now.messages[2], picked);
+    // Leer, und nach der Räumung ohne Mängel.
+    (mail.messages, mail.pick) = (Vec::new(), None);
+    (mail.defects, mail.rent) = (Some(Vec::new()), None);
+    let now = page(&mail, &registry);
+    assert_eq!(now.defects[0].text, "In deiner Wohnung ist nichts kaputt");
+    assert_eq!(now.messages[0].text, "Noch keine Nachrichten");
+    assert_eq!(now.keys, "P schließt");
+    mail.defects = None;
+    assert_eq!(page(&mail, &registry).defects, []);
+}
+
+#[test]
+fn zaehler_und_einblendung() {
+    let registry = registry();
+    assert_eq!(unread_line(0, true), "");
+    assert_eq!(unread_line(1, true), "1 neue Nachricht · P");
+    assert_eq!(unread_line(50, false), "50 neue Nachrichten");
+    let at = SimTime::at(7, 8, 0);
+    let benefit = MessageKind::SocialBenefit {
+        amount: Money(15_000),
+    };
+    let last = MessageKind::Termination {
+        contract: CONTRACT,
+        arrears: MUCH,
+        eviction_at: NOW,
+    };
+    let all = [
+        message(0, at, benefit),
+        message(1, at, rent(12_425, 0, 12_425)),
+        message(2, at, last),
+    ];
+    let say = |n: usize| {
+        let picked: Vec<_> = all.iter().take(n).collect();
+        toast(&picked, &registry)
+    };
+    assert_eq!(say(0), None);
+    let one = say(1).unwrap();
+    assert_eq!(one.heading, "Neue Nachricht");
+    assert_eq!(one.titles, [line("Sozialleistung 150,00 €", Tone::Bright)]);
+    // Das Dringende zuerst, höchstens zwei.
+    let two = say(2).unwrap();
+    assert_eq!(two.heading, "2 neue Nachrichten");
+    let unpaid = line("Miete nicht gezahlt", Tone::Notice);
+    assert_eq!(two.titles[0], unpaid);
+    assert_eq!(two.titles[1], one.titles[0]);
+    let three = say(3).unwrap();
+    assert_eq!(three.heading, "3 neue Nachrichten");
+    assert_eq!(three.titles, [line("Kündigung", Tone::Alarm), unpaid]);
+    // Die Einblendung bleibt so schmal wie der Kompass.
+    let width = |chars: usize| chars as f32 * 0.602 * LABEL_SIZE + 16.0;
+    assert!(width(TITLE_CHARS) <= crate::compass::WIDTH);
+    assert!(width(len(TOAST_KEY)) <= crate::compass::WIDTH);
+}

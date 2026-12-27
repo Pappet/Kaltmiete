@@ -12,6 +12,7 @@ use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::player::{EYE_HEIGHT, start_point};
+use crate::post::PostPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
@@ -26,10 +27,10 @@ use std::path::Path;
 /// Dienstag 10:30: Bäckerei und Kiosk haben offen.
 const SHOPPING: SimTime = SimTime::at(1, 10, 30);
 /// Montag 07:00, der Beginn des Spiels.
-const MORNING: SimTime = SimTime::at(0, 7, 0);
+pub(crate) const MORNING: SimTime = SimTime::at(0, 7, 0);
 
 /// Das Spiel ab `at` ohne Bild, der Spieler am Startpunkt; mit `path` als Aufnahme.
-fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
+pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
     let mut app = view_app_with(hz, true, true, |app| {
         let (content, mut sim, scenario) = crate::load(args, at).unwrap();
         let mut clock = Clockwork::new(TimeScale::X1);
@@ -55,17 +56,18 @@ fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
             .insert_resource(Sim(sim))
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
-            .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin, ActPlugin));
+            .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
+            .add_plugins((ActPlugin, PostPlugin));
     });
     frames(&mut app, 10);
     app
 }
 
-fn town(hz: f64, at: SimTime) -> App {
+pub(crate) fn town(hz: f64, at: SimTime) -> App {
     playing(&game(), hz, at, None)
 }
 
-fn sim(app: &App) -> &SimWorld {
+pub(crate) fn sim(app: &App) -> &SimWorld {
     &app.world().resource::<Sim>().0
 }
 
@@ -73,11 +75,11 @@ fn doing(app: &App) -> &Doing {
     app.world().resource()
 }
 
-fn clock(app: &App) -> &Clockwork {
+pub(crate) fn clock(app: &App) -> &Clockwork {
     app.world().resource()
 }
 
-fn note(app: &App) -> &str {
+pub(crate) fn note(app: &App) -> &str {
     &app.world().resource::<Note>().text
 }
 
@@ -325,6 +327,64 @@ fn beginnen_und_abbrechen() {
     assert_ne!(note(&app), "");
     frames(&mut app, 60);
     assert_eq!(note(&app), "");
+}
+
+/// Eine Mängelmeldung ist keine Wahl: Steht deren Antwort noch aus, wartet er weiter, ob die
+/// Meldung zählt oder nicht. Kommt beides im selben Tick, zählt die Antwort auf die Wahl.
+#[test]
+fn meldung_beantwortet_keine_wahl() {
+    let mut app = town(60.0, MORNING);
+    stand_at(&mut app, "a_flat_2_faucet");
+    let [home, next_door, bed, faucet] = [
+        "a_flat_2_radiator",
+        "a_flat_1_radiator",
+        "a_flat_2_bed",
+        "a_flat_2_faucet",
+    ]
+    .map(|key| object_id("mini", key));
+    for object in [home, next_door] {
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert!(sim.0.fail_object_for_test(object));
+    }
+    let send = |app: &mut App, acts: &[Intent]| {
+        app.world_mut().resource_mut::<Note>().text.clear();
+        app.world_mut().resource_mut::<Doing>().unanswered = true;
+        app.world_mut()
+            .resource_mut::<Clockwork>()
+            .acts
+            .extend(acts.iter().cloned());
+        frames(app, 5);
+    };
+    let waits = |app: &App| {
+        assert!(doing(app).unanswered && doing(app).holds(), "{}", note(app));
+        assert_eq!(task(app), None);
+    };
+    let report = |object| Intent::ReportDefect { object };
+    send(&mut app, &[report(home)]);
+    waits(&app);
+    let deadline = sim(&app).player_defects()[0].deadline.unwrap();
+    let until = city_scene::clock_text(deadline);
+    assert_eq!(
+        note(&app),
+        format!("Mangel gemeldet: Heizkörper\nDie Reparatur wird bis {until} beauftragt")
+    );
+    for (object, want) in [
+        (home, "Geht nicht: schon gemeldet"),
+        (next_door, "Geht nicht: nicht deine Wohnung"),
+        (bed, "Geht nicht: dort ist nichts kaputt"),
+    ] {
+        send(&mut app, &[report(object)]);
+        waits(&app);
+        assert_eq!(note(&app), want);
+    }
+    let drink = Intent::ChooseInteraction {
+        object: faucet,
+        interaction: "faucet.drink".into(),
+    };
+    send(&mut app, &[report(home), drink]);
+    assert!(!doing(&app).unanswered);
+    assert_eq!(task(&app), Some(("faucet.drink", true)));
+    assert_eq!(note(&app), "Geht nicht: schon gemeldet");
 }
 
 /// Wahl rennend im letzten Bild vor der Türschwelle: Er steht noch im Raum und bleibt dort,
@@ -778,7 +838,7 @@ fn spieler_verschwindet() {
 }
 
 /// Neue Datei im Temp-Verzeichnis.
-fn record_path(name: &str) -> std::path::PathBuf {
+pub(crate) fn record_path(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("{name}-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&path);
     path
@@ -786,7 +846,7 @@ fn record_path(name: &str) -> std::path::PathBuf {
 
 /// Beendet die App, spielt die Aufnahme nach und löscht sie. Dazu die Wünsche in der
 /// Aufnahme der Reihe nach, der Abbruch als „F“.
-fn replayed(
+pub(crate) fn replayed(
     app: &mut App,
     args: &Args,
     path: &Path,
