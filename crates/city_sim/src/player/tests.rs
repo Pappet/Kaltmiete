@@ -406,7 +406,7 @@ fn wie_ein_bewohner() {
         )
     };
     let mut effects = std::collections::BTreeSet::new();
-    let mut modified = false;
+    let (mut modified, mut cooled) = (false, 0);
     for hour in 1..=48 {
         for sim in [&mut player, &mut resident] {
             sim.run_until(SimTime(hour * SimTime::TICKS_PER_HOUR), true);
@@ -417,9 +417,10 @@ fn wie_ein_bewohner() {
         }
         assert_eq!((&a.1, &a.2, &a.3), (&b.1, &b.2, &b.3), "Stunde {hour}");
         effects.extend(a.3.active.into_keys());
+        cooled = a.2.cool_awake_ticks;
         modified |= !a.1.is_empty();
     }
-    assert!(modified, "die Wohnung ist kalt");
+    assert!(modified && cooled > 0, "die Wohnung ist kalt");
     assert!(effects.contains("exhaustion"), "{effects:?}");
 
     let contract = |sim: &SimWorld| {
