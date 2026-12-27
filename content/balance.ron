@@ -207,7 +207,7 @@ Balance(
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
         // `default_policy`. Haus C ist die „Bruchbude“.
         owners: {
-            "landlord_a": "gewissenhaft",
+            "landlord_a": "sparsam",
             "landlord_b": "normal",
             "landlord_c": "sparsam",
         },

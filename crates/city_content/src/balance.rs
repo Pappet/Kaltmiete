@@ -353,7 +353,7 @@ impl Default for MaintenanceBalance {
             .map(|(k, v)| (k.to_owned(), v))
             .collect(),
             owners: names(&[
-                ("landlord_a", "gewissenhaft"),
+                ("landlord_a", "sparsam"),
                 ("landlord_b", "normal"),
                 ("landlord_c", "sparsam"),
             ]),

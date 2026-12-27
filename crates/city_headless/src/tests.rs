@@ -4309,13 +4309,16 @@ fn weekend_faucet_failure_keeps_critical_needs() {
 
 /// Issue #54, Akzeptanz 6 (Entwurf 13.1 Nr. 6, 9.2, O8): Am Freitag um 08:00
 /// fällt in jedem Haus ein Wasserhahn aus, je bei einer Politik:
-/// „gewissenhaft“ (Haus A, 2 h), „normal“ (Haus B, 8 h), „sparsam“ (Haus C,
-/// 24 h). Gewissenhaft wird noch am Freitag repariert, die beiden anderen in
-/// der Samstags-Halbschicht, alle in 72 h ab der Meldung („Reparaturzeit“
-/// im Lauf grün).
+/// „gewissenhaft“ (Haus A, 2 h, im Test gesetzt), „normal“ (Haus B, 8 h),
+/// „sparsam“ (Haus C, 24 h). Gewissenhaft wird noch am Freitag repariert, die
+/// beiden anderen in der Samstags-Halbschicht, alle in 72 h ab der Meldung
+/// („Reparaturzeit“ im Lauf grün).
 #[test]
 fn friday_failure_repair_time_by_policy() {
-    let (config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
+    let (config, registry) = scenario_with("maengel_7_tage.ron", |s| {
+        s.objects.clear();
+        s.owners.insert("landlord_a".into(), "gewissenhaft".into());
+    });
     let flats = ["a_flat_3_faucet", "b_flat_2_faucet", "c_flat_2_faucet"];
     let (report, defects) = run_failing(&config, &registry, SimTime::at(4, 8, 0), &flats);
     assert!(report.violations.is_empty(), "{:?}", report.violations);

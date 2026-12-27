@@ -15,9 +15,6 @@ Scenario(
     objects: {
         "a_flat_2_radiator": (broken: Some(true)),
     },
-    owners: {
-        "landlord_a": "sparsam",
-    },
     intents: [
         Choose(at: "1 00:05", object: "a_flat_2_bed", interaction: "bed.sleep"),
         ReportDefect(at: "1 09:00", object: "a_flat_2_radiator"),

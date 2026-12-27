@@ -1201,7 +1201,7 @@ mod tests {
         assert_eq!(reg.balance.maintenance.owners["landlord_c"], "sparsam");
         scenario.apply(&mut reg).unwrap();
         assert_eq!(reg.balance.maintenance.owners["landlord_c"], "gewissenhaft");
-        assert_eq!(reg.balance.maintenance.owners["landlord_a"], "gewissenhaft");
+        assert_eq!(reg.balance.maintenance.owners["landlord_a"], "sparsam");
         assert_eq!(reg.balance.maintenance.owners["landlord_b"], "normal");
     }
 
