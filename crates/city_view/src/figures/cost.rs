@@ -87,12 +87,12 @@ pub struct FigureCost<'w, 's> {
 }
 
 impl FigureCost<'_, '_> {
-    /// Outfits, die es gibt, und wie viele es sein sollen; `None` ohne `--figuren`.
+    /// Outfits, die es gibt, und wie viele es sein sollen; `None`, wenn alle Kapseln sind.
     pub fn count(&self) -> Option<(u32, u32)> {
         self.set.as_ref().map(|set| set.count())
     }
 
-    /// `None` ohne `--figuren`.
+    /// `None`, wenn alle Kapseln sind.
     pub fn load(&self) -> Option<FigureLoad> {
         self.set.as_ref()?;
         let spent = self.spent.as_deref().copied().unwrap_or_default();

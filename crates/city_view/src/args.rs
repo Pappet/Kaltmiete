@@ -8,9 +8,9 @@
 //!           [--size BxH] [--dichte 1|2] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest]
-//!           [--kaesten] [--figuren] [--assets DIR]
+//!           [--kaesten] [--kapseln] [--figuren] [--assets DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
-//!           [--kaesten] [--figuren] [--assets DIR]
+//!           [--kaesten] [--kapseln] [--figuren] [--assets DIR]
 //! ```
 //!
 //! Ohne Optionen beginnt das Spiel: Montag 07:00 bei 1×, zu Fuß in der Wohnung des
@@ -19,6 +19,9 @@
 //! 03:46). Messungen und Aufnahmen haben keinen Spieler: Er änderte, wer wann wo ist,
 //! und die Werte und Bilder wären nicht mehr mit den alten vergleichbar. Nur eine Serie
 //! mit der Zeile `spieler` (`shots`) hat einen. Alle Regeln stehen in [`start_of`].
+//!
+//! Bewohner sind Figuren, soweit es ihre GLBs gibt; `--kapseln` zeigt alle als Kapseln.
+//! `--figuren` stammt aus der Zeit davor, gilt weiter und bewirkt nichts.
 //!
 //! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
 
@@ -94,8 +97,8 @@ pub struct Args {
     pub assets: Option<PathBuf>,
     /// Alle Möbel als Kästen (`--kaesten`), auch wenn ihre Modelle da sind.
     pub boxes: bool,
-    /// Figuren statt Kapseln (`--figuren`), wo es eine gibt.
-    pub figures: bool,
+    /// Alle Bewohner als Kapseln (`--kapseln`), auch wenn ihre Figuren da sind.
+    pub capsules: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,
     /// Starttag, 1-basiert.
@@ -144,7 +147,7 @@ pub struct Measure {
 }
 
 /// Was neben `--messen` gilt; den Rest legen die Szenen fest.
-const MEASURE_OPTIONS: [&str; 9] = [
+const MEASURE_OPTIONS: [&str; 10] = [
     "--messen",
     "--messszene",
     "--messdatei",
@@ -152,6 +155,7 @@ const MEASURE_OPTIONS: [&str; 9] = [
     "--msaa",
     "--no-shadows",
     "--kaesten",
+    "--kapseln",
     "--figuren",
     "--assets",
 ];
@@ -263,7 +267,7 @@ impl Default for Args {
             content: None,
             assets: None,
             boxes: false,
-            figures: false,
+            capsules: false,
             scenario: None,
             day: None,
             at: None,
@@ -290,10 +294,11 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beo
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--dichte 1|2] [--msaa 1|4] \
 [--no-shadows] [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--licht tag|fest] [--kaesten] [--figuren] \
+[--x1 20|24|30] [--licht tag|fest] [--kaesten] [--kapseln] [--figuren] \
 [--assets DIR]\n\
 city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] \
-[--figuren] [--assets DIR]";
+[--kapseln] [--figuren] [--assets DIR]\n\
+--kapseln: Bewohner als Kapseln statt Figuren; --figuren: ohne Wirkung, Figuren sind der Standard";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -396,7 +401,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--content" => out.content = Some(PathBuf::from(value("--content")?)),
             "--assets" => out.assets = Some(PathBuf::from(value("--assets")?)),
             "--kaesten" => out.boxes = true,
-            "--figuren" => out.figures = true,
+            "--kapseln" => out.capsules = true,
+            // Ohne Wirkung: Figuren sind der Standard.
+            "--figuren" => {}
             "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
             "--day" => {
                 let v = value("--day")?;
@@ -464,7 +471,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
             return Err(format!(
                 "--messen legt Zeit, Tempo, Kamera und Licht selbst fest; {other} gilt dort nicht \
-                 (nur --size, --msaa, --no-shadows, --kaesten, --figuren und --assets)"
+                 (nur --size, --msaa, --no-shadows, --kaesten, --kapseln, --figuren und \
+                 --assets)"
             ));
         }
         let size = seen.iter().any(|o| o == "--size");
@@ -780,18 +788,23 @@ mod tests {
         assert!(p(&["--assets"]).is_err());
     }
 
-    /// Die Figuren sind vorerst aus; `--figuren` gilt im Fenster, in Aufnahmen und in der
-    /// Messung.
+    /// Im Fenster, in Aufnahmen und in der Messung: `--figuren` bewirkt nichts, `--kapseln`
+    /// gilt auch daneben, egal in welcher Reihenfolge.
     #[test]
-    fn figuren_nur_auf_wunsch() {
+    fn figuren_sind_der_standard() {
         for more in [
             &[][..],
             &["--fp"],
             &["--headless", "--shots", "a.txt"],
             &["--messen", "5"],
         ] {
-            assert!(!p(more).unwrap().figures);
-            assert!(p(&[more, &["--figuren"]].concat()).unwrap().figures);
+            let with = |extra: &[&str]| p(&[more, extra].concat()).unwrap();
+            assert!(!with(&[]).capsules);
+            assert_eq!(with(&["--figuren"]), with(&[]));
+            let capsules = with(&["--kapseln"]);
+            assert!(capsules.capsules);
+            assert_eq!(with(&["--figuren", "--kapseln"]), capsules);
+            assert_eq!(with(&["--kapseln", "--figuren"]), capsules);
         }
     }
 

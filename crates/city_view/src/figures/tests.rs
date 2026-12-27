@@ -75,8 +75,14 @@ fn alle_figuren() {
     assert!(notes[0].starts_with("Figuren: 11 von 11 gelesen."));
 }
 
+/// Wie viele Zeilen den Bauaufruf nennen.
+fn calls(notes: &[String]) -> usize {
+    let found = |n: &String| n.matches("./scripts/build-figures.sh").count();
+    notes.iter().map(found).sum()
+}
+
 /// Ältere Clips genügen für alles außer den Tätigkeiten. Der Start sagt es je Datei einmal,
-/// wenn es dazu Figuren gibt.
+/// wenn es dazu Figuren gibt, und nennt einmal den Bauaufruf.
 #[test]
 fn aeltere_clips() {
     let (set, all) = notes(older);
@@ -86,6 +92,7 @@ fn aeltere_clips() {
         let start = format!("In figures/{file}_clips.glb fehlen Fixing_Kneeling, Consume, ");
         assert!(note.starts_with(&start), "{note}");
     }
+    assert_eq!(calls(&all), 1, "{all:?}");
     let women = |path: &str| path.contains("/woman_") && !path.contains("clips");
     let (_, few) = notes(|path| if women(path) { Ok(None) } else { older(path) });
     let told = few.iter().filter(|n| n.contains("Fixing_Kneeling"));
@@ -156,6 +163,7 @@ fn fehlende_stufe_steht_in_der_meldung() {
         "Figur figures/man_suit.glb ohne `lod2`, stattdessen gilt die nächstfeinere Stufe"
     );
     assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(calls(&notes), 1, "{notes:?}");
 }
 
 /// Ohne die Clips könnte sich eine Figur nicht bewegen: Dann bleiben alle dieses
@@ -196,20 +204,129 @@ fn fremdes_skelett_bleibt_kapsel() {
     );
 }
 
-/// Ohne `--figuren` liest der Start nichts, `--assets` nennt den Ordner.
+/// Der Bauaufruf steht genau einmal da, egal was defekt ist und was fehlt; ist alles gut,
+/// gar nicht.
 #[test]
-fn option_waehlt_die_figuren() {
-    let dir = std::env::temp_dir().join(format!("figuren-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join(DIR)).unwrap();
-    std::fs::write(dir.join(path("man_clips")), clips().bytes()).unwrap();
-    std::fs::write(dir.join(path("man_worker")), figure().bytes()).unwrap();
-    let found = |more: &[&str]| {
-        let list = [&["--assets", dir.to_str().unwrap()], more].concat();
+fn defekt_nennt_den_bau() {
+    let one = |path: &str| path == "figures/man_punk.glb";
+    let clips = |path: &str| path == "figures/man_clips.glb";
+    let all = |_: &str| true;
+    let none = |_: &str| false;
+    let suit = |path: &str| path == "figures/woman_suit.glb";
+    type Which<'a> = &'a dyn Fn(&str) -> bool;
+    for (broken, missing, read, want) in [
+        (&none as Which, &none as Which, 11, 0),
+        (&one, &none, 10, 1),
+        (&clips, &none, 5, 1),
+        (&all, &none, 0, 1),
+        (&none, &suit, 10, 1),
+        (&one, &suit, 9, 1),
+        (&all, &suit, 0, 1),
+    ] {
+        let (set, notes) = notes(|path| match (missing(path), broken(path)) {
+            (true, _) => Ok(None),
+            (_, true) => Ok(Some(b"glTF".to_vec())),
+            _ => good(path),
+        });
+        assert_eq!(set.count(), (read, 11), "{notes:?}");
+        assert_eq!(calls(&notes), want, "{notes:?}");
+        let end = format!("Figuren: {read} von 11 gelesen.");
+        assert!(notes.last().unwrap().starts_with(&end), "{notes:?}");
+    }
+}
+
+/// Eine abgeschnittene Datei, etwa nach einem abgebrochenen Bau, kostet nur ihr Outfit.
+#[test]
+fn abgeschnitten_bleibt_kapsel() {
+    let whole = figure().bytes();
+    for len in (0..whole.len()).step_by(97) {
+        let (set, notes) = notes(|path| match path {
+            "figures/man_suit.glb" => Ok(Some(whole[..len].to_vec())),
+            path => good(path),
+        });
+        assert_eq!(set.count(), (10, 11), "{len}: {notes:?}");
+        assert!(!shown(&set).contains(&"man_suit"), "{len}");
+        assert!(notes[0].starts_with("Figur figures/man_suit.glb: "));
+    }
+}
+
+/// Ordner für `--assets` mit diesen Dateien unter `figures/`; `None` ohne diesen Ordner.
+/// Verschwindet am Ende des Tests.
+struct Assets(std::path::PathBuf);
+
+impl Assets {
+    fn new(test: &str, files: Option<&[(&str, Vec<u8>)]>) -> Self {
+        let name = format!("figuren-{test}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(files) = files {
+            std::fs::create_dir_all(dir.join(DIR)).unwrap();
+            for (name, bytes) in files {
+                std::fs::write(dir.join(path(name)), bytes).unwrap();
+            }
+        }
+        Self(dir)
+    }
+
+    /// Was der Start mit diesem Ordner und den Optionen `more` zeigt.
+    fn start(&self, more: &[&str]) -> Option<Vec<&'static str>> {
+        let list = [&["--assets", self.0.to_str().unwrap()], more].concat();
         let args = args::parse(list.into_iter().map(str::to_owned)).unwrap();
         crate::read_figures(&args).map(|set| shown(&set))
-    };
-    let (with, without) = (found(&["--figuren"]), found(&[]));
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(with, Some(vec!["man_worker"]));
-    assert_eq!(without, None);
+    }
+}
+
+impl Drop for Assets {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Der Start liest die Figuren ohne Option aus dem Ordner von `--assets`, mit `--kapseln`
+/// nicht. `--figuren` ändert nichts.
+#[test]
+fn option_waehlt_die_figuren() {
+    let files = [
+        ("man_clips", clips().bytes()),
+        ("man_worker", figure().bytes()),
+    ];
+    let dir = Assets::new("option", Some(&files));
+    let worker = Some(vec!["man_worker"]);
+    assert_eq!(dir.start(&[]), worker);
+    assert_eq!(dir.start(&["--figuren"]), worker);
+    assert_eq!(dir.start(&["--kapseln"]), None);
+    assert_eq!(dir.start(&["--figuren", "--kapseln"]), None);
+    // Auch jede Szene einer Messung liest selbst.
+    let scene = [
+        "--messen",
+        "5",
+        "--messszene",
+        crate::measure::SCENES[0].key,
+    ];
+    let scene = [&scene[..], &["--messdatei", "x"]].concat();
+    assert_eq!(dir.start(&scene), worker);
+    assert_eq!(dir.start(&[&scene[..], &["--kapseln"]].concat()), None);
+}
+
+/// Ohne eine einzige Figur bekommt die App keinen leeren Satz: Schon eine Ressource mehr
+/// ändert in Aufnahmen einzelne Pixel.
+#[test]
+fn ohne_glb_keine_ressource() {
+    let clips = || clips().bytes();
+    let broken = OUTFITS.iter().flat_map(|(_, outfits)| *outfits);
+    let broken = broken.map(|&outfit| (outfit, b"glTF".to_vec()));
+    let broken: Vec<_> = broken
+        .chain([("man_clips", clips()), ("woman_clips", clips())])
+        .collect();
+    let only_clips = [("man_clips", clips()), ("woman_clips", clips())];
+    let no_clips = [("man_worker", figure().bytes())];
+    for (test, files) in [
+        ("fehlt", None),
+        ("leer", Some(&[][..])),
+        ("clips", Some(&only_clips)),
+        ("defekt", Some(&broken)),
+        ("ohne-clips", Some(&no_clips)),
+    ] {
+        assert_eq!(Assets::new(test, files).start(&[]), None, "{test}");
+    }
 }

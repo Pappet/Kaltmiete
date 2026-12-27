@@ -119,7 +119,7 @@ fn zaehlt_gezeichnete_und_bewegte() {
     assert_eq!(next(&mut app).animated, 0);
 }
 
-/// Ohne `--figuren` gibt es nichts zu zählen.
+/// Sind alle Bewohner Kapseln, gibt es nichts zu zählen.
 #[test]
 fn kapseln_kosten_nichts() {
     let mut app = town_with(SimTime::at(1, 6, 25), TimeScale::X1, |_| {

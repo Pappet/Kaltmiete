@@ -44,6 +44,8 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
     }
     // Vor der Messung: Danach kann schon ein anderer Commit ausgecheckt sein.
     let head = header(args, measure, &root());
+    // Nur für die Meldung, was fehlt: Die Szenen lesen die Figuren selbst und still.
+    crate::read_figures(args);
     let rows = measure_all(&scenes, |i, scene| {
         eprintln!("\nSzene {} von {count}: {}", i + 1, scene.title);
         let out = scratch.join(format!("{}.json", scene.key));
@@ -149,8 +151,8 @@ fn child_args(args: &Args, measure: &Measure, scene: &MeasureScene, out: &Path) 
     if args.boxes {
         list.push("--kaesten".into());
     }
-    if args.figures {
-        list.push("--figuren".into());
+    if args.capsules {
+        list.push("--kapseln".into());
     }
     if let Some(dir) = &args.assets {
         list.extend(["--assets".into(), dir.into()]);
@@ -212,6 +214,7 @@ fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
         msaa: args.msaa,
         shadows: args.shadows,
         daylight: measure.daylight,
+        capsules: args.capsules,
     }
 }
 
@@ -315,13 +318,16 @@ mod tests {
             &[][..],
             &["--size", "640x360", "--msaa", "1", "--no-shadows"],
             &["--kaesten", "--assets", "modelle"],
-            &["--figuren", "--assets", "modelle"],
+            &["--kapseln", "--assets", "modelle"],
+            &["--figuren"],
         ] {
             let list = [&["--messen", "5", "licht"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
             let measure = given.measure.clone().unwrap();
             for scene in scenes(measure.daylight) {
                 let list = child_args(&given, &measure, scene, Path::new("a.json"));
+                // Ohne Wirkung, also steht es nicht im Aufruf.
+                assert!(!list.iter().any(|a| a == "--figuren"));
                 let list = list.into_iter().map(|a| a.into_string().unwrap());
                 let child = args::parse(list).unwrap();
                 let want = Args {
@@ -384,6 +390,7 @@ mod tests {
         let probe = ["--messen", "5", "--msaa", "1", "--no-shadows"];
         let probe = head_of(&probe, &root());
         assert_eq!((probe.seconds, probe.msaa, probe.shadows), (5, 1, false));
+        assert!(!probe.capsules && head_of(&["--messen", "--kapseln"], &root()).capsules);
 
         let repo = std::env::temp_dir().join(format!("messen-git-{}", std::process::id()));
         fs::create_dir_all(&repo).unwrap();

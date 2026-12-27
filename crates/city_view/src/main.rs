@@ -25,8 +25,8 @@
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 //! Möbel erscheinen als Modelle aus `assets/` ([`models`]), ohne GLB oder mit
-//! `--kaesten` als Kästen. Bewohner sind Kapseln, mit `--figuren` stehen an ihrer
-//! Stelle Figuren ([`figures`]).
+//! `--kaesten` als Kästen. Bewohner sind Figuren ([`figures`]), ohne GLB oder mit
+//! `--kapseln` Kapseln.
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod act;
@@ -143,10 +143,19 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
     }
 }
 
-/// Figuren nach `--assets`; `None` ohne `--figuren`.
+/// Figuren nach `--assets`; `None` mit `--kapseln` und wenn es keine einzige gibt.
+/// Was fehlt, steht auf stderr. In einer Messung sagt es schon der Elternprozess.
 fn read_figures(args: &Args) -> Option<FigureSet> {
-    let read = || FigureSet::load(&data_dir(&args.assets, "assets"));
-    args.figures.then(read)
+    if args.capsules {
+        return None;
+    }
+    let assets = data_dir(&args.assets, "assets");
+    let measuring = args.measure.as_ref().is_some_and(|m| m.scene.is_some());
+    let set = match measuring {
+        true => FigureSet::load_quiet(&assets),
+        false => FigureSet::load(&assets),
+    };
+    (set.count().0 > 0).then_some(set)
 }
 
 /// Szenario nach `--scenario`, sonst `mini` mit Seed 1. Sein Feld `player` sagt danach, ob
