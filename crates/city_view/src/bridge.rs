@@ -45,6 +45,8 @@ use crate::args::X1_STEPS;
 use crate::focus::FocusWish;
 use crate::glide::{self, Glide};
 use crate::intent_log::{HASH_EVERY, IntentLog, LogEntry, OutgoingPose, ViewPose};
+use crate::lapse::{self, Resting};
+use crate::player::ViewMode;
 
 /// Nanosekunden je Sekunde, Einheit des Akkus.
 const NS_PER_SECOND: u128 = 1_000_000_000;
@@ -511,17 +513,27 @@ pub fn update_scene(
     *current = CurrentScene::at(&sim.0, &content, clock.fraction());
 }
 
+/// Ziffer je Zeitfaktor.
+pub const SCALE_KEYS: [(KeyCode, TimeScale); 5] = [
+    (KeyCode::Digit1, TimeScale::X1),
+    (KeyCode::Digit2, TimeScale::X5),
+    (KeyCode::Digit3, TimeScale::X20),
+    (KeyCode::Digit4, TimeScale::X120),
+    (KeyCode::Digit5, TimeScale::Headless),
+];
+
 /// Tasten 1–5 (Zeitfaktor), Leertaste (Pause) und mit `--x1` die Taste `X`
-/// (nächste Vergleichsstufe); Entwurf §2.3.
-pub fn clock_keys(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Clockwork>) {
-    for (key, scale) in [
-        (KeyCode::Digit1, TimeScale::X1),
-        (KeyCode::Digit2, TimeScale::X5),
-        (KeyCode::Digit3, TimeScale::X20),
-        (KeyCode::Digit4, TimeScale::X120),
-        (KeyCode::Digit5, TimeScale::Headless),
-    ] {
-        if keys.just_pressed(key) {
+/// (nächste Vergleichsstufe); Entwurf §2.3. Zu Fuß gehören die Ziffern dem Warten und
+/// Schlafen, sobald es einen Spieler gibt (`lapse`).
+pub fn clock_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    (mode, sim): (Res<ViewMode>, Res<Sim>),
+    resting: Option<Res<Resting>>,
+    mut clock: ResMut<Clockwork>,
+) {
+    let taken = lapse::owns_digits(resting.as_deref(), *mode, &sim.0);
+    for (key, scale) in SCALE_KEYS {
+        if keys.just_pressed(key) && !taken {
             info!("Zeitfaktor {}", scale_text(scale));
             clock.request = Some(scale);
         }

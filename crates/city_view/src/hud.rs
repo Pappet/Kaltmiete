@@ -8,8 +8,8 @@
 //!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter ([`TopColumn`]),
 //!   warum es nicht weitergeht, und die Einblendung bei neuer Post, oben rechts die Werte
 //!   für die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
-//!   Bewohner im Blick (`inspect`). Mit Spieler liegt das offene Postfach (`post_hud`) am
-//!   Platz der Werte.
+//!   Bewohner im Blick (`inspect`). Mit Spieler liegen das offene Postfach (`post_hud`) und
+//!   der Kasten zum Warten und Schlafen (`lapse_hud`) am Platz der Werte.
 //! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
 //!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
 //!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
@@ -34,6 +34,8 @@ use crate::camera::FlyCam;
 use crate::figures::show::Figures;
 use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
+use crate::lapse::{Resting, settle};
+use crate::lapse_text;
 use crate::player::ViewMode;
 use crate::post::Post;
 
@@ -44,6 +46,9 @@ pub const LABEL_RANGE: f32 = 40.0;
 
 /// Schriftgröße der Beschriftungen und der Felder (logische Pixel).
 pub const LABEL_SIZE: f32 = 13.0;
+
+/// Zeile der Ziffern in der Liste.
+const TEMPO_KEYS: &str = "1–5";
 
 /// Tasten je Ansicht mit ihrer Wirkung, für die Liste unten links. Die Prüftasten
 /// `N` und `G` und das `X` von `--x1` stehen nur in `docs/compat.md`.
@@ -59,7 +64,7 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
             ("Bild↑ Bild↓", "Stockwerk, auch R und V"),
             ("C", "Decken und Dächer"),
             ("M", "Möbel"),
-            ("1–5", "Tempo 1×, 5×, 20×, 120×, Max"),
+            (TEMPO_KEYS, "Tempo 1×, 5×, 20×, 120×, Max"),
             ("Leertaste", "Pause"),
             ("T", "Tageslicht oder Arbeitslicht"),
             ("L", "Namen"),
@@ -70,7 +75,7 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
             ("WASD", "gehen, mit Umschalt rennen"),
             ("Maus", "umsehen, auch mit den Pfeilen"),
             ("Klick", "Maus fangen, Esc gibt sie frei"),
-            ("1–5", "Tempo 1×, 5×, 20×, 120×, Max"),
+            (TEMPO_KEYS, "Tempo 1×, 5×, 20×, 120×, Max"),
             ("Leertaste", "Pause"),
             ("T", "Tageslicht oder Arbeitslicht"),
             ("L", "Namen"),
@@ -103,14 +108,18 @@ pub fn help_text(mode: ViewMode, open: bool, plays: bool) -> String {
         ViewMode::FirstPerson if plays => &ACT_KEYS,
         _ => &[],
     };
+    // Mit Spieler gelten die Ziffern zu Fuß dem Warten und Schlafen.
+    let own = |row: &(&str, _)| row.0 == TEMPO_KEYS && !act.is_empty();
     let rows = [walk, act, rest, &[("H", "Liste schließen")]].concat();
     let rows = rows.iter();
+    let rows = rows.map(|row| if own(row) { &lapse_text::KEY_ROW } else { row });
     let rows: Vec<_> = rows.map(|(key, what)| format!("{key:<13}{what}")).collect();
     rows.join("\n")
 }
 
-/// Hinweis in First-Person, solange der Spieler wegen des Takts nicht gehen kann.
-/// `holds`: Eine Interaktion hält ihn, dann ändern auch die Gehtasten das Tempo nicht.
+/// Hinweis in First-Person, solange der Spieler wegen des Takts nicht gehen kann. Beim
+/// Warten und Schlafen steht statt „Zeitraffer“ [`Resting::line`]. `holds`: Eine
+/// Interaktion hält ihn, dann geht er auch bei 1× nicht.
 pub fn walk_hint(mode: ViewMode, clock: &Clockwork, holds: bool) -> Option<&'static str> {
     if mode == ViewMode::Observer {
         None
@@ -132,7 +141,7 @@ const HINT_SIZE: f32 = 16.0;
 pub const HELP_HEIGHT: f32 = 250.0;
 /// Oberkante der Spalte unter dem Kompass und ihre höchste Breite.
 pub const TOP_COLUMN: f32 = 60.0;
-const TOP_COLUMN_WIDTH: f32 = 240.0;
+pub const TOP_COLUMN_WIDTH: f32 = 240.0;
 /// Abstand der Felder vom Bildrand.
 pub const MARGIN: f32 = 8.0;
 /// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
@@ -246,6 +255,7 @@ impl Plugin for HudPlugin {
                     label_keys,
                     update_help
                         .after(crate::bridge::BridgeSet::Tick)
+                        .after(settle)
                         .after(panel_keys),
                     place_labels.after(crate::graybox::apply_cut),
                     (update_status, update_values.after(panel_keys))
@@ -390,7 +400,7 @@ fn update_help(
     mode: Res<ViewMode>,
     panels: Res<Panels>,
     clock: Res<Clockwork>,
-    doing: Option<Res<Doing>>,
+    (doing, resting): (Option<Res<Doing>>, Option<Res<Resting>>),
     mut help: Query<&mut Text, (With<HelpText>, Without<HintText>)>,
     mut hint: Query<(&mut Text, &mut Visibility), With<HintText>>,
 ) {
@@ -399,7 +409,9 @@ fn update_help(
             text.0 = help_text(*mode, panels.help, doing.is_some());
         }
     }
-    let now = walk_hint(*mode, &clock, doing.is_some_and(|d| d.holds()));
+    let line = resting.as_ref().and_then(|r| r.line.as_deref());
+    let line = line.filter(|_| *mode == ViewMode::FirstPerson && !clock.paused);
+    let now = line.or(walk_hint(*mode, &clock, doing.is_some_and(|d| d.holds())));
     for (mut text, mut vis) in &mut hint {
         if let Some(now) = now {
             if text.0 != now {
@@ -677,7 +689,8 @@ fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
     (sim, content): (Res<Sim>, Res<Content>),
-    (doing, post): (Option<Res<Doing>>, Option<Res<Post>>),
+    doing: Option<Res<Doing>>,
+    (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
@@ -691,8 +704,9 @@ fn update_values(
     };
     // Bilder mit Spieler zeigen, was er im Spiel sieht.
     let now = values_text(panels.values, clock.held && doing.is_none(), data);
-    // Dort liegt auch das Postfach.
-    let now = now.filter(|_| !post.is_some_and(|p| p.open));
+    // Dort liegen auch das Postfach und der Wecker.
+    let covered = post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some());
+    let now = now.filter(|_| !covered);
     for (mut text, mut vis) in &mut values {
         let Some(now) = &now else {
             vis.set_if_neq(Visibility::Hidden);
@@ -767,6 +781,10 @@ pub(crate) mod tests {
             let want = plays && mode == ViewMode::FirstPerson;
             assert_eq!(help_text(mode, true, plays).contains("beginnen"), want);
             assert_eq!(help_text(mode, true, plays).contains("Postfach"), want);
+            // Mit Spieler warten die Ziffern zu Fuß, sonst stellen sie das Tempo.
+            let help = help_text(mode, true, plays);
+            assert_eq!(help.contains("warten, schlafen"), want);
+            assert_eq!(help.contains(TEMPO_KEYS), !want);
         }
     }
 

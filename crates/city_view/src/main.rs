@@ -53,6 +53,9 @@ mod hud;
 mod inspect;
 mod intent_log;
 mod keys;
+mod lapse;
+mod lapse_hud;
+mod lapse_text;
 mod light;
 mod locks;
 mod measure;
@@ -637,6 +640,10 @@ fn main() -> ExitCode {
             Startup,
             (act_hud::spawn, post_hud::spawn).chain().after(aim::spawn),
         );
+    }
+    if plays {
+        app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
+            .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
     }
     if let Some(figures) = figures {
         app.insert_resource(figures)

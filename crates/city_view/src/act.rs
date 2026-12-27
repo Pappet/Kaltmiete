@@ -20,6 +20,8 @@
 //! ab dem Tastendruck: Liefe er bis zur Antwort weiter, bräche an einer Türschwelle ab, was
 //! er eben begonnen hat.
 //!
+//! `E` am Bett öffnet erst den Wecker (`lapse`), der dann wählt.
+//!
 //! Das Plugin gehört nur in Läufe mit Spieler.
 
 use bevy::app::RunFixedMainLoop;
@@ -33,6 +35,7 @@ use city_sim::{InteractionError, SimWorld};
 use crate::act_text::{self, Row};
 use crate::aim::{self, AimedObject};
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 
 /// So lange steht eine Meldung (Echtsekunden).
@@ -93,6 +96,11 @@ impl Offer {
     pub fn selected(&self) -> Option<usize> {
         let id = self.selected.as_ref()?;
         self.rows.iter().position(|r| r.id == *id)
+    }
+
+    /// Möbel und gewählte Zeile.
+    pub fn chosen(&self) -> Option<(ObjectId, &Row)> {
+        Some((self.object?, &self.rows[self.selected()?]))
     }
 
     /// Setzt Ziel und Zeilen. Die Auswahl steht auf der ersten Zeile, die geht, sonst auf
@@ -188,6 +196,23 @@ fn carries_unpaid(sim: &SimWorld) -> bool {
     sim.player_carried().iter().any(|c| c.unpaid)
 }
 
+/// Wählt eine Interaktion und hält ihn an. `overstep` ist noch der des letzten Bilds.
+pub fn choose(
+    object: ObjectId,
+    interaction: String,
+    overstep: f32,
+    clock: &mut Clockwork,
+    doing: &mut Doing,
+    player: &mut Player,
+) {
+    clock.acts.push(Intent::ChooseInteraction {
+        object,
+        interaction,
+    });
+    doing.unanswered = true;
+    player.halt(overstep);
+}
+
 /// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
@@ -200,6 +225,7 @@ pub fn keys(
     mut doing: ResMut<Doing>,
     mut note: ResMut<Note>,
     mut player: ResMut<Player>,
+    resting: Option<Res<Resting>>,
 ) {
     if window.is_some_and(|w| !w.focused) {
         return;
@@ -211,20 +237,16 @@ pub fn keys(
         return;
     }
     if keys.just_pressed(KeyCode::KeyE)
+        && !resting.is_some_and(|r| r.owns_e)
         && !doing.busy()
-        && let (Some(object), Some(i)) = (offer.object, offer.selected())
+        && let Some((object, row)) = offer.chosen()
     {
-        let row = &offer.rows[i];
         if let Some(why) = &row.blocked {
             note.show(act_text::refused(why), NOTE_SECONDS);
         } else {
-            clock.acts.push(Intent::ChooseInteraction {
-                object,
-                interaction: row.id.clone(),
-            });
-            doing.unanswered = true;
-            // Der Überstand ist noch der des letzten Bilds.
-            player.halt(fixed.overstep_fraction());
+            let overstep = fixed.overstep_fraction();
+            let id = row.id.clone();
+            choose(object, id, overstep, &mut clock, &mut doing, &mut player);
         }
     }
     if keys.just_pressed(KeyCode::KeyF) && (doing.busy() || carries_unpaid(&sim.0)) {
@@ -246,7 +268,7 @@ fn fade(time: Res<Time<Real>>, clock: Res<Clockwork>, mut note: ResMut<Note>) {
 
 /// Holt die Antworten der Simulation und den Stand der laufenden Interaktion.
 #[allow(clippy::too_many_arguments)]
-fn answers(
+pub fn answers(
     mode: Res<ViewMode>,
     content: Res<Content>,
     fixed: Res<Time<Fixed>>,

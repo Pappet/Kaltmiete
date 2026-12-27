@@ -8,6 +8,7 @@ use crate::doors::tests::mini;
 use crate::focus::FocusWish;
 use crate::furniture::Furniture;
 use crate::intent_log::{LogEntry, OutgoingPose};
+use crate::lapse::LapsePlugin;
 use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
 use crate::player::tests::{frames, key, tap, view_app_with};
@@ -20,6 +21,7 @@ use city_core::AgentId;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
 use city_save::replay::{ReplayEntry, ReplayReader};
+use city_sim::player::HaltReason;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{Location, object_id};
 use std::path::Path;
@@ -57,7 +59,7 @@ pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) ->
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, PostPlugin));
+            .add_plugins((ActPlugin, PostPlugin, LapsePlugin));
     });
     frames(&mut app, 10);
     app
@@ -84,7 +86,7 @@ pub(crate) fn note(app: &App) -> &str {
 }
 
 /// Laufende Interaktion und ob er dafür stillsteht.
-fn task(app: &App) -> Option<(&str, bool)> {
+pub(crate) fn task(app: &App) -> Option<(&str, bool)> {
     let task = doing(app).task.as_ref()?;
     Some((&task.interaction, doing(app).holds()))
 }
@@ -98,7 +100,7 @@ fn place(app: &App) -> String {
 }
 
 /// Gesendete Wünsche in Reihenfolge, ohne Posen und Fokus.
-fn sent(app: &App) -> Vec<&str> {
+pub(crate) fn sent(app: &App) -> Vec<&str> {
     let entries = clock(app).log.entries.iter();
     let acts = entries.filter_map(|e| match e {
         LogEntry::Intent(_, Intent::ChooseInteraction { interaction, .. }) => {
@@ -160,7 +162,7 @@ fn look(app: &mut App, object: &str) {
 }
 
 /// Stellt ihn 0,7 m vor ein Möbel und sieht es an.
-fn stand_at(app: &mut App, object: &str) {
+pub(crate) fn stand_at(app: &mut App, object: &str) {
     let (face, outward) = front(app, object);
     let at = (face + outward * 0.7).with_y(0.0);
     put(app, at, face);
@@ -182,7 +184,7 @@ fn pick(app: &mut App, interaction: &str) {
 
 /// Beginnt eine Interaktion des Möbels im Fadenkreuz mit `Q` und `E`. Steht gerade jemand
 /// davor, wartet er.
-fn begin(app: &mut App, interaction: &str) {
+pub(crate) fn begin(app: &mut App, interaction: &str) {
     pick(app, interaction);
     for _ in 0..60 * 120 {
         let offer = offered(app);
@@ -200,7 +202,8 @@ fn begin(app: &mut App, interaction: &str) {
     assert_eq!(running.as_deref(), Some(interaction), "{}", note(app));
 }
 
-/// Wartet bei Tempo `speed`, bis nichts mehr läuft.
+/// Wartet bei Tempo `speed`, bis nichts mehr läuft. Endet der Zeitraffer vorher, beginnt er
+/// ihn wieder.
 fn finish(app: &mut App, speed: KeyCode) {
     tap(app, speed);
     for _ in 0..20_000 {
@@ -208,9 +211,43 @@ fn finish(app: &mut App, speed: KeyCode) {
             tap(app, KeyCode::Digit1);
             return;
         }
+        if clock(app).scale == TimeScale::X1 && speed != KeyCode::Digit1 {
+            tap(app, speed);
+        }
         app.update();
     }
     panic!("wird nicht fertig: {:?}", doing(app));
+}
+
+/// Setzt das Tempo am Zeitraffer vorbei: Kein Ereignis beendet es.
+pub(crate) fn pace(app: &mut App, scale: TimeScale) {
+    app.world_mut().resource_mut::<Clockwork>().request = Some(scale);
+    frames(app, 2);
+}
+
+/// Schläft mit den Tasten bis zum vorgeschlagenen Wecker und schläft nach jedem früheren
+/// Ende weiter. Die Gründe der Reihe nach.
+pub(crate) fn sleep_through(app: &mut App) -> Vec<HaltReason> {
+    tap(app, KeyCode::KeyE);
+    tap(app, KeyCode::KeyE);
+    let mut reasons = Vec::new();
+    for _ in 0..20_000 {
+        app.update();
+        if sim(app).lapse().is_some() || clock(app).scale != TimeScale::X1 {
+            continue;
+        }
+        let Some(halt) = sim(app).last_halt().cloned() else {
+            continue;
+        };
+        let asleep = task(app).is_some();
+        reasons.push(halt.reason);
+        if !asleep || reasons.last() == Some(&HaltReason::Time) {
+            return reasons;
+        }
+        tap(app, KeyCode::KeyR);
+        tap(app, KeyCode::Enter);
+    }
+    panic!("wacht nicht auf: {:?}", doing(app));
 }
 
 /// Nimmt einen Imbiss im Kiosk und stellt sich vor die Theke.
@@ -288,7 +325,8 @@ fn auswahl_haelt_die_interaktion() {
 }
 
 /// Ansehen, wählen, beginnen, umsehen, abbrechen: Während der Interaktion steht er, auch
-/// mit gehaltenem `W`, und Gehtasten ändern das Tempo nicht. Danach geht er weiter.
+/// mit gehaltenem `W`. Eine Gehtaste beendet den Zeitraffer, die Interaktion läuft weiter.
+/// Danach geht er weiter.
 #[test]
 fn beginnen_und_abbrechen() {
     let mut app = town(60.0, MORNING);
@@ -307,11 +345,12 @@ fn beginnen_und_abbrechen() {
     assert_eq!((foot(&app), yaw(&app)), (rest, before - 20.0));
     key(&mut app, KeyCode::KeyS, false);
     tap(&mut app, KeyCode::Digit2);
+    assert_eq!(clock(&app).scale, TimeScale::X5);
     tap(&mut app, KeyCode::KeyW);
     app.update();
-    assert_eq!(clock(&app).scale, TimeScale::X5);
-    tap(&mut app, KeyCode::Digit1);
-    assert!(task(&app).is_some());
+    assert_eq!(clock(&app).scale, TimeScale::X1);
+    assert_eq!(task(&app), Some(("faucet.drink", true)));
+    assert_eq!(foot(&app), rest);
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 3);
     assert_eq!(task(&app), None);
@@ -514,7 +553,8 @@ fn anstehen_bei_max() {
     let mut app = town(60.0, SHOPPING);
     with_snack(&mut app);
     empty_town(&mut app, 6 * SimTime::TICKS_PER_HOUR);
-    tap(&mut app, KeyCode::Digit5);
+    // Zu Fuß wählt „Max“ keine Taste mehr, der Takt kann es noch.
+    pace(&mut app, TimeScale::Headless);
     assert_eq!(clock(&app).scale, TimeScale::Headless);
     pick(&mut app, "checkout.pay");
     let before = now(&app);
@@ -899,7 +939,8 @@ fn go(app: &mut App, places: &[&str], object: &str) {
 }
 
 /// Ein Tag allein mit den Tasten: trinken, eine Zutat holen, kochen, einkaufen, essen,
-/// schlafen und abbrechen, im Wechsel der Tempi. Die Aufnahme spielt `city_headless` ohne
+/// schlafen und abbrechen, im Wechsel der Tempi. Was kritisch
+/// wird, hält dabei an, und er macht weiter. Die Aufnahme spielt `city_headless` ohne
 /// Abweichung nach.
 #[test]
 fn tag_mit_den_tasten() {
@@ -922,7 +963,7 @@ fn tag_mit_den_tasten() {
     let hunger = needs(&app, "hunger");
     go(&mut app, &[room], "a_flat_2_stove");
     begin(&mut app, "stove.cook");
-    finish(&mut app, KeyCode::Digit4);
+    finish(&mut app, KeyCode::Digit3);
     assert!(needs(&app, "hunger") > hunger + 10.0);
 
     let mut way = vec![room, "a_stairs_0", "sidewalk_a", "main_street_west"];
@@ -963,9 +1004,16 @@ fn tag_mit_den_tasten() {
     way.reverse();
     go(&mut app, &way, "a_flat_2_bed");
     let energy = needs(&app, "energy");
-    begin(&mut app, "bed.sleep");
     let slept = now(&app);
-    finish(&mut app, KeyCode::Digit5);
+    let reasons = sleep_through(&mut app);
+    eprintln!("geweckt durch {reasons:?}");
+    // Früher weckt höchstens ein Bedürfnis; „Blase“ war schon vor dem Schlaf kritisch.
+    let (last, early) = reasons.split_last().unwrap();
+    assert_eq!(*last, HaltReason::Time);
+    let need = |r: &HaltReason| matches!(r, HaltReason::Need { .. });
+    assert!(early.iter().all(need), "{early:?}");
+    frames(&mut app, 5);
+    assert_eq!(task(&app), None);
     assert!(now(&app) >= slept + 7 * SimTime::TICKS_PER_HOUR);
     assert!(needs(&app, "energy") > energy + 10.0);
 
