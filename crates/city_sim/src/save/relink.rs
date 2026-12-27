@@ -37,7 +37,7 @@ use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
-use crate::player::{Mailbox, Message, MessageKind, PlayerActivity};
+use crate::player::{ActiveLapse, Mailbox, Message, MessageKind, PlayerActivity};
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
@@ -272,7 +272,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -330,6 +330,7 @@ relink! {
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
     Mailbox { messages, next_id }
+    ActiveLapse { since, until, next_message, critical, task }
     Message { id, at, kind, read }
     // Haushalte und Geld
     Household { id, district, unit, home, members }

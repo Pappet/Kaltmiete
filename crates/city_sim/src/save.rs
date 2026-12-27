@@ -44,7 +44,7 @@ use crate::needs::NeedModifiers;
 use crate::objects::{
     ActiveInteraction, InteractionSchedule, ObjectIndex, ObjectState, SmartObject,
 };
-use crate::player::{Mailbox, PlayerActivity};
+use crate::player::{ActiveLapse, Lapse, Mailbox, PlayerActivity};
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -105,6 +105,9 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #165.
     #[serde(default)]
     mailbox: Mailbox,
+    /// Laufender Zeitraffer des Spielers; fehlt in Ständen vor Issue #166.
+    #[serde(default)]
+    lapse: Option<ActiveLapse>,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -435,6 +438,7 @@ impl SimWorld {
             contracts: saved_contracts(world),
             satisfaction: world.resource::<Satisfaction>().clone(),
             mailbox: world.resource::<Mailbox>().clone(),
+            lapse: world.resource::<Lapse>().0.clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -589,6 +593,7 @@ fn fill(
         contracts,
         satisfaction,
         mailbox,
+        lapse,
         items,
         businesses,
         defects,
@@ -651,6 +656,7 @@ fn fill(
     restore_contracts(world, contracts);
     world.insert_resource(satisfaction);
     world.insert_resource(mailbox);
+    world.insert_resource(Lapse(lapse));
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world

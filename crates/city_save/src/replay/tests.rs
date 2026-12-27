@@ -44,6 +44,12 @@ fn pose(position: Vec3, yaw: f32, pitch: f32) -> Intent {
     }
 }
 
+fn goal(until: Option<u64>) -> LapseGoal {
+    LapseGoal {
+        until: until.map(SimTime),
+    }
+}
+
 /// Hält das Format fest: Vorhandene Protokolle müssen lesbar bleiben.
 #[test]
 fn format_ist_festgeschrieben() {
@@ -78,6 +84,9 @@ fn format_ist_festgeschrieben() {
                 object: ObjectId(17),
             },
         ),
+        (180_975, Intent::SetLapse(Some(goal(Some(230_400))))),
+        (180_976, Intent::SetLapse(Some(goal(None)))),
+        (180_977, Intent::SetLapse(None)),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -100,6 +109,9 @@ fn format_ist_festgeschrieben() {
 {{"tick":180950,"complete":{{"quality":850,"elapsed":1200}}}}
 {{"tick":180960,"read":5}}
 {{"tick":180970,"report":17}}
+{{"tick":180975,"lapse":{{"until":230400}}}}
+{{"tick":180976,"lapse":{{}}}}
+{{"tick":180977,"lapse":{{"off":true}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -224,6 +236,11 @@ fn unlesbare_eintraege() {
         ),
         (r#"{"tick":5,"read":null}"#, "null"),
         (r#"{"tick":5,"read":-1}"#, "-1"),
+        (r#"{"tick":5,"lapse":null}"#, "null"),
+        (r#"{"tick":5,"lapse":{"until":null}}"#, "null"),
+        (r#"{"tick":5,"lapse":{"off":false}}"#, "immer `true`"),
+        (r#"{"tick":5,"lapse":{"until":9,"off":true}}"#, "allein"),
+        (r#"{"tick":5,"lapse":{"bis":9}}"#, "unknown field `bis`"),
         (r#"{"tick":5,"hash":"abcd"}"#, "16 Hex-Ziffern"),
         (r#"{"tick":5,"hash":"+bcdef0123456789"}"#, "16 Hex-Ziffern"),
         (r#"{"tick":5,"scale":"X1"} x"#, "trailing characters"),

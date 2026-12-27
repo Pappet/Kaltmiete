@@ -32,11 +32,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod interact;
+pub(crate) mod lapse;
 pub(crate) mod mailbox;
 mod shop;
 mod view;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
+pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};

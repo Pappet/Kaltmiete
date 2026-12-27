@@ -136,6 +136,10 @@ impl SimWorld {
         // Postfach des Spielers (Issue #165): im Hash, seine Obergrenze nicht.
         world.insert_resource(crate::player::Mailbox::default());
         world.insert_resource(crate::player::MailboxRules::from_registry(registry));
+        // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
+        world.insert_resource(crate::player::Lapse::default());
+        world.insert_resource(crate::player::LastHalt::default());
+        world.insert_resource(crate::player::LapseRules::from_registry(registry));
         world.insert_resource(Reservations::default());
         world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
@@ -269,6 +273,9 @@ impl SimWorld {
                 .chain()
                 .in_set(SimSet::Periodic),
         );
+
+        // Sieht zuletzt alles, was der Tick gebracht hat (Notiz 0059).
+        schedule.add_systems(crate::player::lapse::watch.in_set(SimSet::Events));
 
         let start_needs = registry
             .needs
@@ -833,6 +840,25 @@ impl SimWorld {
             .collect()
     }
 
+    /// Setzt das Bedürfnis `need` des Agenten `id` ab jetzt auf `value`. `false`, wenn es
+    /// den Agenten oder das Bedürfnis nicht gibt. Den Weckreiz einer laufenden Interaktion
+    /// rechnet es nicht neu. Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_need_for_test(&mut self, id: AgentId, need: &str, value: f32) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        let Some(mut needs) = self.needs_now(entity) else {
+            return false;
+        };
+        let Some(old) = needs.values.get_mut(need) else {
+            return false;
+        };
+        *old = value.clamp(0.0, 100.0);
+        self.world.entity_mut(entity).insert(needs);
+        true
+    }
+
     /// Setzt beim Agenten `id` den Status-Effekt `status` (Issue #57). `false`,
     /// wenn es den Agenten oder den Effekt nicht gibt. Nur für Tests (Feature
     /// `test-hooks`).
@@ -1254,22 +1280,29 @@ impl SimWorld {
     /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
     /// nächster Interaktionsabschluss, nächster Verfall einer Reservierung,
     /// nächstes 04:00-Tagesplan-Fenster (falls
-    /// Rollen-Agenten vorhanden), `target`. Das Ergebnis ist identisch zum Lauf
+    /// Rollen-Agenten vorhanden), Ende des Zeitraffers, `target`. Das Ergebnis ist identisch zum Lauf
     /// ohne Sprung. Solange es Agenten in LOD 0 gibt oder ein Fokus welche
     /// heben kann, wird nicht gesprungen: Körper bewegen sich in jedem Tick,
     /// und wer unterwegs ist, kommt dem Fokus auch ohne Ereignis näher.
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
-            let now = self.now();
-            if fast_path {
-                let next = self.next_event_tick(now).min(target);
-                if next > now {
-                    self.world.resource_mut::<Clock>().now = next;
-                    continue;
-                }
-            }
-            self.step();
+            self.advance(target, fast_path);
         }
+    }
+
+    /// Ein Schritt auf `target` zu: mit `fast_path` ein Sprung, sonst oder wenn jetzt etwas
+    /// ansteht ein gerechneter Tick. `true`, wenn gerechnet wurde.
+    pub(crate) fn advance(&mut self, target: SimTime, fast_path: bool) -> bool {
+        let now = self.now();
+        if fast_path {
+            let next = self.next_event_tick(now).min(target);
+            if next > now {
+                self.world.resource_mut::<Clock>().now = next;
+                return false;
+            }
+        }
+        self.step();
+        true
     }
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
@@ -1308,11 +1341,12 @@ impl SimWorld {
                 .next_event_tick(now),
             "Fahrplan der Betriebe veraltet"
         );
-        [wake, intent, interaction_end, expiry, plan_window, business]
+        let bound = [wake, intent, interaction_end, expiry, plan_window, business]
             .into_iter()
             .flatten()
             .map(|t| t.max(now))
-            .fold(next_periodic_tick(now), SimTime::min)
+            .fold(next_periodic_tick(now), SimTime::min);
+        crate::player::lapse::next_due(&self.world, now, bound)
     }
 
     /// Anzahl der Agenten.
@@ -1433,6 +1467,10 @@ impl SimWorld {
         self.world
             .resource::<crate::player::Mailbox>()
             .hash_into(&mut h);
+        // Zeitraffer des Spielers (Issue #166); ohne ihn nichts.
+        if let Some(lapse) = self.lapse() {
+            lapse.hash_into(&mut h);
+        }
 
         let mut query = self.world.query::<(
             &Agent,

@@ -5,6 +5,7 @@
 
 use crate::determinism::StateHasher;
 use crate::player::Mailbox;
+use crate::player::lapse::LapseInput;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
@@ -167,12 +168,14 @@ pub fn apply_intents(
     mut queue: ResMut<IntentQueue>,
     mut inputs: ResMut<SimInputs>,
     mut mailbox: ResMut<Mailbox>,
+    mut lapse: LapseInput,
 ) {
     let due = queue.drain_until(clock.now);
     if due.is_empty() {
         return;
     }
     for intent in due {
+        lapse.apply(&intent, clock.now, &mailbox);
         match intent {
             Intent::PlayerPose {
                 position,
@@ -211,6 +214,8 @@ pub fn apply_intents(
                     .pending_choices
                     .push(PlayerCommand::ReportDefect { object });
             }
+            // Oben erledigt.
+            Intent::SetLapse(_) => {}
         }
     }
     inputs.last_intent_tick = Some(clock.now);

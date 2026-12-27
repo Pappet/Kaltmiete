@@ -7,6 +7,7 @@
 
 use crate::geom::{MAX_COORD_MM, Vec3, cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use crate::ids::ObjectId;
+use crate::time::SimTime;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -77,6 +78,17 @@ pub enum Intent {
     /// Der Spieler meldet den Mangel an `object` seinem Vermieter. Geht von
     /// überall, aber nur für seine Wohnung und je Mangel einmal.
     ReportDefect { object: ObjectId },
+    /// Zeitraffer des Spielers beginnen (`Some`) oder beenden (`None`). Das Tempo selbst
+    /// setzt [`Intent::SetTimeScale`]; hier geht es darum, wann er endet.
+    SetLapse(Option<LapseGoal>),
+}
+
+/// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
+/// das Ziel der Wecker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LapseGoal {
+    /// `None`: bis etwas geschieht.
+    pub until: Option<SimTime>,
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -121,7 +133,8 @@ impl Intent {
             | Intent::SetTimeScale(_)
             | Intent::AbortInteraction
             | Intent::MarkMessagesRead { .. }
-            | Intent::ReportDefect { .. } => self,
+            | Intent::ReportDefect { .. }
+            | Intent::SetLapse(_) => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -296,6 +309,10 @@ mod tests {
             Intent::ReportDefect {
                 object: ObjectId(17),
             },
+            Intent::SetLapse(None),
+            Intent::SetLapse(Some(LapseGoal {
+                until: Some(SimTime(u64::MAX)),
+            })),
             Intent::ChooseInteraction {
                 object: ObjectId(17),
                 interaction: "sit".into(),
