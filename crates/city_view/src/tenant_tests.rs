@@ -105,6 +105,10 @@ fn spiel_beginnt_in_der_wohnung() {
         let (_, plan) = app.world().resource::<Content>().plan().unwrap();
         plan.place_id("a_flat_2_room").unwrap()
     };
+    // Seit 0 Uhr läuft alles: Er beginnt durstig, aber noch nicht bei 0 (Notiz 0050).
+    let needs = app.world().resource::<Sim>().0.player_needs().unwrap();
+    eprintln!("{:?}", needs.values);
+    assert!((5.0..15.0).contains(&needs.values["thirst"]));
     // Schon bevor die erste Pose da ist.
     assert_eq!(sim_place(&app), room);
     frames(&mut app, 60);
