@@ -4,8 +4,8 @@ use super::scenarios::look_at_everything;
 use super::{mini, registry, task};
 use crate::buildings::{ChainKind, UnitRef, chain_rows};
 use crate::contracts::{
-    SatisfactionState, Tenancy, contracts_view, low_days_text, part_rows, satisfaction_rules,
-    satisfaction_state, tenancy,
+    SatisfactionState, Tenancy, contracts_view, low_days_text, part_rows, satisfaction_note,
+    satisfaction_rules, satisfaction_state, tenancy,
 };
 use crate::history::{AgentHistory, History};
 use crate::views::*;
@@ -68,6 +68,49 @@ fn live(sim: &SimWorld, id: AgentId) -> Option<&StatusEffects> {
 fn row(sim: &SimWorld, id: AgentId) -> AgentRow {
     let rows = agent_rows(sim, &registry());
     rows.into_iter().find(|r| r.id == id).unwrap()
+}
+
+/// Der Spieler hat einen Vertrag, aber nie einen Wert, und das steht da. Nach seinem
+/// Auszug gilt der beendete Vertrag wie bei allen.
+#[test]
+fn player_is_not_rated() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let start = city_content::PlayerStartDef::default();
+    sim.spawn_player(&registry, "mini", &start).unwrap();
+    let mut history = History::start(&mut sim);
+    const FLAT: &str = "mini/a_flat_2";
+    let of = |sim: &SimWorld, history: &History, key: &str| {
+        tenancy(sim, &registry, history, &unit(key)).unwrap()
+    };
+    let note = |sim: &SimWorld, history: &History, key: &str| {
+        satisfaction_note(&of(sim, history, key).satisfaction)
+    };
+    assert_eq!(
+        note(&sim, &history, "mini/a_flat_4"),
+        Some("Zufriedenheit: ab der ersten Bewertung am Morgen")
+    );
+    for time in [at(0, 3, 50), at(0, 5, 20), at(1, 5, 20)] {
+        history.advance(&mut sim, time);
+        let here = of(&sim, &history, FLAT);
+        assert_eq!(here.satisfaction, SatisfactionState::NotRated);
+        assert_eq!(here.contract.satisfaction_milli, None);
+        assert_eq!(
+            note(&sim, &history, FLAT),
+            Some("Zufriedenheit: wird beim Spieler nicht bewertet")
+        );
+        look_at_everything(&sim, &registry, &history);
+    }
+    assert_eq!(
+        note(&sim, &history, "mini/a_flat_4"),
+        None,
+        "hat einen Wert"
+    );
+
+    assert!(sim.despawn_agent(sim.player().unwrap()));
+    let gone = of(&sim, &history, FLAT);
+    assert_eq!(gone.satisfaction, SatisfactionState::Ended);
+    assert_eq!(gone.contract.end.unwrap().cause, EndCause::Dissolved);
 }
 
 /// Ohne Vertrag nichts, vor dem ersten Morgen offen, danach mit Wert, ab dem
@@ -172,7 +215,7 @@ fn satisfaction_has_three_states() {
         cool_seen: 0,
     };
     assert_eq!(
-        satisfaction_state(false, Some(&low), None),
+        satisfaction_state(false, false, Some(&low), None),
         SatisfactionState::Rated {
             value_milli: 24_960,
             low_days: 3,
