@@ -1,7 +1,7 @@
 //! Hilfen für deterministische Simulation (Projektplan, „Regeln für Determinismus“).
 
 use crate::economy::AccountId;
-pub use city_core::hash::splitmix64;
+pub use city_core::hash::{StateHasher, splitmix64};
 use city_core::{AgentId, ObjectId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -67,42 +67,6 @@ pub fn business_rng(
     business.hash_into(&mut key);
     key.write_u64(tick.ticks());
     ChaCha8Rng::seed_from_u64(splitmix64(world_seed ^ stream ^ splitmix64(key.finish())))
-}
-
-/// FNV-1a (64 Bit). Stabil über Rust-Versionen hinweg, anders als `DefaultHasher`.
-#[derive(Clone, Copy, Debug)]
-pub struct StateHasher(u64);
-
-impl Default for StateHasher {
-    fn default() -> Self {
-        Self(0xCBF2_9CE4_8422_2325)
-    }
-}
-
-impl StateHasher {
-    pub fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.0 ^= u64::from(*b);
-            self.0 = self.0.wrapping_mul(0x0100_0000_01B3);
-        }
-    }
-
-    pub fn write_u64(&mut self, v: u64) {
-        self.write(&v.to_le_bytes());
-    }
-
-    pub fn write_f32(&mut self, v: f32) {
-        self.write(&v.to_bits().to_le_bytes());
-    }
-
-    pub fn write_str(&mut self, s: &str) {
-        self.write_u64(s.len() as u64);
-        self.write(s.as_bytes());
-    }
-
-    pub fn finish(self) -> u64 {
-        self.0
-    }
 }
 
 /// Prüfsumme über alle Felder eines Werts, gebildet aus seiner Debug-Ausgabe.
