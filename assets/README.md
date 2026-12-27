@@ -154,8 +154,8 @@ Geprüft wird jedes zusammenhängende Stück eines Teils. Es fällt weg, wenn
 
 Hut, Haare und Ohrringe bleiben, ebenso alles, was es an beiden Händen gibt. Ein Stück nur an
 einer Hand, das nicht starr hängt, wird gebaut und als Hinweis genannt. Dasselbe gilt für ein
-Waffenmaterial an einem Stück, das über die Hand hinausreicht. Eine Uhr oder ein Ring an nur
-einer Hand fiele dagegen weg. Bleibt von einer Figur nichts übrig, bricht der Bau ab.
+Waffenmaterial an einem Stück, das über die Hand hinausreicht und noch andere Materialien
+hat. Eine Uhr oder ein Ring starr an nur einer Hand fiele dagegen weg. Bleibt von einer Figur nichts übrig, bricht der Bau ab.
 *Vorläufig, Frage an Peter: Die Regel ist nur an Kunstfiguren geprüft (Notiz 0056).*
 
 ### Aufbau der Dateien

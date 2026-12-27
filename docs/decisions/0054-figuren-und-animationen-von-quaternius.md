@@ -414,6 +414,6 @@ Peter hat alle elf Outfits gebaut, gemessen und angesehen. Seitdem gilt Notiz 00
 - **Niemand läuft mehr.** Was oben zu `Jog_Fwd_Loop`, zum Laufen ab 2,4 m/s und zum Wechsel zwischen
   Gehen und Laufen steht, gilt nicht mehr.
 - **Beantwortet** sind Bildrate, Füße im Sitzen, „Tiefer sitzen?“, Schrittlänge beim Gehen, „Laufen ab
-  2,4 m/s?“ und die Sohlen beim Stehen und Gehen.
+  2,4 m/s?“, die Sohlen beim Stehen und Gehen und das Aussehen insgesamt („ganz gut“, Peter).
 - **Offen bleiben** die Hände an Theke, Regal und Wasserhahn und das Knien an echten Figuren. Alle
   übrigen Fragen oben gelten weiter als vorläufig.
