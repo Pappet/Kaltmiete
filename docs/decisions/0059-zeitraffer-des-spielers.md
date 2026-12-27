@@ -13,7 +13,7 @@ Zeitraffer endet am gewählten Ziel oder früher, wenn ihn etwas betrifft. Bishe
 Tempo nur ein Zahlenwert. Bei 120× rechnet ein Bild vier Ticks, bei „Max“ Tausende: Merkte die
 Ansicht ein Ereignis erst nach dem Bild, stünde die Welt je nach Bildrate woanders.
 
-Diese Notiz beschreibt die Simulation und den Takt. Tasten und Anzeige folgen.
+Diese Notiz beschreibt Simulation, Takt, Tasten und Anzeige.
 
 ## Entscheidung
 
@@ -79,6 +79,45 @@ etwas die Welt zwischen zwei Ticks (Testhaken), rechnet er den aktuellen Tick.
 denselben Tick gehen Fokus und 1× hinaus. Davor steht im Protokoll der Hash, falls einer fällig ist. Läuft er
 weiter, begrenzt der Takt das Tempo auf `max_scale`. Bei 1× hält er nichts an: Die Posen des Bilds sind schon gesendet.
 
+### Warten und Schlafen mit den Tasten
+
+Modul `lapse` in `city_view`, nur in Läufen mit Spieler. Zu Fuß gilt:
+
+| Taste | Wirkung |
+| --- | --- |
+| `R` | Kasten „Warten“ auf und zu; wer schläft, bekommt „Weiterschlafen“ |
+| `E` am Bett (jede Interaktion mit `ends_before_work`) | Kasten „Schlafen“ mit Wecker; nochmal `E` beginnt |
+| Pfeil hoch, runter | Ziel um 30 min, auf volle halbe Stunden |
+| Eingabe | beginnt: Warten mit 20×, Schlafen mit 120× |
+| `1` | auf 1×, beendet |
+| `2`, `3` | 5×, 20×: wechselt das Tempo oder beginnt, mit dem Ziel des offenen Kastens oder ohne |
+| `4` | 120×, nur im Schlaf und am Kasten „Schlafen“ |
+| `5` | nichts, „Max“ gibt es nur im Beobachter |
+| W, A, S, D | ein neuer Druck geht auf 1× und beendet, auch im Schlaf; schließt den Kasten |
+| Tab | beendet; Tempo und Schlaf bleiben |
+
+- **Nie schneller ohne Halteregeln:** Tempo und `SetLapse` gehen im selben Bild an den Takt und gelten ab
+  demselben Tick. Schlafen braucht zwei Schritte: erst die Wahl, und sobald er schläft, den Zeitraffer mit Wecker. Lehnt die
+  Simulation die Wahl ab, beginnt nichts.
+- **In der Pause beginnt nichts.** Das Tempo eines laufenden Zeitraffers wechselt auch dort.
+- **Abgleich** wie beim Postfach (Notiz 0057): Läuft in der Simulation ein Zeitraffer, obwohl die Ansicht im Beobachter
+  ist oder 1× gilt, sendet sie `SetLapse(None)`, je Tick einmal. Tasten senden es nie selbst. So sind auch Tab in der Pause und
+  `1` bei schon geltendem 1× abgedeckt.
+- Ohne lebenden Spieler und im Beobachter schalten die Ziffern wie bisher.
+
+**Anzeige:** In der Zeile unter dem Kompass steht „Du wartest bis 09:00“ oder „Du schläfst bis 07:00“, nach einem Halt sechs Sekunden
+lang der Grund. Bei Post und Defekt sagt sie nur, dass und warum er anhält; den Betreff nennt die Einblendung darunter. Endet er
+durch den Spieler, mit einer Tätigkeit oder der Räumung, steht dort nichts: Die Meldung in der Mitte genügt. Der Kasten liegt am Platz des
+Postfachs, beide schließen einander. Rot ist ein Bedürfnis genau dann, wenn es auch einen Zeitraffer beendet (`need_is_critical`).
+
+**Zwei Verhaltensänderungen** gegenüber 0050, an den Tests zu sehen:
+
+- **`W` während einer Interaktion** geht auf 1× und beendet damit den Zeitraffer; die Interaktion läuft weiter. Bisher wirkte es nicht
+  (`act::tests::beginnen_und_abbrechen`).
+- **Schlafen und Warten halten an.** `act::tests::tag_mit_den_tasten` schläft über den Kasten, nach jedem Halt weiter, und prüft
+  dessen Grund. In diesem Lauf schläft er durch: Seine Blase war schon vorher kritisch. Die Nacht mit Unterbrechungen prüft
+  `lapse::tests::nacht_nachgespielt` und spielt sie nach.
+
 ### Protokoll
 
 `{"tick":180975,"lapse":{"until":230400}}`, ohne Ziel `{"lapse":{}}`, das Ende `{"lapse":{"off":true}}`. Dass er von
@@ -129,9 +168,8 @@ ist für Speicherstände egal. Ein Stand von vorher lädt ohne Zeitraffer.
 
 ## Folgen
 
-- Die Fragen 4, 7, 10 und 11 baut erst die Ansicht, Frage 9 das Zusammenführen mit dem Autopilot (#167): Dort ist es
-  eine Bedingung an einer Stelle (`lapse::by_hand`).
-- Nach dem Laden steht der Takt auf 1×, ein gespeicherter Zeitraffer läuft in der Simulation aber weiter. Wer Laden in
-  die Ansicht bringt (#172), sendet dort `SetLapse(None)`.
+- Frage 9 baut das Zusammenführen mit dem Autopilot (#167): Dort ist es eine Bedingung an einer Stelle (`lapse::by_hand`).
+- Nach dem Laden steht der Takt auf 1×, ein gespeicherter Zeitraffer läuft in der Simulation aber weiter. Kommt das Laden in
+  die Ansicht (#172), beendet ihn der Abgleich im ersten Bild.
 - Eine neue Interaktion mit `ends_before_work` bekommt Wecker und 120× von selbst.
 - `content_checksum` ändert sich: Aufnahmen von vorher meldet das Nachspielen als „anderer Content“.
