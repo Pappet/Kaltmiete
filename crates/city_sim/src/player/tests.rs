@@ -1,9 +1,9 @@
 use super::*;
 use crate::ai::{DecisionLog, PlaceIndex};
-use crate::climate::PlaceClimate;
+use crate::climate::{ClimateExposure, PlaceClimate};
 use crate::components::Needs;
 use crate::day_plan::Role;
-use crate::economy::CITY_OWNER;
+use crate::economy::{BookingPurpose, Bookings, CITY_OWNER, Party};
 use crate::execution::CurrentTask;
 use crate::goods::{ItemLocation, Items};
 use crate::household::HouseholdChores;
@@ -12,8 +12,9 @@ use crate::needs::NeedModifiers;
 use crate::population::{contract_id, object_id};
 use crate::rent::{ContractStatus, EndCause};
 use crate::scheduler::WakeStats;
+use crate::status::StatusEffects;
 use city_content::ObjectOverride;
-use city_core::{Intent, Money, SimTime, Vec3};
+use city_core::{FlowCategory, Intent, Money, SimTime, Vec3};
 
 pub(super) const START: PlayerStartDef = PlayerStartDef {
     balance: None,
@@ -304,6 +305,144 @@ fn niemand_entscheidet_fuer_den_spieler() {
     );
 }
 
+/// Buchungen des Vertrags `id` seit dem letzten Abruf: `(Zeit, Betrag)` der Miete an
+/// `landlord` und der Nebenkosten an den Versorger.
+fn rent_bookings(sim: &mut SimWorld, contract: &rent::Contract) -> [Vec<(SimTime, Money)>; 2] {
+    let mut found = [Vec::new(), Vec::new()];
+    let landlord = Party::Account(contract.landlord.clone());
+    for b in sim.world_mut().resource_mut::<Bookings>().drain() {
+        let kind = match b.purpose {
+            BookingPurpose::Rent { contract: id, late } if id == contract.id => {
+                assert!(!late);
+                assert_eq!(
+                    b.from,
+                    Party::Account(AccountId::Household(contract.tenant))
+                );
+                assert_eq!(b.to, landlord);
+                0
+            }
+            BookingPurpose::Utilities { contract: id } if id == contract.id => {
+                assert_eq!(b.from, landlord);
+                assert_eq!(b.to, Party::OutsideWorld(FlowCategory::Utilities));
+                1
+            }
+            _ => continue,
+        };
+        assert_eq!(b.result, Ok(()));
+        found[kind].push((b.at, b.amount));
+    }
+    found
+}
+
+/// Die erste Miete geht am Montag, Tag 7, um 08:00 ab und nicht vorher: 124,25 € an
+/// den Vermieter, davon 17,75 € weiter an den Versorger. Nach acht Tagen ist der
+/// volle Lauf gleich dem Lauf mit Ereignissprung.
+#[test]
+fn miete_des_spielers() {
+    let reg = registry();
+    let mut hashes = Vec::new();
+    for fast in [false, true] {
+        let (mut sim, _) = with_player(&reg, &START);
+        let hh = household(&sim).unwrap();
+        let contract = |sim: &SimWorld| sim.contracts().of_tenant(hh).unwrap().clone();
+        let due = SimTime::at(7, 8, 0);
+        // `run_until` hält vor dem Tick des Ziels.
+        sim.run_until(due, fast);
+        let before = contract(&sim);
+        assert_eq!(rent_bookings(&mut sim, &before), [vec![], vec![]]);
+        assert_eq!(before.stats, rent::ContractStats::default());
+        sim.step();
+        let paid = contract(&sim);
+        assert_eq!(
+            rent_bookings(&mut sim, &paid),
+            [vec![(due, Money(12_425))], vec![(due, Money(1_775))]]
+        );
+        let stats = (paid.stats.charges, paid.stats.on_time, paid.stats.late);
+        assert_eq!((stats, paid.arrears), ((1, 1, 0), Money::ZERO));
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+        sim.run_until(SimTime::at(8, 0, 0), fast);
+        assert_eq!(rent_bookings(&mut sim, &paid), [vec![], vec![]]);
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+        hashes.push(sim.state_hash());
+    }
+    assert_eq!(hashes[0], hashes[1]);
+}
+
+/// Dieselben Formeln wie für einen gleichgestellten Bewohner: dieselbe Person ohne
+/// Marke, die von Hand untätig bleibt, in derselben kalten Wohnung. Bedürfnisse,
+/// Raumklima und Status-Effekte sind nach jeder Stunde gleich, und bei leerer Kasse
+/// auch Miete, Rückstand und Mahnstufen über zwei Zahltage.
+#[test]
+fn wie_ein_bewohner() {
+    let reg = registry();
+    let broke = PlayerStartDef {
+        balance: Some(Money::ZERO),
+        pantry: None,
+    };
+    let radiator = object_id("mini", "a_flat_2_radiator");
+    let world = |resident: bool| {
+        let (mut sim, entity) = with_player(&reg, &broke);
+        let (id, home) = (sim.player().unwrap(), place(&sim, "a_flat_2_room"));
+        // Nur das Flag: Einen Defekt meldete der Bewohner.
+        assert!(sim.set_object_flag(radiator, "broken", true));
+        if resident {
+            sim.world_mut()
+                .entity_mut(entity)
+                .remove::<PlayerControlled>();
+            assert!(sim.park_agent_for_test(id, home, SimTime::at(30, 0, 0)));
+        }
+        (sim, entity)
+    };
+    let (mut player, p) = world(false);
+    let (mut resident, r) = world(true);
+    let body = |sim: &SimWorld, e: Entity| {
+        let world = sim.world();
+        assert!(world.get::<CurrentTask>(e).is_none(), "{}", sim.now());
+        (
+            sim.needs_now(e).unwrap().values,
+            world.get::<NeedModifiers>(e).cloned().unwrap_or_default().0,
+            world.get::<ClimateExposure>(e).copied().unwrap_or_default(),
+            world.get::<StatusEffects>(e).cloned().unwrap_or_default(),
+        )
+    };
+    let mut effects = std::collections::BTreeSet::new();
+    let mut modified = false;
+    for hour in 1..=48 {
+        for sim in [&mut player, &mut resident] {
+            sim.run_until(SimTime(hour * SimTime::TICKS_PER_HOUR), true);
+        }
+        let (a, b) = (body(&player, p), body(&resident, r));
+        for (need, value) in &a.0 {
+            assert!((value - b.0[need]).abs() < 0.01, "Stunde {hour}: {need}");
+        }
+        assert_eq!((&a.1, &a.2, &a.3), (&b.1, &b.2, &b.3), "Stunde {hour}");
+        effects.extend(a.3.active.into_keys());
+        modified |= !a.1.is_empty();
+    }
+    assert!(modified, "die Wohnung ist kalt");
+    assert!(effects.contains("exhaustion"), "{effects:?}");
+
+    let contract = |sim: &SimWorld| {
+        let contracts = &sim.contracts().active;
+        contracts[&contract_id("mini", "a_flat_2")].clone()
+    };
+    let mut stages = Vec::new();
+    for day in 7..=15 {
+        for sim in [&mut player, &mut resident] {
+            sim.run_until(SimTime::at(day, 8, 0) + 1, true);
+        }
+        let mine = contract(&player);
+        assert_eq!(mine, contract(&resident), "Tag {day}");
+        stages.push((mine.dunning.level(), mine.arrears));
+    }
+    // Die Sozialleistung lässt nur den Grundbedarf: Rückstand, Mahnung, am zweiten
+    // Zahltag getilgt, aber die neue Miete fehlt wieder bis auf 25,75 €.
+    assert_eq!(stages[0], (0, Money(12_425)));
+    assert_eq!(stages[1], (1, Money(12_425)));
+    assert_eq!(stages[7], (0, Money(9_850)));
+    assert_eq!(stages[8], (1, Money(9_850)));
+}
+
 /// Der Marker steht im Hash.
 #[test]
 fn marker_im_hash() {
@@ -370,7 +509,7 @@ fn entfernter_spieler() {
         assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
     }
     assert_eq!(
-        sim.ledger().outflow(city_core::FlowCategory::MovingAway),
+        sim.ledger().outflow(FlowCategory::MovingAway),
         Money::from_euros(250) + contract.deposit
     );
     stand_in(&mut sim, "backyard");

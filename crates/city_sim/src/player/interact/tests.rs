@@ -94,6 +94,79 @@ fn kochen_mit_zutat() {
     assert_eq!(slots_used(&sim, stove), 0);
 }
 
+/// Kochen und Bezahlen dauern, kosten und wirken bei ihm wie bei einem Bewohner: Derselbe
+/// Agent beginnt dieselben Tasks einmal als Spieler und einmal ohne die Marke im Modus
+/// der Bewohner.
+#[test]
+fn gleiche_dauer_preise_und_wirkung() {
+    let run = |resident: bool| {
+        let (mut sim, player) = at_noon();
+        let id = sim.player().unwrap();
+        let mut trace = Vec::new();
+        for (place, object, interaction) in [
+            ("a_flat_2_room", obj("a_flat_2_fridge"), "pantry.take"),
+            ("a_flat_2_room", obj("a_flat_2_stove"), "stove.cook"),
+            ("kiosk_shop", obj("kiosk_display_2"), "goods.take_groceries"),
+            ("kiosk_shop", obj("kiosk_counter_1"), "checkout.pay"),
+        ] {
+            stand_in(&mut sim, place);
+            sim.step();
+            let choice = check(sim.world(), player, object, interaction)
+                .unwrap_or_else(|e| panic!("`{interaction}`: {e:?}"));
+            let world = sim.world_mut();
+            // Zwischen Regal und Kasse trägt nur der Spieler Ware ohne Task. Das Nehmen
+            // bleibt deshalb seins; Bewohner nehmen im selben Task, in dem sie zahlen.
+            let resident = resident && interaction != "goods.take_groceries";
+            if resident {
+                world.entity_mut(player).remove::<PlayerControlled>();
+            }
+            let access = agent_access(world, player);
+            assert_eq!(
+                auto_mode(world, player),
+                [ExecutionMode::PlayerAuto, ExecutionMode::Npc][usize::from(resident)]
+            );
+            begin_task(world, id, player, choice, &access);
+            crate::queues::settle_queues(world);
+            let begun = sim.now();
+            let mut span = None;
+            loop {
+                let active = sim.world().get::<ActiveInteraction>(player);
+                match (active, span) {
+                    (Some(active), _) => span = Some((active.started_at, active.ends_at)),
+                    (None, Some(_)) => break,
+                    (None, None) => {}
+                }
+                assert!(sim.now() < begun + SimTime::TICKS_PER_HOUR, "{interaction}");
+                let last = span.is_some_and(|(_, end)| end == sim.now());
+                if last && resident {
+                    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+                }
+                sim.step();
+            }
+            let needs = sim.player_needs().unwrap().values;
+            trace.push((
+                interaction,
+                span,
+                sim.player_funds(),
+                sim.player_carried(),
+                needs,
+            ));
+        }
+        trace
+    };
+    let (player, resident) = (run(false), run(true));
+    for (a, b) in player.iter().zip(&resident) {
+        assert_eq!((a.0, a.1, a.2, &a.3), (b.0, b.1, b.2, &b.3));
+        for (need, value) in &a.4 {
+            assert!((value - b.4[need]).abs() < 0.01, "{}: {need}", a.0);
+        }
+    }
+    let funds: Vec<_> = player.iter().map(|t| t.2.unwrap()).collect();
+    assert_eq!(funds[2] - funds[3], Money(250), "Lebensmittel");
+    let gain = player[1].4["hunger"] - player[0].4["hunger"];
+    assert!(gain > 55.0, "gekocht: +{gain}");
+}
+
 /// Gegenstands-Interaktionen bietet kein Objekt an, und die Wahl nennt immer ein
 /// Objekt: Der Spieler bekommt auf jede genau eine Absage, und nichts ändert sich.
 #[test]

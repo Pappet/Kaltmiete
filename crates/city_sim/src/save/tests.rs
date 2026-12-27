@@ -958,6 +958,41 @@ fn player_survives() {
     check(&sim, "geht aus dem Laden", &[(1, street)]);
 }
 
+/// Der Mietvertrag des Spielers: Gespeichert am Tag vor der ersten Miete und mit
+/// Rückstand und Mahnung an Tag 9, rechnet die geladene Welt den nächsten Zahltag
+/// genauso, mit und ohne Ereignissprung.
+#[test]
+fn player_contract_survives() {
+    let (registry, mut sim) = mini();
+    let broke = city_content::PlayerStartDef {
+        balance: Some(city_core::Money::ZERO),
+        pantry: None,
+    };
+    sim.spawn_player(&registry, "mini", &broke).unwrap();
+    let household = sim.player_household().unwrap();
+    let contract = |sim: &SimWorld| sim.contracts().of_tenant(household).unwrap().clone();
+    for (day, payday) in [(6, 7), (9, 14)] {
+        sim.run_until(SimTime::at(day, 12, 0), true);
+        let before = contract(&sim);
+        assert_eq!(before.arrears.is_positive(), day == 9);
+        assert_eq!(before.dunning.level(), u64::from(day == 9));
+        let mut loaded = reload(&sim, &registry);
+        assert!(bytes(&loaded) == bytes(&sim), "Tag {day}");
+        same_indexes(&sim, &loaded);
+        same_components(sim.world(), loaded.world());
+        assert_eq!(contract(&loaded), before);
+        for (hour, fast) in [(7, true), (9, false)] {
+            let t = SimTime::at(payday, hour, 0);
+            sim.run_until(t, true);
+            loaded.run_until(t, fast);
+            assert!(bytes(&loaded) == bytes(&sim), "{t}");
+            loaded = reload(&loaded, &registry);
+        }
+        assert_eq!(contract(&loaded).stats.charges, before.stats.charges + 1);
+        assert_eq!(loaded.ledger().conservation_gap(), city_core::Money::ZERO);
+    }
+}
+
 /// Mitten im Einkauf gespeichert, geht er weiter wie ohne Laden: mit Ware in der
 /// Hand, in der Schlange und beim aktiven Bezahlen, bis zu Untätigkeit,
 /// Weggehen und Ladenschluss.
