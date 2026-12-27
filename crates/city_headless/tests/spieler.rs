@@ -11,7 +11,7 @@ use city_nav::motion::place_at;
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::player::PlayerEventKind;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{Households, Location, SimWorld};
+use city_sim::{AbortReason, ContractStatus, EndCause, Households, Location, SimWorld};
 use std::path::{Path, PathBuf};
 
 const EYE_MM: i32 = 1_650;
@@ -81,7 +81,9 @@ fn szenario_spieler() {
     let other = run(&without, &registry).unwrap();
     assert_ne!(report.days[0].hash, other.days[0].hash);
     // Den Bewohnern ist er egal, und in ihren Kennzahlen kommt er nicht vor. In der
-    // Geldmenge schon: am Zahltag 250 € Startgeld und 150 € Sozialleistung.
+    // Geldmenge schon: bis zum Zahltag 250 € Startgeld und 213 € Kaution, danach
+    // auch 150 € Sozialleistung, von denen 17,75 € Nebenkosten an den Versorger
+    // gehen. Die Kaltmiete bleibt beim Vermieter im Viertel.
     for (with, without) in report.days.iter().zip(&other.days) {
         assert_eq!(with.min_needs, without.min_needs);
         assert_eq!(with.money.household_min, without.money.household_min);
@@ -92,7 +94,103 @@ fn szenario_spieler() {
         );
     }
     let more = |day: usize| report.days[day].money.total - other.days[day].money.total;
-    assert_eq!([more(6), more(7)], [250, 400].map(Money::from_euros));
+    assert_eq!([more(6), more(7)], [46_300, 59_525].map(Money));
+}
+
+/// Vier Wochen in einer kalten Wohnung bei gedeckter Kasse: Die KI kündigt nicht für
+/// ihn, sein Vertrag hat keinen Zufriedenheitswert, und jede Miete kommt pünktlich.
+/// Seine Nachbarn haben einen Wert.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn niemand_kuendigt_fuer_den_spieler() {
+    let mut sim = world(&registry(), NavMode::Off, true);
+    let radiator = city_sim::population::object_id("mini", "a_flat_2_radiator");
+    assert!(sim.fail_object_for_test(radiator));
+    let household = sim.player_household().unwrap();
+    for day in 1..=28 {
+        sim.run_until(SimTime::at(day, 12, 0), true);
+        let contract = sim.contracts().of_tenant(household).unwrap();
+        assert_eq!(contract.status, ContractStatus::Active, "Tag {day}");
+        let rated = &sim.satisfaction().0;
+        assert!(!rated.contains_key(&contract.id), "Tag {day}");
+        assert_eq!(rated.len(), sim.contracts().active.len() - 1, "Tag {day}");
+    }
+    let contract = sim.contracts().of_tenant(household).unwrap();
+    let stats = (
+        contract.stats.charges,
+        contract.stats.on_time,
+        contract.arrears,
+    );
+    assert_eq!(stats, (4, 4, Money::ZERO));
+    assert!(sim.defects().open.values().any(|d| d.object == radiator));
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Der Spieler kann die Miete nicht zahlen: Räumung an Tag 28 um 08:00, mitten im
+/// Schlaf. Danach gibt es ihn nicht mehr, das Viertel läuft mit seinen Eingaben
+/// weiter, und das Geld stimmt. Ohne Startgeld allein käme es nie dazu: Jede Miete wäre
+/// spätestens am nächsten Zahltag bezahlt. Deshalb kostet die Wohnung hier 200 € kalt.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn raeumung_des_spielers() {
+    let mut registry = registry();
+    let mut def = registry.district("mini").unwrap().clone();
+    def.id = "teure_bruchbude".into();
+    let mut units = def.buildings.iter_mut().flat_map(|b| &mut b.units);
+    let flat = units.find(|u| u.id == "a_flat_2").unwrap();
+    flat.rent = Some(Money::from_euros(200));
+    drop(units);
+    registry.insert_district(def).unwrap();
+    let scenario = ScenarioDef {
+        player: Some(PlayerStartDef {
+            balance: Some(Money::ZERO),
+            pantry: None,
+        }),
+        ..ScenarioDef::ad_hoc("teure_bruchbude", 1, 30)
+    };
+    let mut sim = build_world(&RunConfig::from_scenario(&scenario), &registry)
+        .unwrap()
+        .0;
+    let household = sim.player_household().unwrap();
+    let id = sim.contracts().of_tenant(household).unwrap().id;
+    let choose = Intent::ChooseInteraction {
+        object: city_sim::population::object_id("teure_bruchbude", "a_flat_2_bed"),
+        interaction: "bed.sleep".into(),
+    };
+    let eviction = SimTime::at(28, 8, 0);
+    sim.push_intent(SimTime::at(28, 7, 0), choose.clone())
+        .unwrap();
+    sim.run_until(eviction, true);
+    let kinds = |sim: &mut SimWorld| -> Vec<_> {
+        let events = sim.drain_player_events();
+        events.into_iter().map(|e| e.kind).collect()
+    };
+    assert!(sim.player_task().is_some());
+    assert!(matches!(
+        kinds(&mut sim)[..],
+        [PlayerEventKind::Started { .. }]
+    ));
+    let status = sim.contracts().active[&id].status;
+    assert_eq!(status.moves_out_at(), Some(eviction));
+    sim.step();
+    assert_eq!(
+        kinds(&mut sim),
+        [PlayerEventKind::Aborted(AbortReason::MovedOut)]
+    );
+    let ended = &sim.contracts().ended[&id];
+    assert_eq!(ended.ended, Some((eviction, EndCause::Eviction)));
+    assert_eq!((sim.player(), sim.player_household()), (None, None));
+    assert_eq!(sim.player_task(), None);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+
+    let now = sim.now();
+    sim.push_intent(now, pose(Vec3::new(15.5, 1.65, -8.5)))
+        .unwrap();
+    sim.push_intent(now, choose).unwrap();
+    sim.push_intent(now + 1, Intent::AbortInteraction).unwrap();
+    sim.run_until(SimTime::at(30, 0, 0), true);
+    assert_eq!(kinds(&mut sim), []);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
 /// Der Ort aus der Pose ist der, den die Navigation dem Fokus gäbe: an Mitte und

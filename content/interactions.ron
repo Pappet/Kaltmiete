@@ -259,7 +259,9 @@ InteractionsFile(
             actors: [ Actor(slot: "wait", animation: "stand_wait") ],
             conditions: [],
             duration: Range(Minutes(1), Minutes(3)),
-            modes: [Npc, PlayerAuto],
+            // Nicht für den Spieler: Sie bringt ihn noch nirgends hin, er stünde
+            // nur da (Notiz 0050).
+            modes: [Npc],
             interruptible: Priority(40),
             effects: [],
             advertises: { "travel": 10 },

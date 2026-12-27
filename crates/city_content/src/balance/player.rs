@@ -19,7 +19,7 @@ impl Default for PlayerBalance {
     fn default() -> Self {
         Self {
             balance: Money::from_euros(250),
-            pantry: 6,
+            pantry: 3,
         }
     }
 }

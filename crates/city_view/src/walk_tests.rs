@@ -547,6 +547,18 @@ fn middle(tiles: &Tiles, space: &Space) -> city_nav::Vec3 {
         .unwrap()
 }
 
+/// [`middle`] des Orts `key`.
+pub fn middle_of(key: &str) -> Vec3 {
+    let reg = registry();
+    let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+    let (def, layout) = (def.unwrap(), layout.unwrap());
+    let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+    let nav = city_graybox::nav_input(def, layout, &gb, &furn);
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    let space = spaces.iter().find(|s| s.key == key).unwrap();
+    vec3(middle(&Tiles::new(&nav), space))
+}
+
 /// Ein einziger Weg durch alle Orte und zurück, über die Portale der
 /// Navigation: jede Verbindung des Baums hin und her, gehend und rennend.
 #[test]

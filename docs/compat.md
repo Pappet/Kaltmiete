@@ -43,9 +43,12 @@ Start im Repository-Wurzelverzeichnis, weil der Content aus `content/`
 geladen wird:
 
 ```bash
-cargo run --release -p city_view                         # Übersicht, alle Stockwerke
-cargo run --release -p city_view -- --cam haus_a --floor 0
+cargo run --release -p city_view                         # das Spiel, zu Fuß in der Wohnung
+cargo run --release -p city_view -- --beobachter         # Übersicht, alle Stockwerke
+cargo run --release -p city_view -- --beobachter --cam haus_a --floor 0
 ```
+
+Die Tasten hier gelten im Beobachter, die zu Fuß stehen unter „First-Person“.
 
 | Taste | Wirkung |
 | --- | --- |
@@ -67,9 +70,9 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
-`--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
-`--info` (siehe unten).
+`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`,
+`--frames N` (Mindestzahl Frames vor der Aufnahme, höchstens 10 000), `--keine-moebel`,
+`--slots`, `--kollider`, `--info` (siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -77,6 +80,10 @@ vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --screenshot bild.png --cam uebersicht --size 1280x720
 ```
+
+`--dichte 2` rechnet dasselbe Bild mit doppelt so vielen Pixeln je Seite: `--size
+1280x720` ergibt 2560 × 1440. Schrift und Anzeige wachsen mit, die Aufteilung bleibt.
+Im Fenster bestimmt der Bildschirm die Dichte.
 
 Die Pipelines werden immer synchron kompiliert, und die Aufnahme wartet, bis
 3 Frames lang keine Pipeline mehr aussteht. Exit-Code 3, wenn kein Bild
@@ -90,14 +97,27 @@ bis zur Datei.
 ## `city_view`: Simulation, Zeitfaktor und Aufnahmeserie (ab 3.3)
 
 Die Ansicht lädt Content und Szenario wie `city_monitor` und rechnet die
-Simulation selbst (Notiz 0034). Ohne Optionen startet sie mit dem
-Mini-Viertel (Seed 1) am Dienstag (Tag 2) um 03:30 bei 5×, kurz bevor der
-Bäcker aufsteht; das Vorspulen dauert unter einer Sekunde.
+Simulation selbst (Notiz 0034). Das Vorspulen dauert unter einer Sekunde. Ohne
+Optionen beginnt das Spiel im Mini-Viertel (Seed 1), der Spieler wohnt in der
+Bruchbude (Notiz 0050):
+
+| Aufruf | Spieler | Beginn |
+| --- | --- | --- |
+| `city_view` | ja | Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
+| dazu `--day`, `--at` oder `--tick` | ja | dort, sonst ebenso |
+| dazu `--cam`, `--floor` oder ein `--scale` außer 1 | ja | im Beobachter; `Tab` führt zum Spieler |
+| `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
+| `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm wie die erste Zeile, ohne wie `--beobachter` |
+| `--messen`, `--screenshot`, `--shots` | nein, auch nicht aus dem Szenario | je Szene, Zeile oder Option |
+| `--shots` mit der Zeile `spieler` in der Serie | ja, auch mit `--beobachter` | je Zeile |
+
+Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der
+Bewohner verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
 
 ```bash
-cargo run --release -p city_view                                   # Di 03:30, 5×
-cargo run --release -p city_view -- --day 2 --at 04:45 --scale 1   # andere Startzeit, 1×
-cargo run --release -p city_view -- --cam folge:Peter_Schwarz      # dem Bäcker folgen
+cargo run --release -p city_view -- --beobachter                                # Di 03:30, 5×
+cargo run --release -p city_view -- --beobachter --day 2 --at 04:45 --scale 1   # andere Startzeit, 1×
+cargo run --release -p city_view -- --beobachter --cam folge:Peter_Schwarz      # dem Bäcker folgen
 cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 ```
 
@@ -218,6 +238,33 @@ Exit-Code 3.
 Die Zeile `licht fest` zeigt die ganze Serie im Arbeitslicht, `licht tag` oder keine
 Zeile im Licht der Uhr. Die Option `--licht` geht vor.
 
+**Serie mit Spieler** (Notiz 0050): Nach der Zeile `spieler` wohnt er im Viertel wie im
+Spiel. `fp:`-Bilder zeigen dann Fadenkreuz, Angebot und was er gerade tut. Dazwischen
+kann er handeln:
+
+```text
+spieler
+wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+1 07:02:30 fp:18.5,0,-7,-166,-35 alle angebot.png
+wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+abbruch 1 07:10
+1 07:11 fp:18.5,0,-7,-166,-35 alle danach.png
+```
+
+`wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
+und Uhrzeit. Lehnt die Simulation eine Wahl ab, endet die Serie mit Exit-Code 3, der
+Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
+und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
+`spieler`. Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
+Beobachter ohne Fadenkreuz, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im
+Spiel sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz vergleichen.
+Der Morgen des Spielers in neun Bildern:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out bilder/
+```
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -232,13 +279,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 
 ## `city_view`: First-Person (ab 3.7)
 
-`Tab` wechselt zwischen Beobachter und Spieler; `--fp` beginnt beim Spieler,
-im Treppenhaus von Haus A vor der Wohnungstür der Bruchbude, und bei 1×.
+`Tab` wechselt zwischen Beobachter und Spieler. Das Spiel beginnt zu Fuß in der
+Bruchbude, `--fp` ist dafür nicht nötig. In Läufen ohne Spieler führen `Tab` und
+`--fp` in das Treppenhaus von Haus A vor deren Tür; dort ist dann nichts gesperrt.
+Den eigenen Körper sieht man nie, auch nicht im Beobachter (vorläufig, Frage an Peter).
 Regeln und Kennwerte stehen in Notiz 0041.
 
 ```bash
-cargo run --release -p city_view -- --fp                         # Di 03:30, 1×
-cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat Kundschaft
+cargo run --release -p city_view                            # Mo 07:00, 1×
+cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, Kiosk zu
 ```
 
 | Taste | Beobachter | First-Person |
@@ -249,10 +298,10 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
+| E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| K | – | Zugangssperren an und aus |
-| Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
@@ -263,7 +312,7 @@ Dann mit W A S D gehen und mit den Pfeiltasten umsehen; beides geht zugleich, zu
 Fuß und im Flug. In der Folgekamera wirkt Umsehen nicht, weder mit den Pfeilen
 noch mit der rechten Maustaste; erst W A S D Q E lösen die Kamera.
 
-`--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
+`--fp` gilt nicht mit `--beobachter`, `--headless`, `--screenshot`, `--shots`, `--cam`,
 `--floor` und einem anderen `--scale` als 1. Für Bilder aus Augenhöhe gibt es
 in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 
@@ -274,35 +323,40 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 **Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
 gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
 auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
-dahinter sind trotzdem zu lesen. Am Möbel stehen unter dem Punkt Name und
-Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. An der Tür
-steht „Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt
-es keinen Punkt.
+dahinter sind trotzdem zu lesen. Am Möbel steht unter dem Punkt sein Name, an der Tür
+„Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen
+Punkt.
+
+**Handeln** (nur im Spiel): Unter dem Namen steht, was mit dem Möbel geht, mit Preis,
+Spieldauer und, wenn es gerade nicht geht, dem Grund. `Q` wählt die Zeile mit dem `>`, `E`
+beginnt sie, `F` bricht ab.
+
+- Während einer Interaktion steht der Spieler, umsehen geht. Unten stehen Restzeit und
+  Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
+- An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
+  verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden
+  erlaubt; wer ihn verlässt, verliert Platz und unbezahlte Ware.
+- Oben links stehen Kasse, was er trägt, und fünf Bedürfnisse (vorläufig, bis zum HUD).
+- Was nur Personal darf, steht nicht da.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
-Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
-und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
-Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
+Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern
+mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
 Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und Beschriftungen
 halten sie trotzdem auf (vorläufig, Notiz 0055).
 
-**Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
-hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
-Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“, auch
-wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
-Hinaus geht es immer. Wer beim Einschalten in einer Tür steht, kommt noch vor und
+**Sperren** (Notiz 0043) gelten mit Spieler immer; `--locks` und die Taste `K` gibt es
+nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
+Wohnungen und Räume für Personal sind zu, Läden nach Öffnungszeit; an der Tür steht
+„Abgeschlossen“, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
+Hinaus geht es immer. Wer beim Ladenschluss in der Tür steht, kommt noch vor und
 zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
-dürfen. `--locks` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl
-aber mit `--record`; Sperren stehen nicht in der Aufnahme und stören das
-Nachspielen nicht.
-
-```bash
-cargo run --release -p city_view -- --fp --locks --day 2 --at 07:30   # Bäckerei offen, Kiosk zu
-```
+dürfen. Sperren stehen nicht in der Aufnahme und stören das Nachspielen nicht. Ohne
+Spieler ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
 
 Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
-gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,
+gedrückter rechter Maustaste. Unter X11 kann das beim Start vorkommen,
 solange das Fenster noch nicht zu sehen ist.
 
 ## `city_view`: Fahrt aufzeichnen und nachspielen (ab 3.7)
@@ -311,7 +365,7 @@ solange das Fenster noch nicht zu sehen ist.
 auf. Den Befehl zum Nachspielen druckt das Spiel beim Beenden:
 
 ```bash
-cargo run --release -p city_view -- --fp --day 2 --at 04:40 --record replays/gate.jsonl
+cargo run --release -p city_view -- --day 2 --at 04:40 --record replays/gate.jsonl
 cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
 ```
 
@@ -357,10 +411,13 @@ Haus A.
 
 ```bash
 cargo build --release -p city_view
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30   # zuerst das Bekannte
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 20
+cargo run --release -p city_view -- --beobachter --scale 1 --day 2 --at 07:33 --x1 30   # zuerst das Bekannte
+cargo run --release -p city_view -- --beobachter --scale 1 --day 2 --at 07:33 --x1 24
+cargo run --release -p city_view -- --beobachter --scale 1 --day 2 --at 07:33 --x1 20
 ```
+
+Gleich `Tab` drücken: Ohne Spieler steht man im Treppenhaus, und keine Tür ist
+gesperrt. Mit Spieler begänne man in der Wohnung und käme später an.
 
 Weg: von der Wohnungstür wegdrehen, durch den Flur zur Haustür (die Treppe
 bleibt links) und geradeaus über die Straße. Auf dem Gehweg links Monika
@@ -400,7 +457,7 @@ macht auch der Spieler Licht, im Beobachter nicht.
 
 - **`--licht fest`** oder Taste **`T`**: Arbeitslicht, zu jeder Uhrzeit gleich hell wie
   vor dem Tageslicht. `T` schaltet auch zurück. Standard ist `--licht tag`.
-- Das Spiel beginnt um 03:30, also im Dunkeln.
+- Das Spiel beginnt um 07:00, `--beobachter` um 03:30, beides im Dunkeln.
 - Bei laufendem „Max“ steht immer das Arbeitslicht, sonst blitzte das Bild im Takt der
   Tage.
 - `--no-shadows` passt nur zu `--licht fest`: Bei Tag schiene die Sonne sonst durch
@@ -605,7 +662,7 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
 - Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
 ```bash
-cargo run --release -p city_view -- --figuren
+cargo run --release -p city_view -- --beobachter --figuren
 ```
 
 - Erwartet werden je Outfit eine Datei (`man_casual.glb`, `woman_suit.glb` …, zusammen 11)

@@ -1,14 +1,14 @@
 //! Zugang des Spielers je Tür im Mini-Viertel (Issue #123, Notiz 0043): Welche Tür
-//! sperrt den Haushalt der Bruchbude, in welche Richtung und wann? Die Tabelle liegt
+//! sperrt den Spieler in der Bruchbude, in welche Richtung und wann? Die Tabelle liegt
 //! als Snapshot daneben, einige Werte prüft der Test fest.
 //!
 //! Aktualisieren: `cargo insta review` (oder `INSTA_UPDATE=always cargo test
 //! -p city_sim --test zugang_spieler`), dann den Diff im Pull Request begründen.
 
-use city_content::{DistrictLayout, PortalKind, Registry};
+use city_content::{DistrictLayout, PlayerStartDef, PortalKind, Registry};
 use city_core::{PlaceId, SimTime};
 use city_sim::SimWorld;
-use city_sim::access::{door_blocked, household_access, player_home};
+use city_sim::access::door_blocked;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -27,7 +27,6 @@ const TIMES: [(&str, (u64, u64, u64)); 6] = [
 struct Mini {
     registry: Registry,
     sim: SimWorld,
-    home: PlaceId,
 }
 
 impl Mini {
@@ -36,13 +35,9 @@ impl Mini {
         let registry = Registry::load_dir(dir).unwrap();
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
-        let layout = registry.district_layout("mini").unwrap();
-        let home = player_home(registry.district("mini").unwrap(), layout).unwrap();
-        Self {
-            registry,
-            sim,
-            home,
-        }
+        sim.spawn_player(&registry, "mini", &PlayerStartDef::default())
+            .unwrap();
+        Self { registry, sim }
     }
 
     fn layout(&self) -> &DistrictLayout {
@@ -64,7 +59,7 @@ impl Mini {
     /// Orte, von denen man jetzt nicht auf die Straße kommt. Gesucht wird über alle
     /// Portale, gesperrte Türen fallen weg.
     fn trapped(&self) -> Vec<&str> {
-        let ctx = household_access(self.sim.world(), self.home);
+        let ctx = self.sim.player_access().unwrap();
         let layout = self.layout();
         let ways = self.ways();
         let mut free = vec![layout.place_id("main_street").unwrap()];
@@ -105,7 +100,7 @@ fn zugang_je_portal() {
         mini.sim.run_until(at, true);
         assert_eq!(mini.trapped(), Vec::<&str>::new(), "{at:?}");
         let Some(name) = name else { continue };
-        let ctx = household_access(mini.sim.world(), mini.home);
+        let ctx = mini.sim.player_access().unwrap();
         let row = ways
             .iter()
             .map(|&(_, _, from, to)| door_blocked(mini.layout(), from, to, &ctx));

@@ -13,6 +13,9 @@
 //! - **Reaktionszeit:** ältester gemeldeter Mangel, auch an Objekten, die keine
 //!   Pflichtobjekte sind; behobene zählen einige Tage nach.
 //!
+//! Der Spieler hat keinen Wert: Ob er unzufrieden ist und kündigt, entscheidet er
+//! selbst (Notiz 0050). Die Mietminderung gilt für ihn wie für alle.
+//!
 //! `low_days` zählt die Bewertungen in Folge unter der Schwelle. Sind es genug,
 //! kündigt der Mieter ([`rent::give_notice`]) und zieht nach der Frist um 08:00
 //! über den Miettakt aus. Eine Reparatur nach der Kündigung ändert daran nichts.
@@ -57,8 +60,8 @@ pub struct TenantSatisfaction {
     pub cool_seen: u64,
 }
 
-/// Zufriedenheit je laufendem Vertrag. Ein Eintrag entsteht am ersten Morgen
-/// des Vertrags und verschwindet mit ihm ([`forget`]).
+/// Zufriedenheit je laufendem Vertrag außer dem des Spielers. Ein Eintrag entsteht
+/// am ersten Morgen des Vertrags und verschwindet mit ihm ([`forget`]).
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Satisfaction(pub BTreeMap<ContractId, TenantSatisfaction>);
 
@@ -175,9 +178,11 @@ pub fn satisfaction_tick(world: &mut World) {
             .all(|id| contracts.contains_key(id)),
         "Zufriedenheit ohne laufenden Vertrag"
     );
+    // Für den Spieler kündigt niemand.
+    let player = crate::player::household_of_player(world);
     let due: Vec<(ContractId, HouseholdId, UnitKey)> = contracts
         .values()
-        .filter(|c| slot_of(c.id) == slot)
+        .filter(|c| slot_of(c.id) == slot && player != Some(c.tenant))
         .map(|c| (c.id, c.tenant, c.unit.clone()))
         .collect();
     for (id, tenant, unit) in due {

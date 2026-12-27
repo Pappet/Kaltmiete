@@ -254,7 +254,8 @@ Das prüft `RepairTime`.
   Faktor muss dort mit in die Rechnung, sonst schweigt die Warnung gerade dann.
 - **Vertrag des Spielers (4.x):** Bekommt er einen über `open_contract`, würde er bewertet, und nach
   sieben Tagen unter 25 würde für ihn gekündigt; `move_out` entfernte ihn wie jeden. Empfehlung:
-  bewerten und mindern ja, selbsttätig kündigen nein.
+  bewerten und mindern ja, selbsttätig kündigen nein. *Nachtrag:* Er hat einen Vertrag, wird aber
+  gar nicht bewertet (Nachtrag in Notiz 0050); gemindert wird wie bei allen nach einer Meldung.
 - **Jahreszeit:** Der Satz von 40 % gilt laut #61 für die Heizperiode. Der Code prüft keine Jahreszeit, weil
   das MVP fest im Spätherbst spielt. Echte Jahreszeiten brauchen einen zweiten Satz.
 - **Neuvermietung (M5):** Ein neuer Mieter erbte die offenen Mängel und ihre Reaktionszeit. Dann ist auf

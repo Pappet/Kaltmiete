@@ -1270,6 +1270,7 @@ pub(crate) fn run_with_hook(
         .collect();
     let mut repair_checked = sim.now();
     let lettable = lettable_units(registry, &config.districts);
+    let player_units = player_units(registry, &config.districts);
     let mut satisfaction_days: Vec<SatisfactionMetrics> = Vec::new();
     let mut rent_days: Vec<RentMetrics> = Vec::new();
     let mut rent_before = sim.contracts().clone();
@@ -1494,7 +1495,12 @@ pub(crate) fn run_with_hook(
             satisfaction_days.push(SatisfactionMetrics::of(&sim, day - 1));
             rent_days.push(rent_metrics(&rent_before, &sim, &lettable, day - 1));
             if rent_on_time {
-                violations.extend(check_rent_on_time(&rent_before, sim.contracts(), now));
+                violations.extend(check_rent_on_time(
+                    &rent_before,
+                    sim.contracts(),
+                    &player_units,
+                    now,
+                ));
             }
             for &rates in &reduction_rates {
                 violations.extend(satisfaction::check_rent_reduction(
@@ -2003,6 +2009,17 @@ fn lettable_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
     units
 }
 
+/// Wohnungen mit `occupancy: Player`. Über den Schlüssel erkennt man den Vertrag des
+/// Spielers auch, wenn es ihn nicht mehr gibt.
+fn player_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
+    let defs = districts.iter().filter_map(|d| registry.district(d));
+    defs.filter_map(|def| {
+        let (_, unit) = def.player_unit()?;
+        Some(UnitKey(format!("{}/{}", def.id, unit.id)))
+    })
+    .collect()
+}
+
 /// Alle Verträge, laufende und beendete, je mit den Summen, die sie in `before`
 /// hatten.
 fn contracts_since<'a>(
@@ -2076,9 +2093,16 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
 /// Rückstand hat. Ein beendeter Vertrag hat keinen Rückstand mehr; er zählt nur,
 /// wenn er am Tag des Endes noch eine Miete schuldig blieb, dann mit dem
 /// Rückstand vor der Verrechnung mit der Kaution. Bei einer Räumung kommt das
-/// nicht vor: Sie liegt vor der neuen Miete.
-fn check_rent_on_time(before: &Contracts, now: &Contracts, end: SimTime) -> Vec<Violation> {
+/// nicht vor: Sie liegt vor der neuen Miete. Die Wohnungen `player` zählen nicht:
+/// Erwartungen gelten für Bewohner (Notiz 0050).
+fn check_rent_on_time(
+    before: &Contracts,
+    now: &Contracts,
+    player: &[UnitKey],
+    end: SimTime,
+) -> Vec<Violation> {
     let late = contracts_since(before, now)
+        .filter(|(c, _)| !player.contains(&c.unit))
         .filter(|(c, then)| c.stats.late > then.late || c.arrears.is_positive());
     late.map(|(c, _)| {
         let owed = c.arrears + c.stats.from_deposit + c.stats.written_off;

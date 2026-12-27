@@ -6,6 +6,14 @@
 - **Bezug:** 0035 (Kollider), 0040 (Protokoll), 0041 (First-Person, Türblätter);
   Issue #114 (Schlösser knacken); Projektplan, „Abgeschlossene Türen“
 
+> **Nachtrag 2026-12-27 (Aufgabe 4.1, Notiz 0050):** Der Spieler ist jetzt ein Agent.
+> Seine Türen richten sich nach dessen Zugang (`SimWorld::player_access`), nach einer
+> Räumung nach dem Zugang ohne Wohnung (`access::visitor_access`). Die Sperren sind in
+> Läufen mit Spieler immer an, ohne Spieler gibt es keine. `--locks`, die Taste `K` und
+> `household_access` entfallen; was unten dazu steht, gilt nicht mehr. An der Tabelle der
+> Türen ändert sich nichts: Neu gemessen sind am Di um 07:10 21 Türen gesperrt, höchstens
+> 22. In Aufnahmeserien mit der Zeile `spieler` gelten die Sperren ebenso.
+
 ## Kontext
 
 Bewohner prüfen den Zugang im Ortsgraphen: fremde Wohnung, nur Personal,

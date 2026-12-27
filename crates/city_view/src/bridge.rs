@@ -16,6 +16,9 @@
 //! - In First-Person geht mit jedem gerechneten Tick bei 1× eine
 //!   `PlayerPose` hinaus ([`OutgoingPose`], Notiz 0041). [`Clockwork::send`] ist
 //!   die einzige Sendestelle der Ansicht und führt das Protokoll.
+//! - Was der Spieler wählt oder abbricht, sind Wünsche ([`Clockwork::acts`], gesetzt
+//!   von `act`). Der Takt sendet sie vor den Ticks des Bilds, eine Wahl mit der
+//!   Pose davor. In der Pause verfallen sie.
 //! - Der Fokus der LOD-Zuweisung ist ein Wunsch ([`Clockwork::focus`], gesetzt
 //!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
 //!   er Zelle oder Gebäude wechselt.
@@ -32,7 +35,7 @@ use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
-use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
+use city_scene::{Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
 
 use crate::args::X1_STEPS;
@@ -99,14 +102,28 @@ impl Default for CurrentScene {
 
 impl CurrentScene {
     /// Szene am aktuellen Tick; `fraction` ist der Anteil des nächsten.
+    ///
+    /// Der Spieler fehlt darin, auch im Beobachter: `city_scene` stellte ihn als
+    /// Bewohner an den Platz seines Raums und nicht dorthin, wo er steht. Ohne ihn hier
+    /// hat er auch keine Figur, kein Schild und hält keine Tür auf.
     pub fn at(sim: &SimWorld, content: &Content, fraction: f64) -> Self {
-        Self(scene(
+        let mut scene = scene(
             sim,
             &content.registry,
             &content.district,
             &content.layout,
             scene_time(sim.now(), fraction),
-        ))
+        );
+        if let Some(player) = sim.player()
+            && let Some(i) = scene.agents.iter().position(|v| v.agent == player)
+        {
+            let gone = scene.agents.remove(i);
+            let n = &mut scene.counters;
+            n.visible -= 1;
+            n.travelling -= usize::from(matches!(gone.state, VisualState::Travelling { .. }));
+            n.full -= usize::from(sim.body(player).is_some());
+        }
+        Self(scene)
     }
 }
 
@@ -130,6 +147,13 @@ pub struct Clockwork {
     pub focus: Option<FocusWish>,
     /// Zuletzt gesendeter Fokus.
     focus_sent: Option<FocusWish>,
+    /// Wahl und Abbruch des Spielers; der Takt sendet sie im nächsten Bild.
+    pub acts: Vec<Intent>,
+    /// Wünsche aus [`acts`](Self::acts) gingen im letzten Bild nicht hinaus: Pause oder
+    /// Fehler. Auf sie kommt keine Antwort.
+    pub acts_lost: bool,
+    /// Ein Wunsch ist gesendet, sein Tick aber noch nicht gerechnet.
+    act_waiting: bool,
     /// Wanduhr-Budget je Frame bei „Max“.
     pub frame_budget: Duration,
     /// Akku in Nanosekunden × Ticks je Sekunde, stets kleiner als 10⁹.
@@ -153,6 +177,9 @@ impl Clockwork {
             compare_x1: false,
             focus: None,
             focus_sent: None,
+            acts: Vec::new(),
+            acts_lost: false,
+            act_waiting: false,
             frame_budget: FRAME_BUDGET,
             acc: 0,
             log: IntentLog::default(),
@@ -301,10 +328,37 @@ impl Clockwork {
         }
     }
 
-    /// Ein Frame: Intents bei Wechsel von Zeitfaktor und Fokus, dann Ticks nach
-    /// Zeitfaktor. `pose` geht bei 1× mit jedem Tick hinaus, sonst nicht. Gibt
-    /// die Zahl der gerechneten Ticks zurück.
+    /// Sendet Wahl und Abbruch für den aktuellen Tick. Vor jeder Wahl geht die Pose
+    /// hinaus: Über 1× kennt die Simulation sonst nur die letzte von 1×, und wer noch
+    /// ausrollte, stünde für sie im falschen Raum.
+    fn send_acts(&mut self, sim: &mut SimWorld, pose: Option<&ViewPose>) {
+        let now = sim.now();
+        for intent in std::mem::take(&mut self.acts) {
+            if let (Some(pose), Intent::ChooseInteraction { .. }) = (pose, &intent) {
+                self.send_pose(sim, now, pose);
+            }
+            match self.send(sim, now, intent) {
+                Ok(()) => self.act_waiting = true,
+                Err(e) => {
+                    error!("Eingabe des Spielers nicht gesendet: {e}");
+                    self.acts_lost = true;
+                }
+            }
+        }
+    }
+
+    /// Ein Frame: Intents bei Wechsel von Zeitfaktor und Fokus, Wünsche des Spielers,
+    /// dann Ticks nach Zeitfaktor. `pose` geht bei 1× mit jedem Tick hinaus, sonst nur
+    /// vor einer Wahl. Gibt die Zahl der gerechneten Ticks zurück.
+    ///
+    /// Über 1× rechnet ein Bild mit Wahl oder Abbruch genau einen Tick, der Rest
+    /// entfällt: Bei „Max“ verfiele der Platz in der Schlange sonst im selben Bild,
+    /// bevor die Ansicht auf 1× gehen kann.
     pub fn frame(&mut self, sim: &mut SimWorld, dt: Duration, pose: Option<&ViewPose>) -> u64 {
+        self.acts_lost = (self.held || self.paused) && !self.acts.is_empty();
+        if self.acts_lost {
+            self.acts.clear();
+        }
         if self.held {
             return 0;
         }
@@ -319,8 +373,15 @@ impl Clockwork {
         if self.scale == TimeScale::X1 && self.focus_moved() {
             self.send_focus(sim);
         }
+        self.send_acts(sim, pose);
         let start = sim.now();
         match self.ticks_per_second() {
+            tps if self.act_waiting && self.scale != TimeScale::X1 => {
+                if tps.is_none() {
+                    self.acc = 0;
+                }
+                self.advance(sim, start + 1, None);
+            }
             Some(tps) => {
                 let dt_ns = u64::try_from(dt.as_nanos()).unwrap_or(u64::MAX);
                 let n = self.accumulate(dt_ns, tps);
@@ -340,7 +401,9 @@ impl Clockwork {
                 }
             }
         }
-        sim.now().ticks() - start.ticks()
+        let ticks = sim.now().ticks() - start.ticks();
+        self.act_waiting &= ticks == 0;
+        ticks
     }
 }
 
@@ -1131,5 +1194,88 @@ mod tests {
         assert!(agents > 0);
         assert_eq!(scene.counters.visible + scene.counters.outside, agents);
         assert_eq!(now(&app), SimTime::at(1, 2, 0), "gehaltener Takt");
+    }
+
+    const FAUCET: &str = "faucet.drink";
+
+    /// Mo 07:00 mit Spieler, seine Pose in der Wohnung und die Wahl am Wasserhahn dort.
+    fn thirsty(at: SimTime) -> (SimWorld, ViewPose, Intent) {
+        let (_, sim, _) = crate::load(&crate::locks::tests::game(), at).unwrap();
+        let pose = ViewPose {
+            eye: crate::player::HOME_FOOT + Vec3::Y * crate::player::EYE_HEIGHT,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+        };
+        let choice = Intent::ChooseInteraction {
+            object: city_sim::object_id("mini", "a_flat_2_faucet"),
+            interaction: FAUCET.into(),
+        };
+        (sim, pose, choice)
+    }
+
+    /// Über 1× rechnet das Bild mit der Wahl einen Tick, das nächste wieder alle. Die Pose
+    /// geht davor hinaus, für denselben Tick, und der Hash bei [`HASH_EVERY`] fehlt nicht.
+    #[test]
+    fn wahl_im_zeitraffer_rechnet_einen_tick() {
+        let hash_at = SimTime::at(0, 7, 0).next_aligned(HASH_EVERY);
+        for scale in [TimeScale::X5, TimeScale::X120, TimeScale::Headless] {
+            let start = SimTime::from_ticks(hash_at.ticks() - 1);
+            let (mut sim, pose, choice) = thirsty(start);
+            let mut clock = recording(scale);
+            clock.acts = vec![choice.clone()];
+            let dt = Duration::from_millis(500);
+            assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 1, "{scale:?}");
+            assert!(clock.acts.is_empty() && !clock.acts_lost);
+            let sent = |i: Intent| LogEntry::Intent(start, i.quantized().unwrap());
+            let want = [
+                sent(pose.intent()),
+                sent(choice),
+                LogEntry::Hash(hash_at, sim.state_hash()),
+            ];
+            assert_eq!(clock.log.entries, want, "{scale:?}");
+            assert_eq!(sim.player_task().unwrap().interaction, FAUCET);
+            assert!(clock.frame(&mut sim, dt, Some(&pose)) > 1, "{scale:?}");
+            // Ein Abbruch braucht keine Pose.
+            clock.log.entries.clear();
+            clock.acts = vec![Intent::AbortInteraction];
+            let now = sim.now();
+            assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 1);
+            let abort = LogEntry::Intent(now, Intent::AbortInteraction);
+            assert_eq!(clock.log.entries.first(), Some(&abort));
+            assert_eq!(sim.player_task(), None);
+        }
+    }
+
+    /// Wird bei 1× gewählt und noch vor dem nächsten Tick auf „Max“ geschaltet, rechnet
+    /// auch dieses Bild nur einen Tick.
+    #[test]
+    fn wahl_kurz_vor_dem_zeitraffer() {
+        let (mut sim, pose, choice) = thirsty(SimTime::at(0, 7, 0));
+        let mut clock = Clockwork::new(TimeScale::X1);
+        clock.acts = vec![choice];
+        let dt = Duration::from_millis(1);
+        assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 0);
+        assert!(sim.player_task().is_none() && !clock.acts_lost);
+        clock.request = Some(TimeScale::Headless);
+        assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 1);
+        assert!(sim.player_task().is_some());
+        assert!(clock.frame(&mut sim, dt, Some(&pose)) >= MAX_CHUNK_TICKS);
+    }
+
+    /// In der Pause geht nichts hinaus, auch nicht danach. Der Takt sagt es, denn auf
+    /// diese Wahl kommt keine Antwort.
+    #[test]
+    fn pause_verwirft_die_wahl() {
+        let (mut sim, pose, choice) = thirsty(SimTime::at(0, 7, 0));
+        let mut clock = Clockwork::new(TimeScale::X1);
+        (clock.paused, clock.acts) = (true, vec![choice]);
+        let dt = Duration::from_millis(100);
+        assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 0);
+        assert!(clock.acts.is_empty() && clock.acts_lost);
+        clock.paused = false;
+        assert_eq!(clock.frame(&mut sim, dt, Some(&pose)), 3);
+        assert!(!clock.acts_lost && clock.log.entries.is_empty());
+        assert_eq!(sim.player_task(), None);
+        assert!(sim.drain_player_events().is_empty());
     }
 }

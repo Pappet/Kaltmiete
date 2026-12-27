@@ -22,10 +22,10 @@ use crate::objects::{
 };
 use crate::queues::Queues;
 use crate::scheduler::AgentIndex;
-use crate::tasks::{Binding, OBJECT_BINDING, StepTarget};
+use crate::tasks::{ActorSide, Binding, OBJECT_BINDING, StepTarget, actor_slot};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, AccessPurpose, ExecutionMode};
+use city_content::{AccessContext, AccessPurpose, ExecutionMode, SlotBinding};
 use city_core::{AgentId, Money, ObjectId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -97,6 +97,8 @@ pub struct PlayerOption {
     pub price: Money,
     /// Kürzeste und längste Dauer in Ticks, ohne Warten.
     pub ticks: (u64, u64),
+    /// Nur für Personal, und er ist hier keins. Die Ansicht blendet sie aus.
+    pub staff_only: bool,
     /// Warum sie gerade nicht geht; `None`, wenn sie geht.
     pub blocked: Option<InteractionError>,
 }
@@ -120,14 +122,19 @@ impl SimWorld {
             return Vec::new();
         };
         let catalog = world.resource::<ObjectCatalog>();
-        let object_type = world
-            .resource::<ObjectIndex>()
-            .0
+        let object_index = &world.resource::<ObjectIndex>().0;
+        let found = object_index
             .get(&object)
             .and_then(|&e| world.get::<SmartObject>(e))
-            .and_then(|o| catalog.objects.get(&o.type_id));
-        let Some(object_type) = object_type else {
+            .and_then(|o| Some((catalog.objects.get(&o.type_id)?, o.place)));
+        let Some((object_type, place)) = found else {
             return Vec::new();
+        };
+        let is_staff = agent_is_staff_at(world, player, place);
+        // Derselbe Akteur wie beim Start (`objects::prepare_start`).
+        let staff_only = |i| {
+            let slot = actor_slot(object_type, i, ActorSide::Auto { is_staff });
+            !is_staff && slot.is_some_and(|s| s.binding == SlotBinding::Staff)
         };
         object_type
             .interactions
@@ -144,6 +151,7 @@ impl SimWorld {
                         i.duration.max_ticks() + extra,
                     )
                 },
+                staff_only: staff_only(i),
                 blocked: check(world, player, object, &i.id).err(),
             })
             .collect()
@@ -349,6 +357,19 @@ fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, inte
     });
 }
 
+/// Objekt und Interaktion, um die es im laufenden Schritt geht. In der Schlange: sie
+/// selbst und was sie bedient.
+pub(super) fn task_object(world: &World, task: &CurrentTask) -> Option<(ObjectId, String)> {
+    match (&task.target, &task.phase) {
+        (Some(target), _) => Some((target.object_id, target.interaction_id.clone())),
+        (None, TaskPhase::Queued { queue, .. }) => {
+            let serves = world.resource::<Queues>().serves(*queue);
+            Some((*queue, serves.unwrap_or(&task.task_id).to_owned()))
+        }
+        (None, _) => None,
+    }
+}
+
 /// Übersetzt die Task-Ereignisse des Spielers in Antworten, auch die, die ein
 /// Mitakteur oder eine Frist auslöst.
 pub(crate) fn note_task_event(
@@ -385,14 +406,8 @@ pub(crate) fn note_task_event(
     if !is_player {
         return;
     }
-    let (object, interaction) = match (&task.target, &task.phase) {
-        (Some(target), _) => (target.object_id, target.interaction_id.clone()),
-        // In der Schlange: sie selbst und was sie bedient.
-        (None, TaskPhase::Queued { queue, .. }) => {
-            let serves = world.resource::<Queues>().serves(*queue);
-            (*queue, serves.unwrap_or(&task.task_id).to_owned())
-        }
-        (None, _) => return,
+    let Some((object, interaction)) = task_object(world, task) else {
+        return;
     };
     let event = PlayerEvent {
         at: world.resource::<Clock>().now,

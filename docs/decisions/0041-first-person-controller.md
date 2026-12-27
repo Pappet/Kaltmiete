@@ -137,7 +137,8 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 
 ### Ansicht und Takt
 
-- `Tab` wechselt, `--fp` beginnt beim Spieler im Treppenhaus vor der Bruchbude.
+- `Tab` wechselt. Das Spiel beginnt zu Fuß in der Bruchbude (Notiz 0050); nur ohne
+  Spieler führt `--fp` ins Treppenhaus davor.
   In First-Person sind alle Stockwerke, Decken und Möbel zu sehen, denn ihre
   Kollider sind immer da; C und M ruhen. Der Beobachter bekommt seine Kamera und
   seinen Schnitt zurück, der Spieler wartet am letzten Standort. Wer im Fall
@@ -161,10 +162,10 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet
   sie um dessen Faktor schneller, das Schließen bleibt gleich. Ladeneingänge haben
   Schiebetüren. Für abgewiesene Bewohner bleibt sie in LOD 0 zu (#158, Notiz 0037).
-  Gesperrte Türen gibt es nur mit `--locks` oder Taste `K`; der
-  Spieler öffnet sie nicht (Notiz 0043). Bewohner haben keine Kollision, man läuft durch sie hindurch.
-- Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
-  Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und
+  Gesperrte Türen gibt es in Läufen mit Spieler; er
+  öffnet sie nicht (Notiz 0043). Bewohner haben keine Kollision, man läuft durch sie hindurch.
+- Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge, im Spiel auch, was der Spieler
+  damit tun kann (Notiz 0050). Solange er etwas tut, steht er; umsehen geht. Wände und
   Türblätter halten den Blick auf, auch ein offenes Blatt dort, wo es steht. Für
   Namensschilder gilt dasselbe. Seit Notiz 0055 zeigen die Türen Modelle; Türen mit Glas
   halten beides weiter auf.

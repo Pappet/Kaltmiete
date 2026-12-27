@@ -111,6 +111,8 @@ pub enum SatisfactionState {
     Ended,
     /// Vor der ersten Bewertung.
     Pending,
+    /// Der Spieler: Über seine Zufriedenheit entscheidet er selbst.
+    NotRated,
     Rated {
         /// In Tausendsteln eines Punkts.
         value_milli: u32,
@@ -257,20 +259,32 @@ pub fn satisfaction_text(milli: u32) -> String {
 }
 
 /// Zustand der Zufriedenheit. Ein beendeter Vertrag hat in der Simulation
-/// keinen Eintrag mehr, ein neuer noch keinen.
+/// keinen Eintrag mehr, ein neuer noch keinen und der des Spielers nie einen.
 pub fn satisfaction_state(
     ended: bool,
+    of_player: bool,
     rating: Option<&TenantSatisfaction>,
     parts: Option<SatisfactionParts>,
 ) -> SatisfactionState {
     match rating {
         _ if ended => SatisfactionState::Ended,
+        None if of_player => SatisfactionState::NotRated,
         None => SatisfactionState::Pending,
         Some(rating) => SatisfactionState::Rated {
             value_milli: rating.value_milli,
             low_days: rating.low_days,
             parts,
         },
+    }
+}
+
+/// Zeile anstelle eines Werts; `None`, wenn es einen gibt oder der Vertrag
+/// beendet ist.
+pub const fn satisfaction_note(state: &SatisfactionState) -> Option<&'static str> {
+    match state {
+        SatisfactionState::Pending => Some("Zufriedenheit: ab der ersten Bewertung am Morgen"),
+        SatisfactionState::NotRated => Some("Zufriedenheit: wird beim Spieler nicht bewertet"),
+        SatisfactionState::Ended | SatisfactionState::Rated { .. } => None,
     }
 }
 
@@ -436,6 +450,7 @@ pub fn tenancy(
     let tenants = tenants_by_household(sim, history, Some(contract.tenant));
     let satisfaction = satisfaction_state(
         contract.ended.is_some(),
+        sim.player_household() == Some(contract.tenant),
         sim.satisfaction().0.get(&contract.id),
         sim.satisfaction_details().0.get(&contract.id).copied(),
     );

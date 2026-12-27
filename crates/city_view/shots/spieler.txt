@@ -1,0 +1,33 @@
+# Aufnahmeserie „Spieler“ (#163, #164, Notiz 0050): sein erster Morgen, vom Aufstehen bis
+# an die Kasse der Bäckerei.
+#
+# Mini-Viertel, Seed 1, Montag (Tag 1), mit Spieler. Aufruf aus dem Workspace (Lavapipe,
+# ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
+#   city_view --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist:
+# - oben links Uhr, Kasse, Getragenes und Bedürfnisse;
+# - unter dem Fadenkreuz das Angebot: Preis, Dauer und bei Sperre der Grund;
+# - 05 und 09: Fortschritt mit Restzeit, 08: Platz in der Schlange, statt des Angebots.
+#
+# Bilder: Tag Uhrzeit Kamera Stockwerk Datei (wie shots/m3.txt).
+# Handeln: wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion.
+# Koordinaten: Bruchbude x 12–20, z −12–−5; Kühlschrank x 19,2–19,8 und Herd x 18,5–19,1,
+# Vorderseiten z −5,75. Bäckerei x 0–8, z 13–20; Auslage bis x 0,62, Theke ab z 17,96.
+
+spieler
+licht tag
+
+1 07:00     fp:15.5,0,-8.5,-135,0               alle  spieler_01_start.png
+1 07:01     fp:19,0,-7.1,-160,-24               alle  spieler_02_kuehlschrank.png   # noch keine Ware dabei
+1 07:01:30  fp:18.5,0,-7,-166,-35               alle  spieler_03_herd_gesperrt.png  # ohne Zutat
+wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+1 07:02:30  fp:18.5,0,-7,-166,-35               alle  spieler_04_herd.png           # mit Zutat
+wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+1 07:17:30  fp:18.5,0,-7,-166,-35               alle  spieler_05_kochen.png
+1 07:49:50  fp:2,0,15.4,120,-12                 alle  spieler_06_auslage.png
+wahl 1 07:50 2,0,15.4,120,-12 bakery_display_2 goods.take_breakfast
+1 07:51     fp:2.7,0,16.3,-157,-20              alle  spieler_07_kasse.png          # Summe
+wahl 1 07:51:10 2.7,0,16.3,-157,-20 bakery_counter_2 checkout.pay
+1 07:51:15  fp:2.7,0,16.3,-157,-20              alle  spieler_08_schlange.png
+1 07:52:40  fp:2.7,0,16.3,-157,-20              alle  spieler_09_bezahlen.png

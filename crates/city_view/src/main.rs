@@ -9,11 +9,14 @@
 //! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]). Wo der Spieler ist
 //! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
-//! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
-//! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
-//! der kommt ([`doors`]). Mit `--locks` oder Taste `K` sperren fremde Wohnungen und
-//! geschlossene Läden den Spieler aus ([`locks`]). Wer unter der Maus oder im
-//! Fadenkreuz steht, den beschreibt ein Feld ([`inspect`]).
+//! Ohne Optionen wohnt der Spieler in der Bruchbude und beginnt dort zu Fuß
+//! ([`player`], Notiz 0050); `--beobachter` zeigt das Viertel ohne Spieler. Welcher
+//! Aufruf wie beginnt, steht in [`args::start_of`]. `Tab` wechselt zwischen First-Person
+//! und Beobachter. In First-Person nennt ein Fadenkreuz das Möbel im Blick ([`aim`]), und
+//! der Spieler wählt mit Tasten, was er damit tut ([`act`]).
+//! Türen öffnen vor jedem, der kommt ([`doors`]); fremde Wohnungen und geschlossene
+//! Läden sperren den Spieler aus ([`locks`]). Wer unter der Maus oder im Fadenkreuz
+//! steht, den beschreibt ein Feld ([`inspect`]).
 //!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
@@ -26,6 +29,9 @@
 //! Stelle Figuren ([`figures`]).
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
+mod act;
+mod act_hud;
+mod act_text;
 mod agents;
 mod aim;
 mod args;
@@ -55,6 +61,8 @@ mod player;
 mod recorder;
 mod shots;
 #[cfg(test)]
+mod tenant_tests;
+#[cfg(test)]
 mod walk_tests;
 
 use std::{
@@ -66,7 +74,7 @@ use std::{
 
 use bevy::{
     app::ScheduleRunnerPlugin,
-    camera::RenderTarget,
+    camera::{ImageRenderTarget, RenderTarget},
     light::DirectionalLightShadowMap,
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
@@ -74,21 +82,22 @@ use bevy::{
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
-use city_content::{Registry, ScenarioDef, content_checksum};
-use city_core::SimTime;
+use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
+use city_core::{Intent, SimTime};
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
-use city_sim::SimWorld;
+use city_sim::{SimWorld, object_id};
 
-use args::Args;
+use args::{Args, PlayerChoice};
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
-use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use capture::{Act, CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use figures::FigureSet;
 use measure::run::MeasurePlugin;
 use models::ModelSet;
 use recorder::{Recorder, RecorderPlugin};
+use shots::{ActLine, ActSpec};
 
 /// Startparameter für `setup`.
 #[derive(Resource)]
@@ -120,6 +129,12 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
         .map(|(content, sim, def, _)| (content, sim, def))
 }
 
+/// [`read_scenario`] und [`build`] in einem.
+#[cfg(test)]
+fn load_with(args: &Args, start: SimTime, models: impl FnOnce(&Registry) -> ModelSet) -> Built {
+    build(args, read_scenario(args)?, start, models)
+}
+
 /// Modelle nach `--kaesten` und `--assets`.
 fn read_models(args: &Args, registry: &Registry) -> ModelSet {
     match args.boxes {
@@ -134,28 +149,44 @@ fn read_figures(args: &Args) -> Option<FigureSet> {
     args.figures.then(read)
 }
 
-/// Content, Szenario, Modelle und Simulation laden und bis `start` vorspulen.
-fn load_with(
-    args: &Args,
-    start: SimTime,
-    models: impl FnOnce(&Registry) -> ModelSet,
-) -> Result<(Content, SimWorld, ScenarioDef, ModelSet), String> {
-    let dir = content_dir(args);
-    let mut registry = Registry::load_dir(&dir)
-        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
+/// Szenario nach `--scenario`, sonst `mini` mit Seed 1. Sein Feld `player` sagt danach, ob
+/// es einen Spieler gibt; so steht es auch im Kopf einer Aufnahme.
+fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
     let mut scenario = match &args.scenario {
         Some(path) => ScenarioDef::load(path)
             .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
+    match args.player {
+        // Eine Serie mit Spieler kann ein Szenario haben, das ihn schon beschreibt.
+        PlayerChoice::Game => {
+            scenario.player.get_or_insert_with(PlayerStartDef::default);
+        }
+        PlayerChoice::Scenario => {}
+        PlayerChoice::None => {
+            if scenario.player.take().is_some() {
+                eprintln!("Den Spieler des Szenarios gibt es in diesem Lauf nicht");
+            }
+        }
+    }
+    Ok(scenario)
+}
+
+type Built = Result<(Content, SimWorld, ScenarioDef, ModelSet), String>;
+
+/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor.
+fn build(
+    args: &Args,
+    scenario: ScenarioDef,
+    start: SimTime,
+    models: impl FnOnce(&Registry) -> ModelSet,
+) -> Built {
+    let dir = content_dir(args);
+    let mut registry = Registry::load_dir(&dir)
+        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
     scenario
         .apply(&mut registry)
         .map_err(|e| format!("Szenario-Fehler: {e}"))?;
-    // Die Ansicht kennt den Spieler-Agenten noch nicht (Notiz 0050). Er darf
-    // dann auch nicht im Kopf einer Aufnahme stehen.
-    if scenario.player.take().is_some() {
-        eprintln!("Den Spieler des Szenarios wendet die Ansicht nicht an");
-    }
     let district = scenario.district.clone();
     let missing = || format!("Viertel `{district}` fehlt im Content");
     let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
@@ -163,6 +194,11 @@ fn load_with(
     for d in scenario.districts() {
         sim.populate_district(&registry, &d)
             .map_err(|e| format!("Viertel `{d}`: {e}"))?;
+    }
+    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
+    if let Some(player) = &scenario.player {
+        sim.spawn_player(&registry, &district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
     }
     // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
     // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
@@ -230,6 +266,30 @@ fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), Stri
     }
 }
 
+/// Eine Zeile `wahl` oder `abbruch` als Intent.
+fn act_of(line: &ActLine, district: &str) -> Act {
+    let (pose, intent) = match &line.what {
+        ActSpec::Choose {
+            from,
+            object,
+            interaction,
+        } => {
+            let choice = Intent::ChooseInteraction {
+                object: object_id(district, object),
+                interaction: interaction.clone(),
+            };
+            (Some(capture::view_pose(from)), choice)
+        }
+        ActSpec::Abort => (None, Intent::AbortInteraction),
+    };
+    Act {
+        line: line.line,
+        at: line.at,
+        pose,
+        intent,
+    }
+}
+
 /// Fokus der ersten Ansicht: am Auge des Spielers oder dort, wohin der
 /// Beobachter sieht.
 fn first_focus(
@@ -239,7 +299,7 @@ fn first_focus(
     layout: &SceneLayout,
 ) -> Option<focus::FocusWish> {
     let point = if args.first_person {
-        player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+        player::start_point(args.player).0 + Vec3::Y * player::EYE_HEIGHT
     } else {
         focus::observer_point(&cam.transform(), args.floor, followed, layout)
     };
@@ -281,6 +341,16 @@ fn main() -> ExitCode {
         }
         None => None,
     };
+    let args = args::for_series(args, series.as_ref().is_some_and(|s| s.player));
+    // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
+    let scenario = match read_scenario(&args) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let args = args::start_of(&args, scenario.player.is_some());
     // Eine Serie spult selbst vor; mit Bewohnern in LOD 0 schon hier bis zur
     // ersten Aufnahme, denn dann werden sie gehoben. Sonst bis zum Start.
     let start = match &series {
@@ -289,7 +359,7 @@ fn main() -> ExitCode {
         None => measure::run::load_time(&args),
     };
     let (content, mut sim, scenario, models) =
-        match load_with(&args, start, |r| read_models(&args, r)) {
+        match build(&args, scenario, start, |r| read_models(&args, r)) {
             Ok(x) => x,
             Err(e) => {
                 eprintln!("{e}");
@@ -344,6 +414,7 @@ fn main() -> ExitCode {
             cam: ShotCam::Keep,
             floor: None,
             path: path.clone(),
+            acts: Vec::new(),
         }]),
         (None, Some(series)) => {
             let mut list = Vec::new();
@@ -364,6 +435,11 @@ fn main() -> ExitCode {
                     cam,
                     floor: Some(l.floor),
                     path: l.path.clone(),
+                    acts: l
+                        .acts
+                        .iter()
+                        .map(|a| act_of(a, &content.district))
+                        .collect(),
                 });
             }
             Some(list)
@@ -468,6 +544,7 @@ fn main() -> ExitCode {
             min_frames: args.frames,
             started: std::time::Instant::now(),
             covers: args.covers,
+            player: series.as_ref().is_some_and(|s| s.player),
         }));
     }
     if let Some(recorder) = recorder {
@@ -477,6 +554,7 @@ fn main() -> ExitCode {
         app.add_plugins(plugin);
     }
     let light = series.as_ref().and_then(|s| s.light);
+    let plays = args.player != PlayerChoice::None;
     app.insert_resource(daylight::LightMode::at_start(args.light, light))
         .insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
@@ -489,7 +567,7 @@ fn main() -> ExitCode {
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(Sim(sim))
         .insert_resource(models)
-        .insert_resource(locks::Locks::new(args.locks, &content))
+        .insert_resource(locks::Locks::new(plays))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
@@ -510,6 +588,7 @@ fn main() -> ExitCode {
             locks::LocksPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
+                at: player::start_point(args.player),
             },
         ))
         .insert_resource(Start { args, cam })
@@ -536,8 +615,12 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Nur bei Bedarf: Schon das leerlaufende Plugin änderte einzelne Pixel an
-    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
+    // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
+    if plays {
+        app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
+            .add_systems(Startup, act_hud::spawn.after(aim::spawn));
+    }
     if let Some(figures) = figures {
         app.insert_resource(figures)
             .add_plugins(figures::show::FiguresPlugin);
@@ -637,13 +720,16 @@ fn setup(
     ));
     if start.args.headless {
         let image = Image::new_target_texture(
-            start.args.width,
-            start.args.height,
+            start.args.width * start.args.density,
+            start.args.height * start.args.density,
             TextureFormat::Rgba8UnormSrgb,
             None,
         );
-        let handle = images.add(image);
-        cam.insert(RenderTarget::Image(handle.clone().into()));
-        commands.insert_resource(OffscreenTarget(handle));
+        let target = RenderTarget::Image(ImageRenderTarget {
+            handle: images.add(image),
+            scale_factor: start.args.density as f32,
+        });
+        cam.insert(target.clone());
+        commands.insert_resource(OffscreenTarget(target));
     }
 }

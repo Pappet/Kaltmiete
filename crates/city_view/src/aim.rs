@@ -6,18 +6,21 @@
 //! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
 //! Tür (`locks`) steht „Abgeschlossen“.
 //!
-//! Unter dem Fadenkreuz stehen dann der Name und **alle** Interaktionen des
-//! Objekttyps, grau und mit „ab M4“: Ohne Spieler-Agenten lässt sich noch keine
-//! ausführen, und nach Bedingungen filtert erst die Simulation.
+//! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
+//! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
 //!
-//! Im Beobachter und in Aufnahmen ist beides aus. Bei Pause und Zeitraffer steht
-//! der Spieler, der Hinweis folgt trotzdem dem Blick.
+//! Im Beobachter und in Aufnahmen ohne Spieler ist beides aus. Bei Pause und Zeitraffer steht
+//! der Spieler, der Hinweis folgt trotzdem dem Blick. Während der Spieler etwas tut,
+//! ruht der Hinweis.
 
 use bevy::prelude::*;
 use city_content::Registry;
+use city_core::{ObjectId, PlaceId};
 use city_graybox::{Furnishing, FurnitureBox};
 use city_physics::prelude::*;
+use city_sim::object_id;
 
+use crate::act::Doing;
 use crate::bridge::{Clockwork, Content};
 use crate::camera::FlyCam;
 use crate::colliders::{ColliderLevel, Layer};
@@ -31,11 +34,8 @@ use crate::player::ViewMode;
 /// Reichweite des Strahls ab dem Auge (Meter, Projektplan).
 pub const REACH: f32 = 2.0;
 
-/// Hinweis an einer gesperrten Tür. Den Grund nennt er in M3 nicht.
+/// Hinweis an einer gesperrten Tür, ohne Grund (Notiz 0043).
 pub const LOCKED: &str = "Abgeschlossen";
-
-/// Warum die Interaktionen grau sind.
-const NOT_YET: &str = "ab M4";
 
 /// Was im Fadenkreuz liegt.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -48,15 +48,22 @@ pub enum Aim {
     Locked(usize),
 }
 
+/// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht. Nur mit
+/// Spieler (`act`).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AimedObject(pub Option<Aimed>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aimed {
+    pub object: ObjectId,
+    pub place: PlaceId,
+}
+
 #[derive(Component)]
 pub struct Crosshair;
 
 #[derive(Component)]
 pub struct AimHint;
-
-/// Graue Zeilen unter dem Namen.
-#[derive(Component)]
-pub struct AimHintLines;
 
 pub struct AimPlugin;
 
@@ -109,15 +116,15 @@ fn target<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn aim(
+pub fn aim(
     mode: Res<ViewMode>,
     query: SpatialQuery,
     bodies: Query<&ColliderLevel>,
     faces: Query<&LockFace>,
     occluders: Res<Occluders>,
-    furniture: Res<Furniture>,
+    (furniture, content): (Res<Furniture>, Res<Content>),
     cam: Single<&Transform, With<FlyCam>>,
-    mut aim: ResMut<Aim>,
+    (mut aim, aimed): (ResMut<Aim>, Option<ResMut<AimedObject>>),
 ) {
     let found = (*mode == ViewMode::FirstPerson)
         .then(|| {
@@ -125,6 +132,15 @@ fn aim(
             target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir)
         })
         .flatten();
+    if let Some(mut aimed) = aimed {
+        aimed.set_if_neq(AimedObject(match found {
+            Some(Target::Object(b)) => Some(Aimed {
+                object: object_id(&content.district, &b.object),
+                place: b.place,
+            }),
+            _ => None,
+        }));
+    }
     aim.set_if_neq(match found {
         Some(Target::Object(b)) => Aim::Object(b.object_type.clone()),
         Some(Target::Locked(portal)) => Aim::Locked(portal),
@@ -132,28 +148,13 @@ fn aim(
     });
 }
 
-/// Hinweis zu einem Objekttyp: sein Name, je Interaktion eine Zeile, gleiche
-/// Namen nur einmal, und warum sie grau sind.
-pub fn hint_lines(registry: &Registry, object_type: &str) -> Vec<String> {
-    let Some(object) = registry.objects.get(object_type) else {
-        return vec![object_type.to_owned()];
-    };
-    let mut lines = vec![object.name.clone()];
-    for id in &object.interactions {
-        let name = registry.interactions.get(id).map_or(id, |i| &i.name);
-        if !lines[1..].contains(name) {
-            lines.push(name.clone());
-        }
-    }
-    if lines.len() > 1 {
-        lines.push(NOT_YET.to_owned());
-    }
-    lines
+/// Name eines Objekttyps.
+fn object_name<'a>(registry: &'a Registry, object_type: &'a str) -> &'a str {
+    let object = registry.objects.get(object_type);
+    object.map_or(object_type, |o| &o.name)
 }
 
 const NAME_SIZE: f32 = 16.0;
-const LINE_SIZE: f32 = 13.0;
-const LINE_COLOR: Color = Color::srgb(0.72, 0.72, 0.72);
 const DOT_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.55);
 const DOT_HIT: Color = Color::WHITE;
 const DOT_EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
@@ -161,14 +162,15 @@ const DOT_EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
 const DOT_SIZE: f32 = 8.0;
 
 /// Startup (nach `hud::spawn`): Punkt in der Bildmitte und Hinweis darunter,
-/// beide verborgen. Aufnahmen bekommen keine.
+/// beide verborgen. Aufnahmen bekommen sie nur mit Spieler.
 pub fn spawn(
     mut commands: Commands,
     root: Res<HudRoot>,
     labels: Res<Labels>,
     clock: Res<Clockwork>,
+    doing: Option<Res<Doing>>,
 ) {
-    if clock.held {
+    if clock.held && doing.is_none() {
         return;
     }
     let row = |top: Val, margin: f32| Node {
@@ -177,11 +179,6 @@ pub fn spawn(
         top,
         margin: UiRect::top(px(margin)),
         justify_content: JustifyContent::Center,
-        ..default()
-    };
-    let font = |size: f32| TextFont {
-        font: labels.font.clone().into(),
-        font_size: FontSize::Px(size),
         ..default()
     };
     commands
@@ -204,7 +201,11 @@ pub fn spawn(
         .with_child((
             AimHint,
             Text::new(""),
-            font(NAME_SIZE),
+            TextFont {
+                font: labels.font.clone().into(),
+                font_size: FontSize::Px(NAME_SIZE),
+                ..default()
+            },
             TextColor(Color::WHITE),
             TextLayout::justify(Justify::Center),
             Node {
@@ -213,16 +214,10 @@ pub fn spawn(
             },
             BackgroundColor(crate::hud::TEXT_BACKGROUND),
             Visibility::Hidden,
-            children![(
-                AimHintLines,
-                TextSpan::new(""),
-                font(LINE_SIZE),
-                TextColor(LINE_COLOR),
-            )],
         ));
 }
 
-fn shown(on: bool) -> Visibility {
+pub fn shown(on: bool) -> Visibility {
     if on {
         Visibility::Inherited
     } else {
@@ -247,26 +242,27 @@ fn show_crosshair(
 
 fn show_hint(
     aim: Res<Aim>,
+    doing: Option<Res<Doing>>,
     content: Res<Content>,
     mut hints: Query<(&mut Text, &mut Visibility), With<AimHint>>,
-    mut lines: Query<&mut TextSpan, With<AimHintLines>>,
 ) {
-    if !aim.is_changed() {
-        return;
-    }
-    let text = match &*aim {
-        Aim::Nothing => Vec::new(),
-        Aim::Object(object_type) => hint_lines(&content.registry, object_type),
-        Aim::Locked(_) => vec![LOCKED.to_owned()],
-    };
+    let busy = doing.is_some_and(|d| d.busy());
     for (mut name, mut vis) in &mut hints {
-        if !text.is_empty() {
-            name.0.clone_from(&text[0]);
-            for mut span in &mut lines {
-                span.0 = text[1..].iter().map(|line| format!("\n{line}")).collect();
+        if aim.is_changed() {
+            match &*aim {
+                Aim::Nothing => {}
+                Aim::Object(object_type) => {
+                    object_name(&content.registry, object_type).clone_into(&mut name.0);
+                }
+                Aim::Locked(_) => LOCKED.clone_into(&mut name.0),
             }
         }
-        vis.set_if_neq(shown(*aim != Aim::Nothing));
+        let on = match &*aim {
+            Aim::Nothing => false,
+            Aim::Object(_) => !busy,
+            Aim::Locked(_) => true,
+        };
+        vis.set_if_neq(shown(on));
     }
 }
 
@@ -274,11 +270,10 @@ fn show_hint(
 mod tests {
     use super::*;
     use crate::camera::CamPoint;
-    use crate::doors::tests::drawn_app;
+    use crate::doors::tests::{drawn_app, player_app};
     use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
-    use crate::locks::Locks;
-    use crate::locks::tests::{beside, door};
+    use crate::locks::tests::{beside, door, set_active};
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::player::{EYE_HEIGHT, Player};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
@@ -492,26 +487,20 @@ mod tests {
         assert!(beside > 20, "nur {beside} Möbel dicht an der Wand");
     }
 
-    /// Name, dann jede Interaktion einmal, dann der Grund.
+    /// Der Hinweis nennt jedes Möbel beim Namen. Die Zeilen darunter prüft `act_hud`.
     #[test]
-    fn hinweis_nennt_alles_einmal() {
+    fn hinweis_nennt_das_moebel() {
         let registry = registry();
-        let lines = |object_type| hint_lines(&registry, object_type).join(" / ");
-        assert_eq!(lines("bed"), "Bett / Schlafen / Bett reparieren / ab M4");
-        assert_eq!(
-            lines("stove"),
-            "Herd / Kochen und essen / Kalt essen / Herd reparieren / ab M4"
-        );
-        assert_eq!(
-            lines("bakery_counter"),
-            "Bäckerei-Theke / Bedienen an der Theke / Übergabe an der Theke / \
-             Bezahlen an der Kasse / ab M4"
-        );
-        // Ohne Interaktion gibt es nichts zu begründen.
-        assert_eq!(lines("queue"), "Warteschlange");
-        // Höchstens sechs Zeilen passen zwischen Fadenkreuz und Pausenhinweis.
-        for id in registry.objects.keys() {
-            assert!(hint_lines(&registry, id).len() <= 6, "{id}");
+        for (id, name) in [
+            ("bed", "Bett"),
+            ("stove", "Herd"),
+            ("bakery_counter", "Bäckerei-Theke"),
+            ("queue", "Warteschlange"),
+        ] {
+            assert_eq!(object_name(&registry, id), name);
+        }
+        for (id, object) in &registry.objects {
+            assert_eq!(object_name(&registry, id), object.name);
         }
     }
 
@@ -529,13 +518,11 @@ mod tests {
         let (hint, name) = hints.single(world).unwrap();
         assert_eq!(*hint, shown(aim != Aim::Nothing), "Hinweis");
         if aim != Aim::Nothing {
-            let name = name.0.clone();
-            let mut spans = world.query_filtered::<&TextSpan, With<AimHintLines>>();
-            let text = name + &spans.single(world).unwrap().0;
+            let text = name.0.clone();
             let registry = &world.resource::<Content>().registry;
             let want = match &aim {
-                Aim::Object(object_type) => hint_lines(registry, object_type).join("\n"),
-                _ => "Abgeschlossen".to_owned(),
+                Aim::Object(object_type) => object_name(registry, object_type),
+                _ => "Abgeschlossen",
             };
             assert_eq!(text, want);
         }
@@ -596,9 +583,7 @@ mod tests {
     /// einem Möbel bleibt keine Zeile stehen.
     #[test]
     fn gesperrte_tuer_meldet_sich() {
-        let mut app = drawn_app();
-        let locks = Locks::new(true, app.world().resource());
-        app.insert_resource(locks);
+        let mut app = player_app();
         let o = door(&app, "a_stairs_0", "a_flat_1_living");
         let furn = app.world().resource::<Furniture>().0.clone();
         let bed = furn.boxes.iter().find(|b| b.object == "a_flat_2_bed");
@@ -647,13 +632,15 @@ mod tests {
         let beside_bed = bed.with_y(0.0) + Vec3::X * 0.9;
         assert_eq!(look(&mut app, beside_bed, bed), Aim::Object("bed".into()));
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, false);
+        frames(&mut app, 2);
         assert_eq!(
             look(&mut app, hall(1.2), goal(0.0, 1.0)),
             Aim::Nothing,
             "ohne Sperre"
         );
-        tap(&mut app, KeyCode::KeyK);
+        set_active(&mut app, true);
+        frames(&mut app, 2);
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
         // Von innen ist sie frei.
         assert_eq!(

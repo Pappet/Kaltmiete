@@ -1,14 +1,15 @@
 //! Mietverträge (Umsetzungsplan 2.9, Issue #55; Projektplan „Mietverträge“
 //! und „Mahnwesen und Zahlungsunfähigkeit von Mietern“).
 //!
-//! Jeder NPC-Haushalt in einem Gebäude mit Eigentümerkonto hat einen Vertrag
+//! Jeder Haushalt in einem Gebäude mit Eigentümerkonto hat einen Vertrag
 //! ([`Contract`]) mit eigenem Kautionskonto ([`AccountId::RentDeposit`]).
-//! Keinen Vertrag haben die Spielerwohnung, leere Wohnungen, Läden und
-//! Gebäude der Stadt. Ein Haushalt ohne Vertrag zahlt keine Miete.
+//! Keinen Vertrag haben leere Wohnungen (auch die Spielerwohnung ohne Spieler),
+//! Läden und Gebäude der Stadt. Ein Haushalt ohne Vertrag zahlt keine Miete.
 //!
 //! Angelegt wird ein Vertrag in zwei Schritten: [`contract_terms`] rechnet die
 //! Bedingungen aus dem Content, [`open_contract`] prüft und legt an. Beim
-//! Bevölkern ruft `SimWorld::populate_district` beide auf.
+//! Bevölkern ruft `SimWorld::populate_district` beide auf, für den Spieler
+//! `SimWorld::spawn_player`.
 //!
 //! Gezahlt wird in [`rent_tick`], montags 08:00 nach den Löhnen: der Mieter
 //! zahlt die Bruttomiete an den Eigentümer, aber nur, was ihm über den
@@ -1073,6 +1074,15 @@ pub(crate) fn check_terms_free(world: &World, terms: &ContractTerms) -> Result<(
     Ok(())
 }
 
+/// Der Teil der Prüfung aus [`open_contract`] zum Vermieterkonto.
+pub(crate) fn check_landlord(world: &World, terms: &ContractTerms) -> Result<(), ContractError> {
+    let landlord = &terms.landlord;
+    match world.resource::<Ledger>().get(landlord) {
+        Some(_) => Ok(()),
+        None => Err(ContractError::UnknownLandlord(landlord.clone())),
+    }
+}
+
 /// Vertrag für einen Haushalt anlegen: Kautionskonto mit der Kaution als
 /// Startguthaben, Vertrag, Indizes. Prüft zuerst alles; bei einem Fehler bleibt
 /// die Welt unverändert. Der Haushalt und das Vermieterkonto müssen schon
@@ -1094,9 +1104,7 @@ pub(crate) fn open_contract(
     if let Some(&contract) = world.resource::<Contracts>().by_tenant.get(&tenant) {
         return Err(ContractError::TenantHasContract { tenant, contract });
     }
-    if world.resource::<Ledger>().get(&terms.landlord).is_none() {
-        return Err(ContractError::UnknownLandlord(terms.landlord));
-    }
+    check_landlord(world, &terms)?;
     let id = terms.id;
     world
         .resource_mut::<Ledger>()

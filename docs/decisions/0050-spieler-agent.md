@@ -207,11 +207,11 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 
 ### Andockstellen
 
-4.1 ist erst fertig, wenn Miete und Status-Effekte angedockt sind.
+4.1 ist erst fertig, wenn Miete und Status-Effekte angedockt sind (beides erledigt, siehe
+Nachtrag).
 
 - **#55 Miete:** `spawn_player` legt Haushalt und Konto an. Der Vertrag entsteht
-  gleich danach mit derselben Funktion wie für andere Haushalte. Die Stelle ist
-  im Code markiert.
+  gleich danach mit derselben Funktion wie für andere Haushalte.
 - **#57 Status-Effekte:** Der Spieler entsteht über `spawn_agent` und bekommt
   dieselben Komponenten wie alle.
 - **4.5 Autopilot:** Er hebt die Ausnahmen für `PlayerControlled` auf, statt eine
@@ -225,15 +225,13 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 2. **Interaktionen:** starten, abbrechen, Antwort, `PlayerAuto`, Kochen mit Zutat.
 3. **Einkaufen:** Ware nehmen, anstehen, bezahlen, zurückgeben.
 4. **Ansicht:** Spieler anlegen, eigene Kapsel ausblenden, Sperren fest an mit dem
-   Zugang des Agenten, Fadenkreuz mit Gründen. Bis dahin lässt `city_view` das
-   Feld `player` weg und meldet das.
+   Zugang des Agenten, Fadenkreuz mit Gründen (siehe die Nachträge unten).
 
 ## Vorläufig, Fragen an Peter
 
-1. **Womit fängt der Spieler an?** Vorläufig 250 € und 6 Portionen im
-   Kühlschrank, genug für knapp drei Tage. Der Plan nennt „etwa eine Wochenmiete
-   und Lebensmittel für einige Tage“; die Miete steht mit #55 fest. Empfehlung:
-   dann nachstellen.
+1. **Womit fängt der Spieler an?** Vorläufig 250 €, zwei Wochenmieten. Der Plan nennt
+   „etwa eine Wochenmiete und Lebensmittel für einige Tage“. Empfehlung: so lassen. Zum
+   Vorrat siehe Frage 12.
 2. **Bekommt er Sozialleistung?** Vorläufig den Grundbedarf wie jeder Haushalt
    ohne Einkommen (150 € je Woche, ab Tag 7). Empfehlung: so lassen, aber **ohne
    den Wohnkostenanteil aus #55**. Sonst zahlt die Stadt seine Miete, und
@@ -259,6 +257,145 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 11. **Verliert er mit dem Platz in der Schlange auch die Ware?** Vorläufig ja, wie
     ein Bewohner bei jedem Abbruch. Empfehlung: so lassen, solange Umsehen als Tun
     zählt.
+
+## Nachtrag: Mietvertrag und Schnittstelle für die Ansicht (2026-12-27)
+
+Die Andockstellen für #55 und #57 sind erledigt, und die Simulation nennt der Ansicht
+alles, was sie vom Spieler anzeigt. Die Ansicht selbst steht in den nächsten Nachträgen.
+
+### Mietvertrag
+
+- `spawn_player` schließt den Vertrag über die Bruchbude mit derselben Funktion wie für
+  alle: 106,50 € kalt und 17,75 € Nebenkosten je Woche, die Kaution liegt von Anfang an
+  auf dem Kautionskonto.
+  Alle Prüfungen laufen vor der ersten Änderung. Fehlt der Vermieter, oder ist die Wohnung
+  vermietet, entsteht kein Spieler.
+- **Sozialleistung ohne Wohnkostenanteil** (Frage 2): 150 € kommen montags, 124,25 €
+  gehen, es bleiben 25,75 €.
+- **Abgebucht wird nur, was über dem Grundbedarf von 150 € liegt**, wie bei den Bewohnern.
+  Von den 250 € zum Start darf er bis zum ersten Zahltag (Tag 7, 08:00) also höchstens
+  125,75 € ausgeben, sonst gerät er in Rückstand.
+- Rückstand, Mahnung, Kündigung und Räumung gelten für ihn wie für alle. Nach der Räumung
+  gibt es ihn nicht mehr, das Viertel läuft weiter. Untätig kommt es nicht dazu: Selbst ohne
+  Startgeld ist jede Miete spätestens am nächsten Zahltag bezahlt, und der Rückstand sinkt
+  von 124,25 € je Woche um 25,75 € (am sechsten Zahltag ist er weg).
+- **Die KI kündigt nicht für ihn.** Sein Vertrag wird nicht bewertet und hat keinen Wert
+  für Zufriedenheit; der Monitor sagt das. Ohne diese Ausnahme zöge er bei kaputter Heizung
+  an Tag 11 die Kündigung.
+- Die Erwartung `RentOnTime` lässt seinen Vertrag aus. Geldströme und Buchungen im Report
+  enthalten ihn, sonst ginge die Erhaltung nicht auf.
+
+### Content
+
+- Startvorrat **3 statt 6** Portionen.
+- `tram.board` ist nur für Bewohner: Beim Spieler hätte das Einsteigen keine Wirkung.
+
+### Schnittstelle
+
+Alles liest nur und ist ohne Spieler leer (`city_sim::player`):
+
+| Aufruf | Inhalt |
+| --- | --- |
+| `player_access` | Zugang des Agenten mit Uhrzeit, für die Sperren |
+| `player_task` | Objekt, Interaktion und Phase: läuft (Beginn, Ende), wartet auf Mitakteure (bis), steht an (wie viele vor ihm, wann der Platz verfällt) |
+| `player_funds`, `player_needs` | Kasse; Bedürfnisse zur aktuellen Zeit |
+| `player_carried` | Ware, Menge, bezahlt oder nicht |
+| `PlayerOption::staff_only` | nur Personal darf das (Theke bedienen), gleich welcher Grund gerade sperrt |
+
+`access::visitor_access` ist der Zugang ohne Wohnung, für die Zeit nach einer Räumung.
+Der Bruchbude fehlt nach der Regel der Notunterkunft nichts, solange ihre Möbel heil sind:
+Seine Türen sind dieselben wie vorher in Notiz 0043.
+
+### Vorläufig, Fragen an Peter
+
+12. **Drei Portionen zum Start?** Vorher waren es 6, knapp drei Tage. Drei reichen gut
+    einen Tag, das ist weniger als die „Lebensmittel für einige Tage“ im Projektplan.
+    Empfehlung: bei 3 bleiben und den Plan anpassen, dann muss er am zweiten Tag einkaufen.
+13. **Kündigt die KI nie für den Spieler?** Vorläufig nie, er hat keinen
+    Zufriedenheitswert. Empfehlung: so lassen.
+14. **Darf er in die Tram steigen?** Vorläufig nein, sie brächte ihn nirgends hin.
+    Empfehlung: erst mit einem Ziel.
+
+## Nachtrag: Der Spieler in der Ansicht (2026-12-27)
+
+- **Start:** `city_view` ohne Optionen ist das Spiel: Montag 07:00, 1×, zu Fuß in der
+  Bruchbude. `--beobachter` zeigt das Viertel wie bisher, ohne Spieler. Ein Szenario
+  entscheidet mit seinem Feld `player`. Die Tabelle steht in `docs/compat.md`.
+- **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
+  `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
+  einer Aufnahme beim Nachspielen denselben Lauf.
+- **Messungen und Aufnahmen laufen ohne Spieler**, außer Serien mit der Zeile `spieler`
+  (letzter Nachtrag). Er ändert Geld, Ware und Item-IDs und
+  damit womöglich, wer wann wo ist. Bildraten und Bilder wären nicht mehr mit den alten
+  vergleichbar.
+- **Kein eigener Körper:** `CurrentScene` lässt ihn weg, auch im Beobachter. `city_scene`
+  zeigte ihn am Platz seines Raums statt dort, wo er steht.
+- **Türen:** mit Spieler immer nach seinem Zugang (Notiz 0043).
+- **Beobachter:** `Tab` lässt ihn stehen, seine letzte Pose gilt weiter.
+
+### Vorläufig, Fragen an Peter
+
+15. **Beginnt das Programm ohne Optionen mit dem Spiel?** Vorläufig ja, das alte Verhalten
+    hat `--beobachter`. Empfehlung: so lassen.
+16. **Wie ist der erste Morgen?** Vorläufig laufen die Bedürfnisse seit 0 Uhr, er beginnt
+    also durstig. Empfehlung: so lassen, dann gibt es gleich etwas zu tun. Für einen
+    ausgeruhten Start brauchte das Szenario eigene Startwerte.
+17. **Bleibt der eigene Körper im Beobachter unsichtbar?** Vorläufig ja. Empfehlung: so
+    lassen, bis es eine Figur für ihn gibt.
+18. **Laufen Messung und bestehende Aufnahmeserien ohne Spieler?** Vorläufig ja.
+    Empfehlung: so lassen.
+
+## Nachtrag: Handeln in der Ansicht (2026-12-27)
+
+- **Die Ansicht entscheidet nichts.** Angebot und Grund kommen aus `player_options`, der
+  laufende Stand aus `player_task`, Meldungen aus `drain_player_events`. Wahl und Abbruch
+  gehen als Intents über die eine Sendestelle des Takts und stehen in jeder Aufnahme.
+- **Vor jeder Wahl geht seine Pose für denselben Tick hinaus**, bei jedem Tempo. Im
+  Zeitraffer sendet der Takt sonst keine, und wer beim Umschalten noch in den nächsten Raum
+  rollt, bekäme dort „nicht in diesem Raum“. Das Angebot zeigt diesen Grund deshalb nur
+  bei 1×.
+- **Ein Bild mit Wahl oder Abbruch rechnet im Zeitraffer genau einen Tick.** Bei „Max“
+  verfiele der Platz in der Schlange sonst im selben Bild.
+- **Er steht ab dem Tastendruck**, genau dort, wo das letzte Bild ihn zeigte, nicht erst
+  nach der Antwort. Sonst rutschte er rennend bis 0,6 m weiter und bräche an einer
+  Türschwelle ab, was er eben begonnen hat. Dasselbe gilt, wenn er in der Schlange im Gehen
+  drankommt.
+- **Eine Wahl zur Zeit:** Bis zur ersten Antwort und während etwas läuft, sendet `E` nichts.
+  In der Pause verfallen Wünsche, statt später überraschend zu wirken.
+- **Räumung:** Die Ansicht meldet sie einmal und läuft weiter; mehr bringt Issue #171.
+- **Ohne Spieler** gibt es weder diese Tasten noch die Anzeige. Bilder und Messungen bleiben
+  dadurch vergleichbar.
+
+### Vorläufig, Fragen an Peter
+
+19. **Passen die Tasten `E` beginnen, `Q` nächste Zeile, `F` abbrechen?** Alle drei liegen
+    neben WASD und waren zu Fuß frei. Empfehlung: so lassen.
+20. **Geht der Takt beim Anstehen von selbst auf 1×?** Vorläufig ja, einmal je Anstehen und
+    nur zu Fuß; ein danach gewähltes Tempo gilt. Empfehlung: so lassen, sonst verfiele der
+    Platz bei 5× nach 6 Sekunden.
+21. **Darf er in der Schlange herumgehen?** Vorläufig ja, im ganzen Laden, sein Platz
+    bleibt. Empfehlung: so lassen.
+22. **Bleiben Zeilen verborgen, die nur Personal darf?** Vorläufig ja. Empfehlung: so
+    lassen, bis er selbst irgendwo arbeitet.
+
+## Nachtrag: Aufnahmeserien mit Spieler (2026-12-27)
+
+- **Eine Serie bekommt den Spieler nur mit der Zeile `spieler`.** Dann kann er mit `wahl`
+  und `abbruch` handeln, und `fp:`-Bilder zeigen Fadenkreuz, Angebot und Fortschritt. Alle
+  anderen Serien bleiben ohne ihn. Die Zeile gilt auch neben `--beobachter`. Das Format
+  steht in `docs/compat.md`.
+- **Derselbe Weg wie im Spiel:** Pose und Handlung gehen als Intents über die Sendestelle
+  des Takts. Lehnt die Simulation eine Wahl ab, endet die Serie mit Zeile und Grund. Ein
+  Bild, das etwas anderes zeigt als gemeint, entsteht so nicht.
+- **Beim Bild steht er dort, wo die Kamera steht.** Für jedes `fp:`-Bild wechselt die
+  Ansicht zu ihm und für andere zurück in den Beobachter. Angebot und Türen folgen damit
+  denselben Regeln wie im Spiel.
+- **Meldungen fehlen in den Bildern.** Sie verschwinden nach Echtzeit, und die steht
+  während einer Serie nicht fest.
+- **`--dichte 2`** zeichnet ohne Fenster alles doppelt so fein, auch Schrift und Anzeige.
+  Die Aufteilung bleibt die der angegebenen Größe.
+- `shots/spieler.txt` zeigt in neun Bildern seinen ersten Morgen: Aufstehen, Kochen,
+  Einkauf in der Bäckerei bis zum Bezahlen.
 
 ## Alternativen
 

@@ -314,11 +314,11 @@ Balance(
     // Abschnitt Spieler (Notiz 0050): Startausstattung. Wirkt nur in Läufen mit
     // Spieler (Szenario-Feld `player`).
     player: (
-        // Etwa eine Wochenmiete und Lebensmittel für einige Tage. Vorläufig,
-        // Frage an Peter: nachstellen, sobald die Miete feststeht.
+        // Zwei Wochenmieten der Bruchbude (124,25 €). Vorläufig, Frage an Peter.
         balance: 25_000,  // 250,00 €
-        // Portionen im Kühlschrank der Spielerwohnung, knapp drei Tage.
-        pantry: 6,
+        // Portionen im Kühlschrank der Spielerwohnung, gut ein Tag: Er soll bald
+        // einkaufen gehen. Vorläufig, Frage an Peter.
+        pantry: 3,
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis

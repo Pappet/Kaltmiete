@@ -4887,3 +4887,42 @@ fn rent_on_time_reports_contract_and_amount() {
         assert_eq!(found, expected);
     }
 }
+
+/// „Miete pünktlich“ gilt für Bewohner: Kann der Spieler nicht zahlen, ist das kein
+/// Verstoß, auch nicht an dem Tag, an dem er mit Rückstand geht. Die Buchungen im
+/// Report enthalten ihn, der Leerstand nicht.
+#[test]
+fn rent_on_time_leaves_the_player_out() {
+    let mut registry = registry_with_early_rent();
+    let mut def = registry.district("mini").unwrap().clone();
+    def.id = "mini_x".into();
+    let units = def.buildings.iter_mut().flat_map(|b| &mut b.units);
+    let flat = units.into_iter().find(|u| u.id == "a_flat_2").unwrap();
+    flat.rent = Some(Money::from_euros(2_000));
+    registry.insert_district(def).unwrap();
+    let contract = city_sim::contract_id("mini_x", "a_flat_2");
+    for leaves in [false, true] {
+        let mut config = config(2, vec![Expectation::RentOnTime]);
+        config.districts = vec!["mini_x".into()];
+        config.player = Some(PlayerStartDef::default());
+        let mut owed = Money::ZERO;
+        let report = run_with_hook(&config, &registry, |sim| {
+            if sim.now() != SimTime::at(0, 12, 0) {
+                return;
+            }
+            owed = sim.contracts().active[&contract].arrears;
+            if leaves {
+                assert!(sim.despawn_agent(sim.player().unwrap()));
+            }
+        })
+        .unwrap();
+        assert!(owed.is_positive());
+        assert_eq!(report.violations, Vec::new());
+        let rent = &report.days[0].rent;
+        assert_eq!((rent.charges, rent.on_time, rent.late), (14, 13, 1));
+        assert_eq!(
+            (rent.vacant, rent.arrears.len()),
+            (1, 14 - usize::from(leaves))
+        );
+    }
+}

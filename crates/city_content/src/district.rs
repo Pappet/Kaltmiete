@@ -547,7 +547,7 @@ pub struct PlaceMeta {
 }
 
 /// Kontext eines Agenten zur Auswertung von Zugangsregeln bei der Wegsuche.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccessContext {
     /// Aktuelle Spielzeit zur Prüfung von Öffnungszeiten (`None` = Öffnungszeiten ignorieren).
     pub time: Option<SimTime>,

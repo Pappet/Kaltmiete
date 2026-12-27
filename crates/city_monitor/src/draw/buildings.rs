@@ -9,7 +9,7 @@ use city_monitor::buildings::{
 };
 use city_monitor::contracts::{
     ContractRow, SatisfactionState, Tenancy, dunning_label, end_label, low_days_text,
-    moves_out_text, notice_text, part_rows, satisfaction_text,
+    moves_out_text, notice_text, part_rows, satisfaction_note, satisfaction_text,
 };
 use city_monitor::views::day_clock;
 use city_tools_common::{Column, Table, card, section_label, status_pill, tokens};
@@ -314,9 +314,12 @@ fn show_tenancy(
     }
     ui.horizontal_wrapped(|ui| terms(ui, contract));
     ui.add_space(4.0);
+    if let Some(note) = satisfaction_note(&tenancy.satisfaction) {
+        empty(ui, note);
+    }
     match &tenancy.satisfaction {
         SatisfactionState::Ended => return former_tenants(ui, contract),
-        SatisfactionState::Pending => empty(ui, "Zufriedenheit: ab der ersten Bewertung am Morgen"),
+        SatisfactionState::Pending | SatisfactionState::NotRated => {}
         SatisfactionState::Rated {
             value_milli,
             low_days,
