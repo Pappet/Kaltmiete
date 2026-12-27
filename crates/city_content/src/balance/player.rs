@@ -1,11 +1,12 @@
-//! Abschnitt „Spieler“ des Balancing-Profils: Startausstattung (Notiz 0050).
+//! Abschnitt „Spieler“ des Balancing-Profils: Startausstattung (Notiz 0050) und
+//! Größe des Postfachs.
 
 use super::{MAX_START_BALANCE, check_range};
 use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 
-/// Womit der Spieler beginnt. Der Standard im Code ist der ausgelieferte Wert.
+/// Womit der Spieler beginnt und was sein Postfach fasst. Der Standard im Code ist der ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerBalance {
@@ -13,6 +14,8 @@ pub struct PlayerBalance {
     pub balance: Money,
     /// Portionen im Kühlschrank der Wohnung.
     pub pantry: u32,
+    /// Höchstzahl der Nachrichten im Postfach; eine neue verdrängt eine alte.
+    pub mailbox_limit: u32,
 }
 
 impl Default for PlayerBalance {
@@ -20,6 +23,7 @@ impl Default for PlayerBalance {
         Self {
             balance: Money::from_euros(250),
             pantry: 3,
+            mailbox_limit: 50,
         }
     }
 }
@@ -37,6 +41,13 @@ impl PlayerBalance {
             MAX_START_BALANCE,
         );
         check_range(&mut out, "player.pantry", self.pantry, 0, 1_000);
+        check_range(
+            &mut out,
+            "player.mailbox_limit",
+            self.mailbox_limit,
+            1,
+            1_000,
+        );
         out
     }
 
@@ -45,6 +56,7 @@ impl PlayerBalance {
         Self {
             balance: change.balance.unwrap_or(self.balance),
             pantry: change.pantry.unwrap_or(self.pantry),
+            ..self
         }
     }
 }
