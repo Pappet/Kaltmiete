@@ -32,7 +32,7 @@ use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
-use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
+use city_scene::{Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
 
 use crate::args::X1_STEPS;
@@ -99,14 +99,28 @@ impl Default for CurrentScene {
 
 impl CurrentScene {
     /// Szene am aktuellen Tick; `fraction` ist der Anteil des nächsten.
+    ///
+    /// Der Spieler fehlt darin, auch im Beobachter: `city_scene` stellte ihn als
+    /// Bewohner an den Platz seines Raums und nicht dorthin, wo er steht. Ohne ihn hier
+    /// hat er auch keine Figur, kein Schild und hält keine Tür auf.
     pub fn at(sim: &SimWorld, content: &Content, fraction: f64) -> Self {
-        Self(scene(
+        let mut scene = scene(
             sim,
             &content.registry,
             &content.district,
             &content.layout,
             scene_time(sim.now(), fraction),
-        ))
+        );
+        if let Some(player) = sim.player()
+            && let Some(i) = scene.agents.iter().position(|v| v.agent == player)
+        {
+            let gone = scene.agents.remove(i);
+            let n = &mut scene.counters;
+            n.visible -= 1;
+            n.travelling -= usize::from(matches!(gone.state, VisualState::Travelling { .. }));
+            n.full -= usize::from(sim.body(player).is_some());
+        }
+        Self(scene)
     }
 }
 
