@@ -25,10 +25,10 @@ const PROGRESS_BOTTOM: f32 = HINT_BOTTOM + 34.0;
 const NOTE_GAP: f32 = 40.0;
 
 const PICKED: Color = Color::WHITE;
-const FREE: Color = Color::srgb(0.78, 0.78, 0.78);
-/// Gesperrt; die gewählte Zeile ist auch dann heller.
-const BLOCKED: Color = Color::srgb(0.55, 0.55, 0.55);
-const BLOCKED_PICKED: Color = Color::srgb(0.7, 0.7, 0.7);
+const FREE: Color = Color::srgb(0.88, 0.88, 0.88);
+/// Gesperrt, aber auch vor einer hellen Wand lesbar; die gewählte Zeile ist heller.
+const BLOCKED: Color = Color::srgb(0.68, 0.68, 0.68);
+const BLOCKED_PICKED: Color = Color::srgb(0.78, 0.78, 0.78);
 const BAR_BACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 
 /// Zeile des Angebots, von oben gezählt.
