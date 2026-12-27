@@ -13,6 +13,11 @@
 //! - Die Simulation steht (der Takt ist gehalten); für jede Aufnahme spult
 //!   der Ablauf sie mit `run_until(…, true)` bis zum Zeitpunkt vor. Die
 //!   nächste Aufnahme beginnt erst, wenn das Bild zurückgelesen ist.
+//! - In Serien mit Spieler ([`CaptureRequest::player`]) sendet der Ablauf dabei Pose, Wahl
+//!   und Abbruch über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen Augen steht
+//!   der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz, Angebot und
+//!   Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der Simulation liest
+//!   der Ablauf selbst; Meldungen, die nach Echtzeit verblassen, gibt es in Bildern nicht.
 //! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
@@ -31,6 +36,7 @@ use std::{
 };
 
 use bevy::{
+    camera::RenderTarget,
     diagnostic::FrameCount,
     ecs::system::NonSendMarker,
     prelude::*,
@@ -40,14 +46,16 @@ use bevy::{
         view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, Intent, SimTime};
 use city_sim::NavStats;
+use city_sim::player::PlayerEventKind;
 
-use crate::bridge::{BridgeSet, CurrentScene, Sim};
+use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
 use crate::doors::Doors;
 use crate::graybox::ViewCut;
-use crate::player;
+use crate::intent_log::ViewPose;
+use crate::player::{self, Player, ViewMode};
 use crate::shots::FloorSpec;
 
 /// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
@@ -63,9 +71,10 @@ const SKY_TOLERANCE: u8 = 2;
 /// So viele Frames hintereinander darf keine Pipeline warten.
 const READY_FRAMES: u32 = 3;
 
-/// Ziel-Bild des Headless-Modus.
+/// Ziel der Kamera im Headless-Modus. Bevy findet das Ziel einer Aufnahme nur mit
+/// demselben Skalierungsfaktor, das Bild allein genügt nicht.
 #[derive(Resource)]
-pub struct OffscreenTarget(pub Handle<Image>);
+pub struct OffscreenTarget(pub RenderTarget);
 
 /// Kamera einer Aufnahme (Folgekamera schon zum Agenten aufgelöst).
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +109,19 @@ pub struct Shot {
     /// `None` = Schnitt wie gestartet.
     pub floor: Option<FloorSpec>,
     pub path: PathBuf,
+    /// Was der Spieler davor tut, nach Zeit.
+    pub acts: Vec<Act>,
+}
+
+/// Eine Handlung des Spielers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Act {
+    /// Zeile der Serie, für Meldungen.
+    pub line: usize,
+    pub at: SimTime,
+    /// Pose vor einer Wahl.
+    pub pose: Option<ViewPose>,
+    pub intent: Intent,
 }
 
 /// Was aufgenommen wird.
@@ -113,6 +135,8 @@ pub struct CaptureRequest {
     pub started: Instant,
     /// Decken in den Aufnahmen des Beobachters (`--decken`).
     pub covers: bool,
+    /// Serie mit Spieler.
+    pub player: bool,
 }
 
 /// Anteil der Pixel, die nicht die Farbe `sky` haben (±[`SKY_TOLERANCE`] je
@@ -170,6 +194,88 @@ impl Plugin for CapturePlugin {
 fn count_pending_pipelines(cache: Res<PipelineCache>, pending: Res<PendingPipelines>) {
     let n = cache.waiting_pipelines().count() as u32;
     pending.0.store(n, Ordering::Relaxed);
+}
+
+/// Pose aus der Kamera eines Bilds.
+pub fn view_pose(eyes: &CamPoint) -> ViewPose {
+    ViewPose {
+        eye: eyes.pos,
+        yaw_deg: eyes.yaw_deg,
+        pitch_deg: eyes.pitch_deg,
+    }
+}
+
+/// Führt eine Handlung aus und rechnet den Tick, der sie beantwortet.
+fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork) -> Result<(), String> {
+    let fail = |why: String| format!("Zeile {}: {why}", act.line);
+    let sim = &mut sim.0;
+    sim.run_until(act.at, true);
+    sim.drain_player_events();
+    let pose = act.pose.as_ref().map(ViewPose::intent);
+    for intent in pose.into_iter().chain([act.intent.clone()]) {
+        clock
+            .send(sim, act.at, intent)
+            .map_err(|e| fail(format!("nicht gesendet: {e}")))?;
+    }
+    sim.run_until(act.at + 1, true);
+    let events = sim.drain_player_events();
+    // Die erste Antwort zählt: Eine sehr kurze Interaktion könnte schon zu Ende sein.
+    match (&act.intent, events.first().map(|e| &e.kind)) {
+        (Intent::ChooseInteraction { interaction, .. }, Some(PlayerEventKind::Rejected(why))) => {
+            Err(fail(format!("`{interaction}` abgelehnt: {why}")))
+        }
+        (_, None) => Err(fail("ohne Antwort, es war nichts zu tun".into())),
+        _ => {
+            let stand = sim.player_task().map(|t| t.phase);
+            info!(
+                "Zeile {}, {}: {stand:?}",
+                act.line,
+                city_scene::clock_text_seconds(sim.now())
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Alles, was der Spieler bis zu einer Aufnahme tut, und wo er in ihr steht. Seine Pose geht
+/// einen Tick vorher hinaus, damit Raum und Angebot zum Blick passen.
+fn play(
+    shot: &Shot,
+    sim: &mut Sim,
+    clock: &mut Clockwork,
+    mode: &mut ResMut<ViewMode>,
+    player: &mut Player,
+) -> Result<(), String> {
+    for act in &shot.acts {
+        perform(act, sim, clock)?;
+    }
+    let eyes = match &shot.cam {
+        ShotCam::FirstPerson(eyes) => Some(eyes),
+        ShotCam::Keep | ShotCam::Point(_) | ShotCam::Follow { .. } => None,
+    };
+    if let Some(at) = shot.at {
+        if let Some(eyes) = eyes {
+            let before = SimTime::from_ticks(at.ticks().saturating_sub(1));
+            sim.0.run_until(before, true);
+            clock
+                .send(&mut sim.0, before, view_pose(eyes).intent())
+                .map_err(|e| format!("{}: Pose nicht gesendet: {e}", shot.path.display()))?;
+        }
+        sim.0.run_until(at, true);
+    }
+    // Sonst stünde im Bild als Meldung, was Minuten vorher fertig war.
+    sim.0.drain_player_events();
+    let Some(eyes) = eyes else {
+        mode.set_if_neq(ViewMode::Observer);
+        return Ok(());
+    };
+    mode.set_if_neq(ViewMode::FirstPerson);
+    player.place(
+        eyes.pos - Vec3::Y * player::EYE_HEIGHT,
+        eyes.yaw_deg,
+        eyes.pitch_deg,
+    );
+    Ok(())
 }
 
 /// Stellt Zeitpunkt, Kamera und Schnitt einer Aufnahme ein, und wer in ihr vor den
@@ -242,7 +348,8 @@ fn run_shots(
     target: Option<Res<OffscreenTarget>>,
     pending: Res<PendingPipelines>,
     mut state: ResMut<CaptureState>,
-    mut sim: ResMut<Sim>,
+    (mut sim, mut clock): (ResMut<Sim>, ResMut<Clockwork>),
+    (mut mode, mut player): (ResMut<ViewMode>, ResMut<Player>),
     scene: Res<CurrentScene>,
     mut cut: ResMut<ViewCut>,
     mut follow: ResMut<Follow>,
@@ -287,6 +394,13 @@ fn run_shots(
         Some(f) => f,
         None => {
             if frames.0 < request.min_frames {
+                return;
+            }
+            if request.player
+                && let Err(e) = play(shot, &mut sim, &mut clock, &mut mode, &mut player)
+            {
+                error!("Serie abgebrochen, {e}");
+                exit.write(AppExit::error());
                 return;
             }
             prepare(
@@ -340,7 +454,7 @@ fn run_shots(
         state.failed.push(shot.path.clone());
     }
     let screenshot = match target {
-        Some(t) => Screenshot::image(t.0.clone()),
+        Some(t) => Screenshot(t.0.clone()),
         None => Screenshot::primary_window(),
     };
     info!(
@@ -393,10 +507,14 @@ fn run_shots(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::Clockwork;
+    use crate::act::{ActPlugin, Note, Offer};
+    use crate::aim::{Aim, AimPlugin};
     use crate::camera::{CamSpec, parse_cam_spec};
     use crate::doors::{DoorsPlugin, tests::mini as mini_doors};
+    use crate::furniture::Furniture;
+    use crate::locks::{Locks, LocksPlugin, tests::game};
     use crate::player::tests::view_app_with;
+    use crate::shots;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
 
@@ -455,6 +573,7 @@ mod tests {
                 cam,
                 floor: None,
                 path: PathBuf::new(),
+                acts: Vec::new(),
             };
             let set = move |mut sim: ResMut<Sim>,
                             mut cut: ResMut<ViewCut>,
@@ -474,6 +593,114 @@ mod tests {
         }
     }
 
+    /// Stellt die Bilder einer Serie mit Spieler ein wie `run_shots` und gibt je Bild das
+    /// Möbel im Fadenkreuz, die Namen im Angebot und die laufende Interaktion zurück, oder
+    /// warum die Serie endet.
+    fn play_series(text: &str) -> Result<Vec<(String, usize, Option<String>)>, String> {
+        let series = shots::parse(text, std::path::Path::new("")).unwrap();
+        let mut app = view_app_with(60.0, true, false, |app| {
+            let (content, sim, _) = crate::load(&game(), SimTime::ZERO).unwrap();
+            let (_, furn) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
+            app.insert_resource(content)
+                .insert_resource(Sim(sim))
+                .insert_resource(Locks::new(true))
+                .insert_resource(mini_doors())
+                .insert_resource(Furniture(furn))
+                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin));
+        });
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        let mut seen = Vec::new();
+        for line in &series.shots {
+            let cam = match line.cam {
+                CamSpec::FirstPerson(p) => ShotCam::FirstPerson(p),
+                CamSpec::Point(p) => ShotCam::Point(p),
+                CamSpec::Follow { .. } => unreachable!(),
+            };
+            let shot = Shot {
+                at: Some(line.at),
+                cam,
+                floor: None,
+                path: line.path.clone(),
+                acts: line.acts.iter().map(|a| crate::act_of(a, "mini")).collect(),
+            };
+            let viewer = shot.cam.viewer();
+            let set = move |mut sim: ResMut<Sim>,
+                            mut clock: ResMut<Clockwork>,
+                            (mut mode, mut player): (ResMut<ViewMode>, ResMut<Player>),
+                            mut cut: ResMut<ViewCut>,
+                            mut follow: ResMut<Follow>,
+                            mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+                            mut doors: ResMut<Doors>| {
+                play(&shot, &mut sim, &mut clock, &mut mode, &mut player)?;
+                let (cut, follow) = (&mut cut, &mut follow);
+                prepare(&shot, &mut sim, cut, follow, &mut cams, &mut doors, false);
+                Ok::<_, String>(())
+            };
+            app.world_mut().run_system_once(set).unwrap()?;
+            for _ in 0..5 {
+                app.update();
+            }
+            let world = app.world();
+            let sim = &world.resource::<Sim>().0;
+            assert_eq!(sim.now(), line.at);
+            // Die Kamera bleibt, wo das Bild sie haben will, und keine alte Meldung steht da.
+            if let Some(foot) = viewer {
+                let off = world.resource::<Player>().walk.foot.distance(foot);
+                assert!(off < 0.02, "{off} m daneben");
+            }
+            assert_eq!(world.resource::<Note>().text, "");
+            let aim = match world.resource::<Aim>() {
+                Aim::Object(kind) => kind.clone(),
+                other => format!("{other:?}"),
+            };
+            let task = sim.player_task().map(|t| t.interaction);
+            seen.push((aim, world.resource::<Offer>().rows.len(), task));
+        }
+        Ok(seen)
+    }
+
+    /// Eine Serie mit Spieler: Fadenkreuz und Angebot aus seinen Augen, Wahl und Abbruch
+    /// wirken, und im Bild von außen gibt es kein Fadenkreuz.
+    #[test]
+    fn serie_mit_spieler() {
+        let text = "\
+spieler
+1 07:00 fp:19,0,-7.1,-160,-24 alle a.png
+wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+1 07:05 fp:18.5,0,-7,-166,-35 alle b.png
+abbruch 1 07:06
+1 07:06:01 18.5,8,-7,-166,-35 alle c.png
+1 07:07 fp:18.5,0,-7,-166,-35 alle d.png
+";
+        let want = |aim: &str, rows, task: Option<&str>| (aim.into(), rows, task.map(String::from));
+        assert_eq!(
+            play_series(text).unwrap(),
+            [
+                want("fridge", 3, None),
+                want("stove", 1, Some("stove.cook")),
+                want("Nothing", 0, None),
+                want("stove", 1, None),
+            ]
+        );
+    }
+
+    /// Lehnt die Simulation ab, endet die Serie mit Zeile und Grund.
+    #[test]
+    fn abgelehnte_wahl_beendet_die_serie() {
+        let stove = "wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook";
+        let street = "wahl 1 07:03 5,0,1.5,-75,0 a_flat_2_faucet faucet.drink";
+        for (act, want) in [
+            (stove, "Zeile 2: `stove.cook` abgelehnt: "),
+            (street, "Zeile 2: `faucet.drink` abgelehnt: "),
+            ("abbruch 1 07:03", "Zeile 2: ohne Antwort"),
+        ] {
+            let text = format!("spieler\n{act}\n1 07:05 uebersicht alle a.png\n");
+            let e = play_series(&text).unwrap_err();
+            assert!(e.starts_with(want) && e.len() > want.len(), "{e}");
+        }
+    }
+
     /// Der Himmel der Grobprüfung ist der des Bildes: Ein leeres Bild fällt bei Nacht
     /// so auf wie am Tag.
     #[test]
@@ -487,6 +714,7 @@ mod tests {
                 cam: ShotCam::Keep,
                 floor: None,
                 path: path.clone(),
+                acts: Vec::new(),
             };
             let mut app = view_app_with(60.0, false, false, |app| {
                 app.insert_resource(mini_doors())
@@ -496,6 +724,7 @@ mod tests {
                         min_frames: 0,
                         started: Instant::now(),
                         covers: false,
+                        player: false,
                     })
                     .insert_resource(PendingPipelines(Arc::new(AtomicU32::new(0))))
                     .init_resource::<CaptureState>()

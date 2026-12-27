@@ -74,7 +74,7 @@ use std::{
 
 use bevy::{
     app::ScheduleRunnerPlugin,
-    camera::RenderTarget,
+    camera::{ImageRenderTarget, RenderTarget},
     light::DirectionalLightShadowMap,
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
@@ -83,20 +83,21 @@ use bevy::{
     winit::WinitPlugin,
 };
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
-use city_core::SimTime;
+use city_core::{Intent, SimTime};
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
-use city_sim::SimWorld;
+use city_sim::{SimWorld, object_id};
 
 use args::{Args, PlayerChoice};
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
-use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use capture::{Act, CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use figures::FigureSet;
 use measure::run::MeasurePlugin;
 use models::ModelSet;
 use recorder::{Recorder, RecorderPlugin};
+use shots::{ActLine, ActSpec};
 
 /// Startparameter für `setup`.
 #[derive(Resource)]
@@ -157,7 +158,10 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
     match args.player {
-        PlayerChoice::Game => scenario.player = Some(PlayerStartDef::default()),
+        // Eine Serie mit Spieler kann ein Szenario haben, das ihn schon beschreibt.
+        PlayerChoice::Game => {
+            scenario.player.get_or_insert_with(PlayerStartDef::default);
+        }
         PlayerChoice::Scenario => {}
         PlayerChoice::None => {
             if scenario.player.take().is_some() {
@@ -262,6 +266,30 @@ fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), Stri
     }
 }
 
+/// Eine Zeile `wahl` oder `abbruch` als Intent.
+fn act_of(line: &ActLine, district: &str) -> Act {
+    let (pose, intent) = match &line.what {
+        ActSpec::Choose {
+            from,
+            object,
+            interaction,
+        } => {
+            let choice = Intent::ChooseInteraction {
+                object: object_id(district, object),
+                interaction: interaction.clone(),
+            };
+            (Some(capture::view_pose(from)), choice)
+        }
+        ActSpec::Abort => (None, Intent::AbortInteraction),
+    };
+    Act {
+        line: line.line,
+        at: line.at,
+        pose,
+        intent,
+    }
+}
+
 /// Fokus der ersten Ansicht: am Auge des Spielers oder dort, wohin der
 /// Beobachter sieht.
 fn first_focus(
@@ -297,15 +325,6 @@ fn main() -> ExitCode {
         }
         None => CamSpec::Point(camera::named_points()[0].1),
     };
-    // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
-    let scenario = match read_scenario(&args) {
-        Ok(x) => x,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
-    let args = args::start_of(&args, scenario.player.is_some());
     let series = match &args.shots {
         Some(path) => {
             let out = args.out.clone().unwrap_or_default();
@@ -322,6 +341,19 @@ fn main() -> ExitCode {
         }
         None => None,
     };
+    let mut args = args;
+    if series.as_ref().is_some_and(|s| s.player) {
+        args.player = PlayerChoice::Game;
+    }
+    // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
+    let scenario = match read_scenario(&args) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let args = args::start_of(&args, scenario.player.is_some());
     // Eine Serie spult selbst vor; mit Bewohnern in LOD 0 schon hier bis zur
     // ersten Aufnahme, denn dann werden sie gehoben. Sonst bis zum Start.
     let start = match &series {
@@ -385,6 +417,7 @@ fn main() -> ExitCode {
             cam: ShotCam::Keep,
             floor: None,
             path: path.clone(),
+            acts: Vec::new(),
         }]),
         (None, Some(series)) => {
             let mut list = Vec::new();
@@ -405,6 +438,11 @@ fn main() -> ExitCode {
                     cam,
                     floor: Some(l.floor),
                     path: l.path.clone(),
+                    acts: l
+                        .acts
+                        .iter()
+                        .map(|a| act_of(a, &content.district))
+                        .collect(),
                 });
             }
             Some(list)
@@ -509,6 +547,7 @@ fn main() -> ExitCode {
             min_frames: args.frames,
             started: std::time::Instant::now(),
             covers: args.covers,
+            player: series.as_ref().is_some_and(|s| s.player),
         }));
     }
     if let Some(recorder) = recorder {
@@ -579,8 +618,8 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin änderte einzelne Pixel an
-    // Schriftkanten, vermutlich über die Reihenfolge der Systeme.
+    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
+    // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
         app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
             .add_systems(Startup, act_hud::spawn.after(aim::spawn));
@@ -684,13 +723,16 @@ fn setup(
     ));
     if start.args.headless {
         let image = Image::new_target_texture(
-            start.args.width,
-            start.args.height,
+            start.args.width * start.args.density,
+            start.args.height * start.args.density,
             TextureFormat::Rgba8UnormSrgb,
             None,
         );
-        let handle = images.add(image);
-        cam.insert(RenderTarget::Image(handle.clone().into()));
-        commands.insert_resource(OffscreenTarget(handle));
+        let target = RenderTarget::Image(ImageRenderTarget {
+            handle: images.add(image),
+            scale_factor: start.args.density as f32,
+        });
+        cam.insert(target.clone());
+        commands.insert_resource(OffscreenTarget(target));
     }
 }

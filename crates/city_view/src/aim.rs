@@ -9,7 +9,7 @@
 //! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
 //! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
 //!
-//! Im Beobachter und in Aufnahmen ist beides aus. Bei Pause und Zeitraffer steht
+//! Im Beobachter und in Aufnahmen ohne Spieler ist beides aus. Bei Pause und Zeitraffer steht
 //! der Spieler, der Hinweis folgt trotzdem dem Blick. Während der Spieler etwas tut,
 //! ruht der Hinweis.
 
@@ -48,7 +48,8 @@ pub enum Aim {
     Locked(usize),
 }
 
-/// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht.
+/// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht. Nur mit
+/// Spieler (`act`).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AimedObject(pub Option<Aimed>);
 
@@ -70,7 +71,6 @@ impl Plugin for AimPlugin {
     fn build(&self, app: &mut App) {
         // Die Kamera des Spielers steht schon vor `Update`.
         app.init_resource::<Aim>()
-            .init_resource::<AimedObject>()
             .init_resource::<Occluders>()
             .add_systems(
                 Update,
@@ -124,7 +124,7 @@ pub fn aim(
     occluders: Res<Occluders>,
     (furniture, content): (Res<Furniture>, Res<Content>),
     cam: Single<&Transform, With<FlyCam>>,
-    (mut aim, mut aimed): (ResMut<Aim>, ResMut<AimedObject>),
+    (mut aim, aimed): (ResMut<Aim>, Option<ResMut<AimedObject>>),
 ) {
     let found = (*mode == ViewMode::FirstPerson)
         .then(|| {
@@ -132,13 +132,15 @@ pub fn aim(
             target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir)
         })
         .flatten();
-    aimed.set_if_neq(AimedObject(match found {
-        Some(Target::Object(b)) => Some(Aimed {
-            object: object_id(&content.district, &b.object),
-            place: b.place,
-        }),
-        _ => None,
-    }));
+    if let Some(mut aimed) = aimed {
+        aimed.set_if_neq(AimedObject(match found {
+            Some(Target::Object(b)) => Some(Aimed {
+                object: object_id(&content.district, &b.object),
+                place: b.place,
+            }),
+            _ => None,
+        }));
+    }
     aim.set_if_neq(match found {
         Some(Target::Object(b)) => Aim::Object(b.object_type.clone()),
         Some(Target::Locked(portal)) => Aim::Locked(portal),
@@ -160,14 +162,15 @@ const DOT_EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
 const DOT_SIZE: f32 = 8.0;
 
 /// Startup (nach `hud::spawn`): Punkt in der Bildmitte und Hinweis darunter,
-/// beide verborgen. Aufnahmen bekommen keine.
+/// beide verborgen. Aufnahmen bekommen sie nur mit Spieler.
 pub fn spawn(
     mut commands: Commands,
     root: Res<HudRoot>,
     labels: Res<Labels>,
     clock: Res<Clockwork>,
+    doing: Option<Res<Doing>>,
 ) {
-    if clock.held {
+    if clock.held && doing.is_none() {
         return;
     }
     let row = |top: Val, margin: f32| Node {

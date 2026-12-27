@@ -150,12 +150,10 @@ pub struct Labels {
 #[derive(Component)]
 pub struct AgentLabel;
 
-/// Spalte oben links mit Uhr und Tempo; `act_hud` hängt die Zeilen des Spielers an.
+/// Uhr, erste Zeile der Spalte oben links; `act_hud` hängt darunter die Zeilen des
+/// Spielers an.
 #[derive(Component)]
-pub struct StatusColumn;
-
-#[derive(Component)]
-struct ClockText;
+pub struct ClockText;
 
 #[derive(Component)]
 struct StateText;
@@ -287,15 +285,12 @@ pub fn spawn(
         )
     };
     commands
-        .spawn((
-            StatusColumn,
-            panel(Node {
-                left: px(MARGIN),
-                top: px(MARGIN),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            }),
-        ))
+        .spawn(panel(Node {
+            left: px(MARGIN),
+            top: px(MARGIN),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        }))
         .with_children(|status| {
             status.spawn((ClockText, text(CLOCK_SIZE, Color::WHITE)));
             status.spawn((StateText, text(LABEL_SIZE, soft)));

@@ -156,6 +156,12 @@ impl Player {
         self.prev + (self.walk.foot - self.prev) * overstep
     }
 
+    /// Stellt ihn still an einen Ort, für ein Bild aus seinen Augen.
+    pub fn place(&mut self, foot: Vec3, yaw: f32, pitch: f32) {
+        (self.walk, self.prev) = (WalkState::at(foot), foot);
+        (self.yaw, self.pitch) = (yaw, pitch);
+    }
+
     /// Hält ihn auf der Stelle an, genau dort, wo das Bild ihn zeigt und die letzte Pose
     /// ihn meldet. Am Fuß des letzten Schritts wäre er bis zu 6 cm weiter, vielleicht
     /// schon im nächsten Raum. Wer fällt, fällt weiter.

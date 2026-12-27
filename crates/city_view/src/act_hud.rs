@@ -10,7 +10,7 @@ use crate::act::{Doing, Note, Offer};
 use crate::act_text::{self, PURSE_CHARS, Pace};
 use crate::aim::{self, AimHint, shown};
 use crate::bridge::{Clockwork, Content, Sim};
-use crate::hud::{HINT_BOTTOM, HudRoot, LABEL_SIZE, Labels, StatusColumn, TEXT_BACKGROUND};
+use crate::hud::{ClockText, HINT_BOTTOM, HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND};
 use crate::player::ViewMode;
 
 /// So viele Zeilen hat das Angebot höchstens, mit den Tasten. Mit dem Namen sind es
@@ -25,10 +25,10 @@ const PROGRESS_BOTTOM: f32 = HINT_BOTTOM + 34.0;
 const NOTE_GAP: f32 = 40.0;
 
 const PICKED: Color = Color::WHITE;
-const FREE: Color = Color::srgb(0.78, 0.78, 0.78);
-/// Gesperrt; die gewählte Zeile ist auch dann heller.
-const BLOCKED: Color = Color::srgb(0.55, 0.55, 0.55);
-const BLOCKED_PICKED: Color = Color::srgb(0.7, 0.7, 0.7);
+const FREE: Color = Color::srgb(0.88, 0.88, 0.88);
+/// Gesperrt, aber auch vor einer hellen Wand lesbar; die gewählte Zeile ist heller.
+const BLOCKED: Color = Color::srgb(0.68, 0.68, 0.68);
+const BLOCKED_PICKED: Color = Color::srgb(0.78, 0.78, 0.78);
 const BAR_BACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 
 /// Zeile des Angebots, von oben gezählt.
@@ -71,18 +71,14 @@ impl Plugin for ActHudPlugin {
     }
 }
 
-/// Startup (nach `aim::spawn`): alle Knoten, anfangs verborgen. Aufnahmen bekommen keine.
+/// Startup (nach `aim::spawn`): alle Knoten, anfangs verborgen.
 pub fn spawn(
     mut commands: Commands,
     root: Res<HudRoot>,
     labels: Res<Labels>,
-    clock: Res<Clockwork>,
     hint: Query<Entity, With<AimHint>>,
-    status: Query<Entity, With<StatusColumn>>,
+    clock_text: Query<&ChildOf, With<ClockText>>,
 ) {
-    if clock.held {
-        return;
-    }
     let font = |size: f32| TextFont {
         font: labels.font.clone().into(),
         font_size: FontSize::Px(size),
@@ -171,8 +167,8 @@ pub fn spawn(
             BackgroundColor(TEXT_BACKGROUND),
             Visibility::Hidden,
         ));
-    for status in &status {
-        commands.entity(status).with_child((
+    for column in &clock_text {
+        commands.entity(column.0).with_child((
             PlayerLine,
             Text::new(""),
             font(LABEL_SIZE),

@@ -131,7 +131,8 @@ pub struct ActPlugin;
 
 impl Plugin for ActPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Doing>()
+        app.init_resource::<AimedObject>()
+            .init_resource::<Doing>()
             .init_resource::<Offer>()
             .init_resource::<Note>()
             .add_systems(

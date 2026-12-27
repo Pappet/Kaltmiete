@@ -11,7 +11,8 @@
 > Räumung nach dem Zugang ohne Wohnung (`access::visitor_access`). Die Sperren sind in
 > Läufen mit Spieler immer an, ohne Spieler gibt es keine. `--locks`, die Taste `K` und
 > `household_access` entfallen; was unten dazu steht, gilt nicht mehr. An der Tabelle der
-> Türen ändert sich nichts.
+> Türen ändert sich nichts: Neu gemessen sind am Di um 07:10 21 Türen gesperrt, höchstens
+> 22. In Aufnahmeserien mit der Zeile `spieler` gelten die Sperren ebenso.
 
 ## Kontext
 
