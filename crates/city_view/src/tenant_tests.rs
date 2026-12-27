@@ -119,6 +119,12 @@ fn spiel_beginnt_in_der_wohnung() {
     assert_eq!(sim_place(&app), room);
     let pose = app.world().resource::<Sim>().0.inputs().player_pose;
     assert!(pose.is_some_and(|p| p.yaw == HOME_YAW), "{pose:?}");
+    // Der Startpunkt selbst liegt im Raum: Er bliebe sonst nur dort, wo er entstand.
+    for (at, key) in [(START_FOOT, "a_stairs_0"), (HOME_FOOT, "a_flat_2_room")] {
+        put(&mut app, at, at + Vec3::X);
+        frames(&mut app, 5);
+        assert_eq!(place_key(&app, sim_place(&app)), key);
+    }
 }
 
 /// Der Spieler geht von zu Hause zur Bäckerei, zum Kiosk und wieder heim, durch die
