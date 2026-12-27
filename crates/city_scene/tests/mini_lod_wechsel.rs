@@ -2,14 +2,15 @@
 //! wanderndem Fokus auf dem echten Raster, mit vielen Wechseln mitten auf
 //! Kanten, Treppen und Tramfahrten.
 
-use city_content::Registry;
-use city_core::geom::mm_to_world;
-use city_core::{AgentId, Intent, PlaceId, SimTime, TimeScale};
-use city_nav::EdgeKind;
+use city_content::{PlayerStartDef, Registry};
+use city_core::geom::{mm_to_world, world_to_mm};
+use city_core::{AgentId, Intent, LapseGoal, PlaceId, SimTime, TimeScale};
 use city_nav::geometry::{NavGeometry, leg_point_mm, standpoint_mm};
+use city_nav::{EdgeKind, NavBackend};
 use city_nav_grid::GridBackend;
 use city_scene::SceneLayout;
 use city_sim::body::{Body, MAX_MM_PER_TICK};
+use city_sim::player::Stop;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{CurrentTask, Location, SimWorld, TaskPhase};
 use std::collections::BTreeMap;
@@ -240,4 +241,110 @@ fn wechsel_am_morgen() {
     assert!(seen.up_from_flight > 0 && seen.down > 0 && seen.tram > 0);
     assert!(seen.up > seen.up_from_flight);
     assert!(lod.demotions > 0 && lod.promoted_en_route > 0);
+}
+
+/// Rückkehr aus dem Zeitraffer (Issue #166): Endet er in der Nacht oder am Morgen, steht
+/// nach dem ersten Tick bei 1× jeder in Reichweite auf dem Netz seines Orts, und danach
+/// springt keiner.
+#[test]
+fn rueckkehr_aus_dem_zeitraffer() {
+    let registry = Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+        .expect("Content muss laden und die Validierung bestehen");
+    let geo = city_graybox::registry_nav_geometry(&registry, DISTRICT).unwrap();
+    let scene = SceneLayout::from_registry(&registry, DISTRICT).unwrap();
+    let rule = Rule {
+        geo: &geo,
+        scene: &scene,
+    };
+    let meshes: BTreeMap<_, _> = geo
+        .tiles
+        .iter()
+        .map(|t| (t.tile, GridBackend.build(&t.input, &geo.settings).unwrap()))
+        .collect();
+    let layout = registry.district_layout(DISTRICT).unwrap();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, DISTRICT).unwrap();
+    let start = PlayerStartDef::default();
+    let player = sim.spawn_player(&registry, DISTRICT, &start).unwrap();
+    sim.set_nav(Arc::new(GridBackend), geo.clone()).unwrap();
+    let index = &sim.world().resource::<AgentIndex>().0;
+    let ids: Vec<AgentId> = index.keys().copied().filter(|&id| id != player).collect();
+
+    let mut met = (0, 0);
+    for (until, key, scale) in [
+        (SimTime::at(1, 2, 47) + 3, "a_stairs_0", TimeScale::X120),
+        (SimTime::at(1, 6, 45) + 3, "sidewalk_a", TimeScale::X20),
+        (SimTime::at(1, 7, 1) + 3, "main_street_west", TimeScale::X20),
+        (SimTime::at(1, 7, 12) + 1, "b_stairs_1", TimeScale::X20),
+        (SimTime::at(1, 7, 25) + 3, "sidewalk_d", TimeScale::X20),
+    ] {
+        let place = layout.place_id(key).unwrap();
+        let p = geo.place(place).unwrap();
+        let [x0, z0, x1, z1] = p.rect_mm;
+        let focus = ([x0.midpoint(x1), p.floor_mm, z0.midpoint(z1)], place);
+        sim.run_until(SimTime::from_ticks(until.ticks() - 600), true);
+        let goal = Some(LapseGoal { until: Some(until) });
+        for intent in [Intent::SetTimeScale(scale), Intent::SetLapse(goal)] {
+            sim.push_intent(sim.now(), intent).unwrap();
+        }
+        while sim.run_until_halt(sim.now() + 4, true) == Stop::Reached {
+            assert!(sim.now() < until, "hält nicht");
+        }
+        assert_eq!(sim.now(), until);
+        assert!(ids.iter().all(|&id| sim.body(id).is_none()));
+
+        let position = mm_to_world(focus.0);
+        for intent in [
+            Intent::SetFocus { position },
+            Intent::SetTimeScale(TimeScale::X1),
+        ] {
+            sim.push_intent(until, intent).unwrap();
+        }
+        let before: Vec<_> = ids.iter().map(|&id| whereabouts(&sim, id)).collect();
+        sim.step();
+        let (mut walking, mut standing, mut off_net) = (0, 0, 0);
+        for (&id, &place) in ids.iter().zip(&before) {
+            let want = rule.full(id, place, until, false, focus);
+            let Some(body) = sim.body(id) else {
+                assert!(!want, "{id} fehlt");
+                continue;
+            };
+            assert!(want, "{id} ist nicht in Reichweite");
+            let tile = body.tile.expect("steht auf einer Kachel");
+            let now = whereabouts(&sim, id);
+            let ends = [Some(now.0), now.1.map(|e| e.0), Some(place.0)];
+            let mut own = ends.into_iter().flatten().filter_map(|p| geo.place(p));
+            assert!(own.any(|p| p.tile == tile), "{id} steht in {tile:?}");
+            let near = GridBackend.nearest_walkable(&meshes[&tile], mm_to_world(body.pos_mm));
+            let near = world_to_mm(near.unwrap());
+            let off = (0..3).map(|k| near[k].abs_diff(body.pos_mm[k]));
+            let off = off.max().unwrap();
+            let travels = now.1.is_some();
+            // Nur wer schläft oder sitzt, ist daneben: auf seinem Möbel.
+            assert!(off <= if travels { 0 } else { 1_000 }, "{id}: {off} mm");
+            off_net = off_net.max(off);
+            walking += u32::from(travels);
+            standing += u32::from(!travels);
+        }
+        println!(
+            "{until}: {walking} gehen, {standing} stehen, höchstens {off_net} mm neben dem Netz"
+        );
+        met = (met.0 + walking, met.1 + standing);
+        let mut last: BTreeMap<AgentId, [i32; 3]> = BTreeMap::new();
+        for _ in 0..600 {
+            let bodies = ids
+                .iter()
+                .filter_map(|&id| Some((id, sim.body(id)?.pos_mm)));
+            let current: BTreeMap<_, _> = bodies.collect();
+            for (id, at) in &current {
+                let Some(was) = last.get(id) else { continue };
+                let axes = (0..3).map(|k| u64::from(was[k].abs_diff(at[k])).pow(2));
+                let step = axes.sum::<u64>().isqrt();
+                assert!(step <= MAX_MM_PER_TICK + 5, "{id} springt {step} mm");
+            }
+            last = current;
+            sim.step();
+        }
+    }
+    assert!(met.0 >= 5 && met.1 >= 10, "{met:?}");
 }
