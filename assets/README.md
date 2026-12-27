@@ -105,18 +105,17 @@ sich damit. Es misst immer alle Figuren und bricht erst danach ab; `assets/figur
 bleibt dann, wie es war. Gründe für einen Abbruch:
 
 - **Sohle neben dem Boden:** im Stehen und Sitzen mehr als 1 cm, beim Gehen mehr als
-  4 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. Laufen hat
-  eine Flugphase, dort zählt nur der tiefste Punkt (5 cm). `LayToIdle` hat keine Grenze.
-  Beim ersten Bau aller elf Outfits (2026-12-26) sanken die Schuhe beim Gehen bis 3,4 cm
-  und beim Laufen bis 4,8 cm ein. *Vorläufig, Frage an Peter: Passen diese Grenzen, oder
-  soll der Bau die Figur in diesen Bildern anheben?*
+  4 cm. Hinsetzen und Aufstehen: am Anfang und Ende 1 cm, dazwischen 3 cm. `LayToIdle` hat
+  keine Grenze. Beim ersten Bau aller elf Outfits sanken die Schuhe beim Gehen bis 3,4 cm
+  ein. So hat Peter das Gehen abgenommen (Notiz 0056).
 - **Tätigkeiten neben dem Boden** sind nur ein Hinweis, gebaut wird trotzdem: Verschränkte Arme, Telefonieren und Reden haben die
   Grenze fürs Stehen (1 cm), `Consume`, `Interact` und `PickUp_Table` die fürs Hinsetzen
   (am Anfang und Ende 1 cm, dazwischen 3 cm). Bei `Fixing_Kneeling` trägt ein Fuß oder
   ein Knie: Der tiefste Punkt liegt höchstens 3 cm neben dem Boden, und in jedem Bild ist
   auch ein Knie oder Schienbein höchstens 5 cm davon weg. Sonst fiele nicht auf, wenn die
-  Figur dabei steht. *Vorläufig, Frage an Peter: Die Grenzen sind nur an einer Kunstfigur
-  geprüft.*
+  Figur dabei steht. Beim Knien liegt die Sohle bei allen elf Outfits darüber (3,5 bis
+  13,6 cm im Boden, das Knie 3,5 bis 9,3 cm). Der Hinweis ist also zu erwarten; die Ansicht hebt Kniende
+  an, so weit der vordere Fuß es zulässt (Notiz 0056).
 - **Knochen:** Es fehlt einer, die Ruhepose weicht vom ersten Outfit des Geschlechts ab
   (mehr als 1 mm oder 0,5°), oder ein Punkt hängt an keinem Knochen. Alle Outfits eines
   Geschlechts teilen sich die Clips und brauchen deshalb dasselbe Skelett.
@@ -135,6 +134,29 @@ Auch das ist nur ein Hinweis:
 - **Ein Clip, der sich ohne Pause wiederholt,** endet mehr als 2 cm neben seinem Anfang.
 
 „Beach“ wird nicht gebaut, weil im Viertel Spätherbst ist. *Vorläufig, Frage an Peter.*
+
+### Teile und Gerät in der Hand
+
+Manche Outfits der Pakete halten eine Pistole. Das Skript lässt Gerät in der Hand weg und
+schreibt je Figur in den Bericht, was sie trägt und was fehlt (Beispiel):
+
+```
+  Teile: Haut (1810 Punkte, Knochen Head, LowerArm.L, LowerArm.R und 2 weitere, Material Skin); …
+  weggelassen: Pistole (24 Punkte, Knochen Wrist.R, Material Metal): starr an der rechten Hand, ohne Gegenstück
+```
+
+Geprüft wird jedes zusammenhängende Stück eines Teils. Es fällt weg, wenn
+
+- es an einem einzigen Knochen einer Hand hängt (Handgelenk oder Finger, jeder Punkt zu
+  mindestens 99 %) und an der anderen Hand kein gespiegeltes Gegenstück hat, oder
+- Teil, Mesh oder Material eins dieser Wörter als ganzes Wort im Namen trägt: `pistol`, `gun`,
+  `rifle`, `revolver`, `weapon`, `sword`, `knife`, `axe`.
+
+Hut, Haare und Ohrringe bleiben, ebenso alles, was es an beiden Händen gibt. Ein Stück nur an
+einer Hand, das nicht starr hängt, wird gebaut und als Hinweis genannt. Dasselbe gilt für ein
+Waffenmaterial an einem Stück, das über die Hand hinausreicht. Eine Uhr oder ein Ring an nur
+einer Hand fiele dagegen weg. Bleibt von einer Figur nichts übrig, bricht der Bau ab.
+*Vorläufig, Frage an Peter: Die Regel ist nur an Kunstfiguren geprüft (Notiz 0056).*
 
 ### Aufbau der Dateien
 
@@ -177,7 +199,7 @@ In einer Clip-Datei (Beispielwerte, `clip_s` nennt jeden Clip):
 
 ```json
 {"leg_factor": 1.042,
- "stride_m": {"Walk_Loop": 1.355, "Jog_Fwd_Loop": 3.6},
+ "stride_m": {"Walk_Loop": 1.392},
  "clip_s": {"Idle_Loop": 2.0, "Walk_Loop": 1.3333}}
 ```
 
@@ -186,11 +208,15 @@ In einer Clip-Datei (Beispielwerte, `clip_s` nennt jeden Clip):
 - `clip_s`: Länge in Sekunden.
 
 Diese Clips müssen da sein, sonst liest die Ansicht die Datei nicht: `Idle_Loop`,
-`Walk_Loop`, `Jog_Fwd_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`, `Sitting_Exit`,
+`Walk_Loop`, `Sitting_Enter`, `Sitting_Idle_Loop`, `Sitting_Exit`,
 `LayToIdle`. Für Tätigkeiten kommen dazu: `Fixing_Kneeling`, `Consume`,
 `Idle_FoldArms_Loop`, `Idle_TalkingPhone_Loop`, `Interact`, `Idle_Talking_Loop`,
 `PickUp_Table`. Ohne sie geht eine Datei weiter, auch eine aus einem älteren Bau. Aus
 welcher der beiden Bibliotheken ein Clip kommt, ist egal, der Bericht nennt es.
+
+Weitere Clips stören nicht. Bis 2026-12-27 gebaute Dateien enthalten noch `Jog_Fwd_Loop`
+und gehen weiter. Umgekehrt zeigt ein Stand der Ansicht von davor mit neu gebauten Dateien
+nur Kapseln.
 
 Alle haben 30 Bilder je Sekunde. Bleibt ein Wert im ganzen
 Clip gleich, hat sein Kanal nur zwei Stützstellen, meist mit `STEP` statt `LINEAR`.
