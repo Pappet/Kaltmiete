@@ -24,14 +24,19 @@ pub const ABORT_KEY: &str = "F bricht ab";
 
 /// Breite der Zeilen oben links in Zeichen, bis zum Kompass eines schmalen Fensters.
 pub const PURSE_CHARS: usize = 32;
+/// Breiteste Zeile des Angebots im Viertel in Zeichen: solange er im Raum des Möbels steht und
+/// hinein darf, und überhaupt („… – nicht in diesem Raum“).
+#[cfg(test)]
+pub const OFFER_CHARS: [usize; 2] = [63, 77];
 /// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
 pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
 /// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp und kritisch.
 /// Die Kurve treibt auch die Bewohner.
 const LOW_FROM: f32 = 0.5;
 const CRITICAL_FROM: f32 = 0.8;
-/// Spielraum beim Vergleich: Manche Kurve endet genau auf der Schwelle.
-const URGENCY_SLACK: f32 = 0.001;
+/// So breit ist die Füllung eines knappen Balkens mindestens (Prozent), sonst sähe man das
+/// Gelb nicht mehr, bevor es rot wird. Das betrifft Hygiene, die erst bei null kritisch ist.
+const LOW_FILL: u8 = 6;
 /// Rest, ab dem die Schlange vor dem Verfall warnt (Echtsekunden).
 const IDLE_WARNING: u64 = 10;
 
@@ -433,10 +438,18 @@ impl NeedRow {
         };
         format!("{mark}{}", self.name)
     }
+
+    /// Breite der Füllung in Prozent.
+    pub fn fill(&self) -> u8 {
+        match self.level {
+            NeedLevel::Low => self.percent.max(LOW_FILL),
+            NeedLevel::Fine | NeedLevel::Critical => self.percent,
+        }
+    }
 }
 
 fn need_level(def: &NeedDef, value: f32) -> NeedLevel {
-    let urgency = def.urgency_at(value) + URGENCY_SLACK;
+    let urgency = def.urgency_at(value);
     if urgency >= CRITICAL_FROM {
         NeedLevel::Critical
     } else if urgency >= LOW_FROM {

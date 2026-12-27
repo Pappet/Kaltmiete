@@ -305,7 +305,7 @@ fn balken_folgen_den_beduerfnissen() {
                 NeedLevel::Critical => [ALARM, ALARM, BAR_BACK_ALARM],
             };
             levels.insert(row.level);
-            assert_eq!(*bar, (row.label(), percent(row.percent), want));
+            assert_eq!(*bar, (row.label(), percent(row.fill()), want));
         }
         last = now;
     }
@@ -378,6 +378,27 @@ fn kaesten_fuer_die_schilder() {
         let want = Rect::new(100.0, 30.0, 200.0, 70.0);
         assert_eq!(world.resource::<HudBoxes>().0, [want]);
     }
+}
+
+/// Fortschritt und Meldung hängen an der Bildmitte, der eine darunter, die andere darüber. Mit
+/// diesen Werten rechnet [`mitte_bleibt_frei`].
+#[test]
+fn an_der_bildmitte_verankert() {
+    fn row<T: Component>(app: &mut App) -> Node {
+        let mut found = app.world_mut().query_filtered::<&ChildOf, With<T>>();
+        let row = found.single(app.world()).unwrap().0;
+        app.world().get::<Node>(row).unwrap().clone()
+    }
+    let mut app = acting();
+    let progress = row::<ProgressBox>(&mut app);
+    let note = row::<NoteText>(&mut app);
+    for node in [&progress, &note] {
+        assert_eq!(node.position_type, PositionType::Absolute);
+    }
+    assert_eq!((progress.top, progress.bottom), (percent(50), auto()));
+    assert_eq!(progress.margin, UiRect::top(px(HINT_GAP)));
+    assert_eq!((note.top, note.bottom), (auto(), percent(50)));
+    assert_eq!(note.margin, UiRect::bottom(px(NOTE_GAP)));
 }
 
 /// Rechnung zur Aufteilung, bei geschlossener Tastenliste: Über und unter dem Fadenkreuz

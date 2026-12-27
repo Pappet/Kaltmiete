@@ -98,6 +98,7 @@ fn gruende_sind_kurz_und_lesbar() {
     let registry = registry();
     let (_, furn) = city_graybox::furnish_registry(&registry, "mini").unwrap();
     let mut reasons = std::collections::BTreeSet::new();
+    let mut widest = [0; 2];
     let mut check = |sim: &SimWorld, object: ObjectId| {
         let options: Vec<_> = sim.player_options(object);
         let shown: Vec<_> = options.iter().filter(|o| !o.staff_only).collect();
@@ -117,6 +118,17 @@ fn gruende_sind_kurz_und_lesbar() {
             }
             let line = row_line(&row, true);
             assert_plain(&line);
+            if !o.staff_only {
+                use InteractionError::{AgentBusy, OutOfReach, RoomInaccessible};
+                // Beschäftigt steht kein Angebot da.
+                if !matches!(
+                    o.blocked,
+                    Some(OutOfReach | RoomInaccessible | AgentBusy(_))
+                ) {
+                    widest[0] = widest[0].max(len(&line));
+                }
+                widest[1] = widest[1].max(len(&line));
+            }
             let width = len(&line) as f32 * 0.602 * LABEL_SIZE + 16.0;
             assert!(width < 800.0, "{line}: {width} px");
         }
@@ -182,6 +194,8 @@ fn gruende_sind_kurz_und_lesbar() {
             check(&sim, object_id("mini", &b.object));
         }
     }
+    // Damit rechnet `post_hud` neben dem Postfach.
+    assert_eq!(widest, OFFER_CHARS);
     eprintln!("{reasons:?}");
     for want in [
         "besetzt",
@@ -491,6 +505,20 @@ fn stufen_der_beduerfnisse() {
     assert_eq!(rows(99.9)[0].percent, 99);
     assert_eq!(rows(120.0)[0].percent, 100);
     assert_eq!(rows(-1.0)[0].percent, 0);
+    // Hygiene ist bis kurz vor null nur knapp. Der Balken zeigt trotzdem Gelb.
+    for (value, level, fill) in [
+        (0.0, Critical, 0),
+        (0.05, Low, 6),
+        (0.99, Low, 6),
+        (5.0, Low, 6),
+        (7.0, Low, 7),
+        (22.0, Low, 22),
+        (23.0, Fine, 23),
+    ] {
+        let hygiene = &rows(value)[4];
+        assert_eq!((hygiene.level, hygiene.fill()), (level, fill), "{value}");
+    }
+    assert_eq!(rows(3.0)[0].fill(), 3, "Kritisches bleibt, wie es ist");
 }
 
 #[test]

@@ -5,10 +5,11 @@
 //!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
 //!   rendert.
 //! - Jede Ecke hat eine Aufgabe, damit nichts übereinanderliegt: oben links Uhr
-//!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter, warum es nicht
-//!   weitergeht ([`TopColumn`]), oben rechts die Werte für die Fehlersuche (Taste `F7`),
-//!   unten links die Tasten (`H`), unten rechts der Bewohner im Blick (`inspect`). Mit
-//!   Spieler liegt das offene Postfach (`post_hud`) am Platz der Werte.
+//!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter ([`TopColumn`]),
+//!   warum es nicht weitergeht, und die Einblendung bei neuer Post, oben rechts die Werte
+//!   für die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
+//!   Bewohner im Blick (`inspect`). Mit Spieler liegt das offene Postfach (`post_hud`) am
+//!   Platz der Werte.
 //! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
 //!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
 //!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
@@ -1154,6 +1155,18 @@ pub(crate) mod tests {
         let state = &states.single(app.world()).unwrap().0;
         assert!(state.ends_with(&format!("Festhänger {n} (F7)")), "{state}");
         tap(&mut app, KeyCode::F7);
+        assert_eq!(values(&mut app), None);
+
+        // Aufnahmen ohne Spieler zeigen die Werte immer, mit Spieler nie.
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        app.update();
+        let still = values(&mut app).unwrap();
+        assert!(
+            !still.contains("FPS") && !still.contains("Festhänger"),
+            "{still}"
+        );
+        app.init_resource::<Doing>();
+        app.update();
         assert_eq!(values(&mut app), None);
     }
 

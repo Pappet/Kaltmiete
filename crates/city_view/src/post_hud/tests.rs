@@ -17,7 +17,12 @@ use city_sim::object_id;
 fn living() -> App {
     let mut app = player_app_with(|app| {
         app.add_plugins((ActPlugin, ActHudPlugin, PostPlugin, PostHudPlugin))
-            .add_systems(Startup, (act_hud::spawn, spawn).chain().after(aim::spawn));
+            .add_systems(
+                Startup,
+                (compass::spawn, act_hud::spawn, spawn)
+                    .chain()
+                    .after(aim::spawn),
+            );
     });
     tap(&mut app, KeyCode::Tab);
     app
@@ -191,15 +196,40 @@ fn einblendung_unter_dem_kompass() {
     assert!(!shown(&mut app));
 }
 
-/// Schilder weichen dem offenen Kasten und der Einblendung aus, geschlossen keinem.
+/// Das Postfach hängt am rechten Rand unter dem Kompass, Hinweis und Einblendung stehen
+/// darunter in der Spalte. Mit diesen Werten rechnet [`kasten_neben_der_mitte`].
+#[test]
+fn kaesten_an_ihrem_platz() {
+    let mut app = living();
+    let frame = node::<PostBox>(&mut app).1;
+    assert_eq!(frame.position_type, PositionType::Absolute);
+    assert_eq!((frame.right, frame.left), (px(MARGIN), auto()));
+    assert_eq!((frame.top, frame.bottom), (px(TOP_COLUMN), auto()));
+    assert_eq!(frame.width, px(POST_WIDTH));
+    let column = node::<TopColumn>(&mut app).1;
+    assert_eq!((column.top, column.bottom), (px(TOP_COLUMN), auto()));
+    let toast = node::<ToastBox>(&mut app).1;
+    assert_eq!(toast.position_type, PositionType::Relative);
+    assert_eq!((toast.top, toast.margin), (auto(), UiRect::ZERO));
+}
+
+/// Schilder weichen der Spalte mit der Uhr und dem Kompass immer aus, dazu dem offenen Kasten
+/// und der Einblendung.
 #[test]
 fn schilder_weichen_dem_postfach() {
-    // Layout und Vererbung der Sichtbarkeit fehlen hier: Beide Knoten bekommen von Hand, was
+    // Layout und Vererbung der Sichtbarkeit fehlen hier: Die Knoten bekommen von Hand, was
     // Bevy aus ihrem Zustand macht.
     fn boxes(app: &mut App) -> Vec<Rect> {
         let toast = node::<ToastBox>(app);
         let shown = toast.1.display != Display::None;
+        let world = app.world_mut();
+        let mut clocks = world.query_filtered::<&ChildOf, With<ClockText>>();
+        let clock = clocks.single(world).unwrap().0;
+        let mut names = world.query::<(Entity, &Name)>();
+        let compass = names.iter(world).find(|(_, n)| n.as_str() == "Kompass");
         let sizes = [
+            (clock, true, CLOCK),
+            (compass.unwrap().0, true, compass::WIDTH),
             (node::<PostBox>(app).0, open(app), POST_WIDTH),
             (toast.0, true, if shown { 200.0 } else { 0.0 }),
         ];
@@ -216,7 +246,16 @@ fn schilder_weichen_dem_postfach() {
         world.run_system_cached(act_hud::collect_boxes).unwrap();
         world.resource::<HudBoxes>().0.clone()
     }
-    let widths = |app: &mut App| boxes(app).iter().map(Rect::width).collect::<Vec<_>>();
+    const CLOCK: f32 = 270.0;
+    /// Breiten außer denen der Uhr und des Kompasses, die immer dabei sind.
+    fn widths(app: &mut App) -> Vec<f32> {
+        let mut all: Vec<_> = boxes(app).iter().map(Rect::width).collect();
+        for fixed in [CLOCK, compass::WIDTH] {
+            let at = all.iter().position(|w| *w == fixed);
+            all.remove(at.unwrap_or_else(|| panic!("{fixed} fehlt in {all:?}")));
+        }
+        all
+    }
     let mut app = living();
     assert_eq!(widths(&mut app), [0.0; 0]);
     fail(&mut app, "a_flat_2_radiator");
@@ -230,7 +269,7 @@ fn schilder_weichen_dem_postfach() {
 
 /// Rechnung zur Aufteilung bei geschlossener Tastenliste, in logischen Pixeln: Der Kasten
 /// lässt das Fadenkreuz frei, in Fenstern ab 1008 Pixeln Breite auch den Platz unter dem
-/// Kompass und ab 1280 das breiteste Angebot, und unten bleibt Platz für den Bewohner im Blick.
+/// Kompass, ab 1280 das breiteste Angebot im selben Raum und ab 1440 jedes, und unten bleibt Platz für den Bewohner im Blick.
 #[test]
 fn kasten_neben_der_mitte() {
     let line = |size: f32| LINE_HEIGHT * size;
@@ -244,9 +283,10 @@ fn kasten_neben_der_mitte() {
         let chars = act_text::PURSE_CHARS as f32;
         let status = MARGIN + 16.0 + chars * 0.602 * LABEL_SIZE;
         assert!(status < left && status <= middle - compass::WIDTH / 2.0);
-        // Am Kühlschrank ist das Angebot am breitesten, 57 Zeichen.
-        let offer = middle + (57.0 * 0.602 * LABEL_SIZE + 16.0) / 2.0;
-        assert_eq!(offer <= left, width >= 1280.0, "{width}: Angebot {offer}");
+        for (chars, from) in act_text::OFFER_CHARS.into_iter().zip([1280.0, 1440.0]) {
+            let offer = middle + (chars as f32 * 0.602 * LABEL_SIZE + 16.0) / 2.0;
+            assert_eq!(offer <= left, width >= from, "{width}: Angebot {offer}");
+        }
     }
     for height in [530.0, 720.0, 900.0] {
         assert!(TOP_COLUMN + POST_HEIGHT <= height - 100.0, "{height}");

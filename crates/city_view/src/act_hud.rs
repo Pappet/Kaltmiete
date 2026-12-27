@@ -2,8 +2,8 @@
 //! oder die laufende Interaktion, darüber Meldungen, oben links unter der Uhr Kasse,
 //! Getragenes, Bedürfnisse als Balken und Status-Effekte. Das Postfach zeigt `post_hud`.
 //!
-//! Die Texte stehen in `act_text`. Kritisches fällt durch Farbe und ein „!“ auf, nichts blinkt. Die
-//! Kästen meldet [`collect_boxes`], damit keine Namen durch sie schimmern.
+//! Die Texte stehen in `act_text`. Kritisches fällt durch Farbe und ein „!“ auf, nichts
+//! blinkt. Die Kästen meldet [`collect_boxes`], damit keine Namen durch sie schimmern.
 
 use bevy::prelude::*;
 use city_sim::scheduler::AgentIndex;
@@ -435,7 +435,7 @@ fn show_needs(
     }
     for (fill, mut node, mut color) in &mut fills {
         if let Some((row, [_, tint, _])) = row(fill.0) {
-            set_width(&mut node, percent(row.percent));
+            set_width(&mut node, percent(row.fill()));
             color.set_if_neq(BackgroundColor(tint));
         }
     }
@@ -499,7 +499,8 @@ const _: () = {
 
 /// Die offene Tastenliste beginnt auch in einem 530 Pixel hohen Fenster unter der Spalte
 /// oben links: Uhr, Tempo, Kasse, drei Zeilen Getragenes, die Bedürfnisse, zwei
-/// Status-Effekte und die ungelesenen Nachrichten (`post_hud`). Die Zeilenhöhe ist das 1,2-Fache der Schrift.
+/// Status-Effekte und die ungelesenen Nachrichten (`post_hud`). Die Zeilenhöhe ist das
+/// 1,2-Fache der Schrift.
 const _: () = {
     let lines = 1 + 1 + 3 + NEEDS.len().div_ceil(NEED_COLUMNS) + 2 + 1;
     let column = 1.2 * (CLOCK_SIZE + lines as f32 * LABEL_SIZE) + 8.0;
