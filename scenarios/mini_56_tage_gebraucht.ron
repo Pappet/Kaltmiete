@@ -4,8 +4,9 @@
 // laufen Ausfall, Meldung, Reparatur und Erkältung mit (gemessen 15 bis 23
 // behobene Mängel je Lauf). Die Startzustände sind einmal gewürfelt, gleichverteilt
 // zwischen Ausfallschwelle und 100, und seitdem fest.
-// Auf den Seeds 23 und 28 von 72 verletzt der Handwerker „kritische Bedürfnisse“
-// (Hunger): In der Werkstatt gibt es nichts zu essen (Notiz 0048).
+// Seed 1 hält alle Erwartungen ein, von 96 Seeds verletzen 5 eine: Der Handwerker
+// hungert, oder eine Reparatur dauert über das Wochenende länger als 72 h
+// (Notizen 0048 und 0057).
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung; dass wirklich
 // repariert wird, prüft city_headless/tests/jahreslauf.rs:
 //   cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv
@@ -106,8 +107,9 @@ Scenario(
         RentOnTime,
         // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
         RentReduction(heating_percent: 40, other_percent: 20),
-        // Cent je Woche. Gemessen über 72 Seeds: 11.071 bis 12.159 €, Reparaturen
-        // eingeschlossen, dazu je 2 % des Medians, nach außen auf 50 € gerundet.
+        // Cent je Woche, Reparaturen eingeschlossen. Grenzen nach der Regel aus Notiz
+        // 0048. Seit `landlord_a` langsamer reagiert, gemessen über 96 Seeds: 10.944 bis
+        // 12.159 €; die Grenzen bleiben (Notiz 0057, Frage 10).
         Band(metric: MoneyGrowthPerWeek, min: Some(1_080_000), max: Some(1_240_000)),
         // Mit dem normalen Balancing verliert niemand seine Wohnung, und niemand
         // zieht aus Unzufriedenheit aus.

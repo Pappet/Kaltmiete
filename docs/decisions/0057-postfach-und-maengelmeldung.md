@@ -1,6 +1,6 @@
 # 0057 – Postfach des Spielers und Mängelmeldung
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.3 Teil A, Issue #165)
 - **Ergänzt:** 0028 (Meldekette und Politik der Eigentümer), 0050 (Spieler)
@@ -25,8 +25,8 @@ Empfehlung zu Frage 3 aus #178: melden schon mit 4.3 und `landlord_a` auf „spa
 - `Mailbox` ist Zustand: im Hash, sobald es je eine Nachricht gab, und im Speicherstand.
   Ohne Spieler bleibt es leer und ändert keinen Hash.
 - **Acht Arten:** Sozialleistung, Miete, Mahnung, zweite Mahnung, Kündigung, Räumung,
-  Defekt, Reparatur. Jede entsteht genau einmal dort, wo das Ereignis passiert. Lohn und Schicht kommen
-  mit #168 ans Ende des Enums, denn der Spieler hat noch keine Stelle.
+  Defekt, Reparatur. Jede entsteht genau einmal dort, wo das Ereignis passiert. Lohn und Schicht
+  kommen mit #168 ans Ende des Enums, denn der Spieler hat noch keine Stelle.
 - Was beim Einzug schon kaputt ist, steht sofort im Postfach.
 - **Obergrenze** 50 (`balance.ron`, `player.mailbox_limit`). Darüber fällt die älteste gelesene
   Nachricht weg, ohne gelesene die älteste ungelesene. Die neue bleibt immer.
@@ -43,7 +43,8 @@ Empfehlung zu Frage 3 aus #178: melden schon mit 4.3 und `landlord_a` auf „spa
   Meldetag zählt als erster, mindert ein Mangel an Heizung, Wasser oder Herd seine Kaltmiete.
   Wer nicht meldet, zahlt voll.
 - Beide Intents stehen im Protokoll und lassen sich nachspielen. Szenarien kennen dafür
-  `ReportDefect` und `Choose`.
+  `ReportDefect` und `Choose`. Ein unbekanntes Objekt oder eine Interaktion, die es für Spieler
+  nicht gibt, ist ein Fehler beim Laden. Ob ein Mangel vorliegt, zeigt erst der Lauf.
 
 ### Schnittstelle für die Anzeige
 
@@ -73,50 +74,50 @@ Ohne Meldung gibt es weder Auftrag noch Reparatur.
 
 ## Messung: `landlord_a` von „gewissenhaft“ auf „sparsam“
 
-Je Seed ein Lauf vorher und nachher, nur `landlord_a` geändert. **Stand A** ist ohne #230 („Durst
-zuerst“), **Stand B** ist dieser Zweig mit main (b621575, mit #230). Die CI rechnet B. In A
-stammen die Seeds 25–96 aus der Probe zum Entwurf, älter als Postfach und Meldung; die Seeds 1–24
-sind auf diesem Zweig nachgerechnet und bytegleich.
+Je Seed ein Lauf vorher und nachher, nur `landlord_a` geändert, gerechnet auf diesem Zweig mit
+main (b621575, mit #230 „Durst zuerst“). Ohne #230 ist das Bild gleich: 2 → 5 Läufe mit Verstoß,
+Erkältungen 4,3 → 8,6.
 
-| Szenario | Seeds | Läufe mit anderem Hash, A und B | Läufe mit Verstoß, vorher → nachher |
-| --- | ---: | --- | --- |
-| `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage` | je 24 | 0, 0 | A und B: 0 → 0 |
-| `mini_56_tage` | 24 | 5, 5 (frühestens ab Tag 53) | A und B: 1 → 1 (Leergut, Seed 4, nicht durch die Politik) |
-| `mini_56_tage_gebraucht` | 96 | 96, 96 | A: 2 → 5, B: 2 → 5 |
+| Szenario | Seeds | Läufe mit anderem Hash | Läufe mit Verstoß, vorher → nachher |
+| --- | ---: | ---: | --- |
+| `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage` | je 24 | 0 | 0 → 0 |
+| `mini_56_tage` | 24 | 5, frühestens ab Tag 53 | 1 → 1 (Leergut, Seed 4, nicht durch die Politik) |
+| `mini_56_tage_gebraucht` | 96 | 96 | 2 → 5 |
 
-Der Report von `mini_7_tage` und beiden Mängel-Szenarien bleibt bytegleich: In Haus A wird dort kein
-Mangel gemeldet, sonst stünde eine andere Frist im Hash. In `mini_56_tage` wirkt die Politik erst in der letzten Woche.
+In den kurzen Szenarien wird in Haus A kein Mangel gemeldet, sonst stünde eine andere Frist im Hash.
 
 `mini_56_tage_gebraucht`, Mittel je Lauf über 96 Seeds:
 
-| Kennzahl | A vorher → nachher | B vorher → nachher |
-| --- | --- | --- |
-| Erkältungen | 4,3 → 8,6 | 4,4 → 8,5 |
-| Krankmeldungstage | 1,6 → 2,1 | 1,7 → 2,1 |
-| Lohnausfall | 148 € → 197 € | 155 € → 201 € |
-| Mietminderung | 0 € → 0,86 € | 0 € → 1,16 € |
-| Ausfälle | 20,4 → 20,3 | 20,3 → 20,3 |
-| erledigte Aufträge | 18,7 → 18,5 | 18,6 → 18,5 |
-| kleinste Zufriedenheit, schlechtester Lauf | 60,1 → 40,6 | 53,8 → 40,0 |
-| Läufe mit Reparatur nach mehr als 72 h | 0 → 2 | 1 → 4 |
-| Läufe mit hungrigem Handwerker (über 120 min unter 10) | 2 → 4 | 1 → 2 |
+| Kennzahl | vorher | nachher |
+| --- | ---: | ---: |
+| Erkältungen | 4,4 | 8,5 |
+| Krankmeldungstage | 1,7 | 2,1 |
+| Lohnausfall | 155 € | 201 € |
+| Mietminderung | 0 € | 1,16 € |
+| erledigte Aufträge | 18,6 | 18,5 |
+| kleinste Zufriedenheit, schlechtester Lauf | 53,8 | 40,0 |
+| Läufe mit Reparatur nach mehr als 72 h | 1 | 4 |
+| Läufe mit hungrigem Handwerker (über 120 min unter 10) | 1 | 2 |
 
 Ein Lauf kann beides verletzen (Seed 5 nachher). Kein Mieter kündigt oder zieht aus.
 
-- **Endhash bei Seed 1, den die CI rechnet:** `mini_56_tage_gebraucht` A `d763eae9137bb6c1` →
-  `184cd7573eaac351`, B `4e696a90b4c12160` → `184cd7573eaac351`. Grund: Ausfälle in Haus A werden
-  22 h später vergeben. Der erste andere Tag ist Tag 14. Alle 15 Erwartungen bleiben erfüllt. `mini_56_tage` bleibt
-  bei `03fba5fea5f7eafd`.
+- **Endhash bei Seed 1, den die CI rechnet:** `mini_56_tage_gebraucht` `4e696a90b4c12160` →
+  `184cd7573eaac351`, ohne #230 `d763eae9137bb6c1` → `184cd7573eaac351`. Grund: Ausfälle in Haus A
+  werden 22 h später vergeben, zuerst an Tag 14. Alle 15 Erwartungen bleiben erfüllt.
+  `mini_56_tage` bleibt bei `03fba5fea5f7eafd`.
 - **Snapshots** ändern sich keine.
-- **Über 72 h** (B, nachher): 74,5 h (Seed 5), 74,4 h (Seed 43), 73,9 h (Seed 84) und 72,6 h (Seed 40), vorher 74,0 h
-  (Seed 49). Außer bei Seed 40 war der Mangel an einem Freitagmorgen gemeldet. Am Samstag schaffte der
-  einzige Handwerker zwei andere Aufträge, dieser kam erst am Montag dran. Bei Seed 40 kam die
-  Meldung am Samstag, und am Montag gingen drei Aufträge vor. Es trifft auch Haus C (Seed 43) und
-  schon vorher den Kiosk (Seed 49).
-- **Hunger des Handwerkers:** 1 → 2 und 2 → 4 von 96 Läufen sind zu wenige, um eine Wirkung der
-  Politik zu belegen.
+- **Über 72 h:** 72,6 bis 74,5 h auf den Seeds 5, 40, 43 und 84, vorher 74,0 h auf Seed 49. Die
+  Meldung kam am Freitagmorgen oder am Samstag, und der einzige Handwerker hatte andere Aufträge
+  zuerst. Es trifft auch Haus C (Seed 43) und den Kiosk (Seed 49).
+- **Hunger des Handwerkers:** 1 → 2 von 96 Läufen sind zu wenige, um eine Wirkung der Politik zu
+  belegen.
+- **Geldband** (Notiz 0048): Es hält auf allen 96 Seeds. Der kleinste Wochenwert sinkt über die
+  Seeds 1–72 von 11.083 € auf 10.954 € und über alle 96 von 10.946 € auf 10.944 €; der größte bleibt
+  bei 12.159 €. Auf Seed 72 fehlt in der Woche eine Pendlerschicht mehr (128 €), wegen einer
+  Erkältung. Die Regel aus 0048 gäbe jetzt 10.700 € als Untergrenze, gebaut bleiben 10.800 €
+  (Frage 10). In `mini_56_tage` sind auf 24 Seeds alle Wochenwerte gleich.
 - **`heizung_startwohnung`** gibt mit `owners` im Szenario und mit der neuen Voreinstellung denselben
-  Report; Endhash `65c015f8a5ebbcf1`, in A und B gleich.
+  Report, Endhash `65c015f8a5ebbcf1`.
 
 ## Alternativen
 
@@ -150,6 +151,9 @@ Ein Lauf kann beides verletzen (Seed 5 nachher). Kein Mieter kündigt oder zieht
    es stellt sich erst mit eigenen Reparaturen. Empfehlung: dann entscheiden.
 9. **Meldung nach der Räumung?** Vorläufig ohne Wirkung, er hat keine Wohnung mehr. Ob ein
    liegengebliebener Befehl beim Rückweg verfällt, regelt #171.
+10. **Untergrenze des Geldbands im gebrauchten Viertel?** Die Regel aus 0048 gäbe 10.700 € statt
+    10.800 €. Vorläufig 10.800 €: Alle 96 Seeds halten sie ein, und seltene Wochen mit vielen
+    Kranken werden dort erklärt, nicht eingerechnet. Empfehlung: so lassen.
 
 ## Folgen
 
