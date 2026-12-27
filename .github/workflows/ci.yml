@@ -121,6 +121,10 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/heizung_startwohnung.ron --check-determinism --report csv
       - name: Spieler meldet die kaputte Heizung (Issue #165, Meldung, Frist, Reparatur, Seeds 1–3)
         run: cargo test --release -p city_headless --test heizung_startwohnung
+      - name: Szenario „Autopilot, 8 Tage“ (Issue #167, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/autopilot_8_tage.ron --check-determinism --report csv
+      - name: Spieler im Autopilot (Issue #167, Bedürfnisse, Meldung, Einkauf, Miete, Seeds 1–3; Körper beim Umschalten in LOD 0)
+        run: cargo test --release -p city_headless --test autopilot --test autopilot_lod0
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)
