@@ -14,10 +14,10 @@
 //!   der Ablauf sie mit `run_until(…, true)` bis zum Zeitpunkt vor. Die
 //!   nächste Aufnahme beginnt erst, wenn das Bild zurückgelesen ist.
 //! - In Serien mit Spieler ([`CaptureRequest::player`]) sendet der Ablauf dabei Pose, Wahl,
-//!   Abbruch und Mängelmeldung über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen Augen steht
-//!   der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz, Angebot und
-//!   Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der Simulation liest
-//!   der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild nach der Spielzeit:
+//!   Abbruch und Mängelmeldung über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen
+//!   Augen steht der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz,
+//!   Angebot und Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der
+//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild nach der Spielzeit:
 //!   die Antwort auf eine Mängelmeldung ([`Note::still`]) und die Einblendung bei neuer Post
 //!   ([`Toast::still`]). Andere Meldungen gibt es in Bildern nicht.
 //! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
@@ -279,16 +279,22 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
     }
     sim.run_until(act.at + 1, true);
     let events = sim.drain_player_events();
-    if let Intent::ReportDefect { .. } = wish {
+    if let Intent::ReportDefect { object } = wish {
         // Im selben Tick kann auch etwas anderes fertig werden.
-        let refused = events.iter().find_map(|e| match e.kind {
-            PlayerEventKind::ReportRejected(why) => Some(why),
+        let answer = events.iter().find_map(|e| match e.kind {
+            PlayerEventKind::DefectReported { .. } if e.object == object => Some(Ok(())),
+            PlayerEventKind::ReportRejected(why) => Some(Err(why)),
             _ => None,
         });
-        return refused.map_or(Ok(()), |why| {
-            let why = act_text::not_reported(why);
-            Err(fail(format!("Meldung abgelehnt: {why}")))
-        });
+        return match answer {
+            Some(Ok(())) => Ok(()),
+            Some(Err(why)) => {
+                let why = act_text::not_reported(why);
+                Err(fail(format!("Meldung abgelehnt: {why}")))
+            }
+            // Nach der Räumung gibt es niemanden mehr, der meldet.
+            None => Err(fail("Meldung ohne Antwort".into())),
+        };
     }
     if let Intent::MarkMessagesRead { .. } = wish {
         return Ok(());
@@ -821,6 +827,8 @@ abbruch 1 07:06
         let titles = toast.map(|t| t.titles.iter().map(|l| l.text.clone()).collect());
         let (post, sim) = (world.resource::<Post>(), &world.resource::<Sim>().0);
         let note = world.resource::<Note>().text.clone();
+        // Was die Ansicht als gelesen zeigt, weiß auch die Simulation.
+        assert_eq!(post.unread_count(sim), sim.player_unread());
         (titles, note, post.open, post.unread_count(sim))
     }
 
@@ -854,6 +862,15 @@ postfach 1 07:06 zu
             (None, String::new(), false, 0),
         ];
         assert_eq!(got, want);
+
+        // Dieselbe Nachricht, noch frisch, aber im offenen Postfach: keine Einblendung.
+        let text = "\
+spieler
+postfach 1 00:00:10 auf
+1 00:00:30 fp:15.5,0,-8.5,-135,0 alle a.png
+";
+        let got = run_series(&broken_radiator(), text, shown).unwrap();
+        assert_eq!(got, [(None, String::new(), true, 1)]);
     }
 
     /// Die ersten zwei Tage der mitgelieferten Serie zeigen, was ihre Dateinamen sagen. Bild 06
@@ -902,6 +919,34 @@ postfach 1 07:06 zu
             let e = run_series(&broken_radiator(), &text, shown).unwrap_err();
             assert_eq!(e, want);
         }
+    }
+
+    /// Nach der Räumung antwortet niemand auf eine Meldung. Auch dann endet die Serie, statt
+    /// ein falsches Bild zu zeigen.
+    #[test]
+    fn meldung_ohne_antwort_beendet_die_serie() {
+        let mut app = view_app_with(60.0, true, false, |app| {
+            let (content, sim, _) = crate::load(&broken_radiator(), SimTime::ZERO).unwrap();
+            app.insert_resource(content)
+                .insert_resource(Sim(sim))
+                .add_plugins((ActPlugin, PostPlugin));
+        });
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let id = sim.player().unwrap();
+        assert!(sim.despawn_agent(id));
+        let report = |mut sim: ResMut<Sim>, mut clock: ResMut<Clockwork>, mut hud: Hud| {
+            let object = city_sim::object_id("mini", "a_flat_2_radiator");
+            let act = Act {
+                line: 7,
+                at: SimTime::from_ticks(100),
+                pose: None,
+                what: Deed::Send(Intent::ReportDefect { object }),
+            };
+            perform(&act, &mut sim, &mut clock, &mut hud)
+        };
+        let answer = app.world_mut().run_system_once(report).unwrap();
+        assert_eq!(answer, Err("Zeile 7: Meldung ohne Antwort".to_owned()));
     }
 
     /// Der Himmel der Grobprüfung ist der des Bildes: Ein leeres Bild fällt bei Nacht
