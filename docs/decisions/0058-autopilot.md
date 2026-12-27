@@ -92,7 +92,8 @@ Ansicht (`city_view`) mit Taste und Kamera.
 - **Versatz** zwischen Fuß und Körper (`LodStats::max_engage_offset_mm`, räumlich): höchstens
   **495 mm** an 19.735 Punkten, an denen der Spieler stehen kann (alle Orte im 40-cm-Raster, beide
   Läufe jeder Treppe). 998 davon liegen über 100 mm. Der größte Wert steht an den Ecken der
-  Außenorte, auf den Treppen sind es höchstens 385 mm.
+  Außenorte, auf den Treppen waren es
+  bei der Messung höchstens 385 mm; der Test prüft nur die Grenze von 500 mm.
 
 ### Szenario und Monitor
 
@@ -219,7 +220,7 @@ Ohne eigene Regel folgt außerdem:
   von oben (Grenze 500 mm), Umschalten auf der Treppe, der Türschwelle, am Bett und in der Schlange.
   Zwei Tage mit Körper in jedem Tick: kein Schritt über 125 mm, kein Festhänger. Maskierter Hash
   jeweils gleich dem Lauf ohne Navigation.
-- **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck; voller Lauf
+- **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck, alle 5 Minuten geprüft; voller Lauf
   gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
 - **Protokoll:** Zwei Tage mit Umschalten durch Schalter, Gehen und Wahl, nachgespielt bitgleich
   (`tests/spieler.rs`).
