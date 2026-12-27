@@ -294,9 +294,14 @@ fn schritte_passen_zum_weg() {
     let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
     let mut last = looks(&mut app);
     let mut ways: BTreeMap<AgentId, f32> = BTreeMap::new();
+    let mut glided = BTreeSet::new();
     for _ in 0..3_000 {
         app.update();
         let now = looks(&mut app);
+        let glide = app.world().resource::<Glide>();
+        let gliding: BTreeSet<AgentId> = (now.keys().copied())
+            .filter(|agent| glide.way(*agent).is_some())
+            .collect();
         for (agent, look) in &now {
             assert!(look.paused, "{agent:?}: Bevys Uhr läuft");
             // Nur wer in beiden Bildern allein diesen Clip zeigt.
@@ -310,13 +315,15 @@ fn schritte_passen_zum_weg() {
             let way = look.at.translation.xz().distance(old.at.translation.xz());
             let turned = (look.seconds() - old.seconds()).rem_euclid(1.0);
             let off = (turned - way / WALK_STRIDE).rem_euclid(1.0);
-            // Schneller bewegt auf dem Weg niemand die Beine, dann rutscht er.
-            if way / WALK_STRIDE * 60.0 < 1.75 {
+            // Schneller bewegt niemand die Beine, dann rutscht er. Beim Gleiten ist mehr erlaubt.
+            let glides = gliding.contains(agent) || glided.contains(agent);
+            let most = if glides { 3.0 } else { 1.75 };
+            if way / WALK_STRIDE * 60.0 < most {
                 assert!(off.min(1.0 - off) < 2e-3, "{agent:?}: {turned}, {way} m");
                 *ways.entry(*agent).or_default() += way;
             }
         }
-        last = now;
+        (last, glided) = (now, gliding);
     }
     println!("{ways:?}");
     assert!(ways.values().any(|way| *way > 2.0));

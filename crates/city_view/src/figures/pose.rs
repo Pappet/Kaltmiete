@@ -261,6 +261,8 @@ pub struct State {
     agent: AgentId,
     t: f64,
     position: Vec3,
+    /// Glitt er in diesem Bild noch? Dann gehört auch das nächste Stück noch zum Gleiten.
+    glided: bool,
     clip: Clip,
     fading: Option<Clip>,
     /// Gewicht von `clip`.
@@ -298,6 +300,7 @@ impl State {
             agent: who.agent,
             t: now.t,
             position: who.position,
+            glided: who.glide.is_some(),
             clip,
             fading: None,
             weight: 1.0,
@@ -470,8 +473,9 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         let walks = who.glide.is_some() || step.length() <= reach((now.t - last.t).max(0.0));
         if want == Clip::Walk && walks && !pauses {
             let cycles = f64::from(step.xz().length()) / f64::from(lengths.walk_stride);
+            let glides = who.glide.is_some() || last.glided;
             let most = match now.scale {
-                TimeScale::X1 if who.glide.is_none() => WALK_CYCLES_PER_S,
+                TimeScale::X1 if !glides => WALK_CYCLES_PER_S,
                 _ => MAX_CYCLES_PER_S,
             };
             let most = most * f64::from(now.seconds);
@@ -494,6 +498,7 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         state.lift = Lift::at(height(who, want));
     }
     (state.t, state.position) = (now.t, who.position);
+    state.glided = who.glide.is_some();
     state.finish(lengths, now.is_still())
 }
 

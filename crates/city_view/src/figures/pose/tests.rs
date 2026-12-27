@@ -155,12 +155,18 @@ fn niemand_laeuft() {
 }
 
 /// Peter hat das normale Gehen abgenommen: Es bleibt auf den Schritt genau, auch wenn die
-/// Bilder ungleich lang sind und der Weg mit einem Gleiten beginnt.
+/// Bilder ungleich lang sind und der Weg mit einem Gleiten beginnt. Beim Gleiten gilt bis zum
+/// letzten Stück die alte Grenze von drei Durchläufen je Sekunde.
 #[test]
 fn normales_gehen_bleibt_genau() {
     let uneven = [0.004, 0.05, 0.016, 0.007, 0.033, 0.05, 0.004, 0.02];
-    for shift in 0..uneven.len() {
-        for way in [0.0, 0.15, 0.3] {
+    let shifted = (0..uneven.len()).map(|shift| {
+        let mut frames = uneven;
+        frames.rotate_left(shift);
+        frames
+    });
+    for frames in shifted.chain([[0.05; 8]]) {
+        for way in [0.0, 0.15, 0.3, 1.0] {
             let mut film = Film::new(TimeScale::X1);
             film.frame();
             let start = film.who.position.x;
@@ -183,14 +189,20 @@ fn normales_gehen_bleibt_genau() {
             show(&mut film, start, None);
             let mut walked = 0.0;
             for i in 0..120 {
-                film.now.seconds = uneven[(i + shift) % uneven.len()];
+                film.now.seconds = frames[i % frames.len()];
+                let (x, cycle) = (film.who.position.x, film.cycle());
                 walked += 1.875 * film.now.seconds;
                 let pose = show(&mut film, start + way + walked, Some(walked));
                 assert_eq!(pose.play.clip, Clip::Walk);
                 assert!(way == 0.0 || i > 3 || film.who.glide.is_some());
+                let step = f64::from(film.who.position.x - x) / 1.5;
+                let want = step.min(3.0 * f64::from(film.now.seconds));
+                let off = apart(film.cycle(), cycle + want);
+                assert!(off < 1e-6, "{way} m, Bild {i}: {off}");
+                // Weiter weg schneidet auch die alte Grenze etwas ab.
                 let want = f64::from(film.who.position.x - start) / 1.5;
                 let off = apart(film.cycle(), want);
-                assert!(off < 1e-4, "{way} m, Bild {i}: {off}");
+                assert!(way > 0.3 || off < 1e-4, "{way} m, Bild {i}: {off}");
             }
             assert_eq!(film.who.glide, None);
         }
