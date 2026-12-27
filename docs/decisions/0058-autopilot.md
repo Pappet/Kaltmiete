@@ -107,6 +107,8 @@ Ohne eigene Regel folgt außerdem:
 - Der Tagesplan entsteht in der vorhandenen Abfrage (`Role` oder `Autopilot`), nicht in einer
   zweiten.
 - Im Autopilot bekommt jede Wahl `AgentBusy`, auch die eines unbekannten Objekts.
+- „Es gibt einen Spieler“ fragt den `AgentIndex`: Die Ressource `Player` bleibt nach einer
+  Räumung stehen.
 - `spawn_agent_with_role` und `engage` legen die ersten Pläne mit `DayPlans::from_now` an.
 
 ## Tests
@@ -114,7 +116,11 @@ Ohne eigene Regel folgt außerdem:
 `player/autopilot/tests.rs`, `intents.rs`, `save/tests.rs` und `city_save`. Der wichtigste ist der
 Zwilling: Der Spieler im Autopilot und ein echter Arbeitsloser mit gleichem Zustand und Zufall
 treffen zwei Tage lang dieselben Entscheidungen, mit denselben Task-Ereignissen, Orten und
-Zufallszügen aller Agenten. Der Vorrat reicht dabei, damit keine Haushaltsaufgabe entsteht.
+Zufallszügen aller Agenten. Geld und Vorrat vergleicht er nicht, und der Vorrat reicht, damit
+keine Haushaltsaufgabe entsteht; `pantry_need_of` unterscheidet beide noch.
+
+Im Fokus bekommt er im Autopilot schon einen Körper wie jeder Bewohner. Geprüft ist nur, dass er
+beim Umschalten kommt und geht, noch nicht der Übergang zwischen Pose und Körper.
 
 ## Vorläufig, Fragen an Peter
 
