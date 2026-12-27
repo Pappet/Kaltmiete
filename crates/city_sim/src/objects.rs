@@ -3,7 +3,7 @@
 //!
 //! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
 
-use crate::components::{Agent, Needs, PlayerControlled};
+use crate::components::{Agent, Needs};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
 use crate::goods::{
@@ -1193,7 +1193,7 @@ fn shorten_interaction(world: &mut World, agent_entity: Entity, ends_at: SimTime
 /// Die Kasse endet für alle gemeinsam.
 pub(crate) fn end_duty_at_block_end(world: &mut World, agent_entity: Entity, block_end: SimTime) {
     let now = world.resource::<Clock>().now;
-    if world.get::<PlayerControlled>(agent_entity).is_some()
+    if crate::player::by_hand(world, agent_entity)
         || world
             .get::<Agent>(agent_entity)
             .is_some_and(|a| world.resource::<Joints>().contains(a.id))
@@ -1352,8 +1352,7 @@ pub(crate) fn check_agent_free(
         .get::<Agent>(agent_entity)
         .ok_or(InteractionError::AgentNotFound)?
         .id;
-    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
-    if is_player == (mode == ExecutionMode::Npc) {
+    if crate::player::by_hand(world, agent_entity) == (mode == ExecutionMode::Npc) {
         return Err(InteractionError::ModeNotAllowed {
             interaction: interaction_id.to_owned(),
             mode,
@@ -1536,8 +1535,8 @@ pub(crate) fn clamp_end(
     now: SimTime,
     mut ends_at: SimTime,
 ) -> SimTime {
-    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
-    if (interaction.ends_before_work || !interaction.wake_below.is_empty()) && !is_player {
+    let by_hand = crate::player::by_hand(world, agent_entity);
+    if (interaction.ends_before_work || !interaction.wake_below.is_empty()) && !by_hand {
         // Wecker vor der Schicht (Notiz 0012), planmäßige Weckzeit am Ende
         // der Schlafenszeit (Notiz 0014) oder Weckreiz (Notiz 0016), je
         // nachdem, was früher kommt.
@@ -1568,7 +1567,7 @@ pub(crate) fn clamp_end(
     }
     // Feierabend (Notiz 0016): Eine Pflicht im Arbeitsblock endet mit ihm,
     // sonst überzieht z. B. ein Abschnitt der Pendelschicht um Stunden.
-    if !is_player && let Some(end) = duty_block_end(world, agent_entity, interaction, now) {
+    if !by_hand && let Some(end) = duty_block_end(world, agent_entity, interaction, now) {
         ends_at = ends_at.min(end.max(now + 1));
     }
     ends_at
@@ -1767,6 +1766,7 @@ pub(crate) fn start_or_join(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::PlayerControlled;
     use crate::world::SimWorld;
     use city_content::{Actor, DurationSpec, GameDuration, Interruptibility};
     use std::path::Path;

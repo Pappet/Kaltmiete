@@ -1673,7 +1673,7 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     crate::craft::on_task_dropped(world, id, task.as_ref());
     // Der Spieler behält seine Ware bis zur nächsten Wahl; wann sie zurückgeht,
     // regelt `player::shop`.
-    if !crate::player::is_player(world, entity) {
+    if !crate::player::by_hand(world, entity) {
         for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
             if let Some(task) = task.as_ref() {
                 emit(world, id, task, returned_event(r));
@@ -1818,7 +1818,7 @@ fn enqueue(
     // Der Spieler wird nicht ungeduldig, er geht selbst oder wird untätig
     // (`player::act`). Für ihn gilt nur die Höchstdauer.
     let until = match task.deadline {
-        Some(deadline) if crate::player::is_player(world, entity) => deadline,
+        Some(deadline) if crate::player::by_hand(world, entity) => deadline,
         _ => capped(&task, now + patience_in_world(world, entity, &task)),
     };
     world.resource_mut::<Queues>().arrive(Arrival {

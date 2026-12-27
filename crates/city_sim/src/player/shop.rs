@@ -13,7 +13,7 @@
 //! - Er steht an und tut zu lange nichts ([`IDLE_SECONDS`]).
 
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents, abort};
-use super::{Player, PlayerActivity, place_of};
+use super::{Player, PlayerActivity, by_hand, place_of};
 use crate::ai::{PlaceIndex, Routes, agent_access};
 use crate::economy::{AccountDirectory, AccountId, interaction_price};
 use crate::execution::{AbortReason, CurrentTask, TaskChoice, TaskPhase};
@@ -70,6 +70,7 @@ fn is_queued(world: &World, player: Entity) -> bool {
 pub(crate) fn is_shopping(world: &World) -> bool {
     world
         .get_resource::<Player>()
+        .filter(|p| by_hand(world, p.entity))
         .is_some_and(|p| carries_unpaid(world, p.id) || is_queued(world, p.entity))
 }
 

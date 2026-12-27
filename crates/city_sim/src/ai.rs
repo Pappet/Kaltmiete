@@ -52,7 +52,7 @@
 
 use crate::business::CustomerHoursView;
 use crate::choice::{self, RETURN_ALL_TASK, RETURN_EMPTIES_TASK};
-use crate::components::{Agent, Needs, PlayerControlled};
+use crate::components::{Agent, Needs};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
@@ -1008,8 +1008,8 @@ struct Evaluation {
     executing: bool,
     /// Zugangskontext für den Start des gewählten Tasks.
     access: AccessContext,
-    /// Spieler wählen selbst (Intents); die Aktionswahl lässt sie unberührt.
-    is_player: bool,
+    /// Der Spieler wählt selbst, solange er sich steuert (`player::by_hand`).
+    by_hand: bool,
     /// Alle gültigen Kandidaten, absteigend nach Score (stabil sortiert).
     candidates: Vec<CandidateScore>,
     block: Option<(BlockKind, BlockHardness)>,
@@ -3094,7 +3094,7 @@ fn evaluate(
         id,
         entity,
         busy_until: world.get::<ActiveInteraction>(entity).map(|a| a.ends_at),
-        is_player: world.get::<PlayerControlled>(entity).is_some(),
+        by_hand: crate::player::by_hand(world, entity),
         executing: world
             .get::<CurrentTask>(entity)
             .is_some_and(CurrentTask::awaits_execution),
@@ -3108,7 +3108,7 @@ fn evaluate(
         pre_shift_recheck: false,
         forced: None,
     };
-    if eval.busy_until.is_some() || eval.is_player || eval.executing {
+    if eval.busy_until.is_some() || eval.by_hand || eval.executing {
         return eval;
     }
     // Laden geschlossen (Issue #51, Entwurf 7.3): Kundschaft ohne Task geht
@@ -3520,7 +3520,7 @@ impl Pick {
     }
 }
 
-/// Zählt die Weckung und wählt gewichtet einen Kandidaten. Spieler, Reisende
+/// Zählt die Weckung und wählt gewichtet einen Kandidaten. Von Hand Gesteuerte, Reisende
 /// und Beschäftigte wählen nicht (`None`).
 fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     let Evaluation {
@@ -3529,7 +3529,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         busy_until,
         executing,
         access,
-        is_player,
+        by_hand,
         candidates,
         block,
         block_end,
@@ -3552,9 +3552,9 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         }
     }
 
-    // Spieler: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
+    // Von Hand gesteuert: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
     // Unterwegs oder wartend: Das verarbeitet `execution::advance_tasks`.
-    if is_player || executing {
+    if by_hand || executing {
         return None;
     }
 

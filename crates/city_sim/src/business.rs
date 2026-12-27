@@ -25,7 +25,6 @@
 //! (Issue #57).
 
 use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at};
-use crate::components::PlayerControlled;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, DayPlans,
     MAX_WORK_END_MINUTE, Role, RoleCatalog, generate_day_plan,
@@ -2015,8 +2014,8 @@ pub(crate) fn forget_held(world: &mut World, agent: AgentId) {
 
 /// Steht `entity` als Kundschaft am Betriebsort `here`, an dem jetzt nichts
 /// Neues mehr beginnen darf (Kundenfenster aus Sicht der Anwesenden zu,
-/// Entwurf 7.3)? Personal am Ort und Spieler sind ausgenommen, ebenso ein
-/// Handwerker mit Auftrag in dieser Betriebseinheit (Issue #54, Entwurf 7.3).
+/// Entwurf 7.3)? Personal am Ort und der von Hand gesteuerte Spieler sind
+/// ausgenommen, ebenso ein Handwerker mit Auftrag in dieser Betriebseinheit (Issue #54, Entwurf 7.3).
 /// Hängt an der Uhr, nicht an der Phase des Fensters: `Execute` läuft vor
 /// `business_tick`.
 pub(crate) fn closed_for_customer(
@@ -2027,7 +2026,7 @@ pub(crate) fn closed_for_customer(
 ) -> bool {
     let view = &world.resource::<CustomerHoursView>().0;
     view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
-        && world.get::<PlayerControlled>(entity).is_none()
+        && !crate::player::by_hand(world, entity)
         && !agent_is_staff_at(world, entity, here)
         && !commission_in_business(world, entity, |p| same_business_unit(world, here, p))
 }
@@ -2062,7 +2061,7 @@ pub(crate) fn staff_visit_closed(
 ) -> bool {
     let view = &world.resource::<CustomerHoursView>().0;
     view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
-        && world.get::<PlayerControlled>(entity).is_none()
+        && !crate::player::by_hand(world, entity)
         && agent_is_staff_at(world, entity, here)
         && customer_visit_in_unit(world, task, here)
 }
@@ -2174,8 +2173,8 @@ fn in_unit_joint(world: &World, spec: &BusinessSpec, agent: AgentId) -> bool {
 }
 
 /// Kundschaft in der Einheit: Agenten mit `Location` an einem ihrer Orte,
-/// die dort nicht Personal sind, ohne Spieler und ohne Handwerker mit
-/// Auftrag in der Einheit (Issue #54, Entwurf 7.3); nach `AgentId`.
+/// die dort nicht Personal sind, ohne den von Hand gesteuerten Spieler
+/// und ohne Handwerker mit Auftrag in der Einheit (Issue #54, Entwurf 7.3); nach `AgentId`.
 fn unit_customers(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> {
     world
         .resource::<AgentIndex>()
@@ -2184,7 +2183,7 @@ fn unit_customers(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> 
         .filter(|&(&id, &e)| {
             world.get::<Location>(e).is_some_and(|l| {
                 spec.places.contains(&l.place) && !agent_is_staff_at(world, e, l.place)
-            }) && world.get::<PlayerControlled>(e).is_none()
+            }) && !crate::player::by_hand(world, e)
                 && !crate::craft::has_commission_in(world, id, |p| spec.places.contains(&p))
         })
         .map(|(&id, &e)| (id, e))
@@ -2218,8 +2217,8 @@ pub(crate) fn closings(world: &World, day: u64) -> Vec<(AccountId, PlaceId, SimT
 }
 
 /// Kundschaft in der Einheit des Betriebs `account`: Agenten mit `Location`
-/// an einem Ort der Einheit, die dort nicht Personal sind, ohne Spieler;
-/// nach `AgentId`. Leer für unbekannte Konten.
+/// an einem Ort der Einheit, die dort nicht Personal sind, ohne den von Hand
+/// gesteuerten Spieler; nach `AgentId`. Leer für unbekannte Konten.
 pub(crate) fn customers_in(world: &World, account: &AccountId) -> Vec<AgentId> {
     world
         .resource::<BusinessCatalog>()
@@ -2250,8 +2249,8 @@ pub(crate) fn closed_on(world: &World, account: &AccountId, day: u64) -> Option<
 }
 
 /// Ladenschluss am Verkaufsraum `place` des Betriebs `account` (Entwurf
-/// 7.2). Kundschaft in der Einheit (nicht Personal, nicht Spieler, nach
-/// `AgentId`) bekommt „Laden schließt“: mit Task `InterruptedBy` und
+/// 7.2). Kundschaft in der Einheit (nicht Personal, nicht von Hand
+/// gesteuert, nach `AgentId`) bekommt „Laden schließt“: mit Task `InterruptedBy` und
 /// `Aborted(ShopClosing)` (Rückgabe unbezahlter Ware über die Kompensation,
 /// kein Malus), ohne Task eine Weckung im Folgetick (dann `shop.leave`).
 /// Ausgenommen: wer schon `shop.leave` ausführt (K3), wer auf dem Weg hinaus

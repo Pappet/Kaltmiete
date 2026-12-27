@@ -6,7 +6,7 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::{PlayerActivity, lives_at, place_of, shop};
+use super::{PlayerActivity, by_hand, lives_at, place_of, shop};
 use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -182,7 +182,7 @@ impl SimWorld {
 
 /// Ausführungsmodus eines Agenten ohne aktive Eingaben.
 pub(crate) fn auto_mode(world: &World, entity: Entity) -> ExecutionMode {
-    if world.get::<PlayerControlled>(entity).is_some() {
+    if by_hand(world, entity) {
         ExecutionMode::PlayerAuto
     } else {
         ExecutionMode::Npc
@@ -462,12 +462,9 @@ pub(crate) fn note_task_event(
         },
         _ => return,
     };
-    let is_player = world
-        .resource::<AgentIndex>()
-        .0
-        .get(&agent)
-        .is_some_and(|&e| world.get::<PlayerControlled>(e).is_some());
-    if !is_player {
+    let index = &world.resource::<AgentIndex>().0;
+    let controlled = index.get(&agent).is_some_and(|&e| by_hand(world, e));
+    if !controlled {
         return;
     }
     let Some((object, interaction)) = task_object(world, task) else {

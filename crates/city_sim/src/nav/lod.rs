@@ -27,7 +27,6 @@
 //! Auf- und Abstufen ändern nur Körper und Stufe, nie den Ablauf.
 
 use super::*;
-use crate::components::PlayerControlled;
 use crate::intents::SimInputs;
 use crate::scheduler::LodLevel;
 use city_core::TimeScale;
@@ -198,7 +197,7 @@ fn chosen(world: &World) -> (BTreeSet<AgentId>, usize) {
         .iter()
         .filter(|&(&id, _)| !is_pinned(world, id))
         // Der Körper des Spielers ist der First-Person-Controller.
-        .filter(|&(_, &entity)| world.get::<PlayerControlled>(entity).is_none())
+        .filter(|&(_, &entity)| !crate::player::by_hand(world, entity))
         .filter_map(|(&id, &entity)| Some((eligible(world, nav, &focus, id, entity)?, id)))
         .collect();
     candidates.sort_unstable();

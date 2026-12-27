@@ -21,7 +21,7 @@
 //! [`set_rate_modifier`]: erst bis jetzt mit den alten Raten fortschreiben,
 //! dann die neuen setzen. So bleibt die analytische Fortschreibung exakt.
 
-use crate::components::{Agent, Needs, PlayerControlled};
+use crate::components::{Agent, Needs};
 use crate::determinism::StateHasher;
 use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
 use crate::world::Clock;
@@ -174,7 +174,7 @@ pub(crate) fn set_rate_modifier(
         mods.0.insert(source, modifier);
     }
     world.entity_mut(entity).insert(mods);
-    if world.get::<PlayerControlled>(entity).is_none() {
+    if !crate::player::by_hand(world, entity) {
         crate::objects::rewake_after_rate_change(world, entity);
     }
     true

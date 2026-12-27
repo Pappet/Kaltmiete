@@ -560,8 +560,8 @@ impl SimWorld {
     }
 
     /// Kundschaft in der Einheit des Betriebs `account` (Issue #51): mit
-    /// `Location` an einem ihrer Orte, nicht Personal dort, ohne Spieler;
-    /// nach `AgentId`.
+    /// `Location` an einem ihrer Orte, nicht Personal dort, ohne den von Hand
+    /// gesteuerten Spieler; nach `AgentId`.
     pub fn customers_in(&self, account: &AccountId) -> Vec<AgentId> {
         crate::business::customers_in(&self.world, account)
     }
