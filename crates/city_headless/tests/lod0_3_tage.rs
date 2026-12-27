@@ -40,7 +40,9 @@ fn kamerafahrt_kommt_ueberall_vorbei() {
     let visited: BTreeSet<String> = (scenario.intents.iter())
         .filter_map(|i| match i {
             ScenarioIntent::Focus { place, .. } => Some(spot(layout.place_id(place).unwrap())),
-            ScenarioIntent::TimeScale { .. } => None,
+            ScenarioIntent::TimeScale { .. }
+            | ScenarioIntent::ReportDefect { .. }
+            | ScenarioIntent::Choose { .. } => None,
         })
         .collect();
     assert_eq!(visited, all);

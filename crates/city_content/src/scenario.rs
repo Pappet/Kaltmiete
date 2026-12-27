@@ -9,7 +9,8 @@ use crate::balance::PlayerStartDef;
 use crate::district::{DistrictDef, GRID_CELL_METERS, Occupancy};
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
-use city_core::{Intent, Money, SimTime, TimeScale};
+use city_core::ids::object_id;
+use city_core::{Intent, Money, ObjectId, SimTime, TimeScale};
 use city_nav::FLOOR_HEIGHT_METERS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,6 +80,29 @@ pub enum ScenarioIntent {
         at: String,
         scale: TimeScale,
     },
+    /// Der Spieler meldet den Mangel an `object`, dem Schlüssel des Objekts im
+    /// Viertel. Braucht wie `Choose` das Feld `player`.
+    ReportDefect {
+        at: String,
+        object: String,
+    },
+    /// Der Spieler beginnt `interaction` an `object`.
+    Choose {
+        at: String,
+        object: String,
+        interaction: String,
+    },
+}
+
+impl ScenarioIntent {
+    /// Objekt und Bezeichnung, wenn es eine Eingabe des Spielers ist.
+    fn of_player(&self) -> Option<(&str, &'static str)> {
+        match self {
+            Self::ReportDefect { object, .. } => Some((object, "ReportDefect")),
+            Self::Choose { object, .. } => Some((object, "Choose")),
+            Self::Focus { .. } | Self::TimeScale { .. } => None,
+        }
+    }
 }
 
 /// Löst die Eingaben eines Szenarios für das Viertel `district` auf: nach Tick
@@ -89,7 +113,8 @@ pub enum ScenarioIntent {
 ///
 /// # Errors
 /// Unlesbare Zeit, unbekanntes Viertel, unbekannter Ort, Ort ohne Rechteck oder
-/// zu weit vom Ursprung.
+/// zu weit vom Ursprung, unbekanntes Objekt oder eine Interaktion, die sein Typ
+/// nicht anbietet. Ob es einen Spieler gibt, prüft [`ScenarioDef::apply`].
 pub fn resolve_intents(
     registry: &Registry,
     district: &str,
@@ -112,10 +137,54 @@ pub fn resolve_intents(
             ScenarioIntent::TimeScale { at, scale } => {
                 Ok((time(at)?, Intent::SetTimeScale(*scale)))
             }
+            ScenarioIntent::ReportDefect { at, object } => {
+                let object = placed_object(registry, district, object, None)?;
+                Ok((time(at)?, Intent::ReportDefect { object }))
+            }
+            ScenarioIntent::Choose {
+                at,
+                object,
+                interaction,
+            } => {
+                let object = placed_object(registry, district, object, Some(interaction))?;
+                let interaction = interaction.clone();
+                let intent = Intent::ChooseInteraction {
+                    object,
+                    interaction,
+                };
+                Ok((time(at)?, intent))
+            }
         })
         .collect::<Result<Vec<_>, ContentError>>()?;
     resolved.sort_by_key(|&(tick, _)| tick);
     Ok(resolved)
+}
+
+/// ID des Objekts `key` im Viertel; sein Typ muss `interaction` anbieten.
+fn placed_object(
+    registry: &Registry,
+    district: &str,
+    key: &str,
+    interaction: Option<&str>,
+) -> Result<ObjectId, ContentError> {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: key.to_owned(),
+        reason,
+    };
+    let placed = registry
+        .district_layout(district)
+        .and_then(|layout| layout.placed_objects().iter().find(|o| o.key == key))
+        .ok_or_else(|| invalid(format!("unbekanntes Objekt im Viertel `{district}`")))?;
+    if let Some(interaction) = interaction {
+        let object_type = registry.objects.get(&placed.object_type);
+        if !object_type.is_some_and(|t| t.interactions.iter().any(|i| i == interaction)) {
+            return Err(invalid(format!(
+                "`{}` bietet `{interaction}` nicht an",
+                placed.object_type
+            )));
+        }
+    }
+    Ok(object_id(district, key))
 }
 
 /// Fokus in der Mitte des Orts `key`.
@@ -416,10 +485,17 @@ impl ScenarioDef {
         }
     }
 
-    /// Ein Spieler braucht eine Wohnung und kein negatives Startguthaben.
+    /// Ein Spieler braucht eine Wohnung und kein negatives Startguthaben, und nur mit
+    /// ihm gibt es seine Eingaben.
     fn check_player(&self, registry: &Registry) -> Result<(), ContentError> {
         let Some(player) = &self.player else {
-            return Ok(());
+            let orphan = self.intents.iter().find_map(ScenarioIntent::of_player);
+            return orphan.map_or(Ok(()), |(object, intent)| {
+                Err(ContentError::Invalid {
+                    id: object.to_owned(),
+                    reason: format!("`{intent}` ohne Spieler (Feld `player` fehlt)"),
+                })
+            });
         };
         let has_home = registry
             .district(&self.district)
@@ -750,6 +826,75 @@ mod tests {
             );
         }
         assert!(parse("").intents.is_empty());
+    }
+
+    /// Eingaben des Spielers nennen Objekte des Viertels. Unbekanntes Objekt, eine
+    /// Interaktion, die es dort nicht gibt, und ein Szenario ohne Spieler sind Fehler
+    /// schon in `apply`.
+    #[test]
+    fn spieler_intents() {
+        let parse = |player: &str, intent: &str| -> ScenarioDef {
+            let text = format!(
+                r#"Scenario(name: "x", district: "mini", seed: 1, days: 1, {player}
+                    intents: [{intent}])"#
+            );
+            ron::from_str(&text).unwrap()
+        };
+        let report = r#"ReportDefect(at: "1 09:00", object: "a_flat_2_radiator")"#;
+        let sleep = r#"Choose(at: "1 00:05", object: "a_flat_2_bed", interaction: "bed.sleep")"#;
+        let player = "player: Some(()),";
+        let scenario = parse(player, &format!("{report}, {sleep}"));
+        let mut reg = content();
+        scenario.apply(&mut reg).unwrap();
+        assert_eq!(
+            resolve_intents(&reg, "mini", &scenario.intents).unwrap(),
+            [
+                (
+                    SimTime::at(0, 0, 5),
+                    Intent::ChooseInteraction {
+                        object: object_id("mini", "a_flat_2_bed"),
+                        interaction: "bed.sleep".into(),
+                    }
+                ),
+                (
+                    SimTime::at(0, 9, 0),
+                    Intent::ReportDefect {
+                        object: object_id("mini", "a_flat_2_radiator"),
+                    }
+                ),
+            ]
+        );
+        for (player, intent, expected) in [
+            ("", report, "`ReportDefect` ohne Spieler"),
+            ("", sleep, "`Choose` ohne Spieler"),
+            (
+                player,
+                r#"ReportDefect(at: "1 09:00", object: "mond")"#,
+                "`mond`: Szenario `x`: unbekanntes Objekt",
+            ),
+            (
+                player,
+                r#"Choose(at: "1 09:00", object: "mond", interaction: "bed.sleep")"#,
+                "unbekanntes Objekt",
+            ),
+            (
+                player,
+                r#"Choose(at: "1 09:00", object: "a_flat_2_stove", interaction: "bed.sleep")"#,
+                "`stove` bietet `bed.sleep` nicht an",
+            ),
+            (
+                player,
+                r#"ReportDefect(at: "neun", object: "a_flat_2_bed")"#,
+                "nicht lesbar",
+            ),
+        ] {
+            let error = parse(player, intent).apply(&mut content()).unwrap_err();
+            let error = error.to_string();
+            assert!(
+                error.contains(expected) && error.contains("Szenario `x`"),
+                "{error}"
+            );
+        }
     }
 
     /// Ohne `members` bleiben die Rollen; nur gesetzte Startwerte wirken.
