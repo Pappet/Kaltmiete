@@ -2,6 +2,7 @@
 
 use super::super::interact::PlayerOption;
 use super::super::tests::{START, pose, registry, stand_in, with_player};
+use super::super::{Carried, PlayerPhase};
 use super::*;
 use crate::ai::agent_is_staff_at;
 use crate::economy::Ledger;
@@ -214,6 +215,86 @@ fn einkaufen_mit_kasse() {
     s.sim.step();
     assert_eq!(s.kinds(), []);
     assert_eq!(s.carried(), [0, 2]);
+}
+
+/// Von der Wahl an der Kasse bis zum Ende zeigt die Ansicht in jedem Tick, was
+/// läuft: anstehen, warten, bezahlen, mit den Zeiten der laufenden Interaktion.
+#[test]
+fn anzeige_an_der_kasse() {
+    let mut s = kiosk();
+    s.take("snack");
+    let mut goods = Carried {
+        good: "snack".into(),
+        qty: 1,
+        unpaid: true,
+    };
+    assert_eq!(s.sim.player_carried(), [goods.clone()]);
+    let before = s.sim.player_funds().unwrap();
+    let chosen_at = s.sim.now();
+    assert!(matches!(s.answer(s.counter, PAY), Queued { ahead: 0 }));
+    let (mut phases, mut seen) = (Vec::new(), Vec::new());
+    while !seen.contains(&Finished) {
+        assert!(s.sim.now() < chosen_at + SimTime::TICKS_PER_HOUR);
+        let task = s.sim.player_task();
+        let shown = task.expect("zwischen Anstehen und Bezahlen keine Lücke");
+        assert_eq!(shown.interaction, PAY);
+        let name = match shown.phase {
+            PlayerPhase::Queued { ahead, idle_at } => {
+                assert_eq!((ahead, idle_at), (0, chosen_at + idle_ticks()));
+                "Schlange"
+            }
+            PlayerPhase::AwaitingPartners { until } => {
+                assert!(until >= s.sim.now());
+                "wartet"
+            }
+            PlayerPhase::Running {
+                started_at,
+                ends_at,
+            } => {
+                let active = s.sim.world().get::<ActiveInteraction>(s.player).unwrap();
+                assert_eq!((started_at, ends_at), (active.started_at, active.ends_at));
+                assert!(started_at > chosen_at, "nicht der Beginn des Tasks");
+                "läuft"
+            }
+        };
+        if phases.last() != Some(&name) {
+            phases.push(name);
+        }
+        s.sim.step();
+        seen.extend(s.kinds());
+    }
+    assert_eq!(phases.first(), Some(&"Schlange"));
+    assert_eq!(phases.last(), Some(&"läuft"));
+    assert_eq!(s.sim.player_task(), None);
+    assert_eq!(s.sim.player_funds(), Some(before - Money(300)));
+    goods.unpaid = false;
+    assert_eq!(s.sim.player_carried(), [goods]);
+}
+
+/// Was nur Personal darf, ist als solches gekennzeichnet, gleich warum es gerade
+/// nicht geht. Bezahlen und Wohnen gehören nicht dazu.
+#[test]
+fn nur_fuer_personal() {
+    const SERVE: &str = "counter.serve";
+    let mut s = kiosk();
+    assert!(s.options(s.counter, SERVE).staff_only);
+    assert!(!s.options(s.counter, PAY).staff_only);
+    assert!(!s.options(s.display, "goods.take_snack").staff_only);
+    stand_in(&mut s.sim, "a_flat_2_room");
+    s.sim.step();
+    let serve = s.options(s.counter, SERVE);
+    assert_eq!(serve.blocked, Some(InteractionError::OutOfReach));
+    assert!(serve.staff_only);
+    for key in ["bed", "stove", "fridge", "faucet", "toilet"] {
+        let options = s
+            .sim
+            .player_options(object_id("mini", &format!("a_flat_2_{key}")));
+        assert!(!options.is_empty() && options.iter().all(|o| !o.staff_only));
+    }
+    // Die Tram bringt ihn noch nirgends hin.
+    let stop = object_in(&s.sim, "tram_stop", "tram_stop");
+    let board = s.sim.player_options(stop);
+    assert!(board.iter().all(|o| o.interaction != "tram.board"));
 }
 
 /// Pfand (Issue #79): Anzeige, Deckung und Abbuchung enthalten es, der Umsatz
@@ -738,8 +819,8 @@ fn aktiv_an_der_kasse() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// Beliebige Eingaben: Jedes genommene Stück ist bezahlt, zurück oder in der
-    /// Hand, das Geld stimmt, und mit Ereignissprung kommt dasselbe heraus. Die
+    /// Beliebige Eingaben: Jede Wahl bekommt genau eine erste Antwort, jedes genommene
+    /// Stück ist bezahlt, zurück oder in der Hand, das Geld stimmt, und mit Ereignissprung kommt dasselbe heraus. Die
     /// Invarianten der Waren prüft jeder Tick selbst.
     #[test]
     fn beliebige_eingaben(steps in prop::collection::vec((0u8..9, 1u64..400), 1..40)) {
@@ -749,7 +830,11 @@ proptest! {
             let before = s.balance();
             let mut taken = 0;
             let mut seen = Vec::new();
+            let mut choices = Vec::new();
             for &(what, wait) in &steps {
+                if what <= 4 {
+                    choices.push(s.sim.now());
+                }
                 match what {
                     0 | 1 => s.choose(s.display, "goods.take_snack"),
                     2 => s.choose(s.display, "goods.take_groceries"),
@@ -762,6 +847,22 @@ proptest! {
                 s.sim.run_until(s.sim.now() + wait, fast);
                 seen.extend(s.sim.drain_player_events());
             }
+            // `Started` nach dem Anstehen ist keine erste Antwort.
+            let mut waiting = false;
+            let mut answers = Vec::new();
+            for e in &seen {
+                match e.kind {
+                    Rejected(_) => answers.push(e.at),
+                    Queued { .. } | PlayerEventKind::AwaitingPartners { .. } if !waiting => {
+                        answers.push(e.at);
+                        waiting = true;
+                    }
+                    Started { .. } if !std::mem::take(&mut waiting) => answers.push(e.at),
+                    Aborted(_) => waiting = false,
+                    _ => {}
+                }
+            }
+            prop_assert_eq!(answers, choices);
             let mut back = 0;
             let mut running = None;
             for e in &seen {

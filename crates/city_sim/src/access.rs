@@ -1,9 +1,9 @@
 //! Zugang eines Haushalts je Tür (Issue #123, Notiz 0043). Nur lesend.
 //!
 //! Die Regel selbst steht in `DistrictLayout::can_enter_from`, den Kontext baut
-//! dieselbe Funktion wie für Bewohner. Hier kommt nur dazu, was der Spieler
-//! braucht, solange er kein Agent ist: seine Wohnung als Haushalt, und dass ihn
-//! keine Tür einsperrt.
+//! dieselbe Funktion wie für Bewohner; den des Spielers liefert
+//! `SimWorld::player_access`. Hier kommt nur dazu, was ohne Agenten gilt
+//! ([`visitor_access`], [`household_access`]), und dass keine Tür einsperrt.
 
 use bevy_ecs::world::World;
 use city_content::{AccessContext, DistrictDef, DistrictLayout};
@@ -25,6 +25,17 @@ pub fn household_access(world: &World, home: PlaceId) -> AccessContext {
         home: Some(home),
         ..KnownPlaces::default()
     };
+    outsider_access(world, Some(&known))
+}
+
+/// Zugang ohne Wohnung, Rolle und Auftrag zur jetzigen Zeit, mit Sperren und
+/// Kundenfenstern: für jemanden, der hier nicht (mehr) wohnt. Ohne Wohnung steht ihm
+/// die Notunterkunft offen.
+pub fn visitor_access(world: &World) -> AccessContext {
+    outsider_access(world, None)
+}
+
+fn outsider_access(world: &World, known: Option<&KnownPlaces>) -> AccessContext {
     AccessContext {
         time: Some(world.resource::<Clock>().now),
         ..access_context(
@@ -32,7 +43,7 @@ pub fn household_access(world: &World, home: PlaceId) -> AccessContext {
             world.resource::<PlaceLocks>(),
             world.resource::<CustomerHoursView>(),
             None,
-            Some(&known),
+            known,
             None,
             BTreeSet::new(),
             &[],
@@ -81,6 +92,25 @@ mod tests {
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
         (registry, sim)
+    }
+
+    /// Besuch kommt in keine Wohnung, aber hinaus.
+    #[test]
+    fn besuch_ohne_wohnung() {
+        let (registry, sim) = mini();
+        let layout = registry.district_layout("mini").unwrap();
+        let place = |key| layout.place_id(key).unwrap();
+        let ctx = visitor_access(sim.world());
+        assert_eq!(ctx.time, Some(SimTime::ZERO));
+        assert!(ctx.household_units.is_empty());
+        let hall = place("a_stairs_0");
+        for home in ["a_flat_1_living", "a_flat_2_room"].map(place) {
+            assert!(door_blocked(layout, hall, home, &ctx), "hinein");
+            assert!(!door_blocked(layout, home, hall, &ctx), "hinaus");
+        }
+        assert!(!door_blocked(layout, hall, place("sidewalk_a"), &ctx));
+        let (hall, dorm) = (place("community_hall"), place("shelter_dorm"));
+        assert!(!door_blocked(layout, hall, dorm, &ctx), "Notunterkunft");
     }
 
     /// Eine Sperre auf der eigenen Wohnung hält draußen, aber nicht drinnen.

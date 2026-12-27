@@ -33,9 +33,11 @@ use thiserror::Error;
 
 mod interact;
 mod shop;
+mod view;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub(crate) use shop::{is_shopping, may_carry};
+pub use view::{Carried, PlayerPhase, PlayerTask};
 
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
