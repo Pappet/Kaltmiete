@@ -90,7 +90,7 @@ fn kochen_mit_zutat() {
     let items = sim.world().resource::<Items>();
     assert_eq!(items.carried_by(sim.player().unwrap()).count(), 0);
     let left: u32 = items.in_object(fridge).map(|(_, i)| i.qty).sum();
-    assert_eq!(left, 5);
+    assert_eq!(left, 2);
     assert_eq!(slots_used(&sim, stove), 0);
 }
 

@@ -133,7 +133,7 @@ fn spieler_beginnt_in_der_bruchbude() {
     let theirs = &world.get::<KnownPlaces>(neighbour).unwrap().permanent;
     assert!(!theirs.is_empty());
     assert_eq!(&known.permanent, theirs);
-    assert_eq!(pantry(&sim), 6);
+    assert_eq!(pantry(&sim), 3);
 
     let poor = PlayerStartDef {
         balance: Some(Money::ZERO),
