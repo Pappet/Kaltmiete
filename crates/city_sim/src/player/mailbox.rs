@@ -119,6 +119,13 @@ impl Mailbox {
         self.next_id += 1;
     }
 
+    /// Markiert alle Nachrichten bis einschließlich `up_to` als gelesen.
+    pub(crate) fn mark_read(&mut self, up_to: u64) {
+        for message in self.messages.iter_mut().filter(|m| m.id <= up_to) {
+            message.read = true;
+        }
+    }
+
     /// Entfernt die Nachrichten zu Objekten, für die `lost` gilt.
     pub(crate) fn forget_objects(&mut self, lost: impl Fn(ObjectId) -> bool) {
         self.messages.retain(|m| match &m.kind {

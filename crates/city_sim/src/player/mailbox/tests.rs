@@ -2,11 +2,13 @@ use super::super::tests::{START, registry, with_player};
 use super::*;
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::{AccountId, BookingPurpose, Bookings, Party};
+use crate::intents::IntentError;
 use crate::maintenance::MaintenanceEventKind;
 use crate::population::object_id;
 use crate::rent::RentEvent;
 use crate::world::SimWorld;
 use city_content::{ObjectOverride, PlayerStartDef};
+use city_core::Intent;
 
 fn messages(sim: &SimWorld) -> Vec<(SimTime, MessageKind)> {
     let all = sim.player_messages();
@@ -215,6 +217,61 @@ fn defekt_ab_start() {
     assert!(sim.set_object_flag(radiator, "broken", false));
     sim.run_until(SimTime::at(0, 1, 0), true);
     assert_eq!(messages(&sim), want);
+}
+
+/// Gelesen wird bis einschließlich `up_to`; was danach kommt, bleibt ungelesen. Das
+/// steht im Hash.
+#[test]
+fn gelesen_bis() {
+    let (mut sim, _) = with_player(&registry(), &START);
+    let read = |sim: &mut SimWorld, up_to| -> Result<Vec<bool>, IntentError> {
+        sim.push_intent(sim.now(), Intent::MarkMessagesRead { up_to })?;
+        sim.step();
+        Ok(sim.player_messages().map(|m| m.read).collect())
+    };
+    assert_eq!(read(&mut sim, u64::MAX), Ok(vec![]), "leeres Postfach");
+    for key in ["radiator", "faucet", "bed"] {
+        assert!(sim.fail_object_for_test(object_id("mini", &format!("a_flat_2_{key}"))));
+    }
+    assert_eq!(sim.player_unread(), 3);
+    assert_eq!(read(&mut sim, 1), Ok(vec![true, true, false]));
+    assert_eq!(read(&mut sim, 0), Ok(vec![true, true, false]));
+    assert_eq!(sim.player_unread(), 1);
+    assert_eq!(read(&mut sim, 99), Ok(vec![true; 3]));
+    assert!(sim.fail_object_for_test(object_id("mini", "a_flat_2_stove")));
+    assert_eq!(sim.player_unread(), 1, "erst nach dem Lesen gekommen");
+}
+
+/// Nach der Räumung gibt es keinen Spieler mehr, lesen geht trotzdem, und nichts
+/// bleibt liegen.
+#[test]
+fn lesen_nach_der_raeumung() {
+    let (mut sim, _) = with_player(&registry(), &START);
+    let household = sim.player_household().unwrap();
+    let contract = sim.contracts().of_tenant(household).unwrap().id;
+    let eight = SimTime::at(1, 8, 0);
+    assert!(sim.force_eviction_for_test(contract, eight));
+    sim.run_until(eight + 1, true);
+    assert_eq!(sim.player(), None);
+    let found = messages(&sim);
+    assert!(
+        matches!(
+            found[..],
+            [
+                (_, MessageKind::Termination { .. }),
+                (_, MessageKind::Eviction { .. })
+            ]
+        ),
+        "{found:?}"
+    );
+    // Auch ein Defekt in seiner alten Wohnung betrifft ihn nicht mehr.
+    assert!(sim.fail_object_for_test(object_id("mini", "a_flat_2_stove")));
+    assert_eq!(sim.player_unread(), 2);
+    sim.push_intent(sim.now(), Intent::MarkMessagesRead { up_to: 1 })
+        .unwrap();
+    sim.step();
+    assert_eq!((sim.player_messages().len(), sim.player_unread()), (2, 0));
+    assert_eq!(sim.inputs().pending_choices, []);
 }
 
 fn benefit(cents: i64) -> MessageKind {

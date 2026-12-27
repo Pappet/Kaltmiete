@@ -4,6 +4,7 @@
 //! Ereignissprung überspringt nie einen Tick, für den ein Intent vorliegt.
 
 use crate::determinism::StateHasher;
+use crate::player::Mailbox;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
@@ -159,6 +160,7 @@ pub fn apply_intents(
     clock: Res<Clock>,
     mut queue: ResMut<IntentQueue>,
     mut inputs: ResMut<SimInputs>,
+    mut mailbox: ResMut<Mailbox>,
 ) {
     let due = queue.drain_until(clock.now);
     if due.is_empty() {
@@ -195,6 +197,9 @@ pub fn apply_intents(
                 }
             }
             Intent::SetTimeScale(scale) => inputs.time_scale = scale,
+            // Nicht über `pending_choices`: Nach einer Räumung arbeitet sie niemand
+            // ab. Lesen zählt deshalb auch nicht als Lebenszeichen in der Schlange.
+            Intent::MarkMessagesRead { up_to } => mailbox.mark_read(up_to),
         }
     }
     inputs.last_intent_tick = Some(clock.now);

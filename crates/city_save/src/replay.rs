@@ -11,6 +11,7 @@
 //! {"tick":180002,"choose":{"object":17,"interaction":"sit"}}
 //! {"tick":180900,"abort":true}
 //! {"tick":180950,"complete":{"quality":850,"elapsed":1200}}
+//! {"tick":180960,"read":5}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -19,6 +20,7 @@
 //! - Die Dateireihenfolge ist die Reihenfolge der `push_intent`-Aufrufe;
 //!   Ticks steigen nie ab.
 //! - Die Qualität (`complete`) steht in ganzen Promille, die Dauer in Ticks.
+//! - `read` nennt die letzte gelesene Nachricht im Postfach.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
@@ -144,6 +146,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     complete: Option<RawComplete>,
+    /// `id` der letzten gelesenen Nachricht.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read: Option<u64>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
@@ -228,6 +234,7 @@ impl RawLine {
                     elapsed,
                 });
             }
+            Intent::MarkMessagesRead { up_to } => raw.read = Some(up_to),
         }
         Ok(raw)
     }
@@ -263,8 +270,9 @@ impl RawLine {
                 elapsed: c.elapsed,
             }),
         };
+        let read = self.read.map(|up_to| Intent::MarkMessagesRead { up_to });
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
-        let mut entries = [focus, scale, pose, choose, abort, complete]
+        let mut entries = [focus, scale, pose, choose, abort, complete, read]
             .into_iter()
             .flatten()
             .map(ReplayEntry::Intent)

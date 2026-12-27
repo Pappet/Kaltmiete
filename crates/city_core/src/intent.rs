@@ -71,6 +71,9 @@ pub enum Intent {
     /// `quality` liegt in 0 bis 1, `elapsed` sind die gebrauchten Ticks; die
     /// Simulation hält beides in den Grenzen des Vertrags.
     CompleteInteraction { quality: f32, elapsed: u64 },
+    /// Der Spieler hat sein Postfach bis einschließlich der Nachricht `up_to`
+    /// gelesen. Geht auch nach einer Räumung.
+    MarkMessagesRead { up_to: u64 },
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -113,7 +116,8 @@ impl Intent {
             },
             Intent::ChooseInteraction { .. }
             | Intent::SetTimeScale(_)
-            | Intent::AbortInteraction => self,
+            | Intent::AbortInteraction
+            | Intent::MarkMessagesRead { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -284,6 +288,7 @@ mod tests {
         for intent in [
             Intent::SetTimeScale(TimeScale::X20),
             Intent::AbortInteraction,
+            Intent::MarkMessagesRead { up_to: u64::MAX },
             Intent::ChooseInteraction {
                 object: ObjectId(17),
                 interaction: "sit".into(),
