@@ -12,6 +12,7 @@ use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::player::{EYE_HEIGHT, start_point};
+use crate::post::PostPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
@@ -25,10 +26,10 @@ use std::path::Path;
 /// Dienstag 10:30: Bäckerei und Kiosk haben offen.
 const SHOPPING: SimTime = SimTime::at(1, 10, 30);
 /// Montag 07:00, der Beginn des Spiels.
-const MORNING: SimTime = SimTime::at(0, 7, 0);
+pub(crate) const MORNING: SimTime = SimTime::at(0, 7, 0);
 
 /// Das Spiel ab `at` ohne Bild, der Spieler am Startpunkt; mit `path` als Aufnahme.
-fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
+pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
     let mut app = view_app_with(hz, true, true, |app| {
         let (content, mut sim, scenario) = crate::load(args, at).unwrap();
         let mut clock = Clockwork::new(TimeScale::X1);
@@ -54,17 +55,18 @@ fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
             .insert_resource(Sim(sim))
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
-            .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin, ActPlugin));
+            .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
+            .add_plugins((ActPlugin, PostPlugin));
     });
     frames(&mut app, 10);
     app
 }
 
-fn town(hz: f64, at: SimTime) -> App {
+pub(crate) fn town(hz: f64, at: SimTime) -> App {
     playing(&game(), hz, at, None)
 }
 
-fn sim(app: &App) -> &SimWorld {
+pub(crate) fn sim(app: &App) -> &SimWorld {
     &app.world().resource::<Sim>().0
 }
 
@@ -72,11 +74,11 @@ fn doing(app: &App) -> &Doing {
     app.world().resource()
 }
 
-fn clock(app: &App) -> &Clockwork {
+pub(crate) fn clock(app: &App) -> &Clockwork {
     app.world().resource()
 }
 
-fn note(app: &App) -> &str {
+pub(crate) fn note(app: &App) -> &str {
     &app.world().resource::<Note>().text
 }
 
@@ -791,14 +793,18 @@ fn spieler_verschwindet() {
 }
 
 /// Neue Datei im Temp-Verzeichnis.
-fn record_path(name: &str) -> std::path::PathBuf {
+pub(crate) fn record_path(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("{name}-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&path);
     path
 }
 
 /// Beendet die App, spielt die Aufnahme nach und löscht sie.
-fn replayed(app: &mut App, args: &Args, path: &Path) -> city_headless::replay::ReplayReport {
+pub(crate) fn replayed(
+    app: &mut App,
+    args: &Args,
+    path: &Path,
+) -> city_headless::replay::ReplayReport {
     app.world_mut().write_message(AppExit::Success);
     app.update();
     let checksum = city_content::content_checksum(crate::content_dir(args)).unwrap();

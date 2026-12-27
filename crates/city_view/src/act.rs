@@ -36,7 +36,7 @@ use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 
 /// So lange steht eine Meldung (Echtsekunden).
-const NOTE_SECONDS: f32 = 4.0;
+pub const NOTE_SECONDS: f32 = 4.0;
 /// So lange steht die Meldung zur Räumung.
 const EVICTED_SECONDS: f32 = 12.0;
 
@@ -122,7 +122,7 @@ pub struct Note {
 }
 
 impl Note {
-    fn show(&mut self, text: String, seconds: f32) {
+    pub fn show(&mut self, text: String, seconds: f32) {
         (self.text, self.left) = (text, seconds);
     }
 }
@@ -162,7 +162,7 @@ fn carries_unpaid(sim: &SimWorld) -> bool {
 
 /// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
 #[allow(clippy::too_many_arguments)]
-fn keys(
+pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     fixed: Res<Time<Fixed>>,

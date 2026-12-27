@@ -7,7 +7,8 @@
 //! - Jede Ecke hat eine Aufgabe, damit nichts übereinanderliegt: oben links Uhr
 //!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter, warum es nicht
 //!   weitergeht ([`TopColumn`]), oben rechts die Werte für die Fehlersuche (Taste `F7`),
-//!   unten links die Tasten (`H`), unten rechts der Bewohner im Blick (`inspect`).
+//!   unten links die Tasten (`H`), unten rechts der Bewohner im Blick (`inspect`). Mit
+//!   Spieler liegt das offene Postfach (`post_hud`) am Platz der Werte.
 //! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
 //!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
 //!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
@@ -33,6 +34,7 @@ use crate::figures::show::Figures;
 use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
 use crate::player::ViewMode;
+use crate::post::Post;
 
 /// Beschriftungen nur bis zu diesem Abstand zur Kamera (Meter). Der Entwurf
 /// nennt 30 m; die Kamerapunkte „Haus A“ und „Bäckerei“ liegen 30–35 m vor
@@ -77,10 +79,11 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
 }
 
 /// Tasten zu Fuß, die nur mit einem Spieler im Viertel etwas tun.
-pub const ACT_KEYS: [(&str, &str); 3] = [
+pub const ACT_KEYS: [(&str, &str); 4] = [
     ("E", "Gewähltes beginnen"),
     ("Q", "nächste Zeile wählen"),
     ("F", "abbrechen, Ware zurücklegen"),
+    ("P", "Postfach, Mangel melden"),
 ];
 
 /// Text unten links: zu nur das Nötigste, offen die ganze Liste. Das Spiel beginnt
@@ -672,7 +675,8 @@ fn values_text(open: bool, held: bool, values: ValueData) -> Option<String> {
 fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
-    (sim, content, doing): (Res<Sim>, Res<Content>, Option<Res<Doing>>),
+    (sim, content): (Res<Sim>, Res<Content>),
+    (doing, post): (Option<Res<Doing>>, Option<Res<Post>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
@@ -686,6 +690,8 @@ fn update_values(
     };
     // Bilder mit Spieler zeigen, was er im Spiel sieht.
     let now = values_text(panels.values, clock.held && doing.is_none(), data);
+    // Dort liegt auch das Postfach.
+    let now = now.filter(|_| !post.is_some_and(|p| p.open));
     for (mut text, mut vis) in &mut values {
         let Some(now) = &now else {
             vis.set_if_neq(Visibility::Hidden);
@@ -759,6 +765,7 @@ pub(crate) mod tests {
         ] {
             let want = plays && mode == ViewMode::FirstPerson;
             assert_eq!(help_text(mode, true, plays).contains("beginnen"), want);
+            assert_eq!(help_text(mode, true, plays).contains("Postfach"), want);
         }
     }
 
@@ -1068,6 +1075,13 @@ pub(crate) mod tests {
         assert!(!state(&mut app).contains("Festhänger"));
         tap(&mut app, KeyCode::F7);
         assert!(open(&mut app).unwrap().contains("Festhänger"));
+        // Das Postfach liegt am selben Platz.
+        app.world_mut().init_resource::<Post>();
+        for reads in [true, false] {
+            app.world_mut().resource_mut::<Post>().open = reads;
+            app.update();
+            assert_eq!(open(&mut app).is_none(), reads);
+        }
         tap(&mut app, KeyCode::F7);
         tap(&mut app, KeyCode::Tab);
         let mut hints = app

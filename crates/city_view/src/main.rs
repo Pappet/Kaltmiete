@@ -58,6 +58,8 @@ mod locks;
 mod measure;
 mod models;
 mod player;
+mod post;
+mod post_hud;
 mod post_text;
 mod recorder;
 mod shots;
@@ -622,8 +624,16 @@ fn main() -> ExitCode {
     // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
     // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
-        app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
-            .add_systems(Startup, act_hud::spawn.after(aim::spawn));
+        app.add_plugins((
+            act::ActPlugin,
+            act_hud::ActHudPlugin,
+            post::PostPlugin,
+            post_hud::PostHudPlugin,
+        ))
+        .add_systems(
+            Startup,
+            (act_hud::spawn, post_hud::spawn).chain().after(aim::spawn),
+        );
     }
     if let Some(figures) = figures {
         app.insert_resource(figures)

@@ -7,6 +7,7 @@ use crate::doors::tests::{drawn_app, player_app_with};
 use crate::furniture::Furniture;
 use crate::player::tests::{frames, key, tap};
 use crate::player::{EYE_HEIGHT, Player};
+use crate::post::{Post, Toast};
 use bevy::ecs::system::RunSystemOnce;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
@@ -407,6 +408,7 @@ fn ohne_spieler_nur_der_name() {
     let mut app = drawn_app();
     // Schon die Ressource änderte in Aufnahmen einzelne Pixel.
     assert!(!app.world().contains_resource::<AimedObject>());
+    assert!(!app.world().contains_resource::<Post>() && !app.world().contains_resource::<Toast>());
     tap(&mut app, KeyCode::Tab);
     look(&mut app, "a_flat_2_stove");
     assert_eq!(*app.world().resource::<Aim>(), Aim::Object("stove".into()));

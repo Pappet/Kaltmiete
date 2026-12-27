@@ -1,6 +1,6 @@
 //! Anzeige des Spielers (Issues #164, #165, Notiz 0057): unter dem Fadenkreuz das Angebot
 //! oder die laufende Interaktion, darüber Meldungen, oben links unter der Uhr Kasse,
-//! Getragenes, Bedürfnisse als Balken und Status-Effekte.
+//! Getragenes, Bedürfnisse als Balken und Status-Effekte. Das Postfach zeigt `post_hud`.
 //!
 //! Die Texte stehen in `act_text`. Kritisches fällt durch Farbe und ein „!“ auf, nichts blinkt. Die
 //! Kästen meldet [`collect_boxes`], damit keine Namen durch sie schimmern.
@@ -23,16 +23,16 @@ use crate::player::ViewMode;
 /// So viele Zeilen hat das Angebot höchstens, mit den Tasten. Mit dem Namen sind es
 /// sechs.
 pub const OFFER_LINES: usize = 5;
-const TEXT_SIZE: f32 = 16.0;
+pub const TEXT_SIZE: f32 = 16.0;
 /// Balken (logische Pixel).
 const BAR: Vec2 = Vec2::new(240.0, 6.0);
 /// Abstand der Meldung über dem Fadenkreuz.
 const NOTE_GAP: f32 = 40.0;
 
 const PICKED: Color = Color::WHITE;
-const FREE: Color = Color::srgb(0.88, 0.88, 0.88);
+pub const FREE: Color = Color::srgb(0.88, 0.88, 0.88);
 /// Gesperrt, aber auch vor einer hellen Wand lesbar; die gewählte Zeile ist heller.
-const BLOCKED: Color = Color::srgb(0.68, 0.68, 0.68);
+pub const BLOCKED: Color = Color::srgb(0.68, 0.68, 0.68);
 const BLOCKED_PICKED: Color = Color::srgb(0.78, 0.78, 0.78);
 const BAR_BACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 /// Grund eines kritischen Balkens: Ein leerer zeigt sonst keine Farbe. Dunkel, sonst sähe er
@@ -89,7 +89,7 @@ struct NeedBar(usize);
 #[derive(Component)]
 struct NeedFill(usize);
 
-/// Status-Effekte, letzte Zeilen der Spalte.
+/// Status-Effekte, unter den Bedürfnissen.
 #[derive(Component)]
 struct StatusLine;
 
@@ -289,7 +289,7 @@ fn need(i: usize, font: TextFont) -> impl Bundle {
 }
 
 /// Setzt `display` nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
-fn show_node(node: &mut Mut<Node>, on: bool) {
+pub fn show_node(node: &mut Mut<Node>, on: bool) {
     let display = if on { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
@@ -499,7 +499,7 @@ const _: () = {
 
 /// Die offene Tastenliste beginnt auch in einem 530 Pixel hohen Fenster unter der Spalte
 /// oben links: Uhr, Tempo, Kasse, drei Zeilen Getragenes, die Bedürfnisse, zwei
-/// Status-Effekte und eine Zeile Reserve. Die Zeilenhöhe ist das 1,2-Fache der Schrift.
+/// Status-Effekte und die ungelesenen Nachrichten (`post_hud`). Die Zeilenhöhe ist das 1,2-Fache der Schrift.
 const _: () = {
     let lines = 1 + 1 + 3 + NEEDS.len().div_ceil(NEED_COLUMNS) + 2 + 1;
     let column = 1.2 * (CLOCK_SIZE + lines as f32 * LABEL_SIZE) + 8.0;
