@@ -295,11 +295,11 @@ fn place_of(world: &World, entity: Entity) -> Option<PlaceId> {
     world.get::<Location>(entity).map(|l| l.place)
 }
 
-/// Ist das der Haushalt des Spielers?
-pub(crate) fn is_player_household(world: &World, household: &Household) -> bool {
-    world
-        .get_resource::<Player>()
-        .is_some_and(|p| household.members.contains(&p.id))
+/// Ist das der Haushalt des Spielers, und läuft kein Autopilot?
+pub(crate) fn household_by_hand(world: &World, household: &Household) -> bool {
+    world.get_resource::<Player>().is_some_and(|p| {
+        household.members.contains(&p.id) && world.get::<autopilot::Autopilot>(p.entity).is_none()
+    })
 }
 
 /// Schreibt den Marker in den Hash eines Agenten. Ohne Marker wird nichts

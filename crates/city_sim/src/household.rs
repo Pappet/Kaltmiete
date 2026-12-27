@@ -15,7 +15,6 @@
 
 use crate::ai::{Personality, PlaceIndex};
 use crate::business::{BusinessRules, CustomerHoursView};
-use crate::components::PlayerControlled;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, generate_day_plan,
 };
@@ -1052,10 +1051,11 @@ pub fn pantry_need(world: &World, household: HouseholdId) -> u32 {
     chore.target.saturating_sub(pantry_stock(world, household))
 }
 
-/// [`pantry_need`] des Haushalts eines Agenten; 0 ohne Haushalt. Der Spieler hat
-/// keine Haushaltsaufgabe und nimmt ein Stück je Wahl (vorläufig, Notiz 0050).
+/// [`pantry_need`] des Haushalts eines Agenten; 0 ohne Haushalt. Von Hand gesteuert
+/// hat der Spieler keine Haushaltsaufgabe und nimmt ein Stück je Wahl (vorläufig,
+/// Notiz 0050).
 pub(crate) fn pantry_need_of(world: &World, entity: Entity) -> u32 {
-    if crate::player::is_player(world, entity) {
+    if crate::player::by_hand(world, entity) {
         return 1;
     }
     world
@@ -1150,11 +1150,11 @@ struct HouseholdView {
 }
 
 impl HouseholdView {
-    /// `None` auch für den Haushalt des Spielers: Er bekommt keine Aufgaben
-    /// (Projektplan, „Randfälle“ 2; Notiz 0050).
+    /// `None` auch für den Haushalt des Spielers, solange er sich selbst steuert: Er
+    /// bekommt dann keine Aufgaben (Projektplan, „Randfälle“ 2; Notizen 0050, 0058).
     fn of(world: &World, id: HouseholdId) -> Option<Self> {
         let hh = world.resource::<Households>().0.get(&id)?;
-        if crate::player::is_player_household(world, hh) {
+        if crate::player::household_by_hand(world, hh) {
             return None;
         }
         Some(Self {
@@ -1804,7 +1804,8 @@ pub(crate) fn on_settled(world: &mut World, agent: AgentId, entity: Entity, plan
 /// Freigabe (Entwurf 5.7): aufgerufen in `execution::drop_task` gleich nach
 /// dem Herausnehmen des Tasks. War die Aufgabe noch in Arbeit beim Agenten
 /// (Ende ohne Buchung), verfällt sie, wenn die Art nicht mehr erreichbar
-/// ist, sonst wird der Agent ausgeschlossen und neu verteilt.
+/// ist, sonst wird der Agent ausgeschlossen und neu verteilt. Steuert sich der
+/// Spieler inzwischen selbst, verfällt sie.
 pub(crate) fn on_task_dropped(
     world: &mut World,
     agent: AgentId,
@@ -1835,16 +1836,61 @@ fn release(
     if !in_progress_by(world.resource::<HouseholdChores>(), household, kind, agent) {
         return;
     }
-    let Some(hh) = HouseholdView::of(world, household) else {
+    if !world.resource::<Households>().0.contains_key(&household) {
         return;
+    }
+    // Ohne Sicht steuert sich der Spieler selbst: Niemand kann sie übernehmen.
+    let refused = match HouseholdView::of(world, household) {
+        Some(hh) => reachable(world, kind, &hh).err(),
+        None => Some(ExpireReason::NoOneAvailable),
     };
-    if let Err(reason) = reachable(world, kind, &hh) {
+    if let Some(reason) = refused {
         world
             .resource_mut::<HouseholdChores>()
             .expire(household, reason, now);
         return;
     }
     exclude_and_reassign(world, household, agent, now);
+}
+
+/// Der Autopilot schaltet ein (Notiz 0058): Ab jetzt bekommt der Haushalt Aufgaben.
+/// Verteilt wird um 04:00. Danach legt ein leerer Datensatz den Tag an, damit der
+/// spontane Bedarf nicht bis morgen wartet. Gibt es ihn schon, bleibt gezählt, was
+/// heute erledigt ist; gesperrt ist nichts mehr.
+pub(crate) fn resume(world: &mut World, household: HouseholdId, now: SimTime) {
+    if world.resource::<ChoreRules>().kinds.is_empty() {
+        return;
+    }
+    let today = now.day();
+    let mut chores = world.resource_mut::<HouseholdChores>();
+    match chores.days.get_mut(&household) {
+        Some(day) if day.day == today => {
+            day.tried.clear();
+            day.excluded.clear();
+        }
+        _ if now.tick_of_day() >= DAY_PLAN_START_TICK_OF_DAY => {
+            let day = HouseholdDay {
+                day: today,
+                ..HouseholdDay::default()
+            };
+            chores.days.insert(household, day);
+        }
+        _ => {}
+    }
+}
+
+/// Der Autopilot schaltet aus (Notiz 0058): Die aktive Aufgabe verfällt. `keeps_task`:
+/// Der laufende Task geht noch weiter. Dann bleibt eine Aufgabe in Arbeit, bis er
+/// bucht oder endet ([`on_settled`], [`on_task_dropped`]). Vor dem Abbruch eines
+/// Tasks zu rufen, sonst verteilte der sie neu.
+pub(crate) fn suspend(world: &mut World, household: HouseholdId, keeps_task: bool, now: SimTime) {
+    let mut chores = world.resource_mut::<HouseholdChores>();
+    let running = chores
+        .active(household)
+        .is_some_and(|c| matches!(c.status, ChoreStatus::InProgress { .. }));
+    if !(running && keeps_task) {
+        chores.expire(household, ExpireReason::NoOneAvailable, now);
+    }
 }
 
 fn exclude_and_reassign(world: &mut World, household: HouseholdId, agent: AgentId, now: SimTime) {
@@ -1955,15 +2001,15 @@ pub(crate) fn assigned_idle_recheck_ticks(
 // Weckruf (Entwurf 5.11)
 // ---------------------------------------------------------------------------
 
-/// Weckt ein untätiges Mitglied (kein Task, keine Interaktion, kein Spieler)
-/// spätestens bei `at`; verfrüht nur, verspätet nie.
+/// Weckt ein untätiges Mitglied (kein Task, keine Interaktion, nicht von Hand
+/// gesteuert) spätestens bei `at`; verfrüht nur, verspätet nie.
 fn wake_member(world: &mut World, agent: AgentId, at: SimTime) {
     let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
         return;
     };
     if world.get::<CurrentTask>(entity).is_some()
         || world.get::<ActiveInteraction>(entity).is_some()
-        || world.get::<PlayerControlled>(entity).is_some()
+        || crate::player::by_hand(world, entity)
     {
         return;
     }

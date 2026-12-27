@@ -3,13 +3,14 @@ use super::super::{PlayerEventKind, place_of};
 use super::*;
 use crate::ai::{DecisionLog, PlaceIndex};
 use crate::day_plan::DayPlanTracker;
-use crate::execution::TaskEventKind;
+use crate::economy::Ledger;
+use crate::execution::{TaskEvent, TaskEventKind};
 use crate::goods::{Items, unpaid_without_task};
-use crate::household::HouseholdChores;
+use crate::household::{ChoreStatus, ExpireReason, HouseholdChores};
 use crate::objects::{ActiveInteraction, InteractionError, ObjectState};
 use crate::population::object_id;
 use crate::scheduler::AgentRng;
-use city_content::{PlayerStartDef, Registry};
+use city_content::PlayerStartDef;
 use city_core::{Intent, Money, PlaceId, TimeScale, Vec3};
 use std::collections::BTreeMap;
 
@@ -259,9 +260,7 @@ fn pose_haelt_die_reise_nicht_fest() {
     }
     assert_ne!(place_of(sim.world(), player), Some(from));
     let events = sim.drain_task_events();
-    let arrived = |e: &crate::execution::TaskEvent| {
-        e.agent == id && matches!(e.kind, TaskEventKind::Arrived { .. })
-    };
+    let arrived = |e: &TaskEvent| e.agent == id && matches!(e.kind, TaskEventKind::Arrived { .. });
     assert!(
         events.iter().any(arrived),
         "Reise seit {started}: {events:?}"
@@ -339,7 +338,7 @@ fn ausschalten_bricht_den_task_ab() {
     let mine: Vec<_> = events.into_iter().filter(|e| e.agent == id).collect();
     assert!(matches!(
         mine[..],
-        [crate::execution::TaskEvent {
+        [TaskEvent {
             kind: TaskEventKind::Aborted(AbortReason::PlayerAborted),
             ..
         }]
@@ -479,48 +478,49 @@ fn everyone(sim: &SimWorld) -> BTreeMap<AgentId, (Option<PlaceId>, u128)> {
     world.resource::<AgentIndex>().0.iter().map(state).collect()
 }
 
-/// Macht aus dem Spieler einen echten Arbeitslosen.
-fn become_resident(sim: &mut SimWorld, player: Entity) {
+/// Macht aus dem Spieler einen Bewohner: `resident` einen echten Arbeitslosen, sonst
+/// einen ohne Rolle, der nur mit [`Autopilot`] plant. Marker und Ressource sind weg.
+fn become_resident(sim: &mut SimWorld, player: Entity, resident: bool) {
     let world = sim.world_mut();
     world.remove_resource::<Player>();
     let mut entity = world.entity_mut(player);
-    entity.remove::<(PlayerControlled, PlayerActivity, Autopilot)>();
-    entity.insert(Role {
-        role_id: AUTOPILOT_ROLE.into(),
-        workplace: None,
-    });
-    world.resource_mut::<DayPlanTracker>().role_agents += 1;
+    entity.remove::<(PlayerControlled, PlayerActivity)>();
+    if resident {
+        entity.remove::<Autopilot>();
+        entity.insert(Role {
+            role_id: AUTOPILOT_ROLE.into(),
+            workplace: None,
+        });
+        world.resource_mut::<DayPlanTracker>().role_agents += 1;
+    }
 }
 
-/// Der Autopilot entscheidet wie ein echter Arbeitsloser mit gleichem Zustand und
-/// Zufall: zwei Tage lang dieselben Entscheidungen, Task-Ereignisse, Orte und Züge,
-/// auch bei allen Nachbarn. Der Vorrat reicht, damit keiner eine Haushaltsaufgabe
-/// bekommt; der Haushalt kommt erst mit dem nächsten Schritt dazu.
-fn zwilling(reg: &Registry, start: SimTime) -> usize {
-    let full = PlayerStartDef {
-        balance: None,
-        pantry: Some(20),
-    };
-    let mut twins = [false, true].map(|resident| {
-        let (mut sim, player) = with_player(reg, &full);
+/// Der Autopilot entscheidet wie ein Bewohner mit gleichem Zustand und Zufall: dieselben
+/// Entscheidungen, Task-Ereignisse, Orte und Züge, auch bei allen Nachbarn, dazu
+/// dieselben Kontostände, Waren und Haushaltsaufgaben. Der Vergleich beginnt bei `start`
+/// und endet bei `end`.
+fn zwilling(start: SimTime, end: SimTime, resident: bool) {
+    let reg = registry();
+    let mut twins = [false, true].map(|second| {
+        let (mut sim, player) = with_player(&reg, &START);
         sim.set_decision_logging(true);
         sim.run_until(start, true);
         sim.drain_task_events();
         sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
         engage(sim.world_mut());
-        if resident {
-            become_resident(&mut sim, player);
+        if second {
+            become_resident(&mut sim, player, resident);
         }
         (sim, player)
     });
+    let id = twins[0].0.player().unwrap();
     let household = twins[0].0.player_household().unwrap();
-    let mut chosen = 0;
+    let (mut chosen, mut shopped) = (0, 0);
     let mut last = None;
-    while twins[0].0.now() < start + 2 * SimTime::TICKS_PER_DAY {
+    while twins[0].0.now() < end {
         let [a, b] = twins.each_mut().map(|(sim, player)| {
             sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
-            let chores = sim.world().resource::<HouseholdChores>();
-            assert!(chores.active(household).is_none(), "Haushaltsaufgabe");
+            assert_chore_has_task(sim);
             (
                 decisions(sim, *player),
                 sim.drain_task_events(),
@@ -531,19 +531,127 @@ fn zwilling(reg: &Registry, start: SimTime) -> usize {
         assert_eq!(a.0, b.0, "Entscheidungen bis {now}");
         assert_eq!(a.1, b.1, "Task-Ereignisse bis {now}");
         assert_eq!(a.2, b.2, "Orte und Zufall bis {now}");
+        let [one, two] = twins.each_ref().map(|(sim, _)| sim.world());
+        assert_eq!(
+            one.resource::<HouseholdChores>(),
+            two.resource::<HouseholdChores>(),
+            "Haushaltsaufgaben bis {now}"
+        );
+        assert_eq!(
+            one.resource::<Items>(),
+            two.resource::<Items>(),
+            "Waren bis {now}"
+        );
+        assert_eq!(
+            one.resource::<Ledger>(),
+            two.resource::<Ledger>(),
+            "Konten bis {now}"
+        );
         let new = a.0.iter().filter(|d| Some(d.at) > last);
         chosen += new.filter(|d| d.chosen.is_some()).count();
         last = a.0.last().map(|d| d.at).or(last);
+        let paid = |e: &&TaskEvent| {
+            e.agent == id && e.task_id == GROCERIES && e.kind == TaskEventKind::Finished
+        };
+        shopped += a.1.iter().filter(paid).count();
     }
     assert!(twins[0].0.autopilot_since().is_some());
-    chosen
+    let days = (end - start) / SimTime::TICKS_PER_DAY;
+    assert!(chosen as u64 >= 10 * days, "nur {chosen} Tasks");
+    assert!(shopped > 0, "nie eingekauft");
+    let chores = twins[0].0.world().resource::<HouseholdChores>();
+    assert_eq!(chores.days[&household].day, end.day());
+    assert!(chores.counters.duplicate.is_empty());
 }
 
+const GROCERIES: &str = "household.groceries";
+
+/// Vor dem ersten Zahltag gleicht er einem echten Arbeitslosen, auch wenn er nach der
+/// Verteilung um 04:00 einschaltet.
 #[test]
 fn entscheidet_wie_ein_arbeitsloser() {
-    let reg = registry();
-    for start in [SimTime::at(0, 0, 0), SimTime::at(0, 13, 7)] {
-        let chosen = zwilling(&reg, start);
-        assert!(chosen >= 20, "nur {chosen} gewählte Tasks seit {start}");
+    let payday = SimTime::at(7, 8, 0);
+    zwilling(SimTime::at(0, 0, 0), payday, true);
+    zwilling(SimTime::at(3, 13, 7), payday, true);
+}
+
+/// Mit dem Zahltag: Am Marker und an der Ressource [`Player`] hängt nichts, was er
+/// entscheidet.
+#[test]
+fn der_marker_aendert_keine_entscheidung() {
+    zwilling(SimTime::at(0, 13, 7), SimTime::at(7, 20, 0), false);
+}
+
+/// Wer eine Haushaltsaufgabe in Arbeit hat, führt gerade ihren Task aus.
+fn assert_chore_has_task(sim: &SimWorld) {
+    let world = sim.world();
+    for (household, day) in &world.resource::<HouseholdChores>().days {
+        let Some(chore) = day.active() else { continue };
+        let ChoreStatus::InProgress { agent, .. } = chore.status else {
+            continue;
+        };
+        let entity = world.resource::<AgentIndex>().0[&agent];
+        let task = world.get::<CurrentTask>(entity);
+        let kind = task.and_then(|t| household::task_kind(world, &t.task_id));
+        assert_eq!(kind, Some(chore.kind), "{household:?} um {}", sim.now());
     }
+}
+
+fn chores(sim: &SimWorld) -> &HouseholdChores {
+    sim.world().resource::<HouseholdChores>()
+}
+
+/// Eingeschaltet am Mittag mit leerem Kühlschrank: Der nächste Takt legt die Aufgabe an,
+/// nicht erst der nächste Morgen. Ausgeschaltet verfällt sie, und von Hand kommt auch um
+/// 04:00 keine. Wieder eingeschaltet ist die Art nicht mehr gesperrt.
+#[test]
+fn haushaltsaufgabe_kommt_und_geht() {
+    let empty = PlayerStartDef {
+        balance: None,
+        pantry: Some(0),
+    };
+    let (mut sim, _) = with_player(&registry(), &empty);
+    let household = sim.player_household().unwrap();
+    sim.run_until(NOON, true);
+    assert!(!chores(&sim).days.contains_key(&household));
+    switch(&mut sim, true);
+    sim.step();
+    let active = |sim: &SimWorld| chores(sim).active(household).map(|c| c.status);
+    assert!(matches!(active(&sim), Some(ChoreStatus::Open { .. })));
+
+    switch(&mut sim, false);
+    sim.step();
+    let day = &chores(&sim).days[&household];
+    let expired = ChoreStatus::Expired {
+        at: NOON + 1,
+        reason: ExpireReason::NoOneAvailable,
+    };
+    assert_eq!(day.current.as_ref().map(|c| c.status), Some(expired));
+    assert_eq!(day.tried.len(), 1);
+    sim.run_until(SimTime::at(2, 11, 50), true);
+    assert_eq!(chores(&sim).days[&household].day, 1, "von Hand verteilt");
+
+    // Am selben Tag bleibt der Zähler, an einem neuen beginnt er neu.
+    switch(&mut sim, true);
+    sim.step();
+    let day = &chores(&sim).days[&household];
+    assert_eq!((day.day, day.tried.len(), day.done), (2, 0, 0));
+    let world = sim.world_mut();
+    let mut all = world.resource_mut::<HouseholdChores>();
+    let day = all.days.get_mut(&household).unwrap();
+    day.done = 2;
+    day.excluded.insert(AgentId(1));
+    let now = SimTime::at(2, 12, 0);
+    household::suspend(world, household, false, now);
+    household::resume(world, household, now);
+    let day = &chores(&sim).days[&household];
+    assert_eq!((day.tried.len(), day.excluded.len(), day.done), (0, 0, 2));
+
+    // Vor 04:00 wartet er auf die Verteilung.
+    let (mut sim, _) = with_player(&registry(), &empty);
+    switch(&mut sim, true);
+    sim.run_until(SimTime::at(0, 3, 59), true);
+    assert!(!chores(&sim).days.contains_key(&household));
+    sim.run_until(SimTime::at(0, 4, 1), true);
+    assert!(chores(&sim).active(household).is_some());
 }

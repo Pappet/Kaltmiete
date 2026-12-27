@@ -11,7 +11,9 @@ use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
 use crate::execution::{AbortReason, CurrentTask, schedule_wake};
+use crate::household;
 use crate::intents::SimInputs;
+use crate::population::HouseholdMember;
 use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
@@ -93,6 +95,10 @@ pub(crate) fn release(world: &mut World) {
         inputs.player_pose = None;
         return;
     }
+    if let Some(&HouseholdMember(household)) = world.get::<HouseholdMember>(entity) {
+        let now = world.resource::<Clock>().now;
+        household::suspend(world, household, false, now);
+    }
     interact::abort(world, id, entity, AbortReason::PlayerAborted);
     let mut player = world.entity_mut(entity);
     player.remove::<Autopilot>();
@@ -123,6 +129,9 @@ pub(crate) fn engage(world: &mut World) {
         if let Some(plans) = plans {
             world.entity_mut(entity).insert(plans);
         }
+    }
+    if let Some(&HouseholdMember(household)) = world.get::<HouseholdMember>(entity) {
+        household::resume(world, household, now);
     }
     world.resource_mut::<SimInputs>().player_pose = None;
     if let Some(mut activity) = world.get_mut::<PlayerActivity>(entity) {
