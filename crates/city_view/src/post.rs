@@ -26,6 +26,7 @@ use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{Intent, ObjectId};
 use city_sim::SimWorld;
+use city_sim::craft::CraftJobs;
 use city_sim::player::{Message, MessageKind};
 
 use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
@@ -72,10 +73,15 @@ impl Post {
     /// Was im Kasten steht.
     pub fn mail<'a>(&self, sim: &'a SimWorld) -> Mail<'a> {
         let messages = sim.player_messages().rev();
+        // Dafür hat die Simulation noch keine eigene Abfrage.
+        let jobs = &sim.world().resource::<CraftJobs>().by_object;
+        let defects = sim.player().map(|_| sim.player_defects());
+        let broken = defects.iter().flatten().map(|d| d.object);
         Mail {
             now: sim.now(),
             rent: sim.player_rent(),
-            defects: sim.player().map(|_| sim.player_defects()),
+            ordered: broken.filter(|id| jobs.contains_key(id)).collect(),
+            defects,
             messages: messages.map(|m| (m, self.unread(m))).collect(),
             pick: self.pick,
         }
@@ -195,7 +201,6 @@ fn keys(
     sim: Res<Sim>,
     mut clock: ResMut<Clockwork>,
     mut post: ResMut<Post>,
-    mut note: ResMut<Note>,
 ) {
     if clock.held || window.is_some_and(|w| !w.focused) {
         return;
@@ -221,12 +226,9 @@ fn keys(
         && let Some(object) = mail.reportable()
         && !post.reporting.contains(&object)
     {
-        if clock.paused {
-            note.show(PAUSED.to_owned(), NOTE_SECONDS);
-        } else {
-            clock.acts.push(Intent::ReportDefect { object });
-            post.reporting.push(object);
-        }
+        // In der Pause verwirft der Takt den Wunsch, und `settle` sagt es.
+        clock.acts.push(Intent::ReportDefect { object });
+        post.reporting.push(object);
     }
 }
 
@@ -262,7 +264,7 @@ fn settle(sim: Res<Sim>, clock: Res<Clockwork>, mut post: ResMut<Post>, mut note
     let sim = &sim.0;
     if clock.acts_lost {
         post.sent = None;
-        // Im selben Bild gemeldet und angehalten.
+        // In der Pause gemeldet oder im selben Bild angehalten.
         if clock.paused && !post.reporting.is_empty() {
             note.show(PAUSED.to_owned(), NOTE_SECONDS);
         }

@@ -2,6 +2,7 @@
 //! Einzelnen zu sagen ist. Reine Funktionen; was die Simulation meint, übersetzen die `match`
 //! hier vollständig, damit eine neue Nachrichtenart beim Bauen auffällt.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use city_content::Registry;
@@ -65,6 +66,8 @@ pub struct Mail<'a> {
     pub rent: Option<PlayerRent>,
     /// Offene Mängel seiner Wohnung; `None` nach der Räumung.
     pub defects: Option<Vec<PlayerDefect>>,
+    /// Objekte davon, für die es einen Reparaturauftrag gibt.
+    pub ordered: BTreeSet<ObjectId>,
     /// Die neueste zuerst, dazu ob sie ungelesen ist.
     pub messages: Vec<(&'a Message, bool)>,
     pub pick: Option<Pick>,
@@ -208,8 +211,24 @@ pub fn tone(kind: &MessageKind) -> Tone {
     }
 }
 
-/// Einzelheiten zu einer Nachricht. `defects` wie in [`Mail`].
-pub fn message_detail(message: &Message, now: SimTime, defects: Option<&[PlayerDefect]>) -> String {
+/// Warum die Miete offen bleibt, obwohl Geld in der Kasse ist: Was unter `keep` liegt, bucht
+/// die Simulation nicht ab. Er wohnt allein, also zählt es einmal.
+fn kept(keep: Money) -> String {
+    if keep.is_positive() {
+        format!("\nDie ersten {keep} bleiben dir zum Leben.")
+    } else {
+        String::new()
+    }
+}
+
+/// Einzelheiten zu einer Nachricht. `defects` wie in [`Mail`], `keep` aus der Balance
+/// (`rent.keep_per_member`).
+pub fn message_detail(
+    message: &Message,
+    now: SimTime,
+    defects: Option<&[PlayerDefect]>,
+    keep: Money,
+) -> String {
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
         MessageKind::SocialBenefit { .. } => "Das Geld ist in deiner Kasse.".into(),
@@ -227,9 +246,14 @@ pub fn message_detail(message: &Message, now: SimTime, defects: Option<&[PlayerD
             if arrears.is_positive() {
                 text += &format!("\n{}", behind(*arrears));
             }
+            if paid < charged {
+                text += &kept(keep);
+            }
             text
         }
-        MessageKind::Reminder { arrears, .. } => format!("Du bist mit {arrears} im Rückstand."),
+        MessageKind::Reminder { arrears, .. } => {
+            format!("Du bist mit {arrears} im Rückstand.{}", kept(keep))
+        }
         MessageKind::SecondReminder { arrears, fee, .. } => {
             format!("{}\nDarin {fee} Säumnisgebühr.", behind(*arrears))
         }
@@ -265,18 +289,21 @@ pub fn message_detail(message: &Message, now: SimTime, defects: Option<&[PlayerD
     }
 }
 
-/// Einzelheiten zu einem offenen Mangel.
-pub fn defect_detail(defect: &PlayerDefect, now: SimTime) -> String {
+/// Einzelheiten zu einem offenen Mangel. `ordered`: Es gibt einen Auftrag. Aus der Frist folgt
+/// er nicht: Dem Eigentümer kann das Geld fehlen, dem Viertel der Handwerker.
+pub fn defect_detail(defect: &PlayerDefect, ordered: bool, now: SimTime) -> String {
     let from = since(defect.since, now);
     if defect.reported_at.is_none() {
         return format!("Kaputt seit {from}, nicht gemeldet.");
     }
     let next = match defect.deadline {
+        _ if ordered => "Die Reparatur ist beauftragt.".to_owned(),
         None => "Einen Termin gibt es nicht.".to_owned(),
-        Some(at) if at > now => {
+        // Der Tick der Frist selbst ist noch nicht gerechnet.
+        Some(at) if at >= now => {
             format!("Die Reparatur wird bis {} beauftragt.", clock_text(at))
         }
-        Some(_) => "Die Reparatur ist beauftragt.".to_owned(),
+        Some(_) => "Noch ist niemand beauftragt.".to_owned(),
     };
     format!("Kaputt seit {from}, gemeldet.\n{next}")
 }
@@ -355,11 +382,12 @@ pub fn page(mail: &Mail, registry: &Registry) -> Page {
     let detail = match mail.pick {
         Some(Pick::Defect(object)) => {
             let defect = mail.open_defects().iter().find(|d| d.object == object);
-            defect.map(|d| defect_detail(d, mail.now))
+            defect.map(|d| defect_detail(d, mail.ordered.contains(&object), mail.now))
         }
         Some(Pick::Message(id)) => {
             let message = mail.messages.iter().find(|(m, _)| m.id == id);
-            message.map(|(m, _)| message_detail(m, mail.now, mail.defects.as_deref()))
+            let keep = registry.balance.rent.keep_per_member;
+            message.map(|(m, _)| message_detail(m, mail.now, mail.defects.as_deref(), keep))
         }
         None => None,
     };

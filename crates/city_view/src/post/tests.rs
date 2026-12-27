@@ -10,6 +10,7 @@ use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
 use bevy::window::CursorOptions;
 use city_core::{SimTime, TimeScale};
+use city_sim::Households;
 use city_sim::object_id;
 use city_sim::rent::DunningStage;
 
@@ -553,9 +554,75 @@ fn aufnahme_ruht() {
     }
     app.insert_resource(ViewMode::Observer);
     fail(&mut app, FAUCET);
-    frames(&mut app, 5);
+    let answer = "Mangel gemeldet".to_owned();
+    let mut shown = app.world_mut().resource_mut::<Note>();
+    shown.show(answer.clone(), NOTE_SECONDS);
+    // Länger, als sie im Spiel stünde: Ein Bild braucht so viele, wie es braucht.
+    frames(&mut app, 300);
+    assert_eq!(note(&app), answer);
     assert!(post(&app).open);
     assert_eq!((toast(&app), wishes(&app)), (None, vec![]));
+}
+
+/// Stand des gewählten Mangels, sobald die Uhr `at` zeigt.
+fn detail_at(sim: &mut SimWorld, registry: &Registry, at: SimTime) -> String {
+    sim.run_until(at, true);
+    let mut post = Post::default();
+    post.pick = Some(Pick::Defect(object_id("mini", RADIATOR)));
+    let page = post_text::page(&post.mail(sim), registry);
+    page.detail.lines().last().unwrap().to_owned()
+}
+
+/// „Beauftragt“ steht erst da, wenn es den Auftrag gibt. Ohne Handwerker im Viertel gibt es
+/// nach der Frist keinen, und das Postfach sagt es.
+#[test]
+fn beauftragt_nur_mit_auftrag() {
+    let dir = std::env::temp_dir().join(format!("postfach-auftrag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (roles, after) in [
+        ("", "Die Reparatur ist beauftragt."),
+        (
+            r#"role_replacements: { "craftsman": "unemployed" },"#,
+            "Noch ist niemand beauftragt.",
+        ),
+    ] {
+        let path = dir.join("lauf.ron");
+        let text = format!(
+            r#"Scenario(name: "Auftrag", district: "mini", seed: 1, days: 3, {roles}
+                player: Some(()), objects: {{ "{RADIATOR}": (broken: Some(true)) }})"#
+        );
+        std::fs::write(&path, text).unwrap();
+        let args = Args {
+            player: PlayerChoice::Scenario,
+            scenario: Some(path),
+            ..Args::default()
+        };
+        let (content, mut sim, _) = crate::load(&args, MORNING).unwrap();
+        let object = object_id("mini", RADIATOR);
+        let now = sim.now();
+        sim.push_intent(now, report(object)).unwrap();
+        sim.run_until(now + 1, true);
+        let due = sim.player_defects()[0].deadline.unwrap();
+        let mut say = |at| detail_at(&mut sim, &content.registry, at);
+        let waits = format!(
+            "Die Reparatur wird bis {} beauftragt.",
+            city_scene::clock_text(due)
+        );
+        assert_eq!(say(now + 1), waits);
+        assert_eq!(say(due), waits, "der Tick der Frist kommt erst");
+        assert_eq!(say(due + 1), after);
+        assert_eq!(say(due + SimTime::TICKS_PER_HOUR / 4), after);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Der Satz zum Grundbedarf nennt den Betrag für eine Person: Er wohnt allein.
+#[test]
+fn er_wohnt_allein() {
+    let app = town(60.0, MORNING);
+    let household = sim(&app).player_household().unwrap();
+    let all = &sim(&app).world().resource::<Households>().0;
+    assert_eq!(all[&household].members.len(), 1);
 }
 
 /// Melden und Lesen, dann bis nach der Reparatur, in jedem Tempo und mit Pause: Die Aufnahme
