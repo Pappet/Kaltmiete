@@ -3,7 +3,7 @@
 # Mini-Viertel, Seed 1, Dienstag (Tag 2).
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
-#   city_view --headless --figuren --shots crates/city_view/shots/figuren_stufen.txt --out DIR
+#   city_view --headless --shots crates/city_view/shots/figuren_stufen.txt --out DIR
 #
 # Je vier Bilder derselben Figur aus 7,9 m (voll), 8,1 m (mittel), 24,7 m (mittel) und
 # 25,3 m (grob), gemessen bis 0,9 m über ihrem Fußpunkt, im Bett bis 0,9 m über der

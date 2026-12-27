@@ -5,7 +5,7 @@
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster), mit einem Build mit
 # `--features lod0-hook`:
-#   city_view --headless --figuren --shots crates/city_view/shots/figuren_gehen.txt --out DIR
+#   city_view --headless --shots crates/city_view/shots/figuren_gehen.txt --out DIR
 #
 # Worauf zu achten ist:
 # - Ein Schritt mit beiden Beinen dauert 11 s Spielzeit. Von Bild zu Bild sind es 2 bis 3 s,

@@ -5,11 +5,12 @@
 # ein kaputter Herd und eine Flaschensammlerin. Tag 1 ist ein Montag.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
-#   city_view --headless --figuren --scenario scenarios/figuren_taetigkeiten.ron --shots crates/city_view/shots/figuren_taetigkeiten.txt --out DIR
+#   city_view --headless --scenario scenarios/figuren_taetigkeiten.ron --shots crates/city_view/shots/figuren_taetigkeiten.txt --out DIR
 #
 # Worauf zu achten ist:
 # - Bild 01 und 02, Reparatur: kniet, am Bett am Fußende und nicht darin, Blick zum
-#   Möbel, Schild über dem Kopf der knienden Figur.
+#   Möbel, Schild über dem Kopf der knienden Figur. Der vordere Fuß darf bis 3 cm
+#   über dem Boden stehen (Notiz 0056).
 # - Gesten (alle außer 01 bis 05 und 14) sind in ihrer Mitte getroffen: Eine Hand ist
 #   am Mund, über der Theke oder im Regal. Bei Figuren von einem älteren Bau stehen alle.
 # - Niemand greift ins Leere daneben oder steckt im Möbel.

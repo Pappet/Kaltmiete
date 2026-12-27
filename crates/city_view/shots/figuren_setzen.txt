@@ -5,7 +5,7 @@
 # Hinsetzen dauert 20 s Spielzeit, Aufstehen 15,5 s. Aufnahmen rechnen immer wie bei 1×.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
-#   city_view --headless --figuren --shots crates/city_view/shots/figuren_setzen.txt --out DIR
+#   city_view --headless --shots crates/city_view/shots/figuren_setzen.txt --out DIR
 #
 # Worauf zu achten ist:
 # - Je sechs Bilder: Bild 1 steht fast aufrecht vor dem Möbel, Bild 6 sitzt (oder
