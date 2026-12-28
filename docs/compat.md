@@ -391,8 +391,8 @@ beginnt sie, `F` bricht ab.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
-dann nur bei dringender Post, einem Defekt und am Ziel an, nicht bei einem Bedürfnis oder am Ende
-einer Tätigkeit. In der Pause schaltet nichts um.
+dann nur bei dringender Post, einem Defekt und am Ziel an (später auch vor der Schicht), nicht
+bei einem Bedürfnis oder am Ende einer Tätigkeit. In der Pause schaltet nichts um.
 
 - Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
   ihm, umsehen bleibt frei. Wählen geht nicht. `Tab` schaltet nichts um; im Beobachter steht er
@@ -418,7 +418,8 @@ den Kasten „Schlafen“ mit Wecker.
   zählt nicht. Warum er endete, steht sechs Sekunden unter dem Kompass, nach einer Tätigkeit nur
   „Fertig: …“ in der Bildmitte.
 - `1` und ein neuer Druck auf W A S D gehen auf 1× und beenden ihn, `Tab` beendet ihn ohne das Tempo zu ändern. Wer
-  schläft, bleibt dabei liegen: `R` stellt den Wecker neu („Weiterschlafen“), `F` steht auf. Umsehen beendet nichts.
+  schläft, bleibt dabei liegen: `R` öffnet „Weiterschlafen“, `F` steht auf. Umsehen beendet nichts.
+- Nach einem Halt schlägt `R` das Ziel oder den Wecker von vorher wieder vor.
 - In der Pause beginnt nichts.
 
 **Postfach** (nur im Spiel, zu Fuß): `P` öffnet es rechts. Es zeigt die nächste Miete und
