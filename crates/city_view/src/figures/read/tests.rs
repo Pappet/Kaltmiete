@@ -205,7 +205,7 @@ pub fn clips() -> Draft {
     );
     out.json["scenes"][0]["extras"] = json!({
         "leg_factor": 1.042,
-        "stride_m": { "Walk_Loop": 1.355, "Jog_Fwd_Loop": 4.2 },
+        "stride_m": { "Walk_Loop": 1.355 },
         "clip_s": BTreeMap::from(CLIPS.map(|name| (name, 1.0))),
         "Notiz": "stört nicht",
     });
@@ -256,6 +256,109 @@ pub fn resting_clips() -> Draft {
             ]);
         }
     }
+    out
+}
+
+/// Was an [`kneeler`] unter `Root` hängt, mit der Höhe (Meter) im Stehen.
+pub const LIMBS: [(&str, f32); 7] = [
+    ("UpperLeg.L", 0.9),
+    ("LowerLeg.L", 0.5),
+    ("Foot.L", 0.0),
+    ("UpperLeg.R", 0.9),
+    ("LowerLeg.R", 0.5),
+    ("Foot.R", 0.0),
+    ("Wrist.R", 1.0),
+];
+
+/// `Root` im Ursprung und daran einzeln alles aus [`LIMBS`], `L` bei −X.
+fn limbs() -> Vec<Value> {
+    let mut nodes = vec![
+        json!({ "name": "Armature", "children": [1] }),
+        json!({ "name": "Root", "children": [2, 3, 4, 5, 6, 7, 8] }),
+    ];
+    nodes.extend(LIMBS.map(|(name, height)| {
+        let x = if name.ends_with(".L") { -0.1 } else { 0.1 };
+        json!({ "name": name, "translation": [x, height, 0.0] })
+    }));
+    nodes
+}
+
+/// Eine Figur, die nur aus einem flachen Dreieck je Knochen aus [`LIMBS`] besteht, genau
+/// auf der Höhe seines Gelenks. In jeder Stufe dieselbe.
+pub fn kneeler() -> Draft {
+    let mut nodes = limbs();
+    for name in ["lod0", "lod1", "lod2", SHADOW] {
+        nodes.push(json!({ "name": name, "mesh": 0, "skin": 0 }));
+    }
+    nodes[0]["children"] = json!([1, 9, 10, 11, 12]);
+    let places = LIMBS.map(|(name, y)| [if name.ends_with(".L") { -0.1 } else { 0.1 }, y, 0.0]);
+    let mut out = Draft::new(json!(nodes));
+    let bind = |at: [f32; 3]| Mat4::from_translation(-Vec3::from(at)).to_cols_array();
+    let binds: Vec<_> = [[0.0; 3]].into_iter().chain(places).map(bind).collect();
+    let bind = out.add(F32, &binds);
+    out.json["skins"] =
+        json!([{ "joints": [1, 2, 3, 4, 5, 6, 7, 8], "inverseBindMatrices": bind }]);
+    out.json["materials"] = json!([{ "pbrMetallicRoughness": { "metallicFactor": 0.0 } }]);
+    let corners = places.map(|[x, y, z]| [[x, y, z], [x + 0.05, y, z], [x, y, z + 0.05]]);
+    let joints: [[f32; 4]; 7] = std::array::from_fn(|i| [i as f32 + 1.0, 0.0, 0.0, 0.0]);
+    let count = 3 * LIMBS.len();
+    let position = out.add(F32, corners.as_flattened());
+    for (key, value) in [("min", -9.0), ("max", 9.0)] {
+        out.json["accessors"][position][key] = json!(vec![value; 3]);
+    }
+    let attributes = json!({
+        "POSITION": position,
+        "NORMAL": out.add(F32, &vec![[0.0, 1.0, 0.0]; count]),
+        "COLOR_0": out.add(F32, &vec![WHITE; count]),
+        "JOINTS_0": out.add(U16, joints.map(|j| [j; 3]).as_flattened()),
+        "WEIGHTS_0": out.add(F32, &vec![[1.0, 0.0, 0.0, 0.0]; count]),
+    });
+    out.json["meshes"] = json!([{ "primitives": [{ "attributes": attributes, "material": 0 }] }]);
+    out
+}
+
+/// Clips zu [`kneeler`], alle 1 s lang. Bewegt wird sie nur im Knien: `keys` nennt je
+/// Stützstelle die Zeit und die Höhen der Knochen aus [`LIMBS`].
+pub fn kneeling_clips(keys: &[(f32, [f32; LIMBS.len()])]) -> Draft {
+    let mut out = Draft::new(json!(limbs()));
+    let times = out.add(F32, &[[0.0], [1.0]]);
+    let still = out.add(F32, &[[0.0, 0.0, 0.0, 1.0]; 2]);
+    let acts = acts::Clip::ALL.map(acts::Clip::name);
+    let names: Vec<&str> = CLIPS.into_iter().chain(acts).collect();
+    let mut animations: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "channels": [{ "sampler": 0, "target": { "node": 1, "path": "rotation" } }],
+                "samplers": [{ "input": times, "output": still }],
+            })
+        })
+        .collect();
+    let own: Vec<[f32; 1]> = keys.iter().map(|k| [k.0]).collect();
+    let own = out.add(F32, &own);
+    let kneel = names
+        .iter()
+        .position(|n| *n == acts::Clip::Kneel.name())
+        .unwrap();
+    for i in 0..LIMBS.len() {
+        let x = if i < 3 { -0.1 } else { 0.1 };
+        let places: Vec<[f32; 3]> = keys.iter().map(|k| [x, k.1[i], 0.0]).collect();
+        let output = out.add(F32, &places);
+        push(
+            &mut animations[kneel]["channels"],
+            json!({ "sampler": i + 1, "target": { "node": i + 2, "path": "translation" } }),
+        );
+        push(
+            &mut animations[kneel]["samplers"],
+            json!({ "input": own, "output": output }),
+        );
+    }
+    out.json["animations"] = json!(animations);
+    let lengths: BTreeMap<&str, f32> = names.into_iter().map(|name| (name, 1.0)).collect();
+    out.json["scenes"][0]["extras"] = json!({
+        "leg_factor": 1.0, "stride_m": { "Walk_Loop": 1.3 }, "clip_s": lengths,
+    });
     out
 }
 
@@ -392,6 +495,34 @@ fn bindepose_mit_handrechnung() {
         local.to_matrix()
     });
     assert_near(raised, Vec3::new(0.0, 1.5, 1.0));
+}
+
+/// Peters erste Figuren haben noch den Laufclip samt Schrittlänge. Mit und ohne ihn liest die
+/// Ansicht dasselbe.
+#[test]
+fn alte_clips_mit_laufen() {
+    let new = Clips::read(&clips().bytes()).unwrap();
+    assert!(!new.by_name.contains_key("Jog_Fwd_Loop"));
+    let mut draft = clips();
+    let mut jog = draft.json["animations"][0].clone();
+    jog["name"] = json!("Jog_Fwd_Loop");
+    draft.json["animations"]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, jog);
+    let extras = &mut draft.json["scenes"][0]["extras"];
+    extras["stride_m"]["Jog_Fwd_Loop"] = json!(4.2);
+    extras["clip_s"]["Jog_Fwd_Loop"] = json!(1.0);
+    let old = Clips::read(&draft.bytes()).unwrap();
+    assert_eq!(old.by_name.len(), CLIPS.len() + 1);
+    for clip in CLIPS {
+        let length = |of: &Clips| (of.by_name[clip].duration(), of.measures.clip_s[clip]);
+        assert_eq!(length(&old), length(&new), "{clip}");
+    }
+    let walk = |of: &Clips| of.measures.stride_m["Walk_Loop"];
+    assert_eq!(walk(&old), walk(&new));
+    let skeleton = Figure::read(&figure().bytes()).unwrap().skeleton;
+    assert_eq!(old.fits(&skeleton), Ok(()));
 }
 
 #[test]
@@ -775,7 +906,7 @@ fn defekte_clips() {
         Clips::read,
         &[
             ("ohne Clip Sitting_Exit, LayToIdle", |d| {
-                d.json["animations"].as_array_mut().unwrap().truncate(5);
+                d.json["animations"].as_array_mut().unwrap().truncate(4);
             }),
             ("ohne Clip Idle_Loop, Walk_Loop", |d| {
                 d.json.as_object_mut().unwrap().remove("animations");
@@ -860,9 +991,6 @@ fn defekte_clips() {
             }),
             ("Kennwert `stride_m` ohne `Walk_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Jog_Fwd_Loop": 1.0 });
-            }),
-            ("Kennwert `stride_m` ohne `Jog_Fwd_Loop`", |d| {
-                d.json["scenes"][0]["extras"]["stride_m"] = json!({ "Walk_Loop": 1.0 });
             }),
             ("Kennwert `clip_s` ohne `Idle_Loop`", |d| {
                 d.json["scenes"][0]["extras"]["clip_s"] = json!({});

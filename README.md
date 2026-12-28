@@ -17,9 +17,10 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 Tracy-Profiling (#42). In M2 sind Einkauf, Betriebe, Haushalt/Tafel, Mängel,
 Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umgesetzt;
 Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
-Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
-Tag leben. Ohne Optionen spielt man darin als Mieter der Bruchbude: kochen, schlafen,
-einkaufen. `--beobachter` zeigt das Viertel ohne Spieler, mit freier Kamera und Folgekamera
+Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Figuren ihren
+Tag leben, ohne gebaute Figuren als Kapseln. Ohne Optionen spielt man darin als Mieter
+der Bruchbude: kochen, schlafen, einkaufen. `--beobachter` zeigt das Viertel ohne
+Spieler, mit freier Kamera und Folgekamera
 (Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
 Fortschritt: [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
@@ -73,8 +74,10 @@ cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter
 cargo run -p city_monitor -- --day 8 --at 12:00 --tab wirtschaft  # Konten nach dem ersten Zahltag; --help zeigt alle Ansichten
 cargo run -p city_monitor -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --day 16 --at 12:00 --tab vertraege  # Mietverträge mit Mahnstufe
 cargo run -p city_monitor -- --scenario scenarios/heizungsausfall.ron --day 3 --at 12:00 --unit mini/c_flat_1  # vom Ausfall über die Erkältung zur Reparatur
+./scripts/build-figures.sh                   # Figuren der Bewohner, einmal, braucht Blender und vier Pakete: assets/README.md
 cargo run --release -p city_view             # spielen: Mo 07:00 in der eigenen Wohnung, Tasten: docs/compat.md
 cargo run --release -p city_view -- --beobachter  # Mini-Viertel ohne Spieler ab Di 03:30
+cargo run --release -p city_view -- --kapseln  # Bewohner als Kapseln statt Figuren
 cargo run --release -p city_view -- --record fahrt.jsonl  # Fahrt für --replay aufzeichnen
 cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung

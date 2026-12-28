@@ -5,9 +5,7 @@ use crate::bridge::X1_TICKS;
 
 const L: Lengths = Lengths {
     walk_stride: 1.5,
-    jog_stride: 3.0,
     walk: 1.25,
-    jog: 0.75,
     idle: 2.0,
     sit: 4.0,
     sit_down: 4.0 / 3.0,

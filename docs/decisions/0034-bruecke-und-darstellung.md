@@ -233,11 +233,12 @@ steht in Notiz 0044. Die Simulation liest sie nicht.
 
 ## Nachtrag: Figuren statt Kapseln (#210, 2026-12-26)
 
-Mit `--figuren` sieht man die Bewohner als Figur. Ohne die Option ändert sich nichts.
+Seit Notiz 0056 sind Bewohner Figuren, sobald deren GLBs gebaut sind. Mit `--kapseln` und ohne
+GLBs ändert sich nichts gegenüber dem Text oben.
 
 - **Die Kapsel bleibt für alle bestehen.** Hat jemand eine Figur, ist sie nur unsichtbar;
   immer ist genau eine von beiden gemeint, auch hinter dem Schnitt. Fehlt eine Figur oder
-  die freie Spalte in der Lichttextur, bleibt die Kapsel genau dort, wo sie ohne die Option
+  die freie Spalte in der Lichttextur, bleibt die Kapsel genau dort, wo sie mit `--kapseln`
   steht.
 - **Schild und Fadenkreuz folgen dem, was man sieht.** Eine stehende Figur hat die Maße der
   Kapsel, auf der Höhe ihres Platzes. Im Sitzen und Liegen misst die Ansicht beim Start je

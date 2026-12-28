@@ -578,12 +578,14 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   erkennt sicher nur die Zahl der Dreiecke (in `mini` 207932, Stand Notiz 0055). Für
   **Türen** gilt dasselbe in einer eigenen Zeile: „3 von 3 Arten, 23460 Dreiecke“. Die
   ersten Türmodelle (#208) meldet schon der Start: „passt nicht zum Türblatt“.
-- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows` und
-  `--kaesten` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
+- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows`, `--kaesten` und
+  `--kapseln` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
-- **Figuren:** Der Kopf nennt „Kapseln“ oder mit `--figuren`, wie viele der 11 Modelle
-  gelesen sind. Beides zählt für das Gate, auch wenn Figuren fehlen, solange Kapseln der
-  Standard sind. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im Mittel:
+- **Figuren:** Der Kopf nennt, wie viele der 11 Modelle gelesen sind, oder „Kapseln“ mit dem
+  Grund: `--kapseln` oder „Modelle fehlen“. Fehlt auch nur eins, zählt die Messung nicht für das
+  Gate (vorläufig, Notiz 0056). Also vorher `./scripts/build-figures.sh`. Was fehlt, steht einmal
+  vor der ersten Szene im Terminal. Mit Figuren kommt eine zweite Tabelle dazu, je Szene im
+  Mittel:
   - **im Bild:** Figuren im Sichtkegel, auch hinter Wänden, und ihre **Dreiecke**, jede in
     der Entfernungsstufe, in der sie gezeichnet wird.
   - **animiert:** Figuren, deren Clips Bevy ausgewertet hat. Außerhalb des Bilds und
@@ -596,8 +598,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 
   Die Posenzeit ist nur ein Teil der Kosten. Es fehlt, was Bevy danach mit den Knochen
   tut: Lagen weitergeben, Begrenzungen nachführen, Übergabe an die Grafikkarte. Was
-  Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, mit und ohne
-  `--figuren`.
+  Figuren insgesamt kosten, zeigt nur der Vergleich zweier Messungen, ohne und mit
+  `--kapseln`.
 
   Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
@@ -683,18 +685,31 @@ sagt das nichts.
 
 ## `city_view`: Figuren der Bewohner (ab 3b)
 
-`--figuren` liest beim Start die Figuren aus `assets/figures/`, sagt im Terminal, was
-fehlt oder defekt ist, und zeigt die **Bewohner als Figur statt als Kapsel**, im Licht
-ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die Option liest der Start nichts und zeigt Kapseln.
+Bewohner erscheinen als **Figuren** im Licht ihres Raums (Notizen 0054 und 0056), sobald die
+GLBs gebaut sind:
+
+```bash
+./scripts/build-figures.sh         # einmal, braucht Blender und vier Pakete (assets/README.md)
+cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
+```
+
+- `--kapseln` zeigt alle Bewohner als Kapseln und liest keine Figuren, auch in Aufnahmen, Serien
+  und `--messen`. `--figuren` ist weiter erlaubt und bewirkt nichts. Stehen beide da, gilt
+  `--kapseln`.
+- **Fehlen alle Figuren,** sind alle Bewohner Kapseln, und das Terminal nennt den Bauaufruf. Ein
+  Fehler ist das nicht. Die Bilder sind dieselben wie mit `--kapseln`.
+- Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
+  Fehlen die Clips, betrifft es alle dieses Geschlechts.
 
 - **Bewegung** hängt vom Tempo ab (vorläufig, Frage an Peter):
-  - **1×:** Die Schritte passen zum Weg. Über 2,4 m/s laufen sie. Stehende atmen.
+  - **1×:** Die Schritte passen zum Weg. Niemand läuft: Wer schneller ist als rund 2,5 m/s, geht
+    mit 210 Schritten je Minute, und die Füße rutschen. Stehende atmen.
   - **5×:** Die Beine sind langsamer als der Weg, die Füße rutschen.
   - **ab 20×:** feste Posen. Wer geht, gleitet im Schritt erstarrt.
-  - **Pause:** Alles steht, auch wer gerade gleitet. Kapseln gleiten ohne `--figuren` in
-    der Pause wie bisher zu Ende.
-  - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Unterwegs ist es immer Gehen,
-    nie Laufen.
+  - **Pause:** Alles steht, auch wer gerade gleitet. Sind alle Bewohner Kapseln,
+    gleiten sie in der Pause noch zu Ende.
+  - **Aufnahmen:** Dieselbe Uhrzeit zeigt dieselben Posen. Ein Tempo kennen sie nicht, das
+    Rutschen sieht man nur im laufenden Spiel.
 - **Sitzen und Liegen:** Auf Sofa und Toilette sitzt die Figur, im Bett liegt sie auf der
   Decke. Wie und wo, sagt Notiz 0054.
   - Mit `--kaesten` steckt sie auf Sofa und Toilette bis zum Bauch im Kasten, denn der ist
@@ -705,7 +720,9 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
     Bei 1× geht die Haltung in 0,4 s in die andere über.
 - **Tätigkeiten** (Tabelle in Notiz 0054, vorläufig, Fragen an Peter): Essen, Trinken, Kochen,
   Bezahlen, ins Regal Greifen und so weiter zeigen eine Geste, die sich nach einer kurzen Pause
-  wiederholt. Wer repariert oder Pfand sucht, kniet, am Bett am Fußende.
+  wiederholt. Wer repariert oder Pfand sucht, kniet, am Bett am Fußende. Damit das Bein
+  dabei weniger im Boden steckt, steht die Figur je Outfit etwas höher; vorderer Fuß und Knie
+  haben bis zu 3 cm Luft (vorläufig, Notiz 0056).
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
@@ -723,27 +740,21 @@ ihres Raums. Eine Kapsel sieht man dann nur noch, wo eine Figur fehlt. Ohne die 
   Sitzen und Liegen dem Körper. Über Liegenden steht das Schild über der Körpermitte.
 - Die Farbe der Rolle zeigt eine Figur nicht (vorläufig, Frage an Peter).
 
-```bash
-cargo run --release -p city_view -- --beobachter --figuren
-```
-
 - Erwartet werden je Outfit eine Datei (`man_casual.glb`, `woman_suit.glb` …, zusammen 11)
   und je Geschlecht eine mit den Clips (`man_clips.glb`, `woman_clips.glb`). Sie entstehen
   aus den Paketen in `assets/LICENSES.md` und liegen nicht im Repository.
-- Fehlt eine Figur oder ist sie defekt, betrifft das nur die Bewohner mit diesem Outfit.
-  Fehlen die Clips, betrifft es alle dieses Geschlechts.
 - Fehlt in einer Datei nur eine der gröberen Stufen (`lod1`, `lod2`), gilt dafür die
   nächstfeinere, und der Start nennt sie. Ohne `lod0` oder `shadow` ist die Datei defekt.
 - `--assets DIR` nennt einen anderen Ordner; die Figuren liegen dort unter `figures/`.
 
 Die Serie „Figuren“ (`shots/figuren.txt`, 23 Bilder) zeigt sie nachts und am Tag, in
 hellen und dunklen Räumen und in der Sonne, dazu je einen Mann und eine Frau im Bett, in
-der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich einmal mit und einmal ohne
-`--figuren` aufnehmen, je in ein eigenes Verzeichnis:
+der Dusche, auf der Toilette, auf dem Sofa und vor dem Fernseher. Zum Vergleich einmal ohne und einmal mit
+`--kapseln` aufnehmen, je in ein eigenes Verzeichnis:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  cargo run -p city_view -- --headless --figuren --shots crates/city_view/shots/figuren.txt --out bilder/
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/figuren.txt --out bilder/
 ```
 
 Die Serie „Entfernungsstufen“ (`shots/figuren_stufen.txt`, 14 Bilder) zeigt eine Liegende,
@@ -761,7 +772,7 @@ kaputtem Herd und einer Flaschensammlerin:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  cargo run -p city_view -- --headless --figuren \
+  cargo run -p city_view -- --headless \
   --scenario scenarios/figuren_taetigkeiten.ron \
   --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
 ```
@@ -771,6 +782,6 @@ und eine Frau auf Sofa und Toilette, je sechs Zeitpunkte beim Hinsetzen und beim
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  cargo run -p city_view -- --headless --figuren \
+  cargo run -p city_view -- --headless \
   --shots crates/city_view/shots/figuren_setzen.txt --out bilder/
 ```
