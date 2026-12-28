@@ -349,7 +349,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und

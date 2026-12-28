@@ -10,6 +10,7 @@
 # - unter dem Kompass, was läuft (02, 04) und warum es endete (05, 06);
 # - 06: Grund und Einblendung stehen untereinander, ohne sich zu überdecken;
 # - links oben steht „Aufnahme“ statt des Tempos.
+# 01 zeigt den Vorschlag des Kastens (08:00), gewartet wird danach bis 09:00.
 #
 # Die Zeile ruhe öffnet den Kasten, warten beginnt den Zeitraffer (siehe shots.rs). Wann er
 # endet, steht im Log („Zeitraffer endet …“). Wer an Bedürfnissen oder Miete etwas ändert, stellt
