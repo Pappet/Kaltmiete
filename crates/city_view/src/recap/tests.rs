@@ -170,6 +170,33 @@ fn schliessende_taste_tut_sonst_nichts() {
     }
 }
 
+/// Ruckelt es, kommen Wiederholung und Loslassen im selben Bild nach dem Schließen, oder
+/// alles schon in dem davor. Auch dann war es kein neuer Druck.
+#[test]
+fn wiederholung_und_loslassen_in_einem_bild() {
+    let mut app = night(60.0);
+    sleep(&mut app, 5);
+    for early in [false, true] {
+        review_mut(&mut app).seen = Some(None);
+        app.update();
+        unlock(&mut app, 60.0);
+        key(&mut app, KeyCode::Space, true);
+        if !early {
+            app.update();
+            assert!(!review(&app).open);
+        }
+        key(&mut app, KeyCode::Space, true);
+        key(&mut app, KeyCode::Space, false);
+        app.update();
+        frames(&mut app, 3);
+        assert!(!review(&app).open && !clock(&app).paused, "{early}");
+        tap(&mut app, KeyCode::Space);
+        assert!(clock(&app).paused, "der nächste Druck gilt");
+        tap(&mut app, KeyCode::Space);
+        assert!(!clock(&app).paused);
+    }
+}
+
 /// Wer mit einer Gehtaste schließt und sie hält, geht danach los.
 #[test]
 fn gehtaste_schliesst_und_geht() {

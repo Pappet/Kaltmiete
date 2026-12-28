@@ -142,7 +142,7 @@ fn guard(
         events.clear();
         return;
     }
-    let mut fresh = Vec::new();
+    let (mut fresh, mut repeated) = (Vec::new(), Vec::new());
     for event in events.read() {
         let key = event.key_code;
         match event.state {
@@ -151,7 +151,7 @@ fn guard(
                 review.held.push(key);
                 fresh.push(key);
             }
-            ButtonState::Pressed => {}
+            ButtonState::Pressed => repeated.push(key),
             ButtonState::Released => review.held.retain(|k| *k != key),
         }
     }
@@ -164,6 +164,10 @@ fn guard(
                 keys.press(key);
                 keys.clear_just_pressed(key);
             }
+        }
+        // Wiederholt und schon losgelassen: Für Bevy war das ein neuer Druck.
+        for key in repeated.into_iter().filter(|k| !fresh.contains(k)) {
+            keys.clear_just_pressed(key);
         }
         review.closing = false;
         return;
