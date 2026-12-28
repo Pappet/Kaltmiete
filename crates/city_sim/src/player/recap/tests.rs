@@ -232,6 +232,8 @@ fn nur_gelungene_buchungen() {
     assert_eq!((&open.expenses, &open.income), (&one(42), &one(5)));
 }
 
+type Change = Box<dyn Fn(&mut Recap)>;
+
 /// Jedes Feld steht im Hash, und ohne Rückblick nichts.
 #[test]
 fn jedes_feld_im_hash() {
@@ -241,7 +243,7 @@ fn jedes_feld_im_hash() {
     let base = sim.player_recap().unwrap().clone();
     let sums = |cents| RecapSums::from([(RecapKind::Wage, Money(cents))]);
     let kind = RecapSums::from([(RecapKind::Rent, Money(1))]);
-    let changes: Vec<Box<dyn Fn(&mut Recap)>> = vec![
+    let changes: Vec<Change> = vec![
         Box::new(|_| ()),
         Box::new(|r| r.household = HouseholdId::new(1)),
         Box::new(|r| r.open.since = SimTime(9)),
