@@ -133,6 +133,8 @@ jobs:
           cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --perf days
       - name: Startvorlagen (Issue #175, nur der Spieler weicht ab, jede Vorlage einen Spieltag, Lagen, Nachspielen)
         run: cargo test --release -p city_headless --test szenario_start
+      - name: Spieler kassiert (Issue #169, zehn Kunden hintereinander, Geld- und Warenerhaltung, Nachspielen)
+        run: cargo test --release -p city_headless --test kassieren
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)
