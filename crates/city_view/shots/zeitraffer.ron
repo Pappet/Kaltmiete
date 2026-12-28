@@ -1,0 +1,11 @@
+// Szenario der Aufnahmeserie `zeitraffer.txt` (Issue #166, Notiz 0059): Der Spieler beginnt ohne
+// Geld. So kommt an Tag 9 um 08:00 die Mahnung, die den Zeitraffer beendet.
+//
+// Es liegt bei der Serie, nicht in `scenarios/`: Es prüft nichts, es liefert nur Bilder.
+Scenario(
+    name: "Zeitraffer, Aufnahmeserie",
+    district: "mini",
+    seed: 1,
+    days: 10,
+    player: Some((balance: Some(0))),
+)

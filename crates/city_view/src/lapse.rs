@@ -23,16 +23,19 @@
 //! in der Pause verfiele `SetLapse`, das Tempo aber nicht.
 //!
 //! Das Plugin gehört nur in Läufe mit Spieler und braucht die von `act` und `post`. In
-//! Aufnahmen ruht es.
+//! Aufnahmen ruht alles davon: Die Serie beginnt den Zeitraffer selbst, die Zeile stellt
+//! [`Resting::still`], den Kasten [`pose`].
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use city_content::Registry;
 use city_core::{Intent, LapseGoal, ObjectId, SimTime, TimeScale};
 use city_sim::SimWorld;
 use city_sim::player::{Halt, PlayerPhase, SHORTEST_LAPSE};
 
-use crate::act::{self, Doing, NOTE_SECONDS, Note, Offer};
+use crate::act::{self, Doing, NOTE_SECONDS, Note, Offer, ticks_at_x1};
+use crate::act_text::Row;
 use crate::autopilot::steers;
 use crate::bridge::{BridgeSet, Clockwork, Content, SCALE_KEYS, Sim, clock_keys};
 use crate::lapse_text;
@@ -182,6 +185,8 @@ pub struct Resting {
     pub line: Option<String>,
     /// Tick, in dem das Ende schon an die Simulation geht.
     told: Option<SimTime>,
+    /// Aufnahme mit offenem Kasten.
+    pub posed: bool,
 }
 
 impl Resting {
@@ -189,6 +194,37 @@ impl Resting {
         let what = self.panel.as_ref().map(|p| &p.what);
         matches!(what, Some(What::Sleep { .. } | What::SleepOn { .. }))
     }
+
+    /// Merkt sich, warum der Zeitraffer endete, wenn der letzte Halt neu ist. Im Tick des Halts
+    /// aufrufen: Im Tick danach ist der Schlaf mit dem Wecker schon zu Ende.
+    pub fn note_halt(&mut self, sim: &SimWorld, clock: &Clockwork, registry: &Registry) -> bool {
+        if sim.last_halt() == self.seen.as_ref() {
+            return false;
+        }
+        self.seen = sim.last_halt().cloned();
+        let sleeps = asleep(sim, clock).is_some();
+        let text = self.seen.as_ref();
+        let text = text.and_then(|h| lapse_text::ended(h, sleeps, sim, registry));
+        self.ended = text.map(|text| (text, ENDED_SECONDS));
+        true
+    }
+
+    /// Zeile für eine Aufnahme aus seinen Augen, wie sie das Spiel zeigte, wenn es seit dem
+    /// Ende bei 1× gelaufen wäre; von außen keine.
+    pub fn still(&mut self, sim: &SimWorld, clock: &Clockwork, eyes: bool) {
+        let halt = sim.last_halt();
+        let fresh = halt.is_some_and(|h| sim.now() < h.at + ticks_at_x1(ENDED_SECONDS));
+        self.line = match sim.lapse() {
+            _ if !eyes => None,
+            Some(lapse) => Some(running(lapse.until, sim, clock)),
+            None => self.ended.as_ref().filter(|_| fresh).map(|e| e.0.clone()),
+        };
+    }
+}
+
+/// Zeile, solange er läuft.
+fn running(until: Option<SimTime>, sim: &SimWorld, clock: &Clockwork) -> String {
+    lapse_text::running(until, asleep(sim, clock).is_some(), steers(sim, clock))
 }
 
 /// Gelten die Ziffern dem Warten und Schlafen? Zu Fuß mit lebendem Spieler; sonst schalten
@@ -236,8 +272,43 @@ impl Plugin for LapsePlugin {
                         .after(BridgeSet::Input)
                         .before(BridgeSet::Tick),
                     settle.after(act::answers).before(BridgeSet::Scene),
+                    pose.after(settle).after(act::answers),
                 ),
             );
+    }
+}
+
+/// Das Bett im Fadenkreuz, wenn er sich hineinlegen kann. Was gesperrt ist, sagt `act::keys`.
+fn bed(sim: &SimWorld, offer: &Offer, doing: &Doing) -> Option<What> {
+    let free = |(_, row): &(ObjectId, &Row)| {
+        !doing.busy() && row.blocked.is_none() && sim.latest_alarm(&row.id).is_some()
+    };
+    let (object, row) = offer.chosen().filter(free)?;
+    Some(What::Sleep {
+        object,
+        interaction: row.id.clone(),
+    })
+}
+
+/// Der Kasten einer Aufnahme: der, den `R` im Schlaf oder `E` am Bett öffnete, sonst „Warten“.
+fn pose(
+    (sim, offer): (Res<Sim>, Res<Offer>),
+    (clock, doing): (Res<Clockwork>, Res<Doing>),
+    mut resting: ResMut<Resting>,
+) {
+    if !clock.held {
+        return;
+    }
+    let sim = &sim.0;
+    let panel = (resting.posed && sim.player().is_some()).then(|| {
+        let on = asleep(sim, &clock).map(|interaction| What::SleepOn { interaction });
+        match on.or_else(|| bed(sim, &offer, &doing)) {
+            Some(what) => Panel::sleep(sim, what),
+            None => Panel::wait(sim),
+        }
+    });
+    if resting.panel != panel {
+        resting.panel = panel;
     }
 }
 
@@ -266,10 +337,7 @@ fn keys(
     if wishes.clock.held || window.is_some_and(|w| !w.focused) || sim.player().is_none() {
         return;
     }
-    // Was gesperrt ist, sagt `act::keys`.
-    let bed = offer.chosen().filter(|(_, row)| {
-        !wishes.doing.busy() && row.blocked.is_none() && sim.latest_alarm(&row.id).is_some()
-    });
+    let bed = bed(sim, &offer, &wishes.doing);
     resting.owns_e = resting.sleep_panel() || bed.is_some();
     if keys.any_just_pressed(MOVE_KEYS) {
         // Auf 1× geht `player::input`.
@@ -288,14 +356,7 @@ fn keys(
             });
         resting.open(open, &mut post, sim);
     } else if e && !resting.sleep_panel() {
-        let panel = bed.map(|(object, row)| {
-            let interaction = row.id.clone();
-            let what = What::Sleep {
-                object,
-                interaction,
-            };
-            Panel::sleep(sim, what)
-        });
+        let panel = bed.map(|what| Panel::sleep(sim, what));
         resting.open(panel, &mut post, sim);
     } else if e || enter {
         let scale = match resting.sleep_panel() {
@@ -458,25 +519,16 @@ pub fn settle(
     resting.start.take_if(|s| s.after.is_some() && idle);
     resting.panel.take_if(|p| !p.follow(sim, &clock, &doing));
 
-    let sleeps = asleep(sim, &clock).is_some();
-    if sim.last_halt() != resting.seen.as_ref() {
-        resting.seen = sim.last_halt().cloned();
-        let text = resting.seen.as_ref();
-        let text = text.and_then(|h| lapse_text::ended(h, sleeps, sim, &content.registry));
-        resting.ended = text.map(|text| (text, ENDED_SECONDS));
-    } else if let Some((_, left)) = &mut resting.ended
+    if !resting.note_halt(sim, &clock, &content.registry)
+        && let Some((_, left)) = &mut resting.ended
         && !clock.paused
     {
         *left -= time.delta_secs();
     }
     resting.ended.take_if(|(_, left)| *left <= 0.0);
-    let running = sim.lapse().filter(|_| clock.scale != TimeScale::X1);
-    resting.line = match running {
-        Some(lapse) => Some(lapse_text::running(
-            lapse.until,
-            sleeps,
-            steers(sim, &clock),
-        )),
+    let lapse = sim.lapse().filter(|_| clock.scale != TimeScale::X1);
+    resting.line = match lapse {
+        Some(lapse) => Some(running(lapse.until, sim, &clock)),
         None => resting.ended.as_ref().map(|(text, _)| text.clone()),
     };
 }

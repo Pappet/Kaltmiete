@@ -280,7 +280,7 @@ pub fn spawn(
     mut fonts: ResMut<Assets<Font>>,
     cams: Query<Entity, With<FlyCam>>,
     clock: Res<Clockwork>,
-    doing: Option<Res<Doing>>,
+    (doing, resting): (Option<Res<Doing>>, Option<Res<Resting>>),
 ) {
     let font = fonts.add(Font::from_bytes(
         epaint_default_fonts::HACK_REGULAR.to_vec(),
@@ -371,7 +371,7 @@ pub fn spawn(
                 ChildOf(root),
             ))
             .id();
-        if !clock.held {
+        if !clock.held || resting.is_some() {
             commands.spawn((
                 HintText,
                 text(HINT_SIZE, Color::WHITE),
@@ -419,7 +419,10 @@ fn update_help(
     }
     let line = resting.as_ref().and_then(|r| r.line.as_deref());
     let line = line.filter(|_| *mode == ViewMode::FirstPerson && !clock.paused);
-    let now = line.or(walk_hint(*mode, &clock, doing.is_some_and(|d| d.holds())));
+    let holds = doing.is_some_and(|d| d.holds());
+    // Eine Aufnahme hat kein Tempo und keine Pause.
+    let hint_of_clock = || walk_hint(*mode, &clock, holds).filter(|_| !clock.held);
+    let now = line.or_else(hint_of_clock);
     for (mut text, mut vis) in &mut hint {
         if let Some(now) = now {
             if text.0 != now {
@@ -1127,6 +1130,37 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(open(&mut app), None);
         assert_eq!(state(&mut app), "Aufnahme");
+    }
+
+    /// In einer Aufnahme steht unter dem Kompass nur, was der Zeitraffer sagt. Ein Tempo oder
+    /// eine Pause hat sie nicht.
+    #[test]
+    fn hint_in_captures() {
+        let mut app = crate::doors::tests::player_app_with(|app| {
+            let mut clock = app.world_mut().resource_mut::<Clockwork>();
+            (clock.held, clock.paused, clock.scale) = (true, true, TimeScale::X20);
+            app.init_resource::<RecentFps>()
+                .init_resource::<Panels>()
+                .add_systems(Update, update_help.after(settle))
+                .add_plugins(crate::act::ActPlugin)
+                .add_plugins((crate::post::PostPlugin, crate::lapse::LapsePlugin));
+        });
+        app.world_mut().insert_resource(ViewMode::FirstPerson);
+        for (paused, line, want) in [
+            (true, None, None),
+            (false, None, None),
+            (false, Some("Du wartest"), Some("Du wartest")),
+        ] {
+            app.world_mut().resource_mut::<Clockwork>().paused = paused;
+            app.world_mut().resource_mut::<Resting>().line = line.map(str::to_owned);
+            app.update();
+            let mut found = app
+                .world_mut()
+                .query_filtered::<(&Text, &Visibility), With<HintText>>();
+            let (text, vis) = found.single(app.world()).unwrap();
+            let shown = (*vis != Visibility::Hidden).then_some(text.0.as_str());
+            assert_eq!(shown, want);
+        }
     }
 
     /// Was läuft und warum es endete, steht wirklich unter dem Kompass; die Pause geht vor.
