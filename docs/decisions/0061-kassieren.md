@@ -1,6 +1,6 @@
 # 0061 – Der Spieler kassiert
 
-- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwölf Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-28
 - **Phase:** 4 (M4, Aufgabe 4.7, Issue #169, Teil A: Prototyp)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -27,8 +27,11 @@ gehören zu Teil B und zu #168; hier entsteht nur eine Zahl zwischen 0,5 und 1.
 - **Personal:** Die Bewohner wissen nichts von ihm. Sein Platz ist belegt, und deshalb ruft die
   Regel „Kunde wartet“ dort niemanden. Steht beim Übernehmen jemand da, gilt der Rang dieser
   Regel: Füllarbeit weicht ohne Malus, eine laufende Bezahlung nicht („besetzt“).
-- **Ende des Dienstes:** `F`, der Laden verlassen oder der Autopilot. Ein laufender Kunde bricht
-  dabei ab wie bei einem Bewohner, ohne Malus; beim Autopilot läuft er von selbst zu Ende.
+- **Ende des Dienstes:** `F` oder der Autopilot. Gehen kann er im Dienst nicht. Bei `F` bricht ein
+  laufender Kunde ab wie bei einem Bewohner, ohne Malus; beim Autopilot läuft er von selbst zu Ende.
+- **Ladenschluss:** Wen er gerade bedient, der bezahlt zu Ende, auch wenn kein Personal mehr da
+  ist. Wer dann noch ansteht, geht wie sonst.
+- **Vor der Öffnung** darf er nur an seine Kasse. Das Regal ist für ihn geschlossen wie für alle.
 
 ### Zeit je Kunde
 
@@ -42,6 +45,7 @@ Die rund 11 aus Frage 8 galten für das frühere Tempo von 24 Ticks je Echtsekun
 - **Automatisch:** Der neue Intent `AutomateInteraction` geht jederzeit. Dann gilt die Dauer, die
   beim Beginn gezogen wurde, als hätte er sie nie ausgeführt; war sie schon um, endet sie im
   nächsten Tick. Eine Qualität entsteht dabei nicht.
+- **Im Beobachter** (`Tab`) fehlen Kasten und Tasten, dort kassiert es automatisch.
 - **Zeitraffer:** Zwischen zwei Kunden darf er warten. Sobald jemand bezahlt, hält er an (neuer
   Grund `Customer`). Während der Bezahlung beginnt von Hand keiner.
 
@@ -157,3 +161,6 @@ Sekunde, im schlechtesten Fall gut zwei, dazu das Kopfrechnen. Ob das reicht, ze
    in der Stunde. Empfehlung: so lassen.
 10. **Automatisch hat keine Qualität.** Was das für den Lohn heißt, regelt Teil B. Empfehlung:
     dort wie ein Bewohner werten.
+11. **Nach Ladenschluss** darf der laufende Kunde bei ihm zu Ende bezahlen, wie beim Personal.
+    Empfehlung: so lassen.
+12. **Im Beobachter kassiert es automatisch.** Empfehlung: so lassen.

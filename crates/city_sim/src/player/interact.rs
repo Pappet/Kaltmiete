@@ -285,11 +285,18 @@ fn check(
         return Err(busy());
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
-    let access = AccessContext {
+    let mut access = AccessContext {
         time: Some(world.resource::<Clock>().now),
         purpose: AccessPurpose::Activity,
         ..agent_access(world, player)
     };
+    // Außer zum Kassieren ist er auch in seinem Laden nur Kunde: Vor der Öffnung gibt es
+    // für ihn nichts.
+    if serves(world, player, object, interaction).is_none()
+        && let Some(shop) = till::shop_of(world, player)
+    {
+        access.staff_places.remove(&shop);
+    }
     let ctx = InteractionContext {
         mode: ExecutionMode::PlayerAuto,
         ..InteractionContext::npc(

@@ -49,6 +49,18 @@ fn seiten() {
     );
 }
 
+/// Fertig, aber der Kunde bezahlt noch: Der Kasten sagt nicht, dass niemand da ist, und
+/// was `F` jetzt noch täte.
+#[test]
+fn bezahlung_laeuft_noch() {
+    let mut desk = desk(1);
+    desk.last = Some("Automatisch kassiert".into());
+    desk.serving.as_mut().unwrap().sale.step = Step::Done;
+    let rest = page(&desk).unwrap();
+    assert_eq!(rest.sums, "Automatisch kassiert\nDie Bezahlung läuft noch");
+    assert_eq!(rest.keys, "F bricht sie ab");
+}
+
 /// Viele Posten: höchstens vier Zeilen, der nächste ist immer dabei.
 #[test]
 fn viele_posten() {

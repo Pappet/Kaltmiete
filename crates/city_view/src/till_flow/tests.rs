@@ -132,7 +132,9 @@ fn tastendruecke_je_kunde() {
         sum as f32 / all.len() as f32
     );
     assert_eq!(least, Some(&3), "passend: scannen, nennen, fertig");
-    assert!(most <= Some(&14), "{most:?}");
+    assert_eq!(most, Some(&13), "Wasser, bezahlt mit 2 €");
+    // Im Mittel dieser Liste 6,8.
+    assert_eq!((sum, all.len()), (230, 34));
 }
 
 proptest! {

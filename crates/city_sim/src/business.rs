@@ -2256,7 +2256,8 @@ pub(crate) fn closed_on(world: &World, account: &AccountId, day: u64) -> Option<
 /// Ausgenommen: wer schon `shop.leave` ausführt (K3), wer auf dem Weg hinaus
 /// ist und nichts zurückzugeben hat (M4), und, solange Personal im Dienst
 /// ist, wer in einer Schlange der Einheit steht oder an einem ihrer Objekte
-/// in einem Joint ist (Kasse). Liefert die Zahl der Betroffenen.
+/// in einem Joint ist (Kasse). Wen der Spieler bedient, der bezahlt immer zu Ende
+/// (Notiz 0061). Liefert die Zahl der Betroffenen.
 pub(crate) fn close_shop(world: &mut World, account: &AccountId, now: SimTime) -> u64 {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(account).cloned() else {
         return 0;
@@ -2277,6 +2278,9 @@ pub(crate) fn close_shop(world: &mut World, account: &AccountId, now: SimTime) -
             if task.is_travelling() && !spec.places.contains(&task.place) && !returns_open {
                 continue;
             }
+        }
+        if crate::player::till::attends(world, id) {
+            continue;
         }
         if staffed {
             let queued = world

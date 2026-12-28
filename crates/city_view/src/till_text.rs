@@ -10,6 +10,10 @@ use crate::till_flow::{PIECES, Sale, Step};
 pub const TAKE_OVER: &str = "Kasse übernehmen";
 pub const TIMED_OUT: &str = "Zeit abgelaufen · Qualität 50 %";
 pub const AUTOMATED: &str = "Automatisch kassiert";
+/// Der Kunde ist weg, ohne bezahlt zu haben.
+pub const GONE: &str = "Kundschaft gegangen, nichts bezahlt";
+const FINISHING: &str = "Die Bezahlung läuft noch";
+const REST_KEYS: &str = "F bricht sie ab";
 const WAITING: &str = "Gerade möchte niemand bezahlen";
 const WAIT_KEYS: &str = "R warten · F Kasse verlassen";
 const SALE_KEYS: &str = "K automatisch · F abbrechen";
@@ -71,21 +75,16 @@ pub fn page(desk: &Desk) -> Option<Page> {
     }
     let last = desk.last.as_deref();
     let Some(serving) = desk.open() else {
-        return Some(match (&desk.serving, last) {
-            // Der Rest läuft nach.
-            (Some(_), Some(last)) => Page {
-                sums: last.to_owned(),
-                ..Page::default()
-            },
-            _ => Page {
-                sums: [last, Some(WAITING)]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                keys: WAIT_KEYS.to_owned(),
-                ..Page::default()
-            },
+        // Fertig ist er, aber der Kunde vielleicht noch nicht.
+        let (now, keys) = match desk.serving {
+            Some(_) => (FINISHING, REST_KEYS),
+            None => (WAITING, WAIT_KEYS),
+        };
+        let sums: Vec<_> = last.into_iter().chain([now]).collect();
+        return Some(Page {
+            sums: sums.join("\n"),
+            keys: keys.to_owned(),
+            ..Page::default()
         });
     };
     let sale = &serving.sale;

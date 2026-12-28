@@ -232,6 +232,86 @@ fn abgeben_pause_und_zeit() {
     assert!(desk(&app).on_duty);
 }
 
+/// Pause im Bild nach dem Abschluss: Der Rest beginnt erst danach, und nie bleibt 20× ohne
+/// Zeitraffer stehen, denn dann liefe die Kundschaft an ihm vorbei.
+#[test]
+fn pause_nach_dem_abschluss() {
+    let (mut app, _) = shop(None);
+    take_over(&mut app);
+    next_customer(&mut app);
+    lay_change(&mut app);
+    key(&mut app, KeyCode::Enter, true);
+    // Bis der Abschluss gerechnet ist, der Rest aber noch nicht läuft.
+    let done = |app: &App| {
+        let customer = sim(app).player_till().unwrap().customer;
+        customer.is_some_and(|c| !c.active)
+    };
+    wait_for(&mut app, done);
+    key(&mut app, KeyCode::Enter, false);
+    tap(&mut app, KeyCode::Space);
+    frames(&mut app, 5);
+    let still = |app: &App| {
+        (
+            clock(app).paused,
+            clock(app).scale,
+            sim(app).lapse().is_some(),
+        )
+    };
+    assert_eq!(still(&app), (true, TimeScale::X1, false));
+    assert!(done(&app));
+    tap(&mut app, KeyCode::Space);
+    let took = wait_for(&mut app, |app| desk(app).serving.is_none());
+    assert!(took < 15, "{took} Bilder");
+    frames(&mut app, 2);
+    assert_eq!(still(&app), (false, TimeScale::X1, false));
+
+    // Automatik und Pause im selben Bild: Er scannt danach weiter, wo er war.
+    next_customer(&mut app);
+    let before = (sale(&app).clone(), desk(&app).last.clone());
+    key(&mut app, KeyCode::Space, true);
+    tap(&mut app, KeyCode::KeyK);
+    key(&mut app, KeyCode::Space, false);
+    frames(&mut app, 2);
+    assert!(clock(&app).paused);
+    assert_eq!((sale(&app).clone(), desk(&app).last.clone()), before);
+}
+
+/// Im Beobachter fehlen Kasten und Tasten: Dort kassiert es automatisch, statt jede
+/// Bezahlung bis zur Grenze zu ziehen.
+#[test]
+fn beobachter_kassiert_automatisch() {
+    let (mut app, _) = shop(None);
+    take_over(&mut app);
+    tap(&mut app, KeyCode::Tab);
+    let from = wishes(&app).len();
+    wait_for(&mut app, |app| desk(app).serving.is_some());
+    frames(&mut app, 3);
+    assert_eq!(wishes(&app)[from..], [Intent::AutomateInteraction]);
+    let customer = sim(&app).player_till().unwrap().customer.unwrap();
+    assert!(!customer.active && customer.ends_at <= customer.since + customer.ticks.1);
+    assert_eq!(desk(&app).last.as_deref(), Some("Automatisch kassiert"));
+}
+
+/// Ist der Kunde weg, zählt, ob seine Zeit um war.
+#[test]
+fn zeit_um_oder_gegangen() {
+    let (mut app, _) = shop(None);
+    take_over(&mut app);
+    let content = app.world().resource::<Content>();
+    let line = Line {
+        name: "Imbiss".into(),
+        price: Money(300),
+    };
+    for (gone, want) in [(269, "Kundschaft gegangen"), (270, "Zeit abgelaufen")] {
+        let mut desk = Desk::serving_for_test(Sale::new(vec![line.clone()], 1));
+        let since = SimTime(now(&app).ticks() - gone);
+        desk.serving.as_mut().unwrap().since = since;
+        desk.sync(sim(&app), &content.registry);
+        let last = desk.last.unwrap();
+        assert!(desk.serving.is_none() && last.starts_with(want), "{last}");
+    }
+}
+
 /// Wer wartet, darf vorspulen: Es hält bei 1×, sobald jemand bezahlt, und ein offenes
 /// Postfach geht zu.
 #[test]

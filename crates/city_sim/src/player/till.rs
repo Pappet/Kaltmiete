@@ -228,6 +228,19 @@ pub(super) fn keep(world: &mut World, id: AgentId, player: Entity) {
     serve(world, id, player);
 }
 
+/// Bedient der Spieler gerade `customer`? Dann darf der auch nach Ladenschluss zu Ende
+/// bezahlen, wie beim Personal.
+pub(crate) fn attends(world: &World, customer: AgentId) -> bool {
+    let Some(player) = world.get_resource::<Player>() else {
+        return false;
+    };
+    on_duty(world, player.entity)
+        && world
+            .resource::<Joints>()
+            .of_agent(customer)
+            .is_some_and(|(_, joint)| joint.agents().contains(&player.id))
+}
+
 /// Die Bezahlung, die `object` anbietet.
 fn pays_at(world: &World, object: ObjectId) -> Option<String> {
     let &entity = world.resource::<ObjectIndex>().0.get(&object)?;

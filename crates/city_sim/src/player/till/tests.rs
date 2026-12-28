@@ -12,6 +12,7 @@ use city_content::{PlayerStartDef, Registry};
 use city_core::{Intent, LapseGoal, Vec3};
 
 const PAY: &str = "checkout.pay";
+const SHELF: &str = "kiosk_display_1";
 const OPENS: SimTime = SimTime::at(5, 7, 58);
 /// 40 bis 90 Spielsekunden, mit der Überziehung 135.
 const MIN: u64 = 80;
@@ -292,6 +293,16 @@ fn wartet_ohne_frist() {
         k.step();
         assert!(k.duty());
         assert_eq!(k.slot("staff"), Some(k.id));
+        // Wer hierher unterwegs wäre, hätte den Platz reserviert.
+        let world = k.sim.world();
+        let key = SlotKey::new(k.till, "staff".to_owned()).into();
+        let holder = world.resource::<Reservations>().holder(&key);
+        assert!(holder.is_none_or(|by| by == k.id), "{holder:?}");
+        let called = world.resource::<AgentIndex>().0.iter().find(|&(&id, &e)| {
+            let target = world.get::<CurrentTask>(e).and_then(|t| t.target.as_ref());
+            id != k.id && target.is_some_and(|t| t.object_id == k.till && t.slot == "staff")
+        });
+        assert_eq!(called, None);
         if k.customer().is_some() {
             since = k.sim.now();
         }
@@ -468,7 +479,13 @@ fn ereignissprung_ohne_abweichung() {
         for part in 1..=8 {
             k.sim.run_until(OPENS + part * 1_800, fast);
             if part % 3 == 0 {
+                // Bis zu einem Kunden, den er auch wirklich abschließt.
+                while !k.customer().is_some_and(|c| c.active) {
+                    k.sim.run_until(k.sim.now() + 20, fast);
+                }
                 k.complete(0.7, 100);
+                k.sim.run_until(k.sim.now() + 1, fast);
+                assert!(!k.customer().is_some_and(|c| c.active));
             }
             hashes.push(k.sim.state_hash());
         }
@@ -573,6 +590,45 @@ fn ladenschluss_trotz_dienst() {
     };
     assert_eq!(staff_left(None), (false, false));
     assert_eq!(staff_left(Some("kiosk_counter_1")), (false, true));
+}
+
+/// Schließt der Laden ohne Personal, bezahlt der Kunde vor dem Spieler zu Ende.
+#[test]
+fn ladenschluss_mitten_im_kunden() {
+    let (mut k, customer) = Kiosk::at_work();
+    let now = k.sim.now();
+    let world = k.sim.world_mut();
+    let place = world.get::<Location>(k.player).unwrap().place;
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    let account = directory.business_by_place[&place].clone();
+    let mut businesses = world.resource_mut::<crate::business::Businesses>();
+    let state = businesses.by_account.get_mut(&account).unwrap();
+    state.held.clear();
+    state.days.get_mut(&now.day()).unwrap().duty.clear();
+    assert!(!crate::business::staffed_now(world, &account, now));
+    crate::business::close_shop(world, &account, now);
+    assert_eq!(k.customer(), Some(customer.clone()));
+    k.run(LIMIT + 1);
+    assert_eq!(k.paid.len(), 1);
+    assert!(k.aborted.iter().all(|&(id, _)| id != customer.agent));
+}
+
+/// Vor der Öffnung darf er an seine Kasse, aber nichts aus dem Regal nehmen.
+#[test]
+fn vor_der_oeffnung_nur_kassieren() {
+    let options = |k: &Kiosk, key: &str| k.sim.player_options(object_id("mini", key));
+    let mut k = kiosk();
+    assert_eq!(options(&k, "kiosk_counter_1")[0].blocked, None);
+    let closed = options(&k, SHELF);
+    assert!(!closed.is_empty());
+    for option in &closed {
+        assert_eq!(option.blocked, Some(InteractionError::RoomInaccessible));
+    }
+    k.sim.run_until(SimTime::at(5, 8, 1), true);
+    let open = options(&k, SHELF);
+    let shut =
+        |o: &crate::player::PlayerOption| o.blocked == Some(InteractionError::RoomInaccessible);
+    assert!(!open.iter().any(shut), "{open:?}");
 }
 
 /// Umsehen im Raum beendet nichts.
