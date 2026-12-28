@@ -2,8 +2,8 @@
 //! Kamera.
 //!
 //! `O` schaltet ihn um, in beiden Ansichten. Zu Fuß schaltet auch ein neuer Druck auf W, A,
-//! S oder D aus und geht auf 1×, `F` schaltet aus und bricht ab. In der Pause geht nichts
-//! davon, denn der Takt sendet dann nichts.
+//! S oder D aus und geht auf 1×, `F` schaltet aus, bricht ab und geht auch auf 1×. In der
+//! Pause geht nichts davon, denn der Takt sendet dann nichts.
 //!
 //! **Wer den Läufer bewegt**
 //!
@@ -174,7 +174,7 @@ fn keys(
     }
     clock.acts.push(Intent::SetAutopilot(false));
     note.show(OFF.to_owned(), NOTE_SECONDS);
-    if goes {
+    if goes || aborts {
         clock.request = Some(TimeScale::X1);
     }
     if aborts {

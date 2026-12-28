@@ -5,6 +5,7 @@
 
 use crate::determinism::StateHasher;
 use crate::player::Mailbox;
+use crate::player::lapse::LapseInput;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
@@ -181,6 +182,7 @@ fn wants_autopilot(before: bool, intent: &Intent) -> bool {
         Intent::ReportDefect { .. }
         | Intent::MarkMessagesRead { .. }
         | Intent::SetFocus { .. }
+        | Intent::SetLapse(_)
         | Intent::SetTimeScale(_) => before,
     }
 }
@@ -191,12 +193,14 @@ pub fn apply_intents(
     mut queue: ResMut<IntentQueue>,
     mut inputs: ResMut<SimInputs>,
     mut mailbox: ResMut<Mailbox>,
+    mut lapse: LapseInput,
 ) {
     let due = queue.drain_until(clock.now);
     if due.is_empty() {
         return;
     }
     for intent in due {
+        lapse.apply(&intent, clock.now, &mailbox);
         inputs.autopilot = wants_autopilot(inputs.autopilot, &intent);
         match intent {
             Intent::PlayerPose {
@@ -237,7 +241,7 @@ pub fn apply_intents(
                     .push(PlayerCommand::ReportDefect { object });
             }
             // Oben erledigt.
-            Intent::SetAutopilot(_) => {}
+            Intent::SetLapse(_) | Intent::SetAutopilot(_) => {}
         }
     }
     inputs.last_intent_tick = Some(clock.now);

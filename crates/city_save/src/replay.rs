@@ -13,6 +13,7 @@
 //! {"tick":180950,"complete":{"quality":850,"elapsed":1200}}
 //! {"tick":180960,"read":5}
 //! {"tick":180970,"report":17}
+//! {"tick":180975,"lapse":{"until":230400}}
 //! {"tick":180980,"autopilot":true}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
@@ -24,6 +25,8 @@
 //! - Die Qualität (`complete`) steht in ganzen Promille, die Dauer in Ticks.
 //! - `read` nennt die letzte gelesene Nachricht im Postfach.
 //! - `report` nennt das Objekt, dessen Mangel der Spieler meldet.
+//! - `lapse` beginnt den Zeitraffer: `until` nennt den Tick des Ziels, `{}` heißt ohne
+//!   Ziel. `{"off":true}` beendet ihn. Dass er von selbst endete, steht nicht im Protokoll.
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
@@ -38,7 +41,7 @@
 
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale};
+use city_core::{Intent, IntentValueError, LapseGoal, ObjectId, SimTime, TimeScale};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
@@ -164,6 +167,9 @@ struct RawLine {
     autopilot: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    lapse: Option<RawLapse>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -180,6 +186,19 @@ struct RawChoose {
 struct RawComplete {
     quality: u16,
     elapsed: u64,
+}
+
+/// Beginn mit oder ohne Ziel oder, mit `off`, das Ende des Zeitraffers.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLapse {
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<SimTime>,
+    /// Immer `true`; `false` ist ein Fehler.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    off: Option<bool>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -248,6 +267,12 @@ impl RawLine {
             }
             Intent::MarkMessagesRead { up_to } => raw.read = Some(up_to),
             Intent::ReportDefect { object } => raw.report = Some(object),
+            Intent::SetLapse(goal) => {
+                raw.lapse = Some(RawLapse {
+                    until: goal.and_then(|g| g.until),
+                    off: goal.is_none().then_some(true),
+                });
+            }
             Intent::SetAutopilot(on) => raw.autopilot = Some(on),
         }
         Ok(raw)
@@ -286,10 +311,24 @@ impl RawLine {
         };
         let read = self.read.map(|up_to| Intent::MarkMessagesRead { up_to });
         let report = self.report.map(|object| Intent::ReportDefect { object });
+        let lapse = match self.lapse {
+            None => None,
+            Some(RawLapse { until, off: None }) => Some(Some(LapseGoal { until })),
+            Some(RawLapse {
+                until: None,
+                off: Some(true),
+            }) => Some(None),
+            Some(_) => {
+                return Err(ReplayLineError::Syntax(
+                    "`off` ist immer `true` und steht allein".into(),
+                ));
+            }
+        };
+        let lapse = lapse.map(Intent::SetLapse);
         let autopilot = self.autopilot.map(Intent::SetAutopilot);
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
-            focus, scale, pose, choose, abort, complete, read, report, autopilot,
+            focus, scale, pose, choose, abort, complete, read, report, lapse, autopilot,
         ]
         .into_iter()
         .flatten()

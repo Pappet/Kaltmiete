@@ -122,7 +122,7 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 ### Ansicht (`city_view/src/autopilot.rs`)
 
 - **Umschalten:** `O` in beiden Ansichten. Zu Fuß schalten auch ein neuer Druck auf W, A, S oder D
-  (geht auf 1×) und `F` (bricht ab) aus. Pause und Fenster ohne Fokus: nichts.
+  und `F` (bricht ab) aus; beides geht auf 1×. Pause und Fenster ohne Fokus: nichts.
 - **Keine Pose:** `Clockwork` merkt sich den Wunsch. Beim Senden setzt es ihn selbst, danach liest
   es `SimWorld::autopilot()` nur nach gerechneten Ticks: In einem Bild ohne Tick liegt der Intent
   noch in der Schlange, der alte Wert schaltete ihn wieder aus. Vor `SetAutopilot` geht eine Pose
@@ -252,8 +252,8 @@ Ohne eigene Regel folgt außerdem:
   der Marker für den Mieter.
 - Was ein Task von Bewohnern in die Tasche legt, muss der Spieler von Hand loswerden. Das prüft
   `player_can_get_rid_of_what_the_autopilot_takes` am Content.
-- **Tempo:** Der Autopilot kennt keine Grenze, headless und in der Ansicht. Wie schnell der
-  Zeitraffer im Spiel sein darf (bis 20×), regelt #166.
+- **Tempo:** Der Autopilot selbst kennt keine Grenze. Wie schnell es im Spiel gehen darf, regelt
+  der Zeitraffer (Notiz 0059).
 - Über 1× zieht die Kamera dem Körper nach. Wer in diesem Augenblick ausschaltet, steht dort, wo er
   zu sehen ist. Ist das noch der vorige Raum, bricht eine eben begonnene Interaktion ab. Bei der
   Abnahme mit hohem Tempo darauf achten.

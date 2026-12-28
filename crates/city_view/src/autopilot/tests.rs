@@ -467,12 +467,12 @@ fn zeitraffer_und_pause() {
     assert!(!clock(&app).autopilot());
     tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::KeyO);
-    tap(&mut app, KeyCode::Digit4);
+    tap(&mut app, KeyCode::Digit3);
     let (mut queued, mut places) = (0, std::collections::BTreeSet::new());
     while now(&app) < SimTime::at(2, 0, 0) || queued == 0 {
         assert!(now(&app) < SimTime::at(8, 0, 0), "steht nie an");
         app.update();
-        assert_eq!(clock(&app).scale, TimeScale::X120);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
         assert!(clock(&app).autopilot());
         queued += u32::from(matches!(phase(&app), Some(PlayerPhase::Queued { .. })));
         places.insert(place(&app));
@@ -482,12 +482,19 @@ fn zeitraffer_und_pause() {
     // Ein Wunsch nach 1× wirkte erst im Bild danach.
     for _ in 0..5 {
         app.update();
-        assert_eq!(clock(&app).scale, TimeScale::X120);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
     }
     tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::KeyW);
     assert!(clock(&app).autopilot(), "Pause");
+    assert_eq!(clock(&app).scale, TimeScale::X20, "Pause");
     tap(&mut app, KeyCode::Space);
+    app.update();
+    let runs = app.world().resource::<Sim>().0.lapse().is_some();
+    assert!(
+        runs && clock(&app).scale == TimeScale::X20,
+        "nach der Pause"
+    );
     let jump = press(&mut app, KeyCode::KeyW);
     switched(&mut app, false);
     assert!(jump <= JUMP);

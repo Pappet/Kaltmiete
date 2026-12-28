@@ -33,6 +33,7 @@ use thiserror::Error;
 
 pub(crate) mod autopilot;
 mod interact;
+pub(crate) mod lapse;
 pub(crate) mod mailbox;
 mod shop;
 mod start;
@@ -40,6 +41,7 @@ mod view;
 pub(crate) use autopilot::by_hand;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
+pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use start::run_up_line;

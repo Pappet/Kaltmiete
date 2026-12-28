@@ -42,6 +42,31 @@ const REPEAT_EVERY: f32 = 0.1;
 /// Antwort auf eine Meldung in der Pause: Gesendet würde nichts.
 pub const PAUSED: &str = "Pause – erst mit der Leertaste weiter";
 
+/// Pfeil hoch und runter mit Wiederholung, solange sie gehalten sind.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Repeat {
+    /// So lange ist eine gehalten (Sekunden).
+    held: f32,
+}
+
+impl Repeat {
+    /// Schritte in diesem Bild: −1 für hoch, 1 für runter, sonst 0.
+    pub fn steps(&mut self, keys: &ButtonInput<KeyCode>, seconds: f32) -> isize {
+        let (up, down) = (KeyCode::ArrowUp, KeyCode::ArrowDown);
+        let way = isize::from(keys.pressed(down)) - isize::from(keys.pressed(up));
+        if way == 0 || keys.any_just_pressed([up, down]) {
+            self.held = 0.0;
+            return way;
+        }
+        self.held += seconds;
+        if self.held < REPEAT_AFTER {
+            return 0;
+        }
+        self.held -= REPEAT_EVERY;
+        way
+    }
+}
+
 /// Stand des Postfachs in der Ansicht, nie gespeichert.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Post {
@@ -56,8 +81,7 @@ pub struct Post {
     sent: Option<u64>,
     /// Meldungen, deren Tick noch aussteht.
     reporting: Vec<ObjectId>,
-    /// So lange ist eine Pfeiltaste gehalten (Sekunden).
-    held: f32,
+    repeat: Repeat,
 }
 
 impl Post {
@@ -101,7 +125,7 @@ impl Post {
             false => defects.len(),
         });
         self.choose(&mail.entries(), row);
-        (self.open, self.held) = (true, 0.0);
+        (self.open, self.repeat) = (true, Repeat::default());
     }
 
     /// Schließt; alles darin gilt als gelesen.
@@ -122,22 +146,6 @@ impl Post {
         let kept = entries.iter().position(|e| Some(*e) == self.pick);
         let last = entries.len().saturating_sub(1);
         self.choose(&entries, kept.unwrap_or(self.row.min(last)));
-    }
-
-    /// Zeilen, um die in diesem Bild weiterzublättern ist: −1, 0 oder 1.
-    fn steps(&mut self, keys: &ButtonInput<KeyCode>, seconds: f32) -> isize {
-        let (up, down) = (KeyCode::ArrowUp, KeyCode::ArrowDown);
-        let way = isize::from(keys.pressed(down)) - isize::from(keys.pressed(up));
-        if way == 0 || keys.any_just_pressed([up, down]) {
-            self.held = 0.0;
-            return way;
-        }
-        self.held += seconds;
-        if self.held < REPEAT_AFTER {
-            return 0;
-        }
-        self.held -= REPEAT_EVERY;
-        way
     }
 }
 
@@ -194,7 +202,7 @@ impl Plugin for PostPlugin {
 }
 
 /// `P`, Pfeil hoch und runter, Eingabe.
-fn keys(
+pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     time: Res<Time<Real>>,
@@ -215,7 +223,7 @@ fn keys(
     if !post.open {
         return;
     }
-    let step = post.steps(&keys, time.delta_secs());
+    let step = post.repeat.steps(&keys, time.delta_secs());
     let mail = post.mail(&sim.0);
     if step != 0 {
         let entries = mail.entries();

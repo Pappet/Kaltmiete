@@ -55,6 +55,9 @@ mod hud;
 mod inspect;
 mod intent_log;
 mod keys;
+mod lapse;
+mod lapse_hud;
+mod lapse_text;
 mod light;
 mod locks;
 mod measure;
@@ -88,7 +91,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
-use city_core::{Intent, SimTime};
+use city_core::{Intent, LapseGoal, SimTime};
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
@@ -327,6 +330,11 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         }
         ActSpec::Post(true) => (None, Deed::OpenPost),
         ActSpec::Post(false) => (None, Deed::ClosePost),
+        ActSpec::Rest => (None, Deed::OpenRest),
+        ActSpec::Lapse(until) => {
+            let goal = Some(LapseGoal { until: *until });
+            (None, Deed::Send(Intent::SetLapse(goal)))
+        }
     };
     Act {
         line: line.line,
@@ -684,6 +692,8 @@ fn main() -> ExitCode {
         );
     }
     if plays {
+        app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
+            .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
         app.add_plugins(autopilot::AutopilotPlugin)
             .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
     }

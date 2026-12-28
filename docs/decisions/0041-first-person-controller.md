@@ -146,7 +146,9 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   fällt nach der Rückkehr weiter.
 - **Schneller als 1×** steht der Spieler. Ein neuer Druck auf W, A, S oder D geht
   auf 1× zurück, **Umsehen nicht** (Auslegung von „endet bei jeder
-  Spielereingabe“ im Projektplan). Pause beendet nur die Leertaste.
+  Spielereingabe“ im Projektplan). Pause beendet nur die Leertaste. Mit Spieler beendet
+  Gehen damit auch Warten und Schlafen im Zeitraffer, selbst während einer Interaktion;
+  Umsehen weiterhin nicht (Notiz 0059).
 - Sichtfeld fest **85° waagerecht bei 16:9** (54,5° senkrecht). Der Projektplan
   will 80–90° einstellbar; das kommt mit einem Einstellungsmenü.
 - Ohne Fokus ist der Zeiger frei und die Eingabe null.

@@ -1,5 +1,5 @@
-//! Abschnitt „Spieler“ des Balancing-Profils: Startausstattung (Notiz 0050) und
-//! Größe des Postfachs.
+//! Abschnitt „Spieler“ des Balancing-Profils: Startausstattung (Notiz 0050), Größe des
+//! Postfachs und Grenzen des Zeitraffers (Notiz 0059).
 
 use super::{MAX_START_BALANCE, check_range};
 use crate::player_start::StartDunning;
@@ -8,7 +8,7 @@ use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Womit der Spieler beginnt und was sein Postfach fasst. Der Standard im Code ist der
+/// Womit der Spieler beginnt, was sein Postfach fasst und wann sein Zeitraffer endet. Der Standard im Code ist der
 /// ausgelieferte Wert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -19,6 +19,14 @@ pub struct PlayerBalance {
     pub pantry: u32,
     /// Höchstzahl der Nachrichten im Postfach; eine neue verdrängt eine alte.
     pub mailbox_limit: u32,
+    /// Dringlichkeit in Promille, ab der ein Bedürfnis kritisch ist und den Zeitraffer
+    /// beendet.
+    pub critical_urgency_milli: u32,
+    /// Vorgeschlagene Weckzeit ohne Schicht, in Minuten nach Mitternacht.
+    pub wake_minute: u32,
+    /// So viele Spielminuten vor Schichtbeginn endet der Zeitraffer, bei weitem Weg
+    /// früher.
+    pub shift_lead_minutes: u32,
 }
 
 impl Default for PlayerBalance {
@@ -27,6 +35,9 @@ impl Default for PlayerBalance {
             balance: Money::from_euros(250),
             pantry: 3,
             mailbox_limit: 50,
+            critical_urgency_milli: 800,
+            wake_minute: 420,
+            shift_lead_minutes: 60,
         }
     }
 }
@@ -50,6 +61,21 @@ impl PlayerBalance {
             self.mailbox_limit,
             1,
             1_000,
+        );
+        check_range(
+            &mut out,
+            "player.critical_urgency_milli",
+            self.critical_urgency_milli,
+            1,
+            1_000,
+        );
+        check_range(&mut out, "player.wake_minute", self.wake_minute, 0, 1_439);
+        check_range(
+            &mut out,
+            "player.shift_lead_minutes",
+            self.shift_lead_minutes,
+            0,
+            720,
         );
         out
     }

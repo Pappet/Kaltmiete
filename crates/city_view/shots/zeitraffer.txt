@@ -1,0 +1,51 @@
+# Aufnahmeserie „Zeitraffer“ (#166, Notiz 0059): warten, schlafen und warum es endet.
+#
+# Mini-Viertel, Seed 1, Szenario daneben. Aufruf aus dem Workspace (Lavapipe, ohne Fenster),
+# in doppelter Dichte 2560 × 1440 Pixel; dauert einige Minuten:
+#   city_view --headless --scenario crates/city_view/shots/zeitraffer.ron \
+#     --shots crates/city_view/shots/zeitraffer.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist:
+# - rechts oben der Kasten mit Ziel und Tasten: 01 „Warten“, 03 „Schlafen“ mit Wecker;
+# - unter dem Kompass, was läuft (02, 04) und warum es endete (05, 06);
+# - 06: Grund und Einblendung stehen untereinander, ohne sich zu überdecken;
+# - links oben steht „Aufnahme“ statt des Tempos.
+# 01 zeigt den Vorschlag des Kastens (08:00), gewartet wird danach bis 09:00.
+#
+# Die Zeile ruhe öffnet den Kasten, warten beginnt den Zeitraffer (siehe shots.rs). Wann er
+# endet, steht im Log („Zeitraffer endet …“). Wer an Bedürfnissen oder Miete etwas ändert, stellt
+# die Zeiten danach nach.
+
+spieler
+licht tag
+
+wahl 1 07:02 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 1 07:10 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+ruhe 1 07:20
+1 07:20:10  fp:14.4,0,-6.5,85,-12               alle  zeitraffer_01_kasten_warten.png
+warten 1 07:21 1 09:00
+1 08:10     fp:14.4,0,-6.5,85,-12               alle  zeitraffer_02_warten.png
+
+# Satt, sauber und ohne Durst ins Bett, sonst weckt ihn ein Bedürfnis.
+wahl 1 22:00 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+wahl 1 22:02 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+wahl 1 22:40 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 1 22:43 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 1 22:46 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.wash_hands
+wahl 1 22:49 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.wash_hands
+wahl 1 22:52 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+ruhe 1 23:00:30
+1 23:01     fp:12.7,0,-9.1,0,-35                alle  zeitraffer_03_kasten_schlafen.png
+wahl 1 23:02 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+warten 1 23:02:10 2 07:00
+2 02:00     fp:12.7,0,-9.1,0,-35                alle  zeitraffer_04_schlafen.png
+2 07:00:30  fp:12.7,0,-9.1,0,-35                alle  zeitraffer_05_wecker.png
+
+wahl 8 22:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+wahl 9 06:30 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+wahl 9 06:40 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 9 06:43 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.wash_hands
+wahl 9 06:46 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
+wahl 9 06:48 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
+warten 9 07:30 offen
+9 08:00:30  fp:15.5,0,-8.5,-135,0               alle  zeitraffer_06_mahnung.png

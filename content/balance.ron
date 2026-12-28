@@ -322,6 +322,18 @@ Balance(
         // Höchstzahl der Nachrichten im Postfach (1 bis 1000). Darüber fällt die
         // älteste gelesene weg, ohne gelesene die älteste. Vorläufig, Frage an Peter.
         mailbox_limit: 50,
+        // Dringlichkeit in Promille (1 bis 1000), ab der ein Bedürfnis des Spielers
+        // kritisch ist: rote Anzeige und Ende des Zeitraffers (Notiz 0059). 800 heißt
+        // Hunger unter etwa 23, Durst 28, Energie 20, Blase 21, Hygiene bei 0.
+        // Vorläufig, Frage an Peter.
+        critical_urgency_milli: 800,
+        // Vorgeschlagene Weckzeit ohne Schicht, in Minuten nach Mitternacht
+        // (0 bis 1439). Vorläufig, Frage an Peter.
+        wake_minute: 420,  // 07:00
+        // So viele Spielminuten vor Schichtbeginn (0 bis 720) endet der Zeitraffer,
+        // bei weitem Weg früher. Wirkt, sobald der Spieler Schichten hat.
+        // Vorläufig, Frage an Peter.
+        shift_lead_minutes: 60,
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis

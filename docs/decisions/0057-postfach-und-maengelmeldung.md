@@ -232,8 +232,9 @@ stehen erst 93,82 €, abgerechnet werden 124,25 €.
     Mitte bleibt frei. Empfehlung: so lassen.
 17. **Entwicklerzeilen nur noch hinter `F7`, auch „Festhänger“ und auch in Bildern mit Spieler?**
     Vorläufig ja. Empfehlung: so lassen.
-18. **Einblendung sechs Sekunden, ohne den Zeitraffer zu beenden?** Vorläufig ja. Bei welchen Nachrichten
-    er endet, entscheidet #166. Empfehlung: so lassen.
+18. **Einblendung sechs Sekunden, ohne den Zeitraffer zu beenden?** Vorläufig ja, die Einblendung selbst
+    beendet nichts. Bei Mahnung, zweiter Mahnung, Kündigung, Räumung und Defekt endet er nach der Regel aus
+    Notiz 0059 (dort Frage 5), bei Miete, Sozialleistung und Reparatur nicht. Empfehlung: so lassen.
 19. **Soll das Postfach erklären, warum die Miete trotz Geld in der Kasse offen bleibt?** Vorläufig ja, mit
     einem Satz bei der offenen Miete und bei der Mahnung. Selbst zahlen geht erst mit dem Zahlen-Knopf
     (#171). Empfehlung: so lassen.

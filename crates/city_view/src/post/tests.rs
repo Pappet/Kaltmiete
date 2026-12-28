@@ -1,7 +1,7 @@
 //! Das Postfach mit den Tasten des Spiels, im Viertel mit Spieler und Physik.
 
 use super::*;
-use crate::act::tests::{MORNING, clock, note, playing, record_path, replayed, sim, town};
+use crate::act::tests::{MORNING, clock, note, pace, playing, record_path, replayed, sim, town};
 use crate::act_text;
 use crate::args::{Args, PlayerChoice};
 use crate::intent_log::LogEntry;
@@ -288,10 +288,10 @@ fn wahl_bleibt_beim_eintrag() {
 /// auch nach der Räumung.
 #[test]
 fn gelesen_beim_schliessen() {
-    for speed in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit5] {
+    for speed in [TimeScale::X1, TimeScale::X5, TimeScale::Headless] {
         let mut app = town(144.0, MORNING);
         fail(&mut app, RADIATOR);
-        tap(&mut app, speed);
+        pace(&mut app, speed);
         tap(&mut app, KeyCode::KeyP);
         after_a_tick(&mut app);
         for _ in 0..3 {
@@ -406,12 +406,11 @@ fn pause() {
 /// Über 1× meldet es genauso, und das Tempo bleibt.
 #[test]
 fn melden_im_zeitraffer() {
-    for speed in [KeyCode::Digit4, KeyCode::Digit5] {
+    for speed in [TimeScale::X20, TimeScale::X120, TimeScale::Headless] {
         let mut app = town(60.0, MORNING);
         let radiator = fail(&mut app, RADIATOR);
-        tap(&mut app, speed);
-        let scale = clock(&app).scale;
-        assert_ne!(scale, TimeScale::X1);
+        pace(&mut app, speed);
+        assert_eq!(clock(&app).scale, speed);
         tap(&mut app, KeyCode::KeyP);
         tap(&mut app, KeyCode::Enter);
         assert_eq!(wishes(&app), [report(radiator)]);
@@ -421,7 +420,7 @@ fn melden_im_zeitraffer() {
             "{}",
             note(&app)
         );
-        assert_eq!(clock(&app).scale, scale);
+        assert_eq!(clock(&app).scale, speed);
     }
 }
 
@@ -657,7 +656,7 @@ fn melden_und_lesen_nachspielen() {
     tap(&mut app, KeyCode::Space);
     frames(&mut app, 10);
     assert_eq!(unread(&app), 0);
-    tap(&mut app, KeyCode::Digit5);
+    pace(&mut app, TimeScale::Headless);
     for _ in 0..20_000 {
         if sim(&app).player_defects().is_empty() {
             break;
@@ -668,6 +667,7 @@ fn melden_und_lesen_nachspielen() {
     assert!(matches!(repaired.kind, MessageKind::Repair { .. }));
     assert_eq!(toast(&app).unwrap().1, ["Heizkörper ist repariert"]);
     tap(&mut app, KeyCode::Digit2);
+    assert_eq!(clock(&app).scale, TimeScale::X5);
     tap(&mut app, KeyCode::KeyP);
     tap(&mut app, KeyCode::KeyP);
     tap(&mut app, KeyCode::Digit1);
@@ -676,6 +676,7 @@ fn melden_und_lesen_nachspielen() {
     // Die Datei wächst abschnittsweise, von Hash zu Hash.
     tap(&mut app, KeyCode::Digit3);
     frames(&mut app, 300);
+    assert_eq!(clock(&app).scale, TimeScale::X20);
     let text = std::fs::read_to_string(&path).unwrap();
     let (report, _) = replayed(&mut app, &args, &path);
     assert_eq!(report.divergence, None);

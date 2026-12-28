@@ -196,6 +196,14 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     let second = member(sim, "b_flat_5", 1);
     start_round(sim, second);
     assert_eq!(sim.player_unread(), 1, "das Postfach ist nicht leer");
+    // Direkt gesetzt: Ein eigener Tick brächte `start_round` durcheinander.
+    sim.world_mut().resource_mut::<crate::player::Lapse>().0 = Some(crate::player::ActiveLapse {
+        since: SimTime::at(1, 0, 0),
+        until: Some(SimTime::at(3, 0, 0)),
+        next_message: 1,
+        critical: BTreeSet::from(["thirst".to_owned()]),
+        task: None,
+    });
     // Ohne eigenen Tick, damit alles andere bleibt, wie es ist.
     sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
     crate::player::autopilot::engage(sim.world_mut());
@@ -263,7 +271,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         BenefitStats,
         Contracts,
         Satisfaction,
-        Mailbox
+        Mailbox,
+        crate::player::Lapse
     );
     same!(
         Items,
@@ -2238,6 +2247,59 @@ fn state_without_mailbox_loads_it_empty() {
     assert_eq!(report, LoadReport::default());
     assert!(bytes(&loaded) == new);
     runs_on(&loaded, &registry);
+}
+
+/// Mitten im Zeitraffer gespeichert endet er im selben Tick aus demselben Grund, und
+/// ein Stand von vorher lädt ohne.
+#[test]
+fn lapse_survives_and_is_absent_in_old_states() {
+    let (registry, mut sim) = mini();
+    let player = spawn_player(&registry, &mut sim);
+    for need in registry.needs.keys() {
+        assert!(sim.set_need_for_test(player, need, 100.0));
+    }
+    let new = bytes(&sim);
+    let (mut old, found) = replace_bytes(&new, b"\xa5lapse\xc0", b"");
+    assert_eq!((found, old[0]), (1, 0xde), "Kopf mit 16-Bit-Länge");
+    old[2] -= 1;
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, _) = SimWorld::restore(state, &registry, None).unwrap();
+    assert!(bytes(&loaded) == new);
+
+    let choose = Intent::ChooseInteraction {
+        object: object_id("mini", "a_flat_2_bed"),
+        interaction: "bed.sleep".into(),
+    };
+    let until = Some(SimTime(50_001));
+    let goal = Intent::SetLapse(Some(city_core::LapseGoal { until }));
+    // Auch in der Warteschlange, und dort mit Namen statt Nummer.
+    sim.push_intent(SimTime(0), choose).unwrap();
+    sim.push_intent(SimTime(0), goal).unwrap();
+    let (_, named) = replace_bytes(&bytes(&sim), b"\xa8SetLapse\x81\xa5until\xcd\xc3\x51", b"");
+    assert_eq!(named, 1);
+    // Schon beim Beginn kritisch: Ginge das beim Laden verloren, hielte er sofort.
+    assert!(sim.set_need_for_test(player, "hunger", 10.0));
+    let mut loaded = reload(&sim, &registry);
+    for run in [&mut sim, &mut loaded] {
+        run.run_until(SimTime(20_000), true);
+    }
+    let lapse = sim.lapse().unwrap();
+    assert!(lapse.critical.contains("hunger") && lapse.task.is_some());
+    assert_eq!(sim.lapse(), loaded.lapse());
+    let mut again = reload(&loaded, &registry);
+    assert_eq!(again.lapse(), loaded.lapse());
+    for run in [&mut sim, &mut loaded, &mut again] {
+        let stop = run.run_until_halt(SimTime(60_000), true);
+        assert_eq!(
+            (stop, run.now()),
+            (crate::player::Stop::Halt, SimTime(50_001))
+        );
+    }
+    assert_eq!(sim.last_halt(), again.last_halt());
+    let hashes = [&mut sim, &mut loaded, &mut again].map(|s| s.state_hash());
+    assert_eq!(hashes, [hashes[0]; 3]);
+    // Mit dem Laden ist der Grund vergessen, er war nur für die Anzeige.
+    assert_eq!(reload(&again, &registry).last_halt(), None);
 }
 
 /// Eine geänderte Definition kostet weder den Handwerker einen Versuch noch

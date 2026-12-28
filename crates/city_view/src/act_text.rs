@@ -11,7 +11,7 @@ use city_sim::goods::GoodsError;
 use city_sim::player::{
     Carried, PlayerDefect, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask, ReportError,
 };
-use city_sim::{AbortReason, InteractionError};
+use city_sim::{AbortReason, InteractionError, SimWorld};
 
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
@@ -30,10 +30,9 @@ pub const PURSE_CHARS: usize = 32;
 pub const OFFER_CHARS: [usize; 2] = [63, 77];
 /// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
 pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
-/// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp und kritisch.
-/// Die Kurve treibt auch die Bewohner.
+/// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp. Die Kurve treibt
+/// auch die Bewohner. Wann es kritisch ist, sagt [`SimWorld::need_is_critical`].
 const LOW_FROM: f32 = 0.5;
-const CRITICAL_FROM: f32 = 0.8;
 /// So breit ist die Füllung eines knappen Balkens mindestens (Prozent), sonst sähe man das
 /// Gelb nicht mehr, bevor es rot wird. Das betrifft Hygiene, die erst bei null kritisch ist.
 const LOW_FILL: u8 = 6;
@@ -82,15 +81,20 @@ pub fn span((min, max): (u64, u64)) -> String {
 
 /// Spielzeit bis zum Ende: „noch 40 s“, „noch 12 min“, „noch 7 h 20 min“.
 pub fn rest(ticks: u64) -> String {
+    format!("noch {}", length(ticks))
+}
+
+/// Dasselbe ohne „noch“.
+pub fn length(ticks: u64) -> String {
     let s = seconds(ticks);
     if s < MINUTE {
-        return format!("noch {s} s");
+        return format!("{s} s");
     }
     let min = s.div_ceil(MINUTE);
     match (min / 60, min % 60) {
-        (0, min) => format!("noch {min} min"),
-        (h, 0) => format!("noch {h} h"),
-        (h, min) => format!("noch {h} h {min} min"),
+        (0, min) => format!("{min} min"),
+        (h, 0) => format!("{h} h"),
+        (h, min) => format!("{h} h {min} min"),
     }
 }
 
@@ -449,11 +453,10 @@ impl NeedRow {
     }
 }
 
-fn need_level(def: &NeedDef, value: f32) -> NeedLevel {
-    let urgency = def.urgency_at(value);
-    if urgency >= CRITICAL_FROM {
+fn need_level(sim: &SimWorld, def: &NeedDef, value: f32) -> NeedLevel {
+    if sim.need_is_critical(&def.id, value) {
         NeedLevel::Critical
-    } else if urgency >= LOW_FROM {
+    } else if def.urgency_at(value) >= LOW_FROM {
         NeedLevel::Low
     } else {
         NeedLevel::Fine
@@ -461,13 +464,13 @@ fn need_level(def: &NeedDef, value: f32) -> NeedLevel {
 }
 
 /// Die Bedürfnisse aus [`NEEDS`], voll heißt gut.
-pub fn need_rows(needs: &Needs, registry: &Registry) -> Vec<NeedRow> {
+pub fn need_rows(needs: &Needs, sim: &SimWorld, registry: &Registry) -> Vec<NeedRow> {
     let rows = NEEDS.into_iter().filter_map(|id| {
         let (def, value) = (registry.needs.get(id)?, *needs.values.get(id)?);
         Some(NeedRow {
             name: def.name.clone(),
             percent: value.clamp(0.0, 100.0) as u8,
-            level: need_level(def, value),
+            level: need_level(sim, def, value),
         })
     });
     rows.collect()

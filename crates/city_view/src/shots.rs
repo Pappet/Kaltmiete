@@ -44,6 +44,10 @@
 //! melden 1 07:06 a_flat_2_radiator
 //! postfach 1 07:07 auf
 //! postfach 1 07:09 zu
+//! ruhe 1 07:10
+//! # warten Tag Uhrzeit Zieltag Zielzeit
+//! warten 1 07:11 1 09:00
+//! warten 1 09:01 offen
 //! ```
 //!
 //! Der Ort einer `wahl` ist der Fuß, wie bei `fp:`. Pose und Wahl gehen als Intents an die
@@ -51,11 +55,18 @@
 //! Mangel seiner Wohnung. Das Postfach bleibt offen, bis `postfach … zu` kommt; dann gilt alles
 //! darin als gelesen. Die Antwort auf `melden` und die Einblendung bei neuer Post stehen im
 //! Bild, solange sie bei 1× stünden (eine und anderthalb Minuten Spielzeit
-//! danach); andere Meldungen fehlen. Weil die
-//! Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen Tick
-//! vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen Raum
-//! steht als eben noch, bricht ab, was er tat, und nach 900 Ticks ohne neue Pose verfällt
-//! sein Platz in der Schlange.
+//! danach); andere Meldungen fehlen.
+//!
+//! `warten` beginnt den Zeitraffer, bis zum Ziel oder mit `offen`, bis etwas geschieht; wer
+//! schläft, stellt damit den Wecker. Das Bild zeigt, dass er läuft, oder bis anderthalb Minuten
+//! Spielzeit nach dem Ende den Grund. Die Serie rechnet über das Ende hinweg, jedes steht im
+//! Log. `ruhe` öffnet den Kasten dazu: „Weiterschlafen“ im Schlaf, „Schlafen“, wenn im Bild
+//! ein Bett gewählt ist, sonst „Warten“. Er steht bis zur nächsten Handlung.
+//!
+//! Weil die Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen
+//! Tick vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen
+//! Raum steht als eben noch, bricht ab, was er tat, und nach 900 Ticks ohne neue Pose
+//! verfällt sein Platz in der Schlange.
 //!
 //! Alle Zeilen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
 //! Die Simulation spult headless mit `run_until(…, true)` bis zum Zeitpunkt
@@ -94,7 +105,7 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl`, `abbruch`, `melden` oder `postfach`.
+/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `ruhe` oder `warten`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -118,6 +129,10 @@ pub enum ActSpec {
     },
     /// Öffnet (`true`) oder schließt das Postfach.
     Post(bool),
+    /// Öffnet den Kasten zum Warten und Schlafen.
+    Rest,
+    /// Beginnt den Zeitraffer, mit Ziel oder ohne.
+    Lapse(Option<SimTime>),
 }
 
 /// Bild oder Handlung, solange die Zeilen noch in einer Liste stehen.
@@ -186,6 +201,17 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             Ok((parse_time(day, clock)?, ActSpec::Post(*way == "auf")))
         }
         ["postfach", ..] => Err("erwartet `postfach Tag Uhrzeit auf|zu`".into()),
+        ["ruhe", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Rest)),
+        ["ruhe", ..] => Err("erwartet `ruhe Tag Uhrzeit`".into()),
+        ["warten", day, clock, "offen"] => Ok((parse_time(day, clock)?, ActSpec::Lapse(None))),
+        ["warten", day, clock, to_day, to_clock] => {
+            let (at, until) = (parse_time(day, clock)?, parse_time(to_day, to_clock)?);
+            if until <= at {
+                return Err("das Ziel liegt nicht nach dem Beginn".into());
+            }
+            Ok((at, ActSpec::Lapse(Some(until))))
+        }
+        ["warten", ..] => Err("erwartet `warten Tag Uhrzeit Zieltag Zielzeit|offen`".into()),
         _ => Err("erwartet `wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion`".into()),
     }
 }
@@ -266,7 +292,10 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
             player = true;
             continue;
         }
-        if matches!(cols[0], "wahl" | "abbruch" | "melden" | "postfach") {
+        if matches!(
+            cols[0],
+            "wahl" | "abbruch" | "melden" | "postfach" | "ruhe" | "warten"
+        ) {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
             }
@@ -465,6 +494,29 @@ postfach 1 07:04 zu
     }
 
     #[test]
+    fn ruhe_und_warten() {
+        let text = "\
+spieler
+ruhe 1 22:59
+warten 1 23:00 2 07:00
+warten 2 07:01 offen
+2 07:05 uebersicht alle a.png
+";
+        let series = parse(text, Path::new("")).unwrap();
+        let acts = series.shots[0].acts.iter();
+        let acts: Vec<_> = acts.map(|a| (a.at, a.what.clone())).collect();
+        let until = SimTime::at(1, 7, 0);
+        assert_eq!(
+            acts,
+            [
+                (SimTime::at(0, 22, 59), ActSpec::Rest),
+                (SimTime::at(0, 23, 0), ActSpec::Lapse(Some(until))),
+                (SimTime::at(1, 7, 1), ActSpec::Lapse(None)),
+            ]
+        );
+    }
+
+    #[test]
     fn handlungen_mit_fehlern() {
         let shot = "1 08:00 uebersicht alle z.png";
         let bad = [
@@ -503,6 +555,18 @@ postfach 1 07:04 zu
                 "spieler\npostfach 1 07:00 offen",
                 "Zeile 2: erwartet `postfach",
             ),
+            ("ruhe 1 07:00", "Zeile 1: `ruhe` braucht vorher `spieler`"),
+            (
+                "warten 1 07:00 offen",
+                "Zeile 1: `warten` braucht vorher `spieler`",
+            ),
+            ("spieler\nruhe 1 07:00 auf", "Zeile 2: erwartet `ruhe"),
+            ("spieler\nwarten 1 07:00", "Zeile 2: erwartet `warten"),
+            ("spieler\nwarten 1 07:00 08:00", "Zeile 2: erwartet `warten"),
+            (
+                "spieler\nwarten 1 07:00 1 07:00",
+                "Zeile 2: das Ziel liegt nicht nach dem Beginn",
+            ),
             (
                 "spieler\nabbruch 1 09:00",
                 "Zeile 2: danach kommt kein Bild",
@@ -534,8 +598,8 @@ postfach 1 07:04 zu
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese drei haben einen Spieler. Das
-    /// Szenario daneben ist gültig und beginnt mit ihm und einem Defekt.
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese vier haben einen Spieler. Die
+    /// Szenarien daneben sind gültig und beginnen mit ihm, eines mit einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
@@ -549,16 +613,19 @@ postfach 1 07:04 zu
             }
         }
         players.sort();
-        assert_eq!(players, ["anzeige", "autopilot", "spieler"]);
-        let args = Args {
-            scenario: Some(dir.join("anzeige.ron")),
-            player: PlayerChoice::Game,
-            ..Args::default()
-        };
-        let (_, sim, _) = crate::load(&args, SimTime::ZERO).unwrap();
-        let defects = sim.player_defects();
-        assert_eq!(defects.len(), 1);
-        assert_eq!(defects[0].type_id, "radiator");
+        assert_eq!(players, ["anzeige", "autopilot", "spieler", "zeitraffer"]);
+        for (name, broken) in [("anzeige", vec!["radiator"]), ("zeitraffer", vec![])] {
+            let args = Args {
+                scenario: Some(dir.join(format!("{name}.ron"))),
+                player: PlayerChoice::Game,
+                ..Args::default()
+            };
+            let (_, sim, _) = crate::load(&args, SimTime::ZERO).unwrap();
+            assert!(sim.player().is_some(), "{name}");
+            let defects = sim.player_defects();
+            let types: Vec<_> = defects.iter().map(|d| d.type_id.as_str()).collect();
+            assert_eq!(types, broken, "{name}");
+        }
     }
 
     #[test]

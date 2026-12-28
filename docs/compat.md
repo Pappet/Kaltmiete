@@ -174,8 +174,8 @@ das Zeigen am Touchpad gut genug geht.
 | Platz | Inhalt |
 | --- | --- |
 | oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt, mit Spieler sein Stand (siehe „Handeln“) |
-| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer und mit Spieler sechs Sekunden lang neue Post |
-| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu; mit Spieler das Postfach (`P`), solange es offen ist statt der Werte |
+| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer und mit Spieler sechs Sekunden lang, warum der Zeitraffer endete, und neue Post |
+| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu; mit Spieler das Postfach (`P`) oder der Kasten zum Warten und Schlafen, solange einer offen ist statt der Werte |
 | unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
 
@@ -269,20 +269,28 @@ melden 1 07:10:40 a_flat_2_radiator
 1 07:11 fp:18.5,0,-7,-166,-35 alle danach.png
 postfach 1 07:12 zu
 1 07:13 fp:18.5,0,-7,-166,-35 alle zu.png
+ruhe 1 07:14
+1 07:14:10 fp:18.5,0,-7,-166,-35 alle kasten.png
+warten 1 07:15 1 07:45
+1 07:45:30 fp:18.5,0,-7,-166,-35 alle grund.png
 ```
 
 `wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
-und Uhrzeit. `melden` meldet einen Mangel seiner Wohnung (im Beispiel muss der Heizkörper also
-kaputt sein), `postfach` öffnet das Postfach oder schließt es und markiert dabei alles als
-gelesen. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet sie nicht, endet die
-Serie mit Exit-Code 3, der Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen
-mindestens eine Sekunde Abstand, und nach der letzten Handlung muss noch ein Bild kommen.
-`lod0` geht nicht zusammen mit `spieler`. Die Antwort auf `melden` steht in Bildern bis eine
-Minute Spielzeit danach, die Einblendung bei neuer Post bis anderthalb Minuten, so lange wie
-bei 1×. Andere Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
-Beobachter ohne Fadenkreuz und Postfach, Kasse und Bedürfnisse stehen weiter unter der Uhr.
-Wie im Spiel sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz
-vergleichen. Der Morgen des Spielers in neun Bildern:
+und Uhrzeit. `melden` meldet einen Mangel seiner Wohnung (im Beispiel muss der Heizkörper
+also kaputt sein), `postfach` öffnet das Postfach oder schließt es und markiert dabei
+alles als gelesen. `ruhe` öffnet den Kasten zum Warten oder, mit einem Bett im Bild, zum
+Schlafen; er steht bis zur nächsten Handlung. `warten` beginnt den Zeitraffer bis zum
+genannten Ziel oder mit `offen` ohne eines, im Schlaf stellt es den Wecker. Warum er
+endete, steht in Bildern bis anderthalb Minuten Spielzeit danach und im Log. Für beide
+muss das Postfach zu sein. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet
+sie nicht, endet die Serie mit Exit-Code 3, der Zeile und dem Grund. Handlungen und
+`fp:`-Bilder brauchen mindestens eine Sekunde Abstand, und nach der letzten Handlung muss
+noch ein Bild kommen. `lod0` geht nicht zusammen mit `spieler`. Die Antwort auf `melden`
+steht in Bildern bis eine Minute Spielzeit danach, die Einblendung bei neuer Post bis
+anderthalb Minuten, so lange wie bei 1×. Andere Meldungen („Fertig: …“) erscheinen nicht.
+Bilder ohne `fp:` zeigen den Beobachter ohne Fadenkreuz und Postfach, Kasse und
+Bedürfnisse stehen weiter unter der Uhr. Wie im Spiel sind Bewohner nah am Spieler in LOD
+0; solche Bilder nur mit Toleranz vergleichen. Der Morgen des Spielers in neun Bildern:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
@@ -306,6 +314,15 @@ Spieltage, mit eigenem Szenario; in Lavapipe rund sieben Minuten):
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --scenario crates/city_view/shots/anzeige.ron \
   --shots crates/city_view/shots/anzeige.txt --dichte 2 --out bilder/
+```
+
+Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
+Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/zeitraffer.ron \
+  --shots crates/city_view/shots/zeitraffer.txt --dichte 2 --out bilder/
 ```
 
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
@@ -342,11 +359,13 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
-| O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D (geht auf 1×) und `F` (bricht ab) |
-| 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
+| R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
+| 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
+| Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
@@ -387,8 +406,9 @@ beginnt sie, `F` bricht ab.
 - Was nur Personal darf, steht nicht da.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
-Bewohner ohne Arbeit, bei jedem Zeitfaktor (die Grenze im Spiel regelt #166). In der Pause schaltet
-nichts um.
+Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
+dann nur bei dringender Post, einem Defekt und am Ziel an (später auch vor der Schicht), nicht
+bei einem Bedürfnis oder am Ende einer Tätigkeit. In der Pause schaltet nichts um.
 
 - Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
   ihm, umsehen bleibt frei. Wählen geht nicht. `Tab` schaltet nichts um; im Beobachter steht er
@@ -400,6 +420,23 @@ nichts um.
   austrinken“). Ohne Getränk steht das nicht im Angebot.
 - Mit einem Szenario beginnt er im Autopilot, wenn dort `player: Some((autopilot: true))` steht:
   `cargo run --release -p city_view -- --scenario scenarios/autopilot_8_tage.ron`.
+
+**Zeitraffer** (nur im Spiel, zu Fuß, Notiz 0059): `R` öffnet den Kasten „Warten“, `E` am Bett
+den Kasten „Schlafen“ mit Wecker.
+
+- Pfeil hoch und runter stellen das Ziel um eine halbe Stunde. Eingabe beginnt, Warten mit 20×,
+  Schlafen mit 120×; am Bett auch ein zweites `E`. `R` schließt den Kasten, Postfach und Kasten schließen
+  einander.
+- `2` und `3` warten mit 5× und 20×: bis zum Ziel des offenen Kastens, sonst, bis etwas geschieht. Läuft er
+  schon, wechseln sie nur das Tempo. `4` gibt es nur im Schlaf und am Kasten „Schlafen“.
+- Er endet am Ziel oder wenn dich etwas betrifft: Mahnung, Kündigung, Räumung, ein Defekt in der Wohnung, ein
+  Bedürfnis wird rot, eine Tätigkeit ist fertig, später auch vor der Schicht. Was beim Beginn schon rot war,
+  zählt nicht. Warum er endete, steht sechs Sekunden unter dem Kompass, nach einer Tätigkeit nur
+  „Fertig: …“ in der Bildmitte.
+- `1` und ein neuer Druck auf W A S D gehen auf 1× und beenden ihn, `Tab` beendet ihn ohne das Tempo zu ändern. Wer
+  schläft, bleibt dabei liegen: `R` öffnet „Weiterschlafen“, `F` steht auf. Umsehen beendet nichts.
+- Nach einem Halt schlägt `R` das Ziel oder den Wecker von vorher wieder vor.
+- In der Pause beginnt nichts.
 
 **Postfach** (nur im Spiel, zu Fuß): `P` öffnet es rechts. Es zeigt die nächste Miete und
 den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und

@@ -17,9 +17,11 @@
 //!   Abbruch und Mängelmeldung über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen
 //!   Augen steht der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz,
 //!   Angebot und Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der
-//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild nach der Spielzeit:
-//!   die Antwort auf eine Mängelmeldung ([`Note::still`]) und die Einblendung bei neuer Post
-//!   ([`Toast::still`]). Andere Meldungen gibt es in Bildern nicht.
+//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild
+//!   nach der Spielzeit: die Antwort auf eine Mängelmeldung ([`Note::still`]), die
+//!   Einblendung bei neuer Post ([`Toast::still`]) und der Grund, aus dem ein Zeitraffer
+//!   endete ([`Resting::still`]). Andere Meldungen gibt es in Bildern nicht. Ein Tempo
+//!   sendet der Ablauf nie, für die Haltgründe zählt es nicht.
 //! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
@@ -49,7 +51,7 @@ use bevy::{
     },
 };
 use city_core::{AgentId, Intent, SimTime};
-use city_sim::player::PlayerEventKind;
+use city_sim::player::{PlayerEventKind, Stop};
 use city_sim::{NavStats, SimWorld};
 
 use crate::act::Note;
@@ -59,6 +61,7 @@ use crate::camera::{CamPoint, FlyCam, Follow};
 use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::intent_log::ViewPose;
+use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::shots::FloorSpec;
@@ -137,6 +140,8 @@ pub enum Deed {
     OpenPost,
     /// Markiert alles bis zur neuesten Nachricht als gelesen.
     ClosePost,
+    /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
+    OpenRest,
 }
 
 /// Anzeige des Spielers, die eine Aufnahme selbst stellt. Ohne ihn fehlt alles außer dem
@@ -147,11 +152,25 @@ struct Hud<'w> {
     note: Option<ResMut<'w, Note>>,
     post: Option<ResMut<'w, Post>>,
     toast: Option<ResMut<'w, Toast>>,
+    rest: Option<ResMut<'w, Resting>>,
 }
 
 impl Hud<'_> {
-    /// Meldung und Einblendung zum Zeitpunkt des Bilds, von außen keine.
-    fn set(&mut self, sim: &SimWorld, eyes: bool) {
+    /// Rechnet bis `to` und merkt sich unterwegs jedes Ende eines Zeitraffers.
+    fn run(&mut self, sim: &mut SimWorld, clock: &Clockwork, to: SimTime) {
+        while sim.run_until_halt(to, true) == Stop::Halt {
+            if let Some(halt) = sim.last_halt() {
+                let at = city_scene::clock_text_seconds(halt.at);
+                info!("Zeitraffer endet {at}: {:?}", halt.reason);
+            }
+            if let Some(rest) = &mut self.rest {
+                rest.note_halt(sim, clock, &self.content.registry);
+            }
+        }
+    }
+
+    /// Meldung, Einblendung und Zeitraffer zum Zeitpunkt des Bilds, von außen keine.
+    fn set(&mut self, sim: &SimWorld, clock: &Clockwork, eyes: bool) {
         let registry = &self.content.registry;
         if let Some(note) = &mut self.note {
             **note = Note::default();
@@ -164,6 +183,9 @@ impl Hud<'_> {
             if eyes {
                 toast.still(sim, post, registry);
             }
+        }
+        if let Some(rest) = &mut self.rest {
+            rest.still(sim, clock, eyes);
         }
     }
 }
@@ -253,8 +275,17 @@ pub fn view_pose(eyes: &CamPoint) -> ViewPose {
 fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Result<(), String> {
     let fail = |why: String| format!("Zeile {}: {why}", act.line);
     let sim = &mut sim.0;
-    sim.run_until(act.at, true);
+    hud.run(sim, clock, act.at);
+    // Der Kasten steht bis zur nächsten Handlung.
+    if let Some(rest) = &mut hud.rest {
+        rest.posed = act.what == Deed::OpenRest;
+    }
     let wish = match (&act.what, &mut hud.post) {
+        // Beide Kästen liegen am selben Platz.
+        (Deed::OpenRest, Some(post)) if post.open => {
+            return Err(fail("vorher `postfach … zu`".into()));
+        }
+        (Deed::OpenRest, _) => return Ok(()),
         (Deed::Send(intent), _) => intent.clone(),
         (Deed::OpenPost | Deed::ClosePost, None) => return Err(fail("ohne Postfach".into())),
         (Deed::OpenPost, Some(post)) => {
@@ -277,7 +308,7 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
             .send(sim, act.at, intent)
             .map_err(|e| fail(format!("nicht gesendet: {e}")))?;
     }
-    sim.run_until(act.at + 1, true);
+    hud.run(sim, clock, act.at + 1);
     let events = sim.drain_player_events();
     if let Intent::ReportDefect { object } = wish {
         // Im selben Tick kann auch etwas anderes fertig werden.
@@ -298,6 +329,14 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
     }
     if let Intent::MarkMessagesRead { .. } = wish {
         return Ok(());
+    }
+    if let Intent::SetLapse(_) = wish {
+        // Er kann im selben Tick schon wieder enden.
+        let ended = sim.last_halt().is_some_and(|h| h.at > act.at);
+        return match ended || sim.lapse().is_some() {
+            true => Ok(()),
+            false => Err(fail("der Zeitraffer beginnt nicht".into())),
+        };
     }
     // Die erste Antwort zählt: Eine sehr kurze Interaktion könnte schon zu Ende sein.
     match (&wish, events.first().map(|e| &e.kind)) {
@@ -339,12 +378,12 @@ fn play(
         // Im Autopilot schaltete eine Pose ihn aus; `autopilot` stellt ihn an seinen Körper.
         if let Some(eyes) = eyes.filter(|_| !sim.0.autopilot()) {
             let before = SimTime::from_ticks(at.ticks().saturating_sub(1));
-            sim.0.run_until(before, true);
+            hud.run(&mut sim.0, clock, before);
             clock
                 .send(&mut sim.0, before, view_pose(eyes).intent())
                 .map_err(|e| format!("{}: Pose nicht gesendet: {e}", shot.path.display()))?;
         }
-        sim.0.run_until(at, true);
+        hud.run(&mut sim.0, clock, at);
     }
     // Sonst stünde im Bild als Meldung, was Minuten vorher fertig war.
     sim.0.drain_player_events();
@@ -352,7 +391,7 @@ fn play(
         let at = city_scene::clock_text_seconds(m.at);
         info!("Post {at}: {:?}", m.kind);
     }
-    hud.set(&sim.0, eyes.is_some());
+    hud.set(&sim.0, clock, eyes.is_some());
     let Some(eyes) = eyes else {
         mode.set_if_neq(ViewMode::Observer);
         return Ok(());
@@ -602,12 +641,15 @@ mod tests {
     use crate::camera::{CamSpec, parse_cam_spec};
     use crate::doors::{DoorsPlugin, tests::mini as mini_doors};
     use crate::furniture::Furniture;
+    use crate::lapse::{LapsePlugin, What};
+    use crate::lapse_text;
     use crate::locks::{Locks, LocksPlugin, tests::game};
     use crate::player::tests::view_app_with;
     use crate::post::PostPlugin;
     use crate::shots;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
+    use city_core::LapseGoal;
     use city_sim::Location;
     use city_sim::player::{PlayerPhase, PlayerTask};
     use city_sim::scheduler::AgentIndex;
@@ -716,7 +758,8 @@ mod tests {
                 .insert_resource(Locks::new(true))
                 .insert_resource(mini_doors())
                 .insert_resource(Furniture(furn))
-                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin));
+                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin))
+                .add_plugins(LapsePlugin);
         });
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut seen = Vec::new();
@@ -886,12 +929,7 @@ abbruch 1 07:06
 
     /// Das Szenario der Serie `anzeige`: Der Heizkörper der Startwohnung ist kaputt.
     fn broken_radiator() -> Args {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
-        Args {
-            scenario: Some(dir.join("anzeige.ron")),
-            player: PlayerChoice::Game,
-            ..Args::default()
-        }
+        series_args("anzeige")
     }
 
     /// Einblendung, Meldung, offenes Postfach und ungelesene Nachrichten eines Bilds.
@@ -976,6 +1014,123 @@ postfach 1 00:00:10 auf
         );
     }
 
+    /// Zeile unter dem Kompass, Seite des Kastens und Titel der Einblendung eines Bilds.
+    type Rested = (Option<String>, Option<(String, String)>, Vec<String>);
+
+    fn rested(world: &World) -> Rested {
+        let rest = world.resource::<Resting>();
+        let page = rest.panel.as_ref().map(|p| {
+            let page = lapse_text::page(p, &world.resource::<Sim>().0);
+            (page.title.to_owned(), page.goal)
+        });
+        (rest.line.clone(), page, shown(world).0.unwrap_or_default())
+    }
+
+    fn series_args(name: &str) -> Args {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
+        Args {
+            scenario: Some(dir.join(format!("{name}.ron"))),
+            player: PlayerChoice::Game,
+            ..Args::default()
+        }
+    }
+
+    /// Die mitgelieferte Serie zeigt, was ihre Dateinamen sagen: beide Kästen, warten,
+    /// schlafen, den Wecker und die Mahnung mit ihrer Einblendung.
+    #[test]
+    fn serie_zeitraffer_zeigt_kasten_und_grund() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/shots/zeitraffer.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let got = run_series(&series_args("zeitraffer"), &text, rested).unwrap();
+        let line = |text: &str| (Some(text.to_owned()), None, vec![]);
+        let page = |title: &str, goal: &str| {
+            let page = (title.to_owned(), goal.to_owned());
+            (None, Some(page), vec![])
+        };
+        let mut post = line("Angehalten:\ndringende Post");
+        post.2 = vec!["Mahnung".to_owned()];
+        let want: [Rested; 6] = [
+            page("Warten", "Bis 08:00 · 40 min"),
+            line("Du wartest bis 09:00\n1 beendet"),
+            page("Schlafen", "Wecker 07:00 · 7 h 59 min · höchstens 8 h"),
+            line("Du schläfst bis 07:00\n1 beendet"),
+            line("07:00 – dein Wecker"),
+            post,
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// Der Grund steht so lange im Bild wie bei 1×: sechs Echtsekunden, 180 Ticks. Von außen
+    /// steht nichts da. Ein neuer Zeitraffer ersetzt ihn, und der Kasten schließt mit der
+    /// nächsten Handlung.
+    #[test]
+    fn grund_des_endes_nach_spielzeit() {
+        let text = "\
+spieler
+wahl 1 07:02 18.4,0,-11.4,-95,-20 a_flat_2_faucet faucet.drink
+wahl 1 07:10 12.6,0,-3.2,0,-30 a_flat_2_toilet toilet.use
+warten 1 07:30 1 07:40
+1 07:40 fp:15.5,0,-8.5,-135,0 alle a.png
+1 07:40:30 15.5,8,-8.5,-135,0 alle b.png
+1 07:41:29 fp:15.5,0,-8.5,-135,0 alle c.png
+1 07:41:30 fp:15.5,0,-8.5,-135,0 alle d.png
+ruhe 1 07:42
+1 07:42:10 15.5,8,-8.5,-135,0 alle e.png
+1 07:42:20 fp:15.5,0,-8.5,-135,0 alle f.png
+warten 1 07:43 1 07:50
+1 07:45 fp:15.5,0,-8.5,-135,0 alle g.png
+warten 1 07:50:10 offen
+1 07:51 fp:15.5,0,-8.5,-135,0 alle h.png
+";
+        let got = run_series(&game(), text, |world| {
+            let (line, page, _) = rested(world);
+            (line, page.map(|p| p.0))
+        });
+        let line = |text: &str| (Some(text.to_owned()), None);
+        let panel = || (None, Some("Warten".to_owned()));
+        let want = [
+            line("07:40 – fertig gewartet"),
+            (None, None),
+            line("07:40 – fertig gewartet"),
+            (None, None),
+            panel(),
+            panel(),
+            line("Du wartest bis 07:50\n1 beendet"),
+            line("Du wartest\n1 beendet"),
+        ];
+        assert_eq!(got.unwrap(), want);
+    }
+
+    /// Wer schläft, bekommt mit `ruhe` „Weiterschlafen“, auch am Bett. Der Kasten geht nicht
+    /// über einem offenen Postfach auf, und ohne Spieler beginnt kein Zeitraffer.
+    #[test]
+    fn ruhe_im_schlaf_und_im_postfach() {
+        let bed = "12.7,0,-9.1,0,-35";
+        let text = format!(
+            "\
+spieler
+wahl 1 07:02 {bed} a_flat_2_bed bed.sleep
+ruhe 1 07:03
+1 07:04 fp:{bed} alle a.png
+"
+        );
+        let got = run_series(&game(), &text, |world| {
+            let panel = world.resource::<Resting>().panel.as_ref();
+            panel.map(|p| p.what.clone())
+        });
+        let interaction = "bed.sleep".to_owned();
+        assert_eq!(got.unwrap(), [Some(What::SleepOn { interaction })]);
+
+        let text = "\
+spieler
+postfach 1 07:02 auf
+ruhe 1 07:03
+1 07:04 uebersicht alle a.png
+";
+        let e = run_series(&game(), text, rested).unwrap_err();
+        assert_eq!(e, "Zeile 3: vorher `postfach … zu`");
+    }
+
     /// Eine Meldung, die die Simulation nicht annimmt, beendet die Serie wie eine Wahl.
     #[test]
     fn abgelehnte_meldung_beendet_die_serie() {
@@ -996,10 +1151,10 @@ postfach 1 00:00:10 auf
         }
     }
 
-    /// Nach der Räumung antwortet niemand auf eine Meldung. Auch dann endet die Serie, statt
-    /// ein falsches Bild zu zeigen.
+    /// Nach der Räumung antwortet niemand auf eine Meldung, und kein Zeitraffer beginnt.
+    /// Auch dann endet die Serie, statt ein falsches Bild zu zeigen.
     #[test]
-    fn meldung_ohne_antwort_beendet_die_serie() {
+    fn ohne_spieler_endet_die_serie() {
         let mut app = view_app_with(60.0, true, false, |app| {
             let (content, sim, _) = crate::load(&broken_radiator(), SimTime::ZERO).unwrap();
             app.insert_resource(content)
@@ -1010,18 +1165,32 @@ postfach 1 00:00:10 auf
         let sim = &mut app.world_mut().resource_mut::<Sim>().0;
         let id = sim.player().unwrap();
         assert!(sim.despawn_agent(id));
-        let report = |mut sim: ResMut<Sim>, mut clock: ResMut<Clockwork>, mut hud: Hud| {
-            let object = city_sim::object_id("mini", "a_flat_2_radiator");
+        let object = city_sim::object_id("mini", "a_flat_2_radiator");
+        let goal = Some(LapseGoal { until: None });
+        for (line, intent, want) in [
+            (
+                7,
+                Intent::ReportDefect { object },
+                "Zeile 7: Meldung ohne Antwort",
+            ),
+            (
+                8,
+                Intent::SetLapse(goal),
+                "Zeile 8: der Zeitraffer beginnt nicht",
+            ),
+        ] {
             let act = Act {
-                line: 7,
-                at: SimTime::from_ticks(100),
+                line,
+                at: SimTime::from_ticks(100 * line as u64),
                 pose: None,
-                what: Deed::Send(Intent::ReportDefect { object }),
+                what: Deed::Send(intent),
             };
-            perform(&act, &mut sim, &mut clock, &mut hud)
-        };
-        let answer = app.world_mut().run_system_once(report).unwrap();
-        assert_eq!(answer, Err("Zeile 7: Meldung ohne Antwort".to_owned()));
+            let send = move |mut sim: ResMut<Sim>, mut clock: ResMut<Clockwork>, mut hud: Hud| {
+                perform(&act, &mut sim, &mut clock, &mut hud)
+            };
+            let answer = app.world_mut().run_system_once(send).unwrap();
+            assert_eq!(answer, Err(want.to_owned()));
+        }
     }
 
     /// Der Himmel der Grobprüfung ist der des Bildes: Ein leeres Bild fällt bei Nacht

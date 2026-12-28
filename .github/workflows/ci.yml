@@ -125,6 +125,8 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/autopilot_8_tage.ron --check-determinism --report csv
       - name: Spieler im Autopilot (Issue #167, Bedürfnisse, Meldung, Einkauf, Miete, Seeds 1–3; Körper beim Umschalten in LOD 0)
         run: cargo test --release -p city_headless --test autopilot --test autopilot_lod0
+      - name: Zeitraffer des Spielers (Issue #166, Halt je Grund, auch über vier Wochen, jedes Tempo mit und ohne Ereignissprung)
+        run: cargo test --release -p city_headless --test zeitraffer
       - name: Szenario „Tag 5, 18:00“ (Issue #175, Einzug nach Vorlauf, mit Determinismus-Prüfung und Dauer des Vorlaufs)
         run: |
           cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --check-determinism --report csv

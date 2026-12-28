@@ -324,8 +324,9 @@ fn balken_folgen_den_beduerfnissen() {
         let now = bars(&mut app);
         steps += now.iter().zip(&last).filter(|(a, b)| a.1 != b.1).count();
         let world = app.world();
-        let needs = world.resource::<Sim>().0.player_needs().unwrap();
-        let rows = act_text::need_rows(&needs, &world.resource::<Content>().registry);
+        let sim = &world.resource::<Sim>().0;
+        let needs = sim.player_needs().unwrap();
+        let rows = act_text::need_rows(&needs, sim, &world.resource::<Content>().registry);
         assert_eq!(rows.len(), NEEDS.len());
         for (bar, row) in now.iter().zip(rows) {
             let want = match row.level {

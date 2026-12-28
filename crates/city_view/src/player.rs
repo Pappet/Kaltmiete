@@ -21,10 +21,11 @@
 //! `Tab` im Fall hält ihn in der Luft an; nach der Rückkehr fällt er weiter.
 //!
 //! **Schneller als 1×** steht der Spieler; ein neuer Druck auf W, A, S oder D
-//! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
-//! geht immer.
+//! geht auf 1× zurück und beendet damit Warten und Schlafen (`lapse`). Bei Pause steht
+//! er, bis die Leertaste sie beendet. Umsehen geht immer.
 //!
-//! **Während einer Interaktion** steht er auch, umsehen geht (`act::Doing`).
+//! **Während einer Interaktion** steht er auch, umsehen geht (`act::Doing`). Eine
+//! Gehtaste geht auch hier auf 1×, die Interaktion läuft weiter.
 //!
 //! **Im Autopilot** folgt er seinem Körper aus der Simulation (`autopilot`).
 //!
@@ -49,6 +50,7 @@ use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arro
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
+use crate::lapse::Resting;
 use crate::post::Post;
 
 /// Höhe der Augen über dem Fuß (Meter).
@@ -361,19 +363,19 @@ fn grab(
 }
 
 /// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
-/// mit der rechten Taste, die Pfeile immer. Bei offenem Postfach blättern Pfeil hoch und
-/// runter darin.
+/// mit der rechten Taste, die Pfeile immer. Pfeil hoch und runter gelten dem Postfach oder
+/// der Weckzeit, solange deren Kasten offen ist.
 pub fn look(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: ViewWindow,
-    post: Option<Res<Post>>,
+    (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut player: ResMut<Player>,
 ) {
     let mut turn = arrow_turn(&keys, &window, time.delta_secs());
-    if post.is_some_and(|p| p.open) {
+    if post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some()) {
         turn.y = 0.0;
     }
     if player.captured || buttons.pressed(MouseButton::Right) {
@@ -388,8 +390,8 @@ pub fn look(
 pub const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
 
 /// Tasten zu Wunschrichtung. Steht der Takt oder läuft er schneller als 1×,
-/// steht auch der Spieler; er fällt aber zu Ende. Während einer Interaktion wirkt
-/// keine Gehtaste, auch nicht auf das Tempo.
+/// steht auch der Spieler; er fällt aber zu Ende. Ein neuer Druck geht dann auf 1×, auch
+/// während einer Interaktion. Gehen kann er erst nach ihr.
 pub fn input(
     keys: Res<ButtonInput<KeyCode>>,
     doing: Option<Res<Doing>>,
@@ -398,19 +400,20 @@ pub fn input(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     player.input = WalkInput::default();
-    let holds = player.carried || doing.is_some_and(|d| d.holds());
-    if holds || window.is_some_and(|w| !w.focused) {
+    if window.is_some_and(|w| !w.focused) {
         return;
     }
     if clock.scale != TimeScale::X1 {
         // Eine gehaltene Taste zählt nicht, sonst spränge die Wahl einer
         // anderen Stufe sofort zurück.
-        if keys.any_just_pressed(MOVE_KEYS) {
+        // In der Pause schaltet sie auch den Autopilot nicht aus.
+        let waits = player.carried && clock.paused;
+        if !waits && keys.any_just_pressed(MOVE_KEYS) {
             clock.request = Some(TimeScale::X1);
         }
         return;
     }
-    if clock.paused {
+    if clock.paused || player.carried || doing.is_some_and(|d| d.holds()) {
         return;
     }
     let axis =
