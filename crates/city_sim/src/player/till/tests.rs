@@ -478,6 +478,33 @@ fn ereignissprung_ohne_abweichung() {
     assert_eq!(fast, full);
 }
 
+/// Bricht der Kunde ab, steht der Spieler kurz ohne Task da. Der nächste Tick stellt ihn
+/// wieder hin, auch im Ereignissprung.
+#[test]
+fn tritt_nach_einem_abbruch_wieder_an() {
+    let [fast, full] = [true, false].map(|fast| {
+        let (mut k, customer) = Kiosk::at_work();
+        let world = k.sim.world_mut();
+        let entity = world.resource::<AgentIndex>().0[&customer.agent];
+        let task = world.get::<CurrentTask>(entity).unwrap().clone();
+        abort_task(
+            world,
+            customer.agent,
+            entity,
+            &task,
+            AbortReason::Interrupted,
+        );
+        let now = k.sim.now();
+        assert!(k.sim.player_task().is_none() && k.duty());
+        assert_eq!(k.sim.next_event_tick(now), now);
+        k.sim.run_until(now + 2, fast);
+        assert!(k.sim.player_task().is_some() && k.duty());
+        k.sim.run_until(now + 1_800, fast);
+        k.sim.state_hash()
+    });
+    assert_eq!(fast, full);
+}
+
 /// Der Autopilot übernimmt mitten im Kunden: Der endet, wie er ohne ihn geendet hätte.
 /// Wartet der Spieler nur, bricht das Warten ab.
 #[test]
