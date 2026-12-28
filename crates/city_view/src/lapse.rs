@@ -33,6 +33,7 @@ use city_sim::SimWorld;
 use city_sim::player::{Halt, PlayerPhase, SHORTEST_LAPSE};
 
 use crate::act::{self, Doing, NOTE_SECONDS, Note, Offer};
+use crate::autopilot::steers;
 use crate::bridge::{BridgeSet, Clockwork, Content, SCALE_KEYS, Sim, clock_keys};
 use crate::lapse_text;
 use crate::player::{self, MOVE_KEYS, Player, ViewMode, first_person, toggle};
@@ -119,7 +120,7 @@ impl Panel {
     }
 
     /// Hält das Ziel gültig, während die Zeit läuft. `false`: Der Kasten passt nicht mehr.
-    fn follow(&mut self, sim: &SimWorld, doing: &Doing) -> bool {
+    fn follow(&mut self, sim: &SimWorld, clock: &Clockwork, doing: &Doing) -> bool {
         let (earliest, latest) = self.bounds(sim);
         if let Some(until) = &mut self.until {
             if *until < sim.now() + SHORTEST_LAPSE {
@@ -129,8 +130,8 @@ impl Panel {
         }
         match &self.what {
             What::Wait => sim.player().is_some(),
-            What::Sleep { .. } => sim.player().is_some() && !doing.busy(),
-            What::SleepOn { interaction } => runs(sim, interaction),
+            What::Sleep { .. } => sim.player().is_some() && !doing.busy() && !steers(sim, clock),
+            What::SleepOn { .. } => asleep(sim, clock).is_some(),
         }
     }
 
@@ -202,8 +203,12 @@ fn runs(sim: &SimWorld, id: &str) -> bool {
     task.is_some_and(|t| t.interaction == id && matches!(t.phase, PlayerPhase::Running { .. }))
 }
 
-/// Die laufende Interaktion, wenn sie einen Wecker hat: Er schläft.
-fn asleep(sim: &SimWorld) -> Option<String> {
+/// Die laufende Interaktion, wenn sie einen Wecker hat: Er schläft. Im Autopilot `None`, da
+/// steht er nach seinem Tagesplan auf.
+fn asleep(sim: &SimWorld, clock: &Clockwork) -> Option<String> {
+    if steers(sim, clock) {
+        return None;
+    }
     let id = sim.player_task()?.interaction;
     (runs(sim, &id) && sim.latest_alarm(&id).is_some()).then_some(id)
 }
@@ -274,10 +279,13 @@ fn keys(
     let e = keys.just_pressed(KeyCode::KeyE) && resting.owns_e;
     let enter = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
     if keys.just_pressed(KeyCode::KeyR) {
-        let open = resting.panel.is_none().then(|| match asleep(sim) {
-            Some(interaction) => Panel::sleep(sim, What::SleepOn { interaction }),
-            None => Panel::wait(sim),
-        });
+        let open = resting
+            .panel
+            .is_none()
+            .then(|| match asleep(sim, &wishes.clock) {
+                Some(interaction) => Panel::sleep(sim, What::SleepOn { interaction }),
+                None => Panel::wait(sim),
+            });
         resting.open(open, &mut post, sim);
     } else if e && !resting.sleep_panel() {
         let panel = bed.map(|(object, row)| {
@@ -448,9 +456,9 @@ pub fn settle(
     let (sim, resting) = (&sim.0, &mut *resting);
     let idle = clock.acts_lost || !doing.busy();
     resting.start.take_if(|s| s.after.is_some() && idle);
-    resting.panel.take_if(|p| !p.follow(sim, &doing));
+    resting.panel.take_if(|p| !p.follow(sim, &clock, &doing));
 
-    let sleeps = asleep(sim).is_some();
+    let sleeps = asleep(sim, &clock).is_some();
     if sim.last_halt() != resting.seen.as_ref() {
         resting.seen = sim.last_halt().cloned();
         let text = resting.seen.as_ref();
@@ -464,7 +472,11 @@ pub fn settle(
     resting.ended.take_if(|(_, left)| *left <= 0.0);
     let running = sim.lapse().filter(|_| clock.scale != TimeScale::X1);
     resting.line = match running {
-        Some(lapse) => Some(lapse_text::running(lapse.until, sleeps)),
+        Some(lapse) => Some(lapse_text::running(
+            lapse.until,
+            sleeps,
+            steers(sim, &clock),
+        )),
         None => resting.ended.as_ref().map(|(text, _)| text.clone()),
     };
 }

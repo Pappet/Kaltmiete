@@ -25,6 +25,8 @@ pub struct Header {
     pub shadows: bool,
     /// Nach den Szenen mit festem Licht kommen welche mit Tageslicht.
     pub daylight: bool,
+    /// Mit `--kapseln` gemessen.
+    pub capsules: bool,
 }
 
 impl Header {
@@ -51,17 +53,20 @@ impl Header {
         if !self.shadows {
             why.push("ohne Schatten");
         }
-        // Kästen sind billiger als Modelle.
-        let boxes = |of: fn(&SceneResult) -> Option<ShownModels>| {
+        // Kästen und Kapseln sind billiger als Modelle, auch wenn nur eins fehlt.
+        let simple = |of: fn(&SceneResult) -> Option<(u32, u32)>| {
             let gate = rows.iter().filter(|(s, _)| s.gate);
             let mut shown = gate.filter_map(|(_, r)| r.as_ref().ok()).map(of);
-            shown.any(|m| m.is_none_or(|m| m.loaded < m.wanted))
+            shown.any(|m| m.is_none_or(|(loaded, wanted)| loaded < wanted))
         };
-        if boxes(|r| r.models) {
+        if simple(|r| r.models.map(|m| (m.loaded, m.wanted))) {
             why.push("Möbel als Kästen");
         }
-        if boxes(|r| r.doors) {
+        if simple(|r| r.doors.map(|m| (m.loaded, m.wanted))) {
             why.push("Türen als Quader");
+        }
+        if simple(|r| r.figures.map(|f| (f.loaded, f.wanted))) {
+            why.push("Bewohner als Kapseln");
         }
         if rows.iter().any(small) {
             why.push("kleiner als 1920×1080");
@@ -207,23 +212,21 @@ fn shown_text(models: Option<ShownModels>, unit: &str, without: &str) -> String 
     format!("Modelle ({loaded} von {wanted} {unit}, {triangles} Dreiecke)")
 }
 
-/// Kapseln sind noch der Standard: Sie machen keine Messung ungültig, auch einzelne
-/// fehlende Figuren nicht.
-fn figures_text(figures: Option<ShownFigures>) -> String {
+/// Ohne Figuren weiß nur der Aufruf (`capsules`), ob das so gewollt war.
+fn figures_text(figures: Option<ShownFigures>, capsules: bool) -> String {
     match figures {
-        None => "Kapseln".into(),
-        Some(f) if f.loaded == 0 => format!("Kapseln (0 von {} Modellen)", f.wanted),
+        None if capsules => "Kapseln (`--kapseln`)".into(),
+        None => "Kapseln (Modelle fehlen)".into(),
         Some(f) => format!("{} von {} Modellen", f.loaded, f.wanted),
     }
 }
 
-/// Eigene Tabelle, denn die Werte sind in jeder Szene andere. Leer, wenn keine Figur
-/// gelesen ist.
+/// Eigene Tabelle, denn die Werte sind in jeder Szene andere. Leer, wenn alle Kapseln
+/// sind.
 fn figures_table(rows: &[Row]) -> String {
     let mut out = String::new();
     for (scene, row) in rows {
-        let shown = row.as_ref().ok().and_then(|r| r.figures);
-        let Some(f) = shown.filter(|f| f.loaded > 0) else {
+        let Some(f) = row.as_ref().ok().and_then(|r| r.figures) else {
             continue;
         };
         let part = |ms: f32| format!("{ms:.2}").replace('.', ",");
@@ -252,7 +255,7 @@ fn figures_table(rows: &[Row]) -> String {
          Rechenzeit für Lage und Haltung samt Bevys Animation, Mittel / 99 % aller Bilder. Darin \
          fehlt, was Bevy danach mit den Knochen tut: Lagen weitergeben, Begrenzungen nachführen, \
          Übergabe an die Grafikkarte. Was Figuren insgesamt kosten, zeigt nur der Vergleich mit \
-         einer Messung ohne `--figuren`. Wessen Figur fehlt, der ist eine Kapsel und zählt nicht \
+         einer Messung mit `--kapseln`. Wessen Figur fehlt, der ist eine Kapsel und zählt nicht \
          mit.\n"
     )
 }
@@ -293,7 +296,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
-        distinct(rows, |r| figures_text(r.figures)),
+        distinct(rows, |r| figures_text(r.figures, head.capsules)),
         if head.msaa == 1 {
             "aus".into()
         } else {
@@ -359,7 +362,20 @@ pub(super) mod tests {
                 wanted: 3,
                 triangles: 20_000,
             }),
-            figures: None,
+            figures: Some(shown_figures(11, 6.04)),
+        }
+    }
+
+    fn shown_figures(loaded: u32, drawn: f32) -> ShownFigures {
+        ShownFigures {
+            loaded,
+            wanted: 11,
+            drawn,
+            animated: 4.0,
+            triangles: 21_000.4,
+            shadow_triangles: 3_600.0,
+            pose_ms_mean: 0.123,
+            pose_ms_p99: 0.456,
         }
     }
 
@@ -373,6 +389,7 @@ pub(super) mod tests {
             msaa: 4,
             shadows: true,
             daylight: false,
+            capsules: false,
         }
     }
 
@@ -380,9 +397,10 @@ pub(super) mod tests {
         SCENES.iter().zip(low1.map(|x| Ok(result(x)))).collect()
     }
 
-    /// Zeile der Szene `i`.
+    /// Zeile der Szene `i` in der Haupttabelle, der ersten.
     fn row(text: &str, i: usize) -> &str {
-        let lines: Vec<_> = text.lines().filter(|l| l.starts_with("| ")).collect();
+        let lines = text.lines().skip_while(|l| !l.starts_with("| "));
+        let lines: Vec<_> = lines.take_while(|l| l.starts_with("| ")).collect();
         assert_eq!(lines.len(), 2 + SCENES.len(), "{text}");
         lines[2 + i]
     }
@@ -524,54 +542,59 @@ pub(super) mod tests {
         }
     }
 
-    /// Kapseln sind der Standard und zählen, ebenso Figuren, auch wenn welche fehlen. Der
-    /// Kopf sagt, was im Bild war, die Werte stehen je Szene in einer eigenen Tabelle.
+    /// Kapseln sind billiger als Figuren: Mit ihnen zählt die Messung nicht, auch wenn nur
+    /// ein Outfit fehlt. Es entscheiden nur Gate-Szenen, die ein Ergebnis haben.
     #[test]
-    fn figuren_und_kapseln_zaehlen() {
-        let text = table(&head(), &rows([90.0; 5]));
-        assert!(text.contains("- Figuren: Kapseln\n"), "{text}");
-        assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
-        assert!(!text.contains("| Figuren |"), "{text}");
-
-        for (loaded, what) in [
-            (11, "- Figuren: 11 von 11 Modellen\n"),
-            (10, "- Figuren: 10 von 11 Modellen\n"),
-            (0, "- Figuren: Kapseln (0 von 11 Modellen)\n"),
-        ] {
+    fn kapseln_zaehlen_nicht() {
+        let of = |figures: [Option<ShownFigures>; 5], capsules| {
             let mut all = rows([90.0; 5]);
-            for (i, (_, row)) in all.iter_mut().enumerate() {
-                row.as_mut().unwrap().figures = Some(ShownFigures {
-                    loaded,
-                    wanted: 11,
-                    drawn: 6.04 + i as f32,
-                    animated: 4.0,
-                    triangles: 21_000.4,
-                    shadow_triangles: 3_600.0,
-                    pose_ms_mean: 0.123,
-                    pose_ms_p99: 0.456,
-                });
+            for ((_, row), figures) in all.iter_mut().zip(figures) {
+                row.as_mut().unwrap().figures = figures;
             }
-            let text = table(&head(), &all);
-            assert!(text.contains(what), "{text}");
-            assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
-            // Eine Szene ohne Ergebnis hat auch hier keine Werte.
-            all[1].1 = Err(Gap::NoResult);
-            let text = table(&head(), &all);
-            let lines: Vec<_> = text.lines().filter(|l| l.ends_with(" ms |")).collect();
-            if loaded == 0 {
-                assert!(lines.is_empty() && !text.contains("| Figuren |"), "{text}");
-                continue;
-            }
-            let want = [
-                "| Treppenhaus Haus A, First-Person | 1× | 6,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
-                "| Übersicht | 5× | 8,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
-                "| Übersicht | Max | 9,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
-                "| Übersicht, alle Bewohner in LOD 0 | 1× | 10,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
-            ];
-            assert_eq!(lines, want, "{text}");
-            // Die Posenzeit darf nicht als alles gelten, was Figuren kosten.
-            assert!(text.contains("Vergleich mit einer Messung ohne `--figuren`"));
+            table(&Header { capsules, ..head() }, &all)
+        };
+        let some = |n| Some(shown_figures(n, 6.0));
+        let void = "zählt nicht für das Gate (Bewohner als Kapseln).**";
+        for (figures, capsules, what, counts) in [
+            ([some(11); 5], false, "11 von 11 Modellen", true),
+            ([some(10); 5], false, "10 von 11 Modellen", false),
+            ([None; 5], false, "Kapseln (Modelle fehlen)", false),
+            ([None; 5], true, "Kapseln (`--kapseln`)", false),
+        ] {
+            let text = of(figures, capsules);
+            assert!(text.contains(&format!("- Figuren: {what}\n")), "{text}");
+            assert_eq!(text.contains("Gate-Szenen: erfüllt.**"), counts, "{text}");
+            assert_eq!(text.contains(void), !counts, "{text}");
+            assert_eq!(text.contains("| Figuren |"), figures[0].is_some(), "{text}");
         }
+        // Die letzte Szene ist nur zur Information da, jede andere entscheidet.
+        for i in 0..5 {
+            let mut figures = [some(11); 5];
+            figures[i] = None;
+            assert_eq!(of(figures, false).contains(void), SCENES[i].gate, "{i}");
+        }
+    }
+
+    /// Die Werte der Figuren stehen je Szene in einer eigenen Tabelle.
+    #[test]
+    fn figuren_je_szene() {
+        let mut all = rows([90.0; 5]);
+        for (i, (_, row)) in all.iter_mut().enumerate() {
+            row.as_mut().unwrap().figures = Some(shown_figures(11, 6.04 + i as f32));
+        }
+        // Eine Szene ohne Ergebnis hat auch hier keine Werte.
+        all[1].1 = Err(Gap::NoResult);
+        let text = table(&head(), &all);
+        let lines: Vec<_> = text.lines().filter(|l| l.ends_with(" ms |")).collect();
+        let want = [
+            "| Treppenhaus Haus A, First-Person | 1× | 6,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+            "| Übersicht | 5× | 8,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+            "| Übersicht | Max | 9,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+            "| Übersicht, alle Bewohner in LOD 0 | 1× | 10,0 | 4,0 | 21000 | 3600 | 0,12 / 0,46 ms |",
+        ];
+        assert_eq!(lines, want, "{text}");
+        // Die Posenzeit darf nicht als alles gelten, was Figuren kosten.
+        assert!(text.contains("Vergleich mit einer Messung mit `--kapseln`"));
     }
 
     /// 1080p zählt auch gerundet und hochkant. Die Szene zur Information darf

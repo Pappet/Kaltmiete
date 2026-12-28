@@ -261,8 +261,7 @@ pub fn missing(lengths: &Lengths, file: &str) -> Option<String> {
     let gone: Vec<&str> = gone.map(Clip::name).collect();
     (!gone.is_empty()).then(|| {
         format!(
-            "In {file} fehlen {}: Bei diesen Tätigkeiten stehen die Figuren nur. \
-             ./scripts/build-figures.sh baut die Datei neu.",
+            "In {file} fehlen {}: Bei diesen Tätigkeiten stehen die Figuren nur.",
             gone.join(", ")
         )
     })

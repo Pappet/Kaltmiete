@@ -876,6 +876,15 @@ pub struct AgentDetail {
     pub bag: Vec<ItemRow>,
 }
 
+/// Wer den Spieler gerade steuert, für den Kopf seines Steckbriefs; `None` bei
+/// Bewohnern.
+pub fn control_note(sim: &SimWorld, id: AgentId) -> Option<String> {
+    (sim.player() == Some(id)).then(|| match sim.autopilot_since() {
+        Some(since) => format!("Autopilot seit {}", day_clock(since)),
+        None => "von Hand gesteuert".into(),
+    })
+}
+
 /// Liest den Steckbrief eines Bewohners aus der Simulation.
 pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<AgentDetail> {
     let world = sim.world();

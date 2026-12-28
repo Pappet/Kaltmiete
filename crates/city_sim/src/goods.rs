@@ -2386,7 +2386,7 @@ pub fn unpaid_without_task(world: &World) -> usize {
         .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
         .filter(|(_, item)| match item.location {
             ItemLocation::Carried { agent, .. } => agents.0.get(&agent).is_none_or(|&entity| {
-                if crate::player::is_player(world, entity) {
+                if crate::player::by_hand(world, entity) {
                     return !crate::player::may_carry(world, entity, item);
                 }
                 world.get::<crate::execution::CurrentTask>(entity).is_none()

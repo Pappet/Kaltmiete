@@ -1,9 +1,10 @@
 //! Figuren der Bewohner aus `assets/figures/` (Issue #210, Notiz 0054).
 //!
-//! Je Geschlecht gibt es mehrere Outfits ([`OUTFITS`]) und eine Datei mit den Clips. Mit
-//! `--figuren` liest [`FigureSet::load`] alle beim Start, bevor Bevy läuft, wie
-//! [`crate::models`] die Möbel. Fehlt eine Datei oder ist sie defekt, bleiben nur die
-//! Bewohner Kapseln ([`crate::agents`]), die sie brauchen, und der Start sagt, warum.
+//! Je Geschlecht gibt es mehrere Outfits ([`OUTFITS`]) und eine Datei mit den Clips.
+//! [`FigureSet::load`] liest alle beim Start, bevor Bevy läuft, wie [`crate::models`] die
+//! Möbel; mit `--kapseln` liest niemand etwas. Fehlt eine Datei oder ist sie defekt,
+//! bleiben nur die Bewohner Kapseln ([`crate::agents`]), die sie brauchen, und der Start
+//! sagt, warum.
 //!
 //! Die GLBs baut `scripts/build-figures.sh`, sie liegen nicht im Repository. Was darin
 //! stehen muss, prüft [`read`].
@@ -48,7 +49,8 @@ fn clips_of(gender: Gender) -> (&'static str, &'static str) {
     }
 }
 
-/// Alle Figuren, die sich zeigen lassen. Leer (ohne `--figuren`) sind alle Bewohner Kapseln.
+/// Alle Figuren, die sich zeigen lassen. Ohne eine einzige sind alle Bewohner Kapseln, und
+/// es gibt diese Ressource nicht.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct FigureSet {
     /// Nur Outfits, zu denen auch die Clips da sind.
@@ -74,17 +76,14 @@ fn path(name: &str) -> String {
 }
 
 impl FigureSet {
-    /// Liest alle Figuren unter `assets` und meldet auf stderr, was fehlt. Das Log von
-    /// Bevy gibt es hier noch nicht.
-    pub fn load(assets: &Path) -> Self {
+    /// Liest alle Figuren unter `assets`, dazu die Zeilen, was gelesen ist und was fehlt.
+    pub fn load(assets: &Path) -> (Self, Vec<String>) {
         let (set, report) = Self::read_dir(assets);
-        for line in set.notes(&report, assets) {
-            eprintln!("{line}");
-        }
-        set
+        let notes = set.notes(&report, assets);
+        (set, notes)
     }
 
-    /// Wie [`Self::load`], ohne etwas zu melden.
+    /// Alle Figuren unter `assets` und was dabei auffiel.
     fn read_dir(assets: &Path) -> (Self, Report) {
         Self::read(|path| match std::fs::read(assets.join(path)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -123,7 +122,7 @@ impl FigureSet {
         (set, report)
     }
 
-    /// Was der Start dazu sagt.
+    /// Was der Start dazu sagt. Stimmt etwas nicht, nennt genau eine Zeile den Bauaufruf.
     fn notes(&self, report: &Report, assets: &Path) -> Vec<String> {
         const SCRIPT: &str = "./scripts/build-figures.sh baut sie.";
         let (read, all) = self.count();
@@ -156,7 +155,11 @@ impl FigureSet {
             let file = path(clips_of(gender).0);
             out.extend(clips.and_then(|(.., clips)| acts::missing(&clips.acts(), &file)));
         }
-        out.push(format!("Figuren: {read} von {all} gelesen."));
+        let mut end = format!("Figuren: {read} von {all} gelesen.");
+        if !out.is_empty() && report.missing.is_empty() {
+            end = format!("{end} {SCRIPT}");
+        }
+        out.push(end);
         out
     }
 

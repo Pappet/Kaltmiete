@@ -876,6 +876,10 @@ impl App {
             let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
             let about = format!("{age}{} · {} · {id}", detail.role_name, detail.place);
             draw_agent_head(ui, &detail.name, &about);
+            if let Some(note) = views::control_note(&self.sim, id) {
+                ui.label(RichText::new(note).color(tokens::PRIMARY));
+                ui.add_space(6.0);
+            }
             draw_profile(ui, &detail, &summary);
         } else if let Some(departed) = views::departed(&self.history, id) {
             let from = departed.unit.map(|u| format!(" aus {}", u.0));

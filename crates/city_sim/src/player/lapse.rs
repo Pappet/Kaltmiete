@@ -8,10 +8,14 @@
 //! Geprüft wird im Tick `t` der Stand bei `t + 1`, den man nach dem Halt sieht. Der
 //! Ereignissprung ([`next_due`]) rechnet deshalb für ein Ziel `z` den Tick `z − 1`.
 //!
+//! Im Autopilot versorgt sich der Spieler selbst: Ende einer Tätigkeit und Bedürfnisse
+//! halten dann nicht, und einen Wecker stellt er auch nicht. Post, Defekt, Ziel und Schicht
+//! halten weiter.
+//!
 //! Ohne Zeitraffer passiert hier nichts, und kein Hash ändert sich.
 
 use super::mailbox::{Mailbox, MessageKind};
-use super::{Player, place_of};
+use super::{Player, by_hand, place_of};
 use crate::ai::NeedCurves;
 use crate::components::Needs;
 use crate::day_plan::DayPlans;
@@ -50,7 +54,7 @@ pub struct ActiveLapse {
     pub(crate) next_message: u64,
     /// Beim Beginn schon kritische Bedürfnisse. Sie beenden ihn nicht.
     pub(crate) critical: BTreeSet<String>,
-    /// Beginn des Tasks, den der Spieler am Ende des letzten Ticks hatte.
+    /// Beginn des Tasks, den der Spieler am Ende des letzten Ticks von Hand hatte.
     pub(crate) task: Option<SimTime>,
 }
 
@@ -177,12 +181,6 @@ fn living_player(world: &World) -> Option<(AgentId, Entity)> {
     Some((id, *entity))
 }
 
-/// Steuert er sich selbst? Nur dann enden Tätigkeit und Bedürfnis den Zeitraffer, und nur
-/// dann stellt er den Wecker. Einzige Stelle für eine Steuerung, die sich selbst versorgt.
-fn by_hand(_world: &World, _player: Entity) -> bool {
-    true
-}
-
 /// Verlauf der Bedürfnisse, solange sich nichts ereignet.
 struct Course<'w> {
     needs: &'w Needs,
@@ -221,7 +219,12 @@ fn is_critical(world: &World, need: &str, value: f32) -> bool {
     def.is_some_and(|def| def.urgency_at(value) >= from)
 }
 
+/// Beginn seines Tasks, von Hand. Im Autopilot `None`: Wer ihn ausschaltet, hat damit noch
+/// nichts beendet.
 fn task_start(world: &World, player: Entity) -> Option<SimTime> {
+    if !by_hand(world, player) {
+        return None;
+    }
     world.get::<CurrentTask>(player).map(|t| t.started_at)
 }
 

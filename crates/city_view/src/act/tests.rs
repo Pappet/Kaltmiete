@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::args::{self, Args};
-
+use crate::autopilot::AutopilotPlugin;
 use crate::doors::DoorsPlugin;
 use crate::doors::tests::mini;
 use crate::focus::FocusWish;
@@ -27,7 +27,7 @@ use city_sim::{Location, object_id};
 use std::path::Path;
 
 /// Dienstag 10:30: Bäckerei und Kiosk haben offen.
-const SHOPPING: SimTime = SimTime::at(1, 10, 30);
+pub(crate) const SHOPPING: SimTime = SimTime::at(1, 10, 30);
 /// Montag 07:00, der Beginn des Spiels.
 pub(crate) const MORNING: SimTime = SimTime::at(0, 7, 0);
 
@@ -59,7 +59,7 @@ pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) ->
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, PostPlugin, LapsePlugin));
+            .add_plugins((ActPlugin, PostPlugin, LapsePlugin, AutopilotPlugin));
     });
     frames(&mut app, 10);
     app
@@ -73,7 +73,7 @@ pub(crate) fn sim(app: &App) -> &SimWorld {
     &app.world().resource::<Sim>().0
 }
 
-fn doing(app: &App) -> &Doing {
+pub(crate) fn doing(app: &App) -> &Doing {
     app.world().resource()
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn task(app: &App) -> Option<(&str, bool)> {
     Some((&task.interaction, doing(app).holds()))
 }
 
-fn place(app: &App) -> String {
+pub(crate) fn place(app: &App) -> String {
     let world = sim(app).world();
     let entity = world.resource::<AgentIndex>().0[&sim(app).player().unwrap()];
     let place = world.get::<Location>(entity).unwrap().place;
@@ -183,7 +183,7 @@ fn pick(app: &mut App, interaction: &str) {
 }
 
 /// Beginnt eine Interaktion des Möbels im Fadenkreuz mit `Q` und `E`. Steht gerade jemand
-/// davor, wartet er.
+/// davor, wartet er. Schlaf beginnt ohne Zeitraffer.
 pub(crate) fn begin(app: &mut App, interaction: &str) {
     pick(app, interaction);
     for _ in 0..60 * 120 {
@@ -197,6 +197,11 @@ pub(crate) fn begin(app: &mut App, interaction: &str) {
     let row = &offer.rows[offer.selected().unwrap()];
     assert_eq!(row.blocked, None, "{interaction}");
     tap(app, KeyCode::KeyE);
+    if sim(app).latest_alarm(interaction).is_some() {
+        // Das erste `E` öffnet nur den Wecker.
+        tap(app, KeyCode::KeyE);
+        tap(app, KeyCode::Digit1);
+    }
     frames(app, 3);
     let running = task(app).map(|t| t.0.to_owned());
     assert_eq!(running.as_deref(), Some(interaction), "{}", note(app));
@@ -204,7 +209,7 @@ pub(crate) fn begin(app: &mut App, interaction: &str) {
 
 /// Wartet bei Tempo `speed`, bis nichts mehr läuft. Endet der Zeitraffer vorher, beginnt er
 /// ihn wieder.
-fn finish(app: &mut App, speed: KeyCode) {
+pub(crate) fn finish(app: &mut App, speed: KeyCode) {
     tap(app, speed);
     let mut fast = clock(app).scale != TimeScale::X1;
     for _ in 0..20_000 {
@@ -254,7 +259,7 @@ pub(crate) fn sleep_through(app: &mut App) -> Vec<HaltReason> {
 }
 
 /// Nimmt einen Imbiss im Kiosk und stellt sich vor die Theke.
-fn with_snack(app: &mut App) {
+pub(crate) fn with_snack(app: &mut App) {
     stand_at(app, "kiosk_display_1");
     begin(app, "goods.take_snack");
     finish(app, KeyCode::Digit2);
@@ -263,7 +268,7 @@ fn with_snack(app: &mut App) {
 }
 
 /// Schickt alle anderen für `ticks` in eine Wohnung: An der Kasse bedient niemand.
-fn empty_town(app: &mut App, ticks: u64) {
+pub(crate) fn empty_town(app: &mut App, ticks: u64) {
     let (_, plan) = app.world().resource::<Content>().plan().unwrap();
     let home = plan.place_id("a_flat_1_living").unwrap();
     let sim = &mut app.world_mut().resource_mut::<Sim>().0;

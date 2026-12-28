@@ -101,6 +101,10 @@ pub struct SimInputs {
     pub pending_choices: Vec<PlayerCommand>,
     /// Tick, zu dem zuletzt ein Intent angewendet wurde.
     pub last_intent_tick: Option<SimTime>,
+    /// Der Autopilot soll den Spieler steuern (Wunsch, Notiz 0058). Ob er es schon
+    /// tut, steht am Agenten (`player::autopilot::Autopilot`). Gilt auch ohne Spieler.
+    #[serde(default)]
+    pub autopilot: bool,
 }
 
 impl SimInputs {
@@ -153,6 +157,10 @@ impl SimInputs {
             }
             None => h.write_u64(0),
         }
+        // Nur wenn er an sein soll, damit ältere Hashes gelten.
+        if self.autopilot {
+            h.write_str("autopilot");
+        }
     }
 }
 
@@ -160,6 +168,23 @@ fn write_vec3(h: &mut StateHasher, v: Vec3) {
     h.write_f32(v.x);
     h.write_f32(v.y);
     h.write_f32(v.z);
+}
+
+/// Wunsch nach dem Autopilot nach `intent`: Wer steuert, schaltet ihn aus, auch mit
+/// unveränderter Pose. Umsehen als Beobachter, Tempo, Meldung und Postfach nicht.
+fn wants_autopilot(before: bool, intent: &Intent) -> bool {
+    match intent {
+        Intent::SetAutopilot(on) => *on,
+        Intent::PlayerPose { .. }
+        | Intent::ChooseInteraction { .. }
+        | Intent::AbortInteraction
+        | Intent::CompleteInteraction { .. } => false,
+        Intent::ReportDefect { .. }
+        | Intent::MarkMessagesRead { .. }
+        | Intent::SetFocus { .. }
+        | Intent::SetLapse(_)
+        | Intent::SetTimeScale(_) => before,
+    }
 }
 
 /// Erstes System jedes Ticks: wendet alle fälligen Intents an.
@@ -176,6 +201,7 @@ pub fn apply_intents(
     }
     for intent in due {
         lapse.apply(&intent, clock.now, &mailbox);
+        inputs.autopilot = wants_autopilot(inputs.autopilot, &intent);
         match intent {
             Intent::PlayerPose {
                 position,
@@ -215,7 +241,7 @@ pub fn apply_intents(
                     .push(PlayerCommand::ReportDefect { object });
             }
             // Oben erledigt.
-            Intent::SetLapse(_) => {}
+            Intent::SetLapse(_) | Intent::SetAutopilot(_) => {}
         }
     }
     inputs.last_intent_tick = Some(clock.now);
@@ -316,6 +342,81 @@ mod tests {
         ];
         let distinct: std::collections::BTreeSet<u64> = hashes.into_iter().collect();
         assert_eq!(distinct.len(), hashes.len());
+    }
+
+    /// Jede Zeile der Tabelle „Wunsch aus den Intents“ (Notiz 0058), bei beiden
+    /// Ausgangswerten und mit dem Einschalten davor und danach im selben Tick.
+    #[test]
+    fn wunsch_aus_den_intents() {
+        let object = ObjectId(1);
+        let interaction = "sit".to_owned();
+        let steers = [
+            pose(Vec3::ZERO, 0.0, 0.0),
+            Intent::ChooseInteraction {
+                object,
+                interaction,
+            },
+            Intent::AbortInteraction,
+            Intent::CompleteInteraction {
+                quality: 1.0,
+                elapsed: 1,
+            },
+            Intent::SetAutopilot(false),
+        ];
+        let neutral = [
+            Intent::ReportDefect { object },
+            Intent::MarkMessagesRead { up_to: 1 },
+            Intent::SetFocus {
+                position: Vec3::ZERO,
+            },
+            Intent::SetTimeScale(TimeScale::X5),
+        ];
+        let reg = registry();
+        let send = |sim: &mut SimWorld, intent: &Intent| {
+            sim.push_intent(sim.now(), intent.clone()).unwrap();
+        };
+        let wish = |intents: &[&Intent]| {
+            let mut sim = SimWorld::new(1, &reg);
+            for &intent in intents {
+                send(&mut sim, intent);
+            }
+            sim.step();
+            sim.inputs().autopilot
+        };
+        let on = Intent::SetAutopilot(true);
+        assert!(wish(&[&on]));
+        for intent in &steers {
+            assert!(!wish(&[intent]), "{intent:?}");
+            assert!(!wish(&[&on, intent]), "{intent:?}");
+            assert!(wish(&[intent, &on]), "{intent:?}");
+            // Auch über einen Tick hinweg.
+            let mut sim = SimWorld::new(1, &reg);
+            send(&mut sim, &on);
+            sim.step();
+            send(&mut sim, intent);
+            sim.step();
+            assert!(!sim.inputs().autopilot, "{intent:?}");
+        }
+        for intent in &neutral {
+            assert!(!wish(&[intent]), "{intent:?}");
+            assert!(wish(&[&on, intent]), "{intent:?}");
+            assert!(wish(&[intent, &on]), "{intent:?}");
+        }
+    }
+
+    /// Der Wunsch steht im Hash, aber nur, wenn er an ist.
+    #[test]
+    fn wunsch_im_hash() {
+        let hash = |autopilot| {
+            let mut h = StateHasher::default();
+            let inputs = SimInputs {
+                autopilot,
+                ..SimInputs::default()
+            };
+            inputs.hash_into(&mut h);
+            h.finish()
+        };
+        assert_ne!(hash(true), hash(false));
     }
 
     /// Unbrauchbare Werte kommen nicht bis in den Zustand, alle anderen nur

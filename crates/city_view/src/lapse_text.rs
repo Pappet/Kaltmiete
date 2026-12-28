@@ -53,8 +53,13 @@ pub fn page(panel: &Panel, sim: &SimWorld) -> Page {
 }
 
 /// Zeile, solange er läuft.
-pub fn running(until: Option<SimTime>, sleeps: bool) -> String {
-    let what = if sleeps { "Du schläfst" } else { "Du wartest" };
+pub fn running(until: Option<SimTime>, sleeps: bool, steered: bool) -> String {
+    let what = match (steered, sleeps) {
+        // Was er tut, steht unter der Uhr.
+        (true, _) => "Zeitraffer",
+        (false, true) => "Du schläfst",
+        (false, false) => "Du wartest",
+    };
     let until = until.map_or(String::new(), |at| format!(" bis {}", clock_only(at)));
     format!("{what}{until}\n1 beendet")
 }

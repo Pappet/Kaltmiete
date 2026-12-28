@@ -19,6 +19,8 @@
 //! - Was der Spieler wählt oder abbricht, sind Wünsche ([`Clockwork::acts`], gesetzt
 //!   von `act`). Der Takt sendet sie vor den Ticks des Bilds, eine Wahl mit der
 //!   Pose davor. In der Pause verfallen sie.
+//! - Solange der Autopilot an ist ([`Clockwork::autopilot`], Notiz 0058), geht keine Pose
+//!   hinaus: Schon eine schaltete ihn aus.
 //! - Der Fokus der LOD-Zuweisung ist ein Wunsch ([`Clockwork::focus`], gesetzt
 //!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
 //!   er Zelle oder Gebäude wechselt.
@@ -37,7 +39,7 @@ use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
-use city_scene::{Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
+use city_scene::{AgentVisual, Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
 use city_sim::player::Stop;
 use city_sim::{IntentError, SimWorld};
 
@@ -108,27 +110,45 @@ impl Default for CurrentScene {
 impl CurrentScene {
     /// Szene am aktuellen Tick; `fraction` ist der Anteil des nächsten.
     ///
-    /// Der Spieler fehlt darin, auch im Beobachter: `city_scene` stellte ihn als
-    /// Bewohner an den Platz seines Raums und nicht dorthin, wo er steht. Ohne ihn hier
-    /// hat er auch keine Figur, kein Schild und hält keine Tür auf.
+    /// Von Hand gesteuert fehlt der Spieler darin, auch im Beobachter: `city_scene` stellte
+    /// ihn als Bewohner an den Platz seines Raums und nicht dorthin, wo er steht. Ohne ihn
+    /// hier hat er auch keine Figur, kein Schild und hält keine Tür auf. Steuert der
+    /// Autopilot, steht er darin wie jeder Bewohner; in First-Person nimmt ihn `autopilot`
+    /// nach dem Glätten heraus.
     pub fn at(sim: &SimWorld, content: &Content, fraction: f64) -> Self {
-        let mut scene = scene(
+        let scene = scene(
             sim,
             &content.registry,
             &content.district,
             &content.layout,
             scene_time(sim.now(), fraction),
         );
-        if let Some(player) = sim.player()
-            && let Some(i) = scene.agents.iter().position(|v| v.agent == player)
-        {
-            let gone = scene.agents.remove(i);
-            let n = &mut scene.counters;
-            n.visible -= 1;
-            n.travelling -= usize::from(matches!(gone.state, VisualState::Travelling { .. }));
-            n.full -= usize::from(sim.body(player).is_some());
+        let mut current = Self(scene);
+        if sim.autopilot_since().is_none() {
+            current.take_player(sim);
+        } else if let Some(me) = sim.player() {
+            // Der Spieler hat keinen Namen, `city_scene` zeigte seine Nummer.
+            let agents = current.0.agents.iter_mut();
+            for v in agents.filter(|v| v.agent == me) {
+                if let Some((_, activity)) = v.label.split_once(" · ") {
+                    v.label = format!("Du · {activity}");
+                }
+            }
         }
-        Self(scene)
+        current
+    }
+
+    /// Nimmt den Spieler heraus, auch aus den Zählern.
+    pub fn take_player(&mut self, sim: &SimWorld) -> Option<AgentVisual> {
+        let player = sim.player()?;
+        let scene = &mut self.0;
+        let i = scene.agents.iter().position(|v| v.agent == player)?;
+        let gone = scene.agents.remove(i);
+        let n = &mut scene.counters;
+        n.visible -= 1;
+        n.travelling -= usize::from(matches!(gone.state, VisualState::Travelling { .. }));
+        n.full -= usize::from(sim.body(player).is_some());
+        Some(gone)
     }
 }
 
@@ -159,6 +179,9 @@ pub struct Clockwork {
     pub acts_lost: bool,
     /// Ein Wunsch ist gesendet, sein Tick aber noch nicht gerechnet.
     act_waiting: bool,
+    /// Wunsch, dass der Autopilot den Spieler steuert, siehe
+    /// [`autopilot`](Self::autopilot). `None` vor dem ersten Bild.
+    autopilot: Option<bool>,
     /// Wanduhr-Budget je Frame bei „Max“.
     pub frame_budget: Duration,
     /// Akku in Nanosekunden × Ticks je Sekunde, stets kleiner als 10⁹.
@@ -185,6 +208,7 @@ impl Clockwork {
             acts: Vec::new(),
             acts_lost: false,
             act_waiting: false,
+            autopilot: None,
             frame_budget: FRAME_BUDGET,
             acc: 0,
             log: IntentLog::default(),
@@ -248,8 +272,28 @@ impl Clockwork {
     ) -> Result<(), IntentError> {
         let intent = intent.quantized()?;
         sim.push_intent(tick, intent.clone())?;
+        match intent {
+            Intent::SetAutopilot(on) => self.autopilot = Some(on),
+            Intent::PlayerPose { .. }
+            | Intent::ChooseInteraction { .. }
+            | Intent::AbortInteraction
+            | Intent::CompleteInteraction { .. } => self.autopilot = Some(false),
+            Intent::ReportDefect { .. }
+            | Intent::MarkMessagesRead { .. }
+            | Intent::SetFocus { .. }
+            | Intent::SetLapse(_)
+            | Intent::SetTimeScale(_) => {}
+        }
         self.log.sent(tick, intent);
         Ok(())
+    }
+
+    /// Soll der Autopilot den Spieler steuern? Der zuletzt gesendete Wunsch. Aus der
+    /// Simulation kommt er nur nach einem gerechneten Tick: Vorher liegt der Intent noch in
+    /// ihrer Schlange, und der alte Wert ließe die nächste Pose hinaus, die den Autopilot im
+    /// selben Tick wieder ausschaltete.
+    pub fn autopilot(&self) -> bool {
+        self.autopilot.unwrap_or_default()
     }
 
     /// Trägt den Hash des aktuellen Ticks ein. Der Takt tut das an jedem
@@ -345,13 +389,17 @@ impl Clockwork {
         }
     }
 
-    /// Sendet Wahl und Abbruch für den aktuellen Tick. Vor jeder Wahl geht die Pose
-    /// hinaus: Über 1× kennt die Simulation sonst nur die letzte von 1×, und wer noch
-    /// ausrollte, stünde für sie im falschen Raum.
+    /// Sendet Wahl, Abbruch und Autopilot für den aktuellen Tick. Vor jeder Wahl und jedem
+    /// Umschalten geht die Pose hinaus: Über 1× kennt die Simulation sonst nur die letzte von
+    /// 1×, und wer noch ausrollte, stünde für sie im falschen Raum.
     fn send_acts(&mut self, sim: &mut SimWorld, pose: Option<&ViewPose>) {
         let now = sim.now();
         for intent in std::mem::take(&mut self.acts) {
-            if let (Some(pose), Intent::ChooseInteraction { .. }) = (pose, &intent) {
+            let places = matches!(
+                intent,
+                Intent::ChooseInteraction { .. } | Intent::SetAutopilot(_)
+            );
+            if let Some(pose) = pose.filter(|_| places) {
                 self.send_pose(sim, now, pose);
             }
             match self.send(sim, now, intent) {
@@ -366,7 +414,8 @@ impl Clockwork {
 
     /// Ein Frame: Intents bei Wechsel von Zeitfaktor und Fokus, Wünsche des Spielers,
     /// dann Ticks nach Zeitfaktor. `pose` geht bei 1× mit jedem Tick hinaus, sonst nur
-    /// vor einer Wahl. Gibt die Zahl der gerechneten Ticks zurück.
+    /// vor einer Wahl; steuert der Autopilot, auch bei 1× nicht. Gibt die Zahl der
+    /// gerechneten Ticks zurück.
     ///
     /// Über 1× rechnet ein Bild mit Wahl oder Abbruch genau einen Tick, der Rest
     /// entfällt: Bei „Max“ verfiele der Platz in der Schlange sonst im selben Bild,
@@ -381,8 +430,12 @@ impl Clockwork {
             self.acts.clear();
         }
         if self.held {
+            // Hier rechnet der Aufnahme-Ablauf, es bleibt nie ein Intent liegen.
+            self.autopilot = Some(sim.autopilot());
             return 0;
         }
+        // Mit einem Szenario kann er von Anfang an steuern.
+        self.autopilot.get_or_insert_with(|| sim.autopilot());
         if let Some(scale) = self.request.take()
             && scale != self.scale
         {
@@ -406,7 +459,7 @@ impl Clockwork {
             Some(tps) => {
                 let dt_ns = u64::try_from(dt.as_nanos()).unwrap_or(u64::MAX);
                 let n = self.accumulate(dt_ns, tps);
-                let pose = pose.filter(|_| self.scale == TimeScale::X1);
+                let pose = pose.filter(|_| self.scale == TimeScale::X1 && !self.autopilot());
                 self.advance(sim, start + n, pose)
             }
             None => {
@@ -424,6 +477,10 @@ impl Clockwork {
         };
         let ticks = sim.now().ticks() - start.ticks();
         self.act_waiting &= ticks == 0;
+        if ticks > 0 {
+            // Eine Räumung beendet auch den Autopilot.
+            self.autopilot = Some(sim.autopilot());
+        }
         if stop == Stop::Halt {
             self.acc = 0;
             self.set_scale(sim, TimeScale::X1);

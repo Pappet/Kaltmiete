@@ -1673,7 +1673,7 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     crate::craft::on_task_dropped(world, id, task.as_ref());
     // Der Spieler behält seine Ware bis zur nächsten Wahl; wann sie zurückgeht,
     // regelt `player::shop`.
-    if !crate::player::is_player(world, entity) {
+    if !crate::player::by_hand(world, entity) {
         for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
             if let Some(task) = task.as_ref() {
                 emit(world, id, task, returned_event(r));
@@ -1815,12 +1815,7 @@ fn enqueue(
     serves: &str,
 ) -> StepRun {
     let now = world.resource::<Clock>().now;
-    // Der Spieler wird nicht ungeduldig, er geht selbst oder wird untätig
-    // (`player::act`). Für ihn gilt nur die Höchstdauer.
-    let until = match task.deadline {
-        Some(deadline) if crate::player::is_player(world, entity) => deadline,
-        _ => capped(&task, now + patience_in_world(world, entity, &task)),
-    };
+    let until = patience_end(world, entity, &task);
     world.resource_mut::<Queues>().arrive(Arrival {
         at: now,
         agent: id,
@@ -1834,6 +1829,44 @@ fn enqueue(
     world.entity_mut(entity).insert(task);
     schedule_wake(world, id, entity, until);
     StepRun::Queued { until }
+}
+
+/// Ungeduldsgrenze, wenn das Warten jetzt beginnt. Von Hand gesteuert wird der
+/// Spieler nicht ungeduldig, er geht selbst oder wird untätig (`player::act`). Für ihn
+/// gilt nur die Höchstdauer.
+fn patience_end(world: &World, entity: Entity, task: &CurrentTask) -> SimTime {
+    match task.deadline {
+        Some(deadline) if crate::player::by_hand(world, entity) => deadline,
+        _ => {
+            let now = world.resource::<Clock>().now;
+            capped(task, now + patience_in_world(world, entity, task))
+        }
+    }
+}
+
+/// Wer in einer Schlange steht, wartet ab jetzt neu: Der Autopilot hat ein- oder
+/// ausgeschaltet, damit gilt die andere Regel aus [`patience_end`]. Phase, erwartetes
+/// Ende, Eintrag in der Schlange und Weckung bleiben gleich.
+///
+/// Geweckt wird für jetzt, vor `advance_tasks`; [`advance_queued`] plant danach die
+/// Weckung zur Grenze. Eine Weckung erst zur Grenze löschte die schon geplante, mit der
+/// der Vorderste bedient wird.
+pub(crate) fn renew_patience(world: &mut World, id: AgentId, entity: Entity) {
+    let Some(task) = world.get::<CurrentTask>(entity) else {
+        return;
+    };
+    let TaskPhase::Queued { queue, .. } = task.phase else {
+        return;
+    };
+    let until = patience_end(world, entity, task);
+    if let Some(mut task) = world.get_mut::<CurrentTask>(entity) {
+        task.phase = TaskPhase::Queued { queue, until };
+        task.expected_end = until;
+    }
+    let mut queues = world.resource_mut::<Queues>();
+    queues.set_patience(id, until);
+    let now = world.resource::<Clock>().now;
+    schedule_wake(world, id, entity, now);
 }
 
 /// Vorderster einer Schlange mit bereitem Dienst (`queues::service_ready`):
@@ -2363,6 +2396,10 @@ fn continue_from(
 /// und im selben Tick den nächsten beginnen; nach dem letzten Schritt endet
 /// der Task. Ohne Task (nur in Tests) nur Neuwahl im Folgetick.
 ///
+/// Steuert sich der Spieler selbst, endet der Task hier: Was der Autopilot begonnen hat
+/// oder er selbst, geht nach diesem Schritt nicht von allein weiter (Notiz 0058).
+/// Unbezahlte Ware bleibt dann in seiner Hand (`player::shop`).
+///
 /// `outcome` trägt genommene und bezahlte Posten zum Schritt (Issue #49);
 /// alle Aufrufer außer dem Abschluss mit Waren übergeben den Standardwert.
 pub(crate) fn finish_interaction(
@@ -2385,6 +2422,10 @@ pub(crate) fn finish_interaction(
         return;
     };
     complete_step(world, id, &mut task, &step, outcome);
+    if crate::player::by_hand(world, entity) {
+        finish_task(world, id, entity, &task, now);
+        return;
+    }
     let access = agent_access(world, entity);
     run_steps(world, id, entity, task, None, true, &access, None);
 }

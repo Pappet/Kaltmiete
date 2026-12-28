@@ -49,7 +49,7 @@ fn geld_und_mietvertrag_bis_zur_raeumung() {
     sim.populate_district(&reg, "teuer").unwrap();
     let broke = PlayerStartDef {
         balance: Some(Money::ZERO),
-        pantry: None,
+        ..PlayerStartDef::default()
     };
     sim.spawn_player(&reg, "teuer", &broke).unwrap();
     let household = sim.player_household().unwrap();

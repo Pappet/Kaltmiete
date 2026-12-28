@@ -14,6 +14,7 @@
 //! {"tick":180960,"read":5}
 //! {"tick":180970,"report":17}
 //! {"tick":180975,"lapse":{"until":230400}}
+//! {"tick":180980,"autopilot":true}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -26,6 +27,7 @@
 //! - `report` nennt das Objekt, dessen Mangel der Spieler meldet.
 //! - `lapse` beginnt den Zeitraffer: `until` nennt den Tick des Ziels, `{}` heißt ohne
 //!   Ziel. `{"off":true}` beendet ihn. Dass er von selbst endete, steht nicht im Protokoll.
+//! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
@@ -159,6 +161,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     report: Option<ObjectId>,
+    /// An oder aus.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    autopilot: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     lapse: Option<RawLapse>,
@@ -267,6 +273,7 @@ impl RawLine {
                     off: goal.is_none().then_some(true),
                 });
             }
+            Intent::SetAutopilot(on) => raw.autopilot = Some(on),
         }
         Ok(raw)
     }
@@ -318,9 +325,10 @@ impl RawLine {
             }
         };
         let lapse = lapse.map(Intent::SetLapse);
+        let autopilot = self.autopilot.map(Intent::SetAutopilot);
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
-            focus, scale, pose, choose, abort, complete, read, report, lapse,
+            focus, scale, pose, choose, abort, complete, read, report, lapse, autopilot,
         ]
         .into_iter()
         .flatten()

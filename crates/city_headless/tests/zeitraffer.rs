@@ -268,6 +268,64 @@ fn interaktion_zu_ende() {
     assert_eq!(halt, time(until));
 }
 
+/// Der Autopilot versorgt sich selbst: Weder das Ende einer Tätigkeit noch ein Bedürfnis
+/// halten an, das Ziel schon.
+#[test]
+fn autopilot_haelt_am_ziel() {
+    let until = SimTime(5 * HOUR + 3);
+    let intents = [Intent::SetAutopilot(true), begin(Some(until))];
+    let low = [("thirst", 25.0), ("bladder", 25.0), ("hunger", 25.0)];
+    let halt = everywhere(&low, &intents, None, SimTime(6 * HOUR));
+    assert_eq!(halt, time(until));
+}
+
+/// Auch im Autopilot hält ein Defekt in der Wohnung an.
+#[test]
+fn autopilot_haelt_beim_defekt() {
+    let intents = [Intent::SetAutopilot(true), begin(None)];
+    let at = SimTime(9 * HOUR + 5);
+    let fail = |sim: &mut SimWorld| {
+        assert!(sim.fail_object_for_test(object_id("mini", RADIATOR)));
+    };
+    let halt = everywhere(&[], &intents, Some((at, &fail)), SimTime(12 * HOUR));
+    assert!(matches!(halt.reason, HaltReason::Defect { .. }), "{halt:?}");
+}
+
+/// Umschalten mitten in einer Tätigkeit beendet den Zeitraffer nicht, in beide Richtungen.
+/// Von Hand gelten danach wieder alle Halte.
+#[test]
+fn umschalten_haelt_nicht() {
+    let registry = registry();
+    let mut sim = world(&registry, &scenario(), NavMode::Off);
+    let mut busy = 0;
+    for intent in [Intent::SetAutopilot(true), begin(None)] {
+        sim.push_intent(sim.now(), intent).unwrap();
+    }
+    for hour in 1..20 {
+        for on in [false, true] {
+            let next = SimTime(hour * HOUR + if on { 1 } else { 0 });
+            assert_eq!(sim.run_until_halt(next, true), Stop::Reached);
+            set_needs(&mut sim, &registry, &[]);
+            busy += u32::from(sim.player_task().is_some());
+            sim.push_intent(next, Intent::SetAutopilot(on)).unwrap();
+        }
+    }
+    assert!(busy >= 10, "{busy}");
+    let last = sim.now();
+    assert_eq!(sim.run_until_halt(last + 1, true), Stop::Reached);
+    assert!(sim.lapse().is_some());
+
+    sim.push_intent(sim.now(), Intent::SetAutopilot(false))
+        .unwrap();
+    assert_eq!(sim.run_until_halt(last + 24 * HOUR, true), Stop::Halt);
+    let reason = &sim.last_halt().unwrap().reason;
+    let own = matches!(
+        reason,
+        HaltReason::Need { .. } | HaltReason::InteractionEnded
+    );
+    assert!(own, "{reason:?}");
+}
+
 /// Ein Defekt in seiner Wohnung hält mitten im Zeitraffer, einer beim Nachbarn nicht.
 #[test]
 fn defekt() {
@@ -303,6 +361,7 @@ fn post_haelt() {
         player: Some(PlayerStartDef {
             balance: Some(Money::ZERO),
             pantry: None,
+            autopilot: false,
         }),
         ..ScenarioDef::ad_hoc("teure_bruchbude", 1, 30)
     };

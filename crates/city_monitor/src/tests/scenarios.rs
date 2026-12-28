@@ -12,14 +12,15 @@ use crate::economy::{Scope, economy_view};
 use crate::history::History;
 use crate::setup::build_world;
 use crate::views::{
-    agent_detail, agent_rows, day_summary, departed, gantt_day, inventory_overview, known_name,
-    need_series, status_series, task_tooltip,
+    agent_detail, agent_rows, candidate_rows, control_note, day_summary, decision_for_task,
+    departed, gantt_day, inventory_overview, known_name, need_series, status_series,
+    task_for_decision, task_tooltip,
 };
 use crate::warnings::{
     Subject, WarningKind, WarningRow, conditions, jump_target, warning_rows, warning_rows_named,
 };
 use city_content::{Registry, ScenarioDef};
-use city_core::{Money, SimTime};
+use city_core::{Intent, Money, SimTime};
 use city_sim::maintenance::UnitKey;
 use city_sim::{DunningStage, EndCause, RentEventKind, SimWorld, object_id};
 use std::path::PathBuf;
@@ -428,4 +429,44 @@ fn neglected_scenario_warns_from_day_four() {
         assert_eq!(warnings.len(), 1, "{warnings:#?}");
         assert_eq!((warnings[0].raised, warnings[0].ended), (raised, None));
     }
+}
+
+/// Der Spieler im Autopilot: Der Kopf nennt, wer ihn steuert, jeder Task hat seine
+/// Entscheidung, und die Kandidatentabelle erklärt jede Wahl. Von Hand kommt keine dazu.
+#[test]
+fn autopilot_explains_every_choice() {
+    let (registry, mut sim) = scenario("autopilot_8_tage");
+    let mut history = History::start(&mut sim);
+    let id = sim.player().unwrap();
+    let day = SimTime::at(1, 0, 0);
+    history.advance(&mut sim, day);
+    let note = |sim: &SimWorld| control_note(sim, id);
+    assert_eq!(note(&sim).unwrap(), "Autopilot seit Tag 1 00:00");
+    let resident = history.agents.keys().find(|&&other| other != id).unwrap();
+    assert_eq!(control_note(&sim, *resident), None);
+
+    let agent = &history.agents[&id];
+    assert!(agent.tasks.len() >= 5, "{}", agent.tasks.len());
+    for (i, task) in agent.tasks.iter().enumerate() {
+        let decision = decision_for_task(&agent.decisions, task).expect("Entscheidung zum Task");
+        let decision = &agent.decisions[decision];
+        assert_eq!(task_for_decision(&agent.tasks, decision), Some(i));
+    }
+    let mut chosen = 0;
+    for decision in agent.decisions.iter().filter(|d| d.chosen.is_some()) {
+        let rows = candidate_rows(decision, |id| id.to_string(), |id| id.to_string());
+        let picked: Vec<_> = rows.iter().filter(|r| r.chosen).collect();
+        assert_eq!(picked.len(), 1);
+        assert!(picked[0].share > 0.0, "{decision:?}");
+        chosen += 1;
+    }
+    assert!(chosen >= 5, "{chosen}");
+    look_at_everything(&sim, &registry, &history);
+
+    sim.push_intent(sim.now(), Intent::SetAutopilot(false))
+        .unwrap();
+    history.advance(&mut sim, day + SimTime::TICKS_PER_HOUR);
+    assert_eq!(note(&sim).unwrap(), "von Hand gesteuert");
+    let last = history.agents[&id].decisions.last().unwrap();
+    assert!(last.at < day, "{last:?}");
 }

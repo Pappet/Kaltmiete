@@ -87,6 +87,8 @@ fn format_ist_festgeschrieben() {
         (180_975, Intent::SetLapse(Some(goal(Some(230_400))))),
         (180_976, Intent::SetLapse(Some(goal(None)))),
         (180_977, Intent::SetLapse(None)),
+        (180_980, Intent::SetAutopilot(true)),
+        (180_990, Intent::SetAutopilot(false)),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -112,6 +114,8 @@ fn format_ist_festgeschrieben() {
 {{"tick":180975,"lapse":{{"until":230400}}}}
 {{"tick":180976,"lapse":{{}}}}
 {{"tick":180977,"lapse":{{"off":true}}}}
+{{"tick":180980,"autopilot":true}}
+{{"tick":180990,"autopilot":false}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )

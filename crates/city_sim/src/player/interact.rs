@@ -6,14 +6,14 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::{PlayerActivity, lives_at, place_of, shop};
+use super::{PlayerActivity, by_hand, lives_at, place_of, shop};
 use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
     begin_task, reschedule_interaction_end,
 };
-use crate::goods::ReturnCause;
+use crate::goods::{GoodsCatalog, Items, ReturnCause};
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::Joints;
 use crate::maintenance::{Defects, file_report, home_unit};
@@ -26,7 +26,8 @@ use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, Binding, OBJECT_BINDING, StepTarget, actor_slot};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, AccessPurpose, ExecutionMode, SlotBinding};
+use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
+use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
@@ -36,8 +37,9 @@ const EVENT_CAPACITY: usize = 256;
 
 /// Was aus einer Wahl des Spielers wurde. Jede Wahl bekommt genau eine erste
 /// Antwort; eine begonnene endet mit `Finished` oder `Aborted`, außer der Spieler
-/// wird entfernt (`SimWorld::despawn_agent`). Dazu die Antwort auf eine
-/// Mängelmeldung.
+/// wird entfernt (`SimWorld::despawn_agent`) oder der Autopilot übernimmt sie. Schaltet
+/// der Spieler ihn aus, hört er umgekehrt auch, wie dessen letzter Schritt endet. Dazu
+/// die Antwort auf eine Mängelmeldung.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEventKind {
     /// Die Interaktion läuft bis `ends_at`.
@@ -135,7 +137,9 @@ impl SimWorld {
 
     /// Alle Interaktionen von `object`, die es für den Spieler gibt, in der
     /// Reihenfolge des Objekttyps, je mit dem Grund, falls sie gerade nicht geht.
-    /// Dieselbe Prüfung wie beim Start. Leer ohne Spieler aus
+    /// Dieselbe Prüfung wie beim Start. Ausgelassen ist, was nur für ihn da ist, um
+    /// Übriges zu verbrauchen, solange er nichts davon hat ([`nothing_left`]). Leer ohne
+    /// Spieler aus
     /// [`SimWorld::spawn_player`] oder ohne Objekt.
     pub fn player_options(&self, object: ObjectId) -> Vec<PlayerOption> {
         let world = self.world();
@@ -163,6 +167,7 @@ impl SimWorld {
             .iter()
             .filter_map(|id| catalog.interactions.get(id))
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
+            .filter(|i| !nothing_left(world, player, i))
             .map(|i| PlayerOption {
                 interaction: i.id.clone(),
                 price: shop::price(world, player, object, i),
@@ -180,9 +185,27 @@ impl SimWorld {
     }
 }
 
+/// Verbraucht `interaction` etwas, das der Spieler nicht trägt, und gibt es sie nur für ihn?
+/// Das ist `drink.finish`: Getränke kommen nur über den Autopilot in seine Tasche
+/// (Notiz 0058), sonst stünde es immer gesperrt am Kühlschrank.
+fn nothing_left(world: &World, player: Entity, interaction: &Interaction) -> bool {
+    if interaction.modes.contains(&ExecutionMode::Npc) {
+        return false;
+    }
+    let goods = &world.resource::<GoodsCatalog>().goods;
+    let carries = |tag: &String| {
+        let agent = world.get::<Agent>(player);
+        let mut items =
+            (agent.into_iter()).flat_map(|a| world.resource::<Items>().carried_by(a.id));
+        items.any(|(_, i)| goods.get(&i.good).is_some_and(|g| g.tags.contains(tag)))
+    };
+    let mut effects = interaction.effects.iter();
+    effects.any(|e| matches!(e, Effect::ConsumeTag(tag) if !carries(tag)))
+}
+
 /// Ausführungsmodus eines Agenten ohne aktive Eingaben.
 pub(crate) fn auto_mode(world: &World, entity: Entity) -> ExecutionMode {
-    if world.get::<PlayerControlled>(entity).is_some() {
+    if by_hand(world, entity) {
         ExecutionMode::PlayerAuto
     } else {
         ExecutionMode::Npc
@@ -210,6 +233,15 @@ fn check(
     object: ObjectId,
     interaction: &str,
 ) -> Result<TaskChoice, InteractionError> {
+    let busy = || {
+        let id = world.get::<Agent>(player).map(|a| a.id);
+        id.map_or(InteractionError::AgentNotFound, InteractionError::AgentBusy)
+    };
+    // Im Autopilot wählt er nicht selbst. Eine Wahl schaltet ihn aus, hier kommt sie
+    // nur an, wenn im selben Tick wieder eingeschaltet wurde.
+    if !by_hand(world, player) {
+        return Err(busy());
+    }
     let index = &world.resource::<ObjectIndex>().0;
     let &object_entity = index.get(&object).ok_or(InteractionError::ObjectNotFound)?;
     let place = world
@@ -222,8 +254,7 @@ fn check(
     }
     // Auch in der Schlange ist er beschäftigt.
     if world.get::<CurrentTask>(player).is_some() {
-        let id = world.get::<Agent>(player).map(|a| a.id);
-        return Err(id.map_or(InteractionError::AgentNotFound, InteractionError::AgentBusy));
+        return Err(busy());
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     let access = AccessContext {
@@ -258,7 +289,8 @@ fn check(
 }
 
 /// Der Spieler ist am Zug: Wer den Raum verlassen hat, bricht ab, danach folgen
-/// Wahl, Abbruch und Meldungen in der Reihenfolge des Eingangs.
+/// Wahl, Abbruch und Meldungen in der Reihenfolge des Eingangs. Im Autopilot bleiben
+/// davon nur Meldungen und die Absage an eine Wahl.
 ///
 /// Läuft nach `advance_interactions` und vor `settle_queues`. Ohne Spieler
 /// passiert nichts, und die Eingaben bleiben liegen.
@@ -267,9 +299,9 @@ pub(crate) fn act(world: &mut World) {
     let Some((player, id)) = query.iter(world).next().map(|(e, a)| (e, a.id)) else {
         return;
     };
-    let left = world
-        .get::<CurrentTask>(player)
-        .is_some_and(|task| place_of(world, player) != Some(task.place));
+    let by_hand = by_hand(world, player);
+    let task = world.get::<CurrentTask>(player).filter(|_| by_hand);
+    let left = task.is_some_and(|task| place_of(world, player) != Some(task.place));
     if left {
         abort(world, id, player, AbortReason::PlayerAborted);
     }
@@ -282,6 +314,7 @@ pub(crate) fn act(world: &mut World) {
     }
     for command in commands {
         match command {
+            PlayerCommand::Abort | PlayerCommand::Complete { .. } if !by_hand => {}
             PlayerCommand::Abort => {
                 abort(world, id, player, AbortReason::PlayerAborted);
                 // Auch ohne laufenden Task: Was er trägt, geht zurück.
@@ -297,7 +330,9 @@ pub(crate) fn act(world: &mut World) {
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
         }
     }
-    shop::enforce(world, id, player);
+    if by_hand {
+        shop::enforce(world, id, player);
+    }
 }
 
 pub(super) fn abort(world: &mut World, id: AgentId, player: Entity, reason: AbortReason) {
@@ -462,12 +497,9 @@ pub(crate) fn note_task_event(
         },
         _ => return,
     };
-    let is_player = world
-        .resource::<AgentIndex>()
-        .0
-        .get(&agent)
-        .is_some_and(|&e| world.get::<PlayerControlled>(e).is_some());
-    if !is_player {
+    let index = &world.resource::<AgentIndex>().0;
+    let controlled = index.get(&agent).is_some_and(|&e| by_hand(world, e));
+    if !controlled {
         return;
     }
     let Some((object, interaction)) = task_object(world, task) else {
