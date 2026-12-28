@@ -620,6 +620,52 @@ mod tests {
         (registry, furn)
     }
 
+    /// Eine Möbel-Beschriftung hinter einem Kasten der Anzeige fehlt. Die Kästen stehen bei
+    /// den Beschriftungen der Bewohner (`hud::place_labels`).
+    #[test]
+    fn labels_avoid_the_boxes() {
+        let anchor = Vec3::new(0.0, 1.0, 0.0);
+        let eye = anchor + 6.0 * Vec3::Z;
+        for (rect, shown) in [
+            (Rect::new(400.0, 300.0, 595.0, 400.0), false),
+            (Rect::new(400.0, 300.0, 580.0, 400.0), true),
+        ] {
+            let mut world = World::new();
+            world.insert_resource(Labels {
+                on: true,
+                font: default(),
+            });
+            world.insert_resource(FurnitureView {
+                furniture: true,
+                slots: false,
+            });
+            world.insert_resource(ViewCut {
+                floor: None,
+                covers: false,
+                levels: vec![0],
+            });
+            world.init_resource::<Occluders>();
+            world.insert_resource(hud::AgentLabelRects(vec![rect]));
+            let pose = crate::camera::CamPoint::looking(eye, anchor);
+            let at = Transform::from_translation(eye);
+            world.spawn((hud::tests::camera(), at, FlyCam::new(&pose)));
+            let label = FurnitureLabel {
+                building: None,
+                floor: 0,
+                anchor,
+                point: false,
+            };
+            let node = ComputedNode {
+                size: Vec2::new(100.0, 18.0),
+                ..ComputedNode::DEFAULT
+            };
+            let label = world.spawn((label, Node::default(), node)).id();
+            world.run_system_cached(place_labels).unwrap();
+            let want = crate::aim::shown(shown);
+            assert_eq!(world.get(label), Some(&want), "{rect:?}");
+        }
+    }
+
     /// Die 18 Typen mit Grundfläche aus `content/objects.ron` (Stand 3.1b)
     /// haben eine Möbelart. Neue Typen fallen auf Grau zurück, ohne dass
     /// dieser Test bricht (neuer Content braucht keinen neuen Code).

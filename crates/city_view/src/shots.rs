@@ -40,10 +40,18 @@
 //! # wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion
 //! wahl 1 07:05 15.5,0,-8.5,-135,0 a_flat_2_fridge pantry.take
 //! abbruch 1 07:05:10
+//! # melden Tag Uhrzeit Objekt
+//! melden 1 07:06 a_flat_2_radiator
+//! postfach 1 07:07 auf
+//! postfach 1 07:09 zu
 //! ```
 //!
 //! Der Ort einer `wahl` ist der Fuß, wie bei `fp:`. Pose und Wahl gehen als Intents an die
-//! Simulation wie im Spiel; lehnt sie ab, endet die Serie mit dem Grund. Weil die
+//! Simulation wie im Spiel; lehnt sie ab, endet die Serie mit dem Grund. `melden` meldet einen
+//! Mangel seiner Wohnung. Das Postfach bleibt offen, bis `postfach … zu` kommt; dann gilt alles
+//! darin als gelesen. Die Antwort auf `melden` und die Einblendung bei neuer Post stehen im
+//! Bild, solange sie bei 1× stünden (eine und anderthalb Minuten Spielzeit
+//! danach); andere Meldungen fehlen. Weil die
 //! Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen Tick
 //! vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen Raum
 //! steht als eben noch, bricht ab, was er tat, und nach 900 Ticks ohne neue Pose verfällt
@@ -86,7 +94,7 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl` oder `abbruch`.
+/// Eine Zeile `wahl`, `abbruch`, `melden` oder `postfach`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -104,6 +112,12 @@ pub enum ActSpec {
         interaction: String,
     },
     Abort,
+    /// Meldet den Mangel am Objekt mit diesem Schlüssel.
+    Report {
+        object: String,
+    },
+    /// Öffnet (`true`) oder schließt das Postfach.
+    Post(bool),
 }
 
 /// Bild oder Handlung, solange die Zeilen noch in einer Liste stehen.
@@ -163,6 +177,15 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
         }
         ["abbruch", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Abort)),
         ["abbruch", ..] => Err("erwartet `abbruch Tag Uhrzeit`".into()),
+        ["melden", day, clock, object] => {
+            let object = (*object).to_owned();
+            Ok((parse_time(day, clock)?, ActSpec::Report { object }))
+        }
+        ["melden", ..] => Err("erwartet `melden Tag Uhrzeit Objekt`".into()),
+        ["postfach", day, clock, way @ ("auf" | "zu")] => {
+            Ok((parse_time(day, clock)?, ActSpec::Post(*way == "auf")))
+        }
+        ["postfach", ..] => Err("erwartet `postfach Tag Uhrzeit auf|zu`".into()),
         _ => Err("erwartet `wahl Tag Uhrzeit x,y,z,yaw,pitch Objekt Interaktion`".into()),
     }
 }
@@ -243,7 +266,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
             player = true;
             continue;
         }
-        if matches!(cols[0], "wahl" | "abbruch") {
+        if matches!(cols[0], "wahl" | "abbruch" | "melden" | "postfach") {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
             }
@@ -307,6 +330,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::{Args, PlayerChoice};
     use crate::camera::FOLLOW_OFFSET;
     use bevy::math::Vec3;
 
@@ -418,6 +442,29 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
     }
 
     #[test]
+    fn melden_und_postfach() {
+        let text = "\
+spieler
+postfach 1 07:02 auf
+melden 1 07:03 a_flat_2_radiator
+postfach 1 07:04 zu
+1 07:05 uebersicht alle a.png
+";
+        let series = parse(text, Path::new("")).unwrap();
+        let acts = series.shots[0].acts.iter();
+        let acts: Vec<_> = acts.map(|a| (a.line, a.at, a.what.clone())).collect();
+        let object = "a_flat_2_radiator".to_owned();
+        assert_eq!(
+            acts,
+            [
+                (2, SimTime::at(0, 7, 2), ActSpec::Post(true)),
+                (3, SimTime::at(0, 7, 3), ActSpec::Report { object }),
+                (4, SimTime::at(0, 7, 4), ActSpec::Post(false)),
+            ]
+        );
+    }
+
+    #[test]
     fn handlungen_mit_fehlern() {
         let shot = "1 08:00 uebersicht alle z.png";
         let bad = [
@@ -442,6 +489,20 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
                 "Zeile 2: ",
             ),
             ("spieler\nabbruch 0 07:00", "Zeile 2: Tag ab 1"),
+            (
+                "melden 1 07:00 a_flat_2_radiator",
+                "Zeile 1: `melden` braucht vorher `spieler`",
+            ),
+            (
+                "postfach 1 07:00 auf",
+                "Zeile 1: `postfach` braucht vorher `spieler`",
+            ),
+            ("spieler\nmelden 1 07:00", "Zeile 2: erwartet `melden"),
+            ("spieler\npostfach 1 07:00", "Zeile 2: erwartet `postfach"),
+            (
+                "spieler\npostfach 1 07:00 offen",
+                "Zeile 2: erwartet `postfach",
+            ),
             (
                 "spieler\nabbruch 1 09:00",
                 "Zeile 2: danach kommt kein Bild",
@@ -473,13 +534,14 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese beiden haben einen Spieler.
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese drei haben einen Spieler. Das
+    /// Szenario daneben ist gültig und beginnt mit ihm und einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
         let mut players = Vec::new();
-        for file in std::fs::read_dir(dir).unwrap() {
-            let path = file.unwrap().path();
+        let files = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path());
+        for path in files.filter(|p| p.extension().is_some_and(|e| e == "txt")) {
             let text = std::fs::read_to_string(&path).unwrap();
             let series = parse(&text, Path::new("")).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             if series.player {
@@ -487,7 +549,16 @@ wahl 1 07:05 1,0,2,90,-5 a_flat_2_fridge pantry.take # gleich nach dem Bild
             }
         }
         players.sort();
-        assert_eq!(players, ["autopilot", "spieler"]);
+        assert_eq!(players, ["anzeige", "autopilot", "spieler"]);
+        let args = Args {
+            scenario: Some(dir.join("anzeige.ron")),
+            player: PlayerChoice::Game,
+            ..Args::default()
+        };
+        let (_, sim, _) = crate::load(&args, SimTime::ZERO).unwrap();
+        let defects = sim.player_defects();
+        assert_eq!(defects.len(), 1);
+        assert_eq!(defects[0].type_id, "radiator");
     }
 
     #[test]

@@ -18,8 +18,7 @@
 //! bei 5×, kurz bevor die Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5`
 //! 03:46). Messungen und Aufnahmen haben keinen Spieler: Er änderte, wer wann wo ist,
 //! und die Werte und Bilder wären nicht mehr mit den alten vergleichbar. Nur eine Serie
-//! mit der Zeile `spieler` (`shots`) hat einen. Alle Regeln
-//! stehen in [`start_of`].
+//! mit der Zeile `spieler` (`shots`) hat einen. Alle Regeln stehen in [`start_of`].
 //!
 //! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
 
@@ -172,6 +171,15 @@ impl Args {
         let (h, m, s) = self.at.unwrap_or(START_AT);
         SimTime::at(day - 1, h, m) + s * SimTime::TICKS_PER_SECOND
     }
+}
+
+/// Sagt die Serie `spieler`, gibt es ihn auch neben `--beobachter`: Ohne ihn könnte sie
+/// nicht laufen.
+pub fn for_series(mut args: Args, series_player: bool) -> Args {
+    if series_player {
+        args.player = PlayerChoice::Game;
+    }
+    args
 }
 
 /// Startregeln: Zeit, Tempo und Ansicht nach Aufruf und Szenario.
@@ -578,12 +586,15 @@ mod tests {
     /// Eine Serie mit Spieler läuft bei 1×; wo er steht, sagt jedes Bild.
     #[test]
     fn serie_mit_spieler() {
-        let mut args = p(&["--headless", "--shots", "a.txt"]).unwrap();
-        assert_eq!(args.player, PlayerChoice::None);
-        args.player = PlayerChoice::Game;
-        let args = start_of(&args, true);
-        assert_eq!(args.player, PlayerChoice::Game);
-        assert_eq!((args.scale, args.first_person), (TimeScale::X1, false));
+        let series = ["--headless", "--shots", "a.txt"];
+        for more in [&[][..], &["--beobachter"], &["--scenario", "x.ron"]] {
+            let args = p(&[&series[..], more].concat()).unwrap();
+            assert_eq!(args.player, PlayerChoice::None);
+            assert_eq!(for_series(args.clone(), false), args);
+            let args = start_of(&for_series(args, true), true);
+            assert_eq!(args.player, PlayerChoice::Game, "{more:?}");
+            assert_eq!((args.scale, args.first_person), (TimeScale::X1, false));
+        }
     }
 
     /// `--beobachter` ist der alte Standard, mit und ohne Spieler im Szenario.

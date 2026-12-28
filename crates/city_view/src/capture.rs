@@ -13,11 +13,13 @@
 //! - Die Simulation steht (der Takt ist gehalten); für jede Aufnahme spult
 //!   der Ablauf sie mit `run_until(…, true)` bis zum Zeitpunkt vor. Die
 //!   nächste Aufnahme beginnt erst, wenn das Bild zurückgelesen ist.
-//! - In Serien mit Spieler ([`CaptureRequest::player`]) sendet der Ablauf dabei Pose, Wahl
-//!   und Abbruch über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen Augen steht
-//!   der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz, Angebot und
-//!   Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der Simulation liest
-//!   der Ablauf selbst; Meldungen, die nach Echtzeit verblassen, gibt es in Bildern nicht.
+//! - In Serien mit Spieler ([`CaptureRequest::player`]) sendet der Ablauf dabei Pose, Wahl,
+//!   Abbruch und Mängelmeldung über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen
+//!   Augen steht der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz,
+//!   Angebot und Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der
+//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild nach der Spielzeit:
+//!   die Antwort auf eine Mängelmeldung ([`Note::still`]) und die Einblendung bei neuer Post
+//!   ([`Toast::still`]). Andere Meldungen gibt es in Bildern nicht.
 //! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
@@ -38,7 +40,7 @@ use std::{
 use bevy::{
     camera::RenderTarget,
     diagnostic::FrameCount,
-    ecs::system::NonSendMarker,
+    ecs::system::{NonSendMarker, SystemParam},
     prelude::*,
     render::{
         Render, RenderApp,
@@ -47,15 +49,18 @@ use bevy::{
     },
 };
 use city_core::{AgentId, Intent, SimTime};
-use city_sim::NavStats;
 use city_sim::player::PlayerEventKind;
+use city_sim::{NavStats, SimWorld};
 
-use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
+use crate::act::Note;
+use crate::act_text;
+use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
 use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::intent_log::ViewPose;
 use crate::player::{self, Player, ViewMode};
+use crate::post::{Post, Toast};
 use crate::shots::FloorSpec;
 
 /// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
@@ -121,7 +126,46 @@ pub struct Act {
     pub at: SimTime,
     /// Pose vor einer Wahl.
     pub pose: Option<ViewPose>,
-    pub intent: Intent,
+    pub what: Deed,
+}
+
+/// Was er dabei tut.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Deed {
+    Send(Intent),
+    /// Nur die Ansicht: Die Simulation erfährt davon nichts.
+    OpenPost,
+    /// Markiert alles bis zur neuesten Nachricht als gelesen.
+    ClosePost,
+}
+
+/// Anzeige des Spielers, die eine Aufnahme selbst stellt. Ohne ihn fehlt alles außer dem
+/// Content.
+#[derive(SystemParam)]
+struct Hud<'w> {
+    content: Res<'w, Content>,
+    note: Option<ResMut<'w, Note>>,
+    post: Option<ResMut<'w, Post>>,
+    toast: Option<ResMut<'w, Toast>>,
+}
+
+impl Hud<'_> {
+    /// Meldung und Einblendung zum Zeitpunkt des Bilds, von außen keine.
+    fn set(&mut self, sim: &SimWorld, eyes: bool) {
+        let registry = &self.content.registry;
+        if let Some(note) = &mut self.note {
+            **note = Note::default();
+            if eyes {
+                note.still(sim, registry);
+            }
+        }
+        if let (Some(toast), Some(post)) = (&mut self.toast, &self.post) {
+            **toast = Toast::default();
+            if eyes {
+                toast.still(sim, post, registry);
+            }
+        }
+    }
 }
 
 /// Was aufgenommen wird.
@@ -206,21 +250,57 @@ pub fn view_pose(eyes: &CamPoint) -> ViewPose {
 }
 
 /// Führt eine Handlung aus und rechnet den Tick, der sie beantwortet.
-fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork) -> Result<(), String> {
+fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Result<(), String> {
     let fail = |why: String| format!("Zeile {}: {why}", act.line);
     let sim = &mut sim.0;
     sim.run_until(act.at, true);
+    let wish = match (&act.what, &mut hud.post) {
+        (Deed::Send(intent), _) => intent.clone(),
+        (Deed::OpenPost | Deed::ClosePost, None) => return Err(fail("ohne Postfach".into())),
+        (Deed::OpenPost, Some(post)) => {
+            post.show(sim);
+            return Ok(());
+        }
+        (Deed::ClosePost, Some(post)) => {
+            post.close(sim);
+            // Ohne Ungelesenes gibt es nichts zu senden.
+            let Some(up_to) = post.to_send(sim) else {
+                return Ok(());
+            };
+            Intent::MarkMessagesRead { up_to }
+        }
+    };
     sim.drain_player_events();
     let pose = act.pose.as_ref().map(ViewPose::intent);
-    for intent in pose.into_iter().chain([act.intent.clone()]) {
+    for intent in pose.into_iter().chain([wish.clone()]) {
         clock
             .send(sim, act.at, intent)
             .map_err(|e| fail(format!("nicht gesendet: {e}")))?;
     }
     sim.run_until(act.at + 1, true);
     let events = sim.drain_player_events();
+    if let Intent::ReportDefect { object } = wish {
+        // Im selben Tick kann auch etwas anderes fertig werden.
+        let answer = events.iter().find_map(|e| match e.kind {
+            PlayerEventKind::DefectReported { .. } if e.object == object => Some(Ok(())),
+            PlayerEventKind::ReportRejected(why) => Some(Err(why)),
+            _ => None,
+        });
+        return match answer {
+            Some(Ok(())) => Ok(()),
+            Some(Err(why)) => {
+                let why = act_text::not_reported(why);
+                Err(fail(format!("Meldung abgelehnt: {why}")))
+            }
+            // Nach der Räumung gibt es niemanden mehr, der meldet.
+            None => Err(fail("Meldung ohne Antwort".into())),
+        };
+    }
+    if let Intent::MarkMessagesRead { .. } = wish {
+        return Ok(());
+    }
     // Die erste Antwort zählt: Eine sehr kurze Interaktion könnte schon zu Ende sein.
-    match (&act.intent, events.first().map(|e| &e.kind)) {
+    match (&wish, events.first().map(|e| &e.kind)) {
         (Intent::ChooseInteraction { interaction, .. }, Some(PlayerEventKind::Rejected(why))) => {
             Err(fail(format!("`{interaction}` abgelehnt: {why}")))
         }
@@ -245,9 +325,11 @@ fn play(
     clock: &mut Clockwork,
     mode: &mut ResMut<ViewMode>,
     player: &mut Player,
+    hud: &mut Hud,
 ) -> Result<(), String> {
+    let known = sim.0.player_messages().next_back().map(|m| m.id);
     for act in &shot.acts {
-        perform(act, sim, clock)?;
+        perform(act, sim, clock, hud)?;
     }
     let eyes = match &shot.cam {
         ShotCam::FirstPerson(eyes) => Some(eyes),
@@ -266,6 +348,11 @@ fn play(
     }
     // Sonst stünde im Bild als Meldung, was Minuten vorher fertig war.
     sim.0.drain_player_events();
+    for m in sim.0.player_messages().filter(|m| Some(m.id) > known) {
+        let at = city_scene::clock_text_seconds(m.at);
+        info!("Post {at}: {:?}", m.kind);
+    }
+    hud.set(&sim.0, eyes.is_some());
     let Some(eyes) = eyes else {
         mode.set_if_neq(ViewMode::Observer);
         return Ok(());
@@ -350,7 +437,7 @@ fn run_shots(
     pending: Res<PendingPipelines>,
     mut state: ResMut<CaptureState>,
     (mut sim, mut clock): (ResMut<Sim>, ResMut<Clockwork>),
-    (mut mode, mut player): (ResMut<ViewMode>, ResMut<Player>),
+    (mut mode, mut player, mut hud): (ResMut<ViewMode>, ResMut<Player>, Hud),
     scene: Res<CurrentScene>,
     mut cut: ResMut<ViewCut>,
     mut follow: ResMut<Follow>,
@@ -398,7 +485,7 @@ fn run_shots(
                 return;
             }
             if request.player
-                && let Err(e) = play(shot, &mut sim, &mut clock, &mut mode, &mut player)
+                && let Err(e) = play(shot, &mut sim, &mut clock, &mut mode, &mut player, &mut hud)
             {
                 error!("Serie abgebrochen, {e}");
                 exit.write(AppExit::error());
@@ -508,16 +595,22 @@ fn run_shots(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::act::{ActPlugin, Note, Offer};
+    use crate::act::{ActPlugin, Offer};
     use crate::aim::{Aim, AimPlugin};
+    use crate::args::{Args, PlayerChoice};
+    use crate::bridge::Content;
     use crate::camera::{CamSpec, parse_cam_spec};
     use crate::doors::{DoorsPlugin, tests::mini as mini_doors};
     use crate::furniture::Furniture;
     use crate::locks::{Locks, LocksPlugin, tests::game};
     use crate::player::tests::view_app_with;
+    use crate::post::PostPlugin;
     use crate::shots;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
+    use city_sim::Location;
+    use city_sim::player::{PlayerPhase, PlayerTask};
+    use city_sim::scheduler::AgentIndex;
 
     fn image(pixels: &[[u8; 4]]) -> Image {
         Image::new(
@@ -594,20 +687,36 @@ mod tests {
         }
     }
 
-    /// Stellt die Bilder einer Serie mit Spieler ein wie `run_shots` und gibt je Bild das
-    /// Möbel im Fadenkreuz, die Namen im Angebot und die laufende Interaktion zurück, oder
-    /// warum die Serie endet.
-    fn play_series(text: &str) -> Result<Vec<(String, usize, Option<String>)>, String> {
+    /// Was ein Bild einer Serie mit Spieler zeigt.
+    #[derive(Debug)]
+    struct Seen {
+        /// Möbel im Fadenkreuz.
+        aim: String,
+        /// Zeilen im Angebot.
+        rows: usize,
+        /// Laufende Interaktion.
+        task: Option<PlayerTask>,
+        /// Ort des Spielers in der Simulation.
+        place: String,
+    }
+
+    /// Stellt die Bilder einer Serie mit Spieler ein wie `run_shots` und gibt zurück, was
+    /// `look` in jedem sieht, oder warum die Serie endet.
+    fn run_series<T>(
+        args: &Args,
+        text: &str,
+        look: impl Fn(&World) -> T,
+    ) -> Result<Vec<T>, String> {
         let series = shots::parse(text, std::path::Path::new("")).unwrap();
         let mut app = view_app_with(60.0, true, false, |app| {
-            let (content, sim, _) = crate::load(&game(), SimTime::ZERO).unwrap();
+            let (content, sim, _) = crate::load(args, SimTime::ZERO).unwrap();
             let (_, furn) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
             app.insert_resource(content)
                 .insert_resource(Sim(sim))
                 .insert_resource(Locks::new(true))
                 .insert_resource(mini_doors())
                 .insert_resource(Furniture(furn))
-                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin));
+                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin));
         });
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut seen = Vec::new();
@@ -631,8 +740,16 @@ mod tests {
                             mut cut: ResMut<ViewCut>,
                             mut follow: ResMut<Follow>,
                             mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
-                            mut doors: ResMut<Doors>| {
-                play(&shot, &mut sim, &mut clock, &mut mode, &mut player)?;
+                            mut doors: ResMut<Doors>,
+                            mut hud: Hud| {
+                play(
+                    &shot,
+                    &mut sim,
+                    &mut clock,
+                    &mut mode,
+                    &mut player,
+                    &mut hud,
+                )?;
                 let (cut, follow) = (&mut cut, &mut follow);
                 prepare(&shot, &mut sim, cut, follow, &mut cams, &mut doors, false);
                 Ok::<_, String>(())
@@ -642,22 +759,37 @@ mod tests {
                 app.update();
             }
             let world = app.world();
-            let sim = &world.resource::<Sim>().0;
-            assert_eq!(sim.now(), line.at);
-            // Die Kamera bleibt, wo das Bild sie haben will, und keine alte Meldung steht da.
+            assert_eq!(world.resource::<Sim>().0.now(), line.at);
+            // Die Kamera bleibt, wo das Bild sie haben will.
             if let Some(foot) = viewer {
                 let off = world.resource::<Player>().walk.foot.distance(foot);
                 assert!(off < 0.02, "{off} m daneben");
             }
+            seen.push(look(world));
+        }
+        Ok(seen)
+    }
+
+    /// Was die Bilder einer Serie im ausgelieferten Viertel zeigen. Eine alte Meldung steht
+    /// nie da.
+    fn play_series(text: &str) -> Result<Vec<Seen>, String> {
+        run_series(&game(), text, |world| {
             assert_eq!(world.resource::<Note>().text, "");
             let aim = match world.resource::<Aim>() {
                 Aim::Object(kind) => kind.clone(),
                 other => format!("{other:?}"),
             };
-            let task = sim.player_task().map(|t| t.interaction);
-            seen.push((aim, world.resource::<Offer>().rows.len(), task));
-        }
-        Ok(seen)
+            let sim = &world.resource::<Sim>().0;
+            let agent = sim.world().resource::<AgentIndex>().0[&sim.player().unwrap()];
+            let place = sim.world().get::<Location>(agent).unwrap().place;
+            let (_, plan) = world.resource::<Content>().plan().unwrap();
+            Seen {
+                aim,
+                rows: world.resource::<Offer>().rows.len(),
+                task: sim.player_task(),
+                place: plan.place_key(place).unwrap().to_owned(),
+            }
+        })
     }
 
     /// Eine Serie mit Spieler: Fadenkreuz und Angebot aus seinen Augen, Wahl und Abbruch
@@ -674,16 +806,61 @@ abbruch 1 07:06
 1 07:06:01 18.5,8,-7,-166,-35 alle c.png
 1 07:07 fp:18.5,0,-7,-166,-35 alle d.png
 ";
-        let want = |aim: &str, rows, task: Option<&str>| (aim.into(), rows, task.map(String::from));
+        let seen = play_series(text).unwrap();
+        let task = |s: &Seen| s.task.as_ref().map(|t| t.interaction.clone());
+        let seen: Vec<_> = seen.iter().map(|s| (&*s.aim, s.rows, task(s))).collect();
         assert_eq!(
-            play_series(text).unwrap(),
+            seen,
             [
-                want("fridge", 3, None),
-                want("stove", 1, Some("stove.cook")),
-                want("Nothing", 0, None),
-                want("stove", 1, None),
+                ("fridge", 3, None),
+                ("stove", 1, Some("stove.cook".into())),
+                ("Nothing", 0, None),
+                ("stove", 1, None),
             ]
         );
+    }
+
+    /// Schon das erste Bild stellt ihn dorthin, wo die Kamera steht, ohne eine Handlung
+    /// davor: Sein Ort in der Simulation ist der Laden, nicht seine Wohnung.
+    #[test]
+    fn bild_ohne_handlung_stellt_ihn_hin() {
+        let seen = play_series("spieler\n1 07:49:50 fp:2,0,15.4,120,-12 alle a.png\n").unwrap();
+        let [one] = &seen[..] else { unreachable!() };
+        assert_eq!((&*one.place, &*one.aim), ("bakery_shop", "bakery_display"));
+    }
+
+    /// Die mitgelieferte Serie zeigt, was ihre Dateinamen sagen. Sie hängt an Uhrzeiten,
+    /// Bestand und Schlange: Ändern sich Tagesabläufe, sind hier ihre Zeiten nachzustellen.
+    #[test]
+    fn serie_spieler_zeigt_ihren_morgen() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/shots/spieler.txt");
+        let seen = play_series(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let doing = |s: &Seen| match &s.task {
+            None => "nichts".to_owned(),
+            Some(t) => {
+                let phase = match t.phase {
+                    PlayerPhase::Running { .. } => "läuft",
+                    PlayerPhase::AwaitingPartners { .. } => "wartet",
+                    PlayerPhase::Queued { .. } => "steht an",
+                };
+                format!("{} {phase}", t.interaction)
+            }
+        };
+        let seen: Vec<_> = (seen.iter())
+            .map(|s| (&*s.place, &*s.aim, doing(s)))
+            .collect();
+        let want = [
+            ("a_flat_2_room", "Nothing", "nichts"),
+            ("a_flat_2_room", "fridge", "nichts"),
+            ("a_flat_2_room", "stove", "nichts"),
+            ("a_flat_2_room", "stove", "nichts"),
+            ("a_flat_2_room", "stove", "stove.cook läuft"),
+            ("bakery_shop", "bakery_display", "nichts"),
+            ("bakery_shop", "bakery_counter", "nichts"),
+            ("bakery_shop", "bakery_counter", "checkout.pay steht an"),
+            ("bakery_shop", "bakery_counter", "checkout.pay läuft"),
+        ];
+        assert_eq!(seen, want.map(|(p, a, d)| (p, a, d.to_owned())));
     }
 
     /// Lehnt die Simulation ab, endet die Serie mit Zeile und Grund.
@@ -700,6 +877,146 @@ abbruch 1 07:06
             let e = play_series(&text).unwrap_err();
             assert!(e.starts_with(want) && e.len() > want.len(), "{e}");
         }
+    }
+
+    /// Das Szenario der Serie `anzeige`: Der Heizkörper der Startwohnung ist kaputt.
+    fn broken_radiator() -> Args {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
+        Args {
+            scenario: Some(dir.join("anzeige.ron")),
+            player: PlayerChoice::Game,
+            ..Args::default()
+        }
+    }
+
+    /// Einblendung, Meldung, offenes Postfach und ungelesene Nachrichten eines Bilds.
+    type Shown = (Option<Vec<String>>, String, bool, usize);
+
+    fn shown(world: &World) -> Shown {
+        let toast = world.resource::<Toast>().text.as_ref();
+        let titles = toast.map(|t| t.titles.iter().map(|l| l.text.clone()).collect());
+        let (post, sim) = (world.resource::<Post>(), &world.resource::<Sim>().0);
+        let note = world.resource::<Note>().text.clone();
+        // Was die Ansicht als gelesen zeigt, weiß auch die Simulation.
+        assert_eq!(post.unread_count(sim), sim.player_unread());
+        (titles, note, post.open, post.unread_count(sim))
+    }
+
+    /// Einblendung und Antwort stehen im Bild nach der Spielzeit, nicht nach der Zahl der
+    /// Frames. Ein Bild von außen zeigt keine von beiden und lässt das Postfach offen; das
+    /// Schließen markiert als gelesen.
+    #[test]
+    fn serie_mit_postfach() {
+        let text = "\
+spieler
+1 00:00:01 fp:15.5,0,-8.5,-135,0 alle a.png
+1 00:01:30 fp:15.5,0,-8.5,-135,0 alle b.png
+postfach 1 07:02 auf
+melden 1 07:03 a_flat_2_radiator
+1 07:03:20 15.5,8,-8.5,-135,0 alle c.png
+1 07:03:59 fp:15.5,0,-8.5,-135,0 alle d.png
+1 07:04 fp:15.5,0,-8.5,-135,0 alle e.png
+postfach 1 07:05 zu
+postfach 1 07:06 zu
+1 07:07 fp:15.5,0,-8.5,-135,0 alle f.png
+";
+        let got = run_series(&broken_radiator(), text, shown).unwrap();
+        let toast = Some(vec!["Heizkörper ist kaputt".to_owned()]);
+        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 07:05 beauftragt";
+        let want: [Shown; 6] = [
+            (toast, String::new(), false, 1),
+            (None, String::new(), false, 1),
+            (None, String::new(), true, 1),
+            (None, answer.to_owned(), true, 1),
+            (None, String::new(), true, 1),
+            (None, String::new(), false, 0),
+        ];
+        assert_eq!(got, want);
+
+        // Dieselbe Nachricht, noch frisch, aber im offenen Postfach: keine Einblendung.
+        let text = "\
+spieler
+postfach 1 00:00:10 auf
+1 00:00:30 fp:15.5,0,-8.5,-135,0 alle a.png
+";
+        let got = run_series(&broken_radiator(), text, shown).unwrap();
+        assert_eq!(got, [(None, String::new(), true, 1)]);
+    }
+
+    /// Die ersten zwei Tage der mitgelieferten Serie zeigen, was ihre Dateinamen sagen. Bild 06
+    /// hängt am Zeitpunkt der Reparatur: Wird das rot, steht er im Log („Post …“).
+    #[test]
+    fn serie_anzeige_bis_zur_reparatur() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots/anzeige.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let end = text.find("anzeige_06_repariert.png").unwrap();
+        let end = end + text[end..].find('\n').unwrap();
+        let got = run_series(&broken_radiator(), &text[..end], |world| {
+            let sick = crate::act_hud::player_status(&world.resource::<Sim>().0);
+            (shown(world), sick.len())
+        });
+        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 07:05 beauftragt";
+        let still = |text: &str, open, unread| (None, text.to_owned(), open, unread);
+        let repaired = Some(vec!["Heizkörper ist repariert".to_owned()]);
+        assert_eq!(
+            got.unwrap(),
+            [
+                (still("", false, 1), 0),
+                (still("", true, 1), 0),
+                (still(answer, true, 1), 0),
+                (still("", false, 0), 0),
+                (still("", false, 0), 1),
+                ((repaired, String::new(), false, 1), 1),
+            ]
+        );
+    }
+
+    /// Eine Meldung, die die Simulation nicht annimmt, beendet die Serie wie eine Wahl.
+    #[test]
+    fn abgelehnte_meldung_beendet_die_serie() {
+        let radiator = "melden 1 07:03 a_flat_2_radiator";
+        for (acts, want) in [
+            (
+                "melden 1 07:03 a_flat_2_stove".to_owned(),
+                "Zeile 2: Meldung abgelehnt: dort ist nichts kaputt",
+            ),
+            (
+                format!("{radiator}\nmelden 1 07:04 a_flat_2_radiator"),
+                "Zeile 3: Meldung abgelehnt: schon gemeldet",
+            ),
+        ] {
+            let text = format!("spieler\n{acts}\n1 07:05 uebersicht alle a.png\n");
+            let e = run_series(&broken_radiator(), &text, shown).unwrap_err();
+            assert_eq!(e, want);
+        }
+    }
+
+    /// Nach der Räumung antwortet niemand auf eine Meldung. Auch dann endet die Serie, statt
+    /// ein falsches Bild zu zeigen.
+    #[test]
+    fn meldung_ohne_antwort_beendet_die_serie() {
+        let mut app = view_app_with(60.0, true, false, |app| {
+            let (content, sim, _) = crate::load(&broken_radiator(), SimTime::ZERO).unwrap();
+            app.insert_resource(content)
+                .insert_resource(Sim(sim))
+                .add_plugins((ActPlugin, PostPlugin));
+        });
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let id = sim.player().unwrap();
+        assert!(sim.despawn_agent(id));
+        let report = |mut sim: ResMut<Sim>, mut clock: ResMut<Clockwork>, mut hud: Hud| {
+            let object = city_sim::object_id("mini", "a_flat_2_radiator");
+            let act = Act {
+                line: 7,
+                at: SimTime::from_ticks(100),
+                pose: None,
+                what: Deed::Send(Intent::ReportDefect { object }),
+            };
+            perform(&act, &mut sim, &mut clock, &mut hud)
+        };
+        let answer = app.world_mut().run_system_once(report).unwrap();
+        assert_eq!(answer, Err("Zeile 7: Meldung ohne Antwort".to_owned()));
     }
 
     /// Der Himmel der Grobprüfung ist der des Bildes: Ein leeres Bild fällt bei Nacht

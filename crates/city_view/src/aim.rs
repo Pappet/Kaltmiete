@@ -155,6 +155,8 @@ fn object_name<'a>(registry: &'a Registry, object_type: &'a str) -> &'a str {
 }
 
 const NAME_SIZE: f32 = 16.0;
+/// Abstand des Hinweises unter der Bildmitte.
+pub const HINT_GAP: f32 = 24.0;
 const DOT_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.55);
 const DOT_HIT: Color = Color::WHITE;
 const DOT_EDGE: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
@@ -197,7 +199,7 @@ pub fn spawn(
             Visibility::Hidden,
         ));
     commands
-        .spawn((row(percent(50), 24.0), ChildOf(root.0)))
+        .spawn((row(percent(50), HINT_GAP), ChildOf(root.0)))
         .with_child((
             AimHint,
             Text::new(""),
@@ -246,7 +248,7 @@ fn show_hint(
     content: Res<Content>,
     mut hints: Query<(&mut Text, &mut Visibility), With<AimHint>>,
 ) {
-    let busy = doing.is_some_and(|d| d.busy());
+    let (busy, running) = doing.map_or((false, false), |d| (d.busy(), d.task.is_some()));
     for (mut name, mut vis) in &mut hints {
         if aim.is_changed() {
             match &*aim {
@@ -260,7 +262,8 @@ fn show_hint(
         let on = match &*aim {
             Aim::Nothing => false,
             Aim::Object(_) => !busy,
-            Aim::Locked(_) => true,
+            // Dort steht dann die laufende Interaktion.
+            Aim::Locked(_) => !running,
         };
         vis.set_if_neq(shown(on));
     }

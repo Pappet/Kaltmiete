@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 use crate::camera::FlyCam;
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND};
+use crate::hud::{ALARM, HudRoot, LABEL_SIZE, Labels, MARGIN, NOTICE, TEXT_BACKGROUND};
 
 /// Breite des Streifens (logische Pixel).
 pub const WIDTH: f32 = 240.0;
@@ -137,7 +137,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
         }
         // Norden fällt auf, die vier Hauptrichtungen sind heller als die übrigen.
         let color = match deg {
-            0 => Color::srgb(1.0, 0.62, 0.55),
+            0 => ALARM,
             _ if deg % 90 == 0 => Color::WHITE,
             _ => Color::srgb(0.85, 0.85, 0.85),
         };
@@ -157,16 +157,15 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
         ));
     }
     // Die Marke der Blickrichtung, unter dem Streifen.
-    let yellow = Color::srgb(1.0, 0.85, 0.3);
     commands.spawn((
-        bar(WIDTH / 2.0 - 1.0, HEIGHT - 4.0, 2.0, 4.0, yellow),
+        bar(WIDTH / 2.0 - 1.0, HEIGHT - 4.0, 2.0, 4.0, NOTICE),
         ChildOf(strip),
     ));
     commands.spawn((
         HeadingText,
         Text::new(""),
         text(LABEL_SIZE),
-        TextColor(yellow),
+        TextColor(NOTICE),
         ChildOf(frame),
     ));
 }

@@ -271,6 +271,32 @@ fn anzeige_an_der_kasse() {
     assert_eq!(s.sim.player_carried(), [goods]);
 }
 
+/// Das Personal geht mitten im Bezahlen: Es endet sofort und einmal mit „Mitakteur fehlt“,
+/// und die Ware geht zurück. Davor wartet er nur in der Schlange, denn dran ist er erst,
+/// wenn jemand an der Theke steht. Die Frist ohne Schlange prüft `joint::tests`.
+#[test]
+fn personal_geht_beim_bezahlen() {
+    let mut s = kiosk();
+    let before = s.balance();
+    s.take("snack");
+    s.choose(s.counter, PAY);
+    s.wait_for(|k| matches!(k, Started { .. }));
+    // Nur wer ihn bedient: An der zweiten Theke bezahlt gerade jemand anderes.
+    let joints = s.sim.world().resource::<crate::joint::Joints>();
+    let both = joints.of_agent(s.id).unwrap().1.agents();
+    let clerk = both.into_iter().find(|&a| a != s.id).unwrap();
+    let home = place(&s.sim, "a_flat_1_living");
+    let until = s.sim.now() + SimTime::TICKS_PER_HOUR;
+    assert!(s.sim.park_agent_for_test(clerk, home, until));
+    s.sim.run_until(until, true);
+    let kinds = s.kinds();
+    let aborts = kinds.iter().filter(|k| matches!(k, Aborted(_)));
+    assert!(aborts.eq([&Aborted(AbortReason::PartnerMissing)]));
+    let returns = kinds.iter().filter(|k| matches!(k, GoodsReturned { .. }));
+    assert_eq!((returns.count(), kinds.len()), (1, 2), "{kinds:?}");
+    s.assert_undone(before, 1, AbortReason::PartnerMissing);
+}
+
 /// Was nur Personal darf, ist als solches gekennzeichnet, gleich warum es gerade
 /// nicht geht. Bezahlen und Wohnen gehören nicht dazu.
 #[test]

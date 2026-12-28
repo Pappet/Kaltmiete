@@ -12,12 +12,14 @@ use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::player::{EYE_HEIGHT, start_point};
+use crate::post::PostPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
 use city_core::AgentId;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
+use city_save::replay::{ReplayEntry, ReplayReader};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{Location, object_id};
 use std::path::Path;
@@ -55,7 +57,7 @@ pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) ->
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, AutopilotPlugin));
+            .add_plugins((ActPlugin, PostPlugin, AutopilotPlugin));
     });
     frames(&mut app, 10);
     app
@@ -325,6 +327,64 @@ fn beginnen_und_abbrechen() {
     assert_ne!(note(&app), "");
     frames(&mut app, 60);
     assert_eq!(note(&app), "");
+}
+
+/// Eine Mängelmeldung ist keine Wahl: Steht deren Antwort noch aus, wartet er weiter, ob die
+/// Meldung zählt oder nicht. Kommt beides im selben Tick, zählt die Antwort auf die Wahl.
+#[test]
+fn meldung_beantwortet_keine_wahl() {
+    let mut app = town(60.0, MORNING);
+    stand_at(&mut app, "a_flat_2_faucet");
+    let [home, next_door, bed, faucet] = [
+        "a_flat_2_radiator",
+        "a_flat_1_radiator",
+        "a_flat_2_bed",
+        "a_flat_2_faucet",
+    ]
+    .map(|key| object_id("mini", key));
+    for object in [home, next_door] {
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert!(sim.0.fail_object_for_test(object));
+    }
+    let send = |app: &mut App, acts: &[Intent]| {
+        app.world_mut().resource_mut::<Note>().text.clear();
+        app.world_mut().resource_mut::<Doing>().unanswered = true;
+        app.world_mut()
+            .resource_mut::<Clockwork>()
+            .acts
+            .extend(acts.iter().cloned());
+        frames(app, 5);
+    };
+    let waits = |app: &App| {
+        assert!(doing(app).unanswered && doing(app).holds(), "{}", note(app));
+        assert_eq!(task(app), None);
+    };
+    let report = |object| Intent::ReportDefect { object };
+    send(&mut app, &[report(home)]);
+    waits(&app);
+    let deadline = sim(&app).player_defects()[0].deadline.unwrap();
+    let until = city_scene::clock_text(deadline);
+    assert_eq!(
+        note(&app),
+        format!("Mangel gemeldet: Heizkörper\nDie Reparatur wird bis {until} beauftragt")
+    );
+    for (object, want) in [
+        (home, "Geht nicht: schon gemeldet"),
+        (next_door, "Geht nicht: nicht deine Wohnung"),
+        (bed, "Geht nicht: dort ist nichts kaputt"),
+    ] {
+        send(&mut app, &[report(object)]);
+        waits(&app);
+        assert_eq!(note(&app), want);
+    }
+    let drink = Intent::ChooseInteraction {
+        object: faucet,
+        interaction: "faucet.drink".into(),
+    };
+    send(&mut app, &[report(home), drink]);
+    assert!(!doing(&app).unanswered);
+    assert_eq!(task(&app), Some(("faucet.drink", true)));
+    assert_eq!(note(&app), "Geht nicht: schon gemeldet");
 }
 
 /// Wahl rennend im letzten Bild vor der Türschwelle: Er steht noch im Raum und bleibt dort,
@@ -668,6 +728,50 @@ fn gesperrte_zeile() {
     assert_eq!((sent(&app).len(), doing(&app).busy()), (0, false));
 }
 
+/// Unbezahlte Ware legt `F` auch zurück, wenn gerade nichts läuft; mit leeren Händen
+/// sendet es nichts.
+#[test]
+fn ware_ohne_interaktion_zuruecklegen() {
+    let mut app = town(60.0, SHOPPING);
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 5);
+    assert_eq!((sent(&app).len(), note(&app)), (0, ""));
+    with_snack(&mut app);
+    assert!(!doing(&app).busy());
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 5);
+    assert_eq!(sent(&app).last(), Some(&"F"));
+    assert!(!carries_unpaid(sim(&app)));
+    assert_eq!(note(&app), "Zurückgelegt: 1 × Imbiss");
+}
+
+/// Ohne Fokus gelten die Tasten nicht dem Spiel, mit ihm schon.
+#[test]
+fn ohne_fokus_keine_taste() {
+    let mut app = town(60.0, MORNING);
+    stand_at(&mut app, "a_flat_2_faucet");
+    let window = app.world_mut().spawn((Window::default(), PrimaryWindow));
+    let window = window.id();
+    let focus = |app: &mut App, on| {
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = on;
+    };
+    focus(&mut app, false);
+    let selected = offered(&app).selected();
+    assert!(offered(&app).rows.len() > 1);
+    for code in [KeyCode::KeyQ, KeyCode::KeyE] {
+        tap(&mut app, code);
+    }
+    frames(&mut app, 5);
+    assert_eq!(offered(&app).selected(), selected);
+    assert_eq!((sent(&app).len(), doing(&app).busy()), (0, false));
+    focus(&mut app, true);
+    begin(&mut app, "faucet.drink");
+    focus(&mut app, false);
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 5);
+    assert!(task(&app).is_some(), "nicht abgebrochen");
+}
+
 /// Wer nach Ladenschluss noch drinsteht, liest „geschlossen“, in einer fremden Wohnung
 /// „hier nicht erlaubt“. Bis 13:00 darf er in der Bäckerei noch Neues beginnen.
 #[test]
@@ -740,18 +844,27 @@ pub(crate) fn record_path(name: &str) -> std::path::PathBuf {
     path
 }
 
-/// Beendet die App, spielt die Aufnahme nach und löscht sie.
+/// Beendet die App, spielt die Aufnahme nach und löscht sie. Dazu die Wünsche in der
+/// Aufnahme der Reihe nach, der Abbruch als „F“.
 pub(crate) fn replayed(
     app: &mut App,
     args: &Args,
     path: &Path,
-) -> city_headless::replay::ReplayReport {
+) -> (city_headless::replay::ReplayReport, Vec<String>) {
     app.world_mut().write_message(AppExit::Success);
     app.update();
     let checksum = city_content::content_checksum(crate::content_dir(args)).unwrap();
     let text = std::fs::read(path).unwrap();
     std::fs::remove_file(path).unwrap();
-    city_headless::replay::replay(&text[..], registry(), checksum).unwrap()
+    let (lines, _) = ReplayReader::new(&text[..]).unwrap();
+    let wishes = lines.filter_map(|line| match line.unwrap().entry {
+        ReplayEntry::Intent(Intent::ChooseInteraction { interaction, .. }) => Some(interaction),
+        ReplayEntry::Intent(Intent::AbortInteraction) => Some("F".into()),
+        _ => None,
+    });
+    let wishes = wishes.collect();
+    let report = city_headless::replay::replay(&text[..], registry(), checksum).unwrap();
+    (report, wishes)
 }
 
 /// Eine Wahl im letzten Bild, dessen Tick nicht mehr gerechnet ist: Die Aufnahme rechnet
@@ -768,7 +881,8 @@ fn wahl_im_letzten_bild() {
     }
     let tick = now(&app);
     key(&mut app, KeyCode::KeyE, true);
-    let report = replayed(&mut app, &args, &path);
+    let (report, wishes) = replayed(&mut app, &args, &path);
+    assert_eq!(wishes, ["faucet.drink"]);
     assert_eq!(now(&app), tick + 1);
     assert_eq!(report.divergence, None);
     assert_eq!(report.last_equal, Some(tick + 1));
@@ -871,14 +985,10 @@ fn tag_mit_den_tasten() {
         "faucet.drink",
         "F",
     ];
-    // Die Aufnahme hat das Protokoll schon geleert, sie enthält die Wünsche.
-    let text = std::fs::read_to_string(&path).unwrap();
-    let report = replayed(&mut app, &args, &path);
+    let (report, wishes) = replayed(&mut app, &args, &path);
     assert_eq!(report.divergence, None);
     assert_eq!(report.last_equal, Some(now(&app)));
     assert!(report.hashes > 5, "{}", report.hashes);
     eprintln!("bis {}", city_scene::clock_text(now(&app)));
-    for wish in &want[..8] {
-        assert!(text.contains(wish), "{wish} fehlt in der Aufnahme");
-    }
+    assert_eq!(wishes, want);
 }

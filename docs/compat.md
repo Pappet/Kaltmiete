@@ -70,9 +70,9 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
-`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
-`--info` (siehe unten).
+`--size BxH`, `--dichte 1|2` (nur mit `--headless`), `--msaa 1|4`, `--no-shadows`,
+`--frames N` (Mindestzahl Frames vor der Aufnahme, höchstens 10 000), `--keine-moebel`,
+`--slots`, `--kollider`, `--info` (siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -109,10 +109,10 @@ Bruchbude (Notiz 0050):
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
 | `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm wie die erste Zeile, ohne wie `--beobachter` |
 | `--messen`, `--screenshot`, `--shots` | nein, auch nicht aus dem Szenario | je Szene, Zeile oder Option |
-| `--shots` mit der Zeile `spieler` in der Serie | ja | je Zeile |
+| `--shots` mit der Zeile `spieler` in der Serie | ja, auch mit `--beobachter` | je Zeile |
 
-Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der Bewohner
-verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
+Messungen und die übrigen Aufnahmen laufen ohne Spieler, weil er Geld, Ware und Wege der
+Bewohner verschieben kann: Werte und Bilder bleiben so mit den alten vergleichbar.
 
 ```bash
 cargo run --release -p city_view -- --beobachter                                # Di 03:30, 5×
@@ -157,9 +157,9 @@ das Zeigen am Touchpad gut genug geht.
 
 | Platz | Inhalt |
 | --- | --- |
-| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt |
-| oben Mitte | Kompass |
-| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
+| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt, mit Spieler sein Stand (siehe „Handeln“) |
+| oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer und mit Spieler sechs Sekunden lang neue Post |
+| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu; mit Spieler das Postfach (`P`), solange es offen ist statt der Werte |
 | unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
 
@@ -174,11 +174,11 @@ verworfen.
 **Festhänger** sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt wurden
 oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. Sobald es
 welche gibt, steht ihre Zahl auch bei geschlossenem Feld unter der Uhr:
-„Festhänger 2 (F7)“. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
+„Festhänger 2 (F7)“, mit Spieler nur im Feld. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
 EG, Mo 07:12“.
 
-Aufnahmen zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger, und keine
-Tasten.
+Aufnahmen ohne Spieler zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger;
+mit Spieler fehlt es. Tasten zeigt keine Aufnahme.
 
 **Kompass:** Er zeigt in beiden Ansichten und in Aufnahmen, wohin die Kamera blickt,
 als Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
@@ -248,16 +248,25 @@ wahl 1 07:02 19,0,-7.1,-160,-24 a_flat_2_fridge pantry.take
 1 07:02:30 fp:18.5,0,-7,-166,-35 alle angebot.png
 wahl 1 07:03 18.5,0,-7,-166,-35 a_flat_2_stove stove.cook
 abbruch 1 07:10
+postfach 1 07:10:30 auf
+melden 1 07:10:40 a_flat_2_radiator
 1 07:11 fp:18.5,0,-7,-166,-35 alle danach.png
+postfach 1 07:12 zu
+1 07:13 fp:18.5,0,-7,-166,-35 alle zu.png
 ```
 
 `wahl` nennt Tag, Uhrzeit, Fußpunkt mit Blick, Objekt und Interaktion, `abbruch` nur Tag
-und Uhrzeit. Lehnt die Simulation eine Wahl ab, endet die Serie mit Exit-Code 3, der
-Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen mindestens eine Sekunde Abstand,
-und nach der letzten Handlung muss noch ein Bild kommen. `lod0` geht nicht zusammen mit
-`spieler`. Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
-Beobachter ohne Fadenkreuz, Kasse und Bedürfnisse stehen weiter unter der Uhr. Wie im Spiel
-sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz vergleichen. Der Morgen des Spielers in neun Bildern:
+und Uhrzeit. `melden` meldet einen Mangel seiner Wohnung (im Beispiel muss der Heizkörper also
+kaputt sein), `postfach` öffnet das Postfach oder schließt es und markiert dabei alles als
+gelesen. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet sie nicht, endet die
+Serie mit Exit-Code 3, der Zeile und dem Grund. Handlungen und `fp:`-Bilder brauchen
+mindestens eine Sekunde Abstand, und nach der letzten Handlung muss noch ein Bild kommen.
+`lod0` geht nicht zusammen mit `spieler`. Die Antwort auf `melden` steht in Bildern bis eine
+Minute Spielzeit danach, die Einblendung bei neuer Post bis anderthalb Minuten, so lange wie
+bei 1×. Andere Meldungen („Fertig: …“) erscheinen nicht. Bilder ohne `fp:` zeigen den
+Beobachter ohne Fadenkreuz und Postfach, Kasse und Bedürfnisse stehen weiter unter der Uhr.
+Wie im Spiel sind Bewohner nah am Spieler in LOD 0; solche Bilder nur mit Toleranz
+vergleichen. Der Morgen des Spielers in neun Bildern:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
@@ -272,6 +281,15 @@ der Blick, der Ort ist der seines Körpers:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --scenario scenarios/autopilot_8_tage.ron \
   --shots crates/city_view/shots/autopilot.txt --dichte 2 --out bilder/
+```
+
+Bedürfnisse, Postfach, Mangel, Miete und Mahnung in zehn Bildern (`shots/anzeige.txt`, neun
+Spieltage, mit eigenem Szenario; in Lavapipe rund sieben Minuten):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/anzeige.ron \
+  --shots crates/city_view/shots/anzeige.txt --dichte 2 --out bilder/
 ```
 
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
@@ -310,6 +328,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D (geht auf 1×) und `F` (bricht ab) |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -341,12 +360,14 @@ Punkt.
 Spieldauer und, wenn es gerade nicht geht, dem Grund. `Q` wählt die Zeile mit dem `>`, `E`
 beginnt sie, `F` bricht ab.
 
-- Während einer Interaktion steht der Spieler, umsehen geht. Unten stehen Restzeit und
-  Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
+- Während einer Interaktion steht der Spieler, umsehen geht. Unter dem Fadenkreuz stehen
+  Restzeit und Balken. Wählen und Abbrechen gehen bei jedem Tempo; in der Pause geht nur die Auswahl.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
   verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
   ihn verlässt, verliert Platz und unbezahlte Ware.
-- Oben links stehen Kasse, was er trägt, und fünf Bedürfnisse (vorläufig, bis zum HUD).
+- Oben links stehen Kasse, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
+  Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
+  verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
@@ -364,6 +385,22 @@ nichts um.
 - Mit einem Szenario beginnt er im Autopilot, wenn dort `player: Some((autopilot: true))` steht:
   `cargo run --release -p city_view -- --scenario scenarios/autopilot_8_tage.ron`.
 
+**Postfach** (nur im Spiel, zu Fuß): `P` öffnet es rechts. Es zeigt die nächste Miete und
+den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und
+Einzelheiten zum gewählten Eintrag.
+
+- Pfeil hoch und runter wählen; der Blick folgt solange nur links und rechts. Gehen und
+  Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
+- `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
+  neuen ein „•“ und oben links „1 neue Nachricht · P“.
+- In der Pause lässt sich lesen, aber nicht melden: „Pause – erst mit der Leertaste weiter“.
+  Im Zeitraffer geht beides.
+- Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
+  das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
+- Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die
+  Nachricht den Betrag.
+- Nach der Räumung bleibt es lesbar, zu melden gibt es dann nichts mehr.
+
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern
 mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
@@ -371,9 +408,9 @@ Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und B
 halten sie trotzdem auf (vorläufig, Notiz 0055).
 
 **Sperren** (Notiz 0043) gelten mit Spieler immer; `--locks` und die Taste `K` gibt es
-nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde Wohnungen und Räume für
-Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“, auch
-wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
+nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
+Wohnungen und Räume für Personal sind zu, Läden nach Öffnungszeit; an der Tür steht
+„Abgeschlossen“, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
 Hinaus geht es immer. Wer beim Ladenschluss in der Tür steht, kommt noch vor und
 zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
 dürfen. Sperren stehen nicht in der Aufnahme und stören das Nachspielen nicht. Ohne

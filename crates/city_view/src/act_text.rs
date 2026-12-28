@@ -1,14 +1,16 @@
-//! Texte zum Handeln des Spielers (Issue #164): Angebot, Sperrgrund, Fortschritt,
-//! Meldungen und die Zeile mit Kasse und Bedürfnissen. Reine Funktionen, kurz und ohne
+//! Texte des Spielers (Issues #164, #165): Angebot, Sperrgrund, Fortschritt, Meldungen,
+//! Kasse, Bedürfnisse und Status-Effekte. Reine Funktionen, kurz und ohne
 //! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
 //! neuer Grund beim Bauen auffällt.
 
-use city_content::Registry;
+use city_content::{NeedDef, Registry, StatusEnd};
 use city_core::rules::Condition;
 use city_core::{Money, SimTime};
 use city_sim::components::Needs;
 use city_sim::goods::GoodsError;
-use city_sim::player::{Carried, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
+use city_sim::player::{
+    Carried, PlayerDefect, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask, ReportError,
+};
 use city_sim::{AbortReason, InteractionError};
 
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
@@ -22,8 +24,19 @@ pub const ABORT_KEY: &str = "F bricht ab";
 
 /// Breite der Zeilen oben links in Zeichen, bis zum Kompass eines schmalen Fensters.
 pub const PURSE_CHARS: usize = 32;
-/// Bedürfnisse, die ein Mieter jeden Tag stillt. Das volle Bild kommt mit Issue #165.
-const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
+/// Breiteste Zeile des Angebots im Viertel in Zeichen: solange er im Raum des Möbels steht und
+/// hinein darf, und überhaupt („… – nicht in diesem Raum“).
+#[cfg(test)]
+pub const OFFER_CHARS: [usize; 2] = [63, 77];
+/// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
+pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
+/// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp und kritisch.
+/// Die Kurve treibt auch die Bewohner.
+const LOW_FROM: f32 = 0.5;
+const CRITICAL_FROM: f32 = 0.8;
+/// So breit ist die Füllung eines knappen Balkens mindestens (Prozent), sonst sähe man das
+/// Gelb nicht mehr, bevor es rot wird. Das betrifft Hygiene, die erst bei null kritisch ist.
+const LOW_FILL: u8 = 6;
 /// Rest, ab dem die Schlange vor dem Verfall warnt (Echtsekunden).
 const IDLE_WARNING: u64 = 10;
 
@@ -224,14 +237,34 @@ fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
     found.map_or("Interaktion", |i| i.name.as_str())
 }
 
+/// Antwort auf eine Mängelmeldung. `None`: Das Objekt steht nicht mehr unter `defects`.
+fn reported(object: Option<&str>, deadline: Option<SimTime>) -> String {
+    let what = object.map_or(String::new(), |name| format!(": {name}"));
+    let when = deadline.map_or("Einen Termin gibt es nicht".to_owned(), |at| {
+        let at = city_scene::clock_text(at);
+        format!("Die Reparatur wird bis {at} beauftragt")
+    });
+    format!("Mangel gemeldet{what}\n{when}")
+}
+
+/// Warum eine Mängelmeldung nicht zählt.
+pub fn not_reported(error: ReportError) -> &'static str {
+    match error {
+        ReportError::NoDefect => "dort ist nichts kaputt",
+        ReportError::NotYourHome => "nicht deine Wohnung",
+        ReportError::AlreadyReported => "schon gemeldet",
+    }
+}
+
 /// Meldung zu den Antworten des letzten Ticks, in dem es welche gab. `Started`,
 /// `AwaitingPartners` und `Queued` melden nichts, das zeigt schon die laufende
-/// Interaktion. Antworten auf eine Mängelmeldung gehören ins Postfach. `quit` ist der
-/// Tick des letzten Abbruchs mit der Taste.
+/// Interaktion. `quit` ist der Tick des letzten Abbruchs mit der Taste, `defects` sind die
+/// offenen Mängel seiner Wohnung.
 pub fn note(
     events: &[PlayerEvent],
     quit: Option<SimTime>,
     closed: bool,
+    defects: &[PlayerDefect],
     registry: &Registry,
 ) -> Option<String> {
     let last = events.last()?.at;
@@ -244,9 +277,13 @@ pub fn note(
         let line = match &event.kind {
             PlayerEventKind::Started { .. }
             | PlayerEventKind::AwaitingPartners { .. }
-            | PlayerEventKind::Queued { .. }
-            | PlayerEventKind::DefectReported { .. }
-            | PlayerEventKind::ReportRejected(_) => continue,
+            | PlayerEventKind::Queued { .. } => continue,
+            PlayerEventKind::DefectReported { deadline } => {
+                let defect = defects.iter().find(|d| d.object == event.object);
+                let object = defect.and_then(|d| registry.objects.get(&d.type_id));
+                reported(object.map(|o| o.name.as_str()), *deadline)
+            }
+            PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
             PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
             PlayerEventKind::Finished => format!("Fertig: {name}"),
             PlayerEventKind::Aborted(reason) => {
@@ -314,7 +351,7 @@ pub fn progress(task: &PlayerTask, pace: Pace, registry: &Registry) -> (String, 
         PlayerPhase::AwaitingPartners { .. } => (format!("{name} · wartet auf Bedienung"), None),
         PlayerPhase::Queued { ahead, idle_at } => {
             let mut text = match ahead {
-                0 => "In der Schlange · du bist der Nächste".to_owned(),
+                0 => "In der Schlange · du bist gleich dran".to_owned(),
                 n => format!("In der Schlange · {n} vor dir"),
             };
             // Bei „Max“ gibt es keine Echtzeit, in der noch etwas zu tun wäre.
@@ -351,9 +388,8 @@ fn wrap(parts: impl IntoIterator<Item = String>, between: &str, width: usize) ->
     lines.join("\n")
 }
 
-/// Zeilen des Spielers: Kasse, was er trägt, Bedürfnisse. Vorläufig, Issue #165 ersetzt
-/// sie durch das HUD.
-pub fn purse(funds: Money, carried: &[Carried], needs: &Needs, registry: &Registry) -> String {
+/// Kasse und was er trägt.
+pub fn purse(funds: Money, carried: &[Carried], registry: &Registry) -> String {
     let mut lines = vec![format!("Kasse {funds}")];
     for (unpaid, label) in [(true, "Unbezahlt"), (false, "Dabei")] {
         // Gleiche Ware liegt oft in mehreren Posten.
@@ -373,14 +409,105 @@ pub fn purse(funds: Money, carried: &[Carried], needs: &Needs, registry: &Regist
             lines.push(wrap(parts, ", ", PURSE_CHARS));
         }
     }
-    let needs = NEEDS.into_iter().filter_map(|id| {
-        let name = &registry.needs.get(id)?.name;
-        // Abgerundet: Eine 0 soll erst leer heißen, eine 100 ganz voll.
-        Some(format!("{name} {}", needs.values.get(id)?.floor()))
-    });
-    lines.push(wrap(needs, " · ", PURSE_CHARS));
     lines.join("\n")
 }
 
+/// Wie sehr ein Bedürfnis drängt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NeedLevel {
+    Fine,
+    Low,
+    Critical,
+}
+
+/// Ein Bedürfnis der Anzeige.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedRow {
+    pub name: String,
+    /// Ganze Prozent, abgerundet: 100 heißt ganz voll.
+    pub percent: u8,
+    pub level: NeedLevel,
+}
+
+impl NeedRow {
+    /// Kritisches mit „!“ davor: vor rotem Hintergrund und für alle, die Rot schlecht sehen.
+    pub fn label(&self) -> String {
+        let mark = if self.level == NeedLevel::Critical {
+            "!"
+        } else {
+            ""
+        };
+        format!("{mark}{}", self.name)
+    }
+
+    /// Breite der Füllung in Prozent.
+    pub fn fill(&self) -> u8 {
+        match self.level {
+            NeedLevel::Low => self.percent.max(LOW_FILL),
+            NeedLevel::Fine | NeedLevel::Critical => self.percent,
+        }
+    }
+}
+
+fn need_level(def: &NeedDef, value: f32) -> NeedLevel {
+    let urgency = def.urgency_at(value);
+    if urgency >= CRITICAL_FROM {
+        NeedLevel::Critical
+    } else if urgency >= LOW_FROM {
+        NeedLevel::Low
+    } else {
+        NeedLevel::Fine
+    }
+}
+
+/// Die Bedürfnisse aus [`NEEDS`], voll heißt gut.
+pub fn need_rows(needs: &Needs, registry: &Registry) -> Vec<NeedRow> {
+    let rows = NEEDS.into_iter().filter_map(|id| {
+        let (def, value) = (registry.needs.get(id)?, *needs.values.get(id)?);
+        Some(NeedRow {
+            name: def.name.clone(),
+            percent: value.clamp(0.0, 100.0) as u8,
+            level: need_level(def, value),
+        })
+    });
+    rows.collect()
+}
+
+/// Was bis zum Ende eines Status-Effekts fehlt. Nur ungefähr: Eine Erkältung heilt in Wärme
+/// und Schlaf schneller und bei der Arbeit langsamer.
+fn status_rest(end: &StatusEnd, remaining: u64) -> String {
+    let round = |unit: u64| (remaining + unit / 2) / unit;
+    match end {
+        StatusEnd::Duration { .. } if remaining >= SimTime::TICKS_PER_DAY => {
+            match round(SimTime::TICKS_PER_DAY) {
+                1 => "noch etwa 1 Tag".to_owned(),
+                days => format!("noch etwa {days} Tage"),
+            }
+        }
+        StatusEnd::Duration { .. } if remaining >= SimTime::TICKS_PER_HOUR => {
+            format!("noch etwa {} h", round(SimTime::TICKS_PER_HOUR))
+        }
+        StatusEnd::Duration { .. } => "bald vorbei".to_owned(),
+        // Hier zählt nur Schlaf, keine Uhrzeit.
+        StatusEnd::Sleep { .. } => {
+            let hours = remaining.div_ceil(SimTime::TICKS_PER_HOUR).max(1);
+            format!("noch {hours} h Schlaf")
+        }
+    }
+}
+
+/// Je Status-Effekt (ID und Restdauer in Ticks) eine Zeile; leer ohne Effekt.
+pub fn status(effects: &[(String, u64)], registry: &Registry) -> String {
+    let lines = effects.iter().filter_map(|(id, remaining)| {
+        let def = registry.status_effects.get(id)?;
+        Some(format!(
+            "{} · {}",
+            def.name,
+            status_rest(&def.end, *remaining)
+        ))
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

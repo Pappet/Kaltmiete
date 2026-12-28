@@ -59,6 +59,9 @@ mod locks;
 mod measure;
 mod models;
 mod player;
+mod post;
+mod post_hud;
+mod post_text;
 mod recorder;
 mod shots;
 #[cfg(test)]
@@ -93,7 +96,7 @@ use city_sim::{SimWorld, object_id};
 use args::{Args, PlayerChoice};
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
-use capture::{Act, CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use capture::{Act, CapturePlugin, CaptureRequest, Deed, OffscreenTarget, Shot, ShotCam};
 use figures::FigureSet;
 use measure::run::MeasurePlugin;
 use models::ModelSet;
@@ -267,9 +270,9 @@ fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), Stri
     }
 }
 
-/// Eine Zeile `wahl` oder `abbruch` als Intent.
+/// Eine Zeile, in der der Spieler handelt.
 fn act_of(line: &ActLine, district: &str) -> Act {
-    let (pose, intent) = match &line.what {
+    let (pose, what) = match &line.what {
         ActSpec::Choose {
             from,
             object,
@@ -279,15 +282,21 @@ fn act_of(line: &ActLine, district: &str) -> Act {
                 object: object_id(district, object),
                 interaction: interaction.clone(),
             };
-            (Some(capture::view_pose(from)), choice)
+            (Some(capture::view_pose(from)), Deed::Send(choice))
         }
-        ActSpec::Abort => (None, Intent::AbortInteraction),
+        ActSpec::Abort => (None, Deed::Send(Intent::AbortInteraction)),
+        ActSpec::Report { object } => {
+            let object = object_id(district, object);
+            (None, Deed::Send(Intent::ReportDefect { object }))
+        }
+        ActSpec::Post(true) => (None, Deed::OpenPost),
+        ActSpec::Post(false) => (None, Deed::ClosePost),
     };
     Act {
         line: line.line,
         at: line.at,
         pose,
-        intent,
+        what,
     }
 }
 
@@ -342,10 +351,7 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    let mut args = args;
-    if series.as_ref().is_some_and(|s| s.player) {
-        args.player = PlayerChoice::Game;
-    }
+    let args = args::for_series(args, series.as_ref().is_some_and(|s| s.player));
     // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
     let scenario = match read_scenario(&args) {
         Ok(x) => x,
@@ -622,8 +628,16 @@ fn main() -> ExitCode {
     // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
     // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
-        app.add_plugins((act::ActPlugin, act_hud::ActHudPlugin))
-            .add_systems(Startup, act_hud::spawn.after(aim::spawn));
+        app.add_plugins((
+            act::ActPlugin,
+            act_hud::ActHudPlugin,
+            post::PostPlugin,
+            post_hud::PostHudPlugin,
+        ))
+        .add_systems(
+            Startup,
+            (act_hud::spawn, post_hud::spawn).chain().after(aim::spawn),
+        );
     }
     if plays {
         app.add_plugins(autopilot::AutopilotPlugin)

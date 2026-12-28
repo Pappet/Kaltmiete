@@ -540,7 +540,7 @@ fn aufnahme_mit_umschalten() {
             *poses += 1;
         }
     }
-    let report = replayed(&mut app, &args, &path);
+    let (report, _) = replayed(&mut app, &args, &path);
     assert_eq!(report.divergence, None);
     assert_eq!(report.last_equal, Some(now(&app)));
 }

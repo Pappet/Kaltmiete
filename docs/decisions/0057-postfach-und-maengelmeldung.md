@@ -1,8 +1,8 @@
 # 0057 – Postfach des Spielers und Mängelmeldung
 
-- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, 19 Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
-- **Phase:** 4 (M4, Aufgabe 4.3 Teil A, Issue #165)
+- **Phase:** 4 (M4, Aufgabe 4.3, Issue #165)
 - **Ergänzt:** 0028 (Meldekette und Politik der Eigentümer), 0050 (Spieler)
 - **Bezug:** 0031 (Miete), 0045 (Erkältung), 0047 (Mietminderung), 0048 (Jahreslauf),
   0051 (Speicherstand)
@@ -15,7 +15,7 @@ Spieler nichts, und `landlord_a`, der Vermieter der Startwohnung, reagierte nach
 Außerdem erfuhr der Spieler von Miete, Mahnung oder Ausfall nur aus Debug-Puffern, die
 verdrängen und nicht gespeichert werden.
 
-Diese Notiz regelt nur die Simulation. Die Anzeige ist Teil B von #165. Es gilt die
+Zuerst geht es um die Simulation (Teil A von #165), die Anzeige (Teil B) steht im Nachtrag. Es gilt die
 Empfehlung zu Frage 3 aus #178: melden schon mit 4.3 und `landlord_a` auf „sparsam“.
 
 ## Entscheidung
@@ -145,8 +145,9 @@ Ein Lauf kann beides verletzen (Seed 5 nachher). Kein Mieter kündigt oder zieht
    Tagen, bei 30 Bewohnern. Vorläufig ja. Empfehlung: so lassen. Die Alternative ist ein eigener
    Eigentümer nur für die Startwohnung.
 7. **Ist Lesen ein Lebenszeichen?** Vorläufig nein: Wer in der Schlange nur Nachrichten liest,
-   verliert nach der Frist den Platz. Empfehlung: so lassen und mit der Anzeige prüfen. Melden
-   zählt dagegen wie jede andere Eingabe.
+   verliert nach der Frist den Platz. Empfehlung: so lassen. Melden
+   zählt dagegen wie jede andere Eingabe. Mit der Anzeige (Nachtrag): Blättern zählt nicht, Drehen
+   und Gehen schon, und die Warnung vor dem Verfall bleibt neben dem Postfach sichtbar.
 8. **Nachricht „Reparatur“, auch wenn er selbst repariert?** Vorläufig ja. Heute kann er das nicht;
    es stellt sich erst mit eigenen Reparaturen. Empfehlung: dann entscheiden.
 9. **Meldung nach der Räumung?** Vorläufig ohne Wirkung, er hat keine Wohnung mehr. Ob ein
@@ -163,3 +164,76 @@ Ein Lauf kann beides verletzen (Seed 5 nachher). Kein Mieter kündigt oder zieht
 - Eine Meldung bleibt möglich, ohne dass jemand kommt: Bei der Politik „nie“ gibt es keine Frist.
 - Wer die 24 h ändert, muss `heizung_startwohnung` und den Kettentest nachziehen.
 - Tests, die eine schnelle Reparatur in Haus A brauchen, setzen `owners` jetzt selbst.
+
+## Nachtrag: Anzeige in `city_view` (Teil B, 2026-12-27)
+
+Nur die Ansicht ändert sich: kein neuer Zustand, kein Hash, kein Speicherformat. Melden und Lesen
+gehen als Intents über den Takt (Notiz 0040) und spielen sich ohne Abweichung nach.
+
+- **Oben links:** Uhr, Tempo, Kasse und Getragenes wie bisher, darunter fünf Balken: Hunger, Durst,
+  Blase, Energie, Hygiene. Knapp ist gelb, kritisch rot mit „!“ und dunkelrotem Grund; das „!“ hilft
+  auch, wenn man Rot schlecht sieht. Nichts blinkt. Status-Effekte und neue Nachrichten stehen nur
+  da, wenn es welche gibt.
+- **Schwellen** folgen der Kurve, die auch die Bewohner treibt: knapp ab Dringlichkeit 0,5, kritisch
+  ab 0,8.
+- **Knappe Hygiene** wird erst bei null kritisch. Ein knapper Balken bleibt deshalb mindestens 6 %
+  breit (3 px), sonst wäre zuletzt kein Gelb mehr zu sehen.
+- **Abweichung vom Projektplan** („HUD und Telefon“): Status-Effekte stehen als Text mit Restdauer da,
+  nicht als Symbol mit Intensität, denn Issue #165 verlangt die Restdauer. Das Telefon ist vorerst das
+  Postfach (Frage 12).
+- **Restdauer:** Eine Erkältung heilt je nach Wärme, Schlaf und Arbeit verschieden schnell, deshalb
+  „noch etwa 3 Tage“. Bei Erschöpfung zählt der fehlende Schlaf: „noch 6 h Schlaf“.
+- **Bildmitte:** Unter dem Fadenkreuz steht entweder das Angebot oder die laufende Interaktion. Hinweise zu
+  Pause und Zeitraffer stehen unter dem Kompass, dort auch die Einblendung bei neuer Post.
+- **Postfach (`P`):** ein Kasten rechts neben dem Blick. Pfeil hoch und runter wählen, Eingabe meldet den
+  gewählten Mangel, `P` schließt. Beim Öffnen ist der erste ungemeldete Mangel gewählt; Melden heißt
+  also `P`, Eingabe. Gehen, Umsehen und Handeln bleiben möglich.
+- **„Die Reparatur ist beauftragt“** steht nur da, wenn es den Auftrag gibt. Ist die Frist vorbei und
+  fehlt dem Eigentümer das Geld oder dem Viertel der Handwerker, heißt es „Noch ist niemand
+  beauftragt“.
+- **Offene Miete trotz Geld in der Kasse:** Abgebucht wird nur, was über dem Grundbedarf liegt
+  (`rent.keep_per_member`). Zur offenen Miete und zur Mahnung steht deshalb „Die ersten 150,00 € bleiben
+  dir zum Leben“ (Frage 19).
+- **Gelesen** ist beim Schließen alles bis zur neuesten Nachricht. In der Pause nimmt die Simulation
+  nichts an: „Gelesen“ geht danach hinaus, eine Meldung wird mit Hinweis abgewiesen.
+- **Entwicklerzeilen** (sichtbar, LOD, Tick, Festhänger) stehen mit Spieler nur hinter `F7`, auch in
+  Aufnahmen. Schilder von Bewohnern und Möbeln unter einem Kasten fehlen.
+- **Aufnahmeserien** kennen `melden` und `postfach auf|zu`. Antwort und Einblendung stehen im Bild so
+  lange, wie sie bei 1× stünden (60 und 90 Spielsekunden). Wird eine Meldung abgelehnt oder antwortet
+  niemand (nach der Räumung), endet die Serie mit dem Grund.
+- **Ohne Spieler** gibt es nichts davon; nur im Fenster steht der Hinweis zu Pause und Zeitraffer
+  jetzt oben.
+- **Bilder:** `crates/city_view/shots/anzeige.txt`, zehn Bilder über neun Tage.
+
+**Grenze:** Ausgelegt ist die Anzeige für Fenster ab 1280 px Breite. Darunter kann der offene Kasten das
+Angebot, den Fortschritt und die Antwort am rechten Rand überdecken, unter 1008 px auch den Rand der
+Spalte unter dem Kompass. Unter 1440 px gilt das auch für die längsten Zeilen an einem Möbel im
+Nebenraum („… – nicht in diesem Raum“). Das Fadenkreuz bleibt ab 800 px frei.
+
+**Zur Mietvorschau:** Nach einer Meldung zeigt sie die Minderung, als bliebe der Mangel bis zur Fälligkeit,
+deshalb „voraussichtlich“. Kommt die Reparatur vorher, steigt der Betrag wieder. In der Bildserie
+stehen erst 93,82 €, abgerechnet werden 124,25 €.
+
+### Vorläufig, Fragen an Peter
+
+11. **`P` für das Postfach, Pfeile und Eingabe darin?** Vorläufig ja, alles geht ohne Maus. Pfeil hoch und
+    runter neigen solange den Blick nicht. Der Autopilot (#167) bekommt `O`. Empfehlung: so lassen.
+12. **Balken statt Zahlen, und nur die fünf Bedürfnisse, die man täglich stillt?** Vorläufig ja; Komfort,
+    Soziales und Spaß fehlen. Kritisches trägt „!“ und dunkelroten Grund. Status-Effekte stehen als Text
+    mit Restdauer statt als Symbol mit Intensität, und das Telefon des Projektplans ist vorerst das
+    Postfach. Empfehlung: so lassen.
+13. **Ab wann ist ein Bedürfnis knapp oder kritisch?** Vorläufig nach der Kurve der Bewohner, etwa Hunger
+    ab 40 und 22. Der erste Morgen beginnt dann mit rotem Durst. Empfehlung: so lassen.
+14. **Gilt beim Schließen alles als gelesen?** Vorläufig ja, sonst müsste man jede Nachricht einzeln
+    anwählen. Empfehlung: so lassen.
+15. **Läuft das Spiel weiter, während das Postfach offen ist?** Vorläufig ja; anhalten geht mit der
+    Leertaste. Empfehlung: so lassen.
+16. **Hinweis zu Pause und Zeitraffer unter dem Kompass statt in der unteren Bildhälfte?** Vorläufig ja, die
+    Mitte bleibt frei. Empfehlung: so lassen.
+17. **Entwicklerzeilen nur noch hinter `F7`, auch „Festhänger“ und auch in Bildern mit Spieler?**
+    Vorläufig ja. Empfehlung: so lassen.
+18. **Einblendung sechs Sekunden, ohne den Zeitraffer zu beenden?** Vorläufig ja. Bei welchen Nachrichten
+    er endet, entscheidet #166. Empfehlung: so lassen.
+19. **Soll das Postfach erklären, warum die Miete trotz Geld in der Kasse offen bleibt?** Vorläufig ja, mit
+    einem Satz bei der offenen Miete und bei der Mahnung. Selbst zahlen geht erst mit dem Zahlen-Knopf
+    (#171). Empfehlung: so lassen.
