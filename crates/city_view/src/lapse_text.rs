@@ -84,6 +84,7 @@ pub fn ended(halt: &Halt, slept: bool, sim: &SimWorld, registry: &Registry) -> O
         }
         HaltReason::InteractionEnded => return None,
         HaltReason::Need { need } => critical(need, registry),
+        HaltReason::Customer => "Kundschaft an der Kasse".to_owned(),
     };
     Some(text)
 }

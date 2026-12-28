@@ -15,6 +15,7 @@
 //! Ohne Zeitraffer passiert hier nichts, und kein Hash ändert sich.
 
 use super::mailbox::{Mailbox, MessageKind};
+use super::till::began_serving;
 use super::{Player, by_hand, place_of};
 use crate::ai::NeedCurves;
 use crate::components::Needs;
@@ -106,6 +107,8 @@ pub enum HaltReason {
     InteractionEnded,
     /// Ein Bedürfnis ist kritisch geworden.
     Need { need: String },
+    /// An seiner Kasse wartet jemand, den er selbst bedient.
+    Customer,
 }
 
 /// Werte aus `balance.ron`, nicht im Hash.
@@ -287,6 +290,9 @@ fn halt_reason(world: &World, lapse: &ActiveLapse, now: SimTime) -> Option<HaltR
     }
     if lapse.task.is_some() && task_start(world, player) != lapse.task {
         return Some(HaltReason::InteractionEnded);
+    }
+    if began_serving(world, player, now) {
+        return Some(HaltReason::Customer);
     }
     let need = Course::of(world, player)?.newly_critical(world, lapse, after)?;
     Some(HaltReason::Need { need })

@@ -150,6 +150,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     abort: Option<bool>,
+    /// Immer `true`; `false` ist ein Fehler.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    automate: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     complete: Option<RawComplete>,
@@ -259,6 +263,7 @@ impl RawLine {
             }
             Intent::SetTimeScale(scale) => raw.scale = Some(scale),
             Intent::AbortInteraction => raw.abort = Some(true),
+            Intent::AutomateInteraction => raw.automate = Some(true),
             Intent::CompleteInteraction { quality, elapsed } => {
                 raw.complete = Some(RawComplete {
                     quality: quality_permille(quality)?,
@@ -298,6 +303,14 @@ impl RawLine {
             }
             abort => abort.map(|_| Intent::AbortInteraction),
         };
+        let automate = match self.automate {
+            Some(false) => {
+                return Err(ReplayLineError::Syntax(
+                    "`automate` ist immer `true`".into(),
+                ));
+            }
+            automate => automate.map(|_| Intent::AutomateInteraction),
+        };
         let complete = match self.complete {
             Some(c) if c.quality > 1000 => {
                 return Err(ReplayLineError::Syntax(
@@ -328,7 +341,7 @@ impl RawLine {
         let autopilot = self.autopilot.map(Intent::SetAutopilot);
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
-            focus, scale, pose, choose, abort, complete, read, report, lapse, autopilot,
+            focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
         ]
         .into_iter()
         .flatten()

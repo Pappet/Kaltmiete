@@ -3,7 +3,9 @@
 
 use crate::balance::{PlayerStartDef, RentBalance};
 use crate::district::{AccessContext, DistrictDef};
+use crate::objects::SlotBinding;
 use crate::registry::{ContentError, Registry};
+use city_core::rules::Effect;
 use city_core::{Money, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -97,6 +99,10 @@ impl PlayerStartDef {
             self.check_place(registry, district, place)
                 .map_err(|reason| invalid(place, reason))?;
         }
+        if let Some(till) = &self.till {
+            self.check_till(registry, district, till)
+                .map_err(|reason| invalid(till, reason))?;
+        }
         self.check_arrears(registry, at)
             .map_err(|reason| invalid(&district.id, reason))
     }
@@ -127,6 +133,43 @@ impl PlayerStartDef {
         };
         if !layout.can_enter(place, &access) {
             return Err("diesen Ort darf er nicht betreten".into());
+        }
+        Ok(())
+    }
+
+    /// Eine Kasse ist ein Objekt, an dem Personal eine Bezahlung bedient. `place` muss ihr
+    /// Raum sein, wenn es dasteht: Sonst begänne er nicht an der Kasse.
+    fn check_till(
+        &self,
+        registry: &Registry,
+        district: &DistrictDef,
+        key: &str,
+    ) -> Result<(), String> {
+        let layout = registry.district_layout(&district.id);
+        let placed = layout.and_then(|l| l.placed_objects().iter().find(|o| o.key == key));
+        let Some(placed) = placed else {
+            return Err(format!("unbekanntes Objekt im Viertel `{}`", district.id));
+        };
+        let def = registry.objects.get(&placed.object_type);
+        let is_till = def.is_some_and(|def| {
+            let staff = |slot: &str| {
+                (def.slot(slot)).is_some_and(|slot| slot.binding == SlotBinding::Staff)
+            };
+            let mut offered = def.interactions.iter();
+            offered.any(|id| {
+                let interaction = registry.interactions.get(id);
+                interaction.is_some_and(|i| {
+                    i.effects.contains(&Effect::PayForGoods)
+                        && i.actors.iter().any(|a| staff(&a.slot))
+                })
+            })
+        });
+        if !is_till {
+            return Err(format!("`{}` ist keine Kasse", placed.object_type));
+        }
+        let room = layout.and_then(|l| Some(l.place_meta(placed.place)?.key.as_str()));
+        if self.place.as_deref().is_some_and(|p| Some(p) != room) {
+            return Err("die Kasse steht nicht am Ort aus `place`".into());
         }
         Ok(())
     }
@@ -179,6 +222,7 @@ mod tests {
                 balance: Some(4_000), pantry: Some(1), autopilot: true,
                 needs: {"hunger": 30.5}, status: {"cold": 0.6},
                 arrears: Some(45_000), dunning: Some(Terminated), place: Some("bakery_shop"),
+                till: Some("bakery_counter_1"),
             ))"#,
         );
         full.apply(&mut content()).unwrap();
@@ -207,6 +251,13 @@ mod tests {
             (r#"start: Some("0 18:00")"#, "()", "nicht lesbar"),
             (friday, r#"(place: Some("mond"))"#, "unbekannter Ort"),
             (friday, r#"(place: Some("outside_work"))"#, "kein Rechteck"),
+            (friday, r#"(till: Some("mond"))"#, "unbekanntes Objekt"),
+            (friday, r#"(till: Some("kiosk_display_1"))"#, "keine Kasse"),
+            (
+                friday,
+                r#"(place: Some("bakery_shop"), till: Some("kiosk_counter_1"))"#,
+                "nicht am Ort",
+            ),
             (
                 friday,
                 r#"(place: Some("a_flat_4_living"))"#,

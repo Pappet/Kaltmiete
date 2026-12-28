@@ -84,6 +84,9 @@ pub enum Intent {
     /// Zeitraffer des Spielers beginnen (`Some`) oder beenden (`None`). Das Tempo selbst
     /// setzt [`Intent::SetTimeScale`]; hier geht es darum, wann er endet.
     SetLapse(Option<LapseGoal>),
+    /// Der Spieler gibt den Rest einer aktiv ausgeführten Interaktion ab. Sie endet dann,
+    /// wie sie ohne ihn geendet hätte.
+    AutomateInteraction,
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
@@ -138,7 +141,8 @@ impl Intent {
             | Intent::MarkMessagesRead { .. }
             | Intent::ReportDefect { .. }
             | Intent::SetLapse(_)
-            | Intent::SetAutopilot(_) => self,
+            | Intent::SetAutopilot(_)
+            | Intent::AutomateInteraction => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -309,6 +313,7 @@ mod tests {
         for intent in [
             Intent::SetTimeScale(TimeScale::X20),
             Intent::AbortInteraction,
+            Intent::AutomateInteraction,
             Intent::SetAutopilot(true),
             Intent::SetAutopilot(false),
             Intent::MarkMessagesRead { up_to: u64::MAX },

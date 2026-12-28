@@ -1,0 +1,12 @@
+// Samstag, Tag 13, kurz vor 08:00: Der Kiosk öffnet gleich, der Spieler steht hinter
+// Theke 1 und darf dort kassieren (Notiz 0061). `E` übernimmt die Kasse, `F` gibt sie ab.
+//   cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron
+Scenario(
+    name: "Kasse übernehmen",
+    district: "mini",
+    seed: 1,
+    days: 14,
+    start: Some("13 07:58"),
+    player: Some((till: Some("kiosk_counter_1"))),
+    expectations: [MoneyConservation, ItemConservation],
+)

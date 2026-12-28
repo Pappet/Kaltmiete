@@ -1040,7 +1040,9 @@ fn recall_unneeded_staff(world: &mut World, place: PlaceId) {
         let entity = *world.resource::<AgentIndex>().0.get(&agent)?;
         let task = world.get::<CurrentTask>(entity)?;
         let target = task.target.as_ref()?;
+        // Der Spieler im Dienst bleibt an seiner Kasse, auch wenn niemand ansteht.
         let on_call = task.place == place
+            && !crate::player::till::on_duty(world, entity)
             && matches!(
                 task.phase,
                 TaskPhase::Travelling { .. } | TaskPhase::AwaitingPartners { .. }

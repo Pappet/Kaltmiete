@@ -48,6 +48,7 @@ fn table() -> Vec<Entry> {
             // Agenten und Objekte
             components::Agent, components::Needs, components::PlayerControlled,
             player::PlayerActivity, player::autopilot::Autopilot,
+            player::till::Till,
             scheduler::SimLod, scheduler::AgentRng, scheduler::WakeStats,
             ai::Personality, ai::Location, ai::KnownPlaces, ai::VisitedPlaces,
             day_plan::Role, day_plan::DayPlans,

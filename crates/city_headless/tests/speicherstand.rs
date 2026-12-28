@@ -224,6 +224,7 @@ scenarios! {
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
     start_kalte_wohnung: "start/kalte_wohnung.ron", 47, true;
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
+    start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;
     start_neues_spiel: "start/neues_spiel.ron", 47, true;
     start_schichtbeginn: "start/schichtbeginn.ron", 47, true;
     start_tag_5_18_uhr: "start/tag_5_18_uhr.ron", 47, true;
