@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::args::{self, Args};
-
+use crate::autopilot::AutopilotPlugin;
 use crate::doors::DoorsPlugin;
 use crate::doors::tests::mini;
 use crate::focus::FocusWish;
@@ -25,7 +25,7 @@ use city_sim::{Location, object_id};
 use std::path::Path;
 
 /// Dienstag 10:30: Bäckerei und Kiosk haben offen.
-const SHOPPING: SimTime = SimTime::at(1, 10, 30);
+pub(crate) const SHOPPING: SimTime = SimTime::at(1, 10, 30);
 /// Montag 07:00, der Beginn des Spiels.
 pub(crate) const MORNING: SimTime = SimTime::at(0, 7, 0);
 
@@ -57,7 +57,7 @@ pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) ->
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, PostPlugin));
+            .add_plugins((ActPlugin, PostPlugin, AutopilotPlugin));
     });
     frames(&mut app, 10);
     app
@@ -71,7 +71,7 @@ pub(crate) fn sim(app: &App) -> &SimWorld {
     &app.world().resource::<Sim>().0
 }
 
-fn doing(app: &App) -> &Doing {
+pub(crate) fn doing(app: &App) -> &Doing {
     app.world().resource()
 }
 
@@ -84,12 +84,12 @@ pub(crate) fn note(app: &App) -> &str {
 }
 
 /// Laufende Interaktion und ob er dafür stillsteht.
-fn task(app: &App) -> Option<(&str, bool)> {
+pub(crate) fn task(app: &App) -> Option<(&str, bool)> {
     let task = doing(app).task.as_ref()?;
     Some((&task.interaction, doing(app).holds()))
 }
 
-fn place(app: &App) -> String {
+pub(crate) fn place(app: &App) -> String {
     let world = sim(app).world();
     let entity = world.resource::<AgentIndex>().0[&sim(app).player().unwrap()];
     let place = world.get::<Location>(entity).unwrap().place;
@@ -160,7 +160,7 @@ fn look(app: &mut App, object: &str) {
 }
 
 /// Stellt ihn 0,7 m vor ein Möbel und sieht es an.
-fn stand_at(app: &mut App, object: &str) {
+pub(crate) fn stand_at(app: &mut App, object: &str) {
     let (face, outward) = front(app, object);
     let at = (face + outward * 0.7).with_y(0.0);
     put(app, at, face);
@@ -182,7 +182,7 @@ fn pick(app: &mut App, interaction: &str) {
 
 /// Beginnt eine Interaktion des Möbels im Fadenkreuz mit `Q` und `E`. Steht gerade jemand
 /// davor, wartet er.
-fn begin(app: &mut App, interaction: &str) {
+pub(crate) fn begin(app: &mut App, interaction: &str) {
     pick(app, interaction);
     for _ in 0..60 * 120 {
         let offer = offered(app);
@@ -201,7 +201,7 @@ fn begin(app: &mut App, interaction: &str) {
 }
 
 /// Wartet bei Tempo `speed`, bis nichts mehr läuft.
-fn finish(app: &mut App, speed: KeyCode) {
+pub(crate) fn finish(app: &mut App, speed: KeyCode) {
     tap(app, speed);
     for _ in 0..20_000 {
         if !doing(app).busy() {
@@ -214,7 +214,7 @@ fn finish(app: &mut App, speed: KeyCode) {
 }
 
 /// Nimmt einen Imbiss im Kiosk und stellt sich vor die Theke.
-fn with_snack(app: &mut App) {
+pub(crate) fn with_snack(app: &mut App) {
     stand_at(app, "kiosk_display_1");
     begin(app, "goods.take_snack");
     finish(app, KeyCode::Digit2);
@@ -223,7 +223,7 @@ fn with_snack(app: &mut App) {
 }
 
 /// Schickt alle anderen für `ticks` in eine Wohnung: An der Kasse bedient niemand.
-fn empty_town(app: &mut App, ticks: u64) {
+pub(crate) fn empty_town(app: &mut App, ticks: u64) {
     let (_, plan) = app.world().resource::<Content>().plan().unwrap();
     let home = plan.place_id("a_flat_1_living").unwrap();
     let sim = &mut app.world_mut().resource_mut::<Sim>().0;

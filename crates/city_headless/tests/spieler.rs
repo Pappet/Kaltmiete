@@ -145,7 +145,7 @@ fn raeumung_des_spielers() {
     let scenario = ScenarioDef {
         player: Some(PlayerStartDef {
             balance: Some(Money::ZERO),
-            pantry: None,
+            ..PlayerStartDef::default()
         }),
         ..ScenarioDef::ad_hoc("teure_bruchbude", 1, 30)
     };
@@ -307,7 +307,7 @@ fn szenario_braucht_eine_wohnung() {
         let outside = ScenarioDef {
             player: Some(PlayerStartDef {
                 balance: Some(balance),
-                pantry: None,
+                ..PlayerStartDef::default()
             }),
             ..scenario()
         };
@@ -378,6 +378,71 @@ fn tag_mit_eingaben() {
     assert_eq!(events, full.drain_player_events());
     assert_eq!(events, nav.drain_player_events());
 
+    assert_replay(&with_player(), &day, end, full.state_hash());
+}
+
+/// Zwei Tage, in denen der Autopilot an- und ausgeht: durch den Schalter, durch Gehen
+/// und durch eine Wahl. Ohne und mit Ereignissprung, mit Navigation und nachgespielt
+/// gleich (Issue #167).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn umschalten_mit_eingaben() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let layout = registry.district_layout("mini").unwrap();
+    let stand = |key: &str| {
+        let id = layout.place_id(key).unwrap();
+        pose(eye_in(places.iter().find(|p| p.place == id).unwrap()))
+    };
+    let sleep = Intent::ChooseInteraction {
+        object: object_id("mini", "a_flat_2_bed"),
+        interaction: "bed.sleep".into(),
+    };
+    let set = Intent::SetAutopilot;
+    let at = SimTime::at;
+    let focus = Intent::SetFocus {
+        position: eye_in(&places[0]),
+    };
+    // Dazu der Stand nach jeder Eingabe.
+    let day = [
+        (at(0, 0, 0), focus, false),
+        (at(0, 0, 0), sleep.clone(), false),
+        (at(0, 3, 0), set(true), true),
+        (at(0, 9, 0), stand("main_street"), false),
+        (at(0, 9, 30), set(true), true),
+        (at(0, 13, 17), set(false), false),
+        (at(0, 13, 17), set(true), true),
+        (at(0, 18, 0), stand("a_flat_2_room"), false),
+        (at(0, 18, 0), set(true), true),
+        (at(0, 23, 0), stand("a_flat_2_room"), false),
+        (at(0, 23, 0), sleep, false),
+        (at(1, 7, 0), set(true), true),
+    ];
+    let end = at(2, 0, 0);
+    let run = |nav: NavMode, fast: bool| {
+        let mut sim = world(&registry, nav, true);
+        for (i, (tick, intent, on)) in day.iter().enumerate() {
+            sim.run_until(*tick, fast);
+            sim.push_intent(*tick, intent.clone()).unwrap();
+            if day.get(i + 1).is_none_or(|next| next.0 > *tick) {
+                sim.run_until(*tick + 1, fast);
+                assert_eq!(sim.autopilot_since().is_some(), *on, "{tick}: {intent:?}");
+            }
+        }
+        sim.run_until(end, fast);
+        sim
+    };
+    let mut full = run(NavMode::Off, false);
+    let mut fast = run(NavMode::Off, true);
+    let mut nav = run(NavMode::Grid, true);
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert_eq!(full.state_hash_masked(), nav.state_hash_masked());
+    let events = fast.drain_player_events();
+    assert!(!events.is_empty());
+    assert_eq!(events, full.drain_player_events());
+    assert_eq!(events, nav.drain_player_events());
+
+    let day = day.map(|(tick, intent, _)| (tick, intent));
     assert_replay(&with_player(), &day, end, full.state_hash());
 }
 

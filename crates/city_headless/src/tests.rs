@@ -1484,6 +1484,7 @@ fn lod_kennzahlen_eines_tages() {
         promoted_en_route: 1_000,
         over_budget: 1_000,
         max_promote_offset_mm: 1_000,
+        max_engage_offset_mm: 1_000,
     };
     let nav_before = NavStats {
         inner: 1_000,
@@ -1505,6 +1506,7 @@ fn lod_kennzahlen_eines_tages() {
         promoted_en_route: 1_004,
         over_budget: 1_005,
         max_promote_offset_mm: 1_006,
+        max_engage_offset_mm: 1_007,
     };
     let nav = NavStats {
         inner: 1_010,

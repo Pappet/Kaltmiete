@@ -498,11 +498,11 @@ const _: () = {
 };
 
 /// Die offene Tastenliste beginnt auch in einem 530 Pixel hohen Fenster unter der Spalte
-/// oben links: Uhr, Tempo, Kasse, drei Zeilen Getragenes, die Bedürfnisse, zwei
-/// Status-Effekte und die ungelesenen Nachrichten (`post_hud`). Die Zeilenhöhe ist das
-/// 1,2-Fache der Schrift.
+/// oben links: Uhr, zwei Zeilen zum Autopilot, Tempo, Kasse, drei Zeilen Getragenes, die
+/// Bedürfnisse, zwei Status-Effekte und die ungelesenen Nachrichten (`post_hud`). Die
+/// Zeilenhöhe ist das 1,2-Fache der Schrift.
 const _: () = {
-    let lines = 1 + 1 + 3 + NEEDS.len().div_ceil(NEED_COLUMNS) + 2 + 1;
+    let lines = 2 + 1 + 1 + 3 + NEEDS.len().div_ceil(NEED_COLUMNS) + 2 + 1;
     let column = 1.2 * (CLOCK_SIZE + lines as f32 * LABEL_SIZE) + 8.0;
     assert!(MARGIN + column + HELP_HEIGHT <= 530.0);
 };

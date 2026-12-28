@@ -29,7 +29,6 @@ use crate::ai::{
     DecisionLog, DecisionRules, DecisionTrigger, Location, PlaceIndex, agent_access,
     agent_is_staff_at,
 };
-use crate::components::PlayerControlled;
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role};
 use crate::determinism::StateHasher;
 use crate::execution::{
@@ -469,7 +468,7 @@ impl<'a> CallSite<'a> {
     /// wenn er den Ruf nicht annehmen kann. Billige Prüfungen zuerst, die
     /// Wegsuche zuletzt.
     fn check(&self, world: &World, agent: AgentId, entity: Entity) -> Option<(u8, u64)> {
-        if world.get::<Role>(entity).is_none() || world.get::<PlayerControlled>(entity).is_some() {
+        if world.get::<Role>(entity).is_none() || crate::player::by_hand(world, entity) {
             return None;
         }
         // Anwesend: in der Einheit des Objekts.

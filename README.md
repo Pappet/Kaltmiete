@@ -108,11 +108,12 @@ cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron 
 Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
 die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), Wechsel des
 Zeitfaktors und mit `player: Some(())` auch Eingaben des Spielers: eine Interaktion
-beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). `at` ist Spieltag ab 1
-und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts.
-Der Fokus braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an,
-`city_view` nicht. Von den Szenarien unten haben nur `lod0_3_tage` und
-`heizung_startwohnung` welche.
+beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). Mit
+`player: Some((autopilot: true))` steuert ihn von Anfang an der Autopilot. `at` ist
+Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts. Der Fokus
+braucht `--nav grid`. Auch `city_monitor` wendet die Liste `intents` an, `city_view` nicht; den
+Schalter `autopilot` kennen alle drei.
+Von den Szenarien unten haben nur `lod0_3_tage` und `heizung_startwohnung` welche.
 
 ```ron
 Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
@@ -141,6 +142,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `pfand_7_tage` | 7 | Ein Alleinstehender ist Flaschensammler statt arbeitslos: Runden durch alle Außenbereiche, Pfand am Automaten, Wochenertrag 20 bis 75 € (`CollectorIncome`; #79, Notiz 0046) | ja, mit Determinismus-Prüfung; Release-Test `pfand`, Seeds 1–3 |
 | `heizungsausfall` | 9 | Heizung einer Wohnung mit zwei Pendlern ab Start kaputt: Auskühlung, Erkältung, Krankmeldung, Lohnausfall am Zahltag, Reparatur und Genesung (#57) | ja, mit Determinismus-Prüfung; Release-Test `heizungsausfall`, Seeds 1–3 mit Kontrolllauf |
 | `heizung_startwohnung` | 5 | Heizung des Spielers ab Start kaputt: Er schläft im Kalten, meldet den Mangel und erkältet sich; nach der Frist von 24 h kommt der Handwerker (#165) | ja, mit Determinismus-Prüfung; Release-Test `heizung_startwohnung`, Seeds 1–3 mit Lauf ohne Meldung |
+| `autopilot_8_tage` | 8 | Der Spieler im Autopilot: Er lebt wie ein Bewohner ohne Arbeit, meldet die kaputte Heizung, kauft ein und zahlt die Miete (#167, Notiz 0058) | ja, mit Determinismus-Prüfung; Release-Test `autopilot`, Seeds 1–3 |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
 | `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
 

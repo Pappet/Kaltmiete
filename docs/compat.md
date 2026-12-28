@@ -273,6 +273,16 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless --shots crates/city_view/shots/spieler.txt --dichte 2 --out bilder/
 ```
 
+Ein Vormittag im Autopilot in sechs Bildern. `folge:Spieler` folgt ihm (nur im
+Autopilot, von Hand ist er nicht zu sehen), bei `fp:` zählt nur
+der Blick, der Ort ist der seines Körpers:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario scenarios/autopilot_8_tage.ron \
+  --shots crates/city_view/shots/autopilot.txt --dichte 2 --out bilder/
+```
+
 Bedürfnisse, Postfach, Mangel, Miete und Mahnung in zehn Bildern (`shots/anzeige.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sieben Minuten):
 
@@ -299,7 +309,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 `Tab` wechselt zwischen Beobachter und Spieler. Das Spiel beginnt zu Fuß in der
 Bruchbude, `--fp` ist dafür nicht nötig. In Läufen ohne Spieler führen `Tab` und
 `--fp` in das Treppenhaus von Haus A vor deren Tür; dort ist dann nichts gesperrt.
-Den eigenen Körper sieht man nie, auch nicht im Beobachter (vorläufig, Frage an Peter).
+Den eigenen Körper sieht man nie, im Beobachter nur im Autopilot (vorläufig, Frage an Peter).
 Regeln und Kennwerte stehen in Notiz 0041.
 
 ```bash
@@ -316,6 +326,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
+| O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D (geht auf 1×) und `F` (bricht ab) |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
@@ -358,6 +369,21 @@ beginnt sie, `F` bricht ab.
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
+
+**Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
+Bewohner ohne Arbeit, bei jedem Zeitfaktor (die Grenze im Spiel regelt #166). In der Pause schaltet
+nichts um.
+
+- Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
+  ihm, umsehen bleibt frei. Wählen geht nicht. `Tab` schaltet nichts um; im Beobachter steht er
+  mit dem Schild „Du“ da wie jeder Bewohner, und W A S D fliegt nur die Kamera.
+- Beim Ausschalten steht der Spieler dort, wo sein Körper war. Eine angefangene Interaktion
+  läuft weiter, bis sie endet oder er `F` drückt. Steckt er dann in einem Möbel, etwa im Bett,
+  tritt er von selbst heraus.
+- Trägt er dann noch ein Getränk, trinkt er es am Kühlschrank seiner Wohnung aus („Getränk
+  austrinken“). Ohne Getränk steht das nicht im Angebot.
+- Mit einem Szenario beginnt er im Autopilot, wenn dort `player: Some((autopilot: true))` steht:
+  `cargo run --release -p city_view -- --scenario scenarios/autopilot_8_tage.ron`.
 
 **Postfach** (nur im Spiel, zu Fuß): `P` öffnet es rechts. Es zeigt die nächste Miete und
 den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und

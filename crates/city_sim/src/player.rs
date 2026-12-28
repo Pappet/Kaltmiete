@@ -31,15 +31,21 @@ use city_nav::motion::{PlaceBox, place_at};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub(crate) mod autopilot;
 mod interact;
 pub(crate) mod mailbox;
 mod shop;
 mod view;
+pub(crate) use autopilot::by_hand;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
+
+/// Höhe der Augen über dem Fuß in mm. Eine Pose nennt die Augen, der Körper den Fuß.
+/// Die Ansicht rechnet mit demselben Wert (`city_view::player::EYE_HEIGHT`).
+pub const EYE_HEIGHT_MM: i32 = 1_650;
 
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -89,7 +95,8 @@ impl PlayerActivity {
 
 impl SimWorld {
     /// Erzeugt den Spieler in seiner Wohnung im bevölkerten Viertel `district`.
-    /// `start` ersetzt Werte der Startausstattung aus `balance.ron`.
+    /// `start` ersetzt Werte der Startausstattung aus `balance.ron` und schaltet auf
+    /// Wunsch den Autopilot ein.
     ///
     /// # Errors
     /// Siehe [`PlayerError`]. Alle Prüfungen laufen vor der ersten Änderung.
@@ -121,13 +128,13 @@ impl SimWorld {
         {
             return Err(PlayerError::IdCollision(format!("{district}/{}", unit.id)));
         }
+        let equipment = registry.balance.player.with(start);
         let refused = |e: ContractError| PlayerError::Contract(e.to_string());
         let terms = rent::contract_terms(registry, district, &unit.id);
         if let Some(terms) = &terms {
             rent::check_terms_free(self.world(), terms).map_err(refused)?;
             rent::check_landlord(self.world(), terms).map_err(refused)?;
         }
-        let start = registry.balance.player.with(start);
         let known = KnownPlaces {
             home: Some(home),
             recent: Vec::new(),
@@ -159,7 +166,7 @@ impl SimWorld {
         );
         world
             .resource_mut::<Ledger>()
-            .open_account(account, start.balance, false)
+            .open_account(account, equipment.balance, false)
             .expect("Konto wurde vorab geprüft");
         if let Some(terms) = terms {
             // Ohne Wohnkostenanteil: Sonst zahlte die Stadt seine Miete. Vorläufig,
@@ -167,11 +174,16 @@ impl SimWorld {
             rent::open_contract(world, terms, household, false, now)
                 .expect("Vertrag wurde vorab geprüft");
         }
-        stock_start_pantry(world, &[(household, Some(start.pantry))]);
+        stock_start_pantry(world, &[(household, Some(equipment.pantry))]);
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
         reporters_changed(world);
         world.insert_resource(Player { id, entity, boxes });
+        if start.autopilot {
+            // Der nächste Tick schaltet ein. Ohne den Schalter bleibt ein Wunsch, der
+            // schon vor dem Einzug kam.
+            world.resource_mut::<SimInputs>().autopilot = true;
+        }
         // Was beim Einzug schon kaputt ist, entstand vor ihm.
         let open: Vec<DefectId> = world.resource::<Defects>().open.keys().copied().collect();
         for defect in open {
@@ -293,11 +305,11 @@ fn place_of(world: &World, entity: Entity) -> Option<PlaceId> {
     world.get::<Location>(entity).map(|l| l.place)
 }
 
-/// Ist das der Haushalt des Spielers?
-pub(crate) fn is_player_household(world: &World, household: &Household) -> bool {
-    world
-        .get_resource::<Player>()
-        .is_some_and(|p| household.members.contains(&p.id))
+/// Ist das der Haushalt des Spielers, und läuft kein Autopilot?
+pub(crate) fn household_by_hand(world: &World, household: &Household) -> bool {
+    world.get_resource::<Player>().is_some_and(|p| {
+        household.members.contains(&p.id) && world.get::<autopilot::Autopilot>(p.entity).is_none()
+    })
 }
 
 /// Schreibt den Marker in den Hash eines Agenten. Ohne Marker wird nichts

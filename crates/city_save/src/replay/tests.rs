@@ -78,6 +78,8 @@ fn format_ist_festgeschrieben() {
                 object: ObjectId(17),
             },
         ),
+        (180_980, Intent::SetAutopilot(true)),
+        (180_990, Intent::SetAutopilot(false)),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -100,6 +102,8 @@ fn format_ist_festgeschrieben() {
 {{"tick":180950,"complete":{{"quality":850,"elapsed":1200}}}}
 {{"tick":180960,"read":5}}
 {{"tick":180970,"report":17}}
+{{"tick":180980,"autopilot":true}}
+{{"tick":180990,"autopilot":false}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )

@@ -738,6 +738,7 @@ pub(crate) fn findings(reg: &Registry) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::StepDef;
     use city_core::rules::MoneyParty;
 
     /// Genau ein Befund, und er enthält `text`.
@@ -1262,6 +1263,65 @@ mod tests {
             let edible = def.tags.iter().any(|t| t == "food");
             assert!(edible || def.size.is_none(), "{good}");
         }
+    }
+
+    /// Notiz 0058: Schaltet der Spieler den Autopilot aus, behält er, was ein Task eben
+    /// besorgt hat, etwa ein Getränk. Alles, was Bewohner in Tasks nehmen, muss er deshalb
+    /// von Hand loswerden, samt Rest: verbrauchen, einlagern oder als Leergut abgeben, an
+    /// einem Objekt, das es anbietet.
+    #[test]
+    fn player_can_get_rid_of_what_the_autopilot_takes() {
+        fn gone(reg: &Registry, good: &str) -> bool {
+            let def = &reg.goods[good];
+            let has = |tag: &String| def.tags.contains(tag);
+            let offered = (reg.objects.values())
+                .flat_map(|o| &o.interactions)
+                .map(|id| &reg.interactions[id])
+                .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto));
+            offered.flat_map(|i| &i.effects).any(|e| match e {
+                Effect::ConsumeTag(tag) => {
+                    has(tag) && def.remains.as_ref().is_none_or(|rest| gone(reg, rest))
+                }
+                Effect::StoreGoods(tag) => has(tag),
+                Effect::ReturnDeposit => def.deposit > Money::ZERO,
+                _ => false,
+            })
+        }
+        fn uses(step: &StepDef, i: &Interaction) -> bool {
+            match step {
+                StepDef::Interact { id, tag, .. } => {
+                    id.as_ref() == Some(&i.id) || tag.as_ref().is_some_and(|t| i.tags.contains(t))
+                }
+                StepDef::FirstOf(all) | StepDef::WeightedOf { steps: all, .. } => {
+                    all.iter().any(|s| uses(s, i))
+                }
+                _ => false,
+            }
+        }
+        let mut reg = fixture();
+        let in_task = |i: &&Interaction| {
+            reg.tasks
+                .values()
+                .flat_map(|t| &t.steps)
+                .any(|s| uses(s, i))
+        };
+        let taken: BTreeSet<String> = (reg.interactions.values())
+            .filter(in_task)
+            .flat_map(|i| &i.effects)
+            .filter_map(|e| match e {
+                Effect::ReceiveGoods { good, .. } => Some(good.as_str()),
+                e => taken_good(e),
+            })
+            .map(str::to_owned)
+            .collect();
+        for want in ["beer", "bread", "food_parcel", "groceries"] {
+            assert!(taken.contains(want), "{want}: {taken:?}");
+        }
+        for good in &taken {
+            assert!(gone(&reg, good), "{good}");
+        }
+        interaction(&mut reg, "drink.finish").modes = vec![ExecutionMode::Npc];
+        assert!(!gone(&reg, "beer") && gone(&reg, "beer_empty"));
     }
 
     /// Issue #52 (Entwurf 1.3): `taken_good` erkennt beide Arten, Ware aus

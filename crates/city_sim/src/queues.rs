@@ -174,6 +174,19 @@ impl Queues {
         Some(Left { queue, committed })
     }
 
+    /// Neue Ungeduldsgrenze eines Mitglieds. Der Platz bleibt.
+    pub(crate) fn set_patience(&mut self, agent: AgentId, until: SimTime) {
+        let state = self
+            .by_agent
+            .get(&agent)
+            .and_then(|queue| self.by_queue.get_mut(queue));
+        let member = state.and_then(|s| s.members.iter_mut().find(|m| m.agent == agent));
+        debug_assert!(member.is_some(), "{agent:?} steht nicht an");
+        if let Some(member) = member {
+            member.patience_until = until;
+        }
+    }
+
     /// Entfernt eine leer gewordene Schlange aus `by_queue` und `by_place`.
     fn reindex(&mut self, queue: ObjectId, place: PlaceId) {
         if self

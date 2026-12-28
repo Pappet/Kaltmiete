@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::ai::{DecisionOutcome, DecisionTrigger, KnownPlaces, Location};
-use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
+use crate::day_plan::{BlockHardness, BlockKind, PlanBlock, Role, RoleCatalog};
 use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};

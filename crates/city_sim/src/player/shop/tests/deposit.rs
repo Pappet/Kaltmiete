@@ -109,7 +109,7 @@ impl Shop {
     }
 }
 
-/// Der Spieler kann noch nichts trinken: Der Kühlschrank bietet ihm nichts an.
+/// Von Hand kauft der Spieler keine Getränke: Der Kühlschrank im Laden bietet ihm nichts an.
 #[test]
 fn cooler_offers_nothing_to_the_player() {
     let s = kiosk();
@@ -125,7 +125,7 @@ fn cooler_offers_nothing_to_the_player() {
 fn deposit_cycle_books_every_leg() {
     let start = PlayerStartDef {
         balance: Some(Money(200)),
-        pantry: None,
+        ..PlayerStartDef::default()
     };
     let mut s = kiosk_from(&with_water(), &start);
     s.display = object_id("mini", "kiosk_cooler");

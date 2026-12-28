@@ -1,6 +1,6 @@
 use super::*;
 use crate::nav::lod::{LOD0_BUDGET, LOD0_RADIUS_MM, lod0_active, promote};
-use city_core::{Intent, TimeScale, Vec3};
+use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use city_nav::geometry::leg_point_mm;
 use std::collections::BTreeSet;
 
@@ -324,6 +324,50 @@ fn radius_ohne_ereignis() {
         assert_eq!(full.state_hash(), fast.state_hash(), "{until:?}");
     }
     assert_eq!(fast.lod_stats().promoted_en_route, 1);
+}
+
+/// Von Hand hat der Spieler keinen Körper, im Autopilot denselben wie ein Bewohner,
+/// aber auch fern vom Fokus, und beim Ausschalten verliert er ihn im selben Tick, auch
+/// mitten auf dem Weg.
+#[test]
+fn koerper_nur_im_autopilot() {
+    use crate::components::PlayerControlled;
+    use crate::population::{Household, HouseholdMember, Households};
+    let (mut sim, entity, p) = town();
+    let household = HouseholdId(1);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert((PlayerControlled, HouseholdMember(household)));
+    let home = Household {
+        id: household,
+        district: "ai_test".into(),
+        unit: "home".into(),
+        home: p.living,
+        members: vec![ID],
+    };
+    let mut households = sim.world_mut().resource_mut::<Households>();
+    households.0.insert(household, home);
+    crate::player::relink_player(sim.world_mut());
+    focus(&mut sim, IN_SHOP);
+    sim.step();
+    assert!(!is_full(&sim, ID));
+    for (round, at) in (1..).zip([IN_SHOP, FAR, IN_SHOP]) {
+        focus(&mut sim, at);
+        push(&mut sim, Intent::SetAutopilot(true));
+        sim.step();
+        assert!(sim.autopilot_since().is_some());
+        assert!(is_full(&sim, ID) && count(&sim) == 1);
+        quiet(&mut sim, ID, entity);
+        go_to_counter(&mut sim, entity);
+        step_smoothly(&mut sim, |s| body(s).leg.is_some());
+        push(&mut sim, Intent::SetAutopilot(false));
+        sim.step();
+        assert!(!is_full(&sim, ID) && count(&sim) == 0);
+        assert!(sim.world().get::<CurrentTask>(entity).is_none());
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        assert!(!is_full(&sim, ID));
+        assert_eq!(sim.lod_stats().demotions, round);
+    }
 }
 
 /// Über 1× gibt es keine Körper, und die Simulation springt wieder; ebenso ohne

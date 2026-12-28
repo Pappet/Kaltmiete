@@ -796,7 +796,9 @@ fn player_is_left_alone() {
     let player = sim.spawn_agent(AgentId(1));
     let known = home_known(&sim);
     sim.place_agent(player, living, known);
-    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(crate::components::PlayerControlled);
     set_needs(&mut sim, player, &[("hunger", 5.0)]);
     let rng_before = sim
         .world()

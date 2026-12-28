@@ -20,8 +20,11 @@
 //!   hin und her, wechselt das ganze Haus jedes Mal mit.
 //! - **Nie geeignet** ist, wo es keine Kachel und keinen Körperweg gibt:
 //!   Außenwelt, Tram, Kopien des Viertels.
-//! - **Nie** bekommt der Spieler-Agent einen Körper: Seinen bewegt der
-//!   First-Person-Controller, die Simulation kennt nur die Pose.
+//! - **Der Spieler** hat von Hand nie einen Körper: Seinen bewegt der
+//!   First-Person-Controller, die Simulation kennt nur die Pose. Im Autopilot hat er
+//!   immer einen, solange es LOD 0 gibt und sein Ort eine Kachel hat, egal wie weit der
+//!   Fokus ist: Die Kamera folgt ihm, und das Bild spränge sonst (Notiz 0058). Beim
+//!   Einschalten beginnt der Körper dort, wo der Spieler steht ([`promote_at`]).
 //! - **Budget:** Die [`LOD0_BUDGET`] Nächsten bekommen LOD 0.
 //!
 //! Auf- und Abstufen ändern nur Körper und Stufe, nie den Ablauf.
@@ -29,6 +32,7 @@
 use super::*;
 use crate::components::PlayerControlled;
 use crate::intents::SimInputs;
+use crate::player::by_hand;
 use crate::scheduler::LodLevel;
 use city_core::TimeScale;
 use city_nav::geometry::{leg_point_mm, project_leg_point};
@@ -57,6 +61,9 @@ pub struct LodStats {
     /// Größter waagerechter Abstand zwischen dem Punkt, den LOD 2 zeigte, und
     /// dem neuen Körper, nur beim Aufstufen unterwegs.
     pub max_promote_offset_mm: u64,
+    /// Größter räumlicher Abstand zwischen dem Fuß des Spielers und seinem neuen Körper
+    /// beim Einschalten des Autopilot.
+    pub max_engage_offset_mm: u64,
 }
 
 /// Punkt, um den LOD 0 gilt.
@@ -197,9 +204,15 @@ fn chosen(world: &World) -> (BTreeSet<AgentId>, usize) {
         .0
         .iter()
         .filter(|&(&id, _)| !is_pinned(world, id))
-        // Der Körper des Spielers ist der First-Person-Controller.
-        .filter(|&(_, &entity)| world.get::<PlayerControlled>(entity).is_none())
-        .filter_map(|(&id, &entity)| Some((eligible(world, nav, &focus, id, entity)?, id)))
+        .filter_map(|(&id, &entity)| {
+            let distance2 = match world.get::<PlayerControlled>(entity) {
+                None => eligible(world, nav, &focus, id, entity)?,
+                // Von Hand ist sein Körper der First-Person-Controller.
+                Some(_) if by_hand(world, entity) => return None,
+                Some(_) => whereabouts(world, nav, id, entity).ok().map(|_| 0)?,
+            };
+            Some((distance2, id))
+        })
         .collect();
     candidates.sort_unstable();
     let over = candidates.len().saturating_sub(LOD0_BUDGET);
@@ -269,12 +282,9 @@ pub(crate) fn promote(world: &mut World, id: AgentId, entity: Entity) -> Result<
             Body::standing(point, 0, Some(at.here.tile))
         })
     };
-    world.entity_mut(entity).insert(body);
-    set_level(world, entity, LodLevel::Full);
-    world.resource_mut::<FullCount>().0 += 1;
-    let mut stats = world.resource_mut::<LodStats>();
-    stats.promotions += 1;
+    raise(world, entity, body);
     if let Some(offset) = offset {
+        let mut stats = world.resource_mut::<LodStats>();
         stats.promoted_en_route += 1;
         stats.max_promote_offset_mm = stats.max_promote_offset_mm.max(offset);
         // Auch im Tick der Ankunft: Nur dieser Aufruf führt den Körper auf der
@@ -282,6 +292,64 @@ pub(crate) fn promote(world: &mut World, id: AgentId, entity: Entity) -> Result<
         start_edge(world, id, entity, from);
     }
     Ok(())
+}
+
+/// Gibt einem Agenten den Körper `body`.
+fn raise(world: &mut World, entity: Entity, body: Body) {
+    world.entity_mut(entity).insert(body);
+    set_level(world, entity, LodLevel::Full);
+    world.resource_mut::<FullCount>().0 += 1;
+    world.resource_mut::<LodStats>().promotions += 1;
+}
+
+/// Hebt den Spieler beim Einschalten des Autopilot in LOD 0. Der Körper steht dort, wo
+/// der Spieler mit dem Fuß `foot` steht, auf dem Netz seines Orts oder am Slot, den er
+/// benutzt, je nachdem, was näher ist. Der Ort folgt aus der Augenhöhe und wechselt auf
+/// der Treppe vor dem Fuß; der Lauf gehört ganz zur unteren Kachel. Deshalb zählen auch
+/// die Kacheln, zu denen eine Treppe führt.
+///
+/// Von dort geht er zum Slot seiner Interaktion; ansteht oder untätig ist, wen
+/// [`advance_bodies`] führt.
+pub(crate) fn promote_at(world: &mut World, id: AgentId, entity: Entity, foot: [i32; 3]) {
+    let Some(body) = body_near(world, id, entity, foot) else {
+        return;
+    };
+    let offset = distance2(body.pos_mm, foot).isqrt();
+    raise(world, entity, body);
+    let mut stats = world.resource_mut::<LodStats>();
+    stats.max_engage_offset_mm = stats.max_engage_offset_mm.max(offset);
+    if let Some((object, slot)) = used_slot(world, entity) {
+        walk_to_slot(world, id, entity, object, &slot);
+    }
+}
+
+fn body_near(world: &World, id: AgentId, entity: Entity, foot: [i32; 3]) -> Option<Body> {
+    let nav = world.get_resource::<Nav>()?;
+    let at = whereabouts(world, nav, id, entity).ok()?;
+    if at.edge.is_some() || world.get::<Body>(entity).is_some() {
+        return None;
+    }
+    let here = at.here;
+    let stairs = nav.geometry.portals.iter().filter_map(|portal| {
+        let other = match here.place {
+            place if place == portal.a => portal.b,
+            place if place == portal.b => portal.a,
+            _ => return None,
+        };
+        (portal.kind == EdgeKind::Stairs).then_some(nav.geometry.place(other)?.tile)
+    });
+    let on_mesh = |tile| Some(Body::standing(nav.nearest(tile, foot)?, 0, Some(tile)));
+    let mesh = std::iter::once(here.tile).chain(stairs).filter_map(on_mesh);
+    slot_body(world, nav, id, entity, here)
+        .into_iter()
+        .chain(mesh)
+        .min_by_key(|body| distance2(body.pos_mm, foot))
+}
+
+/// Quadrat des räumlichen Abstands.
+fn distance2(a: [i32; 3], b: [i32; 3]) -> u64 {
+    let squares = (0..3).map(|k| u64::from(a[k].abs_diff(b[k])).pow(2));
+    squares.sum()
 }
 
 /// Nimmt einem Agenten den Körper. Reise, Interaktion und Weckzeit bleiben.
@@ -339,17 +407,19 @@ fn current_slot(
     entity: Entity,
     place: PlaceId,
 ) -> Option<u32> {
+    let (object, slot) = used_slot(world, entity).or_else(|| waiting_place(world, id, entity))?;
+    nav.slot_at(object, &slot, place)
+}
+
+/// Objekt und Slot der laufenden Interaktion oder des Wartens auf Mitakteure.
+fn used_slot(world: &World, entity: Entity) -> Option<(ObjectId, String)> {
     if let Some(active) = world.get::<ActiveInteraction>(entity) {
-        return nav.slot_at(active.object_id, &active.slot, place);
-    }
-    if let Some((queue, slot)) = waiting_place(world, id, entity) {
-        return nav.slot_at(queue, &slot, place);
+        return Some((active.object_id, active.slot.clone()));
     }
     let task = world.get::<CurrentTask>(entity)?;
     let target = task.target.as_ref()?;
     matches!(task.phase, TaskPhase::AwaitingPartners { .. })
-        .then(|| nav.slot_at(target.object_id, &target.slot, place))
-        .flatten()
+        .then(|| (target.object_id, target.slot.clone()))
 }
 
 /// Hält ein Test diesen Agenten in LOD 0?

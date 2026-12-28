@@ -26,6 +26,8 @@
 //!
 //! **Während einer Interaktion** steht er auch, umsehen geht (`act::Doing`).
 //!
+//! **Im Autopilot** folgt er seinem Körper aus der Simulation (`autopilot`).
+//!
 //! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
 //! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038).
 
@@ -123,6 +125,8 @@ pub struct Player {
     pub ready: bool,
     /// Eingabe für den nächsten Schritt.
     pub input: WalkInput,
+    /// Ein anderer bewegt ihn (`autopilot`): Gehtasten und Schritte ruhen.
+    pub carried: bool,
     /// Zeit ohne Boden (Sekunden).
     waited: f32,
     /// Beim nächsten Frame wechseln, ohne Taste.
@@ -143,6 +147,7 @@ impl Player {
             pitch: 0.0,
             ready: false,
             input: WalkInput::default(),
+            carried: false,
             waited: 0.0,
             enter: false,
             capture: false,
@@ -380,7 +385,7 @@ pub fn look(
     }
 }
 
-const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
+pub const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
 
 /// Tasten zu Wunschrichtung. Steht der Takt oder läuft er schneller als 1×,
 /// steht auch der Spieler; er fällt aber zu Ende. Während einer Interaktion wirkt
@@ -393,7 +398,8 @@ pub fn input(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     player.input = WalkInput::default();
-    if window.is_some_and(|w| !w.focused) || doing.is_some_and(|d| d.holds()) {
+    let holds = player.carried || doing.is_some_and(|d| d.holds());
+    if holds || window.is_some_and(|w| !w.focused) {
         return;
     }
     if clock.scale != TimeScale::X1 {
@@ -426,6 +432,9 @@ fn step(
     body: Res<PlayerBody>,
     mut player: ResMut<Player>,
 ) {
+    if player.carried {
+        return;
+    }
     if !player.ready {
         let from = player.walk.foot + Vec3::Y * 0.5;
         let filter = SpatialQueryFilter::default();

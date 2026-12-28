@@ -10,6 +10,7 @@
 
 use crate::components::Agent;
 use crate::determinism::{StateHasher, agent_rng, splitmix64};
+use crate::player::autopilot::{AUTOPILOT_ROLE, Autopilot};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{Registry, RoleDef, ShiftDef};
@@ -319,6 +320,19 @@ pub struct DayPlans {
 }
 
 impl DayPlans {
+    /// Pläne eines Agenten, der erst ab `now` plant: der für heute und, wenn sein
+    /// 04:00-Slot heute schon vorbei ist, auch der für morgen. Sonst erzeugt ihn
+    /// der Slot.
+    pub(crate) fn from_now(world_seed: u64, id: AgentId, now: SimTime, role: &RoleDef) -> Self {
+        let today = now.day();
+        let mut plans = Self::default();
+        plans.insert(generate_day_plan(world_seed, id, today, role));
+        if now > day_plan_generation_tick(today, id) {
+            plans.insert(generate_day_plan(world_seed, id, today + 1, role));
+        }
+        plans
+    }
+
     /// Plan für Spieltag `day`, falls vorhanden.
     pub fn for_day(&self, day: u64) -> Option<&DayPlan> {
         [&self.current, &self.next]
@@ -712,7 +726,7 @@ pub fn generate_day_plans_system(
     clock: Res<Clock>,
     seed: Res<WorldSeed>,
     catalog: Res<RoleCatalog>,
-    mut query: Query<(&Agent, &Role, &mut DayPlans)>,
+    mut query: Query<(&Agent, Option<&Role>, Has<Autopilot>, &mut DayPlans)>,
 ) {
     let tod = clock.now.tick_of_day();
     if !(DAY_PLAN_START_TICK_OF_DAY..DAY_PLAN_START_TICK_OF_DAY + DAY_PLAN_SPREAD_TICKS)
@@ -724,14 +738,19 @@ pub fn generate_day_plans_system(
     let tomorrow = clock.now.day() + 1;
     let world_seed = seed.0;
 
-    query.par_iter_mut().for_each(|(agent, role, mut plans)| {
-        if u64::from(agent.id.raw()) % DAY_PLAN_SPREAD_TICKS != slot {
-            return;
-        }
-        if let Some(role_def) = catalog.roles.get(&role.role_id) {
-            plans.insert(generate_day_plan(world_seed, agent.id, tomorrow, role_def));
-        }
-    });
+    query
+        .par_iter_mut()
+        .for_each(|(agent, role, autopilot, mut plans)| {
+            if u64::from(agent.id.raw()) % DAY_PLAN_SPREAD_TICKS != slot {
+                return;
+            }
+            // Der Spieler im Autopilot plant ohne eigene Rolle (`autopilot::plan_role`).
+            let own = role.map(|r| r.role_id.as_str());
+            let role_id = own.or(autopilot.then_some(AUTOPILOT_ROLE));
+            if let Some(role_def) = role_id.and_then(|id| catalog.roles.get(id)) {
+                plans.insert(generate_day_plan(world_seed, agent.id, tomorrow, role_def));
+            }
+        });
 }
 
 /// Beginn und Ende einer Schicht mit gezogener Abweichung; die Dauer bleibt.

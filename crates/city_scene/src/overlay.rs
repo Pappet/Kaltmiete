@@ -113,7 +113,11 @@ pub fn agent_lines(
 ) -> Option<Vec<String>> {
     let world = sim.world();
     let &entity = world.resource::<AgentIndex>().0.get(&id)?;
-    let name = full_name(sim, id);
+    // Der Spieler hat keinen Namen.
+    let name = match sim.player() {
+        Some(player) if player == id => "Du".to_owned(),
+        _ => full_name(sim, id),
+    };
     let role = world.get::<Role>(entity).map(|r| r.role_id.as_str());
     let role = role.map_or("ohne Rolle", |id| {
         registry.roles.get(id).map_or(id, |r| &r.name)

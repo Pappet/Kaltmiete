@@ -534,7 +534,7 @@ postfach 1 07:04 zu
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese zwei haben einen Spieler. Das
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese drei haben einen Spieler. Das
     /// Szenario daneben ist gültig und beginnt mit ihm und einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
@@ -549,7 +549,7 @@ postfach 1 07:04 zu
             }
         }
         players.sort();
-        assert_eq!(players, ["anzeige", "spieler"]);
+        assert_eq!(players, ["anzeige", "autopilot", "spieler"]);
         let args = Args {
             scenario: Some(dir.join("anzeige.ron")),
             player: PlayerChoice::Game,

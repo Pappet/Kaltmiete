@@ -37,6 +37,7 @@ use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
+use crate::player::autopilot::Autopilot;
 use crate::player::{Mailbox, Message, MessageKind, PlayerActivity};
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -277,7 +278,7 @@ relink! {
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
-        id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
+        id, needs, lod, rng_pos, wake_stats, personality, player, activity, autopilot, role, plans, location,
         known, visited, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         status, sick_leave, body,
     }
@@ -326,9 +327,10 @@ relink! {
     JointMember { agent, mode, joined_at }
     Joint { members, opened_at, ends_at }
     // Eingaben
-    SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick }
+    SimInputs { time_scale, player_pose, focus, pending_choices, last_intent_tick, autopilot }
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
+    Autopilot { since }
     Mailbox { messages, next_id }
     Message { id, at, kind, read }
     // Haushalte und Geld

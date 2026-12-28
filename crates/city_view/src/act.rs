@@ -20,6 +20,8 @@
 //! ab dem Tastendruck: Liefe er bis zur Antwort weiter, bräche an einer Türschwelle ab, was
 //! er eben begonnen hat.
 //!
+//! Steuert der Autopilot, ruht das alles (`autopilot`).
+//!
 //! Das Plugin gehört nur in Läufe mit Spieler.
 
 use bevy::app::RunFixedMainLoop;
@@ -32,6 +34,7 @@ use city_sim::{InteractionError, SimWorld};
 
 use crate::act_text::{self, Row};
 use crate::aim::{self, AimedObject};
+use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 
@@ -54,7 +57,7 @@ pub struct Doing {
     /// Er hat gewählt, die Antwort steht aus.
     unanswered: bool,
     /// Tick, für den er zuletzt abgebrochen hat.
-    quit: Option<SimTime>,
+    pub quit: Option<SimTime>,
     /// Es gab ihn in diesem Lauf.
     lived: bool,
 }
@@ -207,7 +210,8 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyQ) && !doing.busy() {
         offer.next();
     }
-    if clock.paused || clock.held {
+    // Im Autopilot gehört `F` ihm (`autopilot::keys`), und ein Angebot gibt es nicht.
+    if clock.paused || clock.held || autopilot::steers(&sim.0, &clock) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyE)
@@ -267,8 +271,11 @@ fn answers(
         return;
     }
     let before = doing.clone();
+    // Was der Autopilot tut, hat der Spieler nicht gewählt: Es hält ihn nicht, und beim
+    // Anstehen bleibt der Zeitraffer. Nach dem Ausschalten beginnt es für ihn.
+    let own = !autopilot::steers(&sim.0, &clock);
     let mut now = Doing {
-        task: sim.0.player_task(),
+        task: sim.0.player_task().filter(|_| own),
         lived: true,
         ..before.clone()
     };
@@ -329,7 +336,8 @@ pub fn offer(
     mut offer: ResMut<Offer>,
 ) {
     let mut next = offer.clone();
-    let found = aimed.0.zip(content.plan());
+    let aimed = aimed.0.filter(|_| !autopilot::steers(&sim.0, &clock));
+    let found = aimed.zip(content.plan());
     if let Some((aimed, (_, plan))) = found {
         let closed = shut_by_time(&sim.0, plan, aimed.place);
         let options = sim.0.player_options(aimed.object).into_iter();
