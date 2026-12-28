@@ -19,8 +19,8 @@ Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umg
 Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Figuren ihren
 Tag leben, ohne gebaute Figuren als Kapseln. Ohne Optionen spielt man darin als Mieter
-der Bruchbude: kochen, schlafen, einkaufen. `--beobachter` zeigt das Viertel ohne
-Spieler, mit freier Kamera und Folgekamera
+der Bruchbude: kochen, einkaufen, warten und schlafen im Zeitraffer, bis dich etwas
+betrifft. `--beobachter` zeigt das Viertel ohne Spieler, mit freier Kamera und Folgekamera
 (Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und
 Fortschritt: [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 

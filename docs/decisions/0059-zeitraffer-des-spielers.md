@@ -3,7 +3,7 @@
 - **Status:** vorgeschlagen, 13 Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.4, Issue #166)
-- **Ergänzt:** 0040 (Protokoll und Zeitfaktor), 0050 (Spieler), 0051 (Speicherstand), 0057 (Postfach)
+- **Ergänzt:** 0040 (Protokoll und Zeitfaktor), 0050 (Spieler), 0051 (Speicherstand), 0057 (Postfach), 0058 (Autopilot)
 - **Bezug:** 0012 und 0016 (Wecker und Weckreiz der Bewohner)
 
 ## Kontext
@@ -13,7 +13,8 @@ Zeitraffer endet am gewählten Ziel oder früher, wenn ihn etwas betrifft. Bishe
 Tempo nur ein Zahlenwert. Bei 120× rechnet ein Bild vier Ticks, bei „Max“ Tausende: Merkte die
 Ansicht ein Ereignis erst nach dem Bild, stünde die Welt je nach Bildrate woanders.
 
-Diese Notiz beschreibt Simulation, Takt, Tasten und Anzeige.
+Diese Notiz beschreibt Simulation, Takt, Tasten, Anzeige, das Zusammenspiel mit dem Autopilot und die
+Aufnahmen.
 
 ## Entscheidung
 
@@ -38,8 +39,8 @@ gilt der erste:
 | 2 | Defekt | in der eigenen Wohnung geht etwas kaputt |
 | 3 | Zeit | Ziel oder Wecker |
 | 4 | Schicht | eine Stunde vor Beginn, mit Arbeitsweg 65 min plus Weg |
-| 5 | Tätigkeit | was er tat, ist fertig oder abgebrochen |
-| 6 | Bedürfnis | Dringlichkeit ab 0,8, wie die rote Anzeige |
+| 5 | Tätigkeit (nur von Hand) | was er tat, ist fertig oder abgebrochen |
+| 6 | Bedürfnis (nur von Hand) | Dringlichkeit ab 0,8, wie die rote Anzeige |
 
 - Miete, Sozialleistung und Reparatur beenden ihn nicht.
 - Was schon beim Beginn kritisch war, zählt nicht mehr. Wer im Vorlauf einer Schicht beginnt, wird
@@ -118,6 +119,24 @@ Postfachs, beide schließen einander. Rot ist ein Bedürfnis genau dann, wenn es
   dessen Grund. In diesem Lauf schläft er durch: Seine Blase war schon vorher kritisch. Die Nacht mit Unterbrechungen prüft
   `lapse::tests::nacht_nachgespielt` und spielt sie nach.
 
+### Mit dem Autopilot (Notiz 0058)
+
+- **Halte:** Es zählen nur Post, Defekt, Ziel und Schicht. Dauernd endet eine Tätigkeit, und um seine Bedürfnisse kümmert er sich
+  selbst (`player::by_hand`, dieselbe Bedingung für Halt und Ereignissprung).
+- **Tasten zu Fuß:** `R`, `2` und `3` beginnen wie von Hand, `4` nur, während er schläft. `R` zeigt immer „Warten“: Ein Ziel ist im Autopilot
+  kein Wecker, er steht nach eigenen Regeln auf. Danach fällt das Tempo von 120× auf 20×, der Zeitraffer läuft weiter.
+- **Umschalten** hält nicht an, in beide Richtungen. Mit `O` wartet der Spieler danach von Hand weiter, dann gelten wieder alle Gründe. W, A, S, D
+  und `F` schalten aus, gehen auf 1× und beenden damit den Zeitraffer.
+- **Anzeige:** unter dem Kompass „Zeitraffer bis 09:00“ oder „Zeitraffer“, denn er wartet nicht. Seine Tätigkeit steht unter der Uhr.
+- **Im Beobachter** gibt es keinen Zeitraffer, der Autopilot läuft dort mit jedem Tempo und ohne Halt.
+
+### Aufnahmen
+
+`--shots` kennt zwei Zeilen mehr (nur nach `spieler`): `warten TAG UHRZEIT ZIELTAG ZIELZEIT` oder `… offen` sendet `SetLapse`, im Schlaf mit dem Ziel
+als Wecker. `ruhe TAG UHRZEIT` öffnet den Kasten; er steht bis zur nächsten Handlung. Die Serie rechnet über das Ende hinweg und schreibt jedes ins Log.
+Der Grund steht im Bild, solange er bei 1× stünde: 90 Spielsekunden. `SetTimeScale` sendet eine Serie nie, unter der Uhr steht „Aufnahme“.
+`shots/zeitraffer.txt` zeigt beide Kästen, Warten, Schlafen, den Wecker und eine Mahnung an Tag 9.
+
 ### Protokoll
 
 `{"tick":180975,"lapse":{"until":230400}}`, ohne Ziel `{"lapse":{}}`, das Ende `{"lapse":{"off":true}}`. Dass er von
@@ -170,7 +189,6 @@ ist für Speicherstände egal. Ein Stand von vorher lädt ohne Zeitraffer.
 
 ## Folgen
 
-- Frage 9 baut das Zusammenführen mit dem Autopilot (#167): Dort ist es eine Bedingung an einer Stelle (`lapse::by_hand`).
 - Nach dem Laden steht der Takt auf 1×, ein gespeicherter Zeitraffer läuft in der Simulation aber weiter. Kommt das Laden in
   die Ansicht (#172), beendet ihn der Abgleich im ersten Bild.
 - Eine neue Interaktion mit `ends_before_work` bekommt Wecker und 120× von selbst.

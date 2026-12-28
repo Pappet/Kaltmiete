@@ -154,7 +154,8 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
 
 - **Gesendet** wird vor jedem Wechsel auf 1×, auch unverändert. Bei 1× geht der
   Fokus nur hinaus, wenn er die Zelle (16 m im Grundriss) oder das Haus wechselt.
-  Bei Pause, im Zeitraffer und in Aufnahmeserien ruht er.
+  Bei Pause, im Zeitraffer und in Aufnahmeserien ruht er. Endet ein Zeitraffer des
+  Spielers von selbst (Notiz 0059), gehen Fokus und 1× am Tick des Halts hinaus.
 - **Kein Bruch mit der Regel oben:** Der Fokus ist ein Intent und steht im
   Protokoll. Die Kamera bestimmt, welcher Intent kommt; die Stufe folgt nur aus
   dem Intent.

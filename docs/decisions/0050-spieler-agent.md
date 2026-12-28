@@ -192,8 +192,8 @@ automatisch, und der Intent macht sie zur aktiven. Die Spielform und das Ende be
 ### Randfälle
 
 - **Zeitraffer:** Interaktionen zählen in Spielzeit und laufen bei jedem Faktor
-  gleich. Die Simulation nimmt Eingaben bei jedem Faktor an. Dass eine Eingabe
-  den Zeitraffer beendet, ist Aufgabe von 4.4.
+  gleich. Die Simulation nimmt Eingaben bei jedem Faktor an. Wann der Zeitraffer des
+  Spielers endet und welche Tempi er zu Fuß hat, regelt Notiz 0059.
 - **Ereignissprung:** Pose, Wahl und Abbruch sind Intents, ihr Tick wird immer
   gerechnet. Der Ort ändert sich nur mit der Pose.
 - **Leere Bedürfnisse:** Werte enden bei 0, sonst geschieht nichts. Alle

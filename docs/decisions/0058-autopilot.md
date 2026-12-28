@@ -122,7 +122,7 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
 ### Ansicht (`city_view/src/autopilot.rs`)
 
 - **Umschalten:** `O` in beiden Ansichten. Zu Fuß schalten auch ein neuer Druck auf W, A, S oder D
-  (geht auf 1×) und `F` (bricht ab) aus. Pause und Fenster ohne Fokus: nichts.
+  und `F` (bricht ab) aus; beides geht auf 1×. Pause und Fenster ohne Fokus: nichts.
 - **Keine Pose:** `Clockwork` merkt sich den Wunsch. Beim Senden setzt es ihn selbst, danach liest
   es `SimWorld::autopilot()` nur nach gerechneten Ticks: In einem Bild ohne Tick liegt der Intent
   noch in der Schlange, der alte Wert schaltete ihn wieder aus. Vor `SetAutopilot` geht eine Pose
