@@ -606,8 +606,8 @@ fn entscheidet_wie_ein_arbeitsloser() {
     zwilling(SimTime::at(3, 13, 7), end, true);
 }
 
-/// Für einen Bewohner ohne Rolle, der nur [`Autopilot`] trägt, gilt dasselbe: Am Marker und an der Ressource [`Player`] hängt nichts, was er
-/// entscheidet.
+/// Für einen Bewohner ohne Rolle, der nur [`Autopilot`] trägt, gilt dasselbe: Am Marker und
+/// an der Ressource [`Player`] hängt nichts, was er entscheidet.
 #[test]
 fn der_marker_aendert_keine_entscheidung() {
     zwilling(SimTime::at(0, 13, 7), SimTime::at(7, 20, 0), false);

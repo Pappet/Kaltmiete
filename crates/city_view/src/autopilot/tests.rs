@@ -13,6 +13,8 @@ use crate::furniture::Furniture;
 use crate::intent_log::{LogEntry, ViewPose};
 use crate::locks::tests::{foot, game, now, put, turn};
 use crate::player::tests::{frames, key, tap};
+use crate::post::{Post, PostPlugin, Toast};
+use crate::post_hud::{self, PostHudPlugin, UnreadLine};
 use crate::walk_tests::middle_of;
 use city_core::SimTime;
 use city_graybox::coords::mm_to_meters;
@@ -551,7 +553,13 @@ fn aufnahme_mit_umschalten() {
 fn zeile_unter_der_uhr() {
     let mut app = player_app_with(|app| {
         app.add_plugins((crate::act::ActPlugin, ActHudPlugin, AutopilotPlugin))
-            .add_systems(Startup, act_hud::spawn.after(crate::aim::spawn))
+            .add_plugins((PostPlugin, PostHudPlugin))
+            .add_systems(
+                Startup,
+                (act_hud::spawn, post_hud::spawn)
+                    .chain()
+                    .after(crate::aim::spawn),
+            )
             .add_systems(Startup, spawn.after(act_hud::spawn));
     });
     tap(&mut app, KeyCode::Tab);
@@ -564,6 +572,8 @@ fn zeile_unter_der_uhr() {
         let children = app.world().get::<Children>(column).unwrap();
         assert!(app.world().get::<ClockText>(children[0]).is_some());
         assert!(app.world().get::<AutopilotLine>(children[1]).is_some());
+        let last = *children.last().unwrap();
+        assert!(app.world().get::<UnreadLine>(last).is_some());
         on.then_some(text)
     };
     assert_eq!(seen(&mut app), None);
@@ -600,4 +610,101 @@ fn zeile_unter_der_uhr() {
         .find(|(t, _)| t.0 == crate::act_text::ABORT_KEY)
         .unwrap();
     assert_eq!(hint.display, Display::Flex);
+}
+
+/// Die Spalte oben links rechnet mit zwei Zeilen (`act_hud`), die Schrift ist je Zeichen
+/// 0,602 so breit wie hoch. So viele braucht auch die längste Tätigkeit höchstens.
+#[test]
+fn zeile_passt_in_die_spalte() {
+    let (content, ..) = crate::load(&game(), MORNING).unwrap();
+    let places = content.layout.places();
+    let trips = places.map(|p| format!("unterwegs → {}", p.name));
+    let deeds = content.registry.interactions.values();
+    let deeds = deeds.map(|i| i.name.clone());
+    let width = (LINE_WIDTH / (0.602 * LABEL_SIZE)) as usize;
+    for activity in trips.chain(deeds) {
+        let ride = Ride {
+            activity: Some(activity),
+            ..default()
+        };
+        let text = line(&ride);
+        let (mut lines, mut used) = (1, 0);
+        for word in text.split(' ') {
+            let n = word.chars().count();
+            assert!(n <= width, "{text}");
+            if used > 0 && used + 1 + n > width {
+                (lines, used) = (lines + 1, 0);
+            }
+            used += n + usize::from(used > 0);
+        }
+        assert!(lines <= 2, "{text}: {lines} Zeilen zu {width} Zeichen");
+    }
+}
+
+/// Postfach und Autopilot zusammen: Neue Mängel blenden ein, `P`, Pfeile und Eingabe wirken,
+/// und er bleibt an, ohne dass eine Pose hinausgeht. Was er selbst meldet, steht danach im
+/// Postfach, eine Antwort in der Bildmitte gibt es dazu nicht.
+#[test]
+fn postfach_im_autopilot() {
+    let fail = |app: &mut App, key: &str| {
+        let object = city_sim::object_id("mini", key);
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert!(sim.0.fail_object_for_test(object));
+        object
+    };
+    let reported = |app: &App, object| {
+        let defects = sim(app).player_defects();
+        let defect = defects.iter().find(|d| d.object == object).unwrap();
+        defect.reported_at.is_some()
+    };
+    let toast = |app: &App| {
+        let toast = app.world().resource::<Toast>().text.as_ref();
+        toast.map(|t| t.titles.last().unwrap().text.clone())
+    };
+    for hz in [60.0, 144.0] {
+        let mut app = town(hz, MORNING);
+        tap(&mut app, KeyCode::KeyO);
+        switched(&mut app, true);
+        frames(&mut app, 60);
+        let from = logged(&app);
+
+        let faucet = fail(&mut app, "a_flat_2_faucet");
+        app.update();
+        assert_eq!(toast(&app).as_deref(), Some("Wasserhahn ist kaputt"));
+        assert!(!reported(&app, faucet));
+        tap(&mut app, KeyCode::KeyP);
+        assert!(app.world().resource::<Post>().open);
+        tap(&mut app, KeyCode::ArrowDown);
+        tap(&mut app, KeyCode::ArrowUp);
+        tap(&mut app, KeyCode::Enter);
+        frames(&mut app, 20);
+        assert!(reported(&app, faucet));
+        let answer = note(&app).to_owned();
+        assert!(answer.starts_with("Mangel gemeldet: Wasserhahn"));
+        tap(&mut app, KeyCode::KeyP);
+        frames(&mut app, 20);
+        assert!(sim(&app).player_messages().all(|m| m.read));
+        assert_eq!(sent(&app, from), [""; 0]);
+        assert!(clock(&app).autopilot() && sim(&app).autopilot_since().is_some());
+
+        // Jetzt meldet er selbst, bei seiner nächsten Wahl zu Hause.
+        let shown = NOTE_SECONDS * hz as f32;
+        frames(&mut app, shown as u32 + 10);
+        let bed = fail(&mut app, "a_flat_2_bed");
+        app.update();
+        assert_eq!(toast(&app).as_deref(), Some("Bett ist kaputt"));
+        tap(&mut app, KeyCode::Digit3);
+        for _ in 0..60 * hz as u32 {
+            if reported(&app, bed) {
+                break;
+            }
+            assert_eq!(note(&app), "");
+            app.update();
+        }
+        assert!(reported(&app, bed));
+        frames(&mut app, 5);
+        assert_eq!(note(&app), "");
+        assert_eq!(sent(&app, from), [""; 0]);
+        assert!(clock(&app).autopilot());
+    }
 }
