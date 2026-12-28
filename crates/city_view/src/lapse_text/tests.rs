@@ -107,8 +107,8 @@ fn gruende_des_endes() {
     };
     let post = say(HaltReason::Message { id });
     let defect = say(HaltReason::Defect { id });
-    assert_eq!(post, "Angehalten: dringende Post");
-    assert_eq!(defect, "Angehalten: etwas ist kaputt");
+    assert_eq!(post, "Angehalten:\ndringende Post");
+    assert_eq!(defect, "Angehalten:\netwas ist kaputt");
     for text in [post, defect] {
         assert!(wrapped(&text).len() <= 2, "{text}");
     }

@@ -1172,7 +1172,7 @@ pub(crate) mod tests {
         let sim = &mut app.world_mut().resource_mut::<Sim>().0;
         assert!(sim.fail_object_for_test(radiator));
         app.update();
-        let broken = "Angehalten: etwas ist kaputt";
+        let broken = "Angehalten:\netwas ist kaputt";
         assert_eq!(hint(&mut app).as_deref(), Some(broken));
         tap(&mut app, KeyCode::Tab);
         assert_eq!(hint(&mut app), None, "nur zu Fuß");

@@ -73,9 +73,10 @@ pub fn ended(halt: &Halt, slept: bool, sim: &SimWorld, registry: &Registry) -> O
             if message.is_some_and(|m| matches!(m.kind, MessageKind::Eviction { .. })) {
                 return None;
             }
-            "Angehalten: dringende Post".to_owned()
+            // Von selbst bräche die Zeile vor „Post“ um.
+            "Angehalten:\ndringende Post".to_owned()
         }
-        HaltReason::Defect { .. } => "Angehalten: etwas ist kaputt".to_owned(),
+        HaltReason::Defect { .. } => "Angehalten:\netwas ist kaputt".to_owned(),
         HaltReason::Time if slept => format!("{} – dein Wecker", clock_only(halt.at)),
         HaltReason::Time => format!("{} – fertig gewartet", clock_only(halt.at)),
         HaltReason::Shift { start } => {

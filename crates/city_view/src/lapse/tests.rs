@@ -5,6 +5,7 @@ use crate::act::tests::{
     MORNING, begin, clock, note, pace, playing, record_path, replayed, sent, sleep_through,
     stand_at, task, town,
 };
+use crate::graybox::ViewCut;
 use crate::intent_log::LogEntry;
 use crate::locks::tests::{foot, game, now};
 use crate::player::tests::{frames, key, tap};
@@ -674,7 +675,7 @@ fn grund_des_endes() {
     assert!(sim_mut.fail_object_for_test(object_id("mini", RADIATOR)));
     app.update();
     assert_eq!(scale(&app), TimeScale::X1);
-    assert_eq!(line(&app), Some("Angehalten: etwas ist kaputt"));
+    assert_eq!(line(&app), Some("Angehalten:\netwas ist kaputt"));
     // Ein neuer Beginn räumt den alten Grund weg.
     tap(&mut app, KeyCode::Digit3);
     assert_eq!(line(&app), Some("Du wartest\n1 beendet"));
@@ -695,7 +696,7 @@ fn grund_des_endes() {
     let sim_mut = &mut app.world_mut().resource_mut::<Sim>().0;
     assert!(sim_mut.force_eviction_for_test(contract, at));
     app.update();
-    assert_eq!(line(&app), Some("Angehalten: dringende Post"));
+    assert_eq!(line(&app), Some("Angehalten:\ndringende Post"));
     tap(&mut app, KeyCode::Digit3);
     let id = match wait_for_end(&mut app) {
         HaltReason::Message { id } => id,
@@ -881,4 +882,129 @@ fn nacht_nachgespielt() {
     assert_eq!(report.last_equal, Some(now(&app)));
     assert_eq!(wishes, ["bed.sleep"]);
     assert!(text.contains("\"lapse\":{\"until\":"), "{text}");
+}
+
+/// `R` schaltet zu Fuß kein Stockwerk, im Beobachter schon und öffnet dort keinen Kasten.
+#[test]
+fn r_schaltet_zu_fuss_kein_stockwerk() {
+    let mut app = rested(60.0, MORNING);
+    let floor = |app: &App| app.world().resource::<ViewCut>().floor;
+    app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+    tap(&mut app, KeyCode::KeyR);
+    assert!(panel(&app).is_some());
+    assert_eq!(floor(&app), Some(0));
+    tap(&mut app, KeyCode::Tab);
+    assert_eq!(panel(&app), None);
+    app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+    tap(&mut app, KeyCode::KeyR);
+    assert_ne!(floor(&app), Some(0));
+    assert_eq!(panel(&app), None);
+}
+
+/// Im Autopilot, eingeschaltet mit `O`.
+fn steered(app: &mut App) {
+    tap(app, KeyCode::KeyO);
+    frames(app, 30);
+    assert!(sim(app).autopilot_since().is_some());
+}
+
+/// Im Autopilot warten `R` und die Ziffern wie von Hand und schalten ihn nicht aus. Was er
+/// selbst tut, beendet den Zeitraffer nicht, das Ziel schon.
+#[test]
+fn autopilot_bis_zum_ziel() {
+    let mut app = rested(60.0, MORNING);
+    steered(&mut app);
+    let at = SimTime::at(0, 12, 0);
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(panel(&app).unwrap().what, What::Wait);
+    while until(&app) < Some(at) {
+        tap(&mut app, KeyCode::ArrowUp);
+    }
+    tap(&mut app, KeyCode::Enter);
+    let since = sim(&app).lapse().unwrap().since;
+    assert_eq!(line(&app), Some("Zeitraffer bis 12:00\n1 beendet"));
+    for (code, want) in [
+        (KeyCode::Digit2, TimeScale::X5),
+        (KeyCode::Digit5, TimeScale::X5),
+        (KeyCode::Digit3, TimeScale::X20),
+    ] {
+        tap(&mut app, code);
+        assert_eq!(scale(&app), want);
+    }
+    let mut done = std::collections::BTreeSet::new();
+    while runs_lapse(&app) {
+        assert_eq!(sim(&app).lapse().unwrap().since, since, "derselbe");
+        assert!(sim(&app).autopilot() && scale(&app) == TimeScale::X20);
+        done.extend(sim(&app).player_task().map(|t| t.interaction));
+        app.update();
+    }
+    assert!(done.len() >= 3, "{done:?}");
+    assert_eq!((now(&app), scale(&app)), (at, TimeScale::X1));
+    assert_eq!(line(&app), Some("12:00 – fertig gewartet"));
+    assert!(sim(&app).autopilot(), "er bleibt an");
+}
+
+/// Schläft er im Autopilot, bietet `R` keinen Wecker, denn er steht nach seinem Plan auf. `4`
+/// geht nur bis dahin, danach gilt 20×.
+#[test]
+fn autopilot_im_schlaf() {
+    let mut app = rested(60.0, SimTime::at(1, 0, 30));
+    need(&mut app, "energy", 30.0);
+    steered(&mut app);
+    let sleeps = |app: &App| {
+        let task = sim(app).player_task();
+        task.is_some_and(|t| t.interaction == "bed.sleep")
+    };
+    tap(&mut app, KeyCode::Digit3);
+    for _ in 0..600 {
+        if sim(&app).max_scale() == TimeScale::X120 {
+            break;
+        }
+        app.update();
+    }
+    assert!(sleeps(&app));
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(panel(&app).unwrap().what, What::Wait);
+    tap(&mut app, KeyCode::KeyR);
+    tap(&mut app, KeyCode::Digit4);
+    assert_eq!(scale(&app), TimeScale::X120);
+    assert_eq!(line(&app), Some("Zeitraffer\n1 beendet"));
+    while sleeps(&app) {
+        assert!(now(&app) < SimTime::at(1, 12, 0));
+        app.update();
+    }
+    app.update();
+    assert!(runs_lapse(&app), "Aufstehen hält nicht an");
+    assert_eq!(scale(&app), TimeScale::X20);
+}
+
+/// Was die drei Tasten, die den Autopilot ausschalten, mit dem Zeitraffer tun: Gehen und `F`
+/// beenden ihn. Mit `O` wartet der Spieler von Hand weiter, bis die Tätigkeit endet.
+#[test]
+fn autopilot_aus_im_zeitraffer() {
+    for off in [KeyCode::KeyW, KeyCode::KeyO, KeyCode::KeyF] {
+        let mut app = rested(60.0, MORNING);
+        need(&mut app, "hunger", 30.0);
+        steered(&mut app);
+        tap(&mut app, KeyCode::Digit3);
+        let cooks = |app: &App| runs(sim(app), "stove.cook");
+        for _ in 0..3_000 {
+            if cooks(&app) {
+                break;
+            }
+            app.update();
+        }
+        assert!(cooks(&app) && runs_lapse(&app));
+        tap(&mut app, off);
+        frames(&mut app, 2);
+        assert!(!sim(&app).autopilot());
+        if off != KeyCode::KeyO {
+            assert_eq!((scale(&app), runs_lapse(&app)), (TimeScale::X1, false));
+            assert_eq!(line(&app), None);
+            continue;
+        }
+        assert_eq!(line(&app), Some("Du wartest\n1 beendet"));
+        assert_eq!(wait_for_end(&mut app), HaltReason::InteractionEnded);
+        assert_eq!(scale(&app), TimeScale::X1);
+    }
 }
