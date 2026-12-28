@@ -2,10 +2,13 @@
 //! von der Kommandozeile.
 
 use crate::buildings::UnitRef;
+use crate::history::History;
 use city_content::{Registry, ScenarioDef, resolve_intents};
+use city_core::SimTime;
 use city_nav_grid::GridBackend;
 use city_sim::SimWorld;
 use city_sim::maintenance::UnitIndex;
+use city_sim::player::run_up_line;
 use std::sync::Arc;
 
 /// Ansicht im mittleren Bereich.
@@ -72,7 +75,7 @@ pub fn start_tab(tab: Option<Tab>, unit: Option<&UnitRef>) -> Tab {
 /// Raster-Navigation: Dann gehen die Bewohner nahe einem Fokus in LOD 0 (Issue
 /// #120), und solange das so ist, rechnet die Simulation jeden Tick. Ohne
 /// Intents bleibt alles in LOD 2. Zieht der Spieler erst später ein (`start`), fehlt er
-/// noch; für ihn ist [`move_in`].
+/// noch; für ihn ist [`run_up`].
 ///
 /// # Errors
 /// Unbekanntes Viertel, ein Spieler ohne Wohnung, oder Intents zusammen mit Kopien des Viertels: Die
@@ -109,16 +112,30 @@ pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWor
     Ok(sim)
 }
 
-/// Lässt den Spieler des Szenarios einziehen, falls es einen hat. Der Monitor ruft das
-/// zur Startzeit auf, nachdem er den Vorlauf aufgezeichnet hat.
+/// Rechnet bis zur Startzeit des Szenarios und lässt den Spieler dort einziehen, wenn es
+/// eine hat. Den Vorlauf zeichnet `history` mit auf: Das Fenster beginnt beim Einzug.
 ///
 /// # Errors
-/// Ein Spieler ohne Wohnung oder mit Startwerten, die jetzt nicht möglich sind.
-pub fn move_in(
+/// Unlesbare Startzeit, oder wie der Einzug selbst.
+pub fn run_up(
     sim: &mut SimWorld,
+    history: &mut History,
     registry: &Registry,
     scenario: &ScenarioDef,
 ) -> Result<(), String> {
+    let Some(at) = scenario.start_time().map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    while sim.now() < at {
+        let midnight = SimTime::at(sim.now().day() + 1, 0, 0);
+        history.advance(sim, midnight.min(at));
+        eprintln!("{}", run_up_line(sim.now(), at));
+    }
+    move_in(sim, registry, scenario)
+}
+
+/// Lässt den Spieler des Szenarios jetzt einziehen, falls es einen hat.
+fn move_in(sim: &mut SimWorld, registry: &Registry, scenario: &ScenarioDef) -> Result<(), String> {
     let Some(player) = &scenario.player else {
         return Ok(());
     };
