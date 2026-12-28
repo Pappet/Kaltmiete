@@ -43,6 +43,7 @@ fn config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
         nav: NavMode::Off,
         intents: Vec::new(),
         player: None,
+        start: None,
     }
 }
 

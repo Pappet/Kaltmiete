@@ -816,7 +816,12 @@ mod tests {
     /// Was die Bilder einer Serie im ausgelieferten Viertel zeigen. Eine alte Meldung steht
     /// nie da.
     fn play_series(text: &str) -> Result<Vec<Seen>, String> {
-        run_series(&game(), text, |world| {
+        // Als Aufnahme, wie im Programm: Sie beginnt nicht mit dem neuen Spiel.
+        let args = Args {
+            shots: Some("serie.txt".into()),
+            ..game()
+        };
+        run_series(&args, text, |world| {
             assert_eq!(world.resource::<Note>().text, "");
             let aim = match world.resource::<Aim>() {
                 Aim::Object(kind) => kind.clone(),

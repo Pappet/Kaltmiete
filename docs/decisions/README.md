@@ -63,3 +63,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0057 | Postfach des Spielers und Mängelmeldung | vorgeschlagen, 19 Punkte vorläufig |
 | 0058 | Autopilot des Spielers | vorgeschlagen, fünfzehn Punkte vorläufig |
 | 0059 | Zeitraffer des Spielers: Warten, Schlafen und wann er endet | vorgeschlagen, 14 Punkte vorläufig |
+| 0060 | Szenario-Start zu einer festen Zeit | vorgeschlagen, neun Punkte vorläufig |

@@ -127,6 +127,12 @@ jobs:
         run: cargo test --release -p city_headless --test autopilot --test autopilot_lod0
       - name: Zeitraffer des Spielers (Issue #166, Halt je Grund, auch über vier Wochen, jedes Tempo mit und ohne Ereignissprung)
         run: cargo test --release -p city_headless --test zeitraffer
+      - name: Szenario „Tag 5, 18:00“ (Issue #175, Einzug nach Vorlauf, mit Determinismus-Prüfung und Dauer des Vorlaufs)
+        run: |
+          cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --check-determinism --report csv
+          cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --perf days
+      - name: Startvorlagen (Issue #175, nur der Spieler weicht ab, jede Vorlage einen Spieltag, Lagen, Nachspielen)
+        run: cargo test --release -p city_headless --test szenario_start
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)

@@ -839,7 +839,7 @@ mod tests {
             };
             let mut clock = Clockwork::new(args.scale);
             clock.x1 = x1;
-            clock.focus = crate::first_focus(&args, &cam, None, &content.layout);
+            clock.focus = crate::first_focus(&args, START_FOOT, &cam, None, &content.layout);
             clock.set_scale(&mut sim, args.scale);
             let pose = match scene.view {
                 SceneView::FirstPerson { foot, yaw } => Some(ViewPose {

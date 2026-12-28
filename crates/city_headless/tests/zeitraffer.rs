@@ -465,8 +465,7 @@ fn post_haelt() {
     let scenario = ScenarioDef {
         player: Some(PlayerStartDef {
             balance: Some(Money::ZERO),
-            pantry: None,
-            autopilot: false,
+            ..PlayerStartDef::default()
         }),
         ..ScenarioDef::ad_hoc("teure_bruchbude", 1, 30)
     };

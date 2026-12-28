@@ -36,6 +36,7 @@ mod interact;
 pub(crate) mod lapse;
 pub(crate) mod mailbox;
 mod shop;
+mod start;
 mod view;
 pub(crate) use autopilot::by_hand;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
@@ -43,6 +44,7 @@ pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_eve
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub(crate) use shop::{is_shopping, may_carry};
+pub use start::run_up_line;
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
 
 /// Höhe der Augen über dem Fuß in mm. Eine Pose nennt die Augen, der Körper den Fuß.
@@ -67,6 +69,11 @@ pub enum PlayerError {
     /// Der Mietvertrag seiner Wohnung lässt sich nicht anlegen.
     #[error("Mietvertrag: {0}")]
     Contract(String),
+    /// Ein Startwert ist unmöglich, etwa eine Mahnstufe ohne Rückstand.
+    #[error("Startwerte: {0}")]
+    Start(String),
+    #[error("Einzug um {at} ist vorbei, es ist schon {now}")]
+    Late { at: SimTime, now: SimTime },
 }
 
 /// Der Spieler-Agent und die Grundrisse, in denen seine Pose einen Ort findet.
@@ -97,8 +104,8 @@ impl PlayerActivity {
 
 impl SimWorld {
     /// Erzeugt den Spieler in seiner Wohnung im bevölkerten Viertel `district`.
-    /// `start` ersetzt Werte der Startausstattung aus `balance.ron` und schaltet auf
-    /// Wunsch den Autopilot ein.
+    /// `start` ersetzt Werte der Startausstattung aus `balance.ron` und setzt seine Lage
+    /// (Notiz 0060). Geht auch mitten im Lauf, siehe [`SimWorld::run_to_entry`].
     ///
     /// # Errors
     /// Siehe [`PlayerError`]. Alle Prüfungen laufen vor der ersten Änderung.
@@ -137,13 +144,14 @@ impl SimWorld {
             rent::check_terms_free(self.world(), terms).map_err(refused)?;
             rent::check_landlord(self.world(), terms).map_err(refused)?;
         }
+        let now = self.now();
+        let resolved = start::resolve(registry, district, start, now, terms.is_some())?;
         let known = KnownPlaces {
             home: Some(home),
             recent: Vec::new(),
             permanent: street_shops(def, layout, street_of(&building.address)),
         };
 
-        let now = self.now();
         let pose = self.inputs().player_pose;
         let entity = self.spawn_agent(id);
         self.place_agent(entity, home, known);
@@ -170,12 +178,12 @@ impl SimWorld {
             .resource_mut::<Ledger>()
             .open_account(account, equipment.balance, false)
             .expect("Konto wurde vorab geprüft");
-        if let Some(terms) = terms {
+        let contract = terms.map(|terms| {
             // Ohne Wohnkostenanteil: Sonst zahlte die Stadt seine Miete. Vorläufig,
             // Frage an Peter (Notiz 0050).
             rent::open_contract(world, terms, household, false, now)
-                .expect("Vertrag wurde vorab geprüft");
-        }
+                .expect("Vertrag wurde vorab geprüft")
+        });
         stock_start_pantry(world, &[(household, Some(equipment.pantry))]);
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
@@ -186,6 +194,7 @@ impl SimWorld {
             // schon vor dem Einzug kam.
             world.resource_mut::<SimInputs>().autopilot = true;
         }
+        start::apply(world, start, resolved, contract, now);
         // Was beim Einzug schon kaputt ist, entstand vor ihm.
         let open: Vec<DefectId> = world.resource::<Defects>().open.keys().copied().collect();
         for defect in open {

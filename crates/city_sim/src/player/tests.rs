@@ -13,13 +13,19 @@ use crate::population::{contract_id, object_id};
 use crate::rent::{ContractStatus, EndCause};
 use crate::scheduler::WakeStats;
 use crate::status::StatusEffects;
-use city_content::ObjectOverride;
+use city_content::{ObjectOverride, StartDunning};
 use city_core::{FlowCategory, Intent, Money, SimTime, Vec3};
+use std::collections::BTreeMap;
 
 pub(super) const START: PlayerStartDef = PlayerStartDef {
     balance: None,
     pantry: None,
     autopilot: false,
+    needs: BTreeMap::new(),
+    status: BTreeMap::new(),
+    arrears: None,
+    dunning: None,
+    place: None,
 };
 
 pub(super) fn registry() -> Registry {
@@ -583,4 +589,145 @@ fn ort_im_eigenen_viertel() {
     sim.step();
     let at = sim.world().get::<Location>(entity).unwrap().place;
     assert_eq!(reg.place_key("mini_2", at), Some("kiosk_shop"));
+}
+
+/// Einzug an Tag 5 um 18:00: Das Viertel rechnete bis dahin wie ohne Spieler, egal ob mit
+/// oder ohne Ereignissprung, und jeder Tag wird einmal gemeldet. Nichts von ihm lief
+/// vorher.
+#[test]
+fn einzug_mitten_im_lauf() {
+    let reg = registry();
+    let at = SimTime::at(4, 18, 0);
+    let mut plain = mini(&reg);
+    plain.run_until(at, false);
+    let mut sim = mini(&reg);
+    let mut seen = Vec::new();
+    let id = sim
+        .run_to_entry(&reg, "mini", &START, at, |now| seen.push(now))
+        .unwrap();
+    let days = (1..=4).map(|day| SimTime::at(day, 0, 0));
+    assert_eq!(seen, days.chain([at]).collect::<Vec<_>>());
+    assert_ne!(sim.state_hash(), plain.state_hash());
+    // Zieht er in den anderen Lauf ein, ist es dieselbe Welt.
+    assert_eq!(plain.spawn_player(&reg, "mini", &START), Ok(id));
+    assert_eq!(sim.state_hash(), plain.state_hash());
+
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    let needs = sim.world().get::<Needs>(entity).unwrap();
+    assert_eq!((needs.updated_at, needs.values["thirst"]), (at, 80.0));
+    assert_eq!(sim.player_funds(), Some(Money::from_euros(250)));
+    let contract = sim.contracts().of_tenant(household(&sim).unwrap()).unwrap();
+    assert_eq!((contract.start, contract.arrears), (at, Money::ZERO));
+
+    let late = sim.run_to_entry(&reg, "mini", &START, SimTime::at(4, 17, 0), |_| ());
+    assert!(matches!(late, Err(PlayerError::Late { .. })), "{late:?}");
+}
+
+/// Bedürfnisse, Effekt und Ort gelten ab dem Einzug; was nicht genannt ist, beginnt wie
+/// sonst.
+#[test]
+fn startwerte_gelten() {
+    let start = PlayerStartDef {
+        needs: BTreeMap::from([("hunger".into(), 30.5)]),
+        status: BTreeMap::from([("cold".into(), 0.6)]),
+        place: Some("bakery_shop".into()),
+        ..START
+    };
+    let (mut sim, entity) = with_player(&registry(), &start);
+    let needs = &sim.world().get::<Needs>(entity).unwrap().values;
+    assert_eq!((needs["hunger"], needs["thirst"]), (30.5, 80.0));
+    let effects = sim.world().get::<StatusEffects>(entity).unwrap();
+    let cold = &effects.active["cold"];
+    assert_eq!(cold.intensity, 0.6);
+    assert_eq!(cold.source, crate::status::StatusSource::Start);
+    let shop = place(&sim, "bakery_shop");
+    assert_eq!(place_of(sim.world(), entity), Some(shop));
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    assert_eq!(place_of(sim.world(), entity), Some(shop));
+}
+
+/// Ein unmöglicher Startwert lässt die Welt, wie sie war.
+#[test]
+fn unmoegliche_startwerte_aendern_nichts() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let before = sim.state_hash();
+    for start in [
+        PlayerStartDef {
+            place: Some("mond".into()),
+            ..START
+        },
+        PlayerStartDef {
+            dunning: Some(StartDunning::Reminder),
+            ..START
+        },
+        PlayerStartDef {
+            arrears: Some(Money(100)),
+            ..START
+        },
+    ] {
+        let error = sim.spawn_player(&reg, "mini", &start);
+        assert!(matches!(error, Err(PlayerError::Start(_))), "{error:?}");
+        assert_eq!(sim.state_hash(), before);
+    }
+}
+
+/// Rückstand mit Mahnstufe: Die Fristen laufen ab dem Einzug weiter wie bei jedem
+/// Vertrag, die nächste Stufe kommt am richtigen Tag.
+#[test]
+fn rueckstand_beim_einzug() {
+    let reg = registry();
+    let day = |day: u64, hour| SimTime::at(day - 1, hour, 0);
+    let contract = |sim: &SimWorld| {
+        let contracts = sim.contracts();
+        let all = contracts.active.values().chain(contracts.ended.values());
+        let mut own = all.filter(|c| c.unit.0 == "mini/a_flat_2");
+        own.next().cloned().unwrap()
+    };
+    use StartDunning as Stage;
+    for (at, stage, weeks, next, level) in [
+        (day(8, 18), None, 1, day(9, 8), 1),
+        (day(12, 18), Some(Stage::Reminder), 1, day(15, 8), 2),
+        (day(18, 18), Some(Stage::SecondReminder), 2, day(22, 8), 3),
+    ] {
+        let start = PlayerStartDef {
+            balance: Some(Money::ZERO),
+            arrears: Some(Money(13_000)),
+            dunning: stage,
+            ..START
+        };
+        let mut sim = mini(&reg);
+        sim.run_to_entry(&reg, "mini", &start, at, |_| ()).unwrap();
+        let c = contract(&sim);
+        assert_eq!(c.overdue_since, Some(day(8, 8)));
+        assert_eq!((c.stats.charges, c.stats.late), (weeks, weeks));
+        assert_eq!(c.arrears, c.stats.charged + c.stats.fees - c.stats.paid);
+        assert_eq!(c.dunning.level(), stage.map_or(0, |s| s as u64 + 1));
+        let mail = sim.world().resource::<Mailbox>().messages.len();
+        assert_eq!(mail, usize::from(stage.is_some()));
+        sim.run_until(next, true);
+        assert_eq!(contract(&sim).dunning, c.dunning);
+        sim.run_until(next + 1, true);
+        assert_eq!(contract(&sim).dunning.level(), level, "{stage:?}");
+    }
+
+    // Gekündigt, einen Tag vor der Räumung: Sie kommt am Montag um 08:00.
+    let start = PlayerStartDef {
+        balance: Some(Money::from_euros(40)),
+        arrears: Some(Money(37_896)),
+        dunning: Some(Stage::Terminated),
+        ..START
+    };
+    let mut sim = mini(&reg);
+    sim.run_to_entry(&reg, "mini", &start, day(28, 10), |_| ())
+        .unwrap();
+    let c = contract(&sim);
+    assert_eq!(c.status.moves_out_at(), Some(day(29, 8)));
+    assert_eq!((c.stats.charges, c.stats.fees), (3, Money(621)));
+    sim.run_until(day(29, 8), true);
+    assert!(sim.player().is_some());
+    sim.run_until(day(29, 8) + 1, true);
+    assert_eq!(sim.player(), None);
+    let ended = contract(&sim).ended;
+    assert_eq!(ended, Some((day(29, 8), EndCause::Eviction)));
 }

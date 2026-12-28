@@ -43,6 +43,7 @@ mod colliders;
 mod compass;
 mod daylight;
 mod doors;
+mod entry;
 mod figures;
 mod focus;
 mod frames;
@@ -94,6 +95,7 @@ use city_core::{Intent, LapseGoal, SimTime};
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
+use city_sim::player::run_up_line;
 use city_sim::{SimWorld, object_id};
 
 use args::{Args, PlayerChoice};
@@ -174,12 +176,19 @@ fn figures_and_notes(args: &Args) -> (Option<FigureSet>, Vec<String>) {
     ((set.count().0 > 0).then_some(set), notes)
 }
 
-/// Szenario nach `--scenario`, sonst `mini` mit Seed 1. Sein Feld `player` sagt danach, ob
+/// Szenario nach `--scenario`, sonst das neue Spiel oder für Beobachter und Aufnahmen
+/// `mini` mit Seed 1. Sein Feld `player` sagt danach, ob
 /// es einen Spieler gibt; so steht es auch im Kopf einer Aufnahme.
 fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
     let mut scenario = match &args.scenario {
         Some(path) => ScenarioDef::load(path)
             .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
+        // Das neue Spiel ist selbst eine Vorlage, damit es denselben Weg geht.
+        None if args.player == PlayerChoice::Game && !args.captures() => {
+            let path = data_dir(&None, "scenarios").join("start/neues_spiel.ron");
+            ScenarioDef::load(&path)
+                .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?
+        }
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
     match args.player {
@@ -189,6 +198,7 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
         }
         PlayerChoice::Scenario => {}
         PlayerChoice::None => {
+            scenario.start = None;
             if scenario.player.take().is_some() {
                 eprintln!("Den Spieler des Szenarios gibt es in diesem Lauf nicht");
             }
@@ -199,7 +209,8 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
 
 type Built = Result<(Content, SimWorld, ScenarioDef, ModelSet), String>;
 
-/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor.
+/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor,
+/// mindestens bis zum Einzug des Spielers.
 fn build(
     args: &Args,
     scenario: ScenarioDef,
@@ -221,7 +232,8 @@ fn build(
             .map_err(|e| format!("Viertel `{d}`: {e}"))?;
     }
     // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
-    if let Some(player) = &scenario.player {
+    let entry = scenario.start_time().map_err(|e| e.to_string())?;
+    if let (Some(player), None) = (&scenario.player, entry) {
         sim.spawn_player(&registry, &district, player)
             .map_err(|e| format!("Spieler: {e}"))?;
     }
@@ -241,7 +253,13 @@ fn build(
     sim.set_nav(Arc::new(GridBackend), geometry)
         .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
     let t0 = std::time::Instant::now();
-    sim.run_until(start, true);
+    if let (Some(player), Some(at)) = (&scenario.player, entry) {
+        sim.run_to_entry(&registry, &district, player, at, |now| {
+            eprintln!("{}", run_up_line(now, at));
+        })
+        .map_err(|e| format!("Spieler: {e}"))?;
+    }
+    sim.run_until(start.max(sim.now()), true);
     eprintln!(
         "Szenario `{}`, Seed {}, vorgespult bis {} in {:?}",
         scenario.name,
@@ -326,16 +344,17 @@ fn act_of(line: &ActLine, district: &str) -> Act {
     }
 }
 
-/// Fokus der ersten Ansicht: am Auge des Spielers oder dort, wohin der
+/// Fokus der ersten Ansicht: am Auge des Spielers, der bei `foot` beginnt, oder dort, wohin der
 /// Beobachter sieht.
 fn first_focus(
     args: &Args,
+    foot: Vec3,
     cam: &CamPoint,
     followed: Option<Vec3>,
     layout: &SceneLayout,
 ) -> Option<focus::FocusWish> {
     let point = if args.first_person {
-        player::start_point(args.player).0 + Vec3::Y * player::EYE_HEIGHT
+        foot + Vec3::Y * player::EYE_HEIGHT
     } else {
         focus::observer_point(&cam.transform(), args.floor, followed, layout)
     };
@@ -379,14 +398,15 @@ fn main() -> ExitCode {
     };
     let args = args::for_series(args, series.as_ref().is_some_and(|s| s.player));
     // Erst das Szenario sagt, ob es einen Spieler gibt und wie es also beginnt.
-    let scenario = match read_scenario(&args) {
+    let begin = read_scenario(&args)
+        .and_then(|mut scenario| Ok((entry::start_of(&args, &mut scenario)?, scenario)));
+    let (args, scenario) = match begin {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    let args = args::start_of(&args, scenario.player.is_some());
     // Eine Serie spult selbst vor; mit Bewohnern in LOD 0 schon hier bis zur
     // ersten Aufnahme, denn dann werden sie gehoben. Sonst bis zum Start.
     let start = match &series {
@@ -402,6 +422,12 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
+    // Seine Pose geht einen Tick vor dem Bild ein.
+    if scenario.start.is_some() && series.as_ref().is_some_and(|s| s.shots[0].at <= sim.now()) {
+        eprintln!("--shots: Das erste Bild muss nach dem Einzug des Spielers liegen (`start`)");
+        return ExitCode::from(2);
+    }
+    let start_point = entry::start_point(&args, &scenario, &content);
     let figures = read_figures(&args);
     if let Some(Err(e)) = series.as_ref().map(|s| raise_to_lod0(&mut sim, &s.lod0)) {
         eprintln!("--shots, {e}");
@@ -515,7 +541,7 @@ fn main() -> ExitCode {
         clock.held = true;
     } else {
         let followed = focus::followed_foot(&first_scene.0, &follow);
-        clock.focus = first_focus(&args, &cam, followed, &content.layout);
+        clock.focus = first_focus(&args, start_point.0, &cam, followed, &content.layout);
         clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
@@ -624,7 +650,7 @@ fn main() -> ExitCode {
             locks::LocksPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
-                at: player::start_point(args.player),
+                at: start_point,
             },
         ))
         .insert_resource(Start { args, cam })

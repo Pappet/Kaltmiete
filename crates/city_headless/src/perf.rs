@@ -62,6 +62,10 @@ pub struct PerfReport {
     pub residents: usize,
     /// Aufbau der Welt (Content kompilieren ausgenommen) in Millisekunden.
     pub setup_ms: f64,
+    /// Vorlauf bis zum Einzug des Spielers in Millisekunden (Notiz 0060); steckt auch in
+    /// den Tagen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_up_ms: Option<f64>,
     pub days: Vec<PerfDay>,
 }
 
@@ -72,22 +76,30 @@ pub fn measure(
     mode: TickMode,
     budget: Duration,
 ) -> Result<PerfReport, String> {
+    let entry = config.entry()?;
     let setup = Instant::now();
-    let (mut sim, residents) = crate::build_world(config, registry)?;
+    let (mut sim, residents) = crate::build_quarter(config, registry)?;
     let setup_ms = ms(setup.elapsed());
 
     let mut days = Vec::new();
+    let begin = Instant::now();
+    let mut run_up_ms = None;
     for day in 0..config.days {
         let end = SimTime::at(day + 1, 0, 0);
         let runs_before = sim.schedule_runs();
         let start = Instant::now();
-        let ticks = match mode {
-            TickMode::Days => {
-                sim.run_until(end, true);
-                None
-            }
-            TickMode::Ticks => Some(measure_ticks(&mut sim, end, budget)),
+        let mut ticks = (mode == TickMode::Ticks).then(TickLog::default);
+        let mut advance = |sim: &mut SimWorld, to: SimTime| match &mut ticks {
+            Some(log) => log.run_until(sim, to),
+            None => sim.run_until(to, true),
         };
+        if let Some(at) = entry.filter(|at| at.day() == day) {
+            advance(&mut sim, at);
+            crate::move_in(&mut sim, config, registry)?;
+            run_up_ms = Some(ms(begin.elapsed()));
+        }
+        advance(&mut sim, end);
+        let ticks = ticks.map(|log| log.stats(end, budget));
         let wall_ms = ms(start.elapsed());
         days.push(PerfDay {
             day: day + 1,
@@ -100,47 +112,59 @@ pub fn measure(
     Ok(PerfReport {
         residents,
         setup_ms,
+        run_up_ms,
         days,
     })
 }
 
-fn measure_ticks(sim: &mut SimWorld, end: SimTime, budget: Duration) -> TickStats {
-    let mut samples: Vec<(Duration, SimTime)> = Vec::new();
-    let mut hour_max = [Duration::ZERO; 24];
-    while sim.now() < end {
-        let now = sim.now();
-        let runs = sim.schedule_runs();
-        let start = Instant::now();
-        // Mit Ereignissprung: Ticks ohne Ereignis werden übersprungen wie im
-        // normalen Lauf; ein Aufruf führt höchstens einen Tick aus.
-        sim.run_until(now + 1, true);
-        let took = start.elapsed();
-        if sim.schedule_runs() > runs {
-            let hour = now.hour() as usize;
-            hour_max[hour] = hour_max[hour].max(took);
-            samples.push((took, now));
+/// Die ausgeführten Ticks eines Spieltags mit ihrer Dauer.
+#[derive(Default)]
+struct TickLog(Vec<(Duration, SimTime)>);
+
+impl TickLog {
+    fn run_until(&mut self, sim: &mut SimWorld, end: SimTime) {
+        while sim.now() < end {
+            let now = sim.now();
+            let runs = sim.schedule_runs();
+            let start = Instant::now();
+            // Mit Ereignissprung: Ticks ohne Ereignis werden übersprungen wie im
+            // normalen Lauf; ein Aufruf führt höchstens einen Tick aus.
+            sim.run_until(now + 1, true);
+            let took = start.elapsed();
+            if sim.schedule_runs() > runs {
+                self.0.push((took, now));
+            }
         }
     }
-    let over = samples.iter().filter(|(d, _)| *d > budget).count();
-    let (max, max_at) = samples
-        .iter()
-        .copied()
-        .max_by_key(|&(d, at)| (d, std::cmp::Reverse(at)))
-        .unwrap_or((Duration::ZERO, end));
-    let mut sorted: Vec<Duration> = samples.iter().map(|&(d, _)| d).collect();
-    sorted.sort_unstable();
-    TickStats {
-        tick_p50_us: us(percentile(&sorted, 0.50)),
-        tick_p99_us: us(percentile(&sorted, 0.99)),
-        tick_max_us: us(max),
-        tick_max_at: format!(
-            "{:02}:{:02}:{:02}",
-            max_at.hour(),
-            max_at.minute(),
-            (max_at.ticks() % SimTime::TICKS_PER_MINUTE) / SimTime::TICKS_PER_SECOND
-        ),
-        ticks_over_budget: over,
-        hour_max_us: hour_max.iter().map(|&d| us(d)).collect(),
+
+    fn stats(self, end: SimTime, budget: Duration) -> TickStats {
+        let samples = self.0;
+        let mut hour_max = [Duration::ZERO; 24];
+        for &(took, at) in &samples {
+            let hour = &mut hour_max[at.hour() as usize];
+            *hour = took.max(*hour);
+        }
+        let over = samples.iter().filter(|(d, _)| *d > budget).count();
+        let (max, max_at) = samples
+            .iter()
+            .copied()
+            .max_by_key(|&(d, at)| (d, std::cmp::Reverse(at)))
+            .unwrap_or((Duration::ZERO, end));
+        let mut sorted: Vec<Duration> = samples.iter().map(|&(d, _)| d).collect();
+        sorted.sort_unstable();
+        TickStats {
+            tick_p50_us: us(percentile(&sorted, 0.50)),
+            tick_p99_us: us(percentile(&sorted, 0.99)),
+            tick_max_us: us(max),
+            tick_max_at: format!(
+                "{:02}:{:02}:{:02}",
+                max_at.hour(),
+                max_at.minute(),
+                (max_at.ticks() % SimTime::TICKS_PER_MINUTE) / SimTime::TICKS_PER_SECOND
+            ),
+            ticks_over_budget: over,
+            hour_max_us: hour_max.iter().map(|&d| us(d)).collect(),
+        }
     }
 }
 

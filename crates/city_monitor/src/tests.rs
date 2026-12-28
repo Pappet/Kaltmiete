@@ -3,7 +3,7 @@ use crate::buildings::{
 };
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
-use crate::setup::build_world;
+use crate::setup::{build_world, run_up};
 use crate::views::*;
 use crate::warnings::{WarningKind, conditions, warning_rows};
 use city_content::{ContainerDef, Registry, ScenarioDef, ScenarioIntent};
@@ -1315,6 +1315,36 @@ fn monitor_zeigt_stufe() {
     History::start(&mut plain).advance(&mut plain, SimTime::at(0, 4, 5));
     assert_eq!(full(&agent_rows(&plain, &registry)), 0);
     assert!(plain.schedule_runs() < 1_000 && sim.schedule_runs() > 1_200);
+}
+
+/// Der Spieler zieht zur Startzeit ein, der Verlauf reicht bis zum ersten Tag zurück, und
+/// die Welt ist dieselbe wie auf dem Startweg der übrigen Programme.
+#[test]
+fn spieler_zieht_spaeter_ein() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenarios/start/schichtbeginn.ron"
+    );
+    let scenario = ScenarioDef::load(path).unwrap();
+    let registry = registry();
+    let mut sim = build_world(&registry, &scenario).unwrap();
+    assert_eq!(sim.player(), None);
+    let mut history = History::start(&mut sim);
+    run_up(&mut sim, &mut history, &registry, &scenario).unwrap();
+    let at = scenario.start_time().unwrap().unwrap();
+    assert_eq!(sim.now(), at);
+    assert!(sim.player().is_some());
+    assert!(history.goods_at_day_start.contains_key(&1));
+
+    let mut other = SimWorld::new(scenario.seed, &registry);
+    other.populate_district(&registry, "mini").unwrap();
+    let player = scenario.player.as_ref().unwrap();
+    let mut lines = 0;
+    other
+        .run_to_entry(&registry, "mini", player, at, |_| lines += 1)
+        .unwrap();
+    assert_eq!(lines, 2);
+    assert_eq!(sim.state_hash(), other.state_hash());
 }
 
 /// Der Monitor zeigt die Festhänger und die Zahl der Wege, bei mehr als 0 mit

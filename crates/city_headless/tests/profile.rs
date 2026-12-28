@@ -25,6 +25,7 @@ fn config(days: u64) -> RunConfig {
         nav: NavMode::Off,
         intents: Vec::new(),
         player: None,
+        start: None,
     }
 }
 
