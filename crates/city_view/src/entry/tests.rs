@@ -6,7 +6,9 @@ use crate::player::tests::frames;
 use crate::player::{HOME_FOOT, HOME_YAW, Player};
 use bevy::prelude::*;
 use city_content::{AccessContext, Registry};
+use std::collections::BTreeSet;
 
+/// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
 const TEMPLATES: [&str; 7] = [
     "kalte_wohnung",
     "kasse_mit_schlange",
@@ -110,6 +112,11 @@ fn startpunkt_an_jedem_ort() {
 /// das Auge, und rutscht nirgends weg.
 #[test]
 fn vorlagen_in_der_ansicht() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/start");
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+    let listed = TEMPLATES.map(|name| format!("{name}.ron"));
+    assert_eq!(files.collect::<BTreeSet<_>>(), BTreeSet::from(listed));
     for name in TEMPLATES {
         let (args, scenario) = begin(&["--scenario", &file(name)]);
         let at = scenario.start_time().unwrap().unwrap();

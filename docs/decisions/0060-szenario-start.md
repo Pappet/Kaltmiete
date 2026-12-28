@@ -22,9 +22,11 @@ Viertel headless **ohne** ihn. Dann zieht er mit seinen Startwerten ein, auf dem
 sonst bei Tick 0 (`spawn_player`). So läuft im Vorlauf nichts von ihm: keine Bedürfnisse, keine
 Miete, keine Heizkosten, kein Zufallszug.
 
-Einen Startweg gehen alle: `SimWorld::run_to_entry` für `city_headless` (auch Messung und
-Nachspielen) und `city_view`. `city_monitor` rechnet dieselben Schritte und zeichnet den Vorlauf
-dabei auf. Ohne `start` bleibt alles wie bisher, jeder Hash ist gleich.
+Alle Programme gehen dieselben Schritte: Viertel aufbauen, bis zur Startzeit rechnen, dann
+`spawn_player` mit denselben Startwerten. `city_view`, Nachspielen und Speicherstand rufen dafür
+`SimWorld::run_to_entry`. Der Lauf mit Report, die Laufzeitmessung und `city_monitor` halten im
+Vorlauf an, um Tages-Hashes, Messwerte oder den Verlauf aufzuzeichnen, und rufen die Schritte
+selbst. Tests vergleichen die Hashes beider Wege. Ohne `start` bleibt alles wie bisher, jeder Hash ist gleich.
 
 ### Startwerte
 
@@ -112,9 +114,9 @@ In `scenarios/start/`. Alle prüfen Geld- und Warenerhaltung.
 
 ## Folgen
 
-- Situationen lassen sich in Sekunden erreichen. Neue Vorlagen sind eine RON-Datei; Tests und CI
-  nehmen jede Datei in `scenarios/start/` von selbst auf, die Ansicht und der Speicherstand
-  verlangen je eine Zeile in ihrer Liste.
+- Situationen lassen sich in Sekunden erreichen. Eine neue Vorlage ist eine RON-Datei in
+  `scenarios/start/` und je eine Zeile in den Listen der Tests `szenario_start`, `speicherstand`
+  und `entry` (Ansicht). Fehlt eine Zeile, werden sie rot.
 - Der Spieler ist bei einem späten Start wirklich neu im Viertel. Bis dahin steht seine Wohnung
   leer: Sie ist kühl, und ihre Einrichtung nutzt sich weiter ab. In `tag_vor_der_raeumung` ist
   der Heizkörper deshalb schon kaputt.
@@ -125,7 +127,8 @@ In `scenarios/start/`. Alle prüfen Geld- und Warenerhaltung.
 
 ### Messung
 
-Runner im Release mit `--perf days` auf vier Kernen (2026-12-28):
+Runner im Release mit `--perf days`, lokal auf vier Kernen (2026-12-28). In der CI gibt der Schritt
+„Tag 5, 18:00“ den Wert des CI-Rechners aus:
 
 | Vorlage | Vorlauf | Läufe |
 | --- | --- | --- |
