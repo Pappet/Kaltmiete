@@ -71,7 +71,8 @@ pub fn start_tab(tab: Option<Tab>, unit: Option<&UnitRef>) -> Tab {
 /// Hat das Szenario Intents, reiht sie der Monitor ein und setzt die
 /// Raster-Navigation: Dann gehen die Bewohner nahe einem Fokus in LOD 0 (Issue
 /// #120), und solange das so ist, rechnet die Simulation jeden Tick. Ohne
-/// Intents bleibt alles in LOD 2.
+/// Intents bleibt alles in LOD 2. Zieht der Spieler erst später ein (`start`), fehlt er
+/// noch; für ihn ist [`move_in`].
 ///
 /// # Errors
 /// Unbekanntes Viertel, ein Spieler ohne Wohnung, oder Intents zusammen mit Kopien des Viertels: Die
@@ -83,9 +84,8 @@ pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWor
         sim.populate_district(registry, district)
             .map_err(|e| format!("Viertel `{district}`: {e}"))?;
     }
-    if let Some(player) = &scenario.player {
-        sim.spawn_player(registry, &scenario.district, player)
-            .map_err(|e| format!("Spieler: {e}"))?;
+    if scenario.start.is_none() {
+        move_in(&mut sim, registry, scenario)?;
     }
     if scenario.intents.is_empty() {
         return Ok(sim);
@@ -107,4 +107,22 @@ pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWor
             .map_err(|e| format!("Intent für {tick}: {e}"))?;
     }
     Ok(sim)
+}
+
+/// Lässt den Spieler des Szenarios einziehen, falls es einen hat. Der Monitor ruft das
+/// zur Startzeit auf, nachdem er den Vorlauf aufgezeichnet hat.
+///
+/// # Errors
+/// Ein Spieler ohne Wohnung oder mit Startwerten, die jetzt nicht möglich sind.
+pub fn move_in(
+    sim: &mut SimWorld,
+    registry: &Registry,
+    scenario: &ScenarioDef,
+) -> Result<(), String> {
+    let Some(player) = &scenario.player else {
+        return Ok(());
+    };
+    sim.spawn_player(registry, &scenario.district, player)
+        .map(|_| ())
+        .map_err(|e| format!("Spieler: {e}"))
 }

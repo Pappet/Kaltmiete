@@ -58,7 +58,7 @@ fn check_range<T: PartialOrd + Display + Copy>(
 /// Obergrenzen gegen Tippfehler, weit über den ausgelieferten Werten.
 const MINUTES_PER_DAY: u32 = 1_440;
 const MAX_FEE: Money = Money::from_euros(10_000);
-const MAX_START_BALANCE: Money = Money::from_euros(1_000_000);
+pub(crate) const MAX_START_BALANCE: Money = Money::from_euros(1_000_000);
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

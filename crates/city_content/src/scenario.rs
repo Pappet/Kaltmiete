@@ -6,7 +6,7 @@
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
 use crate::balance::PlayerStartDef;
-use crate::district::{DistrictDef, GRID_CELL_METERS, Occupancy};
+use crate::district::{GRID_CELL_METERS, Occupancy};
 use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
@@ -64,6 +64,11 @@ pub struct ScenarioDef {
     /// bekommen keinen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<PlayerStartDef>,
+    /// Einzug des Spielers als Spieltag ab 1 und Uhrzeit, z. B. `Some("5 18:00")` (Notiz
+    /// 0060). Bis dahin rechnet das Viertel ohne ihn. Ohne das Feld ist er von Tag 1,
+    /// 00:00 an da.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// Eingabe an die Simulation zu einer Spielzeit (Issue #120). `at` ist Spieltag
@@ -96,6 +101,15 @@ pub enum ScenarioIntent {
 }
 
 impl ScenarioIntent {
+    fn at(&self) -> &str {
+        match self {
+            Self::Focus { at, .. }
+            | Self::TimeScale { at, .. }
+            | Self::ReportDefect { at, .. }
+            | Self::Choose { at, .. } => at,
+        }
+    }
+
     /// Objekt und Bezeichnung, wenn es eine Eingabe des Spielers ist.
     fn of_player(&self) -> Option<(&str, &'static str)> {
         match self {
@@ -121,14 +135,7 @@ pub fn resolve_intents(
     district: &str,
     intents: &[ScenarioIntent],
 ) -> Result<Vec<(SimTime, Intent)>, ContentError> {
-    let time = |at: &str| {
-        SimTime::parse_day_clock(at).ok_or_else(|| ContentError::Invalid {
-            id: at.to_owned(),
-            reason: "Zeit ist nicht lesbar, erwartet wird `2 04:00` oder `2 04:00:30` \
-                     (Spieltag ab 1)"
-                .into(),
-        })
-    };
+    let time = parse_time;
     let mut resolved = intents
         .iter()
         .map(|intent| match intent {
@@ -159,6 +166,16 @@ pub fn resolve_intents(
         .collect::<Result<Vec<_>, ContentError>>()?;
     resolved.sort_by_key(|&(tick, _)| tick);
     Ok(resolved)
+}
+
+/// Spieltag ab 1 und Uhrzeit, wie sie in Szenarien steht.
+fn parse_time(at: &str) -> Result<SimTime, ContentError> {
+    SimTime::parse_day_clock(at).ok_or_else(|| ContentError::Invalid {
+        id: at.to_owned(),
+        reason: "Zeit ist nicht lesbar, erwartet wird `2 04:00` oder `2 04:00:30` \
+                 (Spieltag ab 1)"
+            .into(),
+    })
 }
 
 /// ID des Objekts `key` im Viertel; sein Typ muss `interaction` anbieten, und zwar im
@@ -493,10 +510,17 @@ impl ScenarioDef {
         }
     }
 
-    /// Ein Spieler braucht eine Wohnung und kein negatives Startguthaben, und nur mit
-    /// ihm gibt es seine Eingaben.
+    /// Ein Spieler braucht eine Wohnung und mögliche Startwerte, und nur mit ihm gibt es
+    /// seine Eingaben und eine Startzeit.
     fn check_player(&self, registry: &Registry) -> Result<(), ContentError> {
+        let start = self.start_time()?;
         let Some(player) = &self.player else {
+            if let Some(start) = &self.start {
+                return Err(ContentError::Invalid {
+                    id: start.clone(),
+                    reason: "`start` ohne Spieler (Feld `player` fehlt)".into(),
+                });
+            }
             let orphan = self.intents.iter().find_map(ScenarioIntent::of_player);
             return orphan.map_or(Ok(()), |(object, intent)| {
                 Err(ContentError::Invalid {
@@ -505,24 +529,27 @@ impl ScenarioDef {
                 })
             });
         };
-        let has_home = registry
+        let district = registry
             .district(&self.district)
-            .and_then(DistrictDef::player_unit)
-            .is_some();
-        if !has_home {
-            return Err(ContentError::Invalid {
+            .filter(|d| d.player_unit().is_some())
+            .ok_or_else(|| ContentError::Invalid {
                 id: self.district.clone(),
                 reason: "Spieler ohne Wohnung (`occupancy: Player`)".into(),
-            });
+            })?;
+        let start = start.unwrap_or(SimTime::ZERO);
+        for intent in &self.intents {
+            let Some((object, name)) = intent.of_player() else {
+                continue;
+            };
+            // Unlesbare Zeiten meldet `resolve_intents`.
+            if SimTime::parse_day_clock(intent.at()).is_some_and(|at| at < start) {
+                return Err(ContentError::Invalid {
+                    id: object.to_owned(),
+                    reason: format!("`{name}` um {} liegt vor dem Einzug", intent.at()),
+                });
+            }
         }
-        registry
-            .balance
-            .player
-            .with(player)
-            .findings()
-            .into_iter()
-            .next()
-            .map_or(Ok(()), Err)
+        player.check(registry, district, start)
     }
 
     /// Politik je Eigentümer (Issue #54, Ladeprüfung Regel 6): Die Politik ist
@@ -640,7 +667,16 @@ impl ScenarioDef {
             owners: BTreeMap::new(),
             intents: Vec::new(),
             player: None,
+            start: None,
         }
+    }
+
+    /// Wann der Spieler einzieht; `None` ohne [`ScenarioDef::start`].
+    ///
+    /// # Errors
+    /// Unlesbare Zeit.
+    pub fn start_time(&self) -> Result<Option<SimTime>, ContentError> {
+        self.start.as_deref().map(parse_time).transpose()
     }
 }
 

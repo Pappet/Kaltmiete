@@ -301,17 +301,8 @@ pub(crate) fn give_role(reg: &mut Registry, role: &str) {
     };
     let scenario = city_content::ScenarioDef {
         name: "Test".into(),
-        district: "mini".into(),
-        seed: 1,
-        days: 1,
-        role_replacements: BTreeMap::new(),
-        copies: 1,
-        expectations: Vec::new(),
         households: BTreeMap::from([("a_flat_4".to_owned(), household)]),
-        objects: BTreeMap::new(),
-        owners: BTreeMap::new(),
-        intents: Vec::new(),
-        player: None,
+        ..city_content::ScenarioDef::ad_hoc("mini", 1, 1)
     };
     scenario.apply(reg).unwrap();
 }

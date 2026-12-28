@@ -31,6 +31,10 @@
 //! (Issue #120); ohne solche Intents bleiben alle Hashes gleich, CI prüft das.
 //! Nur für ein einzelnes Viertel, mit Kopien Exit-Code 2.
 //!
+//! Ein Szenario mit `start` lässt den Spieler erst dann einziehen (Notiz 0060). Bis
+//! dahin rechnet das Viertel ohne ihn, stderr nennt je Spieltag den Stand. Vorlagen
+//! stehen in `scenarios/start/`; `--perf days` misst den Vorlauf.
+//!
 //! `--replay <datei>` rechnet ein Intent-Protokoll nach und vergleicht seine
 //! Zustands-Hashes (Issue #120). Szenario, Seed und Navigation stehen im
 //! Protokoll, daneben ist nur `--content` erlaubt. Exit-Code 1 bei der ersten
@@ -569,6 +573,9 @@ fn run_perf(config: &RunConfig, registry: &Registry, mode: TickMode, budget_ms: 
         total / walls.len().max(1) as f64,
         max
     );
+    if let (Some(ms), Some(at)) = (report.run_up_ms, config.start) {
+        eprintln!("Vorlauf bis zum Einzug ({at}): {:.2} s", ms / 1000.0);
+    }
     if mode == TickMode::Ticks {
         let worst = report
             .days

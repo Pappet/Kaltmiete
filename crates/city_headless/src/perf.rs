@@ -62,6 +62,10 @@ pub struct PerfReport {
     pub residents: usize,
     /// Aufbau der Welt (Content kompilieren ausgenommen) in Millisekunden.
     pub setup_ms: f64,
+    /// Vorlauf bis zum Einzug des Spielers in Millisekunden (Notiz 0060); steckt auch in
+    /// den Tagen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_up_ms: Option<f64>,
     pub days: Vec<PerfDay>,
 }
 
@@ -72,15 +76,23 @@ pub fn measure(
     mode: TickMode,
     budget: Duration,
 ) -> Result<PerfReport, String> {
+    let entry = config.entry()?;
     let setup = Instant::now();
-    let (mut sim, residents) = crate::build_world(config, registry)?;
+    let (mut sim, residents) = crate::build_quarter(config, registry)?;
     let setup_ms = ms(setup.elapsed());
 
     let mut days = Vec::new();
+    let begin = Instant::now();
+    let mut run_up_ms = None;
     for day in 0..config.days {
         let end = SimTime::at(day + 1, 0, 0);
         let runs_before = sim.schedule_runs();
         let start = Instant::now();
+        if let Some(at) = entry.filter(|at| at.day() == day) {
+            sim.run_until(at, true);
+            crate::move_in(&mut sim, config, registry)?;
+            run_up_ms = Some(ms(begin.elapsed()));
+        }
         let ticks = match mode {
             TickMode::Days => {
                 sim.run_until(end, true);
@@ -100,6 +112,7 @@ pub fn measure(
     Ok(PerfReport {
         residents,
         setup_ms,
+        run_up_ms,
         days,
     })
 }

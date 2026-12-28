@@ -2,9 +2,11 @@
 //! Größe des Postfachs.
 
 use super::{MAX_START_BALANCE, check_range};
+use crate::player_start::StartDunning;
 use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Womit der Spieler beginnt und was sein Postfach fasst. Der Standard im Code ist der
 /// ausgelieferte Wert.
@@ -64,7 +66,10 @@ impl PlayerBalance {
 
 /// Ein Spieler im Szenario (`ScenarioDef::player`). Gesetzte Werte für Kasse und Vorrat
 /// ersetzen die aus `balance.ron`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `None` und leere Felder heißen: wie bei jedem Bewohner zu Beginn, also Bedürfnisse nach
+/// `needs.ron`, gesund, ohne Rückstand, zu Hause. Sie werden auch nicht geschrieben (Notiz 0060).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerStartDef {
     /// Startguthaben in Cent.
@@ -74,6 +79,22 @@ pub struct PlayerStartDef {
     /// Mit eingeschaltetem Autopilot beginnen (Notiz 0058). Geschrieben nur, wenn an.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub autopilot: bool,
+    /// Bedürfnis → Wert 0–100. Die übrigen beginnen wie bei jedem Bewohner.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs: BTreeMap<String, f32>,
+    /// Status-Effekt → Stärke bis 1, z. B. `{"cold": 0.6}`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub status: BTreeMap<String, f32>,
+    /// Offene Miete in Cent, Gebühren eingeschlossen. Seit wann sie offen ist, folgt aus
+    /// Startzeit und Mahnstufe ([`crate::overdue_since`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrears: Option<Money>,
+    /// Mahnstufe zum Rückstand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dunning: Option<StartDunning>,
+    /// Ort im Viertel, an dem er beginnt; sonst seine Wohnung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 #[cfg(test)]
@@ -129,7 +150,7 @@ mod tests {
 
         // Der Autopilot ist aus, wenn nichts dasteht, und steht dann auch nicht da.
         let on = parse(", player: Some((autopilot: true))");
-        assert!(!changed.autopilot && on.player.unwrap().autopilot);
+        assert!(!changed.autopilot && on.player.as_ref().unwrap().autopilot);
         let written = |def: &ScenarioDef| ron::to_string(def).unwrap();
         assert!(!written(&parse(", player: Some(())")).contains("autopilot"));
         assert_eq!(ron::from_str::<ScenarioDef>(&written(&on)).unwrap(), on);

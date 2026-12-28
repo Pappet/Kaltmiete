@@ -30,13 +30,14 @@ use city_monitor::buildings::{self, UnitRef, UnitRow};
 use city_monitor::contracts::{contracts_view, satisfaction_rules, tenancy};
 use city_monitor::economy::{Scope, economy_view};
 use city_monitor::history::{AgentHistory, History};
-use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
+use city_monitor::setup::{Tab, build_world, move_in, parse_tab, parse_unit, start_tab};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, SICK_LABEL, clock, day_clock,
     lod_label, lod_summary, stuck_summary,
 };
 use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows_named};
+use city_sim::player::run_up_line;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld, StatusEffects};
 use city_tools_common::{
@@ -110,7 +111,19 @@ impl App {
                 std::process::exit(2);
             })
         });
-        let history = History::start(&mut sim);
+        let mut history = History::start(&mut sim);
+        // Den Vorlauf bis zum Einzug zeichnet er mit auf: Das Fenster beginnt dort.
+        if let Ok(Some(at)) = scenario.start_time() {
+            while sim.now() < at {
+                let midnight = SimTime::at(sim.now().day() + 1, 0, 0);
+                history.advance(&mut sim, midnight.min(at));
+                eprintln!("{}", run_up_line(sim.now(), at));
+            }
+            if let Err(e) = move_in(&mut sim, &registry, scenario) {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        }
         let rows = views::agent_rows(&sim, &registry);
         let selected = rows.first().map(|r| r.id);
         let mut app = Self {

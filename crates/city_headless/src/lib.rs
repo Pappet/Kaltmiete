@@ -81,6 +81,7 @@ use city_sim::economy::CITY_OWNER;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
 use city_sim::maintenance::{Defect, DefectCounters, Defects, UnitKey, WearCatalog};
 use city_sim::objects::ObjectState;
+use city_sim::player::run_up_line;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, Contract, ContractStats,
@@ -971,6 +972,8 @@ pub struct RunConfig {
     pub intents: Vec<ScenarioIntent>,
     /// Spieler im ersten Viertel (Notiz 0050).
     pub player: Option<PlayerStartDef>,
+    /// Wann er einzieht; `None`: mit den Bewohnern bei Tick 0 (Notiz 0060).
+    pub start: Option<SimTime>,
 }
 
 /// Lokale Navigation eines Laufs. Ohne Agenten in LOD 0 ändert sie weder
@@ -1001,6 +1004,7 @@ impl NavMode {
 }
 
 impl RunConfig {
+    /// Lauf zu einem Szenario, das [`ScenarioDef::apply`] schon angenommen hat.
     pub fn from_scenario(scenario: &ScenarioDef) -> Self {
         Self {
             name: scenario.name.clone(),
@@ -1011,9 +1015,41 @@ impl RunConfig {
             expectations: scenario.expectations.clone(),
             nav: NavMode::Off,
             intents: scenario.intents.clone(),
-            player: scenario.player,
+            player: scenario.player.clone(),
+            start: scenario.start_time().ok().flatten(),
         }
     }
+
+    /// Ein Spieler, der erst im Lauf einzieht, mit Viertel und Zeit.
+    fn late_player(&self) -> Option<(&str, &PlayerStartDef, SimTime)> {
+        let district = self.districts.first()?;
+        Some((district, self.player.as_ref()?, self.start?))
+    }
+
+    /// Wie [`Self::late_player`]. Ein Lauf, der vor dem Einzug endet, hätte nie einen
+    /// Spieler und sagt das lieber gleich.
+    fn entry(&self) -> Result<Option<SimTime>, String> {
+        let entry = self.late_player().map(|(.., at)| at);
+        match entry.filter(|&at| at >= SimTime::at(self.days, 0, 0)) {
+            Some(at) => Err(format!(
+                "Der Spieler zieht erst an Tag {} ein, der Lauf endet nach Tag {}; `--days` \
+                 verlängert ihn",
+                at.day() + 1,
+                self.days
+            )),
+            None => Ok(entry),
+        }
+    }
+}
+
+/// Lässt den Spieler einziehen, der erst jetzt kommt.
+fn move_in(sim: &mut SimWorld, config: &RunConfig, registry: &Registry) -> Result<(), String> {
+    let Some((district, player, _)) = config.late_player() else {
+        return Ok(());
+    };
+    sim.spawn_player(registry, district, player)
+        .map(|_| ())
+        .map_err(|e| format!("Spieler: {e}"))
 }
 
 /// Ein abgeschlossener (oder am Laufende noch offener) Task eines Agenten.
@@ -1105,10 +1141,22 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
-/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Spieler, Last-Agenten,
-/// Navigation. Reiht die Intents ein, auch die nach dem Ende des Laufs; die
-/// bleiben ungenutzt. Liefert die Welt mit der Zahl der Bewohner.
+/// Baut die Welt eines Laufs, wie sie der Spieler vorfindet: Viertel in Reihenfolge,
+/// Spieler, Last-Agenten, Navigation, Intents, auch die nach dem Ende des Laufs; die
+/// bleiben ungenutzt. Zieht der Spieler später ein, rechnet sie bis dahin vor
+/// ([`SimWorld::run_to_entry`]). Liefert die Welt mit der Zahl der Bewohner.
 pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
+    let (mut sim, residents) = build_quarter(config, registry)?;
+    if let Some((district, player, at)) = config.late_player() {
+        sim.run_to_entry(registry, district, player, at, |_| ())
+            .map_err(|e| format!("Spieler: {e}"))?;
+    }
+    Ok((sim, residents))
+}
+
+/// [`build_world`] bei Tick 0. Ein Spieler mit [`RunConfig::start`] fehlt noch, für ihn
+/// ist [`move_in`].
+fn build_quarter(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
     let mut sim = SimWorld::new(config.seed, registry);
     let mut residents = 0;
     for district in &config.districts {
@@ -1117,7 +1165,9 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
             .map_err(|e| format!("Viertel `{district}`: {e}"))?
             .residents;
     }
-    if let (Some(player), Some(district)) = (&config.player, config.districts.first()) {
+    if let (Some(player), Some(district), None) =
+        (&config.player, config.districts.first(), config.start)
+    {
         sim.spawn_player(registry, district, player)
             .map_err(|e| format!("Spieler: {e}"))?;
     }
@@ -1173,7 +1223,10 @@ pub(crate) fn run_with_hook(
     registry: &Registry,
     mut hook: impl FnMut(&mut SimWorld),
 ) -> Result<Report, String> {
-    let (mut sim, resident_count) = build_world(config, registry)?;
+    // Der Report zählt ab Tag 1, auch wenn der Spieler später einzieht: So stehen die
+    // Hashes des Viertels davor mit da und sind die eines Laufs ohne ihn (Notiz 0060).
+    let entry = config.entry()?;
+    let (mut sim, resident_count) = build_quarter(config, registry)?;
     let residents = residents_of(&sim, registry);
 
     let mut tasks: Vec<Task> = Vec::new();
@@ -1319,8 +1372,13 @@ pub(crate) fn run_with_hook(
     while sim.now() < end {
         let target = SimTime::from_ticks((sim.now().ticks() + step).min(end.ticks()));
         // Zusätzliche Haltepunkte nach den Ladenschlüssen im Abschnitt
-        // (Entwurf 8, F10); der letzte ist `target`.
+        // (Entwurf 8, F10) und beim Einzug des Spielers; der letzte ist `target`.
         for stop in closings.plan(&sim, target) {
+            if let Some(at) = entry.filter(|&at| at >= sim.now() && at < stop) {
+                sim.run_until(at, true);
+                move_in(&mut sim, config, registry)?;
+                eprintln!("{}", run_up_line(at, at));
+            }
             sim.run_until(stop, true);
             closings.observe(&sim, &label, &mut violations);
         }
@@ -1427,6 +1485,9 @@ pub(crate) fn run_with_hook(
             closings.night(&sim, &label, &mut violations);
         }
         if now.tick_of_day() == 0 {
+            if let Some(at) = entry.filter(|&at| at > now) {
+                eprintln!("{}", run_up_line(now, at));
+            }
             let runs = sim.schedule_runs();
             hashes.push((format!("{:016x}", sim.state_hash()), runs - runs_before));
             runs_before = runs;
@@ -1528,7 +1589,7 @@ pub(crate) fn run_with_hook(
             status_days.push(status::metrics(&status_events, active, &residents, day - 1));
             // Nach dem Szenario und nicht nach dem Agenten: Den gibt es nach einer
             // Räumung nicht mehr, ihre Nachricht schon.
-            let has_player = config.player.is_some();
+            let has_player = config.player.is_some() && entry.is_none_or(|at| at < now);
             player_days.push(has_player.then(|| PlayerMetrics::measure(&mut next_message, &sim)));
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));

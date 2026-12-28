@@ -636,7 +636,7 @@ impl Relink for StatusSource {
     fn relink(&mut self, links: &mut Links) {
         match self {
             Self::Cold(place) => place.relink(links),
-            Self::LowNeed | Self::Interaction(ObjectId(_)) | Self::Test => {}
+            Self::LowNeed | Self::Interaction(ObjectId(_)) | Self::Test | Self::Start => {}
         }
     }
 }
