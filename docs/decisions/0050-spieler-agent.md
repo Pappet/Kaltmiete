@@ -328,7 +328,8 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
   entscheidet mit seinem Feld `player`. Die Tabelle steht in `docs/compat.md`.
 - **Vorlauf:** Der Spieler entsteht bei Tick 0 gleich nach den Bewohnern, wie in
   `city_headless`, und die Zeit bis zum Start läuft ohne Eingabe. Nur so ergibt der Kopf
-  einer Aufnahme beim Nachspielen denselben Lauf.
+  einer Aufnahme beim Nachspielen denselben Lauf. Seit Notiz 0060 gilt das nur noch für
+  Szenarien ohne `start`; das neue Spiel lässt ihn um 07:00 einziehen.
 - **Messungen und Aufnahmen laufen ohne Spieler**, außer Serien mit der Zeile `spieler`
   (letzter Nachtrag). Er ändert Geld, Ware und Item-IDs und
   damit womöglich, wer wann wo ist. Bildraten und Bilder wären nicht mehr mit den alten
@@ -344,7 +345,8 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
     hat `--beobachter`. Empfehlung: so lassen.
 16. **Wie ist der erste Morgen?** Vorläufig laufen die Bedürfnisse seit 0 Uhr, er beginnt
     also durstig. Empfehlung: so lassen, dann gibt es gleich etwas zu tun. Für einen
-    ausgeruhten Start brauchte das Szenario eigene Startwerte.
+    ausgeruhten Start brauchte das Szenario eigene Startwerte. Die gibt es seit Notiz 0060,
+    die Werte dieses Morgens stehen in `scenarios/start/neues_spiel.ron`.
 17. **Bleibt der eigene Körper im Beobachter unsichtbar?** Vorläufig ja. Empfehlung: so
     lassen, bis es eine Figur für ihn gibt.
 18. **Laufen Messung und bestehende Aufnahmeserien ohne Spieler?** Vorläufig ja.

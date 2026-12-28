@@ -23,7 +23,8 @@
 //! Bewohner sind Figuren, soweit es ihre GLBs gibt; `--kapseln` zeigt alle als Kapseln.
 //! `--figuren` stammt aus der Zeit davor, gilt weiter und bewirkt nichts.
 //!
-//! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
+//! `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt. Mit Spieler
+//! verschieben sie seinen Einzug (`entry`).
 
 use std::path::PathBuf;
 

@@ -104,10 +104,10 @@ Bruchbude (Notiz 0050):
 | Aufruf | Spieler | Beginn |
 | --- | --- | --- |
 | `city_view` | ja | Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
-| dazu `--day`, `--at` oder `--tick` | ja | dort, sonst ebenso |
+| dazu `--day`, `--at` oder `--tick` | ja, er zieht erst dann ein | dort, sonst ebenso |
 | dazu `--cam`, `--floor` oder ein `--scale` außer 1 | ja | im Beobachter; `Tab` führt zum Spieler |
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
-| `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm wie die erste Zeile, ohne wie `--beobachter` |
+| `--scenario DATEI` | nur mit Feld `player` in der Datei | mit ihm zur Zeit aus `start`, sonst wie die erste Zeile; ohne ihn wie `--beobachter` |
 | `--messen`, `--screenshot`, `--shots` | nein, auch nicht aus dem Szenario | je Szene, Zeile oder Option |
 | `--shots` mit der Zeile `spieler` in der Serie | ja, auch mit `--beobachter` | je Zeile |
 
@@ -120,6 +120,21 @@ cargo run --release -p city_view -- --beobachter --day 2 --at 04:45 --scale 1   
 cargo run --release -p city_view -- --beobachter --cam folge:Peter_Schwarz      # dem Bäcker folgen
 cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 ```
+
+**Mitten hinein** (Notiz 0060): Diese Vorlagen in `scenarios/start/` rechnen das Viertel ohne
+den Spieler bis zu ihrer Zeit vor, dann zieht er ein. Das Terminal zählt die Spieltage mit
+(„Vorlauf: Tag 2 von 5 fertig“); im Release dauert es unter einer Sekunde, bis Tag 28 gut drei.
+
+```bash
+cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron          # Fr 18:00, Feierabend zu Hause
+cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Di 07:02 in der Bäckerei, Schlange an der Kasse
+cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
+cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
+cargo run --release -p city_view -- --scenario scenarios/start/tag_vor_der_raeumung.ron  # So 10:00, gekündigt, Mo 08:00 Räumung
+```
+
+`--day`, `--at` und `--tick` verschieben den Einzug, `--record` zeichnet ab dem Einzug auf.
 
 | Taste | Wirkung |
 | --- | --- |

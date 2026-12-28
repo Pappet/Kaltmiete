@@ -132,6 +132,7 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 | 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett, Pfand sammeln |
 | 4 | Zeitraffer, Autopilot | **ja** | |
 | 4 | LOD 0/1/2 | **reduziert** | zwei Stufen ohne LOD 1, siehe Abschnitt 2.1 |
+| 4 | Einschwingen beim Spielstart | **nein** | Das neue Spiel beginnt am Montag um 07:00 ohne sieben Tage Vorlauf (Notiz 0060) |
 | 4 | Speichern und Laden | **reduziert** | Version 1, Ladebericht nur für fehlende Objekte |
 | 4 | Replays | **reduziert** | Intent-Log und Hash-Abgleich, kein Viewer |
 | 5 | Immobilienmarkt, Kauf | **reduziert** | ein festes Angebot |
@@ -309,7 +310,7 @@ Ziel: Das Spiel ist als Mieter spielbar. Reduzierte Fassung von Phase 4.
 | 4.10 | Speichern/Laden (`city_save`, Version 1), Autosave pro Spieltag, Rundreise-Test | [H] |
 | 4.11 | Intent-Log und Replay-Abgleich über Zustands-Hashes (ohne Viewer) | [H] |
 | 4.12 | Tagesrückblick nach dem Schlafen (Einnahmen, Ausgaben, Ereignisse) | [P] |
-| 4.13 | Szenario-Start „Tag 5, 18:00“ zum schnellen Testen einzelner Situationen | [H] |
+| 4.13 | Szenario-Start „Tag 5, 18:00“ zum schnellen Testen einzelner Situationen – umgesetzt (Notiz 0060): Feld `start` im Szenario, das Viertel rechnet ohne den Spieler bis dahin, dann zieht er mit Geld, Vorrat, Bedürfnissen, Status-Effekten, Rückstand mit Mahnstufe, Ort und Autopilot aus dem Szenario ein; ein Startweg für Runner und Ansicht, auch für das neue Spiel. Sieben Vorlagen in `scenarios/start/`. Offen: Peters Blick auf die Vorlagen; die Stelle als Startwert mit 4.6. Vorläufig, Frage an Peter: Bedürfnisse am ersten Morgen, volle Miete nach spätem Start, `--day` verschiebt den Einzug | [H] |
 | 4.14 | Spieltest-Protokoll (3 Spieltage), Befunde in `docs/playtests/` | [P] |
 | 4.15 | Pfand sammeln als Spieler: Intent `UseItem` (Aufheben, Ablegen mit Ablagepose, Wegwerfen, Umlagern zwischen Hand und Tasche), Mülleimer durchsuchen, Leergut in der eigenen Wohnung lagern, Pfandautomat; gehaltener Gegenstand vor der Kamera; Autopilot sammelt Pfand; ein NPC-Flaschensammler in `mini.ron`; Szenario mit Sammler und Autopilot-Sammler: Anteil des Spielers am Leergut mindestens 40 % | [H] Regeln / [P] Gefühl |
 
