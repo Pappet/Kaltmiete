@@ -124,11 +124,11 @@ impl Case {
 }
 
 /// Zeitpunkte bis zum Ende von Tag `days`, nie auf einem periodischen Takt.
-fn crooked_points(days: u64, minutes: u64) -> Vec<SimTime> {
+fn crooked_points(start: SimTime, days: u64, minutes: u64) -> Vec<SimTime> {
     let step = minutes * SimTime::TICKS_PER_MINUTE + 7;
     let end = SimTime::at(days, 0, 0);
     let mut points: Vec<_> = (0..)
-        .map(|i| SimTime(i * step))
+        .map(|i| start + i * step)
         .take_while(|&t| t < end)
         .collect();
     points.push(end);
@@ -138,8 +138,9 @@ fn crooked_points(days: u64, minutes: u64) -> Vec<SimTime> {
 /// Ein Szenario über seine ganze Dauer. Ohne `through` nur die Kette.
 fn check_scenario(name: &str, minutes: u64, through: bool) {
     let case = Case::file(name);
-    let points = crooked_points(case.scenario.days, minutes);
+    // Zieht der Spieler später ein, gibt es davor keine Stände.
     let mut straight = case.start();
+    let points = crooked_points(straight.now(), case.scenario.days, minutes);
     let saves = case.record(&mut straight, &points, true);
     case.check_chain(&points, &saves, true);
     // Status-Effekte (Issue #57), für die das Szenario in dieser Kette steht.
@@ -187,10 +188,14 @@ macro_rules! scenarios {
         #[test]
         fn every_scenario_is_listed() {
             let listed = BTreeSet::from([$($file.to_owned()),*]);
-            let files = std::fs::read_dir(root().join("scenarios")).unwrap();
-            let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
-            let present: BTreeSet<String> = names.filter(|n| n.ends_with(".ron")).collect();
-            assert_eq!(listed, present);
+            let names = |folder: &str| {
+                let files = std::fs::read_dir(root().join("scenarios").join(folder)).unwrap();
+                let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+                let names = names.filter(|n| n.ends_with(".ron"));
+                names.map(|n| format!("{folder}{n}")).collect::<Vec<_>>()
+            };
+            let present = [names(""), names("start/")].concat();
+            assert_eq!(listed, present.into_iter().collect::<BTreeSet<_>>());
         }
     };
 }
@@ -217,6 +222,13 @@ scenarios! {
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
+    start_kalte_wohnung: "start/kalte_wohnung.ron", 47, true;
+    start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
+    start_neues_spiel: "start/neues_spiel.ron", 47, true;
+    start_schichtbeginn: "start/schichtbeginn.ron", 47, true;
+    start_tag_5_18_uhr: "start/tag_5_18_uhr.ron", 47, true;
+    start_tag_vor_der_raeumung: "start/tag_vor_der_raeumung.ron", 47, true;
+    start_zahltag: "start/zahltag.ron", 47, true;
 }
 
 /// Lagen, in denen ein Stand etwas Besonderes trägt. `litter` lag zu Beginn lose.
@@ -499,7 +511,7 @@ fn sick_craftsman() {
             assert!(sim.set_status_for_test(craftsman, "cold", 1.0));
         }
 
-        let mut points = crooked_points(days, 37);
+        let mut points = crooked_points(SimTime::ZERO, days, 37);
         points.retain(|&t| t >= failure);
         let mut saves = Vec::new();
         let mut decisions = 0;

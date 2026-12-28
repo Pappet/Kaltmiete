@@ -1,0 +1,12 @@
+// Montag, Tag 8, 07:55: Um 08:00 kommen Löhne, Renten und Sozialleistung, und die erste
+// Miete geht ab, auch beim Spieler.
+//   cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron
+Scenario(
+    name: "Zahltag",
+    district: "mini",
+    seed: 1,
+    days: 9,
+    start: Some("8 07:55"),
+    player: Some(()),
+    expectations: [MoneyConservation, ItemConservation],
+)

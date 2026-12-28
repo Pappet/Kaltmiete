@@ -1,0 +1,15 @@
+// Dienstag, 06:50, vor der Bäckerei: Sie öffnet um 07:00, drinnen wird gebacken, und die
+// ersten Kunden kommen. Eine Stelle hat der Spieler noch nicht, die gibt es noch nicht
+// im Spiel.
+//   cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron
+Scenario(
+    name: "Schichtbeginn",
+    district: "mini",
+    seed: 1,
+    days: 3,
+    start: Some("2 06:50"),
+    player: Some((
+        place: Some("sidewalk_d"),
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

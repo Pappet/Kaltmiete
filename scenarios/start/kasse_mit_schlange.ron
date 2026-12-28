@@ -1,0 +1,17 @@
+// Dienstag, Tag 9, kurz nach 07:02 in der Bäckerei: Kunden zahlen, dahinter stehen bis
+// zu zwei an. Schlangen sind im Mini-Viertel kurz, diese löst sich nach knapp zwei
+// Spielminuten auf, und mehr als zwei warten mit Seed 1 in den ersten Wochen nie. Der
+// Test `szenario_start` merkt, wenn sie sich verschiebt.
+//   cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron
+Scenario(
+    name: "Kasse mit Schlange",
+    district: "mini",
+    seed: 1,
+    days: 10,
+    start: Some("9 07:02:30"),
+    player: Some((
+        place: Some("bakery_shop"),
+        needs: {"hunger": 40.0},
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

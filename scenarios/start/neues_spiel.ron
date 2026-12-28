@@ -1,0 +1,18 @@
+// Neues Spiel: Montag, 07:00, in der Bruchbude. `city_view` beginnt ohne Optionen genau
+// hier (Notiz 0060). 250 € und 3 Portionen kommen aus `balance.ron`. Die Bedürfnisse
+// sind die einer Nacht, die um Mitternacht begann: Er wacht durstig auf.
+//   cargo run --release -p city_view
+Scenario(
+    name: "Neues Spiel",
+    district: "mini",
+    seed: 1,
+    days: 2,
+    start: Some("1 07:00"),
+    player: Some((
+        needs: {
+            "hunger": 38.0, "thirst": 10.0, "energy": 52.0, "hygiene": 59.0,
+            "bladder": 24.0, "comfort": 70.0, "social": 59.0, "fun": 52.0,
+        },
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)
