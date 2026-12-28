@@ -132,7 +132,7 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 | 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett, Pfand sammeln |
 | 4 | Zeitraffer, Autopilot | **ja** | |
 | 4 | LOD 0/1/2 | **reduziert** | zwei Stufen ohne LOD 1, siehe Abschnitt 2.1 |
-| 4 | Einschwingen beim Spielstart | **nein** | Das neue Spiel beginnt am Montag um 07:00 ohne sieben Tage Vorlauf (Notiz 0060) |
+| 4 | Einschwingen beim Spielstart | **nein** | Das neue Spiel beginnt am Montag um 07:00 ohne sieben Tage Vorlauf (Notiz 0060); vorläufig, Frage an Peter |
 | 4 | Speichern und Laden | **reduziert** | Version 1, Ladebericht nur für fehlende Objekte |
 | 4 | Replays | **reduziert** | Intent-Log und Hash-Abgleich, kein Viewer |
 | 5 | Immobilienmarkt, Kauf | **reduziert** | ein festes Angebot |

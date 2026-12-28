@@ -1,6 +1,6 @@
 # 0060 – Szenario-Start zu einer festen Zeit
 
-- **Status:** vorgeschlagen, acht Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-28
 - **Phase:** 4 (M4, Aufgabe 4.13, Issue #175)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -61,8 +61,8 @@ lehnt außerdem einen Lauf ab, der vor dem Einzug endet.
 ### Neues Spiel
 
 `city_view` ohne Optionen lädt `scenarios/start/neues_spiel.ron`: Montag 07:00, 250 €,
-3 Portionen, ohne sieben Tage Einschwingen (Peters Entscheidung zur Balance, #178). Der
-Projektplan ist nachgeführt.
+3 Portionen, vorläufig ohne die sieben Tage Einschwingen aus dem Projektplan (Frage 9). Dort
+und im Umsetzungsplan ist das als vorläufig vermerkt.
 
 ### Ansicht
 
@@ -173,3 +173,5 @@ Im Debug-Build der Ansicht dauerten neun Tage 7 s und 28 Tage 21 s, einmal gemes
 7. **Startpunkt an der Tür** des Orts, nicht frei wählbar. Empfehlung: so lassen, bis eine Vorlage
    einen genauen Punkt braucht.
 8. **Alle Vorlagen im Mini-Viertel mit Seed 1.** Empfehlung: so lassen, dann kennt man die Leute.
+9. **Neues Spiel ohne Einschwingen?** Der Projektplan will sieben Spieltage Vorlauf. Empfehlung: im
+   MVP weglassen, sonst wäre die erste Miete sofort nah (Frage 6 in #178).
