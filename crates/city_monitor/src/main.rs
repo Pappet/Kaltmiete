@@ -30,7 +30,7 @@ use city_monitor::buildings::{self, UnitRef, UnitRow};
 use city_monitor::contracts::{contracts_view, satisfaction_rules, tenancy};
 use city_monitor::economy::{Scope, economy_view};
 use city_monitor::history::{AgentHistory, History};
-use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
+use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, run_up, start_tab};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, SICK_LABEL, clock, day_clock,
@@ -110,7 +110,11 @@ impl App {
                 std::process::exit(2);
             })
         });
-        let history = History::start(&mut sim);
+        let mut history = History::start(&mut sim);
+        if let Err(e) = run_up(&mut sim, &mut history, &registry, scenario) {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
         let rows = views::agent_rows(&sim, &registry);
         let selected = rows.first().map(|r| r.id);
         let mut app = Self {

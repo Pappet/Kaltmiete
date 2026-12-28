@@ -52,7 +52,7 @@ use crate::population::{Households, contract_id};
 use crate::scheduler::AgentIndex;
 use crate::world::{Clock, despawn_agent_in};
 use bevy_ecs::prelude::*;
-use city_content::{Registry, RentBalance, UnitKind, cold_rent};
+use city_content::{Registry, RentBalance, StartDunning, UnitKind, cold_rent};
 use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1155,6 +1155,70 @@ pub(crate) fn open_contract(
         },
     );
     Ok(id)
+}
+
+/// Bringt den eben geschlossenen Vertrag des Spielers in Rückstand: `arrears` ist seit
+/// der Fälligkeit `since` offen, `stage` ist die Mahnstufe dazu (Notiz 0060). Der
+/// Vertrag gilt dann seit Spielbeginn, und die Fristen laufen weiter wie bei jedem.
+/// Gezahlt ist nichts; ab der zweiten Mahnung steckt die Säumnisgebühr im Rückstand.
+pub(crate) fn start_in_arrears(
+    world: &mut World,
+    id: ContractId,
+    arrears: Money,
+    stage: Option<StartDunning>,
+    since: SimTime,
+    now: SimTime,
+) {
+    let rules = world.resource::<RentRules>().rent;
+    let contract = &world.resource::<Contracts>().active[&id];
+    let fee = match stage {
+        None | Some(StartDunning::Reminder) => Money::ZERO,
+        // Die Gebühr fällt nach einer Woche an, also auf höchstens eine Wochenmiete.
+        Some(StartDunning::SecondReminder | StartDunning::Terminated) => {
+            let percent = i64::from(rules.late_fee_percent);
+            let week = (contract.cold_rent + contract.utilities).percent(percent);
+            week.min(Money(arrears.0 * percent / (100 + percent)))
+        }
+    };
+    // Belastet sind alle Montage seit der ersten offenen Fälligkeit.
+    let weeks = (now.ticks() - since.ticks()).div_ceil(SimTime::TICKS_PER_WEEK);
+    let weeks = u32::try_from(weeks).unwrap_or(u32::MAX);
+    let contract = contract_mut(world, id);
+    contract.start = SimTime::ZERO;
+    contract.arrears = arrears;
+    contract.overdue_since = Some(since);
+    contract.stats = ContractStats {
+        charges: weeks,
+        late: weeks,
+        charged: arrears - fee,
+        fees: fee,
+        ..ContractStats::default()
+    };
+    let (dunning, reminders, second_reminders) = match stage {
+        None => return,
+        Some(StartDunning::Reminder) => (DunningStage::Reminder, 1, 0),
+        Some(_) => (DunningStage::SecondReminder, 1, 1),
+    };
+    contract.dunning = dunning;
+    let counters = &mut world.resource_mut::<Contracts>().counters;
+    counters.reminders += reminders;
+    counters.second_reminders += second_reminders;
+    // Nur die letzte Stufe kommt ins Postfach, mit der Zeit des Einzugs.
+    match stage {
+        Some(StartDunning::Terminated) => {
+            let days = u64::from(rules.termination_after_days + rules.eviction_after_days);
+            terminate(world, id, since + days * SimTime::TICKS_PER_DAY, now);
+        }
+        Some(StartDunning::SecondReminder) => {
+            push_event(
+                world,
+                now,
+                id,
+                RentEventKind::SecondReminder { arrears, fee },
+            );
+        }
+        _ => push_event(world, now, id, RentEventKind::Reminder { arrears }),
+    }
 }
 
 /// Offene Defekte in der Wohnung eines laufenden Vertrags, nach ID. Leer bei

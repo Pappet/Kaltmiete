@@ -1,0 +1,12 @@
+// Freitag, Tag 5, 18:00: Feierabend im Viertel, vor dem ersten Zahltag. Der Spieler
+// beginnt zu Hause mit der üblichen Ausstattung.
+//   cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron
+Scenario(
+    name: "Tag 5, 18:00",
+    district: "mini",
+    seed: 1,
+    days: 6,
+    start: Some("5 18:00"),
+    player: Some(()),
+    expectations: [MoneyConservation, ItemConservation],
+)

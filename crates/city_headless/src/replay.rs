@@ -3,7 +3,8 @@
 //! denselben Ticks einreihen, Zustands-Hashes vergleichen.
 //!
 //! Der Lauf nutzt den Ereignissprung und beginnt bei Tick 0, auch wenn die
-//! Aufzeichnung später begann. Die letzte Zeile ist sein Ende.
+//! Aufzeichnung später begann. Zieht der Spieler laut Kopf später ein (Notiz 0060),
+//! rechnet `build_world` das vor; eine Zeile von davor passt dann nicht zum Kopf. Die letzte Zeile ist sein Ende.
 
 use crate::{NavMode, RunConfig, build_world};
 use city_content::{Registry, ScenarioDef};
@@ -68,6 +69,12 @@ pub fn replay(
     let mut report = ReplayReport::default();
     for line in lines {
         let ReplayLine { tick, entry } = line.map_err(|e| e.to_string())?;
+        if tick < sim.now() {
+            return Err(format!(
+                "Zeile für {tick} liegt vor dem Beginn des Laufs um {}",
+                sim.now()
+            ));
+        }
         sim.run_until(tick, true);
         match entry {
             ReplayEntry::Intent(intent) => {

@@ -321,6 +321,7 @@ fn fahrt_mit_spieler_replay() {
     let mut plain: serde_json::Value = serde_json::from_str(head).unwrap();
     assert!(!plain["scenario"]["player"].is_null());
     plain["scenario"]["player"] = serde_json::Value::Null;
+    plain["scenario"]["start"] = serde_json::Value::Null;
     let report = replay(&format!("{plain}\n{rest}"));
     assert_eq!(report.divergence.map(|d| d.tick), Some(args.start_time()));
     std::fs::remove_file(&path).unwrap();

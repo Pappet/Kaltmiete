@@ -1,0 +1,17 @@
+// Mittwoch, Tag 3, 19:00: Die Heizung der Bruchbude ist seit Tag 1 kaputt, gemeldet hat
+// das niemand. Drinnen sind es rund 6 °C, der Spieler ist leicht erkältet. Die
+// Nachricht zum Defekt liegt im Postfach.
+//   cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron
+Scenario(
+    name: "Kalte Wohnung",
+    district: "mini",
+    seed: 1,
+    days: 4,
+    start: Some("3 19:00"),
+    objects: {"a_flat_2_radiator": (broken: Some(true))},
+    player: Some((
+        needs: {"comfort": 30.0},
+        status: {"cold": 0.3},
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

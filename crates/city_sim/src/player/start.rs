@@ -1,0 +1,118 @@
+//! Einzug des Spielers mitten im Lauf und seine Startwerte (Notiz 0060).
+//!
+//! Bis zum Einzug gibt es ihn nicht: Das Viertel rechnet ohne ihn, und nichts von ihm
+//! läuft. Danach unterscheidet sich nur, was ihm gehört.
+
+use super::{Player, PlayerError};
+use crate::ai::Location;
+use crate::components::Needs;
+use crate::rent;
+use crate::status::{StatusSource, set_status};
+use crate::world::SimWorld;
+use bevy_ecs::prelude::*;
+use city_content::{PlayerStartDef, Registry, overdue_since};
+use city_core::{AgentId, ContractId, PlaceId, SimTime};
+
+impl SimWorld {
+    /// Der gemeinsame Startweg von Runner, Monitor und Ansicht: rechnet ohne Spieler bis
+    /// `at` und lässt ihn dort einziehen. `progress` bekommt nach jedem Spieltag und
+    /// beim Einzug den erreichten Stand.
+    ///
+    /// # Errors
+    /// Wie [`SimWorld::spawn_player`], oder `at` ist schon vorbei.
+    pub fn run_to_entry(
+        &mut self,
+        registry: &Registry,
+        district: &str,
+        start: &PlayerStartDef,
+        at: SimTime,
+        mut progress: impl FnMut(SimTime),
+    ) -> Result<AgentId, PlayerError> {
+        if self.now() > at {
+            return Err(PlayerError::Late {
+                at,
+                now: self.now(),
+            });
+        }
+        while self.now() < at {
+            let midnight = SimTime::at(self.now().day() + 1, 0, 0);
+            self.run_until(midnight.min(at), true);
+            progress(self.now());
+        }
+        self.spawn_player(registry, district, start)
+    }
+}
+
+/// Zeile für das Terminal zum Stand `now` eines Vorlaufs bis `at`.
+pub fn run_up_line(now: SimTime, at: SimTime) -> String {
+    if now < at {
+        format!("Vorlauf: Tag {} von {} fertig", now.day(), at.day() + 1)
+    } else {
+        format!(
+            "Vorlauf fertig: Der Spieler beginnt an Tag {} um {:02}:{:02}",
+            at.day() + 1,
+            at.hour(),
+            at.minute()
+        )
+    }
+}
+
+/// Aufgelöste Startwerte, vor der ersten Änderung der Welt geprüft.
+pub(super) struct Resolved {
+    place: Option<PlaceId>,
+    overdue_since: Option<SimTime>,
+}
+
+/// Prüft `start` für einen Einzug jetzt.
+pub(super) fn resolve(
+    registry: &Registry,
+    district: &str,
+    start: &PlayerStartDef,
+    now: SimTime,
+    has_rent: bool,
+) -> Result<Resolved, PlayerError> {
+    let invalid = |reason: String| PlayerError::Start(reason);
+    if let Some(def) = registry.district(district) {
+        start
+            .check(registry, def, now)
+            .map_err(|e| invalid(e.to_string()))?;
+    }
+    if start.arrears.is_some() && !has_rent {
+        return Err(invalid("Rückstand ohne Mietvertrag".into()));
+    }
+    let layout = registry.district_layout(district);
+    let place = (start.place.as_deref()).and_then(|key| layout?.place_id(key));
+    let due = start.arrears.map(|_| start.dunning);
+    Ok(Resolved {
+        place,
+        overdue_since: due.and_then(|stage| overdue_since(registry, now, stage)),
+    })
+}
+
+/// Setzt Bedürfnisse, Effekte, Rückstand und Ort des eben eingezogenen Spielers.
+pub(super) fn apply(
+    world: &mut World,
+    start: &PlayerStartDef,
+    resolved: Resolved,
+    contract: Option<ContractId>,
+    now: SimTime,
+) {
+    let entity = world.resource::<Player>().entity;
+    if let Some(mut needs) = world.get_mut::<Needs>(entity) {
+        for (id, &value) in &start.needs {
+            needs.values.insert(id.clone(), value);
+        }
+    }
+    if let Some(place) = resolved.place {
+        world.entity_mut(entity).insert(Location { place });
+        crate::climate::refresh_agent(world, entity);
+    }
+    for (id, &intensity) in &start.status {
+        set_status(world, entity, id, intensity, StatusSource::Start);
+    }
+    if let (Some(contract), Some(arrears), Some(since)) =
+        (contract, start.arrears, resolved.overdue_since)
+    {
+        rent::start_in_arrears(world, contract, arrears, start.dunning, since, now);
+    }
+}

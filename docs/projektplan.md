@@ -1437,7 +1437,7 @@ Die Simulation ist deterministisch auf derselben Binärdatei und Plattform: Seed
 
 ### Einschwingen beim Spielstart
 
-Ein neu generiertes Viertel wird vor dem ersten Spielen headless sieben Spieltage vorsimuliert. Danach haben Vorräte, Beziehungen, Kontostände, Gewohnheiten, Verschleiß und Mieterzufriedenheit plausible Werte.
+Vorläufig, Frage an Peter: Im MVP beginnt das neue Spiel am Montag, Tag 1, um 07:00, ohne Einschwingen (Notiz 0060). Nach dem MVP gilt: Ein neu generiertes Viertel wird vor dem ersten Spielen headless sieben Spieltage vorsimuliert. Danach haben Vorräte, Beziehungen, Kontostände, Gewohnheiten, Verschleiß und Mieterzufriedenheit plausible Werte.
 
 ## Phasenplan mit Meilensteinen
 

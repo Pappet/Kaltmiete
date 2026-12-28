@@ -130,7 +130,9 @@ pub fn run_saving(
     }
     targets.check()?;
     let end = SimTime::at(config.days, 0, 0);
-    let mut saver = Saver::new(targets, setup, content_checksum, SimTime::ZERO, end);
+    // Vor dem Einzug gibt es keinen Stand: Das Laden legt keinen Spieler an.
+    let start = config.entry()?.unwrap_or(SimTime::ZERO);
+    let mut saver = Saver::new(targets, setup, content_checksum, start, end);
     let report = run_with_hook(config, registry, |sim| saver.after_step(sim))?;
     Ok((report, saver.failed))
 }
@@ -170,10 +172,12 @@ pub fn load(
         .ok_or_else(|| format!("unbekannte Navigation `{}`", setup.nav))?;
     let scenario: ScenarioDef = serde_json::from_value(setup.scenario.clone())
         .map_err(|e| format!("Szenario unlesbar: {e}"))?;
-    // Startwerte einzelner Objekte stecken längst im Zustand. `apply` lehnte sie ab,
-    // wenn der Content das Objekt oder den Wert nicht mehr kennt.
+    // Startwerte einzelner Objekte und des Spielers stecken längst im Zustand. `apply`
+    // lehnte sie ab, wenn der Content Objekt, Ort oder Wert nicht mehr kennt.
     let applied = ScenarioDef {
         objects: BTreeMap::new(),
+        player: None,
+        start: None,
         ..scenario.clone()
     };
     applied.apply(registry).map_err(|e| e.to_string())?;

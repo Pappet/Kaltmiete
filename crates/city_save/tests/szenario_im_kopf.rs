@@ -10,7 +10,8 @@ fn szenarien_ueberstehen_den_kopf() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let content_checksum = content_checksum(root.join("content")).unwrap();
     let mut count = 0;
-    for entry in std::fs::read_dir(root.join("scenarios")).unwrap() {
+    let files = |folder| std::fs::read_dir(root.join(folder)).unwrap();
+    for entry in files("scenarios").chain(files("scenarios/start")) {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|ext| ext != "ron") {
             continue;

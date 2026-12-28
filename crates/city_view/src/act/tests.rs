@@ -10,12 +10,14 @@ use crate::furniture::Furniture;
 use crate::intent_log::{LogEntry, OutgoingPose};
 use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
+use crate::models::ModelSet;
+use crate::player::EYE_HEIGHT;
 use crate::player::tests::{frames, key, tap, view_app_with};
-use crate::player::{EYE_HEIGHT, start_point};
 use crate::post::PostPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
+use city_content::ScenarioDef;
 use city_core::AgentId;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
@@ -31,8 +33,20 @@ pub(crate) const MORNING: SimTime = SimTime::at(0, 7, 0);
 
 /// Das Spiel ab `at` ohne Bild, der Spieler am Startpunkt; mit `path` als Aufnahme.
 pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) -> App {
+    playing_scenario(args, crate::read_scenario(args).unwrap(), hz, at, path)
+}
+
+/// Wie [`playing`] mit einem schon gelesenen Szenario.
+pub(crate) fn playing_scenario(
+    args: &Args,
+    scenario: ScenarioDef,
+    hz: f64,
+    at: SimTime,
+    path: Option<&Path>,
+) -> App {
     let mut app = view_app_with(hz, true, true, |app| {
-        let (content, mut sim, scenario) = crate::load(args, at).unwrap();
+        let built = crate::build(args, scenario, at, |_| ModelSet::default());
+        let (content, mut sim, scenario, _) = built.unwrap();
         let mut clock = Clockwork::new(TimeScale::X1);
         clock.log.full = true;
         if let Some(path) = path {
@@ -44,7 +58,7 @@ pub(crate) fn playing(args: &Args, hz: f64, at: SimTime, path: Option<&Path>) ->
             app.insert_resource(recorder.unwrap())
                 .add_plugins(RecorderPlugin);
         }
-        let (foot, yaw) = start_point(args.player);
+        let (foot, yaw) = crate::entry::start_point(args, &scenario, &content);
         clock.focus = FocusWish::at(foot, &content.layout);
         clock.set_scale(&mut sim, TimeScale::X1);
         let mut player = app.world_mut().resource_mut::<Player>();

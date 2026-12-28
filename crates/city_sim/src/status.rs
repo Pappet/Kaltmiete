@@ -85,6 +85,8 @@ pub enum StatusSource {
     Interaction(ObjectId),
     /// Gesetzt durch einen Test.
     Test,
+    /// Startwert des Spielers im Szenario (Notiz 0060).
+    Start,
 }
 
 impl StatusSource {
@@ -94,6 +96,7 @@ impl StatusSource {
             StatusSource::LowNeed => (2, 0),
             StatusSource::Interaction(object) => (3, u64::from(object.raw())),
             StatusSource::Test => (4, 0),
+            StatusSource::Start => (5, 0),
         };
         h.write_u64(tag);
         h.write_u64(id);
