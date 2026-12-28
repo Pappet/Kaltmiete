@@ -65,6 +65,8 @@ use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::shots::FloorSpec;
+use crate::till::Desk;
+use crate::till_flow::Press;
 
 /// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
 /// Bild abgebrochen wird.
@@ -142,6 +144,8 @@ pub enum Deed {
     ClosePost,
     /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
     OpenRest,
+    /// Tippt an der Kasse. Erst der Abschluss geht an die Simulation.
+    Till(Vec<Press>),
 }
 
 /// Anzeige des Spielers, die eine Aufnahme selbst stellt. Ohne ihn fehlt alles außer dem
@@ -153,6 +157,7 @@ struct Hud<'w> {
     post: Option<ResMut<'w, Post>>,
     toast: Option<ResMut<'w, Toast>>,
     rest: Option<ResMut<'w, Resting>>,
+    desk: Option<ResMut<'w, Desk>>,
 }
 
 impl Hud<'_> {
@@ -286,6 +291,24 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
             return Err(fail("vorher `postfach … zu`".into()));
         }
         (Deed::OpenRest, _) => return Ok(()),
+        (Deed::Till(typed), _) => {
+            let Some(desk) = &mut hud.desk else {
+                return Err(fail("ohne Kasse".into()));
+            };
+            desk.sync(sim, &hud.content.registry);
+            if !desk.busy() {
+                return Err(fail("an seiner Kasse bezahlt gerade niemand".into()));
+            }
+            let wishes = typed.iter().filter_map(|&press| desk.press(press, act.at));
+            let Some(done) = wishes.last() else {
+                return Ok(());
+            };
+            clock
+                .send(sim, act.at, done)
+                .map_err(|e| fail(format!("nicht gesendet: {e}")))?;
+            hud.run(sim, clock, act.at + 1);
+            return Ok(());
+        }
         (Deed::Send(intent), _) => intent.clone(),
         (Deed::OpenPost | Deed::ClosePost, None) => return Err(fail("ohne Postfach".into())),
         (Deed::OpenPost, Some(post)) => {
@@ -647,6 +670,8 @@ mod tests {
     use crate::player::tests::view_app_with;
     use crate::post::PostPlugin;
     use crate::shots;
+    use crate::till::TillPlugin;
+    use crate::till_text;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
     use city_core::LapseGoal;
@@ -759,7 +784,7 @@ mod tests {
                 .insert_resource(mini_doors())
                 .insert_resource(Furniture(furn))
                 .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin))
-                .add_plugins(LapsePlugin);
+                .add_plugins((LapsePlugin, TillPlugin));
         });
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut seen = Vec::new();
@@ -1033,6 +1058,45 @@ postfach 1 00:00:10 auf
             player: PlayerChoice::Game,
             ..Args::default()
         }
+    }
+
+    /// Die mitgelieferte Serie zeigt, was ihre Dateinamen sagen: das Angebot, dann je Bild
+    /// den Schritt an der Kasse. Ohne Kunden endet sie mit der Zeile.
+    #[test]
+    fn serie_kasse_zeigt_ihre_schritte() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let args = Args {
+            scenario: Some(dir.join("../../scenarios/start/kasse_uebernehmen.ron")),
+            player: PlayerChoice::Scenario,
+            ..Args::default()
+        };
+        let text = std::fs::read_to_string(dir.join("shots/kasse.txt")).unwrap();
+        let seen = run_series(&args, &text, |world| {
+            let row = world
+                .resource::<Offer>()
+                .chosen()
+                .map(|(_, r)| r.name.clone());
+            (row, till_text::page(world.resource::<Desk>()))
+        });
+        let seen = seen.unwrap();
+        assert_eq!(seen[0], (Some("Kasse übernehmen".into()), None));
+        let page = |i: usize| seen[i].1.clone().unwrap();
+        assert!(page(1).keys.starts_with("Eingabe scannt"));
+        assert_eq!(page(1).goods.len(), 1);
+        assert!(page(2).pieces.contains("[10 €]"));
+        assert_eq!(
+            page(2).sums,
+            "Summe 25,00 €\nBekommen 40,00 €\nWechselgeld 15,00 €"
+        );
+        assert!(
+            page(3)
+                .sums
+                .starts_with("Wechselgeld stimmt · Qualität 100 %")
+        );
+
+        let early = "spieler\nkasse 13 07:59 e\n13 08:00 uebersicht alle a.png\n";
+        let e = run_series(&args, early, |_| ()).unwrap_err();
+        assert!(e.contains("Zeile 2: an seiner Kasse"), "{e}");
     }
 
     /// Die mitgelieferte Serie zeigt, was ihre Dateinamen sagen: beide Kästen, warten,

@@ -46,7 +46,7 @@ pub struct Row {
     pub id: String,
     pub name: String,
     pub price: Money,
-    /// Kürzeste und längste Dauer in Ticks.
+    /// Kürzeste und längste Dauer in Ticks; (0, 0): keine feste.
     pub ticks: (u64, u64),
     /// Warum es gerade nicht geht.
     pub blocked: Option<String>,
@@ -105,7 +105,9 @@ pub fn row_line(row: &Row, selected: bool) -> String {
     if row.price.is_positive() {
         line += &format!(" · {}", row.price);
     }
-    line += &format!(" · {}", span(row.ticks));
+    if row.ticks.1 > 0 {
+        line += &format!(" · {}", span(row.ticks));
+    }
     if let Some(why) = &row.blocked {
         line += &format!(" – {why}");
     }
@@ -129,6 +131,14 @@ fn good_name<'a>(registry: &'a Registry, good: &str) -> &'a str {
 
 fn count(registry: &Registry, good: &str, qty: u32) -> String {
     format!("{qty} × {}", good_name(registry, good))
+}
+
+/// Posten an der Kasse: „Brot“ oder „7 × Lebensmittel“.
+pub fn goods_line(registry: &Registry, good: &str, qty: u32) -> String {
+    match qty {
+        1 => good_name(registry, good).to_owned(),
+        _ => count(registry, good, qty),
+    }
 }
 
 /// Warum eine Interaktion nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.

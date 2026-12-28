@@ -16,12 +16,12 @@ use crate::player::EYE_HEIGHT;
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::post::PostPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
+use crate::till::TillPlugin;
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
 use city_content::ScenarioDef;
 use city_core::AgentId;
 use city_graybox::Side;
-use city_physics::prelude::walk::WalkState;
 use city_save::replay::{ReplayEntry, ReplayReader};
 use city_sim::player::HaltReason;
 use city_sim::scheduler::AgentIndex;
@@ -60,11 +60,11 @@ pub(crate) fn playing_scenario(
             app.insert_resource(recorder.unwrap())
                 .add_plugins(RecorderPlugin);
         }
-        let (foot, yaw) = crate::entry::start_point(args, &scenario, &content);
+        let (foot, yaw, pitch) = crate::entry::start_point(args, &scenario, &content);
         clock.focus = FocusWish::at(foot, &content.layout);
         clock.set_scale(&mut sim, TimeScale::X1);
         let mut player = app.world_mut().resource_mut::<Player>();
-        (player.walk, player.prev, player.yaw) = (WalkState::at(foot), foot, yaw);
+        player.place(foot, yaw, pitch);
         let (_, furn) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
         app.insert_resource(clock)
             .insert_resource(Locks::new(true))
@@ -73,7 +73,13 @@ pub(crate) fn playing_scenario(
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, PostPlugin, LapsePlugin, AutopilotPlugin));
+            .add_plugins((
+                ActPlugin,
+                PostPlugin,
+                LapsePlugin,
+                AutopilotPlugin,
+                TillPlugin,
+            ));
     });
     frames(&mut app, 10);
     app

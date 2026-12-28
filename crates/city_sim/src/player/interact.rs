@@ -123,6 +123,8 @@ pub struct PlayerOption {
     pub ticks: (u64, u64),
     /// Nur für Personal, und er ist hier keins. Die Ansicht blendet sie aus.
     pub staff_only: bool,
+    /// Er kassiert dabei, statt zu bezahlen (Notiz 0061).
+    pub serves: bool,
     /// Warum sie gerade nicht geht; `None`, wenn sie geht.
     pub blocked: Option<InteractionError>,
 }
@@ -188,6 +190,7 @@ impl SimWorld {
                     )
                 },
                 staff_only: staff_only(i),
+                serves: is_staff && till::staff_slot(object_type, i).is_some(),
                 blocked: check(world, player, object, &i.id).err(),
             })
             .collect()

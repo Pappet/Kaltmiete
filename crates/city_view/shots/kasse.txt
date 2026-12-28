@@ -1,0 +1,20 @@
+# Aufnahmeserie „Kasse“ (#169, Notiz 0061): übernehmen, scannen, Wechselgeld, Ergebnis.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
+#   city_view --headless --scenario scenarios/start/kasse_uebernehmen.ron \
+#     --shots crates/city_view/shots/kasse.txt --dichte 2 --out DIR
+#
+# Die Zeile kasse tippt (siehe shots.rs). Sie braucht einen Kunden, der gerade bezahlt: Wer
+# Tagesabläufe ändert, stellt die Zeiten danach nach. Der Kunde um 08:24:33 kauft zehnmal
+# Lebensmittel für 25,00 €.
+
+spieler
+licht tag
+
+13 07:58:20  fp:16.3,0,18.45,0,-20  alle  kasse_01_uebernehmen.png
+wahl 13 07:58:30 16.3,0,18.45,0,-20 kiosk_counter_1 checkout.pay
+13 08:25:05  fp:16.3,0,18.45,0,-12  alle  kasse_02_scannen.png
+kasse 13 08:25:08 ee>>+>+
+13 08:25:14  fp:16.3,0,18.45,0,-12  alle  kasse_03_wechselgeld.png
+kasse 13 08:25:20 e
+13 08:26:30  fp:16.3,0,18.45,0,-12  alle  kasse_04_ergebnis.png

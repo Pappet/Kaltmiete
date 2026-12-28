@@ -297,7 +297,7 @@ pub fn show_node(node: &mut Mut<Node>, on: bool) {
 }
 
 /// Dasselbe für die Breite.
-fn set_width(node: &mut Mut<Node>, width: Val) {
+pub fn set_width(node: &mut Mut<Node>, width: Val) {
     if node.width != width {
         node.width = width;
     }
@@ -341,7 +341,8 @@ fn show_progress(
     mut hint: Query<&mut Node, (With<AbortHint>, Without<ProgressBar>, Without<ProgressFill>)>,
 ) {
     for mut vis in &mut frame {
-        vis.set_if_neq(shown(doing.task.is_some()));
+        // Im Dienst an der Kasse steht dort deren Kasten (`till_hud`).
+        vis.set_if_neq(shown(doing.task.is_some() && sim.0.player_till().is_none()));
     }
     let Some(task) = &doing.task else {
         return;

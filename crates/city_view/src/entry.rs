@@ -1,8 +1,8 @@
 //! Einzug des Spielers nach dem Szenario (Notiz 0060): wann die Ansicht beginnt und wo er
 //! steht.
 
-use bevy::math::Vec3;
-use city_content::{GRID_CELL_METERS, PlaceCategory, PortalKind, ScenarioDef};
+use bevy::math::{Quat, Vec3};
+use city_content::{GRID_CELL_METERS, PlaceCategory, PortalKind, ScenarioDef, SlotBinding};
 use city_core::SimTime;
 use city_nav::FLOOR_HEIGHT_METERS;
 
@@ -12,6 +12,11 @@ use crate::player;
 
 /// So weit steht er beim Start von der Tür weg (Meter).
 const FROM_DOOR: f32 = 1.0;
+/// So weit steht er hinter dem Personalplatz einer Theke (Meter).
+const FROM_COUNTER: f32 = 0.15;
+/// So weit hinter ihre Mitte sieht er: flacher als auf die Mitte, damit auch die Gesichter
+/// davor im Bild sind.
+const PAST_MIDDLE: f32 = 0.2;
 
 /// Startregeln ([`args::start_of`]) mit der Startzeit des Szenarios.
 ///
@@ -52,12 +57,38 @@ pub fn start_of(args: &Args, scenario: &mut ScenarioDef) -> Result<Args, String>
 }
 
 /// Fuß und Blick beim Start: zu Hause am festen Punkt, sonst an der ersten Tür des Orts
-/// aus dem Szenario. Drinnen sieht er in den Raum, draußen auf die Tür.
-pub fn start_point(args: &Args, scenario: &ScenarioDef, content: &Content) -> (Vec3, f32) {
-    let place = scenario.player.as_ref().and_then(|p| p.place.as_deref());
-    place
-        .and_then(|key| at_door(content, key))
-        .unwrap_or_else(|| player::start_point(args.player))
+/// aus dem Szenario. Drinnen sieht er in den Raum, draußen auf die Tür. Hat er eine Kasse,
+/// steht er dahinter. Der letzte Wert ist die Neigung des Blicks.
+pub fn start_point(args: &Args, scenario: &ScenarioDef, content: &Content) -> (Vec3, f32, f32) {
+    let start = scenario.player.as_ref();
+    let till = start.and_then(|p| behind_till(content, p.till.as_deref()?));
+    let place = start.and_then(|p| p.place.as_deref());
+    till.unwrap_or_else(|| {
+        let door = place.and_then(|key| at_door(content, key));
+        let (foot, yaw) = door.unwrap_or_else(|| player::start_point(args.player));
+        (foot, yaw, 0.0)
+    })
+}
+
+/// Am Personalplatz der Theke `key`, mit Blick über sie zur Kundschaft und so weit
+/// hinunter, dass sie im Fadenkreuz liegt.
+fn behind_till(content: &Content, key: &str) -> Option<(Vec3, f32, f32)> {
+    let (_, furniture) = city_graybox::furnish_registry(&content.registry, &content.district)?;
+    let placement = furniture.placements.iter().find(|p| p.object == key)?;
+    let counter = furniture.boxes.iter().find(|b| b.object == key)?;
+    let staff = |s: &&city_graybox::SlotPlacement| s.binding == SlotBinding::Staff;
+    let slot = placement.slots.iter().find(staff)?;
+    let [x, y, z] = slot.point_mm.map(|mm| mm as f32 / 1_000.0);
+    let yaw = slot.yaw_cdeg as f32 / 100.0;
+    let ahead = Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z;
+    // Der Platz der Bewohner liegt näher an der Theke, als sein Körper stehen kann.
+    let foot = Vec3::new(x, y, z) - ahead * FROM_COUNTER;
+    let (min, max) = (counter.min(), counter.max());
+    let top = Vec3::new((min.x + max.x) / 2.0, max.y, (min.z + max.z) / 2.0);
+    let away = (top - foot).dot(ahead);
+    let down = foot.y + player::EYE_HEIGHT - top.y;
+    let yaw = if yaw > 180.0 { yaw - 360.0 } else { yaw };
+    Some((foot, yaw, -down.atan2(away + PAST_MIDDLE).to_degrees()))
 }
 
 /// Einen Meter vor der ersten Tür von `key`, sonst vor dem ersten Übergang.

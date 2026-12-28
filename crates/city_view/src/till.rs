@@ -1,0 +1,279 @@
+//! Der Spieler kassiert (Issue #169, Notiz 0061): Tasten und Stand des Kunden.
+//!
+//! Die Simulation sagt, wer an der Kasse steht und was er bezahlt (`SimWorld::player_till`),
+//! den Ablauf rechnet `till_flow`. Zurück geht nur ein Wunsch: `CompleteInteraction` mit der
+//! Qualität oder `AutomateInteraction`. Der Ablauf selbst steht nirgends im Zustand: Nach
+//! dem Laden beginnt er beim laufenden Kunden von vorn.
+//!
+//! Solange jemand bezahlt, gehören Eingabe und Pfeile der Kasse, und der Zeitraffer ruht
+//! (`lapse`). Ist er früher fertig, läuft der Rest von selbst mit 20× nach.
+//!
+//! | Zeitpunkt | System |
+//! | --- | --- |
+//! | vor den festen Schritten, vor `lapse::keys` und `player::look` | [`keys`] |
+//! | nach dem Takt und `act::answers` | [`follow`] |
+//! | danach | Anzeige (`till_hud`) |
+//!
+//! In Aufnahmen tippt die Serie (Zeile `kasse`), die Tasten ruhen.
+
+use bevy::app::RunFixedMainLoop;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use city_content::Registry;
+use city_core::{AgentId, Intent, LapseGoal, SimTime, TimeScale};
+use city_sim::SimWorld;
+use city_sim::player::Customer;
+
+use crate::act;
+use crate::act_text;
+use crate::autopilot;
+use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::lapse::{self, Resting};
+use crate::player::{self, first_person, toggle};
+use crate::post::{self, Post};
+use crate::till_flow::{Line, Press, Sale, Step, quality};
+use crate::till_text;
+
+/// Gibt den Rest des Kunden ab.
+const AUTOMATE: KeyCode = KeyCode::KeyK;
+const REST_SCALE: TimeScale = TimeScale::X20;
+/// Für weniger Ticks lohnt kein Zeitraffer.
+const SHORT_REST: u64 = 6;
+
+/// Der Kunde, der gerade bezahlt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Serving {
+    agent: AgentId,
+    pub since: SimTime,
+    /// Höchstdauer des Vertrags in Ticks.
+    pub longest: u64,
+    /// Ticks, nach denen sie ohne ihn endet: die Grenze, oder früher, wenn der Kunde nicht so
+    /// lange kann.
+    limit: u64,
+    pub sale: Sale,
+}
+
+/// Die Kasse in der Ansicht, nie gespeichert.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Desk {
+    /// Er steht im Dienst.
+    pub on_duty: bool,
+    pub serving: Option<Serving>,
+    /// Wie der letzte Kunde ausging.
+    pub last: Option<String>,
+    /// Beginn des Kunden, dessen Rest schon nachläuft.
+    rushed: Option<SimTime>,
+}
+
+impl Desk {
+    /// Bedient er gerade jemanden? Dann gehören ihm Eingabe und Pfeile.
+    pub fn busy(&self) -> bool {
+        self.open().is_some()
+    }
+
+    /// Der Kunde, mit dem er noch nicht fertig ist.
+    pub fn open(&self) -> Option<&Serving> {
+        self.serving.as_ref().filter(|s| s.sale.step != Step::Done)
+    }
+
+    /// Gleicht den Stand mit der Simulation ab.
+    pub fn sync(&mut self, sim: &SimWorld, registry: &Registry) {
+        let Some(till) = sim.player_till() else {
+            *self = Self::default();
+            return;
+        };
+        self.on_duty = true;
+        let same = |s: &Serving, c: &Customer| (s.agent, s.since) == (c.agent, c.since);
+        let customer = till.customer.filter(|c| c.active);
+        if let Some(old) = &self.serving
+            && !customer.as_ref().is_some_and(|c| same(old, c))
+        {
+            // Ohne sein Zutun zu Ende.
+            if old.sale.step != Step::Done {
+                self.last = Some(till_text::TIMED_OUT.to_owned());
+            }
+            self.serving = None;
+        }
+        if let Some(c) = customer
+            && self.serving.is_none()
+        {
+            let lines = c.goods.iter().map(|(good, qty, price)| Line {
+                name: act_text::goods_line(registry, good, *qty),
+                price: *price,
+            });
+            let seed = u64::from(c.agent.0);
+            self.serving = Some(Serving {
+                agent: c.agent,
+                since: c.since,
+                longest: c.ticks.1,
+                limit: c.ends_at.ticks().saturating_sub(c.since.ticks()),
+                sale: Sale::new(lines.collect(), c.since.ticks().rotate_left(32) ^ seed),
+            });
+        }
+    }
+
+    /// Ein Tastendruck im Ablauf; am Ende der Abschluss für die Simulation.
+    pub fn press(&mut self, press: Press, now: SimTime) -> Option<Intent> {
+        let serving = self.serving.as_mut()?;
+        if !serving.sale.press(press) {
+            return None;
+        }
+        let elapsed = now.ticks().saturating_sub(serving.since.ticks());
+        let error = serving.sale.error();
+        let permille = quality(error, elapsed, serving.longest);
+        self.last = Some(till_text::result(
+            error,
+            elapsed > serving.longest,
+            permille,
+        ));
+        Some(Intent::CompleteInteraction {
+            quality: f32::from(permille) / 1_000.0,
+            elapsed,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn serving_for_test(sale: Sale) -> Self {
+        Self {
+            on_duty: true,
+            serving: Some(Serving {
+                agent: AgentId(1),
+                since: SimTime::ZERO,
+                longest: 180,
+                limit: 270,
+                sale,
+            }),
+            ..Self::default()
+        }
+    }
+
+    fn automate(&mut self) -> Option<Intent> {
+        let serving = self.serving.as_mut()?;
+        if serving.sale.step == Step::Done {
+            return None;
+        }
+        serving.sale.step = Step::Done;
+        self.last = Some(till_text::AUTOMATED.to_owned());
+        Some(Intent::AutomateInteraction)
+    }
+}
+
+impl Serving {
+    /// Vergangener Anteil der Zeit bis zur Grenze, und ob die Höchstdauer schon um ist.
+    pub fn time(&self, now: SimTime, fraction: f64) -> (f32, bool) {
+        let gone = now.ticks().saturating_sub(self.since.ticks());
+        let part = (gone as f64 + fraction) / self.limit.max(1) as f64;
+        (part.clamp(0.0, 1.0) as f32, gone > self.longest)
+    }
+}
+
+pub struct TillPlugin;
+
+impl Plugin for TillPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Desk>()
+            .add_systems(
+                RunFixedMainLoop,
+                keys.run_if(first_person)
+                    .after(toggle)
+                    .before(lapse::keys)
+                    .before(act::keys)
+                    .before(post::keys)
+                    .before(player::look)
+                    .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            )
+            .add_systems(
+                Update,
+                follow
+                    .after(act::answers)
+                    .after(BridgeSet::Tick)
+                    .before(lapse::settle)
+                    .before(BridgeSet::Scene),
+            );
+    }
+}
+
+const NEXT: [KeyCode; 2] = [KeyCode::Enter, KeyCode::NumpadEnter];
+const PRESSES: [(KeyCode, Press); 4] = [
+    (KeyCode::ArrowLeft, Press::Smaller),
+    (KeyCode::ArrowRight, Press::Larger),
+    (KeyCode::ArrowUp, Press::Put),
+    (KeyCode::ArrowDown, Press::Take),
+];
+
+/// Eingabe, Pfeile und `K`, solange jemand bezahlt. In der Pause ruhen sie: Ein Abschluss
+/// ginge nicht hinaus. Ein offenes Postfach behält seine Tasten.
+fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    (sim, post): (Res<Sim>, Res<Post>),
+    mut clock: ResMut<Clockwork>,
+    mut desk: ResMut<Desk>,
+) {
+    if window.is_some_and(|w| !w.focused)
+        || (clock.held || clock.paused || post.open)
+        || !desk.busy()
+        || autopilot::steers(&sim.0, &clock)
+    {
+        return;
+    }
+    let now = sim.0.now();
+    if keys.just_pressed(AUTOMATE) {
+        let wish = desk.automate();
+        clock.acts.extend(wish);
+        return;
+    }
+    let arrows = PRESSES.iter().filter(|(key, _)| keys.just_pressed(*key));
+    let next = keys.any_just_pressed(NEXT).then_some(Press::Next);
+    for press in arrows.map(|&(_, press)| press).chain(next) {
+        let wish = desk.press(press, now);
+        clock.acts.extend(wish);
+    }
+}
+
+/// Folgt der Simulation: neuer Kunde, Ende, und der Rest im Zeitraffer.
+pub fn follow(
+    (sim, content): (Res<Sim>, Res<Content>),
+    mut clock: ResMut<Clockwork>,
+    (mut desk, mut post, mut resting): (ResMut<Desk>, ResMut<Post>, ResMut<Resting>),
+) {
+    let sim = &sim.0;
+    let mut next = desk.clone();
+    // Ein Abschluss, den die Pause verschluckt hat, steht noch aus.
+    if clock.acts_lost
+        && let Some(serving) = &mut next.serving
+        && serving.sale.step == Step::Done
+    {
+        serving.sale.step = Step::Change;
+    }
+    next.sync(sim, &content.registry);
+    let since = |d: &Desk| d.serving.as_ref().map(|s| s.since);
+    if clock.held {
+        desk.set_if_neq(next);
+        return;
+    }
+    if since(&next).is_some() && since(&next) != since(&desk) {
+        // Jetzt gehören ihm die Tasten der Kästen.
+        if post.open {
+            post.close(sim);
+        }
+        resting.panel = None;
+    }
+    let rest = sim.player_till().and_then(|t| t.customer);
+    if let Some(rest) = rest.filter(|c| !c.active && next.rushed != Some(c.since))
+        && clock.scale == TimeScale::X1
+        && !clock.paused
+        && sim.lapse().is_none()
+        && rest.ends_at > sim.now() + SHORT_REST
+    {
+        next.rushed = Some(rest.since);
+        clock.request = Some(REST_SCALE);
+        clock
+            .acts
+            .push(Intent::SetLapse(Some(LapseGoal { until: None })));
+    }
+    desk.set_if_neq(next);
+}
+
+#[cfg(test)]
+mod tests;

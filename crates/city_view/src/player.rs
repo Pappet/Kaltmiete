@@ -52,6 +52,7 @@ use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
 use crate::lapse::Resting;
 use crate::post::Post;
+use crate::till::Desk;
 
 /// Höhe der Augen über dem Fuß (Meter).
 pub const EYE_HEIGHT: f32 = 1.65;
@@ -205,8 +206,8 @@ pub fn walk_config(x1: u32) -> WalkConfig {
 pub struct PlayerPlugin {
     /// Beginnt in First-Person.
     pub start: bool,
-    /// Fuß und Blick, siehe [`start_point`].
-    pub at: (Vec3, f32),
+    /// Fuß und Blick (Yaw, Pitch), siehe `entry::start_point`.
+    pub at: (Vec3, f32, f32),
 }
 
 impl Plugin for PlayerPlugin {
@@ -215,6 +216,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<OutgoingPose>()
             .insert_resource(Player {
                 enter: self.start,
+                pitch: self.at.2,
                 ..Player::at(self.at.0, self.at.1)
             })
             .insert_resource(PlayerBody(player_shape()))
@@ -364,17 +366,21 @@ fn grab(
 
 /// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
 /// mit der rechten Taste, die Pfeile immer. Pfeil hoch und runter gelten dem Postfach oder
-/// der Weckzeit, solange deren Kasten offen ist.
+/// der Weckzeit, solange deren Kasten offen ist, und alle vier der Kasse, solange jemand
+/// bezahlt.
 pub fn look(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
-    window: ViewWindow,
+    (window, desk): (ViewWindow, Option<Res<Desk>>),
     (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut player: ResMut<Player>,
 ) {
     let mut turn = arrow_turn(&keys, &window, time.delta_secs());
+    if desk.is_some_and(|d| d.busy()) {
+        turn = Vec2::ZERO;
+    }
     if post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some()) {
         turn.y = 0.0;
     }
@@ -547,7 +553,7 @@ pub(crate) mod tests {
             FocusPlugin,
             PlayerPlugin {
                 start,
-                at: (START_FOOT, START_YAW),
+                at: (START_FOOT, START_YAW, 0.0),
             },
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

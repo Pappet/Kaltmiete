@@ -73,7 +73,7 @@ fn startpunkt_an_jedem_ort() {
     let (content, _, _) = crate::load(&Args::default(), SimTime::ZERO).unwrap();
     assert_eq!(
         start_point(&args, &scenario, &content),
-        (HOME_FOOT, HOME_YAW)
+        (HOME_FOOT, HOME_YAW, 0.0)
     );
     let (district, plan) = content.plan().unwrap();
     let (_, furniture) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
@@ -81,6 +81,22 @@ fn startpunkt_an_jedem_ort() {
         household_units: [district.player_unit().unwrap().1.id.clone()].into(),
         ..AccessContext::default()
     };
+    let beside_furniture = |foot: bevy::math::Vec3, floor: i8, name: &str| {
+        for b in furniture.boxes.iter().filter(|b| b.floor == floor) {
+            let (min, max) = (b.min(), b.max());
+            let beside = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
+            let away = beside(foot.x, min.x, max.x).hypot(beside(foot.z, min.z, max.z));
+            assert!(away >= 0.35, "{name} an {}: {away} m", b.object);
+        }
+    };
+    for till in ["kiosk_counter_1", "kiosk_counter_2", "bakery_counter_1"] {
+        scenario.player.as_mut().unwrap().till = Some(till.into());
+        let (foot, _, pitch) = start_point(&args, &scenario, &content);
+        assert_ne!(foot, HOME_FOOT, "{till}");
+        assert!((-30.0..-10.0).contains(&pitch), "{till}: {pitch}");
+        beside_furniture(foot, 0, till);
+    }
+    scenario.player.as_mut().unwrap().till = None;
     let mut seen = 0;
     for &id in plan.place_ids().values() {
         let meta = plan.place_meta(id).unwrap();
@@ -88,7 +104,7 @@ fn startpunkt_an_jedem_ort() {
             continue;
         };
         scenario.player.as_mut().unwrap().place = Some(meta.key.clone());
-        let (foot, _) = start_point(&args, &scenario, &content);
+        let (foot, ..) = start_point(&args, &scenario, &content);
         assert_ne!(foot, HOME_FOOT, "{}: keine Tür", meta.key);
         let (x, z) = (foot.x * 2.0, foot.z * 2.0);
         let inside =
@@ -98,12 +114,7 @@ fn startpunkt_an_jedem_ort() {
             "{}: {foot}",
             meta.key
         );
-        for b in furniture.boxes.iter().filter(|b| b.floor == meta.floor) {
-            let (min, max) = (b.min(), b.max());
-            let beside = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
-            let away = beside(foot.x, min.x, max.x).hypot(beside(foot.z, min.z, max.z));
-            assert!(away >= 0.35, "{} an {}: {away} m", meta.key, b.object);
-        }
+        beside_furniture(foot, meta.floor, &meta.key);
         seen += 1;
     }
     assert!(seen > 10, "{seen}");
@@ -135,7 +146,10 @@ fn vorlagen_in_der_ansicht() {
         let slid = (player.walk.foot - foot).with_y(0.0).length();
         assert!(slid < 0.05, "{name}: {slid} m");
         let start = scenario.player.unwrap();
-        let place = start.place.unwrap_or("a_flat_2_room".into());
+        let place = match start.till {
+            Some(_) => "kiosk_shop".to_owned(),
+            None => start.place.unwrap_or("a_flat_2_room".into()),
+        };
         assert_eq!(crate::act::tests::place(&app), place, "{name}");
         assert!(sim(&app).player().is_some());
     }

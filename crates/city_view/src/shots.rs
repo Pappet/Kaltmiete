@@ -57,6 +57,9 @@
 //! Bild, solange sie bei 1× stünden (eine und anderthalb Minuten Spielzeit
 //! danach); andere Meldungen fehlen.
 //!
+//! `kasse Tag Uhrzeit TASTEN` tippt an seiner Kasse (Szenario mit `till`), sobald dort jemand
+//! bezahlt: `e` Eingabe, `<` `>` Sorte, `+` `-` Stück, etwa `ee>+e`.
+//!
 //! `warten` beginnt den Zeitraffer, bis zum Ziel oder mit `offen`, bis etwas geschieht; wer
 //! schläft, stellt damit den Wecker. Das Bild zeigt, dass er läuft, oder bis anderthalb Minuten
 //! Spielzeit nach dem Ende den Grund. Die Serie rechnet über das Ende hinweg, jedes steht im
@@ -82,6 +85,7 @@ use city_core::SimTime;
 use crate::args::parse_clock;
 use crate::camera::{CamPoint, CamSpec, parse_cam_spec};
 use crate::daylight::LightMode;
+use crate::till_flow::Press;
 
 /// Stockwerk-Schnitt einer Aufnahme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +109,7 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `ruhe` oder `warten`.
+/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `ruhe`, `warten` oder `kasse`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -133,6 +137,8 @@ pub enum ActSpec {
     Rest,
     /// Beginnt den Zeitraffer, mit Ziel oder ohne.
     Lapse(Option<SimTime>),
+    /// Tippt an der Kasse.
+    Till(Vec<Press>),
 }
 
 /// Bild oder Handlung, solange die Zeilen noch in einer Liste stehen.
@@ -201,6 +207,19 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             Ok((parse_time(day, clock)?, ActSpec::Post(*way == "auf")))
         }
         ["postfach", ..] => Err("erwartet `postfach Tag Uhrzeit auf|zu`".into()),
+        ["kasse", day, clock, typed] => {
+            let press = |key| match key {
+                'e' => Ok(Press::Next),
+                '<' => Ok(Press::Smaller),
+                '>' => Ok(Press::Larger),
+                '+' => Ok(Press::Put),
+                '-' => Ok(Press::Take),
+                _ => Err(format!("Taste e, <, >, + oder - erwartet, nicht `{key}`")),
+            };
+            let typed = typed.chars().map(press).collect::<Result<_, _>>()?;
+            Ok((parse_time(day, clock)?, ActSpec::Till(typed)))
+        }
+        ["kasse", ..] => Err("erwartet `kasse Tag Uhrzeit TASTEN`".into()),
         ["ruhe", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Rest)),
         ["ruhe", ..] => Err("erwartet `ruhe Tag Uhrzeit`".into()),
         ["warten", day, clock, "offen"] => Ok((parse_time(day, clock)?, ActSpec::Lapse(None))),
@@ -294,7 +313,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
         }
         if matches!(
             cols[0],
-            "wahl" | "abbruch" | "melden" | "postfach" | "ruhe" | "warten"
+            "wahl" | "abbruch" | "melden" | "postfach" | "ruhe" | "warten" | "kasse"
         ) {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
@@ -517,6 +536,24 @@ warten 2 07:01 offen
     }
 
     #[test]
+    fn tippen_an_der_kasse() {
+        let text = "spieler\nkasse 1 08:00 e<>+-\n1 08:05 uebersicht alle a.png\n";
+        let series = parse(text, Path::new("")).unwrap();
+        let typed = vec![
+            Press::Next,
+            Press::Smaller,
+            Press::Larger,
+            Press::Put,
+            Press::Take,
+        ];
+        let act = &series.shots[0].acts[0];
+        assert_eq!(
+            (act.at, &act.what),
+            (SimTime::at(0, 8, 0), &ActSpec::Till(typed))
+        );
+    }
+
+    #[test]
     fn handlungen_mit_fehlern() {
         let shot = "1 08:00 uebersicht alle z.png";
         let bad = [
@@ -560,6 +597,12 @@ warten 2 07:01 offen
                 "warten 1 07:00 offen",
                 "Zeile 1: `warten` braucht vorher `spieler`",
             ),
+            (
+                "kasse 1 07:00 e",
+                "Zeile 1: `kasse` braucht vorher `spieler`",
+            ),
+            ("spieler\nkasse 1 07:00", "Zeile 2: erwartet `kasse"),
+            ("spieler\nkasse 1 07:00 ex", "Zeile 2: Taste e, <, >"),
             ("spieler\nruhe 1 07:00 auf", "Zeile 2: erwartet `ruhe"),
             ("spieler\nwarten 1 07:00", "Zeile 2: erwartet `warten"),
             ("spieler\nwarten 1 07:00 08:00", "Zeile 2: erwartet `warten"),
@@ -598,7 +641,7 @@ warten 2 07:01 offen
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese vier haben einen Spieler. Die
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese fünf haben einen Spieler. Die
     /// Szenarien daneben sind gültig und beginnen mit ihm, eines mit einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
@@ -613,7 +656,8 @@ warten 2 07:01 offen
             }
         }
         players.sort();
-        assert_eq!(players, ["anzeige", "autopilot", "spieler", "zeitraffer"]);
+        let want = ["anzeige", "autopilot", "kasse", "spieler", "zeitraffer"];
+        assert_eq!(players, want);
         for (name, broken) in [("anzeige", vec!["radiator"]), ("zeitraffer", vec![])] {
             let args = Args {
                 scenario: Some(dir.join(format!("{name}.ron"))),
