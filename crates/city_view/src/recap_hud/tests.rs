@@ -91,4 +91,7 @@ fn seite_zeigt_den_rueckblick() {
     tap(&mut app, KeyCode::KeyP);
     tap(&mut app, KeyCode::KeyU);
     assert_eq!(hint(&mut app), "B Rückblick · U von selbst: aus");
+    app.world_mut().resource_mut::<Clockwork>().held = true;
+    app.update();
+    assert!(hint(&mut app).is_empty(), "Aufnahme");
 }

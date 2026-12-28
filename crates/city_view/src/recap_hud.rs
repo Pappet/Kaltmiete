@@ -167,9 +167,14 @@ fn show_page(
     }
 }
 
-/// Neben der Überschrift des Postfachs.
-fn show_keys(review: Res<Review>, sim: Res<Sim>, mut lines: Query<&mut Text, With<RecapKeys>>) {
-    let now = post_keys(recap::data(&sim.0).is_some(), review.auto);
+/// Neben der Überschrift des Postfachs. In Aufnahmen nicht: Dort gibt es keine Tasten, und
+/// bestehende Serien bleiben, wie sie sind.
+fn show_keys(
+    (review, sim, clock): (Res<Review>, Res<Sim>, Res<Clockwork>),
+    mut lines: Query<&mut Text, With<RecapKeys>>,
+) {
+    let any = !clock.held && recap::data(&sim.0).is_some();
+    let now = post_keys(any, review.auto);
     for mut text in &mut lines {
         set_text(&mut text, now.to_owned());
     }

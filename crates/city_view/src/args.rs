@@ -628,6 +628,20 @@ mod tests {
         }
     }
 
+    /// Der Rückblick kommt von selbst, außer mit `--ohne-rueckblick`; sonst ändert das nichts.
+    #[test]
+    fn ohne_rueckblick() {
+        let (with, without) = (p(&[]).unwrap(), p(&["--ohne-rueckblick"]).unwrap());
+        assert!(with.recap && !without.recap);
+        assert_eq!(
+            without,
+            Args {
+                recap: false,
+                ..with
+            }
+        );
+    }
+
     /// Ohne Optionen beginnt das Spiel; Zeitangaben ändern nur die Zeit.
     #[test]
     fn spiel_beginnt_zu_fuss() {

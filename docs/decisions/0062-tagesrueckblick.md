@@ -1,6 +1,6 @@
 # 0062 – Tagesrückblick nach dem Schlafen
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, elf Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-28
 - **Phase:** 4 (M4, Aufgabe 4.12, Issue #174)
 - **Bezug:** 0019 (Geld), 0031 (Miete), 0050 (Spieler), 0051 (Speicherstand), 0057 (Postfach),
@@ -48,9 +48,10 @@ privat: An `post` vorbei bucht niemand.
   verdrängt (Obergrenze 50), zählt der Rückblick sie als weitere.
 - **Hash:** Der Zustand lässt sich aus dem übrigen nicht ableiten, denn das Protokoll ist nicht gespeichert.
   Er steht deshalb im Hash. Ohne Spieler gibt es ihn nicht, alle Hashes ohne Spieler bleiben
-  bitgleich; die mit Spieler ändern sich.
+  bitgleich; die mit Spieler ändern sich, auch der in Notiz 0057 genannte.
 - **Speicherstand:** ein neues Feld im Kontenbuch, das ohne Spieler fehlt. Ein Stand von vorher
-  beginnt den Zeitraum beim Laden, mit Kontostand und Postfach von da.
+  beginnt den Zeitraum beim Laden, mit Kontostand und Postfach von da. Der neue Wert in `balance.ron`
+  ändert die Prüfsumme des Contents, deshalb laden solche Stände mit dem üblichen Hinweis (Notiz 0051).
 
 ### Seite
 
@@ -68,7 +69,7 @@ jede Taste oder ein Klick schließt.
   an. `--ohne-rueckblick` beginnt mit ausgeschaltetem. Beide Tasten stehen im Postfach, sobald es einen
   Rückblick gibt; die übrige Anzeige bleibt, wie sie ist.
 - Im Autopilot und im Beobachter kommt die Seite nicht von selbst, in Aufnahmen nur über die Zeile
-  `rueckblick … auf`. Läufe ohne Spieler haben das Plugin nicht.
+  `rueckblick … auf`; auch die Tasten im Postfach fehlen dort. Läufe ohne Spieler haben das Plugin nicht.
 - Öffnen und Schließen sind reine Ansicht ohne Intent. Eine Aufzeichnung spielt bitgleich nach.
 
 „Nächste Schicht“ gibt es erst mit #168. Der Ausblick ist eine Liste von Zeilen, sie kommt als eine
@@ -108,7 +109,8 @@ dazu.
 
 1. **Vier Spielstunden als Grenze.** Empfehlung: so lassen, ein Nickerchen soll nicht unterbrechen.
 2. **Eine ganze Seite statt eines Kastens.** Empfehlung: so lassen, die übrige Anzeige war dir schon zu voll.
-3. **0,6 Sekunden Sperre nach dem Öffnen.** Empfehlung: am Laptop ausprobieren.
+3. **0,6 Sekunden Sperre nach dem Öffnen, danach schließt jede Taste und auch ein Klick.** Empfehlung: am
+   Laptop ausprobieren.
 4. **`B` und `U` im Postfach.** Empfehlung: so lassen, beide Tasten waren frei.
 5. **Abschalten gilt bis zum Beenden,** dauerhaft nur mit `--ohne-rueckblick`, weil die Ansicht noch keine
    Einstellungen speichert. Empfehlung: so lassen, bis es Einstellungen gibt.
@@ -119,3 +121,6 @@ dazu.
 8. **Miete und Sozialleistung stehen zweimal da,** als Betrag und als Nachricht unter „Was war“. Empfehlung:
    ansehen; die Nachrichten zum Geld lassen sich leicht weglassen.
 9. **Nur der letzte Rückblick lässt sich nachlesen.** Empfehlung: so lassen.
+10. **Aufstehen mit `F` nach vier Stunden zählt als Aufwachen.** Empfehlung: so lassen.
+11. **Wer am Zahltag genau um 08:00 aufwacht, sieht Miete und Sozialleistung erst im nächsten
+    Rückblick.** Empfehlung: so lassen, das Postfach zeigt beide sofort.
