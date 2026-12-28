@@ -39,7 +39,7 @@ fn seiten() {
     let change = page(&desk).unwrap();
     assert_eq!(
         change.sums,
-        "Summe 3,00 €\nBekommen 5,00 €\nWechselgeld 1,00 €"
+        "Summe 3,00 €\nBekommen 5,00 €\nHingelegt 1,00 €"
     );
     assert_eq!(change.pieces, "ct 1 2 5 10 20 50   € [1 €] 2 5 10 20 50");
     press(&mut desk, Press::Smaller, 1);

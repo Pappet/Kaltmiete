@@ -72,7 +72,7 @@ fn shift(hours: u64, ticks: u64) -> Shift {
                 shift.served.push((event.at, goods));
             }
         }
-        if now.ticks() % 3_600 == 0 {
+        if now.ticks().is_multiple_of(3_600) {
             let hash = shift.sim.state_hash();
             shift.lines.push((now, ReplayEntry::Hash(hash)));
         }

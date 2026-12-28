@@ -1086,7 +1086,7 @@ postfach 1 00:00:10 auf
         assert!(page(2).pieces.contains("[10 €]"));
         assert_eq!(
             page(2).sums,
-            "Summe 25,00 €\nBekommen 40,00 €\nWechselgeld 15,00 €"
+            "Summe 25,00 €\nBekommen 40,00 €\nHingelegt 15,00 €"
         );
         assert!(
             page(3)

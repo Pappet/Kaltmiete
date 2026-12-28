@@ -118,7 +118,7 @@ pub fn page(desk: &Desk) -> Option<Page> {
             pieces: pieces(sale),
             ..page(
                 format!(
-                    "Summe {}\nBekommen {}\nWechselgeld {}",
+                    "Summe {}\nBekommen {}\nHingelegt {}",
                     sale.total,
                     sale.given,
                     sale.laid()
