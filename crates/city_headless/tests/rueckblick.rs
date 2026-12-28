@@ -11,6 +11,7 @@ use city_headless::{RunConfig, build_world};
 use city_sim::SimWorld;
 use city_sim::economy::{AccountId, Booking, Party};
 use city_sim::player::{ClosedPeriod, RecapKind, RecapSums};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -32,6 +33,8 @@ fn world(path: &str, seed: u64) -> (SimWorld, Registry) {
 struct Run {
     closed: Vec<ClosedPeriod>,
     booked: Vec<Booking>,
+    /// Tick jeder Nachricht, die das Postfach je hatte.
+    messages: BTreeMap<u64, SimTime>,
     hash: u64,
     start: (SimTime, Money),
     account: AccountId,
@@ -44,6 +47,7 @@ fn run(path: &str, seed: u64, days: u64, jump: bool, reload: bool) -> Run {
     let own = Party::Account(account.clone());
     sim.drain_bookings();
     let (mut closed, mut booked) = (Vec::<ClosedPeriod>::new(), Vec::new());
+    let mut messages = BTreeMap::new();
     let end = start.0 + days * SimTime::TICKS_PER_DAY;
     while sim.now() < end {
         sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, jump);
@@ -52,7 +56,9 @@ fn run(path: &str, seed: u64, days: u64, jump: bool, reload: bool) -> Run {
             new.into_iter()
                 .filter(|b| b.result.is_ok() && (b.from == own || b.to == own)),
         );
-        // Zwei in einer Stunde gibt es nicht: Dazwischen lägen vier Stunden Schlaf.
+        messages.extend(sim.player_messages().map(|m| (m.id, m.at)));
+        // Zwei in einer Stunde gäbe es nur, wenn er kurz vor der Räumung aufwacht. Fehlte
+        // hier einer, bräche in `check` die Kette der Zeiträume.
         let last = sim.player_recap().unwrap().last.as_ref();
         if last != closed.last() {
             closed.extend(last.cloned());
@@ -74,6 +80,7 @@ fn run(path: &str, seed: u64, days: u64, jump: bool, reload: bool) -> Run {
     Run {
         closed,
         booked,
+        messages,
         hash: sim.state_hash(),
         start,
         account,
@@ -95,16 +102,23 @@ fn check(run: &Run) -> [RecapSums; 2] {
     }
     for c in &run.closed {
         assert_eq!(c.period.opening + c.period.change(), c.closing);
-        // Buchungen im Tick der Grenze stehen auf einer der beiden Seiten.
-        let within = |b: &&Booking| c.period.since < b.at && b.at < c.until;
-        let inner = |incoming: bool| -> Money {
-            let all = run.booked.iter().filter(within);
-            all.filter(|b| (b.to == own) == incoming)
-                .map(|b| b.amount)
-                .sum()
-        };
-        assert!(inner(true) <= c.period.income.values().sum());
-        assert!(inner(false) <= c.period.expenses.values().sum());
+        // Was im Tick des Aufwachens gebucht wird, steht noch darin.
+        let from = c.period.since;
+        let within =
+            |at: SimTime| (from < at || (from == run.start.0 && from == at)) && at <= c.until;
+        let mut inner = [RecapSums::new(), RecapSums::new()];
+        for b in run.booked.iter().filter(|b| within(b.at)) {
+            let side = usize::from(b.from == own);
+            *inner[side].entry(RecapKind::of(&b.purpose)).or_default() += b.amount;
+        }
+        assert_eq!(
+            [&c.period.income, &c.period.expenses],
+            [&inner[0], &inner[1]]
+        );
+        let ids = c.period.first_message..c.end_message;
+        for (id, &at) in &run.messages {
+            assert_eq!(ids.contains(id), within(at), "Nachricht {id} von {at}");
+        }
         for (total, part) in sums.iter_mut().zip([&c.period.income, &c.period.expenses]) {
             for (kind, sum) in part {
                 *total.entry(*kind).or_default() += *sum;

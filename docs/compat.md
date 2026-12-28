@@ -469,10 +469,12 @@ aufwacht, sieht eine Seite mit Kontostand, Einnahmen und Ausgaben seit dem letzt
 den Nachrichten aus dieser Zeit und der nächsten Miete.
 
 - Die Zeit steht. Nach 0,6 Sekunden schließt jede neu gedrückte Taste oder ein Klick und tut sonst
-  nichts; Alt, Super und Druck schließen nicht.
+  nichts; Umschalt, Alt, Super und Druck schließen nicht, auch nicht Alt+Tab. Einblendungen warten so lange.
 - Im Postfach (`P`) zeigt `B` den letzten noch einmal, `U` schaltet aus und an, ob er von selbst
   kommt. `--ohne-rueckblick` beginnt mit ausgeschaltetem.
-- Im Autopilot und im Beobachter kommt er nicht von selbst. Nach einer Räumung kommt ein letzter.
+- Im Autopilot und im Beobachter kommt er nicht von selbst. Nach einer Räumung kommt ein letzter,
+  zu Fuß auch aus dem Autopilot (vorläufig, Frage an Peter).
+- Der Kontostand gilt um die genannte Uhrzeit. Beim Nachlesen steht am Ausblick, von wann er ist.
 
 ```bash
 # Kurz vor Zahltag und Miete einziehen, gleich ins Bett (E, E), nach vier Stunden F oder ausschlafen:

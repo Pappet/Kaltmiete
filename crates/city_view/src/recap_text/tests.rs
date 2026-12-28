@@ -98,7 +98,7 @@ fn tag_mit_miete() {
     ];
     let page = page(&data(&closed, &messages), &registry());
     assert_eq!(page.span, "Tag 8, Mo 07:05 bis Tag 9, Di 07:00");
-    assert_eq!(page.balance, "Kontostand 233,25 €");
+    assert_eq!(page.balance, "Kontostand um 07:00: 233,25 €");
     assert_eq!(page.change, "−16,75 € in dieser Zeit");
     assert_eq!(
         texts(&page.money),
@@ -130,11 +130,25 @@ fn ruhiger_tag() {
     let closed = closed(&[], &[], (4, 4));
     let old = [message(3, 8, defect(1))];
     let page = page(&data(&closed, &old), &registry());
-    assert_eq!(page.balance, "Kontostand 250,00 €");
+    assert_eq!(page.balance, "Kontostand um 07:00: 250,00 €");
     assert_eq!(page.change, "so viel wie beim letzten Mal");
     assert_eq!(texts(&page.money), ["Kein Geld bekommen, keins ausgegeben"]);
     assert_eq!(texts(&page.events), [NO_EVENTS]);
     assert_eq!(page.outlook.len(), 1);
+}
+
+/// Beim Nachlesen stehen beide Zeiten da: Zwischen Aufwachen und Lesen kam die Miete.
+#[test]
+fn nachlesen() {
+    let closed = closed(&[], &[], (0, 0));
+    let mut data = data(&closed, &[]);
+    assert_eq!(page(&data, &registry()).outlook_title, "Was kommt");
+    data.now = MORNING + (SimTime::TICKS_PER_MINUTE - 1);
+    assert_eq!(page(&data, &registry()).outlook_title, "Was kommt");
+    data.now = MORNING + SimTime::TICKS_PER_HOUR;
+    let page = page(&data, &registry());
+    assert_eq!(page.balance, "Kontostand um 07:00: 250,00 €");
+    assert_eq!(page.outlook_title, "Was kommt, Stand Di 08:00");
 }
 
 /// Rückstand und Auszug stehen im Ausblick, nach der Räumung gibt es keinen Vertrag.
@@ -224,7 +238,7 @@ fn jede_art_und_ihre_breite() {
         let total: i64 = page.money.iter().map(cents).sum();
         assert_eq!(Money(total), closed.period.change());
         let lines = page.money.iter().chain(&page.events).chain(&page.outlook);
-        let single = [&page.span, &page.balance, &page.change];
+        let single = [&page.span, &page.balance, &page.change, &page.outlook_title];
         for text in lines.map(|l| &l.text).chain(single) {
             assert!(text.chars().count() <= RECAP_CHARS, "{text}");
             assert_plain(text);

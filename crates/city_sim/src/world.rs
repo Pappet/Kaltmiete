@@ -283,8 +283,15 @@ impl SimWorld {
                 .in_set(SimSet::Periodic),
         );
 
-        // Sieht zuletzt alles, was der Tick gebracht hat (Notiz 0059).
-        schedule.add_systems(crate::player::lapse::watch.in_set(SimSet::Events));
+        // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062).
+        schedule.add_systems(
+            (
+                crate::player::recap::close_due.run_if(crate::player::recap::is_due),
+                crate::player::lapse::watch,
+            )
+                .chain()
+                .in_set(SimSet::Events),
+        );
 
         let start_needs = registry
             .needs

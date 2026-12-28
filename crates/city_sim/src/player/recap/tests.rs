@@ -95,15 +95,17 @@ fn nur_schlaf_zaehlt() {
     active.interaction_id = "faucet.drink".into();
     let now = SimTime(6 * HOUR);
     interaction_ended(sim.world_mut(), player, &active, now);
-    assert_eq!(last(&sim), None);
+    assert!(!recap(&sim).due);
     active.interaction_id = "bed.sleep".into();
     // Der Schlaf eines anderen auch nicht.
     let agents = &sim.world().resource::<crate::scheduler::AgentIndex>().0;
     let other = *agents.values().find(|&&e| e != player).unwrap();
     interaction_ended(sim.world_mut(), other, &active, now);
-    assert_eq!(last(&sim), None);
+    assert!(!recap(&sim).due);
     interaction_ended(sim.world_mut(), player, &active, now);
-    assert!(last(&sim).is_some());
+    assert!(recap(&sim).due && last(&sim).is_none());
+    sim.step();
+    assert!(!recap(&sim).due && last(&sim).is_some());
 }
 
 /// Hält der Zeitraffer, etwa bei einem roten Bedürfnis, schläft er weiter. Der Rückblick
@@ -121,33 +123,41 @@ fn halt_ist_kein_aufwachen() {
     assert_eq!(last(&sim).unwrap().until, SimTime(7 * HOUR));
 }
 
-/// Wacht er im Tick des Zahltags auf, gehören Miete und Sozialleistung zum nächsten
-/// Rückblick, samt ihren Nachrichten.
+/// Wacht er im Tick des Zahltags auf, stehen Miete und Sozialleistung schon darin, samt
+/// ihren Nachrichten; der nächste Zeitraum beginnt leer.
 #[test]
-fn aufwachen_vor_dem_geld_desselben_ticks() {
+fn aufwachen_am_zahltag() {
     let (mut sim, player) = sated();
     sim.run_until(SimTime::at(7, 1, 0), true);
     set_needs(&mut sim, player, &[]);
     let payday = SimTime::at(7, 8, 0);
     sleep(&mut sim, Some(payday));
-    sim.run_until(payday + 1, true);
+    sim.run_until(payday, true);
+    assert_eq!(last(&sim), None);
+    sim.step();
     let recap = recap(&sim);
     let last = recap.last.as_ref().unwrap();
     assert_eq!(last.until, payday);
-    assert_eq!(last.period.change(), Money::ZERO);
-    assert_eq!(recap.open.first_message, last.end_message);
-    let (income, expenses) = (&recap.open.income, &recap.open.expenses);
-    assert!(expenses.contains_key(&RecapKind::Rent), "{expenses:?}");
-    assert_eq!(expenses.len(), 1);
+    let (income, expenses) = (&last.period.income, &last.period.expenses);
+    assert!(expenses.keys().eq(&[RecapKind::Rent]), "{expenses:?}");
     assert!(income.keys().eq(&[RecapKind::SocialBenefit]), "{income:?}");
-    let new = sim.player_messages().filter(|m| m.id >= last.end_message);
-    assert_eq!(new.count(), 2);
+    assert_eq!(sim.ledger().balance(&account(&sim)), Some(last.closing));
+    let open = RecapPeriod::new(payday, last.closing, last.end_message);
+    assert_eq!((&recap.open, recap.due), (&open, false));
+    let end = sim.player_messages().next_back().unwrap().id + 1;
+    assert_eq!(last.end_message, end);
+    assert!(end - last.period.first_message >= 2);
 }
 
-/// Räumung im Schlaf: Der letzte Zeitraum endet nach Kaution und Wegzug, mit der
-/// Nachricht, und nur einmal.
+/// Räumung im Schlaf oder im Tick des Weckers: Der letzte Zeitraum endet nach Kaution und
+/// Wegzug, mit der Nachricht, und nur einmal.
 #[test]
 fn raeumung_im_schlaf() {
+    raeumung(None);
+    raeumung(Some(SimTime::at(28, 8, 0)));
+}
+
+fn raeumung(alarm: Option<SimTime>) {
     let mut reg = registry();
     let mut def = reg.district("mini").unwrap().clone();
     def.id = "teuer".into();
@@ -171,6 +181,14 @@ fn raeumung_im_schlaf() {
         interaction: "bed.sleep".into(),
     };
     sim.push_intent(sim.now(), choose).unwrap();
+    if alarm.is_some() {
+        let goal = Some(LapseGoal { until: alarm });
+        sim.push_intent(sim.now(), Intent::SetLapse(goal)).unwrap();
+        sim.step();
+        let entity = sim.world().resource::<super::super::Player>().entity;
+        let active = sim.world().get::<ActiveInteraction>(entity).unwrap();
+        assert_eq!(Some(active.ends_at), alarm);
+    }
     sim.run_until(eviction, true);
     assert!(sim.player_task().is_some() && last(&sim).is_none());
     sim.step();
@@ -254,7 +272,11 @@ fn jedes_feld_im_hash() {
         Box::new(move |r| r.open.expenses = sums(1)),
         Box::new(|r| r.open.first_message = 9),
         Box::new(|r| r.last = None),
+        Box::new(|r| r.last.as_mut().unwrap().period.since = SimTime(9)),
         Box::new(|r| r.last.as_mut().unwrap().period.opening = Money(9)),
+        Box::new(move |r| r.last.as_mut().unwrap().period.income = sums(1)),
+        Box::new(move |r| r.last.as_mut().unwrap().period.expenses = sums(1)),
+        Box::new(|r| r.last.as_mut().unwrap().period.first_message = 9),
         Box::new(|r| r.last.as_mut().unwrap().until = SimTime(9)),
         Box::new(|r| r.last.as_mut().unwrap().closing = Money(9)),
         Box::new(|r| r.last.as_mut().unwrap().end_message = 9),
@@ -266,5 +288,35 @@ fn jedes_feld_im_hash() {
         sim.world_mut().resource_mut::<Ledger>().recap = Some(recap);
         sim.state_hash()
     });
-    assert_eq!(hashes.collect::<BTreeSet<_>>().len(), count);
+    let mut hashes: BTreeSet<u64> = hashes.collect();
+    assert_eq!(hashes.len(), count);
+    sim.world_mut().resource_mut::<Ledger>().recap = None;
+    assert!(hashes.insert(sim.state_hash()), "ohne Rückblick");
+    // Ohne ihn kommt nichts in den Hash, nicht einmal eine Null: Das leere Kontenbuch hat
+    // nur seine drei Längen.
+    let (mut empty, mut want) = (StateHasher::default(), StateHasher::default());
+    Ledger::default().hash_into(&mut empty);
+    for _ in 0..3 {
+        want.write_u64(0);
+    }
+    assert_eq!(empty.finish(), want.finish());
+}
+
+/// Bricht das Laden den Schlaf ab, weil sich das Bett geändert hat, ist auch das ein
+/// Aufwachen, und es wartet nicht auf den nächsten Tick.
+#[test]
+fn abbruch_beim_laden() {
+    let (mut sim, _) = sated();
+    sleep(&mut sim, None);
+    let now = SimTime(5 * HOUR);
+    sim.run_until(now, true);
+    let mut reg = registry();
+    let mut bed = reg.interactions["bed.sleep"].clone();
+    bed.effects.clear();
+    reg.interactions.insert(bed.id.clone(), bed);
+    let (loaded, report) = SimWorld::restore(sim.snapshot(), &reg, None).unwrap();
+    assert_eq!(loaded.player_task(), None, "{report:?}");
+    let recap = recap(&loaded);
+    assert_eq!(recap.last.as_ref().unwrap().until, now);
+    assert!(!recap.due);
 }

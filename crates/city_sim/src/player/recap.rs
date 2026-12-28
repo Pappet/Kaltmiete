@@ -2,7 +2,9 @@
 //! Kasse kam und hinausging, nach Art, und welche Nachrichten in die Zeit fallen.
 //!
 //! Ein Zeitraum beginnt mit dem Einzug und endet jedes Mal, wenn der Spieler nach langem
-//! Schlaf aufwacht; der letzte endet mit seinem Auszug. Der Zustand steht im [`Ledger`],
+//! Schlaf aufwacht; der letzte endet mit seinem Auszug. Er schließt am Ende des Ticks
+//! ([`close_due`]) und enthält alles, was darin noch gebucht wurde: Wer am Zahltag um
+//! 08:00 aufwacht, sieht die Miete. Der Zustand steht im [`Ledger`],
 //! weil dort jede Buchung ankommt: Der Ringpuffer `Bookings` verdrängt und fehlt im
 //! Speicherstand. Ohne Spieler gibt es ihn nicht.
 
@@ -10,7 +12,7 @@ use super::{household_of_player, is_player, mailbox::Mailbox};
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Ledger, Party};
 use crate::objects::{ActiveInteraction, ObjectCatalog};
-use crate::world::SimWorld;
+use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{HouseholdId, Money, SimTime};
@@ -68,7 +70,7 @@ impl RecapKind {
 /// Beträge je Art, alle positiv.
 pub type RecapSums = BTreeMap<RecapKind, Money>;
 
-/// Ein Zeitraum ab `since`.
+/// Ein Zeitraum nach dem Tick `since`; der erste beginnt mit ihm.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecapPeriod {
@@ -131,6 +133,10 @@ pub struct Recap {
     pub household: HouseholdId,
     pub open: RecapPeriod,
     pub last: Option<ClosedPeriod>,
+    /// In diesem Tick aufgewacht: [`close_due`] schließt gleich. Zwischen zwei Ticks nie
+    /// gesetzt, deshalb weder im Stand noch im Hash.
+    #[serde(skip)]
+    due: bool,
 }
 
 impl Recap {
@@ -197,12 +203,13 @@ pub(crate) fn begin(world: &mut World, now: SimTime) {
             household,
             open: RecapPeriod::new(now, balance, first_message),
             last: None,
+            due: false,
         });
     }
 }
 
 /// Die Interaktion `active` von `entity` ist zu Ende, regulär oder abgebrochen. War es
-/// langer Schlaf des Spielers, schließt der Zeitraum. Dass der Zeitraffer hält, genügt
+/// langer Schlaf des Spielers, schließt der Zeitraum am Ende des Ticks. Dass der Zeitraffer hält, genügt
 /// nicht: Dabei schläft er weiter.
 pub(crate) fn interaction_ended(
     world: &mut World,
@@ -220,6 +227,24 @@ pub(crate) fn interaction_ended(
         && slept >= world.resource::<RecapRules>().min_sleep
         && let Some(household) = household_of_player(world)
     {
+        let recap = world.resource_mut::<Ledger>().into_inner().recap.as_mut();
+        if let Some(recap) = recap.filter(|r| r.household == household) {
+            recap.due = true;
+        }
+    }
+}
+
+/// Wartet ein Zeitraum auf [`close_due`]?
+pub(crate) fn is_due(ledger: Res<Ledger>) -> bool {
+    ledger.recap.as_ref().is_some_and(|r| r.due)
+}
+
+/// Letztes System des Ticks, nach Zahltag und Miete: schließt, wenn er darin aufgewacht ist.
+/// Kam die Räumung dazwischen, hat [`close`] schon alles in einem Zeitraum.
+pub(crate) fn close_due(world: &mut World) {
+    let recap = world.resource::<Ledger>().recap.as_ref();
+    if let Some(household) = recap.filter(|r| r.due).map(|r| r.household) {
+        let now = world.resource::<Clock>().now;
         close(world, household, now);
     }
 }
@@ -234,6 +259,7 @@ pub(crate) fn close(world: &mut World, household: HouseholdId, now: SimTime) {
     let (Some(recap), Some(closing)) = (recap, closing) else {
         return;
     };
+    recap.due = false;
     let next = RecapPeriod::new(now, closing, end_message);
     let period = std::mem::replace(&mut recap.open, next);
     debug_assert_eq!(

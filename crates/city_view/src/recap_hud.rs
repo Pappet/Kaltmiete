@@ -38,6 +38,7 @@ enum Single {
     Span,
     Balance,
     Change,
+    OutlookTitle,
     Close,
 }
 
@@ -111,13 +112,16 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
                     money.spawn((Single::Change, text("", TEXT_SIZE, FREE)));
                 });
                 for (section, heading, lines) in [
-                    (Section::Money, None, MONEY_LINES),
-                    (Section::Events, Some(recap_text::EVENTS), EVENT_LINES),
-                    (Section::Outlook, Some(recap_text::OUTLOOK), OUTLOOK_LINES),
+                    (Section::Money, "", MONEY_LINES),
+                    (Section::Events, recap_text::EVENTS, EVENT_LINES),
+                    (Section::Outlook, recap_text::OUTLOOK, OUTLOOK_LINES),
                 ] {
                     page.spawn(column(0.0)).with_children(|part| {
-                        if let Some(heading) = heading {
-                            part.spawn(text(heading, TEXT_SIZE, BLOCKED));
+                        let title = text(heading, TEXT_SIZE, BLOCKED);
+                        match section {
+                            Section::Money => {}
+                            Section::Events => _ = part.spawn(title),
+                            Section::Outlook => _ = part.spawn((Single::OutlookTitle, title)),
                         }
                         for i in 0..lines {
                             part.spawn((RecapLine(section, i), text("", TEXT_SIZE, FREE)));
@@ -151,6 +155,7 @@ fn show_page(
             Single::Span => page.span.clone(),
             Single::Balance => page.balance.clone(),
             Single::Change => page.change.clone(),
+            Single::OutlookTitle => page.outlook_title.clone(),
             // Erst, wenn es stimmt. Eine Aufnahme zeigt sie immer.
             Single::Close if review.unlocked() || clock.held => recap_text::CLOSE.to_owned(),
             Single::Close => String::new(),

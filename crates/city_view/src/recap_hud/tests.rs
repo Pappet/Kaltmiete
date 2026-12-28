@@ -68,7 +68,10 @@ fn seite_zeigt_den_rueckblick() {
     assert_eq!(hint(&mut app), "B Rückblick · U von selbst: an");
     assert!(app.world().resource::<Review>().open);
     assert!(visible(&mut app));
-    assert_eq!(single(&mut app, Single::Balance), "Kontostand 250,00 €");
+    assert_eq!(
+        single(&mut app, Single::Balance),
+        "Kontostand um 05:00: 250,00 €"
+    );
     assert_eq!(single(&mut app, Single::Close), "");
     let mut found = app.world_mut().query::<(&RecapLine, &Text, &Node)>();
     let shown = found.iter(app.world());

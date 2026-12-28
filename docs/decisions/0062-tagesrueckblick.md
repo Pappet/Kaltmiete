@@ -28,8 +28,10 @@ Schlaf aufwacht. Im selben Tick beginnt der nächste.
   weiter, und es gibt keinen Rückblick. Im Autopilot gilt dasselbe.
 - **Kürzerer Schlaf** schließt nichts ab, die Summen laufen weiter. Die Grenze steht in
   `balance.ron` (`player.recap_sleep_minutes`).
-- **Gleicher Tick:** Das Aufwachen kommt vor den Buchungen des Takts. Wer am Zahltag genau um 08:00
-  aufwacht, sieht Miete und Sozialleistung im nächsten Rückblick.
+- **Gleicher Tick:** Der Zeitraum schließt erst am Ende des Ticks, nach Zahltag und Miete
+  (`recap::close_due`). Wer am Zahltag genau um 08:00 aufwacht, sieht beide schon darin. Kommt im selben
+  Tick die Räumung, entsteht ein Zeitraum, nicht zwei. Die Markierung dafür gilt nur innerhalb des Ticks
+  und steht weder im Hash noch im Speicherstand.
 - **Auszug:** Der Abbruch des Schlafs durch die Räumung schließt nicht. Der letzte Zeitraum endet erst
   nach Kaution und „Wegzug“, sonst fehlten beide.
 
@@ -56,19 +58,23 @@ privat: An `post` vorbei bucht niemand.
 ### Seite
 
 Beim Aufwachen kommt eine ganze Seite: Kontostand und Änderung, Geld nach Art, was war, was kommt
-(nächste Miete, Rückstand, Auszug). Sie deckt das Bild, damit nichts daneben ablenkt. Die Zeit steht,
+(nächste Miete, Rückstand, Auszug). Beim Kontostand steht die Uhrzeit des Aufwachens. Der Ausblick gilt
+beim Lesen; wer später nachliest, sieht dort „Was kommt, Stand Mo 08:05“. Sie deckt das Bild, damit nichts daneben ablenkt. Die Zeit steht,
 jede Taste oder ein Klick schließt.
 
 - Die Tasten leert ein System direkt nach Bevys Eingabe (`recap::guard`), solange sie offen ist. Kein anderes
   System sieht die Taste, die schließt. Danach gilt eine gehaltene Taste weiter als gehalten,
-  aber nicht als neu gedrückt.
+  aber nicht als neu gedrückt, auch wenn bei Rucklern Wiederholung und Loslassen zusammen ankommen.
 - Was beim Öffnen schon gehalten ist, schließt nicht, auch nicht über die Tastenwiederholung.
   Dazu zählt die ersten 0,6 Echtsekunden keine Taste; erst dann steht „Weiter mit jeder Taste“ da.
-  Alt, Super und Druck schließen nie: Mit ihnen wechselt man das Fenster oder macht ein Bild.
+  Umschalt, Alt, Super und Druck schließen nie, und solange Alt oder Super gehalten ist, auch keine
+  andere Taste: Damit wechselt man das Fenster oder macht ein Bild.
+- Einblendungen und Hinweise laufen dahinter nicht ab.
 - Bei offenem Postfach (`P`) öffnet `B` den letzten Rückblick wieder, `U` schaltet das Öffnen von selbst aus und
   an. `--ohne-rueckblick` beginnt mit ausgeschaltetem. Beide Tasten stehen im Postfach, sobald es einen
   Rückblick gibt; die übrige Anzeige bleibt, wie sie ist.
-- Im Autopilot und im Beobachter kommt die Seite nicht von selbst, in Aufnahmen nur über die Zeile
+- Im Autopilot und im Beobachter kommt die Seite nicht von selbst. **Gewollte Ausnahme:** Nach einer
+  Räumung kommt sie zu Fuß auch aus dem Autopilot, denn damit ist das Spiel für den Spieler zu Ende. In Aufnahmen nur über die Zeile
   `rueckblick … auf`; auch die Tasten im Postfach fehlen dort. Läufe ohne Spieler haben das Plugin nicht.
 - Öffnen und Schließen sind reine Ansicht ohne Intent. Eine Aufzeichnung spielt bitgleich nach.
 
@@ -95,7 +101,8 @@ dazu.
 
 ### Geprüft durch Tests
 
-- `city_sim/src/player/recap/tests.rs`: Grenze auf den Tick, Halt ohne Aufwachen, gleicher Tick, Räumung im Schlaf,
+- `city_sim/src/player/recap/tests.rs`: Grenze auf den Tick, Halt ohne Aufwachen, Aufwachen am Zahltag, Räumung im Schlaf
+  und im Tick des Weckers, Abbruch beim Laden,
   abgelehnte Buchungen, jedes Feld im Hash.
 - `city_headless/tests/rueckblick.rs` (Release): Autopilot über neun Tage mit Seeds 1–3, Zahltag und
   Räumung. Alle Zeiträume schließen aneinander an und stimmen auf den Cent mit dem Protokoll überein, mit und
@@ -117,10 +124,10 @@ dazu.
 6. **Im Autopilot kommt die Seite nicht von selbst.** Sie hielte sonst ein Spiel an, dem niemand
    zusieht. Empfehlung: so lassen.
 7. **Nach einer Räumung kommt sie sofort,** als letzter Rückblick mit Kaution und mitgenommenem
-   Rest. Empfehlung: so lassen, bis #171 regelt, was danach geschieht.
+   Rest. Empfehlung: so lassen, bis #171 regelt, was danach geschieht. Zum Autopilot siehe 11.
 8. **Miete und Sozialleistung stehen zweimal da,** als Betrag und als Nachricht unter „Was war“. Empfehlung:
    ansehen; die Nachrichten zum Geld lassen sich leicht weglassen.
 9. **Nur der letzte Rückblick lässt sich nachlesen.** Empfehlung: so lassen.
 10. **Aufstehen mit `F` nach vier Stunden zählt als Aufwachen.** Empfehlung: so lassen.
-11. **Wer am Zahltag genau um 08:00 aufwacht, sieht Miete und Sozialleistung erst im nächsten
-    Rückblick.** Empfehlung: so lassen, das Postfach zeigt beide sofort.
+11. **Die Räumung zeigt die Seite auch im Autopilot und hält das Spiel an,** anders als sonst (Frage 6).
+    Empfehlung: so lassen, für den Spieler ist es dann zu Ende.

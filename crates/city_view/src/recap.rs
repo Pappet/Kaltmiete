@@ -2,7 +2,7 @@
 //! schließt.
 //!
 //! Sie öffnet, sobald die Simulation einen neuen Rückblick hat, also beim Aufwachen, nur zu
-//! Fuß und nicht im Autopilot. Im Postfach öffnet `B` sie erneut, `U` schaltet das Öffnen von
+//! Fuß und nicht im Autopilot, außer nach der Räumung. Im Postfach öffnet `B` sie erneut, `U` schaltet das Öffnen von
 //! selbst aus und an. Solange sie offen ist, pausiert der Takt; eine Pause von vorher bleibt.
 //! Die Simulation erfährt nichts davon, ein Nachspielen bleibt also gleich.
 //!
@@ -37,12 +37,22 @@ pub const LOCK_SECONDS: f32 = 0.6;
 /// Mehr zählt ein einzelnes Bild nicht, sonst hebt ein Hänger die Sperre auf.
 const LONGEST_FRAME: f32 = 0.1;
 /// Fenster wechseln, Bild aufnehmen: Damit bedient man nicht das Spiel.
-const PASSIVE: [KeyCode; 5] = [
+const PASSIVE: [KeyCode; 7] = [
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
     KeyCode::AltLeft,
     KeyCode::AltRight,
     KeyCode::SuperLeft,
     KeyCode::SuperRight,
     KeyCode::PrintScreen,
+];
+
+/// Solange eine davon gehalten ist, gilt der Druck dem Fenster: Alt+Tab, Super+Taste.
+const WINDOWING: [KeyCode; 4] = [
+    KeyCode::AltLeft,
+    KeyCode::AltRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
 ];
 
 /// Stand der Seite, nie gespeichert.
@@ -77,6 +87,11 @@ impl Review {
         }
     }
 
+    /// Hält er Alt oder Super?
+    fn windowing(&self) -> bool {
+        self.held.iter().any(|k| WINDOWING.contains(k))
+    }
+
     /// Gelten Tasten schon?
     pub fn unlocked(&self) -> bool {
         self.shown >= LOCK_SECONDS
@@ -89,6 +104,11 @@ impl Review {
         self.was_paused = clock.paused;
         clock.paused = true;
     }
+}
+
+/// Liest er gerade? Dann laufen Einblendungen nicht ab, er sieht sie noch nicht.
+pub fn reading(review: Option<Res<Review>>) -> bool {
+    review.is_some_and(|r| r.open)
 }
 
 /// Was auf der Seite steht, wenn es einen Rückblick gibt.
@@ -143,6 +163,8 @@ fn guard(
         return;
     }
     let (mut fresh, mut repeated) = (Vec::new(), Vec::new());
+    // Auch wenn Alt im selben Bild kommt oder geht.
+    let mut windowing = lost || review.windowing();
     for event in events.read() {
         let key = event.key_code;
         match event.state {
@@ -154,6 +176,7 @@ fn guard(
             ButtonState::Pressed => repeated.push(key),
             ButtonState::Released => review.held.retain(|k| *k != key),
         }
+        windowing |= review.windowing();
     }
     if lost {
         review.held.clear();
@@ -179,7 +202,7 @@ fn guard(
     buttons.reset_all();
     (motion.delta, scroll.delta) = (Vec2::ZERO, Vec2::ZERO);
     let focused = window.is_none_or(|w| w.focused);
-    if pressed && focused && review.unlocked() {
+    if pressed && focused && !windowing && review.unlocked() {
         (review.open, review.closing) = (false, true);
         clock.paused = review.was_paused;
     }
@@ -206,7 +229,8 @@ fn keys(
 
 /// Öffnet die Seite, wenn ein Rückblick dazukam. Was es beim Start schon gab, ist nicht neu.
 /// Im Autopilot und im Beobachter kommt sie nicht: Sie hielte ein Spiel an, dem niemand
-/// zusieht. Nachlesen lässt sie sich im Postfach.
+/// zusieht. Ausnahme ist die Räumung: Mit ihr endet der Autopilot und das Spiel für den
+/// Spieler, zu Fuß kommt die Seite dann immer. Nachlesen lässt sie sich im Postfach.
 pub fn arrivals(
     (sim, mode): (Res<Sim>, Res<ViewMode>),
     keys: Res<ButtonInput<KeyCode>>,

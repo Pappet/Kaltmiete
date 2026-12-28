@@ -234,6 +234,102 @@ fn sperre_und_fensterwechsel() {
     }
 }
 
+/// Alt+Tab, Super mit einer Taste und Umschalt+Druck gelten nicht dem Spiel. Ist Alt
+/// wieder los, schließt der nächste Druck.
+#[test]
+fn fensterkuerzel_schliessen_nicht() {
+    let mut app = night(60.0);
+    sleep(&mut app, 5);
+    app.update();
+    unlock(&mut app, 60.0);
+    for (with, code) in [
+        (KeyCode::AltLeft, KeyCode::Tab),
+        (KeyCode::AltRight, KeyCode::Space),
+        (KeyCode::SuperLeft, KeyCode::KeyL),
+        (KeyCode::SuperRight, KeyCode::ArrowLeft),
+        (KeyCode::ShiftLeft, KeyCode::PrintScreen),
+        (KeyCode::ShiftRight, KeyCode::PrintScreen),
+    ] {
+        // In einzelnen Bildern, dann alles in einem.
+        for step in [true, false] {
+            for (code, down) in [(with, true), (code, true), (code, false), (with, false)] {
+                key(&mut app, code, down);
+                if step {
+                    app.update();
+                    assert!(review(&app).open, "{with:?} {code:?}");
+                }
+            }
+            app.update();
+            assert!(review(&app).open, "{with:?} {code:?}");
+        }
+    }
+    tap(&mut app, KeyCode::Tab);
+    assert!(!review(&app).open);
+    assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
+}
+
+/// Einblendungen warten, bis die Seite zu ist, und laufen dann weiter.
+#[test]
+fn einblendungen_warten() {
+    use crate::act::Note;
+    use crate::post::Toast;
+    use crate::post_text::ToastText;
+    let mut app = night(60.0);
+    sleep(&mut app, 5);
+    app.update();
+    assert!(review(&app).open);
+    let left = |app: &App| {
+        let world = app.world();
+        (
+            world.resource::<Note>().left,
+            world.resource::<Toast>().left,
+        )
+    };
+    let mut note = app.world_mut().resource_mut::<Note>();
+    (note.text, note.left) = ("Hinweis".into(), 3.0);
+    let text = ToastText {
+        heading: "Mahnung".into(),
+        titles: Vec::new(),
+    };
+    let mut toast = app.world_mut().resource_mut::<Toast>();
+    (toast.text, toast.left) = (Some(text), 6.0);
+    frames(&mut app, 600);
+    assert_eq!(left(&app), (3.0, 6.0));
+    tap(&mut app, KeyCode::Space);
+    frames(&mut app, 60);
+    let (note, toast) = left(&app);
+    assert!(
+        (1.8..2.1).contains(&note) && (4.8..5.1).contains(&toast),
+        "{note} {toast}"
+    );
+    frames(&mut app, 360);
+    let world = app.world();
+    assert!(world.resource::<Note>().text.is_empty());
+    assert!(world.resource::<Toast>().text.is_none());
+}
+
+/// Die Räumung beendet auch den Autopilot: Zu Fuß kommt der letzte Rückblick trotzdem, im
+/// Beobachter nicht.
+#[test]
+fn raeumung_im_autopilot() {
+    for mode in [ViewMode::FirstPerson, ViewMode::Observer] {
+        let mut app = night(60.0);
+        app.insert_resource(mode);
+        let mut clock = app.world_mut().resource_mut::<Clockwork>();
+        clock.acts.push(Intent::SetAutopilot(true));
+        frames(&mut app, 5);
+        assert!(steers(sim(&app), self::clock(&app)) && !review(&app).open);
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let player = sim.player().unwrap();
+        assert!(sim.despawn_agent(player));
+        frames(&mut app, 5);
+        assert_eq!(data(self::sim(&app)).unwrap().closed.closing.cents(), 0);
+        let walks = mode == ViewMode::FirstPerson;
+        assert_eq!(review(&app).open, walks);
+        assert_eq!(self::clock(&app).paused, walks);
+    }
+}
+
 /// Unter vier Stunden, abgeschaltet, im Autopilot und im Beobachter kommt sie nicht.
 #[test]
 fn kommt_nicht_von_selbst() {

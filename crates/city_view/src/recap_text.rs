@@ -44,6 +44,8 @@ pub struct Page {
     pub change: String,
     pub money: Vec<Line>,
     pub events: Vec<Line>,
+    /// Überschrift des Ausblicks. Beim Nachlesen nennt sie die Zeit, zu der er gilt.
+    pub outlook_title: String,
     /// Jeder Ausblick ist eine Zeile.
     pub outlook: Vec<Line>,
 }
@@ -158,14 +160,29 @@ pub fn page(data: &Data, registry: &Registry) -> Page {
     let change = period.change();
     Page {
         span: format!("{} bis {}", day(period.since), day(*until)),
-        balance: format!("Kontostand {closing}"),
+        balance: format!(
+            "Kontostand um {:02}:{:02}: {closing}",
+            until.hour(),
+            until.minute()
+        ),
         change: match change == Money::ZERO {
             true => "so viel wie beim letzten Mal".into(),
             false => format!("{} in dieser Zeit", signed(change)),
         },
         money: money_lines(&period.income, &period.expenses),
         events: event_lines(data, registry),
+        outlook_title: outlook_title(*until, data.now),
         outlook: outlook_lines(data),
+    }
+}
+
+/// Der Kontostand gilt beim Aufwachen, der Ausblick beim Lesen. Liegt dazwischen eine
+/// Minute oder mehr, steht das dabei: Die Miete kann inzwischen abgebucht sein.
+fn outlook_title(until: SimTime, now: SimTime) -> String {
+    let minute = |at: SimTime| at.ticks() / SimTime::TICKS_PER_MINUTE;
+    match minute(now) == minute(until) {
+        true => OUTLOOK.into(),
+        false => format!("{OUTLOOK}, Stand {}", clock_text(now)),
     }
 }
 
