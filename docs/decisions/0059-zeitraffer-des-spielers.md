@@ -104,8 +104,9 @@ Modul `lapse` in `city_view`, nur in Läufen mit Spieler. Zu Fuß gilt:
 - **Nie schneller ohne Halteregeln:** Tempo und `SetLapse` gehen im selben Bild an den Takt und gelten
   ab demselben Tick. Schlafen braucht zwei Schritte: erst die Wahl, und sobald er schläft, den
   Zeitraffer mit Wecker. Lehnt die Simulation die Wahl ab, beginnt nichts.
-- **Das Ziel bleibt gestellt.** Weckt ihn etwas, schlägt „Weiterschlafen“ denselben Wecker wieder vor,
-  auch wenn er schon näher liegt als eine halbe Stunde. Ebenso „Warten“ nach einem Halt. Wer das Warten
+- **Das Ziel bleibt gestellt.** Solange er schläft, schlägt „Weiterschlafen“ denselben Wecker wieder
+  vor, ob ihn etwas geweckt oder jemand `1` gedrückt hat: Der Schlaf endet ohnehin dann. Das gilt auch,
+  wenn er schon näher liegt als eine halbe Stunde. Ebenso „Warten“ nach einem Halt. Wer das Warten
   selbst beendet, beginnt wieder bei der nächsten halben Stunde. Das merkt sich nur die Ansicht.
 - **In der Pause beginnt nichts.** Das Tempo eines laufenden Zeitraffers wechselt auch dort.
 - **Abgleich** wie beim Postfach (Notiz 0057): Läuft in der Simulation ein Zeitraffer, obwohl die
