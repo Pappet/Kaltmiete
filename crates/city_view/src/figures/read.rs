@@ -36,18 +36,18 @@ use crate::models::{Surface, read_surface};
 pub const STAGES: [&str; 3] = ["lod0", "lod1", "lod2"];
 /// Knoten der groben Form, die nur den Schatten wirft.
 pub const SHADOW: &str = "shadow";
-/// Ohne diese Clips ist die Datei unbrauchbar.
-pub const CLIPS: [&str; 7] = [
+/// Ohne diese Clips ist die Datei unbrauchbar. Weitere stören nicht: Ältere Dateien haben noch
+/// `Jog_Fwd_Loop`.
+pub const CLIPS: [&str; 6] = [
     "Idle_Loop",
     "Walk_Loop",
-    "Jog_Fwd_Loop",
     "Sitting_Enter",
     "Sitting_Idle_Loop",
     "Sitting_Exit",
     "LayToIdle",
 ];
-/// Zu diesen gehört eine Schrittlänge.
-const STRIDES: [&str; 2] = ["Walk_Loop", "Jog_Fwd_Loop"];
+/// Zu diesem gehört eine Schrittlänge.
+const STRIDE: &str = "Walk_Loop";
 
 /// So weit darf die Summe der Gewichte einer Ecke von 1 abweichen, ebenso die Länge einer
 /// Drehung.
@@ -585,9 +585,9 @@ impl Measures {
         let extras = scene.extras().as_ref().ok_or("ohne Kennwerte (`extras`)")?;
         let measures: Self = serde_json::from_str(extras.get())
             .map_err(|e| format!("Kennwerte (`extras`) unlesbar: {e}"))?;
-        let strides = STRIDES.map(|clip| (&measures.stride_m, "stride_m", clip));
+        let stride = (&measures.stride_m, "stride_m", STRIDE);
         let lengths = CLIPS.map(|clip| (&measures.clip_s, "clip_s", clip));
-        for (map, name, clip) in strides.into_iter().chain(lengths) {
+        for (map, name, clip) in [stride].into_iter().chain(lengths) {
             if !map.contains_key(clip) {
                 return Err(format!("Kennwert `{name}` ohne `{clip}`"));
             }

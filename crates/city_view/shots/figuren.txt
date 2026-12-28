@@ -3,20 +3,20 @@
 #
 # Mini-Viertel, Seed 1, Dienstag (Tag 2).
 #
-# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), einmal mit und einmal ohne
-# `--figuren`, je in ein eigenes Verzeichnis:
-#   city_view --headless --figuren --shots crates/city_view/shots/figuren.txt --out DIR
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), einmal ohne und einmal mit
+# `--kapseln`, je in ein eigenes Verzeichnis:
+#   city_view --headless --shots crates/city_view/shots/figuren.txt --out DIR
 #
 # Worauf zu achten ist:
-# - Mit `--figuren` ist keine Kapsel mehr zu sehen.
-# - Die Figur ist so hell wie die Kapsel im Bild ohne `--figuren`, in jedem Raum.
+# - Mit gebauten Figuren ist ohne die Option keine Kapsel zu sehen.
+# - Die Figur ist so hell wie die Kapsel im Bild mit `--kapseln`, in jedem Raum.
 # - Füße am Boden, Blick wie die Nase der Kapsel, Schild über dem Kopf.
 # - Ab Bild 14: Niemand schwebt über dem Möbel oder steckt darin. Kopf am Kopfteil, in der
 #   Dusche Füße auf dem Wannenboden. Vor dem Fernseher steht man. Im Liegen steht das
 #   Schild über der Körpermitte.
 # - Bild 17 und 19 bis 21, Sitzen: Gesäß auf Brille und Sofa, Füße am Boden, beides
-#   ganz im Bild. Ziel: höchstens 3 cm Luft am Sitz, Füße höchstens 1 cm neben dem Boden.
-#   Am Sitz sind 5 bis 6 cm zu erwarten (Notiz 0054, Frage „Tiefer sitzen?“).
+#   ganz im Bild. Füße höchstens 1 cm neben dem Boden. Am Sitz sind 5 bis 6 cm Luft zu
+#   erwarten, die hat Peter so abgenommen (Notiz 0056).
 # - In der Sonne: Der Schatten passt zur Figur, und auf ihr selbst sind keine Flecken.
 
 licht tag

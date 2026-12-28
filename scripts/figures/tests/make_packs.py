@@ -37,6 +37,7 @@ FAULTS = (
     "naht",  # Idle_Talking_Loop endet anders, als er beginnt
     "ohne-geste",  # Consume fehlt in der Bibliothek
     "wurzel",  # alle Frauen haben einen zweiten Knochen ohne Eltern
+    "geraet",  # drei Figuren halten eine Pistole, drei tragen Hut, Handschuh und mehr, siehe dress
 )
 
 # Clip -> (Bild, Meter). Kein Bild ist durch 3 teilbar, das letzte von
@@ -190,12 +191,13 @@ def armature(name, table):
     return arm
 
 
-def material(name, color, roughness=0.8, texture=False, glow=0.0, one_sided=False):
+def material(name, color, roughness=0.8, texture=False, glow=0.0, one_sided=False, metal=0.0):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     shader = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     shader.inputs["Base Color"].default_value = (*color, 1)
     shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Metallic"].default_value = metal
     shader.inputs["Emission Color"].default_value = (*color, 1)
     shader.inputs["Emission Strength"].default_value = glow
     mat.use_backface_culling = one_sided
@@ -207,10 +209,10 @@ def material(name, color, roughness=0.8, texture=False, glow=0.0, one_sided=Fals
     return mat
 
 
-def part(arm, name, blocks, mats, detail=1, vertex_color=None):
+def part(arm, name, blocks, mats, detail=1, vertex_color=None, last_own=False):
     """Ein Mesh aus Kugeln und Quadern: (Knochen, Mitte, halbe Größe, rund).
     Statt eines Knochens gehen auch Gewichte je Knochen. Mehrere Materialien
-    wechseln sich je Fläche ab."""
+    wechseln sich je Fläche ab; mit `last_own` gehört das letzte nur dem letzten Körper."""
     import bmesh
 
     bm = bmesh.new()
@@ -224,6 +226,8 @@ def part(arm, name, blocks, mats, detail=1, vertex_color=None):
         for vert in made["verts"]:
             vert[mark] = number
     owner = [blocks[v[mark]][0] for v in bm.verts]
+    shared = len(mats) - last_own
+    fill = [shared if last_own and f.verts[0][mark] == len(blocks) - 1 else i % shared for i, f in enumerate(bm.faces)]
     bm.verts.layers.int.remove(mark)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -231,7 +235,7 @@ def part(arm, name, blocks, mats, detail=1, vertex_color=None):
     for mat in mats:
         mesh.materials.append(mat)
     for poly in mesh.polygons:
-        poly.material_index = poly.index % len(mats)
+        poly.material_index = fill[poly.index]
     if vertex_color:
         layer = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
         layer.data.foreach_set("color", vertex_color * len(layer.data))
@@ -245,6 +249,13 @@ def part(arm, name, blocks, mats, detail=1, vertex_color=None):
     obj.parent = arm
     obj.modifiers.new("arm", "ARMATURE").object = arm
     return obj
+
+
+def pistol(hand):
+    """Lauf und Griff, starr an der rechten Hand. Der Lauf zeigt nach vorn (−Y)."""
+    barrel = ("Wrist.R", hand + Vector((-0.06, -0.12, 0)), (0.015, 0.11, 0.025), False)
+    grip = ("Wrist.R", hand + Vector((-0.06, -0.02, -0.07)), (0.013, 0.02, 0.05), False)
+    return [barrel, grip]
 
 
 def dress(arm, table, scale, faults, name):
@@ -273,7 +284,34 @@ def dress(arm, table, scale, faults, name):
     trousers = fabric("Trousers", (0.05, 0.05, 0.08), glow=0.5 if name == "woman_formal" else 0.0)
     red, black = fabric("ShoeRed", (0.7, 0.02, 0.02)), fabric("ShoeBlack", (0.01, 0.01, 0.01))
     detail = 2
-    part(arm, "Haut", [limb("Head", 0.1), *[limb(f"{b}.{s}", 0.04) for s in "LR" for b in ("LowerArm", "Wrist")]], [skin], detail)
+    bare = [limb("Head", 0.1), *[limb(f"{b}.{s}", 0.04) for s in "LR" for b in ("LowerArm", "Wrist")]]
+    gear = "geraet" in faults
+    gun = pistol(mid("Wrist.R"))
+    if gear and name == "man_suit":
+        # Ein Stück im Mesh der Haut, mit eigenem Material.
+        whole = [("Wrist.R", *gun[0][1:])]
+        part(arm, "Haut", bare + whole, [skin, fabric("Dark", (0.02, 0.02, 0.03), metal=1.0)], detail, last_own=True)
+    else:
+        part(arm, "Haut", bare, [skin], detail)
+    if gear and name == "man_farmer":
+        # Ein eigenes Teil ohne verräterischen Namen. Mit seiner Textur bräche der Bau ab.
+        part(arm, "Requisit", gun, [fabric("Dark", (0.02, 0.02, 0.03), texture=True)])
+    if gear and name == "woman_casual":
+        soft = {"Wrist.R": 0.5, "LowerArm.R": 0.3, "Chest": 0.2}
+        part(arm, "SM_Pistol01", [(soft, *block[1:]) for block in gun], [fabric("Dark", (0.02, 0.02, 0.03))])
+    # Alles Folgende muss bleiben: Hut und ein einzelner Ohrring, ein Handschuh über mehrere
+    # Finger nur links, Fingerglieder als einzelne Kästen an beiden Händen.
+    # Nicht in den übrigen Paketen: Grobe Stufen reißen so kleine Teile auf.
+    if gear and name == "woman_punk":
+        head = mid("Head")
+        part(arm, "Hut", [("Head", head + Vector((0, 0, 0.13)), (0.14, 0.14, 0.03), False)], [skin])
+        part(arm, "Ohrring", [("Head", head + Vector((0.12, 0, -0.03)), (0.01, 0.01, 0.02), False)], [skin])
+    if gear and name == "man_worker":
+        fingers = {"Wrist.L": 0.4, "Index2.L": 0.3, "Middle2.L": 0.3}
+        part(arm, "Handschuh", [(fingers, mid("Middle1.L"), (0.06, 0.05, 0.045), False)], [skin])
+    if gear and name == "woman_worker":
+        joints = [f"{f}{k}.{s}" for s in "LR" for f in ("Index", "Middle", "Ring", "Pinky") for k in (2, 3, 4)]
+        part(arm, "Finger", [(b, mid(b), (0.014, 0.008, 0.008), False) for b in joints], [skin])
     # Die Brust hängt an fünf Knochen, einem mehr als erlaubt.
     mixed = {"Chest": 0.4, "Torso": 0.25, "Abdomen": 0.15, "Neck": 0.12, "Hips": 0.08}
     chest = [(mixed, *limb("Chest", 0.16)[1:]), limb("Torso", 0.15), limb("Abdomen", 0.14)]

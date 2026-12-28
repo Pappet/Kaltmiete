@@ -243,7 +243,7 @@ pub struct SceneResult {
     pub models: Option<ShownModels>,
     /// Türblätter als Modelle; `None` mit `--kaesten`.
     pub doors: Option<ShownModels>,
-    /// Bewohner als Figuren; `None` ohne `--figuren`.
+    /// Bewohner als Figuren; `None`, wenn alle Kapseln sind (`--kapseln` oder ohne GLBs).
     pub figures: Option<ShownFigures>,
 }
 

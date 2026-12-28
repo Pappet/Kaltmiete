@@ -88,7 +88,7 @@ struct Track {
 pub struct Glide {
     /// In der Pause steht auch, wer gerade gleitet. Das setzen nur die Figuren
     /// ([`crate::figures::show`]): Ihre Beine stehen dann, und der Körper rutschte weiter.
-    /// Kapseln gleiten zu Ende, wie es ohne `--figuren` immer war.
+    /// Kapseln gleiten zu Ende.
     pub rests_in_pause: bool,
     /// Wer an einem Platz zum Sitzen steht. Er dreht sich dort in [`GLIDE_SECONDS`] um, auch
     /// wenn die Lage kaum springt; sonst stünde er im nächsten Bild andersherum. Auch das

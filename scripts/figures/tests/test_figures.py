@@ -26,7 +26,7 @@ SCRIPTS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SCRIPTS / "figures"))
 
 import plan  # noqa: E402
-from plan import Problem  # noqa: E402
+from plan import Piece, Problem  # noqa: E402
 
 HAS_BPY = importlib.util.find_spec("bpy") is not None
 FIGURES = sorted(f"{sex}_{outfit}" for sex, outfits in plan.OUTFITS.items() for outfit in outfits)
@@ -192,9 +192,6 @@ class WithoutBlender(Workdir):
         self.assertEqual(len(plan.sole_problems("Idle_Loop", [0.0, -0.011])), 1)
         self.assertEqual(plan.sole_problems("Walk_Loop", [-0.04, 0.04]), [])
         self.assertEqual(len(plan.sole_problems("Walk_Loop", [-0.041])), 1)
-        self.assertEqual(plan.sole_problems("Jog_Fwd_Loop", [-0.05, 0.2]), [])
-        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [-0.051, 0.2])), 1)
-        self.assertEqual(len(plan.sole_problems("Jog_Fwd_Loop", [0.06, 0.2])), 1)
         self.assertEqual(plan.sole_problems("Sitting_Enter", [0.01, 0.03, 0.0]), [])
         self.assertEqual(len(plan.sole_problems("Sitting_Enter", [0.0, 0.0, 0.02])), 1)
         self.assertEqual(plan.sole_problems("LayToIdle", [-0.5]), [])
@@ -207,6 +204,83 @@ class WithoutBlender(Workdir):
         # Die Sohle allein sagt nichts: Auch wer steht, hat sie am Boden.
         self.assertEqual(plan.sole_problems(clip, [0.0, 0.0], [0.0, 0.08]), [f"{clip}: Knie +8,0 cm neben dem Boden, erlaubt 5 cm"])
         self.assertEqual(plan.sole_problems(clip, [0.04, 0.0], [0.04, 0.0]), [f"{clip}: Sohle +4,0 cm neben dem Boden, erlaubt 3 cm"])
+
+    def test_waffenwort(self):
+        for name in ("Pistol", "SM_Pistol_01", "Pistol01", "HandGun", "GUN", "Punk-gun", "gun.black", "AXE", "Handgun", "handgun", "Shotgun", "Pistols", "Knives", "SM_Axes"):
+            self.assertTrue(plan.weapon(name), name)
+        for name in ("Gundula", "Gunnar", "Begun", "Taxed", "Körper", "Haut", "Knifeless", "Gunmetal", "gunmetal", ""):
+            self.assertIsNone(plan.weapon(name), name)
+
+    def test_haende_und_finger(self):
+        bones = {"Wrist.L": "L", "Thumb1.R": "R", "Pinky4.L": "L", "LowerArm.R": None, "Head": None, "Wrist": None, "Indexer.L": None}
+        self.assertEqual({bone: plan.hand_of(bone) for bone in bones}, bones)
+
+    @staticmethod
+    def piece(bones, x=0.7, points=8, held=1.0, part="Teil", mesh="Mesh", materials=("Haut",)):
+        bones = {bones: points} if isinstance(bones, str) else bones
+        return Piece(part, mesh, materials, points, (x, 0.1, 1.4), bones, held)
+
+    def sorted_out(self, *pieces):
+        """Je Stück „weg“, „Zweifel“ oder „bleibt“."""
+        return ["weg" if drop else "Zweifel" if doubt else "bleibt" for drop, doubt in plan.sort_out(pieces)]
+
+    def test_geraet_ist_starr_an_nur_einer_hand(self):
+        piece = self.piece
+        body = piece({"Chest": 90, "Wrist.L": 9, "Wrist.R": 9}, 0.0, 108)
+        hands = [piece("Wrist.L"), piece("Wrist.R", -0.7)]
+        gun = piece("Wrist.R", -0.75, 24)
+        self.assertEqual(self.sorted_out(body, *hands, gun), ["bleibt"] * 3 + ["weg"])
+        self.assertEqual(self.sorted_out(body, gun), ["bleibt", "weg"])
+        self.assertEqual(self.sorted_out(piece("Index2.L", 0.8, 24)), ["weg"], "auch an einem Finger")
+        # Fingerglieder haben ihr Gegenstück, eine Pistole an derselben Hand nicht.
+        joints = [piece(f"Index{k}.{s}", x * (0.7 + 0.03 * k)) for k in (2, 3, 4) for s, x in (("L", 1), ("R", -1))]
+        self.assertEqual(self.sorted_out(*joints, gun), ["bleibt"] * 6 + ["weg"])
+        # Was am Kopf hängt, bleibt, auch auf einer Seite.
+        self.assertEqual(self.sorted_out(piece("Head", 0.0), piece("Head", 0.1)), ["bleibt"] * 2)
+        self.assertEqual(self.sorted_out(piece("LowerArm.L")), ["bleibt"], "eine Uhr am Arm")
+
+    def test_gegenstueck(self):
+        piece, left = self.piece, self.piece("Wrist.L")
+        for twin, want in (
+            (piece("Wrist.R", -0.719), "bleibt"),
+            (piece("Wrist.R", -0.721), "weg"),
+            (piece("Wrist.R", -0.7, 9), "weg"),
+            (piece("Wrist.R", 0.7), "weg"),
+            (piece("Wrist.L", -0.7), "weg"),
+            (piece("Head", -0.7), "weg"),
+        ):
+            self.assertEqual(self.sorted_out(left, twin)[0], want, twin)
+        # Von Hand gebaute Hände sind nicht auf den Punkt gleich, bis 5 % zählen sie als Paar.
+        for points, want in ((100, "bleibt"), (101, "bleibt"), (105, "bleibt"), (106, "weg"), (95, "bleibt"), (94, "weg")):
+            pair = piece("Wrist.L", points=100), piece("Wrist.R", -0.7, points)
+            self.assertEqual(self.sorted_out(*pair), [want] * 2, points)
+
+    def test_zweifel_wird_gebaut(self):
+        piece = self.piece
+        glove = {"Wrist.L": 10, "Index2.L": 6, "Middle2.L": 6}
+        self.assertEqual(self.sorted_out(piece(glove, 0.7, 22)), ["Zweifel"])
+        self.assertEqual(self.sorted_out(piece("Wrist.L", held=0.98)), ["Zweifel"])
+        self.assertEqual(self.sorted_out(piece("Wrist.L", held=0.99)), ["weg"])
+        other = {bone.replace(".L", ".R"): count for bone, count in glove.items()}
+        self.assertEqual(self.sorted_out(piece(glove, 0.7, 22), piece(other, -0.7, 22)), ["bleibt"] * 2)
+        # Ein Ärmel reicht über die Hand hinaus.
+        self.assertEqual(self.sorted_out(piece({"Wrist.L": 10, "LowerArm.L": 6}, 0.7, 16)), ["bleibt"])
+
+    def test_waffennamen(self):
+        piece, soft = self.piece, {"Wrist.R": 10, "LowerArm.R": 6}
+        self.assertEqual(self.sorted_out(piece(soft, part="SM_Pistol01")), ["weg"])
+        self.assertEqual(self.sorted_out(piece(soft, mesh="Rifle")), ["weg"])
+        self.assertEqual(self.sorted_out(piece(soft, materials=("Gun",))), ["weg"])
+        self.assertEqual(self.sorted_out(piece(soft, part="Gundula")), ["bleibt"])
+        # Auch mit Gegenstück: zwei Pistolen.
+        pair = [piece("Wrist.L", part="Pistol"), piece("Wrist.R", -0.7, part="Pistol")]
+        self.assertEqual(self.sorted_out(*pair), ["weg"] * 2)
+        # An der Hand genügt eines der Materialien. Ist die Waffe am Körper festgewachsen,
+        # bleibt sie, sonst fehlte der Körper.
+        mixed = ("Metal", "Gun")
+        self.assertEqual(self.sorted_out(piece({"Wrist.R": 5, "Index2.R": 3}, materials=mixed)), ["weg"])
+        self.assertEqual(self.sorted_out(piece(soft, materials=mixed)), ["Zweifel"])
+        self.assertEqual(plan.sort_out([piece(soft, part="SM_Pistol01")])[0][0], "Teil heißt „SM_Pistol01“")
 
     def test_pflicht_clips_wie_im_leser(self):
         """Fehlt ein Clip, ohne den die Ansicht die Datei ablehnt, muss schon der Bau scheitern."""
@@ -342,16 +416,31 @@ class WithBpy(Workdir):
             self.assertIn("Maße wie beim vorigen Bau.", second.stdout)
             self.assertEqual(files, self.hashes())
 
+        with self.subTest("Gerät in der Hand"):
+            self.assertNotIn("weggelassen", first.stdout)
+            self.assertNotIn("wird gebaut", first.stdout)
+            self.assertEqual(first.stdout.count("\n  Teile: Haut (1810 Punkte, Knochen Head, "), len(FIGURES))
+            before = Path(self.tmp.name) / "ohne-geraet"
+            shutil.copytree(self.out, before)
+            self.check_gear(before)
+            shutil.copytree(before, self.out, dirs_exist_ok=True)
+
         with self.subTest("Schrittlänge"):
             for sex, factor in (("man", 1.05), ("woman", 1.15)):
                 rig = Pose.of(self.out, f"{sex}_casual").clips.extras
                 self.assertEqual(set(rig), {"leg_factor", "stride_m", "clip_s"})
                 self.assertAlmostEqual(rig["leg_factor"], factor, 3)
                 self.assertAlmostEqual(rig["stride_m"]["Walk_Loop"], 1.30 * factor, 2)
-                self.assertAlmostEqual(rig["stride_m"]["Jog_Fwd_Loop"], 3.0 * factor, 2)
+                self.assertEqual(set(rig["stride_m"]), {"Walk_Loop"})
                 self.assertAlmostEqual(rig["clip_s"]["Sitting_Exit"], 31 / 30, 3)
                 self.assertAlmostEqual(rig["clip_s"]["Consume"], 45 / 30, 3)
                 self.assertEqual(set(rig["clip_s"]), set(plan.ALL_CLIPS))
+        with self.subTest("ohne Laufen"):
+            # Die Bibliothek hat den Clip, das Ergebnis nicht.
+            library = b"".join(p.read_bytes() for p in (good / "roh").rglob("UAL*.glb"))
+            self.assertIn(b"Jog_Fwd_Loop", library)
+            for sex in ("man", "woman"):
+                self.assertNotIn(b"Jog_Fwd_Loop", (self.out / f"{sex}_clips.glb").read_bytes())
 
         with self.subTest("Farben, Seiten und Blick"):
             self.check_colors(good)
@@ -390,7 +479,7 @@ class WithBpy(Workdir):
             hints, errors = bad.stdout.split("\nFehler:\n")
             # Jeder Clip mit Grenze sinkt in einem einzigen Bild ein, und jeder fällt auf.
             # Tiefe wie SINK in make_packs.py, mal Beinfaktor.
-            soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Jog_Fwd_Loop": 5, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
+            soles = {"Idle_Loop": 2, "Walk_Loop": 4, "Sitting_Enter": 2, "Sitting_Idle_Loop": 2, "Sitting_Exit": 4}
             extra = {"Fixing_Kneeling": 5, "Consume": 4, "Interact": 2, "PickUp_Table": 4}
             extra |= {"Idle_FoldArms_Loop": 2, "Idle_TalkingPhone_Loop": 2, "Idle_Talking_Loop": 2}
             for name in ("man_casual", "man_punk"):
@@ -437,6 +526,84 @@ class WithBpy(Workdir):
             clips = Pose.of(self.out, "man_casual").clips
             self.assertEqual({a["name"] for a in clips.json["animations"]}, set(plan.ALL_CLIPS) - {"Consume"})
             self.assertEqual(set(clips.extras["clip_s"]), set(plan.ALL_CLIPS) - {"Consume"})
+
+    def check_gear(self, before):
+        """Pistolen fallen weg, als stünden sie nicht im Paket. Was man sonst trägt, bleibt."""
+        folder = self.make("geraet", "geraet")
+        for path in ("man/**/Farmer.gltf", "man/**/Suit.gltf", "woman/**/Casual.gltf"):
+            source = json.loads(next((folder / "roh").glob(path)).read_text())
+            self.assertIn("Dark", {m["name"] for m in source["materials"]}, path)
+        done = self.build(folder)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        report = (self.out / "masse.txt").read_text()
+        gone, name = {}, None
+        for figure, line in re.findall(r"\n(\w+) \(Ultimate|\n  weggelassen: (.*)", report):
+            name = figure or name
+            if line:
+                gone.setdefault(name, []).append(line)
+        alone = "starr an der rechten Hand, ohne Gegenstück"
+        self.assertEqual(gone, {
+            "man_farmer": [f"Requisit (16 Punkte, Knochen Wrist.R, Material Dark): {alone}"],
+            "man_suit": [f"Haut (8 Punkte, Knochen Wrist.R, Material Dark): {alone}"],
+            "woman_casual": ["SM_Pistol01 (16 Punkte, Knochen Wrist.R, Material Dark): Teil heißt „SM_Pistol01“"],
+        })
+        for text in (
+            "Hut (8 Punkte, Knochen Head, Material Skin)",
+            "Ohrring (8 Punkte, Knochen Head, Material Skin)",
+            # Je Glied ein Kasten: 4 Finger, 3 Glieder, 2 Hände.
+            "Finger (192 Punkte, Knochen Index2.L, Index2.R, Index3.L und 21 weitere, Material Skin)",
+            "Handschuh (8 Punkte, Knochen Wrist.L, Material Skin)",
+        ):
+            self.assertIn(text, report)
+        doubts = [line for line in report.splitlines() if line.endswith("wird gebaut")]
+        self.assertEqual(doubts, [
+            "  man_worker: Handschuh (8 Punkte, Knochen Wrist.L, Material Skin): "
+            "nur an der linken Hand, ohne Gegenstück, aber nicht starr, wird gebaut"
+        ])
+        more = {"woman_punk": 2, "man_worker": 1, "woman_worker": 24}
+        for name in FIGURES:
+            self.assert_same_figure(before, name, 12 * more.get(name, 0))
+        self.check_worn()
+
+    def assert_same_figure(self, before, name, more):
+        """Volle Stufe und Farben wie im Bau `before`, dazu `more` Dreiecke. Die Reihenfolge der
+        Dreiecke würfelt schon make_packs.py, und mit ihr die gröberen Stufen."""
+        shapes = []
+        for folder in (before, self.out):
+            figure = Pose.of(folder, name).figure
+            prim = figure.primitive("lod0")
+            corners = figure.array(prim["indices"])[:, 0].astype(int)
+            keys = ("POSITION", "NORMAL", "COLOR_0", "JOINTS_0", "WEIGHTS_0")
+            points = [tuple(map(tuple, row)) for row in zip(*(figure.array(prim["attributes"][k]).round(5) for k in keys))]
+            triangles = [tuple(points[i] for i in corners[t : t + 3]) for t in range(0, len(corners), 3)]
+            # Jedes Dreieck fängt bei seiner kleinsten Ecke an.
+            shapes.append((figure, {min(t[i:] + t[:i] for i in range(3)) for t in triangles}, len(triangles)))
+        (old, was, count), (new, now, total) = shapes
+        self.assertEqual(new.extras, old.extras, name)
+        self.assertEqual(new.json["materials"], old.json["materials"], name)
+        self.assertEqual(total, count + more, name)
+        self.assertEqual(len(was - now), 0, name)
+
+    def check_worn(self):
+        """Hut, Ohrring, Handschuh und Fingerglieder sind in der vollen Stufe."""
+        import numpy as np
+
+        def near(name, bone, offset, size):
+            """Ecken im Kasten um einen Punkt neben dem Knochen, in Ruhe."""
+            pose = Pose.of(self.out, name)
+            at = pose.world(None, 0)[bone][:3, 3] + np.array(offset)
+            return (np.abs(pose.points(None, 0) - at) < size).all(axis=1).sum()
+
+        # Blick nach −Z: links ist −X. Kopf und Hut in Maßen aus make_packs.py, mal 1,15.
+        head = 0.1 * 1.15
+        self.assertGreaterEqual(near("woman_punk", "Head", (0, head + 0.13, 0), (0.15, 0.035, 0.15)), 8, "Hut")
+        self.assertGreaterEqual(near("woman_punk", "Head", (-0.12, head - 0.03, 0), (0.012, 0.022, 0.012)), 8, "Ohrring")
+        for side in ("L", "R"):
+            for bone in ("Index2", "Middle3", "Ring4", "Pinky4"):
+                self.assertGreaterEqual(near("woman_worker", f"{bone}.{side}", (0, 0, 0), (0.05, 0.01, 0.01)), 8, bone)
+        weights = Pose.of(self.out, "man_worker").figure
+        weights = -np.sort(-weights.array(weights.primitive("lod0")["attributes"]["WEIGHTS_0"]), axis=1)
+        self.assertGreaterEqual((np.abs(weights - np.array([0.4, 0.3, 0.3, 0])).max(axis=1) < 1e-3).sum(), 8, "Handschuh")
 
     @staticmethod
     def soles_only(text, part="Sohle"):
@@ -515,7 +682,7 @@ class WithBpy(Workdir):
         for path in (packs / "roh").rglob("UAL*.glb"):
             pose = Pose(path, path)
             library |= {a["name"]: pose for a in pose.clips.json["animations"]}
-        moments = [("Idle_Loop", 0), ("Jog_Fwd_Loop", 5), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
+        moments = [("Idle_Loop", 0), ("Sitting_Enter", 20), ("Sitting_Idle_Loop", 9), ("LayToIdle", 8)]
         moments += [("Fixing_Kneeling", 12), ("Consume", 20), ("PickUp_Table", 10), ("Idle_TalkingPhone_Loop", 5)]
         moments += [("Walk_Loop", f) for f in range(0, 41, 2)]
         unit = lambda v: v / np.linalg.norm(v)  # noqa: E731

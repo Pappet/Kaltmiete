@@ -1,19 +1,19 @@
 use super::super::read::{CLIPS, Clips, tests::clips};
 use super::super::seats::{Seen, Spots, tests::spot};
 use super::*;
+use crate::agents::tests::visual;
 use crate::bridge::CurrentScene;
 use crate::glide::Glide;
+use city_content::Gender;
 use city_core::SimTime;
-use city_scene::{VisualState, agent_visuals, scene_time};
+use city_scene::{Scene, SceneCounters, VisualState, agent_visuals, scene_time};
 use city_sim::scheduler::AgentIndex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Runde Zahlen statt echter Figuren.
 const L: Lengths = Lengths {
     walk_stride: 1.5,
-    jog_stride: 3.0,
     walk: 1.25,
-    jog: 0.75,
     idle: 2.0,
     sit: 4.0,
     sit_down: 1.5,
@@ -121,21 +121,90 @@ fn schritte_passen_zum_weg() {
     }
 }
 
-/// Dasselbe beim Laufen, mit seiner Schrittlänge und seinem Clip.
+/// Bei jedem Tempo gehen sie. Bis zur Grenze passen die Schritte genau zum Weg, darüber
+/// drehen die Beine genau mit der Grenze, bei jeder Bildrate.
 #[test]
-fn laufschritte_passen_zum_weg() {
-    let mut film = Film::new(TimeScale::X1);
-    film.who.walked = Some(0.0);
-    film.frame();
-    let start = film.who.position.x;
-    for leg in 0..3 {
-        film.who.walked = Some(0.0);
-        for _ in 0..70 + 13 * leg {
-            let pose = film.walk(3.0);
-            let want = f64::from(film.who.position.x - start) / 3.0;
-            assert!(apart(film.cycle(), want) < 1e-4, "{want}");
-            assert_eq!(pose.play.clip, Clip::Jog);
-            assert!(apart((pose.play.seconds / 0.75).into(), want) < 1e-4);
+fn niemand_laeuft() {
+    for (scale, most) in [(TimeScale::X1, 1.75), (TimeScale::X5, 3.0)] {
+        for hz in [24.0, 60.0, 144.0] {
+            for speed in [1.0, 1.875, 2.3, 2.6, 3.0, 3.7, 6.0_f32] {
+                let mut film = Film::new(scale);
+                film.now.seconds = 1.0 / hz;
+                film.walk(speed);
+                let mut turned = 0.0;
+                for _ in 0..100 {
+                    let last = film.cycle();
+                    assert_eq!(film.walk(speed).play.clip, Clip::Walk, "{scale:?} {speed}");
+                    turned += (film.cycle() - last).rem_euclid(1.0);
+                }
+                // Schneller geht kein Körper: Das ist ein Sprung und kein Weg.
+                if speed == 6.0 {
+                    continue;
+                }
+                let seconds = 100.0 / f64::from(hz);
+                let per_second = film.ticks() * f64::from(hz) / f64::from(X1);
+                let steps = f64::from(speed) * per_second / 1.5;
+                let want = steps.min(most) * seconds;
+                assert!(
+                    (turned - want).abs() < 1e-3 * want,
+                    "{scale:?} {hz} Hz {speed} m/s: {turned} statt {want}"
+                );
+            }
+        }
+    }
+}
+
+/// Peter hat das normale Gehen abgenommen: Es bleibt auf den Schritt genau, auch wenn die
+/// Bilder ungleich lang sind und der Weg mit einem Gleiten beginnt. Beim Gleiten gilt bis zum
+/// letzten Stück die alte Grenze von drei Durchläufen je Sekunde.
+#[test]
+fn normales_gehen_bleibt_genau() {
+    let uneven = [0.004, 0.05, 0.016, 0.007, 0.033, 0.05, 0.004, 0.02];
+    let shifted = (0..uneven.len()).map(|shift| {
+        let mut frames = uneven;
+        frames.rotate_left(shift);
+        frames
+    });
+    for frames in shifted.chain([[0.05; 8]]) {
+        for way in [0.0, 0.15, 0.3, 1.0] {
+            let mut film = Film::new(TimeScale::X1);
+            film.frame();
+            let start = film.who.position.x;
+            let mut glide = Glide::default();
+            let mut body = visual(None, 0, 0.0);
+            body.agent = film.who.agent;
+            let mut show = |film: &mut Film, x: f32, walked: Option<f32>| {
+                body.position = city_core::Vec3::new(x, 0.0, 5.0);
+                body.walked = walked;
+                let mut scene = Scene {
+                    agents: vec![body.clone()],
+                    counters: SceneCounters::default(),
+                    clock: String::new(),
+                };
+                glide.apply(&mut scene, film.now.t + film.ticks(), film.now.seconds);
+                film.who.position.x = scene.agents[0].position.x;
+                (film.who.walked, film.who.glide) = (walked, glide.way(film.who.agent));
+                film.frame()
+            };
+            show(&mut film, start, None);
+            let mut walked = 0.0;
+            for i in 0..120 {
+                film.now.seconds = frames[i % frames.len()];
+                let (x, cycle) = (film.who.position.x, film.cycle());
+                walked += 1.875 * film.now.seconds;
+                let pose = show(&mut film, start + way + walked, Some(walked));
+                assert_eq!(pose.play.clip, Clip::Walk);
+                assert!(way == 0.0 || i > 3 || film.who.glide.is_some());
+                let step = f64::from(film.who.position.x - x) / 1.5;
+                let want = step.min(3.0 * f64::from(film.now.seconds));
+                let off = apart(film.cycle(), cycle + want);
+                assert!(off < 1e-6, "{way} m, Bild {i}: {off}");
+                // Weiter weg schneidet auch die alte Grenze etwas ab.
+                let want = f64::from(film.who.position.x - start) / 1.5;
+                let off = apart(film.cycle(), want);
+                assert!(way > 0.3 || off < 1e-4, "{way} m, Bild {i}: {off}");
+            }
+            assert_eq!(film.who.glide, None);
         }
     }
 }
@@ -166,91 +235,12 @@ fn erscheint_mitten_im_schritt() {
     assert_eq!(film.frame().play, pose.play);
 }
 
-/// Ab 2,4 m/s läuft er, erst unter 2,2 geht er wieder. Die Beine springen dabei nicht.
-#[test]
-fn laufen_mit_hysterese() {
-    let mut film = Film::new(TimeScale::X1);
-    film.walk(1.875);
-    let mut last = film.cycle();
-    for (speed, clip) in [
-        (2.3, Clip::Walk),
-        (2.5, Clip::Jog),
-        (2.3, Clip::Jog),
-        (2.1, Clip::Walk),
-        (2.3, Clip::Walk),
-    ] {
-        for frame in 0..30 {
-            let pose = film.walk(speed);
-            assert_eq!(pose.play.clip, clip, "{speed} m/s, Bild {frame}");
-            assert!(apart(film.cycle(), last) < 0.03, "{speed} m/s");
-            last = film.cycle();
-        }
-    }
-    // Bergauf zählt die Schräge: 2 m/s im Grundriss, 2,5 auf der Stufe.
-    for _ in 0..3 {
-        film.who.position.y += 1.5 / HZ;
-        film.walk(2.0);
-    }
-    assert_eq!(film.state.unwrap().gait, Clip::Jog);
-}
-
-/// Das Tempo gilt bei 1×: Bei 5× läuft nicht jeder, und auch nicht mit `--x1 60`.
-#[test]
-fn tempo_zaehlt_bei_1x() {
-    for (scale, x1) in [
-        (TimeScale::X5, 30),
-        (TimeScale::X1, 24),
-        (TimeScale::X1, 60),
-    ] {
-        let mut film = Film::new(scale);
-        film.now.x1 = x1;
-        for _ in 0..20 {
-            assert_eq!(film.walk(1.875).play.clip, Clip::Walk, "{scale:?} {x1}");
-        }
-        for _ in 0..20 {
-            film.walk(3.0);
-        }
-        assert_eq!(film.walk(3.0).play.clip, Clip::Jog, "{scale:?} {x1}");
-    }
-}
-
-/// Ein neuer Weg beginnt bei 0: Daraus wird kein Tempo, der Gang bleibt, auch wenn ein ganz
-/// kurzer Weg dazwischenliegt.
-#[test]
-fn neuer_weg_aendert_den_gang_nicht() {
-    let mut film = Film::new(TimeScale::X5);
-    for _ in 0..30 {
-        film.walk(3.0);
-    }
-    for walked in [0.1, 0.05] {
-        film.who.walked = Some(walked);
-        film.who.position.x += 0.25;
-        assert_eq!(film.frame().play.clip, Clip::Jog, "{walked}");
-    }
-    assert_eq!(film.walk(3.0).play.clip, Clip::Jog);
-}
-
-/// Nach einer Rast weiß keiner mehr, dass er vorher lief.
-#[test]
-fn nach_dem_stehen_wird_gegangen() {
-    for scale in [TimeScale::X1, TimeScale::X5] {
-        let mut film = Film::new(scale);
-        for _ in 0..30 {
-            film.walk(3.0);
-        }
-        for _ in 0..30 {
-            film.stop();
-        }
-        assert_eq!(film.walk(1.0).play.clip, Clip::Walk, "{scale:?}");
-    }
-}
-
-/// Bei 5× hält für einen ganz kurzen Halt nur der Schritt an, auch beim Laufen. Wer länger
+/// Bei 5× hält für einen ganz kurzen Halt nur der Schritt an, auch bei hohem Tempo. Wer länger
 /// bleibt, steht, und wer einen Platz hat, nimmt ihn sofort ein.
 #[test]
 fn kurzer_halt_bei_5x() {
     for (hz, frames) in [(30.0, 2), (144.0, 8)] {
-        for (speed, gait) in [(1.875, Clip::Walk), (3.0, Clip::Jog)] {
+        for speed in [1.875, 3.0] {
             let start = || {
                 let mut film = Film::new(TimeScale::X5);
                 film.now.seconds = 1.0 / hz;
@@ -269,10 +259,10 @@ fn kurzer_halt_bei_5x() {
                     assert_eq!(film.stop(), before, "{hz} Hz");
                 }
                 film.who.glide = None;
-                assert_eq!(film.walk(speed).play.clip, gait);
+                assert_eq!(film.walk(speed).play.clip, Clip::Walk);
             }
             for _ in 0..frames {
-                assert_eq!(film.stop().play.clip, gait);
+                assert_eq!(film.stop().play.clip, Clip::Walk);
             }
             for _ in 0..30 {
                 assert_eq!(film.stop().play.clip, Clip::Idle, "{hz} Hz");
@@ -376,9 +366,9 @@ fn erscheint_im_zeitraffer() {
     assert_eq!(film.walk(1.875), first);
 }
 
-/// Auch wer schnell ist oder gerade noch lief, zeigt ab 20× die Gehpose.
+/// Auch wer schnell ist, zeigt ab 20× die feste Gehpose.
 #[test]
-fn feste_pose_kennt_kein_laufen() {
+fn feste_pose_kennt_kein_tempo() {
     let mut film = Film::new(TimeScale::X1);
     for _ in 0..30 {
         film.walk(3.0);
@@ -628,7 +618,7 @@ fn ueberblenden_ohne_sprung() {
                 }
                 _ => film.walk(3.0),
             };
-            for clip in [Clip::Idle, Clip::Walk, Clip::Jog, Clip::Sit] {
+            for clip in [Clip::Idle, Clip::Walk, Clip::Sit] {
                 let step = (weight(&pose, clip) - weight(&last, clip)).abs();
                 assert!(step <= most, "{clip:?}: {step} bei {hold}");
             }
@@ -878,20 +868,52 @@ fn clips_und_kennwerte_aus_der_datei() {
     let lengths = Lengths::from(&clips.measures);
     let m = &clips.measures;
     assert_eq!(lengths.walk_stride, m.stride_m["Walk_Loop"]);
-    assert_eq!(lengths.jog_stride, m.stride_m["Jog_Fwd_Loop"]);
     assert_eq!(lengths.walk, m.clip_s["Walk_Loop"]);
-    assert_eq!(lengths.jog, m.clip_s["Jog_Fwd_Loop"]);
     assert_eq!(lengths.idle, m.clip_s["Idle_Loop"]);
     assert_eq!(lengths.sit, m.clip_s["Sitting_Idle_Loop"]);
     assert_eq!(lengths.sit_down, m.clip_s["Sitting_Enter"]);
     assert_eq!(lengths.stand_up, m.clip_s["Sitting_Exit"]);
 }
 
+/// Ein Weg in `ein_morgen_in_mini`, wie man ihn sieht.
+struct Way {
+    label: String,
+    began: SimTime,
+    /// Im Grundriss.
+    meters: f64,
+    /// Die Strecken der letzten sechs Bilder (0,1 s).
+    recent: VecDeque<f64>,
+    /// Höchstes Tempo, je über 0,1 s gemittelt (m/s).
+    top: f64,
+    /// Um wie viel die Beine hinter dem Körper zurückblieben (Meter).
+    slid: f64,
+    frames: u32,
+}
+
+impl Way {
+    fn seconds(&self) -> f64 {
+        f64::from(self.frames) / f64::from(HZ)
+    }
+
+    fn speed(&self) -> f64 {
+        self.meters / self.seconds()
+    }
+}
+
 /// Fünf Echtminuten am Morgen in `mini`, bei 1× alle auf echten Wegen, bei 5× auf den Linien
-/// von LOD 2: Bei 1× bewegen sich die Beine genau so weit wie der Körper und nie zu
-/// schnell. Zwischen Gehen und Laufen wechselt jemand nur, wenn ein neuer Weg beginnt.
+/// von LOD 2, mit den Schrittlängen aus Peters Bau. Bei 1× bewegen sich die Beine genau so weit
+/// wie der Körper, solange er nicht zu schnell ist, sonst genau mit der Grenze. Wer nie
+/// schneller ist als 2,4 m/s, rutscht auf dem ganzen Weg nicht.
 #[test]
 fn ein_morgen_in_mini() {
+    let man = Lengths {
+        walk_stride: 1.392,
+        ..L
+    };
+    let woman = Lengths {
+        walk_stride: 1.511,
+        ..L
+    };
     let args = crate::args::parse(std::iter::empty()).unwrap();
     let start = SimTime::at(1, 6, 30);
     for scale in [TimeScale::X1, TimeScale::X5] {
@@ -901,8 +923,12 @@ fn ein_morgen_in_mini() {
             let index = sim.world().resource::<AgentIndex>();
             index.0.keys().copied().collect()
         };
-        let mut states: BTreeMap<AgentId, State> = BTreeMap::new();
-        let (mut walked, mut jogged) = (0, 0);
+        let mut states: BTreeMap<AgentId, (State, Option<f32>)> = BTreeMap::new();
+        let mut on_way: BTreeMap<AgentId, Way> = BTreeMap::new();
+        let mut ways: Vec<Way> = Vec::new();
+        // Tempo im Grundriss und Grenze je bewegtem Bild (m/s).
+        let mut speeds: Vec<(f64, f64)> = Vec::new();
+        let mut walked = 0;
         for frame in 1..=18_000_u32 {
             let ticks = f64::from(frame * rate) / f64::from(HZ);
             sim.run_until(start + ticks as u64, true);
@@ -930,35 +956,115 @@ fn ein_morgen_in_mini() {
                     sits: Stage::Seated.into(),
                     act: None,
                 };
+                let lengths = match v.gender {
+                    Some(Gender::Female) => &woman,
+                    _ => &man,
+                };
                 let old = last.get(&v.agent);
-                let state = advance(old, &now, &who, &L);
-                if let Some(old) = old
-                    && let (Some(from), Some(to)) = (old.walked, v.walked)
+                let state = advance(old.map(|(state, _)| state), &now, &who, lengths);
+                if let Some((old, Some(from))) = old
+                    && let Some(to) = v.walked
                 {
-                    match state.gait {
-                        Clip::Jog => jogged += 1,
-                        _ => walked += 1,
-                    }
-                    // Im ersten Bild kennt noch keiner sein Tempo.
-                    if state.gait != old.gait && frame > 2 {
-                        assert!(from < 0.5, "{}: {from} m, {scale:?}", v.label);
-                    }
+                    walked += 1;
+                    let stride = f64::from(lengths.walk_stride);
+                    let turned = (state.cycle - old.cycle).rem_euclid(1.0);
+                    let most = match scale {
+                        TimeScale::X1 => 1.75,
+                        _ => 3.0,
+                    } * f64::from(now.seconds);
+                    assert!(turned < most + 1e-9, "{}: {turned}", v.label);
                     let step = who.position - old.position;
-                    if scale == TimeScale::X1 && to > from && step.length() < reach(0.5) {
-                        let cycles = (state.cycle - old.cycle).rem_euclid(1.0);
-                        let stride = match state.gait {
-                            Clip::Jog => 3.0,
-                            _ => 1.5,
-                        };
-                        let want = f64::from(step.xz().length()) / stride;
-                        assert!((cycles - want).abs() < 1e-9, "{}: {cycles}", v.label);
+                    if scale == TimeScale::X1 && to > *from && step.length() < reach(0.5) {
+                        let meters = f64::from(step.xz().length());
+                        let want = (meters / stride).min(most);
+                        assert!((turned - want).abs() < 1e-9, "{}: {turned}", v.label);
+                        let hz = f64::from(HZ);
+                        speeds.push((meters * hz, 1.75 * stride));
+                        let way = on_way.entry(v.agent).or_insert_with(|| Way {
+                            label: v.label.clone(),
+                            began: sim.now(),
+                            meters: 0.0,
+                            recent: VecDeque::new(),
+                            top: 0.0,
+                            slid: 0.0,
+                            frames: 0,
+                        });
+                        way.recent.push_back(meters);
+                        if way.recent.len() > 6 {
+                            way.recent.pop_front();
+                        }
+                        way.top = way.top.max(way.recent.iter().sum::<f64>() * hz / 6.0);
+                        way.meters += meters;
+                        way.slid += meters - turned * stride;
+                        way.frames += 1;
+                    } else {
+                        ways.extend(on_way.remove(&v.agent));
                     }
+                } else {
+                    ways.extend(on_way.remove(&v.agent));
                 }
-                states.insert(v.agent, state);
+                states.insert(v.agent, (state, v.walked));
             }
         }
-        println!("{scale:?}: {walked} Bilder gegangen, {jogged} gelaufen");
-        assert!(walked > 10_000 && jogged > 500);
+        println!("{scale:?}: {walked} Bilder gegangen");
+        assert!(walked > 10_000);
+        if scale != TimeScale::X1 {
+            continue;
+        }
+        ways.extend(on_way.into_values());
+        ways.sort_by(|a, b| b.speed().total_cmp(&a.speed()));
+        print_speeds(speeds, &ways);
+        // Die Grenze gilt je Bild. Wäre ein Bild einmal länger und das nächste kürzer, schnitte
+        // sie auch hier etwas ab.
+        let usual = (ways.iter()).filter(|way| way.frames > 30 && way.top < 2.4);
+        let (mut count, mut meters) = (0, 0.0);
+        for way in usual {
+            assert!(way.slid.abs() < 1e-6, "{}: {} m", way.label, way.slid);
+            (count, meters) = (count + 1, meters + way.meters);
+        }
+        println!("{count} Wege bis 2,4 m/s, zusammen {meters:.0} m, ohne Rutschen");
+        assert!(count > 50);
+        let slid: f64 = ways.iter().map(|way| way.slid).sum();
+        assert!(slid > 0.0, "niemand war schneller als die Grenze");
+    }
+}
+
+/// Wie schnell sie im Grundriss waren und wer am schnellsten.
+fn print_speeds(mut speeds: Vec<(f64, f64)>, ways: &[Way]) {
+    speeds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let count = speeds.len();
+    let share = |of: &dyn Fn(&(f64, f64)) -> bool| {
+        100.0 * speeds.iter().filter(|s| of(s)).count() as f64 / count as f64
+    };
+    println!(
+        "{count} Bilder: {:.1} % ab 2,4 m/s, {:.1} % über der Grenze, {:.1} % mehr als ein \
+         Drittel darüber",
+        share(&|(v, _)| *v >= 2.4),
+        share(&|(v, most)| v > most),
+        share(&|(v, most)| *v > most * 4.0 / 3.0),
+    );
+    println!(
+        "Median {:.2} m/s, 99 % unter {:.2}, höchstens {:.2}",
+        speeds[count / 2].0,
+        speeds[count * 99 / 100].0,
+        speeds[count - 1].0,
+    );
+    let meters: f64 = ways.iter().map(|way| way.meters).sum();
+    let slid: f64 = ways.iter().map(|way| way.slid).sum();
+    println!(
+        "gerutscht {slid:.0} von {meters:.0} m, {:.1} %",
+        100.0 * slid / meters
+    );
+    for way in ways.iter().filter(|way| way.frames > 30).take(12) {
+        println!(
+            "{:.2} m/s: {}, {}, {:.2} m in {:.2} s, {:.0} % gerutscht",
+            way.speed(),
+            way.label,
+            way.began,
+            way.meters,
+            way.seconds(),
+            100.0 * way.slid / way.meters,
+        );
     }
 }
 
@@ -1022,7 +1128,7 @@ fn die_ganze_kette_in_mini() {
                 let last = old.get(&v.agent);
                 let state = advance(last, &now, &who, &L);
                 // Wie viele Bilder er steht, seit er sich zuletzt bewegt hat.
-                if state.clip.moves() {
+                if state.clip == Clip::Walk {
                     let frames = stood.insert(v.agent, 0).unwrap_or(0);
                     let blink = frames > 0 && frames * 30 < hz;
                     assert!(!blink, "{} zuckt, {scale:?}: {frames} Bilder", v.label);
@@ -1034,7 +1140,7 @@ fn die_ganze_kette_in_mini() {
                 seated += u32::from(state.clip == Clip::Sit);
                 if let Some(last) = last {
                     let gap = raw.state == VisualState::Idle && raw.action.is_none();
-                    if sleeps(last) && gap && last.walked.is_none() {
+                    if sleeps(last) && gap {
                         gaps += 1;
                         assert_eq!(state.pose, last.pose, "{}", v.label);
                         assert_eq!(state.position, last.position, "{}", v.label);
