@@ -7,6 +7,7 @@
 
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, Money, SimTime, Vec3};
+use city_headless::perf::{TickMode, measure};
 use city_headless::replay::replay;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
@@ -18,6 +19,7 @@ use city_sim::{Location, PlaceIndex, Queues, SimWorld, object_id};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
 const TEMPLATES: [&str; 7] = [
@@ -400,5 +402,43 @@ fn vorlagen_laufen_einen_tag() {
         let auto = report(&scenario);
         assert_eq!(auto.violations, [], "{name} mit Autopilot");
         assert_ne!(hashes(&first), hashes(&auto), "{name}");
+    }
+}
+
+/// Der Report nennt seinen Haushalt ab dem Einzug mit der Wohnung, nicht mit der ID.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn report_nennt_seine_wohnung() {
+    let report = report(&friday());
+    let home = "mini/a_flat_2";
+    for metrics in &report.days {
+        let (day, pantry) = (metrics.day, &metrics.household.pantry);
+        assert_eq!(pantry.contains_key(home), day >= 5, "Tag {day}");
+        let raw: Vec<_> = pantry.keys().filter(|k| k.contains('#')).collect();
+        assert_eq!(raw, Vec::<&String>::new(), "Tag {day}");
+    }
+}
+
+/// Beide Messmodi rechnen, was der Report rechnet, und messen am Tag des Einzugs auch
+/// die Stunden davor.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn messung_mit_spaetem_start() {
+    let scenario = template("schichtbeginn");
+    let expected = report(&scenario);
+    let registry = applied(&scenario);
+    let config = RunConfig::from_scenario(&scenario);
+    for mode in [TickMode::Days, TickMode::Ticks] {
+        let perf = measure(&config, &registry, mode, Duration::from_millis(8)).unwrap();
+        assert!(perf.run_up_ms.is_some());
+        let days: Vec<_> = (perf.days.iter())
+            .map(|d| (&*d.hash, d.schedule_runs))
+            .collect();
+        let runs = expected.days.iter().map(|d| (&*d.hash, d.schedule_runs));
+        assert_eq!(days, runs.collect::<Vec<_>>(), "{mode:?}");
+        // Einzug an Tag 2 um 06:50.
+        if let Some(ticks) = &perf.days[1].ticks {
+            assert!(ticks.hour_max_us.iter().all(|&us| us > 0.0), "{ticks:?}");
+        }
     }
 }

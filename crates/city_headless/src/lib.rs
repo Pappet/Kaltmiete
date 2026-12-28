@@ -1305,15 +1305,9 @@ pub(crate) fn run_with_hook(
     let mut business_days: Vec<BTreeMap<String, BusinessMetrics>> = Vec::new();
     let mut business_before = business_counters(&sim);
     let mut closings = ClosingWatch::new(&config.expectations);
-    // Haushalte (Issue #52): Schlüssel aller Haushalte vom Start (auch nach
-    // einem Wegzug), Zähler für die Tagesdifferenzen, Orte der Notunterkunft.
-    let household_keys: BTreeMap<HouseholdId, String> = sim
-        .world()
-        .resource::<Households>()
-        .0
-        .values()
-        .map(|h| (h.id, format!("{}/{}", h.district, h.unit)))
-        .collect();
+    // Haushalte (Issue #52): Schlüssel aller Haushalte vom Start und des Spielers ab
+    // seinem Einzug (auch nach einem Wegzug), Zähler für die Tagesdifferenzen, Orte der Notunterkunft.
+    let mut household_keys = household_keys_of(&sim);
     let mut household_days: Vec<HouseholdMetrics> = Vec::new();
     let mut chores_before = sim.world().resource::<HouseholdChores>().counters.clone();
     let shelter = shelter_places(registry, &config.districts);
@@ -1377,6 +1371,7 @@ pub(crate) fn run_with_hook(
             if let Some(at) = entry.filter(|&at| at >= sim.now() && at < stop) {
                 sim.run_until(at, true);
                 move_in(&mut sim, config, registry)?;
+                household_keys.extend(household_keys_of(&sim));
                 eprintln!("{}", run_up_line(at, at));
             }
             sim.run_until(stop, true);
@@ -2249,6 +2244,14 @@ fn household_metrics(
 
 /// Schlüssel `<viertel>/<einheit>` eines Haushalts; ohne Eintrag (nicht vom
 /// Start) die ID in Anzeigeform.
+/// Schlüssel `<viertel>/<einheit>` der Haushalte, die jetzt da sind.
+fn household_keys_of(sim: &SimWorld) -> BTreeMap<HouseholdId, String> {
+    let households = sim.world().resource::<Households>().0.values();
+    households
+        .map(|h| (h.id, format!("{}/{}", h.district, h.unit)))
+        .collect()
+}
+
 fn household_key(keys: &BTreeMap<HouseholdId, String>, hh: HouseholdId) -> String {
     keys.get(&hh).cloned().unwrap_or_else(|| hh.to_string())
 }
