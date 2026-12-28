@@ -123,7 +123,7 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 
 **Mitten hinein** (Notiz 0060): Diese Vorlagen in `scenarios/start/` rechnen das Viertel ohne
 den Spieler bis zu ihrer Zeit vor, dann zieht er ein. Das Terminal zählt die Spieltage mit
-(„Vorlauf: Tag 2 von 5 fertig“); im Runner
+(„Vorlauf: Tag 2 von 5 fertig“). Im Runner
 dauert er im Release bis Tag 5 unter einer Sekunde, bis Tag 28 gut drei.
 
 ```bash

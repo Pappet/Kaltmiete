@@ -23,10 +23,11 @@ sonst bei Tick 0 (`spawn_player`). So läuft im Vorlauf nichts von ihm: keine Be
 Miete, keine Heizkosten, kein Zufallszug.
 
 Alle Programme gehen dieselben Schritte: Viertel aufbauen, bis zur Startzeit rechnen, dann
-`spawn_player` mit denselben Startwerten. `city_view`, Nachspielen und Speicherstand rufen dafür
-`SimWorld::run_to_entry`. Der Lauf mit Report, die Laufzeitmessung und `city_monitor` halten im
-Vorlauf an, um Tages-Hashes, Messwerte oder den Verlauf aufzuzeichnen, und rufen die Schritte
-selbst. Tests vergleichen die Hashes beider Wege. Ohne `start` bleibt alles wie bisher, jeder Hash ist gleich.
+`spawn_player` mit denselben Startwerten. `city_view` und das Nachspielen rufen dafür
+`SimWorld::run_to_entry`. Der Lauf mit Report (auch mit Spielständen), die Laufzeitmessung und
+`city_monitor` halten im Vorlauf an, um Tages-Hashes, Messwerte oder den Verlauf aufzuzeichnen,
+und rufen die Schritte selbst. Tests vergleichen die Hashes beider Wege. Ohne `start` bleibt
+alles wie bisher, jeder Hash ist gleich.
 
 ### Startwerte
 
