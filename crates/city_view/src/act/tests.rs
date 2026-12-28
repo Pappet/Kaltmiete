@@ -949,9 +949,8 @@ fn go(app: &mut App, places: &[&str], object: &str) {
 }
 
 /// Ein Tag allein mit den Tasten: trinken, eine Zutat holen, kochen, einkaufen, essen,
-/// schlafen und abbrechen, im Wechsel der Tempi. Was kritisch
-/// wird, hält dabei an, und er macht weiter. Die Aufnahme spielt `city_headless` ohne
-/// Abweichung nach.
+/// schlafen und abbrechen, im Wechsel der Tempi. Was kritisch wird, hält dabei an, und er
+/// macht weiter. Die Aufnahme spielt `city_headless` ohne Abweichung nach.
 #[test]
 fn tag_mit_den_tasten() {
     let args = args::start_of(&args::parse([]).unwrap(), true);

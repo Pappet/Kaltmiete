@@ -487,7 +487,14 @@ fn zeitraffer_und_pause() {
     tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::KeyW);
     assert!(clock(&app).autopilot(), "Pause");
+    assert_eq!(clock(&app).scale, TimeScale::X20, "Pause");
     tap(&mut app, KeyCode::Space);
+    app.update();
+    let runs = app.world().resource::<Sim>().0.lapse().is_some();
+    assert!(
+        runs && clock(&app).scale == TimeScale::X20,
+        "nach der Pause"
+    );
     let jump = press(&mut app, KeyCode::KeyW);
     switched(&mut app, false);
     assert!(jump <= JUMP);

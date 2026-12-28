@@ -73,6 +73,17 @@ pub struct Panel {
     pub what: What,
     /// Ziel oder Wecker; `None`: bis etwas geschieht.
     pub until: Option<SimTime>,
+    /// Ziel oder Wecker von vorher, noch nicht erreicht. Es bleibt wählbar, auch wenn es
+    /// näher liegt als eine halbe Stunde.
+    pub set: Option<SimTime>,
+}
+
+/// Das Ziel, mit dem zuletzt ein Zeitraffer begann.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Goal {
+    until: SimTime,
+    /// Er schlief dabei: Es ist sein Wecker.
+    sleeps: bool,
 }
 
 fn half_hour_from(at: SimTime) -> SimTime {
@@ -80,29 +91,37 @@ fn half_hour_from(at: SimTime) -> SimTime {
 }
 
 impl Panel {
-    fn wait(sim: &SimWorld) -> Self {
+    /// `set` ist das Ziel von vorher; liegt es noch vor ihm, schlägt der Kasten es vor.
+    fn wait(sim: &SimWorld, set: Option<SimTime>) -> Self {
+        let set = set.filter(|&at| at > sim.now());
         let mut panel = Self {
             what: What::Wait,
             until: None,
+            set,
         };
-        panel.until = Some(panel.bounds(sim).0);
+        panel.until = set.or(Some(panel.bounds(sim).0));
         panel
     }
 
-    fn sleep(sim: &SimWorld, what: What) -> Self {
+    fn sleep(sim: &SimWorld, what: What, set: Option<SimTime>) -> Self {
         let id = what.interaction().unwrap_or_default();
-        let until = sim.suggested_alarm(id);
-        Self { what, until }
+        let set = set.filter(|&at| at > sim.now());
+        let until = set.or(sim.suggested_alarm(id));
+        Self { what, until, set }
     }
 
-    /// Früheste halbe Stunde und spätestes Ziel.
+    /// Früheste halbe Stunde und spätestes Ziel. Früher geht nur das Ziel von vorher.
     fn bounds(&self, sim: &SimWorld) -> (SimTime, SimTime) {
         let now = sim.now();
         let latest = match self.what.interaction() {
             Some(id) => sim.latest_alarm(id).unwrap_or(now),
             None => SimTime::from_ticks((now + LONGEST_WAIT).ticks() / STEP * STEP),
         };
-        (half_hour_from(now + SHORTEST_LAPSE).min(latest), latest)
+        let mut earliest = half_hour_from(now + SHORTEST_LAPSE).min(latest);
+        if let Some(set) = self.set.filter(|&at| at > now) {
+            earliest = earliest.min(set);
+        }
+        (earliest, latest)
     }
 
     /// Eine halbe Stunde später oder früher. Vor dem frühesten Ziel wartet er ohne eines.
@@ -126,7 +145,7 @@ impl Panel {
     fn follow(&mut self, sim: &SimWorld, clock: &Clockwork, doing: &Doing) -> bool {
         let (earliest, latest) = self.bounds(sim);
         if let Some(until) = &mut self.until {
-            if *until < sim.now() + SHORTEST_LAPSE {
+            if *until < earliest.min(sim.now() + SHORTEST_LAPSE) {
                 *until = earliest;
             }
             *until = (*until).min(latest);
@@ -174,6 +193,7 @@ struct Start {
 pub struct Resting {
     pub panel: Option<Panel>,
     start: Option<Start>,
+    goal: Option<Goal>,
     /// `E` gilt in diesem Bild dem Kasten oder öffnet ihn, `act::keys` lässt es aus.
     pub owns_e: bool,
     repeat: Repeat,
@@ -303,8 +323,8 @@ fn pose(
     let panel = (resting.posed && sim.player().is_some()).then(|| {
         let on = asleep(sim, &clock).map(|interaction| What::SleepOn { interaction });
         match on.or_else(|| bed(sim, &offer, &doing)) {
-            Some(what) => Panel::sleep(sim, what),
-            None => Panel::wait(sim),
+            Some(what) => Panel::sleep(sim, what, None),
+            None => Panel::wait(sim, None),
         }
     });
     if resting.panel != panel {
@@ -351,12 +371,19 @@ fn keys(
             .panel
             .is_none()
             .then(|| match asleep(sim, &wishes.clock) {
-                Some(interaction) => Panel::sleep(sim, What::SleepOn { interaction }),
-                None => Panel::wait(sim),
+                Some(interaction) => {
+                    let what = What::SleepOn { interaction };
+                    Panel::sleep(sim, what, resting.goal(true))
+                }
+                // Wer selbst beendet hat, wartet nicht mehr darauf.
+                None => {
+                    let waits = sim.lapse().is_some() || sim.last_halt().is_some();
+                    Panel::wait(sim, resting.goal(false).filter(|_| waits))
+                }
             });
         resting.open(open, &mut post, sim);
     } else if e && !resting.sleep_panel() {
-        let panel = bed.map(|what| Panel::sleep(sim, what));
+        let panel = bed.map(|what| Panel::sleep(sim, what, None));
         resting.open(panel, &mut post, sim);
     } else if e || enter {
         let scale = match resting.sleep_panel() {
@@ -378,6 +405,12 @@ fn keys(
 }
 
 impl Resting {
+    /// Das letzte Ziel, wenn es dem Schlaf oder dem Warten galt.
+    fn goal(&self, sleeps: bool) -> Option<SimTime> {
+        let goal = self.goal.filter(|g| g.sleeps == sleeps);
+        goal.map(|g| g.until)
+    }
+
     /// Öffnet oder schließt. Postfach und Kasten liegen am selben Platz.
     fn open(&mut self, panel: Option<Panel>, post: &mut Post, sim: &SimWorld) {
         if panel.is_some() && post.open {
@@ -391,7 +424,7 @@ impl Resting {
         if wishes.clock.paused {
             return;
         }
-        let Some(Panel { what, until }) = self.panel.take() else {
+        let Some(Panel { what, until, .. }) = self.panel.take() else {
             return;
         };
         let mut start = Start {
@@ -474,6 +507,12 @@ fn launch(
     }
     if let Some(Start { until, scale, .. }) = resting.start.take_if(ready) {
         clock.request = Some(scale);
+        let sleeps = asleep(&sim.0, &clock).is_some();
+        // Ohne Ziel schläft er weiter bis zum Wecker von vorher.
+        match until {
+            Some(until) => resting.goal = Some(Goal { until, sleeps }),
+            None => resting.goal = resting.goal.filter(|g| sleeps && g.sleeps),
+        }
         let goal = Some(LapseGoal { until });
         clock.acts.push(Intent::SetLapse(goal));
     }

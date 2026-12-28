@@ -17,10 +17,11 @@
 //!   Abbruch und Mängelmeldung über `Clockwork::send` wie im Spiel. Für ein Bild aus seinen
 //!   Augen steht der Spieler dort und die Ansicht ist First-Person: So gelten Fadenkreuz,
 //!   Angebot und Sperren wie im Spiel, ohne eigene Bedingung je System. Die Antworten der
-//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild nach der Spielzeit:
-//!   die Antwort auf eine Mängelmeldung ([`Note::still`]) und die Einblendung bei neuer Post
-//!   ([`Toast::still`]) und der Grund, aus dem ein Zeitraffer endete ([`Resting::still`]).
-//!   Ein Tempo sendet der Ablauf nie, für die Haltgründe zählt es nicht. Andere Meldungen gibt es in Bildern nicht.
+//!   Simulation liest der Ablauf selbst. Was nach Echtzeit verblasst, richtet sich im Bild
+//!   nach der Spielzeit: die Antwort auf eine Mängelmeldung ([`Note::still`]), die
+//!   Einblendung bei neuer Post ([`Toast::still`]) und der Grund, aus dem ein Zeitraffer
+//!   endete ([`Resting::still`]). Andere Meldungen gibt es in Bildern nicht. Ein Tempo
+//!   sendet der Ablauf nie, für die Haltgründe zählt es nicht.
 //! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
@@ -1145,8 +1146,8 @@ ruhe 1 07:03
         }
     }
 
-    /// Nach der Räumung antwortet niemand auf eine Meldung, und kein Zeitraffer beginnt. Auch dann endet die Serie, statt
-    /// ein falsches Bild zu zeigen.
+    /// Nach der Räumung antwortet niemand auf eine Meldung, und kein Zeitraffer beginnt.
+    /// Auch dann endet die Serie, statt ein falsches Bild zu zeigen.
     #[test]
     fn ohne_spieler_endet_die_serie() {
         let mut app = view_app_with(60.0, true, false, |app| {

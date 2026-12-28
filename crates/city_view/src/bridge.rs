@@ -1372,6 +1372,7 @@ mod tests {
         assert_eq!(sim.player_task(), None);
         assert!(sim.drain_player_events().is_empty());
     }
+
     fn lapse(until: SimTime) -> Intent {
         Intent::SetLapse(Some(city_core::LapseGoal { until: Some(until) }))
     }

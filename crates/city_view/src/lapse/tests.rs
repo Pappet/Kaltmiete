@@ -290,7 +290,7 @@ fn pfeile_stellen_die_zeit() {
 }
 
 /// Der Wecker reicht höchstens acht Stunden, mindestens eine halbe, und beim Weiterschlafen
-/// zählen die acht Stunden ab dem Einschlafen.
+/// zählen die acht Stunden ab dem Einschlafen; vorgeschlagen ist der gestellte Wecker.
 #[test]
 fn grenzen_des_weckers() {
     let mut app = rested(60.0, SimTime::at(0, 20, 0));
@@ -334,6 +334,10 @@ fn grenzen_des_weckers() {
         interaction: "bed.sleep".into(),
     };
     assert_eq!(panel(&app).unwrap().what, on);
+    assert_eq!(until(&app), Some(SimTime::at(0, 21, 30)));
+    for _ in 0..20 {
+        tap(&mut app, KeyCode::ArrowUp);
+    }
     assert_eq!(until(&app), Some(end), "vor 07:00 ist Schluss");
     assert_eq!(panel(&app).unwrap().limit(sim(&app)), Some(8 * HOUR));
     tap(&mut app, KeyCode::ArrowDown);
@@ -350,6 +354,89 @@ fn grenzen_des_weckers() {
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 3);
     assert_eq!((panel(&app), task(&app)), (None, None));
+}
+
+/// Wen etwas weckt, dem schlägt „Weiterschlafen“ den gestellten Wecker wieder vor, auch wenn
+/// er schon näher liegt als eine halbe Stunde. Er klingelt dann auf den Tick genau.
+#[test]
+fn weiterschlafen_behaelt_den_wecker() {
+    let mut app = rested(60.0, SimTime::at(0, 22, 30));
+    stand_at(&mut app, BED);
+    tap(&mut app, KeyCode::KeyE);
+    let alarm = SimTime::at(1, 5, 30);
+    while until(&app) > Some(alarm) {
+        tap(&mut app, KeyCode::ArrowDown);
+    }
+    tap(&mut app, KeyCode::KeyE);
+    let woken = |app: &mut App, at: SimTime, id: &str| {
+        while now(app) < at {
+            assert!(runs_lapse(app) || now(app) < SimTime::at(0, 22, 31));
+            app.update();
+        }
+        need(app, id, 1.0);
+        assert_eq!(wait_for_end(app), HaltReason::Need { need: id.into() });
+        tap(app, KeyCode::KeyR);
+        assert!(matches!(panel(app).unwrap().what, What::SleepOn { .. }));
+        assert_eq!(until(app), Some(alarm), "{id}");
+    };
+    woken(&mut app, SimTime::at(1, 2, 0), "thirst");
+    tap(&mut app, KeyCode::KeyR);
+    // Ohne Ziel weitergeschlafen gilt er noch.
+    tap(&mut app, KeyCode::Digit4);
+    assert_eq!(sim(&app).lapse().unwrap().until, None);
+    woken(&mut app, SimTime::at(1, 5, 15), "bladder");
+    // Von dort eine halbe Stunde weiter und zurück, aber nicht davor.
+    for (code, want) in [
+        (KeyCode::ArrowDown, alarm),
+        (KeyCode::ArrowUp, SimTime::at(1, 6, 0)),
+        (KeyCode::ArrowDown, alarm),
+    ] {
+        tap(&mut app, code);
+        assert_eq!(until(&app), Some(want));
+    }
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(sim(&app).lapse().unwrap().until, Some(alarm));
+    assert_eq!(wait_for_end(&mut app), HaltReason::Time);
+    assert_eq!(now(&app), alarm);
+    frames(&mut app, 10);
+    assert_eq!(task(&app), None, "aufgewacht");
+
+    // Geweckt und aufgestanden: Fürs Warten zählt der Wecker nicht.
+    let mut app = rested(60.0, SimTime::at(0, 23, 10));
+    asleep(&mut app);
+    need(&mut app, "thirst", 1.0);
+    assert!(matches!(wait_for_end(&mut app), HaltReason::Need { .. }));
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 3);
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(panel(&app).unwrap().what, What::Wait);
+    assert_eq!(until(&app), Some(SimTime::at(1, 0, 0)));
+}
+
+/// Auch beim Warten bleibt das Ziel nach einem Halt vorgeschlagen. Wer selbst beendet, fängt
+/// bei der nächsten halben Stunde an.
+#[test]
+fn weiter_warten_behaelt_das_ziel() {
+    let mut app = rested(60.0, SimTime::at(0, 9, 40));
+    let goal = SimTime::at(0, 12, 0);
+    tap(&mut app, KeyCode::KeyR);
+    while until(&app) < Some(goal) {
+        tap(&mut app, KeyCode::ArrowUp);
+    }
+    tap(&mut app, KeyCode::Enter);
+    need(&mut app, "thirst", 1.0);
+    assert!(matches!(wait_for_end(&mut app), HaltReason::Need { .. }));
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(until(&app), Some(goal));
+    tap(&mut app, KeyCode::Enter);
+    // Ebenso, solange er noch wartet.
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(until(&app), Some(goal));
+    tap(&mut app, KeyCode::KeyR);
+    tap(&mut app, KeyCode::Digit1);
+    app.update();
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(until(&app), Some(SimTime::at(0, 10, 30)));
 }
 
 /// `2` und `3` warten ohne Ziel und wechseln das Tempo, `4` geht nur im Schlaf, `5` nie. Bei

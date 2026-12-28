@@ -109,7 +109,14 @@ fn kasten_an_seinem_platz() {
     for what in what {
         for until in ends.clone().map(Some).chain([None]) {
             let what = what.clone();
-            let page = lapse_text::page(&Panel { what, until }, sim);
+            let page = lapse_text::page(
+                &Panel {
+                    what,
+                    until,
+                    set: None,
+                },
+                sim,
+            );
             for (text, size) in [
                 (page.title, TEXT_SIZE),
                 (&page.goal, TEXT_SIZE),

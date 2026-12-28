@@ -44,7 +44,16 @@ fn wrapped(text: &str) -> Vec<String> {
 #[test]
 fn seiten_des_kastens() {
     let sim = sim(at(0, 7, 0));
-    let page = |what: What, until| page(&Panel { what, until }, &sim);
+    let page = |what: What, until| {
+        page(
+            &Panel {
+                what,
+                until,
+                set: None,
+            },
+            &sim,
+        )
+    };
     let wait = page(What::Wait, Some(at(0, 9, 30)));
     assert_eq!(
         (wait.title, wait.goal.as_str()),
@@ -140,7 +149,11 @@ fn hoechstdauer_ab_dem_einschlafen() {
         sim.player_task().map(|t| t.phase),
         Some(PlayerPhase::Running { .. })
     ));
-    let panel = |until| Panel { what: bed(), until };
+    let panel = |until| Panel {
+        what: bed(),
+        until,
+        set: None,
+    };
     assert_eq!(panel(Some(at(0, 14, 30))).limit(&sim), None);
     let longest = panel(Some(at(0, 15, 0))).limit(&sim);
     assert_eq!(longest, Some(8 * SimTime::TICKS_PER_HOUR));
