@@ -680,6 +680,8 @@ fn fill(
         restore_agent(world, seed, agent);
     }
     crate::player::relink_player(world);
+    // Stände von vor dem Rückblick.
+    crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.
     if !world.resource::<Businesses>().by_account.is_empty() {
         crate::business::refresh_derived(world, now);

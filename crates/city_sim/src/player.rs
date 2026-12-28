@@ -35,6 +35,7 @@ pub(crate) mod autopilot;
 mod interact;
 pub(crate) mod lapse;
 pub(crate) mod mailbox;
+pub(crate) mod recap;
 mod shop;
 mod start;
 mod view;
@@ -43,6 +44,7 @@ pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, Rep
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
+pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use start::run_up_line;
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
@@ -189,6 +191,7 @@ impl SimWorld {
         // die schon ab Start kaputt sind.
         reporters_changed(world);
         world.insert_resource(Player { id, entity, boxes });
+        recap::begin(world, now);
         if start.autopilot {
             // Der nächste Tick schaltet ein. Ohne den Schalter bleibt ein Wunsch, der
             // schon vor dem Einzug kam.

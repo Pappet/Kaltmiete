@@ -93,7 +93,7 @@ fn table() -> Vec<Entry> {
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
             satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
             status::StatusCatalog, player::mailbox::MailboxRules,
-            player::lapse::LapseRules,
+            player::lapse::LapseRules, player::recap::RecapRules,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,

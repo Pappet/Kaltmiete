@@ -525,6 +525,14 @@ fn become_resident(sim: &mut SimWorld, player: Entity, resident: bool) {
     }
 }
 
+/// Alle Konten und Außenwelt-Summen. Der Rückblick bleibt weg: Ihn schließt nur, wer der
+/// Spieler ist.
+fn accounts(world: &World) -> Ledger {
+    let mut ledger = world.resource::<Ledger>().clone();
+    assert!(ledger.recap.take().is_some());
+    ledger
+}
+
 /// Der Autopilot entscheidet wie ein Bewohner mit gleichem Zustand und Zufall: dieselben
 /// Entscheidungen, Task-Ereignisse, Orte und Züge, auch bei allen Nachbarn, dazu
 /// dieselben Kontostände, Waren und Haushaltsaufgaben. Der Vergleich beginnt bei `start`
@@ -572,11 +580,7 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
             two.resource::<Items>(),
             "Waren bis {now}"
         );
-        assert_eq!(
-            one.resource::<Ledger>(),
-            two.resource::<Ledger>(),
-            "Konten bis {now}"
-        );
+        assert_eq!(accounts(one), accounts(two), "Konten bis {now}");
         let new = a.0.iter().filter(|d| Some(d.at) > last);
         chosen += new.filter(|d| d.chosen.is_some()).count();
         last = a.0.last().map(|d| d.at).or(last);

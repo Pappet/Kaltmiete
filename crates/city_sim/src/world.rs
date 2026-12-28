@@ -141,6 +141,7 @@ impl SimWorld {
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
         world.insert_resource(crate::player::LapseRules::from_registry(registry));
+        world.insert_resource(crate::player::RecapRules::from_registry(registry));
         world.insert_resource(Reservations::default());
         world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
@@ -1767,6 +1768,8 @@ pub(crate) fn close_household_account_in(world: &mut World, hh: HouseholdId, now
             BookingPurpose::MovingAway,
         );
     });
+    // Mit der letzten Buchung endet auch der letzte Rückblick des Spielers.
+    crate::player::recap::close(world, hh, now);
 }
 
 #[cfg(test)]
