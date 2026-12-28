@@ -64,6 +64,7 @@ use crate::intent_log::ViewPose;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
+use crate::recap::{self, Review};
 use crate::shots::FloorSpec;
 
 /// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
@@ -140,6 +141,8 @@ pub enum Deed {
     OpenPost,
     /// Markiert alles bis zur neuesten Nachricht als gelesen.
     ClosePost,
+    /// Öffnet oder schließt den Tagesrückblick, auch nur in der Ansicht.
+    Recap(bool),
     /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
     OpenRest,
 }
@@ -153,6 +156,7 @@ struct Hud<'w> {
     post: Option<ResMut<'w, Post>>,
     toast: Option<ResMut<'w, Toast>>,
     rest: Option<ResMut<'w, Resting>>,
+    review: Option<ResMut<'w, Review>>,
 }
 
 impl Hud<'_> {
@@ -286,6 +290,16 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
             return Err(fail("vorher `postfach … zu`".into()));
         }
         (Deed::OpenRest, _) => return Ok(()),
+        (Deed::Recap(open), _) => {
+            let Some(review) = &mut hud.review else {
+                return Err(fail("ohne Rückblick".into()));
+            };
+            if *open && recap::data(sim).is_none() {
+                return Err(fail("es gibt noch keinen Rückblick".into()));
+            }
+            review.open = *open;
+            return Ok(());
+        }
         (Deed::Send(intent), _) => intent.clone(),
         (Deed::OpenPost | Deed::ClosePost, None) => return Err(fail("ohne Postfach".into())),
         (Deed::OpenPost, Some(post)) => {
@@ -646,6 +660,8 @@ mod tests {
     use crate::locks::{Locks, LocksPlugin, tests::game};
     use crate::player::tests::view_app_with;
     use crate::post::PostPlugin;
+    use crate::recap::RecapPlugin;
+    use crate::recap_text;
     use crate::shots;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
@@ -759,7 +775,7 @@ mod tests {
                 .insert_resource(mini_doors())
                 .insert_resource(Furniture(furn))
                 .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin))
-                .add_plugins(LapsePlugin);
+                .add_plugins((LapsePlugin, RecapPlugin { auto: true }));
         });
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut seen = Vec::new();
@@ -1018,6 +1034,8 @@ postfach 1 00:00:10 auf
     type Rested = (Option<String>, Option<(String, String)>, Vec<String>);
 
     fn rested(world: &World) -> Rested {
+        // Auch nicht nach einer Nacht: Bestehende Serien bleiben, wie sie sind.
+        assert!(!world.resource::<Review>().open);
         let rest = world.resource::<Resting>();
         let page = rest.panel.as_ref().map(|p| {
             let page = lapse_text::page(p, &world.resource::<Sim>().0);
@@ -1058,6 +1076,41 @@ postfach 1 00:00:10 auf
             post,
         ];
         assert_eq!(got, want);
+    }
+
+    /// Die mitgelieferte Serie zeigt einen Tag mit Miete und Ereignissen und einen ruhigen.
+    /// Dass sie in Aufnahmen nicht von selbst kommt, prüft [`rested`] mit.
+    #[test]
+    fn serie_rueckblick_zeigt_zwei_tage() {
+        let page = |world: &World| {
+            let sim = &world.resource::<Sim>().0;
+            let open = world.resource::<Review>().open;
+            let data = recap::data(sim).filter(|_| open)?;
+            Some(recap_text::page(
+                &data,
+                &world.resource::<Content>().registry,
+            ))
+        };
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/shots/rueckblick.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let got = run_series(&series_args("rueckblick"), &text, page).unwrap();
+        println!("{got:#?}");
+        let [Some(rent), Some(quiet)] = &got[..] else {
+            panic!("zwei Seiten");
+        };
+        let has = |lines: &[crate::post_text::Line], what: &str| {
+            lines.iter().any(|l| l.text.contains(what))
+        };
+        for kind in ["Sozialleistung", "Miete", "Einkäufe"] {
+            assert!(has(&rent.money, kind), "{kind}");
+        }
+        assert!(has(&rent.events, "Miete gezahlt") && has(&rent.events, "ist repariert"));
+        assert_eq!((quiet.money.len(), quiet.events.len()), (1, 1));
+        assert!(has(&quiet.events, "Nichts Besonderes"));
+
+        let early = "spieler\nrueckblick 1 07:01 auf\n1 07:02 uebersicht alle a.png\n";
+        let e = run_series(&game(), early, |_| ()).unwrap_err();
+        assert_eq!(e, "Zeile 2: es gibt noch keinen Rückblick");
     }
 
     /// Der Grund steht so lange im Bild wie bei 1×: sechs Echtsekunden, 180 Ticks. Von außen

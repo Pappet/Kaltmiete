@@ -15,6 +15,7 @@ use crate::models::ModelSet;
 use crate::player::EYE_HEIGHT;
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::post::PostPlugin;
+use crate::recap::RecapPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
@@ -73,7 +74,9 @@ pub(crate) fn playing_scenario(
             .insert_resource(mini())
             .insert_resource(Furniture(furn))
             .add_plugins((DoorsPlugin, aim::AimPlugin, LocksPlugin))
-            .add_plugins((ActPlugin, PostPlugin, LapsePlugin, AutopilotPlugin));
+            .add_plugins((ActPlugin, PostPlugin, LapsePlugin, AutopilotPlugin))
+            // Von selbst käme er in jedem Test, der schläft.
+            .add_plugins(RecapPlugin { auto: false });
     });
     frames(&mut app, 10);
     app
