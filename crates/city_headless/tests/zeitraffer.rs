@@ -11,7 +11,7 @@ use city_headless::replay::replay;
 use city_headless::{NavMode, RunConfig, build_world};
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::SimWorld;
-use city_sim::player::{Halt, HaltReason, MessageKind, Stop};
+use city_sim::player::{Halt, HaltReason, MessageKind, PlayerPhase, Stop};
 use city_sim::population::object_id;
 use std::path::Path;
 
@@ -170,6 +170,29 @@ fn wecker_haelt_auf_den_tick() {
     }
 }
 
+/// Endet der Zeitraffer vor dem Wecker, klingelt der trotzdem: Der Schlaf endet zur
+/// gestellten Zeit, auch wenn der Ereignissprung darüber hinwegrechnet.
+#[test]
+fn wecker_gilt_ohne_zeitraffer() {
+    let registry = registry();
+    let alarm = SimTime(2 * HOUR + 777);
+    let hashes = [true, false].map(|jump| {
+        let mut sim = world(&registry, &scenario(), NavMode::Off);
+        set_needs(&mut sim, &registry, &[]);
+        for intent in [sleep(), begin(Some(alarm))] {
+            sim.push_intent(sim.now(), intent).unwrap();
+        }
+        sim.run_until(SimTime(HOUR), jump);
+        sim.push_intent(sim.now(), Intent::SetLapse(None)).unwrap();
+        sim.run_until(alarm, jump);
+        assert!(sim.lapse().is_none() && sim.player_task().is_some());
+        sim.run_until(SimTime(3 * HOUR), jump);
+        assert_eq!((sim.player_task(), sim.last_halt()), (None, None));
+        sim.state_hash()
+    });
+    assert_eq!(hashes[0], hashes[1]);
+}
+
 /// Weiter als acht Stunden reicht der Schlaf nicht: Der Wecker klingelt an seinem Ende,
 /// und das Ziel ist noch nicht erreicht.
 #[test]
@@ -266,6 +289,12 @@ fn interaktion_zu_ende() {
     let intents = [begin(Some(until))];
     let halt = everywhere(&[], &intents, Some((at, &start)), until + 1);
     assert_eq!(halt, time(until));
+
+    // Beim Warten eingeschlafen, endet er mit dem Schlaf.
+    let halt = everywhere(&[], &[begin(None)], Some((at, &start)), SimTime(12 * HOUR));
+    assert_eq!(halt.reason, HaltReason::InteractionEnded);
+    let slept = halt.at.ticks() - at.ticks();
+    assert!((7 * HOUR..=8 * HOUR + 1).contains(&slept), "{slept}");
 }
 
 /// Der Autopilot versorgt sich selbst: Weder das Ende einer Tätigkeit noch ein Bedürfnis
@@ -324,6 +353,82 @@ fn umschalten_haelt_nicht() {
         HaltReason::Need { .. } | HaltReason::InteractionEnded
     );
     assert!(own, "{reason:?}");
+}
+
+/// Unterwegs bricht das Ausschalten ab, was der Autopilot vorhatte. Auch das hält nicht an.
+#[test]
+fn umschalten_unterwegs_haelt_nicht() {
+    let registry = registry();
+    let mut sim = world(&registry, &scenario(), NavMode::Off);
+    for intent in [Intent::SetAutopilot(true), begin(None)] {
+        sim.push_intent(sim.now(), intent).unwrap();
+    }
+    let mut on_the_way = 0;
+    while sim.now() < SimTime(20 * HOUR) {
+        assert_eq!(sim.run_until_halt(sim.now() + 20, true), Stop::Reached);
+        let task = sim.player_task();
+        if task.is_none_or(|t| matches!(t.phase, PlayerPhase::Running { .. })) {
+            continue;
+        }
+        on_the_way += 1;
+        // Bedürfnisse sollen von Hand nicht dazwischenkommen.
+        set_needs(&mut sim, &registry, &[]);
+        for on in [false, true] {
+            sim.push_intent(sim.now(), Intent::SetAutopilot(on))
+                .unwrap();
+            let next = sim.now() + 1;
+            assert_eq!(sim.run_until_halt(next, true), Stop::Reached);
+        }
+    }
+    assert!(on_the_way >= 5, "{on_the_way}");
+}
+
+/// Im Autopilot ist ein Ziel kein Wecker: Der Schlaf läuft bis zu seinem Ende weiter.
+#[test]
+fn autopilot_stellt_keinen_wecker() {
+    let registry = registry();
+    let mut sim = world(&registry, &scenario(), NavMode::Off);
+    sim.push_intent(sim.now(), Intent::SetAutopilot(true))
+        .unwrap();
+    let sleeps = |sim: &SimWorld| {
+        let task = sim.player_task().filter(|t| t.interaction == "bed.sleep");
+        task.map(|t| t.phase)
+            .filter(|p| matches!(p, PlayerPhase::Running { .. }))
+    };
+    while sleeps(&sim).is_none() {
+        assert!(sim.now() < SimTime(24 * HOUR), "schläft nie");
+        sim.run_until(sim.now() + MINUTE, true);
+    }
+    let before = sleeps(&sim);
+    let until = sim.now() + 20 * MINUTE;
+    sim.push_intent(sim.now(), begin(Some(until))).unwrap();
+    assert_eq!(sim.run_until_halt(until + 1, true), Stop::Halt);
+    assert_eq!(sim.last_halt(), Some(&time(until)));
+    sim.run_until(until + 1, true);
+    assert_eq!(sleeps(&sim), before, "derselbe Schlaf mit demselben Ende");
+}
+
+/// Während eines Zeitraffers springt die Simulation weiter, auch nach einer Nachricht, die
+/// ihn nicht beendet.
+#[test]
+fn sprung_springt_weiter() {
+    let registry = registry();
+    let mut sim = world(&registry, &scenario(), NavMode::Off);
+    // Alles schon beim Beginn kritisch, damit nur Post halten könnte.
+    let player = sim.player().unwrap();
+    for need in registry.needs.keys() {
+        assert!(sim.set_need_for_test(player, need, 0.0));
+    }
+    sim.push_intent(sim.now(), begin(None)).unwrap();
+    // Montag um 08:00 ist Zahltag.
+    let paid = SimTime::at(7, 8, 0) + 1;
+    assert_eq!(sim.run_until_halt(paid, true), Stop::Reached);
+    assert!(sim.player_messages().next().is_some(), "keine Post");
+    let before = sim.schedule_runs();
+    assert_eq!(sim.run_until_halt(paid + 2 * HOUR, true), Stop::Reached);
+    assert!(sim.lapse().is_some());
+    let runs = sim.schedule_runs() - before;
+    assert!(runs < HOUR / 4, "{runs} von {} Ticks", 2 * HOUR);
 }
 
 /// Ein Defekt in seiner Wohnung hält mitten im Zeitraffer, einer beim Nachbarn nicht.

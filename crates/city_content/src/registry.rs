@@ -1145,7 +1145,7 @@ fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
 }
 
 /// Dringlichkeitskurve: mindestens zwei Stützpunkte, Werte streng aufsteigend
-/// in 0–100, Dringlichkeiten in 0–1, alles endlich.
+/// in 0–100, Dringlichkeiten in 0–1 und nirgends steigend, alles endlich.
 fn validate_urgency_curve(need: &NeedDef) -> Result<(), ContentError> {
     let invalid = |reason: String| ContentError::Invalid {
         id: need.id.clone(),
@@ -1170,6 +1170,12 @@ fn validate_urgency_curve(need: &NeedDef) -> Result<(), ContentError> {
     if need.urgency.windows(2).any(|w| w[0].0 >= w[1].0) {
         return Err(invalid(
             "Stützpunkte der Dringlichkeitskurve müssen streng aufsteigend sein".into(),
+        ));
+    }
+    // Der Ereignissprung sucht danach, wann ein Bedürfnis kritisch wird (Notiz 0059).
+    if need.urgency.windows(2).any(|w| w[0].1 < w[1].1) {
+        return Err(invalid(
+            "die Dringlichkeit darf mit dem Wert nicht steigen".into(),
         ));
     }
     Ok(())
@@ -1490,6 +1496,8 @@ mod tests {
             vec![(50.0, 1.0), (50.0, 0.0)],
             vec![(60.0, 1.0), (20.0, 0.0)],
             vec![(0.0, 1.5), (100.0, 0.0)],
+            vec![(0.0, 0.0), (100.0, 1.0)],
+            vec![(0.0, 1.0), (40.0, 0.2), (60.0, 0.3), (100.0, 0.0)],
             vec![(-5.0, 1.0), (100.0, 0.0)],
             vec![(0.0, f32::NAN), (100.0, 0.0)],
         ] {
@@ -1503,6 +1511,13 @@ mod tests {
         }
         let mut ok = Registry::default();
         ok.insert_need(base()).unwrap();
+        // Ein flaches Stück ist erlaubt.
+        ok.insert_need(NeedDef {
+            id: "y".into(),
+            urgency: vec![(0.0, 1.0), (20.0, 0.5), (60.0, 0.5), (100.0, 0.0)],
+            ..base()
+        })
+        .unwrap();
         assert!(ok.validate().is_ok());
     }
 

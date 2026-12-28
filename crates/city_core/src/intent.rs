@@ -78,12 +78,12 @@ pub enum Intent {
     /// Der Spieler meldet den Mangel an `object` seinem Vermieter. Geht von
     /// überall, aber nur für seine Wohnung und je Mangel einmal.
     ReportDefect { object: ObjectId },
-    /// Zeitraffer des Spielers beginnen (`Some`) oder beenden (`None`). Das Tempo selbst
-    /// setzt [`Intent::SetTimeScale`]; hier geht es darum, wann er endet.
-    SetLapse(Option<LapseGoal>),
     /// Der Autopilot soll den Spieler steuern oder nicht mehr. Pose, Wahl, Abbruch
     /// und Abschluss schalten ihn ebenfalls aus.
     SetAutopilot(bool),
+    /// Zeitraffer des Spielers beginnen (`Some`) oder beenden (`None`). Das Tempo selbst
+    /// setzt [`Intent::SetTimeScale`]; hier geht es darum, wann er endet.
+    SetLapse(Option<LapseGoal>),
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist

@@ -2277,13 +2277,17 @@ fn lapse_survives_and_is_absent_in_old_states() {
     sim.push_intent(SimTime(0), goal).unwrap();
     let (_, named) = replace_bytes(&bytes(&sim), b"\xa8SetLapse\x81\xa5until\xcd\xc3\x51", b"");
     assert_eq!(named, 1);
+    // Schon beim Beginn kritisch: Ginge das beim Laden verloren, hielte er sofort.
+    assert!(sim.set_need_for_test(player, "hunger", 10.0));
     let mut loaded = reload(&sim, &registry);
     for run in [&mut sim, &mut loaded] {
         run.run_until(SimTime(20_000), true);
     }
-    assert!(sim.lapse().is_some());
+    let lapse = sim.lapse().unwrap();
+    assert!(lapse.critical.contains("hunger") && lapse.task.is_some());
     assert_eq!(sim.lapse(), loaded.lapse());
     let mut again = reload(&loaded, &registry);
+    assert_eq!(again.lapse(), loaded.lapse());
     for run in [&mut sim, &mut loaded, &mut again] {
         let stop = run.run_until_halt(SimTime(60_000), true);
         assert_eq!(
