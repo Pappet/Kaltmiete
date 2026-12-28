@@ -1,6 +1,6 @@
 # 0058 – Autopilot des Spielers
 
-- **Status:** vorgeschlagen, vierzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, fünfzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-27
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil A, Issue #167)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
@@ -131,12 +131,16 @@ sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
   Szene. Den Versatz beim Einschalten (bis 0,5 m) holt sie in 0,25 s oder mehr auf. Weiter als
   6,75 m springt sie.
 - **Szene:** Im Autopilot steht der Spieler darin wie jeder Bewohner. Sein Schild beginnt mit
-  „Du“, denn er hat keinen Namen. Zu Fuß nimmt ihn
-  `CurrentScene::take_player` nach dem Glätten heraus, sonst steckte die Kamera in ihm.
+  „Du“, denn er hat keinen Namen. Zu Fuß nimmt ihn `CurrentScene::take_player` nach dem
+  Glätten heraus, sonst steckte die Kamera in ihm. Im Beobachter bleibt er eine Kapsel: Ein
+  Outfit hängt am Geschlecht (Notiz 0054), und das hat er nicht.
 - **Ausschalten:** Er steht, bis die laufende Interaktion endet. Steckt er danach in einem Kollider
   (Bett, Sofa), sucht die Ansicht den nächsten freien Punkt im selben Raum, höchstens 1,5 m weit,
   und gleitet mit 2 m/s dorthin.
 - **Zeile unter der Uhr:** „Autopilot · Tätigkeit“, die Tätigkeit aus seinem Schild.
+- **Postfach** (Notiz 0057): `P`, Pfeile und Eingabe wirken wie von Hand und schalten nicht aus.
+  Meldet er einen Mangel selbst, sagt das keine Meldung in der Bildmitte; im Postfach steht er
+  dann als gemeldet.
 - **Aufnahmen:** Mit einem Szenario im Autopilot sendet `--shots` keine Pose, `fp:` zeigt dann seine
   Augen; vom Bild zählt nur der Blick.
 
@@ -248,8 +252,8 @@ Ohne eigene Regel folgt außerdem:
   der Marker für den Mieter.
 - Was ein Task von Bewohnern in die Tasche legt, muss der Spieler von Hand loswerden. Das prüft
   `player_can_get_rid_of_what_the_autopilot_takes` am Content.
-- **Tempo:** Der Autopilot kennt keine Grenze, headless und in der Ansicht. Wie schnell der
-  Zeitraffer im Spiel sein darf (bis 20×), regelt #166.
+- **Tempo:** Der Autopilot selbst kennt keine Grenze. Wie schnell es im Spiel gehen darf, regelt
+  der Zeitraffer (Notiz 0059).
 - Über 1× zieht die Kamera dem Körper nach. Wer in diesem Augenblick ausschaltet, steht dort, wo er
   zu sehen ist. Ist das noch der vorige Raum, bricht eine eben begonnene Interaktion ab. Bei der
   Abnahme mit hohem Tempo darauf achten.
@@ -278,18 +282,20 @@ Ohne eigene Regel folgt außerdem:
   leeren Tasche, neue Abbauraten im Schlaf, Wahl eines unbekannten Objekts, keine Bewertung des
   Mietvertrags.
 - **Körper** (`city_headless/tests/autopilot_lod0.rs`, Raster-Navigation): Einschalten an jedem Punkt
-  von oben (Grenze 500 mm) und im Bett nach dem Aufstehen (Grenze 1 m), Umschalten auf der Treppe, der Türschwelle, am Bett und in der Schlange.
-  Zwei Tage mit Körper in jedem Tick: kein Schritt über 125 mm, kein Festhänger. Maskierter Hash
-  jeweils gleich dem Lauf ohne Navigation.
+  von oben (Grenze 500 mm) und im Bett nach dem Aufstehen (Grenze 1 m), Umschalten auf der
+  Treppe, der Türschwelle, am Bett und in der Schlange. Zwei Tage mit Körper in jedem Tick: kein
+  Schritt über 125 mm, kein Festhänger. Maskierter Hash jeweils gleich dem Lauf ohne Navigation.
 - **Szenario:** die Tabelle oben auf den Seeds 1–3, dazu nie an einem Ort ohne Rechteck, alle
-  5 Minuten geprüft; voller Lauf gleich Ereignissprung; Kette aus Speicherständen (`tests/speicherstand.rs`).
+  5 Minuten geprüft; voller Lauf gleich Ereignissprung; Kette aus Speicherständen
+  (`tests/speicherstand.rs`).
 - **Protokoll:** Zwei Tage mit Umschalten durch Schalter, Gehen und Wahl, nachgespielt bitgleich
   (`tests/spieler.rs`).
 - **Ansicht** (`city_view/src/autopilot/tests.rs`): Umschalten in Wohnung, Tür und Straße mit 60 und
   144 Hz, höchstens 5,4 cm je Bild (Grenze 0,3 m); keine Pose im Protokoll, auch in Bildern ohne
   Tick; Übernahme aus Bett, Sofa, Toilette, Herd, Schlange und Theke, danach geht er weg; dasselbe
   Weggehen von allen 247 Plätzen des Viertels (aus 105 tritt er heraus); Aufnahme mit Umschalten
-  durch Tasten, nachgespielt bitgleich.
+  durch Tasten, nachgespielt bitgleich; Postfach öffnen und melden im Autopilot; die Zeile
+  braucht auch mit der längsten Tätigkeit höchstens zwei Zeilen.
 - **Monitor:** Jeder Task findet seine Entscheidung und umgekehrt, jede Wahl steht in der
   Kandidatentabelle.
 
@@ -321,3 +327,5 @@ Ohne eigene Regel folgt außerdem:
 14. **Getränk austrinken.** Von Hand trinkt er nur aus, was der Autopilot gekauft hat, zu Hause am
     Kühlschrank. Damit könnte er Getränke auch selbst kaufen (Notiz 0046, Frage 18). Empfehlung:
     Kauf von Hand erst mit 4.15, bis dahin so lassen.
+15. **Eigene Meldung des Autopilot.** Meldet er einen Mangel, erfährt der Spieler es nur im
+    Postfach. Empfehlung: so lassen, eine Einblendung zu jeder Handlung störte im Zeitraffer.

@@ -371,8 +371,9 @@ beginnt sie, `F` bricht ab.
 - Was nur Personal darf, steht nicht da.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
-Bewohner ohne Arbeit, bei jedem Zeitfaktor (die Grenze im Spiel regelt #166). In der Pause schaltet
-nichts um.
+Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
+dann nur bei dringender Post, einem Defekt und am Ziel an, nicht bei einem Bedürfnis oder am Ende
+einer Tätigkeit. In der Pause schaltet nichts um.
 
 - Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
   ihm, umsehen bleibt frei. Wählen geht nicht. `Tab` schaltet nichts um; im Beobachter steht er

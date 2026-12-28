@@ -61,5 +61,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0055 | Modelle für Möbel und Türblätter in der Ansicht | vorgeschlagen |
 | 0056 | Figuren als Standard | vorgeschlagen, acht Punkte vorläufig |
 | 0057 | Postfach des Spielers und Mängelmeldung | vorgeschlagen, 19 Punkte vorläufig |
-| 0058 | Autopilot des Spielers | vorgeschlagen, vierzehn Punkte vorläufig |
+| 0058 | Autopilot des Spielers | vorgeschlagen, fünfzehn Punkte vorläufig |
 | 0059 | Zeitraffer des Spielers: Warten, Schlafen und wann er endet | vorgeschlagen, 13 Punkte vorläufig |
