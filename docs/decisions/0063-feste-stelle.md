@@ -140,13 +140,16 @@ Konto und Laufkundschaft der Bäckerei.
 
 ### Messung
 
-Acht Tage, Seeds 1 / 2 / 3, noch mit 260 € Laufkundschaft (2026-12-29):
+Acht Tage, Seeds 1 / 2 / 3 (2026-12-29):
 
 | Lage | Kunden an den Theken | davon bei ihm | gebackene Stück | Lohn |
 | --- | --- | --- | --- | --- |
 | Stelle frei | 75 / 76 / 81 | 0 | 343 / 346 / 351 | – |
 | Aushilfe im Autopilot | 81 / 74 / 73 | 59 / 53 / 53 | 351 / 344 / 343 | je 265 € |
 | hat die Stelle, kommt nie | 85 / 76 / 75 | 0 | 355 / 346 / 345 | –, nach drei Schichten gekündigt |
+
+Acht Wochen mit Aushilfe, Seed 1: 265 € Lohn jede Woche, das Konto der Bäckerei geht von 5000 € auf
+6338,10 €. Mit 260 € Laufkundschaft wären es 4898,10 €.
 
 ### Geprüft durch Tests
 
