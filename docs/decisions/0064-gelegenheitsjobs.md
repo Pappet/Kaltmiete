@@ -67,7 +67,14 @@ rechnet allein mit den Einkommen der Rollen.
 ### Autopilot
 
 Vier Tasks (`tasks.ron`) führen ihn durch dieselben Schritte. Sie werben mit dem Bedürfnis nach
-Haushalt; Hunger, Schlaf und Schicht gehen vor. Eine Kiste fängt er immer an der Palette an.
+Haushalt. Eine Kiste fängt er immer an der Palette an. Ein Schritt am Job beginnt nicht,
+
+- solange Hunger, Durst, Blase oder Hygiene unter 30 liegt (`pre_shift_floor`, Notiz 0053) und er
+  gerade etwas dagegen tun kann. Kann er das nicht, arbeitet er: Wer Hunger und kein Geld hat, muss es
+  verdienen können.
+- in der Stunde vor dem Aufbruch zur Schicht. Dort kann er sich danach stundenlang nicht waschen.
+
+Ohne diese Regeln nahm der Job ihm das Waschen: Die Hygiene lag bis 250 min am Stück unter 10.
 
 ### Oberfläche
 
@@ -123,22 +130,35 @@ Acht Tage im Autopilot, Seeds 1 / 2 / 3, zu Beginn ein kaputter Wasserhahn (2026
 
 | Lage | Kisten | Reparatur | Lohn der Stelle | Einkäufe in 7 Tagen |
 | --- | --- | --- | --- | --- |
-| ohne Stelle | 140 / 140 / 140 € | 20 / 0 / 0 € | – | 82,09 / 86,19 / 89,26 € |
-| mit Stelle | 140 / 120 / 120 € | 0 / 20 / 20 € | 265 € | 42,50 / 40,63 / 47,55 € |
+| ohne Stelle | 140 / 140 / 140 € | 20 / 0 / 0 € | – | 87,51 / 92,33 / 92,34 € |
+| mit Stelle | 140 / 140 / 140 € | 0 / 0 / 0 € | 265 € | 49,25 / 42,63 / 45,80 € |
 | nimmt nichts an | 0 | 0 | – | 0 |
 
-Ohne Stelle verdient er in den ersten sieben Tagen 140 / 120 / 120 € und gibt 82 bis 89 € für Einkäufe
+Ohne Stelle verdient er in den ersten sieben Tagen 140 / 120 / 120 € und gibt 87 bis 92 € für Einkäufe
 aus. Die Sozialleistung bleibt mit und ohne Jobs bei 150 €. Mit Stelle versäumt er keine Schicht so weit,
 dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwerker schneller.
+Mit Stelle ist er das am ersten Tag immer, weil der Spieler erst nach der Schicht ans Brett geht.
+
+Längste Zeit am Stück mit Hygiene unter 10, Seeds 1–12, höchster Wert:
+
+| Szenario | ohne Jobs | Jobs ohne die Regeln | Jobs mit den Regeln |
+| --- | --- | --- | --- |
+| `autopilot_8_tage` | 35 min | 250 min | 35 min |
+| `aushilfe_8_tage` | 25 min | 160 min | 55 min |
+| `gelegenheitsjobs_8_tage` | 60 min | 195 min | 30 min |
+
+Er schafft weiter jeden Kistenjob, an Arbeitstagen bis spätestens 15:14.
 
 ### Geprüft durch Tests
 
 - `city_sim/src/player/gig/tests.rs`: Aushang und Verfall über eine Woche, Einzug tagsüber, beide Jobs auf
   den Cent, Abbruch in jedem Schritt, Frist mitten im Schritt, Wegzug, angenommen und nicht gekommen,
-  mehrere Tage annehmen und nicht kommen, zu spät angenommen, Post, Ladenschluss, Zugang nur für den Job, was als Reparatur aushängt, Übernahme durch den Autopilot, Speicherstand,
+  mehrere Tage annehmen und nicht kommen, zu spät angenommen, Post, Ladenschluss, Zugang nur für den Job,
+  was als Reparatur aushängt, Übernahme durch den Autopilot, Speicherstand,
   Ereignissprung, Hash.
+- `city_sim/src/ai/tests.rs`: Der Job wartet nur, wenn es Abhilfe gibt.
 - `city_headless/tests/gelegenheitsjobs.rs` (Release): ohne Stelle, mit Stelle, ohne anzunehmen; je acht Tage auf
-  Seeds 1–3 mit Tagesgrenze, Geld- und Warenerhaltung; voller Lauf gegen Ereignissprung.
+  Seeds 1–3 mit Tagesgrenze, Hygiene, Geld- und Warenerhaltung; voller Lauf gegen Ereignissprung.
 - `city_sim/src/save/tests.rs`: Stand ohne Brett und Möbel lädt; ohne Palette oder Regal endet der Kistenjob.
 - `city_content`: Ladeprüfung der Jobs. `city_view`: Kistenjob mit den Tasten, Texte, Quader der Kisten.
 

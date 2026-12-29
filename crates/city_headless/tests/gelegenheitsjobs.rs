@@ -12,10 +12,14 @@ use city_sim::economy::{AccountId, BookingPurpose, Party};
 use city_sim::goods::Items;
 use city_sim::player::{GigWork, MessageKind};
 use city_sim::population::object_id;
+use city_sim::scheduler::AgentIndex;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 const WAGE: Money = Money(2_000);
+/// So lange liegt seine Hygiene höchstens am Stück unter 10. Ohne Jobs sind es auf den Seeds
+/// 1–12 bis 60 min. Als der Job noch vor dem Waschen kam, waren es bis 250.
+const MAX_DIRTY: u64 = 60 * SimTime::TICKS_PER_MINUTE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
@@ -63,6 +67,8 @@ struct Week {
     benefit: Vec<Money>,
     wages: Vec<Money>,
     warned: bool,
+    /// Längste Zeit am Stück mit Hygiene unter 10, in Ticks.
+    dirty: u64,
     hash: String,
 }
 
@@ -73,8 +79,16 @@ fn observe(config: &RunConfig, registry: &Registry) -> Week {
     let faucet = object_id("mini", "b_flat_5_faucet");
     let mut week = Week::default();
     let end = SimTime::at(config.days, 0, 0);
+    let mut dirty_since = None;
     while sim.now() < end {
         sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        if sim.needs_now(entity).unwrap().values["hygiene"] < 10.0 {
+            let since = *dirty_since.get_or_insert(sim.now());
+            week.dirty = week.dirty.max(sim.now() - since);
+        } else {
+            dirty_since = None;
+        }
         for gig in sim.player_gigs() {
             let kind = match gig.work {
                 GigWork::Crates { shop, .. } => format!("Kisten {shop:?}"),
@@ -154,6 +168,14 @@ fn eine_woche_am_brett() {
         // Den Wasserhahn repariert genau einer: er oder ein Handwerker.
         for week in [&gigs, &with_job, &idle] {
             assert_eq!(week.repairs.len() + week.craft.len(), 1, "Seed {seed}");
+        }
+
+        // Er wäscht sich trotz der Jobs, und keine Annahme bleibt liegen.
+        for week in [&gigs, &with_job] {
+            let minutes = week.dirty / SimTime::TICKS_PER_MINUTE;
+            println!("Seed {seed}: Hygiene höchstens {minutes} min unter 10");
+            assert!(week.dirty <= MAX_DIRTY, "Seed {seed}: {minutes} min");
+            assert!(week.crates.len() + week.repairs.len() >= 7, "Seed {seed}");
         }
 
         // Ohne Stelle verdient er in sieben Tagen mehr, als er für Essen ausgibt.
