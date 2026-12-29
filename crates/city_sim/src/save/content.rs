@@ -621,6 +621,7 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
     world
         .resource_mut::<Mailbox>()
         .forget_objects(|object| lost.contains(&object));
+    crate::player::gig::forget_objects(world, |object| lost.contains(&object));
 }
 
 /// Entfernt ein Objekt, das niemand mehr nutzt, aus der Welt und allen Indizes.

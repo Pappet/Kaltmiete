@@ -48,6 +48,8 @@ mod figures;
 mod focus;
 mod frames;
 mod furniture;
+mod gig_crates;
+mod gig_text;
 mod glb;
 mod glide;
 mod graybox;
@@ -702,6 +704,8 @@ fn main() -> ExitCode {
         );
     }
     if plays {
+        app.add_plugins(gig_crates::GigCratesPlugin)
+            .add_systems(Startup, gig_crates::spawn.after(furniture::spawn));
         app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
             .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
         app.add_plugins((

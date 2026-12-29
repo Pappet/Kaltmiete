@@ -165,5 +165,16 @@ GoodsFile(
             model: Some("props/clutter/beer_crate_empty.glb"),
             deposit: 150,
         ),
+        // Kiste des Kistenjobs (Issue #170, Notiz 0064): nur die Verpackung, daher ohne
+        // Preis und Pfand. Was der Laden bestellt und bezahlt, bucht seine Lieferung.
+        Good(
+            id: "delivery_crate",
+            name: "Kiste mit Ware",
+            tags: ["gig_crate"],
+            price: 0,
+            purchase_price: 0,
+            gains: {},
+            size: Some(Bulky),
+        ),
     ],
 )

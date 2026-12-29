@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub(crate) mod autopilot;
+pub(crate) mod gig;
 mod interact;
 pub(crate) mod job;
 pub(crate) mod lapse;
@@ -42,6 +43,9 @@ mod start;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::by_hand;
+pub use gig::{
+    GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
+};
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use job::{JobView, NO_OBJECT};
@@ -207,6 +211,8 @@ impl SimWorld {
         for defect in open {
             mailbox::note_failure(world, defect, now);
         }
+        // Zuletzt: Was er schon meldete oder beauftragte, zählt für den Aushang von heute.
+        gig::post_day(world, now);
         // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
         // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
         follow_pose(world);

@@ -9,11 +9,12 @@ use city_content::{AccessContext, Registry};
 use std::collections::BTreeSet;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 9] = [
+const TEMPLATES: [&str; 10] = [
     "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
+    "kistenjob",
     "neues_spiel",
     "schichtbeginn",
     "tag_5_18_uhr",
@@ -154,6 +155,30 @@ fn vorlagen_in_der_ansicht() {
         assert_eq!(crate::act::tests::place(&app), place, "{name}");
         assert!(sim(&app).player().is_some());
     }
+}
+
+/// Beim Start von `kistenjob` ist das Schwarze Brett im Bild: vor ihm und nicht am Rand.
+#[test]
+fn kistenjob_beginnt_mit_blick_aufs_brett() {
+    let (args, scenario) = begin(&["--scenario", &file("kistenjob")]);
+    let content = crate::load(&args, SimTime::ZERO).unwrap().0;
+    let (foot, yaw, _) = start_point(&args, &scenario, &content);
+    let (_, furniture) =
+        city_graybox::furnish_registry(&content.registry, &content.district).unwrap();
+    let board = furniture
+        .boxes
+        .iter()
+        .find(|b| b.object == "community_board");
+    let board = board.unwrap();
+    let [min, max] = [board.min(), board.max()];
+    let to = Vec3::new((min.x + max.x) / 2.0, foot.y, (min.z + max.z) / 2.0) - foot;
+    let ahead = Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z;
+    let off = to.angle_between(ahead).to_degrees();
+    assert!(
+        off < 25.0 && to.length() < 7.0,
+        "{off}°, {} m, {foot} {yaw}",
+        to.length()
+    );
 }
 
 /// Eine Aufnahme mit spätem Start spielt `city_headless` ohne Abweichung nach, auch wenn

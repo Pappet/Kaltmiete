@@ -462,7 +462,9 @@ fn modell_oder_kasten() {
     let kept: std::collections::BTreeSet<&str> =
         boxes.boxes.iter().map(|b| b.object_type.as_str()).collect();
     let want = ["bed", "sofa", "staff_table", "standing_table", "tv"];
-    assert_eq!(kept, want.into());
+    // Die drei für Gelegenheitsjobs haben nie ein Modell.
+    let bare = ["delivery_pallet", "notice_board", "storage_rack"];
+    assert_eq!(kept, want.into_iter().chain(bare).collect());
     // Kollider und Fadenkreuz lesen die Posen, die bleiben alle.
     assert_eq!(boxes.placements, furn.placements);
     let drawn: usize = merge(&furn, &set, &light(&furn))
@@ -470,6 +472,10 @@ fn modell_oder_kasten() {
         .map(|b| b.shape.indices.len() / 36)
         .sum();
     assert_eq!(drawn + boxes.boxes.len(), furn.boxes.len());
+}
+
+fn has_model(registry: &Registry, p: &Placement) -> bool {
+    !registry.objects[&p.object_type].model.is_empty()
 }
 
 /// Jedes Modell steht an seiner Pose auf dem Boden und deckt die Grundfläche, in allen
@@ -482,7 +488,7 @@ fn modelle_decken_ihre_grundflaeche() {
     let (set, report) = ModelSet::read(&registry, |m| Ok(Some(hull_of(&registry, m))));
     assert_eq!(report, Report::default());
     let mut turns = std::collections::BTreeSet::new();
-    for p in furn.placements.iter().filter(|p| p.footprint.is_some()) {
+    for p in furn.placements.iter().filter(|p| has_model(&registry, p)) {
         let one = Furnishing {
             placements: vec![p.clone()],
             ..default()
@@ -540,7 +546,7 @@ fn licht_je_raum_und_richtung() {
     let furn = furnished(&registry);
     let light = light(&furn);
     let (set, _) = ModelSet::read(&registry, |m| Ok(Some(hull_of(&registry, m))));
-    for p in furn.placements.iter().filter(|p| p.footprint.is_some()) {
+    for p in furn.placements.iter().filter(|p| has_model(&registry, p)) {
         let one = Furnishing {
             placements: vec![p.clone()],
             ..default()
@@ -786,9 +792,15 @@ fn ansicht_zeigt_modell_oder_kasten() {
     let furn = &world.resource::<Furniture>().0;
     let of = |kind: &str| furn.boxes.iter().filter(|b| b.object_type == kind).count();
     let (sofas, beds) = (of("sofa"), of("bed"));
-    let models = furn.boxes.len() - sofas + beds;
-    assert!(sofas > 0 && beds > 0);
-    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (sofas, sofas));
+    // Brett, Palette und Regal haben kein Modell.
+    let bare: usize = ["notice_board", "delivery_pallet", "storage_rack"]
+        .map(of)
+        .iter()
+        .sum();
+    let models = furn.boxes.len() - sofas - bare + beds;
+    assert!(sofas > 0 && beds > 0 && bare == 3);
+    let boxes = sofas + bare;
+    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (boxes, boxes));
     assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));
     let triangles = world.resource::<ModelSet>().triangles(furn);
     assert_eq!(triangles as usize, 12 * models);

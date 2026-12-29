@@ -206,6 +206,7 @@ scenarios! {
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
     figuren_taetigkeiten: "figuren_taetigkeiten.ron", 47, true;
+    gelegenheitsjobs_8_tage: "gelegenheitsjobs_8_tage.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
@@ -227,6 +228,7 @@ scenarios! {
     start_kalte_wohnung: "start/kalte_wohnung.ron", 47, true;
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
     start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;
+    start_kistenjob: "start/kistenjob.ron", 47, true;
     start_neues_spiel: "start/neues_spiel.ron", 47, true;
     start_schichtbeginn: "start/schichtbeginn.ron", 47, true;
     start_tag_5_18_uhr: "start/tag_5_18_uhr.ron", 47, true;

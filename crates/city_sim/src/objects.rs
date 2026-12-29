@@ -334,6 +334,9 @@ pub enum InteractionError {
     /// Nach einer Kündigung nimmt der Betrieb ihn eine Weile nicht wieder.
     #[error("Der Betrieb stellt ihn erst ab {until} wieder ein")]
     NotHiring { until: SimTime },
+    /// Der Gelegenheitsjob hängt nicht aus oder ist nicht seiner (Notiz 0064).
+    #[error("Diesen Gelegenheitsjob hat er nicht und kann ihn gerade nicht bekommen")]
+    NoGig,
 }
 
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
@@ -503,6 +506,10 @@ pub(crate) fn check_contract(
             }
         }
     }
+    // Gelegenheitsjobs (Notiz 0064): nur für den Spieler, und nur, was gerade seiner ist.
+    if !city_content::gig_steps(interaction).all(|step| actor.rights.gigs.allows(step)) {
+        return Err(InteractionError::NoGig);
+    }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
     // wie beim Abschluss.
     // Herstellung (Issue #51): Bei vollem Bestand ist Backen nicht startbar
@@ -630,6 +637,8 @@ pub fn apply_completion_effects(
             Effect::SetStatus { .. } => {}
             // Mit der Welt, nur für den Spieler (`player::job`).
             Effect::ApplyForJob | Effect::QuitJob => {}
+            // Kisten wandern mit dem Waren-Plan, das Übrige macht `player::gig`.
+            Effect::Gig(_) => {}
         }
     }
 }
@@ -803,6 +812,7 @@ pub fn advance_interactions(world: &mut World) {
                 active.object_entity,
                 interaction,
             );
+            crate::player::gig::apply_effects(world, agent_id, agent_entity, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene

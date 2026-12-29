@@ -360,6 +360,7 @@ mod tests {
             ("beer_empty", Some(Small)),
             ("bread", Some(Medium)),
             ("breakfast", Some(Small)),
+            ("delivery_crate", Some(Bulky)),
             ("food_parcel", None),
             ("groceries", None),
             ("lemonade", Some(Small)),

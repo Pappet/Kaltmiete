@@ -1680,7 +1680,8 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine. Brett, Palette
+    /// und Regal der Gelegenheitsjobs sind Quader ohne Modell (Notiz 0064).
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();
@@ -1688,13 +1689,13 @@ mod tests {
         for object in registry.objects.values() {
             assert_eq!(
                 object.footprint.is_some(),
-                !object.model.is_empty(),
+                !object.model.is_empty() || object.tags.iter().any(|t| t == crate::GIG_TAG),
                 "Grundfläche von `{}`",
                 object.id
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 21);
+        assert_eq!(with, 24);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }

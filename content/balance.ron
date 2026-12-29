@@ -339,6 +339,18 @@ Balance(
         // Tagesrückblick (Notiz 0062). Vorläufig, Frage an Peter.
         recap_sleep_minutes: 240,  // 4 h
     ),
+    // Abschnitt Gelegenheitsjobs (Issue #170, Notiz 0064). Wirkt nur mit Spieler. Alle Werte
+    // vorläufig, Fragen an Peter.
+    gigs: (
+        // Lohn je Job in Cent (0,01 € bis 1.000 €), sofort in die Haushaltskasse. Den für die
+        // Kisten zahlt der Großhandel von außerhalb, den für die Reparatur der Eigentümer.
+        wage: 2_000,  // 20,00 €
+        // Kisten je Kistenjob (1 bis 20, mehr fassen Palette und Regal nicht).
+        crates: 6,
+        // Volle Stunde des Tages (5 bis 23), zu der die Aushänge abgehängt werden. Neue
+        // hängen ab 04:00.
+        until_hour: 20,
+    ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis
     // 100) bei voller Dringlichkeit und durchschnittlicher Persönlichkeit; der

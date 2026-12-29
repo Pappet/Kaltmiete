@@ -1237,6 +1237,16 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         .get::<crate::components::Agent>(entity)
         .map(|a| crate::craft::job_places(world, a.id))
         .unwrap_or_default();
+    access_with(world, entity, &job_places)
+}
+
+/// [`agent_access`] ohne die Freigabe aus dem eigenen Auftrag: Sie gilt für Weg und Auftrag,
+/// nicht für Aktivitäten ([`admits_activity`]).
+pub(crate) fn agent_access_without_job(world: &World, entity: Entity) -> AccessContext {
+    access_with(world, entity, &[])
+}
+
+fn access_with(world: &World, entity: Entity, job_places: &[PlaceId]) -> AccessContext {
     let mut access = access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
@@ -1245,7 +1255,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.get::<KnownPlaces>(entity),
         staff_role(world, entity),
         household::home_lacking_of(world, entity),
-        &job_places,
+        job_places,
     );
     // Der Spieler an seiner Kasse (Notiz 0061).
     if let Some(shop) = crate::player::till::shop_of(world, entity) {
@@ -1808,6 +1818,10 @@ fn score_agent(
                 // `MayModify` verlangt einen Auftrag, und `craft.job` hält
                 // Vorbereitung, Reparatur und Abschluss zusammen.
                 if modifies_object(interaction) {
+                    continue;
+                }
+                // Gelegenheitsjobs holt der Spieler nur mit seinen Tasks (Issue #170).
+                if crate::player::gig::concerns(interaction) {
                     continue;
                 }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
@@ -2400,6 +2414,10 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     };
     let empties =
         || choice::empties_volume(world.resource(), &view.carried, view.household.as_ref());
+    // Gelegenheitsjobs (Issue #170): nur, was der Spieler gerade darf, dann aber dringend.
+    if let Some(step) = crate::player::gig::first_step(&def.id) {
+        return view.rights.gigs.allows(step).then_some(1.0);
+    }
     match def.id.as_str() {
         household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
             None
@@ -3084,6 +3102,27 @@ fn serves_pre_shift_need(c: &CandidateScore) -> bool {
         .any(|t| PRE_SHIFT_NEEDS.contains(&t.need.as_str()) && t.score > 0.0)
 }
 
+/// Beginnt der Kandidat einen Schritt eines Gelegenheitsjobs?
+fn is_gig(c: &CandidateScore) -> bool {
+    crate::player::gig::first_step(&c.task_id).is_some()
+}
+
+/// Muss ein Gelegenheitsjob warten, weil eines der [`PRE_SHIFT_NEEDS`] unter
+/// `pre_shift_floor` liegt und ein Kandidat ihm abhilft? Schon Händewaschen
+/// zählt, denn die Startwohnung hat keine Dusche. Ohne Abhilfe wartet der Job
+/// nicht: Wer Hunger und kein Geld hat, muss es verdienen können.
+fn relief_first(rules: &DecisionBalance, candidates: &[CandidateScore]) -> bool {
+    let relieves = |c: &CandidateScore| {
+        c.total > 0.0
+            && c.need_terms.iter().any(|t| {
+                PRE_SHIFT_NEEDS.contains(&t.need.as_str())
+                    && t.value < rules.pre_shift_floor
+                    && t.score > 0.0
+            })
+    };
+    candidates.iter().any(is_gig) && candidates.iter().any(relieves)
+}
+
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
 /// siehe [`ObjectsByPlace`]).
 fn objects_by_place(world: &World) -> &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
@@ -3292,6 +3331,12 @@ fn evaluate(
                 .get(&c.interaction_id)
                 .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
         });
+    }
+    // Gelegenheitsjobs (Issue #170) warten, bis er sich um sich selbst gekümmert hat.
+    let before_shift = block.is_some_and(|(b, ..)| b.kind == BlockKind::MorningRoutine)
+        && departure.is_some_and(|departure| now < departure);
+    if before_shift || relief_first(decision, &eval.candidates) {
+        eval.candidates.retain(|c| !is_gig(c));
     }
     // Vorrang vor der Schicht (Notiz 0053): In der Stunde vor dem Aufbruch
     // zählt nur, was einem Bedürfnis unter der Schwelle wirklich abhilft,

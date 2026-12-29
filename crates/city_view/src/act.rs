@@ -37,6 +37,7 @@ use crate::act_text::{self, Row};
 use crate::aim::{self, AimedObject};
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 use crate::recap;
@@ -114,17 +115,20 @@ impl Offer {
     ///
     /// Bewerben und Kündigen wählt nur `Q`: Rutschte die Auswahl nach dem Bezahlen dorthin,
     /// begänne es das nächste `E`. Nur wo es beim Hinsehen nichts anderes gibt, steht sie
-    /// gleich auf der Bewerbung.
+    /// gleich auf der Bewerbung. Am Schwarzen Brett wählt immer `Q` ([`gig_text::AT_BOARD`]).
     fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
         let fresh = object != self.object;
         if fresh {
             (self.selected, self.picked) = (None, false);
         }
         (self.object, self.rows, self.closed) = (object, rows, closed);
-        let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str());
+        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str());
+        let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str()) || of_board(r);
         let kept = self.selected().map(|i| &self.rows[i]);
         let crowded = self.rows.len() > 1;
-        if kept.is_none_or(|r| !self.picked && (r.blocked.is_some() || of_job(r) && crowded)) {
+        if kept.is_none_or(|r| {
+            !self.picked && (r.blocked.is_some() || of_job(r) && (crowded || of_board(r)))
+        }) {
             let others = || self.rows.iter().filter(|r| !of_job(r));
             let only = self.rows.first().filter(|r| fresh && r.id == APPLY);
             let first = others()
@@ -132,7 +136,7 @@ impl Offer {
                 .or(kept.filter(|r| !of_job(r)))
                 .or(others().next())
                 .or(only.filter(|_| !crowded))
-                .or(kept.filter(|_| !crowded));
+                .or(kept.filter(|r| !crowded && !of_board(r)));
             self.selected = first.map(|r| r.id.clone());
         }
     }
@@ -210,9 +214,10 @@ impl Plugin for ActPlugin {
     }
 }
 
-/// Trägt er unbezahlte Ware? Die legt `F` auch ohne laufende Interaktion zurück.
-fn carries_unpaid(sim: &SimWorld) -> bool {
-    sim.player_carried().iter().any(|c| c.unpaid)
+/// Trägt er unbezahlte Ware oder eine Kiste des Kistenjobs? Die legt `F` auch ohne laufende
+/// Interaktion zurück.
+fn carries_foreign(sim: &SimWorld) -> bool {
+    sim.player_carries_crate() || sim.player_carried().iter().any(|c| c.unpaid)
 }
 
 /// Wählt eine Interaktion und hält ihn an. `overstep` ist noch der des letzten Bilds.
@@ -269,7 +274,7 @@ pub fn keys(
             choose(object, id, overstep, &mut clock, &mut doing, &mut player);
         }
     }
-    if keys.just_pressed(KeyCode::KeyF) && (doing.busy() || carries_unpaid(&sim.0)) {
+    if keys.just_pressed(KeyCode::KeyF) && (doing.busy() || carries_foreign(&sim.0)) {
         clock.acts.push(Intent::AbortInteraction);
         doing.quit = Some(sim.0.now());
     }
@@ -328,6 +333,8 @@ pub fn answers(
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick
+                | PlayerEventKind::GigExpired { .. }
+                | PlayerEventKind::GigCrateBack
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
@@ -391,6 +398,7 @@ pub fn offer(
         let closed = shut_by_time(&sim.0, plan, aimed.place, true);
         let closed_to_staff = shut_by_time(&sim.0, plan, aimed.place, false);
         let options = sim.0.player_options(aimed.object).into_iter();
+        let gigs = sim.0.player_gigs();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             let known = content.registry.interactions.get(&o.interaction);
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
@@ -399,20 +407,28 @@ pub fn offer(
             let blocked = o
                 .blocked
                 .filter(|e| !(stale && *e == InteractionError::OutOfReach));
-            let name = match o.serves {
-                true => TAKE_OVER.to_owned(),
-                false => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+            let posted = gig_text::posted(&o.interaction, &gigs, &content.registry);
+            // Die Minute am Brett sähe aus wie die Dauer des Jobs.
+            let endless = o.serves || posted.is_some();
+            let name = match (o.serves, posted) {
+                (true, _) => TAKE_OVER.to_owned(),
+                (_, Some(posted)) => posted,
+                _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
             };
+            let id = o.interaction;
             Row {
                 name,
-                id: o.interaction,
                 price: o.price,
                 // Der Dienst dauert, bis er geht.
-                ticks: if o.serves { (0, 0) } else { o.ticks },
+                ticks: if endless { (0, 0) } else { o.ticks },
                 blocked: blocked.map(|e| {
                     let closed = if o.serves { closed_to_staff } else { closed };
+                    if e == InteractionError::NoGig && id == gig_text::PICK_UP {
+                        return gig_text::ASK_BOARD.to_owned();
+                    }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),
+                id,
             }
         });
         next.set(Some(aimed.object), rows.collect(), closed);

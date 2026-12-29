@@ -149,6 +149,27 @@ pub enum Effect {
     ApplyForJob,
     /// Der Akteur kündigt seine Stelle in diesem Betrieb (Issue #168).
     QuitJob,
+    /// Ein Schritt eines Gelegenheitsjobs (Issue #170, Notiz 0064). Er geht nur, wenn der
+    /// Akteur gerade das Recht dazu hat; das hat höchstens der Spieler.
+    Gig(GigStep),
+}
+
+/// Schritte der Gelegenheitsjobs. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GigStep {
+    /// Den Kistenjob am Schwarzen Brett annehmen.
+    TakeCrates,
+    /// Die kleine Reparatur am Schwarzen Brett annehmen.
+    TakeRepair,
+    /// Den angenommenen Job zurückgeben.
+    GiveBack,
+    /// Eine Kiste von der Palette in beide Hände nehmen.
+    PickUp,
+    /// Die Kiste im Objekt abstellen. Mit der letzten gibt es den Lohn.
+    Drop,
+    /// Das Objekt des angenommenen Jobs reparieren. Der Eigentümer zahlt den Lohn; Zustand
+    /// und Flag setzen `SetCondition` und `SetFlag` daneben.
+    Repair,
 }
 
 /// Wo [`Effect::CollectDeposit`] sucht. Varianten nur anhängen, nie umbenennen.

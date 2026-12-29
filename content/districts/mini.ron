@@ -1014,6 +1014,8 @@ DistrictDef(
                                 // und Wasser im Kiosk“).
                                 PlacedObjectDef(id: "kiosk_staff_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "kiosk_staff_toilet", object_type: "toilet"),
+                                // Regal für die Kisten der Lieferung (Issue #170), Südwand Mitte.
+                                PlacedObjectDef(id: "kiosk_rack", object_type: "storage_rack", pose: Some(PoseDef(x: 18.5, y: 22.6, rot: 180))),
                             ],
                         ),
                     ],
@@ -1042,6 +1044,9 @@ DistrictDef(
                             objects: [
                                 PlacedObjectDef(id: "community_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "community_sofa", object_type: "sofa"),
+                                // Schwarzes Brett (Issue #170) an der Südwand gegenüber dem
+                                // Eingang, neben der Tür zur Notunterkunft.
+                                PlacedObjectDef(id: "community_board", object_type: "notice_board", pose: Some(PoseDef(x: 31.2, y: 19.82, rot: 180))),
                             ],
                         ),
                         RoomDef(
@@ -1185,6 +1190,8 @@ DistrictDef(
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_d", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 11.5, rot: 0))),
                 PlacedObjectDef(id: "trash_bin_d", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
+                // Palette der Lieferung (Issue #170) rechts neben der Kiosktür.
+                PlacedObjectDef(id: "kiosk_pallet", object_type: "delivery_pallet", pose: Some(PoseDef(x: 20.6, y: 12.45, rot: 180))),
             ],
         ),
         OutdoorZoneDef(

@@ -1,0 +1,27 @@
+// Szenario „Gelegenheitsjobs, 8 Tage“ (Issue #170): Der Spieler lebt im Autopilot ohne Stelle
+// und nimmt jeden Tag vom Schwarzen Brett, was dort hängt: Kisten vor dem Kiosk und die
+// Reparatur eines gemeldeten Mangels. Der Wasserhahn in Wohnung B5 ist ab Start kaputt. Die
+// Erwartungen gelten für die Bewohner. Was er verdient, prüft
+// `crates/city_headless/tests/gelegenheitsjobs.rs`.
+//   cargo run --release -p city_headless -- --scenario scenarios/gelegenheitsjobs_8_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Gelegenheitsjobs, 8 Tage",
+    district: "mini",
+    seed: 1,
+    days: 8,
+    player: Some((autopilot: true)),
+    objects: {
+        "b_flat_5_faucet": (broken: Some(true)),
+    },
+    expectations: [
+        // Wie `autopilot_8_tage`.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RepairTime(max_hours: 72),
+    ],
+)

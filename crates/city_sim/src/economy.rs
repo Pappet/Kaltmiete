@@ -442,6 +442,9 @@ pub enum BookingPurpose {
     WalkInDrinks,
     /// Pfand auf Getränke an Laufkundschaft.
     WalkInDeposit,
+    /// Lohn des Spielers für einen Gelegenheitsjob (Issue #170): aus der Außenwelt für die
+    /// Kisten, vom Eigentümer für die Reparatur.
+    Gig,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -780,6 +783,7 @@ pub(crate) fn apply_money_effects(
     plan: &GoodsPlan,
     now: SimTime,
 ) -> Result<(), BookingError> {
+    crate::player::gig::pay(world, agent, interaction, now)?;
     if let Some((payer, payee)) = plan.payment.as_ref().filter(|_| plan.price.is_positive()) {
         world.resource_scope(|world, mut ledger: Mut<Ledger>| {
             let mut log = world.resource_mut::<Bookings>();

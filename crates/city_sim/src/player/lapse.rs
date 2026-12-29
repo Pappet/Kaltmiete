@@ -282,7 +282,9 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Rent { .. }
             | MessageKind::Repair { .. }
             | MessageKind::Hired { .. }
-            | MessageKind::Wage { .. } => {}
+            | MessageKind::Wage { .. }
+            | MessageKind::GigCrates { .. }
+            | MessageKind::GigRepair { .. } => {}
         }
     }
     defect
