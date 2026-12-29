@@ -573,7 +573,7 @@ fn absence(world: &mut World, entity: Entity, shift: Shift, until: SimTime) -> b
     lost
 }
 
-fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
+pub(super) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
     if !by_hand(world, entity) {
         return;
     }

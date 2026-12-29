@@ -401,7 +401,8 @@ pub enum Expectation {
     /// ist die Regel verletzt.
     PlayerRentOnTime { min_payments: u32 },
     /// Der Spieler lebt von seiner Arbeit (Issue #167): Er bekommt im Lauf mindestens
-    /// `min_wage` Lohn, sonst kein Geld und nichts von der Tafel. Erlaubt ist nur Pfand bis
+    /// `min_wage` Lohn aus einer Stelle, dazu Geld aus Gelegenheitsjobs, sonst keines und
+    /// nichts von der Tafel. Erlaubt ist nur Pfand bis
     /// `max_bottle_deposit` im ganzen Lauf: Er hat es beim Kauf seiner Getränke bezahlt und
     /// bekommt es zurück.
     PlayerLivesOnWork {

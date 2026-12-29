@@ -38,9 +38,12 @@ use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, Failure
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
 use crate::player::autopilot::Autopilot;
+use crate::player::gig::CrateGig;
 use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::till::{Serving, Till};
-use crate::player::{ActiveLapse, Mailbox, Message, MessageKind, PlayerActivity};
+use crate::player::{
+    ActiveLapse, GigBoard, GigKind, Mailbox, Message, MessageKind, PlayerActivity,
+};
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
@@ -210,6 +213,7 @@ plain!(
     ExecutionMode,
     HouseholdKind,
     LodLevel,
+    GigKind,
     BlockKind,
     BlockHardness,
     EventKind,
@@ -275,7 +279,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -341,6 +345,8 @@ relink! {
     Record { owed, warnings, rehire_at }
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task, shift }
+    GigBoard { day, crates, repair, taken, passed }
+    CrateGig { pallet, rack }
     Message { id, at, kind, read }
     // Haushalte und Geld
     Household { id, district, unit, home, members }
@@ -564,6 +570,16 @@ impl Relink for MessageKind {
                 business,
                 rehire_at: _,
             } => business.relink(links),
+            Self::GigCrates {
+                shop: place,
+                count: _,
+                until: _,
+            }
+            | Self::GigRepair {
+                place,
+                type_id: _,
+                until: _,
+            } => place.relink(links),
         }
     }
 }

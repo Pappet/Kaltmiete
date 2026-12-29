@@ -81,7 +81,8 @@ fn record(mut sim: SimWorld, registry: &Registry, days: u64, jump: bool, reload:
         period: recap.open.clone(),
         until: sim.now(),
         closing: sim.ledger().balance(&account).unwrap(),
-        end_message: sim.player_messages().next_back().map_or(0, |m| m.id + 1),
+        // Die letzte kann schon weg sein: Post zu einem Gelegenheitsjob endet mit ihm.
+        end_message: messages.keys().next_back().map_or(0, |id| id + 1),
     });
     Run {
         closed,

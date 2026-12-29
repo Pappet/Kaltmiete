@@ -95,6 +95,9 @@ const RANGES: &[Range] = &[
     ("player.critical_urgency_milli", "player: (critical_urgency_milli: ?)", 1, 1_000, ["1", "1000"]),
     ("player.wake_minute", "player: (wake_minute: ?)", 0, 1_439, ["0", "1439"]),
     ("player.shift_lead_minutes", "player: (shift_lead_minutes: ?)", 0, 720, ["0", "720"]),
+    ("gigs.wage", "gigs: (wage: ?)", 1, 100_000, ["0,01 €", "1000,00 €"]),
+    ("gigs.crates", "gigs: (crates: ?)", 1, 20, ["1", "20"]),
+    ("gigs.until_hour", "gigs: (until_hour: ?)", 5, 23, ["5", "23"]),
     ("climate.comfort.cold_decay_per_hour", "climate: (comfort: (cold_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("climate.comfort.cool_decay_per_hour", "climate: (comfort: (cool_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("decision.primary_need_share", "decision: (primary_need_share: ?)", 0, 1, ["0", "1"]),
@@ -287,6 +290,7 @@ fn unknown_fields_are_rejected() {
         "rent_reduction: (?)",
         "satisfaction: (?)",
         "player: (?)",
+        "gigs: (?)",
         "decision: (?)",
         r#"choices: { "c": [(?)] }"#,
     ] {

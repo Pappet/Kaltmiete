@@ -403,8 +403,16 @@ mod tests {
             }
         }
         let results = mini.cast(rays.clone());
+        // Aus einem anderen Möbel heraus schaut niemand.
+        let inside = |eye: Vec3| {
+            let at = (eye * 1000.0).round().as_ivec3();
+            mini.furn.box_at(at.to_array()).is_some()
+        };
         let mut seen = 0;
         for (pair, ray) in results.chunks(2).zip(rays.chunks(2)) {
+            if inside(ray[1].0) {
+                continue;
+            }
             // Frei steht ein Möbel, wenn nichts davor getroffen wird.
             let hit = pair[0].0.filter(|_| pair[0].1.is_some());
             if hit.is_some_and(|h| h.point.distance(ray[0].0) > 1.94) {

@@ -225,6 +225,17 @@ pub(crate) fn without_openings(reg: &mut Registry) {
     }
 }
 
+/// Ohne Gelegenheitsjobs (Issue #170): Nichts hängt aus. Für Vergleiche des Autopilots mit
+/// Bewohnern, die keine haben.
+pub(crate) fn without_gigs(reg: &mut Registry) {
+    for object in reg.objects.values_mut() {
+        object
+            .tags
+            .retain(|tag| tag != city_content::GIG_PALLET_TAG);
+        object.interactions.retain(|id| !id.starts_with("gig."));
+    }
+}
+
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar

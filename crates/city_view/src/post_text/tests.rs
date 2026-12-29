@@ -172,6 +172,28 @@ fn jede_art_im_klartext() {
             "Du warst zu oft nicht da.\nDu kannst dich wieder bewerben.",
             Tone::Alarm,
         ),
+        (
+            MessageKind::GigCrates {
+                shop: registry.place_id("mini", "kiosk_storage").unwrap(),
+                count: 6,
+                until: SimTime::at(7, 20, 0),
+            },
+            "Job: Kisten tragen",
+            "6 Kisten fehlen noch im Lager: Kiosk.\nDie Palette steht vor der Tür.\n\
+             Zeit hast du bis heute 20:00.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::GigRepair {
+                place: registry.place_id("mini", "b_flat_5_living").unwrap(),
+                type_id: "radiator".into(),
+                until: SimTime::at(7, 20, 0),
+            },
+            "Job: Heizkörper reparieren",
+            "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\n\
+             Zeit hast du bis heute 20:00.",
+            Tone::Bright,
+        ),
         // Ganz gemindert: nichts fällig, nichts offen.
         (
             rent(0, 0, 0),
@@ -225,9 +247,12 @@ fn jede_art_im_klartext() {
     ] {
         assert_eq!((title(&kind, &registry).as_str(), tone(&kind)), (name, how));
         let message = message(0, SimTime::at(7, 8, 0), kind);
-        assert_eq!(message_detail(&message, NOW, Some(&[]), KEEP), detail);
+        assert_eq!(
+            message_detail(&message, NOW, Some(&[]), KEEP, &registry),
+            detail
+        );
         // Ohne Grundbedarf in der Balance fehlt der Satz.
-        let bare = message_detail(&message, NOW, Some(&[]), Money::ZERO);
+        let bare = message_detail(&message, NOW, Some(&[]), Money::ZERO, &registry);
         assert_eq!(
             bare,
             detail.replace("\nDie ersten 150,00 € bleiben dir zum Leben.", "")
@@ -242,8 +267,9 @@ fn jede_art_im_klartext() {
 #[test]
 fn defekt_je_nach_stand() {
     let at = SimTime::at(2, 6, 0);
+    let registry = registry();
     let news = message(0, at, broken(1, "radiator"));
-    let say = |open: Option<&[PlayerDefect]>| message_detail(&news, NOW, open, KEEP);
+    let say = |open: Option<&[PlayerDefect]>| message_detail(&news, NOW, open, KEEP, &registry);
     let mut mine = defect(1, at);
     assert_eq!(say(Some(&[mine.clone()])), "Melden kannst du es oben.");
     // Schon beim Einzug kaputt: Die Nachricht ist jünger als der Ausfall.
@@ -421,6 +447,24 @@ fn nachrichten_passen_in_ihren_platz() {
     for id in types {
         kinds.extend([broken(1, id), repaired(1, id)]);
     }
+    // Ein Job in jeder Wohnung und im Kiosk, für alles, was er dort reparieren kann.
+    let until = SimTime::at(8, 20, 0);
+    let shop = registry.place_id("mini", "kiosk_storage").unwrap();
+    kinds.push(MessageKind::GigCrates {
+        shop,
+        count: 20,
+        until,
+    });
+    for b in &furn.boxes {
+        let offered = &registry.objects[&b.object_type].interactions;
+        if offered.iter().any(|i| i.starts_with("gig.repair")) {
+            kinds.push(MessageKind::GigRepair {
+                place: b.place,
+                type_id: b.object_type.clone(),
+                until,
+            });
+        }
+    }
     let check = |text: &str| {
         assert_plain(text);
         assert!(text.lines().count() <= DETAIL_LINES, "{text}");
@@ -433,7 +477,7 @@ fn nachrichten_passen_in_ihren_platz() {
         for at in [6, 7] {
             let message = message(0, SimTime::at(at, 8, 0), kind.clone());
             for open in [None, Some(&[] as &[_]), Some(&[defect(1, SimTime::ZERO)])] {
-                check(&message_detail(&message, NOW, open, MUCH));
+                check(&message_detail(&message, NOW, open, MUCH, &registry));
             }
         }
     }

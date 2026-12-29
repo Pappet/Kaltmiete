@@ -444,5 +444,52 @@ TasksFile(
             ],
             max_duration: Hours(96),
         ),
+        // Gelegenheitsjobs (Issue #170, Notiz 0064): So verdient der Spieler im Autopilot sein
+        // Geld. Kandidat nur, solange er das Recht zum Schritt hat (`player::gig`); Bewohner
+        // haben es nie. Die Werbung wiegt wie eine dringende Haushaltsaufgabe: Hunger, Schlaf
+        // und die Schicht gehen vor.
+        Task(
+            id: "gig.fetch_crates",
+            name: "Kistenjob holen",
+            bind_at_start: { "board": LeastRecentlyVisitedPlace("gig_board") },
+            advertises: { "household": 45 },
+            allowed_in: [],
+            steps: [ Interact(id: "gig.take_crates", at: "$board") ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "gig.fetch_repair",
+            name: "Reparatur holen",
+            bind_at_start: { "board": LeastRecentlyVisitedPlace("gig_board") },
+            advertises: { "household": 45 },
+            allowed_in: [],
+            steps: [ Interact(id: "gig.take_repair", at: "$board") ],
+            max_duration: Hours(1),
+        ),
+        // Eine Kiste. Bricht er ab, steht sie wieder auf der Palette.
+        Task(
+            id: "gig.carry_crate",
+            name: "Kiste schleppen",
+            bind_at_start: {
+                "pallet": LeastRecentlyVisitedPlace("gig_pallet"),
+                "rack": LeastRecentlyVisitedPlace("gig_rack"),
+            },
+            advertises: { "household": 45 },
+            allowed_in: [],
+            steps: [
+                Interact(id: "gig.pick_crate", at: "$pallet"),
+                Interact(id: "gig.drop_crate", at: "$rack"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "gig.do_repair",
+            name: "Kleine Reparatur",
+            bind_at_start: { "job": AssignedJob },
+            advertises: { "household": 45 },
+            allowed_in: [],
+            steps: [ Interact(tag: "gig.repair", at: "$job") ],
+            max_duration: Hours(3),
+        ),
     ],
 )

@@ -47,7 +47,7 @@ use crate::objects::{
 use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
-use crate::player::{ActiveLapse, Lapse, Mailbox, PlayerActivity};
+use crate::player::{ActiveLapse, GigBoard, Lapse, Mailbox, PlayerActivity};
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -111,6 +111,9 @@ pub struct SimState {
     /// Laufender Zeitraffer des Spielers; fehlt in Ständen vor Issue #166.
     #[serde(default)]
     lapse: Option<ActiveLapse>,
+    /// Leer in Ständen vor Issue #170; der nächste Takt hängt die Jobs des Tages aus.
+    #[serde(default)]
+    gigs: GigBoard,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -453,6 +456,7 @@ impl SimWorld {
             satisfaction: world.resource::<Satisfaction>().clone(),
             mailbox: world.resource::<Mailbox>().clone(),
             lapse: world.resource::<Lapse>().0.clone(),
+            gigs: world.resource::<GigBoard>().clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -610,6 +614,7 @@ fn fill(
         satisfaction,
         mailbox,
         lapse,
+        gigs,
         items,
         businesses,
         defects,
@@ -673,6 +678,7 @@ fn fill(
     world.insert_resource(satisfaction);
     world.insert_resource(mailbox);
     world.insert_resource(Lapse(lapse));
+    world.insert_resource(gigs);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world

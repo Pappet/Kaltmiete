@@ -685,6 +685,7 @@ warten 2 07:01 offen
             [
                 "anzeige",
                 "autopilot",
+                "jobs",
                 "kasse",
                 "rueckblick",
                 "spieler",

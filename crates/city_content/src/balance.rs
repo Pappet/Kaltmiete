@@ -25,6 +25,7 @@ use std::fmt::Display;
 pub(crate) mod choices;
 mod climate;
 mod decision;
+mod gigs;
 mod items;
 mod player;
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use decision::DecisionBalance;
+pub use gigs::GigBalance;
 pub use items::ItemsBalance;
 pub use player::{PlayerBalance, PlayerStartDef};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
@@ -106,6 +108,9 @@ pub struct BalanceDef {
     /// Spieler: Startausstattung (Notiz 0050).
     #[serde(default)]
     pub player: PlayerBalance,
+    /// Gelegenheitsjobs am Schwarzen Brett (Issue #170, Notiz 0064).
+    #[serde(default)]
+    pub gigs: GigBalance,
     /// Aktionswahl: Gewichte und Schwellen der Bewertung (Issue #58, Notiz 0048).
     #[serde(default)]
     pub decision: DecisionBalance,
@@ -940,6 +945,7 @@ impl BalanceDef {
         out.extend(self.rent_reduction.findings());
         out.extend(self.satisfaction.findings());
         out.extend(self.player.findings());
+        out.extend(self.gigs.findings());
         out.extend(self.decision.findings());
         out.extend(choices::findings(&self.choices));
         out

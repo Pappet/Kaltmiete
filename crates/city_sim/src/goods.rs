@@ -20,12 +20,13 @@
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::execution::AbortReason;
+use crate::player::GigRights;
 use bevy_ecs::prelude::*;
 use city_content::{
-    ContainerDef, DEPOSIT_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG,
-    Registry, UNPAID_GOODS_TAG, taken_good,
+    ContainerDef, DEPOSIT_TAG, GIG_CRATE_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize,
+    PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG, taken_good,
 };
-use city_core::rules::{CollectScope, Condition, Effect};
+use city_core::rules::{CollectScope, Condition, Effect, GigStep};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -1256,6 +1257,8 @@ pub struct ActorRights {
     /// läuft mit dem Arbeitsblock ab; außerhalb der Schicht gibt es also
     /// keine Rechte aus einem Auftrag.
     pub commission: Option<ObjectId>,
+    /// Schritte der Gelegenheitsjobs (Issue #170), nur beim Spieler.
+    pub gigs: GigRights,
 }
 
 impl ActorRights {
@@ -1263,6 +1266,7 @@ impl ActorRights {
     pub(crate) fn of(world: &World, agent: AgentId) -> Self {
         Self {
             commission: crate::craft::commission_of(world, agent),
+            gigs: crate::player::gig::rights(world, agent),
         }
     }
 
@@ -1280,7 +1284,7 @@ impl ActorGoods<'_> {
     /// `StoreGoods` in der Ausführung scheitern, während die Schätzung den
     /// Task für gültig hält.
     #[cfg(test)]
-    pub const fn money_only(agent: AgentId, balance: Option<Money>) -> ActorGoods<'static> {
+    pub fn money_only(agent: AgentId, balance: Option<Money>) -> ActorGoods<'static> {
         ActorGoods {
             agent,
             household: None,
@@ -1289,7 +1293,7 @@ impl ActorGoods<'_> {
             capacity: CarryCapacity { bag_volume: 6 },
             members: 0,
             pantry_need: 0,
-            rights: ActorRights { commission: None },
+            rights: ActorRights::default(),
             statuses: &[],
         }
     }
@@ -1446,7 +1450,8 @@ pub enum GoodsError {
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
 /// `StoreGoods`, `ConsumeTag`, `ProduceGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit`)?
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit` oder die Kiste
+/// eines Gelegenheitsjobs)?
 /// `ProduceGoods` steht hier, aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
 /// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
@@ -1463,6 +1468,7 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::ReceiveGoods { .. }
                 | Effect::ReturnDeposit
                 | Effect::CollectDeposit { .. }
+                | Effect::Gig(GigStep::PickUp | GigStep::Drop)
         )
     })
 }
@@ -1518,6 +1524,7 @@ pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
                 | Effect::ReceiveGoods { .. }
                 | Effect::ReturnDeposit
                 | Effect::CollectDeposit { .. }
+                | Effect::Gig(GigStep::PickUp | GigStep::Drop)
         )
     })
 }
@@ -1633,6 +1640,9 @@ pub(crate) fn plan_effects(
                 good: good.to_owned(),
             }
         })
+    };
+    let no_crate = || GoodsError::NothingOwned {
+        tag: GIG_CRATE_TAG.to_owned(),
     };
     let mut plan = GoodsPlan {
         held_after: actor.held.to_vec(),
@@ -1824,7 +1834,60 @@ pub(crate) fn plan_effects(
             | Effect::TransferMoney { .. }
             | Effect::SetStatus { .. }
             | Effect::ApplyForJob
-            | Effect::QuitJob => {}
+            | Effect::QuitJob
+            | Effect::Gig(
+                GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack | GigStep::Repair,
+            ) => {}
+            // Kistenjob (Issue #170): eine Kiste von der Palette in beide Hände. Sie bleibt
+            // Ware des Ladens und ist nie unbezahlt, also schuldet er nichts.
+            Effect::Gig(GigStep::PickUp) => {
+                let s = stock
+                    .iter_mut()
+                    .find(|s| catalog.has_tag(&s.good, GIG_CRATE_TAG) && s.qty > 0)
+                    .ok_or_else(no_crate)?;
+                let slot = slot_for(&plan.held_after, &s.good)?;
+                s.qty -= 1;
+                let piece = HeldGoods {
+                    item: None,
+                    qty: 1,
+                    slot: Some(slot),
+                    from_task: true,
+                    ..s.clone()
+                };
+                if let Some(item) = s.item {
+                    plan.changes.push(ItemChange::Move {
+                        item,
+                        qty: 1,
+                        to: carried(slot),
+                        owner: s.owner.clone(),
+                        status: s.status,
+                    });
+                }
+                stock.retain(|s| s.qty > 0);
+                plan.held_after.push(piece);
+            }
+            // Ins Regal des Ladens, dem sie gehört.
+            Effect::Gig(GigStep::Drop) => {
+                let i = (plan.held_after.iter())
+                    .position(|h| {
+                        catalog.has_tag(&h.good, GIG_CRATE_TAG)
+                            && h.owner.is_some()
+                            && h.owner.as_ref() == object.business
+                    })
+                    .ok_or_else(no_crate)?;
+                let h = plan.held_after.remove(i);
+                if let Some(item) = h.item {
+                    plan.changes.push(ItemChange::Move {
+                        item,
+                        qty: h.qty,
+                        to: ItemLocation::InObject {
+                            object: object.object,
+                        },
+                        owner: h.owner,
+                        status: h.status,
+                    });
+                }
+            }
             // Haushalt (Issue #52, Entwurf 1.4): eine Portion eigener Ware
             // aus dem Objekt (Kühlschrank) in die Tasche. Kleinste ID zuerst.
             Effect::TakeOwnGoods(tag) => {

@@ -3,7 +3,7 @@
 - **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-29
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil B, Issue #167)
-- **Ergänzt:** 0058 (Autopilot), 0063 (Stelle als Aushilfe)
+- **Ergänzt:** 0058 (Autopilot), 0063 (Stelle als Aushilfe), 0064 (Gelegenheitsjobs)
 - **Bezug:** 0012 (Aktionswahl), 0013 (Szenario-Erwartungen), 0050 (Der Spieler als Agent),
   0051 (Speicherstand), 0060 (Szenario-Start), 0062 (Tagesrückblick)
 
@@ -32,6 +32,8 @@ Stelle. Die Erwartungen der Szenarien galten nur für Bewohner.
   Ladeprüfung verlangt beides genau so. Bewohner bekommen `job.seek` nie als Kandidaten, und eine
   Bewerbung gäbe ihnen nichts.
 
+- **Gelegenheitsjobs** nimmt er mit und ohne Stelle an, sobald etwas aushängt (Notiz 0064).
+
 ### Erwartungen an den Spieler
 
 Drei neue Erwartungen. Sie gelten nur für ihn; ohne Spieler im Szenario lehnt das Laden sie ab.
@@ -40,7 +42,7 @@ Drei neue Erwartungen. Sie gelten nur für ihn; ohne Spieler im Szenario lehnt d
 | --- | --- |
 | `PlayerSurvives(needs, below, max_minutes)` | eines der Bedürfnisse länger am Stück unter der Schwelle liegt oder er an einem Tagesende keine Wohnung hat |
 | `PlayerRentOnTime(min_payments)` | eine Miete nicht voll am Tag der Fälligkeit kommt, er am Tagesende einen Rückstand hat oder weniger Mieten fällig waren |
-| `PlayerLivesOnWork(min_wage, max_bottle_deposit)` | er etwas anderes als Lohn einnimmt, von der Tafel holt oder zu wenig Lohn bekommt |
+| `PlayerLivesOnWork(min_wage, max_bottle_deposit)` | er etwas anderes einnimmt als Lohn und Geld aus Gelegenheitsjobs, von der Tafel holt oder zu wenig Lohn aus der Stelle bekommt |
 
 Pfand ist bis zu einer Grenze erlaubt: Er hat es beim Kauf seiner Getränke bezahlt und bekommt es
 zurück. Gemessen sind 0 bis 1,00 € in 15 Tagen (Seeds 1–12), erlaubt sind 2 €.
@@ -58,7 +60,7 @@ verlangen von Bäckern 20 %, von allen anderen weiter 90 % (gemessen mindestens 
 
 Je Spieltag, in JSON und CSV, nur mit Spieler: Kasse (`spieler_kasse`), Einnahmen und Ausgaben nach
 den Arten des Tagesrückblicks (`spieler_einnahmen`, `spieler_ausgaben`), Schichten und Minuten im
-Betrieb (`spieler_schichten`, `spieler_schicht_minuten`), kritische Stunden je Bedürfnis
+Betrieb (`spieler_schichten`, `spieler_schicht_minuten`), bezahlte Gelegenheitsjobs (`spieler_jobs`), kritische Stunden je Bedürfnis
 (`spieler_kritisch_h`, dieselbe Schwelle wie die rote Anzeige) und Portionen von der Tafel
 (`spieler_tafel`).
 
@@ -75,26 +77,36 @@ Spieler und mit Spieler von Hand bleiben bitgleich.
 
 ## Rechnung
 
-| | Issue #167 | gemessen, Seeds 1–12 |
-| --- | --- | --- |
-| Startgeld | 250 € | 250 € |
-| Bewerbung | Tag 1 | Tag 1, 07:29 bis 07:57 |
-| Lohn zum ersten Zahltag | 4 × 53 € = 212 € | 212 € |
-| Essen und Trinken bis dahin | rund 35 € | 37,25 bis 55,48 € |
-| Kasse vor der ersten Miete | 427 € | 407,02 bis 424,75 € |
-| nötig für die volle Miete | 124,25 € + 150 € Grundbedarf | 274,25 € |
-| Kasse vor der zweiten Miete | – | 500,18 bis 524,70 € |
+Gemessen auf den Seeds 1–12, einmal allein mit der Stelle und einmal mit Gelegenheitsjobs, wie das
+Szenario läuft:
+
+| | Issue #167 | nur Stelle | mit Gelegenheitsjobs |
+| --- | --- | --- | --- |
+| Startgeld | 250 € | 250 € | 250 € |
+| Bewerbung | Tag 1 | Tag 1, 07:29 bis 07:57 | Tag 1, 07:29 bis 08:06 |
+| Lohn zum ersten Zahltag | 4 × 53 € = 212 € | 212 € | 212 € |
+| Gelegenheitsjobs in 15 Tagen | – | 0 | 13, zusammen 260 € |
+| Einkäufe bis zum ersten Zahltag | rund 35 € | 37,25 bis 55,48 € | 46,75 bis 56,82 € |
+| Kasse vor der ersten Miete | 427 € | 407,02 bis 424,75 € | 525,76 bis 535,25 € |
+| nötig für die volle Miete | 124,25 € + 150 € Grundbedarf | 274,25 € | 274,25 € |
+| Kasse vor der zweiten Miete | – | 500,18 bis 524,70 € | 735,94 bis 759,44 € |
+
+Er schafft es also auch allein mit der Stelle. Ganz ohne Stelle, nur mit Gelegenheitsjobs, zahlt er beide
+Mieten ebenfalls voll, bekommt aber an beiden Zahltagen 150 € Sozialleistung: Der Lohn der Jobs zählt
+nicht als Einkommen (Notiz 0064).
 
 Die Sozialleistung füllt unter 150 € Wocheneinkommen auf. Vier Schichten liegen darüber, sie fällt also
 auch in Woche 1 nach den Regeln nicht an. **Der Abstand hängt am ersten Tag:** Bewirbt er sich erst am
 Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei (106 €), und es kämen
 44 € Sozialleistung dazu.
 
-**Krankheit kippt das ebenso.** `autopilot_8_tage` beginnt mit kaputter Heizung. Die Wohnung kühlt am ersten
+**Krankheit kippt das ebenso.** `autopilot_8_tage` beginnt mit kaputter Heizung. Ohne Gelegenheitsjobs
+gemessen: Die Wohnung kühlt am ersten
 Tag auf 7,5 °C ab, er erkältet sich noch am Abend und ist auf 7 von 12 Seeds (1, 5, 6, 7, 9, 10, 11) ab
 Dienstag 04:00 krankgemeldet. Er verpasst zwei bis drei Schichten, bekommt an Tag 8 53 oder 106 € Lohn und
 dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die Heizung
-anfangs heil und er auf den Seeds 1–12 nie krank. Der Nachweis gilt also für einen Beginn mit heiler Heizung
+anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er auch in `autopilot_8_tage`
+so viel unterwegs, dass die Erkältung auf keinem der 12 Seeds für eine Krankmeldung reicht. Der Nachweis gilt also für einen Beginn mit heiler Heizung
 und ohne Krankheit in der ersten Woche.
 
 ## Alternativen
@@ -116,8 +128,8 @@ und ohne Krankheit in der ersten Woche.
   mit einer Bäckerei ohne offene Stelle. Die Zahlen in Notiz 0058 gelten für diesen Fall.
 - „Entscheidet wie ein Bewohner“ (Notiz 0058) hat damit eine gewollte Ausnahme. Der Zwillingstest
   vergleicht ohne offene Stelle.
-- **Noch nicht gebaut:** Das Issue verlangt auch, dass er ohne Stelle Gelegenheitsjobs nimmt, soweit es sie
-  gibt (#170). Das kommt nach deren Einmischen als eigener Schritt.
+- `gelegenheitsjobs_8_tage` läuft jetzt auch mit Stelle. Den Fall ohne prüft `tests/gelegenheitsjobs.rs`
+  weiter, mit einer Bäckerei ohne offene Stelle.
 
 ### Beobachtungen
 
@@ -138,8 +150,8 @@ und ohne Krankheit in der ersten Woche.
   gegen Ereignissprung.
 - `city_sim/src/save/tests.rs`: Speichern auf dem Weg zur Bewerbung und an der Theke.
 - `city_headless/src/player_report.rs`: jede Erwartung wird bei ihrem Fehler rot, jede Buchung steht im Report.
-- `city_headless/tests/testspieler.rs` (Release): Szenario auf den Seeds 1–3, ohne Stelle und ohne
-  Autopilot rot, Defekte, voller Lauf gegen Ereignissprung.
+- `city_headless/tests/testspieler.rs` (Release): Szenario auf den Seeds 1–3, mit und ohne
+  Gelegenheitsjobs, ohne Stelle und ohne Autopilot rot, Defekte, voller Lauf gegen Ereignissprung.
 
 ## Vorläufig, Fragen an Peter
 

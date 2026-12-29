@@ -141,7 +141,11 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv
       - name: Stelle in der Bäckerei (Issue #168, ohne Stelle, im Dienst und unentschuldigt leer, Seeds 1–3, acht Wochen Lohn)
         run: cargo test --release -p city_headless --test stelle -- --nocapture
-      - name: Szenario „Testspieler, 15 Tage“ (Issue #167, lebt allein vom Lohn, mit Determinismus-Prüfung)
+      - name: Szenario „Gelegenheitsjobs, 8 Tage“ (Issue #170, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/gelegenheitsjobs_8_tage.ron --check-determinism --report csv
+      - name: Gelegenheitsjobs (Issue #170, ohne und mit Stelle, Tagesgrenze, Seeds 1–3, voller Lauf gegen Ereignissprung)
+        run: cargo test --release -p city_headless --test gelegenheitsjobs -- --nocapture
+      - name: Szenario „Testspieler, 15 Tage“ (Issue #167, lebt von seiner Arbeit, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/testspieler.ron --check-determinism --report csv
       - name: Testspieler (Issue #167, Lohn, beide Mieten, Defekte, Gegenproben, Seeds 1–3)
         run: cargo test --release -p city_headless --test testspieler -- --nocapture

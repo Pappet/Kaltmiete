@@ -6,8 +6,9 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
+use super::gig::{self, GigKind, GigWork};
 use super::{PlayerActivity, by_hand, job, lives_at, place_of, shop, till};
-use crate::ai::{PlaceIndex, agent_access, customer_admits};
+use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
@@ -95,6 +96,30 @@ pub enum PlayerEventKind {
     },
     /// Heute wäre Schicht, aber er ist krankgemeldet.
     ShiftSick,
+    /// Er hat einen Gelegenheitsjob angenommen; er gilt bis `until`. Auch hier und bei den
+    /// folgenden sind Objekt und Interaktion leer.
+    GigTaken {
+        work: GigWork,
+        until: SimTime,
+    },
+    /// Eine Kiste steht im Regal, `left` fehlen noch.
+    GigCrates {
+        left: u32,
+    },
+    /// Der Job ist fertig, der Lohn in der Kasse.
+    GigPaid {
+        wage: Money,
+    },
+    /// Er hat den Job zurückgegeben.
+    GigReturned,
+    /// Die Frist ist um, der Job weg.
+    GigExpired {
+        kind: GigKind,
+    },
+    /// Die Kiste, die er trug, steht wieder auf der Palette.
+    GigCrateBack,
+    /// Er wollte annehmen, aber inzwischen hängt der Job nicht mehr aus.
+    GigGone,
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
@@ -190,6 +215,7 @@ impl SimWorld {
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
             .filter(|i| !nothing_left(world, player, i))
             .filter(|i| job::offers(world, player, place, i))
+            .filter(|i| self.player().is_some_and(|id| gig::offers(world, id, i)))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
             .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
             .map(|i| PlayerOption {
@@ -310,13 +336,27 @@ fn check(
             return Err(InteractionError::NoSuchJob);
         }
         job::refused(world, player, place, wanted)?;
+        if !world
+            .get::<Agent>(player)
+            .is_some_and(|a| gig::offers(world, a.id, wanted))
+        {
+            return Err(InteractionError::NoGig);
+        }
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
+    // Ein Gelegenheitsjob öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
+    // Nachbarn sind nichts für ihn.
     let now = world.resource::<Clock>().now;
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let own = if interactions.get(interaction).is_some_and(gig::concerns) {
+        agent_access(world, player)
+    } else {
+        agent_access_without_job(world, player)
+    };
     let access = AccessContext {
         time: Some(now),
         purpose: AccessPurpose::Activity,
-        ..agent_access(world, player)
+        ..own
     };
     let places = world.resource::<PlaceIndex>();
     let ctx = InteractionContext {
@@ -383,10 +423,15 @@ pub(crate) fn act(world: &mut World) {
             PlayerCommand::Abort | PlayerCommand::Complete { .. } | PlayerCommand::Automate
                 if !by_hand => {}
             PlayerCommand::Abort => {
+                let idle = world.get::<CurrentTask>(player).is_none();
                 till::end_duty(world, player);
                 abort(world, id, player, AbortReason::PlayerAborted);
                 // Auch ohne laufenden Task: Was er trägt, geht zurück.
                 shop::return_goods(world, id, AbortReason::PlayerAborted);
+                // Eine Kiste erst, wenn es sonst nichts abzubrechen gibt.
+                if idle {
+                    gig::set_down(world, id, player);
+                }
             }
             PlayerCommand::Complete { quality, elapsed } => {
                 complete(world, id, player, quality, elapsed);

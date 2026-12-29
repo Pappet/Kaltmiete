@@ -1237,6 +1237,16 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         .get::<crate::components::Agent>(entity)
         .map(|a| crate::craft::job_places(world, a.id))
         .unwrap_or_default();
+    access_with(world, entity, &job_places)
+}
+
+/// [`agent_access`] ohne die Freigabe aus dem eigenen Auftrag: Sie gilt für Weg und Auftrag,
+/// nicht für Aktivitäten ([`admits_activity`]).
+pub(crate) fn agent_access_without_job(world: &World, entity: Entity) -> AccessContext {
+    access_with(world, entity, &[])
+}
+
+fn access_with(world: &World, entity: Entity, job_places: &[PlaceId]) -> AccessContext {
     let mut access = access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
@@ -1245,7 +1255,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.get::<KnownPlaces>(entity),
         staff_role(world, entity),
         household::home_lacking_of(world, entity),
-        &job_places,
+        job_places,
     );
     // Der Spieler an seiner Kasse (Notiz 0061).
     if let Some(shop) = crate::player::till::shop_of(world, entity) {
@@ -1812,6 +1822,10 @@ fn score_agent(
                 }
                 // Um eine Stelle geht es nur mit `job.seek` (Notiz 0065).
                 if job::concerns(interaction) {
+                    continue;
+                }
+                // Gelegenheitsjobs holt der Spieler nur mit seinen Tasks (Issue #170).
+                if crate::player::gig::concerns(interaction) {
                     continue;
                 }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
@@ -2407,6 +2421,10 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     };
     let empties =
         || choice::empties_volume(world.resource(), &view.carried, view.household.as_ref());
+    // Gelegenheitsjobs (Issue #170): nur, was der Spieler gerade darf, dann aber dringend.
+    if let Some(step) = crate::player::gig::first_step(&def.id) {
+        return view.rights.gigs.allows(step).then_some(1.0);
+    }
     match def.id.as_str() {
         household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
             None

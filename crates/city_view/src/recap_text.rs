@@ -69,6 +69,7 @@ fn label(kind: RecapKind) -> &'static str {
         RecapKind::Repair => "Reparaturen",
         RecapKind::MovingAway => "Beim Auszug mitgenommen",
         RecapKind::Other => "Sonstiges",
+        RecapKind::Gig => "Gelegenheitsjobs",
     }
 }
 

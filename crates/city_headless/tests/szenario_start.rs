@@ -22,11 +22,12 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 9] = [
+const TEMPLATES: [&str; 10] = [
     "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
+    "kistenjob",
     "neues_spiel",
     "schichtbeginn",
     "tag_5_18_uhr",
@@ -151,10 +152,12 @@ fn nur_der_spieler_weicht_ab() {
     let mut found = Vec::new();
     differences(&split(&a), &split(&b), "", &mut found);
     // Sein Agent mit der ersten Weckzeit, sein Haushalt mit Kasse, Vertrag und Kaution,
-    // sein Rückblick, ein Posten Vorrat (gezählt als Startbestand), und seine Wohnung kann jetzt melden.
+    // sein Rückblick, ein Posten Vorrat (gezählt als Startbestand), und seine Wohnung kann jetzt
+    // melden. Dazu die Jobs von heute am Schwarzen Brett mit einem Posten Kisten (gezählt als
+    // Lieferung). Der Vergleich hält die zwei neuen Zähler für einen geänderten.
     let ledger = "ledger: Ledger {/accounts: {";
     let items = "items: SavedItems {";
-    let created = "counters: GoodsCounters {/created: {/(/Initial,";
+    let created = "counters: GoodsCounters {/created: {/(";
     let mut expected: Vec<String> = [
         "+wakes: [/(",
         "+households: Households(/{/HouseholdId(",
@@ -164,10 +167,18 @@ fn nur_der_spieler_weicht_ab() {
         "+ledger: Ledger {/recap: Some(",
         "+contracts: SavedContracts {/active: {/ContractId(",
         &format!("+{items}/posts: {{/ItemId("),
+        &format!("+{items}/posts: {{/ItemId("),
+        "-gigs: GigBoard {/day: None,",
+        "+gigs: GigBoard {/day: Some(",
+        "-gigs: GigBoard {/crates: None,",
+        "+gigs: GigBoard {/crates: Some(",
         &format!("-{items}/last_id: ,"),
         &format!("+{items}/last_id: ,"),
-        &format!("-{items}/{created}"),
         &format!("+{items}/{created}"),
+        &format!("-{items}/{created}/\"groceries\","),
+        &format!("-{items}/{created}/Initial,"),
+        &format!("+{items}/{created}/\"delivery_crate\","),
+        &format!("+{items}/{created}/Delivery,"),
         "+defects: SavedDefects {/with_reporter: {/UnitKey(",
         "+agents: [/SavedAgent {",
     ]
@@ -358,6 +369,13 @@ fn lagen_der_vorlagen() {
     assert!(sim.player_job().is_none());
     let options = sim.player_options(object_id("mini", "bakery_counter_1"));
     assert!(options.iter().any(|o| o.interaction == "job.apply"));
+
+    // Beide Jobs hängen aus und lassen sich sofort annehmen.
+    let sim = world(&template("kistenjob"));
+    assert_eq!(place(&sim), "community_hall");
+    let board = sim.player_options(object_id("mini", "community_board"));
+    assert_eq!(board.len(), 2);
+    assert!(board.iter().all(|o| o.blocked.is_none()), "{board:?}");
 
     let mut sim = world(&template("kasse_mit_schlange"));
     assert_eq!(place(&sim), "bakery_shop");

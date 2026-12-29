@@ -5,7 +5,7 @@
 //! Mit `debug_assertions` ignoriert; CI führt den Test im Release aus:
 //!   cargo test --release -p city_headless --test testspieler -- --nocapture
 
-use city_content::{ObjectOverride, Registry, ScenarioDef};
+use city_content::{GIG_PALLET_TAG, ObjectOverride, Registry, ScenarioDef};
 use city_core::{Money, SimTime};
 use city_headless::{PlayerMetrics, Report, RunConfig, build_world, run};
 use city_sim::SimWorld;
@@ -27,8 +27,15 @@ fn config(scenario: &ScenarioDef, registry: &mut Registry) -> RunConfig {
     RunConfig::from_scenario(scenario)
 }
 
-fn report(scenario: &ScenarioDef, mut registry: Registry) -> Report {
+/// `gigs`: Hängen Gelegenheitsjobs aus?
+fn report(scenario: &ScenarioDef, mut registry: Registry, gigs: bool) -> Report {
     let config = config(scenario, &mut registry);
+    if !gigs {
+        for object in registry.objects.values_mut() {
+            object.tags.retain(|tag| tag != GIG_PALLET_TAG);
+            object.interactions.retain(|id| !id.starts_with("gig."));
+        }
+    }
     run(&config, &registry).unwrap()
 }
 
@@ -45,15 +52,16 @@ fn broken_rules(report: &Report) -> Vec<&str> {
     rules
 }
 
-/// Er bewirbt sich am ersten Tag, arbeitet jede Schicht und zahlt beide Mieten vom Lohn. Jede
-/// Einnahme und Ausgabe des Reports steckt in der Kasse.
+/// Er bewirbt sich am ersten Tag, arbeitet jede Schicht und zahlt beide Mieten, mit
+/// Gelegenheitsjobs und auch allein vom Lohn der Stelle. Jede Einnahme und Ausgabe des Reports
+/// steckt in der Kasse.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn lebt_von_seiner_arbeit() {
-    for seed in 1..=3 {
+    for (seed, gigs) in (1..=3).flat_map(|seed| [(seed, true), (seed, false)]) {
         let (scenario, registry) = scenario(seed);
         let start = registry.balance.player.balance;
-        let report = report(&scenario, registry);
+        let report = report(&scenario, registry, gigs);
         assert!(report.violations.is_empty(), "{:?}", report.violations);
         let days = days(&report);
         let mut funds = start;
@@ -72,6 +80,9 @@ fn lebt_von_seiner_arbeit() {
         // Tag 1 ist ein Montag, die erste Schicht am Dienstag.
         let shifts: Vec<u64> = days.iter().map(|m| m.shifts).collect();
         assert_eq!(shifts, [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1]);
+        let jobs: u64 = days.iter().map(|m| m.gigs).sum();
+        println!("Seed {seed}: {jobs} Gelegenheitsjobs");
+        assert_eq!(jobs > 0, gigs, "Seed {seed}: {jobs} Jobs");
         for (day, wage) in [(8, 21_200), (15, 26_500)] {
             let paid = &days[day - 1];
             assert_eq!(paid.income.get("lohn"), Some(&Money(wage)));
@@ -84,25 +95,31 @@ fn lebt_von_seiner_arbeit() {
     }
 }
 
-/// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und für die
-/// zweite Miete reicht sie nicht. Ohne Autopilot versorgt er sich nicht. Beides melden die
+/// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und ohne
+/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Ohne Autopilot versorgt er sich nicht. Beides melden die
 /// Erwartungen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn erwartungen_schlagen_an() {
-    let (scenario, mut registry) = scenario(1);
-    let bakery = registry.businesses.get_mut("bakery").unwrap();
-    bakery.openings.clear();
-    let found = report(&scenario, registry);
+    let without_opening = |gigs| {
+        let (scenario, mut registry) = scenario(1);
+        let bakery = registry.businesses.get_mut("bakery").unwrap();
+        bakery.openings.clear();
+        report(&scenario, registry, gigs)
+    };
+    let found = without_opening(false);
     let rules = ["Spieler lebt von Arbeit", "Spieler zahlt Miete"];
     assert_eq!(broken_rules(&found), rules);
     let first = &found.violations[0];
     assert_eq!(first.message, "Einnahme `sozialleistung`: 150,00 €");
     assert_eq!((first.day, first.at), (8, SimTime::at(7, 8, 10)));
 
-    let (mut scenario, registry) = self::scenario(1);
+    let found = without_opening(true);
+    assert_eq!(broken_rules(&found), ["Spieler lebt von Arbeit"]);
+
+    let (mut scenario, registry) = scenario(1);
     scenario.player.as_mut().unwrap().autopilot = false;
-    let found = report(&scenario, registry);
+    let found = report(&scenario, registry, true);
     let rules = ["Spieler lebt von Arbeit", "Spieler überlebt"];
     assert_eq!(broken_rules(&found), rules);
 }

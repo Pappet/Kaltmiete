@@ -31,6 +31,8 @@ pub struct PlayerMetrics {
     /// [`crate::SAMPLE_MINUTES`].
     pub shifts: u64,
     pub shift_minutes: u64,
+    /// Bezahlte Gelegenheitsjobs (`spieler_jobs`).
+    pub gigs: u64,
     /// Stunden im roten Bereich der Anzeige (`player.critical_urgency_milli`) je Bedürfnis
     /// (`spieler_kritisch_h`), nur Bedürfnisse mit Werten.
     pub critical_hours: BTreeMap<String, f64>,
@@ -62,6 +64,7 @@ impl PlayerMetrics {
             "",
             self.shift_minutes.to_string(),
         ));
+        rows.push(("spieler_jobs", "", self.gigs.to_string()));
         for (need, hours) in &self.critical_hours {
             rows.push(("spieler_kritisch_h", need, format!("{hours:.2}")));
         }
@@ -200,6 +203,11 @@ impl<'a> PlayerLog<'a> {
             let (income, expenses) = before.map(|b| (b.income, b.expenses)).unwrap_or_default();
             for (kind, sum) in added(&income, &now.income) {
                 *self.today.income.entry(kind_key(kind)).or_default() += sum;
+                if kind == RecapKind::Gig {
+                    // Jeder Job bringt denselben Lohn.
+                    let wage = self.registry.balance.gigs.wage;
+                    self.today.gigs += (sum.cents() / wage.cents()) as u64;
+                }
                 self.check_income(sim.now(), kind, sum, found);
             }
             for (kind, sum) in added(&expenses, &now.expenses) {
@@ -224,6 +232,7 @@ impl<'a> PlayerLog<'a> {
                 self.wages += sum;
                 return;
             }
+            RecapKind::Gig => return,
             RecapKind::BottleDeposit => {
                 self.bottle_deposit += sum;
                 let all = self.bottle_deposit;
@@ -359,6 +368,7 @@ fn added<'a>(
 fn kind_key(kind: RecapKind) -> &'static str {
     match kind {
         RecapKind::Wage => "lohn",
+        RecapKind::Gig => "gelegenheitsjobs",
         RecapKind::Pension => "rente",
         RecapKind::SocialBenefit => "sozialleistung",
         RecapKind::HousingBenefit => "wohnkostenanteil",
@@ -388,6 +398,8 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Wage { .. } => "lohn",
         MessageKind::Warning { .. } => "verwarnung",
         MessageKind::Dismissal { .. } => "stelle_gekuendigt",
+        MessageKind::GigCrates { .. } => "kistenjob",
+        MessageKind::GigRepair { .. } => "reparaturjob",
     }
 }
 
@@ -538,7 +550,8 @@ mod tests {
         assert_eq!(found(&report), []);
     }
 
-    /// Nur Lohn zählt als Einnahme, Pfand bis zur Grenze.
+    /// Nur Lohn und Gelegenheitsjobs zählen als Einnahme, Pfand bis zur Grenze. Den Lohn der
+    /// Stelle ersetzen die Jobs nicht.
     #[test]
     fn nur_lohn() {
         let registry = content();
@@ -563,6 +576,7 @@ mod tests {
         let mut log = PlayerLog::new(&registry, std::slice::from_ref(&rule));
         let mut found = Vec::new();
         log.check_income(at, RecapKind::Wage, Money(499), &mut found);
+        log.check_income(at, RecapKind::Gig, Money(2_000), &mut found);
         log.check_income(at, RecapKind::BottleDeposit, Money(50), &mut found);
         assert!(found.is_empty());
         log.finish(at, &mut found);

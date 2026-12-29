@@ -23,11 +23,11 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef, CraftBalance,
-    CrateDef, DecisionBalance, GoodsBalance, HOURS_PER_DAY, HouseholdBalance, ItemsBalance,
-    MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT, MaintenanceBalance,
-    MoneyBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
-    RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
-    StartBalances, WagesDef, WalkInDef, WalkInDrinksDef, cold_rent,
+    CrateDef, DecisionBalance, GigBalance, GoodsBalance, HOURS_PER_DAY, HouseholdBalance,
+    ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
+    MaintenanceBalance, MoneyBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef,
+    QueueBalance, RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance,
+    SocialBenefitDef, StartBalances, WagesDef, WalkInDef, WalkInDrinksDef, cold_rent,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
@@ -41,8 +41,9 @@ pub use district::{
     UnitDef, UnitKind,
 };
 pub use goods::{
-    DEPOSIT_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG,
-    collect_scope, collects_deposit, returns_deposit, taken_good, unit_deposit,
+    DEPOSIT_TAG, GIG_BOARD_TAG, GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG, GIG_TAG, GoodsDef,
+    GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, collect_scope,
+    collects_deposit, gig_steps, returns_deposit, taken_good, unit_deposit,
 };
 pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
