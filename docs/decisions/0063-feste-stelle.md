@@ -5,7 +5,8 @@
 - **Phase:** 4 (M4, Aufgabe 4.6, Issue #168)
 - **Ergänzt:** 0030 (Kunden-Slots), 0050 (Der Spieler als Agent), 0058 (Autopilot),
   0059 (Zeitraffer), 0060 (Szenario-Start), 0061 (Kassieren)
-- **Bezug:** 0019 (Geld), 0045 (Krankmeldung), 0051 (Speicherstand), 0057 (Postfach)
+- **Bezug:** 0019 (Geld), 0045 (Krankmeldung), 0051 (Speicherstand), 0057 (Postfach),
+  0062 (Tagesrückblick)
 
 ## Kontext
 
@@ -80,7 +81,8 @@ Zusage und Lohn nicht.
 
 Keine neue dauernde Anzeige. An der Theke steht eine Zeile mehr, vier Arten Post kommen dazu
 (Zusage, Lohn, Verwarnung, Kündigung), und zu Beginn und Ende der Schicht steht kurz eine Meldung da:
-bis wann sie geht, ob er fehlt, was sie einbringt.
+bis wann sie geht, ob er fehlt, was sie einbringt. Der Ausblick im Tagesrückblick beginnt mit einer Zeile
+„Nächste Schicht“, in der Schicht mit „Deine Schicht läuft bis 13:00“.
 
 ### Zustand
 
@@ -144,11 +146,12 @@ Acht Tage, Seeds 1 / 2 / 3, noch mit 260 € Laufkundschaft (2026-12-29):
 
 - `city_sim/src/player/job/tests.rs`: Bewerbung, Rechte an den Kanten, Kunde und Personal, Lohn auf den
   Cent, halbe Schicht auf den Tick, Krankheit, drei Fehlschichten, Sperrfrist, Kündigung, Kasse bis
-  Schichtende, Zeitraffer, Plan im Autopilot, voller Lauf gegen Ereignissprung.
+  Schichtende, Zeitraffer, Plan im Autopilot, Termine des Ereignissprungs, voller Lauf gegen Ereignissprung.
 - `city_sim/src/save/tests.rs`: Speichern im Vorlauf, in der Schicht, nach einer Fehlschicht und in der
   Sperrfrist; alte Stände.
 - `city_headless/tests/stelle.rs` (Release): freie Stelle, Aushilfe im Autopilot, Aushilfe fehlt; je
   acht Tage auf Seeds 1–3 mit Öffnungszeit, Geld- und Warenerhaltung; acht Wochen Lohn.
+- `city_view`: Angebot an der Theke, kündigen nie vorgewählt, Meldungen, Post und Zeile im Rückblick.
 
 ## Vorläufig, Fragen an Peter
 
