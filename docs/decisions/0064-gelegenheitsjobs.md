@@ -114,7 +114,15 @@ nächste Takt hängt die Jobs des Tages aus.
 
 Acht Tage im Autopilot, Seeds 1 / 2 / 3, zu Beginn ein kaputter Wasserhahn (2026-12-29):
 
-@@MESSUNG@@
+| Lage | Kisten | Reparatur | Lohn der Stelle | Einkäufe in 7 Tagen |
+| --- | --- | --- | --- | --- |
+| ohne Stelle | 140 / 140 / 140 € | 20 / 0 / 0 € | – | 82,09 / 86,19 / 84,48 € |
+| mit Stelle | 140 / 120 / 120 € | 0 / 20 / 20 € | 265 € | 42,50 / 40,63 / 47,55 € |
+| nimmt nichts an | 0 | 0 | – | 0 |
+
+Ohne Stelle verdient er in den ersten sieben Tagen 140 / 120 / 120 € und gibt 82 bis 86 € für Einkäufe
+aus. Die Sozialleistung bleibt mit und ohne Jobs bei 150 €. Mit Stelle versäumt er keine Schicht so weit,
+dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwerker schneller.
 
 ### Geprüft durch Tests
 
