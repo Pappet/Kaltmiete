@@ -508,6 +508,50 @@ mod tests {
             let hours = &report.days[0].player.as_ref().unwrap().critical_hours;
             assert!((hours["hunger"] - minutes as f64 / 60.0).abs() < 1e-9);
         }
+        // Zweimal 40 min mit einer Pause dazwischen sind keine 80.
+        let twice = |sim: &mut SimWorld| {
+            let id = sim.player().unwrap();
+            let low = [6, 7].into_iter().any(|hour| {
+                let from = SimTime::at(0, hour, 0);
+                sim.now() > from && sim.now() <= from + 40 * SimTime::TICKS_PER_MINUTE
+            });
+            assert!(sim.set_need_for_test(id, "hunger", if low { 9.5 } else { 90.0 }));
+            assert!(sim.set_need_for_test(id, "thirst", 90.0));
+        };
+        let report = lived(1, PlayerStartDef::default(), survives(60), content(), twice);
+        assert_eq!(found(&report), []);
+    }
+
+    /// Endet zwischen zwei Messungen ein Zeitraum des Rückblicks, zählt auch, was davor noch
+    /// gebucht wurde.
+    #[test]
+    fn zeitraum_endet_zwischen_zwei_messungen() {
+        let mut registry = content();
+        let mut scenario = ScenarioDef::ad_hoc("mini", 1, 5);
+        scenario.player = Some(PlayerStartDef {
+            autopilot: true,
+            ..PlayerStartDef::default()
+        });
+        scenario.apply(&mut registry).unwrap();
+        let config = RunConfig::from_scenario(&scenario);
+        let mut sim = crate::build_world(&config, &registry).unwrap().0;
+        let mut log = PlayerLog::new(&registry, &[]);
+        log.sample(&sim, 0, &mut Vec::new());
+        let (start, mut ended) = (sim.player_funds().unwrap(), 0);
+        // Gemessen wird erst, wenn wieder einer zu Ende ist.
+        while sim.now() < SimTime::at(5, 0, 0) {
+            let since = sim.player_recap().unwrap().open.since;
+            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+            if sim.player_recap().unwrap().open.since == since {
+                continue;
+            }
+            ended += 1;
+            log.sample(&sim, 10, &mut Vec::new());
+            let sum = |sums: &BTreeMap<_, Money>| sums.values().copied().sum::<Money>();
+            let funds = start + sum(&log.today.income) - sum(&log.today.expenses);
+            assert_eq!(sim.player_funds(), Some(funds), "{}", sim.now());
+        }
+        assert!(ended >= 3, "{ended}");
     }
 
     /// Wer geräumt wird, hat nicht überlebt, auch wenn es ihn danach nicht mehr gibt.
@@ -544,6 +588,14 @@ mod tests {
         let report = lived(9, poor, rent(), content(), |_| {});
         let arrears = (8, "124,25 € Rückstand");
         assert_eq!(found(&report), [arrears, (9, missing)]);
+        // Eine zweite zu knapp gezahlte Miete steht wieder da.
+        let poor = PlayerStartDef {
+            balance: Some(Money::ZERO),
+            ..PlayerStartDef::default()
+        };
+        let report = lived(15, poor, rent(), content(), |_| {});
+        let days: Vec<u64> = report.violations.iter().map(|v| v.day).collect();
+        assert_eq!(days, [8, 15, 15], "{:?}", report.violations);
         let report = lived(1, PlayerStartDef::default(), rent(), content(), |_| {});
         assert_eq!(found(&report), [(1, missing)]);
         let report = lived(8, PlayerStartDef::default(), rent(), content(), |_| {});

@@ -96,8 +96,8 @@ fn lebt_von_seiner_arbeit() {
 }
 
 /// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und ohne
-/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Ohne Autopilot versorgt er sich nicht. Beides melden die
-/// Erwartungen.
+/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Ohne Autopilot versorgt er sich
+/// nicht. Beides melden die Erwartungen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn erwartungen_schlagen_an() {
