@@ -484,7 +484,9 @@ impl Expectation {
                 match unknown {
                     Some(need) => Some(format!("unbekanntes Bedürfnis `{need}`")),
                     // Unter 0 liegt nie ein Bedürfnis.
-                    None if !(*below > 0.0) => Some("`below` ist nicht über 0".into()),
+                    None if below.is_nan() || *below <= 0.0 => {
+                        Some("`below` ist nicht über 0".into())
+                    }
                     None => needs.is_empty().then(|| "ohne Bedürfnis".into()),
                 }
             }
@@ -1476,6 +1478,10 @@ mod tests {
             ),
             (
                 "PlayerSurvives(needs: [\"hunger\"], below: 0.0, max_minutes: 60)",
+                "`below`",
+            ),
+            (
+                "PlayerSurvives(needs: [\"hunger\"], below: NaN, max_minutes: 60)",
                 "`below`",
             ),
             ("PlayerRentOnTime(min_payments: 0)", "`min_payments`"),
