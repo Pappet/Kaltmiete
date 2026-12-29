@@ -1,0 +1,23 @@
+# Aufnahmeserie „Jobs“ (#170, Notiz 0064): Schwarzes Brett, Palette, Kiste in der Hand, Regal,
+# danach die Reparatur in Wohnung B5.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
+#   city_view --headless --scenario scenarios/start/kistenjob.ron \
+#     --shots crates/city_view/shots/jobs.txt --dichte 2 --out DIR
+#
+# Kurze Meldungen fehlen in Aufnahmen (siehe shots.rs).
+
+spieler
+licht tag
+
+1 08:01     fp:31.2,0,18.1,180,-12    alle  jobs_01_brett.png
+wahl 1 08:02 31.2,0,18.1,180,-12 community_board gig.take_crates
+postfach 1 08:04 auf
+1 08:04:10  fp:31.2,0,18.1,180,-12    alle  jobs_02_postfach.png
+postfach 1 08:05 zu
+1 08:06     fp:20.6,0,10.9,180,-30    alle  jobs_03_palette.png
+wahl 1 08:07 20.6,0,11.3,180,-45 kiosk_pallet gig.pick_crate
+1 08:13     fp:18.5,0,11.0,180,-8     alle  jobs_04_kiste_in_der_hand.png
+wahl 1 08:14 18.5,0,21.4,180,-14 kiosk_rack gig.drop_crate
+1 08:23     fp:18.5,0,20.6,180,-14    alle  jobs_05_regal.png
+1 08:23:10  14.5,3.2,7.5,215,-22      alle  jobs_06_palette_von_aussen.png

@@ -130,6 +130,7 @@ dauert er im Release bis Tag 5 unter einer Sekunde, bis Tag 28 gut drei.
 cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron          # Fr 18:00, Feierabend zu Hause
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
+cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 vor dem Schwarzen Brett, zwei Jobs hängen aus
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Di 07:02 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -328,6 +329,14 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/kasse.txt --dichte 2 --out bilder/
 ```
 
+Schwarzes Brett, Palette, Kiste in der Hand und Regal in sechs Bildern (`shots/jobs.txt`):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario scenarios/start/kistenjob.ron \
+  --shots crates/city_view/shots/jobs.txt --dichte 2 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 
@@ -445,6 +454,14 @@ nächsten Arbeitstag hast du Montag bis Freitag von 07:00 bis 13:00 Schicht und 
 - `E` an der Theke übernimmt die Kasse wie oben beschrieben. Mit der Schicht endet auch der Dienst.
 - Fehlst du mehr als die Hälfte, gibt es eine Verwarnung, mit der dritten ist die Stelle weg.
 - Kündigen steht auch an der Theke, `Q` wählt es. Im Autopilot gehst du von selbst zur Schicht.
+
+**Gelegenheitsjobs** (Notiz 0064): Am Schwarzen Brett im Gemeindezentrum hängen jeden Tag bis 20:00
+höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zeigt danach Ort und Frist.
+
+- Kisten: `E` an der Palette vor dem Kiosk nimmt eine, `E` am Regal im Lager stellt sie ab. Geld gibt
+  es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
+- Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
+- Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
