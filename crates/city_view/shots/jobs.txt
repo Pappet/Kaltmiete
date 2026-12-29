@@ -1,5 +1,4 @@
-# Aufnahmeserie „Jobs“ (#170, Notiz 0064): Schwarzes Brett, Palette, Kiste in der Hand, Regal,
-# danach die Reparatur in Wohnung B5.
+# Aufnahmeserie „Jobs“ (#170, Notiz 0064): Schwarzes Brett, Palette, Kiste in der Hand, Regal.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
 #   city_view --headless --scenario scenarios/start/kistenjob.ron \

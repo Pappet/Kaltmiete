@@ -316,6 +316,30 @@ fn nur_mit_dem_eigenen_job() {
     assert_eq!(h.open(BOARD), ["gig.take_crates"]);
 }
 
+/// Mit einem Job nimmt er keinen zweiten an, auch wenn die Wahl an der Anzeige vorbei kommt.
+#[test]
+fn einer_zugleich() {
+    let mut h = with_defect();
+    stand_in(&mut h.sim, "community_hall");
+    h.sim.step();
+    assert_eq!(h.open(BOARD), ["gig.take_crates", "gig.take_repair"]);
+    let mut other = |first: &str, second: &str, kind| {
+        h.act("community_hall", BOARD, first);
+        assert_eq!(h.board().taken, Some(kind));
+        h.send(Intent::ChooseInteraction {
+            object: object_id("mini", BOARD),
+            interaction: second.into(),
+        });
+        h.until(h.sim.now() + 2 * MINUTE);
+        assert_eq!(h.board().taken, Some(kind));
+        let rights = rights(h.sim.world(), h.id);
+        assert!(!rights.allows(GigStep::TakeCrates) && !rights.allows(GigStep::TakeRepair));
+        h.act("community_hall", BOARD, "gig.give_back");
+    };
+    other("gig.take_crates", "gig.take_repair", GigKind::Crates);
+    other("gig.take_repair", "gig.take_crates", GigKind::Repair);
+}
+
 /// Bricht er irgendwo ab, geht weder eine Kiste noch der Aushang verloren, und Geld gibt es
 /// keins.
 #[test]
@@ -609,6 +633,24 @@ fn autopilot_uebernimmt() {
         .count();
     assert_eq!(paid, 1, "vorher {before}, nachher {}", h.balance());
     h.assert_conserved();
+}
+
+/// Bricht ein Weg des Autopilots mit einer Kiste ab, steht sie wieder auf der Palette:
+/// Mit vollen Händen könnte er den nächsten nicht anfangen.
+#[test]
+fn autopilot_bricht_mit_kiste_ab() {
+    let mut h = helper(at(DAY, 9, 0));
+    h.take_crates();
+    h.send(Intent::SetAutopilot(true));
+    while h.crates()[1] == 0 {
+        h.sim.step();
+        assert!(h.sim.now() < at(DAY, 19, 0), "er trägt nie eine");
+    }
+    let [pallet, _, rack] = h.crates();
+    interact::abort(h.sim.world_mut(), h.id, h.entity, AbortReason::Unreachable);
+    assert_eq!(h.crates(), [pallet + 1, 0, rack]);
+    h.until(at(DAY, 19, 55));
+    assert_eq!(h.board().crates, None, "{:?}", h.crates());
 }
 
 /// Ohne Spieler bleibt das Brett leer, niemand rührt die drei Objekte an, und sie zählen

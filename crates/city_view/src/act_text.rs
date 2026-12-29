@@ -232,6 +232,7 @@ fn missing(tag: &str) -> &'static str {
         "pantry" => "nichts zum Einräumen dabei",
         "deposit" => "kein Leergut dabei",
         "drink" => "kein Getränk dabei",
+        "gig_crate" => "keine Kiste dabei",
         _ => "etwas fehlt",
     }
 }

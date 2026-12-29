@@ -467,6 +467,8 @@ fn kistenjob_mit_den_tasten() {
     stand_at(&mut app, "kiosk_rack");
     finish(&mut app);
     assert_eq!(note(&app), "Die Kiste steht im Regal\nNoch 5");
+    let blocked = offered(&app).rows[0].blocked.as_deref();
+    assert_eq!(blocked, Some("keine Kiste dabei"));
 }
 
 /// Ansehen, wählen, beginnen, umsehen, abbrechen: Während der Interaktion steht er, auch
