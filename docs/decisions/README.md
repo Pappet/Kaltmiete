@@ -67,3 +67,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0061 | Der Spieler kassiert | vorgeschlagen, zwölf Punkte vorläufig |
 | 0062 | Tagesrückblick nach dem Schlafen | vorgeschlagen, elf Punkte vorläufig |
 | 0063 | Feste Stelle als Aushilfe in der Bäckerei | vorgeschlagen, fünfzehn Punkte vorläufig |
+| 0065 | Testspieler: Arbeitssuche im Autopilot und Erwartungen an den Spieler | vorgeschlagen, acht Punkte vorläufig |

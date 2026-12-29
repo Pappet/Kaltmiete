@@ -78,7 +78,7 @@ und Bestellung hängen allein an den Bäckern; fehlt er, bedienen sie wie ohne i
 ### Autopilot und Zeitraffer
 
 Mit der Stelle bekommt der Spieler Rolle und Tagesplan wie ein Bewohner. Der Autopilot steht danach
-auf, geht zur Schicht und arbeitet sie ab. Der Zeitraffer hält wie in Notiz 0059 im Vorlauf; wer
+auf, geht zur Schicht und arbeitet sie ab. Ohne Stelle bewirbt er sich (Notiz 0065). Der Zeitraffer hält wie in Notiz 0059 im Vorlauf; wer
 dann weiter vorspult, dem hält er noch einmal zum Beginn. Verwarnung und Kündigung halten ihn an,
 Zusage und Lohn nicht.
 
