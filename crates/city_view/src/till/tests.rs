@@ -8,7 +8,9 @@ use crate::intent_log::LogEntry;
 use crate::locks::tests::now;
 use crate::player::Player;
 use crate::player::tests::{frames, key, tap};
+use crate::recap::Review;
 use crate::till_flow::{PIECES, change_pieces};
+use bevy::ecs::system::RunSystemOnce;
 use city_core::Money;
 use city_sim::player::HaltReason;
 use std::path::Path;
@@ -274,6 +276,56 @@ fn pause_nach_dem_abschluss() {
     frames(&mut app, 2);
     assert!(clock(&app).paused);
     assert_eq!((sale(&app).clone(), desk(&app).last.clone()), before);
+}
+
+/// Der Tagesrückblick über der Kasse: Der Kunde läuft nicht ab, keine Taste kommt durch,
+/// auch nicht die, die schließt, und der Rest beginnt erst danach.
+#[test]
+fn rueckblick_ueber_der_kasse() {
+    let open = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(
+                |keys: Res<ButtonInput<KeyCode>>,
+                 mut clock: ResMut<Clockwork>,
+                 mut review: ResMut<Review>| review.show(&keys, &mut clock),
+            )
+            .unwrap();
+    };
+    let reading = |app: &App| app.world().resource::<Review>().open;
+    let (mut app, _) = shop(None);
+    take_over(&mut app);
+    next_customer(&mut app);
+    lay_change(&mut app);
+    let state = |app: &App| (now(app), desk(app).clone(), wishes(app).len());
+    let before = state(&app);
+    open(&mut app);
+    for code in [KeyCode::KeyK, KeyCode::ArrowUp, KeyCode::ArrowLeft] {
+        tap(&mut app, code);
+    }
+    // Länger als die Grenze von neun Sekunden.
+    frames(&mut app, 60 * 10);
+    assert!(reading(&app));
+    assert_eq!(state(&app), before);
+    tap(&mut app, KeyCode::Enter);
+    assert!(!reading(&app) && !clock(&app).paused);
+    frames(&mut app, 2);
+    assert_eq!(state(&app).1, before.1);
+    assert!(wishes(&app).is_empty());
+
+    key(&mut app, KeyCode::Enter, true);
+    let done = |app: &App| {
+        let customer = sim(app).player_till().unwrap().customer;
+        customer.is_some_and(|c| !c.active)
+    };
+    wait_for(&mut app, done);
+    open(&mut app);
+    key(&mut app, KeyCode::Enter, false);
+    frames(&mut app, 60);
+    assert!(done(&app) && sim(&app).lapse().is_none());
+    assert_eq!((clock(&app).scale, wishes(&app).len()), (TimeScale::X1, 1));
+    tap(&mut app, KeyCode::KeyJ);
+    let took = wait_for(&mut app, |app| desk(app).serving.is_none());
+    assert!(took < 15, "{took} Bilder");
 }
 
 /// Im Beobachter fehlen Kasten und Tasten: Dort kassiert es automatisch, statt jede

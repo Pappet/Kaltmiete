@@ -787,6 +787,7 @@ pub fn advance_interactions(world: &mut World) {
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
         // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now, outcome);
+        crate::player::recap::interaction_ended(world, agent_entity, &active, now);
     }
     // Defekte in `ObjectId`-Reihenfolge; `settle_queues` folgt in der Kette.
     failed.sort_unstable();

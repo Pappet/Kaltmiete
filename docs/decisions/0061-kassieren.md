@@ -5,7 +5,7 @@
 - **Phase:** 4 (M4, Aufgabe 4.7, Issue #169, Teil A: Prototyp)
 - **Ergänzt:** 0050 (Der Spieler als Agent)
 - **Bezug:** 0024/0025 (Joints und Kasse), 0051 (Speicherstand), 0058 (Autopilot),
-  0059 (Zeitraffer), 0060 (Szenario-Start)
+  0059 (Zeitraffer), 0060 (Szenario-Start), 0062 (Tagesrückblick)
 
 ## Kontext
 
@@ -46,6 +46,8 @@ Die rund 11 aus Frage 8 galten für das frühere Tempo von 24 Ticks je Echtsekun
   beim Beginn gezogen wurde, als hätte er sie nie ausgeführt; war sie schon um, endet sie im
   nächsten Tick. Eine Qualität entsteht dabei nicht.
 - **Im Beobachter** (`Tab`) fehlen Kasten und Tasten, dort kassiert es automatisch.
+- **Unter dem Tagesrückblick** (Notiz 0062) steht die Zeit: Kein Kunde läuft ab, keine Taste kommt
+  bis zur Kasse durch.
 - **Zeitraffer:** Zwischen zwei Kunden darf er warten. Sobald jemand bezahlt, hält er an (neuer
   Grund `Customer`). Während der Bezahlung beginnt von Hand keiner.
 

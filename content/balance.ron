@@ -334,6 +334,9 @@ Balance(
         // bei weitem Weg früher. Wirkt, sobald der Spieler Schichten hat.
         // Vorläufig, Frage an Peter.
         shift_lead_minutes: 60,
+        // Ab so vielen Spielminuten Schlaf (1 bis 1440) gibt es beim Aufwachen einen
+        // Tagesrückblick (Notiz 0062). Vorläufig, Frage an Peter.
+        recap_sleep_minutes: 240,  // 4 h
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis

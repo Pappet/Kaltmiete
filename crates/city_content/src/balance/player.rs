@@ -27,6 +27,8 @@ pub struct PlayerBalance {
     /// So viele Spielminuten vor Schichtbeginn endet der Zeitraffer, bei weitem Weg
     /// früher.
     pub shift_lead_minutes: u32,
+    /// Ab so vielen Spielminuten Schlaf gibt es beim Aufwachen einen Tagesrückblick.
+    pub recap_sleep_minutes: u32,
 }
 
 impl Default for PlayerBalance {
@@ -38,6 +40,7 @@ impl Default for PlayerBalance {
             critical_urgency_milli: 800,
             wake_minute: 420,
             shift_lead_minutes: 60,
+            recap_sleep_minutes: 240,
         }
     }
 }
@@ -76,6 +79,13 @@ impl PlayerBalance {
             self.shift_lead_minutes,
             0,
             720,
+        );
+        check_range(
+            &mut out,
+            "player.recap_sleep_minutes",
+            self.recap_sleep_minutes,
+            1,
+            1_440,
         );
         out
     }

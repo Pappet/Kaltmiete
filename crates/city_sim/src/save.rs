@@ -500,6 +500,8 @@ impl SimWorld {
             report.corrections.push(Correction::BodiesDropped { count });
         }
         content::correct(&mut sim, registry, &definitions, &mut report);
+        // Hat das den Schlaf des Spielers beendet, wartet kein Tickende darauf.
+        crate::player::recap::close_due(sim.world_mut());
         // Wessen Definition sich geändert hat, der hat eben abgebrochen; was noch
         // abweicht, stand schon so im Stand.
         let claims = crate::goods::claims::mismatched_claims(sim.world());
@@ -685,6 +687,8 @@ fn fill(
         restore_agent(world, seed, agent);
     }
     crate::player::relink_player(world);
+    // Stände von vor dem Rückblick.
+    crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.
     if !world.resource::<Businesses>().by_account.is_empty() {
         crate::business::refresh_derived(world, now);

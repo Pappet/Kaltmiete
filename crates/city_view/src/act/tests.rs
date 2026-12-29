@@ -15,6 +15,7 @@ use crate::models::ModelSet;
 use crate::player::EYE_HEIGHT;
 use crate::player::tests::{frames, key, tap, view_app_with};
 use crate::post::PostPlugin;
+use crate::recap::RecapPlugin;
 use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::till::TillPlugin;
 use crate::walk_tests::{middle_of, registry, route};
@@ -79,7 +80,9 @@ pub(crate) fn playing_scenario(
                 LapsePlugin,
                 AutopilotPlugin,
                 TillPlugin,
-            ));
+            ))
+            // Von selbst käme er in jedem Test, der schläft.
+            .add_plugins(RecapPlugin { auto: false });
     });
     frames(&mut app, 10);
     app

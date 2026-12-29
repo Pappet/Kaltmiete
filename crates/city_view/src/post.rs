@@ -33,6 +33,7 @@ use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::player::{self, ViewMode, first_person, toggle};
 use crate::post_text::{self, Mail, Pick, ToastText};
+use crate::recap::{self, Review};
 
 /// So lange steht die Einblendung (Echtsekunden).
 const TOAST_SECONDS: f32 = 6.0;
@@ -153,7 +154,7 @@ impl Post {
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Toast {
     pub text: Option<ToastText>,
-    left: f32,
+    pub left: f32,
     /// Erste Nachricht der laufenden Einblendung.
     from: u64,
     /// Erste Nachricht, die noch keine Einblendung hatte.
@@ -300,14 +301,15 @@ pub fn arrivals(
     clock: Res<Clockwork>,
     sim: Res<Sim>,
     content: Res<Content>,
-    post: Res<Post>,
+    (post, review): (Res<Post>, Option<Res<Review>>),
     mut toast: ResMut<Toast>,
 ) {
     if clock.held {
         return;
     }
     let next = sim.0.player_messages().next_back().map_or(0, |m| m.id + 1);
-    if toast.text.is_some() {
+    // Hinter dem Tagesrückblick bleibt sie stehen.
+    if toast.text.is_some() && !recap::reading(review) {
         toast.left -= time.delta_secs();
         if toast.left <= 0.0 || post.open {
             toast.text = None;
