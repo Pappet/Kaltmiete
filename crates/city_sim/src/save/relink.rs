@@ -345,7 +345,7 @@ relink! {
     Record { owed, warnings, rehire_at }
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task, shift }
-    GigBoard { day, crates, repair, taken }
+    GigBoard { day, crates, repair, taken, passed }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
     // Haushalte und Geld

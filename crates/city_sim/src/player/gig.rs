@@ -10,14 +10,15 @@
 //!   bestellt und bezahlt, bleibt Sache seiner Lieferung, mit und ohne Job. Wie weit er ist,
 //!   steht nirgends extra: Offen ist, was auf der Palette steht oder er in der Hand hat.
 //! - **Reparatur** ist ein offener, gemeldeter Mangel. Erst wenn der Spieler annimmt, beauftragt
-//!   der Eigentümer dafür keinen Handwerker, längstens bis zur Frist.
+//!   der Eigentümer dafür keinen Handwerker, längstens bis zur Frist. Gibt der Spieler ihn
+//!   zurück oder kommt er nicht, hängt derselbe Mangel nie wieder aus.
 //!
 //! Ohne Spieler bleibt das Brett leer, und kein Hash ändert sich. Aushängen und Abhängen liegen
 //! auf vollen Stunden, also im Takt, den auch der Ereignissprung rechnet.
 
 use super::interact::{self, PlayerEventKind};
 use super::job::answer;
-use super::mailbox::{self, MessageKind};
+use super::mailbox::{self, Mailbox, MessageKind};
 use super::{Player, lives_at};
 use crate::ai::PlaceIndex;
 use crate::craft::{CraftJobs, JobOrigin, JobStatus};
@@ -42,9 +43,10 @@ use city_content::{
 use city_core::rules::{Effect, GigStep};
 use city_core::{AgentId, FlowCategory, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Ab dieser Stunde hängen die Jobs des Tages, nach der Tagesplanung.
-const POSTED_HOUR: u64 = 4;
+pub const POSTED_HOUR: u64 = 4;
 
 /// Lohn, Umfang und Frist aus `balance.ron`, nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,9 @@ pub struct GigBoard {
     pub(crate) repair: Option<DefectId>,
     /// Der angenommene Job, höchstens einer.
     pub(crate) taken: Option<GigKind>,
+    /// Offene Mängel, die er angenommen und nicht behoben hat. Sie hängen nicht mehr aus:
+    /// Jede Annahme zieht den Auftrag des Handwerkers zurück, sonst käme der nie dran.
+    pub(crate) passed: BTreeSet<DefectId>,
 }
 
 /// Kisten von der Palette ins Regal eines Ladens.
@@ -103,6 +108,10 @@ impl GigBoard {
             Some(GigKind::Crates) => 1,
             Some(GigKind::Repair) => 2,
         });
+        h.write_u64(self.passed.len() as u64);
+        for defect in &self.passed {
+            h.write_u64(u64::from(defect.0));
+        }
     }
 }
 
@@ -188,11 +197,14 @@ pub(crate) fn concerns(interaction: &Interaction) -> bool {
 }
 
 /// Zeigt die Ansicht ihm `interaction`? Ohne Job sieht er am Brett beide Arten, auch wenn
-/// eine heute nicht aushängt. Alles Übrige gibt es nur mit dem Job, für den es ist.
+/// eine heute nicht aushängt, und an der vollen Palette, dass es dafür einen Job gibt. Alles
+/// Übrige gibt es nur mit dem Job, für den es ist.
 pub(super) fn offers(world: &World, agent: AgentId, interaction: &Interaction) -> bool {
     let free = board_of(world, agent).is_some_and(|board| board.taken.is_none());
     gig_steps(interaction).all(|step| match step {
         GigStep::TakeCrates | GigStep::TakeRepair => free,
+        // An der vollen Palette steht auch ohne Job, wofür sie da ist.
+        GigStep::PickUp if world.resource::<GigBoard>().crates.is_some() => true,
         step => rights(world, agent).allows(step),
     })
 }
@@ -251,6 +263,14 @@ pub(crate) fn work_place(world: &World, agent: AgentId) -> Option<PlaceId> {
     }
 }
 
+/// Ort seines Jobs, solange er gerade daran arbeitet. Sonst ist er auch dort Kundschaft wie
+/// jeder andere und geht zum Ladenschluss.
+pub(crate) fn working_place(world: &World, agent: AgentId) -> Option<PlaceId> {
+    let place = work_place(world, agent)?;
+    let &entity = world.resource::<AgentIndex>().0.get(&agent)?;
+    works_on_gig(world, entity).then_some(place)
+}
+
 /// Macht der Spieler diesen Mangel? Dann beauftragt niemand einen Handwerker.
 pub(crate) fn is_taken(world: &World, object: ObjectId) -> bool {
     taken_defect(world).is_some_and(|d| d.object == object)
@@ -280,6 +300,11 @@ fn crate_good(catalog: &GoodsCatalog) -> Option<&str> {
 
 fn is_crate(world: &World, good: &str) -> bool {
     crate_good(world.resource::<GoodsCatalog>()) == Some(good)
+}
+
+/// Trägt `agent` eine Kiste?
+pub(super) fn carries(world: &World, agent: AgentId) -> bool {
+    carried_crate(world, agent).is_some()
 }
 
 /// Kiste, die `agent` trägt.
@@ -356,27 +381,33 @@ pub(crate) fn apply_effects(
     let now = world.resource::<Clock>().now;
     let wage = world.resource::<GigRules>().0.wage;
     match step {
-        // Währenddessen kann ein Handwerker den Mangel übernommen haben.
+        // Währenddessen kann ein Handwerker den Mangel übernommen haben oder die Frist um sein.
         GigStep::TakeCrates | GigStep::TakeRepair => {
             if rights(world, id).allows(step) {
                 take(world, entity, step, now);
+            } else {
+                answer(world, entity, PlayerEventKind::GigGone);
             }
         }
         GigStep::GiveBack => {
             put_back(world, id);
+            pass(world);
             world.resource_mut::<GigBoard>().taken = None;
+            clear_mail(world);
             answer(world, entity, PlayerEventKind::GigReturned);
         }
         GigStep::PickUp => {}
         GigStep::Drop => {
             let left = crates_left(world, id);
             if left > 0 {
+                world.resource_mut::<Mailbox>().set_gig_crates(left);
                 answer(world, entity, PlayerEventKind::GigCrates { left });
                 return;
             }
             let mut board = world.resource_mut::<GigBoard>();
             board.crates = None;
             board.taken = None;
+            clear_mail(world);
             answer(world, entity, PlayerEventKind::GigPaid { wage });
         }
         // Mit dem Mangel ist schon der Aushang weg ([`defect_closed`]).
@@ -412,6 +443,23 @@ fn take(world: &mut World, entity: Entity, step: GigStep, now: SimTime) {
     };
     mailbox::deliver(world, now, message);
     answer(world, entity, PlayerEventKind::GigTaken { work, until });
+}
+
+/// Merkt sich die angenommene Reparatur als nicht gemacht und nimmt sie ab.
+fn pass(world: &mut World) {
+    let mut board = world.resource_mut::<GigBoard>();
+    if board.taken == Some(GigKind::Repair)
+        && let Some(defect) = board.repair.take()
+    {
+        board.passed.insert(defect);
+    }
+}
+
+/// Ohne angenommenen Job gibt es auch keine Post dazu: Sie nennt nur, was noch zu tun ist.
+fn clear_mail(world: &mut World) {
+    if world.resource::<GigBoard>().taken.is_none() {
+        world.resource_mut::<Mailbox>().forget_gigs();
+    }
 }
 
 /// Stellt die Kiste, die `agent` trägt, zurück auf die Palette.
@@ -560,8 +608,10 @@ fn find_repair(world: &World) -> Option<DefectId> {
         })
     };
     let open = &world.resource::<Defects>().open;
+    let passed = &world.resource::<GigBoard>().passed;
     let found = open.values().find(|d| {
-        repairable(&d.type_id)
+        !passed.contains(&d.id)
+            && repairable(&d.type_id)
             && places.district_id(d.place) == Some(&*district)
             && !lives_at(world, d.place)
             && is_free(world, d)
@@ -580,6 +630,7 @@ fn expire(world: &mut World, now: SimTime) {
     if taken.is_some() && works_on_gig(world, entity) {
         interact::abort(world, id, entity, AbortReason::OrderCancelled);
     }
+    pass(world);
     clear(world, DepartReason::Wholesale);
     if let Some(kind) = taken {
         debug_assert_eq!(now.ticks() % SimTime::TICKS_PER_HOUR, 0);
@@ -595,7 +646,7 @@ fn works_on_gig(world: &World, entity: Entity) -> bool {
     })
 }
 
-/// Leert das Brett bis auf den Tag und bringt alle Kisten aus der Welt, wo sie auch sind.
+/// Leert das Brett bis auf den Tag und die liegen gelassenen Mängel und bringt alle Kisten aus der Welt, wo sie auch sind.
 fn clear(world: &mut World, reason: DepartReason) {
     let crates: Vec<ItemChange> = {
         let items = world.resource::<Items>().iter();
@@ -609,9 +660,11 @@ fn clear(world: &mut World, reason: DepartReason) {
     let mut board = world.resource_mut::<GigBoard>();
     let empty = GigBoard {
         day: board.day,
+        passed: board.passed.clone(),
         ..GigBoard::default()
     };
     board.set_if_neq(empty);
+    clear_mail(world);
 }
 
 /// Der Spieler zieht weg: Die Kisten bleiben beim Laden und sind damit erledigt.
@@ -623,13 +676,16 @@ pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId) {
 
 /// Der Mangel ist behoben oder mit seinem Objekt verschwunden.
 pub(crate) fn defect_closed(world: &mut World, defect: DefectId) {
-    if world.resource::<GigBoard>().repair != Some(defect) {
+    let board = world.resource::<GigBoard>();
+    if board.repair != Some(defect) && !board.passed.contains(&defect) {
         return;
     }
     let mut board = world.resource_mut::<GigBoard>();
-    board.repair = None;
-    if board.taken == Some(GigKind::Repair) {
-        board.taken = None;
+    board.passed.remove(&defect);
+    if board.repair == Some(defect) {
+        board.repair = None;
+        board.taken = board.taken.filter(|&kind| kind != GigKind::Repair);
+        clear_mail(world);
     }
 }
 
@@ -647,6 +703,9 @@ pub(crate) fn forget_objects(world: &mut World, lost: impl Fn(ObjectId) -> bool)
     let mut board = world.resource_mut::<GigBoard>();
     board.repair = repair;
     board.taken = taken.filter(|&kind| kind == GigKind::Repair);
+    if board.taken.is_none() {
+        clear_mail(world);
+    }
 }
 
 /// Worum es bei einem Aushang geht.
@@ -726,7 +785,42 @@ impl SimWorld {
     /// Trägt der Spieler eine Kiste des Kistenjobs?
     pub fn player_carries_crate(&self) -> bool {
         let player = self.player();
-        player.is_some_and(|id| carried_crate(self.world(), id).is_some())
+        player.is_some_and(|id| carries(self.world(), id))
+    }
+}
+
+/// Volles Brett mit angenommener Reparatur und Post zu beiden Arten, für Rundreisen.
+#[cfg(test)]
+pub(crate) fn fill(world: &mut World, now: SimTime) {
+    let &repair = (world.resource::<Defects>().open.keys().next()).expect("ein offener Mangel");
+    let object = |tag| find_object(world, tag).unwrap();
+    let crates = Some(CrateGig {
+        pallet: object(GIG_PALLET_TAG),
+        rack: object(GIG_RACK_TAG),
+    });
+    world.insert_resource(GigBoard {
+        day: Some(now.day()),
+        crates,
+        repair: Some(repair),
+        taken: Some(GigKind::Repair),
+        passed: BTreeSet::from([DefectId(u32::MAX)]),
+    });
+    let place = world.resource::<Defects>().open[&repair].place;
+    let until = now + SimTime::TICKS_PER_HOUR;
+    let type_id = "faucet".to_owned();
+    for kind in [
+        MessageKind::GigCrates {
+            shop: place_of_object(world, crates.unwrap().rack).unwrap(),
+            count: 6,
+            until,
+        },
+        MessageKind::GigRepair {
+            place,
+            type_id,
+            until,
+        },
+    ] {
+        mailbox::deliver(world, now, kind);
     }
 }
 

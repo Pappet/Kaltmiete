@@ -439,11 +439,14 @@ fn kistenjob_mit_den_tasten() {
         frames(app, 5);
         assert!(!doing(app).busy());
     };
+    stand_at(&mut app, "kiosk_pallet");
+    let hint = offered(&app).rows[0].blocked.as_deref();
+    assert_eq!(hint, Some(gig_text::ASK_BOARD));
     stand_at(&mut app, "community_board");
     let name = "Job: 6 Kisten tragen, Kiosk · 20,00 € Lohn";
     assert_eq!(offered(&app).rows[0].name, name);
     let blocked = offered(&app).rows[1].blocked.as_deref();
-    assert_eq!(blocked, Some(gig_text::NOT_POSTED));
+    assert_eq!(blocked, Some("nächster Aushang 04:00"));
     tap(&mut app, KeyCode::KeyE);
     frames(&mut app, 5);
     assert!(sent(&app).is_empty());
@@ -466,7 +469,10 @@ fn kistenjob_mit_den_tasten() {
     finish(&mut app);
     stand_at(&mut app, "kiosk_rack");
     finish(&mut app);
-    assert_eq!(note(&app), "Die Kiste steht im Regal\nNoch 5");
+    assert_eq!(
+        note(&app),
+        "Die Kiste steht im Regal\nNoch 5 auf der Palette vor der Tür"
+    );
     let blocked = offered(&app).rows[0].blocked.as_deref();
     assert_eq!(blocked, Some("keine Kiste dabei"));
 }

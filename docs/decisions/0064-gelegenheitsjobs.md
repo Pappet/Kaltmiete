@@ -21,11 +21,13 @@ Vertretung in der Bäckerei (Teil B) gehört nicht hierher.
 - Es steht im Gemeindezentrum, das immer offen ist. Um 04:00 hängt höchstens ein Job jeder Art aus,
   um 20:00 kommen beide ab. Zieht der Spieler tagsüber ein, hängen sie ab dann. Es gibt keinen Zufall.
 - Annehmen und zurückgeben sind Interaktionen am Brett (`gig.*`, je 1 min). Er hat höchstens einen
-  Job, auch keinen zweiten derselben Art am selben Tag. Abbrechen kostet nichts.
+  Job, auch keinen zweiten derselben Art am selben Tag. Abbrechen kostet nichts. Ist der Aushang weg,
+  bevor die Minute um ist, erfährt er das.
 - Ob ein Schritt erlaubt ist, steht im Vertrag: `Effect::Gig(…)` trägt den Schritt, `GigRights` am Akteur
   sagt, ob er ihn darf. Türen, Schätzung und Aktionswahl fragen dieselbe Stelle.
 - Der Job öffnet ihm das Lager oder die Wohnung mit dem Mangel, bis er fertig oder verfallen ist. Dort
-  darf er nur, was zum Job gehört, also weder schlafen noch duschen.
+  darf er nur, was zum Job gehört, also weder schlafen noch duschen. Im Autopilot gilt der Ladenschluss
+  auch für ihn, außer er arbeitet gerade am Job.
 
 ### Kisten
 
@@ -48,8 +50,10 @@ Vertretung in der Bäckerei (Teil B) gehört nicht hierher.
 - Ausgehängt hält er nichts auf: Der Eigentümer bestellt wie immer. Erst mit der Annahme bestellt er
   nicht mehr, und ein Auftrag, der noch in der Schlange steht, wird ohne Kosten zurückgezogen. Der Lohn
   bleibt dafür reserviert.
-- Gibt der Spieler zurück oder ist es 20:00, bestellt der Eigentümer im nächsten 5-Minuten-Takt. Kein
-  Mangel bleibt hängen, er verzögert sich höchstens bis dahin.
+- Gibt der Spieler zurück oder ist es 20:00, bestellt der Eigentümer im nächsten 5-Minuten-Takt. Der
+  Handwerker beginnt nach dem Verfall erst am nächsten Arbeitstag, nach einem Samstag am Montag.
+- **Derselbe Mangel hängt danach nie wieder aus** (`GigBoard::passed`). Sonst könnte tägliches Annehmen
+  den Handwerker für immer aufhalten, denn jede Annahme zieht seinen Auftrag zurück.
 - Den Lohn zahlt der Eigentümer. Werkzeug und Teile sind gestellt. Der Zustand danach ist derselbe wie
   beim Handwerker mit einfacher Qualität (55–95 von 100).
 
@@ -70,8 +74,11 @@ Haushalt; Hunger, Schlaf und Schicht gehen vor. Eine Kiste fängt er immer an de
 Keine neue dauernde Anzeige.
 
 - Am Brett nennt jede Zeile Arbeit, Ort und Lohn: „Job: 6 Kisten tragen, Kiosk · 20,00 € Lohn“. Eine
-  Art, die nicht aushängt, steht gesperrt da. Dort wählt nur `Q`, damit `E` nichts versehentlich beginnt.
-- Jede Meldung nennt den nächsten Schritt. Nach der Annahme liegen Ort und Frist auch in der Post.
+  Art, die nicht aushängt, steht gesperrt da, mit der Zeit des nächsten Aushangs. Dort wählt nur `Q`, damit `E` nichts versehentlich beginnt.
+- Solange der Job läuft, nennen die Meldungen den nächsten Schritt. An der Palette ohne Job steht, dass
+  es ihn am Brett gibt.
+- Ort, Frist und fehlende Kisten stehen in der Post, solange der Job läuft. Danach verschwindet der Brief. So
+  gibt es höchstens einen, und er verdrängt keine Mahnungen. Im Rückblick bleibt der Lohn.
 - Die Kisten sind zu sehen: auf der Palette, im Regal und in seinen Händen.
 - Brett, Palette und Regal sind Quader ohne Modell.
 
@@ -79,7 +86,7 @@ Keine neue dauernde Anzeige.
 
 | Typ | Inhalt | |
 | --- | --- | --- |
-| `GigBoard` (neu, Ressource) | Tag des letzten Aushangs, Palette und Regal des Kistenjobs, Mangel der Reparatur, angenommene Art | gespeichert |
+| `GigBoard` (neu, Ressource) | Tag des letzten Aushangs, Palette und Regal des Kistenjobs, Mangel der Reparatur, angenommene Art, liegen gelassene Mängel | gespeichert |
 | `Items` | Kisten `delivery_crate` | gab es |
 | `MessageKind::GigCrates`, `GigRepair` | zwei Arten Post | gespeichert |
 | `GigRules`, `GigRights` | Werte aus `balance.ron`, Rechte des Akteurs | abgeleitet |
@@ -116,11 +123,11 @@ Acht Tage im Autopilot, Seeds 1 / 2 / 3, zu Beginn ein kaputter Wasserhahn (2026
 
 | Lage | Kisten | Reparatur | Lohn der Stelle | Einkäufe in 7 Tagen |
 | --- | --- | --- | --- | --- |
-| ohne Stelle | 140 / 140 / 140 € | 20 / 0 / 0 € | – | 82,09 / 86,19 / 84,48 € |
+| ohne Stelle | 140 / 140 / 140 € | 20 / 0 / 0 € | – | 82,09 / 86,19 / 89,26 € |
 | mit Stelle | 140 / 120 / 120 € | 0 / 20 / 20 € | 265 € | 42,50 / 40,63 / 47,55 € |
 | nimmt nichts an | 0 | 0 | – | 0 |
 
-Ohne Stelle verdient er in den ersten sieben Tagen 140 / 120 / 120 € und gibt 82 bis 86 € für Einkäufe
+Ohne Stelle verdient er in den ersten sieben Tagen 140 / 120 / 120 € und gibt 82 bis 89 € für Einkäufe
 aus. Die Sozialleistung bleibt mit und ohne Jobs bei 150 €. Mit Stelle versäumt er keine Schicht so weit,
 dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwerker schneller.
 
@@ -128,7 +135,7 @@ dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwe
 
 - `city_sim/src/player/gig/tests.rs`: Aushang und Verfall über eine Woche, Einzug tagsüber, beide Jobs auf
   den Cent, Abbruch in jedem Schritt, Frist mitten im Schritt, Wegzug, angenommen und nicht gekommen,
-  Zugang nur für den Job, was als Reparatur aushängt, Übernahme durch den Autopilot, Speicherstand,
+  mehrere Tage annehmen und nicht kommen, zu spät angenommen, Post, Ladenschluss, Zugang nur für den Job, was als Reparatur aushängt, Übernahme durch den Autopilot, Speicherstand,
   Ereignissprung, Hash.
 - `city_headless/tests/gelegenheitsjobs.rs` (Release): ohne Stelle, mit Stelle, ohne anzunehmen; je acht Tage auf
   Seeds 1–3 mit Tagesgrenze, Geld- und Warenerhaltung; voller Lauf gegen Ereignissprung.
@@ -146,8 +153,8 @@ dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwe
 7. **Heizkörper, Wasserhahn und Bett** gelten als kleine Reparatur, der Herd nicht. Empfehlung: so lassen.
 8. **Der Eigentümer zahlt nur den Lohn,** kein Material. Für ihn ist der Spieler billiger als der
    Handwerker. Empfehlung: für jetzt so lassen.
-9. **Wer annimmt und nicht kommt,** lässt einen Mieter bis 20:00 warten, ohne Folgen. Empfehlung: so lassen, bis es
-   einen Ruf gibt.
+9. **Wer annimmt und nicht kommt,** lässt einen Mieter bis zum nächsten Arbeitstag warten, einmal je Mangel und
+   ohne Folgen. Empfehlung: so lassen, bis es einen Ruf gibt.
 10. **`F` stellt die Kiste sofort zurück** auf die Palette, auch von weit weg. Empfehlung: so lassen.
 11. **Der Lohn mindert die Sozialleistung nicht,** der Lohn der Stelle schon (Notiz 0063). Empfehlung: so lassen.
 12. **Im Autopilot nimmt er jeden Tag an,** was aushängt. Empfehlung: so lassen.

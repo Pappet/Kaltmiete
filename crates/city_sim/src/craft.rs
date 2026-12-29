@@ -1072,13 +1072,19 @@ pub(crate) fn commission_place(world: &World, agent: AgentId) -> Option<PlaceId>
 /// Hat `agent` einen Auftrag (Assigned oder Underway), dessen Objekt an
 /// einem Ort liegt, für den `in_unit` gilt (Entwurf 7.3)? Ausnahme in
 /// `closed_for_customer` und `unit_customers` [#51]: Ein Handwerker im Laden
-/// ist keine Kundschaft.
+/// ist keine Kundschaft. Der Spieler ist es dort, außer er arbeitet gerade an seinem
+/// Gelegenheitsjob.
 pub(crate) fn has_commission_in(
     world: &World,
     agent: AgentId,
     in_unit: impl Fn(PlaceId) -> bool,
 ) -> bool {
-    commission_place(world, agent).is_some_and(in_unit)
+    let jobs = world.resource::<CraftJobs>();
+    let job = jobs.by_agent.get(&agent).and_then(|id| jobs.active.get(id));
+    let place = job.map(|job| job.place);
+    place
+        .or_else(|| gig::working_place(world, agent))
+        .is_some_and(in_unit)
 }
 
 /// Hat `agent` als Handwerker einen offenen Auftrag in der eigenen Wohnung? Auch

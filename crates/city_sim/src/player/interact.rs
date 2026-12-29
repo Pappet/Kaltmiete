@@ -118,6 +118,8 @@ pub enum PlayerEventKind {
     },
     /// Die Kiste, die er trug, steht wieder auf der Palette.
     GigCrateBack,
+    /// Er wollte annehmen, aber inzwischen hängt der Job nicht mehr aus.
+    GigGone,
 }
 
 /// Warum eine Mängelmeldung nicht zählt.

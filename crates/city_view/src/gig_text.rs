@@ -1,9 +1,9 @@
 //! Texte der Gelegenheitsjobs (Issue #170, Notiz 0064): Zeilen am Schwarzen Brett, Meldungen
-//! und Post. Sie nennen immer den nächsten Schritt und den Ort dazu.
+//! und Post. Solange ein Job läuft, nennen sie den nächsten Schritt.
 
 use city_content::Registry;
 use city_core::{PlaceId, SimTime};
-use city_sim::player::{GigKind, GigView, GigWork};
+use city_sim::player::{GIG_POSTED_HOUR, GigKind, GigView, GigWork};
 
 use crate::post_text::when;
 
@@ -13,8 +13,15 @@ const CRATES: &str = "gig.take_crates";
 const REPAIR: &str = "gig.take_repair";
 /// Nach dieser Interaktion trägt er eine Kiste.
 pub const PICK_UP: &str = "gig.pick_crate";
-/// Aushang, den es heute nicht (mehr) gibt.
-pub const NOT_POSTED: &str = "hängt gerade nicht aus";
+/// An der Palette ohne den Job dazu.
+pub const ASK_BOARD: &str = "Job am Schwarzen Brett";
+/// Angenommen, als er schon weg war.
+pub const GONE: &str = "Der Job hängt nicht mehr aus";
+
+/// Aushang, den es gerade nicht gibt.
+pub fn not_posted() -> String {
+    format!("nächster Aushang {GIG_POSTED_HOUR:02}:00")
+}
 
 /// Einheit, Haus und Stockwerk zum Ort.
 fn find(registry: &Registry, place: PlaceId) -> Option<(&str, &str, i8)> {
@@ -99,7 +106,7 @@ pub const RETURNED: &str = "Du hast den Job zurückgegeben";
 pub const CRATE_BACK: &str = "Die Kiste steht wieder auf der Palette";
 
 pub fn crates_left(left: u32) -> String {
-    format!("Die Kiste steht im Regal\nNoch {left}")
+    format!("Die Kiste steht im Regal\nNoch {left} auf der Palette vor der Tür")
 }
 
 pub fn expired(kind: GigKind) -> &'static str {
@@ -109,20 +116,21 @@ pub fn expired(kind: GigKind) -> &'static str {
     }
 }
 
-/// Einzelheiten zur Post nach der Annahme, höchstens drei Zeilen.
+/// Einzelheiten zur Post, höchstens drei Zeilen. Es gibt sie nur, solange der Job läuft;
+/// `left` Kisten fehlen noch.
 pub fn crates_detail(
-    (shop, count): (PlaceId, u32),
+    (shop, left): (PlaceId, u32),
     until: SimTime,
     now: SimTime,
     registry: &Registry,
 ) -> String {
     let shop = unit_name(registry, shop);
-    let crates = match count {
-        1 => "1 Kiste steht".to_owned(),
-        n => format!("{n} Kisten stehen"),
+    let crates = match left {
+        1 => "1 Kiste fehlt".to_owned(),
+        n => format!("{n} Kisten fehlen"),
     };
     format!(
-        "{crates} vor der Tür: {shop}.\nTrag alles nach hinten ins Lager.\n{}",
+        "{crates} noch im Lager: {shop}.\nDie Palette steht vor der Tür.\n{}",
         deadline(until, now)
     )
 }
@@ -211,7 +219,7 @@ mod tests {
         assert_eq!(address(&r, shop), "Kiosk, Erdgeschoss");
         assert_eq!(
             crates_detail((shop, 6), until, SimTime::at(1, 9, 0), &r),
-            "6 Kisten stehen vor der Tür: Kiosk.\nTrag alles nach hinten ins Lager.\n\
+            "6 Kisten fehlen noch im Lager: Kiosk.\nDie Palette steht vor der Tür.\n\
              Zeit hast du bis heute 20:00."
         );
         let flat = place(&r, "b_flat_5_living");

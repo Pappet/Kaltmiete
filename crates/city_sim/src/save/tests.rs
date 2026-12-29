@@ -229,6 +229,8 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     let place = place(sim, "bakery_shop");
     let id = sim.player().unwrap();
     crate::player::job::start(sim.world_mut(), id, player, place);
+    let now = sim.now();
+    crate::player::gig::fill(sim.world_mut(), now);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -2628,7 +2630,7 @@ fn state_without_gigs_loads() {
     sim.run_until(SimTime::at(0, 10, 1), true);
     sim.world_mut().insert_resource(GigBoard::default());
     // MessagePack: Schlüssel samt leerem Wert fort, im Stand ein Feld weniger.
-    let field = b"\xa4gigs\x84\xa3day\xc0\xa6crates\xc0\xa6repair\xc0\xa5taken\xc0";
+    let field = b"\xa4gigs\x85\xa3day\xc0\xa6crates\xc0\xa6repair\xc0\xa5taken\xc0\xa6passed\x90";
     let (mut old, found) = replace_bytes(&bytes(&sim), field, b"");
     assert_eq!((found, old[0]), (1, 0xde), "Kopf mit 16-Bit-Länge");
     old[2] -= 1;

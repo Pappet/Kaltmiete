@@ -415,16 +415,20 @@ pub fn offer(
                 (_, Some(posted)) => posted,
                 _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
             };
+            let id = o.interaction;
             Row {
                 name,
-                id: o.interaction,
                 price: o.price,
                 // Der Dienst dauert, bis er geht.
                 ticks: if endless { (0, 0) } else { o.ticks },
                 blocked: blocked.map(|e| {
                     let closed = if o.serves { closed_to_staff } else { closed };
+                    if e == InteractionError::NoGig && id == gig_text::PICK_UP {
+                        return gig_text::ASK_BOARD.to_owned();
+                    }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),
+                id,
             }
         });
         next.set(Some(aimed.object), rows.collect(), closed);

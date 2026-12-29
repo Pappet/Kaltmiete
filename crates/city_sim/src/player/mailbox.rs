@@ -102,7 +102,8 @@ pub enum MessageKind {
         business: AccountId,
         rehire_at: SimTime,
     },
-    /// Kistenjob angenommen (12): `count` Kisten in das Lager am Ort `shop`.
+    /// Kistenjob angenommen (12): `count` Kisten fehlen noch im Lager am Ort `shop`. Diese
+    /// und die nächste Nachricht verschwinden mit dem Ende des Jobs.
     GigCrates {
         shop: PlaceId,
         count: u32,
@@ -152,6 +153,25 @@ impl Mailbox {
     pub(crate) fn mark_read(&mut self, up_to: u64) {
         for message in self.messages.iter_mut().filter(|m| m.id <= up_to) {
             message.read = true;
+        }
+    }
+
+    /// Entfernt die Post zu Gelegenheitsjobs. Es gibt sie nur, solange der Job läuft.
+    pub(crate) fn forget_gigs(&mut self) {
+        self.messages.retain(|m| {
+            !matches!(
+                m.kind,
+                MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+            )
+        });
+    }
+
+    /// Schreibt die Zahl der fehlenden Kisten in der Post fort.
+    pub(crate) fn set_gig_crates(&mut self, left: u32) {
+        for message in &mut self.messages {
+            if let MessageKind::GigCrates { count, .. } = &mut message.kind {
+                *count = left;
+            }
         }
     }
 

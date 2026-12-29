@@ -154,7 +154,7 @@ pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
             // „Frühestens“: An dem Tag kann geschlossen sein.
             return format!("frühestens {} wieder", post_text::due_in(*until, now));
         }
-        InteractionError::NoGig => gig_text::NOT_POSTED,
+        InteractionError::NoGig => return gig_text::not_posted(),
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -320,6 +320,7 @@ pub fn note(
                 | PlayerEventKind::GigCrates { .. }
                 | PlayerEventKind::GigPaid { .. }
                 | PlayerEventKind::GigReturned
+                | PlayerEventKind::GigGone
                 | PlayerEventKind::GigExpired { .. }
         )
     });
@@ -349,6 +350,7 @@ pub fn note(
             PlayerEventKind::GigCrates { left } => gig_text::crates_left(*left),
             PlayerEventKind::GigPaid { wage } => format!("Job erledigt: {wage} bekommen"),
             PlayerEventKind::GigReturned => gig_text::RETURNED.into(),
+            PlayerEventKind::GigGone => gig_text::GONE.into(),
             PlayerEventKind::GigExpired { kind } => gig_text::expired(*kind).into(),
             PlayerEventKind::GigCrateBack => gig_text::CRATE_BACK.into(),
             PlayerEventKind::Hired { first } => format!(

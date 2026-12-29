@@ -6,6 +6,7 @@
 //! desselben Ticks schon gilt, [`engage`] danach, damit der Ort stimmt, bevor die Pose
 //! gelöscht wird.
 
+use super::job::answer;
 use super::{EYE_HEIGHT_MM, Player, PlayerActivity, gig, interact, shop, till};
 use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
@@ -108,6 +109,7 @@ pub(crate) fn release(world: &mut World) {
     if let Some(&HouseholdMember(household)) = world.get::<HouseholdMember>(entity) {
         household::suspend(world, household, keeps, now);
     }
+    let had_crate = gig::carries(world, id);
     if !keeps {
         interact::abort(world, id, entity, AbortReason::PlayerAborted);
     }
@@ -115,6 +117,10 @@ pub(crate) fn release(world: &mut World) {
     player.remove::<Autopilot>();
     if !player.contains::<Role>() {
         player.remove::<DayPlans>();
+    }
+    // Mit dem Abbruch steht eine Kiste wieder auf der Palette. Das erfährt er wie bei `F`.
+    if had_crate && !gig::carries(world, id) {
+        answer(world, entity, interact::PlayerEventKind::GigCrateBack);
     }
     if shop::is_queued(world, entity) {
         // Ab jetzt zählt seine Untätigkeit statt der Geduld.

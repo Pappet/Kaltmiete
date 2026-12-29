@@ -179,7 +179,7 @@ fn jede_art_im_klartext() {
                 until: SimTime::at(7, 20, 0),
             },
             "Job: Kisten tragen",
-            "6 Kisten stehen vor der Tür: Kiosk.\nTrag alles nach hinten ins Lager.\n\
+            "6 Kisten fehlen noch im Lager: Kiosk.\nDie Palette steht vor der Tür.\n\
              Zeit hast du bis heute 20:00.",
             Tone::Bright,
         ),

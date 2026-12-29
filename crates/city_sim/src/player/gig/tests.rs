@@ -165,6 +165,19 @@ impl Helper {
         events.into_iter().map(|e| e.kind).collect()
     }
 
+    /// Post zu Gelegenheitsjobs.
+    fn letters(&self) -> Vec<MessageKind> {
+        let kinds = self.sim.player_messages().map(|m| m.kind.clone());
+        kinds
+            .filter(|k| {
+                matches!(
+                    k,
+                    MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+                )
+            })
+            .collect()
+    }
+
     fn defect(&self) -> Option<&Defect> {
         let defects = self.sim.world().resource::<Defects>();
         defects.open_at(object_id("mini", FAUCET))
@@ -526,8 +539,8 @@ fn angenommen_und_nicht_gekommen() {
         assert_eq!(h.of(&owner), owners, "Kosten beim Zurückziehen");
         if give_back {
             h.act("community_hall", BOARD, "gig.give_back");
-            // Er hängt wieder aus, und der Eigentümer wartet nicht darauf.
-            assert!(h.board().repair.is_some());
+            // Er hängt nicht wieder aus, und der Eigentümer bestellt neu.
+            assert_eq!(h.board().repair, None);
         } else {
             h.until(at(DAY, 20, 0));
             assert!(!h.is_ordered(), "bestellt, obwohl er es macht");
@@ -537,6 +550,129 @@ fn angenommen_und_nicht_gekommen() {
         h.until(at(DAY + 3, 0, 0));
         assert!(h.defect().is_none(), "Handwerker kam nicht");
         h.assert_conserved();
+    }
+}
+
+/// Wer jeden Morgen annimmt und nie kommt, hält den Handwerker nur einmal auf, ob er den Job
+/// verfallen lässt oder zurückgibt. Danach hängt derselbe Mangel nicht mehr aus.
+#[test]
+fn niemand_haelt_den_handwerker_ewig_auf() {
+    for give_back in [false, true] {
+        let mut h = helper(at(DAY - 1, 19, 0));
+        break_and_report(&mut h.sim, FAUCET);
+        let mut taken = 0;
+        for day in DAY..DAY + 4 {
+            h.until(at(day, 4, 1));
+            stand_in(&mut h.sim, "community_hall");
+            h.sim.step();
+            // Gibt er zurück, versucht er es gleich noch einmal.
+            for _ in 0..2 {
+                if h.open(BOARD).contains(&"gig.take_repair".to_owned()) {
+                    h.take_repair();
+                    taken += 1;
+                    if give_back {
+                        h.act("community_hall", BOARD, "gig.give_back");
+                    }
+                }
+            }
+            if h.defect().is_some() && day == DAY {
+                assert_eq!(taken, 1);
+            }
+        }
+        assert_eq!(taken, 1, "hängt wieder aus");
+        assert!(h.defect().is_none(), "Handwerker kam nicht");
+        assert!(h.board().passed.is_empty(), "behoben heißt vergessen");
+        h.assert_conserved();
+    }
+}
+
+/// Geht der Aushang weg, während er annimmt, sagt ihm das jemand: zur Frist und wenn ein
+/// Handwerker schneller zugeteilt ist.
+#[test]
+fn annahme_kommt_zu_spaet() {
+    let gone = |h: &mut Helper| {
+        while h.busy() {
+            h.sim.step();
+        }
+        let kinds = h.kinds();
+        assert!(kinds.contains(&PlayerEventKind::GigGone), "{kinds:?}");
+        assert_eq!(h.board().taken, None);
+        assert_eq!(h.letters(), []);
+    };
+    let mut h = helper(at(DAY, 19, 58));
+    h.until(at(DAY, 19, 59) + MINUTE / 2);
+    h.begin("community_hall", BOARD, "gig.take_crates");
+    gone(&mut h);
+    assert!(h.sim.now() > at(DAY, 20, 0));
+
+    // Wann die Werkstatt zuteilt, zeigt ein Lauf ohne ihn.
+    let assigned = |h: &Helper| {
+        let jobs = h.sim.world().resource::<CraftJobs>();
+        jobs.active.values().any(|j| j.status != JobStatus::Queued)
+    };
+    let mut h = with_defect();
+    while !assigned(&h) {
+        h.sim.step();
+    }
+    let at = h.sim.now();
+    let mut h = with_defect();
+    h.until(SimTime(at.ticks() - MINUTE / 2));
+    h.begin("community_hall", BOARD, "gig.take_repair");
+    gone(&mut h);
+}
+
+/// Post gibt es nur zum laufenden Job, und sie zählt die Kisten mit. Wer immer wieder annimmt,
+/// verdrängt damit keine Mahnungen.
+#[test]
+fn post_nur_zum_laufenden_job() {
+    let mut h = with_defect();
+    let start = h.sim.now();
+    let unread = |h: &Helper| h.sim.player_unread();
+    // Voll bis auf einen Platz.
+    let limit = h.sim.world().resource::<mailbox::MailboxRules>().limit;
+    while h.sim.player_messages().len() < limit - 1 {
+        let amount = Money(1);
+        mailbox::deliver(
+            h.sim.world_mut(),
+            start,
+            MessageKind::SocialBenefit { amount },
+        );
+    }
+    let before = unread(&h);
+    for _ in 0..3 {
+        h.take_crates();
+        assert!(matches!(
+            h.letters()[..],
+            [MessageKind::GigCrates { count: 6, .. }]
+        ));
+        h.act("community_hall", BOARD, "gig.give_back");
+        assert_eq!(h.letters(), []);
+    }
+    h.take_crates();
+    for left in (1..6).rev() {
+        h.carry_one();
+        assert!(matches!(
+            h.letters()[..],
+            [MessageKind::GigCrates { count, .. }] if count == left
+        ));
+    }
+    h.carry_one();
+    assert_eq!(h.letters(), []);
+    h.take_repair();
+    assert!(matches!(h.letters()[..], [MessageKind::GigRepair { .. }]));
+    h.act("b_flat_5_living", FAUCET, "gig.repair_faucet");
+    assert_eq!(h.letters(), []);
+    assert_eq!(unread(&h), before, "alte Post verdrängt");
+    // Verfallen, und der Spieler zieht weg.
+    for leaves in [false, true] {
+        let mut h = helper(at(DAY, 9, 0));
+        h.take_crates();
+        if leaves {
+            assert!(h.sim.despawn_agent(h.id));
+        } else {
+            h.until(at(DAY, 20, 1));
+        }
+        assert_eq!(h.letters(), []);
     }
 }
 
@@ -653,6 +789,51 @@ fn autopilot_bricht_mit_kiste_ab() {
     assert_eq!(h.board().crates, None, "{:?}", h.crates());
 }
 
+/// Schaltet er den Autopilot aus, während der eine Kiste trägt, steht sie wieder auf der
+/// Palette, und er erfährt es.
+#[test]
+fn autopilot_aus_mit_kiste() {
+    let mut h = helper(at(DAY, 9, 0));
+    h.take_crates();
+    h.send(Intent::SetAutopilot(true));
+    while h.crates()[1] == 0 {
+        h.sim.step();
+    }
+    // Unterwegs, nicht mehr an der Palette.
+    h.until(h.sim.now() + 5);
+    assert_eq!(h.crates()[1], 1);
+    h.kinds();
+    h.send(Intent::SetAutopilot(false));
+    h.sim.step();
+    h.sim.step();
+    assert_eq!(h.crates()[1], 0);
+    let kinds = h.kinds();
+    assert!(kinds.contains(&PlayerEventKind::GigCrateBack), "{kinds:?}");
+}
+
+/// Im Autopilot ist er im Laden mit seinem Job nur dann keine Kundschaft, wenn er gerade daran
+/// arbeitet: Beim Einkaufen gilt der Ladenschluss auch für ihn.
+#[test]
+fn mit_job_bleibt_er_kundschaft() {
+    let mut h = helper(at(DAY, 9, 0));
+    h.take_crates();
+    h.send(Intent::SetAutopilot(true));
+    let shop = place(&h.sim, "kiosk_shop");
+    let closed = |h: &Helper| {
+        crate::business::closed_for_customer(h.sim.world(), h.entity, shop, at(DAY, 18, 30))
+    };
+    while h.crates()[1] == 0 {
+        h.sim.step();
+    }
+    assert!(!closed(&h), "beim Tragen");
+    let task = h.sim.world_mut().entity_mut(h.entity).take::<CurrentTask>();
+    assert!(closed(&h), "ohne Arbeit am Job");
+    let mut task = task.unwrap();
+    task.task_id = "shop.buy_groceries".into();
+    h.sim.world_mut().entity_mut(h.entity).insert(task);
+    assert!(closed(&h), "beim Einkaufen");
+}
+
 /// Ohne Spieler bleibt das Brett leer, niemand rührt die drei Objekte an, und sie zählen
 /// nicht zum Zustand: Läufe ohne Spieler behalten ihren Hash. Mit ihm zählen sie.
 #[test]
@@ -705,8 +886,11 @@ fn hash_sieht_das_brett() {
         crates: gig(1, 2),
         repair: Some(DefectId(3)),
         taken: None,
+        passed: BTreeSet::from([DefectId(8)]),
     };
-    let edits: [fn(&mut GigBoard); 6] = [
+    let edits: [fn(&mut GigBoard); 8] = [
+        |b| b.passed = BTreeSet::new(),
+        |b| b.passed = BTreeSet::from([DefectId(9)]),
         |b| b.day = Some(2),
         |b| b.crates = None,
         |b| b.repair = None,
@@ -728,7 +912,7 @@ fn hash_sieht_das_brett() {
         edit(&mut board);
         seen.insert(hash(&board));
     }
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 12);
     assert_eq!(hash(&GigBoard::default()), StateHasher::default().finish());
 }
 
@@ -749,6 +933,28 @@ fn speicherstand_mitten_im_job() {
     let end = at(DAY + 1, 12, 0);
     loaded.run_until(end, true);
     h.until(end);
+    assert_eq!(loaded.state_hash(), h.sim.state_hash());
+}
+
+/// Ebenso mitten in der angenommenen Reparatur: Sie endet zur selben Zeit mit demselben Lohn.
+#[test]
+fn speicherstand_mitten_in_der_reparatur() {
+    let registry = registry();
+    let mut h = with_defect();
+    h.take_repair();
+    h.begin("b_flat_5_living", FAUCET, "gig.repair_faucet");
+    h.until(h.sim.now() + 10 * MINUTE);
+    let state = h.sim.snapshot();
+    let mut loaded = SimWorld::restore(state, &registry, None).unwrap().0;
+    assert_eq!(loaded.state_hash(), h.sim.state_hash());
+    assert_eq!(loaded.world().resource::<GigBoard>(), h.board());
+    assert_eq!(h.board().taken, Some(GigKind::Repair));
+    let end = h.sim.now() + 60 * MINUTE;
+    loaded.run_until(end, true);
+    let before = h.balance();
+    h.until(end);
+    assert_eq!(h.balance(), before + WAGE);
+    assert!(h.defect().is_none());
     assert_eq!(loaded.state_hash(), h.sim.state_hash());
 }
 

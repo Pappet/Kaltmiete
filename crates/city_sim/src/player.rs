@@ -43,7 +43,9 @@ mod start;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::by_hand;
-pub use gig::{GigBoard, GigKind, GigRights, GigRules, GigView, GigWork};
+pub use gig::{
+    GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
+};
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use job::{JobView, NO_OBJECT};
