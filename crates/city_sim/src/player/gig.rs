@@ -794,13 +794,13 @@ impl SimWorld {
 pub(crate) fn fill(world: &mut World, now: SimTime) {
     let &repair = (world.resource::<Defects>().open.keys().next()).expect("ein offener Mangel");
     let object = |tag| find_object(world, tag).unwrap();
-    let crates = Some(CrateGig {
+    let crates = CrateGig {
         pallet: object(GIG_PALLET_TAG),
         rack: object(GIG_RACK_TAG),
-    });
+    };
     world.insert_resource(GigBoard {
         day: Some(now.day()),
-        crates,
+        crates: Some(crates),
         repair: Some(repair),
         taken: Some(GigKind::Repair),
         passed: BTreeSet::from([DefectId(u32::MAX)]),
@@ -810,7 +810,7 @@ pub(crate) fn fill(world: &mut World, now: SimTime) {
     let type_id = "faucet".to_owned();
     for kind in [
         MessageKind::GigCrates {
-            shop: place_of_object(world, crates.unwrap().rack).unwrap(),
+            shop: place_of_object(world, crates.rack).unwrap(),
             count: 6,
             until,
         },
