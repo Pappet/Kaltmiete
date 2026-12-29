@@ -469,6 +469,29 @@ fn sprung_wie_voller_lauf() {
     assert_eq!(full.1.len(), 3, "{:?}", full.1);
 }
 
+/// Der Ereignissprung rechnet Beginn und Ende jeder Schicht. Heute fallen beide ohnehin auf
+/// einen Takt, der immer gerechnet wird; darauf soll sich niemand verlassen.
+#[test]
+fn termine_fuer_den_sprung() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    let mut due = |time: SimTime| {
+        b.until(time);
+        next_due(b.sim.world(), time)
+    };
+    assert_eq!(due(at(DAY, 6, 1)), Some(at(DAY, 7, 0)));
+    assert_eq!(due(at(DAY, 7, 0) + 1), Some(at(DAY, 13, 0)));
+    assert_eq!(due(at(DAY, 13, 0) + 1), Some(at(DAY + 1, 7, 0)));
+    dismiss(b.sim.world_mut(), b.id, b.entity);
+    assert_eq!(next_due(b.sim.world(), at(DAY, 14, 0)), None);
+    // Am Freitag bewirbt er sich, montags geht es los.
+    let mut b = baker(at(11, 6, 0), false);
+    b.stand(at(11, 6, 50), "bakery_shop");
+    b.until(at(11, 7, 30));
+    b.at_counter(APPLY);
+    let now = b.sim.now();
+    assert_eq!(next_due(b.sim.world(), now), Some(at(14, 7, 0)));
+}
+
 /// Der Dienst an der Kasse beginnt ohne Recht aus dem Szenario und endet mit der Schicht,
 /// ohne „geschlossen“.
 #[test]

@@ -10,15 +10,16 @@
 spieler
 licht tag
 
-2 10:01     fp:1.5,0,17.1,180,-22     alle  stelle_01_bewerben.png
-wahl 2 10:05 1.5,0,17.1,180,-22 bakery_counter_1 job.apply
-2 10:07:30  fp:1.5,0,17.1,180,-22     alle  stelle_02_zusage.png
+2 10:01     fp:1.5,0,16.3,180,-16     alle  stelle_01_bewerben.png
+wahl 2 10:05 1.5,0,16.3,180,-16 bakery_counter_1 job.apply
+2 10:07:30  fp:1.5,0,16.3,180,-16     alle  stelle_02_zusage.png
 postfach 2 10:09 auf
-2 10:09:10  fp:1.5,0,17.1,180,-22     alle  stelle_03_postfach.png
+2 10:09:10  fp:1.5,0,16.3,180,-16     alle  stelle_03_postfach.png
 postfach 2 10:10 zu
 
-3 07:00:30  fp:1.5,0,19.3,0,-20       alle  stelle_04_an_der_theke.png
-wahl 3 07:02 1.5,0,19.3,0,-20 bakery_counter_1 checkout.pay
+# Vor der Öffnung steht dort noch kein Kunde.
+3 06:49     fp:1.5,0,19.3,0,-20       alle  stelle_04_an_der_theke.png
+wahl 3 06:50 1.5,0,19.3,0,-20 bakery_counter_1 checkout.pay
 3 08:00     fp:1.5,0,19.3,0,-14       alle  stelle_05_in_der_schicht.png
 3 08:00:10  1.2,2.6,13.6,200,-22      alle  stelle_06_schicht_von_aussen.png
 
