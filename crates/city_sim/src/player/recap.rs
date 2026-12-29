@@ -35,6 +35,7 @@ pub enum RecapKind {
     Repair,
     MovingAway,
     Other,
+    Gig,
 }
 
 impl RecapKind {
@@ -53,6 +54,7 @@ impl RecapKind {
             BookingPurpose::Purchase { .. } => Self::Purchase,
             BookingPurpose::Repair { .. } | BookingPurpose::CallOut { .. } => Self::Repair,
             BookingPurpose::MovingAway => Self::MovingAway,
+            BookingPurpose::Gig => Self::Gig,
             BookingPurpose::StandingOrder(_) | BookingPurpose::Interaction(_) => Self::Other,
             // Nur zwischen Betrieben, Eigentümern und der Außenwelt.
             BookingPurpose::Wholesale { .. }

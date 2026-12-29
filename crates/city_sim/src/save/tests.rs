@@ -294,7 +294,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Contracts,
         Satisfaction,
         Mailbox,
-        crate::player::Lapse
+        crate::player::Lapse,
+        crate::player::GigBoard
     );
     same!(
         Items,

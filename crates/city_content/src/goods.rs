@@ -10,7 +10,7 @@ use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use city_core::Money;
-use city_core::rules::{CollectScope, Condition, Effect};
+use city_core::rules::{CollectScope, Condition, Effect, GigStep};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +25,15 @@ pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 /// Tag jedes Warentyps mit eigenem Pfand (Issue #79); beim Einfügen in die
 /// Registry gesetzt ([`GoodsDef::with_deposit_tag`]), nie von Hand.
 pub const DEPOSIT_TAG: &str = "deposit";
+
+/// Tag der Objekte, die es nur für die Gelegenheitsjobs des Spielers gibt (Notiz 0064):
+/// Schwarzes Brett, Palette und Lagerregal. Ohne Spieler zählen sie nicht zum Zustand.
+pub const GIG_TAG: &str = "gig";
+pub const GIG_BOARD_TAG: &str = "gig_board";
+pub const GIG_PALLET_TAG: &str = "gig_pallet";
+pub const GIG_RACK_TAG: &str = "gig_rack";
+/// Tag der Kisten, die der Spieler dafür schleppt.
+pub const GIG_CRATE_TAG: &str = "gig_crate";
 
 /// Warentyp aus `content/goods.ron` (in RON `Good(...)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -155,6 +164,24 @@ pub fn collect_scope(interaction: &Interaction) -> Option<CollectScope> {
     })
 }
 
+/// Schritte der Gelegenheitsjobs in der Interaktion; nach der Ladeprüfung höchstens einer.
+pub fn gig_steps(interaction: &Interaction) -> impl Iterator<Item = GigStep> + '_ {
+    interaction.effects.iter().filter_map(|e| match e {
+        Effect::Gig(step) => Some(*step),
+        _ => None,
+    })
+}
+
+/// Tag der Objekte, an denen der Schritt geht; `None`: an dem, das er repariert.
+fn gig_object_tag(step: GigStep) -> Option<&'static str> {
+    match step {
+        GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => Some(GIG_BOARD_TAG),
+        GigStep::PickUp => Some(GIG_PALLET_TAG),
+        GigStep::Drop => Some(GIG_RACK_TAG),
+        GigStep::Repair => None,
+    }
+}
+
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
 fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
     RESERVED_GOODS_TAGS.contains(&tag) || content_goods_tag(registry, tag)
@@ -178,6 +205,7 @@ pub(crate) fn check_goods(registry: &Registry, issues: &mut Issues) {
     for interaction in registry.interactions.values() {
         check_interaction(registry, interaction, issues);
     }
+    check_gigs(registry, issues);
 }
 
 fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
@@ -193,8 +221,9 @@ fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
         );
     }
     check_deposit(registry, good, issues);
-    let free_empty = good.price.cents() == 0 && good.deposit.is_positive();
-    if !good.price.is_positive() && !free_empty {
+    // Leergut hat nur Pfand, die Kisten des Kistenjobs verkauft niemand.
+    let unsold = good.deposit.is_positive() || good.tags.iter().any(|t| t == GIG_CRATE_TAG);
+    if !good.price.is_positive() && !(unsold && good.price == Money::ZERO) {
         issues.push(
             Rule::Schema,
             GOODS,
@@ -465,6 +494,16 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::ChangeNeedOverTime(..)
             | Effect::SetStatus { .. } => {}
             Effect::ApplyForJob | Effect::QuitJob => job_step = true,
+            // Der Lohn kommt aus `balance.ron` (`player::gig`).
+            Effect::Gig(step) => match step {
+                GigStep::PickUp => goods_moves = true,
+                GigStep::Drop => {
+                    goods_moves = true;
+                    money_effects += 1;
+                }
+                GigStep::Repair => money_effects += 1,
+                GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => {}
+            },
         }
     }
     // Bewohner wechseln keine Stelle; ihre Rollen stehen fest.
@@ -536,6 +575,83 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             }
         }
     }
+}
+
+/// Schritte der Gelegenheitsjobs (Issue #170, Notiz 0064): ein Schritt je Interaktion, und
+/// jeder an einem Objekt, das die Simulation an seinen Tags findet.
+fn check_gigs(registry: &Registry, issues: &mut Issues) {
+    let crates: Vec<&GoodsDef> = (registry.goods.values())
+        .filter(|g| g.tags.iter().any(|t| t == GIG_CRATE_TAG))
+        .collect();
+    for good in crates.iter().skip(1) {
+        let reason = format!("nur ein Warentyp darf den Tag `{GIG_CRATE_TAG}` haben");
+        issues.push(Rule::References, GOODS, invalid(&good.id, reason));
+    }
+    if let Some(good) = crates.first()
+        && (good.size != Some(ItemSize::Bulky)
+            || good.price != Money::ZERO
+            || good.purchase_price != Money::ZERO
+            || good.deposit != Money::ZERO)
+    {
+        let reason = "Kiste des Kistenjobs: `size: Some(Bulky)`, ohne Preis und Pfand";
+        issues.push(Rule::Schema, GOODS, invalid(&good.id, reason.into()));
+    }
+    for interaction in registry.interactions.values() {
+        let steps: Vec<GigStep> = gig_steps(interaction).collect();
+        let Some(&step) = steps.first() else {
+            continue;
+        };
+        let mut push = |reason: String| {
+            let error = invalid(&interaction.id, reason);
+            issues.push(Rule::References, INTERACTIONS, error);
+        };
+        if steps.len() > 1
+            || interaction.actors.len() != 1
+            || interaction.modes.contains(&ExecutionMode::PlayerActive)
+        {
+            push("Gig: ein Schritt, ein Akteur, kein Modus `PlayerActive`".into());
+        }
+        let repairs = interaction.conditions.contains(&Condition::MayModify)
+            && (interaction.effects.iter()).any(|e| matches!(e, Effect::SetCondition { .. }));
+        if step == GigStep::Repair && !repairs {
+            push("Gig(Repair) braucht `MayModify` und `SetCondition`".into());
+        }
+        if step == GigStep::PickUp && crates.is_empty() {
+            push(format!(
+                "Gig(PickUp) ohne Warentyp mit dem Tag `{GIG_CRATE_TAG}`"
+            ));
+        }
+        let Some(tag) = gig_object_tag(step) else {
+            continue;
+        };
+        for object in registry.objects.values() {
+            if !object.interactions.contains(&interaction.id) {
+                continue;
+            }
+            let tagged = [GIG_TAG, tag]
+                .iter()
+                .all(|t| object.tags.iter().any(|o| o == t));
+            let holds = object.container.as_ref();
+            let holds = holds.is_some_and(|c| c.accepts == [GIG_CRATE_TAG] && !c.public);
+            if !tagged {
+                push(format!(
+                    "`{}` braucht die Tags `{GIG_TAG}` und `{tag}`",
+                    object.id
+                ));
+            }
+            if matches!(step, GigStep::PickUp | GigStep::Drop) && !holds {
+                push(format!(
+                    "`{}` braucht `container: (accepts: [\"{GIG_CRATE_TAG}\"], public: false)`",
+                    object.id
+                ));
+            }
+        }
+    }
+}
+
+fn invalid(id: &str, reason: String) -> ContentError {
+    let id = id.to_owned();
+    ContentError::Invalid { id, reason }
 }
 
 /// Leergutrückgabe (Issue #79).
@@ -1046,6 +1162,102 @@ mod tests {
             })
             .collect();
         assert_eq!(found, expected);
+    }
+
+    /// Jede Bedingung, unter der die Simulation Brett, Palette, Regal und Kiste findet, prüft
+    /// das Laden (Issue #170).
+    #[test]
+    fn gig_rules() {
+        type Edit = fn(&mut Registry);
+        fn step<'a>(r: &'a mut Registry, id: &str) -> &'a mut Interaction {
+            r.interactions.get_mut(id).unwrap()
+        }
+        fn object<'a>(r: &'a mut Registry, id: &str) -> &'a mut crate::ObjectType {
+            r.objects.get_mut(id).unwrap()
+        }
+        let cases: [(Edit, &str); 13] = [
+            (
+                |r| object(r, "notice_board").tags = vec!["gig".into()],
+                "`gig_board`",
+            ),
+            (
+                |r| object(r, "delivery_pallet").tags = vec!["gig_pallet".into()],
+                "die Tags `gig`",
+            ),
+            (|r| object(r, "storage_rack").tags.clear(), "`gig_rack`"),
+            (
+                |r| object(r, "delivery_pallet").container = None,
+                "`delivery_pallet` braucht `container",
+            ),
+            (
+                |r| object(r, "storage_rack").container.as_mut().unwrap().public = true,
+                "`storage_rack` braucht `container",
+            ),
+            (
+                |r| {
+                    step(r, "gig.pick_crate")
+                        .modes
+                        .push(ExecutionMode::PlayerActive)
+                },
+                "kein Modus `PlayerActive`",
+            ),
+            (
+                |r| {
+                    step(r, "gig.take_crates")
+                        .effects
+                        .push(Effect::Gig(GigStep::GiveBack))
+                },
+                "ein Schritt",
+            ),
+            (
+                |r| step(r, "gig.repair_bed").conditions.clear(),
+                "braucht `MayModify`",
+            ),
+            (
+                |r| {
+                    let zero = MoneyParty::OutsideWorld(city_core::FlowCategory::OddJobs);
+                    step(r, "gig.drop_crate")
+                        .effects
+                        .push(Effect::TransferMoney {
+                            from: zero,
+                            to: MoneyParty::ActorHousehold,
+                            amount: Money(1),
+                        });
+                },
+                "2 Geldeffekte",
+            ),
+            (
+                |r| r.goods.get_mut("delivery_crate").unwrap().price = Money(1),
+                "ohne Preis",
+            ),
+            (
+                |r| r.goods.get_mut("delivery_crate").unwrap().size = None,
+                "Bulky",
+            ),
+            (
+                |r| {
+                    r.goods
+                        .get_mut("bread")
+                        .unwrap()
+                        .tags
+                        .push(GIG_CRATE_TAG.into())
+                },
+                "nur ein Warentyp",
+            ),
+            (
+                |r| r.goods.get_mut("delivery_crate").unwrap().tags = vec!["x".into()],
+                "ohne Warentyp",
+            ),
+        ];
+        for (edit, expected) in cases {
+            let mut reg = fixture();
+            edit(&mut reg);
+            let found = findings(&reg);
+            assert!(
+                found.iter().any(|f| f.contains(expected)),
+                "{expected}: {found:?}"
+            );
+        }
     }
 
     /// Mülleimer durchsuchen (Issue #79): was die Interaktion und ihr Behälter

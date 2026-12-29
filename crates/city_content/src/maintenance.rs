@@ -7,7 +7,7 @@
 //!   `repair` und einen Eintrag in `maintenance.repairs`, dessen Ersatzteil
 //!   eine Ware ist.
 //! - **Regel 3:** Interaktionen mit `MayModify` erlauben keinen
-//!   Spielermodus.
+//!   Spielermodus, außer mit `Gig(Repair)`.
 //! - **Regel 4:** `maintenance` nennt nur bekannte Politiken, die Rolle des
 //!   Handwerksbetriebs steht in `roles.ron`.
 //! - **Regel 8:** Ausrüstung (Ersatzteile und Werkzeug) trägt keinen Tag,
@@ -18,10 +18,11 @@
 //!   führt in der Ausführung über `on_repaired`, der Auftrag und Defekt
 //!   schließt.
 
+use crate::goods::gig_steps;
 use crate::objects::{ExecutionMode, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
-use city_core::rules::{Condition, Effect};
+use city_core::rules::{Condition, Effect, GigStep};
 use std::collections::BTreeSet;
 
 /// Tag der Reparatur-Interaktionen (`repair.*`).
@@ -122,7 +123,8 @@ fn check_failing_types(registry: &Registry, issues: &mut Issues) {
 }
 
 /// Regel 3, **vorläufig für M2**: Reparieren darf nur der beauftragte
-/// Handwerker (NPC). Die Regel fällt mit 5.3/5.5, wenn der Spieler selbst
+/// Handwerker (NPC), und der Spieler nur mit einem Gelegenheitsjob (`Gig(Repair)`, Notiz
+/// 0064). Die Regel fällt mit 5.3/5.5, wenn der Spieler selbst
 /// reparieren oder als Eigentümer ändern darf (Projektplan: `repair.radiator`
 /// mit `modes: [Npc, PlayerActive, PlayerAuto]`).
 fn check_may_modify(registry: &Registry, issues: &mut Issues) {
@@ -135,13 +137,15 @@ fn check_may_modify(registry: &Registry, issues: &mut Issues) {
             .modes
             .iter()
             .any(|m| matches!(m, ExecutionMode::PlayerActive | ExecutionMode::PlayerAuto));
-        if modifies && player {
+        let gig = gig_steps(interaction).any(|step| step == GigStep::Repair);
+        if modifies && player && !gig {
             issues.push(
                 Rule::Schema,
                 INTERACTIONS,
                 invalid(
                     &interaction.id,
-                    "MayModify mit Spielermodus: in M2 repariert nur der beauftragte Handwerker"
+                    "MayModify mit Spielermodus nur mit Gig(Repair): sonst repariert der \
+                     beauftragte Handwerker"
                         .into(),
                 ),
             );

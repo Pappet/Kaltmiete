@@ -10,6 +10,7 @@ use crate::household::{ChoreStatus, ExpireReason, HouseholdChores};
 use crate::objects::{ActiveInteraction, InteractionError, ObjectState};
 use crate::population::object_id;
 use crate::scheduler::AgentRng;
+use crate::test_support::without_gigs;
 use city_content::PlayerStartDef;
 use city_core::{Intent, Money, PlaceId, TimeScale, Vec3};
 use std::collections::BTreeMap;
@@ -536,9 +537,10 @@ fn accounts(world: &World) -> Ledger {
 /// Der Autopilot entscheidet wie ein Bewohner mit gleichem Zustand und Zufall: dieselben
 /// Entscheidungen, Task-Ereignisse, Orte und Züge, auch bei allen Nachbarn, dazu
 /// dieselben Kontostände, Waren und Haushaltsaufgaben. Der Vergleich beginnt bei `start`
-/// und endet bei `end`.
+/// und endet bei `end`. Gelegenheitsjobs hat nur der Spieler, sie fehlen hier.
 fn zwilling(start: SimTime, end: SimTime, resident: bool) {
-    let reg = registry();
+    let mut reg = registry();
+    without_gigs(&mut reg);
     let mut twins = [false, true].map(|second| {
         let (mut sim, player) = with_player(&reg, &START);
         sim.set_decision_logging(true);

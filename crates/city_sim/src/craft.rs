@@ -21,6 +21,7 @@ use crate::maintenance::{
     DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
 use crate::objects::{ObjectIndex, ObjectState, SmartObject};
+use crate::player::gig;
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, RoleDef};
@@ -547,6 +548,7 @@ pub fn place_order(
         .resource::<CraftJobs>()
         .by_object
         .contains_key(&req.object)
+        || gig::is_taken(world, req.object)
     {
         return Err(OrderError::AlreadyOrdered);
     }
@@ -568,6 +570,7 @@ pub fn place_order(
         .balance(&req.payer)
         .ok_or(OrderError::InsufficientFunds)?;
     let committed = world.resource::<CraftJobs>().committed(&req.payer);
+    let committed = committed + gig::reserved(world, &req.payer);
     if balance - committed < quote.price.total() {
         return Err(OrderError::InsufficientFunds);
     }
@@ -780,6 +783,7 @@ pub(crate) fn owner_orders(world: &mut World, now: SimTime) {
         .filter(|d| {
             d.job.is_none()
                 && !jobs.by_object.contains_key(&d.object)
+                && !gig::is_taken(world, d.object)
                 && prices.contains_key(&d.type_id)
                 && d.retry_at.is_none_or(|t| t <= now)
                 && d.report
@@ -877,6 +881,9 @@ pub(crate) fn on_repaired(
         }
     }
     let closed = crate::maintenance::close_defect(world, object, now);
+    if let Some(defect) = closed {
+        gig::defect_closed(world, defect);
+    }
     crate::queues::touch_object(world, object);
     if let Some(agent) = agent {
         let condition = world
@@ -972,6 +979,15 @@ fn cancel_stale(world: &mut World, id: JobId, now: SimTime) {
     }
 }
 
+/// Zieht den Auftrag am Objekt zurück, wenn noch kein Handwerker zugeteilt ist: Der Spieler
+/// hat die Reparatur als Gelegenheitsjob angenommen. Kostet nichts.
+pub(crate) fn withdraw_queued(world: &mut World, object: ObjectId, now: SimTime) {
+    let job = world.resource::<CraftJobs>().for_object(object);
+    if let Some(id) = job.filter(|j| j.status == JobStatus::Queued).map(|j| j.id) {
+        cancel_stale(world, id, now);
+    }
+}
+
 /// Bricht den laufenden `craft.job` des Agenten ab (Auftrag storniert, nicht
 /// bestrafend). Ohne einen solchen Task ein No-op.
 fn abort_craft_task(world: &mut World, agent: AgentId) {
@@ -992,14 +1008,16 @@ fn abort_craft_task(world: &mut World, agent: AgentId) {
 // Zuteilung, Ablauf, Handwerker-Task (Entwurf 6.3–6.5, 7.3)
 // ---------------------------------------------------------------------------
 
-/// Objekt des eigenen Auftrags (Assigned oder Underway): Grundlage von
+/// Objekt des eigenen Auftrags (Assigned oder Underway), beim Spieler das der angenommenen
+/// kleinen Reparatur (`player::gig`): Grundlage von
 /// `ActorRights::commission` in beiden Bauwegen des Vertrags (1.7) und der
 /// Binding-Quelle `AssignedJob`.
 pub fn commission_of(world: &World, agent: AgentId) -> Option<ObjectId> {
     let jobs = world.resource::<CraftJobs>();
-    jobs.active
-        .get(jobs.by_agent.get(&agent)?)
-        .map(|j| j.object)
+    if let Some(job) = jobs.by_agent.get(&agent).and_then(|id| jobs.active.get(id)) {
+        return Some(job.object);
+    }
+    gig::repair_object(world, agent).map(|(object, _)| object)
 }
 
 /// Sicht der Aktionswahl auf den eigenen Auftrag (6.3).
@@ -1014,7 +1032,13 @@ pub struct JobView {
 /// [`JobView`] des Agenten: `Some` bei Assigned oder Underway.
 pub fn job_view(world: &World, agent: AgentId) -> Option<JobView> {
     let jobs = world.resource::<CraftJobs>();
-    let job = jobs.active.get(jobs.by_agent.get(&agent)?)?;
+    let Some(job) = jobs.by_agent.get(&agent).and_then(|id| jobs.active.get(id)) else {
+        return gig::repair_object(world, agent).map(|(object, place)| JobView {
+            object,
+            place,
+            assigned: false,
+        });
+    };
     Some(JobView {
         object: job.object,
         place: job.place,
@@ -1035,14 +1059,14 @@ pub fn job_places(world: &World, agent: AgentId) -> Vec<PlaceId> {
     }
 }
 
-/// Ort des Objekts im eigenen Auftrag (Assigned oder Underway). Billig ohne
-/// Aufträge: `by_agent` ist dann leer (Vorabbruch je Schritt, 7.3).
+/// Ort des Objekts im eigenen Auftrag (Assigned oder Underway), beim Spieler auch der seines
+/// Gelegenheitsjobs. Billig ohne Aufträge (Vorabbruch je Schritt, 7.3).
 pub(crate) fn commission_place(world: &World, agent: AgentId) -> Option<PlaceId> {
     let jobs = world.resource::<CraftJobs>();
-    if jobs.by_agent.is_empty() {
-        return None;
+    match jobs.by_agent.get(&agent).and_then(|id| jobs.active.get(id)) {
+        Some(job) => Some(job.place),
+        None => gig::work_place(world, agent),
     }
-    jobs.active.get(jobs.by_agent.get(&agent)?).map(|j| j.place)
 }
 
 /// Hat `agent` einen Auftrag (Assigned oder Underway), dessen Objekt an

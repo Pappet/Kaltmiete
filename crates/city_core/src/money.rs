@@ -180,6 +180,8 @@ pub enum FlowCategory {
     /// Pfand: Betriebe an den Großhandel bei der Lieferung, zurück bei der
     /// Abholung von Leergut, dazu Laufkundschaft (Issue #79).
     Deposit,
+    /// Lohn für Gelegenheitsjobs, die ein Auftraggeber von außerhalb zahlt (Issue #170).
+    OddJobs,
 }
 
 impl FlowCategory {
@@ -196,6 +198,7 @@ impl FlowCategory {
             FlowCategory::CraftServices => "handwerk",
             FlowCategory::HousingBenefit => "wohnkostenanteil",
             FlowCategory::Deposit => "pfand",
+            FlowCategory::OddJobs => "gelegenheitsjobs",
         }
     }
 }

@@ -139,6 +139,8 @@ impl SimWorld {
         // Postfach des Spielers (Issue #165): im Hash, seine Obergrenze nicht.
         world.insert_resource(crate::player::Mailbox::default());
         world.insert_resource(crate::player::MailboxRules::from_registry(registry));
+        world.insert_resource(crate::player::GigBoard::default());
+        world.insert_resource(crate::player::GigRules::from_registry(registry));
         // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
@@ -264,7 +266,8 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht. Die Zufriedenheit der Mieter
+        // ausgefallene Heizung im selben Takt sieht. Das Schwarze Brett (Issue #170)
+        // folgt ihr und sieht ihre Aufträge. Die Zufriedenheit der Mieter
         // (Issue #56) folgt der Instandhaltung und sieht deren Defekte; nach dem
         // Klima die Status-Effekte (Issue #57) mit der Temperatur desselben
         // Takts. Die Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
@@ -277,6 +280,7 @@ impl SimWorld {
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
+                crate::player::gig::gig_tick,
                 crate::satisfaction::satisfaction_tick,
                 update_climate,
                 crate::status::status_tick,
@@ -1487,6 +1491,10 @@ impl SimWorld {
         self.world.resource::<Contracts>().hash_into(&mut h);
         // Zufriedenheit der Mieter (Issue #56); Teilfaktoren und Regeln nicht.
         self.world.resource::<Satisfaction>().hash_into(&mut h);
+        // Schwarzes Brett (Issue #170); ohne Spieler nichts.
+        self.world
+            .resource::<crate::player::GigBoard>()
+            .hash_into(&mut h);
         // Postfach des Spielers (Issue #165); ohne Nachricht nichts.
         self.world
             .resource::<crate::player::Mailbox>()
@@ -1660,6 +1668,11 @@ impl SimWorld {
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
         let mut obj_rows: Vec<(&SmartObject, &ObjectState)> = obj_query.iter(&self.world).collect();
+        // Brett, Palette und Regal gibt es nur für den Spieler (Issue #170).
+        if self.player().is_none() {
+            let world = &self.world;
+            obj_rows.retain(|(o, _)| !crate::player::gig::only_with_player(world, &o.type_id));
+        }
         obj_rows.sort_by_key(|(o, _)| o.id);
         h.write_u64(obj_rows.len() as u64);
         for (obj, state) in obj_rows {
@@ -1712,6 +1725,7 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // Unbezahlte Ware zurück in die Auslage (Issue #49, Entwurf 4.5);
     // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
     crate::goods::return_all_unpaid(world, id, crate::goods::ReturnCause::AgentRemoved);
+    crate::player::gig::on_agent_removed(world, id);
     // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
     // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
     // Haushalt.

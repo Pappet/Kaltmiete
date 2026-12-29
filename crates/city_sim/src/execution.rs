@@ -1987,6 +1987,10 @@ pub(crate) fn abort_task(
         for r in crate::goods::return_all_unpaid(world, id, ReturnCause::Aborted(reason)) {
             emit(world, id, task, returned_event(r));
         }
+        // Der Autopilot fängt eine Kiste immer an der Palette an. Von Hand behält er sie.
+        if !crate::player::by_hand(world, entity) {
+            crate::player::gig::put_back(world, id);
+        }
     }
     if reason.penalizes(&task.phase) {
         let cooldown = world.resource::<DecisionRules>().abort_cooldown_ticks();

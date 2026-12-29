@@ -551,6 +551,9 @@ fn only_repairs_draw_quality() {
     assert_eq!(
         drawn,
         [
+            "gig.repair_bed",
+            "gig.repair_faucet",
+            "gig.repair_radiator",
             "repair.bed",
             "repair.faucet",
             "repair.radiator",
@@ -963,6 +966,7 @@ fn equipment_without_space_creates_nothing() {
 fn may_modify_needs_commission() {
     let rights = crate::goods::ActorRights {
         commission: Some(FAUCET),
+        ..Default::default()
     };
     assert!(rights.may_modify(FAUCET, None, AgentId(1)));
     assert!(!rights.may_modify(RADIATOR, None, AgentId(1)));

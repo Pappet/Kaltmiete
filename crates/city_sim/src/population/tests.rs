@@ -1625,6 +1625,9 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Flaschensammler leert sie mit der ganzen Zone. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.
             .filter(|id| id.as_str() != "trash_bin.search")
+            // Gelegenheitsjobs (Issue #170) hat nur der Spieler, von Hand oder im Autopilot.
+            // Den Weg prüfen `player::gig` und `city_headless/tests/gelegenheitsjobs.rs`.
+            .filter(|id| !crate::player::gig::concerns(&reg.interactions[id.as_str()]))
             // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
             // Flaschensammlers; `mini` hat keinen. Sein Szenario
             // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).

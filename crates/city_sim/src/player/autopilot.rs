@@ -6,7 +6,7 @@
 //! desselben Ticks schon gilt, [`engage`] danach, damit der Ort stimmt, bevor die Pose
 //! gelöscht wird.
 
-use super::{EYE_HEIGHT_MM, Player, PlayerActivity, interact, shop, till};
+use super::{EYE_HEIGHT_MM, Player, PlayerActivity, gig, interact, shop, till};
 use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
@@ -163,6 +163,7 @@ pub(crate) fn engage(world: &mut World) {
     if !is_checking_out(world, entity) {
         shop::return_goods(world, id, AbortReason::PlayerAborted);
     }
+    gig::hand_over(world, id, entity);
 
     world.entity_mut(entity).insert(Autopilot { since: now });
     if world.get::<DayPlans>(entity).is_none() {

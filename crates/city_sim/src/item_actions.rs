@@ -32,7 +32,9 @@ use crate::scheduler::AgentRng;
 use crate::tasks::{InteractionMatch, StepTarget};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::{Entity, World};
-use city_content::{ContainerDef, ExecutionMode, Interaction, ItemsBalance, item_effect};
+use city_content::{
+    ContainerDef, ExecutionMode, GIG_CRATE_TAG, Interaction, ItemsBalance, item_effect,
+};
 use city_core::rules::{Condition, Effect, ItemOwnership};
 use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 
@@ -208,7 +210,8 @@ pub fn plan_item(
                 ItemOwnership::Ownerless => *effect == Effect::PickUpItem,
                 ItemOwnership::Foreign => false,
             };
-        if !allowed {
+        // Eine Kiste des Kistenjobs legt er nicht irgendwo ab: Aufheben könnte er sie nicht.
+        if !allowed || catalog.has_tag(&item.good, GIG_CRATE_TAG) {
             return Err(GoodsError::NotOwned { good: good() });
         }
     }

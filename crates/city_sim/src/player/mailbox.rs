@@ -14,7 +14,7 @@ use crate::maintenance::{Defect, DefectId, Defects};
 use crate::rent::{Contracts, EndCause, RentEventKind};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{ContractId, HouseholdId, Money, ObjectId, SimTime};
+use city_core::{ContractId, HouseholdId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -102,6 +102,18 @@ pub enum MessageKind {
         business: AccountId,
         rehire_at: SimTime,
     },
+    /// Kistenjob angenommen (12): `count` Kisten in das Lager am Ort `shop`.
+    GigCrates {
+        shop: PlaceId,
+        count: u32,
+        until: SimTime,
+    },
+    /// Kleine Reparatur angenommen (13): das Objekt vom Typ `type_id` am Ort `place`.
+    GigRepair {
+        place: PlaceId,
+        type_id: String,
+        until: SimTime,
+    },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -158,7 +170,9 @@ impl Mailbox {
             | MessageKind::Hired { .. }
             | MessageKind::Wage { .. }
             | MessageKind::Warning { .. }
-            | MessageKind::Dismissal { .. } => true,
+            | MessageKind::Dismissal { .. }
+            | MessageKind::GigCrates { .. }
+            | MessageKind::GigRepair { .. } => true,
         });
     }
 
@@ -281,6 +295,22 @@ impl MessageKind {
                 h.write_u64(11);
                 business.hash_into(h);
                 h.write_u64(rehire_at.ticks());
+            }
+            Self::GigCrates { shop, count, until } => {
+                h.write_u64(12);
+                h.write_u64(u64::from(shop.raw()));
+                h.write_u64(u64::from(*count));
+                h.write_u64(until.ticks());
+            }
+            Self::GigRepair {
+                place,
+                type_id,
+                until,
+            } => {
+                h.write_u64(13);
+                h.write_u64(u64::from(place.raw()));
+                h.write_str(type_id);
+                h.write_u64(until.ticks());
             }
         }
     }
