@@ -268,6 +268,25 @@ fn fensterkuerzel_schliessen_nicht() {
     assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
 }
 
+/// Bei Alt+Tab geht das Loslassen ans andere Fenster. Danach schließt der nächste Druck.
+#[test]
+fn fokus_weg_ohne_loslassen() {
+    for with in [KeyCode::AltLeft, KeyCode::SuperLeft] {
+        let mut app = night(60.0);
+        sleep(&mut app, 5);
+        app.update();
+        unlock(&mut app, 60.0);
+        key(&mut app, with, true);
+        app.update();
+        key(&mut app, KeyCode::Tab, true);
+        app.world_mut().write_message(KeyboardFocusLost);
+        app.update();
+        assert!(review(&app).open);
+        tap(&mut app, KeyCode::Space);
+        assert!(!review(&app).open, "{with:?}");
+    }
+}
+
 /// Einblendungen warten, bis die Seite zu ist, und laufen dann weiter.
 #[test]
 fn einblendungen_warten() {
