@@ -58,11 +58,10 @@ verlangen von Bäckern 20 %, von allen anderen weiter 90 % (gemessen mindestens 
 
 ### Kennzahlen
 
-Je Spieltag, in JSON und CSV, nur mit Spieler: Kasse (`spieler_kasse`), Einnahmen und Ausgaben nach
-den Arten des Tagesrückblicks (`spieler_einnahmen`, `spieler_ausgaben`), Schichten und Minuten im
-Betrieb (`spieler_schichten`, `spieler_schicht_minuten`), bezahlte Gelegenheitsjobs (`spieler_jobs`), kritische Stunden je Bedürfnis
-(`spieler_kritisch_h`, dieselbe Schwelle wie die rote Anzeige) und Portionen von der Tafel
-(`spieler_tafel`).
+Je Spieltag, in JSON und CSV, nur mit Spieler: Kasse (`spieler_kasse`), Einnahmen und Ausgaben nach den Arten des
+Tagesrückblicks (`spieler_einnahmen`, `spieler_ausgaben`), Schichten und Minuten im Betrieb (`spieler_schichten`,
+`spieler_schicht_minuten`), bezahlte Gelegenheitsjobs (`spieler_jobs`), kritische Stunden je Bedürfnis
+(`spieler_kritisch_h`, dieselbe Schwelle wie die rote Anzeige) und Portionen von der Tafel (`spieler_tafel`).
 
 ### Szenario
 
@@ -100,14 +99,13 @@ auch in Woche 1 nach den Regeln nicht an. **Der Abstand hängt am ersten Tag:** 
 Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei (106 €), und es kämen
 44 € Sozialleistung dazu.
 
-**Krankheit kippt das ebenso.** `autopilot_8_tage` beginnt mit kaputter Heizung. Ohne Gelegenheitsjobs
-gemessen: Die Wohnung kühlt am ersten
-Tag auf 7,5 °C ab, er erkältet sich noch am Abend und ist auf 7 von 12 Seeds (1, 5, 6, 7, 9, 10, 11) ab
-Dienstag 04:00 krankgemeldet. Er verpasst zwei bis drei Schichten, bekommt an Tag 8 53 oder 106 € Lohn und
-dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die Heizung
-anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er auch in `autopilot_8_tage`
-so viel unterwegs, dass die Erkältung auf keinem der 12 Seeds für eine Krankmeldung reicht. Der Nachweis gilt also für einen Beginn mit heiler Heizung
-und ohne Krankheit in der ersten Woche.
+**Krankheit kippt das ebenso.** `autopilot_8_tage` beginnt mit kaputter Heizung. Ohne Gelegenheitsjobs gemessen:
+Die Wohnung kühlt am ersten Tag auf 7,5 °C ab, er erkältet sich noch am Abend und ist auf 7 von 12 Seeds (1, 5, 6,
+7, 9, 10, 11) ab Dienstag 04:00 krankgemeldet. Er verpasst zwei bis drei Schichten, bekommt an Tag 8 53 oder 106 €
+Lohn und dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die
+Heizung anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er auch in `autopilot_8_tage` so
+viel unterwegs, dass die Erkältung auf keinem der 12 Seeds für eine Krankmeldung reicht. Der Nachweis gilt also für
+einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
 
 ## Alternativen
 
@@ -158,14 +156,15 @@ und ohne Krankheit in der ersten Woche.
 ## Vorläufig, Fragen an Peter
 
 1. **Nach eigener Kündigung** bewirbt sich der Autopilot dort nie wieder von selbst. Empfehlung: so lassen.
-2. **Kündigt er in der Schicht und ist das die dritte Fehlschicht,** gilt es als Kündigung durch den Betrieb:
-   Nach sieben Tagen bewirbt sich der Autopilot wieder. Empfehlung: so lassen, der Fall ist selten.
-3. **Kurz einschalten kann eine Stelle bringen,** die der Spieler nicht wollte. Er bekommt die Zusage als
-   Post und kann kündigen. Empfehlung: ausprobieren; sonst eine Einstellung „Arbeit suchen“ im Autopilot.
-4. **Er bewirbt sich sofort,** nicht erst, wenn das Geld knapp wird. Empfehlung: so lassen, ab Mittwoch reicht
-   der Lohn der ersten Woche nicht mehr ohne Sozialleistung.
-5. **Überleben** heißt: Hunger, Durst, Energie, Blase, Hygiene und Komfort höchstens 60 Minuten am Stück unter
-   10. Das Issue nennt alle Bedürfnisse; Spaß und Soziales zählen hier nicht. Empfehlung: so lassen und den Mangel an beidem im Viertel getrennt ansehen.
+2. **Kündigt er in der Schicht und ist das die dritte Fehlschicht,** gilt es als Kündigung durch den Betrieb: Nach
+   sieben Tagen bewirbt sich der Autopilot wieder. Empfehlung: so lassen, der Fall ist selten.
+3. **Kurz einschalten kann eine Stelle bringen,** die der Spieler nicht wollte. Er bekommt die Zusage als Post und
+   kann kündigen. Empfehlung: ausprobieren; sonst eine Einstellung „Arbeit suchen“ im Autopilot.
+4. **Er bewirbt sich sofort,** nicht erst, wenn das Geld knapp wird. Empfehlung: so lassen, ab Mittwoch reicht der
+   Lohn der ersten Woche nicht mehr ohne Sozialleistung.
+5. **Überleben** heißt: Hunger, Durst, Energie, Blase, Hygiene und Komfort höchstens 60 Minuten am Stück unter 10.
+   Das Issue nennt alle Bedürfnisse; Spaß und Soziales zählen hier nicht. Empfehlung: so lassen und den Mangel an
+   beidem im Viertel getrennt ansehen.
 6. **Eigenes Flaschenpfand** zählt nicht als fremde Einnahme, bis 2 € im Lauf. Empfehlung: so lassen.
 7. **Personalessen** zählt nicht als Hilfe. Empfehlung: so lassen, es gehört zur Stelle.
 8. **Beginn Montag 07:00** wie im neuen Spiel, nicht um Mitternacht. Empfehlung: so lassen.
