@@ -29,6 +29,7 @@ use crate::determinism::StateHasher;
 use crate::execution::AbortReason;
 use crate::goods::GoodsPlan;
 use crate::objects::SmartObject;
+use crate::player::job;
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::AgentIndex;
 use crate::status::{StatusEventKind, StatusEvents, wage_after_sick_leave};
@@ -891,7 +892,8 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
 /// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
 ///    `AgentId`: Lohn vom Betrieb des Arbeitsorts oder aus der Außenwelt
 ///    (Pendler), Rente aus der Außenwelt. Der Lohn ist um krankgemeldete
-///    Schichten gekürzt, wenn die Rolle keine Lohnfortzahlung hat. Danach die
+///    Schichten gekürzt, wenn die Rolle keine Lohnfortzahlung hat; der Spieler
+///    bekommt den Lohn seiner Schichten (`player::job`). Danach die
 ///    Sozialleistung des Haushalts, falls sein Einkommen unter der Schwelle
 ///    liegt, und der Wohnkostenanteil zu seinem Mietvertrag
 ///    (`rent::housing_benefit`).
@@ -928,7 +930,21 @@ pub fn weekly_payments(world: &mut World) {
             members.sort_unstable();
             let mut income = Money::ZERO;
             for member in &members {
-                let Some(role) = index.0.get(member).and_then(|&e| world.get::<Role>(e)) else {
+                let Some(&entity) = index.0.get(member) else {
+                    continue;
+                };
+                // Der Spieler bekommt, was er seit dem letzten Zahltag verdient hat, auch
+                // nach dem Ende seiner Stelle (Notiz 0063).
+                for (business, amount) in job::owed(world, entity) {
+                    income += amount;
+                    let payer = Party::Account(business);
+                    let purpose = BookingPurpose::Wage(*member);
+                    inflows.push((payer, account.clone(), amount, purpose));
+                }
+                if job::has_post(world, entity) {
+                    continue;
+                }
+                let Some(role) = world.get::<Role>(entity) else {
                     continue;
                 };
                 let Some(def) = catalog.roles.get(&role.role_id) else {
@@ -938,7 +954,7 @@ pub fn weekly_payments(world: &mut World) {
                 if !amount.is_positive() {
                     continue;
                 }
-                let (amount, lost) = wage_after_sick_leave(world, index.0[member], def, week);
+                let (amount, lost) = wage_after_sick_leave(world, entity, def, week);
                 wages_lost.extend(lost.map(|lost| (*member, lost)));
                 if !amount.is_positive() {
                     continue;
@@ -1003,6 +1019,7 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
+    let mut wages = Vec::new();
     let (debited, recipients, housed) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
         let mut debited = Vec::new();
@@ -1024,9 +1041,16 @@ pub fn weekly_payments(world: &mut World) {
                 ) => Some((&mut housed, *hh)),
                 _ => None,
             };
+            let wage = match (&purpose, &from) {
+                (BookingPurpose::Wage(member), Party::Account(business)) => {
+                    Some((*member, business.clone()))
+                }
+                _ => None,
+            };
             if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
                 continue;
             }
+            wages.extend(wage.map(|(member, business)| (member, business, amount)));
             if let Some(account) = account {
                 debited.push(account);
             }
@@ -1044,6 +1068,9 @@ pub fn weekly_payments(world: &mut World) {
         for (hh, _) in housed {
             stats.record_housing(hh, now.day());
         }
+    }
+    for (member, business, amount) in wages {
+        job::paid(world, member, business, amount);
     }
     for (hh, amount) in recipients {
         crate::player::mailbox::note_benefit(world, hh, amount, now);

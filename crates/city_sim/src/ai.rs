@@ -82,6 +82,7 @@ use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
+use crate::player::job::staff_role;
 use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
@@ -1043,6 +1044,8 @@ struct AgentView<'a> {
     known: Option<&'a KnownPlaces>,
     visited: Option<&'a VisitedPlaces>,
     role: Option<(&'a Role, &'a RoleDef)>,
+    /// Die Rolle, soweit sie jetzt Personalrechte gibt ([`staff_role`]).
+    staff_role: Option<(&'a Role, &'a RoleDef)>,
     block: Option<(&'a PlanBlock, SimTime)>,
     /// Nächster Schichtbeginn ([`DayPlans::next_shift_start`]).
     next_shift: Option<SimTime>,
@@ -1155,7 +1158,7 @@ impl AgentView<'_> {
     }
 
     fn is_staff(&self, places: &PlaceIndex, place: PlaceId) -> bool {
-        is_staff_at(places, self.role, place)
+        is_staff_at(places, self.staff_role, place)
     }
 
     /// Wege unter dem Zugangskontext der Sicht, über ihr Gedächtnis.
@@ -1215,7 +1218,8 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
     }
 }
 
-/// Rolle eines Agenten mit ihrer Definition.
+/// Rolle eines Agenten mit ihrer Definition: was er tun soll. Ob sie jetzt Personalrechte
+/// gibt, sagt [`staff_role`].
 pub(crate) fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     world.get::<Role>(entity).and_then(|r| {
         world
@@ -1239,7 +1243,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.resource::<CustomerHoursView>(),
         world.get::<Location>(entity).map(|l| l.place),
         world.get::<KnownPlaces>(entity),
-        agent_role(world, entity),
+        staff_role(world, entity),
         household::home_lacking_of(world, entity),
         &job_places,
     );
@@ -1254,7 +1258,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
 pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -> bool {
     is_staff_at(
         world.resource::<PlaceIndex>(),
-        agent_role(world, entity),
+        staff_role(world, entity),
         place,
     ) || crate::player::till::works_at(world, entity, place)
 }
@@ -1754,6 +1758,8 @@ fn score_agent(
     };
     // Einmal je Bewertung; die zusammengesetzten Tasks lesen dieselbe Liste.
     let candidates = candidate_places(places, view);
+    let kept = crate::player::job::kept_counter(world);
+    let kept = kept.and_then(|(helper, till)| (helper != view.id).then_some(till));
     for &(place, tier) in &candidates {
         let Some(objects) = objects_by_place.get(&place) else {
             continue;
@@ -1833,6 +1839,9 @@ fn score_agent(
                 else {
                     continue;
                 };
+                if kept == Some(object_id) && slot.binding == SlotBinding::Staff {
+                    continue;
+                }
                 // Kunden-Slots gelten für Personal nur zur Kundenzeit
                 // (Issue #65, Notiz 0030): Kundensicht bei Ankunft.
                 let ctx = InteractionContext {
@@ -3139,6 +3148,7 @@ fn evaluate(
         return eval;
     };
     let role = agent_role(world, entity);
+    let staff = staff_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
     let location = world.get::<Location>(entity).map(|l| l.place);
     // Auftrag vor dem Zugang (Issue #54): Seine Orte gehen in den Kontext,
@@ -3151,7 +3161,7 @@ fn evaluate(
         world.resource::<CustomerHoursView>(),
         location,
         known,
-        role,
+        staff,
         household::home_lacking_of(world, entity),
         &job_places,
     );
@@ -3162,7 +3172,7 @@ fn evaluate(
             world.resource::<CustomerHoursView>(),
             location,
             known,
-            role,
+            staff,
             access.home_lacking.clone(),
             &[],
         )
@@ -3224,6 +3234,7 @@ fn evaluate(
         known,
         visited: world.get::<VisitedPlaces>(entity),
         role,
+        staff_role: staff,
         block: block.map(|(b, start, _)| (b, start)),
         next_shift,
         departure,

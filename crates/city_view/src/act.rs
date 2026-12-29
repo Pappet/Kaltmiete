@@ -43,6 +43,8 @@ use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
 pub const NOTE_SECONDS: f32 = 4.0;
+/// Die Stelle kündigt er nur, wenn er es mit `Q` wählt.
+const QUIT: &str = "job.quit";
 /// So lange steht die Meldung zur Räumung.
 const EVICTED_SECONDS: f32 = 12.0;
 
@@ -107,7 +109,7 @@ impl Offer {
     }
 
     /// Setzt Ziel und Zeilen. Die Auswahl steht auf der ersten Zeile, die geht, sonst auf
-    /// der ersten; was mit `Q` gewählt ist, bleibt bis zum nächsten Ziel.
+    /// der ersten, aber nie von selbst auf [`QUIT`]; was mit `Q` gewählt ist, bleibt bis zum nächsten Ziel.
     fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
         if object != self.object {
             (self.selected, self.picked) = (None, false);
@@ -115,7 +117,8 @@ impl Offer {
         (self.object, self.rows, self.closed) = (object, rows, closed);
         let kept = self.selected().map(|i| &self.rows[i]);
         if kept.is_none_or(|r| !self.picked && r.blocked.is_some()) {
-            let free = self.rows.iter().find(|r| r.blocked.is_none());
+            let mut rows = self.rows.iter();
+            let free = rows.find(|r| r.blocked.is_none() && r.id != QUIT);
             let first = free.or(kept).or(self.rows.first());
             self.selected = first.map(|r| r.id.clone());
         }
@@ -309,6 +312,9 @@ pub fn answers(
             PlayerEventKind::GoodsReturned { .. }
                 | PlayerEventKind::DefectReported { .. }
                 | PlayerEventKind::ReportRejected(_)
+                | PlayerEventKind::ShiftStarted { .. }
+                | PlayerEventKind::ShiftEnded { .. }
+                | PlayerEventKind::ShiftSick
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {

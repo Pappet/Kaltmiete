@@ -30,6 +30,7 @@ use crate::objects::{
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
 use crate::player::autopilot::Autopilot;
+use crate::player::job::Employment;
 use crate::player::till::Till;
 use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
@@ -268,6 +269,7 @@ impl SimWorld {
         // Takts. Die Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
         schedule.add_systems(
             (
+                crate::player::job::job_tick,
                 generate_day_plans_system,
                 weekly_payments,
                 crate::rent::rent_tick,
@@ -1346,11 +1348,20 @@ impl SimWorld {
                 .next_event_tick(now),
             "Fahrplan der Betriebe veraltet"
         );
-        let bound = [wake, intent, interaction_end, expiry, plan_window, business]
-            .into_iter()
-            .flatten()
-            .map(|t| t.max(now))
-            .fold(next_periodic_tick(now), SimTime::min);
+        let shift = crate::player::job::next_due(&self.world, now);
+        let bound = [
+            wake,
+            intent,
+            interaction_end,
+            expiry,
+            plan_window,
+            business,
+            shift,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|t| t.max(now))
+        .fold(next_periodic_tick(now), SimTime::min);
         crate::player::lapse::next_due(&self.world, now, bound)
     }
 
@@ -1506,6 +1517,7 @@ impl SimWorld {
                 Option<&crate::ai::VisitedPlaces>,
                 Option<&Autopilot>,
                 Option<&Till>,
+                Option<&Employment>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1521,7 +1533,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player, activity, visited, autopilot, till),
+            (inbox, interrupted, body, is_player, activity, visited, autopilot, till, job),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1625,6 +1637,9 @@ impl SimWorld {
             }
             if let Some(till) = till {
                 till.hash_into(&mut h);
+            }
+            if let Some(job) = job {
+                job.hash_into(&mut h);
             }
             if let Some(activity) = activity {
                 activity.hash_into(&mut h);

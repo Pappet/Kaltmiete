@@ -310,6 +310,61 @@ fn meldungen() {
     assert_eq!(say(&dropped, Some(5)).as_deref(), Some(want));
 }
 
+/// Was er zur Stelle liest, von der Bewerbung bis zum Feierabend.
+#[test]
+fn meldungen_zur_stelle() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let say = |events: &[PlayerEvent]| {
+        let text = note(events, None, false, &[], &registry).unwrap();
+        assert_plain(&text);
+        assert!(text.lines().all(|l| len(l) <= 45), "{text}");
+        text
+    };
+    let one = |kind| say(&[event(5, "", kind)]);
+    let first = SimTime::at(2, 7, 0);
+    // Neben dem Ergebnis steht kein „Fertig“.
+    let hired = [
+        event(5, "job.apply", Hired { first }),
+        event(5, "job.apply", Finished),
+    ];
+    assert_eq!(
+        say(&hired),
+        "Du hast die Stelle\nDeine erste Schicht: Mi 07:00"
+    );
+    let quit = [event(5, "job.quit", Quit), event(5, "job.quit", Finished)];
+    assert_eq!(say(&quit), "Du hast gekündigt");
+    let ends_at = SimTime::at(2, 13, 0);
+    let started = |here| one(ShiftStarted { ends_at, here });
+    assert_eq!(
+        started(true),
+        "Deine Schicht beginnt, bis 13:00\nKassiere an der Theke"
+    );
+    assert_eq!(
+        started(false),
+        "Deine Schicht hat begonnen, bis 13:00\nDu fehlst"
+    );
+    let ended = |worked, cents| {
+        let pay = Money(cents);
+        say(&[
+            event(5, "checkout.pay", Aborted(AbortReason::PlayerAborted)),
+            event(5, "", ShiftEnded { worked, pay }),
+        ])
+    };
+    assert_eq!(
+        ended(6 * SimTime::TICKS_PER_HOUR, 5_300),
+        "Feierabend: 6 h, 53,00 €\nGeld gibt es montags"
+    );
+    assert_eq!(ended(0, 0), "Du hast deine Schicht verpasst");
+    assert_eq!(
+        one(ShiftSick),
+        "Du bist krankgemeldet\nHeute hast du keine Schicht"
+    );
+    let until = SimTime::at(11, 13, 0);
+    let why = blocked(&InteractionError::NotHiring { until }, false);
+    assert_eq!(why, "erst ab Fr 13:00 wieder");
+}
+
 /// Beide Antworten auf eine Mängelmeldung, auch zusammen mit einer anderen im selben Tick.
 #[test]
 fn antwort_auf_eine_maengelmeldung() {

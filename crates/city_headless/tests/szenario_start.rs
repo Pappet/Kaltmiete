@@ -22,7 +22,8 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 8] = [
+const TEMPLATES: [&str; 9] = [
+    "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
@@ -347,6 +348,14 @@ fn lagen_der_vorlagen() {
 
     let sim = world(&template("schichtbeginn"));
     assert_eq!(place(&sim), "sidewalk_d");
+    let job = sim.player_job().unwrap();
+    assert_eq!(job.start, SimTime::at(1, 7, 0));
+
+    let sim = world(&template("bewerbung"));
+    assert_eq!(place(&sim), "bakery_shop");
+    assert!(sim.player_job().is_none());
+    let options = sim.player_options(object_id("mini", "bakery_counter_1"));
+    assert!(options.iter().any(|o| o.interaction == "job.apply"));
 
     let mut sim = world(&template("kasse_mit_schlange"));
     assert_eq!(place(&sim), "bakery_shop");

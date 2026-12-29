@@ -569,18 +569,21 @@ pub(crate) fn can_take_call(
 }
 
 /// Empfänger eines Rufs: unter allen Anwärtern das kleinste
-/// `(Klasse, Weg, AgentId)`; genau einer.
+/// `(Klasse, Weg, AgentId)`; genau einer. Der Spieler mit einer Stelle geht vor, solange er
+/// kommen kann: Dafür ist er da, und die Bäcker backen weiter (Notiz 0063).
 fn choose_recipient(world: &World, key: &CallKey, call: &Call) -> Option<(AgentId, Entity, u8)> {
     let site = CallSite::new(world, key, call)?;
-    let mut best: Option<(u8, u64, AgentId, Entity)> = None;
+    let mut best: Option<((bool, u8, u64, AgentId), Entity)> = None;
     for (&id, &entity) in &world.resource::<AgentIndex>().0 {
-        if let Some((class, route)) = site.check(world, id, entity)
-            && best.is_none_or(|b| (class, route, id) < (b.0, b.1, b.2))
-        {
-            best = Some((class, route, id, entity));
+        if let Some((class, route)) = site.check(world, id, entity) {
+            let helps = class < 3 && crate::player::job::has_post(world, entity);
+            let rank = (!helps, class, route, id);
+            if best.is_none_or(|(least, _)| rank < least) {
+                best = Some((rank, entity));
+            }
         }
     }
-    best.map(|(class, _, id, entity)| (id, entity, class))
+    best.map(|((_, class, _, id), entity)| (id, entity, class))
 }
 
 fn entity_of(world: &World, id: AgentId) -> Option<Entity> {

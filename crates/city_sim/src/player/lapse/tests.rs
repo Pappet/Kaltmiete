@@ -70,7 +70,7 @@ fn halts(registry: &Registry, prepare: impl Fn(&mut SimWorld, Entity)) -> Option
 }
 
 /// Vor der Schicht endet er: mit dem Vorlauf, mit Arbeitsweg so früh wie der Wecker der
-/// Bewohner. Wer im Vorlauf beginnt, dem hält erst die nächste.
+/// Bewohner. Wer im Vorlauf beginnt, dem hält er zum Beginn, und danach erst zur nächsten.
 #[test]
 fn schicht() {
     let reg = registry();
@@ -107,11 +107,19 @@ fn schicht() {
         set_needs(sim, player, &[]);
         begin(sim, Some(start + HOUR));
     });
+    assert_eq!(late, at(start));
+
+    let working = halts(&reg, |sim, player| {
+        shift(sim, player, start);
+        sim.run_until(start, true);
+        set_needs(sim, player, &[]);
+        begin(sim, Some(start + HOUR));
+    });
     let goal = Halt {
         at: start + HOUR,
         reason: HaltReason::Time,
     };
-    assert_eq!(late, Some(goal));
+    assert_eq!(working, Some(goal));
 }
 
 /// Zwei Gründe im selben Tick: Es gilt der erste in der Rangfolge, und einer genügt.

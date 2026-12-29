@@ -29,6 +29,26 @@ RolesFile(
             weekly_wage: 560,
             age_range: (20, 60),
         ),
+        // Offene Stelle für den Spieler (Issue #168, Notiz 0063); kein Bewohner hat sie.
+        // Fünf Schichten zu 53 €. Die Zeit in der Backstube bleibt den Bäckern.
+        RoleDef(
+            id: "bakery_helper",
+            name: "Aushilfe",
+            workplace_kind: Some("bakery"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday],
+                    start_minute: 420, // 07:00
+                    end_minute: 780,   // 13:00
+                    jitter_minutes: 0,
+                ),
+            ],
+            duty_tags: ["counter.serve", "checkout.pay"],
+            staff_access: ["bakery"],
+            weekly_wage: 265,
+            sick_pay: Unpaid,
+            age_range: (18, 64),
+        ),
         RoleDef(
             id: "shopkeeper",
             name: "Verkäufer",

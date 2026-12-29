@@ -1,0 +1,14 @@
+// Dienstag, 10:00, in der Bäckerei: Sie sucht eine Aushilfe (Notiz 0063). An der Theke
+// bewirbt sich der Spieler mit `E`; am Mittwoch um 07:00 beginnt die erste Schicht.
+//   cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron
+Scenario(
+    name: "Bewerbung",
+    district: "mini",
+    seed: 1,
+    days: 8,
+    start: Some("2 10:00"),
+    player: Some((
+        place: Some("bakery_shop"),
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

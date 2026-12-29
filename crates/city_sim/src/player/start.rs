@@ -4,7 +4,7 @@
 //! läuft. Danach unterscheidet sich nur, was ihm gehört.
 
 use super::till::Till;
-use super::{Player, PlayerError};
+use super::{Player, PlayerError, job};
 use crate::ai::Location;
 use crate::components::Needs;
 use crate::rent;
@@ -63,6 +63,8 @@ pub fn run_up_line(now: SimTime, at: SimTime) -> String {
 pub(super) struct Resolved {
     place: Option<PlaceId>,
     till: Option<ObjectId>,
+    /// Ein Raum des Betriebs, in dem er die Stelle hat.
+    job: Option<PlaceId>,
     overdue_since: Option<SimTime>,
 }
 
@@ -90,10 +92,19 @@ pub(super) fn resolve(
         Some(placed.find(|o| o.key == key)?.place)
     });
     let place = (start.place.as_deref()).and_then(|key| layout?.place_id(key));
+    let job = start.job.as_deref().and_then(|unit| {
+        let layout = layout?;
+        let of_unit = |&p: &PlaceId| {
+            let meta = layout.place_meta(p);
+            meta.is_some_and(|m| m.unit_id.as_deref() == Some(unit))
+        };
+        layout.place_ids().values().copied().find(of_unit)
+    });
     let due = start.arrears.map(|_| start.dunning);
     Ok(Resolved {
         place: place.or(till_place),
         till: till.map(|key| object_id(district, key)),
+        job,
         overdue_since: due.and_then(|stage| overdue_since(registry, now, stage)),
     })
 }
@@ -118,6 +129,10 @@ pub(super) fn apply(
     }
     if let Some(till) = resolved.till {
         world.entity_mut(entity).insert(Till::new(till));
+    }
+    if let Some(place) = resolved.job {
+        let id = world.resource::<Player>().id;
+        job::start(world, id, entity, place);
     }
     for (id, &intensity) in &start.status {
         set_status(world, entity, id, intensity, StatusSource::Start);

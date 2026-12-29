@@ -9,7 +9,8 @@ use city_content::{AccessContext, Registry};
 use std::collections::BTreeSet;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 8] = [
+const TEMPLATES: [&str; 9] = [
+    "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",

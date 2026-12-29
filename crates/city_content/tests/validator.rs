@@ -700,6 +700,7 @@ fn rule_9_business_without_staff_is_a_warning() {
                 name: "Probe".into(),
                 staff_roles: roles.iter().map(|r| (*r).to_owned()).collect(),
                 assortment: vec![produced("bread"), produced("breakfast")],
+                openings: Vec::new(),
             })
             .unwrap();
         v.add_district(def);

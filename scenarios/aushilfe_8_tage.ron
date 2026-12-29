@@ -1,0 +1,24 @@
+// Szenario „Aushilfe, 8 Tage“ (Issue #168): Der Spieler hat vom ersten Tag an die Stelle in
+// der Bäckerei und lebt im Autopilot: Er geht zu seinen fünf Schichten, bedient an der Theke
+// und bekommt am achten Tag (Montag, 08:00) Lohn. Die Erwartungen gelten für die Bewohner.
+// Was er tut, und dass der Betrieb ohne ihn genauso läuft, prüft
+// `crates/city_headless/tests/stelle.rs`.
+//   cargo run --release -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Aushilfe, 8 Tage",
+    district: "mini",
+    seed: 1,
+    days: 8,
+    player: Some((autopilot: true, job: Some("bakery"))),
+    expectations: [
+        // Wie `autopilot_8_tage`, ohne `ShiftAttendance`: Mit ihm sind morgens drei Leute für
+        // zwei Theken und einen Ofen da. Sind die Auslagen voll, wartet ein Bäcker in der
+        // Backstube auf die nächste Kundschaft.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+    ],
+)

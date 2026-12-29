@@ -352,6 +352,18 @@ fn auswahl_haelt_die_interaktion() {
     assert_eq!((o.selected(), o.rows.len()), (None, 0));
 }
 
+/// Kündigen ist nie vorgewählt, auch wenn sonst nichts geht; mit `Q` ist es zu erreichen.
+#[test]
+fn kuendigen_nur_mit_wahl() {
+    let picked = |o: &Offer| o.selected().map(|i| o.rows[i].id.clone());
+    let mut o = Offer::default();
+    let counter = Some(ObjectId(1));
+    o.set(counter, vec![row("a", false), row(QUIT, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("a"));
+    o.next();
+    assert_eq!(picked(&o).as_deref(), Some(QUIT));
+}
+
 /// Ansehen, wählen, beginnen, umsehen, abbrechen: Während der Interaktion steht er, auch
 /// mit gehaltenem `W`. Eine Gehtaste beendet den Zeitraffer, die Interaktion läuft weiter.
 /// Danach geht er weiter.

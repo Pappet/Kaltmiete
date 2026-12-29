@@ -1602,9 +1602,10 @@ mod tests {
         reg.validate().unwrap();
     }
 
-    /// Issue #57, #61 Q20: Nur Pendler verlieren bei Krankheit Lohn.
+    /// Issue #57, #61 Q20: Nur Pendler verlieren bei Krankheit Lohn, dazu der Spieler als
+    /// Aushilfe (Issue #168).
     #[test]
-    fn only_commuters_lose_pay_when_sick() {
+    fn only_commuters_and_the_helper_lose_pay_when_sick() {
         let reg = Registry::load_dir(content_dir()).unwrap();
         let unpaid: Vec<&str> = reg
             .roles
@@ -1612,7 +1613,7 @@ mod tests {
             .filter(|r| r.sick_pay == crate::roles::SickPay::Unpaid)
             .map(|r| r.id.as_str())
             .collect();
-        assert_eq!(unpaid, ["commuter"]);
+        assert_eq!(unpaid, ["bakery_helper", "commuter"]);
     }
 
     #[test]

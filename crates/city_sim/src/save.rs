@@ -45,6 +45,7 @@ use crate::objects::{
     ActiveInteraction, InteractionSchedule, ObjectIndex, ObjectState, SmartObject,
 };
 use crate::player::autopilot::Autopilot;
+use crate::player::job::Employment;
 use crate::player::till::Till;
 use crate::player::{ActiveLapse, Lapse, Mailbox, PlayerActivity};
 use crate::population::{HouseholdMember, Households, Identity};
@@ -186,6 +187,8 @@ struct SavedAgent {
     /// Fehlt in Ständen von vor dem Kassieren.
     #[serde(default)]
     till: Option<Till>,
+    #[serde(default)]
+    employment: Option<Employment>,
     role: Option<Role>,
     plans: Option<DayPlans>,
     location: Option<Location>,
@@ -270,6 +273,7 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         activity: copy(world, entity),
         autopilot: copy(world, entity),
         till: copy(world, entity),
+        employment: copy(world, entity),
         role: copy(world, entity),
         plans: copy(world, entity),
         location: copy(world, entity),
@@ -778,6 +782,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         activity,
         autopilot,
         till,
+        employment,
         role,
         plans,
         location,
@@ -808,8 +813,11 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
     let capacity = CarryCapacity::for_role(&world.resource::<ItemRules>().0, role_def);
     if let Some(role) = &role {
         world.resource_mut::<DayPlanTracker>().role_agents += 1;
+        let employed = employment.as_ref().is_some_and(|e| e.post.is_some());
         world.resource_scope(|world, mut staff: Mut<BusinessStaff>| {
-            if let Some(def) = world.resource::<RoleCatalog>().roles.get(&role.role_id) {
+            // Mit dem Spieler rechnet sein Betrieb nicht.
+            if !employed && let Some(def) = world.resource::<RoleCatalog>().roles.get(&role.role_id)
+            {
                 staff.insert(world.resource::<PlaceIndex>(), id, (role, def));
             }
         });
@@ -834,6 +842,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
     put(&mut entity, activity);
     put(&mut entity, autopilot);
     put(&mut entity, till);
+    put(&mut entity, employment);
     put(&mut entity, role);
     put(&mut entity, plans);
     put(&mut entity, location);

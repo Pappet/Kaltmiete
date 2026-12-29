@@ -328,6 +328,12 @@ pub enum InteractionError {
     /// Das Objekt steht nicht im Raum des Spielers (Notiz 0050).
     #[error("Das Objekt ist nicht in diesem Raum")]
     OutOfReach,
+    /// Hier hat er keine Stelle oder schon eine (Notiz 0063).
+    #[error("Es geht um keine Stelle, die er hier haben oder kündigen kann")]
+    NoSuchJob,
+    /// Nach einer Kündigung nimmt der Betrieb ihn eine Weile nicht wieder.
+    #[error("Der Betrieb stellt ihn erst ab {until} wieder ein")]
+    NotHiring { until: SimTime },
 }
 
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
@@ -622,6 +628,8 @@ pub fn apply_completion_effects(
             Effect::TransferMoney { .. } => {}
             // Status-Effekte (Issue #57): setzt `advance_interactions`.
             Effect::SetStatus { .. } => {}
+            // Mit der Welt, nur für den Spieler (`player::job`).
+            Effect::ApplyForJob | Effect::QuitJob => {}
         }
     }
 }
@@ -788,6 +796,13 @@ pub fn advance_interactions(world: &mut World) {
         // der nächsten Wahl, die sie schon sehen. Nur beim ersten Akteur.
         if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
             crate::status::apply_set_status(world, agent_entity, active.object_id, interaction);
+            crate::player::job::apply_effects(
+                world,
+                agent_id,
+                agent_entity,
+                active.object_entity,
+                interaction,
+            );
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene

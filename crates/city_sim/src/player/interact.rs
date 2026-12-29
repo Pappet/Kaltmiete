@@ -6,8 +6,8 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::{PlayerActivity, by_hand, lives_at, place_of, shop, till};
-use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at, customer_admits};
+use super::{PlayerActivity, by_hand, job, lives_at, place_of, shop, till};
+use crate::ai::{PlaceIndex, agent_access, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
@@ -76,6 +76,25 @@ pub enum PlayerEventKind {
     },
     /// Nicht gemeldet, mit Grund; `PlayerEvent::interaction` ist leer.
     ReportRejected(ReportError),
+    /// Er hat die Stelle; um `first` beginnt seine erste Schicht. Hier und bei den folgenden
+    /// sind Objekt ([`super::NO_OBJECT`]) und Interaktion leer.
+    Hired {
+        first: SimTime,
+    },
+    /// Er hat gekündigt.
+    Quit,
+    /// Seine Schicht beginnt; `here`: Er ist schon da.
+    ShiftStarted {
+        ends_at: SimTime,
+        here: bool,
+    },
+    /// Seine Schicht ist zu Ende: Ticks, die er da war, und der Lohn dafür.
+    ShiftEnded {
+        worked: u64,
+        pay: Money,
+    },
+    /// Heute wäre Schicht, aber er ist krankgemeldet.
+    ShiftSick,
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
@@ -170,11 +189,9 @@ impl SimWorld {
             .filter_map(|id| catalog.interactions.get(id))
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
             .filter(|i| !nothing_left(world, player, i))
+            .filter(|i| job::offers(world, player, place, i))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
-            .filter(|i| {
-                let pays = till::staff_slot(object_type, i).is_some();
-                !is_staff || world.get::<till::Till>(player).is_none() || pays
-            })
+            .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
             .map(|i| PlayerOption {
                 interaction: i.id.clone(),
                 price: if is_staff {
@@ -237,9 +254,9 @@ pub(crate) fn is_player(world: &World, entity: Entity) -> bool {
     world.get::<PlayerControlled>(entity).is_some()
 }
 
-/// Ist der Spieler an `object` Personal? Sein Recht an einer Kasse gilt nur dort.
+/// Ist der Spieler an `object` Personal?
 fn is_staff(world: &World, player: Entity, object: ObjectId, place: PlaceId) -> bool {
-    agent_is_staff_at(world, player, place) && till::covers(world, player, object)
+    till::covers(world, player, object, place)
 }
 
 /// Kassiert er mit `interaction` an `object`, statt selbst zu bezahlen? Liefert den Slot.
@@ -283,6 +300,16 @@ fn check(
     // Auch in der Schlange ist er beschäftigt.
     if world.get::<CurrentTask>(player).is_some() {
         return Err(busy());
+    }
+    if let Some(wanted) = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(interaction)
+    {
+        if !job::offers(world, player, place, wanted) {
+            return Err(InteractionError::NoSuchJob);
+        }
+        job::refused(world, player, place, wanted)?;
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     let now = world.resource::<Clock>().now;
@@ -449,7 +476,7 @@ fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, inte
         // Die Antwort kam mit dem Task-Ereignis (`note_task_event`).
         Ok(()) => {
             if serves {
-                till::begin_duty(world, player);
+                till::begin_duty(world, player, object);
             }
             return;
         }

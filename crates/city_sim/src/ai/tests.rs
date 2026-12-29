@@ -922,6 +922,7 @@ fn bare_view<'a>(
         known: None,
         visited: None,
         role: None,
+        staff_role: None,
         block: block.map(|b| (b, now)),
         next_shift: None,
         departure: None,

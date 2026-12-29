@@ -57,6 +57,9 @@ pub struct ActiveLapse {
     pub(crate) critical: BTreeSet<String>,
     /// Beginn des Tasks, den der Spieler am Ende des letzten Ticks von Hand hatte.
     pub(crate) task: Option<SimTime>,
+    /// Beginn der Schicht, von der er beim Beginn schon wusste.
+    #[serde(default)]
+    pub(crate) shift: Option<SimTime>,
 }
 
 impl ActiveLapse {
@@ -77,6 +80,9 @@ impl ActiveLapse {
             h.write_str(need);
         }
         time(h, self.task);
+        if self.shift.is_some() {
+            time(h, self.shift);
+        }
     }
 }
 
@@ -95,13 +101,13 @@ pub struct Halt {
 /// Warum der Zeitraffer endete. Kommt mehreres zusammen, gilt das erste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HaltReason {
-    /// Mahnung, Kündigung oder Räumung im Postfach.
+    /// Mahnung, Verwarnung, Kündigung oder Räumung im Postfach.
     Message { id: u64 },
     /// In seiner Wohnung ist etwas kaputtgegangen; `id` der Nachricht dazu.
     Defect { id: u64 },
     /// Ziel oder Wecker.
     Time,
-    /// Bald beginnt die Schicht. Der Spieler hat noch keine.
+    /// Bald beginnt seine Schicht, oder jetzt.
     Shift { start: SimTime },
     /// Was er tat, ist fertig oder abgebrochen.
     InteractionEnded,
@@ -169,6 +175,7 @@ impl LapseInput<'_> {
                         next_message: mailbox.next_id,
                         critical: BTreeSet::new(),
                         task: None,
+                        shift: None,
                     });
                 }
             }
@@ -234,8 +241,7 @@ fn task_start(world: &World, player: Entity) -> Option<SimTime> {
 /// Nächste Schicht nach `now` und wann der Zeitraffer dafür endet: mit dem Vorlauf aus dem
 /// Content, bei weitem Weg wie der Wecker der Bewohner.
 ///
-/// Der Spieler hat heute weder Rolle noch Tagesplan, also `None`. Schichten bekommt er mit
-/// Issue #168; mehr als beides braucht es dafür nicht.
+/// `None` ohne Stelle: Nur mit ihr hat er einen Tagesplan mit Schichten (Notiz 0063).
 fn shift_point(world: &World, player: Entity, now: SimTime) -> Option<(SimTime, SimTime)> {
     let start = world.get::<DayPlans>(player)?.next_shift_start(now)?;
     let lead = world.resource::<LapseRules>().shift_lead;
@@ -244,6 +250,16 @@ fn shift_point(world: &World, player: Entity, now: SimTime) -> Option<(SimTime, 
         .and_then(|from| wake_time_before_work(world, player, from, now))
         .unwrap_or(point);
     Some((start, point.min(leave)))
+}
+
+/// Wann der Zeitraffer für die Schicht ab `start` endet. Wer erst im Vorlauf beginnt, weiß
+/// von ihr, und er endet mit ihrem Beginn; auch wenn der Vorlauf unterwegs kürzer wird.
+fn shift_halt(lapse: &ActiveLapse, start: SimTime, point: SimTime) -> SimTime {
+    if lapse.shift == Some(start) {
+        start
+    } else {
+        point
+    }
 }
 
 /// Neue Nachricht, die den Zeitraffer beendet; Dringendes vor einem Defekt.
@@ -256,13 +272,17 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             MessageKind::Reminder { .. }
             | MessageKind::SecondReminder { .. }
             | MessageKind::Termination { .. }
-            | MessageKind::Eviction { .. } => return Some(HaltReason::Message { id }),
+            | MessageKind::Eviction { .. }
+            | MessageKind::Warning { .. }
+            | MessageKind::Dismissal { .. } => return Some(HaltReason::Message { id }),
             MessageKind::Defect { .. } => {
                 defect.get_or_insert(HaltReason::Defect { id });
             }
             MessageKind::SocialBenefit { .. }
             | MessageKind::Rent { .. }
-            | MessageKind::Repair { .. } => {}
+            | MessageKind::Repair { .. }
+            | MessageKind::Hired { .. }
+            | MessageKind::Wage { .. } => {}
         }
     }
     defect
@@ -279,9 +299,7 @@ fn halt_reason(world: &World, lapse: &ActiveLapse, now: SimTime) -> Option<HaltR
         return Some(HaltReason::Time);
     }
     if let Some((start, point)) = shift_point(world, player, now)
-        // Wer erst im Vorlauf beginnt, weiß es schon.
-        && point > lapse.since
-        && after >= point
+        && after >= shift_halt(lapse, start, point)
     {
         return Some(HaltReason::Shift { start });
     }
@@ -317,6 +335,9 @@ pub(crate) fn watch(world: &mut World) {
             .map(|c| c.critical(world, now + 1).cloned().collect())
             .unwrap_or_default();
         lapse.task = task_start(world, player);
+        lapse.shift = shift_point(world, player, now)
+            .filter(|&(_, point)| point <= now)
+            .map(|(start, _)| start);
     }
     if let Some(reason) = halt_reason(world, &lapse, now) {
         let at = now + 1;
@@ -381,14 +402,8 @@ pub(crate) fn next_due(world: &World, now: SimTime, bound: SimTime) -> SimTime {
     if unseen || halt_reason(world, lapse, now).is_some() {
         return now;
     }
-    let shift = shift_point(world, player, now).map(|(start, point)| {
-        // Mit dem Beginn einer Schicht zählt die nächste.
-        if point > lapse.since {
-            point
-        } else {
-            start + 1
-        }
-    });
+    let shift = shift_point(world, player, now);
+    let shift = shift.map(|(start, point)| shift_halt(lapse, start, point));
     let bound = [lapse.until, shift]
         .into_iter()
         .flatten()

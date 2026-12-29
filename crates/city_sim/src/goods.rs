@@ -1822,7 +1822,9 @@ pub(crate) fn plan_effects(
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::TransferMoney { .. }
-            | Effect::SetStatus { .. } => {}
+            | Effect::SetStatus { .. }
+            | Effect::ApplyForJob
+            | Effect::QuitJob => {}
             // Haushalt (Issue #52, Entwurf 1.4): eine Portion eigener Ware
             // aus dem Objekt (Kühlschrank) in die Tasche. Kleinste ID zuerst.
             Effect::TakeOwnGoods(tag) => {
@@ -2696,7 +2698,8 @@ pub(crate) fn funds_changed(world: &mut World, household: &AccountId) {
 /// Einheit oder Personalrechte der Rolle), je Ort nach `AgentId`. Abgeleitet
 /// aus Rollen und Arbeitsorten, gepflegt beim Spawn mit Rolle und in
 /// `despawn_agent`; nicht im Hash (wie `ObjectsByPlace`). `BTreeSet`, damit
-/// Pflege und Neuaufbau gleich sind. Grundlage von `StaffOnDuty` und #51.
+/// Pflege und Neuaufbau gleich sind. Der Spieler steht auch mit einer Stelle nicht darin:
+/// Der Betrieb verlässt sich nicht auf ihn (Notiz 0063). Grundlage von `StaffOnDuty` und #51.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusinessStaff(BTreeMap<PlaceId, BTreeSet<AgentId>>);
 
@@ -2739,6 +2742,9 @@ impl BusinessStaff {
             let Some(role) = world.get::<crate::day_plan::Role>(entity) else {
                 continue;
             };
+            if crate::player::job::has_post(world, entity) {
+                continue;
+            }
             if let Some(def) = catalog.roles.get(&role.role_id) {
                 out.insert(places, id, (role, def));
             }

@@ -1,9 +1,10 @@
 //! Der Spieler an der Kasse (Issue #169, Notiz 0061).
 //!
-//! Das Recht dazu kommt aus dem Szenario, bis es Stellen für ihn gibt (#168). Übernimmt er
-//! die Kasse, steht er **im Dienst**: Er belegt den Personalplatz im offenen Joint und tritt
-//! nach jedem Kunden im selben Tick wieder an. Weil der Platz belegt ist, ruft die Regel
-//! „Kunde wartet“ dort niemanden; die Bewohner wissen nichts von ihm.
+//! Das Recht dazu kommt aus seiner Stelle ([`super::job`]) oder für eine einzelne Kasse aus
+//! dem Szenario. Wo es gilt, sagt [`covers`]. Übernimmt er die Kasse, steht er **im Dienst**:
+//! Er belegt den Personalplatz im offenen Joint und tritt nach jedem Kunden im selben Tick
+//! wieder an. Weil der Platz belegt ist, ruft die Regel „Kunde wartet“ dort niemanden; die
+//! Bewohner wissen nichts von ihm.
 //!
 //! Beginnt eine Bezahlung, führt er sie aktiv aus: Sie endet spätestens nach dem
 //! [`OVERTIME`]-Fachen der Höchstdauer, dann mit [`TIMEOUT_QUALITY`]. Vorher beendet sie
@@ -11,8 +12,8 @@
 //! hat, als hätte er sie nie ausgeführt.
 
 use super::interact::{self, PlayerEvent, PlayerEventKind, PlayerEvents, set_end};
-use super::{Lapse, Player, by_hand, shop};
-use crate::ai::{DecisionRules, PlaceIndex};
+use super::{Lapse, Player, by_hand, job};
+use crate::ai::{DecisionRules, PlaceIndex, is_staff_at};
 use crate::components::Agent;
 use crate::determinism::StateHasher;
 use crate::events::{current_interruptibility, interrupts};
@@ -38,15 +39,21 @@ pub const OVERTIME: (u64, u64) = (3, 2);
 /// Qualität in Promille, wenn er bis dahin nicht fertig ist.
 pub const TIMEOUT_QUALITY: u16 = 500;
 
-/// Kasse, an der der Spieler Personal ist, und sein Stand dort. Gehört zum Zustand.
+/// Kasse, an der der Spieler Personal ist, und sein Stand dort. Gehört zum Zustand. Mit
+/// einer Stelle, aber ohne Kasse aus dem Szenario gibt es sie nur im Dienst.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Till {
-    pub object: ObjectId,
+    /// Kasse aus dem Szenario.
+    #[serde(rename = "object")]
+    pub(crate) granted: Option<ObjectId>,
     /// Er steht im Dienst.
     pub(crate) on_duty: bool,
     /// Die laufende Bezahlung.
     pub(crate) serving: Option<Serving>,
+    /// Wo er im Dienst steht, wenn das nicht `granted` ist.
+    #[serde(default)]
+    pub(crate) at: Option<ObjectId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,17 +68,31 @@ pub struct Serving {
 
 impl Till {
     pub(crate) fn new(object: ObjectId) -> Self {
+        Self::with(Some(object))
+    }
+
+    fn with(granted: Option<ObjectId>) -> Self {
         Self {
-            object,
+            granted,
             on_duty: false,
             serving: None,
+            at: None,
         }
+    }
+
+    /// Die Kasse, um die es geht.
+    fn counter(self) -> Option<ObjectId> {
+        self.at.or(self.granted)
     }
 
     pub(crate) fn hash_into(self, h: &mut StateHasher) {
         h.write_str("till");
-        h.write_u64(u64::from(self.object.raw()));
+        h.write_u64(u64::from(self.granted.map_or(0, ObjectId::raw)));
         h.write_u64(u64::from(self.on_duty));
+        if let Some(at) = self.at {
+            h.write_str("at");
+            h.write_u64(u64::from(at.raw()));
+        }
         if let Some(serving) = self.serving {
             h.write_u64(serving.since.ticks());
             h.write_u64(serving.auto_end.ticks());
@@ -94,34 +115,39 @@ pub(crate) fn staff_slot<'d>(def: &'d ObjectType, interaction: &Interaction) -> 
     (slot.binding == SlotBinding::Staff).then_some(slot.id.as_str())
 }
 
-/// Ist der Spieler Personal an `place`? Nur von Hand; mit unbezahlter Ware ist er Kunde.
+/// Steht seine Kasse aus dem Szenario in `place`? Nur von Hand; mit unbezahlter Ware ist er
+/// Kunde.
 pub(crate) fn works_at(world: &World, entity: Entity, place: PlaceId) -> bool {
-    let Some(till) = world.get::<Till>(entity) else {
-        return false;
-    };
+    let granted = world.get::<Till>(entity).and_then(|t| t.granted);
     let index = &world.resource::<ObjectIndex>().0;
-    let object = index.get(&till.object);
+    let object = granted.and_then(|object| index.get(&object));
     object
         .and_then(|&o| world.get::<SmartObject>(o))
         .is_some_and(|o| o.place == place)
         && by_hand(world, entity)
-        && !world
-            .get::<Agent>(entity)
-            .is_some_and(|a| shop::carries_unpaid(world, a.id))
+        && !job::is_customer(world, entity)
 }
 
 /// Schlüssel des Verkaufsraums, in dem er Personal ist: Er darf hinein, bevor geöffnet ist.
 pub(crate) fn shop_of(world: &World, entity: Entity) -> Option<String> {
-    let till = world.get::<Till>(entity)?;
-    let &object = world.resource::<ObjectIndex>().0.get(&till.object)?;
+    let granted = world.get::<Till>(entity)?.granted?;
+    let &object = world.resource::<ObjectIndex>().0.get(&granted)?;
     let place = world.get::<SmartObject>(object)?.place;
     let meta = world.resource::<PlaceIndex>().meta(place)?;
     works_at(world, entity, place).then(|| meta.key.clone())
 }
 
-/// Gilt sein Recht an `object`? Ohne [`Till`] entscheidet allein der Ort.
-pub(super) fn covers(world: &World, entity: Entity, object: ObjectId) -> bool {
-    world.get::<Till>(entity).is_none_or(|t| t.object == object)
+/// Ist er an `object` in `place` Personal? Von Hand kassiert er nur; an allem anderen ist er
+/// Kunde. Das gilt an seiner Kasse aus dem Szenario und um seine Schicht herum an jeder
+/// Kasse seines Betriebs.
+pub(super) fn covers(world: &World, entity: Entity, object: ObjectId, place: PlaceId) -> bool {
+    if pays_at(world, object).is_none() {
+        return false;
+    }
+    let granted = world.get::<Till>(entity).and_then(|t| t.granted);
+    let places = world.resource::<PlaceIndex>();
+    granted == Some(object) && works_at(world, entity, place)
+        || is_staff_at(places, job::staff_role(world, entity), place)
 }
 
 /// Steht er im Dienst? Dann wartet er ohne Frist und wird nicht zurückgerufen.
@@ -186,39 +212,57 @@ pub(super) fn relieve(world: &mut World, (id, entity): (AgentId, Entity)) {
     }
 }
 
-pub(super) fn begin_duty(world: &mut World, player: Entity) {
-    if let Some(mut till) = world.get_mut::<Till>(player) {
-        till.on_duty = true;
-    }
+pub(super) fn begin_duty(world: &mut World, player: Entity, object: ObjectId) {
+    let till = world.get::<Till>(player).copied();
+    let mut till = till.unwrap_or(Till::with(None));
+    till.on_duty = true;
+    till.at = (till.granted != Some(object)).then_some(object);
+    world.entity_mut(player).insert(till);
 }
 
 /// Beendet den Dienst. Was läuft, läuft weiter.
 pub(super) fn end_duty(world: &mut World, player: Entity) {
-    if on_duty(world, player)
-        && let Some(mut till) = world.get_mut::<Till>(player)
-    {
-        (till.on_duty, till.serving) = (false, None);
-    }
+    let Some(&till) = world.get::<Till>(player).filter(|t| t.on_duty) else {
+        return;
+    };
+    let mut player = world.entity_mut(player);
+    match till.granted {
+        Some(object) => player.insert(Till::new(object)),
+        None => player.remove::<Till>(),
+    };
 }
 
 /// Hält ihn im Dienst, am Ende seines Zugs: tritt nach einem Kunden wieder an und
 /// übernimmt eine Bezahlung, die eben begann. Geht das nicht mehr, endet der Dienst mit
-/// der Antwort, warum.
+/// der Antwort, warum. Nach seiner Schicht bedient er noch zu Ende und hört dann auf.
 pub(super) fn keep(world: &mut World, id: AgentId, player: Entity) {
     let Some(&till) = world.get::<Till>(player).filter(|t| t.on_duty) else {
         return;
     };
-    if world.get::<CurrentTask>(player).is_none() {
+    let task = world.get::<CurrentTask>(player);
+    let idle = task.is_none();
+    if till.at.is_some() && job::staff_role(world, player).is_none() {
+        let waits = task.is_some_and(waits);
+        if waits {
+            interact::abort(world, id, player, AbortReason::PlayerAborted);
+        }
+        if idle || waits {
+            return end_duty(world, player);
+        }
+    }
+    if idle {
         // Ohne Kasse, etwa nach neuem Content, gibt es keinen Dienst mehr.
-        let Some(interaction) = pays_at(world, till.object) else {
+        let found = till.counter();
+        let found = found.and_then(|object| Some((object, pays_at(world, object)?)));
+        let Some((object, interaction)) = found else {
             return end_duty(world, player);
         };
-        if let Err(error) = interact::begin(world, id, player, till.object, &interaction) {
+        if let Err(error) = interact::begin(world, id, player, object, &interaction) {
             end_duty(world, player);
             let at = world.resource::<Clock>().now;
             world.resource_mut::<PlayerEvents>().push(PlayerEvent {
                 at,
-                object: till.object,
+                object,
                 interaction,
                 kind: PlayerEventKind::Rejected(error),
             });
@@ -242,7 +286,7 @@ pub(crate) fn attends(world: &World, customer: AgentId) -> bool {
 }
 
 /// Die Bezahlung, die `object` anbietet.
-fn pays_at(world: &World, object: ObjectId) -> Option<String> {
+pub(super) fn pays_at(world: &World, object: ObjectId) -> Option<String> {
     let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
     let catalog = world.resource::<ObjectCatalog>();
     let def = catalog
@@ -343,10 +387,13 @@ pub(super) fn hand_over(world: &mut World, id: AgentId, player: Entity) {
     }
     automate(world, id, player);
     end_duty(world, player);
-    let waits = |t: &CurrentTask| matches!(t.phase, TaskPhase::AwaitingPartners { .. });
     if world.get::<CurrentTask>(player).is_some_and(waits) {
         interact::abort(world, id, player, AbortReason::PlayerAborted);
     }
+}
+
+fn waits(task: &CurrentTask) -> bool {
+    matches!(task.phase, TaskPhase::AwaitingPartners { .. })
 }
 
 /// Was die Ansicht über den Dienst an der Kasse liest.
@@ -386,7 +433,7 @@ impl SimWorld {
         let &player = index.get(&id)?;
         let till = world.get::<Till>(player).filter(|t| t.on_duty)?;
         Some(TillView {
-            object: till.object,
+            object: till.counter()?,
             customer: customer(world, id, player, till),
         })
     }

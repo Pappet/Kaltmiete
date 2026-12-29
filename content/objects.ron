@@ -170,7 +170,7 @@ ObjectsFile(
             // Kunden-Slot, Personal am Staff-Slot. Gegessen wird seit #49
             // nicht mehr an der Theke (F7, Notiz 0024): Frühstück und Imbiss
             // sind Tasks über Auslage, Kasse und Stehtisch (`tasks.ron`).
-            interactions: ["counter.serve", "counter.handover", "checkout.pay"],
+            interactions: ["counter.serve", "counter.handover", "checkout.pay", "job.apply", "job.quit"],
             price: 450,
             // bakery_counter.sculta: Arbeitsplatte 2,04 × 0,88, Vitrinendeckel
             // bis 1,255.

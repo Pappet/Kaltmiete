@@ -144,6 +144,11 @@ pub enum Effect {
     /// Nimmt herrenloses Leergut aus `from`, solange der Akteur es tragen kann.
     /// Es gehört danach seinem Haushalt (Issue #79).
     CollectDeposit { from: CollectScope },
+    /// Der Akteur bewirbt sich um die offene Stelle des Betriebs, dem das Objekt gehört, und
+    /// bekommt sie, wenn nichts dagegen spricht (Issue #168). Nur für den Spieler.
+    ApplyForJob,
+    /// Der Akteur kündigt seine Stelle in diesem Betrieb (Issue #168).
+    QuitJob,
 }
 
 /// Wo [`Effect::CollectDeposit`] sucht. Varianten nur anhängen, nie umbenennen.

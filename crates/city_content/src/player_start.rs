@@ -103,6 +103,9 @@ impl PlayerStartDef {
             self.check_till(registry, district, till)
                 .map_err(|reason| invalid(till, reason))?;
         }
+        if let Some(unit) = &self.job {
+            check_job(registry, district, unit).map_err(|reason| invalid(unit, reason))?;
+        }
         self.check_arrears(registry, at)
             .map_err(|reason| invalid(&district.id, reason))
     }
@@ -198,6 +201,20 @@ impl PlayerStartDef {
     }
 }
 
+/// In der Einheit braucht es einen Betrieb mit offener Stelle.
+fn check_job(registry: &Registry, district: &DistrictDef, unit: &str) -> Result<(), String> {
+    let mut units = district.buildings.iter().flat_map(|b| &b.units);
+    let Some(unit) = units.find(|u| u.id == unit) else {
+        return Err(format!("unbekannte Einheit im Viertel `{}`", district.id));
+    };
+    let business = unit.business.as_ref();
+    let business = business.and_then(|id| registry.businesses.get(id));
+    if business.is_none_or(|b| b.openings.is_empty()) {
+        return Err("dort gibt es keine offene Stelle".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,7 +239,7 @@ mod tests {
                 balance: Some(4_000), pantry: Some(1), autopilot: true,
                 needs: {"hunger": 30.5}, status: {"cold": 0.6},
                 arrears: Some(45_000), dunning: Some(Terminated), place: Some("bakery_shop"),
-                till: Some("bakery_counter_1"),
+                till: Some("bakery_counter_1"), job: Some("bakery"),
             ))"#,
         );
         full.apply(&mut content()).unwrap();
@@ -251,6 +268,9 @@ mod tests {
             (r#"start: Some("0 18:00")"#, "()", "nicht lesbar"),
             (friday, r#"(place: Some("mond"))"#, "unbekannter Ort"),
             (friday, r#"(place: Some("outside_work"))"#, "kein Rechteck"),
+            (friday, r#"(job: Some("mond"))"#, "unbekannte Einheit"),
+            (friday, r#"(job: Some("kiosk"))"#, "keine offene Stelle"),
+            (friday, r#"(job: Some("a_flat_1"))"#, "keine offene Stelle"),
             (friday, r#"(till: Some("mond"))"#, "unbekanntes Objekt"),
             (friday, r#"(till: Some("kiosk_display_1"))"#, "keine Kasse"),
             (

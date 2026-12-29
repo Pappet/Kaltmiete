@@ -310,6 +310,7 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
     };
     let mut money_effects = 0;
     let mut goods_moves = false;
+    let mut job_step = false;
     for effect in &interaction.effects {
         match effect {
             Effect::TakeGoods(good) => {
@@ -463,7 +464,13 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::SetStatus { .. } => {}
+            Effect::ApplyForJob | Effect::QuitJob => job_step = true,
         }
+    }
+    // Bewohner wechseln keine Stelle; ihre Rollen stehen fest.
+    if job_step && interaction.modes != [ExecutionMode::PlayerAuto] {
+        let reason = "ApplyForJob und QuitJob nur mit `modes: [PlayerAuto]`";
+        issues.push(Rule::References, INTERACTIONS, invalid(reason.into()));
     }
     for condition in &interaction.conditions {
         if let Condition::InventoryHasTag(tag) = condition {
