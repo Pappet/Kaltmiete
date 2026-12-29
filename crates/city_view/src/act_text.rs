@@ -13,12 +13,16 @@ use city_sim::player::{
 };
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
+use crate::post_text;
+
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
 /// Unter dem Angebot, wenn etwas davon geht.
 pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 /// Dasselbe bei einer einzigen Zeile: `Q` hätte nichts zu wählen.
 pub const CHOOSE_KEY: &str = "E beginnen";
+/// Dasselbe, solange nichts gewählt ist.
+pub const PICK_KEY: &str = "Q wählen";
 /// Unter der laufenden Interaktion.
 pub const ABORT_KEY: &str = "F bricht ab";
 
@@ -115,9 +119,10 @@ pub fn row_line(row: &Row, selected: bool) -> String {
 }
 
 /// Tasten unter dem Angebot; leer, wenn nichts geht.
-pub fn keys_line(rows: &[Row]) -> &'static str {
+pub fn keys_line(rows: &[Row], selected: Option<usize>) -> &'static str {
     match rows {
         rows if rows.iter().all(|r| r.blocked.is_some()) => "",
+        _ if selected.is_none() => PICK_KEY,
         [_] => CHOOSE_KEY,
         _ => CHOOSE_KEYS,
     }
@@ -141,12 +146,13 @@ pub fn goods_line(registry: &Registry, good: &str, qty: u32) -> String {
     }
 }
 
-/// Warum eine Interaktion nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.
-pub fn blocked(error: &InteractionError, closed: bool) -> String {
+/// Warum eine Interaktion in `now` nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.
+pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
     match error {
         InteractionError::OutOfReach => "nicht in diesem Raum",
         InteractionError::NotHiring { until } => {
-            return format!("erst ab {} wieder", city_scene::clock_text(*until));
+            // „Frühestens“: An dem Tag kann geschlossen sein.
+            return format!("frühestens {} wieder", post_text::due_in(*until, now));
         }
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
@@ -321,7 +327,7 @@ pub fn note(
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
-            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
+            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed, event.at)),
             PlayerEventKind::Finished | PlayerEventKind::Aborted(AbortReason::PlayerAborted)
                 if told =>
             {

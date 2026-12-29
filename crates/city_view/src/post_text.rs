@@ -309,8 +309,10 @@ pub fn message_detail(
         ),
         MessageKind::Dismissal { rehire_at, .. } => {
             let again = if *rehire_at > now {
-                let (at, away) = (clock_text(*rehire_at), due_in(*rehire_at, now));
-                format!("Neu bewerben: ab {at}, {away}.")
+                // „Frühestens“: An dem Tag kann geschlossen sein.
+                let day = city_scene::weekday_short(rehire_at.weekday());
+                let away = due_in(*rehire_at, now);
+                format!("Neu bewerben: frühestens {day}, {away}.")
             } else {
                 "Du kannst dich wieder bewerben.".into()
             };

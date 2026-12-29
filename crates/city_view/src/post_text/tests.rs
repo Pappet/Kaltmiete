@@ -157,10 +157,10 @@ fn jede_art_im_klartext() {
         (
             MessageKind::Dismissal {
                 business: bakery(),
-                rehire_at: SimTime::at(14, 13, 0),
+                rehire_at: SimTime::at(14, 0, 0),
             },
             "Du hast die Stelle verloren",
-            "Du warst zu oft nicht da.\nNeu bewerben: ab Mo 13:00, in 7 Tagen.",
+            "Du warst zu oft nicht da.\nNeu bewerben: frühestens Mo, in 7 Tagen.",
             Tone::Alarm,
         ),
         (

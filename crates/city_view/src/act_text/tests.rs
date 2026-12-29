@@ -72,10 +72,11 @@ fn zeile_des_angebots() {
         row_line(&shut, true),
         "> Imbiss nehmen · 3,00 € · 10–20 s – ausverkauft"
     );
-    assert_eq!(keys_line(&[]), "");
-    assert_eq!(keys_line(std::slice::from_ref(&shut)), "");
-    assert_eq!(keys_line(std::slice::from_ref(&free)), CHOOSE_KEY);
-    assert_eq!(keys_line(&[shut, free]), CHOOSE_KEYS);
+    assert_eq!(keys_line(&[], None), "");
+    assert_eq!(keys_line(std::slice::from_ref(&shut), Some(0)), "");
+    assert_eq!(keys_line(std::slice::from_ref(&free), Some(0)), CHOOSE_KEY);
+    assert_eq!(keys_line(std::slice::from_ref(&free), None), PICK_KEY);
+    assert_eq!(keys_line(&[shut, free], Some(0)), CHOOSE_KEYS);
 }
 
 /// Stellt den Spieler für die Simulation mitten ins Möbel und rechnet einen Tick.
@@ -109,7 +110,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 id: o.interaction.clone(),
                 price: o.price,
                 ticks: o.ticks,
-                blocked: o.blocked.as_ref().map(|e| blocked(e, false)),
+                blocked: o.blocked.as_ref().map(|e| blocked(e, false, SimTime::ZERO)),
             };
             if let Some(why) = &row.blocked {
                 assert_plain(why);
@@ -218,10 +219,10 @@ fn gruende_sind_kurz_und_lesbar() {
 #[test]
 fn ladenschluss_heisst_geschlossen() {
     let shut = InteractionError::RoomInaccessible;
-    assert_eq!(blocked(&shut, true), "geschlossen");
-    assert_eq!(blocked(&shut, false), "hier nicht erlaubt");
+    assert_eq!(blocked(&shut, true, SimTime::ZERO), "geschlossen");
+    assert_eq!(blocked(&shut, false, SimTime::ZERO), "hier nicht erlaubt");
     let broken = InteractionError::ConditionFailed(Condition::NotObjectFlag("broken".into()));
-    assert_eq!(blocked(&broken, true), "kaputt");
+    assert_eq!(blocked(&broken, true, SimTime::ZERO), "kaputt");
 }
 
 fn event(at: u64, interaction: &str, kind: PlayerEventKind) -> PlayerEvent {
@@ -360,9 +361,10 @@ fn meldungen_zur_stelle() {
         one(ShiftSick),
         "Du bist krankgemeldet\nHeute hast du keine Schicht"
     );
-    let until = SimTime::at(11, 13, 0);
-    let why = blocked(&InteractionError::NotHiring { until }, false);
-    assert_eq!(why, "erst ab Fr 13:00 wieder");
+    let until = SimTime::at(11, 0, 0);
+    let why = |now| blocked(&InteractionError::NotHiring { until }, false, now);
+    assert_eq!(why(SimTime::at(8, 9, 0)), "frühestens in 3 Tagen wieder");
+    assert_eq!(why(SimTime::at(10, 23, 0)), "frühestens morgen wieder");
 }
 
 /// Beide Antworten auf eine Mängelmeldung, auch zusammen mit einer anderen im selben Tick.

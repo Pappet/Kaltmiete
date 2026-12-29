@@ -307,7 +307,7 @@ fn show_offer(offer: Res<Offer>, mut lines: Query<(&OfferLine, &mut TextSpan, &m
     if !offer.is_changed() {
         return;
     }
-    let keys = act_text::keys_line(&offer.rows);
+    let keys = act_text::keys_line(&offer.rows, offer.selected());
     for (line, mut span, mut color) in &mut lines {
         let picked = offer.selected() == Some(line.0);
         let (text, tint) = match offer.rows.get(line.0) {

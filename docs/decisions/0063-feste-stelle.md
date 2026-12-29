@@ -1,6 +1,6 @@
 # 0063 – Feste Stelle als Aushilfe in der Bäckerei
 
-- **Status:** vorgeschlagen, vierzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, fünfzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-29
 - **Phase:** 4 (M4, Aufgabe 4.6, Issue #168)
 - **Ergänzt:** 0030 (Kunden-Slots), 0050 (Der Spieler als Agent), 0058 (Autopilot),
@@ -23,7 +23,8 @@ nicht ändern, solange sie niemand hat. Die Zahlen sind Empfehlungen aus Frage 7
   Bewohner bewerben sich nicht.
 - Beides sind Interaktionen an der Theke (`job.apply`, `job.quit`, 2 min) am Kundenplatz, also nur
   zur Öffnungszeit. „Bewerben“ steht nur da, solange er keine Stelle hat, „kündigen“ nur bei
-  seinem Betrieb, und es ist nie vorgewählt.
+  seinem Betrieb. Beides wählt nur `Q`, damit nach dem Bezahlen nicht das nächste `E` eine Bewerbung
+  beginnt. Die Bewerbung ist nur vorgewählt, wenn es beim Hinsehen dort nichts anderes gibt.
 - Die Zusage kommt sofort. Die erste Schicht ist am nächsten Arbeitstag, nie am selben Tag.
 
 ### Schicht und Lohn
@@ -34,11 +35,14 @@ nicht ändern, solange sie niemand hat. Die Zahlen sind Empfehlungen aus Frage 7
   Cent gerundet; eine volle Schicht gibt 53 €. Er kommt montags um 08:00 mit dem Lohnlauf vom Konto
   der Bäckerei. Die Schicht vom selben Montag zählt zur nächsten Woche.
 - **Fehlschicht:** weniger als die Hälfte der Schicht. Dafür gibt es eine Verwarnung, mit der
-  dritten kündigt der Betrieb und nimmt sieben Tage lang keine Bewerbung an. Bezahlt wird die
+  dritten kündigt der Betrieb und nimmt sieben Tage lang keine Bewerbung an. Die Frist endet mit dem
+  Beginn des siebten Tages danach; Texte nennen nur den Tag („frühestens in 3 Tagen wieder“). Bezahlt wird die
   kurze Zeit trotzdem.
 - **Krankgemeldet** hat er keine Schicht: kein Lohn, keine Verwarnung, keine Personalrechte. Das
   entscheidet die Regel der Bewohner (Notiz 0045).
-- **Kündigt er selbst,** wird die angebrochene Schicht bezahlt. Verwarnungen bleiben stehen.
+- **Kündigt er selbst,** wird die angebrochene Schicht bezahlt. War er bis dahin weniger als die Hälfte
+  der vergangenen Schichtzeit da, zählt sie als Fehlschicht, sonst umginge kündigen und neu bewerben
+  jede Verwarnung. Verwarnungen bleiben stehen.
 
 ### Eine Regel für Personalrechte
 
@@ -55,7 +59,8 @@ Was er tun soll und wann er losgeht, folgt weiter aus der Rolle allein.
 
 **Kunden-Slots** (Merkposten E2 b aus Notiz 0030): Die Regel steht jetzt im Vertrag.
 `check_contract` lehnt einen Kunden-Slot für jeden ab, für den gerade keine Kundenzeit ist, auch
-für Personal. An der Auslage ist er vor der Öffnung also kein Kunde.
+für Personal. Geprüft wird bei der Wahl, nicht noch einmal während der Ausführung. An der Auslage ist er
+vor der Öffnung also kein Kunde und liest „geschlossen“.
 
 ### Der Betrieb rechnet nicht mit ihm
 
@@ -94,7 +99,8 @@ bis wann sie geht, ob er fehlt, was sie einbringt. Der Ausblick im Tagesrückbli
 | `ActiveLapse.shift` | Schicht, von der er beim Beginn schon wusste |
 
 Gespeichert wird alles davon; abgeleitet sind Rechte, freigehaltene Theke und Anzeige. Alte Stände
-laden ohne die neuen Felder. Ohne Stelle steht nichts davon im Hash.
+laden ohne die neuen Felder. Solange er nie eine Stelle hatte, steht nichts davon im Hash; danach bleibt
+`Employment` darin, auch ohne Stelle.
 
 ### Balance
 
@@ -151,7 +157,7 @@ Acht Tage, Seeds 1 / 2 / 3, noch mit 260 € Laufkundschaft (2026-12-29):
   Sperrfrist; alte Stände.
 - `city_headless/tests/stelle.rs` (Release): freie Stelle, Aushilfe im Autopilot, Aushilfe fehlt; je
   acht Tage auf Seeds 1–3 mit Öffnungszeit, Geld- und Warenerhaltung; acht Wochen Lohn.
-- `city_view`: Angebot an der Theke, kündigen nie vorgewählt, Meldungen, Post und Zeile im Rückblick.
+- `city_view`: Angebot an der Theke, bewerben und kündigen nur mit `Q`, „geschlossen“ vor der Öffnung, Meldungen, Post und Zeile im Rückblick.
 
 ## Vorläufig, Fragen an Peter
 
@@ -167,17 +173,19 @@ Acht Tage, Seeds 1 / 2 / 3, noch mit 260 € Laufkundschaft (2026-12-29):
 5. **Verwarnungen verfallen nicht,** auch nicht nach einer eigenen Kündigung, sonst wäre die ein
    Schlupfloch. Nach einer Kündigung durch den Betrieb beginnt er wieder bei null. Empfehlung: so
    lassen, oder eine nach vier Wochen ohne Fehlschicht streichen.
-6. **Die Zusage kommt immer und sofort.** Empfehlung: so lassen.
-7. **Keine Kündigungsfrist** für beide Seiten. Empfehlung: so lassen (steht so im Issue).
-8. **Krankheit meldet er nicht selbst,** sie gilt wie bei den Bewohnern. Zum Schichtbeginn steht es da.
+6. **Kündigen in der Schicht** zählt als Fehlschicht, wenn er bis dahin weniger als die Hälfte der Zeit da
+   war. Empfehlung: so lassen.
+7. **Die Zusage kommt immer und sofort.** Empfehlung: so lassen.
+8. **Keine Kündigungsfrist** für beide Seiten. Empfehlung: so lassen (steht so im Issue).
+9. **Krankheit meldet er nicht selbst,** sie gilt wie bei den Bewohnern. Zum Schichtbeginn steht es da.
    Empfehlung: so lassen.
-9. **Personalrechte eine Stunde vorher,** derselbe Wert wie der Vorlauf des Zeitraffers. Empfehlung: so
+10. **Personalrechte eine Stunde vorher,** derselbe Wert wie der Vorlauf des Zeitraffers. Empfehlung: so
    lassen.
-10. **Der Zeitraffer hält zweimal,** im Vorlauf und zum Beginn. Das ändert Frage 12 aus Notiz 0059.
+11. **Der Zeitraffer hält zweimal,** im Vorlauf und zum Beginn. Das ändert Frage 12 aus Notiz 0059.
     Empfehlung: so lassen.
-11. **Die Bäcker halten eine Theke frei,** wenn er im Autopilot kommt, und einer hat dann Leerlauf.
+12. **Die Bäcker halten eine Theke frei,** wenn er im Autopilot kommt, und einer hat dann Leerlauf.
     Empfehlung: so lassen.
-12. **Bewerben und Kündigen belegen zwei Minuten lang einen Kundenplatz.** Empfehlung: so lassen.
-13. **Offener Lohn verfällt,** wenn er seine Wohnung verliert und damit aus dem Spiel ist. Empfehlung:
+13. **Bewerben und Kündigen belegen zwei Minuten lang einen Kundenplatz.** Empfehlung: so lassen.
+14. **Offener Lohn verfällt,** wenn er seine Wohnung verliert und damit aus dem Spiel ist. Empfehlung:
     mit #171 klären.
-14. **Kein Ruf beim Arbeitgeber.** Empfehlung: gehört nicht hierher.
+15. **Kein Ruf beim Arbeitgeber.** Empfehlung: gehört nicht hierher.

@@ -1,5 +1,5 @@
 // Dienstag, 10:00, in der Bäckerei: Sie sucht eine Aushilfe (Notiz 0063). An der Theke
-// bewirbt sich der Spieler mit `E`; am Mittwoch um 07:00 beginnt die erste Schicht.
+// bewirbt sich der Spieler mit `Q` und `E`; am Mittwoch um 07:00 beginnt die erste Schicht.
 //   cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron
 Scenario(
     name: "Bewerbung",
