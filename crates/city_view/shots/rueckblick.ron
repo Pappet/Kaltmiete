@@ -1,0 +1,13 @@
+// Szenario der Aufnahmeserie `rueckblick.txt` (Issue #174, Notiz 0062): Er zieht zwei Abende vor
+// der ersten Miete ein, und seine Heizung ist schon kaputt.
+//
+// Es liegt bei der Serie, nicht in `scenarios/`: Es prüft nichts, es liefert nur Bilder.
+Scenario(
+    name: "Rückblick, Aufnahmeserie",
+    district: "mini",
+    seed: 1,
+    days: 11,
+    start: Some("6 20:00"),
+    objects: {"a_flat_2_radiator": (broken: Some(true))},
+    player: Some(()),
+)

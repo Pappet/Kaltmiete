@@ -151,7 +151,7 @@ fn nur_der_spieler_weicht_ab() {
     let mut found = Vec::new();
     differences(&split(&a), &split(&b), "", &mut found);
     // Sein Agent mit der ersten Weckzeit, sein Haushalt mit Kasse, Vertrag und Kaution,
-    // ein Posten Vorrat (gezählt als Startbestand), und seine Wohnung kann jetzt melden.
+    // sein Rückblick, ein Posten Vorrat (gezählt als Startbestand), und seine Wohnung kann jetzt melden.
     let ledger = "ledger: Ledger {/accounts: {";
     let items = "items: SavedItems {";
     let created = "counters: GoodsCounters {/created: {/(/Initial,";
@@ -160,6 +160,8 @@ fn nur_der_spieler_weicht_ab() {
         "+households: Households(/{/HouseholdId(",
         &format!("+{ledger}/Household("),
         &format!("+{ledger}/RentDeposit("),
+        "-ledger: Ledger {/recap: None,",
+        "+ledger: Ledger {/recap: Some(",
         "+contracts: SavedContracts {/active: {/ContractId(",
         &format!("+{items}/posts: {{/ItemId("),
         &format!("-{items}/last_id: ,"),

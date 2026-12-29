@@ -29,7 +29,7 @@ use crate::determinism::StateHasher;
 use crate::execution::AbortReason;
 use crate::goods::GoodsPlan;
 use crate::objects::SmartObject;
-use crate::player::job;
+use crate::player::{Recap, job};
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::AgentIndex;
 use crate::status::{StatusEventKind, StatusEvents, wage_after_sick_leave};
@@ -184,6 +184,10 @@ pub struct Ledger {
     inflows: BTreeMap<FlowCategory, Money>,
     /// Abflüsse aus dem Viertel in die Außenwelt, je Kategorie.
     outflows: BTreeMap<FlowCategory, Money>,
+    /// Rückblick des Spielers, von [`post`] mitgezählt; ohne ihn nichts, auch nicht im
+    /// Stand. Fehlt in Ständen vor Issue #174.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recap: Option<Recap>,
 }
 
 impl Ledger {
@@ -211,13 +215,9 @@ impl Ledger {
     /// **Die einzige Buchungsfunktion**: überweist `amount` von `from` an
     /// `to`. Konto → Konto, Außenwelt → Konto (Zufluss) oder Konto →
     /// Außenwelt (Abfluss). Bei einem Fehler ändert sich nichts; ein Konto
-    /// ohne Überziehungsrecht wird nie negativ.
-    pub fn transfer(
-        &mut self,
-        from: &Party,
-        to: &Party,
-        amount: Money,
-    ) -> Result<(), BookingError> {
+    /// ohne Überziehungsrecht wird nie negativ. Nur für [`post`], das auch den Rückblick
+    /// des Spielers mitzählt.
+    fn transfer(&mut self, from: &Party, to: &Party, amount: Money) -> Result<(), BookingError> {
         if !amount.is_positive() {
             return Err(BookingError::NonPositiveAmount(amount));
         }
@@ -376,6 +376,9 @@ impl Ledger {
                 h.write_u64(sum.cents() as u64);
             }
         }
+        if let Some(recap) = &self.recap {
+            recap.hash_into(h);
+        }
     }
 }
 
@@ -500,6 +503,11 @@ pub fn post(
     purpose: BookingPurpose,
 ) -> Result<(), BookingError> {
     let result = ledger.transfer(&from, &to, amount);
+    if result.is_ok()
+        && let Some(recap) = &mut ledger.recap
+    {
+        recap.count(&from, &to, amount, &purpose);
+    }
     log.push(Booking {
         at,
         from,

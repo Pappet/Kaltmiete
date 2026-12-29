@@ -60,6 +60,10 @@ struct DetailText;
 #[derive(Component)]
 struct KeysText;
 
+/// Tasten zum Tagesrückblick neben der Überschrift, gefüllt von `recap_hud`.
+#[derive(Component)]
+pub struct RecapKeys;
+
 /// Ungelesene Nachrichten, letzte Zeile der Spalte oben links.
 #[derive(Component)]
 pub struct UnreadLine;
@@ -127,7 +131,15 @@ pub fn spawn(
         .with_children(|frame| {
             let mut title = text(TEXT_SIZE, Color::WHITE);
             title.0 = Text::new("Postfach");
-            frame.spawn(title);
+            let row = Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            };
+            frame.spawn(row).with_children(|row| {
+                row.spawn(title);
+                row.spawn((RecapKeys, text(LABEL_SIZE, BLOCKED), TextLayout::no_wrap()));
+            });
             for (section, lines) in [
                 (Section::Rent, RENT_LINES),
                 (Section::Defects, 1 + DEFECT_LINES),
@@ -192,7 +204,7 @@ fn color(tone: Tone) -> Color {
 }
 
 /// Füllt eine Zeile oder nimmt sie aus der Anzeige.
-fn show_line(
+pub fn show_line(
     line: Option<&Line>,
     (text, tint, node): (&mut Mut<Text>, &mut Mut<TextColor>, &mut Mut<Node>),
 ) {

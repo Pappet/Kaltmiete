@@ -39,6 +39,7 @@ use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
+use crate::recap;
 use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
@@ -138,7 +139,7 @@ impl Offer {
 pub struct Note {
     /// Leer, wenn keine steht.
     pub text: String,
-    left: f32,
+    pub left: f32,
 }
 
 impl Note {
@@ -187,7 +188,7 @@ impl Plugin for ActPlugin {
             .add_systems(
                 Update,
                 (
-                    (fade, answers)
+                    (fade.run_if(not(recap::reading)), answers)
                         .chain()
                         .after(BridgeSet::Tick)
                         .before(BridgeSet::Scene),
@@ -262,7 +263,7 @@ pub fn keys(
     }
 }
 
-/// Zeit der Meldung. In Aufnahmen ruht sie, sonst hinge das Bild an der Zahl der Frames.
+/// Zeit der Meldung, nicht hinter dem Tagesrückblick. In Aufnahmen ruht sie, sonst hinge das Bild an der Zahl der Frames.
 fn fade(time: Res<Time<Real>>, clock: Res<Clockwork>, mut note: ResMut<Note>) {
     if clock.held || note.text.is_empty() {
         return;

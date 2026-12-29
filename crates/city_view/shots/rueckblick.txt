@@ -1,0 +1,28 @@
+# Aufnahmeserie „Rückblick“ (#174, Notiz 0062): die Seite nach dem Schlafen, einmal nach einem Tag
+# mit Zahltag, Miete, Einkauf und Reparatur, einmal nach einem Tag, an dem nichts war.
+#
+# Mini-Viertel, Seed 1, Szenario daneben. Aufruf aus dem Workspace (Lavapipe, ohne Fenster),
+# in doppelter Dichte 2560 × 1440 Pixel; dauert einige Minuten:
+#   city_view --headless --scenario crates/city_view/shots/rueckblick.ron \
+#     --shots crates/city_view/shots/rueckblick.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist: In zehn Sekunden ist klar, was mit dem Geld war und was als Nächstes kommt.
+#
+# Die Reparatur hängt an der Meldung. Wer daran oder an den Zeiten etwas ändert, prüft im Log
+# („Post …“), dass sie vor dem Schlaf an Tag 8 kommt.
+
+spieler
+licht tag
+
+melden 6 20:01 a_flat_2_radiator
+wahl 7 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+wahl 8 09:30 2,0,15.4,120,-12 bakery_display_2 goods.take_breakfast
+wahl 8 09:31 2.7,0,16.3,-157,-20 bakery_counter_2 checkout.pay
+wahl 8 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+rueckblick 9 07:01 auf
+9 07:01:30  fp:12.7,0,-9.1,0,-35                alle  rueckblick_01_miete.png
+rueckblick 9 07:02 zu
+
+wahl 9 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
+rueckblick 10 07:01 auf
+10 07:01:30 fp:12.7,0,-9.1,0,-35                alle  rueckblick_02_ruhig.png

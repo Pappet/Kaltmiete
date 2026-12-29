@@ -66,6 +66,9 @@ mod player;
 mod post;
 mod post_hud;
 mod post_text;
+mod recap;
+mod recap_hud;
+mod recap_text;
 mod recorder;
 mod shots;
 #[cfg(test)]
@@ -336,6 +339,7 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         ActSpec::Post(false) => (None, Deed::ClosePost),
         ActSpec::Rest => (None, Deed::OpenRest),
         ActSpec::Till(typed) => (None, Deed::Till(typed.clone())),
+        ActSpec::Recap(open) => (None, Deed::Recap(*open)),
         ActSpec::Lapse(until) => {
             let goal = Some(LapseGoal { until: *until });
             (None, Deed::Send(Intent::SetLapse(goal)))
@@ -622,6 +626,7 @@ fn main() -> ExitCode {
     }
     let light = series.as_ref().and_then(|s| s.light);
     let plays = args.player != PlayerChoice::None;
+    let auto_recap = args.recap;
     app.insert_resource(daylight::LightMode::at_start(args.light, light))
         .insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
@@ -699,6 +704,11 @@ fn main() -> ExitCode {
     if plays {
         app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
             .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
+        app.add_plugins((
+            recap::RecapPlugin { auto: auto_recap },
+            recap_hud::RecapHudPlugin,
+        ))
+        .add_systems(Startup, recap_hud::spawn.after(hud::spawn));
         app.add_plugins(autopilot::AutopilotPlugin)
             .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
         app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))

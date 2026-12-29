@@ -1955,6 +1955,7 @@ pub(crate) fn abort_task(
     emit(world, id, task, TaskEventKind::Aborted(reason));
     // Grund für die Zähler des Auftrags, vor `drop_task` (Issue #54).
     crate::craft::note_abort(world, id, task, reason);
+    let ended = world.get::<crate::ActiveInteraction>(entity).cloned();
     cancel_interaction(world, id, entity);
     for c in task.compensations.iter().rev().filter(|c| !c.discharged) {
         // `ReturnGoods` (Issue #49): unbezahlte Ware zurück in die Auslage,
@@ -2001,6 +2002,10 @@ pub(crate) fn abort_task(
     drop_task(world, id, entity);
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         log.next_trigger = DecisionTrigger::TaskAborted;
+    }
+    // Beim Auszug kommen Kaution und „Wegzug“ noch, erst danach schließt der Rückblick.
+    if let Some(active) = ended.filter(|_| reason != AbortReason::MovedOut) {
+        crate::player::recap::interaction_ended(world, entity, &active, now);
     }
     schedule_wake(world, id, entity, now + 1);
 }
