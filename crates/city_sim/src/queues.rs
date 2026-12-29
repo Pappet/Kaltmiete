@@ -1035,7 +1035,7 @@ fn settle_place(world: &mut World, place: PlaceId, now: SimTime) {
 /// sind keine impliziten Kandidaten). Gebraucht wird es nicht mehr, sobald
 /// das letzte Mitglied die Schlange verlässt, und das markiert den Ort; ein
 /// eigener Auslöser ist deshalb nicht nötig.
-fn recall_unneeded_staff(world: &mut World, place: PlaceId) {
+pub(crate) fn recall_unneeded_staff(world: &mut World, place: PlaceId) {
     let unneeded = |agent: AgentId| -> Option<(AgentId, Entity, CurrentTask)> {
         let entity = *world.resource::<AgentIndex>().0.get(&agent)?;
         let task = world.get::<CurrentTask>(entity)?;

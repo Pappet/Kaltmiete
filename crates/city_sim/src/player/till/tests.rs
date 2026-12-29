@@ -310,6 +310,21 @@ fn wartet_ohne_frist() {
     }
     let patience = k.sim.world().resource::<crate::QueueRules>();
     assert!(longest > patience.partner_wait_ticks(), "{longest}");
+    // Auch kein Abbruch, nach dem er im selben Tick wieder dastünde.
+    let own: Vec<_> = k.aborted.iter().filter(|(id, _)| *id == k.id).collect();
+    assert!(own.is_empty(), "{own:?}");
+}
+
+/// Steht niemand mehr an, kehrt Personal um. Der Spieler bleibt.
+#[test]
+fn kein_rueckruf_bei_leerer_schlange() {
+    let mut k = kiosk();
+    k.take_over();
+    let task = k.sim.player_task();
+    assert!(task.is_some() && k.customer().is_none());
+    let place = k.sim.world().get::<Location>(k.player).unwrap().place;
+    crate::queues::recall_unneeded_staff(k.sim.world_mut(), place);
+    assert_eq!(k.sim.player_task(), task);
 }
 
 /// Füllarbeit an der Theke weicht ihm ohne Malus, eine laufende Bezahlung nicht.
