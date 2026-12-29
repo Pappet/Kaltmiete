@@ -19,7 +19,7 @@ use crate::reservations::ReservationKey;
 use crate::tasks::Binding;
 use crate::test_support::{give_role, place};
 use city_content::ContainerDef;
-use city_core::{HouseholdId, Intent, TimeScale, Vec3};
+use city_core::{HouseholdId, Intent, Money, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -204,6 +204,12 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
         critical: BTreeSet::from(["thirst".to_owned()]),
         task: None,
     });
+    // Ein abgeschlossener und ein laufender Rückblick, beide mit Buchungen.
+    let household = sim.player_household().unwrap();
+    let account = crate::economy::AccountId::Household(household);
+    crate::test_support::credit(sim, &account, Money(300));
+    crate::player::recap::close(sim.world_mut(), household, SimTime::at(1, 7, 0));
+    crate::test_support::debit(sim, &account, Money(200));
     // Ohne eigenen Tick, damit alles andere bleibt, wie es ist.
     sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
     crate::player::autopilot::engage(sim.world_mut());
@@ -2472,4 +2478,37 @@ fn contradictions_are_errors() {
         let claim = claims.0.get_mut(&searcher).unwrap();
         claim.items.push(ItemId(u32::MAX));
     });
+}
+
+/// Ein Stand von vor dem Rückblick beginnt ihn beim Laden, mit dem Kontostand und dem
+/// Postfach von da: Der nächste stimmt mit der Kasse überein. Ohne Spieler steht nichts
+/// davon im Stand.
+#[test]
+fn state_without_recap_begins_it_on_load() {
+    let (registry, mut sim) = mini();
+    assert!(sim.player_recap().is_none());
+    assert_eq!(replace_bytes(&bytes(&sim), b"\xa5recap", b"").1, 0);
+    let player = spawn_player(&registry, &mut sim);
+    let household = sim.player_household().unwrap();
+    let account = crate::economy::AccountId::Household(household);
+    assert!(sim.fail_object_for_test(object_id("mini", "a_flat_2_faucet")));
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    assert_eq!(sim.player_messages().len(), 1);
+    crate::test_support::debit(&mut sim, &account, Money(1_234));
+    let balance = sim.ledger().balance(&account).unwrap();
+    // Was ein Stand von vorher nicht hat.
+    sim.world_mut().resource_mut::<Ledger>().recap = None;
+    assert_eq!(replace_bytes(&bytes(&sim), b"\xa5recap", b"").1, 0);
+    let mut loaded = reload(&sim, &registry);
+    let open = &loaded.player_recap().unwrap().open;
+    assert_eq!((open.since, open.opening), (sim.now(), balance));
+    assert_eq!((open.first_message, open.change()), (1, Money::ZERO));
+    // Beim zweiten Laden bleibt er, wie er ist.
+    let later = SimTime::at(0, 2, 0);
+    loaded.run_until(later, true);
+    assert_eq!(
+        reload(&loaded, &registry).player_recap(),
+        loaded.player_recap()
+    );
+    assert_eq!(loaded.player(), Some(player));
 }

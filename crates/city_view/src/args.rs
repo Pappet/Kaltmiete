@@ -129,6 +129,8 @@ pub struct Args {
     /// Licht beim Start (`--licht`; Taste `T`). `None` = was die Serie verlangt,
     /// sonst Tageslicht.
     pub light: Option<LightMode>,
+    /// Tagesrückblick beim Aufwachen zeigen (sonst `--ohne-rueckblick`).
+    pub recap: bool,
     /// Bildrate messen (`--messen`).
     pub measure: Option<Measure>,
 }
@@ -282,6 +284,7 @@ impl Default for Args {
             record: None,
             x1: None,
             light: None,
+            recap: true,
             measure: None,
         }
     }
@@ -290,7 +293,7 @@ impl Default for Args {
 /// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
 pub const MAX_MIN_FRAMES: u32 = 10_000;
 
-pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--day TAG] \
+pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--ohne-rueckblick] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--dichte 1|2] [--msaa 1|4] \
@@ -380,6 +383,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 );
             }
             "--beobachter" => observer = true,
+            "--ohne-rueckblick" => out.recap = false,
             "--locks" => {
                 return Err(
                     "--locks gibt es nicht mehr: Mit Spieler sind die Sperren immer an".into(),
@@ -622,6 +626,20 @@ mod tests {
             assert_eq!(a.player, PlayerChoice::None);
             assert_eq!(a.start_time(), SimTime::at(1, 3, 30));
         }
+    }
+
+    /// Der Rückblick kommt von selbst, außer mit `--ohne-rueckblick`; sonst ändert das nichts.
+    #[test]
+    fn ohne_rueckblick() {
+        let (with, without) = (p(&[]).unwrap(), p(&["--ohne-rueckblick"]).unwrap());
+        assert!(with.recap && !without.recap);
+        assert_eq!(
+            without,
+            Args {
+                recap: false,
+                ..with
+            }
+        );
     }
 
     /// Ohne Optionen beginnt das Spiel; Zeitangaben ändern nur die Zeit.

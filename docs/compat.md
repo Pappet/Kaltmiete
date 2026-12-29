@@ -282,7 +282,8 @@ alles als gelesen. `ruhe` öffnet den Kasten zum Warten oder, mit einem Bett im 
 Schlafen; er steht bis zur nächsten Handlung. `warten` beginnt den Zeitraffer bis zum
 genannten Ziel oder mit `offen` ohne eines, im Schlaf stellt es den Wecker. Warum er
 endete, steht in Bildern bis anderthalb Minuten Spielzeit danach und im Log. Für beide
-muss das Postfach zu sein. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet
+muss das Postfach zu sein. `rueckblick Tag Uhrzeit auf|zu` öffnet und schließt den
+Tagesrückblick; von selbst kommt er in Bildern nicht. Lehnt die Simulation eine Wahl oder Meldung ab oder antwortet
 sie nicht, endet die Serie mit Exit-Code 3, der Zeile und dem Grund. Handlungen und
 `fp:`-Bilder brauchen mindestens eine Sekunde Abstand, und nach der letzten Handlung muss
 noch ein Bild kommen. `lod0` geht nicht zusammen mit `spieler`. Die Antwort auf `melden`
@@ -325,6 +326,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/zeitraffer.txt --dichte 2 --out bilder/
 ```
 
+Der Rückblick nach einem Tag mit Miete und nach einem ruhigen in zwei Bildern
+(`shots/rueckblick.txt`, mit eigenem Szenario):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/rueckblick.ron \
+  --shots crates/city_view/shots/rueckblick.txt --dichte 2 --out bilder/
+```
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -363,7 +373,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
-| P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel |
+| P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -453,6 +463,23 @@ Einzelheiten zum gewählten Eintrag.
 - Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die
   Nachricht den Betrag.
 - Nach der Räumung bleibt es lesbar, zu melden gibt es dann nichts mehr.
+
+**Rückblick** (nur im Spiel, zu Fuß, Notiz 0062): Wer nach mindestens vier Spielstunden Schlaf
+aufwacht, sieht eine Seite mit Kontostand, Einnahmen und Ausgaben seit dem letzten Rückblick,
+den Nachrichten aus dieser Zeit und der nächsten Miete.
+
+- Die Zeit steht. Nach 0,6 Sekunden schließt jede neu gedrückte Taste oder ein Klick und tut sonst
+  nichts; Umschalt, Alt, Super und Druck schließen nicht, auch nicht Alt+Tab. Einblendungen warten so lange.
+- Im Postfach (`P`) zeigt `B` den letzten noch einmal, `U` schaltet aus und an, ob er von selbst
+  kommt. `--ohne-rueckblick` beginnt mit ausgeschaltetem.
+- Im Autopilot und im Beobachter kommt er nicht von selbst. Nach einer Räumung kommt ein letzter,
+  zu Fuß auch aus dem Autopilot (vorläufig, Frage an Peter).
+- Der Kontostand gilt um die genannte Uhrzeit. Beim Nachlesen steht am Ausblick, von wann er ist.
+
+```bash
+# Kurz vor Zahltag und Miete einziehen, gleich ins Bett (E, E), nach vier Stunden F oder ausschlafen:
+cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron
+```
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern

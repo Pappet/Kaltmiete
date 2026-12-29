@@ -141,6 +141,7 @@ impl SimWorld {
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
         world.insert_resource(crate::player::LapseRules::from_registry(registry));
+        world.insert_resource(crate::player::RecapRules::from_registry(registry));
         world.insert_resource(Reservations::default());
         world.insert_resource(crate::goods::ItemClaims::default());
         world.insert_resource(Queues::default());
@@ -282,8 +283,15 @@ impl SimWorld {
                 .in_set(SimSet::Periodic),
         );
 
-        // Sieht zuletzt alles, was der Tick gebracht hat (Notiz 0059).
-        schedule.add_systems(crate::player::lapse::watch.in_set(SimSet::Events));
+        // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062).
+        schedule.add_systems(
+            (
+                crate::player::recap::close_due.run_if(crate::player::recap::is_due),
+                crate::player::lapse::watch,
+            )
+                .chain()
+                .in_set(SimSet::Events),
+        );
 
         let start_needs = registry
             .needs
@@ -1767,6 +1775,8 @@ pub(crate) fn close_household_account_in(world: &mut World, hh: HouseholdId, now
             BookingPurpose::MovingAway,
         );
     });
+    // Mit der letzten Buchung endet auch der letzte Rückblick des Spielers.
+    crate::player::recap::close(world, hh, now);
 }
 
 #[cfg(test)]

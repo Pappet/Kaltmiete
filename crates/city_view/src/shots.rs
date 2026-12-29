@@ -44,6 +44,8 @@
 //! melden 1 07:06 a_flat_2_radiator
 //! postfach 1 07:07 auf
 //! postfach 1 07:09 zu
+//! rueckblick 2 07:01 auf
+//! rueckblick 2 07:03 zu
 //! ruhe 1 07:10
 //! # warten Tag Uhrzeit Zieltag Zielzeit
 //! warten 1 07:11 1 09:00
@@ -62,6 +64,9 @@
 //! Spielzeit nach dem Ende den Grund. Die Serie rechnet über das Ende hinweg, jedes steht im
 //! Log. `ruhe` öffnet den Kasten dazu: „Weiterschlafen“ im Schlaf, „Schlafen“, wenn im Bild
 //! ein Bett gewählt ist, sonst „Warten“. Er steht bis zur nächsten Handlung.
+//!
+//! `rueckblick … auf` öffnet den Tagesrückblick (Notiz 0062), sobald es einen gibt; von selbst
+//! kommt er in Aufnahmen nicht. Er bleibt offen, bis `rueckblick … zu` kommt.
 //!
 //! Weil die Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen
 //! Tick vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen
@@ -105,7 +110,7 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `ruhe` oder `warten`.
+/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `rueckblick`, `ruhe` oder `warten`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -131,6 +136,8 @@ pub enum ActSpec {
     Post(bool),
     /// Öffnet den Kasten zum Warten und Schlafen.
     Rest,
+    /// Öffnet (`true`) oder schließt den Tagesrückblick.
+    Recap(bool),
     /// Beginnt den Zeitraffer, mit Ziel oder ohne.
     Lapse(Option<SimTime>),
 }
@@ -201,6 +208,10 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             Ok((parse_time(day, clock)?, ActSpec::Post(*way == "auf")))
         }
         ["postfach", ..] => Err("erwartet `postfach Tag Uhrzeit auf|zu`".into()),
+        ["rueckblick", day, clock, way @ ("auf" | "zu")] => {
+            Ok((parse_time(day, clock)?, ActSpec::Recap(*way == "auf")))
+        }
+        ["rueckblick", ..] => Err("erwartet `rueckblick Tag Uhrzeit auf|zu`".into()),
         ["ruhe", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Rest)),
         ["ruhe", ..] => Err("erwartet `ruhe Tag Uhrzeit`".into()),
         ["warten", day, clock, "offen"] => Ok((parse_time(day, clock)?, ActSpec::Lapse(None))),
@@ -294,7 +305,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
         }
         if matches!(
             cols[0],
-            "wahl" | "abbruch" | "melden" | "postfach" | "ruhe" | "warten"
+            "wahl" | "abbruch" | "melden" | "postfach" | "rueckblick" | "ruhe" | "warten"
         ) {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
@@ -499,6 +510,8 @@ postfach 1 07:04 zu
 spieler
 ruhe 1 22:59
 warten 1 23:00 2 07:00
+rueckblick 2 07:00:30 auf
+rueckblick 2 07:00:40 zu
 warten 2 07:01 offen
 2 07:05 uebersicht alle a.png
 ";
@@ -511,6 +524,8 @@ warten 2 07:01 offen
             [
                 (SimTime::at(0, 22, 59), ActSpec::Rest),
                 (SimTime::at(0, 23, 0), ActSpec::Lapse(Some(until))),
+                (until + 60, ActSpec::Recap(true)),
+                (until + 80, ActSpec::Recap(false)),
                 (SimTime::at(1, 7, 1), ActSpec::Lapse(None)),
             ]
         );
@@ -555,6 +570,14 @@ warten 2 07:01 offen
                 "spieler\npostfach 1 07:00 offen",
                 "Zeile 2: erwartet `postfach",
             ),
+            (
+                "rueckblick 1 07:00 auf",
+                "Zeile 1: `rueckblick` braucht vorher `spieler`",
+            ),
+            (
+                "spieler\nrueckblick 1 07:00",
+                "Zeile 2: erwartet `rueckblick",
+            ),
             ("ruhe 1 07:00", "Zeile 1: `ruhe` braucht vorher `spieler`"),
             (
                 "warten 1 07:00 offen",
@@ -598,7 +621,7 @@ warten 2 07:01 offen
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese vier haben einen Spieler. Die
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese fünf haben einen Spieler. Die
     /// Szenarien daneben sind gültig und beginnen mit ihm, eines mit einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
@@ -613,7 +636,16 @@ warten 2 07:01 offen
             }
         }
         players.sort();
-        assert_eq!(players, ["anzeige", "autopilot", "spieler", "zeitraffer"]);
+        assert_eq!(
+            players,
+            [
+                "anzeige",
+                "autopilot",
+                "rueckblick",
+                "spieler",
+                "zeitraffer"
+            ]
+        );
         for (name, broken) in [("anzeige", vec!["radiator"]), ("zeitraffer", vec![])] {
             let args = Args {
                 scenario: Some(dir.join(format!("{name}.ron"))),
