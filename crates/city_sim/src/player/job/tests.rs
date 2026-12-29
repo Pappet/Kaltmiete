@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ai::Location;
+use crate::business::{BusinessSchedule, Businesses};
 use crate::day_plan::BlockKind;
 use crate::economy::{BookingPurpose, Bookings, Ledger, Party};
 use crate::maintenance::{UnitIndex, units_with_reporter};
@@ -744,6 +745,39 @@ fn plan_im_autopilot() {
     assert!(!works(&b, DAY + 2));
     b.until(at(DAY + 2, 12, 0));
     assert!(!works(&b, DAY + 2) && !works(&b, DAY + 3));
+}
+
+/// Wer im Autopilot kurz vor Schichtende zur Theke losgeht und danach ankommt, bedient nicht
+/// mehr, sondern geht: Die Personalrechte gelten bei der Ankunft, nicht beim Aufbruch. Der
+/// Laden schließt hier eine Minute vor seiner Schicht, wie an Tagen, an denen kein Bäcker
+/// länger da ist; den Schluss selbst erlebt er also noch als Personal.
+#[test]
+fn ankunft_nach_schichtende() {
+    let mut b = baker(at(DAY, 5, 0), true);
+    b.send(Intent::SetAutopilot(true));
+    let left = at(DAY, 12, 58) + MINUTE / 2;
+    b.until(at(DAY, 12, 50));
+    let world = b.sim.world();
+    let back = world.resource::<PlaceIndex>().place_id("bakery_staff_room");
+    assert!(b.sim.park_agent_for_test(b.id, back.unwrap(), left));
+    let now = b.sim.now();
+    let mut businesses = b.sim.world_mut().resource_mut::<Businesses>();
+    let state = businesses.by_account.get_mut(&bakery()).unwrap();
+    let windows = &mut state.days.get_mut(&DAY).unwrap().windows;
+    let last = windows.values_mut().filter_map(|w| w.last_mut());
+    last.for_each(|w| w.window.closes = at(DAY, 12, 59));
+    let next = businesses.next_event_tick(now);
+    b.sim.world_mut().resource_mut::<BusinessSchedule>().next = next;
+    b.until(left);
+    for need in ["hunger", "thirst", "energy", "bladder", "hygiene"] {
+        assert!(b.sim.set_need_for_test(b.id, need, 95.0));
+    }
+    b.until(at(DAY, 13, 0) + 2);
+    let task = b.sim.world().get::<crate::CurrentTask>(b.entity).unwrap();
+    assert_eq!(task.task_id, "counter.serve");
+    assert!(task.is_travelling());
+    b.until(at(DAY, 13, 14));
+    assert!(!is_there(b.sim.world(), b.entity));
 }
 
 impl Baker {

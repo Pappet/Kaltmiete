@@ -1751,6 +1751,8 @@ fn start_at_target(
         let mode = crate::player::auto_mode(world, entity);
         return item_actions::start(world, entity, target, item, mode).map(JoinOutcome::Started);
     }
+    // Beim Spieler kann die Schicht unterwegs geendet haben (Notiz 0063).
+    let is_staff = task.is_staff && agent_is_staff_at(world, entity, task.place);
     // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
     start_or_join(
         world,
@@ -1761,7 +1763,7 @@ fn start_at_target(
         InteractionContext {
             from_queue,
             mode: crate::player::auto_mode(world, entity),
-            ..InteractionContext::npc(true, task.is_staff)
+            ..InteractionContext::npc(true, is_staff)
         },
     )
 }

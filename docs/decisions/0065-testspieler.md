@@ -130,6 +130,8 @@ und ohne Krankheit in der ersten Woche.
   vergleicht ohne offene Stelle.
 - `gelegenheitsjobs_8_tage` läuft jetzt auch mit Stelle. Den Fall ohne prüft `tests/gelegenheitsjobs.rs`
   weiter, mit einer Bäckerei ohne offene Stelle.
+- **Fehler der Aushilfe behoben:** Ging er kurz vor Schichtende zur Theke und kam danach an, bediente er im
+  geschlossenen Laden weiter, einmal bis 13:20. Personalrechte gelten jetzt auch bei der Ankunft.
 
 ### Beobachtungen
 
@@ -146,7 +148,7 @@ und ohne Krankheit in der ersten Woche.
 ### Geprüft durch Tests
 
 - `city_sim/src/player/job/tests.rs`: Bewerbung am ersten Vormittag, geschlossen, von Hand nie, Sperrfrist
-  auf den Tick, eigene Kündigung, Umschalten unterwegs und an der Theke, Bewohner nie, voller Lauf
+  auf den Tick, eigene Kündigung, Ankunft nach Schichtende, Umschalten unterwegs und an der Theke, Bewohner nie, voller Lauf
   gegen Ereignissprung.
 - `city_sim/src/save/tests.rs`: Speichern auf dem Weg zur Bewerbung und an der Theke.
 - `city_headless/src/player_report.rs`: jede Erwartung wird bei ihrem Fehler rot, jede Buchung steht im Report.
