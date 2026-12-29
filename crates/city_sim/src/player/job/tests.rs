@@ -5,12 +5,13 @@ use super::*;
 use crate::ai::Location;
 use crate::day_plan::BlockKind;
 use crate::economy::{BookingPurpose, Bookings, Ledger, Party};
+use crate::maintenance::{UnitIndex, units_with_reporter};
 use crate::objects::InteractionError::{NoSuchJob, NotHiring, RoomInaccessible};
 use crate::player::tests::{START, registry, stand_in};
 use crate::player::{HaltReason, Message};
 use crate::population::object_id;
 use crate::status::SickLeave;
-use city_content::{PlayerStartDef, Registry};
+use city_content::PlayerStartDef;
 use city_core::{Intent, LapseGoal, TimeScale};
 
 const COUNTER: &str = "bakery_counter_1";
@@ -24,7 +25,6 @@ const DAY: u64 = 8;
 
 struct Baker {
     sim: SimWorld,
-    registry: Registry,
     id: AgentId,
     entity: Entity,
 }
@@ -44,7 +44,6 @@ fn baker(at: SimTime, employed: bool) -> Baker {
     Baker {
         entity: sim.world().resource::<AgentIndex>().0[&id],
         sim,
-        registry,
         id,
     }
 }
@@ -394,7 +393,7 @@ fn drei_fehlschichten() {
     assert_eq!(b.messages(), [warning(1), warning(2)]);
     assert!(b.employed());
     b.until(at(DAY + 3, 14, 0));
-    let rehire_at = at(DAY + 10, 13, 0);
+    let rehire_at = at(DAY + 10, 0, 0);
     let dismissal = MessageKind::Dismissal {
         business: bakery(),
         rehire_at,
@@ -405,15 +404,18 @@ fn drei_fehlschichten() {
     let world = b.sim.world();
     assert!(world.get::<Role>(b.entity).is_none() && world.get::<DayPlans>(b.entity).is_none());
 
-    b.stand(at(DAY + 10, 12, 50), "bakery_shop");
+    // Am Tag vor Ende der Frist noch nicht, am nächsten gleich zur Öffnung.
+    b.stand(at(DAY + 9, 9, 0), "bakery_shop");
     b.sim.step();
     assert_eq!(b.blocked(APPLY), Some(Some(NotHiring { until: rehire_at })));
     b.choose(APPLY);
     b.sim.step();
     assert!(!b.employed());
     // Danach beginnt er wieder ohne Verwarnung.
-    b.until(at(DAY + 13, 9, 0));
+    b.until(at(DAY + 10, 7, 0));
+    b.sim.step();
     b.at_counter(APPLY);
+    assert!(b.sim.now() < at(DAY + 10, 8, 0), "{}", b.sim.now());
     assert!(b.employed());
     assert_eq!(b.record(), Record::default());
     b.assert_conserved();
@@ -438,6 +440,83 @@ fn kuendigen() {
     assert_eq!(b.record().owed, Money::ZERO);
     assert_eq!(b.messages().len(), 1);
     b.assert_conserved();
+}
+
+/// Kurz vor Schichtende kommen, kündigen und sich neu bewerben umgeht die Verwarnung nicht,
+/// und beim dritten Mal auch die Sperrfrist nicht.
+#[test]
+fn kuendigen_erspart_keine_verwarnung() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    for count in 1..=3 {
+        let day = DAY + u64::from(count) - 1;
+        b.stand(at(day, 12, 50), "bakery_shop");
+        b.sim.step();
+        b.at_counter(QUIT);
+        assert!(b.sim.now() < at(day, 13, 0) && !b.employed());
+        let business = bakery();
+        let last = b.messages().pop().unwrap();
+        if count == 3 {
+            let rehire_at = at(day + 7, 0, 0);
+            assert_eq!(
+                last,
+                MessageKind::Dismissal {
+                    business,
+                    rehire_at
+                }
+            );
+            let until = rehire_at;
+            assert_eq!(b.blocked(APPLY), Some(Some(NotHiring { until })));
+            assert_eq!(b.record().warnings, 0);
+            break;
+        }
+        let limit = 3;
+        assert_eq!(
+            last,
+            MessageKind::Warning {
+                business,
+                count,
+                limit
+            }
+        );
+        b.at_counter(APPLY);
+        assert!(b.employed());
+        assert_eq!(b.record().warnings, count);
+        stand_in(&mut b.sim, "sidewalk_d");
+    }
+    // Ohne vergangene Schicht gibt es keine Verwarnung, hier am Samstag.
+    let mut b = baker(at(12, 6, 0), true);
+    b.stand(at(12, 9, 0), "bakery_shop");
+    b.sim.step();
+    b.at_counter(QUIT);
+    assert_eq!((b.record().warnings, b.messages().len()), (0, 0));
+}
+
+/// Eine Verwarnung hält den Zeitraffer an, der Lohn nicht.
+#[test]
+fn zeitraffer_und_post_der_stelle() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.until(at(DAY, 12, 0));
+    let lapse = |b: &mut Baker, until: SimTime| {
+        b.send(Intent::SetLapse(Some(LapseGoal { until: None })));
+        b.send(Intent::SetAutopilot(true));
+        b.send(Intent::SetTimeScale(TimeScale::X20));
+        let _ = b.sim.run_until_halt(until, true);
+    };
+    lapse(&mut b, at(DAY, 14, 0));
+    let halt = b.sim.last_halt().cloned().unwrap();
+    let mailbox = b.sim.world().resource::<mailbox::Mailbox>();
+    let warning = |m: &&Message| matches!(m.kind, MessageKind::Warning { .. });
+    let id = mailbox.messages.iter().find(warning).unwrap().id;
+    assert_eq!(halt.reason, HaltReason::Message { id });
+    assert!(b.sim.now() <= at(DAY, 13, 0) + 1, "{}", b.sim.now());
+
+    b.until(at(14, 7, 30));
+    let end = at(14, 9, 0);
+    lapse(&mut b, end);
+    let wage = |m: &MessageKind| matches!(m, MessageKind::Wage { .. });
+    assert!(b.messages().iter().any(wage));
+    assert_eq!(b.sim.now(), end);
+    assert!(b.sim.last_halt().is_none_or(|h| h.at < at(14, 7, 30)));
 }
 
 /// Voller Lauf und Ereignissprung sind gleich, auch wenn er mitten in der Schicht geht und
@@ -467,6 +546,44 @@ fn sprung_wie_voller_lauf() {
     let (full, fast) = (run(false), run(true));
     assert_eq!(full, fast);
     assert_eq!(full.1.len(), 3, "{:?}", full.1);
+}
+
+/// Jedes Feld der Stelle steht im Hash.
+#[test]
+fn stelle_im_hash() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_shop");
+    b.until(at(DAY, 8, 0));
+    let job = b.sim.world().get::<Employment>(b.entity).unwrap().clone();
+    let mut hash = |change: &dyn Fn(&mut Employment)| {
+        let mut job = job.clone();
+        change(&mut job);
+        b.sim.world_mut().entity_mut(b.entity).insert(job);
+        b.sim.state_hash()
+    };
+    fn shift(job: &mut Employment) -> &mut Shift {
+        job.post.as_mut().unwrap().shift.as_mut().unwrap()
+    }
+    fn record(job: &mut Employment) -> &mut Record {
+        job.records.get_mut(&bakery()).unwrap()
+    }
+    let kiosk = || AccountId::business("mini", "kiosk");
+    let changes: [&dyn Fn(&mut Employment); 12] = [
+        &|_| {},
+        &|j| j.post = None,
+        &|j| j.post.as_mut().unwrap().business = kiosk(),
+        &|j| j.post.as_mut().unwrap().first_day += 1,
+        &|j| j.post.as_mut().unwrap().shift = None,
+        &|j| shift(j).start = shift(j).start + 1,
+        &|j| shift(j).end = shift(j).end + 1,
+        &|j| shift(j).since = None,
+        &|j| shift(j).worked += 1,
+        &|j| record(j).owed += Money(1),
+        &|j| record(j).warnings += 1,
+        &|j| record(j).rehire_at = Some(SimTime(1)),
+    ];
+    let hashes: std::collections::BTreeSet<u64> = changes.iter().map(|c| hash(c)).collect();
+    assert_eq!(hashes.len(), changes.len());
 }
 
 /// Der Ereignissprung rechnet Beginn und Ende jeder Schicht. Heute fallen beide ohnehin auf
@@ -532,23 +649,42 @@ fn kasse_bis_zum_schichtende() {
 /// Der Betrieb rechnet nicht mit ihm: weder beim Personal noch beim Melden.
 #[test]
 fn betrieb_rechnet_nicht_mit_ihm() {
-    let with = baker(at(DAY, 9, 0), true);
-    let without = baker(at(DAY, 9, 0), false);
+    let mut with = baker(at(DAY, 6, 0), true);
+    let mut without = baker(at(DAY, 6, 0), false);
     let staff = |b: &Baker| {
         format!(
             "{:?}",
             b.sim.world().resource::<crate::goods::BusinessStaff>()
         )
     };
-    assert_eq!(staff(&with), staff(&without));
     let duty = |b: &Baker| {
         format!(
             "{:?}",
             b.sim.world().resource::<crate::business::Businesses>()
         )
     };
-    assert_eq!(duty(&with), duty(&without));
-    let _ = &with.registry;
+    for time in [at(DAY, 9, 0), at(DAY + 1, 6, 30), at(DAY + 1, 14, 0)] {
+        with.until(time);
+        without.until(time);
+        assert_eq!(staff(&with), staff(&without), "{time}");
+        assert_eq!(duty(&with), duty(&without), "{time}");
+    }
+
+    // Ohne Bäcker meldet dort niemand Defekte, auch er in der Schicht nicht.
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.until(at(DAY, 9, 0));
+    assert!(b.is_staff());
+    let world = b.sim.world_mut();
+    let shop = world.resource::<PlaceIndex>().place_id("bakery_shop");
+    let unit = world.resource::<UnitIndex>().unit_of(shop.unwrap());
+    let unit = unit.unwrap();
+    assert!(units_with_reporter(world).contains(&unit));
+    let others = world.resource::<AgentIndex>().0.values().copied();
+    let others: Vec<Entity> = others.filter(|&e| e != b.entity).collect();
+    for entity in others {
+        world.entity_mut(entity).remove::<Role>();
+    }
+    assert!(!units_with_reporter(world).contains(&unit));
 }
 
 /// Der Zeitraffer hält eine Stunde vor der Schicht und, wenn er danach weiterläuft, zu

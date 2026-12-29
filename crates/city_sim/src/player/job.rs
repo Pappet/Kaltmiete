@@ -9,7 +9,7 @@
 //! ([`staff_role`]), denn er hat keinen Schlüssel. Und der Betrieb verlässt sich nicht auf
 //! ihn: In `BusinessStaff` steht er nicht, mit ihm und ohne ihn gelten dieselben Zeiten.
 //!
-//! Ohne [`Employment`] passiert hier nichts, und kein Hash ändert sich.
+//! Solange er nie eine Stelle hatte, fehlt [`Employment`], und kein Hash ändert sich.
 
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents};
 use super::lapse::LapseRules;
@@ -116,8 +116,8 @@ pub(crate) fn has_post(world: &World, entity: Entity) -> bool {
     post(world, entity).is_some()
 }
 
-/// Seine Schicht am Spieltag `day`, von Beginn bis Ende. Die eine Quelle dafür: Rechte,
-/// Lohn und Zeitraffer fragen hier. An einem Krankheitstag hat er keine.
+/// Seine Schicht am Spieltag `day`, von Beginn bis Ende; an einem Krankheitstag keine. Rechte
+/// und Lohn fragen hier. Autopilot und Zeitraffer lesen den Tagesplan aus derselben Rolle.
 fn shift_on(world: &World, entity: Entity, day: u64) -> Option<(SimTime, SimTime)> {
     let first_day = post(world, entity)?.first_day;
     let (_, role) = agent_role(world, entity)?;
@@ -283,7 +283,10 @@ pub(crate) fn apply_effects(
             }
         }
         Step::Quit => {
-            settle(world, entity, now);
+            // Kündigen erspart die Verwarnung nicht, sonst bewürbe er sich gleich neu.
+            if let Some((shift, _)) = settle(world, entity, now) {
+                absence(world, entity, shift, now);
+            }
             dismiss(world, id, entity);
             answer(world, entity, PlayerEventKind::Quit);
         }
@@ -492,40 +495,52 @@ fn close(world: &mut World, id: AgentId, entity: Entity) {
     };
     let worked = shift.worked;
     answer(world, entity, PlayerEventKind::ShiftEnded { worked, pay });
+    let offered = post(world, entity).is_some_and(|p| opening_of(world, &p.business).is_some());
+    // Der Betrieb hat die Stelle vielleicht nicht mehr, etwa nach neuem Content.
+    if !offered || absence(world, entity, shift, end) {
+        dismiss(world, id, entity);
+    }
+}
+
+/// War er von der abgerechneten Schicht bis `until` zu wenig da, ist das eine Fehlschicht:
+/// Verwarnung, und mit der letzten eine Sperrfrist. `true`: Der Betrieb kündigt ihm.
+fn absence(world: &mut World, entity: Entity, shift: Shift, until: SimTime) -> bool {
     let Some(business) = post(world, entity).map(|p| p.business.clone()) else {
-        return;
+        return false;
     };
     let Some(opening) = opening_of(world, &business).cloned() else {
-        // Der Betrieb hat die Stelle nicht mehr, etwa nach neuem Content.
-        return dismiss(world, id, entity);
+        return false;
     };
-    let length = shift.end.ticks() - shift.start.ticks();
-    let enough = worked * 100 >= length * u64::from(opening.min_presence_percent);
+    let passed = until.ticks() - shift.start.ticks();
+    let enough = shift.worked * 100 >= passed * u64::from(opening.min_presence_percent);
     if enough || on_sick_leave(world, entity, shift.start.day()) {
-        return;
+        return false;
     }
+    let now = world.resource::<Clock>().now;
     let Some(mut job) = world.get_mut::<Employment>(entity) else {
-        return;
+        return false;
     };
     let record = job.records.entry(business.clone()).or_default();
     record.warnings += 1;
-    let kind = if record.warnings < opening.warnings {
+    let lost = record.warnings >= opening.warnings;
+    let kind = if !lost {
         MessageKind::Warning {
             business,
             count: record.warnings,
             limit: opening.warnings,
         }
     } else {
-        let rehire_at = now + u64::from(opening.rehire_days) * SimTime::TICKS_PER_DAY;
+        // Ganze Tage: Zur Uhrzeit der Kündigung schließt der Laden schon.
+        let rehire_at = SimTime::at(now.day() + u64::from(opening.rehire_days), 0, 0);
         record.warnings = 0;
         record.rehire_at = Some(rehire_at);
-        dismiss(world, id, entity);
         MessageKind::Dismissal {
             business,
             rehire_at,
         }
     };
     mailbox::deliver(world, now, kind);
+    lost
 }
 
 fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {

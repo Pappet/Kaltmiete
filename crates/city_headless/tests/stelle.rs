@@ -173,6 +173,7 @@ fn acht_wochen_lohn() {
             .map(|b| b.amount)
             .sum();
         println!("Woche {week}: Lohn {wage}, Konto {balance}");
+        assert_eq!(wage, Money(26_500), "Woche {week}");
         assert!(balance > Money::ZERO, "Woche {week}");
     }
     let end = sim.ledger().balance(&account).unwrap();
