@@ -15,6 +15,7 @@ use city_sim::object_id;
 use city_sim::objects::ActiveInteraction;
 use city_sim::player::MessageKind;
 use city_sim::scheduler::AgentIndex;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +46,10 @@ fn scenario(seed: u64, case: Case) -> (RunConfig, Registry) {
     }
     // Ohne seine Arbeit gilt für die Bäcker dasselbe wie sonst.
     if case != Case::Helping {
-        let attendance = Expectation::ShiftAttendance { min_share: 0.9 };
+        let attendance = Expectation::ShiftAttendance {
+            min_share: 0.9,
+            roles: BTreeMap::new(),
+        };
         scenario.expectations.push(attendance);
     }
     scenario.apply(&mut registry).unwrap();

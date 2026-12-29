@@ -14,9 +14,9 @@ Scenario(
         "a_flat_2_radiator": (broken: Some(true)),
     },
     expectations: [
-        // Wie `spieler_8_tage`, ohne `ShiftAttendance`: Mit ihm als Aushilfe hat ein Bäcker
-        // weniger zu tun, siehe `aushilfe_8_tage`.
+        // Wie `spieler_8_tage`; warum die Bäcker weniger müssen, steht in `aushilfe_8_tage`.
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
         OpeningTime(max_delay_minutes: 5),
         MoneyConservation,

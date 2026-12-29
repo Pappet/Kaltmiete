@@ -35,7 +35,10 @@ fn scenario(seed: u64) -> (RunConfig, Registry) {
     for business in registry.businesses.values_mut() {
         business.openings.clear();
     }
-    let attendance = Expectation::ShiftAttendance { min_share: 0.9 };
+    let attendance = Expectation::ShiftAttendance {
+        min_share: 0.9,
+        roles: BTreeMap::new(),
+    };
     scenario.expectations.push(attendance);
     scenario.apply(&mut registry).unwrap();
     (RunConfig::from_scenario(&scenario), registry)

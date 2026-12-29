@@ -285,8 +285,13 @@ pub enum Expectation {
     },
     /// Jeder Erwerbstätige ist an Arbeitstagen mindestens `min_share` seiner
     /// Schichtzeit mit Pflichtaufgaben beschäftigt (Weg dorthin eingeschlossen).
-    /// Krankgemeldete Schichten zählen nicht.
-    ShiftAttendance { min_share: f32 },
+    /// Krankgemeldete Schichten zählen nicht. `roles` senkt den Anteil für einzelne Rollen,
+    /// etwa für die Kollegen einer Aushilfe (Notiz 0065).
+    ShiftAttendance {
+        min_share: f32,
+        #[serde(default)]
+        roles: BTreeMap<String, f32>,
+    },
     /// Kein Bedürfnis aus `needs` liegt länger als `max_minutes` am Stück
     /// unter `below`.
     CriticalNeeds {
@@ -383,11 +388,12 @@ pub enum Expectation {
         #[serde(default)]
         max: Option<i64>,
     },
-    /// Der Spieler überlebt (Issue #167): Keines seiner `needs` steht länger als
-    /// `max_minutes` am Stück bei 0, und an jedem Tagesende hat er seine Wohnung. Wie die
+    /// Der Spieler überlebt (Issue #167): Keines seiner `needs` liegt länger als
+    /// `max_minutes` am Stück unter `below`, wie [`Expectation::CriticalNeeds`], und an jedem Tagesende hat er seine Wohnung. Wie die
     /// beiden nächsten gilt sie nur für ihn und braucht einen Spieler im Szenario.
     PlayerSurvives {
         needs: Vec<String>,
+        below: f32,
         max_minutes: u32,
     },
     /// Der Spieler zahlt jede Miete voll am Tag der Fälligkeit und hat an keinem Tagesende
@@ -449,14 +455,35 @@ impl Expectation {
         }
     }
 
+    /// Eine Ausnahme der Schichtzeit nennt eine Rolle, die es gibt, und senkt den Anteil.
+    fn check_attendance_roles(&self, registry: &Registry) -> Result<(), ContentError> {
+        let Expectation::ShiftAttendance { min_share, roles } = self else {
+            return Ok(());
+        };
+        for (role, share) in roles {
+            let known = registry.roles.contains_key(role);
+            if !known || !(0.0..*min_share).contains(share) {
+                return Err(ContentError::Invalid {
+                    id: self.rule().into(),
+                    reason: format!(
+                        "Ausnahme `{role}`: {share} (Rolle bekannt? Anteil ab 0 und unter {min_share}?)"
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Erwartungen an den Spieler brauchen einen, und eine Regel, die nichts prüft, ist ein
     /// Schreibfehler.
     fn check_player(&self, registry: &Registry, player: bool) -> Result<(), ContentError> {
         let reason = match self {
-            Expectation::PlayerSurvives { needs, .. } => {
+            Expectation::PlayerSurvives { needs, below, .. } => {
                 let unknown = needs.iter().find(|n| !registry.needs.contains_key(*n));
                 match unknown {
                     Some(need) => Some(format!("unbekanntes Bedürfnis `{need}`")),
+                    // Unter 0 liegt nie ein Bedürfnis.
+                    None if !(*below > 0.0) => Some("`below` ist nicht über 0".into()),
                     None => needs.is_empty().then(|| "ohne Bedürfnis".into()),
                 }
             }
@@ -528,6 +555,7 @@ impl ScenarioDef {
         for expectation in &self.expectations {
             expectation
                 .check_band()
+                .and_then(|()| expectation.check_attendance_roles(registry))
                 .and_then(|()| expectation.check_player(registry, self.player.is_some()))
                 .map_err(|e| self.invalid_in_scenario(e))?;
         }
@@ -1392,11 +1420,29 @@ mod tests {
         assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
     }
 
+    /// `ShiftAttendance` liest sich mit und ohne Ausnahmen. Eine unbekannte Rolle und eine
+    /// Ausnahme, die nichts senkt, lehnt das Laden ab.
+    #[test]
+    fn attendance_roles() {
+        let apply = |text: &str| {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            scenario.expectations = vec![ron::from_str(text).unwrap()];
+            let result = scenario.apply(&mut content());
+            result.map_err(|e| e.to_string())
+        };
+        apply("ShiftAttendance(min_share: 0.9)").unwrap();
+        apply("ShiftAttendance(min_share: 0.9, roles: {\"baker\": 0.5})").unwrap();
+        for role in ["\"backer\": 0.5", "\"baker\": 0.9", "\"baker\": -0.1"] {
+            let text = format!("ShiftAttendance(min_share: 0.9, roles: {{{role}}})");
+            assert!(apply(&text).unwrap_err().contains("Ausnahme"), "{role}");
+        }
+    }
+
     /// Die Erwartungen an den Spieler lesen sich aus RON und brauchen ihn im Szenario
     /// (Issue #167). Was nichts prüfte, lehnt das Laden ab.
     #[test]
     fn player_expectations() {
-        let text = "[PlayerSurvives(needs: [\"hunger\"], max_minutes: 60), \
+        let text = "[PlayerSurvives(needs: [\"hunger\"], below: 10.0, max_minutes: 60), \
                     PlayerRentOnTime(min_payments: 2), \
                     PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100)]";
         let all: Vec<Expectation> = ron::from_str(text).unwrap();
@@ -1420,10 +1466,17 @@ mod tests {
         }
         for (text, expected) in [
             (
-                "PlayerSurvives(needs: [], max_minutes: 60)",
+                "PlayerSurvives(needs: [], below: 10.0, max_minutes: 60)",
                 "ohne Bedürfnis",
             ),
-            ("PlayerSurvives(needs: [\"mut\"], max_minutes: 60)", "`mut`"),
+            (
+                "PlayerSurvives(needs: [\"mut\"], below: 10.0, max_minutes: 60)",
+                "`mut`",
+            ),
+            (
+                "PlayerSurvives(needs: [\"hunger\"], below: 0.0, max_minutes: 60)",
+                "`below`",
+            ),
             ("PlayerRentOnTime(min_payments: 0)", "`min_payments`"),
             (
                 "PlayerLivesOnWork(min_wage: 0, max_bottle_deposit: 0)",

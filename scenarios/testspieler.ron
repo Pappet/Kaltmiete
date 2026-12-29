@@ -17,16 +17,17 @@ Scenario(
         autopilot: true,
     )),
     expectations: [
-        // Für die Bewohner wie `aushilfe_8_tage`, dort steht auch, warum `ShiftAttendance` fehlt.
+        // Für die Bewohner wie `aushilfe_8_tage`, dort steht auch, warum die Bäcker weniger müssen.
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
         OpeningTime(max_delay_minutes: 5),
         MoneyConservation,
         ItemConservation,
         ClosingTime(max_minutes_after_close: 15),
-        // Für den Spieler (Notiz 0065). An den zwei Zahltagen kommt Lohn für neun Schichten zu
+        // Für den Spieler (Notiz 0065). Unter 10 ist er höchstens 40 Minuten am Stück. An den zwei Zahltagen kommt Lohn für neun Schichten zu
         // je 53 €; eine darf fehlen.
-        PlayerSurvives(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], max_minutes: 120),
+        PlayerSurvives(needs: ["hunger", "thirst", "energy", "bladder", "hygiene", "comfort"], below: 10.0, max_minutes: 60),
         PlayerRentOnTime(min_payments: 2),
         PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 200),
     ],

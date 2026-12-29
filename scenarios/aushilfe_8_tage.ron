@@ -11,10 +11,12 @@ Scenario(
     days: 8,
     player: Some((autopilot: true, job: Some("bakery"))),
     expectations: [
-        // Wie `autopilot_8_tage`, ohne `ShiftAttendance`: Mit ihm sind morgens drei Leute für
-        // zwei Theken und einen Ofen da. Sind die Auslagen voll, wartet ein Bäcker in der
-        // Backstube auf die nächste Kundschaft.
+        // Wie `spieler_8_tage`, nur für die Bäcker weniger Schichtzeit: Mit ihm sind morgens drei
+        // Leute für zwei Theken und einen Ofen da. Sind die Auslagen voll, wartet ein Bäcker in
+        // der Backstube auf die nächste Kundschaft. Gemessen sind an einem Tag bis hinab zu
+        // 21 % (Notiz 0065); alle anderen Rollen prüft die Regel voll.
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
         OpeningTime(max_delay_minutes: 5),
         MoneyConservation,

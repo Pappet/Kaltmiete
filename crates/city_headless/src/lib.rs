@@ -180,8 +180,8 @@ pub struct DayMetrics {
     /// Flaschensammler (Issue #79); ohne Sammler fehlt der Schlüssel.
     #[serde(skip_serializing_if = "CollectorMetrics::is_empty")]
     pub collectors: CollectorMetrics,
-    /// Der Spieler: Postfach (Issue #165), Geld, Schichten und Bedürfnisse (#167); ohne Spieler im Szenario fehlt der
-    /// Schlüssel.
+    /// Der Spieler: Postfach (Issue #165), Geld, Schichten und Bedürfnisse (#167); ohne
+    /// Spieler im Szenario fehlt der Schlüssel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub player: Option<PlayerMetrics>,
 }
@@ -1795,7 +1795,7 @@ pub(crate) fn run_with_hook(
                     }
                 }
             }
-            Expectation::ShiftAttendance { min_share } => {
+            Expectation::ShiftAttendance { min_share, roles } => {
                 let place_of = |object: ObjectId| place_of_object(&sim, object);
                 check_attendance(
                     config,
@@ -1805,6 +1805,7 @@ pub(crate) fn run_with_hook(
                     &departures(sim.contracts()),
                     &tasks,
                     *min_share,
+                    roles,
                     &label,
                     &place_of,
                     &mut violations,
@@ -3097,6 +3098,7 @@ fn departures(contracts: &Contracts) -> BTreeMap<HouseholdId, SimTime> {
 /// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht. Tage mit
 /// Krankmeldung (`sick`) zählen nicht mit. Nach dem Abgang des Haushalts
 /// (`departures`) gibt es keine Schicht mehr, eine laufende zählt bis dahin.
+/// Verlangt ist `min_share`, für die Rollen in `role_shares` deren Wert.
 #[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
@@ -3106,14 +3108,19 @@ fn check_attendance(
     departures: &BTreeMap<HouseholdId, SimTime>,
     tasks: &[Task],
     min_share: f32,
+    role_shares: &BTreeMap<String, f32>,
     label: &dyn Fn(AgentId) -> String,
     place_of: &dyn Fn(ObjectId) -> Option<PlaceId>,
     violations: &mut Vec<Violation>,
 ) {
     for (&id, resident) in residents {
-        let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
+        let Some(role) = &resident.role else {
             continue;
         };
+        let Some(def) = registry.roles.get(role) else {
+            continue;
+        };
+        let min_share = role_shares.get(role).copied().unwrap_or(min_share);
         if !def.fixed_hours {
             continue; // niemand wartet auf ihn (Issue #79)
         }

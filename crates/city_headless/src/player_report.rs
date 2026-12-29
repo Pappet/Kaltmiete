@@ -73,7 +73,8 @@ impl PlayerMetrics {
 /// Was die drei Erwartungen an den Spieler verlangen.
 #[derive(Default)]
 struct Rules {
-    survives: Vec<(Vec<String>, u64)>,
+    /// Bedürfnisse, Schwelle und Frist in Minuten.
+    survives: Vec<(Vec<String>, f32, u64)>,
     min_payments: Option<u32>,
     work: Option<(Money, Money)>,
 }
@@ -90,7 +91,7 @@ pub(crate) struct PlayerLog<'a> {
     period: Option<RecapPeriod>,
     /// Die laufende Schicht und die Ticks darin bei der letzten Messung.
     shift: Option<(SimTime, u64)>,
-    /// Minuten am Stück bei 0 je Regel und Bedürfnis.
+    /// Minuten am Stück unter der Schwelle je Regel und Bedürfnis.
     streaks: BTreeMap<(usize, String), u64>,
     food_bank: u64,
     rent: ContractStats,
@@ -105,10 +106,13 @@ impl<'a> PlayerLog<'a> {
         let mut rules = Rules::default();
         for expectation in expectations {
             match expectation {
-                Expectation::PlayerSurvives { needs, max_minutes } => {
-                    rules
-                        .survives
-                        .push((needs.clone(), u64::from(*max_minutes)));
+                Expectation::PlayerSurvives {
+                    needs,
+                    below,
+                    max_minutes,
+                } => {
+                    let max = u64::from(*max_minutes);
+                    rules.survives.push((needs.clone(), *below, max));
                 }
                 Expectation::PlayerRentOnTime { min_payments } => {
                     let least = rules.min_payments.unwrap_or(0);
@@ -158,17 +162,17 @@ impl<'a> PlayerLog<'a> {
                 *hours += minutes as f64 / 60.0;
             }
         }
-        for (rule, (watched, max)) in self.rules.survives.iter().enumerate() {
+        for (rule, (watched, below, max)) in self.rules.survives.iter().enumerate() {
             for need in watched {
                 let streak = self.streaks.entry((rule, need.clone())).or_default();
-                if needs.values.get(need).is_none_or(|&value| value > 0.0) {
+                if needs.values.get(need).is_none_or(|value| value >= below) {
                     *streak = 0;
                     continue;
                 }
                 *streak += minutes;
                 // Genau einmal je Strähne melden.
                 if *streak > *max && *streak - minutes <= *max {
-                    let message = format!("{need} seit mehr als {max} min bei 0");
+                    let message = format!("{need} seit mehr als {max} min unter {below}");
                     found.push(violation(sim.now(), SURVIVES, message));
                 }
             }
@@ -319,6 +323,7 @@ impl<'a> PlayerLog<'a> {
 
 const SURVIVES: &Expectation = &Expectation::PlayerSurvives {
     needs: Vec::new(),
+    below: 0.0,
     max_minutes: 0,
 };
 const RENT: &Expectation = &Expectation::PlayerRentOnTime { min_payments: 0 };
@@ -459,20 +464,25 @@ mod tests {
 
     fn survives(max_minutes: u32) -> Vec<Expectation> {
         let needs = vec!["hunger".into(), "thirst".into()];
-        vec![Expectation::PlayerSurvives { needs, max_minutes }]
+        let below = 10.0;
+        vec![Expectation::PlayerSurvives {
+            needs,
+            below,
+            max_minutes,
+        }]
     }
 
-    /// Genau so lange wie erlaubt bei 0 ist in Ordnung, eine Messung (10 min) länger nicht. Gemeldet
-    /// wird jede Strähne einmal.
+    /// Genau so lange wie erlaubt unter der Schwelle ist in Ordnung, eine Messung (10 min)
+    /// länger nicht. Gemeldet wird jede Strähne einmal, und nach einer Pause zählt es neu.
     #[test]
-    fn bei_null_bis_zur_frist() {
+    fn unter_der_schwelle_bis_zur_frist() {
         for (minutes, expected) in [(60, 0), (70, 1), (600, 1)] {
             let (from, to) = (SimTime::at(0, 6, 0), SimTime::at(0, 6, 0) + minutes * 120);
             let hold = |sim: &mut SimWorld| {
                 let id = sim.player().unwrap();
-                // Ein Bedürfnis fällt von allein auf 0: Außerhalb wird es gefüllt.
+                // Ein Bedürfnis fällt von allein: Außerhalb wird es gefüllt.
                 let value = if sim.now() > from && sim.now() <= to {
-                    0.0
+                    9.5
                 } else {
                     90.0
                 };
@@ -480,9 +490,9 @@ mod tests {
                 assert!(sim.set_need_for_test(id, "thirst", 90.0));
             };
             let report = lived(1, PlayerStartDef::default(), survives(60), content(), hold);
-            let want = vec![(1, "hunger seit mehr als 60 min bei 0"); expected];
+            let want = vec![(1, "hunger seit mehr als 60 min unter 10"); expected];
             assert_eq!(found(&report), want, "{minutes} min");
-            // Bei 0 ist es auch kritisch.
+            // Darunter ist es auch kritisch.
             let hours = &report.days[0].player.as_ref().unwrap().critical_hours;
             assert!((hours["hunger"] - minutes as f64 / 60.0).abs() < 1e-9);
         }

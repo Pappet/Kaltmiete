@@ -133,8 +133,8 @@ Konto und Laufkundschaft der Bäckerei.
 - Vorlagen: `schichtbeginn` hat jetzt eine Stelle, neu ist `bewerbung`. Startwert `job` im Szenario.
 - Szenario `aushilfe_8_tage` für CI.
 - **Mit Aushilfe hat ein Bäcker weniger zu tun:** Es sind drei Leute für zwei Theken und einen Ofen.
-  Sind die Auslagen voll, wartet einer in der Backstube. `ShiftAttendance` (90 % beschäftigt) gilt
-  mit ihr deshalb nicht; auf Seed 1 waren es an einem Tag nur 52 %, gemessen, bevor die Theke
+  Sind die Auslagen voll, wartet einer in der Backstube. `ShiftAttendance` (90 % beschäftigt)
+  verlangt mit ihr von den Bäckern deshalb nur 20 % (Notiz 0065); auf Seed 1 waren es an einem Tag nur 52 %, gemessen, bevor die Theke
   freigehalten wurde.
 - Merkposten für Teil B von #169 (Bonus) und #170 (Vertretung): Beide setzen an `Record.owed` an.
 
@@ -144,7 +144,7 @@ Acht Tage, Seeds 1 / 2 / 3 (2026-12-29):
 
 | Lage | Kunden an den Theken | davon bei ihm | gebackene Stück | Lohn |
 | --- | --- | --- | --- | --- |
-| Stelle frei | 75 / 76 / 81 | 0 | 343 / 346 / 351 | – |
+| keine Stelle | 75 / 76 / 81 | 0 | 343 / 346 / 351 | – |
 | Aushilfe im Autopilot | 81 / 74 / 73 | 59 / 53 / 53 | 351 / 344 / 343 | je 265 € |
 | hat die Stelle, kommt nie | 85 / 76 / 75 | 0 | 355 / 346 / 345 | –, nach drei Schichten gekündigt |
 
@@ -158,7 +158,7 @@ Acht Wochen mit Aushilfe, Seed 1: 265 € Lohn jede Woche, das Konto der Bäcker
   Schichtende, Zeitraffer, Plan im Autopilot, Termine des Ereignissprungs, voller Lauf gegen Ereignissprung.
 - `city_sim/src/save/tests.rs`: Speichern im Vorlauf, in der Schicht, nach einer Fehlschicht und in der
   Sperrfrist; alte Stände.
-- `city_headless/tests/stelle.rs` (Release): freie Stelle, Aushilfe im Autopilot, Aushilfe fehlt; je
+- `city_headless/tests/stelle.rs` (Release): keine Stelle, Aushilfe im Autopilot, Aushilfe fehlt; je
   acht Tage auf Seeds 1–3 mit Öffnungszeit, Geld- und Warenerhaltung; acht Wochen Lohn.
 - `city_view`: Angebot an der Theke, bewerben und kündigen nur mit `Q`, „geschlossen“ vor der Öffnung, Meldungen, Post und Zeile im Rückblick.
 

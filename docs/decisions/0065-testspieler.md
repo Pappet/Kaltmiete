@@ -1,6 +1,6 @@
 # 0065 – Testspieler: Arbeitssuche im Autopilot und Erwartungen an den Spieler
 
-- **Status:** vorgeschlagen, acht Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-29
 - **Phase:** 4 (M4, Aufgabe 4.5 Teil B, Issue #167)
 - **Ergänzt:** 0058 (Autopilot), 0063 (Stelle als Aushilfe)
@@ -25,8 +25,9 @@ Stelle. Die Erwartungen der Szenarien galten nur für Bewohner.
   auch nie von selbst. Er wiegt wie eine dringende Haushaltsaufgabe: Hunger und Schlaf gehen vor.
 - **Sperrfrist:** Nach einer Kündigung durch den Betrieb bewirbt er sich, sobald sie um ist.
 - **Eigene Kündigung:** Dort bewirbt sich der Autopilot nicht mehr. Nimmt der Spieler die Stelle von
-  Hand wieder an, gilt danach alles wie vorher. Das braucht keinen neuen Zustand: Ein Eintrag beim
-  Betrieb ohne Sperrfrist und ohne Stelle entsteht nur, wenn er selbst gekündigt hat.
+  Hand wieder an, gilt danach alles wie vorher. Das braucht keinen neuen Zustand: Er
+  erkennt es am Eintrag beim Betrieb ohne Stelle und ohne Sperrfrist. Der entsteht sonst nur, wenn neuer
+  Content die Stelle streicht, während er sie hat. Kommt sie später wieder, sucht er dort auch nicht mehr.
 - `job.apply` hat dafür zusätzlich den Modus `Npc`, `job.quit` nicht: Der Autopilot kündigt nie. Die
   Ladeprüfung verlangt beides genau so. Bewohner bekommen `job.seek` nie als Kandidaten, und eine
   Bewerbung gäbe ihnen nichts.
@@ -37,12 +38,21 @@ Drei neue Erwartungen. Sie gelten nur für ihn; ohne Spieler im Szenario lehnt d
 
 | Erwartung | Verletzt, wenn |
 | --- | --- |
-| `PlayerSurvives(needs, max_minutes)` | eines der Bedürfnisse länger am Stück bei 0 steht oder er an einem Tagesende keine Wohnung hat |
+| `PlayerSurvives(needs, below, max_minutes)` | eines der Bedürfnisse länger am Stück unter der Schwelle liegt oder er an einem Tagesende keine Wohnung hat |
 | `PlayerRentOnTime(min_payments)` | eine Miete nicht voll am Tag der Fälligkeit kommt, er am Tagesende einen Rückstand hat oder weniger Mieten fällig waren |
 | `PlayerLivesOnWork(min_wage, max_bottle_deposit)` | er etwas anderes als Lohn einnimmt, von der Tafel holt oder zu wenig Lohn bekommt |
 
 Pfand ist bis zu einer Grenze erlaubt: Er hat es beim Kauf seiner Getränke bezahlt und bekommt es
 zurück. Gemessen sind 0 bis 1,00 € in 15 Tagen (Seeds 1–12), erlaubt sind 2 €.
+
+`testspieler.ron` verlangt höchstens 60 Minuten am Stück unter 10, für Hunger, Durst, Energie, Blase,
+Hygiene und Komfort. Gemessen auf den Seeds 1–12: Hygiene 40 Minuten (tiefster Wert 3,3), Hunger 20
+Minuten (8,3), die übrigen nie; Komfort fällt nicht unter 69,6.
+
+`ShiftAttendance` kann für einzelne Rollen weniger verlangen (`roles`). Mit einer Aushilfe haben die
+Bäcker weniger zu tun: Auf den Seeds 1–12 war einer an seinem schwächsten Tag nur 21 % seiner Schicht
+beschäftigt (`testspieler`), in `autopilot_8_tage` 30 %, in `aushilfe_8_tage` 29 %. Die drei Szenarien
+verlangen von Bäckern 20 %, von allen anderen weiter 90 % (gemessen mindestens 98 %).
 
 ### Kennzahlen
 
@@ -80,6 +90,13 @@ auch in Woche 1 nach den Regeln nicht an. **Der Abstand hängt am ersten Tag:** 
 Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei (106 €), und es kämen
 44 € Sozialleistung dazu.
 
+**Krankheit kippt das ebenso.** `autopilot_8_tage` beginnt mit kaputter Heizung. Die Wohnung kühlt am ersten
+Tag auf 7,5 °C ab, er erkältet sich noch am Abend und ist auf 7 von 12 Seeds (1, 5, 6, 7, 9, 10, 11) ab
+Dienstag 04:00 krankgemeldet. Er verpasst zwei bis drei Schichten, bekommt an Tag 8 53 oder 106 € Lohn und
+dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die Heizung
+anfangs heil und er auf den Seeds 1–12 nie krank. Der Nachweis gilt also für einen Beginn mit heiler Heizung
+und ohne Krankheit in der ersten Woche.
+
 ## Alternativen
 
 - **Bewerbung als eigene Regel neben der Aktionswahl:** verworfen. Weg, Öffnungszeit und Abbruch
@@ -93,10 +110,10 @@ Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei 
 
 - **Jeder Autopilot ohne Stelle bewirbt sich jetzt,** auch wer `O` nur kurz drückt, um etwas abzukürzen.
   Danach hat er Schichten und bekommt Verwarnungen, wenn er fehlt.
-- `autopilot_8_tage` läuft jetzt mit Aushilfe. `ShiftAttendance` gilt dort deshalb nicht mehr, aus dem
-  Grund in Notiz 0063: An Tag 5 war ein Bäcker nur 69 % seiner Schicht beschäftigt. Den Autopilot ohne
-  Arbeit prüfen `tests/autopilot.rs` und `tests/stelle.rs` weiter, samt dieser Regel, mit einer
-  Bäckerei ohne offene Stelle. Die Zahlen in Notiz 0058 gelten für diesen Fall.
+- `autopilot_8_tage` läuft jetzt mit Aushilfe. `ShiftAttendance` verlangt dort von den Bäckern deshalb
+  weniger, aus dem Grund in Notiz 0063. `aushilfe_8_tage` prüft die Regel damit wieder für alle anderen.
+  Den Autopilot ohne Arbeit prüfen `tests/autopilot.rs` und `tests/stelle.rs` mit vollen 90 % für alle,
+  mit einer Bäckerei ohne offene Stelle. Die Zahlen in Notiz 0058 gelten für diesen Fall.
 - „Entscheidet wie ein Bewohner“ (Notiz 0058) hat damit eine gewollte Ausnahme. Der Zwillingstest
   vergleicht ohne offene Stelle.
 - **Noch nicht gebaut:** Das Issue verlangt auch, dass er ohne Stelle Gelegenheitsjobs nimmt, soweit es sie
@@ -106,7 +123,8 @@ Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei 
 
 - **Spaß und Soziales** stehen lange bei 0, auf Seed 1 169 und 52 von 353 Stunden. Das ist bei den
   Bewohnern genauso (Soziales bis 333 Stunden) und liegt am Viertel, nicht am Spieler. Das Szenario
-  verlangt deshalb nur Hunger, Durst, Energie, Blase und Hygiene.
+  verlangt deshalb Hunger, Durst, Energie, Blase, Hygiene und Komfort, nicht aber diese beiden. Das
+  weicht vom Wortlaut des Issues ab (Frage 5).
 - **Heizkörper:** Er beginnt mit 48 und verliert 0,6 am Tag, erreicht die Ausfallschwelle von 40 also um
   Tag 14. Das ist nur der Beginn der Würfe: Auf den Seeds 1–12 fiel er bis Tag 15 nie aus, wohl aber oft
   der Wasserhahn. Dass der Autopilot den Heizkörper auch neben der Arbeit meldet, prüft ein eigener Lauf
@@ -132,8 +150,10 @@ Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei 
    Post und kann kündigen. Empfehlung: ausprobieren; sonst eine Einstellung „Arbeit suchen“ im Autopilot.
 4. **Er bewirbt sich sofort,** nicht erst, wenn das Geld knapp wird. Empfehlung: so lassen, ab Mittwoch reicht
    der Lohn der ersten Woche nicht mehr ohne Sozialleistung.
-5. **Überleben** heißt: Hunger, Durst, Energie, Blase und Hygiene höchstens 120 Minuten am Stück bei 0. Spaß und
-   Soziales zählen nicht. Empfehlung: so lassen und den Mangel an beidem im Viertel getrennt ansehen.
+5. **Überleben** heißt: Hunger, Durst, Energie, Blase, Hygiene und Komfort höchstens 60 Minuten am Stück unter
+   10. Das Issue nennt alle Bedürfnisse; Spaß und Soziales zählen hier nicht. Empfehlung: so lassen und den Mangel an beidem im Viertel getrennt ansehen.
 6. **Eigenes Flaschenpfand** zählt nicht als fremde Einnahme, bis 2 € im Lauf. Empfehlung: so lassen.
 7. **Personalessen** zählt nicht als Hilfe. Empfehlung: so lassen, es gehört zur Stelle.
 8. **Beginn Montag 07:00** wie im neuen Spiel, nicht um Mitternacht. Empfehlung: so lassen.
+9. **Krank ohne Lohn:** Wer in der ersten Woche krank wird, braucht Sozialleistung, um die Miete voll zu zahlen.
+   Empfehlung: so lassen. Auch bei Bewohnern gleicht sie den Lohnausfall aus (Notiz 0045).
