@@ -413,6 +413,20 @@ TasksFile(
             ],
             max_duration: Hours(4),
         ),
+        // Arbeit suchen (Issue #167, Notiz 0065): Der Spieler im Autopilot bewirbt sich auf die
+        // offene Stelle, an derselben Theke und zur selben Zeit wie von Hand. Kandidat nur ohne
+        // Stelle und nicht, wo er selbst gekündigt hat (`player::job::seeks_at`); für Bewohner
+        // nie. Die Werbung wiegt wie eine dringende Haushaltsaufgabe: Hunger und Schlaf gehen vor.
+        Task(
+            id: "job.seek",
+            name: "Arbeit suchen",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [ AdmissionOpenOnArrival("$shop") ],
+            advertises: { "household": 45 },
+            allowed_in: ["shop"],
+            steps: [ Interact(id: "job.apply", at: "$shop") ],
+            max_duration: Minutes(60),
+        ),
         // Mangel beheben lassen (Issue #54, 2.8; Projektplan „Order“). Mit
         // Eingabe, also nur als Untertask nutzbar und nie Kandidat der
         // Aktionswahl. Der Auftrag geht an den Handwerksbetrieb, Zahler ist

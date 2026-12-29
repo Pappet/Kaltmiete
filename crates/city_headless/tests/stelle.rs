@@ -1,6 +1,6 @@
 //! Der Spieler als Aushilfe in der Bäckerei (Issue #168, Notiz 0063), acht Tage auf den
-//! Seeds 1–3 in drei Lagen: Die Stelle ist frei, er arbeitet im Autopilot, oder er hat sie
-//! und kommt nicht.
+//! Seeds 1–3 in drei Lagen: Es gibt keine Stelle, er arbeitet im Autopilot, oder er hat sie
+//! und kommt nicht. Ist sie frei, bewirbt er sich (Notiz 0065): `testspieler.rs`.
 //!
 //! Mit `debug_assertions` ignoriert; CI führt den Test im Release aus:
 //!   cargo test --release -p city_headless --test stelle -- --nocapture
@@ -31,7 +31,15 @@ fn scenario(seed: u64, case: Case) -> (RunConfig, Registry) {
     scenario.seed = seed;
     let player = scenario.player.as_mut().unwrap();
     match case {
-        Case::Vacant => player.job = None,
+        Case::Vacant => {
+            player.job = None;
+            registry
+                .businesses
+                .get_mut("bakery")
+                .unwrap()
+                .openings
+                .clear();
+        }
         Case::Helping => {}
         Case::Absent => player.autopilot = false,
     }

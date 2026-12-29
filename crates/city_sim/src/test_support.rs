@@ -217,6 +217,14 @@ pub(crate) fn without_cold(reg: &mut Registry) {
         .expect("Status-Effekt `cold`");
 }
 
+/// Nimmt alle offenen Stellen aus `reg`: Dann sucht auch der Autopilot des Spielers keine
+/// Arbeit (Notiz 0065).
+pub(crate) fn without_openings(reg: &mut Registry) {
+    for business in reg.businesses.values_mut() {
+        business.openings.clear();
+    }
+}
+
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar

@@ -1915,6 +1915,39 @@ fn employment_survives() {
     check(&mut sim, SimTime::at(7, 8, 1));
 }
 
+/// Der Autopilot auf dem Weg zur Bewerbung und an der Theke: Geladen bewirbt er sich genauso.
+#[test]
+fn job_search_survives() {
+    let (registry, mut sim) = mini();
+    let start = city_content::PlayerStartDef {
+        autopilot: true,
+        ..Default::default()
+    };
+    sim.spawn_player(&registry, "mini", &start).unwrap();
+    let entity = |sim: &SimWorld| {
+        let id = sim.player().unwrap();
+        sim.world().resource::<AgentIndex>().0[&id]
+    };
+    for at_counter in [false, true] {
+        let seeking = |sim: &SimWorld| {
+            let task = sim.world().get::<CurrentTask>(entity(sim));
+            let task = task.filter(|t| t.task_id == "job.seek");
+            task.is_some_and(|t| t.is_travelling() != at_counter)
+        };
+        while !seeking(&sim) {
+            assert!(sim.now() < SimTime::at(0, 12, 0), "bewirbt sich nicht");
+            sim.step();
+        }
+        let loaded = reload(&sim, &registry);
+        same_indexes(&sim, &loaded);
+        runs_on(&loaded, &registry);
+        sim = loaded;
+        assert!(sim.player_job().is_none());
+    }
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    assert!(sim.player_job().is_some());
+}
+
 /// Ein Besuch an einem Ort, den der Content vergessen hat, verhindert das Laden
 /// nicht; er fällt weg. Der Außenbereich selbst ist ein Objekt mit festem Platz:
 /// Steht er noch im Stand, wird dieser wie bisher mit dem Namen abgelehnt.
