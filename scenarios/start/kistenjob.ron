@@ -1,4 +1,4 @@
-// Montag, 08:00, im Gemeindezentrum vor dem Schwarzen Brett (Notiz 0064): Vor dem Kiosk
+// Montag, 08:00, im Gemeindezentrum, gegenüber hängt das Schwarze Brett (Notiz 0064): Vor dem Kiosk
 // stehen sechs Kisten, und in Wohnung B5 tropft der Wasserhahn. Mit `Q` wählen, mit `E`
 // annehmen; Geld gibt es für die letzte Kiste. Am Brett hängt beides bis 20:00.
 //   cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron

@@ -11,6 +11,7 @@ use city_headless::{RunConfig, build_world, run};
 use city_sim::economy::{AccountId, BookingPurpose, Party};
 use city_sim::goods::Items;
 use city_sim::player::{GigWork, MessageKind};
+use city_sim::population::object_id;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -55,6 +56,8 @@ struct Week {
     /// Lohn aus der Außenwelt und von Eigentümern, je mit Tag.
     crates: Vec<(u64, Money)>,
     repairs: Vec<(u64, Money)>,
+    /// Tage, an denen ein Handwerker den Wasserhahn repariert hat.
+    craft: Vec<u64>,
     /// Einkäufe des Haushalts in den ersten sieben Tagen.
     food: Money,
     benefit: Vec<Money>,
@@ -67,6 +70,7 @@ fn observe(config: &RunConfig, registry: &Registry) -> Week {
     let mut sim = build_world(config, registry).unwrap().0;
     let id = sim.player().unwrap();
     let account = AccountId::Household(sim.player_household().unwrap());
+    let faucet = object_id("mini", "b_flat_5_faucet");
     let mut week = Week::default();
     let end = SimTime::at(config.days, 0, 0);
     while sim.now() < end {
@@ -90,6 +94,9 @@ fn observe(config: &RunConfig, registry: &Registry) -> Week {
                 } else {
                     week.repairs.push((b.at.day(), b.amount));
                 }
+            }
+            BookingPurpose::Repair { object, .. } if *object == faucet => {
+                week.craft.push(b.at.day());
             }
             BookingPurpose::Purchase { .. } if by_him && b.at.day() < 7 => week.food += b.amount,
             BookingPurpose::SocialBenefit if to_him => week.benefit.push(b.amount),
@@ -142,6 +149,11 @@ fn eine_woche_am_brett() {
                 let mut crates = crates.filter(|(d, kind)| *d == day && kind.starts_with("Kisten"));
                 assert!(crates.next().is_some(), "Seed {seed}, Tag {day}");
             }
+        }
+
+        // Den Wasserhahn repariert genau einer: er oder ein Handwerker.
+        for week in [&gigs, &with_job, &idle] {
+            assert_eq!(week.repairs.len() + week.craft.len(), 1, "Seed {seed}");
         }
 
         // Ohne Stelle verdient er in sieben Tagen mehr, als er für Essen ausgibt.

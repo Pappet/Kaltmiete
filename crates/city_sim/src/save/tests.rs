@@ -2607,3 +2607,95 @@ fn state_without_recap_begins_it_on_load() {
     );
     assert_eq!(loaded.player(), Some(player));
 }
+
+/// Ein Stand von vor den Gelegenheitsjobs (Issue #170) kennt weder das Brett noch die drei
+/// Möbel dafür. Er lädt mit leerem Brett, und der nächste Takt hängt aus, was es heute gibt.
+#[test]
+fn state_without_gigs_loads() {
+    use crate::player::{GigBoard, GigWork};
+    let keys = ["community_board", "kiosk_pallet", "kiosk_rack"];
+    let before = edited("gigs", |file, mut text| {
+        if file == "districts/mini.ron" {
+            for key in keys {
+                text = text.replace(&placement(key), "");
+            }
+        }
+        vec![(file.to_owned(), text)]
+    });
+    let mut sim = SimWorld::new(1, &before);
+    sim.populate_district(&before, "mini").unwrap();
+    spawn_player(&before, &mut sim);
+    sim.run_until(SimTime::at(0, 10, 1), true);
+    sim.world_mut().insert_resource(GigBoard::default());
+    // MessagePack: Schlüssel samt leerem Wert fort, im Stand ein Feld weniger.
+    let field = b"\xa4gigs\x84\xa3day\xc0\xa6crates\xc0\xa6repair\xc0\xa5taken\xc0";
+    let (mut old, found) = replace_bytes(&bytes(&sim), field, b"");
+    assert_eq!((found, old[0]), (1, 0xde), "Kopf mit 16-Bit-Länge");
+    old[2] -= 1;
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (mut loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    let added = report.corrections.iter().filter_map(|c| match c {
+        Correction::ObjectAdded { object, .. } => Some(*object),
+        _ => None,
+    });
+    let want = keys.map(|key| object_id("mini", key));
+    assert_eq!(added.collect::<BTreeSet<_>>(), BTreeSet::from(want));
+    assert_eq!(report.corrections.len(), 3, "{report:?}");
+    assert!(loaded.player_gigs().is_empty());
+    loaded.run_until(SimTime::at(0, 10, 6), true);
+    let gigs = loaded.player_gigs();
+    assert!(
+        matches!(gigs[..], [ref g] if matches!(g.work, GigWork::Crates { left: 6, .. })),
+        "{gigs:?}"
+    );
+    runs_on(&loaded, &registry);
+}
+
+/// Fehlt die Palette oder das Regal, fällt der angenommene Kistenjob weg, samt der Kiste in
+/// der Hand; die Reparatur hängt weiter aus.
+#[test]
+fn missing_pallet_or_rack_ends_the_crate_gig() {
+    use crate::player::{GigBoard, GigKind, GigWork};
+    let (registry, mut sim) = mini();
+    let faucet = object_id("mini", "b_flat_5_faucet");
+    sim.run_until(SimTime::at(0, 8, 59), true);
+    assert!(sim.fail_object_for_test(faucet));
+    let defect = sim
+        .world()
+        .resource::<crate::maintenance::Defects>()
+        .by_object[&faucet];
+    let now = sim.now();
+    crate::maintenance::file_report(sim.world_mut(), defect, AgentId(1), None, now);
+    let id = spawn_player(&registry, &mut sim);
+    sim.run_until(SimTime::at(0, 9, 6), true);
+    assert_eq!(sim.player_gigs().len(), 2, "{:?}", sim.player_gigs());
+    sim.world_mut().resource_mut::<GigBoard>().taken = Some(GigKind::Crates);
+    sim.push_intent(sim.now(), stand_in(&sim, "sidewalk_d"))
+        .unwrap();
+    sim.step();
+    let pick = Intent::ChooseInteraction {
+        object: object_id("mini", "kiosk_pallet"),
+        interaction: "gig.pick_crate".into(),
+    };
+    sim.push_intent(sim.now(), pick).unwrap();
+    sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+    assert!(sim.player_carries_crate());
+    for key in ["kiosk_pallet", "kiosk_rack"] {
+        let registry = without(key, key, "");
+        let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+        let object = object_id("mini", key);
+        assert_eq!(removed(&report), [object]);
+        let items = loaded.world().resource::<Items>();
+        assert!(items.iter().all(|(_, i)| i.good != "delivery_crate"));
+        assert_eq!(items.conservation_gap("delivery_crate"), 0);
+        assert_eq!(items.carried_by(id).count(), 0);
+        let gigs = loaded.player_gigs();
+        assert!(
+            matches!(gigs[..], [ref g] if !g.taken && matches!(g.work, GigWork::Repair { .. })),
+            "{key}: {gigs:?}"
+        );
+        assert_unreferenced(&loaded, object);
+        runs_on(&loaded, &registry);
+    }
+}

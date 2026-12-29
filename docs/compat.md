@@ -130,7 +130,7 @@ dauert er im Release bis Tag 5 unter einer Sekunde, bis Tag 28 gut drei.
 cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron          # Fr 18:00, Feierabend zu Hause
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
-cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 vor dem Schwarzen Brett, zwei Jobs hängen aus
+cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Di 07:02 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -329,7 +329,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/kasse.txt --dichte 2 --out bilder/
 ```
 
-Schwarzes Brett, Palette, Kiste in der Hand und Regal in sechs Bildern (`shots/jobs.txt`):
+Schwarzes Brett, Palette, Kiste in der Hand und Regal in sieben Bildern (`shots/jobs.txt`):
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \

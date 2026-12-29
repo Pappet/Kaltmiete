@@ -132,6 +132,7 @@ dass es eine Verwarnung gibt. Wo 0 € für die Reparatur stehen, war der Handwe
   Ereignissprung, Hash.
 - `city_headless/tests/gelegenheitsjobs.rs` (Release): ohne Stelle, mit Stelle, ohne anzunehmen; je acht Tage auf
   Seeds 1–3 mit Tagesgrenze, Geld- und Warenerhaltung; voller Lauf gegen Ereignissprung.
+- `city_sim/src/save/tests.rs`: Stand ohne Brett und Möbel lädt; ohne Palette oder Regal endet der Kistenjob.
 - `city_content`: Ladeprüfung der Jobs. `city_view`: Kistenjob mit den Tasten, Texte, Quader der Kisten.
 
 ## Vorläufig, Fragen an Peter
