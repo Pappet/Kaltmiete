@@ -6,7 +6,7 @@
 //!   cargo test --release -p city_headless --test rueckblick
 
 use city_content::{Registry, ScenarioDef};
-use city_core::{Money, SimTime};
+use city_core::{Intent, LapseGoal, Money, SimTime};
 use city_headless::{RunConfig, build_world};
 use city_sim::SimWorld;
 use city_sim::economy::{AccountId, Booking, Party};
@@ -41,7 +41,11 @@ struct Run {
 }
 
 fn run(path: &str, seed: u64, days: u64, jump: bool, reload: bool) -> Run {
-    let (mut sim, registry) = world(path, seed);
+    let (sim, registry) = world(path, seed);
+    record(sim, &registry, days, jump, reload)
+}
+
+fn record(mut sim: SimWorld, registry: &Registry, days: u64, jump: bool, reload: bool) -> Run {
     let account = AccountId::Household(sim.player_household().unwrap());
     let start = (sim.now(), sim.ledger().balance(&account).unwrap());
     let own = Party::Account(account.clone());
@@ -64,9 +68,7 @@ fn run(path: &str, seed: u64, days: u64, jump: bool, reload: bool) -> Run {
             closed.extend(last.cloned());
         }
         if reload {
-            sim = SimWorld::restore(sim.snapshot(), &registry, None)
-                .unwrap()
-                .0;
+            sim = SimWorld::restore(sim.snapshot(), registry, None).unwrap().0;
         }
     }
     // Was noch läuft, zählt als letzter Zeitraum.
@@ -155,6 +157,38 @@ fn jede_buchung_in_genau_einem() {
         }
         assert!(runs[0].closed.len() >= 7, "{}", runs[0].closed.len());
     }
+}
+
+/// Der Wecker klingelt im Tick des Zahltags: Miete, Sozialleistung und ihre Nachrichten
+/// stehen in dem Rückblick, der dann schließt.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn wecker_auf_den_zahltag() {
+    let payday = SimTime::at(7, 8, 0);
+    let [jump, step] = [true, false].map(|jump| {
+        let (mut sim, registry) = world("scenarios/autopilot_8_tage.ron", 1);
+        sim.run_until(SimTime::at(7, 4, 0), jump);
+        let alarm = Some(LapseGoal {
+            until: Some(payday),
+        });
+        for intent in [Intent::SetAutopilot(false), Intent::SetLapse(alarm)] {
+            sim.push_intent(sim.now(), intent).unwrap();
+        }
+        // Der Zeitraum läuft schon: gezählt wird ab hier, geprüft der eine Abschluss.
+        sim.drain_bookings();
+        record(sim, &registry, 1, jump, false)
+    });
+    assert_eq!((&jump.closed, jump.hash), (&step.closed, step.hash));
+    let closed = jump.closed.iter().find(|c| c.until == payday);
+    let closed = closed.expect("er wacht um 08:00 auf");
+    let at_payday = jump.booked.iter().filter(|b| b.at == payday);
+    let kinds: Vec<_> = at_payday.map(|b| RecapKind::of(&b.purpose)).collect();
+    assert!(kinds.contains(&RecapKind::Rent) && kinds.contains(&RecapKind::SocialBenefit));
+    assert!(closed.period.expenses.contains_key(&RecapKind::Rent));
+    assert!(closed.period.income.contains_key(&RecapKind::SocialBenefit));
+    let ids = closed.period.first_message..closed.end_message;
+    let mut news = jump.messages.iter().filter(|(_, at)| **at == payday);
+    assert!(news.clone().count() >= 2 && news.all(|(id, _)| ids.contains(id)));
 }
 
 /// Einzug mitten im Lauf: Der erste Zeitraum beginnt dort mit dem Startguthaben. Der
