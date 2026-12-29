@@ -3111,6 +3111,27 @@ fn serves_pre_shift_need(c: &CandidateScore) -> bool {
         .any(|t| PRE_SHIFT_NEEDS.contains(&t.need.as_str()) && t.score > 0.0)
 }
 
+/// Beginnt der Kandidat einen Schritt eines Gelegenheitsjobs?
+fn is_gig(c: &CandidateScore) -> bool {
+    crate::player::gig::first_step(&c.task_id).is_some()
+}
+
+/// Muss ein Gelegenheitsjob warten, weil eines der [`PRE_SHIFT_NEEDS`] unter
+/// `pre_shift_floor` liegt und ein Kandidat ihm abhilft? Schon Händewaschen
+/// zählt, denn die Startwohnung hat keine Dusche. Ohne Abhilfe wartet der Job
+/// nicht: Wer Hunger und kein Geld hat, muss es verdienen können.
+fn relief_first(rules: &DecisionBalance, candidates: &[CandidateScore]) -> bool {
+    let relieves = |c: &CandidateScore| {
+        c.total > 0.0
+            && c.need_terms.iter().any(|t| {
+                PRE_SHIFT_NEEDS.contains(&t.need.as_str())
+                    && t.value < rules.pre_shift_floor
+                    && t.score > 0.0
+            })
+    };
+    candidates.iter().any(is_gig) && candidates.iter().any(relieves)
+}
+
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
 /// siehe [`ObjectsByPlace`]).
 fn objects_by_place(world: &World) -> &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
@@ -3319,6 +3340,12 @@ fn evaluate(
                 .get(&c.interaction_id)
                 .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
         });
+    }
+    // Gelegenheitsjobs (Issue #170) warten, bis er sich um sich selbst gekümmert hat.
+    let before_shift = block.is_some_and(|(b, ..)| b.kind == BlockKind::MorningRoutine)
+        && departure.is_some_and(|departure| now < departure);
+    if before_shift || relief_first(decision, &eval.candidates) {
+        eval.candidates.retain(|c| !is_gig(c));
     }
     // Vorrang vor der Schicht (Notiz 0053): In der Stunde vor dem Aufbruch
     // zählt nur, was einem Bedürfnis unter der Schwelle wirklich abhilft,

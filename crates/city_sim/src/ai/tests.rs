@@ -464,6 +464,38 @@ fn candidate(total: f32) -> CandidateScore {
     }
 }
 
+/// Ein Gelegenheitsjob wartet auf Abhilfe für ein niedriges Bedürfnis, aber nur, wenn es
+/// welche gibt: Wer Hunger und kein Geld hat, muss es verdienen können.
+#[test]
+fn gig_waits_for_relief() {
+    let rules = DecisionBalance::default();
+    let gig = task_candidate("gig.carry_crate", 1, 45.0);
+    let help = |need: &str, value: f32, score: f32| CandidateScore {
+        need_terms: vec![NeedTerm {
+            need: need.to_owned(),
+            value,
+            urgency: 0.5,
+            weight: 1.0,
+            gain: 15.0,
+            score,
+        }],
+        ..task_candidate("faucet.wash_hands", 2, 7.0)
+    };
+    let waits = |other: CandidateScore| relief_first(&rules, &[gig.clone(), other]);
+    let floor = rules.pre_shift_floor;
+    assert!(waits(help("hygiene", floor - 1.0, 7.0)));
+    assert!(waits(help("hunger", floor - 1.0, 7.0)));
+    assert!(!waits(help("hygiene", floor, 7.0)), "nicht niedrig");
+    assert!(!waits(help("hygiene", floor - 1.0, 0.0)), "hilft nicht");
+    assert!(!waits(help("fun", 0.0, 7.0)), "Freizeit wartet");
+    let hopeless = CandidateScore {
+        total: -1.0,
+        ..help("hygiene", 0.0, 7.0)
+    };
+    assert!(!waits(hopeless), "käme nie dran");
+    assert!(!relief_first(&rules, std::slice::from_ref(&gig)), "allein");
+}
+
 /// Kandidat eines Tasks an einem Objekt (Notiz 0030); `candidate` bleibt
 /// ohne Task-ID für die Tests der Auswahl.
 fn task_candidate(task: &str, object: u32, total: f32) -> CandidateScore {
