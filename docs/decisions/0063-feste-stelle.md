@@ -98,7 +98,17 @@ laden ohne die neuen Felder. Ohne Stelle steht nichts davon im Hash.
 
 Die Laufkundschaft der Bäckerei steigt von 260 € auf 290 € je Öffnungstag.
 `walk_in_covers_wages_and_goods` rechnet offene Stellen mit und wäre sonst rot. Das ist die einzige
-Änderung, die ein Viertel ohne Spieler sieht. MESSUNG_HASHES
+Änderung, die ein Viertel ohne Spieler sieht (`--check-determinism --days 3`, mit und ohne `--nav grid`):
+
+| Tag | 260 €, vor und nach dieser Notiz | 290 € |
+| --- | --- | --- |
+| 1 | `a1c5f6dc60195453` | `b03116d947376148` |
+| 2 | `caae9df5260ff37f` | `5bf117e410e350be` |
+| 3 | `c735f971e5604eb6` | `33fc744c5df50829` |
+
+Mit 260 € sind auch die Reports von `mini_7_tage`, beiden 56-Tage-Szenarien und
+`zahlungsunfaehiger_mieter` byteweise gleich geblieben. Mit 290 € ändern sich darin nur Hash, Geldmenge,
+Konto und Laufkundschaft der Bäckerei.
 
 ## Alternativen
 
@@ -116,10 +126,19 @@ Die Laufkundschaft der Bäckerei steigt von 260 € auf 290 € je Öffnungstag.
 - Szenario `aushilfe_8_tage` für CI.
 - **Mit Aushilfe hat ein Bäcker weniger zu tun:** Es sind drei Leute für zwei Theken und einen Ofen.
   Sind die Auslagen voll, wartet einer in der Backstube. `ShiftAttendance` (90 % beschäftigt) gilt
-  mit ihr deshalb nicht; MESSUNG_ATTENDANCE
+  mit ihr deshalb nicht; auf Seed 1 waren es an einem Tag nur 52 %, gemessen, bevor die Theke
+  freigehalten wurde.
 - Merkposten für Teil B von #169 (Bonus) und #170 (Vertretung): Beide setzen an `Record.owed` an.
 
-MESSUNG
+### Messung
+
+Acht Tage, Seeds 1 / 2 / 3, noch mit 260 € Laufkundschaft (2026-12-29):
+
+| Lage | Kunden an den Theken | davon bei ihm | gebackene Stück | Lohn |
+| --- | --- | --- | --- | --- |
+| Stelle frei | 75 / 76 / 81 | 0 | 343 / 346 / 351 | – |
+| Aushilfe im Autopilot | 81 / 74 / 73 | 59 / 53 / 53 | 351 / 344 / 343 | je 265 € |
+| hat die Stelle, kommt nie | 85 / 76 / 75 | 0 | 355 / 346 / 345 | –, nach drei Schichten gekündigt |
 
 ### Geprüft durch Tests
 

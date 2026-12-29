@@ -136,7 +136,8 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
 - Um 23:00 (absoluter Takt), nur an Tagen mit Öffnungsminuten, einmal je
   Tag (`walk_in_done`).
 - Fester Zufluss (`BookingPurpose::WalkIn`) aus `balance.ron`: 260 € für
-  die Bäckerei, 220 € für den Kiosk (O2).
+  die Bäckerei, 220 € für den Kiosk (O2). *Nachtrag:* Die Bäckerei bekommt seit
+  Notiz 0063 290 €, damit sie sich eine Aushilfe leisten kann.
 - Pauschaler Abgang, je Ware höchstens der Bestand, als `Depart` oder
   `DepartPart` mit `DepartReason::WalkIn`: Bäckerei 30 Brot und
   15 Frühstück, Kiosk 15 Imbisse, 1 Werkzeug, 1 Ersatzteil.

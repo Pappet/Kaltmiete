@@ -106,9 +106,10 @@ Balance(
         // Laufkundschaft je Betriebstyp: fester Zufluss je Öffnungstag
         // (Cent) und pauschaler Abgang (Stück je Ware, höchstens der
         // Bestand), beides um 23:00. Der Wochensaldo ohne die Marge der
-        // Bewohner ist nicht negativ (Test `walk_in_covers_wages_and_goods`).
+        // Bewohner ist nicht negativ (Test `walk_in_covers_wages_and_goods`), auch
+        // nicht mit der Aushilfe der Bäckerei (Notiz 0063).
         walk_in: {
-            "bakery": (daily_cents: 26_000, units: { "bread": 30, "breakfast": 15 }),
+            "bakery": (daily_cents: 29_000, units: { "bread": 30, "breakfast": 15 }),
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
         },
         // Getränke der Laufkundschaft (Notiz 0046), Stück zu jeder
