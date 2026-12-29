@@ -107,8 +107,7 @@ Die Wohnung kühlt am ersten Tag auf 7,5 °C ab, er erkältet sich noch am Abend
 Lohn und dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die
 Heizung anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er seltener zu Hause und in
 `autopilot_8_tage` nur auf 3 von 12 Seeds (4, 7, 12) krankgemeldet, mit 106 € Lohn und 44 € Sozialleistung.
-Der Nachweis gilt also für
-einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
+Der Nachweis gilt also für einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
 
 ## Alternativen
 
@@ -136,8 +135,8 @@ einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
 
 ### Beobachtungen
 
-- **Hygiene:** In `autopilot_8_tage` lag sie auf Seed 5 genau 60 Minuten unter 10, an der Grenze der Regel. Dort
-  ist die Wohnung kalt. Im Testspieler sind es höchstens 40.
+- **Hygiene:** In `autopilot_8_tage` lag sie auf Seed 5 genau 60 Minuten unter 10, an der Grenze der Regel.
+  Im Testspieler sind es höchstens 40.
 - **Spaß und Soziales** stehen lange bei 0, auf Seed 1 169 und 52 von 353 Stunden. Das ist bei den
   Bewohnern genauso (Soziales bis 333 Stunden) und liegt am Viertel, nicht am Spieler. Das Szenario
   verlangt deshalb Hunger, Durst, Energie, Blase, Hygiene und Komfort, nicht aber diese beiden. Das
