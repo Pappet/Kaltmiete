@@ -85,10 +85,12 @@ Szenario läuft:
 | Bewerbung | Tag 1 | Tag 1, 07:29 bis 07:57 | Tag 1, 07:29 bis 08:06 |
 | Lohn zum ersten Zahltag | 4 × 53 € = 212 € | 212 € | 212 € |
 | Gelegenheitsjobs in 15 Tagen | – | 0 | 13, zusammen 260 € |
-| Einkäufe bis zum ersten Zahltag | rund 35 € | 37,25 bis 55,48 € | 46,75 bis 56,82 € |
-| Kasse vor der ersten Miete | 427 € | 407,02 bis 424,75 € | 525,76 bis 535,25 € |
+| Einkäufe bis zum ersten Zahltag | rund 35 € | 37,25 bis 55,48 € | 45,18 bis 58,01 € |
+| Kasse vor der ersten Miete | 427 € | 407,02 bis 424,75 € | 524,32 bis 536,82 € |
 | nötig für die volle Miete | 124,25 € + 150 € Grundbedarf | 274,25 € | 274,25 € |
-| Kasse vor der zweiten Miete | – | 500,18 bis 524,70 € | 735,94 bis 759,44 € |
+| Kasse vor der zweiten Miete | – | 500,18 bis 524,70 € | 739,52 bis 760,77 € |
+
+Die Hygiene liegt dabei höchstens 40 Minuten am Stück unter 10, mit und ohne Gelegenheitsjobs; erlaubt sind 60.
 
 Er schafft es also auch allein mit der Stelle. Ganz ohne Stelle, nur mit Gelegenheitsjobs, zahlt er beide
 Mieten ebenfalls voll, bekommt aber an beiden Zahltagen 150 € Sozialleistung: Der Lohn der Jobs zählt
@@ -103,8 +105,9 @@ Dienstag, sind es drei Schichten (159 €), noch darüber; ab Mittwoch nur zwei 
 Die Wohnung kühlt am ersten Tag auf 7,5 °C ab, er erkältet sich noch am Abend und ist auf 7 von 12 Seeds (1, 5, 6,
 7, 9, 10, 11) ab Dienstag 04:00 krankgemeldet. Er verpasst zwei bis drei Schichten, bekommt an Tag 8 53 oder 106 €
 Lohn und dazu 97 oder 44 € Sozialleistung. Krankheit bringt keinen Lohn (Notiz 0063). Im Testspieler ist die
-Heizung anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er auch in `autopilot_8_tage` so
-viel unterwegs, dass die Erkältung auf keinem der 12 Seeds für eine Krankmeldung reicht. Der Nachweis gilt also für
+Heizung anfangs heil und er auf den Seeds 1–12 nie krank. Mit Gelegenheitsjobs ist er seltener zu Hause und in
+`autopilot_8_tage` nur auf 3 von 12 Seeds (4, 7, 12) krankgemeldet, mit 106 € Lohn und 44 € Sozialleistung.
+Der Nachweis gilt also für
 einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
 
 ## Alternativen
@@ -133,6 +136,8 @@ einen Beginn mit heiler Heizung und ohne Krankheit in der ersten Woche.
 
 ### Beobachtungen
 
+- **Hygiene:** In `autopilot_8_tage` lag sie auf Seed 5 genau 60 Minuten unter 10, an der Grenze der Regel. Dort
+  ist die Wohnung kalt. Im Testspieler sind es höchstens 40.
 - **Spaß und Soziales** stehen lange bei 0, auf Seed 1 169 und 52 von 353 Stunden. Das ist bei den
   Bewohnern genauso (Soziales bis 333 Stunden) und liegt am Viertel, nicht am Spieler. Das Szenario
   verlangt deshalb Hunger, Durst, Energie, Blase, Hygiene und Komfort, nicht aber diese beiden. Das
