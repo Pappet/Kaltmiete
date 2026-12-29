@@ -1437,7 +1437,10 @@ fn every_rule_can_fail() {
                     max_minutes: 10,
                     allowed_tags: vec!["sleep".into(), "work".into()],
                 },
-                Expectation::ShiftAttendance { min_share: 1.5 },
+                Expectation::ShiftAttendance {
+                    min_share: 1.5,
+                    roles: BTreeMap::new(),
+                },
                 Expectation::CriticalNeeds {
                     needs: vec!["fun".into()],
                     below: 101.0,
@@ -1736,6 +1739,7 @@ fn staff_meal_at_own_workplace_counts_as_attendance() {
             &BTreeMap::new(),
             &tasks,
             0.9,
+            &BTreeMap::new(),
             &|id: AgentId| id.to_string(),
             &|object| place_of_object(&sim, object),
             &mut violations,
@@ -4762,7 +4766,13 @@ fn rent_metrics_match_counters() {
 fn departed_resident_skips_attendance() {
     let registry = registry();
     let contract = city_sim::contract_id("mini", "a_flat_5");
-    let config = config(3, vec![Expectation::ShiftAttendance { min_share: 0.9 }]);
+    let config = config(
+        3,
+        vec![Expectation::ShiftAttendance {
+            min_share: 0.9,
+            roles: BTreeMap::new(),
+        }],
+    );
     let (sim, _) = build_world(&config, &registry).unwrap();
     let residents = residents_of(&sim, &registry);
     let home = sim.contracts().active[&contract].tenant;
@@ -4803,6 +4813,7 @@ fn departed_resident_skips_attendance() {
             &departures(&contracts),
             &[],
             0.9,
+            &BTreeMap::new(),
             &|id: AgentId| id.to_string(),
             &|_| None,
             &mut missing,
@@ -4835,6 +4846,7 @@ fn roles_without_fixed_hours_skip_attendance() {
             &BTreeMap::new(),
             &[],
             0.9,
+            &BTreeMap::new(),
             &|id: AgentId| id.to_string(),
             &|_| None,
             &mut missing,
@@ -4845,6 +4857,43 @@ fn roles_without_fixed_hours_skip_attendance() {
     let role = registry.roles.get_mut("bottle_collector").unwrap();
     role.fixed_hours = true;
     assert_eq!(missing(&registry), 6 * 2, "Montag bis Samstag");
+}
+
+/// Ein eigener Anteil für die Bäcker gilt nur für sie (Issue #167): Arbeitet niemand,
+/// fallen alle anderen auf, und die Bäcker auch, sobald sie überhaupt etwas tun müssen.
+#[test]
+fn attendance_share_of_a_role() {
+    let registry = registry();
+    let config = config(3, Vec::new());
+    let (sim, _) = build_world(&config, &registry).unwrap();
+    let residents = residents_of(&sim, &registry);
+    let missing = |baker: Option<f32>| {
+        let mut missing = Vec::new();
+        check_attendance(
+            &config,
+            &registry,
+            &residents,
+            &SickDays::new(),
+            &BTreeMap::new(),
+            &[],
+            0.9,
+            &baker
+                .map(|share| ("baker".into(), share))
+                .into_iter()
+                .collect(),
+            &|id: AgentId| residents[&id].role.clone().unwrap(),
+            &|_| None,
+            &mut missing,
+        );
+        let (bakers, others): (Vec<_>, Vec<_>) = missing
+            .into_iter()
+            .partition(|v| v.agent.as_deref() == Some("baker"));
+        (bakers.len(), others.len())
+    };
+    let (bakers, others) = missing(None);
+    assert!(bakers > 0 && others > 0);
+    assert_eq!(missing(Some(0.0)), (0, others));
+    assert_eq!(missing(Some(0.1)), (bakers, others));
 }
 
 /// Issue #55: „Miete pünktlich“ nennt Wohnung, Betrag, Fälligkeit und Mahnstufe,

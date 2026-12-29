@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ai::Location;
+use crate::business::{BusinessSchedule, Businesses};
 use crate::day_plan::BlockKind;
 use crate::economy::{BookingPurpose, Bookings, Ledger, Party};
 use crate::maintenance::{UnitIndex, units_with_reporter};
@@ -744,4 +745,242 @@ fn plan_im_autopilot() {
     assert!(!works(&b, DAY + 2));
     b.until(at(DAY + 2, 12, 0));
     assert!(!works(&b, DAY + 2) && !works(&b, DAY + 3));
+}
+
+/// Wer im Autopilot kurz vor Schichtende zur Theke losgeht und danach ankommt, bedient nicht
+/// mehr, sondern geht: Die Personalrechte gelten bei der Ankunft, nicht beim Aufbruch. Der
+/// Laden schließt hier eine Minute vor seiner Schicht, wie an Tagen, an denen kein Bäcker
+/// länger da ist; den Schluss selbst erlebt er also noch als Personal.
+#[test]
+fn ankunft_nach_schichtende() {
+    let mut b = baker(at(DAY, 5, 0), true);
+    b.send(Intent::SetAutopilot(true));
+    let left = at(DAY, 12, 58) + MINUTE / 2;
+    b.until(at(DAY, 12, 50));
+    let world = b.sim.world();
+    let back = world.resource::<PlaceIndex>().place_id("bakery_staff_room");
+    assert!(b.sim.park_agent_for_test(b.id, back.unwrap(), left));
+    let now = b.sim.now();
+    let mut businesses = b.sim.world_mut().resource_mut::<Businesses>();
+    let state = businesses.by_account.get_mut(&bakery()).unwrap();
+    let windows = &mut state.days.get_mut(&DAY).unwrap().windows;
+    let last = windows.values_mut().filter_map(|w| w.last_mut());
+    last.for_each(|w| w.window.closes = at(DAY, 12, 59));
+    let next = businesses.next_event_tick(now);
+    b.sim.world_mut().resource_mut::<BusinessSchedule>().next = next;
+    b.until(left);
+    for need in ["hunger", "thirst", "energy", "bladder", "hygiene"] {
+        assert!(b.sim.set_need_for_test(b.id, need, 95.0));
+    }
+    b.until(at(DAY, 13, 0) + 2);
+    let task = b.sim.world().get::<crate::CurrentTask>(b.entity).unwrap();
+    assert_eq!(task.task_id, "counter.serve");
+    assert!(task.is_travelling());
+    b.until(at(DAY, 13, 14));
+    assert!(!is_there(b.sim.world(), b.entity));
+}
+
+impl Baker {
+    /// Schaltet um und rechnet den Tick.
+    fn autopilot(&mut self, on: bool) {
+        self.send(Intent::SetAutopilot(on));
+        self.sim.step();
+        assert_eq!(self.sim.autopilot_since().is_some(), on);
+    }
+
+    /// Rechnet bis `end` und zählt, wie oft er sich seit dem letzten Aufruf auf den Weg machte,
+    /// um sich zu bewerben.
+    fn searches(&mut self, end: SimTime) -> usize {
+        let mut count = 0;
+        loop {
+            // Stündlich: Der Puffer hält nur die letzten Ereignisse.
+            for e in self.sim.drain_task_events() {
+                let started = matches!(e.kind, crate::execution::TaskEventKind::Started { .. });
+                if e.task_id == SEEK_TASK && started {
+                    assert_eq!(e.agent, self.id);
+                    count += 1;
+                }
+            }
+            if self.sim.now() >= end {
+                return count;
+            }
+            self.until((self.sim.now() + HOUR).min(end));
+        }
+    }
+
+    /// Schreibt ihm einen Eintrag beim Betrieb, ohne Stelle.
+    fn past(&mut self, rehire_at: Option<SimTime>) {
+        let record = Record {
+            rehire_at,
+            ..Record::default()
+        };
+        let records = BTreeMap::from([(bakery(), record)]);
+        let job = Employment {
+            post: None,
+            records,
+        };
+        self.sim.world_mut().entity_mut(self.entity).insert(job);
+    }
+
+    /// Rechnet Tick für Tick, bis er sich bewirbt: unterwegs oder schon an der Theke.
+    fn until_seeking(&mut self, at_counter: bool) {
+        let end = self.sim.now() + 3 * HOUR;
+        loop {
+            let task = self.sim.world().get::<crate::CurrentTask>(self.entity);
+            let task = task.filter(|t| t.task_id == SEEK_TASK);
+            if task.is_some_and(|t| t.is_travelling() != at_counter) {
+                return;
+            }
+            assert!(self.sim.now() < end, "bewirbt sich nicht");
+            self.sim.step();
+        }
+    }
+}
+
+/// Im Autopilot bewirbt er sich am ersten Vormittag, einmal und wie von Hand: dieselbe
+/// Zusage, erste Schicht morgen. Dann hört er auf zu suchen und geht hin.
+#[test]
+fn autopilot_bewirbt_sich() {
+    let mut b = baker(at(DAY, 5, 0), false);
+    b.autopilot(true);
+    assert_eq!(b.searches(at(DAY, 12, 0)), 1);
+    let (business, first) = (bakery(), at(DAY + 1, 7, 0));
+    assert_eq!(b.messages(), [MessageKind::Hired { business, first }]);
+    assert_eq!(b.sim.player_job().unwrap().start, first);
+    assert_eq!(b.searches(at(DAY + 1, 13, 1)), 0);
+    assert_eq!(b.record().owed, Money(5_300));
+    b.assert_conserved();
+}
+
+/// Nach Ladenschluss macht er sich nicht auf den Weg, am Morgen zur Öffnung schon.
+#[test]
+fn bewerbung_nur_wenn_geoeffnet() {
+    let mut b = baker(at(DAY, 19, 0), false);
+    b.autopilot(true);
+    assert_eq!(b.searches(at(DAY + 1, 6, 30)), 0);
+    assert_eq!(b.searches(at(DAY + 1, 12, 0)), 1);
+    assert!(b.employed());
+}
+
+/// Von Hand bewirbt er sich nie von selbst, auch nicht im Laden.
+#[test]
+fn von_hand_sucht_er_nicht() {
+    let mut b = baker(at(DAY, 6, 0), false);
+    stand_in(&mut b.sim, "bakery_shop");
+    assert_eq!(b.searches(at(DAY + 2, 0, 0)), 0);
+    assert!(b.sim.world().get::<Employment>(b.entity).is_none());
+}
+
+/// Hat ihm der Betrieb gekündigt, fragt er dort erst nach der Sperrfrist wieder.
+#[test]
+fn autopilot_wartet_die_sperrfrist_ab() {
+    let mut b = baker(at(DAY, 6, 0), false);
+    let free = at(DAY + 2, 0, 0);
+    b.past(Some(free));
+    b.autopilot(true);
+    assert_eq!(b.searches(SimTime(free.ticks() - 1)), 0);
+    let shop = b.sim.world().resource::<PlaceIndex>();
+    let shop = shop.place_id("bakery_shop").unwrap();
+    assert!(!seeks_at(b.sim.world(), b.id, shop));
+    b.until(free);
+    assert!(seeks_at(b.sim.world(), b.id, shop));
+    assert_eq!(b.searches(at(DAY + 2, 12, 0)), 1);
+    assert!(b.employed());
+}
+
+/// Wer selbst gekündigt hat, will die Stelle nicht: Der Autopilot bewirbt sich dort nicht
+/// mehr. Nimmt er sie von Hand wieder und verliert sie später, sucht er wie jeder andere.
+#[test]
+fn nach_eigener_kuendigung_sucht_er_nicht() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 7, 0), "bakery_shop");
+    b.until(at(DAY, 11, 0));
+    b.at_counter(QUIT);
+    assert!(!b.employed());
+    b.autopilot(true);
+    assert_eq!(b.searches(at(DAY + 3, 12, 0)), 0);
+    assert!(!b.employed());
+
+    b.autopilot(false);
+    stand_in(&mut b.sim, "bakery_shop");
+    b.sim.step();
+    b.at_counter(APPLY);
+    assert!(b.employed());
+    b.past(Some(b.sim.now()));
+    dismiss(b.sim.world_mut(), b.id, b.entity);
+    b.autopilot(true);
+    assert_eq!(b.searches(at(14, 12, 0)), 1);
+    assert!(b.employed());
+}
+
+/// Schaltet er unterwegs aus, ist nichts passiert; an der Theke läuft die begonnene
+/// Bewerbung zu Ende, wie jede Interaktion.
+#[test]
+fn umschalten_waehrend_der_bewerbung() {
+    for at_counter in [false, true] {
+        let mut b = baker(at(DAY, 7, 0), false);
+        b.autopilot(true);
+        b.until_seeking(at_counter);
+        b.sim.drain_task_events();
+        b.autopilot(false);
+        assert_eq!(b.searches(at(DAY, 14, 0)), 0);
+        assert_eq!(b.employed(), at_counter);
+        assert_eq!(b.messages().len(), usize::from(at_counter));
+    }
+}
+
+/// Kein Bewohner bewirbt sich, und selbst eine Bewerbung gäbe ihm nichts.
+#[test]
+fn bewohner_bewerben_sich_nicht() {
+    let mut b = baker(at(DAY, 6, 0), false);
+    let agents = b.sim.world().resource::<AgentIndex>().0.clone();
+    for &id in agents.keys() {
+        assert!(!seeks_work(b.sim.world(), id), "{id}");
+    }
+    b.autopilot(true);
+    for &id in agents.keys() {
+        assert_eq!(seeks_work(b.sim.world(), id), id == b.id, "{id}");
+    }
+    let (&id, &entity) = agents.iter().find(|&(&id, _)| id != b.id).unwrap();
+    let apply = registry().interactions[APPLY].clone();
+    let counter = object_id("mini", COUNTER);
+    let counter = b.sim.world().resource::<crate::objects::ObjectIndex>().0[&counter];
+    let role = b.sim.world().get::<Role>(entity).cloned();
+    apply_effects(b.sim.world_mut(), id, entity, counter, &apply);
+    assert!(b.sim.world().get::<Employment>(entity).is_none());
+    assert_eq!(b.sim.world().get::<Role>(entity).cloned(), role);
+    assert!(b.messages().is_empty());
+}
+
+/// Voller Lauf und Ereignissprung sind auch über Suche, Zusage und erste Schicht gleich.
+#[test]
+fn suche_im_sprung_wie_im_vollen_lauf() {
+    let run = |fast: bool| {
+        let mut b = baker(at(DAY, 5, 0), false);
+        b.autopilot(true);
+        let hours = (6..=33).map(|h| {
+            b.sim.run_until(at(DAY, h, 0) + 7, fast);
+            b.sim.state_hash()
+        });
+        (hours.collect::<Vec<_>>(), b.messages())
+    };
+    let (full, fast) = (run(false), run(true));
+    assert_eq!(full, fast);
+    assert_eq!(full.1.len(), 1);
+}
+
+/// In der Schicht zählt die Ansicht seine Zeit bis jetzt, davor und danach nichts.
+#[test]
+fn zeit_in_der_schicht() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    let worked = |b: &Baker| b.sim.player_job().unwrap().worked;
+    assert_eq!(worked(&b), None);
+    b.stand(at(DAY, 7, 30), "bakery_shop");
+    assert_eq!(worked(&b), Some(0));
+    b.stand(at(DAY, 9, 0), "sidewalk_d");
+    assert_eq!(worked(&b), Some(90 * MINUTE));
+    b.until(at(DAY, 13, 0));
+    assert_eq!(worked(&b), Some(90 * MINUTE));
+    b.sim.step();
+    assert_eq!(worked(&b), None);
 }

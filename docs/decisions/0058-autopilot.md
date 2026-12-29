@@ -14,7 +14,9 @@ Sonderregeln nach dem Marker `PlayerControlled`. Damit war nicht zu unterscheide
 Regel am Menschen vor dem Bildschirm hängt oder am Mieter.
 
 **Stand:** Teil A ist fertig: Simulation, Körper in LOD 0, Szenario, Monitor und Ansicht. Offen
-sind Peters Abnahme und der Testspieler mit Arbeit (Teil B).
+ist Peters Abnahme. Teil B, der Testspieler mit Arbeit, steht in Notiz 0065: Ohne Stelle bewirbt
+sich der Autopilot seitdem. Was hier über ihn ohne Arbeit steht und gemessen ist, gilt, wenn es
+keine offene Stelle gibt.
 
 ## Entscheidung
 
@@ -259,8 +261,8 @@ Ohne eigene Regel folgt außerdem:
   Abnahme mit hohem Tempo darauf achten.
 - Dass sich ohne Autopilot kein Hash ändert, ist einmal gegen den Stand davor gemessen. Ein Test
   mit festem Hash bräche bei jeder Regeländerung.
-- Offen bleiben Arbeit und Testspieler (Teil B) und der Wohnkostenanteil: Ohne Arbeit trägt sich
-  sein Alltag auf Dauer nicht.
+- Offen bleibt der Wohnkostenanteil: Ohne Arbeit trägt sich sein Alltag auf Dauer nicht. Arbeit und
+  Testspieler: Notiz 0065.
 
 ## Tests
 
@@ -319,8 +321,8 @@ Ohne eigene Regel folgt außerdem:
 10. **Angefangener Haushaltseinkauf beim Ausschalten** gilt als erledigt, wenn der Spieler noch
     bezahlt, sonst verfällt er. Empfehlung: so lassen.
 11. **Geduld in der Schlange** beginnt beim Einschalten neu. Empfehlung: so lassen.
-12. **Kennzahlen des Autopilot** gibt es noch nicht, sie kommen mit dem Testspieler (Teil B).
-    Empfehlung: so lassen.
+12. **Kennzahlen des Autopilot:** Geld, Schichten und kritische Stunden des Spielers stehen seit Notiz
+    0065 im Report. Empfehlung: so lassen.
 13. **Antwort auf eine übernommene Wahl.** Schaltet der Spieler mitten in einer eigenen Wahl ein,
     hört er ihr Ende nicht mehr. Sonst müsste der Task sich merken, wer ihn begonnen hat.
     Empfehlung: so lassen.

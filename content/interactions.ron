@@ -462,7 +462,9 @@ InteractionsFile(
             advertises: { "duty": 40 },
         ),
         // Offene Stelle (Issue #168, Notiz 0063), nur für den Spieler. Am Kunden-Slot, damit
-        // es nur zur Öffnungszeit geht; mit `F` überlegt er es sich noch.
+        // es nur zur Öffnungszeit geht; mit `F` überlegt er es sich noch. `Npc` braucht der
+        // Autopilot für `job.seek` (Notiz 0065), Bewohner bewerben sich nicht. Kündigen kann
+        // nur der Spieler von Hand.
         Interaction(
             id: "job.apply",
             name: "Als Aushilfe bewerben",
@@ -470,7 +472,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "counter_buy") ],
             conditions: [],
             duration: Fixed(Minutes(2)),
-            modes: [PlayerAuto],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ ApplyForJob ],
             advertises: {},

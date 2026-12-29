@@ -64,7 +64,10 @@ pub(super) fn run_with(
     mut look: impl FnMut(&SimWorld),
 ) -> Report {
     let expectations = vec![
-        Expectation::ShiftAttendance { min_share: 0.9 },
+        Expectation::ShiftAttendance {
+            min_share: 0.9,
+            roles: BTreeMap::new(),
+        },
         Expectation::OpeningTime {
             max_delay_minutes: 5,
         },

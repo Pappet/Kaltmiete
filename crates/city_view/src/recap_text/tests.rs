@@ -187,6 +187,7 @@ fn naechste_schicht() {
             end: start + 6 * SimTime::TICKS_PER_HOUR,
             warnings: 0,
             owed: Money::ZERO,
+            worked: None,
         });
         let text = first(&data);
         assert!(text.ends_with(want), "{text}");

@@ -5,7 +5,7 @@
 //! Mit `debug_assertions` ignoriert; CI führt den Test im Release aus:
 //!   cargo test --release -p city_headless --test gelegenheitsjobs -- --nocapture
 
-use city_content::{Registry, ScenarioDef};
+use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{FlowCategory, Money, SimTime};
 use city_headless::{RunConfig, build_world, run};
 use city_sim::economy::{AccountId, BookingPurpose, Party};
@@ -23,7 +23,7 @@ const MAX_DIRTY: u64 = 60 * SimTime::TICKS_PER_MINUTE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
-    /// Ohne Stelle, im Autopilot.
+    /// Ohne Stelle, im Autopilot. Es ist auch keine offen.
     Gigs,
     /// Dazu die Stelle in der Bäckerei.
     WithJob,
@@ -41,11 +41,17 @@ fn scenario(seed: u64, case: Case) -> (RunConfig, Registry) {
     player.autopilot = case != Case::Idle;
     if case == Case::WithJob {
         player.job = Some("bakery".into());
-        // Mit ihm sind morgens drei da (`aushilfe_8_tage`).
-        let attendance = |e: &city_content::Expectation| {
-            matches!(e, city_content::Expectation::ShiftAttendance { .. })
-        };
-        scenario.expectations.retain(|e| !attendance(e));
+    } else {
+        // Sonst bewürbe er sich im Autopilot (Notiz 0065). Ohne ihn arbeiten die Bäcker, was
+        // sie immer arbeiten.
+        for business in registry.businesses.values_mut() {
+            business.openings.clear();
+        }
+        for expectation in &mut scenario.expectations {
+            if let Expectation::ShiftAttendance { roles, .. } = expectation {
+                roles.clear();
+            }
+        }
     }
     scenario.apply(&mut registry).unwrap();
     (RunConfig::from_scenario(&scenario), registry)

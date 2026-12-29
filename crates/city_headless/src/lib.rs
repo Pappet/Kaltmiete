@@ -113,6 +113,7 @@ mod status;
 pub use collector_report::{CollectorDay, CollectorMetrics, CollectorWeek};
 pub use deposit_report::DepositMetrics;
 pub use items_report::LooseMetrics;
+use player_report::PlayerLog;
 pub use player_report::PlayerMetrics;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
@@ -179,8 +180,8 @@ pub struct DayMetrics {
     /// Flaschensammler (Issue #79); ohne Sammler fehlt der Schlüssel.
     #[serde(skip_serializing_if = "CollectorMetrics::is_empty")]
     pub collectors: CollectorMetrics,
-    /// Postfach des Spielers (Issue #165); ohne Spieler im Szenario fehlt der
-    /// Schlüssel.
+    /// Der Spieler: Postfach (Issue #165), Geld, Schichten und Bedürfnisse (#167); ohne
+    /// Spieler im Szenario fehlt der Schlüssel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub player: Option<PlayerMetrics>,
 }
@@ -765,7 +766,7 @@ impl Report {
                 row(d.day, metric, key, value);
             }
             for (metric, key, n) in d.player.iter().flat_map(PlayerMetrics::csv_rows) {
-                row(d.day, metric, key, n.to_string());
+                row(d.day, metric, key, n);
             }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
             for (business, b) in &d.businesses {
@@ -1356,7 +1357,7 @@ pub(crate) fn run_with_hook(
     let mut collectors =
         collector_report::CollectorLog::new(collectors.map(|(&id, _)| id).collect());
     let mut player_days: Vec<Option<PlayerMetrics>> = Vec::new();
-    let mut next_message = 0;
+    let mut player_log = PlayerLog::new(registry, &config.expectations);
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1380,6 +1381,10 @@ pub(crate) fn run_with_hook(
         hook(&mut sim);
         let now = sim.now();
         // Ereignisse liegen im abgelaufenen Abschnitt.
+        let has_player = config.player.is_some() && entry.is_none_or(|at| at < now);
+        if has_player {
+            player_log.sample(&sim, SAMPLE_MINUTES, &mut violations);
+        }
         for ev in sim.drain_task_events() {
             let Some(resident) = residents.get(&ev.agent) else {
                 continue;
@@ -1584,8 +1589,7 @@ pub(crate) fn run_with_hook(
             status_days.push(status::metrics(&status_events, active, &residents, day - 1));
             // Nach dem Szenario und nicht nach dem Agenten: Den gibt es nach einer
             // Räumung nicht mehr, ihre Nachricht schon.
-            let has_player = config.player.is_some() && entry.is_none_or(|at| at < now);
-            player_days.push(has_player.then(|| PlayerMetrics::measure(&mut next_message, &sim)));
+            player_days.push(has_player.then(|| player_log.finish_day(&sim, &mut violations)));
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));
             for &min in &min_walks {
@@ -1611,6 +1615,7 @@ pub(crate) fn run_with_hook(
         }
         violations.extend(found);
     }
+    player_log.finish(end, &mut violations);
     // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
     closings.flush(end);
     // Am Laufende offene Tasks zählen bis zum Ende.
@@ -1790,7 +1795,7 @@ pub(crate) fn run_with_hook(
                     }
                 }
             }
-            Expectation::ShiftAttendance { min_share } => {
+            Expectation::ShiftAttendance { min_share, roles } => {
                 let place_of = |object: ObjectId| place_of_object(&sim, object);
                 check_attendance(
                     config,
@@ -1800,6 +1805,7 @@ pub(crate) fn run_with_hook(
                     &departures(sim.contracts()),
                     &tasks,
                     *min_share,
+                    roles,
                     &label,
                     &place_of,
                     &mut violations,
@@ -1880,7 +1886,10 @@ pub(crate) fn run_with_hook(
             | Expectation::NoStuckBodies { .. }
             | Expectation::RentOnTime
             | Expectation::RentReduction { .. }
-            | Expectation::DepositBacked => {}
+            | Expectation::DepositBacked
+            | Expectation::PlayerSurvives { .. }
+            | Expectation::PlayerRentOnTime { .. }
+            | Expectation::PlayerLivesOnWork { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -3089,6 +3098,7 @@ fn departures(contracts: &Contracts) -> BTreeMap<HouseholdId, SimTime> {
 /// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht. Tage mit
 /// Krankmeldung (`sick`) zählen nicht mit. Nach dem Abgang des Haushalts
 /// (`departures`) gibt es keine Schicht mehr, eine laufende zählt bis dahin.
+/// Verlangt ist `min_share`, für die Rollen in `role_shares` deren Wert.
 #[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
@@ -3098,14 +3108,19 @@ fn check_attendance(
     departures: &BTreeMap<HouseholdId, SimTime>,
     tasks: &[Task],
     min_share: f32,
+    role_shares: &BTreeMap<String, f32>,
     label: &dyn Fn(AgentId) -> String,
     place_of: &dyn Fn(ObjectId) -> Option<PlaceId>,
     violations: &mut Vec<Violation>,
 ) {
     for (&id, resident) in residents {
-        let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
+        let Some(role) = &resident.role else {
             continue;
         };
+        let Some(def) = registry.roles.get(role) else {
+            continue;
+        };
+        let min_share = role_shares.get(role).copied().unwrap_or(min_share);
         if !def.fixed_hours {
             continue; // niemand wartet auf ihn (Issue #79)
         }

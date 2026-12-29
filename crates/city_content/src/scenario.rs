@@ -111,7 +111,7 @@ impl ScenarioIntent {
     }
 
     /// Objekt und Bezeichnung, wenn es eine Eingabe des Spielers ist.
-    fn of_player(&self) -> Option<(&str, &'static str)> {
+    pub fn of_player(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::ReportDefect { object, .. } => Some((object, "ReportDefect")),
             Self::Choose { object, .. } => Some((object, "Choose")),
@@ -285,8 +285,13 @@ pub enum Expectation {
     },
     /// Jeder Erwerbstätige ist an Arbeitstagen mindestens `min_share` seiner
     /// Schichtzeit mit Pflichtaufgaben beschäftigt (Weg dorthin eingeschlossen).
-    /// Krankgemeldete Schichten zählen nicht.
-    ShiftAttendance { min_share: f32 },
+    /// Krankgemeldete Schichten zählen nicht. `roles` senkt den Anteil für einzelne Rollen,
+    /// etwa für die Kollegen einer Aushilfe (Notiz 0065).
+    ShiftAttendance {
+        min_share: f32,
+        #[serde(default)]
+        roles: BTreeMap<String, f32>,
+    },
     /// Kein Bedürfnis aus `needs` liegt länger als `max_minutes` am Stück
     /// unter `below`.
     CriticalNeeds {
@@ -383,6 +388,27 @@ pub enum Expectation {
         #[serde(default)]
         max: Option<i64>,
     },
+    /// Der Spieler überlebt (Issue #167): Keines seiner `needs` liegt länger als
+    /// `max_minutes` am Stück unter `below`, wie [`Expectation::CriticalNeeds`], und an jedem Tagesende hat er seine Wohnung. Wie die
+    /// beiden nächsten gilt sie nur für ihn und braucht einen Spieler im Szenario.
+    PlayerSurvives {
+        needs: Vec<String>,
+        below: f32,
+        max_minutes: u32,
+    },
+    /// Der Spieler zahlt jede Miete voll am Tag der Fälligkeit und hat an keinem Tagesende
+    /// einen Rückstand (Issue #167). Im Lauf werden mindestens `min_payments` fällig, sonst
+    /// ist die Regel verletzt.
+    PlayerRentOnTime { min_payments: u32 },
+    /// Der Spieler lebt von seiner Arbeit (Issue #167): Er bekommt im Lauf mindestens
+    /// `min_wage` Lohn aus einer Stelle, dazu Geld aus Gelegenheitsjobs, sonst keines und
+    /// nichts von der Tafel. Erlaubt ist nur Pfand bis
+    /// `max_bottle_deposit` im ganzen Lauf: Er hat es beim Kauf seiner Getränke bezahlt und
+    /// bekommt es zurück.
+    PlayerLivesOnWork {
+        min_wage: Money,
+        max_bottle_deposit: Money,
+    },
 }
 
 /// Kennzahl eines Bands ([`Expectation::Band`]). Varianten nur anhängen, nie
@@ -424,7 +450,65 @@ impl Expectation {
             Expectation::NewEmpties { .. } => "Neues Leergut",
             Expectation::CollectorIncome { .. } => "Ertrag des Sammlers",
             Expectation::Band { .. } => "Band",
+            Expectation::PlayerSurvives { .. } => "Spieler überlebt",
+            Expectation::PlayerRentOnTime { .. } => "Spieler zahlt Miete",
+            Expectation::PlayerLivesOnWork { .. } => "Spieler lebt von Arbeit",
         }
+    }
+
+    /// Eine Ausnahme der Schichtzeit nennt eine Rolle, die es gibt, und senkt den Anteil.
+    fn check_attendance_roles(&self, registry: &Registry) -> Result<(), ContentError> {
+        let Expectation::ShiftAttendance { min_share, roles } = self else {
+            return Ok(());
+        };
+        for (role, share) in roles {
+            let known = registry.roles.contains_key(role);
+            if !known || !(0.0..*min_share).contains(share) {
+                return Err(ContentError::Invalid {
+                    id: self.rule().into(),
+                    reason: format!(
+                        "Ausnahme `{role}`: {share} (Rolle bekannt? Anteil ab 0 und unter {min_share}?)"
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Erwartungen an den Spieler brauchen einen, und eine Regel, die nichts prüft, ist ein
+    /// Schreibfehler.
+    fn check_player(&self, registry: &Registry, player: bool) -> Result<(), ContentError> {
+        let reason = match self {
+            Expectation::PlayerSurvives { needs, below, .. } => {
+                let unknown = needs.iter().find(|n| !registry.needs.contains_key(*n));
+                match unknown {
+                    Some(need) => Some(format!("unbekanntes Bedürfnis `{need}`")),
+                    // Unter 0 liegt nie ein Bedürfnis.
+                    None if below.is_nan() || *below <= 0.0 => {
+                        Some("`below` ist nicht über 0".into())
+                    }
+                    None => needs.is_empty().then(|| "ohne Bedürfnis".into()),
+                }
+            }
+            Expectation::PlayerRentOnTime { min_payments } => {
+                (*min_payments == 0).then(|| "`min_payments` ist 0".into())
+            }
+            Expectation::PlayerLivesOnWork {
+                min_wage,
+                max_bottle_deposit,
+            } => {
+                let sane = min_wage.is_positive() && *max_bottle_deposit >= Money::ZERO;
+                (!sane).then(|| "`min_wage` über 0 und `max_bottle_deposit` ab 0 nötig".into())
+            }
+            _ => return Ok(()),
+        };
+        let missing = || (!player).then(|| "ohne Spieler (Feld `player` fehlt)".into());
+        reason.or_else(missing).map_or(Ok(()), |reason: String| {
+            Err(ContentError::Invalid {
+                id: self.rule().into(),
+                reason,
+            })
+        })
     }
 
     /// Prüft die Parameter eines Bands: Ein Band, das nie oder immer verletzt
@@ -474,6 +558,8 @@ impl ScenarioDef {
         for expectation in &self.expectations {
             expectation
                 .check_band()
+                .and_then(|()| expectation.check_attendance_roles(registry))
+                .and_then(|()| expectation.check_player(registry, self.player.is_some()))
                 .map_err(|e| self.invalid_in_scenario(e))?;
         }
         for (from, to) in &self.role_replacements {
@@ -1335,5 +1421,81 @@ mod tests {
         assert_eq!(all, expected);
         let rules = ["Erreichbarkeit", "Festhänger"];
         assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
+    }
+
+    /// `ShiftAttendance` liest sich mit und ohne Ausnahmen. Eine unbekannte Rolle und eine
+    /// Ausnahme, die nichts senkt, lehnt das Laden ab.
+    #[test]
+    fn attendance_roles() {
+        let apply = |text: &str| {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            scenario.expectations = vec![ron::from_str(text).unwrap()];
+            let result = scenario.apply(&mut content());
+            result.map_err(|e| e.to_string())
+        };
+        apply("ShiftAttendance(min_share: 0.9)").unwrap();
+        apply("ShiftAttendance(min_share: 0.9, roles: {\"baker\": 0.5})").unwrap();
+        for role in ["\"backer\": 0.5", "\"baker\": 0.9", "\"baker\": -0.1"] {
+            let text = format!("ShiftAttendance(min_share: 0.9, roles: {{{role}}})");
+            assert!(apply(&text).unwrap_err().contains("Ausnahme"), "{role}");
+        }
+    }
+
+    /// Die Erwartungen an den Spieler lesen sich aus RON und brauchen ihn im Szenario
+    /// (Issue #167). Was nichts prüfte, lehnt das Laden ab.
+    #[test]
+    fn player_expectations() {
+        let text = "[PlayerSurvives(needs: [\"hunger\"], below: 10.0, max_minutes: 60), \
+                    PlayerRentOnTime(min_payments: 2), \
+                    PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100)]";
+        let all: Vec<Expectation> = ron::from_str(text).unwrap();
+        let rules = [
+            "Spieler überlebt",
+            "Spieler zahlt Miete",
+            "Spieler lebt von Arbeit",
+        ];
+        assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
+        let apply = |expectation: Expectation, player: bool| {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            scenario.player = player.then(PlayerStartDef::default);
+            scenario.expectations = vec![expectation];
+            let result = scenario.apply(&mut content());
+            result.map_err(|e| e.to_string())
+        };
+        for expectation in all {
+            apply(expectation.clone(), true).unwrap();
+            let error = apply(expectation, false).unwrap_err();
+            assert!(error.contains("ohne Spieler"), "{error}");
+        }
+        for (text, expected) in [
+            (
+                "PlayerSurvives(needs: [], below: 10.0, max_minutes: 60)",
+                "ohne Bedürfnis",
+            ),
+            (
+                "PlayerSurvives(needs: [\"mut\"], below: 10.0, max_minutes: 60)",
+                "`mut`",
+            ),
+            (
+                "PlayerSurvives(needs: [\"hunger\"], below: 0.0, max_minutes: 60)",
+                "`below`",
+            ),
+            (
+                "PlayerSurvives(needs: [\"hunger\"], below: NaN, max_minutes: 60)",
+                "`below`",
+            ),
+            ("PlayerRentOnTime(min_payments: 0)", "`min_payments`"),
+            (
+                "PlayerLivesOnWork(min_wage: 0, max_bottle_deposit: 0)",
+                "`min_wage`",
+            ),
+            (
+                "PlayerLivesOnWork(min_wage: 1, max_bottle_deposit: -1)",
+                "`max_bottle_deposit`",
+            ),
+        ] {
+            let error = apply(ron::from_str(text).unwrap(), true).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 }

@@ -11,7 +11,15 @@ use city_content::{GameDuration, Registry, StepDef, WaitCondition};
 use proptest::prelude::*;
 use std::sync::LazyLock;
 
-static CONTENT: LazyLock<Registry> = LazyLock::new(registry);
+/// Ohne offene Stelle: Eine Zusage unterwegs gäbe ihm Rolle und Plan, und darum geht es hier
+/// nicht (`job::tests::umschalten_waehrend_der_bewerbung`).
+static CONTENT: LazyLock<Registry> = LazyLock::new(without_job);
+
+fn without_job() -> Registry {
+    let mut reg = registry();
+    crate::test_support::without_openings(&mut reg);
+    reg
+}
 
 const PAY: &str = "checkout.pay";
 const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
@@ -543,7 +551,7 @@ fn einschalten_mit_ware() {
 /// Platz ist weg, die Ware einmal zurück, die Aufgabe verfallen.
 #[test]
 fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
-    let mut reg = registry();
+    let mut reg = without_job();
     let pay = reg.interactions.get_mut(PAY).unwrap();
     pay.modes = vec![city_content::ExecutionMode::Npc];
     let empty = PlayerStartDef {

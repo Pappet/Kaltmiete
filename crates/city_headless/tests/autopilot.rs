@@ -1,13 +1,13 @@
-//! Der Spieler im Autopilot (Issue #167, Notiz 0058): Das Szenario
-//! `autopilot_8_tage.ron` auf den Seeds 1–3. Seine Erwartungen gelten nur für die
-//! Bewohner, hier geht es um den Spieler selbst: Er versorgt sich, meldet die kaputte
-//! Heizung, kauft ein und zahlt die Miete.
+//! Der Spieler im Autopilot ohne Arbeit (Issue #167, Notiz 0058): Das Szenario
+//! `autopilot_8_tage.ron` ohne offene Stelle auf den Seeds 1–3. Seine Erwartungen gelten
+//! nur für die Bewohner, hier geht es um den Spieler selbst: Er versorgt sich, meldet die
+//! kaputte Heizung, kauft ein und zahlt die Miete. Mit Stelle: `testspieler.rs`.
 //!
 //! Mit `debug_assertions` ist der Test ignoriert. CI führt ihn im Job „Simulation“ als
 //! eigenen Release-Schritt aus:
 //!   cargo test --release -p city_headless --test autopilot -- --nocapture
 
-use city_content::{Registry, ScenarioDef};
+use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{Money, SimTime};
 use city_headless::{RunConfig, build_world, run};
 use city_sim::maintenance::MaintenanceEventKind as Repair;
@@ -30,6 +30,16 @@ fn scenario(seed: u64) -> (RunConfig, Registry) {
     let path = root.join("scenarios/autopilot_8_tage.ron");
     let mut scenario = ScenarioDef::load(path).unwrap();
     scenario.seed = seed;
+    // Sonst bewürbe er sich (Notiz 0065). Ohne ihn im Betrieb gilt für die Bäcker, was
+    // immer gilt.
+    for business in registry.businesses.values_mut() {
+        business.openings.clear();
+    }
+    let attendance = Expectation::ShiftAttendance {
+        min_share: 0.9,
+        roles: BTreeMap::new(),
+    };
+    scenario.expectations.push(attendance);
     scenario.apply(&mut registry).unwrap();
     (RunConfig::from_scenario(&scenario), registry)
 }

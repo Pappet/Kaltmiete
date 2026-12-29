@@ -217,6 +217,14 @@ pub(crate) fn without_cold(reg: &mut Registry) {
         .expect("Status-Effekt `cold`");
 }
 
+/// Nimmt alle offenen Stellen aus `reg`: Dann sucht auch der Autopilot des Spielers keine
+/// Arbeit (Notiz 0065).
+pub(crate) fn without_openings(reg: &mut Registry) {
+    for business in reg.businesses.values_mut() {
+        business.openings.clear();
+    }
+}
+
 /// Ohne Gelegenheitsjobs (Issue #170): Nichts hängt aus. Für Vergleiche des Autopilots mit
 /// Bewohnern, die keine haben.
 pub(crate) fn without_gigs(reg: &mut Registry) {

@@ -1017,10 +1017,23 @@ DistrictDef(
             let error = reg.validate().unwrap_err().to_string();
             assert!(error.contains(expected), "{expected}: {error}");
         }
-        let mut reg = load();
-        let apply = reg.interactions.get_mut("job.apply").unwrap();
-        apply.modes.push(crate::ExecutionMode::Npc);
-        let error = reg.validate().unwrap_err().to_string();
-        assert!(error.contains("PlayerAuto"), "{error}");
+        use crate::ExecutionMode::{Npc, PlayerActive, PlayerAuto};
+        let modes = [
+            ("job.quit", vec![Npc, PlayerAuto], "QuitJob nur"),
+            ("job.quit", vec![Npc], "QuitJob nur"),
+            ("job.apply", vec![Npc], "ApplyForJob nur"),
+            ("job.apply", vec![PlayerAuto], "ApplyForJob nur"),
+            (
+                "job.apply",
+                vec![Npc, PlayerActive, PlayerAuto],
+                "ApplyForJob nur",
+            ),
+        ];
+        for (id, modes, expected) in modes {
+            let mut reg = load();
+            reg.interactions.get_mut(id).unwrap().modes = modes;
+            let error = reg.validate().unwrap_err().to_string();
+            assert!(error.contains(expected), "{id}: {error}");
+        }
     }
 }

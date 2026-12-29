@@ -339,7 +339,6 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
     };
     let mut money_effects = 0;
     let mut goods_moves = false;
-    let mut job_step = false;
     for effect in &interaction.effects {
         match effect {
             Effect::TakeGoods(good) => {
@@ -492,8 +491,9 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
-            | Effect::SetStatus { .. } => {}
-            Effect::ApplyForJob | Effect::QuitJob => job_step = true,
+            | Effect::SetStatus { .. }
+            | Effect::ApplyForJob
+            | Effect::QuitJob => {}
             // Der Lohn kommt aus `balance.ron` (`player::gig`).
             Effect::Gig(step) => match step {
                 GigStep::PickUp => goods_moves = true,
@@ -506,9 +506,14 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             },
         }
     }
-    // Bewohner wechseln keine Stelle; ihre Rollen stehen fest.
-    if job_step && interaction.modes != [ExecutionMode::PlayerAuto] {
-        let reason = "ApplyForJob und QuitJob nur mit `modes: [PlayerAuto]`";
+    // `Npc` heißt hier: der Autopilot. Er bewirbt sich, kündigt aber nie von selbst.
+    let has = |effect| interaction.effects.contains(&effect);
+    let auto = [ExecutionMode::Npc, ExecutionMode::PlayerAuto];
+    if has(Effect::QuitJob) && interaction.modes != auto[1..] {
+        let reason = "QuitJob nur mit `modes: [PlayerAuto]`";
+        issues.push(Rule::References, INTERACTIONS, invalid(reason.into()));
+    } else if has(Effect::ApplyForJob) && interaction.modes != auto {
+        let reason = "ApplyForJob nur mit `modes: [Npc, PlayerAuto]`";
         issues.push(Rule::References, INTERACTIONS, invalid(reason.into()));
     }
     for condition in &interaction.conditions {

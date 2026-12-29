@@ -82,7 +82,7 @@ use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
-use crate::player::job::staff_role;
+use crate::player::job::{self, staff_role};
 use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
@@ -1820,6 +1820,10 @@ fn score_agent(
                 if modifies_object(interaction) {
                     continue;
                 }
+                // Um eine Stelle geht es nur mit `job.seek` (Notiz 0065).
+                if job::concerns(interaction) {
+                    continue;
+                }
                 // Gelegenheitsjobs holt der Spieler nur mit seinen Tasks (Issue #170).
                 if crate::player::gig::concerns(interaction) {
                     continue;
@@ -2326,6 +2330,9 @@ fn score_defined_task(
         return None;
     }
     let (target, place) = est.first.clone()?;
+    if def.id == job::SEEK_TASK && !job::seeks_at(world, view.id, place) {
+        return None;
+    }
     let duration_ticks = est.clock - view.now;
     if spec.max_ticks.is_some_and(|max| duration_ticks > max) {
         return None; // liefe sicher in das Zeitlimit
@@ -2394,8 +2401,8 @@ fn score_defined_task(
 /// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
 /// nur mit getragener eigener Vorratsware; ein eigener Gang mit Leergut erst ab
 /// `return_empties_from`, der des Flaschensammlers nach [`collector_return_due`]
-/// (Issue #79). `None`: kein Kandidat; sonst die
-/// Dringlichkeit des Terms „household“.
+/// (Issue #79); Arbeit sucht nur der Spieler im Autopilot (Notiz 0065).
+/// `None`: kein Kandidat; sonst die Dringlichkeit des Terms „household“.
 fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
     if let Some(kind) = def.household {
         let hh = view.household_id?;
@@ -2427,6 +2434,8 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             None
         }
         RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
+        // Ohne Stelle gibt es bald kein Geld: volle Dringlichkeit.
+        job::SEEK_TASK => job::seeks_work(world, view.id).then_some(1.0),
         _ => Some(household::base_urgency(world)),
     }
 }

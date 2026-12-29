@@ -1,8 +1,8 @@
-// Szenario „Autopilot, 8 Tage“ (Issue #167): Der Spieler lebt vom ersten Tick an wie ein
-// Bewohner ohne Arbeit. Er meldet die Heizung seiner Wohnung, die ab Start kaputt ist,
-// kauft ein und zahlt am achten Tag (Montag, 08:00) die erste Miete. Die Erwartungen
-// gelten für die Bewohner, nicht für ihn. Was er tut, prüft auf den Seeds 1–3
-// `crates/city_headless/tests/autopilot.rs`.
+// Szenario „Autopilot, 8 Tage“ (Issue #167): Der Spieler lebt vom ersten Tick an im
+// Autopilot. Er meldet die Heizung seiner Wohnung, die ab Start kaputt ist, kauft ein,
+// bewirbt sich in der Bäckerei (Notiz 0065) und zahlt am achten Tag (Montag, 08:00) die
+// erste Miete. Die Erwartungen gelten für die Bewohner, nicht für ihn. Wie er ohne offene
+// Stelle lebt, prüft auf den Seeds 1–3 `crates/city_headless/tests/autopilot.rs`.
 //   cargo run --release -p city_headless -- --scenario scenarios/autopilot_8_tage.ron --check-determinism --report csv
 Scenario(
     name: "Autopilot, 8 Tage",
@@ -14,9 +14,9 @@ Scenario(
         "a_flat_2_radiator": (broken: Some(true)),
     },
     expectations: [
-        // Wie `spieler_8_tage`.
+        // Wie `spieler_8_tage`; warum die Bäcker weniger müssen, steht in `aushilfe_8_tage`.
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
-        ShiftAttendance(min_share: 0.9),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
         OpeningTime(max_delay_minutes: 5),
         MoneyConservation,

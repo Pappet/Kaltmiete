@@ -14,7 +14,7 @@
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents};
 use super::lapse::LapseRules;
 use super::mailbox::{self, MessageKind};
-use super::{Player, autopilot, by_hand, place_of, shop};
+use super::{Player, autopilot, by_hand, is_player, place_of, shop};
 use crate::ai::{PlaceIndex, agent_role};
 use crate::business::BusinessCatalog;
 use crate::components::Agent;
@@ -32,6 +32,9 @@ use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Task, mit dem der Autopilot sich bewirbt (`tasks.ron`).
+pub(crate) const SEEK_TASK: &str = "job.seek";
 
 /// Kein Objekt: Antworten zur Schicht hängen an keinem.
 pub const NO_OBJECT: ObjectId = ObjectId(0);
@@ -213,7 +216,7 @@ fn step_of(interaction: &Interaction) -> Option<Step> {
 }
 
 /// Geht es um eine Stelle?
-pub(super) fn concerns(interaction: &Interaction) -> bool {
+pub(crate) fn concerns(interaction: &Interaction) -> bool {
     step_of(interaction).is_some()
 }
 
@@ -254,6 +257,31 @@ pub(super) fn refused(
     }
 }
 
+/// Sucht der Agent Arbeit? Nur der Spieler im Autopilot, solange er keine Stelle hat.
+pub(crate) fn seeks_work(world: &World, id: AgentId) -> bool {
+    let player = world.get_resource::<Player>().filter(|p| p.id == id);
+    player.is_some_and(|p| {
+        !has_post(world, p.entity) && world.get::<autopilot::Autopilot>(p.entity).is_some()
+    })
+}
+
+/// Bewirbt sich der Autopilot beim Betrieb an `place`? Nicht vor dem Ende einer Sperrfrist,
+/// und nie, wo der Spieler selbst gekündigt hat: Das war sein Wille. Zu erkennen ist es am
+/// Eintrag ohne Sperrfrist; die setzt eine Kündigung wegen Fehlschichten, und [`hire`]
+/// löscht sie. Bewirbt er sich dort von Hand, gilt danach wieder alles. Ohne Sperrfrist endet
+/// eine Stelle sonst nur, wenn der Content sie streicht ([`close`]); auch dann sucht er dort
+/// nicht mehr, selbst wenn sie wiederkommt.
+pub(crate) fn seeks_at(world: &World, id: AgentId, place: PlaceId) -> bool {
+    let Some((business, _)) = opening_at(world, place) else {
+        return false;
+    };
+    let now = world.resource::<Clock>().now;
+    let player = world.resource::<AgentIndex>().0.get(&id);
+    let job = player.and_then(|&entity| world.get::<Employment>(entity));
+    let record = job.and_then(|job| job.records.get(business));
+    record.is_none_or(|r| r.rehire_at.is_some_and(|until| now >= until))
+}
+
 /// Wendet `ApplyForJob` und `QuitJob` einer zu Ende gebrachten Interaktion an.
 pub(crate) fn apply_effects(
     world: &mut World,
@@ -268,8 +296,10 @@ pub(crate) fn apply_effects(
     let Some(place) = world.get::<SmartObject>(object).map(|o| o.place) else {
         return;
     };
-    // Währenddessen hat sich vielleicht etwas geändert, etwa durch den Autopilot.
-    if !offers(world, entity, place, interaction)
+    // Die Rollen der Bewohner stehen fest. Und währenddessen hat sich vielleicht etwas
+    // geändert, etwa durch den Autopilot.
+    if !is_player(world, entity)
+        || !offers(world, entity, place, interaction)
         || refused(world, entity, place, interaction).is_err()
     {
         return;
@@ -603,6 +633,8 @@ pub struct JobView {
     pub warnings: u8,
     /// Verdient, aber noch nicht überwiesen.
     pub owed: Money,
+    /// Ticks, die er in der laufenden Schicht schon im Betrieb war; `None` außerhalb.
+    pub worked: Option<u64>,
 }
 
 impl SimWorld {
@@ -623,11 +655,16 @@ impl SimWorld {
         };
         let record = world.get::<Employment>(entity)?.records.get(&post.business);
         let record = record.copied().unwrap_or_default();
+        let worked = post.shift.map(|s| {
+            let since = s.since.map_or(0, |at| self.now().ticks() - at.ticks());
+            s.worked + since
+        });
         Some(JobView {
             start,
             end,
             warnings: record.warnings,
             owed: record.owed,
+            worked,
         })
     }
 }

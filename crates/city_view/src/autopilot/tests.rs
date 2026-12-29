@@ -457,10 +457,12 @@ fn beobachter() {
 }
 
 /// Im Zeitraffer bleibt das Tempo, auch wenn er ansteht. In der Pause schaltet nichts um. `W`
-/// geht auf 1× und übernimmt.
+/// geht auf 1× und übernimmt. Eine Stelle gibt es hier nicht: Zusage und Schicht hielten an.
 #[test]
 fn zeitraffer_und_pause() {
     let mut app = town(60.0, MORNING);
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    sim.close_openings_for_test();
     tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::KeyO);
     frames(&mut app, 5);
