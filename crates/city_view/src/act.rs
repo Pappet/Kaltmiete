@@ -40,6 +40,7 @@ use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 use crate::recap;
+use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
 pub const NOTE_SECONDS: f32 = 4.0;
@@ -328,6 +329,10 @@ pub fn answers(
     }
     let registry = &content.registry;
     let defects = sim.0.player_defects();
+    // Wie ein Kunde ausging, steht im Kasten der Kasse.
+    let on_duty = sim.0.player_till().is_some();
+    let mut events = events;
+    events.retain(|e| !(on_duty && e.kind == PlayerEventKind::Finished));
     if let Some(text) = act_text::note(&events, now.quit, offer.closed, &defects, registry) {
         note.show(text, NOTE_SECONDS);
     }
@@ -371,11 +376,16 @@ pub fn offer(
             let blocked = o
                 .blocked
                 .filter(|e| !(stale && *e == InteractionError::OutOfReach));
+            let name = match o.serves {
+                true => TAKE_OVER.to_owned(),
+                false => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+            };
             Row {
-                name: known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                name,
                 id: o.interaction,
                 price: o.price,
-                ticks: o.ticks,
+                // Der Dienst dauert, bis er geht.
+                ticks: if o.serves { (0, 0) } else { o.ticks },
                 blocked: blocked.map(|e| act_text::blocked(&e, closed)),
             }
         });

@@ -38,6 +38,7 @@ use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, Failure
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
 use crate::player::autopilot::Autopilot;
+use crate::player::till::{Serving, Till};
 use crate::player::{ActiveLapse, Mailbox, Message, MessageKind, PlayerActivity};
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -278,7 +279,7 @@ relink! {
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
-        id, needs, lod, rng_pos, wake_stats, personality, player, activity, autopilot, role, plans, location,
+        id, needs, lod, rng_pos, wake_stats, personality, player, activity, autopilot, till, role, plans, location,
         known, visited, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         status, sick_leave, body,
     }
@@ -331,6 +332,8 @@ relink! {
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
     Autopilot { since }
+    Till { object, on_duty, serving }
+    Serving { since, auto_end, active }
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task }
     Message { id, at, kind, read }
@@ -490,6 +493,7 @@ impl Relink for PlayerCommand {
                 object: _,
                 interaction: _,
             }
+            | Self::Automate
             | Self::Abort
             | Self::Complete {
                 quality: _,

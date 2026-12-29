@@ -3,6 +3,7 @@
 //! Bis zum Einzug gibt es ihn nicht: Das Viertel rechnet ohne ihn, und nichts von ihm
 //! läuft. Danach unterscheidet sich nur, was ihm gehört.
 
+use super::till::Till;
 use super::{Player, PlayerError};
 use crate::ai::Location;
 use crate::components::Needs;
@@ -11,7 +12,8 @@ use crate::status::{StatusSource, set_status};
 use crate::world::SimWorld;
 use bevy_ecs::prelude::*;
 use city_content::{PlayerStartDef, Registry, overdue_since};
-use city_core::{AgentId, ContractId, PlaceId, SimTime};
+use city_core::ids::object_id;
+use city_core::{AgentId, ContractId, ObjectId, PlaceId, SimTime};
 
 impl SimWorld {
     /// Der gemeinsame Startweg von Runner, Monitor und Ansicht: rechnet ohne Spieler bis
@@ -60,6 +62,7 @@ pub fn run_up_line(now: SimTime, at: SimTime) -> String {
 /// Aufgelöste Startwerte, vor der ersten Änderung der Welt geprüft.
 pub(super) struct Resolved {
     place: Option<PlaceId>,
+    till: Option<ObjectId>,
     overdue_since: Option<SimTime>,
 }
 
@@ -81,10 +84,16 @@ pub(super) fn resolve(
         return Err(invalid("Rückstand ohne Mietvertrag".into()));
     }
     let layout = registry.district_layout(district);
+    let till = start.till.as_deref();
+    let till_place = till.and_then(|key| {
+        let mut placed = layout?.placed_objects().iter();
+        Some(placed.find(|o| o.key == key)?.place)
+    });
     let place = (start.place.as_deref()).and_then(|key| layout?.place_id(key));
     let due = start.arrears.map(|_| start.dunning);
     Ok(Resolved {
-        place,
+        place: place.or(till_place),
+        till: till.map(|key| object_id(district, key)),
         overdue_since: due.and_then(|stage| overdue_since(registry, now, stage)),
     })
 }
@@ -106,6 +115,9 @@ pub(super) fn apply(
     if let Some(place) = resolved.place {
         world.entity_mut(entity).insert(Location { place });
         crate::climate::refresh_agent(world, entity);
+    }
+    if let Some(till) = resolved.till {
+        world.entity_mut(entity).insert(Till::new(till));
     }
     for (id, &intensity) in &start.status {
         set_status(world, entity, id, intensity, StatusSource::Start);

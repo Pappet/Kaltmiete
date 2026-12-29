@@ -14,6 +14,7 @@ use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::player::PlayerEventKind;
 use crate::player::autopilot::Autopilot;
+use crate::player::till::{Serving, Till};
 use crate::population::object_id;
 use crate::reservations::ReservationKey;
 use crate::tasks::Binding;
@@ -213,6 +214,17 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     // Ohne eigenen Tick, damit alles andere bleibt, wie es ist.
     sim.world_mut().resource_mut::<SimInputs>().autopilot = true;
     crate::player::autopilot::engage(sim.world_mut());
+    let player = {
+        let id = sim.player().unwrap();
+        sim.world().resource::<AgentIndex>().0[&id]
+    };
+    let mut till = Till::new(object_id("mini", "kiosk_counter_1"));
+    till.serving = Some(Serving {
+        since: SimTime::at(1, 9, 0),
+        auto_end: SimTime(SimTime::at(1, 9, 0).ticks() + 100),
+        active: true,
+    });
+    sim.world_mut().entity_mut(player).insert(till);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -1791,7 +1803,7 @@ fn state_without_visits_loads_them_empty() {
     let agents = sim.world().resource::<AgentIndex>().0.len();
     // MessagePack: Schlüssel samt leerem Wert fort, je Agent ein Feld weniger.
     let (old, fields) = replace_bytes(&bytes(&sim), b"\xa7visited\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1a\xa2id", b"\xde\x00\x19\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
     assert_eq!((fields, headers), (agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
@@ -1811,12 +1823,29 @@ fn state_without_autopilot_loads() {
     let (old, wish) = replace_bytes(&bytes(&sim), b"\xa9autopilot\xc2", b"");
     let (old, inputs) = replace_bytes(&old, b"\x86\xaatime_scale", b"\x85\xaatime_scale");
     let (old, fields) = replace_bytes(&old, b"\xa9autopilot\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1a\xa2id", b"\xde\x00\x19\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
     assert_eq!((wish, inputs, fields, headers), (1, 1, agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
     assert!(!loaded.autopilot() && loaded.autopilot_since().is_none());
+    assert!(bytes(&loaded) == bytes(&sim));
+    runs_on(&loaded, &registry);
+}
+
+/// Ein Stand von vor dem Kassieren: Kein Agent hat das Feld `till`.
+#[test]
+fn state_without_till_loads() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    let agents = sim.world().resource::<AgentIndex>().0.len();
+    let (old, fields) = replace_bytes(&bytes(&sim), b"\xa4till\xc0", b"");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
+    assert_eq!((fields, headers), (agents, agents));
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    assert!(loaded.player_till().is_none());
     assert!(bytes(&loaded) == bytes(&sim));
     runs_on(&loaded, &registry);
 }

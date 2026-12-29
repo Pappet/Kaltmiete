@@ -30,6 +30,7 @@ use crate::objects::{
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
 use crate::player::autopilot::Autopilot;
+use crate::player::till::Till;
 use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
 };
@@ -1316,12 +1317,13 @@ impl SimWorld {
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
     /// muss: immer `now`, solange es LOD 0 gibt oder geben kann, der Spieler
-    /// ansteht oder unbezahlte Ware trägt oder der Autopilot umschaltet.
+    /// ansteht, unbezahlte Ware trägt oder gleich wieder an die Kasse tritt oder der Autopilot umschaltet.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
         if self.world.resource::<FullCount>().0 > 0
             || lod0_active(&self.world)
             || crate::player::is_shopping(&self.world)
+            || crate::player::till::must_return(&self.world)
             || crate::player::autopilot::switch_pending(&self.world)
         {
             return now;
@@ -1511,6 +1513,7 @@ impl SimWorld {
                 Option<&crate::player::PlayerActivity>,
                 Option<&crate::ai::VisitedPlaces>,
                 Option<&Autopilot>,
+                Option<&Till>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1526,7 +1529,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player, activity, visited, autopilot),
+            (inbox, interrupted, body, is_player, activity, visited, autopilot, till),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1627,6 +1630,9 @@ impl SimWorld {
             crate::player::hash_marker(&mut h, is_player);
             if let Some(autopilot) = autopilot {
                 autopilot.hash_into(&mut h);
+            }
+            if let Some(till) = till {
+                till.hash_into(&mut h);
             }
             if let Some(activity) = activity {
                 activity.hash_into(&mut h);

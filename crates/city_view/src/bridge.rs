@@ -277,7 +277,8 @@ impl Clockwork {
             Intent::PlayerPose { .. }
             | Intent::ChooseInteraction { .. }
             | Intent::AbortInteraction
-            | Intent::CompleteInteraction { .. } => self.autopilot = Some(false),
+            | Intent::CompleteInteraction { .. }
+            | Intent::AutomateInteraction => self.autopilot = Some(false),
             Intent::ReportDefect { .. }
             | Intent::MarkMessagesRead { .. }
             | Intent::SetFocus { .. }

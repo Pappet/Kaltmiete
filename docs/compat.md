@@ -132,6 +132,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Di 07:02 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron     # Sa 07:58 hinter der Theke im Kiosk, kassieren
 cargo run --release -p city_view -- --scenario scenarios/start/tag_vor_der_raeumung.ron  # So 10:00, gekündigt, Mo 08:00 Räumung
 ```
 
@@ -317,6 +318,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/anzeige.txt --dichte 2 --out bilder/
 ```
 
+Kassieren in vier Bildern (`shots/kasse.txt`, rechnet zwölf Spieltage vor). Die Zeile `kasse Tag Uhrzeit
+TASTEN` tippt beim Kunden, der gerade bezahlt: `e` Eingabe, `<` `>` Sorte, `+` `-` Stück:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario scenarios/start/kasse_uebernehmen.ron \
+  --shots crates/city_view/shots/kasse.txt --dichte 2 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 
@@ -374,6 +384,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
+| Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -414,6 +425,17 @@ beginnt sie, `F` bricht ab.
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
+
+**Kassieren** (nur mit der Vorlage `kasse_uebernehmen`, Notiz 0061): Der Spieler steht hinter der
+Theke, `E` übernimmt die Kasse, `F` gibt sie wieder ab. Mit `R` oder `3` wartest du auf Kundschaft;
+der Zeitraffer hält, sobald jemand bezahlt.
+
+- Eingabe scannt, nennt dann den Betrag und gibt zuletzt das Wechselgeld heraus. Dafür wählen
+  Pfeil links und rechts die Münze oder den Schein, hoch legt ein Stück dazu, runter nimmt es weg.
+- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen.
+- Der Balken zeigt die Zeit: gelb kostet sie Qualität, voll endet der Kunde mit 50 % (9 s bei 1×).
+  Bist du früher fertig, läuft der Rest mit 20× nach.
+- Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
@@ -488,7 +510,7 @@ Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und B
 halten sie trotzdem auf (vorläufig, Notiz 0055).
 
 **Sperren** (Notiz 0043) gelten mit Spieler immer; `--locks` und die Taste `K` gibt es
-nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
+dafür nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
 Wohnungen und Räume für Personal sind zu, Läden nach Öffnungszeit; an der Tür steht
 „Abgeschlossen“, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
 Hinaus geht es immer. Wer beim Ladenschluss in der Tür steht, kommt noch vor und

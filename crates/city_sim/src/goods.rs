@@ -1577,7 +1577,7 @@ fn affordable(balance: Option<Money>, price: Money) -> u32 {
 }
 
 /// Preis von `qty` Stück mit Pfand.
-fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
+pub(crate) fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
     Ok(Money::from_cents(
         gross_price(catalog, good)?.cents() * i64::from(qty),
     ))

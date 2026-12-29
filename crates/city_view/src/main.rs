@@ -73,6 +73,10 @@ mod recorder;
 mod shots;
 #[cfg(test)]
 mod tenant_tests;
+mod till;
+mod till_flow;
+mod till_hud;
+mod till_text;
 #[cfg(test)]
 mod walk_tests;
 
@@ -334,6 +338,7 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         ActSpec::Post(true) => (None, Deed::OpenPost),
         ActSpec::Post(false) => (None, Deed::ClosePost),
         ActSpec::Rest => (None, Deed::OpenRest),
+        ActSpec::Till(typed) => (None, Deed::Till(typed.clone())),
         ActSpec::Recap(open) => (None, Deed::Recap(*open)),
         ActSpec::Lapse(until) => {
             let goal = Some(LapseGoal { until: *until });
@@ -706,6 +711,8 @@ fn main() -> ExitCode {
         .add_systems(Startup, recap_hud::spawn.after(hud::spawn));
         app.add_plugins(autopilot::AutopilotPlugin)
             .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
+        app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))
+            .add_systems(Startup, till_hud::spawn.after(act_hud::spawn));
     }
     if let Some(figures) = figures {
         app.insert_resource(figures)

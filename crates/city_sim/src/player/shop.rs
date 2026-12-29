@@ -54,7 +54,7 @@ pub(crate) fn may_carry(world: &World, player: Entity, item: &Item) -> bool {
     item.owner.is_some() && item.owner.as_ref() == business_here(world, player)
 }
 
-fn carries_unpaid(world: &World, id: AgentId) -> bool {
+pub(super) fn carries_unpaid(world: &World, id: AgentId) -> bool {
     let mut carried = world.resource::<Items>().carried_by(id);
     carried.any(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
 }

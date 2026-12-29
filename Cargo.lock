@@ -2789,6 +2789,7 @@ dependencies = [
  "city_sim",
  "epaint_default_fonts",
  "gltf",
+ "proptest",
  "serde",
  "serde_json",
 ]

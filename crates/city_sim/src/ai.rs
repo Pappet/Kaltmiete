@@ -1233,7 +1233,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         .get::<crate::components::Agent>(entity)
         .map(|a| crate::craft::job_places(world, a.id))
         .unwrap_or_default();
-    access_context(
+    let mut access = access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
         world.resource::<CustomerHoursView>(),
@@ -1242,7 +1242,12 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         agent_role(world, entity),
         household::home_lacking_of(world, entity),
         &job_places,
-    )
+    );
+    // Der Spieler an seiner Kasse (Notiz 0061).
+    if let Some(shop) = crate::player::till::shop_of(world, entity) {
+        access.staff_places.insert(shop);
+    }
+    access
 }
 
 /// Personal an `place` (Ausführung; dieselbe Regel wie in der Bewertung).
@@ -1251,7 +1256,7 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
         world.resource::<PlaceIndex>(),
         agent_role(world, entity),
         place,
-    )
+    ) || crate::player::till::works_at(world, entity, place)
 }
 
 /// Löst eine Binding-Quelle vom Ort `here` bei Abfahrt `depart` auf

@@ -2137,7 +2137,15 @@ pub fn advance_tasks(world: &mut World) {
                 // Wartefrist auf die übrigen Akteure abgelaufen (Malus, siehe
                 // `AbortReason::penalizes`); sonst bleibt die Frist das
                 // nächste Ereignis.
-                if now >= until {
+                if now >= until && crate::player::till::on_duty(world, entity) {
+                    // Der Spieler an der Kasse wartet, solange er im Dienst ist.
+                    let until = now + world.resource::<QueueRules>().partner_wait_ticks();
+                    let mut task = task;
+                    task.phase = TaskPhase::AwaitingPartners { until };
+                    task.expected_end = until;
+                    world.entity_mut(entity).insert(task);
+                    schedule_wake(world, id, entity, until);
+                } else if now >= until {
                     abort_task(world, id, entity, &task, AbortReason::PartnerMissing);
                 } else {
                     let wake = capped(&task, until);

@@ -97,7 +97,7 @@ impl Review {
         self.shown >= LOCK_SECONDS
     }
 
-    fn show(&mut self, keys: &ButtonInput<KeyCode>, clock: &mut Clockwork) {
+    pub(crate) fn show(&mut self, keys: &ButtonInput<KeyCode>, clock: &mut Clockwork) {
         self.open = true;
         self.shown = 0.0;
         self.held = keys.get_pressed().copied().collect();

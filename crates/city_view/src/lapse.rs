@@ -41,6 +41,7 @@ use crate::bridge::{BridgeSet, Clockwork, Content, SCALE_KEYS, Sim, clock_keys};
 use crate::lapse_text;
 use crate::player::{self, MOVE_KEYS, Player, ViewMode, first_person, toggle};
 use crate::post::{self, Post, Repeat};
+use crate::till::Desk;
 
 /// Tempo aus dem Kasten; danach wechseln es die Ziffern.
 const WAIT_SCALE: TimeScale = TimeScale::X20;
@@ -334,7 +335,7 @@ fn pose(
 
 /// Alles, was die Tasten verändern.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Wishes<'w> {
+pub struct Wishes<'w> {
     clock: ResMut<'w, Clockwork>,
     doing: ResMut<'w, Doing>,
     player: ResMut<'w, Player>,
@@ -343,11 +344,11 @@ struct Wishes<'w> {
 }
 
 /// `R`, `E` am Bett, Pfeil hoch und runter, Eingabe und die Ziffern.
-fn keys(
+pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     time: Res<Time<Real>>,
-    (sim, offer): (Res<Sim>, Res<Offer>),
+    (sim, offer, desk): (Res<Sim>, Res<Offer>, Option<Res<Desk>>),
     mut wishes: Wishes,
     mut post: ResMut<Post>,
     mut resting: ResMut<Resting>,
@@ -355,6 +356,11 @@ fn keys(
     let (sim, resting) = (&sim.0, &mut *resting);
     resting.owns_e = false;
     if wishes.clock.held || window.is_some_and(|w| !w.focused) || sim.player().is_none() {
+        return;
+    }
+    if desk.is_some_and(|d| d.busy()) {
+        // Wer kassiert, wartet nicht: Eingabe und Pfeile gehören der Kasse.
+        (resting.panel, resting.start) = (None, None);
         return;
     }
     let bed = bed(sim, &offer, &wishes.doing);
@@ -565,7 +571,11 @@ pub fn settle(
         *left -= time.delta_secs();
     }
     resting.ended.take_if(|(_, left)| *left <= 0.0);
-    let lapse = sim.lapse().filter(|_| clock.scale != TimeScale::X1);
+    // Der Rest eines Kunden läuft nur einen Augenblick nach (`till`).
+    let serves = sim.player_till().is_some_and(|t| t.customer.is_some());
+    let lapse = sim
+        .lapse()
+        .filter(|_| clock.scale != TimeScale::X1 && !serves);
     resting.line = match lapse {
         Some(lapse) => Some(running(lapse.until, sim, &clock)),
         None => resting.ended.as_ref().map(|(text, _)| text.clone()),

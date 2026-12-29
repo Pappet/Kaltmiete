@@ -6,7 +6,7 @@
 //! desselben Ticks schon gilt, [`engage`] danach, damit der Ort stimmt, bevor die Pose
 //! gelöscht wird.
 
-use super::{EYE_HEIGHT_MM, Player, PlayerActivity, interact, shop};
+use super::{EYE_HEIGHT_MM, Player, PlayerActivity, interact, shop, till};
 use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
@@ -154,6 +154,7 @@ pub(crate) fn engage(world: &mut World) {
         return;
     }
     let now = world.resource::<Clock>().now;
+    till::hand_over(world, id, entity);
     let task = world.get::<CurrentTask>(entity);
     let idle = task.is_none();
     if task.is_some_and(|task| cannot_go_on(world, entity, task)) {

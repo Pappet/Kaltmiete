@@ -42,6 +42,7 @@ Alles steht im Feld `player`, jeder Eintrag darf fehlen:
 | `arrears`, `dunning` | offene Miete in Cent, Mahnstufe `Reminder`, `SecondReminder` oder `Terminated` | keine |
 | `place` | Ort im Viertel | seine Wohnung |
 | `autopilot` | der Autopilot steuert ihn | aus |
+| `till` | Theke, an der er kassieren darf (Notiz 0061) | keine |
 
 Eine Stelle kann erst mit #168 dazukommen, als weiteres Feld.
 
@@ -95,6 +96,7 @@ In `scenarios/start/`. Alle prüfen Geld- und Warenerhaltung.
 | `kasse_mit_schlange` | Di, Tag 9, 07:02:30 | in der Bäckerei, einer steht an, gleich kommt ein Zweiter |
 | `zahltag` | Mo, Tag 8, 07:55 | fünf Minuten vor Löhnen, Sozialleistung und der ersten Miete |
 | `kalte_wohnung` | Mi, Tag 3, 19:00 | Heizkörper seit Tag 1 kaputt, er friert und ist leicht erkältet |
+| `kasse_uebernehmen` | Sa, Tag 13, 07:58 | hinter Theke 1 im Kiosk, der gleich öffnet; er darf kassieren (Notiz 0061) |
 | `tag_vor_der_raeumung` | So, Tag 28, 10:00 | 40 €, 378,96 € Rückstand, gekündigt; Montag 08:00 Räumung |
 
 `tag_vor_der_raeumung` geht nicht früher: Die erste Miete ist an Tag 8 fällig, die Räumung kommt

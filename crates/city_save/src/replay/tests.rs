@@ -70,6 +70,7 @@ fn format_ist_festgeschrieben() {
             },
         ),
         (180_900, Intent::AbortInteraction),
+        (180_905, Intent::AutomateInteraction),
         (
             180_950,
             Intent::CompleteInteraction {
@@ -108,6 +109,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180001,"pose":[10000,1650,-6000,9000,-250]}}
 {{"tick":180002,"choose":{{"object":17,"interaction":"sit"}}}}
 {{"tick":180900,"abort":true}}
+{{"tick":180905,"automate":true}}
 {{"tick":180950,"complete":{{"quality":850,"elapsed":1200}}}}
 {{"tick":180960,"read":5}}
 {{"tick":180970,"report":17}}
@@ -234,6 +236,7 @@ fn unlesbare_eintraege() {
             "unknown field `slot`",
         ),
         (r#"{"tick":5,"abort":false}"#, "immer `true`"),
+        (r#"{"tick":5,"automate":false}"#, "immer `true`"),
         (
             r#"{"tick":5,"complete":{"quality":1001,"elapsed":1}}"#,
             "über 1000 Promille",

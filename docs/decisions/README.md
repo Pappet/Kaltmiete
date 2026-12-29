@@ -64,4 +64,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0058 | Autopilot des Spielers | vorgeschlagen, fünfzehn Punkte vorläufig |
 | 0059 | Zeitraffer des Spielers: Warten, Schlafen und wann er endet | vorgeschlagen, 14 Punkte vorläufig |
 | 0060 | Szenario-Start zu einer festen Zeit | vorgeschlagen, neun Punkte vorläufig |
+| 0061 | Der Spieler kassiert | vorgeschlagen, zwölf Punkte vorläufig |
 | 0062 | Tagesrückblick nach dem Schlafen | vorgeschlagen, elf Punkte vorläufig |

@@ -6,7 +6,7 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::{PlayerActivity, by_hand, lives_at, place_of, shop};
+use super::{PlayerActivity, by_hand, lives_at, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -28,7 +28,7 @@ use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
 use city_core::rules::Effect;
-use city_core::{AgentId, Money, ObjectId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
 
@@ -123,6 +123,8 @@ pub struct PlayerOption {
     pub ticks: (u64, u64),
     /// Nur für Personal, und er ist hier keins. Die Ansicht blendet sie aus.
     pub staff_only: bool,
+    /// Er kassiert dabei, statt zu bezahlen (Notiz 0061).
+    pub serves: bool,
     /// Warum sie gerade nicht geht; `None`, wenn sie geht.
     pub blocked: Option<InteractionError>,
 }
@@ -156,7 +158,7 @@ impl SimWorld {
         let Some((object_type, place)) = found else {
             return Vec::new();
         };
-        let is_staff = agent_is_staff_at(world, player, place);
+        let is_staff = is_staff(world, player, object, place);
         // Derselbe Akteur wie beim Start (`objects::prepare_start`).
         let staff_only = |i| {
             let slot = actor_slot(object_type, i, ActorSide::Auto { is_staff });
@@ -168,9 +170,18 @@ impl SimWorld {
             .filter_map(|id| catalog.interactions.get(id))
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
             .filter(|i| !nothing_left(world, player, i))
+            // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
+            .filter(|i| {
+                let pays = till::staff_slot(object_type, i).is_some();
+                !is_staff || world.get::<till::Till>(player).is_none() || pays
+            })
             .map(|i| PlayerOption {
                 interaction: i.id.clone(),
-                price: shop::price(world, player, object, i),
+                price: if is_staff {
+                    Money::ZERO
+                } else {
+                    shop::price(world, player, object, i)
+                },
                 ticks: {
                     let extra = shop::extra_ticks(world, player, object, i);
                     (
@@ -179,6 +190,7 @@ impl SimWorld {
                     )
                 },
                 staff_only: staff_only(i),
+                serves: is_staff && till::staff_slot(object_type, i).is_some(),
                 blocked: check(world, player, object, &i.id).err(),
             })
             .collect()
@@ -225,8 +237,24 @@ pub(crate) fn is_player(world: &World, entity: Entity) -> bool {
     world.get::<PlayerControlled>(entity).is_some()
 }
 
+/// Ist der Spieler an `object` Personal? Sein Recht an einer Kasse gilt nur dort.
+fn is_staff(world: &World, player: Entity, object: ObjectId, place: PlaceId) -> bool {
+    agent_is_staff_at(world, player, place) && till::covers(world, player, object)
+}
+
+/// Kassiert er mit `interaction` an `object`, statt selbst zu bezahlen? Liefert den Slot.
+fn serves(world: &World, player: Entity, object: ObjectId, interaction: &str) -> Option<String> {
+    let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
+    let smart = world.get::<SmartObject>(entity)?;
+    let catalog = world.resource::<ObjectCatalog>();
+    let def = catalog.objects.get(&smart.type_id)?;
+    let slot = till::staff_slot(def, catalog.interactions.get(interaction)?)?;
+    is_staff(world, player, object, smart.place).then(|| slot.to_owned())
+}
+
 /// Darf der Spieler `interaction` an `object` jetzt beginnen? Liefert den Task.
-/// Wo eine Schlange davor steht, ist das der Task mit dem Anstehen.
+/// Wo eine Schlange davor steht, ist das der Task mit dem Anstehen. Kassiert er, stört ihn
+/// keine Schlange und auch nicht, wer ihm dort weicht ([`till::relieves`]).
 fn check(
     world: &World,
     player: Entity,
@@ -257,20 +285,32 @@ fn check(
         return Err(busy());
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
-    let access = AccessContext {
+    let mut access = AccessContext {
         time: Some(world.resource::<Clock>().now),
         purpose: AccessPurpose::Activity,
         ..agent_access(world, player)
     };
+    // Außer zum Kassieren ist er auch in seinem Laden nur Kunde: Vor der Öffnung gibt es
+    // für ihn nichts.
+    if serves(world, player, object, interaction).is_none()
+        && let Some(shop) = till::shop_of(world, player)
+    {
+        access.staff_places.remove(&shop);
+    }
     let ctx = InteractionContext {
         mode: ExecutionMode::PlayerAuto,
         ..InteractionContext::npc(
             world.resource::<PlaceIndex>().can_enter(place, &access),
-            agent_is_staff_at(world, player, place),
+            is_staff(world, player, object, place),
         )
     };
-    let started = check_start(world, player, object_entity, interaction, ctx);
-    if let Some(queued) = shop::queued_task(world, player, (object, place), interaction, &started)?
+    let mut started = check_start(world, player, object_entity, interaction, ctx);
+    if let Some(slot) = serves(world, player, object, interaction) {
+        if matches!(&started, Err(e) if till::relieves(world, e).is_some()) {
+            started = Ok(slot);
+        }
+    } else if let Some(queued) =
+        shop::queued_task(world, player, (object, place), interaction, &started)?
     {
         return Ok(queued);
     }
@@ -303,6 +343,7 @@ pub(crate) fn act(world: &mut World) {
     let task = world.get::<CurrentTask>(player).filter(|_| by_hand);
     let left = task.is_some_and(|task| place_of(world, player) != Some(task.place));
     if left {
+        till::end_duty(world, player);
         abort(world, id, player, AbortReason::PlayerAborted);
     }
     let commands = std::mem::take(&mut world.resource_mut::<SimInputs>().pending_choices);
@@ -314,8 +355,10 @@ pub(crate) fn act(world: &mut World) {
     }
     for command in commands {
         match command {
-            PlayerCommand::Abort | PlayerCommand::Complete { .. } if !by_hand => {}
+            PlayerCommand::Abort | PlayerCommand::Complete { .. } | PlayerCommand::Automate
+                if !by_hand => {}
             PlayerCommand::Abort => {
+                till::end_duty(world, player);
                 abort(world, id, player, AbortReason::PlayerAborted);
                 // Auch ohne laufenden Task: Was er trägt, geht zurück.
                 shop::return_goods(world, id, AbortReason::PlayerAborted);
@@ -323,6 +366,7 @@ pub(crate) fn act(world: &mut World) {
             PlayerCommand::Complete { quality, elapsed } => {
                 complete(world, id, player, quality, elapsed);
             }
+            PlayerCommand::Automate => till::automate(world, id, player),
             PlayerCommand::Choose {
                 object,
                 interaction,
@@ -332,6 +376,7 @@ pub(crate) fn act(world: &mut World) {
     }
     if by_hand {
         shop::enforce(world, id, player);
+        till::keep(world, id, player);
     }
 }
 
@@ -359,14 +404,25 @@ fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapse
     else {
         return;
     };
+    if !till::done(world, player) {
+        return;
+    }
     let mut ends_at = (active.started_at + elapsed.clamp(range.0, range.1)).max(now + 1);
+    if world.resource::<Joints>().contains(id) {
+        ends_at = ends_at.min(active.ends_at);
+    }
+    set_end(world, id, ends_at, Some(quality));
+}
+
+/// Neues Ende der laufenden Interaktion von `id`, mit Mitakteuren für alle dasselbe.
+/// `quality` gilt nur für `id`.
+pub(super) fn set_end(world: &mut World, id: AgentId, ends_at: SimTime, quality: Option<u16>) {
     let joint = world
         .resource::<Joints>()
         .of_agent(id)
         .map(|(key, joint)| (key.clone(), joint.agents()));
     let members = match joint {
         Some((key, members)) => {
-            ends_at = ends_at.min(active.ends_at);
             world.resource_mut::<Joints>().set_ends_at(&key, ends_at);
             members
         }
@@ -379,7 +435,7 @@ fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapse
         if let Some(mut active) = world.get_mut::<ActiveInteraction>(entity) {
             active.ends_at = ends_at;
             if member == id {
-                active.quality = Some(quality);
+                active.quality = quality;
             }
         }
         world
@@ -390,21 +446,16 @@ fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapse
 }
 
 fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, interaction: String) {
-    let rejected = match check(world, player, object, &interaction) {
-        Err(error) => error,
-        Ok(choice) => {
-            let access = agent_access(world, player);
-            match begin_task(world, id, player, choice, &access) {
-                // Die Antwort kam mit dem Task-Ereignis (`note_task_event`).
-                BeginOutcome::Interacting { .. }
-                | BeginOutcome::AwaitingPartners { .. }
-                | BeginOutcome::Queued { .. } => return,
-                _ => {
-                    debug_assert!(false, "`{interaction}` nach bestandener Prüfung abgelehnt");
-                    InteractionError::ObjectNotFound
-                }
+    let serves = serves(world, player, object, &interaction).is_some();
+    let rejected = match begin(world, id, player, object, &interaction) {
+        // Die Antwort kam mit dem Task-Ereignis (`note_task_event`).
+        Ok(()) => {
+            if serves {
+                till::begin_duty(world, player);
             }
+            return;
         }
+        Err(error) => error,
     };
     let at = world.resource::<Clock>().now;
     world.resource_mut::<PlayerEvents>().push(PlayerEvent {
@@ -413,6 +464,33 @@ fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, inte
         interaction,
         kind: PlayerEventKind::Rejected(rejected),
     });
+}
+
+/// Prüft und beginnt. Kassiert er, macht ihm zuerst Platz, wer ihm weichen muss.
+pub(super) fn begin(
+    world: &mut World,
+    id: AgentId,
+    player: Entity,
+    object: ObjectId,
+    interaction: &str,
+) -> Result<(), InteractionError> {
+    let mut choice = check(world, player, object, interaction)?;
+    if let Some(slot) = serves(world, player, object, interaction)
+        && let Some(holder) = till::holder(world, player, object, &slot)
+    {
+        till::relieve(world, holder);
+        choice = check(world, player, object, interaction)?;
+    }
+    let access = agent_access(world, player);
+    match begin_task(world, id, player, choice, &access) {
+        BeginOutcome::Interacting { .. }
+        | BeginOutcome::AwaitingPartners { .. }
+        | BeginOutcome::Queued { .. } => Ok(()),
+        _ => {
+            debug_assert!(false, "`{interaction}` nach bestandener Prüfung abgelehnt");
+            Err(InteractionError::ObjectNotFound)
+        }
+    }
 }
 
 /// Meldet den Mangel an `object` dem Vermieter, von wo auch immer der Spieler gerade

@@ -86,6 +86,8 @@ pub enum PlayerCommand {
     Complete { quality: u16, elapsed: u64 },
     /// Den Mangel an einem Objekt melden.
     ReportDefect { object: ObjectId },
+    /// Den Rest der aktiven Ausführung abgeben.
+    Automate,
 }
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
@@ -148,6 +150,7 @@ impl SimInputs {
                     h.write_u64(u64::MAX - 2);
                     h.write_u64(u64::from(object.raw()));
                 }
+                PlayerCommand::Automate => h.write_u64(u64::MAX - 3),
             }
         }
         match self.last_intent_tick {
@@ -178,7 +181,8 @@ fn wants_autopilot(before: bool, intent: &Intent) -> bool {
         Intent::PlayerPose { .. }
         | Intent::ChooseInteraction { .. }
         | Intent::AbortInteraction
-        | Intent::CompleteInteraction { .. } => false,
+        | Intent::CompleteInteraction { .. }
+        | Intent::AutomateInteraction => false,
         Intent::ReportDefect { .. }
         | Intent::MarkMessagesRead { .. }
         | Intent::SetFocus { .. }
@@ -240,6 +244,7 @@ pub fn apply_intents(
                     .pending_choices
                     .push(PlayerCommand::ReportDefect { object });
             }
+            Intent::AutomateInteraction => inputs.pending_choices.push(PlayerCommand::Automate),
             // Oben erledigt.
             Intent::SetLapse(_) | Intent::SetAutopilot(_) => {}
         }
@@ -339,6 +344,7 @@ mod tests {
             hash(vec![choose, abort]),
             hash(vec![report(1)]),
             hash(vec![report(2)]),
+            hash(vec![PlayerCommand::Automate]),
         ];
         let distinct: std::collections::BTreeSet<u64> = hashes.into_iter().collect();
         assert_eq!(distinct.len(), hashes.len());
@@ -361,6 +367,7 @@ mod tests {
                 quality: 1.0,
                 elapsed: 1,
             },
+            Intent::AutomateInteraction,
             Intent::SetAutopilot(false),
         ];
         let neutral = [
