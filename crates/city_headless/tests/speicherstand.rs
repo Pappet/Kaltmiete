@@ -201,6 +201,7 @@ macro_rules! scenarios {
 }
 
 scenarios! {
+    aushilfe_8_tage: "aushilfe_8_tage.ron", 97, true;
     autopilot_8_tage: "autopilot_8_tage.ron", 97, true;
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
@@ -222,6 +223,7 @@ scenarios! {
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
+    start_bewerbung: "start/bewerbung.ron", 47, true;
     start_kalte_wohnung: "start/kalte_wohnung.ron", 47, true;
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
     start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;

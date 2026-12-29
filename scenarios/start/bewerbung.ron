@@ -5,7 +5,7 @@ Scenario(
     name: "Bewerbung",
     district: "mini",
     seed: 1,
-    days: 8,
+    days: 3,
     start: Some("2 10:00"),
     player: Some((
         place: Some("bakery_shop"),

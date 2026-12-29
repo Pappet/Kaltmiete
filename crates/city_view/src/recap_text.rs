@@ -4,7 +4,7 @@
 use city_content::Registry;
 use city_core::{Money, SimTime};
 use city_scene::clock_text;
-use city_sim::player::{ClosedPeriod, Message, PlayerRent, RecapKind, RecapSums};
+use city_sim::player::{ClosedPeriod, JobView, Message, PlayerRent, RecapKind, RecapSums};
 
 use crate::post_text::{self, Line, Tone};
 
@@ -24,13 +24,14 @@ pub const EVENTS: &str = "Was war";
 pub const OUTLOOK: &str = "Was kommt";
 const NO_EVENTS: &str = "Nichts Besonderes";
 
-/// Was der Rückblick zeigt. `messages` ist das ganze Postfach, `rent` und `now` sind der
-/// Stand beim Lesen.
+/// Was der Rückblick zeigt. `messages` ist das ganze Postfach, `rent`, `job` und `now` sind
+/// der Stand beim Lesen.
 #[derive(Clone, Debug)]
 pub struct Data<'a> {
     pub closed: &'a ClosedPeriod,
     pub messages: Vec<&'a Message>,
     pub rent: Option<PlayerRent>,
+    pub job: Option<JobView>,
     pub now: SimTime,
 }
 
@@ -145,7 +146,21 @@ fn event_lines(data: &Data, registry: &Registry) -> Vec<Line> {
 }
 
 fn outlook_lines(data: &Data) -> Vec<Line> {
-    post_text::rent_lines(data.rent.as_ref(), data.now)
+    let shift = data
+        .job
+        .map(|job| line(shift_line(&job, data.now), Tone::Plain));
+    let rent = post_text::rent_lines(data.rent.as_ref(), data.now);
+    shift.into_iter().chain(rent).collect()
+}
+
+/// Die nächste Schicht oder die laufende.
+fn shift_line(job: &JobView, now: SimTime) -> String {
+    let end = format!("{:02}:{:02}", job.end.hour(), job.end.minute());
+    if job.start <= now {
+        return format!("Deine Schicht läuft bis {end}");
+    }
+    let (at, away) = (clock_text(job.start), post_text::due_in(job.start, now));
+    format!("Nächste Schicht {at}, {away}")
 }
 
 /// Die ganze Seite.

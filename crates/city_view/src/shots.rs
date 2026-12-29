@@ -688,6 +688,7 @@ warten 2 07:01 offen
                 "kasse",
                 "rueckblick",
                 "spieler",
+                "stelle",
                 "zeitraffer"
             ]
         );

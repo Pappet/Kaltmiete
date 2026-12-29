@@ -132,7 +132,7 @@ fn clock_only(at: SimTime) -> String {
 }
 
 /// Wie weit ein Termin in Kalendertagen weg ist.
-fn due_in(at: SimTime, now: SimTime) -> String {
+pub fn due_in(at: SimTime, now: SimTime) -> String {
     match at.day().saturating_sub(now.day()) {
         0 => "heute".to_owned(),
         1 => "morgen".to_owned(),
