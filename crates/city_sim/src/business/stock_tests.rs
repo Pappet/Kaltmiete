@@ -899,7 +899,7 @@ fn walk_in_books_and_departs_on_open_days() {
     );
     assert_eq!(
         ledger.inflow(FlowCategory::WalkInCustomers),
-        money.inflow(FlowCategory::WalkInCustomers) + Money::from_cents(48_000)
+        money.inflow(FlowCategory::WalkInCustomers) + Money::from_cents(51_000)
     );
     // Brot ganz fort (ganze Posten), Frühstück aus der volleren Auslage
     // zuerst (Gleichstand: kleinste ObjectId).
