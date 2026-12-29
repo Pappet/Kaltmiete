@@ -307,7 +307,7 @@ Ohne eigene Regel folgt außerdem:
    der Kasse. Empfehlung: so lassen.
 3. **Wohnung kündigen** darf der Autopilot nie. Empfehlung: so lassen.
 4. **Ohne Arbeit** plant er wie ein Arbeitsloser, ohne die Rolle zu haben. Empfehlung: so lassen,
-   bis #168 ihm eine Stelle gibt.
+   bis #168 ihm eine Stelle gibt. *Nachtrag:* Mit Stelle plant er nach seinen Schichten (Notiz 0063).
 5. **Aus** geht er durch Gehen, Wählen und Abbrechen, nicht durch Umsehen, Tempo, Meldung oder
    Lesen. Empfehlung: so lassen.
 6. **Taste** `O` in beiden Ansichten, `P` öffnet das Postfach. Empfehlung: `O`.

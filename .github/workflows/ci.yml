@@ -135,6 +135,10 @@ jobs:
         run: cargo test --release -p city_headless --test szenario_start
       - name: Spieler kassiert (Issue #169, zehn Kunden hintereinander, Geld- und Warenerhaltung, Nachspielen)
         run: cargo test --release -p city_headless --test kassieren
+      - name: Szenario „Aushilfe, 8 Tage“ (Issue #168, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv
+      - name: Stelle in der Bäckerei (Issue #168, frei, besetzt und unentschuldigt leer, Seeds 1–3, acht Wochen Lohn)
+        run: cargo test --release -p city_headless --test stelle -- --nocapture
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)

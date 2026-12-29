@@ -1,0 +1,29 @@
+# Aufnahmeserie „Stelle“ (#168, Notiz 0063): bewerben, Zusage, Schicht an der Theke, Verwarnung.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster), in doppelter Dichte 2560 × 1440 Pixel:
+#   city_view --headless --scenario scenarios/start/bewerbung.ron \
+#     --shots crates/city_view/shots/stelle.txt --dichte 2 --out DIR
+#
+# Mittwoch arbeitet er, Donnerstag fehlt er. Kurze Meldungen zur Schicht fehlen in Aufnahmen
+# (siehe shots.rs).
+
+spieler
+licht tag
+
+2 10:01     fp:1.5,0,17.1,180,-22     alle  stelle_01_bewerben.png
+wahl 2 10:05 1.5,0,17.1,180,-22 bakery_counter_1 job.apply
+2 10:07:30  fp:1.5,0,17.1,180,-22     alle  stelle_02_zusage.png
+postfach 2 10:09 auf
+2 10:09:10  fp:1.5,0,17.1,180,-22     alle  stelle_03_postfach.png
+postfach 2 10:10 zu
+
+3 07:00:30  fp:1.5,0,19.3,0,-20       alle  stelle_04_an_der_theke.png
+wahl 3 07:02 1.5,0,19.3,0,-20 bakery_counter_1 checkout.pay
+3 08:00     fp:1.5,0,19.3,0,-14       alle  stelle_05_in_der_schicht.png
+3 08:00:10  1.2,2.6,13.6,200,-22      alle  stelle_06_schicht_von_aussen.png
+
+# Donnerstag bleibt er zu Hause.
+3 13:30     fp:14.4,0,-6.5,85,-12     alle  stelle_07_feierabend.png
+4 13:01     fp:14.4,0,-6.5,85,-12     alle  stelle_08_verwarnung.png
+postfach 8 08:01 auf
+8 08:01:10  fp:14.4,0,-6.5,85,-12     alle  stelle_09_lohn.png

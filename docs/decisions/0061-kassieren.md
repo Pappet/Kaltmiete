@@ -18,7 +18,8 @@ gehören zu Teil B und zu #168; hier entsteht nur eine Zahl zwischen 0,5 und 1.
 ### Der Dienst an der Kasse
 
 - **Recht:** `player: Some((till: Some("kiosk_counter_1")))` im Szenario macht den Spieler an
-  genau dieser Theke zum Personal, bis #168 das regelt. Er beginnt an ihrem Personalplatz und
+  genau dieser Theke zum Personal. Mit einer Stelle darf er es in seiner Schicht an jeder Theke
+  des Betriebs (Notiz 0063). Er beginnt an ihrem Personalplatz und
   darf den Verkaufsraum auch vor der Öffnung betreten. Trägt er unbezahlte Ware, ist er dort
   Kunde.
 - **Übernehmen:** `E` an der Theke belegt den Personalplatz im offenen `checkout.pay`. Er

@@ -40,7 +40,7 @@ Haushalt mit einem Mitglied (so vorgesehen in #61).
 | Bedürfnisse | Startwerte und Abbau wie bei allen |
 | Ortswissen | Wohnung und Läden der Straße, wie bei Nachbarn |
 | Persönlichkeit | neutral, alle Achsen 0 |
-| Rolle, Tagesplan | keine, bis er eine Stelle hat |
+| Rolle, Tagesplan | keine, bis er eine Stelle hat (Notiz 0063) |
 | Name | keiner, Anzeigen schreiben die ID |
 
 - **Entstehung:** `SimWorld::spawn_player` nach `populate_district`. Ausgelöst wird

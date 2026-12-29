@@ -523,6 +523,7 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   bekommen kann, zieht die Kunden-Slot-Regel in den Vertrag
   (`check_contract`). Dann fällt auch das fest gesetzte
   `room_accessible: true` des Spieler-Pfads (Leitprinzip 2).
+  *Erledigt* mit #168 (Notiz 0063).
 - **Lücke der Sperre:** Schritte mit `Binding::Object` (`target_at_object`)
   und die Plätze der Schlange laufen nicht über `select_object`. Für sie
   gilt die Sperre nur, wenn der Task `AdmissionOpenOnArrival` trägt. Im

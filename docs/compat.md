@@ -128,7 +128,8 @@ dauert er im Release bis Tag 5 unter einer Sekunde, bis Tag 28 gut drei.
 
 ```bash
 cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron          # Fr 18:00, Feierabend zu Hause
-cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei
+cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
+cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Di 07:02 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -427,9 +428,17 @@ der Zeitraffer hält, sobald jemand bezahlt.
   Bist du früher fertig, läuft der Rest mit 20× nach.
 - Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
 
+**Stelle in der Bäckerei** (Notiz 0063): `E` an der Theke bewirbt dich, solange geöffnet ist. Ab dem
+nächsten Arbeitstag hast du Montag bis Freitag von 07:00 bis 13:00 Schicht und darfst ab 06:00 hinein.
+
+- Bezahlt wird die Zeit im Betrieb, 53 € für die ganze Schicht, montags um 08:00.
+- `E` an der Theke übernimmt die Kasse wie oben beschrieben. Mit der Schicht endet auch der Dienst.
+- Fehlst du mehr als die Hälfte, gibt es eine Verwarnung, mit der dritten ist die Stelle weg.
+- Kündigen steht auch an der Theke, `Q` wählt es. Im Autopilot gehst du von selbst zur Schicht.
+
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
-dann nur bei dringender Post, einem Defekt und am Ziel an (später auch vor der Schicht), nicht
+dann nur bei dringender Post, einem Defekt, am Ziel und vor der Schicht an, nicht
 bei einem Bedürfnis oder am Ende einer Tätigkeit. In der Pause schaltet nichts um.
 
 - Unter der Uhr steht „Autopilot · Schlafen“ oder was er sonst tut. Zu Fuß folgt die Kamera
