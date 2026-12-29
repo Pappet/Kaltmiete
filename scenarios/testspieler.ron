@@ -1,0 +1,33 @@
+// Szenario „Testspieler, 15 Tage“ (Issue #167, Notiz 0065): ein neues Spiel im Autopilot. Er
+// beginnt wie in `start/neues_spiel.ron` ohne Stelle, bewirbt sich in der Bäckerei, arbeitet
+// und zahlt an Tag 8 und Tag 15 um 08:00 die Miete. Kriterium 6 des Umsetzungsplans.
+// Mehr dazu, auch auf den Seeds 2 und 3: `crates/city_headless/tests/testspieler.rs`.
+//   cargo run --release -p city_headless -- --scenario scenarios/testspieler.ron --check-determinism --report csv
+Scenario(
+    name: "Testspieler, 15 Tage",
+    district: "mini",
+    seed: 1,
+    days: 15,
+    start: Some("1 07:00"),
+    player: Some((
+        needs: {
+            "hunger": 38.0, "thirst": 10.0, "energy": 52.0, "hygiene": 59.0,
+            "bladder": 24.0, "comfort": 70.0, "social": 59.0, "fun": 52.0,
+        },
+        autopilot: true,
+    )),
+    expectations: [
+        // Für die Bewohner wie `aushilfe_8_tage`, dort steht auch, warum `ShiftAttendance` fehlt.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        // Für den Spieler (Notiz 0065). An den zwei Zahltagen kommt Lohn für neun Schichten zu
+        // je 53 €; eine darf fehlen.
+        PlayerSurvives(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], max_minutes: 120),
+        PlayerRentOnTime(min_payments: 2),
+        PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 200),
+    ],
+)
