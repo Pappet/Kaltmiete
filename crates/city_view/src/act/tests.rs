@@ -286,7 +286,7 @@ pub(crate) fn with_snack(app: &mut App) {
     stand_at(app, "kiosk_display_1");
     begin(app, "goods.take_snack");
     finish(app, KeyCode::Digit2);
-    assert!(carries_unpaid(sim(app)));
+    assert!(carries_foreign(sim(app)));
     stand_at(app, "kiosk_counter_1");
 }
 
@@ -396,6 +396,77 @@ fn kuendigen_nur_mit_wahl() {
     assert_eq!(picked(&o), None);
     o.next();
     assert_eq!(picked(&o).as_deref(), Some(QUIT));
+}
+
+/// Am Brett ist nie etwas vorgewählt, auch nicht bei einer einzigen Zeile.
+#[test]
+fn am_brett_nur_mit_wahl() {
+    let [crates, repair, back] = gig_text::AT_BOARD;
+    let mut o = Offer::default();
+    let board = Some(ObjectId(1));
+    for rows in [
+        vec![row(crates, true), row(repair, false)],
+        vec![row(crates, false), row(repair, false)],
+        vec![row(crates, true)],
+        vec![row(back, true)],
+    ] {
+        o.set(None, Vec::new(), false);
+        for _ in 0..2 {
+            o.set(board, rows.clone(), false);
+            assert_eq!(o.selected(), None, "{rows:?}");
+        }
+        o.next();
+        assert_eq!(o.selected(), Some(0));
+        o.set(board, rows, false);
+        assert_eq!(o.selected(), Some(0), "gewählt bleibt gewählt");
+    }
+}
+
+/// Der Kistenjob mit den Tasten: `E` allein beginnt am Brett nichts, `Q` und `E` nehmen an.
+/// Dann sagt jede Meldung den nächsten Schritt, und `F` stellt eine Kiste zurück.
+#[test]
+fn kistenjob_mit_den_tasten() {
+    let mut app = town(60.0, SimTime::at(1, 9, 0));
+    // Ein Schritt dauert Spielminuten.
+    let finish = |app: &mut App| {
+        tap(app, KeyCode::KeyE);
+        frames(app, 3);
+        assert!(doing(app).busy());
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        while sim.0.player_task().is_some() {
+            sim.0.step();
+        }
+        frames(app, 5);
+        assert!(!doing(app).busy());
+    };
+    stand_at(&mut app, "community_board");
+    let name = "Job: 6 Kisten tragen, Kiosk · 20,00 € Lohn";
+    assert_eq!(offered(&app).rows[0].name, name);
+    let blocked = offered(&app).rows[1].blocked.as_deref();
+    assert_eq!(blocked, Some(gig_text::NOT_POSTED));
+    tap(&mut app, KeyCode::KeyE);
+    frames(&mut app, 5);
+    assert!(sent(&app).is_empty());
+    tap(&mut app, KeyCode::KeyQ);
+    frames(&mut app, 2);
+    finish(&mut app);
+    assert_eq!(
+        note(&app),
+        "Job angenommen, bis 20:00\nDie Kisten stehen vor der Tür: Kiosk"
+    );
+    stand_at(&mut app, "kiosk_pallet");
+    finish(&mut app);
+    assert_eq!(note(&app), gig_text::CARRYING);
+    assert!(sim(&app).player_carries_crate());
+    tap(&mut app, KeyCode::KeyF);
+    frames(&mut app, 5);
+    assert_eq!(note(&app), gig_text::CRATE_BACK);
+    assert!(!sim(&app).player_carries_crate());
+    stand_at(&mut app, "kiosk_pallet");
+    finish(&mut app);
+    stand_at(&mut app, "kiosk_rack");
+    finish(&mut app);
+    assert_eq!(note(&app), "Die Kiste steht im Regal\nNoch 5");
 }
 
 /// Ansehen, wählen, beginnen, umsehen, abbrechen: Während der Interaktion steht er, auch
@@ -660,7 +731,7 @@ fn anstehen_bei_max() {
     // Bei 5× verfällt der Platz nach 900 Ticks, und die Ware geht zurück.
     frames(&mut app, 500);
     assert_eq!(task(&app), None);
-    assert!(!carries_unpaid(sim(&app)));
+    assert!(!carries_foreign(sim(&app)));
 }
 
 /// Im Beobachter bleibt das Tempo auch beim Anstehen, und `E`, `Q`, `F` gelten dort nicht
@@ -732,7 +803,7 @@ fn im_gehen_drangekommen() {
     finish(&mut app, KeyCode::Digit1);
     let name = &registry().interactions["checkout.pay"].name;
     assert_eq!(note(&app), format!("Fertig: {name}"));
-    assert!(!carries_unpaid(sim(&app)));
+    assert!(!carries_foreign(sim(&app)));
 }
 
 fn begin_paying(app: &mut App) {
@@ -857,7 +928,7 @@ fn ware_ohne_interaktion_zuruecklegen() {
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 5);
     assert_eq!(sent(&app).last(), Some(&"F"));
-    assert!(!carries_unpaid(sim(&app)));
+    assert!(!carries_foreign(sim(&app)));
     assert_eq!(note(&app), "Zurückgelegt: 1 × Imbiss");
 }
 
@@ -1089,7 +1160,7 @@ fn tag_mit_den_tasten() {
     eprintln!("an der Kasse fertig nach {} s", waited / 60);
     let paid = funds - sim(&app).player_funds().unwrap();
     assert!(
-        paid.is_positive() && !carries_unpaid(sim(&app)),
+        paid.is_positive() && !carries_foreign(sim(&app)),
         "{}",
         note(&app)
     );

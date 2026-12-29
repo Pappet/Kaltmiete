@@ -339,7 +339,8 @@ fn handwerker_kniet_neben_dem_bett() {
             }
         }
     }
-    assert_eq!(away, BTreeSet::from(["repair.bed".to_owned()]));
+    let kneeling = ["gig.repair_bed", "repair.bed"].map(str::to_owned);
+    assert_eq!(away, BTreeSet::from(kneeling));
     assert!(beds > 20, "{beds}");
     assert_eq!(site("sleep_lie", SlotPose::Lie), Site::Slot);
     assert_eq!(site("sit_watch", SlotPose::Sit), Site::Slot);

@@ -198,6 +198,10 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::Wage { amount, .. } => format!("Lohn {amount}"),
         MessageKind::Warning { count, limit, .. } => format!("Verwarnung {count} von {limit}"),
         MessageKind::Dismissal { .. } => "Du hast die Stelle verloren".into(),
+        MessageKind::GigCrates { .. } => "Job: Kisten tragen".into(),
+        MessageKind::GigRepair { type_id, .. } => {
+            format!("Job: {} reparieren", object_name(registry, type_id))
+        }
     }
 }
 
@@ -209,7 +213,9 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Rent { .. }
         | MessageKind::Repair { .. }
         | MessageKind::Hired { .. }
-        | MessageKind::Wage { .. } => Tone::Bright,
+        | MessageKind::Wage { .. }
+        | MessageKind::GigCrates { .. }
+        | MessageKind::GigRepair { .. } => Tone::Bright,
         MessageKind::Reminder { .. }
         | MessageKind::SecondReminder { .. }
         | MessageKind::Defect { .. }
@@ -237,6 +243,7 @@ pub fn message_detail(
     now: SimTime,
     defects: Option<&[PlayerDefect]>,
     keep: Money,
+    registry: &Registry,
 ) -> String {
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
@@ -317,6 +324,12 @@ pub fn message_detail(
                 "Du kannst dich wieder bewerben.".into()
             };
             format!("Du warst zu oft nicht da.\n{again}")
+        }
+        MessageKind::GigCrates { shop, count, until } => {
+            crate::gig_text::crates_detail((*shop, *count), *until, now, registry)
+        }
+        MessageKind::GigRepair { place, until, .. } => {
+            crate::gig_text::repair_detail(*place, *until, now, registry)
         }
     }
 }
@@ -419,7 +432,8 @@ pub fn page(mail: &Mail, registry: &Registry) -> Page {
         Some(Pick::Message(id)) => {
             let message = mail.messages.iter().find(|(m, _)| m.id == id);
             let keep = registry.balance.rent.keep_per_member;
-            message.map(|(m, _)| message_detail(m, mail.now, mail.defects.as_deref(), keep))
+            message
+                .map(|(m, _)| message_detail(m, mail.now, mail.defects.as_deref(), keep, registry))
         }
         None => None,
     };

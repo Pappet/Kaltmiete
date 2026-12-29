@@ -13,7 +13,7 @@ use city_sim::player::{
 };
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
-use crate::post_text;
+use crate::{gig_text, post_text};
 
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
@@ -154,6 +154,7 @@ pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
             // „Frühestens“: An dem Tag kann geschlossen sein.
             return format!("frühestens {} wieder", post_text::due_in(*until, now));
         }
+        InteractionError::NoGig => gig_text::NOT_POSTED,
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -306,13 +307,19 @@ pub fn note(
     let mut returned: Vec<String> = Vec::new();
     let mut why = "";
     let mut same_tick = events.iter().filter(|e| e.at == last);
-    // Zusage und Kündigung sagen mehr als „Fertig“, der Feierabend mehr als „Abgebrochen“.
+    // Zusage und Kündigung sagen mehr als „Fertig“, der Feierabend mehr als „Abgebrochen“,
+    // ebenso die Schritte eines Gelegenheitsjobs.
     let told = same_tick.any(|e| {
         matches!(
             e.kind,
             PlayerEventKind::Hired { .. }
                 | PlayerEventKind::Quit
                 | PlayerEventKind::ShiftEnded { .. }
+                | PlayerEventKind::GigTaken { .. }
+                | PlayerEventKind::GigCrates { .. }
+                | PlayerEventKind::GigPaid { .. }
+                | PlayerEventKind::GigReturned
+                | PlayerEventKind::GigExpired { .. }
         )
     });
     for event in events.iter().filter(|e| e.at == last) {
@@ -328,11 +335,21 @@ pub fn note(
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
             PlayerEventKind::Rejected(error) => refused(&blocked(error, closed, event.at)),
-            PlayerEventKind::Finished | PlayerEventKind::Aborted(AbortReason::PlayerAborted)
+            PlayerEventKind::Finished
+            | PlayerEventKind::Aborted(AbortReason::PlayerAborted | AbortReason::OrderCancelled)
                 if told =>
             {
                 continue;
             }
+            PlayerEventKind::Finished if event.interaction == gig_text::PICK_UP => {
+                gig_text::CARRYING.into()
+            }
+            PlayerEventKind::GigTaken { work, until } => gig_text::taken(work, *until, registry),
+            PlayerEventKind::GigCrates { left } => gig_text::crates_left(*left),
+            PlayerEventKind::GigPaid { wage } => format!("Job erledigt: {wage} bekommen"),
+            PlayerEventKind::GigReturned => gig_text::RETURNED.into(),
+            PlayerEventKind::GigExpired { kind } => gig_text::expired(*kind).into(),
+            PlayerEventKind::GigCrateBack => gig_text::CRATE_BACK.into(),
             PlayerEventKind::Hired { first } => format!(
                 "Du hast die Stelle\nDeine erste Schicht: {}",
                 city_scene::clock_text(*first)
