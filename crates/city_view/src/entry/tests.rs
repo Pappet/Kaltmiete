@@ -203,3 +203,26 @@ fn aufnahme_ab_dem_einzug() {
     assert_eq!((report.divergence, report.last_equal), (None, Some(end)));
     std::fs::remove_file(&path).unwrap();
 }
+
+/// Als Beobachter läuft jedes Szenario mit Spieler auch ohne ihn, selbst wenn es Erwartungen
+/// an ihn oder Eingaben von ihm hat.
+#[test]
+fn beobachter_ohne_spieler_des_szenarios() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let mut players = 0;
+    for file in std::fs::read_dir(format!("{root}/../../scenarios")).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|e| e != "ron") {
+            continue;
+        }
+        players += u32::from(ScenarioDef::load(&path).unwrap().player.is_some());
+        let path = path.to_str().unwrap();
+        let (_, scenario) = begin(&["--beobachter", "--scenario", path]);
+        assert!(scenario.player.is_none(), "{path}");
+        let mut registry = Registry::load_dir(format!("{root}/../../content")).unwrap();
+        if let Err(e) = scenario.apply(&mut registry) {
+            panic!("{path}: {e}");
+        }
+    }
+    assert!(players > 1);
+}

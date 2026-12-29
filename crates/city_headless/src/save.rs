@@ -173,11 +173,14 @@ pub fn load(
     let scenario: ScenarioDef = serde_json::from_value(setup.scenario.clone())
         .map_err(|e| format!("Szenario unlesbar: {e}"))?;
     // Startwerte einzelner Objekte und des Spielers stecken längst im Zustand. `apply`
-    // lehnte sie ab, wenn der Content Objekt, Ort oder Wert nicht mehr kennt.
+    // lehnte sie ab, wenn der Content Objekt, Ort oder Wert nicht mehr kennt. Erwartungen
+    // prüft nur der Report, den ein geladener Lauf nicht hat; die an den Spieler scheiterten
+    // hier an `player: None`.
     let applied = ScenarioDef {
         objects: BTreeMap::new(),
         player: None,
         start: None,
+        expectations: Vec::new(),
         ..scenario.clone()
     };
     applied.apply(registry).map_err(|e| e.to_string())?;

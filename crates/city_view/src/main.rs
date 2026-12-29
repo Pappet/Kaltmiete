@@ -208,6 +208,10 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
         PlayerChoice::Scenario => {}
         PlayerChoice::None => {
             scenario.start = None;
+            // Erwartungen und Eingaben des Szenarios nutzt die Ansicht nicht. Die des Spielers
+            // lehnte `apply` ohne ihn ab.
+            scenario.expectations.clear();
+            scenario.intents.retain(|i| i.of_player().is_none());
             if scenario.player.take().is_some() {
                 eprintln!("Den Spieler des Szenarios gibt es in diesem Lauf nicht");
             }

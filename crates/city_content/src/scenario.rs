@@ -111,7 +111,7 @@ impl ScenarioIntent {
     }
 
     /// Objekt und Bezeichnung, wenn es eine Eingabe des Spielers ist.
-    fn of_player(&self) -> Option<(&str, &'static str)> {
+    pub fn of_player(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::ReportDefect { object, .. } => Some((object, "ReportDefect")),
             Self::Choose { object, .. } => Some((object, "Choose")),

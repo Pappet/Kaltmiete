@@ -88,9 +88,11 @@ impl Case {
             report,
             same_content,
             same_hash,
+            scenario,
             ..
         } = load(header, game, &mut registry(), self.checksum).unwrap();
         assert_eq!(report, LoadReport::default());
+        assert_eq!(scenario.expectations, self.scenario.expectations);
         assert!(
             same_content && same_hash,
             "Hash nach dem Laden bei {}",
