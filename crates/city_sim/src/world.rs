@@ -871,6 +871,18 @@ impl SimWorld {
         true
     }
 
+    /// Nimmt alle offenen Stellen weg: Im Autopilot bewirbt sich der Spieler dann nicht
+    /// (Notiz 0065). Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn close_openings_for_test(&mut self) {
+        let mut catalog = self
+            .world
+            .resource_mut::<crate::business::BusinessCatalog>();
+        for spec in catalog.0.values_mut() {
+            spec.def.openings.clear();
+        }
+    }
+
     /// Setzt beim Agenten `id` den Status-Effekt `status` (Issue #57). `false`,
     /// wenn es den Agenten oder den Effekt nicht gibt. Nur für Tests (Feature
     /// `test-hooks`).

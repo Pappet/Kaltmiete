@@ -18,12 +18,16 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Die Vorlage im Autopilot: Er schläft nachts und kauft ein.
+/// Die Vorlage im Autopilot: Er schläft nachts und kauft ein. Offene Stellen gibt es nicht,
+/// sonst bewürbe er sich (Notiz 0065) und bekäme nur krank noch Sozialleistung.
 fn world(path: &str, seed: u64) -> (SimWorld, Registry) {
     let mut scenario = ScenarioDef::load(root().join(path)).unwrap();
     scenario.seed = seed;
     scenario.player.as_mut().unwrap().autopilot = true;
     let mut registry = Registry::load_dir(root().join("content")).unwrap();
+    for business in registry.businesses.values_mut() {
+        business.openings.clear();
+    }
     scenario.apply(&mut registry).unwrap();
     let config = RunConfig::from_scenario(&scenario);
     (build_world(&config, &registry).unwrap().0, registry)

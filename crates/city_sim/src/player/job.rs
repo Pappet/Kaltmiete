@@ -267,8 +267,10 @@ pub(crate) fn seeks_work(world: &World, id: AgentId) -> bool {
 
 /// Bewirbt sich der Autopilot beim Betrieb an `place`? Nicht vor dem Ende einer Sperrfrist,
 /// und nie, wo der Spieler selbst gekündigt hat: Das war sein Wille. Zu erkennen ist es am
-/// Eintrag ohne Sperrfrist; die setzt nur eine Kündigung durch den Betrieb, und [`hire`]
-/// löscht sie. Bewirbt er sich dort von Hand, gilt danach wieder alles.
+/// Eintrag ohne Sperrfrist; die setzt eine Kündigung wegen Fehlschichten, und [`hire`]
+/// löscht sie. Bewirbt er sich dort von Hand, gilt danach wieder alles. Ohne Sperrfrist endet
+/// eine Stelle sonst nur, wenn der Content sie streicht ([`close`]); auch dann sucht er dort
+/// nicht mehr, selbst wenn sie wiederkommt.
 pub(crate) fn seeks_at(world: &World, id: AgentId, place: PlaceId) -> bool {
     let Some((business, _)) = opening_at(world, place) else {
         return false;

@@ -1625,6 +1625,9 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Flaschensammler leert sie mit der ganzen Zone. Den Weg prüfen
             // `item_actions::tests::search` und `player::shop`.
             .filter(|id| id.as_str() != "trash_bin.search")
+            // Um eine Stelle bewirbt sich nur der Spieler (Issue #167), siehe
+            // `player::job::tests::autopilot_bewirbt_sich`.
+            .filter(|id| !crate::player::job::concerns(&reg.interactions[id.as_str()]))
             // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
             // Flaschensammlers; `mini` hat keinen. Sein Szenario
             // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
