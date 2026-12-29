@@ -124,7 +124,7 @@ fn with_baking(mut reg: Registry) -> Registry {
     reg
 }
 
-/// Laufkundschaft nach O2 (260 € bzw. 220 € je Öffnungstag, Abgang 30+15
+/// Laufkundschaft nach O2 (290 € bzw. 220 € je Öffnungstag, Abgang 30+15
 /// bzw. 15+1+1 Stück), wie im Content.
 fn with_walk_in(mut reg: Registry) -> Registry {
     let def = |cents: u32, units: &[(&str, u32)]| WalkInDef {
@@ -134,7 +134,7 @@ fn with_walk_in(mut reg: Registry) -> Registry {
     let walk_in = &mut reg.balance.businesses.walk_in;
     walk_in.insert(
         "bakery".into(),
-        def(26_000, &[("bread", 30), ("breakfast", 15)]),
+        def(29_000, &[("bread", 30), ("breakfast", 15)]),
     );
     walk_in.insert(
         "kiosk".into(),
@@ -888,18 +888,18 @@ fn walk_in_books_and_departs_on_open_days() {
     assert_eq!(
         walk_in_bookings(&sim),
         vec![
-            (b.clone(), Money::from_cents(26_000)),
+            (b.clone(), Money::from_cents(29_000)),
             (k.clone(), Money::from_cents(22_000)),
         ]
     );
     let ledger = sim.world().resource::<Ledger>();
     assert_eq!(
         ledger.balance(&b).unwrap(),
-        money.balance(&b).unwrap() + Money::from_cents(26_000)
+        money.balance(&b).unwrap() + Money::from_cents(29_000)
     );
     assert_eq!(
         ledger.inflow(FlowCategory::WalkInCustomers),
-        money.inflow(FlowCategory::WalkInCustomers) + Money::from_cents(48_000)
+        money.inflow(FlowCategory::WalkInCustomers) + Money::from_cents(51_000)
     );
     // Brot ganz fort (ganze Posten), Frühstück aus der volleren Auslage
     // zuerst (Gleichstand: kleinste ObjectId).
@@ -921,7 +921,7 @@ fn walk_in_books_and_departs_on_open_days() {
     let c = &state(&sim, &b).counters;
     assert_eq!(c.walk_in_units["bread"], 30);
     assert_eq!(c.walk_in_units["breakfast"], 15);
-    assert_eq!(c.walk_in_revenue, Money::from_cents(26_000));
+    assert_eq!(c.walk_in_revenue, Money::from_cents(29_000));
     assert!(state(&sim, &b).days[&0].walk_in_done);
     assert_conserved(&sim);
     // Ein Neubau nach 23:00 (neuer Bäcker) behält den Merker; keine zweite

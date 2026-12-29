@@ -44,13 +44,14 @@ gilt der erste:
 | 6 | Bedürfnis (nur von Hand) | Dringlichkeit ab 0,8, wie die rote Anzeige |
 
 - Miete, Sozialleistung und Reparatur beenden ihn nicht.
-- Was schon beim Beginn kritisch war, zählt nicht mehr. Wer im Vorlauf einer Schicht beginnt, wird
-  ihretwegen nicht mehr gestört.
+- Was schon beim Beginn kritisch war, zählt nicht mehr. Wer im Vorlauf einer Schicht beginnt, dem
+  hält er zu ihrem Beginn (Notiz 0063).
 - Beginnt er beim Warten etwas, läuft der Zeitraffer weiter und endet mit der Tätigkeit.
 - Verliert er die Wohnung, endet er mit der Nachricht über die Räumung.
 
 **Andockpunkt für #168:** Der Spieler hat noch keine Schichten. Bekommt er `DayPlans` und `Role`, wirkt
-die Regel von selbst. Neue Nachrichtenarten müssen sich im `match` entscheiden.
+die Regel von selbst. Neue Nachrichtenarten müssen sich im `match` entscheiden. *Erledigt:* Verwarnung
+und Kündigung halten ihn an, Zusage und Lohn nicht (Notiz 0063).
 
 ### Schlaf und Wecker
 

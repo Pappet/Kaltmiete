@@ -44,6 +44,8 @@ use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
 pub const NOTE_SECONDS: f32 = 4.0;
+const APPLY: &str = "job.apply";
+const QUIT: &str = "job.quit";
 /// So lange steht die Meldung zur Räumung.
 const EVICTED_SECONDS: f32 = 12.0;
 
@@ -109,23 +111,36 @@ impl Offer {
 
     /// Setzt Ziel und Zeilen. Die Auswahl steht auf der ersten Zeile, die geht, sonst auf
     /// der ersten; was mit `Q` gewählt ist, bleibt bis zum nächsten Ziel.
+    ///
+    /// Bewerben und Kündigen wählt nur `Q`: Rutschte die Auswahl nach dem Bezahlen dorthin,
+    /// begänne es das nächste `E`. Nur wo es beim Hinsehen nichts anderes gibt, steht sie
+    /// gleich auf der Bewerbung.
     fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
-        if object != self.object {
+        let fresh = object != self.object;
+        if fresh {
             (self.selected, self.picked) = (None, false);
         }
         (self.object, self.rows, self.closed) = (object, rows, closed);
+        let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str());
         let kept = self.selected().map(|i| &self.rows[i]);
-        if kept.is_none_or(|r| !self.picked && r.blocked.is_some()) {
-            let free = self.rows.iter().find(|r| r.blocked.is_none());
-            let first = free.or(kept).or(self.rows.first());
+        let crowded = self.rows.len() > 1;
+        if kept.is_none_or(|r| !self.picked && (r.blocked.is_some() || of_job(r) && crowded)) {
+            let others = || self.rows.iter().filter(|r| !of_job(r));
+            let only = self.rows.first().filter(|r| fresh && r.id == APPLY);
+            let first = others()
+                .find(|r| r.blocked.is_none())
+                .or(kept.filter(|r| !of_job(r)))
+                .or(others().next())
+                .or(only.filter(|_| !crowded))
+                .or(kept.filter(|_| !crowded));
             self.selected = first.map(|r| r.id.clone());
         }
     }
 
-    /// Nächste Zeile, nach der letzten die erste.
+    /// Nächste Zeile, nach der letzten oder ohne Auswahl die erste.
     fn next(&mut self) {
-        if let Some(i) = self.selected() {
-            let row = &self.rows[(i + 1) % self.rows.len()];
+        let i = self.selected().map_or(0, |i| i + 1);
+        if let Some(row) = self.rows.get(i).or(self.rows.first()) {
             (self.selected, self.picked) = (Some(row.id.clone()), true);
         }
     }
@@ -310,6 +325,9 @@ pub fn answers(
             PlayerEventKind::GoodsReturned { .. }
                 | PlayerEventKind::DefectReported { .. }
                 | PlayerEventKind::ReportRejected(_)
+                | PlayerEventKind::ShiftStarted { .. }
+                | PlayerEventKind::ShiftEnded { .. }
+                | PlayerEventKind::ShiftSick
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
@@ -339,13 +357,17 @@ pub fn answers(
     doing.set_if_neq(now);
 }
 
-/// Sperrt den Raum nur die Uhrzeit? Gefragt ist wie beim Beginnen: Neues tun.
-fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId) -> bool {
+/// Sperrt den Raum nur die Uhrzeit? Gefragt ist wie beim Beginnen: Neues tun. Als Kunde
+/// zählen Personalrechte nicht: Vor der Öffnung ist für ihn auch dann zu.
+fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer: bool) -> bool {
     sim.player_access().is_some_and(|access| {
-        let now = AccessContext {
+        let mut now = AccessContext {
             purpose: AccessPurpose::Activity,
             ..access
         };
+        if customer {
+            now.staff_places.clear();
+        }
         let anytime = AccessContext {
             time: None,
             ..now.clone()
@@ -366,7 +388,8 @@ pub fn offer(
     let aimed = aimed.0.filter(|_| !autopilot::steers(&sim.0, &clock));
     let found = aimed.zip(content.plan());
     if let Some((aimed, (_, plan))) = found {
-        let closed = shut_by_time(&sim.0, plan, aimed.place);
+        let closed = shut_by_time(&sim.0, plan, aimed.place, true);
+        let closed_to_staff = shut_by_time(&sim.0, plan, aimed.place, false);
         let options = sim.0.player_options(aimed.object).into_iter();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             let known = content.registry.interactions.get(&o.interaction);
@@ -386,7 +409,10 @@ pub fn offer(
                 price: o.price,
                 // Der Dienst dauert, bis er geht.
                 ticks: if o.serves { (0, 0) } else { o.ticks },
-                blocked: blocked.map(|e| act_text::blocked(&e, closed)),
+                blocked: blocked.map(|e| {
+                    let closed = if o.serves { closed_to_staff } else { closed };
+                    act_text::blocked(&e, closed, sim.0.now())
+                }),
             }
         });
         next.set(Some(aimed.object), rows.collect(), closed);

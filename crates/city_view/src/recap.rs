@@ -117,6 +117,7 @@ pub fn data(sim: &SimWorld) -> Option<Data<'_>> {
         closed: sim.player_recap()?.last.as_ref()?,
         messages: sim.player_messages().collect(),
         rent: sim.player_rent(),
+        job: sim.player_job(),
         now: sim.now(),
     })
 }

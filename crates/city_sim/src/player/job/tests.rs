@@ -1,0 +1,747 @@
+//! Die Stelle in der Bäckerei von `mini`, meist von Hand. Mit Autopilot und Kundschaft über
+//! mehrere Tage: `city_headless/tests/stelle.rs`.
+
+use super::*;
+use crate::ai::Location;
+use crate::day_plan::BlockKind;
+use crate::economy::{BookingPurpose, Bookings, Ledger, Party};
+use crate::maintenance::{UnitIndex, units_with_reporter};
+use crate::objects::InteractionError::{NoSuchJob, NotHiring, RoomInaccessible};
+use crate::player::tests::{START, registry, stand_in};
+use crate::player::{HaltReason, Message};
+use crate::population::object_id;
+use crate::status::SickLeave;
+use city_content::PlayerStartDef;
+use city_core::{Intent, LapseGoal, TimeScale};
+
+const COUNTER: &str = "bakery_counter_1";
+const APPLY: &str = "job.apply";
+const QUIT: &str = "job.quit";
+const HOUR: u64 = SimTime::TICKS_PER_HOUR;
+const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
+const SHIFT: u64 = 6 * HOUR;
+/// Ein Dienstag.
+const DAY: u64 = 8;
+
+struct Baker {
+    sim: SimWorld,
+    id: AgentId,
+    entity: Entity,
+}
+
+/// Zieht um `at` ein, mit oder ohne Stelle, und bleibt in seiner Wohnung.
+fn baker(at: SimTime, employed: bool) -> Baker {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let start = PlayerStartDef {
+        job: employed.then(|| "bakery".to_owned()),
+        ..START
+    };
+    let id = sim
+        .run_to_entry(&registry, "mini", &start, at, |_| {})
+        .unwrap();
+    Baker {
+        entity: sim.world().resource::<AgentIndex>().0[&id],
+        sim,
+        id,
+    }
+}
+
+impl Baker {
+    /// Steht ab `at` in `room`.
+    fn stand(&mut self, at: SimTime, room: &str) {
+        self.sim.run_until(at, true);
+        stand_in(&mut self.sim, room);
+    }
+
+    fn until(&mut self, at: SimTime) {
+        self.sim.run_until(at, true);
+    }
+
+    fn send(&mut self, intent: Intent) {
+        self.sim.push_intent(self.sim.now(), intent).unwrap();
+    }
+
+    fn choose(&mut self, interaction: &str) {
+        self.send(Intent::ChooseInteraction {
+            object: object_id("mini", COUNTER),
+            interaction: interaction.into(),
+        });
+    }
+
+    /// Wählt an der Theke, sobald davor niemand bezahlt, und wartet das Ende ab.
+    fn at_counter(&mut self, interaction: &str) {
+        let taken = |e: &InteractionError| {
+            matches!(
+                e,
+                InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. }
+            )
+        };
+        for _ in 0..HOUR {
+            match self.blocked(interaction) {
+                Some(Some(e)) if taken(&e) => self.sim.step(),
+                Some(None) => break,
+                other => panic!("{interaction}: {other:?}"),
+            }
+        }
+        self.choose(interaction);
+        self.sim.run_until(self.sim.now() + 3 * MINUTE, true);
+    }
+
+    /// `None`: Es steht nicht im Angebot der Theke.
+    fn blocked(&self, interaction: &str) -> Option<Option<InteractionError>> {
+        let options = self.sim.player_options(object_id("mini", COUNTER));
+        let found = options.into_iter().find(|o| o.interaction == interaction);
+        found.map(|o| o.blocked)
+    }
+
+    fn kinds(&mut self) -> Vec<PlayerEventKind> {
+        let events = self.sim.drain_player_events();
+        events.into_iter().map(|e| e.kind).collect()
+    }
+
+    fn messages(&self) -> Vec<MessageKind> {
+        let mailbox = self.sim.world().resource::<mailbox::Mailbox>();
+        let kinds = mailbox.messages.iter().map(|m: &Message| m.kind.clone());
+        let of_job = |k: &MessageKind| {
+            matches!(
+                k,
+                MessageKind::Hired { .. }
+                    | MessageKind::Wage { .. }
+                    | MessageKind::Warning { .. }
+                    | MessageKind::Dismissal { .. }
+            )
+        };
+        kinds.filter(of_job).collect()
+    }
+
+    fn record(&self) -> Record {
+        let job = self.sim.world().get::<Employment>(self.entity).unwrap();
+        job.records[&bakery()]
+    }
+
+    fn employed(&self) -> bool {
+        has_post(self.sim.world(), self.entity)
+    }
+
+    fn is_staff(&self) -> bool {
+        let world = self.sim.world();
+        let shop = world.resource::<PlaceIndex>().place_id("bakehouse");
+        let by_rule = crate::ai::agent_is_staff_at(world, self.entity, shop.unwrap());
+        let access = crate::ai::agent_access(world, self.entity);
+        assert_eq!(access.staff_places.contains("bakery"), by_rule);
+        by_rule
+    }
+
+    fn is_on_leave(&mut self, day: u64) {
+        let mut leave = SickLeave::default();
+        leave.days.insert(day);
+        self.sim.world_mut().entity_mut(self.entity).insert(leave);
+    }
+
+    fn assert_conserved(&self) {
+        let ledger = self.sim.world().resource::<Ledger>();
+        assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    }
+}
+
+fn bakery() -> AccountId {
+    AccountId::business("mini", "bakery")
+}
+
+fn at(day: u64, h: u64, m: u64) -> SimTime {
+    SimTime::at(day, h, m)
+}
+
+/// Bewerben geht an der Theke, wenn geöffnet ist. Die erste Schicht ist am nächsten
+/// Arbeitstag; heute ändert sich nichts.
+#[test]
+fn bewerben() {
+    // Freitag: Der nächste Arbeitstag ist Montag.
+    for (day, first) in [(DAY, DAY + 1), (11, 14)] {
+        let mut b = baker(at(day, 6, 0), false);
+        assert_eq!(b.sim.player_job(), None);
+        b.stand(at(day, 6, 50), "bakery_shop");
+        b.sim.step();
+        assert_eq!(b.blocked(APPLY), Some(Some(RoomInaccessible)));
+        assert_eq!(b.blocked(QUIT), None);
+        b.until(at(day, 7, 30));
+        b.kinds();
+        b.at_counter(APPLY);
+        let hired = PlayerEventKind::Hired {
+            first: at(first, 7, 0),
+        };
+        assert!(b.kinds().contains(&hired));
+        let business = bakery();
+        let first = at(first, 7, 0);
+        assert_eq!(b.messages(), [MessageKind::Hired { business, first }]);
+        assert_eq!(b.sim.player_job().unwrap().start, first);
+        assert!(!b.is_staff(), "heute ist er noch Kunde");
+        assert_eq!((b.blocked(APPLY), b.blocked(QUIT).is_some()), (None, true));
+        // Eine Wahl an der Ansicht vorbei gilt auch nicht.
+        b.choose(APPLY);
+        b.sim.step();
+        assert_eq!(b.kinds(), [PlayerEventKind::Rejected(NoSuchJob)]);
+        b.until(at(day, 14, 0));
+        assert_eq!(
+            b.record(),
+            Record::default(),
+            "keine Schicht am Tag der Zusage"
+        );
+    }
+}
+
+/// Im Kiosk gibt es keine Stelle, und wer mittendrin abbricht, hat sich nicht beworben.
+#[test]
+fn nur_wo_es_eine_stelle_gibt() {
+    let mut b = baker(at(DAY, 9, 0), false);
+    stand_in(&mut b.sim, "bakery_shop");
+    b.sim.step();
+    while b.blocked(APPLY) != Some(None) {
+        b.sim.step();
+    }
+    b.choose(APPLY);
+    b.sim.step();
+    assert!(b.sim.player_task().is_some());
+    b.send(Intent::AbortInteraction);
+    b.until(at(DAY, 10, 0));
+    assert!(!b.employed() && b.messages().is_empty());
+
+    let kiosk = object_id("mini", "kiosk_counter_1");
+    let options = b.sim.player_options(kiosk);
+    assert!(options.iter().all(|o| !o.interaction.starts_with("job.")));
+}
+
+/// Personalrechte gelten von 06:00 bis 13:00, nur werktags und nicht an einem
+/// Krankheitstag; von Hand wie im Autopilot.
+#[test]
+fn rechte_nur_um_die_schicht() {
+    for autopilot in [false, true] {
+        let mut b = baker(at(DAY, 5, 0), true);
+        if autopilot {
+            b.send(Intent::SetAutopilot(true));
+        } else {
+            // Bleibt da, sonst verlöre er sie vor dem Montag.
+            stand_in(&mut b.sim, "bakery_shop");
+        }
+        for (time, expected) in [
+            (at(DAY, 6, 0).ticks() - 1, false),
+            (at(DAY, 6, 0).ticks(), true),
+            (at(DAY, 13, 0).ticks() - 1, true),
+            (at(DAY, 13, 0).ticks(), false),
+            // Samstag öffnet die Bäckerei ohne ihn.
+            (at(12, 9, 0).ticks(), false),
+            (at(14, 9, 0).ticks(), true),
+        ] {
+            b.until(SimTime(time));
+            assert_eq!(b.is_staff(), expected, "{autopilot} {}", SimTime(time));
+            assert_eq!(by_hand(b.sim.world(), b.entity), !autopilot);
+        }
+        b.is_on_leave(14);
+        assert!(!b.is_staff());
+    }
+}
+
+/// Vor der Öffnung darf er an die Theke, aber nichts aus der Auslage nehmen. An ihr ist er
+/// auch in der Schicht Kunde: Mit unbezahlter Ware hat er kein Personalrecht.
+#[test]
+fn als_kunde_kein_personalplatz() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 30), "bakery_shop");
+    b.sim.step();
+    let counter = |b: &Baker| b.sim.player_options(object_id("mini", COUNTER));
+    let ids = |b: &Baker| -> Vec<(String, bool)> {
+        let options = counter(b).into_iter();
+        options.map(|o| (o.interaction, o.serves)).collect()
+    };
+    let working = [("checkout.pay".to_owned(), true), (QUIT.to_owned(), false)];
+    assert_eq!(ids(&b), working);
+    assert_eq!(b.blocked(QUIT), Some(Some(RoomInaccessible)));
+    let display = object_id("mini", "bakery_display_1");
+    let shelf = b.sim.player_options(display);
+    assert!(!shelf.is_empty());
+    assert!(shelf.iter().all(|o| o.blocked == Some(RoomInaccessible)));
+
+    b.until(at(DAY, 7, 10));
+    b.sim.step();
+    let takes = |b: &Baker| {
+        let options = b.sim.player_options(display).into_iter();
+        options
+            .filter(|o| o.blocked.is_none())
+            .map(|o| o.interaction)
+            .next()
+    };
+    let take = (0..HOUR)
+        .find_map(|_| {
+            takes(&b).or_else(|| {
+                b.sim.step();
+                None
+            })
+        })
+        .expect("Ware in der Auslage");
+    b.send(Intent::ChooseInteraction {
+        object: display,
+        interaction: take,
+    });
+    for _ in 0..5 * MINUTE {
+        if shop::carries_unpaid(b.sim.world(), b.id) {
+            break;
+        }
+        b.sim.step();
+    }
+    assert!(shop::carries_unpaid(b.sim.world(), b.id));
+    assert!(!b.is_staff());
+    assert!(counter(&b).iter().all(|o| !o.serves), "er bezahlt selbst");
+}
+
+/// Eine ganze Schicht gibt 53 €, eine krumme Zeit ihren Anteil, je Schicht auf den Cent
+/// gerundet. Überwiesen wird montags um 08:00 vom Konto der Bäckerei.
+#[test]
+fn lohn_auf_den_cent() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_staff_room");
+    b.until(at(DAY, 13, 0));
+    assert_eq!(
+        b.record().owed,
+        Money::ZERO,
+        "das Ende ist noch nicht gerechnet"
+    );
+    b.sim.step();
+    assert_eq!(b.record().owed, Money(5_300));
+
+    // Mittwoch kommt er 7 Ticks zu spät und geht nach 4 h 11 min und 13 Ticks.
+    let come = at(DAY + 1, 7, 0) + 7;
+    stand_in(&mut b.sim, "sidewalk_d");
+    b.stand(come, "bakery_shop");
+    let worked = 4 * HOUR + 11 * MINUTE + 13;
+    b.stand(come + worked, "sidewalk_d");
+    b.kinds();
+    b.until(at(DAY + 1, 13, 1));
+    let expected = Money(5_300).fraction(worked as i64, SHIFT as i64);
+    assert_eq!(expected, Money(3_697));
+    let ended = PlayerEventKind::ShiftEnded {
+        worked,
+        pay: expected,
+    };
+    assert!(b.kinds().contains(&ended));
+    let owed = Money(5_300) + expected;
+    assert_eq!(b.record().owed, owed);
+
+    // Donnerstag und Freitag fehlt er. Am Montag liegt die laufende Schicht noch nicht bei.
+    b.until(at(14, 8, 0));
+    let account = AccountId::Household(b.sim.player_household().unwrap());
+    let balance = |b: &Baker| {
+        b.sim
+            .world()
+            .resource::<Ledger>()
+            .balance(&account)
+            .unwrap()
+    };
+    assert_eq!(b.record().owed, owed);
+    b.sim.step();
+    assert_eq!(b.record().owed, Money::ZERO);
+    let wages: Vec<(Party, Money, SimTime)> = {
+        let bookings = b.sim.world().resource::<Bookings>();
+        let own = bookings
+            .iter()
+            .filter(|x| x.purpose == BookingPurpose::Wage(b.id));
+        own.map(|x| (x.from.clone(), x.amount, x.at)).collect()
+    };
+    assert_eq!(wages, [(Party::Account(bakery()), owed, at(14, 8, 0))]);
+    let wage = MessageKind::Wage {
+        business: bakery(),
+        amount: owed,
+    };
+    assert!(b.messages().contains(&wage));
+    assert!(balance(&b).is_positive());
+    b.assert_conserved();
+}
+
+/// Genau die Hälfte reicht, ein Tick weniger nicht. Bezahlt wird beides.
+#[test]
+fn halbe_schicht_reicht() {
+    for (worked, warnings) in [(SHIFT / 2, 0), (SHIFT / 2 - 1, 1)] {
+        let mut b = baker(at(DAY, 6, 0), true);
+        b.stand(at(DAY, 7, 0), "bakery_shop");
+        b.stand(at(DAY, 7, 0) + worked, "sidewalk_d");
+        b.until(at(DAY, 13, 1));
+        assert_eq!(b.record().warnings, warnings, "{worked}");
+        assert_eq!(b.record().owed, Money(2_650), "{worked}");
+        assert_eq!(b.messages().len(), usize::from(warnings), "{worked}");
+    }
+}
+
+/// Zwei Verwarnungen, mit der dritten Fehlschicht ist die Stelle weg, und sieben Tage lang
+/// nimmt ihn der Betrieb nicht. Ein Krankheitstag dazwischen zählt nicht.
+#[test]
+fn drei_fehlschichten() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.is_on_leave(DAY + 1);
+    let warning = |count| MessageKind::Warning {
+        business: bakery(),
+        count,
+        limit: 3,
+    };
+    b.until(at(DAY, 13, 1));
+    assert_eq!(b.messages(), [warning(1)]);
+    b.kinds();
+    b.until(at(DAY + 1, 14, 0));
+    assert_eq!(b.kinds(), [PlayerEventKind::ShiftSick]);
+    assert_eq!(b.messages(), [warning(1)], "krankgemeldet");
+    b.until(at(DAY + 2, 14, 0));
+    assert_eq!(b.messages(), [warning(1), warning(2)]);
+    assert!(b.employed());
+    b.until(at(DAY + 3, 14, 0));
+    let rehire_at = at(DAY + 10, 0, 0);
+    let dismissal = MessageKind::Dismissal {
+        business: bakery(),
+        rehire_at,
+    };
+    assert_eq!(b.messages(), [warning(1), warning(2), dismissal]);
+    assert!(!b.employed());
+    assert_eq!(b.sim.player_job(), None);
+    let world = b.sim.world();
+    assert!(world.get::<Role>(b.entity).is_none() && world.get::<DayPlans>(b.entity).is_none());
+
+    // Am Tag vor Ende der Frist noch nicht, am nächsten gleich zur Öffnung.
+    b.stand(at(DAY + 9, 9, 0), "bakery_shop");
+    b.sim.step();
+    assert_eq!(b.blocked(APPLY), Some(Some(NotHiring { until: rehire_at })));
+    b.choose(APPLY);
+    b.sim.step();
+    assert!(!b.employed());
+    // Danach beginnt er wieder ohne Verwarnung.
+    b.until(at(DAY + 10, 7, 0));
+    b.sim.step();
+    b.at_counter(APPLY);
+    assert!(b.sim.now() < at(DAY + 10, 8, 0), "{}", b.sim.now());
+    assert!(b.employed());
+    assert_eq!(b.record(), Record::default());
+    b.assert_conserved();
+}
+
+/// Kündigen rechnet die angebrochene Schicht ab und gibt keine Verwarnung. Der Lohn kommt
+/// am Montag trotzdem.
+#[test]
+fn kuendigen() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 7, 0), "bakery_shop");
+    b.until(at(DAY, 8, 0));
+    b.kinds();
+    b.at_counter(QUIT);
+    assert!(b.kinds().contains(&PlayerEventKind::Quit));
+    assert!(!b.employed() && !b.is_staff());
+    let owed = b.record().owed;
+    assert!(owed > Money(880) && owed < Money(1_800), "{owed}");
+    assert_eq!(b.record().warnings, 0);
+    assert!(b.blocked(APPLY).is_some() && b.blocked(QUIT).is_none());
+    b.until(at(14, 8, 1));
+    assert_eq!(b.record().owed, Money::ZERO);
+    assert_eq!(b.messages().len(), 1);
+    b.assert_conserved();
+}
+
+/// Kurz vor Schichtende kommen, kündigen und sich neu bewerben umgeht die Verwarnung nicht,
+/// und beim dritten Mal auch die Sperrfrist nicht.
+#[test]
+fn kuendigen_erspart_keine_verwarnung() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    for count in 1..=3 {
+        let day = DAY + u64::from(count) - 1;
+        b.stand(at(day, 12, 50), "bakery_shop");
+        b.sim.step();
+        b.at_counter(QUIT);
+        assert!(b.sim.now() < at(day, 13, 0) && !b.employed());
+        let business = bakery();
+        let last = b.messages().pop().unwrap();
+        if count == 3 {
+            let rehire_at = at(day + 7, 0, 0);
+            assert_eq!(
+                last,
+                MessageKind::Dismissal {
+                    business,
+                    rehire_at
+                }
+            );
+            let until = rehire_at;
+            assert_eq!(b.blocked(APPLY), Some(Some(NotHiring { until })));
+            assert_eq!(b.record().warnings, 0);
+            break;
+        }
+        let limit = 3;
+        assert_eq!(
+            last,
+            MessageKind::Warning {
+                business,
+                count,
+                limit
+            }
+        );
+        b.at_counter(APPLY);
+        assert!(b.employed());
+        assert_eq!(b.record().warnings, count);
+        stand_in(&mut b.sim, "sidewalk_d");
+    }
+    // Ohne vergangene Schicht gibt es keine Verwarnung, hier am Samstag.
+    let mut b = baker(at(12, 6, 0), true);
+    b.stand(at(12, 9, 0), "bakery_shop");
+    b.sim.step();
+    b.at_counter(QUIT);
+    assert_eq!((b.record().warnings, b.messages().len()), (0, 0));
+}
+
+/// Eine Verwarnung hält den Zeitraffer an, der Lohn nicht.
+#[test]
+fn zeitraffer_und_post_der_stelle() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.until(at(DAY, 12, 0));
+    let lapse = |b: &mut Baker, until: SimTime| {
+        b.send(Intent::SetLapse(Some(LapseGoal { until: None })));
+        b.send(Intent::SetAutopilot(true));
+        b.send(Intent::SetTimeScale(TimeScale::X20));
+        let _ = b.sim.run_until_halt(until, true);
+    };
+    lapse(&mut b, at(DAY, 14, 0));
+    let halt = b.sim.last_halt().cloned().unwrap();
+    let mailbox = b.sim.world().resource::<mailbox::Mailbox>();
+    let warning = |m: &&Message| matches!(m.kind, MessageKind::Warning { .. });
+    let id = mailbox.messages.iter().find(warning).unwrap().id;
+    assert_eq!(halt.reason, HaltReason::Message { id });
+    assert!(b.sim.now() <= at(DAY, 13, 0) + 1, "{}", b.sim.now());
+
+    b.until(at(14, 7, 30));
+    let end = at(14, 9, 0);
+    lapse(&mut b, end);
+    let wage = |m: &MessageKind| matches!(m, MessageKind::Wage { .. });
+    assert!(b.messages().iter().any(wage));
+    assert_eq!(b.sim.now(), end);
+    assert!(b.sim.last_halt().is_none_or(|h| h.at < at(14, 7, 30)));
+}
+
+/// Voller Lauf und Ereignissprung sind gleich, auch wenn er mitten in der Schicht geht und
+/// wiederkommt, fehlt und die Stelle verliert.
+#[test]
+fn sprung_wie_voller_lauf() {
+    let run = |fast: bool| {
+        let mut b = baker(at(DAY, 6, 0), true);
+        let mut hashes = Vec::new();
+        for (time, room) in [
+            (at(DAY, 7, 0) + 11, "bakery_shop"),
+            (at(DAY, 9, 13) + 5, "sidewalk_d"),
+            (at(DAY, 12, 59) + 119, "bakery_shop"),
+        ] {
+            b.sim.run_until(time, fast);
+            stand_in(&mut b.sim, room);
+            hashes.push(b.sim.state_hash());
+        }
+        b.sim.run_until(at(DAY, 13, 0) + 1, fast);
+        stand_in(&mut b.sim, "sidewalk_d");
+        for time in [at(DAY, 20, 0), at(DAY + 1, 13, 0) + 1, at(DAY + 2, 14, 0)] {
+            b.sim.run_until(time, fast);
+            hashes.push(b.sim.state_hash());
+        }
+        (hashes, b.messages(), b.record())
+    };
+    let (full, fast) = (run(false), run(true));
+    assert_eq!(full, fast);
+    assert_eq!(full.1.len(), 3, "{:?}", full.1);
+}
+
+/// Jedes Feld der Stelle steht im Hash.
+#[test]
+fn stelle_im_hash() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_shop");
+    b.until(at(DAY, 8, 0));
+    let job = b.sim.world().get::<Employment>(b.entity).unwrap().clone();
+    let mut hash = |change: &dyn Fn(&mut Employment)| {
+        let mut job = job.clone();
+        change(&mut job);
+        b.sim.world_mut().entity_mut(b.entity).insert(job);
+        b.sim.state_hash()
+    };
+    fn shift(job: &mut Employment) -> &mut Shift {
+        job.post.as_mut().unwrap().shift.as_mut().unwrap()
+    }
+    fn record(job: &mut Employment) -> &mut Record {
+        job.records.get_mut(&bakery()).unwrap()
+    }
+    let kiosk = || AccountId::business("mini", "kiosk");
+    let changes: [&dyn Fn(&mut Employment); 12] = [
+        &|_| {},
+        &|j| j.post = None,
+        &|j| j.post.as_mut().unwrap().business = kiosk(),
+        &|j| j.post.as_mut().unwrap().first_day += 1,
+        &|j| j.post.as_mut().unwrap().shift = None,
+        &|j| shift(j).start = shift(j).start + 1,
+        &|j| shift(j).end = shift(j).end + 1,
+        &|j| shift(j).since = None,
+        &|j| shift(j).worked += 1,
+        &|j| record(j).owed += Money(1),
+        &|j| record(j).warnings += 1,
+        &|j| record(j).rehire_at = Some(SimTime(1)),
+    ];
+    let hashes: std::collections::BTreeSet<u64> = changes.iter().map(|c| hash(c)).collect();
+    assert_eq!(hashes.len(), changes.len());
+}
+
+/// Der Ereignissprung rechnet Beginn und Ende jeder Schicht. Heute fallen beide ohnehin auf
+/// einen Takt, der immer gerechnet wird; darauf soll sich niemand verlassen.
+#[test]
+fn termine_fuer_den_sprung() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    let mut due = |time: SimTime| {
+        b.until(time);
+        next_due(b.sim.world(), time)
+    };
+    assert_eq!(due(at(DAY, 6, 1)), Some(at(DAY, 7, 0)));
+    assert_eq!(due(at(DAY, 7, 0) + 1), Some(at(DAY, 13, 0)));
+    assert_eq!(due(at(DAY, 13, 0) + 1), Some(at(DAY + 1, 7, 0)));
+    dismiss(b.sim.world_mut(), b.id, b.entity);
+    assert_eq!(next_due(b.sim.world(), at(DAY, 14, 0)), None);
+    // Am Freitag bewirbt er sich, montags geht es los.
+    let mut b = baker(at(11, 6, 0), false);
+    b.stand(at(11, 6, 50), "bakery_shop");
+    b.until(at(11, 7, 30));
+    b.at_counter(APPLY);
+    let now = b.sim.now();
+    assert_eq!(next_due(b.sim.world(), now), Some(at(14, 7, 0)));
+}
+
+/// Der Dienst an der Kasse beginnt ohne Recht aus dem Szenario und endet mit der Schicht,
+/// ohne „geschlossen“.
+#[test]
+fn kasse_bis_zum_schichtende() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_shop");
+    b.sim.step();
+    b.choose("checkout.pay");
+    b.sim.step();
+    assert!(b.sim.player_till().is_some(), "{:?}", b.kinds());
+    let mut served = 0;
+    let mut last = None;
+    while b.sim.now() < at(DAY, 13, 0) {
+        b.sim.step();
+        let customer = b.sim.player_till().expect("im Dienst").customer;
+        let since = customer.map(|c| c.since);
+        served += u32::from(since.is_some() && since != last);
+        last = since.or(last);
+    }
+    assert!(served > 3, "{served} bedient");
+    b.kinds();
+    b.until(at(DAY, 13, 5));
+    assert!(b.sim.player_till().is_none());
+    assert!(
+        b.sim
+            .world()
+            .get::<super::super::till::Till>(b.entity)
+            .is_none()
+    );
+    let kinds = b.kinds();
+    let rejected = |k: &PlayerEventKind| matches!(k, PlayerEventKind::Rejected(_));
+    assert!(!kinds.iter().any(rejected), "{kinds:?}");
+    let pay = Money(5_300);
+    let worked = SHIFT;
+    assert!(kinds.contains(&PlayerEventKind::ShiftEnded { worked, pay }));
+}
+
+/// Der Betrieb rechnet nicht mit ihm: weder beim Personal noch beim Melden.
+#[test]
+fn betrieb_rechnet_nicht_mit_ihm() {
+    let mut with = baker(at(DAY, 6, 0), true);
+    let mut without = baker(at(DAY, 6, 0), false);
+    let staff = |b: &Baker| {
+        format!(
+            "{:?}",
+            b.sim.world().resource::<crate::goods::BusinessStaff>()
+        )
+    };
+    let duty = |b: &Baker| {
+        format!(
+            "{:?}",
+            b.sim.world().resource::<crate::business::Businesses>()
+        )
+    };
+    for time in [at(DAY, 9, 0), at(DAY + 1, 6, 30), at(DAY + 1, 14, 0)] {
+        with.until(time);
+        without.until(time);
+        assert_eq!(staff(&with), staff(&without), "{time}");
+        assert_eq!(duty(&with), duty(&without), "{time}");
+    }
+
+    // Ohne Bäcker meldet dort niemand Defekte, auch er in der Schicht nicht.
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.until(at(DAY, 9, 0));
+    assert!(b.is_staff());
+    let world = b.sim.world_mut();
+    let shop = world.resource::<PlaceIndex>().place_id("bakery_shop");
+    let unit = world.resource::<UnitIndex>().unit_of(shop.unwrap());
+    let unit = unit.unwrap();
+    assert!(units_with_reporter(world).contains(&unit));
+    let others = world.resource::<AgentIndex>().0.values().copied();
+    let others: Vec<Entity> = others.filter(|&e| e != b.entity).collect();
+    for entity in others {
+        world.entity_mut(entity).remove::<Role>();
+    }
+    assert!(!units_with_reporter(world).contains(&unit));
+}
+
+/// Der Zeitraffer hält eine Stunde vor der Schicht und, wenn er danach weiterläuft, zu
+/// ihrem Beginn. Eine Verwarnung hält ihn auch an, der Lohn nicht.
+#[test]
+fn zeitraffer_haelt_zur_schicht() {
+    let mut b = baker(at(DAY, 14, 0), true);
+    let mut lapse = |until: SimTime| {
+        b.send(Intent::SetLapse(Some(LapseGoal { until: None })));
+        b.send(Intent::SetAutopilot(true));
+        b.send(Intent::SetTimeScale(TimeScale::X20));
+        let _ = b.sim.run_until_halt(until, true);
+        let halt = b.sim.last_halt().cloned();
+        halt.filter(|h| h.at == b.sim.now())
+            .map(|h| (h.at, h.reason))
+    };
+    let start = at(DAY + 1, 7, 0);
+    let shift = |halt: SimTime| Some((halt, HaltReason::Shift { start }));
+    let tomorrow = at(DAY + 1, 12, 0);
+    // Eine Stunde vorher, oder früher, wenn der Weg das braucht.
+    let (halt, reason) = lapse(tomorrow).unwrap();
+    assert_eq!(reason, HaltReason::Shift { start });
+    assert!(
+        halt <= at(DAY + 1, 6, 0) && halt > at(DAY + 1, 5, 40),
+        "{halt}"
+    );
+    assert_eq!(lapse(tomorrow), shift(start));
+    assert_eq!(lapse(tomorrow), None, "in der Schicht nicht noch einmal");
+}
+
+/// Im Autopilot plant er mit seiner Rolle, nach der Stelle wieder ohne.
+#[test]
+fn plan_im_autopilot() {
+    let mut b = baker(at(DAY, 14, 0), true);
+    b.send(Intent::SetAutopilot(true));
+    let works = |b: &Baker, day: u64| {
+        let plans = b.sim.world().get::<DayPlans>(b.entity).unwrap();
+        plans
+            .for_day(day)
+            .is_some_and(|p| p.blocks.iter().any(|x| x.kind == BlockKind::Work))
+    };
+    b.until(at(DAY, 15, 0));
+    assert!(works(&b, DAY + 1));
+    b.until(at(DAY + 1, 12, 0));
+    let world = b.sim.world();
+    let here = world.get::<Location>(b.entity).unwrap().place;
+    assert_eq!(
+        world
+            .resource::<PlaceIndex>()
+            .meta(here)
+            .unwrap()
+            .unit_id
+            .as_deref(),
+        Some("bakery")
+    );
+    dismiss(b.sim.world_mut(), b.id, b.entity);
+    assert!(!works(&b, DAY + 2));
+    b.until(at(DAY + 2, 12, 0));
+    assert!(!works(&b, DAY + 2) && !works(&b, DAY + 3));
+}

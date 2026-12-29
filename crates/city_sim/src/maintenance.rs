@@ -289,7 +289,8 @@ impl UnitIndex {
 
 /// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
 /// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
-/// Agent mit Rolle Personal ist.
+/// Agent mit Rolle Personal ist. Der Spieler zählt mit seiner Stelle nicht: Er hat dort nur
+/// in der Schicht Rechte.
 pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let index = world.resource::<UnitIndex>();
     let mut units: BTreeSet<UnitNr> = world
@@ -303,6 +304,9 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let mut q = world.query_filtered::<Entity, With<crate::day_plan::Role>>();
     let staff: Vec<Entity> = q.iter(world).collect();
     for entity in staff {
+        if crate::player::job::has_post(world, entity) {
+            continue;
+        }
         for &(place, nr) in &places {
             if !units.contains(&nr) && crate::ai::agent_is_staff_at(world, entity, place) {
                 units.insert(nr);

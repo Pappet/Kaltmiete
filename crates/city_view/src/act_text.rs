@@ -13,12 +13,16 @@ use city_sim::player::{
 };
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
+use crate::post_text;
+
 /// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
 /// Unter dem Angebot, wenn etwas davon geht.
 pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 /// Dasselbe bei einer einzigen Zeile: `Q` hätte nichts zu wählen.
 pub const CHOOSE_KEY: &str = "E beginnen";
+/// Dasselbe, solange nichts gewählt ist.
+pub const PICK_KEY: &str = "Q wählen";
 /// Unter der laufenden Interaktion.
 pub const ABORT_KEY: &str = "F bricht ab";
 
@@ -115,9 +119,10 @@ pub fn row_line(row: &Row, selected: bool) -> String {
 }
 
 /// Tasten unter dem Angebot; leer, wenn nichts geht.
-pub fn keys_line(rows: &[Row]) -> &'static str {
+pub fn keys_line(rows: &[Row], selected: Option<usize>) -> &'static str {
     match rows {
         rows if rows.iter().all(|r| r.blocked.is_some()) => "",
+        _ if selected.is_none() => PICK_KEY,
         [_] => CHOOSE_KEY,
         _ => CHOOSE_KEYS,
     }
@@ -141,10 +146,14 @@ pub fn goods_line(registry: &Registry, good: &str, qty: u32) -> String {
     }
 }
 
-/// Warum eine Interaktion nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.
-pub fn blocked(error: &InteractionError, closed: bool) -> String {
+/// Warum eine Interaktion in `now` nicht geht. `closed`: Den Raum sperrt nur die Uhrzeit.
+pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
     match error {
         InteractionError::OutOfReach => "nicht in diesem Raum",
+        InteractionError::NotHiring { until } => {
+            // „Frühestens“: An dem Tag kann geschlossen sein.
+            return format!("frühestens {} wieder", post_text::due_in(*until, now));
+        }
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -163,6 +172,7 @@ pub fn blocked(error: &InteractionError, closed: bool) -> String {
         | InteractionError::UnknownInteraction(_)
         | InteractionError::InteractionNotOffered { .. }
         | InteractionError::MissingSlot { .. }
+        | InteractionError::NoSuchJob
         | InteractionError::AgentNotFound
         | InteractionError::ObjectNotFound => "gerade nicht möglich",
     }
@@ -261,6 +271,15 @@ fn reported(object: Option<&str>, deadline: Option<SimTime>) -> String {
     format!("Mangel gemeldet{what}\n{when}")
 }
 
+fn shift_started(ends_at: SimTime, here: bool) -> String {
+    let until = format!("{:02}:{:02}", ends_at.hour(), ends_at.minute());
+    if here {
+        format!("Deine Schicht beginnt, bis {until}\nKassiere an der Theke")
+    } else {
+        format!("Deine Schicht hat begonnen, bis {until}\nDu fehlst")
+    }
+}
+
 /// Warum eine Mängelmeldung nicht zählt.
 pub fn not_reported(error: ReportError) -> &'static str {
     match error {
@@ -286,6 +305,16 @@ pub fn note(
     let mut lines = Vec::new();
     let mut returned: Vec<String> = Vec::new();
     let mut why = "";
+    let mut same_tick = events.iter().filter(|e| e.at == last);
+    // Zusage und Kündigung sagen mehr als „Fertig“, der Feierabend mehr als „Abgebrochen“.
+    let told = same_tick.any(|e| {
+        matches!(
+            e.kind,
+            PlayerEventKind::Hired { .. }
+                | PlayerEventKind::Quit
+                | PlayerEventKind::ShiftEnded { .. }
+        )
+    });
     for event in events.iter().filter(|e| e.at == last) {
         let name = interaction_name(registry, &event.interaction);
         let line = match &event.kind {
@@ -298,7 +327,30 @@ pub fn note(
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
-            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed)),
+            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed, event.at)),
+            PlayerEventKind::Finished | PlayerEventKind::Aborted(AbortReason::PlayerAborted)
+                if told =>
+            {
+                continue;
+            }
+            PlayerEventKind::Hired { first } => format!(
+                "Du hast die Stelle\nDeine erste Schicht: {}",
+                city_scene::clock_text(*first)
+            ),
+            PlayerEventKind::Quit => "Du hast gekündigt".to_owned(),
+            PlayerEventKind::ShiftStarted { ends_at, here } => shift_started(*ends_at, *here),
+            PlayerEventKind::ShiftEnded { worked: 0, .. } => {
+                "Du hast deine Schicht verpasst".into()
+            }
+            PlayerEventKind::ShiftEnded { worked, pay } => {
+                format!(
+                    "Feierabend: {}, {pay}\nGeld gibt es montags",
+                    length(*worked)
+                )
+            }
+            PlayerEventKind::ShiftSick => {
+                "Du bist krankgemeldet\nHeute hast du keine Schicht".into()
+            }
             PlayerEventKind::Finished => format!("Fertig: {name}"),
             PlayerEventKind::Aborted(reason) => {
                 let why = aborted(*reason, asked);

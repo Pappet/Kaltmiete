@@ -262,6 +262,7 @@ fn reservation_blocks_others_and_becomes_occupation_on_arrival() {
         mode: ExecutionMode::PlayerAuto,
         room_accessible: true,
         is_staff: false,
+        customer_admitted: true,
         from_queue: false,
     };
     assert_eq!(

@@ -13,6 +13,7 @@ use crate::district::{AccessRule, DistrictDef, UnitDef, UnitKind};
 use crate::goods::taken_good;
 use crate::objects::{Interaction, ObjectType, SlotBinding};
 use crate::registry::{ContentError, Registry};
+use crate::roles::{IncomeKind, SickPay};
 use crate::tasks::StepDef;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::rules::Effect;
@@ -31,6 +32,24 @@ pub struct BusinessDef {
     pub staff_roles: Vec<String>,
     /// Sortiment, nach `good` eindeutig.
     pub assortment: Vec<OfferDef>,
+    /// Offene Stellen für den Spieler (Issue #168). Unbesetzt ändern sie nichts am Betrieb.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<OpeningDef>,
+}
+
+/// Eine offene Stelle. Schichten, Aufgaben und Lohn stehen in der Rolle: je Schicht der
+/// Wochenlohn durch die Schichten der Woche.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Opening", deny_unknown_fields)]
+pub struct OpeningDef {
+    /// Rolle aus `roles.ron`, nicht aus `staff_roles`.
+    pub role: String,
+    /// So viel einer Schicht muss er da sein, sonst gibt es eine Verwarnung.
+    pub min_presence_percent: u8,
+    /// Mit dieser Verwarnung kündigt der Betrieb.
+    pub warnings: u8,
+    /// So viele Tage danach nimmt er keine Bewerbung an.
+    pub rehire_days: u32,
 }
 
 impl BusinessDef {
@@ -178,6 +197,12 @@ fn check_business_def(registry: &Registry, business: &BusinessDef, issues: &mut 
             }
         }
     }
+    for opening in &business.openings {
+        if let Err(reason) = check_opening(registry, business, opening) {
+            let reason = format!("offene Stelle `{}`: {reason}", opening.role);
+            issues.push(Rule::Schema, BUSINESSES, invalid(reason));
+        }
+    }
     let mut seen = BTreeSet::new();
     for offer in &business.assortment {
         if !seen.insert(offer.good.as_str()) {
@@ -231,6 +256,43 @@ fn check_business_def(registry: &Registry, business: &BusinessDef, issues: &mut 
             }
         }
     }
+}
+
+/// Die Simulation rechnet Beginn, Ende und Lohn einer Schicht aus der Rolle, ohne den
+/// Tagesplan zu fragen. Deshalb darf nichts gewürfelt sein.
+fn check_opening(
+    registry: &Registry,
+    business: &BusinessDef,
+    opening: &OpeningDef,
+) -> Result<(), &'static str> {
+    if business.openings.len() > 1 {
+        return Err("höchstens eine je Betrieb");
+    }
+    let Some(role) = registry.roles.get(&opening.role) else {
+        return Err("unbekannte Rolle");
+    };
+    if business.staff_roles.contains(&role.id) {
+        return Err("steht in `staff_roles`; unbesetzt bliebe der Laden dann zu");
+    }
+    if role.shifts.is_empty() || role.shifts.iter().any(|s| s.jitter_minutes != 0) {
+        return Err("braucht Schichten ohne Abweichung (`jitter_minutes: 0`)");
+    }
+    let mut days = BTreeSet::new();
+    let mut all = role.shifts.iter().flat_map(|s| &s.days);
+    if !all.all(|&day| days.insert(day)) {
+        return Err("höchstens eine Schicht am Tag");
+    }
+    if role.income != IncomeKind::Wage || role.sick_pay != SickPay::Unpaid || role.weekly_wage == 0
+    {
+        return Err("braucht einen Lohn ohne Lohnfortzahlung");
+    }
+    if role.workplace_kind.is_none() {
+        return Err("braucht einen Arbeitsort (`workplace_kind`)");
+    }
+    if !(1..=100).contains(&opening.min_presence_percent) || opening.warnings == 0 {
+        return Err("Anwesenheit 1 bis 100 Prozent, mindestens eine Verwarnung");
+    }
+    Ok(())
 }
 
 /// Objekttypen aller Möbel der Einheit (nur bekannte Typen).
@@ -901,5 +963,64 @@ DistrictDef(
         for (text, edit) in cases {
             assert_found(&load("kiosk", edit), text);
         }
+    }
+
+    /// Eine Stelle, mit der die Regeln für Schicht, Lohn und Betrieb nicht aufgehen, fällt
+    /// beim Laden auf, ebenso eine Bewerbung für Bewohner.
+    #[test]
+    fn unpassende_stelle() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+        let load = || Registry::load_dir(dir).unwrap();
+        load().validate().unwrap();
+        // Weit genug weg für die Regeln der Rolle.
+        fn evening(shift: &crate::ShiftDef) -> crate::ShiftDef {
+            crate::ShiftDef {
+                start_minute: 1_080,
+                end_minute: 1_200,
+                ..shift.clone()
+            }
+        }
+        type Edit = fn(&mut BusinessDef, &mut crate::RoleDef);
+        let cases: [(Edit, &str); 12] = [
+            (
+                |b, _| b.openings.push(b.openings[0].clone()),
+                "höchstens eine je",
+            ),
+            (
+                |b, _| b.openings[0].role = "mond".into(),
+                "unbekannte Rolle",
+            ),
+            (
+                |b, _| b.staff_roles.push("bakery_helper".into()),
+                "staff_roles",
+            ),
+            (|_, r| r.shifts[0].jitter_minutes = 5, "ohne Abweichung"),
+            (|_, r| r.shifts.clear(), "ohne Abweichung"),
+            (
+                |_, r| r.shifts.push(evening(&r.shifts[0])),
+                "eine Schicht am Tag",
+            ),
+            (|_, r| r.sick_pay = SickPay::Continued, "Lohnfortzahlung"),
+            (|_, r| r.weekly_wage = 0, "Lohnfortzahlung"),
+            (|_, r| r.workplace_kind = None, "Arbeitsort"),
+            (|b, _| b.openings[0].min_presence_percent = 0, "1 bis 100"),
+            (|b, _| b.openings[0].min_presence_percent = 101, "1 bis 100"),
+            (|b, _| b.openings[0].warnings = 0, "eine Verwarnung"),
+        ];
+        for (edit, expected) in cases {
+            let mut reg = load();
+            let mut bakery = reg.businesses["bakery"].clone();
+            let mut role = reg.roles["bakery_helper"].clone();
+            edit(&mut bakery, &mut role);
+            reg.businesses.insert("bakery".into(), bakery);
+            reg.roles.insert("bakery_helper".into(), role);
+            let error = reg.validate().unwrap_err().to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let mut reg = load();
+        let apply = reg.interactions.get_mut("job.apply").unwrap();
+        apply.modes.push(crate::ExecutionMode::Npc);
+        let error = reg.validate().unwrap_err().to_string();
+        assert!(error.contains("PlayerAuto"), "{error}");
     }
 }

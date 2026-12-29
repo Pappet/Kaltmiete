@@ -27,6 +27,7 @@ pub(super) const START: PlayerStartDef = PlayerStartDef {
     dunning: None,
     place: None,
     till: None,
+    job: None,
 };
 
 pub(super) fn registry() -> Registry {

@@ -122,14 +122,16 @@ fn hinweis_nennt_das_angebot() {
     assert_eq!(colors(&mut app)[..4], [BLOCKED, FREE, BLOCKED_PICKED, FREE]);
     look(&mut app, "a_flat_2_bed");
     assert_eq!(hint(&mut app).unwrap().lines().count(), 3);
-    // An der Theke bedient nur Personal.
+    // An der Theke bedient nur Personal; die Bäckerei sucht eine Aushilfe (Notiz 0063).
     look(&mut app, "bakery_counter_1");
     let counter = hint(&mut app).unwrap();
     assert!(
         counter.starts_with("Bäckerei-Theke\n> Bezahlen an der Kasse"),
         "{counter}"
     );
-    assert_eq!(counter.lines().count(), 2, "{counter}");
+    let offer = counter.lines().nth(2);
+    assert!(offer.is_some_and(|l| l.starts_with("  Als Aushilfe bewerben")));
+    assert_eq!(counter.lines().count(), 3, "{counter}");
 }
 
 /// Von der Wahl bis zum Ende: Fortschritt mit Balken statt des Hinweises, „F bricht ab“

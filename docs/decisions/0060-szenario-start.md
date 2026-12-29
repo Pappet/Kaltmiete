@@ -43,8 +43,7 @@ Alles steht im Feld `player`, jeder Eintrag darf fehlen:
 | `place` | Ort im Viertel | seine Wohnung |
 | `autopilot` | der Autopilot steuert ihn | aus |
 | `till` | Theke, an der er kassieren darf (Notiz 0061) | keine |
-
-Eine Stelle kann erst mit #168 dazukommen, als weiteres Feld.
+| `job` | Ladeneinheit, in der er die offene Stelle hat (Notiz 0063) | keine |
 
 **Mahnstufe:** Die Fristen der Miete zählen ab dem Fälligkeitstag, und der ist immer ein Montag
 um 08:00. Aus Startzeit und Stufe folgt er eindeutig: ohne Stufe höchstens einen Tag vorher,
@@ -92,7 +91,8 @@ In `scenarios/start/`. Alle prüfen Geld- und Warenerhaltung.
 | --- | --- | --- |
 | `neues_spiel` | Mo, Tag 1, 07:00 | der erste Morgen, durstig |
 | `tag_5_18_uhr` | Fr, Tag 5, 18:00 | Feierabend im laufenden Viertel |
-| `schichtbeginn` | Di, Tag 2, 06:50 | auf dem Gehweg vor der Bäckerei, die gleich öffnet |
+| `schichtbeginn` | Di, Tag 2, 06:50 | auf dem Gehweg vor der Bäckerei, um 07:00 beginnt seine erste Schicht (Notiz 0063) |
+| `bewerbung` | Di, Tag 2, 10:00 | in der Bäckerei, die eine Aushilfe sucht (Notiz 0063) |
 | `kasse_mit_schlange` | Di, Tag 9, 07:02:30 | in der Bäckerei, einer steht an, gleich kommt ein Zweiter |
 | `zahltag` | Mo, Tag 8, 07:55 | fünf Minuten vor Löhnen, Sozialleistung und der ersten Miete |
 | `kalte_wohnung` | Mi, Tag 3, 19:00 | Heizkörper seit Tag 1 kaputt, er friert und ist leicht erkältet |
@@ -167,6 +167,7 @@ Im Debug-Build der Ansicht dauerten neun Tage 7 s und 28 Tage 21 s, einmal gemes
    dahin zu stehen. Empfehlung: so lassen.
 4. **`schichtbeginn` ohne Schicht.** Eine Stelle hat er erst mit #168. Bis dahin steht er zu
    Beginn der Frühschicht vor der Bäckerei. Empfehlung: Vorlage behalten und dann ergänzen.
+   *Erledigt* mit Notiz 0063.
 5. **`kasse_mit_schlange`** zeigt höchstens zwei Wartende, für knapp zwei Spielminuten, bei 1×
    also rund acht Sekunden. Mehr ergibt das Mini-Viertel dort kaum. Empfehlung: reicht zum Ansehen;
    für längere Schlangen bräuchte es mehr Kundschaft in einem eigenen Szenario.

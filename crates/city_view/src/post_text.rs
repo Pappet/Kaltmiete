@@ -132,7 +132,7 @@ fn clock_only(at: SimTime) -> String {
 }
 
 /// Wie weit ein Termin in Kalendertagen weg ist.
-fn due_in(at: SimTime, now: SimTime) -> String {
+pub fn due_in(at: SimTime, now: SimTime) -> String {
     match at.day().saturating_sub(now.day()) {
         0 => "heute".to_owned(),
         1 => "morgen".to_owned(),
@@ -194,6 +194,10 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::Repair { type_id, .. } => {
             format!("{} ist repariert", object_name(registry, type_id))
         }
+        MessageKind::Hired { .. } => "Du hast die Stelle".into(),
+        MessageKind::Wage { amount, .. } => format!("Lohn {amount}"),
+        MessageKind::Warning { count, limit, .. } => format!("Verwarnung {count} von {limit}"),
+        MessageKind::Dismissal { .. } => "Du hast die Stelle verloren".into(),
     }
 }
 
@@ -203,11 +207,16 @@ pub fn tone(kind: &MessageKind) -> Tone {
         MessageKind::Rent { arrears, .. } if arrears.is_positive() => Tone::Notice,
         MessageKind::SocialBenefit { .. }
         | MessageKind::Rent { .. }
-        | MessageKind::Repair { .. } => Tone::Bright,
+        | MessageKind::Repair { .. }
+        | MessageKind::Hired { .. }
+        | MessageKind::Wage { .. } => Tone::Bright,
         MessageKind::Reminder { .. }
         | MessageKind::SecondReminder { .. }
-        | MessageKind::Defect { .. } => Tone::Notice,
-        MessageKind::Termination { .. } | MessageKind::Eviction { .. } => Tone::Alarm,
+        | MessageKind::Defect { .. }
+        | MessageKind::Warning { .. } => Tone::Notice,
+        MessageKind::Termination { .. }
+        | MessageKind::Eviction { .. }
+        | MessageKind::Dismissal { .. } => Tone::Alarm,
     }
 }
 
@@ -286,6 +295,29 @@ pub fn message_detail(
             },
         },
         MessageKind::Repair { .. } => "Es funktioniert wieder.".into(),
+        MessageKind::Hired { first, .. } => {
+            let start = if *first > now {
+                format!("{}, {}", clock_text(*first), due_in(*first, now))
+            } else {
+                when(*first, now)
+            };
+            format!("Erste Schicht: {start}.\nLohn gibt es montags um 08:00.")
+        }
+        MessageKind::Wage { .. } => "Für deine Schichten seit dem letzten Montag.".into(),
+        MessageKind::Warning { limit, .. } => format!(
+            "Du warst in deiner Schicht zu wenig da.\nBei {limit} Verwarnungen verlierst du die Stelle."
+        ),
+        MessageKind::Dismissal { rehire_at, .. } => {
+            let again = if *rehire_at > now {
+                // „Frühestens“: An dem Tag kann geschlossen sein.
+                let day = city_scene::weekday_short(rehire_at.weekday());
+                let away = due_in(*rehire_at, now);
+                format!("Neu bewerben: frühestens {day}, {away}.")
+            } else {
+                "Du kannst dich wieder bewerben.".into()
+            };
+            format!("Du warst zu oft nicht da.\n{again}")
+        }
     }
 }
 

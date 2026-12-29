@@ -922,6 +922,7 @@ fn bare_view<'a>(
         known: None,
         visited: None,
         role: None,
+        staff_role: None,
         block: block.map(|b| (b, now)),
         next_shift: None,
         departure: None,
@@ -2997,6 +2998,7 @@ fn player_cooks_with_ingredient() {
         mode: ExecutionMode::PlayerActive,
         room_accessible: true,
         is_staff: false,
+        customer_admitted: true,
         from_queue: false,
     };
     assert!(matches!(

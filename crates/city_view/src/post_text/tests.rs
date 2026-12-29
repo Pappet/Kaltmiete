@@ -52,6 +52,10 @@ fn repaired(object: u32, type_id: &str) -> MessageKind {
     }
 }
 
+fn bakery() -> city_sim::economy::AccountId {
+    city_sim::economy::AccountId::business("mini", "bakery")
+}
+
 fn defect(object: u32, since: SimTime) -> PlayerDefect {
     PlayerDefect {
         object: ObjectId(object),
@@ -120,6 +124,53 @@ fn jede_art_im_klartext() {
             "Fällig 124,25 €, gezahlt 0,00 €.\nRückstand 124,25 €.\n\
              Die ersten 150,00 € bleiben dir zum Leben.",
             Tone::Notice,
+        ),
+        (
+            MessageKind::Hired {
+                business: bakery(),
+                first: SimTime::at(8, 7, 0),
+            },
+            "Du hast die Stelle",
+            "Erste Schicht: Di 07:00, morgen.\nLohn gibt es montags um 08:00.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Wage {
+                business: bakery(),
+                amount: Money(26_500),
+            },
+            "Lohn 265,00 €",
+            "Für deine Schichten seit dem letzten Montag.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Warning {
+                business: bakery(),
+                count: 1,
+                limit: 3,
+            },
+            "Verwarnung 1 von 3",
+            "Du warst in deiner Schicht zu wenig da.\n\
+             Bei 3 Verwarnungen verlierst du die Stelle.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::Dismissal {
+                business: bakery(),
+                rehire_at: SimTime::at(14, 0, 0),
+            },
+            "Du hast die Stelle verloren",
+            "Du warst zu oft nicht da.\nNeu bewerben: frühestens Mo, in 7 Tagen.",
+            Tone::Alarm,
+        ),
+        (
+            MessageKind::Dismissal {
+                business: bakery(),
+                rehire_at: NOW,
+            },
+            "Du hast die Stelle verloren",
+            "Du warst zu oft nicht da.\nDu kannst dich wieder bewerben.",
+            Tone::Alarm,
         ),
         // Ganz gemindert: nichts fällig, nichts offen.
         (

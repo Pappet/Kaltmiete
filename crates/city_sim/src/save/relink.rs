@@ -38,6 +38,7 @@ use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, Failure
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
 use crate::objects::ActiveInteraction;
 use crate::player::autopilot::Autopilot;
+use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::till::{Serving, Till};
 use crate::player::{ActiveLapse, Mailbox, Message, MessageKind, PlayerActivity};
 use crate::population::{Household, HouseholdMember, Households, Identity};
@@ -279,7 +280,7 @@ relink! {
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
-        id, needs, lod, rng_pos, wake_stats, personality, player, activity, autopilot, till, role, plans, location,
+        id, needs, lod, rng_pos, wake_stats, personality, player, activity, autopilot, till, employment, role, plans, location,
         known, visited, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
         status, sick_leave, body,
     }
@@ -332,10 +333,14 @@ relink! {
     PlayerPose { position, yaw, pitch }
     PlayerActivity { last, pose }
     Autopilot { since }
-    Till { object, on_duty, serving }
+    Till { granted, on_duty, serving, at }
     Serving { since, auto_end, active }
+    Employment { post, records }
+    Post { business, first_day, shift }
+    Shift { start, end, since, worked }
+    Record { owed, warnings, rehire_at }
     Mailbox { messages, next_id }
-    ActiveLapse { since, until, next_message, critical, task }
+    ActiveLapse { since, until, next_message, critical, task, shift }
     Message { id, at, kind, read }
     // Haushalte und Geld
     Household { id, district, unit, home, members }
@@ -507,7 +512,7 @@ impl Relink for PlayerCommand {
 }
 
 impl Relink for MessageKind {
-    fn relink(&mut self, _: &mut Links) {
+    fn relink(&mut self, links: &mut Links) {
         match self {
             Self::SocialBenefit { amount: Money(_) }
             | Self::Rent {
@@ -545,6 +550,20 @@ impl Relink for MessageKind {
                 object: ObjectId(_),
                 type_id: _,
             } => {}
+            Self::Hired { business, first: _ }
+            | Self::Wage {
+                business,
+                amount: Money(_),
+            }
+            | Self::Warning {
+                business,
+                count: _,
+                limit: _,
+            }
+            | Self::Dismissal {
+                business,
+                rehire_at: _,
+            } => business.relink(links),
         }
     }
 }

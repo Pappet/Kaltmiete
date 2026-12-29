@@ -58,6 +58,7 @@ fn data<'a>(closed: &'a ClosedPeriod, messages: &'a [Message]) -> Data<'a> {
         closed,
         messages: messages.iter().collect(),
         rent: Some(rent()),
+        job: None,
         now: MORNING,
     }
 }
@@ -165,6 +166,38 @@ fn ausblick() {
     data.rent = None;
     let lines = page(&data, &registry()).outlook;
     assert_eq!(texts(&lines), ["Du hast keinen Mietvertrag"]);
+}
+
+/// Mit Stelle steht die nächste Schicht zuerst da, sonst nichts dazu. Die Seite bleibt
+/// auch mit Rückstand, Minderung und Auszug hoch genug.
+#[test]
+fn naechste_schicht() {
+    let closed = closed(&[], &[], (0, 0));
+    let mut data = data(&closed, &[]);
+    let first = |data: &Data| page(data, &registry()).outlook[0].text.clone();
+    assert!(first(&data).starts_with("Nächste Miete"));
+    let day = MORNING.day();
+    for (start, want) in [
+        (SimTime::at(day + 1, 7, 0), " 07:00, morgen"),
+        (SimTime::at(day + 3, 7, 0), " 07:00, in 3 Tagen"),
+        (SimTime::at(day, 7, 0), "Deine Schicht läuft bis 13:00"),
+    ] {
+        data.job = Some(JobView {
+            start,
+            end: start + 6 * SimTime::TICKS_PER_HOUR,
+            warnings: 0,
+            owed: Money::ZERO,
+        });
+        let text = first(&data);
+        assert!(text.ends_with(want), "{text}");
+        assert!(text.chars().count() <= RECAP_CHARS, "{text}");
+        assert_plain(&text);
+    }
+    let rent = data.rent.as_mut().unwrap();
+    rent.arrears = Money(12_425);
+    rent.eviction_at = Some(SimTime::at(day + 3, 8, 0));
+    rent.next.as_mut().unwrap().reduction = Money(500);
+    assert_eq!(page(&data, &registry()).outlook.len(), OUTLOOK_LINES);
 }
 
 /// Zu viele Nachrichten: Die dringenden bleiben in ihrer Reihenfolge stehen, der Rest ist

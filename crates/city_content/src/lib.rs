@@ -29,7 +29,7 @@ pub use balance::{
     RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
     StartBalances, WagesDef, WalkInDef, WalkInDrinksDef, cold_rent,
 };
-pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
+pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
 pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;

@@ -54,6 +54,10 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Eviction { .. } => "raeumung",
         MessageKind::Defect { .. } => "defekt",
         MessageKind::Repair { .. } => "reparatur",
+        MessageKind::Hired { .. } => "zusage",
+        MessageKind::Wage { .. } => "lohn",
+        MessageKind::Warning { .. } => "verwarnung",
+        MessageKind::Dismissal { .. } => "stelle_gekuendigt",
     }
 }
 

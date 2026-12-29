@@ -9,6 +9,7 @@
 
 use super::{household_of_player, lives_at};
 use crate::determinism::StateHasher;
+use crate::economy::AccountId;
 use crate::maintenance::{Defect, DefectId, Defects};
 use crate::rent::{Contracts, EndCause, RentEventKind};
 use bevy_ecs::prelude::*;
@@ -85,6 +86,22 @@ pub enum MessageKind {
         object: ObjectId,
         type_id: String,
     },
+    /// Zusage einer Stelle (8): Um `first` beginnt die erste Schicht.
+    Hired { business: AccountId, first: SimTime },
+    /// Lohn in der Kasse (9).
+    Wage { business: AccountId, amount: Money },
+    /// Verwarnung nach einer Fehlschicht (10): die wievielte, und bei welcher der Betrieb
+    /// kündigt.
+    Warning {
+        business: AccountId,
+        count: u8,
+        limit: u8,
+    },
+    /// Der Betrieb hat gekündigt (11) und nimmt vor `rehire_at` keine Bewerbung an.
+    Dismissal {
+        business: AccountId,
+        rehire_at: SimTime,
+    },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -137,7 +154,11 @@ impl Mailbox {
             | MessageKind::Reminder { .. }
             | MessageKind::SecondReminder { .. }
             | MessageKind::Termination { .. }
-            | MessageKind::Eviction { .. } => true,
+            | MessageKind::Eviction { .. }
+            | MessageKind::Hired { .. }
+            | MessageKind::Wage { .. }
+            | MessageKind::Warning { .. }
+            | MessageKind::Dismissal { .. } => true,
         });
     }
 
@@ -233,11 +254,39 @@ impl MessageKind {
                 h.write_u64(u64::from(object.raw()));
                 h.write_str(type_id);
             }
+            Self::Hired { business, first } => {
+                h.write_u64(8);
+                business.hash_into(h);
+                h.write_u64(first.ticks());
+            }
+            Self::Wage { business, amount } => {
+                h.write_u64(9);
+                business.hash_into(h);
+                money(h, *amount);
+            }
+            Self::Warning {
+                business,
+                count,
+                limit,
+            } => {
+                h.write_u64(10);
+                business.hash_into(h);
+                h.write_u64(u64::from(*count));
+                h.write_u64(u64::from(*limit));
+            }
+            Self::Dismissal {
+                business,
+                rehire_at,
+            } => {
+                h.write_u64(11);
+                business.hash_into(h);
+                h.write_u64(rehire_at.ticks());
+            }
         }
     }
 }
 
-fn deliver(world: &mut World, now: SimTime, kind: MessageKind) {
+pub(super) fn deliver(world: &mut World, now: SimTime, kind: MessageKind) {
     let limit = world.resource::<MailboxRules>().limit;
     world.resource_mut::<Mailbox>().push(now, kind, limit);
 }

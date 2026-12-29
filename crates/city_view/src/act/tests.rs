@@ -355,6 +355,49 @@ fn auswahl_haelt_die_interaktion() {
     assert_eq!((o.selected(), o.rows.len()), (None, 0));
 }
 
+/// Nach dem Bezahlen bleibt die Auswahl beim Bezahlen, statt auf die Bewerbung zu rutschen.
+/// Bewerben ist nur vorgewählt, wenn es beim Hinsehen dort nichts anderes gibt.
+#[test]
+fn bewerben_nur_mit_wahl() {
+    let picked = |o: &Offer| o.selected().map(|i| o.rows[i].id.clone());
+    let (counter, other) = (Some(ObjectId(1)), Some(ObjectId(2)));
+    let mut o = Offer::default();
+    o.set(counter, vec![row("pay", true), row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("pay"));
+    o.set(counter, vec![row("pay", false), row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("pay"), "bezahlt");
+    o.set(counter, vec![row(APPLY, true)], false);
+    assert_eq!(picked(&o), None, "nur weil der Rest wegfällt");
+    o.next();
+    assert_eq!(picked(&o).as_deref(), Some(APPLY));
+    o.set(counter, vec![row("pay", false), row(QUIT, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("pay"), "nach der Zusage");
+    o.set(other, vec![row("pay", false), row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("pay"), "beim Hinsehen");
+    o.set(counter, vec![row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some(APPLY), "nichts anderes");
+    o.set(counter, vec![row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some(APPLY), "bleibt stehen");
+    o.set(counter, vec![row("pay", true), row(APPLY, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("pay"), "jetzt gibt es mehr");
+}
+
+/// Kündigen ist nie vorgewählt, auch wenn sonst nichts geht; mit `Q` ist es zu erreichen.
+#[test]
+fn kuendigen_nur_mit_wahl() {
+    let picked = |o: &Offer| o.selected().map(|i| o.rows[i].id.clone());
+    let mut o = Offer::default();
+    let counter = Some(ObjectId(1));
+    o.set(counter, vec![row("a", false), row(QUIT, true)], false);
+    assert_eq!(picked(&o).as_deref(), Some("a"));
+    o.next();
+    assert_eq!(picked(&o).as_deref(), Some(QUIT));
+    o.set(Some(ObjectId(2)), vec![row(QUIT, true)], false);
+    assert_eq!(picked(&o), None);
+    o.next();
+    assert_eq!(picked(&o).as_deref(), Some(QUIT));
+}
+
 /// Ansehen, wählen, beginnen, umsehen, abbrechen: Während der Interaktion steht er, auch
 /// mit gehaltenem `W`. Eine Gehtaste beendet den Zeitraffer, die Interaktion läuft weiter.
 /// Danach geht er weiter.
@@ -870,6 +913,32 @@ fn laden_zu() {
         let away = shown(&mut app, "sidewalk_d", "bakery_table_1");
         assert_eq!(away.as_deref(), Some("nicht in diesem Raum"));
     }
+}
+
+/// Mit der Stelle vor der Öffnung: Für Kunden ist auch er zu früh, die Kasse darf er schon
+/// übernehmen.
+#[test]
+fn laden_zu_mit_stelle() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenarios/start/schichtbeginn.ron"
+    );
+    let args = crate::args::parse(["--scenario", file].map(String::from)).unwrap();
+    let mut scenario = crate::read_scenario(&args).unwrap();
+    let args = crate::entry::start_of(&args, &mut scenario).unwrap();
+    let at = scenario.start_time().unwrap().unwrap();
+    let mut app = playing_scenario(&args, scenario, 60.0, at, None);
+    put(&mut app, middle_of("bakery_shop"), Vec3::ZERO);
+    frames(&mut app, 5);
+    point_at(&mut app, "bakery_counter_1");
+    let rows = offered(&app).rows.iter();
+    let rows: Vec<_> = rows
+        .map(|r| (r.name.as_str(), r.blocked.as_deref()))
+        .collect();
+    let registry = registry();
+    let quit = registry.interactions[QUIT].name.as_str();
+    let want = [(TAKE_OVER, None), (quit, Some("geschlossen"))];
+    assert_eq!(rows, want);
 }
 
 /// Der Spieler verschwindet mitten in einer Interaktion (Räumung): Die Meldung kommt

@@ -540,7 +540,8 @@ fn workplaces_have_a_duty_slot_for_every_worker() {
 /// in `mini` ohne die Marge der Bewohner. Je Woche gilt:
 /// Öffnungstage × Tageszufluss − Wochenlohn des Personals − Öffnungstage ×
 /// Einkaufswert des pauschalen Abgangs ≥ 0. Personal sind die Bewohner mit
-/// einer Rolle aus `staff_roles`, deren Arbeitsort in der Einheit liegt.
+/// einer Rolle aus `staff_roles`, deren Arbeitsort in der Einheit liegt, dazu
+/// die offenen Stellen für den Spieler (Issue #168).
 #[test]
 fn walk_in_covers_wages_and_goods() {
     let reg = registry();
@@ -583,16 +584,22 @@ fn walk_in_covers_wages_and_goods() {
             })
             .map(|r| r.weekly_income().cents())
             .sum();
+        // Offene Stellen muss er sich leisten können, auch wenn sie heute niemand hat.
+        let openings = business.openings.iter();
+        let openings: i64 = openings
+            .map(|o| reg.roles[&o.role].weekly_income().cents())
+            .sum();
         assert!(wages > 0, "{}: kein Personal", unit.id);
         let goods: i64 = walk_in
             .units
             .iter()
             .map(|(good, &n)| reg.goods[good].purchase_price.cents() * i64::from(n))
             .sum();
-        let saldo = open_days * i64::from(walk_in.daily_cents) - wages - open_days * goods;
+        let saldo =
+            open_days * i64::from(walk_in.daily_cents) - wages - openings - open_days * goods;
         assert!(
             saldo >= 0,
-            "{}: Wochensaldo ohne Marge {saldo} Cent (Lohn {wages}, Ware {goods} je Tag)",
+            "{}: Wochensaldo ohne Marge {saldo} Cent (Lohn {wages}, offene Stellen {openings}, Ware {goods} je Tag)",
             unit.id
         );
         checked += 1;

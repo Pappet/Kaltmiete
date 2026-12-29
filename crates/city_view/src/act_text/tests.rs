@@ -72,10 +72,11 @@ fn zeile_des_angebots() {
         row_line(&shut, true),
         "> Imbiss nehmen · 3,00 € · 10–20 s – ausverkauft"
     );
-    assert_eq!(keys_line(&[]), "");
-    assert_eq!(keys_line(std::slice::from_ref(&shut)), "");
-    assert_eq!(keys_line(std::slice::from_ref(&free)), CHOOSE_KEY);
-    assert_eq!(keys_line(&[shut, free]), CHOOSE_KEYS);
+    assert_eq!(keys_line(&[], None), "");
+    assert_eq!(keys_line(std::slice::from_ref(&shut), Some(0)), "");
+    assert_eq!(keys_line(std::slice::from_ref(&free), Some(0)), CHOOSE_KEY);
+    assert_eq!(keys_line(std::slice::from_ref(&free), None), PICK_KEY);
+    assert_eq!(keys_line(&[shut, free], Some(0)), CHOOSE_KEYS);
 }
 
 /// Stellt den Spieler für die Simulation mitten ins Möbel und rechnet einen Tick.
@@ -109,7 +110,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 id: o.interaction.clone(),
                 price: o.price,
                 ticks: o.ticks,
-                blocked: o.blocked.as_ref().map(|e| blocked(e, false)),
+                blocked: o.blocked.as_ref().map(|e| blocked(e, false, SimTime::ZERO)),
             };
             if let Some(why) = &row.blocked {
                 assert_plain(why);
@@ -218,10 +219,10 @@ fn gruende_sind_kurz_und_lesbar() {
 #[test]
 fn ladenschluss_heisst_geschlossen() {
     let shut = InteractionError::RoomInaccessible;
-    assert_eq!(blocked(&shut, true), "geschlossen");
-    assert_eq!(blocked(&shut, false), "hier nicht erlaubt");
+    assert_eq!(blocked(&shut, true, SimTime::ZERO), "geschlossen");
+    assert_eq!(blocked(&shut, false, SimTime::ZERO), "hier nicht erlaubt");
     let broken = InteractionError::ConditionFailed(Condition::NotObjectFlag("broken".into()));
-    assert_eq!(blocked(&broken, true), "kaputt");
+    assert_eq!(blocked(&broken, true, SimTime::ZERO), "kaputt");
 }
 
 fn event(at: u64, interaction: &str, kind: PlayerEventKind) -> PlayerEvent {
@@ -308,6 +309,62 @@ fn meldungen() {
     let dropped = [back(5, AbortReason::PlayerAborted)];
     let want = "Zurückgelegt: 2 × Lebensmittel";
     assert_eq!(say(&dropped, Some(5)).as_deref(), Some(want));
+}
+
+/// Was er zur Stelle liest, von der Bewerbung bis zum Feierabend.
+#[test]
+fn meldungen_zur_stelle() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let say = |events: &[PlayerEvent]| {
+        let text = note(events, None, false, &[], &registry).unwrap();
+        assert_plain(&text);
+        assert!(text.lines().all(|l| len(l) <= 45), "{text}");
+        text
+    };
+    let one = |kind| say(&[event(5, "", kind)]);
+    let first = SimTime::at(2, 7, 0);
+    // Neben dem Ergebnis steht kein „Fertig“.
+    let hired = [
+        event(5, "job.apply", Hired { first }),
+        event(5, "job.apply", Finished),
+    ];
+    assert_eq!(
+        say(&hired),
+        "Du hast die Stelle\nDeine erste Schicht: Mi 07:00"
+    );
+    let quit = [event(5, "job.quit", Quit), event(5, "job.quit", Finished)];
+    assert_eq!(say(&quit), "Du hast gekündigt");
+    let ends_at = SimTime::at(2, 13, 0);
+    let started = |here| one(ShiftStarted { ends_at, here });
+    assert_eq!(
+        started(true),
+        "Deine Schicht beginnt, bis 13:00\nKassiere an der Theke"
+    );
+    assert_eq!(
+        started(false),
+        "Deine Schicht hat begonnen, bis 13:00\nDu fehlst"
+    );
+    let ended = |worked, cents| {
+        let pay = Money(cents);
+        say(&[
+            event(5, "checkout.pay", Aborted(AbortReason::PlayerAborted)),
+            event(5, "", ShiftEnded { worked, pay }),
+        ])
+    };
+    assert_eq!(
+        ended(6 * SimTime::TICKS_PER_HOUR, 5_300),
+        "Feierabend: 6 h, 53,00 €\nGeld gibt es montags"
+    );
+    assert_eq!(ended(0, 0), "Du hast deine Schicht verpasst");
+    assert_eq!(
+        one(ShiftSick),
+        "Du bist krankgemeldet\nHeute hast du keine Schicht"
+    );
+    let until = SimTime::at(11, 0, 0);
+    let why = |now| blocked(&InteractionError::NotHiring { until }, false, now);
+    assert_eq!(why(SimTime::at(8, 9, 0)), "frühestens in 3 Tagen wieder");
+    assert_eq!(why(SimTime::at(10, 23, 0)), "frühestens morgen wieder");
 }
 
 /// Beide Antworten auf eine Mängelmeldung, auch zusammen mit einer anderen im selben Tick.

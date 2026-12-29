@@ -461,6 +461,32 @@ InteractionsFile(
             effects: [ PayForGoods, ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
         ),
+        // Offene Stelle (Issue #168, Notiz 0063), nur für den Spieler. Am Kunden-Slot, damit
+        // es nur zur Öffnungszeit geht; mit `F` überlegt er es sich noch.
+        Interaction(
+            id: "job.apply",
+            name: "Als Aushilfe bewerben",
+            tags: ["job"],
+            actors: [ Actor(slot: "customer", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(2)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ ApplyForJob ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "job.quit",
+            name: "Stelle kündigen",
+            tags: ["job"],
+            actors: [ Actor(slot: "customer", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(2)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ QuitJob ],
+            advertises: {},
+        ),
         // Leergut am Pfandautomaten (Issue #79, Notiz 0046): alles Eigene mit
         // Pfand, das noch hineinpasst; `per_item` je Stück kommt zur Dauer dazu.
         // Kein impliziter Kandidat wie alle Waren-Wechsel.

@@ -204,6 +204,7 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
         next_message: 1,
         critical: BTreeSet::from(["thirst".to_owned()]),
         task: None,
+        shift: Some(SimTime::at(2, 7, 0)),
     });
     // Ein abgeschlossener und ein laufender Rückblick, beide mit Buchungen.
     let household = sim.player_household().unwrap();
@@ -225,6 +226,9 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
         active: true,
     });
     sim.world_mut().entity_mut(player).insert(till);
+    let place = place(sim, "bakery_shop");
+    let id = sim.player().unwrap();
+    crate::player::job::start(sim.world_mut(), id, player, place);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -1803,7 +1807,7 @@ fn state_without_visits_loads_them_empty() {
     let agents = sim.world().resource::<AgentIndex>().0.len();
     // MessagePack: Schlüssel samt leerem Wert fort, je Agent ein Feld weniger.
     let (old, fields) = replace_bytes(&bytes(&sim), b"\xa7visited\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1c\xa2id", b"\xde\x00\x1b\xa2id");
     assert_eq!((fields, headers), (agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
@@ -1823,7 +1827,7 @@ fn state_without_autopilot_loads() {
     let (old, wish) = replace_bytes(&bytes(&sim), b"\xa9autopilot\xc2", b"");
     let (old, inputs) = replace_bytes(&old, b"\x86\xaatime_scale", b"\x85\xaatime_scale");
     let (old, fields) = replace_bytes(&old, b"\xa9autopilot\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1c\xa2id", b"\xde\x00\x1b\xa2id");
     assert_eq!((wish, inputs, fields, headers), (1, 1, agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
@@ -1840,7 +1844,7 @@ fn state_without_till_loads() {
     spawn_player(&registry, &mut sim);
     let agents = sim.world().resource::<AgentIndex>().0.len();
     let (old, fields) = replace_bytes(&bytes(&sim), b"\xa4till\xc0", b"");
-    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1b\xa2id", b"\xde\x00\x1a\xa2id");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1c\xa2id", b"\xde\x00\x1b\xa2id");
     assert_eq!((fields, headers), (agents, agents));
     let state = rmp_serde::from_slice(&old).unwrap();
     let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
@@ -1848,6 +1852,67 @@ fn state_without_till_loads() {
     assert!(loaded.player_till().is_none());
     assert!(bytes(&loaded) == bytes(&sim));
     runs_on(&loaded, &registry);
+}
+
+/// Ein Stand von vor den Stellen: Kein Agent hat das Feld `employment`, und einer
+/// Kasse aus dem Szenario fehlt `at`.
+#[test]
+fn state_without_employment_loads() {
+    let (registry, mut sim) = mini();
+    let player = spawn_player(&registry, &mut sim);
+    let entity = sim.world().resource::<AgentIndex>().0[&player];
+    let till = Till::new(object_id("mini", "kiosk_counter_1"));
+    sim.world_mut().entity_mut(entity).insert(till);
+    let agents = sim.world().resource::<AgentIndex>().0.len();
+    let (old, fields) = replace_bytes(&bytes(&sim), b"\xaaemployment\xc0", b"");
+    let (old, headers) = replace_bytes(&old, b"\xde\x00\x1c\xa2id", b"\xde\x00\x1b\xa2id");
+    let (old, at) = replace_bytes(&old, b"\xa2at\xc0", b"");
+    let (old, tills) = replace_bytes(&old, b"\xa4till\x84", b"\xa4till\x83");
+    assert_eq!((fields, headers, at, tills), (agents, agents, 1, 1));
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    assert!(loaded.player_job().is_none());
+    assert!(bytes(&loaded) == bytes(&sim));
+    runs_on(&loaded, &registry);
+}
+
+/// Die Stelle übersteht das Laden im Vorlauf, mitten in der Schicht, nach einer
+/// Fehlschicht und in der Sperrfrist; danach läuft alles gleich weiter.
+#[test]
+fn employment_survives() {
+    let (registry, mut sim) = mini();
+    let start = city_content::PlayerStartDef {
+        job: Some("bakery".into()),
+        ..Default::default()
+    };
+    sim.spawn_player(&registry, "mini", &start).unwrap();
+    let check = |sim: &mut SimWorld, at: SimTime| {
+        sim.run_until(at, true);
+        let loaded = reload(sim, &registry);
+        same_indexes(sim, &loaded);
+        runs_on(&loaded, &registry);
+        assert_eq!(loaded.player_job(), sim.player_job());
+        *sim = loaded;
+    };
+    let stand_in = |sim: &mut SimWorld, key: &str| {
+        let id = sim.player().unwrap();
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let place = place(sim, key);
+        sim.world_mut()
+            .entity_mut(entity)
+            .insert(crate::ai::Location { place });
+        crate::climate::refresh_agent(sim.world_mut(), entity);
+    };
+    stand_in(&mut sim, "bakery_shop");
+    check(&mut sim, SimTime::at(0, 6, 20));
+    check(&mut sim, SimTime::at(0, 9, 0) + 7);
+    stand_in(&mut sim, "sidewalk_d");
+    check(&mut sim, SimTime::at(0, 14, 0));
+    assert_eq!(sim.player_job().unwrap().warnings, 1);
+    check(&mut sim, SimTime::at(3, 0, 0));
+    assert!(sim.player_job().is_none());
+    check(&mut sim, SimTime::at(7, 8, 1));
 }
 
 /// Ein Besuch an einem Ort, den der Content vergessen hat, verhindert das Laden

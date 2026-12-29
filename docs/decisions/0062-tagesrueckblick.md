@@ -78,8 +78,8 @@ jede Taste oder ein Klick schließt.
   `rueckblick … auf`; auch die Tasten im Postfach fehlen dort. Läufe ohne Spieler haben das Plugin nicht.
 - Öffnen und Schließen sind reine Ansicht ohne Intent. Eine Aufzeichnung spielt bitgleich nach.
 
-„Nächste Schicht“ gibt es erst mit #168. Der Ausblick ist eine Liste von Zeilen, sie kommt als eine
-dazu.
+„Nächste Schicht“ steht mit einer Stelle zuerst da (Notiz 0063). Der Ausblick ist eine
+Liste von Zeilen.
 
 ## Alternativen
 

@@ -15,6 +15,10 @@ BusinessesFile(
                 Offer(good: "bread", target: 30, supply: Produced),
                 Offer(good: "breakfast", target: 20, supply: Produced),
             ],
+            // Nur für den Spieler (Issue #168, Notiz 0063). Unbesetzt ändert sie nichts.
+            openings: [
+                Opening(role: "bakery_helper", min_presence_percent: 50, warnings: 3, rehire_days: 7),
+            ],
         ),
         Business(
             id: "kiosk",

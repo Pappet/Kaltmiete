@@ -255,6 +255,10 @@ pub struct InteractionContext {
     pub mode: ExecutionMode,
     pub room_accessible: bool,
     pub is_staff: bool,
+    /// Ist der Raum jetzt auch ohne Personalrechte offen ([`crate::ai::customer_admits`])?
+    /// Kunden-Slots gelten für Personal nur zur Kundenzeit (Notiz 0030). Wer schon in der
+    /// Schlange steht oder am Ziel ist, hat es bei der Wahl geprüft und wird noch bedient.
+    pub customer_admitted: bool,
     /// Kommt aus einem `Queue`-Schritt (Durchgangsrecht, Issue #48): Die
     /// Prüfung „Vordrängeln“ ([`InteractionError::QueueAhead`]) entfällt.
     pub from_queue: bool,
@@ -266,6 +270,7 @@ impl InteractionContext {
             mode: ExecutionMode::Npc,
             room_accessible,
             is_staff,
+            customer_admitted: true,
             from_queue: false,
         }
     }
@@ -323,6 +328,12 @@ pub enum InteractionError {
     /// Das Objekt steht nicht im Raum des Spielers (Notiz 0050).
     #[error("Das Objekt ist nicht in diesem Raum")]
     OutOfReach,
+    /// Hier hat er keine Stelle oder schon eine (Notiz 0063).
+    #[error("Es geht um keine Stelle, die er hier haben oder kündigen kann")]
+    NoSuchJob,
+    /// Nach einer Kündigung nimmt der Betrieb ihn eine Weile nicht wieder.
+    #[error("Der Betrieb stellt ihn erst ab {until} wieder ein")]
+    NotHiring { until: SimTime },
 }
 
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
@@ -401,7 +412,8 @@ pub(crate) fn check_contract(
             mode: ctx.mode,
         });
     }
-    if !ctx.room_accessible {
+    // Vor einem Kunden-Slot ist auch Personal nur Kundschaft (Notiz 0030).
+    if !ctx.room_accessible || (slot_binding == SlotBinding::Customer && !ctx.customer_admitted) {
         return Err(InteractionError::RoomInaccessible);
     }
     if slot_binding == SlotBinding::Staff && !ctx.is_staff {
@@ -616,6 +628,8 @@ pub fn apply_completion_effects(
             Effect::TransferMoney { .. } => {}
             // Status-Effekte (Issue #57): setzt `advance_interactions`.
             Effect::SetStatus { .. } => {}
+            // Mit der Welt, nur für den Spieler (`player::job`).
+            Effect::ApplyForJob | Effect::QuitJob => {}
         }
     }
 }
@@ -782,6 +796,13 @@ pub fn advance_interactions(world: &mut World) {
         // der nächsten Wahl, die sie schon sehen. Nur beim ersten Akteur.
         if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
             crate::status::apply_set_status(world, agent_entity, active.object_id, interaction);
+            crate::player::job::apply_effects(
+                world,
+                agent_id,
+                agent_entity,
+                active.object_entity,
+                interaction,
+            );
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
@@ -2018,6 +2039,7 @@ mod tests {
                     mode: ExecutionMode::PlayerActive,
                     room_accessible: true,
                     is_staff: false,
+                    customer_admitted: true,
                     from_queue: false,
                 }
             ),
@@ -2036,6 +2058,7 @@ mod tests {
                     mode: ExecutionMode::PlayerAuto,
                     room_accessible: true,
                     is_staff: false,
+                    customer_admitted: true,
                     from_queue: false,
                 }
             ),

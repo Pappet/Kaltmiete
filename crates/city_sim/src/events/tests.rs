@@ -454,6 +454,32 @@ fn waiting_customer_comes_before_critical_thirst() {
     }
 }
 
+/// Mit seiner Stelle geht der Spieler beim Ruf vor, auch mit längerem Weg (Notiz 0063).
+#[test]
+fn the_helper_is_called_first() {
+    use crate::player::job::{Employment, Post};
+    for (employed, first) in [(false, BAKER), (true, BAKER_2)] {
+        let mut sim = setup(&test_registry(), 1);
+        spawn_baker(&mut sim, BAKER, "bakery_floor");
+        let helper = spawn_baker(&mut sim, BAKER_2, "bakehouse");
+        if employed {
+            let post = Post {
+                business: crate::economy::AccountId::business("event_test", "shop_bakery"),
+                first_day: 0,
+                shift: None,
+            };
+            sim.world_mut().entity_mut(helper).insert(Employment {
+                post: Some(post),
+                ..Default::default()
+            });
+        }
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        begin_queue(&mut sim, CUSTOMER, customer);
+        settle_queues(sim.world_mut());
+        assert_eq!(call(&sim).unwrap().recipient, Some(first));
+    }
+}
+
 /// Abnahme 2: „Kunde wartet“ (80) unterbricht das Backen (40) im selben
 /// Tick: `InterruptedBy`, `Aborted(Interrupted)`, Marke, Ereignis in der
 /// `Inbox`, kein Malus, Kompensation genau einmal, kein Abschlusseffekt. Im

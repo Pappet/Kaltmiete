@@ -217,6 +217,41 @@ fn contract(
     )
 }
 
+/// Vor einem Kunden-Slot gilt die Kundenzeit auch für Personal (Notiz 0030, E2 b), vor
+/// jedem anderen Slot nicht.
+#[test]
+fn customer_slots_need_customer_hours() {
+    let use_it = npc_only(vec![]);
+    let b = bakery();
+    let check = |binding: SlotBinding, is_staff: bool, customer_admitted: bool| {
+        check_contract(
+            &use_it,
+            &ObjectState::default(),
+            "use",
+            binding,
+            InteractionContext {
+                customer_admitted,
+                ..InteractionContext::npc(true, is_staff)
+            },
+            &actor(None, None, &[]),
+            &object(ObjectId(1), Some(&b), &[]),
+            (
+                &catalog(),
+                &GoodsRules(GoodsBalance::default()),
+                &EligibilityRules::default(),
+            ),
+            true,
+        )
+    };
+    let closed = Err(InteractionError::RoomInaccessible);
+    for is_staff in [false, true] {
+        assert_eq!(check(SlotBinding::Customer, is_staff, false), closed);
+        assert_eq!(check(SlotBinding::Customer, is_staff, true), Ok(()));
+        assert_eq!(check(SlotBinding::Any, is_staff, false), Ok(()));
+    }
+    assert_eq!(check(SlotBinding::Staff, true, false), Ok(()));
+}
+
 /// Sicht ohne `item` (Vergleich echter und geschätzter Tasche).
 pub(super) fn without_ids(held: &[HeldGoods]) -> Vec<HeldGoods> {
     held.iter()
@@ -602,6 +637,7 @@ fn player_cannot_take_goods() {
             mode: ExecutionMode::PlayerAuto,
             room_accessible: true,
             is_staff: false,
+            customer_admitted: true,
             from_queue: false,
         },
         &actor(None, None, &[]),
