@@ -255,6 +255,10 @@ pub struct InteractionContext {
     pub mode: ExecutionMode,
     pub room_accessible: bool,
     pub is_staff: bool,
+    /// Ist der Raum jetzt auch ohne Personalrechte offen ([`crate::ai::customer_admits`])?
+    /// Kunden-Slots gelten für Personal nur zur Kundenzeit (Notiz 0030). Wer schon in der
+    /// Schlange steht oder am Ziel ist, hat es bei der Wahl geprüft und wird noch bedient.
+    pub customer_admitted: bool,
     /// Kommt aus einem `Queue`-Schritt (Durchgangsrecht, Issue #48): Die
     /// Prüfung „Vordrängeln“ ([`InteractionError::QueueAhead`]) entfällt.
     pub from_queue: bool,
@@ -266,6 +270,7 @@ impl InteractionContext {
             mode: ExecutionMode::Npc,
             room_accessible,
             is_staff,
+            customer_admitted: true,
             from_queue: false,
         }
     }
@@ -401,7 +406,8 @@ pub(crate) fn check_contract(
             mode: ctx.mode,
         });
     }
-    if !ctx.room_accessible {
+    // Vor einem Kunden-Slot ist auch Personal nur Kundschaft (Notiz 0030).
+    if !ctx.room_accessible || (slot_binding == SlotBinding::Customer && !ctx.customer_admitted) {
         return Err(InteractionError::RoomInaccessible);
     }
     if slot_binding == SlotBinding::Staff && !ctx.is_staff {
@@ -2017,6 +2023,7 @@ mod tests {
                     mode: ExecutionMode::PlayerActive,
                     room_accessible: true,
                     is_staff: false,
+                    customer_admitted: true,
                     from_queue: false,
                 }
             ),
@@ -2035,6 +2042,7 @@ mod tests {
                     mode: ExecutionMode::PlayerAuto,
                     room_accessible: true,
                     is_staff: false,
+                    customer_admitted: true,
                     from_queue: false,
                 }
             ),

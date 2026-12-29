@@ -1834,14 +1834,19 @@ fn score_agent(
                     continue;
                 };
                 // Kunden-Slots gelten für Personal nur zur Kundenzeit
-                // (Issue #65, Notiz 0030): Kundensicht bei Ankunft wie für
-                // Kundschaft, ohne Personalrechte.
-                if is_staff
-                    && slot.binding == SlotBinding::Customer
-                    && !customer_admits(places, &view.access, place, arrival, view.access.inside)
-                {
-                    continue;
-                }
+                // (Issue #65, Notiz 0030): Kundensicht bei Ankunft.
+                let ctx = InteractionContext {
+                    customer_admitted: !is_staff
+                        || slot.binding != SlotBinding::Customer
+                        || customer_admits(
+                            places,
+                            &view.access,
+                            place,
+                            arrival,
+                            view.access.inside,
+                        ),
+                    ..ctx
+                };
                 let Some(goods_view) = ObjectInWorld::of(world, object_entity, interaction) else {
                     continue;
                 };

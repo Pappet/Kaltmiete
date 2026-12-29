@@ -600,18 +600,18 @@ pub(crate) fn select_object(
                 // Notiz 0030), wie in der Kandidatenwahl. Betreten wird von
                 // `from` aus wie in `ticks_on_arrival`, damit Schätzung und
                 // Ausführung dasselbe Ziel wählen.
-                if staff_here
-                    && slot.binding == SlotBinding::Customer
-                    && !crate::ai::customer_admits(
-                        places,
-                        routes.access,
-                        place,
-                        depart + route_ticks,
-                        Some(from),
-                    )
-                {
-                    continue;
-                }
+                let ctx = InteractionContext {
+                    customer_admitted: !staff_here
+                        || slot.binding != SlotBinding::Customer
+                        || crate::ai::customer_admits(
+                            places,
+                            routes.access,
+                            place,
+                            depart + route_ticks,
+                            Some(from),
+                        ),
+                    ..ctx
+                };
                 let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
                     continue;
                 };

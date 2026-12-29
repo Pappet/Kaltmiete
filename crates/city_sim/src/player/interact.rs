@@ -7,7 +7,7 @@
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
 use super::{PlayerActivity, by_hand, lives_at, place_of, shop, till};
-use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
+use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
@@ -285,22 +285,20 @@ fn check(
         return Err(busy());
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
-    let mut access = AccessContext {
-        time: Some(world.resource::<Clock>().now),
+    let now = world.resource::<Clock>().now;
+    let access = AccessContext {
+        time: Some(now),
         purpose: AccessPurpose::Activity,
         ..agent_access(world, player)
     };
-    // Außer zum Kassieren ist er auch in seinem Laden nur Kunde: Vor der Öffnung gibt es
-    // für ihn nichts.
-    if serves(world, player, object, interaction).is_none()
-        && let Some(shop) = till::shop_of(world, player)
-    {
-        access.staff_places.remove(&shop);
-    }
+    let places = world.resource::<PlaceIndex>();
     let ctx = InteractionContext {
         mode: ExecutionMode::PlayerAuto,
+        // Außer zum Kassieren ist er auch in seinem Laden nur Kunde: Vor der Öffnung gibt es
+        // dort für ihn nichts.
+        customer_admitted: customer_admits(places, &access, place, now, access.inside),
         ..InteractionContext::npc(
-            world.resource::<PlaceIndex>().can_enter(place, &access),
+            places.can_enter(place, &access),
             is_staff(world, player, object, place),
         )
     };
