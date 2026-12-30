@@ -2,7 +2,7 @@
 source: crates/city_content/tests/mini_district.rs
 expression: out
 ---
-83 Kanten (ungerichtet, je Paar die billigste)
+84 Kanten (ungerichtet, je Paar die billigste)
 a_cellar             ↔ a_stairs_0           Stairs     173
 a_flat_1_bath        ↔ a_flat_1_living      Door       109
 a_flat_1_bedroom     ↔ a_flat_1_living      Door       101
@@ -65,6 +65,7 @@ c_flat_3_bedroom     ↔ c_flat_3_living      Door       101
 c_flat_3_living      ↔ c_stairs_1           Door       115
 c_stairs_0           ↔ c_stairs_1           Stairs     173
 c_stairs_0           ↔ sidewalk_c           Door       125
+community_hall       ↔ community_washroom   Door        96
 community_hall       ↔ food_bank            Door       144
 community_hall       ↔ shelter_dorm         Door       104
 community_hall       ↔ sidewalk_e           Door       124

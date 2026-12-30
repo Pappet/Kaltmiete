@@ -48,7 +48,8 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   Wasserhahn, Sofa, Fernseher), Schlafzimmer (ein Bett je Bewohner) und Bad
   (Toilette, Dusche). Alle Räume sind `HouseholdOnly`.
 - **Bruchbude des Spielers** (`a_flat_2`): ein Zimmer mit Bett, Herd und
-  Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche.
+  Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche. Duschen kann er im
+  Waschraum des Gemeindezentrums.
 - **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, dazu ein
   Bett als Pflicht-Schlafplatz (Validator-Regel 4, Notiz 0020); Wohnmöbel
   fehlen. Sie wird in M5 verkauft.
@@ -79,7 +80,9 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   erlaubt Aufenthalt bei zu wenig heilen Betten (`stay: sleep_place` je
   Mitglied) und Durchgang ins Bad bei fehlender Toilette oder Dusche
   (`pass`); das Bad erlaubt Aufenthalt bei fehlender Toilette oder Dusche.
-  Hinaus geht es immer.
+  Hinaus geht es immer. Westlich am Saal liegt der Waschraum für alle
+  (`community_washroom`, Notiz 0067) mit Wasserhahn und Dusche, öffentlich und
+  ohne Öffnungszeit.
 - **Heizung** (Raumklima 2.7, Notiz 0023): Jede Wohnung, die Bäckerei, der
   Kiosk und das Gemeindezentrum haben einen Heizkörper (`{einheit}_radiator`,
   Bäckerei, Kiosk und Gemeindezentrum `bakery_radiator`, `kiosk_radiator`,

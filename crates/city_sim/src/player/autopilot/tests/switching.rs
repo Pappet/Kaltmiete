@@ -1067,6 +1067,9 @@ fn einschalten_an_fremden_orten() {
             let unit = sim.world().resource::<PlaceIndex>().places_in_unit(here);
             switch(&mut sim, true);
             let until = sim.now() + 30 * MINUTE;
+            // Saal und Waschraum sind für alle da, dort darf er auch bleiben (Issue #246).
+            let public = ["community_hall", "community_washroom"].map(|key| place(&sim, key));
+            let unit: Vec<_> = (unit.into_iter()).filter(|p| !public.contains(p)).collect();
             let open = ["bakery_shop", "kiosk_shop", "food_bank"].map(|key| place(&sim, key));
             while unit.contains(&place_of(sim.world(), player).unwrap()) {
                 assert!(sim.now() < until, "{key} um {at}: {:?}", phase(&sim));

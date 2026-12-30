@@ -417,6 +417,7 @@ pub fn place_name<'a>(key: &'a str, kind: &str) -> &'a str {
     }
     match kind {
         "bath" => "Bad",
+        "washroom" => "Waschraum",
         "bedroom" => "Schlafzimmer",
         "living" => "Wohnzimmer",
         "stairwell" => "Treppenhaus",
