@@ -163,7 +163,7 @@ pub struct PlayerOption {
     /// Was sie kostet: beim Nehmen der Preis des Stücks, an der Kasse der aller
     /// getragenen Ware des Betriebs.
     pub price: Money,
-    /// Kürzeste und längste Dauer in Ticks, ohne Warten.
+    /// Kürzeste und längste Dauer in Ticks, ohne Warten; beide 0: sofort.
     pub ticks: (u64, u64),
     /// Nur für Personal, und er ist hier keins. Die Ansicht blendet sie aus.
     pub staff_only: bool,
@@ -225,7 +225,9 @@ impl SimWorld {
                 } else {
                     shop::price(world, player, object, i)
                 },
-                ticks: {
+                ticks: if gig::is_instant(world, player, i) {
+                    (0, 0)
+                } else {
                     let extra = shop::extra_ticks(world, player, object, i);
                     (
                         i.duration.min_ticks() + extra,
