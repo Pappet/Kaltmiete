@@ -4309,26 +4309,34 @@ fn run_failing(
 fn weekend_faucet_failure_keeps_critical_needs() {
     let (config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
     let friday = SimTime::at(4, 17, 0);
-    let (report, defects) = run_failing(&config, &registry, friday, &["b_flat_2_faucet"]);
+    let [own, public, shelter] = ["b_flat_2_faucet", "community_faucet", "shelter_faucet"]
+        .map(|key| city_sim::object_id("mini", key));
+    let (mut defects, mut fetched) = (Defects::default(), Vec::new());
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() == friday {
+            assert!(sim.fail_object_for_test(own));
+        }
+        defects = sim.defects().clone();
+        // Wer holt sich Wasser am Waschraum für alle oder im Notbad?
+        let world = sim.world();
+        let homes = &world.resource::<Households>().0;
+        let home = homes.values().find(|h| h.unit == "b_flat_2").unwrap();
+        let events = world.resource::<city_sim::TaskEvents>().iter();
+        fetched.extend(events.filter_map(|e| {
+            let starts = matches!(e.kind, TaskEventKind::Started { .. });
+            let there = [Some(public), Some(shelter)].contains(&e.object_id);
+            (starts && there && home.members.contains(&e.agent)).then_some(e.at)
+        }));
+    })
+    .unwrap();
     assert!(report.violations.is_empty(), "{:?}", report.violations);
     let d = defects.closed.values().next().expect("behoben");
     let reported = d.report.as_ref().unwrap().reported_at;
     let fixed = d.fixed_at.unwrap();
-    println!(
-        "gemeldet {reported:?}, behoben {fixed:?}, Notunterkunft mit Wohnung je Tag {:?}",
-        report
-            .days
-            .iter()
-            .map(|d| d.household.shelter_with_home)
-            .collect::<Vec<_>>()
-    );
-    // Wasser bis zur Reparatur auch aus dem Notbad (8.2): Freitag/Samstag
-    // nutzt jemand mit Wohnung die Notunterkunft.
-    assert!(
-        report.days[4..6]
-            .iter()
-            .any(|d| d.household.shelter_with_home > 0)
-    );
+    println!("gemeldet {reported:?}, behoben {fixed:?}, Wasser außer Haus {fetched:?}");
+    // Wasser bis zur Reparatur kommt aus dem Gemeindezentrum: seit Notiz 0067 meist aus dem
+    // Waschraum für alle, sonst aus dem Notbad (8.2).
+    assert!(fetched.iter().any(|&at| at > friday && at < fixed));
     assert_eq!(reported.day(), 4, "Freitag gemeldet");
     assert_eq!(fixed.day(), 5, "Samstag repariert (O8)");
     assert!(fixed.hour() < 13, "in der Halbschicht bis 12:30: {fixed:?}");

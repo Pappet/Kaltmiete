@@ -938,10 +938,11 @@ impl Walk {
         }
         if let Some(leg) = new.leg.as_ref().filter(|_| started) {
             self.check_leg(id, t, leg, slot);
-            // Wer im Tick seiner Ankunft aufstieg, geht die Kante noch zu Ende.
+            // Wer im Tick seiner Ankunft aufstieg, geht die Kante noch zu Ende, auch ohne
+            // Slot als Ziel (ein Gang in der Freizeit, Notiz 0067).
             let arriving = match old.doing {
                 Doing::Travel { next, arrival } if old.fresh && t == arrival => {
-                    (new.place == next && leg.end_slot.is_some()).then_some(old.place)
+                    (new.place == next).then_some(old.place)
                 }
                 _ => None,
             };
@@ -1364,12 +1365,12 @@ fn three_days() -> &'static Walk {
     })
 }
 
-/// Peter Schwarz am Dienstag ab 03:30 in LOD 0, bis er das zweite Mal hinter
+/// Peter Schwarz am Dienstag ab 03:15 in LOD 0, bis er das zweite Mal hinter
 /// der Theke steht.
 fn baker_tuesday() -> &'static (Walk, AgentId) {
     static RUN: OnceLock<(Walk, AgentId)> = OnceLock::new();
     RUN.get_or_init(|| {
-        let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+        let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 15));
         walk.run_to(SimTime::at(1, 7, 30));
         (walk, id)
     })
@@ -1647,7 +1648,7 @@ fn sprung_gleich_einzelschritt() {
 fn innenweg_backstube() {
     let c = city();
     let ovens = ["bakery_oven_1", "bakery_oven_2"];
-    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 15));
     let baker = |&a: &AgentId| component!(walk.sim, a, Role).is_some_and(|r| r.role_id == "baker");
     let bakers: Vec<AgentId> = all_agents(&walk.sim).into_iter().filter(baker).collect();
     for other in bakers.into_iter().filter(|&b| b != id) {
@@ -1765,7 +1766,7 @@ fn schlange_baeckerei() {
 #[test]
 fn eintritt_verweigert() {
     let c = city();
-    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 15));
     let bakehouse = c.place("bakehouse");
     let door = c
         .geo
