@@ -58,7 +58,7 @@ pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};
 pub(crate) use shop::{is_shopping, may_carry};
 pub use start::run_up_line;
-pub use till::{Customer, OVERTIME, TIMEOUT_QUALITY, TillView, limit_ticks};
+pub use till::{Customer, TillView};
 pub use view::{Carried, PlayerDefect, PlayerPhase, PlayerRent, PlayerTask};
 
 /// Höhe der Augen über dem Fuß in mm. Eine Pose nennt die Augen, der Körper den Fuß.

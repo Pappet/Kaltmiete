@@ -1,7 +1,9 @@
 use super::*;
 use crate::aim::AimHint;
+use crate::camera::FlyCam;
 use crate::daylight::DaylightPlugin;
 use crate::doors::tests::player_app_with;
+use crate::gig_crates::Stack;
 use crate::graybox::Occluders;
 use crate::locks::distance;
 use crate::locks::tests::{beside, door, foot, handle, put, walk};
@@ -388,4 +390,62 @@ fn zugehende_tuer_trifft_niemanden() {
         through > 5 && stopped > 5,
         "{through} durch, {stopped} nicht"
     );
+}
+
+/// Kisten haben keinen Kollider: Steht eine vor Schalter, Tür oder offenem Blatt, zählt sie
+/// und nicht, was dahinter ist. Dahinter ändert sie nichts.
+#[test]
+fn kiste_vor_schalter_und_tuer() {
+    let mut app = night();
+    let s = switch(&app, "a_flat_2_room");
+    let o = door(&app, "a_flat_2_room", "a_stairs_0");
+    let put_crate = |app: &mut App, away: f32| {
+        let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
+        let cam = *cams.single(app.world()).unwrap();
+        let at = cam.translation + cam.forward() * away;
+        let boxes = vec![[(at - 0.1).to_array(), (at + 0.1).to_array()]];
+        let object = "kiosk_rack".to_owned();
+        app.world_mut().spawn(Stack { object, boxes }).id()
+    };
+    let shut = |open| Aim::Door {
+        portal: o.portal,
+        open,
+    };
+    let check = |app: &mut App, want: Aim, behind: f32| {
+        assert_eq!(*aim(app), want);
+        for (away, hidden) in [(0.4, true), (behind, false)] {
+            let stack = put_crate(app, away);
+            frames(app, 2);
+            let covered = matches!(aim(app), Aim::Object(_));
+            assert_eq!(covered, hidden, "{want:?}, {away} m: {:?}", aim(app));
+            assert!(hidden || *aim(app) == want);
+            app.world_mut().despawn(stack);
+            frames(app, 2);
+        }
+        assert_eq!(*aim(app), want);
+    };
+    at_door(&mut app, &s, 0.8);
+    check(&mut app, Aim::Switch(s.place), 1.9);
+    face_door(&mut app, &o, beside(&o, o.a, 1.0, 0.0));
+    check(&mut app, shut(false), 1.9);
+    // Das offene Blatt steht im Treppenhaus. Durch die leere Öffnung zählt die Kiste auch
+    // dahinter, wie jedes Möbel; vor dem Blatt nur, wenn sie näher ist.
+    handle(&mut app, &o, o.a, true);
+    frames(&mut app, 20);
+    // Er steht im Treppenhaus auf der freien Seite und sieht quer auf das Blatt.
+    let goal = beside(&o, o.b, 0.5, 0.0);
+    let mut sides = [0.4, -0.4]
+        .map(|along| beside(&o, o.b, 0.5, along))
+        .into_iter();
+    let from = sides.find(|&foot| {
+        let mut doors = app.world().resource::<Doors>().all.iter();
+        let d = doors.find(|d| d.opening == o).unwrap();
+        let hit = d.ray_hits_leaf(foot + Vec3::Y, Dir3::new(goal - foot).unwrap());
+        hit.is_some_and(|t| t > 0.6)
+    });
+    let from = from.expect("das Blatt steht im Treppenhaus");
+    put(&mut app, from, goal);
+    app.world_mut().resource_mut::<Player>().pitch = 0.0;
+    frames(&mut app, 3);
+    check(&mut app, shut(true), 1.9);
 }

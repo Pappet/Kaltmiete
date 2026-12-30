@@ -7,6 +7,10 @@
 - **Bezug:** 0024/0025 (Joints und Kasse), 0051 (Speicherstand), 0058 (Autopilot),
   0059 (Zeitraffer), 0060 (Szenario-Start), 0062 (Tagesrückblick)
 
+> **Ergänzt durch Notiz 0066 (2026-12-30):** Kassieren hat kein Zeitlimit mehr, Zeit kostet keine Qualität,
+> der Balken entfällt, und das Rückgeld steht da. Damit gelten „Zeit je Kunde“ mit „Zu spät“, die
+> Zeile „über der Höchstdauer“ und die Fragen 1 und 7 nicht mehr.
+
 ## Kontext
 
 Kassieren ist die erste Interaktion, die der Spieler selbst ausführt. Der Prototyp soll zeigen,

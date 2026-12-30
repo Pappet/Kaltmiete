@@ -2,7 +2,8 @@
 //!
 //! Je Frame geht ein Strahl von der Kamera nach vorn, höchstens [`REACH`] weit.
 //! Trifft er zuerst einen Möbel-Körper, nennt der Treffpunkt das Möbel
-//! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und Türblätter
+//! (`Furnishing::box_at`, Notiz 0035). Eine Kiste des Kistenjobs zählt als die Palette oder
+//! das Regal, wo sie steht (Notiz 0066). Wände, Böden, Decken und Türblätter
 //! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
 //! Tür (`locks`) steht „Abgeschlossen“. Lichtschalter haben keinen Körper; sie zählen, wenn
 //! nichts davor liegt (`hands`). Dort steht auch, welche Tür der Spieler bedienen kann.
@@ -28,7 +29,8 @@ use crate::camera::FlyCam;
 use crate::colliders::{ColliderLevel, Layer};
 use crate::daylight::Lit;
 use crate::furniture::Furniture;
-use crate::graybox::Occluders;
+use crate::gig_crates::Stack;
+use crate::graybox::{Occluders, segment_enters_box};
 use crate::hands::Hands;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
@@ -98,18 +100,45 @@ enum Target<'a> {
     Door(usize),
 }
 
+/// Die Kiste, die ein Strahl vor `limit` (Meter) zuerst trifft: ihr Möbel und die Entfernung.
+fn crate_ahead<'a>(
+    stacks: &'a Query<&Stack>,
+    eye: Vec3,
+    dir: Dir3,
+    limit: f32,
+) -> Option<(&'a str, f32)> {
+    let end = eye + dir * limit;
+    let hits = stacks.iter().flat_map(|stack| {
+        let hits = stack.boxes.iter().filter_map(move |&[min, max]| {
+            segment_enters_box(eye, end, Vec3::from(min), Vec3::from(max))
+        });
+        hits.map(|share| (stack.object.as_str(), share * limit))
+    });
+    hits.min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// Möbel oder gesperrte Tür, die ein Strahl zuerst trifft. Türblätter haben keinen
-/// Körper und halten ihn trotzdem auf.
+/// Körper und halten ihn trotzdem auf, Kisten zählen als ihr Möbel.
+#[allow(clippy::too_many_arguments)]
 fn target<'a>(
     query: &SpatialQuery,
     bodies: &Query<&ColliderLevel>,
     faces: &Query<&LockFace>,
+    stacks: &Query<&Stack>,
     occluders: &Occluders,
     furn: &'a Furnishing,
     eye: Vec3,
     dir: Dir3,
 ) -> Option<Target<'a>> {
-    let hit = first_hit(query, eye, dir, REACH)?;
+    let hit = first_hit(query, eye, dir, REACH);
+    let limit = hit.map_or(REACH, |hit| hit.point.distance(eye));
+    if let Some((object, distance)) = crate_ahead(stacks, eye, dir, limit)
+        && !occluders.door_between(eye, eye + dir * distance, None)
+    {
+        let mut boxes = furn.boxes.iter();
+        return boxes.find(|b| b.object == object).map(Target::Object);
+    }
+    let hit = hit?;
     if let Ok(face) = faces.get(hit.body) {
         // Ihr eigenes Blatt und ihre Zarge gehören dazu.
         let free = !occluders.door_between(eye, hit.point, Some(face.portal));
@@ -130,7 +159,7 @@ pub fn aim(
     mode: Res<ViewMode>,
     query: SpatialQuery,
     bodies: Query<&ColliderLevel>,
-    faces: Query<&LockFace>,
+    (faces, stacks): (Query<&LockFace>, Query<&Stack>),
     occluders: Res<Occluders>,
     (furniture, content): (Res<Furniture>, Res<Content>),
     cam: Single<&Transform, With<FlyCam>>,
@@ -142,8 +171,11 @@ pub fn aim(
             let (eye, dir) = (cam.translation, cam.forward());
             // Ein Schalter sitzt auf der Wand: Er ist getroffen, wenn der Strahl nicht vorher
             // endet.
-            let reach = first_hit(&query, eye, dir, REACH).map(|h| h.point.distance(eye));
-            let reach = reach.map_or(REACH, |r| r + 0.01);
+            let wall = first_hit(&query, eye, dir, REACH).map(|h| h.point.distance(eye));
+            let wall = wall.map_or(REACH, |r| r + 0.01);
+            // Kisten haben keinen Kollider, verdecken Schalter und Tür dahinter aber auch.
+            let ahead = crate_ahead(&stacks, eye, dir, wall);
+            let reach = ahead.map_or(wall, |(_, distance)| distance);
             if let Some(portal) = hands.leaf(eye, dir, reach) {
                 return Some(Target::Door(portal));
             }
@@ -152,7 +184,10 @@ pub fn aim(
                 .filter(|(_, at)| !occluders.door_between(eye, eye + dir * *at, None));
             switch
                 .map(|(hit, _)| Target::Switch(hit.place))
-                .or_else(|| target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir))
+                .or_else(|| {
+                    let furn = &furniture.0;
+                    target(&query, &bodies, &faces, &stacks, &occluders, furn, eye, dir)
+                })
                 .map(|found| match found {
                     // Dieselbe Fläche steht auch in einer Tür, die nur zu ist.
                     Target::Locked(portal) if !hands.locked(portal) => Target::Door(portal),
@@ -350,11 +385,13 @@ mod tests {
             let furn = self.furn.clone();
             let system = move |query: SpatialQuery,
                                bodies: Query<&ColliderLevel>,
-                               faces: Query<&LockFace>| {
+                               faces: Query<&LockFace>,
+                               stacks: Query<&Stack>| {
                 let none = Occluders::default();
                 rays.iter()
                     .map(|&(eye, dir)| {
-                        let found = target(&query, &bodies, &faces, &none, &furn, eye, dir);
+                        let found =
+                            target(&query, &bodies, &faces, &stacks, &none, &furn, eye, dir);
                         let hit = first_hit(&query, eye, dir, REACH);
                         let object = found.map(|t| match t {
                             Target::Object(b) => b.object.clone(),

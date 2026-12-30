@@ -81,6 +81,87 @@ fn vier_stunden_schlaf() {
     }
 }
 
+/// Schläft von `from` bis `until`, der Wecker klingelt dann.
+fn nap(sim: &mut SimWorld, player: Entity, from: SimTime, until: SimTime) {
+    sim.run_until(from, true);
+    set_needs(sim, player, &[]);
+    sleep(sim, Some(until));
+    sim.run_until(until + 1, true);
+    assert_eq!(sim.player_task(), None);
+}
+
+/// Aus dem Spieltest: Er schläft bis 00:40, wacht auf und schläft bis 05:50 weiter. Der
+/// Rückblick kommt einmal, am Morgen, und umfasst den ganzen Tag davor.
+#[test]
+fn einmal_je_nacht_am_morgen() {
+    let (mut sim, player) = sated();
+    let home = account(&sim);
+    let first = SimTime::at(0, 7, 0);
+    nap(&mut sim, player, SimTime(0), first);
+    assert_eq!(last(&sim).unwrap().until, first);
+    credit(&mut sim, &home, Money(11));
+    nap(
+        &mut sim,
+        player,
+        SimTime::at(0, 20, 0),
+        SimTime::at(1, 0, 40),
+    );
+    assert_eq!(last(&sim).unwrap().until, first, "noch Nacht");
+    credit(&mut sim, &home, Money(22));
+    // Auch ein kurzer Rest genügt, die Nacht zählt zusammen.
+    let morning = SimTime::at(1, 5, 50);
+    nap(&mut sim, player, SimTime::at(1, 2, 0), morning);
+    let closed = last(&sim).unwrap();
+    assert_eq!((closed.period.since, closed.until), (first, morning));
+    assert_eq!(closed.period.income.values().sum::<Money>(), Money(33));
+    // Legt er sich noch einmal hin, kommt am selben Tag keiner mehr.
+    nap(
+        &mut sim,
+        player,
+        SimTime::at(1, 6, 0),
+        SimTime::at(1, 11, 0),
+    );
+    assert_eq!(last(&sim).unwrap().until, morning);
+}
+
+/// Wer nachts aufwacht und wach bleibt, bekommt ihn um 04:00. Bleibt er zu kurz liegen, erst
+/// nach dem nächsten Schlaf.
+#[test]
+fn wach_bis_zum_morgen() {
+    for (slept, closes) in [(4 * HOUR, true), (4 * HOUR - 1, false)] {
+        for jump in [true, false] {
+            let (mut sim, player) = sated();
+            let from = SimTime::at(0, 21, 0);
+            nap(&mut sim, player, from, from + slept);
+            let dawn = SimTime::at(1, 4, 0);
+            sim.run_until(dawn, jump);
+            assert_eq!(last(&sim), None);
+            // Ein Stand von genau hier schließt nicht schon beim Laden.
+            let mut loaded = SimWorld::restore(sim.snapshot(), &registry(), None)
+                .unwrap()
+                .0;
+            assert_eq!(last(&loaded), None);
+            for sim in [&mut sim, &mut loaded] {
+                sim.step();
+                assert_eq!(last(sim).map(|l| l.until), closes.then_some(dawn));
+            }
+            assert_eq!(sim.state_hash(), loaded.state_hash());
+        }
+    }
+}
+
+/// Wer nachts arbeitet und am Tag schläft, bekommt seinen Rückblick beim Aufwachen, jeden
+/// Tag einen.
+#[test]
+fn schlaf_am_tag() {
+    let (mut sim, player) = sated();
+    for day in 0..3 {
+        let until = SimTime::at(day, 15, 0);
+        nap(&mut sim, player, SimTime::at(day, 8, 0), until);
+        assert_eq!(last(&sim).unwrap().until, until);
+    }
+}
+
 /// Andere Tätigkeiten schließen nichts, auch nicht, wenn sie so lange dauern.
 #[test]
 fn nur_schlaf_zaehlt() {
@@ -280,6 +361,7 @@ fn jedes_feld_im_hash() {
         Box::new(|r| r.last.as_mut().unwrap().until = SimTime(9)),
         Box::new(|r| r.last.as_mut().unwrap().closing = Money(9)),
         Box::new(|r| r.last.as_mut().unwrap().end_message = 9),
+        Box::new(|r| r.slept = 9),
     ];
     let count = changes.len();
     let hashes = changes.iter().map(|change| {

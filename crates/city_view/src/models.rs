@@ -34,6 +34,7 @@ use city_graybox::{Furnishing, Placement};
 
 use crate::doors::{HANDLE_REACH, LEAF, LeafKind};
 use crate::furniture::{FurnitureItem, FurnitureView};
+use crate::gig_crates;
 use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
@@ -41,6 +42,12 @@ use crate::light::LightMap;
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
 const FIT_TOLERANCE: f32 = 0.01;
+
+/// Tag der Objekttypen, deren Modell an der Wand hängt.
+const WALL_TAG: &str = "wall_mounted";
+
+/// Modell der Kiste des Kistenjobs. Sie ist Ware und kein Objekt, der Content nennt keins.
+const CARTON: &str = "props/clutter/cardboard_box.glb";
 
 /// Raster, auf das die Ecken der Schattenform zusammenfallen (Meter). Ein Punkt der
 /// Schattenkarte ist drinnen einige Zentimeter groß, Feineres zeigt sie nicht.
@@ -301,6 +308,44 @@ impl Model {
         out
     }
 
+    /// Alle Ecken mit `by` verschoben.
+    fn moved(&self, by: impl Fn(Vec3) -> Vec3) -> Self {
+        let mut out = self.clone();
+        for part in &mut out.parts {
+            part.positions.iter_mut().for_each(|p| *p = by(*p));
+        }
+        out.shadow.positions.iter_mut().for_each(|p| *p = by(*p));
+        out
+    }
+
+    /// Hängt an der Wand: Oberkante bei `f.height`, Rückseite an der der Grundfläche.
+    fn on_wall(&self, f: &city_content::Footprint) -> Self {
+        let [min, max] = self.hull();
+        let back = f.offset.1 - f.depth / 2.0;
+        let by = Vec3::new(0.0, f.height - max.y, back - min.z);
+        self.moved(|p| p + by)
+    }
+
+    /// Mehrere Kopien, um `rot` gedreht und um `at` verschoben: ein Mesh je Oberfläche.
+    pub fn copies(
+        &self,
+        rot: u16,
+        at: &[Vec3],
+        uv: impl Fn(Facing) -> [f32; 2],
+    ) -> Vec<(Surface, Mesh)> {
+        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+        for part in &self.parts {
+            let (_, shape) = out
+                .entry(part.surface.key())
+                .or_insert_with(|| (part.surface, Shape::default()));
+            for &at in at {
+                shape.push(part, (|v| turn(rot, v), at), |_, facing| uv(facing));
+            }
+        }
+        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
+        meshes.collect()
+    }
+
     /// Das Modell als bewegliches Türblatt, um `by` verschoben: ein Mesh je Oberfläche.
     /// `uv` nennt das Licht eines Dreiecks (ohne die Verschiebung).
     pub fn leaf_meshes(
@@ -447,6 +492,8 @@ pub struct ModelSet {
     /// Typen, für die der Content ein Modell nennt; `None` ohne Leseversuch.
     wanted: Option<u32>,
     leaves: BTreeMap<LeafKind, Arc<Model>>,
+    /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
+    carton: Option<Arc<Model>>,
 }
 
 /// Was beim Lesen auffiel.
@@ -470,6 +517,7 @@ impl ModelSet {
         };
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
+        set.read_carton(file, &mut report);
         for line in set.notes(&report, dir) {
             eprintln!("{line}");
         }
@@ -523,6 +571,35 @@ impl ModelSet {
         }
     }
 
+    /// Liest die Kiste; `file` wie bei [`Self::read`].
+    fn read_carton(
+        &mut self,
+        file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
+        report: &mut Report,
+    ) {
+        let read = || file(CARTON)?.map(|b| Model::read(&b)).transpose();
+        match read() {
+            Ok(Some(model)) => {
+                let [min, max] = model.hull();
+                let size = (max - min).to_array();
+                let off = [("Breite", 0), ("Höhe", 1), ("Tiefe", 2)]
+                    .map(|(side, k)| (side, size[k] - gig_crates::CARTON[k]));
+                let off = deviations(&off);
+                if !off.is_empty() {
+                    report.misfits.push(format!("{CARTON}: {}", off.join(", ")));
+                }
+                self.carton = Some(Arc::new(model.moved(|p| p * gig_crates::SCALE)));
+            }
+            Ok(None) => report.missing.push(CARTON.to_owned()),
+            Err(e) => report.broken.push(format!("{CARTON}: {e}")),
+        }
+    }
+
+    /// Modell der Kiste; ohne bleibt sie ein Quader.
+    pub fn carton(&self) -> Option<&Model> {
+        self.carton.as_deref()
+    }
+
     /// Modell eines Türblatts; ohne bleibt es ein Quader.
     pub fn leaf(&self, kind: LeafKind) -> Option<&Model> {
         self.leaves.get(&kind).map(Arc::as_ref)
@@ -559,6 +636,12 @@ impl ModelSet {
             });
             match model {
                 Ok(Some(model)) => {
+                    let on_wall = object.tags.iter().any(|t| t == WALL_TAG);
+                    let model = match object.footprint.filter(|_| on_wall) {
+                        Some(f) => &Arc::new(model.on_wall(&f)),
+                        None => &*model,
+                    };
+                    let misfit = |model: &Model, f: &_| misfit(model, f, on_wall);
                     if let Some(misfit) = object.footprint.and_then(|f| misfit(model, &f)) {
                         report.misfits.push(format!("{id}: {misfit}"));
                     }
@@ -612,16 +695,18 @@ impl ModelSet {
 
 /// Wie weit das Modell seitlich von der Grundfläche abweicht oder wie viel ihm oben
 /// fehlt. Höher darf es sein: Auslauf und Haltestellenschild ragen mit Absicht über
-/// ihren Kollider.
-fn misfit(model: &Model, f: &city_content::Footprint) -> Option<String> {
+/// ihren Kollider. Was an der Wand hängt, reicht nicht bis zum Boden und darf flacher sein
+/// (Grundflächen beginnen bei 10 cm).
+fn misfit(model: &Model, f: &city_content::Footprint, on_wall: bool) -> Option<String> {
     let [min, max] = model.hull();
     let (x, z) = (f.offset.0, f.offset.1);
+    let front = max.z - z - f.depth / 2.0;
     let sides = [
         ("links", x - f.width / 2.0 - min.x),
         ("rechts", max.x - x - f.width / 2.0),
         ("hinten", z - f.depth / 2.0 - min.z),
-        ("vorn", max.z - z - f.depth / 2.0),
-        ("Boden", -min.y),
+        ("vorn", if on_wall { front.max(0.0) } else { front }),
+        ("Boden", if on_wall { 0.0 } else { -min.y }),
     ];
     let mut off = deviations(&sides);
     let short = f.height - max.y;
