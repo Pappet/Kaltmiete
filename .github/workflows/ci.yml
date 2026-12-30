@@ -55,104 +55,123 @@ jobs:
         run: >-
           cargo test
           -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
+      - name: Profiling-Features (Issue #42, ohne Tracy-Server)
+        run: |
+          cargo clippy -p city_headless --all-targets --features profile,tracy -- -D warnings
+          # Die übrigen Tests laufen oben schon, hier nur die mit dem Feature.
+          cargo test -p city_headless --features profile --lib --test profile -- profile
+      # Ab hier das echte Release-Profil. Die Szenarien laufen im Job darunter mit dem Profil
+      # `ci`, das schneller baut.
       - name: Navigation – Bau aller Kacheln von mini im Release (Issue #117)
         run: cargo test --release -p city_nav_grid --test mini_nav_perf
       - name: Content-Validierung
         run: cargo run --release -p city_headless -- --validate
-      - name: Profiling-Features (Issue #42, ohne Tracy-Server)
-        run: |
-          cargo clippy -p city_headless --all-targets --features profile,tracy -- -D warnings
-          cargo test -p city_headless --features profile
       - name: Determinismus-Prüfung
         run: cargo run --release -p city_headless -- --check-determinism --days 3
       # Zwei Läufe mit Navigation. Dass die Hashes denen ohne gleichen, prüfen
       # `lod0` und `nav_cli`.
       - name: Determinismus-Prüfung mit gesetzter Raster-Navigation (Issue #119)
         run: cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
+
+  gates:
+    name: "Simulation: Szenarien und Gates (headless)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: gates
+      # Alles auf einmal bauen, die Schritte danach starten nur noch.
+      - name: Bauen
+        run: |
+          cargo build --profile ci -p city_headless
+          cargo test --profile ci -p city_headless --no-run
+          cargo test --profile ci -p city_sim --lib --no-run
       - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage; Issue #120, ein Tag mit wanderndem Fokus)
-        run: cargo test --release -p city_headless --test lod0
+        run: cargo test --profile ci -p city_headless --test lod0
       - name: LOD-Zuweisung mit Kamerafahrt, Zeitfaktor-Wechsel und Replay (Issue #120)
-        run: cargo test --release -p city_headless --test lod_fokus
+        run: cargo test --profile ci -p city_headless --test lod_fokus
       - name: Szenario „LOD 0, 3 Tage“ (Issue #121, kein Körper geht durch Wände oder springt, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism --report csv
       - name: Festhänger-Gate (Issue #121, Seeds 1–3)
-        run: cargo test --release -p city_headless --test lod0_3_tage
+        run: cargo test --profile ci -p city_headless --test lod0_3_tage
       - name: Speichern und Laden (Notiz 0051, alle Szenarien, bitgleicher Weiterlauf)
-        run: cargo test --release -p city_headless --test speicherstand
+        run: cargo test --profile ci -p city_headless --test speicherstand
       - name: Szenario „Mini-Viertel, 7 Tage“
-        run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Flaschensammler, 7 Tage“ (Issue #79, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/pfand_7_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/pfand_7_tage.ron --check-determinism --report csv
       - name: Flaschensammler (Issue #79, Auszahlungen, Außenbereiche und Ertrag, Seeds 1–3)
-        run: cargo test --release -p city_headless --test pfand
+        run: cargo test --profile ci -p city_headless --test pfand
       - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)
-        run: cargo test --release -p city_headless --test ohne_geld
+        run: cargo test --profile ci -p city_headless --test ohne_geld
       - name: Szenario „Mängel, 7 Tage“ (Issue #54, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
       - name: Szenario „Mängel, 14 Tage“ (Issue #54, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
       - name: Gate Jahreslauf „Mini-Viertel, 56 Tage“ (Issue #58, Geld-Erhaltung, Bänder, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/mini_56_tage.ron --check-determinism --report csv
       - name: Gate Jahreslauf „Gebrauchte Einrichtung, 56 Tage“ (Issue #58, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv
       - name: Jahreslauf mit und ohne Ereignissprung (Issue #58, gebrauchte Einrichtung, mindestens 10 Reparaturen)
-        run: cargo test --release -p city_headless --test jahreslauf
+        run: cargo test --profile ci -p city_headless --test jahreslauf
       - name: Szenario „Heizung Reparatur“ (Issue #54)
-        run: cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
       - name: Miete, Langlauf (Issue #55, Mahnkette bis zur Räumung, voller Lauf gegen Ereignissprung)
-        run: cargo test --release -p city_sim --lib rent_long_run
+        run: cargo test --profile ci -p city_sim --lib rent_long_run
       - name: Miete pünktlich über zwei Zahltage (Issue #55, Seeds 1–3)
-        run: cargo test --release -p city_headless --test miete
+        run: cargo test --profile ci -p city_headless --test miete
       - name: Szenario „Zahlungsunfähiger Mieter“ (Issue #55, Mahnung bis Räumung, Seeds 1–3)
-        run: cargo test --release -p city_headless --test zahlungsunfaehig
+        run: cargo test --profile ci -p city_headless --test zahlungsunfaehig
       - name: Determinismus-Prüfung über Zahltage und Räumung (Issue #55, 30 Tage)
-        run: cargo run --release -p city_headless -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/zahlungsunfaehiger_mieter.ron --check-determinism --report csv
       - name: Zufriedenheit, Mietminderung und Auszug (Issue #56, beide Szenarien und Standard-Viertel über 28 Tage, Seeds 1–3)
-        run: cargo test --release -p city_headless --test zufriedenheit
+        run: cargo test --profile ci -p city_headless --test zufriedenheit
       - name: Szenario „Vernachlässigter Mangel“ (Issue #56, Minderung, Kündigung, Auszug, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
       - name: Szenario „Behobener Mangel“ (Issue #56, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
       - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
-        run: cargo test --release -p city_headless --test maengel
+        run: cargo test --profile ci -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte, Mietvertrag über vier Wochen)
-        run: cargo test --release -p city_headless --test spieler
+        run: cargo test --profile ci -p city_headless --test spieler
       - name: Szenario „Heizung in der Startwohnung, 5 Tage“ (Issue #165, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/heizung_startwohnung.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/heizung_startwohnung.ron --check-determinism --report csv
       - name: Spieler meldet die kaputte Heizung (Issue #165, Meldung, Frist, Reparatur, Seeds 1–3)
-        run: cargo test --release -p city_headless --test heizung_startwohnung
+        run: cargo test --profile ci -p city_headless --test heizung_startwohnung
       - name: Szenario „Autopilot, 8 Tage“ (Issue #167, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/autopilot_8_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/autopilot_8_tage.ron --check-determinism --report csv
       - name: Spieler im Autopilot ohne Arbeit (Issue #167, Bedürfnisse, Meldung, Einkauf, Miete, Seeds 1–3; Körper beim Umschalten in LOD 0)
-        run: cargo test --release -p city_headless --test autopilot --test autopilot_lod0
+        run: cargo test --profile ci -p city_headless --test autopilot --test autopilot_lod0
       - name: Zeitraffer des Spielers (Issue #166, Halt je Grund, auch über vier Wochen, jedes Tempo mit und ohne Ereignissprung)
-        run: cargo test --release -p city_headless --test zeitraffer
+        run: cargo test --profile ci -p city_headless --test zeitraffer
       - name: Tagesrückblick des Spielers (Issue #174, jede Buchung und Nachricht in genau einem, über Zahltag, Miete und Räumung, Seeds 1–3)
-        run: cargo test --release -p city_headless --test rueckblick
+        run: cargo test --profile ci -p city_headless --test rueckblick
       - name: Szenario „Tag 5, 18:00“ (Issue #175, Einzug nach Vorlauf, mit Determinismus-Prüfung und Dauer des Vorlaufs)
         run: |
-          cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --check-determinism --report csv
-          cargo run --release -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --perf days
+          cargo run --profile ci -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --check-determinism --report csv
+          cargo run --profile ci -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --perf days
       - name: Startvorlagen (Issue #175, nur der Spieler weicht ab, jede Vorlage einen Spieltag, Lagen, Nachspielen)
-        run: cargo test --release -p city_headless --test szenario_start
+        run: cargo test --profile ci -p city_headless --test szenario_start
       - name: Spieler kassiert (Issue #169, zehn Kunden hintereinander, Geld- und Warenerhaltung, Nachspielen)
-        run: cargo test --release -p city_headless --test kassieren
+        run: cargo test --profile ci -p city_headless --test kassieren
       - name: Szenario „Aushilfe, 8 Tage“ (Issue #168, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv
       - name: Stelle in der Bäckerei (Issue #168, ohne Stelle, im Dienst und unentschuldigt leer, Seeds 1–3, acht Wochen Lohn)
-        run: cargo test --release -p city_headless --test stelle -- --nocapture
+        run: cargo test --profile ci -p city_headless --test stelle -- --nocapture
       - name: Szenario „Gelegenheitsjobs, 8 Tage“ (Issue #170, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/gelegenheitsjobs_8_tage.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/gelegenheitsjobs_8_tage.ron --check-determinism --report csv
       - name: Gelegenheitsjobs (Issue #170, ohne und mit Stelle, Tagesgrenze, Seeds 1–3, voller Lauf gegen Ereignissprung)
-        run: cargo test --release -p city_headless --test gelegenheitsjobs -- --nocapture
+        run: cargo test --profile ci -p city_headless --test gelegenheitsjobs -- --nocapture
       - name: Szenario „Testspieler, 15 Tage“ (Issue #167, lebt von seiner Arbeit, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/testspieler.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/testspieler.ron --check-determinism --report csv
       - name: Testspieler (Issue #167, Lohn, beide Mieten, Defekte, Gegenproben, Seeds 1–3)
-        run: cargo test --release -p city_headless --test testspieler -- --nocapture
+        run: cargo test --profile ci -p city_headless --test testspieler -- --nocapture
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)
-        run: cargo test --release -p city_headless --test heizungsausfall
+        run: cargo test --profile ci -p city_headless --test heizungsausfall
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)
@@ -179,4 +198,6 @@ jobs:
       # überall ein. Hier fällt auf, wenn ein Programm die Haken ohne sie braucht.
       - name: Programme ohne Test-Haken
         run: cargo check --workspace
-      - run: cargo test --workspace
+      # Mit den Features des Spiels (Bevy `multi_threaded`). `city_headless` läuft oben mit
+      # denselben Tests; `city_sim` bleibt hier, damit die Simulation auch so geprüft ist.
+      - run: cargo test --workspace --exclude city_headless
