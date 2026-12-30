@@ -1094,7 +1094,10 @@ fn balance_decision_shapes_the_occasion() {
             candidate(0.0),
         );
         let offered = has_occasion(view.decision, &scored, &def.advertises);
-        assert_eq!(offered, !lacks_occasion(&view, &curves, &def, 0.0));
+        assert_eq!(
+            offered,
+            !lacks_occasion(&view, &curves, &def.allowed_in, &def.advertises, 0.0)
+        );
         offered
     };
     // Satt, aber gelangweilt: `fun` bringt ein Drittel des größten Gewinns.
@@ -1167,7 +1170,13 @@ fn lacks_occasion_mirrors_the_full_score() {
                             candidate(0.0),
                         );
                         let offered = has_occasion(&RULES, &scored, &def.advertises);
-                        let lacks = lacks_occasion(&view, &curves, def, household);
+                        let lacks = lacks_occasion(
+                            &view,
+                            &curves,
+                            &def.allowed_in,
+                            &def.advertises,
+                            household,
+                        );
                         let bonus = [SLEEP_TAG, MORNING_TAG]
                             .iter()
                             .any(|tag| def.allowed_in.iter().any(|t| t == tag));

@@ -101,8 +101,8 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, NeedDef,
-    PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
+    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, ExecutionMode,
+    NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
     TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -1832,6 +1832,16 @@ fn score_agent(
                 if crate::player::gig::concerns(interaction) {
                     continue;
                 }
+                // Nur für den Spieler von Hand, oder ohne Anlass: Beides steht ohne Weg,
+                // Slot und Vertrag fest. Verzehr wirbt erst mit seiner Ware.
+                let (tags, urgency) = (&interaction.tags, household::base_urgency(world));
+                if !interaction.modes.contains(&ExecutionMode::Npc)
+                    || (!goods::has_goods_effects(interaction)
+                        && !view.is_duty(tags)
+                        && lacks_occasion(view, curves, tags, &interaction.advertises, urgency))
+                {
+                    continue;
+                }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
                 let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
@@ -2272,7 +2282,8 @@ fn score_defined_task(
     }
     let household_urgency = household_precheck(view, world, def)?;
     let is_duty = view.is_duty(&def.allowed_in);
-    if !is_duty && lacks_occasion(view, curves, def, household_urgency) {
+    let (tags, advertises) = (&def.allowed_in, &def.advertises);
+    if !is_duty && lacks_occasion(view, curves, tags, advertises, household_urgency) {
         return None;
     }
     let mut bindings = BTreeMap::new();
@@ -3052,19 +3063,20 @@ fn has_occasion(
     primary.any(|(t, _)| t.urgency >= rules.min_occasion_urgency)
 }
 
-/// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe ohne
-/// Pflicht ablehnt? Dringlichkeit und Werbung hängen nicht vom Weg ab. Nur eine
+/// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe oder Interaktion
+/// ohne Pflicht mit diesen Tags und dieser Werbung ablehnt? Dringlichkeit und Werbung hängen nicht vom Weg ab. Nur eine
 /// Abkürzung: Kann ein Planbonus gelten, entscheidet erst die Bewertung.
 fn lacks_occasion(
     view: &AgentView,
     curves: &NeedCurves,
-    def: &city_content::TaskDef,
+    tags: &[String],
+    advertises: &BTreeMap<String, i32>,
     household_urgency: f32,
 ) -> bool {
-    if (def.allowed_in.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
+    if (tags.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
         return false;
     }
-    let terms = def.advertises.iter().filter_map(|(need, &advertised)| {
+    let terms = advertises.iter().filter_map(|(need, &advertised)| {
         let urgency = match need.as_str() {
             DUTY_PRESSURE => return None,
             HOUSEHOLD_PRESSURE => household_urgency,
