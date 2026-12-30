@@ -75,6 +75,7 @@ mod recorder;
 mod shots;
 #[cfg(test)]
 mod tenant_tests;
+mod textures;
 mod till;
 mod till_flow;
 mod till_hud;
@@ -639,7 +640,11 @@ fn main() -> ExitCode {
             furniture: args.furniture,
             slots: args.slots,
         })
-        .add_plugins((CityPhysicsPlugin, CityPhysicsDebugPlugin))
+        .add_plugins((
+            CityPhysicsPlugin,
+            CityPhysicsDebugPlugin,
+            textures::TexturePlugin,
+        ))
         // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
         // Radeon 890M; für die Graubox reicht die Auflösung.
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
@@ -762,6 +767,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut ext_materials: ResMut<Assets<textures::LitTextureMaterial>>,
     mut images: ResMut<Assets<Image>>,
     (start, models): (Res<Start>, Option<Res<ModelSet>>),
     content: Res<Content>,
@@ -780,10 +786,16 @@ fn setup(
     let (spaces, _) = city_graybox::spaces(def, layout);
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
     let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
-    let cut = graybox::spawn(
+    let gray_textures = match start.args.boxes {
+        true => textures::GrayTextures::default(),
+        false => textures::GrayTextures::load(&data_dir(&start.args.assets, "assets"), &mut images),
+    };
+    let cut = graybox::spawn_textured(
         &mut commands,
         &mut meshes,
         &mut materials,
+        &mut ext_materials,
+        &gray_textures,
         def,
         layout,
         &gb,
@@ -792,7 +804,7 @@ fn setup(
             covers: start.args.covers,
             levels: Vec::new(),
         },
-        Some(&light),
+        &light,
     );
     let doors = doors::Doors::new(def, layout, &gb);
     doors::spawn(

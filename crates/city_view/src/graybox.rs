@@ -23,7 +23,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
+use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind, UnitKind};
 use city_core::PlaceId;
 use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
@@ -32,6 +32,7 @@ use city_scene::floor_name;
 
 use crate::daylight::{LightMode, ShownLight};
 use crate::light::LightMap;
+use crate::textures::{self, GrayTextures, LitTextureMaterial, SurfaceTexture};
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -434,15 +435,87 @@ pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
     true
 }
 
+/// Wählt die passende Basistextur für eine Fläche, sofern für diese Art eine existiert.
+fn surface_for_face(
+    look: Look,
+    place: Option<PlaceId>,
+    light: &LightMap,
+    layout: &DistrictLayout,
+) -> Option<SurfaceTexture> {
+    match look {
+        Look::Street => Some(SurfaceTexture::AsphaltWet),
+        Look::Sidewalk => Some(SurfaceTexture::SidewalkSlabs),
+        Look::Wall => match light.room(place) {
+            None => Some(SurfaceTexture::PlasterExterior),
+            Some(_) => Some(SurfaceTexture::WallpaperRaufaser),
+        },
+        Look::Floor => match place
+            .and_then(|p| layout.place_meta(p))
+            .and_then(|m| m.unit_kind)
+        {
+            Some(UnitKind::Apartment) => Some(SurfaceTexture::FloorboardsWood),
+            _ => Some(SurfaceTexture::LinoleumKiosk),
+        },
+        _ => None,
+    }
+}
+
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
 /// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
 /// Spiel; `None` ist für den Vergleich in den Tests.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    def: &DistrictDef,
+    layout: &DistrictLayout,
+    gb: &Graybox,
+    cut: ViewCut,
+    light: Option<&LightMap>,
+) -> ViewCut {
+    spawn_inner(
+        commands, meshes, materials, None, def, layout, gb, cut, light,
+    )
+}
+
+/// Wie [`spawn`], bindet aber zusätzlich die geladenen Retro-Pixeltexturen aus
+/// `assets/textures/` ein, soweit vorhanden.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_textured(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    ext_materials: &mut Assets<LitTextureMaterial>,
+    textures: &GrayTextures,
+    def: &DistrictDef,
+    layout: &DistrictLayout,
+    gb: &Graybox,
+    cut: ViewCut,
+    light: &LightMap,
+) -> ViewCut {
+    let textured = (!textures.is_empty()).then_some((textures, ext_materials));
+    spawn_inner(
+        commands,
+        meshes,
+        materials,
+        textured,
+        def,
+        layout,
+        gb,
+        cut,
+        Some(light),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_inner(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    mut textured: Option<(&GrayTextures, &mut Assets<LitTextureMaterial>)>,
     def: &DistrictDef,
     layout: &DistrictLayout,
     gb: &Graybox,
@@ -455,6 +528,7 @@ pub fn spawn(
     let faces = light.map(|_| group_faces(gb, &zones, &city_graybox::spaces(def, layout).0));
 
     let mut mats: BTreeMap<Look, Handle<StandardMaterial>> = BTreeMap::new();
+    let mut tex_mats: BTreeMap<SurfaceTexture, Handle<LitTextureMaterial>> = BTreeMap::new();
     let mut levels: Vec<i8> = Vec::new();
     let mut triangles = 0usize;
     let mut mesh_count = 0usize;
@@ -477,27 +551,7 @@ pub fn spawn(
                     .map(|[lo, hi]| (part.clone(), Vec3::from(*lo), Vec3::from(*hi))),
             );
         }
-        let material = mats
-            .entry(look)
-            .or_insert_with(|| {
-                let material = StandardMaterial {
-                    base_color: look.color(),
-                    alpha_mode: match look {
-                        Look::Glass => AlphaMode::Blend,
-                        _ => AlphaMode::Opaque,
-                    },
-                    perceptual_roughness: 0.9,
-                    reflectance: 0.2,
-                    ..default()
-                };
-                materials.add(match light {
-                    Some(light) => light.lit(material),
-                    None => material,
-                })
-            })
-            .clone();
         let bottom = boxes.iter().map(|b| b[0][1]).fold(f32::MAX, f32::min);
-        mesh_count += 1;
         let part = GrayPart {
             building: building.clone(),
             floor,
@@ -514,6 +568,71 @@ pub fn spawn(
             floor,
             look
         );
+
+        // Wenn Texturen geladen sind, passende Flächen nach Texturart aufteilen.
+        if let (Some(light), Some(part_faces), Some((tex_set, ext_mats))) = (
+            light,
+            faces.as_ref().and_then(|f| f.get(&key)),
+            textured.as_mut(),
+        ) {
+            let mut by_tex: BTreeMap<Option<SurfaceTexture>, Vec<LitFace>> = BTreeMap::new();
+            for face in part_faces {
+                let surf = surface_for_face(look, face.place, light, layout)
+                    .filter(|&s| tex_set.get(s).is_some());
+                by_tex.entry(surf).or_default().push(face.clone());
+            }
+            if by_tex.keys().any(Option::is_some) {
+                for (surf, sub_faces) in by_tex {
+                    mesh_count += 1;
+                    let base_mesh = light.faces_mesh(&sub_faces);
+                    match surf {
+                        Some(surface) => {
+                            let shape = textures::with_world_uvs(base_mesh, &sub_faces);
+                            triangles += shape.indices().map_or(0, |i| i.len() / 3);
+                            let mat = tex_mats
+                                .entry(surface)
+                                .or_insert_with(|| {
+                                    let img = tex_set.get(surface).expect("geprüft");
+                                    ext_mats.add(textures::lit_material(light, img))
+                                })
+                                .clone();
+                            let mut mesh = commands.spawn((
+                                Name::new(format!("{name} {surface:?}")),
+                                Mesh3d(meshes.add(shape)),
+                                MeshMaterial3d(mat),
+                                part.clone(),
+                                visibility,
+                            ));
+                            if look == Look::Roof {
+                                mesh.insert(RoofShadow::new(bottom));
+                            }
+                        }
+                        None => {
+                            let material =
+                                standard_material(&mut mats, materials, look, Some(light));
+                            triangles += base_mesh.indices().map_or(0, |i| i.len() / 3);
+                            let mut mesh = commands.spawn((
+                                Name::new(name.clone()),
+                                Mesh3d(meshes.add(base_mesh)),
+                                MeshMaterial3d(material),
+                                part.clone(),
+                                visibility,
+                            ));
+                            if look == Look::Roof {
+                                mesh.insert(RoofShadow::new(bottom));
+                            }
+                            if look == Look::Glass {
+                                mesh.insert(NotShadowCaster);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        let material = standard_material(&mut mats, materials, look, light);
+        mesh_count += 1;
         let shape = match light {
             None => cuboids_mesh(&boxes),
             Some(light) => match faces.as_ref().and_then(|f| f.get(&key)) {
@@ -556,6 +675,32 @@ pub fn spawn(
         warn!("Graubox-Befund: {f}");
     }
     cut
+}
+
+fn standard_material(
+    mats: &mut BTreeMap<Look, Handle<StandardMaterial>>,
+    materials: &mut Assets<StandardMaterial>,
+    look: Look,
+    light: Option<&LightMap>,
+) -> Handle<StandardMaterial> {
+    mats.entry(look)
+        .or_insert_with(|| {
+            let material = StandardMaterial {
+                base_color: look.color(),
+                alpha_mode: match look {
+                    Look::Glass => AlphaMode::Blend,
+                    _ => AlphaMode::Opaque,
+                },
+                perceptual_roughness: 0.9,
+                reflectance: 0.2,
+                ..default()
+            };
+            materials.add(match light {
+                Some(light) => light.lit(material),
+                None => material,
+            })
+        })
+        .clone()
 }
 
 /// Tasten für den Schnitt: `Bild↓`/`V` tiefer, `Bild↑`/`R` höher, `C` Decken.
