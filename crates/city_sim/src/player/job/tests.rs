@@ -990,3 +990,40 @@ fn zeit_in_der_schicht() {
     b.sim.step();
     assert_eq!(worked(&b), None);
 }
+
+/// Steht zum Schichtende noch jemand an der Kasse, bedient er ihn zu Ende, auch Stunden
+/// später. Lohn gibt es nur für die Schicht, und danach ist der Dienst vorbei.
+#[test]
+fn schichtende_mitten_im_kunden() {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_shop");
+    b.sim.step();
+    b.choose("checkout.pay");
+    b.until(at(DAY, 12, 0));
+    let customer = |b: &Baker| b.sim.player_till().and_then(|t| t.customer);
+    let first = customer(&b).expect("seit dem Morgen jemand an der Kasse");
+    b.kinds();
+    b.until(at(DAY, 15, 0));
+    let still = customer(&b).unwrap();
+    assert_eq!((still.agent, still.since), (first.agent, first.since));
+    assert!(still.active);
+    let ended = PlayerEventKind::ShiftEnded {
+        worked: SHIFT,
+        pay: Money(5_300),
+    };
+    assert_eq!(b.kinds().iter().filter(|&k| *k == ended).count(), 1);
+    b.send(Intent::CompleteInteraction {
+        quality: 1.0,
+        elapsed: 180,
+    });
+    b.until(at(DAY, 15, 1));
+    assert!(b.sim.player_till().is_none());
+    let kinds = b.kinds();
+    let bad = |k: &PlayerEventKind| {
+        matches!(
+            k,
+            PlayerEventKind::Rejected(_) | PlayerEventKind::ShiftEnded { .. }
+        )
+    };
+    assert!(!kinds.iter().any(bad), "{kinds:?}");
+}
