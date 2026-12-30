@@ -18,6 +18,9 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Früher endete die Bezahlung nach 270 Ticks von selbst.
+const LATE: u64 = 300;
+
 struct Shift {
     sim: SimWorld,
     scenario: ScenarioDef,
@@ -29,7 +32,7 @@ struct Shift {
 }
 
 /// Ein Dienst ab dem Einzug. Jeden Kunden schließt er nach `ticks` Ticks ab, reihum gut,
-/// mäßig, mit der Automatik und erst nach dem Vierfachen: Ein Zeitlimit gibt es nicht
+/// mäßig, mit der Automatik und erst nach [`LATE`]: Ein Zeitlimit gibt es nicht
 /// (Notiz 0066).
 fn shift(hours: u64, ticks: u64) -> Shift {
     let path = root().join("scenarios/start/kasse_uebernehmen.ron");
@@ -61,8 +64,8 @@ fn shift(hours: u64, ticks: u64) -> Shift {
                 0 if gone == ticks => shift.complete(1.0, gone),
                 1 if gone == ticks => shift.complete(0.6, gone),
                 2 if gone == ticks => shift.send(Intent::AutomateInteraction),
-                3 if gone == 4 * ticks => shift.complete(1.0, gone),
-                _ => assert!(gone <= 4 * ticks, "sein Abschluss gilt"),
+                3 if gone == LATE => shift.complete(1.0, gone),
+                _ => assert!(gone <= LATE, "sein Abschluss gilt"),
             }
         }
         for event in shift.sim.drain_task_events() {

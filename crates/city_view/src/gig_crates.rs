@@ -122,7 +122,7 @@ fn area(p: &Placement) -> Option<(Vec3, f32, f32)> {
         mm_to_meters(floor_elevation_mm(p.floor)),
         middle(area.y0, area.y1),
     );
-    let (w, d) = if p.pose.rot % 180 == 0 {
+    let (w, d) = if p.pose.rot.is_multiple_of(180) {
         (w, d)
     } else {
         (d, w)
@@ -385,7 +385,7 @@ mod tests {
             );
             let shelf = SHELVES.iter().find(|&&y| (a[0][1] - y).abs() < 1e-3);
             assert!(shelf.is_some(), "schwebt: {a:?}");
-            assert!(SIZE.y < SHELVES[1] - SHELVES[0] - 0.05);
+            const { assert!(SIZE.y < SHELVES[1] - SHELVES[0] - 0.05) };
         }
     }
 }
