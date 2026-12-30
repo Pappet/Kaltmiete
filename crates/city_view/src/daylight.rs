@@ -454,7 +454,8 @@ pub fn apply(
         let foot = (doors.player()).filter(|_| !(steers && sim.0.player_sleeps()));
         let viewer = foot.map(|foot| Viewer {
             foot_mm: foot.to_array().map(|m| meters_to_mm(f64::from(m))),
-            by_hand: plays && !steers,
+            // In Aufnahmen drückt niemand den Schalter.
+            by_hand: plays && !steers && !clock.held,
         });
         let hand = |place| sim.0.lamp_by_hand(place);
         room_lights(&scene.0, layout, registry, &rooms.0, now, viewer, hand)

@@ -388,7 +388,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
-| E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
+| E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, Tür oder Lichtschalter bedienen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
@@ -415,11 +415,12 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
 ```
 
-**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
-gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
+**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel, eine
+Tür oder einen Lichtschalter trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
 auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
-dahinter sind trotzdem zu lesen. Am Möbel steht unter dem Punkt sein Name, an der Tür
-„Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen
+dahinter sind trotzdem zu lesen. Am Möbel steht unter dem Punkt sein Name, an einer
+gesperrten Tür „Abgeschlossen“, an anderen und am Schalter, was `E` tut. Ladentüren und
+Läufe ohne Spieler zeigen dort nichts. In Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen
 Punkt.
 
 **Handeln** (nur im Spiel): Unter dem Namen steht, was mit dem Möbel geht, mit Preis,
@@ -529,9 +530,11 @@ den Nachrichten aus dieser Zeit und der nächsten Miete.
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron
 ```
 
-**Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
-Letzten zu, auch für Bewohner und in der Beobachteransicht. In Bildern
-mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
+**Türen** öffnet und schließt der Spieler mit `E`, bis 2 m davor (Notiz 0068). Sie bleiben,
+wie er sie lässt; geht ein Bewohner hindurch, schließt der sie. Vor Bewohnern, im Autopilot
+und an den Ladentüren zur Straße gehen sie von selbst auf, 0,9 m vor der Tür, und zwei
+Sekunden nach dem Letzten zu. Ohne Spieler gilt das in First-Person für alle Türen. In
+Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
 Durch die Glastüren der Läden und Häuser sieht man hindurch, Fadenkreuz und Beschriftungen
 halten sie trotzdem auf (vorläufig, Notiz 0055).
 
@@ -642,8 +645,10 @@ liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
 
 Sonne, Himmel und Raumlicht folgen der Uhr (Notiz 0044): Aufgang 07:43, Untergang
 16:17, dunkel von 17:00 bis 07:00. In Räumen brennt Licht, wenn jemand wach darin ist
-und zu wenig Tageslicht hereinkommt, in Läden zu den Öffnungszeiten. In First-Person
-macht auch der Spieler Licht, im Beobachter nicht.
+und zu wenig Tageslicht hereinkommt, in Läden zu den Öffnungszeiten. Wer nur hindurchgeht,
+macht keins. Der Spieler schaltet es selbst, mit `E` am **Lichtschalter** neben der Tür
+(Notiz 0068); Treppenhaus und Keller haben Zeitlicht. Im Autopilot, ohne Spieler und in
+Bildern mit `fp:…` macht Licht, wer in First-Person im Raum steht.
 
 - **`--licht fest`** oder Taste **`T`**: Arbeitslicht, zu jeder Uhrzeit gleich hell wie
   vor dem Tageslicht. `T` schaltet auch zurück. Standard ist `--licht tag`.

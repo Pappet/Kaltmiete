@@ -69,3 +69,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0063 | Feste Stelle als Aushilfe in der Bäckerei | vorgeschlagen, fünfzehn Punkte vorläufig |
 | 0064 | Gelegenheitsjobs am Schwarzen Brett | vorgeschlagen, zwölf Punkte vorläufig |
 | 0065 | Testspieler: Arbeitssuche im Autopilot und Erwartungen an den Spieler | vorgeschlagen, neun Punkte vorläufig |
+| 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |

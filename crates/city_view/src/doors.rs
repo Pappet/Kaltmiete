@@ -878,8 +878,11 @@ pub fn update(
     let shown = &doors.agents;
     doors.turned_away.0.retain(|id, _| shown.contains_key(id));
 
-    // Wer mit einem Spieler im Lauf selbst geht, öffnet mit `E`.
-    let by_hand = locks.as_ref().is_some_and(|l| l.active()) && !autopilot::steers(&sim.0, &clock);
+    // Wer mit einem Spieler im Lauf selbst geht, öffnet mit `E`. In Aufnahmen stünde sonst nur
+    // ein Blatt im Bild.
+    let by_hand = locks.as_ref().is_some_and(|l| l.active())
+        && !clock.held
+        && !autopilot::steers(&sim.0, &clock);
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
