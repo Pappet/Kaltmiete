@@ -48,6 +48,16 @@ pub fn choice_rng(world_seed: u64, started_at: SimTime, step: u64, id: AgentId) 
     agent_rng(world_seed ^ CHOICE_STREAM ^ key, id)
 }
 
+/// Strom der Freizeit (Issue #246).
+pub const PASTIME_STREAM: u64 = 0x5041_5354_494D_4530; // "PASTIME0"
+
+/// Zufall für die Freizeit von `id` (Issue #246). `key` benennt, wofür gezogen wird, etwa
+/// einen Abschnitt oder den Beginn eines Spaziergangs. Zustandslos: Der `AgentRng` rückt
+/// nicht vor, und was gerade dran ist, folgt aus Seed, ID und Zeit.
+pub fn pastime_rng(world_seed: u64, key: u64, id: AgentId) -> ChaCha8Rng {
+    agent_rng(world_seed ^ PASTIME_STREAM ^ splitmix64(key), id)
+}
+
 /// Strom der Laufkundschaft mit Getränken (Issue #79).
 pub const DRINKS_STREAM: u64 = 0x4452_494E_4B53_5F30; // "DRINKS_0"
 

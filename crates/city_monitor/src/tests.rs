@@ -492,26 +492,38 @@ fn jump_to_clock_time() {
 /// auch ein Abbruch ohne Dauer bleibt im Gantt sichtbar.
 #[test]
 fn gantt_links_tasks_and_decisions() {
-    let registry = registry();
-    let mut sim = mini(&registry);
-    let mut history = History::start(&mut sim);
-    history.advance(&mut sim, SimTime::at(4, 0, 0));
+    // Mit Freizeit steht zum Ladenschluss kaum noch jemand herum (Notiz 0067), deshalb
+    // zeigt ein zweiter Lauf ohne sie den Kehraus.
+    let (with, mut without) = (registry(), registry());
+    without.balance.pastime = Default::default();
+    let mut runs = [with, without].map(|registry| {
+        let mut sim = mini(&registry);
+        let mut history = History::start(&mut sim);
+        history.advance(&mut sim, SimTime::at(4, 0, 0));
+        (sim, history)
+    });
 
     let mut linked = 0;
-    let mut forced = 0;
-    for agent in history.agents.values() {
+    let (mut leaving, mut pastimes) = (0, 0);
+    let agents = (runs.iter_mut()).flat_map(|(sim, h)| h.agents.values().map(|a| (&*sim, a)));
+    for (sim, agent) in agents {
         for (task_idx, t) in agent.tasks.iter().enumerate() {
             let dec_idx = decision_for_task(&agent.decisions, t).expect("Entscheidung zum Task");
             let dec = &agent.decisions[dec_idx];
-            if is_forced_leave(dec) {
-                // Ladenschluss (Issue #51): `shop.leave` ohne Bewertung, am
-                // Starttick, mit eigenem Text im Entscheidungslog.
-                assert_eq!(t.interaction, city_content::SHOP_LEAVE_TASK);
+            if let Some(id) = forced_task(dec) {
+                // Ohne Bewertung, am Starttick, mit eigenem Text im Entscheidungslog:
+                // Ladenschluss (Issue #51) und Freizeit (Issue #246).
+                assert_eq!((id, &*t.interaction), (&*t.task_id, &*t.task_id));
                 assert_eq!(t.object, None);
                 assert_eq!(dec.at, t.start);
-                assert!(dec.candidates.is_empty(), "{:?}", dec.candidates);
-                assert!(outcome_text(dec).starts_with(LEAVE_TEXT));
-                forced += 1;
+                if id == city_content::SHOP_LEAVE_TASK {
+                    assert!(dec.candidates.is_empty(), "{:?}", dec.candidates);
+                    assert!(outcome_text(dec).starts_with(LEAVE_TEXT));
+                    leaving += 1;
+                } else {
+                    assert!(outcome_text(dec).starts_with("Freizeit: "));
+                    pastimes += 1;
+                }
             } else {
                 let chosen = dec.chosen_candidate().expect("gewählter Kandidat");
                 assert_eq!(chosen.task_id, t.task_id);
@@ -523,7 +535,7 @@ fn gantt_links_tasks_and_decisions() {
                 }
             }
             assert_eq!(task_for_decision(&agent.tasks, dec), Some(task_idx));
-            let tip = task_tooltip(t, &sim, sim.now());
+            let tip = task_tooltip(t, sim, sim.now());
             assert!(tip.contains(&t.interaction), "{tip}");
             linked += 1;
         }
@@ -536,7 +548,8 @@ fn gantt_links_tasks_and_decisions() {
     // #105 (1A, keine Werktagsaufgabe in `b_flat_3`/`b_flat_6`) führt der
     // Kehraus bei Seed 1 erst am Donnerstag Kundschaft hinaus, wie im
     // Schlangentest von city_headless.
-    assert!(forced > 0, "kein erzwungenes shop.leave");
+    assert!(leaving > 0, "kein erzwungenes shop.leave");
+    assert!(pastimes > 0, "keine Freizeit");
 
     // Sofortiger Abbruch (Dauer 0) bekommt trotzdem eine 1-Minuten-Marke.
     let mut instant_abort = task(SimTime::at(0, 10, 0), None, Some(SimTime::at(0, 10, 0)));

@@ -82,6 +82,7 @@ use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
+use crate::pastime;
 use crate::player::job::{self, staff_role};
 use crate::population::HouseholdMember;
 use crate::queues::{
@@ -516,6 +517,9 @@ pub struct Decision {
     pub considered: usize,
     /// Index des gewählten Kandidaten in `candidates`.
     pub chosen: Option<usize>,
+    /// Task, den die Simulation ohne Bewertung beim Namen begonnen hat: `shop.leave`
+    /// (Issue #51) oder ein Gang in der Freizeit (`pastime.*`, Issue #246).
+    pub forced: Option<String>,
     /// Zufallswurf in `[0, 1)` der gewichteten Auswahl.
     pub roll: Option<f64>,
     /// Regeln der Auswahl bei dieser Wahl, damit das Protokoll seinen
@@ -3781,10 +3785,37 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
     // `abort_task` bereits den Auslöser der nächsten.
     let trigger = world.get::<DecisionLog>(entity).map(|log| log.next_trigger);
 
+    // Freizeit (Issue #246, Notiz 0067): Wer nichts Lohnendes findet und auf nichts wartet,
+    // steht nicht herum, wo er zuletzt war.
+    let idler = pastime::Idler {
+        id,
+        entity,
+        access: &access,
+        block: block.map(|(kind, _)| kind),
+        departure,
+    };
+    let at_leisure = chosen.is_none()
+        && forced.is_none()
+        && slot_free_at.is_none()
+        && !pre_shift_recheck
+        && household::assigned_idle_recheck_ticks(world, id, entity, now).is_none()
+        && collector_idle_recheck_ticks(world, entity, now).is_none();
+    let forced = match at_leisure.then(|| pastime::outing(world, idler)).flatten() {
+        Some(outing) => {
+            drop_task(world, id, entity);
+            Some(outing)
+        }
+        None => forced,
+    };
+
+    let forced_task = (logging && chosen.is_none())
+        .then(|| forced.as_ref().map(|f| f.task_id.clone()))
+        .flatten();
+
     // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
     let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
-        // `shop.leave` (Issue #51): ohne Wahl gestartet. Scheitert der Start
+        // `shop.leave` (Issue #51) und Freizeit: ohne Wahl gestartet. Scheitert der Start
         // dennoch, die übliche Untätigkeit statt einer Weckung im Folgetick
         // (sonst entartete der Ereignissprung).
         None if forced.is_some() => {
@@ -3833,6 +3864,11 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             } else {
                 wait
             };
+            // In der Freizeit im Laden nur bis zum Ende des Abschnitts (Notiz 0067).
+            let wait = (at_leisure
+                .then(|| pastime::recheck_ticks(world, idler))
+                .flatten())
+            .map_or(wait, |cap| wait.min(cap));
             // Wird das Objekt, auf das er wartet, früher frei, wacht der Agent
             // dann auf (Notiz 0022).
             let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
@@ -3922,6 +3958,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 candidates: top,
                 considered,
                 chosen,
+                forced: forced_task,
                 roll,
                 pool_rules,
                 outcome,

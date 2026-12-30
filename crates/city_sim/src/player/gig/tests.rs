@@ -785,6 +785,8 @@ fn autopilot_bricht_mit_kiste_ab() {
     let [pallet, _, rack] = h.crates();
     interact::abort(h.sim.world_mut(), h.id, h.entity, AbortReason::Unreachable);
     assert_eq!(h.crates(), [pallet + 1, 0, rack]);
+    // Ausgeruht, sonst legt er sich hin, bis der Laden fast zu ist.
+    crate::test_support::set_needs(&mut h.sim, h.entity, &[]);
     h.until(at(DAY, 19, 55));
     assert_eq!(h.board().crates, None, "{:?}", h.crates());
 }

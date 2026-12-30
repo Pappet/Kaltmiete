@@ -4,7 +4,7 @@
 //! zu Uhrzeit.
 
 use crate::history::{AgentHistory, History, NeedSample, TaskBar, TaskPhaseKind};
-use city_content::{Registry, SHOP_LEAVE_TASK, taken_good};
+use city_content::{PASTIME_SHOP_TASK, PASTIME_WALK_TASK, Registry, SHOP_LEAVE_TASK, taken_good};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::economy::AccountDirectory;
 use city_sim::maintenance::UnitKey;
@@ -258,32 +258,26 @@ fn begins_task(outcome: &DecisionOutcome) -> bool {
     )
 }
 
-/// Hat der Ladenschluss die Entscheidung erzwungen (Issue #51, Entwurf 7.3)?
-/// `shop.leave` startet ohne Bewertung, also ohne gewählten Kandidaten; jede
-/// andere Entscheidung ohne Wahl endet untätig und beginnt keinen Task.
-pub fn is_forced_leave(decision: &Decision) -> bool {
-    decision.chosen.is_none() && begins_task(&decision.outcome)
-}
-
-/// Gehört `task` zu einer erzwungenen Entscheidung ([`is_forced_leave`])?
-/// `shop.leave` hat nur einen `GoTo`-Schritt, der Balken trägt daher die
+/// Task, den die Simulation in dieser Entscheidung ohne Bewertung begonnen hat, also ohne
+/// gewählten Kandidaten: `shop.leave` (Issue #51, Entwurf 7.3) oder ein Gang in der Freizeit
+/// (`pastime.*`, Notiz 0067). Beide haben nur `GoTo`-Schritte, der Balken trägt daher die
 /// Task-ID und kein Objekt.
-fn is_leave_task(task: &TaskBar) -> bool {
-    task.interaction == SHOP_LEAVE_TASK && task.object.is_none()
+pub fn forced_task(decision: &Decision) -> Option<&str> {
+    let forced = decision.forced.as_deref();
+    forced.filter(|_| begins_task(&decision.outcome))
 }
 
 /// Findet die Entscheidung in `decisions`, die `task` gestartet hat.
 ///
 /// Bevorzugt die exakte Übereinstimmung am Starttick des Tasks (`at == start`,
-/// gleiche Task-ID, beim Ladenschluss die erzwungene
-/// Entscheidung zu `shop.leave`); fällt sonst auf die letzte passende
+/// gleiche Task-ID, auch ohne Bewertung); fällt sonst auf die letzte passende
 /// Entscheidung bis einschließlich `task.start` zurück. Das erste Objekt taugt
 /// nicht zum Vergleich: `FirstOf` und `WeightedOf` legen sich erst unterwegs
 /// fest.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
     let matches_target = |d: &Decision| match d.chosen_candidate() {
         Some(c) => c.task_id == task.task_id,
-        None => is_forced_leave(d) && is_leave_task(task),
+        None => forced_task(d) == Some(&*task.task_id),
     };
     let is_started = |d: &Decision| begins_task(&d.outcome);
     if let Some(i) = decisions
@@ -303,15 +297,11 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
     if !begins_task(&decision.outcome) {
         return None;
     }
-    if is_forced_leave(decision) {
-        return tasks
-            .iter()
-            .rposition(|t| t.start == decision.at && is_leave_task(t));
-    }
-    let chosen = decision.chosen_candidate()?;
+    let chosen = decision.chosen_candidate().map(|c| &*c.task_id);
+    let task_id = chosen.or_else(|| forced_task(decision))?;
     tasks
         .iter()
-        .rposition(|t| t.start == decision.at && t.task_id == chosen.task_id)
+        .rposition(|t| t.start == decision.at && t.task_id == task_id)
 }
 
 fn format_duration(ticks: u64) -> String {
@@ -611,14 +601,28 @@ pub fn trigger_name(trigger: DecisionTrigger) -> &'static str {
 /// Text der erzwungenen Entscheidung beim Ladenschluss (Entwurf 7.3).
 pub const LEAVE_TEXT: &str = "Laden schließt: verlassen";
 
+/// Text eines Gangs in der Freizeit (Notiz 0067).
+fn pastime_text(task: &str) -> &'static str {
+    match task {
+        PASTIME_WALK_TASK => "Freizeit: spazieren",
+        PASTIME_SHOP_TASK => "Freizeit: in den Laden",
+        _ => "Freizeit: nach Hause",
+    }
+}
+
 /// Kurztext des Ergebnisses einer Entscheidung.
 pub fn outcome_text(decision: &Decision) -> String {
-    if is_forced_leave(decision) {
+    if let Some(task) = forced_task(decision) {
+        let (text, there) = if task == SHOP_LEAVE_TASK {
+            (LEAVE_TEXT, "draußen")
+        } else {
+            (pastime_text(task), "dort")
+        };
         return match decision.outcome {
             DecisionOutcome::Travelling { arrival } => {
-                format!("{LEAVE_TEXT}, draußen {}", clock(arrival))
+                format!("{text}, {there} {}", clock(arrival))
             }
-            _ => LEAVE_TEXT.to_owned(),
+            _ => text.to_owned(),
         };
     }
     let chosen = decision

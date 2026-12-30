@@ -1096,8 +1096,21 @@ fn shopping_survives() {
 
     // Ohne Personal bleibt er in der Schlange, bis er untätig ist.
     let mut waiting = reload(&sim, &registry);
-    for key in ["kiosk_counter_1", "kiosk_counter_2"] {
-        let entity = waiting.world().resource::<ObjectIndex>().0[&object_id("mini", key)];
+    let counters = ["kiosk_counter_1", "kiosk_counter_2"].map(|key| object_id("mini", key));
+    // Wer dort gerade bezahlt, gäbe den belegten Platz mit seinem Ende wieder frei.
+    let busy = |sim: &SimWorld| {
+        counters.iter().any(|c| {
+            let state = sim.world().resource::<ObjectIndex>().0[c];
+            let state = sim.world().get::<ObjectState>(state).unwrap();
+            state.occupied_slots.contains_key("customer")
+        })
+    };
+    while busy(&waiting) {
+        assert!(waiting.now() < end, "die Kasse wird nie frei");
+        waiting.step();
+    }
+    for key in counters {
+        let entity = waiting.world().resource::<ObjectIndex>().0[&key];
         let world = waiting.world_mut();
         let mut state = world.get_mut::<ObjectState>(entity).unwrap();
         state.occupied_slots.insert("customer".into(), AgentId(7));

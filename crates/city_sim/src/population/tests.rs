@@ -1196,7 +1196,8 @@ fn housed_residents_never_use_the_shelter() {
                 // Ohne Objekt nutzt niemand die Notunterkunft: `shop.leave`
                 // (Issue #51) ist nur ein Weg zum Ausgang des Ladens,
                 // `pantry.put_away` beginnt mit dem Weg nach Hause, die
-                // Aufgaben rund ums Getränk mit dem Weg zum Kiosk (Issue #79).
+                // Aufgaben rund ums Getränk mit dem Weg zum Kiosk (Issue #79), und
+                // Freizeit besteht nur aus Wegen (Issue #246).
                 let Some(object) = ev.object_id else {
                     let walks = [
                         city_content::SHOP_LEAVE_TASK,
@@ -1204,6 +1205,9 @@ fn housed_residents_never_use_the_shelter() {
                         "kiosk.buy_drink",
                         "kiosk.finish_drink",
                         "deposit.return_own",
+                        city_content::PASTIME_HOME_TASK,
+                        city_content::PASTIME_SHOP_TASK,
+                        city_content::PASTIME_WALK_TASK,
                     ];
                     assert!(walks.contains(&ev.task_id.as_str()), "{ev:?}");
                     continue;
@@ -1337,7 +1341,7 @@ fn staff_with_own_goods_gets_no_customer_slot_in_closed_shop() {
     // Dienstag; Kiosk 08:00–18:00, Bäckerei 07:00–13:00.
     for (role, shop, hour, minute, open) in [
         ("shopkeeper", "kiosk_shop", 7, 14, false),
-        ("shopkeeper", "kiosk_shop", 9, 0, true),
+        ("shopkeeper", "kiosk_shop", 9, 30, true),
         ("shopkeeper", "kiosk_shop", 18, 5, false),
         ("baker", "bakery_shop", 6, 30, false),
         ("baker", "bakery_shop", 9, 0, true),
