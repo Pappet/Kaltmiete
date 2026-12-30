@@ -154,7 +154,8 @@ fn nur_der_spieler_weicht_ab() {
     // Sein Agent mit der ersten Weckzeit, sein Haushalt mit Kasse, Vertrag und Kaution,
     // sein Rückblick, ein Posten Vorrat (gezählt als Startbestand), und seine Wohnung kann jetzt
     // melden. Dazu die Jobs von heute am Schwarzen Brett mit einem Posten Kisten (gezählt als
-    // Lieferung). Der Vergleich hält die zwei neuen Zähler für einen geänderten.
+    // Lieferung). Der Vergleich hält die zwei neuen Zähler für einen geänderten. Und abends
+    // brennt zu Hause Licht (Notiz 0068).
     let ledger = "ledger: Ledger {/accounts: {";
     let items = "items: SavedItems {";
     let created = "counters: GoodsCounters {/created: {/(";
@@ -172,6 +173,8 @@ fn nur_der_spieler_weicht_ab() {
         "+gigs: GigBoard {/day: Some(",
         "-gigs: GigBoard {/crates: None,",
         "+gigs: GigBoard {/crates: Some(",
+        "-hand_lamps: HandLamps(/{},",
+        "+hand_lamps: HandLamps(/{",
         &format!("-{items}/last_id: ,"),
         &format!("+{items}/last_id: ,"),
         &format!("+{items}/{created}"),
