@@ -31,7 +31,7 @@ use crate::light::LightMap;
 pub const TILE_METERS: f32 = 2.0;
 
 /// Shader-Pfad für [`LitTextureExt`], über `embedded_asset!` eingebettet.
-const SHADER_PATH: &str = "embedded://city_view/textures_lit.wgsl";
+const SHADER_PATH: &str = "embedded://city_view/textures_lit.wesl";
 
 /// Erweiterung für [`StandardMaterial`], die das Raumlicht mit der Texturfarbe verrechnet.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -51,7 +51,7 @@ pub struct TexturePlugin;
 
 impl Plugin for TexturePlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "textures_lit.wgsl");
+        embedded_asset!(app, "textures_lit.wesl");
         app.add_plugins(MaterialPlugin::<LitTextureMaterial>::default());
     }
 }
