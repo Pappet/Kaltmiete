@@ -123,4 +123,6 @@ Nr. von → nach                                   Di 06:30 Di 07:30 Di 10:30 Di
  65 shelter_dorm → community_hall                frei     frei     frei     frei     frei     frei
  66 shelter_dorm → shelter_bath                  frei     frei     frei     frei     frei     frei
  66 shelter_bath → shelter_dorm                  frei     frei     frei     frei     frei     frei
-22 von 120 Richtungen je gesperrt
+ 83 community_hall → community_washroom          frei     frei     frei     frei     frei     frei
+ 83 community_washroom → community_hall          frei     frei     frei     frei     frei     frei
+22 von 122 Richtungen je gesperrt

@@ -1338,7 +1338,6 @@ DistrictDef(
         PortalDef(a: "community_hall", b: "sidewalk_e", kind: Door(lockable: true), position: Some((29.0, 13.0))),
         PortalDef(a: "community_hall", b: "food_bank", kind: Door(lockable: true), position: Some((34.0, 16.5))),
         PortalDef(a: "community_hall", b: "shelter_dorm", kind: Door(lockable: false), position: Some((29.0, 20.0))),
-        PortalDef(a: "community_hall", b: "community_washroom", kind: Door(lockable: false), position: Some((24.0, 16.5))),
         PortalDef(a: "shelter_dorm", b: "shelter_bath", kind: Door(lockable: false), position: Some((34.0, 23.0))),
         PortalDef(a: "sidewalk_a", b: "sidewalk_b", kind: Sidewalk, position: Some((22.0, 1.5))),
         PortalDef(a: "sidewalk_b", b: "sidewalk_c", kind: Sidewalk, position: Some((44.0, 1.5))),
@@ -1356,5 +1355,7 @@ DistrictDef(
         PortalDef(a: "tram_stop", b: "outside_work", kind: Tram(minutes: 15), position: None),
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
         PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
+        // Am Ende, damit die Nummern der anderen Portale bleiben (Issue #246).
+        PortalDef(a: "community_hall", b: "community_washroom", kind: Door(lockable: false), position: Some((24.0, 16.5))),
     ],
 )

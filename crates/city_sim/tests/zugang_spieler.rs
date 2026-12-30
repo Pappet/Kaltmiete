@@ -133,7 +133,7 @@ fn zugang_je_portal() {
         table.truncate(table.trim_end().len());
         table.push('\n');
     }
-    assert_eq!((doors, others), (2 * 60, 2 * 23));
+    assert_eq!((doors, others), (2 * 61, 2 * 23));
     writeln!(table, "{shut} von {doors} Richtungen je gesperrt").unwrap();
 
     // Hängt nicht am Snapshot, damit ihn niemand versehentlich übernimmt.
