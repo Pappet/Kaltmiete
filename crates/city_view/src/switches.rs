@@ -21,7 +21,8 @@ const PAD: f32 = 0.06;
 /// Rand zwischen Platte und Wippe (Meter), und wie weit die Wippe vor der Platte steht.
 const RIM: f32 = 0.014;
 const RAISED: f32 = 0.004;
-const PLATE: Color = Color::srgb(0.90, 0.90, 0.87);
+/// Dunkler Rand, damit man den Schalter auf der hellen Wand findet.
+const PLATE: Color = Color::srgb(0.24, 0.24, 0.26);
 const ROCKER: Color = Color::srgb(0.98, 0.98, 0.96);
 
 /// Alle Schalter, nach Ort.
