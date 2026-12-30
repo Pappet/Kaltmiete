@@ -212,7 +212,7 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - Der Kiosk führt Wasser, Limonade, Bier und leere Kästen. Sie liegen im
   Getränkekühlschrank (`drink_cooler`), in `mini` mit fester Pose an der
   Nordwand. `goods.take_water`, `_lemonade`, `_beer` und `_beer_crate` gelten
-  nur für Bewohner (Frage 18).
+  nur für Bewohner (Frage 18), die drei Getränke seit Notiz 0067 auch für den Spieler.
 - **Verkauf:** Zu jeder vollen Stunde mit offenem Kundenfenster kauft
   Laufkundschaft eine feste Stückzahl je Ware, höchstens den Bestand
   (`walk_in_drinks` in `balance.ron`). Preise (`WalkInDrinks`) und Pfand
@@ -429,6 +429,8 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     *Nachtrag (2026-12-27):* Im Autopilot kauft er Getränke wie ein Bewohner. Was davon beim
     Ausschalten übrig ist, trinkt er von Hand zu Hause aus (`drink.finish`, Notiz 0058). Selbst
     kaufen kann er weiter nicht.
+    *Nachtrag (2026-12-30):* Seit Notiz 0067 kauft er sie auch von Hand und trinkt sie am Stehtisch
+    oder zu Hause.
 19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 2 Bier, 2 Limonaden
     und 1 Wasser, am Tag also 50 Flaschen. 93 % davon werden im Viertel getrunken.
     Weniger Verkäufe mit höherem Anteil streuen weniger als 70 mit drei Vierteln;
