@@ -2351,7 +2351,8 @@ fn close_due_windows(world: &mut World, now: SimTime) -> bool {
 
 /// Gibt es in der Einheit noch Kundschaft zu bedienen: jemand in einer
 /// Schlange an einem ihrer Orte oder Nicht-Personal in einem Joint an einem
-/// ihrer Objekte (`checkout.pay` läuft noch)?
+/// ihrer Objekte (`checkout.pay` läuft noch)? Wen der Spieler bedient, der hält das
+/// Personal nicht auf: Das kann beliebig lange dauern (Notiz 0066).
 fn anyone_to_serve(world: &World, spec: &BusinessSpec) -> bool {
     let queues = world.resource::<crate::queues::Queues>();
     if spec.places.iter().any(|&p| queues.nonempty_at(p)) {
@@ -2368,8 +2369,21 @@ fn anyone_to_serve(world: &World, spec: &BusinessSpec) -> bool {
                 index
                     .get(&m.agent)
                     .is_some_and(|&e| !agent_is_staff_at(world, e, place))
+                    && !crate::player::till::attends(world, m.agent)
             })
         })
+}
+
+/// Hat der Betrieb in `place` gerade geöffnet?
+pub(crate) fn open_at(world: &World, place: PlaceId, now: SimTime) -> bool {
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    let state = directory
+        .business_by_place
+        .get(&place)
+        .and_then(|account| world.resource::<Businesses>().by_account.get(account));
+    state
+        .and_then(|s| s.days.get(&now.day()))
+        .is_some_and(|day| day.is_open(now))
 }
 
 /// Schritt 7: Fenster in Phase `Closing` werden `Done`, sobald in der

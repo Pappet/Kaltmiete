@@ -1,9 +1,6 @@
 use super::*;
 use proptest::prelude::*;
 
-const LONGEST: u64 = 180;
-const LIMIT: u64 = 270;
-
 fn line(cents: i64) -> Line {
     Line {
         name: "Ware".into(),
@@ -78,20 +75,12 @@ fn ablauf() {
     assert_eq!(sale, done);
 }
 
-/// Die Stufen der Qualität. Wer nur wartet, bekommt die schlechteste; schlechter wird
-/// keiner.
+/// Die Stufen der Qualität.
 #[test]
 fn bepunktung() {
-    let q = |cents: i64, elapsed: u64| quality(Money(cents), elapsed, LONGEST);
-    assert_eq!(q(0, 0), 1_000);
-    assert_eq!(q(0, LONGEST), 1_000);
-    assert_eq!(
-        [q(1, 0), q(-100, 0), q(101, 0), q(-900, 0)],
-        [800, 800, 600, 600]
-    );
-    assert_eq!(q(0, 225), 750);
-    assert_eq!(q(100, 225), 550);
-    assert_eq!([q(0, LIMIT), q(0, 9_999), q(500, LIMIT)], [500; 3]);
+    let q = |cents: i64| quality(Money(cents));
+    assert_eq!(q(0), 1_000);
+    assert_eq!([q(1), q(-100), q(101), q(-900)], [800, 800, 600, 600]);
 }
 
 /// So viele Tastendrücke braucht ein Kunde (Frage 8 in Issue #169), gezählt über alle
@@ -153,24 +142,18 @@ proptest! {
         let mut sale = Sale::new(prices.into_iter().map(line).collect(), seed);
         serve(&mut sale);
         prop_assert_eq!(sale.error(), Money::ZERO);
-        prop_assert_eq!(quality(sale.error(), 100, LONGEST), 1_000);
+        prop_assert_eq!(quality(sale.error()), 1_000);
     }
 
-    /// Qualität liegt zwischen halb und ganz und fällt mit Zeit und Fehler, unabhängig
-    /// davon, ob zu viel oder zu wenig herauskam.
+    /// Qualität liegt zwischen halb und ganz und fällt mit dem Fehler, unabhängig davon, ob
+    /// zu viel oder zu wenig herauskam.
     #[test]
-    fn qualitaet(error in -10_000_i64..10_000, t in 0_u64..1_000, more in 0_u64..500, longest in 1_u64..2_000) {
-        let q = quality(Money(error), t, longest);
+    fn qualitaet(error in 0_i64..10_000, more in 0_i64..500) {
+        let q = quality(Money(error));
         prop_assert!((500..=1_000).contains(&q));
-        prop_assert_eq!(q, quality(Money(-error), t, longest));
-        prop_assert!(quality(Money(error), t + more, longest) <= q);
-        prop_assert!(q <= quality(Money::ZERO, t, longest));
-        if t <= longest {
-            prop_assert_eq!(quality(Money::ZERO, t, longest), 1_000);
-        }
-        if t >= limit_ticks(longest) && longest > 1 {
-            prop_assert_eq!(q, 500);
-        }
+        prop_assert_eq!(q, quality(Money(-error)));
+        prop_assert!(quality(Money(error + more)) <= q);
+        prop_assert!(error == 0 || q < quality(Money::ZERO));
     }
 
     /// Beliebiges Tippen bricht nichts: nie negativ, und fertig wird man genau einmal.

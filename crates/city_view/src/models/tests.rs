@@ -462,8 +462,8 @@ fn modell_oder_kasten() {
     let kept: std::collections::BTreeSet<&str> =
         boxes.boxes.iter().map(|b| b.object_type.as_str()).collect();
     let want = ["bed", "sofa", "staff_table", "standing_table", "tv"];
-    // Die drei für Gelegenheitsjobs haben nie ein Modell.
-    let bare = ["delivery_pallet", "notice_board", "storage_rack"];
+    // Die Palette hat nie ein Modell.
+    let bare = ["delivery_pallet"];
     assert_eq!(kept, want.into_iter().chain(bare).collect());
     // Kollider und Fadenkreuz lesen die Posen, die bleiben alle.
     assert_eq!(boxes.placements, furn.placements);
@@ -472,6 +472,44 @@ fn modell_oder_kasten() {
         .map(|b| b.shape.indices.len() / 36)
         .sum();
     assert_eq!(drawn + boxes.boxes.len(), furn.boxes.len());
+}
+
+/// Das Brett hängt mit der Rückseite an der Wand, die Oberkante auf der Höhe der
+/// Grundfläche. Die Kiste ist so klein, wie [`gig_crates`] sie stapelt, und eine mit anderen
+/// Maßen fällt auf.
+#[test]
+fn brett_haengt_und_kiste_passt() {
+    let registry = registry();
+    let board = block([-0.6, 0.0, -0.02], [0.6, 0.9, 0.016], 0);
+    let (set, report) = ModelSet::read(&registry, |model| {
+        Ok(Some(match model {
+            "props/furniture/notice_board.glb" => glb(std::slice::from_ref(&board)),
+            model => hull_of(&registry, model),
+        }))
+    });
+    assert_eq!(report, Report::default());
+    let [min, max] = set.by_type["notice_board"].hull();
+    let f = registry.objects["notice_board"].footprint.unwrap();
+    assert!((max.y - f.height).abs() < 1e-5 && (max.y - min.y - 0.9).abs() < 1e-5);
+    assert!((min.z + f.depth / 2.0).abs() < 1e-5, "{min}");
+
+    let read = |size: Vec3| {
+        let (x, z) = (size.x / 2.0, size.z / 2.0);
+        let file = glb(&[block([-x, 0.0, -z], [x, size.y, z], 0)]);
+        let (mut set, mut report) = (ModelSet::default(), Report::default());
+        set.read_carton(|_| Ok(Some(file.clone())), &mut report);
+        (set, report)
+    };
+    let (set, report) = read(gig_crates::CARTON);
+    assert_eq!(report, Report::default());
+    let [min, max] = set.carton().unwrap().hull();
+    let want = gig_crates::CARTON * gig_crates::SCALE;
+    assert!((max - min).abs_diff_eq(want, 1e-5) && min.y == 0.0);
+    assert_eq!(read(gig_crates::CARTON * 1.2).1.misfits.len(), 1);
+    let (mut none, mut report) = (ModelSet::default(), Report::default());
+    none.read_carton(|_| Ok(None), &mut report);
+    assert!(none.carton().is_none());
+    assert_eq!(report.missing, [CARTON]);
 }
 
 fn has_model(registry: &Registry, p: &Placement) -> bool {
@@ -792,13 +830,10 @@ fn ansicht_zeigt_modell_oder_kasten() {
     let furn = &world.resource::<Furniture>().0;
     let of = |kind: &str| furn.boxes.iter().filter(|b| b.object_type == kind).count();
     let (sofas, beds) = (of("sofa"), of("bed"));
-    // Brett, Palette und Regal haben kein Modell.
-    let bare: usize = ["notice_board", "delivery_pallet", "storage_rack"]
-        .map(of)
-        .iter()
-        .sum();
+    // Die Palette hat kein Modell.
+    let bare = of("delivery_pallet");
     let models = furn.boxes.len() - sofas - bare + beds;
-    assert!(sofas > 0 && beds > 0 && bare == 3);
+    assert!(sofas > 0 && beds > 0 && bare == 1);
     let boxes = sofas + bare;
     assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (boxes, boxes));
     assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));

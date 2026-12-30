@@ -409,15 +409,21 @@ impl Occluders {
     }
 }
 
-/// Schnitt einer Strecke mit einer achsparallelen Box (Slab-Verfahren).
+/// Schnitt einer Strecke mit einer achsparallelen Box.
 pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
+    segment_enters_box(a, b, min, max).is_some()
+}
+
+/// Wo eine Strecke in eine achsparallele Box eintritt, als Anteil ihrer Länge
+/// (Slab-Verfahren).
+pub fn segment_enters_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     let d = b - a;
     let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
     for axis in 0..3 {
         let (o, v, lo, hi) = (a[axis], d[axis], min[axis], max[axis]);
         if v.abs() < 1e-9 {
             if o < lo || o > hi {
-                return false;
+                return None;
             }
             continue;
         }
@@ -428,10 +434,10 @@ pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
         t0 = t0.max(ta);
         t1 = t1.min(tb);
         if t0 > t1 {
-            return false;
+            return None;
         }
     }
-    true
+    Some(t0)
 }
 
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor

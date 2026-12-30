@@ -1323,6 +1323,7 @@ pub(crate) fn start_interaction_in_world(
 
     let duration_ticks = match override_duration_ticks {
         Some(ticks) => ticks,
+        None if crate::player::gig::is_instant(world, agent_entity, &prep.interaction) => 1,
         None => {
             let mut rng = world
                 .get_mut::<AgentRng>(agent_entity)

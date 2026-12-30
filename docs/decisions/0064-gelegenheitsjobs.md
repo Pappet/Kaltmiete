@@ -7,6 +7,9 @@
 - **Bezug:** 0019 (Geld), 0026 (Lieferung), 0035 (Möbel), 0046 (Tragen), 0051 (Speicherstand),
   0057 (Postfach), 0062 (Tagesrückblick), 0063 (Feste Stelle)
 
+> **Ergänzt durch Notiz 0066 (2026-12-30):** Kisten nimmt der Spieler von Hand sofort auf und stellt sie sofort
+> ab. Brett, Regal und Kisten haben Modelle, nur die Palette ist noch ein Kasten.
+
 ## Kontext
 
 Wer keine Stelle hat, soll jeden Tag etwas verdienen können („Keine Sackgassen“). Zwei Jobs reichen

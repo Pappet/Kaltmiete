@@ -456,14 +456,14 @@ ObjectsFile(
             interactions: ["area.collect_deposit"],
             price: 0,
         ),
-        // Schwarzes Brett und Kistenjob (Issue #170, Notiz 0064). Ohne Modell: Die Ansicht
-        // zeichnet den Quader der Grundfläche. Der Tag `gig` heißt: nur für den Spieler,
-        // ohne ihn zählt das Objekt nicht zum Zustand.
+        // Schwarzes Brett und Kistenjob (Issue #170, Notizen 0064 und 0066). Der Tag `gig`
+        // heißt: nur für den Spieler, ohne ihn zählt das Objekt nicht zum Zustand.
+        // `wall_mounted` hängt das Modell mit der Oberkante auf die Höhe der Grundfläche.
         ObjectType(
             id: "notice_board",
             name: "Schwarzes Brett",
-            model: "",
-            tags: ["gig", "gig_board"],
+            model: "props/furniture/notice_board.glb",
+            tags: ["gig", "gig_board", "wall_mounted"],
             state: {},
             wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
             slots: [
@@ -471,9 +471,10 @@ ObjectsFile(
             ],
             interactions: ["gig.take_crates", "gig.take_repair", "gig.give_back"],
             price: 0,
-            footprint: Some(Footprint(width: 1.4, depth: 0.14, height: 1.9)),
+            footprint: Some(Footprint(width: 1.2, depth: 0.14, height: 1.9)),
         ),
-        // Hier stehen die Kisten, solange der Kistenjob aushängt.
+        // Hier stehen die Kisten, solange der Kistenjob aushängt. Ohne Modell, die Ansicht
+        // zeichnet den Quader der Grundfläche.
         ObjectType(
             id: "delivery_pallet",
             name: "Palette",
@@ -493,7 +494,7 @@ ObjectsFile(
         ObjectType(
             id: "storage_rack",
             name: "Lagerregal",
-            model: "",
+            model: "props/tools/shelving_rack.glb",
             tags: ["gig", "gig_rack"],
             state: {},
             wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
@@ -502,7 +503,7 @@ ObjectsFile(
             ],
             interactions: ["gig.drop_crate"],
             price: 0,
-            footprint: Some(Footprint(width: 1.6, depth: 0.5, height: 1.8)),
+            footprint: Some(Footprint(width: 1.01, depth: 0.46, height: 1.81)),
             container: Some((volume: 120, accepts: ["gig_crate"])),
         ),
     ],

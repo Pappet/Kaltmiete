@@ -1846,6 +1846,25 @@ fn patience_end(world: &World, entity: Entity, task: &CurrentTask) -> SimTime {
     }
 }
 
+/// Gibt dem Agenten `ticks` mehr Zeit: Höchstdauer seines Tasks und, in einer Schlange, seine
+/// Geduld. So kostet es niemanden etwas, auf den Spieler an der Kasse zu warten (Notiz 0066).
+/// Die alte Weckung kommt dann zu früh, und die Schlange weckt ihn neu ([`advance_queued`]).
+pub(crate) fn grant_time(world: &mut World, id: AgentId, ticks: u64) {
+    let Some(&entity) = world.resource::<AgentIndex>().0.get(&id) else {
+        return;
+    };
+    let Some(mut task) = world.get_mut::<CurrentTask>(entity) else {
+        return;
+    };
+    task.deadline = task.deadline.map(|d| d + ticks);
+    if let TaskPhase::Queued { until, .. } = &mut task.phase {
+        *until = *until + ticks;
+        let until = *until;
+        task.expected_end = until;
+        world.resource_mut::<Queues>().set_patience(id, until);
+    }
+}
+
 /// Wer in einer Schlange steht, wartet ab jetzt neu: Der Autopilot hat ein- oder
 /// ausgeschaltet, damit gilt die andere Regel aus [`patience_end`]. Phase, erwartetes
 /// Ende, Eintrag in der Schlange und Weckung bleiben gleich.

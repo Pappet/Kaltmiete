@@ -1705,7 +1705,7 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 21] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 22] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
@@ -1725,6 +1725,7 @@ mod tests {
         ("sofa", [-0.92, 0.92, -0.42, 0.4, 0.8]),
         ("staff_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
         ("standing_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
+        ("storage_rack", [-0.504, 0.504, -0.229, 0.229, 1.808]),
         ("stove", [-0.3, 0.3, -0.3, 0.3557, 0.9095]),
         ("toilet", [-0.2, 0.2, -0.28, 0.3001, 0.836]),
         ("tram_stop", [-1.675, 1.675, -0.815, 0.815, 2.485]),
@@ -1738,8 +1739,13 @@ mod tests {
     #[test]
     fn footprints_match_the_model_hulls() {
         let registry = Registry::load_dir(content_dir()).unwrap();
+        // Was an der Wand hängt, ist flacher als seine Grundfläche und beginnt über dem
+        // Boden (Notiz 0066); das prüft die Ansicht.
+        let on_wall = |o: &ObjectType| o.tags.iter().any(|t| t == "wall_mounted");
         let with_model = registry.objects.values().filter(|o| !o.model.is_empty());
-        assert_eq!(with_model.count(), MODEL_HULLS.len());
+        let hanging: Vec<_> = with_model.clone().filter(|o| on_wall(o)).collect();
+        assert!(hanging.iter().all(|o| o.id == "notice_board"));
+        assert_eq!(with_model.count(), MODEL_HULLS.len() + hanging.len());
         for (id, [x0, x1, z0, z1, h]) in MODEL_HULLS {
             let f = registry.objects[id].footprint.unwrap();
             let edges = |offset: f32, side: f32| {

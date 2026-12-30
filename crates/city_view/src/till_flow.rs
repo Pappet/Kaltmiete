@@ -5,7 +5,6 @@
 //! Falsches Wechselgeld bewegt kein Geld.
 
 use city_core::Money;
-use city_sim::player::{TIMEOUT_QUALITY, limit_ticks};
 
 /// Münzen und Scheine in Cent, vom kleinsten an.
 pub const PIECES: [i64; 12] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000];
@@ -17,10 +16,7 @@ pub const MOST_CHANGE: usize = 3;
 /// Auf diese Beträge (Cent) rundet, wer nicht passend zahlt.
 const ROUND_TO: [i64; 6] = [50, 100, 500, 1_000, 2_000, 5_000];
 
-/// Schlechteste Qualität in Promille. Wer die Zeit verstreichen lässt, bekommt dieselbe:
-/// Selbst abzuschließen ist nie schlechter.
-const WORST: u16 = TIMEOUT_QUALITY;
-/// Abzug für falsches Wechselgeld, bis [`SMALL_ERROR`] und darüber.
+/// Abzug in Promille für falsches Wechselgeld, bis [`SMALL_ERROR`] und darüber.
 const WRONG_CHANGE: [u16; 2] = [200, 400];
 const SMALL_ERROR: Money = Money(100);
 
@@ -156,18 +152,15 @@ fn given(total: Money, seed: u64) -> Money {
     all[((z ^ (z >> 31)) % all.len() as u64) as usize]
 }
 
-/// Qualität in Promille. `error` ist [`Sale::error`], `elapsed` die Ticks seit dem Beginn,
-/// `longest` die Höchstdauer des Vertrags. Zeit darüber kostet linear bis zur Hälfte.
-pub fn quality(error: Money, elapsed: u64, longest: u64) -> u16 {
+/// Qualität in Promille. `error` ist [`Sale::error`]. Wie lange er braucht, zählt nicht
+/// (Notiz 0066).
+pub fn quality(error: Money) -> u16 {
     let wrong = match error.cents().abs() {
         0 => 0,
         e if e <= SMALL_ERROR.cents() => WRONG_CHANGE[0],
         _ => WRONG_CHANGE[1],
     };
-    let spare = limit_ticks(longest).saturating_sub(longest).max(1);
-    let over = elapsed.saturating_sub(longest).min(spare);
-    let late = (u64::from(1_000 - WORST) * over).div_ceil(spare) as u16;
-    1_000_u16.saturating_sub(wrong + late).max(WORST)
+    1_000 - wrong
 }
 
 #[cfg(test)]

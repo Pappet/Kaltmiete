@@ -365,11 +365,6 @@ fn abbruch_in_jedem_schritt() {
     h.sim.step();
     assert_eq!((h.board().taken, h.crates()), (None, [6, 0, 0]));
     h.take_crates();
-    // Beim Nehmen: Die Kiste steht noch da.
-    h.begin("sidewalk_d", PALLET, "gig.pick_crate");
-    h.send(Intent::AbortInteraction);
-    h.sim.step();
-    assert_eq!(h.crates(), [6, 0, 0]);
     // Unterwegs, ohne etwas zu tun: zurück auf die Palette.
     h.act("sidewalk_d", PALLET, "gig.pick_crate");
     assert_eq!(h.crates(), [5, 1, 0]);
@@ -381,14 +376,8 @@ fn abbruch_in_jedem_schritt() {
     h.sim.step();
     assert_eq!(h.crates(), [6, 0, 0]);
     assert_eq!(h.kinds(), [PlayerEventKind::GigCrateBack]);
-    // Beim Abstellen: Er hat sie noch in der Hand.
-    h.act("sidewalk_d", PALLET, "gig.pick_crate");
-    h.begin("kiosk_storage", RACK, "gig.drop_crate");
-    h.send(Intent::AbortInteraction);
-    h.sim.step();
-    assert_eq!(h.crates(), [5, 1, 0]);
     // Zurück ans Brett, mit der Kiste in der Hand und einer im Regal.
-    h.act("kiosk_storage", RACK, "gig.drop_crate");
+    h.carry_one();
     h.act("sidewalk_d", PALLET, "gig.pick_crate");
     h.act("community_hall", BOARD, "gig.give_back");
     assert_eq!((h.board().taken, h.crates()), (None, [5, 0, 1]));
@@ -400,6 +389,38 @@ fn abbruch_in_jedem_schritt() {
     }
     assert_eq!(h.balance(), before + WAGE);
     h.assert_conserved();
+}
+
+/// Von Hand ist eine Kiste im nächsten Tick gegriffen und gestellt, und das Angebot nennt keine
+/// Dauer (Notiz 0066). Der Autopilot braucht so lange, wie im Content steht.
+#[test]
+fn kisten_von_hand_sofort() {
+    let mut h = helper(at(DAY, 9, 0));
+    h.take_crates();
+    let steps = [
+        ("sidewalk_d", PALLET, "gig.pick_crate", [5, 1, 0]),
+        ("kiosk_storage", RACK, "gig.drop_crate", [5, 0, 1]),
+    ];
+    for (room, object, step, crates) in steps {
+        h.begin(room, object, step);
+        h.sim.step();
+        assert!(!h.busy(), "{step}");
+        assert_eq!(h.crates(), crates);
+    }
+    stand_in(&mut h.sim, "sidewalk_d");
+    h.sim.step();
+    assert_eq!(h.options(PALLET)[0].ticks, (0, 0));
+
+    h.send(Intent::SetAutopilot(true));
+    let mut longest = 0;
+    while h.crates() != [4, 0, 2] {
+        h.sim.step();
+        let active = h.sim.world().get::<ActiveInteraction>(h.entity);
+        let step = active.filter(|a| a.interaction_id == "gig.pick_crate");
+        longest = longest.max(step.map_or(0, |a| a.ends_at - a.started_at));
+        assert!(h.sim.now() < at(DAY, 19, 0), "er trägt keine");
+    }
+    assert!(longest >= 2 * SimTime::TICKS_PER_MINUTE, "{longest}");
 }
 
 /// Eine Kiste geht nirgendwo anders hin, auch nicht auf den Boden oder zum Essen.
@@ -448,10 +469,12 @@ fn frist_mitten_im_schritt() {
     let mut h = helper(at(DAY, 18, 0));
     let before = h.balance();
     h.take_crates();
-    h.act("sidewalk_d", PALLET, "gig.pick_crate");
+    // Nach Ladenschluss geht es noch. Kisten sind von Hand sofort abgestellt, eine Frist
+    // mitten im Schritt trifft ihn nur am Brett.
     h.until(at(DAY, 19, 59));
-    // Nach Ladenschluss geht es noch.
-    h.begin("kiosk_storage", RACK, "gig.drop_crate");
+    h.carry_one();
+    h.act("sidewalk_d", PALLET, "gig.pick_crate");
+    h.begin("community_hall", BOARD, "gig.give_back");
     h.kinds();
     h.until(at(DAY, 20, 0) + 1);
     assert!(!h.busy());
