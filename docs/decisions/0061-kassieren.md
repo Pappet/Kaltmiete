@@ -108,7 +108,7 @@ beginnt er bei ihm von vorn, die Zeit läuft weiter.
 
 ## Folgen
 
-- Vorlage `scenarios/start/kasse_uebernehmen.ron`: Samstag, Tag 13, 07:58, hinter Theke 1 im
+- Vorlage `scenarios/start/kasse_uebernehmen.ron`: Samstag, Tag 6 (bis Notiz 0067 Tag 13), 07:58, hinter Theke 1 im
   Kiosk, der um 08:00 öffnet. Die Kundschaft wartet zu Beginn noch nicht, der erste Kunde bezahlt
   gegen 08:03.
 - `PlayerOption` sagt mit `serves`, dass er kassiert statt zu bezahlen. Das Angebot heißt dann

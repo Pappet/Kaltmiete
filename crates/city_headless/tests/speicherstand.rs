@@ -40,6 +40,9 @@ struct Case {
     scenario: ScenarioDef,
     nav: NavMode,
     checksum: u64,
+    /// Untätige gehen in ihrer Freizeit weg (Notiz 0067). Ohne sie steht zum Ladenschluss
+    /// öfter noch Kundschaft herum.
+    leisure: bool,
 }
 
 impl Case {
@@ -54,7 +57,16 @@ impl Case {
             scenario,
             nav,
             checksum: content_checksum(root().join("content")).unwrap(),
+            leisure: true,
         }
+    }
+
+    fn registry(&self) -> Registry {
+        let mut registry = registry();
+        if !self.leisure {
+            registry.balance.pastime = Default::default();
+        }
+        registry
     }
 
     fn file(name: &str) -> Self {
@@ -63,7 +75,7 @@ impl Case {
     }
 
     fn start(&self) -> SimWorld {
-        let mut registry = registry();
+        let mut registry = self.registry();
         self.scenario.apply(&mut registry).unwrap();
         let config = RunConfig {
             nav: self.nav,
@@ -90,7 +102,7 @@ impl Case {
             same_hash,
             scenario,
             ..
-        } = load(header, game, &mut registry(), self.checksum).unwrap();
+        } = load(header, game, &mut self.registry(), self.checksum).unwrap();
         assert_eq!(report, LoadReport::default());
         assert_eq!(scenario.expectations, self.scenario.expectations);
         assert!(
@@ -438,7 +450,10 @@ fn every_situation() {
     let mut scenario = ScenarioDef::load(root().join("scenarios/maengel_7_tage.ron")).unwrap();
     let focus = ScenarioDef::load(root().join("scenarios/lod0_3_tage.ron")).unwrap();
     scenario.intents = focus.intents;
-    let case = Case::new(scenario);
+    let mut case = Case::new(scenario);
+    // Sonst wird auf diesem Seed in zwei Tagen kein Personal gehalten; Stände mit Freizeit
+    // prüfen alle Szenarien oben.
+    case.leisure = false;
     let end = SimTime::at(2, 0, 0);
 
     let mut straight = case.start();
