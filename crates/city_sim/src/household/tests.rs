@@ -2835,6 +2835,8 @@ fn idle_wait(cap: u16, case: RecheckCase) -> (u64, crate::scheduler::AgentRng) {
     reg.balance.household.assigned_idle_recheck_minutes = cap;
     // Vorrat über dem Auslöser: Um 04:00 und spontan entsteht keine Aufgabe.
     reg.balance.household.start_pantry_per_member = 20;
+    // Freizeit (Notiz 0067) deckelte die Untätigkeit ein zweites Mal.
+    reg.balance.pastime = Default::default();
     let mut sim = household_world(&reg, 5);
     sim.set_decision_logging(true);
     let (hh, members) = household_members(&sim);
