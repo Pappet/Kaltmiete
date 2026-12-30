@@ -443,8 +443,8 @@ der Zeitraffer hält, sobald jemand bezahlt.
 - Eingabe scannt, nennt dann den Betrag und gibt zuletzt das Wechselgeld heraus. Dafür wählen
   Pfeil links und rechts die Münze oder den Schein, hoch legt ein Stück dazu, runter nimmt es weg.
 - `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen.
-- Der Balken zeigt die Zeit: gelb kostet sie Qualität, voll endet der Kunde mit 50 % (9 s bei 1×).
-  Bist du früher fertig, läuft der Rest mit 20× nach.
+- Du hast beliebig viel Zeit, und wer ansteht, wartet (Notiz 0066). Wie viel zurückgeht, steht da. Bist du
+  sehr schnell fertig, läuft der Rest mit 20× nach.
 - Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
 
 **Stelle in der Bäckerei** (Notiz 0063): `E` an der Theke bewirbt dich, solange geöffnet ist. Ab dem
@@ -458,7 +458,7 @@ nächsten Arbeitstag hast du Montag bis Freitag von 07:00 bis 13:00 Schicht und 
 **Gelegenheitsjobs** (Notiz 0064): Am Schwarzen Brett im Gemeindezentrum hängen jeden Tag bis 20:00
 höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zeigt danach Ort und Frist.
 
-- Kisten: `E` an der Palette vor dem Kiosk nimmt eine, `E` am Regal im Lager stellt sie ab. Geld gibt
+- Kisten: `E` auf eine Kiste vor dem Kiosk nimmt sie sofort, `E` am Regal im Lager stellt sie ab. Geld gibt
   es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
 - Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
 - Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
@@ -512,9 +512,10 @@ Einzelheiten zum gewählten Eintrag.
   Nachricht den Betrag.
 - Nach der Räumung bleibt es lesbar, zu melden gibt es dann nichts mehr.
 
-**Rückblick** (nur im Spiel, zu Fuß, Notiz 0062): Wer nach mindestens vier Spielstunden Schlaf
-aufwacht, sieht eine Seite mit Kontostand, Einnahmen und Ausgaben seit dem letzten Rückblick,
-den Nachrichten aus dieser Zeit und der nächsten Miete.
+**Rückblick** (nur im Spiel, zu Fuß, Notizen 0062 und 0066): Wer nach zusammen mindestens vier
+Spielstunden Schlaf zwischen 04:00 und 20:00 aufwacht, sieht einmal am Tag eine Seite mit
+Kontostand, Einnahmen und Ausgaben seit dem letzten Rückblick, den Nachrichten aus dieser Zeit und
+der nächsten Miete. Wer nachts aufwacht und wach bleibt, sieht sie um 04:00.
 
 - Die Zeit steht. Nach 0,6 Sekunden schließt jede neu gedrückte Taste oder ein Klick und tut sonst
   nichts; Umschalt, Alt, Super und Druck schließen nicht, auch nicht Alt+Tab. Einblendungen warten so lange.

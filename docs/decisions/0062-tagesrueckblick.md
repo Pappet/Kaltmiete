@@ -6,6 +6,9 @@
 - **Bezug:** 0019 (Geld), 0031 (Miete), 0050 (Spieler), 0051 (Speicherstand), 0057 (Postfach),
   0059 (Zeitraffer), 0060 (Szenario-Start)
 
+> **Ergänzt durch Notiz 0066 (2026-12-30):** Der Rückblick kommt höchstens einmal je Tag, beim Aufwachen
+> zwischen 04:00 und 20:00; Schlaf in Stücken zählt zusammen. Wer nachts wach bleibt, bekommt ihn um 04:00.
+
 ## Kontext
 
 Wer aufwacht, soll sehen, was seit dem letzten Mal mit dem Geld war und was als Nächstes kommt.
