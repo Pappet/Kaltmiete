@@ -302,7 +302,7 @@ fn standpoints_keep_off_the_stairs() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 75 * ids.len());
+    assert_eq!(checked, 76 * ids.len());
 }
 
 /// Nr. 2: Ab `t = leg_arrival` steht die Kapsel am Standpunkt des Zielorts.
@@ -419,14 +419,14 @@ fn edge_cost_matches_execution() {
             portals += 1;
         }
     }
-    // Jede gerichtete Kante genau einmal; 83 Portale in mini.ron, davon 3
-    // Tram (beide Richtungen). 75 Orte mit Rechteck (Issue #115: Straße in
+    // Jede gerichtete Kante genau einmal; 84 Portale in mini.ron, davon 3
+    // Tram (beide Richtungen). 76 Orte mit Rechteck (Issue #115: Straße in
     // drei, Hof in zwei Abschnitten).
     let def = registry.district(DISTRICT).unwrap();
     assert_eq!(edges, 2 * def.portals.len());
     assert_eq!(portals, 2 * (def.portals.len() - 3));
     assert_eq!(layout.portals().count(), portals);
-    assert_eq!(layout.places().count(), 75);
+    assert_eq!(layout.places().count(), 76);
     assert!(layout.findings.is_empty(), "{:?}", layout.findings);
 }
 

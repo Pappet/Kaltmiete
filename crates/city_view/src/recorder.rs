@@ -594,7 +594,7 @@ mod tests {
             std::env::temp_dir().join(format!("fahrt-{}.jsonl", std::process::id()))
         });
         let args = Args::default();
-        let start = SimTime::at(1, 7, 0);
+        let start = SimTime::at(1, 7, 30);
         let (content, mut sim, scenario) = crate::load(&args, start).unwrap();
         let dir = crate::content_dir(&args);
         let checksum = content_checksum(&dir).unwrap();

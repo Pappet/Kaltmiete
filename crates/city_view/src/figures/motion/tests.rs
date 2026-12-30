@@ -763,7 +763,7 @@ fn platz_gilt_schon_im_gleiten() {
         ("shower_stand", SimTime::at(1, 3, 0)),
         ("toilet_sit", SimTime::at(1, 3, 0)),
         ("sit_watch", SimTime::at(1, 9, 0)),
-        ("sit_relax", SimTime::at(1, 9, 0)),
+        ("sit_relax", SimTime::at(1, 8, 30)),
         ("sleep_lie", SimTime::at(1, 18, 0)),
     ] {
         let mut app = just_before(tag, from);
@@ -1372,7 +1372,7 @@ fn hinsetzen_und_aufstehen() {
     for (tag, from) in [
         ("toilet_sit", SimTime::at(1, 3, 0)),
         ("toilet_sit", SimTime::at(1, 4, 20)),
-        ("sit_relax", SimTime::at(1, 6, 0)),
+        ("sit_relax", SimTime::at(1, 8, 36)),
         ("sit_relax", SimTime::at(1, 8, 30)),
     ] {
         let (who, starts, ends) = sitter(tag, from);
@@ -1550,7 +1550,6 @@ fn quitter(
 /// ruht er einen Tick später weiter, dort springt nichts.
 #[test]
 fn abbruch_mitten_im_uebergang() {
-    let from = SimTime::at(1, 6, 0);
     let mid = |starts: SimTime, ends: SimTime, clip| match clip {
         Clip::SitDown => starts + 16,
         Clip::Sit => starts + 200,
@@ -1561,6 +1560,11 @@ fn abbruch_mitten_im_uebergang() {
         .flat_map(|tag| [Clip::SitDown, Clip::Sit, Clip::StandUp].map(|clip| (tag, clip)))
     {
         let goes = tag == "toilet_sit";
+        // Auf dem Sofa jemand, der danach ohnehin weiter ruht.
+        let from = match goes {
+            true => SimTime::at(1, 6, 0),
+            false => SimTime::at(1, 8, 36),
+        };
         let (who, starts, ends) = match goes {
             true => quitter(tag, from, |starts, ends| mid(starts, ends, clip)),
             false => sitter(tag, from),

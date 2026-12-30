@@ -984,7 +984,8 @@ fn laden_zu() {
             point_at(app, object);
             offered(app).rows[0].blocked.clone()
         };
-        let shop = shown(&mut app, "bakery_shop", "bakery_table_1");
+        // An einem der beiden Stehtische isst vielleicht jemand.
+        let shop = shown(&mut app, "bakery_shop", "bakery_table_2");
         let want = why.or(Some("nichts zu essen dabei"));
         assert_eq!(shop.as_deref(), want, "{at:?}");
         let flat = shown(&mut app, "a_flat_1_living", "a_flat_1_stove");

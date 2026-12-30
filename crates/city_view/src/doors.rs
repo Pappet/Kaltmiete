@@ -1228,6 +1228,8 @@ pub(crate) mod tests {
             }
             let sim = &mut app.world_mut().resource_mut::<Sim>().0;
             sim.set_place_locked(bakehouse, refused);
+            // Er kann schon im Feld der Tür stehen, dann ging sie in diesem Bild noch auf.
+            app.world_mut().resource_mut::<Doors>().all[i].state = DoorState::default();
             let (mut before, mut after, mut open) = (0, 0, 0.0_f32);
             for _ in 0..60 * 60 {
                 app.update();

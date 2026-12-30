@@ -549,7 +549,7 @@ fn ein_tag_in_mini() {
     // Je Kauf die Stellen in `Interact`.
     let mut paid: BTreeMap<(AgentId, SimTime), Vec<f32>> = BTreeMap::new();
     for (start, hours, step, full) in [
-        (SimTime::at(1, 6, 30), 1, 1, true),
+        (SimTime::at(1, 7, 0), 1, 1, true),
         (SimTime::at(1, 6, 0), 10, 4, false),
     ] {
         let args = crate::args::parse(std::iter::empty()).unwrap();
@@ -576,7 +576,10 @@ fn ein_tag_in_mini() {
                 };
                 assert_eq!(unknown.note(&action.tag), None, "{}", v.label);
                 // Der Mülleimer hat keinen Slot, sonst hat genau ein Gegenstand kein Möbel.
-                let slotless = action.object_type.as_deref().is_none_or(|o| o == "trash_bin");
+                let slotless = action
+                    .object_type
+                    .as_deref()
+                    .is_none_or(|o| o == "trash_bin");
                 assert_eq!(slotless, action.slot.is_empty(), "{action:?}");
                 items += usize::from(action.object_type.is_none());
                 // Was vorher schon lief, sagt nichts über die Ankunft.
