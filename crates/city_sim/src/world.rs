@@ -48,6 +48,7 @@ use crate::scheduler::{
 };
 use crate::tasks::{TaskCatalog, TaskPenalties};
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::SingleThreadedExecutor;
 use city_content::Registry;
 use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
 use city_nav::NavBackend;
@@ -221,6 +222,9 @@ impl SimWorld {
         ));
 
         let mut schedule = Schedule::default();
+        // Ein Tick ist zu klein, um ihn zu verteilen. Mit Bevys Feature `multi_threaded`, das
+        // die Ansicht einschaltet, kostete das Verteilen ein Vielfaches der Arbeit.
+        schedule.set_executor(SingleThreadedExecutor::new());
         schedule.configure_sets(
             (
                 SimSet::Intents,
