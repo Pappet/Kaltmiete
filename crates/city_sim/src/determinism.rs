@@ -49,7 +49,7 @@ pub fn choice_rng(world_seed: u64, started_at: SimTime, step: u64, id: AgentId) 
 }
 
 /// Strom der Freizeit (Issue #246).
-pub const PASTIME_STREAM: u64 = 0x5041_5354_494D_4530; // "PASTIME0"
+pub const PASTIME_STREAM: u64 = 0x5041_5354_494D_4531; // "PASTIME1"
 
 /// Zufall für die Freizeit von `id` (Issue #246). `key` benennt, wofür gezogen wird, etwa
 /// einen Abschnitt oder den Beginn eines Spaziergangs. Zustandslos: Der `AgentRng` rückt

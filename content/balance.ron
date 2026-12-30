@@ -318,13 +318,14 @@ Balance(
     // das des Spaziergangs, um höchstens die Hälfte. Alles vorläufig, Frage an Peter.
     pastime: (
         slot_minutes: 60,
-        weight_home: 50,
+        weight_home: 40,
         weight_walk: 30,
-        weight_shop: 20,
+        weight_shop: 30,
         shop_kind: "kiosk",
         homeless_kind: "hall",         // ohne Wohnung: Saal des Gemeindezentrums
         max_per_shop: 2,               // höchstens so viele Untätige zugleich im Laden
         max_per_zone: 2,               // und je Außenbereich
+        walk_stage_minutes: 15,        // Etappe beim Spaziergang: hingehen und verweilen
     ),
     // Abschnitt Spieler (Notiz 0050): Startausstattung und Postfach.
     // Wirkt nur in Läufen mit Spieler (Szenario-Feld `player`).

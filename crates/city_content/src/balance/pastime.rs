@@ -40,6 +40,8 @@ pub struct PastimeBalance {
     pub max_per_shop: u32,
     /// Höchstens so viele Untätige zugleich in einem Außenbereich.
     pub max_per_zone: u32,
+    /// Länge einer Etappe beim Spaziergang: hingehen, dann dort bleiben, bis sie um ist.
+    pub walk_stage_minutes: u32,
 }
 
 impl Default for PastimeBalance {
@@ -54,6 +56,7 @@ impl Default for PastimeBalance {
             homeless_kind: "hall".into(),
             max_per_shop: 2,
             max_per_zone: 2,
+            walk_stage_minutes: 15,
         }
     }
 }
@@ -69,6 +72,7 @@ impl PastimeBalance {
             ("weight_shop", self.weight_shop, 0, MAX_WEIGHT),
             ("max_per_shop", self.max_per_shop, 0, 100),
             ("max_per_zone", self.max_per_zone, 0, 100),
+            ("walk_stage_minutes", self.walk_stage_minutes, 1, 240),
         ] {
             check_range(&mut out, &format!("pastime.{field}"), value, min, max);
         }

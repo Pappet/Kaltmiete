@@ -106,6 +106,14 @@ fn pastimes_alternate_and_vary() {
     }
     let varied = columns.values().filter(|c| c.len() == 3).count();
     assert!(varied > 120, "{varied}");
+    // Die Etappen eines Spaziergangs füllen seinen Abschnitt.
+    let (now, end) = (SimTime::at(3, 5, 0), SimTime::at(3, 5, 50));
+    assert_eq!(stage_end(&rules, now, end), SimTime::at(3, 5, 5));
+    assert_eq!(
+        stage_end(&rules, SimTime::at(3, 5, 5), end),
+        SimTime::at(3, 5, 20)
+    );
+    assert_eq!(stage_end(&rules, SimTime(end.0 - 1), end), end);
     // Die Abschnitte sind lückenlos, auch über den Versatz hinweg.
     let id = AgentId(7);
     let (slot, end) = slot_at(&rules, 1, id, SimTime::at(3, 5, 0));
@@ -164,7 +172,9 @@ fn idlers_go_where_the_slot_says() {
             assert_eq!(goes(&sim, who, block, None), going_home);
         }
         assert_eq!(goes(&sim, who, BlockKind::Work, None), None);
-        assert_eq!(goes(&sim, who, BlockKind::Leisure, Some(now + 1)), None);
+        // Für den Weg reichte es, aber zu bleiben lohnte nicht.
+        let soon = Some(now + MIN_STAY_TICKS);
+        assert_eq!(goes(&sim, who, BlockKind::Leisure, soon), None);
         // Zu Hause gibt es keinen Heimweg.
         let place = home;
         sim.world_mut().entity_mut(who.1).insert(Location { place });

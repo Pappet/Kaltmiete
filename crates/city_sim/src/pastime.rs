@@ -38,6 +38,10 @@ impl PastimeRules {
     }
 }
 
+/// So lange muss am Ziel Zeit bleiben, bevor er zur Schicht aufbricht. Sonst ginge, wer früh
+/// im Betrieb ist, noch einmal heim und gleich wieder hin.
+const MIN_STAY_TICKS: u64 = 30 * SimTime::TICKS_PER_MINUTE;
+
 /// Was ein Untätiger in einem Abschnitt tut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pastime {
@@ -64,6 +68,12 @@ fn slot_at(rules: &PastimeBalance, seed: u64, id: AgentId, now: SimTime) -> (u64
     let offset = pastime_rng(seed, u64::MAX, id).next_u64() % length;
     let slot = (now.ticks() + offset) / length;
     (slot, SimTime::from_ticks((slot + 1) * length - offset))
+}
+
+/// Ende der laufenden Etappe eines Spaziergangs, vom Ende `end` des Abschnitts zurückgezählt.
+fn stage_end(rules: &PastimeBalance, now: SimTime, end: SimTime) -> SimTime {
+    let length = u64::from(rules.walk_stage_minutes.max(1)) * SimTime::TICKS_PER_MINUTE;
+    SimTime::from_ticks(end.ticks() - (end.ticks() - now.ticks() - 1) / length * length)
 }
 
 /// Der Zug für Abschnitt `slot`, ohne Blick auf den davor.
@@ -158,34 +168,42 @@ fn current(world: &World, who: Idler) -> Option<(Pastime, SimTime)> {
     Some((pastime, end))
 }
 
-/// Im Laden sieht ein Untätiger spätestens am Ende seines Abschnitts wieder nach. Sonst
-/// `None`: Ein Spaziergang geht gleich weiter, und zu Hause gilt die gewöhnliche Untätigkeit.
+/// Spätestens dann sieht ein Untätiger wieder nach: im Laden am Ende seines Abschnitts, beim
+/// Spaziergang am Ende der Etappe. `None` zu Hause, dort gilt die gewöhnliche Untätigkeit.
 pub(crate) fn recheck_ticks(world: &World, who: Idler) -> Option<u64> {
     let (pastime, end) = current(world, who)?;
     let now = world.resource::<Clock>().now;
-    (pastime == Pastime::Shop).then(|| (end.ticks() - now.ticks()).max(1))
+    let rules = &world.resource::<PastimeRules>().0;
+    let until = match pastime {
+        Pastime::Home => return None,
+        Pastime::Shop => end,
+        Pastime::Walk => stage_end(rules, now, end),
+    };
+    Some(until.ticks() - now.ticks())
 }
 
 /// Der Weg, den ein Untätiger jetzt geht; `None`, wenn er bleibt. Ist der Laden zu oder
 /// voll oder draußen kein Platz, geht er heim.
 pub(crate) fn outing(world: &World, who: Idler) -> Option<TaskChoice> {
-    let (pastime, _) = current(world, who)?;
+    let (pastime, end) = current(world, who)?;
     let here = world.get::<Location>(who.entity)?.place;
     match pastime {
         Pastime::Home => go_home(world, who, here),
         Pastime::Shop => go_shop(world, who, here),
-        Pastime::Walk => go_walk(world, who, here).or_else(|| go_home(world, who, here)),
+        Pastime::Walk => go_walk(world, who, here, end),
     }
 }
 
 /// Weg von `here` nach `to`, wenn er dort auch bleiben darf, als Kundschaft auch im eigenen
-/// Betrieb. Hin und wieder zurück muss vor dem Aufbruch zur Schicht zu schaffen sein.
+/// Betrieb. Hin und zurück mit [`MIN_STAY_TICKS`] dazwischen muss vor dem Aufbruch zur
+/// Schicht zu schaffen sein.
 fn reachable(world: &World, who: Idler, here: PlaceId, to: PlaceId) -> Option<u64> {
     let now = world.resource::<Clock>().now;
     let places = world.resource::<PlaceIndex>();
     let route = places.route_ticks_on_arrival(here, to, now, who.access)?;
     let stays = customer_admits(places, who.access, to, now + route, Some(here));
-    let in_time = who.departure.is_none_or(|leave| now + 2 * route <= leave);
+    let needed = 2 * route + MIN_STAY_TICKS;
+    let in_time = who.departure.is_none_or(|leave| now + needed <= leave);
     (in_time && stays).then_some(route)
 }
 
@@ -240,9 +258,10 @@ fn go_shop(world: &World, who: Idler, here: PlaceId) -> Option<TaskChoice> {
     }
 }
 
-/// Zu einem anderen Gehweg oder Hof, zufällig gewählt; auf der Fahrbahn steht niemand. Es
-/// ist nur eine Etappe: Dort entscheidet er neu und geht, wenn nichts anliegt, gleich weiter.
-fn go_walk(world: &World, who: Idler, here: PlaceId) -> Option<TaskChoice> {
+/// Je Etappe ein zufälliger Gehweg oder Hof; auf der Fahrbahn steht niemand. Dort bleibt er
+/// bis zum Ende der Etappe untätig stehen, dann geht es weiter. Das Ziel folgt aus der Etappe:
+/// Wer schon dort ist, geht nirgends hin.
+fn go_walk(world: &World, who: Idler, here: PlaceId, end: SimTime) -> Option<TaskChoice> {
     let rules = &world.resource::<PastimeRules>().0;
     let places = world.resource::<PlaceIndex>();
     let idle = idlers(world, who.id);
@@ -253,17 +272,22 @@ fn go_walk(world: &World, who: Idler, here: PlaceId) -> Option<TaskChoice> {
             _ => false,
         })
         .map(|m| m.id)
-        .filter(|&p| p != here && idle.get(&p).copied().unwrap_or(0) < rules.max_per_zone)
         .collect();
-    let now = world.resource::<Clock>().now;
-    let mut rng = pastime_rng(world.resource::<WorldSeed>().0, now.ticks(), who.id);
+    let stage = stage_end(rules, world.resource::<Clock>().now, end);
+    let mut rng = pastime_rng(world.resource::<WorldSeed>().0, stage.ticks(), who.id);
     while !zones.is_empty() {
         let next = zones.swap_remove((rng.next_u64() % zones.len() as u64) as usize);
+        if idle.get(&next).copied().unwrap_or(0) >= rules.max_per_zone {
+            continue;
+        }
+        if next == here {
+            return None;
+        }
         if reachable(world, who, here, next).is_some() {
             return Some(choice(PASTIME_WALK_TASK, next));
         }
     }
-    None
+    go_home(world, who, here)
 }
 
 /// Untätige je Ort außer `me`. Wer in Freizeit unterwegs ist, zählt schon am Ziel.
