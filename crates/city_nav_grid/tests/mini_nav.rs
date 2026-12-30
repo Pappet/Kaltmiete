@@ -210,11 +210,11 @@ fn every_portal_reaches_every_portal_and_slot() {
     }
     println!("{points} Portalpunkte {by_kind:?}, {pairs} Paare, {slots} Slots");
     // Vorab gezählt: 120 Tür-, 26 Gehweg-, 21 Treppenpunkte.
-    assert_eq!(points, 167);
-    assert_eq!(by_kind["Door"] + by_kind.get("Passage").unwrap_or(&0), 120);
+    assert_eq!(points, 169);
+    assert_eq!(by_kind["Door"] + by_kind.get("Passage").unwrap_or(&0), 122);
     assert_eq!(by_kind["Sidewalk"], 26);
     assert_eq!(by_kind["Stairs"], 21);
-    assert_eq!(pairs, 174);
+    assert_eq!(pairs, 177);
     assert!(slots > 0);
 }
 
@@ -267,7 +267,7 @@ fn validator_access_points_are_walkable() {
     }
     // Je Tür- und Gehweg-Punkt genau ein Zugangspunkt im eigenen Ort, je
     // Treppe Antritt und Austritt.
-    assert_eq!(checked, 120 + 26 + 2 * 7);
+    assert_eq!(checked, 122 + 26 + 2 * 7);
 }
 
 /// Fußabdruck der Treppe in einem Ort (eigener Aufgang oder Loch von unten;

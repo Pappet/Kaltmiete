@@ -1038,7 +1038,7 @@ DistrictDef(
                             id: "community_hall",
                             kind: "hall",
                             floor: 0,
-                            rect: GridRect(x: 48, y: 26, w: 20, h: 14),
+                            rect: GridRect(x: 52, y: 26, w: 16, h: 14),
                             access: Public,
                             capacity: 30,
                             objects: [
@@ -1103,13 +1103,13 @@ DistrictDef(
                                 PlacedObjectDef(id: "shelter_faucet", object_type: "faucet"),
                             ],
                         ),
-                        // Waschraum für alle (Issue #246, Notiz 0067) neben dem Saal, so
-                        // öffentlich wie er und ohne Öffnungszeit.
+                        // Waschraum für alle (Issue #246, Notiz 0067), vom Saal abgeteilt:
+                        // so öffentlich wie er und ohne Öffnungszeit.
                         RoomDef(
                             id: "community_washroom",
                             kind: "washroom",
                             floor: 0,
-                            rect: GridRect(x: 44, y: 28, w: 4, h: 10),
+                            rect: GridRect(x: 48, y: 26, w: 4, h: 14),
                             access: Public,
                             capacity: 2,
                             objects: [
@@ -1356,6 +1356,6 @@ DistrictDef(
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
         PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
         // Am Ende, damit die Nummern der anderen Portale bleiben (Issue #246).
-        PortalDef(a: "community_hall", b: "community_washroom", kind: Door(lockable: false), position: Some((24.0, 16.5))),
+        PortalDef(a: "community_hall", b: "community_washroom", kind: Door(lockable: false), position: Some((26.0, 16.5))),
     ],
 )

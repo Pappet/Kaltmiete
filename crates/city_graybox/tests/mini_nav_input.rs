@@ -86,7 +86,7 @@ fn one_tile_per_place() {
     let (def, layout) = mini(&reg);
     let (_, _, input) = setup(&reg, true);
     let (spaces, _) = city_graybox::spaces(def, layout);
-    assert_eq!(input.tiles.len(), 75);
+    assert_eq!(input.tiles.len(), 76);
     assert_eq!(input.tiles.len(), spaces.len());
     for w in input.tiles.windows(2) {
         assert!(w[0].place < w[1].place);
@@ -157,7 +157,7 @@ fn door_and_sidewalk_points_in_both_tiles() {
             _ => doors += 1,
         }
     }
-    assert_eq!((doors, sidewalks), (60, 13));
+    assert_eq!((doors, sidewalks), (61, 13));
 }
 
 /// Kein Rechteck der Eingabe schneidet eine sperrende Möbel-Grundfläche
@@ -247,7 +247,7 @@ fn thresholds_stay_in_the_door_apron() {
     }
     // 60 Türen und 13 Gehweg-Übergänge, je beide Seiten (ohne Möbel in den
     // Vorzonen genau ein Stück je Seite).
-    assert_eq!(thresholds, 2 * (60 + 13));
+    assert_eq!(thresholds, 2 * (61 + 13));
 }
 
 /// Treppen: Rampen-Enden auf e, e + 1,5 m und e + 3,0 m; unter dem

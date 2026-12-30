@@ -38,7 +38,7 @@ fn floors_cover_every_rect() {
     let (spaces, findings) = city_graybox::spaces(def, layout);
     assert!(findings.is_empty(), "{findings:?}");
     // 64 Räume und 11 Außenzonen (content/districts/README.md).
-    assert_eq!(spaces.iter().filter(|s| !s.is_outdoor()).count(), 64);
+    assert_eq!(spaces.iter().filter(|s| !s.is_outdoor()).count(), 65);
     assert_eq!(spaces.iter().filter(|s| s.is_outdoor()).count(), 11);
     for s in &spaces {
         let floors: Vec<_> = gb
@@ -186,8 +186,8 @@ fn every_door_has_an_opening_on_a_shared_wall() {
             );
         }
     }
-    assert_eq!(doors, 60);
-    assert_eq!(gb.openings.len(), 60);
+    assert_eq!(doors, 61);
+    assert_eq!(gb.openings.len(), 61);
 }
 
 /// Der Rand jedes Raums ist bis auf die Öffnungen von Wänden bedeckt, über
