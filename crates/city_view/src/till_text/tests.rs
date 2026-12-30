@@ -15,7 +15,7 @@ fn press(desk: &mut Desk, press: Press, n: usize) {
     }
 }
 
-/// Der Kasten sagt je Schritt nur, was zu tun ist, und nie, wie viel herauskommt.
+/// Der Kasten sagt je Schritt nur, was zu tun ist, und beim Wechselgeld, wie viel zurückgeht.
 #[test]
 fn seiten() {
     assert_eq!(page(&Desk::default()), None);
@@ -39,7 +39,7 @@ fn seiten() {
     let change = page(&desk).unwrap();
     assert_eq!(
         change.sums,
-        "Summe 3,00 €\nBekommen 5,00 €\nHingelegt 1,00 €"
+        "Summe 3,00 € · Bekommen 5,00 €\nZurück 2,00 €\nHingelegt 1,00 €"
     );
     assert_eq!(change.pieces, "ct 1 2 5 10 20 50   € [1 €] 2 5 10 20 50");
     press(&mut desk, Press::Smaller, 1);
@@ -77,15 +77,15 @@ fn viele_posten() {
 #[test]
 fn ergebnis() {
     assert_eq!(
-        result(Money::ZERO, false, 1_000),
+        result(Money::ZERO, 1_000),
         "Wechselgeld stimmt · Qualität 100 %"
     );
     assert_eq!(
-        result(Money(-50), true, 550),
-        "0,50 € zu wenig herausgegeben · zu langsam · Qualität 55 %"
+        result(Money(-50), 800),
+        "0,50 € zu wenig herausgegeben · Qualität 80 %"
     );
     assert_eq!(
-        result(Money(200), false, 600),
+        result(Money(200), 600),
         "2,00 € zu viel herausgegeben · Qualität 60 %"
     );
 }

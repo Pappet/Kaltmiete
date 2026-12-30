@@ -29,7 +29,8 @@ struct Shift {
 }
 
 /// Ein Dienst ab dem Einzug. Jeden Kunden schließt er nach `ticks` Ticks ab, reihum gut,
-/// mäßig, mit der Automatik und gar nicht.
+/// mäßig, mit der Automatik und erst nach dem Vierfachen: Ein Zeitlimit gibt es nicht
+/// (Notiz 0066).
 fn shift(hours: u64, ticks: u64) -> Shift {
     let path = root().join("scenarios/start/kasse_uebernehmen.ron");
     let scenario = ScenarioDef::load(path).unwrap();
@@ -54,14 +55,14 @@ fn shift(hours: u64, ticks: u64) -> Shift {
         shift.sim.step();
         let now = shift.sim.now();
         let till = shift.sim.player_till().expect("er bleibt im Dienst");
-        if let Some(customer) = till.customer.filter(|c| c.active)
-            && now == customer.since + ticks
-        {
+        if let Some(customer) = till.customer.filter(|c| c.active) {
+            let gone = now.ticks() - customer.since.ticks();
             match shift.served.len() % 4 {
-                0 => shift.complete(1.0, ticks),
-                1 => shift.complete(0.6, ticks),
-                2 => shift.send(Intent::AutomateInteraction),
-                _ => {}
+                0 if gone == ticks => shift.complete(1.0, gone),
+                1 if gone == ticks => shift.complete(0.6, gone),
+                2 if gone == ticks => shift.send(Intent::AutomateInteraction),
+                3 if gone == 4 * ticks => shift.complete(1.0, gone),
+                _ => assert!(gone <= 4 * ticks, "sein Abschluss gilt"),
             }
         }
         for event in shift.sim.drain_task_events() {

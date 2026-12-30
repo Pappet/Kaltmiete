@@ -625,7 +625,13 @@ fn kasse_bis_zum_schichtende() {
     while b.sim.now() < at(DAY, 13, 0) {
         b.sim.step();
         let customer = b.sim.player_till().expect("im Dienst").customer;
-        let since = customer.map(|c| c.since);
+        let since = customer.as_ref().map(|c| c.since);
+        if customer.is_some_and(|c| c.active && b.sim.now() == c.since + 180) {
+            b.send(Intent::CompleteInteraction {
+                quality: 1.0,
+                elapsed: 180,
+            });
+        }
         served += u32::from(since.is_some() && since != last);
         last = since.or(last);
     }

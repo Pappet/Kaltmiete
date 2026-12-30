@@ -1,19 +1,14 @@
 //! Der Kasten der Kasse (Issue #169) unter dem Fadenkreuz, am Platz der laufenden
-//! Interaktion (`act_hud`), die im Dienst fehlt. Der Balken zeigt die Zeit bis zur Grenze;
-//! nach der Höchstdauer wird er gelb. Die Texte stehen in `till_text`.
+//! Interaktion (`act_hud`), die im Dienst fehlt. Die Texte stehen in `till_text`.
 
 use bevy::prelude::*;
 
-use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE, set_width, show_node};
+use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE, show_node};
 use crate::aim::{HINT_GAP, shown};
-use crate::bridge::{Clockwork, Sim};
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, NOTICE, TEXT_BACKGROUND, set_text};
+use crate::hud::{HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND, set_text};
 use crate::player::ViewMode;
 use crate::till::{Desk, follow};
 use crate::till_text::{self, MOST_LINES};
-
-const BAR: Vec2 = Vec2::new(320.0, 6.0);
-const BAR_BACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 
 #[derive(Component)]
 pub struct TillBox;
@@ -26,12 +21,6 @@ enum TillLine {
     Pieces,
     Keys,
 }
-
-#[derive(Component)]
-struct TimeBar;
-
-#[derive(Component)]
-struct TimeFill;
 
 pub struct TillHudPlugin;
 
@@ -85,36 +74,15 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
             }
             lines.spawn(line(TillLine::Sums, TEXT_SIZE, Color::WHITE));
             lines.spawn(line(TillLine::Pieces, TEXT_SIZE, FREE));
-            lines.spawn((
-                TimeBar,
-                Node {
-                    width: px(BAR.x),
-                    height: px(BAR.y),
-                    ..default()
-                },
-                BackgroundColor(BAR_BACK),
-                children![(
-                    TimeFill,
-                    Node {
-                        width: percent(0),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(Color::WHITE),
-                )],
-            ));
             lines.spawn(line(TillLine::Keys, LABEL_SIZE, FREE));
         });
     });
 }
 
-#[allow(clippy::type_complexity)]
 fn show(
-    (desk, mode, sim, clock): (Res<Desk>, Res<ViewMode>, Res<Sim>, Res<Clockwork>),
+    (desk, mode): (Res<Desk>, Res<ViewMode>),
     mut frame: Query<&mut Visibility, With<TillBox>>,
     mut lines: Query<(&TillLine, &mut Text, &mut TextColor, &mut Node)>,
-    mut bar: Query<&mut Node, (With<TimeBar>, Without<TillLine>, Without<TimeFill>)>,
-    mut fill: Query<(&mut Node, &mut BackgroundColor), (With<TimeFill>, Without<TillLine>)>,
 ) {
     let on_foot = *mode == ViewMode::FirstPerson;
     let page = till_text::page(&desk).filter(|_| on_foot);
@@ -138,16 +106,6 @@ fn show(
         };
         show_node(&mut node, !now.is_empty());
         set_text(&mut text, now);
-    }
-    let time = desk.open().map(|s| s.time(sim.0.now(), clock.fraction()));
-    for mut node in &mut bar {
-        show_node(&mut node, time.is_some());
-    }
-    if let Some((part, late)) = time {
-        for (mut node, mut color) in &mut fill {
-            set_width(&mut node, percent(100.0 * part));
-            color.set_if_neq(BackgroundColor(if late { NOTICE } else { Color::WHITE }));
-        }
     }
 }
 
