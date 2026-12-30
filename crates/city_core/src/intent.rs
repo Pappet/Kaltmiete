@@ -87,6 +87,9 @@ pub enum Intent {
     /// Der Spieler gibt den Rest einer aktiv ausgeführten Interaktion ab. Sie endet dann,
     /// wie sie ohne ihn geendet hätte.
     AutomateInteraction,
+    /// Der Spieler stellt am Schalter das Licht in `place` (stabile Orts-ID) an oder aus
+    /// (Notiz 0068).
+    SwitchLamp { place: String, on: bool },
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
@@ -142,7 +145,8 @@ impl Intent {
             | Intent::ReportDefect { .. }
             | Intent::SetLapse(_)
             | Intent::SetAutopilot(_)
-            | Intent::AutomateInteraction => self,
+            | Intent::AutomateInteraction
+            | Intent::SwitchLamp { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -321,6 +325,10 @@ mod tests {
                 object: ObjectId(17),
             },
             Intent::SetLapse(None),
+            Intent::SwitchLamp {
+                place: "a_cellar".into(),
+                on: true,
+            },
             Intent::SetLapse(Some(LapseGoal {
                 until: Some(SimTime(u64::MAX)),
             })),

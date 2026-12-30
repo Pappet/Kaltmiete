@@ -4,7 +4,8 @@
 //! Trifft er zuerst einen Möbel-Körper, nennt der Treffpunkt das Möbel
 //! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und Türblätter
 //! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
-//! Tür (`locks`) steht „Abgeschlossen“.
+//! Tür (`locks`) steht „Abgeschlossen“. Lichtschalter haben keinen Körper; sie zählen, wenn
+//! nichts davor liegt (`hands`).
 //!
 //! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
 //! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
@@ -21,11 +22,14 @@ use city_physics::prelude::*;
 use city_sim::object_id;
 
 use crate::act::Doing;
+use crate::act_text;
 use crate::bridge::{Clockwork, Content};
 use crate::camera::FlyCam;
 use crate::colliders::{ColliderLevel, Layer};
+use crate::daylight::Lit;
 use crate::furniture::Furniture;
 use crate::graybox::Occluders;
+use crate::hands::Hands;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
 use crate::locks::LockFace;
@@ -46,6 +50,8 @@ pub enum Aim {
     Object(String),
     /// Die gesperrte Tür dieses Portals.
     Locked(usize),
+    /// Der Lichtschalter dieses Raums.
+    Switch(PlaceId),
 }
 
 /// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht. Nur mit
@@ -86,6 +92,7 @@ impl Plugin for AimPlugin {
 enum Target<'a> {
     Object(&'a FurnitureBox),
     Locked(usize),
+    Switch(PlaceId),
 }
 
 /// Möbel oder gesperrte Tür, die ein Strahl zuerst trifft. Türblätter haben keinen
@@ -124,12 +131,22 @@ pub fn aim(
     occluders: Res<Occluders>,
     (furniture, content): (Res<Furniture>, Res<Content>),
     cam: Single<&Transform, With<FlyCam>>,
+    hands: Hands,
     (mut aim, aimed): (ResMut<Aim>, Option<ResMut<AimedObject>>),
 ) {
     let found = (*mode == ViewMode::FirstPerson)
         .then(|| {
             let (eye, dir) = (cam.translation, cam.forward());
-            target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir)
+            // Ein Schalter sitzt auf der Wand: Er ist getroffen, wenn der Strahl nicht vorher
+            // endet.
+            let reach = first_hit(&query, eye, dir, REACH).map(|h| h.point.distance(eye));
+            let reach = reach.map_or(REACH, |r| r + 0.01);
+            let switch = hands
+                .switch(eye, dir, reach)
+                .filter(|(_, at)| !occluders.door_between(eye, eye + dir * *at, None));
+            switch
+                .map(|(hit, _)| Target::Switch(hit.place))
+                .or_else(|| target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir))
         })
         .flatten();
     if let Some(mut aimed) = aimed {
@@ -144,6 +161,7 @@ pub fn aim(
     aim.set_if_neq(match found {
         Some(Target::Object(b)) => Aim::Object(b.object_type.clone()),
         Some(Target::Locked(portal)) => Aim::Locked(portal),
+        Some(Target::Switch(place)) => Aim::Switch(place),
         None => Aim::Nothing,
     });
 }
@@ -236,7 +254,7 @@ fn show_crosshair(
     for (mut color, mut vis) in &mut dots {
         color.set_if_neq(BackgroundColor(match *aim {
             Aim::Nothing => DOT_IDLE,
-            Aim::Object(_) | Aim::Locked(_) => DOT_HIT,
+            Aim::Object(_) | Aim::Locked(_) | Aim::Switch(_) => DOT_HIT,
         }));
         vis.set_if_neq(shown(*mode == ViewMode::FirstPerson));
     }
@@ -246,22 +264,28 @@ fn show_hint(
     aim: Res<Aim>,
     doing: Option<Res<Doing>>,
     content: Res<Content>,
+    lit: Option<Res<Lit>>,
     mut hints: Query<(&mut Text, &mut Visibility), With<AimHint>>,
 ) {
     let (busy, running) = doing.map_or((false, false), |d| (d.busy(), d.task.is_some()));
     for (mut name, mut vis) in &mut hints {
-        if aim.is_changed() {
+        // Beim Schalten bleibt das Ziel, der Text wechselt.
+        if let Aim::Switch(place) = &*aim {
+            let on = lit.as_ref().is_some_and(|l| l.0.contains(place));
+            crate::hud::set_text(&mut name, act_text::switch(on));
+        } else if aim.is_changed() {
             match &*aim {
                 Aim::Nothing => {}
                 Aim::Object(object_type) => {
                     object_name(&content.registry, object_type).clone_into(&mut name.0);
                 }
                 Aim::Locked(_) => LOCKED.clone_into(&mut name.0),
+                Aim::Switch(_) => {}
             }
         }
         let on = match &*aim {
             Aim::Nothing => false,
-            Aim::Object(_) => !busy,
+            Aim::Object(_) | Aim::Switch(_) => !busy,
             // Dort steht dann die laufende Interaktion.
             Aim::Locked(_) => !running,
         };
@@ -317,6 +341,7 @@ mod tests {
                         let object = found.map(|t| match t {
                             Target::Object(b) => b.object.clone(),
                             Target::Locked(portal) => panic!("Portal {portal} gesperrt"),
+                            Target::Switch(place) => panic!("Schalter in {place}"),
                         });
                         (hit, object)
                     })

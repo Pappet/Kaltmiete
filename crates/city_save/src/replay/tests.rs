@@ -90,6 +90,13 @@ fn format_ist_festgeschrieben() {
         (180_977, Intent::SetLapse(None)),
         (180_980, Intent::SetAutopilot(true)),
         (180_990, Intent::SetAutopilot(false)),
+        (
+            180_991,
+            Intent::SwitchLamp {
+                place: "a_flat_2_room".into(),
+                on: false,
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -118,6 +125,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180977,"lapse":{{"off":true}}}}
 {{"tick":180980,"autopilot":true}}
 {{"tick":180990,"autopilot":false}}
+{{"tick":180991,"lamp":{{"place":"a_flat_2_room","on":false}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )

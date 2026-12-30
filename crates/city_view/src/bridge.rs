@@ -282,6 +282,7 @@ impl Clockwork {
             Intent::ReportDefect { .. }
             | Intent::MarkMessagesRead { .. }
             | Intent::SetFocus { .. }
+            | Intent::SwitchLamp { .. }
             | Intent::SetLapse(_)
             | Intent::SetTimeScale(_) => {}
         }
@@ -398,7 +399,9 @@ impl Clockwork {
         for intent in std::mem::take(&mut self.acts) {
             let places = matches!(
                 intent,
-                Intent::ChooseInteraction { .. } | Intent::SetAutopilot(_)
+                Intent::ChooseInteraction { .. }
+                    | Intent::SetAutopilot(_)
+                    | Intent::SwitchLamp { .. }
             );
             if let Some(pose) = pose.filter(|_| places) {
                 self.send_pose(sim, now, pose);

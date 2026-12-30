@@ -710,7 +710,7 @@ impl PlaceIndex {
         self.entry(place).map(|&(district, _)| district)
     }
 
-    fn layout_of(&self, place: PlaceId) -> Option<&DistrictLayout> {
+    pub(crate) fn layout_of(&self, place: PlaceId) -> Option<&DistrictLayout> {
         self.district_index(place).map(|d| &self.layouts[d].1)
     }
 

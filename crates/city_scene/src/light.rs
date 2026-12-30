@@ -13,7 +13,7 @@
 //! aus `city_graybox::room_daylight` ändert sich nie und wird einmal gerechnet.
 
 use crate::{Scene, SceneLayout};
-use city_content::{AccessRule, Registry};
+use city_content::{LampControl, PlaceMeta, Registry};
 use city_core::{PlaceId, SimTime};
 use city_graybox::RoomDaylight;
 use city_graybox::coords::meters_to_mm;
@@ -104,68 +104,130 @@ pub const LIGHT_BELOW: u16 = 150;
 /// leer. Sonst nur bei Belegung und wenn Außenhelligkeit mal Tageslichtanteil
 /// (beide ‰) unter [`LIGHT_BELOW`] liegt.
 pub fn room_light_on(occupied: bool, open: bool, outside: u16, share: u16) -> bool {
-    let daylight = u32::from(outside) * u32::from(share) / 1_000;
-    open || (occupied && daylight < u32::from(LIGHT_BELOW))
+    open || (occupied && is_dark(outside, share))
 }
 
-/// Licht eines Raums.
+fn is_dark(outside: u16, share: u16) -> bool {
+    u32::from(outside) * u32::from(share) / 1_000 < u32::from(LIGHT_BELOW)
+}
+
+/// Licht eines Raums. Eine Lampe mit Schalter bleibt manchmal nur an, wenn sie es schon ist;
+/// was vorher war, weiß die Ansicht.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoomLight {
     pub place: PlaceId,
     /// Tageslichtanteil in ‰.
     pub share: u16,
     pub on: bool,
+    /// Ein Bewohner geht hindurch oder hinaus: Er macht kein Licht, lässt es aber an, bis er
+    /// draußen ist.
+    pub passing: bool,
+    /// Der Spieler ist hier und hat nichts verstellt: Es bleibt, wie es war.
+    pub attended: bool,
+}
+
+impl RoomLight {
+    /// Raum, dessen Lampe aus ist.
+    pub const fn off(place: PlaceId, share: u16) -> Self {
+        Self {
+            place,
+            share,
+            on: false,
+            passing: false,
+            attended: false,
+        }
+    }
+}
+
+/// Wer in First-Person durch das Viertel geht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewer {
+    /// Sein Fußpunkt.
+    pub foot_mm: [i32; 3],
+    /// Er bedient Schalter selbst. Sonst zählt er wie ein Bewohner: im Autopilot und in
+    /// Läufen ohne Spieler.
+    pub by_hand: bool,
 }
 
 /// Licht aller Räume aus `daylight`, in derselben Reihenfolge (nach
-/// `PlaceId`).
+/// `PlaceId`). Wie ein Raum geschaltet wird, sagt [`PlaceMeta::lamp`] (Notiz 0068):
 ///
-/// - **Belegt** ist der Raum, in dem eine wache Kapsel steht. Es zählt die
-///   Position, nicht [`crate::AgentVisual::place`]: Unterwegs ist das noch der
-///   Ort, von dem sie kommt. Schlafende zählen nicht (Peter, 2026-12-22), wer
-///   in der Außenwelt ist, auch nicht.
-/// - **Laden** ist wie bei den Betrieben ein öffentlicher Raum mit
-///   Öffnungszeiten. Ob er offen ist, sagt `OpeningHours::is_open`, auch wenn
-///   die Simulation einmal früher für Kunden schließt. Vorläufig, Frage an
-///   Peter: diese Zeiten sowie Tafel und Maklerbüro als Läden.
-/// - `player_mm` ist der **Fußpunkt** des Spielers in First-Person, sonst
-///   `None`. Er zählt wie eine Kapsel.
+/// - **Schalter:** Die Stellung des Spielers gilt vor allem anderen (`hand`). Sonst macht
+///   Licht, wer im Dunkeln wach in seinem Raum ist oder dorthin geht. Wer nur hindurchgeht,
+///   macht keins.
+/// - **Zeitlicht** im Treppenhaus: brennt im Dunkeln bei jedem, der dort ist.
+/// - **Laden:** ein öffentlicher Raum mit Öffnungszeiten. Ob er offen ist, sagt
+///   `OpeningHours::is_open`, auch wenn die Simulation einmal früher für Kunden schließt.
+///   Danach wie ein Zeitlicht. Vorläufig, Frage an Peter: diese Zeiten sowie Tafel und
+///   Maklerbüro als Läden.
+///
+/// Es zählt die Position, nicht [`crate::AgentVisual::place`]: Unterwegs ist das noch der
+/// Ort, von dem jemand kommt. Schlafende zählen nicht (Peter, 2026-12-22), wer in der
+/// Außenwelt ist, auch nicht.
+///
+/// [`PlaceMeta::lamp`]: city_content::PlaceMeta::lamp
+#[allow(clippy::too_many_arguments)]
 pub fn room_lights(
     scene: &Scene,
     layout: &SceneLayout,
     registry: &Registry,
     daylight: &[RoomDaylight],
     at: SimTime,
-    player_mm: Option<[i32; 3]>,
+    viewer: Option<Viewer>,
+    hand: impl Fn(PlaceId) -> Option<bool>,
 ) -> Vec<RoomLight> {
     let outside = sky(at).outside;
-    let awake = scene.agents.iter().filter(|a| !a.asleep);
-    let occupied: BTreeSet<PlaceId> = awake
-        .map(|a| [a.position.x, a.position.y, a.position.z].map(|m| meters_to_mm(f64::from(m))))
-        .chain(player_mm)
-        .filter_map(|foot| layout.place_at_mm(foot))
-        .collect();
+    // Wer in einem Raum ist, und wer davon bleibt.
+    let (mut inside, mut using) = (BTreeSet::new(), BTreeSet::new());
+    for a in scene.agents.iter().filter(|a| !a.asleep) {
+        let foot = [a.position.x, a.position.y, a.position.z].map(|m| meters_to_mm(f64::from(m)));
+        if let Some(place) = layout.place_at_mm(foot) {
+            inside.insert(place);
+            if place == a.bound_for.unwrap_or(a.place) {
+                using.insert(place);
+            }
+        }
+    }
+    let mut attended = None;
+    if let Some(viewer) = viewer
+        && let Some(place) = layout.place_at_mm(viewer.foot_mm)
+    {
+        inside.insert(place);
+        match viewer.by_hand {
+            true => attended = Some(place),
+            false => _ = using.insert(place),
+        }
+    }
     let places = registry.district_layout(&layout.district);
-    let open = |place| {
-        places
-            .and_then(|d| d.place_meta(place))
-            .filter(|m| m.access == AccessRule::Public)
-            .and_then(|m| m.opening_hours.as_ref())
-            .is_some_and(|hours| hours.is_open(at))
+    let light = |r: &RoomDaylight| {
+        let meta = places.and_then(|d| d.place_meta(r.place));
+        let on = |occupied, open| room_light_on(occupied, open, outside, r.permille);
+        let base = RoomLight::off(r.place, r.permille);
+        let present = inside.contains(&r.place);
+        match meta.and_then(PlaceMeta::lamp) {
+            Some(LampControl::Switch) => match hand(r.place) {
+                Some(on) => RoomLight { on, ..base },
+                None => RoomLight {
+                    on: on(using.contains(&r.place), false),
+                    passing: on(present && attended != Some(r.place), false),
+                    attended: attended == Some(r.place),
+                    ..base
+                },
+            },
+            Some(LampControl::Hours) => {
+                let hours = meta.and_then(|m| m.opening_hours.as_ref());
+                RoomLight {
+                    on: on(present, hours.is_some_and(|h| h.is_open(at))),
+                    ..base
+                }
+            }
+            Some(LampControl::Timer) | None => RoomLight {
+                on: on(present, false),
+                ..base
+            },
+        }
     };
-    daylight
-        .iter()
-        .map(|r| RoomLight {
-            place: r.place,
-            share: r.permille,
-            on: room_light_on(
-                occupied.contains(&r.place),
-                open(r.place),
-                outside,
-                r.permille,
-            ),
-        })
-        .collect()
+    daylight.iter().map(light).collect()
 }
 
 #[cfg(test)]

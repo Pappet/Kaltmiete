@@ -40,9 +40,10 @@ use crate::objects::ActiveInteraction;
 use crate::player::autopilot::Autopilot;
 use crate::player::gig::CrateGig;
 use crate::player::job::{Employment, Post, Record, Shift};
+use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, GigBoard, GigKind, Mailbox, Message, MessageKind, PlayerActivity,
+    ActiveLapse, GigBoard, GigKind, HandLamps, Mailbox, Message, MessageKind, PlayerActivity,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -262,6 +263,7 @@ macro_rules! relink_inner {
 }
 
 relink_inner!(
+    HandLamps,
     HouseholdMember,
     Households,
     Inbox,
@@ -279,7 +281,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, hand_lamps, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -303,6 +305,7 @@ relink! {
     PlanBlock { kind, hardness, start_minute, end_minute, allowed_tags }
     Location { place }
     Identity { first_name, last_name, gender, age }
+    HandLamp { on, users }
     ClimateExposure { cold_ticks, cool_awake_ticks }
     RateModifier { factor, extra_per_hour }
     StatusEffects { active, progress }

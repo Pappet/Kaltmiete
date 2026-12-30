@@ -362,6 +362,7 @@ pub(crate) mod tests {
             floor,
             building: building.map(str::to_owned),
             place: PlaceId(1),
+            bound_for: None,
             color: RoleColor::new(1, 2, 3),
             label: "Peter · Duschen".into(),
             state: VisualState::Interacting,

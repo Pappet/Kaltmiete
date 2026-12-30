@@ -174,6 +174,9 @@ struct RawLine {
     lapse: Option<RawLapse>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    lamp: Option<RawLamp>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -182,6 +185,14 @@ struct RawLine {
 struct RawChoose {
     object: ObjectId,
     interaction: String,
+}
+
+/// Lampe eines Raums, mit seiner Orts-ID.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLamp {
+    place: String,
+    on: bool,
 }
 
 /// Qualität in Promille, Dauer in Ticks.
@@ -279,6 +290,7 @@ impl RawLine {
                 });
             }
             Intent::SetAutopilot(on) => raw.autopilot = Some(on),
+            Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
         }
         Ok(raw)
     }
@@ -339,9 +351,11 @@ impl RawLine {
         };
         let lapse = lapse.map(Intent::SetLapse);
         let autopilot = self.autopilot.map(Intent::SetAutopilot);
+        let lamp = (self.lamp).map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
+            lamp,
         ]
         .into_iter()
         .flatten()

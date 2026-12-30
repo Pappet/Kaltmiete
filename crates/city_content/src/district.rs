@@ -546,6 +546,35 @@ pub struct PlaceMeta {
     pub capacity: u16,
 }
 
+/// Wer das Licht eines Raums schaltet (Notiz 0068). Vorläufig, Frage an Peter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LampControl {
+    /// Zeitlicht: brennt, solange jemand da ist. Treppenhäuser und Keller.
+    Timer,
+    /// Laden: brennt während der Öffnungszeit, sonst wie ein Zeitlicht.
+    Hours,
+    /// Ein Schalter neben der Tür.
+    Switch,
+}
+
+impl PlaceMeta {
+    /// Wie das Licht dieses Orts geschaltet wird, `None` draußen.
+    pub fn lamp(&self) -> Option<LampControl> {
+        if self.category != PlaceCategory::Room {
+            return None;
+        }
+        Some(
+            if self.access == AccessRule::Public && self.opening_hours.is_some() {
+                LampControl::Hours
+            } else if ["stairwell", "cellar"].contains(&self.kind.as_str()) {
+                LampControl::Timer
+            } else {
+                LampControl::Switch
+            },
+        )
+    }
+}
+
 /// Kontext eines Agenten zur Auswertung von Zugangsregeln bei der Wegsuche.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccessContext {

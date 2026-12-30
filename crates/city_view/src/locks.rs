@@ -54,6 +54,11 @@ impl Locks {
         }
     }
 
+    /// Begann der Lauf mit einem Spieler?
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     /// Steht der Spieler an der Tür dieses Portals vor einer Fläche?
     pub fn blocks(&self, portal: usize) -> bool {
         self.closed.contains(&portal)

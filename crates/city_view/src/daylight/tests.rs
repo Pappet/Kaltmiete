@@ -146,9 +146,8 @@ fn morgens_wird_es_zuegig_hell() {
 fn lampen_blinken_nicht() {
     let light = |on| {
         [RoomLight {
-            place: PlaceId(1),
-            share: 0,
             on,
+            ..RoomLight::off(PlaceId(1), 0)
         }]
     };
     let frame = Some(1.0 / 60.0);
@@ -178,6 +177,48 @@ fn lampen_blinken_nicht() {
         lamps.step(&light(true), frame, false);
     }
     assert_eq!(lamps.of(PlaceId(1)), 1.0);
+}
+
+/// Wer hindurch- oder hinausgeht, macht kein Licht, lässt es aber an, bis er draußen ist.
+/// Der Spieler ändert nichts, solange er nur da ist. Eine Aufnahme kennt kein Vorher.
+#[test]
+fn was_an_ist_bleibt_an() {
+    let off = RoomLight::off(PlaceId(1), 0);
+    let on = RoomLight { on: true, ..off };
+    let passing = RoomLight {
+        passing: true,
+        ..off
+    };
+    let attended = RoomLight {
+        attended: true,
+        ..off
+    };
+    for (steps, want) in [
+        (vec![off, passing], false),
+        (vec![on, passing, passing], true),
+        (vec![on, passing, off], false),
+        (vec![passing], true),
+        (vec![off, attended], false),
+        (vec![attended], false),
+        (vec![on, attended, attended], true),
+        (vec![on, attended, off, attended], false),
+    ] {
+        for fixed in [false, true] {
+            let mut lamps = Lamps::default();
+            for l in &steps {
+                match fixed {
+                    true => lamps.settle(&[*l]),
+                    false => lamps.step(&[*l], Some(0.1), false),
+                }
+            }
+            assert_eq!(lamps.lit().contains(&PlaceId(1)), want, "{steps:?} {fixed}");
+        }
+    }
+    let mut lamps = Lamps::default();
+    for (l, want) in [(passing, 1.0), (off, 0.0), (passing, 1.0), (attended, 0.0)] {
+        lamps.step(&[l], None, false);
+        assert_eq!(lamps.of(PlaceId(1)), want, "{l:?}");
+    }
 }
 
 /// Zählt an einer Folge von Helligkeiten die Wechsel um mehr als 20 %: jedes Mal, wenn
@@ -228,9 +269,8 @@ fn nachleuchten_begrenzt_die_wechsel() {
         let mut seen = Swings::default();
         for frame in 0..20 * fps {
             let light = [RoomLight {
-                place: PlaceId(1),
-                share: 0,
                 on: frame % (on + off) < on,
+                ..RoomLight::off(PlaceId(1), 0)
             }];
             lamps.step(&light, Some(1.0 / fps as f32), holds);
             let room = Some((0, lamps.of(PlaceId(1))));
@@ -278,9 +318,8 @@ fn ohne_zeitraffer_kein_nachleuchten() {
     }
     let light = |on| {
         [RoomLight {
-            place: PlaceId(1),
-            share: 0,
             on,
+            ..RoomLight::off(PlaceId(1), 0)
         }]
     };
     let dt = 1.0 / 60.0;
@@ -334,6 +373,7 @@ fn scene_lights(app: &App) -> Vec<RoomLight> {
         &world.resource::<Rooms>().0,
         world.resource::<Sim>().0.now(),
         None,
+        |_| None,
     );
     let places: Vec<_> = lights.iter().map(|l| l.place).collect();
     let map = world.resource::<LightMap>();
@@ -351,10 +391,14 @@ fn expected(app: &App, lights: &[RoomLight], levels: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Was eine Aufnahme zeigt: jede Lampe ganz an oder ganz aus.
+/// Jede Lampe ganz an oder ganz aus. Wer nur durch ein Zimmer geht, lässt sie, wie sie ist;
+/// in einer Aufnahme ist sie dann an.
 fn settled(app: &App) -> Vec<f32> {
     let lights = scene_lights(app);
-    let levels: Vec<_> = lights.iter().map(|l| f32::from(l.on)).collect();
+    let held = app.world().resource::<Clockwork>().held;
+    let lit = &app.world().resource::<Lit>().0;
+    let on = |l: &RoomLight| l.on || l.passing && (held || lit.contains(&l.place));
+    let levels: Vec<_> = lights.iter().map(|l| f32::from(on(l))).collect();
     expected(app, &lights, &levels)
 }
 
@@ -378,7 +422,7 @@ fn lampen_bei_120x_ruhig() {
         }
         let lights = scene_lights(&app);
         for (level, l) in levels.iter_mut().zip(&lights) {
-            *level = plain_step(*level, l.on, 1.0 / FPS as f32);
+            *level = plain_step(*level, l.on || l.passing, 1.0 / FPS as f32);
         }
         for (room, light) in before.iter_mut().zip(expected(&app, &lights, &levels)) {
             room.see(frame, light);
@@ -399,19 +443,20 @@ fn lampen_bei_1x_und_5x_wie_frueher() {
         let mut app = town(SimTime::at(1, 6, 20), scale);
         // Im ersten Bild steht jede Lampe gleich richtig, `town` rechnet es schon.
         let first = scene_lights(&app);
-        let mut levels: Vec<_> = first.iter().map(|l| f32::from(l.on)).collect();
-        let mut last = first;
+        let mut lit: Vec<_> = first.iter().map(|l| l.on || l.passing).collect();
+        let mut levels: Vec<_> = lit.iter().map(|&on| f32::from(on)).collect();
         let mut off = 0;
         for frame in 0..seconds * 60 {
             app.update();
             let lights = scene_lights(&app);
-            for ((level, l), last) in levels.iter_mut().zip(&lights).zip(&last) {
-                *level = plain_step(*level, l.on, 1.0 / 60.0);
-                off += usize::from(last.on && !l.on);
+            for ((level, l), lit) in levels.iter_mut().zip(&lights).zip(&mut lit) {
+                let on = l.on || l.passing && *lit;
+                *level = plain_step(*level, on, 1.0 / 60.0);
+                off += usize::from(*lit && !on);
+                *lit = on;
             }
             let want = expected(&app, &lights, &levels);
             assert_eq!(brightness(&app), want, "{scale:?}, Bild {frame}");
-            last = lights;
         }
         assert!(off > 0, "{scale:?}: niemand hat einen Raum verlassen");
     }

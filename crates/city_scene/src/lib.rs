@@ -160,6 +160,8 @@ pub struct AgentVisual {
     pub building: Option<String>,
     /// Aktueller Ort (`Location`).
     pub place: PlaceId,
+    /// Ort, zu dem er unterwegs ist: das Ende des Wegs, nicht der nächste Raum.
+    pub bound_for: Option<PlaceId>,
     pub color: RoleColor,
     /// „Vorname · Tätigkeit“ ([`display_name`]: „Peter S.“, wenn zwei
     /// Bewohner Peter heißen).
@@ -508,6 +510,7 @@ pub fn scene(
             floor,
             building,
             place,
+            bound_for: task.filter(|_| travelling).map(|t| t.place),
             color: role_color(world.get::<Role>(entity).map(|r| r.role_id.as_str())),
             label,
             state,
