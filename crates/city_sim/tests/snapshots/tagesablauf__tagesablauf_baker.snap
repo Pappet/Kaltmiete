@@ -19,9 +19,9 @@ Tag 1 (Monday)
   07:07–07:08  checkout.pay           bakery_shop
   07:08–07:09  oven.bake              bakehouse  ABBR. Unterbrochen
   07:09–07:11  checkout.pay           bakery_shop
-  07:11–07:14  oven.bake              bakehouse  ABBR. Unterbrochen
-  07:14–07:16  checkout.pay           bakery_shop
-  07:16–07:55  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:11–07:13  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:13–07:15  checkout.pay           bakery_shop
+  07:15–07:55  oven.bake              bakehouse  ABBR. Unterbrochen
   07:55–07:56  checkout.pay           bakery_shop
   07:56–08:04  counter.serve          bakery_shop  ABBR. Unterbrochen
   08:04–08:05  checkout.pay           bakery_shop
