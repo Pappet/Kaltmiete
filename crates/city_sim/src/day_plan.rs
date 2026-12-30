@@ -739,7 +739,7 @@ pub fn generate_day_plans_system(
     let world_seed = seed.0;
 
     query
-        .par_iter_mut()
+        .iter_mut()
         .for_each(|(agent, role, autopilot, mut plans)| {
             if u64::from(agent.id.raw()) % DAY_PLAN_SPREAD_TICKS != slot {
                 return;
