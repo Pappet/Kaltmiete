@@ -2042,7 +2042,10 @@ fn queue_metrics_from_a_run() {
     assert_eq!(d.aborts.get("Ungeduld"), Some(&d.impatience));
     assert_eq!(d.queue_wait.keys().collect::<Vec<_>>(), vec![key]);
     let w = &d.queue_wait[key];
-    assert_eq!((w.served, w.left), (0, d.impatience), "{w:?}");
+    // Wer beim Schließen um 13 Uhr noch vorn steht, geht, weil der Vertrag nicht mehr gilt.
+    let closed = d.aborts.get("Bedingung nicht erfüllt").copied();
+    let left = d.impatience + closed.unwrap_or(0);
+    assert_eq!((w.served, w.left), (0, left), "{w:?} {:?}", d.aborts);
     // Jede Wartende ging genau an ihrer Grenze (auf die Minute gerundet).
     let (low, high) = (
         f64::from(rules.patience_min_minutes),
@@ -2188,7 +2191,19 @@ fn wait_stats_count_events_exactly() {
 /// (Bäckerei, 13:00).
 #[test]
 fn fast_path_matches_full_run_in_district_with_queues() {
-    let (config, registry) = scenario("mini_7_tage.ron");
+    for leisure in [true, false] {
+        fast_path_matches(leisure);
+    }
+}
+
+/// `leisure`: Untätige gehen in ihrer Freizeit weg (Notiz 0067). Dann steht zum Ladenschluss
+/// auf diesem Seed niemand mehr herum, den `shop.leave` hinausführt; den Kehraus zeigt der
+/// Lauf ohne sie.
+fn fast_path_matches(leisure: bool) {
+    let (config, mut registry) = scenario("mini_7_tage.ron");
+    if !leisure {
+        registry.balance.pastime = Default::default();
+    }
     let mut fast = SimWorld::new(config.seed, &registry);
     let mut full = SimWorld::new(config.seed, &registry);
     for sim in [&mut fast, &mut full] {
@@ -2220,12 +2235,17 @@ fn fast_path_matches_full_run_in_district_with_queues() {
     // Betriebe (#51): Ladenschlüsse liegen im Vergleich, und der Kehraus
     // führt Kundschaft mit `shop.leave` hinaus.
     assert!(!fast.business_closings(3).is_empty());
-    assert!(
-        fast_events
-            .iter()
-            .any(|e| e.task_id == "shop.leave" && matches!(e.kind, TaskEventKind::Started { .. })),
-        "kein `shop.leave` nach Ladenschluss"
-    );
+    let starts = |id: &str| {
+        let started = |k: &TaskEventKind| matches!(k, TaskEventKind::Started { .. });
+        (fast_events.iter()).any(|e| e.task_id == id && started(&e.kind))
+    };
+    if leisure {
+        for id in ["pastime.home", "pastime.shop", "pastime.walk"] {
+            assert!(starts(id), "{id}");
+        }
+    } else {
+        assert!(starts("shop.leave"), "kein `shop.leave` nach Ladenschluss");
+    }
     assert!(
         fast.schedule_runs() < full.schedule_runs(),
         "{} gegen {}",

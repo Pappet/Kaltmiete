@@ -96,13 +96,15 @@ fn lebt_von_seiner_arbeit() {
 }
 
 /// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und ohne
-/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Ohne Autopilot versorgt er sich
+/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Seed 2, denn seit der Freizeit
+/// (Notiz 0067) kauft er etwas weniger und zahlt sie auf Seed 1 als einzigem der Seeds 1–12
+/// gerade noch. Ohne Autopilot versorgt er sich
 /// nicht. Beides melden die Erwartungen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn erwartungen_schlagen_an() {
     let without_opening = |gigs| {
-        let (scenario, mut registry) = scenario(1);
+        let (scenario, mut registry) = scenario(2);
         let bakery = registry.businesses.get_mut("bakery").unwrap();
         bakery.openings.clear();
         report(&scenario, registry, gigs)

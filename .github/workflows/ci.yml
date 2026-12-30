@@ -85,6 +85,8 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/pfand_7_tage.ron --check-determinism --report csv
       - name: Flaschensammler (Issue #79, Auszahlungen, Außenbereiche und Ertrag, Seeds 1–3)
         run: cargo test --release -p city_headless --test pfand
+      - name: Freizeit der Untätigen (Issue #246, Orte, Gedränge und Abwechslung über 14 Tage, Seeds 1–3)
+        run: cargo test --release -p city_headless --test freizeit -- --nocapture
       - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)
         run: cargo test --release -p city_headless --test ohne_geld
       - name: Szenario „Mängel, 7 Tage“ (Issue #54, mit Determinismus-Prüfung)

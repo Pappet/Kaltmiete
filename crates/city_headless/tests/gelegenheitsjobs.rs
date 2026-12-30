@@ -210,6 +210,14 @@ fn eine_woche_am_brett() {
         assert!(wages >= Money(26_000), "Seed {seed}: {wages}");
         assert!(!with_job.crates.is_empty(), "Seed {seed}: keine Zeit");
     }
+    // Wer zuerst am Wasserhahn ist, entscheidet sich am ersten Morgen: Auf den Seeds 1–24 war
+    // er es 13-mal, vor der Freizeit der Bewohner (Notiz 0067) 8-mal.
+    for seed in 4..=12 {
+        if repaired == 0 {
+            let (config, registry) = scenario(seed, Case::Gigs);
+            repaired += observe(&config, &registry).repairs.len();
+        }
+    }
     assert!(repaired > 0, "nie repariert");
 }
 
