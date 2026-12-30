@@ -575,7 +575,9 @@ fn ein_tag_in_mini() {
                     continue;
                 };
                 assert_eq!(unknown.note(&action.tag), None, "{}", v.label);
-                assert_eq!(action.object_type.is_none(), action.slot.is_empty());
+                // Der Mülleimer hat keinen Slot, sonst hat genau ein Gegenstand kein Möbel.
+                let slotless = action.object_type.as_deref().is_none_or(|o| o == "trash_bin");
+                assert_eq!(slotless, action.slot.is_empty(), "{action:?}");
                 items += usize::from(action.object_type.is_none());
                 // Was vorher schon lief, sagt nichts über die Ankunft.
                 if !full || action.started_at < start {

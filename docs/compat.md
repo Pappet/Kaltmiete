@@ -131,7 +131,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron 
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
-cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Fr 07:49 in der Bäckerei, Schlange an der Kasse
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:51:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron     # Sa 07:58 hinter der Theke im Kiosk, kassieren

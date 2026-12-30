@@ -1088,6 +1088,8 @@ fn die_ganze_kette_in_mini() {
         let mut states: BTreeMap<AgentId, State> = BTreeMap::new();
         let mut glide = Glide::default();
         let mut stood: BTreeMap<AgentId, u32> = BTreeMap::new();
+        // Seit wann (Tick) jemand ohne Tätigkeit ist.
+        let mut idle: BTreeMap<AgentId, f64> = BTreeMap::new();
         let (mut lying, mut seated, mut gaps) = (0, 0, 0);
         // Vier Echtminuten.
         for frame in 1..=240 * hz {
@@ -1138,8 +1140,14 @@ fn die_ganze_kette_in_mini() {
                 let sleeps = |s: &State| s.clip == Clip::Lie;
                 lying += u32::from(sleeps(&state));
                 seated += u32::from(state.clip == Clip::Sit);
+                let rests = raw.state == VisualState::Idle && raw.action.is_none();
+                if !rests {
+                    idle.remove(&v.agent);
+                }
                 if let Some(last) = last {
-                    let gap = raw.state == VisualState::Idle && raw.action.is_none();
+                    // Zwei Ticks trennen zwei Aufgaben. Wer länger nichts tut, ist wach und
+                    // steht zu Recht auf.
+                    let gap = rests && now.t - *idle.entry(v.agent).or_insert(now.t) < 2.0;
                     if sleeps(last) && gap {
                         gaps += 1;
                         assert_eq!(state.pose, last.pose, "{}", v.label);

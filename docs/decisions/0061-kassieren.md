@@ -108,9 +108,9 @@ beginnt er bei ihm von vorn, die Zeit läuft weiter.
 
 ## Folgen
 
-- Vorlage `scenarios/start/kasse_uebernehmen.ron`: Samstag, Tag 6 (bis Notiz 0067 Tag 13), 07:58, hinter Theke 1 im
+- Vorlage `scenarios/start/kasse_uebernehmen.ron`: Samstag, Tag 20 (bis Notiz 0067 Tag 13), 07:58, hinter Theke 1 im
   Kiosk, der um 08:00 öffnet. Die Kundschaft wartet zu Beginn noch nicht, der erste Kunde bezahlt
-  gegen 08:03.
+  gegen 08:11.
 - `PlayerOption` sagt mit `serves`, dass er kassiert statt zu bezahlen. Das Angebot heißt dann
   „Kasse übernehmen“.
 - Die Aufnahmeserie kennt die Zeile `kasse Tag Uhrzeit TASTEN` (`shots/kasse.txt`).
@@ -123,7 +123,7 @@ Seed 1, im Runner (2026-12-28). Echtzeit bei 1×, der Rest je Kunde mit 20×:
 | --- | --- | --- |
 | Tag 13, rund 7 s je Kunde | 20 in zwei Spielstunden | 212 s |
 | Tag 13, 8 s, reihum gut, mäßig, automatisch, zu spät | 10 in der ersten Spielstunde | 213 s |
-| Tag 6, rund 7 s je Kunde | 19 in zwei Spielstunden | 228 s |
+| Tag 20 (seit Notiz 0067), 8 s, reihum gut, mäßig, automatisch, zu spät | 10 in der ersten Spielstunde | 223 s |
 
 Sie kommen nicht als Schlange: Dazwischen liegen 10 bis 38 Echtsekunden, die sich mit `R` oder `3`
 vorspulen lassen. An der zweiten Theke kassiert das Personal des Kiosks.

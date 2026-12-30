@@ -193,7 +193,9 @@ impl Seen {
             );
             let (from, to) = (action.started_at.ticks(), action.ends_at.ticks());
             assert!(from as f64 <= t && t < to as f64, "{what}: {from} {t} {to}");
-            assert_eq!(action.object_type.is_none(), action.slot.is_empty());
+            // Der Mülleimer hat keinen Slot, sonst hat genau ein Gegenstand kein Möbel.
+            let slotless = action.object_type.as_deref().is_none_or(|o| o == "trash_bin");
+            assert_eq!(slotless, action.slot.is_empty(), "{action:?}");
             self.actions.insert((
                 action.tag.clone(),
                 action.object_type.clone(),

@@ -978,11 +978,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// Alle 60 Türen von `mini`, davon drei Schiebetüren; je ein Gebäude.
+    /// Alle 61 Türen von `mini`, davon drei Schiebetüren; je ein Gebäude.
     #[test]
-    fn mini_hat_60_tueren() {
+    fn mini_hat_61_tueren() {
         let doors = mini();
-        assert_eq!(doors.all.len(), 60);
+        assert_eq!(doors.all.len(), 61);
         let keys = |d: &Door| [d.opening.a_key.clone(), d.opening.b_key.clone()];
         let sliding: Vec<_> = doors.all.iter().filter(|d| d.sliding).collect();
         assert_eq!(sliding.len(), 3, "{sliding:?}");
@@ -1461,10 +1461,13 @@ pub(crate) mod tests {
             assert!(blocks(&app, None, a, b), "{name}: zu");
             assert!(!blocks(&app, Some(o.floor - 1), a, b), "{name}: Schnitt");
             assert!(!blocks(&app, None, c, d), "{name}: zu, davor");
-            let foot = near(o, 0.7, 0.0);
-            let mut p = app.world_mut().resource_mut::<Player>();
-            (p.walk, p.prev) = (WalkState::at(foot), foot);
-            frames(&mut app, 20);
+            // Er kommt von derselben Seite, sonst wiche das Blatt zur anderen aus.
+            for (depth, n) in [(1.6, 1), (0.7, 20)] {
+                let foot = near(o, depth, 0.0);
+                let mut p = app.world_mut().resource_mut::<Player>();
+                (p.walk, p.prev) = (WalkState::at(foot), foot);
+                frames(&mut app, n);
+            }
             assert!(!blocks(&app, None, a, b), "{name}: offen");
             // Das Blatt steht jetzt auf der anderen Seite quer vor der Wand.
             assert_eq!(blocks(&app, None, c, d), !door.sliding, "{name}: Blatt");
@@ -1780,7 +1783,7 @@ pub(crate) mod tests {
             app.world_mut().run_system_once(draw).unwrap();
             let mut leaves = app.world_mut().query::<(&Leaf, &Transform, &Visibility)>();
             let doors = app.world().resource::<Doors>();
-            assert_eq!(leaves.iter(app.world()).count(), 60);
+            assert_eq!(leaves.iter(app.world()).count(), 61);
             for (leaf, transform, vis) in leaves.iter(app.world()) {
                 let door = &doors.all[leaf.0];
                 let below = floor.is_none_or(|f| door.opening.floor <= f);

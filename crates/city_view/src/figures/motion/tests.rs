@@ -1030,7 +1030,7 @@ fn taetigkeiten_blenden_bei_1x() {
 #[test]
 fn wechsel_ohne_zucken() {
     for (scale, starts, frames) in [
-        (TimeScale::X1, [223_300, 233_000, 236_100], 900),
+        (TimeScale::X1, [230_400, 230_850, 231_300], 900),
         (TimeScale::X5, [219_600, 226_000, 232_600], 1_800),
     ] {
         let (mut gaps, mut direct, mut cut) = (0, 0, 0);

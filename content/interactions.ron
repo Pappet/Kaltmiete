@@ -363,7 +363,7 @@ InteractionsFile(
         // (`drink.finish_out`) oder zu Hause (`drink.finish`).
         Interaction(
             id: "goods.take_beer",
-            name: "Bier aus dem Kühlschrank nehmen",
+            name: "Bier nehmen",
             tags: ["goods.take_beer"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
@@ -375,7 +375,7 @@ InteractionsFile(
         ),
         Interaction(
             id: "goods.take_lemonade",
-            name: "Limonade aus dem Kühlschrank nehmen",
+            name: "Limonade nehmen",
             tags: ["goods.take_lemonade"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
@@ -387,7 +387,7 @@ InteractionsFile(
         ),
         Interaction(
             id: "goods.take_water",
-            name: "Wasser aus dem Kühlschrank nehmen",
+            name: "Wasser nehmen",
             tags: ["goods.take_water"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
@@ -417,7 +417,7 @@ InteractionsFile(
         // Der Spieler nimmt ein Stück je Wahl (Notiz 0050).
         Interaction(
             id: "goods.take_groceries",
-            name: "Lebensmittel aus dem Regal nehmen",
+            name: "Lebensmittel nehmen",
             tags: ["goods.take_groceries"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
@@ -738,7 +738,7 @@ InteractionsFile(
         // gleich nach der Kasse trinken und das Leergut am Automaten daneben abgeben kann.
         Interaction(
             id: "drink.finish_out",
-            name: "Getränk vor Ort trinken",
+            name: "Getränk austrinken",
             tags: ["drink"],
             actors: [ Actor(slot: "guest", animation: "drink_stand") ],
             conditions: [],

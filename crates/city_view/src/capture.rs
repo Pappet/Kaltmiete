@@ -1101,10 +1101,10 @@ postfach 1 00:00:10 auf
         let page = |i: usize| seen[i].1.clone().unwrap();
         assert!(page(1).keys.starts_with("Eingabe scannt"));
         assert_eq!(page(1).goods.len(), 1);
-        assert!(page(2).pieces.contains("[10 €]"));
+        assert!(page(2).pieces.contains("[5 €]"));
         assert_eq!(
             page(2).sums,
-            "Summe 25,00 €\nBekommen 40,00 €\nHingelegt 15,00 €"
+            "Summe 35,00 €\nBekommen 40,00 €\nHingelegt 5,00 €"
         );
         assert!(
             page(3)

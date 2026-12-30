@@ -138,8 +138,9 @@ Bisher waren es `b03116d947376148`, `5bf117e410e350be`, `33fc744c5df50829`.
 
 - Zum Ladenschluss steht kaum noch jemand untätig im Laden. Den Kehraus mit `shop.leave` prüfen zwei
   Tests deshalb zusätzlich ohne Freizeit.
-- Schlangen an der Kasse sind seltener. Die Vorlage `kasse_mit_schlange` beginnt jetzt am Freitag, Tag 12,
-  um 07:49 Uhr.
+- Schlangen an der Kasse sind seltener. Die Vorlage `kasse_mit_schlange` beginnt jetzt am Samstag, Tag 6,
+  um 07:51:50 Uhr. `kasse_uebernehmen` ist von Tag 13 auf Tag 20 gerückt: Von den Samstagen des
+  Spielmonats hat nur er zehn Kunden in der ersten Stunde.
 - Aufnahmen und Hashes von vorher passen nicht mehr.
 
 ## Vorläufig, Fragen an Peter

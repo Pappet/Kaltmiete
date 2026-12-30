@@ -114,7 +114,7 @@ fn raumlicht_in_mini() {
     let night = mini.scene(&sim);
     let lights = mini.lights(&night, sim.now(), None);
     let keys: Vec<PlaceId> = lights.iter().map(|l| l.place).collect();
-    assert_eq!(keys.len(), 64);
+    assert_eq!(keys.len(), 65);
     assert!(keys.is_sorted());
     let sleeps = |v: &AgentVisual| v.label.ends_with("· Schlafen");
     let in_room = |place| {
@@ -325,7 +325,7 @@ fn jede_kapsel_steht_in_einem_ort() {
 #[test]
 fn ort_auf_der_tuerlinie() {
     let mini = Mini::new();
-    assert_eq!(mini.graybox.openings.len(), 60);
+    assert_eq!(mini.graybox.openings.len(), 61);
     for o in &mini.graybox.openings {
         let (first, second) = if o.a_first { (o.a, o.b) } else { (o.b, o.a) };
         let mid = (o.edge.from + o.edge.to) / 2;

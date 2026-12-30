@@ -1,4 +1,4 @@
-// Freitag, Tag 12, 07:49 Uhr in der Bäckerei: Einer steht schon an, gleich
+// Samstag, Tag 6, 07:51:50 Uhr in der Bäckerei: Einer steht schon an, gleich
 // kommt noch einer dazu. Schlangen sind im Mini-Viertel kurz, diese löst sich nach
 // knapp zwei Spielminuten auf. Der Test `szenario_start` merkt, wenn sie sich
 // verschiebt.
@@ -7,8 +7,8 @@ Scenario(
     name: "Kasse mit Schlange",
     district: "mini",
     seed: 1,
-    days: 13,
-    start: Some("12 07:49"),
+    days: 7,
+    start: Some("6 07:51:50"),
     player: Some((
         place: Some("bakery_shop"),
         needs: {"hunger": 40.0},
