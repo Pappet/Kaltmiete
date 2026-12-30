@@ -5,6 +5,7 @@ use crate::business::{Businesses, DepositCounters};
 use crate::economy::{Booking, BookingPurpose, Party};
 use crate::goods::{CarrySlot, CreateReason, DepartReason, GoodsError, ItemChange, ItemLocation};
 use crate::objects::ObjectCatalog;
+use crate::test_support::set_needs;
 use city_content::ExecutionMode;
 use city_core::{FlowCategory, ItemId};
 
@@ -26,11 +27,9 @@ fn kiosk_account() -> AccountId {
     AccountId::business("mini", "kiosk")
 }
 
-/// Der Spieler darf das Wasser im Kiosk von `mini` nehmen, anders als im Content.
+/// Der Kiosk von `mini`, in dem nur der Spieler Pfand bewegt, und nur mit Wasser.
 fn with_water() -> Registry {
     let mut reg = registry();
-    let take = reg.interactions.get_mut("goods.take_water").unwrap();
-    take.modes.push(ExecutionMode::PlayerAuto);
     // Andere Ware mit Pfand und andere Käufer blieben nur in den Zählern hängen.
     reg.balance.businesses.walk_in_drinks.clear();
     reg.tasks.remove("kiosk.buy_drink").unwrap();
@@ -109,13 +108,67 @@ impl Shop {
     }
 }
 
-/// Von Hand kauft der Spieler keine Getränke: Der Kühlschrank im Laden bietet ihm nichts an.
+/// Issue #246: Der Kühlschrank bietet dem Spieler jedes Getränk an, den leeren Kasten
+/// nicht. Er bezahlt es mit Pfand an der Kasse, trinkt es am Stehtisch, und das Leergut
+/// nimmt der Automat. Vor dem Bezahlen gibt es dort nichts zu trinken.
 #[test]
-fn cooler_offers_nothing_to_the_player() {
-    let s = kiosk();
-    let cooler = object_id("mini", "kiosk_cooler");
-    assert_eq!(s.sim.player_options(cooler), []);
-    assert_ne!(s.sim.player_options(s.display), []);
+fn player_buys_and_drinks_by_hand() {
+    const DRINK: &str = "drink.finish_out";
+    let table = object_id("mini", "kiosk_table_1");
+    for (good, price, deposit, thirst) in [
+        ("beer", 188, 8, 8.0),
+        ("lemonade", 175, 25, 15.0),
+        ("water", 125, 25, 25.0),
+    ] {
+        let mut s = kiosk();
+        s.display = object_id("mini", "kiosk_cooler");
+        let offered = s.sim.player_options(s.display);
+        let offered: Vec<_> = offered.iter().map(|o| o.interaction.as_str()).collect();
+        assert_eq!(
+            offered,
+            ["goods.take_beer", "goods.take_lemonade", "goods.take_water"]
+        );
+        let drinks = |s: &Shop| {
+            let all = s.sim.player_options(table);
+            all.into_iter().find(|o| o.interaction == DRINK)
+        };
+        assert_eq!(drinks(&s), None);
+        let before = s.balance();
+        s.take(good);
+        assert_eq!(s.options(s.counter, PAY).price, Money(price));
+        // Unbezahlt trinkt er nichts.
+        assert!(drinks(&s).unwrap().blocked.is_some(), "{good}");
+        s.choose(s.counter, PAY);
+        s.wait_for(|k| matches!(k, Finished));
+        assert_eq!(s.balance(), before - Money(price));
+
+        let value = |s: &Shop| s.sim.needs_now(s.player).unwrap().values["thirst"];
+        for _ in 0..2_000 {
+            if drinks(&s).unwrap().blocked.is_none() {
+                break;
+            }
+            s.sim.step();
+        }
+        set_needs(&mut s.sim, s.player, &[("thirst", 40.0)]);
+        let Started { ends_at } = s.answer(table, DRINK) else {
+            panic!("{good}: nicht begonnen");
+        };
+        s.sim.run_until(ends_at + 1, true);
+        assert_eq!(s.kinds(), [Finished]);
+        // Der Verbrauch in höchstens fünf Minuten liegt unter einem Punkt.
+        let gained = value(&s) - 40.0;
+        assert!(
+            (thirst - 1.0..=thirst).contains(&gained),
+            "{good}: {gained}"
+        );
+        assert_eq!(drinks(&s), None, "{good}");
+        let Started { ends_at } = s.answer(machine(), RETURN) else {
+            panic!("{good}: Automat");
+        };
+        s.sim.run_until(ends_at + 1, true);
+        assert_eq!(s.balance(), before - Money(price - deposit));
+        assert_eq!(s.carried(), [0, 0], "{good}");
+    }
 }
 
 /// Der ganze Kreislauf einer Flasche: Anfangsbestand, Kauf, Trinken, Rückgabe,
