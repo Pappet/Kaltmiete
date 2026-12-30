@@ -1015,7 +1015,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_staff_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "kiosk_staff_toilet", object_type: "toilet"),
                                 // Regal für die Kisten der Lieferung (Issue #170), Südwand Mitte.
-                                PlacedObjectDef(id: "kiosk_rack", object_type: "storage_rack", pose: Some(PoseDef(x: 18.5, y: 22.6, rot: 180))),
+                                PlacedObjectDef(id: "kiosk_rack", object_type: "storage_rack", pose: Some(PoseDef(x: 18.5, y: 22.62, rot: 180))),
                             ],
                         ),
                     ],

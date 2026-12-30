@@ -5,8 +5,8 @@
 //! Qualität oder `AutomateInteraction`. Der Ablauf selbst steht nirgends im Zustand: Nach
 //! dem Laden beginnt er beim laufenden Kunden von vorn.
 //!
-//! Solange jemand bezahlt, gehören Eingabe und Pfeile der Kasse, und der Zeitraffer ruht
-//! (`lapse`). Ist er früher fertig, läuft der Rest von selbst mit 20× nach.
+//! Er hat beliebig viel Zeit (Notiz 0066). Solange jemand bezahlt, gehören Eingabe und Pfeile
+//! der Kasse, und der Zeitraffer ruht (`lapse`). Ist er früher fertig, läuft der Rest von selbst mit 20× nach.
 //!
 //! | Zeitpunkt | System |
 //! | --- | --- |
@@ -46,11 +46,6 @@ const SHORT_REST: u64 = 6;
 pub struct Serving {
     agent: AgentId,
     pub since: SimTime,
-    /// Höchstdauer des Vertrags in Ticks.
-    pub longest: u64,
-    /// Ticks, nach denen sie ohne ihn endet: die Grenze, oder früher, wenn der Kunde nicht so
-    /// lange kann.
-    limit: u64,
     pub sale: Sale,
     /// Schritt und Ergebnis vor einem Abschluss, der in diesem Bild hinausgeht.
     before: Option<(Step, Option<String>)>,
@@ -98,12 +93,7 @@ impl Desk {
                 }
                 None => {
                     if old.sale.step != Step::Done {
-                        let timed_out = sim.now() >= old.since + old.limit;
-                        let how = match timed_out {
-                            true => till_text::TIMED_OUT,
-                            false => till_text::GONE,
-                        };
-                        self.last = Some(how.to_owned());
+                        self.last = Some(till_text::GONE.to_owned());
                     }
                     self.serving = None;
                 }
@@ -126,8 +116,6 @@ impl Desk {
             self.serving = Some(Serving {
                 agent: c.agent,
                 since: c.since,
-                longest: c.ticks.1,
-                limit: c.ends_at.ticks().saturating_sub(c.since.ticks()),
                 sale,
                 before: None,
             });
@@ -144,12 +132,8 @@ impl Desk {
         serving.before = Some((step, self.last.take()));
         let elapsed = now.ticks().saturating_sub(serving.since.ticks());
         let error = serving.sale.error();
-        let permille = quality(error, elapsed, serving.longest);
-        self.last = Some(till_text::result(
-            error,
-            elapsed > serving.longest,
-            permille,
-        ));
+        let permille = quality(error);
+        self.last = Some(till_text::result(error, permille));
         Some(Intent::CompleteInteraction {
             quality: f32::from(permille) / 1_000.0,
             elapsed,
@@ -163,8 +147,6 @@ impl Desk {
             serving: Some(Serving {
                 agent: AgentId(1),
                 since: SimTime::ZERO,
-                longest: 180,
-                limit: 270,
                 sale,
                 before: None,
             }),
@@ -181,15 +163,6 @@ impl Desk {
         serving.sale.step = Step::Done;
         self.last = Some(till_text::AUTOMATED.to_owned());
         Some(Intent::AutomateInteraction)
-    }
-}
-
-impl Serving {
-    /// Vergangener Anteil der Zeit bis zur Grenze, und ob die Höchstdauer schon um ist.
-    pub fn time(&self, now: SimTime, fraction: f64) -> (f32, bool) {
-        let gone = now.ticks().saturating_sub(self.since.ticks());
-        let part = (gone as f64 + fraction) / self.limit.max(1) as f64;
-        (part.clamp(0.0, 1.0) as f32, gone > self.longest)
     }
 }
 

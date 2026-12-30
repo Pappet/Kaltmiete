@@ -14,10 +14,9 @@ use city_core::{Intent, LapseGoal, Vec3};
 const PAY: &str = "checkout.pay";
 const SHELF: &str = "kiosk_display_1";
 const OPENS: SimTime = SimTime::at(5, 7, 58);
-/// 40 bis 90 Spielsekunden, mit der Überziehung 135.
+/// 40 bis 90 Spielsekunden.
 const MIN: u64 = 80;
 const MAX: u64 = 180;
-const LIMIT: u64 = 270;
 
 struct Kiosk {
     sim: SimWorld,
@@ -134,6 +133,15 @@ impl Kiosk {
         (k, customer)
     }
 
+    /// Die andere Kasse fällt aus: Alle stehen bei ihm an.
+    fn only_his_till(&mut self) {
+        let world = self.sim.world_mut();
+        let other = world.resource::<ObjectIndex>().0[&object_id("mini", "kiosk_counter_2")];
+        let mut state = world.get_mut::<ObjectState>(other).unwrap();
+        let broken = city_content::StateValue::Bool(true);
+        state.values.insert("broken".into(), broken);
+    }
+
     fn quality(&self) -> Option<u16> {
         let active = self.sim.world().get::<ActiveInteraction>(self.player);
         active.unwrap().quality
@@ -159,34 +167,139 @@ impl Kiosk {
     }
 }
 
-/// Ohne sein Zutun endet die Bezahlung nach dem Anderthalbfachen der Höchstdauer mit
-/// halber Qualität. Gebucht ist trotzdem, und er steht im selben Tick wieder bereit.
+/// Alle, die an seiner Kasse anstehen, vorn der Nächste.
+fn queue(k: &Kiosk) -> Vec<AgentId> {
+    let world = k.sim.world();
+    let place = world.get::<Location>(k.player).unwrap().place;
+    let queues = world.resource::<Queues>();
+    let all = queues.at_place(place).into_iter();
+    all.flat_map(|q| queues.members(q))
+        .map(|m| m.agent)
+        .collect()
+}
+
+/// Er kassiert ohne Zeitlimit: Die Kundin bleibt stehen, bis er fertig ist, die Schlange
+/// wächst, und niemand darin gibt auf. Danach kommt einer nach dem anderen dran.
 #[test]
-fn zeitgrenze() {
+fn ohne_zeitlimit() {
     let (mut k, customer) = Kiosk::at_work();
     assert_eq!(customer.ticks, (MIN, MAX));
-    assert_eq!(customer.ends_at, customer.since + LIMIT);
-    assert_eq!((k.quality(), limit_ticks(MAX)), (Some(500), LIMIT));
-    let price = customer.total();
-    assert!(price.is_positive());
-    while k.sim.now() < customer.since + LIMIT {
-        assert_eq!(k.customer().unwrap(), customer);
-        assert_eq!(k.paid, []);
+    k.only_his_till();
+    let mut waiting = Vec::new();
+    for _ in 0..3 * SimTime::TICKS_PER_HOUR {
         k.step();
+        let now = k.customer().unwrap();
+        assert_eq!((now.agent, now.active), (customer.agent, true));
+        assert!(now.ends_at > k.sim.now() && now.ends_at <= k.sim.now() + STEP);
+        assert_eq!((k.quality(), &now.goods), (None, &customer.goods));
+        let line = queue(&k);
+        waiting.extend(
+            line.into_iter()
+                .filter(|a| !waiting.contains(a))
+                .collect::<Vec<_>>(),
+        );
     }
-    // Der Tick des Endes ist erst danach gerechnet.
+    assert!(waiting.len() >= 2, "{waiting:?}");
+    let impatient = |k: &Kiosk| {
+        let gave_up = [AbortReason::Impatience, AbortReason::TimeLimit];
+        let mut all = k.aborted.iter();
+        all.any(|(a, why)| (waiting.contains(a) || *a == customer.agent) && gave_up.contains(why))
+    };
+    assert!(!impatient(&k), "{:?}", k.aborted);
+    let since = k.sim.now().ticks() - customer.since.ticks();
+    k.complete(0.8, since);
     k.step();
-    assert_eq!(k.paid.len(), 1);
-    assert_eq!(k.paid[0].0, customer.since + LIMIT);
-    assert!(k.duty() && k.customer().is_none());
+    k.step();
+    assert_eq!(k.paid.len(), 1, "sofort fertig");
     assert_eq!(k.slot("staff"), Some(k.id), "keine Lücke");
+    for left in queue(&k) {
+        let next = k.next_customer();
+        let elapsed = k.sim.now().ticks() - next.since.ticks();
+        k.complete(1.0, elapsed);
+        k.run(MIN + 1);
+        assert!(!queue(&k).contains(&next.agent), "{left:?}");
+    }
+    assert!(k.paid.len() > 1 && !impatient(&k), "{:?}", k.aborted);
     k.assert_conserved();
 }
 
-/// Wer schneller ist, wartet nur die Mindestdauer ab; wer überzieht, ist sofort fertig.
+/// Nur solange er kassiert, steht die Zeit der Wartenden. Geht er weg oder gibt er ab, läuft
+/// jede Frist weiter, und niemand bleibt hängen.
+#[test]
+fn danach_laufen_die_fristen_weiter() {
+    for leave in [Intent::AbortInteraction, Intent::SetAutopilot(true)] {
+        let (mut k, customer) = Kiosk::at_work();
+        k.only_his_till();
+        k.run(2 * SimTime::TICKS_PER_HOUR);
+        let line = queue(&k);
+        assert!(!line.is_empty());
+        let deadline = |k: &Kiosk, agent: AgentId| {
+            let entity = k.sim.world().resource::<AgentIndex>().0[&agent];
+            let task = k.sim.world().get::<CurrentTask>(entity)?;
+            let TaskPhase::Queued { until, .. } = task.phase else {
+                return None;
+            };
+            Some((until, task.deadline))
+        };
+        k.send(leave);
+        k.step();
+        assert!(!k.duty());
+        let before: Vec<_> = line.iter().map(|&a| deadline(&k, a)).collect();
+        k.run(2 * STEP);
+        for (agent, before) in line.iter().zip(before) {
+            let now = deadline(&k, *agent);
+            assert!(now.is_none() || now == before, "{before:?} {now:?}");
+            // Fristen sind nah genug, dass er nicht den Rest des Tages dort steht.
+            if let Some((until, _)) = now {
+                assert!(until < k.sim.now() + SimTime::TICKS_PER_HOUR, "{until}");
+            }
+        }
+        k.run(2 * SimTime::TICKS_PER_HOUR);
+        let still = queue(&k);
+        assert!(
+            line.iter().all(|a| !still.contains(a)),
+            "{line:?} {still:?}"
+        );
+        assert!(!still.contains(&customer.agent));
+        k.assert_conserved();
+    }
+}
+
+/// Verschwindet einer von beiden mittendrin, geht es für alle anderen weiter.
+#[test]
+fn wegzug_mitten_im_kunden() {
+    for player_goes in [true, false] {
+        let (mut k, customer) = Kiosk::at_work();
+        k.only_his_till();
+        k.run(SimTime::TICKS_PER_HOUR);
+        let line = queue(&k);
+        let gone = if player_goes { k.id } else { customer.agent };
+        assert!(k.sim.despawn_agent(gone));
+        let end = k.sim.now() + 2 * SimTime::TICKS_PER_HOUR;
+        if player_goes {
+            k.sim.run_until(end, true);
+        } else {
+            let next = k.next_customer();
+            assert_ne!(next.agent, customer.agent);
+            k.send(Intent::AbortInteraction);
+            k.sim.run_until(end, true);
+        }
+        let world = k.sim.world();
+        let queues = world.resource::<Queues>();
+        assert!(line.iter().all(|&a| queues.queue_of(a).is_none()));
+        k.assert_conserved();
+    }
+}
+
+/// Wer schneller ist, wartet nur die Mindestdauer ab; wer länger braucht, ist sofort fertig.
 #[test]
 fn fertig() {
-    for (after, ends) in [(10, MIN), (120, 120 + 1), (240, 240 + 1)] {
+    for (after, ends) in [
+        (10, MIN),
+        (120, 120 + 1),
+        (240, 240 + 1),
+        (3_000, 3_000 + 1),
+    ] {
         let (mut k, customer) = Kiosk::at_work();
         k.run(customer.since.ticks() + after - k.sim.now().ticks());
         k.complete(0.8, after);
@@ -450,7 +563,7 @@ fn recht_nur_an_seiner_kasse() {
     );
 }
 
-/// Kommt im Zeitraffer jemand an die Kasse, hält er, und der Spieler hat die volle Zeit.
+/// Kommt im Zeitraffer jemand an die Kasse, hält er, und der Spieler hat alle Zeit.
 #[test]
 fn zeitraffer_haelt_bei_kundschaft() {
     let halts = [true, false].map(|fast| {
@@ -464,8 +577,16 @@ fn zeitraffer_haelt_bei_kundschaft() {
         assert_eq!(halt.reason, HaltReason::Customer);
         let customer = k.customer().unwrap();
         assert!(customer.active);
-        assert_eq!(customer.ends_at, customer.since + LIMIT);
         assert_eq!(k.sim.now(), customer.since + 1);
+        // Er stellt auf 1× und hat Zeit.
+        k.send(Intent::SetTimeScale(TimeScale::X1));
+        k.sim.run_until(k.sim.now() + SimTime::TICKS_PER_HOUR, fast);
+        assert!(k.customer().unwrap().active);
+        assert_eq!(k.customer().unwrap().since, customer.since);
+        // Bei höherem Tempo gibt er ab, statt den Laden stundenlang aufzuhalten.
+        k.send(Intent::SetTimeScale(TimeScale::X20));
+        k.sim.run_until(k.sim.now() + STEP + 1, fast);
+        assert!(k.customer().is_none_or(|c| c.since > customer.since));
         (halt, k.sim.state_hash())
     });
     assert_eq!(halts[0], halts[1]);
@@ -573,7 +694,10 @@ fn speichern_mitten_im_kunden() {
     let (mut k, customer) = Kiosk::at_work();
     k.run(30);
     let (mut loaded, _) = SimWorld::restore(k.sim.snapshot(), &k.registry, None).unwrap();
-    assert_eq!(loaded.player_till().unwrap().customer, Some(customer));
+    assert_eq!(
+        loaded.player_till().unwrap().customer,
+        Some(customer.clone())
+    );
     assert_eq!(loaded.state_hash(), k.sim.state_hash());
     for sim in [&mut loaded, &mut k.sim] {
         let done = Intent::CompleteInteraction {
@@ -623,9 +747,91 @@ fn ladenschluss_mitten_im_kunden() {
     assert!(!crate::business::staffed_now(world, &account, now));
     crate::business::close_shop(world, &account, now);
     assert_eq!(k.customer(), Some(customer.clone()));
-    k.run(LIMIT + 1);
+    k.run(SimTime::TICKS_PER_HOUR);
+    assert!(k.customer().unwrap().active);
+    k.complete(1.0, MAX);
+    k.run(2);
     assert_eq!(k.paid.len(), 1);
     assert!(k.aborted.iter().all(|&(id, _)| id != customer.agent));
+}
+
+/// Lässt er jemanden über Ladenschluss und Mitternacht stehen, macht der Rest des Ladens
+/// Feierabend. Der Stand lädt, und danach ist alles wieder frei.
+#[test]
+fn kunde_ueber_nacht() {
+    let (mut k, customer) = Kiosk::at_work();
+    let mut full = SimWorld::restore(k.sim.snapshot(), &k.registry, None)
+        .unwrap()
+        .0;
+    let end = SimTime::at(6, 1, 0);
+    k.sim.run_until(end, true);
+    full.run_until(end, false);
+    assert_eq!(k.sim.state_hash(), full.state_hash());
+    assert_eq!(k.customer().unwrap().agent, customer.agent);
+    let world = k.sim.world();
+    let shop = world.get::<Location>(k.player).unwrap().place;
+    let there: Vec<AgentId> = (world.resource::<AgentIndex>().0.iter())
+        .filter(|&(_, &e)| world.get::<Location>(e).is_some_and(|l| l.place == shop))
+        .map(|(&id, _)| id)
+        .collect();
+    let mut both = vec![k.id, customer.agent];
+    both.sort();
+    assert_eq!(there, both, "niemand sonst bleibt");
+    // Auch nicht auf Abruf: Der Betrieb hat abgeschlossen.
+    let businesses = world.resource::<crate::business::Businesses>();
+    let held = businesses.by_account.values().map(|b| b.held.len());
+    assert_eq!(held.sum::<usize>(), 0);
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    let kiosk = &businesses.by_account[&directory.business_by_place[&shop]];
+    let windows = kiosk.days[&5].windows.values().flatten();
+    let mut phases = windows.map(|w| w.phase);
+    assert!(phases.all(|p| p == crate::business::WindowPhase::Done));
+
+    let (mut loaded, _) = SimWorld::restore(k.sim.snapshot(), &k.registry, None).unwrap();
+    assert_eq!(loaded.state_hash(), k.sim.state_hash());
+    for sim in [&mut loaded, &mut k.sim] {
+        let done = Intent::CompleteInteraction {
+            quality: 1.0,
+            elapsed: MAX,
+        };
+        sim.push_intent(sim.now(), done).unwrap();
+        sim.run_until(SimTime::at(7, 12, 0), true);
+        let world = sim.world();
+        let entity = world.resource::<AgentIndex>().0[&customer.agent];
+        assert_ne!(world.get::<Location>(entity).unwrap().place, shop);
+    }
+    assert_eq!(loaded.state_hash(), k.sim.state_hash());
+    k.assert_conserved();
+}
+
+/// Nach Ladenschluss wartet in der Schlange niemand mehr ohne Ende, auch wenn er weiter
+/// kassiert.
+#[test]
+fn schlange_nach_ladenschluss() {
+    let (mut k, customer) = Kiosk::at_work();
+    k.only_his_till();
+    k.run(2 * SimTime::TICKS_PER_HOUR);
+    let place = k.sim.world().get::<Location>(k.player).unwrap().place;
+    // Heute schließt er früher, mit vollem Laden.
+    let closes = SimTime::at(5, k.sim.now().hour() + 1, 0);
+    let world = k.sim.world_mut();
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    let account = directory.business_by_place[&place].clone();
+    let mut businesses = world.resource_mut::<crate::business::Businesses>();
+    let today = businesses.by_account.get_mut(&account).unwrap();
+    let windows = today.days.get_mut(&5).unwrap().windows.values_mut();
+    for w in windows.flatten() {
+        w.window.closes = closes;
+    }
+    k.sim.run_until(closes + 1, false);
+    assert!(!crate::business::open_at(k.sim.world(), place, k.sim.now()));
+    assert!(!queue(&k).is_empty(), "sonst prüft das nichts");
+    k.run(2 * SimTime::TICKS_PER_HOUR);
+    assert_eq!(queue(&k), []);
+    assert_eq!(k.customer().map(|c| c.agent), Some(customer.agent));
+    let businesses = k.sim.world().resource::<crate::business::Businesses>();
+    assert!(businesses.by_account[&account].held.is_empty());
+    k.assert_conserved();
 }
 
 /// Vor der Öffnung darf er an seine Kasse, aber nichts aus dem Regal nehmen.

@@ -297,7 +297,7 @@ impl SimWorld {
         // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062).
         schedule.add_systems(
             (
-                crate::player::recap::close_due.run_if(crate::player::recap::is_due),
+                crate::player::recap::close_at_tick_end.run_if(crate::player::recap::is_due),
                 crate::player::lapse::watch,
             )
                 .chain()
@@ -1339,18 +1339,19 @@ impl SimWorld {
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
     /// muss: immer `now`, solange es LOD 0 gibt oder geben kann, der Spieler
-    /// ansteht, unbezahlte Ware trägt oder gleich wieder an die Kasse tritt oder der Autopilot umschaltet.
+    /// ansteht oder unbezahlte Ware trägt oder der Autopilot umschaltet. An der Kasse rechnet
+    /// er auch die Ticks, in denen er wieder antritt oder eine Bezahlung weitergeht.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
         if self.world.resource::<FullCount>().0 > 0
             || lod0_active(&self.world)
             || crate::player::is_shopping(&self.world)
-            || crate::player::till::must_return(&self.world)
             || crate::player::autopilot::switch_pending(&self.world)
         {
             return now;
         }
-        self.next_due_tick(now)
+        let due = self.next_due_tick(now);
+        crate::player::till::next_turn(&self.world, now).map_or(due, |turn| turn.min(due))
     }
 
     /// Frühester Tick ab `now` (einschließlich), an dem in LOD 2 etwas passiert.

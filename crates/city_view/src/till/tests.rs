@@ -193,7 +193,7 @@ fn aufnahme_spielt_nach() {
 }
 
 /// `K` gibt mittendrin ab, die Pause hält an, ohne etwas zu verschlucken, und wer nichts
-/// tut, dem läuft die Zeit ab.
+/// tut, auf den wartet die Kundschaft.
 #[test]
 fn abgeben_pause_und_zeit() {
     let (mut app, _) = shop(None);
@@ -226,11 +226,15 @@ fn abgeben_pause_und_zeit() {
 
     wait_for(&mut app, |app| desk(app).serving.is_none());
     next_customer(&mut app);
-    let took = wait_for(&mut app, |app| !desk(app).busy());
-    // 270 Ticks sind neun Sekunden.
-    assert!((530..=545).contains(&took), "{took} Bilder");
+    // Früher war nach neun Sekunden Schluss. Es kostet auch keine Qualität.
+    let since = desk(&app).serving.as_ref().unwrap().since;
+    frames(&mut app, 60 * 60);
+    assert_eq!(desk(&app).open().map(|s| s.since), Some(since));
+    lay_change(&mut app);
+    tap(&mut app, KeyCode::Enter);
     let last = desk(&app).last.as_deref();
-    assert_eq!(last, Some("Zeit abgelaufen · Qualität 50 %"));
+    assert_eq!(last, Some("Wechselgeld stimmt · Qualität 100 %"));
+    wait_for(&mut app, |app| desk(app).serving.is_none());
     assert!(desk(&app).on_duty);
 }
 
@@ -302,7 +306,6 @@ fn rueckblick_ueber_der_kasse() {
     for code in [KeyCode::KeyK, KeyCode::ArrowUp, KeyCode::ArrowLeft] {
         tap(&mut app, code);
     }
-    // Länger als die Grenze von neun Sekunden.
     frames(&mut app, 60 * 10);
     assert!(reading(&app));
     assert_eq!(state(&app), before);
@@ -328,8 +331,8 @@ fn rueckblick_ueber_der_kasse() {
     assert!(took < 15, "{took} Bilder");
 }
 
-/// Im Beobachter fehlen Kasten und Tasten: Dort kassiert es automatisch, statt jede
-/// Bezahlung bis zur Grenze zu ziehen.
+/// Im Beobachter fehlen Kasten und Tasten: Dort kassiert es automatisch, statt dass die
+/// erste Bezahlung nie endet.
 #[test]
 fn beobachter_kassiert_automatisch() {
     let (mut app, _) = shop(None);
@@ -344,9 +347,9 @@ fn beobachter_kassiert_automatisch() {
     assert_eq!(desk(&app).last.as_deref(), Some("Automatisch kassiert"));
 }
 
-/// Ist der Kunde weg, zählt, ob seine Zeit um war.
+/// Ist die Kundschaft weg, bevor er fertig war, steht das da.
 #[test]
-fn zeit_um_oder_gegangen() {
+fn kundschaft_gegangen() {
     let (mut app, _) = shop(None);
     take_over(&mut app);
     let content = app.world().resource::<Content>();
@@ -354,14 +357,10 @@ fn zeit_um_oder_gegangen() {
         name: "Imbiss".into(),
         price: Money(300),
     };
-    for (gone, want) in [(269, "Kundschaft gegangen"), (270, "Zeit abgelaufen")] {
-        let mut desk = Desk::serving_for_test(Sale::new(vec![line.clone()], 1));
-        let since = SimTime(now(&app).ticks() - gone);
-        desk.serving.as_mut().unwrap().since = since;
-        desk.sync(sim(&app), &content.registry);
-        let last = desk.last.unwrap();
-        assert!(desk.serving.is_none() && last.starts_with(want), "{last}");
-    }
+    let mut desk = Desk::serving_for_test(Sale::new(vec![line], 1));
+    desk.sync(sim(&app), &content.registry);
+    assert!(desk.serving.is_none());
+    assert_eq!(desk.last.as_deref(), Some(till_text::GONE));
 }
 
 /// Wer wartet, darf vorspulen: Es hält bei 1×, sobald jemand bezahlt, und ein offenes

@@ -69,20 +69,9 @@ fn kasten_je_schritt() {
     set(&mut app, desk);
     let shown = lines(&mut app);
     assert_eq!(shown.len(), 3, "{shown:?}");
-    assert!(shown[0].starts_with("Summe 3,00 €\nBekommen "));
+    assert!(shown[0].starts_with("Summe 3,00 € · Bekommen "));
     assert!(shown[1].contains("[1 €]"));
     app.insert_resource(ViewMode::Observer);
     app.world_mut().run_system_once(show).unwrap();
     assert_eq!(lines(&mut app), Vec::<String>::new());
-}
-
-/// Der Balken füllt sich bis zur Grenze und wird nach der Höchstdauer gelb.
-#[test]
-fn balken_zeigt_die_zeit() {
-    let desk = Desk::serving_for_test(Sale::new(Vec::new(), 7));
-    let time = |ticks| desk.open().unwrap().time(city_core::SimTime(ticks), 0.0);
-    assert_eq!(time(0), (0.0, false));
-    assert_eq!(time(135), (0.5, false));
-    assert!(!time(180).1 && time(181).1);
-    assert_eq!(time(400), (1.0, true));
 }

@@ -6,24 +6,30 @@
 //! wieder an. Weil der Platz belegt ist, ruft die Regel „Kunde wartet“ dort niemanden; die
 //! Bewohner wissen nichts von ihm.
 //!
-//! Beginnt eine Bezahlung, führt er sie aktiv aus: Sie endet spätestens nach dem
-//! [`OVERTIME`]-Fachen der Höchstdauer, dann mit [`TIMEOUT_QUALITY`]. Vorher beendet sie
-//! `CompleteInteraction`, oder er gibt sie ab. Dann gilt das Ende, das der Beitritt gezogen
-//! hat, als hätte er sie nie ausgeführt.
+//! Beginnt eine Bezahlung, führt er sie aktiv aus, **ohne Zeitlimit** (Notiz 0066): Sie dauert,
+//! bis `CompleteInteraction` sie beendet oder er sie abgibt. Dann gilt das Ende, das der
+//! Beitritt gezogen hat, als hätte er sie nie ausgeführt.
+//!
+//! Dazu steht ihr Ende immer höchstens [`STEP`] entfernt, und kurz davor schiebt [`serve`] es
+//! weiter. Um dieselbe Zeit verlängert es die Fristen der Kundin und aller in der Schlange
+//! ([`grant`]): Solange er kassiert, wird niemand ungeduldig, danach läuft jede Frist weiter,
+//! wo sie stand. Hört er auf, egal wie, hört das Schieben auf, und alles geht seinen Gang.
 
 use super::interact::{self, PlayerEvent, PlayerEventKind, PlayerEvents, set_end};
 use super::{Lapse, Player, by_hand, job};
 use crate::ai::{DecisionRules, PlaceIndex, is_staff_at};
+use crate::business::open_at;
 use crate::components::Agent;
 use crate::determinism::StateHasher;
 use crate::events::{current_interruptibility, interrupts};
-use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
+use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task, grant_time};
 use crate::goods::{GoodsCatalog, ItemStatus, Items, price_of};
 use crate::intents::SimInputs;
 use crate::joint::Joints;
 use crate::objects::{
     ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
 };
+use crate::queues::Queues;
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, actor_slot};
@@ -34,10 +40,8 @@ use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime, TimeScale};
 use serde::{Deserialize, Serialize};
 
-/// So weit darf er die Höchstdauer überziehen, als Bruch: 50 % mehr (Projektplan).
-pub const OVERTIME: (u64, u64) = (3, 2);
-/// Qualität in Promille, wenn er bis dahin nicht fertig ist.
-pub const TIMEOUT_QUALITY: u16 = 500;
+/// In solchen Schritten geht eine Bezahlung weiter, die er ausführt: eine Spielminute.
+const STEP: u64 = SimTime::TICKS_PER_MINUTE;
 
 /// Kasse, an der der Spieler Personal ist, und sein Stand dort. Gehört zum Zustand. Mit
 /// einer Stelle, aber ohne Kasse aus dem Szenario gibt es sie nur im Dienst.
@@ -101,11 +105,6 @@ impl Till {
     }
 }
 
-/// Spätestes Ende einer aktiven Ausführung in Ticks nach dem Beginn.
-pub fn limit_ticks(max_ticks: u64) -> u64 {
-    max_ticks * OVERTIME.0 / OVERTIME.1
-}
-
 /// Ist das eine Bezahlung mit Personalplatz an diesem Objekt? Liefert den Slot.
 pub(crate) fn staff_slot<'d>(def: &'d ObjectType, interaction: &Interaction) -> Option<&'d str> {
     if !interaction.effects.contains(&Effect::PayForGoods) {
@@ -155,12 +154,17 @@ pub(crate) fn on_duty(world: &World, entity: Entity) -> bool {
     world.get::<Till>(entity).is_some_and(|t| t.on_duty)
 }
 
-/// Im Dienst ohne Task: Der nächste Tick stellt ihn wieder hin, der Ereignissprung muss ihn
-/// rechnen.
-pub(crate) fn must_return(world: &World) -> bool {
-    world
-        .get_resource::<Player>()
-        .is_some_and(|p| on_duty(world, p.entity) && world.get::<CurrentTask>(p.entity).is_none())
+/// Tick ab `now`, den der Ereignissprung für ihn rechnen muss: Im Dienst ohne Task stellt
+/// ihn der nächste wieder hin, und eine Bezahlung schiebt [`serve`] vor ihrem Ende weiter.
+pub(crate) fn next_turn(world: &World, now: SimTime) -> Option<SimTime> {
+    let player = world.get_resource::<Player>()?.entity;
+    let till = world.get::<Till>(player).filter(|t| t.on_duty)?;
+    if world.get::<CurrentTask>(player).is_none() {
+        return Some(now);
+    }
+    till.serving.filter(|s| s.active)?;
+    let active = world.get::<ActiveInteraction>(player)?;
+    Some(SimTime(active.ends_at.ticks().saturating_sub(1)).max(now))
 }
 
 /// Begann in `now` eine Bezahlung, die er ausführt?
@@ -300,10 +304,11 @@ pub(super) fn pays_at(world: &World, object: ObjectId) -> Option<String> {
     offered.find(pays).cloned()
 }
 
-/// Verlängert eine neue Bezahlung bis zur Grenze der aktiven Ausführung.
+/// Übernimmt eine neue Bezahlung und schiebt das Ende der laufenden weiter.
 ///
 /// Ohne Zeitraffer über 1× sieht er niemandem zu: Dann läuft sie von selbst. Mit Zeitraffer
-/// hält der beim Beginn (`lapse::watch`).
+/// hält der beim Beginn (`lapse::watch`). Stellt er mittendrin ein höheres Tempo ein, gibt
+/// er sie beim nächsten Schritt ab, sonst stünde der Laden im Nu stundenlang.
 fn serve(world: &mut World, id: AgentId, player: Entity) {
     let active = world.get::<ActiveInteraction>(player).cloned();
     let known = world.get::<Till>(player).and_then(|t| t.serving);
@@ -315,40 +320,89 @@ fn serve(world: &mut World, id: AgentId, player: Entity) {
         }
         return;
     };
-    if known.is_some_and(|s| s.since == active.started_at) {
+    let now = world.resource::<Clock>().now;
+    let at_x1 = world.resource::<SimInputs>().time_scale == TimeScale::X1;
+    let lapses = world.resource::<Lapse>().0.is_some();
+    if let Some(serving) = known.filter(|s| s.since == active.started_at) {
+        if serving.active && now + 1 >= active.ends_at {
+            if at_x1 && !lapses {
+                extend(world, id, active.ends_at + STEP);
+            } else {
+                automate(world, id, player);
+            }
+        }
         return;
     }
-    let attends = world.resource::<SimInputs>().time_scale == TimeScale::X1
-        || world.resource::<Lapse>().0.is_some();
     let interactions = &world.resource::<ObjectCatalog>().interactions;
-    let max = interactions
+    let by_hand = interactions
         .get(&active.interaction_id)
-        .filter(|i| i.modes.contains(&ExecutionMode::PlayerActive))
-        .map(|i| i.duration.max_ticks());
+        .is_some_and(|i| i.modes.contains(&ExecutionMode::PlayerActive));
     let serving = Serving {
         since: active.started_at,
         auto_end: active.ends_at,
-        active: attends && max.is_some(),
+        active: by_hand && (at_x1 || lapses),
     };
     if let Some(mut till) = world.get_mut::<Till>(player) {
         till.serving = Some(serving);
     }
-    if let Some(max) = max.filter(|_| serving.active) {
-        let limit = active.started_at + limit_ticks(max);
-        let ends_at = limit.min(patience(world, id)).max(active.ends_at);
-        set_end(world, id, ends_at, Some(TIMEOUT_QUALITY));
+    if serving.active {
+        extend(world, id, active.started_at + STEP);
     }
 }
 
-/// Früheste Höchstdauer der Tasks aller, die mitmachen: Länger darf er sie nicht aufhalten.
-fn patience(world: &World, id: AgentId) -> SimTime {
-    let joint = world.resource::<Joints>().of_agent(id);
-    let members = joint.map(|(_, j)| j.agents()).unwrap_or_default();
+/// Neues Ende der Bezahlung, solange er noch dabei ist, mit einem Schritt mehr Zeit für
+/// alle, die auf ihn warten.
+fn extend(world: &mut World, id: AgentId, ends_at: SimTime) {
+    grant(world, id);
+    set_end(world, id, ends_at, None);
+}
+
+/// Schiebt die Fristen der Kundin und aller in der Schlange zu dieser Kasse um [`STEP`]. Wer
+/// sich eben erst anstellte, bekommt etwas mehr, als er gewartet hat. Nach Ladenschluss gilt
+/// das nur noch für die Kundin; wer dann noch ansteht, gibt irgendwann auf.
+fn grant(world: &mut World, id: AgentId) {
+    let Some(customer) = partner(world, id) else {
+        return;
+    };
+    let mut waiting = vec![customer];
     let index = &world.resource::<AgentIndex>().0;
-    let deadlines = members
-        .iter()
-        .filter_map(|m| world.get::<CurrentTask>(*index.get(m)?)?.deadline);
-    deadlines.min().unwrap_or(SimTime(u64::MAX))
+    let target = index
+        .get(&id)
+        .and_then(|&e| world.get::<ActiveInteraction>(e));
+    let place = target.and_then(|t| {
+        let smart = world.get::<SmartObject>(t.object_entity)?;
+        Some((smart.place, t.interaction_id.as_str()))
+    });
+    let now = world.resource::<Clock>().now;
+    if let Some((place, interaction)) = place.filter(|&(p, _)| open_at(world, p, now)) {
+        let queues = world.resource::<Queues>();
+        for queue in queues.at_place(place) {
+            if queues.serves(queue) == Some(interaction) {
+                waiting.extend(queues.members(queue).iter().map(|m| m.agent));
+            }
+        }
+    }
+    for agent in waiting {
+        grant_time(world, agent, STEP);
+    }
+}
+
+/// Wer mit ihm im selben Joint steht: die Kundin.
+fn partner(world: &World, id: AgentId) -> Option<AgentId> {
+    let (_, joint) = world.resource::<Joints>().of_agent(id)?;
+    joint.agents().into_iter().find(|&a| a != id)
+}
+
+/// Setzt das feste Ende der Bezahlung. Die Kundin läuft bis dahin in keine Höchstdauer.
+pub(super) fn settle(world: &mut World, id: AgentId, ends_at: SimTime, quality: Option<u16>) {
+    let customer = partner(world, id);
+    let index = &world.resource::<AgentIndex>().0;
+    if let Some(&entity) = customer.and_then(|c| index.get(&c))
+        && let Some(mut task) = world.get_mut::<CurrentTask>(entity)
+    {
+        task.deadline = task.deadline.map(|d| d.max(ends_at));
+    }
+    set_end(world, id, ends_at, quality);
 }
 
 /// Merkt, dass er mit der laufenden Bezahlung fertig ist. `false`: Er führt gerade keine
@@ -376,7 +430,7 @@ pub(super) fn automate(world: &mut World, id: AgentId, player: Entity) {
     if let Some(serving) = till.serving.as_mut().filter(|s| s.active) {
         serving.active = false;
         let ends_at = serving.auto_end.max(now + 1);
-        set_end(world, id, ends_at, None);
+        settle(world, id, ends_at, None);
     }
 }
 
@@ -409,6 +463,8 @@ pub struct TillView {
 pub struct Customer {
     pub agent: AgentId,
     pub since: SimTime,
+    /// Fest erst, wenn er fertig ist oder abgegeben hat. Solange er sie ausführt, rückt es
+    /// immer weiter.
     pub ends_at: SimTime,
     /// Dauergrenzen des Vertrags in Ticks.
     pub ticks: (u64, u64),
@@ -442,8 +498,7 @@ impl SimWorld {
 fn customer(world: &World, id: AgentId, player: Entity, till: &Till) -> Option<Customer> {
     let serving = till.serving?;
     let active = world.get::<ActiveInteraction>(player)?;
-    let (_, joint) = world.resource::<Joints>().of_agent(id)?;
-    let agent = joint.agents().into_iter().find(|&a| a != id)?;
+    let agent = partner(world, id)?;
     let interactions = &world.resource::<ObjectCatalog>().interactions;
     let duration = interactions.get(&active.interaction_id)?.duration;
     let catalog = world.resource::<GoodsCatalog>();

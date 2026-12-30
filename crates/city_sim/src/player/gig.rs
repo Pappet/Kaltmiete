@@ -19,7 +19,7 @@
 use super::interact::{self, PlayerEventKind};
 use super::job::answer;
 use super::mailbox::{self, Mailbox, MessageKind};
-use super::{Player, lives_at};
+use super::{Player, by_hand, lives_at};
 use crate::ai::PlaceIndex;
 use crate::craft::{CraftJobs, JobOrigin, JobStatus};
 use crate::determinism::StateHasher;
@@ -194,6 +194,14 @@ pub(crate) fn first_step(task: &str) -> Option<GigStep> {
 /// Geht es um einen Gelegenheitsjob?
 pub(crate) fn concerns(interaction: &Interaction) -> bool {
     gig_steps(interaction).next().is_some()
+}
+
+/// Dauert `interaction` für `entity` nur einen Tick? Kisten nimmt und stellt der Spieler von
+/// Hand sofort (Notiz 0066), die Arbeit ist der Weg. Der Autopilot braucht so lange, wie im
+/// Content steht.
+pub(crate) fn is_instant(world: &World, entity: Entity, interaction: &Interaction) -> bool {
+    let crate_step = |step| matches!(step, GigStep::PickUp | GigStep::Drop);
+    gig_steps(interaction).any(crate_step) && by_hand(world, entity)
 }
 
 /// Zeigt die Ansicht ihm `interaction`? Ohne Job sieht er am Brett beide Arten, auch wenn

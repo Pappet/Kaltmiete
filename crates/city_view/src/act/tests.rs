@@ -7,6 +7,7 @@ use crate::doors::DoorsPlugin;
 use crate::doors::tests::mini;
 use crate::focus::FocusWish;
 use crate::furniture::Furniture;
+use crate::gig_crates;
 use crate::intent_log::{LogEntry, OutgoingPose};
 use crate::lapse::LapsePlugin;
 use crate::locks::tests::{follow, foot, game, now, put, turn};
@@ -427,7 +428,7 @@ fn am_brett_nur_mit_wahl() {
 #[test]
 fn kistenjob_mit_den_tasten() {
     let mut app = town(60.0, SimTime::at(1, 9, 0));
-    // Ein Schritt dauert Spielminuten.
+    // Annehmen dauert eine Spielminute.
     let finish = |app: &mut App| {
         tap(app, KeyCode::KeyE);
         frames(app, 3);
@@ -457,8 +458,33 @@ fn kistenjob_mit_den_tasten() {
         note(&app),
         "Job angenommen, bis 20:00\nDie Kisten stehen vor der Tür: Kiosk"
     );
+    // Eine Kiste ist sofort in der Hand, auch wenn er die Kiste ansieht und nicht die Palette.
+    let instant = |app: &mut App| {
+        assert_eq!(offered(app).rows[0].ticks, (0, 0));
+        tap(app, KeyCode::KeyE);
+        frames(app, 8);
+        assert!(!doing(app).busy());
+    };
     stand_at(&mut app, "kiosk_pallet");
-    finish(&mut app);
+    let (edge, outward) = front(&app, "kiosk_pallet");
+    let boxed = (edge - outward * 0.4).with_y(0.3);
+    let above = |app: &mut App| {
+        let dir = boxed - foot(app) - Vec3::Y * EYE_HEIGHT;
+        let mut player = app.world_mut().resource_mut::<Player>();
+        player.pitch = dir.y.atan2(dir.xz().length()).to_degrees() + 4.0;
+        frames(app, 3);
+        offered(app).object
+    };
+    assert_eq!(above(&mut app), None, "über die leere Palette hinweg");
+    let (min, max) = (boxed - Vec3::splat(0.3), boxed + Vec3::splat(0.3));
+    let crates = gig_crates::Stack {
+        object: "kiosk_pallet".into(),
+        boxes: vec![[min.into(), max.into()]],
+    };
+    app.world_mut().spawn(crates);
+    let pallet = object_id("mini", "kiosk_pallet");
+    assert_eq!(above(&mut app), Some(pallet), "die Kiste darauf");
+    instant(&mut app);
     assert_eq!(note(&app), gig_text::CARRYING);
     assert!(sim(&app).player_carries_crate());
     tap(&mut app, KeyCode::KeyF);
@@ -466,9 +492,9 @@ fn kistenjob_mit_den_tasten() {
     assert_eq!(note(&app), gig_text::CRATE_BACK);
     assert!(!sim(&app).player_carries_crate());
     stand_at(&mut app, "kiosk_pallet");
-    finish(&mut app);
+    instant(&mut app);
     stand_at(&mut app, "kiosk_rack");
-    finish(&mut app);
+    instant(&mut app);
     assert_eq!(
         note(&app),
         "Die Kiste steht im Regal\nNoch 5 auf der Palette vor der Tür"

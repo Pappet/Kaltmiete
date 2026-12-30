@@ -163,7 +163,7 @@ pub struct PlayerOption {
     /// Was sie kostet: beim Nehmen der Preis des Stücks, an der Kasse der aller
     /// getragenen Ware des Betriebs.
     pub price: Money,
-    /// Kürzeste und längste Dauer in Ticks, ohne Warten.
+    /// Kürzeste und längste Dauer in Ticks, ohne Warten; beide 0: sofort.
     pub ticks: (u64, u64),
     /// Nur für Personal, und er ist hier keins. Die Ansicht blendet sie aus.
     pub staff_only: bool,
@@ -225,7 +225,9 @@ impl SimWorld {
                 } else {
                     shop::price(world, player, object, i)
                 },
-                ticks: {
+                ticks: if gig::is_instant(world, player, i) {
+                    (0, 0)
+                } else {
                     let extra = shop::extra_ticks(world, player, object, i);
                     (
                         i.duration.min_ticks() + extra,
@@ -459,7 +461,8 @@ pub(super) fn abort(world: &mut World, id: AgentId, player: Entity, reason: Abor
 /// Der Spieler ist mit einer aktiv ausgeführten Interaktion fertig: Sie endet nach
 /// `elapsed` Ticks in den Dauergrenzen des Vertrags, frühestens im nächsten Tick,
 /// mit Qualität `quality` in Promille. Mit Mitakteuren endet sie höchstens früher
-/// als vorgesehen, denn deren Grenzen (Feierabend) gelten weiter. Ohne laufende
+/// als vorgesehen, denn deren Grenzen (Feierabend) gelten weiter, außer an seiner Kasse:
+/// Dort warten sie auf ihn. Ohne laufende
 /// Interaktion, die `PlayerActive` erlaubt, passiert nichts.
 fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapsed: u64) {
     let now = world.resource::<Clock>().now;
@@ -478,6 +481,9 @@ fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapse
         return;
     }
     let mut ends_at = (active.started_at + elapsed.clamp(range.0, range.1)).max(now + 1);
+    if till::on_duty(world, player) {
+        return till::settle(world, id, ends_at, Some(quality));
+    }
     if world.resource::<Joints>().contains(id) {
         ends_at = ends_at.min(active.ends_at);
     }

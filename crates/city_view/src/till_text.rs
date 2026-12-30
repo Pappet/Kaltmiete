@@ -1,5 +1,5 @@
 //! Texte der Kasse (Issue #169). Reine Funktionen, wenige Zeilen: Preis, Geld und Tasten.
-//! Wie viel herauszugeben ist, steht nirgends, das rechnet der Spieler.
+//! Beim Wechselgeld steht dabei, wie viel zurückgeht (Notiz 0066).
 
 use city_core::Money;
 
@@ -8,7 +8,6 @@ use crate::till_flow::{PIECES, Sale, Step};
 
 /// Zeile des Angebots an seiner Kasse.
 pub const TAKE_OVER: &str = "Kasse übernehmen";
-pub const TIMED_OUT: &str = "Zeit abgelaufen · Qualität 50 %";
 pub const AUTOMATED: &str = "Automatisch kassiert";
 /// Der Kunde ist weg, ohne bezahlt zu haben.
 pub const GONE: &str = "Kundschaft gegangen, nichts bezahlt";
@@ -33,14 +32,13 @@ pub struct Page {
 }
 
 /// Ergebnis eines Kunden, den er selbst bedient hat.
-pub fn result(error: Money, late: bool, permille: u16) -> String {
+pub fn result(error: Money, permille: u16) -> String {
     let change = match error.cents() {
         0 => "Wechselgeld stimmt".to_owned(),
         c if c < 0 => format!("{} zu wenig herausgegeben", Money(-c)),
         _ => format!("{error} zu viel herausgegeben"),
     };
-    let late = if late { " · zu langsam" } else { "" };
-    format!("{change}{late} · Qualität {} %", (permille + 5) / 10)
+    format!("{change} · Qualität {} %", (permille + 5) / 10)
 }
 
 fn piece(cents: i64) -> String {
@@ -117,9 +115,10 @@ pub fn page(desk: &Desk) -> Option<Page> {
             pieces: pieces(sale),
             ..page(
                 format!(
-                    "Summe {}\nBekommen {}\nHingelegt {}",
+                    "Summe {} · Bekommen {}\nZurück {}\nHingelegt {}",
                     sale.total,
                     sale.given,
+                    sale.given - sale.total,
                     sale.laid()
                 ),
                 "←→ wählen · ↑ dazu · ↓ zurück · Eingabe gibt heraus",
