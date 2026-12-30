@@ -293,7 +293,7 @@ impl SimWorld {
         // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062).
         schedule.add_systems(
             (
-                crate::player::recap::close_due.run_if(crate::player::recap::is_due),
+                crate::player::recap::close_at_tick_end.run_if(crate::player::recap::is_due),
                 crate::player::lapse::watch,
             )
                 .chain()
