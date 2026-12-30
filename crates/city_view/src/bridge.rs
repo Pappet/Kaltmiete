@@ -283,6 +283,7 @@ impl Clockwork {
             | Intent::MarkMessagesRead { .. }
             | Intent::SetFocus { .. }
             | Intent::SwitchLamp { .. }
+            | Intent::SetDoor { .. }
             | Intent::SetLapse(_)
             | Intent::SetTimeScale(_) => {}
         }
@@ -402,6 +403,7 @@ impl Clockwork {
                 Intent::ChooseInteraction { .. }
                     | Intent::SetAutopilot(_)
                     | Intent::SwitchLamp { .. }
+                    | Intent::SetDoor { .. }
             );
             if let Some(pose) = pose.filter(|_| places) {
                 self.send_pose(sim, now, pose);

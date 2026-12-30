@@ -2249,6 +2249,7 @@ fn arrive_at(
         crate::nav::enter_after_all(world, id, entity);
         world.entity_mut(entity).insert(Location { place: next });
         crate::nav::arrive_without_path(world, id, entity, from, next);
+        crate::player::door::close_behind(world, from, next);
         // Raumklima (Notiz 0023): Die Abbauraten des neuen Raums gelten ab
         // diesem Tick.
         crate::climate::refresh_agent(world, entity);

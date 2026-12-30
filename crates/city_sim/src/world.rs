@@ -147,6 +147,9 @@ impl SimWorld {
         // Lampen, die der Spieler gestellt hat (Issue #247): im Hash, ohne sie nichts.
         world.insert_resource(crate::player::HandLamps::default());
         world.insert_resource(crate::player::lamp::SwitchRequests::default());
+        // Ebenso Türen, die er offen gelassen hat.
+        world.insert_resource(crate::player::OpenDoors::default());
+        world.insert_resource(crate::player::door::DoorRequests::default());
         world.insert_resource(crate::player::LapseRules::from_registry(registry));
         world.insert_resource(crate::player::RecapRules::from_registry(registry));
         world.insert_resource(Reservations::default());
@@ -240,6 +243,7 @@ impl SimWorld {
                 crate::player::follow_pose,
                 crate::player::autopilot::engage,
                 crate::player::lamp::switch,
+                crate::player::door::operate,
                 assign_lod,
             )
                 .chain()
@@ -298,6 +302,7 @@ impl SimWorld {
         schedule.add_systems(
             (
                 crate::player::lamp::settle,
+                crate::player::door::settle,
                 crate::player::recap::close_due.run_if(crate::player::recap::is_due),
                 crate::player::lapse::watch,
             )
@@ -1523,6 +1528,10 @@ impl SimWorld {
         // Lampen, die der Spieler gestellt hat (Issue #247); ohne sie nichts.
         self.world
             .resource::<crate::player::HandLamps>()
+            .hash_into(&mut h);
+        // Ebenso Türen, die er offen gelassen hat.
+        self.world
+            .resource::<crate::player::OpenDoors>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(

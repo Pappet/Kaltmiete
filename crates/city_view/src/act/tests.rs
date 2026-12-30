@@ -596,6 +596,8 @@ fn rennend_vor_der_schwelle() {
             let eye = app.world().resource::<OutgoingPose>().0.unwrap().eye;
             (eye - c).dot(inward)
         };
+        crate::locks::tests::handle(&mut app, &door, inside, true);
+        frames(&mut app, hz as u32);
         let run_up = |app: &mut App, start: f32| {
             put(app, c + inward * start, c);
             frames(app, 5);
@@ -663,6 +665,8 @@ fn im_zeitraffer_ueber_die_schwelle() {
     let at = |place, depth| crate::locks::tests::beside(&door, place, depth, 0.0);
     put(&mut app, at(hall, 1.2), at(room, 1.0));
     frames(&mut app, 5);
+    crate::locks::tests::handle(&mut app, &door, hall, true);
+    frames(&mut app, 30);
     key(&mut app, KeyCode::ShiftLeft, true);
     key(&mut app, KeyCode::KeyW, true);
     // Meter bis zur Schwelle, dahinter negativ.

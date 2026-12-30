@@ -134,6 +134,12 @@ pub fn switch(on: bool) -> String {
     format!("{}\n{key}", crate::hands::SWITCH)
 }
 
+/// Dasselbe an einer Tür.
+pub fn door(open: bool) -> String {
+    let key = if open { "E schließen" } else { "E öffnen" };
+    format!("{}\n{key}", crate::hands::DOOR)
+}
+
 /// Name einer Ware ohne den Zusatz in Klammern.
 fn good_name<'a>(registry: &'a Registry, good: &str) -> &'a str {
     let name = registry.goods.get(good).map_or("Ware", |g| g.name.as_str());

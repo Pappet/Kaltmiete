@@ -90,6 +90,13 @@ pub enum Intent {
     /// Der Spieler stellt am Schalter das Licht in `place` (stabile Orts-ID) an oder aus
     /// (Notiz 0068).
     SwitchLamp { place: String, on: bool },
+    /// Der Spieler öffnet oder schließt die Tür zwischen zwei Orten (stabile IDs). Er steht
+    /// in `from`, das Blatt schwingt nach `to` (Notiz 0068).
+    SetDoor {
+        from: String,
+        to: String,
+        open: bool,
+    },
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
@@ -146,7 +153,8 @@ impl Intent {
             | Intent::SetLapse(_)
             | Intent::SetAutopilot(_)
             | Intent::AutomateInteraction
-            | Intent::SwitchLamp { .. } => self,
+            | Intent::SwitchLamp { .. }
+            | Intent::SetDoor { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -328,6 +336,11 @@ mod tests {
             Intent::SwitchLamp {
                 place: "a_cellar".into(),
                 on: true,
+            },
+            Intent::SetDoor {
+                from: "a_stairs_0".into(),
+                to: "a_flat_2_room".into(),
+                open: true,
             },
             Intent::SetLapse(Some(LapseGoal {
                 until: Some(SimTime(u64::MAX)),

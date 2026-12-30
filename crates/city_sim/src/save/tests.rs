@@ -238,6 +238,9 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     };
     let mut lamps = sim.world_mut().resource_mut::<crate::player::HandLamps>();
     lamps.0.insert(bath, lamp);
+    let home = self::place(sim, "a_flat_2_room");
+    let mut doors = sim.world_mut().resource_mut::<crate::player::OpenDoors>();
+    doors.0.insert((home, bath));
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -305,7 +308,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Mailbox,
         crate::player::Lapse,
         crate::player::GigBoard,
-        crate::player::HandLamps
+        crate::player::HandLamps,
+        crate::player::OpenDoors
     );
     same!(
         Items,

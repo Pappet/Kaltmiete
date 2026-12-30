@@ -43,7 +43,8 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, GigBoard, GigKind, HandLamps, Mailbox, Message, MessageKind, PlayerActivity,
+    ActiveLapse, GigBoard, GigKind, HandLamps, Mailbox, Message, MessageKind, OpenDoors,
+    PlayerActivity,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -269,6 +270,7 @@ relink_inner!(
     Inbox,
     ItemClaims,
     NeedModifiers,
+    OpenDoors,
     PlaceLocks,
     Satisfaction,
     StandingOrders,
@@ -281,7 +283,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, hand_lamps, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }

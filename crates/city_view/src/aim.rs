@@ -5,7 +5,7 @@
 //! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und Türblätter
 //! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
 //! Tür (`locks`) steht „Abgeschlossen“. Lichtschalter haben keinen Körper; sie zählen, wenn
-//! nichts davor liegt (`hands`).
+//! nichts davor liegt (`hands`). Dort steht auch, welche Tür der Spieler bedienen kann.
 //!
 //! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
 //! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
@@ -52,6 +52,8 @@ pub enum Aim {
     Locked(usize),
     /// Der Lichtschalter dieses Raums.
     Switch(PlaceId),
+    /// Eine Tür, die der Spieler mit `E` öffnet oder schließt.
+    Door { portal: usize, open: bool },
 }
 
 /// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht. Nur mit
@@ -93,6 +95,7 @@ enum Target<'a> {
     Object(&'a FurnitureBox),
     Locked(usize),
     Switch(PlaceId),
+    Door(usize),
 }
 
 /// Möbel oder gesperrte Tür, die ein Strahl zuerst trifft. Türblätter haben keinen
@@ -141,12 +144,22 @@ pub fn aim(
             // endet.
             let reach = first_hit(&query, eye, dir, REACH).map(|h| h.point.distance(eye));
             let reach = reach.map_or(REACH, |r| r + 0.01);
+            if let Some(portal) = hands.leaf(eye, dir, reach) {
+                return Some(Target::Door(portal));
+            }
             let switch = hands
                 .switch(eye, dir, reach)
                 .filter(|(_, at)| !occluders.door_between(eye, eye + dir * *at, None));
             switch
                 .map(|(hit, _)| Target::Switch(hit.place))
                 .or_else(|| target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir))
+                .map(|found| match found {
+                    // Dieselbe Fläche steht auch in einer Tür, die nur zu ist.
+                    Target::Locked(portal) if !hands.locked(portal) => Target::Door(portal),
+                    found => found,
+                })
+                // Durch eine offene Tür zählt erst, was dahinter in Reichweite steht.
+                .or_else(|| hands.opening(eye, dir, reach).map(Target::Door))
         })
         .flatten();
     if let Some(mut aimed) = aimed {
@@ -162,6 +175,10 @@ pub fn aim(
         Some(Target::Object(b)) => Aim::Object(b.object_type.clone()),
         Some(Target::Locked(portal)) => Aim::Locked(portal),
         Some(Target::Switch(place)) => Aim::Switch(place),
+        Some(Target::Door(portal)) => Aim::Door {
+            portal,
+            open: hands.is_open(portal),
+        },
         None => Aim::Nothing,
     });
 }
@@ -254,7 +271,7 @@ fn show_crosshair(
     for (mut color, mut vis) in &mut dots {
         color.set_if_neq(BackgroundColor(match *aim {
             Aim::Nothing => DOT_IDLE,
-            Aim::Object(_) | Aim::Locked(_) | Aim::Switch(_) => DOT_HIT,
+            Aim::Object(_) | Aim::Locked(_) | Aim::Switch(_) | Aim::Door { .. } => DOT_HIT,
         }));
         vis.set_if_neq(shown(*mode == ViewMode::FirstPerson));
     }
@@ -280,12 +297,13 @@ fn show_hint(
                     object_name(&content.registry, object_type).clone_into(&mut name.0);
                 }
                 Aim::Locked(_) => LOCKED.clone_into(&mut name.0),
+                Aim::Door { open, .. } => name.0 = act_text::door(*open),
                 Aim::Switch(_) => {}
             }
         }
         let on = match &*aim {
             Aim::Nothing => false,
-            Aim::Object(_) | Aim::Switch(_) => !busy,
+            Aim::Object(_) | Aim::Switch(_) | Aim::Door { .. } => !busy,
             // Dort steht dann die laufende Interaktion.
             Aim::Locked(_) => !running,
         };
@@ -342,6 +360,7 @@ mod tests {
                             Target::Object(b) => b.object.clone(),
                             Target::Locked(portal) => panic!("Portal {portal} gesperrt"),
                             Target::Switch(place) => panic!("Schalter in {place}"),
+                            Target::Door(portal) => panic!("Tür {portal}"),
                         });
                         (hit, object)
                     })
@@ -557,8 +576,9 @@ mod tests {
             let text = name.0.clone();
             let registry = &world.resource::<Content>().registry;
             let want = match &aim {
-                Aim::Object(object_type) => object_name(registry, object_type),
-                _ => "Abgeschlossen",
+                Aim::Object(object_type) => object_name(registry, object_type).to_owned(),
+                Aim::Door { open, .. } => act_text::door(*open),
+                _ => "Abgeschlossen".to_owned(),
             };
             assert_eq!(text, want);
         }
@@ -678,10 +698,13 @@ mod tests {
         set_active(&mut app, true);
         frames(&mut app, 2);
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
-        // Von innen ist sie frei.
+        // Von innen ist sie nur zu.
         assert_eq!(
             look(&mut app, at(1.2, 0.0), goal(0.0, 1.0)),
-            Aim::Nothing,
+            Aim::Door {
+                portal: o.portal,
+                open: false
+            },
             "von innen"
         );
     }

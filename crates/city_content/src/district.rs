@@ -1218,6 +1218,18 @@ impl DistrictLayout {
         &self.graph
     }
 
+    /// Geht die Tür zwischen `a` und `b` von selbst auf? Das tun nur Ladentüren zur Straße
+    /// (Peter, 2026-12-30: „außer vielleicht in Geschäften“, Notiz 0068).
+    pub fn opens_itself(&self, a: PlaceId, b: PlaceId) -> bool {
+        let shop = |place| {
+            self.place_meta(place).is_some_and(|m| {
+                m.unit_kind == Some(UnitKind::Shop) && m.access == AccessRule::Public
+            })
+        };
+        let outside = |place| (self.place_meta(place)).is_some_and(|m| m.building_id.is_none());
+        shop(a) && outside(b) || shop(b) && outside(a)
+    }
+
     /// Prüft, ob ein Agent mit dem gegebenen [`AccessContext`] den Ort `place`
     /// betreten darf. Betreten wird von `ctx.inside` aus.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {

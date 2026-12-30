@@ -47,7 +47,7 @@ use crate::objects::{
 use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
-use crate::player::{ActiveLapse, GigBoard, HandLamps, Lapse, Mailbox, PlayerActivity};
+use crate::player::{ActiveLapse, GigBoard, HandLamps, Lapse, Mailbox, OpenDoors, PlayerActivity};
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -117,6 +117,9 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #247.
     #[serde(default)]
     hand_lamps: HandLamps,
+    /// Leer in Ständen vor Issue #247.
+    #[serde(default)]
+    open_doors: OpenDoors,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -461,6 +464,7 @@ impl SimWorld {
             lapse: world.resource::<Lapse>().0.clone(),
             gigs: world.resource::<GigBoard>().clone(),
             hand_lamps: world.resource::<HandLamps>().clone(),
+            open_doors: world.resource::<OpenDoors>().clone(),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -620,6 +624,7 @@ fn fill(
         lapse,
         gigs,
         hand_lamps,
+        open_doors,
         items,
         businesses,
         defects,
@@ -685,6 +690,7 @@ fn fill(
     world.insert_resource(Lapse(lapse));
     world.insert_resource(gigs);
     world.insert_resource(hand_lamps);
+    world.insert_resource(open_doors);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world

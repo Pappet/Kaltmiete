@@ -1,18 +1,21 @@
 //! Türen: wann sie öffnen und schließen (Issue #123, Notiz 0041).
 //!
-//! Nur Ansicht: Türblätter haben keine Kollision, stehen nicht in der Navigation und
-//! ändern die Simulation nicht.
+//! Türblätter haben keine Kollision, stehen nicht in der Navigation und ändern die
+//! Simulation nicht. Aus ihr kommt nur, welche Türen der Spieler offen gelassen hat
+//! (`SimWorld::door_opened_from`, Notiz 0068).
 //!
 //! - **Auf** geht eine Tür, sobald jemand in ihr Feld kommt: 0,9 m vor und hinter
 //!   der Wandlinie, so breit wie die Öffnung (`Opening::apron`). Dort steht kein
-//!   Möbel. Das gilt für jeden sichtbaren Bewohner und in First-Person für den
-//!   Spieler. Hält ihn eine Sperre auf (`locks`), öffnet er sie nicht, aber das
-//!   Blatt weicht ihm weiter aus ([`Door::entry`]).
+//!   Möbel. Das gilt für jeden sichtbaren Bewohner und für den Autopilot.
+//! - **Der Spieler** öffnet und schließt mit `E` (`hands`). Nur Ladentüren gehen vor ihm
+//!   von selbst auf, wenn ihn keine Sperre aufhält (`locks`). Jedes Blatt weicht ihm aus
+//!   ([`Door::entry`]): Es schließt erst, wenn er ihm nicht mehr im Weg steht.
+//!   Ohne Spieler im Lauf öffnet, wer in First-Person geht, wie ein Bewohner.
 //! - **Abgewiesene** öffnen nicht (Issue #158): Wen die Simulation nicht hineinlässt,
 //!   dessen Körper bleibt vor der Tür stehen und kehrt um. Er zählt an ihr erst
 //!   wieder, wenn er ihr Feld verlassen hat ([`TurnedAway`]).
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
-//!   in Pause und Zeitraffer.
+//!   in Pause und Zeitraffer, und sofort, wenn der Spieler sie schließt.
 //! - Im Zeitraffer öffnet sie um den Faktor schneller, mit dem auch die Bewohner
 //!   gehen ([`haste`]). Sonst gingen sie durch ein fast geschlossenes Blatt.
 //! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]). Schwingt sie gerade,
@@ -30,7 +33,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, math::Affine3A, prelude::*};
-use city_content::{AccessRule, DistrictDef, DistrictLayout, PlaceMeta, PortalKind, UnitKind};
+use city_content::{DistrictDef, DistrictLayout, PlaceMeta, PortalKind, UnitKind};
 use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
@@ -38,14 +41,16 @@ use city_graybox::{Graybox, Opening, WallAxis};
 use city_scene::{AgentVisual, VisualState};
 use city_sim::SimWorld;
 
+use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
 use crate::graybox::{
     Cuboid, DoorPart, GrayPart, Look, Occluders, SHADOW_LAYER, ViewCut, segment_hits_box,
 };
 use crate::light::{LightMap, Sides};
-use crate::locks::Locks;
+use crate::locks::{CLOSE_DISTANCE, Locks, distance};
 use crate::models::{Model, ModelSet, Paints, shadow_material};
 use crate::player::{Player, ViewMode};
+use crate::switches::ray_enters;
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
 pub const CLOSE_AFTER: f32 = 2.0;
@@ -191,6 +196,17 @@ pub struct Entry {
     /// Der Spieler, gerade ins Feld getreten: Er bestimmt die Richtung auch dann
     /// noch, wenn die Tür schon für einen anderen aufgeht.
     pub leads: bool,
+}
+
+/// Was eine Tür für den Spieler ist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Sie geht vor ihm auf.
+    Free,
+    /// Gesperrt.
+    Locked,
+    /// Er bedient sie mit `E`.
+    ByHandle,
 }
 
 /// Lage einer Tür.
@@ -340,6 +356,10 @@ pub struct Door {
     pub outside: DoorSide,
     /// Gebäude und Stockwerk, für den Schnitt.
     pub part: GrayPart,
+    /// Der Spieler hat sie geöffnet, und zwar von dieser Seite.
+    pub held_from: Option<DoorSide>,
+    /// Er hat sie geschlossen, und das Blatt ist noch nicht zu.
+    shutting: bool,
 }
 
 impl Door {
@@ -379,17 +399,19 @@ impl Door {
     ///
     /// Eine gesperrte Tür (`locked`) öffnet er nicht. Er zählt dort nur, damit ihn
     /// das Blatt nicht trifft: wenn sie gerade für einen Bewohner aufgeht und wenn
-    /// das Blatt schon auf seiner Seite steht und sich durch ihn schlösse. `agent`
-    /// ist die Seite des ersten Bewohners, der sie offen hält.
-    fn entry(
-        &self,
-        player: Option<&Walker>,
-        agent: Option<DoorSide>,
-        locked: bool,
-    ) -> Option<Entry> {
+    /// das Blatt schon auf seiner Seite steht und sich durch ihn schlösse. Dasselbe
+    /// gilt für eine Tür, die er mit `E` bedient; steht er in der Öffnung, wartet sie
+    /// auch. `agent` ist die Seite des ersten, der sie offen hält: ein Bewohner oder der
+    /// Spieler, als er sie öffnete.
+    fn entry(&self, player: Option<&Walker>, agent: Option<DoorSide>, hold: Hold) -> Option<Entry> {
+        let in_the_way = |me: &Entry| match hold {
+            Hold::Free => true,
+            Hold::Locked => self.leans_to(me.side),
+            Hold::ByHandle => self.leans_to(me.side) || self.under_lintel(player),
+        };
         let entry = player
             .and_then(|w| self.for_player(w))
-            .filter(|me| !locked || agent.is_some() || self.leans_to(me.side))
+            .filter(|me| agent.is_some() || in_the_way(me))
             .or(agent.map(|side| Entry { side, leads: false }))?;
         // Eine Schiebetür kennt nur eine Richtung.
         Some(if self.sliding {
@@ -400,6 +422,48 @@ impl Door {
         } else {
             entry
         })
+    }
+
+    /// Steht der Spieler in der Öffnung einer Tür, die nicht zu ist?
+    fn under_lintel(&self, player: Option<&Walker>) -> bool {
+        let near = |w: &Walker| distance(&self.opening, w.to) < CLOSE_DISTANCE;
+        self.state.open() > 0.0 && player.is_some_and(near)
+    }
+
+    /// Übernimmt, ob der Spieler sie offen gelassen hat. Schließt er sie, wartet das Blatt
+    /// nicht wie hinter einem Bewohner.
+    fn hold(&mut self, held_from: Option<DoorSide>) {
+        self.shutting |= self.held_from.is_some() && held_from.is_none();
+        self.shutting &= held_from.is_none() && self.state.target != 0.0;
+        self.held_from = held_from;
+    }
+
+    /// Ist die Öffnung frei für den Spieler? Mit dem Blatt über [`CLEAR`] kommt er hindurch.
+    pub fn passable(&self) -> bool {
+        self.state.open() >= CLEAR
+    }
+
+    /// Bedient der Spieler sie mit `E`?
+    pub const fn by_handle(&self) -> bool {
+        !self.sliding
+    }
+
+    /// Wo ein Strahl das offene Blatt trifft (Meter ab `eye`).
+    pub fn ray_hits_leaf(&self, eye: Vec3, dir: Dir3) -> Option<f32> {
+        let to_local = self.leaf().compute_affine().inverse();
+        let local = Dir3::new(to_local.transform_vector3(*dir)).ok()?;
+        let [min, max] = LEAF.map(Vec3::from);
+        ray_enters(to_local.transform_point3(eye), local, min, max)
+    }
+
+    /// Wo ein Strahl in die Öffnung tritt (Meter ab `eye`), auch von innen.
+    pub fn ray_hits_opening(&self, eye: Vec3, dir: Dir3) -> Option<f32> {
+        let space = self.opening.clearance();
+        let [min, max] = [space.min(), space.max()].map(|p| Vec3::new(p.x, p.y, p.z));
+        let inside = eye.cmpge(min).all() && eye.cmple(max).all();
+        inside
+            .then_some(0.0)
+            .or_else(|| ray_enters(eye, dir, min, max))
     }
 
     /// Richtung der Wand (Welt) und quer dazu von `a` nach `b`.
@@ -602,11 +666,6 @@ pub struct Doors {
 impl Doors {
     pub fn new(def: &DistrictDef, layout: &DistrictLayout, gb: &Graybox) -> Self {
         let building = |place: PlaceId| layout.place_meta(place)?.building_id.clone();
-        let shop = |place: PlaceId| {
-            layout.place_meta(place).is_some_and(|m| {
-                m.unit_kind == Some(UnitKind::Shop) && m.access == AccessRule::Public
-            })
-        };
         let all = gb
             .openings
             .iter()
@@ -618,7 +677,7 @@ impl Doors {
                 Door {
                     kind,
                     outside,
-                    sliding: shop(o.a) && b.is_none() || shop(o.b) && a.is_none(),
+                    sliding: layout.opens_itself(o.a, o.b),
                     part: GrayPart {
                         building: a.or(b),
                         floor: o.floor,
@@ -626,6 +685,8 @@ impl Doors {
                     },
                     opening: o.clone(),
                     state: DoorState::default(),
+                    held_from: None,
+                    shutting: false,
                 }
             })
             .collect();
@@ -817,14 +878,30 @@ pub fn update(
     let shown = &doors.agents;
     doors.turned_away.0.retain(|id, _| shown.contains_key(id));
 
+    // Wer mit einem Spieler im Lauf selbst geht, öffnet mit `E`.
+    let by_hand = locks.as_ref().is_some_and(|l| l.active()) && !autopilot::steers(&sim.0, &clock);
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
         let locked = locks
             .as_ref()
             .is_some_and(|l| l.blocks(door.opening.portal));
+        let hold = match locked {
+            _ if by_hand && door.by_handle() => Hold::ByHandle,
+            true => Hold::Locked,
+            false => Hold::Free,
+        };
         let agent = doors.turned_away.first(&sim.0, &door.opening, &walkers);
-        let entry = door.entry(player.as_ref(), agent, locked);
+        let from = sim.0.door_opened_from(door.opening.a, door.opening.b);
+        door.hold(from.map(|from| match from == door.opening.a {
+            true => DoorSide::A,
+            false => DoorSide::B,
+        }));
+        door.shutting &= agent.is_none();
+        let entry = door.entry(player.as_ref(), agent.or(door.held_from), hold);
+        if door.shutting && entry.is_none() {
+            door.state.free_for = CLOSE_AFTER;
+        }
         let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
@@ -962,19 +1039,21 @@ pub(crate) mod tests {
             };
             let (me, other) = (walker(-1.0, -0.8), walker(1.0, 0.8));
             let other_side = enters(o, &other);
-            let entry = door.entry(Some(&me), other_side, false).unwrap();
-            let alone = door.entry(None, other_side, false).unwrap();
+            let entry = door.entry(Some(&me), other_side, Hold::Free).unwrap();
+            let alone = door.entry(None, other_side, Hold::Free).unwrap();
             assert!(!alone.leads);
             // Gesperrt öffnet er sie nicht, das Blatt weicht ihm aber aus.
-            assert_eq!(door.entry(Some(&me), other_side, true), Some(entry));
-            assert_eq!(door.entry(Some(&me), None, true), None);
+            for hold in [Hold::Locked, Hold::ByHandle] {
+                assert_eq!(door.entry(Some(&me), other_side, hold), Some(entry));
+                assert_eq!(door.entry(Some(&me), None, hold), None);
+            }
             if door.sliding {
                 assert_eq!((entry, alone.side), (alone, DoorSide::A));
             } else {
                 assert!(entry.leads && entry.side == side_of(o, me.from));
                 assert_eq!(alone.side, side_of(o, other.from));
             }
-            assert_eq!(door.entry(None, None, false), None);
+            assert_eq!(door.entry(None, None, Hold::Free), None);
         }
     }
 
@@ -1565,7 +1644,7 @@ pub(crate) mod tests {
     /// Frame.
     fn walk(
         door: &Door,
-        locked: bool,
+        hold: Hold,
         path: [Vec2; 3],
         speed: f32,
         hz: f32,
@@ -1593,7 +1672,7 @@ pub(crate) mod tests {
                 from: last,
                 to: foot,
             };
-            let entry = door.entry(Some(&w), None, locked);
+            let entry = door.entry(Some(&w), None, hold);
             last = foot;
             // Bis er das Feld betritt, wartet die Tür in ihrer Lage.
             arrived |= entry.is_some();
@@ -1627,14 +1706,16 @@ pub(crate) mod tests {
             states.push(("öffnet für einen anderen", swing, -1.0));
         }
         let mut worst: BTreeMap<_, (f32, f32, String)> = BTreeMap::new();
-        let all = states.iter().flat_map(|&s| [(false, s), (true, s)]);
-        for (locked, (name, swing, target)) in all {
+        let holds = [Hold::Free, Hold::Locked, Hold::ByHandle];
+        let all = states.iter().flat_map(|&s| holds.map(|hold| (hold, s)));
+        for (hold, (name, swing, target)) in all {
+            let locked = hold != Hold::Free;
             let mut door = door.clone();
             (door.state.swing, door.state.target) = (swing, target);
             for speed in [1.5, 1.875, 3.0, 3.75] {
                 for hz in [30.0, 60.0, 144.0] {
                     for (path, phase) in paths().iter().flat_map(|p| [(p, 0.0), (p, 0.5)]) {
-                        let (least, open) = walk(&door, locked, *path, speed, hz, phase);
+                        let (least, open) = walk(&door, hold, *path, speed, hz, phase);
                         let w =
                             worst
                                 .entry((locked, name))

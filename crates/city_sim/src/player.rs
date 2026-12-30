@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub(crate) mod autopilot;
+pub(crate) mod door;
 pub(crate) mod gig;
 mod interact;
 pub(crate) mod job;
@@ -44,6 +45,7 @@ mod start;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::by_hand;
+pub use door::OpenDoors;
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
 };

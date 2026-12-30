@@ -97,6 +97,14 @@ fn format_ist_festgeschrieben() {
                 on: false,
             },
         ),
+        (
+            180_992,
+            Intent::SetDoor {
+                from: "a_flat_2_room".into(),
+                to: "a_stairs_0".into(),
+                open: true,
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -126,6 +134,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180980,"autopilot":true}}
 {{"tick":180990,"autopilot":false}}
 {{"tick":180991,"lamp":{{"place":"a_flat_2_room","on":false}}}}
+{{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
