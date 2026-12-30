@@ -77,9 +77,9 @@ statt Schlaf.
 
 | | vorher | nachher |
 | --- | --- | --- |
-| untätig je Bewohner und Tag, ohne Schicht | 2,8 bis 2,9 h | 2,6 h |
+| untätig je Bewohner und Tag, ohne Schicht | 2,8 bis 2,9 h | 2,6 bis 2,7 h |
 | Freizeitblöcke, untätig oder unterwegs: Kiosk | 21 bis 25 % | 6 bis 7 % |
-| Freizeitblöcke: draußen | 3 bis 5 % | 13 bis 16 % |
+| Freizeitblöcke: draußen | 3 bis 5 % | 13 bis 15 % |
 | Freizeitblöcke: zu Hause | 70 bis 72 % | 72 bis 74 % |
 | Freizeitblöcke: auf dem Heimweg oder zum Kiosk | – | 6 % |
 | meiste Untätige zugleich im Kiosk | 8 bis 11 | 2 |
@@ -90,7 +90,7 @@ statt Schlaf.
 
 Pendler, Bäcker und Verkäufer haben wenig freie Zeit bei offenem Kiosk, deshalb tun nicht alle 30 alles.
 
-Waschraum: 32 bis 38 von rund 610 Duschen und 27 bis 40 von rund 890-mal Trinken in 14 Tagen, also
+Waschraum: 36 bis 41 von rund 615 Duschen und 30 bis 35 von rund 900-mal Trinken in 14 Tagen, also
 rund 6 und 4 %. Nie waren zwei zugleich untätig dort.
 
 **Verdrängt die Freizeit etwas?** `mini_14_tage`, 48 Seeds, Mittel je Lauf:
@@ -98,10 +98,10 @@ rund 6 und 4 %. Nie waren zwei zugleich untätig dort.
 | | vorher | nachher |
 | --- | --- | --- |
 | verletzte Erwartungen | 0 | 0 |
-| verfallene Haushaltsaufgaben | 0,79 ± 0,15 | 0,77 ± 0,14 |
-| erledigte Haushaltsaufgaben | 44,0 | 42,5 |
-| tiefster Hunger eines Tages, im Mittel | 27,1 | 27,1 |
-| Getränke der Bewohner | 50,9 | 39,5 |
+| verfallene Haushaltsaufgaben | 0,79 ± 0,15 | 0,58 ± 0,11 |
+| erledigte Haushaltsaufgaben | 44,0 | 42,2 |
+| tiefster Hunger eines Tages, im Mittel | 27,1 | 26,9 |
+| Getränke der Bewohner | 50,9 | 41,5 |
 
 Mahlzeiten (1,97 und 1,99 je Tag) und Schlaf (14,7 und 14,6 h, zwölf Seeds) bleiben gleich.
 
@@ -114,8 +114,9 @@ Bisher waren es `b03116d947376148`, `5bf117e410e350be`, `33fc744c5df50829`.
 
 - **Bewohner kaufen rund ein Fünftel weniger Getränke.** Früher standen sie schon im Kiosk, wenn ihnen
   langweilig wurde. Alle Bänder halten (Frage 10).
-- **Rechenzeit:** Im Lasttest mit 300 Bewohnern rund 12 % mehr (3,83 → 4,30 s für vier Spieltage). Der längste
-  Tick bleibt bei 4,6 ms, keiner liegt über 8 ms. Gemessen, bevor der Waschraum in den Saal kam.
+- **Rechenzeit:** Im Lasttest mit 300 Bewohnern rund 14 % mehr (3,79 → 4,31 s für vier Spieltage), weil
+  Untätige öfter unterwegs sind und neu entscheiden. Der längste Tick lag zuletzt unverändert bei
+  4,6 ms, keiner über 8 ms (gemessen, bevor der Waschraum in den Saal kam).
 - **Strom des Zufalls:** Einige Tests verlangen auf den Seeds 1–3 etwas, das nicht auf jedem Seed vorkommt.
   In Zwischenständen traf es sie: Der Testspieler schaffte auf einem von 24 Seeds an einem Tag den
   Kistenjob nicht, in `ohne_geld_14_tage` kaufte ein Haushalt auf drei von zwölf Seeds in Woche 2 keine
