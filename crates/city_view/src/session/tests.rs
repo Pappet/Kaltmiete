@@ -29,7 +29,10 @@ fn hash(app: &mut App) -> (SimTime, u64) {
 
 /// Wartet auf den Schreiber und lässt die Ansicht davon hören.
 fn written(app: &mut App) {
-    app.world_mut().run_system_cached(finish).unwrap();
+    let wait = |mut session: ResMut<Session>, mut menu: ResMut<Menu>, mut note: ResMut<Note>| {
+        session.settle(WAIT, &mut menu, &mut note);
+    };
+    app.world_mut().run_system_cached(wait).unwrap();
     app.update();
 }
 
@@ -258,6 +261,80 @@ fn schreiben_scheitert() {
     assert!(saves::read(&dir.0.join("anna-1/schnell.kalt")).is_ok());
 }
 
+/// Fenster zu: Der Stand liegt auf seinem eigenen Platz, der andere bleibt, und „Fortsetzen“
+/// macht genau dort weiter, auch wenn davor ein älterer geladen war.
+#[test]
+fn schliessen_speichert() {
+    let dir = TempDir::new("schliessen");
+    let folder = dir.0.join("anna-1");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    frames(&mut app, 30);
+    tap(&mut app, QUICK_SAVE);
+    written(&mut app);
+    let quick = fs::read(folder.join("schnell.kalt")).unwrap();
+    frames(&mut app, 90);
+    load(&mut app, &folder.join("schnell.kalt"));
+    frames(&mut app, 60);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    let end = hash(&mut app);
+    drop(app);
+    assert_eq!(files(&folder).len(), 2);
+    assert_eq!(fs::read(folder.join("schnell.kalt")).unwrap(), quick);
+    let (header, _) = saves::read(&folder.join("schliessen.kalt")).unwrap();
+    assert_eq!((header.sim_time, header.state_hash), end);
+
+    let mut app = program(&dir.0);
+    let newest = menu(&app).newest().unwrap();
+    assert_eq!(newest.kind, Kind::Closing);
+    tap(&mut app, KeyCode::Enter);
+    assert!(menu(&app).page.is_none(), "{:?}", menu(&app).message);
+    assert!(sim(&app).now() - end.0 < 5);
+}
+
+/// Nichts zu speichern: im Startmenü, nach „Beenden, ohne zu speichern“ und wenn der Tick schon
+/// gespeichert ist. Ein Fehler hält das Beenden nicht auf.
+#[test]
+fn schliessen_ohne_stand() {
+    let dir = TempDir::new("schliessen-ohne");
+    let closing = dir.0.join("anna-1/schliessen.kalt");
+    let mut app = program(&dir.0);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    assert!(files(&dir.0).is_empty(), "im Startmenü");
+
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    app.world_mut().resource_mut::<Menu>().wish = Some(Wish::Quit);
+    app.update();
+    assert!(app.should_exit().is_some());
+    drop(app);
+    assert!(files(&dir.0).is_empty(), "ohne zu speichern");
+
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    app.world_mut().resource_mut::<Clockwork>().paused = true;
+    tap(&mut app, QUICK_SAVE);
+    written(&mut app);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    assert!(!closing.exists(), "schon gespeichert");
+
+    fs::remove_dir_all(dir.0.join("anna-1")).unwrap();
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    fs::write(dir.0.join("anna-1"), b"im Weg").unwrap();
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    let message = &menu(&app).message.as_ref().unwrap().text;
+    assert!(message.starts_with("Speichern fehlgeschlagen"), "{message}");
+    drop(app);
+    assert_eq!(fs::read(dir.0.join("anna-1")).unwrap(), b"im Weg");
+}
+
 /// Ein neues Spiel ist dieselbe Welt wie `city_view --fp`, gleich welches Spiel davor lief,
 /// und überschreibt kein altes mit demselben Namen.
 #[test]
@@ -378,9 +455,11 @@ fn messung_spielstand() {
             let sim = &mut world.resource_mut::<Sim>().0;
             for i in 0..200 {
                 let start = Instant::now();
-                session.write(i % 2 == 0, sim, &player);
+                let slot = [Slot::Auto, Slot::Quick][i % 2];
+                let start = Instant::now();
+                session.write(slot, sim, &player);
                 in_frame.push(start.elapsed());
-                on_disk.extend(session.writer.finished(true).iter().map(|d| d.took));
+                on_disk.extend(session.writer.finished(WAIT).iter().map(|d| d.took));
             }
         });
     let path = dir.0.join("anna-1/schnell.kalt");

@@ -57,6 +57,7 @@ fn kind(kind: &Kind) -> &str {
     match kind {
         Kind::Auto => "Autosave",
         Kind::Quick => "gespeichert",
+        Kind::Closing => "beim Schließen",
         Kind::File(name) => name,
     }
 }

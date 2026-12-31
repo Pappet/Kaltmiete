@@ -1,6 +1,6 @@
 # 0074 – Spielstände im Spiel: Menü, Autosave, Laden
 
-- **Status:** vorgeschlagen, fünfzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.10, Issue #172, Teil B)
 - **Ergänzt:** 0051 (Speichern und Laden)
@@ -15,6 +15,9 @@ einem Lauf gehört. Nach dem Laden muss alles davon zur neuen Simulation passen.
 Speichern das Bild nicht anhalten, und Peter spielt auch am Laptop ohne Maus.
 
 ## Entscheidung
+
+**Festgelegt (Peter, 2026-12-31):** Beim Schließen des Fensters wird automatisch gespeichert,
+„Fortsetzen“ macht dort weiter.
 
 ### Wann es Spielstände gibt
 
@@ -55,17 +58,20 @@ Simulation: Dort hat der Spieler weiter keinen (Notiz 0050, Frage 6).
 | macOS (ungetestet) | `~/Library/Application Support/Kaltmiete/spielstaende` |
 
 `--spielstaende DIR` überschreibt das. Jedes Spiel hat darin einen Ordner aus Name und Nummer
-(`anna-1`) mit `autosave_1` bis `autosave_3` und `schnell`. Ein neues Spiel überschreibt so nie ein
+(`anna-1`) mit `autosave_1` bis `autosave_3`, `schnell` und `schliessen`. Ein neues Spiel überschreibt so nie ein
 altes, auch nicht mit demselben Namen. Ein Stand, der von Hand im Ordner liegt, lädt auch; das Spiel
 schreibt dann in einem neuen Ordner weiter, und er bleibt, wie er ist.
 
 ### Speichern
 
 - **Zwischen zwei Ticks**, gleich nach dem Takt. Im Bild entsteht nur die Kopie des Zustands mit
-  ihrem Hash; packen, schreiben und auf den Datenträger zwingen tut ein eigener Thread. Beim Beenden
-  wartet das Programm auf ihn.
+  ihrem Hash; packen, schreiben und auf den Datenträger zwingen tut ein eigener Thread.
 - **Autosave** im ersten Bild ab 04:00:08, bei jedem Tempo und auch im Beobachter, bis zum Ende des
   Bilds also höchstens eines zu spät. Gelingt er, sagt niemand etwas; scheitert er, steht eine Meldung da.
+- **Beim Schließen** des Fensters entsteht ein Stand auf einem eigenen Platz, `schliessen`; der zum
+  Schnellspeichern bleibt. Das Programm wartet, bis er geschrieben ist, höchstens zehn Sekunden.
+  Scheitert er, steht der Grund auf stderr, und das Programm endet. Keinen gibt es im Startmenü, nach
+  „Beenden, ohne zu speichern“ und wenn derselbe Tick schon gespeichert ist.
 - **Im Stand neu** sind zwei freiwillige Felder: der Name im Aufbau und `look`, Fuß und Blick des
   Spielers. Die Pose im Zustand genügt nicht: Über 1× und im Autopilot sendet die Ansicht keine.
   `city_headless` lädt solche Stände und behält den Namen.
@@ -137,14 +143,13 @@ nebenher. Auf echter Hardware im Fenster ist das nicht gemessen; dort stehen bei
 
 - Neuer Zustand in `city_view` gehört in `reload::enter`; der Test hält sonst an.
 - Ein Stand aus einem Szenario mit anderem Viertel lädt im Spiel nicht. Es gibt bisher nur `mini`.
-- Bricht der Strom ab, fehlt höchstens der letzte Spieltag. Wer das Fenster schließt, ohne zu
-  speichern, verliert, was seit dem letzten Stand geschah (Frage 6).
+- Bricht der Strom ab oder stürzt das Programm ab, fehlt höchstens der letzte Spieltag.
 - „Fortsetzen“ richtet sich nach der Änderungszeit der Dateien. Wer sie kopiert, ändert vielleicht die
   Reihenfolge; die Liste zeigt alle.
 
 ## Vorläufig, Fragen an Peter
 
-Alles vorläufig, die Empfehlung ist jeweils gebaut:
+Außer Frage 6 ist alles vorläufig, die Empfehlung ist jeweils gebaut:
 
 1. **`F8` speichern, `F9` laden, `F10` Menü?** Empfehlung: am Laptop ausprobieren. Liegen dort
    Helligkeit oder Ton auf den Tasten, wären Buchstaben besser.
@@ -154,8 +159,7 @@ Alles vorläufig, die Empfehlung ist jeweils gebaut:
 4. **Autosave ohne Hinweis, solange er gelingt?** Empfehlung: so lassen.
 5. **Autosave auch im Beobachter und im Autopilot?** Empfehlung: ja, dort vergeht die Zeit am
    schnellsten.
-6. **Fenster zu, ohne zu speichern?** Das Menü bietet „Speichern und beenden“, das Schließen des
-   Fensters speichert nicht. Empfehlung: ausprobieren; ein Stand beim Schließen wäre leicht.
+6. **Fenster zu, ohne zu speichern?** *Entschieden*, siehe „Speichern“: Schließen speichert.
 7. **Beginnt das Programm mit dem Menü statt gleich mit dem Spiel?** Empfehlung: ja, mit Ständen ist
    „Fortsetzen“ ein Druck auf die Eingabe.
 8. **Der Name gilt nur für das Spiel:** Bewohner und Anzeigen nennen ihn nicht. Empfehlung: so

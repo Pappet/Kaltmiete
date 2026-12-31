@@ -7,6 +7,8 @@
 //!
 //! - **Autosave:** einmal je Spieltag, im ersten Bild ab 04:00:08, bei jedem Tempo.
 //! - **Schnellspeichern** (`F8`): ein Platz je Spiel.
+//! - **Beim Schließen** des Fensters: ein eigener Platz je Spiel. „Beenden, ohne zu speichern“ im
+//!   Menü lässt das aus.
 //!
 //! **Laden** und ein neues Spiel gehen denselben Weg: Erst entsteht die neue Welt ganz, dann
 //! tauscht [`crate::reload::enter`] sie gegen die alte. Scheitert etwas davor, läuft das alte
@@ -20,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bevy::app::OnAppExitSystems;
 use bevy::prelude::*;
@@ -41,10 +43,12 @@ use crate::models::ModelSet;
 use crate::player::{self, EYE_HEIGHT, Player};
 use crate::post_text::Tone;
 use crate::reload;
-use crate::saves::{self, Job, Saves, Writer};
+use crate::saves::{self, Job, Saves, Slot, Writer};
 
 /// So lange steht die Meldung über einen gescheiterten Autosave (Echtsekunden).
 const FAILED_SECONDS: f32 = 10.0;
+/// So lange wartet das Programm höchstens auf den Datenträger.
+const WAIT: Duration = Duration::from_secs(10);
 /// So viele Gründe nennt eine Ablehnung höchstens.
 const REASONS: usize = 4;
 
@@ -72,6 +76,10 @@ pub struct Session {
     save_now: bool,
     /// Nach dem Schreiben beenden.
     leaving: bool,
+    /// Er will ohne Speichern gehen.
+    discard: bool,
+    /// Tick des letzten Stands, der aus diesem Spiel geschrieben ist.
+    written: Option<SimTime>,
 }
 
 impl Game {
@@ -183,6 +191,8 @@ impl Session {
             game: None,
             save_now: false,
             leaving: false,
+            discard: false,
+            written: None,
         })
     }
 
@@ -261,22 +271,23 @@ impl Session {
 
     /// Die Stände auf dem Datenträger, auch die eben erst beauftragten.
     fn list(&mut self, menu: &mut Menu, note: &mut Note) {
-        self.settle(true, menu, note);
+        self.settle(WAIT, menu, note);
         menu.listed(self.saves.list());
     }
 
     /// Meldet, was geschrieben ist. `true`: Jetzt kann das Programm enden.
-    fn settle(&mut self, wait: bool, menu: &mut Menu, note: &mut Note) -> bool {
+    fn settle(&mut self, wait: Duration, menu: &mut Menu, note: &mut Note) -> bool {
         let mut leaves = false;
         for done in self.writer.finished(wait) {
             let at = moment(done.at);
             match done.result {
                 Ok(()) => {
                     info!("Stand von {at} geschrieben in {:?}", done.took);
+                    self.written = Some(done.at);
                     if let Some(playing) = &mut menu.playing {
                         playing.saved = Some(done.at);
                     }
-                    if !done.auto {
+                    if done.slot == Slot::Quick {
                         let text = format!("Gespeichert: {at}");
                         menu.say(text.clone(), Tone::Bright);
                         note.show(text, NOTE_SECONDS);
@@ -285,11 +296,14 @@ impl Session {
                 }
                 Err(why) => {
                     error!("Stand von {at} nicht geschrieben: {why}");
-                    let what = if done.auto { "Autosave" } else { "Speichern" };
+                    let what = match done.slot {
+                        Slot::Auto => "Autosave",
+                        Slot::Quick | Slot::Closing => "Speichern",
+                    };
                     let text = format!("{what} fehlgeschlagen: {why}");
                     menu.say(text.clone(), Tone::Alarm);
                     note.show(menu_text::fit(&text, menu_text::MENU_CHARS), FAILED_SECONDS);
-                    self.leaving &= done.auto;
+                    self.leaving &= done.slot != Slot::Quick;
                 }
             }
         }
@@ -297,7 +311,7 @@ impl Session {
     }
 
     /// Schreibt einen Stand des laufenden Spiels.
-    fn write(&mut self, auto: bool, sim: &mut SimWorld, player: &Player) {
+    fn write(&mut self, slot: Slot, sim: &mut SimWorld, player: &Player) {
         let Some(game) = &self.game else {
             return;
         };
@@ -311,7 +325,7 @@ impl Session {
         });
         self.writer.send(Job {
             dir: game.dir.clone(),
-            auto,
+            slot,
             header,
             game: saved,
         });
@@ -367,6 +381,7 @@ pub fn perform(world: &mut World) {
                 return;
             }
             Wish::Quit => {
+                session.discard = true;
                 world.write_message(AppExit::Success);
                 return;
             }
@@ -406,10 +421,11 @@ fn begin(world: &mut World, session: &mut Session, opened: Opened) {
     });
     // Ein Stand aus einem früheren Auftrag gehört noch dem alten Spiel.
     world.resource_scope(|world, mut menu: Mut<Menu>| {
-        session.settle(true, &mut menu, &mut world.resource_mut::<Note>());
+        session.settle(WAIT, &mut menu, &mut world.resource_mut::<Note>());
     });
     reload::enter(world, content, sim, at);
     (session.save_now, session.leaving) = (false, false);
+    session.written = None;
     let text = match &report {
         Some(_) => format!("Geladen: {}, {}", game.name, moment(now)),
         None => format!("Neues Spiel: {}", game.name),
@@ -447,19 +463,40 @@ fn save(
         if let Some(game) = &mut session.game {
             game.next_autosave = next_autosave(now);
         }
-        session.write(true, &mut sim.0, &player);
+        session.write(Slot::Auto, &mut sim.0, &player);
     }
     if std::mem::take(&mut session.save_now) {
-        session.write(false, &mut sim.0, &player);
+        session.write(Slot::Quick, &mut sim.0, &player);
     }
-    if session.settle(false, &mut menu, &mut note) {
+    if session.settle(Duration::ZERO, &mut menu, &mut note) {
         exit.write(AppExit::Success);
     }
 }
 
-/// Fenster zu, während noch geschrieben wird: Der letzte Stand kommt noch hin.
-fn finish(mut session: ResMut<Session>, mut menu: ResMut<Menu>, mut note: ResMut<Note>) {
-    session.settle(true, &mut menu, &mut note);
+/// Das Programm endet, meist mit dem Fenster: Der Stand kommt noch auf den Datenträger, auch
+/// einer, der gerade geschrieben wird. Scheitert das oder dauert es zu lange, steht der Grund auf
+/// stderr, und das Programm endet trotzdem.
+fn finish(
+    mut session: ResMut<Session>,
+    mut sim: ResMut<Sim>,
+    player: Res<Player>,
+    (mut menu, mut note): (ResMut<Menu>, ResMut<Note>),
+) {
+    session.settle(WAIT, &mut menu, &mut note);
+    if !session.discard && session.written != Some(sim.0.now()) {
+        session.write(Slot::Closing, &mut sim.0, &player);
+        menu.message = None;
+        session.settle(WAIT, &mut menu, &mut note);
+        if let Some(why) = menu.message.as_ref().filter(|m| m.tone == Tone::Alarm) {
+            eprintln!("Beim Schließen: {}", why.text);
+        }
+    }
+    if session.writer.waiting() > 0 {
+        let seconds = WAIT.as_secs();
+        eprintln!(
+            "Beim Schließen: Der Datenträger antwortet seit {seconds} s nicht, der letzte Stand fehlt vielleicht"
+        );
+    }
 }
 
 #[cfg(test)]

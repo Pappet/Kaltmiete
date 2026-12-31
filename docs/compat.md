@@ -574,7 +574,8 @@ mit Pfeilen, Eingabe und `Esc`.
 | F9 | Liste der Spielstände, Eingabe lädt |
 | F10 | Menü: speichern, laden, neues Spiel, beenden mit und ohne Speichern |
 
-Dazu kommt je Spieltag kurz nach 04:00 ein Autosave auf drei Plätzen, bei jedem Tempo. Die Stände liegen
+Dazu kommt je Spieltag kurz nach 04:00 ein Autosave auf drei Plätzen, bei jedem Tempo, und beim
+Schließen des Fensters ein Stand auf einem eigenen Platz. Die Stände liegen
 je Spiel in einem Ordner, unter Linux in `~/.local/share/kaltmiete/spielstaende` (oder unter
 `$XDG_DATA_HOME`), unter Windows in `%APPDATA%\Kaltmiete\spielstaende`; `--spielstaende DIR` nimmt einen
 anderen:

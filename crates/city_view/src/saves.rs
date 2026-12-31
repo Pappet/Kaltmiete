@@ -6,6 +6,7 @@
 //!   anna-1/          ein Spiel: Name und laufende Nummer
 //!     autosave_1.kalt … autosave_3.kalt
 //!     schnell.kalt
+//!     schliessen.kalt
 //! ```
 //!
 //! Der Ordner heißt nach dem Spiel, aber nur in Zeichen, die jedes System erlaubt; der
@@ -34,6 +35,8 @@ use serde::de::IgnoredAny;
 const EXTENSION: &str = "kalt";
 /// Datei zum Schnellspeichern.
 const QUICK: &str = "schnell.kalt";
+/// Datei für den Stand beim Schließen des Fensters.
+const CLOSING: &str = "schliessen.kalt";
 /// Anfang der Dateinamen beim Autosave, siehe [`Autosaves`].
 const AUTO: &str = "autosave_";
 /// Längster Name eines Ordners ohne seine Nummer.
@@ -86,6 +89,8 @@ pub fn system_dir() -> Option<PathBuf> {
 pub enum Kind {
     Auto,
     Quick,
+    /// Beim Schließen des Fensters.
+    Closing,
     /// Von Hand hineingelegt, etwa aus `city_headless`.
     File(String),
 }
@@ -95,6 +100,8 @@ impl Kind {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if name == QUICK {
             Self::Quick
+        } else if name == CLOSING {
+            Self::Closing
         } else if name.starts_with(AUTO) {
             Self::Auto
         } else {
@@ -247,12 +254,20 @@ fn folder_name(name: &str) -> String {
     }
 }
 
+/// Wohin im Ordner des Spiels ein Stand kommt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// Auf den ersten der drei Plätze, die anderen rücken.
+    Auto,
+    Quick,
+    Closing,
+}
+
 /// Ein Stand, der noch auf den Datenträger muss.
 pub struct Job {
     /// Ordner des Spiels.
     pub dir: PathBuf,
-    /// Autosave auf dem ersten der drei Plätze, sonst Schnellspeichern.
-    pub auto: bool,
+    pub slot: Slot,
     pub header: SaveHeader,
     pub game: SavedGame,
 }
@@ -260,7 +275,7 @@ pub struct Job {
 /// Was aus einem [`Job`] wurde.
 #[derive(Debug)]
 pub struct Done {
-    pub auto: bool,
+    pub slot: Slot,
     pub at: SimTime,
     pub result: Result<(), String>,
     /// So lange dauerten Packen und Schreiben.
@@ -269,15 +284,15 @@ pub struct Done {
 
 impl Job {
     fn write(&self) -> Result<(), String> {
-        let written: Result<(), SaveError> = if self.auto {
-            Autosaves::new(&self.dir).write(|out| self.game.write(&self.header, out))
-        } else {
-            fs::create_dir_all(&self.dir)
-                .map_err(SaveError::from)
-                .and_then(|()| {
-                    let path = self.dir.join(QUICK);
-                    write_atomic(&path, |out| self.game.write(&self.header, out))
-                })
+        let single = |name: &str| -> Result<(), SaveError> {
+            fs::create_dir_all(&self.dir)?;
+            let path = self.dir.join(name);
+            write_atomic(&path, |out| self.game.write(&self.header, out))
+        };
+        let written = match self.slot {
+            Slot::Auto => Autosaves::new(&self.dir).write(|out| self.game.write(&self.header, out)),
+            Slot::Quick => single(QUICK),
+            Slot::Closing => single(CLOSING),
         };
         written.map_err(|e| e.to_string())
     }
@@ -302,7 +317,7 @@ impl Default for Writer {
                 let start = Instant::now();
                 let result = job.write();
                 let done = Done {
-                    auto: job.auto,
+                    slot: job.slot,
                     at: job.header.sim_time,
                     result,
                     took: start.elapsed(),
@@ -329,17 +344,20 @@ impl Writer {
         }
     }
 
-    /// Fertige Aufträge. Mit `wait` wartet es auf alle: Vor dem Lesen der Liste muss auch der
-    /// letzte Stand da sein.
-    pub fn finished(&mut self, wait: bool) -> Vec<Done> {
+    /// Aufträge, von denen noch nichts zu hören ist.
+    pub fn waiting(&self) -> usize {
+        self.waiting
+    }
+
+    /// Fertige Aufträge. Wartet höchstens `wait` auf alle: Vor dem Lesen der Liste muss auch
+    /// der letzte Stand da sein, aber ein hängender Datenträger hält das Programm nicht fest.
+    pub fn finished(&mut self, wait: Duration) -> Vec<Done> {
+        let until = Instant::now() + wait;
         let done = self.done.get_mut().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         while self.waiting > 0 {
-            let next = match wait {
-                true => done.recv().ok(),
-                false => done.try_recv().ok(),
-            };
-            let Some(next) = next else {
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(next) = done.recv_timeout(left) else {
                 break;
             };
             self.waiting -= 1;
@@ -349,11 +367,14 @@ impl Writer {
     }
 }
 
-/// Beim Beenden kommt noch alles auf den Datenträger.
+/// Beim Beenden kommt noch alles auf den Datenträger. Wer darauf schon vergeblich gewartet hat
+/// ([`Writer::finished`]), wartet nicht noch einmal.
 impl Drop for Writer {
     fn drop(&mut self) {
         self.jobs = None;
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.thread.take()
+            && self.waiting == 0
+        {
             let _ = thread.join();
         }
     }
