@@ -497,7 +497,7 @@ fn brett_haengt_und_kiste_passt() {
         let (x, z) = (size.x / 2.0, size.z / 2.0);
         let file = glb(&[block([-x, 0.0, -z], [x, size.y, z], 0)]);
         let (mut set, mut report) = (ModelSet::default(), Report::default());
-        set.read_carton(|_| Ok(Some(file.clone())), &mut report);
+        set.read_carton(&registry, |_| Ok(Some(file.clone())), &mut report);
         (set, report)
     };
     let (set, report) = read(gig_crates::CARTON);
@@ -507,9 +507,9 @@ fn brett_haengt_und_kiste_passt() {
     assert!((max - min).abs_diff_eq(want, 1e-5) && min.y == 0.0);
     assert_eq!(read(gig_crates::CARTON * 1.2).1.misfits.len(), 1);
     let (mut none, mut report) = (ModelSet::default(), Report::default());
-    none.read_carton(|_| Ok(None), &mut report);
+    none.read_carton(&registry, |_| Ok(None), &mut report);
     assert!(none.carton().is_none());
-    assert_eq!(report.missing, [CARTON]);
+    assert_eq!(report.missing, ["props/clutter/cardboard_box.glb"]);
 }
 
 fn has_model(registry: &Registry, p: &Placement) -> bool {
