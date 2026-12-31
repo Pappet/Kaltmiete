@@ -1,0 +1,227 @@
+# Siebträgermaschine / Espressomaschine (props/shop/espresso_machine.glb)
+# Kaltmiete Basic Asset – Kompakte gewerbliche 2-Gruppen-Espressomaschine (ca. 68×50×48 cm) mit Brüheinheiten, Siebträgern, Dampflanzen, Manometer und Tassenwärmer, Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.68
+d = 0.48
+foot_h = 0.026
+body_top = 0.424
+bay_floor = 0.090
+bay_roof = 0.288
+bay_w = 0.608
+bay_back_y = -0.075
+
+# Hauptkorpus aus gebürstetem Edelstahl mit vertiefter Brühnische vorn (-Y)
+_body_raw = box(w, d, body_top - 0.022, z0=0.022)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+
+# Ausschnitt für Brühnische (steht vorn deutlich über für sauberen Boolean)
+_bay_cut = box(bay_w, (bay_back_y - (-d/2)) + 0.08, bay_roof - bay_floor,
+               at=(0, (bay_back_y + (-d/2 - 0.08)) / 2, (bay_roof + bay_floor) / 2))
+  | bevel(vertical, 0.008, segs=1)
+
+# Flache Kante für den Abtropfbereich direkt unter der Brühnische
+_tray_lip_front = box(bay_w, 0.022, 0.010, at=(0, -d/2 - 0.008, bay_floor + 0.001))
+  | bevel(all, 0.003, segs=1)
+
+# Edelstahl-Roststreben auf der Abtropfschale (vorn nach hinten)
+_grate_slats = [
+    box(0.012, 0.155, 0.006, at=(-0.270 + i * 0.054, -d/2 + 0.072, bay_floor + 0.009))
+    for i in range(11)
+]
+_grate_frame_f = box(bay_w - 0.012, 0.012, 0.006, at=(0, -d/2 - 0.006, bay_floor + 0.009))
+_grate_frame_b = box(bay_w - 0.012, 0.012, 0.006, at=(0, bay_back_y + 0.008, bay_floor + 0.009))
+
+# Tassenwärmer-Platte oben auf dem Gehäuse
+_warmer_tray = box(w - 0.044, d - 0.068, 0.008, z0=body_top - 0.002)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, 0.014, 0)
+
+body_steel = union([(_body_raw | cut(_bay_cut)), _tray_lip_front, _grate_frame_f, _grate_frame_b, _warmer_tray] + _grate_slats)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Dunkle Akzente: Abtropfwanne innen, Frontblende oben & Lüftungsschlitze auf Tassenwärmer
+_drip_pan = box(bay_w - 0.008, 0.160, 0.006, at=(0, -d/2 + 0.074, bay_floor + 0.002))
+_front_strip = box(0.420, 0.008, 0.082, at=(0, -d/2 - 0.002, 0.356))
+  | bevel(all, 0.003, segs=1)
+_top_vents = [
+    box(0.018, 0.160, 0.005, at=(-0.160 + i * 0.040, 0.065, body_top + 0.006))
+    for i in range(9)
+]
+_gauge_needle = box(0.003, 0.004, 0.018, at=(0, 0, 0.007))
+  | rot(0, 38, 0)
+  | move(0, -d/2 - 0.015, 0.356)
+_rear_plate = box(0.240, 0.008, 0.080, at=(0, d/2 + 0.002, 0.160))
+  | bevel(all, 0.002, segs=1)
+
+dark_trim = union([_drip_pan, _front_strip, _gauge_needle, _rear_plate] + _top_vents)
+  | mat("panel_dark", color=(0.15, 0.16, 0.18), metallic=0.35, roughness=0.42)
+
+# Zwei Brühgruppen (symmetrisch bei x = -0.145 / +0.145)
+group_xs = [-0.145, 0.145]
+group_y = -0.168
+
+_group_heads = [
+    cyl(0.044, 0.056, segs=10, z0=0.236) | move(gx, group_y, 0)
+    for gx in group_xs
+]
+_group_flanges = [
+    cyl(0.050, 0.014, segs=10, z0=0.278) | move(gx, group_y, 0)
+    for gx in group_xs
+]
+_pf_baskets = [
+    cyl(0.036, 0.034, segs=10, z0=0.205) | move(gx, group_y, 0)
+    for gx in group_xs
+]
+_pf_spouts = [
+    cyl(0.006, 0.020, segs=6, z0=0.189) | move(gx + side * 0.012, group_y, 0)
+    for (gx, side) in [
+        (-0.145, -1), (-0.145, 1),
+        ( 0.145, -1), ( 0.145, 1),
+    ]
+]
+# Siebträger-Hälse nach vorn (-Y), leicht nach unten geneigt
+_pf_stems = [
+    cyl(0.009, 0.044, segs=8, axis=y, at=(0, -0.022, 0))
+    | rot(6, 0, 0)
+    | move(gx, group_y - 0.028, 0.220)
+    for gx in group_xs
+]
+_pf_endcaps = [
+    cyl(0.015, 0.008, segs=8, axis=y, at=(0, -0.153, 0))
+    | rot(6, 0, 0)
+    | move(gx, group_y - 0.028, 0.220)
+    for gx in group_xs
+]
+
+# Dunkle Walnuss-Griffe der beiden Siebträger (nach vorn -Y, vorn leicht dicker)
+pf_handles = [
+    cone(0.012, 0.017, 0.114, segs=8)
+    | rot(90, 0, 0)
+    | move(0, -0.095, 0)
+    | rot(6, 0, 0)
+    | move(gx, group_y - 0.028, 0.220)
+    for gx in group_xs
+] | smooth(35)
+  | mat("wood_walnut", color=(0.38, 0.26, 0.17), roughness=0.62)
+
+# Zwei schlanke abgewinkelte Dampflanzen (Chrom) links & rechts
+wand_xs = [-0.252, 0.252]
+_wand_mounts = [
+    cyl(0.013, 0.020, segs=8, z0=0.272) | move(wx, -0.180, 0)
+    for wx in wand_xs
+]
+_wand_joints = [
+    sphere(0.011, segs=8, rings=6) | move(wx, -0.180, 0.268)
+    for wx in wand_xs
+]
+# Leicht nach vorn (-Y) und außen (±X) abgewinkelt
+_wand_tubes = [
+    cyl(0.0055, 0.132, segs=8, at=(0, 0, -0.066))
+    | rot(14, wx * -28, 0)
+    | move(wx, -0.180, 0.268)
+    for wx in wand_xs
+]
+_wand_tips = [
+    cone(0.0055, 0.0085, 0.018, segs=8)
+    | move(0, 0, -0.136)
+    | rot(14, wx * -28, 0)
+    | move(wx, -0.180, 0.268)
+    for wx in wand_xs
+]
+
+# Manometer-Ring vorn mittig + Knopf-Kappen + kleine Chrom-Taster
+_gauge_bezel = pipe(0.032, 0.025, 0.014)
+  | rot(90, 0, 0)
+  | move(0, -d/2 - 0.008, 0.356)
+_knob_caps = [
+    cyl(0.010, 0.006, segs=8, axis=y, at=(wx, -d/2 - 0.029, 0.356))
+    for wx in wand_xs
+]
+_ctrl_buttons = [
+    cyl(0.006, 0.008, segs=8, axis=y, at=(gx + bi * 0.024, -d/2 - 0.010, 0.344))
+    for (gx, bi) in [
+        (-0.145, -1), (-0.145, 0), (-0.145, 1),
+        ( 0.145, -1), ( 0.145, 0), ( 0.145, 1),
+    ]
+]
+
+# Chrom-Schutzgeländer rund um Rückseite und Seiten des Tassenwärmers
+rail_z = 0.468
+rail_y_back = 0.212
+rail_y_front = -0.156
+rail_x = 0.312
+
+_rail_posts = [
+    cyl(0.006, 0.048, segs=8, z0=body_top) | move(px, py, 0)
+    for (px, py) in [
+        (-rail_x, rail_y_front),
+        (-rail_x, rail_y_back),
+        (0.0,     rail_y_back),
+        (rail_x,  rail_y_back),
+        (rail_x,  rail_y_front),
+    ]
+]
+_rail_post_caps = [
+    sphere(0.008, segs=8, rings=6) | move(px, py, rail_z)
+    for (px, py) in [
+        (-rail_x, rail_y_front),
+        (-rail_x, rail_y_back),
+        (0.0,     rail_y_back),
+        (rail_x,  rail_y_back),
+        (rail_x,  rail_y_front),
+    ]
+]
+_rail_back = cyl(0.0055, rail_x * 2, segs=8, axis=x, at=(0, rail_y_back, rail_z))
+_rail_left = cyl(0.0055, rail_y_back - rail_y_front, segs=8, axis=y,
+                 at=(-rail_x, (rail_y_back + rail_y_front) / 2, rail_z))
+_rail_right = cyl(0.0055, rail_y_back - rail_y_front, segs=8, axis=y,
+                  at=(rail_x, (rail_y_back + rail_y_front) / 2, rail_z))
+
+chrome_parts = union(
+    _group_heads + _group_flanges + _pf_baskets + _pf_spouts + _pf_stems + _pf_endcaps
+    + _wand_mounts + _wand_joints + _wand_tubes + _wand_tips
+    + [_gauge_bezel, _rail_back, _rail_left, _rail_right]
+    + _knob_caps + _ctrl_buttons + _rail_posts + _rail_post_caps
+) | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Schwarze Gummiteile: 4 Füße (Boden exakt bei z = 0), Dampf-Drehknöpfe & Tastenfeld-Rahmen
+_feet = [
+    cyl(0.024, foot_h, segs=10, z0=0) | move(px, py, 0)
+    for (px, py) in [
+        (-0.265, -0.175),
+        (-0.265,  0.175),
+        ( 0.265, -0.175),
+        ( 0.265,  0.175),
+    ]
+]
+_steam_knobs = [
+    cyl(0.022, 0.026, segs=10, axis=y, at=(wx, -d/2 - 0.014, 0.356))
+    for wx in wand_xs
+]
+_ctrl_pads = [
+    box(0.090, 0.010, 0.052, at=(gx, -d/2 - 0.006, 0.356))
+    | bevel(all, 0.003, segs=1)
+    for gx in group_xs
+]
+rubber_parts = union(_feet + _steam_knobs + _ctrl_pads)
+  | smooth(35)
+  | mat("rubber_black", color=(0.10, 0.11, 0.12), roughness=0.82)
+
+# Helles Manometer-Zifferblatt vorn mittig
+gauge_dial = cyl(0.026, 0.008, segs=12, axis=y, at=(0, -d/2 - 0.010, 0.356))
+  | smooth(35)
+  | mat("dial_cream", color=(0.93, 0.91, 0.86), roughness=0.25)
+
+# Kleine Status-LEDs in den Bedienfeldern (Bernstein = Heizung, Grün = Bereit)
+led_amber = [
+    cyl(0.0045, 0.008, segs=8, axis=y, at=(gx - 0.020, -d/2 - 0.010, 0.369))
+    for gx in group_xs
+] | mat("led_amber", color=(1.0, 0.72, 0.20), emissive=(1.0, 0.58, 0.12), emissive_strength=1.6, roughness=0.20)
+
+led_green = [
+    cyl(0.0045, 0.008, segs=8, axis=y, at=(gx + 0.020, -d/2 - 0.010, 0.369))
+    for gx in group_xs
+] | mat("led_green", color=(0.24, 0.88, 0.42), emissive=(0.18, 0.78, 0.34), emissive_strength=1.4, roughness=0.22)

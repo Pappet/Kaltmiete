@@ -1,0 +1,172 @@
+# Friseur-Rollwagen (props/shop/hair_cart.glb)
+# Kaltmiete Basic Asset – Abgenutzter 80er/90er-Jahre Berliner Friseur-Rollwagen
+# mit Anthrazit-Metall-/Kunststoffrahmen, 4 vergilbt-grauen Schubladenfächern
+# (leicht versetzt für gebrauchten Charakter), geformter Ablageschale oben mit
+# Trennstegen, angelaufenen Chrom-Schutzbügeln und seitlicher Fönhalterung rechts.
+# Maße Hauptkorpus: B 0,40 m × T 0,42 m × H 0,88 m (zzgl. Fönring rechts bei +X).
+# Ausrichtung: -Y ist Vorderseite / Griffmulden (+Z in glTF), +Y ist Rückseite (-Z in glTF),
+# Boden exakt bei z = 0 (4 Lenkrollen auf z = 0).
+
+# Grundmaße
+cart_w = 0.400
+cart_d = 0.420
+frame_x = 0.172
+frame_y = 0.175
+wheel_r = 0.025
+wheel_w = 0.018
+
+# ---------------------------------------------------------------------------
+# 1. Lenkrollen (4 Stk., exakt auf z = 0)
+# ---------------------------------------------------------------------------
+def caster_wheel(cx, cy) = cyl(wheel_r, wheel_w, segs=16, axis=x, at=(cx, cy + 0.010, wheel_r))
+
+def caster_hub(cx, cy) = cyl(0.010, wheel_w + 0.006, segs=10, axis=x, at=(cx, cy + 0.010, wheel_r))
+
+def make_fork(cx, cy) = union([box(0.028, 0.024, 0.018, at=(0, 0.002, 0.060)), box(0.005, 0.020, 0.034, at=(0, 0, 0)) | rot(-18, 0, 0) | move(-0.012, 0.006, 0.040), box(0.005, 0.020, 0.034, at=(0, 0, 0)) | rot(-18, 0, 0) | move(0.012, 0.006, 0.040), cyl(0.007, 0.028, segs=8, at=(0, 0, 0.060))]) | move(cx, cy, 0)
+
+_wheels = [
+  caster_wheel(-0.168, -0.165),
+  caster_wheel( 0.168, -0.165),
+  caster_wheel(-0.168,  0.165),
+  caster_wheel( 0.168,  0.165),
+]
+caster_wheels = union(_wheels)
+  | mat("caster_rubber", color=(0.11, 0.11, 0.12), metallic=0.05, roughness=0.82)
+
+_forks = [
+  make_fork(-0.168, -0.165),
+  make_fork( 0.168, -0.165),
+  make_fork(-0.168,  0.165),
+  make_fork( 0.168,  0.165),
+  caster_hub(-0.168, -0.165),
+  caster_hub( 0.168, -0.165),
+  caster_hub(-0.168,  0.165),
+  caster_hub( 0.168,  0.165),
+]
+
+# ---------------------------------------------------------------------------
+# 2. Unteres H-Gestell, vertikale Seitenstreben & Schubladenschienen
+# ---------------------------------------------------------------------------
+_h_side_l = box(0.028, 0.376, 0.026, at=(-frame_x, 0, 0.083)) | bevel(vertical, 0.004, segs=1)
+_h_side_r = box(0.028, 0.376, 0.026, at=( frame_x, 0, 0.083)) | bevel(vertical, 0.004, segs=1)
+_h_mid = box(frame_x * 2.0, 0.032, 0.022, at=(0, 0.0, 0.083))
+_h_rear = box(frame_x * 2.0, 0.022, 0.022, at=(0, frame_y, 0.083))
+
+# 4 vertikale Vierkant-Pfosten
+_post_fl = box(0.022, 0.022, 0.708, at=(-frame_x, -frame_y, 0.440)) | bevel(vertical, 0.003, segs=1)
+_post_fr = box(0.022, 0.022, 0.708, at=( frame_x, -frame_y, 0.440)) | bevel(vertical, 0.003, segs=1)
+_post_bl = box(0.022, 0.022, 0.708, at=(-frame_x,  frame_y, 0.440)) | bevel(vertical, 0.003, segs=1)
+_post_br = box(0.022, 0.022, 0.708, at=( frame_x,  frame_y, 0.440)) | bevel(vertical, 0.003, segs=1)
+
+# Rückseitige Querstreben für Stabilität
+_brace_r1 = box(frame_x * 2.0, 0.014, 0.020, at=(0, frame_y, 0.285))
+_brace_r2 = box(frame_x * 2.0, 0.014, 0.020, at=(0, frame_y, 0.575))
+_brace_rt = box(frame_x * 2.0, 0.016, 0.022, at=(0, frame_y, 0.750))
+
+# Seitliche Laufschienen für die 4 Schubladenfächer
+drawer_zs = [0.155, 0.300, 0.445, 0.590]
+drawer_ys = [-0.018, 0.000, -0.032, -0.008]
+
+_runners_l = [
+  box(0.014, 0.356, 0.016, at=(-frame_x + 0.006, 0.0, z + 0.088))
+  for z in drawer_zs
+]
+_runners_r = [
+  box(0.014, 0.356, 0.016, at=( frame_x - 0.006, 0.0, z + 0.088))
+  for z in drawer_zs
+]
+
+# Seitliche Fönhalter-Konsole (rechts bei +X)
+_holster_arm = box(0.034, 0.034, 0.022, at=(0.208, -0.055, 0.790))
+  | bevel(vertical, 0.004, segs=1)
+
+frame_metal = union(
+  _forks + [
+    _h_side_l, _h_side_r, _h_mid, _h_rear,
+    _post_fl, _post_fr, _post_bl, _post_br,
+    _brace_r1, _brace_r2, _brace_rt,
+    _holster_arm,
+  ] + _runners_l + _runners_r
+) | mat("frame_anthracite", color=(0.17, 0.18, 0.20), metallic=0.62, roughness=0.48)
+
+# ---------------------------------------------------------------------------
+# 3. Vier gestapelte Schubladenfächer (vergilbtes 80er-Grau, leicht versetzt)
+# ---------------------------------------------------------------------------
+dw = 0.304
+dd = 0.336
+dh = 0.104
+d_wall = 0.012
+d_floor = 0.012
+
+def make_drawer(z0, dy) = box(dw, dd, dh, at=(0, dy, z0 + dh * 0.5)) | bevel(vertical, 0.012, segs=1) | bevel(bottom_rim, 0.004, segs=1) | cut(box(dw - d_wall * 2.0, dd - d_wall * 2.0 - 0.010, dh + 0.020, at=(0, dy + 0.006, z0 + d_floor + (dh + 0.020) * 0.5))) | add(box(0.014, dd - 0.024, 0.010, at=(-dw * 0.5 - 0.004, dy, z0 + dh - 0.007))) | add(box(0.014, dd - 0.024, 0.010, at=(dw * 0.5 + 0.004, dy, z0 + dh - 0.007))) | cut(box(0.118, 0.026, 0.028, at=(0, dy - dd * 0.5 + 0.003, z0 + dh - 0.032)))
+
+drawer_pairs = [(0.155, -0.018), (0.300, 0.000), (0.445, -0.032), (0.590, -0.008)]
+
+_drawer_list = [
+  make_drawer(z, dy)
+  for (z, dy) in drawer_pairs
+]
+
+drawers = union(_drawer_list)
+  | mat("drawer_plastic", color=(0.64, 0.62, 0.57), metallic=0.04, roughness=0.58)
+
+# Dunkle Einleger / Griffleisten im Griffausschnitt für klare Tiefenwirkung
+_pull_list = [
+  box(0.114, 0.010, 0.024, at=(0, dy - dd * 0.5 + 0.013, z + dh - 0.032))
+  for (z, dy) in drawer_pairs
+]
+
+drawer_pulls = union(_pull_list)
+  | mat("pull_dark", color=(0.14, 0.14, 0.15), metallic=0.10, roughness=0.68)
+
+# ---------------------------------------------------------------------------
+# 4. Geformte obere Ablageschale (0,40 m × 0,42 m) mit Trennstegen
+# ---------------------------------------------------------------------------
+tray_z0 = 0.775
+tray_h = 0.056
+
+_tray_outer = box(cart_w, cart_d, tray_h, at=(0, 0, tray_z0 + tray_h * 0.5))
+  | bevel(vertical, 0.016, segs=1)
+  | bevel(bottom_rim, 0.005, segs=1)
+  | cut(box(cart_w - 0.028, cart_d - 0.028, 0.048, at=(0, 0, tray_z0 + 0.020 + 0.024)))
+
+# Flache Trennstege für Kämme, Scheren, Farbschalen und Klammern
+_div_main = box(cart_w - 0.024, 0.010, 0.026, at=(0, 0.020, tray_z0 + 0.031))
+_div_front_l = box(0.010, 0.215, 0.026, at=(-0.068, -0.092, tray_z0 + 0.031))
+_div_front_r = box(0.010, 0.215, 0.026, at=( 0.068, -0.092, tray_z0 + 0.031))
+_div_comb = box(0.138, 0.010, 0.022, at=(0, -0.090, tray_z0 + 0.029))
+
+top_tray = union([_tray_outer, _div_main, _div_front_l, _div_front_r, _div_comb])
+  | mat("tray_polymer", color=(0.20, 0.21, 0.23), metallic=0.08, roughness=0.52)
+
+# ---------------------------------------------------------------------------
+# 5. Angelaufene Chrom-Schutzbügel oben (Gesamthöhe exakt z = 0,88 m)
+# ---------------------------------------------------------------------------
+rail_z = 0.872
+rail_r = 0.008
+rail_x = 0.191
+rail_post_h = 0.050
+
+# Linker & rechter Bügel + hinterer Schiebebügel (saubere Eckverbindungen)
+_rail_posts = [
+  cyl(0.007, rail_post_h, segs=10, z0=0.822, at=(-rail_x, -0.175, 0)),
+  cyl(0.007, rail_post_h, segs=10, z0=0.822, at=(-rail_x,  0.175, 0)),
+  cyl(0.007, rail_post_h, segs=10, z0=0.822, at=( rail_x, -0.175, 0)),
+  cyl(0.007, rail_post_h, segs=10, z0=0.822, at=( rail_x,  0.175, 0)),
+]
+_rail_l = cyl(rail_r, 0.350, segs=12, axis=y, at=(-rail_x, 0.0, rail_z))
+_rail_r = cyl(rail_r, 0.350, segs=12, axis=y, at=( rail_x, 0.0, rail_z))
+_rail_b = cyl(rail_r, rail_x * 2.0, segs=12, axis=x, at=(0, 0.175, rail_z))
+_rail_joints = [
+  sphere(rail_r, segs=10, rings=6, at=(-rail_x,  0.175, rail_z)),
+  sphere(rail_r, segs=10, rings=6, at=( rail_x,  0.175, rail_z)),
+  sphere(rail_r, segs=10, rings=6, at=(-rail_x, -0.175, rail_z)),
+  sphere(rail_r, segs=10, rings=6, at=( rail_x, -0.175, rail_z)),
+]
+
+# Kreisförmige Fönhalterung rechts (+X)
+_dryer_ring = pipe(0.044, 0.036, 0.026, segs=20, z0=0.777, at=(0.256, -0.055, 0))
+_dryer_neck = box(0.020, 0.026, 0.018, at=(0.214, -0.055, 0.790))
+
+chrome_tarnished = union(_rail_posts + _rail_joints + [_rail_l, _rail_r, _rail_b, _dryer_ring, _dryer_neck])
+  | mat("chrome_tarnished", color=(0.68, 0.69, 0.67), metallic=0.86, roughness=0.34)

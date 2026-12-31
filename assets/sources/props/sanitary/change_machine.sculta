@@ -1,0 +1,228 @@
+# Wand-Münzwechsler (props/sanitary/change_machine.glb)
+# Kaltmiete Basic Asset – Gritty 1980er/90er Berliner Waschsalon Münzwechsler
+# Maße: 42×26×68 cm (B×T×H), Boden exakt bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist flache Wandrückseite (-Z in glTF).
+
+w = 0.42
+d = 0.26
+h = 0.68
+
+# Geometrie-Konstanten
+lip_x = 0.026
+lip_z = 0.028
+recess_d = 0.022
+front_y = -d/2
+
+# Innenmaß der zurückgesetzten Türöffnung
+open_w = w - 2 * lip_x
+open_h = h - 2 * lip_z
+open_z0 = lip_z
+open_zc = open_z0 + open_h / 2
+
+# Ebene der zurückgesetzten Edelstahl-Frontplatte
+plate_y = front_y + recess_d
+plate_w = open_w - 0.036
+plate_h = open_h - 0.036
+
+# Positionen der Bedienelemente
+placard_zc = 0.548
+bill_x = -0.082
+bill_z = 0.378
+led_g_x = 0.016
+led_r_x = 0.058
+led_z = 0.426
+btn_x = 0.037
+btn_z = 0.348
+lock_x = 0.128
+lock_z = 0.378
+tray_w = 0.236
+tray_h = 0.140
+tray_zc = 0.165
+
+# 1. Schweres, gefastes Stahlgehäuse (verblasstes Industrie-Schieferblau/Grau)
+# Rückseite bleibt exakt plan bei y = +d/2, Boden exakt bei z = 0.
+_cab_raw = box(w, d, h, z0=0)
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(bottom_rim, 0.005, segs=1)
+
+# Front-Aussparung für die zurückgesetzte Sicherheitstür
+_front_cut = box(open_w, recess_d + 0.04, open_h, at=(0, front_y + recess_d - (recess_d + 0.04)/2, open_zc))
+
+# Aussparung für die untere Münzausgabe-Schale (geht bis in den Korpus hinein)
+_tray_cut_w = tray_w - 0.020
+_tray_cut_h = tray_h - 0.020
+_tray_depth = 0.115
+_tray_cab_cut = box(_tray_cut_w, _tray_depth + 0.06, _tray_cut_h, at=(0, plate_y + _tray_depth - (_tray_depth + 0.06)/2, tray_zc))
+
+# Seitliche Lüftungsschlitze oben (links und rechts symmetrisch)
+_side_vent_cuts = [
+    box(0.024, 0.072, 0.010, at=(-(w/2 - 0.004), 0.035, 0.545 + i * 0.022))
+    for i in range(3)
+] + [
+    box(0.024, 0.072, 0.010, at=( (w/2 - 0.004), 0.035, 0.545 + i * 0.022))
+    for i in range(3)
+]
+
+cabinet = _cab_raw
+  | cut(_front_cut)
+  | cut(_tray_cab_cut)
+  | cut(_side_vent_cuts)
+  | mat("cabinet_slate", color=(0.28, 0.35, 0.41), metallic=0.38, roughness=0.60)
+
+# 2. Zurückgesetzter, verschraubter Türrahmen (dunkles Anthrazit-Stahl)
+_frame_outer = box(open_w - 0.008, 0.018, open_h - 0.008, at=(0, plate_y + 0.004, open_zc))
+  | bevel(all, 0.003, segs=1)
+_frame_inner_cut = box(plate_w - 0.006, 0.06, plate_h - 0.006, at=(0, plate_y + 0.004, open_zc))
+
+# Aussparung für Rückseiten-Schatten hinter Münzschlitz & Ausgabemulde
+_door_frame_base = _frame_outer | cut(_frame_inner_cut)
+
+# Äußerer Rahmen der unteren Ausgabemulde
+_tray_outer = box(tray_w, 0.024, tray_h, at=(0, plate_y - 0.008, tray_zc))
+  | bevel(all, 0.004, segs=1)
+_tray_outer_hole = box(_tray_cut_w, 0.08, _tray_cut_h, at=(0, plate_y - 0.008, tray_zc))
+_tray_bezel = _tray_outer | cut(_tray_outer_hole)
+
+# Obere Umrandung des Hinweisschilds
+_placard_frame = box(0.288, 0.010, 0.104, at=(0, plate_y - 0.008, placard_zc))
+  | bevel(all, 0.002, segs=1)
+_placard_frame_cut = box(0.270, 0.04, 0.086, at=(0, plate_y - 0.008, placard_zc))
+_placard_rim = _placard_frame | cut(_placard_frame_cut)
+
+# Zier-/Schmutzfuge unterhalb der Oberkante der Frontplatte
+door_frame = [_door_frame_base, _tray_bezel, _placard_rim]
+  | mat("door_frame_dark", color=(0.17, 0.20, 0.23), metallic=0.58, roughness=0.52)
+
+# 3. Gebürstete, abgenutzte Edelstahl-Frontplatte
+_plate_raw = box(plate_w, 0.014, plate_h, at=(0, plate_y - 0.001, open_zc))
+  | bevel(all, 0.002, segs=1)
+_bill_slot_plate_cut = box(0.084, 0.06, 0.022, at=(bill_x, plate_y - 0.001, bill_z + 0.008))
+
+front_plate = _plate_raw
+  | cut(_tray_cab_cut)
+  | cut(_bill_slot_plate_cut)
+  | mat("steel_plate", color=(0.64, 0.66, 0.68), metallic=0.80, roughness=0.40)
+
+# 4. Verschraubung (Sechskant-Bolzen am Türrahmen) + Scharnierhülsen links
+_bolt_geo = cyl(0.006, 0.010, segs=6, axis=y)
+_bolt_xs = [-open_w/2 + 0.016, open_w/2 - 0.016]
+_bolt_zs = [0.095, 0.255, 0.425, 0.585]
+_bolts = [
+    _bolt_geo | move(-open_w/2 + 0.016, plate_y - 0.008, bz)
+    for bz in _bolt_zs
+] + [
+    _bolt_geo | move( open_w/2 - 0.016, plate_y - 0.008, bz)
+    for bz in _bolt_zs
+]
+_top_bot_bolts = [
+    _bolt_geo | move(bx, plate_y - 0.008, open_z0 + 0.016)
+    for bx in [-0.075, 0.075]
+] + [
+    _bolt_geo | move(bx, plate_y - 0.008, open_z0 + open_h - 0.016)
+    for bx in [-0.075, 0.075]
+]
+# Zwei kleine robuste Scharniere an der linken Türkante
+_hinges = [
+    cyl(0.007, 0.044, segs=10, at=(-open_w/2 + 0.008, plate_y - 0.010, hz))
+    for hz in [0.165, 0.515]
+]
+
+bolts_and_hinges = _bolts + _top_bot_bolts + _hinges
+  | mat("bolt_steel", color=(0.40, 0.42, 0.44), metallic=0.78, roughness=0.48)
+
+# 5. Vergilbte Bedienungsanleitung / Hinweisschild oben
+placard = box(0.270, 0.008, 0.086, at=(0, plate_y - 0.008, placard_zc))
+  | bevel(all, 0.001, segs=1)
+  | mat("placard_yellowed", color=(0.82, 0.77, 0.60), roughness=0.72)
+
+# Gedruckte dunkle Titelzeile und Textbalken auf dem Schild
+_title_bar = box(0.236, 0.004, 0.016, at=(0, plate_y - 0.012, placard_zc + 0.024))
+_line_1 = box(0.168, 0.004, 0.006, at=(-0.034, plate_y - 0.012, placard_zc + 0.002))
+_line_2 = box(0.162, 0.004, 0.006, at=(-0.037, plate_y - 0.012, placard_zc - 0.011))
+_line_3 = box(0.136, 0.004, 0.006, at=(-0.050, plate_y - 0.012, placard_zc - 0.024))
+# Kleines Wert-/Münzsymbol rechts unten auf dem Schild
+_coin_icon_1 = cyl(0.011, 0.004, segs=16, axis=y, at=(0.100, plate_y - 0.012, placard_zc - 0.014))
+_coin_icon_2 = cyl(0.008, 0.004, segs=16, axis=y, at=(0.072, plate_y - 0.012, placard_zc - 0.016))
+
+placard_print = [_title_bar, _line_1, _line_2, _line_3, _coin_icon_1, _coin_icon_2]
+  | mat("placard_ink", color=(0.20, 0.22, 0.25), roughness=0.78)
+
+# 6. Scheinannahme (Bill-Acceptor Bezel & dunkler Schlitz)
+_bill_body = box(0.118, 0.024, 0.116, at=(bill_x, plate_y - 0.014, bill_z))
+  | bevel(all, 0.005, segs=1)
+_bill_slot_cut = box(0.082, 0.06, 0.016, at=(bill_x, plate_y - 0.014, bill_z + 0.008))
+_bill_guide_l = box(0.014, 0.022, 0.040, at=(bill_x - 0.044, plate_y - 0.026, bill_z - 0.010))
+  | bevel(all, 0.003, segs=1)
+_bill_guide_r = box(0.014, 0.022, 0.040, at=(bill_x + 0.044, plate_y - 0.026, bill_z - 0.010))
+  | bevel(all, 0.003, segs=1)
+# Untere Einzugs-Lippe (leicht schräg nach unten geneigt)
+_bill_lip = box(0.096, 0.028, 0.012)
+  | rot(-22, 0, 0)
+  | move(bill_x, plate_y - 0.025, bill_z - 0.009)
+
+# Dunkle Schlossmulde rechts
+_lock_cup = box(0.044, 0.014, 0.090, at=(lock_x, plate_y - 0.010, lock_z))
+  | bevel(all, 0.003, segs=1)
+# Dunkler Kragen um den Münzrückgabe-Knopf
+_btn_collar = cyl(0.023, 0.014, segs=20, axis=y, at=(btn_x, plate_y - 0.010, btn_z))
+# Dunkle Fassungen um die beiden Status-LEDs
+_led_bezel_g = cyl(0.009, 0.010, segs=14, axis=y, at=(led_g_x, plate_y - 0.008, led_z))
+_led_bezel_r = cyl(0.009, 0.010, segs=14, axis=y, at=(led_r_x, plate_y - 0.008, led_z))
+
+dark_bezels = [
+    _bill_body | cut(_bill_slot_cut),
+    _bill_guide_l, _bill_guide_r, _bill_lip,
+    _lock_cup, _btn_collar, _led_bezel_g, _led_bezel_r,
+] | mat("bezel_dark", color=(0.14, 0.15, 0.17), roughness=0.62)
+
+# Tiefdunkle Innenfläche des Scheinschlitzes, Schlüssellochs & Münzauswurfschachts
+_bill_void = box(0.080, 0.010, 0.015, at=(bill_x, plate_y + 0.004, bill_z + 0.008))
+_keyhole = cyl(0.004, 0.003, segs=10, axis=y, at=(lock_x, plate_y - 0.0368, lock_z))
+_tray_chute_shadow = box(_tray_cut_w - 0.012, 0.036, 0.056, at=(0, plate_y + 0.082, tray_zc + 0.020))
+
+slot_cavities = [_bill_void, _keyhole, _tray_chute_shadow]
+  | mat("slot_void", color=(0.06, 0.06, 0.07), roughness=0.92)
+
+# 7. Status-LEDs (dezent emissiv: Grün = Bereit, Rot = Leer/Störung)
+led_green = cyl(0.0055, 0.008, segs=14, axis=y, at=(led_g_x, plate_y - 0.011, led_z))
+  | smooth(35)
+  | mat("led_green", color=(0.25, 0.78, 0.36), emissive=(0.22, 0.85, 0.34), emissive_strength=1.35, roughness=0.22)
+
+led_red = cyl(0.0055, 0.008, segs=14, axis=y, at=(led_r_x, plate_y - 0.011, led_z))
+  | smooth(35)
+  | mat("led_red", color=(0.80, 0.24, 0.20), emissive=(0.85, 0.20, 0.16), emissive_strength=1.30, roughness=0.22)
+
+# 8. Abgenutzter Chrom-Druckknopf (Münzrückgabe) & T-Griff-Sicherheitsschloss
+_release_btn = cyl(0.017, 0.018, segs=20, axis=y, at=(btn_x, plate_y - 0.016, btn_z))
+_lock_stem = cyl(0.011, 0.024, segs=16, axis=y, at=(lock_x, plate_y - 0.020, lock_z))
+_lock_t_bar = box(0.056, 0.013, 0.014, at=(lock_x, plate_y - 0.031, lock_z))
+  | bevel(all, 0.003, segs=1)
+# Kleine Chrom-Zierleiste über der Ausgabeklappe
+_tray_lip_bar = box(tray_w - 0.024, 0.010, 0.008, at=(0, plate_y - 0.018, tray_zc - _tray_cut_h/2 + 0.006))
+  | bevel(all, 0.002, segs=1)
+
+chrome_hardware = [_release_btn, _lock_stem, _lock_t_bar, _tray_lip_bar]
+  | smooth(35)
+  | mat("chrome_worn", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.26)
+
+# 9. Tief zurückgesetzte Edelstahl-Münzausgabemulde mit Pendelklappe
+_cup_w = _tray_cut_w
+_cup_h = _tray_cut_h
+_cup_d = _tray_depth
+_cup_back = box(_cup_w + 0.008, 0.012, _cup_h + 0.008, at=(0, plate_y + _cup_d - 0.004, tray_zc))
+_cup_floor = box(_cup_w + 0.008, _cup_d + 0.024, 0.010, at=(0, plate_y + _cup_d/2 - 0.004, tray_zc - _cup_h/2 + 0.004))
+_cup_ceil = box(_cup_w + 0.008, _cup_d + 0.012, 0.010, at=(0, plate_y + _cup_d/2, tray_zc + _cup_h/2 - 0.004))
+_cup_side_l = box(0.010, _cup_d + 0.012, _cup_h + 0.008, at=(-_cup_w/2 + 0.004, plate_y + _cup_d/2, tray_zc))
+_cup_side_r = box(0.010, _cup_d + 0.012, _cup_h + 0.008, at=( _cup_w/2 - 0.004, plate_y + _cup_d/2, tray_zc))
+# Leicht vorgezogene, schräg abfallende Ausgabekante
+_cup_scoop = box(_cup_w + 0.008, 0.028, 0.014)
+  | rot(20, 0, 0)
+  | move(0, plate_y - 0.013, tray_zc - _cup_h/2 + 0.004)
+# Innere Metall-Pendelklappe (oben eingehängt, leicht nach innen geneigt)
+_cup_flap = box(_cup_w - 0.028, 0.007, 0.060)
+  | rot(14, 0, 0)
+  | move(0, plate_y + 0.042, tray_zc + 0.022)
+
+coin_payout_tray = [_cup_back, _cup_floor, _cup_ceil, _cup_side_l, _cup_side_r, _cup_scoop, _cup_flap]
+  | mat("tray_stainless", color=(0.56, 0.59, 0.61), metallic=0.85, roughness=0.34)

@@ -1,0 +1,209 @@
+# Tortenständer mit Haube / Tortenglocke (props/shop/pastry_display_stand.glb)
+# Kaltmiete Basic Asset – Vintage 1980er/90er Berliner Café-Kuchenständer:
+# leicht angegilbter Creme-Keramik-Fuß mit gedrechseltem Stiel und angelaufenem
+# Chrom-Zierring, flacher Tellerrand, gezacktes Papierspitzen-Deckchen,
+# angeschnittene Schokoladentorte mit Creme-Schichten, Tupfen und Kirschen
+# sowie abnehmbare, leicht trübe Acryl-Haube (alpha=0.26) mit rundem Knauf.
+# Maße: Ø 0,32 m (B 0,32 m × T 0,32 m) × H 0,24 m.
+# Ausrichtung: Z-up in Metern, exakt bei z = 0 geerdet, symmetrisch um x = 0, y = 0.
+
+# ---------------------------------------------------------------------------
+# 1. Gedrehter Creme-Keramik-Fuß mit Stiel und Tellerplatte (Ø 0,32 m)
+# ---------------------------------------------------------------------------
+# Außenprofil von z = 0,000 (Standring) bis zum Tellerboden bei z = 0,075 m
+# und hochgezogenem Außenrand bis r = 0,160 m.
+cake_stand = revolve([
+    (0.000, 0.000),
+    (0.072, 0.000),
+    (0.076, 0.004),
+    (0.076, 0.009),
+    (0.068, 0.014),
+    (0.050, 0.020),
+    (0.032, 0.026),
+    (0.023, 0.033),
+    (0.021, 0.040),
+    (0.026, 0.045),
+    (0.021, 0.050),
+    (0.024, 0.056),
+    (0.042, 0.062),
+    (0.088, 0.065),
+    (0.142, 0.066),
+    (0.156, 0.071),
+    (0.160, 0.077),
+    (0.158, 0.083),
+    (0.152, 0.084),
+    (0.142, 0.079),
+    (0.138, 0.075),
+    (0.000, 0.075),
+], segs=32) | mat("aged_cream_ceramic", color=(0.84, 0.79, 0.70), roughness=0.28, metallic=0.02)
+
+# Schmaler angelaufener Chrom-Zierring am Fußsockel (Vintage-Café-Detail)
+_base_ring = torus(0.070, 0.0028, segs=32, rings=10) | move(0, 0, 0.011)
+_stem_ring = torus(0.024, 0.0022, segs=24, rings=8) | move(0, 0, 0.045)
+chrome_trim = union([_base_ring, _stem_ring])
+  | mat("tarnished_chrome_trim", color=(0.64, 0.65, 0.66), metallic=0.84, roughness=0.36)
+
+# ---------------------------------------------------------------------------
+# 2. Gezacktes Papierspitzen-Deckchen (Doily) auf dem Teller
+# ---------------------------------------------------------------------------
+_doily_pts = [
+    (
+        (0.121 + 0.004 * cos(i * 24 * 2 * pi / 96)) * cos(i * 2 * pi / 96),
+        (0.121 + 0.004 * cos(i * 24 * 2 * pi / 96)) * sin(i * 2 * pi / 96),
+    )
+    for i in range(96)
+]
+paper_doily = extrude2d(_doily_pts, 0.0748, 0.0764)
+  | mat("paper_doily", color=(0.90, 0.86, 0.78), roughness=0.92)
+
+# ---------------------------------------------------------------------------
+# 3. Angeschnittene Schokoladentorte + separates Tortenstück unter der Haube
+# ---------------------------------------------------------------------------
+# Winkelbereich des Hauptkuchens: 325° zurück bis 55° (offene Schnittlücke
+# zeigt nach vorn-rechts Richtung -Y/+X für beste Sichtbarkeit in F und ISO).
+_cake_r = 0.088
+_glaze_t = 0.0035
+_n_arc = 22
+_ang_start = -25 * pi / 180
+_ang_end = 235 * pi / 180
+
+def _sector_pts(r, a0, a1, n) = [(0.0, 0.0)] + [
+    (r * cos(a0 + (a1 - a0) * i / n), r * sin(a0 + (a1 - a0) * i / n))
+    for i in range(n + 1)
+]
+
+def _arc_strip_pts(ri, ro, a0, a1, n) = [
+    (ro * cos(a0 + (a1 - a0) * i / n), ro * sin(a0 + (a1 - a0) * i / n))
+    for i in range(n + 1)
+] + [
+    (ri * cos(a1 - (a1 - a0) * i / n), ri * sin(a1 - (a1 - a0) * i / n))
+    for i in range(n + 1)
+]
+
+# Haupttorte: versetzt um (-0.008, 0.008), damit Stück vorn-rechts Platz hat
+_cx = -0.008
+_cy = 0.008
+_main_pts = _sector_pts(_cake_r, _ang_start, _ang_end, _n_arc)
+
+_sponge_bot_m = extrude2d(_main_pts, 0.0760, 0.0940) | move(_cx, _cy, 0)
+_cream_mid_m = extrude2d(_main_pts, 0.0940, 0.1030) | move(_cx, _cy, 0)
+_sponge_top_m = extrude2d(_main_pts, 0.1030, 0.1210) | move(_cx, _cy, 0)
+_glaze_top_m = extrude2d(_main_pts, 0.1210, 0.1290) | move(_cx, _cy, 0)
+_glaze_wall_m = extrude2d(
+    _arc_strip_pts(_cake_r - 0.001, _cake_r + _glaze_t, _ang_start, _ang_end, _n_arc),
+    0.0760,
+    0.1290,
+) | move(_cx, _cy, 0)
+
+# Separates einzelnes Tortenstück (ca. 38°), leicht herausgezogen
+_sa0 = -82 * pi / 180
+_sa1 = -44 * pi / 180
+_sn = 5
+_sx = 0.012
+_sy = -0.012
+_slice_pts = _sector_pts(_cake_r, _sa0, _sa1, _sn)
+
+_sponge_bot_s = extrude2d(_slice_pts, 0.0760, 0.0940) | move(_sx, _sy, 0)
+_cream_mid_s = extrude2d(_slice_pts, 0.0940, 0.1030) | move(_sx, _sy, 0)
+_sponge_top_s = extrude2d(_slice_pts, 0.1030, 0.1210) | move(_sx, _sy, 0)
+_glaze_top_s = extrude2d(_slice_pts, 0.1210, 0.1290) | move(_sx, _sy, 0)
+_glaze_wall_s = extrude2d(
+    _arc_strip_pts(_cake_r - 0.001, _cake_r + _glaze_t, _sa0, _sa1, _sn),
+    0.0760,
+    0.1290,
+) | move(_sx, _sy, 0)
+
+# Sahnetupfen & Kirschen oben auf Haupttorte und Einzelstück
+_rosette_angles = [0, 36, 72, 108, 144, 180, 212]
+_rosettes_m = [
+    cone(0.011, 0.003, 0.014, segs=12, at=(
+        _cx + 0.068 * cos(a * pi / 180),
+        _cy + 0.068 * sin(a * pi / 180),
+        0.135,
+    ))
+    for a in _rosette_angles
+]
+_rosette_s = cone(0.011, 0.003, 0.014, segs=12, at=(
+    _sx + 0.068 * cos(-63 * pi / 180),
+    _sy + 0.068 * sin(-63 * pi / 180),
+    0.135,
+))
+
+_cherries_m = [
+    sphere(0.0065, segs=12, rings=8, at=(
+        _cx + 0.068 * cos(a * pi / 180),
+        _cy + 0.068 * sin(a * pi / 180),
+        0.146,
+    ))
+    for a in _rosette_angles
+]
+_cherry_s = sphere(0.0065, segs=12, rings=8, at=(
+    _sx + 0.068 * cos(-63 * pi / 180),
+    _sy + 0.068 * sin(-63 * pi / 180),
+    0.146,
+))
+
+cake_sponge = union([_sponge_bot_m, _sponge_top_m, _sponge_bot_s, _sponge_top_s])
+  | mat("cocoa_sponge", color=(0.30, 0.19, 0.12), roughness=0.86)
+
+cake_cream = union([_cream_mid_m, _cream_mid_s, _rosette_s] + _rosettes_m)
+  | mat("vanilla_cream", color=(0.88, 0.82, 0.69), roughness=0.72)
+
+cake_glaze = union([_glaze_top_m, _glaze_wall_m, _glaze_top_s, _glaze_wall_s])
+  | mat("chocolate_glaze", color=(0.18, 0.10, 0.06), roughness=0.34)
+
+cake_cherries = union([_cherry_s] + _cherries_m)
+  | mat("cake_cherry", color=(0.48, 0.07, 0.09), roughness=0.26)
+
+# ---------------------------------------------------------------------------
+# 4. Transparente, leicht trübe Acryl-Haube (Tortenglocke) mit Knauf (z = 0,24 m)
+# ---------------------------------------------------------------------------
+# Einteiliges geschlossenes Rotationsprofil: innen hohl über der Torte,
+# oben massiver gedrehter Griffknauf ohne sichtbare Innen-Trennfläche.
+_dome_r_out = 0.136
+_dome_t = 0.0045
+_dome_r_in = _dome_r_out - _dome_t
+_dome_z_base = 0.0752
+_dome_z_skirt = 0.104
+_dome_h = 0.101
+_dome_steps = 12
+
+# Innenkurve von unten nach oben bis zur Mittelachse (r = 0)
+_inner_arc = [
+    (_dome_r_in, _dome_z_base),
+    (_dome_r_in, _dome_z_skirt),
+] + [
+    (
+        (_dome_r_in) * cos(i * 0.5 * pi / _dome_steps),
+        _dome_z_skirt + (_dome_h - _dome_t) * sin(i * 0.5 * pi / _dome_steps),
+    )
+    for i in range(1, _dome_steps)
+] + [
+    (0.000, _dome_z_skirt + _dome_h - _dome_t),
+]
+
+# Außenprofil oben beginnend beim Knauf (z = 0,240 m) nach unten bis zur Lippe
+_knob_profile = [
+    (0.000, 0.240),
+    (0.011, 0.239),
+    (0.018, 0.234),
+    (0.021, 0.226),
+    (0.019, 0.218),
+    (0.012, 0.212),
+    (0.010, 0.207),
+    (0.016, 0.204),
+]
+
+_outer_arc = [
+    (
+        _dome_r_out * cos((_dome_steps - i) * 0.5 * pi / _dome_steps),
+        _dome_z_skirt + _dome_h * sin((_dome_steps - i) * 0.5 * pi / _dome_steps),
+    )
+    for i in range(1, _dome_steps)
+] + [
+    (_dome_r_out, _dome_z_skirt),
+    (_dome_r_out, _dome_z_base),
+]
+
+acrylic_dome = revolve(_knob_profile + _outer_arc + _inner_arc, segs=32)
+  | mat("acrylic_dome", color=(0.83, 0.86, 0.84), alpha=0.26, roughness=0.18, metallic=0.04)
