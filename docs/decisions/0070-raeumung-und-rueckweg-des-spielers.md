@@ -70,7 +70,8 @@ Fragen 2, 4, 5 und 13 in #178 gelten vorläufig die Empfehlungen dort.
 
 - Neue Ressource `Lodging` (letzte Wohnung, Gebühr offen), im Speicherstand und erst nach einer
   Räumung im Hash. Alte Stände laden weiter. `PlayerStartDef` kennt `no_benefit` und `no_openings`,
-  Szenarien die Intents `Autopilot` und `PayArrears`.
+  Szenarien die Intents `Autopilot` und `PayArrears`. Beide Schalter gelten den ganzen Lauf und
+  werden beim Laden eines Spielstands wieder angewendet (`ScenarioDef::limit_player`).
 - Die drei Hashes ohne Spieler (Seed 1, drei Tage, mit und ohne `--nav grid`) sind unverändert.
 
 ## Messung

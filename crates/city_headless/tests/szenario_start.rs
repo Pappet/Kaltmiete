@@ -411,7 +411,8 @@ fn lagen_der_vorlagen() {
     let notice = |m: &MessageKind| matches!(m, MessageKind::Termination { .. });
     assert!(sim.player_messages().any(|m| notice(&m.kind)));
     sim.run_until(SimTime::at(28, 8, 0) + 1, true);
-    assert_eq!(sim.player(), None);
+    // Geräumt lebt er ohne Wohnung weiter (Issue #171).
+    assert!(sim.player_rent().is_none() && sim.player_homeless());
 }
 
 /// Abnahme d: Jede Vorlage läuft bis zum Ende des Tags nach dem Einzug, gleich in zwei

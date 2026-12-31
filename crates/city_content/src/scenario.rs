@@ -618,16 +618,7 @@ impl ScenarioDef {
         self.apply_owners(registry)?;
         self.check_player(registry)
             .map_err(|e| self.invalid_in_scenario(e))?;
-        if let Some(player) = &self.player {
-            if player.no_benefit {
-                registry.balance.player.social_benefit = false;
-            }
-            if player.no_openings {
-                for business in registry.businesses.values_mut() {
-                    business.openings.clear();
-                }
-            }
-        }
+        self.limit_player(registry);
         // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
         registry.copy_district(&self.district, self.copies)?;
         registry.validate()?;
@@ -645,6 +636,23 @@ impl ScenarioDef {
                 reason: format!("Szenario `{}`: {reason}", self.name),
             },
             other => other,
+        }
+    }
+
+    /// Schaltet ab, was dem Spieler in diesem Szenario fehlt (`no_benefit`, `no_openings`).
+    /// Das gilt den ganzen Lauf und steht nicht im Zustand: Wer einen Spielstand lädt, muss
+    /// es wieder tun.
+    pub fn limit_player(&self, registry: &mut Registry) {
+        let Some(player) = &self.player else {
+            return;
+        };
+        if player.no_benefit {
+            registry.balance.player.social_benefit = false;
+        }
+        if player.no_openings {
+            for business in registry.businesses.values_mut() {
+                business.openings.clear();
+            }
         }
     }
 
