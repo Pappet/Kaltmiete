@@ -19,6 +19,7 @@ use std::path::PathBuf;
 mod buildings;
 mod contracts;
 mod economy;
+mod run;
 mod scenarios;
 mod setup;
 mod status;

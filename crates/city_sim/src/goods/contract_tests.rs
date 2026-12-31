@@ -168,6 +168,8 @@ pub(super) fn actor<'a>(
         capacity: CarryCapacity { bag_volume: 6 },
         members: u32::from(household.is_some()),
         pantry_need: 0,
+        food_bank_need: 0,
+        housed: household.map(|_| true),
         rights: ActorRights::default(),
         statuses: &[],
     }
@@ -752,6 +754,7 @@ fn household_actor<'a>(
     ActorGoods {
         members,
         pantry_need: need,
+        food_bank_need: need,
         ..actor(Some(household), cents, &[])
     }
 }
@@ -1193,7 +1196,7 @@ fn check_contract_callers_pass_eligibility() {
             id: HouseholdId(1),
             district: "ai_test".into(),
             unit: "apt_1".into(),
-            home: city_core::PlaceId(0),
+            home: Some(city_core::PlaceId(0)),
             members: vec![AGENT, AgentId(2)],
         },
     );

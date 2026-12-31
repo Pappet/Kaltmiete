@@ -47,7 +47,9 @@ use crate::objects::{
 use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
-use crate::player::{ActiveLapse, GigBoard, HandLamps, Lapse, Mailbox, OpenDoors, PlayerActivity};
+use crate::player::{
+    ActiveLapse, GigBoard, HandLamps, Lapse, Lodging, Mailbox, OpenDoors, PlayerActivity,
+};
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
 use crate::rent::{Contract, Contracts, RentCounters};
@@ -114,6 +116,9 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #170; der nächste Takt hängt die Jobs des Tages aus.
     #[serde(default)]
     gigs: GigBoard,
+    /// Leer in Ständen vor Issue #171: Bis dahin verschwand der Spieler mit der Räumung.
+    #[serde(default)]
+    lodging: Lodging,
     /// Leer in Ständen vor Issue #247.
     #[serde(default)]
     hand_lamps: HandLamps,
@@ -463,6 +468,7 @@ impl SimWorld {
             mailbox: world.resource::<Mailbox>().clone(),
             lapse: world.resource::<Lapse>().0.clone(),
             gigs: world.resource::<GigBoard>().clone(),
+            lodging: world.resource::<Lodging>().clone(),
             hand_lamps: world.resource::<HandLamps>().clone(),
             open_doors: world.resource::<OpenDoors>().clone(),
             items: world.resource::<Items>().saved(),
@@ -623,6 +629,7 @@ fn fill(
         mailbox,
         lapse,
         gigs,
+        lodging,
         hand_lamps,
         open_doors,
         items,
@@ -689,6 +696,7 @@ fn fill(
     world.insert_resource(mailbox);
     world.insert_resource(Lapse(lapse));
     world.insert_resource(gigs);
+    world.insert_resource(lodging);
     world.insert_resource(hand_lamps);
     world.insert_resource(open_doors);
     world.insert_resource(Items::restored(items));

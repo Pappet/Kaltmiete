@@ -15,8 +15,10 @@ use city_sim::{AbortReason, InteractionError, SimWorld};
 
 use crate::{gig_text, post_text};
 
-/// Räumung: Den Spieler gibt es nicht mehr. Was danach kommt, ist Issue #171.
+/// Es gibt keinen Spieler mehr (nur ohne Haushalt; die Räumung überlebt er, Notiz 0070).
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
+/// Geräumt, während er zu Hause war.
+pub const MOVED: &str = "Du hast die Wohnung verloren\nDu bist jetzt in der Notunterkunft";
 /// Unter dem Angebot, wenn etwas davon geht.
 pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 /// Dasselbe bei einer einzigen Zeile: `Q` hätte nichts zu wählen.
@@ -167,6 +169,8 @@ pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
             return format!("frühestens {} wieder", post_text::due_in(*until, now));
         }
         InteractionError::NoGig => return gig_text::not_posted(),
+        InteractionError::TooExpensive { needed } => return format!("du brauchst {needed}"),
+        InteractionError::NoLodging => "nichts frei",
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -204,6 +208,8 @@ fn unmet(condition: &Condition) -> &'static str {
         Condition::FoodBankEligible => "nur mit wenig Geld",
         Condition::CarryFree { .. } => "Hände und Tasche voll",
         Condition::HasStatus(_) => "gerade nicht nötig",
+        Condition::Housed(true) => "nur mit Wohnung",
+        Condition::Housed(false) => "nur ohne Wohnung",
     }
 }
 
@@ -245,6 +251,7 @@ fn missing(tag: &str) -> &'static str {
         "deposit" => "kein Leergut dabei",
         "drink" => "kein Getränk dabei",
         "gig_crate" => "keine Kiste dabei",
+        "ready_meal" => "nichts zu essen dabei",
         _ => "etwas fehlt",
     }
 }
@@ -334,6 +341,8 @@ pub fn note(
                 | PlayerEventKind::GigReturned
                 | PlayerEventKind::GigGone
                 | PlayerEventKind::GigExpired { .. }
+                | PlayerEventKind::MovedIn
+                | PlayerEventKind::BelongingsFetched { .. }
         )
     });
     for event in events.iter().filter(|e| e.at == last) {
@@ -365,6 +374,21 @@ pub fn note(
             PlayerEventKind::GigGone => gig_text::GONE.into(),
             PlayerEventKind::GigExpired { kind } => gig_text::expired(*kind).into(),
             PlayerEventKind::GigCrateBack => gig_text::CRATE_BACK.into(),
+            PlayerEventKind::Evicted { .. } => MOVED.into(),
+            PlayerEventKind::MovedIn => "Du hast wieder eine Wohnung".into(),
+            PlayerEventKind::BelongingsFetched { left: 0 } => "Du hast alle deine Sachen".into(),
+            PlayerEventKind::BelongingsFetched { left } => {
+                format!("Mehr kannst du nicht tragen\nIm Karton liegen noch {left} Stück")
+            }
+            PlayerEventKind::ArrearsPaid { paid, .. } if !paid.is_positive() => {
+                refused("nichts zu zahlen oder kein Geld")
+            }
+            PlayerEventKind::ArrearsPaid { paid, arrears } if arrears.is_positive() => {
+                format!("{paid} gezahlt\nOffen sind noch {arrears}")
+            }
+            PlayerEventKind::ArrearsPaid { paid, .. } => {
+                format!("{paid} gezahlt\nDu hast keinen Rückstand mehr")
+            }
             PlayerEventKind::Hired { first } => format!(
                 "Du hast die Stelle\nDeine erste Schicht: {}",
                 city_scene::clock_text(*first)
