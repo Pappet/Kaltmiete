@@ -2672,6 +2672,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "city_materials"
+version = "0.0.1"
+dependencies = [
+ "bevy",
+ "city_content",
+]
+
+[[package]]
 name = "city_monitor"
 version = "0.0.1"
 dependencies = [
@@ -2781,6 +2789,7 @@ dependencies = [
  "city_core",
  "city_graybox",
  "city_headless",
+ "city_materials",
  "city_nav",
  "city_nav_grid",
  "city_physics",

@@ -1,0 +1,83 @@
+# EPAL-Europalette aus Holz (props/street/euro_pallet.glb)
+# Kaltmiete Basic Asset – Klassische EUR-1-Europalette (120×80×14,4 cm) aus verwittertem Fichten-/Birkenholz, Boden bei z = 0.
+# Ausrichtung: symmetrisch, -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF), Boden exakt bei z = 0.
+
+w = 1.200
+d = 0.800
+
+# Schichthöhen (exakt 0,144 m Gesamthöhe): 22 + 78 + 22 + 22 mm
+t_bottom   = 0.022
+h_block    = 0.078
+t_stringer = 0.022
+t_top      = 0.021   # 1 mm Luft für bündige Nagelköpfe bis exakt z = 0,144
+
+z_block    = t_bottom
+z_stringer = z_block + h_block
+z_top      = z_stringer + t_stringer
+
+# Klotz-/Querbrett-Positionen in X und Y
+xs_str = [-0.5275, 0.0, 0.5275]
+w_str  = 0.145
+
+# 3 untere Kufenbretter (außen 100 mm, Mitte 145 mm breit, Boden bei z = 0)
+_bot_front  = box(w, 0.100, t_bottom, z0=0) | bevel(all, 0.0025, segs=1) | move(0, -0.350, 0)
+_bot_center = box(w, 0.145, t_bottom, z0=0) | bevel(all, 0.0025, segs=1)
+_bot_back   = box(w, 0.100, t_bottom, z0=0) | bevel(all, 0.0025, segs=1) | move(0,  0.350, 0)
+
+# 5 obere Deckbretter (außen und Mitte 145 mm, Zwischenbretter 100 mm breit)
+_top_boards = [
+    box(w, 0.145, t_top, z0=z_top) | bevel(all, 0.0025, segs=1) | move(0, -0.3275, 0),
+    box(w, 0.100, t_top, z0=z_top) | bevel(all, 0.0025, segs=1) | move(0, -0.16375, 0),
+    box(w, 0.145, t_top, z0=z_top) | bevel(all, 0.0025, segs=1),
+    box(w, 0.100, t_top, z0=z_top) | bevel(all, 0.0025, segs=1) | move(0,  0.16375, 0),
+    box(w, 0.145, t_top, z0=z_top) | bevel(all, 0.0025, segs=1) | move(0,  0.3275, 0),
+]
+
+deck_boards = union([_bot_front, _bot_center, _bot_back] + _top_boards)
+  | align_z0(0)
+  | mat("pallet_spruce", color=(0.69, 0.56, 0.39), roughness=0.78)
+
+# 3 Querbretter (Stringer) zwischen Klötzen und Deckbrettern (145 × 800 × 22 mm)
+stringer_boards = union([
+    box(w_str, d, t_stringer, z0=z_stringer) | bevel(all, 0.0025, segs=1) | move(x, 0, 0)
+    for x in xs_str
+]) | mat("pallet_stringer", color=(0.63, 0.50, 0.34), roughness=0.82)
+
+# 9 Vollholz-/Pressspan-Klötze (3×3-Raster, mittlere Reihe breiter: 145 mm statt 100 mm)
+_blocks = [
+    box(w_str, 0.098, h_block, z0=z_block) | bevel(vertical, 0.003, segs=1) | move(x, -0.350, 0)
+    for x in xs_str
+] + [
+    box(w_str, 0.145, h_block, z0=z_block) | bevel(vertical, 0.003, segs=1) | move(x,  0.0,   0)
+    for x in xs_str
+] + [
+    box(w_str, 0.098, h_block, z0=z_block) | bevel(vertical, 0.003, segs=1) | move(x,  0.350, 0)
+    for x in xs_str
+]
+
+spacer_blocks = union(_blocks)
+  | mat("pallet_block", color=(0.54, 0.42, 0.28), roughness=0.86)
+
+# Eingebrannte EPAL-/EUR-Markierungsplatten an den 6 Außenklötzen (bündig bis ±0,400 m)
+_brand_z = z_block + h_block * 0.5
+brand_plates = union([
+    box(0.088, 0.003, 0.044, at=(x, -0.3985, _brand_z))
+    for x in xs_str
+] + [
+    box(0.088, 0.003, 0.044, at=(x,  0.3985, _brand_z))
+    for x in xs_str
+]) | mat("pallet_brand", color=(0.18, 0.13, 0.09), roughness=0.90)
+
+# Dezente dunkle Stahlnagelköpfe auf den oberen Deckbrettern über den Querbrettern (bis exakt z = 0,144)
+_nail_z = z_top + t_top - 0.001
+_nail_ys = [-0.365, -0.290, -0.16375, -0.040, 0.040, 0.16375, 0.290, 0.365]
+def nail_pair(x, y) = union([
+    cyl(0.0055, 0.002, segs=6, z0=_nail_z) | move(x - 0.032, y, 0),
+    cyl(0.0055, 0.002, segs=6, z0=_nail_z) | move(x + 0.032, y, 0),
+])
+
+nail_heads = union(
+    [nail_pair(-0.5275, y) for y in _nail_ys]
+  + [nail_pair( 0.0,    y) for y in _nail_ys]
+  + [nail_pair( 0.5275, y) for y in _nail_ys]
+) | mat("pallet_nail", color=(0.24, 0.25, 0.27), metallic=0.80, roughness=0.48)

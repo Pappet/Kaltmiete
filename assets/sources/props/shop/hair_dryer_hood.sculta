@@ -1,0 +1,173 @@
+# Stand-Trockenhaube (props/shop/hair_dryer_hood.glb)
+# Kaltmiete Basic Asset – Nostalgische 1980er-Jahre Friseur-Stand-Trockenhaube
+# mit schwarzem 5-Arm-Rollenfuß, angelaufenem Chrom-Teleskoprohr, beigem
+# Schaltkasten mit zwei Drehknöpfen, großer hohler Kunststoffhaube und
+# rauchig getöntem Klappvisier.
+# Maße ca. B 0,56 m × T 0,56 m × H 1,55 m.
+# Ausrichtung: -Y ist Vorderseite / offenes Visier (+Z in glTF),
+# +Y ist Rückseite / Schaltkasten (-Z in glTF), Boden exakt bei z = 0.
+
+# Basis-Parameter
+r_caster = 0.268
+wheel_r = 0.022
+wheel_w = 0.018
+
+# Hauben-Transformation (um -18° um X geneigt: Öffnung zeigt nach vorn/-Y und unten)
+hood_tilt = -18
+hood_y = -0.055
+hood_z = 1.330
+
+# --- 1. Schwarzer 5-Arm-Rollenfuß, Halterungen und Verstellmuffe ---
+_hub_main = cyl(0.046, 0.058, segs=12, z0=0.062)
+_hub_cap = cyl(0.033, 0.034, segs=12, z0=0.114)
+
+# 5 strahlenförmige Ausleger (Ausleger 0 zeigt nach +Y, vorn flankieren zwei -Y)
+_spokes = [
+    box(0.032, r_caster - 0.012, 0.024, at=(0, 0, 0))
+      | bevel(top_rim, 0.005, segs=1)
+      | rot(-6, 0, 0)
+      | move(0, r_caster * 0.5 + 0.008, 0.082)
+      | rot(0, 0, i * 72)
+    for i in range(5)
+]
+
+# Rollenfuß-Hülsen und Radgabeln
+_spoke_tips = [
+    cyl(0.018, 0.030, segs=10, at=(0, r_caster, 0.052))
+      | rot(0, 0, i * 72)
+    for i in range(5)
+]
+_caster_forks = [
+    box(0.028, 0.024, 0.034, at=(0, r_caster, 0.036))
+      | bevel(all, 0.003, segs=1)
+      | rot(0, 0, i * 72)
+    for i in range(5)
+]
+
+# Höhenverstell-Muffe und Klemmschraube am Teleskoprohr
+_height_collar = cyl(0.030, 0.062, segs=12, z0=0.765)
+_collar_stem = cyl(0.008, 0.034, segs=8, axis=x, at=(0.036, 0.0, 0.796))
+_collar_knob = cyl(0.016, 0.022, segs=10, axis=x, at=(0.056, 0.0, 0.796))
+  | bevel(all, 0.003, segs=1)
+
+# Oberes Gelenk am Rohrende
+_top_collar = cyl(0.026, 0.048, segs=12, z0=1.080)
+_pivot_joint = cyl(0.022, 0.046, segs=10, axis=x, at=(0, 0.0, 1.125))
+
+base_and_fittings = union([
+    _hub_main, _hub_cap,
+    _height_collar, _collar_stem, _collar_knob,
+    _top_collar, _pivot_joint,
+] + _spokes + _spoke_tips + _caster_forks)
+  | mat("base_black", color=(0.11, 0.11, 0.12), metallic=0.18, roughness=0.56)
+
+# 5 kleine Laufrollen (Unterkante exakt auf z = 0)
+_wheels = [
+    cyl(wheel_r, wheel_w, segs=12, axis=x, at=(0, r_caster, wheel_r))
+      | rot(0, 0, i * 72)
+    for i in range(5)
+]
+caster_wheels = union(_wheels)
+  | mat("caster_rubber", color=(0.07, 0.07, 0.08), roughness=0.84)
+
+# --- 2. Angelaufenes Chrom-Teleskoprohr und oberer Tragarm ---
+_pole_lower = cyl(0.021, 0.675, segs=12, z0=0.112)
+_pole_upper = cyl(0.015, 0.305, segs=12, z0=0.805)
+
+# Abgewinkelter oberer Tragarm nach hinten/oben (+Y)
+_top_arm = cyl(0.013, 0.215, segs=10, at=(0, 0, 0.100))
+  | rot(-38, 0, 0)
+  | move(0, 0.008, 1.122)
+
+# Kurzer Verbindungsarm vom Gelenk/Schaltkasten zur Haubenrückseite
+_hood_neck = cyl(0.016, 0.120, segs=10, at=(0, 0, 0))
+  | rot(72, 0, 0)
+  | move(0, 0.108, 1.258)
+
+chrome_pole = union([_pole_lower, _pole_upper, _top_arm, _hood_neck])
+  | mat("chrome_tarnished", color=(0.74, 0.75, 0.73), metallic=0.86, roughness=0.28)
+
+# --- 3. Vergilbte cremebeige Kunststoffhaube (hohl) und Schaltkasten ---
+# Geschlossenes Wandprofil für revolve: Außenkontur nach oben, Innenkontur nach unten
+_hood_profile = [
+    (0.148, -0.145),
+    (0.160, -0.145),
+    (0.166, -0.075),
+    (0.168,  0.005),
+    (0.161,  0.075),
+    (0.138,  0.135),
+    (0.098,  0.178),
+    (0.048,  0.200),
+    (0.000,  0.206),
+    (0.000,  0.193),
+    (0.044,  0.187),
+    (0.090,  0.166),
+    (0.126,  0.125),
+    (0.148,  0.068),
+    (0.155,  0.002),
+    (0.153, -0.075),
+]
+_hood_shell = revolve(_hood_profile, segs=24)
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+
+# Kleiner beiger Timer-/Hitzeregler-Schaltkasten am oberen Tragarm (+Y)
+_ctrl_box = box(0.112, 0.082, 0.128, at=(0, 0, 0))
+  | bevel(all, 0.010, segs=1)
+  | rot(hood_tilt, 0, 0)
+  | move(0, 0.178, 1.248)
+
+hood_body = union([_hood_shell, _ctrl_box])
+  | mat("hood_cream", color=(0.82, 0.75, 0.59), roughness=0.38)
+
+# --- 4. Dunkler Lüftungsring, Zierband, Scharniere und 2 Schaltknöpfe ---
+# Lüftungsring oben/hinten auf der Haube
+_vent_outer = pipe(0.076, 0.056, 0.022, segs=18, z0=0.182)
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+_vent_inner = pipe(0.042, 0.024, 0.020, segs=16, z0=0.190)
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+_vent_cap = cyl(0.018, 0.018, segs=12, z0=0.194)
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+
+# Seitliche Visier-Scharnierknöpfe
+_visor_hinge_l = cyl(0.015, 0.018, segs=10, axis=x, at=(-0.168, 0.0, -0.105))
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+_visor_hinge_r = cyl(0.015, 0.018, segs=10, axis=x, at=( 0.168, 0.0, -0.105))
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+
+# 2 dunkle Drehknöpfe für Timer & Temperatur auf der Schaltkasten-Oberseite/Rückseite
+_knob_timer = cyl(0.018, 0.024, segs=12, at=(-0.028, 0.010, 0.072))
+  | bevel(top_rim, 0.003, segs=1)
+  | rot(hood_tilt, 0, 0)
+  | move(0, 0.178, 1.248)
+_knob_heat = cyl(0.018, 0.024, segs=12, at=( 0.028, 0.010, 0.072))
+  | bevel(top_rim, 0.003, segs=1)
+  | rot(hood_tilt, 0, 0)
+  | move(0, 0.178, 1.248)
+
+# Zweiter Satz Knopfkappen auf der seitlich gut sichtbaren Schaltkasten-Rückseite (+Y)
+_rear_plate = box(0.088, 0.010, 0.088, at=(0, 0.042, 0.004))
+  | bevel(all, 0.003, segs=1)
+  | rot(hood_tilt, 0, 0)
+  | move(0, 0.178, 1.248)
+
+dark_trim = union([
+    _vent_outer, _vent_inner, _vent_cap,
+    _visor_hinge_l, _visor_hinge_r,
+    _knob_timer, _knob_heat, _rear_plate,
+])
+  | mat("hood_vent_dark", color=(0.20, 0.18, 0.16), roughness=0.54)
+
+# --- 5. Rauchig getöntes, halbtransparentes Klappvisier vorn (-Y) ---
+_visor_full = pipe(0.169, 0.160, 0.088, segs=24, z0=-0.188)
+_visor_cut = box(0.420, 0.240, 0.160, at=(0, 0.120, -0.145))
+visor_rim = _visor_full
+  | cut(_visor_cut)
+  | rot(hood_tilt, 0, 0)
+  | move(0, hood_y, hood_z)
+  | mat("visor_smoked", color=(0.24, 0.19, 0.14), alpha=0.45, roughness=0.14, metallic=0.05)

@@ -1,0 +1,264 @@
+# Gewerbe-Kaffeemühle (props/shop/coffee_grinder.glb)
+# Kaltmiete Basic Asset – Vintage 80er/90er-Gewerbe-Kaffeemühle (ca. 22×32×56 cm)
+# mit schwerem Hammerschlag-Metallgehäuse, Rauchbernstein-Bohnentrichter inkl. Bohnen,
+# Dosierkammer mit Hebel, Siebträgergabel und Kaffeesatz-Auffangschale, Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Hauptmaße (Z-up in Metern)
+base_w = 0.196
+base_d = 0.312
+base_z0 = 0.010
+base_h = 0.022
+base_top = base_z0 + base_h
+
+housing_w = 0.164
+housing_d = 0.162
+housing_y = 0.056
+housing_z0 = base_top - 0.004
+housing_h = 0.264
+housing_top = housing_z0 + housing_h
+
+hopper_y = 0.056
+doser_y = -0.090
+
+# --- Schwarze Gummiteile: 4 Standfüße (Boden exakt bei z = 0) & Schalterrahmen ---
+_feet = [
+    cyl(0.016, 0.012, segs=10, z0=0) | move(px, py, 0)
+    for (px, py) in [
+        (-0.070, -0.120),
+        (-0.070,  0.120),
+        ( 0.070, -0.120),
+        ( 0.070,  0.120),
+    ]
+]
+_switch_bezel = box(0.030, 0.010, 0.040, at=(0, housing_y - housing_d / 2 - 0.002, 0.074))
+  | bevel(all, 0.002, segs=1)
+_cord_grommet = cyl(0.011, 0.018, segs=8, axis=y, at=(0, housing_y + housing_d / 2 + 0.006, 0.062))
+
+rubber_parts = union(_feet + [_switch_bezel, _cord_grommet])
+  | smooth(35)
+  | mat("grinder_rubber", color=(0.09, 0.09, 0.10), roughness=0.84)
+
+# --- Hauptgehäuse: Dunkle Hammerschlag-Emaille (braungrau) ---
+_base_plate = box(base_w, base_d, base_h, z0=base_z0)
+  | bevel(vertical, 0.024, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+
+# Flache vordere Mulde in der Grundplatte für die Auffangschale
+_base_recess = box(base_w - 0.030, 0.118, 0.012, at=(0, -0.092, base_top + 0.001))
+
+_housing_body = box(housing_w, housing_d, housing_h, z0=housing_z0)
+  | bevel(vertical, 0.032, segs=3)
+  | bevel(top_rim, 0.008, segs=1)
+  | move(0, housing_y, 0)
+
+# Übergangskanal zwischen Motorgehäuse und vorgezogener Dosierkammer
+_doser_chute = box(0.088, 0.098, 0.070, at=(0, -0.026, 0.256))
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+
+# Unterer Metalltrichter der Dosierkammer & Deckel der Dosierkammer
+_doser_base = cone(0.034, 0.056, 0.034, segs=16, z0=0.174)
+  | move(0, doser_y, 0)
+_doser_cap = cyl(0.058, 0.015, segs=16, z0=0.298)
+  | bevel(top_rim, 0.004, segs=1)
+  | move(0, doser_y, 0)
+
+enamel_body = union([
+    (_base_plate | cut(_base_recess)),
+    _housing_body,
+    _doser_chute,
+    _doser_base,
+    _doser_cap,
+]) | smooth(35)
+   | mat("grinder_enamel", color=(0.24, 0.21, 0.19), metallic=0.45, roughness=0.46)
+
+# --- Gebürstete/abgenutzte Metall-Auffangschale vorn ---
+_tray_outer = box(base_w - 0.034, 0.114, 0.009, at=(0, -0.092, base_top - 0.001))
+  | bevel(vertical, 0.010, segs=1)
+_tray_inner_cut = box(base_w - 0.050, 0.096, 0.008, at=(0, -0.092, base_top + 0.003))
+_tray_plate = _tray_outer | cut(_tray_inner_cut)
+
+tray_steel = _tray_plate
+  | smooth(35)
+  | mat("grinder_tray_steel", color=(0.56, 0.55, 0.53), metallic=0.78, roughness=0.38)
+
+# Subtile dunkle Kaffeepulver-Spur in der Auffangschale
+coffee_grounds = box(base_w - 0.058, 0.082, 0.003, at=(0, -0.092, base_top + 0.001))
+  | bevel(top_rim, 0.001, segs=1)
+  | mat("grinder_grounds", color=(0.14, 0.09, 0.06), roughness=0.90)
+
+# --- Dunkle Metallteile: Lüftungsschlitze, Mahlgrad-Kranz, Auswurf, Siebträgergabel & Stern ---
+_side_vents_l = [
+    box(0.006, 0.086, 0.006, at=(-housing_w / 2 - 0.001, housing_y + 0.004, 0.096 + i * 0.016))
+    for i in range(6)
+]
+_side_vents_r = [
+    box(0.006, 0.086, 0.006, at=(housing_w / 2 + 0.001, housing_y + 0.004, 0.096 + i * 0.016))
+    for i in range(6)
+]
+_back_vents = [
+    box(0.084, 0.006, 0.006, at=(0, housing_y + housing_d / 2 + 0.001, 0.112 + i * 0.018))
+    for i in range(5)
+]
+
+# Mahlgrad-Einstellkranz oben auf dem Motorgehäuse
+_neck_base = cyl(0.068, 0.016, segs=16, z0=housing_top - 0.004)
+  | move(0, hopper_y, 0)
+_grind_ring = cyl(0.076, 0.020, segs=18, z0=housing_top + 0.010)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, hopper_y, 0)
+_grind_tabs = [
+    box(0.012, 0.018, 0.014, at=(0, 0.079, 0))
+    | rot(0, 0, i * 30)
+    | move(0, hopper_y, housing_top + 0.020)
+    for i in range(12)
+]
+_hopper_collar = cyl(0.050, 0.022, segs=16, z0=housing_top + 0.028)
+  | move(0, hopper_y, 0)
+
+# Dosier-Auswurfstutzen unten an der Dosierkammer
+_doser_spout = pipe(0.025, 0.020, 0.028, segs=12)
+  | move(0, doser_y, 0.164)
+
+# Innere Dosierflügel (durch den rauchbernsteinfarbenen Zylinder sichtbar)
+_doser_vanes = [
+    box(0.006, 0.044, 0.068, at=(0, 0.022, 0))
+    | rot(0, 0, i * 60)
+    | move(0, doser_y, 0.246)
+    for i in range(6)
+]
+
+# Dunkle Siebträgergabel unter dem Auswurfstutzen
+_fork_mount = box(0.066, 0.012, 0.042, at=(0, housing_y - housing_d / 2 - 0.002, 0.128))
+  | bevel(all, 0.002, segs=1)
+_fork_bridge = box(0.076, 0.068, 0.008, at=(0, -0.056, 0.120))
+  | bevel(all, 0.002, segs=1)
+_fork_prongs = [
+    box(0.013, 0.064, 0.008, at=(sx * 0.032, -0.114, 0.120))
+    | bevel(all, 0.002, segs=1)
+    for sx in [-1, 1]
+]
+_fork_tips = [
+    box(0.013, 0.014, 0.016, at=(0, 0, 0.004))
+    | rot(-18, 0, 0)
+    | move(sx * 0.032, -0.144, 0.122)
+    for sx in [-1, 1]
+]
+_fork_backstop = box(0.026, 0.010, 0.022, at=(0, -0.052, 0.132))
+  | bevel(all, 0.002, segs=1)
+
+dark_metal = union(
+    _side_vents_l + _side_vents_r + _back_vents
+    + [_neck_base, _grind_ring, _hopper_collar, _doser_spout,
+       _fork_mount, _fork_bridge, _fork_backstop]
+    + _grind_tabs + _doser_vanes + _fork_prongs + _fork_tips
+) | smooth(30)
+  | mat("grinder_dark_metal", color=(0.14, 0.13, 0.13), metallic=0.65, roughness=0.48)
+
+# --- Mattes Chrom: Dosierhebel, Zierband, Mittelachse & Dosierdeckel-Knopf ---
+_trim_band = box(housing_w + 0.004, housing_d + 0.004, 0.010, z0=housing_top - 0.022)
+  | bevel(vertical, 0.033, segs=3)
+  | move(0, housing_y, 0)
+
+_doser_spindle = cyl(0.010, 0.094, segs=10, z0=0.205)
+  | move(0, doser_y, 0)
+_doser_knob = cyl(0.018, 0.012, segs=12, z0=0.312)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, doser_y, 0)
+_doser_ring_top = pipe(0.056, 0.050, 0.008, segs=16)
+  | move(0, doser_y, 0.296)
+_doser_ring_bot = pipe(0.056, 0.050, 0.008, segs=16)
+  | move(0, doser_y, 0.208)
+
+# Dosierhebel rechts (+X), leicht nach vorn (-Y) zeigend
+_lever_mount = cyl(0.012, 0.020, segs=10, axis=x, at=(0.052, doser_y, 0.194))
+_lever_arm = cyl(0.0055, 0.052, segs=8, axis=x, at=(0.026, 0, 0))
+  | rot(0, -10, -24)
+  | move(0.054, doser_y, 0.194)
+_lever_grip = cyl(0.010, 0.028, segs=10, axis=x, at=(0.054, 0, 0))
+  | rot(0, -10, -24)
+  | move(0.054, doser_y, 0.194)
+
+# Kleiner Schieber am Bohnentrichter-Hals (Kaffeesperrschieber)
+_hopper_slide = box(0.026, 0.024, 0.004, at=(0, hopper_y - 0.058, 0.354))
+  | bevel(all, 0.001, segs=1)
+
+chrome_parts = union([
+    _trim_band, _doser_spindle, _doser_knob, _doser_ring_top, _doser_ring_bot,
+    _lever_mount, _lever_arm, _lever_grip, _hopper_slide,
+]) | smooth(35)
+   | mat("grinder_chrome", color=(0.70, 0.69, 0.67), metallic=0.85, roughness=0.30)
+
+# --- Roter Vintage-Kippschalter vorn unten am Gehäuse ---
+power_switch = box(0.018, 0.010, 0.026, at=(0, 0, 0))
+  | bevel(all, 0.002, segs=1)
+  | rot(-14, 0, 0)
+  | move(0, housing_y - housing_d / 2 - 0.007, 0.074)
+  | mat("grinder_switch_red", color=(0.62, 0.14, 0.12), roughness=0.38)
+
+# --- Rauchbernsteinfarbene Dosierkammer (leicht transluzent) ---
+doser_chamber = pipe(0.054, 0.048, 0.092, segs=18)
+  | move(0, doser_y, 0.253)
+  | smooth(35)
+  | mat("grinder_doser_amber", color=(0.44, 0.28, 0.13), alpha=0.58, roughness=0.22, metallic=0.04)
+
+# --- Dunkelbrauner Espressobohnen-Haufen im Trichter ---
+_bean_mound = revolve([
+    (0.0,   0.376),
+    (0.036, 0.376),
+    (0.046, 0.398),
+    (0.068, 0.432),
+    (0.083, 0.460),
+    (0.072, 0.474),
+    (0.042, 0.483),
+    (0.0,   0.486),
+], segs=14) | move(0, hopper_y, 0)
+
+_bean_bumps = [
+    icosphere(0.015, subdiv=1)
+    | scale(1.2, 0.9, 0.72)
+    | move(bx, hopper_y + by, bz)
+    for (bx, by, bz) in [
+        (-0.032, -0.020, 0.476),
+        ( 0.028, -0.024, 0.475),
+        (-0.018,  0.030, 0.477),
+        ( 0.034,  0.022, 0.474),
+        ( 0.002, -0.004, 0.484),
+        (-0.048,  0.008, 0.468),
+        ( 0.048, -0.006, 0.467),
+    ]
+]
+
+coffee_beans = union([_bean_mound] + _bean_bumps)
+  | smooth(40)
+  | mat("grinder_beans", color=(0.16, 0.10, 0.07), roughness=0.68)
+
+# --- Rauchbernsteinfarbener Bohnentrichter (hohl per revolve) ---
+hopper_cone = revolve([
+    (0.039, 0.336),
+    (0.044, 0.336),
+    (0.045, 0.372),
+    (0.095, 0.474),
+    (0.095, 0.542),
+    (0.090, 0.542),
+    (0.090, 0.476),
+    (0.040, 0.374),
+    (0.039, 0.336),
+], segs=20) | move(0, hopper_y, 0)
+  | smooth(35)
+  | mat("grinder_hopper_amber", color=(0.52, 0.33, 0.14), alpha=0.48, roughness=0.16, metallic=0.04)
+
+# --- Dunkler Kunststoff-Trichterdeckel (Gesamthöhe exakt 0.56 m) ---
+_lid_top = cyl(0.098, 0.010, segs=20, z0=0.540)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, hopper_y, 0)
+_lid_lip = pipe(0.098, 0.095, 0.010, segs=20)
+  | move(0, hopper_y, 0.538)
+_lid_handle = cyl(0.024, 0.011, segs=12, z0=0.549)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, hopper_y, 0)
+
+hopper_lid = union([_lid_top, _lid_lip, _lid_handle])
+  | smooth(35)
+  | mat("grinder_lid_dark", color=(0.13, 0.11, 0.10), roughness=0.42)

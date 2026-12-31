@@ -1,0 +1,115 @@
+# Zweifach-Bierzapfanlage (props/shop/beer_tap.glb)
+# Kaltmiete Basic Asset – Klassische Eckkneipen-Zapfanlage (0,38×0,32×0,48 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Zapf-/Vorderseite (+Z in glTF), +Y ist Säulen-/Rückseite (-Z in glTF).
+
+w = 0.38
+d = 0.32
+tray_h = 0.028
+
+col_y = 0.092
+bridge_z = 0.265
+tap_x = 0.078
+
+# 1. Edelstahl-Abtropfblech (Boden satt bei z = 0) mit vertieftem Becken und geripptem Rost
+_tray_outer = box(w, d, tray_h, z0=0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.003, segs=1)
+# Ausschnitt im vorderen/mittleren Bereich; hinterer Streifen (+Y) trägt die Zapfsäule
+_basin_cut = box(w - 0.030, 0.192, 0.030, z0=0.008)
+  | move(0, -0.050, 0)
+_tray_body = _tray_outer | cut(_basin_cut)
+
+# Längs- und Querrippen des Abtropfgitters (bündig knapp unter dem Rand)
+_grate_rail_l = box(0.012, 0.188, 0.006, z0=0.019) | move(-0.155, -0.050, 0)
+_grate_rail_r = box(0.012, 0.188, 0.006, z0=0.019) | move( 0.155, -0.050, 0)
+_grate_bars = [
+    box(0.342, 0.009, 0.006, z0=0.020) | move(0, -0.130 + i * 0.020, 0)
+    for i in range(9)
+]
+_grate_spine = box(0.010, 0.188, 0.005, z0=0.019) | move(0, -0.050, 0)
+
+drip_tray = union([_tray_body, _grate_rail_l, _grate_rail_r, _grate_spine] + _grate_bars)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# 2. T-Säule aus gealtertem Messing hinten (+Y) auf dem Abtropfblech
+# Sockelflansch greift 4 mm in die hintere Blechfläche ein
+_flange_base = cyl(0.056, 0.016, segs=16, z0=0.024, at=(0, col_y, 0))
+_flange_taper = cone(0.050, 0.036, 0.026, segs=16, z0=0.038, at=(0, col_y, 0))
+_column_lower = cyl(0.031, 0.215, segs=14, z0=0.056, at=(0, col_y, 0))
+_collar_mid = cyl(0.038, 0.016, segs=14, z0=0.140, at=(0, col_y, 0))
+_collar_top = cyl(0.039, 0.018, segs=14, z0=0.220, at=(0, col_y, 0))
+
+# Horizontale T-Brücke mit abgesetzten Endkappen
+_bridge = cyl(0.030, 0.264, segs=14, axis=x, at=(0, col_y, bridge_z))
+_cap_l = cyl(0.033, 0.014, segs=14, axis=x, at=(-0.132, col_y, bridge_z))
+_cap_r = cyl(0.033, 0.014, segs=14, axis=x, at=( 0.132, col_y, bridge_z))
+_dome_l = sphere(0.026, segs=10, rings=6) | scale(0.5, 1.0, 1.0) | move(-0.138, col_y, bridge_z)
+_dome_r = sphere(0.026, segs=10, rings=6) | scale(0.5, 1.0, 1.0) | move( 0.138, col_y, bridge_z)
+
+# Halterungen und Messing-Einfassungen für die zwei runden Biermedaillons
+def medallion_mount(x) = union([
+    cyl(0.013, 0.016, segs=10, z0=bridge_z + 0.024, at=(x, col_y, 0)),
+    cyl(0.008, 0.112, segs=10, z0=bridge_z + 0.034, at=(x, col_y, 0)),
+    cyl(0.038, 0.018, segs=16, axis=y, at=(x, col_y - 0.004, 0.436)),
+])
+
+# Sechskant-/Ring-Rosetten an den beiden Hahnanschlüssen vorn (-Y)
+def tap_collar(x) = union([
+    cyl(0.020, 0.014, segs=12, axis=y, at=(x, col_y - 0.028, bridge_z)),
+    cyl(0.014, 0.014, segs=6, axis=y, at=(x, col_y - 0.038, bridge_z)),
+])
+
+brass_tower = union([
+    _flange_base, _flange_taper, _column_lower, _collar_mid, _collar_top,
+    _bridge, _cap_l, _cap_r, _dome_l, _dome_r,
+    medallion_mount(-tap_x), medallion_mount(tap_x),
+    tap_collar(-tap_x), tap_collar(tap_x),
+]) | smooth(35) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# 3. Verchromte Schankhähne, geschwungene Ausläufe (-Y) und Hebelstangen
+def faucet_chrome(x) = union([
+    # Horizontaler Stutzen aus der T-Brücke
+    cyl(0.010, 0.056, segs=10, axis=y, at=(x, 0.024, bridge_z)),
+    # Ventilgehäuse
+    cyl(0.013, 0.034, segs=10, z0=bridge_z - 0.016, at=(x, 0.000, 0)),
+    # Überwurfmutter / Hebelaufnahme oben
+    cyl(0.010, 0.012, segs=8, z0=bridge_z + 0.016, at=(x, 0.000, 0)),
+    # Geschwungener Auslaufbogen nach vorn (-Y) und unten (-Z)
+    arc_tube(center=(0, 0, 0), rx=0.054, rz=0.052, start=90, end=180, r=0.007, arc_segs=8, segs=8)
+      | rot(0, 0, 90)
+      | move(x, -0.002, bridge_z - 0.052),
+    # Kurze senkrechte Tülle am unteren Ende des Auslaufs
+    cyl(0.0075, 0.018, segs=8, z0=bridge_z - 0.068, at=(x, -0.056, 0)),
+    # Hebelstange leicht nach vorn (-Y) geneigt (zuerst drehen, dann verschieben)
+    cyl(0.0045, 0.044, segs=8, z0=0)
+      | rot(18, 0, 0)
+      | move(x, 0.000, bridge_z + 0.022),
+])
+
+faucets = union([faucet_chrome(-tap_x), faucet_chrome(tap_x)])
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# 4. Dunkle Walnuss-/Bakelit-Zapfgriffe (oben nach vorn -Y geneigt)
+def tap_handle(x) = union([
+    cone(0.008, 0.0135, 0.072, segs=10, z0=0.036),
+    sphere(0.0135, segs=10, rings=6) | move(0, 0, 0.108),
+]) | rot(18, 0, 0) | move(x, 0.000, bridge_z + 0.022)
+
+handles = union([tap_handle(-tap_x), tap_handle(tap_x)])
+  | smooth(35)
+  | mat("walnut_bakelite", color=(0.26, 0.16, 0.10), roughness=0.42)
+
+# 5. Zwei runde Keramik-/Emaille-Biermedaillons vorn (-Y) über den Hähnen
+medallion_faces = union([
+    cyl(0.033, 0.006, segs=16, axis=y, at=(-tap_x, col_y - 0.013, 0.436)),
+    cyl(0.033, 0.006, segs=16, axis=y, at=( tap_x, col_y - 0.013, 0.436)),
+]) | smooth(35) | mat("enamel_cream", color=(0.92, 0.90, 0.84), roughness=0.22)
+
+medallion_left_accent = cyl(0.020, 0.005, segs=12, axis=y, at=(-tap_x, col_y - 0.016, 0.436))
+  | smooth(35)
+  | mat("enamel_terracotta", color=(0.66, 0.30, 0.20), roughness=0.28)
+
+medallion_right_accent = cyl(0.020, 0.005, segs=12, axis=y, at=(tap_x, col_y - 0.016, 0.436))
+  | smooth(35)
+  | mat("enamel_green", color=(0.18, 0.36, 0.24), roughness=0.28)
