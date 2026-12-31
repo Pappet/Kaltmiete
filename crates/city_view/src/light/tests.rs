@@ -759,6 +759,7 @@ impl Studio {
                     &gb,
                     cut,
                     map.as_ref(),
+                    None,
                 )
             })
         });

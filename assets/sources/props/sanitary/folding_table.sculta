@@ -1,0 +1,109 @@
+# Falt- & Legetisch (props/sanitary/folding_table.glb)
+# Kaltmiete Basic Asset – Robuster Waschsalon-Legetisch im 80er/90er-Stil (180×80×85 cm), Boden bei z = 0.
+# Ausrichtung: symmetrisch um x = 0 und y = 0, -Y ist Vorderseite (+Z in glTF).
+
+w = 1.80
+d = 0.80
+h = 0.85
+
+# Tischplatten- und Kantenschutz-Maße
+top_t = 0.036
+top_z0 = h - top_t
+bumper_w = 0.014
+
+# Gestell- und Beinmaße
+leg_s = 0.044
+leg_x = w/2 - 0.075
+leg_y = d/2 - 0.065
+leg_z0 = 0.038
+leg_h = top_z0 - leg_z0 + 0.006
+
+# Zargenrahmen direkt unter der Tischplatte
+apron_h = 0.056
+apron_t = 0.034
+apron_z = top_z0 - apron_h/2 + 0.002
+
+# Untere Versteifungsstrebe (H-Rahmen für hohe Stabilität)
+stretcher_s = 0.032
+stretcher_z = 0.21
+
+# Resopal-Tischplatte (leicht vergilbtes Grau-Beige, seidenmatt)
+tabletop = box(w - 2*bumper_w + 0.004, d - 2*bumper_w + 0.004, top_t, z0=top_z0)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.003, segs=1)
+  | mat("resopal_beige", color=(0.76, 0.74, 0.67), roughness=0.46)
+
+# Schwarze Gummi-Stoßkante umlaufend um die Tischplatte
+_bumper_outer = box(w, d, top_t - 0.002, z0=top_z0 + 0.001)
+  | bevel(vertical, 0.018, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(bottom_rim, 0.004, segs=1)
+_bumper_inner_cut = box(w - 2*bumper_w, d - 2*bumper_w, top_t + 0.04, z0=top_z0 - 0.02)
+  | bevel(vertical, 0.012, segs=2)
+bumper_rim = (_bumper_outer | cut(_bumper_inner_cut))
+  | mat("rubber_bumper", color=(0.11, 0.11, 0.12), roughness=0.80)
+
+# Vier verstellbare dunkle Gummi-Nivellierfüße exakt auf z = 0
+_foot_pad = cyl(0.028, 0.016, segs=16, z0=0)
+  | bevel(top_rim, 0.003, segs=1)
+_foot_collar = cyl(0.021, 0.012, segs=16, z0=0.014)
+_foot_stem = cyl(0.010, 0.028, segs=12, z0=0.022)
+_foot_unit = union([_foot_pad, _foot_collar, _foot_stem])
+
+_leg_coords = [
+    (-leg_x, -leg_y),
+    ( leg_x, -leg_y),
+    (-leg_x,  leg_y),
+    ( leg_x,  leg_y),
+]
+
+leveling_feet = [
+    _foot_unit | move(x, y, 0)
+    for (x, y) in _leg_coords
+] | smooth(35) | mat("rubber_foot", color=(0.13, 0.13, 0.14), roughness=0.82)
+
+# Schwere Vierkant-Stahlbeine (Anthrazit)
+_leg_base = box(leg_s, leg_s, leg_h, z0=leg_z0)
+  | bevel(vertical, 0.004, segs=1)
+_legs = [
+    _leg_base | move(x, y, 0)
+    for (x, y) in _leg_coords
+]
+
+# Obere Zargen-Längs- und Querträger (überlappend in die Beine)
+_apron_front = box(2*leg_x, apron_t, apron_h, at=(0, -leg_y, apron_z))
+  | bevel(all, 0.003, segs=1)
+_apron_back = box(2*leg_x, apron_t, apron_h, at=(0, leg_y, apron_z))
+  | bevel(all, 0.003, segs=1)
+_apron_left = box(apron_t, 2*leg_y, apron_h, at=(-leg_x, 0, apron_z))
+  | bevel(all, 0.003, segs=1)
+_apron_right = box(apron_t, 2*leg_y, apron_h, at=(leg_x, 0, apron_z))
+  | bevel(all, 0.003, segs=1)
+
+# Unterzüge unter der Tischplatte für zusätzliche Stabilität
+_cross_rib_l = box(0.030, 2*leg_y, 0.028, at=(-0.32, 0, top_z0 - 0.012))
+  | bevel(all, 0.002, segs=1)
+_cross_rib_r = box(0.030, 2*leg_y, 0.028, at=( 0.32, 0, top_z0 - 0.012))
+  | bevel(all, 0.002, segs=1)
+
+# Untere H-Versteifungsstreben (Seitenriegel + zentrale Längsstrebe)
+_side_bar_l = box(stretcher_s, 2*leg_y, stretcher_s, at=(-leg_x, 0, stretcher_z))
+  | bevel(all, 0.003, segs=1)
+_side_bar_r = box(stretcher_s, 2*leg_y, stretcher_s, at=( leg_x, 0, stretcher_z))
+  | bevel(all, 0.003, segs=1)
+_center_bar = box(2*leg_x, stretcher_s + 0.002, stretcher_s + 0.002, at=(0, 0, stretcher_z))
+  | bevel(all, 0.003, segs=1)
+
+# Kleine untere Endkappen an den Beinen als sauberer Übergang zu den Füßen
+_cap_base = box(leg_s + 0.006, leg_s + 0.006, 0.012, z0=leg_z0)
+  | bevel(all, 0.002, segs=1)
+_leg_caps = [
+    _cap_base | move(x, y, 0)
+    for (x, y) in _leg_coords
+]
+
+steel_frame = [
+    _apron_front, _apron_back, _apron_left, _apron_right,
+    _cross_rib_l, _cross_rib_r,
+    _side_bar_l, _side_bar_r, _center_bar,
+] + _legs + _leg_caps | mat("steel_anthracite", color=(0.18, 0.20, 0.22), metallic=0.74, roughness=0.45)

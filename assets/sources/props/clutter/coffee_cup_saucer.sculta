@@ -1,0 +1,102 @@
+# Vintage Berliner Café-Kaffeetasse auf Untertasse (props/clutter/coffee_cup_saucer.glb)
+# Kaltmiete Basic Asset – Dickwandige Porzellantasse auf Untertasse mit braunem Randstreifen,
+# dunklem Kaffee und kleinem Teelöffel (ca. Ø 14 cm × H 8 cm), Boden exakt bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), Henkel zeigt nach +X.
+
+# Untertasse (leicht gemuldetes Porzellan mit dezentem Standring exakt bei z = 0)
+saucer = revolve([
+    (0.000, 0.0030),
+    (0.031, 0.0030),
+    (0.033, 0.0000),
+    (0.039, 0.0000),
+    (0.048, 0.0035),
+    (0.062, 0.0095),
+    (0.069, 0.0148),
+    (0.070, 0.0170),
+    (0.069, 0.0190),
+    (0.065, 0.0195),
+    (0.056, 0.0168),
+    (0.045, 0.0128),
+    (0.034, 0.0092),
+    (0.030, 0.0085),
+    (0.000, 0.0085),
+], segs=28)
+  | smooth(45)
+  | mat("cafe_saucer_cream", color=(0.92, 0.87, 0.76), roughness=0.22)
+
+# Dünner dunkelbrauner Vintage-Randstreifen auf der Untertasse (geschlossener Hohlring)
+saucer_stripe = revolve([
+    (0.0630, 0.0189),
+    (0.0662, 0.0197),
+    (0.0688, 0.0193),
+    (0.0696, 0.0182),
+    (0.0682, 0.0183),
+    (0.0656, 0.0188),
+    (0.0630, 0.0182),
+    (0.0630, 0.0189),
+], segs=28)
+  | smooth(40)
+  | mat("cafe_saucer_stripe", color=(0.28, 0.16, 0.09), roughness=0.26)
+
+# Dickwandige, hohle Kaffeetasse mittig auf der Untertasse (Boden leicht in Mulde gesetzt)
+_cup = revolve([
+    (0.024, 0.0080),
+    (0.027, 0.012),
+    (0.033, 0.024),
+    (0.038, 0.042),
+    (0.041, 0.062),
+    (0.042, 0.076),
+    (0.0415, 0.0792),
+    (0.0398, 0.0802),
+    (0.0380, 0.0800),
+    (0.0365, 0.0785),
+    (0.0355, 0.066),
+    (0.0325, 0.045),
+    (0.0270, 0.025),
+    (0.0205, 0.016),
+    (0.000, 0.0155),
+], segs=28)
+
+# Geschwungener D-förmiger Henkel Richtung +X (zuerst drehen, dann verschieben)
+_handle = arc_tube(center=(0, 0, 0), rx=0.021, rz=0.021, start=-95, end=95, r=0.0052)
+  | rot(0, 9, 0)
+  | move(0.0372, 0, 0.049)
+
+cup = union([_cup, _handle])
+  | smooth(45)
+  | mat("cafe_cup_cream", color=(0.92, 0.87, 0.76), roughness=0.22)
+
+# Dünner dunkelbrauner Vintage-Randstreifen außen am Tassenrand (geschlossener Hohlring)
+cup_stripe = revolve([
+    (0.0417, 0.0738),
+    (0.0425, 0.0738),
+    (0.0425, 0.0768),
+    (0.0417, 0.0768),
+    (0.0417, 0.0738),
+], segs=28)
+  | smooth(40)
+  | mat("cafe_cup_stripe", color=(0.28, 0.16, 0.09), roughness=0.26)
+
+# Dunkler, glänzender Kaffee knapp unter dem Tassenrand
+coffee = cyl(0.0352, 0.006, segs=24, z0=0.062)
+  | smooth(35)
+  | mat("cafe_coffee_liquid", color=(0.09, 0.04, 0.018), roughness=0.08)
+
+# Kleiner angelaufener Edelstahl-Teelöffel flach auf dem vorderen Untertassenrand
+_spoon_handle = box(0.048, 0.0042, 0.0018, z0=0.0)
+  | bevel(vertical, 0.0010, segs=1)
+  | move(0.012, 0, 0)
+_spoon_tip = box(0.014, 0.0066, 0.0018, z0=0.0)
+  | bevel(vertical, 0.0024, segs=1)
+  | move(0.032, 0, 0)
+_spoon_bowl = box(0.021, 0.0122, 0.0022, z0=-0.0002)
+  | bevel(vertical, 0.0048, segs=2)
+  | bevel(top_rim, 0.0006, segs=1)
+  | move(-0.020, 0, 0)
+
+spoon = union([_spoon_handle, _spoon_tip, _spoon_bowl])
+  | smooth(40)
+  | rot(0, -5.5, 0)
+  | rot(0, 0, -14)
+  | move(-0.001, -0.049, 0.0166)
+  | mat("cafe_spoon_steel", color=(0.68, 0.67, 0.63), metallic=0.84, roughness=0.34)

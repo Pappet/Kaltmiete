@@ -151,6 +151,9 @@ fn child_args(args: &Args, measure: &Measure, scene: &MeasureScene, out: &Path) 
     if args.boxes {
         list.push("--kaesten".into());
     }
+    if args.plain {
+        list.push("--graubox".into());
+    }
     if args.capsules {
         list.push("--kapseln".into());
     }

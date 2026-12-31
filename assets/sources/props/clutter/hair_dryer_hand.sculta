@@ -1,0 +1,167 @@
+# Handföhn 1980er (props/clutter/hair_dryer_hand.glb)
+# Kaltmiete Basic Asset – Klobiger deutscher 80er-Jahre-Handföhn aus leicht
+# vergilbtem Beige-Kunststoff mit dunkelanthrazitfarbener Ondulierdüse,
+# eingelassenem Lufteinlassgitter, zwei Wippschaltern (rot/schwarz) am Griff
+# und kurzer Gummi-Zugentlastung an der Griff-Ferse
+# (ca. 0,08×0,22×0,23 m), Boden exakt bei z = 0.
+# Ausrichtung: Düse zeigt nach -Y (+Z in glTF), symmetrisch um x = 0.
+
+# --- Gemeinsame Achsen und Hilfsfunktionen ---
+_barrel_z = 0.188
+_barrel_y = 0.025
+
+# Gerundetes Rechteck als 12-Punkt-Polygon (CCW in XY) für Griff-Loft
+def _rrect(rx, ry, c, yc) = [
+    (-rx + c, yc - ry),
+    ( rx - c, yc - ry),
+    ( rx,     yc - ry + c),
+    ( rx,     yc + ry - c),
+    ( rx - c, yc + ry),
+    (-rx + c, yc + ry),
+    (-rx,     yc + ry - c),
+    (-rx,     yc - ry + c),
+]
+
+# Oval-/Abflachungsring (16 Punkte, CCW in XY) für den Düsen-Loft
+def _ellipse_ring(rx, rz, n=16) = [
+    (rx * cos(i * 2 * pi / n), rz * sin(i * 2 * pi / n))
+    for i in range(n)
+]
+
+# --- 1. Gehäuse-Zylinder (vergibltes 80er-Beige, horizontal entlang Y) ---
+# Revolve entlang Z von vorn (-0.080) nach hinten (+0.080), dann -90° um X -> +Y
+_barrel_body = revolve([
+    (0.000, -0.080),
+    (0.0290, -0.080),
+    (0.0315, -0.077),
+    (0.0325, -0.068),
+    (0.0348, -0.032),
+    (0.0385,  0.010),
+    (0.0400,  0.046),
+    (0.0392,  0.074),
+    (0.0365,  0.0785),
+    (0.0332,  0.080),
+    (0.0302,  0.080),
+    (0.0290,  0.072),
+    (0.000,   0.072),
+], segs=24)
+  | rot(-90, 0, 0)
+  | move(0, _barrel_y, _barrel_z)
+
+# --- 2. Pistolengriff (leicht nach hinten geneigt, Ferse plan auf z = 0) ---
+_handle_body = loft([
+    (0.000, _rrect(0.0200, 0.0255, 0.008, 0.062)),
+    (0.008, _rrect(0.0215, 0.0268, 0.009, 0.060)),
+    (0.055, _rrect(0.0215, 0.0260, 0.009, 0.051)),
+    (0.105, _rrect(0.0205, 0.0252, 0.009, 0.041)),
+    (0.145, _rrect(0.0220, 0.0262, 0.009, 0.033)),
+    (0.178, _rrect(0.0245, 0.0280, 0.010, 0.028)),
+])
+
+# Korpus und Griff zu einem gemeinsamen Gehäuseteil vereinen
+housing_shell = _barrel_body
+  | add(_handle_body)
+  | smooth(38)
+  | mat("dryer_beige_shell", color=(0.82, 0.75, 0.59), roughness=0.42)
+
+# --- 3. Konzentratordüse (Dunkelanthrazit, nach -Y gerichtet) ---
+# Außenkörper mit sauber übergreifendem Kragen (r=0.0350 > Fass r≈0.0328) bis zur flachen Spitze
+_nozzle_outer = loft([
+    (0.000, _ellipse_ring(0.0352, 0.0352, 24)),
+    (0.014, _ellipse_ring(0.0352, 0.0352, 24)),
+    (0.022, _ellipse_ring(0.0345, 0.0325, 24)),
+    (0.032, _ellipse_ring(0.0348, 0.0225, 24)),
+    (0.048, _ellipse_ring(0.0355, 0.0132, 24)),
+    (0.066, _ellipse_ring(0.0365, 0.0108, 24)),
+])
+  | rot(90, 0, 0)
+  | move(0, -0.046, _barrel_z)
+
+nozzle = _nozzle_outer
+  | smooth(35)
+  | mat("dryer_nozzle_charcoal", color=(0.16, 0.16, 0.17), roughness=0.48)
+
+# Dunkler Düsenkanal-Einsatz an der Stirnseite (-Y) für klare Öffnung
+nozzle_opening = loft([
+    (0.060, _ellipse_ring(0.0295, 0.0068, 20)),
+    (0.0664, _ellipse_ring(0.0305, 0.0064, 20)),
+])
+  | rot(90, 0, 0)
+  | move(0, -0.046, _barrel_z)
+  | smooth(35)
+  | mat("dryer_nozzle_inner", color=(0.05, 0.05, 0.06), roughness=0.82)
+
+# --- 4. Hinteres Lufteinlassgitter (eingelassen bei +Y) ---
+# Dunkler Innenboden in der hinteren Mulde
+rear_intake_core = cyl(0.0294, 0.0035, segs=20, z0=0)
+  | rot(-90, 0, 0)
+  | move(0, _barrel_y + 0.0715, _barrel_z)
+  | smooth(35)
+  | mat("dryer_intake_cavity", color=(0.06, 0.06, 0.07), roughness=0.78)
+
+# Äußerer dunkler Gitterring + 5 horizontale Lamellen + 1 Mittelsteg
+_grille_ring = pipe(0.0296, 0.0262, 0.0060, segs=20)
+  | rot(-90, 0, 0)
+  | move(0, _barrel_y + 0.0735, _barrel_z)
+
+_slat_specs = [
+    (0.000, 0.055),
+    (0.009, 0.052),
+    (-0.009, 0.052),
+    (0.018, 0.042),
+    (-0.018, 0.042),
+]
+_grille_slats = [
+    box(sw, 0.0048, 0.0032, at=(0, _barrel_y + 0.0762, _barrel_z + sz))
+    for (sz, sw) in _slat_specs
+]
+_grille_spine = box(0.0036, 0.0054, 0.056, at=(0, _barrel_y + 0.0764, _barrel_z))
+
+rear_grille = _grille_ring
+  | add(_grille_slats)
+  | add(_grille_spine)
+  | mat("dryer_grille_charcoal", color=(0.17, 0.17, 0.18), roughness=0.50)
+
+# --- 5. Schalterblende & zwei klobige Wippschalter an der Griff-Vorderseite (-Y) ---
+# Griff-Vorderseite kippt nach oben leicht nach -Y -> positives rx (~11°)
+_sw_rx = 11.3
+
+switch_bezel = box(0.021, 0.005, 0.048)
+  | bevel("all", 0.001, segs=1)
+  | rot(_sw_rx, 0, 0)
+  | move(0, 0.0135, 0.107)
+  | mat("dryer_switch_bezel", color=(0.14, 0.14, 0.15), roughness=0.52)
+
+# Oberer Wippschalter (rot, Wärmestufe)
+switch_red = box(0.0145, 0.0095, 0.0170)
+  | bevel("all", 0.0012, segs=1)
+  | rot(_sw_rx + 8, 0, 0)
+  | move(0, 0.0095, 0.118)
+  | mat("dryer_switch_red", color=(0.72, 0.17, 0.13), roughness=0.38)
+
+# Unterer Wippschalter (schwarz, Gebläsestufe)
+switch_black = box(0.0145, 0.0095, 0.0170)
+  | bevel("all", 0.0012, segs=1)
+  | rot(_sw_rx - 8, 0, 0)
+  | move(0, 0.0135, 0.096)
+  | mat("dryer_switch_black", color=(0.11, 0.11, 0.12), roughness=0.40)
+
+# --- 6. Kurze Gummi-Zugentlastung an der hinteren Griff-Ferse (über z = 0) ---
+_boot_core = revolve([
+    (0.000, 0.000),
+    (0.0082, 0.000),
+    (0.0080, 0.006),
+    (0.0064, 0.008),
+    (0.0074, 0.011),
+    (0.0056, 0.013),
+    (0.0065, 0.016),
+    (0.0046, 0.024),
+    (0.0038, 0.027),
+    (0.000,  0.027),
+], segs=12)
+
+cord_boot = _boot_core
+  | rot(-90, 0, 0)
+  | move(0, 0.083, 0.0125)
+  | smooth(35)
+  | mat("dryer_cord_rubber", color=(0.12, 0.12, 0.13), roughness=0.78)

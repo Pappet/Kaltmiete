@@ -1,0 +1,150 @@
+# Friseur-Drehsäule / Barber Pole (props/shop/barber_pole.glb)
+# Kaltmiete Basic Asset – Verwitterter Kiez-Friseur-Barber-Pole im Stil der 1980er/90er:
+# dunkle gealterte Stahl-Wandplatte mit vier Bolzen, geschwungene Haltearme,
+# angelaufene Chrom-Kappen mit Kugelfinials, leicht trübes Außenglas (alpha=0.28)
+# sowie cremefarbener Innenzylinder mit verblassten roten und blauen Spiralstreifen.
+# Maße: B 0,22 m × T 0,28 m × H 0,72 m.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Wandplatte (-Z in glTF),
+# unteres Finial sitzt exakt bei z = 0, symmetrisch um x = 0.
+
+# Zentrum der vertikalen Säule (Kappen-Außenradius 0,110 -> Front bei y = -0,140)
+yc = -0.030
+
+# Untere und obere gedrehte Chrom-Abschlusskappen (max. Durchmesser 0,22 m)
+_bottom_cap = revolve([
+    (0.000, 0.044),
+    (0.022, 0.044),
+    (0.026, 0.052),
+    (0.048, 0.062),
+    (0.078, 0.078),
+    (0.100, 0.098),
+    (0.110, 0.116),
+    (0.110, 0.132),
+    (0.098, 0.140),
+    (0.098, 0.150),
+    (0.000, 0.150),
+], segs=24) | move(0, yc, 0)
+
+_top_cap = revolve([
+    (0.000, 0.570),
+    (0.098, 0.570),
+    (0.098, 0.580),
+    (0.110, 0.588),
+    (0.110, 0.604),
+    (0.100, 0.622),
+    (0.078, 0.642),
+    (0.048, 0.658),
+    (0.026, 0.668),
+    (0.022, 0.676),
+    (0.000, 0.676),
+], segs=24) | move(0, yc, 0)
+
+# Kleine Kugelfinials oben (z_max = 0,720) und unten (z_min = 0,000)
+_bottom_finial = sphere(0.022, segs=18, rings=12, at=(0, yc, 0.022))
+_top_finial = sphere(0.022, segs=18, rings=12, at=(0, yc, 0.698))
+
+chrome_caps = union([
+    _bottom_cap,
+    _top_cap,
+    _bottom_finial,
+    _top_finial,
+]) | mat("tarnished_chrome", color=(0.66, 0.68, 0.69), metallic=0.86, roughness=0.34)
+
+# Flache rechteckige Wandplatte an +Y (Rückseite exakt bei y = +0,140)
+_wall_plate = box(0.136, 0.014, 0.480, at=(0, 0.133, 0.360))
+  | bevel(all, 0.003, segs=1)
+
+# Vier dezente Bolzenköpfe auf der Vorderseite der Wandplatte
+_bolts = [
+    cyl(0.007, 0.010, segs=6, axis=y, at=(sx * 0.048, 0.123, 0.148))
+    for sx in [-1, 1]
+] + [
+    cyl(0.007, 0.010, segs=6, axis=y, at=(sx * 0.048, 0.123, 0.572))
+    for sx in [-1, 1]
+]
+
+# Geschwungene gealterte Stahl-Haltearme oben und unten + Wandflansche
+_flange_bot = box(0.072, 0.016, 0.056, at=(0, 0.122, 0.148))
+  | bevel(all, 0.003, segs=1)
+_flange_top = box(0.072, 0.016, 0.056, at=(0, 0.122, 0.572))
+  | bevel(all, 0.003, segs=1)
+
+# Sanft geschwungene Doppelstreben von der Wandplatte bis zum Kappenkragen
+_arm_bot_path = bezier([
+    (0.0, 0.124, 0.148),
+    (0.0, 0.100, 0.120),
+    (0.0, 0.074, 0.106),
+    (0.0, 0.048, 0.122),
+], segs=14)
+_arm_top_path = bezier([
+    (0.0, 0.124, 0.572),
+    (0.0, 0.100, 0.600),
+    (0.0, 0.074, 0.614),
+    (0.0, 0.048, 0.598),
+], segs=14)
+
+_arm_bot = tube(_arm_bot_path, r=0.013, segs=12)
+_arm_top = tube(_arm_top_path, r=0.013, segs=12)
+
+# Kurze seitliche Stabilisierungsbügel an der Kappen-Rückseite
+_collar_bot = box(0.056, 0.022, 0.028, at=(0, 0.068, 0.124))
+  | bevel(all, 0.003, segs=1)
+_collar_top = box(0.056, 0.022, 0.028, at=(0, 0.068, 0.596))
+  | bevel(all, 0.003, segs=1)
+
+wall_hardware = union([
+    _wall_plate,
+    _flange_bot,
+    _flange_top,
+    _arm_bot,
+    _arm_top,
+    _collar_bot,
+    _collar_top,
+] + _bolts) | mat("aged_steel", color=(0.20, 0.21, 0.23), metallic=0.74, roughness=0.52)
+
+# Cremefarbener Innenzylinder (leicht angegilbt)
+inner_drum = cyl(0.068, 0.440, segs=24, at=(0, yc, 0.360))
+  | mat("aged_cream", color=(0.82, 0.77, 0.66), roughness=0.68)
+
+# Diagonale Spiralbänder als dünne, wasserdicht aufgedickte Zylindermantel-Streifen
+# (sauber in den Bereich der Kappen [0,142 .. 0,578] geklemmt, kein Durchdringen)
+def _max(a, b) = 0.5 * (a + b + abs(a - b))
+def _min(a, b) = 0.5 * (a + b - abs(a - b))
+def _clamp(v, lo, hi) = _min(_max(v, lo), hi)
+
+_z_lo = 0.142
+_z_hi = 0.578
+_band_h = 0.068
+_r_band = 0.0705
+_steps = 40
+_turns = 1.5
+_span_z = (_z_hi - _z_lo) + _band_h
+
+def _spiral_band(phase=0.0) = sheet([
+    [
+        (
+            _r_band * cos(phase + 2 * pi * _turns * (0.02 + 0.96 * i / _steps)),
+            yc + _r_band * sin(phase + 2 * pi * _turns * (0.02 + 0.96 * i / _steps)),
+            _clamp(_z_lo - _band_h + _span_z * (0.02 + 0.96 * i / _steps), _z_lo, _z_hi)
+        )
+        for i in range(_steps + 1)
+    ],
+    [
+        (
+            _r_band * cos(phase + 2 * pi * _turns * (0.02 + 0.96 * i / _steps)),
+            yc + _r_band * sin(phase + 2 * pi * _turns * (0.02 + 0.96 * i / _steps)),
+            _clamp(_z_lo + _span_z * (0.02 + 0.96 * i / _steps), _z_lo, _z_hi)
+        )
+        for i in range(_steps + 1)
+    ]
+], t=0.004, closed=false)
+
+red_stripe = _spiral_band(0.0)
+  | mat("faded_crimson", color=(0.56, 0.19, 0.18), roughness=0.62)
+
+blue_stripe = _spiral_band(pi)
+  | mat("faded_slate_blue", color=(0.21, 0.30, 0.42), roughness=0.62)
+
+# Äußere leicht trübe Glashülse als Hohlzylinder (keine störenden Deckelflächen)
+glass_sleeve = pipe(0.090, 0.084, 0.440, segs=24, at=(0, yc, 0.360))
+  | mat("cloudy_glass", color=(0.82, 0.85, 0.83), alpha=0.28, roughness=0.22, metallic=0.04)

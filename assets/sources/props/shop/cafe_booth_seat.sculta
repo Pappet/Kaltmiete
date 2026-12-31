@@ -1,0 +1,146 @@
+# Café-Sitzbank / Kunstleder-Booth (props/shop/cafe_booth_seat.glb)
+# Kaltmiete Basic Asset – Abgewohnte 1980er/90er Berliner Café-Sitzbank mit gerippter Kunstleder-Polsterung.
+# Maße: Breite 1.25 m, Tiefe 0.62 m, Höhe 0.92 m (Sitzhöhe ~0.46 m), Boden exakt bei z = 0.
+# Ausrichtung: -Y ist offene Sitzseite (+Z in glTF), +Y ist flache Rückseite (-Z in glTF).
+# Symmetrisch um x = 0.
+
+w = 1.25
+d = 0.62
+h = 0.92
+
+cheek_t = 0.032
+inner_w = w - 2 * cheek_t        # 1.186 m
+cheek_x0 = inner_w / 2           # 0.593 m
+
+# 1. Zurückgesetzte dunkle Sockelleiste / Trittschutz bei z = 0
+kickplate = box(1.150, 0.515, 0.088, z0=0)
+  | move(0, 0.038, 0)
+  | bevel(vertical, 0.006, segs=1)
+  | mat("booth_kickplate", color=(0.11, 0.10, 0.10), roughness=0.72)
+
+# 2. Kastenförmiger dunkler Holzsockel mit dezenter Frontvertiefung
+_ped_raw = box(inner_w + 0.012, 0.562, 0.290, z0=0.078)
+  | move(0, 0.022, 0)
+  | bevel(vertical, 0.006, segs=1)
+
+# Flache Ziervertiefung an der Vorderseite (-Y) für klassische 80er-Café-Optik
+_ped_recess = box(inner_w - 0.140, 0.036, 0.148, at=(0, -0.268, 0.215))
+
+pedestal = (_ped_raw | cut(_ped_recess))
+  | mat("booth_smoked_oak", color=(0.27, 0.175, 0.11), roughness=0.66)
+
+# 3. Vertikale seitliche Holzwangen (bündig auf z = 0, leicht breiter als die Sockelleiste)
+_cheek_profile = [
+    (-0.285, 0.000),
+    ( 0.310, 0.000),
+    ( 0.310, 0.896),
+    ( 0.176, 0.896),
+    ( 0.156, 0.872),
+    ( 0.118, 0.560),
+    ( 0.082, 0.520),
+    (-0.262, 0.490),
+    (-0.285, 0.464),
+]
+
+_cheek_r = extrude2d(_cheek_profile, 0, cheek_t)
+  | rot(90, 0, 0)
+  | rot(0, 0, 90)
+  | move(cheek_x0, 0, 0)
+
+_cheek_l = _cheek_r | mirror(x)
+
+# Rückwand-Platte aus dunklem Holz (flache Rückseite exakt bei y = +0.310)
+_back_panel = box(inner_w + 0.014, 0.026, 0.818, z0=0.080)
+  | move(0, 0.297, 0)
+
+# Obere Abschlussleiste / Zierkappe über die gesamte Breite (Oberkante exakt bei z = 0.920)
+_top_cap = box(w, 0.136, 0.030, z0=0.890)
+  | move(0, 0.242, 0)
+  | bevel(vertical, 0.007, segs=1)
+  | bevel(top_rim, 0.006, segs=2)
+
+# Untere Schürzenleiste direkt unter dem Sitzpolster
+_front_rail = box(inner_w + 0.012, 0.030, 0.032, z0=0.338)
+  | move(0, -0.268, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+wood_frame = union([_cheek_r, _cheek_l, _back_panel, _top_cap, _front_rail])
+  | mat("booth_frame_wood", color=(0.29, 0.19, 0.12), roughness=0.64)
+
+# Umlaufender dunkler Kassetten-Zierrahmen an der Sockelfront
+_ped_trim_top = box(inner_w - 0.106, 0.016, 0.018, at=(0, -0.258, 0.294))
+  | bevel(all, 0.003, segs=1)
+_ped_trim_bot = box(inner_w - 0.106, 0.016, 0.018, at=(0, -0.258, 0.136))
+  | bevel(all, 0.003, segs=1)
+_ped_trim_l = box(0.018, 0.016, 0.174, at=(-0.531, -0.258, 0.215))
+  | bevel(all, 0.003, segs=1)
+_ped_trim_r = box(0.018, 0.016, 0.174, at=( 0.531, -0.258, 0.215))
+  | bevel(all, 0.003, segs=1)
+
+wood_trim = union([_ped_trim_top, _ped_trim_bot, _ped_trim_l, _ped_trim_r])
+  | mat("booth_trim_wood", color=(0.18, 0.115, 0.072), roughness=0.70)
+
+# 4. Weiches, abgerundetes Sitzpolster (z ~ 0.36..0.46 m) in 3 dezent gerippten Segmenten
+# Das mittlere Segment ist minimal tiefer (0.006 m) für eine leicht durchgesessene Optik.
+_seat_base = box(inner_w - 0.004, 0.515, 0.044, z0=0.358)
+  | move(0, -0.025, 0)
+  | bevel(vertical, 0.008, segs=1)
+
+# Drei Sitz-Segmente (quer über X) mit weichen Fasen und vorderer Wasserfallkante (-Y exakt bei -0.310)
+def _seat_rib(cx, top_h=0.080, sag_y=0.0) = (
+    box(0.388, 0.535, top_h, z0=0.0)
+    | bevel(vertical, 0.014, segs=2)
+    | bevel(top_rim, 0.015, segs=2)
+    | bevel(bottom_rim, 0.010, segs=1)
+    | move(cx, -0.042 + sag_y, 0.382)
+)
+
+_seat_l = _seat_rib(-0.394, 0.080, 0.000)
+_seat_m = _seat_rib( 0.000, 0.074, 0.002)
+_seat_r = _seat_rib( 0.394, 0.080, 0.000)
+
+# 5. Leicht nach hinten geneigtes Rückenpolster mit vertikalen Rippen (rot(-8, 0, 0) vor move!)
+def _back_rib(cx, depth=0.094, offset_y=0.0) = (
+    box(0.193, depth, 0.456, at=(0, 0, 0))
+    | bevel(vertical, 0.016, segs=2)
+    | bevel(top_rim, 0.014, segs=2)
+    | bevel(bottom_rim, 0.014, segs=2)
+    | rot(-8, 0, 0)
+    | move(cx, 0.196 + offset_y, 0.670)
+)
+
+# 6 vertikale Rippen; die mittleren zwei sind dezent weiter eingedrückt (abgewohnter Look)
+_back_ribs = [
+    _back_rib(-0.490, 0.094, 0.000),
+    _back_rib(-0.294, 0.094, 0.002),
+    _back_rib(-0.098, 0.090, 0.006),
+    _back_rib( 0.098, 0.090, 0.006),
+    _back_rib( 0.294, 0.094, 0.002),
+    _back_rib( 0.490, 0.094, 0.000),
+]
+
+cushions = union([_seat_base, _seat_l, _seat_m, _seat_r] + _back_ribs)
+  | smooth(42)
+  | mat("booth_vinyl_burgundy", color=(0.48, 0.18, 0.15), roughness=0.45)
+
+# 6. Dunklere Keder-/Nahtleisten in den Übergängen und Polsterrillen
+_front_welt = cyl(0.006, inner_w - 0.020, segs=10, axis=x, at=(0, -0.292, 0.379))
+_crease_welt = cyl(0.011, inner_w - 0.016, segs=10, axis=x, at=(0, 0.145, 0.452))
+
+# Dezente Nahtstreifen in den beiden Rillen der Sitzfläche
+_seat_seams = [
+    box(0.008, 0.480, 0.018, at=(-0.197 + i * 0.394, -0.042, 0.442))
+    for i in range(2)
+]
+
+# Vertikale Ziernähte/Keder in den Rückenlehnen-Rillen
+_back_seams = [
+    box(0.008, 0.022, 0.410, at=(0, 0, 0))
+    | rot(-8, 0, 0)
+    | move(-0.392 + i * 0.196, 0.172, 0.668)
+    for i in range(5)
+]
+
+piping = union([_front_welt, _crease_welt] + _seat_seams + _back_seams)
+  | smooth(35)
+  | mat("booth_vinyl_piping", color=(0.25, 0.095, 0.082), roughness=0.56)

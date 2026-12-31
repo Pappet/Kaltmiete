@@ -1,0 +1,170 @@
+# Münz-Wäschetrockner (props/sanitary/coin_dryer.glb)
+# Kaltmiete Basic Asset – Gewerbe-Wäschetrockner für Waschsalon (68×72×102 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Trommeltür/Bedienfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.68
+d = 0.72
+h = 1.02
+
+# Geometrie-Konstanten
+foot_h = 0.025
+body_top = 0.86
+drum_z = 0.54
+drum_r = 0.220
+panel_angle = 18
+cos_a = cos(panel_angle * pi / 180)
+sin_a = sin(panel_angle * pi / 180)
+tan_a = sin_a / cos_a
+
+# Mittelpunkt der schrägen Bedienblende (z = 0.94)
+fascia_z = 0.94
+fascia_y = -d/2 + 0.002 + (fascia_z - body_top) * tan_a
+
+# Hilfsfunktion: Teil auf der um 18° zurückgeneigten Bedienblende platzieren
+def on_fascia(part, x, z_off=0, out=0) = part | rot(-panel_angle, 0, 0) | move(x, fascia_y + z_off * sin_a - out * cos_a, fascia_z + z_off * cos_a + out * sin_a)
+
+# Vier kurze dunkle Nivellierfüße bei z = 0
+_foot = cyl(0.026, foot_h + 0.004, segs=14, z0=0)
+feet = [
+    _foot | move(-w/2 + 0.065, -d/2 + 0.065, 0),
+    _foot | move( w/2 - 0.065, -d/2 + 0.065, 0),
+    _foot | move(-w/2 + 0.065,  d/2 - 0.065, 0),
+    _foot | move( w/2 - 0.065,  d/2 - 0.065, 0),
+] | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.75)
+
+# Hauptgehäuse (cremeweißes Gewerbe-Emaille) mit Trommel-Ausschnitt
+_body_box = box(w, d, body_top - foot_h, z0=foot_h)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(bottom_rim, 0.006, segs=1)
+_drum_cut = cyl(drum_r, 0.36, segs=36, axis=y, at=(0, -d/2 + 0.14, drum_z))
+
+# Oberes Bediengehäuse mit abgeschrägter Front (18° zurückgeneigt)
+_console_raw = box(w, d, h - body_top + 0.008, z0=body_top - 0.008)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+_slope_cut = box(w + 0.08, 0.30, 0.42)
+  | rot(-panel_angle, 0, 0)
+  | move(0, -d/2 + 0.002 - 0.15 * cos_a, body_top + 0.15 * sin_a)
+_console = _console_raw | cut(_slope_cut)
+
+body = (_body_box | cut(_drum_cut))
+  | mat("housing_cream", color=(0.89, 0.88, 0.84), roughness=0.38)
+
+console = _console
+  | mat("housing_cream", color=(0.89, 0.88, 0.84), roughness=0.38)
+
+# Gebürstete Edelstahl-Bedienblende auf der Schräge
+fascia_plate = on_fascia(
+    box(0.635, 0.014, 0.132) | bevel(all, 0.004, segs=1),
+    0, 0, 0.003
+  ) | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Flusensieb-Serviceklappe unten vorn
+_lint_panel = box(0.60, 0.014, 0.135, at=(0, -d/2 - 0.002, 0.178))
+  | bevel(all, 0.004, segs=1)
+lint_panel = _lint_panel
+  | mat("housing_cream", color=(0.89, 0.88, 0.84), roughness=0.38)
+
+# Griffmulde an der Flusensieb-Klappe + Lüftungsschlitze im Sockelbereich
+_lint_pull = box(0.11, 0.014, 0.020, at=(0, -d/2 - 0.007, 0.220))
+  | bevel(all, 0.003, segs=1)
+_vents = [
+    box(0.46, 0.012, 0.010, at=(0, -d/2 - 0.002, 0.048 + i * 0.019))
+    for i in range(3)
+]
+_handle_bar = box(0.022, 0.020, 0.145, at=(0.244, -d/2 - 0.036, drum_z))
+  | bevel(all, 0.004, segs=1)
+_handle_st_top = box(0.018, 0.030, 0.018, at=(0.244, -d/2 - 0.018, drum_z + 0.052))
+_handle_st_bot = box(0.018, 0.030, 0.018, at=(0.244, -d/2 - 0.018, drum_z - 0.052))
+_hinge_top = cyl(0.013, 0.052, segs=12, at=(-0.264, -d/2 - 0.014, drum_z + 0.075))
+_hinge_bot = cyl(0.013, 0.052, segs=12, at=(-0.264, -d/2 - 0.014, drum_z - 0.075))
+_display_bezel = on_fascia(
+    box(0.165, 0.018, 0.068) | bevel(all, 0.004, segs=1),
+    -0.190, 0.004, 0.008
+  )
+_coin_bezel = on_fascia(
+    box(0.150, 0.026, 0.112) | bevel(all, 0.005, segs=1),
+    0.220, 0.0, 0.012
+  )
+_coin_return = on_fascia(
+    box(0.042, 0.018, 0.034) | bevel(all, 0.003, segs=1),
+    0.192, -0.026, 0.022
+  )
+
+anthracite_trim = [
+    _lint_pull,
+    _handle_bar, _handle_st_top, _handle_st_bot,
+    _hinge_top, _hinge_bot,
+    _display_bezel, _coin_bezel, _coin_return,
+] + _vents | mat("anthracite", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Hohler Trommel-Innenraum (Edelstahl-Zylinder + Rückwand + 3 Mitnehmerrippen)
+_drum_outer = cyl(0.219, 0.30, segs=36, axis=y, at=(0, -d/2 + 0.175, drum_z))
+_drum_inner_cut = cyl(0.205, 0.36, segs=36, axis=y, at=(0, -d/2 + 0.16, drum_z))
+_drum_shell = _drum_outer | cut(_drum_inner_cut)
+_drum_back = cyl(0.218, 0.024, segs=36, axis=y, at=(0, -d/2 + 0.31, drum_z))
+_baffle_base = box(0.028, 0.255, 0.044) | bevel(all, 0.005, segs=1)
+_baffles = [
+    _baffle_base | move(0, 0, -0.186) | rot(0, i * 120 + 25, 0) | move(0, -d/2 + 0.18, drum_z)
+    for i in range(3)
+]
+drum_interior = union([_drum_shell, _drum_back] + _baffles)
+  | smooth(35)
+  | mat("drum_steel", color=(0.50, 0.53, 0.57), metallic=0.88, roughness=0.34)
+
+# Äußerer Chrom-Türrahmen (gedrehtes Profil für saubere Kanten)
+_bezel_profile = [
+    (0.202, -0.018),
+    (0.262, -0.018),
+    (0.262,  0.008),
+    (0.248,  0.022),
+    (0.214,  0.022),
+    (0.202,  0.010),
+]
+_door_bezel = revolve(_bezel_profile, segs=36)
+  | rot(90, 0, 0)
+  | move(0, -d/2 + 0.008, drum_z)
+
+# Chrom-Zierringe für Tasten, Münzeinwurf und Schloss
+_btn_xs = [-0.040, 0.022, 0.088]
+_btn_collars = [
+    on_fascia(cyl(0.023, 0.012, segs=20, axis=y), x, -0.002, 0.010)
+    for x in _btn_xs
+]
+_coin_slot_frame = on_fascia(
+    box(0.032, 0.010, 0.046) | bevel(all, 0.002, segs=1),
+    0.192, 0.022, 0.025
+  )
+_coin_lock = on_fascia(cyl(0.011, 0.010, segs=16, axis=y), 0.258, 0.018, 0.024)
+
+chrome_parts = [_door_bezel, _coin_slot_frame, _coin_lock] + _btn_collars
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Leicht zurückgesetztes, transparentes Türglas
+door_glass = cyl(0.206, 0.010, segs=32, axis=y, at=(0, -d/2 - 0.001, drum_z))
+  | smooth(35)
+  | mat("door_glass", color=(0.24, 0.30, 0.34), alpha=0.34, roughness=0.08, metallic=0.10)
+
+# Dunkles Digitaldisplay-Glas und schmaler Münzschlitz
+_display_glass = on_fascia(
+    box(0.142, 0.010, 0.048) | bevel(all, 0.002, segs=1),
+    -0.190, 0.004, 0.015
+  )
+_coin_slit = on_fascia(box(0.007, 0.008, 0.028), 0.192, 0.022, 0.029)
+display_dark = [_display_glass, _coin_slit]
+  | mat("panel_dark", color=(0.12, 0.14, 0.16), roughness=0.25)
+
+# Dezente bernsteinfarbene LED-Anzeige im Display
+timer_led = on_fascia(box(0.084, 0.008, 0.016), -0.190, 0.004, 0.018)
+  | mat("led_amber", color=(0.95, 0.68, 0.22), emissive=(0.95, 0.62, 0.15), emissive_strength=1.5, roughness=0.20)
+
+# Zwei Temperatur-Drucktasten (dunkel) + Starttaste (gedämpftes Grün)
+temp_buttons = [
+    on_fascia(cyl(0.017, 0.016, segs=20, axis=y), -0.040, -0.002, 0.014),
+    on_fascia(cyl(0.017, 0.016, segs=20, axis=y),  0.022, -0.002, 0.014),
+] | smooth(35) | mat("button_dark", color=(0.22, 0.24, 0.27), roughness=0.48)
+
+start_button = on_fascia(cyl(0.017, 0.018, segs=20, axis=y), 0.088, -0.002, 0.015)
+  | smooth(35)
+  | mat("button_start", color=(0.22, 0.56, 0.36), roughness=0.42)

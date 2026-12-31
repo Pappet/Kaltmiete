@@ -72,4 +72,6 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0066 | Aus dem ersten Spieltest: Kisten, Kasse, Rückblick | vorgeschlagen, zwei Punkte festgelegt, zehn vorläufig |
 | 0067 | Freizeit der Untätigen, Getränke von Hand, Waschraum, Sofa | vorgeschlagen, zehn Punkte vorläufig |
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
+| 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
 | 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, sechzehn Punkte vorläufig |
+| 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
