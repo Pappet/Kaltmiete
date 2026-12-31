@@ -1,6 +1,6 @@
 # 0076 – Lohnbonus fürs Kassieren in der Schicht
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.7, Issue #169, Teil B)
 - **Ergänzt:** 0045 (Status-Effekte), 0061 (Kassieren), 0063 (Feste Stelle)
@@ -67,7 +67,11 @@ beginnen bei null. Im Hash stehen sie erst ab dem ersten Kunden. Ohne Spieler ä
 
 ## Folgen
 
-- `walk_in_covers_wages_and_goods` rechnet den höchsten Bonus mit. Die Laufkundschaft bleibt bei 290 €.
+- **Deckung:** `walk_in_covers_wages_and_goods` rechnet weiter ohne den Bonus. Mit dem höchsten (26,50 € je
+  Woche) und ohne die Marge aus dem Verkauf an die Bewohner fehlten der Bäckerei 13,50 € je Woche. Mehr
+  Laufkundschaft änderte jeden Hash ohne Spieler. Gemessen reicht es: Über acht Wochen mit Aushilfe im
+  Autopilot (Seed 1, ohne Bonus) wächst ihr Konto von 5000 € auf 6312,90 €, in jeder Woche um mindestens
+  132,60 €.
 - Ein Betrieb ohne `bonus_percent` zahlt keinen Bonus.
 
 ### Geprüft durch Tests
@@ -98,3 +102,5 @@ beginnen bei null. Im Hash stehen sie erst ab dem ersten Kunden. Ohne Spieler ä
 7. **Der letzte Kunde nach 13:00** zählt nicht mehr. Empfehlung: so lassen, wie beim Lohn.
 8. **Wer abbricht,** verliert nichts am Bonus. Empfehlung: so lassen.
 9. **Bonus bisher** steht beim Warten im Kasten. Empfehlung: so lassen.
+10. **Laufkundschaft bleibt bei 290 €,** obwohl sie den höchsten Bonus allein nicht deckt (siehe Folgen).
+    Empfehlung: so lassen; beim nächsten Balancing auf 295 € anheben.

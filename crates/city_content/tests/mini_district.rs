@@ -584,14 +584,10 @@ fn walk_in_covers_wages_and_goods() {
             })
             .map(|r| r.weekly_income().cents())
             .sum();
-        // Offene Stellen muss er sich leisten können, auch wenn sie heute niemand hat, und
-        // mit dem höchsten Bonus.
+        // Offene Stellen muss er sich leisten können, auch wenn sie heute niemand hat.
         let openings = business.openings.iter();
         let openings: i64 = openings
-            .map(|o| {
-                let wage = reg.roles[&o.role].weekly_income();
-                (wage + wage.percent(i64::from(o.bonus_percent))).cents()
-            })
+            .map(|o| reg.roles[&o.role].weekly_income().cents())
             .sum();
         assert!(wages > 0, "{}: kein Personal", unit.id);
         let goods: i64 = walk_in

@@ -166,7 +166,7 @@ enum Style {
     Autopilot,
 }
 
-/// Lohn am Montag nach der Schicht vom Dienstag, und wie viele er darin bediente.
+/// Lohn am Montag, und wie viele er in der Schicht am Dienstag bediente.
 fn bakery_shift(seed: u64, style: Style) -> (Money, u32) {
     let path = root().join("scenarios/start/schichtbeginn.ron");
     let mut scenario = ScenarioDef::load(path).unwrap();
@@ -258,10 +258,11 @@ fn schicht_aktiv_automatisch_und_im_autopilot() {
                     assert!(served > 0, "Seed {seed}");
                 }
                 assert!(slow.1 < quick.1, "Seed {seed}: getrödelt");
-                assert_eq!([quick.0, slow.0], [Money(5_830); 2], "Seed {seed}");
-                assert_eq!(auto.0, Money(5_300), "Seed {seed}");
-                // Dienstag bis Freitag, ohne Bonus.
+                // Dienstag bis Freitag: Von Hand bleibt er im Laden, kassiert aber nur am
+                // Dienstag. Den Bonus gibt es nur für diese Schicht.
                 let four = Money(4 * 5_300);
+                assert_eq!([quick.0, slow.0], [four + Money(530); 2], "Seed {seed}");
+                assert_eq!(auto.0, four, "Seed {seed}");
                 assert!(
                     pilot.0 <= four && pilot.0 >= four.percent(95),
                     "{}",
