@@ -50,7 +50,7 @@ standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an
   für Personal. Hinein kommt er mit `K`.
   Nachtrag #189: Aus Personalräumen lässt inzwischen die Regel selbst hinaus, für
   alle (Notiz 0028, Punkt 11). An der Tabelle ändert das nichts.
-- In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
+- In `mini` sperren so höchstens **22 von 61 Türen, alle nur hinein**. Die Tabelle
   aller Türen zu sechs Zeiten ist ein Snapshot des Tests `zugang_spieler`
   (`crates/city_sim/tests/snapshots/`).
 

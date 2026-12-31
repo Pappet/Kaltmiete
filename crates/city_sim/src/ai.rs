@@ -82,6 +82,7 @@ use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
+use crate::pastime;
 use crate::player::job::{self, staff_role};
 use crate::population::HouseholdMember;
 use crate::queues::{
@@ -100,8 +101,8 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, NeedDef,
-    PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
+    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, ExecutionMode,
+    NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
     TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -516,6 +517,9 @@ pub struct Decision {
     pub considered: usize,
     /// Index des gewählten Kandidaten in `candidates`.
     pub chosen: Option<usize>,
+    /// Task, den die Simulation ohne Bewertung beim Namen begonnen hat: `shop.leave`
+    /// (Issue #51) oder ein Gang in der Freizeit (`pastime.*`, Issue #246).
+    pub forced: Option<String>,
     /// Zufallswurf in `[0, 1)` der gewichteten Auswahl.
     pub roll: Option<f64>,
     /// Regeln der Auswahl bei dieser Wahl, damit das Protokoll seinen
@@ -1828,6 +1832,16 @@ fn score_agent(
                 if crate::player::gig::concerns(interaction) {
                     continue;
                 }
+                // Nur für den Spieler von Hand, oder ohne Anlass: Beides steht ohne Weg,
+                // Slot und Vertrag fest. Verzehr wirbt erst mit seiner Ware.
+                let (tags, urgency) = (&interaction.tags, household::base_urgency(world));
+                if !interaction.modes.contains(&ExecutionMode::Npc)
+                    || (!goods::has_goods_effects(interaction)
+                        && !view.is_duty(tags)
+                        && lacks_occasion(view, curves, tags, &interaction.advertises, urgency))
+                {
+                    continue;
+                }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
                 let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
@@ -2268,7 +2282,8 @@ fn score_defined_task(
     }
     let household_urgency = household_precheck(view, world, def)?;
     let is_duty = view.is_duty(&def.allowed_in);
-    if !is_duty && lacks_occasion(view, curves, def, household_urgency) {
+    let (tags, advertises) = (&def.allowed_in, &def.advertises);
+    if !is_duty && lacks_occasion(view, curves, tags, advertises, household_urgency) {
         return None;
     }
     let mut bindings = BTreeMap::new();
@@ -3048,19 +3063,20 @@ fn has_occasion(
     primary.any(|(t, _)| t.urgency >= rules.min_occasion_urgency)
 }
 
-/// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe ohne
-/// Pflicht ablehnt? Dringlichkeit und Werbung hängen nicht vom Weg ab. Nur eine
+/// Steht schon vor der Schätzung fest, dass [`has_occasion`] eine Aufgabe oder Interaktion
+/// ohne Pflicht mit diesen Tags und dieser Werbung ablehnt? Dringlichkeit und Werbung hängen nicht vom Weg ab. Nur eine
 /// Abkürzung: Kann ein Planbonus gelten, entscheidet erst die Bewertung.
 fn lacks_occasion(
     view: &AgentView,
     curves: &NeedCurves,
-    def: &city_content::TaskDef,
+    tags: &[String],
+    advertises: &BTreeMap<String, i32>,
     household_urgency: f32,
 ) -> bool {
-    if (def.allowed_in.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
+    if (tags.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
         return false;
     }
-    let terms = def.advertises.iter().filter_map(|(need, &advertised)| {
+    let terms = advertises.iter().filter_map(|(need, &advertised)| {
         let urgency = match need.as_str() {
             DUTY_PRESSURE => return None,
             HOUSEHOLD_PRESSURE => household_urgency,
@@ -3781,10 +3797,37 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
     // `abort_task` bereits den Auslöser der nächsten.
     let trigger = world.get::<DecisionLog>(entity).map(|log| log.next_trigger);
 
+    // Freizeit (Issue #246, Notiz 0067): Wer nichts Lohnendes findet und auf nichts wartet,
+    // steht nicht herum, wo er zuletzt war.
+    let idler = pastime::Idler {
+        id,
+        entity,
+        access: &access,
+        block: block.map(|(kind, _)| kind),
+        departure,
+    };
+    let at_leisure = chosen.is_none()
+        && forced.is_none()
+        && slot_free_at.is_none()
+        && !pre_shift_recheck
+        && household::assigned_idle_recheck_ticks(world, id, entity, now).is_none()
+        && collector_idle_recheck_ticks(world, entity, now).is_none();
+    let forced = match at_leisure.then(|| pastime::outing(world, idler)).flatten() {
+        Some(outing) => {
+            drop_task(world, id, entity);
+            Some(outing)
+        }
+        None => forced,
+    };
+
+    let forced_task = (logging && chosen.is_none())
+        .then(|| forced.as_ref().map(|f| f.task_id.clone()))
+        .flatten();
+
     // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
     let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
-        // `shop.leave` (Issue #51): ohne Wahl gestartet. Scheitert der Start
+        // `shop.leave` (Issue #51) und Freizeit: ohne Wahl gestartet. Scheitert der Start
         // dennoch, die übliche Untätigkeit statt einer Weckung im Folgetick
         // (sonst entartete der Ereignissprung).
         None if forced.is_some() => {
@@ -3833,6 +3876,11 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             } else {
                 wait
             };
+            // In der Freizeit im Laden nur bis zum Ende des Abschnitts (Notiz 0067).
+            let wait = (at_leisure
+                .then(|| pastime::recheck_ticks(world, idler))
+                .flatten())
+            .map_or(wait, |cap| wait.min(cap));
             // Wird das Objekt, auf das er wartet, früher frei, wacht der Agent
             // dann auf (Notiz 0022).
             let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
@@ -3922,6 +3970,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 candidates: top,
                 considered,
                 chosen,
+                forced: forced_task,
                 roll,
                 pool_rules,
                 outcome,

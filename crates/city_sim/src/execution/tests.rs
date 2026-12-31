@@ -195,8 +195,9 @@ fn locked_door_aborts_and_redecides() {
 fn no_task_runs_longer_than_it_allows() {
     let mut sim = busy_world(31, false);
     let catalog = sim.world().resource::<ObjectCatalog>().clone();
-    let allowed = |interaction: &str, route_ticks: u64| {
-        let max = catalog.interactions[interaction].duration.max_ticks();
+    // Ein Gang in der Freizeit (Issue #246) hat nur den Weg.
+    let allowed = |interaction: Option<&str>, route_ticks: u64| {
+        let max = interaction.map_or(0, |i| catalog.interactions[i].duration.max_ticks());
         (route_ticks + max).max(SimTime::TICKS_PER_HOUR)
     };
     let mut open: BTreeMap<AgentId, (SimTime, u64)> = BTreeMap::new();
@@ -229,7 +230,7 @@ fn no_task_runs_longer_than_it_allows() {
                     let (start, route) = open.remove(&e.agent).expect("Start fehlt");
                     let took = e.at - start;
                     assert!(
-                        took <= allowed(e.interaction_id.as_deref().unwrap(), route),
+                        took <= allowed(e.interaction_id.as_deref(), route),
                         "{e:?} dauerte {took} Ticks"
                     );
                     finished += 1;
@@ -243,8 +244,7 @@ fn no_task_runs_longer_than_it_allows() {
         .query::<(&crate::components::Agent, &CurrentTask)>();
     for (agent, task) in q.iter(sim.world()) {
         assert!(
-            sim.now() - task.started_at
-                <= allowed(task.interaction_id().unwrap(), task.planned_route_ticks),
+            sim.now() - task.started_at <= allowed(task.interaction_id(), task.planned_route_ticks),
             "{:?}: {task:?}",
             agent.id
         );

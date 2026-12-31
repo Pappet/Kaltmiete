@@ -218,7 +218,7 @@ fn check_placement(def: &DistrictDef, gb: &Graybox, spaces: &[Space]) {
 fn windows_sit_in_outer_walls() {
     let reg = registry();
     let (gb, spaces) = build(&reg);
-    assert_eq!(gb.windows.len(), 118);
+    assert_eq!(gb.windows.len(), 119);
     check_placement(mini(&reg).0, &gb, &spaces);
 }
 

@@ -6,7 +6,7 @@ use city_graybox::coords::meters_to_mm;
 use city_graybox::{Space, WallAxis};
 use std::path::Path;
 
-/// 0,3 m vor jeder der 60 Öffnungen in `mini` steht man im Rechteck des ersten
+/// 0,3 m vor jeder der 61 Öffnungen in `mini` steht man im Rechteck des ersten
 /// Orts und will in den zweiten, von der anderen Seite umgekehrt.
 #[test]
 fn from_to_names_the_space_underfoot() {
@@ -16,7 +16,7 @@ fn from_to_names_the_space_underfoot() {
     let (def, layout) = (def.unwrap(), layout.unwrap());
     let gb = city_graybox::build(def, layout);
     let (spaces, _) = city_graybox::spaces(def, layout);
-    assert_eq!(gb.openings.len(), 60);
+    assert_eq!(gb.openings.len(), 61);
     let mut a_first = 0;
     for o in &gb.openings {
         let c = o.center();

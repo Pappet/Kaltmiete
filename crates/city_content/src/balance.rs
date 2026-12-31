@@ -27,6 +27,7 @@ mod climate;
 mod decision;
 mod gigs;
 mod items;
+mod pastime;
 mod player;
 #[cfg(test)]
 mod range_tests;
@@ -37,6 +38,10 @@ pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_
 pub use decision::DecisionBalance;
 pub use gigs::GigBalance;
 pub use items::ItemsBalance;
+pub(crate) use pastime::check_pastime;
+pub use pastime::{
+    PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK, PASTIME_WALK_TASK, PastimeBalance,
+};
 pub use player::{PlayerBalance, PlayerStartDef};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
@@ -114,6 +119,9 @@ pub struct BalanceDef {
     /// Aktionswahl: Gewichte und Schwellen der Bewertung (Issue #58, Notiz 0048).
     #[serde(default)]
     pub decision: DecisionBalance,
+    /// Freizeit der Untätigen: zu Hause, spazieren, im Laden (Notiz 0067).
+    #[serde(default)]
+    pub pastime: PastimeBalance,
     /// Gewichte für `WeightedOf`: je Regel eine Zeile je Alternative, in
     /// derselben Reihenfolge (Issue #79).
     #[serde(default)]
@@ -947,6 +955,7 @@ impl BalanceDef {
         out.extend(self.player.findings());
         out.extend(self.gigs.findings());
         out.extend(self.decision.findings());
+        out.extend(self.pastime.findings());
         out.extend(choices::findings(&self.choices));
         out
     }

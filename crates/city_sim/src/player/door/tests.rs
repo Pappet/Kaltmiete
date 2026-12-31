@@ -107,7 +107,7 @@ fn bewohner_schliessen_hinter_sich() {
                 .map(|e| (a, e.to)),
         );
     }
-    assert_eq!(all.len(), 60);
+    assert_eq!(all.len(), 61);
     let start = SimTime::at(0, 5, 0);
     for sim in [&mut sim, &mut plain] {
         sim.run_until(start, true);

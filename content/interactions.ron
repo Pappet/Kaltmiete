@@ -146,7 +146,10 @@ InteractionsFile(
             interruptible: Priority(20),
             effects: [
                 ChangeNeedOverTime("comfort", 20.0),
-                ChangeNeedOverTime("energy", 4.0),
+                // Verbrauch 4 je Stunde, also 4 mehr, als man verliert; Schlaf bringt 12
+                // und damit doppelt so viel. Wirbt nicht mit Energie, sonst ersetzte es
+                // den Schlaf (Issue #246, Notiz 0067). Vorläufig, Frage an Peter.
+                ChangeNeedOverTime("energy", 8.0),
                 ChangeNeed("fun", 10),
             ],
             // Komfort wie die Wirkung: 20/h über höchstens 45 Minuten = 15.
@@ -355,41 +358,41 @@ InteractionsFile(
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
-        // Getränke mit Pfand (Issue #79, Notiz 0046). Nur Bewohner, auch der
-        // Spieler im Autopilot (vorläufig, Frage an Peter in Notiz 0046). Von Hand
-        // wird er nur los, was der Autopilot gekauft hat (`drink.finish`).
+        // Getränke mit Pfand (Issue #79, Notiz 0046), seit Issue #246 auch für den
+        // Spieler von Hand (Notiz 0067). Er trinkt sie am Stehtisch
+        // (`drink.finish_out`) oder zu Hause (`drink.finish`).
         Interaction(
             id: "goods.take_beer",
-            name: "Bier aus dem Kühlschrank nehmen",
+            name: "Bier nehmen",
             tags: ["goods.take_beer"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("beer") ],
             advertises: {},
         ),
         Interaction(
             id: "goods.take_lemonade",
-            name: "Limonade aus dem Kühlschrank nehmen",
+            name: "Limonade nehmen",
             tags: ["goods.take_lemonade"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("lemonade") ],
             advertises: {},
         ),
         Interaction(
             id: "goods.take_water",
-            name: "Wasser aus dem Kühlschrank nehmen",
+            name: "Wasser nehmen",
             tags: ["goods.take_water"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("water") ],
             advertises: {},
@@ -414,7 +417,7 @@ InteractionsFile(
         // Der Spieler nimmt ein Stück je Wahl (Notiz 0050).
         Interaction(
             id: "goods.take_groceries",
-            name: "Lebensmittel aus dem Regal nehmen",
+            name: "Lebensmittel nehmen",
             tags: ["goods.take_groceries"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
@@ -724,6 +727,20 @@ InteractionsFile(
             name: "Getränk austrinken",
             tags: ["drink"],
             actors: [ Actor(slot: "use", animation: "drink_stand") ],
+            conditions: [],
+            duration: Range(Minutes(2), Minutes(5)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ ConsumeTag("drink") ],
+            advertises: {},
+        ),
+        // Dasselbe am Stehtisch im Laden (Issue #246, Notiz 0067), damit er das Getränk
+        // gleich nach der Kasse trinken und das Leergut am Automaten daneben abgeben kann.
+        Interaction(
+            id: "drink.finish_out",
+            name: "Getränk austrinken",
+            tags: ["drink"],
+            actors: [ Actor(slot: "guest", animation: "drink_stand") ],
             conditions: [],
             duration: Range(Minutes(2), Minutes(5)),
             modes: [PlayerAuto],

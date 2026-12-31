@@ -76,8 +76,8 @@ fn rect_m(r: [i32; 4], floor: i8) -> PlaceRect {
 #[test]
 fn places_match_the_scene() {
     let Mini { geo, scene, .. } = setup();
-    // 75 Orte mit Rechteck (Issue #115).
-    assert_eq!(geo.tiles.len(), 75);
+    // 76 Orte mit Rechteck (Issue #115).
+    assert_eq!(geo.tiles.len(), 76);
     assert!(geo.places.is_sorted_by(|a, b| a.place < b.place));
     let tiles: Vec<_> = geo.tiles.iter().map(|t| (t.place, t.tile)).collect();
     let places: Vec<_> = geo.places.iter().map(|p| (p.place, p.tile)).collect();

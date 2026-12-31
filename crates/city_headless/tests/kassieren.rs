@@ -33,14 +33,15 @@ struct Shift {
 
 /// Ein Dienst ab dem Einzug. Jeden Kunden schließt er nach `ticks` Ticks ab, reihum gut,
 /// mäßig, mit der Automatik und erst nach [`LATE`]: Ein Zeitlimit gibt es nicht
-/// (Notiz 0066).
-fn shift(hours: u64, ticks: u64) -> Shift {
+/// (Notiz 0066). `alone`: Die andere Kasse ist kaputt, alle stehen bei ihm an.
+fn shift(hours: u64, ticks: u64, alone: bool) -> Shift {
     let path = root().join("scenarios/start/kasse_uebernehmen.ron");
     let scenario = ScenarioDef::load(path).unwrap();
     let mut registry = Registry::load_dir(root().join("content")).unwrap();
     scenario.apply(&mut registry).unwrap();
     let config = RunConfig::from_scenario(&scenario);
-    let sim = build_world(&config, &registry).unwrap().0;
+    let mut sim = build_world(&config, &registry).unwrap().0;
+    sim.set_object_flag(object_id("mini", "kiosk_counter_2"), "broken", alone);
     let mut shift = Shift {
         sim,
         scenario,
@@ -97,11 +98,12 @@ impl Shift {
 }
 
 /// Abnahme: zehn Kunden hintereinander aus der Vorlage, ohne die Kasse zu verlassen. Er
-/// bedient sie selbst, auch wer trödelt; Geld und Ware bleiben erhalten.
+/// bedient sie selbst, auch wer trödelt; Geld und Ware bleiben erhalten. Damit der Andrang nicht
+/// am Zufall des Tages hängt, ist die andere Kasse kaputt.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn zehn_kunden_hintereinander() {
-    let shift = shift(1, 240);
+    let shift = shift(1, 240, true);
     let start = shift.scenario.start_time().unwrap().unwrap();
     let real_seconds = |at: SimTime| (at.ticks() - start.ticks()) / 30;
     let ends: Vec<u64> = shift.served.iter().map(|s| real_seconds(s.0)).collect();
@@ -119,7 +121,7 @@ fn zehn_kunden_hintereinander() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn aufnahme_spielt_gleich_nach() {
-    let shift = shift(3, 150);
+    let shift = shift(3, 150, false);
     let checksum = content_checksum(root().join("content")).unwrap();
     let header = ReplayHeader {
         format: REPLAY_FORMAT,

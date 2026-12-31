@@ -575,6 +575,8 @@ Dabei ist w die Persönlichkeitsgewichtung pro Bedürfnis b, s der Multiplikator
 4. **Auswählen** per gewichteter Zufallswahl unter den besten drei Kandidaten (mit seeded RNG).
 5. **Protokollieren**: Die fünf besten Kandidaten mit Teilscores landen im `DecisionLog`.
 
+Lohnt sich nichts, folgt Freizeit (Notiz 0067): nach Hause, spazieren oder in den Kiosk, abschnittsweise wechselnd und mit Obergrenze je Ort. Es sind nur Wege, jede Etappe endet mit einer neuen Wahl.
+
 ### Ebene 3: Ausführung
 
 Der gewählte Task wird Schritt für Schritt abgearbeitet (siehe Zusammengesetzte Aktionen). Jeder Interaktionsschritt durchläuft: Slot reservieren, Weg berechnen, hingehen, am Slot ausrichten, Interaktion ausführen, Abschlusseffekte anwenden, Reservierung freigeben. Jeder Schritt hat Abbruchbedingungen und eine definierte Aufräumregel.

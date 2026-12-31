@@ -84,12 +84,12 @@ fn uv_liegt_auf_der_mitte_des_texels() {
     let map = LightMap::new(&mut Assets::default(), rooms(&spaces));
     let mut sorted: Vec<PlaceId> = rooms(&spaces).collect();
     sorted.sort();
-    assert_eq!(sorted.len(), 64);
+    assert_eq!(sorted.len(), 65);
     let texel = |place: Option<PlaceId>, row: usize| {
         let room = place.and_then(|p| sorted.iter().position(|&s| s == p));
         let column = room.map_or(0, |i| i + 1);
         [
-            (column as f32 + 0.5) / 65.0,
+            (column as f32 + 0.5) / 66.0,
             (row as f32 + 0.5) / ROWS as f32,
         ]
     };
@@ -108,7 +108,7 @@ fn uv_liegt_auf_der_mitte_des_texels() {
         }
     }
     // Alle Räume kommen vor, und draußen.
-    assert_eq!(seen.len(), 65);
+    assert_eq!(seen.len(), 66);
 
     // Quader am Stück: die Zeile passt zur Normalen. Außenzonen sind draußen.
     let street = spaces.iter().find(|s| s.is_outdoor()).unwrap().place;
@@ -439,9 +439,9 @@ fn texel_je_raum() {
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             // Platte und Wippe mit je fünf Seiten.
-            ("schalter", 50 * 2 * 5),
-            ("tür", 60),
-            ("zargen", 60 * (4 * 4 + 2 * 5)),
+            ("schalter", 51 * 2 * 5),
+            ("tür", 61),
+            ("zargen", 61 * (4 * 4 + 2 * 5)),
         ]
     );
 }
@@ -507,17 +507,17 @@ pub(crate) fn painted(app: &App, key: Option<&str>) -> [u8; 3] {
     let place = key.map(|k| registry.place_id("mini", k).unwrap());
     let [u, v] = map.uv(place, Facing::Up);
     let image = world.resource::<Assets<Image>>().get(&map.image).unwrap();
-    let at = UVec3::new((u * 65.0) as u32, (v * ROWS as f32) as u32, 0);
+    let at = UVec3::new((u * 66.0) as u32, (v * ROWS as f32) as u32, 0);
     let bytes = image.pixel_bytes(at).unwrap();
     [bytes[0], bytes[1], bytes[2]]
 }
 
-/// Das Raumlicht kommt im richtigen Texel an: Am Dienstag um 06:00 steht der Bäcker
+/// Das Raumlicht kommt im richtigen Texel an: Am Dienstag um 06:20 steht der Bäcker
 /// in der Backstube, und Jasmin schläft. Mittags sind Räume dunkler als draußen,
 /// auch hinter Fenstern.
 #[test]
 fn raumlicht_kommt_in_der_textur_an() {
-    let mut app = town(SimTime::at(1, 6, 0), TimeScale::X1);
+    let mut app = town(SimTime::at(1, 6, 20), TimeScale::X1);
     app.update();
     let night = painted(&app, None);
     let warm = |[r, _, b]: [u8; 3]| r > b && r > 2 * night[0];
@@ -637,7 +637,7 @@ fn koerper_sind_oben_hell_und_unten_dunkel() {
     let place = Some(spaces[3].place);
     let at = |height| {
         let [u, v] = map.body_uv(place, height);
-        let (x, y) = (u * 65.0, v * ROWS as f32);
+        let (x, y) = (u * 66.0, v * ROWS as f32);
         let bytes = image.pixel_bytes(UVec3::new(x as u32, y as u32, 0));
         let [r, g, ..] = *bytes.unwrap() else {
             panic!()
@@ -669,7 +669,7 @@ fn paint_schreibt_nur_aenderungen() {
     assert!(!map.paint(&mut images, one));
     let image = images.get(&map.image).unwrap();
     let [u, v] = map.uv(Some(room), Facing::Down);
-    let at = UVec2::new((u * 65.0) as u32, (v * ROWS as f32) as u32);
+    let at = UVec2::new((u * 66.0) as u32, (v * ROWS as f32) as u32);
     for y in 0..6 {
         for x in 0..65 {
             let want = match UVec2::new(x, y) == at {

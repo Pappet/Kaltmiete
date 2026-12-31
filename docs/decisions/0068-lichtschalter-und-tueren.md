@@ -46,7 +46,7 @@ Neu ist nur, was von Hand geschieht. Deshalb gilt:
 
 | Raum | Wer schaltet | In `mini` |
 | --- | --- | --- |
-| Wohnungen, Backstube, Personalraum, Lager, Gemeindesaal, Schlafsaal, Notbad | ein Schalter je Raum | 50 |
+| Wohnungen, Backstube, Personalraum, Lager, Gemeindesaal, Waschraum (Notiz 0067), Schlafsaal, Notbad | ein Schalter je Raum | 51 |
 | Treppenhäuser und Keller | Zeitlicht: brennt im Dunkeln, solange jemand da ist | 10 |
 | Agentur, Bäckerei, Kiosk, Tafel | nach Öffnungszeit, danach wie ein Zeitlicht | 4 |
 

@@ -172,7 +172,7 @@ fn wechsel_am_morgen() {
     let mut seen = Seen::default();
     let mut focus = stops[0];
     let mut last: BTreeMap<AgentId, [i32; 3]> = BTreeMap::new();
-    while sim.now() < SimTime::at(1, 9, 0) {
+    while sim.now() < SimTime::at(1, 11, 0) {
         let now = sim.now();
         let mut intents = Vec::new();
         if now.is_aligned(STAY_TICKS) {

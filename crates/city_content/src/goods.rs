@@ -1481,10 +1481,12 @@ mod tests {
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
             .flat_map(|i| i.effects.iter().filter_map(taken_good))
             .collect();
-        assert!(taken.contains(&"bread") && taken.contains(&"groceries"));
+        for good in ["bread", "groceries", "beer", "lemonade", "water"] {
+            assert!(taken.contains(&good), "{good}");
+        }
         for good in taken {
             let def = &reg.goods[good];
-            let edible = def.tags.iter().any(|t| t == "food");
+            let edible = def.tags.iter().any(|t| t == "food" || t == "drink");
             assert!(edible || def.size.is_none(), "{good}");
         }
     }
@@ -1544,7 +1546,9 @@ mod tests {
         for good in &taken {
             assert!(gone(&reg, good), "{good}");
         }
-        interaction(&mut reg, "drink.finish").modes = vec![ExecutionMode::Npc];
+        for id in ["drink.finish", "drink.finish_out"] {
+            interaction(&mut reg, id).modes = vec![ExecutionMode::Npc];
+        }
         assert!(!gone(&reg, "beer") && gone(&reg, "beer_empty"));
     }
 

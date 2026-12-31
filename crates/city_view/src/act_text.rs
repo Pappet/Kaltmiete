@@ -31,7 +31,7 @@ pub const PURSE_CHARS: usize = 32;
 /// Breiteste Zeile des Angebots im Viertel in Zeichen: solange er im Raum des Möbels steht und
 /// hinein darf, und überhaupt („… – nicht in diesem Raum“).
 #[cfg(test)]
-pub const OFFER_CHARS: [usize; 2] = [63, 77];
+pub const OFFER_CHARS: [usize; 2] = [61, 74];
 /// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
 pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
 /// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp. Die Kurve treibt

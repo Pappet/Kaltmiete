@@ -395,6 +395,31 @@ TasksFile(
             ],
             max_duration: Minutes(10),
         ),
+        // Freizeit (Issue #246, Notiz 0067): Findet ein Bewohner nichts Lohnendes, startet
+        // die Simulation einen dieser Tasks beim Namen (`balance.ron`, `pastime`). Es sind
+        // nur Wege: Am Ziel ist er wieder untätig und wählt wie immer. Mit Eingaben sind sie
+        // nie selbst Kandidat. Form fest: `place` und der Weg dorthin (Ladeprüfung).
+        Task(
+            id: "pastime.home",
+            name: "Nach Hause gehen",
+            inputs: ["place"],
+            steps: [ GoTo("$place") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "pastime.shop",
+            name: "Im Laden vorbeischauen",
+            inputs: ["place"],
+            steps: [ GoTo("$place") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "pastime.walk",
+            name: "Spazieren gehen",
+            inputs: ["place"],
+            steps: [ GoTo("$place") ],
+            max_duration: Minutes(30),
+        ),
         // Auftrag ausführen (Issue #54, 2.8). Nur mit zugeteiltem Auftrag
         // auflösbar (`AssignedJob`). Der erste Schritt liegt in der Werkstatt:
         // So gilt der Handwerker beim Bewerten als Personal am Ort, und der

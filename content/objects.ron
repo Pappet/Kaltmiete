@@ -335,7 +335,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "guest", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["food.eat_out"],
+            interactions: ["food.eat_out", "drink.finish_out"],
             price: 150,
             // bar_table.sculta: Ø 0,72 × 1,08.
             footprint: Some(Footprint(width: 0.72, depth: 0.72, height: 1.08)),

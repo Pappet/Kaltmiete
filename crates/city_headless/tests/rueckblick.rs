@@ -11,6 +11,7 @@ use city_headless::{RunConfig, build_world};
 use city_sim::SimWorld;
 use city_sim::economy::{AccountId, Booking, Party};
 use city_sim::player::{ClosedPeriod, RecapKind, RecapSums};
+use city_sim::population::object_id;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -172,11 +173,21 @@ fn wecker_auf_den_zahltag() {
     let payday = SimTime::at(7, 8, 0);
     let [jump, step] = [true, false].map(|jump| {
         let (mut sim, registry) = world("scenarios/autopilot_8_tage.ron", 1);
-        sim.run_until(SimTime::at(7, 4, 0), jump);
+        sim.run_until(SimTime::at(7, 1, 30), jump);
         let alarm = Some(LapseGoal {
             until: Some(payday),
         });
-        for intent in [Intent::SetAutopilot(false), Intent::SetLapse(alarm)] {
+        // Er legt sich um 01:30 noch einmal hin, sieben bis acht Stunden: Von selbst wacht
+        // er dann nicht vor dem Wecker auf, egal wann der Autopilot ins Bett ging.
+        for intent in [Intent::SetAutopilot(false), Intent::AbortInteraction] {
+            sim.push_intent(sim.now(), intent).unwrap();
+        }
+        sim.run_until(sim.now() + 2, jump);
+        let sleep = Intent::ChooseInteraction {
+            object: object_id("mini", "a_flat_2_bed"),
+            interaction: "bed.sleep".into(),
+        };
+        for intent in [sleep, Intent::SetLapse(alarm)] {
             sim.push_intent(sim.now(), intent).unwrap();
         }
         // Der Zeitraum läuft schon: gezählt wird ab hier, geprüft der eine Abschluss.

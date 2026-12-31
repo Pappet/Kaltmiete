@@ -176,7 +176,7 @@ mod tests {
             wanted
         });
         // Ohne Schalter: neun Treppenhäuser, der Keller und vier Läden.
-        assert_eq!((wanted.len(), 64 - wanted.len()), (50, 14));
+        assert_eq!((wanted.len(), 65 - wanted.len()), (51, 14));
         for s in &all {
             let door = gb.openings.iter().find(|o| o.portal == s.portal).unwrap();
             let other = if door.a == s.place {

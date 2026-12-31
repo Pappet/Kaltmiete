@@ -249,7 +249,7 @@ fn pose_bestimmt_den_ort() {
         assert_eq!(layout.place_key(got), Some(key.as_str()));
         seen += 1;
     }
-    assert_eq!(seen, 75);
+    assert_eq!(seen, 76);
 
     // Weit draußen liegt kein Ort: Der letzte bleibt.
     stand_in(&mut sim, "backyard");

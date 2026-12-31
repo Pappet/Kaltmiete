@@ -312,6 +312,21 @@ Balance(
         notice_after_days: 7,          // Kündigung nach so vielen solchen Tagen in Folge
         notice_period_days: 7,         // Kündigungsfrist des Haushalts in Tagen
     ),
+    // Abschnitt Freizeit (Notiz 0067): was tut, wer gerade nichts zu tun hat. Der Tag
+    // jedes Bewohners ist in Abschnitte geteilt; je Abschnitt zieht er zu Hause bleiben,
+    // spazieren oder im Laden stehen. Geselligkeit hebt das Gewicht des Ladens, Aktivität
+    // das des Spaziergangs, um höchstens die Hälfte. Alles vorläufig, Frage an Peter.
+    pastime: (
+        slot_minutes: 60,
+        weight_home: 40,
+        weight_walk: 30,
+        weight_shop: 30,
+        shop_kind: "kiosk",
+        homeless_kind: "hall",         // ohne Wohnung: Saal des Gemeindezentrums
+        max_per_shop: 2,               // höchstens so viele Untätige zugleich im Laden
+        max_per_zone: 2,               // und je Außenbereich
+        walk_stage_minutes: 15,        // Etappe beim Spaziergang: hingehen und verweilen
+    ),
     // Abschnitt Spieler (Notiz 0050): Startausstattung und Postfach.
     // Wirkt nur in Läufen mit Spieler (Szenario-Feld `player`).
     player: (

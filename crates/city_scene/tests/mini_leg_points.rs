@@ -117,7 +117,7 @@ fn leg_point_gleich_ansicht() {
         }
     });
     println!("{edges} Kanten, größte Abweichung je Achse {worst} mm");
-    assert_eq!((edges, mini.agents.len()), (160, 30));
+    assert_eq!((edges, mini.agents.len()), (162, 30));
 }
 
 #[derive(Default)]

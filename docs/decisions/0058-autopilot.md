@@ -75,7 +75,7 @@ keine offene Stelle gibt.
 - **Geduld:** Sie beginnt in der Schlange beim Einschalten neu. Beim Ausschalten zählt wieder die
   Untätigkeit, ab dem Umschalten. `renew_patience` setzt Phase, erwartetes Ende und Eintrag in
   der Schlange und weckt ihn für diesen Tick, `advance_queued` plant dann die Grenze.
-- **Getränke:** Von Hand kauft er keine, der Autopilot schon. Schaltet er zwischen Kasse und
+- **Getränke:** Von Hand kauft er keine (seit Notiz 0067 doch), der Autopilot schon. Schaltet er zwischen Kasse und
   letztem Schluck aus, trägt er die volle Flasche. Damit sie seine Tasche nicht für immer
   belegt (Notiz 0050), trinkt er sie zu Hause am Kühlschrank aus: `drink.finish`, nur
   `PlayerAuto`. `player_options` nennt es nur, solange er ein Getränk trägt. Das Leergut nimmt

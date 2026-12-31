@@ -689,6 +689,7 @@ impl Registry {
         check_goods(self, issues);
         crate::items::check_items(self, issues);
         check_businesses(self, issues);
+        crate::balance::check_pastime(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
