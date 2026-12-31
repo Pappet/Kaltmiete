@@ -28,6 +28,13 @@ use std::fmt;
 /// Raster der Bedürfnis-Abtastung und größter Vorlauf am Stück.
 pub const SAMPLE_MINUTES: u64 = 10;
 
+/// Nächster Punkt des Rasters nach `now`: Bis dahin rückt der Monitor höchstens
+/// vor, bevor er einsammelt.
+pub(crate) fn next_sample(now: SimTime) -> SimTime {
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    SimTime::from_ticks((now.ticks() / step + 1) * step)
+}
+
 /// Art einer Phase innerhalb eines Task-Balkens (Issue #48 / #49).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskPhaseKind {
@@ -390,11 +397,8 @@ impl History {
 
     /// Simuliert bis `target` (exklusive) und sammelt unterwegs ein.
     pub fn advance(&mut self, sim: &mut SimWorld, target: SimTime) {
-        let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
         while sim.now() < target {
-            let next_sample = (sim.now().ticks() / step + 1) * step;
-            let chunk = SimTime::from_ticks(next_sample.min(target.ticks()));
-            sim.run_until(chunk, true);
+            sim.run_until(next_sample(sim.now()).min(target), true);
             self.collect(sim);
         }
     }
