@@ -138,6 +138,7 @@ fn recording(scenario: &ScenarioDef, lines: &[(SimTime, ReplayEntry)]) -> Vec<u8
         load_agents: 0,
         nav: NavMode::Off.name().into(),
         start_tick: scenario.start_time().unwrap().unwrap().ticks(),
+        save: None,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
     for (tick, entry) in lines {
