@@ -165,3 +165,49 @@ fn rotated_box_grows_to_its_hull() {
     let (lo, hi) = world_box(&turned.into(), Vec3::splat(-1.0), Vec3::splat(1.0));
     assert!((hi.x - 2f32.sqrt()).abs() < 1e-5 && (lo.y + 1.0).abs() < 1e-5);
 }
+
+/// Rückt die Tonne weg, rechnet die Grafikkarte nur die Fläche neu, die sie berührt hat. Zwei
+/// gleiche Flächen teilen sich ein Material.
+#[test]
+fn only_touched_surfaces_are_baked_again() {
+    let mut app = App::new();
+    app.init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<LayeredMaterial>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Mesh>>()
+        .insert_resource(materials())
+        .add_systems(Update, (lay_out, update_materials).chain());
+    let mut ground = |x| {
+        let mesh = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        let part = Layered::new(Kind::Surface("sidewalk".into()), 1.0, 1);
+        let place = GlobalTransform::from_xyz(x, 0.0, 0.0);
+        let entity = app
+            .world_mut()
+            .spawn((part, Mesh3d(mesh.clone()), place, unit_box()));
+        (entity.id(), mesh)
+    };
+    let [near, far] = [ground(0.0), ground(10.0)];
+    let source = app.world_mut().spawn(bin(0.0)).id();
+    let orders = |app: &mut App| {
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<Materials>().orders)
+    };
+    let sources = |orders: &[Order]| orders.iter().map(|o| o.params.counts.z).collect::<Vec<_>>();
+    assert_eq!(sources(&orders(&mut app)), [1, 0]);
+    let shared = [&near, &far].map(|(entity, mesh)| {
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let corners = meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_UV_1);
+        assert_eq!(corners.unwrap().len(), 24);
+        let material = app.world().get::<MeshMaterial3d<LayeredMaterial>>(*entity);
+        material.unwrap().0.clone()
+    });
+    assert_eq!(shared[0], shared[1]);
+    assert!(orders(&mut app).is_empty(), "nichts geändert");
+
+    app.world_mut().entity_mut(source).insert(bin(30.0).1);
+    let again = orders(&mut app);
+    assert_eq!(sources(&again), [0]);
+    let rects = &app.world().get::<Baked>(near.0).unwrap().rects;
+    assert_eq!(&again[0].rects, rects);
+}

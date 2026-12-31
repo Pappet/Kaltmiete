@@ -17,6 +17,8 @@ pub const RAMP_STEPS: usize = 6;
 pub const MAX_LAYERS: usize = 6;
 /// So viele Auflagen kennt der Shader.
 pub const MAX_OVERLAYS: usize = 8;
+/// Mehr Auflagen mit eigener Farbe passen nicht in ein Byte je Texel (`city_materials`).
+pub const MAX_COLORED_OVERLAYS: usize = 4;
 
 /// Wert bei Zustand 1 (gut) und 0 (verfallen).
 pub type Aging = (f32, f32);
@@ -285,6 +287,12 @@ impl MaterialsDef {
             for layer in &s.layers {
                 ramp(format!("surfaces.{id}"), layer.ramp.as_ref());
             }
+        }
+        let colored = self.overlays.values().filter(|o| o.ramp.is_some());
+        if colored.count() > MAX_COLORED_OVERLAYS {
+            out.push(format!(
+                "overlays: höchstens {MAX_COLORED_OVERLAYS} mit eigener Rampe"
+            ));
         }
         if self.overlays.len() > MAX_OVERLAYS {
             out.push(format!("overlays: höchstens {MAX_OVERLAYS}"));

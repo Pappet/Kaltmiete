@@ -78,13 +78,31 @@ Böden, Wände und Decken zur Auswahl.
   Quellen wirken nur in ihrer Zone: Der Heizkörper rußt nicht durch die Wand.
 - Einrichtung ist eine Quelle, sobald ihr Objekttyp unter `sources` steht.
 
+**11. Bauflächen einmal vorab rechnen statt in jedem Bild** (`atlas.rs`, `bake.rs`).
+
+Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #284).
+
+- Jede ebene Fläche bekommt beim Start ein Rechteck in einer großen Textur, dem Atlas: 64 Texel je
+  Meter, dazu fünf gröbere Stufen für die Ferne. Wo eine Ecke liegt, steht in `UV_1`.
+- Ein Byte je Texel nennt Farbton, Farbe aus der Liste der Fläche und ob es nass ist. Deshalb gibt
+  es höchstens vier Auflagen mit eigener Rampe, und als Rauheit nur nass oder trocken.
+- Die Grafikkarte füllt den Atlas selbst, mit denselben Formeln (`layers.wesl`). Ändern sich Zustand
+  oder Quellen, rechnet sie nur die betroffenen Meshes neu.
+- Meshes mit gleicher Baufläche teilen sich ein Material, denn Zustand und Quellen stecken in den
+  Texeln.
+- **Speicher:** 251 MB im Viertel `mini`. Darin sind 26 MB Wiese ohne die gröberen Stufen. Wächst
+  das Viertel, wächst er mit; dann laden wir nur, was in der Nähe ist, oder nehmen für ferne
+  Flächen gröbere Texel.
+- Was erst später dazukommt, schräg liegt oder über 128 m lang ist, und alle Modelle rechnen
+  weiter in jedem Bild.
+
 ## Alternativen
 
 - **Fertige Bilder je Oberfläche und Zustand:** Schäden wiederholen sich sichtbar, und jede
   Kombination aus Material und Zustand wäre ein eigenes Bild.
-- **Masken beim Laden in Texturen backen:** schneller im Bild, aber jede Wand bräuchte eigenen
-  Speicher, und eine verschobene Tonne eine neue Textur. Bleibt der Ausweg, falls der Shader
-  auf der Zielhardware zu teuer ist.
+- **Auf dem Prozessor vorab rechnen:** bräuchte alle Formeln ein zweites Mal in Rust.
+- **Nur sparsamer rechnen**, etwa mit weniger Quellen: Flächen im Haus haben im Schnitt nur drei
+  bis fünf. Teuer sind auch die vielen Zufallsmuster, und nötig war ein Siebtel der Kosten.
 - **Decals für Schmutz:** Sie lägen über den Schichten, kennten das Material darunter nicht
   und hätten ein eigenes Raster.
 
@@ -97,7 +115,8 @@ Böden, Wände und Decken zur Auswahl.
     dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
     ein alter Herd neben einem neuen anders aussieht.
   - **Türen** sind weiter einfarbig.
-  - **Leistung:** Die Testszene läuft bei Peter flüssig. `--messen` im ganzen Viertel steht aus.
+  - **Leistung:** `--messen` mit vorab gerechneten Flächen steht aus, ebenso der Vergleich mit
+    `--prepass` (erst die Tiefe zeichnen). Gewinnt er nicht, fliegt die Option wieder raus.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
 - Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
   geteilt werden.
