@@ -58,6 +58,8 @@ pub enum Pattern {
     Panels,
     Grass,
     Leaves,
+    Grain,
+    Weave,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -140,6 +142,12 @@ pub struct SurfaceDef {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PropDef {
+    /// Grundtextur, die nur die Helligkeit ändert (Maserung, Gewebe), und ihre Stärke.
+    #[serde(default)]
+    pub texture: Option<(String, f32)>,
+    /// Die Textur läuft an senkrechten Flächen hochkant, wie die Maserung einer Tür.
+    #[serde(default)]
+    pub upright: bool,
     #[serde(default)]
     pub overlays: BTreeMap<String, Aging>,
 }
@@ -202,6 +210,11 @@ pub struct DistrictFinish {
     /// Gelände rund um das Viertel.
     pub ground: Finish,
     pub stairs: Finish,
+    /// Zustand eines Möbels, das in der Simulation noch ganz in Ordnung ist. Sein eigener
+    /// Zustand kommt als Faktor dazu.
+    pub furniture: f32,
+    /// Zustand der Türen und Zargen, dazu der Faktor aus `units`.
+    pub doors: f32,
     /// Nach Raumart (`RoomDef::kind`); "" gilt für alle übrigen.
     pub rooms: BTreeMap<String, RoomFinish>,
     /// Faktor auf den Zustand aller Räume einer Wohnung, nach ihrer Id.
@@ -256,8 +269,13 @@ impl MaterialsDef {
 
     /// Eigenschaften eines Modellmaterials: der längste Schlüssel, der im Namen vorkommt.
     pub fn prop(&self, name: &str) -> Option<&PropDef> {
-        let hits = self.props.iter().filter(|(key, _)| name.contains(*key));
-        hits.max_by_key(|(key, _)| key.len()).map(|(_, def)| def)
+        self.props.get(self.prop_key(name)?)
+    }
+
+    /// Der Schlüssel hinter [`Self::prop`].
+    pub fn prop_key(&self, name: &str) -> Option<&str> {
+        let keys = self.props.keys().filter(|key| name.contains(*key));
+        keys.max_by_key(|key| key.len()).map(String::as_str)
     }
 
     /// Alles, was nicht zusammenpasst.
@@ -310,6 +328,15 @@ impl MaterialsDef {
                 }
             }
         }
+        for (id, p) in &self.props {
+            if let Some((texture, strength)) = &p.texture
+                && (!self.textures.contains_key(texture) || !share(*strength))
+            {
+                out.push(format!(
+                    "props.{id}: Textur „{texture}“ fehlt oder Stärke falsch"
+                ));
+            }
+        }
         let surfaces = self.surfaces.iter().map(|(id, s)| (id, &s.overlays));
         let props = self.props.iter().map(|(id, p)| (id, &p.overlays));
         for (id, overlays) in surfaces.chain(props) {
@@ -328,6 +355,9 @@ impl MaterialsDef {
         }
         if !d.rooms.contains_key("") {
             out.push("district.rooms: Eintrag \"\" für alle übrigen fehlt".into());
+        }
+        if !share(d.furniture) || !share(d.doors) {
+            out.push("district: Zustand der Möbel und Türen nur 0 bis 1".into());
         }
         let mut used = vec![&d.street, &d.sidewalk, &d.roof];
         used.extend([&d.courtyard, &d.ground, &d.stairs]);
@@ -404,6 +434,7 @@ mod tests {
         def.surfaces.get_mut("sidewalk").unwrap().layers[0].texture = "lava".into();
         def.sources.get_mut("stove").unwrap().reach = f32::NAN;
         def.ramps.get_mut("rust").unwrap()[0] = "äbc".into();
+        def.props.get_mut("wood").unwrap().texture = Some(("samt".into(), 0.5));
         def.district.roof.0 = "stroh".into();
         def.district.rooms.get_mut("bath").unwrap().floors.clear();
         def.district.rooms.get_mut("cellar").unwrap().walls[0].dado =
@@ -416,6 +447,7 @@ mod tests {
             "stroh",
             "rooms.bath",
             "marmor",
+            "samt",
             "bis 3 m",
         ] {
             assert!(text.contains(part), "{part} fehlt in {text}");

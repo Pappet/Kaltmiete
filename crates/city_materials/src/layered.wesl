@@ -3,6 +3,7 @@
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_functions::get_local_from_world,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 
@@ -24,6 +25,8 @@ struct Layer {
 struct Overlay {
     // Anteil (negativ = haftet nicht), Helligkeit, Rauheit (negativ = bleibt), Feinheit
     amount: vec4<f32>,
+    // Anteil bei Zustand 0, falls der Zustand erst an der Ecke steht
+    aged: vec4<f32>,
     // Rampe, Verteilung (0 Flecken, 1 Läufer, 2 Risse)
     look: vec4<i32>,
 }
@@ -41,7 +44,7 @@ struct Source {
 struct Params {
     texture_from_world: mat4x4<f32>,
     world_from_texture: mat4x4<f32>,
-    // Schichten, Auflagen, Quellen, Seed
+    // Schichten, Auflagen, Quellen, Seed (negativ = Zustand und Seed stehen an den Ecken)
     counts: vec4<i32>,
     layers: array<Layer, 6>,
     overlays: array<Overlay, 8>,
@@ -52,6 +55,7 @@ struct Params {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var base_textures: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var noise_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var palette: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var states: texture_2d<f32>;
 
 // Fläche, auf der das Raster liegt: welche Achse fehlt, und wo sie steht.
 struct Plane {
@@ -61,10 +65,11 @@ struct Plane {
 
 // Weniger feine Flecken, je gröber die Texel der Ferne sind. Sonst krisselt es dort.
 var<private> calm: f32 = 1.0;
+var<private> seed: i32 = 0;
 
 fn hash(cell: vec2<i32>, salt: i32) -> f32 {
     var n = (bitcast<u32>(cell.x) * 0x9E3779B1u) ^ (bitcast<u32>(cell.y) * 0x85EBCA77u)
-        ^ (bitcast<u32>(salt + params.counts.w * 131) * 0xC2B2AE3Du);
+        ^ (bitcast<u32>(salt + seed * 131) * 0xC2B2AE3Du);
     n = (n ^ (n >> 15u)) * 0x2C1B3C6Du;
     n = (n ^ (n >> 12u)) * 0x297A2D39u;
     return f32((n ^ (n >> 15u)) >> 8u) / 16777216.0;
@@ -75,7 +80,7 @@ fn wrap(cell: vec2<i32>, size: i32) -> vec2<i32> {
 }
 
 fn noise(cell: vec2<i32>, salt: i32) -> vec4<f32> {
-    let shift = vec2(salt * 37 + params.counts.w * 89, salt * 91 + params.counts.w * 53);
+    let shift = vec2(salt * 37 + seed * 89, salt * 91 + seed * 53);
     return textureLoad(noise_texture, wrap(cell + shift, NOISE), 0);
 }
 
@@ -215,9 +220,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr = pbr_input_from_standard_material(in, is_front);
     let base_before = pbr.material.base_color.rgb;
 
-    let p = (params.texture_from_world * vec4(in.world_position.xyz, 1.0)).xyz;
+    var texture_from_world = params.texture_from_world;
+    seed = params.counts.w;
+    var decay = 0.0;
+    if seed < 0 {
+        texture_from_world = get_local_from_world(in.instance_index);
+        seed = 0;
+        @if(VERTEX_UVS_B) {
+            let owner = vec2<i32>(round(in.uv_b));
+            seed = owner.x + owner.y * 211 + 1;
+            decay = 1.0 - textureLoad(states, owner, 0).r;
+            // Wie `aged` in Rust.
+            decay *= decay;
+        }
+    }
+
+    let p = (texture_from_world * vec4(in.world_position.xyz, 1.0)).xyz;
     // Der kleine Vorrang entscheidet Fasen von genau 45 Grad, sonst wechselt die Achse je Pixel.
-    let n = abs((params.texture_from_world * vec4(in.world_normal, 0.0)).xyz)
+    let n = abs((texture_from_world * vec4(in.world_normal, 0.0)).xyz)
         * vec3(1.0, 1.04, 1.02);
     let texels_per_pixel = max(length(dpdx(p)), length(dpdy(p))) * TEXELS;
     // Knapp über und unter der Fläche dasselbe Texel: Die feste Achse zählt nie mit.
@@ -257,9 +277,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
+    if !stacked && params.layers[0].wear.x > 0.0 {
+        let look = params.layers[0].look;
+        let at = select(coarse, coarse.yx, look.y == 1 && plane.axis != 1);
+        let base = textureLoad(base_textures, wrap(at, TILE >> u32(mip)), look.x, mip).r;
+        level = (base * 5.0 - 2.6) * params.layers[0].wear.x;
+    }
+
     for (var i = 0; i < params.counts.y; i++) {
         let overlay = params.overlays[i];
-        var amount = overlay.amount.x;
+        var amount = mix(overlay.amount.x, overlay.aged.x, decay);
         if amount < 0.0 {
             continue;
         }
@@ -317,7 +344,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Raumlicht (Notiz 0044) steckt als `emissive` im Material, mit dessen Grundfarbe
     // verrechnet. Hier zählt die Farbe der Schicht.
-    let tint = pbr.material.base_color.rgb / max(base_before, vec3(0.001));
+    let tint = select(
+        vec3(1.0),
+        pbr.material.base_color.rgb / max(base_before, vec3(0.001)),
+        base_before > vec3(0.001),
+    );
     pbr.material.emissive = vec4(pbr.material.emissive.rgb * tint, pbr.material.emissive.a);
 
     var out: FragmentOutput;

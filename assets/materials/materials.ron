@@ -81,6 +81,8 @@ Materials(
         "panels": (pattern: Panels, ramp: "panel", joint: Some("shadow")),
         "grass": (pattern: Grass, ramp: "grass", joint: Some("straw")),
         "leaves": (pattern: Leaves, ramp: "leaf", joint: Some("leaf_yellow")),
+        "grain": (pattern: Grain, ramp: "wood"),
+        "weave": (pattern: Weave, ramp: "wood"),
         "battens": (pattern: Battens, ramp: "wood", joint: Some("shadow")),
     },
 
@@ -428,13 +430,41 @@ Materials(
 
     // Oberflächen der Modelle, nach dem Namen des Materials im GLB. Ihre Grundfarbe bleibt.
     // Gilt der längste passende Schlüssel, der im Namen vorkommt; "" ist der Rest.
+    // `texture` ändert nur die Helligkeit, etwa als Maserung.
     props: {
-        "": (overlays: {"dirt": (0.0, 0.35)}),
+        "": (overlays: {"dirt": (0.0, 0.45)}),
+        // Metall
         "cast_iron": (overlays: {"rust": (0.04, 0.75), "dirt": (0.0, 0.3)}),
         "steel": (overlays: {"rust": (0.0, 0.4), "dirt": (0.02, 0.5)}),
+        "metal": (overlays: {"chips": (0.0, 0.2), "rust": (0.01, 0.45), "dirt": (0.02, 0.4)}),
+        "galvanized": (overlays: {"rust": (0.0, 0.3), "dirt": (0.02, 0.5)}),
+        "chrome": (overlays: {"rust": (0.0, 0.25), "dirt": (0.0, 0.5)}),
+        // Lackiert
         "enamel": (overlays: {"chips": (0.0, 0.26), "rust": (0.0, 0.16), "dirt": (0.02, 0.75)}),
+        "fridge": (overlays: {"chips": (0.0, 0.14), "rust": (0.0, 0.18), "dirt": (0.02, 0.7)}),
+        "cabinet": (overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6), "damp": (0.0, 0.2)}),
+        "door_frame": (overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.6)}),
+        // Holz
+        "wood": (texture: Some(("grain", 0.55)), overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6)}),
+        "door_beech": (upright: true, texture: Some(("grain", 0.55)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.04, 0.6)}),
+        "door_stained": (upright: true, texture: Some(("grain", 0.7)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.04, 0.6)}),
+        "door_wood": (upright: true, texture: Some(("grain", 0.55)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.04, 0.6)}),
+        "mdf": (overlays: {"dirt": (0.02, 0.6), "damp": (0.0, 0.3)}),
+        // Stoff
+        "fabric": (texture: Some(("weave", 0.6)), overlays: {"dirt": (0.03, 0.75), "damp": (0.0, 0.25)}),
+        "linen": (texture: Some(("weave", 0.4)), overlays: {"dirt": (0.02, 0.7), "damp": (0.0, 0.25), "mould": (0.0, 0.06)}),
+        "pillow": (texture: Some(("weave", 0.4)), overlays: {"dirt": (0.02, 0.7), "damp": (0.0, 0.2)}),
+        "sofa": (texture: Some(("weave", 0.7)), overlays: {"dirt": (0.04, 0.75), "damp": (0.0, 0.2)}),
+        "wool": (texture: Some(("weave", 0.7)), overlays: {"dirt": (0.03, 0.6)}),
+        // Bad
+        "ceramic": (overlays: {"cracks": (0.0, 0.6), "dirt": (0.01, 0.6), "mould": (0.0, 0.05)}),
+        "tile_": (overlays: {"cracks": (0.0, 0.5), "dirt": (0.01, 0.5), "mould": (0.0, 0.12)}),
         "hdpe": (overlays: {"dirt": (0.05, 0.6)}),
+        "bin_": (overlays: {"dirt": (0.08, 0.7)}),
         "glass": (overlays: {"dirt": (0.0, 0.4)}),
+        // Bleibt sauber: Waren, Papier und alles, was leuchtet.
+        "bread": (), "roll_": (), "pack_": (), "paper": (), "label": (), "photo": (),
+        "bottle": (), "can_": (), "glow": (), "led_": (), "_lit": (), "screen": (), "_warm": (),
     },
 
     // Quellen in der Umgebung. `effects` nennt Auflagen, `wear` hilft den Schichten beim Abfallen.
@@ -476,6 +506,10 @@ Materials(
         courtyard: ("courtyard", 0.5),
         ground: ("meadow", 0.6),
         stairs: ("stair_treads", 0.6),
+        // Möbel: So gut sieht eins aus, dem in der Simulation nichts fehlt. Sein eigener
+        // Zustand kommt als Faktor dazu.
+        furniture: 0.75,
+        doors: 0.6,
         // Je Raumart mehrere Möglichkeiten; jede Wohnung bekommt aus jeder Liste eine.
         // `dado` ist ein Sockel: Baufläche, Zustand, Höhe in Metern.
         rooms: {

@@ -160,6 +160,8 @@ fn levels(pattern: Pattern, seed: u32) -> Vec<(f32, f32)> {
                 Pattern::Stripes => stripes(x, g),
                 Pattern::Panels => panel(x, y, g, seed),
                 Pattern::Grass => grass(x, y, f, c, seed),
+                Pattern::Grain => (grain_lines(x, y, f, seed), 0.0),
+                Pattern::Weave => (weave(x, y, g, c), 0.0),
                 Pattern::Leaves => leaves(x, y, g, seed),
             });
         }
@@ -387,6 +389,24 @@ fn panel(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
     (2.7 + groove + tone * 1.4 + grain * 1.3 + g * 0.5, 0.0)
 }
 
+/// Holzmaserung: lange, leicht wellige Fasern, dazwischen dunkle Poren.
+fn grain_lines(x: usize, y: usize, f: f32, seed: u32) -> f32 {
+    let row = (y as f32 + f * 5.0).rem_euclid(TILE as f32) as usize;
+    let fibre = hash(x / 40, row, seed + 7) - 0.5;
+    let pore = if hash(x / 8, row, seed + 8) > 0.9 {
+        1.2
+    } else {
+        0.0
+    };
+    2.6 + fibre * 2.2 - pore
+}
+
+/// Grobes Gewebe, Faden über Faden.
+fn weave(x: usize, y: usize, g: f32, c: f32) -> f32 {
+    let thread = if (x + y).is_multiple_of(2) { 0.5 } else { -0.5 };
+    2.6 + thread + g * 1.2 + c * 1.6
+}
+
 /// Wiese im Spätherbst: Halme, ein Teil davon schon trocken (zweite Rampe).
 fn grass(x: usize, y: usize, f: f32, c: f32, seed: u32) -> (f32, f32) {
     let shift = (hash(x, 0, seed + 5) * 4.0) as usize;
@@ -448,7 +468,7 @@ pub fn texture_rg(pattern: Pattern, seed: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Pattern; 25] = [
+    const ALL: [Pattern; 27] = [
         Pattern::Brick,
         Pattern::PlasterRough,
         Pattern::PlasterSmooth,
@@ -474,6 +494,8 @@ mod tests {
         Pattern::Panels,
         Pattern::Grass,
         Pattern::Leaves,
+        Pattern::Grain,
+        Pattern::Weave,
     ];
 
     #[test]

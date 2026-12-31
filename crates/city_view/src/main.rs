@@ -84,6 +84,7 @@ mod till_hud;
 mod till_text;
 #[cfg(test)]
 mod walk_tests;
+mod wear;
 
 use std::{
     path::{Path, PathBuf},
@@ -648,7 +649,7 @@ fn main() -> ExitCode {
         app.add_plugins(plugin);
     }
     if let Some(materials) = read_materials(&args) {
-        app.add_plugins(LayeredMaterialPlugin(materials));
+        app.add_plugins((LayeredMaterialPlugin(materials), wear::WearPlugin));
     }
     let light = series.as_ref().and_then(|s| s.light);
     let plays = args.player != PlayerChoice::None;

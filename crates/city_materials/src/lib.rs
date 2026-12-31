@@ -45,6 +45,7 @@ struct LayerParams {
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
 struct OverlayParams {
     amount: Vec4,
+    aged: Vec4,
     look: IVec4,
 }
 
@@ -79,6 +80,8 @@ pub struct LayeredExt {
     noise: Handle<Image>,
     #[texture(103)]
     palette: Handle<Image>,
+    #[texture(104)]
+    states: Handle<Image>,
 }
 
 impl MaterialExtension for LayeredExt {
@@ -132,6 +135,12 @@ impl Layered {
     }
 }
 
+/// Teil vieler zusammengefasster Dinge mit dem Namen seines GLB-Materials. Das Material ist
+/// geteilt; welches Ding eine Ecke gehört, steht in `ATTRIBUTE_UV_1` als (Spalte, Zeile) der
+/// Zustände aus [`Materials::set_states`]. Das Raster hängt am Mesh, Quellen wirken nicht.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct Shared(pub String);
+
 /// Gibt allen Teilen des GLB darunter ein Schichtmaterial, sobald es geladen ist.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct LayeredModel {
@@ -155,6 +164,7 @@ pub struct Materials {
     base: Handle<Image>,
     noise: Handle<Image>,
     palette: Handle<Image>,
+    states: Handle<Image>,
 }
 
 /// Registriert Shader, Texturen und Systeme.
@@ -168,7 +178,7 @@ impl Plugin for LayeredMaterialPlugin {
         let materials = Materials::build(self.0.clone(), &mut images);
         app.insert_resource(materials).add_systems(
             PostUpdate,
-            (dress_models, update_materials)
+            (dress_models, dress_shared, update_materials)
                 .chain()
                 .after(TransformSystems::Propagate)
                 .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
@@ -189,6 +199,14 @@ fn flat(width: usize, height: usize, data: Vec<u8>, format: TextureFormat) -> Im
     };
     let usage = RenderAssetUsages::RENDER_WORLD;
     Image::new(size, TextureDimension::D2, data, format, usage)
+}
+
+/// Ein Byte je Zustand, auch in der Hauptwelt: [`Materials::set_states`] vergleicht damit.
+fn states_image(width: usize, data: Vec<u8>) -> Image {
+    let height = data.len() / width;
+    let mut image = flat(width, height, data, TextureFormat::R8Unorm);
+    image.asset_usage = RenderAssetUsages::default();
+    image
 }
 
 impl Materials {
@@ -240,7 +258,57 @@ impl Materials {
             base: images.add(base),
             noise: images.add(noise),
             palette: images.add(palette),
+            states: images.add(states_image(1, vec![255])),
             def,
+        }
+    }
+
+    /// Setzt den Zustand (1 = gut, 0 = verfallen) aller Dinge mit [`Shared`], je Zeile gleich
+    /// viele. Die Größe muss vor dem ersten Bild feststehen: Danach schreibt Bevy in dieselbe
+    /// Textur, und kein Material wird neu gebaut.
+    pub fn set_states(&self, images: &mut Assets<Image>, width: usize, states: &[f32]) {
+        debug_assert!(states.len().is_multiple_of(width.max(1)));
+        let byte = |s: &f32| (s.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let data: Vec<u8> = states.iter().map(byte).collect();
+        let same = |image: &Image| image.data.as_ref() == Some(&data);
+        if data.is_empty() || images.get(&self.states).is_none_or(same) {
+            return;
+        }
+        if let Some(mut image) = images.get_mut(&self.states) {
+            *image = states_image(width, data);
+        }
+    }
+
+    /// Die Bytes aus [`Self::set_states`].
+    pub fn states<'a>(&self, images: &'a Assets<Image>) -> &'a [u8] {
+        let image = images.get(&self.states);
+        image.and_then(|i| i.data.as_deref()).unwrap_or_default()
+    }
+
+    /// Das geteilte Material hinter [`Shared`].
+    fn shared(&self, base: StandardMaterial, name: &str) -> LayeredMaterial {
+        let part = Layered::new(Kind::Prop(name.into()), 1.0, 0);
+        let mut params = self.params(&part, &GlobalTransform::IDENTITY, &[]);
+        params.counts.w = NONE;
+        let sticks = self.def.prop(name).map(|p| &p.overlays);
+        for (slot, id) in params.overlays.iter_mut().zip(self.def.overlays.keys()) {
+            if let Some((_, bad)) = sticks.and_then(|s| s.get(id)) {
+                slot.aged.x = *bad;
+            }
+        }
+        self.material(base, params)
+    }
+
+    fn material(&self, base: StandardMaterial, params: Params) -> LayeredMaterial {
+        LayeredMaterial {
+            base,
+            extension: LayeredExt {
+                params,
+                base: self.base.clone(),
+                noise: self.noise.clone(),
+                palette: self.palette.clone(),
+                states: self.states.clone(),
+            },
         }
     }
 
@@ -280,6 +348,7 @@ impl Materials {
             let ramp = o.ramp.as_ref();
             OverlayParams {
                 amount: Vec4::new(amount, o.shade, o.roughness.unwrap_or(-1.0), o.fineness),
+                aged: Vec4::splat(amount),
                 look: IVec4::new(
                     ramp.map_or(NONE, |r| index_of(&self.def.ramps, r)),
                     match o.noise {
@@ -352,6 +421,14 @@ impl Materials {
             ..default()
         };
         params.layers[..stack.len()].copy_from_slice(&stack);
+        if let Kind::Prop(name) = &layered.kind
+            && let Some(prop) = self.def.prop(name)
+            && let Some((texture, strength)) = &prop.texture
+        {
+            params.layers[0].look.y = i32::from(prop.upright);
+            params.layers[0].look.x = index_of(&self.def.textures, texture);
+            params.layers[0].wear.x = *strength;
+        }
         params.overlays[..overlays.len()].copy_from_slice(&overlays);
         params.sources[..sources.len()].copy_from_slice(sources);
         params
@@ -394,6 +471,32 @@ fn dress_models(
             ignores: Some(owner),
             zone: Zone::default(),
         });
+    }
+}
+
+/// Teile mit [`Shared`] tauschen ihr Material gegen das geteilte mit Auflagen: eines je
+/// bisherigem Material und Eintrag in `props`.
+#[allow(clippy::type_complexity)]
+fn dress_shared(
+    mut commands: Commands,
+    materials: Res<Materials>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut layered: ResMut<Assets<LayeredMaterial>>,
+    mut known: Local<BTreeMap<(AssetId<StandardMaterial>, String), Handle<LayeredMaterial>>>,
+    parts: Query<(Entity, &Shared, &MeshMaterial3d<StandardMaterial>)>,
+) {
+    for (entity, Shared(name), plain) in &parts {
+        let Some(base) = standard.get(&plain.0) else {
+            continue;
+        };
+        let key = materials.def.prop_key(name).unwrap_or_default().to_owned();
+        let material = known
+            .entry((plain.0.id(), key))
+            .or_insert_with(|| layered.add(materials.shared(base.clone(), name)));
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(material.clone()));
     }
 }
 
@@ -481,19 +584,12 @@ fn update_materials(
             continue;
         }
         let base = plain.and_then(|m| standard.get(&m.0)).cloned();
-        let material = layered.add(LayeredMaterial {
-            base: base.unwrap_or_else(|| StandardMaterial {
-                perceptual_roughness: 0.92,
-                reflectance: 0.2,
-                ..default()
-            }),
-            extension: LayeredExt {
-                params,
-                base: materials.base.clone(),
-                noise: materials.noise.clone(),
-                palette: materials.palette.clone(),
-            },
+        let base = base.unwrap_or_else(|| StandardMaterial {
+            perceptual_roughness: 0.92,
+            reflectance: 0.2,
+            ..default()
         });
+        let material = layered.add(materials.material(base, params));
         commands
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()

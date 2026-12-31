@@ -78,8 +78,24 @@ Böden, Wände und Decken zur Auswahl.
   Quellen wirken nur in ihrer Zone: Der Heizkörper rußt nicht durch die Wand.
 - Einrichtung ist eine Quelle, sobald ihr Objekttyp unter `sources` steht.
 
+**10. Möbel und Türen: Zustand je Ecke statt je Material** (`city_view::wear`).
+
+- Möbel bleiben je Stockwerk und Material zusammengefasst (Notiz 0055). Jede Ecke trägt in
+  `UV_1` die Nummer ihres Möbels oder ihrer Tür, und eine kleine Textur nennt je Nummer den
+  Zustand. Die Nummer ist auch der Seed, zwei gleiche Herde altern also verschieden.
+- Der Zustand eines Möbels ist `ObjectState::condition` mal `district.furniture`. Ändert er sich,
+  ändert sich ein Texel, kein Mesh und kein Material.
+- Türen kennt die Simulation nicht als Objekte mit Zustand. Für sie gilt `district.doors` mal der
+  Faktor der Wohnung aus `units`.
+- Das Raster hängt am Mesh: Bei Möbeln ist das die Welt, bei Türen das Blatt. Die Flecken
+  schwingen also mit.
+- `props` kennt Holz, Stoff, Email, Metall, Keramik und Kunststoff. `texture` legt Maserung oder
+  Gewebe darüber und ändert nur die Helligkeit. Waren, Papier und Leuchtendes bleiben sauber.
+- Quellen wirken nicht auf Möbel und Türen.
+
 ## Alternativen
 
+- **Ein Material je Möbel:** einfacher, aber ohne Zusammenfassung viele hundert Meshes mehr.
 - **Fertige Bilder je Oberfläche und Zustand:** Schäden wiederholen sich sichtbar, und jede
   Kombination aus Material und Zustand wäre ein eigenes Bild.
 - **Masken beim Laden in Texturen backen:** schneller im Bild, aber jede Wand bräuchte eigenen
@@ -93,10 +109,7 @@ Böden, Wände und Decken zur Auswahl.
 - Eine neue Fläche ist ein Eintrag in der Datei. Neue Muster brauchen eine Formel in Rust.
 - Auflagen gelten für alles, auch für Modelle, die es noch nicht gibt.
 - Offen:
-  - **Möbel** (Notiz 0055): Sie sind je Stockwerk und Material zusammengeführt und verlieren
-    dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
-    ein alter Herd neben einem neuen anders aussieht.
-  - **Türen** sind weiter einfarbig.
+  - Möbel ohne GLB (Kästen), Kisten aus Aufträgen, Schalter und Figuren sind weiter einfarbig.
   - **Leistung:** Die Testszene läuft bei Peter flüssig. `--messen` im ganzen Viertel steht aus.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
 - Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
