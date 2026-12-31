@@ -1070,9 +1070,12 @@ fn schichtende_mitten_im_kunden() {
     assert!(!kinds.iter().any(bad), "{kinds:?}");
 }
 
-/// Steht zum Schichtbeginn an der Theke und kassiert.
+/// Steht zum Schichtbeginn an der Theke und kassiert. Die andere ist kaputt, damit alle zu
+/// ihm kommen.
 fn at_till() -> Baker {
     let mut b = baker(at(DAY, 6, 0), true);
+    let other = object_id("mini", "bakery_counter_2");
+    b.sim.set_object_flag(other, "broken", true);
     b.stand(at(DAY, 6, 55), "bakery_shop");
     b.until(at(DAY, 7, 0) + 1);
     b.choose("checkout.pay");
@@ -1188,13 +1191,13 @@ fn status_senkt_die_qualitaet() {
     }
 }
 
-/// Kann die Kundin nicht bezahlen, zählt sie nicht. Bei mehreren Kunden, denn wer zuerst
-/// abgerechnet wird, hängt an den IDs.
+/// Kann die Kundin nicht bezahlen, zählt sie nicht, gleich wer von beiden zuerst abgerechnet
+/// wird. Das hängt an den IDs; beides muss vorkommen.
 #[test]
 fn ohne_bezahlung_zaehlt_niemand() {
     let mut b = at_till();
     let mut orders = [0; 2];
-    for _ in 0..6 {
+    while orders.contains(&0) {
         while b.sim.player_till().unwrap().customer.is_none() {
             assert!(b.sim.now() < at(DAY, 13, 0), "{orders:?}");
             b.sim.step();
