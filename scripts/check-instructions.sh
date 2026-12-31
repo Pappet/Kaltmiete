@@ -2,13 +2,14 @@
 # Rechnet die Simulation deutlich mehr als bisher? (Issue #262, Notiz 0072)
 #
 # Zählt die Instruktionen für einen Spieltag mit cachegrind und vergleicht sie mit dem Sollwert.
-# Anders als die Laufzeit hängt die Zahl kaum von der Maschine ab. Rot wird es nur bei mehr
+# Die Zahl schwankt nicht mit der Last der Maschine, hängt aber von der glibc ab: Der Sollwert
+# gilt für den Runner der CI, lokal weicht sie um einige Prozent ab. Rot wird es nur bei mehr
 # Arbeit als erlaubt; weniger ist ein Hinweis, den Sollwert zu senken.
 #
 # Aufruf: scripts/check-instructions.sh <Programm city_headless, Profil ci>
 #
 # Ist die Mehrarbeit gewollt: die gemeldete Zahl in scripts/instructions.txt eintragen und im
-# Pull Request begründen. Valgrind braucht dafür niemand, die Zahl steht im Log der CI.
+# Pull Request begründen. Die Zahl steht im Log der CI.
 set -euo pipefail
 
 LIMIT_PERCENT=10
@@ -35,7 +36,7 @@ fi
 
 change=$(awk -v c="$count" -v t="$target" 'BEGIN { printf "%+.1f", (c / t - 1) * 100 }')
 echo "Instruktionen: $count, Sollwert $target, Änderung $change %"
-echo "Schedule-Läufe: $runs, je Lauf $((count / runs)) Instruktionen"
+echo "Schedule-Läufe: $runs, je Lauf $((count / runs)) Instruktionen, $(getconf GNU_LIBC_VERSION)"
 
 if ((count * 100 > target * (100 + LIMIT_PERCENT))); then
     echo "::error::Ein Spieltag rechnet $change % mehr als der Sollwert, erlaubt sind $LIMIT_PERCENT %." \

@@ -21,6 +21,8 @@ Rund 4 Milliarden Instruktionen.
 | Was sich ändert | Änderung der Zahl |
 | --- | --- |
 | Gleiches Programm noch einmal | unter 0,001 % |
+| Lauf auf zwei Runnern der CI | unter 0,001 % |
+| glibc 2.43 (Runner) statt 2.39 | −5,1 % |
 | Prozessor ohne AVX (glibc wählt andere Routinen) | −1,0 % |
 | Rust 1.97.1 / 1.101.0 statt 1.100.1 | +1,5 % / −0,9 % |
 | Anderer Seed (2 und 3) | −1,3 % / −1,4 % |
@@ -28,6 +30,10 @@ Rund 4 Milliarden Instruktionen.
 
 Die +15 % kamen mit #250 (Freizeit der Untätigen): 26 % mehr Schedule-Läufe, weil mehr passiert.
 Das ist gewollte Mehrarbeit, kein Rückfall. Von #222 bis #248 waren es zusammen 3,6 %.
+
+**Der größte Einfluss von außen ist die glibc.** Der Runner (Ubuntu 26.04) zählt 5 % weniger als
+ein Rechner mit Ubuntu 24.04. Dasselbe Programm mit der glibc des Runners kommt lokal bis auf
+0,05 % auf den Wert der CI. Der Sollwert stammt deshalb aus der CI: 3.734.923.905.
 
 Mit nur 30 Bewohnern streuen die Seeds um rund ±2 %. 300 Bewohner dauern doppelt so lange wie 150.
 
@@ -50,8 +56,9 @@ Vorläufig, zwei Prüfungen:
 
 1. **Instruktionen gegen einen Sollwert.** `scripts/check-instructions.sh` zählt mit cachegrind
    einen Spieltag und vergleicht mit `scripts/instructions.txt`. **Mehr als 10 % darüber ist rot.**
-   Das liegt weit über den 1 bis 2 % aus Prozessor, Compiler und Seed. Der Schritt läuft im Job
-   „Szenarien und Gates“ und nimmt das dort ohnehin gebaute Programm.
+   Das liegt über den 5 % einer anderen glibc und weit über den 1 bis 2 % aus Prozessor,
+   Compiler und Seed. Der Schritt läuft im Job „Szenarien und Gates“, nimmt das dort
+   ohnehin gebaute Programm und dauert mit Installation von Valgrind 34 bis 37 s.
 2. **Keine Threads.** `crates/city_sim/tests/ein_thread.rs` rechnet einen Spieltag und verlangt,
    dass der Prozess danach nicht mehr Threads hat als vorher. Aussagekräftig ist das im Job
    „Workspace“, wo Cargo die Features des Spiels einschaltet. Das ersetzt die im Issue
@@ -60,7 +67,8 @@ Vorläufig, zwei Prüfungen:
 ### Pflege des Sollwerts
 
 - **Gewollte Mehrarbeit:** Der Pull Request trägt die Zahl aus dem Log der CI in
-  `scripts/instructions.txt` ein und begründet sie. Valgrind braucht dafür niemand.
+  `scripts/instructions.txt` ein und begründet sie. Lokal gezählte Werte taugen dafür nicht
+  (andere glibc), wohl aber für einen Vergleich vorher gegen nachher.
 - **Unter 10 % ist nichts zu tun.** Der Sollwert bleibt stehen, auch wenn er nicht mehr genau
   stimmt. So summieren sich viele kleine Schritte, bis einer die Grenze reißt. Dieser Pull Request
   zahlt dann für die davor; das ist der Preis dafür, dass schleichendes Wachstum auffällt.
@@ -85,8 +93,9 @@ Vorläufig, zwei Prüfungen:
   Cache-Nutzung, Warten auf Sperren oder Dateien.
 - Ebenfalls nicht erfasst: teurerer Code, der nur mit den Features des Spiels mitläuft, die
   Ansicht selbst, LOD 0 mit Navigation und einzelne teure Ticks.
-- Eine neue Rust-Version kann die Zahl um ein bis zwei Prozent verschieben. Nachziehen ist nur
-  nötig, wenn die Grenze reißt.
+- Eine neue Rust-Version kann die Zahl um ein bis zwei Prozent verschieben, ein neues Image der
+  Runner (`ubuntu-latest`) um rund fünf. Das Log nennt die glibc. Springt die Zahl ohne Änderung
+  am Code, den Sollwert in einem eigenen Pull Request nachziehen.
 
 ## Fragen an Peter
 
