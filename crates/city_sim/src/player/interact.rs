@@ -89,10 +89,12 @@ pub enum PlayerEventKind {
         ends_at: SimTime,
         here: bool,
     },
-    /// Seine Schicht ist zu Ende: Ticks, die er da war, und der Lohn dafür.
+    /// Seine Schicht ist zu Ende: Ticks, die er da war, der Lohn dafür und wie viel davon
+    /// Bonus fürs Kassieren ist.
     ShiftEnded {
         worked: u64,
         pay: Money,
+        bonus: Money,
     },
     /// Heute wäre Schicht, aber er ist krankgemeldet.
     ShiftSick,

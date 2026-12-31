@@ -51,7 +51,7 @@ pub use gig::{
 };
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
-pub use job::{JobView, NO_OBJECT};
+pub use job::{AUTO_QUALITY, JobView, NO_OBJECT, ShiftRating, rated};
 pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};

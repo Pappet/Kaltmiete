@@ -15,6 +15,7 @@ use crate::population::object_id;
 use crate::status::SickLeave;
 use city_content::PlayerStartDef;
 use city_core::{Intent, LapseGoal, TimeScale};
+use proptest::prelude::*;
 
 const COUNTER: &str = "bakery_counter_1";
 const APPLY: &str = "job.apply";
@@ -325,6 +326,7 @@ fn lohn_auf_den_cent() {
     let ended = PlayerEventKind::ShiftEnded {
         worked,
         pay: expected,
+        bonus: Money::ZERO,
     };
     assert!(b.kinds().contains(&ended));
     let owed = Money(5_300) + expected;
@@ -649,9 +651,13 @@ fn kasse_bis_zum_schichtende() {
     let kinds = b.kinds();
     let rejected = |k: &PlayerEventKind| matches!(k, PlayerEventKind::Rejected(_));
     assert!(!kinds.iter().any(rejected), "{kinds:?}");
-    let pay = Money(5_300);
-    let worked = SHIFT;
-    assert!(kinds.contains(&PlayerEventKind::ShiftEnded { worked, pay }));
+    // Immer das richtige Wechselgeld: der volle Bonus.
+    let ended = PlayerEventKind::ShiftEnded {
+        worked: SHIFT,
+        pay: Money(5_830),
+        bonus: Money(530),
+    };
+    assert!(kinds.contains(&ended), "{kinds:?}");
 }
 
 /// Der Betrieb rechnet nicht mit ihm: weder beim Personal noch beim Melden.
@@ -1045,6 +1051,7 @@ fn schichtende_mitten_im_kunden() {
     let ended = PlayerEventKind::ShiftEnded {
         worked: SHIFT,
         pay: Money(5_300),
+        bonus: Money::ZERO,
     };
     assert_eq!(b.kinds().iter().filter(|&k| *k == ended).count(), 1);
     b.send(Intent::CompleteInteraction {
@@ -1061,4 +1068,200 @@ fn schichtende_mitten_im_kunden() {
         )
     };
     assert!(!kinds.iter().any(bad), "{kinds:?}");
+}
+
+/// Steht zum Schichtbeginn an der Theke und kassiert.
+fn at_till() -> Baker {
+    let mut b = baker(at(DAY, 6, 0), true);
+    b.stand(at(DAY, 6, 55), "bakery_shop");
+    b.until(at(DAY, 7, 0) + 1);
+    b.choose("checkout.pay");
+    b.sim.step();
+    assert!(b.sim.player_till().is_some(), "{:?}", b.kinds());
+    b
+}
+
+impl Baker {
+    /// Bringt den nächsten Kunden nach `ticks` mit `quality` zu Ende, `None`: automatisch.
+    fn serve(&mut self, quality: Option<f32>, ticks: u64) {
+        let customer = |b: &Baker| b.sim.player_till().unwrap().customer;
+        while !customer(self).is_some_and(|c| c.active) {
+            assert!(self.sim.now() < at(DAY, 13, 0), "niemand kam");
+            self.sim.step();
+        }
+        let since = customer(self).unwrap().since;
+        self.until(since + ticks);
+        let elapsed = ticks;
+        self.send(match quality {
+            Some(quality) => Intent::CompleteInteraction { quality, elapsed },
+            None => Intent::AutomateInteraction,
+        });
+        while customer(self).is_some_and(|c| c.since == since) {
+            self.sim.step();
+        }
+    }
+
+    fn rating(&self) -> ShiftRating {
+        self.sim.player_till().unwrap().shift.unwrap()
+    }
+
+    fn shift(&self) -> Shift {
+        let post = post(self.sim.world(), self.entity).unwrap();
+        post.shift.unwrap()
+    }
+}
+
+/// Je Kunde zählt nur das Ergebnis: selbst kassiert mit seiner Qualität, automatisch 50 %,
+/// und wie lange er braucht, ist gleich. Der Mittelwert macht den Bonus.
+#[test]
+fn bonus_aus_dem_mittelwert() {
+    let mut b = at_till();
+    let rating = |served, bonus_permille| ShiftRating {
+        served,
+        bonus_permille,
+    };
+    assert_eq!(b.rating(), rating(0, 0));
+    b.serve(Some(1.0), 90);
+    assert_eq!(b.rating(), rating(1, 100));
+    b.serve(None, 10);
+    assert_eq!(b.rating(), rating(2, 50));
+    // Eine halbe Stunde für einen Kunden kostet nichts.
+    b.serve(Some(1.0), 30 * MINUTE);
+    assert_eq!(b.rating(), rating(3, 67));
+    // Schlechter als automatisch geht nicht.
+    b.serve(Some(0.1), 90);
+    assert_eq!((b.shift().served, b.shift().quality), (4, 3_000));
+    assert_eq!(b.rating(), rating(4, 50));
+    // Wer mittendrin abbricht, hat niemanden bedient.
+    while b.sim.player_till().unwrap().customer.is_none() {
+        b.sim.step();
+    }
+    b.send(Intent::AbortInteraction);
+    b.until(at(DAY, 13, 0));
+    b.sim.step();
+    assert_eq!(b.record().owed, Money(5_300 + 265));
+    b.assert_conserved();
+}
+
+/// Überweist die Bäckerei am Montag mit dem Bonus, und die Geldmenge stimmt.
+#[test]
+fn bonus_kommt_mit_dem_lohn() {
+    let mut b = at_till();
+    b.serve(Some(1.0), 90);
+    b.send(Intent::AbortInteraction);
+    // Den Rest der Woche fehlt er zweimal, bezahlt wird trotzdem diese Schicht.
+    b.until(at(DAY, 13, 1));
+    stand_in(&mut b.sim, "sidewalk_d");
+    b.until(at(14, 8, 1));
+    let wages = b.messages();
+    let paid =
+        |k: &&MessageKind| matches!(k, MessageKind::Wage { amount, .. } if *amount == Money(5_830));
+    assert_eq!(wages.iter().filter(paid).count(), 1, "{wages:?}");
+    b.assert_conserved();
+}
+
+/// Erkältung und Erschöpfung drücken, was er selbst schafft, nie unter automatisch.
+#[test]
+fn status_senkt_die_qualitaet() {
+    use crate::status::{StatusSource, end_status, set_status};
+    for (effects, permille) in [
+        (&["cold"][..], 700),
+        (&["exhaustion"], 600),
+        (&["cold", "exhaustion"], 500),
+    ] {
+        let mut b = at_till();
+        let entity = b.entity;
+        for id in effects {
+            let from = StatusSource::Interaction(NO_OBJECT);
+            // Unter der Schwelle zur Krankmeldung.
+            set_status(b.sim.world_mut(), entity, id, 0.4, from);
+        }
+        b.serve(Some(1.0), 90);
+        assert_eq!(b.shift().quality, permille, "{effects:?}");
+        b.serve(None, 10);
+        assert_eq!(b.shift().quality, permille + 500, "{effects:?}");
+        for id in effects {
+            end_status(b.sim.world_mut(), entity, id);
+        }
+        b.serve(Some(1.0), 90);
+        assert_eq!(b.shift().quality, permille + 1_500, "{effects:?}");
+    }
+}
+
+/// Kann die Kundin nicht bezahlen, zählt sie nicht. Bei mehreren Kunden, denn wer zuerst
+/// abgerechnet wird, hängt an den IDs.
+#[test]
+fn ohne_bezahlung_zaehlt_niemand() {
+    let mut b = at_till();
+    let mut orders = [0; 2];
+    for _ in 0..6 {
+        while b.sim.player_till().unwrap().customer.is_none() {
+            assert!(b.sim.now() < at(DAY, 13, 0), "{orders:?}");
+            b.sim.step();
+        }
+        let customer = b.sim.player_till().unwrap().customer.unwrap();
+        orders[usize::from(customer.agent < b.id)] += 1;
+        // Leert ihr Konto erst, wenn sie schon an der Kasse steht.
+        let world = b.sim.world();
+        let payer = world.resource::<AgentIndex>().0[&customer.agent];
+        let account = crate::economy::household_account(world, payer).unwrap();
+        crate::test_support::drain_household(&mut b.sim, &account);
+        let before = b.shift().served;
+        b.serve(Some(1.0), 90);
+        assert_eq!(b.shift().served, before);
+    }
+}
+
+proptest! {
+    /// Der Bonus liegt zwischen nichts und dem Höchsten, wächst mit der Qualität und hängt
+    /// nicht daran, wie viele er bediente.
+    #[test]
+    fn bonus_in_grenzen(
+        cents in 0i64..20_000,
+        max in 0u8..=100,
+        all in prop::collection::vec((prop::option::of(0u16..=1_000), 0u16..=1_000), 0..60),
+        times in 2u32..5,
+    ) {
+        let pay = Money(cents);
+        let sum: u64 = all.iter().map(|&(q, work)| u64::from(rated(q, work))).sum();
+        let n = all.len() as u32;
+        let got = bonus(pay, max, n, sum);
+        prop_assert!(got >= Money::ZERO && got <= pay.percent(i64::from(max)));
+        prop_assert_eq!(got, bonus(pay, max, n * times, sum * u64::from(times)));
+        let best: Vec<_> = all.iter().map(|&(q, _)| u64::from(rated(q, 1_000))).collect();
+        prop_assert!(bonus(pay, max, n, best.iter().sum()) >= got);
+        prop_assert_eq!(bonus(pay, max, n, u64::from(n) * 500), Money::ZERO);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+
+    /// Bei jeder Qualität und jeder Zeit: Die Bezahlung hält die Mindestdauer ein, die
+    /// Qualität zählt wie gewertet, und gebucht ist derselbe Preis.
+    #[test]
+    fn jede_qualitaet_und_zeit(permille in 0u16..=1_000, ticks in 1u64..2_000) {
+        let mut b = at_till();
+        while b.sim.player_till().unwrap().customer.is_none() {
+            b.sim.step();
+        }
+        let customer = b.sim.player_till().unwrap().customer.unwrap();
+        b.sim.drain_task_events();
+        b.serve(Some(f32::from(permille) / 1_000.0), ticks);
+        prop_assert_eq!(b.shift().quality, u64::from(permille.max(500)));
+        let events = b.sim.drain_task_events();
+        let counter = object_id("mini", COUNTER);
+        let paid = events.iter().find_map(|e| match &e.kind {
+            TaskEventKind::GoodsPaid { goods, .. } if e.object_id == Some(counter) => {
+                Some((e.at, goods.clone()))
+            }
+            _ => None,
+        });
+        let (ended, goods) = paid.unwrap();
+        prop_assert!(ended >= customer.since + customer.ticks.0);
+        prop_assert!(ended <= customer.since + ticks.max(customer.ticks.0) + 2);
+        let expected: Vec<_> = customer.goods.iter().map(|(g, n, _)| (g.clone(), *n)).collect();
+        prop_assert_eq!(goods, expected);
+        b.assert_conserved();
+    }
 }

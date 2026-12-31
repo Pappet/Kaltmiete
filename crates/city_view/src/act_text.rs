@@ -374,9 +374,13 @@ pub fn note(
             PlayerEventKind::ShiftEnded { worked: 0, .. } => {
                 "Du hast deine Schicht verpasst".into()
             }
-            PlayerEventKind::ShiftEnded { worked, pay } => {
+            PlayerEventKind::ShiftEnded { worked, pay, bonus } => {
+                let extra = match *bonus {
+                    Money::ZERO => String::new(),
+                    bonus => format!("Davon {bonus} Bonus fürs Kassieren\n"),
+                };
                 format!(
-                    "Feierabend: {}, {pay}\nGeld gibt es montags",
+                    "Feierabend: {}, {pay}\n{extra}Geld gibt es montags",
                     length(*worked)
                 )
             }

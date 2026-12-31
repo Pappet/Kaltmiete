@@ -666,6 +666,10 @@ pub fn advance_interactions(world: &mut World) {
     finished_rows.sort_by_key(|(id, _, _)| *id);
     // Ausfälle nach Nutzung (Issue #54): Flag sofort, Defekt nach der Schleife.
     let mut failed: Vec<ObjectId> = Vec::new();
+    // Wo jemand bezahlt hat, und wo der Spieler dabei bediente (Notiz 0076). Wer von beiden
+    // zuerst an der Reihe ist, hängt an den IDs; gewertet wird deshalb nach der Schleife.
+    let mut paid: Vec<ObjectId> = Vec::new();
+    let mut attended: Option<(Entity, ObjectId, Option<u16>)> = None;
 
     for (agent_id, agent_entity, active) in finished_rows {
         // Veraltete Zeile: Die Interaktion wurde in diesem Durchlauf schon
@@ -819,6 +823,16 @@ pub fn advance_interactions(world: &mut World) {
         // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now, outcome);
         crate::player::recap::interaction_ended(world, agent_entity, &active, now);
+        if interaction.is_some_and(|i| i.effects.contains(&Effect::PayForGoods)) {
+            if applies_once {
+                paid.push(active.object_id);
+            } else if crate::player::is_player(world, agent_entity) {
+                attended = Some((agent_entity, active.object_id, active.quality));
+            }
+        }
+    }
+    if let Some((player, object, quality)) = attended.filter(|(_, o, _)| paid.contains(o)) {
+        crate::player::job::served(world, player, object, quality);
     }
     // Defekte in `ObjectId`-Reihenfolge; `settle_queues` folgt in der Kette.
     failed.sort_unstable();
