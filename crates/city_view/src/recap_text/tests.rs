@@ -251,6 +251,8 @@ fn jede_art_und_ihre_breite() {
         Repair,
         MovingAway,
         Other,
+        Gig,
+        StorageFee,
     ];
     let mut names: Vec<&str> = kinds.into_iter().map(label).collect();
     names.sort_unstable();

@@ -1,17 +1,22 @@
 //! Das Postfach mit den Tasten des Spiels, im Viertel mit Spieler und Physik.
 
 use super::*;
-use crate::act::tests::{MORNING, clock, note, pace, playing, record_path, replayed, sim, town};
+use crate::act::tests::{
+    MORNING, clock, note, pace, playing, playing_scenario, record_path, replayed, sim, town,
+};
 use crate::act_text;
 use crate::args::{Args, PlayerChoice};
 use crate::intent_log::LogEntry;
+use crate::locks::tests::game;
 use crate::player::Player;
 use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
 use bevy::window::CursorOptions;
-use city_core::{SimTime, TimeScale};
+use city_content::PlayerStartDef;
+use city_core::{Money, SimTime, TimeScale};
 use city_sim::Households;
 use city_sim::object_id;
+use city_sim::player::MessageKind;
 use city_sim::rent::DunningStage;
 
 const RADIATOR: &str = "a_flat_2_radiator";
@@ -38,13 +43,15 @@ fn fail(app: &mut App, key: &str) -> ObjectId {
     object
 }
 
-/// Gesendete Meldungen und Lesemarken in Reihenfolge.
+/// Gesendete Meldungen, Lesemarken und Zahlungen in Reihenfolge.
 fn wishes(app: &App) -> Vec<Intent> {
     let entries = clock(app).log.entries.iter();
     let posts = entries.filter_map(|e| match e {
         LogEntry::Intent(
             _,
-            i @ (Intent::ReportDefect { .. } | Intent::MarkMessagesRead { .. }),
+            i @ (Intent::ReportDefect { .. }
+            | Intent::MarkMessagesRead { .. }
+            | Intent::PayArrears { .. }),
         ) => Some(i.clone()),
         _ => None,
     });
@@ -503,10 +510,10 @@ fn einblendung_bei_neuer_post() {
     assert_eq!(toast(&app), None);
 }
 
-/// Kündigung und Räumung: Die Kündigung blendet ein, die Räumung meldet schon die Mitte. Das
-/// Postfach bleibt danach lesbar.
+/// Kündigung und Räumung blenden ein. Zu Hause geräumt, steht er danach in der
+/// Notunterkunft, und das Postfach bleibt lesbar.
 #[test]
-fn raeumung_ohne_einblendung() {
+fn raeumung_blendet_ein() {
     let mut app = town(60.0, MORNING);
     let household = sim(&app).player_household().unwrap();
     let contract = sim(&app).contracts().of_tenant(household).unwrap().id;
@@ -521,22 +528,64 @@ fn raeumung_ohne_einblendung() {
     assert_eq!(toast(&app), None);
     sim_mut(&mut app).run_until(at + 1, true);
     frames(&mut app, 3);
-    assert_eq!(sim(&app).player(), None);
-    assert_eq!((toast(&app), note(&app)), (None, act_text::EVICTED));
-    assert_eq!(unread(&app), 2);
+    assert!(sim(&app).player_homeless());
+    assert_eq!(note(&app), act_text::MOVED);
+    let titles = ["Du hast die Wohnung verloren", "Deine Sachen lagern"];
+    let news = (
+        "2 neue Nachrichten".to_owned(),
+        titles.map(str::to_owned).to_vec(),
+    );
+    assert_eq!(toast(&app), Some(news));
+    let layout = &app.world().resource::<Content>().layout;
+    let foot = app.world().resource::<Player>().walk.foot;
+    let mm = [foot.x, foot.y, foot.z].map(|m| (m * 1_000.0).round() as i32);
+    let place = layout.place_at_mm(mm).and_then(|p| layout.place_name(p));
+    assert_eq!(place, Some("Notunterkunft"));
+    assert_eq!(unread(&app), 3);
     tap(&mut app, KeyCode::KeyP);
     let registry = registry();
     let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
     assert_eq!(page.rent[0].text, "Du hast keinen Mietvertrag");
     assert!(page.defects.is_empty());
     assert!(
-        page.messages[1]
+        page.messages[2]
             .text
             .ends_with("Du hast die Wohnung verloren")
     );
     tap(&mut app, KeyCode::KeyP);
     frames(&mut app, 5);
-    assert_eq!((wishes(&app), unread(&app)), (vec![read(1)], 0));
+    assert_eq!((wishes(&app), unread(&app)), (vec![read(2)], 0));
+}
+
+/// Eingabe zahlt den Rückstand, wenn eine Nachricht zur offenen Miete gewählt ist, auch
+/// aus dem Rest, den die Abbuchung stehen lässt.
+#[test]
+fn rueckstand_zahlen_mit_eingabe() {
+    let args = game();
+    let mut scenario = crate::read_scenario(&args).unwrap();
+    // Die Abbuchung nimmt die 50 € über dem Grundbedarf und lässt 150 € stehen.
+    scenario.player = Some(PlayerStartDef {
+        balance: Some(Money(20_000)),
+        no_benefit: true,
+        ..PlayerStartDef::default()
+    });
+    let mut app = playing_scenario(&args, scenario, 60.0, SimTime::at(7, 7, 59), None);
+    sim_mut(&mut app).run_until(SimTime::at(7, 8, 0) + 1, true);
+    app.update();
+    let arrears = sim(&app).player_rent().unwrap().arrears;
+    assert_eq!(arrears, Money(12_425 - 5_000));
+    let left = sim(&app).player_funds().unwrap();
+    tap(&mut app, KeyCode::KeyP);
+    let registry = registry();
+    let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
+    assert!(page.keys.contains("Eingabe zahlt"), "{}", page.keys);
+    tap(&mut app, KeyCode::Enter);
+    after_a_tick(&mut app);
+    assert_eq!(sim(&app).player_rent().unwrap().arrears, Money::ZERO);
+    assert_eq!(sim(&app).player_funds().unwrap(), left - arrears);
+    assert_eq!(wishes(&app), [Intent::PayArrears { amount: arrears }]);
+    let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
+    assert!(!page.keys.contains("zahlt"), "{}", page.keys);
 }
 
 /// In Aufnahmen steht das Postfach, wie es ist: Weder Tasten noch der Beobachter noch die Zeit

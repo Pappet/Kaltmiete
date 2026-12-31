@@ -29,6 +29,11 @@ pub struct PlayerBalance {
     pub shift_lead_minutes: u32,
     /// Ab so vielen Spielminuten Schlaf gibt es beim Aufwachen einen Tagesrückblick.
     pub recap_sleep_minutes: u32,
+    /// Einmalige Gebühr für die nach einer Räumung eingelagerten Sachen (Notiz 0070).
+    pub storage_fee: Money,
+    /// Bekommt sein Haushalt den Grundbedarf? Szenarien schalten ihn mit
+    /// [`PlayerStartDef::no_benefit`] ab.
+    pub social_benefit: bool,
 }
 
 impl Default for PlayerBalance {
@@ -41,6 +46,8 @@ impl Default for PlayerBalance {
             wake_minute: 420,
             shift_lead_minutes: 60,
             recap_sleep_minutes: 240,
+            storage_fee: Money::from_euros(10),
+            social_benefit: true,
         }
     }
 }
@@ -86,6 +93,13 @@ impl PlayerBalance {
             self.recap_sleep_minutes,
             1,
             1_440,
+        );
+        check_range(
+            &mut out,
+            "player.storage_fee",
+            self.storage_fee,
+            Money::ZERO,
+            Money::from_euros(1_000),
         );
         out
     }
@@ -138,6 +152,13 @@ pub struct PlayerStartDef {
     /// Schicht, ist heute seine erste, sonst die nächste.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    /// Ohne Sozialleistung (Issue #171), um den Weg allein über Arbeit zu prüfen. Geschrieben nur,
+    /// wenn gesetzt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_benefit: bool,
+    /// Ohne offene Stellen im Viertel (Issue #171): Es bleiben Gelegenheitsjobs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_openings: bool,
 }
 
 #[cfg(test)]

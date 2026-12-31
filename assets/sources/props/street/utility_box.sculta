@@ -1,0 +1,111 @@
+# Strom-/Verteilerkasten für den Gehweg (props/street/utility_box.glb)
+# Kaltmiete Basic Asset – Verwitterter Berliner Kabelverzweiger der 80er/90er (80×36×115 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedien-/Türfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Gesamtmaße
+w_plinth = 0.80
+d_plinth = 0.36
+h_plinth = 0.24
+
+w_cab = 0.74
+d_cab = 0.31
+cab_z0 = h_plinth
+cab_top_f = 1.115
+cab_top_b = 1.150
+
+# Verwitterter Betonsockel (z = 0..0.24 m), leicht breiter und tiefer als das Gehäuse
+_plinth_base = box(w_plinth, d_plinth, h_plinth - 0.015, z0=0)
+  | bevel(vertical, 0.012, segs=1)
+_plinth_cap = box(w_plinth - 0.016, d_plinth - 0.016, 0.025, z0=h_plinth - 0.020)
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.008, segs=1)
+plinth = union([_plinth_base, _plinth_cap])
+  | mat("plinth_concrete", color=(0.52, 0.51, 0.48), roughness=0.92)
+
+# Dunkle Sockelfuge / Dichtungslippe zwischen Beton und Schrankgehäuse
+_seam_skirt = box(w_cab + 0.008, d_cab + 0.008, 0.022, z0=cab_z0 - 0.004)
+  | bevel(vertical, 0.008, segs=1)
+
+# Vergilbt-graues Hauptgehäuse mit schräg abfallendem Regendach (hinten +Y höher als vorn -Y)
+_cab_main = box(w_cab, d_cab, 0.865, z0=cab_z0 + 0.008)
+  | bevel(vertical, 0.014, segs=1)
+
+# Leicht überstehender, nach vorn geneigter Dachdeckel für Regenablauf
+_roof = loft([
+    (1.095, [(-0.395, -0.178), (0.395, -0.178), (0.395, 0.170), (-0.395, 0.170)]),
+    (1.116, [(-0.395, -0.178), (0.395, -0.178), (0.395, 0.170), (-0.395, 0.170)]),
+    (1.150, [(-0.390,  0.145), (0.390,  0.145), (0.390, 0.170), (-0.390, 0.170)]),
+], segs=1)
+
+# Flache Seiten-Versteifungsrippen (links/rechts ±X) für typischen GFK-Kasten-Look
+_side_ribs = [
+    box(0.010, 0.026, 0.72, at=(sx * (w_cab / 2 + 0.001), y, 0.67))
+    | bevel(all, 0.003, segs=1)
+    for (sx, y) in [(-1, -0.08), (-1, 0.08), (1, -0.08), (1, 0.08)]
+]
+
+# Schranktür-Vertiefung vorn (-Y)
+_door_recess_cut = box(0.656, 0.024, 0.790, at=(0, -d_cab / 2 + 0.002, 0.665))
+cabinet_shell = (union([_cab_main, _roof] + _side_ribs) | cut(_door_recess_cut))
+  | mat("cabinet_body", color=(0.65, 0.64, 0.57), metallic=0.10, roughness=0.68)
+
+# Dunkle Türfuge / Lüftungs-Schattenhintergrund
+_door_gasket = box(0.652, 0.016, 0.786, at=(0, -d_cab / 2 + 0.008, 0.665))
+_vent_back = box(0.380, 0.012, 0.120, at=(0, -d_cab / 2 - 0.002, 0.375))
+_lock_recess_back = box(0.056, 0.012, 0.118, at=(0.242, -d_cab / 2 - 0.002, 0.690))
+dark_recesses = union([_seam_skirt, _door_gasket, _vent_back, _lock_recess_back])
+  | mat("seam_dark", color=(0.12, 0.12, 0.11), roughness=0.88)
+
+# Fronttürblatt (-Y) mit umlaufender Fase, Ausschnitt für Lüftungsschlitze und Griffmulde
+_door_raw = box(0.632, 0.022, 0.766, at=(0, -d_cab / 2 - 0.002, 0.665))
+  | bevel(all, 0.005, segs=1)
+_vent_cut = box(0.366, 0.032, 0.108, at=(0, -d_cab / 2 - 0.008, 0.375))
+_lock_cut = box(0.046, 0.026, 0.106, at=(0.242, -d_cab / 2 - 0.008, 0.690))
+
+# Waagerechte, nach vorn abfallende Lüftungslamellen im unteren Türbereich
+_louvers = [
+    box(0.364, 0.018, 0.008, at=(0, 0, 0))
+    | bevel(all, 0.0015, segs=1)
+    | rot(-28, 0, 0)
+    | move(0, -d_cab / 2 - 0.009, 0.338 + i * 0.024)
+    for i in range(4)
+]
+
+front_door = union([_door_raw | cut(_vent_cut) | cut(_lock_cut)] + _louvers)
+  | mat("cabinet_door", color=(0.68, 0.67, 0.60), metallic=0.12, roughness=0.64)
+
+# Zwei seitliche Scharniere links (-X) und vertikaler T-Griff-Verschluss rechts (+X)
+_hinges = [
+    box(0.022, 0.022, 0.072, at=(-0.318, -d_cab / 2 - 0.012, z)) | bevel(all, 0.003, segs=1)
+    for z in [0.43, 0.89]
+] + [
+    cyl(0.007, 0.082, segs=10, at=(-0.328, -d_cab / 2 - 0.016, z - 0.041))
+    for z in [0.43, 0.89]
+]
+
+# Dunkler T-Griff in der Griffmulde
+_lock_stem = cyl(0.008, 0.018, segs=10, axis=y, at=(0.242, -d_cab / 2 - 0.009, 0.708))
+_lock_bar = box(0.022, 0.010, 0.068, at=(0.242, -d_cab / 2 - 0.014, 0.688))
+  | bevel(all, 0.003, segs=1)
+_lock_cylinder = cyl(0.007, 0.008, segs=10, axis=y, at=(0.242, -d_cab / 2 - 0.017, 0.708))
+
+hardware = union(_hinges + [_lock_stem, _lock_bar, _lock_cylinder])
+  | mat("hardware_dark", color=(0.16, 0.17, 0.18), metallic=0.55, roughness=0.52)
+
+# Kleines ausgeblichenes senfgelbes Warndreieck-Schild oben auf der Türfront
+_tri_frame = extrude2d([(-0.056, -0.042), (0.056, -0.042), (0.0, 0.054)], 0, 0.005)
+  | rot(90, 0, 0)
+  | move(0, -d_cab / 2 - 0.012, 0.905)
+_bolt_top = box(0.010, 0.004, 0.026, at=(0, 0, 0))
+  | rot(0, -18, 0)
+  | move(-0.002, -d_cab / 2 - 0.018, 0.910)
+_bolt_bot = box(0.009, 0.004, 0.028, at=(0, 0, 0))
+  | rot(0, 18, 0)
+  | move(0.002, -d_cab / 2 - 0.018, 0.892)
+hazard_ink = union([_tri_frame, _bolt_top, _bolt_bot])
+  | mat("hazard_ink", color=(0.13, 0.13, 0.12), roughness=0.72)
+
+hazard_plate = extrude2d([(-0.044, -0.034), (0.044, -0.034), (0.0, 0.041)], 0, 0.004)
+  | rot(90, 0, 0)
+  | move(0, -d_cab / 2 - 0.014, 0.905)
+  | mat("hazard_yellow", color=(0.78, 0.63, 0.18), roughness=0.62)

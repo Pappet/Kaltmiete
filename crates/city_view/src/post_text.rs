@@ -91,6 +91,21 @@ impl Mail<'_> {
         open.find(|d| self.pick == Some(Pick::Defect(d.object)) && d.reported_at.is_none())
             .map(|d| d.object)
     }
+
+    /// Der Rückstand, den Eingabe zahlt: Gewählt ist eine Nachricht zur offenen Miete.
+    pub fn payable(&self) -> Option<Money> {
+        let arrears = self.rent.as_ref().map(|rent| rent.arrears);
+        let picked = |(m, _): &&(&Message, bool)| self.pick == Some(Pick::Message(m.id));
+        let (message, _) = self.messages.iter().find(picked)?;
+        let about_rent = match message.kind {
+            MessageKind::Rent { arrears, .. } => arrears.is_positive(),
+            MessageKind::Reminder { .. }
+            | MessageKind::SecondReminder { .. }
+            | MessageKind::Termination { .. } => true,
+            _ => false,
+        };
+        arrears.filter(|arrears| about_rent && arrears.is_positive())
+    }
 }
 
 /// Der Kasten, Abschnitt für Abschnitt. Ein leerer Abschnitt fehlt.
@@ -202,6 +217,9 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::GigRepair { type_id, .. } => {
             format!("Job: {} reparieren", object_name(registry, type_id))
         }
+        MessageKind::Stored { .. } => "Deine Sachen lagern".into(),
+        MessageKind::MovedIn { .. } => "Du hast eine Wohnung".into(),
+        MessageKind::Reinstated { .. } => "Kündigung vom Tisch".into(),
     }
 }
 
@@ -215,10 +233,13 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Hired { .. }
         | MessageKind::Wage { .. }
         | MessageKind::GigCrates { .. }
-        | MessageKind::GigRepair { .. } => Tone::Bright,
+        | MessageKind::GigRepair { .. }
+        | MessageKind::MovedIn { .. }
+        | MessageKind::Reinstated { .. } => Tone::Bright,
         MessageKind::Reminder { .. }
         | MessageKind::SecondReminder { .. }
         | MessageKind::Defect { .. }
+        | MessageKind::Stored { .. }
         | MessageKind::Warning { .. } => Tone::Notice,
         MessageKind::Termination { .. }
         | MessageKind::Eviction { .. }
@@ -234,6 +255,11 @@ fn kept(keep: Money) -> String {
     } else {
         String::new()
     }
+}
+
+/// Was als Nächstes kommt, wenn er nicht zahlt. Alte Stände kennen den Termin nicht.
+fn threat(next: Option<SimTime>, what: &str) -> String {
+    next.map_or(String::new(), |at| format!("\n{what}: {}.", clock_text(at)))
 }
 
 /// Einzelheiten zu einer Nachricht. `defects` wie in [`Mail`], `keep` aus der Balance
@@ -267,11 +293,15 @@ pub fn message_detail(
             }
             text
         }
-        MessageKind::Reminder { arrears, .. } => {
-            format!("Du bist mit {arrears} im Rückstand.{}", kept(keep))
+        MessageKind::Reminder { arrears, next, .. } => {
+            let next = threat(*next, "Zweite Mahnung");
+            format!("Du bist mit {arrears} im Rückstand.{next}{}", kept(keep))
         }
-        MessageKind::SecondReminder { arrears, fee, .. } => {
-            format!("{}\nDarin {fee} Säumnisgebühr.", behind(*arrears))
+        MessageKind::SecondReminder {
+            arrears, fee, next, ..
+        } => {
+            let next = threat(*next, "Kündigung");
+            format!("{}\nDarin {fee} Säumnisgebühr.{next}", behind(*arrears))
         }
         MessageKind::Termination {
             arrears,
@@ -280,7 +310,7 @@ pub fn message_detail(
         } => {
             let leave = if *eviction_at > now {
                 let (at, away) = (clock_text(*eviction_at), due_in(*eviction_at, now));
-                format!("Du musst bis {at} ausziehen, {away}.")
+                format!("Auszug {at}, {away}.\nZahlst du vorher alles, bleibst du.")
             } else {
                 format!("Auszug war {}.", when(*eviction_at, now))
             };
@@ -288,7 +318,17 @@ pub fn message_detail(
         }
         MessageKind::Eviction {
             arrears, refund, ..
-        } => format!("{}\nKaution zurück: {refund}.", behind(*arrears)),
+        } => format!(
+            "{}\nKaution zurück: {refund}.\nSchlafen kannst du in der Notunterkunft.",
+            behind(*arrears)
+        ),
+        MessageKind::Stored { count, fee } => format!(
+            "{count} Stück aus deiner Wohnung lagern im\nGemeindezentrum. Abholen kostet {fee}."
+        ),
+        MessageKind::MovedIn { deposit, rent, .. } => {
+            format!("Kaution {deposit} und erste Woche {rent}\nsind gezahlt.")
+        }
+        MessageKind::Reinstated { .. } => "Alles ist bezahlt, du behältst die Wohnung.".into(),
         MessageKind::Defect { object, .. } => match defects {
             None => "Das war in deiner alten Wohnung.".into(),
             // Ein späterer Ausfall desselben Objekts hat seine eigene Nachricht.
@@ -443,11 +483,13 @@ pub fn page(mail: &Mail, registry: &Registry) -> Page {
         defects: defect_lines(mail, registry),
         messages: message_lines(mail, registry),
         detail: detail.unwrap_or_default(),
-        keys: match (mail.reportable().is_some(), many) {
-            (true, true) => "↑↓ wählen · Eingabe meldet · P schließt",
-            (true, false) => "Eingabe meldet den Mangel · P schließt",
-            (false, true) => "↑↓ wählen · P schließt",
-            (false, false) => "P schließt",
+        keys: match (mail.reportable().is_some(), mail.payable().is_some(), many) {
+            (true, _, true) => "↑↓ wählen · Eingabe meldet · P schließt",
+            (true, _, false) => "Eingabe meldet den Mangel · P schließt",
+            (false, true, true) => "↑↓ wählen · Eingabe zahlt · P schließt",
+            (false, true, false) => "Eingabe zahlt den Rückstand · P schließt",
+            (false, false, true) => "↑↓ wählen · P schließt",
+            (false, false, false) => "P schließt",
         },
     }
 }

@@ -38,7 +38,7 @@ Empfehlungen aus #61 (Fragen 1, 2, 4, 9, 11, 12, 14 und 15).
 | Wohnkostenanteil | übernimmt die Bruttomiete bis 200 € je Woche, gemindert um das Einkommen über dem Grundbedarf. Die Obergrenze kappt die anerkannte Miete, nicht die Auszahlung: 250 € Miete und 50 € Einkommen über dem Grundbedarf ergeben 150 € |
 | Mahnwesen | ab der Fälligkeit: nach 1 Tag Mahnung, nach 7 Tagen zweite Mahnung mit einmalig 5 % Gebühr auf den überfälligen Rückstand, nach 14 Tagen Kündigung; Räumung 7 Tage danach |
 | Ende des Vorgangs | nur bei Rückstand 0 und nur vor der Kündigung |
-| Nach der Kündigung | die Miete läuft bis zur Räumung weiter; eine Zahlung hält die Räumung nicht mehr auf |
+| Nach der Kündigung | die Miete läuft bis zur Räumung weiter; eine Zahlung hält die Räumung nicht mehr auf. *Nachtrag:* beim Spieler schon, wenn sie alles deckt (Notiz 0070) |
 | Räumung | Die Kaution deckt den Rückstand. Was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter. Seine Kasse verlässt das Viertel als „Wegzug“ |
 | Kein Vertrag | Spielerwohnung ohne Spieler (mit ihm: Nachtrag in Notiz 0050), leere Wohnungen, Läden, Gebäude der Stadt |
 
@@ -180,7 +180,8 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
   Viertels um, gälte er als fort. Das gibt es heute nicht.
 - **Spieler:** Seine Wohnung hat noch keinen Vertrag. Wer ihn anlegt, muss entscheiden, was
   Kündigung und Räumung für ihn heißen; `move_out` entfernte ihn wie jeden anderen. *Nachtrag:*
-  umgesetzt, siehe Nachtrag in Notiz 0050. Die Räumung entfernt ihn wie jeden.
+  umgesetzt, siehe Nachtrag in Notiz 0050. Die Räumung entfernt ihn wie jeden. *Nachtrag:* Seit
+  Notiz 0070 bleibt er ohne Wohnung im Viertel und kann dieselbe Wohnung wieder mieten.
 - **Neuer Leerstand bleibt.** Bis M5 zieht niemand nach.
 - **Geldmenge:** Je Woche nehmen die Eigentümer in `mini` 2184 € ein und führen 312 € ab; 316 €
   kommen als Wohnkostenanteil hinzu. Eine Geldsenke fehlt, Kalibrierung in #58.
