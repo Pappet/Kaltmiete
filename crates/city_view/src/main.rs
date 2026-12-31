@@ -856,9 +856,6 @@ fn setup(
         start.cam.transform(),
         camera::FlyCam::new(&start.cam),
     ));
-    if start.args.prepass {
-        cam.insert(bevy::core_pipeline::prepass::DepthPrepass);
-    }
     if start.args.headless {
         let image = Image::new_target_texture(
             start.args.width * start.args.density,

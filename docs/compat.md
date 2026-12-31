@@ -717,8 +717,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Alle anderen Optionen lehnt `--messen` ab.
 - **Flächen:** Der Kopf nennt „Schichtmaterial“ oder „Graubox“ (`--graubox` oder Materialdatei
   nicht lesbar). Mit Graubox zählt die Messung nicht für das Gate, und der Bericht heißt
-  `m3-…-graubox.md`. `--prepass` zeichnet erst die Tiefe und dann nur, was zu sehen ist; sein
-  Bericht heißt `m3-…-prepass.md`.
+  `m3-…-graubox.md`.
 - **Figuren:** Der Kopf nennt, wie viele der 11 Modelle gelesen sind, oder „Kapseln“ mit dem
   Grund: `--kapseln` oder „Modelle fehlen“. Fehlt auch nur eins, zählt die Messung nicht für das
   Gate (vorläufig, Notiz 0056). Also vorher `./scripts/build-figures.sh`. Was fehlt, steht einmal

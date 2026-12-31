@@ -29,8 +29,6 @@ pub struct Header {
     pub capsules: bool,
     /// Schichtmaterial statt einfarbiger Flächen.
     pub layered: bool,
-    /// Mit `--prepass` gemessen.
-    pub prepass: bool,
 }
 
 impl Header {
@@ -283,7 +281,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
          - Licht {}\n\
-         - Flächen: {}{}\n\
+         - Flächen: {}\n\
          - Möbel: {}\n\
          - Türen: {}\n\
          - Figuren: {}\n\
@@ -306,11 +304,6 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
             "Schichtmaterial"
         } else {
             "Graubox"
-        },
-        if head.prepass {
-            ", mit Depth Prepass"
-        } else {
-            ""
         },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
@@ -409,7 +402,6 @@ pub(super) mod tests {
             daylight: false,
             capsules: false,
             layered: true,
-            prepass: false,
         }
     }
 
@@ -440,14 +432,10 @@ pub(super) mod tests {
         assert!(text.contains("- Flächen: Schichtmaterial\n"), "{text}");
         let gray = Header {
             layered: false,
-            prepass: true,
             ..head()
         };
         let text = table(&gray, &rows([60.0; 5]));
-        assert!(
-            text.contains("- Flächen: Graubox, mit Depth Prepass\n"),
-            "{text}"
-        );
+        assert!(text.contains("- Flächen: Graubox\n"), "{text}");
         assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
     }
 

@@ -105,6 +105,8 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
   bis fünf. Teuer sind auch die vielen Zufallsmuster, und nötig war ein Siebtel der Kosten.
 - **Decals für Schmutz:** Sie lägen über den Schichten, kennten das Material darunter nicht
   und hätten ein eigenes Raster.
+- **Depth Prepass** (erst die Tiefe zeichnen, dann nur Sichtbares rechnen): gemessen und
+  verworfen, im Treppenhaus 51,9 statt 62,1 FPS im 1-%-Tief.
 
 ## Folgen
 
@@ -115,8 +117,8 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
     dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
     ein alter Herd neben einem neuen anders aussieht.
   - **Türen** sind weiter einfarbig.
-  - **Leistung:** `--messen` mit vorab gerechneten Flächen steht aus, ebenso der Vergleich mit
-    `--prepass` (erst die Tiefe zeichnen). Gewinnt er nicht, fliegt die Option wieder raus.
+  - **Leistung:** Das Ziel ist erfüllt, im Treppenhaus mit 62,1 FPS im 1-%-Tief (`docs/perf/m3.md`).
+    Der Abstand ist klein.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
 - Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
   geteilt werden.
