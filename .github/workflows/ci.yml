@@ -88,6 +88,14 @@ jobs:
           cargo build --profile ci -p city_headless
           cargo test --profile ci -p city_headless --no-run
           cargo test --profile ci -p city_sim --lib --no-run
+      # Zählt Instruktionen, denn die Laufzeit schwankt auf den Runnern zu stark. Dass die
+      # Simulation mit den Features des Spiels auf einem Thread bleibt, prüft `ein_thread` im
+      # Job „Workspace“.
+      - name: Rechenaufwand eines Spieltags (Issue #262, Notiz 0072)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends valgrind
+          ./scripts/check-instructions.sh target/ci/city_headless
       - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage; Issue #120, ein Tag mit wanderndem Fokus)
         run: cargo test --profile ci -p city_headless --test lod0
       - name: LOD-Zuweisung mit Kamerafahrt, Zeitfaktor-Wechsel und Replay (Issue #120)
