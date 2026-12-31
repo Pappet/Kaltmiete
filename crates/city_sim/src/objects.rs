@@ -577,6 +577,36 @@ fn condition_from_quality(min: u8, max: u8, by_quality: bool, quality: Option<u1
     }
 }
 
+/// Der auswärtige Betrieb repariert `object` (Issue #221): Flags und Zustand
+/// aus den Effekten der Reparatur im Content (`Tag repair`), mit mittlerer
+/// Qualität. Ohne Agenten, also ohne dessen Bedürfnisse und Ware. Liefert den
+/// Zustand in Punkten; `None` ohne Objekt oder Reparatur.
+pub(crate) fn repair_from_outside(world: &mut World, object: ObjectId) -> Option<u8> {
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let type_id = &world.get::<SmartObject>(entity)?.type_id;
+    let catalog = world.resource::<ObjectCatalog>();
+    let interactions = &catalog.objects.get(type_id)?.interactions;
+    let effects = interactions
+        .iter()
+        .filter_map(|id| catalog.interactions.get(id))
+        .find(|i| i.tags.iter().any(|t| t == "repair"))?
+        .effects
+        .clone();
+    let mut state = world.get_mut::<ObjectState>(entity)?;
+    for effect in effects {
+        match effect {
+            Effect::SetFlag(flag, value) => state.set_flag(flag, value),
+            Effect::SetCondition {
+                min,
+                max,
+                by_quality,
+            } => state.condition_milli = condition_from_quality(min, max, by_quality, Some(500)),
+            _ => {}
+        }
+    }
+    Some(state.condition())
+}
+
 /// Wendet Abschlusseffekte einer Interaktion genau einmal an.
 ///
 /// Agenten-Effekte (`ChangeNeed`) wirken auch dann, wenn das Objekt inzwischen

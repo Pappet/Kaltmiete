@@ -134,6 +134,8 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
       - name: Szenario „Behobener Mangel“ (Issue #56, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
+      - name: Handwerker zieht aus, auswärtiger Betrieb repariert (Issue #221, 56 Tage, Seeds 1–3)
+        run: cargo test --profile ci -p city_headless --test handwerker_auszug -- --nocapture
       - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
         run: cargo test --profile ci -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte, Mietvertrag über vier Wochen)

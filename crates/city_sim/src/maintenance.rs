@@ -658,6 +658,12 @@ pub enum MaintenanceEventKind {
         job: crate::craft::JobId,
         call_out: bool,
     },
+    /// Repariert vom auswärtigen Betrieb (Issue #221), ohne Agenten.
+    RepairedFromOutside {
+        job: crate::craft::JobId,
+        object: ObjectId,
+        condition: u8,
+    },
 }
 
 /// Warum ein Auftrag zurück in die Schlange ging (Entwurf 1.11).
@@ -1034,6 +1040,7 @@ pub fn maintenance_tick(world: &mut World) {
         .is_empty()
     {
         crate::craft::assign_jobs(world, now);
+        crate::craft::outside_repairs(world, now);
     }
 }
 

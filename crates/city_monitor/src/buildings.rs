@@ -912,6 +912,10 @@ fn event_text(
                 agent_name(*agent)
             ),
         ),
+        MaintenanceEventKind::RepairedFromOutside { condition, .. } => (
+            ChainKind::Repair,
+            format!("{object} repariert vom auswärtigen Betrieb, Zustand {condition}"),
+        ),
         MaintenanceEventKind::Cancelled { job, call_out, .. } => {
             let cost = if *call_out {
                 "Anfahrt berechnet"
