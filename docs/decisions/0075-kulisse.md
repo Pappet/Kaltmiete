@@ -33,7 +33,7 @@ damit sich dort nichts in die Quere kommt.
 
 **3. Ein Katalog mit Maßen.** Validator und Navigation brauchen Maße, die GLBs liegen aber
 nicht im Repository. `scripts/measure-props.py` misst Hüllquader und Dreiecke aller gebauten
-Props (173) und schreibt `content/decor/props.ron`. Ein Eintrag nennt nur noch die ID. Weicht
+Props (187) und schreibt `content/decor/props.ron`. Ein Eintrag nennt nur noch die ID. Weicht
 ein gelesenes Modell mehr als 1 cm ab, meldet es der Start.
 
 **4. Fünf Arten von Einträgen.** Maße in Metern, Drehung wie bei `PoseDef`.

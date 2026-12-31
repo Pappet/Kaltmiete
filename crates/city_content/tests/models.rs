@@ -22,7 +22,7 @@ fn jede_ware_mit_groesse_nennt_ein_modell() {
         assert!(good.model.is_some(), "`{}` ohne Modell", good.id);
     }
     let bulk: Vec<&str> = bulk.iter().map(|g| g.id.as_str()).collect();
-    assert_eq!(bulk, ["food_parcel", "groceries"]);
+    assert_eq!(bulk, ["food_parcel", "groceries", "ready_meal"]);
 }
 
 /// Zu jedem Modell aus dem Content gibt es eine Sculta-Quelle, auch zu jedem Prop der
