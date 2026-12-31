@@ -978,7 +978,7 @@ fn ausschalten_ohne_modus_von_hand() {
     assert!(cold.fail_object_for_test(object_id("mini", "a_flat_2_stove")));
     hungry_at_home(&mut cold);
     until_doing(&mut cold, "stove.eat_cold", SimTime::at(1, 0, 0));
-    // Tafel: kein Geld, kein Vorrat.
+    // Tafel: kein Geld, kein Vorrat. Er bekommt, was er auch von Hand bekäme (Notiz 0070).
     let (mut bank, _) = start(Some(Money::ZERO), 0);
     switch(&mut bank, true);
     until_doing(&mut bank, "foodbank.take", SimTime::at(5, 0, 0));
@@ -987,7 +987,7 @@ fn ausschalten_ohne_modus_von_hand() {
 
     for (mut sim, name, want) in [
         (cold, "stove.eat_cold", None),
-        (bank, "foodbank.take", Some([0, 1])),
+        (bank, "foodbank.take", Some([0, 6])),
         (beer, "goods.take_beer", Some([1, 0])),
     ] {
         // Leergut kann er daneben noch tragen.
@@ -1089,7 +1089,8 @@ fn einschalten_an_fremden_orten() {
     }
 }
 
-/// Die Räumung trifft ihn mitten im Einkauf: Er zieht aus, der Wunsch bleibt stehen.
+/// Die Räumung trifft ihn mitten im Einkauf: Er bricht ab, bleibt im Autopilot und kommt
+/// ohne Wohnung zurecht.
 #[test]
 fn zwangsraeumung_im_autopilot() {
     let base = sets_out();
@@ -1101,10 +1102,9 @@ fn zwangsraeumung_im_autopilot() {
         let now = sim.now();
         let cause = crate::rent::EndCause::Eviction;
         crate::rent::move_out(sim.world_mut(), household, cause, now);
-        crate::queues::settle_queues(sim.world_mut());
-        assert_eq!(sim.player(), None);
-        assert!(sim.inputs().autopilot && !sim.autopilot(), "{name}");
-        assert_eq!(sim.autopilot_since(), None);
+        assert!(sim.player_homeless() && sim.autopilot(), "{name}");
+        assert!(sim.autopilot_since().is_some() && task(&sim).is_none());
+        assert_eq!(carried(&sim)[0], 0, "{name}: nichts Unbezahltes");
         assert!(!chores(&sim).days.contains_key(&household));
         run_checked(&mut sim, 2 * HOUR, true);
         switch(&mut sim, false);

@@ -196,6 +196,7 @@ pub fn load(
         ..scenario.clone()
     };
     applied.apply(registry).map_err(|e| e.to_string())?;
+    scenario.limit_player(registry);
     let nav = match nav {
         NavMode::Off => None,
         NavMode::Grid => Some(grid_nav(registry, &scenario.districts())?),

@@ -17,6 +17,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
   packt `--replay DATEI.jsonl --package ORDNER`
 - Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
   `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
+- Rechenaufwand gegen den Sollwert (braucht Valgrind): `cargo build --profile ci -p city_headless`, dann
+  `./scripts/check-instructions.sh target/ci/city_headless` (Sollwert nachziehen: Notiz 0072)
 - Prozedurale Basic-Assets bauen: `./scripts/build-assets.sh` (mit Vorschauen: `./scripts/build-assets.sh --render assets/sources/previews`)
 
 ## Harte Regeln

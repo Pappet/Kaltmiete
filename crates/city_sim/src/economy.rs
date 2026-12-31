@@ -445,6 +445,11 @@ pub enum BookingPurpose {
     /// Lohn des Spielers für einen Gelegenheitsjob (Issue #170): aus der Außenwelt für die
     /// Kisten, vom Eigentümer für die Reparatur.
     Gig,
+    /// Kaution des Mieters auf das Kautionskonto, wenn der Spieler nach einer Räumung wieder
+    /// mietet (Issue #171). Verträge vom Start haben sie als Startguthaben.
+    RentDepositPaid { contract: ContractId },
+    /// Gebühr des Spielers für die eingelagerten Sachen, an die Stadt (Issue #171).
+    StorageFee,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -936,6 +941,7 @@ pub fn weekly_payments(world: &mut World) {
         let index = world.resource::<AgentIndex>();
         let catalog = world.resource::<RoleCatalog>();
         let directory = world.resource::<AccountDirectory>();
+        let without_benefit = crate::player::lodging::household_without_benefit(world);
         for (&hh_id, household) in &households.0 {
             let account = Party::Account(AccountId::Household(hh_id));
             let mut members = household.members.clone();
@@ -992,7 +998,9 @@ pub fn weekly_payments(world: &mut World) {
             let n = members.len() as i64;
             let benefit = &rules.social_benefit;
             let basic_need = Money(benefit.basic_need_per_member.cents() * n);
-            if income < Money(benefit.income_threshold_per_member.cents() * n) {
+            if income < Money(benefit.income_threshold_per_member.cents() * n)
+                && without_benefit != Some(hh_id)
+            {
                 let top_up = basic_need - income;
                 if top_up.is_positive() {
                     inflows.push((

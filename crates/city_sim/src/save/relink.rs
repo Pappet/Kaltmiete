@@ -43,7 +43,7 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, GigBoard, GigKind, HandLamps, Mailbox, Message, MessageKind, OpenDoors,
+    ActiveLapse, GigBoard, GigKind, HandLamps, Lodging, Mailbox, Message, MessageKind, OpenDoors,
     PlayerActivity,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
@@ -283,7 +283,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, lodging, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -351,6 +351,7 @@ relink! {
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task, shift }
     GigBoard { day, crates, repair, taken, passed }
+    Lodging { last_home, fee_due }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
     // Haushalte und Geld
@@ -360,7 +361,7 @@ relink! {
     // Mietverträge
     Contract {
         id, unit, tenant, landlord, cold_rent, utilities, deposit, start, housing_benefit, status,
-        arrears, overdue_since, dunning, last_charge, stats, ended,
+        arrears, overdue_since, dunning, last_charge, paid_until, stats, ended,
     }
     Charge { due, cold, reduction, utilities }
     ContractStats {
@@ -517,7 +518,8 @@ impl Relink for PlayerCommand {
             }
             | Self::ReportDefect {
                 object: ObjectId(_),
-            } => {}
+            }
+            | Self::PayArrears { amount: Money(_) } => {}
         }
     }
 }
@@ -535,11 +537,13 @@ impl Relink for MessageKind {
             | Self::Reminder {
                 contract: ContractId(_),
                 arrears: Money(_),
+                next: _,
             }
             | Self::SecondReminder {
                 contract: ContractId(_),
                 arrears: Money(_),
                 fee: Money(_),
+                next: _,
             }
             | Self::Termination {
                 contract: ContractId(_),
@@ -550,6 +554,18 @@ impl Relink for MessageKind {
                 contract: ContractId(_),
                 arrears: Money(_),
                 refund: Money(_),
+            }
+            | Self::Stored {
+                count: _,
+                fee: Money(_),
+            }
+            | Self::MovedIn {
+                contract: ContractId(_),
+                deposit: Money(_),
+                rent: Money(_),
+            }
+            | Self::Reinstated {
+                contract: ContractId(_),
             }
             | Self::Defect {
                 defect: DefectId(_),

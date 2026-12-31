@@ -161,7 +161,8 @@ in den Notizen 0021, 0024, 0025 und 0026:
 - `food_parcel` hat den Nennpreis 2,50 €, `purchase_price` 0, steht in
   keinem Sortiment und trägt die Tags `ingredient`, `pantry` und
   `food_bank`.
-- Nur Haushalte sind berechtigt, keine Obdachlosen (O3).
+- Nur Haushalte sind berechtigt, keine Obdachlosen (O3). *Nachtrag:* Haushalte ohne Wohnung
+  bekommen essfertige Portionen (Notiz 0070).
 - Gezählt wird `ChoreCounters.food_bank_portions` je Haushalt; die Summe
   ist gleich `created[(food_parcel, FoodBank)]`.
 
@@ -250,7 +251,7 @@ Empfehlungen zugestimmt):
 | --- | --- | --- |
 | O1 | Preis von `groceries` | 250 ct (Kochen billiger als Brot) |
 | O2 | Tafel-Schwelle und -Menge | 50 € je Mitglied auf den Kassenstand; Menge bis zum Ziel, Kappe 12 je Mitglied |
-| O3 | Tafel für Obdachlose | nein, kommt mit Eigentum je Agent |
+| O3 | Tafel für Obdachlose | nein, kommt mit Eigentum je Agent. *Nachtrag:* für Haushalte ohne Wohnung ja, vorläufig (Notiz 0070) |
 | O4 | „doppelt“ | nur Haushaltsaufgaben |
 | O5 | Spieler kocht | `stove.cook` nur `[Npc]` mit `ConsumeTag`; `stove.cook_player` ohne Zutat bis 4.1 |
 | O6 | Zugang zum Notbad | über `pass` des Schlafsaals |

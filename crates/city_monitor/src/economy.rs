@@ -356,6 +356,7 @@ pub fn flow_label(category: FlowCategory) -> &'static str {
         FlowCategory::Wholesale => "Großhandel",
         FlowCategory::MovingAway => "Wegzug",
         FlowCategory::OddJobs => "Gelegenheitsjobs",
+        FlowCategory::StorageFee => "Lagergebühr",
         FlowCategory::WalkInCustomers => "Laufkundschaft",
         FlowCategory::CraftServices => "Handwerk",
         FlowCategory::Deposit => "Pfand",

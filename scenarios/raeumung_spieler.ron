@@ -1,0 +1,31 @@
+// Szenario „Räumung und Rückweg“ (Issue #171, Notiz 0070), Kriterium 8 des Umsetzungsplans.
+// Der Spieler hat kein Geld, keine Sozialleistung und keine Aussicht auf eine Stelle.
+// Erster Teil: Er tut nichts und zahlt nichts. Miete an Tag 8 (Tag 7 ab 0 gezählt), Mahnung,
+// zweite Mahnung und Kündigung, an Tag 29 die Räumung. Zweiter Teil: Ab dann steuert ihn der
+// Autopilot. Er schläft in der Notunterkunft, isst von der Tafel, verdient mit
+// Gelegenheitsjobs und mietet wieder, spätestens 28 Tage nach der Räumung.
+// Die Kette, den Rückweg und seine Bedürfnisse prüft `crates/city_headless/tests/raeumung.rs`
+// auf den Seeds 1–3; die Erwartungen hier gelten für das ganze Viertel.
+//   cargo run --release -p city_headless -- --scenario scenarios/raeumung_spieler.ron --check-determinism --report csv
+Scenario(
+    name: "Räumung und Rückweg",
+    district: "mini",
+    seed: 1,
+    days: 57,
+    player: Some((
+        balance: Some(0),
+        no_benefit: true,
+        no_openings: true,
+    )),
+    intents: [
+        Autopilot(at: "29 08:01", on: true),
+    ],
+    expectations: [
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+    ],
+)
