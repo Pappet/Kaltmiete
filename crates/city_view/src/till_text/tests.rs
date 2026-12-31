@@ -1,5 +1,6 @@
 use super::*;
 use crate::till_flow::{Line, Press};
+use city_sim::player::ShiftRating;
 
 fn desk(lines: usize) -> Desk {
     let line = |i: usize| Line {
@@ -47,6 +48,28 @@ fn seiten() {
         page(&desk).unwrap().pieces,
         "ct 1 2 5 10 20 [50 ct]   € 1 2 5 10 20 50"
     );
+}
+
+/// In der Schicht steht beim Warten der Bonus da, mit Erkältung auch, was höchstens geht.
+#[test]
+fn stand_der_schicht() {
+    let mut desk = Desk::default();
+    desk.on_duty = true;
+    let mut sums = |hampered, served, bonus_permille| {
+        desk.hampered = hampered;
+        desk.shift = Some(ShiftRating {
+            served,
+            bonus_permille,
+        });
+        page(&desk).unwrap().sums
+    };
+    assert_eq!(sums(0, 0, 0), WAITING);
+    let bonus = "3 bedient · Bonus bisher 8,5 %";
+    assert_eq!(sums(0, 3, 85), format!("{bonus}\n{WAITING}"));
+    let ill = "Krank oder erschöpft: Qualität höchstens 70 %";
+    assert_eq!(sums(300, 3, 85), format!("{ill}\n{bonus}\n{WAITING}"));
+    // Beides zusammen drückt nicht unter das, was von selbst gilt.
+    assert!(sums(580, 0, 0).contains("höchstens 50 %"));
 }
 
 /// Fertig, aber der Kunde bezahlt noch: Der Kasten sagt nicht, dass niemand da ist, und

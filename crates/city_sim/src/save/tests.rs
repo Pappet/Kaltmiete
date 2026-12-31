@@ -1945,6 +1945,65 @@ fn employment_survives() {
     check(&mut sim, SimTime::at(7, 8, 1));
 }
 
+/// Die Wertung der Schicht übersteht das Laden, auch mitten in einer Bezahlung, und einem
+/// Stand von vor dem Bonus fehlt sie: Dort beginnt sie bei null.
+#[test]
+fn shift_rating_survives() {
+    let (registry, mut sim) = mini();
+    let start = city_content::PlayerStartDef {
+        job: Some("bakery".into()),
+        place: Some("bakery_shop".into()),
+        ..Default::default()
+    };
+    sim.spawn_player(&registry, "mini", &start).unwrap();
+    sim.run_until(SimTime::at(0, 7, 0) + 1, true);
+    let old = {
+        let (old, counts) = replace_bytes(&bytes(&sim), b"\xa6served\x00\xa7quality\x00", b"");
+        let (old, shifts) = replace_bytes(&old, b"\xa5shift\x86", b"\xa5shift\x84");
+        assert_eq!((counts, shifts), (1, 1));
+        old
+    };
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, _) = SimWorld::restore(state, &registry, None).unwrap();
+    assert!(bytes(&loaded) == bytes(&sim));
+
+    sim.push_intent(
+        sim.now(),
+        Intent::ChooseInteraction {
+            object: object_id("mini", "bakery_counter_1"),
+            interaction: "checkout.pay".into(),
+        },
+    )
+    .unwrap();
+    sim.step();
+    for served in 0..2 {
+        while !sim
+            .player_till()
+            .unwrap()
+            .customer
+            .is_some_and(|c| c.active)
+        {
+            assert!(sim.now() < SimTime::at(0, 12, 0), "niemand kam");
+            sim.step();
+        }
+        let loaded = reload(&sim, &registry);
+        same_indexes(&sim, &loaded);
+        assert_eq!(loaded.player_till(), sim.player_till());
+        assert_eq!(sim.player_till().unwrap().shift.unwrap().served, served);
+        sim = loaded;
+        let done = Intent::CompleteInteraction {
+            quality: 0.8,
+            elapsed: 80,
+        };
+        sim.push_intent(sim.now(), done).unwrap();
+        sim.step();
+        // Fertig kassiert, die Mindestdauer läuft noch.
+        sim = reload(&sim, &registry);
+        sim.run_until(sim.now() + 90, true);
+        runs_on(&sim, &registry);
+    }
+}
+
 /// Der Autopilot auf dem Weg zur Bewerbung und an der Theke: Geladen bewirbt er sich genauso.
 #[test]
 fn job_search_survives() {

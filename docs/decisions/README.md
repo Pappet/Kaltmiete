@@ -77,4 +77,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0071 | Replay ab Speicherstand | vorgeschlagen, sechs Punkte vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
+| 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zehn Punkte vorläufig |
 | 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, sechs Punkte vorläufig |

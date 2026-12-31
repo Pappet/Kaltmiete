@@ -11,6 +11,8 @@
 > der Balken entfällt, und das Rückgeld steht da. Damit gelten „Zeit je Kunde“ mit „Zu spät“, die
 > Zeile „über der Höchstdauer“ und die Fragen 1 und 7 nicht mehr.
 
+> **Ergänzt durch Notiz 0076 (2026-12-31):** In der Schicht macht die Qualität einen Lohnbonus.
+
 ## Kontext
 
 Kassieren ist die erste Interaktion, die der Spieler selbst ausführt. Der Prototyp soll zeigen,

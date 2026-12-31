@@ -350,7 +350,7 @@ relink! {
     Serving { since, auto_end, active }
     Employment { post, records }
     Post { business, first_day, shift }
-    Shift { start, end, since, worked }
+    Shift { start, end, since, worked, served, quality }
     Record { owed, warnings, rehire_at }
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task, shift }
