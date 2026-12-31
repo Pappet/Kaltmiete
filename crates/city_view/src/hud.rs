@@ -416,7 +416,8 @@ fn update_help(
     mode: Res<ViewMode>,
     panels: Res<Panels>,
     clock: Res<Clockwork>,
-    (doing, resting, menu): (Option<Res<Doing>>, Option<Res<Resting>>, Option<Res<Menu>>),
+    (doing, resting): (Option<Res<Doing>>, Option<Res<Resting>>),
+    menu: Option<Res<Menu>>,
     mut help: Query<&mut Text, (With<HelpText>, Without<HintText>)>,
     mut hint: Query<(&mut Text, &mut Visibility), With<HintText>>,
 ) {
