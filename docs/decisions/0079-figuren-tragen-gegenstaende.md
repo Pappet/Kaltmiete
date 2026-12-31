@@ -1,6 +1,6 @@
 # 0079 – Figuren tragen Hüte, Werkzeug, Essen und Getränke
 
-- **Status:** vorgeschlagen, drei Punkte festgelegt, dreizehn vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 3b (Issue #279)
 - **Ergänzt:** 0054 (Figuren und Animationen), 0056 (Figuren als Standard)
@@ -17,6 +17,7 @@ Figurenpaket.
 - „Klar dürfen Figuren etwas halten“.
 - An der Probe mit seinen Figuren: Der **Sitz der Bäckermütze** passt.
 - Ebenso der **Schraubenschlüssel in der Hand**.
+- **Teller:** Ist beim Essen ein Tisch da, steht er auf dem Tisch, sonst bleibt er in der Hand.
 
 ## Entscheidung
 
@@ -131,10 +132,9 @@ Gebaut ist jeweils die Empfehlung.
 6. **Punks mit hohen Haaren:** Hut trotzdem aufsetzen? Empfehlung: ja, bis ein Bild stört.
 7. **Helm auch auf dem Weg** zum Auftrag und zurück? Empfehlung: ja, so erkennt man den Handwerker auf der Straße.
 8. **Wollmütze für jeden dritten, nur draußen?** Drinnen ist sie sofort weg. Empfehlung: ja.
-9. **Teller auf dem Tisch statt in der Hand,** wo es einen Tisch gibt? Empfehlung: ja.
-10. **Welche Hand geht beim Essen und Trinken zum Mund?** Angenommen ist die rechte. Empfehlung: an den Bildern
+9. **Welche Hand geht beim Essen und Trinken zum Mund?** Angenommen ist die rechte. Empfehlung: an den Bildern
     prüfen; ist es die linke, tauschen Gabel, Brot und Getränke die Seite.
-11. **Flasche zwischen zwei Schlucken:** Der Arm hängt, die Flasche zeigt nach vorn. Empfehlung: hinnehmen, wenn es
+10. **Flasche zwischen zwei Schlucken:** Der Arm hängt, die Flasche zeigt nach vorn. Empfehlung: hinnehmen, wenn es
     nicht auffällt, sonst wie den Teller aufrecht halten.
-12. **Einkaufsroller** folgt starr und schwenkt in Kurven mit? Empfehlung: ja.
-13. **Leitungswasser** bleibt ohne Glas, dafür gibt es kein Modell. Empfehlung: so lassen.
+11. **Einkaufsroller** folgt starr und schwenkt in Kurven mit? Empfehlung: ja.
+12. **Leitungswasser** bleibt ohne Glas, dafür gibt es kein Modell. Empfehlung: so lassen.
