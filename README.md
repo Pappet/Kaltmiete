@@ -37,6 +37,7 @@ crates/
   city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
   city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
+  city_materials     Schichtmaterial: Texturen, Auflagen, Umgebung
   city_physics       Adapter für Avian 3D
   city_tools_common  SPECTRUM-Look für die egui-Tools
   city_import        Blender-glTF-Import            (Programm)
@@ -79,6 +80,7 @@ cargo run -p city_monitor -- --scenario scenarios/heizungsausfall.ron --day 3 --
 cargo run --release -p city_view             # spielen: Mo 07:00 in der eigenen Wohnung, Tasten: docs/compat.md
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron  # mitten hinein, sieben Vorlagen: docs/compat.md
 cargo run --release -p city_view -- --beobachter  # Mini-Viertel ohne Spieler ab Di 03:30
+cargo run --release -p city_view -- --graubox  # Flächen einfarbig statt mit Schichtmaterial
 cargo run --release -p city_view -- --kapseln  # Bewohner als Kapseln statt Figuren
 cargo run --release -p city_view -- --record fahrt.jsonl  # Fahrt für --replay aufzeichnen
 cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten

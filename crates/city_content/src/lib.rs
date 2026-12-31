@@ -11,6 +11,7 @@ mod district;
 mod goods;
 mod items;
 mod maintenance;
+pub mod materials;
 mod names;
 mod objects;
 mod player_start;

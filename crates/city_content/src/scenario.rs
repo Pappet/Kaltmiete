@@ -456,11 +456,31 @@ impl Expectation {
         }
     }
 
-    /// Eine Ausnahme der Schichtzeit nennt eine Rolle, die es gibt, und senkt den Anteil.
-    fn check_attendance_roles(&self, registry: &Registry) -> Result<(), ContentError> {
+    /// Kritische Bedürfnisse gibt es, und sie können unter die Schwelle fallen.
+    fn check_critical_needs(&self, registry: &Registry) -> Result<(), ContentError> {
+        let Expectation::CriticalNeeds { needs, below, .. } = self else {
+            return Ok(());
+        };
+        watches_nothing(registry, needs, *below).map_or(Ok(()), |reason| {
+            Err(ContentError::Invalid {
+                id: self.rule().into(),
+                reason,
+            })
+        })
+    }
+
+    /// Die Schichtzeit verlangt einen Anteil über 0 und höchstens 1. Eine Ausnahme nennt eine
+    /// Rolle, die es gibt, und senkt ihn.
+    fn check_attendance(&self, registry: &Registry) -> Result<(), ContentError> {
         let Expectation::ShiftAttendance { min_share, roles } = self else {
             return Ok(());
         };
+        if !(*min_share > 0.0 && *min_share <= 1.0) {
+            return Err(ContentError::Invalid {
+                id: self.rule().into(),
+                reason: format!("`min_share` ist {min_share}, nötig ist über 0 und höchstens 1"),
+            });
+        }
         for (role, share) in roles {
             let known = registry.roles.contains_key(role);
             if !known || !(0.0..*min_share).contains(share) {
@@ -480,15 +500,7 @@ impl Expectation {
     fn check_player(&self, registry: &Registry, player: bool) -> Result<(), ContentError> {
         let reason = match self {
             Expectation::PlayerSurvives { needs, below, .. } => {
-                let unknown = needs.iter().find(|n| !registry.needs.contains_key(*n));
-                match unknown {
-                    Some(need) => Some(format!("unbekanntes Bedürfnis `{need}`")),
-                    // Unter 0 liegt nie ein Bedürfnis.
-                    None if below.is_nan() || *below <= 0.0 => {
-                        Some("`below` ist nicht über 0".into())
-                    }
-                    None => needs.is_empty().then(|| "ohne Bedürfnis".into()),
-                }
+                watches_nothing(registry, needs, *below)
             }
             Expectation::PlayerRentOnTime { min_payments } => {
                 (*min_payments == 0).then(|| "`min_payments` ist 0".into())
@@ -540,6 +552,17 @@ impl Expectation {
     }
 }
 
+/// Warum eine Regel über `needs` unter `below` nie etwas melden könnte.
+fn watches_nothing(registry: &Registry, needs: &[String], below: f32) -> Option<String> {
+    let unknown = needs.iter().find(|n| !registry.needs.contains_key(*n));
+    match unknown {
+        Some(need) => Some(format!("unbekanntes Bedürfnis `{need}`")),
+        // Unter 0 liegt nie ein Bedürfnis.
+        None if below.is_nan() || below <= 0.0 => Some("`below` ist nicht über 0".into()),
+        None => needs.is_empty().then(|| "ohne Bedürfnis".into()),
+    }
+}
+
 impl ScenarioDef {
     /// Liest ein Szenario aus einer RON-Datei.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ContentError> {
@@ -558,7 +581,8 @@ impl ScenarioDef {
         for expectation in &self.expectations {
             expectation
                 .check_band()
-                .and_then(|()| expectation.check_attendance_roles(registry))
+                .and_then(|()| expectation.check_attendance(registry))
+                .and_then(|()| expectation.check_critical_needs(registry))
                 .and_then(|()| expectation.check_player(registry, self.player.is_some()))
                 .map_err(|e| self.invalid_in_scenario(e))?;
         }
@@ -1438,6 +1462,32 @@ mod tests {
         for role in ["\"backer\": 0.5", "\"baker\": 0.9", "\"baker\": -0.1"] {
             let text = format!("ShiftAttendance(min_share: 0.9, roles: {{{role}}})");
             assert!(apply(&text).unwrap_err().contains("Ausnahme"), "{role}");
+        }
+        for share in ["0.0", "-0.5", "1.1", "NaN"] {
+            let text = format!("ShiftAttendance(min_share: {share})");
+            assert!(apply(&text).unwrap_err().contains("`min_share`"), "{share}");
+        }
+    }
+
+    /// Was `CriticalNeeds` still nicht prüfte, lehnt das Laden ab (Issue #253).
+    #[test]
+    fn critical_needs_watch_something() {
+        let apply = |needs: &str, below: &str| {
+            let text = format!("CriticalNeeds(needs: [{needs}], below: {below}, max_minutes: 60)");
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            scenario.expectations = vec![ron::from_str(&text).unwrap()];
+            let result = scenario.apply(&mut content());
+            result.map_err(|e| e.to_string())
+        };
+        apply("\"hunger\", \"thirst\"", "10.0").unwrap();
+        for (needs, below, expected) in [
+            ("\"hunger\", \"hungr\"", "10.0", "`hungr`"),
+            ("", "10.0", "ohne Bedürfnis"),
+            ("\"hunger\"", "0.0", "`below`"),
+            ("\"hunger\"", "NaN", "`below`"),
+        ] {
+            let error = apply(needs, below).unwrap_err();
+            assert!(error.contains(expected), "{error}");
         }
     }
 

@@ -911,6 +911,7 @@ mod tests {
                 levels: Vec::new(),
             },
             None,
+            None,
         );
         world.flush();
         (world.remove_resource().unwrap(), cut)
