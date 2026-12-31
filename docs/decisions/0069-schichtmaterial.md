@@ -50,8 +50,21 @@ Texeln breiten Kacheln und den passenden Mipstufen.
 würde Spielstände und Aufnahmen ungültig machen. Gelesen wird die Datei trotzdem nur von
 `city_content`.
 
-**7. Eigene Crate `city_materials`.** Vorerst nur mit einer Testszene
-(`cargo run --release -p city_materials --example schichten`). Das Spiel benutzt sie noch nicht.
+**7. Eigene Crate `city_materials`**, mit einer Testszene
+(`cargo run --release -p city_materials --example schichten`).
+
+**8. Im Spiel zuerst draußen** (`city_view::skin`): Straße, Gehweg, Fassaden, Dächer.
+
+- Was wo liegt und in welchem Zustand, steht unter `district` in derselben Datei. Fassaden
+  gelten reihum je Haus.
+- Fassade ist jede senkrechte Wandfläche, vor der kein Raum liegt. Sie hat ein eigenes Mesh je
+  Hausseite und Stockwerk, Straße und Gehweg je Außenzone. So bleiben es wenige Quellen je Mesh.
+- Quellen kommen aus dem Grundriss: Fenster, Haustüren, Dachkanten, Hausecken, Wandfuß,
+  Rinnstein und Mülltonnen.
+- Das Raumlicht (Notiz 0044) steckt mit der Grundfarbe verrechnet in `emissive`. Die Grundfarbe
+  ist deshalb Weiß, und der Shader nimmt beides mit der Schichtfarbe mal.
+- Die Häuser haben Flachdächer, also Dachpappe statt Ziegel.
+- `--graubox` zeigt die einfarbigen Flächen von vorher, ebenso eine fehlende oder kaputte Datei.
 
 ## Alternativen
 
@@ -67,14 +80,11 @@ würde Spielstände und Aufnahmen ungültig machen. Gelesen wird die Datei trotz
 
 - Eine neue Fläche ist ein Eintrag in der Datei. Neue Muster brauchen eine Formel in Rust.
 - Auflagen gelten für alles, auch für Modelle, die es noch nicht gibt.
-- Offen vor dem Einbau in `city_view`:
-  - **Raumlicht** (Notiz 0044): Es liegt als `emissive_texture` auf den Meshes und muss mit der
-    Schichtfarbe malgenommen werden, wie im Prototyp-Branch.
-  - **Zusammengeführte Möbel** (Notiz 0055): Sie verlieren Lage, Zustand und Namen des
-    Materials. Das Schichtmaterial braucht sie je Möbel oder je Ecke.
-  - **Leistung:** nur unter Lavapipe gelaufen, auf einer echten Grafikkarte nicht gemessen.
-    Teuer sind die Schleifen über Quellen, je Texel bis zu dreimal.
-  - **Quellen aus dem Grundriss:** Fenster, Türen, Dachkanten und Ecken setzt die Testszene von
-    Hand; `city_graybox` kennt sie.
+- Offen:
+  - **Möbel** (Notiz 0055): Sie sind je Stockwerk und Material zusammengeführt und verlieren
+    dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
+    ein alter Herd neben einem neuen anders aussieht.
+  - **Innenwände, Böden, Höfe und Gelände** sind weiter einfarbig.
+  - **Leistung:** Die Testszene läuft bei Peter flüssig. `--messen` im ganzen Viertel steht aus.
 - Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
   geteilt werden.

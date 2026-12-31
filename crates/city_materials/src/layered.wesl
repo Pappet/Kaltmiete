@@ -17,7 +17,7 @@ struct Layer {
     wear: vec4<f32>,
     // Textur, Rampe, Rampe der Fugen, 1 = bricht in Stücken
     look: vec4<i32>,
-    // Größe eines Stücks in Texeln
+    // Größe eines Stücks in Texeln, Versatz jeder zweiten Reihe
     piece: vec4<i32>,
 }
 
@@ -59,6 +59,9 @@ struct Plane {
     depth: f32,
 }
 
+// Weniger feine Flecken, je gröber die Texel der Ferne sind. Sonst krisselt es dort.
+var<private> calm: f32 = 1.0;
+
 fn hash(cell: vec2<i32>, salt: i32) -> f32 {
     var n = (bitcast<u32>(cell.x) * 0x9E3779B1u) ^ (bitcast<u32>(cell.y) * 0x85EBCA77u)
         ^ (bitcast<u32>(salt + params.counts.w * 131) * 0xC2B2AE3Du);
@@ -95,7 +98,14 @@ fn blend(a: f32, b: f32, share: f32) -> f32 {
 }
 
 fn patches(cell: vec2<i32>, coarse_salt: i32, fine_salt: i32, fineness: f32) -> f32 {
-    return blend(noise(cell, coarse_salt).r, noise(cell, fine_salt).g, fineness);
+    return blend(wide(cell, coarse_salt), noise(cell, fine_salt).g, fineness * calm);
+}
+
+// Grobe Flecken ohne sichtbare Wiederholung: Die Rauschtextur kachelt alle 8 m, das zweite,
+// dreimal so große Feld aus ihr erst alle 24 m.
+fn wide(cell: vec2<i32>, salt: i32) -> f32 {
+    let slow = vec2<i32>(floor(vec2<f32>(cell) / 3.0));
+    return blend(noise(cell, salt).r, noise(slow, salt + 71).r, 0.45);
 }
 
 // Mitte eines Texels in der Welt.
@@ -149,9 +159,11 @@ fn top_layer(cell: vec2<i32>, plane: Plane) -> i32 {
         if layer.look.w == 1 {
             // Das ganze Stück entscheidet gemeinsam, an seiner Mitte.
             let size = layer.piece.xy;
-            let index = vec2<i32>(floor(vec2<f32>(cell) / vec2<f32>(size)));
-            let middle = index * size + size / 2;
-            limit = blend(noise(middle, 0).r, hash(index, 5), layer.wear.z);
+            let row = i32(floor(f32(cell.y) / f32(size.y)));
+            let shift = vec2(abs(row % 2) * layer.piece.z, 0);
+            let index = vec2<i32>(floor(vec2<f32>(cell + shift) / vec2<f32>(size)));
+            let middle = index * size + size / 2 - shift;
+            limit = blend(wide(middle, 0), hash(index, 5), layer.wear.z);
             add = wear_at(world_of(middle, plane));
         } else {
             limit = patches(cell, 0, i, layer.wear.z);
@@ -201,6 +213,7 @@ fn color_of(ramp: i32, level: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
+    let base_before = pbr.material.base_color.rgb;
 
     let p = (params.texture_from_world * vec4(in.world_position.xyz, 1.0)).xyz;
     // Der kleine Vorrang entscheidet Fasen von genau 45 Grad, sonst wechselt die Achse je Pixel.
@@ -220,6 +233,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // In der Ferne gröbere Texel statt Flimmern.
     let mip = clamp(i32(floor(log2(max(texels_per_pixel * 0.75, 1.0)))), 0, LAST_MIP);
+    calm = 1.0 - 0.2 * f32(mip);
     let step = 1 << u32(mip);
     let coarse = vec2<i32>(floor(uv * TEXELS / f32(step)));
     let cell = coarse * step + step / 2;
@@ -300,6 +314,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let shaded = pbr.material.base_color.rgb * pow(0.72, -steps);
         pbr.material.base_color = vec4(min(shaded, vec3(1.0)), pbr.material.base_color.a);
     }
+
+    // Raumlicht (Notiz 0044) steckt als `emissive` im Material, mit dessen Grundfarbe
+    // verrechnet. Hier zählt die Farbe der Schicht.
+    let tint = pbr.material.base_color.rgb / max(base_before, vec3(0.001));
+    pbr.material.emissive = vec4(pbr.material.emissive.rgb * tint, pbr.material.emissive.a);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

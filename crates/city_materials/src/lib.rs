@@ -257,7 +257,7 @@ impl Materials {
                         joint.map_or(NONE, |j| index_of(&self.def.ramps, j)),
                         i32::from(layer.breaks == Breaks::Piece),
                     ),
-                    piece: IVec4::new(w, h, 0, 0),
+                    piece: IVec4::new(w, h, pattern::row_shift(texture.pattern) as i32, 0),
                 })
             })
             .collect()

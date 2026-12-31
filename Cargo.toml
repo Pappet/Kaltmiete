@@ -20,6 +20,7 @@ city_scene = { path = "crates/city_scene" }
 city_save = { path = "crates/city_save" }
 city_headless = { path = "crates/city_headless" }
 city_sim = { path = "crates/city_sim" }
+city_materials = { path = "crates/city_materials" }
 city_physics = { path = "crates/city_physics" }
 city_tools_common = { path = "crates/city_tools_common" }
 

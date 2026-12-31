@@ -107,7 +107,17 @@ pub fn piece(pattern: Pattern) -> [u32; 2] {
         Pattern::RoofTiles => [16, 20],
         Pattern::Brick => [16, 5],
         Pattern::Battens => [TILE as u32, 20],
+        Pattern::Cobbles => [10, 10],
+        Pattern::Boards => [TILE as u32, 10],
         _ => [1, 1],
+    }
+}
+
+/// So weit ist jede zweite Reihe solcher Stücke nach links gerückt.
+pub fn row_shift(pattern: Pattern) -> u32 {
+    match pattern {
+        Pattern::Cobbles => 5,
+        _ => 0,
     }
 }
 
@@ -130,6 +140,10 @@ fn levels(pattern: Pattern, seed: u32) -> Vec<(f32, f32)> {
                 Pattern::Sand => (2.4 + g * 2.4 + f * 3.0, 0.0),
                 Pattern::RoofTiles => roof_tile(x, y, g, seed),
                 Pattern::Battens => batten(x, y, g),
+                Pattern::Cobbles => cobble(x, y, g, seed),
+                Pattern::Asphalt => asphalt(g, f, c),
+                Pattern::RoofingFelt => felt(x, y, g, c),
+                Pattern::Boards => board(x, y, g, seed),
             });
         }
     }
@@ -202,6 +216,46 @@ fn batten(x: usize, y: usize, g: f32) -> (f32, f32) {
     }
 }
 
+/// Kopfsteinpflaster, 16 cm: gewölbte Steine mit runden Ecken, reihenweise versetzt.
+fn cobble(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    let row = y / 10;
+    let u = (x + row % 2 * row_shift(Pattern::Cobbles) as usize) % TILE;
+    let (ix, iy) = (u % 10, y % 10);
+    let corner = |a: usize| a == 0 || a == 8;
+    if ix == 9 || iy == 9 || (corner(ix) && corner(iy)) {
+        return (1.0 + g * 1.5, 1.0);
+    }
+    let tone = hash(u / 10, row, seed + 7) - 0.5;
+    let dome = 3.4 - (ix as f32 - 3.2).hypot(iy as f32 - 3.2) * 0.42;
+    (dome + tone * 2.0 + g * 1.0, 0.0)
+}
+
+/// Asphalt: dunkel, mit hellen Körnern.
+fn asphalt(g: f32, f: f32, c: f32) -> (f32, f32) {
+    let chip = if g > 0.4 { 1.4 } else { 0.0 };
+    (2.2 + g * 1.0 + f * 1.4 + c * 1.6 + chip, 0.0)
+}
+
+/// Dachpappe in Bahnen von 1 m mit überlappender Naht.
+fn felt(x: usize, y: usize, g: f32, c: f32) -> (f32, f32) {
+    let seam = match (y % 64, (x + y / 64 * 130) % TILE) {
+        (0, _) | (_, 0) => -1.8,
+        (1..=5, _) => 0.9,
+        _ => 0.0,
+    };
+    (2.6 + seam + g * 1.6 + c * 2.0, 0.0)
+}
+
+/// Schalbretter, 16 cm breit.
+fn board(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    if y.is_multiple_of(10) {
+        return (1.0, 1.0);
+    }
+    let tone = hash(x / 160, y / 10, seed + 7) - 0.5;
+    let grain = hash(x / 12, y, seed + 9) - 0.5;
+    (2.6 + tone * 1.6 + grain * 1.2 + g * 0.6, 0.0)
+}
+
 /// Grundtextur als RG-Bytes mit allen Mipstufen hintereinander: Stufe und Fugenanteil.
 pub fn texture_rg(pattern: Pattern, seed: u32) -> Vec<u8> {
     let mut level = levels(pattern, seed);
@@ -233,7 +287,7 @@ pub fn texture_rg(pattern: Pattern, seed: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Pattern; 8] = [
+    const ALL: [Pattern; 12] = [
         Pattern::Brick,
         Pattern::PlasterRough,
         Pattern::PlasterSmooth,
@@ -242,6 +296,10 @@ mod tests {
         Pattern::Sand,
         Pattern::RoofTiles,
         Pattern::Battens,
+        Pattern::Cobbles,
+        Pattern::Asphalt,
+        Pattern::RoofingFelt,
+        Pattern::Boards,
     ];
 
     #[test]

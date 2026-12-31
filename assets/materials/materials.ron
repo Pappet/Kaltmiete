@@ -17,6 +17,12 @@ Materials(
         "sand": ("2b241b", "40372a", "574b39", "6c5e48", "807058", "93836a"),
         "roof_tile": ("291714", "3d221c", "523026", "673d30", "7b4d3d", "8d604e"),
         "wood": ("1c1512", "2b1f19", "3c2b21", "4f3a2b", "634a37", "785c45"),
+        "asphalt": ("2a2b2d", "37383a", "444547", "515253", "5f5f5f", "6f6f6d"),
+        "cobble": ("2c2d30", "434447", "595a5b", "6d6d6b", "807f7a", "939088"),
+        "felt": ("222324", "2f3031", "3c3d3d", "494a48", "575754", "66655f"),
+        "beige": ("3d372d", "544c3f", "6d6352", "857a66", "998d78", "aba08b"),
+        "olive": ("272c22", "394033", "4c5444", "606855", "727a66", "848b77"),
+        "oxblood": ("2c1917", "432724", "5a3632", "6f4640", "82564e", "94675e"),
         "shadow": ("0b0a09", "12100e", "191613", "201c18", "27221d", "2e2822"),
         "moss": ("181c13", "242a1a", "323a23", "424a2d", "535a38", "666a45"),
         "rust": ("2a130c", "431d10", "5e2b15", "793c1c", "915027", "a5683a"),
@@ -32,6 +38,10 @@ Materials(
         "slabs": (pattern: Slabs, ramp: "concrete", joint: Some("shadow")),
         "sand": (pattern: Sand, ramp: "sand"),
         "roof_tiles": (pattern: RoofTiles, ramp: "roof_tile", joint: Some("shadow")),
+        "cobbles": (pattern: Cobbles, ramp: "cobble", joint: Some("sand")),
+        "asphalt": (pattern: Asphalt, ramp: "asphalt"),
+        "roofing_felt": (pattern: RoofingFelt, ramp: "felt"),
+        "boards": (pattern: Boards, ramp: "wood", joint: Some("shadow")),
         "battens": (pattern: Battens, ramp: "wood", joint: Some("shadow")),
     },
 
@@ -41,10 +51,10 @@ Materials(
         "chips": (noise: Patch, fineness: 0.75, ramp: Some("bare_iron"), roughness: Some(0.7)),
         "rust": (noise: Patch, fineness: 0.6, ramp: Some("rust"), roughness: Some(0.95)),
         "cracks": (noise: Crack, shade: -2.4),
-        "dirt": (noise: Patch, fineness: 0.45, shade: -1.5, roughness: Some(0.95)),
+        "dirt": (noise: Patch, fineness: 0.45, shade: -1.1, roughness: Some(0.95)),
         "soot": (noise: Streak, fineness: 0.5, shade: -1.2, roughness: Some(0.95)),
         "moss": (noise: Patch, fineness: 0.7, ramp: Some("moss"), roughness: Some(1.0)),
-        "damp": (noise: Patch, fineness: 0.2, shade: -1.1, roughness: Some(0.35)),
+        "damp": (noise: Patch, fineness: 0.2, shade: -0.8, roughness: Some(0.35)),
     },
 
     // Bauflächen: Schichten von unten nach oben. Die unterste fehlt nie.
@@ -64,6 +74,91 @@ Materials(
                 "soot": (0.08, 0.4),
                 "moss": (0.0, 0.01),
                 "damp": (0.0, 0.15),
+            },
+        ),
+        "facade_beige": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_rough", thickness: 1.0, wear: (0.0, 0.34), fineness: 0.3),
+                (texture: "plaster_smooth", thickness: 0.8, wear: (0.0, 0.52), fineness: 0.35),
+                (texture: "paint", ramp: Some("olive"), thickness: 0.25, wear: (0.01, 0.66), fineness: 0.5),
+                (texture: "paint", ramp: Some("beige"), thickness: 0.25, wear: (0.04, 0.8), fineness: 0.6),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.7),
+                "dirt": (0.02, 0.15),
+                "soot": (0.08, 0.4),
+                "moss": (0.0, 0.01),
+                "damp": (0.0, 0.15),
+            },
+        ),
+        "facade_oxblood": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_rough", thickness: 1.0, wear: (0.0, 0.34), fineness: 0.3),
+                (texture: "plaster_smooth", thickness: 0.8, wear: (0.0, 0.52), fineness: 0.35),
+                (texture: "paint", ramp: Some("coal_grey"), thickness: 0.25, wear: (0.01, 0.66), fineness: 0.5),
+                (texture: "paint", ramp: Some("oxblood"), thickness: 0.25, wear: (0.04, 0.8), fineness: 0.6),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.7),
+                "dirt": (0.02, 0.15),
+                "soot": (0.08, 0.4),
+                "moss": (0.0, 0.01),
+                "damp": (0.0, 0.15),
+            },
+        ),
+        "facade_olive": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_rough", thickness: 1.0, wear: (0.0, 0.34), fineness: 0.3),
+                (texture: "plaster_smooth", thickness: 0.8, wear: (0.0, 0.52), fineness: 0.35),
+                (texture: "paint", ramp: Some("beige"), thickness: 0.25, wear: (0.01, 0.66), fineness: 0.5),
+                (texture: "paint", ramp: Some("olive"), thickness: 0.25, wear: (0.04, 0.8), fineness: 0.6),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.7),
+                "dirt": (0.02, 0.15),
+                "soot": (0.08, 0.4),
+                "moss": (0.0, 0.01),
+                "damp": (0.0, 0.15),
+            },
+        ),
+        // Unverputzter Backstein, gut für Brandwände und Hinterhäuser.
+        "bare_brick": (
+            layers: [(texture: "brick")],
+            overlays: {
+                "cracks": (0.05, 0.5),
+                "dirt": (0.05, 0.3),
+                "soot": (0.15, 0.6),
+                "moss": (0.0, 0.03),
+                "damp": (0.0, 0.2),
+            },
+        ),
+        // Unter dem Asphalt liegt noch das alte Pflaster.
+        "street": (
+            layers: [
+                (texture: "sand"),
+                (texture: "cobbles", thickness: 0.7, wear: (0.0, 0.1), fineness: 0.3, breaks: Piece),
+                (texture: "asphalt", thickness: 0.8, wear: (0.0, 0.5), fineness: 0.35),
+            ],
+            overlays: {
+                "cracks": (0.1, 0.8),
+                "dirt": (0.02, 0.22),
+                "moss": (0.0, 0.03),
+                "damp": (0.03, 0.3),
+            },
+        ),
+        "flat_roof": (
+            layers: [
+                (texture: "boards"),
+                (texture: "roofing_felt", thickness: 0.6, wear: (0.0, 0.3), fineness: 0.4),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.6),
+                "dirt": (0.05, 0.35),
+                "moss": (0.02, 0.25),
+                "damp": (0.1, 0.4),
             },
         ),
         "sidewalk": (
@@ -110,6 +205,21 @@ Materials(
         "roof_edge": (shape: Below, reach: 0.8, wear: 0.08, effects: {"soot": 0.35, "damp": 0.3}),
         "roof_drip": (shape: Around, reach: 0.5, effects: {"moss": 0.22, "damp": 0.5}),
         "wall_base": (shape: Around, reach: 0.8, wear: 0.14, effects: {"damp": 0.55, "moss": 0.12}),
+        "gutter": (shape: Around, reach: 0.7, wear: 0.1, effects: {"dirt": 0.5, "damp": 0.45}),
+        "doorstep": (shape: Around, reach: 0.9, wear: 0.06, effects: {"dirt": 0.45}),
         "wall_corner": (shape: Around, reach: 0.45, wear: 0.24),
     },
+
+    // Das Viertel im Spiel: Baufläche und Zustand. Die Fassaden gelten reihum je Haus.
+    district: (
+        street: ("street", 0.6),
+        sidewalk: ("sidewalk", 0.65),
+        roof: ("flat_roof", 0.5),
+        facades: [
+            ("altbau_wall", 0.62),
+            ("facade_beige", 0.8),
+            ("facade_oxblood", 0.6),
+            ("facade_olive", 0.72),
+        ],
+    ),
 )

@@ -41,6 +41,10 @@ pub enum Pattern {
     Sand,
     RoofTiles,
     Battens,
+    Cobbles,
+    Asphalt,
+    RoofingFelt,
+    Boards,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -150,6 +154,20 @@ pub struct SourceDef {
     pub effects: BTreeMap<String, f32>,
 }
 
+/// Baufläche und ihr Zustand (1 = gut, 0 = verfallen).
+pub type Finish = (String, f32);
+
+/// Welche Baufläche wo im Viertel liegt.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistrictFinish {
+    pub street: Finish,
+    pub sidewalk: Finish,
+    pub roof: Finish,
+    /// Reihum nach der Reihenfolge der Häuser im Grundriss.
+    pub facades: Vec<Finish>,
+}
+
 /// Inhalt von `assets/materials/materials.ron`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename = "Materials", deny_unknown_fields)]
@@ -160,6 +178,7 @@ pub struct MaterialsDef {
     pub surfaces: BTreeMap<String, SurfaceDef>,
     pub props: BTreeMap<String, PropDef>,
     pub sources: BTreeMap<String, SourceDef>,
+    pub district: DistrictFinish,
 }
 
 /// `rrggbb` als sRGB-Bytes.
@@ -256,6 +275,18 @@ impl MaterialsDef {
                 }
             }
         }
+        let d = &self.district;
+        if d.facades.is_empty() {
+            out.push("district.facades: mindestens eine".into());
+        }
+        for (id, condition) in [&d.street, &d.sidewalk, &d.roof]
+            .into_iter()
+            .chain(&d.facades)
+        {
+            if !self.surfaces.contains_key(id) || !share(*condition) {
+                out.push(format!("district: „{id}“ fehlt oder Zustand nicht 0 bis 1"));
+            }
+        }
         for (id, s) in &self.sources {
             if !(s.reach > 0.0 && s.reach <= 20.0) || !share(s.wear) {
                 out.push(format!("sources.{id}: Reichweite oder Abtrag ungültig"));
@@ -306,8 +337,9 @@ mod tests {
         def.surfaces.get_mut("sidewalk").unwrap().layers[0].texture = "lava".into();
         def.sources.get_mut("stove").unwrap().reach = f32::NAN;
         def.ramps.get_mut("rust").unwrap()[0] = "äbc".into();
+        def.district.roof.0 = "stroh".into();
         let text = def.problems().join("\n");
-        for part in ["lava", "sources.stove", "ramps.rust"] {
+        for part in ["lava", "sources.stove", "ramps.rust", "stroh"] {
             assert!(text.contains(part), "{part} fehlt in {text}");
         }
     }
