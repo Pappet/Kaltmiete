@@ -277,8 +277,8 @@ mod tests {
                     m
                 });
         assert!(
-            layers.len() == 3,
-            "alle drei Schichten in `mini`: {layers:?}"
+            layers.len() == 4,
+            "alle vier Schichten in `mini`: {layers:?}"
         );
 
         let mut q = world.query::<(&ColliderLevel, &ColliderGizmo)>();
