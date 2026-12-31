@@ -856,8 +856,6 @@ impl PlaceIndex {
             .min()
     }
 
-    /// Alle Orte, die `select` für die Metadaten liefert, im selben Viertel wie
-    /// `place`, aufsteigend nach `PlaceId`.
     /// Alle Orte im selben Gebäude.
     pub fn places_in_building(&self, place: PlaceId) -> Vec<PlaceId> {
         self.building_places

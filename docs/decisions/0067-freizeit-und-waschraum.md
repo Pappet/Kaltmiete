@@ -125,6 +125,8 @@ Bisher waren es `b03116d947376148`, `5bf117e410e350be`, `33fc744c5df50829`.
     1–3 mit acht Strömen. Zehn Kunden in vier Minuten schaffen sechs von acht, sonst kommen nur neun.
   - Ladenschluss der Bäckerei: Der Spieler mit Stelle geht nach Schluss auf die Personaltoilette und
     quert den Laden. Das gab es schon vorher, auf 2 von 96 Seeds ohne und mit Freizeit.
+    *Nachtrag:* behoben mit #252. Schloss der Laden vor seiner Schicht, blieb er nach ihr zum Essen
+    oder auf der Toilette. Jetzt geht er mit dem Schichtende.
   - LOD 0: Ein Verkäufer steht drei statt zwei Ticks an der Theke, weil sein nächster Task zweimal
     nicht beginnt.
   - Auf einem Strom gibt auf Seed 2 in einer Woche kein Bewohner Leergut zurück. Das passt dazu, dass

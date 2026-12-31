@@ -9,15 +9,20 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
+# Ein neuer Push auf einen Pull Request bricht dessen alten Lauf ab. Auf `main` hat jeder Lauf
+# seine eigene Gruppe und läuft zu Ende.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Ohne Argument installiert `rustup toolchain install` die Version aus rust-toolchain.toml.
 jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
+      - run: rustup toolchain install
       - run: cargo fmt --all --check
 
   sim-deps:
@@ -25,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - run: ./scripts/check-sim-deps.sh
 
   figures:
@@ -40,9 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: sim
@@ -78,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: gates
@@ -98,6 +101,8 @@ jobs:
         run: cargo test --profile ci -p city_headless --test lod0_3_tage
       - name: Speichern und Laden (Notiz 0051, alle Szenarien, bitgleicher Weiterlauf)
         run: cargo test --profile ci -p city_headless --test speicherstand
+      - name: Nachspielen ab Spielstand (Issue #173, Einkauf, Autopilot und Nacht bei 120×, Abweichung auf den Tick, Fehlerpaket)
+        run: cargo test --profile ci -p city_headless --test nachspielen
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Flaschensammler, 7 Tage“ (Issue #79, mit Determinismus-Prüfung)
@@ -185,9 +190,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: workspace
