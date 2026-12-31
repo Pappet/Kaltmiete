@@ -113,11 +113,12 @@ fn gleiche_dauer_preise_und_wirkung() {
             stand_in(&mut sim, place);
             sim.step();
             // Vor dem Regal steht vielleicht gerade jemand.
-            while slots_used(&sim, object) > 0 {
-                sim.step();
-            }
-            let choice = check(sim.world(), player, object, interaction)
-                .unwrap_or_else(|e| panic!("`{interaction}`: {e:?}"));
+            let choice = loop {
+                match check(sim.world(), player, object, interaction) {
+                    Err(InteractionError::SlotOccupied { .. }) => sim.step(),
+                    found => break found.unwrap_or_else(|e| panic!("`{interaction}`: {e:?}")),
+                }
+            };
             let world = sim.world_mut();
             // Zwischen Regal und Kasse trägt nur der Spieler Ware ohne Task. Das Nehmen
             // bleibt deshalb seins; Bewohner nehmen im selben Task, in dem sie zahlen.
