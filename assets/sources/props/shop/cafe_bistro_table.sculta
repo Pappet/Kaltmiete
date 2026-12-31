@@ -1,0 +1,136 @@
+# Berliner Café-Bistrotisch (props/shop/cafe_bistro_table.glb)
+# Kaltmiete Basic Asset – Vintage 1980er/90er Bistrotisch (70 × 70 × 74 cm) mit schwerem
+# gusseisernem Vierfuß-Kreuzgestell, kannelierter Säule und vergilbter Resopalplatte
+# mit gealterter Messing-/Alukante. Boden exakt bei z = 0.
+# Ausrichtung: symmetrisch um x = 0, y = 0.
+
+# Gesamtmaße (m)
+w = 0.70
+d = 0.70
+h = 0.74
+top_t = 0.032
+top_z0 = h - top_t
+
+# Radius der Fußausleger (diagonal bei 45°)
+foot_r = 0.255
+pad_h = 0.012
+
+# ---------------------------------------------------------------------------
+# 1. Kleine Nivellierfüße / Gummipads exakt bei z = 0
+# ---------------------------------------------------------------------------
+_pad_one = cyl(0.023, pad_h, segs=12, z0=0.0) | move(foot_r, 0, 0)
+_pads = [_pad_one | rot(0, 0, 45 + i * 90) for i in range(4)]
+
+leveling_pads = union(_pads)
+  | smooth(35)
+  | mat("cafe_rubber_pad", color=(0.11, 0.11, 0.12), roughness=0.88)
+
+# ---------------------------------------------------------------------------
+# 2. Schweres gusseisernes Gestell: 4-Arm-Kreuzfuß, kannelierte Säule, Spinne
+# ---------------------------------------------------------------------------
+# Geschwungenes Ausleger-Profil in (x, y) wobei y durch rot(90, 0, 0) zu +Z wird
+_arm_profile = [
+    (0.025, 0.055),
+    (0.075, 0.055),
+    (0.115, 0.048),
+    (0.165, 0.036),
+    (0.215, 0.022),
+    (0.238, 0.010),
+    (0.268, 0.010),
+    (0.270, 0.026),
+    (0.252, 0.042),
+    (0.215, 0.058),
+    (0.165, 0.082),
+    (0.115, 0.112),
+    (0.078, 0.140),
+    (0.048, 0.156),
+    (0.025, 0.156),
+]
+
+_arm_body = extrude2d(_arm_profile, -0.020, 0.020)
+  | rot(90, 0, 0)
+
+# Dekorativer Gusseisen-Knauf/Fußteller über dem Gummipad + kleine Scroll-Kante
+_arm_boss = cyl(0.025, 0.022, segs=12, z0=pad_h - 0.002)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(foot_r, 0, 0)
+
+_arm_scroll = cyl(0.021, 0.036, segs=10, axis=y, at=(0, 0, 0))
+  | move(0.244, 0, 0.034)
+
+_arm_unit = union([_arm_body, _arm_boss, _arm_scroll])
+_arms = [_arm_unit | rot(0, 0, 45 + i * 90) for i in range(4)]
+
+# Gestufte Gusseisen-Mittelsäule mit Zier-Kragenringen (z = 0.050 bis 0.695)
+_column = revolve([
+    (0.000, 0.050),
+    (0.068, 0.050),
+    (0.072, 0.064),
+    (0.062, 0.082),
+    (0.054, 0.130),
+    (0.050, 0.165),
+    # Unterer Zierkragen
+    (0.061, 0.174),
+    (0.061, 0.186),
+    (0.047, 0.196),
+    # Vasen-/Sockelbauch
+    (0.052, 0.228),
+    (0.049, 0.268),
+    (0.040, 0.286),
+    # Mittlerer unterer Kragenring
+    (0.050, 0.294),
+    (0.050, 0.306),
+    (0.036, 0.316),
+    # Kannelierter Hauptschaft
+    (0.034, 0.548),
+    # Oberer Kragenring
+    (0.048, 0.558),
+    (0.048, 0.572),
+    (0.038, 0.582),
+    # Kapitell / Übergang zur Tischspinne
+    (0.046, 0.635),
+    (0.058, 0.670),
+    (0.066, 0.686),
+    (0.000, 0.686),
+], segs=20)
+
+# 8 dezente vertikale Rippen / Kanneluren am Hauptschaft
+_flute_one = box(0.012, 0.010, 0.236, at=(0.034, 0, 0.432))
+_flutes = [_flute_one | rot(0, 0, i * 45) for i in range(8)]
+
+# Montage-Spinne unter der Tischplatte (überlappt Säule & Platte sauber)
+_spider_hub = cyl(0.084, 0.024, segs=12, z0=0.680)
+  | bevel(bottom_rim, 0.004, segs=1)
+_spider_bar_a = box(0.42, 0.032, 0.018, at=(0, 0, 0.701)) | rot(0, 0, 45)
+_spider_bar_b = box(0.42, 0.032, 0.018, at=(0, 0, 0.701)) | rot(0, 0, -45)
+_spider_pad_one = cyl(0.021, 0.018, segs=8, z0=0.692) | move(0.205, 0, 0)
+_spider_pads = [_spider_pad_one | rot(0, 0, 45 + i * 90) for i in range(4)]
+
+cast_iron_base = union(_arms + [_column] + _flutes + [_spider_hub, _spider_bar_a, _spider_bar_b] + _spider_pads)
+  | smooth(35)
+  | mat("cafe_cast_iron", color=(0.15, 0.16, 0.18), metallic=0.72, roughness=0.46)
+
+# ---------------------------------------------------------------------------
+# 3. Vergilbte creme-beige Resopal-Tischplatte (gerundetes Quadrat)
+# ---------------------------------------------------------------------------
+tabletop = box(w - 0.010, d - 0.010, top_t, at=(0, 0, top_z0 + top_t * 0.5))
+  | bevel(vertical, 0.036, segs=3)
+  | bevel(top_rim, 0.003, segs=1)
+  | bevel(bottom_rim, 0.002, segs=1)
+  | smooth(35)
+  | mat("cafe_resopal_cream", color=(0.82, 0.76, 0.62), roughness=0.38)
+
+# ---------------------------------------------------------------------------
+# 4. Umlaufende gealterte Messing-/Alu-Umleimer-Kante (Gesamtmaß 0.70 × 0.70 m)
+# ---------------------------------------------------------------------------
+_trim_outer = box(w, d, top_t - 0.004, at=(0, 0, top_z0 + top_t * 0.5))
+  | bevel(vertical, 0.041, segs=3)
+  | bevel(top_rim, 0.002, segs=1)
+  | bevel(bottom_rim, 0.002, segs=1)
+
+_trim_inner = box(w - 0.014, d - 0.014, top_t + 0.030, at=(0, 0, top_z0 + top_t * 0.5))
+  | bevel(vertical, 0.034, segs=3)
+
+edge_banding = (_trim_outer | cut(_trim_inner))
+  | smooth(35)
+  | mat("cafe_brass_trim", color=(0.66, 0.54, 0.30), metallic=0.78, roughness=0.36)

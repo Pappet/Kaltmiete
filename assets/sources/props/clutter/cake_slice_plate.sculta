@@ -1,0 +1,96 @@
+# Kuchenstück auf Teller (props/clutter/cake_slice_plate.glb)
+# Kaltmiete Basic Asset – Berliner Café-Kuchenteller der 80er/90er mit
+# Käsekuchenstück und kleiner Kuchengabel (0,17×0,17×0,06 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF).
+
+# --- Dessertteller (cremefarbenes Porzellan, Ø 17 cm, Standring bei z = 0) ---
+plate = revolve([
+    (0.000, 0.0025),
+    (0.044, 0.0025),
+    (0.046, 0.0000),
+    (0.052, 0.0000),
+    (0.068, 0.0055),
+    (0.083, 0.0155),
+    (0.085, 0.0185),
+    (0.084, 0.0205),
+    (0.080, 0.0208),
+    (0.064, 0.0115),
+    (0.052, 0.0085),
+    (0.000, 0.0085),
+], segs=24)
+  | smooth(45)
+  | mat("cafe_porcelain_cream", color=(0.91, 0.86, 0.75), roughness=0.22)
+
+# Dezenter brauner Vintage-Randstreifen auf dem Tellerrand
+plate_rim_stripe = torus(R=0.0815, r=0.0013, segs=24, rings=6)
+  | scale(1, 1, 0.5)
+  | move(0, 0, 0.0205)
+  | smooth(45)
+  | mat("cafe_rim_brown", color=(0.36, 0.25, 0.17), roughness=0.30)
+
+# --- Käsekuchenstück (3 Schichten, lokal mit Spitze bei -X, Bogen bei +X) ---
+# Grundriss: klassisches Dreieckstück mit leicht gerundetem äußerem Rücken
+def _wedge(z0, z1) = extrude2d([
+    (-0.042,  0.000),
+    ( 0.036, -0.024),
+    ( 0.041, -0.012),
+    ( 0.042,  0.000),
+    ( 0.041,  0.012),
+    ( 0.036,  0.024),
+], z0=z0, z1=z1)
+
+# Untere Keksboden-Schicht (leicht in den Tellerboden z = 0.0085 eingelassen)
+cake_crust_bottom = _wedge(0.0083, 0.0170)
+  | bevel(vertical, 0.0018, segs=1)
+  | rot(0, 0, 68)
+  | move(-0.014, 0.003, 0)
+  | smooth(28)
+  | mat("cheesecake_biscuit_crust", color=(0.62, 0.43, 0.23), roughness=0.84)
+
+# Cremige Käsekuchen-Füllung in der Mitte
+cake_filling = _wedge(0.0165, 0.0533)
+  | bevel(vertical, 0.0018, segs=1)
+  | rot(0, 0, 68)
+  | move(-0.014, 0.003, 0)
+  | smooth(28)
+  | mat("cheesecake_filling", color=(0.94, 0.89, 0.72), roughness=0.68)
+
+# Leicht gebräunte goldene Backkruste oben (Gesamthöhe ~0,060 m)
+cake_top_crust = _wedge(0.0528, 0.0600)
+  | bevel(vertical, 0.0018, segs=1)
+  | bevel(top_rim, 0.0004, segs=1)
+  | rot(0, 0, 68)
+  | move(-0.014, 0.003, 0)
+  | smooth(32)
+  | mat("cheesecake_top_gold", color=(0.74, 0.51, 0.25), roughness=0.72)
+
+# --- Kleine angelaufene Kuchengabel rechts auf dem Teller ---
+# Stiel hebt sich leicht nach -Y auf die Tellerfahne, Zinken steigen nach +Y an
+_fork_handle = box(0.0072, 0.050, 0.0022, at=(0, 0, 0))
+  | bevel(vertical, 0.0020, segs=1)
+  | rot(-7, 0, 0)
+  | move(0, -0.028, 0.0132)
+
+_fork_neck = box(0.0044, 0.024, 0.0020, at=(0, 0, 0))
+  | move(0, 0.008, 0.0100)
+
+_fork_shoulder = box(0.0140, 0.014, 0.0020, at=(0, 0, 0))
+  | bevel(vertical, 0.0022, segs=1)
+  | rot(5, 0, 0)
+  | move(0, 0.025, 0.0106)
+
+def _tine(x) = box(0.0020, 0.026, 0.0018, at=(0, 0, 0))
+  | rot(10, 0, 0)
+  | move(x, 0.042, 0.0134)
+
+cake_fork = union([
+    _fork_handle,
+    _fork_neck,
+    _fork_shoulder,
+    _tine(-0.0054),
+    _tine( 0.0000),
+    _tine( 0.0054),
+]) | rot(0, 0, 4)
+   | move(0.044, -0.002, 0)
+   | smooth(35)
+   | mat("fork_silver_tarnished", color=(0.66, 0.64, 0.59), metallic=0.82, roughness=0.38)

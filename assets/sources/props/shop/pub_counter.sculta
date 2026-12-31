@@ -1,0 +1,171 @@
+# Eckkneipen-Tresen / Bier-Theke (props/shop/pub_counter.glb)
+# Kaltmiete Basic Asset – Abgewohnte 1980er/90er Berliner Kiez-Eckkneipentheke.
+# Maße: Breite 2.40 m, Tiefe 0.72 m, Höhe 1.10 m, Boden exakt bei z = 0.
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Bedienseite (-Z in glTF).
+# Symmetrisch um x = 0.
+
+w = 2.40
+d = 0.72
+h = 1.10
+
+# Korpus-Eckmaße (leicht schmaler als die obere Tresenplatte)
+body_w = 2.34
+body_front_y = -0.22
+body_back_y = 0.36
+body_d = body_back_y - body_front_y
+body_cy = (body_front_y + body_back_y) / 2
+plinth_h = 0.10
+body_z0 = 0.095
+body_top_z = 1.045
+body_h = body_top_z - body_z0
+
+# Höhe der vertieften Arbeitsplatte auf der Bedienseite (+Y)
+worktop_z = 0.90
+
+# 1. Dezenter dunkler Sockel / Trittschutz (z = 0)
+plinth = box(body_w - 0.06, body_d - 0.06, plinth_h, z0=0)
+  | move(0, body_cy + 0.03, 0)
+  | bevel(vertical, 0.008, segs=1)
+  | mat("kickplate_dark", color=(0.11, 0.10, 0.10), metallic=0.35, roughness=0.68)
+
+# 2. Dunkler Eichen-Korpus mit offenem Regalraum auf +Y und Kassetten-Vertiefungen auf -Y
+_body_raw = box(body_w, body_d, body_h, z0=body_z0)
+  | move(0, body_cy, 0)
+  | bevel(vertical, 0.010, segs=1)
+
+# Ausschnitt für den Bedienbereich und die offenen unteren Regale (+Y-Seite)
+# Schneider ragt nach +Y und leicht über body_back_y hinaus (kein koplanarer Streifschnitt)
+_staff_cavity = box(body_w - 0.14, 0.50, body_top_z - plinth_h + 0.04, z0=plinth_h + 0.01)
+  | move(0, body_back_y - 0.21, 0)
+
+# Vier vertiefte Kassettenrahmen an der Kundenfront (-Y)
+_front_recesses = [
+    box(0.44, 0.055, 0.64, at=(-0.84 + i * 0.56, body_front_y + 0.004, 0.58))
+    for i in range(4)
+]
+
+# Seitliche Vertiefungen an den Flanken (x = ±body_w/2) für Tiefe in der Seitenansicht
+_side_recess_l = box(0.050, 0.36, 0.64, at=(-body_w/2 - 0.004, body_cy + 0.02, 0.58))
+_side_recess_r = box(0.050, 0.36, 0.64, at=( body_w/2 + 0.004, body_cy + 0.02, 0.58))
+
+body = (_body_raw | cut(_staff_cavity) | cut(_front_recesses) | cut(_side_recess_l) | cut(_side_recess_r))
+  | mat("smoked_oak", color=(0.29, 0.19, 0.12), roughness=0.66)
+
+# 3. Dunklere Zierrahmen, Lisenen und Sockel-/Kranzleisten (nikotinpatinierte Optik)
+def _front_frame(cx) = union([
+    box(0.48, 0.022, 0.026, at=(cx, body_front_y - 0.004, 0.905)),
+    box(0.48, 0.022, 0.026, at=(cx, body_front_y - 0.004, 0.255)),
+    box(0.026, 0.022, 0.676, at=(cx - 0.227, body_front_y - 0.004, 0.58)),
+    box(0.026, 0.022, 0.676, at=(cx + 0.227, body_front_y - 0.004, 0.58)),
+    box(0.35, 0.012, 0.53, at=(cx, body_front_y + 0.022, 0.58)) | bevel(vertical, 0.003, segs=1),
+])
+
+_frames = [_front_frame(-0.84 + i * 0.56) for i in range(4)]
+
+# Vertikale Pilaster / Trennleisten zwischen den Feldern und an den Ecken
+_pilasters = [
+    box(0.055, 0.018, 0.85, at=(-1.12 + i * 0.56, body_front_y - 0.005, 0.56))
+    | bevel(vertical, 0.004, segs=1)
+    for i in range(5)
+]
+
+# Untere Fußleiste direkt über dem Sockel sowie obere Zierleiste unter dem Überhang
+_base_rail = box(body_w + 0.012, 0.022, 0.042, at=(0, body_front_y - 0.006, 0.122))
+  | bevel(vertical, 0.004, segs=1)
+_crown_rail = box(body_w + 0.018, 0.028, 0.048, at=(0, body_front_y - 0.009, 1.022))
+  | bevel(vertical, 0.005, segs=1)
+
+# Seitliche Rahmenleisten
+def _side_frame(sx) = union([
+    box(0.020, 0.40, 0.026, at=(sx, body_cy + 0.02, 0.905)),
+    box(0.020, 0.40, 0.026, at=(sx, body_cy + 0.02, 0.255)),
+    box(0.020, 0.026, 0.676, at=(sx, body_cy - 0.167, 0.58)),
+    box(0.020, 0.026, 0.676, at=(sx, body_cy + 0.207, 0.58)),
+])
+
+panel_trim = union(_frames + _pilasters + [_base_rail, _crown_rail, _side_frame(-body_w/2 - 0.002), _side_frame(body_w/2 + 0.002)])
+  | mat("oak_panel_trim", color=(0.19, 0.12, 0.075), roughness=0.72)
+
+# 4. Abgefaste Ausschank-Platte mit Überhang zur Kundenseite (-Y)
+# Gesamt-Tiefe der Platte von y=-0.36 bis y=+0.08 (0.44 m), Oberkante bei 1.094 (Einleger bringt Gesamt-Höhe auf exakt 1.10)
+_serving_slab = box(w, 0.44, 0.049, z0=body_top_z)
+  | move(0, -0.14, 0)
+  | bevel(vertical, 0.014, segs=1)
+  | bevel(top_rim, 0.009, segs=2)
+
+# Seitliche schmale Wangen-Abschlüsse auf der Höhe der Arbeitsfläche (+Y-Seite)
+_side_cap_l = box(0.095, 0.30, 0.030, z0=body_top_z)
+  | move(-w/2 + 0.0475, 0.21, 0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+_side_cap_r = box(0.095, 0.30, 0.030, z0=body_top_z)
+  | move( w/2 - 0.0475, 0.21, 0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+
+serving_top = union([_serving_slab, _side_cap_l, _side_cap_r])
+  | mat("oak_top_worn", color=(0.34, 0.22, 0.14), roughness=0.52)
+
+# Dunkler Resopal-Einleger auf der Ausschankfläche (leicht erhaben ohne Z-Fighting, max z = 1.10)
+resopal_inlay = box(w - 0.10, 0.30, 0.010, z0=1.090)
+  | move(0, -0.13, 0)
+  | bevel(vertical, 0.006, segs=1)
+  | mat("resopal_dark", color=(0.15, 0.14, 0.12), roughness=0.46)
+
+# 5. Vertiefte Edelstahl-/Dunkelmetall-Arbeitsplatte auf der Bedienseite (+Y)
+_worktop_plate = box(body_w - 0.13, 0.48, 0.030, z0=worktop_z - 0.015)
+  | move(0, 0.112, 0)
+  | bevel(top_rim, 0.004, segs=1)
+
+# Niedrige Spritzschutz-Aufkantung hinten an der Innenwand der Schankseite
+_backsplash = box(body_w - 0.13, 0.018, 0.14, z0=worktop_z + 0.005)
+  | move(0, -0.121, 0)
+
+# Schmale vordere Tropfkante auf der Bedienseite (+Y), bündig innerhalb y = 0.36
+_work_lip = box(body_w - 0.13, 0.020, 0.034, z0=worktop_z - 0.015)
+  | move(0, 0.348, 0)
+  | bevel(top_rim, 0.004, segs=1)
+
+bartender_worktop = union([_worktop_plate, _backsplash, _work_lip])
+  | mat("worktop_steel", color=(0.42, 0.43, 0.44), metallic=0.78, roughness=0.46)
+
+# 6. Offene untere Lagerregale auf der Bedienseite (+Y)
+_shelf_bot = box(body_w - 0.13, 0.47, 0.032, z0=plinth_h)
+  | move(0, 0.115, 0)
+_shelf_mid = box(body_w - 0.13, 0.45, 0.026, z0=0.49)
+  | move(0, 0.115, 0)
+_div_l = box(0.026, 0.44, worktop_z - plinth_h - 0.01, z0=plinth_h + 0.005)
+  | move(-0.37, 0.115, 0)
+_div_r = box(0.026, 0.44, worktop_z - plinth_h - 0.01, z0=plinth_h + 0.005)
+  | move( 0.37, 0.115, 0)
+
+storage_shelves = union([_shelf_bot, _shelf_mid, _div_l, _div_r])
+  | mat("shelf_wood_dark", color=(0.20, 0.14, 0.09), roughness=0.78)
+
+# 7. Abgenutzte gealterte Messing-Fußstange mit Konsolen entlang -Y (z ≈ 0.20 m)
+rail_y = -0.325
+rail_z = 0.20
+rail_len = 2.16
+
+# Horizontales Messingrohr (erst um Ursprung drehen, dann verschieben)
+_rail_tube = cyl(0.019, rail_len, segs=20)
+  | rot(0, 90, 0)
+  | move(0, rail_y, rail_z)
+
+# Endkappen links und rechts
+_cap_l = sphere(0.023, segs=12, rings=8) | move(-rail_len/2, rail_y, rail_z)
+_cap_r = sphere(0.023, segs=12, rings=8) | move( rail_len/2, rail_y, rail_z)
+
+# Konsole: Wandflansch, waagerechter Arm, Stütze, Bodenflansch (z = 0), Klemmring
+def _rail_bracket(bx) = union([
+    cyl(0.032, 0.014, segs=16) | rot(90, 0, 0) | move(bx, body_front_y - 0.005, rail_z),
+    cyl(0.012, abs(rail_y - body_front_y) + 0.01, segs=12) | rot(90, 0, 0) | move(bx, (body_front_y + rail_y) / 2, rail_z),
+    cyl(0.012, rail_z, segs=12, z0=0.008) | move(bx, rail_y, 0),
+    cyl(0.034, 0.014, segs=16, z0=0) | move(bx, rail_y, 0),
+    cyl(0.026, 0.032, segs=16) | rot(0, 90, 0) | move(bx, rail_y, rail_z),
+])
+
+_brackets = [_rail_bracket(-0.96 + i * 0.64) for i in range(4)]
+
+footrail = union([_rail_tube, _cap_l, _cap_r] + _brackets)
+  | mat("aged_brass", color=(0.62, 0.47, 0.22), metallic=0.82, roughness=0.42)

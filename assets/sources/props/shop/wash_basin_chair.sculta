@@ -1,0 +1,279 @@
+# Friseur-Waschbeckenstuhl (props/shop/wash_basin_chair.glb)
+# Kaltmiete Basic Asset – Grittiger 1980er/90er Berliner Kiez-Friseur-Waschplatz
+# (Rueckwaertswaesche): dunkles Metall-/GFK-Sockelgehaeuse mit vergilbt-cremefarbenem,
+# gekipptem Keramik-Waschbecken, geschwungener Nackenmulde mit Gummischutz,
+# angelaufener Chrom-Mischarmatur, Handbrause mit Schlauch und fest verbundenem
+# Sessel in abgenutztem Oxblood-Vinyl.
+# Maße ca. B 0,68 m × T 1,25 m × H 0,92 m, Sitzhoehe ca. 0,48 m.
+# Ausrichtung: -Y ist Vorderseite / Sitzflaeche (+Z in glTF),
+#              +Y ist Waschbecken / Sockel (-Z in glTF), Boden exakt bei z = 0.
+
+# --- Gemeinsame Parameter ---
+basin_y = 0.355
+basin_z = 0.640
+basin_tilt = -6
+back_y = -0.03
+back_z = 0.605
+back_tilt = -16
+seat_y = -0.32
+seat_z = 0.43
+
+# ==============================================================================
+# 1. Dunkler Metall-/GFK-Sockel & verbundener Stuhl-Unterbau (pedestal_charcoal)
+# ==============================================================================
+
+# Hinterer Waschbecken-Sockel (satt auf z = 0)
+_ped_plinth = box(0.48, 0.50, 0.026, at=(0, 0.35, 0.013))
+  | bevel(vertical, 0.030, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+
+_ped_body = box(0.42, 0.40, 0.627, at=(0, 0.355, 0.331))
+  | bevel(vertical, 0.042, segs=1)
+  | bevel(top_rim, 0.012, segs=1)
+
+# Abgeschraegte Hals-/Traegeraufnahme oben auf dem Sockel
+_ped_cradle = box(0.32, 0.30, 0.075, at=(0, 0, 0))
+  | bevel(vertical, 0.028, segs=1)
+  | bevel(top_rim, 0.008, segs=1)
+  | rot(basin_tilt, 0, 0)
+  | move(0, basin_y, basin_z - 0.005)
+
+# Hintere Wartungsklappe (+Y)
+_ped_hatch = box(0.26, 0.018, 0.32, at=(0, 0.551, 0.27))
+  | bevel(all, 0.006, segs=1)
+
+# Verbindungs-Bodenrahmen vom Sockel nach vorn unter den Stuhl (exakt z0 = 0)
+_base_rail_l = box(0.056, 0.72, 0.028, at=(-0.165, -0.10, 0.014))
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+_base_rail_r = box(0.056, 0.72, 0.028, at=( 0.165, -0.10, 0.014))
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+_base_cross_f = box(0.40, 0.060, 0.024, at=(0, -0.43, 0.012))
+  | bevel(vertical, 0.012, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+_base_cross_m = box(0.40, 0.060, 0.024, at=(0, -0.10, 0.012))
+  | bevel(top_rim, 0.004, segs=1)
+
+# Schraege Tragbeine vom Bodenrahmen hoch zum Sitzchassis
+_leg_l = box(0.044, 0.085, 0.375, at=(0, 0, 0))
+  | bevel(vertical, 0.008, segs=1)
+  | rot(10, 0, 0)
+  | move(-0.165, -0.26, 0.205)
+_leg_r = box(0.044, 0.085, 0.375, at=(0, 0, 0))
+  | bevel(vertical, 0.008, segs=1)
+  | rot(10, 0, 0)
+  | move( 0.165, -0.26, 0.205)
+
+# Rueckwaertige Stuhl-Strebe vom Sockel zum Sitzchassis
+_rear_strut = box(0.32, 0.26, 0.058, at=(0, 0.05, 0.358))
+  | bevel(all, 0.010, segs=1)
+
+# Sitz-Unterrahmen / Chassis
+_seat_frame = box(0.47, 0.45, 0.055, at=(0, 0, 0))
+  | bevel(vertical, 0.022, segs=1)
+  | bevel(bottom_rim, 0.008, segs=1)
+  | rot(-5, 0, 0)
+  | move(0, seat_y, seat_z - 0.052)
+
+# Rueckenlehnen-Schale (hinten an der Lehne, mit -16° nach hinten geneigt)
+_back_shell = box(0.47, 0.028, 0.36, at=(0, 0.040, 0))
+  | bevel(vertical, 0.012, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(bottom_rim, 0.004, segs=1)
+  | rot(back_tilt, 0, 0)
+  | move(0, back_y, back_z)
+
+# Verbindungs-Scharnierbuegel zwischen Sitzrahmen und Rueckenlehne
+_spine_l = box(0.036, 0.042, 0.24, at=(-0.155, 0.040, -0.165))
+  | bevel(vertical, 0.006, segs=1)
+  | rot(back_tilt, 0, 0)
+  | move(0, back_y, back_z)
+_spine_r = box(0.036, 0.042, 0.24, at=( 0.155, 0.040, -0.165))
+  | bevel(vertical, 0.006, segs=1)
+  | rot(back_tilt, 0, 0)
+  | move(0, back_y, back_z)
+
+# Schmale Trittplatte an den vorderen Fussstuetzen-Auslegern
+_foot_plate = box(0.35, 0.095, 0.016, at=(0, 0, 0))
+  | bevel(all, 0.004, segs=1)
+  | rot(-20, 0, 0)
+  | move(0, -0.575, 0.138)
+
+pedestal_frame = union([
+    _ped_plinth, _ped_body, _ped_cradle, _ped_hatch,
+    _base_rail_l, _base_rail_r, _base_cross_f, _base_cross_m,
+    _leg_l, _leg_r, _rear_strut,
+    _seat_frame, _back_shell, _spine_l, _spine_r,
+    _foot_plate,
+]) | mat("pedestal_charcoal", color=(0.18, 0.19, 0.21), metallic=0.35, roughness=0.58)
+
+# ==============================================================================
+# 2. Vergilbtes Keramik-Waschbecken mit Nackenmulde (ceramic_cream_aged)
+# ==============================================================================
+
+# Aeusserer Beckenkorpus um den Ursprung (0,0,0), danach gekippt & verschoben
+_basin_outer = box(0.52, 0.50, 0.20, at=(0, 0, 0.10))
+  | bevel(vertical, 0.105, segs=2)
+  | bevel(bottom_rim, 0.042, segs=2)
+  | bevel(top_rim, 0.012, segs=1)
+
+# Innerer Hohlraum-Schneider (leicht nach -Y versetzt fuer hintere Armaturbank)
+_basin_cavity = box(0.41, 0.325, 0.19, at=(0, -0.045, 0.160))
+  | bevel(vertical, 0.075, segs=2)
+  | bevel(bottom_rim, 0.035, segs=2)
+
+# Geschwungene Nackenmulde an der Vorderkante (-Y)
+_neck_cut = cyl(0.082, 0.22, segs=14, axis=y, at=(0, -0.245, 0.202))
+
+# Abfluss-Vertiefung am Beckenboden
+_drain_recess = cyl(0.034, 0.04, segs=12, at=(0, 0.045, 0.068))
+
+wash_basin = _basin_outer
+  | cut(_basin_cavity)
+  | cut(_neck_cut)
+  | cut(_drain_recess)
+  | rot(basin_tilt, 0, 0)
+  | move(0, basin_y, basin_z)
+  | mat("ceramic_cream_aged", color=(0.86, 0.82, 0.72), roughness=0.26)
+
+# ==============================================================================
+# 3. Gummi-Nackenschutz, Brauseschlauch & Trittkante (rubber_worn_dark)
+# ==============================================================================
+
+# Hufeisenfoermiger Nackenschutz in der Keramik-Aussparung
+_neck_guard = arc_tube(center=(0, 0, 0), rx=0.084, rz=0.080, start=195, end=345, r=0.016, segs=14)
+  | move(0, -0.208, 0.198)
+  | rot(basin_tilt, 0, 0)
+  | move(0, basin_y, basin_z)
+
+# Flexibler Brauseschlauch von der Duesenhalterung rechts in die Beckendecke
+_spray_hose = tube([
+    (0.145, 0.175, 0.198),
+    (0.155, 0.125, 0.148),
+    (0.125, 0.085, 0.132),
+    (0.085, 0.098, 0.152),
+    (0.078, 0.152, 0.194),
+], r=0.008, segs=8)
+  | rot(basin_tilt, 0, 0)
+  | move(0, basin_y, basin_z)
+
+# Dunkle Gummi-Fussleiste vorn an der Trittplatte
+_foot_bumper = cyl(0.011, 0.355, segs=10, axis=x, at=(0, -0.608, 0.128))
+
+rubber_details = union([_neck_guard, _spray_hose, _foot_bumper])
+  | mat("rubber_worn_dark", color=(0.11, 0.11, 0.12), roughness=0.78)
+
+# ==============================================================================
+# 4. Angelaufener Chrom: Armatur, Handbrause, Armlehnenbuegel (chrome_tarnished)
+# ==============================================================================
+
+# Einhebel-Mischarmatur auf der hinteren Keramikbank (+Y)
+_tap_base = cyl(0.026, 0.030, segs=12, z0=0.188) | move(-0.025, 0.182, 0)
+_tap_body = cyl(0.019, 0.064, segs=12, z0=0.204) | move(-0.025, 0.182, 0)
+_tap_lever = box(0.018, 0.076, 0.010, at=(0, 0, 0))
+  | bevel(all, 0.003, segs=1)
+  | rot(12, 0, 0)
+  | move(-0.025, 0.162, 0.274)
+_tap_spout = arc_tube(center=(0, 0, 0), rx=0.062, rz=0.040, start=10, end=170, r=0.010, segs=12)
+  | rot(0, 0, 90)
+  | move(-0.025, 0.124, 0.242)
+
+# Handbrause-Halterung und Brausekopf rechts auf dem Beckenrand
+_spray_collar = cyl(0.022, 0.024, segs=10, z0=0.188) | move(0.145, 0.178, 0)
+_spray_handle = cyl(0.011, 0.075, segs=10, at=(0, 0, 0))
+  | rot(-32, 0, 0)
+  | move(0.145, 0.164, 0.224)
+_spray_head = cone(0.012, 0.026, 0.028, segs=12, at=(0, 0, 0))
+  | rot(-110, 0, 0)
+  | move(0.145, 0.135, 0.248)
+
+# Schlauchdurchfuehrungs-Rosette auf dem Beckenrand
+_hose_escutcheon = cyl(0.017, 0.016, segs=10, z0=0.192) | move(0.078, 0.152, 0)
+
+# Abfluss-Sieb im Becken
+_drain_ring = cyl(0.032, 0.012, segs=12, z0=0.056) | move(0, 0.045, 0)
+
+_faucet_set = union([
+    _tap_base, _tap_body, _tap_lever, _tap_spout,
+    _spray_collar, _spray_handle, _spray_head,
+    _hose_escutcheon, _drain_ring,
+]) | rot(basin_tilt, 0, 0)
+   | move(0, basin_y, basin_z)
+
+# Geschwungene Chrom-Seitenbuegel fuer die Armlehnen (Gesamtbreite 0,68 m)
+_arm_l_bot_f = box(0.095, 0.030, 0.024, at=(-0.260, -0.37, 0.376)) | bevel(all, 0.005, segs=1)
+_arm_r_bot_f = box(0.095, 0.030, 0.024, at=( 0.260, -0.37, 0.376)) | bevel(all, 0.005, segs=1)
+_arm_l_bot_b = box(0.095, 0.030, 0.024, at=(-0.260, -0.14, 0.392)) | bevel(all, 0.005, segs=1)
+_arm_r_bot_b = box(0.095, 0.030, 0.024, at=( 0.260, -0.14, 0.392)) | bevel(all, 0.005, segs=1)
+
+# Vordere & hintere Armlehnen-Stuetzen (sauber mit z0 vom Unterbuegel bis zum Oberbuegel)
+_arm_l_post_f = cyl(0.014, 0.228, segs=10, z0=0.376) | move(-0.305, -0.37, 0)
+_arm_r_post_f = cyl(0.014, 0.228, segs=10, z0=0.376) | move( 0.305, -0.37, 0)
+_arm_l_post_b = cyl(0.014, 0.214, segs=10, z0=0.392) | move(-0.305, -0.14, 0)
+_arm_r_post_b = cyl(0.014, 0.214, segs=10, z0=0.392) | move( 0.305, -0.14, 0)
+
+# Seitliche Querstrebe unten zwischen den Stuetzen
+_arm_l_side_low = cyl(0.013, 0.25, segs=10, axis=y, at=(-0.305, -0.255, 0.386))
+_arm_r_side_low = cyl(0.013, 0.25, segs=10, axis=y, at=( 0.305, -0.255, 0.386))
+
+# Geschwungener Armlehnen-Oberbuegel
+_arm_l_rail = box(0.044, 0.40, 0.020, at=(-0.305, -0.275, 0.600)) | bevel(all, 0.006, segs=1)
+_arm_r_rail = box(0.044, 0.40, 0.020, at=( 0.305, -0.275, 0.600)) | bevel(all, 0.006, segs=1)
+
+# Vordere Fussstuetzen-Ausleger (sauber vom Sitzchassis zur Trittplatte)
+_foot_arm_l = box(0.022, 0.028, 0.37, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(-52, 0, 0)
+  | move(-0.165, -0.455, 0.258)
+_foot_arm_r = box(0.022, 0.028, 0.37, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(-52, 0, 0)
+  | move( 0.165, -0.455, 0.258)
+
+# Wartungsschrauben-Kappen an der hinteren Sockelklappe
+_screw_tl = cyl(0.008, 0.010, segs=6, axis=y, at=(-0.105, 0.559, 0.40))
+_screw_tr = cyl(0.008, 0.010, segs=6, axis=y, at=( 0.105, 0.559, 0.40))
+_screw_bl = cyl(0.008, 0.010, segs=6, axis=y, at=(-0.105, 0.559, 0.14))
+_screw_br = cyl(0.008, 0.010, segs=6, axis=y, at=( 0.105, 0.559, 0.14))
+
+chrome_parts = union([
+    _faucet_set,
+    _arm_l_bot_f, _arm_r_bot_f, _arm_l_bot_b, _arm_r_bot_b,
+    _arm_l_post_f, _arm_r_post_f, _arm_l_post_b, _arm_r_post_b,
+    _arm_l_side_low, _arm_r_side_low, _arm_l_rail, _arm_r_rail,
+    _foot_arm_l, _foot_arm_r,
+    _screw_tl, _screw_tr, _screw_bl, _screw_br,
+]) | mat("chrome_tarnished", color=(0.74, 0.75, 0.73), metallic=0.88, roughness=0.28)
+
+# ==============================================================================
+# 5. Gepolsterte Oxblood-Vinyl-Kissen (vinyl_oxblood_worn)
+# ==============================================================================
+
+# Sitzpolster (leicht nach hinten geneigt fuer entspannte Waschposition)
+_seat_pad = box(0.495, 0.480, 0.088, at=(0, 0, 0))
+  | bevel(vertical, 0.032, segs=1)
+  | bevel(top_rim, 0.022, segs=1)
+  | bevel(bottom_rim, 0.010, segs=1)
+  | rot(-5, 0, 0)
+  | move(0, seat_y, seat_z)
+
+# Abgerundete Knie-/Vorderrolle an der Sitzvorderkante (-Y)
+_seat_roll = cyl(0.044, 0.455, segs=12, axis=x, at=(0, -0.542, 0.415))
+
+# Rueckenlehnen-Polster (-16° nach hinten/+Y gelehnt)
+_back_pad = box(0.485, 0.082, 0.375, at=(0, -0.004, 0))
+  | bevel(vertical, 0.026, segs=1)
+  | bevel(top_rim, 0.020, segs=1)
+  | bevel(bottom_rim, 0.014, segs=1)
+  | rot(back_tilt, 0, 0)
+  | move(0, back_y, back_z)
+
+# Gepolsterte, leicht geschwungene Armlehnen-Auflagen (Aussenkante exakt ±0,34 m -> 0,68 m)
+_arm_pad_l = box(0.070, 0.420, 0.048, at=(-0.305, -0.275, 0.625))
+  | bevel(all, 0.016, segs=1)
+_arm_pad_r = box(0.070, 0.420, 0.048, at=( 0.305, -0.275, 0.625))
+  | bevel(all, 0.016, segs=1)
+
+vinyl_cushions = union([_seat_pad, _seat_roll, _back_pad, _arm_pad_l, _arm_pad_r])
+  | mat("vinyl_oxblood_worn", color=(0.31, 0.11, 0.11), roughness=0.52)

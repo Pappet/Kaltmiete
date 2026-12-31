@@ -1,0 +1,184 @@
+# Haarpflege-Flaschen-Set / Friseur-Tresen-Clutter (props/clutter/hair_product_bottles.glb)
+# Kaltmiete Basic Asset – 80er/90er Berliner Friseur-Cluster aus 3 Flaschen (ca. 0,20 × 0,10 × 0,22 m):
+#   1. Haarspray-Aerosoldose (links hinten, verblichenes Petrol/Silber, h ≈ 0,220 m)
+#   2. Vergilbte Shampoo-Pumpflasche (Mitte vorn, cremefarbenes Plastik, h ≈ 0,170 m)
+#   3. Schaumfestiger-/Mousse-Dose (rechts hinten, Terrakotta/Ocker, Rauchkappe, h ≈ 0,190 m)
+# Koordinaten: Z-up in Metern, Boden exakt bei z = 0, Frontetiketten und Spender nach -y.
+
+# Positionen und leichte Drehwinkel für einen lockeren, natürlichen Stand auf Ablage oder Rollwagen
+_sp_x = -0.072
+_sp_y = 0.016
+_sp_yaw = 11
+
+_sh_x = 0.000
+_sh_y = -0.016
+_sh_yaw = -6
+
+_mo_x = 0.074
+_mo_y = 0.010
+_mo_yaw = -14
+
+# Gemeinsamer Hilfsschnitt für nach -y gerichtete Frontetiketten auf runden Dosen
+_label_back_cut = box(0.09, 0.06, 0.18, z0=0.01)
+  | move(0, 0.022, 0)
+
+# ------------------------------------------------------------------------------
+# 1. Haarspray-Aerosoldose (h ≈ 0,220 m, r ≈ 0,028 m)
+# ------------------------------------------------------------------------------
+spray_body = revolve([
+    (0.0245, 0.000),
+    (0.0278, 0.005),
+    (0.0280, 0.010),
+    (0.0280, 0.172),
+    (0.0268, 0.181),
+    (0.0230, 0.189),
+    (0.0165, 0.194),
+    (0.0145, 0.195),
+    (0.0000, 0.195),
+], segs=24)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(42)
+  | mat("hp_spray_silver", color=(0.74, 0.76, 0.75), metallic=0.82, roughness=0.34)
+
+# Bördelrand / Ventilteller oben auf der Haarspraydose
+spray_rim = revolve([
+    (0.0135, 0.193),
+    (0.0162, 0.195),
+    (0.0158, 0.201),
+    (0.0128, 0.202),
+    (0.0095, 0.199),
+    (0.0000, 0.199),
+], segs=20)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(38)
+  | mat("hp_spray_crimp_metal", color=(0.62, 0.64, 0.63), metallic=0.86, roughness=0.38)
+
+# Gedämpftes, verblichenes Petrol-Etikettband rund um die Dose
+spray_label = pipe(0.0284, 0.0278, 0.132, segs=24, z0=0.026)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(40)
+  | mat("hp_spray_teal_label", color=(0.24, 0.44, 0.46), metallic=0.18, roughness=0.52)
+
+# Helles, leicht vergilbtes Frontfeld (nach -y)
+spray_label_front = pipe(0.0289, 0.0283, 0.068, segs=24, z0=0.056)
+  | cut(_label_back_cut)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(35)
+  | mat("hp_spray_cream_patch", color=(0.82, 0.79, 0.70), roughness=0.72)
+
+# Schmaler dunkler Petrol-Streifen als Schrift-Andeutung auf dem Frontetikett
+spray_label_stripe = pipe(0.0292, 0.0286, 0.011, segs=24, z0=0.072)
+  | cut(_label_back_cut)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(35)
+  | mat("hp_spray_dark_teal_ink", color=(0.14, 0.25, 0.27), roughness=0.68)
+
+# Weißer Sprühkopf (Aktuator) oben auf dem Ventilteller
+spray_nozzle = cyl(0.0068, 0.021, segs=16, z0=0.199)
+  | bevel(top_rim, 0.0012, segs=1)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | smooth(35)
+  | mat("hp_spray_nozzle_white", color=(0.86, 0.85, 0.81), roughness=0.46)
+
+# Winzige dunkle Sprühöffnung nach -y
+spray_orifice = cyl(0.0020, 0.0022, segs=10, axis=y)
+  | move(0, -0.0066, 0.212)
+  | rot(0, 0, _sp_yaw)
+  | move(_sp_x, _sp_y, 0)
+  | mat("hp_spray_orifice_dark", color=(0.16, 0.16, 0.16), roughness=0.62)
+
+# ------------------------------------------------------------------------------
+# 2. Vergilbte Shampoo-Pumpflasche (h ≈ 0,170 m, oval/abgerundetes Rechteck)
+# ------------------------------------------------------------------------------
+shampoo_body = box(0.064, 0.042, 0.124, z0=0.0)
+  | bevel(vertical, 0.014, segs=3)
+  | bevel(top_rim, 0.008, segs=2)
+  | bevel(bottom_rim, 0.002, segs=1)
+  | rot(0, 0, _sh_yaw)
+  | move(_sh_x, _sh_y, 0)
+  | smooth(42)
+  | mat("hp_shampoo_yellowed_cream", color=(0.82, 0.77, 0.62), roughness=0.48)
+
+# Abgegriffenes Papier-Frontetikett auf der -y-Seite
+shampoo_label = box(0.036, 0.0026, 0.072, z0=0.026)
+  | move(0, -0.0204, 0)
+  | rot(0, 0, _sh_yaw)
+  | move(_sh_x, _sh_y, 0)
+  | mat("hp_shampoo_label_paper", color=(0.76, 0.70, 0.54), roughness=0.86)
+
+# Dunkler Akzentbalken oben auf dem Papieretikett
+shampoo_label_ink = box(0.030, 0.0018, 0.012, z0=0.076)
+  | move(0, -0.0215, 0)
+  | rot(0, 0, _sh_yaw)
+  | move(_sh_x, _sh_y, 0)
+  | mat("hp_shampoo_label_ink", color=(0.30, 0.24, 0.16), roughness=0.82)
+
+# Dunkler Schraubkragen, Pumphals und nach -y abgewinkelter Spender
+_pump_collar = cyl(0.0148, 0.018, segs=18, z0=0.121)
+  | bevel(top_rim, 0.0014, segs=1)
+_pump_stem = cyl(0.0058, 0.022, segs=12, z0=0.136)
+_pump_head = cyl(0.0102, 0.014, segs=14, z0=0.155)
+  | bevel(top_rim, 0.0015, segs=1)
+# Positives rx kippt +Y nach +Z → -Y leicht nach unten (Auslauf nach vorn)
+_pump_spout = box(0.0076, 0.034, 0.0066)
+  | bevel(top_rim, 0.001, segs=1)
+  | rot(14, 0, 0)
+  | move(0, -0.019, 0.160)
+
+shampoo_pump = union([_pump_collar, _pump_stem, _pump_head, _pump_spout])
+  | rot(0, 0, _sh_yaw)
+  | move(_sh_x, _sh_y, 0)
+  | smooth(35)
+  | mat("hp_shampoo_cap_charcoal", color=(0.18, 0.19, 0.20), roughness=0.44)
+
+# ------------------------------------------------------------------------------
+# 3. Schaumfestiger-/Mousse-Dose (h ≈ 0,190 m, r ≈ 0,026 m)
+# ------------------------------------------------------------------------------
+mousse_body = revolve([
+    (0.0225, 0.000),
+    (0.0258, 0.005),
+    (0.0260, 0.010),
+    (0.0260, 0.146),
+    (0.0242, 0.151),
+    (0.0195, 0.156),
+    (0.0000, 0.156),
+], segs=24)
+  | rot(0, 0, _mo_yaw)
+  | move(_mo_x, _mo_y, 0)
+  | smooth(42)
+  | mat("hp_mousse_can_metal", color=(0.72, 0.69, 0.64), metallic=0.76, roughness=0.36)
+
+# Verblichenes Terrakotta-/Ocker-Etikettband
+mousse_label = pipe(0.0264, 0.0258, 0.114, segs=24, z0=0.022)
+  | rot(0, 0, _mo_yaw)
+  | move(_mo_x, _mo_y, 0)
+  | smooth(40)
+  | mat("hp_mousse_terracotta_label", color=(0.64, 0.36, 0.24), metallic=0.14, roughness=0.56)
+
+# Schmaler sand-/cremefarbener Zierstreifen rund um die Mousse-Dose
+mousse_label_stripe = pipe(0.0268, 0.0261, 0.016, segs=24, z0=0.098)
+  | rot(0, 0, _mo_yaw)
+  | move(_mo_x, _mo_y, 0)
+  | smooth(40)
+  | mat("hp_mousse_cream_stripe", color=(0.84, 0.76, 0.60), roughness=0.68)
+
+# Gerippte, leicht rauchige/klare Kunststoffkappe (h ≈ 0,046 m, Oberkante bei 0,190 m)
+_cap_shell = cyl(0.0246, 0.046, segs=20, z0=0.144)
+  | bevel(top_rim, 0.003, segs=2)
+_cap_ribs = [
+    box(0.0026, 0.0024, 0.036, z0=0.147)
+      | move(0.0243, 0, 0)
+      | rot(0, 0, i * 30)
+    for i in range(12)
+]
+mousse_cap = union([_cap_shell] + _cap_ribs)
+  | rot(0, 0, _mo_yaw)
+  | move(_mo_x, _mo_y, 0)
+  | smooth(30)
+  | mat("hp_mousse_cap_smoked", color=(0.74, 0.72, 0.68), alpha=0.58, roughness=0.22, metallic=0.04)

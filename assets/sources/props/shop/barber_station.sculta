@@ -1,0 +1,208 @@
+# Friseur-Bedienplatz (props/shop/barber_station.glb)
+# Kaltmiete Basic Asset – Abgenutzter 80er/90er-Berliner Kiez-Friseurplatz:
+# vergilbte Resopal-Ablage mit flacher Schublade und eingelassener Doppelsteckdose,
+# hoher Spiegel im dunklen Walnussrahmen mit angelaufener Chrom-Innenleiste sowie
+# verchromter Fußstützenbügel auf dunklen Metallkonsolen.
+# Maße: B 0,90 m × T 0,34 m × H 1,85 m, Boden exakt bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (Spiegelfläche & Ablage, +Z in glTF),
+# +Y ist glatte Wandseite (-Z in glTF), symmetrisch um x = 0.
+
+w = 0.90
+d = 0.34
+h = 1.85
+
+y_back = d / 2
+y_front = -d / 2
+counter_z = 0.78
+
+# 1. Rückwand (steht satt auf z = 0, Rückseite bündig bei y = +0.17)
+_back_t = 0.028
+_back_y_front = y_back - _back_t
+_back_panel = box(0.84, _back_t, h - 0.020, z0=0.0)
+  | move(0, y_back - _back_t / 2, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+# Bodensockel-Verstärkung (z = 0.00 .. 0.075 m, bündig an der Wand)
+_plinth = box(0.86, 0.040, 0.075, z0=0.0)
+  | move(0, y_back - 0.020, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+# Dunkler Walnuss-Rahmen um den hohen Spiegel (z = 0.870 .. 1.828 m)
+_frame_w = 0.86
+_frame_d = 0.046
+_frame_y_mid = y_back - _back_t + 0.006 - _frame_d / 2
+_frame_z0 = 0.870
+_frame_top = 1.828
+_frame_h = _frame_top - _frame_z0
+_stile_w = 0.056
+_rail_bot_h = 0.052
+_rail_top_h = 0.058
+
+_frame_l = box(_stile_w, _frame_d, _frame_h, z0=_frame_z0)
+  | move(-_frame_w / 2 + _stile_w / 2, _frame_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+_frame_r = box(_stile_w, _frame_d, _frame_h, z0=_frame_z0)
+  | move( _frame_w / 2 - _stile_w / 2, _frame_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+_frame_bot = box(_frame_w - 0.012, _frame_d, _rail_bot_h, z0=_frame_z0)
+  | move(0, _frame_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+_frame_top_rail = box(_frame_w - 0.012, _frame_d, _rail_top_h, z0=_frame_top - _rail_top_h)
+  | move(0, _frame_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+# Schmale obere Kranzleiste (Gesamthöhe exakt 1,85 m, Breite 0,90 m, hinten bündig)
+_cornice_d = 0.082
+_cornice = box(w, _cornice_d, 0.028, z0=h - 0.028)
+  | move(0, y_back - _cornice_d / 2, 0)
+  | bevel(vertical, 0.005, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+
+# Seitliche Tragwangen unter der Ablage (verbinden Rückwand und Schubladenkorpus optisch)
+_corbel_l = box(0.030, 0.165, 0.135, z0=0.618)
+  | move(-0.405, y_back - 0.0825, 0)
+  | bevel(vertical, 0.003, segs=1)
+_corbel_r = box(0.030, 0.165, 0.135, z0=0.618)
+  | move( 0.405, y_back - 0.0825, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+# Unterer Schubladenkorpus (hinten überlappend an der Rückwand)
+_carcass_d = 0.272
+_carcass_y_back = y_back - _back_t + 0.006
+_carcass_y_mid = _carcass_y_back - _carcass_d / 2
+_carcass = box(0.816, _carcass_d, 0.104, z0=0.648)
+  | move(0, _carcass_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+walnut_parts = union([
+    _back_panel, _plinth,
+    _frame_l, _frame_r, _frame_bot, _frame_top_rail, _cornice,
+    _corbel_l, _corbel_r, _carcass,
+]) | mat("walnut_worn", color=(0.29, 0.20, 0.14), roughness=0.66)
+
+# 2. Vergilbte Resopal-Ablageplatte (Oberseite bei z = 0.78 m, 0,90 × 0,34 m)
+_counter = box(w, d, 0.032, z0=counter_z - 0.032)
+  | bevel(vertical, 0.007, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(bottom_rim, 0.003, segs=1)
+
+# Flache vordere/seitliche Rückhalteleiste auf der Konsole (damit Kämme nicht herunterrollen)
+_lip_h = 0.010
+_lip_f = box(w - 0.016, 0.012, _lip_h, z0=counter_z - 0.004)
+  | move(0, y_front + 0.010, 0)
+  | bevel(top_rim, 0.002, segs=1)
+
+# Niedrige Resopal-Aufkantung hinter der Ablage (mit Aussparung für Doppelsteckdose)
+_splash_d = 0.028
+_splash_y_mid = _back_y_front + 0.004 - _splash_d / 2
+_splash_raw = box(0.84, _splash_d, 0.102, z0=counter_z - 0.004)
+  | move(0, _splash_y_mid, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+_outlet_cut = box(0.144, 0.044, 0.058, at=(0, _splash_y_mid - 0.018, 0.828))
+_splash = _splash_raw | cut(_outlet_cut)
+
+# Flache Schubladenfront unter der Konsole (leicht vorstehend vor dem Korpus)
+_drawer_front = box(0.786, 0.022, 0.084, z0=0.658)
+  | move(0, _carcass_y_back - _carcass_d - 0.006, 0)
+  | bevel(all, 0.003, segs=1)
+
+resopal_parts = union([_counter, _lip_f, _splash, _drawer_front])
+  | mat("resopal_yellowed", color=(0.76, 0.72, 0.61), roughness=0.38)
+
+# 3. Eingelassene Doppelsteckdose in der Aufkantung (vergilbter Kunststoff)
+_plate_y = _back_y_front - 0.012
+_outlet_raw = box(0.140, 0.016, 0.054, at=(0, _plate_y, 0.828))
+  | bevel(vertical, 0.002, segs=1)
+_sock_cut_l = cyl(0.018, 0.028, segs=12, axis=y, at=(-0.036, _plate_y - 0.010, 0.828))
+_sock_cut_r = cyl(0.018, 0.028, segs=12, axis=y, at=( 0.036, _plate_y - 0.010, 0.828))
+outlet_plate = _outlet_raw | cut(_sock_cut_l) | cut(_sock_cut_r)
+  | mat("outlet_plastic", color=(0.68, 0.64, 0.54), roughness=0.48)
+
+# Dunkler Einsatz in den Steckdosen-Mulden
+_well_l = cyl(0.018, 0.006, segs=12, axis=y, at=(-0.036, _plate_y - 0.002, 0.828))
+_well_r = cyl(0.018, 0.006, segs=12, axis=y, at=( 0.036, _plate_y - 0.002, 0.828))
+outlet_wells = union([_well_l, _well_r])
+  | mat("outlet_recess", color=(0.09, 0.09, 0.10), roughness=0.75)
+
+# 4. Schmale angelaufene Chrom-Innenleiste im Spiegelrahmen + Griff + Fußstützenrohr
+_inner_w = _frame_w - 2 * _stile_w
+_inner_z0 = _frame_z0 + _rail_bot_h
+_inner_z1 = _frame_top - _rail_top_h
+_inner_h = _inner_z1 - _inner_z0
+_trim_t = 0.014
+_trim_d = 0.024
+_trim_y = _frame_y_mid + 0.006
+
+_trim_l = box(_trim_t, _trim_d, _inner_h + 0.008, z0=_inner_z0 - 0.004)
+  | move(-_inner_w / 2 + _trim_t / 2 - 0.003, _trim_y, 0)
+_trim_r = box(_trim_t, _trim_d, _inner_h + 0.008, z0=_inner_z0 - 0.004)
+  | move( _inner_w / 2 - _trim_t / 2 + 0.003, _trim_y, 0)
+_trim_bot = box(_inner_w + 0.008, _trim_d, _trim_t, z0=_inner_z0 - 0.003)
+  | move(0, _trim_y, 0)
+_trim_top = box(_inner_w + 0.008, _trim_d, _trim_t, z0=_inner_z1 - _trim_t + 0.003)
+  | move(0, _trim_y, 0)
+
+# Verchromter Schubladengriff (ragt nicht über y = -0.17 hinaus)
+_pull_bar = cyl(0.006, 0.220, segs=10, axis=x, at=(0, -0.160, 0.700))
+_pull_stand_l = cyl(0.005, 0.030, segs=8, axis=y, at=(-0.090, -0.146, 0.700))
+_pull_stand_r = cyl(0.005, 0.030, segs=8, axis=y, at=( 0.090, -0.146, 0.700))
+
+# Verchromtes Fußstützen-Rohr bei z = 0.16 m
+_foot_z = 0.160
+_foot_y = -0.115
+_foot_rail = cyl(0.016, 0.760, segs=12, axis=x, at=(0, _foot_y, _foot_z))
+
+chrome_parts = union([
+    _trim_l, _trim_r, _trim_bot, _trim_top,
+    _pull_bar, _pull_stand_l, _pull_stand_r,
+    _foot_rail,
+]) | mat("chrome_tarnished", color=(0.70, 0.71, 0.68), metallic=0.88, roughness=0.30)
+
+# 5. Gealterte, leicht getönte Spiegelfläche (metallic=0.82, roughness=0.10)
+_mirror_w = _inner_w - 2 * _trim_t + 0.012
+_mirror_h = _inner_h - 2 * _trim_t + 0.012
+mirror_glass = box(_mirror_w, 0.014, _mirror_h, z0=_inner_z0 + _trim_t - 0.006)
+  | move(0, _trim_y + 0.012, 0)
+  | mat("mirror_aged", color=(0.66, 0.71, 0.68), metallic=0.82, roughness=0.10)
+
+# 6. Dunkle Metallkonsolen, Wandflansche und Endkappen der Fußstütze
+_br_x = 0.340
+_flange_l = box(0.052, 0.014, 0.145, z0=0.055)
+  | move(-_br_x, _back_y_front - 0.003, 0)
+  | bevel(vertical, 0.003, segs=1)
+_flange_r = box(0.052, 0.014, 0.145, z0=0.055)
+  | move( _br_x, _back_y_front - 0.003, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+# Horizontale Konsolenarme von der Wand bis zur Fußstütze
+_arm_l = box(0.024, 0.268, 0.022, at=(-_br_x, 0.014, _foot_z))
+  | bevel(all, 0.003, segs=1)
+_arm_r = box(0.024, 0.268, 0.022, at=( _br_x, 0.014, _foot_z))
+  | bevel(all, 0.003, segs=1)
+
+# Diagonale Stützstreben (zuerst im Ursprung drehen, dann verschieben)
+_brace_l = box(0.018, 0.230, 0.018, at=(0, 0, 0))
+  | rot(-19, 0, 0)
+  | move(-_br_x, 0.030, 0.118)
+_brace_r = box(0.018, 0.230, 0.018, at=(0, 0, 0))
+  | rot(-19, 0, 0)
+  | move( _br_x, 0.030, 0.118)
+
+# Rohrschellen an den Konsolen und Abschlusskappen an den Rohrenden
+_collar_l = cyl(0.023, 0.034, segs=10, axis=x, at=(-_br_x, _foot_y, _foot_z))
+_collar_r = cyl(0.023, 0.034, segs=10, axis=x, at=( _br_x, _foot_y, _foot_z))
+_cap_l = cyl(0.019, 0.016, segs=10, axis=x, at=(-0.382, _foot_y, _foot_z))
+_cap_r = cyl(0.019, 0.016, segs=10, axis=x, at=( 0.382, _foot_y, _foot_z))
+
+# Kleine Steckdosen-Schutzkontakte / Stifte (angedeutet für Nahansicht)
+_pin_l1 = cyl(0.0025, 0.006, segs=8, axis=y, at=(-0.044, _plate_y - 0.005, 0.828))
+_pin_l2 = cyl(0.0025, 0.006, segs=8, axis=y, at=(-0.028, _plate_y - 0.005, 0.828))
+_pin_r1 = cyl(0.0025, 0.006, segs=8, axis=y, at=( 0.028, _plate_y - 0.005, 0.828))
+_pin_r2 = cyl(0.0025, 0.006, segs=8, axis=y, at=( 0.044, _plate_y - 0.005, 0.828))
+
+metal_dark = union([
+    _flange_l, _flange_r, _arm_l, _arm_r, _brace_l, _brace_r,
+    _collar_l, _collar_r, _cap_l, _cap_r,
+    _pin_l1, _pin_l2, _pin_r1, _pin_r2,
+]) | mat("metal_dark", color=(0.18, 0.19, 0.21), metallic=0.72, roughness=0.46)

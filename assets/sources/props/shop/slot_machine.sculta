@@ -1,0 +1,203 @@
+# Geldspielautomat / „Daddelautomat“ (props/shop/slot_machine.glb)
+# Kaltmiete Basic Asset – Nostalgischer 80er/90er-Jahre Kiez-Eckkneipen-Geldspielautomat (56×42×85 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Rückseite/Wandseite (-Z in glTF), symmetrisch um x = 0.
+
+w = 0.56
+d = 0.42
+h = 0.85
+
+# Tiefen-Referenzebenen (Rückseite bei +d/2 = +0.210, Frontkante bei -d/2 = -0.210)
+cab_d = 0.360
+cab_y = d/2 - cab_d/2          # +0.030 (Rückwand +0.210, Korpusfront -0.150)
+cab_front = -d/2 + 0.060       # -0.150
+bezel_front = -d/2 + 0.022     # -0.188
+
+# 1. Vier niedrige Gummifüße (satt auf z = 0, leicht in den Korpus überlappend)
+def _foot(fx, fy) = cyl(0.022, 0.020, segs=12, z0=0, at=(fx, fy, 0))
+feet = union([
+    _foot(-0.22,  0.15),
+    _foot( 0.22,  0.15),
+    _foot(-0.22, -0.10),
+    _foot( 0.22, -0.10),
+]) | smooth(30) | mat("slot_rubber_feet", color=(0.10, 0.10, 0.11), roughness=0.88)
+
+# 2. Robuster, gefaster Hauptkorpus in dunklem, gebürstetem Anthrazit
+_cab_outer = box(w, cab_d, h - 0.014, z0=0.014)
+  | move(0, cab_y, 0)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+
+# Ausschnitte für Front-Display/Walzenfeld und versenkte Auszahlschale
+_front_pocket = box(0.41, 0.07, 0.53, at=(0, cab_front + 0.015, 0.525))
+_tray_pocket = box(0.35, 0.11, 0.105, at=(0, cab_front + 0.035, 0.098))
+
+# Seitliche Lüftungsschlitze (links und rechts, je 5 horizontale Schlitze)
+_vents_l = [
+    box(0.04, 0.17, 0.012, at=(-w/2, 0.08, 0.56 + i * 0.032))
+    for i in range(5)
+]
+_vents_r = [
+    box(0.04, 0.17, 0.012, at=(w/2, 0.08, 0.56 + i * 0.032))
+    for i in range(5)
+]
+
+cabinet = (_cab_outer | cut(_front_pocket) | cut(_tray_pocket) | cut(_vents_l) | cut(_vents_r))
+  | mat("slot_cabinet_anthracite", color=(0.16, 0.17, 0.19), metallic=0.68, roughness=0.40)
+
+# 3. Vergilbter, cremefarbener Fronttür-Rahmen (Acryl-Bezel) mit Bedienkante
+_bezel_outer = box(w - 0.024, 0.044, h - 0.046, z0=0.028)
+  | move(0, cab_front - 0.016, 0)
+  | bevel(vertical, 0.008, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+
+# Ausschnitt für das dunkle Display- und Walzenfenster (symmetrisch um x = 0)
+_win_cut = box(0.38, 0.08, 0.52, at=(0, bezel_front, 0.525))
+_tray_win_cut = box(0.34, 0.10, 0.102, at=(0, bezel_front, 0.098))
+
+# Leicht vorstehende Bedienleiste für die 4 Risiko/Start-Tasten
+_ctrl_ledge = box(0.42, 0.026, 0.072, at=(0, bezel_front - 0.010, 0.210))
+  | bevel(all, 0.006, segs=1)
+
+# Seitliche Zierwangen innen links/rechts
+door_bezel = (union([_bezel_outer, _ctrl_ledge]) | cut(_win_cut) | cut(_tray_win_cut))
+  | mat("slot_bezel_cream", color=(0.76, 0.70, 0.54), roughness=0.46)
+
+# 4. Leicht zurückgesetzte, dunkle Acryl-Displayplatte + Walzenfenster-Trennrahmen
+_disp_back = box(0.39, 0.016, 0.53, at=(0, cab_front + 0.002, 0.525))
+# Dunkler Außenrahmen im Fenster für Tiefenwirkung
+_inner_frame_top = box(0.382, 0.018, 0.014, at=(0, bezel_front + 0.014, 0.778))
+_inner_frame_bot = box(0.382, 0.018, 0.014, at=(0, bezel_front + 0.014, 0.272))
+_inner_frame_mid = box(0.382, 0.018, 0.018, at=(0, bezel_front + 0.012, 0.528))
+_inner_frame_l = box(0.014, 0.018, 0.52, at=(-0.184, bezel_front + 0.014, 0.525))
+_inner_frame_r = box(0.014, 0.018, 0.52, at=( 0.184, bezel_front + 0.014, 0.525))
+
+# Vertikale Stege zwischen den 3 Walzenfenstern
+_reel_div_l = box(0.014, 0.022, 0.24, at=(-0.056, bezel_front + 0.012, 0.398))
+_reel_div_r = box(0.014, 0.022, 0.24, at=( 0.056, bezel_front + 0.012, 0.398))
+
+# Tasten-Kragen für die 4 Drucktasten
+_btn_xs = [-0.120, -0.040, 0.040, 0.120]
+_btn_collars = [
+    box(0.046, 0.014, 0.036, at=(bx, bezel_front - 0.022, 0.210)) | bevel(all, 0.003, segs=1)
+    for bx in _btn_xs
+]
+
+# Münzschlitz-Vertiefung
+_coin_slot_dark = box(0.006, 0.014, 0.028, at=(0.228, bezel_front - 0.010, 0.620))
+
+display_dark = union(
+    [_disp_back, _inner_frame_top, _inner_frame_bot, _inner_frame_mid,
+     _inner_frame_l, _inner_frame_r, _reel_div_l, _reel_div_r, _coin_slot_dark]
+    + _btn_collars
+) | mat("slot_display_dark", color=(0.07, 0.08, 0.10), roughness=0.18, metallic=0.12)
+
+# 5. Drei sichtbare Walzen / Trommeln im unteren Mittelbereich (x = -0.112, 0, +0.112)
+_reel_xs = [-0.112, 0.0, 0.112]
+_reel_y = cab_front + 0.048
+_reel_z = 0.398
+_reel_r = 0.072
+
+_reel_drums = [
+    cyl(_reel_r, 0.086, segs=20, axis=x, at=(rx, _reel_y, _reel_z))
+    for rx in _reel_xs
+]
+reel_drums = union(_reel_drums)
+  | smooth(35)
+  | mat("slot_reel_cream", color=(0.86, 0.81, 0.68), roughness=0.62)
+
+# Farbige Walzen-Symbolringe (rot & bernstein) für klare Lesbarkeit in der Vorschau
+_reel_bands_r = [
+    pipe(_reel_r + 0.0018, _reel_r - 0.001, 0.020)
+      | rot(0, 90, 0)
+      | move(rx, _reel_y, _reel_z)
+    for rx in _reel_xs
+]
+reel_stripes_red = union(_reel_bands_r)
+  | smooth(35)
+  | mat("slot_reel_red", color=(0.74, 0.18, 0.14), roughness=0.45)
+
+_reel_bands_a = [
+    pipe(_reel_r + 0.0015, _reel_r - 0.001, 0.011)
+      | rot(0, 90, 0)
+      | move(rx - 0.026, _reel_y, _reel_z)
+    for rx in _reel_xs
+] + [
+    pipe(_reel_r + 0.0015, _reel_r - 0.001, 0.011)
+      | rot(0, 90, 0)
+      | move(rx + 0.026, _reel_y, _reel_z)
+    for rx in _reel_xs
+]
+reel_stripes_amber = union(_reel_bands_a)
+  | smooth(35)
+  | mat("slot_reel_amber", color=(0.84, 0.62, 0.16), roughness=0.40)
+
+# 6. Oberer Auszahlungs- / Sunburst-Akzentstreifen (dezent warmes Bernstein-Leuchten)
+_disp_glow_y = cab_front - 0.012  # -0.162 (klar vor _disp_back bei -0.156, zurückgesetzt hinter Bezel)
+_header_bar = box(0.32, 0.012, 0.022, at=(0, _disp_glow_y, 0.740))
+_sun_core = cyl(0.036, 0.014, segs=18, axis=y, at=(0, _disp_glow_y, 0.635))
+_sun_cut = box(0.09, 0.04, 0.05, at=(0, _disp_glow_y, 0.610))
+_sun_half = _sun_core | cut(_sun_cut)
+
+# Fächer aus 5 Sunburst-Strahlen (immer erst um Ursprung drehen, dann verschieben)
+def _sun_ray(deg) = box(0.012, 0.010, 0.068, z0=0.038)
+  | rot(0, deg, 0)
+  | move(0, _disp_glow_y, 0.635)
+
+_rays = [
+    _sun_ray(-60),
+    _sun_ray(-30),
+    _sun_ray(  0),
+    _sun_ray( 30),
+    _sun_ray( 60),
+]
+
+# Zwei seitliche Auszahlungs-Akzentbalken + feine Gewinnlinie quer über die Walzen
+_pay_l1 = box(0.072, 0.010, 0.012, at=(-0.122, _disp_glow_y, 0.592))
+_pay_l2 = box(0.072, 0.010, 0.012, at=(-0.122, _disp_glow_y, 0.562))
+_pay_r1 = box(0.072, 0.010, 0.012, at=( 0.122, _disp_glow_y, 0.592))
+_pay_r2 = box(0.072, 0.010, 0.012, at=( 0.122, _disp_glow_y, 0.562))
+_win_line = box(0.355, 0.006, 0.005, at=(0, bezel_front + 0.018, 0.398))
+
+sunburst_amber = union([_header_bar, _sun_half, _pay_l1, _pay_l2, _pay_r1, _pay_r2, _win_line] + _rays)
+  | mat("slot_amber_glow", color=(0.98, 0.72, 0.24), emissive=(0.98, 0.64, 0.18), emissive_strength=0.95, roughness=0.26)
+
+# 7. Gebürstete Metallteile: Auszahlschale, Münzeinwurf-Blende, seitliche Schlossplatte & Schlösser
+_tray_bot = box(0.34, 0.095, 0.012, at=(0, cab_front + 0.024, 0.052))
+_tray_lip = box(0.344, 0.020, 0.028, at=(0, bezel_front - 0.008, 0.058)) | bevel(all, 0.004, segs=1)
+_tray_back = box(0.34, 0.012, 0.098, at=(0, cab_front + 0.068, 0.098))
+_tray_wall_l = box(0.012, 0.090, 0.098, at=(-0.164, cab_front + 0.024, 0.098))
+_tray_wall_r = box(0.012, 0.090, 0.098, at=( 0.164, cab_front + 0.024, 0.098))
+
+# Münzeinwurf-Blende & Front-Schlüsselschloss an der rechten Kante
+_coin_bezel = box(0.036, 0.016, 0.068, at=(0.228, bezel_front - 0.004, 0.620)) | bevel(all, 0.003, segs=1)
+_coin_return_btn = box(0.024, 0.014, 0.024, at=(0.228, bezel_front - 0.004, 0.545)) | bevel(all, 0.002, segs=1)
+_front_lock = cyl(0.012, 0.014, segs=14, axis=y, at=(0.228, bezel_front - 0.003, 0.415))
+
+# Seitliche Schlossplatte mit Zylinderschloss an der rechten Gehäuseflanke (+X)
+_lock_plate = box(0.010, 0.056, 0.115, at=(w/2 + 0.002, -0.055, 0.360)) | bevel(all, 0.002, segs=1)
+_side_lock = cyl(0.013, 0.014, segs=14, axis=x, at=(w/2 + 0.008, -0.055, 0.360))
+
+# Schmale vertikale Zierleisten links/rechts auf der Frontblende
+_trim_l = box(0.008, 0.008, 0.52, at=(-0.200, bezel_front - 0.002, 0.525))
+_trim_r = box(0.008, 0.008, 0.52, at=( 0.200, bezel_front - 0.002, 0.525))
+
+metal_hardware = union([
+    _tray_bot, _tray_lip, _tray_back, _tray_wall_l, _tray_wall_r,
+    _coin_bezel, _coin_return_btn, _front_lock,
+    _lock_plate, _side_lock,
+    _trim_l, _trim_r,
+]) | smooth(35) | mat("slot_brushed_metal", color=(0.66, 0.68, 0.70), metallic=0.86, roughness=0.29)
+
+# 8. Reihe aus 4 kleinen leuchtenden Risiko/Start-Drucktasten (rot / bernstein / bernstein / grün)
+btn_red = box(0.036, 0.016, 0.026, at=(-0.120, bezel_front - 0.028, 0.210))
+  | bevel(all, 0.004, segs=1)
+  | mat("slot_btn_red", color=(0.86, 0.18, 0.14), emissive=(0.88, 0.16, 0.12), emissive_strength=1.05, roughness=0.24)
+
+btn_amber = union([
+    box(0.036, 0.016, 0.026, at=(-0.040, bezel_front - 0.028, 0.210)) | bevel(all, 0.004, segs=1),
+    box(0.036, 0.016, 0.026, at=( 0.040, bezel_front - 0.028, 0.210)) | bevel(all, 0.004, segs=1),
+]) | mat("slot_btn_amber", color=(0.94, 0.64, 0.16), emissive=(0.94, 0.58, 0.12), emissive_strength=1.0, roughness=0.24)
+
+btn_green = box(0.036, 0.016, 0.026, at=(0.120, bezel_front - 0.028, 0.210))
+  | bevel(all, 0.004, segs=1)
+  | mat("slot_btn_green", color=(0.20, 0.78, 0.30), emissive=(0.18, 0.72, 0.26), emissive_strength=1.0, roughness=0.24)
