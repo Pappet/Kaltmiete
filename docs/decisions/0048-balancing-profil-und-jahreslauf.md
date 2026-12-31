@@ -268,6 +268,7 @@ von `landlord_a` (Notiz 0057) `mini_56_tage_gebraucht` geändert, gemessen über
 8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja,
    als eigenes Issue und nur rund um die Schicht. In einer Probe aß der Handwerker in der
    Schicht rechtzeitig, fuhr aber auch am Wochenende zum Essen in die Werkstatt.
+   *Nachtrag (2026-12-31):* umgesetzt mit #220, weiter vorläufig (Notiz 0077).
 9. **Vorläufig, Frage an Peter: Soll „Neues Leergut“ auch in den Jahreslauf mit gebrauchter
    Einrichtung?** Empfehlung: nein. `mini_7_tage` und `mini_56_tage` prüfen die Regel. Für
    56 Tage auf vielen Seeds bräuchte sie eine Untergrenze, die den Zufall einrechnet; das

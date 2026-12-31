@@ -6,7 +6,8 @@
 - **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
   Nachtrag zum Szenario „Ohne Geld“)
 - **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers), 0057
-  (Meldung des Spielers, `landlord_a` „sparsam“)
+  (Meldung des Spielers, `landlord_a` „sparsam“), 0077 (Personaltisch und Pause des
+  Handwerkers)
 
 ## Kontext
 

@@ -75,3 +75,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
 | 0071 | Replay ab Speicherstand | vorgeschlagen, sechs Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
+| 0077 | Pause des Handwerkers in der Werkstatt | vorgeschlagen, vier Punkte vorläufig |
