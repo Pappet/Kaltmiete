@@ -24,7 +24,9 @@
 //! `--copies N` simuliert N unabhängige Exemplare des Viertels (Lasttest).
 //! `--perf days|ticks` misst statt des Reports die Laufzeit (Issue #17):
 //! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
-//! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
+//! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8). Neben `--perf` gibt es
+//! weder `--report` noch `--check-determinism`, neben `--validate` nur `--content`:
+//! sonst Exit-Code 2.
 //!
 //! `--nav grid` setzt die Raster-Navigation für Körper in LOD 0 (Issue #119).
 //! In LOD 0 kommt nur, wer einem Fokus aus den Intents des Szenarios nahe ist
@@ -79,6 +81,7 @@ use city_headless::{NavMode, Report, RunConfig, run};
 use city_save::game::SavedGame;
 use serde::Serialize;
 use std::process::ExitCode;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReportFormat {
@@ -96,7 +99,7 @@ struct Args {
     report: Option<ReportFormat>,
     copies: Option<u32>,
     perf: Option<TickMode>,
-    tick_budget_ms: f64,
+    tick_budget: Duration,
     check_determinism: bool,
     validate: bool,
     nav: NavMode,
@@ -116,7 +119,7 @@ fn parse_args() -> Result<Args, String> {
         report: None,
         copies: None,
         perf: None,
-        tick_budget_ms: 8.0,
+        tick_budget: Duration::from_millis(8),
         check_determinism: false,
         validate: false,
         nav: NavMode::Off,
@@ -177,9 +180,12 @@ fn parse_args() -> Result<Args, String> {
                 })
             }
             "--tick-budget-ms" => {
-                args.tick_budget_ms = value("--tick-budget-ms")?
+                let ms: f64 = value("--tick-budget-ms")?
                     .parse()
-                    .map_err(|e| format!("--tick-budget-ms: {e}"))?
+                    .map_err(|e| format!("--tick-budget-ms: {e}"))?;
+                args.tick_budget = Duration::try_from_secs_f64(ms / 1000.0).map_err(|_| {
+                    format!("--tick-budget-ms: {ms} ist keine Dauer ab 0 Millisekunden")
+                })?;
             }
             "--nav" => {
                 let name = value("--nav")?;
@@ -196,7 +202,10 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
-                     [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]\n\
+                     [--nav off|grid]\n\
+                     city_headless … --perf days|ticks, ohne --report und --check-determinism; \
+                     bei ticks auch --tick-budget-ms MS\n\
+                     city_headless --validate [--content DIR]\n\
                      city_headless … --save DATEI --autosave ORDNER\n\
                      city_headless --load DATEI [--days N] [--save DATEI] [--autosave ORDNER] [--content DIR]\n\
                      city_headless --replay DATEI [--content DIR]"
@@ -211,6 +220,25 @@ fn parse_args() -> Result<Args, String> {
             "--replay verträgt sich nicht mit {}: Das Protokoll legt den Lauf fest",
             others.join(", ")
         ));
+    }
+    // `--validate` rechnet nichts, `--perf` misst statt zu prüfen oder zu berichten.
+    if args.validate && others.iter().any(|o| o != "--validate") {
+        others.retain(|o| o != "--validate");
+        return Err(format!(
+            "--validate verträgt sich nicht mit {}: Es prüft nur den Content",
+            others.join(", ")
+        ));
+    }
+    if args.perf.is_some() {
+        let unmeasured = ["--check-determinism", "--report"];
+        if let Some(other) = others.iter().find(|o| unmeasured.contains(&o.as_str())) {
+            return Err(format!(
+                "--perf verträgt sich nicht mit {other}: Es misst nur die Laufzeit"
+            ));
+        }
+    }
+    if args.perf != Some(TickMode::Ticks) && others.iter().any(|o| o == "--tick-budget-ms") {
+        return Err("--tick-budget-ms braucht --perf ticks".into());
     }
     let saving = ["--save", "--autosave"];
     if args.load.is_some() {
@@ -451,7 +479,7 @@ fn run_main() -> ExitCode {
     warn_about_intents(&scenario, &registry, args.nav);
 
     if let Some(mode) = args.perf {
-        return run_perf(&config, &registry, mode, args.tick_budget_ms);
+        return run_perf(&config, &registry, mode, args.tick_budget);
     }
 
     let saves = args.targets.save.is_some() || args.targets.autosave.is_some();
@@ -546,8 +574,7 @@ fn run_main() -> ExitCode {
 
 /// Laufzeitmessung statt Report (Issue #17): eine JSON-Zeile je Spieltag auf
 /// stdout, Zusammenfassung auf stderr.
-fn run_perf(config: &RunConfig, registry: &Registry, mode: TickMode, budget_ms: f64) -> ExitCode {
-    let budget = std::time::Duration::from_secs_f64(budget_ms / 1000.0);
+fn run_perf(config: &RunConfig, registry: &Registry, mode: TickMode, budget: Duration) -> ExitCode {
     let report = match measure(config, registry, mode, budget) {
         Ok(r) => r,
         Err(e) => {
@@ -590,8 +617,10 @@ fn run_perf(config: &RunConfig, registry: &Registry, mode: TickMode, budget_ms: 
             .sum();
         if let Some((day, t)) = worst {
             eprintln!(
-                "längster Tick {:.0} µs (Tag {day}, {}), {over} Ticks über {budget_ms} ms",
-                t.tick_max_us, t.tick_max_at
+                "längster Tick {:.0} µs (Tag {day}, {}), {over} Ticks über {} ms",
+                t.tick_max_us,
+                t.tick_max_at,
+                budget.as_secs_f64() * 1000.0
             );
         }
     }
