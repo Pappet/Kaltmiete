@@ -322,8 +322,11 @@ pub fn decorate(
             DecorDef::OnObject { object, .. } => match objects.get(object.as_str()) {
                 Some(p) => Some(p.place),
                 None => {
-                    let known = layout.placed_objects().iter().any(|o| o.key == *object);
-                    if known {
+                    // Fehlt es an einem Ort mit Grundriss, ist sein Typ oder seine Pose
+                    // ungültig. Das meldet schon die Ladeprüfung.
+                    let mut all = layout.placed_objects().iter();
+                    let host = all.find(|o| o.key == *object);
+                    if host.is_some_and(|o| !by_place.contains_key(&o.place)) {
                         let object = object.clone();
                         push(
                             &mut findings,

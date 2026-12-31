@@ -169,6 +169,28 @@ fn auf_dem_moebel() {
     one(bed(), &pizza, Rule::Placement, "liegt auf dem Slot `bed.");
 }
 
+/// Ein Möbel ohne Platz meldet die Kulisse nur, wenn sein Ort keinen Grundriss hat. Sonst ist
+/// der Typ ungültig, und das meldet schon die Ladeprüfung.
+#[test]
+fn moebel_ohne_platz() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    let mut reg = Registry::load_dir(dir).unwrap();
+    reg.decor.districts.clear();
+    let on = |object: &str| {
+        format!(r#"OnObject(prop: "cooking_pot", object: "{object}", x: 0, y: 0.91, z: 0)"#)
+    };
+    let text = [on("outside_workplace_1"), on("a_flat_2_stove")].join(",");
+    reg.decor.add_str("mini", FILE, &text).unwrap();
+    let stove = reg.objects.get_mut("stove").unwrap();
+    stove.footprint.as_mut().unwrap().width = -0.6;
+    let found = city_graybox::validate(&reg);
+    let [f] = &found[..] else {
+        panic!("{found:#?}");
+    };
+    assert_eq!(f.id, "1 cooking_pot");
+    assert!(f.message.contains("an keinem Platz"), "{}", f.message);
+}
+
 #[test]
 fn an_der_wand() {
     let wall = |side: WallSide, along: f32, height: f32| {
