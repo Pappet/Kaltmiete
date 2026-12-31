@@ -103,6 +103,14 @@ impl Autosaves {
         fs::create_dir_all(&self.dir)?;
         let newest = self.slot(1);
         let temporary = write_temporary(&newest, write)?;
+        self.rotate(&temporary)
+            .inspect_err(|_| discard(&temporary))?;
+        sync_parent(&newest)?;
+        Ok(())
+    }
+
+    /// Rückt die Plätze weiter und setzt `temporary` auf den ersten.
+    fn rotate(&self, temporary: &Path) -> io::Result<()> {
         // Nur bis zur ersten Lücke rücken: Dahinter muss nichts weichen.
         let used = (1..AUTOSAVE_SLOTS)
             .take_while(|&n| self.slot(n).exists())
@@ -112,9 +120,7 @@ impl Autosaves {
             // Nicht jeder Stand hat ein Protokoll.
             let _ = fs::rename(self.protocol(number), self.protocol(number + 1));
         }
-        self.place(&temporary, 1)?;
-        sync_parent(&newest)?;
-        Ok(())
+        self.place(temporary, 1)
     }
 
     /// Vorhandene Stände, der neueste zuerst.
@@ -223,6 +229,22 @@ mod tests {
         let failed: io::Result<()> = saves.write(|_| Err(io::Error::other("voll")));
         assert!(failed.is_err());
         assert_eq!(contents(&saves), ["4", "3", "2"]);
+    }
+
+    /// Lässt sich ein Platz nicht rücken, bleibt keine `.tmp` liegen (Issue #264).
+    #[test]
+    fn failed_rotation_leaves_no_rest() {
+        let dir = TempDir::new("blocked");
+        let saves = Autosaves::new(&dir.0);
+        saves.write(text("1")).unwrap();
+        // Ein Ordner auf dem zweiten Platz: Eine Datei lässt sich nicht darüber schieben.
+        fs::create_dir(saves.slot(2)).unwrap();
+        fs::create_dir(saves.slot(3)).unwrap();
+        fs::write(saves.slot(3).join("voll"), "").unwrap();
+        assert!(saves.write(text("2")).is_err());
+        assert_eq!(fs::read_to_string(saves.slot(1)).unwrap(), "1");
+        let mut names = fs::read_dir(&dir.0).unwrap();
+        assert!(names.all(|f| f.unwrap().path().extension().is_none_or(|e| e != "tmp")));
     }
 
     /// Absturz nach jedem Schritt des Rückens: Die Reihenfolge stimmt weiter,

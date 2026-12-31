@@ -75,15 +75,19 @@ struct Envelope<T> {
     state: T,
 }
 
-/// Schreibt einen Speicherstand.
+/// Schreibt einen Speicherstand. Einen, den [`read_save`] ablehnte, meldet es vorher und
+/// schreibt nichts.
 pub fn write_save<T: Serialize>(
     mut out: impl Write,
     header: &SaveHeader,
     state: &T,
 ) -> Result<(), SaveError> {
+    let bytes = rmp_serde::to_vec_named(&EnvelopeRef { header, state })?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(SaveError::TooLarge);
+    }
     out.write_all(&MAGIC)?;
     out.write_all(&SAVE_VERSION.to_le_bytes())?;
-    let bytes = rmp_serde::to_vec_named(&EnvelopeRef { header, state })?;
     let mut encoder = zstd::Encoder::new(out, 3)?;
     encoder.include_checksum(true)?;
     encoder.write_all(&bytes)?;
@@ -244,6 +248,17 @@ mod tests {
         assert!(file.len() < 100_000);
         let error = read_header(file.as_slice()).unwrap_err();
         assert!(matches!(error, SaveError::TooLarge), "{error}");
+    }
+
+    /// Was sich nicht laden ließe, wird nicht geschrieben (Issue #264).
+    #[test]
+    fn huge_state_is_not_written() {
+        let (header, _) = read_save::<Vec<u32>>(saved().as_slice()).unwrap();
+        let mut file = Vec::new();
+        let state = vec![0_u8; MAX_BYTES as usize];
+        let error = write_save(&mut file, &header, &state).unwrap_err();
+        assert!(matches!(error, SaveError::TooLarge), "{error}");
+        assert!(file.is_empty());
     }
 
     /// Kein gekipptes Bit und keine Kürzung führt unbemerkt zu anderem Inhalt.
