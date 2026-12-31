@@ -1,0 +1,106 @@
+# Aufsteller „Achtung Rutschgefahr“ (props/sanitary/wet_floor_sign.glb)
+# Kaltmiete Basic Asset – Aufgeklapptes Kunststoff-Warnschild (A-Frame, 32×38×62 cm), Boden bei z = 0.
+# Ausrichtung: Vorder-/Rückseite zeigen nach -Y (+Z in glTF) und +Y (-Z in glTF), symmetrisch um x = 0, y = 0.
+
+# Grundparameter (lokal vor dem Kippen: x = Breite, u/y = Höhe, z = Plattendicke)
+ang = 15.5
+ht = 0.007
+y_off = 0.010
+z_hinge = 0.618
+
+# Hilfsfunktion für abgerundetes Rechteck (12 Punkte, niedrige Dreiecksanzahl)
+def _rrect(cx, cy, hx, hy, c) = [
+    (cx - hx + c, cy - hy), (cx + hx - c, cy - hy),
+    (cx + hx, cy - hy + c), (cx + hx, cy + hy - c),
+    (cx + hx - c, cy + hy), (cx - hx + c, cy + hy),
+    (cx - hx, cy + hy - c), (cx - hx, cy - hy + c),
+]
+
+# Konisches Schildprofil mit abgerundeten oberen Ecken, Standfuß-Aussparung und Griffschlitz
+_panel_outline = [
+    (-0.160, -0.660), (-0.095, -0.660),
+    (-0.082, -0.618), ( 0.082, -0.618),
+    ( 0.095, -0.660), ( 0.160, -0.660),
+    ( 0.125, -0.020), ( 0.114,  0.000),
+    (-0.114,  0.000), (-0.125, -0.020),
+]
+_handle_hole = _rrect(0.0, -0.072, 0.048, 0.019, 0.007)
+
+_panel_local = extrude2d(_panel_outline, -ht, ht, holes=[_handle_hole])
+  | bevel(all, 0.0007, segs=1)
+
+# Bodenschnitt-Körper: schneidet die unteren Kanten plan auf exakt z = 0
+_floor_trim = box(0.80, 0.80, 0.20, at=(0, 0, -0.10))
+
+# Vorder- und Rückseite (-Y / +Y), jeweils um x gekippt und anschließend an den First geschoben
+_panel_front = _panel_local
+  | rot(90, 0, 0)
+  | rot(-ang, 0, 0)
+  | move(0, -y_off, z_hinge)
+  | cut(_floor_trim)
+
+_panel_back = _panel_local
+  | rot(90, 0, 0)
+  | rot(0, 0, 180)
+  | rot(ang, 0, 0)
+  | move(0, y_off, z_hinge)
+  | cut(_floor_trim)
+
+sign_panel_front = _panel_front
+  | flat()
+  | mat("wet_floor_plastic_yellow", color=(0.74, 0.56, 0.15), roughness=0.48)
+
+sign_panel_back = _panel_back
+  | flat()
+  | mat("wet_floor_plastic_yellow", color=(0.74, 0.56, 0.15), roughness=0.48)
+
+# Dunkelanthrazitfarbene Warngrafik (leicht erhaben auf beiden Außenseiten)
+_gz0 = ht - 0.002
+_gz1 = ht + 0.0025
+
+# Warndreieck-Rahmen
+_tri_outer = [(0.0, -0.188), (-0.100, -0.372), (0.100, -0.372)]
+_tri_inner = [(0.0, -0.222), (-0.072, -0.354), (0.072, -0.354)]
+_tri_mesh = extrude2d(_tri_outer, _gz0, _gz1, holes=[_tri_inner])
+
+# Ausrufezeichen-Balken und Punkt
+_excl_bar = extrude2d([
+    (-0.011, -0.248), (0.011, -0.248),
+    ( 0.007, -0.314), (-0.007, -0.314),
+], _gz0, _gz1)
+_excl_dot = extrude2d(_rrect(0.0, -0.334, 0.010, 0.010, 0.004), _gz0, _gz1)
+
+# Obere und untere Warnbalken („ACHTUNG / RUTSCHGEFAHR“-Signet)
+_stripe_top = extrude2d(_rrect(0.0, -0.150, 0.088, 0.011, 0.002), _gz0, _gz1)
+_stripe_bot1 = extrude2d(_rrect(0.0, -0.422, 0.092, 0.014, 0.002), _gz0, _gz1)
+_stripe_bot2 = extrude2d(_rrect(0.0, -0.462, 0.108, 0.011, 0.002), _gz0, _gz1)
+_stripe_bot3 = extrude2d(_rrect(0.0, -0.498, 0.082, 0.005, 0.001), _gz0, _gz1)
+
+_graphic_local = _tri_mesh | add(_excl_bar) | add(_excl_dot)
+  | add(_stripe_top) | add(_stripe_bot1) | add(_stripe_bot2) | add(_stripe_bot3)
+
+sign_graphic_front = _graphic_local
+  | rot(90, 0, 0)
+  | rot(-ang, 0, 0)
+  | move(0, -y_off, z_hinge)
+  | flat()
+  | mat("wet_floor_print_charcoal", color=(0.14, 0.14, 0.13), roughness=0.64)
+
+sign_graphic_back = _graphic_local
+  | rot(90, 0, 0)
+  | rot(0, 0, 180)
+  | rot(ang, 0, 0)
+  | move(0, y_off, z_hinge)
+  | flat()
+  | mat("wet_floor_print_charcoal", color=(0.14, 0.14, 0.13), roughness=0.64)
+
+# Kleine dunkle Scharnierbolzen-Kappen an den oberen Ecken
+hinge_cap_left = cyl(0.009, 0.026, segs=12, axis=x)
+  | move(-0.118, 0.0, z_hinge - 0.012)
+  | flat()
+  | mat("wet_floor_hinge_dark", color=(0.18, 0.19, 0.20), metallic=0.25, roughness=0.52)
+
+hinge_cap_right = cyl(0.009, 0.026, segs=12, axis=x)
+  | move(0.118, 0.0, z_hinge - 0.012)
+  | flat()
+  | mat("wet_floor_hinge_dark", color=(0.18, 0.19, 0.20), metallic=0.25, roughness=0.52)

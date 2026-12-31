@@ -1,0 +1,141 @@
+# Wartebank Vinyl (props/furniture/waiting_bench_vinyl.glb)
+# Kaltmiete Basic Asset – 3-sitzige 80er/90er-Wartebank (Friseur & Waschsalon)
+# mit schwerem Stahlträger, T-Kufen, Vinyl-Schalensitzen und schmalen Schlaufenarmlehnen.
+# Maße: Breite ~1,35 m, Tiefe ~0,52 m, Höhe ~0,78 m, Sitzhöhe ~0,43 m.
+# Ausrichtung: -Y ist vorn (+Z in glTF, offene Sitzseite), +Y ist Rückenlehne (-Z in glTF),
+# symmetrisch um x = 0, Boden exakt bei z = 0.
+
+w_total = 1.35
+seat_spacing = 0.42
+seat_xs = [-seat_spacing, 0.0, seat_spacing]
+seat_w = 0.388
+
+beam_y = 0.025
+beam_z = 0.320
+beam_len = 1.24
+leg_x = 0.49
+arm_x = 0.662
+
+# --- Gummifüße (Bodenkontakt exakt bei z = 0) ---
+_foot_pad = cyl(0.024, 0.016, segs=14, z0=0)
+_foot_neck = cyl(0.016, 0.014, segs=12, z0=0.014)
+_foot = union([_foot_pad, _foot_neck])
+
+feet_rubber = union([
+    _foot | move(-leg_x, -0.20, 0),
+    _foot | move(-leg_x,  0.20, 0),
+    _foot | move( leg_x, -0.20, 0),
+    _foot | move( leg_x,  0.20, 0),
+]) | mat("bench_rubber_dark", color=(0.11, 0.11, 0.12), roughness=0.82)
+
+# --- T-förmige Endkufen (angelaufenes Chrom) ---
+_foot_bar = box(0.044, 0.46, 0.032, at=(0, 0, 0.040))
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+_leg_col = box(0.046, 0.052, 0.258, at=(0, beam_y, 0.176))
+  | bevel(vertical, 0.008, segs=1)
+_leg_base_plate = box(0.052, 0.094, 0.022, at=(0, beam_y, 0.058))
+  | bevel(top_rim, 0.005, segs=1)
+_leg_t = union([_foot_bar, _leg_col, _leg_base_plate])
+
+legs_chrome = union([
+    _leg_t | move(-leg_x, 0, 0),
+    _leg_t | move( leg_x, 0, 0),
+]) | mat("bench_chrome_worn", color=(0.64, 0.65, 0.63), metallic=0.86, roughness=0.34)
+
+# --- Schwerer horizontaler Stahlträger + Endkappen + Kufensättel ---
+_beam = box(beam_len, 0.068, 0.048, at=(0, beam_y, beam_z))
+  | bevel(all, 0.004, segs=1)
+_beam_cap_l = box(0.012, 0.072, 0.052, at=(-beam_len / 2, beam_y, beam_z)) | bevel(all, 0.003, segs=1)
+_beam_cap_r = box(0.012, 0.072, 0.052, at=( beam_len / 2, beam_y, beam_z)) | bevel(all, 0.003, segs=1)
+_saddle_l = box(0.070, 0.084, 0.060, at=(-leg_x, beam_y, beam_z)) | bevel(all, 0.004, segs=1)
+_saddle_r = box(0.070, 0.084, 0.060, at=( leg_x, beam_y, beam_z)) | bevel(all, 0.004, segs=1)
+
+# --- Kurze Stahl-Haltebügel zwischen Träger und den 3 Sitzschalen ---
+_br_cradle = box(0.062, 0.25, 0.018, at=(0, -0.025, 0.351)) | bevel(all, 0.003, segs=1)
+_br_pad_f = box(0.15, 0.040, 0.014, at=(0, -0.105, 0.362)) | bevel(all, 0.003, segs=1)
+_br_pad_b = box(0.15, 0.040, 0.014, at=(0,  0.055, 0.362)) | bevel(all, 0.003, segs=1)
+_br_arm_b = box(0.052, 0.165, 0.022, at=(0, 0.105, 0.348)) | bevel(all, 0.003, segs=1)
+_br_spine = box(0.052, 0.018, 0.255, at=(0, 0, 0))
+  | bevel(all, 0.003, segs=1)
+  | rot(-11, 0, 0)
+  | move(0, 0.197, 0.472)
+_br_back_plate = box(0.12, 0.014, 0.056, at=(0, 0, 0))
+  | bevel(all, 0.003, segs=1)
+  | rot(-11, 0, 0)
+  | move(0, 0.214, 0.562)
+_seat_bracket = union([_br_cradle, _br_pad_f, _br_pad_b, _br_arm_b, _br_spine, _br_back_plate])
+
+# Verbindungsstutzen vom Träger zu den beiden äußeren Armlehnen
+_arm_stub_l = cyl(0.016, 0.076, segs=12, axis=x, at=(-0.634, beam_y, beam_z))
+_arm_stub_r = cyl(0.016, 0.076, segs=12, axis=x, at=( 0.634, beam_y, beam_z))
+
+frame_steel = union([
+    _beam, _beam_cap_l, _beam_cap_r, _saddle_l, _saddle_r,
+    _arm_stub_l, _arm_stub_r,
+] + [_seat_bracket | move(x, 0, 0) for x in seat_xs])
+  | mat("bench_steel_dark", color=(0.17, 0.18, 0.20), metallic=0.72, roughness=0.46)
+
+# --- Schmale Schlaufenarmlehnen an beiden Außenseiten (angelaufenes Chrom) ---
+_arm_loop_r = tube([
+    (0,  0.025, 0.320),
+    (0, -0.025, 0.322),
+    (0, -0.072, 0.342),
+    (0, -0.140, 0.415),
+    (0, -0.168, 0.485),
+    (0, -0.168, 0.545),
+    (0, -0.152, 0.578),
+    (0, -0.118, 0.594),
+    (0,  0.105, 0.594),
+    (0,  0.140, 0.578),
+    (0,  0.158, 0.545),
+    (0,  0.156, 0.480),
+    (0,  0.132, 0.405),
+    (0,  0.088, 0.340),
+    (0,  0.055, 0.322),
+    (0,  0.025, 0.320),
+], r=0.013)
+
+armrests_chrome = union([
+    _arm_loop_r | move(-arm_x, 0, 0),
+    _arm_loop_r | move( arm_x, 0, 0),
+]) | mat("bench_chrome_worn", color=(0.64, 0.65, 0.63), metallic=0.86, roughness=0.34)
+
+# --- Harte Rück-/Unterschalen der 3 Schalensitze (Anthrazit-Kunststoff) ---
+_shell_seat = box(seat_w + 0.008, 0.388, 0.024, at=(0, 0, 0))
+  | bevel(vertical, 0.030, segs=2)
+  | bevel(bottom_rim, 0.006, segs=1)
+  | rot(-3, 0, 0)
+  | move(0, -0.052, 0.376)
+
+_shell_back = box(seat_w - 0.010, 0.024, 0.368, at=(0, 0, 0))
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+  | bevel(bottom_rim, 0.006, segs=1)
+  | rot(-11, 0, 0)
+  | move(0, 0.210, 0.598)
+
+_shell_unit = union([_shell_seat, _shell_back])
+
+seat_shells = union([_shell_unit | move(x, 0, 0) for x in seat_xs])
+  | mat("bench_shell_charcoal", color=(0.16, 0.16, 0.17), roughness=0.56)
+
+# --- Geformte Vinyl-Sitz- und Rückenpolster (abgegriffenes Ochsenblutbraun) ---
+_cush_seat = box(seat_w - 0.012, 0.396, 0.052, at=(0, 0, 0))
+  | bevel(vertical, 0.028, segs=2)
+  | bevel(top_rim, 0.014, segs=2)
+  | bevel(bottom_rim, 0.006, segs=1)
+  | rot(-3, 0, 0)
+  | move(0, -0.058, 0.405)
+
+_cush_back = box(seat_w - 0.020, 0.044, 0.364, at=(0, 0, 0))
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.013, segs=2)
+  | bevel(bottom_rim, 0.011, segs=2)
+  | rot(-11, 0, 0)
+  | move(0, 0.186, 0.599)
+
+_cush_unit = union([_cush_seat, _cush_back])
+
+seat_cushions = union([_cush_unit | move(x, 0, 0) for x in seat_xs])
+  | mat("bench_vinyl_oxblood", color=(0.34, 0.14, 0.13), roughness=0.36)

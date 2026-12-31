@@ -1,0 +1,251 @@
+# Café-Theke (props/shop/cafe_counter.glb)
+# Kaltmiete Basic Asset – Abgewohnte Berliner Eckcafé-Theke (80er/90er)
+# mit dunklem Holz-/Furnierkorpus, vergilbter Resopal-Arbeitsplatte,
+# angelaufenen Messing-Zierleisten und schräger Kuchenvitrine rechts.
+#
+# Maße: Breite 2.10 m, Tiefe 0.78 m, Höhe 1.15 m (Deckplatte links z = 0.90 m).
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Personalseite (-Z in glTF).
+# Boden exakt bei z = 0.00 m, symmetrisch um x = 0.
+
+# Grundmaße
+w = 2.10
+d = 0.78
+deck_z = 0.90
+top_t = 0.035
+plinth_h = 0.08
+
+body_w = 2.04
+body_d = 0.72
+body_z0 = 0.075
+body_z1 = deck_z - top_t
+body_h = body_z1 - body_z0
+
+# Vitrine (rechte Hälfte, x > 0)
+vit_x0 = 0.04
+vit_x1 = 1.02
+vit_w = vit_x1 - vit_x0
+vit_cx = (vit_x0 + vit_x1) / 2
+vit_y_front = -0.34
+vit_y_top_f = -0.10
+vit_y_back = 0.20
+vit_d = vit_y_back - vit_y_front
+vit_cy = (vit_y_front + vit_y_back) / 2
+vit_z0 = deck_z
+vit_z1 = 1.15
+vit_h = vit_z1 - vit_z0
+
+# Steigung der schrägen Frontscheibe (von y=-0.34/z=0.90 bis y=-0.10/z=1.142)
+slope_dy = vit_y_top_f - vit_y_front
+slope_dz = (vit_z1 - 0.008) - vit_z0
+slope_len = sqrt(slope_dy * slope_dy + slope_dz * slope_dz)
+slope_ang = atan2(slope_dy, slope_dz) * 180 / 3.14159265
+slope_ymid = (vit_y_front + vit_y_top_f) / 2
+slope_zmid = (vit_z0 + (vit_z1 - 0.008)) / 2
+
+# ----------------------------------------------------------------------------
+# 1. Zurückgesetzter dunkler Sockel (z = 0.00 .. 0.08)
+# ----------------------------------------------------------------------------
+plinth = box(body_w - 0.08, body_d - 0.12, plinth_h, z0=0)
+  | mat("cafe_plinth", color=(0.13, 0.13, 0.14), metallic=0.35, roughness=0.62)
+
+# ----------------------------------------------------------------------------
+# 2. Dunkler Holz-/Furnierkorpus mit offenen Regalfächern auf +Y
+# ----------------------------------------------------------------------------
+_body_outer = box(body_w, body_d, body_h, z0=body_z0)
+  | bevel(vertical, 0.008, segs=1)
+
+# Zwei offene Personalfächer (Schneidekörper ragt 0.04 m über +Y hinaus)
+_bay_w = 0.94
+_bay_d = 0.50
+_bay_h = body_h - 0.06
+_bay_y = body_d / 2 - _bay_d / 2 + 0.04
+_bay_z = body_z0 + 0.03 + _bay_h / 2
+_bay_l = box(_bay_w, _bay_d, _bay_h, at=(-0.50, _bay_y, _bay_z))
+_bay_r = box(_bay_w, _bay_d, _bay_h, at=( 0.50, _bay_y, _bay_z))
+
+body = (_body_outer | cut([_bay_l, _bay_r]))
+  | mat("cafe_walnut", color=(0.24, 0.16, 0.10), roughness=0.68)
+
+# Einlegeböden in den offenen Personalfächern (+Y)
+_shelf_z = 0.455
+_shelf_d = 0.44
+_shelf_y = body_d / 2 - _shelf_d / 2 - 0.015
+staff_shelves = [
+    box(_bay_w + 0.01, _shelf_d, 0.022, at=(-0.50, _shelf_y, _shelf_z)),
+    box(_bay_w + 0.01, _shelf_d, 0.022, at=( 0.50, _shelf_y, _shelf_z)),
+] | mat("cafe_shelf_wood", color=(0.30, 0.21, 0.14), roughness=0.72)
+
+# ----------------------------------------------------------------------------
+# 3. Kassettierte Frontschürze (-Y) und Seitenblenden
+# ----------------------------------------------------------------------------
+_front_y = -body_d / 2
+
+# Rahmenleisten (vertikale Lisenen & horizontale Friese) auf der Kundenseite
+_stiles = [
+    box(0.055, 0.018, body_h - 0.04, at=(-body_w/2 + 0.04 + i * 0.49, _front_y - 0.004, body_z0 + body_h / 2))
+    | bevel(vertical, 0.003, segs=1)
+    for i in range(5)
+]
+_rail_top = box(body_w - 0.02, 0.018, 0.055, at=(0, _front_y - 0.004, body_z1 - 0.045))
+_rail_bot = box(body_w - 0.02, 0.018, 0.060, at=(0, _front_y - 0.004, body_z0 + 0.048))
+apron_frame = union(_stiles + [_rail_top, _rail_bot])
+  | mat("cafe_walnut_trim", color=(0.19, 0.12, 0.08), roughness=0.64)
+
+# Vier leicht abgegriffene Furnier-Füllungen in den Kassetten
+_panel_h = body_h - 0.22
+_panel_z = body_z0 + 0.11 + _panel_h / 2
+apron_panels = [
+    box(0.39, 0.010, _panel_h, at=(-0.735 + i * 0.49, _front_y - 0.001, _panel_z))
+    | bevel(vertical, 0.002, segs=1)
+    for i in range(4)
+] | mat("cafe_walnut_panel", color=(0.28, 0.19, 0.12), roughness=0.70)
+
+# Schmale Seitenkassetten links und rechts
+side_panels = [
+    box(0.014, body_d - 0.12, body_h - 0.18, at=(-body_w / 2 - 0.003, 0, body_z0 + body_h / 2)),
+    box(0.014, body_d - 0.12, body_h - 0.18, at=( body_w / 2 + 0.003, 0, body_z0 + body_h / 2)),
+] | mat("cafe_walnut_side", color=(0.21, 0.14, 0.09), roughness=0.69)
+
+# Angelaufene Messing-Zierleisten (horizontal an Front und Seiten)
+_brass_upper_f = box(body_w + 0.016, 0.012, 0.016, at=(0, _front_y - 0.010, body_z1 - 0.078))
+_brass_lower_f = box(body_w + 0.016, 0.012, 0.014, at=(0, _front_y - 0.010, body_z0 + 0.082))
+_brass_kick_f  = box(body_w + 0.016, 0.012, 0.012, at=(0, _front_y - 0.010, body_z0 + 0.014))
+_brass_upper_l = box(0.012, body_d + 0.008, 0.016, at=(-body_w / 2 - 0.006, 0, body_z1 - 0.078))
+_brass_upper_r = box(0.012, body_d + 0.008, 0.016, at=( body_w / 2 + 0.006, 0, body_z1 - 0.078))
+_brass_lower_l = box(0.012, body_d + 0.008, 0.014, at=(-body_w / 2 - 0.006, 0, body_z0 + 0.082))
+_brass_lower_r = box(0.012, body_d + 0.008, 0.014, at=( body_w / 2 + 0.006, 0, body_z0 + 0.082))
+
+brass_trim = union([
+    _brass_upper_f, _brass_lower_f, _brass_kick_f,
+    _brass_upper_l, _brass_upper_r, _brass_lower_l, _brass_lower_r,
+]) | mat("cafe_brass", color=(0.64, 0.50, 0.24), metallic=0.78, roughness=0.42)
+
+# ----------------------------------------------------------------------------
+# 4. Vergilbte beige Resopal-Arbeitsplatte (Deck bei exakt z = 0.90 m)
+#    Linke Hälfte (x < 0) komplett frei für espresso_machine
+# ----------------------------------------------------------------------------
+countertop = box(w, d, top_t, z0=body_z1)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(vertical, 0.008, segs=1)
+  | mat("cafe_resopal", color=(0.82, 0.77, 0.65), roughness=0.44)
+
+# Umlaufende dunkle Kantenleiste (Resopal-Umleimer / Messingoptik)
+_edge_f = box(w - 0.01, 0.008, top_t - 0.008, at=(0, -d / 2 - 0.001, body_z1 + top_t / 2))
+_edge_b = box(w - 0.01, 0.008, top_t - 0.008, at=(0,  d / 2 + 0.001, body_z1 + top_t / 2))
+_edge_l = box(0.008, d - 0.01, top_t - 0.008, at=(-w / 2 - 0.001, 0, body_z1 + top_t / 2))
+_edge_r = box(0.008, d - 0.01, top_t - 0.008, at=( w / 2 + 0.001, 0, body_z1 + top_t / 2))
+countertop_edge = union([_edge_f, _edge_b, _edge_l, _edge_r])
+  | mat("cafe_brass_edge", color=(0.58, 0.45, 0.22), metallic=0.74, roughness=0.46)
+
+# ----------------------------------------------------------------------------
+# 5. Schräge Kuchen-Glasvitrine rechts (x = 0.04 .. 1.02, z = 0.90 .. 1.15)
+# ----------------------------------------------------------------------------
+_f_t = 0.018
+
+# Rahmen: Bodenleisten, hintere Pfosten, obere Querträger, schräge Frontstreben
+_vf_bot_f = box(vit_w, _f_t, 0.016, at=(vit_cx, vit_y_front + _f_t / 2, vit_z0 + 0.006))
+_vf_bot_b = box(vit_w, _f_t, 0.016, at=(vit_cx, vit_y_back - _f_t / 2, vit_z0 + 0.006))
+_vf_bot_l = box(_f_t, vit_d, 0.016, at=(vit_x0 + _f_t / 2, vit_cy, vit_z0 + 0.006))
+_vf_bot_r = box(_f_t, vit_d, 0.016, at=(vit_x1 - _f_t / 2, vit_cy, vit_z0 + 0.006))
+
+_vf_post_bl = box(_f_t, _f_t, vit_h, z0=vit_z0) | move(vit_x0 + _f_t / 2, vit_y_back - _f_t / 2, 0)
+_vf_post_br = box(_f_t, _f_t, vit_h, z0=vit_z0) | move(vit_x1 - _f_t / 2, vit_y_back - _f_t / 2, 0)
+
+_vf_top_b = box(vit_w, _f_t, _f_t, at=(vit_cx, vit_y_back - _f_t / 2, vit_z1 - _f_t / 2))
+_vf_top_f = box(vit_w, _f_t, _f_t, at=(vit_cx, vit_y_top_f, vit_z1 - _f_t / 2))
+
+_top_rail_d = vit_y_back - vit_y_top_f
+_top_rail_cy = (vit_y_back + vit_y_top_f) / 2
+_vf_top_l = box(_f_t, _top_rail_d, _f_t, at=(vit_x0 + _f_t / 2, _top_rail_cy, vit_z1 - _f_t / 2))
+_vf_top_r = box(_f_t, _top_rail_d, _f_t, at=(vit_x1 - _f_t / 2, _top_rail_cy, vit_z1 - _f_t / 2))
+
+_vf_slope_l = box(_f_t, _f_t, slope_len + 0.008, at=(0, 0, 0))
+  | rot(-slope_ang, 0, 0)
+  | move(vit_x0 + _f_t / 2, slope_ymid + 0.005, slope_zmid)
+_vf_slope_r = box(_f_t, _f_t, slope_len + 0.008, at=(0, 0, 0))
+  | rot(-slope_ang, 0, 0)
+  | move(vit_x1 - _f_t / 2, slope_ymid + 0.005, slope_zmid)
+
+# Schlanke Mittelstütze für die Glasfront
+_vf_slope_m = box(0.012, 0.012, slope_len + 0.004, at=(0, 0, 0))
+  | rot(-slope_ang, 0, 0)
+  | move(vit_cx, slope_ymid + 0.005, slope_zmid)
+
+vitrine_frame = union([
+    _vf_bot_f, _vf_bot_b, _vf_bot_l, _vf_bot_r,
+    _vf_post_bl, _vf_post_br,
+    _vf_top_b, _vf_top_f, _vf_top_l, _vf_top_r,
+    _vf_slope_l, _vf_slope_r, _vf_slope_m,
+]) | mat("cafe_vitrine_frame", color=(0.24, 0.21, 0.16), metallic=0.72, roughness=0.40)
+
+# Transparente Glasscheiben (Front schräg, Deckel, beide Trapez-Seiten; +Y bleibt offen)
+_g_t = 0.007
+_g_front = box(vit_w - 0.032, _g_t, slope_len - 0.012, at=(0, 0, 0))
+  | rot(-slope_ang, 0, 0)
+  | move(vit_cx, slope_ymid + 0.004, slope_zmid)
+_g_top = box(vit_w - 0.024, _top_rail_d - 0.012, _g_t, at=(vit_cx, _top_rail_cy, vit_z1 - 0.008))
+
+# Trapez-Schneider für die beiden Seitenscheiben
+_side_cut = box(0.06, 0.40, 0.60, at=(0, -0.20, 0))
+  | rot(-slope_ang, 0, 0)
+  | move(0, slope_ymid + 0.006, slope_zmid)
+
+_g_side_l = (box(_g_t, vit_d - 0.022, vit_h - 0.020, at=(vit_x0 + _f_t / 2, vit_cy, vit_z0 + vit_h / 2))
+  | cut(_side_cut | move(vit_x0 + _f_t / 2, 0, 0)))
+_g_side_r = (box(_g_t, vit_d - 0.022, vit_h - 0.020, at=(vit_x1 - _f_t / 2, vit_cy, vit_z0 + vit_h / 2))
+  | cut(_side_cut | move(vit_x1 - _f_t / 2, 0, 0)))
+
+vitrine_glass = union([_g_front, _g_top, _g_side_l, _g_side_r])
+  | mat("cafe_glass", color=(0.80, 0.88, 0.90), alpha=0.28, roughness=0.08, metallic=0.05)
+
+# ----------------------------------------------------------------------------
+# 6. Zwei interne Draht-/Metall-Auslageböden in der Vitrine
+# ----------------------------------------------------------------------------
+# Unterer Boden (z = 0.985, Tiefe angepasst an schräge Front)
+_sh1_z = 0.985
+_sh1_y0 = -0.225
+_sh1_y1 = 0.175
+_sh1_d = _sh1_y1 - _sh1_y0
+_sh1_cy = (_sh1_y0 + _sh1_y1) / 2
+_sh_w = vit_w - 0.056
+
+_sh1_frame = [
+    box(_sh_w, 0.010, 0.007, at=(vit_cx, _sh1_y0 + 0.005, _sh1_z)),
+    box(_sh_w, 0.010, 0.007, at=(vit_cx, _sh1_y1 - 0.005, _sh1_z)),
+    box(0.010, _sh1_d, 0.007, at=(vit_cx - _sh_w / 2 + 0.005, _sh1_cy, _sh1_z)),
+    box(0.010, _sh1_d, 0.007, at=(vit_cx + _sh_w / 2 - 0.005, _sh1_cy, _sh1_z)),
+]
+_sh1_wires = [
+    box(_sh_w - 0.01, 0.004, 0.004, at=(vit_cx, _sh1_y0 + 0.036 + i * 0.042, _sh1_z))
+    for i in range(8)
+]
+
+# Oberer Boden (z = 1.068, schmaler wegen schräger Front)
+_sh2_z = 1.068
+_sh2_y0 = -0.145
+_sh2_y1 = 0.175
+_sh2_d = _sh2_y1 - _sh2_y0
+_sh2_cy = (_sh2_y0 + _sh2_y1) / 2
+
+_sh2_frame = [
+    box(_sh_w, 0.010, 0.007, at=(vit_cx, _sh2_y0 + 0.005, _sh2_z)),
+    box(_sh_w, 0.010, 0.007, at=(vit_cx, _sh2_y1 - 0.005, _sh2_z)),
+    box(0.010, _sh2_d, 0.007, at=(vit_cx - _sh_w / 2 + 0.005, _sh2_cy, _sh2_z)),
+    box(0.010, _sh2_d, 0.007, at=(vit_cx + _sh_w / 2 - 0.005, _sh2_cy, _sh2_z)),
+]
+_sh2_wires = [
+    box(_sh_w - 0.01, 0.004, 0.004, at=(vit_cx, _sh2_y0 + 0.036 + i * 0.042, _sh2_z))
+    for i in range(6)
+]
+
+# Seitliche Regalträger / Stützstreben innen
+_sup_l_back = box(0.008, 0.008, _sh2_z - vit_z0, z0=vit_z0) | move(vit_x0 + 0.032, 0.165, 0)
+_sup_r_back = box(0.008, 0.008, _sh2_z - vit_z0, z0=vit_z0) | move(vit_x1 - 0.032, 0.165, 0)
+_sup_l_f1   = box(0.008, 0.008, _sh1_z - vit_z0, z0=vit_z0) | move(vit_x0 + 0.032, _sh1_y0 + 0.012, 0)
+_sup_r_f1   = box(0.008, 0.008, _sh1_z - vit_z0, z0=vit_z0) | move(vit_x1 - 0.032, _sh1_y0 + 0.012, 0)
+_sup_l_f2   = box(0.008, 0.008, _sh2_z - vit_z0, z0=vit_z0) | move(vit_x0 + 0.032, _sh2_y0 + 0.012, 0)
+_sup_r_f2   = box(0.008, 0.008, _sh2_z - vit_z0, z0=vit_z0) | move(vit_x1 - 0.032, _sh2_y0 + 0.012, 0)
+
+vitrine_shelves = union(_sh1_frame + _sh1_wires + _sh2_frame + _sh2_wires + [
+    _sup_l_back, _sup_r_back, _sup_l_f1, _sup_r_f1, _sup_l_f2, _sup_r_f2,
+]) | mat("cafe_shelf_metal", color=(0.68, 0.69, 0.67), metallic=0.84, roughness=0.32)

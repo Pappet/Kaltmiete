@@ -1,0 +1,199 @@
+# Rückbuffet / Flaschenregal (props/shop/back_bar_shelf.glb)
+# Kaltmiete Basic Asset – Eckkneipen-Rückbuffet (2,20×0,40×2,10 m), Boden exakt bei z = 0.
+# Ausrichtung: -Y ist Vorder-/Gastseite (+Z in glTF), +Y ist Wand-/Rückseite (-Z in glTF).
+
+w = 2.20
+d = 0.40
+h = 2.10
+
+# Y-Referenz: Rückwand bündig bei y_back = +0.20, Vorderkante Thekenplatte bei y_front = -0.20
+y_back = d / 2
+y_front = -d / 2
+
+# 1. Zurückgesetzter dunkler Sockel (z = 0.00 .. 0.09 m)
+plinth = box(w - 0.08, d - 0.07, 0.095, z0=0)
+  | move(0, 0.025, 0)
+  | bevel(vertical, 0.004, segs=1)
+  | mat("plinth_dark", color=(0.11, 0.09, 0.08), roughness=0.72)
+
+# 2. Unterer Sideboard-Korpus aus dunkel geräucherter Eiche (z = 0.09 .. 0.81 m)
+# Breite 2.14 m, Tiefe 0.36 m (hinten bündig bei y = +0.20, vorn bei y = -0.16)
+_cab_w = 2.14
+_cab_d = 0.36
+_cab_y_front = y_back - _cab_d
+_cab_y_mid = (y_back + _cab_y_front) / 2
+_cab_z0 = 0.085
+_cab_h = 0.730
+
+_cab_outer = box(_cab_w, _cab_d, _cab_h, z0=_cab_z0)
+  | move(0, _cab_y_mid, 0)
+  | bevel(vertical, 0.005, segs=1)
+
+# Vordere Aussparung für die Schiebetüren-Laufschienen (großzügiger Überstand nach -Y)
+_cab_recess = box(_cab_w - 0.09, 0.075, _cab_h - 0.075, z0=_cab_z0 + 0.038)
+  | move(0, _cab_y_front - 0.005, 0)
+
+_cab_body = _cab_outer | cut(_cab_recess)
+
+# 3. Abgeschrägte Thekenplatte bei z = 0.85 m (volle Breite 2.20 m, volle Tiefe 0.40 m)
+_counter = box(w, d, 0.042, z0=0.808)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.007, segs=1)
+
+# 4. Oberer Aufsatz / Hutch (z = 0.85 .. 2.10 m), leicht weniger tief als die Theke
+_hutch_w = 2.12
+_hutch_d = 0.27
+_hutch_y_front = y_back - _hutch_d
+_hutch_y_mid = (y_back + _hutch_y_front) / 2
+_hutch_z0 = 0.844
+_hutch_top = 2.010
+_hutch_h = _hutch_top - _hutch_z0
+
+_side_t = 0.046
+_side_l = box(_side_t, _hutch_d, _hutch_h, z0=_hutch_z0)
+  | move(-_hutch_w / 2 + _side_t / 2, _hutch_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+_side_r = box(_side_t, _hutch_d, _hutch_h, z0=_hutch_z0)
+  | move( _hutch_w / 2 - _side_t / 2, _hutch_y_mid, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+# Dekorative Pilaster-Lisenen vorn an den Außenseiten des Aufsatzes
+_pil_l = box(0.056, 0.024, _hutch_h, z0=_hutch_z0)
+  | move(-_hutch_w / 2 + 0.026, _hutch_y_front + 0.006, 0)
+  | bevel(vertical, 0.004, segs=1)
+_pil_r = box(0.056, 0.024, _hutch_h, z0=_hutch_z0)
+  | move( _hutch_w / 2 - 0.026, _hutch_y_front + 0.006, 0)
+  | bevel(vertical, 0.004, segs=1)
+
+# Rückwand hinter dem Spiegel (solide Eiche bis y = +0.20)
+_back_board = box(_hutch_w - 0.02, 0.024, _hutch_h, z0=_hutch_z0)
+  | move(0, y_back - 0.012, 0)
+
+# Schmale vertikale Holzstreben (Sprossen) vor dem Spiegel – 3-teilige Eckkneipen-Optik
+_mullion_l = box(0.032, 0.018, _hutch_h - 0.01, z0=_hutch_z0 + 0.005)
+  | move(-0.34, y_back - 0.034, 0)
+  | bevel(vertical, 0.002, segs=1)
+_mullion_r = box(0.032, 0.018, _hutch_h - 0.01, z0=_hutch_z0 + 0.005)
+  | move( 0.34, y_back - 0.034, 0)
+  | bevel(vertical, 0.002, segs=1)
+
+# Untere Abschlussleiste vor dem Spiegel (schützt Spiegelkante auf der Theke)
+_mirror_sill = box(_hutch_w - _side_t * 2 + 0.01, 0.024, 0.032, z0=0.844)
+  | move(0, y_back - 0.036, 0)
+
+# Obere Kranzblende / Gesims (Cornice, z = 2.00 .. 2.10 m) – endet exakt bei z = 2.10 und Breite 2.20 m
+_cornice_1 = box(_hutch_w + 0.030, _hutch_d + 0.020, 0.032, z0=2.002)
+  | move(0, y_back - (_hutch_d + 0.020) / 2, 0)
+  | bevel(vertical, 0.004, segs=1)
+_cornice_2 = box(_hutch_w + 0.056, _hutch_d + 0.042, 0.034, z0=2.032)
+  | move(0, y_back - (_hutch_d + 0.042) / 2, 0)
+  | bevel(vertical, 0.005, segs=1)
+_cornice_3 = box(w, _hutch_d + 0.068, 0.036, z0=2.064)
+  | move(0, y_back - (_hutch_d + 0.068) / 2, 0)
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+
+# 3 gestufte Regalböden (unten tiefer, nach oben schmaler für gute Flaschensicht)
+_shelf_w = _hutch_w - _side_t * 2 + 0.012
+_shelf_t = 0.024
+
+_s1_z = 1.155
+_s1_d = 0.220
+_s1_yf = y_back - 0.024 - _s1_d
+_shelf_1 = box(_shelf_w, _s1_d, _shelf_t, z0=_s1_z - _shelf_t)
+  | move(0, y_back - 0.024 - _s1_d / 2, 0)
+  | bevel(vertical, 0.002, segs=1)
+
+_s2_z = 1.460
+_s2_d = 0.185
+_s2_yf = y_back - 0.024 - _s2_d
+_shelf_2 = box(_shelf_w, _s2_d, _shelf_t, z0=_s2_z - _shelf_t)
+  | move(0, y_back - 0.024 - _s2_d / 2, 0)
+  | bevel(vertical, 0.002, segs=1)
+
+_s3_z = 1.760
+_s3_d = 0.150
+_s3_yf = y_back - 0.024 - _s3_d
+_shelf_3 = box(_shelf_w, _s3_d, _shelf_t, z0=_s3_z - _shelf_t)
+  | move(0, y_back - 0.024 - _s3_d / 2, 0)
+  | bevel(vertical, 0.002, segs=1)
+
+oak_structure = union([
+    _cab_body, _counter,
+    _side_l, _side_r, _pil_l, _pil_r,
+    _back_board, _mullion_l, _mullion_r, _mirror_sill,
+    _cornice_1, _cornice_2, _cornice_3,
+    _shelf_1, _shelf_2, _shelf_3,
+]) | mat("smoked_oak", color=(0.30, 0.20, 0.13), roughness=0.58)
+
+# 5. Schiebetüren im unteren Sideboard (leicht gegeneinander in Y versetzt in Doppelschiene)
+_door_w = 1.045
+_door_h = 0.642
+_door_z0 = _cab_z0 + 0.044
+
+# Linke Tür (vordere Laufspur)
+_door_l = box(_door_w, 0.020, _door_h, z0=_door_z0)
+  | move(-0.505, _cab_y_front + 0.026, 0)
+  | bevel(vertical, 0.003, segs=1)
+# Rechte Tür (hintere Laufspur, mittig leicht überlappend)
+_door_r = box(_door_w, 0.020, _door_h, z0=_door_z0)
+  | move( 0.505, _cab_y_front + 0.050, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+sliding_doors = union([_door_l, _door_r])
+  | mat("smoked_oak_dark", color=(0.23, 0.15, 0.10), roughness=0.52)
+
+# 6. Stumpfe Metall-Laufschienen und Griffmulden-Rahmen (dull_metal)
+_track_bot = box(_cab_w - 0.08, 0.048, 0.012, z0=_cab_z0 + 0.036)
+  | move(0, _cab_y_front + 0.038, 0)
+_track_top = box(_cab_w - 0.08, 0.048, 0.012, z0=_cab_z0 + _cab_h - 0.046)
+  | move(0, _cab_y_front + 0.038, 0)
+
+# Matte Metall-Griffblenden an beiden Schiebetüren
+_handle_plate_l = box(0.036, 0.010, 0.118, z0=0.415)
+  | move(-0.92, _cab_y_front + 0.014, 0)
+  | bevel(vertical, 0.003, segs=1)
+_handle_plate_r = box(0.036, 0.010, 0.118, z0=0.415)
+  | move( 0.92, _cab_y_front + 0.038, 0)
+  | bevel(vertical, 0.003, segs=1)
+
+metal_hardware = union([_track_bot, _track_top, _handle_plate_l, _handle_plate_r])
+  | mat("dull_metal", color=(0.28, 0.28, 0.27), metallic=0.76, roughness=0.46)
+
+# 7. Vergilbter / rauchiger Spiegel im oberen Aufsatz (leicht zurückversetzt)
+mirror_back = box(_hutch_w - _side_t * 2 + 0.01, 0.012, _hutch_h - 0.01, z0=_hutch_z0 + 0.005)
+  | move(0, y_back - 0.025, 0)
+  | mat("smoked_mirror", color=(0.68, 0.65, 0.56), metallic=0.80, roughness=0.10)
+
+# 8. Gealterte Messing-Reelingstangen an den 3 Regalböden + Messing-Griffmulden an den Türen
+def _shelf_rail(z_top, y_edge) = union([
+    # Dünne waagerechte Haltestange über die gesamte Fachbreite
+    cyl(0.007, _shelf_w - 0.004, segs=8, axis=x, at=(0, y_edge + 0.011, z_top + 0.046)),
+    # 5 kleine Stützen pro Boden
+    cyl(0.0075, 0.052, segs=8, z0=z_top - 0.004, at=(-0.98, y_edge + 0.011, 0)),
+    cyl(0.0075, 0.052, segs=8, z0=z_top - 0.004, at=(-0.49, y_edge + 0.011, 0)),
+    cyl(0.0075, 0.052, segs=8, z0=z_top - 0.004, at=( 0.00, y_edge + 0.011, 0)),
+    cyl(0.0075, 0.052, segs=8, z0=z_top - 0.004, at=( 0.49, y_edge + 0.011, 0)),
+    cyl(0.0075, 0.052, segs=8, z0=z_top - 0.004, at=( 0.98, y_edge + 0.011, 0)),
+    # Kleine Abschlussmuffen oben an den Stützen
+    cyl(0.010, 0.011, segs=8, z0=z_top + 0.041, at=(-0.98, y_edge + 0.011, 0)),
+    cyl(0.010, 0.011, segs=8, z0=z_top + 0.041, at=(-0.49, y_edge + 0.011, 0)),
+    cyl(0.010, 0.011, segs=8, z0=z_top + 0.041, at=( 0.00, y_edge + 0.011, 0)),
+    cyl(0.010, 0.011, segs=8, z0=z_top + 0.041, at=( 0.49, y_edge + 0.011, 0)),
+    cyl(0.010, 0.011, segs=8, z0=z_top + 0.041, at=( 0.98, y_edge + 0.011, 0)),
+])
+
+# Schmale Messing-Griffleisten in den Griffmulden der Schiebetüren
+_pull_l = box(0.016, 0.010, 0.088, z0=0.430)
+  | move(-0.92, _cab_y_front + 0.009, 0)
+  | bevel(vertical, 0.002, segs=1)
+_pull_r = box(0.016, 0.010, 0.088, z0=0.430)
+  | move( 0.92, _cab_y_front + 0.033, 0)
+  | bevel(vertical, 0.002, segs=1)
+
+brass_rails = union([
+    _shelf_rail(_s1_z, _s1_yf),
+    _shelf_rail(_s2_z, _s2_yf),
+    _shelf_rail(_s3_z, _s3_yf),
+    _pull_l, _pull_r,
+]) | smooth(35) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
