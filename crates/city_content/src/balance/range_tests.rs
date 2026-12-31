@@ -75,6 +75,7 @@ const RANGES: &[Range] = &[
     ("rent.late_fee_percent", "rent: (late_fee_percent: ?)", 0, 100, ["0", "100"]),
     ("rent.reminder_after_days", "rent: (second_reminder_after_days: 364, termination_after_days: 365, reminder_after_days: ?)", 1, 363, ["1", "365"]),
     ("rent.eviction_after_days", "rent: (eviction_after_days: ?)", 1, 365, ["1", "365"]),
+    ("rent.move_out_minutes", "rent: (move_out_minutes: ?)", 1, 720, ["1", "720"]),
     ("rent_reduction.required.water", r#"rent_reduction: (required: { "water": ? })"#, 1, 100, ["1", "100"]),
     ("rent_reduction.from_day", "rent_reduction: (from_day: ?)", 1, 365, ["1", "365"]),
     ("satisfaction.start", "satisfaction: (start: ?)", 0, 100, ["0", "100"]),

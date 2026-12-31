@@ -502,6 +502,7 @@ fn init(
         return;
     }
     let people = sim.0.world().resource::<AgentIndex>().0.len();
+    let people = people + sim.0.departures().iter().count();
     let columns = people.next_multiple_of(SPARE_COLUMNS);
     commands.insert_resource(FigureLight::new(&mut images, columns));
     commands.insert_resource(Looks(looks));

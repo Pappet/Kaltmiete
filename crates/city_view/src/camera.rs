@@ -664,6 +664,7 @@ mod tests {
             action: None,
             walked: None,
             slot_step: None,
+            luggage: false,
         };
         let mut scene = app.world_mut().resource_mut::<CurrentScene>();
         scene.0.agents.push(visual);

@@ -286,6 +286,7 @@ Balance(
         second_reminder_after_days: 7, // zweite Mahnung, ab der Fälligkeit
         termination_after_days: 14,    // Kündigung, ab der Fälligkeit
         eviction_after_days: 7,        // Räumung, Tage ab der Kündigung
+        move_out_minutes: 30,          // so lange höchstens mit Koffer zur Tram unterwegs
     ),
     // Abschnitt Mietminderung (Notiz 0047): Pflichtobjekte
     // über das Tag des Objekttyps, Satz in Prozent der Kaltmiete. Dieselbe

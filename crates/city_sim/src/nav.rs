@@ -476,6 +476,44 @@ impl Nav {
         })
     }
 
+    /// Der Körper geht die Kante `from → next` bis `leg_arrival`, begrenzt durch die
+    /// Tempo-Klemme. `last`: Danach folgt keine mehr.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_edge(
+        &self,
+        id: AgentId,
+        body: &mut Body,
+        (from, next): (PlaceId, PlaceId),
+        end: LegEnd,
+        leg_arrival: SimTime,
+        last: bool,
+        now: SimTime,
+        stats: &mut NavStats,
+    ) {
+        body.leg = None;
+        let ticks = leg_arrival - now;
+        let Some(mut built) = self.build_leg(id, body, (from, next), end, now, |_| ticks) else {
+            return;
+        };
+        stats.edges += 1;
+        if built.leg.clamp_speed() {
+            stats.clamped += 1;
+            stats.clamped_with_next += u64::from(!last);
+            let lag = built.leg.arrive.ticks().saturating_sub(leg_arrival.ticks());
+            stats.max_lag_ticks = stats.max_lag_ticks.max(lag);
+            if lag > LATE_TICKS {
+                stats.late += 1;
+                stats.last_stuck = Some(Stuck {
+                    at: now,
+                    agent: id,
+                    place: next,
+                    kind: StuckKind::Late,
+                });
+            }
+        }
+        install(self, id, body, built, stats);
+    }
+
     /// Zugangspunkte eines Slots auf Bodenhöhe, der erste zuerst. Ohne
     /// Zugangspunkt der begehbare Punkt, der ihm am nächsten liegt.
     fn access_points(&self, slot: u32) -> Vec<[i32; 3]> {
@@ -732,28 +770,7 @@ pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: P
         false => LegEnd::Standpoint,
     };
     with_body(world, entity, |nav, body, stats, now| {
-        body.leg = None;
-        let ticks = leg_arrival - now;
-        let Some(mut built) = nav.build_leg(id, body, (from, next), end, now, |_| ticks) else {
-            return;
-        };
-        stats.edges += 1;
-        if built.leg.clamp_speed() {
-            stats.clamped += 1;
-            stats.clamped_with_next += u64::from(!last);
-            let lag = built.leg.arrive.ticks().saturating_sub(leg_arrival.ticks());
-            stats.max_lag_ticks = stats.max_lag_ticks.max(lag);
-            if lag > LATE_TICKS {
-                stats.late += 1;
-                stats.last_stuck = Some(Stuck {
-                    at: now,
-                    agent: id,
-                    place: next,
-                    kind: StuckKind::Late,
-                });
-            }
-        }
-        install(nav, id, body, built, stats);
+        nav.walk_edge(id, body, (from, next), end, leg_arrival, last, now, stats);
     });
 }
 
@@ -1165,6 +1182,8 @@ pub(crate) fn advance_bodies(world: &mut World) {
         }
     }
 }
+
+pub(crate) mod departing;
 
 /// Wer in LOD 0 ist: Zuweisung aus Fokus und Zeitfaktor, Auf- und Abstufen.
 pub(crate) mod lod;

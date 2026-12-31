@@ -48,6 +48,8 @@ const WALL_TAG: &str = "wall_mounted";
 
 /// Modell der Kiste des Kistenjobs. Sie ist Ware und kein Objekt, der Content nennt keins.
 const CARTON: &str = "props/clutter/cardboard_box.glb";
+/// Koffer der Ausgezogenen ([`crate::luggage`]).
+const SUITCASE: &str = "props/clutter/suitcase.glb";
 
 /// Raster, auf das die Ecken der Schattenform zusammenfallen (Meter). Ein Punkt der
 /// Schattenkarte ist drinnen einige Zentimeter groß, Feineres zeigt sie nicht.
@@ -494,6 +496,7 @@ pub struct ModelSet {
     leaves: BTreeMap<LeafKind, Arc<Model>>,
     /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
     carton: Option<Arc<Model>>,
+    suitcase: Option<Arc<Model>>,
 }
 
 /// Was beim Lesen auffiel.
@@ -518,6 +521,7 @@ impl ModelSet {
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
         set.read_carton(file, &mut report);
+        set.read_suitcase(file, &mut report);
         for line in set.notes(&report, dir) {
             eprintln!("{line}");
         }
@@ -593,6 +597,25 @@ impl ModelSet {
             Ok(None) => report.missing.push(CARTON.to_owned()),
             Err(e) => report.broken.push(format!("{CARTON}: {e}")),
         }
+    }
+
+    /// Liest den Koffer; `file` wie bei [`Self::read`].
+    fn read_suitcase(
+        &mut self,
+        file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
+        report: &mut Report,
+    ) {
+        let read = || file(SUITCASE)?.map(|b| Model::read(&b)).transpose();
+        match read() {
+            Ok(Some(model)) => self.suitcase = Some(Arc::new(model)),
+            Ok(None) => report.missing.push(SUITCASE.to_owned()),
+            Err(e) => report.broken.push(format!("{SUITCASE}: {e}")),
+        }
+    }
+
+    /// Modell des Koffers; ohne bleibt er ein Quader.
+    pub fn suitcase(&self) -> Option<&Model> {
+        self.suitcase.as_deref()
     }
 
     /// Modell der Kiste; ohne bleibt sie ein Quader.
