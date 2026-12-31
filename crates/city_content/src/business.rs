@@ -988,7 +988,7 @@ DistrictDef(
             }
         }
         type Edit = fn(&mut BusinessDef, &mut crate::RoleDef);
-        let cases: [(Edit, &str); 12] = [
+        let cases: [(Edit, &str); 13] = [
             (
                 |b, _| b.openings.push(b.openings[0].clone()),
                 "höchstens eine je",
