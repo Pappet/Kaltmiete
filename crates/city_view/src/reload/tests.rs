@@ -286,6 +286,52 @@ fn situations(dir: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
                 }
             }),
         ),
+        // Mit unbezahlter Ware im Laden.
+        (
+            "Ware",
+            saved(dir, "bewerbung", |sim| {
+                // Ein anderer Kunde kann davorstehen.
+                let end = sim.now() + SimTime::TICKS_PER_HOUR;
+                while !sim.player_carried().iter().any(|c| c.unpaid) {
+                    assert!(sim.now() < end, "{:?}", sim.drain_player_events());
+                    choose(sim, "bakery_display_2", "goods.take_breakfast");
+                    sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+                }
+            }),
+        ),
+        // Eine Kiste in den Händen, die übrigen auf der Palette. Die Ansicht zeigt Kisten als
+        // einzige Gegenstände.
+        (
+            "Kiste",
+            saved(dir, "kistenjob", |sim| {
+                choose(sim, "community_board", "gig.take_crates");
+                sim.run_until(sim.now() + 2 * SimTime::TICKS_PER_MINUTE, true);
+                let position = city_core::Vec3::new(20.6, 1.65, 11.3);
+                let pose = Intent::PlayerPose {
+                    position,
+                    yaw: 180.0,
+                    pitch: -45.0,
+                };
+                send(sim, pose);
+                choose(sim, "kiosk_pallet", "gig.pick_crate");
+                sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+                assert!(sim.player_carries_crate());
+            }),
+        ),
+        // Ausgeschlafen: Es gibt einen Rückblick, den er schon kennt.
+        (
+            "Rückblick",
+            saved(dir, "schichtbeginn", |sim| {
+                send(sim, Intent::SetAutopilot(true));
+                let end = sim.now() + 3 * SimTime::TICKS_PER_DAY;
+                while crate::recap::data(sim).is_none() {
+                    assert!(sim.now() < end, "kein Rückblick");
+                    sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+                }
+                send(sim, Intent::SetAutopilot(false));
+                sim.run_until(sim.now() + 2, true);
+            }),
+        ),
         // Viel Post, darunter eine Kündigung.
         ("Post", saved(dir, "tag_vor_der_raeumung", |_| {})),
     ]
@@ -381,6 +427,28 @@ fn ansicht_zeigt_den_stand() {
                 let unread = world.resource::<Post>().unread_count(sim(&app));
                 assert_eq!(unread, sim(&app).player_unread());
                 assert!(unread > 0);
+            }
+            "Ware" => {
+                let carried = sim(&app).player_carried();
+                assert!(carried.iter().any(|c| c.unpaid), "er steht noch im Laden");
+            }
+            "Kiste" => {
+                assert!(sim(&app).player_carries_crate());
+                let world = app.world_mut();
+                let mut named = world.query::<&Name>();
+                let mut hands = named
+                    .iter(world)
+                    .filter(|n| n.as_str() == "kiste in der hand");
+                assert!(hands.next().is_some() && hands.next().is_none());
+                let mut stacks = world.query::<&Stack>();
+                let pallet = stacks.iter(world).find(|s| s.object == "kiosk_pallet");
+                assert_eq!(pallet.unwrap().boxes.len(), 5);
+            }
+            "Rückblick" => {
+                assert!(crate::recap::data(sim(&app)).is_some());
+                tap(&mut app, KeyCode::KeyP);
+                tap(&mut app, KeyCode::KeyB);
+                assert!(app.world().resource::<Review>().open, "`B` zeigt ihn");
             }
             other => unreachable!("{other}"),
         }
