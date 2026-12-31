@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 # Ohne Argument installiert `rustup toolchain install` die Version aus rust-toolchain.toml.
+#
+# Caches speichert nur `main`, Pull Requests lesen sie: Je Satz sind es fast 3 GB, und der Speicher
+# des Repos ist begrenzt. Nachteil: Ein Pull Request, der die Rust-Version ändert, baut bei jedem
+# Push ohne Cache.
 jobs:
   fmt:
     name: rustfmt
@@ -49,6 +53,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: sim
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: >-
           cargo clippy --all-targets
@@ -85,6 +90,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: gates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Alles auf einmal bauen, die Schritte danach starten nur noch.
       - name: Bauen
         run: |
@@ -206,6 +212,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: workspace
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Im ganzen Workspace, damit nur city_view neu geprüft wird: Mit
       # `-p city_view` wählt Cargo andere Features der Abhängigkeiten.
