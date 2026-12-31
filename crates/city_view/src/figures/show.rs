@@ -223,6 +223,11 @@ impl Figures {
         }
     }
 
+    /// Alle Figuren im Bild.
+    pub fn roots(&self) -> impl Iterator<Item = Entity> {
+        self.0.values().map(|figure| figure.root)
+    }
+
     /// Hat er eine, auch wenn sie gerade verborgen ist?
     pub fn has(&self, agent: AgentId) -> bool {
         self.0.contains_key(&agent)

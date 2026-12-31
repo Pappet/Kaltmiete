@@ -162,6 +162,14 @@ pub struct Toast {
 }
 
 impl Toast {
+    /// Nach dem Laden: Was schon im Postfach liegt, ist nicht neu.
+    pub fn known(sim: &SimWorld) -> Self {
+        Self {
+            seen: next_message(sim),
+            ..Self::default()
+        }
+    }
+
     /// Stand für eine Aufnahme aus seinen Augen: was in der Einblendung stünde, wenn das Spiel
     /// bis hierher bei 1× gelaufen wäre.
     pub fn still(&mut self, sim: &SimWorld, post: &Post, registry: &Registry) {
@@ -170,6 +178,11 @@ impl Toast {
         });
         self.text = post_text::toast(&from.collect::<Vec<_>>(), registry);
     }
+}
+
+/// Nummer, die auf die neueste Nachricht folgt.
+fn next_message(sim: &SimWorld) -> u64 {
+    sim.player_messages().next_back().map_or(0, |m| m.id + 1)
 }
 
 /// Gehört die Nachricht in eine Einblendung? Die Räumung meldet schon `act`.
@@ -307,7 +320,7 @@ pub fn arrivals(
     if clock.held {
         return;
     }
-    let next = sim.0.player_messages().next_back().map_or(0, |m| m.id + 1);
+    let next = next_message(&sim.0);
     // Hinter dem Tagesrückblick bleibt sie stehen.
     if toast.text.is_some() && !recap::reading(review) {
         toast.left -= time.delta_secs();

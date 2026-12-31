@@ -18,6 +18,9 @@
 //! Läden sperren den Spieler aus ([`locks`]). Wer unter der Maus oder im Fadenkreuz
 //! steht, den beschreibt ein Feld ([`inspect`]).
 //!
+//! Ohne Optionen beginnt es mit dem Startmenü ([`menu`]); nur dieses Spiel hat Spielstände
+//! ([`session`], [`saves`], Notiz 0074). `--fp` beginnt ohne Menü und ohne Stände.
+//!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
 //!
@@ -64,6 +67,9 @@ mod lapse_text;
 mod light;
 mod locks;
 mod measure;
+mod menu;
+mod menu_hud;
+mod menu_text;
 mod models;
 mod player;
 mod post;
@@ -73,7 +79,11 @@ mod recap;
 mod recap_hud;
 mod recap_text;
 mod recorder;
+mod reload;
+mod saves;
+mod session;
 mod shots;
+mod shutter;
 mod skin;
 mod switches;
 #[cfg(test)]
@@ -86,6 +96,7 @@ mod till_text;
 mod walk_tests;
 
 use std::{
+    borrow::Borrow,
     path::{Path, PathBuf},
     process::{ExitCode, Termination},
     sync::Arc,
@@ -106,6 +117,7 @@ use city_content::materials::MaterialsDef;
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, LapseGoal, SimTime};
 use city_materials::LayeredMaterialPlugin;
+use city_nav::NavGeometry;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
@@ -118,8 +130,10 @@ use camera::{CamPoint, CamSpec, Follow};
 use capture::{Act, CapturePlugin, CaptureRequest, Deed, OffscreenTarget, Shot, ShotCam};
 use figures::FigureSet;
 use measure::run::MeasurePlugin;
+use menu::Menu;
 use models::ModelSet;
 use recorder::{Recorder, RecorderPlugin};
+use session::Session;
 use shots::{ActLine, ActSpec};
 
 /// Startparameter für `setup`.
@@ -237,16 +251,21 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
     Ok(scenario)
 }
 
+#[cfg(test)]
 type Built = Result<(Content, SimWorld, ScenarioDef, ModelSet), String>;
 
-/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor,
-/// mindestens bis zum Einzug des Spielers.
-fn build(
+/// Content eines Szenarios mit Wegen für Körper in LOD 0, noch ohne Simulation.
+struct Stage {
+    content: Content,
+    nav: NavGeometry,
+}
+
+/// Lädt den Content, wendet das Szenario an und fragt `models` nach den Modellen dazu.
+fn stage<M: Borrow<ModelSet>>(
     args: &Args,
-    scenario: ScenarioDef,
-    start: SimTime,
-    models: impl FnOnce(&Registry) -> ModelSet,
-) -> Built {
+    scenario: &ScenarioDef,
+    models: impl FnOnce(&Registry) -> M,
+) -> Result<(Stage, M), String> {
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
@@ -256,19 +275,6 @@ fn build(
     let district = scenario.district.clone();
     let missing = || format!("Viertel `{district}` fehlt im Content");
     let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
-    let mut sim = SimWorld::new(scenario.seed, &registry);
-    for d in scenario.districts() {
-        sim.populate_district(&registry, &d)
-            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
-    }
-    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
-    let entry = scenario.start_time().map_err(|e| e.to_string())?;
-    if let (Some(player), None) = (&scenario.player, entry) {
-        sim.spawn_player(&registry, &district, player)
-            .map_err(|e| format!("Spieler: {e}"))?;
-    }
-    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
-    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
     let (gb, furnishing) =
         city_graybox::furnish_registry(&registry, &district).ok_or_else(missing)?;
     let (Some(def), Some(plan)) = (
@@ -279,12 +285,45 @@ fn build(
     };
     let geometry = city_graybox::nav_geometry(def, plan, &gb, &furnishing);
     let models = models(&registry);
-    let layout = layout.with_nav_on(&geometry, &furnishing, |p, at| models.surface(p, at));
-    sim.set_nav(Arc::new(GridBackend), geometry)
+    let set: &ModelSet = models.borrow();
+    let layout = layout.with_nav_on(&geometry, &furnishing, |p, at| set.surface(p, at));
+    let content = Content {
+        registry,
+        district,
+        layout,
+    };
+    let nav = geometry;
+    Ok((Stage { content, nav }, models))
+}
+
+/// Lädt Content und Modelle, baut die Simulation und spult sie bis `start` vor,
+/// mindestens bis zum Einzug des Spielers.
+fn build<M: Borrow<ModelSet>>(
+    args: &Args,
+    scenario: ScenarioDef,
+    start: SimTime,
+    models: impl FnOnce(&Registry) -> M,
+) -> Result<(Content, SimWorld, ScenarioDef, M), String> {
+    let (Stage { content, nav }, models) = stage(args, &scenario, models)?;
+    let (registry, district) = (&content.registry, &content.district);
+    let mut sim = SimWorld::new(scenario.seed, registry);
+    for d in scenario.districts() {
+        sim.populate_district(registry, &d)
+            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
+    }
+    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
+    let entry = scenario.start_time().map_err(|e| e.to_string())?;
+    if let (Some(player), None) = (&scenario.player, entry) {
+        sim.spawn_player(registry, district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
+    }
+    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
+    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
+    sim.set_nav(Arc::new(GridBackend), nav)
         .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
     let t0 = std::time::Instant::now();
     if let (Some(player), Some(at)) = (&scenario.player, entry) {
-        sim.run_to_entry(&registry, &district, player, at, |now| {
+        sim.run_to_entry(registry, district, player, at, |now| {
             eprintln!("{}", run_up_line(now, at));
         })
         .map_err(|e| format!("Spieler: {e}"))?;
@@ -303,16 +342,7 @@ fn build(
             scenario.intents.len()
         );
     }
-    Ok((
-        Content {
-            registry,
-            district,
-            layout,
-        },
-        sim,
-        scenario,
-        models,
-    ))
+    Ok((content, sim, scenario, models))
 }
 
 /// Hebt Bewohner in LOD 0 (Zeilen `lod0` einer Serie, Feature `lod0-hook`).
@@ -363,6 +393,7 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         ActSpec::Rest => (None, Deed::OpenRest),
         ActSpec::Till(typed) => (None, Deed::Till(typed.clone())),
         ActSpec::Recap(open) => (None, Deed::Recap(*open)),
+        ActSpec::Menu(page) => (None, Deed::Menu(*page)),
         ActSpec::Lapse(until) => {
             let goal = Some(LapseGoal { until: *until });
             (None, Deed::Send(Intent::SetLapse(goal)))
@@ -576,6 +607,16 @@ fn main() -> ExitCode {
         clock.focus = first_focus(&args, start_point.0, &cam, followed, &content.layout);
         clock.set_scale(&mut sim, args.scale);
     }
+    // Vor dem Fenster: Ohne Ordner für die Stände beginnt das Spiel nicht.
+    let session = match args.menu.then(|| Session::new(&args)).transpose() {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    // Dahinter wartet schon das Viertel am ersten Morgen. Es gehört noch zu keinem Spiel.
+    clock.paused = session.is_some();
     // Ein altes Bild darf nicht als neues durchgehen.
     for shot in shot_list.iter().flatten() {
         let path = &shot.path;
@@ -742,6 +783,17 @@ fn main() -> ExitCode {
             .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
         app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))
             .add_systems(Startup, till_hud::spawn.after(act_hud::spawn));
+    }
+    if let Some(session) = session {
+        app.insert_resource(session)
+            .insert_resource(Menu::start())
+            .add_plugins((menu::MenuPlugin, session::SessionPlugin));
+    } else if series.as_ref().is_some_and(|s| s.menu) {
+        app.init_resource::<Menu>();
+    }
+    if app.world().contains_resource::<Menu>() {
+        app.add_plugins(menu_hud::MenuHudPlugin)
+            .add_systems(Startup, menu_hud::spawn.after(hud::spawn));
     }
     if let Some(figures) = figures {
         app.insert_resource(figures)

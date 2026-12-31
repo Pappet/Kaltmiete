@@ -246,6 +246,6 @@ Zustands-Hash), 2,0 ms zum Laden. Zehn Kopien 101 KB, 7,6 ms und 14,3 ms.
 - Offen: Verliert ein Objekttyp im Content seine Reparierbarkeit, bleibt ein gerade
   kaputtes Objekt nach dem Laden kaputt.
 - `city_view` lädt und speichert noch nicht; Menü, Taste und der Neuaufbau der
-  Darstellung sind eine eigene Aufgabe. Ebenso die Anzeige des Ladeberichts im
+  Darstellung sind eine eigene Aufgabe (*erledigt*, Notiz 0074). Ebenso die Anzeige des Ladeberichts im
   Viertel-Monitor, der RON-Export zum Vergleichen und
   Protokolle, die an einem Speicherstand beginnen.
