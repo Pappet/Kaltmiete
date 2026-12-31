@@ -62,6 +62,9 @@ und liest nur. Auch die Lichtschalter stehen vorher fest. Posen ändern sich nie
 - Regel 5: Ein Slot oder Portal ist nicht mehr erreichbar. Verglichen wird mit dem Stand ohne
   Kulisse, auch in Räumen ohne Slots. Gemeldet wird das Stück, mit dem es eng wird.
 
+Gemeldet wird nur der Verursacher (Notiz 0035): Hat ein Möbel einen eigenen Befund, schweigt die
+Kulisse zu allem, was daraus folgt.
+
 Flaches bis 3 cm (Fußmatte, Teppich) darf überall auf dem Boden liegen, auch vor Türen und
 unter Möbeln.
 

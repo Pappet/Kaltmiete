@@ -191,6 +191,53 @@ fn moebel_ohne_platz() {
     assert!(f.message.contains("an keinem Platz"), "{}", f.message);
 }
 
+/// Steht ein Möbel falsch, bleibt es bei dessen Befund, auch wenn Kulisse darauf oder daran
+/// steht.
+#[test]
+fn nur_der_verursacher() {
+    let decor = r#"
+        OnObject(prop: "cooking_pot", object: "stove", x: 0, y: 0.91, z: 0),
+        Standing(prop: "coat_rack", room: "living", x: 1.25, y: -1.25),
+        OnFloor(prop: "pizza_box", room: "living", x: 1.25, y: -1.8),
+    "#;
+    let tiny = |object_type: &str, pose| {
+        let mut r = room("living", 0, GridRect::new(0, -5, 5, 5));
+        r.objects = vec![object("stove", object_type, pose)];
+        district(vec![r], vec![door("living", "street", 1.25, 0.0)])
+    };
+    // Rückfall in der Raummitte, wo auch Kulisse steht: Der Ofen lässt keinen Platz.
+    let mut full = tiny("stove", None);
+    let oven = object("oven", "bakery_oven", Some((1.25, -1.25, 0)));
+    full.buildings[0].units[0].rooms[0].objects.push(oven);
+    // Pose in der Wand.
+    let in_wall = tiny("stove", Some((1.25, -2.45, 0)));
+    for def in [full, in_wall] {
+        let (_, _, furn) = set_up(def, decor);
+        assert!(furn.findings.iter().any(|f| f.id() == "stove"));
+        for f in &furn.decor_findings {
+            let text = f.problem.to_string();
+            assert!(
+                !f.key.starts_with("1 ") && !text.contains("`stove"),
+                "{f:?}"
+            );
+        }
+    }
+    // Unbekannter Typ: Die Ladeprüfung nennt ihn.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    let mut reg = Registry::load_dir(dir).unwrap();
+    reg.insert_district(tiny("gibtsnicht", None)).unwrap();
+    reg.decor.districts.clear();
+    let pot = decor.lines().nth(1).unwrap();
+    reg.decor.add_str("test", FILE, pot).unwrap();
+    assert!(reg.validate().is_err());
+    assert_eq!(city_graybox::validate(&reg), []);
+    // Unbekannter Raum: ebenso, und nur einmal.
+    let lost = r#"OnFloor(prop: "rug", room: "nirgends", x: 1, y: -1)"#;
+    reg.decor.districts.clear();
+    reg.decor.add_str("mini", FILE, lost).unwrap();
+    assert_eq!(city_graybox::validate(&reg), []);
+}
+
 #[test]
 fn an_der_wand() {
     let wall = |side: WallSide, along: f32, height: f32| {

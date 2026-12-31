@@ -10,7 +10,7 @@
 use super::{Item, ReachFact, Room, floods, reach_facts, rotate, strictly_inside, walk_grid};
 use crate::boxes::{BoxKind, PlanRect};
 use crate::coords::floor_elevation_mm;
-use crate::placement::{Placement, PoseSource, Side};
+use crate::placement::{Placement, PlacementFinding, PoseSource, Side};
 use crate::switches::{LightSwitch, light_switches};
 use crate::walls::{DOOR_HEIGHT_MM, WALL_THICKNESS_MM, WallAxis};
 use crate::{CLEAR_HEIGHT_MM, Furnishing, Graybox, Space, spaces};
@@ -351,12 +351,19 @@ pub fn decorate(
         pieces.push(piece(d, prop, space, room, &objects));
     }
     let switches = light_switches(layout, gb, furn);
+    let faulty = faulty(furn);
     for (i, p) in pieces.iter().enumerate() {
         let room = &rooms[&p.placed.place];
+        if let DecorDef::OnObject { object, .. } = &p.decor.def
+            && faulty.contains(object.as_str())
+        {
+            continue;
+        }
         let ctx = Check {
             def,
             gb,
             furn,
+            faulty: &faulty,
             room,
         };
         let mut problems = Vec::new();
@@ -375,11 +382,24 @@ pub fn decorate(
     for (place, room) in &rooms {
         let here = pieces.iter().filter(|p| p.placed.place == *place);
         let blocking: Vec<&Piece> = here.filter(|p| p.placed.blocks).collect();
-        for (p, problem) in cut_off(def, room, furn, *place, &blocking) {
+        for (p, problem) in cut_off(def, room, (furn, &faulty), *place, &blocking) {
             push(&mut findings, p.decor, problem);
         }
     }
     (pieces.into_iter().map(|p| p.placed).collect(), findings)
+}
+
+/// Möbel mit eigenem Befund. Gemeldet wird nur der Verursacher (Notiz 0035, Peter,
+/// 2026-12-21): Was daraus für die Kulisse folgt, bleibt still.
+fn faulty(furn: &Furnishing) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for f in &furn.findings {
+        out.insert(f.id());
+        if let PlacementFinding::Overlap { other, .. } = f {
+            out.insert(other);
+        }
+    }
+    out
 }
 
 fn push(out: &mut Vec<DecorFinding>, decor: &Decor, problem: DecorProblem) {
@@ -470,6 +490,8 @@ struct Check<'a> {
     def: &'a DistrictDef,
     gb: &'a Graybox,
     furn: &'a Furnishing,
+    /// Möbel mit eigenem Befund ([`faulty`]).
+    faulty: &'a BTreeSet<&'a str>,
     room: &'a Room,
 }
 
@@ -570,7 +592,8 @@ impl Check<'_> {
             DecorDef::OnObject { object, .. } => Some(object),
             _ => None,
         };
-        for b in &self.furn.boxes {
+        let sound = |object: &str| !self.faulty.contains(object);
+        for b in self.furn.boxes.iter().filter(|b| sound(&b.object)) {
             if host != Some(&b.object) && Body::cuboid(b.min_mm, b.max_mm).overlaps(&p.body) {
                 let other = b.object.clone();
                 out.push(DecorProblem::Overlap { other });
@@ -600,7 +623,7 @@ impl Check<'_> {
                 out.push(DecorProblem::InStairZone { a, b });
             }
             let here = self.furn.placements.iter();
-            for o in here.filter(|o| o.place == p.placed.place) {
+            for o in here.filter(|o| o.place == p.placed.place && sound(&o.object)) {
                 for s in &o.slots {
                     if s.clearance.is_some_and(|c| c.overlaps(&plan)) {
                         out.push(DecorProblem::BlocksSlot {
@@ -651,7 +674,7 @@ fn ways(room: &Room, items: &[&Item], blocking: &[Item]) -> Ways {
 fn cut_off<'a, 'b>(
     def: &DistrictDef,
     room: &Room,
-    furn: &Furnishing,
+    (furn, faulty): (&Furnishing, &BTreeSet<&str>),
     place: PlaceId,
     blocking: &[&'a Piece<'b>],
 ) -> Vec<(&'a Piece<'b>, DecorProblem)> {
@@ -664,7 +687,10 @@ fn cut_off<'a, 'b>(
         .map(|p| Item {
             key: p.object.clone(),
             footprint: p.footprint,
-            slots: p.slots.clone(),
+            slots: match faulty.contains(p.object.as_str()) {
+                true => Vec::new(),
+                false => p.slots.clone(),
+            },
         })
         .collect();
     let items: Vec<&Item> = items.iter().collect();
