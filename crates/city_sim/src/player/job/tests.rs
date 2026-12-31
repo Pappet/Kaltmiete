@@ -2,10 +2,11 @@
 //! mehrere Tage: `city_headless/tests/stelle.rs`.
 
 use super::*;
-use crate::ai::Location;
+use crate::ai::{Location, begin_candidate_for_test};
 use crate::business::{BusinessSchedule, Businesses};
 use crate::day_plan::BlockKind;
 use crate::economy::{BookingPurpose, Bookings, Ledger, Party};
+use crate::execution::{AbortReason, TaskEvent, TaskEventKind};
 use crate::maintenance::{UnitIndex, units_with_reporter};
 use crate::objects::InteractionError::{NoSuchJob, NotHiring, RoomInaccessible};
 use crate::player::tests::{START, registry, stand_in};
@@ -753,37 +754,71 @@ fn plan_im_autopilot() {
     assert!(!works(&b, DAY + 2) && !works(&b, DAY + 3));
 }
 
-/// Wer im Autopilot kurz vor Schichtende zur Theke losgeht und danach ankommt, bedient nicht
-/// mehr, sondern geht: Die Personalrechte gelten bei der Ankunft, nicht beim Aufbruch. Der
-/// Laden schließt hier eine Minute vor seiner Schicht, wie an Tagen, an denen kein Bäcker
-/// länger da ist; den Schluss selbst erlebt er also noch als Personal.
-#[test]
-fn ankunft_nach_schichtende() {
+/// Im Autopilot, untätig in `room` bis `left`. Der Laden schließt um `closes`, vor seiner
+/// Schicht, wie an Tagen, an denen kein Bäcker bis 13:00 da ist: Den Schluss selbst erlebt er
+/// also noch als Personal. Nur das Bedürfnis `need` steht tief.
+fn vor_schichtende(room: &str, left: SimTime, closes: SimTime, need: Option<&str>) -> Baker {
     let mut b = baker(at(DAY, 5, 0), true);
     b.send(Intent::SetAutopilot(true));
-    let left = at(DAY, 12, 58) + MINUTE / 2;
     b.until(at(DAY, 12, 50));
     let world = b.sim.world();
-    let back = world.resource::<PlaceIndex>().place_id("bakery_staff_room");
-    assert!(b.sim.park_agent_for_test(b.id, back.unwrap(), left));
+    let room = world.resource::<PlaceIndex>().place_id(room);
+    assert!(b.sim.park_agent_for_test(b.id, room.unwrap(), left));
     let now = b.sim.now();
     let mut businesses = b.sim.world_mut().resource_mut::<Businesses>();
     let state = businesses.by_account.get_mut(&bakery()).unwrap();
     let windows = &mut state.days.get_mut(&DAY).unwrap().windows;
     let last = windows.values_mut().filter_map(|w| w.last_mut());
-    last.for_each(|w| w.window.closes = at(DAY, 12, 59));
+    last.for_each(|w| w.window.closes = closes);
     let next = businesses.next_event_tick(now);
     b.sim.world_mut().resource_mut::<BusinessSchedule>().next = next;
     b.until(left);
-    for need in ["hunger", "thirst", "energy", "bladder", "hygiene"] {
-        assert!(b.sim.set_need_for_test(b.id, need, 95.0));
+    for other in ["hunger", "thirst", "energy", "bladder", "hygiene"] {
+        let value = if need == Some(other) { 25.0 } else { 95.0 };
+        assert!(b.sim.set_need_for_test(b.id, other, value));
     }
-    b.until(at(DAY, 13, 0) + 2);
+    b
+}
+
+/// Wer im Autopilot kurz vor Schichtende zur Theke losgeht, bedient dort danach nicht mehr,
+/// sondern geht.
+#[test]
+fn ankunft_nach_schichtende() {
+    let left = at(DAY, 12, 58) + MINUTE / 2;
+    let mut b = vor_schichtende("bakery_staff_room", left, at(DAY, 12, 59), None);
+    b.until(at(DAY, 13, 0));
     let task = b.sim.world().get::<crate::CurrentTask>(b.entity).unwrap();
     assert_eq!(task.task_id, "counter.serve");
     assert!(task.is_travelling());
-    b.until(at(DAY, 13, 14));
+    b.until(at(DAY, 13, 5));
     assert!(!is_there(b.sim.world(), b.entity));
+}
+
+/// Schließt der Laden vor seiner Schicht, geht er mit ihrem Ende: Was er im Personalraum
+/// gerade tut oder vorhat, bricht ab wie sonst zum Ladenschluss, ohne Malus (Issue #252).
+#[test]
+fn schichtende_nach_ladenschluss() {
+    let running = ("bakery_staff_room", at(DAY, 12, 59));
+    let on_the_way = ("bakery_shop", at(DAY, 12, 59));
+    for (need, task_id) in [("hunger", "staff.meal"), ("bladder", "toilet.use")] {
+        for (room, left) in [running, on_the_way] {
+            let case = format!("{task_id} aus {room}");
+            let mut b = vor_schichtende(room, left, at(DAY, 12, 55), Some(need));
+            begin_candidate_for_test(b.sim.world_mut(), b.id, task_id).expect(&case);
+            b.until(at(DAY, 13, 0));
+            let task = b.sim.world().get::<crate::CurrentTask>(b.entity).unwrap();
+            assert_eq!(task.task_id, task_id, "{case}");
+            assert_eq!(task.is_travelling(), room == on_the_way.0, "{case}");
+            b.sim.drain_task_events();
+            b.sim.step();
+            let events = b.sim.drain_task_events();
+            let closed = TaskEventKind::Aborted(AbortReason::ShopClosing);
+            let aborted = |e: &TaskEvent| e.agent == b.id && e.kind == closed;
+            assert!(events.iter().any(aborted), "{case}");
+            b.until(at(DAY, 13, 4));
+            assert!(!is_there(b.sim.world(), b.entity), "{case}");
+        }
+    }
 }
 
 impl Baker {
