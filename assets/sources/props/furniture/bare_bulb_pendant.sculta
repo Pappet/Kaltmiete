@@ -1,0 +1,64 @@
+# Nackte Glühbirne an Kabel (props/furniture/bare_bulb_pendant.glb)
+# Kaltmiete Basic Asset – Schlichte Altbau-/Keller-Pendelfassung mit mattem Kunststoff-Baldachin, schwarzem Gummikabel, E27-Bakelitfassung und warm leuchtender Birnenform (Ø 9,6 × H 62 cm).
+# Ausrichtung: rotationssymmetrisch um x = 0, y = 0, Unterkante der Glühbirne exakt bei z = 0, Deckenrosette oben bei z = 0,62 m.
+
+# Konischer Deckenbaldachin aus gealtertem schwarzem Kunststoff (z = 0,56..0,62 m)
+canopy = revolve([
+    (0.000, 0.620),
+    (0.048, 0.620),
+    (0.048, 0.610),
+    (0.044, 0.598),
+    (0.028, 0.576),
+    (0.015, 0.566),
+    (0.010, 0.566),
+    (0.009, 0.558),
+    (0.000, 0.558),
+], segs=24)
+  | smooth(35)
+  | mat("bare_canopy_plastic", color=(0.16, 0.15, 0.14), roughness=0.62)
+
+# Schwarzes Gummikabel zwischen Fassung und Baldachin (r = 4 mm)
+cord = cyl(0.004, 0.420, segs=10, z0=0.155)
+  | smooth(30)
+  | mat("bare_cord_rubber", color=(0.09, 0.09, 0.10), roughness=0.78)
+
+# Abgestufte E27-Fassung aus dunklem Bakelit/Porzellan (z = 0,104..0,168 m)
+socket = revolve([
+    (0.000, 0.168),
+    (0.009, 0.168),
+    (0.011, 0.160),
+    (0.017, 0.158),
+    (0.021, 0.148),
+    (0.021, 0.132),
+    (0.025, 0.128),
+    (0.025, 0.120),
+    (0.022, 0.118),
+    (0.022, 0.104),
+    (0.000, 0.104),
+], segs=20)
+  | smooth(30)
+  | mat("bare_socket_bakelite", color=(0.20, 0.18, 0.17), roughness=0.50)
+
+# Schmaler Kragenring an der Fassung (abgegriffenes Porzellan/Messing)
+socket_collar = pipe(0.0265, 0.021, 0.007, segs=20, z0=0.1205)
+  | smooth(30)
+  | mat("bare_socket_collar", color=(0.64, 0.60, 0.50), roughness=0.46)
+
+# Klassische birnenförmige Milchglas-Glühbirne (A60), Spitze exakt bei z = 0
+bulb = revolve([
+    (0.000, 0.000),
+    (0.010, 0.0015),
+    (0.020, 0.007),
+    (0.027, 0.017),
+    (0.031, 0.030),
+    (0.031, 0.043),
+    (0.027, 0.056),
+    (0.021, 0.068),
+    (0.017, 0.080),
+    (0.016, 0.095),
+    (0.017, 0.110),
+    (0.000, 0.110),
+], segs=24)
+  | align_z0(0)
+  | smooth(45)
+  | mat("bare_bulb_frosted", color=(1.0, 0.90, 0.68), emissive=(1.0, 0.80, 0.42), emissive_strength=1.8, roughness=0.26)
