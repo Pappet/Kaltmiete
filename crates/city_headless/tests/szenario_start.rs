@@ -11,6 +11,7 @@ use city_headless::perf::{TickMode, measure};
 use city_headless::replay::replay;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
+use city_save::file::Autosaves;
 use city_save::game::SavedGame;
 use city_save::replay::{REPLAY_FORMAT, ReplayEntry, ReplayHeader, ReplayWriter};
 use city_sim::player::MessageKind;
@@ -296,10 +297,10 @@ fn speicherstand_nach_spaetem_start() {
     let (full, unsaved) =
         run_saving(&config, &applied(&scenario), setup, checksum, targets).unwrap();
     assert_eq!(unsaved, None);
-    let autosaves: Vec<_> = std::fs::read_dir(dir.join("auto")).unwrap().collect();
+    let autosaves = Autosaves::new(dir.join("auto")).existing();
     assert_eq!(autosaves.len(), 1, "nur der von Tag 6");
     let read = |path: &Path| SavedGame::read(std::fs::File::open(path).unwrap()).unwrap();
-    let (header, mut game) = read(&autosaves[0].as_ref().unwrap().path());
+    let (header, mut game) = read(&autosaves[0]);
     game.setup.scenario["player"]["place"] = "abgerissen".into();
     let mut registry = Registry::load_dir(root().join("content")).unwrap();
     let loaded = load(header, game, &mut registry, checksum).unwrap();
