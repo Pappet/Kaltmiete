@@ -1,6 +1,7 @@
 // Dienstag, 06:50, vor der Bäckerei: Um 07:00 beginnt die erste Schicht als Aushilfe (Notiz
 // 0063). Der Spieler darf schon hinein; drinnen wird gebacken, und die ersten Kunden kommen.
-// `E` an der Theke übernimmt die Kasse.
+// `E` an der Theke übernimmt die Kasse. Stimmt das Wechselgeld, gibt es bis zu 10 % mehr Lohn (Notiz
+// 0076).
 //   cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron
 Scenario(
     name: "Schichtbeginn",

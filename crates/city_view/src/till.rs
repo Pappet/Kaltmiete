@@ -23,7 +23,7 @@ use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{AgentId, Intent, LapseGoal, SimTime, TimeScale};
 use city_sim::SimWorld;
-use city_sim::player::Customer;
+use city_sim::player::{Customer, ShiftRating, rated};
 
 use crate::act;
 use crate::act_text;
@@ -61,6 +61,10 @@ pub struct Desk {
     pub last: Option<String>,
     /// Beginn des Kunden, dessen Rest schon nachläuft.
     rushed: Option<SimTime>,
+    /// Um wie viel Promille Erkältung oder Erschöpfung seine Arbeit gerade drücken.
+    pub hampered: u16,
+    /// Stand der laufenden Schicht (Notiz 0076).
+    pub shift: Option<ShiftRating>,
 }
 
 impl Desk {
@@ -81,6 +85,8 @@ impl Desk {
             return;
         };
         self.on_duty = true;
+        self.hampered = 1_000 - till.work.min(1_000);
+        self.shift = till.shift;
         let same = |s: &Serving, c: &Customer| (s.agent, s.since) == (c.agent, c.since);
         let customer = till.customer;
         if let Some(old) = &mut self.serving {
@@ -133,7 +139,9 @@ impl Desk {
         let elapsed = now.ticks().saturating_sub(serving.since.ticks());
         let error = serving.sale.error();
         let permille = quality(error);
-        self.last = Some(till_text::result(error, permille));
+        // Die Simulation wertet mit denselben Status-Effekten.
+        let counts = rated(Some(permille), 1_000 - self.hampered);
+        self.last = Some(till_text::result(error, counts));
         Some(Intent::CompleteInteraction {
             quality: f32::from(permille) / 1_000.0,
             elapsed,

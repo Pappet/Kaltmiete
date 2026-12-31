@@ -345,18 +345,22 @@ fn meldungen_zur_stelle() {
         started(false),
         "Deine Schicht hat begonnen, bis 13:00\nDu fehlst"
     );
-    let ended = |worked, cents| {
-        let pay = Money(cents);
+    let ended = |worked, cents, bonus| {
+        let (pay, bonus) = (Money(cents), Money(bonus));
         say(&[
             event(5, "checkout.pay", Aborted(AbortReason::PlayerAborted)),
-            event(5, "", ShiftEnded { worked, pay }),
+            event(5, "", ShiftEnded { worked, pay, bonus }),
         ])
     };
     assert_eq!(
-        ended(6 * SimTime::TICKS_PER_HOUR, 5_300),
+        ended(6 * SimTime::TICKS_PER_HOUR, 5_300, 0),
         "Feierabend: 6 h, 53,00 €\nGeld gibt es montags"
     );
-    assert_eq!(ended(0, 0), "Du hast deine Schicht verpasst");
+    assert_eq!(
+        ended(6 * SimTime::TICKS_PER_HOUR, 5_830, 530),
+        "Feierabend: 6 h, 58,30 €\nDavon 5,30 € Bonus fürs Kassieren\nGeld gibt es montags"
+    );
+    assert_eq!(ended(0, 0, 0), "Du hast deine Schicht verpasst");
     assert_eq!(
         one(ShiftSick),
         "Du bist krankgemeldet\nHeute hast du keine Schicht"
