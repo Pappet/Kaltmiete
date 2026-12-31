@@ -387,6 +387,7 @@ fn saved_craft(world: &World) -> SavedCraft {
         overhead_ticks: _,
         lead_ticks: _,
         assign_timeout_ticks: _,
+        meal_break_below: _,
         max_attempts: _,
         shift: _,
         equipment: _,

@@ -313,6 +313,10 @@ pub struct CraftBalance {
     pub assign_timeout_minutes: u32,
     /// Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf.
     pub max_attempts: u8,
+    /// Liegt der Hunger in der Schicht unter diesem Wert (0 bis 100), isst der
+    /// Handwerker in der Werkstatt, bevor er weiterarbeitet (Notiz 0077). 0
+    /// schaltet die Regel ab.
+    pub meal_break_below: u8,
 }
 
 impl Default for CraftBalance {
@@ -326,6 +330,7 @@ impl Default for CraftBalance {
             lead_minutes: 30,
             assign_timeout_minutes: 60,
             max_attempts: 3,
+            meal_break_below: 30,
         }
     }
 }
@@ -417,6 +422,14 @@ impl MaintenanceBalance {
         }
         let attempts = craft.max_attempts;
         check_range(&mut out, "maintenance.craft.max_attempts", attempts, 1, 100);
+        let below = craft.meal_break_below;
+        check_range(
+            &mut out,
+            "maintenance.craft.meal_break_below",
+            below,
+            0,
+            100,
+        );
         for (ty, repair) in &self.repairs {
             let field = format!("maintenance.repairs.{ty}.labor_minutes");
             check_range(&mut out, &field, repair.labor_minutes, 1, MINUTES_PER_DAY);

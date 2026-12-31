@@ -56,6 +56,7 @@ const RANGES: &[Range] = &[
     ("maintenance.craft.lead_minutes", "maintenance: (craft: (lead_minutes: ?))", 0, 1_440, ["0", "1440"]),
     ("maintenance.craft.assign_timeout_minutes", "maintenance: (craft: (assign_timeout_minutes: ?))", 1, 1_440, ["1", "1440"]),
     ("maintenance.craft.max_attempts", "maintenance: (craft: (max_attempts: ?))", 1, 100, ["1", "100"]),
+    ("maintenance.craft.meal_break_below", "maintenance: (craft: (meal_break_below: ?))", 0, 100, ["0", "100"]),
     ("maintenance.repairs.stove.labor_minutes", r#"maintenance: (repairs: { "stove": (labor_minutes: ?, part: "spare_parts") })"#, 1, 1_440, ["1", "1440"]),
     ("items.bag_volume", "items: (bag_volume_gear: 1000, return_empties_from: 1, bag_volume: ?)", 1, 1_000, ["1", "1000"]),
     ("items.bag_volume_gear", "items: (bag_volume: 1, return_empties_from: 1, collector_return_from: 1, bag_volume_gear: ?)", 1, 1_000, ["1", "1000"]),

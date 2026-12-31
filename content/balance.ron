@@ -230,6 +230,10 @@ Balance(
             // Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf;
             // die Eigentümer-Regel versucht es am Folgetag neu.
             max_attempts: 3,
+            // Hunger (0 bis 100), unter dem der Handwerker in der Schicht erst
+            // isst und dann weiterarbeitet (Notiz 0077). 0 schaltet die Regel
+            // ab. Vorläufig, Frage an Peter.
+            meal_break_below: 30,
         ),
         // Je Objekttyp: Arbeitszeit für Preis und Schätzung, Ersatzteil
         // (Ware aus `goods.ron`, Materialpreis = deren `price`).

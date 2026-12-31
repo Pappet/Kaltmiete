@@ -36,6 +36,8 @@ pub const CRAFT_JOB_TASK: &str = "craft.job";
 /// Bereitschafts-Task hindert die Zuteilung nicht, und mit zugeteiltem
 /// Auftrag fällt sie aus der Wahl (6.3).
 pub const STANDBY_TAG: &str = "craft.standby";
+/// Tag des Personalessens (`staff.meal`, Notiz 0025).
+const STAFF_MEAL_TAG: &str = "staff.meal";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(pub u32);
@@ -355,6 +357,9 @@ pub struct CraftCatalog {
     pub lead_ticks: u64,
     pub assign_timeout_ticks: u64,
     pub max_attempts: u8,
+    /// Hunger, unter dem der Handwerker in der Schicht erst isst
+    /// ([`takes_meal_break`]).
+    pub meal_break_below: u8,
     /// Schicht der Rolle ohne Streuung (Wartezeit-Schätzung).
     pub shift: ShiftCalendar,
     /// Ausrüstung je Handwerker, je ein Stück (6.5): die Ersatzteile aus
@@ -416,6 +421,7 @@ impl CraftCatalog {
             lead_ticks: u64::from(craft.lead_minutes) * minute,
             assign_timeout_ticks: u64::from(craft.assign_timeout_minutes) * minute,
             max_attempts: craft.max_attempts,
+            meal_break_below: craft.meal_break_below,
             shift: registry
                 .roles
                 .get(&craft.role)
@@ -1044,6 +1050,27 @@ pub fn job_view(world: &World, agent: AgentId) -> Option<JobView> {
         place: job.place,
         assigned: matches!(job.status, JobStatus::Assigned { .. }),
     })
+}
+
+/// Ist `place` eine Werkstatt und die Interaktion mit diesen Tags das
+/// Personalessen? Dafür fährt niemand in der Freizeit her: Es steht nur in der
+/// Schicht zur Wahl oder für den, der schon dort ist (Notiz 0077).
+pub(crate) fn is_workshop_meal(world: &World, place: PlaceId, tags: &[String]) -> bool {
+    tags.iter().any(|t| t == STAFF_MEAL_TAG)
+        && world
+            .resource::<CraftCatalog>()
+            .shop
+            .values()
+            .any(|&shop| shop == place)
+}
+
+/// Pause in der Schicht (Notiz 0077): Ein Handwerker mit Hunger unter
+/// `meal_break_below` isst in der Werkstatt, bevor er weiterarbeitet. Sonst
+/// überginge der gewichtete Wurf das Essen, und der nächste Auftrag dauert
+/// Stunden.
+pub(crate) fn takes_meal_break(world: &World, role: &str, hunger: f32) -> bool {
+    let catalog = world.resource::<CraftCatalog>();
+    role == catalog.role && hunger < f32::from(catalog.meal_break_below)
 }
 
 /// Orte der Einheit des eigenen Auftrags (Assigned oder Underway), sonst
