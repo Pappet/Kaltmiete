@@ -281,7 +281,7 @@ alles, was sie vom Spieler anzeigt. Die Ansicht selbst steht in den nächsten Na
   Von den 250 € zum Start darf er bis zum ersten Zahltag (Tag 7, 08:00) also höchstens
   125,75 € ausgeben, sonst gerät er in Rückstand.
 - Rückstand, Mahnung, Kündigung und Räumung gelten für ihn wie für alle. Nach der Räumung
-  gibt es ihn nicht mehr, das Viertel läuft weiter. Untätig kommt es nicht dazu: Selbst ohne
+  gibt es ihn nicht mehr, das Viertel läuft weiter (*Nachtrag:* überholt durch Notiz 0070). Untätig kommt es nicht dazu: Selbst ohne
   Startgeld ist jede Miete spätestens am nächsten Zahltag bezahlt, und der Rückstand sinkt
   von 124,25 € je Woche um 25,75 € (am sechsten Zahltag ist er weg).
 - **Die KI kündigt nicht für ihn.** Sein Vertrag wird nicht bewertet und hat keinen Wert
@@ -370,6 +370,7 @@ Seine Türen sind dieselben wie vorher in Notiz 0043.
 - **Eine Wahl zur Zeit:** Bis zur ersten Antwort und während etwas läuft, sendet `E` nichts.
   In der Pause verfallen Wünsche, statt später überraschend zu wirken.
 - **Räumung:** Die Ansicht meldet sie einmal und läuft weiter; mehr bringt Issue #171.
+  *Nachtrag:* Er lebt weiter, in der Notunterkunft oder wo er gerade ist (Notiz 0070).
 - **Ohne Spieler** gibt es weder diese Tasten noch die Anzeige. Bilder und Messungen bleiben
   dadurch vergleichbar.
 

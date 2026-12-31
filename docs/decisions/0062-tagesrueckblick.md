@@ -133,4 +133,5 @@ Liste von Zeilen.
 9. **Nur der letzte Rückblick lässt sich nachlesen.** Empfehlung: so lassen.
 10. **Aufstehen mit `F` nach vier Stunden zählt als Aufwachen.** Empfehlung: so lassen.
 11. **Die Räumung zeigt die Seite auch im Autopilot und hält das Spiel an,** anders als sonst (Frage 6).
-    Empfehlung: so lassen, für den Spieler ist es dann zu Ende.
+    Empfehlung: so lassen, für den Spieler ist es dann zu Ende. *Nachtrag:* Hinfällig, das Spiel geht
+    weiter (Notiz 0070); im Autopilot öffnet die Seite nach der Räumung nicht mehr.
