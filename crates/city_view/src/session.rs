@@ -31,7 +31,7 @@ use city_nav_grid::GridBackend;
 use city_save::game::{Look, SavedGame, Setup, next_autosave};
 use city_sim::{LoadReport, RestoreError, SimInputs, SimWorld};
 
-use crate::act::{NOTE_SECONDS, Note};
+use crate::act::{self, NOTE_SECONDS, Note};
 use crate::args::Args;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::entry;
@@ -329,7 +329,12 @@ pub struct SessionPlugin;
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreUpdate, perform.after(menu::keys))
-            .add_systems(Update, save.after(BridgeSet::Tick).before(BridgeSet::Scene))
+            .add_systems(
+                Update, // Nach einer Räumung steht er erst dann am neuen Ort.
+                save.after(BridgeSet::Tick)
+                    .after(act::answers)
+                    .before(BridgeSet::Scene),
+            )
             .add_systems(
                 Last,
                 finish

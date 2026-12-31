@@ -7,8 +7,9 @@ use city_sim::player::{GIG_POSTED_HOUR, GigKind, GigView, GigWork};
 
 use crate::post_text::when;
 
-/// Zeilen am Brett. Sie wählt nur `Q`, wie die Bewerbung an der Theke.
-pub const AT_BOARD: [&str; 3] = [CRATES, REPAIR, "gig.give_back"];
+/// Zeilen am Brett. Sie wählt nur `Q`, wie die Bewerbung an der Theke. Mieten kostet auf
+/// einen Schlag Kaution und erste Woche.
+pub const AT_BOARD: [&str; 4] = [CRATES, REPAIR, "gig.give_back", "home.rent"];
 const CRATES: &str = "gig.take_crates";
 const REPAIR: &str = "gig.take_repair";
 /// Nach dieser Interaktion trägt er eine Kiste.

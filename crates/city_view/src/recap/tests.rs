@@ -328,10 +328,10 @@ fn einblendungen_warten() {
     assert!(world.resource::<Toast>().text.is_none());
 }
 
-/// Die Räumung beendet auch den Autopilot: Zu Fuß kommt der letzte Rückblick trotzdem, im
-/// Beobachter nicht.
+/// Gibt es ihn nicht mehr, endet auch der Autopilot: Zu Fuß kommt der letzte Rückblick
+/// trotzdem, im Beobachter nicht.
 #[test]
-fn raeumung_im_autopilot() {
+fn ohne_spieler_im_autopilot() {
     for mode in [ViewMode::FirstPerson, ViewMode::Observer] {
         let mut app = night(60.0);
         app.insert_resource(mode);

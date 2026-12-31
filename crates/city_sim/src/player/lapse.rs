@@ -273,6 +273,7 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::SecondReminder { .. }
             | MessageKind::Termination { .. }
             | MessageKind::Eviction { .. }
+            | MessageKind::Stored { .. }
             | MessageKind::Warning { .. }
             | MessageKind::Dismissal { .. } => return Some(HaltReason::Message { id }),
             MessageKind::Defect { .. } => {
@@ -284,7 +285,9 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Hired { .. }
             | MessageKind::Wage { .. }
             | MessageKind::GigCrates { .. }
-            | MessageKind::GigRepair { .. } => {}
+            | MessageKind::GigRepair { .. }
+            | MessageKind::MovedIn { .. }
+            | MessageKind::Reinstated { .. } => {}
         }
     }
     defect

@@ -299,6 +299,7 @@ impl Clockwork {
             | Intent::SetFocus { .. }
             | Intent::SwitchLamp { .. }
             | Intent::SetDoor { .. }
+            | Intent::PayArrears { .. }
             | Intent::SetLapse(_)
             | Intent::SetTimeScale(_) => {}
         }
@@ -499,7 +500,7 @@ impl Clockwork {
         let ticks = sim.now().ticks() - start.ticks();
         self.act_waiting &= ticks == 0;
         if ticks > 0 {
-            // Eine Räumung beendet auch den Autopilot.
+            // Ohne Spieler gibt es auch keinen Autopilot.
             self.autopilot = Some(sim.autopilot());
         }
         if stop == Stop::Halt {

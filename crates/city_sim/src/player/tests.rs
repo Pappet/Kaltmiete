@@ -28,6 +28,8 @@ pub(super) const START: PlayerStartDef = PlayerStartDef {
     place: None,
     till: None,
     job: None,
+    no_benefit: false,
+    no_openings: false,
 };
 
 pub(super) fn registry() -> Registry {
@@ -121,7 +123,7 @@ fn spieler_beginnt_in_der_bruchbude() {
     );
     // Ortswissen wie bei den Nachbarn im Haus.
     let known = world.get::<KnownPlaces>(entity).unwrap();
-    assert_eq!(known.home, Some(hh.home));
+    assert_eq!(known.home, hh.home);
     // Der Vertrag: aus dem Content gerechnet und die Zahlen aus Issue #163.
     let contract = sim.contracts().of_tenant(hh.id).unwrap();
     let terms = rent::contract_terms(&reg, "mini", "a_flat_2").unwrap();
@@ -729,7 +731,7 @@ fn rueckstand_beim_einzug() {
     sim.run_until(day(29, 8), true);
     assert!(sim.player().is_some());
     sim.run_until(day(29, 8) + 1, true);
-    assert_eq!(sim.player(), None);
+    assert!(sim.player_homeless());
     let ended = contract(&sim).ended;
     assert_eq!(ended, Some((day(29, 8), EndCause::Eviction)));
 }

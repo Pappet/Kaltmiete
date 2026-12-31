@@ -20,7 +20,7 @@
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::execution::AbortReason;
-use crate::player::GigRights;
+use crate::player::{GigRights, LodgingRights};
 use bevy_ecs::prelude::*;
 use city_content::{
     ContainerDef, DEPOSIT_TAG, GIG_CRATE_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize,
@@ -1241,9 +1241,13 @@ pub struct ActorGoods<'a> {
     pub members: u32,
     /// Fehlmenge im Vorrat des Haushalts bis zum Ziel der aktiven
     /// Haushaltsaufgabe, 0 ohne Haushalt oder ohne aktive Aufgabe (Issue
-    /// #52). Begrenzt `TakeGoodsForPantry` und `ReceiveGoods`; bis zur
+    /// #52). Begrenzt `TakeGoodsForPantry`; bis zur
     /// Verteilung der Aufgaben überall 0.
     pub pantry_need: u32,
+    /// Portionen, die ihm die Tafel höchstens gibt (`ReceiveGoods`, Notiz 0070).
+    pub food_bank_need: u32,
+    /// Hat der Haushalt eine Wohnung (`Housed`)? `None` ohne Haushalt.
+    pub housed: Option<bool>,
     /// Rechte am Objekt (Issue #54).
     pub rights: ActorRights,
     /// IDs der laufenden Status-Effekte (`HasStatus`, Issue #57).
@@ -1259,6 +1263,8 @@ pub struct ActorRights {
     pub commission: Option<ObjectId>,
     /// Schritte der Gelegenheitsjobs (Issue #170), nur beim Spieler.
     pub gigs: GigRights,
+    /// Schritte nach einer Räumung (Issue #171), nur beim Spieler.
+    pub lodging: LodgingRights,
 }
 
 impl ActorRights {
@@ -1267,6 +1273,7 @@ impl ActorRights {
         Self {
             commission: crate::craft::commission_of(world, agent),
             gigs: crate::player::gig::rights(world, agent),
+            lodging: crate::player::lodging::rights(world, agent),
         }
     }
 
@@ -1293,6 +1300,8 @@ impl ActorGoods<'_> {
             capacity: CarryCapacity { bag_volume: 6 },
             members: 0,
             pantry_need: 0,
+            food_bank_need: 0,
+            housed: None,
             rights: ActorRights::default(),
             statuses: &[],
         }
@@ -1835,6 +1844,8 @@ pub(crate) fn plan_effects(
             | Effect::SetStatus { .. }
             | Effect::ApplyForJob
             | Effect::QuitJob
+            // Die eingelagerten Sachen gibt `player::lodging` heraus.
+            | Effect::Lodging(_)
             | Effect::Gig(
                 GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack | GigStep::Repair,
             ) => {}
@@ -1988,7 +1999,7 @@ pub(crate) fn plan_effects(
                 net_price(catalog, good)?;
                 let household = actor.household.ok_or(GoodsError::NoHousehold)?;
                 let qty = actor
-                    .pantry_need
+                    .food_bank_need
                     .min(per_member.saturating_mul(actor.members));
                 if qty == 0 {
                     return Err(GoodsError::NothingNeeded);
@@ -2321,6 +2332,10 @@ pub(crate) struct ActorInWorld {
     pub members: u32,
     /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe (Issue #52).
     pub pantry_need: u32,
+    /// Portionen, die ihm die Tafel höchstens gibt.
+    pub food_bank_need: u32,
+    /// Hat der Haushalt eine Wohnung?
+    pub housed: Option<bool>,
     /// Rechte am Objekt (Issue #54).
     pub rights: ActorRights,
     /// Laufende Status-Effekte (Issue #57).
@@ -2344,6 +2359,8 @@ impl ActorInWorld {
             capacity: CarryCapacity::of(world, entity),
             members: crate::economy::household_members(world, entity),
             pantry_need: crate::household::pantry_need_of(world, entity),
+            food_bank_need: crate::household::food_bank_need_of(world, entity),
+            housed: crate::household::housed(world, entity),
             rights: ActorRights::of(world, agent),
             statuses: crate::status::active_ids(world, entity),
         })
@@ -2358,6 +2375,8 @@ impl ActorInWorld {
             capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
+            food_bank_need: self.food_bank_need,
+            housed: self.housed,
             rights: self.rights,
             statuses: &self.statuses,
         }

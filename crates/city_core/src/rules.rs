@@ -52,6 +52,10 @@ pub enum Condition {
     /// `"exhaustion"`, Issue #57). Gilt bei mehreren Akteuren nur für den
     /// ersten.
     HasStatus(String),
+    /// Der Haushalt des Akteurs hat eine Wohnung (`true`) oder keine mehr (`false`, nach
+    /// einer Räumung; Issue #171, Notiz 0070). Ohne Haushalt nie: Was der Akteur dabei
+    /// bekommt, gehörte sonst niemandem.
+    Housed(bool),
 }
 
 /// Eigentum an einem Gegenstand aus der Sicht des Akteurs (Issue #79).
@@ -152,6 +156,19 @@ pub enum Effect {
     /// Ein Schritt eines Gelegenheitsjobs (Issue #170, Notiz 0064). Er geht nur, wenn der
     /// Akteur gerade das Recht dazu hat; das hat höchstens der Spieler.
     Gig(GigStep),
+    /// Ein Schritt nach der Räumung (Issue #171, Notiz 0070). Er geht nur, wenn der Akteur
+    /// gerade das Recht dazu hat; das hat höchstens der Spieler.
+    Lodging(LodgingStep),
+}
+
+/// Schritte nach einer Räumung. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum LodgingStep {
+    /// Die leere Wohnung per Aushang mieten: Kaution und erste Wochenmiete, dann einziehen.
+    Rent,
+    /// Die eingelagerten Sachen abholen, soweit er sie tragen kann. Beim ersten Mal kostet
+    /// es die Gebühr.
+    FetchBelongings,
 }
 
 /// Schritte der Gelegenheitsjobs. Varianten nur anhängen, nie umbenennen.

@@ -2,7 +2,8 @@
 //! ist, was als gelesen gilt, und die Einblendung bei neuer Post.
 //!
 //! `P` öffnet und schließt, Pfeil hoch und runter wählen, Eingabe meldet den gewählten
-//! Mangel, alles nur zu Fuß. Das Spiel läuft dabei weiter, gehen und umsehen gehen auch.
+//! Mangel oder zahlt bei einer Nachricht zur offenen Miete den Rückstand, alles nur zu Fuß.
+//! Das Spiel läuft dabei weiter, gehen und umsehen gehen auch.
 //! Die Nachrichten und Mängel gehören der Simulation; beide Änderungen, melden und als
 //! gelesen markieren, gehen als Wunsch an den Takt ([`Clockwork::acts`]).
 //!
@@ -27,7 +28,7 @@ use city_content::Registry;
 use city_core::{Intent, ObjectId};
 use city_sim::SimWorld;
 use city_sim::craft::CraftJobs;
-use city_sim::player::{Message, MessageKind};
+use city_sim::player::Message;
 
 use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
@@ -100,7 +101,8 @@ impl Post {
         let messages = sim.player_messages().rev();
         // Dafür hat die Simulation noch keine eigene Abfrage.
         let jobs = &sim.world().resource::<CraftJobs>().by_object;
-        let defects = sim.player().map(|_| sim.player_defects());
+        let housed = sim.player().is_some() && !sim.player_homeless();
+        let defects = housed.then(|| sim.player_defects());
         let broken = defects.iter().flatten().map(|d| d.object);
         Mail {
             now: sim.now(),
@@ -185,9 +187,9 @@ fn next_message(sim: &SimWorld) -> u64 {
     sim.player_messages().next_back().map_or(0, |m| m.id + 1)
 }
 
-/// Gehört die Nachricht in eine Einblendung? Die Räumung meldet schon `act`.
+/// Gehört die Nachricht in eine Einblendung?
 fn announced(message: &Message, post: &Post) -> bool {
-    post.unread(message) && !matches!(message.kind, MessageKind::Eviction { .. })
+    post.unread(message)
 }
 
 pub struct PostPlugin;
@@ -251,6 +253,10 @@ pub fn keys(
         // In der Pause verwirft der Takt den Wunsch, und `settle` sagt es.
         clock.acts.push(Intent::ReportDefect { object });
         post.reporting.push(object);
+    } else if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+        && let Some(amount) = mail.payable()
+    {
+        clock.acts.push(Intent::PayArrears { amount });
     }
 }
 

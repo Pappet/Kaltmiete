@@ -402,7 +402,7 @@ fn kuendigen_nur_mit_wahl() {
 /// Am Brett ist nie etwas vorgewählt, auch nicht bei einer einzigen Zeile.
 #[test]
 fn am_brett_nur_mit_wahl() {
-    let [crates, repair, back] = gig_text::AT_BOARD;
+    let [crates, repair, back, rent] = gig_text::AT_BOARD;
     let mut o = Offer::default();
     let board = Some(ObjectId(1));
     for rows in [
@@ -410,6 +410,7 @@ fn am_brett_nur_mit_wahl() {
         vec![row(crates, false), row(repair, false)],
         vec![row(crates, true)],
         vec![row(back, true)],
+        vec![row(rent, true)],
     ] {
         o.set(None, Vec::new(), false);
         for _ in 0..2 {
@@ -1051,7 +1052,7 @@ fn laden_zu_mit_stelle() {
     assert_eq!(rows, want);
 }
 
-/// Der Spieler verschwindet mitten in einer Interaktion (Räumung): Die Meldung kommt
+/// Der Spieler verschwindet mitten in einer Interaktion: Die Meldung kommt
 /// einmal, nichts bleibt stehen, er geht und wechselt die Ansicht weiter, wählt aber
 /// nichts mehr. Auch eine unbeantwortete Wahl hält ihn nicht fest.
 #[test]

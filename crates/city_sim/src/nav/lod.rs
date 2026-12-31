@@ -360,6 +360,14 @@ fn demote(world: &mut World, entity: Entity) {
     world.resource_mut::<LodStats>().demotions += 1;
 }
 
+/// Der Agent ist plötzlich woanders (Räumung des Spielers, Notiz 0070): Sein Körper
+/// verschwindet, der nächste Tick hebt ihn am neuen Ort wieder.
+pub(crate) fn forget_body(world: &mut World, entity: Entity) {
+    if world.get::<Body>(entity).is_some() {
+        demote(world, entity);
+    }
+}
+
 fn set_level(world: &mut World, entity: Entity, level: LodLevel) {
     if let Some(mut lod) = world.get_mut::<SimLod>(entity) {
         lod.level = level;

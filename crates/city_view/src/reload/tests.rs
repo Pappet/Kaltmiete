@@ -206,7 +206,9 @@ fn saved(dir: &Path, name: &str, act: impl FnOnce(&mut SimWorld)) -> std::path::
     };
     let checksum = city_content::content_checksum(crate::content_dir(&args)).unwrap();
     let (header, game) = SavedGame::capture(&mut sim, setup, checksum);
-    let path = dir.join(format!("{name}.kalt"));
+    // Mehrere Lagen teilen sich eine Vorlage.
+    let path = dir.join(format!("{name}-{}.kalt", sim.now().ticks()));
+    assert!(!path.exists(), "{path:?}");
     write_atomic(&path, |out| game.write(&header, out)).unwrap();
     path
 }
@@ -332,6 +334,14 @@ fn situations(dir: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
                 sim.run_until(sim.now() + 2, true);
             }),
         ),
+        // Ohne Wohnung, in der Notunterkunft (Notiz 0070).
+        (
+            "Geräumt",
+            saved(dir, "tag_vor_der_raeumung", |sim| {
+                sim.run_until(sim.now() + SimTime::TICKS_PER_DAY, true);
+                assert!(sim.player().is_some() && sim.player_homeless());
+            }),
+        ),
         // Viel Post, darunter eine Kündigung.
         ("Post", saved(dir, "tag_vor_der_raeumung", |_| {})),
     ]
@@ -431,6 +441,19 @@ fn ansicht_zeigt_den_stand() {
             "Ware" => {
                 let carried = sim(&app).player_carried();
                 assert!(carried.iter().any(|c| c.unpaid), "er steht noch im Laden");
+            }
+            "Geräumt" => {
+                assert!(sim(&app).player_homeless());
+                let room = crate::gig_crates::place(sim(&app)).unwrap();
+                let content = world.resource::<Content>();
+                let foot = world.resource::<Player>().walk.foot.to_array();
+                let foot = foot.map(|m| city_graybox::coords::meters_to_mm(f64::from(m)));
+                assert_eq!(content.layout.place_at_mm(foot), Some(room));
+                let key = content.plan().unwrap().1.place_key(room);
+                assert!(
+                    !key.unwrap().starts_with("a_flat_2"),
+                    "nicht in der alten Wohnung"
+                );
             }
             "Kiste" => {
                 assert!(sim(&app).player_carries_crate());
