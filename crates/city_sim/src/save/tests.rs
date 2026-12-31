@@ -308,6 +308,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Mailbox,
         crate::player::Lapse,
         crate::player::GigBoard,
+        crate::player::Lodging,
         crate::player::HandLamps,
         crate::player::OpenDoors
     );
@@ -672,7 +673,7 @@ fn order_repair(sim: &mut SimWorld) -> (AgentId, ObjectId) {
         let world = sim.world();
         world.resource::<Households>().0[&world.get::<HouseholdMember>(entity).unwrap().0].home
     };
-    assert!(sim.park_agent_for_test(owner, home, until));
+    assert!(sim.park_agent_for_test(owner, home.unwrap(), until));
     let world = sim.world_mut();
     let access = crate::ai::agent_access(world, entity);
     let choice = crate::execution::TaskChoice {
@@ -1595,7 +1596,7 @@ fn item_users_are_released() {
         let household = homes.values().find(|h| h.unit == "b_flat_5").unwrap();
         (household.members[0], household.home)
     };
-    assert!(sim.park_agent_for_test(id, home, now + SimTime::TICKS_PER_HOUR));
+    assert!(sim.park_agent_for_test(id, home.unwrap(), now + SimTime::TICKS_PER_HOUR));
     let world = sim.world_mut();
     let entity = world.resource::<AgentIndex>().0[&id];
     let access = crate::ai::agent_access(world, entity);
@@ -2142,7 +2143,7 @@ fn changed_container_releases_who_is_on_the_way() {
         (household.members[0], household.home)
     };
     let now = sim.now();
-    assert!(sim.park_agent_for_test(id, home, now + SimTime::TICKS_PER_HOUR));
+    assert!(sim.park_agent_for_test(id, home.unwrap(), now + SimTime::TICKS_PER_HOUR));
     let world = sim.world_mut();
     let entity = world.resource::<AgentIndex>().0[&id];
     let create = ItemChange::Create {

@@ -353,6 +353,12 @@ Balance(
         // Ab so vielen Spielminuten Schlaf (1 bis 1440) gibt es beim Aufwachen einen
         // Tagesrückblick (Notiz 0062). Vorläufig, Frage an Peter.
         recap_sleep_minutes: 240,  // 4 h
+        // Einmalige Gebühr (0 bis 1.000 €) für die Sachen, die nach einer Räumung im
+        // Gemeindezentrum lagern (Notiz 0070). Vorläufig, Frage an Peter.
+        storage_fee: 1_000,  // 10,00 €
+        // Bekommt sein Haushalt den Grundbedarf der Sozialleistung, auch ohne Wohnung?
+        // Szenarien schalten ihn mit `no_benefit` ab.
+        social_benefit: true,
     ),
     // Abschnitt Gelegenheitsjobs (Issue #170, Notiz 0064). Wirkt nur mit Spieler. Alle Werte
     // vorläufig, Fragen an Peter.

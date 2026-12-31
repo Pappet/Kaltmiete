@@ -449,8 +449,8 @@ fn defekt() {
 }
 
 /// Eine Woche nach der anderen mit unbezahlter Miete: Mahnung, zweite Mahnung, Kündigung
-/// und Räumung halten in dem Tick, in dem sie kommen, Geldnachrichten nie. Danach gibt es
-/// ihn nicht mehr, und es beginnt keiner.
+/// und Räumung halten in dem Tick, in dem sie kommen, Geldnachrichten nie. Danach lebt
+/// er ohne Wohnung weiter, und der nächste läuft wieder (Issue #171).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn post_haelt() {
@@ -500,7 +500,7 @@ fn post_haelt() {
                 }
             }
         }
-        assert_eq!((sim.player(), sim.lapse()), (None, None));
+        assert!(sim.player_homeless() && sim.lapse().is_some());
         (halts, quiet, sim.state_hash())
     };
     let fast = run(true);
@@ -597,6 +597,7 @@ fn nacht_nachgespielt() {
         load_agents: 0,
         nav: "off".into(),
         start_tick: 0,
+        save: None,
     };
     let mut sim = world(&content, &scenario, NavMode::Off);
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();

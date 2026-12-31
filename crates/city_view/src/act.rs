@@ -335,10 +335,24 @@ pub fn answers(
                 | PlayerEventKind::ShiftSick
                 | PlayerEventKind::GigExpired { .. }
                 | PlayerEventKind::GigCrateBack
+                | PlayerEventKind::Evicted { .. }
+                | PlayerEventKind::ArrearsPaid { .. }
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
         now.unanswered = false;
+    }
+    // Geräumt: Die Simulation hat ihn versetzt, der Läufer steht noch in der alten Wohnung.
+    let moved = events.iter().rev().find_map(|e| match e.kind {
+        PlayerEventKind::Evicted { to } => Some(to),
+        _ => None,
+    });
+    if let Some(foot) = moved
+        .zip(sim.0.player())
+        .and_then(|(to, id)| content.layout.standpoint(id, to))
+    {
+        let (yaw, pitch) = (player.yaw, player.pitch);
+        player.place(Vec3::new(foot.x, foot.y, foot.z), yaw, pitch);
     }
     if now.holds() && !before.holds() {
         // In der Schlange im Gehen drangekommen.

@@ -78,11 +78,18 @@ fn jede_art_im_klartext() {
     let reminder = MessageKind::Reminder {
         contract: CONTRACT,
         arrears: Money(12_425),
+        next: Some(SimTime::at(14, 8, 0)),
+    };
+    let old = MessageKind::Reminder {
+        contract: CONTRACT,
+        arrears: Money(12_425),
+        next: None,
     };
     let second = MessageKind::SecondReminder {
         contract: CONTRACT,
         arrears: Money(25_350),
         fee: Money(500),
+        next: Some(SimTime::at(14, 8, 0)),
     };
     let eviction = MessageKind::Eviction {
         contract: CONTRACT,
@@ -204,6 +211,14 @@ fn jede_art_im_klartext() {
         (
             reminder,
             "Mahnung",
+            "Du bist mit 124,25 € im Rückstand.\nZweite Mahnung: Mo 08:00.\n\
+             Die ersten 150,00 € bleiben dir zum Leben.",
+            Tone::Notice,
+        ),
+        // Aus einem Spielstand von früher.
+        (
+            old,
+            "Mahnung",
             "Du bist mit 124,25 € im Rückstand.\n\
              Die ersten 150,00 € bleiben dir zum Leben.",
             Tone::Notice,
@@ -211,13 +226,14 @@ fn jede_art_im_klartext() {
         (
             second,
             "Zweite Mahnung",
-            "Rückstand 253,50 €.\nDarin 5,00 € Säumnisgebühr.",
+            "Rückstand 253,50 €.\nDarin 5,00 € Säumnisgebühr.\nKündigung: Mo 08:00.",
             Tone::Notice,
         ),
         (
             evict(SimTime::at(14, 8, 0)),
             "Kündigung",
-            "Rückstand 248,50 €.\nDu musst bis Mo 08:00 ausziehen, in 7 Tagen.",
+            "Rückstand 248,50 €.\nAuszug Mo 08:00, in 7 Tagen.\n\
+             Zahlst du vorher alles, bleibst du.",
             Tone::Alarm,
         ),
         (
@@ -229,8 +245,34 @@ fn jede_art_im_klartext() {
         (
             eviction,
             "Du hast die Wohnung verloren",
-            "Rückstand 248,50 €.\nKaution zurück: 0,00 €.",
+            "Rückstand 248,50 €.\nKaution zurück: 0,00 €.\n\
+             Schlafen kannst du in der Notunterkunft.",
             Tone::Alarm,
+        ),
+        (
+            MessageKind::Stored {
+                count: 7,
+                fee: Money(1_000),
+            },
+            "Deine Sachen lagern",
+            "7 Stück aus deiner Wohnung lagern im\nGemeindezentrum. Abholen kostet 10,00 €.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::MovedIn {
+                contract: CONTRACT,
+                deposit: Money(21_300),
+                rent: Money(12_425),
+            },
+            "Du hast eine Wohnung",
+            "Kaution 213,00 € und erste Woche 124,25 €\nsind gezahlt.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Reinstated { contract: CONTRACT },
+            "Kündigung vom Tisch",
+            "Alles ist bezahlt, du behältst die Wohnung.",
+            Tone::Bright,
         ),
         (
             repaired(1, "radiator"),
@@ -425,12 +467,24 @@ fn nachrichten_passen_in_ihren_platz() {
         MessageKind::Reminder {
             contract: CONTRACT,
             arrears: MUCH,
+            next: Some(SimTime::at(14, 8, 0)),
         },
         MessageKind::SecondReminder {
             contract: CONTRACT,
             arrears: MUCH,
             fee: MUCH,
+            next: Some(SimTime::at(14, 8, 0)),
         },
+        MessageKind::Stored {
+            count: 9_999,
+            fee: MUCH,
+        },
+        MessageKind::MovedIn {
+            contract: CONTRACT,
+            deposit: MUCH,
+            rent: MUCH,
+        },
+        MessageKind::Reinstated { contract: CONTRACT },
         MessageKind::Eviction {
             contract: CONTRACT,
             arrears: MUCH,

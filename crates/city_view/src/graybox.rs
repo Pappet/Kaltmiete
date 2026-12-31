@@ -522,10 +522,13 @@ pub fn spawn(
             );
             let faces = faces.iter().map(|(k, f)| (k.clone(), light.faces_mesh(f)));
             // Das Gelände liegt ganz draußen.
-            let ground = ground_boxes(gb).into_iter().map(|b| (b, None));
+            // Von unten sieht es niemand, und die Fläche kostete im Atlas ein Zehntel.
+            let sides = city_graybox::Facing::ALL
+                .map(|f| (f != city_graybox::Facing::Down).then_some((None, f)));
+            let ground = ground_boxes(gb).into_iter().map(|b| (b, sides));
             let ground = (
                 (None, 0, Look::Ground, Piece::Whole),
-                light.cuboids_mesh(ground),
+                light.sided_mesh(ground),
             );
             faces.chain([ground]).collect()
         }

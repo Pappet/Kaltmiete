@@ -69,7 +69,7 @@ fn table() -> Vec<Entry> {
             goods::Items, goods::ItemClaims, business::Businesses,
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
             satisfaction::Satisfaction, player::mailbox::Mailbox,
-            player::lapse::Lapse, player::gig::GigBoard,
+            player::lapse::Lapse, player::gig::GigBoard, player::lodging::Lodging,
             player::lamp::HandLamps, player::door::OpenDoors,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
@@ -96,7 +96,7 @@ fn table() -> Vec<Entry> {
             satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
             status::StatusCatalog, player::mailbox::MailboxRules,
             player::lapse::LapseRules, player::recap::RecapRules,
-            player::gig::GigRules,
+            player::gig::GigRules, player::lodging::LodgingRules,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,

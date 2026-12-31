@@ -298,7 +298,7 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
         .0
         .values()
         .filter(|hh| !hh.members.is_empty())
-        .filter_map(|hh| index.unit_of(hh.home))
+        .filter_map(|hh| index.unit_of(hh.home?))
         .collect();
     let places: Vec<(PlaceId, UnitNr)> = index.by_place.iter().map(|(&p, &n)| (p, n)).collect();
     let mut q = world.query_filtered::<Entity, With<crate::day_plan::Role>>();
@@ -911,7 +911,7 @@ pub(crate) fn report_on_pick(world: &mut World, agent: AgentId, entity: Entity, 
 pub(crate) fn home_unit(world: &World, entity: Entity) -> Option<(HouseholdId, UnitNr)> {
     let household = world.get::<crate::population::HouseholdMember>(entity)?.0;
     let households = &world.resource::<crate::population::Households>().0;
-    let home = households.get(&household)?.home;
+    let home = households.get(&household)?.home?;
     Some((household, world.resource::<UnitIndex>().unit_of(home)?))
 }
 

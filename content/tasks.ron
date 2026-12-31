@@ -314,6 +314,19 @@ TasksFile(
             ],
             max_duration: Minutes(120),
         ),
+        // Ohne Wohnung (Issue #171, Notiz 0070): essfertige Portionen an der Tafel holen. Keine
+        // Haushaltsaufgabe, denn einen Haushalt zu versorgen gibt es nicht. Kandidat nur ohne
+        // Wohnung und wenn das Essen nicht bis zur nächsten Ausgabe reicht.
+        Task(
+            id: "food_bank.fetch_meals",
+            name: "Essen an der Tafel holen",
+            bind_at_start: { "bank": BestPlaceOfType("food_bank") },
+            conditions: [ AdmissionOpenOnArrival("$bank") ],
+            advertises: { "household": 45 },
+            allowed_in: ["shop"],
+            steps: [ Interact(id: "foodbank.take_meals", at: "$bank") ],
+            max_duration: Hours(1),
+        ),
         // Eigene Vorratsware aus der Tasche nach Hause bringen (Issue #52):
         // fängt Abbrüche nach dem Bezahlen auf. Kandidat nur, wenn der Agent
         // eigene Ware mit Tag `pantry` trägt (Vorprüfung vor der Schätzung).
@@ -489,6 +502,17 @@ TasksFile(
             advertises: { "household": 45 },
             allowed_in: [],
             steps: [ Interact(id: "gig.take_repair", at: "$board") ],
+            max_duration: Hours(1),
+        ),
+        // Nach einer Räumung mietet der Spieler im Autopilot, sobald das Geld für Kaution und
+        // erste Woche reicht (Issue #171, Notiz 0070; `player::lodging`).
+        Task(
+            id: "home.move_in",
+            name: "Wohnung mieten",
+            bind_at_start: { "board": LeastRecentlyVisitedPlace("gig_board") },
+            advertises: { "household": 60 },
+            allowed_in: [],
+            steps: [ Interact(id: "home.rent", at: "$board") ],
             max_duration: Hours(1),
         ),
         // Eine Kiste. Bricht er ab, steht sie wieder auf der Palette.
