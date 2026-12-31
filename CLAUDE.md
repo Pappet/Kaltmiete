@@ -32,7 +32,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Zufall nur über `city_sim::determinism::agent_rng` (pro Agent/Objekt aus Seed + ID).
 - Keine `HashMap`-Iteration in entscheidungsrelevanter Logik: `BTreeMap` oder nach ID sortieren.
 - Query-Ergebnisse, deren Verarbeitung reihenfolgeabhängig ist, nach stabiler ID sortieren
-  (zweiphasig: parallel lesen, sequentiell nach ID zusammenführen).
+  (zweiphasig: erst nur lesen, dann nach ID zusammenführen).
+- Die Simulation rechnet auf einem Thread (Notiz 0073): kein `par_iter`, kein eigener Executor.
 - Periodische Systeme richten sich an absoluten Ticks aus (`SimTime::is_aligned`).
 - Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht in Hash oder Speicherstand.
 
