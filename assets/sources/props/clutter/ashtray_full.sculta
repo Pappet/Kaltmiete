@@ -1,0 +1,84 @@
+# Voller Aschenbecher (props/clutter/ashtray_full.glb)
+# Kaltmiete Basic Asset – Schwerer Berliner Eckkneipen-Aschenbecher aus dunklem
+# Rauchbernstein-Pressglas/Keramik mit Aschehaufen und 5 Zigarettenstummeln
+# (ca. 0,13×0,13×0,035 m), Boden bei z = 0.
+# Ausrichtung: symmetrisch um x = 0, y = 0; -Y ist Vorderseite (+Z in glTF).
+
+# --- Aschenbecher-Korpus (Revolve mit Standring, dickem Rand und tiefer Mulde) ---
+_tray_body = revolve([
+    (0.044, 0.002),
+    (0.048, 0.000),
+    (0.056, 0.000),
+    (0.060, 0.006),
+    (0.064, 0.024),
+    (0.065, 0.033),
+    (0.063, 0.035),
+    (0.049, 0.035),
+    (0.047, 0.033),
+    (0.044, 0.018),
+    (0.036, 0.011),
+    (0.000, 0.011),
+], segs=24)
+
+# 4 gebogene Zigarettenablage-Kerben im oberen Rand (jeweils bei 0°, 90°, 180°, 270°)
+_notch_cutter = cyl(0.0055, 0.032, segs=10, z0=-0.016)
+  | rot(0, 90, 0)
+  | move(0.056, 0, 0.0355)
+
+_notches = [_notch_cutter | rot(0, 0, i * 90) for i in range(4)]
+
+ashtray = _tray_body
+  | cut(_notches)
+  | smooth(40)
+  | mat("ashtray_smoked_amber", color=(0.34, 0.19, 0.08), roughness=0.14, metallic=0.05)
+
+# --- Leicht unebener dunkelgrauer Aschehaufen in der Mulde ---
+_ash_base = cyl(0.043, 0.006, segs=16, z0=0.010)
+_ash_c = icosphere(0.026, subdiv=1) | scale(1.10, 1.05, 0.22) | move(0.000, 0.000, 0.0155)
+_ash_l1 = icosphere(0.020, subdiv=1) | scale(1.15, 0.90, 0.25) | move(-0.014, 0.010, 0.0152)
+_ash_l2 = icosphere(0.018, subdiv=1) | scale(1.00, 1.15, 0.24) | move(0.015, -0.008, 0.0150)
+_ash_l3 = icosphere(0.017, subdiv=1) | scale(1.15, 0.88, 0.22) | move(-0.008, -0.016, 0.0148)
+_ash_l4 = icosphere(0.016, subdiv=1) | scale(0.95, 1.08, 0.22) | move(0.012, 0.016, 0.0148)
+
+ash_mound = union([_ash_base, _ash_c, _ash_l1, _ash_l2, _ash_l3, _ash_l4])
+  | smooth(40)
+  | mat("cigarette_ash", color=(0.32, 0.31, 0.30), roughness=0.96)
+
+# --- Hilfsfunktionen für Zigarettenstummel (entlang +X um Ursprung, dann rot + move) ---
+def _butt_filter(len_f, len_p, pitch, yaw, px, py, pz) = cyl(0.0040, len_f, segs=8, z0=0) | rot(0, 90, 0) | move(len_p * 0.5 - 0.001, 0, 0) | rot(0, pitch, yaw) | move(px, py, pz)
+def _butt_paper(len_p, pitch, yaw, px, py, pz) = cyl(0.0039, len_p, segs=8, z0=-len_p * 0.5) | rot(0, 90, 0) | rot(0, pitch, yaw) | move(px, py, pz)
+def _butt_char(len_c, len_p, pitch, yaw, px, py, pz) = cyl(0.0037, len_c, segs=8, z0=0) | rot(0, -90, 0) | move(-len_p * 0.5 + 0.001, 0, 0) | rot(0, pitch, yaw) | move(px, py, pz)
+
+# 5 Stummel: 1 in der +X-Randkerbe, 4 locker verteilt im Aschehaufen
+# Parameter: (len_f, len_p, len_c, pitch, yaw, px, py, pz)
+_b1_f = _butt_filter(0.018, 0.014, 0, 0, 0.055, 0.000, 0.0340)
+_b1_p = _butt_paper(0.014, 0, 0, 0.055, 0.000, 0.0340)
+_b1_c = _butt_char(0.005, 0.014, 0, 0, 0.055, 0.000, 0.0340)
+
+_b2_f = _butt_filter(0.016, 0.012, -10, 22, -0.016, -0.020, 0.0190)
+_b2_p = _butt_paper(0.012, -10, 22, -0.016, -0.020, 0.0190)
+_b2_c = _butt_char(0.005, 0.012, -10, 22, -0.016, -0.020, 0.0190)
+
+_b3_f = _butt_filter(0.017, 0.015, -8, -158, 0.014, 0.020, 0.0192)
+_b3_p = _butt_paper(0.015, -8, -158, 0.014, 0.020, 0.0192)
+_b3_c = _butt_char(0.006, 0.015, -8, -158, 0.014, 0.020, 0.0192)
+
+_b4_f = _butt_filter(0.016, 0.013, -14, -68, -0.022, 0.012, 0.0198)
+_b4_p = _butt_paper(0.013, -14, -68, -0.022, 0.012, 0.0198)
+_b4_c = _butt_char(0.005, 0.013, -14, -68, -0.022, 0.012, 0.0198)
+
+_b5_f = _butt_filter(0.015, 0.010, -12, 108, 0.021, -0.006, 0.0190)
+_b5_p = _butt_paper(0.010, -12, 108, 0.021, -0.006, 0.0190)
+_b5_c = _butt_char(0.004, 0.010, -12, 108, 0.021, -0.006, 0.0190)
+
+butt_filters = union([_b1_f, _b2_f, _b3_f, _b4_f, _b5_f])
+  | smooth(35)
+  | mat("cig_filter_ochre", color=(0.74, 0.50, 0.26), roughness=0.88)
+
+butt_papers = union([_b1_p, _b2_p, _b3_p, _b4_p, _b5_p])
+  | smooth(35)
+  | mat("cig_paper_offwhite", color=(0.86, 0.82, 0.74), roughness=0.90)
+
+butt_chars = union([_b1_c, _b2_c, _b3_c, _b4_c, _b5_c])
+  | smooth(35)
+  | mat("cig_char_dark", color=(0.13, 0.12, 0.11), roughness=0.96)

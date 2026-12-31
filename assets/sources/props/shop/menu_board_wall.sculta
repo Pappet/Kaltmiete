@@ -1,0 +1,154 @@
+# Wand-Speisekarte / Preistafel für Berliner Café (props/shop/menu_board_wall.glb)
+# Kaltmiete Basic Asset – Abgenutzte Stecktafel / Kreide-Preistafel im dunklen Walnussrahmen
+# mit Messing-Eckbeschlägen, Kreideablage und zwei Kreidestummeln (110×5×75 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Schauseite (+Z in glTF), +Y ist flache Wandrückseite (-Z in glTF).
+
+w = 1.10
+d = 0.05
+h = 0.75
+
+# Tiefenebenen (y ∈ [-0.025, +0.025], Wandrückseite exakt bei +0.025)
+y_back = d / 2
+y_frame_f = -0.008
+frame_d = y_back - y_frame_f
+frame_yc = (y_back + y_frame_f) / 2
+
+y_lip_f = -0.003
+lip_d = y_back - y_lip_f
+lip_yc = (y_back + y_lip_f) / 2
+
+y_board_f = 0.006
+board_d = y_back - y_board_f
+board_yc = (y_back + y_board_f) / 2
+
+fw = 0.048
+mw = 0.012
+
+# Äußerer dunkler Walnussrahmen (4 überlappende Leisten + innere Stufenleiste + Kreideablage)
+_fr_l = box(fw, frame_d, h, at=(-w/2 + fw/2, frame_yc, h/2))
+  | bevel(vertical, 0.003, segs=1)
+_fr_r = box(fw, frame_d, h, at=( w/2 - fw/2, frame_yc, h/2))
+  | bevel(vertical, 0.003, segs=1)
+_fr_t = box(w - 0.004, frame_d, fw, at=(0, frame_yc, h - fw/2))
+  | bevel(horizontal, 0.003, segs=1)
+_fr_b = box(w - 0.004, frame_d, fw, at=(0, frame_yc, fw/2))
+  | bevel(horizontal, 0.003, segs=1)
+
+# Innere abgesetzte Zierleiste für klassischen Altcafé-Rahmenlook
+_in_l = box(mw + 0.008, lip_d, h - 2 * fw + 0.016, at=(-w/2 + fw + mw/2 - 0.004, lip_yc, h/2))
+_in_r = box(mw + 0.008, lip_d, h - 2 * fw + 0.016, at=( w/2 - fw - mw/2 + 0.004, lip_yc, h/2))
+_in_t = box(w - 2 * fw + 0.016, lip_d, mw + 0.008, at=(0, lip_yc, h - fw - mw/2 + 0.004))
+_in_b = box(w - 2 * fw + 0.016, lip_d, mw + 0.008, at=(0, lip_yc, fw + mw/2 - 0.004))
+
+# Schmale Kreideablage unten (bündig bei z = 0, Vorderkante exakt bei -0.025)
+_ledge_base = box(w - 0.06, 0.020, 0.024, at=(0, -0.015, 0.012))
+  | bevel(vertical, 0.002, segs=1)
+_ledge_lip = box(w - 0.06, 0.004, 0.0285, at=(0, -0.023, 0.01425))
+  | bevel(top_rim, 0.001, segs=1)
+
+wood_frame = union([
+    _fr_l, _fr_r, _fr_t, _fr_b,
+    _in_l, _in_r, _in_t, _in_b,
+    _ledge_base, _ledge_lip,
+]) | mat("walnut_worn", color=(0.28, 0.19, 0.12), roughness=0.68)
+
+# Zurückgesetzte matte Filz-/Schiefertafel (staubiges Anthrazit-Schwarz)
+board_backing = box(w - 2 * fw + 0.012, board_d, h - 2 * fw + 0.012, at=(0, board_yc, h/2))
+  | mat("felt_chalk_dark", color=(0.13, 0.14, 0.145), roughness=0.90)
+
+# Angelaufene Messing-Eckbeschläge auf der Rahmenvorderseite + Nieten
+def _corner_bracket(sx, sz) = union([
+    box(0.050, 0.004, 0.016, at=(sx * (w/2 - 0.027), y_frame_f - 0.0005, sz * (h/2 - 0.010))),
+    box(0.016, 0.004, 0.050, at=(sx * (w/2 - 0.010), y_frame_f - 0.0005, sz * (h/2 - 0.027))),
+    cyl(0.0025, 0.005, segs=8, axis=y, at=(sx * (w/2 - 0.042), y_frame_f - 0.0012, sz * (h/2 - 0.010))),
+    cyl(0.0025, 0.005, segs=8, axis=y, at=(sx * (w/2 - 0.010), y_frame_f - 0.0012, sz * (h/2 - 0.042))),
+]) | move(0, 0, h/2)
+
+corner_brackets = union([
+    _corner_bracket(-1,  1),
+    _corner_bracket( 1,  1),
+    _corner_bracket(-1, -1),
+    _corner_bracket( 1, -1),
+]) | mat("brass_tarnished", color=(0.64, 0.50, 0.25), metallic=0.80, roughness=0.40)
+
+# Abstrakte Header- & Preiszeilen (cremeweiß & vergilbtes Kreidegelb, ohne echte Texturen)
+ty = y_board_f - 0.001
+td = 0.003
+
+def _bar(bx, bz, bw, bh) = box(bw, td, bh, at=(bx, ty, bz))
+
+# Links-/rechtsbündige Helfer für saubere, zu x = 0 symmetrische Spalten
+def _item_l(bz, bw) = _bar(-0.440 + bw/2, bz, bw, 0.014)
+def _item_r(bz, bw) = _bar( 0.040 + bw/2, bz, bw, 0.014)
+def _price_l(bz, bw) = _bar(-0.040 - bw/2, bz, bw, 0.013)
+def _price_r(bz, bw) = _bar( 0.440 - bw/2, bz, bw, 0.013)
+
+# Hauptüberschrift, Zierstriche und Menü-Namen (cremeweiß)
+_header_main = _bar(0.0, 0.628, 0.38, 0.028)
+_header_sub_l = _bar(-0.245, 0.628, 0.045, 0.007)
+_header_sub_r = _bar( 0.245, 0.628, 0.045, 0.007)
+
+# Spalte links (Kaffee & Kuchen / Heißgetränke)
+_left_items = [
+    _item_l(0.510, 0.22),
+    _item_l(0.448, 0.26),
+    _item_l(0.386, 0.19),
+    _item_l(0.324, 0.27),
+    _item_l(0.262, 0.23),
+    _item_l(0.200, 0.20),
+    _item_l(0.138, 0.25),
+]
+
+# Spalte rechts (Kaltgetränke & Kleinigkeiten)
+_right_items = [
+    _item_r(0.510, 0.21),
+    _item_r(0.448, 0.25),
+    _item_r(0.386, 0.18),
+    _item_r(0.324, 0.24),
+    _item_r(0.262, 0.20),
+    _item_r(0.200, 0.26),
+    _item_r(0.138, 0.22),
+]
+
+menu_text_cream = union([_header_main, _header_sub_l, _header_sub_r] + _left_items + _right_items)
+  | mat("chalk_cream", color=(0.88, 0.85, 0.76), roughness=0.90)
+
+# Vergilbte Trennlinien, Spaltentrenner, Kategoriebalken & rechtsbündige Preisstriche
+_divider_top = _bar(0.0, 0.578, 0.88, 0.008)
+_divider_mid = _bar(0.0, 0.340, 0.006, 0.450)
+_cat_left = _bar(-0.440 + 0.08, 0.548, 0.16, 0.010)
+_cat_right = _bar( 0.040 + 0.08, 0.548, 0.16, 0.010)
+
+_left_prices = [
+    _price_l(0.510, 0.068),
+    _price_l(0.448, 0.062),
+    _price_l(0.386, 0.072),
+    _price_l(0.324, 0.064),
+    _price_l(0.262, 0.068),
+    _price_l(0.200, 0.060),
+    _price_l(0.138, 0.070),
+]
+
+_right_prices = [
+    _price_r(0.510, 0.068),
+    _price_r(0.448, 0.060),
+    _price_r(0.386, 0.072),
+    _price_r(0.324, 0.064),
+    _price_r(0.262, 0.070),
+    _price_r(0.200, 0.062),
+    _price_r(0.138, 0.068),
+]
+
+menu_accents_yellow = union([_divider_top, _divider_mid, _cat_left, _cat_right] + _left_prices + _right_prices)
+  | mat("chalk_yellowed", color=(0.86, 0.75, 0.44), roughness=0.88)
+
+# Zwei kurze Kreidestummel auf der unteren Ablage (rot vor move!)
+chalk_piece_white = cyl(0.005, 0.058, segs=8, axis=x)
+  | rot(0, 0, 4)
+  | move(-0.22, -0.015, 0.029)
+  | mat("chalk_stick_white", color=(0.93, 0.91, 0.86), roughness=0.92)
+
+chalk_piece_ochre = cyl(0.0048, 0.038, segs=8, axis=x)
+  | rot(0, 0, -7)
+  | move(0.16, -0.015, 0.0288)
+  | mat("chalk_stick_yellow", color=(0.89, 0.79, 0.46), roughness=0.92)
