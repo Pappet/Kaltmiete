@@ -207,8 +207,9 @@ fn wecker_auf_den_zahltag() {
     assert!(news.clone().count() >= 2 && news.all(|(id, _)| ids.contains(id)));
 }
 
-/// Einzug mitten im Lauf: Der erste Zeitraum beginnt dort mit dem Startguthaben. Der
-/// letzte endet mit der Räumung.
+/// Einzug mitten im Lauf: Der erste Zeitraum beginnt dort mit dem Startguthaben. Über die
+/// Räumung hinweg geht die Rechnung weiter auf (Notiz 0070): Er ist danach noch da, bekommt
+/// am selben Morgen seinen Grundbedarf und nimmt kein Geld mit fort.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn spaeter_einzug_zahltag_und_raeumung() {
@@ -217,15 +218,9 @@ fn spaeter_einzug_zahltag_und_raeumung() {
         let [_, expenses] = check(&run("zahltag"));
         assert!(expenses.contains_key(&RecapKind::Rent), "{expenses:?}");
         let evicted = run("tag_vor_der_raeumung");
-        let [_, expenses] = check(&evicted);
-        assert!(expenses.contains_key(&RecapKind::MovingAway));
-        let [.., last, after] = &evicted.closed[..] else {
-            panic!("kein letzter Rückblick");
-        };
-        assert_eq!(
-            (last.until, last.closing),
-            (SimTime::at(28, 8, 0), Money::ZERO)
-        );
-        assert_eq!(after.period.change(), Money::ZERO);
+        let [income, expenses] = check(&evicted);
+        assert!(income.contains_key(&RecapKind::SocialBenefit));
+        assert!(!expenses.contains_key(&RecapKind::MovingAway));
+        assert!(!expenses.contains_key(&RecapKind::Rent), "{expenses:?}");
     }
 }

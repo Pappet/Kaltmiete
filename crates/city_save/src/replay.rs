@@ -15,6 +15,7 @@
 //! {"tick":180970,"report":17}
 //! {"tick":180975,"lapse":{"until":230400}}
 //! {"tick":180980,"autopilot":true}
+//! {"tick":180993,"pay_arrears":37896}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -28,6 +29,7 @@
 //! - `lapse` beginnt den Zeitraffer: `until` nennt den Tick des Ziels, `{}` heißt ohne
 //!   Ziel. `{"off":true}` beendet ihn. Dass er von selbst endete, steht nicht im Protokoll.
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
+//! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
@@ -41,7 +43,7 @@
 
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, LapseGoal, ObjectId, SimTime, TimeScale};
+use city_core::{Intent, IntentValueError, LapseGoal, Money, ObjectId, SimTime, TimeScale};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
@@ -178,6 +180,10 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     door: Option<RawDoor>,
+    /// Höchstbetrag einer Zahlung auf den Mietrückstand, in Cent.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pay_arrears: Option<Money>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
@@ -304,6 +310,7 @@ impl RawLine {
             Intent::SetAutopilot(on) => raw.autopilot = Some(on),
             Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
             Intent::SetDoor { from, to, open } => raw.door = Some(RawDoor { from, to, open }),
+            Intent::PayArrears { amount } => raw.pay_arrears = Some(amount),
         }
         Ok(raw)
     }
@@ -366,10 +373,11 @@ impl RawLine {
         let autopilot = self.autopilot.map(Intent::SetAutopilot);
         let lamp = (self.lamp).map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let door = (self.door).map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
+        let pay = (self.pay_arrears).map(|amount| Intent::PayArrears { amount });
         let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door,
+            lamp, door, pay,
         ]
         .into_iter()
         .flatten()

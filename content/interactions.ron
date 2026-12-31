@@ -431,17 +431,32 @@ InteractionsFile(
         // Berechtigt ist ein Haushalt, dessen Kasse unter der Schwelle je
         // Mitglied liegt (`balance.ron`, `household`). Die Portionen entstehen
         // in der Tasche als eigene Ware des Haushalts; Menge aus dem Bedarf,
-        // höchstens 12 je Mitglied. Nur NPCs in Tasks (`household.food_bank`).
+        // höchstens 12 je Mitglied. Bewohner holen sie im Task `household.food_bank`, der
+        // Spieler auch von Hand; er bekommt bis zur nächsten Ausgabe (Notiz 0070).
         Interaction(
             id: "foodbank.take",
             name: "Lebensmittel an der Tafel holen",
             tags: ["foodbank.take"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
-            conditions: [ NotObjectFlag("broken"), FoodBankEligible ],
+            conditions: [ NotObjectFlag("broken"), FoodBankEligible, Housed(true) ],
             duration: Range(Minutes(3), Minutes(5)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ ReceiveGoods(good: "food_parcel", per_member: 12) ],
+            advertises: {},
+        ),
+        // Dasselbe ohne Wohnung (Issue #171, Notiz 0070): essfertige Portionen bis zur
+        // nächsten Ausgabe. Ohne Einkommensgrenze, damit er für die Kaution sparen kann.
+        Interaction(
+            id: "foodbank.take_meals",
+            name: "Essen an der Tafel holen",
+            tags: ["foodbank.take_meals"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken"), Housed(false) ],
+            duration: Range(Minutes(3), Minutes(5)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ ReceiveGoods(good: "ready_meal", per_member: 12) ],
             advertises: {},
         ),
         // Bezahlen an der Kasse (Issue #49): zwei Akteure wie
@@ -529,6 +544,33 @@ InteractionsFile(
             modes: [PlayerAuto],
             interruptible: Always,
             effects: [ Gig(GiveBack) ],
+            advertises: {},
+        ),
+        // Nach einer Räumung (Issue #171, Notiz 0070). `Lodging(…)` geht nur für den Spieler:
+        // die leere Wohnung per Aushang mieten, solange er keine hat, und seine Sachen aus
+        // der Kiste holen. Kaution und Miete stehen im Vertrag, die Gebühr in `balance.ron`.
+        Interaction(
+            id: "home.rent",
+            name: "Wohnung mieten",
+            tags: ["home"],
+            actors: [ Actor(slot: "use", animation: "counter_buy") ],
+            conditions: [ Housed(false) ],
+            duration: Fixed(Minutes(5)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ Lodging(Rent) ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "belongings.fetch",
+            name: "Eigene Sachen abholen",
+            tags: ["belongings"],
+            actors: [ Actor(slot: "use", animation: "pick_up") ],
+            conditions: [],
+            duration: Fixed(Minutes(2)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ Lodging(FetchBelongings) ],
             advertises: {},
         ),
         // Sechs Runden dauern mit den Wegen etwa eine Spielstunde.
@@ -702,6 +744,21 @@ InteractionsFile(
             modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Priority(40),
             effects: [ ConsumeTag("food") ],
+            advertises: {},
+        ),
+        // Eine essfertige Tafel-Portion auf dem Sofa essen (Issue #171, Notiz 0070): So kann
+        // man im Gemeindezentrum essen, das immer offen ist. Nur diese Portionen, sonst äße
+        // auch jeder Bewohner sein Brot auf dem Sofa.
+        Interaction(
+            id: "meal.eat",
+            name: "Tafel-Portion essen",
+            tags: ["eat", "food.eat"],
+            actors: [ Actor(slot: "sit", animation: "sit_relax") ],
+            conditions: [],
+            duration: Range(Minutes(5), Minutes(12)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Priority(40),
+            effects: [ ConsumeTag("ready_meal") ],
             advertises: {},
         ),
         // Gekaufte Ware vor Ort am Stehtisch essen (F7: nicht an der Theke).

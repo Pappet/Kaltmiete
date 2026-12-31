@@ -12,7 +12,7 @@ use city_sim::rent::ContractStats;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-/// Der Spieler an einem Spieltag, auch nach seiner Räumung.
+/// Der Spieler an einem Spieltag, auch ohne Wohnung.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PlayerMetrics {
     /// An diesem Tag gekommene Nachrichten je Art (`post_neu`). Was die Obergrenze
@@ -20,8 +20,10 @@ pub struct PlayerMetrics {
     pub messages: BTreeMap<&'static str, u64>,
     /// Ungelesene Nachrichten am Tagesende (`post_ungelesen`).
     pub unread: u64,
-    /// Kasse am Tagesende (`spieler_kasse`); `None` nach einer Räumung.
+    /// Kasse am Tagesende (`spieler_kasse`); `None`, wenn es ihn nicht mehr gibt.
     pub funds: Option<Money>,
+    /// Hat er am Tagesende keine Wohnung (`spieler_ohne_wohnung`, 0 oder 1)?
+    pub homeless: bool,
     /// Einnahmen und Ausgaben des Tages nach Art (`spieler_einnahmen`,
     /// `spieler_ausgaben`), wie im Tagesrückblick.
     pub income: BTreeMap<&'static str, Money>,
@@ -58,6 +60,8 @@ impl PlayerMetrics {
             let sums = sums.iter();
             rows.extend(sums.map(|(kind, sum)| (metric, *kind, sum.cents().to_string())));
         }
+        let homeless = u64::from(self.homeless);
+        rows.push(("spieler_ohne_wohnung", "", homeless.to_string()));
         rows.push(("spieler_schichten", "", self.shifts.to_string()));
         rows.push((
             "spieler_schicht_minuten",
@@ -153,7 +157,7 @@ impl<'a> PlayerLog<'a> {
         self.count_money(sim, found);
         self.count_shift(sim);
         self.count_food_bank(sim, found);
-        // Nach einer Räumung gibt es ihn nicht mehr; das meldet das Tagesende.
+        // Eine Räumung meldet das Tagesende.
         let Some(needs) = sim.player_needs() else {
             return;
         };
@@ -304,6 +308,7 @@ impl<'a> PlayerLog<'a> {
         let mut m = std::mem::take(&mut self.today);
         m.unread = sim.player_unread() as u64;
         m.funds = sim.player_funds();
+        m.homeless = sim.player_homeless();
         let from = self.next_message;
         for message in sim.player_messages().filter(|m| m.id >= from) {
             *m.messages.entry(key(&message.kind)).or_default() += 1;
@@ -380,6 +385,7 @@ fn kind_key(kind: RecapKind) -> &'static str {
         RecapKind::Repair => "reparatur",
         RecapKind::MovingAway => "wegzug",
         RecapKind::Other => "sonstiges",
+        RecapKind::StorageFee => "lagergebuehr",
     }
 }
 
@@ -400,6 +406,9 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Dismissal { .. } => "stelle_gekuendigt",
         MessageKind::GigCrates { .. } => "kistenjob",
         MessageKind::GigRepair { .. } => "reparaturjob",
+        MessageKind::Stored { .. } => "eingelagert",
+        MessageKind::MovedIn { .. } => "eingezogen",
+        MessageKind::Reinstated { .. } => "kuendigung_vom_tisch",
     }
 }
 

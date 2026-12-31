@@ -63,6 +63,20 @@ GoodsFile(
             purchase_price: 0,
             gains: {},
         ),
+        // Essfertige Tafel-Portion für Haushalte ohne Wohnung (Issue #171, Notiz 0070): Sie
+        // haben keinen Herd. Entsteht wie `food_parcel` an der Ausgabe. Ohne `size`, wie jede
+        // Portionsware: Sie trägt sich in der Tasche, denn einen Kühlschrank gibt es nicht.
+        // Drei am Tag müssen reichen: Hunger sinkt um rund 6 je Stunde, im Schlaf um 2.
+        // `food` macht sie auch am Stehtisch und nach dem Wiedereinzug zu Hause essbar.
+        // Vorläufig, Frage an Peter: Hunger 45, weniger als frisch gekocht (65).
+        Good(
+            id: "ready_meal",
+            name: "Essfertige Tafel-Portion",
+            tags: ["food", "ready_meal", "food_bank"],
+            price: 250,
+            purchase_price: 0,
+            gains: { "hunger": 45 },
+        ),
         // Kiosk-Sortiment (Issue #51, Notiz 0010): Ware ohne Verzehr. Die
         // Tags folgen dem Beispiel für die Selbstreparatur (5.3) im
         // Projektplan (`InventoryHasTag("toolbox")`, `ConsumeTag("part_valve")`).

@@ -1,6 +1,6 @@
 use super::*;
-use city_core::Vec3;
 use city_core::hash::splitmix64;
+use city_core::{Money, Vec3};
 use serde_json::json;
 
 fn header() -> ReplayHeader {
@@ -105,6 +105,12 @@ fn format_ist_festgeschrieben() {
                 open: true,
             },
         ),
+        (
+            180_993,
+            Intent::PayArrears {
+                amount: Money(37_896),
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -135,6 +141,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180990,"autopilot":false}}
 {{"tick":180991,"lamp":{{"place":"a_flat_2_room","on":false}}}}
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
+{{"tick":180993,"pay_arrears":37896}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )

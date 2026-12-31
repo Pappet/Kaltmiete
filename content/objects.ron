@@ -137,7 +137,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "sit", offset: (0.0, 0.0, 0.3), facing: 0.0, pose: Sit, binding: Any),
             ],
-            interactions: ["sofa.relax"],
+            interactions: ["sofa.relax", "meal.eat"],
             price: 260,
             // sofa.sculta: 1,84 breit, Armlehnen −0,42 … +0,40 (Mitte
             // −0,01), Lehne bis 0,80.
@@ -370,7 +370,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "customer", offset: (0.0, 0.0, 0.8), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["foodbank.take"],
+            interactions: ["foodbank.take", "foodbank.take_meals"],
             price: 300,
             // food_bank_counter.sculta: Wachstuch-Borte 2,407 × 0,802, Laibe
             // im Brotkorb bis 0,905.
@@ -469,7 +469,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["gig.take_crates", "gig.take_repair", "gig.give_back"],
+            interactions: ["gig.take_crates", "gig.take_repair", "gig.give_back", "home.rent"],
             price: 0,
             footprint: Some(Footprint(width: 1.2, depth: 0.14, height: 1.9)),
         ),
@@ -505,6 +505,23 @@ ObjectsFile(
             price: 0,
             footprint: Some(Footprint(width: 1.01, depth: 0.46, height: 1.81)),
             container: Some((volume: 120, accepts: ["gig_crate"])),
+        ),
+        // Umzugskarton mit dem, was bei einer Räumung in der Wohnung des Spielers lag (Issue
+        // #171, Notiz 0070). Kein `container`: Alles muss hineinpassen, wie im Kühlschrank.
+        ObjectType(
+            id: "belongings_box",
+            name: "Karton mit eingelagerten Sachen",
+            model: "props/clutter/cardboard_box.glb",
+            tags: ["gig", "belongings"],
+            state: {},
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["belongings.fetch"],
+            price: 0,
+            // cardboard_box.sculta: 0,54 × 0,36 × 0,38.
+            footprint: Some(Footprint(width: 0.54, depth: 0.36, height: 0.38)),
         ),
     ],
 )

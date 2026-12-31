@@ -28,6 +28,7 @@ fn contract(unit: &str) -> Contract {
         overdue_since: None,
         dunning: DunningStage::None,
         last_charge: None,
+        paid_until: None,
         stats: ContractStats::default(),
         ended: None,
     }
@@ -324,6 +325,11 @@ fn rent_events_as_text() {
             "2. Mahnung, Gebühr 3,30 €, Rückstand 69,30 €",
         ),
         (RentEventKind::Settled, Dunning, "Rückstand beglichen"),
+        (
+            RentEventKind::Reinstated,
+            Dunning,
+            "Rückstand beglichen, Kündigung vom Tisch",
+        ),
         (
             RentEventKind::Terminated {
                 arrears: cents(14_060),

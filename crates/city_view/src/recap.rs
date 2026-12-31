@@ -2,8 +2,8 @@
 //! schließt.
 //!
 //! Sie öffnet, sobald die Simulation einen neuen Rückblick hat, also beim Aufwachen, nur zu
-//! Fuß und nicht im Autopilot, außer nach der Räumung. Im Postfach öffnet `B` sie erneut, `U` schaltet das Öffnen von
-//! selbst aus und an. Solange sie offen ist, pausiert der Takt; eine Pause von vorher bleibt.
+//! Fuß und nicht im Autopilot. Im Postfach öffnet `B` sie erneut, `U` schaltet das Öffnen
+//! von selbst aus und an. Solange sie offen ist, pausiert der Takt; eine Pause von vorher bleibt.
 //! Die Simulation erfährt nichts davon, ein Nachspielen bleibt also gleich.
 //!
 //! **Tasten.** [`guard`] läuft gleich nach Bevys Eingabe und leert sie, solange die Seite
@@ -230,8 +230,7 @@ fn keys(
 
 /// Öffnet die Seite, wenn ein Rückblick dazukam. Was es beim Start schon gab, ist nicht neu.
 /// Im Autopilot und im Beobachter kommt sie nicht: Sie hielte ein Spiel an, dem niemand
-/// zusieht. Ausnahme ist die Räumung: Mit ihr endet der Autopilot und das Spiel für den
-/// Spieler, zu Fuß kommt die Seite dann immer. Nachlesen lässt sie sich im Postfach.
+/// zusieht. Nachlesen lässt sie sich im Postfach.
 pub fn arrivals(
     (sim, mode): (Res<Sim>, Res<ViewMode>),
     keys: Res<ButtonInput<KeyCode>>,

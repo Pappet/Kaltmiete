@@ -273,21 +273,26 @@ fn raeumung(alarm: Option<SimTime>) {
     sim.run_until(eviction, true);
     assert!(sim.player_task().is_some() && last(&sim).is_none());
     sim.step();
-    assert_eq!(sim.player(), None);
+    assert!(sim.player_homeless());
     let last = last(&sim).unwrap().clone();
-    assert_eq!((last.until, last.closing), (eviction, Money::ZERO));
+    assert_eq!(last.until, eviction);
+    assert!(last.closing.is_positive());
     assert_eq!(
         (last.period.since, last.period.opening),
         (SimTime(0), Money(1_234))
     );
-    assert!(last.period.expenses[&RecapKind::MovingAway].is_positive());
-    let eviction = sim.player_messages().next_back().unwrap();
-    assert!(matches!(eviction.kind, MessageKind::Eviction { .. }));
-    assert_eq!(eviction.id + 1, last.end_message);
-    assert_eq!(sim.ledger().balance(&home), Some(Money::ZERO));
-    // Danach geschieht nichts mehr.
-    sim.run_until(SimTime::at(30, 0, 0), true);
-    assert_eq!(recap(&sim).last.as_ref(), Some(&last));
+    assert!(!last.period.expenses.contains_key(&RecapKind::MovingAway));
+    let mut news = sim.player_messages().rev().map(|m| (m.id, &m.kind));
+    let (stored, kind) = news.next().unwrap();
+    assert!(matches!(kind, MessageKind::Stored { .. }));
+    assert!(matches!(
+        news.next(),
+        Some((_, MessageKind::Eviction { .. }))
+    ));
+    assert_eq!(stored + 1, last.end_message);
+    assert_eq!(sim.ledger().balance(&home), Some(last.closing));
+    // Der nächste Zeitraum läuft.
+    assert_eq!(recap(&sim).open.since, eviction);
 }
 
 /// Nur was gebucht ist, zählt, und nur an der eigenen Kasse.

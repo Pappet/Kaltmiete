@@ -98,6 +98,16 @@ pub enum ScenarioIntent {
         object: String,
         interaction: String,
     },
+    /// Der Autopilot des Spielers an oder aus (Issue #171).
+    Autopilot {
+        at: String,
+        on: bool,
+    },
+    /// Der Spieler zahlt von Hand bis zu `amount` Cent auf seinen Mietrückstand.
+    PayArrears {
+        at: String,
+        amount: Money,
+    },
 }
 
 impl ScenarioIntent {
@@ -106,15 +116,19 @@ impl ScenarioIntent {
             Self::Focus { at, .. }
             | Self::TimeScale { at, .. }
             | Self::ReportDefect { at, .. }
-            | Self::Choose { at, .. } => at,
+            | Self::Choose { at, .. }
+            | Self::Autopilot { at, .. }
+            | Self::PayArrears { at, .. } => at,
         }
     }
 
-    /// Objekt und Bezeichnung, wenn es eine Eingabe des Spielers ist.
+    /// Objekt (sonst die Zeit) und Bezeichnung, wenn es eine Eingabe des Spielers ist.
     pub fn of_player(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::ReportDefect { object, .. } => Some((object, "ReportDefect")),
             Self::Choose { object, .. } => Some((object, "Choose")),
+            Self::Autopilot { at, .. } => Some((at, "Autopilot")),
+            Self::PayArrears { at, .. } => Some((at, "PayArrears")),
             Self::Focus { .. } | Self::TimeScale { .. } => None,
         }
     }
@@ -161,6 +175,10 @@ pub fn resolve_intents(
                     interaction,
                 };
                 Ok((time(at)?, intent))
+            }
+            ScenarioIntent::Autopilot { at, on } => Ok((time(at)?, Intent::SetAutopilot(*on))),
+            ScenarioIntent::PayArrears { at, amount } => {
+                Ok((time(at)?, Intent::PayArrears { amount: *amount }))
             }
         })
         .collect::<Result<Vec<_>, ContentError>>()?;
@@ -576,6 +594,16 @@ impl ScenarioDef {
         self.apply_owners(registry)?;
         self.check_player(registry)
             .map_err(|e| self.invalid_in_scenario(e))?;
+        if let Some(player) = &self.player {
+            if player.no_benefit {
+                registry.balance.player.social_benefit = false;
+            }
+            if player.no_openings {
+                for business in registry.businesses.values_mut() {
+                    business.openings.clear();
+                }
+            }
+        }
         // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
         registry.copy_district(&self.district, self.copies)?;
         registry.validate()?;
@@ -994,7 +1022,27 @@ mod tests {
                 ),
             ]
         );
+        // Räumung und Rückweg (Issue #171).
+        let on = r#"Autopilot(at: "2 08:00", on: true)"#;
+        let pay = r#"PayArrears(at: "1 08:00", amount: 7_425)"#;
+        let alone = "player: Some((no_benefit: true, no_openings: true)),";
+        let scenario = parse(alone, &format!("{on}, {pay}"));
+        let mut reg = content();
+        let open = |reg: &Registry| reg.businesses.values().any(|b| !b.openings.is_empty());
+        assert!(reg.balance.player.social_benefit && open(&reg));
+        scenario.apply(&mut reg).unwrap();
+        assert!(!reg.balance.player.social_benefit && !open(&reg));
+        let amount = Money(7_425);
+        assert_eq!(
+            resolve_intents(&reg, "mini", &scenario.intents).unwrap(),
+            [
+                (SimTime::at(0, 8, 0), Intent::PayArrears { amount }),
+                (SimTime::at(1, 8, 0), Intent::SetAutopilot(true)),
+            ]
+        );
         for (player, intent, expected) in [
+            ("", on, "`Autopilot` ohne Spieler"),
+            ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
             (
