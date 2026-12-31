@@ -715,6 +715,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows`, `--kaesten` und
   `--kapseln` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
+- **Flächen:** Der Kopf nennt „Schichtmaterial“ oder „Graubox“ (`--graubox` oder Materialdatei
+  nicht lesbar). Mit Graubox zählt die Messung nicht für das Gate, und der Bericht heißt
+  `m3-…-graubox.md`.
 - **Figuren:** Der Kopf nennt, wie viele der 11 Modelle gelesen sind, oder „Kapseln“ mit dem
   Grund: `--kapseln` oder „Modelle fehlen“. Fehlt auch nur eins, zählt die Messung nicht für das
   Gate (vorläufig, Notiz 0056). Also vorher `./scripts/build-figures.sh`. Was fehlt, steht einmal
