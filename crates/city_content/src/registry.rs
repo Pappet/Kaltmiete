@@ -1,5 +1,6 @@
 use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
+use crate::decor::{DecorSet, check_decor};
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef, UnitKind};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
@@ -64,6 +65,8 @@ pub struct Registry {
     pub balance: BalanceDef,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
+    /// Kulisse (`decor/`, optional; Notiz 0075): nur Ansicht, Kollider und Navigation.
+    pub decor: DecorSet,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
@@ -163,6 +166,7 @@ impl Registry {
                 Err(error) => issues.push(Rule::Load, "districts", error),
             }
         }
+        registry.decor = DecorSet::load(root, issues);
         registry
     }
 
@@ -485,6 +489,11 @@ impl Registry {
             copy.name = format!("{} ({k})", source.name);
             ids.push(copy.id.clone());
             self.insert_district(copy)?;
+            if let Some(decor) = self.decor.districts.get(district_id).cloned() {
+                self.decor
+                    .districts
+                    .insert(ids[ids.len() - 1].clone(), decor);
+            }
         }
         Ok(ids)
     }
@@ -694,6 +703,7 @@ impl Registry {
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
         self.check_district_references(issues);
+        check_decor(self, issues);
         self.check_households(issues);
         self.check_area_rents(issues);
         if let Some(names) = &self.names {
@@ -1118,14 +1128,14 @@ fn read_collecting<T: serde::de::DeserializeOwned>(
 }
 
 /// Pfad relativ zum Content-Verzeichnis für Befunde.
-fn display_path(root: &Path, path: &Path) -> String {
+pub(crate) fn display_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .display()
         .to_string()
 }
 
-fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
+pub(crate) fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
     let entries = std::fs::read_dir(dir).map_err(|source| ContentError::Io {
         path: dir.to_owned(),
         source,

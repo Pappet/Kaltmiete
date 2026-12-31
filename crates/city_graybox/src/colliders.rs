@@ -15,6 +15,7 @@
 //!   Lochkante des oberen Bodens. Quer reicht sie wie die Stufen von Wand zu
 //!   Wand ([`Stair::lanes`]).
 //! - Möbel: je [`FurnitureBox`] ein Quader (`Furniture`) mit Objekt-Schlüssel.
+//! - Kulisse, die im Weg ist: je Stück ein Quader (`Decor`).
 
 use crate::Graybox;
 use crate::boxes::BoxKind;
@@ -41,6 +42,8 @@ pub enum ColliderKind {
     Stairs,
     /// Decken und Dächer (Issue #137; angehängt).
     Cover,
+    /// Kulisse, die im Weg ist (Notiz 0075; angehängt).
+    Decor,
 }
 
 impl ColliderKind {
@@ -51,6 +54,7 @@ impl ColliderKind {
             ColliderKind::Furniture => "furniture",
             ColliderKind::Stairs => "stairs",
             ColliderKind::Cover => "cover",
+            ColliderKind::Decor => "decor",
         }
     }
 }
@@ -115,7 +119,7 @@ pub fn stair_ramps(stair: &Stair) -> [([i32; 3], [i32; 3]); 2] {
     ]
 }
 
-/// Alle statischen Kollider eines Viertels: Gebäude, Rampen, Möbel. Sortiert
+/// Alle statischen Kollider eines Viertels: Gebäude, Rampen, Möbel, Kulisse. Sortiert
 /// nach (Gebäude, Stockwerk, Art), innerhalb in der Reihenfolge der Quellen.
 pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
     let mut out = Vec::new();
@@ -167,6 +171,18 @@ pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
     }
     for f in &furn.boxes {
         out.push(furniture_collider(f));
+    }
+    for d in furn.decor.iter().filter(|d| d.blocks) {
+        out.push(ColliderDesc {
+            kind: ColliderKind::Decor,
+            shape: ColliderShape::Cuboid {
+                min_mm: d.min_mm,
+                max_mm: d.max_mm,
+            },
+            building: d.building.clone(),
+            floor: d.floor,
+            object: None,
+        });
     }
     out.sort_by(|a, b| (&a.building, a.floor, a.kind).cmp(&(&b.building, b.floor, b.kind)));
     out

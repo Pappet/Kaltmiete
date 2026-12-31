@@ -145,6 +145,9 @@ npx -y sculta-3d@0.4.7 eval --strict --scene \
 # Alle GLBs bauen (zeigt Warnungen auf stderr, bricht bei Fehlern ab)
 ./scripts/build-assets.sh
 
+# Maße in den Katalog der Kulisse schreiben (content/decor/props.ron, Notiz 0075)
+python3 scripts/measure-props.py
+
 # Optional Knoten und Metadaten mit city_import prüfen
 cargo run -p city_import -- assets/props/<kategorie>/<name>.glb
 ```

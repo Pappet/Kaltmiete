@@ -25,13 +25,15 @@ fn jede_ware_mit_groesse_nennt_ein_modell() {
     assert_eq!(bulk, ["food_parcel", "groceries"]);
 }
 
-/// Zu jedem Modell aus dem Content gibt es eine Sculta-Quelle.
+/// Zu jedem Modell aus dem Content gibt es eine Sculta-Quelle, auch zu jedem Prop der
+/// Kulisse.
 #[test]
 fn jedes_modell_hat_eine_quelle() {
     let registry = registry();
     let objects = registry.objects.values().map(|o| o.model.as_str());
     let goods = registry.goods.values().filter_map(|g| g.model.as_deref());
-    let models = objects.filter(|m| !m.is_empty()).chain(goods);
+    let props = registry.decor.props.values().map(|p| p.model.as_str());
+    let models = objects.filter(|m| !m.is_empty()).chain(goods).chain(props);
     let mut checked = 0;
     for model in models {
         let stem = model.strip_suffix(".glb");
@@ -40,5 +42,5 @@ fn jedes_modell_hat_eine_quelle() {
         assert!(source.is_file(), "keine Quelle zu `{model}`");
         checked += 1;
     }
-    assert!(checked > 30, "nur {checked} Modelle");
+    assert!(checked > 200, "nur {checked} Modelle");
 }

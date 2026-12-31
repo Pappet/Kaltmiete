@@ -1,0 +1,115 @@
+# 0075 – Kulisse: Props ohne Funktion
+
+- **Status:** vorgeschlagen, zwei Punkte vorläufig
+- **Datum:** 2026-12-31
+- **Phase:** 4 (Issue #270)
+- **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
+  0051 (Speichern), 0055 (Möbelmodelle), 0068 (Lichtschalter)
+
+## Kontext
+
+`city_view` zeigt nur Modelle von Objekttypen, Türblätter und den Karton. Hängeschrank,
+Kochtopf oder Fußmatte haben keine Funktion und deshalb keinen Weg ins Viertel. Fünf Issues
+(#273 bis #277) sollen damit Räume einrichten, möglichst gleichzeitig.
+
+## Entscheidung
+
+**1. Eine eigene Liste neben den Objekten** (vorläufig, Frage 1). Kulisse ist kein Objekt der
+Simulation: keine Slots, keine Interaktionen, kein Verschleiß, nichts in Zustand, Hash oder
+Speicherstand. `city_sim` kennt sie nicht.
+
+**2. Eine Datei je Raumgruppe.** Gelesen werden alle `*.ron` unter `content/decor/<viertel>/`.
+Der Dateiname ist frei, es gibt keine Liste der Dateien. Wer Räume einrichtet, legt eine eigene
+Datei an und ändert sonst nichts:
+
+| Datei | Wer |
+| --- | --- |
+| `content/decor/mini/<einheit>.ron` oder `<raumgruppe>.ron`, etwa `a_flat_2.ron`, `treppenhaeuser.ron` | eine Sitzung |
+| `content/decor/props.ron` | erzeugt, nur ändern, wenn sich ein Modell ändert |
+
+Kein Rust, keine gemeinsame Datei. Zwei Dateien dürfen denselben Raum füllen; was sich dabei
+überlappt, meldet der Validator nach dem Zusammenführen. Auch kein Snapshot zählt Kulisse mit,
+damit sich dort nichts in die Quere kommt.
+
+**3. Ein Katalog mit Maßen.** Validator und Navigation brauchen Maße, die GLBs liegen aber
+nicht im Repository. `scripts/measure-props.py` misst Hüllquader und Dreiecke aller gebauten
+Props (173) und schreibt `content/decor/props.ron`. Ein Eintrag nennt nur noch die ID. Weicht
+ein gelesenes Modell mehr als 1 cm ab, meldet es der Start.
+
+**4. Fünf Arten von Einträgen.** Maße in Metern, Drehung wie bei `PoseDef`.
+
+| Eintrag | Lage | Drehung | im Weg |
+| --- | --- | --- | --- |
+| `OnObject` | Möbel und Punkt in dessen Koordinaten | jedes Grad | nie |
+| `OnWall` | Raum, Himmelsrichtung der Wand, Mitte entlang der Wand, Unterkante | von der Wand | siehe unten |
+| `OnCeiling` | Raum und Punkt, Oberkante an der Decke | 90°-Schritte | siehe unten |
+| `OnFloor` | Raum und Punkt, bis 0,3 m hoch | jedes Grad | nie (vorläufig, Frage 2) |
+| `Standing` | Raum und Punkt | 90°-Schritte | immer |
+
+An Wand und Decke ist im Weg, was unter 2,0 m beginnt und je Seite mehr als 0,1 m misst. Was
+im Weg ist, hat einen Kollider und sperrt die Navigation wie ein Möbel. Seine Maße entstehen in
+ganzen mm ohne Winkelfunktionen.
+
+**5. Erst die Möbel, dann die Kulisse.** `furnish` bleibt unverändert, `decorate` läuft danach
+und liest nur. Auch die Lichtschalter stehen vorher fest. Posen ändern sich nie.
+
+**6. Befunde.** Unbekanntes Prop, Möbel, Ort oder Viertel und ungültige Werte meldet
+`city_content` (Regel 7 und Schema). Platz und Wege meldet `city_graybox`, mit Datei und Stelle:
+
+- Regel 10: Überlappung mit Möbeln, Kulisse, Wand oder Treppe; außerhalb des Raums; in der
+  Vorzone einer Tür oder Treppe; im Freiquadrat eines Slots; an der Wand ohne Wand dahinter, vor
+  einem Fenster; vor einem Lichtschalter.
+- Regel 5: Ein Slot oder Portal ist nicht mehr erreichbar. Verglichen wird mit dem Stand ohne
+  Kulisse, auch in Räumen ohne Slots. Gemeldet wird das Stück, mit dem es eng wird.
+
+Flaches bis 3 cm (Fußmatte, Teppich) darf überall auf dem Boden liegen, auch vor Türen und
+unter Möbeln.
+
+**7. Bild wie bei den Möbeln** (Notiz 0055), im Modul `models/decor.rs`: zusammengeführt je
+Gebäude, Stockwerk und Oberfläche, Raumlicht, grobe Schatten, Schnitt und Taste `M`. Ohne GLB
+oder mit `--kaesten` fehlt ein Prop; nur was im Weg ist, wird ein Kasten. `--messen` nennt
+Stücke, Props und Dreiecke; fehlt ein Prop, zählt die Messung nicht für das Gate.
+
+## Alternativen
+
+- **Objekttypen ohne Interaktion:** Sie stünden in Zustand, Speicherstand und Objektsuche, und
+  die Automatik könnte ihretwegen Möbel verschieben.
+- **Kulisse in `mini.ron`:** Alle Räume lägen in einer Datei, gleichzeitige Arbeit gäbe
+  Konflikte.
+- **Maße je Eintrag oder je Datei:** Jede Sitzung müsste messen, und dieselben Maße stünden
+  mehrfach da.
+- **Unter `assets/` wie das Schichtmaterial** (Notiz 0069): Frei Stehendes ändert die Wege. Es
+  gehört in die Prüfsumme.
+
+## Folgen
+
+- Die Prüfsumme des Contents ändert sich. Ältere Spielstände laden weiter, mit dem üblichen
+  Hinweis; ältere Aufnahmen gelten als „anderer Content“.
+- Mit der Probe in der Bruchbude bleiben Hashes und Snapshots gleich, auch mit Navigation.
+  Sobald dort oder anderswo ein Körper in LOD 0 um etwas herumgehen muss, können sie sich ändern.
+- Kosten der Probe, gezählt im ganzen `mini`:
+
+| | ohne | mit Kulisse |
+| --- | ---: | ---: |
+| Dreiecke (Möbel und Kulisse) | 212 026 | 218 326 |
+| dazu je Stufe der Schattenkarte, höchstens | 63 344 | 64 102 |
+| Meshes | 468 | 486 |
+| Materialien | 137 | 153 |
+| Zeichenaufrufe in der Bruchbude: deckend / Schatten / durchsichtig | 40 / 637 / 3 | 40 / 637 / 3 |
+| Zeichenaufrufe in der Übersicht: deckend / Schatten / durchsichtig | 279 / 606 / 36 | 279 / 606 / 37 |
+
+  Gezählt in Bevys Renderphasen unter Lavapipe, 12:00 Uhr. Deckendes fasst Bevy zusammen;
+  Durchsichtiges zeichnet es einzeln, hier den Glasdeckel des Topfs. Glas also sparsam aufstellen.
+  Die Bildrate auf einer Grafikkarte ist nicht gemessen.
+- `coat_rack` ist vereinfacht: 2 248 statt 7 016 Dreiecke. Die drei anderen schweren Props aus
+  #269 sind unverändert; das gehört zu den Issues, die sie aufstellen.
+- Kulisse altert nicht. Mit dem Schichtmaterial auf Möbeln (#282) bleibt sie sauber, bis auch
+  sie einen Zustand bekommt.
+- Offen: Ob ein Prop auf einem Möbel wirklich aufliegt, prüft niemand; der Validator kennt nur
+  Hüllquader. Neue Räume deshalb im Bild ansehen.
+
+## Fragen an Peter
+
+1. **Eigene Liste statt Objekttypen ohne Interaktion?** Vorläufig ja.
+2. **Geht der Spieler durch kleine Sachen am Boden hindurch, bis 0,3 m Höhe?** Vorläufig ja,
+   sonst bleibt man an Pizzakartons hängen.

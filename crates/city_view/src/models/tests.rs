@@ -14,7 +14,7 @@ use city_core::{SimTime, TimeScale};
 use city_scene::Posture;
 
 /// Teil eines Test-GLB: ein Quader.
-struct Block {
+pub(crate) struct Block {
     min: [f32; 3],
     max: [f32; 3],
     material: usize,
@@ -22,7 +22,7 @@ struct Block {
     node: Value,
 }
 
-fn block(min: [f32; 3], max: [f32; 3], material: usize) -> Block {
+pub(crate) fn block(min: [f32; 3], max: [f32; 3], material: usize) -> Block {
     Block {
         min,
         max,
@@ -98,7 +98,7 @@ fn parts(blocks: &[Block]) -> (Value, Vec<u8>) {
     (json, bin)
 }
 
-fn glb(blocks: &[Block]) -> Vec<u8> {
+pub(crate) fn glb(blocks: &[Block]) -> Vec<u8> {
     let (json, bin) = parts(blocks);
     pack(&json, &bin)
 }
@@ -161,11 +161,11 @@ fn wanted(registry: &Registry) -> u32 {
     named.count() as u32
 }
 
-fn furnished(registry: &Registry) -> Furnishing {
+pub(crate) fn furnished(registry: &Registry) -> Furnishing {
     city_graybox::furnish_registry(registry, "mini").unwrap().1
 }
 
-fn light(furn: &Furnishing) -> LightMap {
+pub(crate) fn light(furn: &Furnishing) -> LightMap {
     LightMap::new(
         &mut Assets::default(),
         furn.placements
@@ -623,7 +623,9 @@ fn licht_je_raum_und_richtung() {
 #[test]
 fn meshes_folgen_schnitt_und_taste() {
     let registry = registry();
-    let furn = furnished(&registry);
+    let mut furn = furnished(&registry);
+    // Die Kulisse prüft `decor::tests`.
+    furn.decor.clear();
     let light = light(&furn);
     let (set, _) = ModelSet::read(&registry, |_| {
         Ok(Some(glb(&[

@@ -39,6 +39,7 @@ pub use nav::{
     NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,
     nav_input, nav_point_world,
 };
+pub use placement::decor::{DecorFinding, DecorPlacement, DecorProblem};
 pub use placement::{
     Furnishing, Placement, PlacementFinding, PoseSource, Side, SlotPlacement, furnish,
     furnish_registry,

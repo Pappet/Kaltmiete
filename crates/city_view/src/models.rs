@@ -39,6 +39,8 @@ use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
+pub mod decor;
+
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
 const FIT_TOLERANCE: f32 = 0.01;
@@ -491,6 +493,8 @@ pub struct ModelSet {
     leaves: BTreeMap<LeafKind, Arc<Model>>,
     /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
     carton: Option<Arc<Model>>,
+    /// Kulisse (Notiz 0075).
+    decor: decor::DecorModels,
 }
 
 /// Was beim Lesen auffiel.
@@ -515,7 +519,9 @@ impl ModelSet {
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
         set.read_carton(registry, file, &mut report);
-        for line in set.notes(&report, dir) {
+        let (decor, notes) = decor::DecorModels::read(registry, file);
+        set.decor = decor;
+        for line in set.notes(&report, dir).into_iter().chain(notes) {
             eprintln!("{line}");
         }
         set
@@ -891,6 +897,15 @@ pub fn spawn(
             ));
         }
     }
+    decor::spawn(
+        commands,
+        meshes,
+        materials,
+        &mut paints,
+        (furn, models),
+        light,
+        (view, cut),
+    );
     if count > 0 {
         let types = models.by_type.len();
         info!(
