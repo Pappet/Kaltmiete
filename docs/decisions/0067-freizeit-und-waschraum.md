@@ -117,11 +117,19 @@ Bisher waren es `b03116d947376148`, `5bf117e410e350be`, `33fc744c5df50829`.
 - **Rechenzeit:** Im Lasttest mit 300 Bewohnern rund 14 % mehr (3,79 → 4,31 s für vier Spieltage), weil
   Untätige öfter unterwegs sind und neu entscheiden. Der längste Tick lag zuletzt unverändert bei
   4,6 ms, keiner über 8 ms (gemessen, bevor der Waschraum in den Saal kam).
-- **Strom des Zufalls:** Einige Tests verlangen auf den Seeds 1–3 etwas, das nicht auf jedem Seed vorkommt.
-  In Zwischenständen traf es sie: Der Testspieler schaffte auf einem von 24 Seeds an einem Tag den
-  Kistenjob nicht, in `ohne_geld_14_tage` kaufte ein Haushalt auf drei von zwölf Seeds in Woche 2 keine
-  Zutaten. `PASTIME_STREAM` ist deshalb so gewählt, dass die Tests auf ihren Seeds bestehen (drei von
-  fünf geprüften Strömen taten das). Kein Grenzwert ist gelockert.
+- **Zufall in den Tests:** Einige Tests hingen an einem bestimmten Tagesablauf. Alle Release-Tests und
+  die der Simulation liefen deshalb mit vier Zufallsströmen der Freizeit, nicht nur mit
+  `PASTIME_STREAM`. Keine Abweichung zeigt, dass Freizeit etwas verdrängt:
+  - Kassieren, Ladenschluss an der Kasse, Vergleich von Spieler und Bewohner, Gegenprobe des
+    Testspielers: Die Tests stellen ihre Lage jetzt selbst her. Die Gegenprobe besteht auf den Seeds
+    1–3 mit acht Strömen. Zehn Kunden in vier Minuten schaffen sechs von acht, sonst kommen nur neun.
+  - Ladenschluss der Bäckerei: Der Spieler mit Stelle geht nach Schluss auf die Personaltoilette und
+    quert den Laden. Das gab es schon vorher, auf 2 von 96 Seeds ohne und mit Freizeit.
+  - LOD 0: Ein Verkäufer steht drei statt zwei Ticks an der Theke, weil sein nächster Task zweimal
+    nicht beginnt.
+  - Auf einem Strom gibt auf Seed 2 in einer Woche kein Bewohner Leergut zurück. Das passt dazu, dass
+    sie weniger Getränke kaufen (Frage 10).
+  - `kasse_mit_schlange` zeigt einen Augenblick und muss nach jeder Änderung neu gestellt werden.
 
 ## Alternativen
 
