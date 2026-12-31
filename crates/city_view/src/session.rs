@@ -26,6 +26,7 @@ use bevy::app::OnAppExitSystems;
 use bevy::prelude::*;
 use city_content::{ScenarioDef, content_checksum};
 use city_core::SimTime;
+use city_graybox::coords::meters_to_mm;
 use city_nav_grid::GridBackend;
 use city_save::game::{Look, SavedGame, Setup, next_autosave};
 use city_sim::{LoadReport, RestoreError, SimInputs, SimWorld};
@@ -37,7 +38,7 @@ use crate::entry;
 use crate::menu::{self, Menu, Playing, UNNAMED, Wish};
 use crate::menu_text::{self, moment};
 use crate::models::ModelSet;
-use crate::player::{EYE_HEIGHT, Player};
+use crate::player::{self, EYE_HEIGHT, Player};
 use crate::post_text::Tone;
 use crate::reload;
 use crate::saves::{self, Job, Saves, Writer};
@@ -128,9 +129,15 @@ fn refusal(error: &RestoreError) -> String {
     }
 }
 
-/// Wo der Spieler steht: wie im Bild beim Speichern, sonst nach seiner letzten Pose, sonst zu
-/// Hause.
-fn stand(look: Option<Look>, sim: &SimWorld, args: &Args) -> (Vec3, f32, f32) {
+/// Wo der Spieler steht: wie im Bild beim Speichern, sonst nach seiner letzten Pose, sonst in
+/// dem Raum, in dem die Simulation ihn führt. Stünde er woanders, bräche die erste Pose ab,
+/// was er gerade tut.
+fn stand(
+    look: Option<Look>,
+    (sim, content): (&SimWorld, &Content),
+    scenario: &ScenarioDef,
+    args: &Args,
+) -> (Vec3, f32, f32) {
     let of_view = look.map(|l| (Vec3::from(l.foot), l.yaw, l.pitch));
     let pose = sim.world().resource::<SimInputs>().player_pose;
     let of_pose = pose.map(|p| {
@@ -141,8 +148,20 @@ fn stand(look: Option<Look>, sim: &SimWorld, args: &Args) -> (Vec3, f32, f32) {
         foot.is_finite() && yaw.is_finite() && pitch.is_finite()
     };
     of_view.or(of_pose).filter(sound).unwrap_or_else(|| {
-        let (foot, yaw) = crate::player::start_point(args.player);
-        (foot, yaw, 0.0)
+        let room = crate::gig_crates::place(sim);
+        let key = room.and_then(|room| content.plan()?.1.place_key(room));
+        let home = player::HOME_FOOT.to_array();
+        let home = home.map(|m| meters_to_mm(f64::from(m)));
+        let mut there = scenario.clone();
+        if let Some(start) = &mut there.player
+            && start.place.as_deref() != key
+        {
+            // Zu Hause gilt der feste Punkt, sonst die Tür des Raums.
+            let at_home = room == content.layout.place_at_mm(home);
+            start.place = key.filter(|_| !at_home).map(str::to_owned);
+            start.till = None;
+        }
+        entry::start_point(args, &there, content)
     })
 }
 
@@ -232,7 +251,7 @@ impl Session {
             start.elapsed()
         );
         Ok(Opened {
-            at: stand(look, &sim, &self.args),
+            at: stand(look, (&sim, &stage.content), &scenario, &self.args),
             game: Game::new(name, dir, &scenario, sim.now())?,
             content: stage.content,
             sim,

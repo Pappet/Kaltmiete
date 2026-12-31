@@ -236,7 +236,8 @@ fn situations(dir: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
                 let until = Some(sim.now() + 5 * SimTime::TICKS_PER_HOUR + 1_234);
                 send(sim, Intent::SetLapse(Some(LapseGoal { until })));
                 send(sim, Intent::SetTimeScale(TimeScale::X120));
-                sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+                // Kurz: Sonst weckt ihn vorher ein Bedürfnis.
+                sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
                 assert!(sim.lapse().is_some());
             }),
         ),

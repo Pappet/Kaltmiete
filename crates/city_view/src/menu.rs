@@ -420,7 +420,12 @@ pub fn keys(
 ) {
     let lost = focus_lost.read().count() > 0;
     let focused = window.is_none_or(|w| w.focused);
-    if menu.page.is_none() && !menu.shutter.closing() {
+    if menu.page.is_none() {
+        // Eben geschlossen: Was noch gehalten ist, geht zurück. Ein neuer Druck zählt schon.
+        if menu.shutter.closing() {
+            let presses = menu.shutter.read(events.read(), lost);
+            menu.shutter.hand_back(&presses, &mut keys);
+        }
         events.clear();
         // Den Rückblick schließt jede Taste, auch diese.
         if !focused || menu.playing.is_none() || review.is_some_and(|r| r.open) {
@@ -444,10 +449,6 @@ pub fn keys(
         clock.paused = true;
     } else {
         let presses = menu.shutter.read(events.read(), lost);
-        if menu.page.is_none() {
-            menu.shutter.hand_back(&presses, &mut keys);
-            return;
-        }
         if focused && !presses.windowing {
             for press in &presses.all {
                 if menu.press(press) {

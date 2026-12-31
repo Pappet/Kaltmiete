@@ -306,3 +306,60 @@ fn fremder_stand_bleibt() {
     assert!(dir.0.join("ohne-namen-1/schnell.kalt").exists());
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
+
+/// Was Speichern und Laden kosten, für Notiz 0074:
+/// `cargo test --profile ci -p city_view messung_spielstand -- --ignored --nocapture`
+#[test]
+#[ignore = "Messung"]
+fn messung_spielstand() {
+    let dir = TempDir::new("messung");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    run_to(&mut app, SimTime::at(3, 10, 0));
+    written(&mut app);
+    let median = |mut all: Vec<Duration>| {
+        all.sort();
+        format!(
+            "Median {:?}, längste {:?}",
+            all[all.len() / 2],
+            all[all.len() - 1]
+        )
+    };
+    let (mut in_frame, mut on_disk) = (Vec::new(), Vec::new());
+    app.world_mut()
+        .resource_scope(|world, mut session: Mut<Session>| {
+            let player = world.resource::<Player>().clone();
+            let sim = &mut world.resource_mut::<Sim>().0;
+            for i in 0..200 {
+                let start = Instant::now();
+                session.write(i % 2 == 0, sim, &player);
+                in_frame.push(start.elapsed());
+                on_disk.extend(session.writer.finished(true).iter().map(|d| d.took));
+            }
+        });
+    let path = dir.0.join("anna-1/schnell.kalt");
+    println!("Im Bild: {}", median(in_frame));
+    println!("Schreiben nebenher: {}", median(on_disk));
+    println!("Größe: {} Byte", fs::metadata(&path).unwrap().len());
+    let time = |what: &str, mut act: Box<dyn FnMut() + '_>| {
+        let all = (0..10).map(|_| {
+            let start = Instant::now();
+            act();
+            start.elapsed()
+        });
+        println!("{what}: {}", median(all.collect()));
+    };
+    let session = app.world().resource::<Session>();
+    let models = ModelSet::default();
+    let open = || _ = session.open(&path, "mini", &models).unwrap();
+    time("Laden, Welt bauen", Box::new(open));
+    time(
+        "Neues Spiel, Welt bauen",
+        Box::new(|| _ = session.new_game("B", &models).unwrap()),
+    );
+    time("Liste lesen", Box::new(|| _ = session.saves.list()));
+    time(
+        "Laden mit dem ersten Bild",
+        Box::new(|| load(&mut app, &path)),
+    );
+}
