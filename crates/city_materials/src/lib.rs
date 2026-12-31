@@ -1,0 +1,495 @@
+//! Schichtmaterial (Notiz 0069): Bauflächen aus Stapeln, Modelle mit generischen Auflagen,
+//! und beides nimmt Rücksicht auf die Umgebung.
+//!
+//! - [`Layered`] macht aus einem Mesh eine Baufläche (`surfaces`) oder ein Modellteil
+//!   (`props`); [`LayeredModel`] erledigt das für alle Teile eines GLB.
+//! - [`Source`] macht aus einer Entity eine Quelle (`sources`), etwa eine Mülltonne.
+//!
+//! Der Shader rechnet die Masken je Texel. Steht eine Quelle woanders oder ändert sich der
+//! Zustand, ändern sich nur Zahlen im Material, keine Texturen und keine Meshes.
+
+pub mod pattern;
+
+use std::cmp::Ordering;
+
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset},
+    camera::primitives::Aabb,
+    gltf::GltfMaterialName,
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
+        TextureViewDimension,
+    },
+    shader::ShaderRef,
+};
+use city_content::materials::{
+    Aging, Breaks, MAX_LAYERS, MAX_OVERLAYS, MaterialsDef, Noise, RAMP_STEPS, SourceShape, aged,
+    parse_color,
+};
+use std::collections::BTreeMap;
+
+/// So viele Quellen wirken höchstens auf ein Mesh.
+pub const MAX_SOURCES: usize = 24;
+const SHADER_PATH: &str = "embedded://city_materials/layered.wesl";
+const NONE: i32 = -1;
+
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct LayerParams {
+    wear: Vec4,
+    look: IVec4,
+    piece: IVec4,
+}
+
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct OverlayParams {
+    amount: Vec4,
+    look: IVec4,
+}
+
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct SourceParams {
+    lo: Vec4,
+    hi: Vec4,
+    effects_a: Vec4,
+    effects_b: Vec4,
+    wear: Vec4,
+}
+
+/// Aufbau wie `Params` in `layered.wesl`.
+#[derive(ShaderType, Clone, Debug, Default, PartialEq)]
+struct Params {
+    texture_from_world: Mat4,
+    world_from_texture: Mat4,
+    counts: IVec4,
+    layers: [LayerParams; MAX_LAYERS],
+    overlays: [OverlayParams; MAX_OVERLAYS],
+    sources: [SourceParams; MAX_SOURCES],
+}
+
+/// Erweiterung von [`StandardMaterial`] um Schichten und Auflagen.
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+pub struct LayeredExt {
+    #[uniform(100)]
+    params: Params,
+    #[texture(101, dimension = "2d_array")]
+    base: Handle<Image>,
+    #[texture(102)]
+    noise: Handle<Image>,
+    #[texture(103)]
+    palette: Handle<Image>,
+}
+
+impl MaterialExtension for LayeredExt {
+    fn fragment_shader() -> ShaderRef {
+        SHADER_PATH.into()
+    }
+}
+
+pub type LayeredMaterial = ExtendedMaterial<StandardMaterial, LayeredExt>;
+
+/// Woraus ein Mesh besteht.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Baufläche mit Schichten. Das Raster liegt fest in der Welt, damit es über Mesh-Grenzen
+    /// hinweg passt.
+    Surface(String),
+    /// Baufläche, deren Raster am Mesh hängt, etwa eine Dachschräge.
+    TiltedSurface(String),
+    /// Modellteil mit dem Namen seines GLB-Materials. Das Raster wandert mit.
+    Prop(String),
+}
+
+/// Schichtmaterial an einem Mesh.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Layered {
+    pub kind: Kind,
+    /// 1 = gut, 0 = verfallen.
+    pub condition: f32,
+    /// Gleiche Zahl, gleiches Zufallsmuster.
+    pub seed: u16,
+    /// Diese Quelle wirkt nicht auf das Mesh: Die Tonne steht nicht in ihrem eigenen Dreck.
+    pub ignores: Option<Entity>,
+}
+
+impl Layered {
+    pub fn new(kind: Kind, condition: f32, seed: u16) -> Self {
+        Self {
+            kind,
+            condition,
+            seed,
+            ignores: None,
+        }
+    }
+}
+
+/// Gibt allen Teilen des GLB darunter ein Schichtmaterial, sobald es geladen ist.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct LayeredModel {
+    pub condition: f32,
+    pub seed: u16,
+}
+
+/// Quelle in der Umgebung: Name aus `sources` und Quader im Raum der Entity.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Source {
+    pub kind: String,
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+/// Definitionen und die daraus gebauten Texturen.
+#[derive(Resource)]
+pub struct Materials {
+    pub def: MaterialsDef,
+    base: Handle<Image>,
+    noise: Handle<Image>,
+    palette: Handle<Image>,
+}
+
+/// Registriert Shader, Texturen und Systeme.
+pub struct LayeredMaterialPlugin(pub MaterialsDef);
+
+impl Plugin for LayeredMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "layered.wesl");
+        app.add_plugins(MaterialPlugin::<LayeredMaterial>::default());
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let materials = Materials::build(self.0.clone(), &mut images);
+        app.insert_resource(materials).add_systems(
+            PostUpdate,
+            (dress_models, update_materials)
+                .chain()
+                .after(TransformSystems::Propagate)
+                .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
+        );
+    }
+}
+
+fn index_of<T>(map: &BTreeMap<String, T>, id: &str) -> i32 {
+    let at = map.keys().position(|k| k == id);
+    at.and_then(|i| i32::try_from(i).ok()).unwrap_or(NONE)
+}
+
+fn flat(width: usize, height: usize, data: Vec<u8>, format: TextureFormat) -> Image {
+    let size = Extent3d {
+        width: width as u32,
+        height: height as u32,
+        depth_or_array_layers: 1,
+    };
+    let usage = RenderAssetUsages::RENDER_WORLD;
+    Image::new(size, TextureDimension::D2, data, format, usage)
+}
+
+impl Materials {
+    /// Baut die drei Texturen, die sich alle Materialien teilen.
+    pub fn build(def: MaterialsDef, images: &mut Assets<Image>) -> Self {
+        let textures = def.textures.values().enumerate();
+        let data = textures
+            .flat_map(|(i, t)| pattern::texture_rg(t.pattern, 100 * (i as u32 + 1)))
+            .collect();
+        let size = Extent3d {
+            width: pattern::TILE as u32,
+            height: pattern::TILE as u32,
+            depth_or_array_layers: def.textures.len() as u32,
+        };
+        let mut base = Image::new_uninit(
+            size,
+            TextureDimension::D2,
+            TextureFormat::Rg8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        base.data = Some(data);
+        base.texture_descriptor.mip_level_count = pattern::MIPS as u32;
+        base.texture_view_descriptor = Some(TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        });
+
+        let colors = def.ramps.values().flatten();
+        let palette = colors
+            .flat_map(|c| {
+                // Beim Laden geprüft.
+                let [r, g, b] = parse_color(c).unwrap_or_default();
+                [r, g, b, 255]
+            })
+            .collect();
+        let palette = flat(
+            RAMP_STEPS,
+            def.ramps.len(),
+            palette,
+            TextureFormat::Rgba8UnormSrgb,
+        );
+        let noise = flat(
+            pattern::NOISE,
+            pattern::NOISE,
+            pattern::noise_rgba(),
+            TextureFormat::Rgba8Unorm,
+        );
+        Self {
+            base: images.add(base),
+            noise: images.add(noise),
+            palette: images.add(palette),
+            def,
+        }
+    }
+
+    fn layers(&self, surface: &str, condition: f32) -> Vec<LayerParams> {
+        let layers = self.def.surfaces.get(surface).map(|s| s.layers.as_slice());
+        let layers = layers.unwrap_or_default().iter();
+        layers
+            .filter_map(|layer| {
+                let texture = self.def.textures.get(&layer.texture)?;
+                let ramp = layer.ramp.as_ref().unwrap_or(&texture.ramp);
+                let joint = texture.joint.as_ref();
+                let [w, h] = pattern::piece(texture.pattern).map(|v| v as i32);
+                Some(LayerParams {
+                    wear: Vec4::new(
+                        aged(layer.wear, condition),
+                        layer.thickness,
+                        layer.fineness,
+                        0.0,
+                    ),
+                    look: IVec4::new(
+                        index_of(&self.def.textures, &layer.texture),
+                        index_of(&self.def.ramps, ramp),
+                        joint.map_or(NONE, |j| index_of(&self.def.ramps, j)),
+                        i32::from(layer.breaks == Breaks::Piece),
+                    ),
+                    piece: IVec4::new(w, h, 0, 0),
+                })
+            })
+            .collect()
+    }
+
+    /// Alle Auflagen in fester Reihenfolge; was nicht haftet, hat einen negativen Anteil.
+    fn overlays(&self, sticks: &BTreeMap<String, Aging>, condition: f32) -> Vec<OverlayParams> {
+        let all = self.def.overlays.iter();
+        all.map(|(id, o)| {
+            let amount = sticks.get(id).map_or(-1.0, |&a| aged(a, condition));
+            let ramp = o.ramp.as_ref();
+            OverlayParams {
+                amount: Vec4::new(amount, o.shade, o.roughness.unwrap_or(-1.0), o.fineness),
+                look: IVec4::new(
+                    ramp.map_or(NONE, |r| index_of(&self.def.ramps, r)),
+                    match o.noise {
+                        Noise::Patch => 0,
+                        Noise::Streak => 1,
+                        Noise::Crack => 2,
+                    },
+                    0,
+                    0,
+                ),
+            }
+        })
+        .collect()
+    }
+
+    /// Eine Quelle mit ihrem Quader in der Welt; `None`, wenn es die Art nicht gibt.
+    fn source(&self, kind: &str, (lo, hi): (Vec3, Vec3)) -> Option<SourceParams> {
+        let def = self.def.sources.get(kind)?;
+        let shape = match def.shape {
+            SourceShape::Around => 0.0,
+            SourceShape::Below => 1.0,
+            SourceShape::Above => 2.0,
+        };
+        let mut effects = [0.0; MAX_OVERLAYS];
+        for (slot, id) in effects.iter_mut().zip(self.def.overlays.keys()) {
+            *slot = def.effects.get(id).copied().unwrap_or(0.0);
+        }
+        let [a, b, c, d, e, f, g, h] = effects;
+        Some(SourceParams {
+            lo: lo.extend(def.reach),
+            hi: hi.extend(shape),
+            effects_a: Vec4::new(a, b, c, d),
+            effects_b: Vec4::new(e, f, g, h),
+            wear: Vec4::new(def.wear, 0.0, 0.0, 0.0),
+        })
+    }
+
+    fn params(
+        &self,
+        layered: &Layered,
+        place: &GlobalTransform,
+        sources: &[SourceParams],
+    ) -> Params {
+        let (stack, overlays) = match &layered.kind {
+            Kind::Surface(id) | Kind::TiltedSurface(id) => (
+                self.layers(id, layered.condition),
+                self.def.surfaces.get(id).map(|s| &s.overlays),
+            ),
+            Kind::Prop(name) => (Vec::new(), self.def.prop(name).map(|p| &p.overlays)),
+        };
+        let world_from_texture = match layered.kind {
+            Kind::Surface(_) => Mat4::IDENTITY,
+            // Ohne Skalierung, damit ein Texel überall gleich groß ist.
+            Kind::TiltedSurface(_) | Kind::Prop(_) => {
+                let (_, rotation, translation) = place.to_scale_rotation_translation();
+                Mat4::from_rotation_translation(rotation, translation)
+            }
+        };
+        let nothing = BTreeMap::new();
+        let overlays = self.overlays(overlays.unwrap_or(&nothing), layered.condition);
+        let mut params = Params {
+            texture_from_world: world_from_texture.inverse(),
+            world_from_texture,
+            counts: IVec4::new(
+                stack.len() as i32,
+                overlays.len() as i32,
+                sources.len() as i32,
+                i32::from(layered.seed),
+            ),
+            ..default()
+        };
+        params.layers[..stack.len()].copy_from_slice(&stack);
+        params.overlays[..overlays.len()].copy_from_slice(&overlays);
+        params.sources[..sources.len()].copy_from_slice(sources);
+        params
+    }
+}
+
+/// Quader in der Welt, der einen gedrehten Quader umschließt.
+fn world_box(place: &GlobalTransform, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    let affine = place.affine();
+    let center = affine.transform_point3((min + max) / 2.0);
+    let half = (max - min) / 2.0;
+    let m = affine.matrix3;
+    let half = Vec3::from(m.x_axis.abs()) * half.x
+        + Vec3::from(m.y_axis.abs()) * half.y
+        + Vec3::from(m.z_axis.abs()) * half.z;
+    (center - half, center + half)
+}
+
+fn gap((alo, ahi): (Vec3, Vec3), (blo, bhi): (Vec3, Vec3)) -> f32 {
+    (alo - bhi).max(blo - ahi).max(Vec3::ZERO).length()
+}
+
+/// Teile frisch geladener Modelle bekommen [`Layered`] mit dem Namen ihres Materials.
+#[allow(clippy::type_complexity)]
+fn dress_models(
+    mut commands: Commands,
+    parts: Query<(Entity, &GltfMaterialName), (With<Mesh3d>, Without<Layered>)>,
+    parents: Query<&ChildOf>,
+    models: Query<&LayeredModel>,
+) {
+    for (part, name) in &parts {
+        let owner = parents.iter_ancestors(part).find(|&e| models.contains(e));
+        let Some((owner, model)) = owner.and_then(|e| Some((e, models.get(e).ok()?))) else {
+            continue;
+        };
+        commands.entity(part).insert(Layered {
+            kind: Kind::Prop(name.0.clone()),
+            condition: model.condition,
+            seed: model.seed,
+            ignores: Some(owner),
+        });
+    }
+}
+
+type Part = (
+    Entity,
+    &'static Layered,
+    &'static GlobalTransform,
+    Option<&'static Aabb>,
+    Option<&'static MeshMaterial3d<StandardMaterial>>,
+    Option<&'static MeshMaterial3d<LayeredMaterial>>,
+);
+
+/// Rechnet die Materialien neu, wenn sich ein Teil, sein Ort oder eine Quelle geändert hat.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn update_materials(
+    mut commands: Commands,
+    materials: Res<Materials>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut layered: ResMut<Assets<LayeredMaterial>>,
+    parts: Query<Part>,
+    sources: Query<(Entity, &Source, &GlobalTransform)>,
+    changed_parts: Query<
+        Entity,
+        (
+            With<Layered>,
+            Or<(Changed<Layered>, Changed<GlobalTransform>, Added<Aabb>)>,
+        ),
+    >,
+    changed_sources: Query<
+        (),
+        (
+            With<Source>,
+            Or<(Changed<Source>, Changed<GlobalTransform>)>,
+        ),
+    >,
+    mut removed: RemovedComponents<Source>,
+) {
+    let all = !changed_sources.is_empty() || removed.read().count() > 0;
+    if !all && changed_parts.is_empty() {
+        return;
+    }
+    let known: Vec<_> = sources
+        .iter()
+        .filter_map(|(entity, source, place)| {
+            let bounds = world_box(place, source.min, source.max);
+            let params = materials.source(&source.kind, bounds);
+            if params.is_none() {
+                warn_once!("Quelle „{}“ steht nicht in `sources`", source.kind);
+            }
+            Some((entity, bounds, params?))
+        })
+        .collect();
+    for (entity, part, place, aabb, plain, own) in &parts {
+        if !all && !changed_parts.contains(entity) {
+            continue;
+        }
+        let bounds = aabb.map(|b| world_box(place, b.min().into(), b.max().into()));
+        let mut near: Vec<_> = known
+            .iter()
+            .filter(|(source, ..)| part.ignores != Some(*source))
+            .map(|(_, at, params)| (bounds.map_or(0.0, |b| gap(b, *at)), params))
+            .filter(|(gap, params)| *gap < params.lo.w)
+            .collect();
+        // Die nächsten zuerst; bei Gleichstand nach dem Ort, nie nach der Entity.
+        near.sort_by(|(a, x), (b, y)| {
+            let place = |p: &SourceParams| p.lo.to_array().map(f32::to_bits);
+            a.partial_cmp(b)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| place(x).cmp(&place(y)))
+        });
+        if near.len() > MAX_SOURCES {
+            warn_once!("Mehr als {MAX_SOURCES} Quellen an einem Mesh, die fernsten fehlen");
+            near.truncate(MAX_SOURCES);
+        }
+        let near: Vec<_> = near.into_iter().map(|(_, params)| *params).collect();
+        let params = materials.params(part, place, &near);
+        if let Some(own) = own {
+            if layered
+                .get(&own.0)
+                .is_some_and(|m| m.extension.params != params)
+                && let Some(mut material) = layered.get_mut(&own.0)
+            {
+                material.extension.params = params;
+            }
+            continue;
+        }
+        let base = plain.and_then(|m| standard.get(&m.0)).cloned();
+        let material = layered.add(LayeredMaterial {
+            base: base.unwrap_or_else(|| StandardMaterial {
+                perceptual_roughness: 0.92,
+                reflectance: 0.2,
+                ..default()
+            }),
+            extension: LayeredExt {
+                params,
+                base: materials.base.clone(),
+                noise: materials.noise.clone(),
+                palette: materials.palette.clone(),
+            },
+        });
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(material));
+    }
+}
+
+#[cfg(test)]
+mod tests;

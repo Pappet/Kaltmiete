@@ -1,0 +1,115 @@
+// Grundtexturen, Schichtstapel, Auflagen und Umgebungsquellen (Notiz 0069).
+//
+// Jede Texturfläche hat 64 px je Meter. Wertepaare (gut, verfallen) gelten für den Zustand
+// 1,0 und 0,0; dazwischen wird gemischt, wobei der Verfall langsam beginnt. Anteile sind ungefähre Flächenanteile von 0 bis 1.
+//
+// Die Datei liegt nicht unter `content/`: Sie ändert nur das Bild und darf die Prüfsumme
+// von Spielständen und Aufnahmen nicht verändern.
+Materials(
+    // Farbrampen: sechs Töne von dunkel nach hell.
+    ramps: {
+        "brick": ("2a1714", "45221b", "632e22", "7d3d2a", "955037", "a96a4a"),
+        "mortar": ("332e28", "4a4339", "62594c", "7a705f", "91856f", "a69a82"),
+        "plaster": ("45423b", "5f5b51", "7a7567", "938d7e", "a9a393", "bdb6a6"),
+        "ochre": ("46331a", "634a24", "806232", "9b7a42", "b08e53", "c0a168"),
+        "coal_grey": ("2c2d2c", "414340", "575954", "6c6e68", "80827b", "93958d"),
+        "concrete": ("2b2d2c", "3e403e", "525451", "656762", "777972", "8a8b83"),
+        "sand": ("2b241b", "40372a", "574b39", "6c5e48", "807058", "93836a"),
+        "roof_tile": ("291714", "3d221c", "523026", "673d30", "7b4d3d", "8d604e"),
+        "wood": ("1c1512", "2b1f19", "3c2b21", "4f3a2b", "634a37", "785c45"),
+        "shadow": ("0b0a09", "12100e", "191613", "201c18", "27221d", "2e2822"),
+        "moss": ("181c13", "242a1a", "323a23", "424a2d", "535a38", "666a45"),
+        "rust": ("2a130c", "431d10", "5e2b15", "793c1c", "915027", "a5683a"),
+        "bare_iron": ("151617", "1f2021", "2a2b2c", "363636", "434241", "504e4b"),
+    },
+
+    // Grundtexturen: sauber und kachelbar. `joint` ist die Rampe der Fugen und Lücken.
+    textures: {
+        "brick": (pattern: Brick, ramp: "brick", joint: Some("mortar")),
+        "plaster_rough": (pattern: PlasterRough, ramp: "mortar"),
+        "plaster_smooth": (pattern: PlasterSmooth, ramp: "plaster"),
+        "paint": (pattern: Paint, ramp: "coal_grey"),
+        "slabs": (pattern: Slabs, ramp: "concrete", joint: Some("shadow")),
+        "sand": (pattern: Sand, ramp: "sand"),
+        "roof_tiles": (pattern: RoofTiles, ramp: "roof_tile", joint: Some("shadow")),
+        "battens": (pattern: Battens, ramp: "wood", joint: Some("shadow")),
+    },
+
+    // Auflagen: gibt es je genau einmal und passen auf alles. Mit `ramp` überdecken sie,
+    // sonst verschiebt `shade` die Helligkeit um so viele Stufen.
+    overlays: {
+        "chips": (noise: Patch, fineness: 0.75, ramp: Some("bare_iron"), roughness: Some(0.7)),
+        "rust": (noise: Patch, fineness: 0.6, ramp: Some("rust"), roughness: Some(0.95)),
+        "cracks": (noise: Crack, shade: -2.4),
+        "dirt": (noise: Patch, fineness: 0.45, shade: -1.5, roughness: Some(0.95)),
+        "soot": (noise: Streak, fineness: 0.5, shade: -1.2, roughness: Some(0.95)),
+        "moss": (noise: Patch, fineness: 0.7, ramp: Some("moss"), roughness: Some(1.0)),
+        "damp": (noise: Patch, fineness: 0.2, shade: -1.1, roughness: Some(0.35)),
+    },
+
+    // Bauflächen: Schichten von unten nach oben. Die unterste fehlt nie.
+    // Eine Auflage haftet nur, wenn sie hier genannt ist.
+    surfaces: {
+        "altbau_wall": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_rough", thickness: 1.0, wear: (0.0, 0.34), fineness: 0.3),
+                (texture: "plaster_smooth", thickness: 0.8, wear: (0.0, 0.52), fineness: 0.35),
+                (texture: "paint", ramp: Some("ochre"), thickness: 0.25, wear: (0.01, 0.66), fineness: 0.5),
+                (texture: "paint", ramp: Some("coal_grey"), thickness: 0.25, wear: (0.04, 0.8), fineness: 0.6),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.7),
+                "dirt": (0.02, 0.15),
+                "soot": (0.08, 0.4),
+                "moss": (0.0, 0.01),
+                "damp": (0.0, 0.15),
+            },
+        ),
+        "sidewalk": (
+            layers: [
+                (texture: "sand"),
+                (texture: "slabs", thickness: 0.9, wear: (0.0, 0.16), fineness: 0.5, breaks: Piece),
+            ],
+            overlays: {
+                "cracks": (0.05, 0.6),
+                "dirt": (0.03, 0.28),
+                "moss": (0.0, 0.06),
+                "damp": (0.03, 0.3),
+            },
+        ),
+        "tiled_roof": (
+            layers: [
+                (texture: "battens"),
+                (texture: "roof_tiles", thickness: 1.0, wear: (0.0, 0.22), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {
+                "dirt": (0.1, 0.4),
+                "moss": (0.01, 0.2),
+                "damp": (0.0, 0.2),
+            },
+        ),
+    },
+
+    // Oberflächen der Modelle, nach dem Namen des Materials im GLB. Ihre Grundfarbe bleibt.
+    // Gilt der längste passende Schlüssel, der im Namen vorkommt; "" ist der Rest.
+    props: {
+        "": (overlays: {"dirt": (0.0, 0.35)}),
+        "cast_iron": (overlays: {"rust": (0.04, 0.75), "dirt": (0.0, 0.3)}),
+        "steel": (overlays: {"rust": (0.0, 0.4), "dirt": (0.02, 0.5)}),
+        "enamel": (overlays: {"chips": (0.0, 0.26), "rust": (0.0, 0.16), "dirt": (0.02, 0.75)}),
+        "hdpe": (overlays: {"dirt": (0.05, 0.6)}),
+        "glass": (overlays: {"dirt": (0.0, 0.4)}),
+    },
+
+    // Quellen in der Umgebung. `effects` nennt Auflagen, `wear` hilft den Schichten beim Abfallen.
+    sources: {
+        "trash_bin": (shape: Around, reach: 1.1, effects: {"dirt": 0.95, "damp": 0.3}),
+        "stove": (shape: Around, reach: 0.5, effects: {"dirt": 0.45, "rust": 0.3}),
+        "window_sill": (shape: Below, reach: 1.1, wear: 0.16, effects: {"soot": 0.6, "damp": 0.35}),
+        "roof_edge": (shape: Below, reach: 0.8, wear: 0.08, effects: {"soot": 0.35, "damp": 0.3}),
+        "roof_drip": (shape: Around, reach: 0.5, effects: {"moss": 0.22, "damp": 0.5}),
+        "wall_base": (shape: Around, reach: 0.8, wear: 0.14, effects: {"damp": 0.55, "moss": 0.12}),
+        "wall_corner": (shape: Around, reach: 0.45, wear: 0.24),
+    },
+)

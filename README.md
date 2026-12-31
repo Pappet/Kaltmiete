@@ -36,6 +36,7 @@ crates/
   city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
   city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
+  city_materials     Schichtmaterial: Texturen, Auflagen, Umgebung (Testszene)
   city_physics       Adapter für Avian 3D
   city_tools_common  SPECTRUM-Look für die egui-Tools
   city_import        Blender-glTF-Import            (Programm)
