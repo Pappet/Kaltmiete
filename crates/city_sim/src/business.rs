@@ -2266,49 +2266,80 @@ pub(crate) fn close_shop(world: &mut World, account: &AccountId, now: SimTime) -
     let customers = unit_customers(world, &spec);
     let mut swept = 0;
     for (id, entity) in customers {
-        let task = world.get::<CurrentTask>(entity).cloned();
-        if let Some(task) = &task {
-            if task.task_id == SHOP_LEAVE_TASK {
-                continue;
-            }
-            let returns_open = task
-                .compensations
-                .iter()
-                .any(|c| c.kind == CompensationKind::ReturnGoods && !c.discharged);
-            if task.is_travelling() && !spec.places.contains(&task.place) && !returns_open {
-                continue;
-            }
-        }
         if crate::player::till::attends(world, id) {
             continue;
         }
-        if staffed {
-            let queued = world
-                .resource::<crate::queues::Queues>()
-                .place_of(id)
-                .is_some_and(|p| spec.places.contains(&p));
-            if queued || in_unit_joint(world, &spec, id) {
-                continue;
-            }
-        }
-        swept += 1;
-        match task {
-            Some(task) => {
-                emit(
-                    world,
-                    id,
-                    &task,
-                    TaskEventKind::InterruptedBy {
-                        kind: EventKind::ShopClosing,
-                        priority: SHOP_CLOSING_PRIORITY,
-                    },
-                );
-                abort_task(world, id, entity, &task, AbortReason::ShopClosing);
-            }
-            None => schedule_wake(world, id, entity, now + 1),
-        }
+        swept += u64::from(sweep(world, &spec, (id, entity), staffed, now));
     }
     swept
+}
+
+/// Kehrt `entity` aus dem geschlossenen Laden, siehe [`close_shop`]. `false`: ausgenommen.
+fn sweep(
+    world: &mut World,
+    spec: &BusinessSpec,
+    (id, entity): (AgentId, Entity),
+    staffed: bool,
+    now: SimTime,
+) -> bool {
+    let task = world.get::<CurrentTask>(entity).cloned();
+    if let Some(task) = &task {
+        if task.task_id == SHOP_LEAVE_TASK {
+            return false;
+        }
+        let returns_open = task
+            .compensations
+            .iter()
+            .any(|c| c.kind == CompensationKind::ReturnGoods && !c.discharged);
+        if task.is_travelling() && !spec.places.contains(&task.place) && !returns_open {
+            return false;
+        }
+    }
+    if staffed {
+        let queued = world
+            .resource::<crate::queues::Queues>()
+            .place_of(id)
+            .is_some_and(|p| spec.places.contains(&p));
+        if queued || in_unit_joint(world, spec, id) {
+            return false;
+        }
+    }
+    match task {
+        Some(task) => {
+            emit(
+                world,
+                id,
+                &task,
+                TaskEventKind::InterruptedBy {
+                    kind: EventKind::ShopClosing,
+                    priority: SHOP_CLOSING_PRIORITY,
+                },
+            );
+            abort_task(world, id, entity, &task, AbortReason::ShopClosing);
+        }
+        None => schedule_wake(world, id, entity, now + 1),
+    }
+    true
+}
+
+/// Die Schicht des Spielers bei `account` ist um, und mit ihr seine Personalrechte. Hat der
+/// Laden schon zu, hat ihn [`close_shop`] als Personal übergangen. Er geht also jetzt wie die
+/// Kundschaft. Bedient er noch jemanden, bringt er das zu Ende.
+pub(crate) fn shift_over(world: &mut World, account: &AccountId, id: AgentId, entity: Entity) {
+    let now = world.resource::<Clock>().now;
+    let Some(spec) = world.resource::<BusinessCatalog>().0.get(account).cloned() else {
+        return;
+    };
+    let day = world.resource::<Businesses>().by_account.get(account);
+    let day = day.and_then(|state| state.days.get(&now.day()));
+    if day.is_some_and(|day| day.is_open(now))
+        || !unit_customers(world, &spec).contains(&(id, entity))
+        || in_unit_joint(world, &spec, id)
+    {
+        return;
+    }
+    let staffed = staffed_now(world, account, now);
+    sweep(world, &spec, (id, entity), staffed, now);
 }
 
 /// Schritt 4: Jedes Fenster in Phase `Open` mit `closes == now` geht in
