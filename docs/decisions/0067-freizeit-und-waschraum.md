@@ -114,9 +114,9 @@ Bisher waren es `b03116d947376148`, `5bf117e410e350be`, `33fc744c5df50829`.
 
 - **Bewohner kaufen rund ein Fünftel weniger Getränke.** Früher standen sie schon im Kiosk, wenn ihnen
   langweilig wurde. Alle Bänder halten (Frage 10).
-- **Rechenzeit:** Im Lasttest mit 300 Bewohnern rund 14 % mehr (3,79 → 4,31 s für vier Spieltage), weil
-  Untätige öfter unterwegs sind und neu entscheiden. Der längste Tick lag zuletzt unverändert bei
-  4,6 ms, keiner über 8 ms (gemessen, bevor der Waschraum in den Saal kam).
+- **Rechenzeit:** Im Lasttest mit 300 Bewohnern rund 14 % mehr (3,81 → 4,37 s für vier Spieltage), weil
+  Untätige öfter unterwegs sind und neu entscheiden. Der längste Tick bleibt bei rund 2 ms, keiner
+  liegt über 8 ms.
 - **Zufall in den Tests:** Einige Tests hingen an einem bestimmten Tagesablauf. Alle Release-Tests und
   die der Simulation liefen deshalb mit vier Zufallsströmen der Freizeit, nicht nur mit
   `PASTIME_STREAM`. Keine Abweichung zeigt, dass Freizeit etwas verdrängt:
