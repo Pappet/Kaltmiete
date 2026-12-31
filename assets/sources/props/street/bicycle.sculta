@@ -1,0 +1,111 @@
+# Abgestelltes Berliner Stadtfahrrad (props/street/bicycle.glb)
+# Kaltmiete Basic Asset – Klassisches Vintage-Herrenrad / Stadtfahrrad (ca. 0.61×1.78×1.05 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (Vorderrad & Lenker, +Z in glTF), +Y ist Hinterrad & Gepäckträger (-Z in glTF).
+# Low-Poly-Budget: strikt <= 1500 Dreiecke im exportierten GLB (Einzelteile ohne Boolean-Union, damit keine Zusatzdreiecke entstehen).
+
+# Hilfsfunktion: Rohrsegment exakt von (x0,y0,z0) nach (x1,y1,z1) mit kleinem Überstand
+def seg(x0, y0, z0, x1, y1, z1, r, s=6, ext=0.004) = cyl(r, sqrt((x1-x0)*(x1-x0) + (y1-y0)*(y1-y0) + (z1-z0)*(z1-z0)) + ext*2, segs=s, z0=-ext) | rot(-atan2(sqrt((x1-x0)*(x1-x0) + (y1-y0)*(y1-y0)), z1-z0) * 180 / pi, 0, 0) | rot(0, 0, atan2(-(x1-x0), y1-y0) * 180 / pi) | move(x0, y0, z0)
+
+# Grundmaße (28"-Stadtrad)
+r_tire_major = 0.315
+r_tire_minor = 0.025
+z_axle = r_tire_major + r_tire_minor
+y_front = -0.55
+y_rear = 0.55
+
+# Rahmenknoten
+bb_y = 0.10
+bb_z = 0.28
+seat_y = 0.26
+seat_z = 0.78
+head_by = -0.39
+head_bz = 0.66
+head_ty = -0.32
+head_tz = 0.85
+
+# ── Reifen (dunkles Gummi, berühren exakt z = 0) ───────────────────────────
+tire_f = torus(r_tire_major, r_tire_minor, segs=16, rings=5) | rot(0, 90, 0) | move(0, y_front, z_axle) | smooth(35) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+tire_r = torus(r_tire_major, r_tire_minor, segs=16, rings=5) | rot(0, 90, 0) | move(0, y_rear, z_axle) | smooth(35) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+
+# Lenkergriffe (dunkles Gummi)
+grip_l = seg(-0.21, -0.315, 1.028, -0.29, -0.265, 1.028, 0.0155, 6, 0.002) | smooth(35) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+grip_r = seg( 0.21, -0.315, 1.028,  0.29, -0.265, 1.028, 0.0155, 6, 0.002) | smooth(35) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+
+# Pedale (direkt an den Kurbelenden befestigt, kein Spalt)
+pedal_r = box(0.085, 0.068, 0.022, at=(0.098, 0.01, 0.145)) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+pedal_l = box(0.085, 0.068, 0.022, at=(-0.098, 0.19, 0.415)) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+
+# Fußkappe des Seitenständers (satt auf z = 0)
+stand_foot = box(0.028, 0.036, 0.010, z0=0) | move(-0.18, 0.18, 0) | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.84)
+
+# ── Felgen, Naben, Speichen, Vorbau, Lenker, Sattelstütze, Kurbel & Ständer ─
+rim_f = torus(0.289, 0.011, segs=16, rings=4) | rot(0, 90, 0) | move(0, y_front, z_axle) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+rim_r = torus(0.289, 0.011, segs=16, rings=4) | rot(0, 90, 0) | move(0, y_rear, z_axle) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+hub_f = cyl(0.018, 0.11, segs=6, axis=x, at=(0, y_front, z_axle)) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+hub_r = cyl(0.020, 0.12, segs=6, axis=x, at=(0, y_rear, z_axle)) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+# 4 durchgehende Speichenstäbe pro Rad (= 8 sichtbare Speichen pro Rad)
+spoke_f0 = box(0.005, 0.005, 0.576) | rot(  0, 0, 0) | move(0, y_front, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_f1 = box(0.005, 0.005, 0.576) | rot( 45, 0, 0) | move(0, y_front, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_f2 = box(0.005, 0.005, 0.576) | rot( 90, 0, 0) | move(0, y_front, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_f3 = box(0.005, 0.005, 0.576) | rot(135, 0, 0) | move(0, y_front, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+spoke_r0 = box(0.005, 0.005, 0.576) | rot(  0, 0, 0) | move(0, y_rear, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_r1 = box(0.005, 0.005, 0.576) | rot( 45, 0, 0) | move(0, y_rear, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_r2 = box(0.005, 0.005, 0.576) | rot( 90, 0, 0) | move(0, y_rear, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+spoke_r3 = box(0.005, 0.005, 0.576) | rot(135, 0, 0) | move(0, y_rear, z_axle) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+# Sattelstütze, Vorbau & geschwungener Berliner Stadtlenker
+seatpost = seg(0, seat_y, seat_z - 0.02, 0, 0.295, 0.900, 0.012, 6, 0.002) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+stem_up  = seg(0, head_ty, head_tz - 0.01, 0, -0.29, 0.985, 0.012, 6, 0.002) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+stem_fwd = seg(0, -0.29, 0.985, 0, -0.35, 1.005, 0.012, 6, 0.004) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+bar_l  = seg(0, -0.35, 1.005, -0.14, -0.36, 1.028, 0.0105, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+bar_r  = seg(0, -0.35, 1.005,  0.14, -0.36, 1.028, 0.0105, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+bar_l2 = seg(-0.14, -0.36, 1.028, -0.215, -0.312, 1.028, 0.0105, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+bar_r2 = seg( 0.14, -0.36, 1.028,  0.215, -0.312, 1.028, 0.0105, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+# Tretlager, Kettenblatt & Kurbelarme
+bb_shell  = cyl(0.022, 0.088, segs=6, axis=x, at=(0, bb_y, bb_z)) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+chainring = cyl(0.088, 0.007, segs=12, axis=x, at=(0.048, bb_y, bb_z)) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+crank_r   = seg(0.056, bb_y, bb_z, 0.056, 0.01, 0.145, 0.009, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+crank_l   = seg(-0.056, bb_y, bb_z, -0.056, 0.19, 0.415, 0.009, 6, 0.003) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+# Seitenständer links, schräg bis auf den Boden (z = 0)
+kickstand = seg(-0.036, 0.145, 0.275, -0.18, 0.18, 0.006, 0.0085, 6, 0.002) | smooth(30) | mat("vintage_steel", color=(0.74, 0.76, 0.78), metallic=0.84, roughness=0.34)
+
+# ── Rahmen, Gabel & Gepäckträger (verblasstes Berliner Altblau) ────────────
+seat_tube = seg(0, bb_y, bb_z, 0, seat_y, seat_z, 0.0155, 6, 0.004) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+down_tube = seg(0, bb_y, bb_z, 0, head_by, head_bz, 0.0155, 6, 0.004) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+top_tube  = seg(0, 0.245, 0.745, 0, -0.33, 0.83, 0.014, 6, 0.004) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+head_tube = seg(0, head_by, head_bz, 0, head_ty, head_tz, 0.019, 6, 0.006) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+
+# Hinterbau (Kettenstreben & Sitzstreben)
+chain_l = seg(-0.038, bb_y, bb_z, -0.055, y_rear, z_axle, 0.009, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+chain_r = seg( 0.038, bb_y, bb_z,  0.055, y_rear, z_axle, 0.009, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+stay_l  = seg(-0.016, 0.245, 0.74, -0.055, y_rear, z_axle, 0.0085, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+stay_r  = seg( 0.016, 0.245, 0.74,  0.055, y_rear, z_axle, 0.0085, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+
+# Vorderradgabel + Gabelbrücke
+fork_crown = box(0.116, 0.034, 0.026, at=(0, head_by, head_bz - 0.01)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+fork_l     = seg(-0.050, head_by, head_bz - 0.01, -0.052, y_front, z_axle, 0.011, 6, 0.004) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+fork_r     = seg( 0.050, head_by, head_bz - 0.01,  0.052, y_front, z_axle, 0.011, 6, 0.004) | smooth(30) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+
+# Gepäckträger hinten
+rack_l       = box(0.012, 0.506, 0.012, at=(-0.068, 0.54, 0.725)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_r       = box(0.012, 0.506, 0.012, at=( 0.068, 0.54, 0.725)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_mid1    = box(0.138, 0.014, 0.012, at=(0, 0.44, 0.725)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_mid2    = box(0.138, 0.014, 0.012, at=(0, 0.62, 0.725)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_back    = box(0.148, 0.016, 0.014, at=(0, 0.79, 0.725)) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_strut_l = seg(-0.055, y_rear, z_axle, -0.068, 0.74, 0.725, 0.0065, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_strut_r = seg( 0.055, y_rear, z_axle,  0.068, 0.74, 0.725, 0.0065, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_arm_l   = seg(-0.018, 0.245, 0.725, -0.068, 0.30, 0.725, 0.0065, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+rack_arm_r   = seg( 0.018, 0.245, 0.725,  0.068, 0.30, 0.725, 0.0065, 4, 0.003) | mat("frame_faded_blue", color=(0.24, 0.37, 0.44), metallic=0.32, roughness=0.46)
+
+# ── Abgenutzter dunkler Ledersattel ──────────────────────────────────────────
+saddle = extrude2d([
+    (-0.020, 0.16), ( 0.020, 0.16),
+    ( 0.028, 0.25), ( 0.072, 0.36),
+    ( 0.064, 0.41), (-0.064, 0.41),
+    (-0.072, 0.36), (-0.028, 0.25),
+], 0.892, 0.928) | smooth(35) | mat("saddle_leather", color=(0.24, 0.16, 0.11), roughness=0.72)

@@ -1,0 +1,76 @@
+# Handtuchhalter mit Handtuch (props/sanitary/towel_rail.glb)
+# Kaltmiete Basic Asset – Wandmontierter Chrom-Handtuchhalter mit gefaltetem Baumwoll-Badetuch (~0,60 × 0,10 × 0,60 m).
+# Ausrichtung: Flache Wandrosetten exakt bei y = 0, Stange und Handtuch ragen Richtung -Y (y = 0 .. -0.10, +Z in glTF).
+# Unterkante des hängenden Handtuchs bei z = 0, Stangenachse bei z = 0.56 m, symmetrisch um x = 0.
+
+bar_z = 0.560
+bar_y = -0.068
+bar_r = 0.010
+bar_w = 0.600
+post_x = 0.265
+
+# Angelaufenes Chrom (dezenter Altbau-Glanz)
+# Zwei flache runde Wandrosetten an y = 0 (r = 0.026 m, Dicke 0.012 m)
+rosette_l = cyl(0.026, 0.012, segs=16, axis=y, at=(-post_x, -0.006, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+rosette_r = cyl(0.026, 0.012, segs=16, axis=y, at=(post_x, -0.006, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+# Kurze Wandabstandshalter von der Rosette zur Stange
+standoff_l = cyl(0.0075, 0.060, segs=8, axis=y, at=(-post_x, -0.038, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+standoff_r = cyl(0.0075, 0.060, segs=8, axis=y, at=(post_x, -0.038, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+# Kleine Klemmringe / Aufnahmen an der horizontalen Stange
+collar_l = cyl(0.0135, 0.018, segs=10, axis=x, at=(-post_x, bar_y, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+collar_r = cyl(0.0135, 0.018, segs=10, axis=x, at=(post_x, bar_y, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+# Horizontale verchromte Rohrstange (0.60 m breit)
+rail = cyl(bar_r, bar_w, segs=12, axis=x, at=(0, bar_y, bar_z))
+  | smooth(35)
+  | mat("tarnished_chrome", color=(0.74, 0.75, 0.76), metallic=0.88, roughness=0.30)
+
+# Über die Stange gelegtes, gefaltetes Baumwoll-Badetuch (Taubenblau, matt)
+# Profil als (z_world, y_world), wird per rot(0, -90, 0) in die Weltkoordinaten gedreht.
+# Vorderbahn (-Y) hängt bis exakt z = 0, Rückbahn (+Y) leicht kürzer bis z = 0.055.
+# Äußere Rundung über der Stange bis y = -0.096, rückseitig sicher frei vor der Wand (y = -0.040).
+towel_w = 0.380
+towel = extrude2d([
+    (0.000, -0.096),
+    (0.000, -0.084),
+    (0.556, -0.080),
+    (0.568, -0.077),
+    (0.573, -0.068),
+    (0.568, -0.059),
+    (0.556, -0.056),
+    (0.055, -0.052),
+    (0.055, -0.040),
+    (0.558, -0.044),
+    (0.576, -0.049),
+    (0.585, -0.060),
+    (0.585, -0.076),
+    (0.576, -0.087),
+    (0.558, -0.092),
+], -towel_w / 2, towel_w / 2)
+  | rot(0, -90, 0)
+  | smooth(35)
+  | mat("towel_blue", color=(0.36, 0.47, 0.55), roughness=0.92)
+
+# Eingewebte beige Bordüre nahe Saum (Vorder- und Rückbahn)
+trim_front = box(towel_w + 0.002, 0.014, 0.028, at=(0, -0.0895, 0.062))
+  | mat("towel_beige", color=(0.80, 0.75, 0.66), roughness=0.90)
+
+trim_back = box(towel_w + 0.002, 0.014, 0.028, at=(0, -0.0465, 0.115))
+  | mat("towel_beige", color=(0.80, 0.75, 0.66), roughness=0.90)
