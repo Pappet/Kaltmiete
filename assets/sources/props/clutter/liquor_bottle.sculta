@@ -1,0 +1,61 @@
+# Schnapsflasche / Korn- bzw. Kräuterschnaps (props/clutter/liquor_bottle.glb)
+# Kaltmiete Basic Asset – Gritty 80er/90er Berliner Eckkneipen-Schnapsflasche (ca. 0,082 × 0,082 × 0,290 m).
+# Koordinaten: Z-up in Metern, Boden exakt bei z = 0, Frontetikett nach -y, symmetrisch um x = 0, y = 0.
+
+# Dunkles olivbraunes Glas (Rotationsprofil mit stabilem Fuß, geradem Bauch, abfallender Schulter und langem Hals)
+glass_body = revolve([
+    (0.036, 0.000),
+    (0.0405, 0.008),
+    (0.0405, 0.156),
+    (0.0395, 0.168),
+    (0.0330, 0.184),
+    (0.0215, 0.204),
+    (0.0155, 0.220),
+    (0.0142, 0.232),
+    (0.0140, 0.264),
+    (0.0155, 0.269),
+    (0.0155, 0.281),
+    (0.0128, 0.284),
+    (0.000, 0.284),
+], segs=28)
+  | smooth(45)
+  | mat("liquor_olive_brown_glass", color=(0.16, 0.14, 0.06), alpha=0.88, roughness=0.14, metallic=0.04)
+
+# Hilfsschnitt für ein rechteckiges Frontetikett (Rückseite +y wegschneiden, Front zeigt nach -y)
+_back_cut = box(0.11, 0.08, 0.14)
+  | move(0, 0.032, 0.088)
+
+# Vergilbtes Papier-Frontetikett (hohler pipe-Bogen ohne sichtbare Deckelflächen durch das Glas)
+label_front = pipe(0.0410, 0.0405, 0.092, segs=28)
+  | move(0, 0, 0.086)
+  | cut(_back_cut)
+  | smooth(35)
+  | mat("liquor_label_yellowed_paper", color=(0.82, 0.76, 0.60), roughness=0.84)
+
+# Dezenter, gedämpfter karmesinroter Akzentstreifen im unteren Bereich des Frontetiketts
+label_stripe = pipe(0.0413, 0.0409, 0.018, segs=28)
+  | move(0, 0, 0.060)
+  | cut(_back_cut)
+  | smooth(35)
+  | mat("liquor_label_crimson_stripe", color=(0.48, 0.16, 0.14), roughness=0.78)
+
+# Schmaler dunkler Randstreifen oben auf dem Frontetikett (Klassiker-Optik)
+label_top_rule = pipe(0.0412, 0.0408, 0.005, segs=28)
+  | move(0, 0, 0.123)
+  | cut(_back_cut)
+  | smooth(35)
+  | mat("liquor_label_olive_ink", color=(0.24, 0.20, 0.13), roughness=0.82)
+
+# Dezentes Halsband / Banderole am Übergang zum Hals (hohl, ohne Deckel)
+neck_collar = pipe(0.0149, 0.0143, 0.022, segs=24)
+  | move(0, 0, 0.236)
+  | smooth(40)
+  | mat("liquor_neck_collar_paper", color=(0.76, 0.69, 0.54), roughness=0.82)
+
+# Stumpfer, gebürsteter Aluminium-Schraubverschluss mit Sicherheitsring
+screw_cap = union([
+    cyl(0.0160, 0.026, segs=24, z0=0.264) | bevel(top_rim, 0.0018, segs=1),
+    pipe(0.0164, 0.0143, 0.006, segs=24) | move(0, 0, 0.260),
+])
+  | smooth(35)
+  | mat("liquor_cap_dull_aluminum", color=(0.66, 0.67, 0.65), metallic=0.80, roughness=0.42)

@@ -1,0 +1,127 @@
+# Friseurstuhl (props/shop/barber_chair.glb)
+# Kaltmiete Basic Asset – Klassischer Kiez-Friseurstuhl mit Chrom-Tellerfuß,
+# Hydraulikpumpe, oxblood-roter Lederpolsterung, verstellbarer Kopfstütze und
+# Fußstütze vorn. Maße ca. B 0,66 m × T 0,95 m × H 1,05 m, Sitzhöhe ca. 0,52 m.
+# Ausrichtung: -Y ist Vorderseite / Fußstütze (+Z in glTF), +Y ist Rückenlehne (-Z in glTF), Boden bei z = 0.
+
+seat_z = 0.52
+
+# Schwerer runder Chrom-Tellerfuß (flach auf z = 0) + Hydraulikzylinder
+_base_plate = cyl(0.285, 0.022, segs=12, z0=0.0)
+_base_step = cyl(0.245, 0.022, segs=12, z0=0.018)
+_base_collar = cyl(0.115, 0.042, segs=12, z0=0.036)
+_hyd_outer = cyl(0.088, 0.180, segs=12, z0=0.068)
+_hyd_cap = cyl(0.095, 0.024, segs=12, z0=0.238)
+_hyd_piston = cyl(0.044, 0.145, segs=12, z0=0.255)
+
+# Hinterer Fußpumpen-Hebel mit breitem Pedal (+Y)
+_pump_collar = cyl(0.096, 0.028, segs=12, z0=0.095)
+_pump_arm = box(0.026, 0.28, 0.016, at=(0, 0, 0))
+  | rot(8, 0, 0)
+  | move(0, 0.215, 0.122)
+_pump_pedal = box(0.165, 0.040, 0.014, at=(0, 0.355, 0.142))
+  | bevel(all, 0.004, segs=1)
+
+# Chrom-Sitzrahmen und Schürze unter dem Polster
+_seat_skirt = box(0.515, 0.490, 0.038, at=(0, -0.020, 0.445))
+  | bevel(vertical, 0.020, segs=1)
+  | bevel(bottom_rim, 0.006, segs=1)
+
+# Rückenschale und Neigungsbeschläge (nach hinten um -10° um X geneigt)
+_back_shell = box(0.455, 0.026, 0.350, at=(0, 0.034, 0.0))
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.005, segs=1)
+  | bevel(bottom_rim, 0.005, segs=1)
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+
+_back_strut_l = box(0.032, 0.026, 0.260, at=(-0.155, 0.042, -0.145))
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+_back_strut_r = box(0.032, 0.026, 0.260, at=( 0.155, 0.042, -0.145))
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+
+# Doppel-Chromstangen und Rückplatte der verstellbaren Kopfstütze
+_head_post_l = cyl(0.011, 0.165, segs=10, at=(-0.068, 0.024, 0.225))
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+_head_post_r = cyl(0.011, 0.165, segs=10, at=( 0.068, 0.024, 0.225))
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+_head_plate = box(0.210, 0.018, 0.088, at=(0, 0.026, 0.305))
+  | bevel(all, 0.004, segs=1)
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+
+# Seitliche Chrom-Armlehnenbügel (links und rechts, Gesamtbreite 0,66 m)
+_arm_l_low = box(0.056, 0.030, 0.024, at=(-0.268, 0.115, 0.445)) | bevel(all, 0.005, segs=1)
+_arm_r_low = box(0.056, 0.030, 0.024, at=( 0.268, 0.115, 0.445)) | bevel(all, 0.005, segs=1)
+_arm_l_low_f = box(0.056, 0.030, 0.024, at=(-0.268, -0.105, 0.445)) | bevel(all, 0.005, segs=1)
+_arm_r_low_f = box(0.056, 0.030, 0.024, at=( 0.268, -0.105, 0.445)) | bevel(all, 0.005, segs=1)
+_arm_l_post_b = box(0.028, 0.034, 0.220, at=(-0.295, 0.115, 0.548)) | bevel(vertical, 0.006, segs=1)
+_arm_r_post_b = box(0.028, 0.034, 0.220, at=( 0.295, 0.115, 0.548)) | bevel(vertical, 0.006, segs=1)
+_arm_l_post_f = box(0.028, 0.034, 0.220, at=(-0.295, -0.105, 0.548)) | bevel(vertical, 0.006, segs=1)
+_arm_r_post_f = box(0.028, 0.034, 0.220, at=( 0.295, -0.105, 0.548)) | bevel(vertical, 0.006, segs=1)
+_arm_l_rail = box(0.052, 0.340, 0.020, at=(-0.295, 0.000, 0.652)) | bevel(all, 0.005, segs=1)
+_arm_r_rail = box(0.052, 0.340, 0.020, at=( 0.295, 0.000, 0.652)) | bevel(all, 0.005, segs=1)
+
+# Vorderer Fußstützen-Rahmen (-Y)
+_foot_arm_l = box(0.024, 0.030, 0.370, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(-44, 0, 0)
+  | move(-0.165, -0.295, 0.285)
+_foot_arm_r = box(0.024, 0.030, 0.370, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(-44, 0, 0)
+  | move( 0.165, -0.295, 0.285)
+_foot_cross = cyl(0.013, 0.365, segs=10, axis=x, at=(0, -0.415, 0.160))
+_foot_ext_l = box(0.022, 0.165, 0.022, at=(-0.165, -0.480, 0.160)) | bevel(all, 0.004, segs=1)
+_foot_ext_r = box(0.022, 0.165, 0.022, at=( 0.165, -0.480, 0.160)) | bevel(all, 0.004, segs=1)
+_foot_bumper = cyl(0.012, 0.370, segs=10, axis=x, at=(0, -0.558, 0.164))
+
+chrome_parts = union([
+    _base_plate, _base_step, _base_collar, _hyd_outer, _hyd_cap, _hyd_piston,
+    _pump_collar, _pump_arm, _pump_pedal,
+    _seat_skirt, _back_shell, _back_strut_l, _back_strut_r,
+    _head_post_l, _head_post_r, _head_plate,
+    _arm_l_low, _arm_r_low, _arm_l_low_f, _arm_r_low_f,
+    _arm_l_post_b, _arm_r_post_b, _arm_l_post_f, _arm_r_post_f,
+    _arm_l_rail, _arm_r_rail,
+    _foot_arm_l, _foot_arm_r, _foot_cross, _foot_ext_l, _foot_ext_r, _foot_bumper,
+]) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Dunkler Metall-Unterbau (Chassis, Gelenke) und gerippte Trittplatte
+_chassis = box(0.410, 0.390, 0.060, at=(0, 0.005, 0.405)) | bevel(all, 0.010, segs=1)
+_hinge_l = cyl(0.030, 0.048, segs=10, axis=x, at=(-0.155, 0.195, 0.435))
+_hinge_r = cyl(0.030, 0.048, segs=10, axis=x, at=( 0.155, 0.195, 0.435))
+_foot_plate = box(0.360, 0.185, 0.016, at=(0, -0.465, 0.168)) | bevel(top_rim, 0.004, segs=1)
+_foot_ribs = [
+    box(0.018, 0.155, 0.008, at=(-0.120 + i * 0.060, -0.465, 0.178))
+    for i in range(5)
+]
+
+metal_dark = union([_chassis, _hinge_l, _hinge_r, _foot_plate] + _foot_ribs)
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Gepolsterte Oxblood-Lederkissen (Sitz, Lehne, Kopfstütze, Armlehnen)
+_seat_pad = box(0.490, 0.465, 0.072, at=(0, -0.020, seat_z - 0.035))
+  | bevel(vertical, 0.026, segs=1)
+  | bevel(top_rim, 0.016, segs=1)
+  | bevel(bottom_rim, 0.008, segs=1)
+
+_back_pad = box(0.440, 0.068, 0.340, at=(0, -0.008, 0.0))
+  | bevel(all, 0.018, segs=1)
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+
+_head_pad = box(0.240, 0.062, 0.115, at=(0, -0.002, 0.305))
+  | bevel(all, 0.016, segs=1)
+  | rot(-10, 0, 0)
+  | move(0, 0.225, 0.700)
+
+_arm_pad_l = box(0.070, 0.380, 0.044, at=(-0.295, -0.005, 0.676)) | bevel(all, 0.014, segs=1)
+_arm_pad_r = box(0.070, 0.380, 0.044, at=( 0.295, -0.005, 0.676)) | bevel(all, 0.014, segs=1)
+
+leather_cushions = union([_seat_pad, _back_pad, _head_pad, _arm_pad_l, _arm_pad_r])
+  | mat("leather_oxblood", color=(0.40, 0.14, 0.13), roughness=0.48)

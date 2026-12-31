@@ -1,0 +1,60 @@
+# Waschpulver-Karton, 80er/90er (props/clutter/detergent_box.glb)
+# Kaltmiete Basic Asset – Klassischer deutscher Waschpulver-Karton (22×10×28 cm)
+# mit gefalteter Deckelnaht, verblasstem Retro-Bandgrafik-Druck und Tragegriff, Boden bei z = 0.
+# Ausrichtung: -Y ist bedruckte Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.22
+d = 0.10
+h = 0.28
+
+# Hauptkörper aus leicht vergilbter, matter weißer Kartonpappe
+body = box(w, d, h, z0=0)
+  | bevel(vertical, 0.004, segs=1)
+  | bevel(top_rim, 0.0025, segs=1)
+  | mat("detergent_carton", color=(0.85, 0.82, 0.73), roughness=0.84)
+
+# Dezente gefaltete Deckel-Klappennaht / Kartonlippe oben
+_lid_seam_center = box(w - 0.006, 0.004, 0.0022, z0=h - 0.0005)
+_lid_flap_front = box(w + 0.0024, d + 0.0024, 0.011, z0=h - 0.015)
+  | bevel(vertical, 0.0046, segs=1)
+_lid_flap_cut = box(w - 0.006, d - 0.006, 0.020, z0=h - 0.020)
+_lid_lip = _lid_flap_front | cut(_lid_flap_cut)
+lid_seam = union([_lid_seam_center, _lid_lip])
+  | mat("detergent_carton_seam", color=(0.76, 0.72, 0.62), roughness=0.88)
+
+# Umlaufende verblasste Retro-Farbbänder (gedecktes Kobaltblau & warmes Ocker)
+blue_band = box(w + 0.0018, d + 0.0018, 0.068, z0=0.042)
+  | bevel(vertical, 0.0046, segs=1)
+  | mat("detergent_cobalt", color=(0.24, 0.36, 0.56), roughness=0.72)
+
+ochre_stripe = box(w + 0.0022, d + 0.0022, 0.014, z0=0.110)
+  | bevel(vertical, 0.0048, segs=1)
+  | mat("detergent_ochre", color=(0.75, 0.55, 0.24), roughness=0.74)
+
+# Gedämpftes blaues Kopffeld auf Vorder- (-Y) und Rückseite (+Y)
+_header_f = box(0.168, 0.002, 0.024, at=(0, -d/2 - 0.0006, h - 0.038))
+_header_b = box(0.168, 0.002, 0.024, at=(0,  d/2 + 0.0006, h - 0.038))
+header_panels = union([_header_f, _header_b])
+  | mat("detergent_cobalt_dark", color=(0.19, 0.29, 0.46), roughness=0.74)
+
+# Verblasstes karmesinrotes Retro-Emblem (Kreisbadge) vorn (-Y) und hinten (+Y)
+_badge_f = cyl(0.038, 0.0024, segs=22, axis=y, at=(0, -d/2 - 0.0008, 0.168))
+_badge_b = cyl(0.038, 0.0024, segs=22, axis=y, at=(0,  d/2 + 0.0008, 0.168))
+crimson_badges = union([_badge_f, _badge_b])
+  | mat("detergent_crimson", color=(0.64, 0.22, 0.21), roughness=0.70)
+
+# Kleiner ockerfarbener Innenakzent auf dem Emblem
+_core_f = cyl(0.019, 0.0028, segs=18, axis=y, at=(0, -d/2 - 0.0012, 0.168))
+_core_b = cyl(0.019, 0.0028, segs=18, axis=y, at=(0,  d/2 + 0.0012, 0.168))
+badge_cores = union([_core_f, _core_b])
+  | mat("detergent_ochre_light", color=(0.82, 0.66, 0.34), roughness=0.70)
+
+# Flacher, bogenförmiger Kunststoff-Tragegriff mittig auf der Oberseite
+_handle_arch = arc_tube(center=(0, 0, 0), rx=0.048, rz=0.026, start=0, end=180, r=0.0052)
+  | move(0, 0, h - 0.001)
+_mount_l = box(0.018, 0.018, 0.005, at=(-0.048, 0, h + 0.001))
+  | bevel(vertical, 0.003, segs=1)
+_mount_r = box(0.018, 0.018, 0.005, at=( 0.048, 0, h + 0.001))
+  | bevel(vertical, 0.003, segs=1)
+carry_handle = union([_handle_arch, _mount_l, _mount_r])
+  | mat("detergent_handle_plastic", color=(0.82, 0.80, 0.72), roughness=0.44)

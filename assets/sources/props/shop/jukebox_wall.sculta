@@ -1,0 +1,218 @@
+# Wand-Musikbox (props/shop/jukebox_wall.glb)
+# Kaltmiete Basic Asset – Nostalgische 80er/90er-Eckkneipen-Musikbox (60×28×76 cm) mit
+# vergilbtem Titelkarten-Raster, Tastenfeld, Münzeinwurf, Lautsprechergitter und
+# gedimmten Bernstein-/Magenta-Leuchtstreifen. Boden/Unterkante exakt bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Wand-/Rückseite (-Z in glTF), symmetrisch um x = 0.
+
+# Gesamtmaße (m)
+w = 0.60
+d = 0.28
+h = 0.76
+
+# Grundkörper (leicht schmaler als die äußeren Chrom-Zierrippen)
+body_w = 0.56
+body_y_front = -0.090
+body_y_back = 0.140
+body_d = body_y_back - body_y_front
+
+# --- Hauptgehäuse: dunkel-anthrazitfarbenes Metall mit Bogenkopf ---
+_body_main = box(body_w, body_d, 0.640, z0=0.0)
+  | move(0, (body_y_front + body_y_back) / 2, 0)
+  | bevel(vertical, 0.014, segs=2)
+
+# Gewölbte Oberkante (Extrusion in X-Y, dann in die X-Z-Ebene gedreht)
+_crown_pts = [
+    (-0.278, 0.000),
+    (-0.278, 0.020),
+    (-0.245, 0.058),
+    (-0.190, 0.088),
+    (-0.115, 0.106),
+    (0.000, 0.114),
+    (0.115, 0.106),
+    (0.190, 0.088),
+    (0.245, 0.058),
+    (0.278, 0.020),
+    (0.278, 0.000),
+]
+_body_crown = extrude2d(_crown_pts, -body_d / 2, body_d / 2)
+  | rot(90, 0, 0)
+  | move(0, (body_y_front + body_y_back) / 2, 0.625)
+
+# Ausschnitte für Titelkarten-Feld, Lautsprechermulde und oberes Marquee-Fenster
+_grid_cut = box(0.436, 0.080, 0.308, at=(0, body_y_front + 0.012, 0.470))
+  | bevel(vertical, 0.008, segs=1)
+_speaker_cut = box(0.464, 0.060, 0.108, at=(0, body_y_front + 0.004, 0.086))
+  | bevel(vertical, 0.006, segs=1)
+
+# Rückseitige Wandhalterung (bündig an y = +0.140)
+_mount_l = box(0.080, 0.012, 0.055, at=(-0.190, body_y_back - 0.006, 0.560))
+_mount_r = box(0.080, 0.012, 0.055, at=(0.190, body_y_back - 0.006, 0.560))
+
+cabinet_body = union([_body_main, _body_crown, _mount_l, _mount_r])
+  | cut(_grid_cut)
+  | cut(_speaker_cut)
+  | mat("jukebox_anthracite", color=(0.14, 0.15, 0.17), metallic=0.58, roughness=0.48)
+
+# --- Dunkle Walnuss-Seitenblenden (warmer Kneipen-Kontrast) ---
+_walnut_l = box(0.014, 0.175, 0.560, at=(-body_w / 2 - 0.002, 0.025, 0.335))
+  | bevel(all, 0.003, segs=1)
+_walnut_r = box(0.014, 0.175, 0.560, at=(body_w / 2 + 0.002, 0.025, 0.335))
+  | bevel(all, 0.003, segs=1)
+
+walnut_panels = union([_walnut_l, _walnut_r])
+  | mat("jukebox_walnut", color=(0.30, 0.19, 0.12), roughness=0.66)
+
+# --- Unteres Bedienpult (ragende Wahl-Konsole bis y ≈ -0.138) ---
+_console_main = box(0.540, 0.056, 0.116, at=(0, -0.106, 0.222))
+  | bevel(vertical, 0.008, segs=2)
+  | bevel(top_rim, 0.005, segs=1)
+  | bevel(bottom_rim, 0.005, segs=1)
+
+_console_face_cut = box(0.320, 0.026, 0.072, at=(-0.068, -0.130, 0.222))
+
+control_console = (_console_main | cut(_console_face_cut))
+  | mat("console_metal", color=(0.17, 0.18, 0.20), metallic=0.62, roughness=0.44)
+
+# --- Angegrauter / angelaufener Chrom-Außenrahmen, Bogen und Zierrippen ---
+# Seitliche Chrom-Ribs (Außenkante exakt bei ±0.300 m)
+_rib_l = box(0.024, 0.044, 0.634, z0=0.0)
+  | move(-0.288, -0.082, 0)
+  | bevel(vertical, 0.007, segs=1)
+_rib_r = box(0.024, 0.044, 0.634, z0=0.0)
+  | move(0.288, -0.082, 0)
+  | bevel(vertical, 0.007, segs=1)
+
+# Chrom-Schulterkappen am Übergang von Seitenrippe zum Bogen
+_cap_l = box(0.030, 0.042, 0.014, at=(-0.285, -0.086, 0.632))
+  | bevel(all, 0.003, segs=1)
+_cap_r = box(0.030, 0.042, 0.014, at=(0.285, -0.086, 0.632))
+  | bevel(all, 0.003, segs=1)
+
+# Oberer Chrom-Bogen (Scheitel exakt bei z = 0.760 m)
+_top_arch = arc_tube(center=(0, 0, 0), rx=0.286, rz=0.112, start=0, end=180, r=0.016, segs=28)
+  | move(0, -0.088, 0.632)
+
+# Untere Chrom-Sockelleiste (exakt bei z = 0)
+_base_trim = box(0.588, 0.048, 0.024, z0=0.0)
+  | move(0, -0.084, 0)
+  | bevel(top_rim, 0.004, segs=1)
+
+# Horizontale Chrom-Trennleisten (über Lautsprecher, über Tastenfeld, über Titelkarten)
+_trim_low = box(0.548, 0.022, 0.014, at=(0, -0.098, 0.150))
+  | bevel(all, 0.003, segs=1)
+_trim_mid = box(0.548, 0.020, 0.014, at=(0, -0.098, 0.292))
+  | bevel(all, 0.003, segs=1)
+_trim_high = box(0.506, 0.020, 0.014, at=(0, -0.098, 0.638))
+  | bevel(all, 0.003, segs=1)
+
+# Lautsprechergitter: 6 waagerechte Metalllamellen + 2 senkrechte Streben
+_grille_slats = [
+    box(0.468, 0.016, 0.008, at=(0, -0.092, 0.044 + i * 0.017))
+    for i in range(6)
+]
+_grille_ribs = [
+    box(0.010, 0.012, 0.104, at=(-0.115, -0.086, 0.086)),
+    box(0.010, 0.012, 0.104, at=(0.115, -0.086, 0.086)),
+]
+
+# Münzeinwurf-Blende rechts auf dem Bedienpult
+_coin_plate = box(0.096, 0.014, 0.082, at=(0.172, -0.130, 0.222))
+  | bevel(all, 0.003, segs=1)
+_coin_return_lip = box(0.046, 0.014, 0.007, at=(0.172, -0.135, 0.190))
+
+chrome_trim = union([
+    _rib_l, _rib_r, _cap_l, _cap_r, _top_arch, _base_trim,
+    _trim_low, _trim_mid, _trim_high,
+    _coin_plate, _coin_return_lip,
+] + _grille_slats + _grille_ribs)
+  | mat("tarnished_chrome", color=(0.68, 0.66, 0.61), metallic=0.86, roughness=0.32)
+
+# --- Seitliche Neon-/Akzent-Leuchtstreifen (dezent emissiv) ---
+_amber_strip_l = box(0.012, 0.014, 0.312, at=(-0.258, -0.096, 0.468))
+  | bevel(all, 0.002, segs=1)
+_amber_strip_r = box(0.012, 0.014, 0.312, at=(0.258, -0.096, 0.468))
+  | bevel(all, 0.002, segs=1)
+_marquee_glow = box(0.240, 0.010, 0.036, at=(0, -0.094, 0.680))
+  | bevel(all, 0.002, segs=1)
+_coin_lamp = box(0.022, 0.010, 0.010, at=(0.172, -0.136, 0.253))
+
+neon_amber = union([_amber_strip_l, _amber_strip_r, _marquee_glow, _coin_lamp])
+  | mat("neon_amber_dim", color=(0.95, 0.58, 0.22), emissive=(0.90, 0.42, 0.10), emissive_strength=0.95, roughness=0.25)
+
+_magenta_strip_l = box(0.008, 0.012, 0.304, at=(-0.242, -0.094, 0.468))
+_magenta_strip_r = box(0.008, 0.012, 0.304, at=(0.242, -0.094, 0.468))
+
+neon_magenta = union([_magenta_strip_l, _magenta_strip_r])
+  | mat("neon_magenta_dim", color=(0.86, 0.34, 0.60), emissive=(0.80, 0.20, 0.50), emissive_strength=0.85, roughness=0.26)
+
+# --- Dunkle Auskleidungen, Rasterrahmen für Titelkarten, Münzschlitz & Lautsprecherstoff ---
+_grid_back = box(0.434, 0.012, 0.304, at=(0, -0.062, 0.470))
+_speaker_back = box(0.460, 0.014, 0.106, at=(0, -0.072, 0.086))
+_keypad_back = box(0.318, 0.012, 0.070, at=(-0.068, -0.120, 0.222))
+
+# Äußerer Rahmen und Innenstege des Titelkarten-Rasters (3 Spalten × 5 Zeilen)
+_gf_top = box(0.440, 0.020, 0.012, at=(0, -0.082, 0.622))
+_gf_bot = box(0.440, 0.020, 0.012, at=(0, -0.082, 0.318))
+_gf_l = box(0.014, 0.020, 0.312, at=(-0.214, -0.082, 0.470))
+_gf_r = box(0.014, 0.020, 0.312, at=(0.214, -0.082, 0.470))
+_gf_cols = [
+    box(0.010, 0.016, 0.300, at=(-0.070, -0.079, 0.470)),
+    box(0.010, 0.016, 0.300, at=(0.070, -0.079, 0.470)),
+]
+_gf_rows = [
+    box(0.428, 0.016, 0.008, at=(0, -0.079, 0.380 + i * 0.060))
+    for i in range(4)
+]
+
+# Münzschlitz & Rückgabeklappe
+_coin_slot = box(0.008, 0.010, 0.022, at=(0.154, -0.136, 0.232))
+_coin_return = box(0.044, 0.010, 0.017, at=(0.172, -0.134, 0.202))
+_marquee_frame = box(0.258, 0.012, 0.050, at=(0, -0.088, 0.680))
+  | cut(box(0.238, 0.030, 0.034, at=(0, -0.088, 0.680)))
+
+# Feine "Titeltext"-Streifen auf den Karten (3 Spalten × 5 Zeilen = 15 Karten)
+_card_lines = [
+    box(0.082, 0.004, 0.005, at=(-0.142 + (i // 5) * 0.142, -0.071, 0.354 + (i % 5) * 0.060))
+    for i in range(15)
+] + [
+    box(0.060, 0.004, 0.004, at=(-0.142 + (i // 5) * 0.142, -0.071, 0.343 + (i % 5) * 0.060))
+    for i in range(15)
+]
+
+dark_details = union([
+    _grid_back, _speaker_back, _keypad_back,
+    _gf_top, _gf_bot, _gf_l, _gf_r,
+    _coin_slot, _coin_return, _marquee_frame,
+] + _gf_cols + _gf_rows + _card_lines)
+  | mat("jukebox_grid_dark", color=(0.09, 0.09, 0.10), roughness=0.58)
+
+# --- Vergilbte Song-Titelkarten (3 Spalten × 5 Zeilen = 15 Karten) ---
+_title_cards = [
+    box(0.126, 0.006, 0.048, at=(-0.142 + (i // 5) * 0.142, -0.069, 0.350 + (i % 5) * 0.060))
+    for i in range(15)
+]
+
+title_cards = union(_title_cards)
+  | mat("title_card_yellowed", color=(0.86, 0.78, 0.56), roughness=0.80)
+
+# --- Wahl-Tastenfeld: zwei Reihen kleiner Druckknöpfe ---
+_keys_top = [
+    box(0.028, 0.018, 0.020, at=(-0.188 + i * 0.048, -0.130, 0.236))
+    | bevel(all, 0.002, segs=1)
+    for i in range(6)
+]
+keypad_ivory = union(_keys_top)
+  | mat("keypad_ivory", color=(0.82, 0.76, 0.62), roughness=0.45)
+
+_keys_bottom = [
+    box(0.028, 0.018, 0.020, at=(-0.188 + i * 0.048, -0.130, 0.208))
+    | bevel(all, 0.002, segs=1)
+    for i in range(5)
+]
+keypad_red = union(_keys_bottom)
+  | mat("keypad_crimson", color=(0.58, 0.18, 0.16), roughness=0.42)
+
+# Einzelner kleiner Abbrechen-/Reset-Knopf rechts im Tastenfeld
+reset_button = box(0.028, 0.018, 0.020, at=(0.052, -0.130, 0.208))
+  | bevel(all, 0.002, segs=1)
+  | mat("keypad_dark", color=(0.22, 0.22, 0.24), roughness=0.48)

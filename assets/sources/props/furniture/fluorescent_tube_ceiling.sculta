@@ -1,0 +1,65 @@
+# Neonröhren-Deckenleuchte (props/furniture/fluorescent_tube_ceiling.glb)
+# Kaltmiete Basic Asset – Doppelröhren-Deckenleuchte im 80er/90er Waschsalon-/Altbau-Keller-Stil
+# (B 126 × T 18 × H 10 cm), Unterkante exakt bei z = 0, Montage-Rückseite bei z = 0,10 m.
+# Ausrichtung: symmetrisch um x = 0 und y = 0, Unterkante der Röhren/Kappen bei z = 0 (Decken-Montagehöhe über Transform).
+
+tube_y = 0.038
+tube_z = 0.020
+tube_r = 0.019
+collar_r = 0.020
+
+# Hilfsfunktion: abgewinkelte Reflektor-Seitenklappe (zuerst im Ursprung drehen, danach verschieben)
+# Positives rx dreht +Y nach +Z und kippt die Unterkante (-Z) nach +Y -> side * 28° öffnet nach unten außen
+def _flap(side) = box(1.260, 0.005, 0.048)
+  | rot(side * 28, 0, 0)
+  | move(0, side * 0.0765, 0.036)
+
+# Hilfsfunktion: gealterter Kunststoff-Sockelblock (Tombstone-Fassung)
+def _tombstone(sx, sy) = box(0.018, 0.028, 0.044)
+  | bevel(vertical, 0.0025)
+  | move(sx * 0.608, sy * tube_y, 0.028)
+
+# Hilfsfunktion: metallische Endkappe einer Leuchtstoffröhre
+def _collar(sx, sy) = cyl(collar_r, 0.020, segs=16, axis=x)
+  | move(sx * 0.590, sy * tube_y, tube_z)
+
+# Hilfsfunktion: Glasröhre (zwischen den beiden Endkappen, Gesamtlänge inkl. Kappen 1,20 m)
+def _tube(sy) = cyl(tube_r, 1.164, segs=16, axis=x)
+  | move(0, sy * tube_y, tube_z)
+
+# Gefaste Blechwanne / Montagegehäuse (vergilbtes Emaillblech, z = 0,045..0,100 m)
+housing_tray = box(1.260, 0.136, 0.055, at=(0, 0, 0.0725))
+  | bevel(vertical, 0.006)
+  | bevel(bottom_rim, 0.004)
+  | mat("fluorescent_enamel_yellowed", color=(0.79, 0.77, 0.68), metallic=0.22, roughness=0.46)
+
+# Angewinkelte Seitenreflektoren (Gesamttiefe außen 0,18 m)
+reflector_flaps = union([
+  _flap(-1),
+  _flap(1),
+]) | mat("fluorescent_reflector_aged", color=(0.82, 0.81, 0.74), metallic=0.30, roughness=0.38)
+
+# 4 Kunststoff-Fassungsblöcke (Tombstones, mattes Altgrau)
+socket_tombstones = union([
+  _tombstone(-1, -1),
+  _tombstone(-1,  1),
+  _tombstone( 1, -1),
+  _tombstone( 1,  1),
+]) | mat("fluorescent_socket_grey", color=(0.48, 0.49, 0.46), roughness=0.72)
+
+# Metallische Endkappen an beiden Seiten jeder Röhre (Unterkante exakt bei z = 0)
+tube_collars = union([
+  _collar(-1, -1),
+  _collar(-1,  1),
+  _collar( 1, -1),
+  _collar( 1,  1),
+]) | align_z0(0)
+   | smooth(35)
+   | mat("fluorescent_collar_metal", color=(0.68, 0.70, 0.72), metallic=0.82, roughness=0.32)
+
+# Zwei parallele Leuchtstoffröhren (kaltes blass-zyanweißes Emissionslicht)
+fluorescent_tubes = union([
+  _tube(-1),
+  _tube( 1),
+]) | smooth(35)
+   | mat("fluorescent_tube_cold", color=(0.86, 0.94, 0.98), emissive=(0.76, 0.90, 0.98), emissive_strength=1.6, roughness=0.18)

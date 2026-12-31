@@ -1,0 +1,202 @@
+# Waschmittel-Automat (props/sanitary/detergent_dispenser.glb)
+# Kaltmiete Basic Asset – Wand-Waschmittelautomat für Berliner Waschsalon (48×28×82 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist flache Wandrückseite (-Z in glTF).
+
+# Gesamtmaße (m)
+w = 0.48
+d_cab = 0.24
+h_cab = 0.81
+y_back = 0.14
+y_front = y_back - d_cab       # -0.10
+y_mid = y_front + d_cab / 2    # +0.02
+
+# Sockel / Bodenkante (bündig bei z = 0)
+plinth_h = 0.024
+
+# Fenster-Konstanten (3 vertikale Produkt-Schaufenster)
+win_dx = 0.14
+win_xs = [-win_dx, 0.0, win_dx]
+win_w = 0.102
+win_h = 0.320
+win_z = 0.535
+win_depth = 0.056
+
+# Ausgabefach-Konstanten (unten mittig, z ~ 0.12 m)
+tray_w = 0.380
+tray_h = 0.132
+tray_z = 0.122
+tray_depth = 0.095
+
+# Hilfsfunktion: rechteckiger Rahmen aus 4 schmalen Leisten (XY-Ebene in Y-Richtung ausgerichtet)
+def _rect_frame(fw, fh, thick, depth, yc, zc) = [
+    box(fw + 2 * thick, depth, thick, at=(0, yc, zc + fh / 2 + thick / 2)),
+    box(fw + 2 * thick, depth, thick, at=(0, yc, zc - fh / 2 - thick / 2)),
+    box(thick, depth, fh, at=(-fw / 2 - thick / 2, yc, zc)),
+    box(thick, depth, fh, at=( fw / 2 + thick / 2, yc, zc)),
+]
+
+# Dunkler Stahl-Sockelrahmen bei z = 0 (steht satt auf dem Boden, Rückseite bündig bei y_back)
+plinth = box(w - 0.016, d_cab - 0.012, plinth_h + 0.006, z0=0)
+  | move(0, y_mid + 0.006, 0)
+  | bevel(vertical, 0.004, segs=1)
+  | mat("base_plinth", color=(0.20, 0.20, 0.19), metallic=0.55, roughness=0.58)
+
+# Hauptgehäuse (vergilbtes Creme/Beige-Emaille) mit flacher Rückseite bei +y
+_cab_raw = box(w, d_cab, h_cab - plinth_h, z0=plinth_h)
+  | move(0, y_mid, 0)
+  | bevel(vertical, 0.008, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+  | bevel(bottom_rim, 0.004, segs=1)
+
+# Ausschnitte für 3 Produktfenster (Schneider ragt deutlich vor y_front heraus)
+_win_cuts = [
+    box(win_w, win_depth + 0.04, win_h, at=(x, y_front + win_depth - (win_depth + 0.04) / 2, win_z))
+    for x in win_xs
+]
+
+# Ausschnitt für das untere Ausgabefach
+_tray_cut = box(tray_w, tray_depth + 0.04, tray_h, at=(0, y_front + tray_depth - (tray_depth + 0.04) / 2, tray_z))
+
+cabinet = (_cab_raw | cut(_win_cuts + [_tray_cut]))
+  | mat("cabinet_cream", color=(0.79, 0.75, 0.64), roughness=0.46, metallic=0.18)
+
+# Dunkle Innenauskleidung der 3 Schaufenster (Rückwand hinter den Waschmittelpackungen)
+_win_backs = [
+    box(win_w + 0.002, 0.006, win_h + 0.002, at=(x, y_front + win_depth - 0.002, win_z))
+    for x in win_xs
+]
+_tray_back = box(tray_w + 0.002, 0.008, tray_h + 0.002, at=(0, y_front + tray_depth - 0.003, tray_z))
+_tray_floor = box(tray_w + 0.002, tray_depth + 0.002, 0.008, at=(0, y_front + tray_depth / 2, tray_z - tray_h / 2 + 0.003))
+_coin_slit_recess = box(0.008, 0.006, 0.032, at=(w / 2 + 0.008, y_front + 0.062, 0.545))
+_coin_cup_recess = box(0.010, 0.034, 0.038, at=(w / 2 + 0.006, y_front + 0.062, 0.405))
+
+interior_dark = _win_backs + [_tray_back, _tray_floor, _coin_slit_recess, _coin_cup_recess]
+  | mat("interior_dark", color=(0.14, 0.14, 0.13), roughness=0.72)
+
+# Gebürstetes Aluminium: Fensterrahmen, Zierleisten, Kopfschild-Rahmen, Ausgabefach-Rahmen, Seiten-Münzblende
+_wf0 = [p | move(-win_dx, 0, 0) for p in _rect_frame(win_w - 0.002, win_h - 0.002, 0.008, 0.012, y_front - 0.002, win_z)]
+_wf1 = [p | move(0.0, 0, 0) for p in _rect_frame(win_w - 0.002, win_h - 0.002, 0.008, 0.012, y_front - 0.002, win_z)]
+_wf2 = [p | move(win_dx, 0, 0) for p in _rect_frame(win_w - 0.002, win_h - 0.002, 0.008, 0.012, y_front - 0.002, win_z)]
+_win_frames = _wf0 + _wf1 + _wf2
+_win_shelves = [
+    box(win_w, 0.044, 0.006, at=(x, y_front + 0.028, win_z - win_h / 2 + 0.014))
+    for x in win_xs
+]
+_tray_frame = _rect_frame(tray_w - 0.002, tray_h - 0.002, 0.009, 0.014, y_front - 0.003, tray_z)
+_mid_band = box(w - 0.024, 0.009, 0.016, at=(0, y_front - 0.002, 0.342))
+  | bevel(all, 0.002, segs=1)
+_header_plate = box(w - 0.044, 0.008, 0.060, at=(0, y_front - 0.002, 0.754))
+  | bevel(all, 0.002, segs=1)
+_knob_plates = [
+    box(0.068, 0.008, 0.056, at=(x, y_front - 0.002, 0.270)) | bevel(all, 0.002, segs=1)
+    for x in win_xs
+]
+_coin_plate = box(0.010, 0.072, 0.195, at=(w / 2 + 0.004, y_front + 0.062, 0.482))
+  | bevel(all, 0.002, segs=1)
+_coin_slot_collar = box(0.010, 0.024, 0.048, at=(w / 2 + 0.007, y_front + 0.062, 0.545))
+  | bevel(all, 0.002, segs=1)
+_lock_bezel = cyl(0.016, 0.008, segs=18, z0=h_cab - 0.002, at=(0, y_mid - 0.035, 0))
+
+trim_aluminum = _win_frames + _win_shelves + _tray_frame + _knob_plates + [
+    _mid_band, _header_plate, _coin_plate, _coin_slot_collar, _lock_bezel,
+] | mat("trim_aluminum", color=(0.66, 0.67, 0.65), metallic=0.80, roughness=0.38)
+
+# Faded retro Kopfschild-Einleger (gedämpftes Rot + vergilbte Creme-Beschriftungsleiste)
+_header_red = box(0.396, 0.005, 0.020, at=(0, y_front - 0.005, 0.766))
+_box_red_stripe = box(0.068, 0.004, 0.016, at=(0.0, y_front + 0.013, win_z - 0.048))
+price_red = [_header_red, _box_red_stripe]
+  | mat("price_red", color=(0.66, 0.27, 0.22), roughness=0.68)
+
+_header_label = box(0.396, 0.005, 0.020, at=(0, y_front - 0.005, 0.742))
+# Etikettenbänder auf den 3 Waschmittelkartons und Preisschild-Streifen darunter
+_box_labels = [
+    box(0.068, 0.004, 0.048, at=(x, y_front + 0.013, win_z - 0.012))
+    for x in win_xs
+]
+_price_tags = [
+    box(0.056, 0.004, 0.014, at=(x, y_front + 0.012, win_z - win_h / 2 + 0.022))
+    for x in win_xs
+]
+label_cream = [_header_label] + _box_labels + _price_tags
+  | mat("label_cream", color=(0.86, 0.82, 0.72), roughness=0.85)
+
+# 3 Waschmittel-Karton-Attrappen in den Schaufenstern (verblasstes Blau, Orange, Grün)
+_det_box_shape = box(0.070, 0.026, 0.148) | bevel(all, 0.002, segs=1)
+_det_top_box = box(0.068, 0.024, 0.074) | bevel(all, 0.002, segs=1)
+
+box_blue = [
+    _det_box_shape | move(-win_dx, y_front + 0.028, win_z - 0.048),
+    _det_top_box | move(-win_dx, y_front + 0.029, win_z + 0.080),
+] | mat("box_blue", color=(0.34, 0.48, 0.60), roughness=0.78)
+
+box_orange = [
+    _det_box_shape | move(0.0, y_front + 0.028, win_z - 0.048),
+    _det_top_box | move(0.0, y_front + 0.029, win_z + 0.080),
+] | mat("box_orange", color=(0.74, 0.46, 0.30), roughness=0.78)
+
+box_green = [
+    _det_box_shape | move(win_dx, y_front + 0.028, win_z - 0.048),
+    _det_top_box | move(win_dx, y_front + 0.029, win_z + 0.080),
+] | mat("box_green", color=(0.39, 0.56, 0.42), roughness=0.78)
+
+# Transparente Glasscheiben vor den 3 Produktfenstern (alpha=0.28)
+slot_glass = [
+    box(win_w - 0.004, 0.004, win_h - 0.004, at=(x, y_front + 0.002, win_z))
+    for x in win_xs
+] | mat("slot_glass", color=(0.76, 0.82, 0.79), alpha=0.28, roughness=0.12, metallic=0.06)
+
+# Mechanische Chrom-Teile: Zugknopf-Stangen, Knopf-Kappen, Münzrückgabe-Hebel, Scharnierbolzen, Deckelschloss
+_plunger_shafts = [
+    cyl(0.0085, 0.032, segs=16, axis=y, at=(x, y_front - 0.015, 0.270))
+    for x in win_xs
+]
+_knob_caps = [
+    cyl(0.0075, 0.006, segs=16, axis=y, at=(x, y_front - 0.0375, 0.270))
+    for x in win_xs
+]
+_knob_collars = [
+    cyl(0.014, 0.010, segs=16, axis=y, at=(x, y_front - 0.006, 0.270))
+    for x in win_xs
+]
+# Münzrückgabe-Hebel seitlich rechts (zuerst drehen, dann verschieben)
+_return_pivot = box(0.012, 0.020, 0.020, at=(w / 2 + 0.010, y_front + 0.062, 0.468))
+_return_lever = box(0.008, 0.026, 0.036)
+  | rot(0, -18, 0)
+  | move(w / 2 + 0.016, y_front + 0.062, 0.456)
+# Scharnierbolzen der Ausgabeklappe
+_hinge_pins = [
+    cyl(0.006, 0.024, segs=12, axis=x, at=(-tray_w / 2 + 0.018, y_front + 0.014, tray_z + tray_h / 2 - 0.012)),
+    cyl(0.006, 0.024, segs=12, axis=x, at=( tray_w / 2 - 0.018, y_front + 0.014, tray_z + tray_h / 2 - 0.012)),
+]
+# Kleines Zylinderschloss oben auf dem Gehäuse
+_top_lock = cyl(0.010, 0.014, segs=16, z0=h_cab, at=(0, y_mid - 0.035, 0))
+
+chrome_worn = _plunger_shafts + _knob_caps + _knob_collars + _hinge_pins + [
+    _return_pivot, _return_lever, _top_lock,
+] | smooth(35) | mat("chrome_worn", color=(0.72, 0.73, 0.71), metallic=0.88, roughness=0.28)
+
+# Schlüsselschlitz auf dem oberen Zylinderschloss
+lock_keyway = box(0.0025, 0.011, 0.004, at=(0, y_mid - 0.035, h_cab + 0.013))
+  | mat("keyway_dark", color=(0.10, 0.10, 0.10), roughness=0.80)
+
+# Schwarze Bakelit-Zugknöpfe unter jeder Spalte + Griffleiste an der Ausgabeklappe
+_pull_knobs = [
+    box(0.044, 0.018, 0.026) | bevel(all, 0.005, segs=2) | move(x, y_front - 0.029, 0.270)
+    for x in win_xs
+]
+_flap_grip = box(0.140, 0.012, 0.016)
+  | bevel(all, 0.003, segs=1)
+  | move(0, 0, -0.056)
+  | rot(10, 0, 0)
+  | move(0, y_front + 0.013, tray_z + tray_h / 2 - 0.014)
+
+knob_black = _pull_knobs + [_flap_grip]
+  | mat("knob_black", color=(0.15, 0.15, 0.16), roughness=0.52)
+
+# Zurückgesetzte, oben angeschlagene Ausgabeklappe (leicht nach innen geneigt)
+collection_flap = box(tray_w - 0.012, 0.010, tray_h - 0.020)
+  | bevel(all, 0.002, segs=1)
+  | move(0, 0, -(tray_h - 0.020) / 2)
+  | rot(10, 0, 0)
+  | move(0, y_front + 0.016, tray_z + tray_h / 2 - 0.010)
+  | mat("flap_steel", color=(0.56, 0.57, 0.55), metallic=0.75, roughness=0.42)

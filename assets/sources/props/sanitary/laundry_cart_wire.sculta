@@ -1,0 +1,182 @@
+# Rolldrahtkorb-Wagen (props/sanitary/laundry_cart_wire.glb)
+# Kaltmiete Basic Asset – Waschsalon-Wäschewagen mit offenem Drahtkorb, Gummistoßecken,
+# 4 Lenkrollen und überhöhtem Kleiderbügel (68×50×152 cm, Korbrand ~80 cm), Boden bei z = 0.
+# Ausrichtung: Symmetrisch um x = 0, y = 0; Schmalseiten mit Bügelbögen bei ±X.
+
+# Hilfsfunktion für abgerundetes Rechteckprofil (20 Punkte)
+def rounded_rect(hx, hy, c) = [
+    (-hx + c, -hy), ( hx - c, -hy),
+    ( hx - c * 0.62, -hy + c * 0.07), ( hx - c * 0.29, -hy + c * 0.29), ( hx - c * 0.07, -hy + c * 0.62), ( hx, -hy + c),
+    ( hx,  hy - c),
+    ( hx - c * 0.07,  hy - c * 0.62), ( hx - c * 0.29,  hy - c * 0.29), ( hx - c * 0.62,  hy - c * 0.07), ( hx - c,  hy),
+    (-hx + c,  hy),
+    (-hx + c * 0.62,  hy - c * 0.07), (-hx + c * 0.29,  hy - c * 0.29), (-hx + c * 0.07,  hy - c * 0.62), (-hx,  hy - c),
+    (-hx, -hy + c),
+    (-hx + c * 0.07, -hy + c * 0.62), (-hx + c * 0.29, -hy + c * 0.29), (-hx + c * 0.62, -hy + c * 0.07),
+]
+
+# Hilfsfunktion für horizontalen Drahtring (ohne Booleans via extrude2d + Loch)
+def wire_ring(hx, hy, c, t, z0, z1) = extrude2d(
+    rounded_rect(hx, hy, c),
+    z0,
+    z1,
+    holes=[rounded_rect(hx - t, hy - t, c - t * 0.7)],
+)
+
+# Hilfsfunktion für Viertelbogenpunkte des Kleiderbügels in der XZ-Ebene
+_arch_r = 0.128
+_arch_z = 1.380
+_arch_x = 0.311
+_arch_cx = _arch_x - _arch_r
+
+_left_arc = [
+    (-_arch_cx + _arch_r * cos(a * pi / 180), 0, _arch_z + _arch_r * sin(a * pi / 180))
+    for a in [180, 162, 144, 126, 108, 90]
+]
+_right_arc = [
+    ( _arch_cx + _arch_r * cos(a * pi / 180), 0, _arch_z + _arch_r * sin(a * pi / 180))
+    for a in [90, 72, 54, 36, 18, 0]
+]
+
+# --- 1. Lenkrollen (4×, Bodenkontakt exakt bei z = 0) ---
+_caster_pos = [
+    (-0.255, -0.165), ( 0.255, -0.165),
+    (-0.255,  0.165), ( 0.255,  0.165),
+]
+
+caster_tires = [
+    cyl(0.050, 0.028, segs=16, axis=y, at=(cx, cy, 0.050))
+    for (cx, cy) in _caster_pos
+] | smooth(35) | mat("cart_rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.78)
+
+caster_hubs = [
+    cyl(0.026, 0.032, segs=12, axis=y, at=(cx, cy, 0.050))
+    for (cx, cy) in _caster_pos
+] | smooth(35) | mat("cart_wheel_hub", color=(0.24, 0.25, 0.27), roughness=0.58)
+
+_fork_plates = [
+    box(0.028, 0.006, 0.100, at=(cx, cy - 0.020, 0.095))
+    for (cx, cy) in _caster_pos
+] + [
+    box(0.028, 0.006, 0.100, at=(cx, cy + 0.020, 0.095))
+    for (cx, cy) in _caster_pos
+]
+_fork_axles = [
+    cyl(0.008, 0.048, segs=8, axis=y, at=(cx, cy, 0.050))
+    for (cx, cy) in _caster_pos
+]
+_fork_stems = [
+    cyl(0.024, 0.016, segs=8, at=(cx, cy, 0.150))
+    for (cx, cy) in _caster_pos
+] + [
+    cyl(0.015, 0.026, segs=8, at=(cx, cy, 0.167))
+    for (cx, cy) in _caster_pos
+]
+_mount_plates = [
+    box(0.072, 0.072, 0.009, at=(cx, cy, 0.179))
+    for (cx, cy) in _caster_pos
+]
+
+caster_brackets = (_fork_plates + _fork_axles + _fork_stems + _mount_plates)
+  | mat("cart_caster_steel", color=(0.30, 0.32, 0.34), metallic=0.78, roughness=0.48)
+
+# --- 2. Rohrrahmen-Untergestell & Eckpfosten & Kleiderbügel (verzinkter Stahl) ---
+_chassis_rails = [
+    # Längsrohre (±Y)
+    cyl(0.015, 0.630, segs=8, axis=x, at=(0, -0.220, 0.197)),
+    cyl(0.015, 0.630, segs=8, axis=x, at=(0,  0.220, 0.197)),
+    # Querrohre (±X)
+    cyl(0.015, 0.450, segs=8, axis=y, at=(-0.310, 0, 0.197)),
+    cyl(0.015, 0.450, segs=8, axis=y, at=( 0.310, 0, 0.197)),
+    # Quertraversen über den Lenkrollen & in der Mitte
+    box(0.044, 0.440, 0.022, at=(-0.255, 0, 0.193)),
+    box(0.044, 0.440, 0.022, at=( 0.255, 0, 0.193)),
+    box(0.024, 0.440, 0.018, at=( 0.000, 0, 0.193)),
+]
+
+# 4 Eckpositionen des Korbs
+_corner_pos = [
+    (-0.310, -0.220), ( 0.310, -0.220),
+    (-0.310,  0.220), ( 0.310,  0.220),
+]
+
+# 4 Eckknoten am Untergestell
+_chassis_corners = [
+    cyl(0.018, 0.036, segs=8, at=(cx, cy, 0.197))
+    for (cx, cy) in _corner_pos
+]
+
+# 4 senkrechte Eckpfosten des Drahtkorbs (z = 0.20..0.79)
+_corner_posts = [
+    cyl(0.011, 0.595, segs=8, at=(cx, cy, 0.495))
+    for (cx, cy) in _corner_pos
+]
+
+# Stabiler oberer Randring (z = 0.774..0.798)
+_top_rim = wire_ring(0.324, 0.234, 0.036, 0.022, 0.774, 0.798)
+
+# Überhöhter, geschlossener U-Bügel zum Aufhängen von Kleiderbügeln (Spitze bei z = 1.52)
+_hanging_arch = tube(
+    [(-_arch_x, 0, 0.195)] + _left_arc + _right_arc + [(_arch_x, 0, 0.195)],
+    r=0.012,
+    segs=8,
+)
+
+# Befestigungsmuffen an oberem und unterem Korbrand für die Bügelrohre
+_arch_collars = [
+    cyl(0.018, 0.028, segs=8, at=(sx * _arch_x, 0, 0.786))
+    for sx in [-1, 1]
+] + [
+    cyl(0.017, 0.024, segs=8, at=(sx * _arch_x, 0, 0.226))
+    for sx in [-1, 1]
+]
+
+cart_frame = (_chassis_rails + _chassis_corners + _corner_posts + [_top_rim, _hanging_arch] + _arch_collars)
+  | smooth(35)
+  | mat("cart_frame_galv", color=(0.64, 0.66, 0.67), metallic=0.84, roughness=0.38)
+
+# --- 3. Offener Drahtkorb (horizontale Ringe, senkrechte Streben, Bodenrost) ---
+_ring_zs = [0.222, 0.318, 0.414, 0.510, 0.606, 0.702]
+_h_rings = [
+    wire_ring(0.316, 0.226, 0.032, 0.008, z, z + 0.008)
+    for z in _ring_zs
+]
+
+# Senkrechte Drahtstäbe an Längsseiten (±Y)
+_v_wires_long = [
+    cyl(0.004, 0.562, segs=6, at=(x, -0.222, 0.502))
+    for x in [-0.240, -0.160, -0.080, 0.000, 0.080, 0.160, 0.240]
+] + [
+    cyl(0.004, 0.562, segs=6, at=(x,  0.222, 0.502))
+    for x in [-0.240, -0.160, -0.080, 0.000, 0.080, 0.160, 0.240]
+]
+
+# Senkrechte Drahtstäbe an Schmalseiten (±X), Mitte wird durch Bügelrohr ersetzt
+_v_wires_short = [
+    cyl(0.004, 0.562, segs=6, at=(-_arch_x, y, 0.502))
+    for y in [-0.145, -0.072, 0.072, 0.145]
+] + [
+    cyl(0.004, 0.562, segs=6, at=( _arch_x, y, 0.502))
+    for y in [-0.145, -0.072, 0.072, 0.145]
+]
+
+# Bodenlatten / Drahtgitter am Korbboden (z = 0.222)
+_bottom_long = [
+    box(0.624, 0.009, 0.008, at=(0, y, 0.224))
+    for y in [-0.180, -0.120, -0.060, 0.000, 0.060, 0.120, 0.180]
+]
+_bottom_cross = [
+    box(0.009, 0.444, 0.008, at=(x, 0, 0.224))
+    for x in [-0.220, -0.110, 0.000, 0.110, 0.220]
+]
+
+cart_wire_basket = (_h_rings + _v_wires_long + _v_wires_short + _bottom_long + _bottom_cross)
+  | mat("cart_wire_galv", color=(0.56, 0.58, 0.59), metallic=0.80, roughness=0.45)
+
+# --- 4. Dunkle Gummi-Eckstoßfänger am oberen Korbrand (Gesamtmaß 68×50 cm) ---
+corner_bumpers = [
+    cyl(0.028, 0.042, segs=12, at=(cx, cy, 0.788))
+      | bevel(top_rim, 0.006, segs=1)
+      | bevel(bottom_rim, 0.006, segs=1)
+    for (cx, cy) in _corner_pos
+] | smooth(40) | mat("cart_rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.78)
