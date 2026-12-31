@@ -7,7 +7,8 @@
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
 use super::gig::{self, GigKind, GigWork};
-use super::{PlayerActivity, by_hand, job, lives_at, place_of, shop, till};
+use super::{PlayerActivity, by_hand, household_of_player, job, lives_at, lodging};
+use super::{place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -15,6 +16,7 @@ use crate::execution::{
     begin_task, reschedule_interaction_end,
 };
 use crate::goods::{GoodsCatalog, Items, ReturnCause};
+use crate::household::READY_MEAL_TAG;
 use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::Joints;
 use crate::maintenance::{Defects, file_report, home_unit};
@@ -23,12 +25,13 @@ use crate::objects::{
     ObjectIndex, SmartObject, check_start,
 };
 use crate::queues::Queues;
+use crate::rent;
 use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, Binding, OBJECT_BINDING, StepTarget, actor_slot};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
-use city_core::rules::Effect;
+use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
@@ -120,6 +123,24 @@ pub enum PlayerEventKind {
     GigCrateBack,
     /// Er wollte annehmen, aber inzwischen hängt der Job nicht mehr aus.
     GigGone,
+    /// Er wurde geräumt und war zu Hause: Jetzt ist er in `to`, dem Schlafsaal der
+    /// Notunterkunft (Notiz 0070). Die Ansicht muss ihn dorthin stellen. Auch hier und bei
+    /// den folgenden sind Objekt und Interaktion leer.
+    Evicted {
+        to: PlaceId,
+    },
+    /// Er hat wieder eine Wohnung.
+    MovedIn,
+    /// Er hat Sachen aus dem Karton geholt, `left` Stück liegen noch darin.
+    BelongingsFetched {
+        left: u32,
+    },
+    /// Er hat `paid` auf seinen Mietrückstand gezahlt, `arrears` ist noch offen. 0 gezahlt:
+    /// Es war nichts offen oder nichts in der Kasse.
+    ArrearsPaid {
+        paid: Money,
+        arrears: Money,
+    },
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
@@ -216,6 +237,11 @@ impl SimWorld {
             .filter(|i| !nothing_left(world, player, i))
             .filter(|i| job::offers(world, player, place, i))
             .filter(|i| self.player().is_some_and(|id| gig::offers(world, id, i)))
+            .filter(|i| {
+                self.player()
+                    .is_some_and(|id| lodging::offers(world, id, i))
+            })
+            .filter(|i| suits_home(world, player, i))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
             .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
             .map(|i| PlayerOption {
@@ -223,7 +249,7 @@ impl SimWorld {
                 price: if is_staff {
                     Money::ZERO
                 } else {
-                    shop::price(world, player, object, i)
+                    shop::price(world, player, object, i) + lodging::price(world, i)
                 },
                 ticks: if gig::is_instant(world, player, i) {
                     (0, 0)
@@ -246,7 +272,9 @@ impl SimWorld {
 /// Das ist `drink.finish`: Getränke kommen nur über den Autopilot in seine Tasche
 /// (Notiz 0058), sonst stünde es immer gesperrt am Kühlschrank.
 fn nothing_left(world: &World, player: Entity, interaction: &Interaction) -> bool {
-    if interaction.modes.contains(&ExecutionMode::Npc) {
+    // Auf dem Sofa stünde sonst auch zu Hause immer „Tafel-Portion essen“ (Notiz 0070).
+    let meal = |e: &Effect| matches!(e, Effect::ConsumeTag(tag) if tag == READY_MEAL_TAG);
+    if interaction.modes.contains(&ExecutionMode::Npc) && !interaction.effects.iter().any(meal) {
         return false;
     }
     let goods = &world.resource::<GoodsCatalog>().goods;
@@ -258,6 +286,14 @@ fn nothing_left(world: &World, player: Entity, interaction: &Interaction) -> boo
     };
     let mut effects = interaction.effects.iter();
     effects.any(|e| matches!(e, Effect::ConsumeTag(tag) if !carries(tag)))
+}
+
+/// Passt `interaction` dazu, ob er eine Wohnung hat (`Housed`)? An der Tafel sieht er nur
+/// die Portionen, die es für ihn gibt.
+fn suits_home(world: &World, player: Entity, interaction: &Interaction) -> bool {
+    let housed = crate::household::housed(world, player);
+    let mut conditions = interaction.conditions.iter();
+    conditions.all(|c| !matches!(c, Condition::Housed(wanted) if housed != Some(*wanted)))
 }
 
 /// Ausführungsmodus eines Agenten ohne aktive Eingaben.
@@ -344,6 +380,13 @@ fn check(
         {
             return Err(InteractionError::NoGig);
         }
+        if !world
+            .get::<Agent>(player)
+            .is_some_and(|a| lodging::offers(world, a.id, wanted))
+        {
+            return Err(InteractionError::NoLodging);
+        }
+        lodging::refused(world, player, wanted)?;
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     // Ein Gelegenheitsjob öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
@@ -444,6 +487,7 @@ pub(crate) fn act(world: &mut World) {
                 interaction,
             } => choose(world, id, player, object, interaction),
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
+            PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
         }
     }
     if by_hand {
@@ -583,6 +627,20 @@ fn report(world: &mut World, id: AgentId, player: Entity, object: ObjectId) {
         interaction: String::new(),
         kind,
     });
+}
+
+/// Zahlt bis zu `amount` auf seinen Mietrückstand und antwortet ihm, auch im Autopilot. Ohne
+/// Mietvertrag passiert nichts.
+fn pay_arrears(world: &mut World, player: Entity, amount: Money, now: SimTime) {
+    let paid = household_of_player(world)
+        .and_then(|household| rent::pay_by_hand(world, household, amount, now));
+    if let Some((paid, arrears)) = paid {
+        job::answer(
+            world,
+            player,
+            PlayerEventKind::ArrearsPaid { paid, arrears },
+        );
+    }
 }
 
 /// Prüft und meldet; liefert die Frist des Vermieters.

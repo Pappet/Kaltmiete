@@ -11,7 +11,7 @@ use crate::locks::tests::{foot, game, now};
 use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
 use city_sim::object_id;
-use city_sim::player::HaltReason;
+use city_sim::player::{HaltReason, MessageKind};
 
 const BED: &str = "a_flat_2_bed";
 const FAUCET: &str = "a_flat_2_faucet";
@@ -753,7 +753,7 @@ fn postfach_oder_kasten() {
 }
 
 /// Post, Defekt und Bedürfnis beenden ihn mit ihrem Satz, die Räumung ohne: Sie steht
-/// schon in der Mitte. Danach gelten die Ziffern wie ohne Spieler.
+/// schon in der Mitte.
 #[test]
 fn grund_des_endes() {
     let mut app = rested(60.0, MORNING);
@@ -789,14 +789,13 @@ fn grund_des_endes() {
         HaltReason::Message { id } => id,
         reason => panic!("{reason:?}"),
     };
-    assert_eq!(sim(&app).player_messages().next_back().unwrap().id, id);
-    assert_eq!((sim(&app).player(), line(&app)), (None, None));
-    assert_eq!(note(&app), crate::act_text::EVICTED);
+    let mut messages = sim(&app).player_messages();
+    let evicted = messages.find(|m| matches!(m.kind, MessageKind::Eviction { .. }));
+    assert_eq!(evicted.unwrap().id, id);
+    assert!(sim(&app).player_homeless());
+    assert_eq!(line(&app), None);
+    assert_eq!(note(&app), crate::act_text::MOVED);
     assert_eq!(scale(&app), TimeScale::X1);
-    tap(&mut app, KeyCode::KeyR);
-    assert_eq!(panel(&app), None);
-    tap(&mut app, KeyCode::Digit5);
-    assert_eq!(scale(&app), TimeScale::Headless);
 }
 
 /// Endet eine Tätigkeit im Zeitraffer, genügt die Meldung „Fertig“.

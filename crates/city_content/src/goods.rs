@@ -10,7 +10,7 @@ use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use city_core::Money;
-use city_core::rules::{CollectScope, Condition, Effect, GigStep};
+use city_core::rules::{CollectScope, Condition, Effect, GigStep, LodgingStep};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,11 +27,13 @@ pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 pub const DEPOSIT_TAG: &str = "deposit";
 
 /// Tag der Objekte, die es nur für die Gelegenheitsjobs des Spielers gibt (Notiz 0064):
-/// Schwarzes Brett, Palette und Lagerregal. Ohne Spieler zählen sie nicht zum Zustand.
+/// Schwarzes Brett, Palette und Lagerregal, dazu die Kiste aus Notiz 0070. Ohne Spieler zählen sie nicht zum Zustand.
 pub const GIG_TAG: &str = "gig";
 pub const GIG_BOARD_TAG: &str = "gig_board";
 pub const GIG_PALLET_TAG: &str = "gig_pallet";
 pub const GIG_RACK_TAG: &str = "gig_rack";
+/// Tag der Kiste, in der nach einer Räumung die Sachen des Spielers lagern (Notiz 0070).
+pub const BELONGINGS_TAG: &str = "belongings";
 /// Tag der Kisten, die der Spieler dafür schleppt.
 pub const GIG_CRATE_TAG: &str = "gig_crate";
 
@@ -172,6 +174,14 @@ pub fn gig_steps(interaction: &Interaction) -> impl Iterator<Item = GigStep> + '
     })
 }
 
+/// Schritte nach einer Räumung (Notiz 0070); nach der Ladeprüfung höchstens einer.
+pub fn lodging_steps(interaction: &Interaction) -> impl Iterator<Item = LodgingStep> + '_ {
+    interaction.effects.iter().filter_map(|e| match e {
+        Effect::Lodging(step) => Some(*step),
+        _ => None,
+    })
+}
+
 /// Tag der Objekte, an denen der Schritt geht; `None`: an dem, das er repariert.
 fn gig_object_tag(step: GigStep) -> Option<&'static str> {
     match step {
@@ -206,6 +216,7 @@ pub(crate) fn check_goods(registry: &Registry, issues: &mut Issues) {
         check_interaction(registry, interaction, issues);
     }
     check_gigs(registry, issues);
+    check_lodging(registry, issues);
 }
 
 fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
@@ -494,6 +505,12 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             | Effect::SetStatus { .. }
             | Effect::ApplyForJob
             | Effect::QuitJob => {}
+            // Beträge und Ware bestimmt die Simulation (`player::lodging`).
+            Effect::Lodging(LodgingStep::Rent) => money_effects += 1,
+            Effect::Lodging(LodgingStep::FetchBelongings) => {
+                goods_moves = true;
+                money_effects += 1;
+            }
             // Der Lohn kommt aus `balance.ron` (`player::gig`).
             Effect::Gig(step) => match step {
                 GigStep::PickUp => goods_moves = true,
@@ -647,6 +664,44 @@ fn check_gigs(registry: &Registry, issues: &mut Issues) {
             if matches!(step, GigStep::PickUp | GigStep::Drop) && !holds {
                 push(format!(
                     "`{}` braucht `container: (accepts: [\"{GIG_CRATE_TAG}\"], public: false)`",
+                    object.id
+                ));
+            }
+        }
+    }
+}
+
+/// Schritte nach einer Räumung (Issue #171, Notiz 0070): ein Schritt, ein Akteur, und das
+/// Objekt ist eins, das es nur für den Spieler gibt. Mieten darf auch der Autopilot, die
+/// Sachen holt der Spieler von Hand.
+fn check_lodging(registry: &Registry, issues: &mut Issues) {
+    for interaction in registry.interactions.values() {
+        let steps: Vec<LodgingStep> = lodging_steps(interaction).collect();
+        let Some(&step) = steps.first() else {
+            continue;
+        };
+        let auto = [ExecutionMode::Npc, ExecutionMode::PlayerAuto];
+        let (tag, modes) = match step {
+            LodgingStep::Rent => (GIG_BOARD_TAG, &auto[..]),
+            LodgingStep::FetchBelongings => (BELONGINGS_TAG, &auto[1..]),
+        };
+        let mut push = |reason: String| {
+            let error = invalid(&interaction.id, reason);
+            issues.push(Rule::References, INTERACTIONS, error);
+        };
+        if steps.len() > 1 || interaction.actors.len() != 1 || interaction.modes != modes {
+            push(format!(
+                "Lodging({step:?}): ein Schritt, ein Akteur, `modes: {modes:?}`"
+            ));
+        }
+        for object in registry.objects.values() {
+            let offered = object.interactions.contains(&interaction.id);
+            let tagged = [GIG_TAG, tag]
+                .iter()
+                .all(|t| object.tags.iter().any(|o| o == t));
+            if offered && !tagged {
+                push(format!(
+                    "`{}` braucht die Tags `{GIG_TAG}` und `{tag}`",
                     object.id
                 ));
             }
@@ -1252,6 +1307,52 @@ mod tests {
             (
                 |r| r.goods.get_mut("delivery_crate").unwrap().tags = vec!["x".into()],
                 "ohne Warentyp",
+            ),
+        ];
+        for (edit, expected) in cases {
+            let mut reg = fixture();
+            edit(&mut reg);
+            let found = findings(&reg);
+            assert!(
+                found.iter().any(|f| f.contains(expected)),
+                "{expected}: {found:?}"
+            );
+        }
+    }
+
+    /// Mieten nur am Schwarzen Brett, abholen nur am Karton und nie im Autopilot (Issue #171).
+    #[test]
+    fn lodging_rules() {
+        type Edit = fn(&mut Registry);
+        let cases: [(Edit, &str); 5] = [
+            (
+                |r| {
+                    let sofa = r.objects.get_mut("sofa").unwrap();
+                    sofa.interactions.push("home.rent".into());
+                },
+                "`sofa` braucht die Tags `gig` und `gig_board`",
+            ),
+            (
+                |r| r.objects.get_mut("belongings_box").unwrap().tags = vec!["gig".into()],
+                "`belongings_box` braucht die Tags `gig` und `belongings`",
+            ),
+            (
+                |r| {
+                    let modes = &mut interaction(r, "belongings.fetch").modes;
+                    modes.push(ExecutionMode::Npc);
+                },
+                "Lodging(FetchBelongings)",
+            ),
+            (
+                |r| interaction(r, "home.rent").modes = vec![ExecutionMode::PlayerAuto],
+                "Lodging(Rent)",
+            ),
+            (
+                |r| {
+                    let twice = Effect::Lodging(LodgingStep::FetchBelongings);
+                    interaction(r, "home.rent").effects.push(twice);
+                },
+                "ein Schritt",
             ),
         ];
         for (edit, expected) in cases {

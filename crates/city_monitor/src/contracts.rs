@@ -363,6 +363,10 @@ pub fn rent_text(
             format!("2. Mahnung, Gebühr {fee}, Rückstand {arrears}"),
         ),
         RentEventKind::Settled => (ChainKind::Dunning, "Rückstand beglichen".into()),
+        RentEventKind::Reinstated => (
+            ChainKind::Dunning,
+            "Rückstand beglichen, Kündigung vom Tisch".into(),
+        ),
         RentEventKind::Terminated {
             arrears,
             eviction_at,

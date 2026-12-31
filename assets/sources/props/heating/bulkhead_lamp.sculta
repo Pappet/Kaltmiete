@@ -1,0 +1,116 @@
+# Ovalleuchte / Feuchtraum-Gitterleuchte (props/heating/bulkhead_lamp.glb)
+# Kaltmiete Basic Asset – Robuste Hinterhof-/Keller-Bulkhead-Wandleuchte mit Aluguss-Gehäuse,
+# Milchglas-Kuppel und verschraubtem Draht-Schutzkorb (~26×13×18 cm), Unterkante exakt bei z = 0.
+# Ausrichtung: -Y ist Leuchtenfront (+Z in glTF), +Y ist ebene Wandseite (-Z in glTF), symmetrisch um x = 0.
+
+z_mid = 0.090
+y_wall = 0.065
+n_oval = 24
+
+# Oval-Punkte in der XY-Ebene (werden per rot(90, 0, 0) in die XZ-Wandebene gedreht)
+_flange_pts = [(0.118 * cos(i * 2 * pi / n_oval), 0.090 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+_body_pts = [(0.112 * cos(i * 2 * pi / n_oval), 0.084 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+_bezel_outer = [(0.105 * cos(i * 2 * pi / n_oval), 0.074 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+_bezel_inner = [(0.089 * cos(i * 2 * pi / n_oval), 0.058 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+
+# Rückseitiger Montageflansch (Wandseite exakt plan bei y = y_wall)
+_flange = extrude2d(_flange_pts, 0, 0.014)
+  | rot(90, 0, 0)
+  | move(0, y_wall, z_mid)
+
+# Gestuftes Aluguss-Grundgehäuse
+_body = extrude2d(_body_pts, 0, 0.028)
+  | bevel(all, 0.004, segs=1)
+  | rot(90, 0, 0)
+  | move(0, y_wall - 0.010, z_mid)
+
+# Umlaufender Schutzkragen um die Glaskuppel
+_bezel = extrude2d(_bezel_outer, 0, 0.016, holes=[_bezel_inner])
+  | rot(90, 0, 0)
+  | move(0, y_wall - 0.036, z_mid)
+
+# Vier Verschraubungs-Nocken am Kragenrand
+_boss_coords = [
+    (-0.078, 0.052),
+    (0.078, 0.052),
+    (-0.078, -0.052),
+    (0.078, -0.052),
+]
+_bosses = [
+    cyl(0.010, 0.018, segs=12, axis=y)
+      | move(bx, y_wall - 0.044, z_mid + bz)
+    for (bx, bz) in _boss_coords
+]
+
+# Seitliche Kabeleinführung (PG-Verschraubung an +X)
+_gland_hex = cyl(0.014, 0.016, segs=6, z0=0)
+  | rot(0, 90, 0)
+  | move(0.110, y_wall - 0.022, z_mid)
+_gland_neck = cyl(0.011, 0.012, segs=12, z0=0)
+  | rot(0, 90, 0)
+  | move(0.124, y_wall - 0.022, z_mid)
+
+housing = union([_flange, _body, _bezel, _gland_hex, _gland_neck] + _bosses)
+  | align_z0(0)
+  | smooth(35)
+  | mat("bulkhead_cast_alu", color=(0.24, 0.25, 0.27), metallic=0.78, roughness=0.46)
+
+# Gummidichtung / Kabeltülle am Ende der Verschraubung
+gland_seal = cyl(0.0085, 0.008, segs=12, z0=0)
+  | rot(0, 90, 0)
+  | move(0.134, y_wall - 0.022, z_mid)
+  | smooth(35)
+  | mat("bulkhead_gland_rubber", color=(0.12, 0.12, 0.13), roughness=0.84)
+
+# Dicke ovale Milchglas-Kuppel mit warmgelbem Licht (Rückseite sauber im Gehäuse abgeschnitten)
+_dome_raw = sphere(1.0, segs=22, rings=12)
+  | scale(0.090, 0.068, 0.059)
+  | move(0, 0.020, z_mid)
+_dome_cut = box(0.24, 0.12, 0.20, at=(0, 0.088, z_mid))
+
+glass_dome = (_dome_raw | cut(_dome_cut))
+  | smooth(42)
+  | mat("bulkhead_glass_frosted", color=(1.0, 0.90, 0.66), emissive=(1.0, 0.84, 0.50), emissive_strength=1.4, roughness=0.34)
+
+# Dunkler Schutzgitter-Korb: umlaufender Spannring + 1 Längs- & 3 Querbügel mit Luftspalt über dem Glas
+_cage_outer = [(0.104 * cos(i * 2 * pi / n_oval), 0.072 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+_cage_inner = [(0.094 * cos(i * 2 * pi / n_oval), 0.062 * sin(i * 2 * pi / n_oval)) for i in range(n_oval)]
+
+_cage_ring = extrude2d(_cage_outer, 0, 0.008, holes=[_cage_inner])
+  | rot(90, 0, 0)
+  | move(0, 0.013, z_mid)
+
+# Waagerechter Hauptbügel (links-rechts über die gesamte Kuppelbreite)
+_arch_horiz = arc_tube(center=(0, 0, 0), rx=0.099, rz=0.071, start=0, end=180, r=0.0038)
+  | rot(90, 0, 0)
+  | move(0, 0.010, z_mid)
+
+# Drei senkrechte Querbügel (Mitte + symmetrisch links/rechts)
+_arch_v_mid = arc_tube(center=(0, 0, 0), rx=0.066, rz=0.071, start=0, end=180, r=0.0034)
+  | rot(90, 0, 0)
+  | rot(0, 90, 0)
+  | move(0, 0.010, z_mid)
+
+_arch_v_left = arc_tube(center=(0, 0, 0), rx=0.056, rz=0.063, start=0, end=180, r=0.0034)
+  | rot(90, 0, 0)
+  | rot(0, 90, 0)
+  | move(-0.052, 0.010, z_mid)
+
+_arch_v_right = arc_tube(center=(0, 0, 0), rx=0.056, rz=0.063, start=0, end=180, r=0.0034)
+  | rot(90, 0, 0)
+  | rot(0, 90, 0)
+  | move(0.052, 0.010, z_mid)
+
+cage_guard = union([_cage_ring, _arch_horiz, _arch_v_mid, _arch_v_left, _arch_v_right])
+  | smooth(35)
+  | mat("bulkhead_cage_steel", color=(0.15, 0.16, 0.18), metallic=0.80, roughness=0.38)
+
+# Vier Sechskant-Schraubenköpfe zum Klemmen des Schutzgitters
+bolts = union([
+    cyl(0.0055, 0.006, segs=6, z0=0)
+      | rot(90, 0, 0)
+      | move(bx, 0.006, z_mid + bz)
+    for (bx, bz) in _boss_coords
+])
+  | flat()
+  | mat("bulkhead_bolt_steel", color=(0.68, 0.70, 0.72), metallic=0.88, roughness=0.30)

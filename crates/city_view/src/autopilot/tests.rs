@@ -503,9 +503,9 @@ fn zeitraffer_und_pause() {
     assert_eq!(clock(&app).scale, TimeScale::X1);
 }
 
-/// Nach einer Räumung ist er aus, und die Kamera bleibt, wo sie war.
+/// Gibt es den Spieler nicht mehr, ist er aus, und die Kamera bleibt, wo sie war.
 #[test]
-fn raeumung_im_autopilot() {
+fn ohne_spieler_ist_er_aus() {
     let mut app = town(60.0, MORNING);
     tap(&mut app, KeyCode::KeyO);
     frames(&mut app, 60);

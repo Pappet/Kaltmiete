@@ -229,7 +229,7 @@ impl Town {
                 id: home,
                 district: "ai_test".into(),
                 unit: "apt_1".into(),
-                home: places[LIVING],
+                home: Some(places[LIVING]),
                 members: Vec::new(),
             });
             entry.members.push(AgentId(id));

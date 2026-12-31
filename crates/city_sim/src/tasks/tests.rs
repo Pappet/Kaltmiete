@@ -2027,7 +2027,7 @@ fn register_household(sim: &mut SimWorld) {
             id: HouseholdId(1),
             district: "ai_test".into(),
             unit: "apt_1".into(),
-            home,
+            home: Some(home),
             members: vec![AGENT],
         },
     );

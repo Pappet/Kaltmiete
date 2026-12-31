@@ -38,6 +38,7 @@ mod interact;
 pub(crate) mod job;
 pub(crate) mod lamp;
 pub(crate) mod lapse;
+pub(crate) mod lodging;
 pub(crate) mod mailbox;
 pub(crate) mod recap;
 mod shop;
@@ -54,6 +55,7 @@ pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_eve
 pub use job::{JobView, NO_OBJECT};
 pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
+pub use lodging::{Lodging, LodgingRights, LodgingRules};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};
 pub(crate) use shop::{is_shopping, may_carry};
@@ -184,7 +186,7 @@ impl SimWorld {
                 id: household,
                 district: district.to_owned(),
                 unit: unit.id.clone(),
-                home,
+                home: Some(home),
                 members: vec![id],
             },
         );
@@ -322,7 +324,7 @@ pub(crate) fn follow_pose(world: &mut World) {
     let (Some(place), Some(here)) = (found, place_of(world, entity)) else {
         return;
     };
-    if place == here {
+    if place == here || lodging::is_locked_out(world, place) {
         return;
     }
     world.entity_mut(entity).insert(Location { place });

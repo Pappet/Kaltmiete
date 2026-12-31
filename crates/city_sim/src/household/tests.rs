@@ -269,7 +269,7 @@ fn window_day_preview_matches_plan() {
             let roles = &world.resource::<RoleCatalog>().roles;
             let world_seed = world.resource::<crate::world::WorldSeed>().0;
             for hh in world.resource::<Households>().0.values() {
-                let windows = static_place_windows(world, spec, hh.home, day + 1);
+                let windows = static_place_windows(world, spec, hh.home.unwrap(), day + 1);
                 let mut window_tomorrow = false;
                 for &agent in &hh.members {
                     let entity = index[&agent];
@@ -290,7 +290,7 @@ fn window_day_preview_matches_plan() {
                         bal.after_shift_minutes,
                     )) >= bal.min_window_minutes;
                 }
-                let preview = days_to_window_day(world, spec, hh.home, &hh.members, day);
+                let preview = days_to_window_day(world, spec, hh.home.unwrap(), &hh.members, day);
                 assert_eq!(
                     preview == Some(1),
                     window_tomorrow,
@@ -2003,7 +2003,7 @@ fn start_pantry_lands_in_fridge_in_household_order() {
         assert!(
             world
                 .resource::<PlaceIndex>()
-                .places_in_unit(household.home)
+                .places_in_unit(household.home.unwrap())
                 .contains(&so.place)
         );
         assert_eq!(pantry_stock(world, *hh), item.qty);
