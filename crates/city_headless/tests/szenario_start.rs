@@ -244,6 +244,7 @@ fn aufnahme_mit_spaetem_start() {
         load_agents: 0,
         nav: NavMode::Off.name().into(),
         start_tick: start.ticks(),
+        save: None,
     };
     let pose = Intent::PlayerPose {
         position: Vec3::new(15.5, 1.65, -8.5),

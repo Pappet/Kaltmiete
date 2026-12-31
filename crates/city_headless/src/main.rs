@@ -37,12 +37,23 @@
 //!
 //! `--replay <datei>` rechnet ein Intent-Protokoll nach und vergleicht seine
 //! Zustands-Hashes (Issue #120). Szenario, Seed und Navigation stehen im
-//! Protokoll, daneben ist nur `--content` erlaubt. Exit-Code 1 bei der ersten
-//! Abweichung, 2 bei falschem Aufruf, unlesbarem Protokoll, anderem Content
-//! oder einem Protokoll ohne Hash.
+//! Protokoll, daneben sind nur `--content` und `--package` erlaubt. Beginnt es an einem
+//! Spielstand, liegt der daneben: `x.kalt` zu `x.jsonl` (Notiz 0071). Exit-Code 1 bei
+//! der ersten Abweichung, mit dem Tick, in dem sie entsteht; 2 bei falschem Aufruf,
+//! unlesbarem Protokoll, anderem Content, anderem Spielstand oder einem Protokoll ohne
+//! Hash. Ein nach einem Absturz abgeschnittenes läuft bis zur letzten ganzen Zeile.
+//!
+//! `--package <ordner>` rechnet nicht, sondern legt das Protokoll mit seinem Spielstand
+//! und der Version in einen neuen Ordner: das Fehlerpaket.
+//!
+//! ```text
+//! cargo run --release -p city_headless -- --replay auto/autosave_1.jsonl
+//! cargo run --release -p city_headless -- --replay auto/autosave_1.jsonl --package fehler
+//! ```
 //!
 //! `--save <datei>` schreibt am Laufende einen Spielstand, `--autosave <ordner>`
-//! einen je Spieltag, die letzten drei bleiben (Notiz 0051). `--load <datei>` setzt
+//! einen je Spieltag, die letzten drei bleiben (Notiz 0051). Neben jedem Autosave liegt
+//! ein Protokoll der Hashes ab dort. `--load <datei>` setzt
 //! einen fort und gibt die Tageszeilen aus. Szenario, Seed und Navigation stehen im
 //! Stand; `--days` nennt den letzten Spieltag, gezählt ab dem ersten des Spiels
 //! (Standard: der des Szenarios). Report und Erwartungen gibt es dabei nicht.
@@ -71,13 +82,15 @@
 
 use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, resolve_intents};
 use city_core::SimTime;
+use city_headless::package::{PROTOCOL, package};
 use city_headless::perf::{TickMode, measure};
-use city_headless::replay::{Divergence, replay};
+use city_headless::replay::{Divergence, ReplayReport, replay_file};
 use city_headless::satisfaction::run_summary;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, run};
 use city_save::game::SavedGame;
 use serde::Serialize;
+use std::path::Path;
 use std::process::ExitCode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +114,7 @@ struct Args {
     validate: bool,
     nav: NavMode,
     replay: Option<String>,
+    package: Option<String>,
     targets: Targets,
     load: Option<String>,
 }
@@ -121,14 +135,15 @@ fn parse_args() -> Result<Args, String> {
         validate: false,
         nav: NavMode::Off,
         replay: None,
+        package: None,
         targets: Targets::default(),
         load: None,
     };
-    // Optionen, die neben `--replay` nichts zu suchen haben.
+    // Alle Optionen außer denen zu `--replay`: Neben ihm haben sie nichts zu suchen.
     let mut others = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
-        if !["--replay", "--content", "-h", "--help"].contains(&flag.as_str()) {
+        if !["--replay", "--package", "--content", "-h", "--help"].contains(&flag.as_str()) {
             others.push(flag.clone());
         }
         let mut value = |name: &str| it.next().ok_or(format!("{name} erwartet einen Wert"));
@@ -187,6 +202,7 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(|| format!("--nav: unbekannte Navigation `{name}`"))?;
             }
             "--replay" => args.replay = Some(value("--replay")?),
+            "--package" => args.package = Some(value("--package")?),
             "--save" => args.targets.save = Some(value("--save")?.into()),
             "--autosave" => args.targets.autosave = Some(value("--autosave")?.into()),
             "--load" => args.load = Some(value("--load")?),
@@ -199,12 +215,15 @@ fn parse_args() -> Result<Args, String> {
                      [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]\n\
                      city_headless … --save DATEI --autosave ORDNER\n\
                      city_headless --load DATEI [--days N] [--save DATEI] [--autosave ORDNER] [--content DIR]\n\
-                     city_headless --replay DATEI [--content DIR]"
+                     city_headless --replay DATEI [--package ORDNER] [--content DIR]"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("unbekannte Option: {other}")),
         }
+    }
+    if args.package.is_some() && args.replay.is_none() {
+        return Err("--package braucht --replay DATEI: Das Protokoll kommt ins Paket".into());
     }
     if args.replay.is_some() && !others.is_empty() {
         return Err(format!(
@@ -244,14 +263,26 @@ fn run_validate(content: &str) -> ExitCode {
     }
 }
 
+/// Legt ein Fehlerpaket an (Notiz 0071).
+fn run_package(protocol: &str, content: &str, folder: &str) -> ExitCode {
+    match package(Path::new(protocol), Path::new(content), Path::new(folder)) {
+        Ok(()) => {
+            eprintln!("Fehlerpaket in {folder}, nachspielen mit --replay {folder}/{PROTOCOL}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Fehlerpaket: {protocol}: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Rechnet ein Intent-Protokoll nach (Issue #120).
 fn run_replay(path: &str, content: &str) -> ExitCode {
     let result = (|| {
         let checksum = content_checksum(content).map_err(|e| format!("{content}: {e}"))?;
         let registry = Registry::load_dir(content).map_err(|e| format!("Content: {e}"))?;
-        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        replay(std::io::BufReader::new(file), registry, checksum)
-            .map_err(|e| format!("{path}: {e}"))
+        replay_file(Path::new(path), registry, checksum).map_err(|e| format!("{path}: {e}"))
     })();
     let report = match result {
         Ok(report) => report,
@@ -260,18 +291,18 @@ fn run_replay(path: &str, content: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let at = |t: SimTime| format!("Tick {} ({t})", t.ticks());
-    let last = report.last_equal.map_or("keiner".into(), at);
-    if let Some(Divergence {
-        tick,
-        expected,
-        actual,
-    }) = report.divergence
-    {
+    let last = report.last_equal.map_or("keiner".into(), at_tick);
+    if let Some(divergence) = report.divergence {
+        let Divergence {
+            tick,
+            expected,
+            actual,
+        } = divergence;
         eprintln!(
             "Replay weicht ab: {}, Protokoll {expected:016x}, Replay {actual:016x}; \
-             letzter gleicher Hash: {last}",
-            at(tick)
+             letzter gleicher Hash: {last}\n{}",
+            at_tick(tick),
+            origin(&report, divergence)
         );
         return ExitCode::FAILURE;
     }
@@ -279,7 +310,41 @@ fn run_replay(path: &str, content: &str) -> ExitCode {
         "Replay ok: {} Hashes gleich, {} Intents, letzter Hash: {last}",
         report.hashes, report.intents
     );
+    if report.truncated {
+        eprintln!("Hinweis: Das Protokoll ist abgeschnitten, die letzte Zeile zählt nicht");
+    }
+    if let Some((count, first)) = report.unchecked {
+        eprintln!(
+            "Hinweis: {count} Intent(s) ab {} sind gerechnet, aber ungeprüft: Danach kommt kein Hash",
+            at_tick(first)
+        );
+    }
     ExitCode::SUCCESS
+}
+
+fn at_tick(t: SimTime) -> String {
+    format!("Tick {} ({t})", t.ticks())
+}
+
+/// Wo die Abweichung entsteht, so genau, wie die Hashes stehen.
+fn origin(report: &ReplayReport, divergence: Divergence) -> String {
+    let Some(equal) = report.last_equal else {
+        return "Schon der Beginn ist ein anderer".into();
+    };
+    let intents = report
+        .unchecked
+        .map_or("kein Intent".into(), |(count, first)| {
+            format!("{count} Intent(s), der erste in {}", at_tick(first))
+        });
+    if equal + 1 == divergence.tick {
+        format!("Sie entsteht in {}; darin {intents}", at_tick(equal))
+    } else {
+        format!(
+            "Sie entsteht ab {} und vor {}; dazwischen {intents}",
+            at_tick(equal),
+            at_tick(divergence.tick)
+        )
+    }
 }
 
 /// Setzt einen Spielstand fort (Notiz 0051).
@@ -414,6 +479,9 @@ fn run_main() -> ExitCode {
         return run_validate(&args.content);
     }
     if let Some(path) = &args.replay {
+        if let Some(folder) = &args.package {
+            return run_package(path, &args.content, folder);
+        }
         return run_replay(path, &args.content);
     }
     if let Some(path) = &args.load {

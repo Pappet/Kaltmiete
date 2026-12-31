@@ -11,11 +11,12 @@
 //!
 //! [`game`] legt fest, was ein Spielstand enthält, [`file`] schreibt ihn sicher
 //! auf den Datenträger. Das Intent-Protokoll für Replays hat ein eigenes Format,
-//! siehe [`replay`].
+//! siehe [`replay`]; [`session`] schreibt zu jedem Autosave eines mit.
 
 pub mod file;
 pub mod game;
 pub mod replay;
+pub mod session;
 
 use city_core::SimTime;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

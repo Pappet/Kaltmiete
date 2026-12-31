@@ -28,6 +28,7 @@ fn szenarien_ueberstehen_den_kopf() {
             load_agents: 0,
             nav: "off".into(),
             start_tick: 0,
+            save: None,
         };
         let file = ReplayWriter::new(Vec::new(), &header)
             .unwrap()
