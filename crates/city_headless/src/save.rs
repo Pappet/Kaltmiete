@@ -8,6 +8,7 @@ use city_content::{Registry, ScenarioDef};
 use city_core::SimTime;
 use city_save::file::{Autosaves, write_atomic};
 use city_save::game::{SavedGame, Setup};
+use city_save::session::SessionLog;
 use city_save::{SaveError, SaveHeader};
 use city_sim::{LoadReport, SimWorld, autosave_tick};
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 pub struct Targets {
     /// Stand am Laufende.
     pub save: Option<PathBuf>,
-    /// Ordner für einen Stand je Spieltag.
+    /// Ordner für einen Stand je Spieltag, mit einem Protokoll daneben (Notiz 0071).
     pub autosave: Option<PathBuf>,
 }
 
@@ -51,7 +52,8 @@ impl Targets {
 
 /// Schreibt die Stände eines Laufs. Wird nach jedem Messabschnitt gefragt.
 struct Saver {
-    targets: Targets,
+    save: Option<PathBuf>,
+    session: Option<SessionLog>,
     setup: Setup,
     content_checksum: u64,
     end: SimTime,
@@ -67,8 +69,10 @@ impl Saver {
         start: SimTime,
         end: SimTime,
     ) -> Self {
+        let Targets { save, autosave } = targets;
         Self {
-            targets,
+            save,
+            session: autosave.map(|dir| SessionLog::new(Autosaves::new(dir))),
             setup,
             content_checksum,
             end,
@@ -79,19 +83,27 @@ impl Saver {
 
     fn after_step(&mut self, sim: &mut SimWorld) {
         let now = sim.now();
-        if now >= self.next_autosave {
+        let due = now >= self.next_autosave;
+        if due {
             self.next_autosave = next_autosave(now);
-            if let Some(dir) = self.targets.autosave.clone() {
-                let (header, game) = self.capture(sim);
-                let saves = Autosaves::new(dir);
-                // Ein Autosave darf scheitern, ohne den Lauf zu beenden.
-                if let Err(e) = saves.write(|out| game.write(&header, out)) {
-                    eprintln!("Warnung: Autosave um {now}: {e}");
-                }
+        }
+        if let Some(session) = &mut self.session {
+            // Ein Autosave darf scheitern, ohne den Lauf zu beenden.
+            if due && let Err(e) = session.autosave(sim, self.setup.clone(), self.content_checksum)
+            {
+                eprintln!("Warnung: Autosave um {now}: {e}");
+            }
+            // Eingaben kommen im Lauf keine dazu: Die des Szenarios stehen im Stand.
+            session.checkpoint(sim);
+            if now == self.end {
+                session.finish(sim);
+            }
+            if let Some(e) = session.take_error() {
+                eprintln!("Warnung: Protokoll zum Autosave um {now}: {e}");
             }
         }
         if now == self.end
-            && let Some(path) = self.targets.save.clone()
+            && let Some(path) = self.save.clone()
         {
             let (header, game) = self.capture(sim);
             let written: Result<(), SaveError> =
