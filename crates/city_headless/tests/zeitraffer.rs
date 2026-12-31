@@ -597,6 +597,7 @@ fn nacht_nachgespielt() {
         load_agents: 0,
         nav: "off".into(),
         start_tick: 0,
+        save: None,
     };
     let mut sim = world(&content, &scenario, NavMode::Off);
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();

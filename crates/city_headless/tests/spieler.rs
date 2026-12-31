@@ -604,6 +604,7 @@ fn assert_replay(scenario: &ScenarioDef, day: &[(SimTime, Intent)], end: SimTime
         load_agents: 0,
         nav: "off".into(),
         start_tick: 0,
+        save: None,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
     for (tick, intent) in day {

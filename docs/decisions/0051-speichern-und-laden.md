@@ -247,5 +247,5 @@ Zustands-Hash), 2,0 ms zum Laden. Zehn Kopien 101 KB, 7,6 ms und 14,3 ms.
   kaputtes Objekt nach dem Laden kaputt.
 - `city_view` lädt und speichert noch nicht; Menü, Taste und der Neuaufbau der
   Darstellung sind eine eigene Aufgabe. Ebenso die Anzeige des Ladeberichts im
-  Viertel-Monitor, der RON-Export zum Vergleichen und
-  Protokolle, die an einem Speicherstand beginnen.
+  Viertel-Monitor und der RON-Export zum Vergleichen.
+  Protokolle, die an einem Speicherstand beginnen: Notiz 0071.
