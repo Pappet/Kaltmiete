@@ -365,6 +365,7 @@ mod tests {
             ("groceries", None),
             ("lemonade", Some(Small)),
             ("lemonade_empty", Some(Small)),
+            ("ready_meal", None),
             ("snack", Some(Small)),
             ("spare_parts", Some(Medium)),
             ("tools", Some(Large)),

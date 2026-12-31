@@ -12,11 +12,13 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das Headless-Viertel
-(M1) läuft mit 30 Bewohnern; offen sind dort die Monitor-Abnahme (#16) und das
-Tracy-Profiling (#42). In M2 sind Einkauf, Betriebe, Haushalt/Tafel, Mängel,
-Mietverträge, Status-Effekte, Gegenstände und die Zufriedenheit der Mieter umgesetzt;
-Pfand und Balancing folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+**M4 – Spieler als Mieter** in Arbeit. Das Headless-Viertel (M1) läuft mit 30 Bewohnern,
+Wirtschaft und Verfall (M2) und das begehbare 3D-Viertel (M3) sind umgesetzt; offen sind
+dort Abnahmen am Rechner (#16, #42, #60) und einzelne Folge-Issues. In M4 gibt es den
+Spieler mit Wohnung, Postfach, Zeitraffer, Autopilot, fester Stelle, Gelegenheitsjobs und
+Tagesrückblick; nach einer Räumung führt ein Weg zurück in die Wohnung (#171). Es fehlen
+Speichern in der Ansicht (#172), Mitschreiben im Spiel (#173) und Pfand für den Spieler
+(#177). `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Figuren ihren
 Tag leben, ohne gebaute Figuren als Kapseln. Ohne Optionen spielt man darin als Mieter
 der Bruchbude: kochen, einkaufen, warten und schlafen im Zeitraffer, bis dich etwas
@@ -57,7 +59,7 @@ spikes/              Phase-0-Prototypen
 
 ## Loslegen
 
-Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich die
+Voraussetzungen: Rust ab 1.97.1; rustup nimmt die Version aus `rust-toolchain.toml`. Unter Linux zusätzlich die
 Entwicklerpakete für Audio, udev, Wayland und xkbcommon:
 
 - Debian/Ubuntu: `pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`
@@ -148,8 +150,12 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `heizungsausfall` | 9 | Heizung einer Wohnung mit zwei Pendlern ab Start kaputt: Auskühlung, Erkältung, Krankmeldung, Lohnausfall am Zahltag, Reparatur und Genesung (#57) | ja, mit Determinismus-Prüfung; Release-Test `heizungsausfall`, Seeds 1–3 mit Kontrolllauf |
 | `heizung_startwohnung` | 5 | Heizung des Spielers ab Start kaputt: Er schläft im Kalten, meldet den Mangel und erkältet sich; nach der Frist von 24 h kommt der Handwerker (#165) | ja, mit Determinismus-Prüfung; Release-Test `heizung_startwohnung`, Seeds 1–3 mit Lauf ohne Meldung |
 | `autopilot_8_tage` | 8 | Der Spieler im Autopilot: Er meldet die kaputte Heizung, bewirbt sich in der Bäckerei, kauft ein und zahlt die Miete (#167, Notiz 0058) | ja, mit Determinismus-Prüfung; Release-Test `autopilot`, Seeds 1–3 |
+| `spieler_8_tage` | 8 | Der Spieler wohnt in der Bruchbude und tut nichts: Seine Bedürfnisse fallen auf 0, am Montag kommen Sozialleistung und erste Miete, das Viertel lebt weiter (#163, Notiz 0050) | Release-Test `spieler` |
+| `aushilfe_8_tage` | 8 | Der Spieler hat im Autopilot die Stelle in der Bäckerei: fünf Schichten, dann Lohn (#168, Notiz 0063) | ja, mit Determinismus-Prüfung; Release-Test `stelle`, Seeds 1–3 |
+| `gelegenheitsjobs_8_tage` | 8 | Der Spieler nimmt im Autopilot jeden Tag die Jobs vom Schwarzen Brett und bewirbt sich in der Bäckerei (#170, Notiz 0064) | ja, mit Determinismus-Prüfung; Release-Test `gelegenheitsjobs`, Seeds 1–3 |
 | `testspieler` | 15 | Der Testspieler: ein neues Spiel im Autopilot, ohne Stelle und mit 250 €. Er sucht Arbeit, lebt von Lohn und Gelegenheitsjobs und zahlt beide Mieten (`PlayerSurvives`, `PlayerRentOnTime`, `PlayerLivesOnWork`; #167, Notiz 0065) | ja, mit Determinismus-Prüfung; Release-Test `testspieler`, Seeds 1–3 |
-| `start/*` | 2–29 | Sieben Vorlagen, in denen der Spieler mitten im Geschehen beginnt: neues Spiel, Tag 5 um 18:00, Schichtbeginn, Kasse mit Schlange, Zahltag, kalte Wohnung, Tag vor der Räumung (#175, Notiz 0060) | Release-Tests `szenario_start` und `speicherstand`; `tag_5_18_uhr` mit Determinismus-Prüfung |
+| `raeumung_spieler` | 57 | Der Spieler ohne Geld, Sozialleistung und Stelle: Mahnung bis Räumung, dann im Autopilot über Notunterkunft, Tafel und Gelegenheitsjobs zurück in die Wohnung (#171, Notiz 0070) | ja, mit Determinismus-Prüfung; Release-Test `raeumung`, Seeds 1–3 |
+| `start/*` | 2–29 | Zehn Vorlagen, in denen der Spieler mitten im Geschehen beginnt: neues Spiel, Tag 5 um 18:00, Bewerbung, Schichtbeginn, Kasse mit Schlange, Kasse übernehmen, Kistenjob, Zahltag, kalte Wohnung, Tag vor der Räumung (#175, Notiz 0060) | Release-Tests `szenario_start` und `speicherstand`; `tag_5_18_uhr` mit Determinismus-Prüfung |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
 | `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
 

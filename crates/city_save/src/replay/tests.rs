@@ -1,6 +1,6 @@
 use super::*;
-use city_core::Vec3;
 use city_core::hash::splitmix64;
+use city_core::{Money, Vec3};
 use serde_json::json;
 
 fn header() -> ReplayHeader {
@@ -11,6 +11,7 @@ fn header() -> ReplayHeader {
         load_agents: 0,
         nav: "grid".into(),
         start_tick: 7,
+        save: None,
     }
 }
 
@@ -105,6 +106,12 @@ fn format_ist_festgeschrieben() {
                 open: true,
             },
         ),
+        (
+            180_993,
+            Intent::PayArrears {
+                amount: Money(37_896),
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -135,6 +142,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180990,"autopilot":false}}
 {{"tick":180991,"lamp":{{"place":"a_flat_2_room","on":false}}}}
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
+{{"tick":180993,"pay_arrears":37896}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -481,4 +489,123 @@ fn meldung_nennt_die_echte_zeile() {
     let message = read(&text).unwrap_err().to_string();
     assert!(message.starts_with("Protokoll, Zeile 2: "), "{message}");
     assert!(!message.contains("line 1"), "{message}");
+}
+
+/// Zählt die Arten von Intents auf, je mit Beispielen. Eine neue Variante ohne Eintrag
+/// bricht den Bau: Das `match` ist erschöpfend.
+macro_rules! every_intent {
+    ($($kind:pat => [$($sample:expr),+ $(,)?],)+) => {
+        fn every_intent() -> Vec<Intent> {
+            // Nur für den Compiler.
+            fn _listed(intent: &Intent) {
+                match intent {
+                    $($kind => {})+
+                }
+            }
+            let mut all = Vec::new();
+            $(
+                let samples = [$($sample),+];
+                assert!(samples.iter().all(|s| matches!(s, $kind)), "{}", stringify!($kind));
+                all.extend(samples);
+            )+
+            all
+        }
+    };
+}
+
+every_intent! {
+    Intent::PlayerPose { .. } => [pose(Vec3::new(1.5, 1.65, -3.25), 12.34, -56.78)],
+    Intent::SetFocus { .. } => [Intent::SetFocus { position: Vec3::new(-1.0, 0.0, 2.001) }],
+    Intent::ChooseInteraction { .. } => [Intent::ChooseInteraction {
+        object: ObjectId(u32::MAX),
+        interaction: "bed.sleep".into(),
+    }],
+    Intent::SetTimeScale(_) => [
+        Intent::SetTimeScale(TimeScale::X1),
+        Intent::SetTimeScale(TimeScale::X5),
+        Intent::SetTimeScale(TimeScale::X20),
+        Intent::SetTimeScale(TimeScale::X120),
+        Intent::SetTimeScale(TimeScale::Headless),
+    ],
+    Intent::AbortInteraction => [Intent::AbortInteraction],
+    Intent::CompleteInteraction { .. } => [
+        Intent::CompleteInteraction { quality: 0.0, elapsed: 0 },
+        Intent::CompleteInteraction { quality: 0.333, elapsed: u64::MAX },
+    ],
+    Intent::MarkMessagesRead { .. } => [Intent::MarkMessagesRead { up_to: u64::MAX }],
+    Intent::ReportDefect { .. } => [Intent::ReportDefect { object: ObjectId(1) }],
+    Intent::SetAutopilot(_) => [Intent::SetAutopilot(true), Intent::SetAutopilot(false)],
+    Intent::SetLapse(_) => [
+        Intent::SetLapse(None),
+        Intent::SetLapse(Some(goal(None))),
+        Intent::SetLapse(Some(goal(Some(u64::MAX)))),
+    ],
+    Intent::AutomateInteraction => [Intent::AutomateInteraction],
+    Intent::SwitchLamp { .. } => [
+        Intent::SwitchLamp { place: "a".into(), on: true },
+        Intent::SwitchLamp { place: "a".into(), on: false },
+    ],
+    Intent::SetDoor { .. } => [
+        Intent::SetDoor { from: "a".into(), to: "b".into(), open: true },
+        Intent::SetDoor { from: "b".into(), to: "a".into(), open: false },
+    ],
+    Intent::PayArrears { .. } => [
+        Intent::PayArrears { amount: Money(1) },
+        Intent::PayArrears { amount: Money(i64::MAX) },
+    ],
+}
+
+/// Jeder Intent übersteht Schreiben und Lesen, einzeln in einer Zeile.
+#[test]
+fn jeder_intent_hin_und_zurueck() {
+    let mut written = std::collections::BTreeSet::new();
+    for intent in every_intent() {
+        let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
+        writer.intent(SimTime(9), &intent).unwrap();
+        let text = String::from_utf8(writer.finish().unwrap()).unwrap();
+        let want = ReplayLine {
+            tick: SimTime(9),
+            entry: ReplayEntry::Intent(intent),
+        };
+        assert_eq!(read(&text).unwrap(), [want], "{text}");
+        assert!(
+            written.insert(text.clone()),
+            "zweimal dieselbe Zeile: {text}"
+        );
+    }
+}
+
+/// Der Verweis auf den Spielstand steht nur im Kopf, wenn es einen gibt.
+#[test]
+fn kopf_nennt_den_spielstand() {
+    let with = ReplayHeader {
+        save: Some(SaveRef {
+            checksum: 0xAB,
+            state_hash: 0xCD,
+        }),
+        ..header()
+    };
+    let text = String::from_utf8(
+        ReplayWriter::new(Vec::new(), &with)
+            .unwrap()
+            .finish()
+            .unwrap(),
+    )
+    .unwrap();
+    let save = r#""save":{"checksum":"00000000000000ab","state_hash":"00000000000000cd"}"#;
+    let line = HEADER.replace(r#""start_tick":7}"#, &format!(r#""start_tick":7,{save}}}"#));
+    assert_eq!(text, format!("{line}\n"));
+    let (_, back) = ReplayReader::new(text.as_bytes()).unwrap();
+    assert_eq!(back, with);
+
+    for (to, reason) in [
+        (r#""save":null"#, "null"),
+        (r#""save":{"checksum":"00000000000000ab"}"#, "state_hash"),
+        (r#""save":{"datei":"x.kalt"}"#, "unknown field `datei`"),
+    ] {
+        match line_error(read(&text.replace(save, to))) {
+            (1, ReplayLineError::Syntax(text)) => assert!(text.contains(reason), "{text}"),
+            other => panic!("{to}: {other:?}"),
+        }
+    }
 }

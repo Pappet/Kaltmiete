@@ -1026,7 +1026,7 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 - **Klare Finanzflüsse:** Betriebe zahlen ihre Löhne selbst; Pendler werden von der Außenwelt bezahlt; Sozialleistungen kommen von der Stadt (siehe Wirtschaft).
 - **Betrieb im Minus:** Liegt das Betriebskonto 7 Spieltage unter null, verkürzt der Betrieb seine Öffnungszeiten; nach 21 Spieltagen schließt er, die Angestellten werden arbeitslos, die Ladenfläche wird frei und inseriert.
 - **Mittellose Bewohner:** Sozialleistung sichert den Grundbedarf; die Tafel gibt zu festen Zeiten kostenloses Essen aus; die Notunterkunft bietet Schlafplatz und Dusche. Damit bleibt die Szenario-Erwartung zu Hunger auch bei Geldmangel erfüllbar.
-  Stand 2.6 (Notiz 0027): Die Tafel gibt Haushalten mit weniger als 50 € je Mitglied in der Kasse Zutaten bis zum Ziel aus (Warenzufluss, kein Geld); Obdachlose bekommen dort noch nichts. Die Notunterkunft steht auch Haushalten offen, deren Bett oder Bad fehlt oder kaputt ist. Das Szenario „Ohne Geld, 14 Tage“ prüft das Netz.
+  Stand 2.6 (Notiz 0027): Die Tafel gibt Haushalten mit weniger als 50 € je Mitglied in der Kasse Zutaten bis zum Ziel aus (Warenzufluss, kein Geld); Haushalte ohne Wohnung bekommen essfertige Portionen (Notiz 0070). Die Notunterkunft steht auch Haushalten offen, deren Bett oder Bad fehlt oder kaputt ist. Das Szenario „Ohne Geld, 14 Tage“ prüft das Netz.
 - **Zahlungsunfähige Mieter:** Mahnwesen und Räumung wie im Kapitel Wirtschaft.
 - **Zahlungsunfähige Eigentümer:** Kann ein Eigentümer Grundsteuer oder Kreditraten drei Wochen nicht zahlen, wird das Gebäude zwangsversteigert; laufende Mietverträge gehen auf den Käufer über.
 - **Personalausfall:** Ist kein Inhaber einer Pflichtrolle verfügbar (Krankmeldung, nicht erschienen, blockiert), springt eine Aushilfe aus dem Pool der Arbeitslosen ein; der Spieler kann solche Schichten über das Schwarze Brett annehmen. Findet sich innerhalb von 30 Spielminuten niemand, schließt der Betrieb vorübergehend und zeigt „Heute geschlossen".
@@ -1672,7 +1672,7 @@ Jede Phase wird durch automatische Tests abgesichert, die in CI bei jedem Commit
 | Tick-Spitze | höchstens 8 ms | Auch um 04:00 bei Tagesplanung, Verschleiß und Zufriedenheit aller Agenten |
 
 - Tagesplanung, Verschleiß und Zufriedenheitsbewertung um 04:00 werden über mehrere Ticks verteilt.
-- Benchmarks laufen in CI auf derselben Konfiguration; eine Verschlechterung um mehr als 10 % gegenüber dem letzten Stand schlägt fehl.
+- Die CI zählt die Instruktionen für einen Spieltag; mehr als 10 % über dem eingetragenen Sollwert schlägt fehl. Ist die Mehrarbeit gewollt, zieht der Pull Request den Sollwert mit Begründung nach. Dazu prüft sie, dass die Simulation auch mit den Features des Spiels auf einem Thread rechnet. Laufzeiten misst sie nicht, sie schwanken auf den Runnern zu stark (vorläufig, Notiz 0072).
 - Profiling mit Tracy wird mindestens einmal pro Phase systematisch durchgeführt und unter `docs/perf/` dokumentiert.
 
 ## Risiken und Gegenmaßnahmen

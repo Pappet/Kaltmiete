@@ -6,6 +6,8 @@
 - **Ergänzt:** 0023 (Erkältungszähler, offener Punkt zum Weckreiz), 0026 (Betrieb
   ohne kranke Mitarbeiter), 0028 (Kette Heizungsausfall)
 
+> **Ergänzt durch Notiz 0076 (2026-12-31):** Die Arbeitsqualität wirkt, wenn der Spieler selbst kassiert.
+
 ## Kontext
 
 Das Gate von M2 verlangt „Heizungsausfall bis zur Reparatur kausal korrekt,

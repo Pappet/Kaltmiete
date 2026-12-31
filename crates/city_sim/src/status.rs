@@ -320,6 +320,18 @@ fn factors(
     out
 }
 
+/// Wie gut `entity` gerade arbeitet, in Promille: das Produkt über alle laufenden Effekte.
+/// Ohne Effekt 1000.
+pub(crate) fn work_permille(world: &World, entity: Entity) -> u16 {
+    let ids = active_ids(world, entity);
+    let catalog = &world.resource::<StatusCatalog>().0;
+    let changes = ids.iter().filter_map(|id| catalog.get(id));
+    changes.fold(1_000, |all: u16, def| {
+        let factor = ((1.0 + def.work_quality) * 1_000.0).round() as u32;
+        (u32::from(all) * factor / 1_000) as u16
+    })
+}
+
 /// IDs der laufenden Effekte von `entity`, aufsteigend (`HasStatus`).
 pub(crate) fn active_ids(world: &World, entity: Entity) -> Vec<String> {
     world

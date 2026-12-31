@@ -12,7 +12,10 @@ use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::player::PlayerEventKind;
 use city_sim::population::object_id;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{AbortReason, ContractStatus, EndCause, Households, Location, SimWorld};
+use city_sim::{
+    AbortReason, ContractStatus, EndCause, Households, InteractionError, Location, PlaceIndex,
+    SimWorld,
+};
 use std::path::{Path, PathBuf};
 
 const EYE_MM: i32 = 1_650;
@@ -128,8 +131,8 @@ fn niemand_kuendigt_fuer_den_spieler() {
 }
 
 /// Der Spieler kann die Miete nicht zahlen: Räumung an Tag 28 um 08:00, mitten im
-/// Schlaf. Danach gibt es ihn nicht mehr, das Viertel läuft mit seinen Eingaben
-/// weiter, und das Geld stimmt. Ohne Startgeld allein käme es nie dazu: Jede Miete wäre
+/// Schlaf. Danach steht er in der Notunterkunft, seine alte Pose holt ihn nicht zurück, und
+/// das Geld stimmt. Ohne Startgeld allein käme es nie dazu: Jede Miete wäre
 /// spätestens am nächsten Zahltag bezahlt. Deshalb kostet die Wohnung hier 200 € kalt.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
@@ -174,13 +177,19 @@ fn raeumung_des_spielers() {
     let status = sim.contracts().active[&id].status;
     assert_eq!(status.moves_out_at(), Some(eviction));
     sim.step();
-    assert_eq!(
-        kinds(&mut sim),
-        [PlayerEventKind::Aborted(AbortReason::MovedOut)]
-    );
+    let events = kinds(&mut sim);
+    let [aborted, PlayerEventKind::Evicted { to: moved }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(*aborted, PlayerEventKind::Aborted(AbortReason::MovedOut));
+    let places = sim.world().resource::<PlaceIndex>();
+    let meta = places.meta(*moved).unwrap();
+    assert_eq!(meta.key, "shelter_dorm");
+    assert_eq!(places.district_id(*moved), Some("teure_bruchbude"));
     let ended = &sim.contracts().ended[&id];
     assert_eq!(ended.ended, Some((eviction, EndCause::Eviction)));
-    assert_eq!((sim.player(), sim.player_household()), (None, None));
+    assert_eq!(sim.player_household(), Some(household));
+    assert!(sim.player_homeless());
     assert_eq!(sim.player_task(), None);
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 
@@ -190,7 +199,9 @@ fn raeumung_des_spielers() {
     sim.push_intent(now, choose).unwrap();
     sim.push_intent(now + 1, Intent::AbortInteraction).unwrap();
     sim.run_until(SimTime::at(30, 0, 0), true);
-    assert_eq!(kinds(&mut sim), []);
+    // In der alten Wohnung kann er nichts mehr beginnen.
+    let rejected = InteractionError::OutOfReach;
+    assert_eq!(kinds(&mut sim), [PlayerEventKind::Rejected(rejected)]);
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
@@ -604,6 +615,7 @@ fn assert_replay(scenario: &ScenarioDef, day: &[(SimTime, Intent)], end: SimTime
         load_agents: 0,
         nav: "off".into(),
         start_tick: 0,
+        save: None,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
     for (tick, intent) in day {

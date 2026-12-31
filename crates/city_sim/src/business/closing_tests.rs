@@ -213,7 +213,7 @@ fn add_customer(sim: &mut SimWorld, at: PlaceId) -> Entity {
             id,
             district: "ai_test".into(),
             unit: "apt_1".into(),
-            home,
+            home: Some(home),
             members: vec![CUSTOMER],
         },
     );
@@ -785,7 +785,7 @@ fn add_staff_buyer(sim: &mut SimWorld) -> Entity {
             id,
             district: "ai_test".into(),
             unit: "apt_1".into(),
-            home,
+            home: Some(home),
             members: vec![STAFF_BUYER],
         },
     );

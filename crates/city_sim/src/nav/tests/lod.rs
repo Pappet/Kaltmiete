@@ -342,7 +342,7 @@ fn koerper_nur_im_autopilot() {
         id: household,
         district: "ai_test".into(),
         unit: "home".into(),
-        home: p.living,
+        home: Some(p.living),
         members: vec![ID],
     };
     let mut households = sim.world_mut().resource_mut::<Households>();

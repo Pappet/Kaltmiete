@@ -13,8 +13,12 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
 - Spielstand: `cargo run --release -p city_headless -- --days 2 --save stand.kalt`, weiter mit
   `--load stand.kalt --days 5` (alle Szenarien: `cargo test --release -p city_headless --test speicherstand`)
+- Nachspielen (Notiz 0071): `cargo run --release -p city_headless -- --replay DATEI.jsonl`, ein Fehlerpaket
+  packt `--replay DATEI.jsonl --package ORDNER`
 - Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
   `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
+- Rechenaufwand gegen den Sollwert (braucht Valgrind): `cargo build --profile ci -p city_headless`, dann
+  `./scripts/check-instructions.sh target/ci/city_headless` (Sollwert nachziehen: Notiz 0072)
 - Prozedurale Basic-Assets bauen: `./scripts/build-assets.sh` (mit Vorschauen: `./scripts/build-assets.sh --render assets/sources/previews`)
 
 ## Harte Regeln
@@ -32,7 +36,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Zufall nur über `city_sim::determinism::agent_rng` (pro Agent/Objekt aus Seed + ID).
 - Keine `HashMap`-Iteration in entscheidungsrelevanter Logik: `BTreeMap` oder nach ID sortieren.
 - Query-Ergebnisse, deren Verarbeitung reihenfolgeabhängig ist, nach stabiler ID sortieren
-  (zweiphasig: parallel lesen, sequentiell nach ID zusammenführen).
+  (zweiphasig: erst nur lesen, dann nach ID zusammenführen).
+- Die Simulation rechnet auf einem Thread (Notiz 0073): kein `par_iter`, kein eigener Executor.
 - Periodische Systeme richten sich an absoluten Ticks aus (`SimTime::is_aligned`).
 - Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht in Hash oder Speicherstand.
 

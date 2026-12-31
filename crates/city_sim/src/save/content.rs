@@ -616,7 +616,10 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
             PlayerCommand::Choose { object, .. } | PlayerCommand::ReportDefect { object } => {
                 !lost.contains(object)
             }
-            PlayerCommand::Abort | PlayerCommand::Complete { .. } | PlayerCommand::Automate => true,
+            PlayerCommand::Abort
+            | PlayerCommand::Complete { .. }
+            | PlayerCommand::Automate
+            | PlayerCommand::PayArrears { .. } => true,
         });
     world
         .resource_mut::<Mailbox>()

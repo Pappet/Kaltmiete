@@ -5,7 +5,7 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 
 | Komponente | Version | Eingebunden über | Hinweis |
 | --- | --- | --- | --- |
-| Rust | stable, Edition 2024, MSRV 1.97.1 | `rust-toolchain.toml` | MSRV vorgegeben durch Bevy 0.20.1 |
+| Rust | 1.101.0, Edition 2024, MSRV 1.97.1 | `rust-toolchain.toml` | gilt für CI und rustup; ohne rustup zählt die installierte Version, ab der MSRV. MSRV vorgegeben durch Bevy 0.20.1 |
 | Bevy | =0.20.1 | `city_view`, `city_physics`, `city_materials` | exakt gepinnt |
 | bevy_ecs | =0.20.1 | `city_sim` | einzige Bevy-Crate in der Simulation |
 | Avian 3D | =0.8.0 | `city_physics` (Adapter) | Rückfallebene Rapier 3D |
@@ -14,7 +14,7 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 | Navigations-Backend | eigenes Raster, Format-Version 1 | `city_nav_grid` | keine Drittcrate; Notizen 0004 und 0036 |
 
 **Letzte Prüfung:** 2026-12-26 (Ende von M2: alle Versionen unverändert; Clippy
-läuft lokal auch mit Rust 1.101, das die CI als `stable` nutzt). Letzter
+läuft auch mit Rust 1.101). Seit 2026-12-31 steht Rust fest auf 1.101.0. Letzter
 dokumentierter Start der Fensterprogramme: 2026-12-19 (Aufgabe 0.2).
 
 ## Geprüfte Plattformen
@@ -715,6 +715,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows`, `--kaesten` und
   `--kapseln` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
+- **Flächen:** Der Kopf nennt „Schichtmaterial“ oder „Graubox“ (`--graubox` oder Materialdatei
+  nicht lesbar). Mit Graubox zählt die Messung nicht für das Gate, und der Bericht heißt
+  `m3-…-graubox.md`.
 - **Figuren:** Der Kopf nennt, wie viele der 11 Modelle gelesen sind, oder „Kapseln“ mit dem
   Grund: `--kapseln` oder „Modelle fehlen“. Fehlt auch nur eins, zählt die Messung nicht für das
   Gate (vorläufig, Notiz 0056). Also vorher `./scripts/build-figures.sh`. Was fehlt, steht einmal

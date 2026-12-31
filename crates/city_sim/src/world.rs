@@ -142,6 +142,8 @@ impl SimWorld {
         world.insert_resource(crate::player::MailboxRules::from_registry(registry));
         world.insert_resource(crate::player::GigBoard::default());
         world.insert_resource(crate::player::GigRules::from_registry(registry));
+        world.insert_resource(crate::player::Lodging::default());
+        world.insert_resource(crate::player::LodgingRules::from_registry(registry));
         // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
@@ -1181,7 +1183,11 @@ impl SimWorld {
                     craft_staff.push((r.id, r.workplace));
                 }
                 let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
-                self.place_agent(entity, hh.household.home, hh.known.clone());
+                let home = hh
+                    .household
+                    .home
+                    .expect("beim Bevölkern hat jeder eine Wohnung");
+                self.place_agent(entity, home, hh.known.clone());
                 self.world
                     .entity_mut(entity)
                     .insert((r.identity, HouseholdMember(hh.household.id)));
@@ -1209,9 +1215,10 @@ impl SimWorld {
         let now = self.now();
         for (tenant, housing_benefit, terms) in contracts {
             debug_assert_eq!(
-                self.world
-                    .resource::<crate::maintenance::OwnerDirectory>()
-                    .owner_of(self.world.resource::<Households>().0[&tenant].home),
+                (self.world.resource::<Households>().0[&tenant].home).and_then(|home| {
+                    let owners = self.world.resource::<crate::maintenance::OwnerDirectory>();
+                    owners.owner_of(home)
+                }),
                 Some(&terms.landlord)
             );
             open_contract(&mut self.world, terms, tenant, housing_benefit, now)
@@ -1522,6 +1529,10 @@ impl SimWorld {
         // Schwarzes Brett (Issue #170); ohne Spieler nichts.
         self.world
             .resource::<crate::player::GigBoard>()
+            .hash_into(&mut h);
+        // Räumung des Spielers (Issue #171); vorher nichts.
+        self.world
+            .resource::<crate::player::Lodging>()
             .hash_into(&mut h);
         // Postfach des Spielers (Issue #165); ohne Nachricht nichts.
         self.world

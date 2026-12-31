@@ -2473,7 +2473,7 @@ fn move_out_with_bodies() {
             id: household,
             district: "ai_test".into(),
             unit: "apt_1".into(),
-            home: p.living,
+            home: Some(p.living),
             members: members.to_vec(),
         };
         world.resource_mut::<Households>().0.insert(household, flat);

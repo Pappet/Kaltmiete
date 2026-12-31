@@ -27,6 +27,8 @@ pub struct Header {
     pub daylight: bool,
     /// Mit `--kapseln` gemessen.
     pub capsules: bool,
+    /// Schichtmaterial statt einfarbiger Flächen.
+    pub layered: bool,
 }
 
 impl Header {
@@ -52,6 +54,9 @@ impl Header {
         }
         if !self.shadows {
             why.push("ohne Schatten");
+        }
+        if !self.layered {
+            why.push("Flächen einfarbig");
         }
         // Kästen und Kapseln sind billiger als Modelle, auch wenn nur eins fehlt.
         let simple = |of: fn(&SceneResult) -> Option<(u32, u32)>| {
@@ -276,6 +281,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
          - Licht {}\n\
+         - Flächen: {}\n\
          - Möbel: {}\n\
          - Türen: {}\n\
          - Figuren: {}\n\
@@ -293,6 +299,11 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
             "fest, in den Szenen „Tageslicht“ nach der Uhr"
         } else {
             "fest"
+        },
+        if head.layered {
+            "Schichtmaterial"
+        } else {
+            "Graubox"
         },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
@@ -390,6 +401,7 @@ pub(super) mod tests {
             shadows: true,
             daylight: false,
             capsules: false,
+            layered: true,
         }
     }
 
@@ -417,6 +429,14 @@ pub(super) mod tests {
              0 | ja |  |"
         );
         assert!(row(&text, 4).contains("| nur Info |"));
+        assert!(text.contains("- Flächen: Schichtmaterial\n"), "{text}");
+        let gray = Header {
+            layered: false,
+            ..head()
+        };
+        let text = table(&gray, &rows([60.0; 5]));
+        assert!(text.contains("- Flächen: Graubox\n"), "{text}");
+        assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
     }
 
     #[test]

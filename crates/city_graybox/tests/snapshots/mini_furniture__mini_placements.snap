@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_furniture.rs
 expression: out
 ---
-212 Posen: N 69, O 63, S 30, W 20, pose 30; 0 Befunde
+213 Posen: N 69, O 63, S 30, W 20, pose 31; 0 Befunde
 a_flat_1_bed_1             bed                N     x   0.68 y  -3.88 rot   0
 a_flat_1_bed_2             bed                O     x   3.88 y  -3.52 rot 270
 a_flat_1_bed_3             bed                S     x   4.32 y  -1.11 rot 180
@@ -176,6 +176,7 @@ c_flat_3_radiator          radiator           S     x  49.53 y  -5.17 rot 180
 c_flat_3_shower            shower             N     x  49.55 y  -4.45 rot   0
 c_flat_3_stove             stove              W     x  44.40 y  -5.50 rot  90
 c_flat_3_toilet            toilet             O     x  51.62 y  -3.80 rot 270
+community_belongings       belongings_box     pose  x  27.20 y  19.70 rot 180
 community_board            notice_board       pose  x  31.20 y  19.82 rot 180
 community_faucet           faucet             N     x  24.42 y  13.34 rot   0
 community_radiator         radiator           N     x  26.57 y  13.17 rot   0
