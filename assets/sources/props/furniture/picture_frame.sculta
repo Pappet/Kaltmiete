@@ -1,0 +1,49 @@
+# Gerahmtes Bild (props/furniture/picture_frame.glb)
+# Kaltmiete Basic Asset – Gerahmter Vintage-Wohnungsdruck (50×3×40 cm) mit dunklem Walnussrahmen,
+# vergilbtem Passepartout und reduziertem geometrischem Landschafts-/Architekturmotiv, Unterkante bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist flache Wandseite bei y = 0 (-Z in glTF), symmetrisch um x = 0.
+
+w = 0.50
+d = 0.03
+h = 0.40
+frame_w = 0.030
+
+# Äußerer Bilderrahmen (abgenutztes dunkles Walnussholz, flache Rückseite exakt bei y = 0)
+_frame_outer = box(w, d, h, at=(0, -d / 2, h / 2))
+_frame_cut = box(w - 2 * frame_w, d + 0.02, h - 2 * frame_w, at=(0, -d / 2, h / 2))
+
+wood_frame = (_frame_outer | cut(_frame_cut))
+  | mat("wood_walnut_worn", color=(0.30, 0.20, 0.13), roughness=0.68)
+
+# Flache Rückwand im Rahmenausschnitt (Rückseite bündig bei y = 0, ohne Überlappung mit Rahmen)
+back_board = box(w - 2 * frame_w, 0.006, h - 2 * frame_w, at=(0, -0.003, h / 2))
+  | mat("cardboard_back", color=(0.48, 0.39, 0.29), roughness=0.90)
+
+# Vertieftes, leicht vergilbtes Creme-Passepartout (unten etwas breiterer Museumsschnitt)
+win_w = 0.324
+win_h = 0.220
+win_cz = 0.204
+_mat_outer = box(w - 2 * frame_w + 0.008, 0.011, h - 2 * frame_w + 0.008, at=(0, -0.0095, h / 2))
+_mat_cut = box(win_w, 0.030, win_h, at=(0, -0.0095, win_cz))
+
+passepartout = (_mat_outer | cut(_mat_cut))
+  | mat("passepartout_cream", color=(0.89, 0.84, 0.72), roughness=0.88)
+
+# Geometrischer Vintage-Druck (4 flache Farbfelder, vertieft hinter dem Passepartout)
+# 1. Bedeckter Himmel
+print_sky = box(win_w + 0.010, 0.005, win_h + 0.010, at=(0, -0.0065, win_cz))
+  | mat("print_sky", color=(0.64, 0.69, 0.71), roughness=0.84)
+
+# 2. Dunkle Horizont-/Uferlinie
+print_horizon = box(win_w + 0.006, 0.0035, 0.072, at=(0, -0.00875, win_cz - win_h / 2 + 0.033))
+  | mat("print_horizon", color=(0.30, 0.33, 0.31), roughness=0.84)
+
+# 3. Dunkle Gebäude-Silhouette (zwei abgestufte Blöcke)
+print_silhouette = union([
+    box(0.088, 0.0035, 0.146, at=(-0.082, -0.00975, win_cz - win_h / 2 + 0.070)),
+    box(0.104, 0.0035, 0.114, at=( 0.078, -0.00975, win_cz - win_h / 2 + 0.054)),
+]) | mat("print_building", color=(0.18, 0.20, 0.22), roughness=0.85)
+
+# 4. Warmer Ocker-Akzent (Sonnen-/Architekturblock)
+print_ochre = box(0.072, 0.0035, 0.068, at=(0.018, -0.01025, win_cz + 0.044))
+  | mat("print_ochre", color=(0.76, 0.56, 0.28), roughness=0.82)

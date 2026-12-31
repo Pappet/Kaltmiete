@@ -1,0 +1,92 @@
+# Straßenbaum mit Laub (props/street/tree_street.glb)
+# Kaltmiete Basic Asset – Berliner Straßenbaum mit dezentem Spätherbst-Laub (~3,0×3,0×6,0 m),
+# Stammdurchmesser < 0,35 m (Basis ~0,32 m, verjüngt auf ~0,16 m), Boden exakt bei z = 0.
+# Teile: trunk, branches, foliage (tree_street_bare lässt sich durch Entfernen von foliage ableiten).
+# Ausrichtung: symmetrisch-natürlich um den Ursprung, -Y ist Vorderseite (+Z in glTF).
+
+# Stammprofil (Z-up, leichter Wurzelanlauf <= 0,33 m Durchmesser, verjüngt auf 0,16 m an der Krone)
+trunk = revolve([
+    (0.0,   0.0),
+    (0.165, 0.0),
+    (0.148, 0.24),
+    (0.128, 0.95),
+    (0.108, 1.80),
+    (0.088, 2.55),
+    (0.070, 3.02),
+    (0.0,   3.02),
+], segs=8)
+  | flat()
+  | mat("tree_bark", color=(0.38, 0.31, 0.25), roughness=0.90)
+
+# Hilfsfunktion für konische Äste: erst um Y neigen, dann um Z drehen, dann verschieben
+def _branch(px, py, pz, r0, r1, h, tilt, az=0, segs=6) = cone(r0, r1, h, segs=segs, z0=0)
+  | rot(0, tilt, 0)
+  | rot(0, 0, az)
+  | move(px, py, pz)
+
+# Haupt- und Sekundäräste (sauber getrennt vom Laub für tree_street_bare)
+# Endpunkt eines Astes: (px + h*sin(tilt)*cos(az), py + h*sin(tilt)*sin(az), pz + h*cos(tilt))
+_primary_branches = [
+    # Leittrieb in der Mitte (2,88 -> 4,68)
+    _branch(0.00, 0.00, 2.88, 0.066, 0.028, 1.80,  5,  40, segs=6),
+    # 5 Hauptäste rundum (asymmetrisch-natürliche Höhen & Neigungen)
+    # 1) az=18, tilt=36, h=1.42 -> Start (0,0,2.40), 75%-Punkt (~0.63, 0.20, 3.26)
+    _branch(0.00, 0.00, 2.40, 0.062, 0.028, 1.42, 36,  18, segs=6),
+    # 2) az=92, tilt=34, h=1.38 -> Start (0,0,2.52), 75%-Punkt (~-0.02, 0.58, 3.38)
+    _branch(0.00, 0.00, 2.52, 0.060, 0.027, 1.38, 34,  92, segs=6),
+    # 3) az=164, tilt=38, h=1.46 -> Start (0,0,2.34), 75%-Punkt (~-0.65, 0.19, 3.20)
+    _branch(0.00, 0.00, 2.34, 0.064, 0.028, 1.46, 38, 164, segs=6),
+    # 4) az=236, tilt=35, h=1.40 -> Start (0,0,2.48), 75%-Punkt (~-0.34, -0.50, 3.34)
+    _branch(0.00, 0.00, 2.48, 0.060, 0.027, 1.40, 35, 236, segs=6),
+    # 5) az=308, tilt=33, h=1.34 -> Start (0,0,2.60), 75%-Punkt (~0.34, -0.43, 3.44)
+    _branch(0.00, 0.00, 2.60, 0.056, 0.026, 1.34, 33, 308, segs=6),
+]
+
+_secondary_branches = [
+    # Sekundäräste aus dem mittleren Leittrieb
+    _branch(0.06, 0.05, 3.65, 0.036, 0.015, 0.96, 28,  30, segs=5),
+    _branch(0.08, 0.07, 3.92, 0.034, 0.014, 0.88, 30, 152, segs=5),
+    _branch(0.10, 0.08, 4.15, 0.030, 0.013, 0.80, 26, 272, segs=5),
+    # Gabeläste direkt auf den Hauptästen verankert
+    _branch(0.60,  0.19, 3.22, 0.032, 0.014, 0.90, 48,   0, segs=5),
+    _branch(0.56,  0.18, 3.18, 0.030, 0.013, 0.84, 34,  58, segs=5),
+    _branch(-0.02, 0.56, 3.34, 0.032, 0.014, 0.88, 44,  78, segs=5),
+    _branch(-0.02, 0.52, 3.28, 0.029, 0.013, 0.80, 32, 134, segs=5),
+    _branch(-0.62, 0.18, 3.18, 0.033, 0.014, 0.90, 48, 150, segs=5),
+    _branch(-0.58, 0.17, 3.14, 0.030, 0.013, 0.82, 34, 208, segs=5),
+    _branch(-0.33, -0.48, 3.30, 0.032, 0.014, 0.86, 46, 222, segs=5),
+    _branch(-0.30, -0.45, 3.26, 0.029, 0.013, 0.78, 32, 278, segs=5),
+    _branch(0.33, -0.42, 3.40, 0.031, 0.013, 0.84, 44, 294, segs=5),
+    _branch(0.30, -0.39, 3.35, 0.028, 0.012, 0.76, 32, 348, segs=5),
+]
+
+branches = union(_primary_branches + _secondary_branches)
+  | flat()
+  | mat("tree_branch_bark", color=(0.40, 0.33, 0.26), roughness=0.90)
+
+# Facettierte Low-Poly-Laubkrone (Spätherbst-Olivgrün, runde Stadtbaum-Silhouette ~3,0×3,0×6,0 m)
+_lobe_base = icosphere(1.0, subdiv=1)
+
+def _lobe(px, py, pz, rx, ry, rz, ax=0, ay=0, az=0) = _lobe_base
+  | scale(rx, ry, rz)
+  | rot(ax, ay, az)
+  | move(px, py, pz)
+
+foliage = union([
+    # Untere breite Kronenzone (rundum voll ohne Einbuchtungen)
+    _lobe( 0.00,  0.00, 3.92, 1.02, 1.00, 0.74,   8,  -6,  12),
+    _lobe( 0.82,  0.18, 4.00, 0.72, 0.76, 0.66,  12,  16,  38),
+    _lobe( 0.28,  0.80, 4.04, 0.74, 0.72, 0.66, -10,  14,  88),
+    _lobe(-0.78,  0.24, 3.98, 0.74, 0.76, 0.66,  14, -14, 145),
+    _lobe(-0.42, -0.74, 4.02, 0.76, 0.74, 0.66, -12, -12, 228),
+    _lobe( 0.56, -0.62, 4.04, 0.74, 0.74, 0.66,  10,  16, 305),
+    # Breite obere Mittelzone (typische abgerundete Linden-/Ahorn-Krone)
+    _lobe( 0.52,  0.24, 4.78, 0.82, 0.78, 0.72,  12, -12,  25),
+    _lobe(-0.54,  0.28, 4.82, 0.82, 0.78, 0.72, -14,  10, 128),
+    _lobe(-0.14, -0.58, 4.76, 0.84, 0.76, 0.72,  16,  12, 245),
+    _lobe( 0.32, -0.38, 4.84, 0.78, 0.76, 0.70, -10, -14, 318),
+    # Abgerundeter Kronenabschluss bis ~6,0 m
+    _lobe( 0.02,  0.04, 5.26, 0.86, 0.84, 0.74,   6, -10,  48),
+])
+  | flat()
+  | mat("tree_foliage", color=(0.40, 0.45, 0.24), roughness=0.80)

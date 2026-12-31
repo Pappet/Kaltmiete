@@ -1,0 +1,202 @@
+# Geparkter Kleinwagen der 80er Jahre (props/street/car_compact.glb)
+# Kaltmiete Basic Asset – Kantiger Kompaktwagen / Schrägheck ohne Marken/Schriftzüge
+# Maße: ca. 1.68 × 3.62 × 1.39 m, Boden exakt bei z = 0 (alle 4 Reifen flach auf z = 0).
+# Ausrichtung: -Y ist Front/Motorhaube (+Z in glTF), +Y ist Heckklappe (-Z in glTF).
+# Hinweis: Fenster sind bewusst dunkel und opak (kein Alpha).
+
+# --- Hilfsmaße ---
+y_front_axle = -1.10
+y_rear_axle = 1.10
+r_tire = 0.29
+w_tire = 0.17
+x_wheel = 0.655
+z_axle = r_tire
+
+# --- 1. Unterbau / Karosserie-Gürtellinie (Seitenprofil in (z, y), dann per rot(0,-90,0) in X extrudiert) ---
+# Enthält trapezförmige Radkästen (ohne teure Boolesches-Cut-Triangulation).
+_body_profile = [
+    # Unterboden vorn -> vorderer Radkasten
+    (0.32, -1.71),
+    (0.32, -1.44),
+    (0.58, -1.33),
+    (0.58, -0.87),
+    (0.26, -0.76),
+    # Schweller bis hinterer Radkasten
+    (0.26,  0.76),
+    (0.58,  0.87),
+    (0.58,  1.33),
+    (0.30,  1.44),
+    # Heckabschluss -> Gürtellinie Heck
+    (0.30,  1.69),
+    (0.81,  1.67),
+    # Seitenlinie Gürtel -> A-Säulen-Basis
+    (0.85,  1.46),
+    (0.86, -0.68),
+    # Motorhaube leicht nach vorn abfallend
+    (0.75, -1.69),
+    # Frontmaske leicht schräg
+    (0.52, -1.73),
+]
+_body_lower = extrude2d(_body_profile, -0.76, 0.76)
+  | rot(0, -90, 0)
+  | bevel(sharp, 0.004, segs=1)
+
+# Dezente Motorhauben-Erhöhung (flaches Blechrelief)
+_hood_ridge = box(1.16, 0.88, 0.025, at=(0, -1.16, 0.815))
+  | rot(6.2, 0, 0)
+  | bevel(all, 0.006, segs=1)
+
+# --- 2. Dach & Säulen (A-, B-, C-Säulen exakt an der Dachschräge, leicht vor den dunklen Scheiben) ---
+# Dachkappe mit leichter Rundung nach vorn/hinten
+_roof = loft([
+    (1.33, [(-0.62, -0.26), (0.62, -0.26), (0.62, 1.33), (-0.62, 1.33)]),
+    (1.39, [(-0.58, -0.22), (0.58, -0.22), (0.58, 1.29), (-0.58, 1.29)]),
+], segs=1)
+
+# A-Säulen (links/rechts) von Gürtellinie (-0.68, 0.84) zu Dachfront (-0.23, 1.36)
+_a_pillars = [
+    tube([(sx * 0.71, -0.68, 0.84), (sx * 0.59, -0.23, 1.36)], r=0.042, segs=6)
+    for sx in [-1, 1]
+]
+
+# B-Säulen als Loft entlang der Greenhouse-Schräge (schmal, zwischen Vorder- und Rückfenster)
+_b_pillar_r = loft([
+    (0.83, [(0.64, 0.24), (0.715, 0.24), (0.715, 0.34), (0.64, 0.34)]),
+    (1.35, [(0.525, 0.24), (0.60, 0.24), (0.60, 0.34), (0.525, 0.34)]),
+], segs=1)
+_b_pillar_l = _b_pillar_r | mirror(x)
+
+# Breite, kantige 80er-Jahre C-Säulen (Fließheck-Optik, bündig über der Scheibenecke)
+_c_pillar_r = loft([
+    (0.83, [(0.58, 1.18), (0.72, 1.18), (0.72, 1.62), (0.58, 1.62)]),
+    (1.35, [(0.46, 1.03), (0.605, 1.03), (0.605, 1.31), (0.46, 1.31)]),
+], segs=1)
+_c_pillar_l = _c_pillar_r | mirror(x)
+
+# Heckklappen-Unterkante / schmaler Rahmen unter der Heckscheibe
+_hatch_sill = box(1.32, 0.14, 0.06, at=(0, 1.56, 0.84))
+  | bevel(all, 0.008, segs=1)
+
+body_paint = union([_body_lower, _hood_ridge, _roof, _hatch_sill, _b_pillar_r, _b_pillar_l, _c_pillar_r, _c_pillar_l] + _a_pillars)
+  | mat("car_paint", color=(0.34, 0.44, 0.52), metallic=0.28, roughness=0.46)
+
+# --- 3. Dunkle, opake Fenster (Greenhouse-Kern, leicht nach innen versetzt) ---
+windows = loft([
+    (0.84, [(-0.70, -0.66), (0.70, -0.66), (0.70, 1.59), (-0.70, 1.59)]),
+    (1.335, [(-0.585, -0.23), (0.585, -0.23), (0.585, 1.29), (-0.585, 1.29)]),
+], segs=1)
+  | mat("window_glass", color=(0.10, 0.12, 0.15), metallic=0.25, roughness=0.14)
+
+# --- 4. Schwarzer Kunststoff: Stoßstangen, Zierleisten, Kühlergrill, Außenspiegel, Radhaus-Innenwände ---
+_bumper_f = box(1.58, 0.18, 0.15, at=(0, -1.71, 0.39))
+  | bevel(all, 0.016, segs=1)
+_bumper_f_wrap = box(1.60, 0.34, 0.13, at=(0, -1.56, 0.39))
+  | bevel(all, 0.012, segs=1)
+
+_bumper_r = box(1.58, 0.18, 0.16, at=(0, 1.71, 0.395))
+  | bevel(all, 0.016, segs=1)
+_bumper_r_wrap = box(1.60, 0.34, 0.135, at=(0, 1.56, 0.395))
+  | bevel(all, 0.012, segs=1)
+
+# Seitliche schwarze Kunststoff-Zierleisten (links/rechts)
+_side_trim = [
+    box(0.032, 1.56, 0.055, at=(sx * 0.768, 0.0, 0.50))
+    for sx in [-1, 1]
+]
+
+# Kühlergrill (dunkel mit zwei schmalen Querrippen)
+_grille_back = box(0.94, 0.05, 0.17, at=(0, -1.715, 0.635))
+_grille_slats = [
+    box(0.92, 0.03, 0.018, at=(0, -1.738, z))
+    for z in [0.60, 0.67]
+]
+
+# Außenspiegel (kompakt, kantig, links & rechts)
+_mirrors = [
+    union([
+        box(0.09, 0.05, 0.035, at=(sx * 0.74, -0.56, 0.90)),
+        box(0.10, 0.11, 0.085, at=(sx * 0.79, -0.55, 0.92)) | bevel(all, 0.01, segs=1),
+    ])
+    for sx in [-1, 1]
+]
+
+# Türgriffe (einfach, schwarz)
+_door_handles = [
+    box(0.025, 0.12, 0.028, at=(sx * 0.77, 0.14, 0.76))
+    for sx in [-1, 1]
+]
+
+# Dunkle Radhaus-Innenwände / Unterboden-Schattenkern (verhindert Durchsicht zwischen Rädern)
+_underbody = box(1.20, 2.95, 0.18, at=(0, 0.0, 0.36))
+_well_front = box(1.44, 0.62, 0.30, at=(0, y_front_axle, 0.43))
+_well_rear = box(1.44, 0.62, 0.30, at=(0, y_rear_axle, 0.43))
+
+# Scheibenwischer vorn (minimalistische Leisten)
+_wipers = [
+    box(0.36, 0.018, 0.014, at=(0, 0, 0))
+    | rot(0, 0, 8)
+    | rot(46, 0, 0)
+    | move(x, -0.60, 0.92)
+    for x in [-0.24, 0.22]
+]
+
+black_plastic = union(
+    [_bumper_f, _bumper_f_wrap, _bumper_r, _bumper_r_wrap, _grille_back,
+     _underbody, _well_front, _well_rear]
+    + _side_trim + _grille_slats + _mirrors + _door_handles + _wipers
+) | mat("plastic_black", color=(0.13, 0.13, 0.14), roughness=0.72)
+
+# --- 5. Scheinwerfer (blass warmgrau), Blinker (gedämpftes Bernstein) & Rücklichter (dunkelrot) ---
+_headlights = [
+    box(0.24, 0.05, 0.135, at=(sx * 0.56, -1.72, 0.64))
+    for sx in [-1, 1]
+]
+headlights = union(_headlights)
+  | mat("headlight_lens", color=(0.86, 0.84, 0.76), roughness=0.22, metallic=0.10)
+
+_indicators = [
+    box(0.085, 0.05, 0.13, at=(sx * 0.70, -1.71, 0.64))
+    for sx in [-1, 1]
+]
+indicators = union(_indicators)
+  | mat("indicator_amber", color=(0.76, 0.42, 0.10), roughness=0.28)
+
+_taillights = [
+    box(0.28, 0.055, 0.14, at=(sx * 0.56, 1.69, 0.67))
+    for sx in [-1, 1]
+]
+taillights = union(_taillights)
+  | mat("taillight_red", color=(0.52, 0.09, 0.09), roughness=0.26)
+
+# --- 6. Blanko-Kennzeichenhalter (hellgrau/weißlich, ohne Text!) ---
+_plate_f = box(0.46, 0.02, 0.105, at=(0, -1.802, 0.385))
+_plate_r = box(0.46, 0.02, 0.105, at=(0,  1.802, 0.39))
+plates = union([_plate_f, _plate_r])
+  | mat("license_plate_blank", color=(0.82, 0.82, 0.79), roughness=0.52)
+
+# --- 7. Vier Räder: Gummireifen (flach auf z = 0) + Stahlfelgen mit Radkappen ---
+_wheel_pos = [
+    (-x_wheel, y_front_axle),
+    ( x_wheel, y_front_axle),
+    (-x_wheel, y_rear_axle),
+    ( x_wheel, y_rear_axle),
+]
+
+_tires = [
+    pipe(r_tire, 0.175, w_tire, segs=16, axis=x)
+    | move(wx, wy, z_axle)
+    for (wx, wy) in _wheel_pos
+]
+tires = union(_tires)
+  | mat("tire_rubber", color=(0.11, 0.11, 0.12), roughness=0.86)
+
+# Stahlfelgen (leicht zurückgesetzt) + schlichte Radkappe in der Mitte
+_rims = [
+    union([
+        cyl(0.18, w_tire - 0.022, segs=14, axis=x) | move(wx, wy, z_axle),
+        cyl(0.088, w_tire - 0.004, segs=10, axis=x) | move(wx, wy, z_axle),
+    ])
+    for (wx, wy) in _wheel_pos
+]
+rims = union(_rims)
+  | mat("steel_rim", color=(0.66, 0.68, 0.70), metallic=0.68, roughness=0.38)

@@ -1,0 +1,39 @@
+# Schuko-Wandsteckdose (props/furniture/wall_socket.glb)
+# Kaltmiete Basic Asset – Klassische deutsche Schuko-Steckdose aus leicht vergilbtem Kunststoff (8×2×8 cm), Unterkante bei z = 0.
+# Ausrichtung: -Y ist Steckdosen-Vorderseite (+Z in glTF), +Y = 0 ist flache Wandseite (-Z in glTF), symmetrisch um x = 0.
+
+w = 0.080
+h = 0.080
+cz = h / 2
+frame_d = 0.016
+insert_w = 0.056
+total_d = 0.020
+well_r = 0.0205
+well_floor_y = -0.006
+
+# Abdeckrahmen (8×1,6×8 cm) und leicht vorstehender Zentraleinsatz (bis y = -0,020),
+# zentral mit runder Schuko-Vertiefung ausgeschnitten
+_outer_frame = box(w, frame_d, h, at=(0, -frame_d / 2, cz))
+_center_insert = box(insert_w, 0.006, insert_w, at=(0, -total_d + 0.003, cz))
+_well_cut = cyl(well_r, 0.020, segs=12, axis=y, at=(0, 0, 0))
+  | rot(0, 15, 0)
+  | move(0, well_floor_y - 0.010, cz)
+
+faceplate = (union([_outer_frame, _center_insert]) | cut(_well_cut))
+  | mat("socket_plastic_aged", color=(0.89, 0.86, 0.78), roughness=0.46)
+
+# Zwei dunkle Steckerlöcher (Schuko-Abstand 19 mm -> x = ±9,5 mm)
+pin_holes = union([
+    cyl(0.0028, 0.0022, segs=6, axis=y, at=(-0.0095, well_floor_y - 0.0002, cz)),
+    cyl(0.0028, 0.0022, segs=6, axis=y, at=( 0.0095, well_floor_y - 0.0002, cz)),
+]) | mat("socket_hole_dark", color=(0.05, 0.05, 0.06), roughness=0.92)
+
+# Metallische Schutzkontakt-Bügel oben und unten in der Vertiefung (bündig an den flachen 12-Eck-Kanten)
+ground_clips = union([
+    box(0.007, 0.013, 0.0026, at=(0, well_floor_y - 0.0055, cz + 0.0189)),
+    box(0.007, 0.013, 0.0026, at=(0, well_floor_y - 0.0055, cz - 0.0189)),
+]) | mat("socket_metal_clip", color=(0.74, 0.72, 0.66), metallic=0.88, roughness=0.30)
+
+# Kleine Zentralschraube zwischen den Steckerlöchern
+center_screw = cyl(0.0023, 0.0018, segs=6, axis=y, at=(0, well_floor_y - 0.0003, cz))
+  | mat("socket_screw_metal", color=(0.68, 0.67, 0.63), metallic=0.85, roughness=0.34)
