@@ -1,6 +1,6 @@
 # 0074 – Spielstände im Spiel: Menü, Autosave, Laden
 
-- **Status:** vorgeschlagen, vierzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, fünfzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.10, Issue #172, Teil B)
 - **Ergänzt:** 0051 (Speichern und Laden)
@@ -98,7 +98,12 @@ denselben Weg.
 
 Ein Protokoll ab einem Stand (Notiz 0071) beginnt an zwei Stellen: `session::save`, wo ein Stand
 entsteht, und `reload::enter`, wo ein Spiel beginnt. Der Takt sendet weiter nur an einer Stelle
-(`Clockwork::send`). Gebaut ist es hier nicht.
+(`Clockwork::send`). Gebaut ist es hier nicht. Vorbereitet ist `SessionLog::store`: Es nimmt einen
+Stand mit Name und Blick und beginnt das Protokoll daneben. Offen bleibt dabei, dass es selbst und damit
+im Bild schreibt; dafür müsste es das Schreiben an den eigenen Thread abgeben.
+
+Ein Stand mit Name und Blick taugt für `--replay` und `--package` (Test
+`stand_der_ansicht_nachspielen`). Ein Fehlerpaket enthält damit den eingegebenen Namen (Frage 15).
 
 ## Messung
 
@@ -162,3 +167,5 @@ Alles vorläufig, die Empfehlung ist jeweils gebaut:
 13. **Stände löschen** geht nur im Ordner, nicht im Menü. Empfehlung: so lassen, bis es viele werden.
 14. **Das Menü geht nur mit Tasten,** wie die übrigen Kästen. Empfehlung: so lassen, bis alle
     Kästen die Maus bekommen.
+15. **Der Name steht auch im Fehlerpaket** (Notiz 0071), weil der Stand hineinkommt. Empfehlung:
+    beim Packen entfernen, sobald jemand anderes Pakete schickt; bis dahin so lassen.

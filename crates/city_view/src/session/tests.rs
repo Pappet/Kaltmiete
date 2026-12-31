@@ -307,6 +307,52 @@ fn fremder_stand_bleibt() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
+/// Ein Stand mit Name und Blick trägt ein Protokoll (Notiz 0071): Es spielt sich nach, auch
+/// aus einem Fehlerpaket. So kann das Mitschreiben im Spiel daran anschließen.
+#[test]
+fn stand_der_ansicht_nachspielen() {
+    let dir = TempDir::new("protokoll");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    frames(&mut app, 30);
+    tap(&mut app, QUICK_SAVE);
+    written(&mut app);
+    let (header, game) = saves::read(&dir.0.join("anna-1/schnell.kalt")).unwrap();
+    assert!(game.look.is_some() && game.setup.name.as_deref() == Some("Anna"));
+    let session = app.world().resource::<Session>();
+    let path = dir.0.join("anna-1/schnell.kalt");
+    let opened = session.open(&path, "mini", &ModelSet::default());
+    let mut sim = opened.unwrap().sim;
+
+    let folder = dir.0.join("auto");
+    let saves = city_save::file::Autosaves::new(&folder);
+    let mut log = city_save::session::SessionLog::new(saves);
+    log.store(&mut sim, &header, &game).unwrap();
+    let on = Intent::SetAutopilot(true);
+    log.intent(&mut sim, &on);
+    sim.push_intent(sim.now(), on).unwrap();
+    let end = sim.now() + SimTime::TICKS_PER_HOUR;
+    while sim.now() < end {
+        let stop = log.next_stop(sim.now(), end);
+        sim.run_until(stop, true);
+        log.checkpoint(&mut sim);
+    }
+    log.finish(&mut sim);
+    assert!(log.take_error().is_none());
+
+    let content = crate::content_dir(&args(&dir.0));
+    let checksum = content_checksum(&content).unwrap();
+    let protocol = folder.join("autosave_1.jsonl");
+    let bundle = dir.0.join("fehler");
+    city_headless::package::package(&protocol, &content, &bundle).unwrap();
+    for file in [protocol, bundle.join(city_headless::package::PROTOCOL)] {
+        let registry = city_content::Registry::load_dir(&content).unwrap();
+        let report = city_headless::replay::replay_file(&file, registry, checksum).unwrap();
+        assert_eq!((report.intents, report.last_equal), (1, Some(end)));
+        assert!(report.divergence.is_none(), "{report:?}");
+    }
+}
+
 /// Was Speichern und Laden kosten, für Notiz 0074:
 /// `cargo test --profile ci -p city_view messung_spielstand -- --ignored --nocapture`
 #[test]
