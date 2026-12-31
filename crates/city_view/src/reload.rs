@@ -103,4 +103,4 @@ pub fn enter(world: &mut World, content: Content, mut sim: SimWorld, at: (Vec3, 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

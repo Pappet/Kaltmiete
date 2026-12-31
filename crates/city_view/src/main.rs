@@ -117,7 +117,7 @@ use city_content::materials::MaterialsDef;
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, LapseGoal, SimTime};
 use city_materials::LayeredMaterialPlugin;
-use city_nav::NavGeometry;
+use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
