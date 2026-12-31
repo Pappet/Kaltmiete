@@ -16,7 +16,7 @@ use super::lapse::LapseRules;
 use super::mailbox::{self, MessageKind};
 use super::{Player, autopilot, by_hand, is_player, place_of, shop};
 use crate::ai::{PlaceIndex, agent_role};
-use crate::business::BusinessCatalog;
+use crate::business::{BusinessCatalog, shift_over};
 use crate::components::Agent;
 use crate::day_plan::{DayPlanTracker, DayPlans, Role, RoleCatalog, generate_day_plan};
 use crate::determinism::StateHasher;
@@ -515,6 +515,7 @@ fn open(world: &mut World, entity: Entity, now: SimTime) {
 }
 
 /// Schichtende: Lohn, und wer zu wenig da war, bekommt eine Verwarnung oder die Kündigung.
+/// Aus dem geschlossenen Laden geht er ([`shift_over`]).
 fn close(world: &mut World, id: AgentId, entity: Entity) {
     let now = world.resource::<Clock>().now;
     let end = post(world, entity)
@@ -525,6 +526,9 @@ fn close(world: &mut World, id: AgentId, entity: Entity) {
     };
     let worked = shift.worked;
     answer(world, entity, PlayerEventKind::ShiftEnded { worked, pay });
+    if let Some(business) = post(world, entity).map(|p| p.business.clone()) {
+        shift_over(world, &business, id, entity);
+    }
     let offered = post(world, entity).is_some_and(|p| opening_of(world, &p.business).is_some());
     // Der Betrieb hat die Stelle vielleicht nicht mehr, etwa nach neuem Content.
     if !offered || absence(world, entity, shift, end) {
