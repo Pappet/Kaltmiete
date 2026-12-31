@@ -127,7 +127,7 @@ Seed 1, im Runner (2026-12-28). Echtzeit bei 1×, der Rest je Kunde mit 20×:
 | --- | --- | --- |
 | Tag 13, rund 7 s je Kunde | 20 in zwei Spielstunden | 212 s |
 | Tag 13, 8 s, reihum gut, mäßig, automatisch, zu spät | 10 in der ersten Spielstunde | 213 s |
-| Tag 20 (seit Notiz 0067), 8 s, reihum gut, mäßig, automatisch, zu spät | 10 in der ersten Spielstunde | 223 s |
+| Tag 20 (seit Notiz 0067), 8 s, reihum gut, mäßig, automatisch, trödelnd | 9 in der ersten Spielstunde | der neunte nach 217 s |
 
 Sie kommen nicht als Schlange: Dazwischen liegen 10 bis 38 Echtsekunden, die sich mit `R` oder `3`
 vorspulen lassen. An der zweiten Theke kassiert das Personal des Kiosks.

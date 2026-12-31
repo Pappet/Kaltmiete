@@ -102,6 +102,19 @@ impl Kiosk {
         self.kinds()
     }
 
+    /// Fertigt den Kunden nach der kürzesten Zeit ab. Sonst wartet er ohne Frist vor ihm
+    /// (Notiz 0066).
+    fn serve(&mut self) {
+        let now = self.sim.now();
+        if self
+            .customer()
+            .is_some_and(|c| c.active && now == c.since + MIN)
+        {
+            self.complete(1.0, MIN);
+        }
+        self.step();
+    }
+
     fn duty(&self) -> bool {
         self.sim.player_till().is_some()
     }
@@ -403,7 +416,7 @@ fn wartet_ohne_frist() {
     let (mut longest, mut since) = (0, k.sim.now());
     let end = k.sim.now() + 3 * SimTime::TICKS_PER_HOUR;
     while k.sim.now() < end {
-        k.step();
+        k.serve();
         assert!(k.duty());
         assert_eq!(k.slot("staff"), Some(k.id));
         // Wer hierher unterwegs wäre, hätte den Platz reserviert.
@@ -718,7 +731,9 @@ fn ladenschluss_trotz_dienst() {
         if till.is_some() {
             k.take_over();
         }
-        k.sim.run_until(SimTime::at(5, 20, 0), true);
+        while k.sim.now() < SimTime::at(5, 20, 0) {
+            k.serve();
+        }
         let world = k.sim.world();
         let shop = world.get::<Location>(k.player).unwrap().place;
         let mut there = world.resource::<AgentIndex>().0.iter();
