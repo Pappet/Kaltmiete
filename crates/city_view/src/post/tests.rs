@@ -43,13 +43,15 @@ fn fail(app: &mut App, key: &str) -> ObjectId {
     object
 }
 
-/// Gesendete Meldungen und Lesemarken in Reihenfolge.
+/// Gesendete Meldungen, Lesemarken und Zahlungen in Reihenfolge.
 fn wishes(app: &App) -> Vec<Intent> {
     let entries = clock(app).log.entries.iter();
     let posts = entries.filter_map(|e| match e {
         LogEntry::Intent(
             _,
-            i @ (Intent::ReportDefect { .. } | Intent::MarkMessagesRead { .. }),
+            i @ (Intent::ReportDefect { .. }
+            | Intent::MarkMessagesRead { .. }
+            | Intent::PayArrears { .. }),
         ) => Some(i.clone()),
         _ => None,
     });

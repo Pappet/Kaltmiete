@@ -71,7 +71,7 @@ GoodsFile(
         // Vorläufig, Frage an Peter: Hunger 45, weniger als frisch gekocht (65).
         Good(
             id: "ready_meal",
-            name: "Essfertige Tafel-Portion",
+            name: "Fertige Portion",
             tags: ["food", "ready_meal", "food_bank"],
             price: 250,
             purchase_price: 0,

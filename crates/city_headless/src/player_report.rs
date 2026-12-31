@@ -563,7 +563,8 @@ mod tests {
         assert!(ended >= 3, "{ended}");
     }
 
-    /// Wer geräumt wird, hat nicht überlebt, auch wenn es ihn danach nicht mehr gibt.
+    /// Wer am Tagesende ohne Wohnung ist, hat nicht überlebt. Mit 50 € und der Kaution reicht es
+    /// in den drei Tagen danach nicht für eine neue; gemeldet wird es einmal.
     #[test]
     fn ohne_wohnung() {
         let mut ended = false;
@@ -576,12 +577,18 @@ mod tests {
         };
         let start = PlayerStartDef {
             autopilot: true,
+            balance: Some(Money(5_000)),
             ..PlayerStartDef::default()
         };
         let report = lived(4, start, survives(120), content(), evict);
         assert_eq!(found(&report), [(2, "hat keine Wohnung mehr")]);
-        let day = |i: usize| report.days[i].player.as_ref().unwrap();
-        assert!(day(0).funds.is_some() && day(2).funds.is_none());
+        let days = report.days.iter().map(|d| d.player.as_ref().unwrap());
+        let days: Vec<_> = days.map(|m| (m.homeless, m.funds.is_some())).collect();
+        assert_eq!(
+            days,
+            [(false, true), (true, true), (true, true), (true, true)]
+        );
+        assert!(report.to_csv().contains(",spieler_ohne_wohnung,,1"));
     }
 
     /// Reicht das Geld nicht, meldet es die Regel am Zahltag und am Ende des Laufs. Ein Lauf

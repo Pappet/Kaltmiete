@@ -510,7 +510,7 @@ ObjectsFile(
         // #171, Notiz 0070). Kein `container`: Alles muss hineinpassen, wie im Kühlschrank.
         ObjectType(
             id: "belongings_box",
-            name: "Karton mit eingelagerten Sachen",
+            name: "Umzugskarton",
             model: "props/clutter/cardboard_box.glb",
             tags: ["gig", "belongings"],
             state: {},

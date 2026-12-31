@@ -435,7 +435,7 @@ InteractionsFile(
         // Spieler auch von Hand; er bekommt bis zur nächsten Ausgabe (Notiz 0070).
         Interaction(
             id: "foodbank.take",
-            name: "Lebensmittel an der Tafel holen",
+            name: "Vorrat an der Tafel holen",
             tags: ["foodbank.take"],
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken"), FoodBankEligible, Housed(true) ],
@@ -751,7 +751,7 @@ InteractionsFile(
         // auch jeder Bewohner sein Brot auf dem Sofa.
         Interaction(
             id: "meal.eat",
-            name: "Tafel-Portion essen",
+            name: "Fertige Portion essen",
             tags: ["eat", "food.eat"],
             actors: [ Actor(slot: "sit", animation: "sit_relax") ],
             conditions: [],
