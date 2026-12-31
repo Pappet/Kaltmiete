@@ -454,7 +454,6 @@ fn messung_spielstand() {
             let player = world.resource::<Player>().clone();
             let sim = &mut world.resource_mut::<Sim>().0;
             for i in 0..200 {
-                let start = Instant::now();
                 let slot = [Slot::Auto, Slot::Quick][i % 2];
                 let start = Instant::now();
                 session.write(slot, sim, &player);
