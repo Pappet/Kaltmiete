@@ -14,6 +14,10 @@
 > Türen ändert sich nichts: Neu gemessen sind am Di um 07:10 21 Türen gesperrt, höchstens
 > 22. In Aufnahmeserien mit der Zeile `spieler` gelten die Sperren ebenso.
 
+> **Nachtrag 2026-12-30 (#247, Notiz 0068):** Der Spieler öffnet Türen jetzt mit `E`, nur
+> Ladentüren gehen von selbst auf. Dieselbe Fläche hält ihn auch an Türen auf, die nur zu
+> sind; dort steht „E öffnen“. Die Zugangsregeln und die Tabelle bleiben.
+
 ## Kontext
 
 Bewohner prüfen den Zugang im Ortsgraphen: fremde Wohnung, nur Personal,
@@ -46,7 +50,7 @@ standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an
   für Personal. Hinein kommt er mit `K`.
   Nachtrag #189: Aus Personalräumen lässt inzwischen die Regel selbst hinaus, für
   alle (Notiz 0028, Punkt 11). An der Tabelle ändert das nichts.
-- In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
+- In `mini` sperren so höchstens **22 von 61 Türen, alle nur hinein**. Die Tabelle
   aller Türen zu sechs Zeiten ist ein Snapshot des Tests `zugang_spieler`
   (`crates/city_sim/tests/snapshots/`).
 

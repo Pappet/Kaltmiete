@@ -257,6 +257,12 @@ nicht ins Leuchten. In der `LightMap` hätte also jede Farbe eine eigene Zeile g
 - Schatten wirft eine grobe Form auf der Schattenebene, vorläufig auch dann, wenn der
   Schnitt den Bewohner verbirgt (Notiz 0034, Frage 3 an Peter).
 
+## Nachtrag: Lichtschalter (#247, 2026-12-30)
+
+Der Spieler schaltet Licht jetzt am Schalter, und Bewohner machen nur dort welches, wo sie
+bleiben. Zeitlicht im Treppenhaus und Licht nach Öffnungszeit bleiben. Texturen, Werte und
+Nachleuchten ändern sich nicht (Notiz 0068).
+
 ## Offene Fragen an Peter
 
 1. **Gefallen Farben und Helligkeiten?** Beantwortet am 2026-12-23, siehe oben.

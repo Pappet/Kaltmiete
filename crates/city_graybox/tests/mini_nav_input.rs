@@ -245,7 +245,7 @@ fn thresholds_stay_in_the_door_apron() {
             );
         }
     }
-    // 60 Türen und 13 Gehweg-Übergänge, je beide Seiten (ohne Möbel in den
+    // 61 Türen und 13 Gehweg-Übergänge, je beide Seiten (ohne Möbel in den
     // Vorzonen genau ein Stück je Seite).
     assert_eq!(thresholds, 2 * (61 + 13));
 }

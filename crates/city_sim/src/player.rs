@@ -32,9 +32,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub(crate) mod autopilot;
+pub(crate) mod door;
 pub(crate) mod gig;
 mod interact;
 pub(crate) mod job;
+pub(crate) mod lamp;
 pub(crate) mod lapse;
 pub(crate) mod mailbox;
 pub(crate) mod recap;
@@ -43,12 +45,14 @@ mod start;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::by_hand;
+pub use door::OpenDoors;
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
 };
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use job::{JobView, NO_OBJECT};
+pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};
@@ -206,6 +210,7 @@ impl SimWorld {
             world.resource_mut::<SimInputs>().autopilot = true;
         }
         start::apply(world, start, resolved, contract, now);
+        lamp::light_home(world, home, now);
         // Was beim Einzug schon kaputt ist, entstand vor ihm.
         let open: Vec<DefectId> = world.resource::<Defects>().open.keys().copied().collect();
         for defect in open {

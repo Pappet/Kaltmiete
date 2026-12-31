@@ -87,7 +87,7 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
 
 /// Tasten zu Fuß, die nur mit einem Spieler im Viertel etwas tun.
 pub const ACT_KEYS: [(&str, &str); 4] = [
-    ("E", "Gewähltes beginnen"),
+    ("E", "beginnen, Licht, Türen"),
     ("Q", "nächste Zeile wählen"),
     ("F", "abbrechen, Ware zurücklegen"),
     ("P", "Postfach, Mangel melden"),

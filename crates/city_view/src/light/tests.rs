@@ -349,7 +349,7 @@ fn graubox_zeichnet_die_geprueften_flaechen() {
     assert!(drawn == want, "{} statt {}", drawn.len(), want.len());
 }
 
-/// Möbel, Leisten, Zargen und Blätter liegen im Licht des Raums, in dem sie stehen.
+/// Möbel, Leisten, Zargen, Blätter und Lichtschalter liegen im Licht des Raums, in dem sie stehen.
 /// Der Ort kommt hier aus der Lage der fertigen Quader.
 #[test]
 fn texel_je_raum() {
@@ -384,7 +384,8 @@ fn texel_je_raum() {
         if what == "graubox" {
             continue;
         }
-        if what == "zargen" {
+        // Bei beiden fehlen Seiten, es sind also keine ganzen Quader.
+        if ["zargen", "schalter"].contains(&what) {
             // Kurz hinter der Fläche liegt die Hälfte, zu der sie gehört.
             let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
             let normals = normals.as_float3().unwrap();
@@ -437,6 +438,8 @@ fn texel_je_raum() {
         [
             ("moebel", boxes),
             ("moebel-leisten", boxes),
+            // Platte und Wippe mit je fünf Seiten.
+            ("schalter", 51 * 2 * 5),
             ("tür", 61),
             ("zargen", 61 * (4 * 4 + 2 * 5)),
         ]

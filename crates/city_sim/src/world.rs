@@ -145,6 +145,12 @@ impl SimWorld {
         // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
+        // Lampen, die der Spieler gestellt hat (Issue #247): im Hash, ohne sie nichts.
+        world.insert_resource(crate::player::HandLamps::default());
+        world.insert_resource(crate::player::lamp::SwitchRequests::default());
+        // Ebenso Türen, die er offen gelassen hat.
+        world.insert_resource(crate::player::OpenDoors::default());
+        world.insert_resource(crate::player::door::DoorRequests::default());
         world.insert_resource(crate::player::LapseRules::from_registry(registry));
         world.insert_resource(crate::player::RecapRules::from_registry(registry));
         world.insert_resource(Reservations::default());
@@ -241,6 +247,8 @@ impl SimWorld {
                 crate::player::autopilot::release,
                 crate::player::follow_pose,
                 crate::player::autopilot::engage,
+                crate::player::lamp::switch,
+                crate::player::door::operate,
                 assign_lod,
             )
                 .chain()
@@ -295,9 +303,11 @@ impl SimWorld {
                 .in_set(SimSet::Periodic),
         );
 
-        // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062).
+        // Sehen zuletzt alles, was der Tick gebracht hat (Notizen 0059, 0062, 0068).
         schedule.add_systems(
             (
+                crate::player::lamp::settle,
+                crate::player::door::settle,
                 crate::player::recap::close_at_tick_end.run_if(crate::player::recap::is_due),
                 crate::player::lapse::watch,
             )
@@ -1521,6 +1531,14 @@ impl SimWorld {
         if let Some(lapse) = self.lapse() {
             lapse.hash_into(&mut h);
         }
+        // Lampen, die der Spieler gestellt hat (Issue #247); ohne sie nichts.
+        self.world
+            .resource::<crate::player::HandLamps>()
+            .hash_into(&mut h);
+        // Ebenso Türen, die er offen gelassen hat.
+        self.world
+            .resource::<crate::player::OpenDoors>()
+            .hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,

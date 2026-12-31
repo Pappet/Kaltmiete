@@ -70,6 +70,7 @@ fn table() -> Vec<Entry> {
             maintenance::Defects, craft::CraftJobs, rent::Contracts,
             satisfaction::Satisfaction, player::mailbox::Mailbox,
             player::lapse::Lapse, player::gig::GigBoard,
+            player::lamp::HandLamps, player::door::OpenDoors,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
@@ -104,7 +105,8 @@ fn table() -> Vec<Entry> {
             goods::empties::EmptiesEvents,
             player::PlayerEvents, player::lapse::LastHalt, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
-            scheduler::DueAgents,
+            scheduler::DueAgents, player::lamp::SwitchRequests,
+            player::door::DoorRequests,
             // Testhaken
             nav::hooks::LodPins, goods::CraftedGoodsForTest,
         }

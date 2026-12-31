@@ -82,7 +82,7 @@ impl Mini {
     }
 }
 
-/// 60 Türen in beide Richtungen zu sechs Zeiten. Alle anderen Portale (Treppe,
+/// 61 Türen in beide Richtungen zu sechs Zeiten. Alle anderen Portale (Treppe,
 /// Gehweg, Tram) sind immer frei. Zu jeder vollen Stunde und jeder Tabellenzeit kommt
 /// man von jedem Ort auf die Straße.
 #[test]

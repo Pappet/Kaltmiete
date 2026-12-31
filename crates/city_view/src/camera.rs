@@ -655,6 +655,7 @@ mod tests {
             floor: 2,
             building: None,
             place: PlaceId(1),
+            bound_for: None,
             color: role_color(None),
             label: String::new(),
             state: VisualState::Idle,

@@ -231,6 +231,16 @@ pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     crate::player::job::start(sim.world_mut(), id, player, place);
     let now = sim.now();
     crate::player::gig::fill(sim.world_mut(), now);
+    let bath = self::place(sim, "a_flat_2_bath");
+    let lamp = crate::player::lamp::HandLamp {
+        on: true,
+        users: vec![id],
+    };
+    let mut lamps = sim.world_mut().resource_mut::<crate::player::HandLamps>();
+    lamps.0.insert(bath, lamp);
+    let home = self::place(sim, "a_flat_2_room");
+    let mut doors = sim.world_mut().resource_mut::<crate::player::OpenDoors>();
+    doors.0.insert((home, bath));
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
 }
@@ -297,7 +307,9 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         Satisfaction,
         Mailbox,
         crate::player::Lapse,
-        crate::player::GigBoard
+        crate::player::GigBoard,
+        crate::player::HandLamps,
+        crate::player::OpenDoors
     );
     same!(
         Items,
@@ -2746,4 +2758,31 @@ fn missing_pallet_or_rack_ends_the_crate_gig() {
         assert_unreferenced(&loaded, object);
         runs_on(&loaded, &registry);
     }
+}
+
+/// Ein Stand von vor den Lichtschaltern (Issue #247) kennt weder gestellte Lampen noch
+/// offene Türen. Er lädt ohne beide und läuft weiter.
+#[test]
+fn state_without_lamps_and_doors_loads() {
+    use crate::player::{HandLamps, OpenDoors};
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    sim.run_until(SimTime::at(0, 10, 1), true);
+    sim.world_mut().insert_resource(HandLamps::default());
+    // MessagePack: beide Schlüssel samt leerem Wert fort, im Stand zwei Felder weniger.
+    let mut old = bytes(&sim);
+    for field in [b"\xaahand_lamps\x80", b"\xaaopen_doors\x90"] {
+        let (less, found) = replace_bytes(&old, field, b"");
+        assert_eq!((found, less[0]), (1, 0xde), "Kopf mit 16-Bit-Länge");
+        old = less;
+        old[2] -= 1;
+    }
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, report) = SimWorld::restore(state, &registry, None).unwrap();
+    assert!(report.corrections.is_empty(), "{report:?}");
+    let world = loaded.world();
+    assert_eq!(*world.resource::<HandLamps>(), HandLamps::default());
+    assert_eq!(*world.resource::<OpenDoors>(), OpenDoors::default());
+    assert!(bytes(&loaded) == bytes(&sim));
+    runs_on(&loaded, &registry);
 }

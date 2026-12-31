@@ -37,9 +37,9 @@ pub use district::PoseDef;
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CITY_OWNER,
     CustomerHours, CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect,
-    HomeNeed, HouseholdStartDef, Occupancy, OpeningHours, OutdoorZoneDef, OutdoorZoneKind,
-    PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef, PortalKind, RoomDef,
-    UnitDef, UnitKind,
+    HomeNeed, HouseholdStartDef, LampControl, Occupancy, OpeningHours, OutdoorZoneDef,
+    OutdoorZoneKind, PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef,
+    PortalKind, RoomDef, UnitDef, UnitKind,
 };
 pub use goods::{
     DEPOSIT_TAG, GIG_BOARD_TAG, GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG, GIG_TAG, GoodsDef,

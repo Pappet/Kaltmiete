@@ -14,7 +14,7 @@ fn key(d: &Door) -> String {
     format!("{} | {}", d.opening.a_key, d.opening.b_key)
 }
 
-/// Jede der 60 Türen hat ihr Blatt. Welche Seite außen ist, hängt nicht daran, wie herum
+/// Jede der 61 Türen hat ihr Blatt. Welche Seite außen ist, hängt nicht daran, wie herum
 /// das Portal im Content steht.
 #[test]
 fn jede_tuer_hat_ihr_blatt() {

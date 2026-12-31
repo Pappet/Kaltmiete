@@ -53,6 +53,7 @@ mod gig_text;
 mod glb;
 mod glide;
 mod graybox;
+mod hands;
 mod hud;
 mod inspect;
 mod intent_log;
@@ -73,6 +74,7 @@ mod recap_hud;
 mod recap_text;
 mod recorder;
 mod shots;
+mod switches;
 #[cfg(test)]
 mod tenant_tests;
 mod till;
@@ -699,6 +701,7 @@ fn main() -> ExitCode {
         app.add_plugins((
             act::ActPlugin,
             act_hud::ActHudPlugin,
+            hands::HandsPlugin,
             post::PostPlugin,
             post_hud::PostHudPlugin,
         ))
@@ -776,6 +779,7 @@ fn setup(
         unreachable!("in `load` geprüft");
     };
     colliders::spawn_all(&mut commands, &gb, &furnishing);
+    let switches = city_graybox::light_switches(layout, &gb, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
     let (spaces, _) = city_graybox::spaces(def, layout);
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
@@ -800,6 +804,14 @@ fn setup(
         &mut meshes,
         &mut materials,
         (doors, models.as_deref().unwrap_or(&ModelSet::default())),
+        &cut,
+        &light,
+    );
+    switches::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        switches,
         &cut,
         &light,
     );

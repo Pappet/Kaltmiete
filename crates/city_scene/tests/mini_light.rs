@@ -1,11 +1,11 @@
 //! Raumlicht und Ort einer Position im Mini-Viertel (Issue #126), in LOD 2 und
 //! mit allen Bewohnern in LOD 0.
 
-use city_content::{AccessRule, Registry};
+use city_content::{AccessRule, LampControl, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3};
 use city_graybox::{Graybox, RoomDaylight, WallAxis, nav_geometry, room_daylight};
 use city_nav_grid::GridBackend;
-use city_scene::light::{RoomLight, room_lights, sky};
+use city_scene::light::{RoomLight, Viewer, room_lights, sky};
 use city_scene::{AgentVisual, Scene, SceneLayout, VisualState, scene, scene_time};
 use city_sim::SimWorld;
 use city_sim::scheduler::AgentIndex;
@@ -60,15 +60,36 @@ impl Mini {
         scene(sim, &self.registry, DISTRICT, &self.layout, t)
     }
 
+    /// `player` zählt wie ein Bewohner.
     fn lights(&self, scene: &Scene, at: SimTime, player: Option<[i32; 3]>) -> Vec<RoomLight> {
+        let viewer = player.map(|foot_mm| Viewer {
+            foot_mm,
+            by_hand: false,
+        });
+        self.lights_by(scene, at, viewer, |_| None)
+    }
+
+    fn lights_by(
+        &self,
+        scene: &Scene,
+        at: SimTime,
+        viewer: Option<Viewer>,
+        hand: impl Fn(PlaceId) -> Option<bool>,
+    ) -> Vec<RoomLight> {
         room_lights(
             scene,
             &self.layout,
             &self.registry,
             &self.daylight,
             at,
-            player,
+            viewer,
+            hand,
         )
+    }
+
+    fn lamp(&self, place: PlaceId) -> LampControl {
+        let district = self.registry.district_layout(DISTRICT).unwrap();
+        district.place_meta(place).unwrap().lamp().unwrap()
     }
 
     fn place(&self, key: &str) -> PlaceId {
@@ -179,6 +200,42 @@ fn raumlicht_in_mini() {
     }
 }
 
+/// Wer Schalter selbst bedient, macht nur im Treppenhaus Licht. In einem Zimmer bleibt die
+/// Lampe, wie sie ist, und seine Stellung geht vor, auch gegen Bewohner und Tageslicht.
+#[test]
+fn der_spieler_schaltet_selbst() {
+    let mini = Mini::new();
+    let night = SimTime::at(DAY, 5, 0);
+    let empty = Scene {
+        agents: Vec::new(),
+        counters: Default::default(),
+        clock: String::new(),
+    };
+    let at = |key: &str| {
+        let place = mini.place(key);
+        let foot_mm = mm(mini.layout.place(place).unwrap().rect.center());
+        let viewer = |by_hand| Some(Viewer { foot_mm, by_hand });
+        (place, viewer(true), viewer(false))
+    };
+    let find = |lights: Vec<RoomLight>, place| *lights.iter().find(|l| l.place == place).unwrap();
+    let (home, hand, resident) = at("a_flat_2_room");
+    let l = find(mini.lights_by(&empty, night, hand, |_| None), home);
+    assert_eq!((l.on, l.passing, l.attended), (false, false, true));
+    let l = find(mini.lights_by(&empty, night, resident, |_| None), home);
+    assert_eq!((l.on, l.attended), (true, false));
+    for (hour, viewer) in [(5, resident), (12, hand), (5, None)] {
+        for on in [false, true] {
+            let at = SimTime::at(DAY, hour, 0);
+            let set = |p| (p == home).then_some(on);
+            let l = find(mini.lights_by(&empty, at, viewer, set), home);
+            assert_eq!((l.on, l.passing, l.attended), (on, false, false));
+        }
+    }
+    let (stairs, hand, _) = at("a_stairs_0");
+    let l = find(mini.lights_by(&empty, night, hand, |_| None), stairs);
+    assert!(l.on && !l.attended);
+}
+
 /// Öffnungszeiten allein machen keinen Laden: Darf nur Personal in den Kiosk,
 /// bleibt er leer dunkel, die Bäckerei nicht.
 #[test]
@@ -207,14 +264,15 @@ fn laden_ist_oeffentlich() {
         clock: String::new(),
     };
     let noon = SimTime::at(DAY, 12, 0);
-    let lights = room_lights(&empty, &layout, &registry, &daylight, noon, None);
+    let lights = room_lights(&empty, &layout, &registry, &daylight, noon, None, |_| None);
     let on = |key: &str| lit(&lights, district.place_id(key).unwrap());
     assert!(!on("kiosk_shop") && on("bakery_shop"));
 }
 
 /// Licht brennt dort, wo jemand steht, nicht dort, woher er kommt: Gesucht wird
 /// morgens der erste Moment, in dem einer allein in einem anderen Zimmer steht,
-/// als sein `place` sagt, und dieser Ort leer ist.
+/// als sein `place` sagt, und dieser Ort leer ist. Er will in dieses Zimmer oder geht durchs
+/// Treppenhaus.
 #[test]
 fn licht_folgt_der_position() {
     let mini = Mini::new();
@@ -234,8 +292,15 @@ fn licht_folgt_der_position() {
         let indoor = |place| mini.daylight.iter().any(|r| r.place == place);
         let hit = stands.iter().find_map(|&(v, here)| {
             let here = here?;
-            (here != v.place && alone(here) && empty(v.place) && indoor(here) && indoor(v.place))
-                .then(|| (here, v.place, v.label.clone()))
+            let lights =
+                v.bound_for == Some(here) || indoor(here) && mini.lamp(here) == LampControl::Timer;
+            (here != v.place
+                && lights
+                && alone(here)
+                && empty(v.place)
+                && indoor(here)
+                && indoor(v.place))
+            .then(|| (here, v.place, v.label.clone()))
         });
         if let Some(hit) = hit {
             break (hit, s);
@@ -271,12 +336,12 @@ fn jede_kapsel_steht_in_einem_ort() {
             }
         }
         let (mut seen, mut travelling, mut outside) = (0, 0, 0);
-        let (mut relaxing, mut to_bedroom, mut next_door) = (0, 0, 0);
+        let (mut relaxing, mut to_bedroom, mut next_door, mut passing) = (0, 0, 0, 0);
         while sim.now() < SimTime::at(DAY + 1, 3, 30) {
             let s = mini.scene(&sim);
             assert_eq!(s.counters.full, if full { s.agents.len() } else { 0 });
             outside += s.counters.outside;
-            let mut rooms = BTreeSet::new();
+            let (mut rooms, mut using) = (BTreeSet::new(), BTreeSet::new());
             for v in s.agents.iter() {
                 let here = mini.layout.place_at_mm(mm(v.position));
                 let here = here.unwrap_or_else(|| panic!("{} {}: nirgends", s.clock, v.label));
@@ -300,14 +365,26 @@ fn jede_kapsel_steht_in_einem_ort() {
                 to_bedroom += usize::from(v.label.ends_with("· unterwegs → Schlafzimmer"));
                 if !v.asleep {
                     rooms.insert(here);
+                    if here == v.bound_for.unwrap_or(v.place) {
+                        using.insert(here);
+                    }
                 }
                 seen += 1;
             }
             // Um diese Uhrzeit im Dunkeln und ohne offene Läden wäre genau in
-            // den belegten Räumen Licht.
+            // den belegten Räumen Licht. Wer nur durch ein Zimmer geht, macht keins, lässt
+            // es aber an.
             let midnight = SimTime::at(DAY, 0, 0);
             for l in mini.lights(&s, midnight, None) {
-                assert_eq!(l.on, rooms.contains(&l.place), "{}", s.clock);
+                let present = rooms.contains(&l.place);
+                let switched = mini.lamp(l.place) == LampControl::Switch;
+                let on = if switched {
+                    using.contains(&l.place)
+                } else {
+                    present
+                };
+                assert_eq!((l.on, l.passing), (on, switched && present), "{}", s.clock);
+                passing += usize::from(present && !on);
             }
             let next = sim.now() + 2 * SimTime::TICKS_PER_MINUTE;
             sim.run_until(next, true);
@@ -315,7 +392,7 @@ fn jede_kapsel_steht_in_einem_ort() {
         println!("LOD 0: {full}, {seen} Kapseln, {travelling} unterwegs, {outside} auswärts");
         println!("{relaxing} ruhen aus, {to_bedroom} zum Schlafzimmer, {next_door} im Nachbarort");
         assert!(seen > 10_000 && travelling > 100 && outside > 1_000);
-        assert!(relaxing > 0 && to_bedroom > 0);
+        assert!(relaxing > 0 && to_bedroom > 0 && passing > 0);
         assert!(next_door <= 3, "{next_door} Kapseln im Nachbarort");
     }
 }

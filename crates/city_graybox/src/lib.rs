@@ -24,6 +24,7 @@ pub mod lit;
 pub mod nav;
 pub mod placement;
 pub mod stairs;
+pub mod switches;
 pub mod validate;
 pub mod walls;
 pub mod windows;
@@ -43,6 +44,7 @@ pub use placement::{
     furnish_registry,
 };
 pub use stairs::Stair;
+pub use switches::{LightSwitch, light_switches};
 pub use validate::validate;
 pub use walls::{Edge, Opening, WallAxis};
 pub use windows::{RoomDaylight, Window, room_daylight};
