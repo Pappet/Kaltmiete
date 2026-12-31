@@ -92,6 +92,10 @@ Böden, Wände und Decken zur Auswahl.
 - `props` kennt Holz, Stoff, Email, Metall, Keramik und Kunststoff. `texture` legt Maserung oder
   Gewebe darüber und ändert nur die Helligkeit. Waren, Papier und Leuchtendes bleiben sauber.
 - Quellen wirken nicht auf Möbel und Türen.
+- Möbel und Türen haben ein eigenes, kleines Material (`props.rs`). Ab welchem Zustand ein Texel
+  Rost oder Schmutz zeigt, steht fertig in einer gemeinsamen Textur (11 MB), die alle 16 m von vorn
+  beginnt. Die Daten aller Materialien liegen in gemeinsamen Feldern, damit Bevy sie gebündelt
+  zeichnet. Mit dem Shader der Flächen fiel das Treppenhaus auf 48,1 FPS im 1-%-Tief.
 
 **11. Bauflächen einmal vorab rechnen statt in jedem Bild** (`atlas.rs`, `bake.rs`).
 

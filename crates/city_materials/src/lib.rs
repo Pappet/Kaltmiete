@@ -11,9 +11,12 @@
 mod atlas;
 mod bake;
 pub mod pattern;
+mod props;
 
 use std::cmp::Ordering;
 
+use crate::props::dress_shared;
+pub use crate::props::{PropMaterial, Shared};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     camera::primitives::Aabb,
@@ -57,7 +60,6 @@ struct LayerParams {
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
 struct OverlayParams {
     amount: Vec4,
-    aged: Vec4,
     look: IVec4,
 }
 
@@ -114,8 +116,6 @@ pub struct LayeredExt {
     noise: Handle<Image>,
     #[texture(103)]
     palette: Handle<Image>,
-    #[texture(104)]
-    states: Handle<Image>,
     #[texture(105, dimension = "2d_array", sample_type = "u_int")]
     atlas: Handle<Image>,
     /// Die Texel stehen fertig im Atlas.
@@ -200,12 +200,6 @@ impl Layered {
     }
 }
 
-/// Teil vieler zusammengefasster Dinge mit dem Namen seines GLB-Materials. Das Material ist
-/// geteilt; welches Ding eine Ecke gehört, steht in `ATTRIBUTE_UV_1` als (Spalte, Zeile) der
-/// Zustände aus [`Materials::set_states`]. Das Raster hängt am Mesh, Quellen wirken nicht.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
-pub struct Shared(pub String);
-
 /// Gibt allen Teilen des GLB darunter ein Schichtmaterial, sobald es geladen ist.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct LayeredModel {
@@ -230,6 +224,7 @@ pub struct Materials {
     noise: Handle<Image>,
     palette: Handle<Image>,
     states: Handle<Image>,
+    spots: Handle<Image>,
     atlas: Handle<Image>,
     pages: Pages,
     orders: Vec<Order>,
@@ -249,9 +244,11 @@ pub struct LayeredMaterialPlugin(pub MaterialsDef);
 
 impl Plugin for LayeredMaterialPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "grid.wesl");
         load_shader_library!(app, "layers.wesl");
         embedded_asset!(app, "layered.wesl");
         bake::build(app);
+        props::build(app);
         app.add_plugins(MaterialPlugin::<LayeredMaterial>::default());
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let materials = Materials::build(self.0.clone(), &mut images);
@@ -362,6 +359,7 @@ impl Materials {
             noise: images.add(noise),
             palette: images.add(palette),
             states: images.add(states_image(1, vec![255])),
+            spots: images.add(props::spots_image(&def)),
             atlas: images.add(atlas_image(
                 Pages {
                     height: 32,
@@ -398,20 +396,6 @@ impl Materials {
         image.and_then(|i| i.data.as_deref()).unwrap_or_default()
     }
 
-    /// Das geteilte Material hinter [`Shared`].
-    fn shared(&self, base: StandardMaterial, name: &str) -> LayeredMaterial {
-        let part = Layered::new(Kind::Prop(name.into()), 1.0, 0);
-        let mut params = self.params(&part, &GlobalTransform::IDENTITY, &[]);
-        params.counts.w = NONE;
-        let sticks = self.def.prop(name).map(|p| &p.overlays);
-        for (slot, id) in params.overlays.iter_mut().zip(self.def.overlays.keys()) {
-            if let Some((_, bad)) = sticks.and_then(|s| s.get(id)) {
-                slot.aged.x = *bad;
-            }
-        }
-        self.material(Some(base), params, false)
-    }
-
     fn material(
         &self,
         base: Option<StandardMaterial>,
@@ -429,7 +413,6 @@ impl Materials {
                 base: self.base.clone(),
                 noise: self.noise.clone(),
                 palette: self.palette.clone(),
-                states: self.states.clone(),
                 atlas: self.atlas.clone(),
                 baked,
             },
@@ -472,7 +455,6 @@ impl Materials {
             let ramp = o.ramp.as_ref();
             OverlayParams {
                 amount: Vec4::new(amount, o.shade, o.roughness.unwrap_or(-1.0), o.fineness),
-                aged: Vec4::splat(amount),
                 look: IVec4::new(
                     ramp.map_or(NONE, |r| index_of(&self.def.ramps, r)),
                     match o.noise {
@@ -596,32 +578,6 @@ fn dress_models(
             ignores: Some(owner),
             zone: Zone::default(),
         });
-    }
-}
-
-/// Teile mit [`Shared`] tauschen ihr Material gegen das geteilte mit Auflagen: eines je
-/// bisherigem Material und Eintrag in `props`.
-#[allow(clippy::type_complexity)]
-fn dress_shared(
-    mut commands: Commands,
-    materials: Res<Materials>,
-    standard: Res<Assets<StandardMaterial>>,
-    mut layered: ResMut<Assets<LayeredMaterial>>,
-    mut known: Local<BTreeMap<(AssetId<StandardMaterial>, String), Handle<LayeredMaterial>>>,
-    parts: Query<(Entity, &Shared, &MeshMaterial3d<StandardMaterial>)>,
-) {
-    for (entity, Shared(name), plain) in &parts {
-        let Some(base) = standard.get(&plain.0) else {
-            continue;
-        };
-        let key = materials.def.prop_key(name).unwrap_or_default().to_owned();
-        let material = known
-            .entry((plain.0.id(), key))
-            .or_insert_with(|| layered.add(materials.shared(base.clone(), name)));
-        commands
-            .entity(entity)
-            .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert(MeshMaterial3d(material.clone()));
     }
 }
 
