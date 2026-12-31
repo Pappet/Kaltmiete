@@ -154,6 +154,9 @@ fn child_args(args: &Args, measure: &Measure, scene: &MeasureScene, out: &Path) 
     if args.plain {
         list.push("--graubox".into());
     }
+    if args.prepass {
+        list.push("--prepass".into());
+    }
     if args.capsules {
         list.push("--kapseln".into());
     }
@@ -218,6 +221,8 @@ fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
         shadows: args.shadows,
         daylight: measure.daylight,
         capsules: args.capsules,
+        layered: crate::read_materials(args).is_some(),
+        prepass: args.prepass,
     }
 }
 
@@ -250,6 +255,12 @@ fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
     } else {
         ""
     };
+    let look = match (head.layered, head.prepass) {
+        (true, false) => "",
+        (true, true) => "-prepass",
+        (false, false) => "-graubox",
+        (false, true) => "-graubox-prepass",
+    };
     let mut n = 1;
     loop {
         let again = if n == 1 {
@@ -257,7 +268,7 @@ fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
         } else {
             format!("-{n}")
         };
-        let name = format!("m3-{}{probe}{again}.md", head.commit);
+        let name = format!("m3-{}{look}{probe}{again}.md", head.commit);
         match fs::File::create_new(dir.join(&name)) {
             Ok(mut file) => return file.write_all(text.as_bytes()).map(|()| name),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
@@ -323,6 +334,7 @@ mod tests {
             &["--kaesten", "--assets", "modelle"],
             &["--kapseln", "--assets", "modelle"],
             &["--figuren"],
+            &["--graubox", "--prepass"],
         ] {
             let list = [&["--messen", "5", "licht"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
@@ -435,6 +447,11 @@ mod tests {
             .map(|text| save(&dir, &head(), text).unwrap())
             .collect();
         assert_eq!(names, ["m3-982d862.md", "m3-982d862-2.md"]);
+        let gray = Header {
+            layered: false,
+            ..head()
+        };
+        assert_eq!(save(&dir, &gray, "c").unwrap(), "m3-982d862-graubox.md");
         let first = fs::read_to_string(dir.join(&names[0])).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(first, "a");

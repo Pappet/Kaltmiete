@@ -8,9 +8,9 @@
 //!           [--size BxH] [--dichte 1|2] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest]
-//!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
+//!           [--kaesten] [--graubox] [--prepass] [--kapseln] [--figuren] [--assets DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
-//!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
+//!           [--kaesten] [--graubox] [--prepass] [--kapseln] [--figuren] [--assets DIR]
 //! ```
 //!
 //! Ohne Optionen beginnt das Spiel: Montag 07:00 bei 1×, zu Fuß in der Wohnung des
@@ -98,6 +98,8 @@ pub struct Args {
     pub assets: Option<PathBuf>,
     /// Flächen draußen einfarbig statt mit Schichtmaterial (`--graubox`).
     pub plain: bool,
+    /// Erst die Tiefe zeichnen, dann nur Sichtbares rechnen (`--prepass`). Zum Messen.
+    pub prepass: bool,
     /// Alle Möbel als Kästen (`--kaesten`), auch wenn ihre Modelle da sind.
     pub boxes: bool,
     /// Alle Bewohner als Kapseln (`--kapseln`), auch wenn ihre Figuren da sind.
@@ -152,7 +154,7 @@ pub struct Measure {
 }
 
 /// Was neben `--messen` gilt; den Rest legen die Szenen fest.
-const MEASURE_OPTIONS: [&str; 11] = [
+const MEASURE_OPTIONS: [&str; 12] = [
     "--messen",
     "--messszene",
     "--messdatei",
@@ -161,6 +163,7 @@ const MEASURE_OPTIONS: [&str; 11] = [
     "--no-shadows",
     "--kaesten",
     "--graubox",
+    "--prepass",
     "--kapseln",
     "--figuren",
     "--assets",
@@ -274,6 +277,7 @@ impl Default for Args {
             assets: None,
             boxes: false,
             plain: false,
+            prepass: false,
             capsules: false,
             scenario: None,
             day: None,
@@ -302,10 +306,10 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beo
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--dichte 1|2] [--msaa 1|4] \
 [--no-shadows] [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--licht tag|fest] [--kaesten] [--graubox] [--kapseln] [--figuren] \
+[--x1 20|24|30] [--licht tag|fest] [--kaesten] [--graubox] [--prepass] [--kapseln] [--figuren] \
 [--assets DIR]\n\
 city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] [--graubox] \
-[--kapseln] [--figuren] [--assets DIR]\n\
+[--prepass] [--kapseln] [--figuren] [--assets DIR]\n\
 --kapseln: Bewohner als Kapseln statt Figuren; --figuren: ohne Wirkung, Figuren sind der Standard";
 
 /// Liest die Parameter (ohne Programmnamen).
@@ -411,6 +415,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--assets" => out.assets = Some(PathBuf::from(value("--assets")?)),
             "--kaesten" => out.boxes = true,
             "--graubox" => out.plain = true,
+            "--prepass" => out.prepass = true,
             "--kapseln" => out.capsules = true,
             // Ohne Wirkung: Figuren sind der Standard.
             "--figuren" => {}
