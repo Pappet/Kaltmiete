@@ -860,8 +860,9 @@ cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
-- **Mütze und Werkzeug** (Probe, vorläufig, Notiz 0079): Bäcker tragen in der Schicht in ihrem
-  Laden eine Mütze, wer repariert, hält einen Schraubenschlüssel in der rechten Hand. Die Modelle
+- **Hüte und Gegenstände** (vorläufig, Notiz 0079): Bäcker tragen im Laden eine Mütze, Handwerker mit
+  Auftrag einen Helm, manche draußen eine Wollmütze. Dazu kommen Schraubenschlüssel und
+  Werkzeugkasten, Teller und Gabel, Brot, Getränke und der Einkaufsroller beim Pfandsammeln. Die Modelle
   baut `./scripts/build-assets.sh`; fehlen sie, sagt es der Start, und die Figuren tragen nichts.
 - **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
   dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
@@ -914,7 +915,8 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ```
 
 Die Serie „Gegenstände an Figuren“ (`shots/figuren_gegenstaende.txt`, 6 Bilder) zeigt
-Bäckermütze und Schraubenschlüssel aus der Nähe (Notiz 0079), mit demselben Szenario:
+Bäckermütze und Schraubenschlüssel aus der Nähe (Notiz 0079), Teil 2
+(`shots/figuren_gegenstaende_2.txt`, 12 Bilder) alles Übrige, mit demselben Szenario:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \

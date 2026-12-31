@@ -74,4 +74,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
-| 0079 | Figuren tragen Mütze und Werkzeug | vorgeschlagen, ein Punkt festgelegt, acht vorläufig |
+| 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, drei Punkte festgelegt, dreizehn vorläufig |
