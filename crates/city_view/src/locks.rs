@@ -11,8 +11,11 @@
 //! - **Nie auf dem Spieler:** Eine Fläche schließt erst, wenn er [`CLOSE_DISTANCE`]
 //!   entfernt ist. Wer in der Tür steht, kommt vor und zurück, auch bei Ladenschluss.
 //!   Öffnen geht immer.
+//! - **Geschlossene Türen**, die der Spieler mit `E` bedient, halten ihn mit derselben
+//!   Fläche auf, bis ihr Blatt aus dem Weg ist (Notiz 0068). Geht er im Autopilot, nicht.
 //! - **Eine Quelle:** [`Locks::blocks`] sagt, ob die Fläche wirklich steht. Danach
-//!   richten sich Türblatt, Fadenkreuz und Kollider-Ansicht.
+//!   richten sich Türblatt, Fadenkreuz und Kollider-Ansicht. Ob er hindurchdürfte, sagt
+//!   [`Locks::locked`].
 //!
 //! Sperren sind kein Intent und stehen in keiner Aufnahme. Die enthält nur, wo der
 //! Spieler war.
@@ -26,7 +29,8 @@ use city_graybox::{Graybox, Opening};
 use city_physics::prelude::*;
 use city_sim::access::{door_blocked, visitor_access};
 
-use crate::bridge::{Content, Sim};
+use crate::autopilot;
+use crate::bridge::{Clockwork, Content, Sim};
 use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::keys::KeySet;
@@ -44,6 +48,8 @@ pub struct Locks {
     active: bool,
     /// Portale, deren Fläche gerade steht.
     closed: BTreeSet<usize>,
+    /// Portale, durch die er von seiner Seite aus nicht darf.
+    locked: BTreeSet<usize>,
 }
 
 impl Locks {
@@ -54,9 +60,19 @@ impl Locks {
         }
     }
 
+    /// Begann der Lauf mit einem Spieler?
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     /// Steht der Spieler an der Tür dieses Portals vor einer Fläche?
     pub fn blocks(&self, portal: usize) -> bool {
         self.closed.contains(&portal)
+    }
+
+    /// Ist die Tür dieses Portals für ihn verschlossen?
+    pub fn locked(&self, portal: usize) -> bool {
+        self.locked.contains(&portal)
     }
 }
 
@@ -104,7 +120,7 @@ impl Plugin for LocksPlugin {
 }
 
 /// Waagerechter Abstand eines Fußes vom Lichtraum einer Tür (Meter).
-fn distance(o: &Opening, foot: Vec3) -> f32 {
+pub fn distance(o: &Opening, foot: Vec3) -> f32 {
     let r = o.clearance().plan();
     let [x0, z0, x1, z1] = [r.x0, r.y0, r.x1, r.y1].map(mm_to_meters);
     let beside = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
@@ -122,24 +138,31 @@ fn update(
     mut locks: ResMut<Locks>,
     player: Res<Player>,
     doors: Res<Doors>,
-    sim: Res<Sim>,
+    (sim, clock): (Res<Sim>, Res<Clockwork>),
     content: Res<Content>,
     faces: Query<(Entity, &LockFace)>,
 ) {
     let foot = player.walk.foot;
-    let mut closed = BTreeSet::new();
+    let (mut closed, mut locked) = (BTreeSet::new(), BTreeSet::new());
     if let (true, Some((_, plan))) = (locks.active, content.plan()) {
         let access = sim.0.player_access();
         let ctx = access.unwrap_or_else(|| visitor_access(sim.0.world()));
-        for o in doors.all.iter().map(|d| &d.opening) {
+        let by_hand = !autopilot::steers(&sim.0, &clock);
+        for door in &doors.all {
+            let o = &door.opening;
             let (here, there) = o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z));
-            if door_blocked(plan, here, there, &ctx)
-                && (locks.blocks(o.portal) || distance(o, foot) >= CLOSE_DISTANCE)
+            let refused = door_blocked(plan, here, there, &ctx);
+            if refused {
+                locked.insert(o.portal);
+            }
+            let shut = by_hand && door.by_handle() && !door.passable();
+            if (refused || shut) && (locks.blocks(o.portal) || distance(o, foot) >= CLOSE_DISTANCE)
             {
                 closed.insert(o.portal);
             }
         }
     }
+    locks.locked = locked;
     if closed == locks.closed {
         return;
     }
@@ -175,7 +198,7 @@ pub(crate) mod tests {
     use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{registry, route};
     use bevy::ecs::system::RunSystemOnce;
-    use city_core::{PlaceId, SimTime, TimeScale};
+    use city_core::{Intent, PlaceId, SimTime, TimeScale};
     use city_graybox::WallAxis;
     use city_physics::prelude::walk::{WalkConfig, WalkState};
 
@@ -285,7 +308,37 @@ pub(crate) mod tests {
         frames(app, 15);
     }
 
-    /// Geht die Wegpunkte ab. `false`, wenn es eine Sekunde nicht weitergeht.
+    /// Öffnet oder schließt die Tür von der Seite `here` aus, wie mit `E`.
+    pub(crate) fn handle(app: &mut App, o: &Opening, here: PlaceId, open: bool) {
+        let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+        let there = if here == o.a { o.b } else { o.a };
+        let [from, to] = [here, there].map(|p| plan.place_key(p).unwrap().to_owned());
+        let mut clock = app.world_mut().resource_mut::<Clockwork>();
+        clock.acts.push(Intent::SetDoor { from, to, open });
+    }
+
+    /// Öffnet die Tür, auf die er zugeht, wenn sie nur zu ist.
+    fn open_ahead(app: &mut App, goal: Vec3) {
+        let foot = foot(app);
+        let locks = app.world().resource::<Locks>();
+        let ahead = |o: &Opening| {
+            let c = o.center();
+            let way = Vec3::new(c.x, c.y, c.z) - foot;
+            distance(o, foot) < 1.0 && way.dot(goal - foot) > 0.0
+        };
+        let doors = app.world().resource::<Doors>().all.iter();
+        let mut shut = doors.filter(|d| d.by_handle() && d.held_from.is_none());
+        let next = shut.find(|d| {
+            let (o, portal) = (&d.opening, d.opening.portal);
+            locks.blocks(portal) && !locks.locked(portal) && ahead(o)
+        });
+        if let Some(o) = next.map(|d| d.opening.clone()) {
+            handle(app, &o, side(&o, foot), true);
+        }
+    }
+
+    /// Geht die Wegpunkte ab und öffnet dabei Türen. `false`, wenn es eine Sekunde nicht
+    /// weitergeht.
     pub(crate) fn follow(app: &mut App, path: &[Vec3]) -> bool {
         key(app, KeyCode::KeyW, true);
         let mut arrived = true;
@@ -294,6 +347,7 @@ pub(crate) mod tests {
             let (mut best, mut since) = (f32::MAX, 0);
             while away(app) > 0.1 {
                 turn(app, goal);
+                open_ahead(app, goal);
                 app.update();
                 if away(app) < best - 0.01 {
                     (best, since) = (away(app), 0);
@@ -360,19 +414,21 @@ pub(crate) mod tests {
         o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z)).0
     }
 
-    /// Jede Tür in beide Richtungen, angelaufen aus 0,6 m: Sie hält genau dann auf,
-    /// wenn `door_blocked` es sagt. Ob diese Regel stimmt, prüft die Tabelle in
+    /// Jede Tür in beide Richtungen, angelaufen aus 0,6 m: Sie lässt sich genau dann nicht
+    /// öffnen, wenn `door_blocked` es sagt, und hält ihn dann auf. Ladentüren gehen von
+    /// selbst auf. Ob diese Regel stimmt, prüft die Tabelle in
     /// `city_sim` (`zugang_spieler`). Dann steht auch „Abgeschlossen“ im Fadenkreuz.
     #[test]
     fn jede_tuer_sperrt_nach_der_regel() {
         let mut app = town(60.0, SimTime::at(1, 7, 10), true);
-        let mut shut = 0;
-        for o in mini().all.into_iter().map(|d| d.opening) {
+        let mut locked = 0;
+        for door in mini().all {
+            let o = &door.opening;
             for (here, there) in [(o.a, o.b), (o.b, o.a)] {
                 put(
                     &mut app,
-                    beside(&o, here, 0.6, 0.0),
-                    beside(&o, there, 0.6, 0.0),
+                    beside(o, here, 0.6, 0.0),
+                    beside(o, there, 0.6, 0.0),
                 );
                 frames(&mut app, 3);
                 let ctx = app.world().resource::<Sim>().0.player_access().unwrap();
@@ -383,19 +439,45 @@ pub(crate) mod tests {
                     plan.place_key(here).unwrap(),
                     plan.place_key(there).unwrap()
                 );
-                assert_eq!(stands(&mut app, &o), blocked, "{name}");
-                let aim = app.world().resource::<Aim>().clone();
-                assert_eq!(aim == Aim::Locked(o.portal), blocked, "{name}: {aim:?}");
+                // Um diese Zeit gehen auch Bewohner hindurch: Er wartet, bis das Blatt ruht.
+                let open = |app: &App| {
+                    let mut doors = app.world().resource::<Doors>().all.iter();
+                    doors.find(|d| d.opening == *o).unwrap().state.open()
+                };
+                let mut last = f32::NAN;
+                while door.by_handle() && last != open(&app) {
+                    last = open(&app);
+                    app.update();
+                }
+                let shut = blocked || door.by_handle() && last == 0.0;
+                assert_eq!(stands(&mut app, o), shut, "{name}");
+                let portal = o.portal;
+                let want = match blocked {
+                    true => Aim::Locked(portal),
+                    false if door.by_handle() => Aim::Door {
+                        portal,
+                        open: false,
+                    },
+                    false => Aim::Nothing,
+                };
+                assert_eq!(*app.world().resource::<Aim>(), want, "{name}");
+                handle(&mut app, o, here, true);
+                frames(&mut app, 20);
+                assert_eq!(stands(&mut app, o), blocked, "{name}");
                 walk(&mut app, 50);
-                let at = side(&o, foot(&app));
+                let at = side(o, foot(&app));
                 assert_eq!(at == here, blocked, "{name}: {}", foot(&app));
-                shut += u32::from(blocked);
+                // Aus dem Weg des Blatts.
+                put(&mut app, beside(o, at, 1.3, 0.0), Vec3::ZERO);
+                handle(&mut app, o, at, false);
+                frames(&mut app, 20);
+                locked += u32::from(blocked);
             }
         }
         // 14 fremde Wohnungen, 4 Räume für Personal und Gäste der Notunterkunft, dazu
         // Agentur, Kiosk und Tafel, die um diese Zeit zu haben. Mit der Bäckerei wären
         // es die 22 der Tabelle; sie hat schon offen.
-        assert_eq!(shut, 21, "bis {:?}", now(&app));
+        assert_eq!(locked, 21, "bis {:?}", now(&app));
     }
 
     /// Eine Sperre kommt, während er in der Tür oder dicht davor steht: Niemand rückt von
@@ -566,9 +648,10 @@ pub(crate) mod tests {
         let player = sim.player().unwrap();
         assert!(sim.despawn_agent(player));
         frames(&mut app, 2);
-        assert!(!stands(&mut app, &o));
+        let locked = |app: &App| app.world().resource::<Locks>().locked(o.portal);
+        assert!(!locked(&app));
         assert!(follow(&mut app, &[out]), "hinaus: {}", foot(&app));
-        assert!(stands(&mut app, &o));
+        assert!(stands(&mut app, &o) && locked(&app));
         assert!(!follow(&mut app, &[inn]), "wieder drin");
         assert_eq!(side(&o, foot(&app)), hall);
         let other = door(&app, "a_stairs_0", "a_flat_1_living");
@@ -641,7 +724,7 @@ pub(crate) mod tests {
         assert!(follow(&mut app, &path), "hängt bei {}", foot(&app));
         eprintln!("an der Theke um {}", city_scene::clock_text(now(&app)));
         let bakehouse = door(&app, "bakery_shop", "bakehouse");
-        assert!(stands(&mut app, &bakehouse));
+        assert!(app.world().resource::<Locks>().locked(bakehouse.portal));
         let mut home = path;
         home.reverse();
         assert!(follow(&mut app, &home), "zurück: {}", foot(&app));
@@ -740,6 +823,8 @@ pub(crate) mod tests {
             let away = beside(&o, hall, 3.0, 0.0);
             put(&mut app, beside(&o, flat, 1.5, 0.0), away);
             frames(&mut app, 200);
+            handle(&mut app, &o, flat, true);
+            frames(&mut app, 20);
             // Losgelassen wird einen Bremsweg vorher. Die halbe Wand ist 0,1 m dick.
             let cfg = WalkConfig::default();
             let release = stop - 0.1 - cfg.speed * cfg.speed / (2.0 * cfg.accel);

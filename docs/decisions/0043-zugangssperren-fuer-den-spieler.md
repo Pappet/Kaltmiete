@@ -14,6 +14,10 @@
 > Türen ändert sich nichts: Neu gemessen sind am Di um 07:10 21 Türen gesperrt, höchstens
 > 22. In Aufnahmeserien mit der Zeile `spieler` gelten die Sperren ebenso.
 
+> **Nachtrag 2026-12-30 (#247, Notiz 0068):** Der Spieler öffnet Türen jetzt mit `E`, nur
+> Ladentüren gehen von selbst auf. Dieselbe Fläche hält ihn auch an Türen auf, die nur zu
+> sind; dort steht „E öffnen“. Die Zugangsregeln und die Tabelle bleiben.
+
 ## Kontext
 
 Bewohner prüfen den Zugang im Ortsgraphen: fremde Wohnung, nur Personal,

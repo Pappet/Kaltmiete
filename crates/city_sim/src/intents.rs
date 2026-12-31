@@ -5,6 +5,8 @@
 
 use crate::determinism::StateHasher;
 use crate::player::Mailbox;
+use crate::player::door::DoorRequests;
+use crate::player::lamp::SwitchRequests;
 use crate::player::lapse::LapseInput;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -186,6 +188,8 @@ fn wants_autopilot(before: bool, intent: &Intent) -> bool {
         Intent::ReportDefect { .. }
         | Intent::MarkMessagesRead { .. }
         | Intent::SetFocus { .. }
+        | Intent::SwitchLamp { .. }
+        | Intent::SetDoor { .. }
         | Intent::SetLapse(_)
         | Intent::SetTimeScale(_) => before,
     }
@@ -198,6 +202,7 @@ pub fn apply_intents(
     mut inputs: ResMut<SimInputs>,
     mut mailbox: ResMut<Mailbox>,
     mut lapse: LapseInput,
+    (mut switches, mut doors): (ResMut<SwitchRequests>, ResMut<DoorRequests>),
 ) {
     let due = queue.drain_until(clock.now);
     if due.is_empty() {
@@ -245,6 +250,10 @@ pub fn apply_intents(
                     .push(PlayerCommand::ReportDefect { object });
             }
             Intent::AutomateInteraction => inputs.pending_choices.push(PlayerCommand::Automate),
+            // Erst nach allen Posen des Ticks steht fest, was er erreicht (`player::lamp`,
+            // `player::door`).
+            Intent::SwitchLamp { place, on } => switches.0.push((place, on)),
+            Intent::SetDoor { from, to, open } => doors.0.push((from, to, open)),
             // Oben erledigt.
             Intent::SetLapse(_) | Intent::SetAutopilot(_) => {}
         }

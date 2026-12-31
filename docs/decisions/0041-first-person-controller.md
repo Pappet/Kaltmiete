@@ -159,6 +159,8 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   und in der Pause, aber nicht ohne Fokus. Umschalt ändert nichts. Der Beobachter
   hat sie auch; in der Folgekamera bleiben sie wie die rechte Maustaste ohne
   Wirkung.
+- **Seit Notiz 0068** öffnet der Spieler Türen mit `E`, nur Ladentüren gehen vor ihm von
+  selbst auf. Der nächste Punkt gilt weiter für Bewohner.
 - Türblätter sind **nur Bild**, ohne Kollision (Issue #123). Eine Tür öffnet, wenn
   der Spieler oder ein Bewohner 0,9 m vor ihr ist, schwingt in 0,25 s vom
   Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet

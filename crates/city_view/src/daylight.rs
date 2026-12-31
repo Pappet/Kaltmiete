@@ -16,7 +16,7 @@
 //! Nur Ansicht: Die Simulation liest nichts davon. Alle Farben und Stärken sind
 //! vorläufig.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::{
     camera::visibility::RenderLayers,
@@ -27,14 +27,16 @@ use city_core::{PlaceId, SimTime, TimeScale};
 use city_graybox::RoomDaylight;
 use city_graybox::coords::meters_to_mm;
 use city_graybox::lit::Facing;
-use city_scene::light::{RoomLight, Sky, room_lights, sky};
+use city_scene::light::{RoomLight, Sky, Viewer, room_lights, sky};
 
+use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::doors::Doors;
 use crate::graybox::{self, SHADOW_LAYER};
 use crate::inspect::WARM_UP_FRAMES;
 use crate::keys::KeySet;
 use crate::light::{AMBIENT_BRIGHTNESS, AMBIENT_COLOR, LightMap, TEXEL_BRIGHTNESS};
+use crate::locks::Locks;
 
 /// Gewähltes Licht. Was das Bild zeigt, sagt [`ShownLight`].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -273,6 +275,8 @@ pub struct Lamps(BTreeMap<PlaceId, Lamp>);
 
 #[derive(Clone, Copy, Debug)]
 struct Lamp {
+    /// Ist sie an? Ein Teil der Regel hängt davon ab ([`RoomLight::passing`]).
+    lit: bool,
     /// Von 0 bis 1.
     level: f32,
     /// So lange (Echtsekunden) brennt sie noch ohne Bewohner.
@@ -285,16 +289,23 @@ impl Lamps {
     fn step(&mut self, lights: &[RoomLight], dt: Option<f32>, holds: bool) {
         let left = dt.map_or(0.0, |dt| (-dt / LAMP_SECONDS).exp());
         for l in lights {
-            let Lamp { level, hold } = self.0.entry(l.place).or_insert(Lamp {
-                level: f32::from(l.on),
+            let lamp = self.0.get(&l.place).copied();
+            // Ohne Vorgeschichte gilt, was am ehesten stimmt: Wer hinausgeht, hatte Licht.
+            let fresh = lamp.is_none() || dt.is_none();
+            let was = lamp.is_some_and(|l| l.lit);
+            let on = l.on || (l.passing && (fresh || was)) || (l.attended && !fresh && was);
+            let Lamp { lit, level, hold } = self.0.entry(l.place).or_insert(Lamp {
+                lit: on,
+                level: f32::from(on),
                 hold: 0.0,
             });
+            *lit = on;
             *hold = match dt.filter(|_| holds) {
-                Some(_) if l.on => LAMP_HOLD,
+                Some(_) if on => LAMP_HOLD,
                 Some(dt) => (*hold - dt).max(0.0),
                 None => 0.0,
             };
-            let want = f32::from(l.on || *hold > 0.0);
+            let want = f32::from(on || *hold > 0.0);
             *level = want + (*level - want) * left;
             // Den Rest sieht man nicht; so kommt die Textur zur Ruhe.
             if (*level - want).abs() < 0.002 {
@@ -303,10 +314,29 @@ impl Lamps {
         }
     }
 
+    /// Führt nur nach, welche Lampen an sind, für das Arbeitslicht: Dort leuchtet nichts nach
+    /// und blendet nichts über. Zurück im Tageslicht stehen alle gleich richtig.
+    fn settle(&mut self, lights: &[RoomLight]) {
+        self.step(lights, Some(0.0), false);
+        for lamp in self.0.values_mut() {
+            lamp.level = f32::from(lamp.lit);
+        }
+    }
+
+    fn lit(&self) -> BTreeSet<PlaceId> {
+        let lit = self.0.iter().filter(|(_, lamp)| lamp.lit);
+        lit.map(|(&place, _)| place).collect()
+    }
+
     fn of(&self, place: PlaceId) -> f32 {
         self.0.get(&place).map_or(0.0, |lamp| lamp.level)
     }
 }
+
+/// Räume, in denen die Lampe an ist, auch wenn sie noch überblendet: Danach richtet sich der
+/// Schalter (`hands`).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lit(pub BTreeSet<PlaceId>);
 
 /// Tageslichtanteil je Raum.
 #[derive(Resource, Clone, Debug)]
@@ -369,6 +399,7 @@ impl Plugin for DaylightPlugin {
         let now = Lighting::at(LightMode::Fixed, SimTime::ZERO);
         app.init_resource::<LightMode>()
             .init_resource::<ShownLight>()
+            .init_resource::<Lit>()
             .insert_resource(ClearColor(now.sky))
             .insert_resource(GlobalAmbientLight {
                 color: AMBIENT_COLOR,
@@ -400,11 +431,11 @@ impl Plugin for DaylightPlugin {
 pub fn apply(
     shown: Res<ShownLight>,
     (time, clock): (Res<Time<Real>>, Res<Clockwork>),
-    (mut lamps, mut frame): (Local<Lamps>, Local<u32>),
+    (mut lamps, mut frame, mut shown_lit): (Local<Lamps>, Local<u32>, ResMut<Lit>),
     sim: Res<Sim>,
     scene: Res<CurrentScene>,
     content: Res<Content>,
-    doors: Res<Doors>,
+    (doors, locks): (Res<Doors>, Option<Res<Locks>>),
     rooms: Res<Rooms>,
     map: Res<LightMap>,
     mut images: ResMut<Assets<Image>>,
@@ -413,12 +444,29 @@ pub fn apply(
     mut sun: Single<(&mut DirectionalLight, &mut Transform, &mut Visibility), With<Sun>>,
     mut fill: Single<(&mut DirectionalLight, &mut Visibility), (With<Fill>, Without<Sun>)>,
 ) {
-    // Arbeitslicht hängt von nichts ab.
+    // Arbeitslicht hängt von nichts ab. Nur wer Schalter bedient, will wissen, was an ist.
     let mode = shown.0;
+    let plays = locks.is_some_and(|l| l.active());
+    let now = sim.0.now();
+    let (layout, registry) = (&content.layout, &content.registry);
+    let lights = (mode == LightMode::Day || plays).then(|| {
+        let steers = autopilot::steers(&sim.0, &clock);
+        let foot = (doors.player()).filter(|_| !(steers && sim.0.player_sleeps()));
+        let viewer = foot.map(|foot| Viewer {
+            foot_mm: foot.to_array().map(|m| meters_to_mm(f64::from(m))),
+            // In Aufnahmen drückt niemand den Schalter.
+            by_hand: plays && !steers && !clock.held,
+        });
+        let hand = |place| sim.0.lamp_by_hand(place);
+        room_lights(&scene.0, layout, registry, &rooms.0, now, viewer, hand)
+    });
+    if let (LightMode::Fixed, Some(lights)) = (mode, &lights) {
+        lamps.settle(lights);
+        shown_lit.set_if_neq(Lit(lamps.lit()));
+    }
     if mode == LightMode::Fixed && !shown.is_changed() {
         return;
     }
-    let now = sim.0.now();
     let light = Lighting::at(mode, now);
     clear.0 = light.sky;
     ambient.brightness = light.ambient;
@@ -443,16 +491,16 @@ pub fn apply(
         map.paint(&mut images, |_, _| LinearRgba::BLACK);
         // Hier läuft keine Restzeit ab. Zurück im Tageslicht stehen alle Lampen gleich
         // richtig, wie beim Start.
-        *lamps = Lamps::default();
+        if !plays {
+            *lamps = Lamps::default();
+        }
         return;
     }
-    let player = doors.player();
-    let player = player.map(|p| p.to_array().map(|m| meters_to_mm(f64::from(m))));
-    let (layout, registry) = (&content.layout, &content.registry);
-    let lights = room_lights(&scene.0, layout, registry, &rooms.0, now, player);
+    let lights = lights.unwrap_or_default();
     let outside = sky(now).outside;
     let dt = (!clock.held).then(|| time.delta_secs());
     lamps.step(&lights, dt, holds(clock.scale));
+    shown_lit.set_if_neq(Lit(lamps.lit()));
     let room = |place: PlaceId| {
         let i = lights.binary_search_by_key(&place, |l| l.place).ok()?;
         Some((lights[i].share, lamps.of(place)))
