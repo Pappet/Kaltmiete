@@ -35,6 +35,7 @@ fn bin(x: f32) -> (Source, GlobalTransform) {
         kind: "trash_bin".into(),
         min: Vec3::new(-0.3, 0.0, -0.3),
         max: Vec3::new(0.3, 1.0, 0.3),
+        zone: Zone::default(),
     };
     (source, GlobalTransform::from_xyz(x, 0.0, 0.0))
 }
@@ -99,6 +100,22 @@ fn moving_a_source_updates_only_what_it_reaches() {
     app.world_mut().despawn(source);
     app.update();
     assert_eq!(params(&app, far).counts.z, 0);
+}
+
+#[test]
+fn sources_stay_in_their_zone() {
+    let mut app = app();
+    let mut wall = |zone| {
+        let mut part = Layered::new(Kind::Surface("sidewalk".into()), 1.0, 1);
+        part.zone = zone;
+        let part = (part, GlobalTransform::IDENTITY, unit_box());
+        app.world_mut().spawn(part).id()
+    };
+    let (here, next_door) = (wall(Zone(0)), wall(Zone(7)));
+    app.world_mut().spawn(bin(0.0));
+    app.update();
+    assert_eq!(params(&app, here).counts.z, 1);
+    assert_eq!(params(&app, next_door).counts.z, 0);
 }
 
 #[test]

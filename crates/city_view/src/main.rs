@@ -800,8 +800,9 @@ fn setup(
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     let switches = city_graybox::light_switches(layout, &gb, &furnishing);
     let (spaces, _) = city_graybox::spaces(def, layout);
-    if skins.is_some() {
-        let sources = skin::sources(def, &gb, &spaces, &furnishing);
+    if let Some(skins) = &skins {
+        let known = &skins.def.sources;
+        let sources = skin::sources(def, layout, &gb, &spaces, &furnishing, known);
         commands.spawn_batch(sources.into_iter().map(|s| (s, Transform::default())));
     }
     commands.insert_resource(furniture::Furniture(furnishing));

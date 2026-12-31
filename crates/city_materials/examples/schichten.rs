@@ -28,7 +28,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 use city_content::materials::MaterialsDef;
-use city_materials::{Kind, Layered, LayeredMaterialPlugin, LayeredModel, Source};
+use city_materials::{Kind, Layered, LayeredMaterialPlugin, LayeredModel, Source, Zone};
 
 const WALL_HEIGHT: f32 = 3.4;
 const BIN_AT: Vec3 = Vec3::new(-1.7, 0.0, 0.6);
@@ -188,7 +188,16 @@ fn main() -> ExitCode {
 /// Unsichtbarer Quader, der auf seine Umgebung wirkt.
 fn source(kind: &str, min: Vec3, max: Vec3) -> (Source, Transform) {
     let kind = kind.into();
-    (Source { kind, min, max }, Transform::default())
+    let zone = Zone::default();
+    (
+        Source {
+            kind,
+            min,
+            max,
+            zone,
+        },
+        Transform::default(),
+    )
 }
 
 fn spawn_scene(
@@ -301,6 +310,7 @@ fn spawn_scene(
             kind: "trash_bin".into(),
             min: v(-0.29, 0.0, -0.36),
             max: v(0.29, 1.0, 0.36),
+            zone: Zone::default(),
         },
     ));
     commands.spawn((
@@ -314,6 +324,7 @@ fn spawn_scene(
             kind: "stove".into(),
             min: v(-0.3, 0.0, -0.3),
             max: v(0.3, 0.86, 0.3),
+            zone: Zone::default(),
         },
     ));
 

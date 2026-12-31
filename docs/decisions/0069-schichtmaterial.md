@@ -53,7 +53,7 @@ würde Spielstände und Aufnahmen ungültig machen. Gelesen wird die Datei trotz
 **7. Eigene Crate `city_materials`**, mit einer Testszene
 (`cargo run --release -p city_materials --example schichten`).
 
-**8. Im Spiel zuerst draußen** (`city_view::skin`): Straße, Gehweg, Fassaden, Dächer.
+**8. Im Spiel auf allen Flächen der Graubox** (`city_view::skin`), draußen und drinnen.
 
 - Was wo liegt und in welchem Zustand, steht unter `district` in derselben Datei. Fassaden
   gelten reihum je Haus.
@@ -65,6 +65,18 @@ würde Spielstände und Aufnahmen ungültig machen. Gelesen wird die Datei trotz
   ist deshalb Weiß, und der Shader nimmt beides mit der Schichtfarbe mal.
 - Die Häuser haben Flachdächer, also Dachpappe statt Ziegel.
 - `--graubox` zeigt die einfarbigen Flächen von vorher, ebenso eine fehlende oder kaputte Datei.
+
+**9. Räume wählen aus Listen.** Je Raumart (`RoomDef::kind`) stehen unter `district.rooms`
+Böden, Wände und Decken zur Auswahl.
+
+- Die laufende Nummer der Wohnung wählt aus. Jede Kombination aus Boden und Wand kommt einmal
+  dran, bevor sich eine wiederholt. Es ist kein Zufall im Spiel und steht nicht im Spielstand.
+- Eine Wand kann einen Sockel haben (Vertäfelung, Fliesen, Ölfarbe). An seiner Oberkante wird
+  die Fläche geteilt, der Kollider bleibt.
+- `district.units` verschlechtert den Zustand einzelner Wohnungen, etwa der Bruchbude A2.
+- Jeder Raum hat eigene Meshes für Boden, Wand, Sockel und Decke und eine eigene **Zone**.
+  Quellen wirken nur in ihrer Zone: Der Heizkörper rußt nicht durch die Wand.
+- Einrichtung ist eine Quelle, sobald ihr Objekttyp unter `sources` steht.
 
 ## Alternativen
 
@@ -84,7 +96,8 @@ würde Spielstände und Aufnahmen ungültig machen. Gelesen wird die Datei trotz
   - **Möbel** (Notiz 0055): Sie sind je Stockwerk und Material zusammengeführt und verlieren
     dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
     ein alter Herd neben einem neuen anders aussieht.
-  - **Innenwände, Böden, Höfe und Gelände** sind weiter einfarbig.
+  - **Türen** sind weiter einfarbig.
   - **Leistung:** Die Testszene läuft bei Peter flüssig. `--messen` im ganzen Viertel steht aus.
+    Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
 - Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
   geteilt werden.

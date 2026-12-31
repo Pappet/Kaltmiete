@@ -45,6 +45,19 @@ pub enum Pattern {
     Asphalt,
     RoofingFelt,
     Boards,
+    Tiles,
+    WallTiles,
+    Checker,
+    Linoleum,
+    Parquet,
+    Carpet,
+    Terrazzo,
+    Woodchip,
+    Flowers,
+    Stripes,
+    Panels,
+    Grass,
+    Leaves,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -157,6 +170,25 @@ pub struct SourceDef {
 /// Baufläche und ihr Zustand (1 = gut, 0 = verfallen).
 pub type Finish = (String, f32);
 
+/// Wand eines Raums, auf Wunsch unten mit Sockel (Vertäfelung, Fliesen, Ölfarbe).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WallFinish {
+    pub wall: Finish,
+    /// Baufläche, Zustand und Höhe des Sockels über dem Boden in Metern.
+    #[serde(default)]
+    pub dado: Option<(String, f32, f32)>,
+}
+
+/// Auswahl für eine Raumart. Jede Wohnung bekommt aus jeder Liste einen Eintrag.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomFinish {
+    pub floors: Vec<Finish>,
+    pub walls: Vec<WallFinish>,
+    pub ceilings: Vec<Finish>,
+}
+
 /// Welche Baufläche wo im Viertel liegt.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,6 +198,21 @@ pub struct DistrictFinish {
     pub roof: Finish,
     /// Reihum nach der Reihenfolge der Häuser im Grundriss.
     pub facades: Vec<Finish>,
+    pub courtyard: Finish,
+    /// Gelände rund um das Viertel.
+    pub ground: Finish,
+    pub stairs: Finish,
+    /// Nach Raumart (`RoomDef::kind`); "" gilt für alle übrigen.
+    pub rooms: BTreeMap<String, RoomFinish>,
+    /// Faktor auf den Zustand aller Räume einer Wohnung, nach ihrer Id.
+    #[serde(default)]
+    pub units: BTreeMap<String, f32>,
+}
+
+impl DistrictFinish {
+    pub fn room(&self, kind: &str) -> Option<&RoomFinish> {
+        self.rooms.get(kind).or_else(|| self.rooms.get(""))
+    }
 }
 
 /// Inhalt von `assets/materials/materials.ron`.
@@ -279,10 +326,30 @@ impl MaterialsDef {
         if d.facades.is_empty() {
             out.push("district.facades: mindestens eine".into());
         }
-        for (id, condition) in [&d.street, &d.sidewalk, &d.roof]
-            .into_iter()
-            .chain(&d.facades)
-        {
+        if !d.rooms.contains_key("") {
+            out.push("district.rooms: Eintrag \"\" für alle übrigen fehlt".into());
+        }
+        let mut used = vec![&d.street, &d.sidewalk, &d.roof];
+        used.extend([&d.courtyard, &d.ground, &d.stairs]);
+        used.extend(&d.facades);
+        let mut dados = Vec::new();
+        for (kind, room) in &d.rooms {
+            if room.floors.is_empty() || room.walls.is_empty() || room.ceilings.is_empty() {
+                out.push(format!("district.rooms.{kind}: leere Liste"));
+            }
+            used.extend(room.floors.iter().chain(&room.ceilings));
+            used.extend(room.walls.iter().map(|w| &w.wall));
+            for (id, condition, height) in room.walls.iter().filter_map(|w| w.dado.as_ref()) {
+                dados.push((id.clone(), *condition));
+                if !(*height > 0.0 && *height <= 3.0) {
+                    out.push(format!("district.rooms.{kind}: Sockel nur bis 3 m"));
+                }
+            }
+        }
+        for (id, factor) in d.units.iter().filter(|(_, f)| !share(**f)) {
+            out.push(format!("district.units.{id}: {factor} ist nicht 0 bis 1"));
+        }
+        for (id, condition) in used.into_iter().chain(&dados) {
             if !self.surfaces.contains_key(id) || !share(*condition) {
                 out.push(format!("district: „{id}“ fehlt oder Zustand nicht 0 bis 1"));
             }
@@ -338,8 +405,19 @@ mod tests {
         def.sources.get_mut("stove").unwrap().reach = f32::NAN;
         def.ramps.get_mut("rust").unwrap()[0] = "äbc".into();
         def.district.roof.0 = "stroh".into();
+        def.district.rooms.get_mut("bath").unwrap().floors.clear();
+        def.district.rooms.get_mut("cellar").unwrap().walls[0].dado =
+            Some(("marmor".into(), 0.5, 9.0));
         let text = def.problems().join("\n");
-        for part in ["lava", "sources.stove", "ramps.rust", "stroh"] {
+        for part in [
+            "lava",
+            "sources.stove",
+            "ramps.rust",
+            "stroh",
+            "rooms.bath",
+            "marmor",
+            "bis 3 m",
+        ] {
             assert!(text.contains(part), "{part} fehlt in {text}");
         }
     }

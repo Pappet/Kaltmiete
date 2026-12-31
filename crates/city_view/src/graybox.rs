@@ -33,7 +33,7 @@ use city_scene::floor_name;
 
 use crate::daylight::{LightMode, ShownLight};
 use crate::light::LightMap;
-use crate::skin;
+use crate::skin::{Piece, Skin};
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -215,8 +215,8 @@ pub type Cuboid = [[f32; 3]; 2];
 pub type PartKey = (Option<String>, i8, Look);
 
 /// Schlüssel der gezeichneten Meshes: wie [`PartKey`], dazu das Stück, in das `skin` große
-/// Flächen teilt, sonst 0.
-pub type DrawKey = (Option<String>, i8, Look, u32);
+/// Flächen teilt.
+pub type DrawKey = (Option<String>, i8, Look, Piece);
 
 /// Gruppiert die Boxen nach (Gebäude, Stockwerk, Darstellungsart), die Wände
 /// mit Fensterlöchern, dazu die Scheiben. Die Reihenfolge folgt den sortierten
@@ -251,10 +251,10 @@ fn group_faces(
     gb: &Graybox,
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
     spaces: &[Space],
+    skin: Option<&Skin>,
 ) -> BTreeMap<DrawKey, Vec<LitFace>> {
     let mut out: BTreeMap<DrawKey, Vec<LitFace>> = BTreeMap::new();
     let solid = view_boxes(gb);
-    let hulls = skin::hulls(gb);
     for (look, b) in drawn_boxes(gb, zones) {
         let faces = match look {
             // Eine Scheibe steht frei im Fenster, und durch sie sieht man hindurch.
@@ -262,9 +262,14 @@ fn group_faces(
             _ => drawn_faces(&b, spaces, &solid),
         };
         for face in faces {
-            let (look, piece) = skin::split(look, &b, &face, &hulls);
-            let key = (b.building.clone(), b.floor, look, piece);
-            out.entry(key).or_default().push(face);
+            let parts = match skin {
+                Some(skin) => skin.split(look, &b, face),
+                None => vec![(look, Piece::Whole, face)],
+            };
+            for (look, piece, face) in parts {
+                let key = (b.building.clone(), b.floor, look, piece);
+                out.entry(key).or_default().push(face);
+            }
         }
     }
     out
@@ -455,7 +460,7 @@ pub fn segment_enters_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> Option<f32>
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
 /// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
 /// Spiel; `None` ist für den Vergleich in den Tests. Mit `finish` bekommen die Flächen
-/// draußen ihr Schichtmaterial (`skin`), sonst bleiben sie einfarbig.
+/// ihr Schichtmaterial (`skin`), sonst bleiben sie einfarbig.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
@@ -469,6 +474,7 @@ pub fn spawn(
     finish: Option<&DistrictFinish>,
 ) -> ViewCut {
     let zones = zone_kinds(def, layout);
+    let skin = finish.map(|f| Skin::new(f, def, layout, gb));
     let mut parts = group(gb, &zones);
     parts.insert((None, 0, Look::Ground), ground_boxes(gb));
 
@@ -503,27 +509,37 @@ pub fn spawn(
     let shapes: BTreeMap<DrawKey, Mesh> = match light {
         None => {
             let whole = |((b, f, l), boxes): (&PartKey, &Vec<_>)| {
-                ((b.clone(), *f, *l, 0), cuboids_mesh(boxes))
+                ((b.clone(), *f, *l, Piece::Whole), cuboids_mesh(boxes))
             };
             parts.iter().map(whole).collect()
         }
         Some(light) => {
-            let faces = group_faces(gb, &zones, &city_graybox::spaces(def, layout).0);
+            let faces = group_faces(
+                gb,
+                &zones,
+                &city_graybox::spaces(def, layout).0,
+                skin.as_ref(),
+            );
             let faces = faces.iter().map(|(k, f)| (k.clone(), light.faces_mesh(f)));
             // Das Gelände liegt ganz draußen.
             let ground = ground_boxes(gb).into_iter().map(|b| (b, None));
-            let ground = ((None, 0, Look::Ground, 0), light.cuboids_mesh(ground));
+            let ground = (
+                (None, 0, Look::Ground, Piece::Whole),
+                light.cuboids_mesh(ground),
+            );
             faces.chain([ground]).collect()
         }
     };
 
-    let mut mats: BTreeMap<Look, Handle<StandardMaterial>> = BTreeMap::new();
+    let mut mats: BTreeMap<(Look, bool), Handle<StandardMaterial>> = BTreeMap::new();
     let mut triangles = 0usize;
     let mesh_count = shapes.len();
     for ((building, floor, look, piece), shape) in shapes {
-        let layered = finish.and_then(|f| skin::layered(f, def, building.as_deref(), look));
+        let layered = skin
+            .as_ref()
+            .and_then(|s| s.layered(building.as_deref(), look, piece));
         let material = mats
-            .entry(look)
+            .entry((look, layered.is_some()))
             .or_insert_with(|| {
                 let material = StandardMaterial {
                     // Schichten bringen ihre Farbe selbst mit und rechnen das Raumlicht
@@ -547,7 +563,7 @@ pub fn spawn(
             })
             .clone();
         let name = format!(
-            "graubox {} {} {:?} {}",
+            "graubox {} {} {:?} {:?}",
             building.as_deref().unwrap_or("aussen"),
             floor,
             look,

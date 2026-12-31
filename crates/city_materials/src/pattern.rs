@@ -109,6 +109,10 @@ pub fn piece(pattern: Pattern) -> [u32; 2] {
         Pattern::Battens => [TILE as u32, 20],
         Pattern::Cobbles => [10, 10],
         Pattern::Boards => [TILE as u32, 10],
+        Pattern::Tiles => [16, 16],
+        Pattern::WallTiles => [10, 10],
+        Pattern::Checker | Pattern::Parquet => [20, 20],
+        Pattern::Panels => [10, TILE as u32],
         _ => [1, 1],
     }
 }
@@ -144,6 +148,19 @@ fn levels(pattern: Pattern, seed: u32) -> Vec<(f32, f32)> {
                 Pattern::Asphalt => asphalt(g, f, c),
                 Pattern::RoofingFelt => felt(x, y, g, c),
                 Pattern::Boards => board(x, y, g, seed),
+                Pattern::Tiles => tile(x, y, 16, g, seed),
+                Pattern::WallTiles => tile(x, y, 10, g, seed),
+                Pattern::Checker => checker(x, y, g, c),
+                Pattern::Linoleum => linoleum(x, g, f, c),
+                Pattern::Parquet => parquet(x, y, g, seed),
+                Pattern::Carpet => (2.6 + g * 3.0 + c * 1.6 + (y % 2) as f32 * 0.5, 0.0),
+                Pattern::Terrazzo => terrazzo(x, y, g, seed),
+                Pattern::Woodchip => woodchip(x, y, g, c, seed),
+                Pattern::Flowers => flowers(x, y, g),
+                Pattern::Stripes => stripes(x, g),
+                Pattern::Panels => panel(x, y, g, seed),
+                Pattern::Grass => grass(x, y, f, c, seed),
+                Pattern::Leaves => leaves(x, y, g, seed),
             });
         }
     }
@@ -256,6 +273,150 @@ fn board(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
     (2.6 + tone * 1.6 + grain * 1.2 + g * 0.6, 0.0)
 }
 
+/// Fliesen mit Glanzkante oben links.
+fn tile(x: usize, y: usize, size: usize, g: f32, seed: u32) -> (f32, f32) {
+    let (ix, iy) = (x % size, y % size);
+    if ix == size - 1 || iy == size - 1 {
+        return (1.6 + g * 1.4, 1.0);
+    }
+    let tone = hash(x / size, y / size, seed + 7) - 0.5;
+    let edge = f32::from(u8::from(ix == 0 || iy == 0)) * 0.8
+        - f32::from(u8::from(ix == size - 2 || iy == size - 2)) * 0.7;
+    (3.5 + tone * 1.0 + edge + g * 0.6, 0.0)
+}
+
+/// Schachbrett aus 31-cm-Fliesen.
+fn checker(x: usize, y: usize, g: f32, c: f32) -> (f32, f32) {
+    let seam = f32::from(u8::from(x.is_multiple_of(20) || y.is_multiple_of(20)));
+    let tone = if (x / 20 + y / 20).is_multiple_of(2) {
+        4.2
+    } else {
+        1.4
+    };
+    (tone - seam * 0.8 + g * 0.8 + c * 1.2, 0.0)
+}
+
+/// Linoleum: marmoriert, in Bahnen von 2,5 m.
+fn linoleum(x: usize, g: f32, f: f32, c: f32) -> (f32, f32) {
+    let seam = if x.is_multiple_of(160) { -1.6 } else { 0.0 };
+    // Adern, wo ein Feld seine Mitte kreuzt.
+    let vein = if (f + c * 0.5).abs() < 0.025 {
+        1.1
+    } else {
+        0.0
+    };
+    (2.7 + seam + vein + g * 0.5 + c * 1.8, 0.0)
+}
+
+/// Mosaikparkett: Quadrate aus vier Stäben, abwechselnd längs und quer.
+fn parquet(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    let (i, j) = (x / 20, y / 20);
+    let (across, along) = if (i + j).is_multiple_of(2) {
+        (x % 20, y % 20)
+    } else {
+        (y % 20, x % 20)
+    };
+    if across.is_multiple_of(5) || along == 0 {
+        return (1.3 + g, 0.0);
+    }
+    let tone = hash(i * 4 + across / 5, j, seed + 7) - 0.5;
+    (3.0 + tone * 2.0 + g * 0.9, 0.0)
+}
+
+/// Terrazzo: helle und dunkle Splitter in grauem Grund.
+fn terrazzo(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    let chip = hash(x / 2, (y + x / 2 % 2) / 2, seed + 7);
+    let tone = match chip {
+        t if t > 0.84 => 1.6,
+        t if t < 0.16 => -1.6,
+        _ => 0.0,
+    };
+    (2.8 + tone + g * 0.7, 0.0)
+}
+
+/// Raufaser: einzelne Körner mit Licht oben links und Schatten darunter.
+fn woodchip(x: usize, y: usize, g: f32, c: f32, seed: u32) -> (f32, f32) {
+    let (i, j) = (x / 5, y / 5);
+    let at = |k: u32| (hash(i, j, seed + k) * 3.99) as usize;
+    let (px, py) = (at(7), at(8));
+    let bump = match (x % 5, y % 5) {
+        _ if hash(i, j, seed + 9) > 0.62 => 0.0,
+        (a, b) if a == px && b == py => 1.1,
+        (a, b) if a == px + 1 && (b == py || b == py + 1) => -0.9,
+        _ => 0.0,
+    };
+    (3.4 + bump + g * 0.4 + c * 1.2, 0.0)
+}
+
+/// Blumentapete der Siebziger, 62 cm Rapport, jede zweite Spalte halb versetzt.
+/// Die Blüten nehmen die zweite Rampe.
+fn flowers(x: usize, y: usize, g: f32) -> (f32, f32) {
+    let column = x / 20;
+    let v = (y + column % 2 * 20) % 40;
+    let (dx, dy) = ((x % 20) as f32 - 9.5, v as f32 - 19.5);
+    let (r, angle) = (dx.hypot(dy), dy.atan2(dx));
+    let petal = 6.2 + 2.2 * (angle * 5.0).cos();
+    match r {
+        r if r < 2.2 => (4.6 + g * 0.6, 0.0),
+        r if r < petal => (3.4 - (r - 4.0) * 0.25 + g * 0.6, 1.0),
+        r if r < petal + 1.3 => (1.2 + g * 0.6, 1.0),
+        _ if dx.abs() < 1.0 && dy.abs() > 9.0 => (1.6 + g * 0.6, 0.0),
+        _ => (3.6 + g * 0.7, 0.0),
+    }
+}
+
+/// Streifentapete, 25 cm Rapport.
+fn stripes(x: usize, g: f32) -> (f32, f32) {
+    match x % 16 {
+        0..=4 => (3.0 + g * 0.7, 1.0),
+        7 | 13 => (2.2 + g * 0.7, 0.0),
+        _ => (3.6 + g * 0.7, 0.0),
+    }
+}
+
+/// Senkrechte Profilbretter, 16 cm breit, mit Nut.
+fn panel(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    let groove = match x % 10 {
+        0 => return (0.5 + g, 1.0),
+        1 => 1.0,
+        9 => -0.9,
+        _ => 0.0,
+    };
+    let tone = hash(x / 10, 0, seed + 7) - 0.5;
+    let grain = hash(x, y / 14, seed + 9) - 0.5;
+    (2.7 + groove + tone * 1.4 + grain * 1.3 + g * 0.5, 0.0)
+}
+
+/// Wiese im Spätherbst: Halme, ein Teil davon schon trocken (zweite Rampe).
+fn grass(x: usize, y: usize, f: f32, c: f32, seed: u32) -> (f32, f32) {
+    let shift = (hash(x, 0, seed + 5) * 4.0) as usize;
+    let blade = hash(x, (y + shift) % TILE / 4, seed + 7);
+    let tip = if (y + shift).is_multiple_of(4) {
+        0.9
+    } else {
+        0.0
+    };
+    let dry = blade > 0.86 - c * 0.9;
+    (1.2 + blade * 2.4 + tip + f * 2.2, f32::from(u8::from(dry)))
+}
+
+/// Herbstlaub: Blätter in zwei Farben, dicht an dicht.
+fn leaves(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
+    let row = y / 5;
+    let u = (x + row % 2 * 4) % TILE;
+    let (i, ix, iy) = (u / 8, u % 8, y % 5);
+    let tone = hash(i, row, seed + 7);
+    let yellow = f32::from(u8::from(hash(i, row, seed + 8) > 0.6));
+    let slant = hash(i, row, seed + 9) > 0.5;
+    let rib = if slant { iy + 1 == ix } else { iy + ix == 6 };
+    let corner = (ix == 0 || ix == 7) && (iy == 0 || iy == 4);
+    if corner || iy == 4 {
+        return (0.4 + g, 0.0);
+    }
+    let rib = if rib { 1.0 } else { 0.0 };
+    (1.7 + tone * 2.2 + rib + g * 1.0, yellow)
+}
+
 /// Grundtextur als RG-Bytes mit allen Mipstufen hintereinander: Stufe und Fugenanteil.
 pub fn texture_rg(pattern: Pattern, seed: u32) -> Vec<u8> {
     let mut level = levels(pattern, seed);
@@ -287,7 +448,7 @@ pub fn texture_rg(pattern: Pattern, seed: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Pattern; 12] = [
+    const ALL: [Pattern; 25] = [
         Pattern::Brick,
         Pattern::PlasterRough,
         Pattern::PlasterSmooth,
@@ -300,6 +461,19 @@ mod tests {
         Pattern::Asphalt,
         Pattern::RoofingFelt,
         Pattern::Boards,
+        Pattern::Tiles,
+        Pattern::WallTiles,
+        Pattern::Checker,
+        Pattern::Linoleum,
+        Pattern::Parquet,
+        Pattern::Carpet,
+        Pattern::Terrazzo,
+        Pattern::Woodchip,
+        Pattern::Flowers,
+        Pattern::Stripes,
+        Pattern::Panels,
+        Pattern::Grass,
+        Pattern::Leaves,
     ];
 
     #[test]

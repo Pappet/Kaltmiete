@@ -23,6 +23,32 @@ Materials(
         "beige": ("3d372d", "544c3f", "6d6352", "857a66", "998d78", "aba08b"),
         "olive": ("272c22", "394033", "4c5444", "606855", "727a66", "848b77"),
         "oxblood": ("2c1917", "432724", "5a3632", "6f4640", "82564e", "94675e"),
+        // Drinnen
+        "oak": ("362519", "513724", "704e32", "8d6542", "a87e56", "c29a6c"),
+        "walnut": ("261913", "3b261d", "543627", "6c4834", "855b42", "9d7054"),
+        "panel": ("2e1d13", "492d1b", "664026", "825532", "9c6941", "b68055"),
+        "tile_white": ("5b5b55", "84847b", "ababa1", "cbcabe", "e5e3d5", "faf7e9"),
+        "tile_mint": ("3b4e47", "566c60", "748e80", "94af9e", "b2cab9", "cee1d1"),
+        "tile_brown": ("2e1e16", "482e21", "64412f", "7f553e", "996a50", "b18165"),
+        "checker": ("282827", "464643", "6d6c65", "969489", "bebbac", "ded9c9"),
+        "grout": ("302e28", "46423a", "5d584e", "746e62", "8c8575", "a29987"),
+        "lino_green": ("2d362e", "414f43", "576759", "6e8070", "879786", "a1ab9b"),
+        "lino_brown": ("37281e", "543d2d", "71553e", "8d6d52", "a78769", "bfa181"),
+        "carpet": ("3b1f13", "5c301b", "7e4426", "9c5b34", "b77447", "ce8f5e"),
+        "terrazzo": ("3b3b39", "5c5b57", "7e7b75", "9d9a93", "b9b5ab", "d4cec3"),
+        "chalk": ("605e57", "88857b", "aeaa9e", "ccc7bb", "e3dfd0", "f7f3e3"),
+        "nicotine": ("5b4f3c", "817257", "a79573", "c5b28e", "dccaa5", "f0dfbc"),
+        "flower": ("482212", "713719", "9a5224", "bf7032", "db8e46", "f0ac62"),
+        "stripe": ("303c3b", "475755", "60736e", "7b8e88", "97a8a1", "b4beb6"),
+        "oil_green": ("26352c", "364b3e", "496352", "5d7a66", "73907b", "8da793"),
+        "oil_brown": ("351f17", "502f22", "6c4230", "875741", "a16d54", "b9866a"),
+        // Wiese und Hof
+        "earth": ("1d1712", "2d241b", "3f3326", "524332", "655440", "79674f"),
+        "grass": ("1d2216", "2b321f", "3c442a", "4d5536", "5f6643", "727751"),
+        "straw": ("352e1c", "4b4229", "625637", "786a46", "8c7e57", "9f916a"),
+        "leaf": ("20130c", "351f12", "4d2e19", "643e22", "7a4f2d", "8e613a"),
+        "leaf_yellow": ("2e2212", "48361b", "634a26", "7b5f33", "917345", "a58858"),
+        "mould": ("2b2e29", "383c34", "464b41", "555a4d", "64695a", "747967"),
         "shadow": ("0b0a09", "12100e", "191613", "201c18", "27221d", "2e2822"),
         "moss": ("181c13", "242a1a", "323a23", "424a2d", "535a38", "666a45"),
         "rust": ("2a130c", "431d10", "5e2b15", "793c1c", "915027", "a5683a"),
@@ -42,6 +68,19 @@ Materials(
         "asphalt": (pattern: Asphalt, ramp: "asphalt"),
         "roofing_felt": (pattern: RoofingFelt, ramp: "felt"),
         "boards": (pattern: Boards, ramp: "wood", joint: Some("shadow")),
+        "floor_tiles": (pattern: Tiles, ramp: "tile_brown", joint: Some("grout")),
+        "wall_tiles": (pattern: WallTiles, ramp: "tile_white", joint: Some("grout")),
+        "checker": (pattern: Checker, ramp: "checker"),
+        "linoleum": (pattern: Linoleum, ramp: "lino_green"),
+        "parquet": (pattern: Parquet, ramp: "oak"),
+        "carpet": (pattern: Carpet, ramp: "carpet"),
+        "terrazzo": (pattern: Terrazzo, ramp: "terrazzo"),
+        "woodchip": (pattern: Woodchip, ramp: "chalk"),
+        "flowers": (pattern: Flowers, ramp: "nicotine", joint: Some("flower")),
+        "stripes": (pattern: Stripes, ramp: "chalk", joint: Some("stripe")),
+        "panels": (pattern: Panels, ramp: "panel", joint: Some("shadow")),
+        "grass": (pattern: Grass, ramp: "grass", joint: Some("straw")),
+        "leaves": (pattern: Leaves, ramp: "leaf", joint: Some("leaf_yellow")),
         "battens": (pattern: Battens, ramp: "wood", joint: Some("shadow")),
     },
 
@@ -54,6 +93,7 @@ Materials(
         "dirt": (noise: Patch, fineness: 0.45, shade: -1.1, roughness: Some(0.95)),
         "soot": (noise: Streak, fineness: 0.5, shade: -1.2, roughness: Some(0.95)),
         "moss": (noise: Patch, fineness: 0.7, ramp: Some("moss"), roughness: Some(1.0)),
+        "mould": (noise: Patch, fineness: 0.85, ramp: Some("mould"), roughness: Some(1.0)),
         "damp": (noise: Patch, fineness: 0.2, shade: -0.8, roughness: Some(0.35)),
     },
 
@@ -184,6 +224,206 @@ Materials(
                 "damp": (0.0, 0.2),
             },
         ),
+        // Drinnen: Wände. Unter jeder Tapete steckt alter Anstrich auf Putz.
+        "woodchip": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "paint", ramp: Some("nicotine"), thickness: 0.2, wear: (0.0, 0.5), fineness: 0.4),
+                (texture: "woodchip", thickness: 0.4, wear: (0.0, 0.45), fineness: 0.2),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "woodchip_yellow": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "paint", ramp: Some("nicotine"), thickness: 0.2, wear: (0.0, 0.5), fineness: 0.4),
+                (texture: "woodchip", ramp: Some("nicotine"), thickness: 0.4, wear: (0.0, 0.45), fineness: 0.2),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "wallpaper_flowers": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "stripes", thickness: 0.3, wear: (0.0, 0.4), fineness: 0.3),
+                (texture: "flowers", thickness: 0.4, wear: (0.0, 0.5), fineness: 0.2),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "wallpaper_stripes": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "flowers", thickness: 0.3, wear: (0.0, 0.4), fineness: 0.3),
+                (texture: "stripes", thickness: 0.4, wear: (0.0, 0.5), fineness: 0.2),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "plaster_wall": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_rough", thickness: 1.0, wear: (0.0, 0.3), fineness: 0.3),
+                (texture: "plaster_smooth", ramp: Some("chalk"), thickness: 0.6, wear: (0.01, 0.6), fineness: 0.35),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "oil_paint_green": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "paint", ramp: Some("oil_brown"), thickness: 0.2, wear: (0.0, 0.5), fineness: 0.5),
+                (texture: "paint", ramp: Some("oil_green"), thickness: 0.3, wear: (0.02, 0.6), fineness: 0.55),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "oil_paint_brown": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.35),
+                (texture: "paint", ramp: Some("oil_green"), thickness: 0.2, wear: (0.0, 0.5), fineness: 0.5),
+                (texture: "paint", ramp: Some("oil_brown"), thickness: 0.3, wear: (0.02, 0.6), fineness: 0.55),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.0, 0.2), "soot": (0.0, 0.12), "damp": (0.0, 0.25), "mould": (0.0, 0.12)},
+        ),
+        "wood_panels": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "panels", thickness: 1.0, wear: (0.0, 0.12), fineness: 0.7, breaks: Piece),
+            ],
+            overlays: {"dirt": (0.02, 0.4), "damp": (0.0, 0.2)},
+        ),
+        "wall_tiles_white": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "wall_tiles", thickness: 0.6, wear: (0.0, 0.25), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.01, 0.4), "damp": (0.0, 0.2), "mould": (0.0, 0.15)},
+        ),
+        "wall_tiles_mint": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "wall_tiles", ramp: Some("tile_mint"), thickness: 0.6, wear: (0.0, 0.25), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"cracks": (0.0, 0.5), "dirt": (0.01, 0.4), "damp": (0.0, 0.2), "mould": (0.0, 0.15)},
+        ),
+        "cellar_wall": (
+            layers: [
+                (texture: "brick"),
+                (texture: "plaster_smooth", ramp: Some("chalk"), thickness: 0.3, wear: (0.05, 0.9), fineness: 0.4),
+            ],
+            overlays: {"cracks": (0.05, 0.6), "dirt": (0.05, 0.4), "soot": (0.05, 0.4), "damp": (0.05, 0.4), "mould": (0.0, 0.2)},
+        ),
+        // Drinnen: Böden. Neuere Beläge liegen auf alten Dielen.
+        "floorboards": (
+            layers: [
+                (texture: "sand", ramp: Some("shadow")),
+                (texture: "boards", ramp: Some("oak"), thickness: 1.0, wear: (0.0, 0.06), fineness: 0.7, breaks: Piece),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "floorboards_red": (
+            layers: [
+                (texture: "boards", ramp: Some("oak")),
+                (texture: "boards", ramp: Some("oxblood"), thickness: 0.1, wear: (0.03, 0.8), fineness: 0.5),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "parquet": (
+            layers: [
+                (texture: "plaster_rough", ramp: Some("grout")),
+                (texture: "parquet", thickness: 0.7, wear: (0.0, 0.12), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "linoleum_green": (
+            layers: [
+                (texture: "boards", ramp: Some("walnut")),
+                (texture: "linoleum", thickness: 0.4, wear: (0.0, 0.4), fineness: 0.25),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "linoleum_brown": (
+            layers: [
+                (texture: "boards", ramp: Some("walnut")),
+                (texture: "linoleum", ramp: Some("lino_brown"), thickness: 0.4, wear: (0.0, 0.4), fineness: 0.25),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "carpet": (
+            layers: [
+                (texture: "boards", ramp: Some("walnut")),
+                (texture: "linoleum", thickness: 0.4, wear: (0.0, 0.2), fineness: 0.25),
+                (texture: "carpet", thickness: 0.5, wear: (0.0, 0.4), fineness: 0.3),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        "floor_tiles_brown": (
+            layers: [
+                (texture: "plaster_rough", ramp: Some("grout")),
+                (texture: "floor_tiles", thickness: 0.6, wear: (0.0, 0.18), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"cracks": (0.02, 0.5), "dirt": (0.02, 0.45), "damp": (0.0, 0.2), "mould": (0.0, 0.04)},
+        ),
+        "floor_tiles_white": (
+            layers: [
+                (texture: "plaster_rough", ramp: Some("grout")),
+                (texture: "wall_tiles", thickness: 0.6, wear: (0.0, 0.18), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"cracks": (0.02, 0.5), "dirt": (0.02, 0.45), "damp": (0.0, 0.2), "mould": (0.0, 0.04)},
+        ),
+        "floor_checker": (
+            layers: [
+                (texture: "plaster_rough", ramp: Some("grout")),
+                (texture: "checker", thickness: 0.6, wear: (0.0, 0.18), fineness: 0.6, breaks: Piece),
+            ],
+            overlays: {"cracks": (0.02, 0.5), "dirt": (0.02, 0.45), "damp": (0.0, 0.2), "mould": (0.0, 0.04)},
+        ),
+        "terrazzo": (
+            layers: [
+                (texture: "terrazzo"),
+            ],
+            overlays: {"cracks": (0.02, 0.5), "dirt": (0.02, 0.45), "damp": (0.0, 0.2), "mould": (0.0, 0.04)},
+        ),
+        "screed": (
+            layers: [
+                (texture: "plaster_rough", ramp: Some("grout")),
+            ],
+            overlays: {"cracks": (0.1, 0.8), "dirt": (0.05, 0.45), "damp": (0.05, 0.4), "mould": (0.0, 0.05)},
+        ),
+        "ceiling_white": (
+            layers: [
+                (texture: "plaster_rough"),
+                (texture: "plaster_smooth", ramp: Some("chalk"), thickness: 0.4, wear: (0.0, 0.4), fineness: 0.3),
+            ],
+            overlays: {"cracks": (0.03, 0.7), "soot": (0.0, 0.1), "damp": (0.0, 0.3), "mould": (0.0, 0.15)},
+        ),
+        "stair_treads": (
+            layers: [
+                (texture: "boards", ramp: Some("walnut")),
+                (texture: "boards", ramp: Some("oil_brown"), thickness: 0.1, wear: (0.1, 0.9), fineness: 0.5),
+            ],
+            overlays: {"dirt": (0.02, 0.45), "damp": (0.0, 0.15)},
+        ),
+        // Hof und Gelände. Laub liegt in Haufen: Die oberste Schicht fehlt fast überall.
+        "meadow": (
+            layers: [
+                (texture: "sand", ramp: Some("earth")),
+                (texture: "grass", thickness: 0.3, wear: (0.02, 0.4), fineness: 0.45),
+                (texture: "leaves", thickness: 0.2, wear: (0.94, 0.94), fineness: 0.45),
+            ],
+            overlays: {"dirt": (0.05, 0.2), "damp": (0.03, 0.2)},
+        ),
+        "courtyard": (
+            layers: [
+                (texture: "sand", ramp: Some("earth")),
+                (texture: "cobbles", thickness: 0.5, wear: (0.05, 0.75), fineness: 0.3, breaks: Piece),
+                (texture: "grass", thickness: 0.2, wear: (0.8, 0.8), fineness: 0.4),
+                (texture: "leaves", thickness: 0.2, wear: (0.9, 0.9), fineness: 0.45),
+            ],
+            overlays: {"dirt": (0.05, 0.3), "moss": (0.02, 0.12), "damp": (0.05, 0.3)},
+        ),
     },
 
     // Oberflächen der Modelle, nach dem Namen des Materials im GLB. Ihre Grundfarbe bleibt.
@@ -208,6 +448,18 @@ Materials(
         "gutter": (shape: Around, reach: 0.7, wear: 0.1, effects: {"dirt": 0.5, "damp": 0.45}),
         "doorstep": (shape: Around, reach: 0.9, wear: 0.06, effects: {"dirt": 0.45}),
         "wall_corner": (shape: Around, reach: 0.45, wear: 0.24),
+        // Drinnen. Möbel wirken, sobald ihr Objekttyp hier steht, die Ecken unter der Decke
+        // als `corner_` mit der Raumart. Alles wirkt nur im eigenen Raum.
+        "window_inside": (shape: Below, reach: 0.9, wear: 0.05, effects: {"damp": 0.3, "mould": 0.1}),
+        "doorway": (shape: Around, reach: 0.9, wear: 0.05, effects: {"dirt": 0.3}),
+        "radiator": (shape: Above, reach: 1.3, effects: {"soot": 0.5}),
+        "bakery_oven": (shape: Above, reach: 1.0, effects: {"soot": 0.6}),
+        "shower": (shape: Around, reach: 0.6, effects: {"damp": 0.5, "mould": 0.18}),
+        "toilet": (shape: Around, reach: 0.4, effects: {"dirt": 0.4}),
+        "faucet": (shape: Around, reach: 0.4, effects: {"damp": 0.4}),
+        "fridge": (shape: Around, reach: 0.35, effects: {"dirt": 0.35}),
+        "corner_bath": (shape: Around, reach: 0.7, wear: 0.06, effects: {"mould": 0.26}),
+        "corner_cellar": (shape: Around, reach: 1.2, wear: 0.1, effects: {"mould": 0.4, "damp": 0.4}),
     },
 
     // Das Viertel im Spiel: Baufläche und Zustand. Die Fassaden gelten reihum je Haus.
@@ -221,5 +473,111 @@ Materials(
             ("facade_oxblood", 0.6),
             ("facade_olive", 0.72),
         ],
+        courtyard: ("courtyard", 0.5),
+        ground: ("meadow", 0.6),
+        stairs: ("stair_treads", 0.6),
+        // Je Raumart mehrere Möglichkeiten; jede Wohnung bekommt aus jeder Liste eine.
+        // `dado` ist ein Sockel: Baufläche, Zustand, Höhe in Metern.
+        rooms: {
+            "": (
+                floors: [("linoleum_green", 0.65)],
+                walls: [(wall: ("plaster_wall", 0.7))],
+                ceilings: [("ceiling_white", 0.7)],
+            ),
+            "living": (
+                floors: [
+                    ("floorboards", 0.7),
+                    ("carpet", 0.7),
+                    ("parquet", 0.7),
+                    ("linoleum_brown", 0.65),
+                ],
+                walls: [
+                    (wall: ("woodchip", 0.75)),
+                    (wall: ("wallpaper_flowers", 0.7)),
+                    (wall: ("woodchip_yellow", 0.7), dado: Some(("wood_panels", 0.75, 1.2))),
+                    (wall: ("wallpaper_stripes", 0.7)),
+                    (wall: ("plaster_wall", 0.75)),
+                ],
+                ceilings: [("ceiling_white", 0.75)],
+            ),
+            "bedroom": (
+                floors: [("carpet", 0.75), ("floorboards_red", 0.65), ("linoleum_green", 0.7)],
+                walls: [
+                    (wall: ("wallpaper_stripes", 0.75)),
+                    (wall: ("woodchip", 0.75)),
+                    (wall: ("wallpaper_flowers", 0.75)),
+                    (wall: ("woodchip_yellow", 0.7)),
+                ],
+                ceilings: [("ceiling_white", 0.75)],
+            ),
+            "bath": (
+                floors: [
+                    ("floor_checker", 0.7),
+                    ("floor_tiles_white", 0.65),
+                    ("floor_tiles_brown", 0.7),
+                ],
+                walls: [
+                    (wall: ("plaster_wall", 0.65), dado: Some(("wall_tiles_white", 0.7, 1.6))),
+                    (wall: ("plaster_wall", 0.65), dado: Some(("wall_tiles_mint", 0.7, 1.6))),
+                    (wall: ("plaster_wall", 0.6), dado: Some(("oil_paint_green", 0.6, 1.5))),
+                ],
+                ceilings: [("ceiling_white", 0.65)],
+            ),
+            "stairwell": (
+                floors: [("terrazzo", 0.6)],
+                walls: [
+                    (wall: ("plaster_wall", 0.6), dado: Some(("oil_paint_green", 0.6, 1.4))),
+                    (wall: ("plaster_wall", 0.6), dado: Some(("oil_paint_brown", 0.6, 1.4))),
+                ],
+                ceilings: [("ceiling_white", 0.6)],
+            ),
+            "cellar": (
+                floors: [("screed", 0.4)],
+                walls: [(wall: ("cellar_wall", 0.4))],
+                ceilings: [("cellar_wall", 0.4)],
+            ),
+            "storage": (
+                floors: [("screed", 0.6)],
+                walls: [(wall: ("cellar_wall", 0.6))],
+                ceilings: [("ceiling_white", 0.6)],
+            ),
+            "washroom": (
+                floors: [("floor_tiles_brown", 0.6)],
+                walls: [(wall: ("plaster_wall", 0.6), dado: Some(("wall_tiles_white", 0.6, 2.0)))],
+                ceilings: [("ceiling_white", 0.6)],
+            ),
+            "bakery": (
+                floors: [("floor_checker", 0.8)],
+                walls: [(wall: ("woodchip_yellow", 0.8), dado: Some(("wall_tiles_white", 0.85, 1.4)))],
+                ceilings: [("ceiling_white", 0.8)],
+            ),
+            "bakehouse": (
+                floors: [("floor_tiles_brown", 0.7)],
+                walls: [(wall: ("plaster_wall", 0.7), dado: Some(("wall_tiles_white", 0.75, 2.0)))],
+                ceilings: [("ceiling_white", 0.65)],
+            ),
+            "kiosk": (
+                floors: [("linoleum_brown", 0.65)],
+                walls: [(wall: ("woodchip_yellow", 0.65), dado: Some(("wood_panels", 0.7, 1.2)))],
+                ceilings: [("ceiling_white", 0.6)],
+            ),
+            "estate_agency": (
+                floors: [("carpet", 0.9)],
+                walls: [(wall: ("woodchip", 0.95))],
+                ceilings: [("ceiling_white", 0.95)],
+            ),
+            "hall": (
+                floors: [("parquet", 0.6)],
+                walls: [(wall: ("woodchip_yellow", 0.65), dado: Some(("wood_panels", 0.65, 1.2)))],
+                ceilings: [("ceiling_white", 0.65)],
+            ),
+            "shelter": (
+                floors: [("linoleum_green", 0.5)],
+                walls: [(wall: ("plaster_wall", 0.5), dado: Some(("oil_paint_green", 0.5, 1.4)))],
+                ceilings: [("ceiling_white", 0.5)],
+            ),
+        },
+        // Faktor auf den Zustand einzelner Wohnungen. Wohnung A2 ist die Bruchbude.
+        units: {"a_flat_2": 0.4},
     ),
 )

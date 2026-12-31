@@ -101,6 +101,11 @@ pub enum Kind {
     Prop(String),
 }
 
+/// Abgeschlossener Bereich, in dem Quellen wirken. Welche Zahl wofür steht, legt fest, wer
+/// die Meshes erzeugt; ohne Angabe liegt alles in Zone 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Zone(pub u32);
+
 /// Schichtmaterial an einem Mesh.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Layered {
@@ -111,6 +116,8 @@ pub struct Layered {
     pub seed: u16,
     /// Diese Quelle wirkt nicht auf das Mesh: Die Tonne steht nicht in ihrem eigenen Dreck.
     pub ignores: Option<Entity>,
+    /// Nur Quellen derselben Zone wirken: Der Herd verdreckt nicht die Wand der Nachbarn.
+    pub zone: Zone,
 }
 
 impl Layered {
@@ -120,6 +127,7 @@ impl Layered {
             condition,
             seed,
             ignores: None,
+            zone: Zone::default(),
         }
     }
 }
@@ -137,6 +145,7 @@ pub struct Source {
     pub kind: String,
     pub min: Vec3,
     pub max: Vec3,
+    pub zone: Zone,
 }
 
 /// Definitionen und die daraus gebauten Texturen.
@@ -383,6 +392,7 @@ fn dress_models(
             condition: model.condition,
             seed: model.seed,
             ignores: Some(owner),
+            zone: Zone::default(),
         });
     }
 }
@@ -433,7 +443,7 @@ fn update_materials(
             if params.is_none() {
                 warn_once!("Quelle „{}“ steht nicht in `sources`", source.kind);
             }
-            Some((entity, bounds, params?))
+            Some(((entity, source.zone), bounds, params?))
         })
         .collect();
     for (entity, part, place, aabb, plain, own) in &parts {
@@ -443,7 +453,7 @@ fn update_materials(
         let bounds = aabb.map(|b| world_box(place, b.min().into(), b.max().into()));
         let mut near: Vec<_> = known
             .iter()
-            .filter(|(source, ..)| part.ignores != Some(*source))
+            .filter(|((source, zone), ..)| part.ignores != Some(*source) && part.zone == *zone)
             .map(|(_, at, params)| (bounds.map_or(0.0, |b| gap(b, *at)), params))
             .filter(|(gap, params)| *gap < params.lo.w)
             .collect();
