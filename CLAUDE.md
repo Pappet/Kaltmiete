@@ -13,6 +13,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
 - Spielstand: `cargo run --release -p city_headless -- --days 2 --save stand.kalt`, weiter mit
   `--load stand.kalt --days 5` (alle Szenarien: `cargo test --release -p city_headless --test speicherstand`)
+- Nachspielen (Notiz 0071): `cargo run --release -p city_headless -- --replay DATEI.jsonl`, ein Fehlerpaket
+  packt `--replay DATEI.jsonl --package ORDNER`
 - Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
   `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
 - Prozedurale Basic-Assets bauen: `./scripts/build-assets.sh` (mit Vorschauen: `./scripts/build-assets.sh --render assets/sources/previews`)

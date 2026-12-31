@@ -130,6 +130,7 @@ fn aufnahme_spielt_gleich_nach() {
         load_agents: 0,
         nav: NavMode::Off.name().into(),
         start_tick: shift.scenario.start_time().unwrap().unwrap().ticks(),
+        save: None,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
     for (tick, entry) in &shift.lines {

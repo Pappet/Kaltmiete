@@ -59,7 +59,13 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Rotierende Autosaves in einem Ordner: `autosave_1` ist der neueste.
+/// Der Spielstand, an dem das Protokoll in `protocol` beginnt: gleicher Name daneben.
+pub fn save_beside(protocol: &Path) -> PathBuf {
+    protocol.with_extension("kalt")
+}
+
+/// Rotierende Autosaves in einem Ordner: `autosave_1` ist der neueste. Neben jedem kann
+/// das Protokoll liegen, das an ihm beginnt; es rückt und verschwindet mit ihm.
 #[derive(Clone, Debug)]
 pub struct Autosaves {
     dir: PathBuf,
@@ -72,6 +78,19 @@ impl Autosaves {
 
     fn slot(&self, number: usize) -> PathBuf {
         self.dir.join(format!("autosave_{number}.kalt"))
+    }
+
+    /// Protokoll ab dem Stand auf diesem Platz (1 ist der neueste), ob vorhanden oder nicht.
+    pub fn protocol(&self, number: usize) -> PathBuf {
+        self.slot(number).with_extension("jsonl")
+    }
+
+    /// Setzt den Stand `from` auf den Platz `number`. Dessen altes Protokoll geht vorher.
+    /// Lässt es sich nicht löschen, scheitert daran kein Spielstand: Ein falsches Paar
+    /// erkennt das Replay an der Prüfsumme.
+    fn place(&self, from: &Path, number: usize) -> io::Result<()> {
+        let _ = fs::remove_file(self.protocol(number));
+        fs::rename(from, self.slot(number))
     }
 
     /// Schreibt den neuesten Stand und rückt die anderen einen Platz weiter; der
@@ -97,9 +116,11 @@ impl Autosaves {
             .take_while(|&n| self.slot(n).exists())
             .count();
         for number in (1..=used).rev() {
-            fs::rename(self.slot(number), self.slot(number + 1))?;
+            self.place(&self.slot(number), number + 1)?;
+            // Nicht jeder Stand hat ein Protokoll.
+            let _ = fs::rename(self.protocol(number), self.protocol(number + 1));
         }
-        fs::rename(temporary, self.slot(1))
+        self.place(temporary, 1)
     }
 
     /// Vorhandene Stände, der neueste zuerst.
@@ -156,6 +177,38 @@ mod tests {
         write_atomic(&path, text("neu")).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "neu");
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1, "kein Rest");
+    }
+
+    /// Ein Protokoll rückt mit seinem Stand und verschwindet mit ihm. Fehlt eines, erbt
+    /// der Stand kein fremdes.
+    #[test]
+    fn protocols_follow_their_save() {
+        let dir = TempDir::new("protocols");
+        let saves = Autosaves::new(&dir.0);
+        let protocols = || {
+            let read = |n| fs::read_to_string(saves.protocol(n)).ok();
+            [1, 2, 3].map(read).map(|text| text.unwrap_or_default())
+        };
+        for (day, expected) in [
+            ("1", ["1", "", ""]),
+            ("2", ["2", "1", ""]),
+            // Der dritte Tag schreibt keines.
+            ("3", ["", "2", "1"]),
+            ("4", ["4", "", "2"]),
+            ("5", ["5", "4", ""]),
+        ] {
+            saves.write(text(day)).unwrap();
+            if day != "3" {
+                fs::write(saves.protocol(1), day).unwrap();
+            }
+            assert_eq!(protocols(), expected, "Tag {day}");
+        }
+        // Verwaiste Protokolle nach einem Absturz: kein neuer Stand bekommt sie.
+        fs::remove_file(saves.slot(1)).unwrap();
+        saves.write(text("6")).unwrap();
+        assert_eq!(protocols(), ["", "4", ""]);
+        assert_eq!(contents(&saves), ["6", "4", "3"]);
+        assert_eq!(save_beside(&saves.protocol(2)), saves.slot(2));
     }
 
     #[test]
