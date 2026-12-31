@@ -81,6 +81,8 @@ denselben Weg.
   vorgeschlagen, sonst stellte „Weiterschlafen“ den Wecker um. Der Autopilot steuert weiter. Türen
   und Lampen stehen gleich richtig, nicht erst nach dem Schwung. Alte Post und der alte Rückblick
   gelten nicht als neu. Ein Kunde an der Kasse beginnt von vorn (Notiz 0061).
+- **Fehlt der Blick,** etwa in einem Stand aus `city_headless`, gilt die letzte Pose, sonst der Raum,
+  in dem die Simulation den Spieler führt.
 - **Vergessenes fällt auf:** Ein Test liest den Quelltext und verlangt, dass jede Ressource und
   jedes `Local` von `city_view` eingeordnet ist: beginnt neu, oder bleibt, mit Grund.
 - **Abgelehnt** wird mit einem Satz im Menü: keine, eine beschädigte oder abgeschnittene
@@ -100,7 +102,20 @@ entsteht, und `reload::enter`, wo ein Spiel beginnt. Der Takt sendet weiter nur 
 
 ## Messung
 
-MESSUNG
+Mini-Viertel, Tag 4 um 10:00, Profil `ci`, Cloud-Container mit vier Kernen, ohne zu zeichnen (Test
+`messung_spielstand`, 200 Stände, sonst je 10 Läufe):
+
+| Schritt | Median | längster |
+| --- | ---: | ---: |
+| Speichern, Anteil im Bild | 0,58 ms | 1,2 ms |
+| Packen und Schreiben, nebenher | 0,93 ms | 1,9 ms |
+| Laden mit dem ersten Bild danach | 49 ms | 88 ms |
+| Neues Spiel, Welt bauen | 45 ms | 45 ms |
+| Liste mit vier Ständen lesen | 1,4 ms | 1,7 ms |
+
+Ein Stand hat 19 KB. Bei 60 Bildern je Sekunde hat ein Bild 16,7 ms, das Speichern nimmt davon höchstens
+ein Vierzehntel. Der Datenträger des Containers ist schnell; ein langsamer verlängert nur den Teil
+nebenher. Auf echter Hardware im Fenster ist das nicht gemessen; dort stehen beide Zeiten im Log.
 
 ## Alternativen
 
