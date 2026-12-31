@@ -3274,7 +3274,7 @@ fn probe_hunger_trap_105() {
             hh_target.insert(hh.id, matches!(hh.unit.as_str(), "b_flat_3" | "b_flat_6"));
             let places = sim.world().resource::<PlaceIndex>();
             if let Some(&k) = places
-                .places_of_kind(hh.home, &["kiosk".to_owned()])
+                .places_of_kind(hh.home.unwrap(), &["kiosk".to_owned()])
                 .first()
             {
                 kiosk_of.insert(hh.id, k);

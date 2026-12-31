@@ -63,7 +63,7 @@ fn move_into_player_flat(sim: &mut SimWorld, reg: &Registry, id: u32) -> Househo
             id: tenant,
             district: "mini".into(),
             unit: "a_flat_2".into(),
-            home,
+            home: Some(home),
             members: vec![agent],
         },
     );

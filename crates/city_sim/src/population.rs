@@ -74,8 +74,9 @@ pub struct Household {
     pub district: String,
     /// Stabile ID der Wohnung (`UnitDef::id`).
     pub unit: String,
-    /// Wohnort der Mitglieder (erster Raum der Wohnung).
-    pub home: PlaceId,
+    /// Wohnort der Mitglieder (erster Raum der Wohnung). `None` nach der Räumung des
+    /// Spielers, bis er wieder mietet; `unit` nennt dann seine letzte Wohnung (Notiz 0070).
+    pub home: Option<PlaceId>,
     /// Mitglieder in der Reihenfolge der Belegung.
     pub members: Vec<AgentId>,
 }
@@ -91,7 +92,8 @@ impl Households {
             h.write_u64(u64::from(hh.id.raw()));
             h.write_str(&hh.district);
             h.write_str(&hh.unit);
-            h.write_u64(u64::from(hh.home.raw()));
+            // Mit Wohnung derselbe Wert wie immer; die Nummer keines Orts ist so groß.
+            h.write_u64(hh.home.map_or(u64::MAX, |home| u64::from(home.raw())));
             h.write_u64(hh.members.len() as u64);
             for m in &hh.members {
                 h.write_u64(u64::from(m.raw()));
@@ -376,7 +378,7 @@ fn plan_household(
             id: hh_id,
             district: district_id.to_owned(),
             unit: unit.id.clone(),
-            home,
+            home: Some(home),
             members: residents.iter().map(|r| r.id).collect(),
         },
         residents,
