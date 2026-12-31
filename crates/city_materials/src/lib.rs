@@ -8,6 +8,8 @@
 //! Der Shader rechnet die Masken je Texel. Steht eine Quelle woanders oder ändert sich der
 //! Zustand, ändern sich nur Zahlen im Material, keine Texturen und keine Meshes.
 
+mod atlas;
+mod bake;
 pub mod pattern;
 
 use std::cmp::Ordering;
@@ -16,24 +18,34 @@ use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     camera::primitives::Aabb,
     gltf::GltfMaterialName,
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     render::render_resource::{
-        AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
+        AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
         TextureViewDimension,
     },
-    shader::ShaderRef,
+    shader::{ShaderRef, load_shader_library},
 };
 use city_content::materials::{
-    Aging, Breaks, MAX_LAYERS, MAX_OVERLAYS, MaterialsDef, Noise, RAMP_STEPS, SourceShape, aged,
-    parse_color,
+    Aging, Breaks, MAX_COLORED_OVERLAYS, MAX_LAYERS, MAX_OVERLAYS, MaterialsDef, Noise, RAMP_STEPS,
+    SourceShape, aged, parse_color,
 };
 use std::collections::BTreeMap;
+
+use crate::{
+    atlas::{Pages, Rect},
+    bake::Order,
+};
 
 /// So viele Quellen wirken höchstens auf ein Mesh.
 pub const MAX_SOURCES: usize = 24;
 const SHADER_PATH: &str = "embedded://city_materials/layered.wesl";
 const NONE: i32 = -1;
+/// Farben, die eine Fläche höchstens zeigt: Schichten, ihre Fugen, dann Auflagen.
+const SLOTS: usize = FIRST_OVERLAY + MAX_COLORED_OVERLAYS;
+const FIRST_OVERLAY: usize = 2 * MAX_LAYERS;
 
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
 struct LayerParams {
@@ -57,7 +69,7 @@ struct SourceParams {
     wear: Vec4,
 }
 
-/// Aufbau wie `Params` in `layered.wesl`.
+/// Aufbau wie `Params` in `layers.wesl`.
 #[derive(ShaderType, Clone, Debug, Default, PartialEq)]
 struct Params {
     texture_from_world: Mat4,
@@ -66,10 +78,32 @@ struct Params {
     layers: [LayerParams; MAX_LAYERS],
     overlays: [OverlayParams; MAX_OVERLAYS],
     sources: [SourceParams; MAX_SOURCES],
+    slots: [Vec4; SLOTS],
+}
+
+impl Params {
+    /// Gibt jeder Farbe ihren Platz in `slots`: Schichten, Fugen, Auflagen mit eigener Rampe.
+    /// Mehr als vier davon verbietet `MaterialsDef::load`.
+    fn number_colors(&mut self) {
+        let wet = self.overlays.iter().map(|o| o.amount.z);
+        let wet = wet.filter(|r| *r >= 0.0).fold(1.0, f32::min);
+        let slot = |ramp: i32, dry: f32| Vec4::new(ramp as f32, dry, wet, 0.0);
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            layer.piece.w = (MAX_LAYERS + i) as i32;
+            self.slots[i] = slot(layer.look.y, -1.0);
+            self.slots[MAX_LAYERS + i] = slot(layer.look.z.max(0), -1.0);
+        }
+        let colored = self.overlays.iter_mut().filter(|o| o.look.x != NONE);
+        for (i, overlay) in colored.enumerate().take(MAX_COLORED_OVERLAYS) {
+            overlay.look.z = (FIRST_OVERLAY + i) as i32;
+            self.slots[FIRST_OVERLAY + i] = slot(overlay.look.x, overlay.amount.z);
+        }
+    }
 }
 
 /// Erweiterung von [`StandardMaterial`] um Schichten und Auflagen.
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(LayeredKey)]
 pub struct LayeredExt {
     #[uniform(100)]
     params: Params,
@@ -79,11 +113,41 @@ pub struct LayeredExt {
     noise: Handle<Image>,
     #[texture(103)]
     palette: Handle<Image>,
+    #[texture(105, dimension = "2d_array", sample_type = "u_int")]
+    atlas: Handle<Image>,
+    /// Die Texel stehen fertig im Atlas.
+    baked: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayeredKey {
+    baked: bool,
+}
+
+impl From<&LayeredExt> for LayeredKey {
+    fn from(ext: &LayeredExt) -> Self {
+        Self { baked: ext.baked }
+    }
 }
 
 impl MaterialExtension for LayeredExt {
     fn fragment_shader() -> ShaderRef {
         SHADER_PATH.into()
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.baked
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("BAKED".into());
+        }
+        Ok(())
     }
 }
 
@@ -106,7 +170,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Zone(pub u32);
 
-/// Schichtmaterial an einem Mesh.
+/// Schichtmaterial an einem Mesh. Zustand und Zone dürfen sich ändern, die Art einer Baufläche
+/// und ihr Ort nicht: Sie steht dann schon im Atlas.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Layered {
     pub kind: Kind,
@@ -155,6 +220,18 @@ pub struct Materials {
     base: Handle<Image>,
     noise: Handle<Image>,
     palette: Handle<Image>,
+    atlas: Handle<Image>,
+    pages: Pages,
+    orders: Vec<Order>,
+    /// Geteilte Materialien fertiger Flächen, je Baufläche und bisherigem Material.
+    shared: BTreeMap<(String, Option<AssetId<StandardMaterial>>), Handle<LayeredMaterial>>,
+}
+
+/// Fläche im Atlas. Ändern sich Zustand oder Quellen, rechnet die Grafikkarte nur sie neu.
+#[derive(Component)]
+struct Baked {
+    rects: Vec<Rect>,
+    params: Option<Box<Params>>,
 }
 
 /// Registriert Shader, Texturen und Systeme.
@@ -162,13 +239,15 @@ pub struct LayeredMaterialPlugin(pub MaterialsDef);
 
 impl Plugin for LayeredMaterialPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "layers.wesl");
         embedded_asset!(app, "layered.wesl");
+        bake::build(app);
         app.add_plugins(MaterialPlugin::<LayeredMaterial>::default());
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let materials = Materials::build(self.0.clone(), &mut images);
         app.insert_resource(materials).add_systems(
             PostUpdate,
-            (dress_models, update_materials)
+            (dress_models, lay_out, update_materials)
                 .chain()
                 .after(TransformSystems::Propagate)
                 .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
@@ -189,6 +268,30 @@ fn flat(width: usize, height: usize, data: Vec<u8>, format: TextureFormat) -> Im
     };
     let usage = RenderAssetUsages::RENDER_WORLD;
     Image::new(size, TextureDimension::D2, data, format, usage)
+}
+
+/// Leerer Atlas; füllen wird ihn die Grafikkarte.
+fn atlas_image(pages: Pages, width: i32) -> Image {
+    let size = Extent3d {
+        width: width as u32,
+        height: pages.height as u32,
+        depth_or_array_layers: pages.count as u32,
+    };
+    let mut image = Image::new_uninit(
+        size,
+        TextureDimension::D2,
+        TextureFormat::R8Uint,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = None;
+    image.texture_descriptor.mip_level_count = atlas::MIPS;
+    image.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image
 }
 
 impl Materials {
@@ -240,7 +343,40 @@ impl Materials {
             base: images.add(base),
             noise: images.add(noise),
             palette: images.add(palette),
+            atlas: images.add(atlas_image(
+                Pages {
+                    height: 32,
+                    count: 1,
+                },
+                32,
+            )),
+            pages: Pages::default(),
+            orders: Vec::new(),
+            shared: BTreeMap::new(),
             def,
+        }
+    }
+
+    fn material(
+        &self,
+        base: Option<StandardMaterial>,
+        params: Params,
+        baked: bool,
+    ) -> LayeredMaterial {
+        LayeredMaterial {
+            base: base.unwrap_or_else(|| StandardMaterial {
+                perceptual_roughness: 0.92,
+                reflectance: 0.2,
+                ..default()
+            }),
+            extension: LayeredExt {
+                params,
+                base: self.base.clone(),
+                noise: self.noise.clone(),
+                palette: self.palette.clone(),
+                atlas: self.atlas.clone(),
+                baked,
+            },
         }
     }
 
@@ -353,6 +489,7 @@ impl Materials {
         };
         params.layers[..stack.len()].copy_from_slice(&stack);
         params.overlays[..overlays.len()].copy_from_slice(&overlays);
+        params.number_colors();
         params.sources[..sources.len()].copy_from_slice(sources);
         params
     }
@@ -397,6 +534,57 @@ fn dress_models(
     }
 }
 
+/// Teilt allen Bauflächen, die beim ersten Mal da sind, ihren Platz im Atlas zu. Was später
+/// kommt, schräg liegt oder zu groß ist, rechnet der Shader weiter in jedem Bild.
+fn lay_out(
+    mut commands: Commands,
+    mut materials: ResMut<Materials>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    parts: Query<(Entity, &Layered, &Mesh3d, &GlobalTransform)>,
+) {
+    if materials.pages != Pages::default() {
+        return;
+    }
+    let flat = parts.iter().filter_map(|(entity, layered, mesh, place)| {
+        let faces = match layered.kind {
+            Kind::Surface(_) => atlas::faces(meshes.get(&mesh.0)?, place)?,
+            _ => return None,
+        };
+        Some((entity, mesh.0.clone(), *place, faces))
+    });
+    let flat: Vec<_> = flat.collect();
+    let all: Vec<_> = flat.iter().flat_map(|(.., faces)| faces).collect();
+    if all.is_empty() {
+        return;
+    }
+    let (pages, rects) = atlas::pack(&all);
+    let mut rects = rects.into_iter();
+    let surfaces = flat.len();
+    for (entity, handle, place, faces) in flat {
+        let rects: Vec<Rect> = rects.by_ref().take(faces.len()).collect();
+        let parts: Vec<_> = faces.into_iter().zip(rects.iter().copied()).collect();
+        // Ohne Meldung: Neu ist das Mesh ohnehin, und nach dem ersten Bild hat Bevy seine
+        // Daten nicht mehr.
+        if let Some(mesh) = meshes.get_mut_untracked(&handle) {
+            let corners = atlas::corners(mesh, &place, &parts);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, corners);
+        }
+        let params = None;
+        commands.entity(entity).insert(Baked { rects, params });
+    }
+    if let Some(mut image) = images.get_mut(&materials.atlas) {
+        *image = atlas_image(pages, atlas::WIDTH);
+    }
+    materials.pages = pages;
+    let bytes = |mip: u32| i64::from(atlas::WIDTH >> mip) * i64::from(pages.height >> mip);
+    let bytes = (0..atlas::MIPS).map(bytes).sum::<i64>() * i64::from(pages.count);
+    info!(
+        "Schichtmaterial: {surfaces} Meshes vorab gerechnet, {} MB Grafikspeicher",
+        bytes / 1_000_000
+    );
+}
+
 type Part = (
     Entity,
     &'static Layered,
@@ -404,16 +592,17 @@ type Part = (
     Option<&'static Aabb>,
     Option<&'static MeshMaterial3d<StandardMaterial>>,
     Option<&'static MeshMaterial3d<LayeredMaterial>>,
+    Option<&'static mut Baked>,
 );
 
 /// Rechnet die Materialien neu, wenn sich ein Teil, sein Ort oder eine Quelle geändert hat.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_materials(
     mut commands: Commands,
-    materials: Res<Materials>,
+    mut materials: ResMut<Materials>,
     standard: Res<Assets<StandardMaterial>>,
     mut layered: ResMut<Assets<LayeredMaterial>>,
-    parts: Query<Part>,
+    mut parts: Query<Part>,
     sources: Query<(Entity, &Source, &GlobalTransform)>,
     changed_parts: Query<
         Entity,
@@ -446,7 +635,7 @@ fn update_materials(
             Some(((entity, source.zone), bounds, params?))
         })
         .collect();
-    for (entity, part, place, aabb, plain, own) in &parts {
+    for (entity, part, place, aabb, plain, own, baked) in &mut parts {
         if !all && !changed_parts.contains(entity) {
             continue;
         }
@@ -470,6 +659,41 @@ fn update_materials(
         }
         let near: Vec<_> = near.into_iter().map(|(_, params)| *params).collect();
         let params = materials.params(part, place, &near);
+        if let (Some(mut baked), Kind::Surface(surface)) = (baked, &part.kind) {
+            if baked.params.as_deref() == Some(&params) {
+                continue;
+            }
+            // Zustand und Quellen stecken in den Texeln, das Material kennt nur die Farben.
+            let plain_id = plain.map(|m| m.0.id());
+            let known = own.map(|m| m.0.clone());
+            if known.is_none() {
+                let key = (surface.clone(), plain_id);
+                let material = match materials.shared.get(&key) {
+                    Some(material) => material.clone(),
+                    None => {
+                        let base = plain.and_then(|m| standard.get(&m.0)).cloned();
+                        let all = Params {
+                            sources: default(),
+                            counts: IVec4::ZERO,
+                            ..params.clone()
+                        };
+                        let material = layered.add(materials.material(base, all, true));
+                        materials.shared.insert(key, material.clone());
+                        material
+                    }
+                };
+                commands
+                    .entity(entity)
+                    .remove::<MeshMaterial3d<StandardMaterial>>()
+                    .insert(MeshMaterial3d(material));
+            }
+            materials.orders.push(Order {
+                params: params.clone(),
+                rects: baked.rects.clone(),
+            });
+            baked.params = Some(Box::new(params));
+            continue;
+        }
         if let Some(own) = own {
             if layered
                 .get(&own.0)
@@ -481,19 +705,7 @@ fn update_materials(
             continue;
         }
         let base = plain.and_then(|m| standard.get(&m.0)).cloned();
-        let material = layered.add(LayeredMaterial {
-            base: base.unwrap_or_else(|| StandardMaterial {
-                perceptual_roughness: 0.92,
-                reflectance: 0.2,
-                ..default()
-            }),
-            extension: LayeredExt {
-                params,
-                base: materials.base.clone(),
-                noise: materials.noise.clone(),
-                palette: materials.palette.clone(),
-            },
-        });
+        let material = layered.add(materials.material(base, params, false));
         commands
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
