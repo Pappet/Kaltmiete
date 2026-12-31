@@ -96,28 +96,31 @@ fn lebt_von_seiner_arbeit() {
 }
 
 /// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und ohne
-/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Seed 2, denn seit der Freizeit
-/// (Notiz 0067) kauft er etwas weniger und zahlt sie auf Seed 1 als einzigem der Seeds 1–12
-/// gerade noch. Ohne Autopilot versorgt er sich
-/// nicht. Beides melden die Erwartungen.
+/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Er beginnt mit 30 € weniger, denn
+/// mit dem vollen Startgeld zahlt er sie auf einzelnen Seeds gerade noch (Notiz 0067). Ohne
+/// Autopilot versorgt er sich nicht. Beides melden die Erwartungen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn erwartungen_schlagen_an() {
-    let without_opening = |gigs| {
-        let (scenario, mut registry) = scenario(2);
+    let without_opening = |seed, gigs| {
+        let (mut scenario, mut registry) = scenario(seed);
+        let less = registry.balance.player.balance - Money(3_000);
+        scenario.player.as_mut().unwrap().balance = Some(less);
         let bakery = registry.businesses.get_mut("bakery").unwrap();
         bakery.openings.clear();
         report(&scenario, registry, gigs)
     };
-    let found = without_opening(false);
-    let rules = ["Spieler lebt von Arbeit", "Spieler zahlt Miete"];
-    assert_eq!(broken_rules(&found), rules);
-    let first = &found.violations[0];
-    assert_eq!(first.message, "Einnahme `sozialleistung`: 150,00 €");
-    assert_eq!((first.day, first.at), (8, SimTime::at(7, 8, 10)));
+    for seed in 1..=3 {
+        let found = without_opening(seed, false);
+        let rules = ["Spieler lebt von Arbeit", "Spieler zahlt Miete"];
+        assert_eq!(broken_rules(&found), rules, "Seed {seed}");
+        let first = &found.violations[0];
+        assert_eq!(first.message, "Einnahme `sozialleistung`: 150,00 €");
+        assert_eq!((first.day, first.at), (8, SimTime::at(7, 8, 10)));
 
-    let found = without_opening(true);
-    assert_eq!(broken_rules(&found), ["Spieler lebt von Arbeit"]);
+        let found = without_opening(seed, true);
+        assert_eq!(broken_rules(&found), ["Spieler lebt von Arbeit"]);
+    }
 
     let (mut scenario, registry) = scenario(1);
     scenario.player.as_mut().unwrap().autopilot = false;
