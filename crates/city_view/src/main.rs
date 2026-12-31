@@ -74,6 +74,7 @@ mod recap_hud;
 mod recap_text;
 mod recorder;
 mod shots;
+mod skin;
 mod switches;
 #[cfg(test)]
 mod tenant_tests;
@@ -101,8 +102,10 @@ use bevy::{
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
+use city_content::materials::MaterialsDef;
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, LapseGoal, SimTime};
+use city_materials::LayeredMaterialPlugin;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
@@ -161,6 +164,18 @@ fn read_models(args: &Args, registry: &Registry) -> ModelSet {
         true => ModelSet::default(),
         false => ModelSet::load(registry, &data_dir(&args.assets, "assets")),
     }
+}
+
+/// Schichtmaterial nach `--graubox` und `--assets`. Ohne lesbare Datei bleiben die Flächen
+/// einfarbig, und der Grund steht auf stderr.
+fn read_materials(args: &Args) -> Option<MaterialsDef> {
+    if args.plain {
+        return None;
+    }
+    let path = data_dir(&args.assets, "assets").join("materials/materials.ron");
+    MaterialsDef::load(&path)
+        .map_err(|e| eprintln!("Kein Schichtmaterial, Flächen bleiben einfarbig: {e}"))
+        .ok()
 }
 
 /// Figuren nach `--assets`; `None` mit `--kapseln` und wenn es keine einzige gibt.
@@ -632,6 +647,9 @@ fn main() -> ExitCode {
     if let Some(plugin) = measuring {
         app.add_plugins(plugin);
     }
+    if let Some(materials) = read_materials(&args) {
+        app.add_plugins(LayeredMaterialPlugin(materials));
+    }
     let light = series.as_ref().and_then(|s| s.light);
     let plays = args.player != PlayerChoice::None;
     let auto_recap = args.recap;
@@ -767,6 +785,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     (start, models): (Res<Start>, Option<Res<ModelSet>>),
+    skins: Option<Res<city_materials::Materials>>,
     content: Res<Content>,
 ) {
     let reg = &content.registry;
@@ -780,8 +799,13 @@ fn setup(
     };
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     let switches = city_graybox::light_switches(layout, &gb, &furnishing);
-    commands.insert_resource(furniture::Furniture(furnishing));
     let (spaces, _) = city_graybox::spaces(def, layout);
+    if let Some(skins) = &skins {
+        let known = &skins.def.sources;
+        let sources = skin::sources(def, layout, &gb, &spaces, &furnishing, known);
+        commands.spawn_batch(sources.into_iter().map(|s| (s, Transform::default())));
+    }
+    commands.insert_resource(furniture::Furniture(furnishing));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
     let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
     let cut = graybox::spawn(
@@ -797,6 +821,7 @@ fn setup(
             levels: Vec::new(),
         },
         Some(&light),
+        skins.as_deref().map(|s| &s.def.district),
     );
     let doors = doors::Doors::new(def, layout, &gb);
     doors::spawn(
