@@ -1,0 +1,105 @@
+# Nachttisch-/Schreibtischlampe (props/furniture/table_lamp.glb)
+# Kaltmiete Basic Asset – Altbau-Tischlampe (80er/90er) mit dunklem Keramikfuß,
+# angelaufenem Messing, vergilbtem Stoffschirm mit brauner Borte und Zugkettchen.
+# Ausrichtung: symmetrisch um x = 0, y = 0 (Zugkette bei +x), Boden exakt bei z = 0.
+# Maße: ca. 0,24 × 0,24 × 0,38 m.
+
+# Schwerer, bauchiger dunkler Keramikfuß (z = 0.014..0.176)
+base = revolve([
+    (0.000, 0.014),
+    (0.068, 0.014),
+    (0.068, 0.024),
+    (0.075, 0.048),
+    (0.078, 0.082),
+    (0.070, 0.118),
+    (0.052, 0.148),
+    (0.032, 0.168),
+    (0.024, 0.176),
+    (0.000, 0.176),
+], segs=24)
+  | smooth(40)
+  | mat("table_lamp_ceramic", color=(0.18, 0.16, 0.15), roughness=0.38)
+
+# Messing-Sockelring, Halsmanschette, dünner Schaft, Fassung, Spinne und Zugkettchen (+x)
+_foot_ring = revolve([
+    (0.000, 0.000),
+    (0.073, 0.000),
+    (0.073, 0.009),
+    (0.069, 0.015),
+    (0.062, 0.018),
+    (0.000, 0.018),
+], segs=24)
+_neck_collar = revolve([
+    (0.000, 0.172),
+    (0.029, 0.172),
+    (0.030, 0.180),
+    (0.022, 0.190),
+    (0.014, 0.195),
+    (0.000, 0.195),
+], segs=20)
+_stem = cyl(0.009, 0.042, segs=14, z0=0.188)
+_socket = cyl(0.019, 0.044, segs=16, z0=0.224)
+_spider = union([
+    cyl(0.003, 0.222, segs=8, axis=x, at=(0, 0, 0.252)),
+    cyl(0.003, 0.222, segs=8, axis=y, at=(0, 0, 0.252)),
+])
+
+# Zugkettchen mit kleinen Perlen und Knauf auf der +x-Seite (frei über dem Fuß)
+_chain_arm = cyl(0.0028, 0.028, segs=8, axis=x, at=(0.029, 0, 0.244))
+_pull_chain = cyl(0.0018, 0.064, segs=8, at=(0.042, 0, 0.212))
+_bead1 = sphere(0.0035, segs=8, rings=6) | move(0.042, 0, 0.218)
+_bead2 = sphere(0.0035, segs=8, rings=6) | move(0.042, 0, 0.204)
+_bead3 = sphere(0.0035, segs=8, rings=6) | move(0.042, 0, 0.190)
+_pull_knob = sphere(0.0065, segs=10, rings=8) | move(0.042, 0, 0.178)
+
+hardware = union([
+    _foot_ring,
+    _neck_collar,
+    _stem,
+    _socket,
+    _spider,
+    _chain_arm,
+    _pull_chain,
+    _bead1,
+    _bead2,
+    _bead3,
+    _pull_knob,
+])
+  | smooth(35)
+  | mat("table_lamp_brass", color=(0.64, 0.50, 0.26), metallic=0.82, roughness=0.40)
+
+# Warm glimmende Glühbirne im Inneren des Schirms
+bulb = sphere(0.030, segs=16, rings=10)
+  | move(0, 0, 0.288)
+  | mat("table_lamp_bulb", color=(1.0, 0.90, 0.66), emissive=(1.0, 0.78, 0.42), emissive_strength=1.9, roughness=0.22)
+
+# Hohler, leicht konischer Stoffschirm (oben und unten offen)
+shade = revolve([
+    (0.120, 0.215),
+    (0.095, 0.380),
+    (0.089, 0.380),
+    (0.114, 0.215),
+    (0.120, 0.215),
+], segs=28)
+  | smooth(40)
+  | mat("table_lamp_shade", color=(0.86, 0.76, 0.56), emissive=(0.82, 0.62, 0.32), emissive_strength=0.40, roughness=0.88)
+
+# Dünne braune Zierborten an Unter- und Oberkante des Schirms
+_trim_bot = revolve([
+    (0.1215, 0.213),
+    (0.1208, 0.223),
+    (0.1125, 0.223),
+    (0.1130, 0.213),
+    (0.1215, 0.213),
+], segs=28)
+_trim_top = revolve([
+    (0.0970, 0.373),
+    (0.0962, 0.382),
+    (0.0882, 0.382),
+    (0.0890, 0.373),
+    (0.0970, 0.373),
+], segs=28)
+
+trim = union([_trim_bot, _trim_top])
+  | smooth(40)
+  | mat("table_lamp_trim", color=(0.30, 0.20, 0.13), roughness=0.84)

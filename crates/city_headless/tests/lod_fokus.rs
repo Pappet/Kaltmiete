@@ -173,6 +173,7 @@ fn protocol(
         load_agents: 0,
         nav: NavMode::Grid.name().into(),
         start_tick: hashes.first().map_or(0, |h| h.0.ticks()),
+        save: None,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
     let mut open = intents.iter().peekable();
@@ -217,7 +218,7 @@ fn replay_gleich() {
         intents: 242,
         hashes: 25,
         last_equal: Some(SimTime::at(1, 8, 0)),
-        divergence: None,
+        ..ReplayReport::default()
     };
     assert_eq!(report, want);
     let (code, stderr) = replay_file("fahrt.jsonl", &text, &[]);
@@ -354,7 +355,7 @@ fn replay_fehler() {
         ("viertel", unknown_district.as_str(), vec!["maxi"]),
         ("feld", garbage.as_str(), vec!["Zeile 9", "tempo"]),
         ("leer", "", vec!["Kopf fehlt"]),
-        ("halb", good.trim_end(), vec!["Zeile 10", "unvollständig"]),
+        ("halber-kopf", &good[..99], vec!["Zeile 1", "unvollständig"]),
     ] {
         let (code, stderr) = replay_file(&format!("{name}.jsonl"), text, &[]);
         assert_eq!(code, Some(2), "{name}: {stderr}");
@@ -362,6 +363,11 @@ fn replay_fehler() {
             assert!(stderr.contains(part), "{name}: {part} fehlt: {stderr}");
         }
     }
+    // Ohne die letzte, abgeschnittene Zeile läuft der Rest (Notiz 0071).
+    let (code, stderr) = replay_file("halb.jsonl", good.trim_end(), &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("4 Hashes gleich, 4 Intents"), "{stderr}");
+    assert!(stderr.contains("abgeschnitten"), "{stderr}");
     for more in [
         vec!["--scenario", "scenarios/mini_7_tage.ron"],
         vec!["--district", "mini"],

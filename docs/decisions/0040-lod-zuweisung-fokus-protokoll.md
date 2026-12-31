@@ -110,6 +110,8 @@ wieder.
   | 1 | erste Abweichung, mit Tick, Uhrzeit, Soll, Ist und letztem gleichen Tick |
   | 2 | falscher Aufruf, unlesbares Protokoll, anderer Content oder kein Hash |
 
+- **Seit Notiz 0071** beginnt ein Protokoll auch an einem Spielstand, und eine abgeschnittene
+  letzte Zeile ist kein Fehler mehr.
 - **Prüfsumme:** über alle `*.ron` im Content-Ordner samt Pfaden und
   Kommentaren. Schon ein geänderter Kommentar macht ein Protokoll ungültig. Das
   ist gewollt streng.

@@ -7,6 +7,7 @@
 
 use crate::geom::{MAX_COORD_MM, Vec3, cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use crate::ids::ObjectId;
+use crate::money::Money;
 use crate::time::SimTime;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -97,6 +98,10 @@ pub enum Intent {
         to: String,
         open: bool,
     },
+    /// Der Spieler zahlt von Hand bis zu `amount` auf seinen Mietrückstand, auch aus dem
+    /// Rest, den die Abbuchung in der Kasse lässt (Notiz 0070). Gezahlt wird höchstens der
+    /// Rückstand und was da ist. Geht von überall.
+    PayArrears { amount: Money },
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
@@ -154,7 +159,8 @@ impl Intent {
             | Intent::SetAutopilot(_)
             | Intent::AutomateInteraction
             | Intent::SwitchLamp { .. }
-            | Intent::SetDoor { .. } => self,
+            | Intent::SetDoor { .. }
+            | Intent::PayArrears { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -345,6 +351,9 @@ mod tests {
             Intent::SetLapse(Some(LapseGoal {
                 until: Some(SimTime(u64::MAX)),
             })),
+            Intent::PayArrears {
+                amount: Money(i64::MIN),
+            },
             Intent::ChooseInteraction {
                 object: ObjectId(17),
                 interaction: "sit".into(),

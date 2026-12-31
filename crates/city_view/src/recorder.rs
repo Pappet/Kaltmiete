@@ -140,6 +140,7 @@ pub fn header(
         load_agents: 0,
         nav: "grid".into(),
         start_tick: start.ticks(),
+        save: None,
     })
 }
 
@@ -660,7 +661,7 @@ mod tests {
             intents,
             hashes: 1 + regular + 1,
             last_equal: Some(end),
-            divergence: None,
+            ..ReplayReport::default()
         };
         assert_eq!(replayed(&text), want);
 

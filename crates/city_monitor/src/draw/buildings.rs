@@ -4,13 +4,14 @@ use super::{chart, empty, heading, stat, toggle_right};
 use city_content::SatisfactionBalance;
 use city_core::{AgentId, Money, PlaceId};
 use city_monitor::buildings::{
-    ChainKind, ChainRow, DefectRow, JobState, ObjectRow, TempChart, TempLevel, UnitRef, UnitRow,
-    age_text, coldest_room,
+    ChainKind, ChainRow, DefectRow, JobState, ObjectRow, TempLevel, UnitRef, UnitRow, age_text,
+    coldest_room,
 };
 use city_monitor::contracts::{
     ContractRow, SatisfactionState, Tenancy, dunning_label, end_label, low_days_text,
     moves_out_text, notice_text, part_rows, satisfaction_note, satisfaction_text,
 };
+use city_monitor::run::UnitView;
 use city_monitor::views::day_clock;
 use city_tools_common::{Column, Table, card, section_label, status_pill, tokens};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, vec2};
@@ -174,14 +175,11 @@ fn unit_entry(ui: &mut egui::Ui, unit: &UnitRow, selected: bool) -> egui::Respon
 /// Die gewählte Einheit und ihre Daten.
 pub struct Selected<'a> {
     pub unit: &'a UnitRow,
-    pub tenancy: Option<Tenancy>,
+    pub view: &'a UnitView,
     /// Grenzen und Gewichte der Zufriedenheit.
     pub rules: SatisfactionBalance,
     /// Raum der Kurve.
     pub room: Option<PlaceId>,
-    pub chart: Option<TempChart>,
-    pub defects: Vec<DefectRow>,
-    pub chain: Vec<ChainRow>,
     /// Gewählter Spieltag (0-basiert).
     pub day: u64,
 }
@@ -198,7 +196,7 @@ pub fn unit(ui: &mut egui::Ui, selected: &Selected, chain_day: &mut bool) -> Opt
     let mut clicked = unit_head(ui, selected.unit).map(Click::Agent);
     ui.add_space(8.0);
     if matches!(selected.unit.key, UnitRef::Unit(_)) {
-        let former = card(ui, |ui| match &selected.tenancy {
+        let former = card(ui, |ui| match &selected.view.tenancy {
             Some(tenancy) => show_tenancy(ui, tenancy, &selected.rules),
             None => {
                 heading(ui, "Mietverhältnis");
@@ -218,12 +216,12 @@ pub fn unit(ui: &mut egui::Ui, selected: &Selected, chain_day: &mut bool) -> Opt
         });
         ui.add_space(8.0);
     }
-    card(ui, |ui| defects(ui, &selected.defects));
+    card(ui, |ui| defects(ui, &selected.view.defects));
     ui.add_space(8.0);
     side_by_side(ui, 440.0, |left, right| {
         card(left, |ui| objects(ui, &selected.unit.objects));
         card(right, |ui| {
-            chain(ui, &selected.chain, selected.day, chain_day);
+            chain(ui, &selected.view.chain, selected.day, chain_day);
         });
     });
     clicked
@@ -435,7 +433,7 @@ fn rooms(ui: &mut egui::Ui, selected: &Selected) -> Option<PlaceId> {
 fn temperature(ui: &mut egui::Ui, selected: &Selected) {
     let rooms = &selected.unit.rooms;
     let room = rooms.iter().find(|r| selected.room == Some(r.place));
-    let (Some(room), Some(chart)) = (room, &selected.chart) else {
+    let (Some(room), Some(chart)) = (room, &selected.view.chart) else {
         empty(ui, "Kein Raum gewählt");
         return;
     };

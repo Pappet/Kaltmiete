@@ -4,6 +4,8 @@
 //!
 //! - [`history`] rückt die Simulation vor und zeichnet auf. Nur hier wird sie
 //!   veränderlich geliehen; alle Ansichten lesen.
+//! - [`run`] hält einen Lauf zusammen und baut seine Ansichten nur neu, wenn
+//!   sich etwas geändert hat.
 //! - [`views`]: Bewohner mit Status-Effekten, auch weggezogene, und Inventar.
 //! - [`economy`]: Konten, Geldflüsse, Betriebe, Eigentümer mit Mieteinnahmen,
 //!   Geld-Erhaltung.
@@ -19,6 +21,7 @@ pub mod buildings;
 pub mod contracts;
 pub mod economy;
 pub mod history;
+pub mod run;
 pub mod setup;
 pub mod views;
 pub mod warnings;

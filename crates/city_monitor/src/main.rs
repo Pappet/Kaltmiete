@@ -27,16 +27,17 @@
 use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, PlaceId, SimTime};
 use city_monitor::buildings::{self, UnitRef, UnitRow};
-use city_monitor::contracts::{contracts_view, satisfaction_rules, tenancy};
-use city_monitor::economy::{Scope, economy_view};
+use city_monitor::contracts::satisfaction_rules;
+use city_monitor::economy::Scope;
 use city_monitor::history::{AgentHistory, History};
+use city_monitor::run::{Run, UnitChoice, Views};
 use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, run_up, start_tab};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, SICK_LABEL, clock, day_clock,
     lod_label, lod_summary, stuck_summary,
 };
-use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows_named};
+use city_monitor::warnings::{Jump, WarningKind};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld, StatusEffects};
 use city_tools_common::{
@@ -46,10 +47,17 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
     pos2, vec2,
 };
+use std::time::Duration;
 
 mod draw;
+#[cfg(test)]
+mod window_tests;
 
 const TITLE: &str = "Viertel-Monitor";
+
+/// So lange rechnet ein Zeitsprung je Bild. Danach zeichnet das Fenster und
+/// nimmt Eingaben an.
+const JUMP_BUDGET: Duration = Duration::from_millis(40);
 
 /// Startzustand von der Kommandozeile: vorspulen, Bewohner, Ansicht und
 /// Einheit wählen.
@@ -64,19 +72,36 @@ struct Start {
     unit: Option<String>,
 }
 
+/// Laufender Zeitsprung.
+#[derive(Clone, Copy)]
+struct TimeJump {
+    from: SimTime,
+    target: SimTime,
+}
+
+impl TimeJump {
+    /// Zurückgelegter Anteil von 0 bis 1.
+    fn progress(self, now: SimTime) -> f32 {
+        (now - self.from) as f32 / (self.target - self.from).max(1) as f32
+    }
+}
+
 struct App {
-    registry: Registry,
-    sim: SimWorld,
-    history: History,
+    run: Run,
+    cache: Views,
     seed: u64,
     running: bool,
+    /// Solange er läuft, ruhen Wiedergabe und Einzelschritte.
+    jump: Option<TimeJump>,
     /// Spielminuten pro Bildschirmframe.
     minutes_per_frame: u64,
     jump_text: String,
     jump_error: bool,
     filter: AgentFilter,
-    rows: Vec<AgentRow>,
     selected: Option<AgentId>,
+    /// `--search`: Am Ende des Sprungs den ersten Treffer wählen, sofern bis
+    /// dahin niemand einen Bewohner gewählt hat.
+    select_match: bool,
     /// Angezeigter Spieltag (0-basiert); `None` folgt der Spielzeit.
     day: Option<u64>,
     /// Ausgewählte Entscheidung (Index in der Historie des Agenten).
@@ -115,20 +140,25 @@ impl App {
             eprintln!("{e}");
             std::process::exit(2);
         }
-        let rows = views::agent_rows(&sim, &registry);
-        let selected = rows.first().map(|r| r.id);
+        let select_match = start.search.is_some();
+        let run = Run::new(registry, sim, history);
+        let mut cache = Views::default();
+        let selected = cache.agents(&run).first().map(|r| r.id);
         let mut app = Self {
-            registry,
-            sim,
-            history,
+            run,
+            cache,
             seed: scenario.seed,
             running: false,
+            jump: None,
             minutes_per_frame: 5,
             jump_text: "07:00".into(),
             jump_error: false,
-            filter: AgentFilter::default(),
-            rows,
+            filter: AgentFilter {
+                text: start.search.unwrap_or_default(),
+                ..AgentFilter::default()
+            },
             selected,
+            select_match,
             day: None,
             decision: None,
             tab: start_tab(start.tab, unit.as_ref()),
@@ -146,71 +176,101 @@ impl App {
         let target = match (start.day, start.at) {
             (Some(day), Some((h, m))) => Some(SimTime::at(day.saturating_sub(1), h, m)),
             (Some(day), None) => Some(SimTime::at(day.saturating_sub(1), 0, 0)),
-            (None, Some((h, m))) => Some(views::next_occurrence(app.sim.now(), h, m)),
+            (None, Some((h, m))) => Some(views::next_occurrence(app.run.now(), h, m)),
             (None, None) => None,
         };
-        if let Some(target) = target
-            && target > app.sim.now()
-        {
-            app.advance_to(target);
-        }
-        if let Some(text) = start.search {
-            app.filter.text = text;
-            app.selected = app
-                .rows
-                .iter()
-                .find(|r| app.filter.matches(r))
-                .map(|r| r.id)
-                .or(app.selected);
+        // Gerechnet wird erst im Fenster, damit es sofort offen ist.
+        match target {
+            Some(target) if target > app.run.now() => {
+                app.jump = Some(TimeJump {
+                    from: app.run.now(),
+                    target,
+                });
+            }
+            _ => app.finish_jump(),
         }
         app
     }
 
-    fn advance_to(&mut self, target: SimTime) {
-        self.history.advance(&mut self.sim, target);
-        self.rows = views::agent_rows(&self.sim, &self.registry);
+    /// Rechnet bis `target`; was nicht in ein Bild passt, in den nächsten.
+    fn start_jump(&mut self, target: SimTime) {
+        self.running = false;
+        self.jump = Some(TimeJump {
+            from: self.run.now(),
+            target,
+        });
+        self.continue_jump(JUMP_BUDGET);
+    }
+
+    fn continue_jump(&mut self, budget: Duration) {
+        if let Some(jump) = self.jump
+            && self.run.advance_for(jump.target, budget)
+        {
+            self.finish_jump();
+        }
+    }
+
+    /// Beendet den Sprung am Ziel oder, abgebrochen, wo er gerade steht.
+    fn finish_jump(&mut self) {
+        self.jump = None;
+        if std::mem::take(&mut self.select_match) {
+            let rows = self.cache.agents(&self.run);
+            let found = rows.iter().find(|r| self.filter.matches(r));
+            self.selected = found.map(|r| r.id).or(self.selected);
+        }
     }
 
     fn step_minutes(&mut self, minutes: u64) {
-        self.running = false;
-        let target = self.sim.now() + minutes * SimTime::TICKS_PER_MINUTE;
-        self.advance_to(target);
+        self.start_jump(self.run.now() + minutes * SimTime::TICKS_PER_MINUTE);
     }
 
     fn trigger_jump(&mut self) {
-        match views::parse_jump(&self.jump_text, self.sim.now()) {
-            Some(target) => {
-                self.jump_error = false;
-                self.running = false;
-                self.advance_to(target);
-            }
-            None => self.jump_error = true,
+        let target = views::parse_jump(&self.jump_text, self.run.now());
+        self.jump_error = target.is_none();
+        if let Some(target) = target {
+            self.start_jump(target);
         }
     }
 
     fn shown_day(&self) -> u64 {
-        self.day.unwrap_or_else(|| self.sim.now().day())
+        self.day.unwrap_or_else(|| self.run.now().day())
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.window(ui);
+    }
+}
+
+impl App {
+    /// Ein Bild des Fensters, ohne eframe auch im Test zu zeichnen.
+    fn window(&mut self, ui: &mut egui::Ui) {
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                self.running = !self.running;
+                if self.jump.is_some() {
+                    self.finish_jump();
+                } else {
+                    self.running = !self.running;
+                }
             }
-            if ui.input(|i| i.key_pressed(egui::Key::Period)) {
+            if self.jump.is_none() && ui.input(|i| i.key_pressed(egui::Key::Period)) {
                 self.step_minutes(1);
             }
         }
 
-        if self.running {
-            let target = self.sim.now() + self.minutes_per_frame * SimTime::TICKS_PER_MINUTE;
-            self.advance_to(target);
-            ui.ctx().request_repaint();
+        if self.jump.is_some() {
+            self.continue_jump(JUMP_BUDGET);
+        } else if self.running {
+            let target = self.run.now() + self.minutes_per_frame * SimTime::TICKS_PER_MINUTE;
+            self.run.advance(target);
         }
 
         egui::Panel::top("header").show(ui, |ui| self.header(ui));
+        // Erst hier: Auch die Knöpfe der Kopfzeile starten Sprünge.
+        if self.running || self.jump.is_some() {
+            ui.ctx().request_repaint();
+        }
         if self.tab == Tab::Buildings {
             self.buildings_view(ui);
             return;
@@ -250,7 +310,9 @@ impl App {
         ui.horizontal(|ui| {
             studio_header(ui, TITLE, env!("CARGO_PKG_VERSION"));
             ui.add_space(16.0);
-            let (label, color) = if self.running {
+            let (label, color) = if self.jump.is_some() {
+                ("Springt", tokens::SECONDARY)
+            } else if self.running {
                 ("Läuft", tokens::PRIMARY)
             } else {
                 ("Pausiert", tokens::TERTIARY)
@@ -258,11 +320,11 @@ impl App {
             status_pill(ui, label, color);
             ui.add_space(8.0);
             ui.label(
-                RichText::new(self.sim.now().to_string())
+                RichText::new(self.run.now().to_string())
                     .monospace()
                     .size(15.0),
             );
-            let warnings = self.history.warnings.counts();
+            let warnings = self.run.history().warnings.counts();
             if warnings.active > 0 {
                 let word = if warnings.active == 1 {
                     "Warnung"
@@ -284,6 +346,12 @@ impl App {
             }
             // Aktionen: Tempo und Sprung links, Einzelschritte und Start/Pause rechts.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(jump) = self.jump {
+                    if self.jump_progress(ui, jump) {
+                        self.finish_jump();
+                    }
+                    return;
+                }
                 let label = if self.running { "PAUSE" } else { "START" };
                 if ui
                     .add(
@@ -344,6 +412,26 @@ impl App {
         ui.add_space(6.0);
     }
 
+    /// Fortschritt des Sprungs statt der Bedienung; `true` bricht ihn ab.
+    fn jump_progress(&self, ui: &mut egui::Ui, jump: TimeJump) -> bool {
+        let cancel = ui
+            .button("ABBRECHEN")
+            .on_hover_text("Leertaste: Hier anhalten, das Gerechnete bleibt");
+        let progress = jump.progress(self.run.now());
+        let width = (ui.available_width() - 8.0).clamp(80.0, 320.0);
+        ui.add(
+            egui::ProgressBar::new(progress)
+                .desired_width(width)
+                .fill(tokens::PRIMARY_CONTAINER)
+                .text(format!(
+                    "bis {} · {:.0} %",
+                    day_clock(jump.target),
+                    progress * 100.0
+                )),
+        );
+        cancel.clicked()
+    }
+
     // -----------------------------------------------------------------------
     // Agentenliste
     // -----------------------------------------------------------------------
@@ -352,12 +440,14 @@ impl App {
         ui.add_space(8.0);
         section_label(ui, &format!("Bewohner · Seed {}", self.seed));
         ui.add_space(4.0);
-        let roles = views::filter_options(self.rows.iter().map(|r| r.role.as_ref()));
-        let buildings = views::filter_options(self.rows.iter().map(|r| r.building.as_ref()));
+        let rows = self.cache.agents(&self.run);
+        let roles = views::filter_options(rows.iter().map(|r| r.role.as_ref()));
+        let buildings = views::filter_options(rows.iter().map(|r| r.building.as_ref()));
         egui::Grid::new("filters").num_columns(2).show(ui, |ui| {
             ui.label("Rolle");
             combo(ui, "role", &mut self.filter.role, &roles, |id| {
-                self.registry
+                self.run
+                    .registry()
                     .roles
                     .get(id)
                     .map_or(id.to_owned(), |r| r.name.clone())
@@ -373,9 +463,9 @@ impl App {
             );
             ui.end_row();
             ui.label("Status");
-            let effects: Vec<String> = self.registry.status_effects.keys().cloned().collect();
+            let effects: Vec<String> = self.run.registry().status_effects.keys().cloned().collect();
             combo(ui, "status", &mut self.filter.status, &effects, |id| {
-                views::status_name(&self.registry, id)
+                views::status_name(self.run.registry(), id)
             });
             ui.end_row();
             ui.label("Suche");
@@ -393,14 +483,10 @@ impl App {
         ui.checkbox(&mut self.filter.unpaid_only, "nur mit unbezahlter Ware");
         ui.checkbox(&mut self.filter.sick_only, format!("nur {SICK_LABEL}"));
         ui.add_space(6.0);
-        let shown: Vec<&AgentRow> = self
-            .rows
-            .iter()
-            .filter(|r| self.filter.matches(r))
-            .collect();
+        let shown: Vec<&AgentRow> = rows.iter().filter(|r| self.filter.matches(r)).collect();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("{} von {}", shown.len(), self.rows.len()))
+                RichText::new(format!("{} von {}", shown.len(), rows.len()))
                     .monospace()
                     .color(tokens::ON_SURFACE_VARIANT),
             );
@@ -413,19 +499,19 @@ impl App {
             }
         });
         ui.label(
-            RichText::new(lod_summary(&self.rows))
+            RichText::new(lod_summary(&rows))
                 .monospace()
                 .size(10.0)
                 .color(tokens::ON_SURFACE_VARIANT),
         )
         .on_hover_text("Detailstufe aller Bewohner: LOD 0 geht mit Körper, LOD 2 nur gerechnet");
-        let nav = self.sim.nav_stats();
+        let nav = self.run.sim().nav_stats();
         let color = match nav.stuck() {
             0 => tokens::ON_SURFACE_VARIANT,
             _ => tokens::ERROR,
         };
         ui.label(
-            RichText::new(stuck_summary(&self.sim, &nav))
+            RichText::new(stuck_summary(self.run.sim(), &nav))
                 .monospace()
                 .size(10.0)
                 .color(color),
@@ -562,7 +648,7 @@ impl App {
     fn central_tabs(&mut self, ui: &mut egui::Ui) {
         let day = self.shown_day();
         let (total_qty, unpaid_qty) = {
-            let items = self.sim.world().resource::<Items>();
+            let items = self.run.sim().world().resource::<Items>();
             let mut total = 0_u32;
             let mut unpaid = 0_u32;
             for (_, item) in items.iter() {
@@ -575,7 +661,7 @@ impl App {
         };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let warnings = self.history.warnings.counts();
+            let warnings = self.run.history().warnings.counts();
             for (tab, _) in Tab::ALL {
                 let label = match tab {
                     Tab::Agent => "BEWOHNER".into(),
@@ -616,7 +702,7 @@ impl App {
                     self.decision = None;
                 }
                 if ui
-                    .add_enabled(day < self.sim.now().day(), egui::Button::new("▶"))
+                    .add_enabled(day < self.run.now().day(), egui::Button::new("▶"))
                     .clicked()
                 {
                     self.day = Some(day + 1);
@@ -637,11 +723,9 @@ impl App {
 
     fn goods_counters_panel(&mut self, ui: &mut egui::Ui) {
         let day = self.shown_day();
-        let summary = if self.goods_total {
-            views::goods_counters_total(&self.sim, &self.registry)
-        } else {
-            views::goods_counters_for_day(&self.history, &self.sim, &self.registry, day)
-        };
+        let summary = self
+            .cache
+            .goods(&self.run, (!self.goods_total).then_some(day));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let scope = if self.goods_total {
@@ -667,7 +751,7 @@ impl App {
                     tokens::ON_SURFACE
                 }),
             );
-            let past_day = !self.goods_total && day < self.sim.now().day();
+            let past_day = !self.goods_total && day < self.run.now().day();
             if !summary.conservation_gaps.is_empty() || summary.ownerless > 0 {
                 let text = if past_day {
                     "Erhaltung verletzt (aktuell)"
@@ -697,7 +781,7 @@ impl App {
             });
         });
         if self.show_goods_panel {
-            let past_day = !self.goods_total && day < self.sim.now().day();
+            let past_day = !self.goods_total && day < self.run.now().day();
             ui.add_space(4.0);
             draw_goods_counters(ui, &summary, past_day);
         }
@@ -709,7 +793,7 @@ impl App {
     // -----------------------------------------------------------------------
 
     fn inventory_view(&mut self, ui: &mut egui::Ui) {
-        let overview = views::inventory_overview(&self.sim, &self.registry);
+        let overview = self.cache.inventory(&self.run);
         ui.add_space(4.0);
         let jump_to = draw_inventory_view(ui, &overview, &mut self.inv_unpaid_only);
         if let Some(agent_id) = jump_to {
@@ -728,12 +812,12 @@ impl App {
         } else {
             Scope::Day(day)
         };
-        let view = economy_view(&self.sim, &self.registry, &self.history, scope);
+        let view = self.cache.economy(&self.run, scope);
         draw::economy::show(ui, &view, day, &mut self.economy_total);
     }
 
     fn contracts_view(&mut self, ui: &mut egui::Ui) {
-        let view = contracts_view(&self.sim, &self.registry, &self.history);
+        let view = self.cache.contracts(&self.run);
         let Some(click) = draw::contracts::show(ui, &view) else {
             return;
         };
@@ -748,11 +832,14 @@ impl App {
 
     /// Links die Einheiten, rechts die gewählte.
     fn buildings_view(&mut self, ui: &mut egui::Ui) {
-        let units = buildings::unit_rows(&self.sim, &self.registry);
-        if self.unit.is_none() {
-            // Beim ersten Öffnen dorthin, wo etwas kaputt ist.
-            let broken = units.iter().find(|u| u.open_defects > 0);
-            self.unit = broken.or(units.first()).map(|u| u.key.clone());
+        let units = self.cache.units(&self.run);
+        // Beim ersten Öffnen dorthin, wo etwas kaputt ist. Während eines Sprungs
+        // nur vorläufig: Gemeint ist der Zustand am Ziel.
+        let broken = || units.iter().find(|u| u.open_defects > 0);
+        let first = || broken().or(units.first()).map(|u| u.key.clone());
+        let unit = self.unit.clone().or_else(first);
+        if self.jump.is_none() {
+            self.unit.clone_from(&unit);
         }
         egui::Panel::left("units")
             .default_size(272.0)
@@ -761,7 +848,7 @@ impl App {
                 let clicked = draw::buildings::unit_list(
                     ui,
                     &units,
-                    self.unit.as_ref(),
+                    unit.as_ref(),
                     std::mem::take(&mut self.reveal_unit),
                     &mut self.units_with_defects_only,
                 );
@@ -775,7 +862,7 @@ impl App {
             egui::ScrollArea::vertical()
                 .id_salt("unit_detail")
                 .show(ui, |ui| {
-                    let selected = units.iter().find(|u| Some(&u.key) == self.unit.as_ref());
+                    let selected = units.iter().find(|u| Some(&u.key) == unit.as_ref());
                     match selected {
                         Some(unit) => self.unit_detail(ui, unit),
                         None => {
@@ -791,22 +878,22 @@ impl App {
         let days = if self.chain_day {
             day..day + 1
         } else {
-            0..self.sim.now().day() + 1
+            0..self.run.now().day() + 1
         };
         let coldest = buildings::coldest_room(unit).map(|room| room.place);
         let room = self.room.or(coldest);
-        let (sim, registry, history) = (&self.sim, &self.registry, &self.history);
-        let mut defects =
-            buildings::defect_rows_named(sim, registry, &|id| views::known_name(sim, history, id));
-        defects.retain(|defect| defect.unit == unit.key);
+        let choice = UnitChoice {
+            unit: unit.key.clone(),
+            heated: unit.heated,
+            room,
+            day,
+            chain: days,
+        };
         let selected = draw::buildings::Selected {
             unit,
-            tenancy: tenancy(sim, registry, history, &unit.key),
-            rules: satisfaction_rules(sim),
+            view: &self.cache.unit(&self.run, choice),
+            rules: satisfaction_rules(self.run.sim()),
             room,
-            chart: room.map(|room| buildings::temp_chart(sim, history, room, unit.heated, day)),
-            defects,
-            chain: buildings::chain_rows(sim, registry, history, Some(&unit.key), days),
             day,
         };
         match draw::buildings::unit(ui, &selected, &mut self.chain_day) {
@@ -817,17 +904,9 @@ impl App {
     }
 
     fn warnings_view(&mut self, ui: &mut egui::Ui) {
-        let (sim, history) = (&self.sim, &self.history);
-        let log = &history.warnings;
-        let name = |id| views::known_name(sim, history, id);
-        let rows: Vec<_> = warning_rows_named(sim, &self.registry, log, self.warning_kind, &name)
-            .into_iter()
-            .map(|row| {
-                let target = jump_target(sim, history, &row);
-                (row, target)
-            })
-            .collect();
-        let jump = draw::warnings::show(ui, &rows, log.counts(), &mut self.warning_kind);
+        let rows = self.cache.warnings(&self.run, self.warning_kind);
+        let counts = self.run.history().warnings.counts();
+        let jump = draw::warnings::show(ui, &rows, counts, &mut self.warning_kind);
         let Some(jump) = jump else {
             return;
         };
@@ -841,8 +920,9 @@ impl App {
 
     /// Öffnet den Bewohner.
     fn jump_to_agent(&mut self, agent: AgentId) {
-        self.day = views::day_for_agent(&self.history, agent, self.day);
+        self.day = views::day_for_agent(self.run.history(), agent, self.day);
         self.selected = Some(agent);
+        self.select_match = false;
         self.decision = None;
         self.tab = Tab::Agent;
     }
@@ -868,24 +948,24 @@ impl App {
             ui.label("Kein Bewohner ausgewählt.");
             return;
         };
-        let Some(agent) = self.history.agents.get(&id) else {
+        let Some(agent) = self.run.history().agents.get(&id) else {
             return;
         };
         // Für Weggezogene steht die Zeit still.
-        let now = agent.until(self.sim.now());
+        let now = agent.until(self.run.now());
         let day = self.shown_day();
         ui.add_space(4.0);
         let summary = views::day_summary(agent, day, now);
-        if let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) {
+        if let Some(detail) = self.cache.agent(&self.run, id).as_ref() {
             let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
             let about = format!("{age}{} · {} · {id}", detail.role_name, detail.place);
             draw_agent_head(ui, &detail.name, &about);
-            if let Some(note) = views::control_note(&self.sim, id) {
+            if let Some(note) = views::control_note(self.run.sim(), id) {
                 ui.label(RichText::new(note).color(tokens::PRIMARY));
                 ui.add_space(6.0);
             }
-            draw_profile(ui, &detail, &summary);
-        } else if let Some(departed) = views::departed(&self.history, id) {
+            draw_profile(ui, detail, &summary);
+        } else if let Some(departed) = views::departed(self.run.history(), id) {
             let from = departed.unit.map(|u| format!(" aus {}", u.0));
             let left = day_clock(departed.left);
             let about = format!("weggezogen {left}{} · {id}", from.unwrap_or_default());
@@ -914,7 +994,7 @@ impl App {
         let highlight = shown.map(|i| agent.decisions[i].at);
         if let Some(clicked_task) = draw_gantt(
             ui,
-            &self.sim,
+            self.run.sim(),
             &gantt.plan,
             &gantt.tasks,
             &agent.tasks,
@@ -936,12 +1016,14 @@ impl App {
             ui,
             &format!("Bedürfnisse · kritische Schwelle bei {CRITICAL_NEED:.0}"),
         );
-        let world = self.sim.world();
+        let world = self.run.sim().world();
         let entity = world.resource::<AgentIndex>().0.get(&id).copied();
-        let live_needs = entity.and_then(|e| self.sim.needs_now(e)).map(|n| n.values);
+        let live_needs = entity
+            .and_then(|e| self.run.sim().needs_now(e))
+            .map(|n| n.values);
         draw_needs(ui, agent, day, now, live_needs.as_ref(), highlight);
         let live_status = entity.and_then(|e| world.get::<StatusEffects>(e));
-        let status = views::status_series(agent, &self.registry, day, now, live_status);
+        let status = views::status_series(agent, self.run.registry(), day, now, live_status);
         if !status.is_empty() {
             ui.add_space(12.0);
             section_label(
@@ -1033,8 +1115,8 @@ impl App {
             );
             let rows = views::candidate_rows(
                 d,
-                |o| views::object_name(&self.sim, o),
-                |p| views::place_name(&self.sim, p),
+                |o| views::object_name(self.run.sim(), o),
+                |p| views::place_name(self.run.sim(), p),
             );
             draw_candidates(ui, &rows, d.roll);
         } else {

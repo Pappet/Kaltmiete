@@ -1,7 +1,8 @@
 // Sonntag, Tag 28, 10:00: Seit Tag 8 ist keine Miete gezahlt, der Vertrag ist gekündigt.
-// Am Montag um 08:00 kommt die Räumung, Zahlen hilft nicht mehr. Offen sind drei
-// Wochen zu 124,25 € und 6,21 € Säumnisgebühr. Früher geht es nicht: Die erste Miete ist
-// an Tag 8 fällig.
+// Am Montag um 08:00 kommt die Räumung. Nur wer bis dahin alles zahlt, bleibt (Postfach,
+// Kündigung wählen, Eingabe), und dafür reicht das Geld nicht. Danach geht es in der
+// Notunterkunft weiter: Tafel, Schwarzes Brett, wieder mieten (Notiz 0070). Offen sind drei Wochen zu 124,25 €
+// und 6,21 € Säumnisgebühr. Früher geht es nicht: Die erste Miete ist an Tag 8 fällig.
 //   cargo run --release -p city_view -- --scenario scenarios/start/tag_vor_der_raeumung.ron
 Scenario(
     name: "Tag vor der Räumung",

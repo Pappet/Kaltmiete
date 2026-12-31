@@ -163,6 +163,7 @@ keine offene Stelle gibt.
   binnen Minuten hinaus. Dafür gibt es keine Regel: Er wählt dort nichts, was ihm nicht zusteht,
   und zu Hause findet er immer etwas. Aus dem geschlossenen Laden schickt ihn `shop.leave`.
 - Bei der Räumung verschwindet er wie jeder Bewohner. Der Wunsch bleibt stehen, der Stand nicht.
+  *Nachtrag:* Seit Notiz 0070 bleibt er im Viertel und der Autopilot an.
 
 ### Tagesplan ohne Rolle
 

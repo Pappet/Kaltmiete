@@ -1,0 +1,77 @@
+# Berliner Hinterhof-Teppichklopfstange (props/street/carpet_beater_rack.glb)
+# Kaltmiete Basic Asset – Verwittertes, olivgrau/dunkelgrün lackiertes Stahlrohrgestell
+# im 80er/90er-Hinterhof-Stil (220×14×185 cm) auf konischen Betonsockeln, Boden bei z = 0.
+# Ausrichtung: Rahmen verläuft entlang X, symmetrisch um x = 0 / y = 0, -Y ist Vorderseite (+Z in glTF).
+
+# Hauptmaße (Außenkanten exakt 2.20 m × 0.14 m × 1.85 m)
+span = 2.06
+half_span = span / 2
+h_total = 1.85
+r_pipe = 0.032
+h_center = h_total - r_pipe
+r_bend = 0.12
+straight_x = half_span - r_bend
+rail_z = 1.15
+r_rail = 0.022
+
+# Durchgehender umgekehrter U-Rohrrahmen (Pfosten im Fundament verankert + zwei 90°-Rohrbögen)
+_pts_left = [
+    (-half_span + r_bend * (1 - cos(i * 9 * pi / 180)), 0, h_center - r_bend + r_bend * sin(i * 9 * pi / 180))
+    for i in range(11)
+]
+_pts_right = [
+    (straight_x + r_bend * sin(i * 9 * pi / 180), 0, h_center - r_bend + r_bend * cos(i * 9 * pi / 180))
+    for i in range(11)
+]
+_u_path = [(-half_span, 0, 0.02)] + _pts_left + _pts_right + [(half_span, 0, 0.02)]
+
+_main_arch = tube(_u_path, r=r_pipe)
+
+# Sekundäre untere Querstange (Versteifung / Teppichhalterung bei z = 1.15 m)
+_lower_rail = cyl(r_rail, span - 0.02, segs=14, axis=x, at=(0, 0, rail_z))
+
+# Schweißmuffen / Knotenringe an Querstange und Bogenansätzen
+_rail_sleeve_l = cyl(r_pipe + 0.005, 0.068, segs=16, at=(-half_span, 0, rail_z))
+_rail_sleeve_r = cyl(r_pipe + 0.005, 0.068, segs=16, at=( half_span, 0, rail_z))
+_elbow_ring_l = cyl(r_pipe + 0.004, 0.022, segs=16, at=(-half_span, 0, h_center - r_bend - 0.01))
+_elbow_ring_r = cyl(r_pipe + 0.004, 0.022, segs=16, at=( half_span, 0, h_center - r_bend - 0.01))
+
+steel_frame = union([
+    _main_arch,
+    _lower_rail,
+    _rail_sleeve_l,
+    _rail_sleeve_r,
+    _elbow_ring_l,
+    _elbow_ring_r,
+]) | smooth(35) | mat("painted_steel_olive", color=(0.34, 0.40, 0.32), metallic=0.32, roughness=0.64)
+
+# Angerostete dunkle Fußflansch-Manschetten am Übergang zum Betonsockel
+def _rust_collar_at(px) = revolve([
+    (0.024, 0.095),
+    (0.045, 0.095),
+    (0.045, 0.112),
+    (0.039, 0.122),
+    (0.037, 0.155),
+    (0.024, 0.155),
+    (0.024, 0.095),
+], segs=16) | move(px, 0, 0)
+
+rust_collars = union([
+    _rust_collar_at(-half_span),
+    _rust_collar_at( half_span),
+]) | smooth(30) | mat("rust_collar_dark", color=(0.40, 0.22, 0.14), metallic=0.42, roughness=0.78)
+
+# Zwei leicht konische, verwitterte Betonsockel (satt auf z = 0, Außenbreite exakt 2.20 m, Tiefe 0.14 m)
+def _footing_at(px) = revolve([
+    (0.000, 0.000),
+    (0.070, 0.000),
+    (0.064, 0.088),
+    (0.056, 0.104),
+    (0.026, 0.104),
+    (0.000, 0.104),
+], segs=16) | move(px, 0, 0)
+
+concrete_footings = union([
+    _footing_at(-half_span),
+    _footing_at( half_span),
+]) | smooth(25) | mat("concrete_footing_grey", color=(0.53, 0.52, 0.49), roughness=0.92)

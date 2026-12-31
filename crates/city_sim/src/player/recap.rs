@@ -45,6 +45,7 @@ pub enum RecapKind {
     MovingAway,
     Other,
     Gig,
+    StorageFee,
 }
 
 impl RecapKind {
@@ -57,7 +58,9 @@ impl RecapKind {
             BookingPurpose::HousingBenefit { .. } => Self::HousingBenefit,
             BookingPurpose::DepositPayout => Self::BottleDeposit,
             BookingPurpose::RentDepositSettlement { .. }
-            | BookingPurpose::RentDepositRefund { .. } => Self::RentDeposit,
+            | BookingPurpose::RentDepositRefund { .. }
+            | BookingPurpose::RentDepositPaid { .. } => Self::RentDeposit,
+            BookingPurpose::StorageFee => Self::StorageFee,
             BookingPurpose::Rent { late: false, .. } => Self::Rent,
             BookingPurpose::Rent { late: true, .. } => Self::RentArrears,
             BookingPurpose::Purchase { .. } => Self::Purchase,

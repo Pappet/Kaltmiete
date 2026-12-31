@@ -11,6 +11,7 @@ use city_headless::perf::{TickMode, measure};
 use city_headless::replay::replay;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
+use city_save::file::Autosaves;
 use city_save::game::SavedGame;
 use city_save::replay::{REPLAY_FORMAT, ReplayEntry, ReplayHeader, ReplayWriter};
 use city_sim::player::MessageKind;
@@ -244,6 +245,7 @@ fn aufnahme_mit_spaetem_start() {
         load_agents: 0,
         nav: NavMode::Off.name().into(),
         start_tick: start.ticks(),
+        save: None,
     };
     let pose = Intent::PlayerPose {
         position: Vec3::new(15.5, 1.65, -8.5),
@@ -295,10 +297,10 @@ fn speicherstand_nach_spaetem_start() {
     let (full, unsaved) =
         run_saving(&config, &applied(&scenario), setup, checksum, targets).unwrap();
     assert_eq!(unsaved, None);
-    let autosaves: Vec<_> = std::fs::read_dir(dir.join("auto")).unwrap().collect();
+    let autosaves = Autosaves::new(dir.join("auto")).existing();
     assert_eq!(autosaves.len(), 1, "nur der von Tag 6");
     let read = |path: &Path| SavedGame::read(std::fs::File::open(path).unwrap()).unwrap();
-    let (header, mut game) = read(&autosaves[0].as_ref().unwrap().path());
+    let (header, mut game) = read(&autosaves[0]);
     game.setup.scenario["player"]["place"] = "abgerissen".into();
     let mut registry = Registry::load_dir(root().join("content")).unwrap();
     let loaded = load(header, game, &mut registry, checksum).unwrap();
@@ -411,7 +413,8 @@ fn lagen_der_vorlagen() {
     let notice = |m: &MessageKind| matches!(m, MessageKind::Termination { .. });
     assert!(sim.player_messages().any(|m| notice(&m.kind)));
     sim.run_until(SimTime::at(28, 8, 0) + 1, true);
-    assert_eq!(sim.player(), None);
+    // Geräumt lebt er ohne Wohnung weiter (Issue #171).
+    assert!(sim.player_rent().is_none() && sim.player_homeless());
 }
 
 /// Abnahme d: Jede Vorlage läuft bis zum Ende des Tags nach dem Einzug, gleich in zwei
