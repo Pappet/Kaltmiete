@@ -337,6 +337,12 @@ pub enum InteractionError {
     /// Der Gelegenheitsjob hängt nicht aus oder ist nicht seiner (Notiz 0064).
     #[error("Diesen Gelegenheitsjob hat er nicht und kann ihn gerade nicht bekommen")]
     NoGig,
+    /// Hier ist keine Wohnung zu mieten, oder es liegt nichts von ihm da (Notiz 0070).
+    #[error("Hier ist keine Wohnung frei und nichts eingelagert")]
+    NoLodging,
+    /// So viel muss dafür in der Kasse liegen (Notiz 0070).
+    #[error("Dafür braucht er {needed}")]
+    TooExpensive { needed: Money },
 }
 
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
@@ -459,6 +465,7 @@ pub(crate) fn check_contract(
             | Condition::FoodBankEligible
             | Condition::CarryFree { .. }
             | Condition::HasStatus(_)
+            | Condition::Housed(_)
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -491,6 +498,11 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
+            Condition::Housed(housed) => {
+                if actor.housed != Some(*housed) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
             // Platz für `volume` (Issue #79). Den Zielgegenstand (`volume` 0,
             // `ItemOwner`) kennt nur `item_actions`; die Ladeprüfung lässt
             // beides an Objekten nicht zu.
@@ -509,6 +521,10 @@ pub(crate) fn check_contract(
     // Gelegenheitsjobs (Notiz 0064): nur für den Spieler, und nur, was gerade seiner ist.
     if !city_content::gig_steps(interaction).all(|step| actor.rights.gigs.allows(step)) {
         return Err(InteractionError::NoGig);
+    }
+    // Nach einer Räumung (Notiz 0070): ebenso.
+    if !city_content::lodging_steps(interaction).all(|step| actor.rights.lodging.allows(step)) {
+        return Err(InteractionError::NoLodging);
     }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
     // wie beim Abschluss.
@@ -639,6 +655,8 @@ pub fn apply_completion_effects(
             Effect::ApplyForJob | Effect::QuitJob => {}
             // Kisten wandern mit dem Waren-Plan, das Übrige macht `player::gig`.
             Effect::Gig(_) => {}
+            // Geld, Vertrag und Ware bucht `player::lodging`.
+            Effect::Lodging(_) => {}
         }
     }
 }
@@ -817,6 +835,7 @@ pub fn advance_interactions(world: &mut World) {
                 interaction,
             );
             crate::player::gig::apply_effects(world, agent_id, agent_entity, interaction);
+            crate::player::lodging::apply_effects(world, agent_id, agent_entity, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene

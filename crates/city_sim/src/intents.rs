@@ -11,7 +11,7 @@ use crate::player::lapse::LapseInput;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale, Vec3};
+use city_core::{Intent, IntentValueError, Money, ObjectId, SimTime, TimeScale, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -90,6 +90,8 @@ pub enum PlayerCommand {
     ReportDefect { object: ObjectId },
     /// Den Rest der aktiven Ausführung abgeben.
     Automate,
+    /// Bis zu `amount` auf den Mietrückstand zahlen.
+    PayArrears { amount: Money },
 }
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
@@ -153,6 +155,10 @@ impl SimInputs {
                     h.write_u64(u64::from(object.raw()));
                 }
                 PlayerCommand::Automate => h.write_u64(u64::MAX - 3),
+                PlayerCommand::PayArrears { amount } => {
+                    h.write_u64(u64::MAX - 4);
+                    h.write_u64(amount.cents() as u64);
+                }
             }
         }
         match self.last_intent_tick {
@@ -190,6 +196,7 @@ fn wants_autopilot(before: bool, intent: &Intent) -> bool {
         | Intent::SetFocus { .. }
         | Intent::SwitchLamp { .. }
         | Intent::SetDoor { .. }
+        | Intent::PayArrears { .. }
         | Intent::SetLapse(_)
         | Intent::SetTimeScale(_) => before,
     }
@@ -250,6 +257,11 @@ pub fn apply_intents(
                     .push(PlayerCommand::ReportDefect { object });
             }
             Intent::AutomateInteraction => inputs.pending_choices.push(PlayerCommand::Automate),
+            Intent::PayArrears { amount } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::PayArrears { amount });
+            }
             // Erst nach allen Posen des Ticks steht fest, was er erreicht (`player::lamp`,
             // `player::door`).
             Intent::SwitchLamp { place, on } => switches.0.push((place, on)),

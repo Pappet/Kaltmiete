@@ -966,6 +966,8 @@ fn bare_view<'a>(
         household: None,
         members: 0,
         pantry_need: 0,
+        food_bank_need: 0,
+        housed: None,
         household_id: None,
         pantry_stock: 0,
         carried: Vec::new(),

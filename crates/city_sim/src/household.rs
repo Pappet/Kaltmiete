@@ -25,7 +25,7 @@ use crate::goods::{CreateReason, GoodsPlan, ItemChange};
 use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
 use crate::objects::{ActiveInteraction, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject};
 use crate::player::autopilot::plan_role;
-use crate::population::{HouseholdMember, Households};
+use crate::population::{Household, HouseholdMember, Households};
 use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
@@ -143,6 +143,8 @@ fn bought_good<'a>(registry: &'a Registry, steps: &'a [StepDef]) -> Option<&'a s
 
 /// Task „mit Vorrat kochen“ (Entwurf 3.1, 5.12): Kandidat nur mit Vorrat.
 pub const FOOD_COOK_TASK: &str = "food.cook";
+/// Task, mit dem sich Haushalte ohne Wohnung Essen an der Tafel holen (Notiz 0070).
+pub const FETCH_MEALS_TASK: &str = "food_bank.fetch_meals";
 /// Task, der eigene Vorratsware aus der Tasche einräumt (Entwurf 5.12).
 pub const PANTRY_PUT_AWAY_TASK: &str = "pantry.put_away";
 /// Warentag der Ware, die in den Vorrat gehört.
@@ -922,9 +924,10 @@ pub fn pantry_stock(world: &World, household: HouseholdId) -> u32 {
                 .is_some_and(|g| g.tags.iter().any(|t| t == INGREDIENT_TAG))
     };
     let by_place = &world.resource::<ObjectsByPlace>().0;
-    let in_objects: u32 = world
-        .resource::<PlaceIndex>()
-        .places_in_unit(hh.home)
+    let rooms = (hh.home).map_or_else(Vec::new, |home| {
+        world.resource::<PlaceIndex>().places_in_unit(home)
+    });
+    let in_objects: u32 = rooms
         .iter()
         .filter_map(|p| by_place.get(p))
         .flatten()
@@ -975,13 +978,15 @@ pub(crate) fn stock_start_pantry(world: &mut World, households: &[(HouseholdId, 
         let places = world.resource::<PlaceIndex>();
         let all = world.resource::<Households>();
         for (id, per_member) in ordered {
-            let Some(hh) = all.0.get(&id) else { continue };
+            let Some((hh, home)) = all.0.get(&id).and_then(|hh| Some((hh, hh.home?))) else {
+                continue;
+            };
             let members = u32::try_from(hh.members.len()).unwrap_or(u32::MAX);
             let qty = match per_member {
                 Some(n) => n.saturating_mul(members),
                 None => default.saturating_mul(members).max(start_pantry_target(
                     world,
-                    hh.home,
+                    home,
                     &hh.members,
                 )),
             };
@@ -989,7 +994,7 @@ pub(crate) fn stock_start_pantry(world: &mut World, households: &[(HouseholdId, 
                 continue;
             }
             let store = places
-                .places_in_unit(hh.home)
+                .places_in_unit(home)
                 .iter()
                 .filter_map(|p| by_place.get(p))
                 .flatten()
@@ -1061,6 +1066,92 @@ pub(crate) fn pantry_need_of(world: &World, entity: Entity) -> u32 {
     world
         .get::<crate::population::HouseholdMember>(entity)
         .map_or(0, |m| pantry_need(world, m.0))
+}
+
+/// Tag der essfertigen Tafel-Portionen für Haushalte ohne Wohnung (Notiz 0070).
+pub const READY_MEAL_TAG: &str = "ready_meal";
+
+/// Hat der Haushalt des Agenten eine Wohnung? `None` ohne Haushalt.
+pub(crate) fn housed(world: &World, entity: Entity) -> Option<bool> {
+    let household = world.get::<HouseholdMember>(entity)?.0;
+    let household = world.resource::<Households>().0.get(&household)?;
+    Some(household.home.is_some())
+}
+
+/// Essfertige Portionen, die die Mitglieder bei sich tragen.
+fn ready_meals(world: &World, household: &Household) -> u32 {
+    let owner = AccountId::Household(household.id);
+    let items = world.resource::<Items>();
+    let catalog = world.resource::<GoodsCatalog>();
+    (household.members.iter())
+        .flat_map(|&member| items.carried_by(member))
+        .filter(|(_, i)| i.owner.as_ref() == Some(&owner) && i.status == ItemStatus::Owned)
+        .filter(|(_, i)| catalog.has_tag(&i.good, READY_MEAL_TAG))
+        .map(|(_, i)| i.qty)
+        .fold(0, u32::saturating_add)
+}
+
+/// Was dem Haushalt von `entity` ohne Wohnung an Essen fehlt: bis zur nächsten Ausgabe der
+/// Tafel und bis zum Ziel mit Reserve. Beide nach derselben Mengenregel wie der Vorrat.
+/// `None` mit Wohnung oder ohne Haushalt.
+fn missing_meals(world: &World, entity: Entity) -> Option<(u32, u32)> {
+    let household = world.get::<HouseholdMember>(entity)?.0;
+    let household = world.resource::<Households>().0.get(&household)?;
+    if household.home.is_some() {
+        return None;
+    }
+    // Die Tafel des Viertels, in dem er ist.
+    let here = world.get::<crate::ai::Location>(entity)?.place;
+    let (rules, members) = food_bank_rules(world, household)?;
+    let cover = cover_days(world, rules.1, here, world.resource::<Clock>().now.day());
+    let have = ready_meals(world, household);
+    Some((
+        trigger(rules.0, members, cover, cover).saturating_sub(have),
+        target(rules.0, members, cover, cover).saturating_sub(have),
+    ))
+}
+
+/// Mengenregeln, Art „Tafel“ und Zahl der Mitglieder; `None` ohne Tafel im Content.
+fn food_bank_rules<'w>(
+    world: &'w World,
+    household: &Household,
+) -> Option<((&'w HouseholdBalance, &'w ChoreKind), u32)> {
+    let rules = world.resource::<ChoreRules>();
+    let kind = rules.kinds.get(&HouseholdKind::FoodBank)?;
+    let members = u32::try_from(household.members.len()).unwrap_or(u32::MAX);
+    Some(((&rules.balance, kind), members))
+}
+
+/// Holt sich, wer keine Wohnung hat, jetzt Essen an der Tafel? Ja, sobald es nicht mehr bis
+/// zur nächsten Ausgabe reicht.
+pub(crate) fn wants_meals(world: &World, agent: AgentId) -> bool {
+    let entity = world.resource::<AgentIndex>().0.get(&agent);
+    let missing = entity.and_then(|&entity| missing_meals(world, entity));
+    missing.is_some_and(|(short, _)| short > 0)
+}
+
+/// Portionen, die die Tafel dem Haushalt des Agenten höchstens gibt (`ReceiveGoods`): ohne
+/// Wohnung, bis das Essen bis zur nächsten Ausgabe reicht, sonst die Fehlmenge der
+/// Haushaltsaufgabe. Der Spieler hat von Hand keine Aufgabe; für ihn gilt das Ziel, das sie
+/// hätte (Notiz 0070).
+pub(crate) fn food_bank_need_of(world: &World, entity: Entity) -> u32 {
+    if let Some((_, missing)) = missing_meals(world, entity) {
+        return missing;
+    }
+    let Some(&HouseholdMember(id)) = world.get::<HouseholdMember>(entity) else {
+        return 0;
+    };
+    if !crate::player::by_hand(world, entity) {
+        return pantry_need(world, id);
+    }
+    let households = &world.resource::<Households>().0;
+    let need = households.get(&id).and_then(|household| {
+        let ((balance, kind), members) = food_bank_rules(world, household)?;
+        let day = world.resource::<Clock>().now.day();
+        let cover = cover_days(world, kind, household.home?, day);
+        Some(target(balance, members, cover, cover).saturating_sub(pantry_stock(world, id)))
+    });
+    need.unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,14 +1242,15 @@ struct HouseholdView {
 
 impl HouseholdView {
     /// `None` auch für den Haushalt des Spielers, solange er sich selbst steuert: Er
-    /// bekommt dann keine Aufgaben (Projektplan, „Randfälle“ 2; Notizen 0050, 0058).
+    /// bekommt dann keine Aufgaben (Projektplan, „Randfälle“ 2; Notizen 0050, 0058). Ohne
+    /// Wohnung gibt es auch im Autopilot nichts zu versorgen (Notiz 0070).
     fn of(world: &World, id: HouseholdId) -> Option<Self> {
         let hh = world.resource::<Households>().0.get(&id)?;
         if crate::player::household_by_hand(world, hh) {
             return None;
         }
         Some(Self {
-            home: hh.home,
+            home: hh.home?,
             members: hh.members.clone(),
             balance: world
                 .resource::<Ledger>()
@@ -1748,9 +1840,6 @@ pub(crate) fn on_task_started(
 /// mit `Create` aus [`CreateReason::FoodBank`]. In Arbeit beim Agenten →
 /// erledigt; sonst Zähler `duplicate`.
 pub(crate) fn on_settled(world: &mut World, agent: AgentId, entity: Entity, plan: &GoodsPlan) {
-    if world.resource::<HouseholdChores>().days.is_empty() {
-        return;
-    }
     let paid = plan.payment.is_some() && !plan.paid.is_empty();
     let parcels: u32 = plan
         .changes
@@ -1767,10 +1856,20 @@ pub(crate) fn on_settled(world: &mut World, agent: AgentId, entity: Entity, plan
     if !paid && parcels == 0 {
         return;
     }
-    let Some(kind) = world
+    let kind = world
         .get::<CurrentTask>(entity)
-        .and_then(|t| task_kind(world, &t.task_id))
-    else {
+        .and_then(|t| task_kind(world, &t.task_id));
+    // Ohne Aufgabe holen an der Tafel der Spieler von Hand und wer keine Wohnung hat
+    // (Notiz 0070): Ausgegeben ist es trotzdem.
+    if kind.is_none()
+        && parcels > 0
+        && let Some(&HouseholdMember(hh)) = world.get::<HouseholdMember>(entity)
+    {
+        let mut chores = world.resource_mut::<HouseholdChores>();
+        let given = chores.counters.food_bank_portions.entry(hh).or_default();
+        *given += u64::from(parcels);
+    }
+    let Some(kind) = kind.filter(|_| !world.resource::<HouseholdChores>().days.is_empty()) else {
         return;
     };
     let booked = match kind {
@@ -2155,7 +2254,11 @@ pub fn home_lacking(world: &World, household: HouseholdId) -> BTreeSet<String> {
     if shelter.needs.is_empty() {
         return BTreeSet::new();
     }
-    let Some(hh) = world.resource::<Households>().0.get(&household) else {
+    let households = &world.resource::<Households>().0;
+    let Some((hh, home)) = households
+        .get(&household)
+        .and_then(|hh| Some((hh, hh.home?)))
+    else {
         return BTreeSet::new();
     };
     let catalog = world.resource::<ObjectCatalog>();
@@ -2164,7 +2267,7 @@ pub fn home_lacking(world: &World, household: HouseholdId) -> BTreeSet<String> {
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for &(_, entity) in world
         .resource::<PlaceIndex>()
-        .places_in_unit(hh.home)
+        .places_in_unit(home)
         .iter()
         .filter_map(|p| by_place.get(p))
         .flatten()

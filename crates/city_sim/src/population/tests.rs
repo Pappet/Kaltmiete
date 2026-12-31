@@ -177,7 +177,11 @@ fn households_match_occupancy_and_roles_match_workplaces() {
             .collect();
         assert_eq!(&roles, members, "{}", unit.id);
         assert_eq!(
-            layout.place_meta(hh.home).unwrap().unit_id.as_deref(),
+            layout
+                .place_meta(hh.home.unwrap())
+                .unwrap()
+                .unit_id
+                .as_deref(),
             Some(unit.id.as_str())
         );
         let mut family = BTreeSet::new();
@@ -187,7 +191,10 @@ fn households_match_occupancy_and_roles_match_workplaces() {
                 sim.world().get::<HouseholdMember>(e),
                 Some(&HouseholdMember(hh.id))
             );
-            assert_eq!(sim.world().get::<Location>(e).unwrap().place, hh.home);
+            assert_eq!(
+                sim.world().get::<Location>(e).unwrap().place,
+                hh.home.unwrap()
+            );
             let identity = sim.world().get::<Identity>(e).unwrap();
             family.insert(identity.last_name.clone());
             let role = sim.world().get::<Role>(e).unwrap();
@@ -413,7 +420,10 @@ fn residents_know_home_workplace_and_street_shops() {
             assert_eq!(known.permanent, shops);
             let home = known.home.unwrap();
             let member = sim.world().get::<HouseholdMember>(e).unwrap();
-            assert_eq!(sim.world().resource::<Households>().0[&member.0].home, home);
+            assert_eq!(
+                sim.world().resource::<Households>().0[&member.0].home,
+                Some(home)
+            );
         }
     };
     check(&sim);
@@ -1635,6 +1645,9 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Gelegenheitsjobs (Issue #170) hat nur der Spieler, von Hand oder im Autopilot.
             // Den Weg prüfen `player::gig` und `city_headless/tests/gelegenheitsjobs.rs`.
             .filter(|id| !crate::player::gig::concerns(&reg.interactions[id.as_str()]))
+            // Ohne Wohnung ist nur der Spieler nach einer Räumung (Issue #171). Den Weg prüfen
+            // `player::lodging` und `city_headless/tests/raeumung.rs`.
+            .filter(|id| !["foodbank.take_meals", "meal.eat", "home.rent"].contains(&id.as_str()))
             // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
             // Flaschensammlers; `mini` hat keinen. Sein Szenario
             // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
