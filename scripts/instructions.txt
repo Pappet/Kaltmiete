@@ -1,0 +1,3 @@
+# Sollwert für scripts/check-instructions.sh: Instruktionen für einen Spieltag, gemessen in der CI.
+# Nur ändern, wenn die Mehrarbeit gewollt ist, und im Pull Request begründen (Notiz 0072).
+3734923905
