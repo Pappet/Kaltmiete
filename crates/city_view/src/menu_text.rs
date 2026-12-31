@@ -21,8 +21,6 @@ pub const MESSAGE_CHARS: usize = 4 * MENU_CHARS;
 /// Platz des Zeitpunkts in der Liste.
 const WHEN_CHARS: usize = 18;
 
-const LOST: &str = "Was danach geschah, geht dabei verloren.";
-
 /// Eine Seite des Menüs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
@@ -117,8 +115,11 @@ fn unsaved(menu: &Menu) -> String {
         None => String::new(),
         Some(playing) => match playing.saved {
             Some(at) if at == playing.now => "Alles ist gespeichert.".to_owned(),
-            Some(at) => format!("Zuletzt gespeichert: {}. {LOST}", clock_text(at)),
-            None => "Dieses Spiel ist noch nicht gespeichert.".to_owned(),
+            Some(at) => format!(
+                "Gespeichert bis {}. Alles danach geht verloren.",
+                clock_text(at)
+            ),
+            None => "Dieses Spiel ist nicht gespeichert und geht verloren.".to_owned(),
         },
     }
 }
@@ -248,8 +249,14 @@ pub fn report(report: &LoadReport, registry: &Registry, player: Option<AgentId>)
     }
     match others {
         0 => {}
-        1 => add("Ein Bewohner fängt neu an.".to_owned(), Tone::Plain),
-        n => add(format!("{n} Bewohner fangen neu an."), Tone::Plain),
+        1 => add(
+            "Ein Bewohner bricht seine Tätigkeit ab.".to_owned(),
+            Tone::Plain,
+        ),
+        n => add(
+            format!("{n} Bewohner brechen ihre Tätigkeit ab."),
+            Tone::Plain,
+        ),
     }
     out
 }

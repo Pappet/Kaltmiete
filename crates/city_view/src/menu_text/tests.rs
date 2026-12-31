@@ -45,7 +45,7 @@ fn seiten() {
     assert_eq!(lines(&name), ["Wie heißt du?", "> Jörg_"]);
     assert_eq!(
         name.about,
-        "Zuletzt gespeichert: Di 18:25. Was danach geschah, geht dabei verloren."
+        "Gespeichert bis Di 18:25. Alles danach geht verloren."
     );
     let load = shown(MenuShot::Refused);
     assert_eq!(
@@ -69,7 +69,7 @@ fn seiten() {
             "Weg: Bett",
             "Neu: Sofa",
             "Verlorene Ware: 2 Stück",
-            "Ein Bewohner fängt neu an.",
+            "Ein Bewohner bricht seine Tätigkeit ab.",
         ]
     );
 }
@@ -106,7 +106,7 @@ fn passt_auf_die_seite() {
     ] {
         let page = shown(page);
         let about = page.about.chars().count();
-        assert!(about <= 2 * MENU_CHARS && page.keys.chars().count() <= MENU_CHARS);
+        assert!(about <= MENU_CHARS && page.keys.chars().count() <= MENU_CHARS);
         for line in &page.lines {
             assert!(line.text.chars().count() <= MENU_CHARS, "{}", line.text);
         }
