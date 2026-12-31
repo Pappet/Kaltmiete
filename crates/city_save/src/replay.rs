@@ -32,6 +32,11 @@
 //! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
+//! - Beginnt das Protokoll an einem Spielstand, nennt der Kopf ihn (Notiz 0071):
+//!   `"save":{"checksum":"16 hex","state_hash":"16 hex"}`. Der Stand liegt daneben und
+//!   heißt gleich ([`crate::file::save_beside`]). Ohne `save` beginnt es bei Tick 0.
+//! - Wie dicht die Hashes stehen, entscheidet der Schreiber. [`crate::session`] setzt
+//!   einen vor und nach jedem Tick mit Intents.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
 //!   letzte Zeile unvollständig, und das Lesen meldet einen Fehler.
 //! - Zugesagt ist nur diese Schreibweise. Der Leser nimmt auch gleichwertiges
@@ -41,7 +46,10 @@
 //! Neue Arten von Einträgen bekommen ein eigenes Feld. Ältere Leser lehnen sie
 //! als unbekannt ab, statt sie zu übergehen.
 
+use crate::SaveHeader;
+use crate::game::Setup;
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
+use city_core::hash::StateHasher;
 use city_core::intent::quality_permille;
 use city_core::{Intent, IntentValueError, LapseGoal, Money, ObjectId, SimTime, TimeScale};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -67,9 +75,53 @@ pub struct ReplayHeader {
     pub load_agents: u32,
     /// Lokale Navigation (`off`, `grid`).
     pub nav: String,
-    /// Beginn der Aufzeichnung nach dem Vorspulen, nur zur Information: Ein
-    /// Replay rechnet ab Tick 0.
+    /// Beginn der Aufzeichnung. Mit `save` der Tick des Stands. Ohne ihn nur zur
+    /// Information: Dann rechnet ein Replay ab Tick 0.
     pub start_tick: u64,
+    /// Spielstand, an dem das Protokoll beginnt. Ältere Leser lehnen das Feld ab.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save: Option<SaveRef>,
+}
+
+/// Woran ein Protokoll seinen Spielstand erkennt. Einen Dateinamen nennt es nicht: Die
+/// Autosaves rücken weiter, und ein Pfad gehört nicht in einen Fehlerbericht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveRef {
+    /// Prüfsumme über die ganze Datei. Der Zustands-Hash genügt nicht, er enthält etwa
+    /// die anstehenden Intents nicht.
+    #[serde(with = "hex64")]
+    pub checksum: u64,
+    /// Zustands-Hash aus dem Kopf des Stands.
+    #[serde(with = "hex64")]
+    pub state_hash: u64,
+}
+
+/// Prüfsumme eines geschriebenen Spielstands für [`SaveRef`].
+pub fn save_checksum(file: &[u8]) -> u64 {
+    let mut hasher = StateHasher::default();
+    hasher.write(file);
+    hasher.finish()
+}
+
+impl ReplayHeader {
+    /// Kopf eines Protokolls ab dem Spielstand `file` mit dem Kopf `save` und dem Aufbau
+    /// `setup`. Last-Agenten stecken schon im Zustand.
+    pub fn from_save(save: &SaveHeader, setup: &Setup, file: &[u8]) -> Self {
+        Self {
+            format: REPLAY_FORMAT,
+            scenario: setup.scenario.clone(),
+            content_checksum: save.content_checksum,
+            load_agents: 0,
+            nav: setup.nav.clone(),
+            start_tick: save.sim_time.ticks(),
+            save: Some(SaveRef {
+                checksum: save_checksum(file),
+                state_hash: save.state_hash,
+            }),
+        }
+    }
 }
 
 /// Inhalt einer Protokollzeile.
@@ -315,27 +367,48 @@ impl RawLine {
         Ok(raw)
     }
 
+    /// Zerlegt die Zeile ohne `..`, und jedes Feld muss benutzt sein: Ein neuer Intent,
+    /// den nur der Schreiber kennt, bricht den Bau.
+    #[deny(unused_variables)]
     fn into_entry(self) -> Result<ReplayEntry, ReplayLineError> {
-        let focus = self.focus.map(|mm| Intent::SetFocus {
+        let Self {
+            tick: _,
+            focus,
+            scale,
+            pose,
+            choose,
+            abort,
+            automate,
+            complete,
+            read,
+            report,
+            autopilot,
+            lapse,
+            lamp,
+            door,
+            pay_arrears,
+            hash,
+        } = self;
+        let focus = focus.map(|mm| Intent::SetFocus {
             position: mm_to_world(mm),
         });
-        let scale = self.scale.map(Intent::SetTimeScale);
-        let pose = self.pose.map(|[x, y, z, yaw, pitch]| Intent::PlayerPose {
+        let scale = scale.map(Intent::SetTimeScale);
+        let pose = pose.map(|[x, y, z, yaw, pitch]| Intent::PlayerPose {
             position: mm_to_world([x, y, z]),
             yaw: cdeg_to_deg(yaw),
             pitch: cdeg_to_deg(pitch),
         });
-        let choose = self.choose.map(|c| Intent::ChooseInteraction {
+        let choose = choose.map(|c| Intent::ChooseInteraction {
             object: c.object,
             interaction: c.interaction,
         });
-        let abort = match self.abort {
+        let abort = match abort {
             Some(false) => {
                 return Err(ReplayLineError::Syntax("`abort` ist immer `true`".into()));
             }
             abort => abort.map(|_| Intent::AbortInteraction),
         };
-        let automate = match self.automate {
+        let automate = match automate {
             Some(false) => {
                 return Err(ReplayLineError::Syntax(
                     "`automate` ist immer `true`".into(),
@@ -343,7 +416,7 @@ impl RawLine {
             }
             automate => automate.map(|_| Intent::AutomateInteraction),
         };
-        let complete = match self.complete {
+        let complete = match complete {
             Some(c) if c.quality > 1000 => {
                 return Err(ReplayLineError::Syntax(
                     "`quality` liegt über 1000 Promille".into(),
@@ -354,9 +427,9 @@ impl RawLine {
                 elapsed: c.elapsed,
             }),
         };
-        let read = self.read.map(|up_to| Intent::MarkMessagesRead { up_to });
-        let report = self.report.map(|object| Intent::ReportDefect { object });
-        let lapse = match self.lapse {
+        let read = read.map(|up_to| Intent::MarkMessagesRead { up_to });
+        let report = report.map(|object| Intent::ReportDefect { object });
+        let lapse = match lapse {
             None => None,
             Some(RawLapse { until, off: None }) => Some(Some(LapseGoal { until })),
             Some(RawLapse {
@@ -370,11 +443,11 @@ impl RawLine {
             }
         };
         let lapse = lapse.map(Intent::SetLapse);
-        let autopilot = self.autopilot.map(Intent::SetAutopilot);
-        let lamp = (self.lamp).map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
-        let door = (self.door).map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
-        let pay = (self.pay_arrears).map(|amount| Intent::PayArrears { amount });
-        let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
+        let autopilot = autopilot.map(Intent::SetAutopilot);
+        let lamp = lamp.map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
+        let door = door.map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
+        let pay = pay_arrears.map(|amount| Intent::PayArrears { amount });
+        let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
             lamp, door, pay,

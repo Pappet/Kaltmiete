@@ -101,6 +101,7 @@ mod bands;
 pub mod collector_report;
 pub mod deposit_report;
 mod items_report;
+pub mod package;
 pub mod perf;
 pub mod player_report;
 #[cfg(feature = "profile")]

@@ -16,8 +16,9 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 Wirtschaft und Verfall (M2) und das begehbare 3D-Viertel (M3) sind umgesetzt; offen sind
 dort Abnahmen am Rechner (#16, #42, #60) und einzelne Folge-Issues. In M4 gibt es den
 Spieler mit Wohnung, Postfach, Zeitraffer, Autopilot, fester Stelle, Gelegenheitsjobs und
-Tagesrückblick. Nach einer Räumung führt ein Weg zurück in die Wohnung (#171). Es fehlen Speichern in der Ansicht (#172),
-Replay ab Speicherstand (#173) und Pfand für den Spieler (#177). `city_view` zeigt das
+Tagesrückblick; nach einer Räumung führt ein Weg zurück in die Wohnung (#171). Es fehlen
+Speichern in der Ansicht (#172), Mitschreiben im Spiel (#173) und Pfand für den Spieler
+(#177). `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Figuren ihren
 Tag leben, ohne gebaute Figuren als Kapseln. Ohne Optionen spielt man darin als Mieter
 der Bruchbude: kochen, einkaufen, warten und schlafen im Zeitraffer, bis dich etwas

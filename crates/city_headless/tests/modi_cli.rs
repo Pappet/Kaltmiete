@@ -29,6 +29,12 @@ fn modi_schliessen_sich_nicht_still_aus() {
         (&["--perf", "days", "--validate"], "--perf"),
         (&["--validate", "--days", "3"], "--days"),
         (&["--tick-budget-ms", "4"], "--perf ticks"),
+        (&["--package", "paket"], "--replay"),
+        (&["--package", "paket", "--validate"], "--replay"),
+        (
+            &["--replay", "x.jsonl", "--package", "paket", "--days", "3"],
+            "--days",
+        ),
         (&["--perf", "days", "--tick-budget-ms", "4"], "--perf ticks"),
     ] {
         let error = refused(args);

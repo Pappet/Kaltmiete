@@ -133,5 +133,7 @@ weniger als eine Woche für Spaß und Gesellschaft.
 ## Folgen
 
 - Code, der `Household::home` liest, muss den Fall ohne Wohnung behandeln.
+- Spielstände von vor dieser Notiz laden: sechs Stände geprüft, auch kurz vor und nach einer Räumung.
+  Ein Spieler, den es darin nicht mehr gibt, kommt nicht zurück.
 - Noch nicht geprüft: ob Peter den Weg versteht. Dafür gibt es `start/tag_vor_der_raeumung.ron`.
 - Nicht enthalten: Neuvermietung an Bewohner, Schulden und Gerichtskosten, Lagermiete.

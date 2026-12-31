@@ -713,12 +713,20 @@ fn five_days_of_autosaves() {
     let plain = lines(&headless(&["--days", "5"]));
     let saving = headless(&["--days", "5", "--autosave", &autosaves]);
     assert_eq!(lines(&saving), plain);
-    assert_eq!(std::fs::read_dir(&autosaves).unwrap().count(), 3);
+    // Je Stand ein Protokoll (Notiz 0071).
+    assert_eq!(std::fs::read_dir(&autosaves).unwrap().count(), 6);
     for (slot, day) in [(1, 4), (2, 3), (3, 2)] {
         let path = format!("{autosaves}/autosave_{slot}.kalt");
         let file = std::fs::File::open(&path).unwrap();
         let header = city_save::read_header(file).unwrap();
         assert_eq!(header.sim_time, SimTime::at(day, 4, 10), "Platz {slot}");
+        // Bis zum nächsten Autosave oder zum Laufende, alle zehn Minuten ein Hash.
+        let played = headless(&["--replay", &path.replace(".kalt", ".jsonl")]);
+        let stderr = String::from_utf8_lossy(&played.stderr);
+        assert!(played.status.success(), "Platz {slot}: {stderr}");
+        let hashes = if slot == 1 { 120 } else { 145 };
+        let hashes = format!("{hashes} Hashes gleich, 0 Intents");
+        assert!(stderr.contains(&hashes), "Platz {slot}: {stderr}");
         let rest = lines(&headless(&["--load", &path, "--days", "5"]));
         assert_eq!(rest.len() as u64, 5 - day);
         // Der angebrochene Tag zählt nur den Rest seiner Schedule-Läufe.
