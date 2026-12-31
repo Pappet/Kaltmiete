@@ -528,7 +528,8 @@ Folgen). Von selbst kam das in 144 Läufen über 56 Tage nicht vor.
 - **Kein Agent:** Niemand fährt sichtbar vor. Der Auftrag wartet in der Schlange, nach der
   Arbeitszeit ist das Objekt heil und der Preis gebucht. Der Zustand danach ist die Mitte des
   Bereichs der Reparatur (75), ohne Zufall.
-- Der Spieler kann einen wartenden Auftrag weiter als Gelegenheitsjob übernehmen.
+- Der Spieler kann einen wartenden Auftrag weiter als Gelegenheitsjob übernehmen. Der Betrieb tritt dann
+  ohne Kosten zurück. Ist er fertig, bevor der Spieler angenommen hat, ist der Job weg.
 - Die alten Aufträge gibt der Betrieb wie bisher auf; die Eigentümer vergeben sie am Folgetag neu.
 - Kein neuer gespeicherter Zustand, kein neues Format. Solange der Handwerker da ist, bleiben alle
   Hashes gleich.
@@ -561,5 +562,7 @@ Reparatur vergehen bis zu 103 Stunden, `RepairTime(72)` hielte ein solcher Lauf 
    aber Haus B verliert niemanden mehr.
 
 Tests: `last_craftsman_leaving_gives_up_district_jobs`,
-`every_priced_type_can_be_repaired_from_outside` (`city_sim`),
+`every_priced_type_can_be_repaired_from_outside`,
+`auswaertiger_betrieb_laesst_dem_spieler_den_vortritt`,
+`auswaertiger_betrieb_ist_schneller_als_die_annahme`, `nie_beide_am_selben_mangel` (`city_sim`),
 `repairs_go_on_after_the_only_craftsman_moved_out` (`city_headless`, Seeds 1–3, in CI).

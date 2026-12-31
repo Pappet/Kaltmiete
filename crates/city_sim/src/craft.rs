@@ -956,6 +956,12 @@ pub(crate) fn outside_repairs(world: &mut World, now: SimTime) {
         let Some(job) = world.resource::<CraftJobs>().active.get(&id).cloned() else {
             continue;
         };
+        // Macht der Spieler es schon, tritt der Betrieb ohne Kosten zurück. Die
+        // Annahme zieht den Auftrag zurück, das hier sichert nur ab.
+        if gig::is_taken(world, job.object) {
+            cancel_stale(world, id, now);
+            continue;
+        }
         let Some(condition) = crate::objects::repair_from_outside(world, job.object) else {
             debug_assert!(false, "`{}` ohne Reparatur im Content", job.type_id);
             continue;
