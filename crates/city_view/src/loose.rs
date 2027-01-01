@@ -53,6 +53,19 @@ fn plain_size(size: Option<ItemSize>) -> Vec3 {
     }
 }
 
+/// Hüllquader ohne Modell, der Fußpunkt im Ursprung.
+pub fn plain_hull(size: Option<ItemSize>) -> [Vec3; 2] {
+    let size = plain_size(size);
+    let half = (size / 2.0).with_y(0.0);
+    [-half, half.with_y(size.y)]
+}
+
+/// So weit reicht ein Hüllquader vom Fußpunkt zur Seite.
+pub fn radius([min, max]: [Vec3; 2]) -> f32 {
+    let reach = min.abs().max(max.abs());
+    reach.x.max(reach.z)
+}
+
 /// Lage in der Welt: auf dem Boden des Stockwerks, gedreht wie `PoseDef::rot`.
 pub fn stand(pose: LoosePose, floor: i8) -> Transform {
     let meters = |cm: i32| mm_to_meters(cm * 10);
@@ -115,10 +128,10 @@ impl LooseItems {
         near.min_by(|a, b| a.2.total_cmp(&b.2))
     }
 
-    /// Wo Gegenstände liegen, auf dem Boden.
-    pub fn spots(&self, room: PlaceId) -> impl Iterator<Item = Vec3> {
+    /// Wo Gegenstände liegen, auf dem Boden, und wie weit sie zur Seite reichen.
+    pub fn spots(&self, room: PlaceId) -> impl Iterator<Item = (Vec3, f32)> {
         let here = self.0.values().filter(move |s| s.room == room);
-        here.map(|s| s.at.translation)
+        here.map(|s| (s.at.translation, radius(s.hull)))
     }
 
     /// Ware, Raum und Lage je Stück, für den Vergleich in Tests.
@@ -195,11 +208,11 @@ impl GoodsLook {
                         ..default()
                     }))
                 });
+                let hull = plain_hull(size);
                 let size = plain_size(size);
-                let half = (size / 2.0).with_y(0.0);
                 let mesh =
                     Mesh::from(Cuboid::from_size(size)).translated_by(Vec3::Y * size.y / 2.0);
-                ([-half, half.with_y(size.y)], vec![(mesh, plain.clone())])
+                (hull, vec![(mesh, plain.clone())])
             }
         };
         Look {

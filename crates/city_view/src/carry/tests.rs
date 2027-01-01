@@ -135,14 +135,16 @@ fn ablegen_wohin_er_sieht() {
 #[test]
 fn nichts_steht_ineinander() {
     let want = Vec3::new(1.0, 0.0, 1.0);
-    let mut lying = Vec::new();
+    let mut lying: Vec<(Vec3, f32)> = Vec::new();
     for _ in 0..12 {
-        let at = beside(want, &lying);
-        let mut near = lying.iter().map(|l: &Vec3| l.distance(at));
-        assert!(near.all(|d| d >= 0.13), "{at}");
+        let at = beside(want, 0.05, &lying);
+        assert!(lying.iter().all(|(l, _)| l.distance(at) >= 0.13), "{at}");
         assert!(at.distance(want) < 0.6);
-        lying.push(at);
+        lying.push((at, 0.05));
     }
+    // Ein Werkzeugkasten braucht mehr Platz als eine Flasche.
+    let at = beside(want, 0.21, &[(want, 0.05)]);
+    assert!((0.29..0.45).contains(&at.distance(want)), "{at}");
 }
 
 /// Aufheben mit `E`, ablegen mit `V`: Die Vorschau steht genau da, wo er danach liegt. Im

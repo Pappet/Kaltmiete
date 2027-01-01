@@ -439,7 +439,7 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
 /// Fragt die Simulation, was am Möbel im Fadenkreuz geht. Was nur Personal darf, fehlt.
 #[allow(clippy::too_many_arguments)]
 pub fn offer(
-    (aimed, aim): (Res<AimedObject>, Res<Aim>),
+    (aimed, aim): (Res<AimedObject>, Option<Res<Aim>>),
     (bag, drop): (Option<Res<Bag>>, Option<Res<Drop>>),
     sim: Res<Sim>,
     clock: Res<Clockwork>,
@@ -463,7 +463,7 @@ pub fn offer(
         offer.set_if_neq(next);
         return;
     }
-    if let (Aim::Item { item, .. }, true) = (&*aim, free) {
+    if let (Some(Aim::Item { item, .. }), true) = (aim.as_deref(), free) {
         next.put((None, Some(*item)), vec![hands.pick_up(*item)], false);
         offer.set_if_neq(next);
         return;
@@ -509,7 +509,7 @@ pub fn offer(
             }
         });
         let mut rows: Vec<Row> = rows.collect();
-        rows.extend(held.and_then(|held| hands.into_container(&held, aimed.object)));
+        rows.extend(held.and_then(|held| hands.at_container(&held, aimed.object)));
         next.set(Some(aimed.object), rows, closed);
     } else {
         next.set(None, Vec::new(), false);

@@ -25,6 +25,7 @@ use bevy::window::PrimaryWindow;
 use city_content::{GIG_CRATE_TAG, ItemSize, Registry};
 use city_core::{Intent, ItemAction, ItemId, Money, ObjectId, PlaceId};
 use city_physics::prelude::{SpatialQuery, first_hit};
+use city_sim::goods::GoodsError;
 use city_sim::goods::loose::container_of;
 use city_sim::{CarrySlot, InteractionError, ItemLocation, ItemStatus, Items, LoosePose, SimWorld};
 
@@ -46,8 +47,10 @@ use crate::shots::Grip;
 /// Vorläufig, Frage an Peter.
 const DROP_FAR: f32 = 1.6;
 const DROP_NEAR: f32 = 0.35;
-/// Liegt näher schon etwas, rückt die Stelle daneben (Meter).
-const DROP_APART: f32 = 0.14;
+/// So viel Luft bleibt zu dem, was schon liegt (Meter), und in solchen Schritten rückt die
+/// Stelle daneben.
+const DROP_GAP: f32 = 0.04;
+const DROP_STEP: f32 = 0.14;
 /// Farbe der Vorschau.
 const GHOST: Color = Color::srgba(0.75, 0.95, 1.0, 0.45);
 
@@ -220,14 +223,21 @@ impl Reach<'_> {
         rows
     }
 
-    /// Zeile an einem öffentlichen Behälter: den gewählten Gegenstand hinein.
-    pub fn into_container(&self, held: &Held, container: ObjectId) -> Option<Row> {
+    /// Zeile an einem öffentlichen Behälter: den gewählten Gegenstand hinein, wenn er so etwas
+    /// nimmt.
+    pub fn at_container(&self, held: &Held, container: ObjectId) -> Option<Row> {
         let (_, def) = container_of(self.sim.world(), container)?;
         if !def.public || is_crate(self.registry, &held.good) {
             return None;
         }
+        let into = ItemAction::PutInto { container };
+        if let Some(InteractionError::Goods(GoodsError::ContainerRejects { .. })) =
+            self.blocked(held.id, into)
+        {
+            return None;
+        }
         let name = act_text::put_into(self.registry, &held.good);
-        Some(self.row(PUT_INTO, &name, held.id, ItemAction::PutInto { container }))
+        Some(self.row(PUT_INTO, &name, held.id, into))
     }
 }
 
@@ -254,17 +264,18 @@ pub fn floor_spot(foot: Vec3, dir: Dir3, hit: Option<Vec3>) -> Vec3 {
     foot + ahead * away.clamp(DROP_NEAR, DROP_FAR)
 }
 
-/// `want`, oder die nächste Stelle daneben, an der noch nichts liegt. Zwei Flaschen an genau
-/// einer Stelle sähen aus wie eine.
-pub fn beside(want: Vec3, lying: &[Vec3]) -> Vec3 {
+/// `want`, oder die nächste Stelle daneben, an der etwas mit dem Radius `own` frei steht. Was
+/// schon liegt, nennt `lying` mit Stelle und Radius. Zwei Flaschen an genau einer Stelle sähen
+/// aus wie eine.
+pub fn beside(want: Vec3, own: f32, lying: &[(Vec3, f32)]) -> Vec3 {
     let free = |at: &Vec3| {
         let mut near = lying.iter();
-        !near.any(|l| (*l - *at).with_y(0.0).length() < DROP_APART - 0.005)
+        !near.any(|(l, r)| (*l - *at).with_y(0.0).length() < r + own + DROP_GAP - 0.005)
     };
-    let rings = (1..=4_u8).flat_map(|ring| {
+    let rings = (1..=5_u8).flat_map(|ring| {
         (0..8_u8).map(move |i| {
             let turn = Quat::from_rotation_y(f32::from(i) * std::f32::consts::FRAC_PI_4);
-            want + turn * Vec3::X * (DROP_APART * f32::from(ring))
+            want + turn * Vec3::X * (DROP_STEP * f32::from(ring))
         })
     });
     std::iter::once(want)
@@ -419,6 +430,7 @@ fn keys(
 /// Die Stelle vor ihm, solange die Tasche offen ist oder er `V` hält.
 fn look_down(
     (mode, bag, sim): (Res<ViewMode>, Res<Bag>, Res<Sim>),
+    content: Res<Content>,
     query: SpatialQuery,
     cam: Single<&Transform, With<FlyCam>>,
     player: Res<Player>,
@@ -426,7 +438,9 @@ fn look_down(
     mut drop: ResMut<Drop>,
 ) {
     let wanted = *mode == ViewMode::FirstPerson && (bag.open || drop.held);
-    let want = wanted.then(|| {
+    let held = bag.chosen(&sim.0).filter(|_| wanted);
+    let want = held.map(|held| {
+        let size = content.registry.goods.get(&held.good).and_then(|g| g.size);
         let (eye, dir) = (cam.translation, cam.forward());
         let foot = eye - Vec3::Y * EYE_HEIGHT;
         let hit = first_hit(&query, eye, dir, 3.0).map(|hit| hit.point);
@@ -435,7 +449,11 @@ fn look_down(
             .iter()
             .zip(room)
             .flat_map(|(loose, room)| loose.spots(room));
-        let spot = beside(floor_spot(foot, dir, hit), &lying.collect::<Vec<_>>());
+        let spot = beside(
+            floor_spot(foot, dir, hit),
+            loose::radius(loose::plain_hull(size)),
+            &lying.collect::<Vec<_>>(),
+        );
         (spot, player.yaw)
     });
     drop.set_if_neq(Drop { want, ..*drop });

@@ -60,14 +60,12 @@ pub(crate) fn played(dir: &TempDir) -> App {
 }
 
 fn lying(good: &str, pose: LoosePose, floor: i8, size: ItemSize) -> LooseItems {
-    let size = plain_size(Some(size));
-    let half = (size / 2.0).with_y(0.0);
     let item = Shown {
         good: good.to_owned(),
         room: PlaceId(1),
         pose,
         at: stand(pose, floor),
-        hull: [-half, half.with_y(size.y)],
+        hull: plain_hull(Some(size)),
         parts: Vec::new(),
         fall: None,
     };
