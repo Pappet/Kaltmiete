@@ -537,7 +537,8 @@ impl History {
         for MaintenanceEvent { at, kind } in events {
             let named = match &kind {
                 MaintenanceEventKind::Failed { object, .. }
-                | MaintenanceEventKind::Repaired { object, .. } => Some(*object),
+                | MaintenanceEventKind::Repaired { object, .. }
+                | MaintenanceEventKind::RepairedFromOutside { object, .. } => Some(*object),
                 other => event_defect(other).and_then(of_defect),
             };
             let job = event_job(&kind);
@@ -777,7 +778,8 @@ fn event_job(kind: &MaintenanceEventKind) -> Option<JobId> {
         | MaintenanceEventKind::Requeued { job, .. }
         | MaintenanceEventKind::GaveUp { job, .. }
         | MaintenanceEventKind::Cancelled { job, .. }
-        | MaintenanceEventKind::Unpaid { job, .. } => Some(*job),
+        | MaintenanceEventKind::Unpaid { job, .. }
+        | MaintenanceEventKind::RepairedFromOutside { job, .. } => Some(*job),
         MaintenanceEventKind::Repaired { job, .. } => *job,
         _ => None,
     }

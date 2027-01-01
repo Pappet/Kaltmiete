@@ -1,0 +1,35 @@
+# Aufnahmeserie „Gegenstände an Figuren, Teil 2“ (#279, Notiz 0079): alles außer Bäckermütze und
+# Schraubenschlüssel, die zeigt figuren_gegenstaende.txt.
+#
+# Szenario scenarios/figuren_taetigkeiten.ron: Mini-Viertel, Seed 1, dazu ein kaputtes Bett, ein
+# kaputter Herd und eine Flaschensammlerin. Tag 1 ist ein Montag.
+#
+# Aufruf aus dem Workspace:
+#   city_view --headless --graubox --scenario scenarios/figuren_taetigkeiten.ron --shots crates/city_view/shots/figuren_gegenstaende_2.txt --out DIR
+#
+# Worauf zu achten ist:
+# - Helm und Wollmütze (01 bis 04): sitzen wie die Bäckermütze.
+# - Werkzeugkasten (02 und 03): steht neben der Figur auf dem Boden, nicht im Möbel.
+# - Teller: am Stehtisch auf der Platte (05), vor dem Kühlschrank waagerecht in der linken
+#   Hand (06). Die Gabel ist rechts.
+# - Brot, Flasche und Dose (07 bis 10): in der rechten Hand, die auch zum Mund geht. Zwischen
+#   zwei Schlucken hängt der Arm, dann zeigt die Flasche nach vorn.
+# - Einkaufsroller (11 und 12): hinter der Sammlerin, der Griff zu ihr.
+#
+# Dass zu diesen Zeiten jemand trägt, wonach das Bild heißt, prüft der Test
+# `serien_zeigen_die_gegenstaende`.
+
+licht tag
+
+1 08:34:30 folge:Florian@-1.8,1.9,-1.8  auto  mehr_01_hard_hat_weg.png
+1 09:00    folge:Florian@1.0,2.2,-1.6  auto  mehr_02_hard_hat_toolbox_open.png
+2 08:50    folge:Florian@-1.5,1.9,1.2  auto  mehr_03_hard_hat_toolbox_open.png
+1 06:53:30 folge:Magdalena@1.6,1.8,1.8  auto  mehr_04_beanie.png
+1 12:28:30 folge:Sofia@-1.2,2.1,1.6  auto  mehr_05_plate_meal_fork_tisch.png
+1 07:36    folge:Frank@-1.1,2.3,-0.15  auto  mehr_06_plate_meal_fork_hand.png
+1 06:43:30 folge:Anna@-2.0,1.8,0.5  auto  mehr_07_bread_slice.png
+1 08:55    folge:Ayşe@-2.6,2.3,-2.0  auto  mehr_08_water_bottle.png
+2 14:10:30 folge:Irina@-1.9,1.7,1.9  auto  mehr_09_soda_can.png
+1 09:01    folge:Ayşe@-1.9,1.7,1.6  auto  mehr_10_beer_bottle.png
+1 15:20    folge:Jasmin_Zimmermann@-2.0,1.7,1.8  auto  mehr_11_collector_trolley.png
+1 15:20    folge:Jasmin_Zimmermann@2.0,1.7,2.0  auto  mehr_12_collector_trolley.png
