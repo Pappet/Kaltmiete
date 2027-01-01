@@ -6,6 +6,7 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
+use super::estate::repair::{self, RepairError};
 use super::gig::{self, GigKind, GigWork};
 use super::{PlayerActivity, by_hand, estate, household_of_player, job, lives_at, lodging};
 use super::{hands, place_of, shop, till};
@@ -32,7 +33,7 @@ use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, RepairBy, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
 
@@ -80,6 +81,13 @@ pub enum PlayerEventKind {
     },
     /// Nicht gemeldet, mit Grund; `PlayerEvent::interaction` ist leer.
     ReportRejected(ReportError),
+    /// Wer den Mangel an `PlayerEvent::object` in seinem Haus behebt
+    /// (`Intent::DecideRepair`); `PlayerEvent::interaction` ist leer, auch beim nächsten.
+    RepairDecided {
+        by: RepairBy,
+    },
+    /// Die Entscheidung zählt nicht, mit Grund.
+    RepairRejected(RepairError),
     /// Er hat die Stelle; um `first` beginnt seine erste Schicht. Hier und bei den folgenden
     /// sind Objekt ([`super::NO_OBJECT`]) und Interaktion leer.
     Hired {
@@ -262,6 +270,10 @@ impl SimWorld {
                     .is_some_and(|id| lodging::offers(world, id, i))
             })
             .filter(|i| estate::offers(world, i))
+            .filter(|i| {
+                self.player()
+                    .is_some_and(|id| repair::offers(world, id, object, i))
+            })
             .filter(|i| suits_home(world, player, i))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
             .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
@@ -409,15 +421,22 @@ fn check(
         {
             return Err(InteractionError::NoLodging);
         }
+        if !world
+            .get::<Agent>(player)
+            .is_some_and(|a| repair::offers(world, a.id, object, wanted))
+        {
+            return Err(InteractionError::ConditionFailed(Condition::MayModify));
+        }
         lodging::refused(world, player, wanted)?;
         estate::refused(world, wanted)?;
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
-    // Ein Gelegenheitsjob öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
+    // Ein Gelegenheitsjob oder eine Reparatur im eigenen Haus öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
     // Nachbarn sind nichts für ihn.
     let now = world.resource::<Clock>().now;
     let interactions = &world.resource::<ObjectCatalog>().interactions;
-    let own = if interactions.get(interaction).is_some_and(gig::concerns) {
+    let for_work = |i| gig::concerns(i) || repair::repairs(i);
+    let own = if interactions.get(interaction).is_some_and(for_work) {
         agent_access(world, player)
     } else {
         agent_access_without_job(world, player)
@@ -515,6 +534,7 @@ pub(crate) fn act(
             } => choose(world, id, player, object, interaction),
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
             PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
+            PlayerCommand::DecideRepair { object, by } => repair::decide(world, object, by),
             PlayerCommand::UseItem { item, action } => {
                 hands::use_item(world, id, player, item, action);
             }

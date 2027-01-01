@@ -324,9 +324,9 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 5.1 | Maklerbüro (aus M1) mit festem Angebot für Haus C: Kaufpreis und vorgegebene Finanzierung (feste Wochenrate) – umgesetzt (Notiz 0093, dort auch die Aufteilung von M5 in Pull Requests): Angebot per Post und am Aushang, sobald 1.320 € in der Kasse sind; 4.000 € Kaufpreis, 1.000 € Anzahlung, 8 % Nebenkosten, dann 30 Wochen zu 100 € an den Verkäufer. Nach der dritten offenen Rate geht das Haus ohne Restschuld zurück. Vorlage `start/makler.ron`. Vorläufig, Frage an Peter: neun Punkte in Notiz 0093 | [H] |
+| 5.1 | Maklerbüro (aus M1) mit festem Angebot für Haus C: Kaufpreis und vorgegebene Finanzierung (feste Wochenrate) – umgesetzt (Notiz 0093, dort auch die Aufteilung von M5 in Pull Requests): Angebot per Post und am Aushang, sobald 1.320 € in der Kasse sind; 4.000 € Kaufpreis, 1.000 € Anzahlung, 8 % Nebenkosten, dann 30 Wochen zu 100 € an den Verkäufer. Nach der dritten offenen Rate geht das Haus ohne Restschuld zurück. Vorlage `start/makler.ron`. Vorläufig, Frage an Peter: acht Punkte in Notiz 0093 | [H] |
 | 5.2 | Eigentumsübergang: bestehende Mietverträge, Konten, Grundsteuer – umgesetzt (Notiz 0093): Verträge, Rückstände, Kautionsanspruch und offene Mängel gehen mit dem Kauf über, ab dem nächsten Montag fließen Miete, Nebenkosten, Grundsteuer und Rate. Ohne Spieler bleibt jeder Hash gleich. Szenario `hauskauf_29_tage` in CI | [H] |
-| 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag | [H] |
+| 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag – umgesetzt (Notiz 0097): Mängel kommen als Post, im Postfach wählt er den Handwerker auf seine Rechnung oder `J` für selbst. Das Vorhaben öffnet ihm nur diese Wohnung. Der Autopilot bestellt, sobald 150 € übrig bleiben. Vorläufig, Frage an Peter: sechs Punkte in Notiz 0097 | [H] |
 | 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug | [H] / [P] |
 | 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung | [H] |
 | 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) | [H] |

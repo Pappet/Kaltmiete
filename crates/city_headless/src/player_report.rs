@@ -449,6 +449,8 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::HouseRateOpen { .. } => "hausrate_offen",
         MessageKind::HouseLost { .. } => "haus_verloren",
         MessageKind::HousePaidOff { .. } => "haus_abbezahlt",
+        MessageKind::HouseDefect { .. } => "haus_defekt",
+        MessageKind::HouseRepaired { .. } => "haus_reparatur",
     }
 }
 

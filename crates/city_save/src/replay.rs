@@ -16,6 +16,7 @@
 //! {"tick":180975,"lapse":{"until":230400}}
 //! {"tick":180980,"autopilot":true}
 //! {"tick":180993,"pay_arrears":37896}
+//! {"tick":180996,"repair":{"object":17,"by":"craftsman"}}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -30,6 +31,7 @@
 //!   Ziel. `{"off":true}` beendet ihn. Dass er von selbst endete, steht nicht im Protokoll.
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
+//! - `repair` nennt, wer einen Mangel in seinem Haus behebt: `craftsman` oder `myself`.
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Beginnt das Protokoll an einem Spielstand, nennt der Kopf ihn (Notiz 0071):
@@ -52,7 +54,8 @@ use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use city_core::hash::StateHasher;
 use city_core::intent::quality_permille;
 use city_core::{
-    Intent, IntentValueError, ItemAction, ItemId, LapseGoal, Money, ObjectId, SimTime, TimeScale,
+    Intent, IntentValueError, ItemAction, ItemId, LapseGoal, Money, ObjectId, RepairBy, SimTime,
+    TimeScale,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
@@ -240,6 +243,9 @@ struct RawLine {
     pay_arrears: Option<Money>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    repair: Option<RawRepair>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<RawItem>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -251,6 +257,39 @@ struct RawLine {
 struct RawChoose {
     object: ObjectId,
     interaction: String,
+}
+
+/// Mangel an einem Objekt in seinem Haus, und wer ihn behebt.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRepair {
+    object: ObjectId,
+    by: RawRepairBy,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawRepairBy {
+    Craftsman,
+    Myself,
+}
+
+impl From<RepairBy> for RawRepairBy {
+    fn from(by: RepairBy) -> Self {
+        match by {
+            RepairBy::Craftsman => Self::Craftsman,
+            RepairBy::Myself => Self::Myself,
+        }
+    }
+}
+
+impl From<RawRepairBy> for RepairBy {
+    fn from(raw: RawRepairBy) -> Self {
+        match raw {
+            RawRepairBy::Craftsman => Self::Craftsman,
+            RawRepairBy::Myself => Self::Myself,
+        }
+    }
 }
 
 /// Lampe eines Raums, mit seiner Orts-ID.
@@ -425,6 +464,12 @@ impl RawLine {
             Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
             Intent::SetDoor { from, to, open } => raw.door = Some(RawDoor { from, to, open }),
             Intent::PayArrears { amount } => raw.pay_arrears = Some(amount),
+            Intent::DecideRepair { object, by } => {
+                raw.repair = Some(RawRepair {
+                    object,
+                    by: by.into(),
+                });
+            }
             Intent::UseItem { item, action } => {
                 raw.item = Some(RawItem {
                     id: item,
@@ -455,6 +500,7 @@ impl RawLine {
             lamp,
             door,
             pay_arrears,
+            repair,
             item,
             hash,
         } = self;
@@ -516,6 +562,10 @@ impl RawLine {
         let lamp = lamp.map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let door = door.map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
         let pay = pay_arrears.map(|amount| Intent::PayArrears { amount });
+        let repair = repair.map(|RawRepair { object, by }| Intent::DecideRepair {
+            object,
+            by: by.into(),
+        });
         let item = item.map(|RawItem { id, action }| Intent::UseItem {
             item: id,
             action: action.into(),
@@ -523,7 +573,7 @@ impl RawLine {
         let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door, pay, item,
+            lamp, door, pay, repair, item,
         ]
         .into_iter()
         .flatten()

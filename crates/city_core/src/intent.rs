@@ -105,6 +105,18 @@ pub enum Intent {
     /// Der Spieler greift von Hand nach einem Gegenstand oder tut etwas mit einem, den er
     /// trägt (Notiz 0081).
     UseItem { item: ItemId, action: ItemAction },
+    /// Der Spieler entscheidet, wer den Mangel an `object` in seinem eigenen Haus behebt
+    /// (Notiz 0097). Geht von überall und darf sich ändern, bis der Handwerker zugeteilt ist.
+    DecideRepair { object: ObjectId, by: RepairBy },
+}
+
+/// Wer einen Mangel im Haus des Spielers behebt ([`Intent::DecideRepair`]). Nur anhängen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RepairBy {
+    /// Der Handwerker, auf seine Rechnung.
+    Craftsman,
+    /// Er selbst, mit eigenem Werkzeug und Ersatzteil.
+    Myself,
 }
 
 /// Was der Spieler mit einem Gegenstand tut ([`Intent::UseItem`]).
@@ -198,7 +210,8 @@ impl Intent {
             | Intent::AutomateInteraction
             | Intent::SwitchLamp { .. }
             | Intent::SetDoor { .. }
-            | Intent::PayArrears { .. } => self,
+            | Intent::PayArrears { .. }
+            | Intent::DecideRepair { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -379,6 +392,10 @@ mod tests {
             Intent::MarkMessagesRead { up_to: u64::MAX },
             Intent::ReportDefect {
                 object: ObjectId(17),
+            },
+            Intent::DecideRepair {
+                object: ObjectId(17),
+                by: RepairBy::Myself,
             },
             Intent::SetLapse(None),
             Intent::SwitchLamp {

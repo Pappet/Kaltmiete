@@ -1,6 +1,9 @@
 # 0093 – Vermieter-Schnitt: Aufteilung von M5, Hauskauf
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+> **Ergänzt durch Notiz 0097 (2027-01-01):** Über Mängel in seinem Haus entscheidet der Spieler selbst. Die
+> selbsttätige Bestellung (Abschnitt „Übergang“, Frage 8) gibt es nicht mehr.
+
+- **Status:** vorgeschlagen, acht Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgaben 5.1 und 5.2)
 - **Ergänzt:** 0019 (Konten), 0028 (Eigentümer und Handwerker), 0031 (Mietverträge), 0057 (Postfach)
@@ -129,14 +132,14 @@ Gebaut ist überall die Empfehlung.
 6. **Mietrückstände seiner Mieter von vor dem Kauf?** Empfehlung: Sie gehören ihm, es ist eine Summe je Vertrag.
 7. **Zahlen auch die anderen Eigentümer Grundsteuer?** Empfehlung: nicht im MVP. Es änderte jeden Hash und das
    Geldband aus Notiz 0048.
-8. **Reparaturen bis 5.3 von selbst auf seine Kosten?** Empfehlung: ja. Sie dürfen seine Kasse bis auf 0 € leeren.
+8. **Reparaturen bis 5.3 von selbst auf seine Kosten?** Erledigt mit Notiz 0097.
 9. **Kauft der Autopilot?** Empfehlung: erst mit 5.7.
 
 ## Folgen
 
 - **5.4:** `contract_terms` nennt den Vermieter aus dem Content. Wer im Haus des Spielers neu vermietet, muss dort den
   Eigentümer aus `Estate` einsetzen.
-- **5.3:** ersetzt die selbsttätige Bestellung. `ActorRights::may_modify` hat den Arm für Eigentümer schon.
+- **5.3:** umgesetzt in Notiz 0097.
 - Ein zweites Haus bräuchte eine Liste statt `Option<House>`. Das ist erst nach dem MVP ein Thema.
 - Ein anderer Eigentümer von Haus C im Content macht Stände mit gekauftem Haus unladbar, wie jeder Wechsel des
   Vermieters.

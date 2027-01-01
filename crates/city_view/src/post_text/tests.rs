@@ -3,7 +3,9 @@ use crate::act_text::tests::assert_plain;
 use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::walk_tests::registry;
 use city_core::ContractId;
+use city_core::PlaceId;
 use city_sim::maintenance::DefectId;
+use city_sim::player::RepairState;
 use city_sim::rent::Charge;
 
 /// Montag der zweiten Woche, 09:00.
@@ -49,6 +51,28 @@ fn repaired(object: u32, type_id: &str) -> MessageKind {
         defect: DefectId(object),
         object: ObjectId(object),
         type_id: type_id.into(),
+    }
+}
+
+fn in_c1(registry: &Registry) -> PlaceId {
+    registry.place_id("mini", "c_flat_1_living").unwrap()
+}
+
+fn house_defect(registry: &Registry, type_id: &str) -> MessageKind {
+    MessageKind::HouseDefect {
+        defect: DefectId(1),
+        object: ObjectId(1),
+        type_id: type_id.into(),
+        place: in_c1(registry),
+    }
+}
+
+fn house_repaired(registry: &Registry, type_id: &str) -> MessageKind {
+    MessageKind::HouseRepaired {
+        defect: DefectId(1),
+        object: ObjectId(1),
+        type_id: type_id.into(),
+        place: in_c1(registry),
     }
 }
 
@@ -329,6 +353,19 @@ fn jede_art_im_klartext() {
             Tone::Bright,
         ),
         (
+            house_defect(&registry, "radiator"),
+            "Haus: Heizkörper kaputt",
+            "Wohnung C1, Haus C, Erdgeschoss.\nSolange es kaputt ist, steht es oben.\n\
+             Dort entscheidest du, wer es repariert.",
+            Tone::Notice,
+        ),
+        (
+            house_repaired(&registry, "radiator"),
+            "Haus: Heizkörper repariert",
+            "Wohnung C1, Haus C, Erdgeschoss.\nEs funktioniert wieder.",
+            Tone::Bright,
+        ),
+        (
             MessageKind::Reinstated { contract: CONTRACT },
             "Kündigung vom Tisch",
             "Alles ist bezahlt, du behältst die Wohnung.",
@@ -584,6 +621,7 @@ fn nachrichten_passen_in_ihren_platz() {
     }
     for id in types {
         kinds.extend([broken(1, id), repaired(1, id)]);
+        kinds.extend([house_defect(&registry, id), house_repaired(&registry, id)]);
     }
     // Ein Job in jeder Wohnung und im Kiosk, für alles, was er dort reparieren kann.
     let until = SimTime::at(8, 20, 0);
@@ -662,6 +700,7 @@ fn kasten_mit_viel_und_wenig() {
                 rent: Some(contract(0, 0, DunningStage::None)),
                 defects: Some((1..=defects).map(|i| defect(i, NOW)).collect()),
                 ordered: BTreeSet::new(),
+                house: Vec::new(),
                 messages: all.iter().rev().map(|m| (m, m.id > 2)).collect(),
                 pick: None,
             };
@@ -705,6 +744,7 @@ fn kasten_im_wortlaut() {
         rent: Some(contract(0, 12_425, DunningStage::Reminder)),
         defects: Some(vec![defect(1, SimTime::at(7, 0, 0))]),
         ordered: BTreeSet::new(),
+        house: Vec::new(),
         messages: vec![(&news, true), (&old, false)],
         pick: Some(Pick::Defect(ObjectId(1))),
     };
@@ -789,4 +829,113 @@ fn zaehler_und_einblendung() {
     let width = |chars: usize| chars as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
     assert!(width(TITLE_CHARS) <= crate::compass::WIDTH);
     assert!(width(len(TOAST_KEY)) <= crate::compass::WIDTH);
+}
+
+/// Mängel in seinem Haus stehen unter denen seiner Wohnung, mit dem, was er wählen kann. Jede
+/// Zeile passt, für jedes Möbel und jeden Stand.
+#[test]
+fn maengel_in_seinem_haus() {
+    let registry = registry();
+    let price = Some(Money(7_900));
+    let start = SimTime::at(8, 9, 0);
+    let states = [
+        (
+            RepairState::Open { price },
+            "offen",
+            "Kaputt seit gestern 08:00.\nDer Handwerker kostet 79,00 €.",
+            "Eingabe: Handwerker · J: selbst · P schließt",
+        ),
+        (
+            RepairState::Open { price: None },
+            "offen",
+            "Kaputt seit gestern 08:00.\nEinen Handwerker gibt es nicht.",
+            "J: selbst machen · P schließt",
+        ),
+        (
+            RepairState::Myself { price },
+            "machst du",
+            "Werkzeug und Ersatzteile gibt es im Kiosk.\nDie Wohnung ist für dich offen.",
+            "Eingabe: Handwerker · P schließt",
+        ),
+        (
+            RepairState::Ordered {
+                start,
+                fixed: false,
+            },
+            "beauftragt",
+            "Der Handwerker kommt etwa Di 09:00.",
+            "J: selbst machen · P schließt",
+        ),
+        (
+            RepairState::Ordered {
+                start: SimTime(0),
+                fixed: true,
+            },
+            "beauftragt",
+            "Der Handwerker kommt bald.",
+            "P schließt",
+        ),
+    ];
+    for (state, word, detail, keys) in states {
+        let house = |type_id: &str| HouseDefect {
+            object: ObjectId(7),
+            type_id: type_id.into(),
+            place: in_c1(&registry),
+            since: SimTime::at(6, 8, 0),
+            state,
+        };
+        let mut mail = Mail {
+            now: NOW,
+            rent: None,
+            defects: Some(Vec::new()),
+            ordered: BTreeSet::new(),
+            house: vec![house("radiator")],
+            messages: Vec::new(),
+            pick: Some(Pick::House(ObjectId(7))),
+        };
+        let now = page(&mail, &registry);
+        assert_eq!(now.defects[0].text, "Kaputt in deinem Haus");
+        let row = format!("> Heizkörper, Wohnung C1 · {word}");
+        assert_eq!(now.defects[1].text, row);
+        let want = format!("Wohnung C1, Haus C, Erdgeschoss.\n{detail}");
+        assert_eq!((now.detail.as_str(), now.keys), (want.as_str(), keys));
+        assert!(now.detail.lines().count() <= DETAIL_LINES);
+        assert!(
+            now.detail
+                .lines()
+                .chain([now.keys])
+                .all(|l| l.chars().count() <= POST_CHARS)
+        );
+        // Der längste Name einer Wohnung, für alles, was kaputtgehen kann.
+        let empty = registry.place_id("mini", "c_flat_3_living").unwrap();
+        for (type_id, object) in &registry.objects {
+            if !object.interactions.iter().any(|i| i.starts_with("repair.")) {
+                continue;
+            }
+            mail.house = vec![HouseDefect {
+                place: empty,
+                ..house(type_id)
+            }];
+            mail.pick = None;
+            let alone = page(
+                &Mail {
+                    defects: None,
+                    ..mail.clone()
+                },
+                &registry,
+            )
+            .defects;
+            assert!(
+                alone.iter().all(|l| l.text.chars().count() <= POST_CHARS),
+                "{alone:?}"
+            );
+            mail.defects = Some((1..=3).map(|i| defect(i, NOW)).collect());
+            let lines = page(&mail, &registry).defects;
+            assert_eq!(lines.len(), 1 + DEFECT_LINES);
+            assert!(
+                lines.iter().all(|l| l.text.chars().count() <= POST_CHARS),
+                "{lines:?}"
+            );
+        }
+    }
 }

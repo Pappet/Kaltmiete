@@ -359,7 +359,7 @@ relink! {
     Estate { listed, house }
     House {
         building, owner, seller, since, weekly_rate, weekly_tax, debt, open_rates, open_tax,
-        overdue_since,
+        overdue_since, own_repair,
     }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
@@ -532,6 +532,10 @@ impl Relink for PlayerCommand {
                 object: ObjectId(_),
             }
             | Self::PayArrears { amount: Money(_) }
+            | Self::DecideRepair {
+                object: ObjectId(_),
+                by: _,
+            }
             | Self::UseItem {
                 item: ItemId(_),
                 action: _,
@@ -591,6 +595,18 @@ impl Relink for MessageKind {
             }
             | Self::HouseLost { building: _ }
             | Self::HousePaidOff { building: _ }
+            | Self::HouseDefect {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
+                place: PlaceId(_),
+            }
+            | Self::HouseRepaired {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
+                place: PlaceId(_),
+            }
             | Self::Stored {
                 count: _,
                 fee: Money(_),

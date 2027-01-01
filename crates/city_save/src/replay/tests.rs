@@ -1,6 +1,6 @@
 use super::*;
 use city_core::hash::splitmix64;
-use city_core::{Money, Vec3};
+use city_core::{Money, RepairBy, Vec3};
 use serde_json::json;
 
 fn header() -> ReplayHeader {
@@ -122,6 +122,13 @@ fn format_ist_festgeschrieben() {
                 },
             },
         ),
+        (
+            180_996,
+            Intent::DecideRepair {
+                object: ObjectId(17),
+                by: RepairBy::Craftsman,
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -154,6 +161,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
 {{"tick":180993,"pay_arrears":37896}}
 {{"tick":180994,"item":{{"id":12,"do":{{"put_down":[1500,0,-2250,9000]}}}}}}
+{{"tick":180996,"repair":{{"object":17,"by":"craftsman"}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -568,6 +576,10 @@ every_intent! {
     Intent::PayArrears { .. } => [
         Intent::PayArrears { amount: Money(1) },
         Intent::PayArrears { amount: Money(i64::MAX) },
+    ],
+    Intent::DecideRepair { .. } => [
+        Intent::DecideRepair { object: ObjectId(1), by: RepairBy::Craftsman },
+        Intent::DecideRepair { object: ObjectId(1), by: RepairBy::Myself },
     ],
     Intent::UseItem { .. } => [
         using(ItemAction::PickUp),

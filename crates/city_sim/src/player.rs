@@ -49,6 +49,7 @@ pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::{by_hand, is_on_autopilot};
 pub use door::OpenDoors;
+pub use estate::repair::{HouseDefect, RepairError, RepairState};
 pub use estate::{Estate, EstateRules, House, HouseOffer};
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
