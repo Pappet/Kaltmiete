@@ -57,7 +57,7 @@ impl LoosePose {
 /// Zufällige Ablagepose im Grundriss `rect`, mindestens `margin_cm` von der
 /// Kante; ist der Raum dafür zu schmal, auf der Mittellinie. Den Strom gibt
 /// der Aufrufer (`determinism::drop_rng` für einen Agenten). Immer drei
-/// Züge. Möbel und Türöffnungen zählen noch nicht.
+/// Züge. Möbel und Türöffnungen zählen hier nicht, danach rückt `ground::settled`.
 pub fn drop_pose(rng: &mut ChaCha8Rng, rect: &GridRect, margin_cm: u32) -> LoosePose {
     let mut below = |n: u64| (rng.next_u64() % n) as i64;
     let mut axis = |from: i32, cells: u32| {

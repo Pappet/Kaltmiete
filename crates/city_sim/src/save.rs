@@ -688,6 +688,9 @@ fn fill(
 
     let world = sim.world_mut();
     debug_assert_eq!(world.resource::<Clock>().now, now);
+    for district in &districts {
+        crate::goods::ground::add_district(world, registry, district);
+    }
     world.insert_resource(Districts(districts));
     world.insert_resource(intents);
     world.insert_resource(inputs);
@@ -739,7 +742,7 @@ fn fill(
         world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
     }
     world.insert_resource(departures);
-    crate::player::relink_player(world, registry);
+    crate::player::relink_player(world);
     crate::player::estate::relink(world);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
