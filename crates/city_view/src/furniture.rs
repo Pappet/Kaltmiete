@@ -80,7 +80,7 @@ impl Kind {
             "bed" | "bed_metal" => Kind::Sleep,
             "toilet" | "shower" | "faucet" => Kind::Sanitary,
             "stove" | "fridge" | "kitchen_sink" | "bakery_oven" => Kind::Kitchen,
-            "sofa" | "tv" => Kind::Seating,
+            "sofa" | "tv" | "crt_tv" => Kind::Seating,
             "bakery_counter" | "kiosk_counter" | "bakery_display" | "kiosk_display"
             | "standing_table" | "staff_table" | "food_bank_counter" => Kind::Shop,
             "radiator" => Kind::Heating,
@@ -682,6 +682,7 @@ mod tests {
             "radiator",
             "sofa",
             "tv",
+            "crt_tv",
             "bakery_counter",
             "bakery_oven",
             "kiosk_counter",

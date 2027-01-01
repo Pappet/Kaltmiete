@@ -299,7 +299,7 @@ fn flats_are_furnished_for_their_households() {
                 unit.id
             );
             assert_eq!(
-                count("sofa") + count("tv"),
+                count("sofa") + count("tv") + count("crt_tv"),
                 0,
                 "{}: leere Wohnung möbliert",
                 unit.id

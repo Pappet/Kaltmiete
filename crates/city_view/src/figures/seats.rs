@@ -60,7 +60,7 @@ struct Seat {
 }
 
 /// Alle Plätze. `tests::jeder_platz_steht_in_der_tabelle` hält sie mit dem Content zusammen.
-const SEATS: [Seat; 6] = [
+const SEATS: [Seat; 7] = [
     // Die Sitzfläche reicht bis 0,40 vor die Mitte und liegt 0,445 hoch.
     Seat {
         object: "sofa",
@@ -111,6 +111,14 @@ const SEATS: [Seat; 6] = [
     // Vorläufig, Frage an Peter: stehend fernsehen, bis das Sofa gegenüber steht.
     Seat {
         object: "tv",
+        slot: "watch",
+        tag: "sit_watch",
+        stance: Stance::Stand,
+        ahead: None,
+        height: [0.0, 0.0],
+    },
+    Seat {
+        object: "crt_tv",
         slot: "watch",
         tag: "sit_watch",
         stance: Stance::Stand,

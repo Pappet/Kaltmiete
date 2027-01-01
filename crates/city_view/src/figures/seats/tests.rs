@@ -91,7 +91,11 @@ fn plaetze_drehen_mit_dem_moebel() {
             let yaw = p.slots[0].yaw_cdeg as f32 / 100.0;
             // Yaw 0 blickt nach −Z.
             let look = Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z;
-            let away = if p.object_type == "tv" { -1.0 } else { 1.0 };
+            let away = if p.object_type.ends_with("tv") {
+                -1.0
+            } else {
+                1.0
+            };
             assert!((look * away).distance(spot.forward) < 1e-5, "{}", p.object);
             assert_eq!(spot.yaw, yaw);
             for (leg, want) in LEGS.into_iter().zip(want(&p.object_type)) {
@@ -118,6 +122,7 @@ fn hoehe_als_kasten() {
         ("sofa", 0.0, 0.0),
         ("toilet", 0.0, 0.0),
         ("tv", 0.0, 0.0),
+        ("crt_tv", 0.0, 0.0),
     ] {
         let heights = [true, false].map(|modelled| spot(object, modelled).height());
         assert_eq!(heights, [model, boxed], "{object}");

@@ -160,7 +160,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_3_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "a_flat_3_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_3_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "a_flat_3_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "a_flat_3_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -208,7 +208,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_4_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "a_flat_4_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_4_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "a_flat_4_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "a_flat_4_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -466,7 +466,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_2_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "b_flat_2_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_2_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "b_flat_2_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "b_flat_2_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -610,7 +610,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_5_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "b_flat_5_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_5_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "b_flat_5_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "b_flat_5_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -790,7 +790,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "c_flat_2_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "c_flat_2_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "c_flat_2_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "c_flat_2_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "c_flat_2_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(

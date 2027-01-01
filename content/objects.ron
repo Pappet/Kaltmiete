@@ -194,6 +194,22 @@ ObjectsFile(
             // +0,015); Oberkante des Geräts bei 0,46 + 0,09 + 0,58 = 1,13 m.
             footprint: Some(Footprint(width: 1.18, depth: 0.45, height: 1.13, offset: (0.0, 0.015))),
         ),
+        // Variante von `tv` (Issue #272) für die Wohnungen der Rentner und
+        // Arbeitslosen: gleicher Slot, gleiche Interaktion.
+        ObjectType(
+            id: "crt_tv",
+            name: "Röhrenfernseher",
+            model: "props/furniture/crt_tv.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "watch", offset: (0.0, 0.0, 1.8), facing: 180.0, pose: Sit, binding: Any),
+            ],
+            interactions: ["tv.watch"],
+            price: 290,
+            // crt_tv.sculta: Gehäuse 0,64 breit, hinten bis −0,22, Regler vorn
+            // bis +0,237; Antenne bis 0,849.
+            footprint: Some(Footprint(width: 0.64, depth: 0.46, height: 0.85, offset: (0.0, 0.009))),
+        ),
         ObjectType(
             id: "bakery_counter",
             name: "Bäckerei-Theke",
