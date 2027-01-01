@@ -17,8 +17,8 @@ use crate::climate::{indoor_temperature, is_asleep};
 use crate::components::{Agent, Needs};
 use crate::craft::job_places;
 use crate::day_plan::DayPlans;
-use crate::needs::{agent_rates, need_value_at};
-use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
+use crate::needs::{agent_rates, need_value_with_gain};
+use crate::objects::{ActiveInteraction, ObjectCatalog, over_time_gain};
 use crate::scheduler::AgentIndex;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -284,16 +284,17 @@ fn count(
 /// Wert eines Bedürfnisses jetzt, mit den Raten und Gewinnen des Agenten. Liest
 /// nur: Ein Fortschreiben im Takt würde die Rundung aller Läufe ändern.
 fn need_value(world: &World, entity: Entity, need: &str, now: SimTime) -> Option<f32> {
-    let gains = active_gains(
-        world.resource::<ObjectCatalog>(),
-        world.get::<ActiveInteraction>(entity),
-    );
-    need_value_at(
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let gain = world
+        .get::<ActiveInteraction>(entity)
+        .and_then(|a| interactions.get(&a.interaction_id))
+        .map_or(0.0, |i| over_time_gain(i, need));
+    need_value_with_gain(
         world.get::<Needs>(entity)?,
         need,
         now,
         &agent_rates(world, entity),
-        &gains,
+        gain,
     )
 }
 

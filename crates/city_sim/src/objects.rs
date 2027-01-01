@@ -23,7 +23,7 @@ use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 /// Katalog aller Objekttypen und Interaktionen aus der `Registry`.
@@ -83,20 +83,28 @@ impl ObjectsByPlace {
 #[derive(Resource, Debug, Default)]
 pub struct InteractionSchedule {
     active_ends: BTreeMap<AgentId, SimTime>,
+    /// Abgeleitet aus `active_ends`: nach Zeit geordnet. [`Self::next_end`]
+    /// läuft in jedem Schritt.
+    by_end: BTreeSet<(SimTime, AgentId)>,
 }
 
 impl InteractionSchedule {
     pub fn record(&mut self, agent: AgentId, ends_at: SimTime) {
-        self.active_ends.insert(agent, ends_at);
+        if let Some(old) = self.active_ends.insert(agent, ends_at) {
+            self.by_end.remove(&(old, agent));
+        }
+        self.by_end.insert((ends_at, agent));
     }
 
     pub fn remove(&mut self, agent: AgentId) {
-        self.active_ends.remove(&agent);
+        if let Some(end) = self.active_ends.remove(&agent) {
+            self.by_end.remove(&(end, agent));
+        }
     }
 
     /// Frühester Abschlusszeitpunkt einer laufenden Interaktion.
     pub fn next_end(&self) -> Option<SimTime> {
-        self.active_ends.values().copied().min()
+        self.by_end.first().map(|&(end, _)| end)
     }
 }
 
@@ -570,6 +578,20 @@ pub fn over_time_gains(interaction: &Interaction) -> NeedGains {
         }
     }
     gains
+}
+
+/// Der Eintrag für `need` aus [`over_time_gains`], 0 ohne einen; ohne die übrigen
+/// anzulegen.
+pub(crate) fn over_time_gain(interaction: &Interaction, need: &str) -> f32 {
+    let mut gain = 0.0;
+    for effect in &interaction.effects {
+        if let Effect::ChangeNeedOverTime(id, rate_per_hour) = effect
+            && id == need
+        {
+            gain += rate_per_hour;
+        }
+    }
+    gain
 }
 
 /// Laufende Bedürfnis-Gewinne eines Agenten (leer, wenn er nichts tut oder die
@@ -1204,7 +1226,6 @@ pub(crate) fn need_wake_time(
     rates: &NeedRates,
     now: SimTime,
 ) -> Option<SimTime> {
-    let gains = over_time_gains(interaction);
     interaction
         .wake_below
         .iter()
@@ -1214,7 +1235,7 @@ pub(crate) fn need_wake_time(
                 return Some(now);
             }
             let decay = rates.0.get(need).copied().unwrap_or(0.0);
-            let net = gains.get(need).copied().unwrap_or(0.0) - decay;
+            let net = over_time_gain(interaction, need) - decay;
             if net >= 0.0 {
                 return None;
             }
@@ -1880,6 +1901,52 @@ mod tests {
 
     fn repo_registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
+    }
+
+    /// Der frühere Eintrag eines Agenten zählt nach Verkürzen und Entfernen nicht mehr.
+    #[test]
+    fn next_end_follows_changes() {
+        let mut schedule = InteractionSchedule::default();
+        assert_eq!(schedule.next_end(), None);
+        schedule.record(AgentId(1), SimTime(50));
+        schedule.record(AgentId(2), SimTime(50));
+        schedule.record(AgentId(3), SimTime(80));
+        schedule.record(AgentId(3), SimTime(20));
+        assert_eq!(schedule.next_end(), Some(SimTime(20)));
+        schedule.record(AgentId(3), SimTime(90));
+        assert_eq!(schedule.next_end(), Some(SimTime(50)));
+        schedule.remove(AgentId(1));
+        schedule.remove(AgentId(1));
+        assert_eq!(schedule.next_end(), Some(SimTime(50)));
+        schedule.remove(AgentId(2));
+        assert_eq!(schedule.next_end(), Some(SimTime(90)));
+        schedule.remove(AgentId(3));
+        assert_eq!(schedule.next_end(), None);
+        assert!(schedule.by_end.is_empty());
+    }
+
+    /// Der einzelne Gewinn ist bitgleich mit dem Eintrag in der ganzen Liste, auch wenn
+    /// eine Interaktion ein Bedürfnis mehrfach nennt.
+    #[test]
+    fn single_gain_matches_all_gains() {
+        let reg = repo_registry();
+        let mut double = reg.interactions["bed.sleep"].clone();
+        double
+            .effects
+            .push(Effect::ChangeNeedOverTime("energy".into(), 0.1));
+        for interaction in reg.interactions.values().chain([&double]) {
+            let all = over_time_gains(interaction);
+            for need in reg.needs.keys() {
+                let expected = all.get(need).copied().unwrap_or(0.0);
+                let gain = over_time_gain(interaction, need);
+                assert_eq!(
+                    gain.to_bits(),
+                    expected.to_bits(),
+                    "{} {need}",
+                    interaction.id
+                );
+            }
+        }
     }
 
     #[test]

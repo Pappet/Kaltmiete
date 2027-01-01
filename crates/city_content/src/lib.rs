@@ -42,7 +42,7 @@ pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CITY_OWNER,
-    CustomerHours, CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect,
+    CustomerHours, CustomerWindow, DistrictDef, DistrictLayout, Entry, GRID_CELL_METERS, GridRect,
     HomeNeed, HouseholdStartDef, LampControl, Occupancy, OpeningHours, OutdoorZoneDef,
     OutdoorZoneKind, PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef,
     PortalKind, RoomDef, UnitDef, UnitKind,

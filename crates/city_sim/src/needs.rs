@@ -197,15 +197,15 @@ pub fn advance_needs(needs: &mut Needs, to: SimTime, rates: &NeedRates, gains: &
         needs.values.entry(id.clone()).or_insert(0.0);
     }
     for (id, value) in needs.values.iter_mut() {
-        *value = advanced(id, *value, hours, rates, gains);
+        let gain = gains.get(id).copied().unwrap_or(0.0);
+        *value = advanced(id, *value, hours, rates, gain);
     }
     needs.updated_at = to;
 }
 
 /// Wert `value` des Bedürfnisses `id` nach `hours` Spielstunden.
-fn advanced(id: &str, value: f32, hours: f64, rates: &NeedRates, gains: &NeedGains) -> f32 {
+fn advanced(id: &str, value: f32, hours: f64, rates: &NeedRates, gain: f32) -> f32 {
     let decay = rates.0.get(id).copied().unwrap_or(0.0);
-    let gain = gains.get(id).copied().unwrap_or(0.0);
     let net = f64::from(gain) - f64::from(decay);
     (f64::from(value) + net * hours).clamp(0.0, 100.0) as f32
 }
@@ -219,12 +219,24 @@ pub fn need_value_at(
     rates: &NeedRates,
     gains: &NeedGains,
 ) -> Option<f32> {
+    let gain = gains.get(id).copied().unwrap_or(0.0);
+    need_value_with_gain(needs, id, at, rates, gain)
+}
+
+/// [`need_value_at`] mit dem Gewinn `gain` für genau dieses Bedürfnis.
+pub(crate) fn need_value_with_gain(
+    needs: &Needs,
+    id: &str,
+    at: SimTime,
+    rates: &NeedRates,
+    gain: f32,
+) -> Option<f32> {
     let value = *needs.values.get(id)?;
     if at <= needs.updated_at {
         return Some(value);
     }
     let hours = (at - needs.updated_at) as f64 / SimTime::TICKS_PER_HOUR as f64;
-    Some(advanced(id, value, hours, rates, gains))
+    Some(advanced(id, value, hours, rates, gain))
 }
 
 /// Wert der Bedürfnisse zum Zeitpunkt `at`, ohne den gespeicherten Zustand zu ändern.
