@@ -1,0 +1,46 @@
+// Zäune und Tore der beiden Höfe (Issue #295, Notiz 0075).
+//
+// Der Rand ist dicht: Die Felder stoßen aneinander und an die Hauswände, Lücken gibt es keine.
+// Das prüft `hoefe_sind_dicht` in `city_graybox`. Wer ein Feld verschiebt, öffnet den Hof.
+DecorFile(
+    decor: [
+        // Haus A, Eisen. Norden:
+        Standing(prop: "courtyard_fence", room: "backyard", x: 1, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 3, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 5, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 7, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 9, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 11, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 13, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 15, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 17, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 19, y: -19.94),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 21, y: -19.94),
+        // Westen, bis an die Hauswand:
+        Standing(prop: "courtyard_fence", room: "backyard", x: 0.06, y: -18.88, rot: 90),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 0.06, y: -16.88, rot: 90),
+        Standing(prop: "courtyard_fence", room: "backyard", x: 0.06, y: -14.88, rot: 90),
+        Standing(prop: "courtyard_fence_short", room: "backyard", x: 0.06, y: -12.99, rot: 90),
+        // Tor vor der Gasse zwischen Haus A und Haus B, die Straßenseite nach Süden:
+        Standing(prop: "courtyard_gate", room: "backyard", x: 20.9, y: -12.22),
+        // Haus B, Maschendraht. Norden:
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 23, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 25, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 27, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 29, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 31, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 33, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 35, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 37, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 39, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 41, y: -19.94),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 43, y: -19.94),
+        // Osten, bis an das Tor:
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 43.94, y: -18.88, rot: 270),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 43.94, y: -16.88, rot: 270),
+        Standing(prop: "chainlink_fence", room: "backyard_east", x: 43.94, y: -14.88, rot: 270),
+        Standing(prop: "chainlink_fence_short", room: "backyard_east", x: 43.94, y: -12.99, rot: 270),
+        // Tor vor der Gasse zwischen Haus B und Haus C:
+        Standing(prop: "courtyard_gate", room: "backyard_east", x: 42.78, y: -12.22),
+    ],
+)

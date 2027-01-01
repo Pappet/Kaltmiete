@@ -214,7 +214,8 @@ impl<'a> Work<'_, 'a> {
         let blocking = new.iter().filter(|p| p.placed.blocks);
         self.blocking.extend(blocking.map(obstacle));
         if matches!(group.place, GroupPlace::Wall { .. }) {
-            self.fronts.push(front(&new[0].placed));
+            self.fronts
+                .push(ahead(&new[0].placed.way, new[0].placed.rot));
         }
         self.pieces.extend(new);
     }
@@ -489,8 +490,8 @@ impl<'a> Work<'_, 'a> {
                     } => {
                         let (dx, dy) = rotate_any(*x_mm, *z_mm, turn);
                         let loose = luck.roll(n + 2) % (u64::from(*loose) + 1);
-                        let top = anchor.body.y[1] - floor;
-                        let base = anchor.body.y[0] - floor;
+                        let top = anchor.placed.max_mm[1] - floor;
+                        let base = anchor.placed.min_mm[1] - floor;
                         let def = DecorDef::OnDecor {
                             prop: prop.id.clone(),
                             room: key_of(self.room),
@@ -575,10 +576,6 @@ fn ahead(plan: &PlanRect, rot: u16) -> PlanRect {
         Side::South => PlanRect::new(x0, y1, x1, y1 + FRONT_MM),
         Side::West => PlanRect::new(x0 - FRONT_MM, y0, x0, y1),
     }
-}
-
-fn front(p: &DecorPlacement) -> PlanRect {
-    ahead(&p.plan(), p.rot)
 }
 
 /// Abstand zweier Rechtecke (mm, Summe beider Achsen).

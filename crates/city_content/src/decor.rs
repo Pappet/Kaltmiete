@@ -45,6 +45,10 @@ pub struct Prop {
     pub min_mm: [i32; 3],
     #[serde(rename = "max", deserialize_with = "corner")]
     pub max_mm: [i32; 3],
+    /// Standfläche `[x0, z0, x1, z1]` (mm), wenn das Prop erst über Kopfhöhe ausladend wird,
+    /// etwa ein Baum. Im Weg ist dann nur sie.
+    #[serde(rename = "foot", default, deserialize_with = "foot")]
+    pub foot_mm: Option<[i32; 4]>,
 }
 
 impl Prop {
@@ -81,6 +85,19 @@ fn corner<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[i32; 3], D::Err
     );
     let Corner(x, y, z) = Corner::deserialize(deserializer)?;
     Ok([x, y, z])
+}
+
+/// Standfläche im RON in Metern.
+fn foot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<[i32; 4]>, D::Error> {
+    #[derive(Deserialize)]
+    struct Foot(
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+    );
+    let foot = Option::<Foot>::deserialize(deserializer)?;
+    Ok(foot.map(|Foot(x0, z0, x1, z1)| [x0, z0, x1, z1]))
 }
 
 /// Inhalt einer Datei unter `content/decor/<viertel>/`.
@@ -540,6 +557,12 @@ pub(crate) fn check_decor(registry: &Registry, issues: &mut Issues) {
         if (0..3).any(|k| prop.min_mm[k] >= prop.max_mm[k]) {
             let error = invalid(&prop.id, "`min` liegt nicht unter `max`".into());
             issues.push(Rule::Schema, PROPS, error);
+        }
+        if let Some([x0, z0, x1, z1]) = prop.foot_mm
+            && (x1 - x0).min(z1 - z0) <= MIN_FOOTPRINT_SIDE_MM
+        {
+            let reason = format!("`foot` ist nicht breiter als {MIN_FOOTPRINT_SIDE_MM} mm");
+            issues.push(Rule::Schema, PROPS, invalid(&prop.id, reason));
         }
     }
     for (district, all) in &set.districts {

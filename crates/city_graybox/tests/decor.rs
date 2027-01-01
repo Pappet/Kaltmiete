@@ -494,3 +494,43 @@ fn moebel_bleiben_stehen() {
         city_graybox::light_switches(layout, &gb, &without)
     );
 }
+
+/// Was über Kopfhöhe auslädt, steht nur mit seiner Standfläche im Weg, darf über den Rand ragen
+/// und stößt oben trotzdem an.
+#[test]
+fn baum_am_strassenrand() {
+    let tree = |x: f32, y: f32| {
+        format!(r#"Standing(prop: "tree_street", room: "street", x: {x}, y: {y}, rot: 90)"#)
+    };
+    let (reg, gb, furn) = set_up(living(), "");
+    let layout = reg.district_layout("test").unwrap();
+    let spaces = city_graybox::spaces(reg.district("test").unwrap(), layout).0;
+    let street = spaces.iter().find(|s| s.key == "street").unwrap().rect;
+    drop((gb, furn));
+    // Der Stamm steht 0,3 m vor dem südlichen Rand, die Krone ragt darüber hinaus.
+    let edge = (street.y1 - 300) as f32 / 1_000.0;
+    let (_, gb, furn) = set_up(living(), &tree(3.0, edge));
+    assert_eq!(furn.decor_findings, []);
+    let [d] = &furn.decor[..] else { panic!() };
+    assert!(d.plan().y1 > street.y1 && d.way.y1 < street.y1);
+    assert!(d.way.width() < 400 && d.plan().width() > 2_500, "{d:?}");
+    let colliders = city_graybox::colliders(&gb, &furn);
+    let trunk = colliders.iter().find(|c| c.kind == ColliderKind::Decor);
+    let city_graybox::ColliderShape::Cuboid { min_mm, max_mm } = trunk.unwrap().shape else {
+        panic!("{trunk:?}");
+    };
+    assert_eq!((min_mm[0], max_mm[0]), (d.way.x0, d.way.x1));
+    // Nah am Haus steckt die Krone in der Wand, zwei Bäume wachsen ineinander.
+    one(living(), &tree(3.0, 0.8), Rule::Placement, "steckt in");
+    let pair = [tree(3.0, edge), tree(5.0, edge)].join(",");
+    one(
+        living(),
+        &pair,
+        Rule::Placement,
+        "überlappt `2 tree_street`",
+    );
+    // Darunter ist Platz.
+    let bench = r#"Standing(prop: "park_bench", room: "street", x: 4.2, y: 2)"#;
+    let under = format!("{}, {bench}", tree(3.0, 2.0));
+    assert_eq!(findings(living(), &under), []);
+}

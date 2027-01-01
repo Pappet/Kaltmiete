@@ -435,7 +435,7 @@ impl Who<'_> {
                 .filter(|d| d.place == self.v.place);
             let decor = near.any(|d| {
                 let high = d.max_mm[1] - floor > MAT_MM && d.min_mm[1] - floor < BOX_HEIGHT_MM;
-                high && hits(d.plan())
+                high && hits(d.way)
             });
             same_room && !furniture && !decor
         })

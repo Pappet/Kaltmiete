@@ -93,7 +93,8 @@ DecorFile(
 )
 ```
 
-IDs, Maße und Dreiecke stehen in `decor/props.ron`. Wo die Möbel stehen, zeigt der Snapshot
+IDs, Maße und Dreiecke stehen in `decor/props.ron`. Bei Props mit `foot` (Baum, Laterne) ist nur
+diese Fläche im Weg, nicht die Krone. Wo die Möbel stehen, zeigt der Snapshot
 `mini_placements`. Danach `--validate`, dann im Bild ansehen.
 
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können

@@ -176,8 +176,8 @@ pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
         out.push(ColliderDesc {
             kind: ColliderKind::Decor,
             shape: ColliderShape::Cuboid {
-                min_mm: d.min_mm,
-                max_mm: d.max_mm,
+                min_mm: [d.way.x0, d.min_mm[1], d.way.y0],
+                max_mm: [d.way.x1, d.max_mm[1], d.way.y1],
             },
             building: d.building.clone(),
             floor: d.floor,
