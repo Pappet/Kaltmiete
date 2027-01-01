@@ -29,6 +29,8 @@ pub const CHOOSE_KEY: &str = "E beginnen";
 pub const PICK_KEY: &str = "Q wählen";
 /// Dasselbe, solange die gewählte Zeile gesperrt ist, eine andere aber nicht.
 pub const SKIP_KEY: &str = "Q nächste";
+/// Der Preis dazu steht in derselben Zeile.
+pub const NO_MONEY: &str = "Geld reicht nicht";
 /// Ein Gegenstand, seine Ablagestelle oder ein Behälter ist außer Reichweite.
 const TOO_FAR: &str = "zu weit weg";
 /// Unter der laufenden Interaktion.
@@ -149,6 +151,16 @@ pub fn switch(on: bool) -> String {
 pub fn door(open: bool) -> String {
     let key = if open { "E schließen" } else { "E öffnen" };
     format!("{}\n{key}", crate::hands::DOOR)
+}
+
+/// Hinter dem Namen eines kaputten Objekts in seiner Wohnung. `own`: Das Haus gehört ihm, dann
+/// gibt es niemanden, dem er es melden könnte.
+pub fn broken(reported: bool, own: bool) -> &'static str {
+    match (own, reported) {
+        (true, _) => " · kaputt",
+        (false, true) => " · kaputt, gemeldet",
+        (false, false) => " · kaputt · P melden",
+    }
 }
 
 /// Unter dem Fadenkreuz an einem losen Gegenstand: Name und Pfand.
@@ -344,6 +356,8 @@ fn missing(tag: &str) -> &'static str {
         "drink" => "kein Getränk dabei",
         "gig_crate" => "keine Kiste dabei",
         "ready_meal" => "nichts zu essen dabei",
+        "toolbox" => "kein Werkzeug dabei",
+        "spare_part" | "part_valve" => "kein Ersatzteil dabei",
         _ => "etwas fehlt",
     }
 }
@@ -369,7 +383,14 @@ pub fn aborted(reason: AbortReason, asked: bool) -> &'static str {
     }
 }
 
-fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
+/// Dieselbe Interaktion gilt am Mülleimer und am Papierkorb; welcher es ist, steht darüber.
+const SEARCH: &str = "trash_bin.search";
+
+/// Name einer Interaktion.
+pub fn interaction_name<'a>(registry: &'a Registry, id: &str) -> &'a str {
+    if id == SEARCH {
+        return "Durchsuchen";
+    }
     let found = registry.interactions.get(id);
     found.map_or("Interaktion", |i| i.name.as_str())
 }
@@ -455,6 +476,8 @@ pub fn note(
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
+            PlayerEventKind::RepairDecided { by } => house::decided(*by).into(),
+            PlayerEventKind::RepairRejected(error) => refused(&house::undecided(*error)),
             // Bei einem Gegenstand zählt der Abstand, nicht nur der Raum (Notiz 0081).
             PlayerEventKind::ItemRejected {
                 error: InteractionError::OutOfReach,

@@ -1,10 +1,14 @@
 # 0024 – Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.2, Issue #48)
 - **Ergänzt durch:** 0026 (Ruf bei Schichtbeginn, Schlange ohne Uhr an
-  Betriebsorten, Ladenschluss als Unterbrechung mit Priorität 100)
+  Betriebsorten, Ladenschluss als Unterbrechung mit Priorität 100), 0022 (Warten
+  auf belegte Objekte), 0025 (Kasse, Abbruch ohne Geld), 0028 (Defekte durch
+  Verschleiß, dringender Mangel), 0050, 0058, 0061 und 0066 (Spieler in der Schlange und
+  an der Kasse), 0052 (Umkehr bei leerer Schlange), 0063 (Aushilfe wird zuerst gerufen),
+  0094 (Vertretung)
 
 ## Kontext
 
@@ -56,6 +60,8 @@ Randbedingungen wie in Notiz 0021:
   (Ereignis `AwaitingPartners` statt `Arrived`). Er wartet höchstens
   `partner_wait` (10 min, `balance.ron`, Abschnitt `queues`) und bricht dann
   mit „Mitakteur fehlt“ ab.
+  *Nachtrag:* Der Spieler an der Kasse wartet, solange er im Dienst ist.
+  Kassiert er von Hand, endet die Übergabe erst mit ihm (Notiz 0061).
 - Effekte:
   - `ChangeNeed` und `ChangeNeedOverTime` wirken bei jedem Akteur.
   - Welt- und Geldeffekte (`SetFlag`, `SetCondition`, `TransferMoney`)
@@ -78,6 +84,8 @@ Randbedingungen wie in Notiz 0021:
 - Der Ausführungsmodus gilt je Mitglied. Der Spieler kann über denselben Weg
   beitreten. Fehlen Mitakteure, verlässt er den Joint sofort wieder: Er hat
   keinen Task und damit keine Frist. Warten mit Frist kommt mit M4.
+  *Nachtrag:* Seit Notiz 0050 hat er Tasks und wartet mit derselben Frist.
+  `counter.handover` ist nur für Bewohner.
 - Der Weckreiz nach einer Ratenänderung (Raumklima) überspringt
   Joint-Mitglieder, damit das gemeinsame Ende hält.
 
@@ -109,12 +117,15 @@ Randbedingungen wie in Notiz 0021:
   (Parameter `admitted` im selben Aufruf).
 - Hat der Vorderste kein zulässiges Objekt mehr (Theke defekt, Laden zu),
   bricht er mit „Bedingung nicht erfüllt“ ab.
+  *Nachtrag:* Fehlt das Geld, heißt der Grund „Geld reicht nicht“ (Notiz 0025).
 - Eine volle Schlange lehnt schon bei der Abfahrt ab.
 - Jedes Taskende gibt den Platz über `drop_task` frei, mit `QueueLeft`. Der
   Despawn gibt ihn ebenfalls frei, aber ohne Ereignis.
 
 **Ungeduld (ohne Zufall).** Die Grenze steht beim Einreihen fest
-(`queues::patience_ticks`):
+(`queues::patience_ticks`). *Nachtrag:* Nur der Spieler ändert sie: Kassiert er von Hand,
+warten die anderen länger (0066), er selbst wartet von Hand ohne Ungeduld (0050).
+Die Formel:
 
 ```text
 u        = größte Dringlichkeit unter den beworbenen Bedürfnissen
@@ -139,6 +150,8 @@ Kompensationen laufen.
 
 - Ereignisse tragen eine Priorität. Die einzige Art ist bisher „Kunde wartet“
   (80); 2.5 und 2.8 ergänzen weitere.
+  *Nachtrag:* „Laden schließt“ (100) bricht direkt ab (Notiz 0026). „Dringender
+  Mangel“ (85) ist angelegt, wird aber noch niemandem zugestellt (0028).
 - Die `Inbox` je Agent ist die einzige Quelle der Wahrheit (Zustand, im
   Hash).
 - `deliver` unterscheidet drei Fälle:
@@ -193,7 +206,8 @@ Kompensationen laufen.
   - haben nicht abgelehnt;
   - finden den Staff-Slot frei oder belegen ihn selbst;
   - haben einen Weg.
-- Gewählt wird das kleinste `(Klasse, Weg, AgentId)`:
+- Gewählt wird das kleinste `(Klasse, Weg, AgentId)`. *Nachtrag:* Der Spieler mit einer
+  Stelle geht in den Klassen 0 bis 2 vor (Notiz 0063). Die Klassen:
   - Klasse 0: belegt den Slot selbst (`counter.serve`);
   - Klasse 1: untätig;
   - Klasse 2: jetzt unterbrechbar;
@@ -218,6 +232,9 @@ bekommt:
 | Mitakteur fehlt, eigene Wartefrist (`AwaitingPartners`) abgelaufen | ja: sonst wartet man alle 10 min erneut am selben Slot |
 | Ungeduld | ja: sonst reiht man sich im Folgetick wieder ein |
 | alle bisherigen Gründe | ja, unverändert |
+
+*Nachtrag:* Später kamen Gründe dazu. Ob ein Grund Malus gibt, steht in
+`AbortReason::penalizes`.
 
 Notiz 0021 entschied F26 als „Neuwahl mit Malus“ für jeden Abbruch. Für
 „Unterbrochen“ und den Abbruch durch einen Partner gilt das nicht mehr. Ohne
@@ -327,6 +344,7 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   zugelassener Vorderster einer Schlange hält eine Reservierung. In beiden
   Fällen fällt der Kandidat wie vor #64 heraus. Körperpflege hat einen
   Akteur und keine Schlange, ein gemeinsamer Belegt-Begriff wäre ohne Nutzen.
+  *Nachtrag:* Seit #190 (Notiz 0022) zählt auch die Ankunft aus einer Reservierung.
 - **Lücke bei Schichtbeginn:** Personal, das schon im Laden ist, wenn seine
   Schicht beginnt, wird erst bei der nächsten Änderung am Ort gerufen (kein
   Polling). Den Ruf bei Schichtbeginn ergänzt 2.5.
@@ -342,6 +360,7 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   ändern Flags nur Abschlusseffekte (mit Freigabe und `touch`) und der
   Testhaken. Eine künftige Abnutzung, die Objekte kaputt macht, muss den Haken
   setzen, sonst merken Wartende den Defekt erst an ihrer Ungeduldsgrenze.
+  *Nachtrag:* Der Verschleiß aus Notiz 0028 setzt ihn.
 - **Laufzeit:**
   - Die Empfängersuche läuft über alle Agenten, aber nur je Ruf oder
     Umleitung.

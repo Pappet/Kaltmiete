@@ -27,7 +27,7 @@ BusinessesFile(
             assortment: [
                 Offer(good: "snack", target: 20, supply: Delivery(every_hours: 1, lead_minutes: 60)),
                 // Notiz 0010: Werkzeug und Ersatzteile als Ware; die
-                // Selbstreparatur damit kommt mit 5.3.
+                // Selbstreparatur damit: Notiz 0097.
                 Offer(good: "tools", target: 3, supply: Delivery(every_hours: 24, lead_minutes: 120)),
                 Offer(good: "spare_parts", target: 5, supply: Delivery(every_hours: 24, lead_minutes: 120)),
                 // Issue #52: Zutaten für den Haushalt (`household.groceries`).

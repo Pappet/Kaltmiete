@@ -105,12 +105,24 @@ pub enum Intent {
     /// Der Spieler greift von Hand nach einem Gegenstand oder tut etwas mit einem, den er
     /// trägt (Notiz 0081).
     UseItem { item: ItemId, action: ItemAction },
+    /// Der Spieler entscheidet, wer den Mangel an `object` in seinem eigenen Haus behebt
+    /// (Notiz 0097). Geht von überall und darf sich ändern, bis der Handwerker zugeteilt ist.
+    DecideRepair { object: ObjectId, by: RepairBy },
     /// Der Spieler inseriert die freie Wohnung `unit` (`<viertel>/<wohnung>`) in seinem Haus
     /// oder zieht das Inserat zurück (Notiz 0098). Geht von überall.
     AdvertiseFlat { unit: String, on: bool },
     /// Der Spieler sagt dem Bewerber mit der Nummer `applicant` zu oder ab. Eine Zusage gilt,
     /// und die übrigen Bewerber um dieselbe Wohnung sind damit abgelehnt.
     AnswerApplicant { applicant: u32, accept: bool },
+}
+
+/// Wer einen Mangel im Haus des Spielers behebt ([`Intent::DecideRepair`]). Nur anhängen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RepairBy {
+    /// Der Handwerker, auf seine Rechnung.
+    Craftsman,
+    /// Er selbst, mit eigenem Werkzeug und Ersatzteil.
+    Myself,
 }
 
 /// Was der Spieler mit einem Gegenstand tut ([`Intent::UseItem`]).
@@ -205,6 +217,7 @@ impl Intent {
             | Intent::SwitchLamp { .. }
             | Intent::SetDoor { .. }
             | Intent::PayArrears { .. }
+            | Intent::DecideRepair { .. }
             | Intent::AdvertiseFlat { .. }
             | Intent::AnswerApplicant { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
@@ -387,6 +400,10 @@ mod tests {
             Intent::MarkMessagesRead { up_to: u64::MAX },
             Intent::ReportDefect {
                 object: ObjectId(17),
+            },
+            Intent::DecideRepair {
+                object: ObjectId(17),
+                by: RepairBy::Myself,
             },
             Intent::SetLapse(None),
             Intent::SwitchLamp {

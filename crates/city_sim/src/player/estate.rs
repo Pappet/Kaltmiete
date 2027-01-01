@@ -8,23 +8,28 @@
 //! - **Danach** montags 08:00, nach der Miete ([`settle`]): Grundsteuer an die Stadt und eine
 //!   Rate an den Verkäufer, bis der Kaufpreis gezahlt ist. Was fehlt, wird Rückstand, den er
 //!   täglich nachzahlt.
-//! - **Rückgabe** ([`give_back`]): Ist bei der dritten Fälligkeit in Folge noch etwas offen,
-//!   Rate oder Steuer, auch nach der letzten Rate,
-//!   geht das Haus an den Verkäufer zurück. Gezahltes ist weg, Schulden bleiben keine.
+//! - **Mängel** darin: Modul [`repair`].
+//! - **Rückgabe** ([`give_back`]): Solange der Kaufpreis nicht ganz gezahlt ist, geht das Haus an
+//!   den Verkäufer zurück, wenn bei der dritten Fälligkeit in Folge noch etwas offen ist, Rate oder
+//!   Steuer. Gezahltes ist weg, Schulden bleiben keine. Ein abbezahltes Haus verliert er nie
+//!   ([`House::is_paid_off`]), offene Steuer wächst dann nur als Rückstand.
 //!
 //! Ein Haus ohne den Spieler als Eigentümer verhält sich, wie der Content es sagt. Ohne Spieler
 //! steht nichts davon im Hash.
 
 use super::interact::PlayerEventKind;
 use super::job::answer;
-use super::mailbox::{self, MessageKind};
+use super::mailbox::{self, Mailbox, MessageKind};
 use super::{Player, gig, household_of_player, letting};
 use crate::ai::PlaceIndex;
 use crate::determinism::StateHasher;
 use crate::economy::{
     AccountId, BookingPurpose, Ledger, MoneyRules, PAYDAY_OFFSET_TICKS, Party, payday_week,
 };
-use crate::maintenance::{Defects, OwnerDirectory, OwnerPolicies, UnitIndex, UnitKey, hash_time};
+use crate::maintenance::{
+    DefectId, Defects, OwnerDirectory, OwnerPolicies, OwnerPolicy, UnitIndex, UnitKey,
+    ceil_to_grid, hash_time,
+};
 use crate::objects::InteractionError;
 use crate::population::Households;
 use crate::rent::{self, Contract, Contracts};
@@ -73,12 +78,20 @@ pub struct House {
     pub open_tax: Money,
     /// Fälligkeit, seit der etwas von Raten oder Steuer offen ist.
     pub overdue_since: Option<SimTime>,
+    /// Mangel darin, den er sich selbst vorgenommen hat ([`repair`]). Fehlt in Ständen vor 5.3.
+    #[serde(default)]
+    pub own_repair: Option<DefectId>,
 }
 
 impl House {
     /// Was er dem Verkäufer insgesamt noch schuldet.
     pub fn owed(&self) -> Money {
         self.debt + self.open_rates
+    }
+
+    /// Ist der Kaufpreis ganz gezahlt, ohne Restschuld und ohne offene Rate? Dann bleibt es ihm.
+    pub fn is_paid_off(&self) -> bool {
+        self.owed() == Money::ZERO
     }
 
     /// Was davon und von der Steuer überfällig ist.
@@ -114,6 +127,7 @@ impl Estate {
             open_rates,
             open_tax,
             overdue_since,
+            own_repair,
         } = house;
         h.write_str(building);
         h.write_u64(u64::from(owner.raw()));
@@ -123,6 +137,11 @@ impl Estate {
             h.write_u64(amount.cents() as u64);
         }
         hash_time(h, *overdue_since);
+        // Nur mit Vorhaben, damit Hashes aus 5.2 gelten.
+        if let Some(defect) = own_repair {
+            h.write_str("own_repair");
+            h.write_u64(u64::from(defect.0));
+        }
     }
 }
 
@@ -227,15 +246,15 @@ fn hand_over(world: &mut World, building: &str, to: &AccountId) {
 }
 
 /// Trägt den Spieler als Eigentümer in die Verzeichnisse ein, die das Laden aus dem Content
-/// baut. Er lässt reparieren wie der Verkäufer; selbst entscheiden kommt mit 5.3.
+/// baut. Für ihn bestellt niemand von selbst: Eine Meldung bekommt keine Frist.
 pub(crate) fn relink(world: &mut World) {
     let Some(house) = world.resource::<Estate>().house.clone() else {
         return;
     };
     hand_over(world, &house.building, &house.account());
     let mut policies = world.resource_mut::<OwnerPolicies>();
-    let policy = policies.of(&house.seller);
-    policies.by_owner.insert(house.account(), policy);
+    let never = OwnerPolicy { reaction: None };
+    policies.by_owner.insert(house.account(), never);
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +315,7 @@ pub(crate) fn buy(world: &mut World, now: SimTime) -> Option<String> {
         open_rates: Money::ZERO,
         open_tax: Money::ZERO,
         overdue_since: None,
+        own_repair: None,
     };
     let account = house.account();
     for (to, amount) in [
@@ -342,6 +362,7 @@ pub(crate) fn estate_tick(world: &mut World) {
     if now.tick_of_day() == PAYDAY_OFFSET_TICKS && world.resource::<Estate>().house.is_some() {
         settle(world, now);
     }
+    repair::autopilot_orders(world, now);
     list(world, now);
 }
 
@@ -407,6 +428,7 @@ fn collect(world: &mut World, limit: Money, now: SimTime) {
 
 /// Der Takt um 08:00: erst Rückstand, montags dann Steuer und Rate dazu. Wie bei der Miete
 /// bleibt der Grundbedarf in der Kasse. Nur bevor das Haus zurückgeht, zählt alles, was er hat.
+/// Ein abbezahltes geht nicht zurück.
 fn settle(world: &mut World, now: SimTime) {
     let owner = house_mut(world).owner;
     let before = house_mut(world).owed();
@@ -429,13 +451,16 @@ fn settle(world: &mut World, now: SimTime) {
     if let Some(since) = house.overdue_since.filter(|_| due) {
         let rates = u64::from(world.resource::<EstateRules>().0.max_open_rates);
         let back_at = since + rates.saturating_sub(1) * SimTime::TICKS_PER_WEEK;
-        if now >= back_at {
+        if house.is_paid_off() {
+            let (open, building) = (house.open(), house.building);
+            mailbox::deliver(world, now, MessageKind::HouseTaxOpen { building, open });
+        } else if now >= back_at {
             let funds = world.resource::<Ledger>().balance(&house.account());
             let open = house.open();
             if funds.is_some_and(|funds| funds >= open) {
                 collect(world, open, now);
             } else {
-                give_back(world);
+                give_back(world, now);
                 let building = house.building;
                 mailbox::deliver(world, now, MessageKind::HouseLost { building });
             }
@@ -448,35 +473,49 @@ fn settle(world: &mut World, now: SimTime) {
             mailbox::deliver(world, now, message);
         }
     }
-    let paid_off = |estate: &Estate| {
-        let house = estate.house.as_ref()?;
-        (house.owed() == Money::ZERO).then(|| house.building.clone())
-    };
-    if before.is_positive()
-        && let Some(building) = paid_off(world.resource::<Estate>())
-    {
-        mailbox::deliver(world, now, MessageKind::HousePaidOff { building });
+    let house = world.resource::<Estate>().house.as_ref();
+    if let Some(building) = house.filter(|h| h.is_paid_off()).map(|h| &h.building) {
+        let building = building.clone();
+        // Was ihm den Verlust androhte, gilt nicht mehr.
+        world.resource_mut::<Mailbox>().forget_house_threats();
+        if before.is_positive() {
+            mailbox::deliver(world, now, MessageKind::HousePaidOff { building });
+        }
     }
     crate::queues::settle_queues(world);
 }
 
 /// Das Haus geht an den Verkäufer zurück, mit allem, was inzwischen dort gilt. Was der Spieler
 /// gezahlt hat, ist weg, was offen war, verfällt. Das Angebot kann danach wiederkommen.
-fn give_back(world: &mut World) {
+/// Um gemeldete Mängel kümmert sich wieder der Verkäufer, in seiner Frist ab jetzt.
+fn give_back(world: &mut World, now: SimTime) {
+    repair::drop_own(world);
     let Some(house) = std::mem::take(&mut *world.resource_mut::<Estate>()).house else {
         return;
     };
+    repair::withdraw_orders(world, &house.account(), now);
     hand_over(world, &house.building, &house.seller);
     letting::close_all(world);
     let mut policies = world.resource_mut::<OwnerPolicies>();
     policies.by_owner.remove(&house.account());
+    let reaction = policies.of(&house.seller).reaction;
+    let deadline = reaction.map(|ticks| ceil_to_grid(now + ticks));
+    let places = places_of(world, &house.building);
+    for defect in world.resource_mut::<Defects>().open.values_mut() {
+        if places.contains(&defect.place)
+            && let Some(report) = &mut defect.report
+        {
+            report.deadline = report.deadline.or(deadline);
+        }
+    }
 }
 
 /// Sein Haushalt löst sich auf: Das Haus darf keinem Konto gehören, das gleich schließt.
 pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId) {
     let house = &world.resource::<Estate>().house;
     if house.as_ref().is_some_and(|h| h.owner == household) {
-        give_back(world);
+        let now = world.resource::<Clock>().now;
+        give_back(world, now);
     }
 }
 
@@ -533,5 +572,6 @@ impl SimWorld {
     }
 }
 
+pub(crate) mod repair;
 #[cfg(test)]
 pub(crate) mod tests;

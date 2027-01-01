@@ -28,8 +28,10 @@
 //! Das Plugin gehört nur in Läufe mit Spieler.
 
 use bevy::app::RunFixedMainLoop;
+use bevy::input::InputSystems;
 use bevy::prelude::*;
 use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
+use city_core::rules::Effect;
 use city_core::{Intent, ItemAction, ItemId, ObjectId, PlaceId, SimTime, TimeScale};
 use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
 use city_sim::{InteractionError, SimWorld};
@@ -42,6 +44,7 @@ use crate::camera::{ViewWindow, unfocused};
 use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
+use crate::menu::{self, Menu};
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 use crate::post::{PAUSED, Post};
 use crate::post_text::house;
@@ -220,6 +223,13 @@ impl Plugin for ActPlugin {
             .init_resource::<Offer>()
             .init_resource::<Note>()
             .add_systems(
+                PreUpdate,
+                escape
+                    .after(InputSystems)
+                    .before(menu::keys)
+                    .before(recap::guard),
+            )
+            .add_systems(
                 RunFixedMainLoop,
                 (keys, paused_keys)
                     .chain()
@@ -325,6 +335,43 @@ pub fn keys(
     }
 }
 
+/// `Esc` schließt zu Fuß erst, was offen ist: Kasten zum Warten, Postfach, Tasche, eins je Druck.
+/// Dann sieht kein anderes System die Taste, und der Zeiger bleibt gefangen. Ist nichts offen,
+/// öffnet sie das Menü (`menu`) oder gibt, wo es keins gibt, den Zeiger frei (`player`). Was er
+/// tut, bricht sie nie ab.
+#[allow(clippy::type_complexity)]
+fn escape(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    window: ViewWindow,
+    (mode, sim, clock): (Res<ViewMode>, Res<Sim>, Res<Clockwork>),
+    (menu, review): (Option<Res<Menu>>, Option<Res<recap::Review>>),
+    (post, resting, bag): (
+        Option<ResMut<Post>>,
+        Option<ResMut<Resting>>,
+        Option<ResMut<Bag>>,
+    ),
+) {
+    if !keys.just_pressed(KeyCode::Escape)
+        || *mode != ViewMode::FirstPerson
+        || clock.held
+        || window.is_some_and(|w| !w.focused)
+        || menu.is_some_and(|m| m.page.is_some())
+        || recap::reading(review)
+    {
+        return;
+    }
+    if let Some(mut resting) = resting.filter(|r| r.panel.is_some()) {
+        resting.panel = None;
+    } else if let Some(mut post) = post.filter(|p| p.open) {
+        post.close(&sim.0);
+    } else if let Some(mut bag) = bag.filter(|b| b.open) {
+        bag.open = false;
+    } else {
+        return;
+    }
+    keys.clear_just_pressed(KeyCode::Escape);
+}
+
 /// Was in der Pause gedrückt wird, ginge nicht hinaus. Das sagt die Meldung, sonst sähe es aus,
 /// als hinge das Spiel. Beim Melden eines Mangels sagt es `post`.
 #[allow(clippy::type_complexity)]
@@ -342,7 +389,10 @@ fn paused_keys(
     let by_hand = matches!(aim.as_deref(), Some(Aim::Door { .. } | Aim::Switch(_)));
     let panel = resting.is_some_and(|r| r.panel.is_some());
     let sells = desk.is_some_and(|d| d.busy());
-    let pays = post.is_some_and(|p| p.open && p.mail(&sim.0).payable().is_some());
+    let mail = post.as_ref().filter(|p| p.open).map(|p| p.mail(&sim.0));
+    let pays = mail.as_ref().is_some_and(|m| m.payable().is_some());
+    let choices = mail.and_then(|m| m.repairable());
+    let (orders, myself) = choices.map_or((false, false), |c| (c.craftsman, c.myself));
     let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
     let wanted = [
         (KeyCode::KeyE, panel || by_hand || offer.row().is_some()),
@@ -351,8 +401,9 @@ fn paused_keys(
         (KeyCode::KeyV, true),
         (KeyCode::KeyO, true),
         (KeyCode::KeyK, sells),
-        (KeyCode::Enter, panel || sells || pays),
-        (KeyCode::NumpadEnter, panel || sells || pays),
+        (crate::post::MYSELF, myself),
+        (KeyCode::Enter, panel || sells || pays || orders),
+        (KeyCode::NumpadEnter, panel || sells || pays || orders),
     ];
     if wanted.iter().any(|&(key, on)| on && keys.just_pressed(key)) {
         note.show(PAUSED.to_owned(), NOTE_SECONDS);
@@ -411,6 +462,8 @@ pub fn answers(
             PlayerEventKind::GoodsReturned { .. }
                 | PlayerEventKind::DefectReported { .. }
                 | PlayerEventKind::ReportRejected(_)
+                | PlayerEventKind::RepairDecided { .. }
+                | PlayerEventKind::RepairRejected(_)
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick
@@ -493,6 +546,17 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
     })
 }
 
+/// Name einer Zeile. Vorrat kauft ohne Wohnung keinen Sinn: Zum Kochen fehlt der Herd.
+fn offered(id: &str, homeless: bool, registry: &Registry) -> String {
+    let name = act_text::interaction_name(registry, id);
+    let effects = registry.interactions.get(id).map(|i| &i.effects);
+    let pantry = |e: &Effect| matches!(e, Effect::TakeGoodsForPantry { .. });
+    match homeless && effects.is_some_and(|e| e.iter().any(pantry)) {
+        true => format!("{name} (ohne Wohnung kein Herd)"),
+        false => name.to_owned(),
+    }
+}
+
 /// Fragt die Simulation, was am Möbel im Fadenkreuz geht. Was nur Personal darf, fehlt.
 #[allow(clippy::too_many_arguments)]
 pub fn offer(
@@ -533,8 +597,8 @@ pub fn offer(
         let options = sim.0.player_options(aimed.object).into_iter();
         let gigs = sim.0.player_gigs();
         let for_sale = sim.0.house_offer();
+        let homeless = sim.0.player_homeless();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
-            let known = content.registry.interactions.get(&o.interaction);
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
             // rollt er noch aus. Mit der Wahl geht seine Pose hinaus, dann entscheidet sie.
             let stale = clock.scale != TimeScale::X1;
@@ -551,7 +615,7 @@ pub fn offer(
                     Some(offer) if o.interaction == house::BUY => {
                         house::offer(&content.registry, &offer.building)
                     }
-                    _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                    _ => offered(&o.interaction, homeless, &content.registry),
                 },
             };
             let id = o.interaction;
@@ -564,6 +628,10 @@ pub fn offer(
                     let closed = if o.serves { closed_to_staff } else { closed };
                     if e == InteractionError::NoGig && id == gig_text::PICK_UP {
                         return gig_text::ASK_BOARD.to_owned();
+                    }
+                    // Der Preis steht schon in der Zeile.
+                    if matches!(e, InteractionError::TooExpensive { needed } if needed == o.price) {
+                        return act_text::NO_MONEY.to_owned();
                     }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),

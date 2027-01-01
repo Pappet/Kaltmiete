@@ -134,7 +134,9 @@ fn zeile_im_zeitraffer() {
         (None, false, "Du wartest"),
     ] {
         let text = running(until, sleeps, false);
-        assert_eq!(wrapped(&text), [want, "1 beendet"]);
+        // `1` beendete nur den Zeitraffer, er schliefe weiter.
+        let key = if sleeps { "F steht auf" } else { "1 beendet" };
+        assert_eq!(wrapped(&text), [want, key]);
         let steered = running(until, sleeps, true);
         let want = until.map_or("Zeitraffer", |_| "Zeitraffer bis 07:00");
         assert_eq!(wrapped(&steered), [want, "1 beendet"]);

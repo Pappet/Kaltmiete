@@ -3,7 +3,9 @@ use crate::act_text::tests::assert_plain;
 use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::walk_tests::registry;
 use city_core::ContractId;
+use city_core::PlaceId;
 use city_sim::maintenance::DefectId;
+use city_sim::player::RepairState;
 use city_sim::rent::Charge;
 
 /// Montag der zweiten Woche, 09:00.
@@ -49,6 +51,28 @@ fn repaired(object: u32, type_id: &str) -> MessageKind {
         defect: DefectId(object),
         object: ObjectId(object),
         type_id: type_id.into(),
+    }
+}
+
+fn in_c1(registry: &Registry) -> PlaceId {
+    registry.place_id("mini", "c_flat_1_living").unwrap()
+}
+
+fn house_defect(registry: &Registry, type_id: &str) -> MessageKind {
+    MessageKind::HouseDefect {
+        defect: DefectId(1),
+        object: ObjectId(1),
+        type_id: type_id.into(),
+        place: in_c1(registry),
+    }
+}
+
+fn house_repaired(registry: &Registry, type_id: &str) -> MessageKind {
+    MessageKind::HouseRepaired {
+        defect: DefectId(1),
+        object: ObjectId(1),
+        type_id: type_id.into(),
+        place: in_c1(registry),
     }
 }
 
@@ -104,6 +128,24 @@ fn jede_art_im_klartext() {
             benefit,
             "Sozialleistung 150,00 €",
             "Das Geld ist auf deinem Konto.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::BenefitCut {
+                amount: Money(12_600),
+                from_house: Money(2_400),
+            },
+            "Sozialleistung 126,00 €",
+            "Letzte Woche blieben dir 24,00 €\nvon den Mieten. Das zählt als Einkommen.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::BenefitCut {
+                amount: Money::ZERO,
+                from_house: Money(16_800),
+            },
+            "Keine Sozialleistung",
+            "Letzte Woche blieben dir 168,00 €\nvon den Mieten. Das zählt als Einkommen.",
             Tone::Bright,
         ),
         (
@@ -197,7 +239,7 @@ fn jede_art_im_klartext() {
                 until: SimTime::at(7, 20, 0),
             },
             "Job: Heizkörper reparieren",
-            "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\n\
+            "Wohnung B5, Haus B, 3. OG.\nWerkzeug hast du dabei.\n\
              Zeit hast du bis heute 20:00.",
             Tone::Bright,
         ),
@@ -313,6 +355,15 @@ fn jede_art_im_klartext() {
             Tone::Notice,
         ),
         (
+            MessageKind::HouseTaxOpen {
+                building: "mini/house_c".into(),
+                open: Money(4_000),
+            },
+            "Grundsteuer offen",
+            "Offen sind 40,00 €. Abgebucht wird,\nsobald Geld da ist. Das Haus bleibt deins.",
+            Tone::Notice,
+        ),
+        (
             MessageKind::HouseLost {
                 building: "mini/house_c".into(),
             },
@@ -325,7 +376,20 @@ fn jede_art_im_klartext() {
                 building: "mini/house_c".into(),
             },
             "Haus C ist abbezahlt",
-            "Ab jetzt zahlst du nur noch die Grundsteuer.",
+            "Ab jetzt zahlst du nur noch die Grundsteuer.\nVerlieren kannst du es nicht mehr.",
+            Tone::Bright,
+        ),
+        (
+            house_defect(&registry, "radiator"),
+            "Haus: Heizkörper kaputt",
+            "Wohnung C1, Haus C, EG.\nSolange es kaputt ist, steht es oben.\n\
+             Dort entscheidest du, wer es repariert.",
+            Tone::Notice,
+        ),
+        (
+            house_repaired(&registry, "radiator"),
+            "Haus: Heizkörper repariert",
+            "Wohnung C1, Haus C, EG.\nEs funktioniert wieder.",
             Tone::Bright,
         ),
         (
@@ -560,6 +624,10 @@ fn nachrichten_passen_in_ihren_platz() {
     let much = MUCH.0;
     let mut kinds = vec![
         MessageKind::SocialBenefit { amount: MUCH },
+        MessageKind::BenefitCut {
+            amount: MUCH,
+            from_house: MUCH,
+        },
         rent(much, much, much),
         rent(much, 1, much),
         rent(much, 0, much),
@@ -602,6 +670,10 @@ fn nachrichten_passen_in_ihren_platz() {
             open: MUCH,
             back_at: SimTime::at(14, 8, 0),
         },
+        MessageKind::HouseTaxOpen {
+            building: "mini/house_c".into(),
+            open: MUCH,
+        },
         MessageKind::HouseLost {
             building: "mini/house_c".into(),
         },
@@ -638,6 +710,7 @@ fn nachrichten_passen_in_ihren_platz() {
     }
     for id in types {
         kinds.extend([broken(1, id), repaired(1, id)]);
+        kinds.extend([house_defect(&registry, id), house_repaired(&registry, id)]);
     }
     // Ein Job in jeder Wohnung und im Kiosk, für alles, was er dort reparieren kann.
     let until = SimTime::at(8, 20, 0);
@@ -716,6 +789,7 @@ fn kasten_mit_viel_und_wenig() {
                 rent: Some(contract(0, 0, DunningStage::None)),
                 defects: Some((1..=defects).map(|i| defect(i, NOW)).collect()),
                 ordered: BTreeSet::new(),
+                house: Vec::new(),
                 messages: all.iter().rev().map(|m| (m, m.id > 2)).collect(),
                 pick: None,
             };
@@ -759,6 +833,7 @@ fn kasten_im_wortlaut() {
         rent: Some(contract(0, 12_425, DunningStage::Reminder)),
         defects: Some(vec![defect(1, SimTime::at(7, 0, 0))]),
         ordered: BTreeSet::new(),
+        house: Vec::new(),
         messages: vec![(&news, true), (&old, false)],
         pick: Some(Pick::Defect(ObjectId(1))),
     };
@@ -843,4 +918,192 @@ fn zaehler_und_einblendung() {
     let width = |chars: usize| chars as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
     assert!(width(TITLE_CHARS) <= crate::compass::WIDTH);
     assert!(width(len(TOAST_KEY)) <= crate::compass::WIDTH);
+}
+
+/// Mängel in seinem Haus stehen unter denen seiner Wohnung, mit dem, was er wählen kann. Jede
+/// Zeile passt, für jedes Möbel und jeden Stand.
+#[test]
+fn maengel_in_seinem_haus() {
+    let registry = registry();
+    let price = Some(Money(7_900));
+    let start = SimTime::at(8, 9, 0);
+    let states = [
+        (
+            RepairState::Open { price },
+            "offen",
+            "Kaputt seit gestern 08:00.\nDer Handwerker kostet 79,00 €.",
+            "Eingabe: Handwerker · J: selbst · P schließt",
+        ),
+        (
+            RepairState::Open { price: None },
+            "offen",
+            "Kaputt seit gestern 08:00.\nEinen Handwerker gibt es nicht.",
+            "J: selbst machen · P schließt",
+        ),
+        (
+            RepairState::Myself { price },
+            "machst du",
+            "Werkzeug und Ersatzteile gibt es im Kiosk.\nDie Wohnung ist für dich offen.",
+            "Eingabe: Handwerker · P schließt",
+        ),
+        (
+            RepairState::Ordered {
+                start,
+                fixed: false,
+            },
+            "beauftragt",
+            "Der Handwerker kommt etwa Di 09:00.",
+            "J: selbst machen · P schließt",
+        ),
+        (
+            RepairState::Ordered {
+                start: SimTime(0),
+                fixed: true,
+            },
+            "beauftragt",
+            "Der Handwerker kommt bald.",
+            "P schließt",
+        ),
+    ];
+    for (state, word, detail, keys) in states {
+        let house = |type_id: &str| HouseDefect {
+            object: ObjectId(7),
+            type_id: type_id.into(),
+            place: in_c1(&registry),
+            since: SimTime::at(6, 8, 0),
+            state,
+        };
+        let mut mail = Mail {
+            now: NOW,
+            rent: None,
+            defects: Some(Vec::new()),
+            ordered: BTreeSet::new(),
+            house: vec![house("radiator")],
+            messages: Vec::new(),
+            pick: Some(Pick::House(ObjectId(7))),
+        };
+        let now = page(&mail, &registry);
+        assert_eq!(now.defects[0].text, "Kaputt in deinem Haus");
+        let row = format!("> Heizkörper, Wohnung C1 · {word}");
+        assert_eq!(now.defects[1].text, row);
+        let want = format!("Wohnung C1, Haus C, EG.\n{detail}");
+        assert_eq!((now.detail.as_str(), now.keys), (want.as_str(), keys));
+        assert!(now.detail.lines().count() <= DETAIL_LINES);
+        assert!(
+            now.detail
+                .lines()
+                .chain([now.keys])
+                .all(|l| l.chars().count() <= POST_CHARS)
+        );
+        // Der längste Name einer Wohnung, für alles, was kaputtgehen kann.
+        let empty = registry.place_id("mini", "c_flat_3_living").unwrap();
+        for (type_id, object) in &registry.objects {
+            if !object.interactions.iter().any(|i| i.starts_with("repair.")) {
+                continue;
+            }
+            mail.house = vec![HouseDefect {
+                place: empty,
+                ..house(type_id)
+            }];
+            mail.pick = None;
+            let alone = page(
+                &Mail {
+                    defects: None,
+                    ..mail.clone()
+                },
+                &registry,
+            )
+            .defects;
+            assert!(
+                alone.iter().all(|l| l.text.chars().count() <= POST_CHARS),
+                "{alone:?}"
+            );
+            mail.defects = Some((1..=3).map(|i| defect(i, NOW)).collect());
+            let lines = page(&mail, &registry).defects;
+            assert_eq!(lines.len(), 1 + DEFECT_LINES);
+            assert!(
+                lines.iter().all(|l| l.text.chars().count() <= POST_CHARS),
+                "{lines:?}"
+            );
+        }
+    }
+}
+
+/// Das Postfach öffnet auf dem, was am meisten drängt. Gelesenes und Erledigtes steht nicht vorn,
+/// und wer am kaputten Möbel „P melden“ liest, landet bei ihm.
+#[test]
+fn oeffnet_auf_dem_dringendsten() {
+    let at = SimTime::at(7, 8, 0);
+    let notice = MessageKind::Termination {
+        contract: CONTRACT,
+        arrears: Money(37_896),
+        eviction_at: SimTime::at(14, 8, 0),
+    };
+    let reminder = MessageKind::Reminder {
+        contract: CONTRACT,
+        arrears: Money(12_425),
+        next: None,
+    };
+    let all = [
+        message(5, at, repaired(2, "faucet")),
+        message(4, at, broken(1, "radiator")),
+        message(3, at, notice),
+        message(2, at, reminder),
+    ];
+    let open = |changes: &dyn Fn(&mut Mail), aimed: Option<u32>| {
+        let mut mail = Mail {
+            now: NOW,
+            rent: Some(PlayerRent {
+                eviction_at: Some(SimTime::at(14, 8, 0)),
+                ..contract(0, 37_896, DunningStage::Terminated)
+            }),
+            defects: Some(vec![defect(1, at), defect(2, at)]),
+            ordered: BTreeSet::new(),
+            house: Vec::new(),
+            messages: all.iter().map(|m| (m, true)).collect(),
+            pick: None,
+        };
+        changes(&mut mail);
+        mail.most_urgent(aimed.map(ObjectId))
+    };
+    let message = |id| Some(Pick::Message(id));
+    let defect = |id| Some(Pick::Defect(ObjectId(id)));
+    let read = |mail: &mut Mail, id| {
+        for (_, unread) in mail.messages.iter_mut().filter(|(m, _)| m.id == id) {
+            *unread = false;
+        }
+    };
+    let report = |mail: &mut Mail| {
+        for d in mail.defects.iter_mut().flatten() {
+            d.reported_at = Some(NOW);
+        }
+    };
+    assert_eq!(open(&|_| {}, None), message(3), "die Kündigung");
+    // Ein heiles Möbel im Fadenkreuz ändert nichts, ein kaputtes geht vor, bis es gemeldet ist.
+    assert_eq!(open(&|_| {}, Some(9)), message(3));
+    assert_eq!(open(&|_| {}, Some(2)), defect(2));
+    assert_eq!(open(&|m| report(m), Some(2)), message(3));
+    // Gelesen: erst der Mangel, dann die Mahnung, dann das Neueste.
+    assert_eq!(open(&|m| read(m, 3), None), defect(1));
+    let quiet = |m: &mut Mail| {
+        read(m, 3);
+        report(m);
+    };
+    assert_eq!(open(&quiet, None), message(2));
+    let quieter = |m: &mut Mail| {
+        quiet(m);
+        read(m, 2);
+    };
+    assert_eq!(open(&quieter, None), message(5));
+    // Alles bezahlt: Kündigung und Mahnung sind erledigt, auch ungelesen.
+    let paid = |m: &mut Mail| {
+        report(m);
+        m.rent = Some(contract(0, 0, DunningStage::None));
+    };
+    assert_eq!(open(&paid, None), message(5));
+    let empty = |m: &mut Mail| {
+        m.messages.clear();
+        m.defects = None;
+    };
+    assert_eq!(open(&empty, None), None);
 }
