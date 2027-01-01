@@ -1,6 +1,6 @@
 // Szenario „Mängel, 7 Tage“ (Issue #54, Entwurf 2.7): drei Ausfälle ab
 // Start, je einer in Haus B (Eigentümer `landlord_b`, „normal“, 8 h) und
-// Haus C (`landlord_c`, „sparsam“, 24 h). Gemeldet wird bei der ersten
+// Haus C (`landlord_c`, „sparsam“, 20 h). Gemeldet wird bei der ersten
 // Aktionswahl eines Haushaltsmitglieds; nach der Frist vergibt der
 // Eigentümer den Auftrag, der Handwerker aus `a_flat_5` repariert.
 // Bis dahin gelten die Rückfallregeln: Wasser und Schlaf in der
@@ -18,7 +18,7 @@ Scenario(
         "b_flat_2_faucet": (broken: Some(true)),
         // Rentnerpaar, landlord_b (8 h).
         "b_flat_5_bed_1": (broken: Some(true)),
-        // Zwei Pendler und eine weitere Person, landlord_c (24 h).
+        // Zwei Pendler und eine weitere Person, landlord_c (20 h).
         "c_flat_1_radiator": (broken: Some(true)),
     },
     expectations: [
@@ -37,7 +37,7 @@ Scenario(
         // schlimmsten Fall über das Wochenende prüfen die Tests
         // `friday_failure_repair_time_by_policy` (je Politik) und
         // `weekend_worst_case_sparsam_within_72_hours` (Frist am Samstag
-        // nach der letzten Zuteilung, etwa 71 h).
+        // nach der letzten Zuteilung, etwa 67 h).
         RepairTime(max_hours: 72),
     ],
 )

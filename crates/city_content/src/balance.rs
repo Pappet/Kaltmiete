@@ -373,7 +373,7 @@ pub struct RepairDef {
 }
 
 impl Default for MaintenanceBalance {
-    /// Ausgelieferte Werte (Entwurf #54, 2.6; O3: 2 h, 8 h, 24 h).
+    /// Ausgelieferte Werte (Entwurf #54, 2.6; O3: 2 h, 8 h, 20 h).
     fn default() -> Self {
         let policy = |minutes: Option<u32>| PolicyDef {
             reaction_minutes: minutes,
@@ -392,7 +392,7 @@ impl Default for MaintenanceBalance {
             policies: [
                 ("gewissenhaft", policy(Some(120))),
                 ("normal", policy(Some(480))),
-                ("sparsam", policy(Some(1440))),
+                ("sparsam", policy(Some(1200))),
                 ("nie", policy(None)),
             ]
             .into_iter()
