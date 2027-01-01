@@ -411,6 +411,8 @@ struct Watch {
     chosen: usize,
     /// Inserate und Antworten an Bewerber dieses Ticks.
     letting: usize,
+    /// Entscheidungen über Mängel im eigenen Haus ohne Antwort.
+    repairs: usize,
     /// Etwas Begonnenes, dessen Ende er noch nicht erfahren hat.
     open: bool,
     /// Der letzte Wunsch dieses Ticks war ein Abbruch.
@@ -456,6 +458,7 @@ impl Watch {
             net: net(sim),
             chosen: 0,
             letting: 0,
+            repairs: 0,
             open: false,
             aborted: false,
             served: false,
@@ -469,6 +472,7 @@ impl Watch {
             // Wer umschaltet, bekommt nicht auf alles eine Antwort.
             Intent::SetAutopilot(_) => (self.chosen, self.open) = (0, false),
             Intent::AdvertiseFlat { .. } | Intent::AnswerApplicant { .. } => self.letting += 1,
+            Intent::DecideRepair { .. } => self.repairs += 1,
             _ => {}
         }
         match intent {
@@ -594,6 +598,21 @@ impl Watch {
                 return Err(format!("Vermietung: {asked} Eingaben, {answers} Antworten"));
             }
             self.letting = 0;
+            // Ebenso die Entscheidung über einen Mangel im eigenen Haus.
+            let decided = |k: &PlayerEventKind| {
+                matches!(
+                    k,
+                    PlayerEventKind::RepairDecided { .. } | PlayerEventKind::RepairRejected(_)
+                )
+            };
+            let answers = events.iter().filter(|e| decided(&e.kind)).count();
+            if answers != self.repairs {
+                let asked = self.repairs;
+                return Err(format!(
+                    "Mangel im Haus: {asked} Eingaben, {answers} Antworten"
+                ));
+            }
+            self.repairs = 0;
             // Von selbst beginnt von Hand nichts, auch nicht Stunden später.
             if self.aborted && by_hand {
                 let unpaid = sim.player_carried().into_iter().find(|c| c.unpaid);

@@ -21,7 +21,7 @@ use city_content::Registry;
 use city_core::{ItemId, ObjectId, PlaceId};
 use city_graybox::{Furnishing, FurnitureBox};
 use city_physics::prelude::*;
-use city_sim::object_id;
+use city_sim::{SimWorld, object_id};
 
 use crate::act::Doing;
 use crate::act_text;
@@ -30,20 +30,23 @@ use crate::camera::FlyCam;
 use crate::carry::Bag;
 use crate::colliders::{ColliderLevel, Layer};
 use crate::daylight::Lit;
+use crate::doors::Doors;
 use crate::furniture::Furniture;
 use crate::gig_crates::Stack;
 use crate::graybox::{Occluders, segment_enters_box};
 use crate::hands::Hands;
+use crate::hours;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
 use crate::locks::LockFace;
 use crate::loose::LooseItems;
-use crate::player::ViewMode;
+use crate::player::{Player, ViewMode};
 
 /// Reichweite des Strahls ab dem Auge (Meter, Projektplan).
 pub const REACH: f32 = 2.0;
 
-/// Hinweis an einer gesperrten Tür, ohne Grund (Notiz 0043).
+/// Hinweis an einer gesperrten Tür, ohne Grund. Sperrt nur die Uhrzeit, steht dort, wann sie
+/// aufgeht (`hours`, Notiz 0043).
 pub const LOCKED: &str = "Abgeschlossen";
 
 /// Was im Fadenkreuz liegt.
@@ -333,17 +336,34 @@ fn show_crosshair(
     }
 }
 
+/// Was an einem kaputten Objekt seiner Wohnung neben dem Namen steht.
+fn damage(sim: &SimWorld, content: &Content, at: Aimed) -> Option<&'static str> {
+    let defects = sim.player_defects();
+    let defect = defects.iter().find(|d| d.object == at.object)?;
+    let (_, plan) = content.plan()?;
+    let building = plan.place_meta(at.place)?.building_id.as_ref()?;
+    let house = sim.player_house().map(|h| h.building.as_str());
+    let own = house == Some(format!("{}/{building}", content.district).as_str());
+    Some(act_text::broken(defect.reported_at.is_some(), own))
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn show_hint(
     aim: Res<Aim>,
     doing: Option<Res<Doing>>,
     content: Res<Content>,
     lit: Option<Res<Lit>>,
     (bag, sim): (Option<Res<Bag>>, Option<Res<Sim>>),
+    (aimed, doors, player): (
+        Option<Res<AimedObject>>,
+        Option<Res<Doors>>,
+        Option<Res<Player>>,
+    ),
     mut hints: Query<(&mut Text, &mut Visibility), With<AimHint>>,
 ) {
     let (busy, running) = doing.map_or((false, false), |d| (d.busy(), d.task.is_some()));
     // In der offenen Tasche gilt das Angebot dem gewählten Gegenstand, nicht dem Ziel.
-    let held = bag.filter(|b| b.open).zip(sim);
+    let held = bag.filter(|b| b.open).zip(sim.as_ref());
     let held = held.and_then(|(bag, sim)| bag.chosen(&sim.0));
     for (mut name, mut vis) in &mut hints {
         if let Some(held) = &held {
@@ -354,9 +374,25 @@ fn show_hint(
         let text = match &*aim {
             Aim::Nothing => None,
             Aim::Object(object_type) => {
-                Some(object_name(&content.registry, object_type).to_owned())
+                let name = object_name(&content.registry, object_type);
+                let aimed = aimed.as_ref().and_then(|a| a.0).zip(sim.as_ref());
+                let broken = aimed.and_then(|(at, sim)| damage(&sim.0, &content, at));
+                Some(format!("{name}{}", broken.unwrap_or_default()))
             }
-            Aim::Locked(_) => Some(LOCKED.to_owned()),
+            Aim::Locked(portal) => {
+                let here = player.as_ref().map(|p| p.walk.foot);
+                let door = doors.iter().flat_map(|d| &d.all);
+                let door = door.map(|d| &d.opening).find(|o| o.portal == *portal);
+                let found = door.zip(here).zip(sim.as_ref());
+                let sign = found.and_then(|((door, foot), sim)| {
+                    let foot = city_core::Vec3::new(foot.x, foot.y, foot.z);
+                    let (now, access) = (sim.0.now(), sim.0.player_access()?);
+                    let (_, plan) = content.plan()?;
+                    let next = hours::next_opening(plan, door.from_to(foot), &access, now)?;
+                    Some(hours::opens(next, now))
+                });
+                Some(sign.unwrap_or_else(|| LOCKED.to_owned()))
+            }
             Aim::Door { open, .. } => Some(act_text::door(*open)),
             Aim::Item { good, .. } => Some(act_text::item(&content.registry, good)),
             Aim::Switch(place) => {

@@ -193,3 +193,47 @@ fn name() {
     menu.press(&enter);
     assert_eq!(menu.wish, Some(Wish::New(UNNAMED.to_owned())));
 }
+
+/// `Esc` schließt erst, was offen ist, eins je Druck, und der Zeiger bleibt dabei gefangen. Dann
+/// kommt das Menü, das ihn freigibt. Was er tut, läuft danach weiter.
+#[test]
+fn esc_erst_der_kasten_dann_das_menue() {
+    let dir = TempDir::new("menu-esc");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    frames(&mut app, 30);
+    let caught = |app: &mut App| {
+        let mut player = app.world_mut().resource_mut::<Player>();
+        let was = player.capture_pointer(true);
+        player.capture_pointer(was);
+        was
+    };
+    let open = |app: &App| {
+        let world = app.world();
+        [
+            world.resource::<crate::post::Post>().open,
+            world.resource::<crate::lapse::Resting>().panel.is_some(),
+            world.resource::<crate::carry::Bag>().open,
+        ]
+    };
+    assert!(caught(&mut app));
+    tap(&mut app, KeyCode::KeyI);
+    tap(&mut app, KeyCode::KeyP);
+    assert_eq!(open(&app), [true, false, true]);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(open(&app), [false, false, true]);
+    tap(&mut app, KeyCode::KeyR);
+    assert_eq!(open(&app), [false, true, true]);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(open(&app), [false, false, true]);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(open(&app), [false; 3]);
+    assert!(menu(&app).page.is_none() && !clock(&app).paused && caught(&mut app));
+
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(menu(&app).page, Some(Page::Home));
+    assert!(clock(&app).paused && !caught(&mut app), "die Maus ist frei");
+    tap(&mut app, KeyCode::Escape);
+    frames(&mut app, 3);
+    assert!(menu(&app).page.is_none() && !clock(&app).paused && caught(&mut app));
+}

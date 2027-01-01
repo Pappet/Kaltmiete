@@ -39,20 +39,17 @@ fn find(registry: &Registry, place: PlaceId) -> Option<(&str, &str, i8)> {
 }
 
 /// Name der Einheit: „Kiosk“, „Wohnung B5“.
-fn unit_name(registry: &Registry, place: PlaceId) -> &str {
+pub fn unit_name(registry: &Registry, place: PlaceId) -> &str {
     find(registry, place).map_or("Laden", |(unit, ..)| unit)
 }
 
-/// Mit Haus und Stockwerk: „Wohnung B5, Haus B, 3. Stock“. Heißt das Haus wie die Einheit,
-/// steht der Name nur einmal da: „Kiosk, Erdgeschoss“.
-fn address(registry: &Registry, place: PlaceId) -> String {
+/// Mit Haus und Stockwerk: „Wohnung B5, Haus B, 3. OG“. Heißt das Haus wie die Einheit,
+/// steht der Name nur einmal da: „Kiosk, EG“.
+pub fn address(registry: &Registry, place: PlaceId) -> String {
     let Some((unit, house, floor)) = find(registry, place) else {
         return "Unbekannt".to_owned();
     };
-    let floor = match floor {
-        0 => "Erdgeschoss".to_owned(),
-        floor => format!("{floor}. Stock"),
-    };
+    let floor = city_scene::floor_name(floor);
     if house == unit {
         format!("{unit}, {floor}")
     } else {
@@ -249,10 +246,10 @@ mod tests {
         );
         assert_eq!(
             taken(&repair, until, &r),
-            "Job angenommen, bis 20:00\nKüchenspüle in Wohnung B5, Haus B, 3. Stock"
+            "Job angenommen, bis 20:00\nKüchenspüle in Wohnung B5, Haus B, 3. OG"
         );
         let shop = place(&r, "kiosk_storage");
-        assert_eq!(address(&r, shop), "Kiosk, Erdgeschoss");
+        assert_eq!(address(&r, shop), "Kiosk, EG");
         assert_eq!(
             crates_detail((shop, 6), until, SimTime::at(1, 9, 0), &r),
             "6 Kisten fehlen noch im Lager: Kiosk.\nDie Palette steht vor der Tür.\n\
@@ -261,7 +258,7 @@ mod tests {
         let flat = place(&r, "b_flat_5_living");
         assert_eq!(
             repair_detail(flat, until, SimTime::at(2, 9, 0), &r),
-            "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\nZeit war bis gestern 20:00."
+            "Wohnung B5, Haus B, 3. OG.\nWerkzeug hast du dabei.\nZeit war bis gestern 20:00."
         );
     }
 
@@ -290,12 +287,12 @@ mod tests {
         let detail = |now| shift_detail(shop, (start, end), now, &r);
         assert_eq!(
             detail(SimTime::at(0, 20, 0)),
-            "Kiosk, Erdgeschoss.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
+            "Kiosk, EG.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
              Lohn gibt es am Ende der Schicht."
         );
         assert_eq!(
             detail(SimTime::at(1, 9, 0)),
-            "Kiosk, Erdgeschoss.\nBeginn: heute 08:03, bis 18:03.\n\
+            "Kiosk, EG.\nBeginn: heute 08:03, bis 18:03.\n\
              Lohn gibt es am Ende der Schicht."
         );
     }

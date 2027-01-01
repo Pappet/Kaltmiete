@@ -175,6 +175,7 @@ fn only_touched_surfaces_are_baked_again() {
         .init_resource::<Assets<LayeredMaterial>>()
         .init_resource::<Assets<Image>>()
         .init_resource::<Assets<Mesh>>()
+        .init_resource::<depth::Walls>()
         .insert_resource(materials())
         .add_systems(Update, (lay_out, update_materials).chain());
     let mut ground = |x| {

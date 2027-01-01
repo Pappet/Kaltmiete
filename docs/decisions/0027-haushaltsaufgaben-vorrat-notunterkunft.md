@@ -1,6 +1,6 @@
 # 0027 – Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-17
 - **Phase:** 2 (M2, Aufgabe 2.6, Issue #52)
 - **Ergänzt durch:** 0032 (#105: Ausschluss nach der Frist nur für die
@@ -117,8 +117,10 @@ in den Notizen 0021, 0024, 0025 und 0026:
   60 Minuten. Verpasst die Zuständige sie, prüft `check_deadlines` zuerst
   die Erreichbarkeit wie die Freigabe: Ist die Art nicht mehr erreichbar,
   verfällt die Aufgabe ohne Ausschluss (siehe Abweichungen). Sonst wird neu
-  verteilt, wenn bis zur letzten Startzeit noch 60 Minuten bleiben, oder
-  die Aufgabe wird offen oder verfällt.
+  verteilt, wenn ein anderes Mitglied noch ein Fenster von mindestens
+  30 Minuten hat (die Hälfte von `min_window_minutes`), oder die Aufgabe wird
+  offen oder verfällt. Die Frist selbst endet möglichst 60 Minuten vor der
+  letzten Startzeit (`reassign_slack_minutes`).
   *Nachtrag:* Seit Notiz 0032 (#105, E10) wird sie offen, solange bis zur
   letzten Startzeit noch `min_remaining_minutes` bleiben, auch wenn alle
   Mitglieder ausgeschlossen sind (`someone_left` entfällt). Vorher
@@ -251,7 +253,7 @@ Empfehlungen zugestimmt):
 | --- | --- | --- |
 | O1 | Preis von `groceries` | 250 ct (Kochen billiger als Brot) |
 | O2 | Tafel-Schwelle und -Menge | 50 € je Mitglied auf den Kassenstand; Menge bis zum Ziel, Kappe 12 je Mitglied |
-| O3 | Tafel für Obdachlose | nein, kommt mit Eigentum je Agent. *Nachtrag:* für Haushalte ohne Wohnung ja, vorläufig (Notiz 0070) |
+| O3 | Tafel für Obdachlose | nein, kommt mit Eigentum je Agent. *Nachtrag:* für Haushalte ohne Wohnung ja, festgelegt (Peter, 2027-01-01, Notiz 0070) |
 | O4 | „doppelt“ | nur Haushaltsaufgaben |
 | O5 | Spieler kocht | `stove.cook` nur `[Npc]` mit `ConsumeTag`; `stove.cook_player` ohne Zutat bis 4.1 |
 | O6 | Zugang zum Notbad | über `pass` des Schlafsaals |

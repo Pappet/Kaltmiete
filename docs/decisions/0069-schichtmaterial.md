@@ -1,6 +1,6 @@
 # 0069 – Schichtmaterial: Stapel, Auflagen und Umgebung
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-31
 - **Phase:** 3
 - **Berührt:** 0005 (Graubox), 0044 (Tageslicht), 0055 (Möbelmodelle)
@@ -78,6 +78,25 @@ Böden, Wände und Decken zur Auswahl.
   Quellen wirken nur in ihrer Zone: Der Heizkörper rußt nicht durch die Wand.
 - Einrichtung ist eine Quelle, sobald ihr Objekttyp unter `sources` steht.
 
+**10. Möbel und Türen: Zustand je Ecke statt je Material** (`city_view::wear`).
+
+- Möbel bleiben je Stockwerk und Material zusammengefasst (Notiz 0055). Jede Ecke trägt in
+  `UV_1` die Nummer ihres Möbels oder ihrer Tür, und eine kleine Textur nennt je Nummer den
+  Zustand. Die Nummer ist auch der Seed, zwei gleiche Herde altern also verschieden.
+- Der Zustand eines Möbels ist `ObjectState::condition` mal `district.furniture`. Ändert er sich,
+  ändert sich ein Texel, kein Mesh und kein Material.
+- Türen kennt die Simulation nicht als Objekte mit Zustand. Für sie gilt `district.doors` mal der
+  Faktor der Wohnung aus `units`.
+- Das Raster hängt am Mesh: Bei Möbeln ist das die Welt, bei Türen das Blatt. Die Flecken
+  schwingen also mit.
+- `props` kennt Holz, Stoff, Email, Metall, Keramik und Kunststoff. `texture` legt Maserung oder
+  Gewebe darüber und ändert nur die Helligkeit. Waren, Papier und Leuchtendes bleiben sauber.
+- Quellen wirken nicht auf Möbel und Türen.
+- Möbel und Türen haben ein eigenes, kleines Material (`props.rs`). Ab welchem Zustand ein Texel
+  Rost oder Schmutz zeigt, steht fertig in einer gemeinsamen Textur (11 MB), die alle 16 m von vorn
+  beginnt. Die Daten aller Materialien liegen in gemeinsamen Feldern, damit Bevy sie gebündelt
+  zeichnet. Mit dem Shader der Flächen fiel das Treppenhaus auf 48,1 FPS im 1-%-Tief.
+
 **11. Bauflächen einmal vorab rechnen statt in jedem Bild** (`atlas.rs`, `bake.rs`).
 
 Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #284).
@@ -96,8 +115,20 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
 - Was erst später dazukommt, schräg liegt oder über 128 m lang ist, und alle Modelle rechnen
   weiter in jedem Bild.
 
+**12. Tiefe der Bauflächen vorab zeichnen** (`depth.rs`).
+
+- Bevy zeichnet Undurchsichtiges nach Shader sortiert, nicht von vorn nach hinten. Im Treppenhaus
+  rechnete die Grafikkarte deshalb jeden Bildpunkt 2,7-mal: erst Räume und Möbel hinter der Wand,
+  dann die Wand.
+- Jetzt kommt zuerst nur die Tiefe der sichtbaren Bauflächen, rund 15.000 Dreiecke aus einem
+  eigenen Puffer. Was dahinter liegt, verwirft die Grafikkarte ungerechnet: 59 % weniger
+  Bildpunkte im Treppenhaus, 31 % weniger in der Übersicht, bei gleichem Bild.
+- Die Dreiecke entstehen einmal beim Start. Bauflächen dürfen sich danach nicht bewegen, nur
+  ein- und ausblenden.
+
 ## Alternativen
 
+- **Ein Material je Möbel:** einfacher, aber ohne Zusammenfassung viele hundert Meshes mehr.
 - **Fertige Bilder je Oberfläche und Zustand:** Schäden wiederholen sich sichtbar, und jede
   Kombination aus Material und Zustand wäre ein eigenes Bild.
 - **Auf dem Prozessor vorab rechnen:** bräuchte alle Formeln ein zweites Mal in Rust.
@@ -105,18 +136,16 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
   bis fünf. Teuer sind auch die vielen Zufallsmuster, und nötig war ein Siebtel der Kosten.
 - **Decals für Schmutz:** Sie lägen über den Schichten, kennten das Material darunter nicht
   und hätten ein eigenes Raster.
-- **Depth Prepass** (erst die Tiefe zeichnen, dann nur Sichtbares rechnen): gemessen und
-  verworfen, im Treppenhaus 51,9 statt 62,1 FPS im 1-%-Tief.
+- **Depth Prepass von Bevy:** gemessen und verworfen, im Treppenhaus 51,9 statt 62,1 FPS im
+  1-%-Tief. Er zeichnet auch alle Möbel und kopiert die Tiefentextur.
+- **Wände nur zuerst einsortieren:** spart 2 %, denn verdeckt sind vor allem andere Wände.
 
 ## Folgen
 
 - Eine neue Fläche ist ein Eintrag in der Datei. Neue Muster brauchen eine Formel in Rust.
 - Auflagen gelten für alles, auch für Modelle, die es noch nicht gibt.
 - Offen:
-  - **Möbel** (Notiz 0055): Sie sind je Stockwerk und Material zusammengeführt und verlieren
-    dabei Lage, Zustand und Namen des Materials. Alle drei müssen je Ecke mit ins Mesh, damit
-    ein alter Herd neben einem neuen anders aussieht.
-  - **Türen** sind weiter einfarbig.
+  - Möbel ohne GLB (Kästen), Kisten aus Aufträgen, Schalter und Figuren sind weiter einfarbig.
   - **Leistung:** Das Ziel ist erfüllt, im Treppenhaus mit 62,1 FPS im 1-%-Tief (`docs/perf/m3.md`).
     Der Abstand ist klein.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.

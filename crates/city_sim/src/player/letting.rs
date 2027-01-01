@@ -24,7 +24,7 @@ use crate::ai::{KnownPlaces, Personality, PlaceIndex};
 use crate::departure::Departures;
 use crate::determinism::{StateHasher, letting_rng};
 use crate::economy::{AccountId, BookingPurpose, Ledger, MoneyRules, Party, basic_top_up};
-use crate::maintenance::{UnitKey, reporters_changed};
+use crate::maintenance::{DefectId, Defects, UnitKey, file_report, reporters_changed};
 use crate::objects::{ObjectCatalog, ObjectsByPlace, SmartObject};
 use crate::population::{
     Household, HouseholdMember, Households, Identity, draw_identity, draw_last_name, household_id,
@@ -652,8 +652,21 @@ fn move_in(
     let contract = rent::rent_first_week(world, terms.clone(), household, now)
         .expect("Vertrag wurde vorab geprüft");
     crate::household::stock_start_pantry(world, &[(household, None)]);
-    // Die Wohnung hat jetzt jemanden, der Mängel meldet.
+    // Die Wohnung hat jetzt jemanden, der Mängel meldet. Was schon kaputt ist, sieht er beim
+    // Einzug: Sonst vergäße der Spieler bis zur Meldung, was er längst weiß (Notiz 0097).
     reporters_changed(world);
+    let broken: Vec<DefectId> = {
+        let open = world.resource::<Defects>().open.values();
+        let here = open.filter(|d| d.unit.as_ref() == Some(unit) && d.report.is_none());
+        here.map(|d| d.id).collect()
+    };
+    let reporter = world.resource::<Households>().0[&household]
+        .members
+        .first()
+        .copied();
+    for (defect, reporter) in broken.into_iter().zip(reporter.into_iter().cycle()) {
+        file_report(world, defect, reporter, Some(household), now);
+    }
     // Auch der Vermieter hat gezahlt: die Nebenkosten der ersten Woche.
     crate::goods::funds_changed(world, &terms.landlord);
     crate::queues::settle_queues(world);

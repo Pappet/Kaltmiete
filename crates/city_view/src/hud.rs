@@ -51,6 +51,8 @@ pub const LABEL_SIZE: f32 = 13.0;
 
 /// Taste der Werte in der Liste.
 const VALUE_KEY: &str = "F7";
+/// Zeile zum Zeiger in der Liste.
+const CLICK: &str = "Klick";
 /// Zeile der Ziffern in der Liste.
 const TEMPO_KEYS: &str = "1–5";
 
@@ -78,7 +80,7 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
             ("Tab", "Beobachter"),
             ("WASD", "gehen, mit Umschalt rennen"),
             ("Maus", "umsehen, auch mit den Pfeilen"),
-            ("Klick", "Maus fangen, Esc gibt sie frei"),
+            (CLICK, "Maus fangen, Esc gibt sie frei"),
             (TEMPO_KEYS, "Tempo 1×, 5×, 20×, 120×, Max"),
             ("Leertaste", "Pause"),
             ("T", "Tageslicht oder Arbeitslicht"),
@@ -96,13 +98,14 @@ pub const ACT_KEYS: [(&str, &str); 4] = [
     ("P", "Postfach, Mangel melden"),
 ];
 
-/// Text unten links: zu nur das Nötigste, offen die ganze Liste. Das Spiel beginnt
-/// im Dunkeln, darum steht das Arbeitslicht auch in der kurzen Zeile. `plays`: Es gibt einen
-/// Spieler, `menu`: und ein Menü.
+/// Text unten links: zu nur das Nötigste, offen die ganze Liste. Wer spielt, liest dort, womit er
+/// geht, etwas tut und an seine Post kommt. Ohne Spieler beginnt es im Dunkeln, darum steht dann
+/// das Arbeitslicht da. `plays`: Es gibt einen Spieler, `menu`: und ein Menü.
 pub fn help_text(mode: ViewMode, open: bool, plays: bool, menu: bool) -> String {
     if !open {
         return match mode {
             ViewMode::Observer => "H Tasten · Tab zu Fuß · T Arbeitslicht",
+            ViewMode::FirstPerson if plays => "WASD gehen · E nutzen · P Postfach · H Tasten",
             ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Arbeitslicht",
         }
         .to_owned();
@@ -127,6 +130,7 @@ pub fn help_text(mode: ViewMode, open: bool, plays: bool, menu: bool) -> String 
         row if own(row) => &lapse_text::KEY_ROW,
         // Für eine eigene Zeile ist die Liste schon zu lang.
         (VALUE_KEY, _) if menu => &KEY_ROW,
+        (CLICK, _) if menu => &(CLICK, "Maus fangen, Esc: Menü"),
         row => row,
     });
     let rows: Vec<_> = rows.map(|(key, what)| format!("{key:<13}{what}")).collect();
@@ -594,8 +598,10 @@ pub fn place_labels(
         let Ok((mut node, mut text, mut vis, mut z, computed)) = nodes.get_mut(label) else {
             continue;
         };
-        if text.0 != v.label {
-            text.0.clone_from(&v.label);
+        // Zwischen zwei Tätigkeiten bleibt der Name allein.
+        let name = v.label.strip_suffix(" · —").unwrap_or(&v.label);
+        if text.0 != name {
+            name.clone_into(&mut text.0);
         }
         let size = computed.size() * computed.inverse_scale_factor();
         let mut rect = Rect::from_corners(
@@ -616,8 +622,7 @@ pub fn place_labels(
         if size.x > 0.0 {
             placed.push(rect);
         }
-        node.left = px(rect.min.x);
-        node.top = px(rect.min.y);
+        set_position(&mut node, rect.min);
         // Nähere Beschriftungen oben.
         z.set_if_neq(ZIndex(-(distance * 10.0) as i32));
         vis.set_if_neq(Visibility::Inherited);
@@ -671,6 +676,14 @@ fn state_text(clock: &Clockwork, cut: Option<&ViewCut>, stuck: u64) -> String {
         lines.push(format!("Festhänger {stuck} (F7)"));
     }
     lines.join("\n")
+}
+
+/// Setzt die Bildposition nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
+pub fn set_position(node: &mut Mut<Node>, at: Vec2) {
+    let (left, top) = (px(at.x), px(at.y));
+    if (node.left, node.top) != (left, top) {
+        (node.left, node.top) = (left, top);
+    }
 }
 
 /// Setzt einen Text nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
@@ -798,11 +811,20 @@ pub(crate) mod tests {
                 let height = (n + 1) as f32 * 1.2 * LABEL_SIZE + 8.0;
                 assert!(MARGIN + height <= HELP_HEIGHT, "{height} px");
             }
-            // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
-            assert!(
-                help_text(mode, false, true, true).ends_with(" T Arbeitslicht"),
-                "{mode:?}"
-            );
+            for plays in [false, true] {
+                let short = help_text(mode, false, plays, plays);
+                let width = text_width(&short, LABEL_SIZE) + 16.0;
+                assert!(width <= HELP_WIDTH, "{short}: {width} px");
+                // Ohne Spieler beginnt es im Dunkeln: Das Arbeitslicht muss dabeistehen.
+                let on_foot = plays && mode == ViewMode::FirstPerson;
+                assert_eq!(short.contains("T Arbeitslicht"), !on_foot, "{short}");
+                let first = ["WASD gehen", "E nutzen", "P Postfach"];
+                assert!(
+                    !on_foot || first.iter().all(|k| short.contains(k)),
+                    "{short}"
+                );
+                assert!(short.contains("H Tasten"), "{short}");
+            }
         }
         // `F` folgt nur im Beobachter.
         assert!(help_text(ViewMode::Observer, true, false, false).contains("folgen"));
@@ -966,6 +988,29 @@ pub(crate) mod tests {
         (world, label)
     }
 
+    /// Steht alles, fasst `system` den Knoten nicht an: Jede Änderung ordnete die ganze Anzeige
+    /// neu (Issue #259). Bewegt sich die Kamera, folgt er wieder, sofern er zu sehen ist.
+    pub(crate) fn assert_stands_still<M>(
+        world: &mut World,
+        label: Entity,
+        system: impl IntoSystem<(), (), M> + Copy + 'static,
+    ) {
+        let node = |world: &World| {
+            let node = world.entity(label).get_ref::<Node>().unwrap();
+            (node.last_changed(), node.left)
+        };
+        let before = node(world);
+        world.increment_change_tick();
+        world.run_system_cached(system).unwrap();
+        assert_eq!(node(world), before);
+        let mut cams = world.query_filtered::<&mut Transform, With<FlyCam>>();
+        cams.single_mut(world).unwrap().translation.x += 0.1;
+        world.run_system_cached(system).unwrap();
+        if world.get::<Visibility>(label) != Some(&Visibility::Hidden) {
+            assert_ne!(node(world).1, before.1);
+        }
+    }
+
     /// Ein Schild, das einen Kasten der Anzeige träfe, fehlt, und Möbel-Beschriftungen
     /// erfahren von den Kästen. Ohne Spieler gibt es `HudBoxes` nicht, und es bleibt.
     #[test]
@@ -1000,6 +1045,7 @@ pub(crate) mod tests {
             }
             // Der Text ist trotzdem gesetzt, sonst stimmte seine Größe nicht.
             assert_eq!(world.get::<Text>(label).unwrap().0, v.label);
+            assert_stands_still(&mut world, label, place_labels);
         }
     }
 

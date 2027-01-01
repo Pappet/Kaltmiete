@@ -10,6 +10,10 @@ DecorFile(
         OnWall(prop: "doorbell_panel", room: "sidewalk_a", wall: North, along: 10.72, height: 1.25),
         OnWall(prop: "doorbell_panel", room: "sidewalk_b", wall: North, along: 32.72, height: 1.25),
         OnWall(prop: "doorbell_panel", room: "sidewalk_c", wall: North, along: 54.72, height: 1.25),
+        // Hausnummern über den Klingeln, wie in der Adresse des Hauses
+        OnWall(prop: "house_number_3", room: "sidewalk_a", wall: North, along: 10.72, height: 1.78),
+        OnWall(prop: "house_number_5", room: "sidewalk_b", wall: North, along: 32.72, height: 1.78),
+        OnWall(prop: "house_number_7", room: "sidewalk_c", wall: North, along: 54.72, height: 1.78),
 
         // Briefkästen vor der Rückwand der Treppe, gegenüber der Haustür
         Standing(prop: "apartment_mailboxes", room: "a_stairs_0", x: 10.9, y: -4.15),

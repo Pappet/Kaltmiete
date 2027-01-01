@@ -52,6 +52,7 @@ fn wishes(app: &App) -> Vec<Intent> {
             _,
             i @ (Intent::ReportDefect { .. }
             | Intent::MarkMessagesRead { .. }
+            | Intent::DecideRepair { .. }
             | Intent::PayArrears { .. }),
         ) => Some(i.clone()),
         _ => None,
@@ -592,6 +593,64 @@ fn rueckstand_zahlen_mit_eingabe() {
     assert_eq!(wishes(&app), [Intent::PayArrears { amount: arrears }]);
     let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
     assert!(!page.keys.contains("zahlt"), "{}", page.keys);
+}
+
+/// Ein Mangel in seinem Haus: Das Postfach öffnet darauf, `J` heißt selbst machen, Eingabe
+/// beauftragt den Handwerker. In der Pause geht beides nicht, und das steht da.
+#[test]
+fn mangel_im_eigenen_haus() {
+    let args = game();
+    let mut scenario = crate::read_scenario(&args).unwrap();
+    scenario.player = Some(PlayerStartDef {
+        balance: Some(Money(200_000)),
+        place: Some("agency_office".into()),
+        ..PlayerStartDef::default()
+    });
+    let open = SimTime::at(1, 10, 0);
+    let mut app = playing_scenario(&args, scenario, 60.0, open, None);
+    let world = sim_mut(&mut app);
+    let minutes = |n: u64| n * SimTime::TICKS_PER_MINUTE;
+    world.run_until(world.now() + minutes(6), true);
+    let buy = Intent::ChooseInteraction {
+        object: object_id("mini", "agency_board"),
+        interaction: "estate.buy_house".into(),
+    };
+    world.push_intent(world.now(), buy).unwrap();
+    world.run_until(world.now() + minutes(40), true);
+    assert!(world.player_house().is_some());
+    // In der leeren Wohnung meldet niemand, er erfährt es gleich.
+    let object = fail(&mut app, "c_flat_3_radiator");
+    app.update();
+    tap(&mut app, KeyCode::KeyP);
+    let registry = registry();
+    let page = |app: &App| post_text::page(&post(app).mail(sim(app)), &registry);
+    assert_eq!(
+        page(&app).defects[1].text,
+        "> Heizkörper, Wohnung C3 (leer) · offen"
+    );
+    for key in [KeyCode::KeyJ, KeyCode::Enter] {
+        tap(&mut app, KeyCode::Space);
+        tap(&mut app, key);
+        assert_eq!((note(&app), wishes(&app).len()), (PAUSED, 0));
+        tap(&mut app, KeyCode::Space);
+    }
+    tap(&mut app, KeyCode::KeyJ);
+    after_a_tick(&mut app);
+    assert_eq!(
+        page(&app).defects[1].text,
+        "> Heizkörper, Wohnung C3 (leer) · machst du"
+    );
+    tap(&mut app, KeyCode::Enter);
+    after_a_tick(&mut app);
+    assert_eq!(
+        page(&app).defects[1].text,
+        "> Heizkörper, Wohnung C3 (leer) · beauftragt"
+    );
+    let decide = |by| Intent::DecideRepair { object, by };
+    assert_eq!(
+        wishes(&app),
+        [decide(RepairBy::Myself), decide(RepairBy::Craftsman)]
+    );
 }
 
 /// In Aufnahmen steht das Postfach, wie es ist: Weder Tasten noch der Beobachter noch die Zeit

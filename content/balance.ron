@@ -172,8 +172,8 @@ Balance(
         assignment_window_minutes: 120,
         // … und mindestens so lange (eine lange Interaktion, z. B. Fernsehen).
         min_deadline_minutes: 60,
-        // Nach der Frist muss für eine Neuverteilung noch so viel Zeit bis
-        // zur letzten Startzeit bleiben.
+        // Die Frist endet möglichst so lange vor der letzten Startzeit, damit
+        // danach Zeit für eine Neuverteilung bleibt.
         reassign_slack_minutes: 60,
         // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
         start_margin_minutes: 10,
@@ -207,7 +207,7 @@ Balance(
         policies: {
             "gewissenhaft": (reaction_minutes: Some(120)),
             "normal": (reaction_minutes: Some(480)),
-            "sparsam": (reaction_minutes: Some(1440)),
+            "sparsam": (reaction_minutes: Some(1200)),
             "nie": (reaction_minutes: None),
         },
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
@@ -401,7 +401,7 @@ Balance(
     ),
     // Abschnitt Hauskauf (M5, Notiz 0093): das eine Haus, das der Makler dem Spieler
     // anbietet, sobald seine Kasse für Anzahlung und Nebenkosten reicht. Wirkt nur mit
-    // Spieler. Alle Werte vorläufig, Fragen an Peter; die Herleitung steht in der Notiz.
+    // Spieler. Preis, Anzahlung, Nebenkosten, Rate und Steuer hat Peter am 2027-01-01 festgelegt.
     estate: (
         building: Some("house_c"),
         // Das 32-Fache der Wochenmiete seiner Startwohnung (124,25 €), ein Viertel davon
@@ -412,7 +412,7 @@ Balance(
         weekly_rate: 10_000,      // 100,00 €, also 30 Wochen
         weekly_tax: 2_000,        // Grundsteuer: 20,00 € je Woche
         // Bei so vielen Fälligkeiten hintereinander mit offenem Rückstand geht das Haus an
-        // den Verkäufer zurück (1 bis 52).
+        // den Verkäufer zurück, solange es nicht abbezahlt ist (1 bis 52).
         max_open_rates: 3,
     ),
     // Abschnitt Neuvermietung (M5, Notiz 0098): wer sich auf ein Inserat im Haus des Spielers

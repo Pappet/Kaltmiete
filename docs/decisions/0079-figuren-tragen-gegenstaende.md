@@ -1,6 +1,6 @@
 # 0079 – Figuren tragen Hüte, Werkzeug, Essen und Getränke
 
-- **Status:** vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, sieben Punkte festgelegt, neun vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 3b (Issue #279)
 - **Ergänzt:** 0054 (Figuren und Animationen), 0056 (Figuren als Standard)
@@ -18,6 +18,9 @@ Figurenpaket.
 - An der Probe mit seinen Figuren: Der **Sitz der Bäckermütze** passt.
 - Ebenso der **Schraubenschlüssel in der Hand**.
 - **Teller:** Ist beim Essen ein Tisch da, steht er auf dem Tisch, sonst bleibt er in der Hand.
+
+**Festgelegt (Peter, 2027-01-01):** Zum Mund geht die rechte Hand, und die Outfits mit eigenem Hut sind geprüft
+(Abschnitt 2).
 
 ## Entscheidung
 
@@ -53,8 +56,9 @@ Knochens liegen, steht nur in der gebauten Datei.
 - **Hand** (`Wrist`): Handfläche, Daumenseite und Griffrichtung ergeben sich aus den Ansätzen von Daumen,
   Zeigefinger und kleinem Finger.
 - Fehlt ein Knochen, trägt die Figur dort nichts.
-- **Eigener Hut:** `man_worker`, `man_farmer` und `woman_worker` bekommen keinen zweiten. Das ist eine
-  Annahme über die Pakete, nicht geprüft.
+- **Eigener Hut:** `man_worker`, `man_farmer`, `man_punk`, `woman_worker` und `woman_punk` bekommen keinen
+  zweiten. Aus den Paketen gilt das auch für die, die noch niemand trägt: `man_swat`, `man_astronaut`, `man_king`,
+  `woman_witch`, `woman_adventurer` und die Figur mit dem Pferdekopf. **Festgelegt (Peter, 2027-01-01).**
 
 **3. Was nicht an der Hand klebt.**
 
@@ -128,15 +132,10 @@ Gebaut ist jeweils die Empfehlung.
 2. **Entfernungen** wie in der Tabelle? Empfehlung: ja.
 3. **Bäckermütze die ganze Schicht,** auch in der Pause und auf der Toilette? Empfehlung: ja, ständiges Auf- und
    Absetzen fiele mehr auf.
-4. **Welche Outfits haben schon einen Hut?** Angenommen sind Arbeiter, Bauer und Arbeiterin. Empfehlung: in
-   den Bildern nachsehen und die Liste anpassen.
-5. **Kein Schatten?** Empfehlung: ja, das spart Dreiecke in der Schattenkarte.
-6. **Punks mit hohen Haaren:** Hut trotzdem aufsetzen? Empfehlung: ja, bis ein Bild stört.
-7. **Helm auch auf dem Weg** zum Auftrag und zurück? Empfehlung: ja, so erkennt man den Handwerker auf der Straße.
-8. **Wollmütze für jeden dritten, nur draußen?** Drinnen ist sie sofort weg. Empfehlung: ja.
-9. **Welche Hand geht beim Essen und Trinken zum Mund?** Angenommen ist die rechte. Empfehlung: an den Bildern
-    prüfen; ist es die linke, tauschen Gabel, Brot und Getränke die Seite.
-10. **Flasche zwischen zwei Schlucken:** Der Arm hängt, die Flasche zeigt nach vorn. Empfehlung: hinnehmen, wenn es
+4. **Kein Schatten?** Empfehlung: ja, das spart Dreiecke in der Schattenkarte.
+5. **Helm auch auf dem Weg** zum Auftrag und zurück? Empfehlung: ja, so erkennt man den Handwerker auf der Straße.
+6. **Wollmütze für jeden dritten, nur draußen?** Drinnen ist sie sofort weg. Empfehlung: ja.
+7. **Flasche zwischen zwei Schlucken:** Der Arm hängt, die Flasche zeigt nach vorn. Empfehlung: hinnehmen, wenn es
     nicht auffällt, sonst wie den Teller aufrecht halten.
-11. **Einkaufsroller** folgt starr und schwenkt in Kurven mit? Empfehlung: ja.
-12. **Leitungswasser** bleibt ohne Glas, dafür gibt es kein Modell. Empfehlung: so lassen.
+8. **Einkaufsroller** folgt starr und schwenkt in Kurven mit? Empfehlung: ja.
+9. **Leitungswasser** bleibt ohne Glas, dafür gibt es kein Modell. Empfehlung: so lassen.

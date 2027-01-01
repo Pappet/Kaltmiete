@@ -10,6 +10,7 @@
 //! weil dort jede Buchung ankommt: Der Ringpuffer `Bookings` verdrängt und fehlt im
 //! Speicherstand. Ohne Spieler gibt es ihn nicht.
 
+use super::house_income::HouseIncome;
 use super::{Player, household_of_player, is_player, mailbox::Mailbox};
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Ledger, Party};
@@ -161,6 +162,9 @@ pub struct Recap {
     /// haben ihn nicht.
     #[serde(default)]
     slept: u64,
+    /// Ertrag seines Hauses seit dem letzten Zahltag (Notiz 0099), fehlt in älteren Ständen.
+    #[serde(default)]
+    pub(crate) house: HouseIncome,
     /// In diesem Tick aufgewacht: [`close_due`] schließt gleich. Zwischen zwei Ticks nie
     /// gesetzt, deshalb weder im Stand noch im Hash.
     #[serde(skip)]
@@ -177,14 +181,17 @@ impl Recap {
         purpose: &BookingPurpose,
     ) {
         let own = Party::Account(AccountId::Household(self.household));
-        let sums = if *to == own {
+        let received = *to == own;
+        let sums = if received {
             &mut self.open.income
         } else if *from == own {
             &mut self.open.expenses
         } else {
             return;
         };
-        *sums.entry(RecapKind::of(purpose)).or_default() += amount;
+        let kind = RecapKind::of(purpose);
+        *sums.entry(kind).or_default() += amount;
+        self.house.count(kind, received, amount);
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
@@ -198,6 +205,7 @@ impl Recap {
             h.write_u64(last.end_message);
         }
         h.write_u64(self.slept);
+        self.house.hash_into(h);
     }
 }
 
@@ -233,6 +241,7 @@ pub(crate) fn begin(world: &mut World, now: SimTime) {
             open: RecapPeriod::new(now, balance, first_message),
             last: None,
             slept: 0,
+            house: HouseIncome::default(),
             due: false,
         });
     }

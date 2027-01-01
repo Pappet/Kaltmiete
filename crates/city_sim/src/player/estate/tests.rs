@@ -7,13 +7,18 @@ use crate::execution::CurrentTask;
 use crate::maintenance::{DefectId, file_report};
 use crate::objects::ObjectIndex;
 use crate::player::tests::{START, registry, stand_in};
-use crate::player::{GigBoard, GigKind, PlayerOption, RecapKind};
+use crate::player::{GigBoard, GigKind, HouseDefect, PlayerOption, RecapKind, RepairState};
 use crate::population::object_id;
 use crate::scheduler::AgentIndex;
 use crate::test_support::place;
 use city_content::PlayerStartDef;
-use city_core::{AgentId, ContractId, Intent};
+use city_core::{AgentId, ContractId, Intent, RepairBy};
 use std::collections::BTreeMap;
+
+/// Miete gegen Sozialleistung.
+mod benefit;
+/// Nach der letzten Rate.
+mod paid_off;
 
 const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
 const BOARD: &str = "agency_board";
@@ -33,9 +38,9 @@ const fn payday(week: u64) -> SimTime {
     SimTime::at(7 * week, 8, 0)
 }
 
-struct Buyer {
-    sim: SimWorld,
-    entity: Entity,
+pub(crate) struct Buyer {
+    pub(crate) sim: SimWorld,
+    pub(crate) entity: Entity,
 }
 
 /// Steht am Dienstag um 10:00 mit `cents` in der Kasse im Maklerbüro.
@@ -56,7 +61,7 @@ fn buyer(registry: &Registry, cents: i64) -> Buyer {
 }
 
 /// Hat Haus C gekauft und danach `cents` in der Kasse.
-fn landlord(registry: &Registry, cents: i64) -> Buyer {
+pub(crate) fn landlord(registry: &Registry, cents: i64) -> Buyer {
     let mut b = buyer(registry, DUE_NOW.cents());
     b.buy();
     b.set_funds(Money(cents));
@@ -76,7 +81,7 @@ fn seller() -> AccountId {
 }
 
 impl Buyer {
-    fn until(&mut self, at: SimTime) {
+    pub(crate) fn until(&mut self, at: SimTime) {
         self.sim.run_until(at, true);
     }
 
@@ -94,7 +99,7 @@ impl Buyer {
         self.sim.step();
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.sim.world().get::<CurrentTask>(self.entity).is_some()
     }
 
@@ -109,7 +114,7 @@ impl Buyer {
         assert!(self.sim.player_house().is_some());
     }
 
-    fn account(&self) -> AccountId {
+    pub(crate) fn account(&self) -> AccountId {
         AccountId::Household(self.sim.player_household().unwrap())
     }
 
@@ -117,12 +122,12 @@ impl Buyer {
         self.sim.ledger().balance(account).unwrap()
     }
 
-    fn funds(&self) -> Money {
+    pub(crate) fn funds(&self) -> Money {
         self.of(&self.account())
     }
 
     /// Bringt die Kasse von außen auf `wanted`.
-    fn set_funds(&mut self, wanted: Money) {
+    pub(crate) fn set_funds(&mut self, wanted: Money) {
         let account = Party::Account(self.account());
         let outside = Party::OutsideWorld(FlowCategory::OddJobs);
         let missing = wanted - self.funds();
@@ -169,6 +174,7 @@ impl Buyer {
                 MessageKind::HouseOffer { .. }
                     | MessageKind::HouseBought { .. }
                     | MessageKind::HouseRateOpen { .. }
+                    | MessageKind::HouseTaxOpen { .. }
                     | MessageKind::HouseLost { .. }
                     | MessageKind::HousePaidOff { .. }
             )
@@ -176,12 +182,12 @@ impl Buyer {
         .collect()
     }
 
-    fn conserved(&self) {
+    pub(crate) fn conserved(&self) {
         assert_eq!(self.sim.ledger().conservation_gap(), Money::ZERO);
     }
 
     /// `object` ist kaputt und gemeldet.
-    fn break_and_report(&mut self, object: &str) -> DefectId {
+    pub(crate) fn break_and_report(&mut self, object: &str) -> DefectId {
         let object = object_id("mini", object);
         assert!(self.sim.fail_object_for_test(object));
         let now = self.sim.now();
@@ -417,8 +423,9 @@ fn letzter_termin_zaehlt_die_ganze_kasse() {
         let house = house_mut(world);
         house.open_rates = open;
         house.overdue_since = Some(payday(1));
-        // Was am Morgen kommt und geht, steht fest: Sozialleistung, Mieten, eigene Miete.
-        let morning = Money(15_000) + RENTS - UTILITIES - OWN_RENT;
+        // Was am Morgen kommt und geht, steht fest: Mieten und eigene Miete. Sozialleistung gibt es
+        // keine, letzte Woche blieben ihm 168 € aus dem Haus.
+        let morning = RENTS - UTILITIES - OWN_RENT;
         b.set_funds(open + RATE + TAX - morning - Money(short));
         b.until(payday(3) + 1);
         assert_eq!(b.sim.player_house().is_some(), keeps, "{short} Cent fehlen");
@@ -430,22 +437,21 @@ fn letzter_termin_zaehlt_die_ganze_kasse() {
     }
 }
 
-/// Auch nach der letzten Rate zählt offene Grundsteuer: Post mit Termin, und bei der dritten
-/// offenen Fälligkeit ist das Haus weg.
+/// Solange der Kaufpreis nicht gezahlt ist, zählt offene Grundsteuer wie eine Rate: Post mit
+/// Termin, und bei der dritten offenen Fälligkeit ist das Haus weg.
 #[test]
 fn offene_steuer_zaehlt_wie_eine_rate() {
     let mut registry = registry();
     registry.balance.estate.weekly_tax = Money(100_000);
     let mut b = landlord(&registry, 0);
-    house_mut(b.sim.world_mut()).debt = Money::ZERO;
     b.until(payday(1) + 1);
     let house = b.house().clone();
-    assert_eq!(house.owed(), Money::ZERO);
+    assert!(!house.is_paid_off());
     assert!(house.open_tax.is_positive());
     assert_eq!(house.overdue_since, Some(payday(1)));
     let letter = MessageKind::HouseRateOpen {
+        open: house.open(),
         building: house.building,
-        open: house.open_tax,
         back_at: payday(3),
     };
     assert_eq!(b.mail().last(), Some(&letter));
@@ -461,12 +467,15 @@ fn offene_steuer_zaehlt_wie_eine_rate() {
     b.conserved();
 }
 
-/// Was vor dem Kauf kaputt und gemeldet war, lässt der Spieler reparieren und bezahlt es. Einen
-/// Auftrag, den der Verkäufer schon vergeben hat, zahlt der Verkäufer.
+/// Über das, was vor dem Kauf kaputt und gemeldet war, entscheidet der Spieler, auch wenn die
+/// Frist des Verkäufers noch läuft: Von selbst bestellt niemand (Notiz 0097). Einen Auftrag, den
+/// der Verkäufer schon vergeben hat, zahlt der Verkäufer.
 #[test]
 fn maengel_gehen_ueber() {
     let registry = registry();
     let mut b = buyer(&registry, DUE_NOW.cents() + 50_000);
+    // Um 14:00 gemeldet, am Mittwoch um 10:00 vergeben: kurz vor dem Kauf.
+    b.until(SimTime::at(1, 14, 0));
     let ordered = b.break_and_report("c_flat_1_radiator");
     b.until(SimTime::at(2, 10, 30));
     let order = |b: &Buyer, defect: DefectId| {
@@ -489,10 +498,15 @@ fn maengel_gehen_ueber() {
         .owner
         .clone();
     assert_eq!(owner, Some(me.clone()));
-    // Sparsam wie der Verkäufer: nach 24 Stunden.
-    b.until(SimTime::at(3, 10, 0));
-    assert_eq!(order(&b, open), None);
+    // Die 20 Stunden des Verkäufers sind um.
     b.until(SimTime::at(3, 11, 0));
+    assert_eq!(order(&b, open), None);
+    let intent = Intent::DecideRepair {
+        object: object_id("mini", "c_flat_2_stove"),
+        by: RepairBy::Craftsman,
+    };
+    b.sim.push_intent(b.sim.now(), intent).unwrap();
+    b.sim.step();
     assert_eq!(order(&b, open), Some(me.clone()));
     b.until(SimTime::at(6, 0, 0));
     let defects = b.sim.world().resource::<Defects>();
@@ -504,11 +518,13 @@ fn maengel_gehen_ueber() {
 }
 
 /// In seinem Haus gibt es keinen Gelegenheitsjob: Er zahlte sich selbst. Einen angenommenen
-/// beendet der Kauf, und der Mangel bekommt wie immer einen Handwerker.
+/// beendet der Kauf, und der Spieler entscheidet neu.
 #[test]
 fn kein_lohn_im_eigenen_haus() {
     let registry = registry();
     let mut b = buyer(&registry, DUE_NOW.cents() + 50_000);
+    // Um 14:00 gemeldet: Bis zum Mittwoch um 10:00 ist nichts vergeben, der Job hängt aus.
+    b.until(SimTime::at(1, 14, 0));
     let defect = b.break_and_report("c_flat_1_faucet");
     b.until(SimTime::at(2, 9, 30));
     let posted = |b: &Buyer| b.sim.world().resource::<GigBoard>().repair;
@@ -531,8 +547,14 @@ fn kein_lohn_im_eigenen_haus() {
     b.buy();
     assert_eq!(taken(&b), None);
     b.until(SimTime::at(2, 12, 0));
-    let defects = b.sim.world().resource::<Defects>();
-    assert!(defects.open.get(&defect).is_none_or(|d| d.job.is_some()));
+    let mine = b.sim.player_house_defects();
+    assert!(matches!(
+        mine[..],
+        [HouseDefect {
+            state: RepairState::Open { .. },
+            ..
+        }]
+    ));
     // Ein neuer Mangel dort hängt am nächsten Morgen nicht aus.
     b.break_and_report("c_flat_2_faucet");
     b.until(SimTime::at(3, 4, 5));
@@ -593,8 +615,9 @@ fn hash_zaehlt_alles() {
         open_rates: Money(4),
         open_tax: Money(5),
         overdue_since: None,
+        own_repair: None,
     };
-    let edits: [fn(&mut House); 10] = [
+    let edits: [fn(&mut House); 11] = [
         |h| h.building.push('x'),
         |h| h.owner = HouseholdId(2),
         |h| h.seller = AccountId::owner("mini", "landlord_a"),
@@ -605,6 +628,7 @@ fn hash_zaehlt_alles() {
         |h| h.open_rates = Money(9),
         |h| h.open_tax = Money(9),
         |h| h.overdue_since = Some(SimTime(9)),
+        |h| h.own_repair = Some(DefectId(0)),
     ];
     let with = |house: House| Estate {
         listed: None,
@@ -620,7 +644,7 @@ fn hash_zaehlt_alles() {
         edit(&mut house);
         assert!(seen.insert(hash(&with(house))));
     }
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 13);
 }
 
 /// Der Aushang zählt ohne Spieler nicht zum Zustand.
