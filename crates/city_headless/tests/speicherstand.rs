@@ -162,6 +162,8 @@ fn check_scenario(name: &str, minutes: u64, through: bool) {
         "heizung_startwohnung.ron" => &["Kältezähler", "Erkältung"],
         "heizungsausfall.ron" => &["Kältezähler", "Erkältung", "Krankmeldung"],
         "spieler_8_tage.ron" => &["Erschöpfung"],
+        // Notiz 0094: eingeteilt oder in der Schicht, und nach dem Auszug des Personals.
+        "vertretung_28_tage.ron" => &["Vertretung", "verwaister Betrieb"],
         _ => &[],
     };
     for lage in expected {
@@ -239,6 +241,7 @@ scenarios! {
     pfand_spieler: "pfand_spieler.ron", 47, true;
     testspieler: "testspieler.ron", 97, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
+    vertretung_28_tage: "vertretung_28_tage.ron", 211, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
     start_bewerbung: "start/bewerbung.ron", 47, true;
@@ -293,6 +296,9 @@ fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
         businesses.by_account.values().any(|b| !b.held.is_empty()),
     );
     note("Lieferung offen", !businesses.pending.is_empty());
+    let substitutes = &businesses.substitutes;
+    note("Vertretung", !substitutes.active.is_empty());
+    note("verwaister Betrieb", !substitutes.vacant.is_empty());
     note("Defekt ungemeldet", !sim.defects().unreported.is_empty());
     note("Defekt offen", !sim.defects().open.is_empty());
     for job in sim.craft_jobs().active.values() {

@@ -132,17 +132,23 @@ nachher keinen geschlossenen Tag.
 
 ### Andere Szenarien und Hashes
 
-**Ohne Ausfall eines ganzen Betriebs ändert sich nichts.** Gegen main f616689 sind die CSV-Reports
-aller übrigen Szenarien bis auf die neuen Zeilen byteweise gleich, mit allen Tages-Hashes: 22 Szenarien
-auf den Seeds 1–3, beide 56-Tage-Szenarien auf den Seeds 1–3, `raeumung_spieler` und `last_300` auf
-Seed 1. Seed 1 über drei Tage bleibt `9d789c7560283a91` / `19cb771e1eee918c` / `f71df441d4918595`, und kein
-Snapshot ändert sich.
+**Ohne Ausfall eines ganzen Betriebs ändert sich nichts.** Verglichen mit main 887cfd5 (mit Notiz 0092)
+sind die CSV-Reports aller übrigen Szenarien bis auf die neuen Zeilen byteweise gleich, mit allen
+Tages-Hashes: 22 Szenarien auf den Seeds 1–3, beide 56-Tage-Szenarien auf den Seeds 1–3,
+`raeumung_spieler` und `last_300` auf Seed 1. Für Seed 1 über drei Tage sind es wie auf main, mit und ohne
+`--nav grid`, `9d789c7560283a91` / `e23040d5a8d61df7` / `a35cd15624777309`. Kein Snapshot ändert sich.
 
-### Geänderter Test
+Die Messung oben stammt von main f616689; mit eingemischtem main 887cfd5 sind die Werte nachher dieselben.
 
-`a_closed_shop_sells_nothing` ließ die Verkäufer wegziehen, damit der Kiosk zu ist. Jetzt käme dort jemand.
-Der Test entfernt deshalb auch die Arbeitslosen und prüft zusätzlich, dass der Kiosk wirklich zu ist. Was
-er danach verlangt, ist gleich.
+### Geänderte Tests
+
+Drei Tests stellten „geschlossen“ über fehlendes Personal her. Jetzt käme dort jemand. Sie nehmen deshalb
+zusätzlich die Arbeitslosen aus dem Viertel; was sie verlangen, ist gleich.
+
+- `a_closed_shop_sells_nothing` prüft zusätzlich, dass der Kiosk wirklich zu ist.
+- `fast_path_matches_full_run_with_sick_staff` läuft zweimal, ohne Arbeitslose und mit Vertretung.
+- `bakery_with_all_staff_sick_may_stay_closed` hat ein Gegenstück bekommen, in dem die Bäckerei mit
+  Vertretung öffnet.
 
 ### Geprüft durch Tests
 
