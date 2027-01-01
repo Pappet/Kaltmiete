@@ -1,6 +1,6 @@
 # 0012 – Wecker vor der Schicht
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Issue #30)
 - **Ergänzt durch:** 0013 (Aufbruch zur Schicht: Puffer 50 min, Schichtgrenze

@@ -34,6 +34,8 @@
 //! Nur ganze mm, `BTreeMap` und feste Kandidatenreihenfolgen; Gleitkomma nur
 //! beim Einlesen der Maße, einmal je Typ gerundet.
 
+pub mod decor;
+
 use crate::boxes::PlanRect;
 use crate::coords::{floor_elevation_mm, meters_to_mm};
 use crate::furniture::{FurnitureBox, furniture_boxes};
@@ -46,7 +48,8 @@ use city_content::{
 };
 use city_core::PlaceId;
 use city_nav::NavSettings;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use decor::{DecorFinding, DecorPlacement, decorate};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Seitlicher Mindestabstand zwischen zwei Grundflächen der Automatik.
@@ -372,6 +375,10 @@ pub struct Furnishing {
     pub boxes: Vec<FurnitureBox>,
     /// Befunde der Prüfung (Regeln 5 und 10), sortiert.
     pub findings: Vec<PlacementFinding>,
+    /// Kulisse, in der Reihenfolge des Contents (Notiz 0075). [`furnish`] lässt sie leer,
+    /// [`furnish_registry`] stellt sie nach den Möbeln auf.
+    pub decor: Vec<DecorPlacement>,
+    pub decor_findings: Vec<DecorFinding>,
 }
 
 /// So weit darf ein Treffpunkt neben seinem Quader liegen (mm): Rundung und
@@ -749,6 +756,9 @@ const fn strictly_inside(rect: &PlanRect, p: [i32; 2]) -> bool {
 /// Nordwestecke der Innenfläche. Eine Zelle ist begehbar, wenn das Quadrat
 /// ± [`NavSettings::agent_radius`] um ihre Mitte in der Innenfläche liegt und
 /// keine gesperrte Fläche schneidet (etwas strenger als ein Kreis).
+///
+/// Es hält nur die begehbaren Zeilenstücke: Beim Platzieren wird es je Kandidat
+/// kopiert, gesperrt und durchsucht, und jeder Weltaufbau platziert (Notiz 0092).
 #[derive(Clone, Debug)]
 pub(crate) struct WalkGrid {
     x0: i32,
@@ -757,7 +767,16 @@ pub(crate) struct WalkGrid {
     ny: i32,
     cell: i32,
     radius: i32,
-    walk: Vec<bool>,
+    /// Nach Zeile und Anfang sortiert; zwei Stücke einer Zeile berühren sich nicht.
+    runs: Vec<Run>,
+}
+
+/// Begehbare Zellen `from..to` der Zeile `row`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    row: i32,
+    from: i32,
+    to: i32,
 }
 
 impl WalkGrid {
@@ -773,14 +792,17 @@ impl WalkGrid {
             ny,
             cell,
             radius,
-            walk: vec![false; (nx * ny) as usize],
+            runs: Vec::new(),
         };
-        for j in 0..ny {
-            for i in 0..nx {
-                let (cx, cy) = grid.center(i, j);
-                let square = PlanRect::new(cx - radius, cy - radius, cx + radius, cy + radius);
-                grid.walk[(j * nx + i) as usize] = inner.contains_rect(&square);
-            }
+        let fits = |c: i32, from: i32, to: i32| from <= c - radius && c + radius <= to;
+        let wide = |&i: &i32| fits(grid.center(i, 0).0, inner.x0, inner.x1);
+        let deep = |&j: &i32| fits(grid.center(0, j).1, inner.y0, inner.y1);
+        let from = (0..nx).find(wide);
+        let to = (0..nx).rfind(wide);
+        if let Some((from, last)) = from.zip(to) {
+            let to = last + 1;
+            let rows = (0..ny).filter(deep);
+            grid.runs = rows.map(|row| Run { row, from, to }).collect();
         }
         grid
     }
@@ -806,56 +828,75 @@ impl WalkGrid {
             lo(rect.y0, self.y0).max(0),
             hi(rect.y1, self.y0).min(self.ny - 1),
         );
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                self.walk[(j * self.nx + i) as usize] = false;
-            }
+        if i0 > i1 || j0 > j1 {
+            return;
         }
+        let runs = self.runs.iter().flat_map(|&run| {
+            let hit = (j0..=j1).contains(&run.row) && run.from <= i1 && i0 < run.to;
+            let west = Run {
+                to: if hit { i0 } else { run.to },
+                ..run
+            };
+            let east = Run {
+                from: if hit { i1 + 1 } else { run.to },
+                ..run
+            };
+            [west, east].into_iter().filter(|r| r.from < r.to)
+        });
+        self.runs = runs.collect();
     }
 
-    /// Zelle eines Punkts (abgerundet, auf das Raster geklemmt); `None`, wenn
-    /// das Raster leer ist.
-    fn cell_of(&self, p: [i32; 2]) -> Option<usize> {
+    /// Zelle eines Punkts als Spalte und Zeile (abgerundet, auf das Raster geklemmt);
+    /// `None`, wenn das Raster leer ist.
+    fn cell_of(&self, p: [i32; 2]) -> Option<(i32, i32)> {
         if self.nx == 0 || self.ny == 0 {
             return None;
         }
         let i = (p[0] - self.x0).div_euclid(self.cell).clamp(0, self.nx - 1);
         let j = (p[1] - self.y0).div_euclid(self.cell).clamp(0, self.ny - 1);
-        Some((j * self.nx + i) as usize)
+        Some((i, j))
     }
 
+    /// Index des Zeilenstücks, in dem die Zelle liegt; `None`, wenn sie nicht begehbar ist.
+    fn run_at(&self, (i, j): (i32, i32)) -> Option<usize> {
+        let k = self.runs.partition_point(|r| (r.row, r.to) <= (j, i));
+        let run = self.runs.get(k)?;
+        (run.row == j && run.from <= i).then_some(k)
+    }
+
+    /// Zeilenstück unter einem Punkt.
     fn walkable(&self, p: [i32; 2]) -> Option<usize> {
-        self.cell_of(p).filter(|&c| self.walk[c])
+        self.run_at(self.cell_of(p)?)
     }
 
-    /// Breitensuche (4er-Nachbarschaft) von Zelle `start`.
-    fn flood(&self, start: usize) -> Vec<bool> {
-        let mut seen = vec![false; self.walk.len()];
-        let mut queue = VecDeque::from([start]);
-        seen[start] = true;
-        let nx = self.nx as usize;
-        while let Some(c) = queue.pop_front() {
-            let (i, j) = (c % nx, c / nx);
-            let mut visit = |n: usize| {
-                if self.walk[n] && !seen[n] {
-                    seen[n] = true;
-                    queue.push_back(n);
-                }
-            };
-            if i > 0 {
-                visit(c - 1);
+    /// Je Zeilenstück die Nummer seiner zusammenhängenden Fläche (4er-Nachbarschaft).
+    fn areas(&self) -> Vec<usize> {
+        let mut parent: Vec<usize> = (0..self.runs.len()).collect();
+        let root = |parent: &[usize], mut k: usize| {
+            while parent[k] != k {
+                k = parent[k];
             }
-            if i + 1 < nx {
-                visit(c + 1);
+            k
+        };
+        // Erstes Stück der Zeile darüber, das noch an `k` oder spätere grenzen kann.
+        let mut above = 0;
+        for (k, run) in self.runs.iter().enumerate() {
+            let past = |r: &Run| (r.row, r.to) <= (run.row - 1, run.from);
+            while past(&self.runs[above]) {
+                above += 1;
             }
-            if j > 0 {
-                visit(c - nx);
-            }
-            if c + nx < self.walk.len() {
-                visit(c + nx);
+            let touching = self.runs[above..k].iter();
+            let touching = touching.take_while(|r| r.row < run.row && r.from < run.to);
+            for l in (above..k).take(touching.count()) {
+                let [a, b] = [k, l].map(|k| root(&parent, k));
+                parent[a.max(b)] = a.min(b);
             }
         }
-        seen
+        // Die Wurzel hat immer den kleineren Index, ist also schon aufgelöst.
+        for k in 0..parent.len() {
+            parent[k] = parent[parent[k]];
+        }
+        parent
     }
 }
 
@@ -884,12 +925,14 @@ enum Reach {
     SlotUnreachable(usize, usize, usize),
 }
 
-/// Breitensuchen von allen Portal-Zugangspunkten; `None` für Punkte, die
-/// nicht begehbar sind.
+/// Je Portal-Zugangspunkt, welche Zeilenstücke des Rasters von ihm aus erreichbar sind;
+/// `None` für Punkte, die nicht begehbar sind.
 fn floods(room: &Room, grid: &WalkGrid) -> Vec<Option<Vec<bool>>> {
+    let areas = grid.areas();
+    let flood = |k: usize| areas.iter().map(|&area| area == areas[k]).collect();
     room.starts
         .iter()
-        .map(|start| grid.walkable(start.point).map(|c| grid.flood(c)))
+        .map(|start| grid.walkable(start.point).map(flood))
         .collect()
 }
 
@@ -1406,16 +1449,22 @@ pub fn furnish(
         placements,
         boxes,
         findings,
+        ..Furnishing::default()
     }
 }
 
-/// Graubox und Möblierung eines Viertels aus der Registry; `None`, wenn das
+/// Graubox, Möblierung und Kulisse eines Viertels aus der Registry; `None`, wenn das
 /// Viertel fehlt.
 pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox, Furnishing)> {
     let def = registry.district(district)?;
     let layout = registry.district_layout(district)?;
     let gb = crate::build(def, layout);
-    let furnishing = furnish(def, layout, &registry.objects, &gb);
+    let mut furnishing = furnish(def, layout, &registry.objects, &gb);
+    if let Some(decor) = registry.decor.district(district) {
+        let decor = (&registry.decor, decor);
+        (furnishing.decor, furnishing.decor_findings) =
+            decorate(def, layout, decor, &gb, &furnishing);
+    }
     Some((gb, furnishing))
 }
 
@@ -1553,6 +1602,64 @@ mod tests {
         assert_eq!(slot_yaw_cdeg(180.0, 90), 9_000);
     }
 
+    /// Zeilenstücke gegen die Regel Zelle für Zelle, in Räumen mit vielen Sperren: dieselben
+    /// Zellen begehbar, dieselben Flächen zusammenhängend.
+    #[test]
+    fn runs_match_cell_by_cell() {
+        let mut state = 1_u32;
+        let mut draw = |n: i32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((state >> 8) % n as u32) as i32
+        };
+        let mut split = 0;
+        for round in 0..300 {
+            let (x, y) = (draw(3_000) - 1_500, draw(3_000) - 1_500);
+            let inner = PlanRect::new(x, y, x + draw(5_000), y + draw(4_000));
+            let mut grid = WalkGrid::new(&inner);
+            let mut blocked = Vec::new();
+            for _ in 0..draw(24) {
+                let (x, y) = (x + draw(6_000) - 500, y + draw(5_000) - 500);
+                let rect = PlanRect::new(x, y, x + draw(900), y + draw(900));
+                grid.block(&rect);
+                blocked.push(rect);
+            }
+            let free = |i: i32, j: i32| {
+                let (cx, cy) = grid.center(i, j);
+                let r = grid.radius;
+                let inside = (0..grid.nx).contains(&i)
+                    && (0..grid.ny).contains(&j)
+                    && inner.contains_rect(&PlanRect::new(cx - r, cy - r, cx + r, cy + r));
+                inside
+                    && !blocked
+                        .iter()
+                        .any(|b| cx - r < b.x1 && b.x0 < cx + r && cy - r < b.y1 && b.y0 < cy + r)
+            };
+            let all = (0..grid.ny).flat_map(|j| (0..grid.nx).map(move |i| (i, j)));
+            let mut area: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+            for (count, cell) in all.clone().enumerate() {
+                assert_eq!(grid.run_at(cell).is_some(), free(cell.0, cell.1), "{round}");
+                let mut open = vec![cell];
+                while let Some((i, j)) = open.pop() {
+                    if free(i, j) && !area.contains_key(&(i, j)) {
+                        area.insert((i, j), count);
+                        open.extend([(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)]);
+                    }
+                }
+            }
+            let areas = grid.areas();
+            let mut pairs = BTreeSet::new();
+            for cell in all.filter(|&(i, j)| free(i, j)) {
+                pairs.insert((area[&cell], areas[grid.run_at(cell).unwrap()]));
+            }
+            let one =
+                |f: fn(&(usize, usize)) -> usize| pairs.iter().map(f).collect::<BTreeSet<_>>();
+            assert_eq!(one(|p| p.0).len(), pairs.len(), "{round}: {pairs:?}");
+            assert_eq!(one(|p| p.1).len(), pairs.len(), "{round}: {pairs:?}");
+            split += usize::from(pairs.len() > 1);
+        }
+        assert!(split > 20, "nur {split} Räume mit mehreren Flächen");
+    }
+
     #[test]
     fn walk_grid_blocks_by_radius() {
         let inner = PlanRect::new(0, 0, 2_000, 1_000);
@@ -1569,7 +1676,8 @@ mod tests {
         assert!(grid.walkable([1_450, 500]).is_some());
         let left = grid.walkable([350, 350]).unwrap();
         let right = grid.walkable([1_650, 350]).unwrap();
-        assert!(!grid.flood(left)[right], "die Wand trennt beide Hälften");
+        let areas = grid.areas();
+        assert_ne!(areas[left], areas[right], "die Wand trennt beide Hälften");
     }
 
     /// Notiz 0035: Ein Freiquadrat außerhalb der Innenfläche hat keinen

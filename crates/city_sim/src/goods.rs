@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod carry;
 pub mod claims;
 pub mod empties;
+pub(crate) mod ground;
 pub mod loose;
 pub use carry::{CarryCapacity, ItemRules};
 pub use claims::{Claim, ItemClaims, Locks};
@@ -716,6 +717,22 @@ impl Items {
         self.counters.hash_into(h);
     }
 
+    /// Derselbe Bestand, aber mit den Posen aus `drops`, sofern der Gegenstand seit dem
+    /// genannten Zeitpunkt liegt (`ground::BodyDrops`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn without_bodies(&self, drops: &BTreeMap<ItemId, (SimTime, LoosePose)>) -> Self {
+        let mut all = self.clone();
+        for (id, &(at, without)) in drops {
+            let item = all.posts.get_mut(id);
+            if let Some(ItemLocation::Loose { pose, since, .. }) = item.map(|i| &mut i.location)
+                && *since == at
+            {
+                *pose = without;
+            }
+        }
+        all
+    }
+
     fn indexed<'a>(
         &'a self,
         ids: Option<&'a BTreeSet<ItemId>>,
@@ -1265,6 +1282,8 @@ pub struct ActorRights {
     pub gigs: GigRights,
     /// Schritte nach einer Räumung (Issue #171), nur beim Spieler.
     pub lodging: LodgingRights,
+    /// Was er im eigenen Haus selbst repariert (Notiz 0097), nur beim Spieler.
+    pub own_repair: Option<ObjectId>,
 }
 
 impl ActorRights {
@@ -1274,14 +1293,14 @@ impl ActorRights {
             commission: crate::craft::commission_of(world, agent),
             gigs: crate::player::gig::rights(world, agent),
             lodging: crate::player::lodging::rights(world, agent),
+            own_repair: crate::player::estate::repair::own_object(world, agent),
         }
     }
 
-    /// `MayModify`: beauftragter Handwerker am Objekt oder Eigentümer des
-    /// Objekts. In M2 ist kein Agent Eigentümer (`owner_agent` immer
-    /// `None`); der Arm bleibt für den Spieler als Vermieter.
-    pub fn may_modify(&self, object: ObjectId, owner_agent: Option<AgentId>, me: AgentId) -> bool {
-        self.commission == Some(object) || owner_agent == Some(me)
+    /// `MayModify`: beauftragter Handwerker am Objekt oder sein Eigentümer, der es sich
+    /// vorgenommen hat.
+    pub fn may_modify(&self, object: ObjectId) -> bool {
+        [self.commission, self.own_repair].contains(&Some(object))
     }
 }
 
@@ -1846,8 +1865,13 @@ pub(crate) fn plan_effects(
             | Effect::QuitJob
             // Die eingelagerten Sachen gibt `player::lodging` heraus.
             | Effect::Lodging(_)
+            | Effect::Estate(_)
             | Effect::Gig(
-                GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack | GigStep::Repair,
+                GigStep::TakeCrates
+                | GigStep::TakeRepair
+                | GigStep::TakeShift
+                | GigStep::GiveBack
+                | GigStep::Repair,
             ) => {}
             // Kistenjob (Issue #170): eine Kiste von der Palette in beide Hände. Sie bleibt
             // Ware des Ladens und ist nie unbezahlt, also schuldet er nichts.
@@ -2779,7 +2803,7 @@ pub(crate) fn funds_changed(world: &mut World, household: &AccountId) {
 /// Wer an einem Ort Personal ist (`ai::is_staff_at`: Arbeitsplatz, dieselbe
 /// Einheit oder Personalrechte der Rolle), je Ort nach `AgentId`. Abgeleitet
 /// aus Rollen und Arbeitsorten, gepflegt beim Spawn mit Rolle und in
-/// `despawn_agent`; nicht im Hash (wie `ObjectsByPlace`). `BTreeSet`, damit
+/// `despawn_agent`, dazu Vertretungen für ihre Schicht (Notiz 0094); nicht im Hash (wie `ObjectsByPlace`). `BTreeSet`, damit
 /// Pflege und Neuaufbau gleich sind. Der Spieler steht auch mit einer Stelle nicht darin:
 /// Der Betrieb verlässt sich nicht auf ihn (Notiz 0063). Grundlage von `StaffOnDuty` und #51.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -2821,10 +2845,11 @@ impl BusinessStaff {
         let catalog = world.resource::<crate::day_plan::RoleCatalog>();
         let mut out = Self::default();
         for (&id, &entity) in &world.resource::<crate::scheduler::AgentIndex>().0 {
-            let Some(role) = world.get::<crate::day_plan::Role>(entity) else {
+            let Some(role) = crate::business::substitute::current_role(world, entity) else {
                 continue;
             };
-            if crate::player::job::has_post(world, entity) {
+            let stint = crate::business::substitute::stint_of(world, entity);
+            if crate::player::job::has_post(world, entity) || stint.is_some_and(|s| !s.covers) {
                 continue;
             }
             if let Some(def) = catalog.roles.get(&role.role_id) {

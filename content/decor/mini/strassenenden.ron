@@ -1,0 +1,32 @@
+// Straßenenden und offene Ränder (Issue #295, Notiz 0075): Hier kommt der Spieler nicht hinaus.
+//
+// Die Enden sperren Schranken, die Lücken dazwischen sind schmaler als der Spieler (0,58 m). In der
+// Mitte der Fahrbahn bleibt je Ende eine Lücke von 2,90 m für die Tram; dort liegt Trittschutz
+// (`tram.ron`). Alles außer den Schranken ist vorläufig: Tore und Zäune schließen die übrigen
+// Ränder, sonst liefe man an den Schranken vorbei.
+// Das prüft `strasse_ist_dicht` in `city_graybox`.
+DecorFile(
+    decor: [
+        // Westen
+        Standing(prop: "street_barrier", room: "sidewalk_a", x: 0.3, y: 1.567, rot: 90),
+        Standing(prop: "street_barrier", room: "main_street_west", x: 0.3, y: 4.033, rot: 90),
+        Standing(prop: "street_barrier", room: "main_street_west", x: 0.3, y: 8.967, rot: 90),
+        Standing(prop: "street_barrier", room: "sidewalk_d", x: 0.3, y: 11.433, rot: 90),
+        // Osten, bis an das südliche Wartehäuschen
+        Standing(prop: "street_barrier", room: "sidewalk_c", x: 65.7, y: 1.67, rot: 270),
+        Standing(prop: "street_barrier", room: "main_street_east", x: 65.7, y: 4.05, rot: 270),
+        Standing(prop: "street_barrier", room: "main_street_east", x: 65.7, y: 8.95, rot: 270),
+        Standing(prop: "planter_box", room: "tram_stop", x: 65.7, y: 10.66, rot: 270),
+        // Tor neben Haus C und Tor zwischen Kiosk und Gemeindezentrum, Straßenseite zur Straße
+        Standing(prop: "courtyard_gate", room: "sidewalk_c", x: 64.9, y: 0.22),
+        Standing(prop: "courtyard_gate", room: "sidewalk_e", x: 23.1, y: 12.78, rot: 180),
+        // Zaun hinter der Haltestelle, um den Mülleimer herum bis an das erste Wartehäuschen
+        Standing(prop: "chainlink_fence_short", room: "sidewalk_e", x: 43.11, y: 12.84, rot: 180),
+        Standing(prop: "chainlink_fence_short", room: "tram_stop", x: 44.89, y: 12.94, rot: 180),
+        Standing(prop: "chainlink_fence_short", room: "tram_stop", x: 46.67, y: 12.94, rot: 180),
+        Standing(prop: "chainlink_fence", room: "tram_stop", x: 49.31, y: 12.94, rot: 180),
+        Standing(prop: "chainlink_fence_short", room: "tram_stop", x: 51.2, y: 12.94, rot: 180),
+        Standing(prop: "chainlink_fence_short", room: "tram_stop", x: 52.98, y: 12.94, rot: 180),
+        Standing(prop: "chainlink_fence_short", room: "tram_stop", x: 54.76, y: 12.94, rot: 180),
+    ],
+)

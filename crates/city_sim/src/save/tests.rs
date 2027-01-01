@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod deposit;
 mod status;
+mod substitute;
 
 fn content_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
@@ -304,11 +305,14 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         StandingOrders,
         BenefitStats,
         Contracts,
+        crate::Departures,
         Satisfaction,
         Mailbox,
         crate::player::Lapse,
         crate::player::GigBoard,
         crate::player::Lodging,
+        crate::player::Estate,
+        crate::player::Letting,
         crate::player::HandLamps,
         crate::player::OpenDoors
     );
@@ -321,6 +325,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         UnitIndex
     );
     same!(
+        crate::goods::ground::Ground,
         BusinessCatalog,
         OwnerDirectory,
         OwnerPolicies,
@@ -1051,6 +1056,93 @@ fn player_contract_survives() {
         assert_eq!(contract(&loaded).stats.charges, before.stats.charges + 1);
         assert_eq!(loaded.ledger().conservation_gap(), city_core::Money::ZERO);
     }
+}
+
+/// Mit Angebot, mit eigenem Haus und mit offener Rate geht es weiter wie ohne Laden, auch über
+/// den Zahltag und die Rückgabe an den Verkäufer.
+#[test]
+fn house_survives() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.balance.estate.weekly_rate = city_core::Money(150_000);
+    let (offered, mut owned) = crate::player::estate::tests::offered_and_owned(&registry);
+    check_reloads(&offered, &registry, "Angebot", 1);
+    check_reloads(&owned, &registry, "gekauft", 1);
+    for (day, name) in [(7, "erste Rate"), (21, "Rückgabe")] {
+        owned.run_until(SimTime::at(day, 7, 40), true);
+        assert!(owned.player_house().is_some(), "{name}");
+        check_reloads(&owned, &registry, name, 1);
+    }
+    owned.run_until(SimTime::at(21, 9, 0), true);
+    assert!(owned.player_house().is_none());
+}
+
+/// Mitten in der Reparatur im eigenen Haus und mit wartendem Auftrag geht es weiter wie ohne
+/// Laden, bis beides fertig ist (Notiz 0097).
+#[test]
+fn house_repairs_survive() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let (own, ordered) = crate::player::estate::repair::tests::repairing_and_ordered(&registry);
+    check_reloads(&own, &registry, "Reparatur", 1);
+    check_reloads(&ordered, &registry, "Auftrag", 2);
+    let mut loaded = reload(&own, &registry);
+    loaded.run_until(own.now() + SimTime::TICKS_PER_HOUR * 2, true);
+    assert!(own.player_house_defects().len() > loaded.player_house_defects().len());
+}
+
+/// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft
+/// bitgleich weiter bis über den Einzug (Notiz 0098).
+#[test]
+fn letting_survives() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    for (name, mut sim) in crate::player::letting::tests::stages(&registry) {
+        check_reloads(&sim, &registry, name, 1);
+        if name == "zugesagt" {
+            sim.run_until(SimTime::at(7, 17, 50), true);
+            check_reloads(&sim, &registry, "vor dem Einzug", 1);
+        }
+    }
+}
+
+/// Ein Stand von vor Hauskauf und Neuvermietung kennt die Felder nicht und lädt ohne Angebot und
+/// ohne Inserat.
+#[test]
+fn old_state_without_house() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    // Das Feld aus den Bytes schneiden und die Zahl der Felder im Kopf (`map16`) mindern.
+    let mut old = bytes(&sim);
+    let estate = rmp_serde::to_vec_named(&crate::player::Estate::default()).unwrap();
+    let letting = rmp_serde::to_vec_named(&crate::player::Letting::default()).unwrap();
+    for (name, none) in [("estate", estate), ("letting", letting)] {
+        let mut field = rmp_serde::to_vec_named(name).unwrap();
+        field.extend(none);
+        let at = old.windows(field.len()).position(|w| w == field).unwrap();
+        old.drain(at..at + field.len());
+    }
+    assert_eq!(old[0], 0xde);
+    let fields = u16::from_be_bytes([old[1], old[2]]) - 2;
+    old[1..3].copy_from_slice(&fields.to_be_bytes());
+    let old: SimState = rmp_serde::from_slice(&old).unwrap();
+    let (mut loaded, _) = SimWorld::restore(old, &registry, None).unwrap();
+    assert_eq!(loaded.state_hash(), sim.state_hash());
+}
+
+/// Gehört das gekaufte Haus im Content inzwischen jemand anderem, lehnt das Laden ab.
+#[test]
+fn house_needs_its_seller() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let (_, owned) = crate::player::estate::tests::offered_and_owned(&registry);
+    let changed = replaced(
+        "house_seller",
+        "districts/mini.ron",
+        "owner: \"landlord_c\"",
+        "owner: \"landlord_b\"",
+    );
+    let error = SimWorld::restore(round_trip(&owned), &changed, None)
+        .err()
+        .expect("abgelehnt")
+        .to_string();
+    assert!(error.contains("Verkäufer von `mini/house_c`"), "{error}");
 }
 
 /// Mitten im Einkauf gespeichert, geht er weiter wie ohne Laden: mit Ware in der
@@ -1944,6 +2036,65 @@ fn employment_survives() {
     check(&mut sim, SimTime::at(7, 8, 1));
 }
 
+/// Die Wertung der Schicht übersteht das Laden, auch mitten in einer Bezahlung, und einem
+/// Stand von vor dem Bonus fehlt sie: Dort beginnt sie bei null.
+#[test]
+fn shift_rating_survives() {
+    let (registry, mut sim) = mini();
+    let start = city_content::PlayerStartDef {
+        job: Some("bakery".into()),
+        place: Some("bakery_shop".into()),
+        ..Default::default()
+    };
+    sim.spawn_player(&registry, "mini", &start).unwrap();
+    sim.run_until(SimTime::at(0, 7, 0) + 1, true);
+    let old = {
+        let (old, counts) = replace_bytes(&bytes(&sim), b"\xa6served\x00\xa7quality\x00", b"");
+        let (old, shifts) = replace_bytes(&old, b"\xa5shift\x86", b"\xa5shift\x84");
+        assert_eq!((counts, shifts), (1, 1));
+        old
+    };
+    let state = rmp_serde::from_slice(&old).unwrap();
+    let (loaded, _) = SimWorld::restore(state, &registry, None).unwrap();
+    assert!(bytes(&loaded) == bytes(&sim));
+
+    sim.push_intent(
+        sim.now(),
+        Intent::ChooseInteraction {
+            object: object_id("mini", "bakery_counter_1"),
+            interaction: "checkout.pay".into(),
+        },
+    )
+    .unwrap();
+    sim.step();
+    for served in 0..2 {
+        while !sim
+            .player_till()
+            .unwrap()
+            .customer
+            .is_some_and(|c| c.active)
+        {
+            assert!(sim.now() < SimTime::at(0, 12, 0), "niemand kam");
+            sim.step();
+        }
+        let loaded = reload(&sim, &registry);
+        same_indexes(&sim, &loaded);
+        assert_eq!(loaded.player_till(), sim.player_till());
+        assert_eq!(sim.player_till().unwrap().shift.unwrap().served, served);
+        sim = loaded;
+        let done = Intent::CompleteInteraction {
+            quality: 0.8,
+            elapsed: 80,
+        };
+        sim.push_intent(sim.now(), done).unwrap();
+        sim.step();
+        // Fertig kassiert, die Mindestdauer läuft noch.
+        sim = reload(&sim, &registry);
+        sim.run_until(sim.now() + 90, true);
+        runs_on(&sim, &registry);
+    }
+}
+
 /// Der Autopilot auf dem Weg zur Bewerbung und an der Theke: Geladen bewirbt er sich genauso.
 #[test]
 fn job_search_survives() {
@@ -2254,11 +2405,11 @@ fn objects_follow_their_type() {
     assert!(state_of(&sim, "a_flat_1_tv").wear_rng.is_none());
     assert!(state_of(&sim, "a_flat_1_faucet").wear_rng.is_some());
     let mut registry = Registry::load_dir(content_dir()).unwrap();
-    let faucet = registry.objects["faucet"].wear;
+    let sink = registry.objects["kitchen_sink"].wear;
     let tv = registry.objects.get_mut("tv").unwrap();
-    tv.wear = faucet;
+    tv.wear = sink;
     tv.state.insert("staub".into(), StateValue::Int(3));
-    registry.objects.get_mut("faucet").unwrap().wear = Default::default();
+    registry.objects.get_mut("kitchen_sink").unwrap().wear = Default::default();
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     let updated: BTreeSet<&str> = report
         .corrections
@@ -2268,7 +2419,7 @@ fn objects_follow_their_type() {
             other => panic!("{other}"),
         })
         .collect();
-    assert_eq!(updated, BTreeSet::from(["faucet", "tv"]));
+    assert_eq!(updated, BTreeSet::from(["kitchen_sink", "tv"]));
     let tv = state_of(&loaded, "a_flat_1_tv");
     assert!(tv.wear_rng.is_some());
     assert_eq!(tv.values["staub"], StateValue::Int(3));

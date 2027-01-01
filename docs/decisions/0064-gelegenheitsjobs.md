@@ -8,7 +8,9 @@
   0057 (Postfach), 0062 (Tagesrückblick), 0063 (Feste Stelle)
 
 > **Ergänzt durch Notiz 0066 (2026-12-30):** Kisten nimmt der Spieler von Hand sofort auf und stellt sie sofort
-> ab. Brett, Regal und Kisten haben Modelle, nur die Palette ist noch ein Kasten.
+> ab. Brett, Regal und Kisten haben Modelle, seit #277 auch die Palette.
+>
+> **Ergänzt durch Notiz 0094 (2027-01-01):** Teil B, die Vertretung, hängt am selben Brett.
 
 ## Kontext
 

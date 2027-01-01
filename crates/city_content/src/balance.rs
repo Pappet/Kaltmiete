@@ -25,10 +25,13 @@ use std::fmt::Display;
 pub(crate) mod choices;
 mod climate;
 mod decision;
+mod estate;
 mod gigs;
 mod items;
+mod letting;
 mod pastime;
 mod player;
+mod profile;
 #[cfg(test)]
 mod range_tests;
 mod satisfaction;
@@ -36,13 +39,18 @@ pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use decision::DecisionBalance;
+pub use estate::EstateBalance;
+pub(crate) use estate::check_estate;
 pub use gigs::GigBalance;
 pub use items::ItemsBalance;
+pub(crate) use letting::check_letting;
+pub use letting::{ApplicantProfile, LettingBalance};
 pub(crate) use pastime::check_pastime;
 pub use pastime::{
     PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK, PASTIME_WALK_TASK, PastimeBalance,
 };
 pub use player::{PlayerBalance, PlayerStartDef};
+pub use profile::{BalanceProfile, EstateProfile, PlayerProfile};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
 /// Meldet `value`, wenn er nicht in `min..=max` liegt (auch NaN), mit Pfad unter
@@ -116,6 +124,12 @@ pub struct BalanceDef {
     /// Gelegenheitsjobs am Schwarzen Brett (Issue #170, Notiz 0064).
     #[serde(default)]
     pub gigs: GigBalance,
+    /// Hauskauf des Spielers beim Makler (M5, Notiz 0093).
+    #[serde(default)]
+    pub estate: EstateBalance,
+    /// Neuvermietung im Haus des Spielers: Bewerber und Einzug (M5, Notiz 0098).
+    #[serde(default)]
+    pub letting: LettingBalance,
     /// Aktionswahl: Gewichte und Schwellen der Bewertung (Issue #58, Notiz 0048).
     #[serde(default)]
     pub decision: DecisionBalance,
@@ -159,11 +173,15 @@ pub struct RentBalance {
     pub termination_after_days: u32,
     /// Räumung so viele Tage nach der Kündigung.
     pub eviction_after_days: u32,
+    /// So viele Spielminuten nach dem Auszug sind die Ausgezogenen spätestens
+    /// fort, auch wenn sie die Tram nicht erreichen (Issue #206).
+    pub move_out_minutes: u32,
 }
 
 impl Default for RentBalance {
     /// Beträge 0 (keine Miete), Kaution zwei Wochen, Gebühr 5 %, Fristen
-    /// 1/7/14 Tage ab der Fälligkeit und 7 Tage bis zur Räumung.
+    /// 1/7/14 Tage ab der Fälligkeit und 7 Tage bis zur Räumung, danach 30
+    /// Minuten für den Weg zur Tram.
     fn default() -> Self {
         Self {
             cold_cents_per_sqm: 0,
@@ -175,6 +193,7 @@ impl Default for RentBalance {
             second_reminder_after_days: 7,
             termination_after_days: 14,
             eviction_after_days: 7,
+            move_out_minutes: 30,
         }
     }
 }
@@ -221,6 +240,7 @@ impl RentBalance {
                 365,
             ),
             ("eviction_after_days", self.eviction_after_days, 1, 365),
+            ("move_out_minutes", self.move_out_minutes, 1, 720),
         ] {
             check_range(&mut out, &format!("rent.{field}"), value, min, max);
         }
@@ -313,6 +333,16 @@ pub struct CraftBalance {
     pub assign_timeout_minutes: u32,
     /// Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf.
     pub max_attempts: u8,
+    /// Liegt der Hunger in der Schicht unter diesem Wert (0 bis 100), isst der
+    /// Handwerker in der Werkstatt, bevor er weiterarbeitet (Notiz 0077). 0
+    /// schaltet die Regel ab.
+    pub meal_break_below: u8,
+    /// Auswärtiger Betrieb, sobald der letzte Handwerker des Viertels
+    /// weggezogen ist (Issue #221): Anfahrt und Arbeitszeit in Prozent der
+    /// Preise oben.
+    pub outside_price_percent: u32,
+    /// So viele Minuten nach der Vergabe beginnt er frühestens.
+    pub outside_lead_minutes: u32,
 }
 
 impl Default for CraftBalance {
@@ -326,6 +356,9 @@ impl Default for CraftBalance {
             lead_minutes: 30,
             assign_timeout_minutes: 60,
             max_attempts: 3,
+            meal_break_below: 30,
+            outside_price_percent: 150,
+            outside_lead_minutes: 2880,
         }
     }
 }
@@ -375,14 +408,16 @@ impl Default for MaintenanceBalance {
             repairs: [
                 ("radiator", repair(45)),
                 ("faucet", repair(30)),
+                ("kitchen_sink", repair(30)),
                 ("stove", repair(60)),
                 ("bed", repair(40)),
+                ("bed_metal", repair(40)),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
             .collect(),
             retain_closed_days: 14,
-            urgent: vec!["radiator".into(), "faucet".into()],
+            urgent: vec!["radiator".into(), "faucet".into(), "kitchen_sink".into()],
         }
     }
 }
@@ -415,8 +450,22 @@ impl MaintenanceBalance {
             let field = format!("maintenance.craft.{field}");
             check_range(&mut out, &field, value, min, MINUTES_PER_DAY);
         }
+        let lead = craft.outside_lead_minutes;
+        let field = "maintenance.craft.outside_lead_minutes";
+        check_range(&mut out, field, lead, 0, 14 * MINUTES_PER_DAY);
+        let percent = craft.outside_price_percent;
+        let field = "maintenance.craft.outside_price_percent";
+        check_range(&mut out, field, percent, 100, 1_000);
         let attempts = craft.max_attempts;
         check_range(&mut out, "maintenance.craft.max_attempts", attempts, 1, 100);
+        let below = craft.meal_break_below;
+        check_range(
+            &mut out,
+            "maintenance.craft.meal_break_below",
+            below,
+            0,
+            100,
+        );
         for (ty, repair) in &self.repairs {
             let field = format!("maintenance.repairs.{ty}.labor_minutes");
             check_range(&mut out, &field, repair.labor_minutes, 1, MINUTES_PER_DAY);
@@ -627,6 +676,12 @@ pub struct BusinessBalance {
     /// So lange über `now` hinaus gilt gehaltenes Personal als im Dienst;
     /// erneuert an jedem 5-Minuten-Takt. Muss größer als 5 sein.
     pub hold_minutes: u16,
+    /// Fällt das Personal aus, kommt die Aushilfe frühestens so lange nach der Anfrage. So lange
+    /// vor der Schicht kann sie auch der Spieler noch übernehmen (Notiz 0094).
+    pub substitute_lead_minutes: u16,
+    /// Fehlt der Spieler in einer übernommenen Schicht so lange am Stück, sucht der Betrieb
+    /// jemand anderen.
+    pub substitute_wait_minutes: u16,
     /// Laufkundschaft je Betriebstyp (Schlüssel aus `businesses.ron`).
     pub walk_in: BTreeMap<String, WalkInDef>,
     /// Getränke der Laufkundschaft je Betriebstyp (Issue #79).
@@ -640,6 +695,8 @@ impl Default for BusinessBalance {
             last_entry_minutes: 15,
             open_tolerance_minutes: 15,
             hold_minutes: 10,
+            substitute_lead_minutes: 60,
+            substitute_wait_minutes: 30,
             walk_in: BTreeMap::new(),
             walk_in_drinks: BTreeMap::new(),
         }
@@ -714,6 +771,18 @@ impl BusinessBalance {
         for (field, value, min, max) in [
             // Länger als der 5-Minuten-Takt des Haltens.
             ("hold_minutes", self.hold_minutes, 6, 240),
+            (
+                "substitute_lead_minutes",
+                self.substitute_lead_minutes,
+                1,
+                180,
+            ),
+            (
+                "substitute_wait_minutes",
+                self.substitute_wait_minutes,
+                1,
+                240,
+            ),
             ("last_entry_minutes", self.last_entry_minutes, 0, 59),
             ("open_tolerance_minutes", self.open_tolerance_minutes, 0, 59),
         ] {
@@ -954,6 +1023,8 @@ impl BalanceDef {
         out.extend(self.satisfaction.findings());
         out.extend(self.player.findings());
         out.extend(self.gigs.findings());
+        out.extend(self.estate.findings());
+        out.extend(self.letting.findings());
         out.extend(self.decision.findings());
         out.extend(self.pastime.findings());
         out.extend(choices::findings(&self.choices));

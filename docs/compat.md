@@ -43,7 +43,8 @@ Start im Repository-Wurzelverzeichnis, weil der Content aus `content/`
 geladen wird:
 
 ```bash
-cargo run --release -p city_view                         # das Spiel, zu Fuß in der Wohnung
+cargo run --release -p city_view                         # Startmenü: fortsetzen, neues Spiel, laden
+cargo run --release -p city_view -- --fp                 # gleich das neue Spiel, ohne Menü und Spielstände
 cargo run --release -p city_view -- --beobachter         # Übersicht, alle Stockwerke
 cargo run --release -p city_view -- --beobachter --cam haus_a --floor 0
 ```
@@ -97,13 +98,14 @@ bis zur Datei.
 ## `city_view`: Simulation, Zeitfaktor und Aufnahmeserie (ab 3.3)
 
 Die Ansicht lädt Content und Szenario wie `city_monitor` und rechnet die
-Simulation selbst (Notiz 0034). Das Vorspulen dauert unter einer Sekunde. Ohne
-Optionen beginnt das Spiel im Mini-Viertel (Seed 1), der Spieler wohnt in der
+Simulation selbst (Notiz 0034). Das Vorspulen dauert unter einer Sekunde. Das
+Spiel läuft im Mini-Viertel (Seed 1), der Spieler wohnt in der
 Bruchbude (Notiz 0050):
 
 | Aufruf | Spieler | Beginn |
 | --- | --- | --- |
-| `city_view` | ja | Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
+| `city_view` | ja | Startmenü; ein neues Spiel Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
+| `--fp` | ja | dasselbe neue Spiel, ohne Menü und Spielstände |
 | dazu `--day`, `--at` oder `--tick` | ja, er zieht erst dann ein | dort, sonst ebenso |
 | dazu `--cam`, `--floor` oder ein `--scale` außer 1 | ja | im Beobachter; `Tab` führt zum Spieler |
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
@@ -131,7 +133,8 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron 
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
-cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:51:50 in der Bäckerei, Schlange an der Kasse
+cargo run --release -p city_view -- --scenario scenarios/start/makler.ron                # Di 10:00 im Maklerbüro mit 1.500 €, Haus C kaufen
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron     # Sa 07:58 hinter der Theke im Kiosk, kassieren
@@ -213,7 +216,8 @@ Backen (oven.bake) · unterwegs bis 04:57:14
 nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
 ```
 
-In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+Mit Spieler fehlen LOD und ID, solange die Werte (`F7`) zu sind, und unter der offenen Tasche fehlt das
+Feld. In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
 dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
 Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
 im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
@@ -355,6 +359,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/rueckblick.txt --dichte 2 --out bilder/
 ```
 
+Das Menü mit Beispielen (`shots/menue.txt`):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/menue.txt --dichte 2 --out bilder/
+```
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -370,13 +381,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ## `city_view`: First-Person (ab 3.7)
 
 `Tab` wechselt zwischen Beobachter und Spieler. Das Spiel beginnt zu Fuß in der
-Bruchbude, `--fp` ist dafür nicht nötig. In Läufen ohne Spieler führen `Tab` und
+Bruchbude, mit `--fp` ohne das Startmenü davor. In Läufen ohne Spieler führen `Tab` und
 `--fp` in das Treppenhaus von Haus A vor deren Tür; dort ist dann nichts gesperrt.
 Den eigenen Körper sieht man nie, im Beobachter nur im Autopilot (vorläufig, Frage an Peter).
 Regeln und Kennwerte stehen in Notiz 0041.
 
 ```bash
-cargo run --release -p city_view                            # Mo 07:00, 1×
+cargo run --release -p city_view -- --fp                    # Mo 07:00, 1×
 cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, Kiosk zu
 ```
 
@@ -395,6 +406,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
 | Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
+| F8, F9, F10 | nur im Spiel mit Menü: speichern, Spielstände, Menü (siehe „Spielstände“) | wie im Beobachter |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -432,7 +444,7 @@ beginnt sie, `F` bricht ab.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
   verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
   ihn verlässt, verliert Platz und unbezahlte Ware.
-- Oben links stehen Kasse, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
+- Oben links stehen Kontostand, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
@@ -443,7 +455,7 @@ der Zeitraffer hält, sobald jemand bezahlt.
 
 - Eingabe scannt, nennt dann den Betrag und gibt zuletzt das Wechselgeld heraus. Dafür wählen
   Pfeil links und rechts die Münze oder den Schein, hoch legt ein Stück dazu, runter nimmt es weg.
-- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen.
+- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen und verlässt die Kasse.
 - Du hast beliebig viel Zeit, und wer ansteht, wartet (Notiz 0066). Wie viel zurückgeht, steht da. Bist du
   sehr schnell fertig, läuft der Rest mit 20× nach.
 - Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
@@ -463,6 +475,9 @@ höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zei
   es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
 - Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
 - Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
+- Vertretung (Notiz 0094): Fehlt in einem Laden das ganze Personal, hängt auch dessen Schicht aus, bis
+  eine Stunde vorher. Geld gibt es am Ende für die Zeit im Laden. Fehlst du 30 Minuten am Stück, macht
+  sie jemand anderes. Im Autopilot nimmst du keine an.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
@@ -505,8 +520,8 @@ Einzelheiten zum gewählten Eintrag.
   Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
 - `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
   neuen ein „•“ und oben links „1 neue Nachricht · P“.
-- In der Pause lässt sich lesen, aber nicht melden: „Pause – erst mit der Leertaste weiter“.
-  Im Zeitraffer geht beides.
+- In der Pause lässt sich lesen, aber weder melden noch zahlen: „Pause – erst mit der Leertaste weiter“.
+  Im Zeitraffer geht beides. Derselbe Hinweis kommt in der Pause auch bei `E`, `F`, `I`, `O` und `V`.
 - Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
   das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
 - Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die
@@ -552,6 +567,44 @@ Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
 gedrückter rechter Maustaste. Unter X11 kann das beim Start vorkommen,
 solange das Fenster noch nicht zu sehen ist.
+
+## `city_view`: Spielstände (ab 4.10)
+
+`city_view` ohne Angaben zum Beginn startet mit einem Menü und hat Spielstände (Notiz 0074). Alles geht
+mit Pfeilen, Eingabe und `Esc`.
+
+| Taste im Spiel | Wirkung |
+| --- | --- |
+| F8 | speichert sofort, ein Platz je Spiel |
+| F9 | Liste der Spielstände, Eingabe lädt |
+| F10 | Menü: speichern, laden, neues Spiel, beenden mit und ohne Speichern |
+
+Dazu kommt je Spieltag kurz nach 04:00 ein Autosave auf drei Plätzen, bei jedem Tempo, und beim
+Schließen des Fensters ein Stand auf einem eigenen Platz. Die Stände liegen
+je Spiel in einem Ordner, unter Linux in `~/.local/share/kaltmiete/spielstaende` (oder unter
+`$XDG_DATA_HOME`), unter Windows in `%APPDATA%\Kaltmiete\spielstaende`; `--spielstaende DIR` nimmt einen
+anderen:
+
+```bash
+cargo run --release -p city_view -- --spielstaende /tmp/kaltmiete   # zum Ausprobieren
+```
+
+Neben jedem Stand liegt ein Protokoll der Eingaben ab ihm (`autosave_1.jsonl` zu `autosave_1.kalt`), bis
+zum nächsten Stand. Nach dem Laden und im neuen Spiel beginnt es an `sitzung.kalt`; dieser Stand steht
+nicht in der Liste. Nach einem Fehler oder Absturz ist das zuletzt geänderte Protokoll das richtige. Es
+muss vor dem nächsten Spielen gesichert werden, sonst überschreibt es der nächste Stand:
+
+```bash
+cd /tmp/kaltmiete/anna-1 && ls -t *.jsonl | head -1     # das letzte Protokoll
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl --package fehler_1
+```
+
+Lässt sich ein Protokoll nicht schreiben, läuft das Spiel weiter, und unten steht „Mitschreiben
+fehlgeschlagen“; der nächste Stand beginnt ein neues.
+
+Im Log steht zu jedem Stand, wie lange er im Bild und beim Schreiben brauchte. Mit `--day`, `--scenario`,
+`--beobachter`, `--record` und in Messungen und Aufnahmen gibt es weder Menü noch Stände.
 
 ## `city_view`: Fahrt aufzeichnen und nachspielen (ab 3.7)
 
@@ -739,6 +792,20 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   `--kapseln`.
 
   Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
+- **Langsamste Bilder:** Eine eigene Tabelle nennt je Szene die fünf längsten Bilder (Issue #255)
+  mit Messsekunde, Uhrzeit im Spiel und dem, was in ihnen geschah:
+  - **Hauptthread** und darin der **Takt** der Simulation.
+  - **Zeichnen:** Vorbereiten, auch das Warten auf die Grafikkarte, + Pipelines übersetzen und
+    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen.
+  - **neue Pipelines**, **Spawns** (neue Entities, soweit sie zwei Bilder später noch leben),
+    neue oder geänderte **Meshes** und **Texturen**.
+
+  Der Hauptthread rechnet ein Bild, während noch das davor gezeichnet wird. Erklärt ist ein
+  langes Bild also, wenn eine der beiden Zeiten fast so lang ist wie das Bild. Sind beide
+  kurz, lag es außerhalb: Fenstersystem, Treiber, andere Programme.
+  Die Messung setzt dafür je Bild nur ein paar Zeitstempel; Spawns zählt sie erst, wenn ein
+  Bild unter die fünf längsten kommt. Zeichenaufrufe fehlen, weil Zählen in jedem Bild Zeit
+  kostete.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -863,7 +930,10 @@ cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
-  - Gegenstände in der Hand sind nicht zu sehen.
+- **Hüte und Gegenstände** (vorläufig, Notiz 0079): Bäcker tragen im Laden eine Mütze, Handwerker mit
+  Auftrag einen Helm, manche draußen eine Wollmütze. Dazu kommen Schraubenschlüssel und
+  Werkzeugkasten, Teller und Gabel, Brot, Getränke und der Einkaufsroller beim Pfandsammeln. Die Modelle
+  baut `./scripts/build-assets.sh`; fehlen sie, sagt es der Start, und die Figuren tragen nichts.
 - **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
   dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
   22,5 m. In Aufnahmen zählt allein die Entfernung.
@@ -900,10 +970,10 @@ Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den ob
 Geschossen. Der Aufruf ist derselbe.
 
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
-dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
-2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
+dem Weg zur Arbeit, in der Wohnung, auf der Treppe und auf der Straße, dann Sandra Krüger in der Sonne, im
+Abstand von 2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
 
-Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 22 Bilder) zeigt je
+Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 21 Bilder) zeigt je
 Tätigkeit ein Bild, mitten in der Geste. Sie braucht ihr eigenes Szenario mit kaputtem Bett,
 kaputtem Herd und einer Flaschensammlerin:
 
@@ -912,6 +982,17 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless \
   --scenario scenarios/figuren_taetigkeiten.ron \
   --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
+```
+
+Die Serie „Gegenstände an Figuren“ (`shots/figuren_gegenstaende.txt`, 6 Bilder) zeigt
+Bäckermütze und Schraubenschlüssel aus der Nähe (Notiz 0079), Teil 2
+(`shots/figuren_gegenstaende_2.txt`, 12 Bilder) alles Übrige, mit demselben Szenario:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless \
+  --scenario scenarios/figuren_taetigkeiten.ron \
+  --shots crates/city_view/shots/figuren_gegenstaende.txt --out bilder/
 ```
 
 Die Serie „Hinsetzen und Aufstehen“ (`shots/figuren_setzen.txt`, 48 Bilder) zeigt je einen Mann

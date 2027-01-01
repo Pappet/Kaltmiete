@@ -1,6 +1,6 @@
 # 0032 – Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-17
 - **Phase:** 2 (M2, Issue #105, umfasst #101 Vorschlag b; Folge von #65,
   PR #104)
@@ -590,6 +590,10 @@ bei Bäcker und Rentner.
   macht Rauschen jede Verhaltensänderung rot (E20, Halt an M2).
 
 **Offene Punkte:**
+
+*Nachtrag:* #106 und #108 hat Peter am 2027-01-01 als überholt geschlossen. Nicht gebaut und
+entfallen sind 2A, das Ende von `tv.watch` an der Frist und die kürzere Reservierung der
+Auslage. Taucht das Problem wieder auf, kommt ein neues Issue.
 
 - **Folge-Issue „kein Schlaf ohne Ausweg“ (2A, Notiz 0016, #108):**
   - An M2 gibt es keinen Anwendungsfall.

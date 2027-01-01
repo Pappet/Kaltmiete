@@ -21,26 +21,32 @@
 //! er eben begonnen hat.
 //!
 //! `E` am Bett öffnet erst den Wecker (`lapse`), der dann wählt.
+//! An einem losen Gegenstand und in der offenen Tasche sind die Zeilen Griffe ([`Row::does`],
+//! `carry`): `E` sendet dann `UseItem`, und er bleibt dabei nicht stehen.
 //! Steuert der Autopilot, ruht das alles (`autopilot`).
 //!
 //! Das Plugin gehört nur in Läufe mit Spieler.
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
-use city_core::{Intent, ObjectId, PlaceId, SimTime, TimeScale};
+use city_core::{Intent, ItemAction, ItemId, ObjectId, PlaceId, SimTime, TimeScale};
 use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
 use city_sim::{InteractionError, SimWorld};
 
 use crate::act_text::{self, Row};
-use crate::aim::{self, AimedObject};
+use crate::aim::{self, Aim, AimedObject};
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::camera::{ViewWindow, unfocused};
+use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
+use crate::post::{PAUSED, Post};
+use crate::post_text::house;
 use crate::recap;
+use crate::till::Desk;
 use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
@@ -65,6 +71,8 @@ pub struct Doing {
     unanswered: bool,
     /// Tick, für den er zuletzt abgebrochen hat.
     pub quit: Option<SimTime>,
+    /// Er steht im Dienst an einer Kasse.
+    on_duty: bool,
     /// Es gab ihn in diesem Lauf.
     lived: bool,
 }
@@ -90,6 +98,8 @@ impl Doing {
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct Offer {
     object: Option<ObjectId>,
+    /// Der Gegenstand, wenn das Angebot einem gilt und keinem Möbel.
+    item: Option<ItemId>,
     pub rows: Vec<Row>,
     /// Gewählte Interaktion. Eine ID, denn die Zeilen wechseln.
     selected: Option<String>,
@@ -105,6 +115,11 @@ impl Offer {
         self.rows.iter().position(|r| r.id == *id)
     }
 
+    /// Die gewählte Zeile.
+    pub fn row(&self) -> Option<&Row> {
+        Some(&self.rows[self.selected()?])
+    }
+
     /// Möbel und gewählte Zeile.
     pub fn chosen(&self) -> Option<(ObjectId, &Row)> {
         Some((self.object?, &self.rows[self.selected()?]))
@@ -117,12 +132,22 @@ impl Offer {
     /// begänne es das nächste `E`. Nur wo es beim Hinsehen nichts anderes gibt, steht sie
     /// gleich auf der Bewerbung. Am Schwarzen Brett wählt immer `Q` ([`gig_text::AT_BOARD`]).
     fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
-        let fresh = object != self.object;
+        self.put((object, None), rows, closed);
+    }
+
+    fn put(
+        &mut self,
+        (object, item): (Option<ObjectId>, Option<ItemId>),
+        rows: Vec<Row>,
+        closed: bool,
+    ) {
+        let fresh = (object, item) != (self.object, self.item);
         if fresh {
             (self.selected, self.picked) = (None, false);
         }
-        (self.object, self.rows, self.closed) = (object, rows, closed);
-        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str());
+        (self.object, self.item) = (object, item);
+        (self.rows, self.closed) = (rows, closed);
+        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str()) || r.id == house::BUY;
         let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str()) || of_board(r);
         let kept = self.selected().map(|i| &self.rows[i]);
         let crowded = self.rows.len() > 1;
@@ -196,7 +221,9 @@ impl Plugin for ActPlugin {
             .init_resource::<Note>()
             .add_systems(
                 RunFixedMainLoop,
-                keys.run_if(first_person)
+                (keys, paused_keys)
+                    .chain()
+                    .run_if(first_person)
                     .after(toggle)
                     .before(player::input)
                     .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
@@ -237,11 +264,27 @@ pub fn choose(
     player.halt(overstep);
 }
 
+/// Greift nach einem Gegenstand oder tut etwas mit einem getragenen. Alles wirkt mit dem
+/// nächsten Tick, nur Verzehren dauert und hält ihn an wie eine Wahl.
+pub fn grip(
+    (item, action): (ItemId, ItemAction),
+    overstep: f32,
+    clock: &mut Clockwork,
+    doing: &mut Doing,
+    player: &mut Player,
+) {
+    clock.acts.push(Intent::UseItem { item, action });
+    if action == ItemAction::Consume {
+        doing.unanswered = true;
+        player.halt(overstep);
+    }
+}
+
 /// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     fixed: Res<Time<Fixed>>,
     sim: Res<Sim>,
     mut clock: ResMut<Clockwork>,
@@ -251,7 +294,7 @@ pub fn keys(
     mut player: ResMut<Player>,
     resting: Option<Res<Resting>>,
 ) {
-    if window.is_some_and(|w| !w.focused) {
+    if unfocused(&window) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyQ) && !doing.busy() {
@@ -264,12 +307,14 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyE)
         && !resting.is_some_and(|r| r.owns_e)
         && !doing.busy()
-        && let Some((object, row)) = offer.chosen()
+        && let Some(row) = offer.row()
     {
+        let overstep = fixed.overstep_fraction();
         if let Some(why) = &row.blocked {
             note.show(act_text::refused(why), NOTE_SECONDS);
-        } else {
-            let overstep = fixed.overstep_fraction();
+        } else if let Some(does) = row.does {
+            grip(does, overstep, &mut clock, &mut doing, &mut player);
+        } else if let Some(object) = offer.object {
             let id = row.id.clone();
             choose(object, id, overstep, &mut clock, &mut doing, &mut player);
         }
@@ -277,6 +322,44 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyF) && (doing.busy() || carries_foreign(&sim.0)) {
         clock.acts.push(Intent::AbortInteraction);
         doing.quit = Some(sim.0.now());
+    }
+}
+
+/// Was in der Pause gedrückt wird, ginge nicht hinaus. Das sagt die Meldung, sonst sähe es aus,
+/// als hinge das Spiel. Beim Melden eines Mangels sagt es `post`.
+#[allow(clippy::type_complexity)]
+fn paused_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    window: ViewWindow,
+    (sim, clock): (Res<Sim>, Res<Clockwork>),
+    (offer, doing, aim): (Res<Offer>, Res<Doing>, Option<Res<Aim>>),
+    (post, resting, desk): (Option<Res<Post>>, Option<Res<Resting>>, Option<Res<Desk>>),
+    mut note: ResMut<Note>,
+) {
+    if !clock.paused || clock.held || unfocused(&window) || sim.0.player().is_none() {
+        return;
+    }
+    let by_hand = matches!(aim.as_deref(), Some(Aim::Door { .. } | Aim::Switch(_)));
+    let panel = resting.is_some_and(|r| r.panel.is_some());
+    let sells = desk.is_some_and(|d| d.busy());
+    let mail = post.as_ref().filter(|p| p.open).map(|p| p.mail(&sim.0));
+    let pays = mail.as_ref().is_some_and(|m| m.payable().is_some());
+    let choices = mail.and_then(|m| m.repairable());
+    let (orders, myself) = choices.map_or((false, false), |c| (c.craftsman, c.myself));
+    let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
+    let wanted = [
+        (KeyCode::KeyE, panel || by_hand || offer.row().is_some()),
+        (KeyCode::KeyF, stops),
+        (KeyCode::KeyI, true),
+        (KeyCode::KeyV, true),
+        (KeyCode::KeyO, true),
+        (KeyCode::KeyK, sells),
+        (crate::post::MYSELF, myself),
+        (KeyCode::Enter, panel || sells || pays || orders),
+        (KeyCode::NumpadEnter, panel || sells || pays || orders),
+    ];
+    if wanted.iter().any(|&(key, on)| on && keys.just_pressed(key)) {
+        note.show(PAUSED.to_owned(), NOTE_SECONDS);
     }
 }
 
@@ -317,8 +400,10 @@ pub fn answers(
     // Was der Autopilot tut, hat der Spieler nicht gewählt: Es hält ihn nicht, und beim
     // Anstehen bleibt der Zeitraffer. Nach dem Ausschalten beginnt es für ihn.
     let own = !autopilot::steers(&sim.0, &clock);
+    let on_duty = sim.0.player_till().is_some();
     let mut now = Doing {
         task: sim.0.player_task().filter(|_| own),
+        on_duty,
         lived: true,
         ..before.clone()
     };
@@ -330,6 +415,8 @@ pub fn answers(
             PlayerEventKind::GoodsReturned { .. }
                 | PlayerEventKind::DefectReported { .. }
                 | PlayerEventKind::ReportRejected(_)
+                | PlayerEventKind::RepairDecided { .. }
+                | PlayerEventKind::RepairRejected(_)
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick
@@ -337,6 +424,10 @@ pub fn answers(
                 | PlayerEventKind::GigCrateBack
                 | PlayerEventKind::Evicted { .. }
                 | PlayerEventKind::ArrearsPaid { .. }
+                | PlayerEventKind::DepositPaid { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
+                | PlayerEventKind::LettingRejected(_)
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
@@ -369,10 +460,21 @@ pub fn answers(
     let registry = &content.registry;
     let defects = sim.0.player_defects();
     // Wie ein Kunde ausging, steht im Kasten der Kasse.
-    let on_duty = sim.0.player_till().is_some();
     let mut events = events;
     events.retain(|e| !(on_duty && e.kind == PlayerEventKind::Finished));
-    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &defects, registry) {
+    // Er war der Kassierer: „Abgebrochen: Bezahlen“ gälte einem Kunden.
+    let mut left = None;
+    if before.on_duty && !on_duty {
+        events.retain(|e| {
+            let PlayerEventKind::Aborted(reason) = e.kind else {
+                return true;
+            };
+            left = Some(act_text::left_till(reason, now.quit == Some(e.at)));
+            false
+        });
+    }
+    let text = act_text::note(&events, now.quit, offer.closed, &defects, registry);
+    if let Some(text) = text.or(left) {
         note.show(text, NOTE_SECONDS);
     }
     doing.set_if_neq(now);
@@ -398,21 +500,45 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
 }
 
 /// Fragt die Simulation, was am Möbel im Fadenkreuz geht. Was nur Personal darf, fehlt.
+#[allow(clippy::too_many_arguments)]
 pub fn offer(
-    aimed: Res<AimedObject>,
+    (aimed, aim): (Res<AimedObject>, Option<Res<Aim>>),
+    (bag, drop): (Option<Res<Bag>>, Option<Res<Drop>>),
     sim: Res<Sim>,
     clock: Res<Clockwork>,
     content: Res<Content>,
     mut offer: ResMut<Offer>,
 ) {
     let mut next = offer.clone();
-    let aimed = aimed.0.filter(|_| !autopilot::steers(&sim.0, &clock));
+    let free = !autopilot::steers(&sim.0, &clock);
+    let hands = carry::Reach {
+        sim: &sim.0,
+        registry: &content.registry,
+        stale: clock.scale != TimeScale::X1,
+    };
+    let held = bag.as_ref().and_then(|bag| bag.chosen(&sim.0));
+    if let Some(held) = held
+        .as_ref()
+        .filter(|_| free && bag.as_ref().is_some_and(|b| b.open))
+    {
+        let spot = drop.as_ref().and_then(|d| d.want);
+        next.put((None, Some(held.id)), hands.in_bag(held, spot), false);
+        offer.set_if_neq(next);
+        return;
+    }
+    if let (Some(Aim::Item { item, .. }), true) = (aim.as_deref(), free) {
+        next.put((None, Some(*item)), vec![hands.pick_up(*item)], false);
+        offer.set_if_neq(next);
+        return;
+    }
+    let aimed = aimed.0.filter(|_| free);
     let found = aimed.zip(content.plan());
     if let Some((aimed, (_, plan))) = found {
         let closed = shut_by_time(&sim.0, plan, aimed.place, true);
         let closed_to_staff = shut_by_time(&sim.0, plan, aimed.place, false);
         let options = sim.0.player_options(aimed.object).into_iter();
         let gigs = sim.0.player_gigs();
+        let for_sale = sim.0.house_offer();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             let known = content.registry.interactions.get(&o.interaction);
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
@@ -427,7 +553,12 @@ pub fn offer(
             let name = match (o.serves, posted) {
                 (true, _) => TAKE_OVER.to_owned(),
                 (_, Some(posted)) => posted,
-                _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                _ => match &for_sale {
+                    Some(offer) if o.interaction == house::BUY => {
+                        house::offer(&content.registry, &offer.building)
+                    }
+                    _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                },
             };
             let id = o.interaction;
             Row {
@@ -442,10 +573,13 @@ pub fn offer(
                     }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),
+                does: None,
                 id,
             }
         });
-        next.set(Some(aimed.object), rows.collect(), closed);
+        let mut rows: Vec<Row> = rows.collect();
+        rows.extend(held.and_then(|held| hands.at_container(&held, aimed.object)));
+        next.set(Some(aimed.object), rows, closed);
     } else {
         next.set(None, Vec::new(), false);
     }

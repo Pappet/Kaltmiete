@@ -1,0 +1,43 @@
+# Stadtbahn-Viadukt mit Durchfahrt (props/street/viaduct_portal.glb)
+# Kaltmiete Basic Asset – Berliner Backsteinviadukt, steht quer über das Straßenende. Durch den
+# mittleren Bogen fährt die Tram; innen hält eine schwarze Fläche den Blick auf, dahinter ist sie
+# unsichtbar (Notiz 0087). Zwei zugemauerte Nachbarbögen, Gesims, Geländer.
+# Maße (Sculta Z-up, m): 13.60 x 12.24 x 6.95. Vorderseite nach -y, Bogenweite 3.50, Scheitel 4.85.
+# Boden bei z = 0. Große Flächen, wenig Dreiecke.
+
+half = 6.80
+deep = 12.00
+top = 5.90
+open_hw = 1.75
+spring = 3.10
+
+def _arc(xc, r, zs, n) = [(xc - r * cos(pi * i / n), zs + r * sin(pi * i / n)) for i in range(n + 1)]
+
+# --- 1. Mauerwerk: ein Profil mit der Durchfahrt, der Tiefe nach gezogen ---
+_wall = [(-half, 0), (-open_hw, 0)] + _arc(0, open_hw, spring, 12) + [(open_hw, 0), (half, 0), (half, top), (-half, top)]
+portal_brick = extrude2d(_wall, -deep, 0) | rot(90, 0, 0)
+  | mat("viaduct_brick", color=(0.43, 0.20, 0.14), roughness=0.92)
+
+# --- 2. Zugemauerte Nachbarbögen ---
+def _blind(xc) = extrude2d([(xc - 1.55, 0.50)] + _arc(xc, 1.55, 2.55, 8) + [(xc + 1.55, 0.50)], -0.02, 0.05) | rot(90, 0, 0)
+portal_blind = union([_blind(-4.30), _blind(4.30)])
+  | mat("viaduct_brick_dark", color=(0.29, 0.15, 0.12), roughness=0.94)
+
+# --- 3. Sandstein: Bogenring, Sockel, Gesims, Abdeckung ---
+_ring = _arc(0, open_hw + 0.34, spring, 12) + [(open_hw, spring)] + [(open_hw * cos(pi * i / 12), spring + open_hw * sin(pi * i / 12)) for i in range(1, 12)] + [(-open_hw, spring)]
+portal_stone = union([
+    extrude2d(_ring, -0.02, 0.09) | rot(90, 0, 0),
+    box(5.05, 0.16, 0.45, at=(-4.275, -0.06, 0.225)),
+    box(5.05, 0.16, 0.45, at=( 4.275, -0.06, 0.225)),
+    box(half * 2, 0.26, 0.22, at=(0, -0.11, 5.45)),
+    box(half * 2, deep + 0.24, 0.14, at=(0, deep / 2 - 0.12, top + 0.06)),
+]) | mat("viaduct_sandstone", color=(0.56, 0.50, 0.40), roughness=0.88)
+
+# --- 4. Geländer über der Vorderkante ---
+portal_rail = union([box(0.06, 0.06, 0.86, z0=top + 0.10) | move(-6.6 + 1.65 * i, 0.10, 0) for i in range(9)]
+  + [box(half * 2 - 0.3, 0.05, 0.05, at=(0, 0.10, top + 1.02)), box(half * 2 - 0.3, 0.04, 0.04, at=(0, 0.10, top + 0.58))])
+  | mat("viaduct_iron", color=(0.14, 0.17, 0.16), roughness=0.70, metallic=0.40)
+
+# --- 5. Dunkel in der Durchfahrt, 1,2 m hinter der Vorderkante ---
+portal_dark = extrude2d([(-open_hw - 0.02, 0)] + _arc(0, open_hw + 0.02, spring, 12) + [(open_hw + 0.02, 0)], -1.30, -1.20) | rot(90, 0, 0)
+  | mat("viaduct_dark", color=(0.004, 0.004, 0.005), roughness=1.0)

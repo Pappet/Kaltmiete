@@ -1,7 +1,7 @@
 //! Kommandozeile von `city_view`.
 //!
 //! ```text
-//! city_view [--content DIR] [--scenario DATEI.ron] [--beobachter]
+//! city_view [--content DIR] [--scenario DATEI.ron] [--balance NAME] [--beobachter]
 //!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
@@ -9,11 +9,13 @@
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
 //!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest]
 //!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
+//!           [--spielstaende DIR]
 //! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
 //!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
 //! ```
 //!
-//! Ohne Optionen beginnt das Spiel: Montag 07:00 bei 1×, zu Fuß in der Wohnung des
+//! Ohne Optionen beginnt das Startmenü (`menu`). Ein neues Spiel, wie auch `--fp` ohne
+//! Menü und ohne Spielstände: Montag 07:00 bei 1×, zu Fuß in der Wohnung des
 //! Spielers. `--beobachter` und Szenarien ohne Spieler beginnen am Dienstag um 03:30
 //! bei 5×, kurz bevor die Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5`
 //! 03:46). Messungen und Aufnahmen haben keinen Spieler: Er änderte, wer wann wo ist,
@@ -104,6 +106,9 @@ pub struct Args {
     pub capsules: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,
+    /// Balance-Profil eines neuen Spiels (`--balance mvp`, Notiz 0099). Ein Spielstand behält
+    /// seines.
+    pub balance: Option<String>,
     /// Starttag, 1-basiert.
     pub day: Option<u64>,
     /// Startzeit (Stunde, Minute, Sekunde).
@@ -133,6 +138,11 @@ pub struct Args {
     pub light: Option<LightMode>,
     /// Tagesrückblick beim Aufwachen zeigen (sonst `--ohne-rueckblick`).
     pub recap: bool,
+    /// Mit dem Startmenü beginnen; nur dieses Spiel hat Spielstände (Notiz 0074). Nicht,
+    /// sobald eine Option sagt, wann, wo oder wie es beginnt.
+    pub menu: bool,
+    /// Ordner der Spielstände (`--spielstaende`), sonst der des Systems (`saves`).
+    pub saves: Option<PathBuf>,
     /// Bildrate messen (`--messen`).
     pub measure: Option<Measure>,
 }
@@ -196,7 +206,7 @@ pub fn for_series(mut args: Args, series_player: bool) -> Args {
 ///
 /// | Aufruf | Beginn |
 /// | --- | --- |
-/// | Spiel, Szenario mit Spieler | Mo 07:00, 1×, zu Fuß |
+/// | Spiel, Szenario mit Spieler | Mo 07:00, 1×, zu Fuß; ohne Optionen erst das Menü |
 /// | dazu `--day`, `--at`, `--tick` | dort, sonst ebenso |
 /// | dazu `--cam`, `--floor`, `--scale` ≠ 1 | im Beobachter, `Tab` führt zum Spieler |
 /// | `--beobachter`, Szenario ohne Spieler | Di 03:30, 5×, Beobachter |
@@ -276,6 +286,7 @@ impl Default for Args {
             plain: false,
             capsules: false,
             scenario: None,
+            balance: None,
             day: None,
             at: None,
             tick: None,
@@ -289,6 +300,8 @@ impl Default for Args {
             x1: None,
             light: None,
             recap: true,
+            menu: false,
+            saves: None,
             measure: None,
         }
     }
@@ -297,7 +310,8 @@ impl Default for Args {
 /// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
 pub const MAX_MIN_FRAMES: u32 = 10_000;
 
-pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--ohne-rueckblick] [--day TAG] \
+pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--balance NAME] [--beobachter] [--ohne-rueckblick] \
+[--spielstaende DIR] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--dichte 1|2] [--msaa 1|4] \
@@ -388,6 +402,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--beobachter" => observer = true,
             "--ohne-rueckblick" => out.recap = false,
+            "--spielstaende" => out.saves = Some(PathBuf::from(value("--spielstaende")?)),
             "--locks" => {
                 return Err(
                     "--locks gibt es nicht mehr: Mit Spieler sind die Sperren immer an".into(),
@@ -414,6 +429,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--kapseln" => out.capsules = true,
             // Ohne Wirkung: Figuren sind der Standard.
             "--figuren" => {}
+            "--balance" => out.balance = Some(value("--balance")?),
             "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
             "--day" => {
                 let v = value("--day")?;
@@ -565,6 +581,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     } else {
         PlayerChoice::Game
     };
+    let timed = out.day.is_some() || out.at.is_some() || out.tick.is_some();
+    let directed = out.observe || out.scale_given || out.first_person;
+    out.menu = out.player == PlayerChoice::Game && !timed && !directed && out.record.is_none();
+    if out.saves.is_some() && !out.menu {
+        return Err(
+            "--spielstaende gilt nur für das Spiel mit Menü, also ohne Szenario, Beobachter, \
+             Aufnahme und Optionen zum Beginn"
+                .into(),
+        );
+    }
     Ok(out)
 }
 
@@ -579,6 +605,42 @@ mod tests {
     /// Wie die Ansicht damit beginnt; `has` = das Szenario hat einen Spieler.
     fn start(args: &[&str], has: bool) -> Args {
         start_of(&p(args).unwrap(), has)
+    }
+
+    /// Mit dem Menü, und damit mit Spielständen, beginnt nur das Spiel ohne Angaben zum Beginn.
+    /// Wie es aussieht, darf man wählen.
+    #[test]
+    fn menue_nur_ohne_angaben() {
+        for looks in [
+            &[][..],
+            &["--spielstaende", "x"],
+            &["--balance", "mvp"],
+            &["--ohne-rueckblick", "--licht", "fest", "--size", "800x600"],
+            &["--x1", "20", "--kapseln", "--content", "content"],
+        ] {
+            assert!(p(looks).unwrap().menu, "{looks:?}");
+        }
+        for direct in [
+            &["--fp"][..],
+            &["--beobachter"],
+            &["--scenario", "x.ron"],
+            &["--day", "2"],
+            &["--at", "07:30"],
+            &["--tick", "5"],
+            &["--cam", "haus_a"],
+            &["--floor", "0"],
+            &["--scale", "1"],
+            &["--record", "x.jsonl"],
+            &["--messen"],
+            &["--screenshot", "x.png"],
+            &["--headless", "--shots", "x.txt"],
+        ] {
+            assert!(!p(direct).unwrap().menu, "{direct:?}");
+            let with = [direct, &["--spielstaende", "x"]].concat();
+            assert!(p(&with).unwrap_err().contains("--spielstaende"), "{with:?}");
+        }
+        assert_eq!(p(&["--spielstaende", "x"]).unwrap().saves, Some("x".into()));
+        assert!(p(&["--spielstaende"]).is_err());
     }
 
     /// `--dichte` gibt es nur ohne Fenster, ohne die Option ist sie 1.

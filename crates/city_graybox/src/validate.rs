@@ -18,6 +18,7 @@
 //!   Platzierung nicht: Auf einem kaputten Grundriss entstünden nur
 //!   Folgebefunde.
 
+use crate::placement::decor::{DecorFinding, decorate};
 use crate::placement::{PlacementFinding, furnish};
 use crate::{Finding as GrayFinding, build};
 use city_content::{Finding, Registry, Rule, Severity, district_scope};
@@ -55,6 +56,21 @@ pub fn placement_finding(scope: &str, finding: &PlacementFinding) -> Finding {
         scope: scope.to_owned(),
         id: finding.id().to_owned(),
         message: finding.to_string(),
+    }
+}
+
+/// Befund der Kulisse (Notiz 0075); der Bereich ist ihre Datei.
+fn decor_finding(finding: &DecorFinding) -> Finding {
+    Finding {
+        rule: if finding.problem.is_reachability() {
+            Rule::Slots
+        } else {
+            Rule::Placement
+        },
+        severity: Severity::Error,
+        scope: finding.file.clone(),
+        id: finding.key.clone(),
+        message: finding.problem.to_string(),
     }
 }
 
@@ -98,6 +114,10 @@ pub fn validate(registry: &Registry) -> Vec<Finding> {
         }
         let furn = furnish(def, layout, &registry.objects, &gb);
         out.extend(furn.findings.iter().map(|f| placement_finding(&scope, f)));
+        if let Some(decor) = registry.decor.district(id) {
+            let (_, findings) = decorate(def, layout, (&registry.decor, decor), &gb, &furn);
+            out.extend(findings.iter().map(decor_finding));
+        }
     }
     out.sort_by(|a, b| {
         (a.rule, &a.scope, &a.id, &a.message).cmp(&(b.rule, &b.scope, &b.id, &b.message))

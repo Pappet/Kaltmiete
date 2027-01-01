@@ -6,21 +6,19 @@ use bevy::prelude::*;
 use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE};
 use crate::aim::shown;
 use crate::bridge::{Clockwork, Content, Sim};
-use crate::hud::{HudRoot, Labels, set_text};
+use crate::hud::{CHAR_WIDTH, HudRoot, Labels, set_text};
 use crate::player::ViewMode;
 use crate::post_hud::{RecapKeys, show_line};
 use crate::post_text::Line;
 use crate::recap::{self, Review};
 use crate::recap_text::{self, EVENT_LINES, MONEY_LINES, OUTLOOK_LINES, RECAP_CHARS, post_keys};
 
-const BACKGROUND: Color = Color::srgb(0.05, 0.05, 0.08);
-const TITLE_SIZE: f32 = 28.0;
+pub const BACKGROUND: Color = Color::srgb(0.05, 0.05, 0.08);
+pub const TITLE_SIZE: f32 = 28.0;
 const BALANCE_SIZE: f32 = 22.0;
-const LINE_HEIGHT: f32 = 1.2;
-const GAP: f32 = 18.0;
-/// Breite eines Zeichens der Schrift Hack je Pixel Schriftgröße.
-const CHAR: f32 = 0.602;
-const WIDTH: f32 = RECAP_CHARS as f32 * CHAR * TEXT_SIZE + 4.0;
+pub const LINE_HEIGHT: f32 = 1.2;
+pub const GAP: f32 = 18.0;
+const WIDTH: f32 = RECAP_CHARS as f32 * CHAR_WIDTH * TEXT_SIZE + 4.0;
 
 /// Höhe der vollsten Seite (logische Pixel).
 const HEIGHT: f32 = {

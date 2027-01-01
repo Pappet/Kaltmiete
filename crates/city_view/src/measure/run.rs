@@ -25,7 +25,8 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
-use super::{Invalid, SceneResult, SceneView, ShownFigures, ShownModels};
+use super::slow::{self, Cause, SlowFrame, Slowest, Tracing};
+use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::doors::Doors;
@@ -143,6 +144,10 @@ struct Run {
     tick_max: Duration,
     lod0_sum: usize,
     figures: FigureSums,
+    slow: Slowest,
+    /// Was hinter der Dauer des nächsten Bilds steckt; setzt der Aufrufer, wenn es
+    /// [`Run::explains`] verlangt.
+    cause: Option<Cause>,
     dropped_before: u64,
     dropped: u64,
     invalid: Option<Invalid>,
@@ -166,6 +171,8 @@ impl Run {
             tick_max: Duration::ZERO,
             lod0_sum: 0,
             figures: FigureSums::default(),
+            slow: Slowest::default(),
+            cause: None,
             dropped_before: 0,
             dropped: 0,
             invalid: None,
@@ -208,10 +215,11 @@ impl Run {
             }
             Phase::Measuring(time) => {
                 *time += f.dt;
+                let at = time.as_secs_f32();
                 if *time >= self.window {
                     self.phase = Phase::Done;
                 }
-                self.count(f, lost);
+                self.count(f, at, lost);
             }
             Phase::Done => {}
         }
@@ -233,8 +241,17 @@ impl Run {
         Some(want)
     }
 
-    fn count(&mut self, f: &Frame, lost: bool) {
-        self.times.push(1_000.0 * f.dt.as_secs_f32());
+    /// Kommt ein Bild von `dt` unter die langsamsten?
+    fn explains(&self, dt: Duration) -> bool {
+        matches!(self.phase, Phase::Measuring(_)) && self.slow.wants(1_000.0 * dt.as_secs_f32())
+    }
+
+    /// `at`: Sekunden im Messfenster.
+    fn count(&mut self, f: &Frame, at: f32, lost: bool) {
+        let ms = 1_000.0 * f.dt.as_secs_f32();
+        self.times.push(ms);
+        let cause = self.cause.take();
+        self.slow.push(SlowFrame { at, ms, cause });
         self.tick_sum += f.tick;
         self.tick_max = self.tick_max.max(f.tick);
         self.lod0_sum += f.lod0;
@@ -287,7 +304,9 @@ impl Run {
             invalid: self.invalid,
             models: None,
             doors: None,
+            decor: None,
             figures: self.figures.result(stats.frames),
+            slow: self.slow.list().to_vec(),
         })
     }
 }
@@ -394,6 +413,7 @@ impl Plugin for MeasurePlugin {
             .add_systems(PreUpdate, (abort, mute).chain().after(InputSystems))
             .add_systems(Last, drive);
         cost::time_animation(app);
+        slow::plugin(app);
     }
 }
 
@@ -454,7 +474,7 @@ fn drive(
     scene: Res<CurrentScene>,
     adapter: Option<Res<RenderAdapterInfo>>,
     (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
-    figures: FigureCost,
+    (figures, mut tracing): (FigureCost, Tracing),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -463,6 +483,7 @@ fn drive(
     mut session: ResMut<Session>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    let found = tracing.frame(&scene.0.clock, spent.0);
     let Some(window) = window.filter(|_| !session.over) else {
         return;
     };
@@ -475,6 +496,9 @@ fn drive(
         && let Some((width, height)) = request_size(id, want)
     {
         window.resolution.set_physical_resolution(width, height);
+    }
+    if let Some(found) = found.filter(|_| session.run.explains(time.delta())) {
+        session.run.cause = Some(tracing.explain(found));
     }
     let focus: Vec<bool> = focus.read().map(|m| m.focused).collect();
     session.run.frame(&Frame {
@@ -495,6 +519,15 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
+    result.decor = furniture.as_ref().and_then(|f| {
+        let c = models.decor_count(&f.0)?;
+        Some(ShownDecor {
+            loaded: c.loaded,
+            wanted: c.wanted,
+            pieces: c.pieces,
+            triangles: c.triangles,
+        })
+    });
     result.models = models.count().map(|(loaded, wanted)| ShownModels {
         loaded,
         wanted,
@@ -614,6 +647,40 @@ mod tests {
         assert_eq!((r.sim_ms_mean, r.sim_ms_max), (0.1, 8.0));
         assert!((r.lod0_mean - 81.0 / 80.0).abs() < 1e-6);
         assert_eq!((r.unfocused, r.invalid), (false, None));
+    }
+
+    /// Die langsamsten Bilder stammen nur aus dem Messfenster und nennen ihre Sekunde und
+    /// ihre eigene Ursache.
+    #[test]
+    fn langsame_bilder_im_messfenster() {
+        let mut run = Run::new(2, None);
+        run.frame(&with_focus(true));
+        let hitch = Frame {
+            dt: Duration::from_millis(100),
+            ..frame()
+        };
+        run.frame(&hitch);
+        frames_until(&mut run, measuring);
+        assert!(run.explains(hitch.dt));
+        for i in 0..10 {
+            if i == 4 {
+                run.cause = Some(Cause {
+                    pipelines: 3,
+                    ..default()
+                });
+                run.frame(&hitch);
+            } else {
+                run.frame(&frame());
+            }
+        }
+        assert!(run.explains(hitch.dt) && !run.explains(frame().dt));
+        frames_until(&mut run, |p| p == Phase::Done);
+        assert!(!run.explains(hitch.dt));
+        let slow = run.result().unwrap().slow;
+        assert_eq!(slow.len(), slow::SLOWEST);
+        assert_eq!((slow[0].ms, slow[0].at), (100.0, 0.2));
+        assert_eq!(slow[0].cause.as_ref().map(|c| c.pipelines), Some(3));
+        assert!(slow[1..].iter().all(|f| f.ms == 25.0 && f.cause.is_none()));
     }
 
     /// Figuren zählen nur im Messfenster, im Mittel über alle Bilder.

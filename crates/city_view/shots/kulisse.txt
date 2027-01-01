@@ -1,0 +1,15 @@
+# Aufnahmeserie „Kulisse“ (Issue #270, Notiz 0075): jede Lage einmal, in und vor der
+# Bruchbude A2.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/kulisse.txt --out DIR
+# Mit `--kaesten` bleibt nur, was im Weg ist, und das als Kasten.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:18.0,0,-7.6,196,-12   alle kulisse_01_kueche.png        # Hängeschrank, Topf auf dem Herd
+2 12:00 fp:18.7,0,-6.9,185,-32   alle kulisse_02_topf.png          # auf der hinteren Platte
+2 12:00 fp:16.0,0,-9.0,75,-20    alle kulisse_03_zimmer.png        # Garderobenständer an der Tür, Pizzakarton
+2 12:00 fp:14.6,0,-9.6,50,-45    alle kulisse_04_pizzakarton.png   # neben dem Bett
+2 12:00 fp:9.6,0,-8.5,-90,-25    alle kulisse_05_fussmatte.png     # vor der Wohnungstür
+2 21:00 fp:16.0,0,-9.0,75,-20    alle kulisse_06_abends.png        # im Lampenlicht
+2 12:00 16,9,-3.5,0,-60          0    kulisse_07_von_oben.png

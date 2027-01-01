@@ -17,6 +17,6 @@ pub use calendar::{Season, Weekday};
 pub use error::CoreError;
 pub use geom::Vec3;
 pub use ids::{AgentId, ContractId, HouseholdId, ItemId, ObjectId, PlaceId};
-pub use intent::{Intent, IntentValueError, LapseGoal, TimeScale};
+pub use intent::{Intent, IntentValueError, ItemAction, LapseGoal, RepairBy, TimeScale};
 pub use money::{FlowCategory, Money};
 pub use time::SimTime;

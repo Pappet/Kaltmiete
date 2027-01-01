@@ -3,17 +3,19 @@
 //! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
 //! neuer Grund beim Bauen auffällt.
 
-use city_content::{NeedDef, Registry, StatusEnd};
+use city_content::{NeedDef, Registry, StatusEnd, unit_deposit};
 use city_core::rules::Condition;
-use city_core::{Money, SimTime};
+use city_core::{ItemAction, ItemId, Money, SimTime};
 use city_sim::components::Needs;
-use city_sim::goods::GoodsError;
+use city_sim::goods::{CarrySlot, GoodsError, carry::container_volume};
 use city_sim::player::{
     Carried, PlayerDefect, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask, ReportError,
 };
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
-use crate::{gig_text, post_text};
+use crate::carry::Held;
+use crate::gig_text;
+use crate::post_text::{self, house, letting};
 
 /// Es gibt keinen Spieler mehr (nur ohne Haushalt; die Räumung überlebt er, Notiz 0070).
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
@@ -25,6 +27,10 @@ pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 pub const CHOOSE_KEY: &str = "E beginnen";
 /// Dasselbe, solange nichts gewählt ist.
 pub const PICK_KEY: &str = "Q wählen";
+/// Dasselbe, solange die gewählte Zeile gesperrt ist, eine andere aber nicht.
+pub const SKIP_KEY: &str = "Q nächste";
+/// Ein Gegenstand, seine Ablagestelle oder ein Behälter ist außer Reichweite.
+const TOO_FAR: &str = "zu weit weg";
 /// Unter der laufenden Interaktion.
 pub const ABORT_KEY: &str = "F bricht ab";
 
@@ -33,7 +39,7 @@ pub const PURSE_CHARS: usize = 32;
 /// Breiteste Zeile des Angebots im Viertel in Zeichen: solange er im Raum des Möbels steht und
 /// hinein darf, und überhaupt („… – nicht in diesem Raum“).
 #[cfg(test)]
-pub const OFFER_CHARS: [usize; 2] = [61, 74];
+pub const OFFER_CHARS: [usize; 2] = [63, 76];
 /// Bedürfnisse, die ein Mieter jeden Tag stillt, in der Reihenfolge der Anzeige.
 pub const NEEDS: [&str; 5] = ["hunger", "thirst", "bladder", "energy", "hygiene"];
 /// Ab dieser Dringlichkeit (`NeedDef::urgency_at`) ist ein Bedürfnis knapp. Die Kurve treibt
@@ -56,6 +62,8 @@ pub struct Row {
     pub ticks: (u64, u64),
     /// Warum es gerade nicht geht.
     pub blocked: Option<String>,
+    /// Ein Griff statt einer Interaktion am Möbel (Notiz 0089).
+    pub does: Option<(ItemId, ItemAction)>,
 }
 
 const MINUTE: u64 = 60;
@@ -125,6 +133,7 @@ pub fn keys_line(rows: &[Row], selected: Option<usize>) -> &'static str {
     match rows {
         rows if rows.iter().all(|r| r.blocked.is_some()) => "",
         _ if selected.is_none() => PICK_KEY,
+        _ if selected.is_some_and(|i| rows[i].blocked.is_some()) => SKIP_KEY,
         [_] => CHOOSE_KEY,
         _ => CHOOSE_KEYS,
     }
@@ -140,6 +149,87 @@ pub fn switch(on: bool) -> String {
 pub fn door(open: bool) -> String {
     let key = if open { "E schließen" } else { "E öffnen" };
     format!("{}\n{key}", crate::hands::DOOR)
+}
+
+/// Unter dem Fadenkreuz an einem losen Gegenstand: Name und Pfand.
+pub fn item(registry: &Registry, good: &str) -> String {
+    let name = good_name(registry, good);
+    match unit_deposit(&registry.goods, good) {
+        deposit if deposit.is_positive() => format!("{name} · {deposit} Pfand"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Warum ein Griff nicht geht. Hier zählt der Abstand, nicht nur der Raum.
+pub fn grip_blocked(error: &InteractionError, now: SimTime) -> String {
+    match error {
+        InteractionError::OutOfReach => TOO_FAR.to_owned(),
+        error => blocked(error, false, now),
+    }
+}
+
+/// Zeile an einem Behälter: „Leere Limodose hineinlegen“.
+pub fn put_into(registry: &Registry, good: &str) -> String {
+    format!("{} hineinlegen", good_name(registry, good))
+}
+
+/// Die offene Tasche.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BagPage {
+    pub title: String,
+    /// Je Gegenstand eine Zeile und ob er gewählt ist.
+    pub rows: Vec<(String, bool)>,
+    pub keys: &'static str,
+}
+
+/// Was er trägt, mit Pfand und Platz. `room` ist das Volumen der Tasche. Mehr als `most` Zeilen
+/// werden es nicht, die letzte zählt dann den Rest; der Gewählte ist immer dabei.
+pub fn bag(
+    all: &[Held],
+    chosen: Option<ItemId>,
+    room: u32,
+    most: usize,
+    registry: &Registry,
+) -> BagPage {
+    let size = |held: &Held| registry.goods.get(&held.good).and_then(|g| g.size);
+    let in_bag = all.iter().filter(|held| held.slot == CarrySlot::Bag);
+    // Was in die Tasche passt, ist dort so groß wie in einem Behälter.
+    let load = in_bag.filter_map(|held| Some(container_volume(size(held)?) * held.qty));
+    let load: u32 = load.sum();
+    let line = |held: &Held| {
+        let picked = Some(held.id) == chosen;
+        let mark = if picked { '>' } else { ' ' };
+        let what = match held.qty {
+            1 => item(registry, &held.good),
+            qty => count(registry, &held.good, qty),
+        };
+        let place = match held.slot {
+            CarrySlot::Bag => "",
+            CarrySlot::LeftHand => " · linke Hand",
+            CarrySlot::RightHand => " · rechte Hand",
+            CarrySlot::BothHands => " · beide Hände",
+        };
+        let unpaid = if held.unpaid { " · unbezahlt" } else { "" };
+        (format!("{mark} {what}{place}{unpaid}"), picked)
+    };
+    let mut rows: Vec<_> = all.iter().map(line).collect();
+    if rows.len() > most {
+        let rest = rows.split_off(most - 1);
+        let hidden = rest.iter().find(|(_, picked)| *picked).cloned();
+        if let (Some(hidden), Some(last)) = (hidden, rows.last_mut()) {
+            *last = hidden;
+        }
+        rows.push((format!("  und {} weitere", rest.len()), false));
+    }
+    BagPage {
+        title: format!("Tasche · Platz {load} von {room}"),
+        keys: match all.len() {
+            0 => "leer · I schließt",
+            1 => "V ablegen · I schließt",
+            _ => "C nächster · V ablegen · I schließt",
+        },
+        rows,
+    }
 }
 
 /// Name einer Ware ohne den Zusatz in Klammern.
@@ -171,6 +261,7 @@ pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
         InteractionError::NoGig => return gig_text::not_posted(),
         InteractionError::TooExpensive { needed } => return format!("du brauchst {needed}"),
         InteractionError::NoLodging => "nichts frei",
+        InteractionError::NotForSale => house::NOT_FOR_SALE,
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -233,10 +324,11 @@ fn goods(error: &GoodsError) -> &'static str {
         GoodsError::ContainerFull | GoodsError::MachineFull => "voll",
         GoodsError::NotConsumable { .. } => "nicht zum Verzehr",
         GoodsError::NothingToCollect => "kein Pfand da",
-        GoodsError::UnknownGood(_)
-        | GoodsError::NoBusiness
-        | GoodsError::NoHousehold
-        | GoodsError::NoSize { .. } => "gerade nicht möglich",
+        GoodsError::UnknownGood(_) | GoodsError::NoBusiness | GoodsError::NoHousehold => {
+            "gerade nicht möglich"
+        }
+        // Portionsware, etwa ein Frühstück: Sie bleibt in der Tasche.
+        GoodsError::NoSize { .. } => "lässt sich nicht ablegen",
     }
 }
 
@@ -245,13 +337,15 @@ fn goods(error: &GoodsError) -> &'static str {
 fn missing(tag: &str) -> &'static str {
     match tag {
         "unpaid_goods" => "nichts zu bezahlen",
-        "ingredient" => "keine Zutat da",
+        "ingredient" => "keine Zutat dabei",
         "food" => "nichts zu essen dabei",
         "pantry" => "nichts zum Einräumen dabei",
         "deposit" => "kein Leergut dabei",
         "drink" => "kein Getränk dabei",
         "gig_crate" => "keine Kiste dabei",
         "ready_meal" => "nichts zu essen dabei",
+        "toolbox" => "kein Werkzeug dabei",
+        "spare_part" | "part_valve" => "kein Ersatzteil dabei",
         _ => "etwas fehlt",
     }
 }
@@ -342,7 +436,11 @@ pub fn note(
                 | PlayerEventKind::GigGone
                 | PlayerEventKind::GigExpired { .. }
                 | PlayerEventKind::MovedIn
+                | PlayerEventKind::HouseBought { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
                 | PlayerEventKind::BelongingsFetched { .. }
+                | PlayerEventKind::DepositPaid { .. }
         )
     });
     for event in events.iter().filter(|e| e.at == last) {
@@ -350,14 +448,23 @@ pub fn note(
         let line = match &event.kind {
             PlayerEventKind::Started { .. }
             | PlayerEventKind::AwaitingPartners { .. }
-            | PlayerEventKind::Queued { .. } => continue,
+            | PlayerEventKind::Queued { .. }
+            // Das sieht man (Notiz 0081).
+            | PlayerEventKind::ItemUsed { .. } => continue,
             PlayerEventKind::DefectReported { deadline } => {
                 let defect = defects.iter().find(|d| d.object == event.object);
                 let object = defect.and_then(|d| registry.objects.get(&d.type_id));
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
-            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed, event.at)),
+            PlayerEventKind::RepairDecided { by } => house::decided(*by).into(),
+            PlayerEventKind::RepairRejected(error) => refused(&house::undecided(*error)),
+            // Bei einem Gegenstand zählt der Abstand, nicht nur der Raum (Notiz 0081).
+            PlayerEventKind::ItemRejected {
+                error: InteractionError::OutOfReach,
+                ..
+            } => refused(TOO_FAR),
+            PlayerEventKind::Rejected(error) | PlayerEventKind::ItemRejected { error, .. } => refused(&blocked(error, closed, event.at)),
             PlayerEventKind::Finished
             | PlayerEventKind::Aborted(AbortReason::PlayerAborted | AbortReason::OrderCancelled)
                 if told =>
@@ -370,12 +477,21 @@ pub fn note(
             PlayerEventKind::GigTaken { work, until } => gig_text::taken(work, *until, registry),
             PlayerEventKind::GigCrates { left } => gig_text::crates_left(*left),
             PlayerEventKind::GigPaid { wage } => format!("Job erledigt: {wage} bekommen"),
+            PlayerEventKind::DepositPaid { amount } => format!("{amount} Pfand bekommen"),
             PlayerEventKind::GigReturned => gig_text::RETURNED.into(),
             PlayerEventKind::GigGone => gig_text::GONE.into(),
             PlayerEventKind::GigExpired { kind } => gig_text::expired(*kind).into(),
             PlayerEventKind::GigCrateBack => gig_text::CRATE_BACK.into(),
             PlayerEventKind::Evicted { .. } => MOVED.into(),
             PlayerEventKind::MovedIn => "Du hast wieder eine Wohnung".into(),
+            PlayerEventKind::HouseBought { building } => house::bought(registry, building),
+            PlayerEventKind::FlatAdvertised { unit, on } => {
+                letting::advertised(registry, unit, *on)
+            }
+            PlayerEventKind::ApplicantAnswered { moves_in_at, .. } => {
+                letting::answered(*moves_in_at)
+            }
+            PlayerEventKind::LettingRejected(error) => refused(&letting::rejected(error)),
             PlayerEventKind::BelongingsFetched { left: 0 } => "Du hast alle deine Sachen".into(),
             PlayerEventKind::BelongingsFetched { left } => {
                 format!("Mehr kannst du nicht tragen\nIm Karton liegen noch {left} Stück")
@@ -398,9 +514,13 @@ pub fn note(
             PlayerEventKind::ShiftEnded { worked: 0, .. } => {
                 "Du hast deine Schicht verpasst".into()
             }
-            PlayerEventKind::ShiftEnded { worked, pay } => {
+            PlayerEventKind::ShiftEnded { worked, pay, bonus } => {
+                let extra = match *bonus {
+                    Money::ZERO => String::new(),
+                    bonus => format!("Davon {bonus} Bonus fürs Kassieren\n"),
+                };
                 format!(
-                    "Feierabend: {}, {pay}\nGeld gibt es montags",
+                    "Feierabend: {}, {pay}\n{extra}Geld gibt es montags",
                     length(*worked)
                 )
             }
@@ -429,6 +549,14 @@ pub fn note(
         ));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Er war im Dienst an der Kasse und ist es nicht mehr.
+pub fn left_till(reason: AbortReason, asked: bool) -> String {
+    with_reason(
+        "Du hast die Kasse verlassen".to_owned(),
+        aborted(reason, asked),
+    )
 }
 
 fn with_reason(line: String, why: &str) -> String {
@@ -510,9 +638,9 @@ fn wrap(parts: impl IntoIterator<Item = String>, between: &str, width: usize) ->
     lines.join("\n")
 }
 
-/// Kasse und was er trägt.
+/// Kontostand und was er trägt.
 pub fn purse(funds: Money, carried: &[Carried], registry: &Registry) -> String {
-    let mut lines = vec![format!("Kasse {funds}")];
+    let mut lines = vec![format!("Konto {funds}")];
     for (unpaid, label) in [(true, "Unbezahlt"), (false, "Dabei")] {
         // Gleiche Ware liegt oft in mehreren Posten.
         let mut sums: Vec<(&str, u32)> = Vec::new();

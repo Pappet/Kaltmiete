@@ -1,0 +1,313 @@
+# Klassischer Berliner Stadtbus 80er/90er Jahre (props/street/city_bus.glb)
+# Kaltmiete Basic Asset – Boxiger Eindecker-Linienbus (ca. 2.50 × 10.5 × 3.05 m),
+# ohne reale Marken, Logos oder Kennzeichen-Text. Alle Räder (Zwillingsbereifung hinten)
+# stehen satt auf z = 0.
+# Ausrichtung: -Y ist Front (+Z in glTF), +Y ist Heck (-Z in glTF), +X ist Einstiegsseite.
+
+# --- Grundmaße ---
+body_hw = 1.24        # Karosserie-Halbbreite (2.48 m gesamt)
+wheel_r = 0.49        # Reifenradius (Durchmesser 0.98 m)
+wheel_ri = 0.28       # Felgenradius
+wheel_wf = 0.26       # Vorderreifen-Breite
+wheel_wr = 0.23       # Zwillingsreifen-Breite (hinten)
+wheel_xf = 1.06       # Spurmitte vorn (Außenkante 1.19 m)
+wheel_xr_out = 1.07   # Spurmitte hinten außen (Außenkante 1.185 m)
+wheel_xr_in  = 0.80   # Spurmitte hinten innen (4 cm Luft zwischen Zwillingsreifen)
+axle_f = -2.65        # Vorderachse (y)
+axle_r =  2.05        # Hinterachse (y), Radstand 4.70 m
+
+# --- Hauptkarosserie-Seitenprofil (in (z, y) für extrude2d -> rot(0, -90, 0)) ---
+# Mit integrierten trapezförmigen Radkästen (keine Booleans nötig, wasserdicht & low-poly)
+_body_prof = [
+    # Unterboden vorn -> vorderer Radkasten
+    (0.38, -5.12),
+    (0.38, axle_f - 0.62),
+    (0.76, axle_f - 0.56),
+    (0.96, axle_f - 0.40),
+    (0.96, axle_f + 0.40),
+    (0.76, axle_f + 0.56),
+    (0.38, axle_f + 0.62),
+    # Schweller bis hinterer Radkasten
+    (0.38, axle_r - 0.62),
+    (0.76, axle_r - 0.56),
+    (0.96, axle_r - 0.40),
+    (0.96, axle_r + 0.40),
+    (0.76, axle_r + 0.56),
+    (0.38, axle_r + 0.62),
+    # Hecküberhang und gerade Rückwand
+    (0.38,  5.12),
+    (0.45,  5.20),
+    (2.88,  5.20),
+    (2.96,  5.08),
+    # Dachlinie (leicht abgeschrägte Kanten vorn/hinten)
+    (2.96, -5.06),
+    (2.88, -5.20),
+    # Steile Frontmaske (typisch 80er/90er Stadtbus)
+    (0.45, -5.20),
+]
+
+_body_core = extrude2d(_body_prof, -body_hw, body_hw)
+  | rot(0, -90, 0)
+
+# Dezente Regenrinnen links/rechts entlang der Dachkante
+_drip_l = box(0.032, 10.10, 0.028, at=(-body_hw - 0.008, 0.01, 2.86))
+_drip_r = box(0.032, 10.10, 0.028, at=( body_hw + 0.008, 0.01, 2.86))
+
+# Flache Dachluken / Lüftungsaufsätze (gesamt bis z = 3.05 m)
+_roof_hatches = [
+    box(0.84, 0.78, 0.09, at=(0.0, -3.10, 3.005)),
+    box(0.84, 0.78, 0.09, at=(0.0,  0.10, 3.005)),
+    box(0.84, 0.78, 0.09, at=(0.0,  3.20, 3.005)),
+]
+
+# Verblasstes Sandgelb / Senfgelb (Berliner 80er/90er-Anstrich, ohne Logos)
+bus_body = union([_body_core, _drip_l, _drip_r] + _roof_hatches)
+  | mat("bus_body_yellow", color=(0.76, 0.65, 0.34), metallic=0.04, roughness=0.66)
+
+# --- Dunkelanthrazitfarbene untere Schürze (umlaufend zwischen den Radkästen) ---
+_sk_w = 0.024
+_sk_h = 0.36
+_sk_z = 0.56
+_skirt_parts = [
+    # Front- & Heckschürze
+    box(body_hw * 2.0 + 0.016, 0.032, _sk_h, at=(0.0, -5.202, _sk_z)),
+    box(body_hw * 2.0 + 0.016, 0.032, _sk_h, at=(0.0,  5.202, _sk_z)),
+    # Seitenschürzen links (-X)
+    box(_sk_w, 1.85, _sk_h, at=(-body_hw - 0.004, -4.20, _sk_z)),
+    box(_sk_w, 3.46, _sk_h, at=(-body_hw - 0.004, -0.30, _sk_z)),
+    box(_sk_w, 2.46, _sk_h, at=(-body_hw - 0.004,  3.90, _sk_z)),
+    # Seitenschürzen rechts (+X, zwischen den Türausschnitten)
+    box(_sk_w, 0.35, _sk_h, at=( body_hw + 0.004, -5.01, _sk_z)),
+    box(_sk_w, 0.34, _sk_h, at=( body_hw + 0.004, -3.44, _sk_z)),
+    box(_sk_w, 1.72, _sk_h, at=( body_hw + 0.004, -1.16, _sk_z)),
+    box(_sk_w, 0.52, _sk_h, at=( body_hw + 0.004,  1.17, _sk_z)),
+    box(_sk_w, 2.46, _sk_h, at=( body_hw + 0.004,  3.90, _sk_z)),
+]
+
+bus_skirt = union(_skirt_parts)
+  | mat("bus_skirt_dark", color=(0.16, 0.17, 0.19), metallic=0.08, roughness=0.74)
+
+# --- Unterboden, Achsen & Auspuff ---
+_under_mid = box(1.86, 9.60, 0.44, at=(0.0, 0.0, 0.60))
+_axle_bar_f = cyl(0.060, 2.02, segs=6, axis=x, at=(0.0, axle_f, wheel_r))
+_axle_bar_r = cyl(0.060, 2.02, segs=6, axis=x, at=(0.0, axle_r, wheel_r))
+_exhaust = cyl(0.042, 0.48, segs=6, axis=y, at=(-0.68, 5.02, 0.34))
+
+chassis_underbody = union([_under_mid, _axle_bar_f, _axle_bar_r, _exhaust])
+  | mat("bus_chassis_dark", color=(0.10, 0.10, 0.11), roughness=0.90)
+
+# --- Schwarze Kunststoff-/Gummiteile: Stoßstangen, Scheuerleisten, Grill, Spiegel, Rahmen ---
+# Frontstoßstange (massiv, leicht umlaufend)
+_bump_f_main = box(2.54, 0.16, 0.24, at=(0.0, -5.24, 0.49))
+_bump_f_wl = box(0.06, 0.34, 0.23, at=(-1.25, -5.06, 0.49))
+_bump_f_wr = box(0.06, 0.34, 0.23, at=( 1.25, -5.06, 0.49))
+
+# Heckstoßstange (massiv, leicht umlaufend)
+_bump_r_main = box(2.54, 0.16, 0.24, at=(0.0, 5.24, 0.49))
+_bump_r_wl = box(0.06, 0.34, 0.23, at=(-1.25, 5.06, 0.49))
+_bump_r_wr = box(0.06, 0.34, 0.23, at=( 1.25, 5.06, 0.49))
+
+# Umlaufende seitliche Scheuerleiste (zwischen den Radkästen + Überhänge)
+_rub_z = 0.78
+_rub_h = 0.085
+_rub_parts = [
+    # links (-X)
+    box(0.036, 1.88, _rub_h, at=(-body_hw - 0.012, -4.22, _rub_z)),
+    box(0.036, 3.48, _rub_h, at=(-body_hw - 0.012, -0.30, _rub_z)),
+    box(0.036, 2.48, _rub_h, at=(-body_hw - 0.012,  3.91, _rub_z)),
+    # rechts (+X, unterbrochen an den Doppeltüren)
+    box(0.036, 0.34, _rub_h, at=( body_hw + 0.012, -5.02, _rub_z)),
+    box(0.036, 0.34, _rub_h, at=( body_hw + 0.012, -3.44, _rub_z)),
+    box(0.036, 1.72, _rub_h, at=( body_hw + 0.012, -1.16, _rub_z)),
+    box(0.036, 0.52, _rub_h, at=( body_hw + 0.012,  1.17, _rub_z)),
+    box(0.036, 2.48, _rub_h, at=( body_hw + 0.012,  3.91, _rub_z)),
+]
+
+# Schlichter Kühlergrill vorn (waagerechte Rippen, kein Emblem!)
+_grille_bg = box(1.16, 0.016, 0.26, at=(0.0, -5.206, 0.89))
+_grille_slats = [
+    box(1.12, 0.016, 0.022, at=(0.0, -5.224, 0.80 + i * 0.060))
+    for i in range(4)
+]
+
+# Motorraum-Lüftungsgitter am Heck (+Y)
+_rear_vent_bg = box(1.38, 0.016, 0.32, at=(0.0, 5.206, 1.06))
+_rear_vent_slats = [
+    box(1.32, 0.016, 0.022, at=(0.0, 5.224, 0.95 + i * 0.072))
+    for i in range(4)
+]
+
+# Zielbandkasten vorn über der Frontscheibe (+ kleines Liniennummern-Feld rechts)
+_rollsign_box = box(1.88, 0.09, 0.30, at=(0.0, -5.225, 2.69))
+_side_route_box = box(0.04, 0.42, 0.22, at=(body_hw + 0.014, -3.12, 2.66))
+
+# Frontscheibenrahmen, Mittelsteg & Scheibenwischer (ohne CSG-Überlappung)
+_ws_frame = box(2.34, 0.020, 1.24, at=(0.0, -5.204, 1.88))
+_ws_center = box(0.042, 0.018, 1.18, at=(0.0, -5.236, 1.88))
+_wiper_l = box(0.72, 0.018, 0.022, at=(0, 0, 0))
+  | rot(0, -10, 0)
+  | move(-0.56, -5.242, 1.43)
+_wiper_r = box(0.72, 0.018, 0.022, at=(0, 0, 0))
+  | rot(0, -10, 0)
+  | move(0.56, -5.242, 1.43)
+
+# Große Bus-Außenspiegel links & rechts (Bügel + Gehäuse)
+_mirror_arm_l = box(0.24, 0.026, 0.026, at=(-body_hw - 0.11, -5.18, 2.28))
+_mirror_h_l   = box(0.07, 0.14,  0.34,  at=(-body_hw - 0.22, -5.26, 2.16))
+_mirror_arm_r = box(0.28, 0.026, 0.026, at=( body_hw + 0.13, -5.24, 2.34))
+_mirror_h_r   = box(0.07, 0.14,  0.34,  at=( body_hw + 0.26, -5.36, 2.22))
+
+# Seitenfenster-Gummiband (dunkler Rahmenstreifen inkl. Fensterstege)
+_win_band_l = box(0.020, 9.76, 1.14, at=(-body_hw - 0.002, 0.00, 1.98))
+_win_band_r_a = box(0.020, 1.32, 1.14, at=(body_hw + 0.002, -2.90, 1.98))
+_win_band_r_b = box(0.020, 1.92, 1.14, at=(body_hw + 0.002, -1.26, 1.98))
+_win_band_r_c = box(0.020, 3.84, 1.14, at=(body_hw + 0.002,  2.96, 1.98))
+
+# Heckscheiben-Rahmen
+_rear_win_frame = box(2.14, 0.020, 0.98, at=(0.0, 5.204, 2.08))
+
+# Doppelfalttüren rechts (+X): vertieft wirkende dunkle Rahmen & Faltnähte (sauber getrennt ohne CSG-Split)
+# Vordertür: y = -4.22 (Breite 1.24 m), Mitteltür: y = 0.30 (Breite 1.24 m)
+_door_dys = [-4.22, 0.30]
+# Dunkles Tür-Unterfeld (Rahmenhintergrund für hohe Türscheiben)
+_door_bg      = [box(0.016, 1.22, 2.08, at=(body_hw + 0.003, dy, 1.48)) for dy in _door_dys]
+# Äußerer Türrahmen (links, rechts, oben, unten) leicht vorstehend
+_door_frame_l = [box(0.016, 0.05, 1.98, at=(body_hw + 0.022, dy - 0.59, 1.48)) for dy in _door_dys]
+_door_frame_r = [box(0.016, 0.05, 1.98, at=(body_hw + 0.022, dy + 0.59, 1.48)) for dy in _door_dys]
+_door_frame_t = [box(0.016, 1.24, 0.05, at=(body_hw + 0.022, dy,        2.50)) for dy in _door_dys]
+_door_frame_b = [box(0.016, 1.24, 0.05, at=(body_hw + 0.022, dy,        0.46)) for dy in _door_dys]
+# Mittelfuge + Faltfugen (4 schmale Flügel)
+_door_seam_m  = [box(0.014, 0.032, 1.98, at=(body_hw + 0.021, dy,        1.48)) for dy in _door_dys]
+_door_seam_l  = [box(0.014, 0.022, 1.98, at=(body_hw + 0.021, dy - 0.30, 1.48)) for dy in _door_dys]
+_door_seam_r  = [box(0.014, 0.022, 1.98, at=(body_hw + 0.021, dy + 0.30, 1.48)) for dy in _door_dys]
+_door_parts   = _door_bg + _door_frame_l + _door_frame_r + _door_frame_t + _door_frame_b + _door_seam_m + _door_seam_l + _door_seam_r
+
+# Kennzeichen-Halter (schwarze Unterlage vorn & hinten)
+_plate_holder_f = box(0.56, 0.026, 0.14, at=( 0.0,  -5.324, 0.49))
+_plate_holder_r = box(0.56, 0.026, 0.14, at=(-0.44,  5.214, 0.72))
+
+trim_black = union([
+    _bump_f_main, _bump_f_wl, _bump_f_wr,
+    _bump_r_main, _bump_r_wl, _bump_r_wr,
+    _grille_bg, _rear_vent_bg,
+    _rollsign_box, _side_route_box,
+    _ws_frame, _ws_center, _wiper_l, _wiper_r,
+    _mirror_arm_l, _mirror_h_l, _mirror_arm_r, _mirror_h_r,
+    _win_band_l, _win_band_r_a, _win_band_r_b, _win_band_r_c,
+    _rear_win_frame,
+    _plate_holder_f, _plate_holder_r,
+] + _rub_parts + _grille_slats + _rear_vent_slats + _door_parts)
+  | mat("bus_trim_black", color=(0.11, 0.12, 0.13), metallic=0.05, roughness=0.80)
+
+# --- Zielband-Streifen (mattes Creme, kein Text/Logo) ---
+rollsign_strip = union([
+    box(1.70, 0.022, 0.18, at=(0.0, -5.268, 2.69)),
+    box(0.022, 0.30, 0.13, at=(body_hw + 0.028, -3.12, 2.66)),
+]) | mat("bus_rollsign_cream", color=(0.76, 0.72, 0.56), roughness=0.55)
+
+# --- Scheiben: ZWINGEND dunkel und opak (kein Alpha!) ---
+_win_fb = [
+    # Breite Frontscheibe
+    box(2.24, 0.024, 1.14, at=(0.0, -5.214, 1.88)),
+    # Heckscheibe
+    box(2.04, 0.024, 0.88, at=(0.0,  5.214, 2.08)),
+]
+
+# Seitenfenster links (-X): 6 hohe Panoramascheiben mit senkrechten Säulen
+_win_left = [
+    box(0.024, 1.48, 1.00, at=(-body_hw - 0.012, wy, 1.98))
+    for wy in [-4.08, -2.44, -0.80, 0.84, 2.48, 4.10]
+]
+
+# Seitenfenster rechts (+X): zwischen Vorder-/Mitteltür und hinter Mitteltür
+_win_right = [
+    box(0.024, 1.38, 1.00, at=(body_hw + 0.012, -2.76, 1.98)),
+    box(0.024, 1.42, 1.00, at=(body_hw + 0.012, -1.16, 1.98)),
+    box(0.024, 1.40, 1.00, at=(body_hw + 0.012,  1.84, 1.98)),
+    box(0.024, 1.24, 1.00, at=(body_hw + 0.012,  3.30, 1.98)),
+    box(0.024, 0.78, 1.00, at=(body_hw + 0.012,  4.44, 1.98)),
+]
+
+# Schmale dunkle Scheiben in den beiden Doppelfalttüren (+X)
+_door_win_ox = [-0.45, -0.15, 0.15, 0.45]
+_door_win_f_top = [box(0.024, 0.22, 1.02, at=(body_hw + 0.012, -4.22 + ox, 1.86)) for ox in _door_win_ox]
+_door_win_f_bot = [box(0.024, 0.22, 0.56, at=(body_hw + 0.012, -4.22 + ox, 0.90)) for ox in _door_win_ox]
+_door_win_m_top = [box(0.024, 0.22, 1.02, at=(body_hw + 0.012,  0.30 + ox, 1.86)) for ox in _door_win_ox]
+_door_win_m_bot = [box(0.024, 0.22, 0.56, at=(body_hw + 0.012,  0.30 + ox, 0.90)) for ox in _door_win_ox]
+
+windows_dark = union(_win_fb + _win_left + _win_right + _door_win_f_top + _door_win_f_bot + _door_win_m_top + _door_win_m_bot)
+  | mat("bus_window_dark", color=(0.10, 0.12, 0.15), metallic=0.25, roughness=0.14)
+
+# --- Schmale waagerechte Kippfenster-Leisten (typisch 80er/90er Linienbus) ---
+_transom_parts = [
+    box(0.016, 9.72, 0.032, at=(-body_hw - 0.020, 0.00, 2.26)),
+    box(0.016, 3.06, 0.032, at=( body_hw + 0.020, -1.96, 2.26)),
+    box(0.016, 3.74, 0.032, at=( body_hw + 0.020,  2.96, 2.26)),
+]
+window_transoms = union(_transom_parts)
+  | mat("bus_transom_black", color=(0.12, 0.13, 0.14), metallic=0.15, roughness=0.55)
+
+# --- Räder: 2 vorn, 4 hinten (Zwillingsbereifung), exakt auf z = 0 ---
+_tire_fl     = pipe(wheel_r, wheel_ri, wheel_wf, segs=12) | rot(0, 90, 0) | move(-wheel_xf,     axle_f, wheel_r)
+_tire_fr     = pipe(wheel_r, wheel_ri, wheel_wf, segs=12) | rot(0, 90, 0) | move( wheel_xf,     axle_f, wheel_r)
+_tire_rl_out = pipe(wheel_r, wheel_ri, wheel_wr, segs=12) | rot(0, 90, 0) | move(-wheel_xr_out, axle_r, wheel_r)
+_tire_rl_in  = pipe(wheel_r, wheel_ri, wheel_wr, segs=12) | rot(0, 90, 0) | move(-wheel_xr_in,  axle_r, wheel_r)
+_tire_rr_out = pipe(wheel_r, wheel_ri, wheel_wr, segs=12) | rot(0, 90, 0) | move( wheel_xr_out, axle_r, wheel_r)
+_tire_rr_in  = pipe(wheel_r, wheel_ri, wheel_wr, segs=12) | rot(0, 90, 0) | move( wheel_xr_in,  axle_r, wheel_r)
+
+tires = union([_tire_fl, _tire_fr, _tire_rl_out, _tire_rl_in, _tire_rr_out, _tire_rr_in])
+  | align_z0(0)
+  | smooth(35)
+  | mat("bus_tire_rubber", color=(0.10, 0.10, 0.11), roughness=0.88)
+
+# Schlichte Stahlfelgen und Radnaben
+_rims = [
+    cyl(wheel_ri + 0.01, wheel_wf - 0.03, segs=10, axis=x, at=(-wheel_xf,     axle_f, wheel_r)),
+    cyl(wheel_ri + 0.01, wheel_wf - 0.03, segs=10, axis=x, at=( wheel_xf,     axle_f, wheel_r)),
+    cyl(wheel_ri + 0.01, wheel_wr - 0.04, segs=10, axis=x, at=(-wheel_xr_out, axle_r, wheel_r)),
+    cyl(wheel_ri + 0.01, wheel_wr - 0.04, segs=10, axis=x, at=( wheel_xr_out, axle_r, wheel_r)),
+    cyl(0.11, wheel_wf + 0.03, segs=6, axis=x, at=(-wheel_xf,     axle_f, wheel_r)),
+    cyl(0.11, wheel_wf + 0.03, segs=6, axis=x, at=( wheel_xf,     axle_f, wheel_r)),
+    cyl(0.12, wheel_wr + 0.02, segs=6, axis=x, at=(-wheel_xr_out, axle_r, wheel_r)),
+    cyl(0.12, wheel_wr + 0.02, segs=6, axis=x, at=( wheel_xr_out, axle_r, wheel_r)),
+]
+
+rims = union(_rims)
+  | smooth(30)
+  | mat("bus_rim_steel", color=(0.48, 0.50, 0.52), metallic=0.68, roughness=0.46)
+
+# --- Scheinwerfer, Blinker & Rücklichter ---
+headlights = union([
+    box(0.32, 0.030, 0.18, at=(-0.82, -5.208, 0.88)),
+    box(0.32, 0.030, 0.18, at=( 0.82, -5.208, 0.88)),
+]) | mat("bus_headlight_lens", color=(0.90, 0.90, 0.84), metallic=0.10, roughness=0.16)
+
+turn_signals = union([
+    # Frontblinker
+    box(0.14, 0.030, 0.18, at=(-1.06, -5.208, 0.88)),
+    box(0.14, 0.030, 0.18, at=( 1.06, -5.208, 0.88)),
+    # Heckblinker
+    box(0.16, 0.030, 0.14, at=(-1.04,  5.208, 1.06)),
+    box(0.16, 0.030, 0.14, at=( 1.04,  5.208, 1.06)),
+    # Seitliche Markierungsleuchten
+    box(0.020, 0.10, 0.055, at=(-body_hw - 0.016, -4.40, 0.62)),
+    box(0.020, 0.10, 0.055, at=(-body_hw - 0.016,  0.00, 0.62)),
+    box(0.020, 0.10, 0.055, at=(-body_hw - 0.016,  4.40, 0.62)),
+    box(0.020, 0.10, 0.055, at=( body_hw + 0.016, -1.20, 0.62)),
+    box(0.020, 0.10, 0.055, at=( body_hw + 0.016,  4.40, 0.62)),
+]) | mat("bus_turn_signal_amber", color=(0.82, 0.44, 0.08), metallic=0.05, roughness=0.30)
+
+taillights = union([
+    # Untere Rückleuchten
+    box(0.16, 0.030, 0.24, at=(-1.04, 5.208, 0.85)),
+    box(0.16, 0.030, 0.24, at=( 1.04, 5.208, 0.85)),
+    # Obere Begrenzungs-/Bremsleuchten am Heck
+    box(0.14, 0.026, 0.08, at=(-1.04, 5.208, 2.74)),
+    box(0.14, 0.026, 0.08, at=( 1.04, 5.208, 2.74)),
+]) | mat("bus_taillight_red", color=(0.70, 0.10, 0.08), metallic=0.05, roughness=0.28)
+
+# --- Blanko-Kennzeichen (leer, ohne Text) ---
+license_plates = union([
+    box(0.50, 0.018, 0.11, at=( 0.0,  -5.334, 0.49)),
+    box(0.50, 0.018, 0.11, at=(-0.44,  5.224, 0.72)),
+]) | mat("bus_license_plate_blank", color=(0.86, 0.86, 0.83), metallic=0.08, roughness=0.52)

@@ -1012,3 +1012,121 @@ fn raeume_der_tests() {
         assert_eq!(here, place(&h.sim, room));
     }
 }
+
+/// Der einzige Handwerker ist weg, der auswärtige Betrieb hat den Auftrag (Issue #221) und
+/// wäre am Donnerstag um 11:30 fertig. Uhr: Donnerstag, 10:00.
+fn with_outside_order() -> Helper {
+    let mut h = helper_with(at(DAY, 3, 0), &START, |sim| {
+        let staff = sim.world().resource::<crate::craft::CraftCatalog>();
+        let craftsman = staff.staff_of("mini")[0];
+        assert!(sim.despawn_agent(craftsman));
+    });
+    break_and_report(&mut h.sim, FAUCET);
+    h.until(at(DAY + 2, 10, 0));
+    let jobs = h.sim.world().resource::<CraftJobs>();
+    let job = jobs.for_object(object_id("mini", FAUCET)).unwrap();
+    assert_eq!(job.status, JobStatus::Queued);
+    assert_eq!(job.quoted_start, at(DAY + 2, 11, 0));
+    assert!(h.board().repair.is_some(), "hängt nicht aus");
+    h
+}
+
+/// Wie oft der Mangel behoben wurde, und wie viele Aufträge der Betrieb abgerechnet hat.
+fn fixed_and_done(h: &Helper) -> (u64, u64) {
+    let world = h.sim.world();
+    let fixes = &world.resource::<Defects>().counters.fixes;
+    let done = world.resource::<CraftJobs>().counters.done;
+    (fixes.get("kitchen_sink").copied().unwrap_or(0), done)
+}
+
+/// Nimmt der Spieler die Reparatur an, zieht der Eigentümer den Auftrag beim auswärtigen
+/// Betrieb zurück. Der kommt nicht, bezahlt wird nur der Spieler.
+#[test]
+fn auswaertiger_betrieb_laesst_dem_spieler_den_vortritt() {
+    let mut h = with_outside_order();
+    let owner = h.defect().unwrap().owner.clone().unwrap();
+    let (before, owners) = (h.balance(), h.of(&owner));
+    h.take_repair();
+    assert!(!h.is_ordered());
+    h.until(at(DAY + 2, 12, 0));
+    assert!(h.defect().is_some() && !h.is_ordered());
+    h.act("b_flat_5_living", FAUCET, "gig.repair_faucet");
+    h.until(at(DAY + 2, 23, 0));
+    assert_eq!(fixed_and_done(&h), (1, 0));
+    assert_eq!(h.balance(), before + WAGE);
+    assert_eq!(h.of(&owner), owners - WAGE);
+    assert_eq!((h.board().repair, h.board().taken), (None, None));
+    h.assert_conserved();
+}
+
+/// Wird der auswärtige Betrieb fertig, während der Spieler noch annimmt, bekommt nur der
+/// Betrieb Geld, und der Spieler erfährt, dass der Job weg ist.
+#[test]
+fn auswaertiger_betrieb_ist_schneller_als_die_annahme() {
+    let mut h = with_outside_order();
+    let owner = h.defect().unwrap().owner.clone().unwrap();
+    let (before, owners) = (h.balance(), h.of(&owner));
+    let price = {
+        let jobs = h.sim.world().resource::<CraftJobs>();
+        jobs.for_object(object_id("mini", FAUCET)).unwrap().price
+    };
+    h.until(SimTime(at(DAY + 2, 11, 30).ticks() - MINUTE / 2));
+    h.begin("community_hall", BOARD, "gig.take_repair");
+    while h.busy() {
+        h.sim.step();
+    }
+    assert!(h.sim.now() > at(DAY + 2, 11, 30));
+    let kinds = h.kinds();
+    assert!(kinds.contains(&PlayerEventKind::GigGone), "{kinds:?}");
+    assert_eq!((h.board().repair, h.board().taken), (None, None));
+    assert_eq!(h.letters(), []);
+    assert_eq!(fixed_and_done(&h), (1, 1));
+    assert_eq!(h.balance(), before);
+    assert_eq!(h.of(&owner), owners - price.total());
+    h.assert_conserved();
+}
+
+/// Angenommener Job und Auftrag beim Betrieb zugleich: Das verhindert die Annahme, der Test
+/// stellt es künstlich her. Auch dann tritt der Betrieb zurück, ob der Spieler noch unterwegs
+/// ist oder schon repariert. Einer repariert, einer wird bezahlt.
+#[test]
+fn nie_beide_am_selben_mangel() {
+    for repairing in [false, true] {
+        let mut h = with_outside_order();
+        let faucet = object_id("mini", FAUCET);
+        let owner = h.defect().unwrap().owner.clone().unwrap();
+        let (before, owners) = (h.balance(), h.of(&owner));
+        let jobs = h.sim.world().resource::<CraftJobs>();
+        let job = jobs.for_object(faucet).unwrap().clone();
+        h.take_repair();
+        {
+            let world = h.sim.world_mut();
+            let mut defects = world.resource_mut::<Defects>();
+            defects.open.get_mut(&job.defect.unwrap()).unwrap().job = Some(job.id);
+            let mut jobs = world.resource_mut::<CraftJobs>();
+            jobs.by_object.insert(faucet, job.id);
+            jobs.active.insert(job.id, job);
+        }
+        if repairing {
+            h.until(at(DAY + 2, 11, 15));
+            h.begin("b_flat_5_living", FAUCET, "gig.repair_faucet");
+        }
+        h.until(at(DAY + 2, 11, 31));
+        assert_eq!(h.busy(), repairing);
+        assert!(!h.is_ordered(), "repariert er schon: {repairing}");
+        if !repairing {
+            h.begin("b_flat_5_living", FAUCET, "gig.repair_faucet");
+        }
+        while h.busy() {
+            h.sim.step();
+        }
+        let kinds = h.kinds();
+        let paid = |k: &&PlayerEventKind| matches!(k, PlayerEventKind::GigPaid { .. });
+        assert_eq!(kinds.iter().filter(paid).count(), 1, "{kinds:?}");
+        assert_eq!(fixed_and_done(&h), (1, 0));
+        assert_eq!(h.balance(), before + WAGE);
+        assert_eq!(h.of(&owner), owners - WAGE);
+        assert_eq!((h.board().repair, h.board().taken), (None, None));
+        h.assert_conserved();
+    }
+}

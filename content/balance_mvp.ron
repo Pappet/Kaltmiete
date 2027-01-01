@@ -1,0 +1,12 @@
+// Balance-Profil „MVP“ (M5, Notiz 0099): das erste Haus nach rund sieben Spieltagen statt in der
+// sechsten Woche. Hier steht nur, was anders ist als in `balance.ron`; alles andere gilt
+// weiter. Felder: `BalanceProfile` in `city_content`.
+//   cargo run --release -p city_view -- --balance mvp
+(
+    estate: (
+        // Ohne Anzahlung sind beim Kauf nur die 8 % Nebenkosten fällig: 320 € statt 1.320 €. Der
+        // Testspieler hat vor dem ersten Zahltag rund 320 € und danach rund 425 €. Der Rest
+        // des Preises läuft in Raten wie sonst, nur 40 statt 30 Wochen.
+        down_payment: Some(0),
+    ),
+)

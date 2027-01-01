@@ -1,6 +1,6 @@
 //! Texte der Anzeige (Werte, Bewohner im Blick) als reine Funktionen (Issue #124).
 
-use crate::{SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
+use crate::{MOVING_OUT, SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime};
 use city_sim::scheduler::AgentIndex;
@@ -68,12 +68,14 @@ fn place_text(layout: &SceneLayout, id: PlaceId) -> String {
     }
 }
 
-/// Voller Name eines Bewohners, sonst seine Nummer.
+/// Voller Name eines Bewohners oder Ausgezogenen, sonst seine Nummer.
 fn full_name(sim: &SimWorld, id: AgentId) -> String {
     let world = sim.world();
     let entity = world.resource::<AgentIndex>().0.get(&id);
+    let left = || sim.departures().get(id)?.identity.as_ref();
     entity
         .and_then(|&e| world.get::<Identity>(e))
+        .or_else(left)
         .map_or_else(|| id.to_string(), Identity::full_name)
 }
 
@@ -111,22 +113,60 @@ pub fn agent_lines(
     layout: &SceneLayout,
     id: AgentId,
 ) -> Option<Vec<String>> {
+    agent_field(sim, registry, layout, id, true)
+}
+
+/// Dasselbe Feld, ohne `details` ohne LOD-Stufe und IDs: So steht es im Spiel.
+pub fn agent_field(
+    sim: &SimWorld,
+    registry: &Registry,
+    layout: &SceneLayout,
+    id: AgentId,
+    details: bool,
+) -> Option<Vec<String>> {
+    let lod_text = |lod: u8| match details {
+        true => format!(" · LOD {lod}"),
+        false => String::new(),
+    };
     let world = sim.world();
+    let role_name = |role: Option<&str>| {
+        role.map_or("ohne Rolle".to_owned(), |id| {
+            registry
+                .roles
+                .get(id)
+                .map_or(id.to_owned(), |r| r.name.clone())
+        })
+    };
+    if let Some(departure) = sim.departures().get(id) {
+        let role = role_name(departure.role_id.as_deref());
+        let lod = if sim.body(id).is_some() { 0 } else { 2 };
+        let until = time_text(sim.now(), departure.until);
+        let way = match departure.leg {
+            Some(leg) => format!(
+                "nächster Ort {} · Ziel {}",
+                place_text(layout, leg.next),
+                place_text(layout, leg.exit)
+            ),
+            None => "der Weg ist versperrt".to_owned(),
+        };
+        return Some(vec![
+            format!("{} · {role}{}", full_name(sim, id), lod_text(lod)),
+            format!("{MOVING_OUT} · spätestens fort um {until}"),
+            way,
+        ]);
+    }
     let &entity = world.resource::<AgentIndex>().0.get(&id)?;
     // Der Spieler hat keinen Namen.
     let name = match sim.player() {
         Some(player) if player == id => "Du".to_owned(),
         _ => full_name(sim, id),
     };
-    let role = world.get::<Role>(entity).map(|r| r.role_id.as_str());
-    let role = role.map_or("ohne Rolle", |id| {
-        registry.roles.get(id).map_or(id, |r| &r.name)
-    });
+    let role = role_name(world.get::<Role>(entity).map(|r| r.role_id.as_str()));
     let lod = match sim.lod_level(id)? {
         LodLevel::Full => 0,
         LodLevel::Abstract => 2,
     };
-    let mut lines = vec![format!("{name} · {role} · LOD {lod}")];
+    let mut lines = vec![format!("{name} · {role}{}", lod_text(lod))];
 
     let task = world.get::<CurrentTask>(entity);
     let doing = activity(
@@ -136,7 +176,10 @@ pub fn agent_lines(
         world.get::<ActiveInteraction>(entity),
     );
     let Some(task) = task else {
-        lines.push(doing);
+        // Zwischen zwei Tätigkeiten steht dort nur „—“.
+        if details {
+            lines.push(doing);
+        }
         return Some(lines);
     };
     // Bei Ein-Schritt-Tasks ist die Task-ID die einer Interaktion.
@@ -155,7 +198,11 @@ pub fn agent_lines(
         | TaskPhase::AwaitingPartners { .. }
         | TaskPhase::Queued { .. } => format!("{doing}, höchstens bis {end}"),
     };
-    lines.push(format!("{title} ({key}) · {until}"));
+    let key = match details {
+        true => format!(" ({key})"),
+        false => String::new(),
+    };
+    lines.push(format!("{title}{key} · {until}"));
     if let TaskPhase::Travelling { next, .. } = &task.phase {
         lines.push(format!(
             "nächster Ort {} · Ziel {}",

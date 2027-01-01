@@ -1,0 +1,141 @@
+# 0099 – Balance-Profil „MVP“: das erste Haus nach sieben Tagen
+
+- **Status:** vorgeschlagen, drei Punkte vorläufig (siehe Fragen an Peter)
+- **Datum:** 2027-01-01
+- **Phase:** 5 (M5, Aufgabe 5.6)
+- **Ergänzt:** 0093 (Hauskauf, mit Messwerten zu Frage 5), 0060 (Szenario-Start)
+- **Bezug:** 0048 (Balancing), 0051 (Speicherstand), 0064 (Gelegenheitsjobs), 0065 (Testspieler),
+  0071 (Nachspielen), 0076 (Lohnbonus)
+
+## Kontext
+
+Mit der normalen Balance hat der Testspieler die 1.320 € für Haus C erst an Tag 36 oder 37. Wer den Teil als
+Vermieter ausprobieren will, soll nach rund sieben Spieltagen so weit sein. Die normale Balance und alle
+Hashes bleiben, wie sie sind.
+
+## Entscheidung
+
+### Was ein Profil ist
+
+- `content/balance_<name>.ron` nennt nur, was anders ist als in `balance.ron`. Erlaubt sind das Startgeld
+  (`player.balance`) und die fünf Beträge des Hauskaufs (`estate`). Ein weiterer Wert braucht eine Zeile in
+  `BalanceProfile`.
+- Ein Szenario wählt das Profil mit `balance: Some("mvp")`. `ScenarioDef::apply` setzt die Werte, wie es auch
+  die anderen Überschreibungen setzt. Die Simulation weiß nichts davon.
+- `--balance mvp` tut dasselbe auf der Kommandozeile, in `city_headless` und in `city_view`. In `city_view`
+  bleibt es das Spiel mit Menü und Spielständen; ein Szenario hätte keine.
+- `--validate` prüft jedes Profil, auch wenn kein Szenario es nutzt. Ein unbekannter Name ist ein Fehler und
+  nennt die, die es gibt.
+
+### Spielstände
+
+- Der Stand trägt das Szenario und damit den Namen des Profils, das Protokoll auch. Beim Laden gilt
+  das Profil des Stands, egal mit welcher Option das Programm läuft.
+- Die Werte selbst stehen nicht im Stand. Ändert jemand `balance_mvp.ron`, ändert sich die Prüfsumme des
+  Contents, und der Stand lädt mit den neuen Werten, wie bei `balance.ron`. Rate und Steuer eines
+  gekauften Hauses stehen am Haus und bleiben.
+- Ältere Stände laden ohne Profil. Wird ein Profil umbenannt oder gelöscht, lädt kein Stand mehr, der es
+  nennt: Der Name ist Format.
+- Die neue Datei ändert die Prüfsumme auch für normale Spiele, wie jede Änderung am Content. Alte Protokolle
+  spielen danach nicht mehr nach.
+
+### Der eine geänderte Wert
+
+| Wert | normal | MVP | Grund |
+| --- | ---: | ---: | --- |
+| Anzahlung | 1.000 € | **0 €** | größter Teil von dem, was beim Kauf fällig ist |
+
+Daraus folgt: **sofort fällig** sind 320 € statt 1.320 €, finanziert werden 4.000 € statt 3.000 €, also 40 statt
+30 Raten zu 100 €. Kaufpreis, Nebenkosten, Rate, Grundsteuer, Miete, Lohn und Startgeld bleiben. Nach dem Kauf
+rechnet das Haus deshalb Woche für Woche wie in der normalen Balance, und was man dort als Vermieter erlebt,
+gilt für beide.
+
+## Messung
+
+Immer die Seeds 1 bis 8, vorher festgelegt. Szenario `balance_mvp_29_tage.ron`: ein neues Spiel im Autopilot,
+Kauf am Montag, Tag 8, um 14:01 nach der Schicht.
+
+**Womit er bis Ende Tag 8 Geld macht** (Seed 1, ohne Kauf): 250 € Startgeld, 212 € Lohn für vier Schichten,
+140 € aus sieben Gelegenheitsjobs, 0,58 € Pfand; davon gehen 53 € für Essen und Trinken und 124,25 € Miete ab. Vor dem
+Zahltag hat er 320 bis 329 €, danach 424 bis 436 €. 320 € liegen über dem Startgeld und unter dem Zahltag:
+Ohne Arbeit gibt es kein Angebot, mit Arbeit an Tag 8 sicher.
+
+| Seed | Angebot | Kauf | Kasse Tag 7 | nach dem Kauf | Tag 15 | Tag 29 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Tag 5 | Tag 8 | 320 € | 106 € | 499 € | 1.252 € |
+| 2 | Tag 5 | Tag 8 | 323 € | 91 € | 477 € | 1.255 € |
+| 3 | Tag 5 | Tag 8 | 324 € | 109 € | 500 € | 1.261 € |
+| 4 | Tag 5 | Tag 8 | 322 € | 107 € | 494 € | 1.273 € |
+| 5 | Tag 5 | Tag 8 | 320 € | 105 € | 492 € | 1.263 € |
+| 6 | Tag 5 | Tag 8 | 328 € | 96 € | 475 € | 1.255 € |
+| 7 | Tag 5 | Tag 8 | 329 € | 116 € | 497 € | 1.271 € |
+| 8 | Tag 5 | Tag 8 | 320 € | 106 € | 504 € | 1.288 € |
+
+- **Frühestens** kauft er am Freitag, Tag 5, kurz vor Büroschluss: Um 14:00 reicht es auf keinem Seed, um
+  16:00 auf allen. Dann hat er übers Wochenende nur 4 bis 34 €, am Montag nach Mieten, Rate und Steuer aber wieder
+  rund 300 €.
+- **Nur mit der Stelle,** ohne Gelegenheitsjobs und Pfand, hat er an Tag 8 erst 285 bis 296 €. Dann
+  kommt das Angebot an Tag 15. Zwei Jobs in der ersten Woche genügen für Tag 8.
+- **Bewohner:** keine Miete zu spät, keine Räumung, kein Auszug, kein Betrieb im Minus, niemand in Not (alle 14
+  Erwartungen auf allen Seeds). Kleinste Haushaltskasse (363 bis 385 €), kleinste Kasse eines Betriebs
+  (5.000 €) und kleinste Zufriedenheit sind dieselben wie im gleichen Lauf ohne Kauf. Die Geldmenge wächst je Woche um
+  12.331 bis 12.460 € statt 12.360 bis 12.475 €.
+- **Ohne Spieler** ändert das Profil keinen Hash.
+
+**Schlechte Wochen** (Test `haus_traegt_sich_in_schlechten_wochen`, 43 Tage): Er hat nie eine Stelle und nie
+Sozialleistung, die Mieter in C2 sind arbeitslos und im Rückstand, zwei Heizungen und ein Herd sind fast
+verschlissen. Je nach Seed zahlt er bis zu 170 € Reparatur. Auf allen Seeds bleibt keine Rate und keine Steuer
+offen; die Kasse fällt nach dem Kauf nie unter 40 € und steht an Tag 43 bei 592 bis 830 €. Ohne Nebenverdienst ginge
+es nicht, siehe unten.
+
+### Zu Notiz 0093, Frage 5: Zählen Mieteinnahmen gegen die Sozialleistung?
+
+Mit Stelle ist die Frage ohne Belang: Der Lohn (265 €) liegt über der Schwelle von 150 €. Gemessen ist deshalb
+ein Vermieter ohne Stelle, 57 Tage ab `hauskauf_29_tage.ron` (normale Balance, `no_openings`), einmal mit und einmal ohne Sozialleistung
+(`no_benefit`). Ohne steht hier für „Miete zählt“, denn zwei Mieter bringen nach Rate und Steuer 168 €.
+
+| je Woche, Tage 9 bis 50 | Überschuss (Seeds 1–8) | Kasse Tag 56 |
+| --- | ---: | ---: |
+| mit Stelle, ohne Sozialleistung | 368 bis 387 € | 2.728 bis 2.855 € |
+| ohne Stelle, Miete zählt nicht (heute) | 247 bis 255 € | 1.976 bis 2.015 € |
+| ohne Stelle, Miete zählt | 98 bis 105 € | 909 bis 977 € |
+
+Darin stecken 120 € aus Gelegenheitsjobs und rund 30 € Pfand. Ohne jede Arbeit blieben heute rund 100 € übrig, mit Anrechnung
+fehlten rund 50 €, solange die Raten laufen. Keiner der Läufe hatte je eine offene Rate.
+
+**Empfehlung: anrechnen,** und zwar das, was nach Nebenkosten, Grundsteuer und Rate von der Miete bleibt. Sonst
+zahlt das Amt einem Hausbesitzer 150 € je Woche, und mit dem Haus wird Arbeiten fast überflüssig. Der Abzug von Rate und Steuer hält
+das Auffangnetz: Fällt ein Mieter aus, bleiben 24 €, und er bekommt 126 € dazu. Die Regel ist **nicht gebaut**; sie
+ändert die Simulation und gehört in ein eigenes PR.
+
+## Alternativen
+
+- **Ganze `balance_mvp.ron` als Kopie:** Jede Änderung an `balance.ron` müsste zweimal geschehen.
+- **Werte direkt im Szenario:** Jedes Szenario trüge sie selbst, und das neue Spiel bräuchte eine zweite Vorlage.
+- **Startgeld 1.250 €:** auch nur ein Wert. Aber dann gibt es vor dem Kauf keine Geldsorgen, und nach
+  rund fünf Gelegenheitsjobs reicht es schon, ganz ohne Stelle (gerechnet, nicht gemessen).
+- **Mehr Lohn:** Für 1.320 € an Tag 8 müsste eine Schicht rund 280 € statt 53 € bringen. Das trägt die Bäckerei nicht.
+- **Kleinerer Kaufpreis** (1.200 €, 25 % Anzahlung, 30 € Rate): drei Werte, und das Haus brächte je Woche 70 €
+  mehr als in der normalen Balance. Was man dabei über das Vermieten lernt, gälte dort nicht.
+
+## Vorläufig, Fragen an Peter
+
+Gebaut ist die Empfehlung, außer bei Frage 2.
+
+1. **Nur die Anzahlung streichen?** Empfehlung: ja, 0 € statt 1.000 €, alles andere wie normal. Der Nachteil:
+   Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
+2. **Zählt die Miete gegen die Sozialleistung?** Empfehlung: ja, nach Abzug von Nebenkosten, Grundsteuer und Rate, als
+   eigene Aufgabe (siehe oben).
+3. **Muss er für Tag 8 nebenher jobben?** Empfehlung: ja. Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
+   es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge das Angebot schon an Tag 2 oder 3.
+
+## Folgen
+
+- Neue Eingabe `StandAt` in Szenarien: Sie stellt den Spieler in einen Raum, ohne Weg dorthin. Ohne sie ließe
+  sich ein Kauf mitten im Lauf nicht als Szenario schreiben. Sobald der Autopilot kauft (5.7), können die drei
+  Zeilen in `balance_mvp_29_tage.ron` weg.
+- **5.7** kann `balance: Some("mvp")` in seinem Szenario setzen.
+- Ändert sich, was der Testspieler in der ersten Woche verdient oder ausgibt, schlägt `balance_mvp` an: Zwischen
+  der Kasse an Tag 8 und den 320 € liegen rund 105 €.
+- **Nicht geprüft:** ein Durchgang von Hand in `city_view`. Der Testspieler geht nicht zum Büro, er wird
+  hineingestellt.

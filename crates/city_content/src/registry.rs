@@ -1,5 +1,6 @@
-use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
+use crate::balance::{BalanceDef, BalanceProfile, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
+use crate::decor::{DecorSet, check_decor};
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef, UnitKind};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
@@ -62,8 +63,13 @@ pub struct Registry {
     /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
     /// Standardwerte von [`BalanceDef`].
     pub balance: BalanceDef,
+    /// Abweichungen davon nach Namen (`balance_<name>.ron`, Notiz 0099). Sie gelten erst, wenn
+    /// ein Szenario eine wählt.
+    pub balance_profiles: BTreeMap<String, BalanceProfile>,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
+    /// Kulisse (`decor/`, optional; Notiz 0075): nur Ansicht, Kollider und Navigation.
+    pub decor: DecorSet,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
@@ -147,6 +153,24 @@ impl Registry {
         if let Some(balance) = read_collecting(root, "balance.ron", false, issues) {
             registry.balance = balance;
         }
+        match sorted_ron_files(root) {
+            Ok(paths) => {
+                for path in paths {
+                    let Some(name) = (path.file_stem().and_then(|s| s.to_str()))
+                        .and_then(|stem| stem.strip_prefix("balance_"))
+                    else {
+                        continue;
+                    };
+                    match read_ron(&path) {
+                        Ok(profile) => {
+                            registry.balance_profiles.insert(name.to_owned(), profile);
+                        }
+                        Err(error) => issues.push(Rule::Load, &display_path(root, &path), error),
+                    }
+                }
+            }
+            Err(error) => issues.push(Rule::Load, "balance_*.ron", error),
+        }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
             match sorted_ron_files(&districts_dir) {
@@ -163,6 +187,7 @@ impl Registry {
                 Err(error) => issues.push(Rule::Load, "districts", error),
             }
         }
+        registry.decor = DecorSet::load(root, issues);
         registry
     }
 
@@ -485,6 +510,11 @@ impl Registry {
             copy.name = format!("{} ({k})", source.name);
             ids.push(copy.id.clone());
             self.insert_district(copy)?;
+            if let Some(decor) = self.decor.districts.get(district_id).cloned() {
+                self.decor
+                    .districts
+                    .insert(ids[ids.len() - 1].clone(), decor);
+            }
         }
         Ok(ids)
     }
@@ -558,7 +588,17 @@ impl Registry {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
         // Alle Befunde von `balance.ron` (Notiz 0020).
-        for error in self.balance.findings() {
+        let found = self.balance.findings();
+        // Ein Profil prüft auch, wer es nicht nutzt. Was schon `balance.ron` falsch hat, steht
+        // dort.
+        for (name, profile) in self.balance_profiles.iter().filter(|_| found.is_empty()) {
+            let mut balance = self.balance.clone();
+            profile.apply(&mut balance);
+            for error in balance.findings() {
+                issues.push(Rule::Schema, &format!("balance_{name}.ron"), error);
+            }
+        }
+        for error in found {
             issues.push(Rule::Schema, "balance.ron", error);
         }
 
@@ -690,10 +730,13 @@ impl Registry {
         crate::items::check_items(self, issues);
         check_businesses(self, issues);
         crate::balance::check_pastime(self, issues);
+        crate::balance::check_estate(self, issues);
+        crate::balance::check_letting(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
         self.check_district_references(issues);
+        check_decor(self, issues);
         self.check_households(issues);
         self.check_area_rents(issues);
         if let Some(names) = &self.names {
@@ -1118,14 +1161,14 @@ fn read_collecting<T: serde::de::DeserializeOwned>(
 }
 
 /// Pfad relativ zum Content-Verzeichnis für Befunde.
-fn display_path(root: &Path, path: &Path) -> String {
+pub(crate) fn display_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .display()
         .to_string()
 }
 
-fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
+pub(crate) fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
     let entries = std::fs::read_dir(dir).map_err(|source| ContentError::Io {
         path: dir.to_owned(),
         source,
@@ -1681,8 +1724,7 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine. Brett, Palette
-    /// und Regal der Gelegenheitsjobs sind Quader ohne Modell (Notiz 0064).
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();
@@ -1690,13 +1732,13 @@ mod tests {
         for object in registry.objects.values() {
             assert_eq!(
                 object.footprint.is_some(),
-                !object.model.is_empty() || object.tags.iter().any(|t| t == crate::GIG_TAG),
+                !object.model.is_empty(),
                 "Grundfläche von `{}`",
                 object.id
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 25);
+        assert_eq!(with, 30);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1705,15 +1747,19 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 23] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 29] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
         ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
+        ("bed_metal", [-0.448, 0.448, -0.998, 0.998, 0.8]),
         // Griffmulden und Klebeband zählen nicht.
         ("belongings_box", [-0.27, 0.27, -0.18, 0.18, 0.38]),
+        ("crt_tv", [-0.32, 0.32, -0.22, 0.237, 0.849]),
+        ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
+        ("estate_board", [-0.396, 0.396, -0.2, 0.2, 1.8]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
         (
             "food_bank_counter",
@@ -1722,6 +1768,7 @@ mod tests {
         ("fridge", [-0.3, 0.3, -0.3, 0.3527, 1.74]),
         ("kiosk_counter", [-0.92, 0.92, -0.41, 0.497, 1.3725]),
         ("kiosk_display", [-0.62, 0.62, -0.22, 0.219, 1.56]),
+        ("kitchen_sink", [-0.51, 0.51, -0.31, 0.323, 1.195]),
         ("radiator", [-0.474, 0.5855, -0.07, 0.07, 0.72]),
         ("shower", [-0.45, 0.45, -0.45, 0.45, 2.131]),
         ("sofa", [-0.92, 0.92, -0.42, 0.4, 0.8]),
@@ -1729,6 +1776,7 @@ mod tests {
         ("standing_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
         ("storage_rack", [-0.504, 0.504, -0.229, 0.229, 1.808]),
         ("stove", [-0.3, 0.3, -0.3, 0.3557, 0.9095]),
+        ("street_trash_can", [-0.17, 0.17, -0.263, 0.155, 1.1525]),
         ("toilet", [-0.2, 0.2, -0.28, 0.3001, 0.836]),
         ("tram_stop", [-1.675, 1.675, -0.815, 0.815, 2.485]),
         ("trash_bin", [-0.305, 0.305, -0.3906, 0.361, 1.057]),
@@ -1972,11 +2020,13 @@ mod tests {
             &mut reg.interactions.get_mut("trash_bin.search").unwrap().actors
         }
         fn add_slot(reg: &mut Registry, id: &str, binding: SlotBinding) {
-            let bin = reg.objects.get_mut("trash_bin").unwrap();
-            let mut slot = bin.slots[0].clone();
-            slot.id = id.into();
-            slot.binding = binding;
-            bin.slots.push(slot);
+            for kind in ["trash_bin", "street_trash_can"] {
+                let bin = reg.objects.get_mut(kind).unwrap();
+                let mut slot = bin.slots[0].clone();
+                slot.id = id.into();
+                slot.binding = binding;
+                bin.slots.push(slot);
+            }
         }
         let result = |break_it: Break| {
             let mut reg = Registry::load_dir(content_dir()).unwrap();

@@ -206,6 +206,12 @@ pub enum FlowKind {
     /// Kaution des Spielers für eine neu gemietete Wohnung.
     RentDepositPaid,
     StorageFee,
+    /// Hauskauf des Spielers: Anzahlung und Nebenkosten, Raten, Grundsteuer.
+    HousePurchase,
+    HouseRate,
+    PropertyTax,
+    /// Erspartes neuer Mieter.
+    MovingIn,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -238,6 +244,10 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::Gig => FlowKind::Gig,
         BookingPurpose::RentDepositPaid { .. } => FlowKind::RentDepositPaid,
         BookingPurpose::StorageFee => FlowKind::StorageFee,
+        BookingPurpose::HousePurchase => FlowKind::HousePurchase,
+        BookingPurpose::HouseRate => FlowKind::HouseRate,
+        BookingPurpose::PropertyTax => FlowKind::PropertyTax,
+        BookingPurpose::MovingIn => FlowKind::MovingIn,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -277,6 +287,10 @@ impl FlowKind {
             FlowKind::Gig => "Gelegenheitsjob",
             FlowKind::RentDepositPaid => "Kaution vom Mieter",
             FlowKind::StorageFee => "Lagergebühr",
+            FlowKind::HousePurchase => "Hauskauf",
+            FlowKind::HouseRate => "Hausraten",
+            FlowKind::PropertyTax => "Grundsteuer",
+            FlowKind::MovingIn => "Zuzug",
             FlowKind::Other(name) => name,
         }
     }
@@ -537,7 +551,8 @@ impl History {
         for MaintenanceEvent { at, kind } in events {
             let named = match &kind {
                 MaintenanceEventKind::Failed { object, .. }
-                | MaintenanceEventKind::Repaired { object, .. } => Some(*object),
+                | MaintenanceEventKind::Repaired { object, .. }
+                | MaintenanceEventKind::RepairedFromOutside { object, .. } => Some(*object),
                 other => event_defect(other).and_then(of_defect),
             };
             let job = event_job(&kind);
@@ -777,7 +792,8 @@ fn event_job(kind: &MaintenanceEventKind) -> Option<JobId> {
         | MaintenanceEventKind::Requeued { job, .. }
         | MaintenanceEventKind::GaveUp { job, .. }
         | MaintenanceEventKind::Cancelled { job, .. }
-        | MaintenanceEventKind::Unpaid { job, .. } => Some(*job),
+        | MaintenanceEventKind::Unpaid { job, .. }
+        | MaintenanceEventKind::RepairedFromOutside { job, .. } => Some(*job),
         MaintenanceEventKind::Repaired { job, .. } => *job,
         _ => None,
     }

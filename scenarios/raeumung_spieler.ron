@@ -1,5 +1,6 @@
 // Szenario „Räumung und Rückweg“ (Issue #171, Notiz 0070), Kriterium 8 des Umsetzungsplans.
-// Der Spieler hat kein Geld, keine Sozialleistung und keine Aussicht auf eine Stelle.
+// Der Spieler hat kein Geld, keine Sozialleistung und keine Aussicht auf eine Stelle
+// und sammelt kein Pfand (damit wäre er eine Woche früher zurück, Notiz 0081).
 // Erster Teil: Er tut nichts und zahlt nichts. Miete an Tag 8 (Tag 7 ab 0 gezählt), Mahnung,
 // zweite Mahnung und Kündigung, an Tag 29 die Räumung. Zweiter Teil: Ab dann steuert ihn der
 // Autopilot. Er schläft in der Notunterkunft, isst von der Tafel, verdient mit
@@ -16,6 +17,7 @@ Scenario(
         balance: Some(0),
         no_benefit: true,
         no_openings: true,
+        no_foraging: true,
     )),
     intents: [
         Autopilot(at: "29 08:01", on: true),

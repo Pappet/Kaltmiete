@@ -253,6 +253,10 @@ fn jede_art_und_ihre_breite() {
         Other,
         Gig,
         StorageFee,
+        HousePurchase,
+        HouseRate,
+        PropertyTax,
+        Utilities,
     ];
     let mut names: Vec<&str> = kinds.into_iter().map(label).collect();
     names.sort_unstable();

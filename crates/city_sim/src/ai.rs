@@ -102,9 +102,9 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, ExecutionMode,
-    NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
-    TaskCondition, WaitCondition, binding_name,
+    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, Entry,
+    ExecutionMode, NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK,
+    SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -752,6 +752,14 @@ impl PlaceIndex {
         }
     }
 
+    /// Wie [`Self::can_enter`], aber unter den Umständen `entry`.
+    pub(crate) fn can_enter_as(&self, place: PlaceId, ctx: &AccessContext, entry: Entry) -> bool {
+        match self.layout_of(place) {
+            Some(layout) => layout.can_enter_as(place, ctx, entry),
+            None => true,
+        }
+    }
+
     /// Reisezeit in Ticks oder `None`, wenn `to` von `from` aus nicht
     /// erreichbar ist. Öffnungszeiten unterwegs werden nicht geprüft (nur am
     /// Ziel bei Ankunft, siehe `score_agent`).
@@ -789,13 +797,12 @@ impl PlaceIndex {
         // steht, erreicht ihre Orte als Weg ohne Uhr; von außen gilt der
         // letzte Einlass. Ob dort etwas Neues beginnen darf, prüfen die
         // Stellen mit `AccessPurpose::Activity`.
-        let at_arrival = AccessContext {
+        let at_arrival = Entry {
             time: Some(arrival),
             inside: Some(from),
             purpose: AccessPurpose::Move,
-            ..ctx.clone()
         };
-        self.can_enter(to, &at_arrival)
+        self.can_enter_as(to, ctx, at_arrival)
     }
 
     /// Wie [`Self::route_ticks`], aber über die Suchen in `memo` (Issue #88).
@@ -831,14 +838,28 @@ impl PlaceIndex {
         if a != b {
             return None;
         }
-        self.layouts[a].1.find_route(from, to, &static_access(ctx))
+        // Ohne Öffnungszeiten, wie mit [`static_access`].
+        let layout = &self.layouts[a].1;
+        layout.graph().find_route(from, to, |edge_from, edge| {
+            let entry = Entry {
+                time: None,
+                inside: Some(edge_from),
+                purpose: ctx.purpose,
+            };
+            layout.can_enter_as(edge.to, ctx, entry)
+        })
     }
 
     /// Kosten der günstigsten erlaubten Kante `from → to`. Entlang einer
     /// Route aus [`Self::route`] ergibt die Summe genau `Route::cost_ticks`.
     pub fn leg_ticks(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<u64> {
         let layout = self.layout_of(from)?;
-        if !layout.can_enter(to, &static_access(ctx)) {
+        let entry = Entry {
+            time: None,
+            inside: ctx.inside,
+            purpose: ctx.purpose,
+        };
+        if !layout.can_enter_as(to, ctx, entry) {
             return None;
         }
         self.edge_ticks(from, to)
@@ -896,10 +917,14 @@ impl PlaceIndex {
 
     /// Alle Orte in derselben Einheit (Wohnung, Laden) oder nur `place` selbst.
     pub fn places_in_unit(&self, place: PlaceId) -> Vec<PlaceId> {
+        self.unit_of(&place).to_vec()
+    }
+
+    /// [`Self::places_in_unit`] ohne Kopie.
+    pub(crate) fn unit_of<'a>(&'a self, place: &'a PlaceId) -> &'a [PlaceId] {
         self.unit_places
-            .get(&place)
-            .cloned()
-            .unwrap_or_else(|| vec![place])
+            .get(place)
+            .map_or(std::slice::from_ref(place), Vec::as_slice)
     }
 
     /// Ausgänge der Einheit von `place` (Issue #51, Entwurf 7.3, K8): Orte
@@ -1161,6 +1186,13 @@ impl AgentView<'_> {
             .is_some_and(|leave| end > leave)
     }
 
+    /// In der Schicht: harter Arbeitsblock.
+    fn in_hard_work_block(&self) -> bool {
+        self.block.is_some_and(|(block, _)| {
+            block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard
+        })
+    }
+
     fn in_morning_routine(&self) -> bool {
         self.block
             .is_some_and(|(block, _)| block.kind == BlockKind::MorningRoutine)
@@ -1227,10 +1259,11 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
     }
 }
 
-/// Rolle eines Agenten mit ihrer Definition: was er tun soll. Ob sie jetzt Personalrechte
+/// Rolle eines Agenten mit ihrer Definition: was er tun soll, auch als Vertretung
+/// (Notiz 0094). Ob sie jetzt Personalrechte
 /// gibt, sagt [`staff_role`].
 pub(crate) fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
-    world.get::<Role>(entity).and_then(|r| {
+    crate::business::substitute::current_role(world, entity).and_then(|r| {
         world
             .resource::<RoleCatalog>()
             .roles
@@ -1288,7 +1321,7 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
 /// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
 /// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar. `FrontOf`: siehe
-/// [`front_of`]. `CarriedGoods`: `carried` zum Warentag ([`carried_goods`]).
+/// [`front_of`]. `CarriedGoods` und `StoredGoods`: `own_goods` ([`own_goods`]).
 /// `LeastRecentlyVisitedPlace`: siehe [`least_recently_visited`].
 #[allow(clippy::too_many_arguments)]
 fn resolve_binding_source(
@@ -1301,7 +1334,7 @@ fn resolve_binding_source(
     visited: Option<&VisitedPlaces>,
     role: Option<(&Role, &RoleDef)>,
     job: Option<ObjectId>,
-    carried: &dyn Fn(&str) -> Option<Binding>,
+    own_goods: &dyn Fn(&BindingSource) -> Option<Binding>,
 ) -> Option<Binding> {
     let nearest = |kind: &str| {
         best_place_of_type(
@@ -1317,11 +1350,29 @@ fn resolve_binding_source(
         BindingSource::BestPlaceOfType(kind) => nearest(kind),
         BindingSource::AssignedJob => job.map(Binding::Object),
         BindingSource::FrontOf(kind) => front_of(routes.places, nearest(kind)?),
-        BindingSource::CarriedGoods(tag) => carried(tag),
+        BindingSource::CarriedGoods(_) | BindingSource::StoredGoods(_) => own_goods(source),
         BindingSource::LeastRecentlyVisitedPlace(tag) => {
-            least_recently_visited(world, routes, visited, tag, here, depart)
+            least_recently_visited(world, routes, visited, tag, here, depart, |_| true)
+        }
+        BindingSource::DrinkingSpot(tag) => {
+            drinking_spot(world, routes, visited, tag, here, depart)
         }
     }
+}
+
+/// `DrinkingSpot` (Issue #177): [`least_recently_visited`] unter den Außenorten, an denen
+/// Laufkundschaft trinkt.
+fn drinking_spot(
+    world: &World,
+    routes: &Routes,
+    visited: Option<&VisitedPlaces>,
+    tag: &str,
+    here: PlaceId,
+    depart: SimTime,
+) -> Option<Binding> {
+    let spots = crate::business::drinking_spots(world, here);
+    let drunk_at = |place| spots.contains(&place);
+    least_recently_visited(world, routes, visited, tag, here, depart, drunk_at)
 }
 
 /// `LeastRecentlyVisitedPlace` (Issue #79): unter den Orten mit einem Objekt,
@@ -1336,25 +1387,37 @@ fn least_recently_visited(
     tag: &str,
     here: PlaceId,
     depart: SimTime,
+    wanted: impl Fn(PlaceId) -> bool,
 ) -> Option<Binding> {
-    let catalog = world.resource::<ObjectCatalog>();
+    // Erst die wenigen Typen mit dem Tag, sonst schlüge jedes Objekt im Viertel seinen nach.
+    let types: Vec<&str> = (world.resource::<ObjectCatalog>().objects.values())
+        .filter(|def| def.tags.iter().any(|t| t == tag))
+        .map(|def| def.id.as_str())
+        .collect();
     let tagged = |&(_, entity): &(ObjectId, Entity)| {
-        (world.get::<SmartObject>(entity))
-            .and_then(|o| catalog.objects.get(&o.type_id))
-            .is_some_and(|def| def.tags.iter().any(|t| t == tag))
+        (world.get::<SmartObject>(entity)).is_some_and(|o| types.contains(&o.type_id.as_str()))
     };
     let objects = objects_by_place(world);
     // Wege führen nie in ein anderes Viertel.
-    (routes.places.district_places(here))
+    let mut zones: Vec<(Option<SimTime>, PlaceId)> = (routes.places.district_places(here))
         .map(|meta| meta.id)
+        .filter(|&place| wanted(place))
         .filter(|place| objects.get(place).is_some_and(|o| o.iter().any(tagged)))
-        .filter_map(|place| {
-            let route = routes.ticks_on_arrival(here, place, depart)?;
-            let last = visited.and_then(|v| v.0.get(&place).copied());
-            Some((last, route, place))
+        .map(|place| (visited.and_then(|v| v.0.get(&place).copied()), place))
+        .collect();
+    zones.sort_unstable();
+    // Wege sind teuer. Meist reicht der zum ersten, nur bei gleichem Besuch zählen mehrere.
+    zones
+        .chunk_by(|a, b| a.0 == b.0)
+        .find_map(|same| {
+            same.iter()
+                .filter_map(|&(_, place)| {
+                    let route = routes.ticks_on_arrival(here, place, depart)?;
+                    Some((route, place))
+                })
+                .min()
         })
-        .min()
-        .map(|(.., place)| Binding::Place(place))
+        .map(|(_, place)| Binding::Place(place))
 }
 
 /// `FrontOf` (Issue #79): die Außenzone hinter einem Ausgang der Einheit des
@@ -1438,12 +1501,30 @@ pub(crate) fn resolve_binding_source_in_world(
         world
             .get::<crate::components::Agent>(entity)
             .and_then(|a| crate::craft::commission_of(world, a.id)),
-        &|tag| {
+        &|source| {
             let actor = goods::ActorInWorld::of(world, entity, &[])?;
-            let actor = actor.view();
-            carried_goods(world, actor.held, actor.household, tag)
+            let known = world.get::<KnownPlaces>(entity);
+            own_goods(world, &actor.view(), known, source)
         },
     )
+}
+
+/// Posten aus `CarriedGoods` und `StoredGoods`, sonst `None`.
+fn own_goods(
+    world: &World,
+    actor: &ActorGoods,
+    known: Option<&KnownPlaces>,
+    source: &BindingSource,
+) -> Option<Binding> {
+    let (household, held) = (actor.household, actor.held);
+    match source {
+        BindingSource::CarriedGoods(tag) => carried_goods(world, held, household, tag),
+        BindingSource::StoredGoods(tag) => {
+            let capacity = actor.capacity;
+            forage::stored_goods(world, actor.agent, known, household, held, capacity, tag)
+        }
+        _ => None,
+    }
 }
 
 /// Bedingungen eines Tasks (`conditions`) beim Kassenstand `money`.
@@ -1752,7 +1833,7 @@ fn candidate_places_from(
         known.extend(k.recent.iter().rev());
     }
     for place in known {
-        for p in places.places_in_unit(place) {
+        for &p in places.unit_of(&place) {
             push(p, CandidateTier::KnownPlace, &mut out);
         }
     }
@@ -1771,6 +1852,8 @@ fn score_agent(
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let rates = &*view.rates;
+    let urgency = household::base_urgency(world);
+    let rules = goods_rules(world);
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return (out, None);
@@ -1841,11 +1924,19 @@ fn score_agent(
                 }
                 // Nur für den Spieler von Hand, oder ohne Anlass: Beides steht ohne Weg,
                 // Slot und Vertrag fest. Verzehr wirbt erst mit seiner Ware.
-                let (tags, urgency) = (&interaction.tags, household::base_urgency(world));
+                let tags = &interaction.tags;
                 if !interaction.modes.contains(&ExecutionMode::Npc)
                     || (!goods::has_goods_effects(interaction)
                         && !view.is_duty(tags)
                         && lacks_occasion(view, curves, tags, &interaction.advertises, urgency))
+                {
+                    continue;
+                }
+                // In die Werkstatt fährt in der Freizeit niemand zum Essen
+                // (Notiz 0077).
+                if place != here
+                    && !view.in_hard_work_block()
+                    && crate::craft::is_workshop_meal(world, place, tags)
                 {
                     continue;
                 }
@@ -1914,7 +2005,7 @@ fn score_agent(
                     ctx,
                     &actor,
                     &goods_view.view(),
-                    goods_rules(world),
+                    rules,
                     false,
                 )
                 .is_err()
@@ -1925,7 +2016,7 @@ fn score_agent(
                 // äße (Entwurf 3.4); Bewertung und Anlass lesen dieselbe
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
                 let advertises = if goods::has_goods_effects(interaction) {
-                    let (catalog, ..) = goods_rules(world);
+                    let (catalog, ..) = rules;
                     match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog) {
                         Ok(plan) => goods::advertised_with(interaction, &plan),
                         Err(_) => continue,
@@ -1941,7 +2032,7 @@ fn score_agent(
                     view.is_duty(&interaction.tags),
                     false,
                     alarm,
-                    household::base_urgency(world),
+                    urgency,
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -2008,14 +2099,12 @@ fn admits_activity(
         Some(without) if view.job_places.binary_search(&place).is_ok() => without,
         _ => &view.access,
     };
-    places.can_enter(
-        place,
-        &AccessContext {
-            time: Some(arrival),
-            purpose: AccessPurpose::Activity,
-            ..access.clone()
-        },
-    )
+    let entry = Entry {
+        time: Some(arrival),
+        inside: access.inside,
+        purpose: AccessPurpose::Activity,
+    };
+    places.can_enter_as(place, access, entry)
 }
 
 /// Nimmt die belegten Kandidaten ([`CandidateScore::free_at`]) aus der Wahl,
@@ -2259,7 +2348,16 @@ fn score_defined_tasks(
     let Some(here) = view.location else {
         return;
     };
+    let foraging = forage::due(view, places, world, candidates, here);
     for spec in catalog.tasks.values() {
+        // Vom Sammeln des Spielers höchstens ein Schritt, und der ersetzt den eigenen Gang
+        // mit Leergut (Notiz 0081).
+        let id = spec.def.id.as_str();
+        if forage::is_task(id) && foraging != Some(id)
+            || id == RETURN_EMPTIES_TASK && foraging.is_some()
+        {
+            continue;
+        }
         if let Some(c) = score_defined_task(view, places, world, curves, spec, here, candidates) {
             out.push(c);
         }
@@ -2306,12 +2404,17 @@ fn score_defined_task(
             BindingSource::BestPlaceOfType(kind) => nearest(kind),
             BindingSource::AssignedJob => view.job.map(|j| Binding::Object(j.object)),
             BindingSource::FrontOf(kind) => front_of(places, nearest(kind)?),
-            BindingSource::CarriedGoods(tag) => {
-                carried_goods(world, &view.carried, view.household.as_ref(), tag)
+            BindingSource::CarriedGoods(_) | BindingSource::StoredGoods(_) => {
+                own_goods(world, &view.goods(view.money), view.known, source)
             }
             BindingSource::LeastRecentlyVisitedPlace(tag) => {
                 let routes = view.routes(places);
-                least_recently_visited(world, &routes, view.visited, tag, here, view.now)
+                let any = |_| true;
+                least_recently_visited(world, &routes, view.visited, tag, here, view.now, any)
+            }
+            BindingSource::DrinkingSpot(tag) => {
+                let routes = view.routes(places);
+                drinking_spot(world, &routes, view.visited, tag, here, view.now)
             }
         }?;
         bindings.insert(name.clone(), value);
@@ -2470,6 +2573,8 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
         // Ohne Wohnung (Notiz 0070): essen und wieder eine mieten, beides dringend.
         household::FETCH_MEALS_TASK => household::wants_meals(world, view.id).then_some(1.0),
         lodging::MOVE_IN_TASK => lodging::can_rent(world, view.id).then_some(1.0),
+        // Was von beidem ansteht, hat `forage::due` schon entschieden.
+        id if forage::is_task(id) => Some(1.0),
         // Ohne Stelle gibt es bald kein Geld: volle Dringlichkeit.
         job::SEEK_TASK => job::seeks_work(world, view.id).then_some(1.0),
         _ => Some(household::base_urgency(world)),
@@ -2785,7 +2890,7 @@ fn estimate_step(
                     view.visited,
                     view.role,
                     view.job.map(|j| j.object),
-                    &|tag| carried_goods(world, &est.held, view.household.as_ref(), tag),
+                    &|source| own_goods(world, &est.actor(view), view.known, source),
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -3097,20 +3202,27 @@ fn lacks_occasion(
     if (tags.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
         return false;
     }
-    let terms = advertises.iter().filter_map(|(need, &advertised)| {
-        let urgency = match need.as_str() {
-            DUTY_PRESSURE => return None,
-            HOUSEHOLD_PRESSURE => household_urgency,
-            _ => (curves.0.get(need)?).urgency_at(*view.needs.values.get(need)?),
-        };
-        Some((urgency, advertised))
-    });
     let rules = view.decision;
-    let largest = terms.clone().map(|(_, a)| a).max().unwrap_or(0);
+    // Größter beworbener Gewinn insgesamt und unter den spürbaren Bedürfnissen.
+    let (mut largest, mut largest_felt) = (0, None);
+    for (need, &advertised) in advertises {
+        let urgency = match need.as_str() {
+            DUTY_PRESSURE => continue,
+            HOUSEHOLD_PRESSURE => household_urgency,
+            _ => match (curves.0.get(need), view.needs.values.get(need)) {
+                (Some(curve), Some(&value)) => curve.urgency_at(value),
+                _ => continue,
+            },
+        };
+        largest = largest.max(advertised);
+        let unnoticed = urgency < rules.min_occasion_urgency;
+        if !unnoticed {
+            largest_felt = largest_felt.max(Some(advertised));
+        }
+    }
+    // Kein Hauptbedürfnis (`primary_need_share`) ist spürbar.
     largest > 0
-        && terms
-            .filter(|&(_, a)| a as f32 >= rules.primary_need_share * largest as f32)
-            .all(|(urgency, _)| urgency < rules.min_occasion_urgency)
+        && largest_felt.is_none_or(|a| (a as f32) < rules.primary_need_share * largest as f32)
 }
 
 /// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:
@@ -3380,6 +3492,24 @@ fn evaluate(
                 .get(&c.interaction_id)
                 .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
         });
+    }
+    // Pause des Handwerkers (Notiz 0077): Wer hungrig ist und in der Werkstatt
+    // essen kann, beginnt vorher keine Arbeit. Trinken und Toilette bleiben in
+    // der Wahl. Ein zugeteilter Auftrag wartet so lange.
+    if view.in_hard_work_block()
+        && let Some((role, _)) = role
+        && let Some(&hunger) = view.needs.values.get("hunger")
+        && crate::craft::takes_meal_break(world, &role.role_id, hunger)
+        && eval.candidates.iter().any(|c| {
+            c.total > 0.0
+                && c.free_at.is_none()
+                && location == Some(c.place)
+                && (world.resource::<ObjectCatalog>().interactions)
+                    .get(&c.interaction_id)
+                    .is_some_and(|i| crate::craft::is_workshop_meal(world, c.place, &i.tags))
+        })
+    {
+        eval.candidates.retain(|c| c.duty <= 0.0);
     }
     // Gelegenheitsjobs (Issue #170) warten, bis er sich um sich selbst gekümmert hat.
     let before_shift = block.is_some_and(|(b, ..)| b.kind == BlockKind::MorningRoutine)
@@ -4131,6 +4261,7 @@ pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
     (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 
+pub(crate) mod forage;
 mod items;
 #[cfg(test)]
 mod tests;

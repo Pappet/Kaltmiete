@@ -2,6 +2,7 @@ use super::*;
 use crate::economy::{Bookings, Ledger};
 use crate::goods::{CarrySlot, CreateReason, Items};
 use crate::maintenance::{DefectReport, MaintenanceEvent, RequeueCause};
+use crate::objects::ObjectsByPlace;
 use crate::test_support::{DISTRICT, place};
 use crate::world::{Clock, SimWorld};
 use city_core::Weekday;
@@ -960,21 +961,22 @@ fn equipment_without_space_creates_nothing() {
     );
 }
 
-/// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt (oder als Eigentümer);
-/// ohne Auftrag scheitert die Reparatur am Vertrag.
+/// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt oder als Eigentümer, der es sich
+/// vorgenommen hat (Notiz 0097); ohne Auftrag scheitert die Reparatur am Vertrag.
 #[test]
 fn may_modify_needs_commission() {
     let rights = crate::goods::ActorRights {
         commission: Some(FAUCET),
         ..Default::default()
     };
-    assert!(rights.may_modify(FAUCET, None, AgentId(1)));
-    assert!(!rights.may_modify(RADIATOR, None, AgentId(1)));
-    assert!(crate::goods::ActorRights::default().may_modify(
-        RADIATOR,
-        Some(AgentId(1)),
-        AgentId(1)
-    ));
+    assert!(rights.may_modify(FAUCET));
+    assert!(!rights.may_modify(RADIATOR));
+    let rights = crate::goods::ActorRights {
+        own_repair: Some(RADIATOR),
+        ..Default::default()
+    };
+    assert!(rights.may_modify(RADIATOR));
+    assert!(!rights.may_modify(FAUCET));
     let mut sim = craft_fixture(1);
     let agent = craftsman(&sim);
     sim.fail_object_for_test(FAUCET);
@@ -1776,8 +1778,8 @@ fn failure_and_order_in_same_tick_are_linked() {
 
 /// Review rv1 (7.3): Zieht der letzte Handwerker des Viertels weg, gibt der
 /// Betrieb alle Aufträge des Viertels auf: ohne Kosten, Reservierung frei,
-/// Defekt ohne Auftrag mit Neuversuch um 04:00. Danach verschiebt die
-/// Eigentümer-Regel mangels Betrieb.
+/// Defekt ohne Auftrag mit Neuversuch um 04:00. Danach übernimmt der
+/// auswärtige Betrieb (Issue #221).
 #[test]
 fn last_craftsman_leaving_gives_up_district_jobs() {
     let mut sim = craft_fixture(1);
@@ -1815,14 +1817,54 @@ fn last_craftsman_leaving_gives_up_district_jobs() {
             "{kinds:?}"
         );
     }
+    // Issue #221: An der Frist geht der Auftrag an den auswärtigen Betrieb,
+    // teurer und frühestens nach zwei Tagen.
     sim.run_until(SimTime::at(1, 10, 0) + 1, true);
-    assert!(sim.craft_jobs().active.is_empty());
-    let d = sim.defects().open_at(RADIATOR).unwrap().clone();
-    assert_eq!(d.retry_at, Some(SimTime::at(2, 4, 0)));
-    assert!(events(&mut sim).contains(&MaintenanceEventKind::Deferred {
-        defect: d.id,
-        retry_at: SimTime::at(2, 4, 0),
-    }));
+    let job = sim.craft_jobs().for_object(RADIATOR).unwrap().clone();
+    assert_eq!(job.status, JobStatus::Queued);
+    assert_eq!(job.quoted_start, SimTime::at(3, 10, 0));
+    // (35 € + 45 min zu 48 €) mal 1,5, dazu 8 € Material.
+    assert_eq!(job.price.total(), Money::from_cents(11_450));
+    let before = balance(&sim, &owner());
+    sim.drain_maintenance_events();
+    // Beginn plus 45 Minuten Arbeit, ohne dass jemand kommt.
+    sim.run_until(SimTime::at(3, 10, 44), true);
+    assert!(sim.defects().open_at(RADIATOR).is_some());
+    sim.run_until(SimTime::at(3, 10, 45) + 1, true);
+    assert!(sim.defects().open_at(RADIATOR).is_none());
+    assert!(sim.craft_jobs().for_object(RADIATOR).is_none());
+    assert_eq!(sim.craft_jobs().counters.done, 1);
+    assert_eq!(balance(&sim, &owner()), before - job.price.total());
+    let entity = sim.world().resource::<ObjectIndex>().0[&RADIATOR];
+    let state = sim.world().get::<ObjectState>(entity).unwrap();
+    assert!(!crate::household::is_broken(state));
+    assert_eq!(state.condition(), 75);
+    assert!(
+        events(&mut sim).contains(&MaintenanceEventKind::RepairedFromOutside {
+            job: job.id,
+            object: RADIATOR,
+            condition: 75,
+        })
+    );
+}
+
+/// Issue #221: Jeder reparierbare Typ hat eine Reparatur, die der auswärtige
+/// Betrieb übernehmen kann.
+#[test]
+fn every_priced_type_can_be_repaired_from_outside() {
+    let reg = content();
+    let mut sim = craft_world(&craft_registry(&["craftsman"]), 1);
+    let living = place(&sim, "apt_1_living");
+    for (nr, type_id) in (700..).zip(reg.balance.maintenance.repairs.keys()) {
+        let object = ObjectId(nr);
+        sim.spawn_object(object, type_id, living).unwrap();
+        assert!(sim.fail_object_for_test(object), "{type_id}");
+        let condition = crate::objects::repair_from_outside(sim.world_mut(), object);
+        assert_eq!(condition, Some(75), "{type_id}");
+        let entity = sim.world().resource::<ObjectIndex>().0[&object];
+        let state = sim.world().get::<ObjectState>(entity).unwrap();
+        assert!(!crate::household::is_broken(state), "{type_id}");
+    }
 }
 
 /// Review rv2 (Kritik 2 W1, 6.3): Mit zugeteiltem Auftrag fällt die
@@ -2756,5 +2798,147 @@ fn craftsman_on_duty_uses_the_workshop_faucet_and_toilet() {
         let object = sim.world().resource::<ObjectIndex>().0[&arrived.object_id.unwrap()];
         let place = sim.world().get::<SmartObject>(object).unwrap().place;
         assert_eq!(place, shop, "{interaction}");
+    }
+}
+
+/// `mini` mit dem Handwerker und seiner Werkstatt, Uhr ab Montag 00:00.
+fn mini_craftsman(reg: &Registry, seed: u64) -> (SimWorld, AgentId, Entity, PlaceId) {
+    let mut sim = SimWorld::new(seed, reg);
+    sim.populate_district(reg, "mini").unwrap();
+    let id = sim.world().resource::<CraftCatalog>().staff_of("mini")[0];
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    let shop = reg.place_id("mini", "craft_shop").unwrap();
+    (sim, id, entity, shop)
+}
+
+/// Issue #220: ein langer Dienstag wie `mini_56_tage_gebraucht`, Seed 23, Tag 36.
+/// Der Handwerker beginnt die Schicht mit Hunger 18, vier Aufträge warten.
+/// Mit `table: false` fehlt der Personaltisch der Werkstatt.
+/// Liefert die Zeiten seines Personalessens in der Schicht, die längste Zeit
+/// am Stück mit Hunger unter 10 in Minuten und die erledigten Aufträge.
+fn long_hungry_day(reg: &Registry, seed: u64, table: bool) -> (Vec<SimTime>, u64, u64) {
+    let (mut sim, id, entity, shop) = mini_craftsman(reg, seed);
+    if !table {
+        let table = crate::population::object_id("mini", "craft_staff_table");
+        let mut objects = sim.world_mut().resource_mut::<ObjectsByPlace>();
+        let here = objects.0.get_mut(&shop).unwrap();
+        let before = here.len();
+        here.retain(|&(id, _)| id != table);
+        assert_eq!(here.len() + 1, before);
+    }
+    sim.run_until(SimTime::at(1, 7, 45), true);
+    assert_eq!(
+        sim.world()
+            .get::<crate::ai::Location>(entity)
+            .unwrap()
+            .place,
+        shop
+    );
+    crate::test_support::set_needs(&mut sim, entity, &[("hunger", 18.0)]);
+    for key in ["b_flat_1", "b_flat_2", "b_flat_3", "b_flat_4"] {
+        let faucet = crate::population::object_id("mini", &format!("{key}_faucet"));
+        assert!(sim.fail_object_for_test(faucet));
+        let now = sim.now();
+        let req = OrderRequest {
+            object: faucet,
+            payer: AccountId::owner("mini", "landlord_b"),
+            origin: JobOrigin::OwnerPolicy,
+            defect: None,
+        };
+        place_order(sim.world_mut(), req, now).unwrap();
+    }
+    sim.drain_task_events();
+    let end = hard_work_block_end(sim.world(), entity, sim.now()).unwrap();
+    let (mut meals, mut low, mut longest) = (Vec::new(), 0, 0);
+    while sim.now() < end {
+        let next = sim.now() + SimTime::TICKS_PER_MINUTE;
+        sim.run_until(next, true);
+        let ate = |e: &crate::execution::TaskEvent| {
+            e.agent == id
+                && e.interaction_id.as_deref() == Some("staff.meal")
+                && matches!(e.kind, crate::execution::TaskEventKind::Arrived { .. })
+        };
+        meals.extend(
+            sim.drain_task_events()
+                .iter()
+                .filter(|e| ate(e))
+                .map(|e| e.at),
+        );
+        let hunger = sim.needs_now(entity).unwrap().values["hunger"];
+        low = if hunger < 10.0 { low + 1 } else { 0 };
+        longest = longest.max(low);
+    }
+    (meals, longest, sim.craft_jobs().counters.done)
+}
+
+/// Issue #220: Wer hungrig anfängt, isst in der Werkstatt vor dem ersten
+/// Auftrag, auf jedem Seed. Ohne den Tisch liegt der Hunger länger als 120
+/// Minuten unter 10.
+#[test]
+fn hungry_craftsman_eats_in_the_workshop_before_the_next_job() {
+    let reg = content();
+    for seed in 1..=6 {
+        let (meals, longest, done) = long_hungry_day(&reg, seed, true);
+        let first = *meals.first().expect("isst in der Schicht");
+        assert!(first < SimTime::at(1, 9, 0), "Seed {seed}: {first:?}");
+        assert_eq!(longest, 0, "Seed {seed}: Minuten unter 10");
+        assert!(done >= 2, "Seed {seed}: {done} Aufträge");
+    }
+    let (meals, longest, _) = long_hungry_day(&reg, 1, false);
+    assert_eq!(meals, []);
+    assert!(longest > 120, "ohne Tisch nur {longest} min unter 10");
+}
+
+/// Notiz 0077: Unter der Schwelle bietet die Werkstatt keine Arbeit an, solange
+/// er dort essen kann. Trinken bleibt in der Wahl. Mit 0 ist die Regel aus.
+#[test]
+fn meal_break_comes_before_work_below_the_threshold() {
+    for (below, hunger, breaks) in [(30, 29.0, true), (30, 31.0, false), (0, 5.0, false)] {
+        let mut reg = content();
+        reg.balance.maintenance.craft.meal_break_below = below;
+        let (mut sim, id, entity, _) = mini_craftsman(&reg, 1);
+        sim.run_until(SimTime::at(1, 10, 0), true);
+        crate::test_support::set_needs(&mut sim, entity, &[("hunger", hunger), ("thirst", 30.0)]);
+        // Mitten in der Bereitschaft entscheidet er nicht: beenden.
+        while sim.world().get::<CurrentTask>(entity).is_some() {
+            let next = sim.now() + 1;
+            sim.run_until(next, true);
+        }
+        crate::test_support::set_needs(&mut sim, entity, &[("hunger", hunger), ("thirst", 30.0)]);
+        let offered = crate::ai::candidates_for_test(sim.world(), id);
+        let has = |task: &str| offered.iter().any(|c| c.task_id == task);
+        let case = format!("Schwelle {below}, Hunger {hunger}");
+        assert!(has("staff.meal") && has("faucet.drink"), "{case}");
+        assert_eq!(!has("craft.standby"), breaks, "{case}");
+    }
+}
+
+/// Issue #220 (Notiz 0077): In der Freizeit fährt er nicht zum Essen in die
+/// Werkstatt. In der Schicht und wenn er schon dort ist, steht es zur Wahl.
+#[test]
+fn workshop_meal_is_no_reason_to_drive_there_off_duty() {
+    let reg = content();
+    for (on_duty, at_home, offered) in [
+        (false, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let (mut sim, id, entity, shop) = mini_craftsman(&reg, 1);
+        sim.run_until(SimTime::at(0, 11, 0), true);
+        if !on_duty {
+            crate::test_support::off_duty(&mut sim, entity);
+        }
+        let known = sim.world().get::<crate::ai::KnownPlaces>(entity).unwrap();
+        let known = known.clone();
+        let here = if at_home { known.home.unwrap() } else { shop };
+        sim.world_mut()
+            .entity_mut(entity)
+            .remove::<(CurrentTask, crate::objects::ActiveInteraction)>();
+        sim.place_agent(entity, here, known);
+        crate::test_support::set_needs(&mut sim, entity, &[("hunger", 15.0)]);
+        let found = crate::ai::candidates_for_test(sim.world(), id)
+            .iter()
+            .any(|c| c.task_id == "staff.meal" && c.place == shop);
+        assert_eq!(found, offered, "Dienst {on_duty}, zu Hause {at_home}");
     }
 }

@@ -21,6 +21,9 @@
 //! #14). Exit-Code 1, wenn eine Erwartung verletzt ist; der erste Verstoß
 //! steht auf stderr. Exit-Code 2 bei Bedien- oder Content-Fehlern.
 //!
+//! `--balance NAME` rechnet mit dem Balance-Profil `content/balance_NAME.ron` (Notiz 0099), ohne
+//! gilt das des Szenarios, sonst `balance.ron`. Spielstand und Protokoll merken es sich.
+//!
 //! `--copies N` simuliert N unabhängige Exemplare des Viertels (Lasttest).
 //! `--perf days|ticks` misst statt des Reports die Laufzeit (Issue #17):
 //! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
@@ -109,6 +112,7 @@ struct Args {
     seed: Option<u64>,
     content: String,
     scenario: Option<String>,
+    balance: Option<String>,
     report: Option<ReportFormat>,
     copies: Option<u32>,
     perf: Option<TickMode>,
@@ -130,6 +134,7 @@ fn parse_args() -> Result<Args, String> {
         seed: None,
         content: "content".into(),
         scenario: None,
+        balance: None,
         report: None,
         copies: None,
         perf: None,
@@ -173,6 +178,7 @@ fn parse_args() -> Result<Args, String> {
             "--content" => args.content = value("--content")?,
             "--district" => args.district = Some(value("--district")?),
             "--scenario" => args.scenario = Some(value("--scenario")?),
+            "--balance" => args.balance = Some(value("--balance")?),
             "--report" => {
                 args.report = Some(match value("--report")?.as_str() {
                     "json" => ReportFormat::Json,
@@ -218,7 +224,7 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
-                     [--nav off|grid]\n\
+                     [--nav off|grid] [--balance NAME]\n\
                      city_headless … --perf days|ticks, ohne --report und --check-determinism; \
                      bei ticks auch --tick-budget-ms MS\n\
                      city_headless --validate [--content DIR]\n\
@@ -537,6 +543,7 @@ fn run_main() -> ExitCode {
     scenario.seed = args.seed.unwrap_or(scenario.seed);
     scenario.district = args.district.clone().unwrap_or(scenario.district);
     scenario.copies = args.copies.unwrap_or(scenario.copies);
+    scenario.balance = args.balance.clone().or(scenario.balance);
     if let Err(e) = scenario.apply(&mut registry) {
         eprintln!("Szenario-Fehler: {e}");
         return ExitCode::from(2);

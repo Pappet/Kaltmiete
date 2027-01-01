@@ -219,7 +219,7 @@ pub struct Contract {
     /// Wohnung `<viertel>/<wohnung>`, derselbe Schlüssel wie in `Defect::unit`.
     pub unit: UnitKey,
     pub tenant: HouseholdId,
-    /// Eigentümerkonto des Gebäudes.
+    /// Eigentümerkonto des Gebäudes, nach einem Hauskauf die Kasse des Spielers (Notiz 0093).
     pub landlord: AccountId,
     /// Kaltmiete und Nebenkostenpauschale je Woche.
     pub cold_rent: Money,
@@ -590,7 +590,8 @@ pub fn rent_tick(world: &mut World) {
     let saved = contract_ids(world, saved);
     collect_arrears(world, now, saved, &mut debited);
     move_out_due(world, now);
-    let open = contract_ids(world, |c| c.arrears.is_positive());
+    let mut open = contract_ids(world, |c| c.arrears.is_positive());
+    landlords_last(world, &mut open);
     collect_arrears(world, now, open, &mut debited);
     advance_dunning(world, now);
     let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
@@ -801,7 +802,9 @@ pub(crate) fn give_notice(
 /// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der
 /// Wochenmiete und lässt den Eigentümer die Nebenkosten abführen.
 fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
-    for id in contract_ids(world, |c| c.paid_until.is_none_or(|until| now >= until)) {
+    let mut due = contract_ids(world, |c| c.paid_until.is_none_or(|until| now >= until));
+    landlords_last(world, &mut due);
+    for id in due {
         let charge = weekly_charge(world, &world.resource::<Contracts>().active[&id], now);
         let total = charge.total();
         let paid = pay_rent(world, id, total, false, now);
@@ -835,7 +838,23 @@ fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<Household
             },
         );
         pay_utilities(world, id, charge.utilities, now);
+        // Ein Spieler mit Haus zahlt sie aus seiner Haushaltskasse.
+        if let AccountId::Household(landlord) = world.resource::<Contracts>().active[&id].landlord {
+            debited.insert(landlord);
+        }
     }
+}
+
+/// Wer selbst Vermieter ist, zahlt seine Miete nach seinen Mietern: Ihr Geld vom selben Morgen
+/// zählt noch. Das ist nur der Spieler mit Haus; ohne ihn bleibt die Reihenfolge.
+fn landlords_last(world: &World, ids: &mut [ContractId]) {
+    let active = &world.resource::<Contracts>().active;
+    let landlords = active.values().filter_map(|c| match c.landlord {
+        AccountId::Household(household) => Some(household),
+        _ => None,
+    });
+    let landlords: BTreeSet<HouseholdId> = landlords.collect();
+    ids.sort_by_key(|id| (landlords.contains(&active[id].tenant), *id));
 }
 
 /// Bucht vom Mieter an den Eigentümer bis zu `amount`, höchstens aber, was über
@@ -881,7 +900,7 @@ fn pay_utilities(world: &mut World, id: ContractId, amount: Money, now: SimTime)
 
 /// Was der Haushalt für die Miete aufbringen kann: die Kasse ohne den
 /// Grundbedarf-Rest je Mitglied.
-fn payable(world: &World, household: HouseholdId) -> Money {
+pub(crate) fn payable(world: &World, household: HouseholdId) -> Money {
     let members = world
         .resource::<Households>()
         .0
@@ -896,10 +915,22 @@ fn payable(world: &World, household: HouseholdId) -> Money {
 }
 
 /// Bucht einen positiven Betrag und meldet, ob das gelang; 0 bucht nichts.
-fn book(
+pub(crate) fn book(
     world: &mut World,
     now: SimTime,
     from: AccountId,
+    to: Party,
+    amount: Money,
+    purpose: BookingPurpose,
+) -> bool {
+    book_from(world, now, Party::Account(from), to, amount, purpose)
+}
+
+/// [`book`], auch aus der Außenwelt.
+pub(crate) fn book_from(
+    world: &mut World,
+    now: SimTime,
+    from: Party,
     to: Party,
     amount: Money,
     purpose: BookingPurpose,
@@ -909,16 +940,7 @@ fn book(
     }
     world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
-        post(
-            &mut ledger,
-            &mut log,
-            now,
-            Party::Account(from),
-            to,
-            amount,
-            purpose,
-        )
-        .is_ok()
+        post(&mut ledger, &mut log, now, from, to, amount, purpose).is_ok()
     })
 }
 
@@ -948,19 +970,21 @@ fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEv
 // Auszug und Vertragsende
 // ---------------------------------------------------------------------------
 
-/// Auszug eines ganzen Haushalts in die Außenwelt, sofort und wo immer seine
-/// Mitglieder gerade sind:
+/// Auszug eines ganzen Haushalts, sofort und wo immer seine Mitglieder gerade
+/// sind:
 ///
 /// 1. Alle laufenden Tasks brechen ab ([`AbortReason::MovedOut`]) und räumen
 ///    dabei auf: unbezahlte Ware zurück, eigene Aufträge storniert, Mitakteure
 ///    frei.
 /// 2. Der Mietvertrag endet mit `cause` ([`end_contract`]). Ohne Vertrag
 ///    entfällt das.
-/// 3. Die Mitglieder verschwinden ([`despawn_agent_in`]). Mit dem letzten gehen
-///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren;
-///    nur lose liegende bleiben herrenlos zurück (Notiz 0046).
+/// 3. Die Mitglieder sind keine Agenten mehr ([`despawn_agent_in`]). Mit dem
+///    letzten gehen die Kasse samt erstatteter Kaution („Wegzug“) und alle
+///    Waren; nur lose liegende bleiben herrenlos zurück (Notiz 0046).
+/// 4. Zu sehen sind sie noch auf dem Weg zur Tram ([`crate::departure`], Issue
+///    #206). Am Auszug ändert das nichts mehr.
 ///
-/// Wird der Spieler geräumt, bleibt er statt des dritten Schritts ohne Wohnung im Viertel
+/// Wird der Spieler geräumt, bleibt er statt der Schritte 3 und 4 ohne Wohnung im Viertel
 /// (`player::lodging::evict`).
 ///
 /// Außerhalb von `SimSet::Execute` erlaubt; die Schlangen sind danach
@@ -996,8 +1020,15 @@ pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCaus
         crate::queues::settle_queues(world);
         return;
     }
+    let mut leaving = Vec::new();
     for member in members {
+        let entity = world.resource::<AgentIndex>().0.get(&member).copied();
+        let departure = entity.and_then(|e| crate::departure::of_agent(world, e, now));
+        leaving.extend(departure.map(|departure| (member, departure)));
         despawn_agent_in(world, member);
+    }
+    for (member, departure) in leaving {
+        crate::departure::begin(world, member, departure, now);
     }
 }
 
@@ -1005,6 +1036,7 @@ pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCaus
 /// ([`despawn_agent_in`]). Hat der Haushalt noch einen Vertrag, endet der hier;
 /// nach [`move_out`] gibt es keinen mehr. Vor dem Schließen der Kasse zu rufen.
 pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId, now: SimTime) {
+    crate::player::estate::on_household_dissolved(world, household);
     let contract = world.resource::<Contracts>().by_tenant.get(&household);
     if let Some(&contract) = contract {
         end_contract(world, contract, EndCause::Dissolved, Vec::new(), now);
@@ -1275,18 +1307,24 @@ pub(crate) fn terms_again(world: &World, tenant: HouseholdId) -> Option<Contract
     if contracts.by_unit.contains_key(&last.unit) {
         return None;
     }
-    let all = contracts.active.keys().chain(contracts.ended.keys());
-    let numbers = all
-        .map(|id| id.raw())
-        .filter(|id| id & GENERATED_ID_BIT == 0);
     Some(ContractTerms {
-        id: ContractId(numbers.max().unwrap_or(0) + 1),
+        id: next_contract_id(contracts),
         unit: last.unit.clone(),
         landlord: last.landlord.clone(),
         cold_rent: last.cold_rent,
         utilities: last.utilities,
         deposit: last.deposit,
     })
+}
+
+/// Die nächste freie Vertragsnummer ohne [`GENERATED_ID_BIT`], für jeden Vertrag außer dem ersten
+/// einer Wohnung.
+pub(crate) fn next_contract_id(contracts: &Contracts) -> ContractId {
+    let all = contracts.active.keys().chain(contracts.ended.keys());
+    let numbers = all
+        .map(|id| id.raw())
+        .filter(|id| id & GENERATED_ID_BIT == 0);
+    ContractId(numbers.max().unwrap_or(0) + 1)
 }
 
 /// Der Haushalt mietet aus eigener Tasche: Kaution auf ein neues Kautionskonto, die erste
@@ -1297,6 +1335,34 @@ pub(crate) fn rent_again(
     world: &mut World,
     terms: ContractTerms,
     tenant: HouseholdId,
+    now: SimTime,
+) -> Result<ContractId, ContractError> {
+    let until = now + SimTime::TICKS_PER_WEEK;
+    sign_and_pay(world, terms, tenant, false, until, now)
+}
+
+/// Ein neuer Mieter zieht am Tag eines Zahltags ein (Notiz 0098): wie [`rent_again`], aber die
+/// erste Woche endet schon mit dem nächsten Zahltag, und er bekommt bei Bedarf den
+/// Wohnkostenanteil.
+pub(crate) fn rent_first_week(
+    world: &mut World,
+    terms: ContractTerms,
+    tenant: HouseholdId,
+    now: SimTime,
+) -> Result<ContractId, ContractError> {
+    let since = now.ticks().saturating_sub(PAYDAY_OFFSET_TICKS);
+    let week = since / SimTime::TICKS_PER_WEEK + 1;
+    let until = SimTime(week * SimTime::TICKS_PER_WEEK + PAYDAY_OFFSET_TICKS);
+    sign_and_pay(world, terms, tenant, true, until, now)
+}
+
+/// Kaution und eine Woche, gezahlt bis `paid_until`.
+fn sign_and_pay(
+    world: &mut World,
+    terms: ContractTerms,
+    tenant: HouseholdId,
+    housing_benefit: bool,
+    paid_until: SimTime,
     now: SimTime,
 ) -> Result<ContractId, ContractError> {
     check_terms_free(world, &terms)?;
@@ -1314,7 +1380,7 @@ pub(crate) fn rent_again(
         reduction: Money::ZERO,
         utilities,
     };
-    let id = sign(world, terms, tenant, false, Money::ZERO, now)?;
+    let id = sign(world, terms, tenant, housing_benefit, Money::ZERO, now)?;
     let paid = BookingPurpose::RentDepositPaid { contract: id };
     let to = Party::Account(AccountId::RentDeposit(id));
     let booked = book(world, now, account.clone(), to, deposit, paid);
@@ -1327,7 +1393,7 @@ pub(crate) fn rent_again(
     let booked = book(world, now, account.clone(), to, rent, purpose);
     debug_assert_eq!(booked, rent.is_positive(), "erste Miete {id}");
     let contract = contract_mut(world, id);
-    contract.paid_until = Some(now + SimTime::TICKS_PER_WEEK);
+    contract.paid_until = Some(paid_until);
     contract.last_charge = Some(charge);
     contract.stats.charges = 1;
     contract.stats.on_time = 1;

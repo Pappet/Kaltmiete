@@ -1,9 +1,10 @@
 # 0015 – Frühstück vor der Schicht
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #37)
-- **Ergänzt durch:** 0016 (Pausen in der Außenwelt ersetzen die Mittagspause)
+- **Ergänzt durch:** 0016 (Pausen in der Außenwelt ersetzen die Mittagspause),
+  0053 (wer vor dem Wecker schon wach ist, beginnt den Morgen mit ihm)
 
 ## Kontext
 
@@ -69,7 +70,8 @@ Pendler, Seeds 1–3 (in Klammern Seeds 4–6), Tage 0–7:
 | diese Änderung | 166 (165) von 198 | 43,8 (42,7) |
 
 - Jeder der drei Teile ist nötig: Ohne einen davon fällt
-  `commuters_have_breakfast_and_stay_fed` durch (Hunger 37,3 bis 39,3).
+  `commuters_have_breakfast_and_stay_fed` durch (Hunger 37,3 bis 39,3). Seit Notiz
+  0016 heißt er `commuters_stay_fed` und prüft nur noch den Hunger.
 - Bäcker und Verkäufer profitieren vom längeren Morgen mit. Ihr mittlerer
   Hunger über Tage 0–8 steigt von 39,4 auf 44,1 bzw. von 39,7 auf 42,3.
 - Der Schlaf vor der Schicht wird 15 Minuten kürzer. Pünktlichkeit und

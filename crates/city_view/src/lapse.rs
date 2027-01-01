@@ -28,7 +28,6 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{Intent, LapseGoal, ObjectId, SimTime, TimeScale};
 use city_sim::SimWorld;
@@ -38,6 +37,7 @@ use crate::act::{self, Doing, NOTE_SECONDS, Note, Offer, ticks_at_x1};
 use crate::act_text::Row;
 use crate::autopilot::steers;
 use crate::bridge::{BridgeSet, Clockwork, Content, SCALE_KEYS, Sim, clock_keys};
+use crate::camera::{ViewWindow, unfocused};
 use crate::lapse_text;
 use crate::player::{self, MOVE_KEYS, Player, ViewMode, first_person, toggle};
 use crate::post::{self, Post, Repeat};
@@ -211,6 +211,21 @@ pub struct Resting {
 }
 
 impl Resting {
+    /// Nach dem Laden. Ein Zeitraffer im Stand endet mit 1×, aber sein Ziel bleibt
+    /// vorgeschlagen: Sonst stellte „Weiterschlafen“ den Wecker um.
+    pub fn resumed(sim: &SimWorld) -> Self {
+        let sleeps = sim.player_task().is_some_and(|task| {
+            let running = matches!(task.phase, PlayerPhase::Running { .. });
+            running && sim.latest_alarm(&task.interaction).is_some()
+        });
+        let until = sim.lapse().and_then(|lapse| lapse.until);
+        Self {
+            goal: until.map(|until| Goal { until, sleeps }),
+            seen: sim.last_halt().cloned(),
+            ..Self::default()
+        }
+    }
+
     fn sleep_panel(&self) -> bool {
         let what = self.panel.as_ref().map(|p| &p.what);
         matches!(what, Some(What::Sleep { .. } | What::SleepOn { .. }))
@@ -346,7 +361,7 @@ pub struct Wishes<'w> {
 /// `R`, `E` am Bett, Pfeil hoch und runter, Eingabe und die Ziffern.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     time: Res<Time<Real>>,
     (sim, offer, desk): (Res<Sim>, Res<Offer>, Option<Res<Desk>>),
     mut wishes: Wishes,
@@ -355,7 +370,7 @@ pub fn keys(
 ) {
     let (sim, resting) = (&sim.0, &mut *resting);
     resting.owns_e = false;
-    if wishes.clock.held || window.is_some_and(|w| !w.focused) || sim.player().is_none() {
+    if wishes.clock.held || unfocused(&window) || sim.player().is_none() {
         return;
     }
     if desk.is_some_and(|d| d.busy()) {
@@ -489,8 +504,9 @@ impl Resting {
     }
 }
 
-/// Beginnt den Zeitraffer: Tempo und Ziel im selben Bild. In der Pause beginnt keiner.
-fn launch(
+/// Beginnt den Zeitraffer: Tempo und Ziel im selben Bild. In der Pause beginnt keiner. Läuft
+/// nach `till::rest` und ersetzt dessen Tempo: Was der Spieler wählt, geht vor.
+pub(crate) fn launch(
     mode: Res<ViewMode>,
     (sim, post): (Res<Sim>, Res<Post>),
     mut clock: ResMut<Clockwork>,

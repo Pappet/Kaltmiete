@@ -7,14 +7,15 @@
 //! Das Postfach hängt nicht an der Entity des Spielers und bleibt nach einer
 //! Räumung lesbar. Ohne Spieler bleibt es leer und ändert keinen Hash.
 
-use super::{household_of_player, lives_at};
+use super::estate::repair;
+use super::{Player, household_of_player, lives_at};
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::maintenance::{Defect, DefectId, Defects, hash_time};
 use crate::rent::{Contracts, EndCause, RentEventKind, RentRules};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{ContractId, HouseholdId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ContractId, HouseholdId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -132,6 +133,68 @@ pub enum MessageKind {
     },
     /// Alles bezahlt, die Kündigung ist vom Tisch (16).
     Reinstated { contract: ContractId },
+    /// Vertretung im Laden `shop` angenommen (17). Verschwindet mit dem Ende der Schicht.
+    GigShift {
+        shop: PlaceId,
+        start: SimTime,
+        end: SimTime,
+    },
+    /// Der Makler bietet ihm das Haus `building` (`<viertel>/<gebäude>`) an (18): beim Kauf
+    /// `due_now`, der Rest in Wochenraten. `weekly_rent` zahlen die Mieter darin brutto.
+    HouseOffer {
+        building: String,
+        price: Money,
+        due_now: Money,
+        weekly_rate: Money,
+        weekly_rent: Money,
+    },
+    /// Es gehört ihm (19). `debt` ist noch in Raten zu zahlen.
+    HouseBought {
+        building: String,
+        debt: Money,
+        weekly_rate: Money,
+        weekly_tax: Money,
+    },
+    /// Rate oder Grundsteuer nicht voll gezahlt (20). Ist um `back_at` noch etwas offen, geht
+    /// das Haus zurück.
+    HouseRateOpen {
+        building: String,
+        open: Money,
+        back_at: SimTime,
+    },
+    /// Das Haus ging an den Verkäufer zurück (21).
+    HouseLost { building: String },
+    /// Die letzte Rate ist gezahlt (22).
+    HousePaidOff { building: String },
+    /// Im Haus, das ihm gehört, ist am Ort `place` etwas kaputt (23), gemeldet vom Mieter oder
+    /// dort, wo niemand melden kann. Was geschieht, entscheidet er (`Intent::DecideRepair`).
+    HouseDefect {
+        defect: DefectId,
+        object: ObjectId,
+        type_id: String,
+        place: PlaceId,
+    },
+    /// Es ist repariert, aber nicht von ihm (24).
+    HouseRepaired {
+        defect: DefectId,
+        object: ObjectId,
+        type_id: String,
+        place: PlaceId,
+    },
+    /// Auf sein Inserat für die Wohnung `unit` (`<viertel>/<wohnung>`) haben sich `count`
+    /// Haushalte gemeldet (30, Notiz 0098).
+    Applications { unit: String, count: u32 },
+    /// Der neue Mieter ist eingezogen und hat Kaution und erste Woche gezahlt (31).
+    TenantMovedIn {
+        contract: ContractId,
+        unit: String,
+        /// Familienname.
+        tenant: String,
+        deposit: Money,
+        rent: Money,
+    },
+    /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
+    TenantCancelled { unit: String, tenant: String },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -178,7 +241,9 @@ impl Mailbox {
         self.messages.retain(|m| {
             !matches!(
                 m.kind,
-                MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+                MessageKind::GigCrates { .. }
+                    | MessageKind::GigRepair { .. }
+                    | MessageKind::GigShift { .. }
             )
         });
     }
@@ -195,9 +260,10 @@ impl Mailbox {
     /// Entfernt die Nachrichten zu Objekten, für die `lost` gilt.
     pub(crate) fn forget_objects(&mut self, lost: impl Fn(ObjectId) -> bool) {
         self.messages.retain(|m| match &m.kind {
-            MessageKind::Defect { object, .. } | MessageKind::Repair { object, .. } => {
-                !lost(*object)
-            }
+            MessageKind::Defect { object, .. }
+            | MessageKind::Repair { object, .. }
+            | MessageKind::HouseDefect { object, .. }
+            | MessageKind::HouseRepaired { object, .. } => !lost(*object),
             MessageKind::SocialBenefit { .. }
             | MessageKind::Rent { .. }
             | MessageKind::Reminder { .. }
@@ -210,9 +276,18 @@ impl Mailbox {
             | MessageKind::Dismissal { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::Stored { .. }
             | MessageKind::MovedIn { .. }
-            | MessageKind::Reinstated { .. } => true,
+            | MessageKind::Reinstated { .. }
+            | MessageKind::HouseOffer { .. }
+            | MessageKind::HouseBought { .. }
+            | MessageKind::HouseRateOpen { .. }
+            | MessageKind::HouseLost { .. }
+            | MessageKind::HousePaidOff { .. }
+            | MessageKind::Applications { .. }
+            | MessageKind::TenantMovedIn { .. }
+            | MessageKind::TenantCancelled { .. } => true,
         });
     }
 
@@ -378,6 +453,98 @@ impl MessageKind {
                 h.write_u64(16);
                 h.write_u64(u64::from(contract.raw()));
             }
+            Self::GigShift { shop, start, end } => {
+                h.write_u64(17);
+                h.write_u64(u64::from(shop.raw()));
+                h.write_u64(start.ticks());
+                h.write_u64(end.ticks());
+            }
+            Self::HouseOffer {
+                building,
+                price,
+                due_now,
+                weekly_rate,
+                weekly_rent,
+            } => {
+                h.write_u64(18);
+                h.write_str(building);
+                for amount in [price, due_now, weekly_rate, weekly_rent] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseBought {
+                building,
+                debt,
+                weekly_rate,
+                weekly_tax,
+            } => {
+                h.write_u64(19);
+                h.write_str(building);
+                for amount in [debt, weekly_rate, weekly_tax] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseRateOpen {
+                building,
+                open,
+                back_at,
+            } => {
+                h.write_u64(20);
+                h.write_str(building);
+                money(h, *open);
+                h.write_u64(back_at.ticks());
+            }
+            Self::HouseLost { building } => {
+                h.write_u64(21);
+                h.write_str(building);
+            }
+            Self::HousePaidOff { building } => {
+                h.write_u64(22);
+                h.write_str(building);
+            }
+            Self::HouseDefect {
+                defect,
+                object,
+                type_id,
+                place,
+            }
+            | Self::HouseRepaired {
+                defect,
+                object,
+                type_id,
+                place,
+            } => {
+                let repaired = matches!(self, Self::HouseRepaired { .. });
+                h.write_u64(23 + u64::from(repaired));
+                h.write_u64(u64::from(defect.0));
+                h.write_u64(u64::from(object.raw()));
+                h.write_str(type_id);
+                h.write_u64(u64::from(place.raw()));
+            }
+            Self::Applications { unit, count } => {
+                h.write_u64(30);
+                h.write_str(unit);
+                h.write_u64(u64::from(*count));
+            }
+            Self::TenantMovedIn {
+                contract,
+                unit,
+                tenant,
+                deposit,
+                rent,
+            } => {
+                h.write_u64(31);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_str(tenant);
+                money(h, *deposit);
+                money(h, *rent);
+            }
+            Self::TenantCancelled { unit, tenant } => {
+                h.write_u64(32);
+                h.write_str(unit);
+                h.write_str(tenant);
+            }
         }
     }
 }
@@ -479,17 +646,57 @@ pub(crate) fn note_failure(world: &mut World, id: DefectId, now: SimTime) {
             type_id,
         };
         deliver(world, now, kind);
+    } else {
+        note_house_defect(world, id, now);
     }
 }
 
-/// Der Defekt `id` ist eben repariert worden und geschlossen.
-pub(crate) fn note_repair(world: &mut World, id: DefectId, now: SimTime) {
+/// Von dem offenen Defekt `id` weiß der Spieler als Eigentümer jetzt: gerade gemeldet, oder
+/// dort meldet niemand. Je Defekt höchstens ein Brief, und keiner für seine eigene Wohnung.
+pub(crate) fn note_house_defect(world: &mut World, id: DefectId, now: SimTime) {
+    let defect = world.resource::<Defects>().open.get(&id);
+    let Some(d) = defect.filter(|d| repair::is_known(world, d) && !lives_at(world, d.place)) else {
+        return;
+    };
+    let told = world
+        .resource::<Mailbox>()
+        .messages
+        .iter()
+        .any(|m| matches!(m.kind, MessageKind::HouseDefect { defect, .. } if defect == id));
+    if !told {
+        let kind = MessageKind::HouseDefect {
+            defect: id,
+            object: d.object,
+            type_id: d.type_id.clone(),
+            place: d.place,
+        };
+        deliver(world, now, kind);
+    }
+}
+
+/// Der Defekt `id` ist eben repariert worden und geschlossen, von `by` oder einem Betrieb von
+/// außerhalb.
+pub(crate) fn note_repair(world: &mut World, id: DefectId, by: Option<AgentId>, now: SimTime) {
     let defect = world.resource::<Defects>().closed.get(&id);
     if let Some((defect, object, type_id)) = at_home(world, defect) {
         let kind = MessageKind::Repair {
             defect,
             object,
             type_id,
+        };
+        deliver(world, now, kind);
+        return;
+    }
+    // Was er selbst repariert hat, weiß er.
+    let player = world.get_resource::<Player>().map(|p| p.id);
+    let defect = world.resource::<Defects>().closed.get(&id);
+    let defect = defect.filter(|d| repair::is_known(world, d) && (by.is_none() || by != player));
+    if let Some(d) = defect {
+        let kind = MessageKind::HouseRepaired {
+            defect: id,
+            object: d.object,
+            type_id: d.type_id.clone(),
+            place: d.place,
         };
         deliver(world, now, kind);
     }

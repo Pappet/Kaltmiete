@@ -3,15 +3,17 @@
 
 use city_content::Registry;
 use city_core::{PlaceId, SimTime};
+use city_scene::clock_text;
 use city_sim::player::{GIG_POSTED_HOUR, GigKind, GigView, GigWork};
 
-use crate::post_text::when;
+use crate::post_text::{due_in, when};
 
 /// Zeilen am Brett. Sie wählt nur `Q`, wie die Bewerbung an der Theke. Mieten kostet auf
 /// einen Schlag Kaution und erste Woche.
-pub const AT_BOARD: [&str; 4] = [CRATES, REPAIR, "gig.give_back", "home.rent"];
+pub const AT_BOARD: [&str; 5] = [CRATES, REPAIR, SHIFT, "gig.give_back", "home.rent"];
 const CRATES: &str = "gig.take_crates";
 const REPAIR: &str = "gig.take_repair";
+const SHIFT: &str = "gig.take_shift";
 /// Nach dieser Interaktion trägt er eine Kiste.
 pub const PICK_UP: &str = "gig.pick_crate";
 /// An der Palette ohne den Job dazu.
@@ -37,13 +39,13 @@ fn find(registry: &Registry, place: PlaceId) -> Option<(&str, &str, i8)> {
 }
 
 /// Name der Einheit: „Kiosk“, „Wohnung B5“.
-fn unit_name(registry: &Registry, place: PlaceId) -> &str {
+pub fn unit_name(registry: &Registry, place: PlaceId) -> &str {
     find(registry, place).map_or("Laden", |(unit, ..)| unit)
 }
 
 /// Mit Haus und Stockwerk: „Wohnung B5, Haus B, 3. Stock“. Heißt das Haus wie die Einheit,
 /// steht der Name nur einmal da: „Kiosk, Erdgeschoss“.
-fn address(registry: &Registry, place: PlaceId) -> String {
+pub fn address(registry: &Registry, place: PlaceId) -> String {
     let Some((unit, house, floor)) = find(registry, place) else {
         return "Unbekannt".to_owned();
     };
@@ -73,6 +75,7 @@ pub fn posted(interaction: &str, gigs: &[GigView], registry: &Registry) -> Optio
     let gig = gigs.iter().find(|g| match g.work {
         GigWork::Crates { .. } => interaction == CRATES,
         GigWork::Repair { .. } => interaction == REPAIR,
+        GigWork::Shift { .. } => interaction == SHIFT,
     })?;
     let unit = |place| unit_name(registry, place);
     let work = match &gig.work {
@@ -81,6 +84,14 @@ pub fn posted(interaction: &str, gigs: &[GigView], registry: &Registry) -> Optio
         GigWork::Repair { type_id, place, .. } => {
             let object = object_name(registry, type_id);
             format!("{object} reparieren, {}", unit(*place))
+        }
+        GigWork::Shift { shop, start, end } => {
+            format!(
+                "Vertretung {}–{}, {}",
+                clock(*start),
+                clock(*end),
+                unit(*shop)
+            )
         }
     };
     Some(format!("Job: {work} · {} Lohn", gig.wage))
@@ -99,6 +110,11 @@ pub fn taken(work: &GigWork, until: SimTime, registry: &Registry) -> String {
             object_name(registry, type_id),
             address(registry, *place)
         ),
+        GigWork::Shift { shop, start, .. } => format!(
+            "Vertretung angenommen: {}\nVon {} bis {until} an der Kasse",
+            unit_name(registry, *shop),
+            clock(*start)
+        ),
     }
 }
 
@@ -114,6 +130,7 @@ pub fn expired(kind: GigKind) -> &'static str {
     match kind {
         GigKind::Crates => "Zu spät: Der Kistenjob ist vorbei",
         GigKind::Repair => "Zu spät: Die Reparatur macht jemand anderes",
+        GigKind::Shift => "Du warst nicht da: Die Schicht macht jemand anderes",
     }
 }
 
@@ -141,6 +158,24 @@ pub fn repair_detail(place: PlaceId, until: SimTime, now: SimTime, registry: &Re
         "{}.\nWerkzeug hast du dabei.\n{}",
         address(registry, place),
         deadline(until, now)
+    )
+}
+
+pub fn shift_detail(
+    shop: PlaceId,
+    (start, end): (SimTime, SimTime),
+    now: SimTime,
+    registry: &Registry,
+) -> String {
+    let from = if start > now {
+        format!("{}, {}", clock_text(start), due_in(start, now))
+    } else {
+        when(start, now)
+    };
+    format!(
+        "{}.\nBeginn: {from}, bis {}.\nLohn gibt es am Ende der Schicht.",
+        address(registry, shop),
+        clock(end)
     )
 }
 
@@ -182,7 +217,7 @@ mod tests {
         };
         let repair = GigWork::Repair {
             object: object_id("mini", "b_flat_5_faucet"),
-            type_id: "faucet".into(),
+            type_id: "kitchen_sink".into(),
             place: place(&r, "b_flat_5_living"),
         };
         let gigs = |left| {
@@ -204,7 +239,7 @@ mod tests {
         );
         assert_eq!(
             row(REPAIR, 6).unwrap(),
-            "Job: Wasserhahn reparieren, Wohnung B5 · 20,00 € Lohn"
+            "Job: Küchenspüle reparieren, Wohnung B5 · 20,00 € Lohn"
         );
         assert_eq!(row("gig.give_back", 6), None);
         assert_eq!(posted(CRATES, &[], &r), None);
@@ -214,7 +249,7 @@ mod tests {
         );
         assert_eq!(
             taken(&repair, until, &r),
-            "Job angenommen, bis 20:00\nWasserhahn in Wohnung B5, Haus B, 3. Stock"
+            "Job angenommen, bis 20:00\nKüchenspüle in Wohnung B5, Haus B, 3. Stock"
         );
         let shop = place(&r, "kiosk_storage");
         assert_eq!(address(&r, shop), "Kiosk, Erdgeschoss");
@@ -227,6 +262,41 @@ mod tests {
         assert_eq!(
             repair_detail(flat, until, SimTime::at(2, 9, 0), &r),
             "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\nZeit war bis gestern 20:00."
+        );
+    }
+
+    /// Die Vertretung nennt Zeiten, Laden und Lohn, morgen auch den Tag.
+    #[test]
+    fn texte_der_vertretung() {
+        let r = registry();
+        let shop = place(&r, "kiosk_shop");
+        let (start, end) = (SimTime::at(1, 8, 3), SimTime::at(1, 18, 3));
+        let work = GigWork::Shift { shop, start, end };
+        let gig = GigView {
+            work: work.clone(),
+            wage: Money(8_667),
+            until: SimTime::at(1, 7, 3),
+            taken: false,
+        };
+        assert_eq!(
+            posted(SHIFT, &[gig], &r).unwrap(),
+            "Job: Vertretung 08:03–18:03, Kiosk · 86,67 € Lohn"
+        );
+        assert_eq!(posted(SHIFT, &[], &r), None);
+        assert_eq!(
+            taken(&work, end, &r),
+            "Vertretung angenommen: Kiosk\nVon 08:03 bis 18:03 an der Kasse"
+        );
+        let detail = |now| shift_detail(shop, (start, end), now, &r);
+        assert_eq!(
+            detail(SimTime::at(0, 20, 0)),
+            "Kiosk, Erdgeschoss.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
+             Lohn gibt es am Ende der Schicht."
+        );
+        assert_eq!(
+            detail(SimTime::at(1, 9, 0)),
+            "Kiosk, Erdgeschoss.\nBeginn: heute 08:03, bis 18:03.\n\
+             Lohn gibt es am Ende der Schicht."
         );
     }
 

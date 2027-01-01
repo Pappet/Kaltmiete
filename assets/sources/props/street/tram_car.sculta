@@ -1,0 +1,309 @@
+# Historische Berliner Straßenbahn (props/street/tram_car.glb)
+# Kaltmiete Basic Asset – Boxy 1980er/90er Tram im Stil einer Tatra KT4D (kurzer Gelenktriebwagen),
+# ohne reale Marken, Logos oder Kennzeichen.
+# Maße (Sculta Z-up, m): ca. 2.20 x 10.80 x 3.85 m (Dachoberkante ~3.16 m, Stromabnehmer 3.85 m).
+# Ausrichtung: Vorderseite Richtung -y (+Z in glTF), Heck Richtung +y (-Z in glTF).
+# Boden: Alle Drehgestell-Räder stehen exakt plan auf z = 0.000.
+# Fenster: dunkel und deckend (kein Alpha!).
+
+# --- Grundmaße ---
+body_hw = 1.09       # halbe Karosseriebreite (2.18 m, mit Leisten ~2.20 m)
+body_hy = 5.16       # halbe Wagenkastenlänge (10.32 m, mit Kupplung 10.80 m)
+
+# Drehgestelle & Räder (Normalspur ~1.435 m)
+wheel_r = 0.34       # Raddurchmesser 0.68 m -> Radmitte z = 0.34, Unterkante z = 0.00
+wheel_w = 0.13       # Radbreite
+wheel_x = 0.72       # Spurhalbweite
+bogie_y_f = -2.85    # vorderes Drehgestell
+bogie_y_r =  2.85    # hinteres Drehgestell
+axle_off = 0.85      # Achsabstand im Drehgestell (1.70 m)
+
+# Höhenzonen (Z)
+z_skirt_bot = 0.44
+z_skirt_top = 0.88
+z_lower_top = 1.54   # Ockergelb unter Fensterband
+z_win_top   = 2.66   # Cremebeiges Fensterband
+z_upper_top = 3.02   # Ockergelbes Dachband / Stirnheader
+z_roof_top  = 3.16   # Dachoberkante
+
+# --- 1. Drehgestelle & Stahlräder (alle exakt auf z = 0.000) ---
+def _wheel(wx, wy) = cyl(wheel_r, wheel_w, segs=16, axis="x") | move(wx, wy, wheel_r)
+
+_wheel_list = [
+    _wheel( wheel_x, bogie_y_f - axle_off),
+    _wheel(-wheel_x, bogie_y_f - axle_off),
+    _wheel( wheel_x, bogie_y_f + axle_off),
+    _wheel(-wheel_x, bogie_y_f + axle_off),
+    _wheel( wheel_x, bogie_y_r - axle_off),
+    _wheel(-wheel_x, bogie_y_r - axle_off),
+    _wheel( wheel_x, bogie_y_r + axle_off),
+    _wheel(-wheel_x, bogie_y_r + axle_off),
+]
+
+tram_wheels = union(_wheel_list)
+  | align_z0(0)
+  | smooth(35)
+  | mat("tram_wheel_steel", color=(0.14, 0.15, 0.17), metallic=0.72, roughness=0.48)
+
+# Drehgestell-Rahmen, Achswellen & Federn
+def _bogie_frame(by) = [
+    # Achswellen
+    cyl(0.065, 1.58, segs=6, axis="x", at=(0, by - axle_off, wheel_r)),
+    cyl(0.065, 1.58, segs=6, axis="x", at=(0, by + axle_off, wheel_r)),
+    # Längsträger außen
+    box(0.10, 2.28, 0.18, at=(-0.86, by, 0.42)),
+    box(0.10, 2.28, 0.18, at=( 0.86, by, 0.42)),
+    # Stirn- und Querträger
+    box(1.80, 0.12, 0.16, at=(0, by - 1.10, 0.42)),
+    box(1.80, 0.12, 0.16, at=(0, by + 1.10, 0.42)),
+    box(1.72, 0.42, 0.30, at=(0, by, 0.60)),
+    # Achslager-Blöcke
+    box(0.14, 0.24, 0.24, at=(-0.92, by - axle_off, wheel_r)),
+    box(0.14, 0.24, 0.24, at=( 0.92, by - axle_off, wheel_r)),
+    box(0.14, 0.24, 0.24, at=(-0.92, by + axle_off, wheel_r)),
+    box(0.14, 0.24, 0.24, at=( 0.92, by + axle_off, wheel_r)),
+]
+
+tram_bogies = union(_bogie_frame(bogie_y_f) + _bogie_frame(bogie_y_r))
+  | mat("tram_bogie_dark", color=(0.13, 0.14, 0.16), metallic=0.52, roughness=0.68)
+
+# --- 2. Dunkelanthrazitfarbene Schürze, Unterboden, Stoßfänger & Faltenbalg ---
+# Schürzensegmente lassen die beiden Drehgestelle seitlich sauber sichtbar
+_skirt_f = box(body_hw * 2, 1.06, z_skirt_top - z_skirt_bot, at=(0, -4.63, (z_skirt_bot + z_skirt_top) / 2))
+_skirt_m = box(body_hw * 2, 3.06, z_skirt_top - z_skirt_bot, at=(0,  0.00, (z_skirt_bot + z_skirt_top) / 2))
+_skirt_r = box(body_hw * 2, 1.06, z_skirt_top - z_skirt_bot, at=(0,  4.63, (z_skirt_bot + z_skirt_top) / 2))
+# Durchgehender Unterrahmen über den Drehgestellen (schließt die Radhäuser nach oben)
+_underframe = box(body_hw * 2 - 0.10, body_hy * 2 - 0.10, 0.18, at=(0, 0, 0.80))
+
+# Stoßfänger vorn & hinten
+_bumper_f = box(2.14, 0.22, 0.24, at=(0, -body_hy - 0.04, 0.56))
+_bumper_r = box(2.14, 0.22, 0.24, at=(0,  body_hy + 0.04, 0.56))
+
+# Gelenk-Faltenbalg in der Wagenmitte (typisches KT4D-Merkmal)
+_bellows_core = box(body_hw * 2 - 0.08, 0.52, z_upper_top - z_skirt_top - 0.02, at=(0, 0, (z_skirt_top + z_upper_top) / 2))
+_bellows_rib_f = box(body_hw * 2 - 0.03, 0.05, z_upper_top - z_skirt_top + 0.02, at=(0, -0.14, (z_skirt_top + z_upper_top) / 2))
+_bellows_rib_m = box(body_hw * 2 - 0.03, 0.05, z_upper_top - z_skirt_top + 0.02, at=(0,  0.00, (z_skirt_top + z_upper_top) / 2))
+_bellows_rib_r = box(body_hw * 2 - 0.03, 0.05, z_upper_top - z_skirt_top + 0.02, at=(0,  0.14, (z_skirt_top + z_upper_top) / 2))
+
+# Umlaufende dunkle Gummischutzleiste unter dem Fensterband
+_rub_l = box(0.032, body_hy * 2 - 0.06, 0.055, at=(-body_hw - 0.008, 0, 0.91))
+_rub_r = box(0.032, body_hy * 2 - 0.06, 0.055, at=( body_hw + 0.008, 0, 0.91))
+
+tram_skirt = union([
+    _skirt_f, _skirt_m, _skirt_r, _underframe,
+    _bumper_f, _bumper_r,
+    _bellows_core, _bellows_rib_f, _bellows_rib_m, _bellows_rib_r,
+    _rub_l, _rub_r,
+]) | mat("tram_anthracite_skirt", color=(0.17, 0.18, 0.20), metallic=0.18, roughness=0.72)
+
+# --- 3. Einfache Mittelkupplung vorn & hinten (Länge exakt 10.80 m) ---
+_coupler_f = [
+    box(0.32, 0.22, 0.20, at=(0, -5.24, 0.44)),
+    box(0.18, 0.14, 0.14, at=(0, -5.33, 0.44)),
+]
+_coupler_r = [
+    box(0.32, 0.22, 0.20, at=(0, 5.24, 0.44)),
+    box(0.18, 0.14, 0.14, at=(0, 5.33, 0.44)),
+]
+tram_couplers = union(_coupler_f + _coupler_r)
+  | mat("tram_coupler_iron", color=(0.20, 0.21, 0.23), metallic=0.68, roughness=0.50)
+
+# --- 4. Wagenkasten: Ockergelb (Ober- & Untergurt) ---
+# Vorder- und Hinterteil getrennt um den Gelenkbalg
+_seg_len = body_hy - 0.26
+_seg_yc = 0.26 + _seg_len / 2
+
+# Unterer ockergelber Gurt (z = 0.88..1.54)
+_ochre_low_f = box(body_hw * 2, _seg_len, z_lower_top - z_skirt_top, at=(0, -_seg_yc, (z_skirt_top + z_lower_top) / 2))
+_ochre_low_r = box(body_hw * 2, _seg_len, z_lower_top - z_skirt_top, at=(0,  _seg_yc, (z_skirt_top + z_lower_top) / 2))
+
+# Oberes ockergelbes Dach-/Headerband (z = 2.66..3.02)
+_ochre_up_f = box(body_hw * 2, _seg_len, z_upper_top - z_win_top, at=(0, -_seg_yc, (z_win_top + z_upper_top) / 2))
+_ochre_up_r = box(body_hw * 2, _seg_len, z_upper_top - z_win_top, at=(0,  _seg_yc, (z_win_top + z_upper_top) / 2))
+
+tram_body_ochre = union([_ochre_low_f, _ochre_low_r, _ochre_up_f, _ochre_up_r])
+  | mat("tram_ochre_yellow", color=(0.76, 0.56, 0.18), metallic=0.06, roughness=0.56)
+
+# --- 5. Cremebeiges Fensterband (z = 1.54..2.66) ---
+_cream_f = box(body_hw * 2, _seg_len, z_win_top - z_lower_top, at=(0, -_seg_yc, (z_lower_top + z_win_top) / 2))
+_cream_r = box(body_hw * 2, _seg_len, z_win_top - z_lower_top, at=(0,  _seg_yc, (z_lower_top + z_win_top) / 2))
+
+# Dezente Regenrinne oben auf den Längsseiten
+_drip_l = box(0.030, body_hy * 2, 0.028, at=(-body_hw - 0.008, 0, z_upper_top - 0.01))
+_drip_r = box(0.030, body_hy * 2, 0.028, at=( body_hw + 0.008, 0, z_upper_top - 0.01))
+
+tram_window_band = union([_cream_f, _cream_r, _drip_l, _drip_r])
+  | mat("tram_cream_band", color=(0.84, 0.80, 0.68), metallic=0.05, roughness=0.58)
+
+# --- 6. Dachschale (leicht abgeschrägt, verwittertes Dachgrau) ---
+_roof_prof = [
+    (-body_hw + 0.01, z_upper_top - 0.01),
+    ( body_hw - 0.01, z_upper_top - 0.01),
+    ( body_hw - 0.14, z_roof_top),
+    (-body_hw + 0.14, z_roof_top),
+]
+# extrude2d legt Profil in (x, y) und extrudiert entlang z; rot(90,0,0) bildet (x, y, z) -> (x, -z, y) ab
+_roof_f = extrude2d(_roof_prof, 0.26, body_hy - 0.02) | rot(90, 0, 0)
+_roof_r = extrude2d(_roof_prof, -body_hy + 0.02, -0.26) | rot(90, 0, 0)
+
+# Dachkästen (Widerstands- & Lüfterkästen)
+_hvac_1 = box(1.16, 1.40, 0.19, at=(0,  1.25, z_roof_top + 0.085))
+_hvac_2 = box(0.92, 0.86, 0.16, at=(0,  2.85, z_roof_top + 0.070))
+_hvac_3 = box(0.84, 0.62, 0.15, at=(0, -4.15, z_roof_top + 0.065))
+
+tram_roof = union([_roof_f, _roof_r, _hvac_1, _hvac_2, _hvac_3])
+  | mat("tram_roof_grey", color=(0.46, 0.45, 0.42), metallic=0.14, roughness=0.76)
+
+# --- 7. Dunkle, deckende Fenster (KEIN Alpha!) ---
+_wz0 = 1.66
+_wz1 = 2.54
+_wzh = _wz1 - _wz0
+_wzc = (_wz0 + _wz1) / 2
+
+# Front- & Heckscheibe (panoramisch, geteilt durch Mittelsteg)
+_ws_f = box(1.94, 0.030, _wzh, at=(0, -body_hy - 0.008, _wzc))
+_ws_r = box(1.94, 0.030, _wzh, at=(0,  body_hy + 0.008, _wzc))
+
+# Linke Seite (-x): durchgehende Reihe Fahrgastfenster (keine Türen)
+def _win_l(yc, wy) = box(0.030, wy, _wzh, at=(-body_hw - 0.008, yc, _wzc))
+
+_wins_l = [
+    _win_l(-4.52, 0.90),
+    _win_l(-3.40, 1.06),
+    _win_l(-2.16, 1.06),
+    _win_l(-0.92, 1.06),
+    _win_l( 0.92, 1.06),
+    _win_l( 2.16, 1.06),
+    _win_l( 3.40, 1.06),
+    _win_l( 4.52, 0.90),
+]
+
+# Rechte Seite (+x): Fahrerfenster + Fahrgastfenster + schmale hohe Türfenster
+def _win_r(yc, wy) = box(0.030, wy, _wzh, at=(body_hw + 0.008, yc, _wzc))
+def _door_win_r(yc) = [
+    box(0.028, 0.23, 1.24, at=(body_hw + 0.006, yc - 0.36, 1.88)),
+    box(0.028, 0.23, 1.24, at=(body_hw + 0.006, yc - 0.11, 1.88)),
+    box(0.028, 0.23, 1.24, at=(body_hw + 0.006, yc + 0.11, 1.88)),
+    box(0.028, 0.23, 1.24, at=(body_hw + 0.006, yc + 0.36, 1.88)),
+]
+
+_wins_r = [
+    _win_r(-4.82, 0.44),   # Fahrerhaus-Seitenfenster
+    _win_r(-2.68, 1.06),
+    _win_r(-1.42, 1.06),
+    _win_r(-0.56, 0.42),
+    _win_r( 2.08, 0.86),
+    _win_r( 2.96, 0.66),
+    _win_r( 4.82, 0.44),
+] + _door_win_r(-3.88) + _door_win_r(0.96) + _door_win_r(3.96)
+
+tram_windows = union([_ws_f, _ws_r] + _wins_l + _wins_r)
+  | mat("tram_window_dark", color=(0.10, 0.12, 0.15), roughness=0.14, metallic=0.25)
+
+# --- 8. Dunkle Zier-, Türfugen-, Scheibenrahmen-, Spiegel- & Zielfilmkästen ---
+# Falttür-Fugen auf der rechten Seite (+x)
+def _door_seams_r(yc) = [
+    # Äußere Rahmen oben/unten/links/rechts
+    box(0.020, 0.026, 2.08, at=(body_hw + 0.011, yc - 0.56, 1.56)),
+    box(0.020, 0.026, 2.08, at=(body_hw + 0.011, yc + 0.56, 1.56)),
+    box(0.020, 1.14,  0.028, at=(body_hw + 0.011, yc, 2.60)),
+    box(0.020, 1.14,  0.028, at=(body_hw + 0.011, yc, 0.52)),
+    # Mittelspalt & Faltlinien
+    box(0.020, 0.026, 2.08, at=(body_hw + 0.012, yc, 1.56)),
+    box(0.018, 0.016, 2.06, at=(body_hw + 0.011, yc - 0.23, 1.56)),
+    box(0.018, 0.016, 2.06, at=(body_hw + 0.011, yc + 0.23, 1.56)),
+]
+
+# Mittelstege Front-/Heckscheibe & Scheibenwischer
+_ws_pillars = [
+    box(0.036, 0.044, _wzh + 0.02, at=(0, -body_hy - 0.010, _wzc)),
+    box(0.036, 0.044, _wzh + 0.02, at=(0,  body_hy + 0.010, _wzc)),
+    box(0.46, 0.020, 0.020, at=(0, 0, 0)) | rot(0, -14, 0) | move(-0.46, -body_hy - 0.026, 1.78),
+    box(0.46, 0.020, 0.020, at=(0, 0, 0)) | rot(0, -14, 0) | move( 0.42, -body_hy - 0.026, 1.78),
+]
+
+# Zielanzeige-Kästen (dunkel) vorn & hinten im oberen Dachband
+_rollbox_f = box(1.24, 0.06, 0.26, at=(0, -body_hy - 0.022, 2.83))
+_rollbox_r = box(1.24, 0.06, 0.26, at=(0,  body_hy + 0.022, 2.83))
+
+# Kompakte Außenspiegel vorn
+_mirrors = [
+    box(0.11, 0.024, 0.024, at=(-body_hw - 0.05, -4.86, 2.05)),
+    box(0.045, 0.09, 0.26,  at=(-body_hw - 0.10, -4.84, 1.98)),
+    box(0.11, 0.024, 0.024, at=( body_hw + 0.05, -4.86, 2.05)),
+    box(0.045, 0.09, 0.26,  at=( body_hw + 0.10, -4.84, 1.98)),
+]
+
+tram_trim = union(
+    _door_seams_r(-3.88) + _door_seams_r(0.96) + _door_seams_r(3.96)
+    + _ws_pillars
+    + [_rollbox_f, _rollbox_r]
+    + _mirrors
+) | mat("tram_trim_dark", color=(0.15, 0.16, 0.18), metallic=0.12, roughness=0.74)
+
+# --- 9. Zielanzeige-Balken (hellcreme, ohne Schrift) ---
+tram_rollsign = union([
+    box(1.10, 0.020, 0.13, at=(0, -body_hy - 0.048, 2.83)),
+    box(1.10, 0.020, 0.13, at=(0,  body_hy + 0.048, 2.83)),
+]) | mat("tram_rollsign_cream", color=(0.90, 0.87, 0.74), metallic=0.04, roughness=0.52, emissive=(0.42, 0.37, 0.24))
+
+# --- 10. Scheinwerfer, Blinker & Rückleuchten ---
+tram_headlights = union([
+    cyl(0.095, 0.036, segs=12, axis="y", at=(-0.66, -body_hy - 0.014, 1.12)),
+    cyl(0.095, 0.036, segs=12, axis="y", at=( 0.66, -body_hy - 0.014, 1.12)),
+    box(0.16, 0.030, 0.09, at=(-0.44, -body_hy - 0.012, 1.12)),
+    box(0.16, 0.030, 0.09, at=( 0.44, -body_hy - 0.012, 1.12)),
+]) | mat("tram_headlight_pale", color=(0.92, 0.90, 0.80), metallic=0.10, roughness=0.18, emissive=(0.90, 0.80, 0.55))
+
+tram_taillights = union([
+    box(0.22, 0.034, 0.12, at=(-0.72, body_hy + 0.014, 1.12)),
+    box(0.22, 0.034, 0.12, at=( 0.72, body_hy + 0.014, 1.12)),
+    box(0.09, 0.028, 0.07, at=(-0.86, body_hy + 0.012, 2.78)),
+    box(0.09, 0.028, 0.07, at=( 0.86, body_hy + 0.012, 2.78)),
+]) | mat("tram_taillight_red", color=(0.74, 0.11, 0.09), metallic=0.06, roughness=0.26, emissive=(0.40, 0.03, 0.02))
+
+tram_indicators = union([
+    box(0.10, 0.032, 0.10, at=(-0.88, -body_hy - 0.012, 1.12)),
+    box(0.10, 0.032, 0.10, at=( 0.88, -body_hy - 0.012, 1.12)),
+    box(0.10, 0.032, 0.10, at=(-0.90,  body_hy + 0.012, 1.12)),
+    box(0.10, 0.032, 0.10, at=( 0.90,  body_hy + 0.012, 1.12)),
+]) | mat("tram_indicator_amber", color=(0.84, 0.46, 0.09), metallic=0.05, roughness=0.30)
+
+# --- 11. Schmaler Dach-Stromabnehmer (Einholm-Pantograph, segs=6, Oberkante 3.85 m) ---
+_p_y = -2.25
+_p_base_z = z_roof_top + 0.08
+# Grundrahmen & Isolatoren
+_p_frame = [
+    box(0.94, 0.68, 0.04, at=(0, _p_y, _p_base_z)),
+    cyl(0.042, 0.09, segs=6, z0=z_roof_top - 0.01) | move(-0.42, _p_y - 0.28, 0),
+    cyl(0.042, 0.09, segs=6, z0=z_roof_top - 0.01) | move( 0.42, _p_y - 0.28, 0),
+    cyl(0.042, 0.09, segs=6, z0=z_roof_top - 0.01) | move(-0.42, _p_y + 0.28, 0),
+    cyl(0.042, 0.09, segs=6, z0=z_roof_top - 0.01) | move( 0.42, _p_y + 0.28, 0),
+]
+
+# Unterarm: schräg nach hinten-oben (+y, +z) -> negatives rx kippt +z Richtung +y
+# dy = 0.72 * sin(62°) = 0.636, dz = 0.72 * cos(62°) = 0.338
+_p_low_l = cyl(0.018, 0.72, segs=6, z0=0) | rot(-62, 0, 0) | move(-0.18, _p_y - 0.12, _p_base_z + 0.02)
+_p_low_r = cyl(0.018, 0.72, segs=6, z0=0) | rot(-62, 0, 0) | move( 0.18, _p_y - 0.12, _p_base_z + 0.02)
+_p_knee_y = _p_y - 0.12 + 0.636
+_p_knee_z = _p_base_z + 0.02 + 0.338
+_p_knee  = cyl(0.022, 0.42, segs=6, axis="x", at=(0, _p_knee_y, _p_knee_z))
+
+# Oberarm: schräg nach vorn-oben (-y, +z) -> positives rx kippt +z Richtung -y
+# dy = -0.60 * sin(67°) = -0.552, dz = 0.60 * cos(67°) = 0.234
+_p_up_l = cyl(0.016, 0.60, segs=6, z0=0) | rot(67, 0, 0) | move(-0.16, _p_knee_y, _p_knee_z)
+_p_up_r = cyl(0.016, 0.60, segs=6, z0=0) | rot(67, 0, 0) | move( 0.16, _p_knee_y, _p_knee_z)
+
+# Schleifleisten-Wippe (Oberkante exakt ~3.85 m)
+_p_head_y = _p_knee_y - 0.552
+_p_head_z = _p_knee_z + 0.234
+_p_head = [
+    box(1.18, 0.045, 0.020, at=(0, _p_head_y - 0.06, _p_head_z + 0.008)),
+    box(1.18, 0.045, 0.020, at=(0, _p_head_y + 0.06, _p_head_z + 0.008)),
+    box(0.05, 0.18,  0.020, at=(-0.44, _p_head_y, _p_head_z)),
+    box(0.05, 0.18,  0.020, at=( 0.44, _p_head_y, _p_head_z)),
+    cyl(0.014, 0.36, segs=6, axis="x", at=(0, _p_head_y, _p_head_z)),
+]
+
+tram_pantograph = union(_p_frame + [_p_low_l, _p_low_r, _p_knee, _p_up_l, _p_up_r] + _p_head)
+  | mat("tram_pantograph_metal", color=(0.18, 0.19, 0.21), metallic=0.78, roughness=0.40)

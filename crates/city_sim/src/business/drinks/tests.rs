@@ -2,9 +2,10 @@
 
 use super::super::stock_tests::assert_conserved;
 use super::*;
+use crate::day_plan::Role;
 use crate::goods::{CreateReason, Item};
 use crate::objects::ObjectIndex;
-use crate::scheduler::AgentRng;
+use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::SimWorld;
 use city_content::{CrateDef, Registry, WalkInDrinksDef};
 use city_core::AgentId;
@@ -16,10 +17,12 @@ fn account() -> AccountId {
     AccountId::business("mini", "kiosk")
 }
 
-/// `mini` mit diesen Werten für den Kiosk; `edit` ändert den Rest.
+/// `mini` mit diesen Werten für den Kiosk und ohne Flaschensammler, damit liegen bleibt, was
+/// die Laufkundschaft hinterlässt; `edit` ändert den Rest.
 fn registry(edit: impl Fn(&mut WalkInDrinksDef)) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    crate::test_support::without_collector(&mut reg);
     let mut def = WalkInDrinksDef {
         per_hour: [("water", 2), ("lemonade", 2), ("beer", 3)]
             .map(|(good, n)| (good.to_owned(), n))
@@ -279,7 +282,7 @@ fn full_rooms_use_the_bin_and_then_nothing() {
         let mut reg = registry(edit);
         reg.balance.items.max_loose_public_room = room;
         reg.balance.items.max_loose_public_total = total;
-        let bin = reg.objects.get_mut("trash_bin").unwrap();
+        let bin = reg.objects.get_mut("street_trash_can").unwrap();
         bin.container.as_mut().unwrap().volume = volume;
         let mut sim = world(&reg, 3);
         let sale = planned(&sim, now);
@@ -293,7 +296,7 @@ fn full_rooms_use_the_bin_and_then_nothing() {
     // Ohne Mülleimer bleibt nur der Abgang.
     let mut reg = registry(edit);
     reg.balance.items.max_loose_public_room = 5;
-    reg.objects.get_mut("trash_bin").unwrap().container = None;
+    reg.objects.get_mut("street_trash_can").unwrap().container = None;
     let sale = planned(&world(&reg, 3), now);
     assert_eq!(count(&sale), [5, 0, 7]);
 }
@@ -371,15 +374,23 @@ fn crates_follow_seed_and_day() {
 #[test]
 fn a_closed_shop_sells_nothing() {
     let mut sim = world(&registry(with_crate(1_000)), 3);
+    // Auch niemand, der einspringen könnte (Notiz 0094).
     let staff: Vec<AgentId> = {
-        let businesses = sim.world().resource::<Businesses>();
-        let days = &businesses.by_account[&account()].days;
-        days[&0].duty.keys().copied().collect()
+        let world = sim.world();
+        let roles = world.resource::<AgentIndex>().0.iter();
+        roles
+            .filter(|&(_, &e)| {
+                let role = world.get::<Role>(e).map(|r| r.role_id.as_str());
+                matches!(role, Some("shopkeeper" | "unemployed"))
+            })
+            .map(|(&id, _)| id)
+            .collect()
     };
     sim.run_until(SimTime::at(0, 7, 0), true);
     for id in staff {
         assert!(sim.despawn_agent(id));
     }
+    assert_eq!(sim.business_closed_on(&account(), 0), Some(true));
     sim.run_until(SimTime::at(1, 0, 0), true);
     assert_eq!(booked(&sim), []);
     assert!(loose(&sim).is_empty());

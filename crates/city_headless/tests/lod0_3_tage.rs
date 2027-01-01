@@ -42,9 +42,13 @@ fn kamerafahrt_kommt_ueberall_vorbei() {
             ScenarioIntent::Focus { place, .. } => Some(spot(layout.place_id(place).unwrap())),
             ScenarioIntent::TimeScale { .. }
             | ScenarioIntent::ReportDefect { .. }
+            | ScenarioIntent::DecideRepair { .. }
             | ScenarioIntent::Choose { .. }
             | ScenarioIntent::Autopilot { .. }
-            | ScenarioIntent::PayArrears { .. } => None,
+            | ScenarioIntent::PayArrears { .. }
+            | ScenarioIntent::AdvertiseFlat { .. }
+            | ScenarioIntent::AnswerApplicant { .. }
+            | ScenarioIntent::StandAt { .. } => None,
         })
         .collect();
     assert_eq!(visited, all);

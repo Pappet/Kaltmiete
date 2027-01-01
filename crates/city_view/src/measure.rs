@@ -4,6 +4,7 @@
 
 pub mod parent;
 pub mod run;
+mod slow;
 mod table;
 
 use bevy::math::Vec3;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::args::{Args, START_DAY};
 use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
+use slow::SlowFrame;
 
 /// So lange zählt die Messung je Szene (Sekunden); kürzer ist eine Probe.
 pub const FULL_SECONDS: u32 = 60;
@@ -243,8 +245,12 @@ pub struct SceneResult {
     pub models: Option<ShownModels>,
     /// Türblätter als Modelle; `None` mit `--kaesten`.
     pub doors: Option<ShownModels>,
+    /// Kulisse (Notiz 0075); `None` mit `--kaesten`.
+    pub decor: Option<ShownDecor>,
     /// Bewohner als Figuren; `None`, wenn alle Kapseln sind (`--kapseln` oder ohne GLBs).
     pub figures: Option<ShownFigures>,
+    /// Die langsamsten Bilder, das langsamste zuerst.
+    pub slow: Vec<SlowFrame>,
 }
 
 /// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über
@@ -276,6 +282,18 @@ pub struct ShownModels {
     /// Typen, für die der Content ein Modell nennt, oder Arten von Türen.
     pub wanted: u32,
     /// Dreiecke im ganzen Viertel: Daran sind GLBs aus alten Quellen zu erkennen.
+    pub triangles: u32,
+}
+
+/// Welche Kulisse im Viertel stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownDecor {
+    /// Gelesene Props.
+    pub loaded: u32,
+    /// Props, die der Content aufstellt.
+    pub wanted: u32,
+    /// Aufgestellte Stücke im ganzen Viertel und ihre Dreiecke.
+    pub pieces: u32,
     pub triangles: u32,
 }
 

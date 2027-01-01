@@ -1,0 +1,57 @@
+# Maschendrahtzaun-Endfeld (props/street/chainlink_fence_short.glb)
+# Kaltmiete Basic Asset – Kurzes Endfeld zu chainlink_fence (178×12×180 cm): schließt an Ecke und Hauswand, wo kein 2-m-Feld mehr passt, mit Rohrpfosten, Spannstangen und Drahtgeflecht, Boden bei z = 0.
+# Ausrichtung: symmetrisch um x = 0, y = 0; Zaunverlauf in X (1,78 m), -Y ist Vorderseite (+Z in glTF), Boden exakt bei z = 0.
+# Steht in langer Reihe, deshalb schlicht: unter 400 Dreiecke, Drähte dreikantig, keine Booleans. Der
+# Fuß ist 12 cm tief, sonst verschwindet das Feld im Raster der Navigation (Notiz 0036).
+
+length    = 1.780
+post_x    = length * 0.5 - 0.030
+r_post    = 0.024
+h_total   = 1.800
+
+z_rail_lo = 0.080
+z_rail_hi = 1.720
+
+# Innenfeld des Drahtgeflechts (bis in Pfosten und Spannstangen)
+x_in      = post_x - 0.015
+h_half    = (z_rail_hi - z_rail_lo) * 0.5
+z_mid     = (z_rail_hi + z_rail_lo) * 0.5
+r_wire    = 0.0038
+grid_step = 0.220
+n_side    = 7
+
+def _max(a, b) = (a + b + abs(a - b)) * 0.5
+def _min(a, b) = (a + b - abs(a - b)) * 0.5
+
+galv_posts = [
+    cyl(r_post, h_total - 0.030, segs=8, z0=0.010) | move(-post_x, 0, 0),
+    cyl(r_post, h_total - 0.030, segs=8, z0=0.010) | move( post_x, 0, 0),
+]
+  | smooth(50)
+  | mat("fence_galv_post", color=(0.58, 0.60, 0.59), metallic=0.68, roughness=0.56)
+
+# Kappen (Oberkante exakt bei z = 1,80 m) und drei Spanndrähte
+_span = post_x * 2
+rails_and_caps = [
+    box(0.056, 0.056, 0.024, z0=h_total - 0.024) | move(-post_x, 0, 0),
+    box(0.056, 0.056, 0.024, z0=h_total - 0.024) | move( post_x, 0, 0),
+    box(_span, 0.016, 0.016, at=(0, 0, z_rail_lo)),
+    box(_span, 0.011, 0.011, at=(0, 0, 0.900)),
+    box(_span, 0.016, 0.016, at=(0, 0, z_rail_hi)),
+] | mat("fence_galv_cap", color=(0.50, 0.52, 0.52), metallic=0.65, roughness=0.62)
+
+base_collars = [
+    box(0.060, 0.120, 0.024, z0=0) | move(-post_x, 0, 0),
+    box(0.060, 0.120, 0.024, z0=0) | move( post_x, 0, 0),
+] | mat("fence_base_collar", color=(0.17, 0.16, 0.16), metallic=0.55, roughness=0.78)
+
+# Rautengeflecht aus Diagonalen z - z_mid = ±x + c, vorn und hinten leicht versetzt
+def _from(c) = _max(-x_in, -h_half - c)
+def _to(c) = _min(x_in, h_half - c)
+def _wire(c) = cyl(r_wire, (_to(c) - _from(c)) * sqrt(2), segs=3, axis=x)
+  | rot(0, -45, 0)
+  | move((_from(c) + _to(c)) * 0.5, -0.0045, (_from(c) + _to(c)) * 0.5 + c)
+
+_lines = [_wire((i - n_side) * grid_step) for i in range(2 * n_side + 1)]
+wire_mesh = [w | move(0, 0, z_mid) for w in _lines] + [w | rot(0, 0, 180) | move(0, 0, z_mid) for w in _lines]
+  | mat("fence_galv_wire", color=(0.62, 0.64, 0.62), metallic=0.62, roughness=0.60)

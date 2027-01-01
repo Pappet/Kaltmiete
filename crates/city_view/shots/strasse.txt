@@ -1,0 +1,30 @@
+# Aufnahmeserie „Straße und Höfe“ (Issues #276 und #295, Notiz 0075), bei Tag und bei Nacht.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/strasse.txt --out DIR
+#
+# Zur vollen fünften Minute hält die Tram, mittags und nachts nur alle 20 Minuten (Notiz 0087). An der
+# Haltestelle stünde die Kamera dann in ihr: 04, 10 und 13 liegen deshalb dazwischen.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:2.5,0,7.5,-80,-4        alle strasse_01_von_westen.png      # die ganze Ackerstraße
+2 12:00 fp:63.5,0,7.5,80,-4        alle strasse_02_von_osten.png
+2 12:00 fp:12,0,6.5,85,-6          alle strasse_03_ende_west.png       # Schranken
+2 12:10 fp:52,0,6.5,-85,-6         alle strasse_04_ende_ost.png        # Schranken, Baustelle
+2 12:00 fp:1.6,0,1.4,-95,-5        alle strasse_05_gehweg_nord.png
+2 12:00 fp:10.5,0,8.0,155,-4       alle strasse_06_baeckerei.png
+2 12:00 fp:18.5,0,7.0,180,-4       alle strasse_07_kiosk.png           # Verteilerkasten, Tor
+2 12:00 fp:31.4,0,1.9,82,6          alle strasse_08_haus_b.png          # Laden-Ausleger, Fallrohr
+2 12:00 fp:36,0,7.0,175,-4         alle strasse_09_gemeindezentrum.png
+2 12:10 fp:50.5,0,6.5,170,-3       alle strasse_10_haltestelle.png     # Telefonzelle, Litfaßsäule, Zaun
+2 12:30 fp:10,0,-13.0,15,-5        alle hof_01_a.png                   # Eisenzaun
+2 12:00 fp:14.6,0,-16,-142,-8        alle hof_02_a_tonnen.png            # Müllplatz und Tor
+2 12:00 fp:32,0,-13.0,-15,-5       alle hof_03_b.png                   # Maschendraht
+2 12:00 fp:36.2,0,-16,-142,-8       alle hof_04_b_tonnen.png
+2 12:00 fp:21,0,-2,0,-4            alle hof_05_gasse.png               # Tor von der Straße aus
+2 12:00 33,42,26,0,-60             alle strasse_11_uebersicht.png
+2 12:00 22,20,-34,180,-50          alle hof_06_von_oben.png
+2 23:00 fp:2.5,0,7.5,-80,-4        alle strasse_12_nacht.png
+2 23:10 fp:50.5,0,6.5,170,-3       alle strasse_13_haltestelle_nacht.png
+2 23:00 fp:10,0,-13.0,15,-5        alle hof_07_a_nacht.png
+2 23:00 fp:32,0,-13.0,-15,-5       alle hof_08_b_nacht.png

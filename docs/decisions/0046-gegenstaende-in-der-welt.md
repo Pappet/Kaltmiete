@@ -360,6 +360,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - `member_roles` in einem Szenario ändert die Rolle einzelner Personen eines
   Haushalts, gezählt ab 1; `members` besetzt weiter den ganzen.
 - `pfand_7_tage`: Der Alleinstehende in `a_flat_4` ist Sammler statt arbeitslos.
+  *Nachtrag (Notiz 0081):* Seitdem wohnt in `mini` fest ein Sammler, in `a_flat_1`. In diesem
+  Szenario setzt er aus.
   Der Release-Test `pfand` prüft auf drei Seeds Auszahlung an mindestens fünf der
   sechs Öffnungstage, jede genau eine Buchung in Höhe des Pfandwerts, alle elf
   Außenbereiche und einen nie vollen Automaten.
@@ -384,7 +386,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
    ohne Größe lädt kein Stand mehr, in dem ein Handwerker sein Werkzeug trägt.
 6. **Wohin legt ein Bewohner etwas ab, wenn man zusieht (LOD 0)?** Vorläufig
    überall derselbe zufällige Punkt im Raum. „Vor die Füße“ aus dem Projektplan
-   kommt mit den Möbelprüfungen in 3.12.
+   kommt mit den Möbelprüfungen in 3.12. **Ersetzt durch Notiz 0092 (Peter, 2027-01-01):** Ein
+   Bewohner mit Körper legt vor dessen Füßen ab, und nichts landet mehr in Möbeln.
 
 Beim Bau dazugekommen, ebenfalls vorläufig:
 
@@ -422,6 +425,8 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     wie im Issue. Es zeigt aber eine graue Hausmülltonne (240 l). Der orange
     Straßen-Papierkorb `street_trash_can` passte besser an Gehweg und
     Haltestelle; ändern müssten sich Modell, Grundfläche und Behältervolumen.
+    *Nachtrag (2027-01-01):* Vorläufig steht dort jetzt der Papierkorb, als eigener Typ
+    `street_trash_can` mit demselben Volumen (Notiz 0086).
 18. **Darf der Spieler Getränke kaufen, obwohl er noch nicht trinken kann?**
     Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
     oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der
@@ -493,6 +498,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     bleibt nichts, für einen sammelnden Spieler nur, was er vor ihm findet. Der
     Projektplan will dem Spieler etwa die Hälfte lassen. Zu klären mit 4.15, etwa
     über kürzere Schichten oder weniger Zonen je Tag.
+    *Nachtrag (Notiz 0081):* Neben einem sammelnden Spieler bekommt er rund die Hälfte, ohne
+    Änderung an Schichten und Zonen.
 35. **Leidet der Spaß des Sammlers zu sehr?** Vorläufig, Frage an Peter: so
     belassen. Spaß liegt bei ihm in der ersten Woche im Mittel 390 Minuten unter
     10, über vier Wochen 580 Minuten je Woche (je Seed 380 bis 840). Bei derselben
@@ -602,7 +609,7 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
   unterwegs ist, bricht ohne Malus ab. Wird der Automat größer, bleibt ein
   voller wie im laufenden Spiel bis zur nächsten Lieferung gesperrt.
-- **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
+- **Spieler** (*Nachtrag:* seit Notiz 0081 mit `UseItem`)**:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
   Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
   nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
   nur eine Auswahl für Gegenstände und das Zielen darauf.
@@ -616,7 +623,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   Automaten.
 - **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
   Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
-  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
+  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12. Seit
+  Notiz 0092 geht er zum Gegenstand.
 - **Besuchsgedächtnis im Speicherstand:** `VisitedPlaces` ist eine neue Komponente,
   im Hash und im Stand, nur bei Agenten, die schon eine Runde begonnen haben.
 - **Spieler am Außenbereich:** In der Simulation kann er ihn absuchen. Das

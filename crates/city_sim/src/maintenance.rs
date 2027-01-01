@@ -304,7 +304,10 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let mut q = world.query_filtered::<Entity, With<crate::day_plan::Role>>();
     let staff: Vec<Entity> = q.iter(world).collect();
     for entity in staff {
-        if crate::player::job::has_post(world, entity) {
+        // Auch wer nur aushilft, ist kein Melder.
+        if crate::player::job::has_post(world, entity)
+            || crate::business::substitute::stint_of(world, entity).is_some()
+        {
             continue;
         }
         for &(place, nr) in &places {
@@ -658,6 +661,12 @@ pub enum MaintenanceEventKind {
         job: crate::craft::JobId,
         call_out: bool,
     },
+    /// Repariert vom auswärtigen Betrieb (Issue #221), ohne Agenten.
+    RepairedFromOutside {
+        job: crate::craft::JobId,
+        object: ObjectId,
+        condition: u8,
+    },
 }
 
 /// Warum ein Auftrag zurück in die Schlange ging (Entwurf 1.11).
@@ -987,6 +996,7 @@ pub(crate) fn file_report(
             urgent,
         },
     );
+    crate::player::mailbox::note_house_defect(world, id, now);
 }
 
 /// Periodischer Takt der Instandhaltung (Entwurf 3.2), nach
@@ -1034,6 +1044,7 @@ pub fn maintenance_tick(world: &mut World) {
         .is_empty()
     {
         crate::craft::assign_jobs(world, now);
+        crate::craft::outside_repairs(world, now);
     }
 }
 

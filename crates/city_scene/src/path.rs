@@ -33,9 +33,6 @@ fn extend(line: &mut Vec<Vec3>, points: impl IntoIterator<Item = Vec3>) {
 pub fn path_ahead(sim: &SimWorld, layout: &SceneLayout, v: &AgentVisual, t: f64) -> PathAhead {
     let mut path = PathAhead::default();
     let world = sim.world();
-    let Some(&entity) = world.resource::<AgentIndex>().0.get(&v.agent) else {
-        return path;
-    };
     let leg_of = |from: PlaceId, to: PlaceId| {
         let tram = |kind| kind == EdgeKind::Tram;
         layout.leg(v.agent, from, to).filter(|leg| !tram(leg.kind))
@@ -51,6 +48,10 @@ pub fn path_ahead(sim: &SimWorld, layout: &SceneLayout, v: &AgentVisual, t: f64)
         extend(&mut path.walked, [v.position]);
         extend(&mut path.walked, leg.points.into_iter().skip(done));
     }
+    // Ein Ausgezogener sucht seinen Weg nach jeder Kante neu.
+    let Some(&entity) = world.resource::<AgentIndex>().0.get(&v.agent) else {
+        return path;
+    };
     let phase = world.get::<CurrentTask>(entity).map(|task| &task.phase);
     if let Some(TaskPhase::Travelling {
         next, remaining, ..

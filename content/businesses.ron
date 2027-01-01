@@ -17,7 +17,7 @@ BusinessesFile(
             ],
             // Nur für den Spieler (Issue #168, Notiz 0063). Unbesetzt ändert sie nichts.
             openings: [
-                Opening(role: "bakery_helper", min_presence_percent: 50, warnings: 3, rehire_days: 7),
+                Opening(role: "bakery_helper", min_presence_percent: 50, warnings: 3, rehire_days: 7, bonus_percent: 10),
             ],
         ),
         Business(
@@ -27,7 +27,7 @@ BusinessesFile(
             assortment: [
                 Offer(good: "snack", target: 20, supply: Delivery(every_hours: 1, lead_minutes: 60)),
                 // Notiz 0010: Werkzeug und Ersatzteile als Ware; die
-                // Selbstreparatur damit kommt mit 5.3.
+                // Selbstreparatur damit: Notiz 0097.
                 Offer(good: "tools", target: 3, supply: Delivery(every_hours: 24, lead_minutes: 120)),
                 Offer(good: "spare_parts", target: 5, supply: Delivery(every_hours: 24, lead_minutes: 120)),
                 // Issue #52: Zutaten für den Haushalt (`household.groceries`).

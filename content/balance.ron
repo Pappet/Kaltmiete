@@ -103,6 +103,11 @@ Balance(
         // Gehaltenes Personal gilt so lange über jetzt hinaus als im Dienst;
         // erneuert alle 5 Minuten, solange Kundschaft im Laden ist.
         hold_minutes: 10,
+        // Vertretung (Notiz 0094): Fällt das Personal aus, kommt eine Aushilfe frühestens so
+        // lange nach der Anfrage; bis dahin vor der Schicht kann sie der Spieler übernehmen.
+        substitute_lead_minutes: 60,
+        // Fehlt der Spieler in der Schicht so lange am Stück, sucht der Betrieb jemand anderen.
+        substitute_wait_minutes: 30,
         // Laufkundschaft je Betriebstyp: fester Zufluss je Öffnungstag
         // (Cent) und pauschaler Abgang (Stück je Ware, höchstens der
         // Bestand), beides um 23:00. Der Wochensaldo ohne die Marge der
@@ -230,20 +235,32 @@ Balance(
             // Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf;
             // die Eigentümer-Regel versucht es am Folgetag neu.
             max_attempts: 3,
+            // Hunger (0 bis 100), unter dem der Handwerker in der Schicht erst
+            // isst und dann weiterarbeitet (Notiz 0077). 0 schaltet die Regel
+            // ab. Festgelegt (Peter, 2026-12-31).
+            meal_break_below: 30,
+            // Zieht der letzte Handwerker weg, übernimmt ein auswärtiger
+            // Betrieb (Notiz 0028, Issue #221): Anfahrt und Arbeitszeit kosten
+            // so viel Prozent, und er kommt frühestens nach zwei Tagen.
+            // Festgelegt (Peter, 2026-12-31).
+            outside_price_percent: 150,
+            outside_lead_minutes: 2880,
         ),
         // Je Objekttyp: Arbeitszeit für Preis und Schätzung, Ersatzteil
         // (Ware aus `goods.ron`, Materialpreis = deren `price`).
         repairs: {
             "radiator": (labor_minutes: 45, part: "spare_parts"),
             "faucet": (labor_minutes: 30, part: "spare_parts"),
+            "kitchen_sink": (labor_minutes: 30, part: "spare_parts"),
             "stove": (labor_minutes: 60, part: "spare_parts"),
             "bed": (labor_minutes: 40, part: "spare_parts"),
+            "bed_metal": (labor_minutes: 40, part: "spare_parts"),
         },
         // Behobene Defekte so viele Spieltage behalten; Mietminderung und
         // Zufriedenheit rechnen damit.
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
-        urgent: ["radiator", "faucet"],
+        urgent: ["radiator", "faucet", "kitchen_sink"],
     ),
     // Abschnitt Gegenstände in der Welt (Notiz 0046).
     items: (
@@ -272,6 +289,15 @@ Balance(
         collector_return_from: 12,
         collector_last_call_minutes: 30,
         collector_idle_recheck_minutes: 10,
+        // Der Spieler im Autopilot sammelt Pfand (Notiz 0081), solange er keine Stelle hat und
+        // keine zu haben ist, mit Stelle nur bei leerer Kasse. Ab diesem Volumen gibt er ab
+        // oder lagert zu Hause. Einen Außenbereich lässt er in Ruhe, bis seit dem Besuch zu so
+        // vielen vollen Stunden Getränke verkauft wurden; nach Ladenschluss reichen weniger.
+        // Vorläufig, Fragen an Peter.
+        forage_return_from: 6,
+        forage_rest_hours: 5,
+        forage_evening_hours: 2,
+        forage_money_below: 10_000, // 100,00 €
     ),
     // Abschnitt Miete (Notiz 0031): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
@@ -286,6 +312,7 @@ Balance(
         second_reminder_after_days: 7, // zweite Mahnung, ab der Fälligkeit
         termination_after_days: 14,    // Kündigung, ab der Fälligkeit
         eviction_after_days: 7,        // Räumung, Tage ab der Kündigung
+        move_out_minutes: 30,          // so lange höchstens mit Koffer zur Tram unterwegs
     ),
     // Abschnitt Mietminderung (Notiz 0047): Pflichtobjekte
     // über das Tag des Objekttyps, Satz in Prozent der Kaltmiete. Dieselbe
@@ -371,6 +398,47 @@ Balance(
         // Volle Stunde des Tages (5 bis 23), zu der die Aushänge abgehängt werden. Neue
         // hängen ab 04:00.
         until_hour: 20,
+    ),
+    // Abschnitt Hauskauf (M5, Notiz 0093): das eine Haus, das der Makler dem Spieler
+    // anbietet, sobald seine Kasse für Anzahlung und Nebenkosten reicht. Wirkt nur mit
+    // Spieler. Alle Werte vorläufig, Fragen an Peter; die Herleitung steht in der Notiz.
+    estate: (
+        building: Some("house_c"),
+        // Das 32-Fache der Wochenmiete seiner Startwohnung (124,25 €), ein Viertel davon
+        // sofort. Den Rest zahlt er ohne Zinsen in Wochenraten an den Verkäufer.
+        price: 400_000,           // 4.000,00 €
+        down_payment: 100_000,    // 1.000,00 €
+        closing_cost_percent: 8,  // vom Kaufpreis: 320,00 €
+        weekly_rate: 10_000,      // 100,00 €, also 30 Wochen
+        weekly_tax: 2_000,        // Grundsteuer: 20,00 € je Woche
+        // Bei so vielen Fälligkeiten hintereinander mit offenem Rückstand geht das Haus an
+        // den Verkäufer zurück (1 bis 52).
+        max_open_rates: 3,
+    ),
+    // Abschnitt Neuvermietung (M5, Notiz 0098): wer sich auf ein Inserat im Haus des Spielers
+    // meldet. Wirkt nur mit Spieler und Haus. Alle Werte vorläufig, Fragen an Peter.
+    letting: (
+        // Volle Stunde, zu der sich neue Bewerber melden (5 bis 21).
+        applications_hour: 10,
+        // Je Tag und Inserat 0 bis höchstens so viele; weniger, wenn seine Mieter
+        // unzufrieden sind.
+        max_per_day: 4,
+        // So viele Tage wartet ein Bewerber auf die Zusage, dann springt er ab.
+        patience_days: 3,
+        // Einzug am Montag nach der Zusage zu dieser vollen Stunde (9 bis 21).
+        move_in_hour: 18,
+        // Haushalte nach Rolle der Mitglieder. Es meldet sich nur, wer für jeden ein Bett
+        // findet. Kaution und erste Woche kosten in Haus C 456 €: Wer weniger gespart hat,
+        // kann nicht einziehen.
+        profiles: [
+            (roles: ["commuter"], weight: 3, savings: (60_000, 140_000)),
+            (roles: ["retiree"], weight: 2, savings: (50_000, 120_000)),
+            (roles: ["unemployed"], weight: 2, savings: (30_000, 70_000)),
+            (roles: ["commuter", "commuter"], weight: 2, savings: (90_000, 200_000)),
+            (roles: ["retiree", "retiree"], weight: 1, savings: (80_000, 160_000)),
+            (roles: ["commuter", "unemployed"], weight: 2, savings: (60_000, 140_000)),
+            (roles: ["commuter", "commuter", "unemployed"], weight: 1, savings: (90_000, 200_000)),
+        ],
     ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis

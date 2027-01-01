@@ -33,11 +33,14 @@ use thiserror::Error;
 
 pub(crate) mod autopilot;
 pub(crate) mod door;
+pub(crate) mod estate;
 pub(crate) mod gig;
+pub(crate) mod hands;
 mod interact;
 pub(crate) mod job;
 pub(crate) mod lamp;
 pub(crate) mod lapse;
+pub(crate) mod letting;
 pub(crate) mod lodging;
 pub(crate) mod mailbox;
 pub(crate) mod recap;
@@ -45,16 +48,24 @@ mod shop;
 mod start;
 pub(crate) mod till;
 mod view;
-pub(crate) use autopilot::by_hand;
+pub(crate) use autopilot::{by_hand, is_on_autopilot};
 pub use door::OpenDoors;
+pub use estate::repair::{HouseDefect, RepairError, RepairState};
+pub use estate::{Estate, EstateRules, House, HouseOffer};
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
 };
+pub use hands::REACH_MM;
+pub(crate) use hands::note_deposit;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
-pub use job::{JobView, NO_OBJECT};
+pub use job::{AUTO_QUALITY, JobView, NO_OBJECT, ShiftRating, rated};
 pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
+pub use letting::{
+    Applicant, ApplicantMember, ApplicantMemberView, ApplicantView, FlatView, Letting,
+    LettingError, LettingRules, Listing, ListingView, Promise,
+};
 pub use lodging::{Lodging, LodgingRights, LodgingRules};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};
@@ -352,4 +363,6 @@ pub(crate) fn hash_marker(h: &mut StateHasher, is_player: bool) {
 }
 
 #[cfg(test)]
-mod tests;
+mod forage_tests;
+#[cfg(test)]
+pub(crate) mod tests;

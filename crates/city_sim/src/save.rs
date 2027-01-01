@@ -25,6 +25,7 @@ use crate::climate::{ClimateExposure, RoomClimate};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::craft::{CraftCatalog, CraftCounters, CraftJobs, Job, JobId};
 use crate::day_plan::{DayPlanTracker, DayPlans, Role, RoleCatalog};
+use crate::departure::Departures;
 use crate::determinism::{agent_rng, object_rng};
 use crate::economy::{AccountDirectory, BenefitStats, Ledger, StandingOrders, plan_accounts};
 use crate::events::{Call, CallKey, Calls, Inbox, Interrupted};
@@ -48,7 +49,8 @@ use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
 use crate::player::{
-    ActiveLapse, GigBoard, HandLamps, Lapse, Lodging, Mailbox, OpenDoors, PlayerActivity,
+    ActiveLapse, Estate, GigBoard, HandLamps, Lapse, Letting, Lodging, Mailbox, OpenDoors,
+    PlayerActivity,
 };
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
@@ -104,6 +106,9 @@ pub struct SimState {
     standing_orders: StandingOrders,
     benefits: BenefitStats,
     contracts: SavedContracts,
+    /// Leer in Ständen vor Issue #206: Bis dahin verschwanden Ausgezogene sofort.
+    #[serde(default)]
+    departures: Departures,
     /// Leer in Ständen vor Issue #56; der nächste Morgen legt die Einträge an.
     #[serde(default)]
     satisfaction: Satisfaction,
@@ -119,6 +124,12 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #171: Bis dahin verschwand der Spieler mit der Räumung.
     #[serde(default)]
     lodging: Lodging,
+    /// Leer in Ständen vor Notiz 0093: Bis dahin gab es nichts zu kaufen.
+    #[serde(default)]
+    estate: Estate,
+    /// Leer in Ständen vor Notiz 0098.
+    #[serde(default)]
+    letting: Letting,
     /// Leer in Ständen vor Issue #247.
     #[serde(default)]
     hand_lamps: HandLamps,
@@ -392,7 +403,10 @@ fn saved_craft(world: &World) -> SavedCraft {
         overhead_ticks: _,
         lead_ticks: _,
         assign_timeout_ticks: _,
+        meal_break_below: _,
         max_attempts: _,
+        outside_price_percent: _,
+        outside_lead_ticks: _,
         shift: _,
         equipment: _,
     } = world.resource::<CraftCatalog>();
@@ -464,11 +478,14 @@ impl SimWorld {
             standing_orders: world.resource::<StandingOrders>().clone(),
             benefits: world.resource::<BenefitStats>().clone(),
             contracts: saved_contracts(world),
+            departures: world.resource::<Departures>().clone(),
             satisfaction: world.resource::<Satisfaction>().clone(),
             mailbox: world.resource::<Mailbox>().clone(),
             lapse: world.resource::<Lapse>().0.clone(),
             gigs: world.resource::<GigBoard>().clone(),
             lodging: world.resource::<Lodging>().clone(),
+            estate: world.resource::<Estate>().clone(),
+            letting: world.resource::<Letting>().clone(),
             hand_lamps: world.resource::<HandLamps>().clone(),
             open_doors: world.resource::<OpenDoors>().clone(),
             items: world.resource::<Items>().saved(),
@@ -625,11 +642,14 @@ fn fill(
         standing_orders,
         benefits,
         contracts,
+        mut departures,
         satisfaction,
         mailbox,
         lapse,
         gigs,
         lodging,
+        estate,
+        letting,
         hand_lamps,
         open_doors,
         items,
@@ -668,11 +688,16 @@ fn fill(
             households: &households,
             units: &defects.with_reporter,
             contracts: &contracts.active,
+            estate: &estate,
+            letting: &letting,
         },
     )?;
 
     let world = sim.world_mut();
     debug_assert_eq!(world.resource::<Clock>().now, now);
+    for district in &districts {
+        crate::goods::ground::add_district(world, registry, district);
+    }
     world.insert_resource(Districts(districts));
     world.insert_resource(intents);
     world.insert_resource(inputs);
@@ -697,6 +722,8 @@ fn fill(
     world.insert_resource(Lapse(lapse));
     world.insert_resource(gigs);
     world.insert_resource(lodging);
+    world.insert_resource(estate);
+    world.insert_resource(letting);
     world.insert_resource(hand_lamps);
     world.insert_resource(open_doors);
     world.insert_resource(Items::restored(items));
@@ -716,7 +743,20 @@ fn fill(
         }
         restore_agent(world, seed, agent);
     }
+    for departure in departures.0.values_mut() {
+        if !keep_bodies && departure.body.take().is_some() {
+            dropped += 1;
+        }
+        world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
+    }
+    // Vertretungen zählen für ihre Schicht zum Personal.
+    let stints = world.resource::<Businesses>().substitutes.active.clone();
+    for (id, stint) in stints.iter().filter(|(_, s)| s.covers) {
+        crate::business::substitute::enlist(world, *id, stint);
+    }
+    world.insert_resource(departures);
     crate::player::relink_player(world);
+    crate::player::estate::relink(world);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.

@@ -15,12 +15,13 @@ use crate::ai::{KnownPlaces, Location, Personality, VisitedPlaces};
 use crate::body::{Body, LegPath};
 use crate::business::{
     BusinessCounters, BusinessDay, BusinessState, Businesses, DepositCounters, Hold,
-    PendingDelivery, WindowPhase, WindowState,
+    PendingDelivery, Stint, SubstituteCounters, Substitutes, WindowPhase, WindowState,
 };
 use crate::climate::ClimateExposure;
 use crate::components::Needs;
 use crate::craft::{CraftCounters, Job, JobId, JobOrigin, JobPrice, JobStatus};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlan, DayPlans, PlanBlock, Role};
+use crate::departure::{Departure, DepartureLeg, Departures};
 use crate::economy::{AccountId, BenefitStats, Ledger, Party, StandingOrder, StandingOrders};
 use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
@@ -43,8 +44,8 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, GigBoard, GigKind, HandLamps, Lodging, Mailbox, Message, MessageKind, OpenDoors,
-    PlayerActivity,
+    ActiveLapse, Applicant, ApplicantMember, Estate, GigBoard, GigKind, HandLamps, House, Letting,
+    Listing, Lodging, Mailbox, Message, MessageKind, OpenDoors, PlayerActivity, Promise,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -264,6 +265,7 @@ macro_rules! relink_inner {
 }
 
 relink_inner!(
+    Departures,
     HandLamps,
     HouseholdMember,
     Households,
@@ -283,7 +285,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, lodging, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, estate, letting, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -315,6 +317,8 @@ relink! {
     TriggerProgress { ticks, sampled }
     SickLeave { days }
     Body { pos_mm, yaw_cdeg, tile, at_slot, leg }
+    Departure { identity, role_id, place, leg, until, body }
+    DepartureLeg { next, arrival, exit }
     LegPath { depart, arrive, points_mm, cum_len_mm, tiles, end_tile, end_slot }
     // Laufender Task
     CurrentTask {
@@ -346,12 +350,22 @@ relink! {
     Serving { since, auto_end, active }
     Employment { post, records }
     Post { business, first_day, shift }
-    Shift { start, end, since, worked }
+    Shift { start, end, since, worked, served, quality }
     Record { owed, warnings, rehire_at }
     Mailbox { messages, next_id }
     ActiveLapse { since, until, next_message, critical, task, shift }
     GigBoard { day, crates, repair, taken, passed }
     Lodging { last_home, fee_due }
+    Estate { listed, house }
+    Letting { listings, last_number }
+    Listing { since, applicants, promise }
+    Promise { applicant, moves_in_at }
+    Applicant { number, applied, until, savings, members }
+    ApplicantMember { role, identity }
+    House {
+        building, owner, seller, since, weekly_rate, weekly_tax, debt, open_rates, open_tax,
+        overdue_since, own_repair,
+    }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
     // Haushalte und Geld
@@ -380,7 +394,10 @@ relink! {
     Item { good, qty, owner, status, location }
     GoodsCounters { created, consumed, departed, sold, revenue, returned }
     // Betriebe
-    Businesses { by_account, pending, suspended }
+    Businesses { by_account, pending, suspended, substitutes }
+    Substitutes { active, vacant, counters }
+    Stint { business, role, start, end, covers, since, worked, left }
+    SubstituteCounters { shifts, wages }
     BusinessState { days, held, counters }
     BusinessDay { day, windows, duty, open_minutes, walk_in_done }
     WindowState { window, phase }
@@ -519,7 +536,20 @@ impl Relink for PlayerCommand {
             | Self::ReportDefect {
                 object: ObjectId(_),
             }
-            | Self::PayArrears { amount: Money(_) } => {}
+            | Self::PayArrears { amount: Money(_) }
+            | Self::DecideRepair {
+                object: ObjectId(_),
+                by: _,
+            }
+            | Self::AdvertiseFlat { unit: _, on: _ }
+            | Self::AnswerApplicant {
+                applicant: _,
+                accept: _,
+            }
+            | Self::UseItem {
+                item: ItemId(_),
+                action: _,
+            } => {}
         }
     }
 }
@@ -555,6 +585,47 @@ impl Relink for MessageKind {
                 arrears: Money(_),
                 refund: Money(_),
             }
+            | Self::HouseOffer {
+                building: _,
+                price: Money(_),
+                due_now: Money(_),
+                weekly_rate: Money(_),
+                weekly_rent: Money(_),
+            }
+            | Self::HouseBought {
+                building: _,
+                debt: Money(_),
+                weekly_rate: Money(_),
+                weekly_tax: Money(_),
+            }
+            | Self::HouseRateOpen {
+                building: _,
+                open: Money(_),
+                back_at: _,
+            }
+            | Self::HouseLost { building: _ }
+            | Self::HousePaidOff { building: _ }
+            | Self::HouseDefect {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
+                place: PlaceId(_),
+            }
+            | Self::HouseRepaired {
+                defect: DefectId(_),
+                object: ObjectId(_),
+                type_id: _,
+                place: PlaceId(_),
+            }
+            | Self::Applications { unit: _, count: _ }
+            | Self::TenantMovedIn {
+                contract: ContractId(_),
+                unit: _,
+                tenant: _,
+                deposit: Money(_),
+                rent: Money(_),
+            }
+            | Self::TenantCancelled { unit: _, tenant: _ }
             | Self::Stored {
                 count: _,
                 fee: Money(_),
@@ -600,6 +671,11 @@ impl Relink for MessageKind {
                 place,
                 type_id: _,
                 until: _,
+            }
+            | Self::GigShift {
+                shop: place,
+                start: _,
+                end: _,
             } => place.relink(links),
         }
     }

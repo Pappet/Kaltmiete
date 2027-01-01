@@ -180,18 +180,25 @@ pub fn satisfaction_tick(world: &mut World) {
     );
     // Für den Spieler kündigt niemand.
     let player = crate::player::household_of_player(world);
-    let due: Vec<(ContractId, HouseholdId, UnitKey)> = contracts
+    let due: Vec<(ContractId, HouseholdId, UnitKey, SimTime)> = contracts
         .values()
         .filter(|c| slot_of(c.id) == slot && player != Some(c.tenant))
-        .map(|c| (c.id, c.tenant, c.unit.clone()))
+        .map(|c| (c.id, c.tenant, c.unit.clone(), c.start))
         .collect();
-    for (id, tenant, unit) in due {
-        assess(world, id, tenant, &unit, now);
+    for (id, tenant, unit, start) in due {
+        assess(world, id, tenant, (&unit, start), now);
     }
 }
 
-/// Bewertet einen Vertrag oder legt seinen Eintrag an; kündigt gegebenenfalls.
-fn assess(world: &mut World, id: ContractId, tenant: HouseholdId, unit: &UnitKey, now: SimTime) {
+/// Bewertet einen Vertrag oder legt seinen Eintrag an; kündigt gegebenenfalls. `start` ist der
+/// Beginn des Vertrags über `unit`.
+fn assess(
+    world: &mut World,
+    id: ContractId,
+    tenant: HouseholdId,
+    (unit, start): (&UnitKey, SimTime),
+    now: SimTime,
+) {
     let rules = world.resource::<SatisfactionRules>().balance;
     let (cool_seen, heads) = cool_awake(world, tenant);
     let Some(last) = world.resource::<Satisfaction>().0.get(&id) else {
@@ -219,7 +226,7 @@ fn assess(world: &mut World, id: ContractId, tenant: HouseholdId, unit: &UnitKey
             now,
         ),
         cool_ticks / SimTime::TICKS_PER_MINUTE / heads.max(1),
-        reaction_ticks(defects.of_unit(unit), &rules, now),
+        reaction_ticks(defects.of_unit(unit), &rules, start, now),
     );
     let value_milli = approach(&rules, last.value_milli, parts.target);
     let low_days = if value_milli < rules.notice_below * POINT {
@@ -283,16 +290,18 @@ fn broken_ticks<'a>(defects: impl Iterator<Item = &'a Defect>, now: SimTime) -> 
 }
 
 /// Längste Zeit seit der Meldung eines offenen Mangels oder bis zur Behebung
-/// eines, der noch im Gedächtnis ist. Ungemeldete zählen nicht.
+/// eines, der noch im Gedächtnis ist. Ungemeldete zählen nicht. Was vor dem Vertragsbeginn
+/// `start` war, hat der Mieter nicht erlebt (Notiz 0098).
 fn reaction_ticks<'a>(
     defects: impl Iterator<Item = &'a Defect>,
     rules: &SatisfactionBalance,
+    start: SimTime,
     now: SimTime,
 ) -> u64 {
     let memory = u64::from(rules.reaction_memory_days) * SimTime::TICKS_PER_DAY;
     defects
         .filter_map(|d| {
-            let reported = d.report.as_ref()?.reported_at.ticks();
+            let reported = d.report.as_ref()?.reported_at.max(start).ticks();
             let end = match d.fixed_at {
                 None => now.ticks(),
                 Some(fixed) if fixed.ticks() + memory > now.ticks() => fixed.ticks(),

@@ -170,6 +170,34 @@ fn kassieren_mit_tasten() {
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 5);
     assert!(!desk(&app).on_duty && task(&app).is_none());
+    assert_eq!(note(&app), "Du hast die Kasse verlassen");
+}
+
+/// Beginnt der Rest und drückt er im selben Bild eine Ziffer, gilt sein Tempo.
+#[test]
+fn ziffer_geht_vor_dem_rest() {
+    let (mut app, _) = shop(None);
+    take_over(&mut app);
+    next_customer(&mut app);
+    lay_change(&mut app);
+    key(&mut app, KeyCode::Enter, true);
+    // Erst wenn die Simulation den Abschluss gerechnet hat, beginnt der Rest im nächsten Bild.
+    wait_for(&mut app, |app| {
+        let customer = sim(app).player_till().unwrap().customer;
+        customer.is_some_and(|c| !c.active)
+    });
+    assert_eq!(
+        (desk(&app).rushed, clock(&app).scale),
+        (None, TimeScale::X1)
+    );
+    assert!(sim(&app).lapse().is_none());
+    key(&mut app, KeyCode::Digit2, true);
+    app.update();
+    // Beide haben in diesem Bild einen Zeitraffer gewünscht.
+    let lapse = Intent::SetLapse(Some(LapseGoal { until: None }));
+    assert!(desk(&app).rushed.is_some());
+    assert_eq!(wishes(&app)[1..], [lapse.clone(), lapse]);
+    assert_eq!(clock(&app).scale, TimeScale::X5);
 }
 
 /// Ein Kunde von Hand, einer abgegeben, einer stehen gelassen: Die Aufnahme spielt bitgleich
@@ -378,8 +406,12 @@ fn warten_an_der_kasse() {
     let resting = app.world().resource::<Resting>();
     assert_eq!(resting.line.as_deref(), Some("Kundschaft an der Kasse"));
     assert_eq!(PIECES[sale(&app).pick], 100);
-    tap(&mut app, KeyCode::KeyK);
-    wait_for(&mut app, |app| desk(app).serving.is_none());
+    // Steht schon der Nächste an, kommt auch er noch dran.
+    while desk(&app).busy() {
+        tap(&mut app, KeyCode::KeyK);
+        wait_for(&mut app, |app| desk(app).serving.is_none());
+        frames(&mut app, 10);
+    }
     tap(&mut app, KeyCode::KeyP);
     assert!(app.world().resource::<Post>().open);
     next_customer(&mut app);

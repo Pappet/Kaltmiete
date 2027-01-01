@@ -214,6 +214,8 @@ bleibt die 3.
   In jedem dieser Läufe verliert auch der Vermieter von Haus B Mieter, obwohl er reparieren
   lässt, sobald er Geld hat. Ohne die kaputte Heizung verliert er keinen. Kein Umbau in M2,
   eigenes Issue.
+  *Nachtrag (2026-12-31):* Seit #221 springt ein auswärtiger Betrieb ein (Notiz 0028,
+  Nachtrag). Haus B verliert in denselben Lagen keinen Mieter mehr.
 - **Reaktion über 72 Stunden bleibt denkbar:** freitags gemeldet, 24 Stunden Frist, sonntags
   keine Arbeit. Gemessen sind höchstens 53 Stunden, in der Vorstudie einmal 73,4. Das wäre
   kein Fehler der Mechanik; die Grenze von `RepairTime` bleibt trotzdem.
@@ -268,6 +270,7 @@ von `landlord_a` (Notiz 0057) `mini_56_tage_gebraucht` geändert, gemessen über
 8. **Vorläufig, Frage an Peter: Bekommt die Werkstatt einen Personaltisch?** Empfehlung: ja,
    als eigenes Issue und nur rund um die Schicht. In einer Probe aß der Handwerker in der
    Schicht rechtzeitig, fuhr aber auch am Wochenende zum Essen in die Werkstatt.
+   *Nachtrag (2026-12-31):* umgesetzt mit #220, festgelegt von Peter (Notiz 0077).
 9. **Vorläufig, Frage an Peter: Soll „Neues Leergut“ auch in den Jahreslauf mit gebrauchter
    Einrichtung?** Empfehlung: nein. `mini_7_tage` und `mini_56_tage` prüfen die Regel. Für
    56 Tage auf vielen Seeds bräuchte sie eine Untergrenze, die den Zufall einrechnet; das

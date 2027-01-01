@@ -4,7 +4,8 @@ use city_core::TimeScale;
 
 use super::run::ROUNDING;
 use super::{
-    FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownFigures, ShownModels, TARGET_FPS,
+    FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownDecor, ShownFigures, ShownModels,
+    TARGET_FPS,
 };
 use crate::bridge::scale_text;
 
@@ -69,6 +70,9 @@ impl Header {
         }
         if simple(|r| r.doors.map(|m| (m.loaded, m.wanted))) {
             why.push("Türen als Quader");
+        }
+        if simple(|r| r.decor.map(|d| (d.loaded, d.wanted))) {
+            why.push("Kulisse unvollständig");
         }
         if simple(|r| r.figures.map(|f| (f.loaded, f.wanted))) {
             why.push("Bewohner als Kapseln");
@@ -217,6 +221,16 @@ fn shown_text(models: Option<ShownModels>, unit: &str, without: &str) -> String 
     format!("Modelle ({loaded} von {wanted} {unit}, {triangles} Dreiecke)")
 }
 
+fn decor_text(decor: Option<ShownDecor>) -> String {
+    let Some(d) = decor else {
+        return "nur Kästen für das, was im Weg ist".into();
+    };
+    format!(
+        "{} Stücke ({} von {} Props, {} Dreiecke)",
+        d.pieces, d.loaded, d.wanted, d.triangles
+    )
+}
+
 /// Ohne Figuren weiß nur der Aufruf (`capsules`), ob das so gewollt war.
 fn figures_text(figures: Option<ShownFigures>, capsules: bool) -> String {
     match figures {
@@ -265,6 +279,52 @@ fn figures_table(rows: &[Row]) -> String {
     )
 }
 
+/// Die langsamsten Bilder je Szene mit dem, was in ihnen geschah. Leer ohne Ergebnis.
+fn slow_table(rows: &[Row]) -> String {
+    let mut out = String::new();
+    for (scene, row) in rows {
+        for f in row.iter().flat_map(|r| &r.slow) {
+            let start = format!(
+                "| {} | {} | {} | {} ms |",
+                scene.title,
+                scale_text(scene.scale),
+                ms(f.at),
+                ms(f.ms)
+            );
+            let cause = match &f.cause {
+                None => " – | – | – | – | – | – | – | – |".into(),
+                Some(c) => format!(
+                    " {} | {} | {} | {} + {} | {} | {} | {} | {} |",
+                    c.clock,
+                    ms(c.main_ms),
+                    ms(c.tick_ms),
+                    ms(c.prepare_ms),
+                    ms(c.draw_ms),
+                    c.pipelines,
+                    c.spawns,
+                    c.meshes,
+                    c.images
+                ),
+            };
+            out.push_str(&format!("{start}{cause}\n"));
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n| Langsamste Bilder | Tempo | Sekunde | Bild | Uhr | Hauptthread | Takt | Zeichnen | \
+         neue Pipelines | Spawns | Meshes | Texturen |\n\
+         | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
+         Sekunde: seit Beginn der Messung. Zeiten in Millisekunden. Hauptthread: alles außer dem \
+         Zeichnen, samt Takt. Zeichnen: Vorbereiten, auch das Warten auf die Grafikkarte, + \
+         Pipelines übersetzen und abschicken. Der Hauptthread rechnet, während noch das Bild \
+         davor gezeichnet wird: Erklärt ist ein Bild, wenn eine der beiden Zeiten fast so lang \
+         ist. Sind beide kurz, lag es außerhalb des Programms. Meshes und Texturen: \
+         neu oder geändert. Spawns: neue Entities.\n"
+    )
+}
+
 /// Ganze Tabelle. Nennt weder Rechner noch Nutzer noch Pfade.
 pub fn table(head: &Header, rows: &[Row]) -> String {
     let void = head.void(rows);
@@ -284,6 +344,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Flächen: {}\n\
          - Möbel: {}\n\
          - Türen: {}\n\
+         - Kulisse: {}\n\
          - Figuren: {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
@@ -307,6 +368,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
+        distinct(rows, |r| decor_text(r.decor)),
         distinct(rows, |r| figures_text(r.figures, head.capsules)),
         if head.msaa == 1 {
             "aus".into()
@@ -331,6 +393,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Simulation, Mittel / höchster Wert. LOD 0: Bewohner auf echten Wegen, im Mittel. \
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
+    out.push_str(&slow_table(rows));
     out.push_str(&figures_table(rows));
     out
 }
@@ -338,6 +401,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::SCENES;
+    use super::super::slow::{Cause, SlowFrame};
     use super::*;
     use crate::frames::FrameStats;
 
@@ -373,7 +437,14 @@ pub(super) mod tests {
                 wanted: 3,
                 triangles: 20_000,
             }),
+            decor: Some(ShownDecor {
+                loaded: 5,
+                wanted: 5,
+                pieces: 12,
+                triangles: 7_000,
+            }),
             figures: Some(shown_figures(11, 6.04)),
+            slow: Vec::new(),
         }
     }
 
@@ -437,6 +508,52 @@ pub(super) mod tests {
         let text = table(&gray, &rows([60.0; 5]));
         assert!(text.contains("- Flächen: Graubox\n"), "{text}");
         assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
+    }
+
+    /// Jede Szene mit ihren Bildern, auch wenn eine Ursache fehlt. Ohne Bilder entfällt die
+    /// Tabelle.
+    #[test]
+    fn langsamste_bilder_mit_ursache() {
+        let mut all = rows([60.0; 5]);
+        assert!(!table(&head(), &all).contains("Langsamste Bilder"));
+        all[0].1.as_mut().unwrap().slow = vec![
+            SlowFrame {
+                at: 12.34,
+                ms: 41.9,
+                cause: Some(Cause {
+                    clock: "Di 04:52".into(),
+                    main_ms: 3.0,
+                    tick_ms: 0.8,
+                    prepare_ms: 1.5,
+                    draw_ms: 38.0,
+                    pipelines: 2,
+                    spawns: 14,
+                    meshes: 1,
+                    images: 3,
+                }),
+            },
+            SlowFrame {
+                at: 1.0,
+                ms: 20.0,
+                cause: None,
+            },
+        ];
+        all[1].1 = Err(Gap::Aborted);
+        let text = table(&head(), &all);
+        let title = "| Treppenhaus Haus A, First-Person | 1× |";
+        let first = format!(
+            "{title} 12,3 | 41,9 ms | Di 04:52 | 3,0 | 0,8 | 1,5 + 38,0 | 2 | 14 | 1 | 3 |\n"
+        );
+        let second = format!("{title} 1,0 | 20,0 ms | – | – | – | – | – | – | – | – |\n");
+        assert!(text.contains(&(first + &second)), "{text}");
+        let columns = |line: &str| line.matches('|').count();
+        let table: Vec<_> = text
+            .lines()
+            .skip_while(|l| !l.starts_with("| Langsamste"))
+            .take_while(|l| l.starts_with('|'))
+            .map(columns)
+            .collect();
+        assert_eq!(table, [13; 4], "{text}");
     }
 
     #[test]
@@ -558,6 +675,27 @@ pub(super) mod tests {
             let text = table(&head(), &all);
             assert!(text.contains(what), "{text}");
             let summary = "zählt nicht für das Gate (Türen als Quader).**";
+            assert!(text.contains(summary), "{text}");
+        }
+    }
+
+    /// Die Kulisse hat eine eigene Zeile. Fehlt ein Prop, zählt die Messung nicht.
+    #[test]
+    fn kulisse_steht_in_der_tabelle() {
+        let text = table(&head(), &rows([90.0; 5]));
+        let line = "- Kulisse: 12 Stücke (5 von 5 Props, 7000 Dreiecke)\n";
+        assert!(text.contains(line), "{text}");
+        for loaded in [Some(4), None] {
+            let mut all = rows([90.0; 5]);
+            for (_, row) in &mut all {
+                let decor = &mut row.as_mut().unwrap().decor;
+                *decor = loaded.map(|loaded| ShownDecor {
+                    loaded,
+                    ..decor.unwrap()
+                });
+            }
+            let text = table(&head(), &all);
+            let summary = "zählt nicht für das Gate (Kulisse unvollständig).**";
             assert!(text.contains(summary), "{text}");
         }
     }

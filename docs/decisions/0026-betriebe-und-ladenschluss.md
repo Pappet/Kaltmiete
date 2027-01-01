@@ -1,9 +1,12 @@
 # 0026 – Betriebe, Lieferungen und Ladenschluss
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.5, Issue #51)
-- **Ergänzt durch:** 0045 (Betrieb plant ohne krankgemeldetes Personal)
+- **Ergänzt durch:** 0045 (Betrieb plant ohne krankgemeldetes Personal), 0094 (Vertretung),
+  0028 (Handwerker im Laden), 0030 (Personal auf Kundenbesuch), 0046 (Pfand, Leergut,
+  Getränke der Laufkundschaft), 0050, 0058, 0061 und 0066 (Spieler im Laden), 0052
+  (Freigabe, Kennzahlen), 0063 (Aushilfe), 0067 (Freizeit im Kiosk)
 
 ## Kontext
 
@@ -96,6 +99,7 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
   mit Aushilfe und Krankmeldung (4.8, 2.11) als Merker beim Betreten.
   *Nachtrag:* Krankmeldungen brauchen sie nicht (Notiz 0045, #57). Sie kommen
   3 Stunden vor der Schicht, und der Betrieb plant neu.
+  Seit Notiz 0094 kommt dann meist eine Vertretung. Die allgemeine Regel gibt es nicht.
 - `StaffOnDuty` bleibt unverändert. Es deckt „jemand anderes als die
   Käuferin“ ab; die Öffnung nach Personal trägt jetzt das Kundenfenster.
 
@@ -143,6 +147,7 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
   15 Frühstück, Kiosk 15 Imbisse, 1 Werkzeug, 1 Ersatzteil.
 - Die Laufkundschaft ist nur Kulisse, es gibt keine sichtbaren Agenten von
   außen (O17).
+- *Nachtrag:* Seit Notiz 0046 kauft sie außerdem stündlich Getränke mit Pfand.
 
 **8. Ladenschluss.**
 
@@ -156,6 +161,8 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
 - Ausgenommen sind `shop.leave`, Reisende ohne offene Rückgabe und der
   Spieler. Solange Personal im Dienst ist, gilt das auch für Kundschaft in
   der Schlange oder an der Kasse der Einheit.
+  *Nachtrag:* Der Spieler ist nur ausgenommen, solange er von Hand gesteuert wird (Notiz
+  0058), dazu Handwerker mit Auftrag (0028) und wen der Spieler gerade bedient (0061).
 - **Weg hinaus:** Wer nach Schluss ohne Task im Laden steht, bekommt den
   Task `shop.leave` (`GoTo` zum nächsten Ausgang der Einheit) erzwungen,
   ohne Bewertung (`must_leave`).
@@ -167,7 +174,8 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
   (M10):
   - `unterbrechungen` unter Priorität 100;
   - `abbrueche` unter „Laden schließt“;
-  - je Betrieb `ladenschluss_abbrueche`. Diese Zahl zählt alle Gekehrten,
+  - je Betrieb `ladenschluss_gekehrt` (bis Notiz 0052
+    `ladenschluss_abbrueche`). Diese Zahl zählt alle Gekehrten,
     auch Untätige ohne Task.
 
 **9. Schichtverlängerung** (ändert Notiz 0016, „Feierabend“).
@@ -180,7 +188,8 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
   (`DayPlan::set_work_end`). Die Aktionswahl sieht den Dienst also wie
   jeden anderen (O5).
 - Freigabe beim Übergang zu `Done`:
-  - das Ende auf den Schluss oder die angebrochene Minute;
+  - das Ende auf das ursprüngliche Planende oder die angebrochene Minute, je nachdem, was
+    später ist;
   - die Folgeblöcke wie im erzeugten Plan;
   - ein Weckruf im Folgetick;
   - `extension_minutes` misst die Verlängerung.
@@ -201,6 +210,7 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
 - `CreateReason::Restock` bleibt als reservierte Kennung 0.
 - Bestand entsteht nur durch Startbestand, Lieferung und Backen. Er
   verschwindet nur durch Kauf und Verzehr, Laufkundschaft und Wegzug.
+  *Nachtrag:* Seit Notiz 0046 kommt Leergut dazu; es geht an den Großhandel zurück.
 - Ersetzt den Platzhalter aus Notiz 0025.
 
 **12. Erwartung und Kennzahlen.**
@@ -214,7 +224,7 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
   - `mini_7_tage` prüft sie mit 15 Minuten, `last_300` ebenfalls (O18).
 - **Kennzahlen je Betrieb und Tag:** `laufkundschaft_cent`,
   `wareneinkauf_cent`, `geoeffnet_min`, `heute_geschlossen`,
-  `schichtverlaengerung_min`, `ladenschluss_abbrueche`,
+  `schichtverlaengerung_min`, `ladenschluss_gekehrt`,
   `restkunden_max_min`.
 - **Kennzahlen je Ware:** `bestand_stueck`, `geliefert_stueck`,
   `gebacken_stueck`, `laufkundschaft_stueck`, `ausverkauft_min`.
@@ -297,10 +307,11 @@ Request):
   Interaktion.
 - **Spieler halten das Personal:** Die Halte-Bedingung zählt auch Spieler
   in der Schlange oder an der Kasse der Einheit; der Entwurf nahm Spieler
-  aus (offen, siehe Folgen).
+  aus (mit Notiz 0050 entschieden, siehe Folgen).
 - **`restkunden_max_min`** wird an Haltepunkten gemessen: bei `closes + 1`
   Tick, an den Prüfticks der Erwartung und im 10-Minuten-Raster. Die
   Verfeinerung über Ereignisse fehlt.
+  *Nachtrag:* Seit Notiz 0052 jede Minute nach Schluss.
 - **ClosingTime-Meldungen** nennen Agenten wie die übrigen Regeln
   (`agent#N (Rolle)`).
 - **Monitor-Arm erst in 8a:** Das erzwungene `shop.leave` wird erst seit dem
@@ -430,8 +441,10 @@ Zu Notiz 0025 und #49-Final:
   - **Monitor:** `is_forced_leave` erkennt jede Entscheidung ohne Wahl, die
     einen Task beginnt, als Ladenschluss. Ein zweiter erzwungener Task
     bräuchte ein eigenes Merkmal.
+    *Nachtrag:* erledigt mit Notiz 0067, `Decision.forced` nennt den Task.
   - **`GoodsRules`** ist nach dem Ende von `restock_on_demand` eine leere
     Hülle; 2.15 (Tragkapazität) füllt oder entfernt sie.
+    *Nachtrag:* Sie ist weiter leer, die Tragkapazität steht in `ItemRules`.
   - **Zurückgezogener Ruf an der zweiten Theke:** Der gerufene Bäcker
     sollte umkehren, wenn die Kundin anderswo bedient wird, statt
     10 Minuten am Slot zu warten (oder der Ruf geht je Schlange statt je
@@ -448,3 +461,4 @@ Zu Notiz 0025 und #49-Final:
   - **Später:** Aushilfe und „nicht erschienen“ (4.8, 2.11), Betrieb im
     Minus (2.14), Laufkundschaft je Stück und Pfand (2.15, #79), Vorräte
     `groceries` im Kiosk (#52).
+    *Nachtrag:* Aushilfe (0094), Pfand (0046) und `groceries` (0027) sind umgesetzt.

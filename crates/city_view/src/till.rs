@@ -11,7 +11,7 @@
 //! | Zeitpunkt | System |
 //! | --- | --- |
 //! | vor den festen Schritten, vor `lapse::keys` und `player::look` | [`keys`] |
-//! | vor dem Takt | [`rest`]: der Rest mit 20×, im Beobachter die Automatik |
+//! | vor dem Takt und `lapse::launch` | [`rest`]: der Rest mit 20×, im Beobachter die Automatik |
 //! | nach dem Takt und `act::answers` | [`follow`] |
 //! | danach | Anzeige (`till_hud`) |
 //!
@@ -19,16 +19,16 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{AgentId, Intent, LapseGoal, SimTime, TimeScale};
 use city_sim::SimWorld;
-use city_sim::player::Customer;
+use city_sim::player::{Customer, ShiftRating, rated};
 
 use crate::act;
 use crate::act_text;
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim, clock_keys};
+use crate::camera::{ViewWindow, unfocused};
 use crate::lapse::{self, Resting};
 use crate::player::{self, ViewMode, first_person, toggle};
 use crate::post::{self, Post};
@@ -61,6 +61,10 @@ pub struct Desk {
     pub last: Option<String>,
     /// Beginn des Kunden, dessen Rest schon nachläuft.
     rushed: Option<SimTime>,
+    /// Um wie viel Promille Erkältung oder Erschöpfung seine Arbeit gerade drücken.
+    pub hampered: u16,
+    /// Stand der laufenden Schicht (Notiz 0076).
+    pub shift: Option<ShiftRating>,
 }
 
 impl Desk {
@@ -81,6 +85,8 @@ impl Desk {
             return;
         };
         self.on_duty = true;
+        self.hampered = 1_000 - till.work.min(1_000);
+        self.shift = till.shift;
         let same = |s: &Serving, c: &Customer| (s.agent, s.since) == (c.agent, c.since);
         let customer = till.customer;
         if let Some(old) = &mut self.serving {
@@ -133,7 +139,9 @@ impl Desk {
         let elapsed = now.ticks().saturating_sub(serving.since.ticks());
         let error = serving.sale.error();
         let permille = quality(error);
-        self.last = Some(till_text::result(error, permille));
+        // Die Simulation wertet mit denselben Status-Effekten.
+        let counts = rated(Some(permille), 1_000 - self.hampered);
+        self.last = Some(till_text::result(error, counts));
         Some(Intent::CompleteInteraction {
             quality: f32::from(permille) / 1_000.0,
             elapsed,
@@ -184,8 +192,10 @@ impl Plugin for TillPlugin {
             .add_systems(
                 Update,
                 (
+                    // Davor: Wählt der Spieler im selben Bild ein Tempo, gilt seins.
                     rest.after(clock_keys)
                         .after(BridgeSet::Input)
+                        .before(lapse::launch)
                         .before(BridgeSet::Tick),
                     follow
                         .after(act::answers)
@@ -209,12 +219,12 @@ const PRESSES: [(KeyCode, Press); 4] = [
 /// ginge nicht hinaus. Ein offenes Postfach behält seine Tasten.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (sim, post): (Res<Sim>, Res<Post>),
     mut clock: ResMut<Clockwork>,
     mut desk: ResMut<Desk>,
 ) {
-    if window.is_some_and(|w| !w.focused)
+    if unfocused(&window)
         || (clock.held || clock.paused || post.open)
         || !desk.busy()
         || autopilot::steers(&sim.0, &clock)

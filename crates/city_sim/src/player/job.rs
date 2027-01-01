@@ -9,6 +9,9 @@
 //! ([`staff_role`]), denn er hat keinen Schlüssel. Und der Betrieb verlässt sich nicht auf
 //! ihn: In `BusinessStaff` steht er nicht, mit ihm und ohne ihn gelten dieselben Zeiten.
 //!
+//! Wen er in der Schicht an der Kasse bedient, zählt [`served`] mit; daraus wird ein Bonus auf
+//! den Lohn der Schicht ([`bonus`], Notiz 0076).
+//!
 //! Solange er nie eine Stelle hatte, fehlt [`Employment`], und kein Hash ändert sich.
 
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents};
@@ -16,6 +19,7 @@ use super::lapse::LapseRules;
 use super::mailbox::{self, MessageKind};
 use super::{Player, autopilot, by_hand, is_player, place_of, shop};
 use crate::ai::{PlaceIndex, agent_role};
+use crate::business::substitute::stint_of;
 use crate::business::{BusinessCatalog, shift_over};
 use crate::components::Agent;
 use crate::day_plan::{DayPlanTracker, DayPlans, Role, RoleCatalog, generate_day_plan};
@@ -35,6 +39,10 @@ use std::collections::BTreeMap;
 
 /// Task, mit dem der Autopilot sich bewirbt (`tasks.ron`).
 pub(crate) const SEEK_TASK: &str = "job.seek";
+
+/// Qualität in Promille, wenn eine Bezahlung von selbst lief. Weniger zählt keine: Selbst zu
+/// kassieren ist nie schlechter.
+pub const AUTO_QUALITY: u16 = 500;
 
 /// Kein Objekt: Antworten zur Schicht hängen an keinem.
 pub const NO_OBJECT: ObjectId = ObjectId(0);
@@ -68,6 +76,12 @@ pub struct Shift {
     pub(crate) since: Option<SimTime>,
     /// Ticks, die er davor schon da war.
     pub(crate) worked: u64,
+    /// Bezahlungen, die er an der Kasse zu Ende gebracht hat, auch automatisch.
+    #[serde(default)]
+    pub(crate) served: u32,
+    /// Summe ihrer Qualität in Promille ([`rated`]).
+    #[serde(default)]
+    pub(crate) quality: u64,
 }
 
 /// Was bei einem Betrieb offen ist.
@@ -97,6 +111,11 @@ impl Employment {
                 h.write_u64(shift.end.ticks());
                 time(h, shift.since);
                 h.write_u64(shift.worked);
+                if shift.served > 0 {
+                    h.write_str("served");
+                    h.write_u64(u64::from(shift.served));
+                    h.write_u64(shift.quality);
+                }
             }
         }
         h.write_u64(self.records.len() as u64);
@@ -129,7 +148,7 @@ fn shift_on(world: &World, entity: Entity, day: u64) -> Option<(SimTime, SimTime
         .flatten()
 }
 
-fn shift_of(role: &RoleDef, day: u64) -> Option<(SimTime, SimTime)> {
+pub(crate) fn shift_of(role: &RoleDef, day: u64) -> Option<(SimTime, SimTime)> {
     let shift = role.shift_for(Weekday::from_day_index(day))?;
     let at = |minute: u16| SimTime::at(day, 0, 0) + u64::from(minute) * SimTime::TICKS_PER_MINUTE;
     Some((at(shift.start_minute), at(shift.end_minute)))
@@ -147,11 +166,18 @@ fn first_shift(role: &RoleDef, day: u64) -> Option<SimTime> {
 /// Was er tun soll und wann er losgeht, fragt weiter [`agent_role`].
 pub(crate) fn staff_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     let role = agent_role(world, entity)?;
+    let now = world.resource::<Clock>().now;
+    let lead = world.resource::<LapseRules>().shift_lead;
+    // Als Vertretung ebenso; sie endet, wenn er fertig ist.
+    if is_player(world, entity)
+        && let Some(stint) = stint_of(world, entity)
+    {
+        let on_time = now.ticks() + lead >= stint.start.ticks();
+        return (on_time && !is_customer(world, entity)).then_some(role);
+    }
     if !has_post(world, entity) {
         return Some(role);
     }
-    let now = world.resource::<Clock>().now;
-    let lead = world.resource::<LapseRules>().shift_lead;
     let (start, end) = shift_on(world, entity, now.day())?;
     let on_time = now.ticks() + lead >= start.ticks() && now < end;
     (on_time && !is_customer(world, entity)).then_some(role)
@@ -233,7 +259,8 @@ pub(super) fn offers(
     };
     let own = post(world, player).map(|p| &p.business);
     opening_at(world, place).is_some_and(|(business, _)| match step {
-        Step::Apply => own.is_none(),
+        // Erst die Vertretung, dann die Stelle: Er kann nur eine Schicht zugleich haben.
+        Step::Apply => own.is_none() && stint_of(world, player).is_none(),
         Step::Quit => own == Some(business),
     })
 }
@@ -261,7 +288,9 @@ pub(super) fn refused(
 pub(crate) fn seeks_work(world: &World, id: AgentId) -> bool {
     let player = world.get_resource::<Player>().filter(|p| p.id == id);
     player.is_some_and(|p| {
-        !has_post(world, p.entity) && world.get::<autopilot::Autopilot>(p.entity).is_some()
+        !has_post(world, p.entity)
+            && stint_of(world, p.entity).is_none()
+            && world.get::<autopilot::Autopilot>(p.entity).is_some()
     })
 }
 
@@ -280,6 +309,23 @@ pub(crate) fn seeks_at(world: &World, id: AgentId, place: PlaceId) -> bool {
     let job = player.and_then(|&entity| world.get::<Employment>(entity));
     let record = job.and_then(|job| job.records.get(business));
     record.is_none_or(|r| r.rehire_at.is_some_and(|until| now >= until))
+}
+
+/// Sammelt der Spieler im Autopilot Pfand (Notiz 0081)? Ohne Stelle, wenn ihn auch kein Betrieb
+/// nähme: Wer Arbeit bekommen kann, sucht erst die. Mit Stelle nur, solange weniger als
+/// `forage_money_below` in der Kasse liegt.
+pub(crate) fn forages(world: &World, id: AgentId, money: Option<Money>) -> bool {
+    let player = world.get_resource::<Player>().filter(|p| p.id == id);
+    let Some(player) = player else {
+        return false;
+    };
+    if has_post(world, player.entity) {
+        let below = world.resource::<ItemRules>().0.forage_money_below;
+        return money.is_some_and(|money| money < below);
+    }
+    let directory = world.resource::<AccountDirectory>();
+    let mut shops = directory.business_by_place.keys();
+    !shops.any(|&place| seeks_at(world, id, place))
 }
 
 /// Wendet `ApplyForJob` und `QuitJob` einer zu Ende gebrachten Interaktion an.
@@ -314,7 +360,7 @@ pub(crate) fn apply_effects(
         }
         Step::Quit => {
             // Kündigen erspart die Verwarnung nicht, sonst bewürbe er sich gleich neu.
-            if let Some((shift, _)) = settle(world, entity, now) {
+            if let Some((shift, ..)) = settle(world, entity, now) {
                 absence(world, entity, shift, now);
             }
             dismiss(world, id, entity);
@@ -405,7 +451,7 @@ fn dismiss(world: &mut World, id: AgentId, entity: Entity) {
 
 /// Lohn für `worked` Ticks: der Anteil an den Schichten der Woche, je Schicht auf den Cent
 /// gerundet.
-fn wage(role: &RoleDef, worked: u64) -> Money {
+pub(crate) fn wage(role: &RoleDef, worked: u64) -> Money {
     let ticks =
         |day: u64| shift_of(role, day).map_or(0, |(start, end)| end.ticks() - start.ticks());
     let week: u64 = (0..7).map(ticks).sum();
@@ -413,10 +459,70 @@ fn wage(role: &RoleDef, worked: u64) -> Money {
         .fraction(worked as i64, week.max(1) as i64)
 }
 
-/// Rechnet die laufende Schicht bis `until` ab und beendet sie.
-fn settle(world: &mut World, entity: Entity, until: SimTime) -> Option<(Shift, Money)> {
+/// Was eine Bezahlung in der Schicht zählt, in Promille. `quality` ist das Ergebnis des
+/// Spielers, `None` ohne sein Zutun; `work` ist [`crate::status::work_permille`]. Wie lange er
+/// brauchte, zählt nicht (Notiz 0066).
+pub fn rated(quality: Option<u16>, work: u16) -> u16 {
+    let own = quality.map_or(0, |q| u32::from(q.min(1_000)) * u32::from(work) / 1_000);
+    AUTO_QUALITY.max(own.min(1_000) as u16)
+}
+
+/// Bonus auf `pay`: von nichts bei [`AUTO_QUALITY`] im Mittel gleichmäßig bis `max_percent` bei
+/// voller Qualität. Wie viele er bediente, ist gleich.
+fn bonus(pay: Money, max_percent: u8, served: u32, quality: u64) -> Money {
+    let auto = i64::from(AUTO_QUALITY) * i64::from(served);
+    let above = (quality as i64 - auto).max(0);
+    let full = (1_000 - i64::from(AUTO_QUALITY)) * i64::from(served) * 100;
+    pay.fraction(above * i64::from(max_percent), full.max(1))
+}
+
+/// Er hat an `object` eine Bezahlung zu Ende gebracht. In seiner Schicht, im eigenen Betrieb,
+/// zählt sie für den Bonus.
+pub(crate) fn served(world: &mut World, entity: Entity, object: ObjectId, quality: Option<u16>) {
+    let index = &world.resource::<crate::objects::ObjectIndex>().0;
+    let place = index
+        .get(&object)
+        .and_then(|&o| world.get::<SmartObject>(o))
+        .map(|o| o.place);
+    if !place.is_some_and(|place| works_in(world, entity, place)) {
+        return;
+    }
+    let rated = rated(quality, crate::status::work_permille(world, entity));
+    let Some(mut job) = world.get_mut::<Employment>(entity) else {
+        return;
+    };
+    if let Some(shift) = job.post.as_mut().and_then(|p| p.shift.as_mut()) {
+        shift.served += 1;
+        shift.quality += u64::from(rated);
+    }
+}
+
+/// Wie es in der laufenden Schicht an der Kasse steht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShiftRating {
+    pub served: u32,
+    /// Bonus, wenn es so bliebe, in Promille des Lohns.
+    pub bonus_permille: u16,
+}
+
+/// `None` außerhalb einer Schicht.
+pub(super) fn rating(world: &World, entity: Entity) -> Option<ShiftRating> {
+    let post = post(world, entity)?;
+    let shift = post.shift?;
+    let max = opening_of(world, &post.business).map_or(0, |o| o.bonus_percent);
+    Some(ShiftRating {
+        served: shift.served,
+        bonus_permille: bonus(Money(1_000), max, shift.served, shift.quality).cents() as u16,
+    })
+}
+
+/// Rechnet die laufende Schicht bis `until` ab und beendet sie. Liefert den Lohn und den
+/// Bonus darin.
+fn settle(world: &mut World, entity: Entity, until: SimTime) -> Option<(Shift, Money, Money)> {
     let (_, role) = agent_role(world, entity)?;
     let role = role.clone();
+    let opening = opening_of(world, &post(world, entity)?.business);
+    let max_percent = opening.map_or(0, |o| o.bonus_percent);
     let mut job = world.get_mut::<Employment>(entity)?;
     let job = &mut *job;
     let post = job.post.as_mut()?;
@@ -424,20 +530,24 @@ fn settle(world: &mut World, entity: Entity, until: SimTime) -> Option<(Shift, M
     if let Some(since) = shift.since.take() {
         shift.worked += until.ticks().saturating_sub(since.ticks());
     }
-    let pay = wage(&role, shift.worked);
+    let base = wage(&role, shift.worked);
+    let bonus = bonus(base, max_percent, shift.served, shift.quality);
+    let pay = base + bonus;
     job.records.entry(post.business.clone()).or_default().owed += pay;
-    Some((shift, pay))
+    Some((shift, pay, bonus))
 }
 
-/// Ist er am Arbeitsort? Alle Räume des Betriebs zählen.
+/// Ist er am Arbeitsort?
 fn is_there(world: &World, entity: Entity) -> bool {
-    let Some(here) = place_of(world, entity) else {
-        return false;
-    };
+    place_of(world, entity).is_some_and(|here| works_in(world, entity, here))
+}
+
+/// Gehört `place` zu seinem Arbeitsort? Alle Räume des Betriebs zählen.
+fn works_in(world: &World, entity: Entity, place: PlaceId) -> bool {
     let work = world.get::<Role>(entity).and_then(|r| r.workplace);
     work.is_some_and(|work| {
         let unit = world.resource::<PlaceIndex>().places_in_unit(work);
-        unit.contains(&here)
+        unit.contains(&place)
     })
 }
 
@@ -500,6 +610,8 @@ fn open(world: &mut World, entity: Entity, now: SimTime) {
         end,
         since: None,
         worked: 0,
+        served: 0,
+        quality: 0,
     };
     if let Some(mut job) = world.get_mut::<Employment>(entity)
         && let Some(post) = job.post.as_mut()
@@ -521,11 +633,12 @@ fn close(world: &mut World, id: AgentId, entity: Entity) {
     let end = post(world, entity)
         .and_then(|p| p.shift)
         .map_or(now, |s| s.end);
-    let Some((shift, pay)) = settle(world, entity, end) else {
+    let Some((shift, pay, bonus)) = settle(world, entity, end) else {
         return;
     };
     let worked = shift.worked;
-    answer(world, entity, PlayerEventKind::ShiftEnded { worked, pay });
+    let ended = PlayerEventKind::ShiftEnded { worked, pay, bonus };
+    answer(world, entity, ended);
     if let Some(business) = post(world, entity).map(|p| p.business.clone()) {
         shift_over(world, &business, id, entity);
     }
@@ -577,10 +690,15 @@ fn absence(world: &mut World, entity: Entity, shift: Shift, until: SimTime) -> b
     lost
 }
 
-pub(super) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
-    if !by_hand(world, entity) {
-        return;
+pub(crate) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
+    if by_hand(world, entity) {
+        reply(world, kind);
     }
+}
+
+/// Wie [`answer`], auch im Autopilot: auf Eingaben, die er von überall schickt und die den
+/// Autopilot nicht ausschalten.
+pub(super) fn reply(world: &mut World, kind: PlayerEventKind) {
     let at = world.resource::<Clock>().now;
     world.resource_mut::<PlayerEvents>().push(PlayerEvent {
         at,

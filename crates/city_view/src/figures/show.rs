@@ -38,6 +38,7 @@ use city_sim::scheduler::AgentIndex;
 use super::FigureSet;
 use super::acts;
 use super::cost::{PoseSpent, PoseSystems, Triangles};
+use super::gear;
 use super::levels::{self, Levels, Part};
 use super::motion::{self, Motion, Moves, Puppet};
 use super::pose::{Clip, Play, Pose};
@@ -223,6 +224,17 @@ impl Figures {
         }
     }
 
+    /// Alle Figuren im Bild.
+    pub fn roots(&self) -> impl Iterator<Item = Entity> {
+        self.0.values().map(|figure| figure.root)
+    }
+
+    /// Wurzel, Outfit und Höhe über dem Boden (Meter) der Figur, die statt der Kapsel steht.
+    pub(super) fn standing(&self, agent: AgentId) -> Option<(Entity, &'static str, f32)> {
+        let figure = self.0.get(&agent).filter(|f| f.stands)?;
+        Some((figure.root, figure.outfit, figure.lift))
+    }
+
     /// Hat er eine, auch wenn sie gerade verborgen ist?
     pub fn has(&self, agent: AgentId) -> bool {
         self.0.contains_key(&agent)
@@ -267,6 +279,7 @@ impl Plugin for FiguresPlugin {
                 )
                     .run_if(resource_exists::<Looks>),
             )
+            .add_plugins(gear::plugin)
             .add_systems(
                 PostUpdate,
                 (motion::play, levels::choose)
@@ -288,7 +301,7 @@ fn first(skeleton: &Skeleton, clips: &Clips, clip: &str) -> Vec<Transform> {
 }
 
 /// Wohin die Knochen eine Ecke des Meshes tragen, gegenüber der Mitte zwischen den Füßen.
-fn carriers(skeleton: &Skeleton, pose: &[Transform]) -> Vec<Mat4> {
+pub(super) fn carriers(skeleton: &Skeleton, pose: &[Transform]) -> Vec<Mat4> {
     let place = |bone: usize| {
         let (mut to_scene, mut next) = (skeleton.inverse_bind[bone], Some(bone));
         while let Some(i) = next {
@@ -301,7 +314,7 @@ fn carriers(skeleton: &Skeleton, pose: &[Transform]) -> Vec<Mat4> {
 }
 
 /// Wo alle Ecken eines Meshes liegen, wenn die Knochen in `pose` stehen.
-fn posed(mesh: &Mesh, skeleton: &Skeleton, pose: &[Transform]) -> Vec<Vec3> {
+pub(super) fn posed(mesh: &Mesh, skeleton: &Skeleton, pose: &[Transform]) -> Vec<Vec3> {
     let carriers = carriers(skeleton, pose);
     let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION);
     let positions = positions.and_then(|p| p.as_float3());
@@ -382,7 +395,7 @@ impl Contact {
 }
 
 /// Der Knochen, an dem eine Ecke am stärksten hängt, je Ecke.
-fn main_bones(mesh: &Mesh) -> Vec<usize> {
+pub(super) fn main_bones(mesh: &Mesh) -> Vec<usize> {
     let (
         Some(VertexAttributeValues::Uint16x4(joints)),
         Some(VertexAttributeValues::Float32x4(weights)),
@@ -502,6 +515,7 @@ fn init(
         return;
     }
     let people = sim.0.world().resource::<AgentIndex>().0.len();
+    let people = people + sim.0.departures().iter().count();
     let columns = people.next_multiple_of(SPARE_COLUMNS);
     commands.insert_resource(FigureLight::new(&mut images, columns));
     commands.insert_resource(Looks(looks));
@@ -511,7 +525,7 @@ fn init(
     glide.rests_in_pause = true;
 }
 
-fn place(v: &AgentVisual, lift: f32) -> Transform {
+pub(super) fn place(v: &AgentVisual, lift: f32) -> Transform {
     Transform::from_xyz(v.position.x, v.position.y + lift, v.position.z)
         .with_rotation(Quat::from_rotation_y(v.yaw.to_radians()))
 }
@@ -588,7 +602,7 @@ type OnlyShadow = (With<FigurePart>, Without<FigureRoot>);
 /// Stellt die Figuren dorthin, wo die Szene die Bewohner zeigt, und rechnet ihre Pose
 /// weiter.
 #[allow(clippy::too_many_arguments)]
-fn sync_figures(
+pub(super) fn sync_figures(
     mut commands: Commands,
     (scene, sim): (Res<CurrentScene>, Res<Sim>),
     (clock, time, glide): (Res<Clockwork>, Res<Time<Real>>, Res<Glide>),
@@ -650,7 +664,8 @@ fn sync_figures(
     let index = &sim.0.world().resource::<AgentIndex>().0;
     figures.0.retain(|agent, figure| {
         figure.stands = stand.contains(agent);
-        if !index.contains_key(agent) {
+        // Wer ausgezogen ist, behält sie bis zur Tram.
+        if !index.contains_key(agent) && sim.0.departures().get(*agent).is_none() {
             // Das Material hängt nur an der Entity und geht mit ihr.
             commands.entity(figure.root).despawn();
             light.release(figure.column);

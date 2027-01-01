@@ -98,6 +98,15 @@ struct Look {
     want: Option<Pose>,
 }
 
+/// Wie weit der Clip nach [`Look::seconds`] ist. Im Knien hält der Arm der Testfigur still, um
+/// 90° gekippt.
+fn arm_seconds(play: Play) -> f32 {
+    match play.clip {
+        Clip::Act(ActClip::Kneel) => 90.0 / 120.0,
+        _ => play.seconds,
+    }
+}
+
 impl Look {
     /// Wie weit der Clip ist, abgelesen am Arm.
     fn seconds(&self) -> f32 {
@@ -210,7 +219,7 @@ fn feste_posen_werden_einmal_gesetzt() {
                 };
                 frames += 1;
                 assert!(pose.fixed && pose.fading.is_none());
-                assert!((look.seconds() - pose.play.seconds).abs() < 1e-3);
+                assert!((look.seconds() - arm_seconds(pose.play)).abs() < 1e-3);
                 if pose.play.clip == Clip::Walk {
                     let first = poses.entry(*agent).or_insert(look.bones.clone());
                     assert_eq!(&look.bones, first, "zappelt beim Gehen");
@@ -368,7 +377,7 @@ fn verborgene_ohne_clips() {
                 let pose = look.want.unwrap();
                 assert!(look.clips > 0 || pose.fixed, "{agent:?}");
                 let plays = [Some(pose.play), pose.fading];
-                let seconds = plays.iter().flatten().map(|p| p.weight * p.seconds);
+                let seconds = plays.iter().flatten().map(|p| p.weight * arm_seconds(*p));
                 let seconds: f32 = seconds.sum();
                 assert!((look.seconds() - seconds).abs() < 1e-3, "{agent:?}");
                 back += usize::from(last.get(agent).is_some_and(|l| l.clips == 0));
@@ -1372,7 +1381,7 @@ fn hinsetzen_und_aufstehen() {
     for (tag, from) in [
         ("toilet_sit", SimTime::at(1, 3, 0)),
         ("toilet_sit", SimTime::at(1, 4, 20)),
-        ("sit_relax", SimTime::at(1, 8, 36)),
+        ("sit_relax", SimTime::at(1, 8, 40)),
         ("sit_relax", SimTime::at(1, 8, 30)),
     ] {
         let (who, starts, ends) = sitter(tag, from);
@@ -1563,7 +1572,7 @@ fn abbruch_mitten_im_uebergang() {
         // Auf dem Sofa jemand, der danach ohnehin weiter ruht.
         let from = match goes {
             true => SimTime::at(1, 6, 0),
-            false => SimTime::at(1, 8, 36),
+            false => SimTime::at(1, 8, 40),
         };
         let (who, starts, ends) = match goes {
             true => quitter(tag, from, |starts, ends| mid(starts, ends, clip)),

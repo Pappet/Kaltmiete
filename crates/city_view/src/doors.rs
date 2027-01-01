@@ -664,6 +664,8 @@ pub struct Doors {
     turned_away: TurnedAway,
     /// Fuß des Spielers im letzten Frame, nur in First-Person.
     player: Option<Vec3>,
+    /// Neuer Spielstand: Die Blätter stehen im nächsten Bild gleich, wie sie sollen.
+    fresh: bool,
     /// In Aufnahmen aus Augenhöhe (`fp:…`): Fuß dessen, der dort steht. Er öffnet
     /// Türen wie der Spieler, sonst zeigte das Bild vor einer Tür nur ihr Blatt.
     pub viewer: Option<Vec3>,
@@ -697,6 +699,19 @@ impl Doors {
             })
             .collect();
         Self { all, ..default() }
+    }
+
+    /// Ein anderer Spielstand: Niemand steht mehr vor einer Tür, und was offen war, sagt die
+    /// neue Simulation.
+    pub fn restart(&mut self) {
+        for door in &mut self.all {
+            (door.state, door.held_from, door.shutting) = (DoorState::default(), None, false);
+        }
+        *self = Self {
+            all: std::mem::take(&mut self.all),
+            fresh: true,
+            ..default()
+        };
     }
 
     /// Fuß des Spielers in First-Person, oder dessen, aus dessen Augen eine Aufnahme
@@ -908,6 +923,7 @@ pub fn update(
         && !autopilot::steers(&sim.0, &clock);
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
+    let settles = clock.held || std::mem::take(&mut doors.fresh);
     for door in &mut doors.all {
         let locked = locks
             .as_ref()
@@ -929,7 +945,7 @@ pub fn update(
             door.state.free_for = CLOSE_AFTER;
         }
         let before = door.state.swing;
-        if clock.held {
+        if settles {
             door.state.settle(entry);
         } else {
             door.state.step(entry, dt, haste);

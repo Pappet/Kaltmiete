@@ -801,6 +801,48 @@ fn drop_pose_is_stable_and_inside() {
     assert_ne!(poses, run(1_001));
 }
 
+/// Issue #127: Ein Bewohner legt nichts in ein Möbel. Hier füllt es den Raum bis auf einen
+/// Streifen; jede gezogene Pose landet darin, zu jeder Zeit dieselbe.
+#[test]
+fn drop_moves_out_of_furniture() {
+    let mut town = Town::new();
+    let living = town.places[LIVING];
+    let world = town.sim.world();
+    let rect = world.resource::<PlaceIndex>().meta(living).unwrap();
+    let rect = rect.rect.unwrap();
+    let [x0, y0, x1, y1] = {
+        let area = city_graybox::boxes::PlanRect::from_grid(&rect);
+        [area.x0, area.y0, area.x1, area.y1]
+    };
+    let edge = x1 - 600;
+    let bed = [x0, y0, edge, y1];
+    let ground = ground::Ground::one_room_for_test(living, [x0, y0, x1, y1], &[bed]);
+    town.sim.world_mut().insert_resource(ground);
+    town.go(1, LIVING);
+    let item = town.give(1, "empty", 1, RightHand);
+    let mut moved = 0;
+    for _ in 0..40 {
+        town.sim.step();
+        let now = town.sim.now();
+        let pose = |town: &Town| {
+            let plan = town.plan(1, DISCARD, item, None).unwrap();
+            match &plan.changes[0] {
+                ItemChange::Move {
+                    to: ItemLocation::Loose { pose, .. },
+                    ..
+                } => *pose,
+                other => panic!("{other:?}"),
+            }
+        };
+        let found = pose(&town);
+        assert_eq!(found, pose(&town));
+        assert!(found.x_cm * 10 >= edge, "{found:?} liegt im Möbel");
+        let drawn = drawn_pose(town.sim.world(), AgentId(1), living, now).unwrap();
+        moved += u32::from(drawn != found);
+    }
+    assert!(moved > 10, "{moved}");
+}
+
 /// Schmale Räume legen auf die Mittellinie, ohne die übrige Folge zu
 /// verschieben; ohne Rand reicht die Pose bis an die Kanten.
 #[test]

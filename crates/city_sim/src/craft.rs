@@ -21,7 +21,7 @@ use crate::maintenance::{
     DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
 use crate::objects::{ObjectIndex, ObjectState, SmartObject};
-use crate::player::gig;
+use crate::player::{estate::repair, gig};
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, RoleDef};
@@ -36,6 +36,8 @@ pub const CRAFT_JOB_TASK: &str = "craft.job";
 /// Bereitschafts-Task hindert die Zuteilung nicht, und mit zugeteiltem
 /// Auftrag fällt sie aus der Wahl (6.3).
 pub const STANDBY_TAG: &str = "craft.standby";
+/// Tag des Personalessens (`staff.meal`, Notiz 0025).
+const STAFF_MEAL_TAG: &str = "staff.meal";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(pub u32);
@@ -355,6 +357,13 @@ pub struct CraftCatalog {
     pub lead_ticks: u64,
     pub assign_timeout_ticks: u64,
     pub max_attempts: u8,
+    /// Hunger, unter dem der Handwerker in der Schicht erst isst
+    /// ([`takes_meal_break`]).
+    pub meal_break_below: u8,
+    /// Auswärtiger Betrieb ([`CraftCatalog::served_from_outside`]): Anfahrt und
+    /// Arbeitszeit in Prozent, frühester Beginn nach der Vergabe.
+    pub outside_price_percent: u32,
+    pub outside_lead_ticks: u64,
     /// Schicht der Rolle ohne Streuung (Wartezeit-Schätzung).
     pub shift: ShiftCalendar,
     /// Ausrüstung je Handwerker, je ein Stück (6.5): die Ersatzteile aus
@@ -416,6 +425,9 @@ impl CraftCatalog {
             lead_ticks: u64::from(craft.lead_minutes) * minute,
             assign_timeout_ticks: u64::from(craft.assign_timeout_minutes) * minute,
             max_attempts: craft.max_attempts,
+            meal_break_below: craft.meal_break_below,
+            outside_price_percent: craft.outside_price_percent,
+            outside_lead_ticks: u64::from(craft.outside_lead_minutes) * minute,
             shift: registry
                 .roles
                 .get(&craft.role)
@@ -450,6 +462,13 @@ impl CraftCatalog {
     pub fn staff_of(&self, district: &str) -> &[AgentId] {
         self.staff.get(district).map_or(&[], Vec::as_slice)
     }
+
+    /// Arbeitet hier ein auswärtiger Betrieb (Issue #221)? Nur in einem
+    /// Viertel, das einen Handwerker hatte und ihn verloren hat. Ein Viertel
+    /// ohne Werkstatt hat weiter keinen Betrieb.
+    pub fn served_from_outside(&self, district: &str) -> bool {
+        self.shop.contains_key(district) && self.staff_of(district).is_empty()
+    }
 }
 
 /// Angebot für einen neuen Auftrag (6.2).
@@ -464,15 +483,33 @@ pub struct Quote {
 /// Gemeldeter Beginn für einen neuen Auftrag des Typs `type_id` im Viertel
 /// `district`, jetzt vergeben (6.2): Rückstand aller aktiven Aufträge des
 /// Viertels (`Underway` zur Hälfte) geteilt durch die Zahl der Handwerker,
-/// ab `now + lead` auf den Schichtkalender gelegt. `None` ohne Betrieb im
-/// Viertel oder ohne Preis für den Typ.
+/// ab `now + lead` auf den Schichtkalender gelegt. Der auswärtige Betrieb
+/// (Issue #221) kommt teurer und später, aber ohne Rückstand: Er hat mehr
+/// Leute. `None` ohne Betrieb im Viertel oder ohne Preis für den Typ.
 pub fn quote(world: &World, district: &str, type_id: &str, now: SimTime) -> Option<Quote> {
     let catalog = world.resource::<CraftCatalog>();
+    let mut price = *catalog.prices.get(type_id)?;
+    let on_grid = |start: SimTime| {
+        (start.ticks() - now.ticks()).div_ceil(SimTime::NEEDS_PERIOD) * SimTime::NEEDS_PERIOD
+    };
+    if catalog.served_from_outside(district) {
+        let raised = |m: Money| {
+            Money::from_cents(m.cents() * i64::from(catalog.outside_price_percent) / 100)
+        };
+        price.call_out = raised(price.call_out);
+        price.labor = raised(price.labor);
+        let start = catalog.shift.advance(now + catalog.outside_lead_ticks, 0)?;
+        let wait = on_grid(start);
+        return Some(Quote {
+            start: now + wait,
+            wait,
+            price,
+        });
+    }
     let n = catalog.staff_of(district).len() as u64;
     if n == 0 {
         return None;
     }
-    let price = *catalog.prices.get(type_id)?;
     let backlog: u64 = world
         .resource::<CraftJobs>()
         .active
@@ -490,8 +527,7 @@ pub fn quote(world: &World, district: &str, type_id: &str, now: SimTime) -> Opti
     let start = catalog
         .shift
         .advance(now + catalog.lead_ticks, backlog / n)?;
-    let wait =
-        (start.ticks() - now.ticks()).div_ceil(SimTime::NEEDS_PERIOD) * SimTime::NEEDS_PERIOD;
+    let wait = on_grid(start);
     Some(Quote {
         start: now + wait,
         wait,
@@ -557,11 +593,8 @@ pub fn place_order(
         .district_id(place)
         .ok_or(OrderError::NoCraftBusiness)?
         .to_owned();
-    if world
-        .resource::<CraftCatalog>()
-        .staff_of(&district)
-        .is_empty()
-    {
+    let catalog = world.resource::<CraftCatalog>();
+    if catalog.staff_of(&district).is_empty() && !catalog.served_from_outside(&district) {
         return Err(OrderError::NoCraftBusiness);
     }
     let quote = quote(world, &district, &type_id, now).ok_or(OrderError::NoPrice)?;
@@ -784,6 +817,8 @@ pub(crate) fn owner_orders(world: &mut World, now: SimTime) {
             d.job.is_none()
                 && !jobs.by_object.contains_key(&d.object)
                 && !gig::is_taken(world, d.object)
+                // Der Spieler entscheidet selbst (Notiz 0097), auch bei Fristen von früher.
+                && !matches!(d.owner, Some(AccountId::Household(_)))
                 && prices.contains_key(&d.type_id)
                 && d.retry_at.is_none_or(|t| t <= now)
                 && d.report
@@ -883,6 +918,7 @@ pub(crate) fn on_repaired(
     let closed = crate::maintenance::close_defect(world, object, now);
     if let Some(defect) = closed {
         gig::defect_closed(world, defect);
+        repair::defect_closed(world, defect);
     }
     crate::queues::touch_object(world, object);
     if let Some(agent) = agent {
@@ -902,7 +938,63 @@ pub(crate) fn on_repaired(
             },
         );
         if let Some(defect) = closed {
-            crate::player::mailbox::note_repair(world, defect, now);
+            crate::player::mailbox::note_repair(world, defect, Some(agent), now);
+        }
+    }
+}
+
+/// `maintenance_tick` Schritt 6 (Issue #221): Der auswärtige Betrieb erledigt
+/// Aufträge in Vierteln ohne eigenen Handwerker. Er ist kein Agent und bleibt
+/// unsichtbar. Der Auftrag wartet bis zum gemeldeten Beginn in der Schlange,
+/// nach der Arbeitszeit ist das Objekt heil und der Festpreis gebucht. Den
+/// Zustand danach setzt die Mitte des Bereichs der Reparatur, ohne Zufall.
+pub(crate) fn outside_repairs(world: &mut World, now: SimTime) {
+    let catalog = world.resource::<CraftCatalog>();
+    let due: Vec<JobId> = world
+        .resource::<CraftJobs>()
+        .active
+        .values()
+        .filter(|j| j.status == JobStatus::Queued && catalog.served_from_outside(&j.district))
+        .filter(|j| {
+            let labor = catalog.labor_ticks.get(&j.type_id).copied().unwrap_or(0);
+            j.quoted_start + labor <= now
+        })
+        .map(|j| j.id)
+        .collect();
+    for id in due {
+        let Some(job) = world.resource::<CraftJobs>().active.get(&id).cloned() else {
+            continue;
+        };
+        // Macht der Spieler es schon, tritt der Betrieb ohne Kosten zurück. Die
+        // Annahme zieht den Auftrag zurück, das hier sichert nur ab.
+        if gig::is_taken(world, job.object) {
+            cancel_stale(world, id, now);
+            continue;
+        }
+        let Some(condition) = crate::objects::repair_from_outside(world, job.object) else {
+            debug_assert!(false, "`{}` ohne Reparatur im Content", job.type_id);
+            continue;
+        };
+        settle_repair(world, &job, now);
+        let mut jobs = world.resource_mut::<CraftJobs>();
+        jobs.remove(id);
+        jobs.counters.done += 1;
+        let closed = crate::maintenance::close_defect(world, job.object, now);
+        if let Some(defect) = closed {
+            gig::defect_closed(world, defect);
+            repair::defect_closed(world, defect);
+        }
+        crate::queues::touch_object(world, job.object);
+        world.resource_mut::<MaintenanceEvents>().push(
+            now,
+            MaintenanceEventKind::RepairedFromOutside {
+                job: id,
+                object: job.object,
+                condition,
+            },
+        );
+        if let Some(defect) = closed {
+            crate::player::mailbox::note_repair(world, defect, None, now);
         }
     }
 }
@@ -1046,17 +1138,42 @@ pub fn job_view(world: &World, agent: AgentId) -> Option<JobView> {
     })
 }
 
+/// Ist `place` eine Werkstatt und die Interaktion mit diesen Tags das
+/// Personalessen? Dafür fährt niemand in der Freizeit her: Es steht nur in der
+/// Schicht zur Wahl oder für den, der schon dort ist (Notiz 0077).
+pub(crate) fn is_workshop_meal(world: &World, place: PlaceId, tags: &[String]) -> bool {
+    tags.iter().any(|t| t == STAFF_MEAL_TAG)
+        && world
+            .resource::<CraftCatalog>()
+            .shop
+            .values()
+            .any(|&shop| shop == place)
+}
+
+/// Pause in der Schicht (Notiz 0077): Ein Handwerker mit Hunger unter
+/// `meal_break_below` isst in der Werkstatt, bevor er weiterarbeitet. Sonst
+/// überginge der gewichtete Wurf das Essen, und der nächste Auftrag dauert
+/// Stunden.
+pub(crate) fn takes_meal_break(world: &World, role: &str, hunger: f32) -> bool {
+    let catalog = world.resource::<CraftCatalog>();
+    role == catalog.role && hunger < f32::from(catalog.meal_break_below)
+}
+
 /// Orte der Einheit des eigenen Auftrags (Assigned oder Underway), sonst
 /// leer (Entwurf 1.9): Sie gehen in `AccessContext::unlocked_places`. Die
 /// Freigabe endet mit dem Auftrag (erledigt, storniert, abgelaufen, zurück in
 /// der Schlange). Aufsteigend nach `PlaceId`.
 pub fn job_places(world: &World, agent: AgentId) -> Vec<PlaceId> {
-    match commission_place(world, agent) {
-        Some(place) => world
-            .resource::<crate::ai::PlaceIndex>()
-            .places_in_unit(place),
-        None => Vec::new(),
+    let places = world.resource::<crate::ai::PlaceIndex>();
+    let unit = |place| places.places_in_unit(place);
+    let mut all = commission_place(world, agent).map_or_else(Vec::new, unit);
+    // Was er im eigenen Haus selbst repariert (Notiz 0097).
+    if let Some(place) = repair::own_place(world, agent) {
+        all.extend(unit(place));
+        all.sort_unstable();
+        all.dedup();
     }
+    all
 }
 
 /// Ort des Objekts im eigenen Auftrag (Assigned oder Underway), beim Spieler auch der seines
@@ -1416,6 +1533,8 @@ pub(crate) fn release_before_abort(world: &mut World, agent: AgentId, now: SimTi
         .active
         .values()
         .filter(|j| j.origin == JobOrigin::Task(agent))
+        // Im eigenen Haus hat der Spieler ihn nicht mit einem Task vergeben (Notiz 0097).
+        .filter(|j| !repair::is_own_order(world, j))
         .map(|j| j.id)
         .collect();
     if let Some(id) = own {
@@ -1474,11 +1593,10 @@ fn requeue_aborted(
 ///   hätte ihn stornieren können.
 /// - Als Handwerker: Er verlässt den Betrieb; sein zugeteilter oder
 ///   laufender Auftrag geht ohne Versuch zurück in die Schlange.
-/// - War er der letzte Handwerker seines Viertels, hat es keinen Betrieb
-///   mehr: Der Betrieb gibt alle Aufträge des Viertels auf (wie nach
-///   `max_attempts`, ohne Kosten, Neuversuch der Eigentümer-Regel um 04:00
-///   am Folgetag). Sonst blieben sie für immer in der Schlange und
-///   reservierten den Festpreis.
+/// - War er der letzte Handwerker seines Viertels, gibt der Betrieb alle
+///   Aufträge des Viertels auf (wie nach `max_attempts`, ohne Kosten). Um
+///   04:00 am Folgetag vergibt die Eigentümer-Regel sie neu, dann an den
+///   auswärtigen Betrieb zu dessen Preis (Issue #221).
 pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) {
     let ordered: Vec<ObjectId> = world
         .resource::<CraftJobs>()

@@ -10,8 +10,8 @@ use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE, show_node};
 use crate::aim::shown;
 use crate::bridge::{Content, Sim};
 use crate::hud::{
-    ALARM, ClockText, HudRoot, LABEL_SIZE, Labels, MARGIN, NOTICE, TEXT_BACKGROUND, TOP_COLUMN,
-    TopColumn, set_text,
+    ALARM, CHAR_WIDTH, ClockText, HudRoot, LABEL_SIZE, Labels, MARGIN, NOTICE, TOP_COLUMN,
+    TopColumn, set_text, text_box,
 };
 use crate::player::ViewMode;
 use crate::post::{Post, Toast, arrivals};
@@ -36,7 +36,7 @@ pub const POST_HEIGHT: f32 = {
 
 const _: () = {
     assert!(POST_HEIGHT <= 350.0);
-    assert!(POST_CHARS as f32 * 0.602 * LABEL_SIZE <= POST_WIDTH - 2.0 * PADDING.x);
+    assert!(POST_CHARS as f32 * CHAR_WIDTH * LABEL_SIZE <= POST_WIDTH - 2.0 * PADDING.x);
 };
 
 #[derive(Component)]
@@ -122,7 +122,7 @@ pub fn spawn(
                 row_gap: px(GAP),
                 ..default()
             },
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             // In sehr schmalen Fenstern über den anderen Kästen.
             GlobalZIndex(11),
             Visibility::Hidden,
@@ -175,12 +175,7 @@ pub fn spawn(
             ..default()
         };
         commands
-            .spawn((
-                ToastBox,
-                frame,
-                BackgroundColor(TEXT_BACKGROUND),
-                ChildOf(top),
-            ))
+            .spawn((ToastBox, frame, text_box(), ChildOf(top)))
             .with_children(|frame| {
                 frame.spawn((ToastHeading, text(TEXT_SIZE, Color::WHITE)));
                 for i in 0..TOAST_TITLES {
@@ -193,7 +188,7 @@ pub fn spawn(
     }
 }
 
-fn color(tone: Tone) -> Color {
+pub fn color(tone: Tone) -> Color {
     match tone {
         Tone::Dim => BLOCKED,
         Tone::Plain => FREE,

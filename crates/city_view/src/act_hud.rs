@@ -13,10 +13,9 @@ use crate::act::{Doing, Note, Offer};
 use crate::act_text::{self, NEEDS, NeedLevel, PURSE_CHARS, Pace};
 use crate::aim::{self, AimHint, HINT_GAP, shown};
 use crate::bridge::{Clockwork, Content, Sim};
-use crate::furniture::FurnitureLabel;
 use crate::hud::{
-    self, ALARM, AgentLabel, CLOCK_SIZE, ClockText, HELP_HEIGHT, HudBoxes, HudRoot, LABEL_SIZE,
-    Labels, MARGIN, NOTICE, TEXT_BACKGROUND, set_text,
+    self, ALARM, CHAR_WIDTH, CLOCK_SIZE, ClockText, HELP_HEIGHT, HudBox, HudBoxes, HudRoot,
+    LABEL_SIZE, Labels, MARGIN, NOTICE, set_text, text_box,
 };
 use crate::player::ViewMode;
 
@@ -169,7 +168,7 @@ pub fn spawn(
         .with_child((
             ProgressBox,
             padded.clone(),
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             Visibility::Hidden,
             children![
                 (
@@ -217,7 +216,7 @@ pub fn spawn(
             TextColor(Color::WHITE),
             TextLayout::justify(Justify::Center),
             padded,
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             Visibility::Hidden,
         ));
     for column in &clock_text {
@@ -470,20 +469,12 @@ fn show_status(
 /// den letzten Frame, das Layout dieses Frames folgt erst nach `Update`.
 #[allow(clippy::type_complexity)]
 pub fn collect_boxes(
-    nodes: Query<
-        (
-            &ComputedNode,
-            &UiGlobalTransform,
-            &InheritedVisibility,
-            &BackgroundColor,
-        ),
-        (Without<AgentLabel>, Without<FurnitureLabel>),
-    >,
+    nodes: Query<(&ComputedNode, &UiGlobalTransform, &InheritedVisibility), With<HudBox>>,
     mut boxes: ResMut<HudBoxes>,
 ) {
     boxes.0.clear();
-    for (node, at, visible, color) in &nodes {
-        if visible.get() && color.0 == TEXT_BACKGROUND && !node.is_empty() {
+    for (node, at, visible) in &nodes {
+        if visible.get() && !node.is_empty() {
             let scale = node.inverse_scale_factor();
             let rect = Rect::from_center_size(at.translation * scale, node.size() * scale);
             boxes.0.push(rect);
@@ -495,7 +486,7 @@ pub fn collect_boxes(
 /// Balken.
 const _: () = {
     let free = (800.0 - crate::compass::WIDTH) / 2.0 - MARGIN - 16.0;
-    assert!(PURSE_CHARS as f32 * 0.602 * LABEL_SIZE <= free && NEEDS_WIDTH <= free);
+    assert!(PURSE_CHARS as f32 * CHAR_WIDTH * LABEL_SIZE <= free && NEEDS_WIDTH <= free);
 };
 
 /// Die offene Tastenliste beginnt auch in einem 530 Pixel hohen Fenster unter der Spalte

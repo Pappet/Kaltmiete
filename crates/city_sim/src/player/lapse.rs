@@ -275,8 +275,13 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Eviction { .. }
             | MessageKind::Stored { .. }
             | MessageKind::Warning { .. }
-            | MessageKind::Dismissal { .. } => return Some(HaltReason::Message { id }),
-            MessageKind::Defect { .. } => {
+            | MessageKind::Dismissal { .. }
+            | MessageKind::HouseOffer { .. }
+            | MessageKind::HouseRateOpen { .. }
+            | MessageKind::HouseLost { .. }
+            | MessageKind::Applications { .. }
+            | MessageKind::TenantCancelled { .. } => return Some(HaltReason::Message { id }),
+            MessageKind::Defect { .. } | MessageKind::HouseDefect { .. } => {
                 defect.get_or_insert(HaltReason::Defect { id });
             }
             MessageKind::SocialBenefit { .. }
@@ -286,8 +291,13 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Wage { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::MovedIn { .. }
-            | MessageKind::Reinstated { .. } => {}
+            | MessageKind::Reinstated { .. }
+            | MessageKind::HouseBought { .. }
+            | MessageKind::HousePaidOff { .. }
+            | MessageKind::HouseRepaired { .. }
+            | MessageKind::TenantMovedIn { .. } => {}
         }
     }
     defect

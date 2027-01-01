@@ -251,6 +251,7 @@ fn return_moves_the_empties_and_pays_once() {
         household: household(),
         amount: paid,
         value: paid,
+        units: 5,
     };
     assert_eq!(told.into_iter().map(|e| e.kind).collect::<Vec<_>>(), [want]);
     assert_eq!(yard.sim.ledger().balance(&k), Some(shop - paid));

@@ -1,0 +1,67 @@
+// Lampen der bewohnten Wohnungen (Issue #278, Notiz 0085). Deckenlampen hängen in der Mitte des
+// Raums; die Stelle hängt an keinem Möbel, deshalb stehen sie einzeln hier. Stehlampen sucht die
+// Vorlage einen Platz, nach allem aus `wohnungen.ron`: Der Dateiname kommt danach.
+DecorFile(
+    decor: [
+        // a_flat_1
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_1_living", x: 4.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_1_bedroom", x: 2.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "a_flat_1_bath", x: 6.5, y: -2.5),
+        // a_flat_3
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_3_living", x: 4.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_3_bedroom", x: 2.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "a_flat_3_bath", x: 6.5, y: -2.5),
+        // a_flat_4
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_4_living", x: 16.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_4_bedroom", x: 17.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "a_flat_4_bath", x: 13.5, y: -2.5),
+        // a_flat_5
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_5_living", x: 4.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_5_bedroom", x: 2.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "a_flat_5_bath", x: 6.5, y: -2.5),
+        // a_flat_6
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_6_living", x: 16.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "a_flat_6_bedroom", x: 17.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "a_flat_6_bath", x: 13.5, y: -2.5),
+        // b_flat_1
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_1_living", x: 26.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_1_bedroom", x: 24.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_1_bath", x: 28.5, y: -2.5),
+        // b_flat_2
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_2_living", x: 38.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_2_bedroom", x: 39.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_2_bath", x: 35.5, y: -2.5),
+        // b_flat_3
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_3_living", x: 26.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_3_bedroom", x: 24.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_3_bath", x: 28.5, y: -2.5),
+        // b_flat_4
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_4_living", x: 38.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_4_bedroom", x: 39.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_4_bath", x: 35.5, y: -2.5),
+        // b_flat_5
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_5_living", x: 26.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_5_bedroom", x: 24.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_5_bath", x: 28.5, y: -2.5),
+        // b_flat_6
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_6_living", x: 38.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "b_flat_6_bedroom", x: 39.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "b_flat_6_bath", x: 35.5, y: -2.5),
+        // c_flat_1
+        OnCeiling(prop: "ceiling_lamp", room: "c_flat_1_living", x: 48.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "c_flat_1_bedroom", x: 46.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "c_flat_1_bath", x: 50.5, y: -2.5),
+        // c_flat_2
+        OnCeiling(prop: "ceiling_lamp", room: "c_flat_2_living", x: 60.0, y: -8.5),
+        OnCeiling(prop: "ceiling_lamp", room: "c_flat_2_bedroom", x: 61.5, y: -2.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "c_flat_2_bath", x: 57.5, y: -2.5),
+    ],
+    templates: [
+        RoomTemplate(
+            kind: "living",
+            groups: [
+                DecorGroup(id: "stehlampe", props: ["floor_lamp"], percent: 45, place: Wall(near: Some("sofa"))),
+            ],
+        ),
+    ],
+)

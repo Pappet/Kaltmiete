@@ -2,6 +2,7 @@
 //! Beim Wechselgeld steht dabei, wie viel zurückgeht (Notiz 0066).
 
 use city_core::Money;
+use city_sim::player::AUTO_QUALITY;
 
 use crate::till::Desk;
 use crate::till_flow::{PIECES, Sale, Step};
@@ -15,7 +16,7 @@ const FINISHING: &str = "Die Bezahlung läuft noch";
 const REST_KEYS: &str = "F bricht sie ab";
 const WAITING: &str = "Gerade möchte niemand bezahlen";
 const WAIT_KEYS: &str = "R warten · F Kasse verlassen";
-const SALE_KEYS: &str = "K automatisch · F abbrechen";
+const SALE_KEYS: &str = "K automatisch · F Kasse verlassen";
 /// So viele Posten stehen höchstens da.
 pub const MOST_LINES: usize = 4;
 
@@ -39,6 +40,18 @@ pub fn result(error: Money, permille: u16) -> String {
         _ => format!("{error} zu viel herausgegeben"),
     };
     format!("{change} · Qualität {} %", (permille + 5) / 10)
+}
+
+/// Zeilen neben dem Warten: was die Arbeit gerade drückt und wie es in der Schicht steht.
+fn standing(desk: &Desk) -> Vec<String> {
+    let best = (1_000 - desk.hampered.min(1_000)).max(AUTO_QUALITY);
+    let hampered = (desk.hampered > 0)
+        .then(|| format!("Krank oder erschöpft: Qualität höchstens {} %", best / 10));
+    let shift = desk.shift.filter(|s| s.served > 0).map(|s| {
+        let (whole, tenth) = (s.bonus_permille / 10, s.bonus_permille % 10);
+        format!("{} bedient · Bonus bisher {whole},{tenth} %", s.served)
+    });
+    hampered.into_iter().chain(shift).collect()
 }
 
 fn piece(cents: i64) -> String {
@@ -78,7 +91,9 @@ pub fn page(desk: &Desk) -> Option<Page> {
             Some(_) => (FINISHING, REST_KEYS),
             None => (WAITING, WAIT_KEYS),
         };
-        let sums: Vec<_> = last.into_iter().chain([now]).collect();
+        let standing = standing(desk);
+        let standing = standing.iter().map(String::as_str);
+        let sums: Vec<_> = last.into_iter().chain(standing).chain([now]).collect();
         return Some(Page {
             sums: sums.join("\n"),
             keys: keys.to_owned(),

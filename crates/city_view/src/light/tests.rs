@@ -432,9 +432,15 @@ fn texel_je_raum() {
         }
     }
     let seen: Vec<_> = seen.into_iter().collect();
-    let boxes = world.resource::<Furniture>().0.boxes.len();
+    let furn = &world.resource::<Furniture>().0;
+    let boxes = furn.boxes.len();
+    // Ohne GLBs ist von der Kulisse nur zu sehen, was im Weg ist.
+    let in_the_way = furn.decor.iter().filter(|d| d.blocks).count();
+    let decor = (in_the_way > 0).then_some(("kulisse", in_the_way));
+    let (first, rest) = seen.split_at(usize::from(decor.is_some()));
+    assert_eq!(first, decor.as_slice());
     assert_eq!(
-        seen,
+        rest,
         [
             ("moebel", boxes),
             ("moebel-leisten", boxes),
@@ -1210,4 +1216,80 @@ fn wand_vor_dem_auge_bleibt_im_schatten() {
         }
     }
     assert!(wrong.is_empty(), "besonnte Pixel: {wrong:?}");
+}
+
+impl LightMap {
+    /// Byte-Texel an dieser Stelle, linear.
+    fn read(&self, images: &Assets<Image>, uv: [f32; 2]) -> Vec3 {
+        let image = images.get(&self.image).unwrap();
+        let at = (Vec2::from(uv) * image.size().as_vec2()).as_uvec2();
+        let [r, g, b, _] = *image.pixel_bytes(at.extend(0)).unwrap() else {
+            panic!()
+        };
+        Color::srgb_u8(r, g, b).to_linear().to_vec3()
+    }
+
+    /// Wie stark Lampe Nr. `lamp` in `place` selbst leuchtet, von 0 bis 1, und das Licht des
+    /// Raums auf einer Fläche nach oben, beides aus der Textur gelesen.
+    pub(crate) fn seen(
+        &self,
+        images: &Assets<Image>,
+        lamp: usize,
+        place: Option<PlaceId>,
+    ) -> (f32, LinearRgba) {
+        let room = self.read(images, self.uv(place, Facing::Up));
+        let own = self.read(images, self.lamp_uv(lamp, place, Facing::Up));
+        let shade = &self.shades[lamp];
+        let level = (own - shade.room * room).x / shade.glow.x;
+        (level, LinearRgba::rgb(room.x, room.y, room.z))
+    }
+}
+
+/// Aus liegt der Schirm im Raumlicht wie jedes andere Ding derselben Farbe. An kommt genau das
+/// Leuchten aus dem Modell dazu. Andere Räume und Lampen ändern sich nicht.
+#[test]
+fn lampe_aus_ist_wie_ohne_leuchten() {
+    let (_, spaces) = mini();
+    let mut images = Assets::default();
+    let glow = LinearRgba::rgb(0.65, 0.572, 0.403);
+    let shade = StandardMaterial {
+        base_color: Color::srgb(0.96, 0.94, 0.88),
+        perceptual_roughness: 0.28,
+        emissive: glow,
+        ..default()
+    };
+    let other = StandardMaterial {
+        emissive: LinearRgba::rgb(2.2, 1.87, 1.21),
+        ..shade.clone()
+    };
+    let lamps = [shade.clone(), other];
+    let map = LightMap::with_lamps(&mut images, rooms(&spaces), lamps);
+    let mut inside = rooms(&spaces).map(Some);
+    let (here, there) = (inside.next().unwrap(), inside.next().unwrap());
+    let plain = map.lit(StandardMaterial {
+        emissive: LinearRgba::BLACK,
+        ..shade
+    });
+    for level in [0.0, 0.5, 1.0] {
+        let light = |place, facing| match place == here {
+            true => crate::daylight::texel(0, Some((0, level)), facing),
+            false => crate::daylight::texel(0, Some((0, 0.0)), facing),
+        };
+        let lamp = |place| if place == here { level } else { 0.0 };
+        map.paint_lamps(&mut images, light, lamp);
+        for (place, level) in [(here, level), (there, 0.0), (None, 0.0)] {
+            for facing in Facing::ALL {
+                let room = map.read(&images, map.uv(place, facing));
+                let own = map.read(&images, map.lamp_uv(0, place, facing));
+                let exposure = Exposure::default().exposure();
+                let shown = own * map.lamp_material(0).emissive.to_vec3() * exposure;
+                let want = room * plain.emissive.to_vec3() * exposure + glow.to_vec3() * level;
+                let off = (shown - want).abs().max_element();
+                assert!(off < 0.01, "{place:?} {facing:?}: {shown} statt {want}");
+            }
+        }
+    }
+    // Im Arbeitslicht ist jede Lampe aus.
+    map.paint(&mut images, |_, _| LinearRgba::BLACK);
+    assert_eq!(map.seen(&images, 0, here), (0.0, LinearRgba::BLACK));
 }

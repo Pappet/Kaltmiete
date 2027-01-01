@@ -14,7 +14,7 @@ use city_core::{SimTime, TimeScale};
 use city_scene::Posture;
 
 /// Teil eines Test-GLB: ein Quader.
-struct Block {
+pub(crate) struct Block {
     min: [f32; 3],
     max: [f32; 3],
     material: usize,
@@ -22,7 +22,7 @@ struct Block {
     node: Value,
 }
 
-fn block(min: [f32; 3], max: [f32; 3], material: usize) -> Block {
+pub(crate) fn block(min: [f32; 3], max: [f32; 3], material: usize) -> Block {
     Block {
         min,
         max,
@@ -98,7 +98,7 @@ fn parts(blocks: &[Block]) -> (Value, Vec<u8>) {
     (json, bin)
 }
 
-fn glb(blocks: &[Block]) -> Vec<u8> {
+pub(crate) fn glb(blocks: &[Block]) -> Vec<u8> {
     let (json, bin) = parts(blocks);
     pack(&json, &bin)
 }
@@ -161,11 +161,11 @@ fn wanted(registry: &Registry) -> u32 {
     named.count() as u32
 }
 
-fn furnished(registry: &Registry) -> Furnishing {
+pub(crate) fn furnished(registry: &Registry) -> Furnishing {
     city_graybox::furnish_registry(registry, "mini").unwrap().1
 }
 
-fn light(furn: &Furnishing) -> LightMap {
+pub(crate) fn light(furn: &Furnishing) -> LightMap {
     LightMap::new(
         &mut Assets::default(),
         furn.placements
@@ -462,9 +462,7 @@ fn modell_oder_kasten() {
     let kept: std::collections::BTreeSet<&str> =
         boxes.boxes.iter().map(|b| b.object_type.as_str()).collect();
     let want = ["bed", "sofa", "staff_table", "standing_table", "tv"];
-    // Die Palette hat nie ein Modell.
-    let bare = ["delivery_pallet"];
-    assert_eq!(kept, want.into_iter().chain(bare).collect());
+    assert_eq!(kept, want.into_iter().collect());
     // Kollider und Fadenkreuz lesen die Posen, die bleiben alle.
     assert_eq!(boxes.placements, furn.placements);
     let drawn: usize = merge(&furn, &set, &light(&furn))
@@ -497,7 +495,7 @@ fn brett_haengt_und_kiste_passt() {
         let (x, z) = (size.x / 2.0, size.z / 2.0);
         let file = glb(&[block([-x, 0.0, -z], [x, size.y, z], 0)]);
         let (mut set, mut report) = (ModelSet::default(), Report::default());
-        set.read_carton(|_| Ok(Some(file.clone())), &mut report);
+        set.read_carton(&registry, |_| Ok(Some(file.clone())), &mut report);
         (set, report)
     };
     let (set, report) = read(gig_crates::CARTON);
@@ -507,9 +505,9 @@ fn brett_haengt_und_kiste_passt() {
     assert!((max - min).abs_diff_eq(want, 1e-5) && min.y == 0.0);
     assert_eq!(read(gig_crates::CARTON * 1.2).1.misfits.len(), 1);
     let (mut none, mut report) = (ModelSet::default(), Report::default());
-    none.read_carton(|_| Ok(None), &mut report);
+    none.read_carton(&registry, |_| Ok(None), &mut report);
     assert!(none.carton().is_none());
-    assert_eq!(report.missing, [CARTON]);
+    assert_eq!(report.missing, ["props/clutter/cardboard_box.glb"]);
 }
 
 fn has_model(registry: &Registry, p: &Placement) -> bool {
@@ -636,7 +634,9 @@ fn licht_je_raum_und_richtung() {
 #[test]
 fn meshes_folgen_schnitt_und_taste() {
     let registry = registry();
-    let furn = furnished(&registry);
+    let mut furn = furnished(&registry);
+    // Die Kulisse prüft `decor::tests`.
+    furn.decor.clear();
     let light = light(&furn);
     let (set, _) = ModelSet::read(&registry, |_| {
         Ok(Some(glb(&[
@@ -812,9 +812,13 @@ fn schattenform_ist_grob_und_liegt_innen() {
 
 /// Bett mit Matratze in 0,5 m und Kopfteil bis 0,92 m.
 fn bed() -> Vec<u8> {
+    bed_of([0.58, 0.92, 1.015])
+}
+
+fn bed_of([x, head, z]: [f32; 3]) -> Vec<u8> {
     glb(&[
-        block([-0.58, 0.0, -1.015], [0.58, 0.5, 1.015], 0),
-        block([-0.58, 0.5, -1.015], [0.58, 0.92, -0.95], 0),
+        block([-x, 0.0, -z], [x, 0.5, z], 0),
+        block([-x, 0.5, -z], [x, head, -z + 0.065], 0),
     ])
 }
 
@@ -826,6 +830,7 @@ fn ansicht_zeigt_modell_oder_kasten() {
         let file = |model: &str| match model {
             "props/furniture/sofa.glb" => None,
             "props/furniture/bed.glb" => Some(bed()),
+            "props/furniture/bed_metal.glb" => Some(bed_of([0.45, 0.8, 1.0])),
             model => Some(hull_of(registry, model)),
         };
         let mut set = ModelSet::read(registry, |model| Ok(file(model))).0;
@@ -843,13 +848,10 @@ fn ansicht_zeigt_modell_oder_kasten() {
     }
     let furn = &world.resource::<Furniture>().0;
     let of = |kind: &str| furn.boxes.iter().filter(|b| b.object_type == kind).count();
-    let (sofas, beds) = (of("sofa"), of("bed"));
-    // Die Palette hat kein Modell.
-    let bare = of("delivery_pallet");
-    let models = furn.boxes.len() - sofas - bare + beds;
-    assert!(sofas > 0 && beds > 0 && bare == 1);
-    let boxes = sofas + bare;
-    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (boxes, boxes));
+    let (sofas, beds) = (of("sofa"), of("bed") + of("bed_metal"));
+    let models = furn.boxes.len() - sofas + beds;
+    assert!(sofas > 0 && beds > 0);
+    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (sofas, sofas));
     assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));
     let triangles = world.resource::<ModelSet>().triangles(furn);
     assert_eq!(triangles as usize, 12 * models);
@@ -904,21 +906,23 @@ fn optionen_waehlen_die_modelle() {
 fn liegehoehe_kommt_aus_dem_modell() {
     let registry = registry();
     let furn = furnished(&registry);
-    let (set, _) = ModelSet::read(
-        &registry,
-        |m| Ok((m == "props/furniture/bed.glb").then(bed)),
-    );
-    let beds = furn.placements.iter().filter(|p| p.object_type == "bed");
-    let mut count = 0;
-    for p in beds {
-        let top = set.surface(p, p.slots[0].point_mm).unwrap();
-        assert!((top - 0.5).abs() < 1e-4, "{}: {top}", p.object);
-        // Am Kopfteil, 0,98 m hinter dem Ursprung.
-        let head = turn(p.pose.rot, Vec3::new(0.0, 0.0, -0.98)) * 1_000.0;
-        let at = [p.pose.x_mm + head.x as i32, 0, p.pose.y_mm + head.z as i32];
-        assert!((set.surface(p, at).unwrap() - 0.92).abs() < 1e-4);
-        assert_eq!(set.surface(p, [at[0] + 5_000, 0, at[2]]), None);
-        count += 1;
+    for (kind, size, wanted) in [
+        ("bed", [0.58, 0.92, 1.015], 31),
+        ("bed_metal", [0.45, 0.8, 1.0], 5),
+    ] {
+        let file = &registry.objects[kind].model;
+        let (set, _) = ModelSet::read(&registry, |m| Ok((m == file).then(|| bed_of(size))));
+        let mut count = 0;
+        for p in furn.placements.iter().filter(|p| p.object_type == kind) {
+            let top = set.surface(p, p.slots[0].point_mm).unwrap();
+            assert!((top - 0.5).abs() < 1e-4, "{}: {top}", p.object);
+            // Am Kopfteil, gut 3 cm vor seiner Rückseite.
+            let head = turn(p.pose.rot, Vec3::new(0.0, 0.0, 0.035 - size[2])) * 1_000.0;
+            let at = [p.pose.x_mm + head.x as i32, 0, p.pose.y_mm + head.z as i32];
+            assert!((set.surface(p, at).unwrap() - size[1]).abs() < 1e-4);
+            assert_eq!(set.surface(p, [at[0] + 5_000, 0, at[2]]), None);
+            count += 1;
+        }
+        assert_eq!(count, wanted, "{kind}");
     }
-    assert_eq!(count, 36);
 }

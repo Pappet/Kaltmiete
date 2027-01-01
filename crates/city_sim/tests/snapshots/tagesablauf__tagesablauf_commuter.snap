@@ -18,12 +18,11 @@ Tag 1 (Monday)
 Tag 2 (Tuesday)
   00:27–06:26  bed.sleep              b_flat_1_bedroom
   06:26–06:39  shower.use             b_flat_1_bath  Weg 1 min
-  06:39–06:43  toilet.use             b_flat_1_bath
-  06:43–06:45  faucet.drink           b_flat_1_living
-  06:45–07:09  food.cook              b_flat_1_living
-  07:27–10:05  work.commuter_shift    outside_work  Weg 22 min
-  10:05–12:11  work.commuter_shift    outside_work
-  12:11–15:23  work.commuter_shift    outside_work
-  15:24–16:25  work.commuter_shift    outside_work
-  16:25–17:39  tv.watch               b_flat_1_living  Weg 22 min
-  17:39–läuft  bed.sleep              b_flat_1_bedroom
+  06:39–06:41  faucet.drink           b_flat_1_living
+  06:41–06:46  toilet.use             b_flat_1_bath
+  06:46–07:16  food.cook              b_flat_1_living
+  07:27–10:42  work.commuter_shift    outside_work  Weg 22 min
+  10:42–12:58  work.commuter_shift    outside_work
+  12:58–15:04  work.commuter_shift    outside_work
+  15:04–16:25  work.commuter_shift    outside_work
+  16:25–läuft  bed.sleep              b_flat_1_bedroom  Weg 23 min
