@@ -162,8 +162,9 @@ fn koffer_haengt_an_der_hand() {
 #[test]
 fn koffer_auf_dem_weg_zur_tram() {
     let eight = SimTime::at(1, 8, 0);
+    // Davor gibt es ihn schon als Bewohner: Die Figur bleibt dieselbe.
     let mut app = town_swapped(
-        eight,
+        SimTime(eight.ticks() - 120),
         TimeScale::X5,
         |_| ModelSet::default(),
         dressed(),
@@ -173,6 +174,8 @@ fn koffer_auf_dem_weg_zur_tram() {
             sim
         },
     );
+    // Eine neue Figur hat im ersten Bild noch keine Knochen.
+    app.update();
     let (mut with, mut gone) = (0, 0);
     for _ in 0..4_000 {
         app.update();
