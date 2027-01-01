@@ -106,7 +106,8 @@ demselben Weg (Notiz 0085). Licht auf die Fahrbahn werfen sie nicht.
 | Offene Türen, nur am Halt | 6 | 3 | – |
 | **Mehr als vorher, höchstens** | **4 494** | **30** | **3 668** |
 
-  Die Bildrate auf einer Grafikkarte ist nicht gemessen.
+  Mit den Wohnungen (#305) und Lampen (#310) hat die Kulisse inzwischen 451 260 Dreiecke; der Zuwachs durch die Tram
+  bleibt derselbe. Die Bildrate auf einer Grafikkarte ist nicht gemessen.
 
 ### Geprüft durch Tests
 

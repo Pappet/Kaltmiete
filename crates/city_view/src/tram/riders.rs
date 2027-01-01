@@ -158,7 +158,7 @@ fn length(way: &[Vec2; 3]) -> f32 {
 
 /// Dauer eines Wegs im Nenntempo der Bewohner.
 fn walking(meters: f32) -> f64 {
-    f64::from(meters) * WALK_TICKS_PER_METER as f64
+    f64::from(meters) * WALK_TICKS_PER_METER
 }
 
 impl Ride {
@@ -207,10 +207,10 @@ impl Ride {
         let (all, step) = (length(&way), walking(STEP_IN));
         // Strecke vom Platz aus; über `all` hinaus geht es durch die Tür.
         let walked = if self.leaves {
-            (t - boarding.door_at) / WALK_TICKS_PER_METER as f64 + f64::from(all)
+            (t - boarding.door_at) / WALK_TICKS_PER_METER + f64::from(all)
         } else {
             let since = t - boarding.door_at - step;
-            f64::from(all) - since / WALK_TICKS_PER_METER as f64
+            f64::from(all) - since / WALK_TICKS_PER_METER
         };
         let walked = walked as f32;
         if walked > all + STEP_IN || (!self.leaves && t >= self.at as f64) {

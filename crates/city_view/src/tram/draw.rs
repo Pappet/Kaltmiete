@@ -179,12 +179,15 @@ pub fn doors_open(since: f64) -> f32 {
     opening.min(closing).clamp(0.0, 1.0) as f32
 }
 
+/// Lage und Sichtbarkeit des Wagens und der Türen.
+type Placed = (&'static mut Transform, &'static mut Visibility);
+
 /// Stellt den Wagen an seinen Platz. Er verdeckt auch Namensschilder.
 pub fn drive(
     street: Res<OnStreet>,
     mut occluders: Option<ResMut<Occluders>>,
-    mut cars: Query<(&mut Transform, &mut Visibility), (With<Car>, Without<Doorway>)>,
-    mut doorways: Query<(&mut Transform, &mut Visibility), With<Doorway>>,
+    mut cars: Query<Placed, (With<Car>, Without<Doorway>)>,
+    mut doorways: Query<Placed, With<Doorway>>,
 ) {
     if !street.is_changed() {
         return;
