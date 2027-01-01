@@ -138,7 +138,7 @@ Szenarien, die es schon gab, auch mit Spieler. Ein Spieltag mit 150 Bewohnern re
 ## Folgen
 
 - Jeder Autopilot ohne Aussicht auf Arbeit sammelt jetzt. `no_foraging` im Szenario schaltet es ab.
-- Nach einer Räumung wäre er mit Pfand nach 12 bis 14 statt 19 bis 21 Tagen zurück, dann aber im selben
+- Nach einer Räumung wäre er mit Pfand nach 12 bis 14 statt 19 bis 21 Tagen zurück (Seeds 1 und 2), dann aber im selben
   Lauf wieder im Rückstand. Kriterium 8 soll zeigen, dass Tafel und Jobs reichen; `raeumung_spieler` läuft
   deshalb mit `no_foraging` und bleibt, wie es war.
 - Ohne Stelle und ohne Gelegenheitsjobs reichte die Sozialleistung nicht für die zweite Miete. Mit Pfand reicht
