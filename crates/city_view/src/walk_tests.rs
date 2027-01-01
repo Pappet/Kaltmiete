@@ -774,8 +774,11 @@ fn mini_gelaende() {
                     for _ in 0..(6.0 * HZ) as u32 {
                         mini.step(&mut state, wish, run);
                     }
+                    // Durch eine Ladentür darf er, hinter die Häuser nicht.
                     let way = (state.foot - at(*z0, 0.0)).dot(ahead);
-                    assert!(way < 0.0, "{label}, {degrees}°: {}", state.foot);
+                    let [px, pz] = [state.foot.x, state.foot.z].map(|v| (v / MM) as i32);
+                    let indoors = plans.values().any(|r| r.contains_point(px, pz));
+                    assert!(way < 0.0 || indoors, "{label}, {degrees}°: {}", state.foot);
                 }
                 continue;
             }
