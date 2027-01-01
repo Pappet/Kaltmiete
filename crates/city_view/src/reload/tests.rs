@@ -8,6 +8,7 @@ use crate::aim::AimPlugin;
 use crate::args::{Args, PlayerChoice};
 use crate::autopilot::AutopilotPlugin;
 use crate::camera::CamPoint;
+use crate::carry::{Bag, CarryPlugin, Drop, Palms};
 use crate::daylight::DaylightPlugin;
 use crate::doors::DoorsPlugin;
 use crate::figures::FigureSet;
@@ -88,6 +89,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
             .add_plugins((AutopilotPlugin, TillPlugin, HandsPlugin, GigCratesPlugin))
             .add_plugins((RecapPlugin { auto: true }, MenuPlugin, MenuHudPlugin))
             .add_plugins((SessionPlugin, LuggagePlugin, LoosePlugin, TramPlugin))
+            .add_plugins(CarryPlugin)
             .add_systems(
                 Startup,
                 (
@@ -138,6 +140,9 @@ fn digest(app: &mut App) -> BTreeMap<&'static str, String> {
         Note,
         Aim,
         AimedObject,
+        Bag,
+        Drop,
+        Palms,
         Post,
         Toast,
         Ride,
@@ -405,6 +410,8 @@ fn geladen_wie_frisch_gestartet() {
         frames(&mut used, 200);
         tap(&mut used, KeyCode::KeyP);
         tap(&mut used, KeyCode::KeyR);
+        // Die Tasche bleibt offen.
+        tap(&mut used, KeyCode::KeyI);
         let mut clock = used.world_mut().resource_mut::<Clockwork>();
         clock.request = Some(TimeScale::X20);
         frames(&mut used, 90);
@@ -569,10 +576,11 @@ fn ansicht_zeigt_den_stand() {
 /// der neue Zustand in [`enter`] und in die erste Liste, oder mit Grund in die zweite.
 #[test]
 fn jede_ressource_ist_eingeordnet() {
-    const RENEWED: [&str; 30] = [
+    const RENEWED: [&str; 34] = [
         "Aim",
         "AimedObject",
         "Aside",
+        "Bag",
         "Capsules",
         "Clockwork",
         "Content",
@@ -580,6 +588,7 @@ fn jede_ressource_ist_eingeordnet() {
         "Desk",
         "Doing",
         "Doors",
+        "Drop",
         "FigureLight",
         "Figures",
         "Glide",
@@ -588,10 +597,12 @@ fn jede_ressource_ist_eingeordnet() {
         "Leaving",
         "Lit",
         "Locks",
+        "LooseItems",
         "Moves",
         "Note",
         "Offer",
         "OutgoingPose",
+        "Palms",
         "Player",
         "Post",
         "Resting",
@@ -619,6 +630,7 @@ fn jede_ressource_ist_eingeordnet() {
         ),
         ("Furniture", "Content"),
         ("FurnitureView", "Schalter der Ansicht"),
+        ("GhostLook", "Material der Vorschau"),
         ("GoodsLook", "Meshes und Materialien"),
         ("HudBoxes", "je Bild"),
         ("HudRoot", "Anzeige"),
@@ -627,7 +639,6 @@ fn jede_ressource_ist_eingeordnet() {
         ("LightMap", "Content; bemalt je Bild"),
         ("LightMode", "Schalter der Ansicht"),
         ("Looks", "Assets"),
-        ("LooseItems", "gleicht jedes Bild mit der Simulation ab"),
         (
             "LuggageLook",
             "Mesh und Material; die Koffer selbst folgen jedes Bild der Szene",

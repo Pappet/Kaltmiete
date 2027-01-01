@@ -7,6 +7,7 @@
 //!   Stelle, an die er etwas legt. Bewohner gehen hin, den Spieler schickt niemand.
 //! - **Ablagepose:** Er wählt sie. Wo nichts liegen kann, kommt der Gegenstand an den
 //!   nächsten freien Punkt in Reichweite (`ground`).
+//! - **Vorher fragen:** `SimWorld::player_item_option` rechnet dieselbe Prüfung, ohne zu greifen.
 //! - **Sofort:** Alle Griffe wirken im selben Tick, wie die Kisten aus Notiz 0066. Nur
 //!   Verzehren dauert und läuft als Task mit einem Schritt.
 
@@ -16,17 +17,18 @@ use super::{NO_OBJECT, Player, by_hand, place_of};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job};
 use crate::execution::{BeginOutcome, CurrentTask, TaskChoice, begin_task};
 use crate::goods::loose::LoosePose;
-use crate::goods::{GoodsError, GoodsPlan, ItemLocation, Items};
+use crate::goods::{GoodsError, GoodsPlan, ItemChange, ItemLocation, Items};
 use crate::intents::{HandAction, SimInputs};
 use crate::item_actions::{interaction_with_effect, locked_by, plan_at_pose};
 use crate::objects::{InteractionError, ObjectIndex, SmartObject};
+use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, OBJECT_BINDING, StepTarget};
-use crate::world::Clock;
+use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, ItemsBalance};
 use city_core::geom::world_to_mm;
 use city_core::rules::Effect;
-use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
+use city_core::{AgentId, ItemAction, ItemId, Money, ObjectId, PlaceId};
 use std::collections::BTreeMap;
 
 /// So weit reicht der Spieler, vom Fuß aus gemessen, in mm. Das Fadenkreuz trifft ebenso weit
@@ -189,6 +191,34 @@ fn check(
         action.container(),
         pose,
     )
+}
+
+impl SimWorld {
+    /// Was [`Intent::UseItem`](city_core::Intent::UseItem) jetzt ergäbe, ohne etwas zu ändern:
+    /// beim Ablegen und Wegwerfen die Pose, an die der Gegenstand käme, sonst `None`, und als
+    /// Fehler den Grund der Absage. Für Hinweis und Vorschau der Ansicht.
+    ///
+    /// Gerechnet wird mit der zuletzt gesendeten Pose des Spielers.
+    pub fn player_item_option(
+        &self,
+        item: ItemId,
+        action: ItemAction,
+    ) -> Result<Option<LoosePose>, InteractionError> {
+        let (world, action) = (self.world(), HandAction::from(action));
+        let id = self.player().ok_or(InteractionError::AgentNotFound)?;
+        let player = world.resource::<AgentIndex>().0.get(&id).copied();
+        let player = player.ok_or(InteractionError::AgentNotFound)?;
+        let interaction = interaction_with_effect(world, &action.effect())
+            .ok_or_else(|| InteractionError::UnknownInteraction(format!("{action:?}")))?;
+        let plan = check(world, id, player, item, action, interaction)?;
+        Ok(plan.changes.iter().find_map(|change| match change {
+            ItemChange::Move {
+                to: ItemLocation::Loose { pose, .. },
+                ..
+            } => Some(*pose),
+            _ => None,
+        }))
+    }
 }
 
 /// Dieselbe Regel wie für eine Wahl an einem Objekt: In einer fremden Wohnung oder im
