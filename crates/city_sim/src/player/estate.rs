@@ -19,7 +19,7 @@
 use super::interact::PlayerEventKind;
 use super::job::answer;
 use super::mailbox::{self, MessageKind};
-use super::{Player, gig, household_of_player};
+use super::{Player, gig, household_of_player, letting};
 use crate::ai::PlaceIndex;
 use crate::determinism::StateHasher;
 use crate::economy::{
@@ -93,7 +93,7 @@ impl House {
         self.open_rates + self.open_tax
     }
 
-    fn account(&self) -> AccountId {
+    pub(super) fn account(&self) -> AccountId {
         AccountId::Household(self.owner)
     }
 }
@@ -485,6 +485,7 @@ fn give_back(world: &mut World, now: SimTime) {
     };
     repair::withdraw_orders(world, &house.account(), now);
     hand_over(world, &house.building, &house.seller);
+    letting::close_all(world);
     let mut policies = world.resource_mut::<OwnerPolicies>();
     policies.by_owner.remove(&house.account());
     let reaction = policies.of(&house.seller).reaction;

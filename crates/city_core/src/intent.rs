@@ -108,6 +108,12 @@ pub enum Intent {
     /// Der Spieler entscheidet, wer den Mangel an `object` in seinem eigenen Haus behebt
     /// (Notiz 0097). Geht von überall und darf sich ändern, bis der Handwerker zugeteilt ist.
     DecideRepair { object: ObjectId, by: RepairBy },
+    /// Der Spieler inseriert die freie Wohnung `unit` (`<viertel>/<wohnung>`) in seinem Haus
+    /// oder zieht das Inserat zurück (Notiz 0098). Geht von überall.
+    AdvertiseFlat { unit: String, on: bool },
+    /// Der Spieler sagt dem Bewerber mit der Nummer `applicant` zu oder ab. Eine Zusage gilt,
+    /// und die übrigen Bewerber um dieselbe Wohnung sind damit abgelehnt.
+    AnswerApplicant { applicant: u32, accept: bool },
 }
 
 /// Wer einen Mangel im Haus des Spielers behebt ([`Intent::DecideRepair`]). Nur anhängen.
@@ -211,7 +217,9 @@ impl Intent {
             | Intent::SwitchLamp { .. }
             | Intent::SetDoor { .. }
             | Intent::PayArrears { .. }
-            | Intent::DecideRepair { .. } => self,
+            | Intent::DecideRepair { .. }
+            | Intent::AdvertiseFlat { .. }
+            | Intent::AnswerApplicant { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -412,6 +420,14 @@ mod tests {
             })),
             Intent::PayArrears {
                 amount: Money(i64::MIN),
+            },
+            Intent::AdvertiseFlat {
+                unit: "mini/c_flat_3".into(),
+                on: true,
+            },
+            Intent::AnswerApplicant {
+                applicant: u32::MAX,
+                accept: false,
             },
             Intent::ChooseInteraction {
                 object: ObjectId(17),

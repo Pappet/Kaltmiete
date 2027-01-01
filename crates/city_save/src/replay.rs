@@ -16,7 +16,9 @@
 //! {"tick":180975,"lapse":{"until":230400}}
 //! {"tick":180980,"autopilot":true}
 //! {"tick":180993,"pay_arrears":37896}
-//! {"tick":180996,"repair":{"object":17,"by":"craftsman"}}
+//! {"tick":180995,"flat":{"unit":"mini/c_flat_3","on":true}}
+//! {"tick":180996,"applicant":{"number":2,"accept":true}}
+//! {"tick":180997,"repair":{"object":17,"by":"craftsman"}}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -32,6 +34,8 @@
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
 //! - `repair` nennt, wer einen Mangel in seinem Haus behebt: `craftsman` oder `myself`.
+//! - `flat` inseriert eine Wohnung im Haus des Spielers oder beendet das Inserat, `applicant` sagt
+//!   einem Bewerber zu oder ab (Notiz 0098).
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Beginnt das Protokoll an einem Spielstand, nennt der Kopf ihn (Notiz 0071):
@@ -249,6 +253,12 @@ struct RawLine {
     item: Option<RawItem>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    flat: Option<RawFlat>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applicant: Option<RawApplicant>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -316,6 +326,22 @@ struct RawItem {
     id: ItemId,
     #[serde(rename = "do")]
     action: RawAction,
+}
+
+/// Inserat für eine Wohnung oder sein Ende.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFlat {
+    unit: String,
+    on: bool,
+}
+
+/// Zu- oder Absage an einen Bewerber.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApplicant {
+    number: u32,
+    accept: bool,
 }
 
 /// Ablageposen als X, Y, Z in mm und Yaw in Hundertstelgrad.
@@ -476,6 +502,13 @@ impl RawLine {
                     action: action.into(),
                 });
             }
+            Intent::AdvertiseFlat { unit, on } => raw.flat = Some(RawFlat { unit, on }),
+            Intent::AnswerApplicant { applicant, accept } => {
+                raw.applicant = Some(RawApplicant {
+                    number: applicant,
+                    accept,
+                });
+            }
         }
         Ok(raw)
     }
@@ -502,6 +535,8 @@ impl RawLine {
             pay_arrears,
             repair,
             item,
+            flat,
+            applicant,
             hash,
         } = self;
         let focus = focus.map(|mm| Intent::SetFocus {
@@ -570,10 +605,15 @@ impl RawLine {
             item: id,
             action: action.into(),
         });
+        let flat = flat.map(|RawFlat { unit, on }| Intent::AdvertiseFlat { unit, on });
+        let applicant = applicant.map(|a| Intent::AnswerApplicant {
+            applicant: a.number,
+            accept: a.accept,
+        });
         let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door, pay, repair, item,
+            lamp, door, pay, repair, item, flat, applicant,
         ]
         .into_iter()
         .flatten()

@@ -40,6 +40,7 @@ mod interact;
 pub(crate) mod job;
 pub(crate) mod lamp;
 pub(crate) mod lapse;
+pub(crate) mod letting;
 pub(crate) mod lodging;
 pub(crate) mod mailbox;
 pub(crate) mod recap;
@@ -61,6 +62,10 @@ pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_eve
 pub use job::{AUTO_QUALITY, JobView, NO_OBJECT, ShiftRating, rated};
 pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};
+pub use letting::{
+    Applicant, ApplicantMember, ApplicantMemberView, ApplicantView, FlatView, Letting,
+    LettingError, LettingRules, Listing, ListingView, Promise,
+};
 pub use lodging::{Lodging, LodgingRights, LodgingRules};
 pub use mailbox::{Mailbox, MailboxRules, Message, MessageKind};
 pub use recap::{ClosedPeriod, Recap, RecapKind, RecapPeriod, RecapRules, RecapSums};

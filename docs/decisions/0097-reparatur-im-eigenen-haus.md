@@ -96,6 +96,7 @@ Gebaut ist überall die Empfehlung.
 
 ## Folgen
 
-- **5.4:** Zieht jemand in eine Wohnung mit offenem Mangel, bleibt es bei der einen Post.
+- **5.4:** Zieht jemand in eine Wohnung mit offenem Mangel, meldet er ihn beim Einzug (Notiz 0098). Es bleibt bei der
+  einen Post, und was der Spieler entschieden hat, gilt weiter.
 - **5.5:** baut auf `HouseDefect` auf und prüft Minderung und Auszug im Ganzen.
 - **5.7:** Der Autopilot kann ein Haus schon halten, kaufen noch nicht.

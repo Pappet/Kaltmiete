@@ -366,6 +366,45 @@ fn jede_art_im_klartext() {
             Tone::Bright,
         ),
         (
+            MessageKind::Applications {
+                unit: "mini/c_flat_3".into(),
+                count: 1,
+            },
+            "Bewerber: Wohnung C3",
+            "Ein Haushalt hat sich gemeldet.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Applications {
+                unit: "mini/c_flat_3".into(),
+                count: 3,
+            },
+            "Bewerber: Wohnung C3",
+            "3 Haushalte haben sich gemeldet.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::TenantMovedIn {
+                contract: CONTRACT,
+                unit: "mini/c_flat_3".into(),
+                tenant: "Nowak".into(),
+                deposit: Money(28_800),
+                rent: Money(16_800),
+            },
+            "Vermietet: Wohnung C3",
+            "Eingezogen: Nowak.\nKaution 288,00 €, erste Woche 168,00 €.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::TenantCancelled {
+                unit: "mini/c_flat_3".into(),
+                tenant: "Nowak".into(),
+            },
+            "Der Einzug ist geplatzt",
+            "Abgesagt: Nowak.\nDie Wohnung ist weiter inseriert.",
+            Tone::Notice,
+        ),
+        (
             MessageKind::Reinstated { contract: CONTRACT },
             "Kündigung vom Tisch",
             "Alles ist bezahlt, du behältst die Wohnung.",
@@ -605,6 +644,21 @@ fn nachrichten_passen_in_ihren_platz() {
         },
         MessageKind::HousePaidOff {
             building: "mini/house_c".into(),
+        },
+        MessageKind::Applications {
+            unit: "mini/c_flat_3".into(),
+            count: 99,
+        },
+        MessageKind::TenantMovedIn {
+            contract: CONTRACT,
+            unit: "mini/c_flat_3".into(),
+            tenant: "Zimmermann".into(),
+            deposit: MUCH,
+            rent: MUCH,
+        },
+        MessageKind::TenantCancelled {
+            unit: "mini/c_flat_3".into(),
+            tenant: "Zimmermann".into(),
         },
         MessageKind::Eviction {
             contract: CONTRACT,

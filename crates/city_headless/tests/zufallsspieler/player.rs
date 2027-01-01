@@ -172,6 +172,10 @@ pub struct Player {
     mood: Mood,
     mood_until: SimTime,
     end: SimTime,
+    /// Er hatte schon einmal ein Haus und kennt seitdem dessen Wohnungen.
+    flats: Vec<String>,
+    /// Höchste Nummer eines Bewerbers, den er sah.
+    last_applicant: u32,
     /// Ab dieser Nummer ist die Post neu.
     next_post: u64,
     /// Wie oft er etwas tat und was die Simulation antwortete.
@@ -192,6 +196,8 @@ impl Player {
             mood: Mood::Any,
             mood_until: SimTime::ZERO,
             end: SimTime::ZERO,
+            flats: Vec::new(),
+            last_applicant: 0,
             next_post: 0,
             done: BTreeMap::new(),
         }
@@ -405,6 +411,15 @@ impl Player {
                 self.count("mitten in einer Tätigkeit laden");
             }
             game.apply(Step::Reload)?;
+        }
+        // Ohne Haus wird nicht gewürfelt: Die übrigen Spiele bleiben, wie sie waren.
+        if !game.sim.player_flats().is_empty() {
+            self.flats = (game.sim.player_flats().into_iter())
+                .map(|f| f.unit)
+                .collect();
+        }
+        if !self.flats.is_empty() && self.dice.percent(12) {
+            return self.letting(game);
         }
         let busy = game.sim.player_task().is_some();
         let autopilot = !self.by_hand(game);
@@ -654,7 +669,11 @@ impl Player {
                 (RepairBy::Craftsman, "Mangel im Haus: Handwerker")
             };
             self.count(name);
-            return self.send(game, Intent::DecideRepair { object, by });
+            let intent = Intent::DecideRepair { object, by };
+            if self.dice.percent(15) {
+                self.send(game, intent.clone())?;
+            }
+            return self.send(game, intent);
         }
         match self.dice.below(3) {
             0 => {
@@ -680,6 +699,54 @@ impl Player {
                 self.send(game, Intent::PayArrears { amount })
             }
         }
+    }
+
+    /// Vermietet, auch was ihm nicht mehr gehört: inserieren, zurückziehen, zu- und absagen, mit
+    /// alten Nummern und doppelt.
+    fn letting(&mut self, game: &mut Game) -> Played {
+        let waiting: Vec<u32> = (game.sim.player_applicants().iter())
+            .map(|a| a.number)
+            .collect();
+        let seen = waiting.iter().copied().max().unwrap_or(0);
+        self.last_applicant = self.last_applicant.max(seen);
+        let (what, intent) = if waiting.is_empty() || self.dice.percent(40) {
+            let empty = game.sim.player_flats().into_iter();
+            let empty = empty.filter(|f| f.contract.is_none()).map(|f| f.unit);
+            let empty: Vec<String> = empty.collect();
+            let from = if empty.is_empty() || self.dice.percent(20) {
+                &self.flats
+            } else {
+                &empty
+            };
+            let unit = self.dice.pick(from).cloned().unwrap_or_default();
+            // Öfter inserieren als zurückziehen, sonst kommt nie jemand.
+            let on = self.dice.percent(75);
+            let what = if on { "inserieren" } else { "zurückziehen" };
+            (what, Intent::AdvertiseFlat { unit, on })
+        } else {
+            let applicant = if self.dice.percent(20) {
+                self.dice.below(u64::from(self.last_applicant) + 2) as u32
+            } else {
+                *self.dice.pick(&waiting).unwrap()
+            };
+            let accept = self.dice.percent(60);
+            let what = if accept { "zusagen" } else { "absagen" };
+            (what, Intent::AnswerApplicant { applicant, accept })
+        };
+        if self.dice.percent(15) {
+            self.send(game, intent.clone())?;
+        }
+        self.send(game, intent)?;
+        game.answers.clear();
+        self.ticks(game, 1)?;
+        let refused = (game.answers.iter()).find_map(|e| match &e.kind {
+            PlayerEventKind::LettingRejected(why) => Some(format!(": {why}")),
+            _ => None,
+        });
+        // Ohne den Betrag, sonst stünde jeder für sich.
+        let refused = refused.map(|why| why.replace(char::is_numeric, ""));
+        self.count(format!("  {what}{}", refused.unwrap_or_default()));
+        Ok(())
     }
 
     fn door(&mut self, game: &mut Game) -> Played {

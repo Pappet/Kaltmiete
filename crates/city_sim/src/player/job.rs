@@ -691,9 +691,14 @@ fn absence(world: &mut World, entity: Entity, shift: Shift, until: SimTime) -> b
 }
 
 pub(crate) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
-    if !by_hand(world, entity) {
-        return;
+    if by_hand(world, entity) {
+        reply(world, kind);
     }
+}
+
+/// Wie [`answer`], auch im Autopilot: auf Eingaben, die er von überall schickt und die den
+/// Autopilot nicht ausschalten.
+pub(super) fn reply(world: &mut World, kind: PlayerEventKind) {
     let at = world.resource::<Clock>().now;
     world.resource_mut::<PlayerEvents>().push(PlayerEvent {
         at,

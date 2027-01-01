@@ -44,8 +44,8 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, Estate, GigBoard, GigKind, HandLamps, House, Lodging, Mailbox, Message,
-    MessageKind, OpenDoors, PlayerActivity,
+    ActiveLapse, Applicant, ApplicantMember, Estate, GigBoard, GigKind, HandLamps, House, Letting,
+    Listing, Lodging, Mailbox, Message, MessageKind, OpenDoors, PlayerActivity, Promise,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -285,7 +285,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, estate, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, estate, letting, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -357,6 +357,11 @@ relink! {
     GigBoard { day, crates, repair, taken, passed }
     Lodging { last_home, fee_due }
     Estate { listed, house }
+    Letting { listings, last_number }
+    Listing { since, applicants, promise }
+    Promise { applicant, moves_in_at }
+    Applicant { number, applied, until, savings, members }
+    ApplicantMember { role, identity }
     House {
         building, owner, seller, since, weekly_rate, weekly_tax, debt, open_rates, open_tax,
         overdue_since, own_repair,
@@ -536,6 +541,11 @@ impl Relink for PlayerCommand {
                 object: ObjectId(_),
                 by: _,
             }
+            | Self::AdvertiseFlat { unit: _, on: _ }
+            | Self::AnswerApplicant {
+                applicant: _,
+                accept: _,
+            }
             | Self::UseItem {
                 item: ItemId(_),
                 action: _,
@@ -607,6 +617,15 @@ impl Relink for MessageKind {
                 type_id: _,
                 place: PlaceId(_),
             }
+            | Self::Applications { unit: _, count: _ }
+            | Self::TenantMovedIn {
+                contract: ContractId(_),
+                unit: _,
+                tenant: _,
+                deposit: Money(_),
+                rent: Money(_),
+            }
+            | Self::TenantCancelled { unit: _, tenant: _ }
             | Self::Stored {
                 count: _,
                 fee: Money(_),

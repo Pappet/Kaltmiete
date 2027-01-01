@@ -278,7 +278,9 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Dismissal { .. }
             | MessageKind::HouseOffer { .. }
             | MessageKind::HouseRateOpen { .. }
-            | MessageKind::HouseLost { .. } => return Some(HaltReason::Message { id }),
+            | MessageKind::HouseLost { .. }
+            | MessageKind::Applications { .. }
+            | MessageKind::TenantCancelled { .. } => return Some(HaltReason::Message { id }),
             MessageKind::Defect { .. } | MessageKind::HouseDefect { .. } => {
                 defect.get_or_insert(HaltReason::Defect { id });
             }
@@ -294,7 +296,8 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Reinstated { .. }
             | MessageKind::HouseBought { .. }
             | MessageKind::HousePaidOff { .. }
-            | MessageKind::HouseRepaired { .. } => {}
+            | MessageKind::HouseRepaired { .. }
+            | MessageKind::TenantMovedIn { .. } => {}
         }
     }
     defect

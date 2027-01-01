@@ -100,6 +100,10 @@ pub enum PlayerCommand {
     DecideRepair { object: ObjectId, by: RepairBy },
     /// Nach einem Gegenstand greifen oder etwas mit einem getragenen tun.
     UseItem { item: ItemId, action: HandAction },
+    /// Eine Wohnung inserieren oder das Inserat zurückziehen.
+    AdvertiseFlat { unit: String, on: bool },
+    /// Einem Bewerber zu- oder absagen.
+    AnswerApplicant { applicant: u32, accept: bool },
 }
 
 /// [`ItemAction`] mit eingerasteter Ablagepose.
@@ -239,6 +243,16 @@ impl SimInputs {
                     h.write_u64(u64::from(item.raw()));
                     action.hash_into(h);
                 }
+                PlayerCommand::AdvertiseFlat { unit, on } => {
+                    h.write_u64(u64::MAX - 10);
+                    h.write_str(unit);
+                    h.write_u64(u64::from(*on));
+                }
+                PlayerCommand::AnswerApplicant { applicant, accept } => {
+                    h.write_u64(u64::MAX - 11);
+                    h.write_u64(u64::from(*applicant));
+                    h.write_u64(u64::from(*accept));
+                }
             }
         }
         match self.last_intent_tick {
@@ -280,6 +294,8 @@ pub fn wants_autopilot(intent: &Intent) -> Option<bool> {
         | Intent::SetDoor { .. }
         | Intent::PayArrears { .. }
         | Intent::DecideRepair { .. }
+        | Intent::AdvertiseFlat { .. }
+        | Intent::AnswerApplicant { .. }
         | Intent::SetLapse(_)
         | Intent::SetTimeScale(_) => None,
     }
@@ -355,6 +371,16 @@ pub fn apply_intents(
                 inputs
                     .pending_choices
                     .push(PlayerCommand::UseItem { item, action });
+            }
+            Intent::AdvertiseFlat { unit, on } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::AdvertiseFlat { unit, on });
+            }
+            Intent::AnswerApplicant { applicant, accept } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::AnswerApplicant { applicant, accept });
             }
             // Erst nach allen Posen des Ticks steht fest, was er erreicht (`player::lamp`,
             // `player::door`).

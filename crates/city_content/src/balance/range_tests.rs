@@ -114,6 +114,10 @@ const RANGES: &[Range] = &[
     ("estate.weekly_rate", "estate: (weekly_rate: ?)", 1, 100_000_000, ["0,01 €", "1000000,00 €"]),
     ("estate.weekly_tax", "estate: (weekly_tax: ?)", 0, 100_000_000, EUR_MILLION),
     ("estate.max_open_rates", "estate: (max_open_rates: ?)", 1, 52, ["1", "52"]),
+    ("letting.applications_hour", "letting: (applications_hour: ?)", 5, 21, ["5", "21"]),
+    ("letting.max_per_day", "letting: (max_per_day: ?)", 1, 20, ["1", "20"]),
+    ("letting.patience_days", "letting: (patience_days: ?)", 1, 28, ["1", "28"]),
+    ("letting.move_in_hour", "letting: (move_in_hour: ?)", 9, 21, ["9", "21"]),
     ("climate.comfort.cold_decay_per_hour", "climate: (comfort: (cold_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("climate.comfort.cool_decay_per_hour", "climate: (comfort: (cool_decay_per_hour: ?))", 0, 100, ["0", "100"]),
     ("decision.primary_need_share", "decision: (primary_need_share: ?)", 0, 1, ["0", "1"]),
@@ -308,6 +312,7 @@ fn unknown_fields_are_rejected() {
         "player: (?)",
         "gigs: (?)",
         "estate: (?)",
+        "letting: (?)",
         "decision: (?)",
         r#"choices: { "c": [(?)] }"#,
     ] {

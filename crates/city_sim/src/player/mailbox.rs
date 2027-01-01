@@ -181,6 +181,20 @@ pub enum MessageKind {
         type_id: String,
         place: PlaceId,
     },
+    /// Auf sein Inserat für die Wohnung `unit` (`<viertel>/<wohnung>`) haben sich `count`
+    /// Haushalte gemeldet (30, Notiz 0098).
+    Applications { unit: String, count: u32 },
+    /// Der neue Mieter ist eingezogen und hat Kaution und erste Woche gezahlt (31).
+    TenantMovedIn {
+        contract: ContractId,
+        unit: String,
+        /// Familienname.
+        tenant: String,
+        deposit: Money,
+        rent: Money,
+    },
+    /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
+    TenantCancelled { unit: String, tenant: String },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -270,7 +284,10 @@ impl Mailbox {
             | MessageKind::HouseBought { .. }
             | MessageKind::HouseRateOpen { .. }
             | MessageKind::HouseLost { .. }
-            | MessageKind::HousePaidOff { .. } => true,
+            | MessageKind::HousePaidOff { .. }
+            | MessageKind::Applications { .. }
+            | MessageKind::TenantMovedIn { .. }
+            | MessageKind::TenantCancelled { .. } => true,
         });
     }
 
@@ -503,6 +520,30 @@ impl MessageKind {
                 h.write_u64(u64::from(object.raw()));
                 h.write_str(type_id);
                 h.write_u64(u64::from(place.raw()));
+            }
+            Self::Applications { unit, count } => {
+                h.write_u64(30);
+                h.write_str(unit);
+                h.write_u64(u64::from(*count));
+            }
+            Self::TenantMovedIn {
+                contract,
+                unit,
+                tenant,
+                deposit,
+                rent,
+            } => {
+                h.write_u64(31);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_str(tenant);
+                money(h, *deposit);
+                money(h, *rent);
+            }
+            Self::TenantCancelled { unit, tenant } => {
+                h.write_u64(32);
+                h.write_str(unit);
+                h.write_str(tenant);
             }
         }
     }

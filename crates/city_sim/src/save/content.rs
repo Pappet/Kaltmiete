@@ -30,7 +30,7 @@ use crate::objects::{
     ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
     SmartObject, cancel_interaction,
 };
-use crate::player::{Estate, Mailbox, estate};
+use crate::player::{Estate, Letting, Mailbox, estate};
 use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
@@ -142,6 +142,7 @@ pub(super) struct Parts<'a> {
     /// Laufende Mietverträge.
     pub contracts: &'a BTreeMap<ContractId, Contract>,
     pub estate: &'a Estate,
+    pub letting: &'a Letting,
 }
 
 /// Lehnt ab, was [`correct`] nicht richten kann. `problems` sind schon bekannte
@@ -166,6 +167,12 @@ pub(super) fn check(
                 .values()
                 .map(|s| &s.role.role_id),
         )
+        .chain(
+            parts
+                .letting
+                .people()
+                .flat_map(|a| a.members.iter().map(|m| &m.role)),
+        )
         .collect();
     let lost = used_roles.into_iter().filter(|r| !roles.contains_key(*r));
     problems.extend(lost.map(|r| format!("Rolle `{r}` fehlt")));
@@ -189,7 +196,10 @@ pub(super) fn check(
     // Ihre Bewohner könnten nichts mehr melden.
     let homes = parts.households.0.values();
     let homes = homes.map(|h| UnitKey(format!("{}/{}", h.district, h.unit)));
-    let used_units: BTreeSet<UnitKey> = homes.chain(parts.units.iter().cloned()).collect();
+    let used_units: BTreeSet<UnitKey> = homes
+        .chain(parts.units.iter().cloned())
+        .chain(parts.letting.listings.keys().cloned())
+        .collect();
     let units = &world.resource::<UnitIndex>().keys;
     let lost = used_units.iter().filter(|u| !units.contains(u));
     problems.extend(lost.map(|u| format!("Einheit `{}` fehlt", u.0)));
@@ -632,6 +642,8 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
             | PlayerCommand::Complete { .. }
             | PlayerCommand::Automate
             | PlayerCommand::PayArrears { .. }
+            | PlayerCommand::AdvertiseFlat { .. }
+            | PlayerCommand::AnswerApplicant { .. }
             // Fehlt der Behälter, bekommt er eine Absage.
             | PlayerCommand::UseItem { .. } => true,
         });

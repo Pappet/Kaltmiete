@@ -123,7 +123,21 @@ fn format_ist_festgeschrieben() {
             },
         ),
         (
+            180_995,
+            Intent::AdvertiseFlat {
+                unit: "mini/c_flat_3".into(),
+                on: true,
+            },
+        ),
+        (
             180_996,
+            Intent::AnswerApplicant {
+                applicant: 2,
+                accept: true,
+            },
+        ),
+        (
+            180_997,
             Intent::DecideRepair {
                 object: ObjectId(17),
                 by: RepairBy::Craftsman,
@@ -161,7 +175,9 @@ fn format_ist_festgeschrieben() {
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
 {{"tick":180993,"pay_arrears":37896}}
 {{"tick":180994,"item":{{"id":12,"do":{{"put_down":[1500,0,-2250,9000]}}}}}}
-{{"tick":180996,"repair":{{"object":17,"by":"craftsman"}}}}
+{{"tick":180995,"flat":{{"unit":"mini/c_flat_3","on":true}}}}
+{{"tick":180996,"applicant":{{"number":2,"accept":true}}}}
+{{"tick":180997,"repair":{{"object":17,"by":"craftsman"}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -588,6 +604,14 @@ every_intent! {
         using(ItemAction::Stow),
         using(ItemAction::PutInto { container: ObjectId(3) }),
         using(ItemAction::Consume),
+    ],
+    Intent::AdvertiseFlat { .. } => [
+        Intent::AdvertiseFlat { unit: "a/b".into(), on: true },
+        Intent::AdvertiseFlat { unit: "a/b".into(), on: false },
+    ],
+    Intent::AnswerApplicant { .. } => [
+        Intent::AnswerApplicant { applicant: 1, accept: true },
+        Intent::AnswerApplicant { applicant: u32::MAX, accept: false },
     ],
 }
 
