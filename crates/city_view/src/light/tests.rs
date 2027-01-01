@@ -780,6 +780,12 @@ impl Studio {
             })
         });
         world.insert_resource(cut);
+        // Ohne den Schein der Scheiben (`graybox::glass_mesh`): Er macht sie durchsichtiger, und
+        // hier zählt das Licht auf einer Scheibe mit der vollen Deckkraft ihres Materials.
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        for (_, mesh) in meshes.iter_mut() {
+            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+        }
         let format = TextureFormat::Rgba8UnormSrgb;
         let image = Image::new_target_texture(SIZE.x, SIZE.y, format, None);
         let target = world.resource_mut::<Assets<Image>>().add(image);

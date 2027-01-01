@@ -613,7 +613,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 41] = [
+    const KEPT: [(&str, &str); 42] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -628,6 +628,7 @@ fn jede_ressource_ist_eingeordnet() {
             "Follow",
             "Kamera des Beobachters; wer fehlt, dem folgt sie nicht",
         ),
+        ("Frames", "Content"),
         ("Furniture", "Content"),
         ("FurnitureView", "Schalter der Ansicht"),
         ("GhostLook", "Material der Vorschau"),

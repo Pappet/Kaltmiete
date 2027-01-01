@@ -591,8 +591,8 @@ pub fn spawn(
                         Look::Glass => AlphaMode::Blend,
                         _ => AlphaMode::Opaque,
                     },
-                    perceptual_roughness: if look == Look::Glass { 0.1 } else { 0.9 },
-                    reflectance: if look == Look::Glass { 0.5 } else { 0.2 },
+                    perceptual_roughness: 0.9,
+                    reflectance: 0.2,
                     ..default()
                 };
                 materials.add(match light {
@@ -837,6 +837,29 @@ mod tests {
             }
         }
         assert_eq!(glass, 12);
+    }
+
+    /// Keine Scheibe ist dichter als die alte mit einem Viertel Deckkraft im Mittel, und von
+    /// drinnen sieht man besser hindurch als von draußen.
+    #[test]
+    fn panes_are_clear() {
+        let base = Look::Glass.color().alpha();
+        let mean = |sheen: [f32; 4]| base * sheen.iter().sum::<f32>() / 4.0;
+        assert!(mean(SHEEN_INSIDE) < mean(SHEEN_OUTSIDE) && mean(SHEEN_OUTSIDE) < 0.25);
+        let light = LightMap::new(&mut Assets::default(), []);
+        let face = |place| LitFace {
+            facing: city_graybox::Facing::South,
+            quad: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+            place,
+        };
+        let mesh = glass_mesh(&light, &[face(None), face(Some(PlaceId(1)))]);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("Farben fehlen");
+        };
+        let alpha: Vec<f32> = colors.iter().map(|c| c[3]).collect();
+        assert_eq!(alpha, [SHEEN_OUTSIDE, SHEEN_INSIDE].concat());
     }
 
     /// Durch jedes Fenster ist eine Beschriftung zu lesen, durch Brüstung und
