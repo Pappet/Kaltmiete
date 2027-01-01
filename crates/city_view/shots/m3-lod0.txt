@@ -9,8 +9,8 @@
 # 04:57:14–05:20:51, Theke 05:21:48–06:58:27 und 08:20–09:21.
 #
 # Wer mit der Tram fährt, wartet an seinem Platz an der Haltestelle, bis die
-# nächste hält (Notiz 0087). Für die Simulation ist er da schon unterwegs, `folge:`
-# findet ihn deshalb nicht mehr. Die Bilder zeigen den Weg dorthin.
+# nächste hält (Notiz 0087). Für die Simulation ist er da schon unterwegs.
+# `folge:` folgt ihm, bis er eingestiegen ist.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
 #   city_view --headless --shots crates/city_view/shots/m3-lod0.txt --out DIR

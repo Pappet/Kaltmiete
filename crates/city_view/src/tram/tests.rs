@@ -3,6 +3,11 @@
 use super::*;
 use crate::args::Args;
 use crate::bridge::BridgePlugin;
+use crate::camera::{CamPoint, FOLLOW_OFFSET, FlyCam, Follow};
+use crate::graybox::ViewCut;
+use crate::inspect::tests::{field_app, inspected, point_at_centre};
+use crate::player::Player;
+use crate::player::tests::tap;
 use crate::player::{BESIDE_TRAM, step_by_tram, walk_config};
 use crate::walk_tests::{physics_app, registry, spawn_mini};
 use bevy::ecs::system::SystemState;
@@ -232,6 +237,82 @@ fn abends_kommen_alle_sichtbar_zurueck() {
         assert!(seen.inside.is_subset(&seen.came) && !seen.inside.is_empty());
         assert!(scale != TimeScale::X5 || seen.inside == seen.came);
         assert!(seen.stands < 900.0, "{}", seen.stands);
+    }
+}
+
+/// Fahrgäste lassen sich wählen und verfolgen wie jeder Bewohner (Refs #300), obwohl die
+/// Simulation sie schon oder noch in der Außenwelt führt: wartend, beim Einsteigen und beim
+/// Aussteigen, mit dem Zeiger, mit `F` und zu Fuß mit dem Fadenkreuz.
+#[test]
+fn fahrgaeste_lassen_sich_waehlen_und_verfolgen() {
+    let mut app = field_app(false, true);
+    let track = Track::of(app.world().resource::<Content>()).unwrap();
+    app.insert_resource(track)
+        .init_resource::<OnStreet>()
+        .init_resource::<Aside>()
+        .init_resource::<Leaving>()
+        .add_systems(Update, systems());
+    point_at_centre(&mut app);
+    for (hour, minute, second, waits) in [
+        (7, 33, 40, true),
+        (7, 35, 16, false),
+        (7, 36, 30, true),
+        (16, 35, 50, false),
+    ] {
+        let now = SimTime::at(1, hour, minute) + second * SimTime::TICKS_PER_SECOND;
+        let mut state = app.world_mut().resource_mut::<Sim>();
+        state.0.run_until(now, true);
+        app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+        app.update();
+        let riders = street(&app).riders.clone();
+        let rider = people(&app).iter().find(|v| {
+            riders.contains(&v.agent) && waits == v.label.contains("wartet auf die Tram")
+        });
+        let v = rider.expect("Fahrgast im Bild").clone();
+        let (id, foot) = (v.agent, at(&v));
+        let chest = foot + Vec3::Y * 0.9;
+        let look = |app: &mut App, from: Vec3| {
+            let p = CamPoint::looking(from, chest);
+            let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
+            let (mut tf, mut cam) = cams.single_mut(app.world_mut()).unwrap();
+            (*tf, *cam) = (p.transform(), FlyCam::new(&p));
+            app.update();
+        };
+        let eye = |app: &mut App| {
+            let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
+            cams.single(app.world()).unwrap().translation
+        };
+        look(&mut app, chest + Vec3::new(0.3, 6.0, 0.0));
+        assert_eq!(inspected(&app), (Some(id.0), true), "{now}: Zeiger");
+        tap(&mut app, KeyCode::KeyF);
+        let followed = app.world().resource::<Follow>().agent;
+        assert_eq!(followed, Some(id), "{now}: F");
+        assert!(eye(&mut app).distance(foot + FOLLOW_OFFSET) < 0.01, "{now}");
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(app.world().resource::<Follow>().agent, None);
+
+        // Zu Fuß aus 2 m; aus einer Richtung steht vielleicht jemand oder etwas davor.
+        app.world_mut().resource_mut::<Clockwork>().paused = false;
+        app.insert_resource(Player::at(foot + Vec3::Z * 2.0, 0.0));
+        tap(&mut app, KeyCode::Tab);
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        app.update();
+        let v = people(&app).iter().find(|v| v.agent == id).unwrap();
+        let foot = at(v);
+        let hit = (0..8).any(|i| {
+            let away = Quat::from_rotation_y(i as f32 * std::f32::consts::FRAC_PI_4) * Vec3::Z;
+            let mut player = Player::at(foot + away * 2.0, 0.0);
+            let eye = foot + away * 2.0 + Vec3::Y * crate::player::EYE_HEIGHT;
+            let look = CamPoint::looking(eye, foot + Vec3::Y * 0.9);
+            (player.yaw, player.pitch) = (look.yaw_deg, look.pitch_deg);
+            app.insert_resource(player);
+            app.update();
+            inspected(&app) == (Some(id.0), true)
+        });
+        assert!(hit, "{now}: Fadenkreuz");
+        app.world_mut().resource_mut::<Clockwork>().paused = false;
+        tap(&mut app, KeyCode::Tab);
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
     }
 }
 

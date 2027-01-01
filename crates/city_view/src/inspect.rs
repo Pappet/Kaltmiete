@@ -325,7 +325,7 @@ fn draw_path(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::agents::{Body, capsule_axis, tests::visual};
     use crate::camera::CamPoint;
@@ -545,13 +545,13 @@ mod tests {
         assert_eq!(pick(street, &[&inside, &front], &shown), Some(2));
     }
 
-    fn inspected(app: &App) -> (Option<u32>, bool) {
+    pub(crate) fn inspected(app: &App) -> (Option<u32>, bool) {
         let i = app.world().resource::<Inspected>();
         (i.agent.map(|id| id.0), i.hit)
     }
 
     /// Das Viertel mit Feld. Der Takt steht, damit niemand wegläuft.
-    fn field_app(captures: bool, cursor: bool) -> App {
+    pub(crate) fn field_app(captures: bool, cursor: bool) -> App {
         let mut app = drawn_app();
         // Die App ist schon fertig gebaut und nimmt keine Plugins mehr an.
         InspectPlugin(InspectRules { captures, cursor }).build(&mut app);
@@ -574,7 +574,7 @@ mod tests {
 
     /// Fenster, dessen Zeiger in der Bildmitte steht, und eine Kamera, die wie im
     /// Spiel rechnet.
-    fn point_at_centre(app: &mut App) {
+    pub(crate) fn point_at_centre(app: &mut App) {
         let mut window = Window {
             resolution: (1280, 720).into(),
             ..default()
