@@ -28,8 +28,8 @@ use bevy::{
 use city_content::{DistrictLayout, PlaceCategory};
 use city_core::hash::splitmix64;
 use city_core::{AgentId, PlaceId};
-use city_graybox::Furnishing;
 use city_graybox::coords::{floor_elevation_mm, meters_to_mm, mm_to_meters};
+use city_graybox::{Furnishing, PlanRect};
 use city_scene::AgentVisual;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -75,6 +75,9 @@ const BESIDE: [[f32; 2]; 6] = [
 ];
 /// Halbe Breite und Tiefe des Werkzeugkastens mit etwas Luft (Meter).
 const BOX_HALF: [f32; 2] = [0.24, 0.17];
+/// Seine Höhe, und was auf dem Boden so flach ist, dass er darauf stehen kann (mm).
+const BOX_HEIGHT_MM: i32 = 300;
+const MAT_MM: i32 = 30;
 /// Jeder wievielte draußen eine Wollmütze trägt, und was seine Wahl von anderen trennt.
 const BEANIE_EVERY: u64 = 3;
 const BEANIE_SALT: u64 = 0x6265_616e_6965_0000;
@@ -400,7 +403,7 @@ impl Who<'_> {
     }
 
     /// Freier Boden für den Werkzeugkasten: rechts, links oder schräg hinter ihm, im selben Raum
-    /// und nicht in einem Möbel. `None`, wenn es zu eng ist.
+    /// und weder in einem Möbel noch in der Kulisse. `None`, wenn es zu eng ist.
     fn free_floor(&self) -> Option<Transform> {
         let foot = self.foot();
         let mut spots = BESIDE
@@ -420,13 +423,21 @@ impl Who<'_> {
                     .fold((i32::MAX, i32::MIN), |(a, b), &v| (a.min(v), b.max(v)))
             };
             let ((x0, x1), (z0, z1)) = (ends(0), ends(2));
+            let hits = |f: PlanRect| f.x0 < x1 && x0 < f.x1 && f.y0 < z1 && z0 < f.y1;
             let mut near = self.furniture.placements.iter();
-            let blocked = near.any(|p| {
-                p.place == self.v.place
-                    && p.footprint
-                        .is_some_and(|f| f.x0 < x1 && x0 < f.x1 && f.y0 < z1 && z0 < f.y1)
+            let furniture = near.any(|p| p.place == self.v.place && p.footprint.is_some_and(hits));
+            // Auf einer Fußmatte darf er stehen, unter einem Hängeschrank auch.
+            let floor = corners[0][1];
+            let mut near = self
+                .furniture
+                .decor
+                .iter()
+                .filter(|d| d.place == self.v.place);
+            let decor = near.any(|d| {
+                let high = d.max_mm[1] - floor > MAT_MM && d.min_mm[1] - floor < BOX_HEIGHT_MM;
+                high && hits(d.plan())
             });
-            same_room && !blocked
+            same_room && !furniture && !decor
         })
     }
 

@@ -677,6 +677,43 @@ fn alles_kommt_vor() {
     );
 }
 
+/// Kulisse auf dem Boden ist im Weg, eine Fußmatte und ein Hängeschrank nicht. Ist alles voll,
+/// gibt es keinen Werkzeugkasten.
+#[test]
+fn werkzeugkasten_meidet_die_kulisse() {
+    use city_graybox::placement::decor::DecorPlacement;
+    let (mut town, sim) = series_town(SimTime::at(1, 8, 50));
+    let agent = crate::camera::find_agent(&sim, "Florian").unwrap();
+    let scene = CurrentScene::at(&sim, &town.content, 0.0).0;
+    let v = scene.agents.iter().find(|v| v.agent == agent).unwrap();
+    let spot = |town: &Town| town.who(&sim, v).free_floor().map(|at| at.translation);
+    let first = spot(&town).unwrap();
+    // Ein Stück um `at`, so breit und von `low` bis `high` über dem Boden (mm).
+    let piece = |at: Vec3, half: i32, [low, high]: [i32; 2]| {
+        let [x, y, z] = at.to_array().map(|m| meters_to_mm(f64::from(m)));
+        DecorPlacement {
+            file: String::new(),
+            key: String::new(),
+            prop: String::new(),
+            place: v.place,
+            building: v.building.clone(),
+            floor: v.floor,
+            origin_mm: [x, y + low, z],
+            rot: 0,
+            min_mm: [x - half, y + low, z - half],
+            max_mm: [x + half, y + high, z + half],
+            blocks: false,
+        }
+    };
+    for (range, moves) in [([0, 20], false), ([1_400, 2_000], false), ([0, 50], true)] {
+        town.furniture.decor = vec![piece(first, 100, range)];
+        let now = spot(&town);
+        assert_eq!(now != Some(first), moves, "{range:?}: {now:?}");
+    }
+    town.furniture.decor = vec![piece(first, 3_000, [0, 50])];
+    assert_eq!(spot(&town), None);
+}
+
 /// Zu jedem Getränk des Contents, das ein Modell hat, gibt es eine Zeile. Eine neue Flasche fiele
 /// sonst nicht auf.
 #[test]

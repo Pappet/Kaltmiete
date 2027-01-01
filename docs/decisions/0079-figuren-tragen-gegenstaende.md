@@ -59,7 +59,8 @@ Knochens liegen, steht nur in der gebauten Datei.
 
 - **Teller:** An Stehtisch und Personaltisch steht er auf der Platte. Zu Hause wird vor dem Kühlschrank gegessen,
   dort hält ihn die linke Hand. Er bleibt waagerecht, auch wenn der Arm hängt.
-- **Werkzeugkasten:** Er steht rechts, links oder schräg hinter der Figur, wo im selben Raum kein Möbel ist. Ist
+- **Werkzeugkasten:** Er steht rechts, links oder schräg hinter der Figur, wo im selben Raum weder
+  Möbel noch Kulisse (Notiz 0075) sind. Ist
   überall zu wenig Platz, fehlt er.
 
 **4. Licht wie bei der Figur.** Mesh und Material kommen aus der Lichttextur der Räume, im Verlauf für runde
