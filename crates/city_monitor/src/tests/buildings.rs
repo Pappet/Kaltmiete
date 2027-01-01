@@ -381,7 +381,7 @@ fn temperature_crossings_at_both_thresholds() {
 }
 
 /// Die Kette einer kaputten Heizung bis zur warmen Wohnung, mit der Politik
-/// „sparsam“ (Frist 24 Stunden) aus dem Content.
+/// „sparsam“ (Frist 20 Stunden) aus dem Content.
 #[test]
 fn chain_from_failure_to_warm_again() {
     let (registry, mut sim) = broken_heating(1, None);
@@ -417,7 +417,7 @@ fn chain_from_failure_to_warm_again() {
     assert_eq!(Some(chain[repair].at), fixed.fixed_at);
     assert_eq!(fixed.job.state, JobState::Fixed);
     assert_eq!(fixed.age_ticks, chain[repair].at - chain[failure].at);
-    assert!(chain[order].at - chain[report].at >= SimTime::TICKS_PER_DAY);
+    assert!(chain[order].at - chain[report].at >= 20 * SimTime::TICKS_PER_HOUR);
 
     // Jedes Ereignis kennt sein Objekt, auch nach dem Ende des Auftrags.
     assert!(history.maintenance.iter().all(|e| e.object.is_some()));

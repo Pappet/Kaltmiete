@@ -1,8 +1,8 @@
 // Szenario „Heizung in der Startwohnung, 5 Tage“ (Issue #165): Die Heizung des
 // Spielers ist ab Start kaputt. Er schläft die erste Nacht im Kalten und meldet den
 // Mangel am Morgen. Gegen Mittag bricht die Erkältung aus. Der Eigentümer
-// `landlord_a` lässt sich 24 h Zeit („sparsam“), der Auftrag geht am zweiten Morgen
-// um 09:00 hinaus, und am Mittag ist es wieder warm. Meldete er nicht, bliebe die
+// `landlord_a` lässt sich 20 h Zeit („sparsam“), der Auftrag geht am zweiten Morgen
+// um 05:00 hinaus, und noch am Vormittag ist es wieder warm. Meldete er nicht, bliebe die
 // Heizung kaputt. Die Kette mit Zeitmarken und den Lauf ohne Meldung prüft
 // `crates/city_headless/tests/heizung_startwohnung.rs`.
 //   cargo run --release -p city_headless -- --scenario scenarios/heizung_startwohnung.ron --check-determinism --report csv

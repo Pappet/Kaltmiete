@@ -467,6 +467,8 @@ fn offene_steuer_zaehlt_wie_eine_rate() {
 fn maengel_gehen_ueber() {
     let registry = registry();
     let mut b = buyer(&registry, DUE_NOW.cents() + 50_000);
+    // Um 14:00 gemeldet, am Mittwoch um 10:00 vergeben: kurz vor dem Kauf.
+    b.until(SimTime::at(1, 14, 0));
     let ordered = b.break_and_report("c_flat_1_radiator");
     b.until(SimTime::at(2, 10, 30));
     let order = |b: &Buyer, defect: DefectId| {
@@ -489,10 +491,10 @@ fn maengel_gehen_ueber() {
         .owner
         .clone();
     assert_eq!(owner, Some(me.clone()));
-    // Sparsam wie der Verkäufer: nach 24 Stunden.
-    b.until(SimTime::at(3, 10, 0));
+    // Sparsam wie der Verkäufer: nach 20 Stunden.
+    b.until(SimTime::at(3, 6, 0));
     assert_eq!(order(&b, open), None);
-    b.until(SimTime::at(3, 11, 0));
+    b.until(SimTime::at(3, 7, 0));
     assert_eq!(order(&b, open), Some(me.clone()));
     b.until(SimTime::at(6, 0, 0));
     let defects = b.sim.world().resource::<Defects>();
@@ -509,6 +511,8 @@ fn maengel_gehen_ueber() {
 fn kein_lohn_im_eigenen_haus() {
     let registry = registry();
     let mut b = buyer(&registry, DUE_NOW.cents() + 50_000);
+    // Um 14:00 gemeldet: Bis zum Mittwoch um 10:00 ist nichts vergeben, der Job hängt aus.
+    b.until(SimTime::at(1, 14, 0));
     let defect = b.break_and_report("c_flat_1_faucet");
     b.until(SimTime::at(2, 9, 30));
     let posted = |b: &Buyer| b.sim.world().resource::<GigBoard>().repair;
