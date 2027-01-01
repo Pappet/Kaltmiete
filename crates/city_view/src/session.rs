@@ -17,8 +17,9 @@
 //! Die Ressource gibt es nur im Spiel mit Menü. Szenarien, Beobachter, Messungen und Aufnahmen
 //! schreiben nie einen Stand.
 //!
-//! **Mitschreiben (#173):** Ein Protokoll ab einem Stand beginnt genau dort, wo ein Stand
-//! entsteht ([`save`]) oder ein Spiel anfängt ([`crate::reload::enter`]).
+//! **Mitschreiben (#173, Notiz 0071):** An jedem Stand beginnt ein Protokoll der Eingaben, auch an
+//! einem verborgenen nach dem Laden und am Anfang eines neuen Spiels. Der Takt führt die Liste
+//! mit den Hashes (`intent_log`), [`save`] gibt sie in jedem Bild an [`Writer`] weiter.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,7 +44,7 @@ use crate::models::ModelSet;
 use crate::player::{self, EYE_HEIGHT, Player};
 use crate::post_text::Tone;
 use crate::reload;
-use crate::saves::{self, Job, Saves, Slot, Writer};
+use crate::saves::{self, Job, News, Saves, Slot, Writer};
 
 /// So lange steht die Meldung über einen gescheiterten Autosave (Echtsekunden).
 const FAILED_SECONDS: f32 = 10.0;
@@ -78,6 +79,10 @@ pub struct Session {
     leaving: bool,
     /// Er will ohne Speichern gehen.
     discard: bool,
+    /// Das Protokoll ist abgebrochen; bis zum nächsten Stand schreibt niemand mit.
+    unlogged: bool,
+    /// Stände im Schreiber, deren Ergebnis noch aussteht.
+    saving: usize,
     /// Tick des letzten Stands, der aus diesem Spiel geschrieben ist.
     written: Option<SimTime>,
 }
@@ -192,6 +197,8 @@ impl Session {
             save_now: false,
             leaving: false,
             discard: false,
+            unlogged: false,
+            saving: 0,
             written: None,
         })
     }
@@ -278,11 +285,30 @@ impl Session {
     /// Meldet, was geschrieben ist. `true`: Jetzt kann das Programm enden.
     fn settle(&mut self, wait: Duration, menu: &mut Menu, note: &mut Note) -> bool {
         let mut leaves = false;
-        for done in self.writer.finished(wait) {
+        for news in self.writer.finished(wait) {
+            let done = match news {
+                News::Saved(done) => done,
+                News::LogFailed(why) => {
+                    self.log_failed(&why, note);
+                    continue;
+                }
+            };
+            self.saving -= 1;
+            if done.result.is_ok() {
+                // Ob das Protokoll davor abbrach, zählt jetzt nicht mehr.
+                self.unlogged = false;
+            }
+            if let Some(why) = &done.unlogged {
+                self.log_failed(why, note);
+            }
             let at = moment(done.at);
             match done.result {
                 Ok(()) => {
                     info!("Stand von {at} geschrieben in {:?}", done.took);
+                    // Nur für das Protokoll; laden lässt er sich nicht.
+                    if done.slot == Slot::Session {
+                        continue;
+                    }
                     self.written = Some(done.at);
                     if let Some(playing) = &mut menu.playing {
                         playing.saved = Some(done.at);
@@ -296,9 +322,13 @@ impl Session {
                 }
                 Err(why) => {
                     error!("Stand von {at} nicht geschrieben: {why}");
+                    if done.slot == Slot::Session {
+                        self.log_failed(&why, note);
+                        continue;
+                    }
                     let what = match done.slot {
                         Slot::Auto => "Autosave",
-                        Slot::Quick | Slot::Closing => "Speichern",
+                        Slot::Quick | Slot::Closing | Slot::Session => "Speichern",
                     };
                     let text = format!("{what} fehlgeschlagen: {why}");
                     menu.say(text.clone(), Tone::Alarm);
@@ -310,8 +340,35 @@ impl Session {
         leaves
     }
 
-    /// Schreibt einen Stand des laufenden Spiels.
-    fn write(&mut self, slot: Slot, sim: &mut SimWorld, player: &Player) {
+    /// Das Spiel geht ohne Protokoll weiter, der nächste Stand beginnt ein neues.
+    fn log_failed(&mut self, why: &str, note: &mut Note) {
+        eprintln!("Protokoll abgebrochen: {why}");
+        self.unlogged = true;
+        let text = format!("Mitschreiben fehlgeschlagen: {why}");
+        note.show(menu_text::fit(&text, menu_text::MENU_CHARS), FAILED_SECONDS);
+    }
+
+    /// Gibt weiter, was seit dem letzten Bild ins Protokoll gehört.
+    fn pass_on(&mut self, clock: &mut Clockwork) {
+        // Ein Stand unterwegs beginnt ein neues Protokoll; der Abbruch betraf das alte.
+        if self.unlogged && self.saving == 0 {
+            clock.log.dense = None;
+        }
+        self.writer.log(clock.log.take());
+    }
+
+    /// Beendet das laufende Protokoll mit dem Hash dieses Ticks.
+    fn end_log(&mut self, sim: &mut SimWorld, clock: &mut Clockwork) {
+        if clock.log.dense.is_some() {
+            let rest = clock.log.cut(sim.now(), sim.state_hash());
+            self.writer.log(rest);
+            clock.log.dense = None;
+            clock.log.entries.clear();
+        }
+    }
+
+    /// Schreibt einen Stand des laufenden Spiels und beginnt an ihm ein neues Protokoll.
+    fn write(&mut self, slot: Slot, sim: &mut SimWorld, player: &Player, clock: &mut Clockwork) {
         let Some(game) = &self.game else {
             return;
         };
@@ -323,7 +380,10 @@ impl Session {
             yaw: player.yaw,
             pitch: player.pitch,
         });
-        self.writer.send(Job {
+        self.writer
+            .log(clock.log.cut(header.sim_time, header.state_hash));
+        self.saving += 1;
+        self.writer.save(Job {
             dir: game.dir.clone(),
             slot,
             header,
@@ -419,6 +479,9 @@ fn begin(world: &mut World, session: &mut Session, opened: Opened) {
         let player = sim.player();
         menu_text::report(r, &content.registry, player)
     });
+    world.resource_scope(|world, mut old: Mut<Sim>| {
+        session.end_log(&mut old.0, &mut world.resource_mut::<Clockwork>());
+    });
     // Ein Stand aus einem früheren Auftrag gehört noch dem alten Spiel.
     world.resource_scope(|world, mut menu: Mut<Menu>| {
         session.settle(WAIT, &mut menu, &mut world.resource_mut::<Note>());
@@ -436,6 +499,12 @@ fn begin(world: &mut World, session: &mut Session, opened: Opened) {
         saved: report.map(|_| now),
     };
     session.game = Some(game);
+    world.resource_scope(|world, mut sim: Mut<Sim>| {
+        world.resource_scope(|world, mut clock: Mut<Clockwork>| {
+            let player = world.resource::<Player>();
+            session.write(Slot::Session, &mut sim.0, player, &mut clock);
+        });
+    });
     world.resource_mut::<Note>().show(text, NOTE_SECONDS);
     world.resource_scope(|world, mut menu: Mut<Menu>| {
         world.resource_scope(|world, mut clock: Mut<Clockwork>| {
@@ -449,7 +518,7 @@ fn begin(world: &mut World, session: &mut Session, opened: Opened) {
 /// Autosave und Schnellspeichern, zwischen zwei Ticks.
 fn save(
     mut session: ResMut<Session>,
-    mut sim: ResMut<Sim>,
+    (mut sim, mut clock): (ResMut<Sim>, ResMut<Clockwork>),
     player: Res<Player>,
     (mut menu, mut note): (ResMut<Menu>, ResMut<Note>),
     mut exit: MessageWriter<AppExit>,
@@ -463,11 +532,12 @@ fn save(
         if let Some(game) = &mut session.game {
             game.next_autosave = next_autosave(now);
         }
-        session.write(Slot::Auto, &mut sim.0, &player);
+        session.write(Slot::Auto, &mut sim.0, &player, &mut clock);
     }
     if std::mem::take(&mut session.save_now) {
-        session.write(Slot::Quick, &mut sim.0, &player);
+        session.write(Slot::Quick, &mut sim.0, &player, &mut clock);
     }
+    session.pass_on(&mut clock);
     if session.settle(Duration::ZERO, &mut menu, &mut note) {
         exit.write(AppExit::Success);
     }
@@ -478,19 +548,25 @@ fn save(
 /// stderr, und das Programm endet trotzdem.
 fn finish(
     mut session: ResMut<Session>,
-    mut sim: ResMut<Sim>,
+    (mut sim, mut clock): (ResMut<Sim>, ResMut<Clockwork>),
     player: Res<Player>,
     (mut menu, mut note): (ResMut<Menu>, ResMut<Note>),
 ) {
-    session.settle(WAIT, &mut menu, &mut note);
+    // Eine Frist für alles zusammen.
+    let until = Instant::now() + WAIT;
+    let left = || until.saturating_duration_since(Instant::now());
+    session.settle(left(), &mut menu, &mut note);
     if !session.discard && session.written != Some(sim.0.now()) {
-        session.write(Slot::Closing, &mut sim.0, &player);
+        session.write(Slot::Closing, &mut sim.0, &player, &mut clock);
         menu.message = None;
-        session.settle(WAIT, &mut menu, &mut note);
+        session.pass_on(&mut clock);
+        session.settle(left(), &mut menu, &mut note);
         if let Some(why) = menu.message.as_ref().filter(|m| m.tone == Tone::Alarm) {
             eprintln!("Beim Schließen: {}", why.text);
         }
     }
+    session.end_log(&mut sim.0, &mut clock);
+    session.settle(left(), &mut menu, &mut note);
     if session.writer.waiting() > 0 {
         let seconds = WAIT.as_secs();
         eprintln!(

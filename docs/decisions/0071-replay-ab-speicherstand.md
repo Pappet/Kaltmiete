@@ -1,10 +1,10 @@
 # 0071 – Replay ab Speicherstand
 
-- **Status:** vorgeschlagen, sechs Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.11, Issue #173, Teil ohne Ansicht)
 - **Ergänzt:** 0040 (Protokoll und `--replay`), 0051 (Speichern und Laden)
-- **Bezug:** 0059 (Zeitraffer), 0060 (Szenario-Start)
+- **Bezug:** 0059 (Zeitraffer), 0060 (Szenario-Start), 0074 (Spielstände im Spiel)
 
 ## Kontext
 
@@ -136,9 +136,9 @@ hochgerechnet rund 16 MB für einen ganzen Spieltag bei 1×.
    Empfehlung: so lassen, die Kosten sind klein.
 2. **Größe:** Drei Protokolle können bei viel 1× zusammen rund 50 MB belegen. Empfehlung: im
    Spieltest so lassen, erst danach über Kompression entscheiden.
-3. **Lücke bis zum ersten Autosave:** Nach dem Start oder dem Laden schreibt bis 04:00 niemand
-   mit. Empfehlung: Die Ansicht schreibt beim Beginn jeder Sitzung einen Autosave. Das braucht
-   keinen neuen Code in `city_save`, verdrängt aber den ältesten Platz.
+3. **Lücke bis zum ersten Autosave:** Nach dem Start oder dem Laden schriebe bis 04:00 niemand
+   mit. Vorläufig gebaut, siehe Frage 7: ein eigener Platz statt eines Autosaves, der den ältesten
+   verdrängte.
 4. **Abgeschnitten heißt Exit-Code 0** mit Hinweis, wenn sonst alles gleich ist. Empfehlung: so
    lassen, ein Absturz ist der übliche Fall.
 5. **Welcher Programmstand hat aufgezeichnet?** Der Stand nennt nur `0.0.1`, das Paket den Commit
@@ -148,14 +148,59 @@ hochgerechnet rund 16 MB für einen ganzen Spieltag bei 1×.
    Content lässt es sich woanders nicht nachspielen. Empfehlung: vorerst so lassen, `version.txt`
    nennt Änderungen.
 
+Mit dem Nachtrag unten kamen dazu, ebenfalls vorläufig:
+
+7. **Eigener Platz `sitzung` statt eines Autosaves zu Beginn?** Er schließt die Lücke aus Frage 3 und
+   verdrängt keinen Autosave. Empfehlung: so lassen.
+8. **Nur das Protokoll der letzten Sitzung bleibt ab ihrem Beginn:** Wer nach einem Absturz neu lädt,
+   überschreibt `sitzung`. Empfehlung: im Spieltest Protokolle gleich sichern; wird es lästig, hebt das
+   Spiel die vorletzte auf.
+9. **Meldung bei einem Fehler am Protokoll:** zehn Sekunden unten im Bild und auf stderr. Empfehlung: so
+   lassen, im Spieltest will man es wissen.
+
+## Nachtrag 2027-01-01: Mitschreiben im Spiel
+
+`city_view` schreibt im Spiel mit Spielständen (Notiz 0074) immer mit.
+
+- **Jeder Stand beginnt ein Protokoll:** Autosave, Schnellspeichern und Schließen. Das vorige endet mit
+  dem Hash desselben Ticks. Das Protokoll beim Schließen hat darum nur diesen einen Hash.
+- **Laden und neues Spiel** beenden das alte Protokoll und schreiben sofort einen Stand auf den Platz
+  `sitzung`, nur für das neue. Er steht nicht in der Liste, und „zuletzt gespeichert“ zählt ihn nicht.
+- **Protokolle verschwinden mit ihrem Stand:** Autosaves rücken über `Autosaves` paarweise weiter, die
+  anderen Plätze überschreiben beide Dateien.
+- **Der Takt führt die Liste, ein eigener Thread schreibt sie.** `Clockwork::send` setzt vor einem Intent
+  den fehlenden Hash, `advance` rechnet bei 1× mit Pose Tick für Tick. Wann ein Hash fällig ist, sagt
+  `city_save::session::Cadence`, dieselbe Regel wie im `Recorder`. Einmal im Bild gehen die neuen Zeilen an
+  den Thread, der auch die Stände schreibt; so bleibt die Reihenfolge gewahrt. `SessionLog` bleibt für
+  `city_headless`, denn es schreibt selbst.
+- **Nach jedem Bild** gehen die Zeilen auf die Datei. Ein Absturz des Programms kostet, was im letzten
+  Bild entstand oder noch beim Thread lag.
+- **Fehler:** Scheitert ein Stand, läuft das alte Protokoll weiter. Scheitert nur das Protokoll, gibt es
+  den Stand trotzdem, und der nächste Stand beginnt ein neues.
+- **Grenze:** Stürzt das Programm genau zwischen dem Ersetzen eines Stands und seinem Protokoll ab, liegt
+  dort noch das alte. `--replay` lehnt es wegen der Prüfsumme ab.
+
+Geprüft in `city_view/src/session/tests.rs`, alles über die Tasten und mit dem echten `--replay`:
+
+- Gehen bei 1×, Autopilot bei 20×, die Nacht bei 120× über den Autosave hinweg, Laden im Schlaf und beim
+  Gehen, Schließen: Jedes Protokoll ergibt an jedem Prüfpunkt denselben Hash.
+- Fünf Tage: Neben den drei Autosaves liegen genau deren Protokolle, und alle spielen nach.
+- An drei Stellen abgeschnitten: spielt bis zur letzten ganzen Zeile.
+- Ein Protokoll, das sich nicht anlegen lässt: Stand da, Spiel läuft, nächstes Protokoll vollständig.
+
+**Gemessen** (Test `messung_spielstand`, Profil `ci`, Cloud-Container mit 4 Kernen, ohne zu zeichnen, je
+zehnmal 288 Ticks bei 1× mit Pose auf der Straße): Ein Tick braucht im Median 0,19 ms statt 0,01 ms, im
+längsten Durchgang 0,24 ms. Fast alles davon sind die Hashes. Bei 60 Bildern je Sekunde rechnet jedes
+zweite Bild einen Tick, das ist rund ein Neunzigstel seiner Zeit. Das Protokoll wächst um 91 Byte je Tick,
+also um rund 10 MB je Stunde vor dem Bildschirm bei 1×. Packen und Schreiben eines Stands dauert nebenher
+im Median 1,2 ms.
+
+Auf echter Hardware im Fenster ist nichts davon gemessen.
+
 ## Folgen
 
-- Offen für `city_view`, zusammen mit den Autosaves aus #172:
-  - `SessionLog` im Takt führen: `intent` zu jedem gesendeten Intent, `next_stop` und `checkpoint`
-    um jedes `run_until`. Der Takt sendet bei 1× heute die Posen eines ganzen Bilds im Voraus; er
-    muss dann je Tick senden und rechnen.
-  - `autosave` um 04:00 und nach Frage 3 zu Beginn, `finish` beim Beenden, `take_error` anzeigen.
-  - `--record` auf `Recorder` umstellen, damit auch von Hand gestartete Aufnahmen den Tick nennen.
+- Offen für `city_view`: `--record` auf die dichten Hashes umstellen, damit auch von Hand gestartete
+  Aufnahmen den Tick nennen.
 - Ein neuer Intent braucht ein Feld in der Protokollzeile und ein Beispiel im Test. Ohne beides
   baut es nicht.
 - Replays über Content-Änderungen hinweg gibt es weiter nicht.

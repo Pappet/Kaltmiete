@@ -1,10 +1,11 @@
 //! Speichern, laden und Autosave im ganzen Spiel, mit echten Dateien.
 
 use super::*;
+use crate::intent_log::ViewPose;
 use crate::menu::tests::begin;
 use crate::menu::{LOAD, MENU, Page, QUICK_SAVE};
 use crate::player::ViewMode;
-use crate::player::tests::{frames, tap};
+use crate::player::tests::{frames, key, tap};
 use crate::reload::tests::{args, load, program, sim};
 use crate::saves::Kind;
 use crate::saves::tests::TempDir;
@@ -49,6 +50,33 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// Die Stände, die das Menü kennt, ohne Protokolle und den Beginn der Sitzung.
+fn listed(dir: &Path) -> Vec<String> {
+    let all = files(dir).into_keys();
+    all.filter(|f| f.ends_with(".kalt") && !f.ends_with("sitzung.kalt"))
+        .collect()
+}
+
+/// Spielt jedes Protokoll in `dir` nach, neben dem ein Stand liegt. Je Datei die Zahl der
+/// Intents und der gleichen Hashes.
+fn replayed(dir: &Path) -> BTreeMap<String, (u64, u64)> {
+    let content = crate::content_dir(&args(dir));
+    let checksum = content_checksum(&content).unwrap();
+    let all = files(dir).into_keys();
+    let all: Vec<_> = all.filter(|f| f.ends_with(".jsonl")).collect();
+    let play = |file: String| {
+        let registry = city_content::Registry::load_dir(&content).unwrap();
+        let path = Path::new(&file);
+        let report = city_headless::replay::replay_file(path, registry, checksum);
+        let report = report.unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(report.divergence.is_none(), "{file}: {report:?}");
+        assert!(!report.truncated, "{file}");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        (name, (report.intents, report.hashes))
+    };
+    all.into_iter().map(play).collect()
+}
+
 /// Stellt den Lauf auf „Max“ und den Beobachter und rechnet bis `end`, in großen Bildern.
 fn run_to(app: &mut App, end: SimTime) {
     // Eine halbe Sekunde je Bild sind bei 120× 15 Spielminuten.
@@ -73,8 +101,13 @@ fn autosave_je_spieltag() {
     begin(&mut app, "Anna");
     begin(&mut plain, "Anna");
     plain.world_mut().resource_mut::<Session>().game = None;
+    // Auch ohne mitzuschreiben.
+    plain.world_mut().resource_mut::<Clockwork>().log.dense = None;
     let folder = dir.0.join("anna-1");
-    assert!(!folder.exists(), "am ersten Morgen gibt es noch keinen");
+    assert!(
+        listed(&dir.0).is_empty(),
+        "am ersten Morgen gibt es noch keinen"
+    );
     let mut seen = Vec::new();
     for day in 1..=5 {
         for app in [&mut app, &mut plain] {
@@ -90,10 +123,29 @@ fn autosave_je_spieltag() {
         let late = header.sim_time.ticks() - next_autosave(SimTime::at(day, 0, 0)).ticks();
         assert!(late <= 1_800, "Tag {day}: {late} Ticks");
         seen.push(header.sim_time);
-        assert_eq!(files(&folder).len(), seen.len().min(3));
+        assert_eq!(listed(&folder).len(), seen.len().min(3));
     }
-    assert!(files(&other.0).is_empty(), "ohne Spiel kein Stand");
-    let list = Saves::new(dir.0.clone()).list();
+    assert!(listed(&other.0).is_empty(), "ohne Spiel kein Stand");
+    // Jeder der drei hat noch sein Protokoll, und jedes ergibt dieselben Hashes: einen Tag bei
+    // 120×, also mindestens alle zehn Spielminuten einen.
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let logs = replayed(&folder);
+    let names: Vec<_> = logs.keys().map(String::as_str).collect();
+    let want = [
+        "autosave_1.jsonl",
+        "autosave_2.jsonl",
+        "autosave_3.jsonl",
+        "schliessen.jsonl",
+        "sitzung.jsonl",
+    ];
+    assert_eq!(names, want);
+    for day in &want[1..3] {
+        assert!(logs[*day].1 >= 144, "{day}: {:?}", logs[*day]);
+    }
+    let mut list = Saves::new(dir.0.clone()).list();
+    list.retain(|e| e.kind != Kind::Closing);
     let times: Vec<_> = list.iter().map(|e| e.head.as_ref().unwrap().at).collect();
     assert_eq!(times, [seen[4], seen[3], seen[2]]);
     for entry in &list {
@@ -235,6 +287,8 @@ fn schreiben_scheitert() {
     let mut app = program(&dir.0);
     begin(&mut app, "Anna");
     // Wo der Ordner hin soll, liegt eine Datei.
+    written(&mut app);
+    fs::remove_dir_all(dir.0.join("anna-1")).unwrap();
     fs::write(dir.0.join("anna-1"), b"im Weg").unwrap();
     app.world_mut().resource_mut::<Menu>().wish = Some(Wish::SaveAndQuit);
     app.update();
@@ -280,7 +334,7 @@ fn schliessen_speichert() {
     app.update();
     let end = hash(&mut app);
     drop(app);
-    assert_eq!(files(&folder).len(), 2);
+    assert_eq!(listed(&folder).len(), 2);
     assert_eq!(fs::read(folder.join("schnell.kalt")).unwrap(), quick);
     let (header, _) = saves::read(&folder.join("schliessen.kalt")).unwrap();
     assert_eq!((header.sim_time, header.state_hash), end);
@@ -311,7 +365,7 @@ fn schliessen_ohne_stand() {
     app.update();
     assert!(app.should_exit().is_some());
     drop(app);
-    assert!(files(&dir.0).is_empty(), "ohne zu speichern");
+    assert!(listed(&dir.0).is_empty(), "ohne zu speichern");
 
     let mut app = program(&dir.0);
     begin(&mut app, "Anna");
@@ -326,6 +380,8 @@ fn schliessen_ohne_stand() {
     fs::remove_dir_all(dir.0.join("anna-1")).unwrap();
     let mut app = program(&dir.0);
     begin(&mut app, "Anna");
+    written(&mut app);
+    fs::remove_dir_all(dir.0.join("anna-1")).unwrap();
     fs::write(dir.0.join("anna-1"), b"im Weg").unwrap();
     app.world_mut().write_message(AppExit::Success);
     app.update();
@@ -430,6 +486,148 @@ fn stand_der_ansicht_nachspielen() {
     }
 }
 
+/// Ein Abend und eine Nacht, gespielt wie am Bildschirm: gehen und schauen bei 1×, Autopilot mit
+/// 20×, Schlaf mit 120× über den Autosave hinweg, dazwischen gespeichert, geladen und am Ende
+/// geschlossen. Jedes Protokoll beginnt an seinem Stand und ergibt an jedem Prüfpunkt denselben
+/// Hash.
+#[test]
+fn protokolle_einer_sitzung() {
+    let dir = TempDir::new("mitschreiben");
+    let folder = dir.0.join("anna-1");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    key(&mut app, KeyCode::KeyW, true);
+    frames(&mut app, 40);
+    key(&mut app, KeyCode::KeyW, false);
+    for _ in 0..20 {
+        app.world_mut().resource_mut::<Player>().yaw += 7.0;
+        app.update();
+    }
+    tap(&mut app, QUICK_SAVE);
+    frames(&mut app, 60);
+    written(&mut app);
+    let first = replay_lines(&folder.join("sitzung.jsonl"));
+    assert!(first.iter().any(|l| l.contains("pose")), "Posen bei 1×");
+
+    // Bis zum Abend mit dem Autopilot, ein Zeitraffer wie mit `3`.
+    tap(&mut app, KeyCode::KeyO);
+    frames(&mut app, 10);
+    let frame = TimeUpdateStrategy::ManualDuration(Duration::from_millis(250));
+    app.insert_resource(frame);
+    while sim(&app).now() < SimTime::at(0, 22, 0) {
+        if app.world().resource::<Clockwork>().scale == TimeScale::X1 {
+            tap(&mut app, KeyCode::Digit3);
+        }
+        app.update();
+    }
+    // Die Nacht im Beobachter mit 120×, über den Autosave hinweg.
+    tap(&mut app, KeyCode::Tab);
+    app.world_mut().resource_mut::<Clockwork>().request = Some(TimeScale::X120);
+    while sim(&app).now() < SimTime::at(1, 6, 0) {
+        app.update();
+    }
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        16,
+    )));
+    written(&mut app);
+    load(&mut app, &folder.join("autosave_1.kalt"));
+    // Er schläft noch. Das Protokoll gilt auch, wenn gleich danach wieder geladen wird.
+    frames(&mut app, 60);
+    written(&mut app);
+    for end in ["kalt", "jsonl"] {
+        let from = folder.join("sitzung").with_extension(end);
+        fs::copy(&from, folder.join("schlafend").with_extension(end)).unwrap();
+    }
+    load(&mut app, &folder.join("schnell.kalt"));
+    frames(&mut app, 60);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+
+    let logs = replayed(&folder);
+    let names: Vec<_> = logs.keys().map(String::as_str).collect();
+    let want = [
+        "autosave_1.jsonl",
+        "schlafend.jsonl",
+        "schliessen.jsonl",
+        "schnell.jsonl",
+        "sitzung.jsonl",
+    ];
+    assert_eq!(names, want);
+    // Vom Schnellspeichern bis zum Autosave: der Tag und die halbe Nacht.
+    let (intents, hashes) = logs["schnell.jsonl"];
+    assert!(intents > 20 && hashes > 120, "{intents} {hashes}");
+    assert!(logs["autosave_1.jsonl"].1 >= 12, "bis 06:00");
+    assert!(logs["sitzung.jsonl"].0 > 10, "nach dem Laden wieder Posen");
+}
+
+fn replay_lines(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// Stürzt das Programm ab, endet das Protokoll irgendwo. Bis zur letzten ganzen Zeile spielt es
+/// nach, und dahin reicht es ohne geordnetes Ende.
+#[test]
+fn protokoll_nach_absturz() {
+    let dir = TempDir::new("absturz");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    frames(&mut app, 120);
+    written(&mut app);
+    let now = sim(&app).now();
+    // Kein Ende, kein Schließen: So liegt die Datei nach einem Absturz da.
+    let path = dir.0.join("anna-1/sitzung.jsonl");
+    let whole = fs::read(&path).unwrap();
+    let content = crate::content_dir(&args(&dir.0));
+    let checksum = content_checksum(&content).unwrap();
+    let play = |bytes: &[u8]| {
+        let crash = dir.0.join("absturz.jsonl");
+        fs::copy(path.with_extension("kalt"), crash.with_extension("kalt")).unwrap();
+        fs::write(&crash, bytes).unwrap();
+        let registry = city_content::Registry::load_dir(&content).unwrap();
+        city_headless::replay::replay_file(&crash, registry, checksum).unwrap()
+    };
+    let report = play(&whole);
+    assert!(report.divergence.is_none() && !report.truncated);
+    let reached = report.last_equal.unwrap();
+    assert!(now - reached <= 2, "bis {reached} von {now}");
+    for cut in [1, 30, 200] {
+        let report = play(&whole[..whole.len() - cut]);
+        assert!(report.truncated && report.divergence.is_none(), "{cut}");
+        assert!(report.hashes > 20, "{cut}: {report:?}");
+    }
+}
+
+/// Lässt sich nur das Protokoll nicht schreiben, gibt es den Stand trotzdem. Das Spiel läuft
+/// weiter und sagt es, und der nächste Stand beginnt ein neues Protokoll.
+#[test]
+fn protokoll_scheitert() {
+    let dir = TempDir::new("protokoll-voll");
+    let folder = dir.0.join("anna-1");
+    let mut app = program(&dir.0);
+    begin(&mut app, "Anna");
+    frames(&mut app, 30);
+    // Ein Ordner am Platz der Datei.
+    fs::create_dir(folder.join("schnell.jsonl")).unwrap();
+    tap(&mut app, QUICK_SAVE);
+    written(&mut app);
+    assert!(saves::read(&folder.join("schnell.kalt")).is_ok());
+    frames(&mut app, 2);
+    assert!(app.world().resource::<Clockwork>().log.dense.is_none());
+    let at = sim(&app).now();
+    frames(&mut app, 60);
+    assert!(sim(&app).now() > at);
+    fs::remove_dir(folder.join("schnell.jsonl")).unwrap();
+    tap(&mut app, QUICK_SAVE);
+    frames(&mut app, 60);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let logs = replayed(&folder);
+    assert!(logs["schnell.jsonl"].0 > 10, "{logs:?}");
+}
+
 /// Was Speichern und Laden kosten, für Notiz 0074:
 /// `cargo test --profile ci -p city_view messung_spielstand -- --ignored --nocapture`
 #[test]
@@ -452,16 +650,55 @@ fn messung_spielstand() {
     app.world_mut()
         .resource_scope(|world, mut session: Mut<Session>| {
             let player = world.resource::<Player>().clone();
+            let mut clock = world.resource::<Clockwork>().clone();
             let sim = &mut world.resource_mut::<Sim>().0;
             for i in 0..200 {
                 let slot = [Slot::Auto, Slot::Quick][i % 2];
                 let start = Instant::now();
-                session.write(slot, sim, &player);
+                session.write(slot, sim, &player, &mut clock);
                 in_frame.push(start.elapsed());
-                on_disk.extend(session.writer.finished(WAIT).iter().map(|d| d.took));
+                let news = session.writer.finished(WAIT).into_iter();
+                on_disk.extend(news.filter_map(|n| match n {
+                    News::Saved(done) => Some(done.took),
+                    News::LogFailed(_) => None,
+                }));
             }
         });
     let path = dir.0.join("anna-1/schnell.kalt");
+    // Je Tick bei 1× mit Pose: ohne und mit Mitschreiben, im Wechsel gegen Drift.
+    let pose = ViewPose {
+        eye: Vec3::new(5.0, 1.6, 6.5),
+        yaw_deg: 10.0,
+        pitch_deg: 0.0,
+    };
+    let mut ticks = [Vec::new(), Vec::new()];
+    app.world_mut()
+        .resource_scope(|world, mut session: Mut<Session>| {
+            let player = world.resource::<Player>().clone();
+            let sim = &mut world.resource_mut::<Sim>().0;
+            for round in 0..20 {
+                let mut clock = Clockwork::new(TimeScale::X1);
+                let dense = round % 2 == 1;
+                if dense {
+                    session.write(Slot::Quick, sim, &player, &mut clock);
+                }
+                let (from, start) = (sim.now(), Instant::now());
+                for _ in 0..600 {
+                    clock.frame(sim, Duration::from_millis(16), Some(&pose));
+                    if dense {
+                        session.pass_on(&mut clock);
+                    }
+                }
+                let n = sim.now() - from;
+                ticks[usize::from(dense)].push(start.elapsed() / u32::try_from(n).unwrap());
+                session.writer.finished(WAIT);
+            }
+        });
+    let [without, with] = ticks;
+    println!("Je Tick ohne Mitschreiben: {}", median(without));
+    println!("Je Tick mit: {}", median(with));
+    let log = fs::metadata(dir.0.join("anna-1/schnell.jsonl")).unwrap();
+    println!("Protokoll nach 288 Ticks: {} Byte", log.len());
     println!("Im Bild: {}", median(in_frame));
     println!("Schreiben nebenher: {}", median(on_disk));
     println!("Größe: {} Byte", fs::metadata(&path).unwrap().len());

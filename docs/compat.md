@@ -584,6 +584,20 @@ anderen:
 cargo run --release -p city_view -- --spielstaende /tmp/kaltmiete   # zum Ausprobieren
 ```
 
+Neben jedem Stand liegt ein Protokoll der Eingaben ab ihm (`autosave_1.jsonl` zu `autosave_1.kalt`), bis
+zum nächsten Stand. Nach dem Laden und im neuen Spiel beginnt es an `sitzung.kalt`; dieser Stand steht
+nicht in der Liste. Nach einem Fehler oder Absturz ist das zuletzt geänderte Protokoll das richtige. Es
+muss vor dem nächsten Spielen gesichert werden, sonst überschreibt es der nächste Stand:
+
+```bash
+cd /tmp/kaltmiete/anna-1 && ls -t *.jsonl | head -1     # das letzte Protokoll
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl --package fehler_1
+```
+
+Lässt sich ein Protokoll nicht schreiben, läuft das Spiel weiter, und unten steht „Mitschreiben
+fehlgeschlagen“; der nächste Stand beginnt ein neues.
+
 Im Log steht zu jedem Stand, wie lange er im Bild und beim Schreiben brauchte. Mit `--day`, `--scenario`,
 `--beobachter`, `--record` und in Messungen und Aufnahmen gibt es weder Menü noch Stände.
 

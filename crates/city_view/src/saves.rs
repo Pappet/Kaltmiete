@@ -7,17 +7,21 @@
 //!     autosave_1.kalt … autosave_3.kalt
 //!     schnell.kalt
 //!     schliessen.kalt
+//!     sitzung.kalt     Beginn der letzten Sitzung, nur für ihr Protokoll
 //! ```
+//!
+//! Neben jedem Stand liegt das Protokoll, das an ihm beginnt (`autosave_1.jsonl`, Notiz 0071).
+//! `city_headless --replay` spielt es nach.
 //!
 //! Der Ordner heißt nach dem Spiel, aber nur in Zeichen, die jedes System erlaubt; der
 //! richtige Name steht im Stand. Die Nummer hält zwei Spiele mit demselben Namen
 //! auseinander: Ein neues Spiel überschreibt nie ein altes.
 //!
-//! [`Writer`] schreibt in einem eigenen Thread. Packen und auf den Datenträger zwingen
+//! [`Writer`] schreibt beides in einem eigenen Thread. Packen und auf den Datenträger zwingen
 //! hielte sonst das Bild an.
 
 use std::fs;
-use std::io;
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -27,16 +31,24 @@ use std::time::{Duration, Instant, SystemTime};
 use city_core::SimTime;
 use city_save::file::{Autosaves, write_atomic};
 use city_save::game::{SavedGame, Setup};
+use city_save::replay::{ReplayError, ReplayHeader, ReplayWriter};
 use city_save::{SaveError, SaveHeader, read_save};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
+use crate::intent_log::LogEntry;
+
 /// Endung eines Spielstands.
 const EXTENSION: &str = "kalt";
+/// Endung eines Protokolls.
+const PROTOCOL: &str = "jsonl";
 /// Datei zum Schnellspeichern.
 const QUICK: &str = "schnell.kalt";
 /// Datei für den Stand beim Schließen des Fensters.
 const CLOSING: &str = "schliessen.kalt";
+/// Datei für den Beginn einer Sitzung: nach dem Laden und am Anfang eines neuen Spiels. In der
+/// Liste steht sie nicht, sie ist nur für das Protokoll da.
+const SESSION: &str = "sitzung.kalt";
 /// Anfang der Dateinamen beim Autosave, siehe [`Autosaves`].
 const AUTO: &str = "autosave_";
 /// Längster Name eines Ordners ohne seine Nummer.
@@ -199,7 +211,11 @@ impl Saves {
         let mut files = children(&self.root);
         let games: Vec<_> = files.iter().filter(|p| p.is_dir()).cloned().collect();
         files.extend(games.iter().flat_map(|dir| children(dir)));
-        files.retain(|p| p.extension().is_some_and(|e| e == EXTENSION) && p.is_file());
+        files.retain(|p| {
+            p.extension().is_some_and(|e| e == EXTENSION)
+                && p.file_name().is_some_and(|n| n != SESSION)
+                && p.is_file()
+        });
         let entry = |path: PathBuf| Entry {
             kind: Kind::of(&path),
             head: read_head(&path),
@@ -261,6 +277,8 @@ pub enum Slot {
     Auto,
     Quick,
     Closing,
+    /// Beginn einer Sitzung, siehe [`SESSION`].
+    Session,
 }
 
 /// Ein Stand, der noch auf den Datenträger muss.
@@ -278,31 +296,114 @@ pub struct Done {
     pub slot: Slot,
     pub at: SimTime,
     pub result: Result<(), String>,
+    /// Warum zu diesem Stand kein Protokoll beginnt.
+    pub unlogged: Option<String>,
     /// So lange dauerten Packen und Schreiben.
     pub took: Duration,
 }
 
 impl Job {
-    fn write(&self) -> Result<(), String> {
-        let single = |name: &str| -> Result<(), SaveError> {
+    /// Schreibt den Stand und gibt den Pfad des Protokolls dazu zurück.
+    fn store(&self, file: &[u8]) -> Result<PathBuf, SaveError> {
+        let single = |name: &str| -> Result<PathBuf, SaveError> {
             fs::create_dir_all(&self.dir)?;
             let path = self.dir.join(name);
-            write_atomic(&path, |out| self.game.write(&self.header, out))
+            write_atomic(&path, |out| out.write_all(file))?;
+            Ok(path.with_extension(PROTOCOL))
         };
-        let written = match self.slot {
-            Slot::Auto => Autosaves::new(&self.dir).write(|out| self.game.write(&self.header, out)),
+        match self.slot {
+            Slot::Auto => {
+                let saves = Autosaves::new(&self.dir);
+                saves.write(|out| out.write_all(file))?;
+                Ok(saves.protocol(1))
+            }
             Slot::Quick => single(QUICK),
             Slot::Closing => single(CLOSING),
-        };
-        written.map_err(|e| e.to_string())
+            Slot::Session => single(SESSION),
+        }
+    }
+
+    fn packed(&self) -> Result<Vec<u8>, SaveError> {
+        let mut file = Vec::new();
+        self.game.write(&self.header, &mut file)?;
+        Ok(file)
     }
 }
 
-/// Schreibt Stände nacheinander, in der Reihenfolge der Aufträge.
+/// Das laufende Protokoll; `None`, bis ein Stand geschrieben ist und nach einem Fehler.
+#[derive(Default)]
+struct Log(Option<ReplayWriter<BufWriter<fs::File>>>);
+
+impl Log {
+    /// Schreibt den Stand und beginnt sein Protokoll. Scheitert der Stand, läuft das bisherige
+    /// weiter: Es endet mit demselben Hash, mit dem das neue begänne.
+    fn save(&mut self, job: &Job) -> Result<Option<String>, String> {
+        // Ein anderes Spiel gehört nie ins bisherige Protokoll.
+        if job.slot == Slot::Session {
+            self.0 = None;
+        }
+        let file = job.packed().map_err(|e| e.to_string())?;
+        let path = job.store(&file).map_err(|e| e.to_string())?;
+        // Erst zu, dann neu: Es kann dieselbe Datei sein.
+        self.0 = None;
+        let header = ReplayHeader::from_save(&job.header, &job.game.setup, &file);
+        let begin = || -> Result<_, ReplayError> {
+            let out = BufWriter::new(fs::File::create(&path)?);
+            let mut log = ReplayWriter::new(out, &header)?;
+            log.flush()?;
+            Ok(log)
+        };
+        Ok(match begin() {
+            Ok(log) => {
+                self.0 = Some(log);
+                None
+            }
+            Err(e) => Some(e.to_string()),
+        })
+    }
+
+    /// Hängt Zeilen an. Nach einem Fehler endet das Protokoll; was davor ganz auf der Datei
+    /// steht, lässt sich nachspielen.
+    fn append(&mut self, entries: &[LogEntry]) -> Result<(), String> {
+        let Some(log) = &mut self.0 else {
+            return Ok(());
+        };
+        let mut write = || -> Result<(), ReplayError> {
+            for entry in entries {
+                match entry {
+                    LogEntry::Intent(tick, intent) => log.intent(*tick, intent)?,
+                    LogEntry::Hash(tick, hash) => log.hash(*tick, *hash)?,
+                }
+            }
+            log.flush()
+        };
+        write().map_err(|e| {
+            self.0 = None;
+            e.to_string()
+        })
+    }
+}
+
+/// Was der Schreiber tun soll.
+enum Order {
+    Save(Box<Job>),
+    Log(Vec<LogEntry>),
+}
+
+/// Was daraus wurde.
+#[derive(Debug)]
+pub enum News {
+    Saved(Done),
+    /// Das Protokoll endet vorzeitig.
+    LogFailed(String),
+}
+
+/// Schreibt Stände und Protokoll nacheinander, in der Reihenfolge der Aufträge.
 pub struct Writer {
     /// `None`, sobald das Programm endet.
-    jobs: Option<Sender<Job>>,
-    done: Mutex<Receiver<Done>>,
+    orders: Option<Sender<Order>>,
+    /// Je Auftrag eine Antwort; `None`, wenn es nichts zu melden gibt.
+    done: Mutex<Receiver<Option<News>>>,
     thread: Option<JoinHandle<()>>,
     /// Aufträge ohne Ergebnis.
     waiting: usize,
@@ -310,24 +411,31 @@ pub struct Writer {
 
 impl Default for Writer {
     fn default() -> Self {
-        let (jobs, inbox) = channel::<Job>();
+        let (orders, inbox) = channel::<Order>();
         let (outbox, done) = channel();
         let thread = std::thread::spawn(move || {
-            for job in inbox {
-                let start = Instant::now();
-                let result = job.write();
-                let done = Done {
-                    slot: job.slot,
-                    at: job.header.sim_time,
-                    result,
-                    took: start.elapsed(),
+            let mut log = Log::default();
+            for order in inbox {
+                let news = match order {
+                    Order::Save(job) => {
+                        let start = Instant::now();
+                        let result = log.save(&job);
+                        Some(News::Saved(Done {
+                            slot: job.slot,
+                            at: job.header.sim_time,
+                            unlogged: result.as_ref().ok().cloned().flatten(),
+                            result: result.map(|_| ()),
+                            took: start.elapsed(),
+                        }))
+                    }
+                    Order::Log(entries) => log.append(&entries).err().map(News::LogFailed),
                 };
-                // Hört niemand mehr zu, ist der Stand trotzdem geschrieben.
-                let _ = outbox.send(done);
+                // Hört niemand mehr zu, ist trotzdem geschrieben.
+                let _ = outbox.send(news);
             }
         });
         Self {
-            jobs: Some(jobs),
+            orders: Some(orders),
             done: Mutex::new(done),
             thread: Some(thread),
             waiting: 0,
@@ -336,11 +444,23 @@ impl Default for Writer {
 }
 
 impl Writer {
-    pub fn send(&mut self, job: Job) {
-        if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_ok()
+    fn order(&mut self, order: Order) {
+        if let Some(orders) = &self.orders
+            && orders.send(order).is_ok()
         {
             self.waiting += 1;
+        }
+    }
+
+    /// Schreibt den Stand und beginnt daneben ein Protokoll.
+    pub fn save(&mut self, job: Job) {
+        self.order(Order::Save(Box::new(job)));
+    }
+
+    /// Hängt an das laufende Protokoll an.
+    pub fn log(&mut self, entries: Vec<LogEntry>) {
+        if !entries.is_empty() {
+            self.order(Order::Log(entries));
         }
     }
 
@@ -351,7 +471,7 @@ impl Writer {
 
     /// Fertige Aufträge. Wartet höchstens `wait` auf alle: Vor dem Lesen der Liste muss auch
     /// der letzte Stand da sein, aber ein hängender Datenträger hält das Programm nicht fest.
-    pub fn finished(&mut self, wait: Duration) -> Vec<Done> {
+    pub fn finished(&mut self, wait: Duration) -> Vec<News> {
         let until = Instant::now() + wait;
         let done = self.done.get_mut().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
@@ -361,7 +481,7 @@ impl Writer {
                 break;
             };
             self.waiting -= 1;
-            out.push(next);
+            out.extend(next);
         }
         out
     }
@@ -371,7 +491,7 @@ impl Writer {
 /// ([`Writer::finished`]), wartet nicht noch einmal.
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.jobs = None;
+        self.orders = None;
         if let Some(thread) = self.thread.take()
             && self.waiting == 0
         {
