@@ -13,13 +13,13 @@
 # - Schlüssel (05 und 06): liegt in der rechten Faust, nicht daneben, das Maul schaut beim
 #   Daumen heraus.
 #
-# Dass zu diesen Zeiten jemand Mütze oder Schlüssel trägt, prüft der Test `serie_zeigt_die_probe`.
+# Dass zu diesen Zeiten jemand Mütze oder Schlüssel trägt, prüft der Test `serien_zeigen_die_gegenstaende`.
 
 licht tag
 
-1 07:11    folge:Peter_Schwarz@-1.9,1.9,1.2  auto  gegen_01_muetze_gehend.png
-1 07:15    folge:Peter_Schwarz@-2.2,1.6,1.5  auto  gegen_02_muetze_ofen.png
-1 09:00    folge:Peter_Schwarz@0.9,1.7,-2.4  auto  gegen_03_muetze_theke.png
-1 09:00    2.2,1.75,18.0,147,-6  0  gegen_04_muetze_nah.png
-1 09:00    folge:Florian@1.2,1.2,1.2  auto  gegen_05_schluessel.png
-1 09:00    folge:Florian@-0.6,1.8,-1.2  auto  gegen_06_schluessel_vorn.png
+1 07:11    folge:Peter_Schwarz@-1.9,1.9,1.2  auto  gegen_01_baker_hat_gehend.png
+1 07:15    folge:Peter_Schwarz@-2.2,1.6,1.5  auto  gegen_02_baker_hat_ofen.png
+1 09:00    folge:Peter_Schwarz@0.9,1.7,-2.4  auto  gegen_03_baker_hat_theke.png
+1 09:00    2.2,1.75,18.0,147,-6  0  gegen_04_baker_hat_nah.png
+1 09:00    folge:Florian@1.2,1.2,1.2  auto  gegen_05_wrench.png
+1 09:00    folge:Florian@-0.6,1.8,-1.2  auto  gegen_06_wrench_vorn.png
