@@ -122,7 +122,7 @@ DistrictDef(
                             // hier niemand; `below_threshold` im Report zählt sie mit.
                             objects: [
                                 PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
-                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
+                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed_metal", condition: Some(35)),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_fridge", object_type: "fridge"),
                                 PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet", condition: Some(45)),
@@ -1081,10 +1081,10 @@ DistrictDef(
                             ),
                             capacity: 6,
                             objects: [
-                                PlacedObjectDef(id: "shelter_bed_1", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_2", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_3", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_4", object_type: "bed"),
+                                PlacedObjectDef(id: "shelter_bed_1", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_2", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_3", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_4", object_type: "bed_metal"),
                             ],
                         ),
                         RoomDef(

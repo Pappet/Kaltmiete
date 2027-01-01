@@ -38,6 +38,24 @@ ObjectsFile(
             // ±1,0125 (Tiefe 2,025), Kopfteil bis 0,92.
             footprint: Some(Footprint(width: 1.16, depth: 2.03, height: 0.92)),
         ),
+        // Variante von `bed` (Issue #272) für Notunterkunft und Bruchbude:
+        // gleiche Slots, Interaktionen und Verschleiß, anderes Maß.
+        ObjectType(
+            id: "bed_metal",
+            name: "Metallbett",
+            model: "props/furniture/bed_metal.glb",
+            tags: ["sleep_place"],
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.1, per_day: 0.05, failure_below: 25, failure_scale: 500.0),
+            slots: [
+                Slot(id: "sleep", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Lie, binding: Any),
+            ],
+            interactions: ["bed.sleep", "repair.bed", "gig.repair_bed"],
+            price: 220,
+            // bed_metal.sculta: Pfosten bis ±0,448 und ±0,998, Kugeln auf dem
+            // Kopfteil bis 0,80.
+            footprint: Some(Footprint(width: 0.9, depth: 2.0, height: 0.8)),
+        ),
         ObjectType(
             id: "toilet",
             name: "Toilette",

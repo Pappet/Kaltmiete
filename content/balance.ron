@@ -248,6 +248,7 @@ Balance(
             "faucet": (labor_minutes: 30, part: "spare_parts"),
             "stove": (labor_minutes: 60, part: "spare_parts"),
             "bed": (labor_minutes: 40, part: "spare_parts"),
+            "bed_metal": (labor_minutes: 40, part: "spare_parts"),
         },
         // Behobene Defekte so viele Spieltage behalten; Mietminderung und
         // Zufriedenheit rechnen damit.

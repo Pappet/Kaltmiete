@@ -81,6 +81,7 @@ fn plaetze_drehen_mit_dem_moebel() {
         "sofa" => [0.4605, 0.49],
         "toilet" => [0.3905, 0.42],
         "bed" => [0.15; 2],
+        "bed_metal" => [0.12; 2],
         "shower" => [0.0; 2],
         _ => [1.8; 2],
     };
@@ -112,6 +113,7 @@ fn plaetze_drehen_mit_dem_moebel() {
 fn hoehe_als_kasten() {
     for (object, model, boxed) in [
         ("bed", 0.58, 0.92),
+        ("bed_metal", 0.52, 0.80),
         ("shower", 0.07, 0.0),
         ("sofa", 0.0, 0.0),
         ("toilet", 0.0, 0.0),
@@ -120,8 +122,10 @@ fn hoehe_als_kasten() {
         let heights = [true, false].map(|modelled| spot(object, modelled).height());
         assert_eq!(heights, [model, boxed], "{object}");
     }
-    let bed = &registry().objects["bed"];
-    assert_eq!(bed.footprint.unwrap().height, 0.92);
+    for bed in ["bed", "bed_metal"] {
+        let height = registry().objects[bed].footprint.unwrap().height;
+        assert_eq!(spot(bed, false).height(), height, "{bed}");
+    }
 }
 
 /// Der Platz liegt im selben Raum wie sein Slot, also auch in dessen Licht: Das richtet sich
@@ -437,6 +441,11 @@ fn masse_der_modelle() {
         ),
         // Auf dem Kissen.
         ("bed", &[(0.0, -0.7), (-0.2, -0.7), (0.2, -0.7)], 0.58),
+        (
+            "bed_metal",
+            &[(0.0, -0.73), (-0.2, -0.73), (0.2, -0.73)],
+            0.52,
+        ),
         ("shower", &[(0.0, 0.0), (-0.15, 0.1), (0.15, 0.1)], 0.07),
     ] {
         let path = assets.join(&registry.objects[object].model);

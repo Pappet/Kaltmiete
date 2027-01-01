@@ -60,7 +60,7 @@ struct Seat {
 }
 
 /// Alle Plätze. `tests::jeder_platz_steht_in_der_tabelle` hält sie mit dem Content zusammen.
-const SEATS: [Seat; 5] = [
+const SEATS: [Seat; 6] = [
     // Die Sitzfläche reicht bis 0,40 vor die Mitte und liegt 0,445 hoch.
     Seat {
         object: "sofa",
@@ -88,6 +88,15 @@ const SEATS: [Seat; 5] = [
         stance: Stance::Lie,
         ahead: Some(0.15),
         height: [0.58, 0.92],
+    },
+    // Die Wolldecke liegt 0,46 hoch, das Kissen 0,52 und 3 cm weiter hinten als am Bett.
+    Seat {
+        object: "bed_metal",
+        slot: "sleep",
+        tag: "sleep_lie",
+        stance: Stance::Lie,
+        ahead: Some(0.12),
+        height: [0.52, 0.80],
     },
     // Auf dem Boden der Wanne.
     Seat {
