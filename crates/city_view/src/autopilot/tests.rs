@@ -701,7 +701,7 @@ fn postfach_im_autopilot() {
         frames(&mut app, shown as u32 + 10);
         let bed = fail(&mut app, "a_flat_2_bed");
         app.update();
-        assert_eq!(toast(&app).as_deref(), Some("Bett ist kaputt"));
+        assert_eq!(toast(&app).as_deref(), Some("Metallbett ist kaputt"));
         tap(&mut app, KeyCode::Digit3);
         for _ in 0..60 * hz as u32 {
             if reported(&app, bed) {

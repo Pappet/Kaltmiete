@@ -317,7 +317,9 @@ fn ein_tag(full: bool) {
             let seen = mini.spots.follow(old.get(&v.agent), &v, LEGS[0], t);
             last.insert(v.agent, seen);
             let tag = v.action.as_ref().map(|a| a.tag.as_str());
-            let want = tag.and_then(|tag| SEATS.iter().find(|s| s.tag == tag));
+            let object = v.action.as_ref().and_then(|a| a.object_type.as_deref());
+            let here = |s: &&Seat| Some(s.tag) == tag && Some(s.object) == object;
+            let want = SEATS.iter().find(here);
             let found = seen.spot.map(|s| s.seat);
             if tag.is_some() {
                 assert_eq!(found, want, "{}", v.label);
@@ -332,7 +334,10 @@ fn ein_tag(full: bool) {
             }
         }
     }
-    assert_eq!(used.len(), SEATS.len(), "{used:?}");
+    // Im Metallbett liegen nur Spieler und Gäste der Notunterkunft, hier also niemand.
+    let all = SEATS.iter().map(|s| s.object);
+    let residents: BTreeSet<_> = all.filter(|o| *o != "bed_metal").collect();
+    assert_eq!(used, residents);
 }
 
 /// In der Lücke zwischen zwei Aufgaben fehlt die Tätigkeit: Der Platz bleibt, bis er sich

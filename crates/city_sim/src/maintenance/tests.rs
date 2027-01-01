@@ -23,14 +23,14 @@ fn state<'a>(sim: &'a SimWorld, key: &str) -> &'a ObjectState {
 }
 
 /// Entwurf 1.2, 2.1: Profile in Tausendsteln; Toilette, Dusche und Backofen
-/// verschleißen nicht, die vier Typen des Issues können ausfallen, die
+/// verschleißen nicht, die vier Typen des Issues und ihre Varianten (#272) können ausfallen, die
 /// Heizung passiv.
 #[test]
 fn wear_catalog_converts_profiles_to_milli() {
     let catalog = WearCatalog::from_registry(&registry());
     assert_eq!(
         catalog.0.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["bed", "faucet", "radiator", "stove"]
+        ["bed", "bed_metal", "faucet", "radiator", "stove"]
     );
     assert_eq!(
         catalog.0["faucet"],

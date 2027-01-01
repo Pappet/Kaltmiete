@@ -390,6 +390,7 @@ impl Default for MaintenanceBalance {
                 ("faucet", repair(30)),
                 ("stove", repair(60)),
                 ("bed", repair(40)),
+                ("bed_metal", repair(40)),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))

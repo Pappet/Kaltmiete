@@ -245,7 +245,7 @@ fn furniture_is_spawned_with_stable_ids() {
         layout
             .placed_objects()
             .iter()
-            .any(|o| o.place == bruchbude && o.object_type == "bed")
+            .any(|o| o.place == bruchbude && o.object_type == "bed_metal")
     );
 }
 

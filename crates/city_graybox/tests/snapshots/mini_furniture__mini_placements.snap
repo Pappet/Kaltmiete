@@ -14,7 +14,7 @@ a_flat_1_sofa              sofa               W     x   0.52 y  -6.02 rot  90
 a_flat_1_stove             stove              O     x   7.60 y -10.90 rot 270
 a_flat_1_toilet            toilet             O     x   7.62 y  -3.80 rot 270
 a_flat_1_tv                tv                 N     x   1.49 y -11.69 rot   0
-a_flat_2_bed               bed                N     x  12.68 y -10.88 rot   0
+a_flat_2_bed               bed_metal          N     x  12.55 y -10.90 rot   0
 a_flat_2_faucet            faucet             O     x  19.66 y -11.58 rot 270
 a_flat_2_fridge            fridge             S     x  19.50 y  -5.40 rot 180
 a_flat_2_radiator          radiator           W     x  12.17 y  -6.27 rot  90
@@ -200,10 +200,10 @@ kiosk_staff_table_2        staff_table        S     x  21.54 y  22.54 rot 180
 kiosk_staff_toilet         toilet             W     x  15.38 y  22.50 rot  90
 kiosk_table_1              standing_table     W     x  15.46 y  14.94 rot  90
 kiosk_table_2              standing_table     N     x  16.86 y  13.46 rot   0
-shelter_bed_1              bed                N     x  24.68 y  21.11 rot   0
-shelter_bed_2              bed                O     x  32.88 y  20.68 rot 270
-shelter_bed_3              bed                S     x  33.32 y  24.89 rot 180
-shelter_bed_4              bed                W     x  25.11 y  25.32 rot  90
+shelter_bed_1              bed_metal          N     x  24.55 y  21.10 rot   0
+shelter_bed_2              bed_metal          O     x  32.90 y  20.55 rot 270
+shelter_bed_3              bed_metal          S     x  33.45 y  24.90 rot 180
+shelter_bed_4              bed_metal          W     x  25.10 y  25.45 rot  90
 shelter_faucet             faucet             N     x  34.42 y  20.34 rot   0
 shelter_shower             shower             O     x  37.45 y  20.55 rot 270
 shelter_toilet             toilet             S     x  37.50 y  25.62 rot 180
