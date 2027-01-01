@@ -392,9 +392,8 @@ fn grab(
 /// bezahlt.
 pub fn look(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, buttons): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     motion: Res<AccumulatedMouseMotion>,
-    buttons: Res<ButtonInput<MouseButton>>,
     (window, desk): (ViewWindow, Option<Res<Desk>>),
     (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     lettings: Option<Res<Lettings>>,

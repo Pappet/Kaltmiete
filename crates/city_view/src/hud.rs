@@ -722,12 +722,8 @@ fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
     (sim, content): (Res<Sim>, Res<Content>),
-    doing: Option<Res<Doing>>,
-    (post, resting, lettings): (
-        Option<Res<Post>>,
-        Option<Res<Resting>>,
-        Option<Res<Lettings>>,
-    ),
+    (doing, lettings): (Option<Res<Doing>>, Option<Res<Lettings>>),
+    (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
