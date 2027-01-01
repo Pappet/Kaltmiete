@@ -34,6 +34,8 @@
 //! Nur ganze mm, `BTreeMap` und feste Kandidatenreihenfolgen; Gleitkomma nur
 //! beim Einlesen der Maße, einmal je Typ gerundet.
 
+pub mod decor;
+
 use crate::boxes::PlanRect;
 use crate::coords::{floor_elevation_mm, meters_to_mm};
 use crate::furniture::{FurnitureBox, furniture_boxes};
@@ -46,6 +48,7 @@ use city_content::{
 };
 use city_core::PlaceId;
 use city_nav::NavSettings;
+use decor::{DecorFinding, DecorPlacement, decorate};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
@@ -372,6 +375,10 @@ pub struct Furnishing {
     pub boxes: Vec<FurnitureBox>,
     /// Befunde der Prüfung (Regeln 5 und 10), sortiert.
     pub findings: Vec<PlacementFinding>,
+    /// Kulisse, in der Reihenfolge des Contents (Notiz 0075). [`furnish`] lässt sie leer,
+    /// [`furnish_registry`] stellt sie nach den Möbeln auf.
+    pub decor: Vec<DecorPlacement>,
+    pub decor_findings: Vec<DecorFinding>,
 }
 
 /// So weit darf ein Treffpunkt neben seinem Quader liegen (mm): Rundung und
@@ -1406,16 +1413,19 @@ pub fn furnish(
         placements,
         boxes,
         findings,
+        ..Furnishing::default()
     }
 }
 
-/// Graubox und Möblierung eines Viertels aus der Registry; `None`, wenn das
+/// Graubox, Möblierung und Kulisse eines Viertels aus der Registry; `None`, wenn das
 /// Viertel fehlt.
 pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox, Furnishing)> {
     let def = registry.district(district)?;
     let layout = registry.district_layout(district)?;
     let gb = crate::build(def, layout);
-    let furnishing = furnish(def, layout, &registry.objects, &gb);
+    let mut furnishing = furnish(def, layout, &registry.objects, &gb);
+    let decor = (&registry.decor, registry.decor.district(district));
+    (furnishing.decor, furnishing.decor_findings) = decorate(def, layout, decor, &gb, &furnishing);
     Some((gb, furnishing))
 }
 

@@ -872,6 +872,7 @@ mod tests {
             placements: vec![stove.clone()],
             boxes: Vec::new(),
             findings: Vec::new(),
+            ..Furnishing::default()
         });
         assert_eq!(m.len(), 1);
         let nose = m[0].transform().rotation * Vec3::NEG_Z;
@@ -906,6 +907,7 @@ mod tests {
             placements: vec![bed.clone()],
             boxes: Vec::new(),
             findings: Vec::new(),
+            ..Furnishing::default()
         })[0];
         let floor = city_graybox::coords::floor_elevation_mm(bed.floor) as f32 / 1000.0;
         assert!(
@@ -922,6 +924,7 @@ mod tests {
             placements: vec![stove.clone()],
             boxes: Vec::new(),
             findings: Vec::new(),
+            ..Furnishing::default()
         })[0];
         let floor = city_graybox::coords::floor_elevation_mm(stove.floor) as f32 / 1000.0;
         assert!((m.pos.y - floor).abs() < 0.01, "{}", m.pos.y);
