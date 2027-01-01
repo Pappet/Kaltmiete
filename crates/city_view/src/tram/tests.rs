@@ -233,6 +233,11 @@ fn eine_fahrt_bei_1x() {
     let content = app.world().resource::<Content>();
     let focus = crate::focus::FocusWish::at(Vec3::new(52.0, 1.6, 9.0), &content.layout);
     app.world_mut().resource_mut::<Clockwork>().focus = focus;
+    for _ in 0..30 {
+        app.update();
+    }
+    let full = app.world().resource::<CurrentScene>().0.counters.full;
+    assert!(full > 0, "niemand in LOD 0");
     let seen = watch(app, SimTime::at(1, 7, 42));
     println!("{seen:?}");
     assert!(seen.left.len() >= 4);
@@ -424,6 +429,14 @@ fn der_spieler_kommt_immer_aus_dem_gleis() {
                 continue;
             }
             tried += 1;
+            // Erscheint sie ohne Vorlauf über ihm, ist er nach einem Schritt draußen.
+            let mut street = OnStreet::new(&line, &[], halt + 60.0, 0.0);
+            street.ahead = street.now();
+            let (mut state, still) = (WalkState::at(foot), WalkInput::default());
+            let (shape, cfg) = (&ground.shape, &ground.cfg);
+            step_by_tram(&mas, shape, &mut state, still, dt, cfg, &street);
+            assert!(!hit(&street, state.foot, 0.29), "{foot}: {}", state.foot);
+            assert!(fits(&mas, shape, state.foot, cfg), "{foot}: {}", state.foot);
             // Stehen bleiben, oder mit gedrückter Taste auf das Gleis zu, oder ihr entgegen.
             for wish in [
                 Vec3::ZERO,

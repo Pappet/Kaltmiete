@@ -459,7 +459,8 @@ pub const BESIDE_TRAM: f32 = 0.33;
 
 /// Ein Schritt neben der Tram. Steht er in dem Stück, das sie gleich erreicht, schiebt sie ihn
 /// zur nächsten Seite, an der Platz ist, und seine Tasten zählen nicht. Kommt er ihr gehend zu
-/// nah, hält sie ihn auf wie eine Wand.
+/// nah, hält sie ihn auf wie eine Wand. Mitten in ihr steht er nur, wenn sie ohne Vorlauf
+/// erscheint, nach dem Laden oder nach 120×: Dann ist er im selben Schritt draußen.
 pub fn step_by_tram(
     mas: &MoveAndSlide,
     shape: &Collider,
@@ -469,19 +470,16 @@ pub fn step_by_tram(
     cfg: &WalkConfig,
     street: &OnStreet,
 ) -> bool {
-    let way = PUSH_SPEED * dt.as_secs_f32();
+    let now = street.now();
+    let inside = tram::push_out(state.foot, street.z, BESIDE_TRAM, now, now).is_some();
+    let step = PUSH_SPEED * dt.as_secs_f32();
+    let way = if inside { f32::MAX } else { step };
     let out = |state: &WalkState| {
-        let spots = tram::push_out(
-            state.foot,
-            street.z,
-            BESIDE_TRAM,
-            street.ahead,
-            street.now(),
-        )?;
+        let spots = tram::push_out(state.foot, street.z, BESIDE_TRAM, street.ahead, now)?;
         let free = spots.into_iter().find(|&at| fits(mas, shape, at, cfg));
         Some(free.unwrap_or(spots[0]) - state.foot)
     };
-    if let Some(by) = out(state).filter(|by| by.length() > way) {
+    if let Some(by) = out(state).filter(|by| by.length() > step) {
         state.velocity = state.velocity.with_x(0.0).with_z(0.0);
         shove(mas, shape, state, by.clamp_length_max(way), cfg);
         return false;

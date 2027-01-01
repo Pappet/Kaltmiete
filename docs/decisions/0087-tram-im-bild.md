@@ -47,7 +47,8 @@ was vorher im Bild war, und Aussteigende kämen zu spät.
 
 - **Spieler:** Was die Tram in der nächsten Echtsekunde belegt, ist für ihn gesperrt. Steht er darin, schiebt sie ihn
   mit 4,5 m/s zur nächsten Seite, an der Platz ist, neben einem parkenden Auto also hinüber auf die andere. An der
-  stehenden Tram gleitet er entlang wie an einer Wand. Gemessen wird gegen die echten Kollider: ein Test stellt ihn an
+  stehenden Tram gleitet er entlang wie an einer Wand. Erscheint sie ohne Vorlauf über ihm, nach dem Laden oder nach
+  120×, steht er im nächsten Schritt daneben. Gemessen wird gegen die echten Kollider: ein Test stellt ihn an
   jede Stelle der Fahrbahn, stehend und rennend, bei 1×, 5× und 20×.
 - **Bewohner:** Die Simulation rechnet sie ohne Tram. Wer hinüberwill, bleibt im Bild vor dem Gleis stehen, wenn
   die Tram in den nächsten 75 Ticks (2,5 s bei 1×) kommt, und geht seinen Weg danach schneller nach. Wer im Gleis
@@ -83,14 +84,27 @@ eine helle Fläche davor den Innenraum.
 ## Folgen
 
 - Hashes und Snapshots bleiben gleich.
-- Abgefahrene sind bis zu sieben Spielminuten länger zu sehen als in der Simulation, Ankommende bis zu sieben früher.
+- Abgefahrene sind bis zu sechs Spielminuten länger zu sehen als in der Simulation, Ankommende bis zu sieben früher.
   Die Zähler im Wertefeld folgen dem Bild.
 - Die Prüfsumme des Contents ändert sich (Notiz 0051).
 - Der südliche Bock der kleinen Baustelle stand im Gleis und ist einen Meter nach Norden gerückt.
 - Der Spieler fährt nicht mit. Im Autopilot verschwindet er wie bisher, falls er einmal fährt.
 - Die Tram verdeckt Namensschilder, aber nicht den Strahl des Fadenkreuzes. Möbel dahinter sind ohnehin außer Reichweite.
 
-KOSTEN
+- Kosten, gezählt beim Start. Die Zahl der Meshes ist die Obergrenze der Zeichenaufrufe, denn Bevy fasst
+  Gleiches zusammen:
+
+| | Dreiecke | Meshes | Dreiecke nur für Schatten |
+| --- | ---: | ---: | ---: |
+| Kulisse vorher (main mit #301) | 214 722 | 392 | 83 010 |
+| Kulisse nachher, zwei Matten statt zwei Schranken | 214 546 | 394 | 82 914 |
+| Wagen, nur solange er fährt | 3 256 | 14 | } 3 764 in 3 Meshes |
+| Beide Viadukte | 1 336 | 10 | } |
+| Schienen | 72 | 1 | – |
+| Offene Türen, nur am Halt | 6 | 3 | – |
+| **Mehr als vorher, höchstens** | **4 494** | **30** | **3 668** |
+
+  Die Bildrate auf einer Grafikkarte ist nicht gemessen.
 
 ### Geprüft durch Tests
 
@@ -106,8 +120,8 @@ KOSTEN
 Gebaut ist jeweils die Empfehlung.
 
 1. **Alle fünf Minuten im Berufsverkehr, sonst alle 20, nachts keine?** Bei 1× sind das 20 und 80 Sekunden.
-2. **Wer wegfährt, wartet im Bild bis zu 27 Sekunden (1×),** obwohl er für die Simulation schon fährt?
-3. **Wer ankommt, steht danach bis zu 24 Sekunden (1×) an der Haltestelle,** ehe er heimgeht? Kürzer ginge es nur mit
+2. **Wer wegfährt, wartet im Bild bis zu 17 Sekunden (1×, an einem Dienstag gemessen),** obwohl er für die Simulation schon fährt?
+3. **Wer ankommt, steht danach bis zu 22 Sekunden (1×, ebenso) an der Haltestelle,** ehe er heimgeht? Kürzer ginge es nur mit
    mehr Fahrten oder einem Fahrplan in der Simulation.
 4. **Die Tram schiebt den Spieler aus dem Gleis,** statt zu bremsen?
 5. **Viadukt an beiden Straßenenden?** Ohne erscheint die Tram auf der Wiese.
