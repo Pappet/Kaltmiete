@@ -1,6 +1,7 @@
 // Rechnet Bauflächen in den Atlas (Notiz 0069, Punkt 11): ein Rechteck je Fläche und Stufe,
 // ein Byte je Texel. Gelesen wird es in `layered.wesl`.
-import super::layers::{Plane, look_at, step_of, pack};
+import super::grid::{Plane, step_of};
+import super::layers::{look_at, pack};
 
 struct Job {
     // Ecke und Größe auf der Seite, in Texeln der Stufe
