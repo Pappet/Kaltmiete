@@ -285,6 +285,8 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
                 defect.get_or_insert(HaltReason::Defect { id });
             }
             MessageKind::SocialBenefit { .. }
+            | MessageKind::BenefitCut { .. }
+            | MessageKind::HouseTaxOpen { .. }
             | MessageKind::Rent { .. }
             | MessageKind::Repair { .. }
             | MessageKind::Hired { .. }

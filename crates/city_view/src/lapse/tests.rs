@@ -186,7 +186,7 @@ fn e_am_bett_stellt_den_wecker() {
         (tick, goal(Some(at))),
     ];
     assert_eq!(begun, want);
-    assert_eq!(line(&app), Some("Du schläfst bis 07:00\n1 beendet"));
+    assert_eq!(line(&app), Some("Du schläfst bis 07:00\nF steht auf"));
     assert_eq!(wait_for_end(&mut app), HaltReason::Time);
     assert_eq!((now(&app), scale(&app)), (at, TimeScale::X1));
     assert_eq!(line(&app), Some("07:00 – dein Wecker"));
@@ -509,7 +509,7 @@ fn ziffern_zu_fuss() {
         (scale(&app), sim(&app).lapse().unwrap().until),
         (TimeScale::X120, None)
     );
-    assert_eq!(line(&app), Some("Du schläfst\n1 beendet"));
+    assert_eq!(line(&app), Some("Du schläfst\nF steht auf"));
     // Aufgestanden gilt wieder 1×.
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 3);
