@@ -45,6 +45,12 @@ impl ForageMetrics {
         self.new_empties += day.new_empties;
     }
 
+    /// Rechnet die in Ticks gesammelte Zeit um.
+    fn in_minutes(mut self) -> Self {
+        self.minutes /= SimTime::TICKS_PER_MINUTE;
+        self
+    }
+
     /// Pfand je Sammelstunde, abgerundet; `None` ohne Sammelzeit.
     pub fn per_hour(&self) -> Option<Money> {
         let cents = (self.paid_out.cents() * 60).checked_div(self.minutes as i64);
@@ -80,7 +86,10 @@ impl ForageMetrics {
 /// Zählt im Lauf mit.
 #[derive(Default)]
 pub(crate) struct ForageLog {
+    /// Noch nicht abgeschlossene Spieltage, die Zeit in Ticks statt Minuten.
     days: BTreeMap<u64, ForageMetrics>,
+    /// Summe der abgeschlossenen, ebenso.
+    total: ForageMetrics,
     /// Beginn des laufenden Tasks.
     open: Option<SimTime>,
 }
@@ -98,7 +107,7 @@ impl ForageLog {
         while from < at {
             let midnight = SimTime::at(from.day() + 1, 0, 0);
             let to = at.min(midnight);
-            // In Ticks gesammelt; `finish_day` rechnet in Minuten um.
+            // In Ticks gesammelt; `in_minutes` rechnet um.
             self.day(from).minutes += to.ticks() - from.ticks();
             from = to;
         }
@@ -151,17 +160,25 @@ impl ForageLog {
         }
     }
 
-    /// Kennzahlen je Spieltag und für den ganzen Lauf bis `end`.
-    pub(crate) fn finish(mut self, end: SimTime) -> (BTreeMap<u64, ForageMetrics>, ForageMetrics) {
-        self.close(end);
-        let mut total = ForageMetrics::default();
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet. Ein laufender Task
+    /// zählt bis Mitternacht.
+    pub(crate) fn day_end(&mut self, day: u64) -> ForageMetrics {
+        let midnight = SimTime::at(day + 1, 0, 0);
+        if self.open.is_some_and(|from| from < midnight) {
+            self.close(midnight);
+            self.open = Some(midnight);
+        }
+        let metrics = self.days.remove(&day).unwrap_or_default();
+        self.total.add(&metrics);
+        metrics.in_minutes()
+    }
+
+    /// Kennzahlen des ganzen Laufs, nach dem letzten Tagesende.
+    pub(crate) fn finish(mut self) -> ForageMetrics {
         for day in self.days.values() {
-            total.add(day);
+            self.total.add(day);
         }
-        for m in self.days.values_mut().chain([&mut total]) {
-            m.minutes /= SimTime::TICKS_PER_MINUTE;
-        }
-        (self.days, total)
+        self.total.in_minutes()
     }
 }
 
@@ -227,8 +244,10 @@ mod tests {
     fn time_is_split_by_day() {
         let started = || TaskEventKind::Started { route_ticks: 0 };
         let mut log = ForageLog::default();
-        let mut see = |event: TaskEvent| log.observe_task(Some(ME), &event);
-        see(task(SimTime::at(0, 23, 50), FORAGE, started()));
+        let see = |log: &mut ForageLog, event: TaskEvent| log.observe_task(Some(ME), &event);
+        see(&mut log, task(SimTime::at(0, 23, 50), FORAGE, started()));
+        let first = log.day_end(0);
+        let mut see = |event: TaskEvent| see(&mut log, event);
         see(task(SimTime::at(1, 0, 20), STORE, started()));
         see(task(SimTime::at(1, 0, 25), STORE, TaskEventKind::Finished));
         see(task(SimTime::at(1, 1, 0), "bed.sleep", started()));
@@ -243,8 +262,9 @@ mod tests {
         };
         see(other);
         see(task(SimTime::at(1, 23, 0), RETURN, started()));
-        let (days, total) = log.finish(SimTime::at(2, 0, 0));
-        assert_eq!((days[&0].minutes, days[&1].minutes), (10, 85));
+        let second = log.day_end(1);
+        let total = log.finish();
+        assert_eq!((first.minutes, second.minutes), (10, 85));
         assert_eq!((total.minutes, total.stored), (95, 1));
     }
 
@@ -308,7 +328,8 @@ mod tests {
         };
         let mut log = ForageLog::default();
         log.observe_empties(&sim, &[paid(me, 2, 50), paid(AgentId(1), 3, 75)]);
-        let (_, total) = log.finish(SimTime::at(1, 0, 0));
+        log.day_end(0);
+        let total = log.finish();
         assert_eq!((total.returned, total.returned_by_all), (2, 5));
         assert_eq!(
             (total.paid_out, total.share_percent()),
