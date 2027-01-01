@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 223 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 230 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -92,7 +92,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Wäschehaufen](props/clutter/laundry_pile.sculta)<br>`props/clutter/laundry_pile.glb` | ![Wäschehaufen](previews/laundry_pile.png) | [Kaffeetasse auf Untertasse](props/clutter/coffee_cup_saucer.sculta)<br>`props/clutter/coffee_cup_saucer.glb` | ![Kaffeetasse auf Untertasse](previews/coffee_cup_saucer.png) |
 | [Kuchenstück auf Teller](props/clutter/cake_slice_plate.sculta)<br>`props/clutter/cake_slice_plate.glb` | ![Kuchenstück auf Teller](previews/cake_slice_plate.png) | [Wäscheständer (drinnen)](props/clutter/drying_rack.sculta)<br>`props/clutter/drying_rack.glb` | ![Wäscheständer](previews/drying_rack.png) |
 
-## Gewerbe, Straße & Hof (83)
+## Gewerbe, Straße & Hof (87)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -138,16 +138,18 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Schmiedeeisenzaun, Endfeld](props/street/courtyard_fence_short.sculta)<br>`props/street/courtyard_fence_short.glb` | ![Schmiedeeisenzaun, Endfeld](previews/courtyard_fence_short.png) | [Maschendrahtzaun, Endfeld](props/street/chainlink_fence_short.sculta)<br>`props/street/chainlink_fence_short.glb` | ![Maschendrahtzaun, Endfeld](previews/chainlink_fence_short.png) |
 | [Straßenbahn (Tram)](props/street/tram_car.sculta)<br>`props/street/tram_car.glb` | ![Straßenbahn](previews/tram_car.png) | [Stadtbus](props/street/city_bus.sculta)<br>`props/street/city_bus.glb` | ![Stadtbus](previews/city_bus.png) |
 | [Taxi (Stufenheck)](props/street/taxi_sedan.sculta)<br>`props/street/taxi_sedan.glb` | ![Taxi](previews/taxi_sedan.png) | [Trittschutz im Gleis](props/street/track_guard.sculta)<br>`props/street/track_guard.glb` | ![Trittschutz im Gleis](previews/track_guard.png) |
-| [Stadtbahn-Viadukt mit Durchfahrt](props/street/viaduct_portal.sculta)<br>`props/street/viaduct_portal.glb` | ![Stadtbahn-Viadukt](previews/viaduct_portal.png) | | |
+| [Stadtbahn-Viadukt mit Durchfahrt](props/street/viaduct_portal.sculta)<br>`props/street/viaduct_portal.glb` | ![Stadtbahn-Viadukt](previews/viaduct_portal.png) | [Laden-Ausleger Bäckerei](props/street/shop_sign_bakery.sculta)<br>`props/street/shop_sign_bakery.glb` | ![Laden-Ausleger Bäckerei](previews/shop_sign_bakery.png) |
+| [Laden-Ausleger Kiosk](props/street/shop_sign_kiosk.sculta)<br>`props/street/shop_sign_kiosk.glb` | ![Laden-Ausleger Kiosk](previews/shop_sign_kiosk.png) | | |
 
-## Gebäude & Türen (7)
+## Gebäude & Türen (10)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
 | [Altbau-Wohnungstür](props/building/door_apartment.sculta)<br>`props/building/door_apartment.glb` | ![Altbau-Wohnungstür](previews/door_apartment.png) | [Zimmertür](props/building/door_interior.sculta)<br>`props/building/door_interior.glb` | ![Zimmertür](previews/door_interior.png) |
 | [Ladentür](props/building/door_shop.sculta)<br>`props/building/door_shop.glb` | ![Ladentür](previews/door_shop.png) | [Fallrohr (3 m)](props/building/downpipe.sculta)<br>`props/building/downpipe.glb` | ![Fallrohr](previews/downpipe.png) |
 | [Laden-Markise](props/building/awning.sculta)<br>`props/building/awning.glb` | ![Laden-Markise](previews/awning.png) | [Satellitenschüssel](props/building/satellite_dish.sculta)<br>`props/building/satellite_dish.glb` | ![Satellitenschüssel](previews/satellite_dish.png) |
-| [Hausnummernschild](props/building/house_number.sculta)<br>`props/building/house_number.glb` | ![Hausnummernschild](previews/house_number.png) | | |
+| [Hausnummernschild](props/building/house_number.sculta)<br>`props/building/house_number.glb` | ![Hausnummernschild](previews/house_number.png) | [Hausnummer 3](props/building/house_number_3.sculta)<br>`props/building/house_number_3.glb` | ![Hausnummer 3](previews/house_number_3.png) |
+| [Hausnummer 5](props/building/house_number_5.sculta)<br>`props/building/house_number_5.glb` | ![Hausnummer 5](previews/house_number_5.png) | [Hausnummer 7](props/building/house_number_7.sculta)<br>`props/building/house_number_7.glb` | ![Hausnummer 7](previews/house_number_7.png) |
 
 ## Kleidung & Kopfbedeckungen (3)
 
