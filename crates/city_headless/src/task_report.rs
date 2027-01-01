@@ -291,11 +291,23 @@ const fn weekday_name(day: Weekday) -> &'static str {
     }
 }
 
-/// Wann ein Haushalt das Viertel verlassen hat: das Ende seines Mietvertrags,
-/// gleich aus welchem Grund.
+/// Ab wann ein Haushalt keine Schicht mehr hat: ab dem Ende seines Mietvertrags, gleich aus
+/// welchem Grund. Stand der Auszug vorher fest, schon ab Mitternacht, denn an dem Morgen
+/// bleibt er zu Hause (Notiz 0080).
 pub(crate) fn departures(contracts: &Contracts) -> BTreeMap<HouseholdId, SimTime> {
     let ended = contracts.ended.values();
-    ended.filter_map(|c| Some((c.tenant, c.ended?.0))).collect()
+    ended
+        .filter_map(|c| {
+            let left = c.ended?.0;
+            let moving_day = c.status.moving_day() == Some(left.day());
+            let from = if moving_day {
+                SimTime::at(left.day(), 0, 0)
+            } else {
+                left
+            };
+            Some((c.tenant, from))
+        })
+        .collect()
 }
 
 /// Task-Dauer: Ohne den Weg dauert kein Task länger als `max_minutes`, außer er trägt

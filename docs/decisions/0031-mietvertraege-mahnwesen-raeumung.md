@@ -85,7 +85,8 @@ nie eine Kündigung. Peter hat das so angenommen.
 4. Mitglieder entfernen; mit dem letzten schließt die Kasse.
 
 Alle verschwinden sofort, wo immer sie sind. *Nachtrag:* Zu sehen sind sie danach noch auf dem Weg
-zur Tram (Notiz 0080). `end_contract` ist die einzige Stelle, an der ein
+zur Tram (Notiz 0080). Seit 2027-01-01 bleiben sie an dem Morgen zu Hause und gehen von dort los
+(Nachtrag dort). `end_contract` ist die einzige Stelle, an der ein
 Vertrag endet. Wird das letzte Mitglied auf anderem Weg entfernt, endet er dort
 mit dem Grund „aufgelöst“.
 
