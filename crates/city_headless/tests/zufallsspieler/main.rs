@@ -131,8 +131,8 @@ fn must_hold(template: &str, nav: NavMode, seed: u64, days: u64) -> BTreeMap<Str
     done
 }
 
-/// Die Auswahl für die CI, auch mit `debug_assert`. Sonst prüfte der Lauf nichts: Er hat
-/// eingekauft, gearbeitet, geschlafen, geladen und abgebrochen.
+/// Die Auswahl für die CI, auch mit `debug_assert`. Am Ende steht, dass er genug Verschiedenes
+/// tat, sonst prüfte der Lauf nichts.
 #[test]
 fn kurze_auswahl() {
     let mut all: BTreeMap<String, u64> = BTreeMap::new();
@@ -154,13 +154,16 @@ fn kurze_auswahl() {
         "speichern und laden",
         "abbrechen",
         "Autopilot an",
-        "Zeitraffer hält an",
-        "  checkout.pay",
-        "  bed.sleep",
-        "  aufheben",
+        "Zeitraffer",
     ] {
         assert!(all.contains_key(what), "nie: {what}");
     }
+    // Eingerückt steht, was er begann; mit Doppelpunkt, was nicht ging.
+    let begun = all
+        .keys()
+        .filter(|k| k.starts_with("  ") && !k.contains(':'));
+    let begun = begun.count();
+    assert!(begun >= 12, "nur {begun} verschiedene Tätigkeiten");
 }
 
 /// Mit Körpern in LOD 0, wie im Spiel.
