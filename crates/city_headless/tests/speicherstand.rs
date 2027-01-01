@@ -220,6 +220,7 @@ scenarios! {
     aushilfe_8_tage: "aushilfe_8_tage.ron", 97, true;
     autopilot_8_tage: "autopilot_8_tage.ron", 97, true;
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
+    balance_mvp_29_tage: "balance_mvp_29_tage.ron", 97, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
     figuren_taetigkeiten: "figuren_taetigkeiten.ron", 47, true;
     gelegenheitsjobs_8_tage: "gelegenheitsjobs_8_tage.ron", 97, true;

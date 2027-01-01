@@ -1,4 +1,4 @@
-use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
+use crate::balance::{BalanceDef, BalanceProfile, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
 use crate::decor::{DecorSet, check_decor};
 use crate::defs::{NeedDef, NeedsFile};
@@ -63,6 +63,9 @@ pub struct Registry {
     /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
     /// Standardwerte von [`BalanceDef`].
     pub balance: BalanceDef,
+    /// Abweichungen davon nach Namen (`balance_<name>.ron`, Notiz 0099). Sie gelten erst, wenn
+    /// ein Szenario eine wählt.
+    pub balance_profiles: BTreeMap<String, BalanceProfile>,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
     /// Kulisse (`decor/`, optional; Notiz 0075): nur Ansicht, Kollider und Navigation.
@@ -149,6 +152,24 @@ impl Registry {
         registry.validation = read_collecting(root, "validation.ron", false, issues);
         if let Some(balance) = read_collecting(root, "balance.ron", false, issues) {
             registry.balance = balance;
+        }
+        match sorted_ron_files(root) {
+            Ok(paths) => {
+                for path in paths {
+                    let Some(name) = (path.file_stem().and_then(|s| s.to_str()))
+                        .and_then(|stem| stem.strip_prefix("balance_"))
+                    else {
+                        continue;
+                    };
+                    match read_ron(&path) {
+                        Ok(profile) => {
+                            registry.balance_profiles.insert(name.to_owned(), profile);
+                        }
+                        Err(error) => issues.push(Rule::Load, &display_path(root, &path), error),
+                    }
+                }
+            }
+            Err(error) => issues.push(Rule::Load, "balance_*.ron", error),
         }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
@@ -567,7 +588,17 @@ impl Registry {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
         // Alle Befunde von `balance.ron` (Notiz 0020).
-        for error in self.balance.findings() {
+        let found = self.balance.findings();
+        // Ein Profil prüft auch, wer es nicht nutzt. Was schon `balance.ron` falsch hat, steht
+        // dort.
+        for (name, profile) in self.balance_profiles.iter().filter(|_| found.is_empty()) {
+            let mut balance = self.balance.clone();
+            profile.apply(&mut balance);
+            for error in balance.findings() {
+                issues.push(Rule::Schema, &format!("balance_{name}.ron"), error);
+            }
+        }
+        for error in found {
             issues.push(Rule::Schema, "balance.ron", error);
         }
 
