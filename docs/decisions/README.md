@@ -74,7 +74,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
 | 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig |
-| 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, neun Punkte vorläufig |
+| 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, drei Punkte festgelegt, fünf vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
 | 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
@@ -91,7 +91,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |
-| 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte vorläufig |
+| 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte festgelegt |
 | 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, neun Punkte vorläufig |
 | 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, zwölf Punkte vorläufig |
 | 0098 | Neuvermietung: Inserat, Bewerber, Einzug | vorgeschlagen, neun Punkte vorläufig |
