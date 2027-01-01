@@ -1,0 +1,22 @@
+// Kulisse des Kiosks (Issue #277, Notiz 0075): Theken und Lager. Volle Kästen und Kisten
+// stehen nur im Lager, damit der Laden keinen Bestand vortäuscht.
+DecorFile(
+    decor: [
+        // Scanner zwischen Zahlteller und Kasse auf der Seite des Personals: flacher als die
+        // Kasse und unter dem Blick auf die Kundschaft (Notiz 0066).
+        OnObject(prop: "barcode_scanner", object: "kiosk_counter_1", x: 0.2, y: 0.98, z: -0.2, rot: 200),
+        OnObject(prop: "barcode_scanner", object: "kiosk_counter_2", x: 0.2, y: 0.98, z: -0.2, rot: 200),
+
+        // Lager: Bierkästen an der Westwand, zwei übereinander.
+        Standing(prop: "beer_crate", room: "kiosk_storage", x: 15.25, y: 20.75, rot: 90),
+        OnWall(prop: "beer_crate", room: "kiosk_storage", wall: West, along: 20.75, height: 0.282),
+        Standing(prop: "beer_crate", room: "kiosk_storage", x: 15.25, y: 21.2, rot: 90),
+        // Gemüse an der Ostwand zwischen den Tischen.
+        Standing(prop: "produce_crate", room: "kiosk_storage", x: 21.74, y: 20.3, rot: 270),
+        Standing(prop: "produce_crate", room: "kiosk_storage", x: 21.74, y: 20.75, rot: 270),
+        // Spinde des Personals neben dem Lichtschalter.
+        Standing(prop: "locker", room: "kiosk_storage", x: 19.75, y: 19.36),
+        Standing(prop: "locker", room: "kiosk_storage", x: 20.16, y: 19.36),
+        OnWall(prop: "wall_calendar", room: "kiosk_storage", wall: East, along: 20.5, height: 1.4),
+    ],
+)

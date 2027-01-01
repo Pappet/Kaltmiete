@@ -7,7 +7,7 @@ h = 0.26
 
 # Kunststoff-Kasten (klassisch Flaschengrün) mit offenem Innenraum und seitlichen Tragegriffen
 _outer = box(w, d, h, z0=0)
-  | bevel(vertical, 0.016, segs=2)
+  | bevel(vertical, 0.016, segs=1)
   | bevel(top_rim, 0.006, segs=1)
 _inner = box(w - 0.036, d - 0.036, h, z0=0.018)
 _handle_l = box(0.08, 0.11, 0.034, at=(-w/2, 0, h - 0.055))
@@ -26,14 +26,14 @@ _bottle = revolve([
     (0.013, 0.235),
     (0.014, 0.278),
     (0.000, 0.278),
-], segs=14)
+], segs=8)
 
-_cap = cyl(0.0145, 0.007, segs=12, z0=0.275)
+_cap = cyl(0.0145, 0.007, segs=8, z0=0.275)
 
 bottles = [
     _bottle | move(-0.140 + (i % 5) * 0.070, -0.098 + floor(i / 5) * 0.065, 0)
     for i in range(18)
-] | smooth(40) | mat("amber_glass", color=(0.34, 0.16, 0.05), alpha=0.84, roughness=0.12)
+] | smooth(50) | mat("amber_glass", color=(0.34, 0.16, 0.05), alpha=0.84, roughness=0.12)
 
 caps = [
     _cap | move(-0.140 + (i % 5) * 0.070, -0.098 + floor(i / 5) * 0.065, 0)

@@ -1,0 +1,37 @@
+// Kulisse der Bäckerei (Issue #277, Notiz 0075): Laden, Backstube und Pausenraum.
+DecorFile(
+    decor: [
+        // Laden: je Stehtisch ein Hocker auf der Seite, an der niemand steht.
+        Standing(prop: "bar_stool", room: "bakery_shop", x: 7.54, y: 14.12, rot: 180),
+        Standing(prop: "bar_stool", room: "bakery_shop", x: 6.88, y: 19.54, rot: 90),
+        // Auf den Theken: Brot hinter der Vitrine, Tüten vorn neben der Kasse. Der Blick auf
+        // Kasse und Kundschaft bleibt frei.
+        OnObject(prop: "bread_loaf", object: "bakery_counter_1", x: -0.45, y: 0.92, z: -0.33, rot: 12),
+        OnObject(prop: "bread_roll_bag", object: "bakery_counter_1", x: 0.9, y: 0.92, z: 0.3, rot: 10),
+        OnObject(prop: "bread_loaf", object: "bakery_counter_2", x: -0.1, y: 0.92, z: -0.33, rot: 350),
+        OnObject(prop: "bread_roll_bag", object: "bakery_counter_2", x: 0.9, y: 0.92, z: 0.3, rot: 345),
+        // Preistafel hinter den Theken.
+        OnWall(prop: "menu_board_wall", room: "bakery_shop", wall: South, along: 2.6, height: 1.5),
+
+        // Backstube: Kneter und Mehl an der Westwand.
+        Standing(prop: "dough_mixer", room: "bakehouse", x: 8.55, y: 17.75, rot: 90),
+        Standing(prop: "flour_sack", room: "bakehouse", x: 8.27, y: 18.55, rot: 90),
+        Standing(prop: "flour_sack", room: "bakehouse", x: 8.27, y: 19.05, rot: 90),
+        Standing(prop: "flour_sack", room: "bakehouse", x: 8.27, y: 19.55, rot: 90),
+        // Arbeitstisch an der Ostwand. Was darauf liegt, hängt an der Wand in Tischhöhe.
+        Standing(prop: "dining_table", room: "bakehouse", x: 13.5, y: 17.3, rot: 270),
+        OnWall(prop: "baking_tray", room: "bakehouse", wall: East, along: 17.0, height: 0.75),
+        OnWall(prop: "radio", room: "bakehouse", wall: East, along: 17.7, height: 0.75),
+        // Bleche und Brotschieber auf den Böden unter den Öfen.
+        OnObject(prop: "baking_tray", object: "bakery_oven_1", x: -0.33, y: 0.405, z: 0.0),
+        OnObject(prop: "baking_tray", object: "bakery_oven_1", x: 0.33, y: 0.405, z: 0.0),
+        OnObject(prop: "baking_tray", object: "bakery_oven_2", x: 0.3, y: 0.185, z: 0.0),
+        OnObject(prop: "bread_peel", object: "bakery_oven_2", x: 0.0, y: 0.405, z: 0.1, rot: 90),
+
+        // Pausenraum: Spinde an der Westwand.
+        Standing(prop: "locker", room: "bakery_staff_room", x: 8.36, y: 21.9, rot: 90),
+        Standing(prop: "locker", room: "bakery_staff_room", x: 8.36, y: 22.31, rot: 90),
+        Standing(prop: "locker", room: "bakery_staff_room", x: 8.36, y: 22.72, rot: 90),
+        OnWall(prop: "wall_calendar", room: "bakery_staff_room", wall: South, along: 12.3, height: 1.4),
+    ],
+)
