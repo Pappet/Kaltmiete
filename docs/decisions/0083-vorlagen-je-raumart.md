@@ -38,8 +38,12 @@ Ein Stuhl darf unter seinen Tisch ragen.
 **3. Platz zählt, wenn der Validator dort nichts fände.** Die Suche
 (`city_graybox::placement::decor::fill`) benutzt dieselben Prüfungen wie die Befunde: Möbel,
 Türvorzonen, Freiquadrate, Lichtschalter, Wege zu jedem Slot und Portal. Findet ein Stück keinen
-Platz, entfällt es ohne Befund. Dazu gilt nur für Vorlagen: Nichts, was über die Fensterbank
-ragt, steht näher als 0,6 m vor einem Fenster.
+Platz, entfällt es ohne Befund. Zwei Regeln gelten nur für Vorlagen:
+
+- Nichts, was über die Fensterbank ragt, steht näher als 0,6 m vor einem Fenster.
+- Es entsteht keine Nische, in der der Spieler stehen kann (Radius 0,28 m), die nächste
+  erreichbare Stelle der Navigation aber weiter als 0,4 m weg ist. Sonst spränge sein Körper beim
+  Wechsel in den Autopilot. Einzelne Einträge prüft darauf nur `autopilot_lod0`.
 
 **4. Reihenfolge:** Möbel, alle einzelnen Einträge, dann die Vorlagen nach Dateiname, darin die
 Gruppen der Reihe nach. Was früher kommt, hat die freie Wahl.
@@ -53,7 +57,11 @@ ihre Plätze. Uhr und Zufall der Simulation kommen nicht vor.
 auch mitten im Raum. `curtain: true` an `OnWall` erlaubt den Platz vor einem Fenster; ein Vorhang
 ist nie im Weg.
 
-**7. Bruchbude von Hand,** karg: Stuhl als Nachttisch mit Tasse, Koffer, offener Karton. Mitte und
+**7. Vor Bett, Sofa und Toilette bleibt Platz** (Regel 5, für alle Kulisse). Den Möbeln genügt
+einer von drei Zugängen (Notiz 0035). Am ersten setzen sich die Figuren aber hin, und dort kniet,
+wer das Bett repariert. Kulisse darf ihn deshalb nicht versperren.
+
+**8. Bruchbude von Hand,** karg: Stuhl als Nachttisch mit Tasse, Koffer, offener Karton. Mitte und
 Ostwand bleiben frei für Leergut (#177).
 
 ## Für die Küchen und Bäder (#274)

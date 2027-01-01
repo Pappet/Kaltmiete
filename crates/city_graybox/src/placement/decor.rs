@@ -122,6 +122,11 @@ pub enum DecorProblem {
         object: String,
         slot: String,
     },
+    /// Vor einem Möbel, auf dem man sitzt oder liegt, kann niemand mehr stehen.
+    InFrontOf {
+        object: String,
+        slot: String,
+    },
     /// Der Zugang eines Portals ist nicht mehr begehbar oder abgeschnitten.
     CutsOffPortal {
         a: String,
@@ -134,7 +139,9 @@ impl DecorProblem {
     pub const fn is_reachability(&self) -> bool {
         matches!(
             self,
-            DecorProblem::CutsOffSlot { .. } | DecorProblem::CutsOffPortal { .. }
+            DecorProblem::CutsOffSlot { .. }
+                | DecorProblem::InFrontOf { .. }
+                | DecorProblem::CutsOffPortal { .. }
         )
     }
 }
@@ -174,6 +181,9 @@ impl fmt::Display for DecorProblem {
             }
             DecorProblem::CutsOffSlot { object, slot } => {
                 write!(f, "versperrt den Weg zum Slot `{object}.{slot}`")
+            }
+            DecorProblem::InFrontOf { object, slot } => {
+                write!(f, "steht dort, wo man an `{object}.{slot}` herantritt")
             }
             DecorProblem::CutsOffPortal { a, b } => {
                 write!(f, "versperrt den Weg zum Portal `{a} ↔ {b}`")
@@ -726,9 +736,14 @@ impl Check<'_> {
     }
 }
 
-/// Probleme mit Wegen in einem Ort: die der Slots und Portale, die nicht von einander aus
-/// erreichbar sind.
-type Ways = (BTreeSet<ReachFact>, BTreeSet<(usize, usize)>);
+/// Probleme mit Wegen in einem Ort: die der Slots, Portale, die nicht von einander aus
+/// erreichbar sind, und Slots (Möbel, Slot), deren erster Zugangspunkt nicht begehbar ist.
+/// Regel 5 genügt einer von dreien, aber am ersten setzt man sich aufs Sofa und kniet am Bett.
+type Ways = (
+    BTreeSet<ReachFact>,
+    BTreeSet<(usize, usize)>,
+    BTreeSet<(usize, usize)>,
+);
 
 fn ways(room: &Room, items: &[&Item], blocking: &[Item]) -> Ways {
     let all: Vec<&Item> = items.iter().copied().chain(blocking).collect();
@@ -745,7 +760,16 @@ fn ways(room: &Room, items: &[&Item], blocking: &[Item]) -> Ways {
             }
         }
     }
-    (reach_facts(room, &grid, items), apart)
+    let slots = items.iter().enumerate();
+    let slots = slots.flat_map(|(i, item)| item.slots.iter().enumerate().map(move |s| (i, s)));
+    let behind = slots
+        .filter(|(_, (_, slot))| {
+            let first = slot.access_mm.first();
+            first.is_some_and(|&p| grid.walkable(p).is_none())
+        })
+        .map(|(i, (s, _))| (i, s))
+        .collect();
+    (reach_facts(room, &grid, items), apart, behind)
 }
 
 /// Wege in einem Ort, wie sie ohne die geprüften Stücke sind.
@@ -807,12 +831,65 @@ impl<'a> Paths<'a> {
                 slot: items[i].slots[s].slot.clone(),
             });
         }
-        after
-            .1
-            .difference(&before.1)
-            .next()
-            .map(|&(_, l)| portal(l))
+        if let Some(&(_, l)) = after.1.difference(&before.1).next() {
+            return Some(portal(l));
+        }
+        let &(i, s) = after.2.difference(&before.2).next()?;
+        Some(DecorProblem::InFrontOf {
+            object: items[i].key.clone(),
+            slot: items[i].slots[s].slot.clone(),
+        })
     }
+}
+
+/// Radius des Spielers in der Ansicht, wie in `city_headless/tests/autopilot_lod0.rs`.
+const PLAYER_MM: i32 = 280;
+/// So weit ist es von jedem Platz, an dem der Spieler stehen kann, höchstens zur nächsten
+/// erreichbaren Zelle. Darunter bleibt der Versatz seines Körpers sicher unter 0,5 m.
+const NICHE_MM: i32 = 400;
+
+/// Zellen, auf denen der Spieler stehen kann, aber niemand in der Nähe gehen: Nischen hinter
+/// Tischen und neben Schränken.
+fn niches(room: &Room, items: &[Item], blocking: &[Item]) -> BTreeSet<[i32; 2]> {
+    let all: Vec<&Item> = items.iter().chain(blocking).collect();
+    let grid = walk_grid(room, &all);
+    let floods = floods(room, &grid);
+    let reached = |[x, y]: [i32; 2]| {
+        let cell = room
+            .inner
+            .contains_point(x, y)
+            .then(|| grid.walkable([x, y]));
+        let cell = cell.flatten();
+        cell.is_some_and(|c| floods.iter().flatten().any(|f| f[c]))
+    };
+    let solid = all.iter().filter_map(|i| i.footprint);
+    let solid: Vec<PlanRect> = solid.chain(room.stair_blocks.iter().copied()).collect();
+    let space = room.inner.grow(-PLAYER_MM);
+    let stands = |x: i32, y: i32| {
+        space.contains_point(x, y)
+            && solid.iter().all(|r| {
+                let dx = (r.x0 - x).max(x - r.x1).max(0);
+                let dy = (r.y0 - y).max(y - r.y1).max(0);
+                dx * dx + dy * dy >= PLAYER_MM * PLAYER_MM
+            })
+    };
+    let (step, cells) = (grid.cell, NICHE_MM / grid.cell);
+    let near = |x: i32, y: i32| {
+        (-cells..=cells).any(|j| {
+            (-cells..=cells)
+                .any(|i| i * i + j * j <= cells * cells && reached([x + i * step, y + j * step]))
+        })
+    };
+    let mut out = BTreeSet::new();
+    for j in 0..grid.ny {
+        for i in 0..grid.nx {
+            let (x, y) = grid.center(i, j);
+            if stands(x, y) && !near(x, y) {
+                out.insert([x, y]);
+            }
+        }
+    }
+    out
 }
 
 /// Ein Stück als Hindernis.

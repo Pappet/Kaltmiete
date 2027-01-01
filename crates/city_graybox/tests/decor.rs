@@ -431,6 +431,15 @@ fn versperrter_slot() {
     assert!(f.message.contains("zum Slot `stove."), "{}", f.message);
 }
 
+/// Vor dem Sofa bleibt Platz zum Hinsetzen, auch wenn man von der Seite noch herankäme.
+#[test]
+fn vor_dem_sofa() {
+    let sofa = || living_with(vec![object("sofa", "sofa", Some((3.0, -5.4, 0)))]);
+    let table = |y: f32| format!(r#"Standing(prop: "coffee_table", room: "living", x: 3, y: {y})"#);
+    assert_eq!(findings(sofa(), &table(-4.0)), []);
+    one(sofa(), &table(-4.3), Rule::Slots, "herantritt");
+}
+
 #[test]
 fn an_der_treppe() {
     let def = || {

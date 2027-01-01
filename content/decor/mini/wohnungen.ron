@@ -9,12 +9,12 @@ DecorFile(
             groups: [
                 // Zuerst, damit die Fenster frei bleiben.
                 DecorGroup(id: "vorhang", props: ["curtains"], percent: 75, place: Window()),
-                // Vor dem Sofa, wo nötig zur Seite gerückt: In den rechten Wohnungen liegt dort die Badtür.
+                // Vor dem Sofa mit Platz zum Hinsetzen, wo nötig zur Seite gerückt: In den rechten Wohnungen liegt dort die Badtür.
                 DecorGroup(
                     id: "couchtisch",
                     props: ["coffee_table"],
                     percent: 85,
-                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.1), (x: 0.25, z: 1.1), (x: 0.45, z: 1.1), (x: -0.45, z: 1.1)]),
+                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.4), (x: 0.25, z: 1.4), (x: 0.45, z: 1.4), (x: -0.45, z: 1.4)]),
                     parts: [
                         On(props: ["newspaper", "mail_stack"], percent: 60, x: -0.3, z: 0.05, turn: 40),
                         On(props: ["coffee_mug", "soda_can", "water_bottle", "beer_bottle"], percent: 75, x: 0.15, z: 0.1, turn: 300),
@@ -26,7 +26,7 @@ DecorFile(
                     id: "teppich",
                     props: ["rug"],
                     percent: 65,
-                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.15), (x: 0.1, z: 1.15), (x: 0.3, z: 1.2)]),
+                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.35), (x: 0.1, z: 1.35), (x: 0.3, z: 1.4)]),
                 ),
                 DecorGroup(
                     id: "esstisch",

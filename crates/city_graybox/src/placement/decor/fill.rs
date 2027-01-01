@@ -85,12 +85,14 @@ pub(super) fn fill<'a>(
             let here = pieces.iter().filter(|p| p.placed.place == space.place);
             let blocking: Vec<Item> = here.filter(|p| p.placed.blocks).map(obstacle).collect();
             let furn = (town.furn, town.faulty);
+            let paths = Paths::new(town.def, room, furn, space.place, &blocking);
             let mut work = Work {
                 town,
                 file,
                 space,
                 room,
-                paths: Paths::new(town.def, room, furn, space.place, &blocking),
+                niches: niches(room, &paths.items, &blocking),
+                paths,
                 blocking,
                 fronts: fronts.entry(space.place).or_default(),
                 pieces,
@@ -112,6 +114,8 @@ struct Work<'w, 'a> {
     space: &'w Space,
     room: &'w Room,
     paths: Paths<'w>,
+    /// Nischen, die es schon vor den Vorlagen gab.
+    niches: BTreeSet<[i32; 2]>,
     /// Kulisse im Weg.
     blocking: Vec<Item>,
     /// Was vor Schränken frei bleibt.
@@ -542,6 +546,7 @@ impl<'a> Work<'_, 'a> {
         let mut blocking = self.blocking.clone();
         blocking.extend(also.map(obstacle));
         self.paths.worse(&blocking).is_none()
+            && niches(self.room, &self.paths.items, &blocking).is_subset(&self.niches)
     }
 }
 
