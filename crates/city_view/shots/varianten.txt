@@ -8,9 +8,9 @@
 licht fest
 
 2 12:00 fp:14.6,0,-8.6,40,-30    alle varianten_01_bett_a2.png         # Bruchbude
-2 12:00 fp:17.6,0,-10.6,-115,-25 alle varianten_02_spuele_a2.png       # Becken links
-2 12:00 fp:29.0,0,23.0,0,-25     alle varianten_03_notunterkunft.png   # vier Metallbetten
-2 12:00 29,9,23,0,-89            0    varianten_04_notunterkunft_oben.png
-2 12:00 4,8,-8.5,0,-89           1    varianten_05_wohnung_a3.png      # Spüle und Röhrenfernseher
+2 12:00 fp:17.9,0,-10.6,-65,-25  alle varianten_02_spuele_a2.png       # Becken links
+2 12:00 fp:31.5,0,23.0,55,-20    alle varianten_03_notunterkunft.png
+2 12:00 29,9,23,0,-89            0    varianten_04_notunterkunft_oben.png  # vier Metallbetten
+2 12:00 3.2,4.9,-8.2,25,-20      1    varianten_05_wohnung_a3.png      # Spüle und Röhrenfernseher
 2 12:00 fp:14.0,0,2.6,0,-20      alle varianten_06_papierkorb.png      # Gehweg vor Haus A
 2 12:00 fp:48.0,0,10.6,180,-20   alle varianten_07_haltestelle.png
