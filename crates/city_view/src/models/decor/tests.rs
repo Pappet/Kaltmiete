@@ -147,7 +147,8 @@ fn folgt_schnitt_und_taste() {
             assert_eq!(*visible == Visibility::Inherited, floor == 0 && furniture);
             assert!(item, "{name}");
             let coarse = name.contains("schatten");
-            assert_eq!(layers.is_some(), coarse, "{name}");
+            let shadow_only = layers == Some(&RenderLayers::layer(SHADOW_LAYER));
+            assert_eq!(shadow_only, coarse, "{name}");
             // Alles, was man sieht, hat Schichtmaterial.
             assert_eq!(ages, !coarse, "{name}");
             assert_eq!(no_shadow, name.as_str() == "kulisse house_a 0", "{name}");
