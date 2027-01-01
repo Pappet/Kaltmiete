@@ -83,7 +83,7 @@ fn table() -> Vec<Entry> {
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
             goods::BusinessStaff, goods::CarryCapacity, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
-            player::Player,
+            player::Player, goods::ground::Ground,
         }
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
@@ -108,7 +108,7 @@ fn table() -> Vec<Entry> {
             scheduler::DueAgents, player::lamp::SwitchRequests,
             player::door::DoorRequests,
             // Testhaken
-            nav::hooks::LodPins, goods::CraftedGoodsForTest,
+            nav::hooks::LodPins, goods::CraftedGoodsForTest, goods::ground::BodyDrops,
         }
     }
 }

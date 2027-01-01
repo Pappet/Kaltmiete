@@ -13,7 +13,8 @@ use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party};
 use crate::goods::carry::{container_load, container_volume, remains_change};
 use crate::goods::empties::{Buyer, EmptiesEventKind, EmptiesEvents, EmptiesFate};
 use crate::goods::{
-    DepartReason, GoodsCatalog, ItemChange, ItemLocation, ItemRules, ItemStatus, Items, loose,
+    DepartReason, GoodsCatalog, ItemChange, ItemLocation, ItemRules, ItemStatus, Items, ground,
+    loose,
 };
 use crate::objects::{ObjectCatalog, ObjectsByPlace, SmartObject};
 use crate::world::WorldSeed;
@@ -104,6 +105,7 @@ impl Litter {
         since: SimTime,
     ) -> Option<ItemLocation> {
         if self.room(world, room) {
+            let pose = ground::settled(world, room, pose);
             return Some(ItemLocation::Loose { room, pose, since });
         }
         let object = self.bin(world, room, good)?;

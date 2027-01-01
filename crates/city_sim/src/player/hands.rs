@@ -11,11 +11,11 @@
 //! - **Sofort:** Alle Griffe wirken im selben Tick, wie die Kisten aus Notiz 0066. Nur
 //!   Verzehren dauert und läuft als Task mit einem Schritt.
 
-use super::ground::{self, Ground};
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents};
-use super::{NO_OBJECT, Player, by_hand, place_of};
+use super::{NO_OBJECT, by_hand, place_of};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job};
 use crate::execution::{BeginOutcome, CurrentTask, TaskChoice, begin_task};
+use crate::goods::ground::{self, Ground};
 use crate::goods::loose::LoosePose;
 use crate::goods::{GoodsError, GoodsPlan, ItemChange, ItemLocation, Items};
 use crate::intents::{HandAction, SimInputs};
@@ -250,7 +250,7 @@ impl<'w> Reach<'w> {
                 let [x, _, z] = world_to_mm(p.position);
                 [x, z]
             }),
-            ground: &world.resource::<Player>().ground,
+            ground: world.resource::<Ground>(),
         }
     }
 
@@ -292,19 +292,6 @@ fn margin(world: &World) -> u32 {
 /// Sagt dem Spieler, was der Automat gezahlt hat. Bei Bewohnern und im Autopilot nichts.
 pub(crate) fn note_deposit(world: &mut World, agent: Entity, amount: Money) {
     super::job::answer(world, agent, PlayerEventKind::DepositPaid { amount });
-}
-
-/// Freier Punkt für etwas, das der Autopilot an `wanted` ablegen will. Für Bewohner gibt es
-/// keinen: Ihr Punkt bleibt, wie er gezogen ist.
-pub(crate) fn settled_pose(
-    world: &World,
-    agent: AgentId,
-    place: PlaceId,
-    wanted: LoosePose,
-) -> LoosePose {
-    let player = world.get_resource::<Player>().filter(|p| p.id == agent);
-    let free = player.and_then(|p| p.ground.nearest_free(place, wanted, margin(world), None));
-    free.unwrap_or(wanted)
 }
 
 #[cfg(test)]
