@@ -32,6 +32,7 @@ use crate::player::{EYE_HEIGHT, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::recap::Review;
 use crate::till::Desk;
+use crate::tram::{Aside, Leaving};
 
 /// Setzt eine Ressource, wenn es sie in diesem Lauf gibt.
 fn renew<R: Resource>(world: &mut World, new: R) {
@@ -71,6 +72,8 @@ pub fn enter(world: &mut World, content: Content, mut sim: SimWorld, at: (Vec3, 
     renew(world, Desk::default());
     renew(world, Lamps::default());
     renew(world, Lit::default());
+    renew(world, Aside::default());
+    renew(world, Leaving::default());
     if let Some(mut doors) = world.get_resource_mut::<Doors>() {
         doors.restart();
     }

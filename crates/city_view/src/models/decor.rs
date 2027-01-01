@@ -99,6 +99,10 @@ impl DecorModels {
         self.by_prop.get(&d.prop).map(Arc::as_ref)
     }
 
+    pub(super) fn lamps(&self) -> &[Surface] {
+        &self.lamps
+    }
+
     /// Nummer der Oberfläche, wenn sie an dieser Lampe leuchtet.
     fn lamp(&self, d: &DecorPlacement, surface: &Surface) -> Option<usize> {
         if !LAMPS.contains(&d.prop.as_str()) {
@@ -109,11 +113,6 @@ impl DecorModels {
 }
 
 impl ModelSet {
-    /// Materialien dessen, was an Lampen leuchtet, für [`LightMap::with_lamps`].
-    pub fn lamps(&self) -> impl Iterator<Item = StandardMaterial> {
-        self.decor.lamps.iter().map(Surface::plain)
-    }
-
     /// Kulisse mit Modell; `None` mit `--kaesten`.
     pub fn decor_count(&self, furn: &Furnishing) -> Option<DecorCount> {
         let models: Vec<&Model> = furn.decor.iter().filter_map(|d| self.decor.of(d)).collect();
