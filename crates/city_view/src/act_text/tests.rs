@@ -541,7 +541,7 @@ fn zeile_des_spielers() {
     let text = purse(Money(-1_234_567), &carried, &registry);
     assert_eq!(
         text,
-        "Kasse -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
+        "Konto -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
          Dabei: 1 × Brot"
     );
     assert!(text.lines().all(|l| len(l) <= PURSE_CHARS));
