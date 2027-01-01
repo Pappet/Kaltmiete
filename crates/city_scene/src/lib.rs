@@ -45,6 +45,7 @@
 
 pub mod light;
 
+mod beside;
 mod body;
 mod figure;
 mod layout;
@@ -59,7 +60,7 @@ pub use path::{PathAhead, path_ahead};
 use city_content::{Gender, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};
 use city_nav::EdgeKind;
-use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
+use city_nav::motion::{floor_y, leg_fraction, point_on_leg};
 use city_sim::climate::SLEEP_TAG;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -375,8 +376,8 @@ fn visual_action(
 }
 
 /// Wer steht, blickt vom Standpunkt zur Mitte des Orts.
-fn at_standpoint(agent: AgentId, here: &ScenePlace) -> (Vec3, f32) {
-    let position = standpoint(agent, here.area());
+fn at_standpoint(layout: &SceneLayout, agent: AgentId, here: &ScenePlace) -> (Vec3, f32) {
+    let position = (layout.standpoint(agent, here.place)).unwrap_or_else(|| here.rect.center());
     let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
     (position, yaw)
 }
@@ -448,7 +449,7 @@ fn departing(
     let shown = match departure.leg {
         Some(leg) => on_edge(layout, agent, (place, leg.next), leg.arrival, here, t)?,
         None => {
-            let (position, yaw) = at_standpoint(agent, here);
+            let (position, yaw) = at_standpoint(layout, agent, here);
             OnEdge {
                 position,
                 yaw,
@@ -472,7 +473,7 @@ fn departing(
     if let Some(body) = body {
         let tile = body.tile.and_then(|tile| layout.place_of_tile(tile));
         let on = tile.and_then(|place| layout.place(place)).unwrap_or(here);
-        let pose = body::pose(body, layout, at_standpoint(agent, on).1, t);
+        let pose = body::pose(body, layout, at_standpoint(layout, agent, on).1, t);
         (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
         (floor, building, walked) = (on.floor, on.building.clone(), pose.walked);
         // Einen Slot, zu dem er ginge, gibt es nicht mehr.
@@ -554,7 +555,7 @@ pub fn scene(
         let task = world.get::<CurrentTask>(entity);
         let interaction = world.get::<ActiveInteraction>(entity);
 
-        let rest = || at_standpoint(agent, here);
+        let rest = || at_standpoint(layout, agent, here);
         let at_rest = |state| {
             let (position, yaw) = rest();
             (position, yaw, here.floor, here.building.clone(), state)
