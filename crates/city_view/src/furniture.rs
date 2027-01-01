@@ -594,8 +594,7 @@ pub fn place_labels(
             placed.push(rect);
         }
         shown.insert(e);
-        node.left = px(rect.min.x);
-        node.top = px(rect.min.y);
+        hud::set_position(&mut node, rect.min);
         // Hinter den Beschriftungen der Bewohner.
         z.set_if_neq(ZIndex(-10_000 - (distance * 10.0) as i32));
         vis.set_if_neq(Visibility::Inherited);
@@ -663,6 +662,7 @@ mod tests {
             world.run_system_cached(place_labels).unwrap();
             let want = crate::aim::shown(shown);
             assert_eq!(world.get(label), Some(&want), "{rect:?}");
+            hud::tests::assert_stands_still(&mut world, label, place_labels);
         }
     }
 

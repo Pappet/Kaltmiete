@@ -3,14 +3,17 @@
 use super::*;
 use crate::act::ActPlugin;
 use crate::aim::{Aim, AimPlugin, AimedObject, Crosshair};
+use crate::args::Args;
 use crate::doors::tests::{drawn_app, player_app_with};
 use crate::furniture::Furniture;
 use crate::hud::{AgentLabel, TEXT_BACKGROUND};
+use crate::models::ModelSet;
 use crate::player::tests::{frames, key, tap};
 use crate::player::{EYE_HEIGHT, Player};
 use crate::post::{Post, Toast};
 use crate::post_hud::{PostBox, ToastBox, UnreadLine};
 use bevy::ecs::system::RunSystemOnce;
+use city_content::ScenarioDef;
 use city_graybox::Side;
 use city_physics::prelude::walk::WalkState;
 use city_sim::object_id;
@@ -280,6 +283,31 @@ fn spalte_unter_der_uhr() {
     assert_eq!(shown(&mut app), [false; 3]);
     assert_eq!(text::<PlayerLine>(&mut app), "");
     assert_eq!(text::<NoteText>(&mut app), act_text::EVICTED);
+}
+
+/// Die Anzeigen, die nur mit der Simulation gehen (`bridge::ticked`), stehen in der Pause
+/// still, folgen aber einem geladenen Spiel, auch wenn es im selben Tick steht.
+#[test]
+fn geladenes_spiel_in_der_pause() {
+    let mut app = acting();
+    app.world_mut().resource_mut::<Clockwork>().paused = true;
+    frames(&mut app, 2);
+    let (at, before) = (app.world().resource::<Sim>().0.now(), bars(&mut app));
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    let id = sim.player().unwrap();
+    // So stünde es im anderen Spiel.
+    assert!(sim.set_need_for_test(id, "hunger", 5.0));
+    assert!(sim.set_status_for_test(id, "cold", 0.4));
+    frames(&mut app, 2);
+    assert_eq!(bars(&mut app), before);
+    // Wie `reload::enter`.
+    let scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    let loaded = crate::stage(&Args::default(), &scenario, |_| ModelSet::default());
+    app.insert_resource(loaded.unwrap().0.content);
+    app.update();
+    assert_eq!(app.world().resource::<Sim>().0.now(), at);
+    assert_ne!(bars(&mut app), before);
+    assert!(text::<StatusLine>(&mut app).starts_with("Erkältung"));
 }
 
 /// Name, Breite des Balkens und die drei Farben jedes Bedürfnisses.

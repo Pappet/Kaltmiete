@@ -665,7 +665,9 @@ fn jede_ressource_ist_eingeordnet() {
         ("ViewCut", "Schalter der Ansicht"),
     ];
     // Zeiger, Kompass, Warmlauf der Schatten, Graphen der Clips: nichts davon kennt den Lauf.
-    const LOCALS: [&str; 5] = [
+    // `bridge::ticked` merkt sich den Tick und fragt dazu, ob neu geladen ist.
+    const LOCALS: [&str; 6] = [
+        "bridge.rs: Option<SimTime>",
         "compass.rs: Option<f32>",
         "daylight.rs: u32",
         "figures/motion.rs: bool",
