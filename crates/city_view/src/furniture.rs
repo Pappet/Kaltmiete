@@ -77,14 +77,14 @@ impl Kind {
     /// Art nach Objekttyp.
     pub fn of(object_type: &str) -> Kind {
         match object_type {
-            "bed" => Kind::Sleep,
+            "bed" | "bed_metal" => Kind::Sleep,
             "toilet" | "shower" | "faucet" => Kind::Sanitary,
-            "stove" | "fridge" | "bakery_oven" => Kind::Kitchen,
-            "sofa" | "tv" => Kind::Seating,
+            "stove" | "fridge" | "kitchen_sink" | "bakery_oven" => Kind::Kitchen,
+            "sofa" | "tv" | "crt_tv" => Kind::Seating,
             "bakery_counter" | "kiosk_counter" | "bakery_display" | "kiosk_display"
             | "standing_table" | "staff_table" | "food_bank_counter" => Kind::Shop,
             "radiator" => Kind::Heating,
-            "tram_stop" => Kind::Street,
+            "tram_stop" | "street_trash_can" => Kind::Street,
             _ => Kind::Other,
         }
     }
@@ -673,13 +673,16 @@ mod tests {
     fn known_types_have_a_kind() {
         let known = [
             "bed",
+            "bed_metal",
             "toilet",
             "shower",
             "stove",
             "faucet",
+            "kitchen_sink",
             "radiator",
             "sofa",
             "tv",
+            "crt_tv",
             "bakery_counter",
             "bakery_oven",
             "kiosk_counter",
@@ -690,6 +693,7 @@ mod tests {
             "food_bank_counter",
             "fridge",
             "tram_stop",
+            "street_trash_can",
         ];
         for id in known {
             assert_ne!(Kind::of(id), Kind::Other, "{id}");
@@ -715,10 +719,8 @@ mod tests {
             .filter(|((_, _, k, _), _)| *k == Kind::Sleep)
             .map(|(_, v)| v.len())
             .sum::<usize>();
-        assert_eq!(
-            beds,
-            furn.boxes.iter().filter(|b| b.object_type == "bed").count()
-        );
+        let is_bed = |b: &&FurnitureBox| ["bed", "bed_metal"].contains(&b.object_type.as_str());
+        assert_eq!(beds, furn.boxes.iter().filter(is_bed).count());
     }
 
     /// Durchscheinend ist jeder Quader, in dem jemand aufrecht stünde, und

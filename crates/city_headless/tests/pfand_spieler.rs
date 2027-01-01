@@ -71,7 +71,7 @@ fn place_of(sim: &SimWorld, player: AgentId, item: ItemId) -> Option<Place> {
             let objects = &world.resource::<city_sim::objects::ObjectIndex>().0;
             let object = world.get::<SmartObject>(objects[&object]).unwrap();
             match object.type_id.as_str() {
-                "trash_bin" => Place::Bin,
+                "street_trash_can" => Place::Bin,
                 "deposit_machine" => Place::Machine,
                 _ => Place::Elsewhere,
             }

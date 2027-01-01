@@ -81,6 +81,7 @@ fn plaetze_drehen_mit_dem_moebel() {
         "sofa" => [0.4605, 0.49],
         "toilet" => [0.3905, 0.42],
         "bed" => [0.15; 2],
+        "bed_metal" => [0.12; 2],
         "shower" => [0.0; 2],
         _ => [1.8; 2],
     };
@@ -90,7 +91,11 @@ fn plaetze_drehen_mit_dem_moebel() {
             let yaw = p.slots[0].yaw_cdeg as f32 / 100.0;
             // Yaw 0 blickt nach −Z.
             let look = Quat::from_rotation_y(yaw.to_radians()) * Vec3::NEG_Z;
-            let away = if p.object_type == "tv" { -1.0 } else { 1.0 };
+            let away = if p.object_type.ends_with("tv") {
+                -1.0
+            } else {
+                1.0
+            };
             assert!((look * away).distance(spot.forward) < 1e-5, "{}", p.object);
             assert_eq!(spot.yaw, yaw);
             for (leg, want) in LEGS.into_iter().zip(want(&p.object_type)) {
@@ -112,16 +117,20 @@ fn plaetze_drehen_mit_dem_moebel() {
 fn hoehe_als_kasten() {
     for (object, model, boxed) in [
         ("bed", 0.58, 0.92),
+        ("bed_metal", 0.52, 0.80),
         ("shower", 0.07, 0.0),
         ("sofa", 0.0, 0.0),
         ("toilet", 0.0, 0.0),
         ("tv", 0.0, 0.0),
+        ("crt_tv", 0.0, 0.0),
     ] {
         let heights = [true, false].map(|modelled| spot(object, modelled).height());
         assert_eq!(heights, [model, boxed], "{object}");
     }
-    let bed = &registry().objects["bed"];
-    assert_eq!(bed.footprint.unwrap().height, 0.92);
+    for bed in ["bed", "bed_metal"] {
+        let height = registry().objects[bed].footprint.unwrap().height;
+        assert_eq!(spot(bed, false).height(), height, "{bed}");
+    }
 }
 
 /// Der Platz liegt im selben Raum wie sein Slot, also auch in dessen Licht: Das richtet sich
@@ -313,7 +322,9 @@ fn ein_tag(full: bool) {
             let seen = mini.spots.follow(old.get(&v.agent), &v, LEGS[0], t);
             last.insert(v.agent, seen);
             let tag = v.action.as_ref().map(|a| a.tag.as_str());
-            let want = tag.and_then(|tag| SEATS.iter().find(|s| s.tag == tag));
+            let object = v.action.as_ref().and_then(|a| a.object_type.as_deref());
+            let here = |s: &&Seat| Some(s.tag) == tag && Some(s.object) == object;
+            let want = SEATS.iter().find(here);
             let found = seen.spot.map(|s| s.seat);
             if tag.is_some() {
                 assert_eq!(found, want, "{}", v.label);
@@ -328,7 +339,10 @@ fn ein_tag(full: bool) {
             }
         }
     }
-    assert_eq!(used.len(), SEATS.len(), "{used:?}");
+    // Im Metallbett liegen nur Spieler und Gäste der Notunterkunft, hier also niemand.
+    let all = SEATS.iter().map(|s| s.object);
+    let residents: BTreeSet<_> = all.filter(|o| *o != "bed_metal").collect();
+    assert_eq!(used, residents);
 }
 
 /// In der Lücke zwischen zwei Aufgaben fehlt die Tätigkeit: Der Platz bleibt, bis er sich
@@ -437,6 +451,11 @@ fn masse_der_modelle() {
         ),
         // Auf dem Kissen.
         ("bed", &[(0.0, -0.7), (-0.2, -0.7), (0.2, -0.7)], 0.58),
+        (
+            "bed_metal",
+            &[(0.0, -0.73), (-0.2, -0.73), (0.2, -0.73)],
+            0.52,
+        ),
         ("shower", &[(0.0, 0.0), (-0.15, 0.1), (0.15, 0.1)], 0.07),
     ] {
         let path = assets.join(&registry.objects[object].model);

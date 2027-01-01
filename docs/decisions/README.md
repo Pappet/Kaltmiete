@@ -86,6 +86,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0081 | Pfand sammeln als Spieler: Griffe, Lager zu Hause, Autopilot | vorgeschlagen, achtzehn Punkte vorläufig |
 | 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
 | 0085 | Lampen gehen mit dem Raumlicht | vorgeschlagen, fünf Punkte vorläufig |
+| 0086 | Möbelvarianten mit eigenem Objekttyp | vorgeschlagen, vier Punkte vorläufig |
 | 0087 | Die Tram im Bild | vorgeschlagen, zwei Punkte festgelegt, neun vorläufig |
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |

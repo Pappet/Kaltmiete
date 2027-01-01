@@ -288,7 +288,8 @@ fn flats_are_furnished_for_their_households() {
             Occupancy::Player => 1,
             Occupancy::Vacant => 0,
         };
-        assert!(count("bed") >= residents, "{}: zu wenig Betten", unit.id);
+        let beds = count("bed") + count("bed_metal");
+        assert!(beds >= residents, "{}: zu wenig Betten", unit.id);
         assert!(count("toilet") >= 1, "{}: keine Toilette", unit.id);
         if residents == 0 {
             assert_eq!(
@@ -298,7 +299,7 @@ fn flats_are_furnished_for_their_households() {
                 unit.id
             );
             assert_eq!(
-                count("sofa") + count("tv"),
+                count("sofa") + count("tv") + count("crt_tv"),
                 0,
                 "{}: leere Wohnung möbliert",
                 unit.id

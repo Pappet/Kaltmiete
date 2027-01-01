@@ -1418,9 +1418,12 @@ mod tests {
                     let mut second = search.actors[0].clone();
                     second.slot = "second".into();
                     search.actors.push(second);
-                    let mut slot = bin(r).slots[0].clone();
-                    slot.id = "second".into();
-                    bin(r).slots.push(slot);
+                    for kind in ["trash_bin", "street_trash_can"] {
+                        let slots = &mut r.objects.get_mut(kind).unwrap().slots;
+                        let mut slot = slots[0].clone();
+                        slot.id = "second".into();
+                        slots.push(slot);
+                    }
                 },
                 "braucht genau einen Akteur",
             ),

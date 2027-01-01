@@ -2606,7 +2606,7 @@ fn broken_shower_admits_through_dorm_to_bath() {
 #[test]
 fn broken_faucet_lacks_only_water() {
     let (reg, mut sim) = mini_world();
-    let faucet = unit_objects(&reg, &sim, "a_flat_4", "faucet");
+    let faucet = unit_objects(&reg, &sim, "a_flat_4", "kitchen_sink");
     assert_eq!(faucet.len(), 1);
     sim.run_until(SimTime::at(0, 9, 0), true);
     assert!(sim.set_object_flag(faucet[0], BROKEN_FLAG, true));
