@@ -337,9 +337,9 @@ pub fn keys(
 }
 
 /// `Esc` schließt zu Fuß erst, was offen ist: Kasten zum Warten, Postfach, Vermietung, Tasche, eins
-/// je Druck. Eine Frage der Vermietung zählt für sich. Dann sieht kein anderes System die Taste, und der Zeiger bleibt gefangen. Ist nichts offen,
-/// öffnet sie das Menü (`menu`) oder gibt, wo es keins gibt, den Zeiger frei (`player`). Was er
-/// tut, bricht sie nie ab.
+/// je Druck. Eine Frage der Vermietung zählt für sich. Dann sieht kein anderes System die Taste, und
+/// der Zeiger bleibt gefangen. Ist nichts offen, öffnet sie das Menü (`menu`) oder gibt, wo es keins
+/// gibt, den Zeiger frei (`player`). Was er tut, bricht sie nie ab.
 #[allow(clippy::type_complexity)]
 fn escape(
     mut keys: ResMut<ButtonInput<KeyCode>>,
