@@ -198,6 +198,7 @@ PropsFile(
         Prop(id: "toolbox_open", model: "props/tools/toolbox_open.glb", min: (-0.226, 0.000, -0.153), max: (0.226, 0.294, 0.105)), // 808
         Prop(id: "tote_bag", model: "props/clutter/tote_bag.glb", min: (-0.190, 0.000, -0.050), max: (0.190, 0.649, 0.050)), // 964
         Prop(id: "towel_rail", model: "props/sanitary/towel_rail.glb", min: (-0.300, 0.000, 0.000), max: (0.300, 0.586, 0.097)), // 372
+        Prop(id: "track_guard", model: "props/street/track_guard.glb", min: (-1.450, 0.000, -0.600), max: (1.450, 0.100, 0.600)), // 228
         Prop(id: "tram_car", model: "props/street/tram_car.glb", min: (-1.212, 0.000, -5.400), max: (1.212, 3.850, 5.400)), // 3256
         Prop(id: "tram_stop", model: "props/street/tram_stop.glb", min: (-1.675, 0.000, -0.815), max: (1.675, 3.000, 0.815), foot: Some((-1.558, -0.683, 1.590, 0.543))), // 972
         Prop(id: "trash_bag", model: "props/clutter/trash_bag.glb", min: (-0.240, 0.000, -0.240), max: (0.249, 0.625, 0.240)), // 936
@@ -210,6 +211,7 @@ PropsFile(
         Prop(id: "tv", model: "props/furniture/tv.glb", min: (-0.590, 0.000, -0.210), max: (0.590, 1.130, 0.240)), // 512
         Prop(id: "upper_cabinet", model: "props/kitchen/upper_cabinet.glb", min: (-0.510, 0.000, -0.170), max: (0.510, 0.720, 0.199)), // 524
         Prop(id: "utility_box", model: "props/street/utility_box.glb", min: (-0.400, 0.000, -0.180), max: (0.400, 1.150, 0.180)), // 1000
+        Prop(id: "viaduct_portal", model: "props/street/viaduct_portal.glb", min: (-6.800, 0.000, -12.000), max: (6.800, 6.945, 0.240)), // 668
         Prop(id: "waiting_bench_vinyl", model: "props/furniture/waiting_bench_vinyl.glb", min: (-0.675, 0.000, -0.256), max: (0.675, 0.780, 0.257)), // 4336
         Prop(id: "wall_calendar", model: "props/furniture/wall_calendar.glb", min: (-0.150, 0.000, 0.000), max: (0.150, 0.450, 0.020)), // 192
         Prop(id: "wall_clock_retro", model: "props/furniture/wall_clock_retro.glb", min: (-0.170, 0.000, -0.035), max: (0.170, 0.340, 0.035)), // 1528

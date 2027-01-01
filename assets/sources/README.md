@@ -137,7 +137,8 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Gullydeckel](props/street/manhole_cover.sculta)<br>`props/street/manhole_cover.glb` | ![Gullydeckel](previews/manhole_cover.png) | [Wäscheständer (Hof)](props/street/clothesline.sculta)<br>`props/street/clothesline.glb` | ![Wäscheständer Hof](previews/clothesline.png) |
 | [Schmiedeeisenzaun, Endfeld](props/street/courtyard_fence_short.sculta)<br>`props/street/courtyard_fence_short.glb` | ![Schmiedeeisenzaun, Endfeld](previews/courtyard_fence_short.png) | [Maschendrahtzaun, Endfeld](props/street/chainlink_fence_short.sculta)<br>`props/street/chainlink_fence_short.glb` | ![Maschendrahtzaun, Endfeld](previews/chainlink_fence_short.png) |
 | [Straßenbahn (Tram)](props/street/tram_car.sculta)<br>`props/street/tram_car.glb` | ![Straßenbahn](previews/tram_car.png) | [Stadtbus](props/street/city_bus.sculta)<br>`props/street/city_bus.glb` | ![Stadtbus](previews/city_bus.png) |
-| [Taxi (Stufenheck)](props/street/taxi_sedan.sculta)<br>`props/street/taxi_sedan.glb` | ![Taxi](previews/taxi_sedan.png) | | |
+| [Taxi (Stufenheck)](props/street/taxi_sedan.sculta)<br>`props/street/taxi_sedan.glb` | ![Taxi](previews/taxi_sedan.png) | [Trittschutz im Gleis](props/street/track_guard.sculta)<br>`props/street/track_guard.glb` | ![Trittschutz im Gleis](previews/track_guard.png) |
+| [Stadtbahn-Viadukt mit Durchfahrt](props/street/viaduct_portal.sculta)<br>`props/street/viaduct_portal.glb` | ![Stadtbahn-Viadukt](previews/viaduct_portal.png) | | |
 
 ## Gebäude & Türen (7)
 

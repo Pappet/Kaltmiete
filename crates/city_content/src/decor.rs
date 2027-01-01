@@ -78,6 +78,91 @@ fn foot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<[i32; 4]>, 
 #[serde(deny_unknown_fields)]
 pub struct DecorFile {
     pub decor: Vec<DecorDef>,
+    /// Strecke der Tram; höchstens eine Datei je Viertel nennt sie.
+    #[serde(default)]
+    pub tram: Option<Tram>,
+}
+
+/// Strecke und Fahrplan der Tram (Notiz 0087). Nur Ansicht, die Simulation kennt die Tram als
+/// Kante mit fester Fahrzeit. Sie fährt auf einer Geraden nach Osten, Maße im RON in Metern.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tram {
+    /// Modell im Katalog, Vorderseite +z.
+    pub prop: String,
+    /// Ort im Viertel, an dem sie hält.
+    pub stop: String,
+    /// Gleismitte im Grundriss.
+    #[serde(rename = "y", with = "meters_as_mm")]
+    pub y_mm: i32,
+    /// Wagenmitte beim Erscheinen, am Halt und beim Verschwinden.
+    #[serde(rename = "from", with = "meters_as_mm")]
+    pub from_mm: i32,
+    #[serde(rename = "halt", with = "meters_as_mm")]
+    pub halt_mm: i32,
+    #[serde(rename = "to", with = "meters_as_mm")]
+    pub to_mm: i32,
+    /// Mitte der Türen vor der Wagenmitte, in Fahrtrichtung positiv.
+    #[serde(deserialize_with = "meters_list")]
+    pub doors: Vec<i32>,
+    /// Hier geht man zwischen Haltestelle und Tür über den Bordstein (x, y).
+    #[serde(deserialize_with = "point")]
+    pub curb: [i32; 2],
+    /// Woraus sie an den Straßenenden kommt und worin sie verschwindet.
+    pub gate: Gate,
+    /// Wann sie auch ohne Fahrgäste fährt; der erste passende Eintrag gilt.
+    pub timetable: Vec<Service>,
+}
+
+/// Durchfahrt an beiden Enden der Strecke, Vorderseite zur Straße. Sie steht hinter dem Rand des
+/// Viertels, gehört zu keinem Ort und ist nur Bild.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    pub prop: String,
+    /// Vorderkante (x) im Westen und im Osten.
+    #[serde(rename = "west", with = "meters_as_mm")]
+    pub west_mm: i32,
+    #[serde(rename = "east", with = "meters_as_mm")]
+    pub east_mm: i32,
+}
+
+/// Fahrten alle `every` Minuten, Uhrzeiten als `(Stunde, Minute)`, `until` zählt nicht mehr dazu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub from: (u16, u16),
+    pub until: (u16, u16),
+    pub every: u16,
+}
+
+impl Service {
+    /// Beginn und Ende in Minuten seit Mitternacht.
+    pub fn span(&self) -> [u16; 2] {
+        [self.from, self.until].map(|(h, m)| h * 60 + m)
+    }
+}
+
+/// Maße im RON in Metern, im Speicher in mm.
+fn meters_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i32>, D::Error> {
+    let all = Vec::<f64>::deserialize(deserializer)?;
+    if all.iter().any(|m| !m.is_finite() || m.abs() > 1_000.0) {
+        return Err(serde::de::Error::custom(
+            "Maß nicht endlich oder über 1000 m",
+        ));
+    }
+    Ok(all.iter().map(|m| (m * 1_000.0).round() as i32).collect())
+}
+
+/// Punkt im Grundriss, im RON in Metern.
+fn point<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[i32; 2], D::Error> {
+    #[derive(Deserialize)]
+    struct Point(
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+    );
+    let Point(x, y) = Point::deserialize(deserializer)?;
+    Ok([x, y])
 }
 
 /// Wand eines Orts, nach der Himmelsrichtung, in der sie liegt.
@@ -153,6 +238,18 @@ pub enum DecorDef {
         #[serde(default)]
         rot: u16,
     },
+    /// Flach wie [`Self::OnFloor`] und trotzdem im Weg: Niemand geht hinüber, die Tram fährt
+    /// darüber (Notiz 0087). `rot` nur in Vierteldrehungen.
+    Barred {
+        prop: String,
+        room: String,
+        #[serde(rename = "x", with = "meters_as_mm")]
+        x_mm: i32,
+        #[serde(rename = "y", with = "meters_as_mm")]
+        y_mm: i32,
+        #[serde(default)]
+        rot: u16,
+    },
 }
 
 impl DecorDef {
@@ -163,7 +260,8 @@ impl DecorDef {
             | DecorDef::OnWall { prop, .. }
             | DecorDef::OnCeiling { prop, .. }
             | DecorDef::OnFloor { prop, .. }
-            | DecorDef::Standing { prop, .. } => prop,
+            | DecorDef::Standing { prop, .. }
+            | DecorDef::Barred { prop, .. } => prop,
         }
     }
 
@@ -174,7 +272,8 @@ impl DecorDef {
             DecorDef::OnWall { room, .. }
             | DecorDef::OnCeiling { room, .. }
             | DecorDef::OnFloor { room, .. }
-            | DecorDef::Standing { room, .. } => Some(room),
+            | DecorDef::Standing { room, .. }
+            | DecorDef::Barred { room, .. } => Some(room),
         }
     }
 
@@ -184,7 +283,8 @@ impl DecorDef {
             DecorDef::OnObject { rot, .. }
             | DecorDef::OnCeiling { rot, .. }
             | DecorDef::OnFloor { rot, .. }
-            | DecorDef::Standing { rot, .. } => *rot,
+            | DecorDef::Standing { rot, .. }
+            | DecorDef::Barred { rot, .. } => *rot,
         }
     }
 }
@@ -206,6 +306,8 @@ pub struct DecorSet {
     pub props: BTreeMap<String, Prop>,
     /// Je Viertel, nach Datei und Stelle darin.
     pub districts: BTreeMap<String, Vec<Decor>>,
+    /// Strecke der Tram je Viertel.
+    pub trams: BTreeMap<String, Tram>,
 }
 
 impl DecorSet {
@@ -277,7 +379,16 @@ impl DecorSet {
             for path in files {
                 let name = display_path(root, &path);
                 match read_ron::<DecorFile>(&path) {
-                    Ok(file) => out.add(&district, &name, file.decor),
+                    Ok(file) => {
+                        out.add(&district, &name, file.decor);
+                        if let Some(tram) = file.tram
+                            && out.trams.insert(district.clone(), tram).is_some()
+                        {
+                            let (kind, id) = ("tram", district.clone());
+                            let error = ContentError::DuplicateId { kind, id };
+                            issues.push(Rule::Schema, &name, error);
+                        }
+                    }
                     Err(error) => issues.push(Rule::Load, &name, error),
                 }
             }
@@ -336,7 +447,48 @@ pub(crate) fn check_decor(registry: &Registry, issues: &mut Issues) {
                 issues.push(rule, &decor.file, invalid(&decor.key, reason));
             }
         }
+        if let Some(tram) = set.trams.get(district) {
+            for (rule, reason) in tram_findings(tram, set, layout) {
+                issues.push(rule, &format!("{DIR}/{district}"), invalid("tram", reason));
+            }
+        }
     }
+}
+
+fn tram_findings(
+    tram: &Tram,
+    set: &DecorSet,
+    layout: &crate::district::DistrictLayout,
+) -> Vec<(Rule, String)> {
+    let mut out = Vec::new();
+    for prop in [&tram.prop, &tram.gate.prop] {
+        if !set.props.contains_key(prop) {
+            let reason = format!("unbekanntes Prop `{prop}`, nicht im Katalog");
+            out.push((Rule::References, reason));
+        }
+    }
+    let stop = layout.place_id(&tram.stop);
+    if stop.and_then(|id| layout.place_meta(id)?.rect).is_none() {
+        let reason = format!("`{}` ist kein Ort mit Grundriss", tram.stop);
+        out.push((Rule::References, reason));
+    }
+    if !(tram.from_mm < tram.halt_mm && tram.halt_mm < tram.to_mm) {
+        let reason = "`from` liegt nicht vor `halt` und dieser vor `to`";
+        out.push((Rule::Schema, reason.into()));
+    }
+    if tram.doors.is_empty() {
+        out.push((Rule::Schema, "ohne Türen steigt niemand ein".into()));
+    }
+    for s in &tram.timetable {
+        let [from, until] = s.span();
+        let valid = [s.from, s.until].iter().all(|(h, m)| *h <= 24 && *m < 60);
+        // Ein kürzerer Takt als 5 Minuten lässt einer Fahrt keine Zeit.
+        if !valid || from >= until || until > 24 * 60 || s.every < 5 || !s.every.is_multiple_of(5) {
+            let reason = format!("ungültiger Takt {s:?}, erwartet ein Vielfaches von 5 Minuten");
+            out.push((Rule::Schema, reason));
+        }
+    }
+    out
 }
 
 fn findings(
@@ -366,7 +518,10 @@ fn findings(
         }
     }
     let rot = def.rot();
-    let quarter = matches!(def, DecorDef::OnCeiling { .. } | DecorDef::Standing { .. });
+    let quarter = matches!(
+        def,
+        DecorDef::OnCeiling { .. } | DecorDef::Standing { .. } | DecorDef::Barred { .. }
+    );
     if rot >= 360 || (quarter && !PoseDef::ROTATIONS.contains(&rot)) {
         let want = if quarter {
             "0, 90, 180 oder 270"
@@ -378,17 +533,20 @@ fn findings(
     if let Some(prop) = prop {
         let size = |k: usize| prop.max_mm[k] - prop.min_mm[k];
         match def {
-            DecorDef::OnFloor { .. } if size(1) > MAX_ON_FLOOR_MM => out.push((
-                Rule::Schema,
-                format!(
-                    "`{}` ist {} mm hoch, durch höchstens {MAX_ON_FLOOR_MM} mm geht man \
+            DecorDef::OnFloor { .. } | DecorDef::Barred { .. } if size(1) > MAX_ON_FLOOR_MM => out
+                .push((
+                    Rule::Schema,
+                    format!(
+                        "`{}` ist {} mm hoch, durch höchstens {MAX_ON_FLOOR_MM} mm geht man \
                      hindurch: als `Standing` aufstellen",
-                    prop.id,
-                    size(1)
-                ),
-            )),
+                        prop.id,
+                        size(1)
+                    ),
+                )),
             // Schmaleres kann zwischen zwei Zellen der Navigation verschwinden.
-            DecorDef::Standing { .. } if size(0).min(size(2)) <= MIN_FOOTPRINT_SIDE_MM => {
+            DecorDef::Standing { .. } | DecorDef::Barred { .. }
+                if size(0).min(size(2)) <= MIN_FOOTPRINT_SIDE_MM =>
+            {
                 out.push((
                     Rule::Schema,
                     format!(
@@ -479,6 +637,41 @@ mod tests {
                 "{bad}: {found:?}"
             );
         }
+    }
+
+    /// Strecke der Tram: Verweise, Reihenfolge und Takt. Zwei Strecken im selben Viertel gibt es
+    /// nicht, und eine flache Sperre ist flach.
+    #[test]
+    fn strecke_der_tram() {
+        let good = registry().decor.trams["mini"].clone();
+        let check = |change: &dyn Fn(&mut Tram)| {
+            let mut registry = registry();
+            change(registry.decor.trams.get_mut("mini").unwrap());
+            let mut issues = Issues::default();
+            check_decor(&registry, &mut issues);
+            issues.0.len()
+        };
+        assert_eq!(check(&|_| {}), 0);
+        assert_eq!(check(&|t| t.prop = "bahn".into()), 1);
+        assert_eq!(check(&|t| t.gate.prop = "tor".into()), 1);
+        assert_eq!(check(&|t| t.stop = "outside_work".into()), 1);
+        assert_eq!(check(&|t| t.halt_mm = t.to_mm), 1);
+        assert_eq!(check(&|t| t.doors.clear()), 1);
+        for (from, until, every) in [
+            ((7, 0), (8, 0), 7),
+            ((7, 0), (8, 0), 0),
+            ((8, 0), (7, 0), 5),
+            ((7, 0), (25, 0), 5),
+            ((7, 60), (9, 0), 5),
+        ] {
+            let service = Service { from, until, every };
+            assert_eq!(check(&|t| t.timetable = vec![service]), 1, "{service:?}");
+        }
+        assert_eq!(good.timetable[0].span(), [7 * 60, 8 * 60 + 45]);
+        let high = r#"Barred(prop: "street_barrier", room: "main_street", x: 30, y: 6.5)"#;
+        assert_eq!(reasons(high).len(), 1);
+        let low = r#"Barred(prop: "track_guard", room: "main_street", x: 30, y: 6.5, rot: 90)"#;
+        assert!(reasons(low).is_empty());
     }
 
     #[test]

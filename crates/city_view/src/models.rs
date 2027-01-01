@@ -307,6 +307,20 @@ impl Model {
         out
     }
 
+    /// Um `rot` gedreht, ein Vielfaches von 90° wie bei [`turn`].
+    pub fn turned(&self, rot: u16) -> Self {
+        let mut out = self.moved(|p| turn(rot, p));
+        for normal in out.parts.iter_mut().flat_map(|p| &mut p.normals) {
+            *normal = turn(rot, *normal);
+        }
+        out
+    }
+
+    /// Die grobe Form für den Schatten. Ihr Material ist [`shadow_material`].
+    pub fn shadow_mesh(&self) -> Mesh {
+        self.shadow.clone().mesh()
+    }
+
     /// Alle Ecken mit `by` verschoben.
     fn moved(&self, by: impl Fn(Vec3) -> Vec3) -> Self {
         let mut out = self.clone();
@@ -495,6 +509,9 @@ pub struct ModelSet {
     carton: Option<Arc<Model>>,
     /// Kulisse (Notiz 0075).
     decor: decor::DecorModels,
+    /// Der Wagen der Tram und die Durchfahrt an den Enden ihrer Strecke (Notiz 0087).
+    tram: Option<Arc<Model>>,
+    gate: Option<Arc<Model>>,
 }
 
 /// Was beim Lesen auffiel.
@@ -509,6 +526,16 @@ struct Report {
 }
 
 impl ModelSet {
+    /// Der Wagen der Tram.
+    pub fn tram(&self) -> Option<&Model> {
+        self.tram.as_deref()
+    }
+
+    /// Die Durchfahrt an den Enden ihrer Strecke.
+    pub fn gate(&self) -> Option<&Model> {
+        self.gate.as_deref()
+    }
+
     /// Liest die Modelle aller Objekttypen aus `dir` und meldet auf stderr, was fehlt.
     /// Das Log von Bevy gibt es hier noch nicht.
     pub fn load(registry: &Registry, dir: &Path) -> Self {
@@ -521,6 +548,18 @@ impl ModelSet {
         set.read_carton(registry, file, &mut report);
         let (decor, notes) = decor::DecorModels::read(registry, file);
         set.decor = decor;
+        for tram in registry.decor.trams.values() {
+            let mut read = |id: &str| {
+                let prop = registry.decor.props.get(id)?;
+                match file(&prop.model).and_then(|f| f.map(|b| Model::read(&b)).transpose()) {
+                    Ok(Some(model)) => return Some(Arc::new(model)),
+                    Ok(None) => report.missing.push(prop.model.clone()),
+                    Err(e) => report.broken.push(format!("{}: {e}", prop.model)),
+                }
+                None
+            };
+            (set.tram, set.gate) = (read(&tram.prop), read(&tram.gate.prop));
+        }
         for line in set.notes(&report, dir).into_iter().chain(notes) {
             eprintln!("{line}");
         }

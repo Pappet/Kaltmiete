@@ -159,7 +159,8 @@ schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der I
 - Die Ost- und Westseite der Höfe ist zwischen Nordzaun und Hauswand 7,78 m lang. Dort stehen drei
   Felder und ein Endfeld von 1,78 m (`courtyard_fence_short`, `chainlink_fence_short`).
 - Zwischen den Schranken bleiben Lücken unter 0,5 m. Die mittlere Schranke je Ende (y = 6,5 m)
-  weicht später der Tram.
+  ist seit #300 der Tram gewichen; in der Lücke liegt Trittschutz als neuer Eintrag `Barred`: flach wie
+  `OnFloor`, aber im Weg (Notiz 0087).
 - **Vorläufig:** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
   Tore neben Haus C und zwischen Kiosk und Gemeindezentrum, ein Verteilerkasten vor dem Spalt
   neben der Bäckerei, Maschendraht hinter der Haltestelle.
