@@ -9,7 +9,8 @@
 # 04:57:14–05:20:51, Theke 05:21:48–06:58:27 und 08:20–09:21.
 #
 # Wer mit der Tram fährt, wartet an seinem Platz an der Haltestelle, bis die
-# nächste hält (Notiz 0087). Für die Simulation ist er da schon unterwegs.
+# nächste hält (Notiz 0087). Für die Simulation ist er da schon unterwegs, `folge:`
+# findet ihn deshalb nicht mehr. Die Bilder zeigen den Weg dorthin.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
 #   city_view --headless --shots crates/city_view/shots/m3-lod0.txt --out DIR
@@ -27,7 +28,7 @@ lod0 Florian_Schwarz
 lod0 Elif_Schwarz
 lod0 Tobias_Becker       # zweiter Bäcker
 lod0 Irina_Schulz        # Kundschaft
-lod0 Amira_Ferrari       # fahren mit der Tram
+lod0 Frank_Krüger        # fahren mit der Tram
 lod0 Karin_Şahin
 lod0 Anna_Schulz
 
@@ -48,6 +49,6 @@ lod0 Anna_Schulz
 2 04:56:47 folge:Peter_Schwarz@1,8,5   auto  lod0_15_backstube_tuer.png    # in die Backstube, Tobias backt
 2 05:00    folge:Peter_Schwarz@2,8,4   auto  lod0_16_ofen.png              # an Ofen 1
 2 07:15:45 folge:Petra_Schwarz@0,8,4   auto  lod0_17_schlange.png          # Petra am ersten Warteplatz, Tobias kommt zur Theke
-2 07:32    folge:Amira_Ferrari@1,8,7   auto  lod0_18_unter_dach.png        # Amira wartet unter dem Dach, durch das Glas zu sehen
+2 07:31:56 folge:Frank_Krüger@1,2,4    auto  lod0_18_durch_glas.png        # Frank kommt zur Haltestelle, durch die Scheibe zu sehen
 2 07:48:55 folge:Karin_Şahin@1,9,8     auto  lod0_19_haltestelle.png       # Karin und Anna kommen zur Tram, vor den Dächern
 2 09:18:20 3.2,10.5,13.6,180,-65       0     lod0_20_theke.png             # Peter und Tobias hinter den Theken, Irina zahlt

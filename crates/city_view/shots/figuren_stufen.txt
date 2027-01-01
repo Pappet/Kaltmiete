@@ -31,7 +31,7 @@ licht tag
 2 09:00  folge:Jan@2.24,8.36,-2.24      auto  stufen_08_sofa_mittel_nah.png
 2 09:00  folge:Jan@6.82,23.64,-6.82     auto  stufen_09_sofa_mittel_fern.png
 2 09:00  folge:Jan@6.99,24.19,-6.99     auto  stufen_10_sofa_grob.png
-2 10:59:30  folge:Sofia@2.02,6.30,5.40     auto  stufen_11_strasse_voll.png
-2 10:59:30  folge:Sofia@2.08,6.44,5.54     auto  stufen_12_strasse_mittel_nah.png
-2 10:59:30  folge:Sofia@6.33,17.78,16.88   auto  stufen_13_strasse_mittel_fern.png
-2 10:59:30  folge:Sofia@6.48,18.19,17.29   auto  stufen_14_strasse_grob.png
+2 13:15  folge:Sandra_Krüger@2.02,6.30,5.40      auto  stufen_11_strasse_voll.png
+2 13:15  folge:Sandra_Krüger@2.08,6.44,5.54      auto  stufen_12_strasse_mittel_nah.png
+2 13:15  folge:Sandra_Krüger@6.33,17.78,16.88    auto  stufen_13_strasse_mittel_fern.png
+2 13:15  folge:Sandra_Krüger@6.48,18.19,17.29    auto  stufen_14_strasse_grob.png
