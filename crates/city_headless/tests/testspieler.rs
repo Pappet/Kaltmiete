@@ -27,10 +27,11 @@ fn config(scenario: &ScenarioDef, registry: &mut Registry) -> RunConfig {
     RunConfig::from_scenario(scenario)
 }
 
-/// `gigs`: Hängen Gelegenheitsjobs aus?
-fn report(scenario: &ScenarioDef, mut registry: Registry, gigs: bool) -> Report {
+/// `extras`: Verdient er neben der Stelle etwas, mit Gelegenheitsjobs und Pfand?
+fn report(scenario: &ScenarioDef, mut registry: Registry, extras: bool) -> Report {
     let config = config(scenario, &mut registry);
-    if !gigs {
+    if !extras {
+        registry.tasks.remove(city_content::FORAGE_TASK).unwrap();
         for object in registry.objects.values_mut() {
             object.tags.retain(|tag| tag != GIG_PALLET_TAG);
             object.interactions.retain(|id| !id.starts_with("gig."));
@@ -96,19 +97,19 @@ fn lebt_von_seiner_arbeit() {
 }
 
 /// Ohne offene Stelle ist das nicht zu schaffen: Er lebt von der Sozialleistung, und ohne
-/// Gelegenheitsjobs reicht sie nicht für die zweite Miete. Er beginnt mit 30 € weniger, denn
+/// Gelegenheitsjobs und Pfand reicht sie nicht für die zweite Miete. Er beginnt mit 30 € weniger, denn
 /// mit dem vollen Startgeld zahlt er sie auf einzelnen Seeds gerade noch (Notiz 0067). Ohne
 /// Autopilot versorgt er sich nicht. Beides melden die Erwartungen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn erwartungen_schlagen_an() {
-    let without_opening = |seed, gigs| {
+    let without_opening = |seed, extras| {
         let (mut scenario, mut registry) = scenario(seed);
         let less = registry.balance.player.balance - Money(3_000);
         scenario.player.as_mut().unwrap().balance = Some(less);
         let bakery = registry.businesses.get_mut("bakery").unwrap();
         bakery.openings.clear();
-        report(&scenario, registry, gigs)
+        report(&scenario, registry, extras)
     };
     for seed in 1..=3 {
         let found = without_opening(seed, false);

@@ -660,7 +660,8 @@ impl ScenarioDef {
         }
     }
 
-    /// Schaltet ab, was dem Spieler in diesem Szenario fehlt (`no_benefit`, `no_openings`).
+    /// Schaltet ab, was dem Spieler in diesem Szenario fehlt (`no_benefit`, `no_openings`,
+    /// `no_foraging`).
     /// Das gilt den ganzen Lauf und steht nicht im Zustand: Wer einen Spielstand lädt, muss
     /// es wieder tun.
     pub fn limit_player(&self, registry: &mut Registry) {
@@ -669,6 +670,9 @@ impl ScenarioDef {
         };
         if player.no_benefit {
             registry.balance.player.social_benefit = false;
+        }
+        if player.no_foraging {
+            registry.tasks.remove(crate::tasks::FORAGE_TASK);
         }
         if player.no_openings {
             for business in registry.businesses.values_mut() {
@@ -1078,13 +1082,14 @@ mod tests {
         // Räumung und Rückweg (Issue #171).
         let on = r#"Autopilot(at: "2 08:00", on: true)"#;
         let pay = r#"PayArrears(at: "1 08:00", amount: 7_425)"#;
-        let alone = "player: Some((no_benefit: true, no_openings: true)),";
+        let alone = "player: Some((no_benefit: true, no_openings: true, no_foraging: true)),";
         let scenario = parse(alone, &format!("{on}, {pay}"));
         let mut reg = content();
         let open = |reg: &Registry| reg.businesses.values().any(|b| !b.openings.is_empty());
-        assert!(reg.balance.player.social_benefit && open(&reg));
+        let forages = |reg: &Registry| reg.tasks.contains_key(crate::FORAGE_TASK);
+        assert!(reg.balance.player.social_benefit && open(&reg) && forages(&reg));
         scenario.apply(&mut reg).unwrap();
-        assert!(!reg.balance.player.social_benefit && !open(&reg));
+        assert!(!reg.balance.player.social_benefit && !open(&reg) && !forages(&reg));
         let amount = Money(7_425);
         assert_eq!(
             resolve_intents(&reg, "mini", &scenario.intents).unwrap(),

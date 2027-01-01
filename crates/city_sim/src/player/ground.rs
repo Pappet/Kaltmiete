@@ -9,7 +9,7 @@ use city_content::Registry;
 use city_core::ids::object_id;
 use city_core::{ObjectId, PlaceId};
 use city_graybox::boxes::PlanRect;
-use city_graybox::placement::furnish_registry;
+use city_graybox::placement::furnish;
 use city_graybox::spaces;
 use std::collections::BTreeMap;
 
@@ -54,14 +54,13 @@ pub(crate) fn within(from: [i32; 2], at: [i32; 2], reach: i32) -> bool {
 impl Ground {
     /// Viertel `district` aus dem Content; leer, wenn es fehlt.
     pub(crate) fn of(registry: &Registry, district: &str) -> Self {
-        let layout = registry
-            .district(district)
-            .zip(registry.district_layout(district));
-        let (Some((def, layout)), Some((graybox, furnishing))) =
-            (layout, furnish_registry(registry, district))
-        else {
+        let layout = registry.district_layout(district);
+        let Some((def, layout)) = registry.district(district).zip(layout) else {
             return Self::default();
         };
+        let graybox = city_graybox::build(def, layout);
+        // Ohne Kulisse: Von ihr hängt kein Hash ab (Notiz 0075).
+        let furnishing = furnish(def, layout, &registry.objects, &graybox);
         let mut rooms: BTreeMap<PlaceId, Room> = (spaces(def, layout).0.iter())
             .map(|s| {
                 let blocked = Vec::new();

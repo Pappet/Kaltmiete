@@ -3,14 +3,13 @@
 //! den Tasks [`TASKS`] tut; sammelt der Spieler von Hand, gibt es keine Sammelzeit.
 
 use crate::Violation;
-use city_content::Expectation;
+use city_content::{Expectation, FORAGE_TASK as FORAGE};
 use city_core::{AgentId, Money, SimTime};
 use city_sim::goods::empties::{EmptiesEvent, EmptiesEventKind};
 use city_sim::{SimWorld, TaskEvent, TaskEventKind};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-const FORAGE: &str = "deposit.forage";
 const RETURN: &str = "deposit.forage_return";
 const STORE: &str = "deposit.store";
 const FETCH: &str = "deposit.fetch";

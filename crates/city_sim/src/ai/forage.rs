@@ -6,15 +6,13 @@
 
 use super::*;
 use crate::goods::{GoodsCatalog, Items, carry};
-use city_content::DEPOSIT_TAG;
+use city_content::{DEPOSIT_TAG, FORAGE_TASK};
 
 /// Raumtyp des Ladens mit dem Automaten, wie in den Tasks.
 const SHOP_KIND: &str = "kiosk";
 /// Tag der Außenbereiche, wie in `deposit.forage`.
 const ZONE_TAG: &str = "public_outdoor";
 
-/// Einen Außenbereich absuchen.
-pub(super) const FORAGE_TASK: &str = "deposit.forage";
 /// Alles getragene Leergut abgeben.
 pub(super) const RETURN_TASK: &str = "deposit.forage_return";
 /// Ein Stück zu Hause ablegen.

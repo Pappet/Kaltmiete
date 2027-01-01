@@ -493,6 +493,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     bleibt nichts, für einen sammelnden Spieler nur, was er vor ihm findet. Der
     Projektplan will dem Spieler etwa die Hälfte lassen. Zu klären mit 4.15, etwa
     über kürzere Schichten oder weniger Zonen je Tag.
+    *Nachtrag (Notiz 0081):* Neben einem sammelnden Spieler bekommt er rund die Hälfte, ohne
+    Änderung an Schichten und Zonen.
 35. **Leidet der Spaß des Sammlers zu sehr?** Vorläufig, Frage an Peter: so
     belassen. Spaß liegt bei ihm in der ersten Woche im Mittel 390 Minuten unter
     10, über vier Wochen 580 Minuten je Woche (je Seed 380 bis 840). Bei derselben
@@ -602,7 +604,7 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
   unterwegs ist, bricht ohne Malus ab. Wird der Automat größer, bleibt ein
   voller wie im laufenden Spiel bis zur nächsten Lieferung gesperrt.
-- **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
+- **Spieler** (*Nachtrag:* seit Notiz 0081 mit `UseItem`)**:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
   Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
   nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
   nur eine Auswahl für Gegenstände und das Zielen darauf.

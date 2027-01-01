@@ -30,6 +30,7 @@ pub(super) const START: PlayerStartDef = PlayerStartDef {
     job: None,
     no_benefit: false,
     no_openings: false,
+    no_foraging: false,
 };
 
 pub(super) fn registry() -> Registry {
