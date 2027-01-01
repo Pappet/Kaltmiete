@@ -2,12 +2,13 @@
 // zwischen den vier Türen des Saals bleiben frei.
 DecorFile(
     decor: [
-        // Saal: Tisch mit vier Stühlen, weitere Stühle an den Wänden.
-        Standing(prop: "dining_table", room: "community_hall", x: 31.2, y: 14.6),
-        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 13.94),
-        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 13.94),
-        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 15.26, rot: 180),
-        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 15.26, rot: 180),
+        // Saal: Tisch mit vier Stühlen, weitere Stühle an den Wänden. Zwischen Tisch und
+        // Nordwand kommt man durch.
+        Standing(prop: "dining_table", room: "community_hall", x: 31.2, y: 14.95),
+        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 14.29),
+        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 14.29),
+        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 15.61, rot: 180),
+        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 15.61, rot: 180),
         Standing(prop: "chair", room: "community_hall", x: 26.32, y: 17.4, rot: 90),
         Standing(prop: "chair", room: "community_hall", x: 26.32, y: 17.95, rot: 90),
         Standing(prop: "chair", room: "community_hall", x: 33.68, y: 17.4, rot: 270),
