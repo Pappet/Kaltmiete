@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen, zwei Punkte vorläufig
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
+- **Ergänzt durch:** 0083 (Vorlagen je Raumart)
 - **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
   0051 (Speichern), 0055 (Möbelmodelle), 0068 (Lichtschalter)
 

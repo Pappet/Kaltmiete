@@ -59,6 +59,7 @@ PropsFile(
         Prop(id: "chair", model: "props/furniture/chair.glb", min: (-0.225, 0.000, -0.204), max: (0.225, 0.880, 0.220)), // 540
         Prop(id: "change_machine", model: "props/sanitary/change_machine.glb", min: (-0.210, 0.000, -0.130), max: (0.210, 0.680, 0.148)), // 2268
         Prop(id: "chips_bag", model: "props/clutter/chips_bag.glb", min: (-0.091, 0.000, -0.033), max: (0.090, 0.250, 0.033)), // 186
+        Prop(id: "city_bus", model: "props/street/city_bus.glb", min: (-1.495, 0.000, -5.320), max: (1.535, 3.050, 5.430)), // 2798
         Prop(id: "clothesline", model: "props/street/clothesline.glb", min: (-1.028, 0.000, -0.500), max: (1.028, 1.823, 0.500)), // 800
         Prop(id: "coat_rack", model: "props/furniture/coat_rack.glb", min: (-0.219, 0.000, -0.219), max: (0.219, 1.780, 0.219)), // 1448
         Prop(id: "coffee_cup_saucer", model: "props/clutter/coffee_cup_saucer.glb", min: (-0.070, 0.000, -0.070), max: (0.070, 0.080, 0.070)), // 2786
@@ -180,6 +181,7 @@ PropsFile(
         Prop(id: "street_trash_can", model: "props/street/street_trash_can.glb", min: (-0.170, 0.000, -0.263), max: (0.170, 1.153, 0.155)), // 1776
         Prop(id: "suitcase", model: "props/clutter/suitcase.glb", min: (-0.223, 0.000, -0.121), max: (0.223, 0.644, 0.131)), // 1388
         Prop(id: "table_lamp", model: "props/furniture/table_lamp.glb", min: (-0.122, 0.000, -0.122), max: (0.122, 0.382, 0.122)), // 2404
+        Prop(id: "taxi_sedan", model: "props/street/taxi_sedan.glb", min: (-0.939, 0.000, -2.220), max: (0.939, 1.560, 2.226)), // 1380
         Prop(id: "tin_can", model: "props/clutter/tin_can.glb", min: (-0.043, 0.000, -0.043), max: (0.043, 0.116, 0.043)), // 2468
         Prop(id: "toilet", model: "props/sanitary/toilet.glb", min: (-0.200, 0.000, -0.280), max: (0.200, 0.836, 0.300)), // 1348
         Prop(id: "toilet_paper_holder", model: "props/sanitary/toilet_paper_holder.glb", min: (-0.100, 0.000, -0.100), max: (0.100, 0.654, 0.100)), // 3766
@@ -188,6 +190,7 @@ PropsFile(
         Prop(id: "toolbox_open", model: "props/tools/toolbox_open.glb", min: (-0.226, 0.000, -0.153), max: (0.226, 0.294, 0.105)), // 808
         Prop(id: "tote_bag", model: "props/clutter/tote_bag.glb", min: (-0.190, 0.000, -0.050), max: (0.190, 0.649, 0.050)), // 964
         Prop(id: "towel_rail", model: "props/sanitary/towel_rail.glb", min: (-0.300, 0.000, 0.000), max: (0.300, 0.586, 0.097)), // 372
+        Prop(id: "tram_car", model: "props/street/tram_car.glb", min: (-1.212, 0.000, -5.400), max: (1.212, 3.850, 5.400)), // 3256
         Prop(id: "tram_stop", model: "props/street/tram_stop.glb", min: (-1.675, 0.000, -0.815), max: (1.675, 3.000, 0.815)), // 972
         Prop(id: "trash_bag", model: "props/clutter/trash_bag.glb", min: (-0.240, 0.000, -0.240), max: (0.249, 0.625, 0.240)), // 936
         Prop(id: "trash_bin", model: "props/street/trash_bin.glb", min: (-0.305, 0.000, -0.391), max: (0.305, 1.057, 0.361)), // 768

@@ -80,3 +80,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, zwei Punkte vorläufig |
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zehn Punkte vorläufig |
 | 0079 | Figuren tragen Mütze und Werkzeug | vorgeschlagen, ein Punkt festgelegt, acht vorläufig |
+| 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
