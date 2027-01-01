@@ -6,7 +6,7 @@ Scenario(
     name: "Beim Makler",
     district: "mini",
     seed: 1,
-    days: 8,
+    days: 3,
     start: Some("2 10:00"),
     player: Some((
         balance: Some(150_000),

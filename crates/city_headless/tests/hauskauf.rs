@@ -145,7 +145,7 @@ fn erwartungen_und_kennzahlen() {
                 .map(|(_, &m)| m)
         };
         assert_eq!(gross(7, "landlord_c"), None, "Seed {seed}");
-        assert_eq!(gross(7, "Haushalt"), Some(Money(33_600)), "Seed {seed}");
+        assert_eq!(gross(7, "spieler"), Some(Money(33_600)), "Seed {seed}");
     }
 }
 

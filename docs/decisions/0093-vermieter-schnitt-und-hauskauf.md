@@ -88,7 +88,8 @@ Nebenkosten je Woche. Zwei sind vermietet, C3 steht leer.
 ### Zustand
 
 - Neue Ressource `Estate` (Angebot, Haus mit Restschuld und Rückstand), gespeichert und erst mit dem Angebot im
-  Hash. Fünf neue Nachrichtenarten, vier neue Zeilen im Rückblick. Rate und Steuer stehen am Haus: Eine geänderte
+  Hash. Fünf neue Nachrichtenarten, vier neue Zeilen im Rückblick. Angebot, offene Rate und Rückgabe
+  halten den Zeitraffer an. Rate und Steuer stehen am Haus: Eine geänderte
   Balance gilt erst für den nächsten Kauf.
 - Wer Mängel bezahlt (`OwnerDirectory`, `OwnerPolicies`), folgt beim Laden aus dem Stand. Ältere Stände laden ohne
   Angebot und bekommen den Aushang aus dem Content.

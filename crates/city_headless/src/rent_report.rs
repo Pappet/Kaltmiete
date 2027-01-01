@@ -42,7 +42,7 @@ pub struct RentMetrics {
     /// `saeumnisgebuehren` und `forderungsausfall` (abgeschriebener Rückstand).
     pub fees: Money,
     pub written_off: Money,
-    /// Je Eigentümer: gezahlte Bruttomiete ohne verrechnete Kaution
+    /// Je Eigentümer (`spieler` für sein gekauftes Haus): gezahlte Bruttomiete ohne verrechnete Kaution
     /// (`miete_brutto`) und an den Versorger abgeführte Nebenkosten
     /// (`nebenkosten`), nur mit Werten.
     pub gross_by_owner: BTreeMap<String, Money>,
@@ -174,7 +174,11 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
             if amount != Money::ZERO {
                 // Mieten fließen um 08:00. Ein Haus wechselt den Eigentümer erst danach
                 // (Notiz 0093), die des Tages gehören also noch dem vorigen.
-                *by_owner.entry(payer_key(landlord)).or_default() += amount;
+                let owner = match landlord {
+                    AccountId::Household(_) => "spieler".to_owned(),
+                    landlord => payer_key(landlord),
+                };
+                *by_owner.entry(owner).or_default() += amount;
             }
         }
         match contract.ended {
