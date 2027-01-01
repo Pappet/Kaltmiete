@@ -7,7 +7,8 @@
 //!
 //! - die Sonne mit Schatten ([`Lighting::sun`]) und die Himmelsfarbe;
 //! - je Raum und Blickrichtung ein Texel der Lichttextur ([`texel`]). Sie ersetzt das
-//!   Umgebungslicht; Lampen sind keine eigenen Lichtquellen.
+//!   Umgebungslicht; Lampen sind keine eigenen Lichtquellen. Ihre Schirme leuchten mit
+//!   derselben Stärke, mit der sie den Raum erhellen (Notiz 0085).
 //!
 //! [`LightMode::Fixed`] ist das Arbeitslicht (Taste `T`, `--licht fest`): überall
 //! gleich hell, zu jeder Uhrzeit. Mit ihm sind Messungen und ältere Aufnahmen
@@ -27,7 +28,7 @@ use city_core::{PlaceId, SimTime, TimeScale};
 use city_graybox::RoomDaylight;
 use city_graybox::coords::meters_to_mm;
 use city_graybox::lit::Facing;
-use city_scene::light::{RoomLight, Sky, Viewer, room_lights, sky};
+use city_scene::light::{LIGHT_BELOW, RoomLight, Sky, Viewer, room_lights, sky};
 
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
@@ -148,6 +149,10 @@ const INDOOR_SHARE: f32 = 0.5;
 /// Lampen: warmes Licht, linear und heller als der volle Himmel (Peter, 2026-12-23).
 const LAMP: LinearRgba = LinearRgba::rgb(1.56, 1.26, 0.85);
 
+/// So viel dunkler (‰ draußen) als [`LIGHT_BELOW`] brennen Straßenlaternen voll. Bei 120×
+/// dauert der Übergang rund 0,7 s.
+const STREET_FADE: f32 = 100.0;
+
 /// Nach dieser Zeit (Echtsekunden) hat eine Lampe beim Ein- und Ausschalten zwei
 /// Drittel des Wegs hinter sich.
 const LAMP_SECONDS: f32 = 0.25;
@@ -254,6 +259,13 @@ pub fn texel(outside: u16, room: Option<(u16, f32)>, facing: Facing) -> LinearRg
         (c * part * shade(facing)).min(1.0)
     });
     LinearRgba::rgb(r, g, b)
+}
+
+/// Stärke der Straßenlaternen von 0 bis 1: an, sobald draußen Räume Licht bräuchten. Sie
+/// hängt nur von der Helligkeit draußen ab und kann deshalb bei keinem Tempo blinken.
+fn street_lamps(outside: u16) -> f32 {
+    let dark = (f32::from(LIGHT_BELOW) - f32::from(outside)) / STREET_FADE;
+    dark.clamp(0.0, 1.0)
 }
 
 /// Lässt dieser Zeitfaktor Lampen nachleuchten? Bei 1× und 5× blenden sie nur über, bei
@@ -506,9 +518,14 @@ pub fn apply(
         let i = lights.binary_search_by_key(&place, |l| l.place).ok()?;
         Some((lights[i].share, lamps.of(place)))
     };
-    map.paint(&mut images, |place, facing| {
-        texel(outside, place.and_then(room), facing)
-    });
+    map.paint_lamps(
+        &mut images,
+        |place, facing| texel(outside, place.and_then(room), facing),
+        |place| match place {
+            Some(place) => room(place).map_or(0.0, |(_, lamp)| lamp),
+            None => street_lamps(outside),
+        },
+    );
 }
 
 #[cfg(test)]

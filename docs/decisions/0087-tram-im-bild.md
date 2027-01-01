@@ -67,8 +67,10 @@ die Tram, bis sie hindurchfährt. Das Viadukt steht außerhalb des Viertels und 
 bisher: Eine Fahrt dauerte dort zehn Bilder und blitzte nur auf.
 
 **8. Modell.** Die Türen des Modells sitzen in Fahrtrichtung links. Die Ansicht spiegelt es, damit sie zur
-Haltestelle zeigen. Scheinwerfer, Zielanzeige und Rücklichter leuchten jetzt. Die Türen sind Teil des Wagens; offen zeigt
-eine helle Fläche davor den Innenraum.
+Haltestelle zeigen. Die Türen sind Teil des Wagens; offen zeigt eine Fläche davor den Innenraum.
+
+**9. Licht.** Scheinwerfer, Zielanzeige, Rücklichter und Innenraum gehen mit den Straßenlaternen an und aus, auf
+demselben Weg (Notiz 0085). Licht auf die Fahrbahn werfen sie nicht.
 
 ## Alternativen
 

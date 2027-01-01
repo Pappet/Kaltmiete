@@ -11,7 +11,7 @@ use super::riders::{DOORS_AFTER, DOORS_SLIDE};
 use super::{HALF_LENGTH, HALF_WIDTH, OnStreet, Track};
 use crate::graybox::{Cuboid, GROUND_TOP_MM, Occluders, SHADOW_LAYER};
 use crate::light::LightMap;
-use crate::models::{Model, ModelSet, Paints, shadow_material};
+use crate::models::{Model, ModelSet, Paints, Surface, TRAM_INSIDE, shadow_material};
 
 /// Mitte einer Schiene neben der Gleismitte, halbe Breite und Höhe über der Fahrbahn.
 const RAIL: [f32; 3] = [0.72, 0.035, 0.012];
@@ -92,8 +92,15 @@ pub fn spawn(
     let mut paints = Paints::default();
     let (mut triangles, mut shadows, mut parts) = (0, 0, 0);
     let mut build = |root: Entity, model: &Model, commands: &mut Commands| {
-        for (surface, mesh) in model.leaf_meshes(Vec3::ZERO, |_, facing| light.uv(None, facing)) {
-            let material = paints.of(&surface, &mut materials, &light);
+        let lamp = |surface: &Surface| models.as_ref()?.tram_lamp(surface);
+        for (surface, mesh) in model.surface_meshes(|s, facing| match lamp(s) {
+            Some(lamp) => light.lamp_uv(lamp, None, facing),
+            None => light.uv(None, facing),
+        }) {
+            let material = match lamp(&surface) {
+                Some(lamp) => materials.add(light.lamp_material(lamp)),
+                None => paints.of(&surface, &mut materials, &light),
+            };
             triangles += mesh.indices().map_or(0, |i| i.len() / 3);
             parts += 1;
             commands.spawn((
@@ -130,15 +137,24 @@ pub fn spawn(
         ));
     }
     let [wide, low, high, side] = DOORWAY;
-    let doorway = meshes.add(light.sided_mesh([(
+    // Ohne Modell leuchtet er nicht.
+    let lamp = models.as_ref().and_then(|m| m.tram_lamp(&TRAM_INSIDE));
+    let mut doorway = crate::graybox::sides_mesh([(
         [[-wide, low, side - 0.01], [wide, high, side]],
-        Facing::ALL.map(|f| (f == Facing::South).then_some((None, f))),
-    )]));
-    // Innen brennt Licht, wie an den Laternen zu jeder Zeit.
-    let inside = materials.add(StandardMaterial {
-        emissive: LinearRgba::rgb(0.34, 0.26, 0.13),
-        ..plain(Color::srgb(0.10, 0.09, 0.07), 0.9)
-    });
+        Facing::ALL.map(|f| f == Facing::South),
+    )]);
+    let (uv, inside) = match lamp {
+        Some(lamp) => (
+            light.lamp_uv(lamp, None, Facing::South),
+            light.lamp_material(lamp),
+        ),
+        None => (
+            light.uv(None, Facing::South),
+            light.lit(plain(Color::srgb(0.24, 0.22, 0.19), 0.9)),
+        ),
+    };
+    doorway.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![uv; 4]);
+    let (doorway, inside) = (meshes.add(doorway), materials.add(inside));
     for &x in &line.doors {
         commands.spawn((
             Doorway,
