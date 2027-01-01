@@ -25,8 +25,8 @@
 2 23:30 26.0,1.6,-1.2,0,4        alle lampen_15_makler_aus.png
 2 12:00 fp:33.0,0,19.0,45,8      alle lampen_16_saal_tag.png
 2 20:30 fp:33.0,0,19.0,45,8      alle lampen_17_saal_an.png
-2 20:30 fp:36.0,0,16.0,210,4     alle lampen_18_tafel_an.png
+2 20:30 fp:35.0,0,19.0,-45,8     alle lampen_18_tafel_an.png
 2 20:30 fp:29.4,0,25.4,45,8      alle lampen_19_schlafsaal_an.png
 2 20:30 fp:37.4,0,25.4,45,10     alle lampen_20_notbad_an.png
 2 20:30 fp:25.0,0,19.6,0,10      alle lampen_21_waschraum_an.png
-2 20:30 fp:31.0,0,10.5,180,4     alle lampen_22_saal_von_draussen.png
+2 07:05 fp:4.0,0,10.8,180,4      alle lampen_22_baeckerei_von_draussen.png

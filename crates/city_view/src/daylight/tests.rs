@@ -856,9 +856,10 @@ fn lampe_und_raum_sind_gleich_hell() {
 }
 
 /// Im Arbeitslicht, und damit auch bei „Max“, leuchtet keine Lampe.
+/// Um 06:00 ist es dunkel, und die Ersten sind wach.
 #[test]
 fn im_arbeitslicht_sind_lampen_aus() {
-    let mut app = town_with(SimTime::at(1, 19, 0), TimeScale::X1, ModelSet::with_lamps);
+    let mut app = town_with(SimTime::at(1, 6, 0), TimeScale::X1, ModelSet::with_lamps);
     let glowing = |app: &App| {
         let map = app.world().resource::<LightMap>();
         let images = app.world().resource::<Assets<Image>>();
