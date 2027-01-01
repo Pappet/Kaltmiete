@@ -3,13 +3,11 @@
 
 use crate::buildings::UnitRef;
 use crate::history::History;
-use city_content::{Registry, ScenarioDef, resolve_intents};
-use city_core::SimTime;
-use city_nav_grid::GridBackend;
+use city_content::{Registry, ScenarioDef};
+use city_run::{Nav, Plan};
 use city_sim::SimWorld;
 use city_sim::maintenance::UnitIndex;
 use city_sim::player::run_up_line;
-use std::sync::Arc;
 
 /// Ansicht im mittleren Bereich.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,35 +79,17 @@ pub fn start_tab(tab: Option<Tab>, unit: Option<&UnitRef>) -> Tab {
 /// Unbekanntes Viertel, ein Spieler ohne Wohnung, oder Intents zusammen mit Kopien des Viertels: Die
 /// Navigation gilt für genau eines.
 pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWorld, String> {
-    let mut sim = SimWorld::new(scenario.seed, registry);
-    let districts = scenario.districts();
-    for district in &districts {
-        sim.populate_district(registry, district)
-            .map_err(|e| format!("Viertel `{district}`: {e}"))?;
+    let mut plan = Plan::from_scenario(scenario)?;
+    if !plan.intents.is_empty() {
+        let districts = plan.districts.len();
+        if districts != 1 {
+            return Err(format!(
+                "Intents im Szenario gehen nur mit einem Viertel, nicht mit {districts}"
+            ));
+        }
+        plan.nav = Nav::Grid;
     }
-    if scenario.start.is_none() {
-        move_in(&mut sim, registry, scenario)?;
-    }
-    if scenario.intents.is_empty() {
-        return Ok(sim);
-    }
-    let [district] = districts.as_slice() else {
-        return Err(format!(
-            "Intents im Szenario gehen nur mit einem Viertel, nicht mit {}",
-            districts.len()
-        ));
-    };
-    let geometry = city_graybox::registry_nav_geometry(registry, district)
-        .ok_or_else(|| format!("Raster-Navigation: Viertel `{district}` fehlt"))?;
-    sim.set_nav(Arc::new(GridBackend), geometry)
-        .map_err(|e| format!("Raster-Navigation: {e}"))?;
-    let intents =
-        resolve_intents(registry, district, &scenario.intents).map_err(|e| e.to_string())?;
-    for (tick, intent) in intents {
-        sim.push_intent(tick, intent)
-            .map_err(|e| format!("Intent für {tick}: {e}"))?;
-    }
-    Ok(sim)
+    Ok(city_run::build(plan, registry)?.0)
 }
 
 /// Rechnet bis zur Startzeit des Szenarios und lässt den Spieler dort einziehen, wenn es
@@ -123,23 +103,11 @@ pub fn run_up(
     registry: &Registry,
     scenario: &ScenarioDef,
 ) -> Result<(), String> {
-    let Some(at) = scenario.start_time().map_err(|e| e.to_string())? else {
+    let Some(arrival) = Plan::from_scenario(scenario)?.arrival() else {
         return Ok(());
     };
-    while sim.now() < at {
-        let midnight = SimTime::at(sim.now().day() + 1, 0, 0);
-        history.advance(sim, midnight.min(at));
-        eprintln!("{}", run_up_line(sim.now(), at));
-    }
-    move_in(sim, registry, scenario)
-}
-
-/// Lässt den Spieler des Szenarios jetzt einziehen, falls es einen hat.
-fn move_in(sim: &mut SimWorld, registry: &Registry, scenario: &ScenarioDef) -> Result<(), String> {
-    let Some(player) = &scenario.player else {
-        return Ok(());
-    };
-    sim.spawn_player(registry, &scenario.district, player)
-        .map(|_| ())
-        .map_err(|e| format!("Spieler: {e}"))
+    arrival.run_up(sim, registry, |sim, to| {
+        history.advance(sim, to);
+        eprintln!("{}", run_up_line(sim.now(), arrival.at));
+    })
 }

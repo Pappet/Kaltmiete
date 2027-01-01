@@ -57,12 +57,12 @@ jobs:
       - name: Clippy
         run: >-
           cargo clippy --all-targets
-          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_run -p city_scene -p city_save -p city_headless
           -- -D warnings
       - name: Tests
         run: >-
           cargo test
-          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_run -p city_scene -p city_save -p city_headless
       - name: Profiling-Features (Issue #42, ohne Tracy-Server)
         run: |
           cargo clippy -p city_headless --all-targets --features profile,tracy -- -D warnings

@@ -87,3 +87,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
 | 0085 | Lampen gehen mit dem Raumlicht | vorgeschlagen, fünf Punkte vorläufig |
 | 0087 | Die Tram im Bild | vorgeschlagen, zwei Punkte festgelegt, neun vorläufig |
+| 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
