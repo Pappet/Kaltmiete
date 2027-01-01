@@ -385,7 +385,6 @@ Am 2026-12-09 freigegeben:
 | MVP-Schnitt wie oben | angenommen (Entscheidung 0003) |
 | Navigation im MVP | `city_nav_grid` als eigene Rasterlösung (0004) |
 | Grafikstil im MVP | Graubox; endgültiger Stil nach dem MVP (0005) |
-| Neue Orte nach dem MVP | Ja, erst nach dem Vermieter-Teil (M5); zuerst die Kneipe (Peter, 2027-01-01) |
 | Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit (Teil von 0003) |
 | Einstieg in M3 | parallel zu M2, sobald M1 abgenommen ist |
 
@@ -394,3 +393,9 @@ Am 2026-12-16 ergänzt:
 | Entscheidung | Ergebnis |
 | --- | --- |
 | Pfand sammeln im MVP | aufgenommen: Simulation in M2 (2.15), Darstellung in M3 (3.12), Spieler in M4 (4.15); Handel und Trödelladen bleiben draußen. Verbindlich ist die Schnitt-Tabelle (Entscheidung 0003) |
+
+Am 2027-01-01 ergänzt (Peter):
+
+| Entscheidung | Ergebnis |
+| --- | --- |
+| Neue Orte nach dem MVP | ja, nach dem Vermieter-Teil (M5); zuerst die Kneipe |
