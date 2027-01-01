@@ -31,6 +31,7 @@
 
 use super::*;
 use crate::components::PlayerControlled;
+use crate::departure::{Departure, Departures};
 use crate::intents::SimInputs;
 use crate::player::by_hand;
 use crate::scheduler::LodLevel;
@@ -103,14 +104,39 @@ fn whereabouts<'a>(
     id: AgentId,
     entity: Entity,
 ) -> Result<Whereabouts<'a>, LodError> {
-    let place = |place| nav.geometry.place(place).ok_or(LodError::NoTile);
     let location = world.get::<Location>(entity).ok_or(LodError::NoTile)?;
-    let here = place(location.place)?;
     let phase = world.get::<CurrentTask>(entity).map(|task| &task.phase);
-    let Some(&TaskPhase::Travelling {
-        next, leg_arrival, ..
-    }) = phase
-    else {
+    let edge = match phase {
+        Some(&TaskPhase::Travelling {
+            next, leg_arrival, ..
+        }) => Some((next, leg_arrival)),
+        _ => None,
+    };
+    on_way(world, nav, id, location.place, edge)
+}
+
+/// Wo ein Ausgezogener ist (Issue #206).
+fn departure_at<'a>(
+    world: &World,
+    nav: &'a Nav,
+    id: AgentId,
+    departure: &Departure,
+) -> Result<Whereabouts<'a>, LodError> {
+    let edge = departure.leg.map(|leg| (leg.next, leg.arrival));
+    on_way(world, nav, id, departure.place, edge)
+}
+
+/// Wer in `place` ist, `edge` nennt den nächsten Ort und die Ankunft dort.
+fn on_way<'a>(
+    world: &World,
+    nav: &'a Nav,
+    id: AgentId,
+    place: PlaceId,
+    edge: Option<(PlaceId, SimTime)>,
+) -> Result<Whereabouts<'a>, LodError> {
+    let here = nav.geometry.place(place).ok_or(LodError::NoTile)?;
+    let place = |place| nav.geometry.place(place).ok_or(LodError::NoTile);
+    let Some((next, leg_arrival)) = edge else {
         return Ok(Whereabouts { here, edge: None });
     };
     let next = place(next)?;
@@ -160,12 +186,10 @@ fn focus_points(world: &World, nav: &Nav) -> Vec<FocusPoint> {
 /// LOD 0 geeignet ist.
 fn eligible(
     world: &World,
-    nav: &Nav,
     focus: &[FocusPoint],
     id: AgentId,
-    entity: Entity,
+    (at, level): (&Whereabouts, LodLevel),
 ) -> Option<i64> {
-    let at = whereabouts(world, nav, id, entity).ok()?;
     let shown = at.shown_mm(id);
     let distance2 = focus
         .iter()
@@ -176,7 +200,7 @@ fn eligible(
                 .sum::<i64>()
         })
         .min()?;
-    let limit = match world.get::<SimLod>(entity)?.level {
+    let limit = match level {
         LodLevel::Full => LOD0_RELEASE_MM,
         LodLevel::Abstract => LOD0_RADIUS_MM,
     };
@@ -206,7 +230,11 @@ fn chosen(world: &World) -> (BTreeSet<AgentId>, usize) {
         .filter(|&(&id, _)| !is_pinned(world, id))
         .filter_map(|(&id, &entity)| {
             let distance2 = match world.get::<PlayerControlled>(entity) {
-                None => eligible(world, nav, &focus, id, entity)?,
+                None => {
+                    let at = whereabouts(world, nav, id, entity).ok()?;
+                    let level = world.get::<SimLod>(entity)?.level;
+                    eligible(world, &focus, id, (&at, level))?
+                }
                 // Von Hand ist sein Körper der First-Person-Controller.
                 Some(_) if by_hand(world, entity) => return None,
                 Some(_) => whereabouts(world, nav, id, entity).ok().map(|_| 0)?,
@@ -214,6 +242,16 @@ fn chosen(world: &World) -> (BTreeSet<AgentId>, usize) {
             Some((distance2, id))
         })
         .collect();
+    let leaving = world.resource::<Departures>().iter();
+    candidates.extend(leaving.filter_map(|(id, departure)| {
+        let at = departure_at(world, nav, id, departure).ok()?;
+        let level = match departure.body {
+            Some(_) => LodLevel::Full,
+            None => LodLevel::Abstract,
+        };
+        let distance2 = eligible(world, &focus, id, (&at, level))?;
+        (!is_pinned(world, id)).then_some((distance2, id))
+    }));
     candidates.sort_unstable();
     let over = candidates.len().saturating_sub(LOD0_BUDGET);
     candidates.truncate(LOD0_BUDGET);
@@ -241,9 +279,25 @@ pub(crate) fn assign_lod(world: &mut World) {
             demote(world, entity);
         }
     }
+    let leaving = world.resource::<Departures>().0.iter();
+    let leaving = leaving.filter(|(_, d)| d.body.is_some());
+    let leaving: Vec<AgentId> = leaving.map(|(&id, _)| id).collect();
+    for id in leaving {
+        if !chosen.remove(&id) && !is_pinned(world, id) {
+            with_departure(world, id, |world, departure| {
+                departing::drop_body(world, departure);
+            });
+            world.resource_mut::<LodStats>().demotions += 1;
+        }
+    }
     for id in chosen {
-        let entity = world.resource::<AgentIndex>().0[&id];
-        let promoted = promote(world, id, entity);
+        let entity = world.resource::<AgentIndex>().0.get(&id).copied();
+        let promoted = match entity {
+            Some(entity) => promote(world, id, entity),
+            None => with_departure(world, id, |world, departure| {
+                promote_departure(world, id, departure)
+            }),
+        };
         debug_assert_eq!(promoted, Ok(()), "{id} ist geeignet");
     }
     let any = world.resource::<FullCount>().0 > 0;
@@ -266,16 +320,9 @@ pub(crate) fn promote(world: &mut World, id: AgentId, entity: Entity) -> Result<
     let from = at.here.place;
     let mut offset = None;
     let body = if let Some(edge) = &at.edge {
-        let nearest = |tile, p| nav.nearest(tile, p);
-        let on_mesh = project_leg_point(at.here, edge.next, edge.portal, edge.at, nearest);
-        let (shown, beyond) = edge.at;
-        let (pos, tile) = on_mesh.unwrap_or_else(|| {
-            let side = if beyond { edge.next } else { at.here };
-            (nav.standpoint(id, side), side.tile)
-        });
-        let [dx, dz] = [0, 2].map(|k| u64::from(pos[k].abs_diff(shown[k])));
-        offset = Some((dx * dx + dz * dz).isqrt());
-        Body::standing(pos, 0, Some(tile))
+        let (body, by) = body_on_edge(nav, id, at.here, edge);
+        offset = Some(by);
+        body
     } else {
         slot_body(world, nav, id, entity, at.here).unwrap_or_else(|| {
             let point = nav.standpoint(id, at.here);
@@ -284,12 +331,72 @@ pub(crate) fn promote(world: &mut World, id: AgentId, entity: Entity) -> Result<
     };
     raise(world, entity, body);
     if let Some(offset) = offset {
-        let mut stats = world.resource_mut::<LodStats>();
-        stats.promoted_en_route += 1;
-        stats.max_promote_offset_mm = stats.max_promote_offset_mm.max(offset);
+        note_en_route(world, offset);
         // Auch im Tick der Ankunft: Nur dieser Aufruf führt den Körper auf der
         // letzten Kante noch zum Slot.
         start_edge(world, id, entity, from);
+    }
+    Ok(())
+}
+
+/// Körper auf dem Netz neben dem Punkt der Kante, den LOD 2 zeigt, und sein waagerechter
+/// Abstand dazu.
+fn body_on_edge(nav: &Nav, id: AgentId, here: &NavPlace, edge: &Edge) -> (Body, u64) {
+    let nearest = |tile, p| nav.nearest(tile, p);
+    let on_mesh = project_leg_point(here, edge.next, edge.portal, edge.at, nearest);
+    let (shown, beyond) = edge.at;
+    let (pos, tile) = on_mesh.unwrap_or_else(|| {
+        let side = if beyond { edge.next } else { here };
+        (nav.standpoint(id, side), side.tile)
+    });
+    let [dx, dz] = [0, 2].map(|k| u64::from(pos[k].abs_diff(shown[k])));
+    let offset = (dx * dx + dz * dz).isqrt();
+    (Body::standing(pos, 0, Some(tile)), offset)
+}
+
+fn note_en_route(world: &mut World, offset: u64) {
+    let mut stats = world.resource_mut::<LodStats>();
+    stats.promoted_en_route += 1;
+    stats.max_promote_offset_mm = stats.max_promote_offset_mm.max(offset);
+}
+
+/// Führt `f` mit dem Ausgezogenen `id` aus, der solange nicht in der Welt steht.
+fn with_departure<R>(
+    world: &mut World,
+    id: AgentId,
+    f: impl FnOnce(&mut World, &mut Departure) -> R,
+) -> R {
+    world.resource_scope(|world, mut departures: Mut<Departures>| {
+        f(world, departures.0.get_mut(&id).expect("ausgezogen"))
+    })
+}
+
+/// Wie [`promote`] für einen Ausgezogenen. Wer wartet, steht am Standpunkt.
+fn promote_departure(
+    world: &mut World,
+    id: AgentId,
+    departure: &mut Departure,
+) -> Result<(), LodError> {
+    let nav = world.get_resource::<Nav>().ok_or(LodError::NoNav)?;
+    let at = departure_at(world, nav, id, departure)?;
+    let (body, offset) = match &at.edge {
+        Some(edge) => {
+            let (body, offset) = body_on_edge(nav, id, at.here, edge);
+            (body, Some(offset))
+        }
+        None => {
+            let point = nav.standpoint(id, at.here);
+            (Body::standing(point, 0, Some(at.here.tile)), None)
+        }
+    };
+    departure.body = Some(body);
+    world.resource_mut::<FullCount>().0 += 1;
+    world.resource_mut::<LodStats>().promotions += 1;
+    if let Some(offset) = offset {
+        note_en_route(world, offset);
+        // Im Tick der Ankunft ist der Rest der Kante keine Zeit mehr; die nächste
+        // beginnt gleich in der Ausführung.
+        departing::start_leg(world, id, departure);
     }
     Ok(())
 }
