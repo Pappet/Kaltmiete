@@ -10,10 +10,14 @@
 
 mod atlas;
 mod bake;
+mod depth;
 pub mod pattern;
+mod props;
 
 use std::cmp::Ordering;
 
+use crate::props::dress_shared;
+pub use crate::props::{PropMaterial, Shared};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     camera::primitives::Aabb,
@@ -220,6 +224,8 @@ pub struct Materials {
     base: Handle<Image>,
     noise: Handle<Image>,
     palette: Handle<Image>,
+    states: Handle<Image>,
+    spots: Handle<Image>,
     atlas: Handle<Image>,
     pages: Pages,
     orders: Vec<Order>,
@@ -239,15 +245,18 @@ pub struct LayeredMaterialPlugin(pub MaterialsDef);
 
 impl Plugin for LayeredMaterialPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "grid.wesl");
         load_shader_library!(app, "layers.wesl");
         embedded_asset!(app, "layered.wesl");
         bake::build(app);
+        props::build(app);
+        depth::build(app);
         app.add_plugins(MaterialPlugin::<LayeredMaterial>::default());
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let materials = Materials::build(self.0.clone(), &mut images);
         app.insert_resource(materials).add_systems(
             PostUpdate,
-            (dress_models, lay_out, update_materials)
+            (dress_models, dress_shared, lay_out, update_materials)
                 .chain()
                 .after(TransformSystems::Propagate)
                 .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
@@ -268,6 +277,14 @@ fn flat(width: usize, height: usize, data: Vec<u8>, format: TextureFormat) -> Im
     };
     let usage = RenderAssetUsages::RENDER_WORLD;
     Image::new(size, TextureDimension::D2, data, format, usage)
+}
+
+/// Ein Byte je Zustand, auch in der Hauptwelt: [`Materials::set_states`] vergleicht damit.
+fn states_image(width: usize, data: Vec<u8>) -> Image {
+    let height = data.len() / width;
+    let mut image = flat(width, height, data, TextureFormat::R8Unorm);
+    image.asset_usage = RenderAssetUsages::default();
+    image
 }
 
 /// Leerer Atlas; füllen wird ihn die Grafikkarte.
@@ -343,6 +360,8 @@ impl Materials {
             base: images.add(base),
             noise: images.add(noise),
             palette: images.add(palette),
+            states: images.add(states_image(1, vec![255])),
+            spots: images.add(props::spots_image(&def)),
             atlas: images.add(atlas_image(
                 Pages {
                     height: 32,
@@ -355,6 +374,28 @@ impl Materials {
             shared: BTreeMap::new(),
             def,
         }
+    }
+
+    /// Setzt den Zustand (1 = gut, 0 = verfallen) aller Dinge mit [`Shared`], je Zeile gleich
+    /// viele. Die Größe muss vor dem ersten Bild feststehen: Danach schreibt Bevy in dieselbe
+    /// Textur, und kein Material wird neu gebaut.
+    pub fn set_states(&self, images: &mut Assets<Image>, width: usize, states: &[f32]) {
+        debug_assert!(states.len().is_multiple_of(width.max(1)));
+        let byte = |s: &f32| (s.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let data: Vec<u8> = states.iter().map(byte).collect();
+        let same = |image: &Image| image.data.as_ref() == Some(&data);
+        if data.is_empty() || images.get(&self.states).is_none_or(same) {
+            return;
+        }
+        if let Some(mut image) = images.get_mut(&self.states) {
+            *image = states_image(width, data);
+        }
+    }
+
+    /// Die Bytes aus [`Self::set_states`].
+    pub fn states<'a>(&self, images: &'a Assets<Image>) -> &'a [u8] {
+        let image = images.get(&self.states);
+        image.and_then(|i| i.data.as_deref()).unwrap_or_default()
     }
 
     fn material(
@@ -488,6 +529,14 @@ impl Materials {
             ..default()
         };
         params.layers[..stack.len()].copy_from_slice(&stack);
+        if let Kind::Prop(name) = &layered.kind
+            && let Some(prop) = self.def.prop(name)
+            && let Some((texture, strength)) = &prop.texture
+        {
+            params.layers[0].look.y = i32::from(prop.upright);
+            params.layers[0].look.x = index_of(&self.def.textures, texture);
+            params.layers[0].wear.x = *strength;
+        }
         params.overlays[..overlays.len()].copy_from_slice(&overlays);
         params.number_colors();
         params.sources[..sources.len()].copy_from_slice(sources);
@@ -541,6 +590,7 @@ fn lay_out(
     mut materials: ResMut<Materials>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut walls: ResMut<depth::Walls>,
     parts: Query<(Entity, &Layered, &Mesh3d, &GlobalTransform)>,
 ) {
     if materials.pages != Pages::default() {
@@ -567,6 +617,7 @@ fn lay_out(
         // Ohne Meldung: Neu ist das Mesh ohnehin, und nach dem ersten Bild hat Bevy seine
         // Daten nicht mehr.
         if let Some(mesh) = meshes.get_mut_untracked(&handle) {
+            walls.add(entity, mesh, &place);
             let corners = atlas::corners(mesh, &place, &parts);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, corners);
         }

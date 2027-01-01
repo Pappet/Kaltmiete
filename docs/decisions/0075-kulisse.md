@@ -219,7 +219,7 @@ draußen Blicke zu jedem Stück, und keins, das frei zu sehen ist, darf fehlen.
   ihn hindurch anderswo hinscheint.
 - Was durch eine Wand ragt, wird immer gezeichnet.
 - Im Beobachter ändert sich nichts, dort fehlen Decken und Dächer.
-- **Möbel** bleiben, wie sie sind, bis #282 fertig ist. Danach lassen sie sich genauso teilen.
+- **Möbel** zeichnet die Ansicht weiter auch hinter Wänden. Sie lassen sich genauso teilen; das ist offen.
 
 Dreiecke je Bild, gezählt beim Einlaufen von `--messen`, mit Kapseln statt Figuren und ohne
 Schichtmaterial:

@@ -613,7 +613,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 41] = [
+    const KEPT: [(&str, &str); 42] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -664,9 +664,15 @@ fn jede_ressource_ist_eingeordnet() {
         ("TickSpent", "Messwert je Bild"),
         ("Track", "Content"),
         ("ViewCut", "Schalter der Ansicht"),
+        (
+            "Worn",
+            "Content; der Zustand kommt jedes Bild aus der Simulation",
+        ),
     ];
     // Zeiger, Kompass, Warmlauf der Schatten, Graphen der Clips: nichts davon kennt den Lauf.
-    const LOCALS: [&str; 5] = [
+    // `bridge::ticked` merkt sich den Tick und fragt dazu, ob neu geladen ist.
+    const LOCALS: [&str; 6] = [
+        "bridge.rs: Option<SimTime>",
         "compass.rs: Option<f32>",
         "daylight.rs: u32",
         "figures/motion.rs: bool",

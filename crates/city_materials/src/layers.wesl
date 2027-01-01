@@ -3,11 +3,11 @@
 //
 // Die Formeln stehen für zwei Shader bereit: `layered.wesl` rechnet sie in jedem Bild,
 // `bake.wesl` einmal vorab in den Atlas.
-const TEXELS: f32 = 64.0;
-const TILE: i32 = 320;
+import super::grid::{
+    TEXELS, TILE, NONE, Plane, hash_with, wrap,
+};
+
 const NOISE: i32 = 512;
-const LAST_MIP: i32 = 5;
-const NONE: i32 = -1;
 // Ab diesem Platz in `slots` stehen die Auflagen.
 const FIRST_OVERLAY: i32 = 12;
 // Darunter gilt eine Fläche als nass.
@@ -55,25 +55,10 @@ struct Params {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var base_textures: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var noise_texture: texture_2d<f32>;
 
-// Fläche, auf der das Raster liegt: welche Achse fehlt, und wo sie steht.
-struct Plane {
-    axis: i32,
-    depth: f32,
-}
-
 // Weniger feine Flecken, je gröber die Texel der Ferne sind. Sonst krisselt es dort.
 var<private> calm: f32 = 1.0;
-
 fn hash(cell: vec2<i32>, salt: i32) -> f32 {
-    var n = (bitcast<u32>(cell.x) * 0x9E3779B1u) ^ (bitcast<u32>(cell.y) * 0x85EBCA77u)
-        ^ (bitcast<u32>(salt + params.counts.w * 131) * 0xC2B2AE3Du);
-    n = (n ^ (n >> 15u)) * 0x2C1B3C6Du;
-    n = (n ^ (n >> 12u)) * 0x297A2D39u;
-    return f32((n ^ (n >> 15u)) >> 8u) / 16777216.0;
-}
-
-fn wrap(cell: vec2<i32>, size: i32) -> vec2<i32> {
-    return ((cell % size) + size) % size;
+    return hash_with(cell, salt, params.counts.w);
 }
 
 fn noise(cell: vec2<i32>, salt: i32) -> vec4<f32> {
@@ -199,14 +184,6 @@ fn effect(source: Source, index: i32) -> f32 {
     return source.effects_b[index - 4];
 }
 
-fn bayer(cell: vec2<i32>) -> f32 {
-    let c = vec2<u32>(wrap(cell, 4));
-    var table = array<f32, 16>(
-        0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
-    );
-    return (table[c.y * 4u + c.x] / 16.0 - 0.47) * 0.45;
-}
-
 // Was ein Texel zeigt.
 struct Look {
     // Platz in `slots`; NONE = eigene Farbe des Modells
@@ -237,6 +214,12 @@ fn look_at(coarse: vec2<i32>, mip: i32, plane: Plane) -> Look {
             out.level += edge_shade(top, top_layer(cell - vec2(0, step), plane), 1.4, 2.4);
             out.level += edge_shade(top, top_layer(cell - vec2(step, 0), plane), 0.6, 1.1);
         }
+    } else if params.layers[0].wear.x > 0.0 {
+        // Maserung oder Gewebe eines Modells.
+        let look = params.layers[0].look;
+        let at = select(coarse, coarse.yx, look.y == 1 && plane.axis != 1);
+        let base = textureLoad(base_textures, wrap(at, TILE >> u32(mip)), look.x, mip).r;
+        out.level = (base * 5.0 - 2.6) * params.layers[0].wear.x;
     }
 
     for (var i = 0; i < params.counts.y; i++) {
@@ -284,10 +267,6 @@ fn look_at(coarse: vec2<i32>, mip: i32, plane: Plane) -> Look {
         }
     }
     return out;
-}
-
-fn step_of(coarse: vec2<i32>, level: f32) -> i32 {
-    return clamp(i32(round(level + bayer(coarse))), 0, 5);
 }
 
 // Ein Byte: Farbton (3 Bit), Platz in `slots` (4 Bit), nass (1 Bit).
