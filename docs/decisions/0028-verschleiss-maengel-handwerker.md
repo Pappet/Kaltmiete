@@ -6,7 +6,8 @@
 - **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
   Nachtrag zum Szenario „Ohne Geld“)
 - **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers), 0057
-  (Meldung des Spielers, `landlord_a` „sparsam“)
+  (Meldung des Spielers, `landlord_a` „sparsam“), 0077 (Personaltisch und Pause des
+  Handwerkers)
 
 ## Kontext
 
@@ -517,7 +518,9 @@ Test: `craftsman_waits_at_home_instead_of_driving_to_the_workshop`.
 sammelten sich, und auch Vermieter, die reparieren lassen, verloren ihre Mieter (Notiz 0048,
 Folgen). Von selbst kam das in 144 Läufen über 56 Tage nicht vor.
 
-**Umgesetzt.** Alles Weitere ist vorläufig, siehe Fragen.
+**Festgelegt (Peter, 2026-12-31):** Der auswärtige Betrieb bleibt wie gebaut, mit 150 % und zwei Tagen.
+
+**Umgesetzt.**
 
 - Verliert ein Viertel seinen letzten Handwerker, nimmt ein auswärtiger Betrieb die Aufträge an.
   Ein Viertel, das nie eine Werkstatt hatte, hat weiter keinen Betrieb.
@@ -553,13 +556,6 @@ Mängel in Haus A, dessen Eigentümer nie repariert.
 
 **Nicht gelöst:** Die Werkstatt bleibt leer, bis es Neuvermietung gibt (M5). Von der Meldung bis zur
 Reparatur vergehen bis zu 103 Stunden, `RepairTime(72)` hielte ein solcher Lauf also nicht.
-
-**Fragen an Peter.**
-
-1. **Vorläufig, Frage an Peter:** Soll ein auswärtiger Betrieb einspringen? Empfehlung: ja.
-   Notiz 0048 (Frage 5) empfahl, die Lücke in M2 hinzunehmen und das später so zu lösen.
-2. **Vorläufig, Frage an Peter:** 150 % und zwei Tage? Empfehlung: ja. Die Folge bleibt spürbar,
-   aber Haus B verliert niemanden mehr.
 
 Tests: `last_craftsman_leaving_gives_up_district_jobs`,
 `every_priced_type_can_be_repaired_from_outside`,
