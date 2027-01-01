@@ -80,7 +80,7 @@ machte jede Farbkorrektur Spielstände ungültig (wie Notiz 0069, Punkt 6).
 
 Der Spike braucht für das ganze Viertel Minuten, zu lang für jeden Start. Das Ergebnis kommt deshalb in
 einen Zwischenspeicher unter `assets/cache/`, erkannt an der Prüfsumme von Geometrie und Lampen. Fehlt er,
-beginnt das Spiel mit einem groben Feld (rund 10 s auf der CPU) und verfeinert im Hintergrund. Ob das auf die
+beginnt das Spiel mit einem groben Feld (rund 5 s auf der CPU) und verfeinert im Hintergrund. Ob das auf die
 Grafikkarte wandert, entscheidet Schritt 2.
 
 ## Was der Spike zeigt
@@ -93,11 +93,11 @@ von heute, rechts das Feld. Beides sind Bilder des Spikes, nicht des Spiels; Far
 | Gemessen | Ergebnis |
 | --- | --- |
 | Quellen und Messpunkte | 111 Quellen, 66 Gitter, 804 616 Punkte |
-| Sprung zwischen Erdgeschoss und 1. Stock, 62 Stellen im Treppenauge | heute 6,9-fach, Feld im Mittel 1,03-fach, höchstens 1,68-fach |
+| Sprung zwischen Erdgeschoss und 1. Stock, 62 Stellen im Treppenauge (0,25 m, 96 Strahlen) | heute 6,9-fach, Feld im Mittel 1,03-fach, höchstens 1,68-fach |
 | Textur | 19,3 MB |
 | Beiträge je Lampe | 39,5 MB, im größten Raum 138 547 |
 | Rechenzeit fein (0,25 m, 48 Strahlen) | 167 s auf 4 Kernen, ein zweiter Build lief daneben |
-| Rechenzeit grob (0,5 m, 16 Strahlen) | rund 9 s, ebenso |
+| Rechenzeit grob (0,5 m, 16 Strahlen) | rund 5 s, Sprung damit im Mittel 1,08-fach, höchstens 2,93-fach |
 
 - Mit zufälligen Strahlen je Punkt war das Feld fleckig. Dieselben Strahlen an jedem Punkt beheben das
   weitgehend; an Wänden nahe der Lampe bleiben schwache Schlieren.
