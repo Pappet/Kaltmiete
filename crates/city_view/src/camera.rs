@@ -161,14 +161,16 @@ pub fn parse_cam_spec(text: &str) -> Result<CamSpec, String> {
 
 /// `Spieler` oder ein Bewohner nach Nummer der `AgentId`, `Vorname_Nachname` oder Vorname
 /// (der erste nach `AgentId`; Vornamen sind nicht eindeutig, in `mini` mit
-/// Seed 1 gibt es zwei „Peter“).
+/// Seed 1 gibt es zwei „Peter“). Wer ausgezogen und auf dem Weg zur Tram ist, kommt zuletzt.
 pub fn find_agent(sim: &SimWorld, name: &str) -> Option<AgentId> {
     if name == "Spieler" {
         return sim.player();
     }
     let index = &sim.world().resource::<AgentIndex>().0;
+    let leaving = sim.departures();
     if let Ok(n) = name.parse::<u32>() {
-        return index.contains_key(&AgentId(n)).then_some(AgentId(n));
+        let id = AgentId(n);
+        return (index.contains_key(&id) || leaving.get(id).is_some()).then_some(id);
     }
     let matches = |i: &Identity| match name.split_once('_') {
         Some((first, last)) => i.first_name == first && i.last_name == last,
@@ -178,6 +180,11 @@ pub fn find_agent(sim: &SimWorld, name: &str) -> Option<AgentId> {
         .iter()
         .find(|&(_, &e)| sim.world().get::<Identity>(e).is_some_and(matches))
         .map(|(&id, _)| id)
+        .or_else(|| {
+            let mut leaving = leaving.iter();
+            let found = leaving.find(|(_, d)| d.identity.as_ref().is_some_and(matches));
+            found.map(|(id, _)| id)
+        })
 }
 
 /// Ziel der Folgekamera.

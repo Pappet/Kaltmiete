@@ -61,6 +61,16 @@ Viertel (Notiz 0070).
 - **In die Hand** kommt der Koffer mit der Tabelle aus Issue #279, sobald sie auf main ist. Sie
   schlägt heute die Rolle über den `AgentIndex` nach; Ausgezogene stehen dort nicht.
 
+## Messung
+
+- **Gegen main, zehn Szenarien** (Seed 1, darunter `zahlungsunfaehiger_mieter`,
+  `vernachlaessigter_mangel`, `raeumung_spieler` und `mini_56_tage_gebraucht`): Jeder Tages-Hash und
+  jede Kennzahl ist gleich. Anders ist nur `schedule_runs` am Tag des Auszugs: 7 und 3 Schritte mehr.
+- **Dauer:** `vernachlaessigter_mangel` 3,3 Spielminuten von der Wohnung bis zur Haltestelle (bei 1× rund
+  13 s), `zahlungsunfaehiger_mieter` 10,7 (rund 43 s).
+- **LOD 0:** Ziehen alle zugleich aus, gehen bis zu 15 Körper, ohne Sprung, Ersatzstrecke oder Abgleich.
+- **Rechenaufwand** nach Notiz 0072: 0,3 % mehr als main auf derselben Maschine.
+
 ## Alternativen
 
 - **Task „Auszug“ für den Bewohner:** Er bliebe bis zur Tram Agent mit Haushalt oder bräuchte überall

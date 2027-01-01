@@ -1,0 +1,17 @@
+# Aufnahmeserie „Auszug mit Koffer“ (#206, Notiz 0080): Ein Haushalt aus Haus C zieht aus, weil
+# seine Heizung nie repariert wird. Die Zeiten gelten für Seed 1.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); der Vorlauf rechnet 18 Tage:
+#   city_view --headless --scenario scenarios/vernachlaessigter_mangel.ron --shots crates/city_view/shots/auszug.txt --out DIR
+#
+# Worauf zu achten ist:
+# - Der Koffer hängt rechts neben dem Träger, der Griff auf Höhe der Hand, und steckt nicht im
+#   Bein.
+# - Das Schild sagt „zieht aus“.
+
+licht tag
+
+19 08:00:30 folge:Sandra_Krüger@1.8,1.6,2.2   auto  auszug_01_wohnung.png
+19 08:01:40 folge:Sandra_Krüger@1.6,1.8,2.0   auto  auszug_02_treppenhaus.png
+19 08:02:20 folge:Sandra_Krüger@2.4,1.5,2.0   auto  auszug_03_gehweg.png
+19 08:03:05 folge:Sandra_Krüger@-2.4,1.5,2.0  auto  auszug_04_haltestelle.png
