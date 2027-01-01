@@ -17,8 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "content/decor/props.ron"
-# Türblätter hängen an Türen, Mützen auf Köpfen.
-SKIP = {"building", "clothing"}
+# Türblätter hängen an Türen, Mützen sitzen auf Köpfen.
+DOOR_LEAF = "door_"
 
 HEAD = """\
 // Katalog der Kulisse (Notiz 0075): alle Props, die sich ohne Funktion aufstellen lassen.
@@ -87,7 +87,8 @@ def main():
     sources = sorted((ROOT / "assets/sources/props").rglob("*.sculta"), key=lambda p: p.stem)
     lines = []
     for source in sources:
-        if source.parent.name in SKIP:
+        leaf = source.parent.name == "building" and source.stem.startswith(DOOR_LEAF)
+        if leaf or source.parent.name == "clothing":
             continue
         model = source.relative_to(ROOT / "assets/sources").with_suffix(".glb")
         built = ROOT / "assets" / model
