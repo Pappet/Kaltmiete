@@ -1,6 +1,6 @@
 # 0080 – Auszug mit Koffer zur Tram
 
-- **Status:** vorgeschlagen, Frage 2 festgelegt (Peter, 2027-01-01), zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, ein Punkt festgelegt (Frage 2), zehn vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Folgeaufgabe aus 2.9, Issue #206)
 - **Ergänzt:** 0031 (Auszug, Frage 1), 0040 (LOD-Zuweisung), 0047 (Auszug aus Unzufriedenheit),
@@ -138,7 +138,7 @@ Zu Frage 2. Code: `city_sim::rent::moving_day`.
 
 ### Messung
 
-Wer um 08:00 zu Hause ist und von dort losgeht, Seeds 1–12:
+Wer um 08:00 zu Hause ist und von dort losgeht, Seeds 1–12, „vorher“ auf main 4353630 (mit #351):
 
 | | vorher | nachher |
 | --- | --- | --- |
@@ -147,7 +147,8 @@ Wer um 08:00 zu Hause ist und von dort losgeht, Seeds 1–12:
 | `handwerker_auszug` (Test, zwei Haushalte) | 31 von 54 | 54 von 54 |
 | alle 30 zugleich, Dienstag und Sonntag, Seeds 1–8 | Dienstag, Seed 1: 7 von 30 | 480 von 480 |
 
-Läufe ohne Auszug sind unverändert, mit allen Hashes. Mit Auszug weicht der Hash ab dem Morgen davor ab, weil
+Läufe ohne Auszug sind unverändert, mit allen Hashes (zwölf Szenarien gegen main, Seed 1: Nur
+`vernachlaessigter_mangel` und `vertretung_28_tage` weichen ab, in beiden zieht jemand aus). Mit Auszug weicht der Hash ab dem Morgen davor ab, weil
 der Tagesplan anders ist.
 
 ### Vorläufig, Fragen an Peter
