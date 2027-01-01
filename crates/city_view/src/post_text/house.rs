@@ -40,6 +40,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> Option<String> {
         MessageKind::HouseOffer { building, .. } => format!("Zu verkaufen: {}", name(building)),
         MessageKind::HouseBought { building, .. } => format!("{} gehört dir", name(building)),
         MessageKind::HouseRateOpen { .. } => "Rate oder Steuer offen".into(),
+        MessageKind::HouseTaxOpen { .. } => "Grundsteuer offen".into(),
         MessageKind::HouseLost { building } => format!("{} ist verloren", name(building)),
         MessageKind::HousePaidOff { building } => format!("{} ist abbezahlt", name(building)),
         MessageKind::HouseDefect { type_id, .. } => {
@@ -80,11 +81,17 @@ pub fn detail(kind: &MessageKind, now: SimTime, registry: &Registry) -> Option<S
             let (at, away) = (clock_text(*back_at), due_in(*back_at, now));
             format!("Offen sind {open}.\nBleibt etwas offen, ist das Haus weg:\n{at}, {away}.")
         }
+        MessageKind::HouseTaxOpen { open, .. } => format!(
+            "Offen sind {open}. Abgebucht wird,\nsobald Geld da ist. Das Haus bleibt deins."
+        ),
         MessageKind::HouseLost { .. } => {
             "Es war zu lange etwas offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts."
                 .into()
         }
-        MessageKind::HousePaidOff { .. } => "Ab jetzt zahlst du nur noch die Grundsteuer.".into(),
+        MessageKind::HousePaidOff { .. } => {
+            "Ab jetzt zahlst du nur noch die Grundsteuer.\nVerlieren kannst du es nicht mehr."
+                .into()
+        }
         MessageKind::HouseDefect { place, .. } => format!(
             "{}.\nSolange es kaputt ist, steht es oben.\nDort entscheidest du, wer es repariert.",
             address(registry, *place)

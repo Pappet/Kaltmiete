@@ -195,6 +195,12 @@ pub enum MessageKind {
     },
     /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
     TenantCancelled { unit: String, tenant: String },
+    /// Sozialleistung wie in (0), aber kleiner oder 0, weil ihm seit dem letzten Zahltag
+    /// `from_house` von den Mieten blieb (40, Notiz 0099).
+    BenefitCut { amount: Money, from_house: Money },
+    /// Grundsteuer für sein abbezahltes Haus nicht voll gezahlt (41): `open` ist der ganze
+    /// Rückstand. Verlieren kann er es nicht mehr.
+    HouseTaxOpen { building: String, open: Money },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -257,6 +263,12 @@ impl Mailbox {
         }
     }
 
+    /// Entfernt, was mit dem Verlust des Hauses droht: Es ist abbezahlt.
+    pub(crate) fn forget_house_threats(&mut self) {
+        let threat = |kind: &MessageKind| matches!(kind, MessageKind::HouseRateOpen { .. });
+        self.messages.retain(|m| !threat(&m.kind));
+    }
+
     /// Entfernt die Nachrichten zu Objekten, für die `lost` gilt.
     pub(crate) fn forget_objects(&mut self, lost: impl Fn(ObjectId) -> bool) {
         self.messages.retain(|m| match &m.kind {
@@ -265,6 +277,8 @@ impl Mailbox {
             | MessageKind::HouseDefect { object, .. }
             | MessageKind::HouseRepaired { object, .. } => !lost(*object),
             MessageKind::SocialBenefit { .. }
+            | MessageKind::BenefitCut { .. }
+            | MessageKind::HouseTaxOpen { .. }
             | MessageKind::Rent { .. }
             | MessageKind::Reminder { .. }
             | MessageKind::SecondReminder { .. }
@@ -545,6 +559,16 @@ impl MessageKind {
                 h.write_str(unit);
                 h.write_str(tenant);
             }
+            Self::BenefitCut { amount, from_house } => {
+                h.write_u64(40);
+                money(h, *amount);
+                money(h, *from_house);
+            }
+            Self::HouseTaxOpen { building, open } => {
+                h.write_u64(41);
+                h.write_str(building);
+                money(h, *open);
+            }
         }
     }
 }
@@ -559,6 +583,11 @@ pub(crate) fn note_benefit(world: &mut World, household: HouseholdId, amount: Mo
     if household_of_player(world) == Some(household) {
         deliver(world, now, MessageKind::SocialBenefit { amount });
     }
+}
+
+/// Dem Spieler ist am Zahltag die Sozialleistung um den Ertrag seines Hauses gekürzt.
+pub(crate) fn note_benefit_cut(world: &mut World, amount: Money, from_house: Money, now: SimTime) {
+    deliver(world, now, MessageKind::BenefitCut { amount, from_house });
 }
 
 /// Ereignis eines Mietvertrags. Nachzahlungen und was der Vermieter mit dem
