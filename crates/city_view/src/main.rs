@@ -92,6 +92,7 @@ mod saves;
 mod session;
 mod shots;
 mod shutter;
+mod sight;
 mod skin;
 mod switches;
 #[cfg(test)]
@@ -738,6 +739,7 @@ fn main() -> ExitCode {
             }),
             inspect::PathPlugin,
             locks::LocksPlugin,
+            sight::SightPlugin,
             tram::TramPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
@@ -845,6 +847,7 @@ fn setup(
     }
     let frames = models::windows::frames(def, layout, &spaces, &gb.windows, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
+    commands.insert_resource(sight::Sight::new(def, layout, &gb));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
     let no_models = ModelSet::default();
     let lamps = models.iter().flat_map(|m| m.lamps());
