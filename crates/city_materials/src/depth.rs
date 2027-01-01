@@ -178,6 +178,7 @@ impl SpecializedRenderPipeline for DepthPipeline {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     view: ViewQuery<(
         &ExtractedCamera,
@@ -247,7 +248,7 @@ mod tests {
                 .all(|p| (4.5..=5.5).contains(&p[0]))
         );
         walls.show(|_| true);
-        assert_eq!(walls.shown, [0..108]);
+        assert_eq!(walls.shown, vec![0..108; 1]);
         walls.show(|entity| entity != b);
         assert_eq!(walls.shown, [0..36, 72..108]);
     }
