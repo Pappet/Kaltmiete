@@ -66,12 +66,7 @@ impl DecorModels {
         file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
     ) -> (Self, Vec<String>) {
         let decor = &registry.decor;
-        let used: BTreeSet<&str> = decor
-            .districts
-            .values()
-            .flatten()
-            .map(|d| d.def.prop())
-            .collect();
+        let used: BTreeSet<&str> = decor.districts.values().flat_map(|d| d.props()).collect();
         let (mut out, mut notes, mut missing) = (Self::default(), Vec::new(), Vec::new());
         for prop in used.iter().filter_map(|&id| decor.props.get(id)) {
             let read = || file(&prop.model)?.map(|b| Model::read(&b)).transpose();

@@ -3,7 +3,7 @@
 # Ausrichtung: symmetrisch, für Flur und Eingangsbereich.
 
 # Vier ausgestellte Holzfüße mit Bodenkontakt bei z = 0
-_foot_pad = cyl(0.025, 0.032, segs=8, z0=0) | move(0.275, 0, 0)
+_foot_pad = cyl(0.025, 0.032, segs=6, z0=0) | move(0.275, 0, 0)
 _foot_leg = box(0.325, 0.032, 0.032, at=(0, 0, 0))
   | rot(0, 39, 0)
   | move(0.150, 0, 0.135)
@@ -31,7 +31,7 @@ pole = revolve([
     (0.020, 1.715),
     (0.032, 1.745),
     (0.000, 1.780),
-], segs=12)
+], segs=8)
   | smooth(35)
   | mat("wood_walnut", color=(0.42, 0.28, 0.17), roughness=0.62)
 
@@ -43,10 +43,10 @@ _drip_pan = revolve([
     (0.128, 0.068),
     (0.116, 0.050),
     (0.000, 0.050),
-], segs=16)
-_umb_ring = torus(0.130, 0.009, segs=16, rings=5) | move(0, 0, 0.560)
+], segs=12)
+_umb_ring = torus(0.130, 0.009, segs=12, rings=4) | move(0, 0, 0.560)
 _umb_spokes = [
-    cyl(0.007, 0.130, segs=5, axis=x, at=(0.065, 0, 0.560)) | rot(0, 0, 45 + i * 90)
+    cyl(0.007, 0.130, segs=4, axis=x, at=(0.065, 0, 0.560)) | rot(0, 0, 45 + i * 90)
     for i in range(4)
 ]
 
@@ -56,15 +56,13 @@ umbrella_holder = union([_drip_pan, _umb_ring] + _umb_spokes)
 
 # Obere und untere Mantelhaken (gealtertes Messing); die Bögen als Punktlisten, denn arc_tube
 # hat ein Vielfaches der Dreiecke
-_hook_top_arc = tube([(0.0003, 0, 0.0552), (0.0110, 0, 0.0313), (0.0351, 0, 0.0134), (0.0675, 0, 0.0053), (0.1015, 0, 0.0086), (0.1300, 0, 0.0226), (0.1469, 0, 0.0444), (0.1489, 0, 0.0696)], r=0.007, segs=6)
-_hook_top_stem = cyl(0.007, 0.030, segs=6, axis=x, at=(0.015, 0, 0.055))
-_hook_top_tip = sphere(0.013, segs=6, rings=4) | move(0.149, 0, 0.070)
-_hook_top = union([_hook_top_stem, _hook_top_arc, _hook_top_tip]) | move(0.025, 0, 1.615)
+_hook_top_arc = tube([(-0.0100, 0, 0.0552), (0.0240, 0, 0.0190), (0.0675, 0, 0.0053), (0.1180, 0, 0.0150), (0.1489, 0, 0.0696)], r=0.007, segs=6)
+_hook_top_tip = sphere(0.013, segs=6, rings=3) | move(0.149, 0, 0.070)
+_hook_top = union([_hook_top_arc, _hook_top_tip]) | move(0.025, 0, 1.615)
 
-_hook_low_arc = tube([(0.0008, 0, 0.0351), (0.0119, 0, 0.0172), (0.0332, 0, 0.0053), (0.0598, 0, 0.0022), (0.0852, 0, 0.0086), (0.1034, 0, 0.0230), (0.1100, 0, 0.0420)], r=0.0065, segs=6)
-_hook_low_stem = cyl(0.0065, 0.026, segs=6, axis=x, at=(0.013, 0, 0.036))
-_hook_low_tip = sphere(0.011, segs=6, rings=4) | move(0.110, 0, 0.042)
-_hook_low = union([_hook_low_stem, _hook_low_arc, _hook_low_tip]) | move(0.025, 0, 1.450)
+_hook_low_arc = tube([(-0.0100, 0, 0.0351), (0.0250, 0, 0.0070), (0.0850, 0, 0.0080), (0.1100, 0, 0.0420)], r=0.0065, segs=6)
+_hook_low_tip = sphere(0.011, segs=6, rings=3) | move(0.110, 0, 0.042)
+_hook_low = union([_hook_low_arc, _hook_low_tip]) | move(0.025, 0, 1.450)
 
 hooks = [
     _hook_top | rot(0, 0, i * 90) for i in range(4)
