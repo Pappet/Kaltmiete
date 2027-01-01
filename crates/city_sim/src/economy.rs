@@ -938,7 +938,7 @@ pub(crate) fn basic_top_up(
 ///    Schichten gekürzt, wenn die Rolle keine Lohnfortzahlung hat; der Spieler
 ///    bekommt den Lohn seiner Schichten (`player::job`). Danach die
 ///    Sozialleistung des Haushalts, falls sein Einkommen unter der Schwelle
-///    liegt, und der Wohnkostenanteil zu seinem Mietvertrag
+///    liegt (beim Spieler mit Haus samt dem, was ihm davon blieb, `player::house_income`), und der Wohnkostenanteil zu seinem Mietvertrag
 ///    (`rent::housing_benefit`).
 /// 2. Alle Daueraufträge nach ID.
 ///
@@ -959,6 +959,9 @@ pub fn weekly_payments(world: &mut World) {
     if week < rules.wages.first_payment_week {
         return;
     }
+    let landlord = crate::player::house_income::take(world);
+    // Um wie viel dieser Ertrag seine Sozialleistung senkt.
+    let mut benefit_cut = Money::ZERO;
     let mut inflows: Vec<(Party, Party, Money, BookingPurpose)> = Vec::new();
     // Lohnausfall durch Krankmeldung (Issue #57), geschrieben nach der Leihe.
     let mut wages_lost: Vec<(AgentId, StatusEventKind)> = Vec::new();
@@ -1022,7 +1025,14 @@ pub fn weekly_payments(world: &mut World) {
                 inflows.push((payer, account.clone(), amount, purpose));
             }
             let benefit = &rules.social_benefit;
+            let earned = income;
+            if let Some((_, from_house)) = landlord.filter(|(hh, _)| *hh == hh_id) {
+                income += from_house;
+            }
             let (basic_need, top_up) = basic_top_up(benefit, income, members.len());
+            if income > earned && without_benefit != Some(hh_id) {
+                benefit_cut = basic_top_up(benefit, earned, members.len()).1 - top_up;
+            }
             if top_up.is_positive() && without_benefit != Some(hh_id) {
                 inflows.push((
                     Party::OutsideWorld(FlowCategory::SocialBenefit),
@@ -1060,46 +1070,47 @@ pub fn weekly_payments(world: &mut World) {
         })
         .collect();
     let mut wages = Vec::new();
-    let (debited, recipients, housed) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
-        let mut log = world.resource_mut::<Bookings>();
-        let mut debited = Vec::new();
-        let mut recipients = Vec::new();
-        let mut housed = Vec::new();
-        for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
-            let account = match &from {
-                Party::Account(account) => Some(account.clone()),
-                Party::OutsideWorld(_) => None,
-            };
-            // Bezieher der Leistungen (Issue #52, #55): nur angenommene Buchungen.
-            let recipient = match (&purpose, &to) {
-                (BookingPurpose::SocialBenefit, Party::Account(AccountId::Household(hh))) => {
-                    Some((&mut recipients, *hh))
+    let (debited, mut recipients, housed) =
+        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            let mut debited = Vec::new();
+            let mut recipients = Vec::new();
+            let mut housed = Vec::new();
+            for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
+                let account = match &from {
+                    Party::Account(account) => Some(account.clone()),
+                    Party::OutsideWorld(_) => None,
+                };
+                // Bezieher der Leistungen (Issue #52, #55): nur angenommene Buchungen.
+                let recipient = match (&purpose, &to) {
+                    (BookingPurpose::SocialBenefit, Party::Account(AccountId::Household(hh))) => {
+                        Some((&mut recipients, *hh))
+                    }
+                    (
+                        BookingPurpose::HousingBenefit { .. },
+                        Party::Account(AccountId::Household(hh)),
+                    ) => Some((&mut housed, *hh)),
+                    _ => None,
+                };
+                let wage = match (&purpose, &from) {
+                    (BookingPurpose::Wage(member), Party::Account(business)) => {
+                        Some((*member, business.clone()))
+                    }
+                    _ => None,
+                };
+                if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
+                    continue;
                 }
-                (
-                    BookingPurpose::HousingBenefit { .. },
-                    Party::Account(AccountId::Household(hh)),
-                ) => Some((&mut housed, *hh)),
-                _ => None,
-            };
-            let wage = match (&purpose, &from) {
-                (BookingPurpose::Wage(member), Party::Account(business)) => {
-                    Some((*member, business.clone()))
+                wages.extend(wage.map(|(member, business)| (member, business, amount)));
+                if let Some(account) = account {
+                    debited.push(account);
                 }
-                _ => None,
-            };
-            if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
-                continue;
+                if let Some((list, hh)) = recipient {
+                    list.push((hh, amount));
+                }
             }
-            wages.extend(wage.map(|(member, business)| (member, business, amount)));
-            if let Some(account) = account {
-                debited.push(account);
-            }
-            if let Some((list, hh)) = recipient {
-                list.push((hh, amount));
-            }
-        }
-        (debited, recipients, housed)
-    });
+            (debited, recipients, housed)
+        });
     {
         let mut stats = world.resource_mut::<BenefitStats>();
         for &(hh, _) in &recipients {
@@ -1111,6 +1122,12 @@ pub fn weekly_payments(world: &mut World) {
     }
     for (member, business, amount) in wages {
         job::paid(world, member, business, amount);
+    }
+    if let Some((hh, from_house)) = landlord.filter(|_| benefit_cut.is_positive()) {
+        let amount = recipients.iter().find(|(to, _)| *to == hh);
+        let amount = amount.map_or(Money::ZERO, |&(_, amount)| amount);
+        recipients.retain(|(to, _)| *to != hh);
+        crate::player::mailbox::note_benefit_cut(world, amount, from_house, now);
     }
     for (hh, amount) in recipients {
         crate::player::mailbox::note_benefit(world, hh, amount, now);

@@ -266,7 +266,12 @@ pub fn rent_lines(rent: Option<&PlayerRent>, now: SimTime) -> Vec<Line> {
 /// Titel einer Nachricht, höchstens [`TITLE_CHARS`] Zeichen.
 pub fn title(kind: &MessageKind, registry: &Registry) -> String {
     match kind {
-        MessageKind::SocialBenefit { amount } => format!("Sozialleistung {amount}"),
+        MessageKind::BenefitCut { amount, .. } if !amount.is_positive() => {
+            "Keine Sozialleistung".into()
+        }
+        MessageKind::SocialBenefit { amount } | MessageKind::BenefitCut { amount, .. } => {
+            format!("Sozialleistung {amount}")
+        }
         MessageKind::Rent { charged, paid, .. } if paid >= charged => {
             format!("Miete gezahlt {paid}")
         }
@@ -297,6 +302,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }
@@ -312,6 +318,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
     match kind {
         MessageKind::Rent { arrears, .. } if arrears.is_positive() => Tone::Notice,
         MessageKind::SocialBenefit { .. }
+        | MessageKind::BenefitCut { .. }
         | MessageKind::Rent { .. }
         | MessageKind::Repair { .. }
         | MessageKind::Hired { .. }
@@ -333,6 +340,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Stored { .. }
         | MessageKind::Warning { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseDefect { .. }
         | MessageKind::TenantCancelled { .. } => Tone::Notice,
         MessageKind::Termination { .. }
@@ -369,6 +377,9 @@ pub fn message_detail(
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
         MessageKind::SocialBenefit { .. } => "Das Geld ist auf deinem Konto.".into(),
+        MessageKind::BenefitCut { from_house, .. } => format!(
+            "Letzte Woche blieben dir {from_house}\nvon den Mieten. Das zählt als Einkommen."
+        ),
         MessageKind::Rent {
             charged,
             paid,
@@ -475,6 +486,7 @@ pub fn message_detail(
         kind @ (MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }
