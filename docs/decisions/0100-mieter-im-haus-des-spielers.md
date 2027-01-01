@@ -1,6 +1,6 @@
 # 0100 – Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug
 
-- **Status:** vorgeschlagen, vier Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte festgelegt (Peter, 2027-01-01), zwei vorläufig
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.5)
 - **Ergänzt:** 0031 (Mietverträge), 0047 (Zufriedenheit), 0093 (Hauskauf), 0097 (Reparatur), 0098 (Neuvermietung)
@@ -68,15 +68,17 @@ Die Warnung kann auch vor der ersten geminderten Miete kommen, weil die nur mont
   Das wäre eine neue Schwelle neben der von Notiz 0047.
 - **Die Zufriedenheit jederzeit zeigen:** gehört in die Ansicht der Vermietung (5.4 B).
 
+## Festgelegt (Peter, 2027-01-01)
+
+1. Die Warnung kommt am ersten Tag unter 25 Punkten. Bei der Heizung muss er danach schnell sein.
+2. Nur Meldung, Warnung und Auszug halten den Zeitraffer an. Dort kann er etwas tun.
+
 ## Vorläufig, Fragen an Peter
 
 Gebaut ist überall die Empfehlung.
 
-1. **Reicht die Warnung am ersten Tag unter 25 Punkten?** Empfehlung: ja, die Meldung des Mangels ging ihr schon voraus. Bei
-   der Heizung muss er danach schnell sein.
-2. **Halten nur Meldung, Warnung und Auszug den Zeitraffer an?** Empfehlung: ja, dort kann er etwas tun.
-3. **Nur ein Brief je Mangel zur Minderung?** Empfehlung: ja.
-4. **Erfährt er beim Kauf von gekündigten Mietern?** Empfehlung: ja, aber erst danach. Strenger wäre ein Hinweis schon im
+1. **Nur ein Brief je Mangel zur Minderung?** Empfehlung: ja.
+2. **Erfährt er beim Kauf von gekündigten Mietern?** Empfehlung: ja, aber erst danach. Strenger wäre ein Hinweis schon im
    Angebot.
 
 ## Folgen

@@ -221,6 +221,9 @@ fn raeumung_mit_rueckstand() {
         ];
         assert_eq!(kinds, expected);
         b.conserved();
+        // Was er aus der Kaution bekam, kürzt seine Sozialleistung nicht (Notiz 0099).
+        let income = crate::player::house_income::take(b.sim.world_mut());
+        assert_eq!(income.map(|(_, kept)| kept), Some(Money::ZERO));
     }
 }
 

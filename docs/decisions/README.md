@@ -97,4 +97,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0097 | Reparatur im eigenen Haus, Rechnung des Handwerkers | vorgeschlagen, sechs Punkte festgelegt, fünf vorläufig |
 | 0098 | Neuvermietung: Inserat, Bewerber, Einzug | vorgeschlagen, neun Punkte vorläufig |
 | 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, drei Punkte festgelegt |
-| 0100 | Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug | vorgeschlagen, vier Punkte vorläufig |
+| 0100 | Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug | vorgeschlagen, zwei Punkte festgelegt, zwei vorläufig |
