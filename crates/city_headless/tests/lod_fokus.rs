@@ -487,6 +487,28 @@ fn nur_ablageposen_weichen_ab() {
     }
 }
 
+/// Kein Hash hängt von der Kulisse ab (Notizen 0075 und 0092): Ohne sie läuft `mini` genauso, auch
+/// wo etwas abgelegt wird. Ohne Navigation, denn der Weg eines Körpers führt um Kulisse herum.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn kulisse_aendert_keinen_hash() {
+    let with = registry();
+    assert!(with.decor.district(DISTRICT).is_some());
+    let mut without = with.clone();
+    without.decor = Default::default();
+    let config = config(&scenario(3, Vec::new()), NavMode::Off);
+    let [mut a, mut b] = [&with, &without].map(|reg| build_world(&config, reg).unwrap().0);
+    for day in 1..=3 {
+        let t = SimTime::at(day, 0, 0);
+        a.run_until(t, true);
+        b.run_until(t, true);
+        assert_eq!(a.state_hash(), b.state_hash(), "{t}");
+    }
+    let items = a.world().resource::<Items>().iter();
+    let loose = items.filter(|(_, i)| matches!(i.location, ItemLocation::Loose { .. }));
+    assert!(loose.count() > 0, "nichts liegt lose");
+}
+
 /// Der Report zählt LOD 0 je Tag; ohne Navigation bleibt alles 0, und das CSV
 /// nennt es nicht.
 #[test]
