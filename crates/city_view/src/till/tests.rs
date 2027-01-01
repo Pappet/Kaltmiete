@@ -378,8 +378,12 @@ fn warten_an_der_kasse() {
     let resting = app.world().resource::<Resting>();
     assert_eq!(resting.line.as_deref(), Some("Kundschaft an der Kasse"));
     assert_eq!(PIECES[sale(&app).pick], 100);
-    tap(&mut app, KeyCode::KeyK);
-    wait_for(&mut app, |app| desk(app).serving.is_none());
+    // Steht schon der Nächste an, kommt auch er noch dran.
+    while desk(&app).busy() {
+        tap(&mut app, KeyCode::KeyK);
+        wait_for(&mut app, |app| desk(app).serving.is_none());
+        frames(&mut app, 10);
+    }
     tap(&mut app, KeyCode::KeyP);
     assert!(app.world().resource::<Post>().open);
     next_customer(&mut app);

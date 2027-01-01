@@ -1161,6 +1161,13 @@ impl AgentView<'_> {
             .is_some_and(|leave| end > leave)
     }
 
+    /// In der Schicht: harter Arbeitsblock.
+    fn in_hard_work_block(&self) -> bool {
+        self.block.is_some_and(|(block, _)| {
+            block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard
+        })
+    }
+
     fn in_morning_routine(&self) -> bool {
         self.block
             .is_some_and(|(block, _)| block.kind == BlockKind::MorningRoutine)
@@ -1846,6 +1853,14 @@ fn score_agent(
                     || (!goods::has_goods_effects(interaction)
                         && !view.is_duty(tags)
                         && lacks_occasion(view, curves, tags, &interaction.advertises, urgency))
+                {
+                    continue;
+                }
+                // In die Werkstatt fährt in der Freizeit niemand zum Essen
+                // (Notiz 0077).
+                if place != here
+                    && !view.in_hard_work_block()
+                    && crate::craft::is_workshop_meal(world, place, tags)
                 {
                     continue;
                 }
@@ -3380,6 +3395,24 @@ fn evaluate(
                 .get(&c.interaction_id)
                 .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
         });
+    }
+    // Pause des Handwerkers (Notiz 0077): Wer hungrig ist und in der Werkstatt
+    // essen kann, beginnt vorher keine Arbeit. Trinken und Toilette bleiben in
+    // der Wahl. Ein zugeteilter Auftrag wartet so lange.
+    if view.in_hard_work_block()
+        && let Some((role, _)) = role
+        && let Some(&hunger) = view.needs.values.get("hunger")
+        && crate::craft::takes_meal_break(world, &role.role_id, hunger)
+        && eval.candidates.iter().any(|c| {
+            c.total > 0.0
+                && c.free_at.is_none()
+                && location == Some(c.place)
+                && (world.resource::<ObjectCatalog>().interactions)
+                    .get(&c.interaction_id)
+                    .is_some_and(|i| crate::craft::is_workshop_meal(world, c.place, &i.tags))
+        })
+    {
+        eval.candidates.retain(|c| c.duty <= 0.0);
     }
     // Gelegenheitsjobs (Issue #170) warten, bis er sich um sich selbst gekümmert hat.
     let before_shift = block.is_some_and(|(b, ..)| b.kind == BlockKind::MorningRoutine)
