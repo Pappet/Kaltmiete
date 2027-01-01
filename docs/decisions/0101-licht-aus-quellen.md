@@ -161,4 +161,4 @@ Schritt 2 löst das Treppenhaus. Nach jedem Schritt kann man aufhören und hat e
 2. **Dürfen unbeleuchtete Räume dunkler werden als heute?** Empfehlung: ja, innen das halbe Restlicht,
    draußen unverändert. Erst Dunkelheit macht Lampen sichtbar.
 3. **Wann leuchten Ladenschilder?** Empfehlung: im Dunkeln bis zum Ladenschluss, morgens ab Öffnung.
-4. **Mit Schritt 1 beginnen, sobald #282 und #350 zusammengeführt sind?** Empfehlung: ja.
+4. **Mit Schritt 1 beginnen, sobald #282 und #350 zusammengeführt sind?** Ja (Peter, 2027-01-01).
