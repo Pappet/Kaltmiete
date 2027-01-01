@@ -1,0 +1,50 @@
+# Hausnummernschild (props/building/house_number_5.glb)
+# Kaltmiete Basic Asset – Klassisches Berliner Emaille-Hausnummernschild ("5").
+# Maße: exakt 0,25 × 0,03 × 0,25 m (B × T × H), Boden bei z = 0, mittig um x = 0.
+# Wandmontiert: flache Rückseite bei y = 0, ragt nach vorn Richtung -y (y = 0..-0,03).
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn liest man "5".
+# Budget: max. 200 Dreiecke im exportierten GLB.
+
+w = 0.25
+h = 0.25
+cz = h / 2
+
+# Emaillierte Grundplatte mit flacher Rückseite (y = 0), Randsteg und Fase nach vorn (-y)
+def rect(hw, hh) = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+
+plate = loft([
+    (0.000, rect(w / 2, h / 2)),
+    (0.008, rect(w / 2, h / 2)),
+    (0.022, rect(0.114, 0.114)),
+  ])
+  | rot(90, 0, 0)
+  | move(0, 0, cz)
+  | mat("enamel_blue", color=(0.09, 0.19, 0.35), metallic=0.06, roughness=0.20)
+
+# Schmaler cremefarbener Zierrahmen auf der Vorderseite (y = -0,019..-0,026)
+border_trim = extrude2d(rect(0.104, 0.104), 0.019, 0.026, holes=[rect(0.097, 0.097)])
+  | rot(90, 0, 0)
+  | move(0, 0, cz)
+  | mat("enamel_cream", color=(0.93, 0.90, 0.82), roughness=0.25)
+
+# Ziffer "5", mittig, als extrudiertes Polygon bis y = -0,030
+digit = extrude2d([
+    (-0.046, -0.002), (0.023, -0.002), (0.023, -0.053), (-0.046, -0.053),
+    (-0.046, -0.075), (0.030, -0.075), (0.046, -0.059), (0.046, 0.004),
+    (0.030, 0.020), (-0.023, 0.020), (-0.023, 0.053), (0.042, 0.053),
+    (0.042, 0.075), (-0.046, 0.075),
+  ], 0.019, 0.030)
+  | rot(90, 0, 0)
+  | move(0, 0, cz)
+  | mat("enamel_cream", color=(0.93, 0.90, 0.82), roughness=0.25)
+
+# Vier kleine Befestigungsschrauben in den Ecken (y = -0,019..-0,027)
+_sx = 0.082
+_sz = 0.082
+screws = union([
+    box(0.009, 0.008, 0.009) | rot(0, 45, 0) | move(-_sx, -0.023, cz - _sz),
+    box(0.009, 0.008, 0.009) | rot(0, 45, 0) | move(_sx, -0.023, cz - _sz),
+    box(0.009, 0.008, 0.009) | rot(0, 45, 0) | move(-_sx, -0.023, cz + _sz),
+    box(0.009, 0.008, 0.009) | rot(0, 45, 0) | move(_sx, -0.023, cz + _sz),
+  ])
+  | mat("screw_metal", color=(0.72, 0.74, 0.77), metallic=0.88, roughness=0.28)
