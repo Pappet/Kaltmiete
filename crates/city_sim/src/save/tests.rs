@@ -312,6 +312,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         crate::player::GigBoard,
         crate::player::Lodging,
         crate::player::Estate,
+        crate::player::Letting,
         crate::player::HandLamps,
         crate::player::OpenDoors
     );

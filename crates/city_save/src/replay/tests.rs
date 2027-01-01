@@ -168,6 +168,8 @@ fn format_ist_festgeschrieben() {
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
 {{"tick":180993,"pay_arrears":37896}}
 {{"tick":180994,"item":{{"id":12,"do":{{"put_down":[1500,0,-2250,9000]}}}}}}
+{{"tick":180995,"flat":{{"unit":"mini/c_flat_3","on":true}}}}
+{{"tick":180996,"applicant":{{"number":2,"accept":true}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
