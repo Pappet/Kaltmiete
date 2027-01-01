@@ -40,6 +40,7 @@ use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
 pub mod decor;
+mod goods;
 
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
@@ -540,6 +541,8 @@ pub struct ModelSet {
     leaves: BTreeMap<LeafKind, Arc<Model>>,
     /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
     carton: Option<Arc<Model>>,
+    /// Waren, die lose liegen können.
+    goods: BTreeMap<String, Arc<Model>>,
     /// Kulisse (Notiz 0075).
     decor: decor::DecorModels,
     /// Der Wagen der Tram und die Durchfahrt an den Enden ihrer Strecke (Notiz 0087).
@@ -595,6 +598,7 @@ impl ModelSet {
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
         set.read_carton(registry, file, &mut report);
+        set.read_goods(registry, file, &mut report);
         let (decor, notes) = decor::DecorModels::read(registry, file);
         set.decor = decor;
         for tram in registry.decor.trams.values() {

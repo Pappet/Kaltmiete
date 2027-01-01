@@ -142,6 +142,11 @@ pub fn door(open: bool) -> String {
     format!("{}\n{key}", crate::hands::DOOR)
 }
 
+/// Unter dem Fadenkreuz an einem losen Gegenstand.
+pub fn item(registry: &Registry, good: &str) -> String {
+    good_name(registry, good).to_owned()
+}
+
 /// Name einer Ware ohne den Zusatz in Klammern.
 fn good_name<'a>(registry: &'a Registry, good: &str) -> &'a str {
     let name = registry.goods.get(good).map_or("Ware", |g| g.name.as_str());

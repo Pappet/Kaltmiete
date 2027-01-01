@@ -1,0 +1,15 @@
+# Aufnahmeserie „Lose Gegenstände“ (Issue #127, Notiz 0089): Leergut auf Gehweg und Straße.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --scenario scenarios/mini_7_tage.ron \
+#     --shots crates/city_view/shots/gegenstaende.txt --out DIR
+#
+# Ohne `--scenario` liegt anderes herum; Lage und Uhrzeit gelten für Seed 1.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+licht tag
+2 14:00 fp:12.5,0,10.9,180,-50     alle lose_01_bierflasche.png
+2 14:00 fp:33.1,0,2.0,0,-50        alle lose_02_wasserflasche.png
+2 14:00 fp:45.9,0,11.2,180,-50     alle lose_03_dose.png
+2 14:00 fp:33.6,0,1.6,82,-18       alle lose_04_gehweg.png
+2 14:00 37.6,2.6,4.6,0,-38         alle lose_05_am_muelleimer.png

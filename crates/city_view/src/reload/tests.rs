@@ -16,6 +16,7 @@ use crate::gig_crates::{self, GigCratesPlugin, Stack};
 use crate::hands::HandsPlugin;
 use crate::lapse::LapsePlugin;
 use crate::locks::{Locks, LocksPlugin};
+use crate::loose::{LooseItems, LoosePlugin};
 use crate::luggage::{LuggagePlugin, Suitcase};
 use crate::menu::{Menu, MenuPlugin};
 use crate::menu_hud::{self, MenuHudPlugin};
@@ -86,7 +87,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
             .add_plugins((AimPlugin, LocksPlugin, ActPlugin, PostPlugin, LapsePlugin))
             .add_plugins((AutopilotPlugin, TillPlugin, HandsPlugin, GigCratesPlugin))
             .add_plugins((RecapPlugin { auto: true }, MenuPlugin, MenuHudPlugin))
-            .add_plugins((SessionPlugin, LuggagePlugin, TramPlugin))
+            .add_plugins((SessionPlugin, LuggagePlugin, LoosePlugin, TramPlugin))
             .add_systems(
                 Startup,
                 (
@@ -177,6 +178,8 @@ fn digest(app: &mut App) -> BTreeMap<&'static str, String> {
     let mut stacks: Vec<_> = stacks.iter(world).map(|s| format!("{s:?}")).collect();
     stacks.sort();
     out.insert("Kisten", format!("{stacks:?}"));
+    let loose = world.resource::<LooseItems>().digest();
+    out.insert("Gegenstände", format!("{loose:?}"));
     out.insert("Koffer", format!("{:?}", suitcases(world)));
     let mut bodies = Vec::new();
     for (agent, e) in &world.resource::<Capsules>().0 {
@@ -328,8 +331,7 @@ fn situations(dir: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
                 }
             }),
         ),
-        // Eine Kiste in den Händen, die übrigen auf der Palette. Die Ansicht zeigt Kisten als
-        // einzige Gegenstände.
+        // Eine Kiste in den Händen, die übrigen auf der Palette.
         (
             "Kiste",
             saved(dir, "kistenjob", |sim| {
@@ -600,7 +602,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 38] = [
+    const KEPT: [(&str, &str); 40] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -617,6 +619,7 @@ fn jede_ressource_ist_eingeordnet() {
         ),
         ("Furniture", "Content"),
         ("FurnitureView", "Schalter der Ansicht"),
+        ("GoodsLook", "Meshes und Materialien"),
         ("HudBoxes", "je Bild"),
         ("HudRoot", "Anzeige"),
         ("InspectRules", "Kommandozeile"),
@@ -624,6 +627,7 @@ fn jede_ressource_ist_eingeordnet() {
         ("LightMap", "Content; bemalt je Bild"),
         ("LightMode", "Schalter der Ansicht"),
         ("Looks", "Assets"),
+        ("LooseItems", "gleicht jedes Bild mit der Simulation ab"),
         (
             "LuggageLook",
             "Mesh und Material; die Koffer selbst folgen jedes Bild der Szene",
