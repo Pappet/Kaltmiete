@@ -1,6 +1,6 @@
 # 0076 – Lohnbonus fürs Kassieren in der Schicht
 
-- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte festgelegt, acht vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.7, Issue #169, Teil B)
 - **Ergänzt:** 0045 (Status-Effekte), 0061 (Kassieren), 0063 (Feste Stelle)
@@ -32,6 +32,9 @@ Zeitgrenzen im Issue gelten damit nicht mehr, und auch der Bonus darf nicht am T
 - Unter 0,5 fällt kein Kunde. Selbst zu kassieren ist also nie schlechter als `K`, auch krank nicht.
 
 ### Der Bonus
+
+**Festgelegt (Peter, 2026-12-31):** Der Lohnbonus beim Kassieren bleibt wie in #292: bis 10 %, kein Abzug,
+mit `K` oder Autopilot kein Bonus.
 
 - **Mittelwert der Schicht:** Bei 0,5 gibt es nichts, bei 1,0 `bonus_percent` der offenen Stelle (10 %), dazwischen
   gleichmäßig. Einen Abzug gibt es nicht.
@@ -88,13 +91,13 @@ beginnen bei null. Im Hash stehen sie erst ab dem ersten Kunden. Ohne Spieler ä
 
 ## Vorläufig, Fragen an Peter
 
-1. **Höchstens 10 %,** also 5,30 € je Schicht. Empfehlung: so ausprobieren. Wegen der Sozialleistung
+1. **Festgelegt (Peter, 2026-12-31): Höchstens 10 %,** also 5,30 € je Schicht. Wegen der Sozialleistung
    (Notiz 0063, Frage 2) bleibt der Bonus erst ab 150 € Einkommen in der Woche ganz übrig.
-2. **Kein Abzug,** auch nicht für falsches Wechselgeld. Empfehlung: so lassen.
+2. **Festgelegt (Peter, 2026-12-31): Kein Abzug,** auch nicht für falsches Wechselgeld.
 3. **Falsches Wechselgeld** zählt 0,8 bis 1 € daneben, sonst 0,6 (Werte aus Notiz 0061). Empfehlung: so
    lassen. Seit das Rückgeld dasteht, ist der volle Bonus leicht.
 4. **Automatisch zählt 0,5 und drückt den Mittelwert.** Wer die Hälfte mit `K` abgibt, bekommt höchstens
-   5 %. Empfehlung: so lassen.
+   5 %. Festgelegt ist nur, dass es mit `K` oder Autopilot keinen Bonus gibt. Empfehlung: so lassen.
 5. **Die Zahl der Kunden zählt nicht.** Wer einen richtig bedient und dann in der Backstube steht, bekommt
    den vollen Bonus. Empfehlung: so lassen, bis es stört; eine Mindestzahl brächte wieder Druck.
 6. **Krank oder erschöpft** gehen höchstens 0,7 oder 0,6, also 4 % oder 2 % Bonus, mit beidem keiner.

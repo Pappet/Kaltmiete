@@ -1,6 +1,6 @@
 # 0075 – Kulisse: Props ohne Funktion
 
-- **Status:** vorgeschlagen, zwei Punkte vorläufig
+- **Status:** vorgeschlagen, ein Punkt festgelegt, fünf vorläufig (vier davon im Nachtrag)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
 - **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
@@ -43,7 +43,7 @@ ein gelesenes Modell mehr als 1 cm ab, meldet es der Start.
 | `OnObject` | Möbel und Punkt in dessen Koordinaten | jedes Grad | nie |
 | `OnWall` | Raum, Himmelsrichtung der Wand, Mitte entlang der Wand, Unterkante | von der Wand | siehe unten |
 | `OnCeiling` | Raum und Punkt, Oberkante an der Decke | 90°-Schritte | siehe unten |
-| `OnFloor` | Raum und Punkt, bis 0,3 m hoch | jedes Grad | nie (vorläufig, Frage 2) |
+| `OnFloor` | Raum und Punkt, bis 0,3 m hoch | jedes Grad | nie (festgelegt, Frage 2) |
 | `Standing` | Raum und Punkt | 90°-Schritte | immer |
 
 An Wand und Decke ist im Weg, was unter 2,0 m beginnt und je Seite mehr als 0,1 m misst. Was
@@ -114,8 +114,8 @@ Stücke, Props und Dreiecke; fehlt ein Prop, zählt die Messung nicht für das G
 ## Fragen an Peter
 
 1. **Eigene Liste statt Objekttypen ohne Interaktion?** Vorläufig ja.
-2. **Geht der Spieler durch kleine Sachen am Boden hindurch, bis 0,3 m Höhe?** Vorläufig ja,
-   sonst bleibt man an Pizzakartons hängen.
+2. **Festgelegt (Peter, 2026-12-31):** Durch kleine Sachen am Boden bis 0,3 m Höhe läuft man
+   hindurch. Sonst bleibt man an Pizzakartons hängen.
 
 ## Nachtrag: Läden, Büro und Gemeindezentrum (Issue #277, 2027-01-01)
 
