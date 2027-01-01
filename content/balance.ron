@@ -172,8 +172,8 @@ Balance(
         assignment_window_minutes: 120,
         // … und mindestens so lange (eine lange Interaktion, z. B. Fernsehen).
         min_deadline_minutes: 60,
-        // Nach der Frist muss für eine Neuverteilung noch so viel Zeit bis
-        // zur letzten Startzeit bleiben.
+        // Die Frist endet möglichst so lange vor der letzten Startzeit, damit
+        // danach Zeit für eine Neuverteilung bleibt.
         reassign_slack_minutes: 60,
         // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
         start_margin_minutes: 10,

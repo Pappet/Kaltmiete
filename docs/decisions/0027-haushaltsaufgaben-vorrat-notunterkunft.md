@@ -117,8 +117,10 @@ in den Notizen 0021, 0024, 0025 und 0026:
   60 Minuten. Verpasst die Zuständige sie, prüft `check_deadlines` zuerst
   die Erreichbarkeit wie die Freigabe: Ist die Art nicht mehr erreichbar,
   verfällt die Aufgabe ohne Ausschluss (siehe Abweichungen). Sonst wird neu
-  verteilt, wenn bis zur letzten Startzeit noch 60 Minuten bleiben, oder
-  die Aufgabe wird offen oder verfällt.
+  verteilt, wenn ein anderes Mitglied noch ein Fenster von mindestens
+  30 Minuten hat (die Hälfte von `min_window_minutes`), oder die Aufgabe wird
+  offen oder verfällt. Die Frist selbst endet möglichst 60 Minuten vor der
+  letzten Startzeit (`reassign_slack_minutes`).
   *Nachtrag:* Seit Notiz 0032 (#105, E10) wird sie offen, solange bis zur
   letzten Startzeit noch `min_remaining_minutes` bleiben, auch wenn alle
   Mitglieder ausgeschlossen sind (`someone_left` entfällt). Vorher
