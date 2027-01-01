@@ -2492,20 +2492,24 @@ pub fn business_tick(world: &mut World) {
     let now = world.resource::<Clock>().now;
     let at_build = now == build_tick(now.day());
     let five_minutes = now.is_aligned(SimTime::NEEDS_PERIOD);
-    let closing = world
-        .resource::<Businesses>()
-        .by_account
-        .values()
-        .flat_map(|s| s.days.values())
-        .flat_map(|d| d.windows.values().flatten())
-        .any(|w| w.phase == WindowPhase::Closing);
+    let any_closing = |world: &World| {
+        let businesses = world.resource::<Businesses>();
+        (businesses.by_account.values())
+            .flat_map(|s| s.days.values())
+            .flat_map(|d| d.windows.values().flatten())
+            .any(|w| w.phase == WindowPhase::Closing)
+    };
     let due = world
         .resource::<BusinessSchedule>()
         .next
         .is_some_and(|next| now >= next);
-    if !(due || at_build || five_minutes || closing) {
+    if !(due || at_build || five_minutes) {
+        // Solange ein Fenster in `Closing` steht, ist der Fahrplan in jedem Tick
+        // fällig ([`Businesses::next_event_tick`]).
+        debug_assert!(!any_closing(world), "Fahrplan der Betriebe veraltet");
         return;
     }
+    let closing = any_closing(world);
     crate::trace_span!("business_tick");
     let mut changed = false;
     // Fällige Lieferungen (Schritt 1).

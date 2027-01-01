@@ -163,6 +163,19 @@ impl Reservations {
         self.by_key.get(key).copied()
     }
 
+    /// [`Self::holder`] für einen Slot, ohne einen Schlüssel anzulegen.
+    pub(crate) fn slot_holder(&self, object: ObjectId, slot: &str) -> Option<AgentId> {
+        // Der leere Name ist der kleinste Schlüssel des Objekts.
+        let first = ReservationKey::from(SlotKey::new(object, String::new()));
+        self.by_key
+            .range(first..)
+            .map_while(|(key, &agent)| match key {
+                ReservationKey::Slot(key) if key.object == object => Some((key, agent)),
+                _ => None,
+            })
+            .find_map(|(key, agent)| (key.slot == slot).then_some(agent))
+    }
+
     /// Reservierung eines Agenten.
     pub fn of(&self, agent: AgentId) -> Option<&Reservation> {
         self.by_agent.get(&agent)

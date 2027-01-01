@@ -926,9 +926,8 @@ pub fn pantry_stock(world: &World, household: HouseholdId) -> u32 {
                 .is_some_and(|g| g.tags.iter().any(|t| t == INGREDIENT_TAG))
     };
     let by_place = &world.resource::<ObjectsByPlace>().0;
-    let rooms = (hh.home).map_or_else(Vec::new, |home| {
-        world.resource::<PlaceIndex>().places_in_unit(home)
-    });
+    let rooms =
+        (hh.home.as_ref()).map_or(&[][..], |home| world.resource::<PlaceIndex>().unit_of(home));
     let in_objects: u32 = rooms
         .iter()
         .filter_map(|p| by_place.get(p))
@@ -2269,7 +2268,7 @@ pub fn home_lacking(world: &World, household: HouseholdId) -> BTreeSet<String> {
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for &(_, entity) in world
         .resource::<PlaceIndex>()
-        .places_in_unit(home)
+        .unit_of(&home)
         .iter()
         .filter_map(|p| by_place.get(p))
         .flatten()
