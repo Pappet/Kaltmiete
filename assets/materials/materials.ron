@@ -457,6 +457,7 @@ Materials(
         "shower": (shape: Around, reach: 0.6, effects: {"damp": 0.5, "mould": 0.18}),
         "toilet": (shape: Around, reach: 0.4, effects: {"dirt": 0.4}),
         "faucet": (shape: Around, reach: 0.4, effects: {"damp": 0.4}),
+        "kitchen_sink": (shape: Around, reach: 0.4, effects: {"damp": 0.4}),
         "fridge": (shape: Around, reach: 0.35, effects: {"dirt": 0.35}),
         "corner_bath": (shape: Around, reach: 0.7, wear: 0.06, effects: {"mould": 0.26}),
         "corner_cellar": (shape: Around, reach: 1.2, wear: 0.1, effects: {"mould": 0.4, "damp": 0.4}),

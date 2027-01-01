@@ -30,7 +30,14 @@ fn wear_catalog_converts_profiles_to_milli() {
     let catalog = WearCatalog::from_registry(&registry());
     assert_eq!(
         catalog.0.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["bed", "bed_metal", "faucet", "radiator", "stove"]
+        [
+            "bed",
+            "bed_metal",
+            "faucet",
+            "kitchen_sink",
+            "radiator",
+            "stove"
+        ]
     );
     assert_eq!(
         catalog.0["faucet"],

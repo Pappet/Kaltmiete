@@ -1705,7 +1705,7 @@ mod tests {
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 26);
+        assert_eq!(with, 27);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1714,7 +1714,7 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 25] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 26] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
@@ -1733,6 +1733,7 @@ mod tests {
         ("fridge", [-0.3, 0.3, -0.3, 0.3527, 1.74]),
         ("kiosk_counter", [-0.92, 0.92, -0.41, 0.497, 1.3725]),
         ("kiosk_display", [-0.62, 0.62, -0.22, 0.219, 1.56]),
+        ("kitchen_sink", [-0.51, 0.51, -0.31, 0.323, 1.195]),
         ("radiator", [-0.474, 0.5855, -0.07, 0.07, 0.72]),
         ("shower", [-0.45, 0.45, -0.45, 0.45, 2.131]),
         ("sofa", [-0.92, 0.92, -0.42, 0.4, 0.8]),

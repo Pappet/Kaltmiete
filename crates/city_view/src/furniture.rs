@@ -79,7 +79,7 @@ impl Kind {
         match object_type {
             "bed" | "bed_metal" => Kind::Sleep,
             "toilet" | "shower" | "faucet" => Kind::Sanitary,
-            "stove" | "fridge" | "bakery_oven" => Kind::Kitchen,
+            "stove" | "fridge" | "kitchen_sink" | "bakery_oven" => Kind::Kitchen,
             "sofa" | "tv" => Kind::Seating,
             "bakery_counter" | "kiosk_counter" | "bakery_display" | "kiosk_display"
             | "standing_table" | "staff_table" | "food_bank_counter" => Kind::Shop,
@@ -678,6 +678,7 @@ mod tests {
             "shower",
             "stove",
             "faucet",
+            "kitchen_sink",
             "radiator",
             "sofa",
             "tv",

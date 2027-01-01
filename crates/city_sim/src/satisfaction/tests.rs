@@ -22,12 +22,17 @@ fn expect(pairs: &[(&str, u32)]) -> Vec<(String, u32)> {
     pairs.iter().map(|(ty, p)| ((*ty).into(), *p)).collect()
 }
 
-/// Heizkörper, Wasserhahn und Herd; Bett, Toilette und Dusche nicht (Festlegung 16 aus #61).
+/// Heizkörper, Wasserhahn, Küchenspüle und Herd; Bett, Toilette und Dusche nicht (Festlegung 16 aus #61).
 #[test]
 fn shipped_required_objects() {
     assert_eq!(
         required(&registry()),
-        expect(&[("faucet", 20), ("radiator", 40), ("stove", 20)])
+        expect(&[
+            ("faucet", 20),
+            ("kitchen_sink", 20),
+            ("radiator", 40),
+            ("stove", 20)
+        ])
     );
 }
 
