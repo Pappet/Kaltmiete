@@ -681,7 +681,7 @@ fn alles_kommt_vor() {
 /// gibt es keinen Werkzeugkasten.
 #[test]
 fn werkzeugkasten_meidet_die_kulisse() {
-    use city_graybox::placement::decor::DecorPlacement;
+    use city_graybox::{PlanRect, placement::decor::DecorPlacement};
     let (mut town, sim) = series_town(SimTime::at(1, 8, 50));
     let agent = crate::camera::find_agent(&sim, "Florian").unwrap();
     let scene = CurrentScene::at(&sim, &town.content, 0.0).0;
@@ -703,6 +703,7 @@ fn werkzeugkasten_meidet_die_kulisse() {
             min_mm: [x - half, y + low, z - half],
             max_mm: [x + half, y + high, z + half],
             blocks: false,
+            way: PlanRect::new(x - half, z - half, x + half, z + half),
         }
     };
     for (range, moves) in [([0, 20], false), ([1_400, 2_000], false), ([0, 50], true)] {
