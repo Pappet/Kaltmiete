@@ -61,8 +61,8 @@ dabei. Selbst reparieren kann der Autopilot nicht.
 ### Rückgabe des Hauses
 
 Repariert er gerade, bricht das ab. Seine Aufträge ohne zugeteilten Handwerker sind zurückgezogen. Einen zugeteilten
-zahlt er noch, wie der Verkäufer beim Kauf. Um gemeldete Mängel kümmert sich wieder der Verkäufer, mit seiner vollen
-Frist ab der Rückgabe.
+zahlt er noch, wie der Verkäufer beim Kauf. Aufträge für seine Mietwohnung bleiben. Um gemeldete Mängel kümmert sich
+wieder der Verkäufer, mit seiner vollen Frist ab der Rückgabe; was schon vor dem Kauf gemeldet war, behält seine alte.
 
 ### Zustand
 
