@@ -23,12 +23,13 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 10] = [
+const TEMPLATES: [&str; 11] = [
     "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
     "kistenjob",
+    "makler",
     "neues_spiel",
     "schichtbeginn",
     "tag_5_18_uhr",
@@ -381,6 +382,14 @@ fn lagen_der_vorlagen() {
     let board = sim.player_options(object_id("mini", "community_board"));
     assert_eq!(board.len(), 2);
     assert!(board.iter().all(|o| o.blocked.is_none()), "{board:?}");
+
+    // Das Angebot hängt nach dem ersten 5-Minuten-Takt und lässt sich sofort annehmen.
+    let mut sim = world(&template("makler"));
+    assert_eq!(place(&sim), "agency_office");
+    sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+    let board = sim.player_options(object_id("mini", "agency_board"));
+    assert_eq!(board.len(), 1);
+    assert_eq!(board[0].blocked, None);
 
     let mut sim = world(&template("kasse_mit_schlange"));
     assert_eq!(place(&sim), "bakery_shop");

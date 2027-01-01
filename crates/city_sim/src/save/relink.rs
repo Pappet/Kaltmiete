@@ -44,8 +44,8 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, GigBoard, GigKind, HandLamps, Lodging, Mailbox, Message, MessageKind, OpenDoors,
-    PlayerActivity,
+    ActiveLapse, Estate, GigBoard, GigKind, HandLamps, House, Lodging, Mailbox, Message,
+    MessageKind, OpenDoors, PlayerActivity,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -285,7 +285,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, estate, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -356,6 +356,11 @@ relink! {
     ActiveLapse { since, until, next_message, critical, task, shift }
     GigBoard { day, crates, repair, taken, passed }
     Lodging { last_home, fee_due }
+    Estate { listed, house }
+    House {
+        building, owner, seller, since, weekly_rate, weekly_tax, debt, open_rates, open_tax,
+        overdue_since,
+    }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
     // Haushalte und Geld
@@ -566,6 +571,26 @@ impl Relink for MessageKind {
                 arrears: Money(_),
                 refund: Money(_),
             }
+            | Self::HouseOffer {
+                building: _,
+                price: Money(_),
+                due_now: Money(_),
+                weekly_rate: Money(_),
+                weekly_rent: Money(_),
+            }
+            | Self::HouseBought {
+                building: _,
+                debt: Money(_),
+                weekly_rate: Money(_),
+                weekly_tax: Money(_),
+            }
+            | Self::HouseRateOpen {
+                building: _,
+                open: Money(_),
+                back_at: _,
+            }
+            | Self::HouseLost { building: _ }
+            | Self::HousePaidOff { building: _ }
             | Self::Stored {
                 count: _,
                 fee: Money(_),

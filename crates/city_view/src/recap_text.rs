@@ -71,6 +71,10 @@ fn label(kind: RecapKind) -> &'static str {
         RecapKind::Other => "Sonstiges",
         RecapKind::Gig => "Gelegenheitsjobs",
         RecapKind::StorageFee => "Lagergebühr",
+        RecapKind::HousePurchase => "Hauskauf",
+        RecapKind::HouseRate => "Hausrate",
+        RecapKind::PropertyTax => "Grundsteuer",
+        RecapKind::Utilities => "Nebenkosten der Mieter",
     }
 }
 

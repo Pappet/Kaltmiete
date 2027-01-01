@@ -524,6 +524,30 @@ fn spieler_uebernimmt_den_kiosk() {
     assert_sound(&h.sim);
 }
 
+/// Kauft er mit angenommener Vertretung ein Haus (Notiz 0093), bleiben Schicht und Brief, und
+/// er bekommt den vollen Lohn.
+#[test]
+fn hauskauf_laesst_die_schicht() {
+    let rich = PlayerStartDef {
+        balance: Some(Money::from_euros(1_500)),
+        ..START
+    };
+    let mut h = posted("shopkeeper", &rich);
+    h.at_board("gig.take_shift");
+    let (before, gig) = (covering(&h.sim, &kiosk()), h.shift());
+    assert_eq!(before.as_ref().unwrap().0, h.id);
+    let now = h.sim.now();
+    let bought = crate::player::estate::buy(h.sim.world_mut(), now);
+    assert_eq!(bought.as_deref(), Some("mini/house_c"));
+    assert_eq!(covering(&h.sim, &kiosk()), before);
+    assert_eq!((h.shift(), h.letters()), (gig, 1));
+    assert!(!h.kinds().contains(&PlayerEventKind::GigReturned));
+    h.go("kiosk_shop", at(1, 18, 30));
+    assert_eq!(wages(&h.sim, h.id), [KIOSK_SHIFT]);
+    assert!(h.sim.player_house().is_some());
+    assert_sound(&h.sim);
+}
+
 /// Vor der Schicht zurückgegeben, mittendrin zurückgegeben, mittendrin weggegangen, nie
 /// gekommen: Jedes Mal übernimmt eine Aushilfe, und er bekommt genau, was er da war.
 #[test]
