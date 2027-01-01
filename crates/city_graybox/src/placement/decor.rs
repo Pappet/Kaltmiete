@@ -844,11 +844,14 @@ impl<'a> Paths<'a> {
 
 /// Radius des Spielers in der Ansicht, wie in `city_headless/tests/autopilot_lod0.rs`.
 const PLAYER_MM: i32 = 280;
+/// Abstand der geprüften Plätze. Der Radius zählt um die Hälfte kleiner, damit kein schmaler
+/// Streifen zwischen zwei Plätze fällt.
+const STAND_STEP_MM: i32 = 50;
 /// So weit ist es von jedem Platz, an dem der Spieler stehen kann, höchstens zur nächsten
 /// erreichbaren Zelle. Darunter bleibt der Versatz seines Körpers sicher unter 0,5 m.
 const NICHE_MM: i32 = 400;
 
-/// Zellen, auf denen der Spieler stehen kann, aber niemand in der Nähe gehen: Nischen hinter
+/// Plätze, auf denen der Spieler stehen kann, aber niemand in der Nähe gehen: Nischen hinter
 /// Tischen und neben Schränken.
 fn niches(room: &Room, items: &[Item], blocking: &[Item]) -> BTreeSet<[i32; 2]> {
     let all: Vec<&Item> = items.iter().chain(blocking).collect();
@@ -864,13 +867,14 @@ fn niches(room: &Room, items: &[Item], blocking: &[Item]) -> BTreeSet<[i32; 2]> 
     };
     let solid = all.iter().filter_map(|i| i.footprint);
     let solid: Vec<PlanRect> = solid.chain(room.stair_blocks.iter().copied()).collect();
-    let space = room.inner.grow(-PLAYER_MM);
+    let radius = PLAYER_MM - STAND_STEP_MM / 2;
+    let space = room.inner.grow(-radius);
     let stands = |x: i32, y: i32| {
         space.contains_point(x, y)
             && solid.iter().all(|r| {
                 let dx = (r.x0 - x).max(x - r.x1).max(0);
                 let dy = (r.y0 - y).max(y - r.y1).max(0);
-                dx * dx + dy * dy >= PLAYER_MM * PLAYER_MM
+                dx * dx + dy * dy >= radius * radius
             })
     };
     let (step, cells) = (grid.cell, NICHE_MM / grid.cell);
@@ -881,9 +885,8 @@ fn niches(room: &Room, items: &[Item], blocking: &[Item]) -> BTreeSet<[i32; 2]> 
         })
     };
     let mut out = BTreeSet::new();
-    for j in 0..grid.ny {
-        for i in 0..grid.nx {
-            let (x, y) = grid.center(i, j);
+    for y in (space.y0..=space.y1).step_by(STAND_STEP_MM as usize) {
+        for x in (space.x0..=space.x1).step_by(STAND_STEP_MM as usize) {
             if stands(x, y) && !near(x, y) {
                 out.insert([x, y]);
             }
@@ -932,6 +935,34 @@ fn cut_off<'a, 'b>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::placement::PortalPoint;
+
+    /// Zwischen einer Stuhlreihe und der Wand bleiben 0,61 m: Der Spieler passt hinein
+    /// (0,56 m), die Navigation nicht (0,6 m im 0,1-m-Raster).
+    #[test]
+    fn nische_hinter_der_stuhlreihe() {
+        let room = Room {
+            key: "r".into(),
+            inner: PlanRect::new(100, 100, 6_100, 5_100),
+            aprons: Vec::new(),
+            stair_zones: Vec::new(),
+            stair_blocks: Vec::new(),
+            starts: vec![PortalPoint {
+                point: [3_000, 4_500],
+                portal: 0,
+            }],
+            walls: [true; 4],
+        };
+        let row = |gap: i32| Item {
+            key: "stuhlreihe".into(),
+            footprint: Some(PlanRect::new(2_000, 100 + gap, 4_000, 1_500 + gap)),
+            slots: Vec::new(),
+        };
+        assert!(niches(&room, &[], &[]).is_empty());
+        assert!(niches(&room, &[], &[row(0)]).is_empty(), "an der Wand");
+        assert!(!niches(&room, &[], &[row(610)]).is_empty());
+        assert!(niches(&room, &[], &[row(900)]).is_empty(), "begehbar");
+    }
 
     /// Um 45° gedreht passt ein Quader neben einen anderen, auch wenn sich die Hüllen
     /// überdecken. Berührung ist keine Überlappung.
