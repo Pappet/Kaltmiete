@@ -287,12 +287,12 @@ mod tests {
         let detail = |now| shift_detail(shop, (start, end), now, &r);
         assert_eq!(
             detail(SimTime::at(0, 20, 0)),
-            "Kiosk, Erdgeschoss.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
+            "Kiosk, EG.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
              Lohn gibt es am Ende der Schicht."
         );
         assert_eq!(
             detail(SimTime::at(1, 9, 0)),
-            "Kiosk, Erdgeschoss.\nBeginn: heute 08:03, bis 18:03.\n\
+            "Kiosk, EG.\nBeginn: heute 08:03, bis 18:03.\n\
              Lohn gibt es am Ende der Schicht."
         );
     }
