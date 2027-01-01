@@ -132,6 +132,33 @@ pub enum MessageKind {
     },
     /// Alles bezahlt, die Kündigung ist vom Tisch (16).
     Reinstated { contract: ContractId },
+    /// Der Makler bietet ihm das Haus `building` (`<viertel>/<gebäude>`) an (17): beim Kauf
+    /// `due_now`, der Rest in Wochenraten. `weekly_rent` zahlen die Mieter darin brutto.
+    HouseOffer {
+        building: String,
+        price: Money,
+        due_now: Money,
+        weekly_rate: Money,
+        weekly_rent: Money,
+    },
+    /// Es gehört ihm (18). `debt` ist noch in Raten zu zahlen.
+    HouseBought {
+        building: String,
+        debt: Money,
+        weekly_rate: Money,
+        weekly_tax: Money,
+    },
+    /// Rate oder Grundsteuer nicht voll gezahlt (19). Ist um `back_at` noch etwas offen, geht
+    /// das Haus zurück.
+    HouseRateOpen {
+        building: String,
+        open: Money,
+        back_at: SimTime,
+    },
+    /// Das Haus ging an den Verkäufer zurück (20).
+    HouseLost { building: String },
+    /// Die letzte Rate ist gezahlt (21).
+    HousePaidOff { building: String },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -212,7 +239,12 @@ impl Mailbox {
             | MessageKind::GigRepair { .. }
             | MessageKind::Stored { .. }
             | MessageKind::MovedIn { .. }
-            | MessageKind::Reinstated { .. } => true,
+            | MessageKind::Reinstated { .. }
+            | MessageKind::HouseOffer { .. }
+            | MessageKind::HouseBought { .. }
+            | MessageKind::HouseRateOpen { .. }
+            | MessageKind::HouseLost { .. }
+            | MessageKind::HousePaidOff { .. } => true,
         });
     }
 
@@ -377,6 +409,49 @@ impl MessageKind {
             Self::Reinstated { contract } => {
                 h.write_u64(16);
                 h.write_u64(u64::from(contract.raw()));
+            }
+            Self::HouseOffer {
+                building,
+                price,
+                due_now,
+                weekly_rate,
+                weekly_rent,
+            } => {
+                h.write_u64(17);
+                h.write_str(building);
+                for amount in [price, due_now, weekly_rate, weekly_rent] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseBought {
+                building,
+                debt,
+                weekly_rate,
+                weekly_tax,
+            } => {
+                h.write_u64(18);
+                h.write_str(building);
+                for amount in [debt, weekly_rate, weekly_tax] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseRateOpen {
+                building,
+                open,
+                back_at,
+            } => {
+                h.write_u64(19);
+                h.write_str(building);
+                money(h, *open);
+                h.write_u64(back_at.ticks());
+            }
+            Self::HouseLost { building } => {
+                h.write_u64(20);
+                h.write_str(building);
+            }
+            Self::HousePaidOff { building } => {
+                h.write_u64(21);
+                h.write_str(building);
             }
         }
     }

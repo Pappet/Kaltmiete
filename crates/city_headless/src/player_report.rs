@@ -40,6 +40,21 @@ pub struct PlayerMetrics {
     pub critical_hours: BTreeMap<String, f64>,
     /// Portionen von der Tafel (`spieler_tafel`).
     pub food_bank_portions: u64,
+    /// Sein Haus am Tagesende; fehlt ohne Haus (Notiz 0093).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub house: Option<HouseMetrics>,
+}
+
+/// Das Haus des Spielers an einem Spieltag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct HouseMetrics {
+    /// Was vom Kaufpreis noch zu zahlen ist, mit offenen Raten (`haus_restschuld`).
+    pub owed: Money,
+    /// Fällige Raten und Grundsteuer, die er nicht gezahlt hat (`haus_rueckstand`).
+    pub open: Money,
+    /// Laufende Mietverträge (`haus_mieter`) und ihr Mietrückstand (`haus_mietrueckstand`).
+    pub tenants: u64,
+    pub rent_arrears: Money,
 }
 
 impl PlayerMetrics {
@@ -73,6 +88,16 @@ impl PlayerMetrics {
             rows.push(("spieler_kritisch_h", need, format!("{hours:.2}")));
         }
         rows.push(("spieler_tafel", "", self.food_bank_portions.to_string()));
+        if let Some(house) = self.house {
+            for (metric, value) in [
+                ("haus_restschuld", house.owed.cents()),
+                ("haus_rueckstand", house.open.cents()),
+                ("haus_mieter", house.tenants as i64),
+                ("haus_mietrueckstand", house.rent_arrears.cents()),
+            ] {
+                rows.push((metric, "", value.to_string()));
+            }
+        }
         rows
     }
 }
@@ -305,6 +330,15 @@ impl<'a> PlayerLog<'a> {
         m.unread = sim.player_unread() as u64;
         m.funds = sim.player_funds();
         m.homeless = sim.player_homeless();
+        m.house = sim.player_house().map(|house| {
+            let tenants = sim.player_tenants();
+            HouseMetrics {
+                owed: house.owed(),
+                open: house.open_rates + house.open_tax,
+                tenants: tenants.len() as u64,
+                rent_arrears: tenants.iter().map(|c| c.arrears).sum(),
+            }
+        });
         let from = self.next_message;
         for message in sim.player_messages().filter(|m| m.id >= from) {
             *m.messages.entry(key(&message.kind)).or_default() += 1;
@@ -382,6 +416,10 @@ fn kind_key(kind: RecapKind) -> &'static str {
         RecapKind::MovingAway => "wegzug",
         RecapKind::Other => "sonstiges",
         RecapKind::StorageFee => "lagergebuehr",
+        RecapKind::HousePurchase => "hauskauf",
+        RecapKind::HouseRate => "hausrate",
+        RecapKind::PropertyTax => "grundsteuer",
+        RecapKind::Utilities => "nebenkosten",
     }
 }
 
@@ -405,6 +443,11 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Stored { .. } => "eingelagert",
         MessageKind::MovedIn { .. } => "eingezogen",
         MessageKind::Reinstated { .. } => "kuendigung_vom_tisch",
+        MessageKind::HouseOffer { .. } => "hausangebot",
+        MessageKind::HouseBought { .. } => "haus_gekauft",
+        MessageKind::HouseRateOpen { .. } => "hausrate_offen",
+        MessageKind::HouseLost { .. } => "haus_verloren",
+        MessageKind::HousePaidOff { .. } => "haus_abbezahlt",
     }
 }
 

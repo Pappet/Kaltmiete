@@ -269,6 +269,57 @@ fn jede_art_im_klartext() {
             Tone::Bright,
         ),
         (
+            MessageKind::HouseOffer {
+                building: "mini/house_c".into(),
+                price: Money(400_000),
+                due_now: Money(132_000),
+                weekly_rate: Money(10_000),
+                weekly_rent: Money(33_600),
+            },
+            "Zu verkaufen: Haus C",
+            "4000,00 €, sofort 1320,00 €,\ndann 100,00 € je Woche. Miete 336,00 €.\n\
+             Kaufen kannst du im Maklerbüro (Mo–Fr).",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::HouseBought {
+                building: "mini/house_c".into(),
+                debt: Money(300_000),
+                weekly_rate: Money(10_000),
+                weekly_tax: Money(2_000),
+            },
+            "Haus C gehört dir",
+            "Noch 3000,00 € in Raten zu 100,00 €,\ndazu 20,00 € Grundsteuer, montags.\n\
+             Reparaturen zahlst jetzt du.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::HouseRateOpen {
+                building: "mini/house_c".into(),
+                open: Money(7_500),
+                back_at: SimTime::at(21, 8, 0),
+            },
+            "Hausrate nicht gezahlt",
+            "Offen sind 75,00 €.\nBleibt etwas offen, ist das Haus weg:\nMo 08:00, in 14 Tagen.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::HouseLost {
+                building: "mini/house_c".into(),
+            },
+            "Haus C ist verloren",
+            "Die Raten waren zu lange offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts.",
+            Tone::Alarm,
+        ),
+        (
+            MessageKind::HousePaidOff {
+                building: "mini/house_c".into(),
+            },
+            "Haus C ist abbezahlt",
+            "Ab jetzt zahlst du nur noch die Grundsteuer.",
+            Tone::Bright,
+        ),
+        (
             MessageKind::Reinstated { contract: CONTRACT },
             "Kündigung vom Tisch",
             "Alles ist bezahlt, du behältst die Wohnung.",
@@ -485,6 +536,30 @@ fn nachrichten_passen_in_ihren_platz() {
             rent: MUCH,
         },
         MessageKind::Reinstated { contract: CONTRACT },
+        MessageKind::HouseOffer {
+            building: "mini/house_c".into(),
+            price: MUCH,
+            due_now: MUCH,
+            weekly_rate: MUCH,
+            weekly_rent: MUCH,
+        },
+        MessageKind::HouseBought {
+            building: "mini/house_c".into(),
+            debt: MUCH,
+            weekly_rate: MUCH,
+            weekly_tax: MUCH,
+        },
+        MessageKind::HouseRateOpen {
+            building: "mini/house_c".into(),
+            open: MUCH,
+            back_at: SimTime::at(14, 8, 0),
+        },
+        MessageKind::HouseLost {
+            building: "mini/house_c".into(),
+        },
+        MessageKind::HousePaidOff {
+            building: "mini/house_c".into(),
+        },
         MessageKind::Eviction {
             contract: CONTRACT,
             arrears: MUCH,

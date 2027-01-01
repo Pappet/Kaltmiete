@@ -233,6 +233,10 @@ fn is_free(world: &World, defect: &Defect) -> bool {
     let Some(owner) = defect.owner.as_ref().filter(|_| ordered) else {
         return false;
     };
+    // In seinem eigenen Haus zahlte er sich selbst (Notiz 0093).
+    if matches!(owner, AccountId::Household(_)) {
+        return false;
+    }
     let jobs = world.resource::<CraftJobs>();
     let mut committed = jobs.committed(owner);
     if let Some(job) = jobs.for_object(defect.object) {
@@ -461,6 +465,21 @@ fn pass(world: &mut World) {
     {
         board.passed.insert(defect);
     }
+}
+
+/// Der Spieler hat ein Haus gekauft: Was er dort für Lohn reparieren wollte, zahlte er jetzt
+/// selbst. Der Job ist damit zurückgegeben, und der Handwerker kommt wie immer.
+pub(super) fn owner_changed(world: &mut World) {
+    let own = taken_defect(world)
+        .and_then(|d| d.owner.as_ref())
+        .is_some_and(|owner| matches!(owner, AccountId::Household(_)));
+    let Some((_, entity)) = living(world).filter(|_| own) else {
+        return;
+    };
+    pass(world);
+    world.resource_mut::<GigBoard>().taken = None;
+    clear_mail(world);
+    answer(world, entity, PlayerEventKind::GigReturned);
 }
 
 /// Ohne angenommenen Job gibt es auch keine Post dazu: Sie nennt nur, was noch zu tun ist.

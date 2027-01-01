@@ -394,6 +394,22 @@ Balance(
         // hängen ab 04:00.
         until_hour: 20,
     ),
+    // Abschnitt Hauskauf (M5, Notiz 0093): das eine Haus, das der Makler dem Spieler
+    // anbietet, sobald seine Kasse für Anzahlung und Nebenkosten reicht. Wirkt nur mit
+    // Spieler. Alle Werte vorläufig, Fragen an Peter; die Herleitung steht in der Notiz.
+    estate: (
+        building: Some("house_c"),
+        // Das 32-Fache der Wochenmiete seiner Startwohnung (124,25 €), ein Viertel davon
+        // sofort. Den Rest zahlt er ohne Zinsen in Wochenraten an den Verkäufer.
+        price: 400_000,           // 4.000,00 €
+        down_payment: 100_000,    // 1.000,00 €
+        closing_cost_percent: 8,  // vom Kaufpreis: 320,00 €
+        weekly_rate: 10_000,      // 100,00 €, also 30 Wochen
+        weekly_tax: 2_000,        // Grundsteuer: 20,00 € je Woche
+        // Bei so vielen Fälligkeiten hintereinander mit offenem Rückstand geht das Haus an
+        // den Verkäufer zurück (1 bis 52).
+        max_open_rates: 3,
+    ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis
     // 100) bei voller Dringlichkeit und durchschnittlicher Persönlichkeit; der

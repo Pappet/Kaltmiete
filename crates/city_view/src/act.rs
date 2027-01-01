@@ -43,6 +43,7 @@ use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
+use crate::post_text::house;
 use crate::recap;
 use crate::till_text::TAKE_OVER;
 
@@ -142,7 +143,7 @@ impl Offer {
         }
         (self.object, self.item) = (object, item);
         (self.rows, self.closed) = (rows, closed);
-        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str());
+        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str()) || r.id == house::BUY;
         let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str()) || of_board(r);
         let kept = self.selected().map(|i| &self.rows[i]);
         let crowded = self.rows.len() > 1;
@@ -475,6 +476,7 @@ pub fn offer(
         let closed_to_staff = shut_by_time(&sim.0, plan, aimed.place, false);
         let options = sim.0.player_options(aimed.object).into_iter();
         let gigs = sim.0.player_gigs();
+        let for_sale = sim.0.house_offer();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             let known = content.registry.interactions.get(&o.interaction);
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
@@ -489,7 +491,12 @@ pub fn offer(
             let name = match (o.serves, posted) {
                 (true, _) => TAKE_OVER.to_owned(),
                 (_, Some(posted)) => posted,
-                _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                _ => match &for_sale {
+                    Some(offer) if o.interaction == house::BUY => {
+                        house::offer(&content.registry, &offer.building)
+                    }
+                    _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                },
             };
             let id = o.interaction;
             Row {

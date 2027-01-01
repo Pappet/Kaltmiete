@@ -450,6 +450,12 @@ pub enum BookingPurpose {
     RentDepositPaid { contract: ContractId },
     /// Gebühr des Spielers für die eingelagerten Sachen, an die Stadt (Issue #171).
     StorageFee,
+    /// Anzahlung und Nebenkosten eines Hauskaufs (Notiz 0093).
+    HousePurchase,
+    /// Wochenrate des Spielers an den Verkäufer seines Hauses.
+    HouseRate,
+    /// Grundsteuer des Spielers an die Stadt.
+    PropertyTax,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

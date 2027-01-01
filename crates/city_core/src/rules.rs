@@ -159,6 +159,15 @@ pub enum Effect {
     /// Ein Schritt nach der Räumung (Issue #171, Notiz 0070). Er geht nur, wenn der Akteur
     /// gerade das Recht dazu hat; das hat höchstens der Spieler.
     Lodging(LodgingStep),
+    /// Ein Schritt beim Makler (M5, Notiz 0093). Nur für den Spieler.
+    Estate(EstateStep),
+}
+
+/// Schritte beim Makler. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum EstateStep {
+    /// Das angebotene Haus kaufen: Anzahlung und Nebenkosten, dann gehört es ihm.
+    BuyHouse,
 }
 
 /// Schritte nach einer Räumung. Varianten nur anhängen, nie umbenennen.

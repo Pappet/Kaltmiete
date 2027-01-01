@@ -145,6 +145,8 @@ impl SimWorld {
         world.insert_resource(crate::player::GigRules::from_registry(registry));
         world.insert_resource(crate::player::Lodging::default());
         world.insert_resource(crate::player::LodgingRules::from_registry(registry));
+        world.insert_resource(crate::player::Estate::default());
+        world.insert_resource(crate::player::EstateRules::from_registry(registry));
         // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
@@ -297,6 +299,7 @@ impl SimWorld {
                 generate_day_plans_system,
                 weekly_payments,
                 crate::rent::rent_tick,
+                crate::player::estate::estate_tick,
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
@@ -1551,6 +1554,10 @@ impl SimWorld {
         // Räumung des Spielers (Issue #171); vorher nichts.
         self.world
             .resource::<crate::player::Lodging>()
+            .hash_into(&mut h);
+        // Hauskauf des Spielers (Notiz 0093); ohne Angebot nichts.
+        self.world
+            .resource::<crate::player::Estate>()
             .hash_into(&mut h);
         // Postfach des Spielers (Issue #165); ohne Nachricht nichts.
         self.world

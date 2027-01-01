@@ -400,7 +400,8 @@ fn kuendigen_nur_mit_wahl() {
     assert_eq!(picked(&o).as_deref(), Some(QUIT));
 }
 
-/// Am Brett ist nie etwas vorgewählt, auch nicht bei einer einzigen Zeile.
+/// Am Brett und am Aushang des Maklers ist nie etwas vorgewählt, auch nicht bei einer einzigen
+/// Zeile.
 #[test]
 fn am_brett_nur_mit_wahl() {
     let [crates, repair, back, rent] = gig_text::AT_BOARD;
@@ -412,6 +413,7 @@ fn am_brett_nur_mit_wahl() {
         vec![row(crates, true)],
         vec![row(back, true)],
         vec![row(rent, true)],
+        vec![row(house::BUY, true)],
     ] {
         o.set(None, Vec::new(), false);
         for _ in 0..2 {

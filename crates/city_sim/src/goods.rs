@@ -1846,6 +1846,7 @@ pub(crate) fn plan_effects(
             | Effect::QuitJob
             // Die eingelagerten Sachen gibt `player::lodging` heraus.
             | Effect::Lodging(_)
+            | Effect::Estate(_)
             | Effect::Gig(
                 GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack | GigStep::Repair,
             ) => {}

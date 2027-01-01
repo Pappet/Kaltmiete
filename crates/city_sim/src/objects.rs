@@ -348,6 +348,9 @@ pub enum InteractionError {
     /// Hier ist keine Wohnung zu mieten, oder es liegt nichts von ihm da (Notiz 0070).
     #[error("Hier ist keine Wohnung frei und nichts eingelagert")]
     NoLodging,
+    /// Der Makler hat kein Angebot für ihn (Notiz 0093).
+    #[error("Der Makler hat gerade kein Haus für ihn")]
+    NotForSale,
     /// So viel muss dafür in der Kasse liegen (Notiz 0070).
     #[error("Dafür braucht er {needed}")]
     TooExpensive { needed: Money },
@@ -709,6 +712,8 @@ pub fn apply_completion_effects(
             Effect::Gig(_) => {}
             // Geld, Vertrag und Ware bucht `player::lodging`.
             Effect::Lodging(_) => {}
+            // Ebenso `player::estate`.
+            Effect::Estate(_) => {}
         }
     }
 }
@@ -894,6 +899,7 @@ pub fn advance_interactions(
             );
             crate::player::gig::apply_effects(world, agent_id, agent_entity, interaction);
             crate::player::lodging::apply_effects(world, agent_id, agent_entity, interaction);
+            crate::player::estate::apply_effects(world, agent_entity, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
