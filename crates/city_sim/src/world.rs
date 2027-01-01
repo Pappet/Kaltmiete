@@ -107,6 +107,7 @@ impl SimWorld {
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
         world.insert_resource(Districts::default());
+        world.init_resource::<crate::goods::ground::Ground>();
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -1262,6 +1263,7 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        crate::goods::ground::add_district(&mut self.world, registry, district);
         self.world
             .resource_mut::<Districts>()
             .0
@@ -1479,12 +1481,27 @@ impl SimWorld {
     }
 
     /// Wie [`state_hash`](Self::state_hash), aber ohne LOD 0: Körper fehlen,
-    /// `LodLevel::Full` zählt als `Abstract`. Gleich dem Hash desselben Laufs
-    /// ohne LOD-0-Agenten, solange der Körper die Simulation nicht verändert.
+    /// `LodLevel::Full` zählt als `Abstract`, und Abgelegtes liegt, wo es ohne Körper läge.
+    /// Gleich dem Hash desselben Laufs ohne LOD-0-Agenten, solange der Körper die Simulation
+    /// sonst nicht verändert.
     /// Nur für Tests (Feature `test-hooks`).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn state_hash_masked(&mut self) -> u64 {
         self.state_hash_with(true)
+    }
+
+    /// Waren mit Zählern. Ohne LOD 0 liegt, was ein Körper vor seinen Füßen ablegte, dort, wo
+    /// es ohne ihn läge (`goods::ground::BodyDrops`).
+    fn hash_items(&self, h: &mut StateHasher, mask_lod0: bool) {
+        let items = self.world.resource::<Items>();
+        #[cfg(any(test, feature = "test-hooks"))]
+        if mask_lod0
+            && let Some(drops) = self.world.get_resource::<crate::goods::ground::BodyDrops>()
+        {
+            return items.without_bodies(&drops.0).hash_into(h);
+        }
+        let _ = mask_lod0;
+        items.hash_into(h);
     }
 
     fn state_hash_with(&mut self, mask_lod0: bool) -> u64 {
@@ -1511,7 +1528,7 @@ impl SimWorld {
         self.world.resource::<Ledger>().hash_into(&mut h);
         self.world.resource::<StandingOrders>().hash_into(&mut h);
         // Waren mit Zählern (Issue #49); die Indizes nicht.
-        self.world.resource::<Items>().hash_into(&mut h);
+        self.hash_items(&mut h, mask_lod0);
         // Betriebe: Tage, Fenster mit Phase, Dienstzeiten, Zähler (Issue #51);
         // Katalog, Kundenfenster-Sicht und Fahrplan sind abgeleitet.
         self.world

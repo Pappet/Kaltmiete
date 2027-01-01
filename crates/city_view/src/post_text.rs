@@ -273,7 +273,7 @@ pub fn message_detail(
 ) -> String {
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
-        MessageKind::SocialBenefit { .. } => "Das Geld ist in deiner Kasse.".into(),
+        MessageKind::SocialBenefit { .. } => "Das Geld ist auf deinem Konto.".into(),
         MessageKind::Rent {
             charged,
             paid,
@@ -322,6 +322,9 @@ pub fn message_detail(
             "{}\nKaution zurück: {refund}.\nSchlafen kannst du in der Notunterkunft.",
             behind(*arrears)
         ),
+        MessageKind::Stored { count: 1, fee } => {
+            format!("1 Stück aus deiner Wohnung lagert im\nGemeindezentrum. Abholen kostet {fee}.")
+        }
         MessageKind::Stored { count, fee } => format!(
             "{count} Stück aus deiner Wohnung lagern im\nGemeindezentrum. Abholen kostet {fee}."
         ),

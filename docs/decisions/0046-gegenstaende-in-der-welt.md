@@ -386,7 +386,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
    ohne Größe lädt kein Stand mehr, in dem ein Handwerker sein Werkzeug trägt.
 6. **Wohin legt ein Bewohner etwas ab, wenn man zusieht (LOD 0)?** Vorläufig
    überall derselbe zufällige Punkt im Raum. „Vor die Füße“ aus dem Projektplan
-   kommt mit den Möbelprüfungen in 3.12.
+   kommt mit den Möbelprüfungen in 3.12. **Ersetzt, vorläufig, durch Notiz 0092:** Ein
+   Bewohner mit Körper legt vor dessen Füßen ab, und nichts landet mehr in Möbeln.
 
 Beim Bau dazugekommen, ebenfalls vorläufig:
 
@@ -622,7 +623,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   Automaten.
 - **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
   Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
-  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
+  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12. Seit
+  Notiz 0092 geht er zum Gegenstand.
 - **Besuchsgedächtnis im Speicherstand:** `VisitedPlaces` ist eine neue Komponente,
   im Hash und im Stand, nur bei Agenten, die schon eine Runde begonnen haben.
 - **Spieler am Außenbereich:** In der Simulation kann er ihn absuchen. Das
