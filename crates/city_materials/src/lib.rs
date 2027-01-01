@@ -16,6 +16,7 @@ mod props;
 
 use std::cmp::Ordering;
 
+pub use crate::depth::Walls;
 use crate::props::dress_shared;
 pub use crate::props::{PropMaterial, Shared};
 use bevy::{
@@ -200,6 +201,12 @@ impl Layered {
         }
     }
 }
+
+/// Lage, in der eine Baufläche zu sehen ist. Nötig, wenn ihr `Transform` davon abweicht, solange
+/// die Kamera sie nicht zeigt: Atlas und Tiefe entstehen beim ersten Bild, und dann kann sie
+/// gerade anders stehen.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeenAt(pub GlobalTransform);
 
 /// Gibt allen Teilen des GLB darunter ein Schichtmaterial, sobald es geladen ist.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -591,18 +598,21 @@ fn lay_out(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut walls: ResMut<depth::Walls>,
-    parts: Query<(Entity, &Layered, &Mesh3d, &GlobalTransform)>,
+    parts: Query<(Entity, &Layered, &Mesh3d, &GlobalTransform, Option<&SeenAt>)>,
 ) {
     if materials.pages != Pages::default() {
         return;
     }
-    let flat = parts.iter().filter_map(|(entity, layered, mesh, place)| {
-        let faces = match layered.kind {
-            Kind::Surface(_) => atlas::faces(meshes.get(&mesh.0)?, place)?,
-            _ => return None,
-        };
-        Some((entity, mesh.0.clone(), *place, faces))
-    });
+    let flat = parts
+        .iter()
+        .filter_map(|(entity, layered, mesh, place, seen)| {
+            let place = seen.map_or(place, |seen| &seen.0);
+            let faces = match layered.kind {
+                Kind::Surface(_) => atlas::faces(meshes.get(&mesh.0)?, place)?,
+                _ => return None,
+            };
+            Some((entity, mesh.0.clone(), *place, faces))
+        });
     let flat: Vec<_> = flat.collect();
     let all: Vec<_> = flat.iter().flat_map(|(.., faces)| faces).collect();
     if all.is_empty() {
