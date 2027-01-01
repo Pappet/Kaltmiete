@@ -132,6 +132,12 @@ pub enum MessageKind {
     },
     /// Alles bezahlt, die Kündigung ist vom Tisch (16).
     Reinstated { contract: ContractId },
+    /// Vertretung im Laden `shop` angenommen (17). Verschwindet mit dem Ende der Schicht.
+    GigShift {
+        shop: PlaceId,
+        start: SimTime,
+        end: SimTime,
+    },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -178,7 +184,9 @@ impl Mailbox {
         self.messages.retain(|m| {
             !matches!(
                 m.kind,
-                MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+                MessageKind::GigCrates { .. }
+                    | MessageKind::GigRepair { .. }
+                    | MessageKind::GigShift { .. }
             )
         });
     }
@@ -210,6 +218,7 @@ impl Mailbox {
             | MessageKind::Dismissal { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::Stored { .. }
             | MessageKind::MovedIn { .. }
             | MessageKind::Reinstated { .. } => true,
@@ -377,6 +386,12 @@ impl MessageKind {
             Self::Reinstated { contract } => {
                 h.write_u64(16);
                 h.write_u64(u64::from(contract.raw()));
+            }
+            Self::GigShift { shop, start, end } => {
+                h.write_u64(17);
+                h.write_u64(u64::from(shop.raw()));
+                h.write_u64(start.ticks());
+                h.write_u64(end.ticks());
             }
         }
     }

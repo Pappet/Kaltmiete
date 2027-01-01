@@ -120,11 +120,15 @@ fn sick_note_excuses_from_attendance() {
     assert!(report.violations.iter().all(|v| has_agent(v, commuter)));
 }
 
-/// Abnahme: Sind beide Bäcker krankgemeldet, bleibt die Bäckerei ohne Verstoß
-/// zu. Kein Kundenfenster, und jeder Tag zählt einmal als geschlossen.
+/// Abnahme: Sind beide Bäcker krankgemeldet und springt niemand ein, bleibt die Bäckerei ohne
+/// Verstoß zu. Kein Kundenfenster, und jeder Tag zählt einmal als geschlossen.
 #[test]
 fn bakery_with_all_staff_sick_may_stay_closed() {
-    let registry = registry_with_cold();
+    let mut registry = registry_with_cold();
+    // Im Viertel gibt es keine Arbeitslosen (Notiz 0094).
+    registry
+        .replace_household_role("mini", "unemployed", "retiree")
+        .unwrap();
     let bakers = with_role(&registry, "baker");
     assert_eq!(bakers.len(), 2);
     let bakery = AccountId::business("mini", "bakery");
@@ -144,6 +148,31 @@ fn bakery_with_all_staff_sick_may_stay_closed() {
         let bakery = &day.businesses["mini/bakery"];
         assert!(bakery.closed_today && bakery.open_minutes == 0);
         assert!(!day.businesses["mini/kiosk"].closed_today);
+    }
+}
+
+/// Abnahme (Issue #170, Notiz 0094): Sind beide Bäcker krankgemeldet, öffnet die Bäckerei an
+/// jedem Tag pünktlich mit einer Vertretung, und der Report nennt Schicht und Lohn.
+#[test]
+fn bakery_with_all_staff_sick_opens_with_a_substitute() {
+    let registry = registry_with_cold();
+    let bakers = with_role(&registry, "baker");
+    let report = run_with(&registry, 2, &bakers, &[], |_| {});
+    assert!(report.violations.is_empty(), "{:#?}", report.violations);
+    for day in &report.days {
+        let bakery = &day.businesses["mini/bakery"];
+        assert!(!bakery.closed_today && bakery.open_minutes >= 350);
+        assert_eq!(bakery.substitute_shifts, 1);
+        assert!(bakery.substitute_wages.is_positive());
+        assert_eq!(day.businesses["mini/kiosk"].substitute_shifts, 0);
+        assert_eq!(day.status.sick_shifts["baker"], 2);
+    }
+    let csv = report.to_csv();
+    for row in [
+        "1,vertretung_schichten,mini/bakery,1",
+        "1,vertretung_lohn_cent,mini/kiosk,0",
+    ] {
+        assert!(csv.lines().any(|line| line == row), "{row}");
     }
 }
 

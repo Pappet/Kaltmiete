@@ -327,10 +327,17 @@ fn craftsman_with_a_job_at_home_works_until_it_is_done() {
 }
 
 /// Voller Lauf und Ereignissprung sind über drei Tage an jedem Halt gleich:
-/// erst ein kranker Bäcker, ab Tag 1 beide (Bäckerei zu), dazu ein kranker
-/// Pendler, der sich nach 04:00 meldet. Halte liegen direkt an den Meldungen.
+/// erst ein kranker Bäcker, ab Tag 1 beide, dazu ein kranker Pendler, der sich nach
+/// 04:00 meldet. Ohne Arbeitslose im Viertel ist die Bäckerei dann zu, sonst öffnet sie mit
+/// einer Vertretung (Notiz 0094). Halte liegen direkt an den Meldungen.
 #[test]
 fn fast_path_matches_full_run_with_sick_staff() {
+    for substitutes in [false, true] {
+        sick_staff_fast_and_full(substitutes);
+    }
+}
+
+fn sick_staff_fast_and_full(substitutes: bool) {
     let mut reg = registry_with_cold();
     // Kurz genug, dass auch die Genesung im Lauf liegt.
     reg.status_effects.get_mut("cold").unwrap().end = city_content::StatusEnd::Duration {
@@ -347,6 +354,11 @@ fn fast_path_matches_full_run_with_sick_staff() {
         let bakers = with_role(&sim, "baker");
         let commuter = with_role(&sim, "commuter")[0];
         assert_eq!(bakers.len(), 2);
+        if !substitutes {
+            for id in with_role(&sim, "unemployed") {
+                assert!(sim.despawn_agent(id));
+            }
+        }
         let mut hashes = Vec::new();
         let mut tasks = Vec::new();
         let mut run_to = |sim: &mut SimWorld, to: SimTime| {
@@ -378,15 +390,16 @@ fn fast_path_matches_full_run_with_sick_staff() {
         for hour in (3..=48).step_by(3) {
             run_to(&mut sim, SimTime::at(1, hour, 0) + 1);
         }
-        let closed = sim.world().resource::<Businesses>().by_account[&bakery]
-            .counters
-            .closed_days;
+        let businesses = sim.world().resource::<Businesses>();
+        let closed = businesses.by_account[&bakery].counters.closed_days;
+        let stepped_in = businesses.substitutes.counters.get(&bakery);
+        let stepped_in = stepped_in.map_or(0, |c| c.shifts);
         (
             hashes,
             tasks,
             sim.drain_status_events(),
             sim.drain_bookings(),
-            closed,
+            (closed, stepped_in),
             sim.schedule_runs(),
         )
     };
@@ -402,7 +415,9 @@ fn fast_path_matches_full_run_with_sick_staff() {
     let after_four = |t: SimTime| t.tick_of_day() > 4 * SimTime::TICKS_PER_HOUR;
     assert!(notes.iter().any(|&(at, ..)| after_four(at)), "{notes:?}");
     assert!(notes.iter().any(|&(at, ..)| !after_four(at)), "{notes:?}");
-    assert!(fast.4 >= 1);
+    let (closed, stepped_in) = fast.4;
+    assert_eq!(fast.4, full.4);
+    assert_eq!((closed >= 1, stepped_in >= 1), (!substitutes, substitutes));
     assert!(
         fast.2
             .iter()

@@ -2431,7 +2431,7 @@ fn composite_task_rows_follow_the_task() {
     ];
     let mut log = TaskLog::default();
     for e in &events {
-        log.observe(&registry, &resident, e);
+        log.observe(&registry, &resident, None, e);
     }
     let (tasks, meals) = (&log.tasks, &log.meals);
     assert!(log.open.is_empty());
@@ -2503,7 +2503,7 @@ fn cooking_counts_one_meal() {
     ];
     let mut log = TaskLog::default();
     for e in &events {
-        log.observe(&registry, &resident, e);
+        log.observe(&registry, &resident, None, e);
     }
     let (tasks, meals) = (&log.tasks, &log.meals);
     assert_eq!(tasks.len(), 1);

@@ -401,6 +401,7 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Warning { .. } => "verwarnung",
         MessageKind::Dismissal { .. } => "stelle_gekuendigt",
         MessageKind::GigCrates { .. } => "kistenjob",
+        MessageKind::GigShift { .. } => "vertretung",
         MessageKind::GigRepair { .. } => "reparaturjob",
         MessageKind::Stored { .. } => "eingelagert",
         MessageKind::MovedIn { .. } => "eingezogen",
