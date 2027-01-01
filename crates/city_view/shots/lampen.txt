@@ -1,5 +1,5 @@
 # Aufnahmeserie „Lampen“ (Issue #278, Notiz 0085): jeder Raum mit Lampe bei Tag, im Lampenlicht
-# und ohne Licht.
+# und ohne Licht, dazu die Straßenlaternen.
 #
 # Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
 #   city_view --headless --shots crates/city_view/shots/lampen.txt --out DIR
@@ -30,3 +30,7 @@
 2 20:30 fp:37.4,0,25.4,45,10     alle lampen_20_notbad_an.png
 2 20:30 fp:25.0,0,19.6,0,10      alle lampen_21_waschraum_an.png
 2 07:05 fp:4.0,0,10.8,180,4      alle lampen_22_baeckerei_von_draussen.png
+2 12:00 fp:4.5,0,4.5,-60,10         alle lampen_23_laterne_tag.png        # aus
+2 16:35 fp:4.5,0,4.5,-60,10         alle lampen_24_laterne_daemmerung.png # blendet ein
+2 23:00 fp:4.5,0,4.5,-60,10         alle lampen_25_laterne_nacht.png
+2 23:00 fp:2.5,0,7.5,-80,0          alle lampen_26_strasse_nacht.png

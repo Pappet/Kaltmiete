@@ -40,8 +40,9 @@ Raumlicht auch.
 
 **5. Draußen folgen Lampen der Dunkelheit** (vorläufig, Frage 3): voll an ab 50 ‰
 Außenhelligkeit, aus ab 150 ‰, der Schwelle der Räume. Dazwischen blenden sie über, morgens von
-07:14 bis 07:35 und nachmittags von 16:25 bis 16:46. Sie hängen nur an der Uhr. Aufgestellt sind
-noch keine.
+07:14 bis 07:35 und nachmittags von 16:25 bis 16:46. Sie hängen nur an der Uhr. Das gilt für die
+sieben Straßenlaternen. Einen hellen Fleck auf dem Gehweg machen sie nicht: Das Raumlicht kennt
+draußen nur eine Helligkeit, echte Lichtkegel wären ein eigenes Issue mit Messung.
 
 **6. Wo Lampen hängen** (vorläufig, Frage 4), steht in `content/decor/mini/lampen.ron`:
 
@@ -72,7 +73,8 @@ Alle hängen über 2,0 m und haben deshalb keinen Kollider (Notiz 0075).
 - Die Röhre leuchtet kühl, das Raumlicht bleibt warm (Notiz 0044): Jeder Raum hat dieselbe
   Lichtfarbe.
 - Altert Kulisse einmal (#282), müssen die Schirme ihr Leuchten behalten.
-- Offen: Wohnungen nach #273, Treppenhaus und Keller nach #275, Straßenlaternen nach #295.
+- Offen: Wohnungen nach #273, Treppenhaus und Keller nach #275. Ladenschilder leuchten weiter
+  immer.
 
 ## Fragen an Peter
 
