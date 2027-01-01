@@ -1276,7 +1276,7 @@ fn lampe_aus_ist_wie_ohne_leuchten() {
             false => crate::daylight::texel(0, Some((0, 0.0)), facing),
         };
         let lamp = |place| if place == here { level } else { 0.0 };
-        map.paint_lamps(&mut images, light, lamp);
+        map.paint_lamps(&mut images, |_| true, light, lamp);
         for (place, level) in [(here, level), (there, 0.0), (None, 0.0)] {
             for facing in Facing::ALL {
                 let room = map.read(&images, map.uv(place, facing));
@@ -1292,4 +1292,39 @@ fn lampe_aus_ist_wie_ohne_leuchten() {
     // Im Arbeitslicht ist jede Lampe aus.
     map.paint(&mut images, |_, _| LinearRgba::BLACK);
     assert_eq!(map.seen(&images, 0, here), (0.0, LinearRgba::BLACK));
+}
+
+/// Nur die genannten Orte ändern sich, auch in den Zeilen der Lampen; die anderen werden
+/// gar nicht erst gefragt.
+#[test]
+fn nur_geaenderte_orte_werden_gerechnet() {
+    let (_, spaces) = mini();
+    let mut images = Assets::<Image>::default();
+    let lamp = StandardMaterial {
+        emissive: LinearRgba::rgb(2.2, 1.87, 1.21),
+        ..default()
+    };
+    let map = LightMap::with_lamps(&mut images, rooms(&spaces), [lamp]);
+    let places: Vec<_> = map.places().collect();
+    let white = |place, _| {
+        assert_eq!(place, places[2]);
+        LinearRgba::WHITE
+    };
+    assert!(map.paint_lamps(&mut images, |i| i == 2, white, |_| 1.0));
+    for (i, &place) in places.iter().enumerate() {
+        let want = if i == 2 { Vec3::ONE } else { Vec3::ZERO };
+        for facing in Facing::ALL {
+            let [room, lamp] = [map.uv(place, facing), map.lamp_uv(0, place, facing)]
+                .map(|uv| map.read(&images, uv));
+            assert!(
+                (room - want).abs().max_element() < 1e-3,
+                "{place:?}: {room}"
+            );
+            assert!(
+                (lamp - want).abs().max_element() < 1e-3,
+                "{place:?}: {lamp}"
+            );
+        }
+    }
+    assert!(!map.paint_lamps(&mut images, |i| i == 2, white, |_| 1.0));
 }
