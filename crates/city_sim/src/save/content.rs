@@ -619,7 +619,9 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
             PlayerCommand::Abort
             | PlayerCommand::Complete { .. }
             | PlayerCommand::Automate
-            | PlayerCommand::PayArrears { .. } => true,
+            | PlayerCommand::PayArrears { .. }
+            // Fehlt der Behälter, bekommt er eine Absage.
+            | PlayerCommand::UseItem { .. } => true,
         });
     world
         .resource_mut::<Mailbox>()

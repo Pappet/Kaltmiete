@@ -732,7 +732,7 @@ fn fill(
         world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
     }
     world.insert_resource(departures);
-    crate::player::relink_player(world);
+    crate::player::relink_player(world, registry);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.

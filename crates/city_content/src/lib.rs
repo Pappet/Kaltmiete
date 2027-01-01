@@ -78,8 +78,8 @@ pub use scenario::{
 };
 pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
-    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, HouseholdKind, StepDef,
-    TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
+    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, FORAGE_TASK, HouseholdKind,
+    StepDef, TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
 };
 pub use validator::district_scope;
 pub use validator::{

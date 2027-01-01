@@ -1731,8 +1731,10 @@ fn on_round(world: &World, task: &CurrentTask) -> bool {
         return false;
     };
     spec.def.bind_at_start.iter().any(|(name, source)| {
-        matches!(source, BindingSource::LeastRecentlyVisitedPlace(_))
-            && frame.bindings.get(name) == Some(&Binding::Place(task.place))
+        matches!(
+            source,
+            BindingSource::LeastRecentlyVisitedPlace(_) | BindingSource::DrinkingSpot(_)
+        ) && frame.bindings.get(name) == Some(&Binding::Place(task.place))
     })
 }
 
