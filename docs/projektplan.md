@@ -937,7 +937,7 @@ Gegenstands-Interaktionen stehen wie alle Interaktionen in `interactions.ron`. I
 | liegen lassen | `item.discard` | niedrige Gewissenhaftigkeit und Sparsamkeit |
 
 - Behaltenes Leergut geben NPCs beim nächsten Kioskbesuch als ersten Schritt des Einkaufs zurück.
-- **Öffentliche Mülleimer** (Objekttyp `trash_bin`) stehen an Gehwegen und Haltestelle. Ihr Inhalt ist herrenlos. Ist ein Mülleimer voll, stellen NPCs die Flasche daneben.
+- **Öffentliche Mülleimer** (Objekttyp `street_trash_can`, vorläufig, Notiz 0086) stehen an Gehwegen und Haltestelle. Ihr Inhalt ist herrenlos. Ist ein Mülleimer voll, stellen NPCs die Flasche daneben.
 - **Stadtreinigung:** ein System der Außenwelt ohne Agenten. Sie leert die öffentlichen Mülleimer an festen Wochentagen und räumt täglich um 04:00 herrenlose lose Gegenstände in Außenzonen, die älter als die Räumfrist aus `balance.ron` sind (Startwert 3 Spieltage). Abgang „Entsorgung", kein Geldfluss. Hausmülltonnen im Hof und der Hausmeister (`trash.empty`) kommen mit der Rolle Hausmeister.
 
 **Sammeln:**

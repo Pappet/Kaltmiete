@@ -3943,7 +3943,8 @@ fn mini_7_tage_has_no_failures() {
         })
         .unwrap();
         let min = seen.expect("Messung in der letzten Stunde");
-        assert_eq!(min.len(), 4, "{min:?}");
+        // Heizkörper, Wasserhahn, Herd und Bett, dazu Küchenspüle und Metallbett (#272).
+        assert_eq!(min.len(), 6, "{min:?}");
         println!("Seed {seed}: kleinster Zustand je Typ (Tausendstel) {min:?}");
     }
 }
