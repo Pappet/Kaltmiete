@@ -337,6 +337,7 @@ pub fn answers(
                 | PlayerEventKind::GigCrateBack
                 | PlayerEventKind::Evicted { .. }
                 | PlayerEventKind::ArrearsPaid { .. }
+                | PlayerEventKind::DepositPaid { .. }
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {

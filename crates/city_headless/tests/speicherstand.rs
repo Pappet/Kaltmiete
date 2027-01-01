@@ -236,6 +236,7 @@ scenarios! {
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
     pfand_7_tage: "pfand_7_tage.ron", 47, true;
+    pfand_spieler: "pfand_spieler.ron", 47, true;
     testspieler: "testspieler.ron", 97, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;

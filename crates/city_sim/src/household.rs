@@ -110,6 +110,8 @@ impl ChoreKind {
                 | BindingSource::AssignedJob
                 | BindingSource::FrontOf(_)
                 | BindingSource::CarriedGoods(_)
+                | BindingSource::StoredGoods(_)
+                | BindingSource::DrinkingSpot(_)
                 | BindingSource::LeastRecentlyVisitedPlace(_) => None,
             })
             .collect();

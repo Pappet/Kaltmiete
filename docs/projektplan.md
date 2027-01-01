@@ -160,7 +160,7 @@ Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusch
 - Finanziert wird der erste Kauf mit einem **Bankkredit**: Eigenkapital etwa 25 % des Kaufpreises, angespart aus Lohn, Gelegenheitsarbeit und Handel. Die erste Bruchbude kostet etwa das 25- bis 35-Fache einer Wochenmiete der Startwohnung.
 - Ein renoviertes Haus mit 3 bis 4 vermieteten Wohnungen erwirtschaftet nach Kreditrate und Instandhaltung mehr als eine feste Stelle.
 - Ein vernachlässigtes Haus verliert innerhalb von zwei Spielwochen spürbar Mieter und Einnahmen.
-- Pfandsammeln bringt je Spielstunde aktiven Sammelns 20 bis 30 % des Stundenlohns einer Aushilfe: genug für Essen, nicht für die Miete. Ein NPC-Flaschensammler verdient in der Woche höchstens die Hälfte der Sozialleistung; ein Spieler, der daneben sammelt, bekommt etwa die Hälfte des Leerguts.
+- Pfandsammeln bringt je Spielstunde aktiven Sammelns 20 bis 30 % des Stundenlohns einer Aushilfe: genug für Essen, nicht für die Miete. Ein NPC-Flaschensammler verdient in der Woche höchstens die Hälfte der Sozialleistung; ein Spieler, der daneben sammelt, bekommt etwa die Hälfte des Leerguts, mindestens 40 % (Umsetzungsplan 4.15, Notiz 0081).
 - Alle Werte stehen in einem Balancing-Profil (`balance.ron`) und werden mit dem Szenario-Runner über ganze Spieljahre geprüft.
 
 ## Technologie-Stack und Versionierung

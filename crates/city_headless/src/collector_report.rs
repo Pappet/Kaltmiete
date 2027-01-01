@@ -211,7 +211,8 @@ mod tests {
         Registry::load_dir(content).unwrap()
     }
 
-    /// Zwei Tage im Grundviertel, mit und ohne Sammler in `a_flat_4`.
+    /// Zwei Tage im Grundviertel, mit und ohne Sammler in `a_flat_4`. Der aus `a_flat_1`
+    /// setzt aus.
     fn report(collector: bool) -> crate::Report {
         report_with(collector, Vec::new())
     }
@@ -223,12 +224,16 @@ mod tests {
 
     fn setup(collector: bool, expectations: Vec<Expectation>) -> (Registry, RunConfig) {
         let mut scenario = ScenarioDef::ad_hoc("mini", 1, 2);
-        if collector {
+        let mut set_role = |unit: &str, member, role: &str| {
             let home = HouseholdOverride {
-                member_roles: BTreeMap::from([(1, "bottle_collector".to_owned())]),
+                member_roles: BTreeMap::from([(member, role.to_owned())]),
                 ..HouseholdOverride::default()
             };
-            scenario.households.insert("a_flat_4".into(), home);
+            scenario.households.insert(unit.into(), home);
+        };
+        set_role("a_flat_1", 3, "unemployed");
+        if collector {
+            set_role("a_flat_4", 1, "bottle_collector");
         }
         scenario.expectations = expectations;
         let mut registry = content();
@@ -347,6 +352,7 @@ mod tests {
                     household: AccountId::Household(city_core::HouseholdId(1)),
                     amount: Money(cents),
                     value: Money(cents),
+                    units: 1,
                 },
             )
         };

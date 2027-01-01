@@ -346,6 +346,7 @@ mod tests {
                 household: AccountId::Household(id),
                 amount: Money(8),
                 value: Money(8),
+                units: 1,
             },
         ];
         let mut log = EmptiesLog::default();
@@ -396,6 +397,7 @@ mod tests {
             household,
             amount,
             value: amount,
+            units: 1,
         };
         m.count(&sim, gone_paid);
         assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
@@ -421,6 +423,7 @@ mod tests {
                 household,
                 amount,
                 value: amount,
+                units: 1,
             };
             m.count(&sim, paid);
         }

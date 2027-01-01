@@ -300,6 +300,23 @@ pub(crate) fn seeks_at(world: &World, id: AgentId, place: PlaceId) -> bool {
     record.is_none_or(|r| r.rehire_at.is_some_and(|until| now >= until))
 }
 
+/// Sammelt der Spieler im Autopilot Pfand (Notiz 0081)? Ohne Stelle, wenn ihn auch kein Betrieb
+/// nähme: Wer Arbeit bekommen kann, sucht erst die. Mit Stelle nur, solange weniger als
+/// `forage_money_below` in der Kasse liegt.
+pub(crate) fn forages(world: &World, id: AgentId, money: Option<Money>) -> bool {
+    let player = world.get_resource::<Player>().filter(|p| p.id == id);
+    let Some(player) = player else {
+        return false;
+    };
+    if has_post(world, player.entity) {
+        let below = world.resource::<ItemRules>().0.forage_money_below;
+        return money.is_some_and(|money| money < below);
+    }
+    let directory = world.resource::<AccountDirectory>();
+    let mut shops = directory.business_by_place.keys();
+    !shops.any(|&place| seeks_at(world, id, place))
+}
+
 /// Wendet `ApplyForJob` und `QuitJob` einer zu Ende gebrachten Interaktion an.
 pub(crate) fn apply_effects(
     world: &mut World,
