@@ -49,6 +49,6 @@ lod0 Anna_Schulz
 2 04:56:47 folge:Peter_Schwarz@1,8,5   auto  lod0_15_backstube_tuer.png    # in die Backstube, Tobias backt
 2 05:00    folge:Peter_Schwarz@2,8,4   auto  lod0_16_ofen.png              # an Ofen 1
 2 07:15:45 folge:Petra_Schwarz@0,8,4   auto  lod0_17_schlange.png          # Petra am ersten Warteplatz, Tobias kommt zur Theke
-2 07:31:56 folge:Frank_Krüger@1,2,4    auto  lod0_18_durch_glas.png        # Frank kommt zur Haltestelle, durch die Scheibe zu sehen
+2 07:31:56 folge:Frank_Krüger@2.5,2,3.5 auto  lod0_18_durch_glas.png        # Frank kommt zur Haltestelle, durch die Scheibe zu sehen
 2 07:48:55 folge:Karin_Şahin@1,9,8     auto  lod0_19_haltestelle.png       # Karin und Anna kommen zur Tram, vor den Dächern
 2 09:18:20 3.2,10.5,13.6,180,-65       0     lod0_20_theke.png             # Peter und Tobias hinter den Theken, Irina zahlt
