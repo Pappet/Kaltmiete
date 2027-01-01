@@ -18,6 +18,12 @@
 > Ladentüren gehen von selbst auf. Dieselbe Fläche hält ihn auch an Türen auf, die nur zu
 > sind; dort steht „E öffnen“. Die Zugangsregeln und die Tabelle bleiben.
 
+> **Nachtrag 2027-01-01 (#176):** **Festgelegt (Peter, 2027-01-01):** An einem geschlossenen Laden steht,
+> wann er öffnet: „Öffnet 08:00“, „Öffnet morgen 08:00“, „Öffnet Mo 08:00“. An allen anderen gesperrten
+> Türen bleibt „Abgeschlossen“. Für heute und morgen gilt der Öffnungsplan der Simulation, mit
+> Krankmeldungen und Aushilfen (Notiz 0094), danach die Öffnungszeit. Hat der Betrieb an einem dieser
+> beiden Tage trotz Öffnungszeit niemanden und steht keine Öffnung fest, bleibt es bei „Abgeschlossen“.
+
 ## Kontext
 
 Bewohner prüfen den Zugang im Ortsgraphen: fremde Wohnung, nur Personal,

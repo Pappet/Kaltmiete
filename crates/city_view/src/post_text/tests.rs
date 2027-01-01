@@ -221,7 +221,7 @@ fn jede_art_im_klartext() {
                 until: SimTime::at(7, 20, 0),
             },
             "Job: Heizkörper reparieren",
-            "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\n\
+            "Wohnung B5, Haus B, 3. OG.\nWerkzeug hast du dabei.\n\
              Zeit hast du bis heute 20:00.",
             Tone::Bright,
         ),
@@ -355,14 +355,14 @@ fn jede_art_im_klartext() {
         (
             house_defect(&registry, "radiator"),
             "Haus: Heizkörper kaputt",
-            "Wohnung C1, Haus C, Erdgeschoss.\nSolange es kaputt ist, steht es oben.\n\
+            "Wohnung C1, Haus C, EG.\nSolange es kaputt ist, steht es oben.\n\
              Dort entscheidest du, wer es repariert.",
             Tone::Notice,
         ),
         (
             house_repaired(&registry, "radiator"),
             "Haus: Heizkörper repariert",
-            "Wohnung C1, Haus C, Erdgeschoss.\nEs funktioniert wieder.",
+            "Wohnung C1, Haus C, EG.\nEs funktioniert wieder.",
             Tone::Bright,
         ),
         (
@@ -951,7 +951,7 @@ fn maengel_in_seinem_haus() {
         assert_eq!(now.defects[0].text, "Kaputt in deinem Haus");
         let row = format!("> Heizkörper, Wohnung C1 · {word}");
         assert_eq!(now.defects[1].text, row);
-        let want = format!("Wohnung C1, Haus C, Erdgeschoss.\n{detail}");
+        let want = format!("Wohnung C1, Haus C, EG.\n{detail}");
         assert_eq!((now.detail.as_str(), now.keys), (want.as_str(), keys));
         assert!(now.detail.lines().count() <= DETAIL_LINES);
         assert!(
@@ -992,4 +992,83 @@ fn maengel_in_seinem_haus() {
             );
         }
     }
+}
+
+/// Das Postfach öffnet auf dem, was am meisten drängt. Gelesenes und Erledigtes steht nicht vorn,
+/// und wer am kaputten Möbel „P melden“ liest, landet bei ihm.
+#[test]
+fn oeffnet_auf_dem_dringendsten() {
+    let at = SimTime::at(7, 8, 0);
+    let notice = MessageKind::Termination {
+        contract: CONTRACT,
+        arrears: Money(37_896),
+        eviction_at: SimTime::at(14, 8, 0),
+    };
+    let reminder = MessageKind::Reminder {
+        contract: CONTRACT,
+        arrears: Money(12_425),
+        next: None,
+    };
+    let all = [
+        message(5, at, repaired(2, "faucet")),
+        message(4, at, broken(1, "radiator")),
+        message(3, at, notice),
+        message(2, at, reminder),
+    ];
+    let open = |changes: &dyn Fn(&mut Mail), aimed: Option<u32>| {
+        let mut mail = Mail {
+            now: NOW,
+            rent: Some(PlayerRent {
+                eviction_at: Some(SimTime::at(14, 8, 0)),
+                ..contract(0, 37_896, DunningStage::Terminated)
+            }),
+            defects: Some(vec![defect(1, at), defect(2, at)]),
+            ordered: BTreeSet::new(),
+            house: Vec::new(),
+            messages: all.iter().map(|m| (m, true)).collect(),
+            pick: None,
+        };
+        changes(&mut mail);
+        mail.most_urgent(aimed.map(ObjectId))
+    };
+    let message = |id| Some(Pick::Message(id));
+    let defect = |id| Some(Pick::Defect(ObjectId(id)));
+    let read = |mail: &mut Mail, id| {
+        for (_, unread) in mail.messages.iter_mut().filter(|(m, _)| m.id == id) {
+            *unread = false;
+        }
+    };
+    let report = |mail: &mut Mail| {
+        for d in mail.defects.iter_mut().flatten() {
+            d.reported_at = Some(NOW);
+        }
+    };
+    assert_eq!(open(&|_| {}, None), message(3), "die Kündigung");
+    // Ein heiles Möbel im Fadenkreuz ändert nichts, ein kaputtes geht vor, bis es gemeldet ist.
+    assert_eq!(open(&|_| {}, Some(9)), message(3));
+    assert_eq!(open(&|_| {}, Some(2)), defect(2));
+    assert_eq!(open(&|m| report(m), Some(2)), message(3));
+    // Gelesen: erst der Mangel, dann die Mahnung, dann das Neueste.
+    assert_eq!(open(&|m| read(m, 3), None), defect(1));
+    let quiet = |m: &mut Mail| {
+        read(m, 3);
+        report(m);
+    };
+    assert_eq!(open(&quiet, None), message(2));
+    let quieter = |m: &mut Mail| {
+        quiet(m);
+        read(m, 2);
+    };
+    assert_eq!(open(&quieter, None), message(5));
+    // Alles bezahlt: Kündigung und Mahnung sind erledigt, auch ungelesen.
+    let paid = |m: &mut Mail| {
+        report(m);
+        m.rent = Some(contract(0, 0, DunningStage::None));
+    };
+    assert_eq!(open(&paid, None), message(5));
+    let empty = |m: &mut Mail| {
+        m.messages.clear();
+        m.defects = None;
+    };
+    assert_eq!(open(&empty, None), None);
 }
