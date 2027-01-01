@@ -176,3 +176,27 @@ Jahreszeiten.
 
 **Schmutz** (Notiz 0069): Auch die Tonnen der Höfe verschmutzen ihre Umgebung, obwohl sie nur
 Kulisse sind.
+
+## Nachtrag: Treppenhäuser, Hauseingänge und Keller (Issue #275, 2027-01-01)
+
+Zwei Dateien: `treppenhaeuser.ron` für die Häuser A, B und C samt Klingeln draußen, `keller.ron` für
+den Keller von Haus A. Podeste, Türvorzonen und der Durchgang neben der Treppe bleiben frei.
+
+- **Briefkästen** stehen vor der Rückwand der Treppe, gegenüber der Haustür, und damit nicht auf dem
+  Weg zur Treppe.
+- **Fußmatten** liegen vor jeder bewohnten Wohnung, die der Bruchbude steht in `a_flat_2.ron`.
+- **Nischen:** Was vor einer Wand einen Spalt lässt, in den nur der Spieler passt, kennt die Navigation
+  dort nicht. Den Spalt meldet nicht der Validator, sondern `einschalten_an_jedem_ort` in
+  `city_headless/tests/autopilot_lod0.rs`. Deshalb steht die Pflanze in B2 in der Ecke.
+- **Vereinfacht** sind Briefkästen (1 192 statt 2 072 Dreiecke), Klingel (740 statt 1 252), Heizkessel
+  (2 702 statt 3 864) und Farbeimer (2 008 statt 2 920). Die Maße bleiben gleich.
+
+Vorläufig, von der Sitzung entschieden:
+
+1. **Mehr als im Issue:** Fahrräder in den Eingängen von B und C, Schuhregale, Stühle und ein
+   Wäscheständer an den Flurfenstern, ein Stromkasten in B und C, die keinen Keller haben.
+2. **Im Keller** dazu Fahrräder, Streugutkiste, Sperrmüll und Umzugskartons. Bedienbar ist nichts.
+3. **Vor der leeren Wohnung C3** liegt alte Post statt einer Matte. Zieht dort jemand ein, bleibt das so.
+4. **Briefkästen und Klingel haben acht Felder,** auch im Haus C mit drei Wohnungen.
+
+Offen: Leuchten (#278). Das Abgasrohr des Heizkessels endet unter der Decke, statt in die Wand zu gehen.
