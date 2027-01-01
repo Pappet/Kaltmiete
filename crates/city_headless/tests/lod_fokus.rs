@@ -494,7 +494,7 @@ fn nur_ablageposen_weichen_ab() {
 fn kulisse_aendert_keinen_hash() {
     let with = registry();
     assert!(with.decor.district(DISTRICT).is_some());
-    let mut without = with.clone();
+    let mut without = registry();
     without.decor = Default::default();
     let config = config(&scenario(3, Vec::new()), NavMode::Off);
     let [mut a, mut b] = [&with, &without].map(|reg| build_world(&config, reg).unwrap().0);
