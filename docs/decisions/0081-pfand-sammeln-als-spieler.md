@@ -47,10 +47,10 @@ Aus #127 braucht Teil A nur das Versetzen ungültiger Posen, und nur für den Sp
   Bei Gleichstand gewinnt das kleinere x, dann das kleinere y. Ist nichts frei, gibt es eine Absage.
 - Die Flächen kommen aus `city_graybox`, also aus dem Grundriss. Aus der Navigation hinge der
   Verlauf an `--nav grid`. `city_sim` hängt deshalb neu von `city_graybox` ab, die ohne Bevy ist. Gerechnet wird
-  nur mit Spieler, beim Einzug und beim Laden.
+  nur beim Bevölkern und beim Laden.
 - Kulisse (Notiz 0075) zählt nicht: Kein Hash soll von ihr abhängen. Der Gegenstand kann also in einem
   stehenden Stück Kulisse landen.
-- Auch was der Autopilot ablegt, rückt so. Bewohner legen weiter an einen zufälligen Punkt.
+- Auch was der Autopilot ablegt, rückt so, seit Notiz 0092 auch alles, was Bewohner und Laufkundschaft ablegen.
 
 ### Lager zu Hause
 

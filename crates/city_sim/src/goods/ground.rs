@@ -1,13 +1,21 @@
-//! Wo im Raum etwas liegen kann (Notiz 0081): neben Möbeln, Türöffnungen und Treppen.
+//! Wo im Raum etwas liegen kann (Notizen 0081 und 0092): neben Möbeln, Türöffnungen und
+//! Treppen.
+//!
+//! Jede Ablagepose rückt hier auf den nächsten freien Punkt, ob sie ein Bewohner, der Spieler
+//! oder die Laufkundschaft wählt ([`settled`]). Hat der Agent einen Körper, legt er vor dessen
+//! Füßen ab ([`before_feet`]).
 //!
 //! Die Flächen kommen aus dem Grundriss des Viertels und nicht aus der Navigation, wie die
 //! Orte der Spieler-Pose. Sonst hinge der Verlauf an `--nav grid`. Sie sind abgeleitet: Das
 //! Bevölkern und das Laden bauen sie je Viertel ([`add_district`]).
 
 use crate::goods::loose::LoosePose;
+use crate::goods::{ItemLocation, ItemRules, Items};
 use bevy_ecs::prelude::{Resource, World};
 use city_content::Registry;
 use city_core::ids::object_id;
+#[cfg(any(test, feature = "test-hooks"))]
+use city_core::{ItemId, SimTime};
 use city_core::{ObjectId, PlaceId};
 use city_graybox::boxes::PlanRect;
 use city_graybox::placement::furnish;
@@ -22,6 +30,11 @@ const ITEM_RADIUS_MM: i32 = 100;
 
 /// So weit vor und hinter der Wand hält er eine Türöffnung frei, in mm.
 const DOOR_DEPTH_MM: i32 = 300;
+
+/// Abstand, den ein vor den Füßen abgelegtes Stück zu anderen hält, in mm, und bis wohin die
+/// Suche darauf achtet.
+const ITEM_GAP_MM: i32 = 120;
+const ITEM_SEARCH_MM: i32 = 800;
 
 /// Freie Flächen und Möbel aller bevölkerten Viertel.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -58,6 +71,45 @@ pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &st
     let mut ground = world.resource_mut::<Ground>();
     ground.rooms.extend(new.rooms);
     ground.furniture.extend(new.furniture);
+}
+
+/// `wanted`, oder der nächste freie Punkt in `place`. Kennt das Viertel den Raum nicht, bleibt
+/// die Pose.
+pub(crate) fn settled(world: &World, place: PlaceId, wanted: LoosePose) -> LoosePose {
+    let margin = world.resource::<ItemRules>().0.drop_margin_cm;
+    let ground = world.resource::<Ground>();
+    let free = ground.nearest_free(place, wanted, margin, None);
+    free.unwrap_or(wanted)
+}
+
+/// Freier Punkt in `place` bei `feet` (mm), mit der Drehung von `drawn` und neben dem, was dort
+/// schon liegt: Wer zu Hause eine Flasche nach der anderen hinstellt, steht jedes Mal am selben
+/// Fleck. Ist nichts frei, gilt [`settled`] für `drawn`.
+pub(crate) fn before_feet(
+    world: &World,
+    place: PlaceId,
+    feet: [i32; 2],
+    drawn: LoosePose,
+) -> LoosePose {
+    let margin = world.resource::<ItemRules>().0.drop_margin_cm;
+    let [x_cm, y_cm] = feet.map(|mm| mm.div_euclid(MM_PER_CM));
+    let wanted = LoosePose {
+        x_cm,
+        y_cm,
+        ..drawn
+    };
+    let lying = world.resource::<Items>().loose_in(place);
+    let near = lying.filter_map(|(_, item)| match item.location {
+        ItemLocation::Loose { pose, .. } => Some(point(pose)),
+        _ => None,
+    });
+    let taken: Vec<PlanRect> = near
+        .filter(|&at| within(feet, at, ITEM_SEARCH_MM))
+        .map(|[x, y]| PlanRect::new(x, y, x, y).grow(ITEM_GAP_MM))
+        .collect();
+    let ground = world.resource::<Ground>();
+    let free = ground.nearest_beside(place, wanted, margin, None, &taken);
+    free.unwrap_or_else(|| settled(world, place, drawn))
 }
 
 impl Ground {
@@ -133,6 +185,18 @@ impl Ground {
         margin_cm: u32,
         near: Option<([i32; 2], i32)>,
     ) -> Option<LoosePose> {
+        self.nearest_beside(place, wanted, margin_cm, near, &[])
+    }
+
+    /// Wie [`Self::nearest_free`], dazu außerhalb von `taken`.
+    fn nearest_beside(
+        &self,
+        place: PlaceId,
+        wanted: LoosePose,
+        margin_cm: u32,
+        near: Option<([i32; 2], i32)>,
+        taken: &[PlanRect],
+    ) -> Option<LoosePose> {
         let room = self.rooms.get(&place)?;
         let mut inner = room.rect.grow(-(margin_cm as i32) * MM_PER_CM);
         // Zu schmal für den Rand: die Mittellinie, wie bei `loose::drop_pose`.
@@ -150,7 +214,7 @@ impl Ground {
         let free = |[x, y]: [i32; 2]| {
             let blocked = |b: &PlanRect| b.x0 < x && x < b.x1 && b.y0 < y && y < b.y1;
             inner.contains_point(x, y)
-                && !room.blocked.iter().any(blocked)
+                && !room.blocked.iter().chain(taken).any(blocked)
                 && near.is_none_or(|(foot, reach)| within(foot, [x, y], reach))
         };
         let whole = |mm: i32, up: bool| {
@@ -163,7 +227,7 @@ impl Ground {
         };
         let mut xs = vec![start[0]];
         let mut ys = vec![start[1]];
-        for b in &room.blocked {
+        for b in room.blocked.iter().chain(taken) {
             xs.extend([whole(b.x0, false), whole(b.x1, true)]);
             ys.extend([whole(b.y0, false), whole(b.y1, true)]);
         }
@@ -181,6 +245,20 @@ impl Ground {
         })
     }
 
+    /// Nur der Raum `place` mit seinen Sperren, alles als x0, y0, x1, y1 in mm.
+    #[cfg(test)]
+    pub(crate) fn one_room_for_test(place: PlaceId, rect: [i32; 4], blocked: &[[i32; 4]]) -> Self {
+        let area = |[x0, y0, x1, y1]: [i32; 4]| PlanRect::new(x0, y0, x1, y1);
+        let room = Room {
+            rect: area(rect),
+            blocked: blocked.iter().copied().map(area).collect(),
+        };
+        Self {
+            rooms: BTreeMap::from([(place, room)]),
+            furniture: BTreeMap::new(),
+        }
+    }
+
     /// Liegt `pose` in `place` auf freier Fläche?
     #[cfg(test)]
     pub(crate) fn is_free(&self, place: PlaceId, pose: LoosePose) -> bool {
@@ -194,6 +272,13 @@ impl Ground {
         [area.x0, area.y0, area.x1, area.y1]
     }
 }
+
+/// Wohin gelegt worden wäre, was ein Körper vor seinen Füßen ablegte, ohne diesen Körper: je
+/// Gegenstand der Zeitpunkt des Ablegens und die Pose. Nur für den Vergleich mit LOD 2
+/// (`SimWorld::state_hash_masked`), nichts entscheidet danach.
+#[cfg(any(test, feature = "test-hooks"))]
+#[derive(Resource, Clone, Debug, Default)]
+pub(crate) struct BodyDrops(pub BTreeMap<ItemId, (SimTime, LoosePose)>);
 
 #[cfg(test)]
 mod tests;

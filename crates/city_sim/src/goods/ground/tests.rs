@@ -1,18 +1,14 @@
 use super::*;
+use crate::goods::{CreateReason, ItemChange, ItemStatus};
 use crate::test_support::registry;
+use crate::world::SimWorld;
+use city_core::SimTime;
 
 const ROOM: PlaceId = PlaceId(1);
 
 /// Raum 4 × 3 m mit einer Sperre von 1 bis 2 m in x und 1 bis 1,5 m in y.
 fn one_table() -> Ground {
-    let room = Room {
-        rect: PlanRect::new(0, 0, 4_000, 3_000),
-        blocked: vec![PlanRect::new(1_000, 1_000, 2_000, 1_500)],
-    };
-    Ground {
-        rooms: BTreeMap::from([(ROOM, room)]),
-        furniture: BTreeMap::new(),
-    }
+    Ground::one_room_for_test(ROOM, [0, 0, 4_000, 3_000], &[[1_000, 1_000, 2_000, 1_500]])
 }
 
 fn at(x_cm: i32, y_cm: i32) -> LoosePose {
@@ -85,4 +81,50 @@ fn every_room_of_mini_has_a_nearest_free_spot() {
         }
     }
     assert!(moved > 100, "{moved}");
+}
+
+/// Legt ein Stück lose nach `pose`.
+fn lay(sim: &mut SimWorld, pose: LoosePose) {
+    let change = ItemChange::Create {
+        good: "lemonade_empty".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::Loose {
+            room: ROOM,
+            pose,
+            since: SimTime(0),
+        },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&[change]).unwrap();
+}
+
+/// Vor den Füßen, mit der gezogenen Drehung; am Tisch vorbei und mit Abstand zu dem, was dort
+/// schon liegt. Ist der Raum voll, gilt der gezogene Punkt.
+#[test]
+fn before_feet_avoids_furniture_and_other_items() {
+    let mut sim = SimWorld::new(7, &registry());
+    sim.world_mut().insert_resource(one_table());
+    let drawn = at(300, 50);
+    let drop = |sim: &SimWorld, feet| before_feet(sim.world(), ROOM, feet, drawn);
+    assert_eq!(drop(&sim, [500, 2_504]), at(50, 250));
+    assert_eq!(drop(&sim, [1_100, 1_250]), at(100, 125));
+    for n in 0..30 {
+        let pose = drop(&sim, [1_100, 1_250]);
+        let found = sim.world().resource::<Ground>().is_free(ROOM, pose);
+        assert!(found, "{n}: {pose:?} liegt nicht frei");
+        for (_, item) in sim.world().resource::<Items>().loose_in(ROOM) {
+            let ItemLocation::Loose { pose: other, .. } = item.location else {
+                unreachable!()
+            };
+            let [a, b] = [point(pose), point(other)];
+            let apart = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+            assert!(apart >= ITEM_GAP_MM, "{n}: {pose:?} auf {other:?}");
+        }
+        lay(&mut sim, pose);
+    }
+    // Ein unbekannter Raum behält die gezogene Pose.
+    assert_eq!(before_feet(sim.world(), PlaceId(2), [0, 0], drawn), drawn);
 }

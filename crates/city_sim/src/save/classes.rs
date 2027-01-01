@@ -108,7 +108,7 @@ fn table() -> Vec<Entry> {
             scheduler::DueAgents, player::lamp::SwitchRequests,
             player::door::DoorRequests,
             // Testhaken
-            nav::hooks::LodPins, goods::CraftedGoodsForTest,
+            nav::hooks::LodPins, goods::CraftedGoodsForTest, goods::ground::BodyDrops,
         }
     }
 }

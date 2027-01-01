@@ -2570,3 +2570,74 @@ fn move_out_with_bodies() {
     let runs = sim.schedule_runs() - runs;
     assert!(runs < 200, "{runs} Takte in einer Stunde");
 }
+
+/// Notiz 0092: Der Punkt vor den Füßen folgt Laufrichtung, Blick am Slot oder Raummitte.
+#[test]
+fn punkt_vor_den_fuessen() {
+    let yaws = [0, 9_000, 18_000, 27_000, -9_000, 4_400, 33_800];
+    let ways = [[0, -1], [-1, 0], [0, 1], [1, 0], [1, 0], [-1, -1], [0, -1]];
+    assert_eq!(yaws.map(compass), ways);
+    assert_eq!(toward([10, 20], [3, 4], 500), [310, 420]);
+    assert_eq!(toward([10, 20], [0, 0], 500), [10, 520]);
+
+    let (mut sim, entity, p) = walker();
+    let ahead = |sim: &SimWorld| {
+        // Unterwegs liegt `pos_mm` nach dem Tick noch einen Schritt zurück.
+        let body = body(sim);
+        let on_leg = body.leg.as_ref().map(|leg| leg.position(sim.now()));
+        let [x, _, z] = on_leg.unwrap_or(body.pos_mm);
+        let to = feet_ahead(sim.world(), entity).unwrap();
+        [to[0] - x, to[1] - z]
+    };
+    let near = |way: [i32; 2]| {
+        let sum = i64::from(way[0]).pow(2) + i64::from(way[1]).pow(2);
+        (sum.isqrt() - i64::from(FEET_AHEAD_MM)).abs() <= 2
+    };
+    // Untätig: zur Raummitte (2 m, 2 m).
+    let at = body(&sim).pos_mm;
+    let way = ahead(&sim);
+    assert!(near(way), "{way:?}");
+    let (to_x, to_z) = (2_000 - at[0], 2_000 - at[2]);
+    assert!(way[0] * to_x >= 0 && way[1] * to_z >= 0, "{way:?}");
+    // Unterwegs: in Laufrichtung.
+    go_to_counter(&mut sim, entity);
+    step_all(&mut sim, 20);
+    let before = body(&sim).pos_mm;
+    let way = ahead(&sim);
+    assert!(near(way), "{way:?}");
+    sim.step();
+    let after = body(&sim).pos_mm;
+    let step = [after[0] - before[0], after[2] - before[2]];
+    assert!(way[0] * step[0] + way[1] * step[1] > 0, "{way:?}, {step:?}");
+    // An der Theke: nach Süden, wie der Slot blickt.
+    step_smoothly(&mut sim, |sim| {
+        location(sim, entity) == p.bakery && body(sim).at_slot.is_some()
+    });
+    assert_eq!(ahead(&sim), [0, FEET_AHEAD_MM]);
+}
+
+/// Der Körper geht neben den Gegenstand; liegt der woanders oder gar nicht lose, gibt es kein
+/// Ziel. Die Simulation merkt davon nichts.
+#[test]
+fn geht_zum_gegenstand() {
+    let (mut sim, entity, p) = walker();
+    let item = sim.place_loose_for_test("lemonade_empty", None, p.living, sim.now());
+    let hash = sim.state_hash_masked();
+    let end = beside_item(sim.world(), ID, p.living, item);
+    let Some(LegEnd::Rest(at)) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(beside_item(sim.world(), ID, p.bakery, item), None);
+    assert_eq!(beside_item(sim.world(), ID, p.living, ItemId(9_999)), None);
+    let ItemLocation::Loose { pose, .. } =
+        sim.world().resource::<Items>().get(item).unwrap().location
+    else {
+        unreachable!()
+    };
+    let [x, z] = point(pose);
+    assert!(len_mm([x, 0, z], at) <= FEET_AHEAD_MM as u64 + 2, "{at:?}");
+    walk_to_item(sim.world_mut(), ID, entity, item);
+    assert_eq!(sim.state_hash_masked(), hash);
+    step_smoothly(&mut sim, |sim| body(sim).leg.is_none());
+    assert_eq!(body(&sim).pos_mm, at);
+}
