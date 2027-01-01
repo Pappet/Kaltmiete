@@ -700,6 +700,7 @@ impl Registry {
         check_businesses(self, issues);
         crate::balance::check_pastime(self, issues);
         crate::balance::check_estate(self, issues);
+        crate::balance::check_letting(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);

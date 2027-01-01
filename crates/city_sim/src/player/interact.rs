@@ -7,8 +7,8 @@
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
 use super::gig::{self, GigKind, GigWork};
-use super::{PlayerActivity, by_hand, estate, household_of_player, job, lives_at, lodging};
-use super::{hands, place_of, shop, till};
+use super::{PlayerActivity, by_hand, estate, household_of_player, job, letting, lives_at};
+use super::{hands, lodging, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -161,6 +161,20 @@ pub enum PlayerEventKind {
     DepositPaid {
         amount: Money,
     },
+    /// Die Wohnung `unit` (`<viertel>/<wohnung>`) ist inseriert oder nicht mehr (Notiz 0098).
+    /// Auch hier und bei den folgenden sind Objekt und Interaktion leer.
+    FlatAdvertised {
+        unit: String,
+        on: bool,
+    },
+    /// Der Bewerber `applicant` hat seine Antwort: mit einer Zusage zieht er dann ein, `None`
+    /// heißt Absage.
+    ApplicantAnswered {
+        applicant: u32,
+        moves_in_at: Option<SimTime>,
+    },
+    /// Inserat oder Antwort ging nicht, mit Grund. Nichts hat sich geändert.
+    LettingRejected(letting::LettingError),
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
@@ -517,6 +531,12 @@ pub(crate) fn act(
             PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
             PlayerCommand::UseItem { item, action } => {
                 hands::use_item(world, id, player, item, action);
+            }
+            PlayerCommand::AdvertiseFlat { unit, on } => {
+                letting::advertise(world, player, unit, on, now);
+            }
+            PlayerCommand::AnswerApplicant { applicant, accept } => {
+                letting::answer(world, player, applicant, accept, now);
             }
         }
     }

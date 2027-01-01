@@ -1075,20 +1075,38 @@ fn house_survives() {
     assert!(owned.player_house().is_none());
 }
 
-/// Ein Stand von vor dem Hauskauf kennt das Feld nicht und lädt ohne Angebot.
+/// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft
+/// bitgleich weiter bis über den Einzug (Notiz 0098).
+#[test]
+fn letting_survives() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    for (name, mut sim) in crate::player::letting::tests::stages(&registry) {
+        check_reloads(&sim, &registry, name, 1);
+        if name == "zugesagt" {
+            sim.run_until(SimTime::at(7, 17, 50), true);
+            check_reloads(&sim, &registry, "vor dem Einzug", 1);
+        }
+    }
+}
+
+/// Ein Stand von vor Hauskauf und Neuvermietung kennt die Felder nicht und lädt ohne Angebot und
+/// ohne Inserat.
 #[test]
 fn old_state_without_house() {
     let (registry, mut sim) = mini();
     spawn_player(&registry, &mut sim);
     // Das Feld aus den Bytes schneiden und die Zahl der Felder im Kopf (`map16`) mindern.
     let mut old = bytes(&sim);
-    let none = crate::player::Estate::default();
-    let mut field = rmp_serde::to_vec_named("estate").unwrap();
-    field.extend(rmp_serde::to_vec_named(&none).unwrap());
-    let at = old.windows(field.len()).position(|w| w == field).unwrap();
-    old.drain(at..at + field.len());
+    let estate = rmp_serde::to_vec_named(&crate::player::Estate::default()).unwrap();
+    let letting = rmp_serde::to_vec_named(&crate::player::Letting::default()).unwrap();
+    for (name, none) in [("estate", estate), ("letting", letting)] {
+        let mut field = rmp_serde::to_vec_named(name).unwrap();
+        field.extend(none);
+        let at = old.windows(field.len()).position(|w| w == field).unwrap();
+        old.drain(at..at + field.len());
+    }
     assert_eq!(old[0], 0xde);
-    let fields = u16::from_be_bytes([old[1], old[2]]) - 1;
+    let fields = u16::from_be_bytes([old[1], old[2]]) - 2;
     old[1..3].copy_from_slice(&fields.to_be_bytes());
     let old: SimState = rmp_serde::from_slice(&old).unwrap();
     let (mut loaded, _) = SimWorld::restore(old, &registry, None).unwrap();

@@ -6,7 +6,7 @@
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
 use crate::balance::PlayerStartDef;
-use crate::district::{GRID_CELL_METERS, Occupancy};
+use crate::district::{GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
@@ -108,6 +108,19 @@ pub enum ScenarioIntent {
         at: String,
         amount: Money,
     },
+    /// Der Spieler inseriert die Wohnung `unit` (Schlüssel im Viertel) oder zieht das Inserat
+    /// zurück (Notiz 0098).
+    AdvertiseFlat {
+        at: String,
+        unit: String,
+        on: bool,
+    },
+    /// Der Spieler sagt dem Bewerber `applicant` zu oder ab. Die Nummern zählen ab 1.
+    AnswerApplicant {
+        at: String,
+        applicant: u32,
+        accept: bool,
+    },
 }
 
 impl ScenarioIntent {
@@ -118,7 +131,9 @@ impl ScenarioIntent {
             | Self::ReportDefect { at, .. }
             | Self::Choose { at, .. }
             | Self::Autopilot { at, .. }
-            | Self::PayArrears { at, .. } => at,
+            | Self::PayArrears { at, .. }
+            | Self::AdvertiseFlat { at, .. }
+            | Self::AnswerApplicant { at, .. } => at,
         }
     }
 
@@ -129,6 +144,8 @@ impl ScenarioIntent {
             Self::Choose { object, .. } => Some((object, "Choose")),
             Self::Autopilot { at, .. } => Some((at, "Autopilot")),
             Self::PayArrears { at, .. } => Some((at, "PayArrears")),
+            Self::AdvertiseFlat { unit, .. } => Some((unit, "AdvertiseFlat")),
+            Self::AnswerApplicant { at, .. } => Some((at, "AnswerApplicant")),
             Self::Focus { .. } | Self::TimeScale { .. } => None,
         }
     }
@@ -180,10 +197,35 @@ pub fn resolve_intents(
             ScenarioIntent::PayArrears { at, amount } => {
                 Ok((time(at)?, Intent::PayArrears { amount: *amount }))
             }
+            ScenarioIntent::AdvertiseFlat { at, unit, on } => {
+                let unit = apartment(registry, district, unit)?;
+                Ok((time(at)?, Intent::AdvertiseFlat { unit, on: *on }))
+            }
+            ScenarioIntent::AnswerApplicant {
+                at,
+                applicant,
+                accept,
+            } => {
+                let (applicant, accept) = (*applicant, *accept);
+                Ok((time(at)?, Intent::AnswerApplicant { applicant, accept }))
+            }
         })
         .collect::<Result<Vec<_>, ContentError>>()?;
     resolved.sort_by_key(|&(tick, _)| tick);
     Ok(resolved)
+}
+
+/// `<viertel>/<wohnung>` der Wohnung `key`.
+fn apartment(registry: &Registry, district: &str, key: &str) -> Result<String, ContentError> {
+    let buildings = registry.district(district).map(|d| &d.buildings);
+    let mut units = buildings.into_iter().flatten().flat_map(|b| &b.units);
+    if units.any(|u| u.id == key && u.kind == UnitKind::Apartment) {
+        return Ok(format!("{district}/{key}"));
+    }
+    Err(ContentError::Invalid {
+        id: key.to_owned(),
+        reason: format!("unbekannte Wohnung im Viertel `{district}`"),
+    })
 }
 
 /// Spieltag ab 1 und Uhrzeit, wie sie in Szenarien steht.
@@ -1120,6 +1162,21 @@ mod tests {
             ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
+            (
+                "",
+                r#"AdvertiseFlat(at: "1 09:00", unit: "c_flat_3", on: true)"#,
+                "`AdvertiseFlat` ohne Spieler",
+            ),
+            (
+                "",
+                r#"AnswerApplicant(at: "1 09:00", applicant: 1, accept: true)"#,
+                "`AnswerApplicant` ohne Spieler",
+            ),
+            (
+                player,
+                r#"AdvertiseFlat(at: "1 09:00", unit: "bakery", on: true)"#,
+                "unbekannte Wohnung im Viertel `mini`",
+            ),
             (
                 player,
                 r#"ReportDefect(at: "1 09:00", object: "mond")"#,

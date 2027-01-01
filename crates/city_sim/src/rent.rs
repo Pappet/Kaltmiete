@@ -923,21 +923,24 @@ pub(crate) fn book(
     amount: Money,
     purpose: BookingPurpose,
 ) -> bool {
+    book_from(world, now, Party::Account(from), to, amount, purpose)
+}
+
+/// [`book`], auch aus der Außenwelt.
+pub(crate) fn book_from(
+    world: &mut World,
+    now: SimTime,
+    from: Party,
+    to: Party,
+    amount: Money,
+    purpose: BookingPurpose,
+) -> bool {
     if !amount.is_positive() {
         return false;
     }
     world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
-        post(
-            &mut ledger,
-            &mut log,
-            now,
-            Party::Account(from),
-            to,
-            amount,
-            purpose,
-        )
-        .is_ok()
+        post(&mut ledger, &mut log, now, from, to, amount, purpose).is_ok()
     })
 }
 
@@ -1304,18 +1307,24 @@ pub(crate) fn terms_again(world: &World, tenant: HouseholdId) -> Option<Contract
     if contracts.by_unit.contains_key(&last.unit) {
         return None;
     }
-    let all = contracts.active.keys().chain(contracts.ended.keys());
-    let numbers = all
-        .map(|id| id.raw())
-        .filter(|id| id & GENERATED_ID_BIT == 0);
     Some(ContractTerms {
-        id: ContractId(numbers.max().unwrap_or(0) + 1),
+        id: next_contract_id(contracts),
         unit: last.unit.clone(),
         landlord: last.landlord.clone(),
         cold_rent: last.cold_rent,
         utilities: last.utilities,
         deposit: last.deposit,
     })
+}
+
+/// Die nächste freie Vertragsnummer ohne [`GENERATED_ID_BIT`], für jeden Vertrag außer dem ersten
+/// einer Wohnung.
+pub(crate) fn next_contract_id(contracts: &Contracts) -> ContractId {
+    let all = contracts.active.keys().chain(contracts.ended.keys());
+    let numbers = all
+        .map(|id| id.raw())
+        .filter(|id| id & GENERATED_ID_BIT == 0);
+    ContractId(numbers.max().unwrap_or(0) + 1)
 }
 
 /// Der Haushalt mietet aus eigener Tasche: Kaution auf ein neues Kautionskonto, die erste
@@ -1326,6 +1335,34 @@ pub(crate) fn rent_again(
     world: &mut World,
     terms: ContractTerms,
     tenant: HouseholdId,
+    now: SimTime,
+) -> Result<ContractId, ContractError> {
+    let until = now + SimTime::TICKS_PER_WEEK;
+    sign_and_pay(world, terms, tenant, false, until, now)
+}
+
+/// Ein neuer Mieter zieht am Tag eines Zahltags ein (Notiz 0098): wie [`rent_again`], aber die
+/// erste Woche endet schon mit dem nächsten Zahltag, und er bekommt bei Bedarf den
+/// Wohnkostenanteil.
+pub(crate) fn rent_first_week(
+    world: &mut World,
+    terms: ContractTerms,
+    tenant: HouseholdId,
+    now: SimTime,
+) -> Result<ContractId, ContractError> {
+    let since = now.ticks().saturating_sub(PAYDAY_OFFSET_TICKS);
+    let week = since / SimTime::TICKS_PER_WEEK + 1;
+    let until = SimTime(week * SimTime::TICKS_PER_WEEK + PAYDAY_OFFSET_TICKS);
+    sign_and_pay(world, terms, tenant, true, until, now)
+}
+
+/// Kaution und eine Woche, gezahlt bis `paid_until`.
+fn sign_and_pay(
+    world: &mut World,
+    terms: ContractTerms,
+    tenant: HouseholdId,
+    housing_benefit: bool,
+    paid_until: SimTime,
     now: SimTime,
 ) -> Result<ContractId, ContractError> {
     check_terms_free(world, &terms)?;
@@ -1343,7 +1380,7 @@ pub(crate) fn rent_again(
         reduction: Money::ZERO,
         utilities,
     };
-    let id = sign(world, terms, tenant, false, Money::ZERO, now)?;
+    let id = sign(world, terms, tenant, housing_benefit, Money::ZERO, now)?;
     let paid = BookingPurpose::RentDepositPaid { contract: id };
     let to = Party::Account(AccountId::RentDeposit(id));
     let booked = book(world, now, account.clone(), to, deposit, paid);
@@ -1356,7 +1393,7 @@ pub(crate) fn rent_again(
     let booked = book(world, now, account.clone(), to, rent, purpose);
     debug_assert_eq!(booked, rent.is_positive(), "erste Miete {id}");
     let contract = contract_mut(world, id);
-    contract.paid_until = Some(now + SimTime::TICKS_PER_WEEK);
+    contract.paid_until = Some(paid_until);
     contract.last_charge = Some(charge);
     contract.stats.charges = 1;
     contract.stats.on_time = 1;

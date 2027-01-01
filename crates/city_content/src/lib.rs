@@ -24,13 +24,14 @@ mod tasks;
 mod validator;
 
 pub use balance::{
-    BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef, CraftBalance,
-    CrateDef, DecisionBalance, EstateBalance, GigBalance, GoodsBalance, HOURS_PER_DAY,
-    HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
-    MaintenanceBalance, MoneyBalance, PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK,
-    PASTIME_WALK_TASK, PastimeBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef,
-    QueueBalance, RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance,
-    SocialBenefitDef, StartBalances, WagesDef, WalkInDef, WalkInDrinksDef, cold_rent,
+    ApplicantProfile, BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef,
+    CraftBalance, CrateDef, DecisionBalance, EstateBalance, GigBalance, GoodsBalance,
+    HOURS_PER_DAY, HouseholdBalance, ItemsBalance, LettingBalance, MAX_CLIMATE_RATE_PER_HOUR,
+    MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT, MaintenanceBalance, MoneyBalance, PASTIME_GOAL,
+    PASTIME_HOME_TASK, PASTIME_SHOP_TASK, PASTIME_WALK_TASK, PastimeBalance, PlaceWeights,
+    PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance, RentBalance, RentReductionBalance,
+    RepairDef, SatisfactionBalance, SocialBenefitDef, StartBalances, WagesDef, WalkInDef,
+    WalkInDrinksDef, cold_rent,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;

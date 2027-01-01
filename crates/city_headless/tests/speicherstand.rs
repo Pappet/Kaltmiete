@@ -242,6 +242,7 @@ scenarios! {
     pfand_spieler: "pfand_spieler.ron", 47, true;
     testspieler: "testspieler.ron", 97, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
+    vermietung_29_tage: "vermietung_29_tage.ron", 97, true;
     vertretung_28_tage: "vertretung_28_tage.ron", 211, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;

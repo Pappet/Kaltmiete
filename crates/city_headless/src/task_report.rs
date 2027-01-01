@@ -339,7 +339,8 @@ pub(crate) fn check_duration(
 /// Personalessen zählt ab der Ankunft am Tisch und nur, wenn der Tisch in
 /// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht. Tage mit
 /// Krankmeldung (`sick`) zählen nicht mit. Nach dem Abgang des Haushalts
-/// (`departures`) gibt es keine Schicht mehr, eine laufende zählt bis dahin.
+/// (`departures`) gibt es keine Schicht mehr, eine laufende zählt bis dahin. Vor dem Einzug
+/// (`Resident::since`) gab es noch keine.
 /// Verlangt ist `min_share`, für die Rollen in `role_shares` deren Wert.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_attendance(
@@ -386,6 +387,9 @@ pub(crate) fn check_attendance(
                     SimTime::from_ticks(base + u64::from(block.start_minute) * minute),
                     SimTime::from_ticks(base + u64::from(block.end_minute) * minute),
                 );
+                if window.0 < resident.since {
+                    continue;
+                }
                 if let Some(&departure) = departure {
                     if window.0 >= departure {
                         continue;
