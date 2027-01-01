@@ -119,3 +119,4 @@ Kein Hash ändert sich: Seed 1, `--days 3`, `--check-determinism`, mit und ohne 
 8. **Kiste und Möbel sind ein Ziel:** Welche Kiste er ansieht, ist gleich. Empfehlung: so lassen.
 9. **Der Autopilot braucht weiter drei Minuten je Kiste.** Empfehlung: so lassen, er soll nicht schneller verdienen.
 10. **Die Palette ist noch ein Kasten,** ein Modell fehlt. Empfehlung: eins bauen, wenn der Rest steht.
+    Erledigt mit #277: Sie nutzt `street/euro_pallet`.

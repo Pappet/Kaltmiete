@@ -79,4 +79,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
 | 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, zwei Punkte vorläufig |
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zehn Punkte vorläufig |
-| 0079 | Figuren tragen Mütze und Werkzeug | vorgeschlagen, ein Punkt festgelegt, acht vorläufig |
+| 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |

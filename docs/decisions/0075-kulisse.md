@@ -117,6 +117,28 @@ Stücke, Props und Dreiecke; fehlt ein Prop, zählt die Messung nicht für das G
 2. **Geht der Spieler durch kleine Sachen am Boden hindurch, bis 0,3 m Höhe?** Vorläufig ja,
    sonst bleibt man an Pizzakartons hängen.
 
+## Nachtrag: Läden, Büro und Gemeindezentrum (Issue #277, 2027-01-01)
+
+Bäckerei, Kiosk, Maklerbüro und Gemeindezentrum sind eingerichtet, je Haus eine Datei. Das Format
+bleibt, wie es ist. Zwei Kniffe dafür:
+
+- **Auf einem Kulissen-Möbel:** `OnObject` kennt nur Möbel mit Funktion. Was auf einem Tisch aus der
+  Kulisse an der Wand steht, ist deshalb `OnWall` mit der Tischhöhe als `height` (Blech und Radio in der
+  Backstube, Tüten der Tafel). Mitten im Raum geht das nicht, die Schreibtische im Büro bleiben leer.
+- **Gestapelt:** unten `Standing`, darüber `OnWall` in der Höhe der unteren Kiste.
+
+Vorläufig, von der Sitzung entschieden:
+
+1. **Was verkauft wird, steht als Kulisse nicht im Verkaufsraum,** außer Brot und Brötchentüten auf den
+   Theken der Bäckerei. Volle Kästen und Kisten stehen nur im Kiosklager und an der Tafel, auch wenn sie zu hat.
+2. **Der Scanner steht zwischen Zahlteller und Kasse** auf der Seite des Personals. Er ist flacher als die
+   Kasse und lässt die Kundschaft frei.
+3. **Das Maklerbüro hat zwei Arbeitsplätze,** eine Warteecke und Aushänge in beiden Schaufenstern.
+4. **Die Palette des Kistenjobs nutzt `street/euro_pallet`** statt eines neuen Modells. Ihre Grundfläche
+   ist jetzt 0,144 m hoch wie das Modell, damit die Kisten aufliegen.
+
+Offen: Lampen (#278).
+
 ## Nachtrag: Straße und Höfe (Issues #276 und #295, 2026-12-31)
 
 **Festgelegt (Peter, 2026-12-31):** Eisenzaun am Hof von Haus A, Maschendraht am Hof von Haus B.

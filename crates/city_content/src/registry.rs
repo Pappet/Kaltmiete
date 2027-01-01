@@ -1691,8 +1691,7 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine. Brett, Palette
-    /// und Regal der Gelegenheitsjobs sind Quader ohne Modell (Notiz 0064).
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();
@@ -1700,7 +1699,7 @@ mod tests {
         for object in registry.objects.values() {
             assert_eq!(
                 object.footprint.is_some(),
-                !object.model.is_empty() || object.tags.iter().any(|t| t == crate::GIG_TAG),
+                !object.model.is_empty(),
                 "Grundfläche von `{}`",
                 object.id
             );
@@ -1715,13 +1714,14 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 23] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 24] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
         ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
         // Griffmulden und Klebeband zählen nicht.
         ("belongings_box", [-0.27, 0.27, -0.18, 0.18, 0.38]),
+        ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
