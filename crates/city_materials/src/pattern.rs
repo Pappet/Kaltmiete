@@ -420,21 +420,33 @@ fn grass(x: usize, y: usize, f: f32, c: f32, seed: u32) -> (f32, f32) {
     (1.2 + blade * 2.4 + tip + f * 2.2, f32::from(u8::from(dry)))
 }
 
-/// Herbstlaub: Blätter in zwei Farben, dicht an dicht.
+/// Laub: Blätter liegen kreuz und quer übereinander, dazwischen ist es dunkel.
 fn leaves(x: usize, y: usize, g: f32, seed: u32) -> (f32, f32) {
-    let row = y / 5;
-    let u = (x + row % 2 * 4) % TILE;
-    let (i, ix, iy) = (u / 8, u % 8, y % 5);
-    let tone = hash(i, row, seed + 7);
-    let yellow = f32::from(u8::from(hash(i, row, seed + 8) > 0.6));
-    let slant = hash(i, row, seed + 9) > 0.5;
-    let rib = if slant { iy + 1 == ix } else { iy + ix == 6 };
-    let corner = (ix == 0 || ix == 7) && (iy == 0 || iy == 4);
-    if corner || iy == 4 {
-        return (0.4 + g, 0.0);
+    const CELL: usize = 5;
+    let count = TILE / CELL;
+    let mut top = (-1.0, 0.3 + g, 0.0);
+    for i in 0..9 {
+        // Auch Blätter aus den Nachbarfeldern ragen herein; am Rand der Kachel von gegenüber.
+        let (cx, cy) = (x / CELL + i % 3, y / CELL + i / 3);
+        let (ix, iy) = ((cx + count - 1) % count, (cy + count - 1) % count);
+        let random = |salt: u32| hash(ix, iy, seed + salt);
+        let middle = |cell: usize, salt: u32| (cell as f32 - 1.0 + random(salt)) * CELL as f32;
+        let (dx, dy) = (x as f32 - middle(cx, 7), y as f32 - middle(cy, 8));
+        let (sin, cos) = (random(9) * std::f32::consts::PI).sin_cos();
+        let (along, across) = (dx * cos + dy * sin, (dy * cos - dx * sin).abs());
+        let length = 2.8 + random(10) * 1.4;
+        let width = length * 0.55 * (1.0 - (along / length).powi(2));
+        let height = random(11);
+        if across > width || height < top.0 {
+            continue;
+        }
+        // Mittelrippe hell, der Rand etwas dunkler.
+        let rib = f32::from(u8::from(across < 0.5)) * 0.7;
+        let edge = f32::from(u8::from(across > width - 0.7)) * 0.8;
+        let yellow = f32::from(u8::from(random(12) > 0.65));
+        top = (height, 1.4 + random(13) * 2.4 + rib - edge + g, yellow);
     }
-    let rib = if rib { 1.0 } else { 0.0 };
-    (1.7 + tone * 2.2 + rib + g * 1.0, yellow)
+    (top.1, top.2)
 }
 
 /// Grundtextur als RG-Bytes mit allen Mipstufen hintereinander: Stufe und Fugenanteil.

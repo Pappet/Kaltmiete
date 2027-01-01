@@ -413,7 +413,7 @@ Materials(
             layers: [
                 (texture: "sand", ramp: Some("earth")),
                 (texture: "grass", thickness: 0.3, wear: (0.02, 0.4), fineness: 0.45),
-                (texture: "leaves", thickness: 0.2, wear: (0.94, 0.94), fineness: 0.45),
+                (texture: "leaves", thickness: 0.2, wear: (0.94, 0.94), fineness: 0.7),
             ],
             overlays: {"dirt": (0.05, 0.2), "damp": (0.03, 0.2)},
         ),
@@ -422,7 +422,7 @@ Materials(
                 (texture: "sand", ramp: Some("earth")),
                 (texture: "cobbles", thickness: 0.5, wear: (0.05, 0.75), fineness: 0.3, breaks: Piece),
                 (texture: "grass", thickness: 0.2, wear: (0.8, 0.8), fineness: 0.4),
-                (texture: "leaves", thickness: 0.2, wear: (0.9, 0.9), fineness: 0.45),
+                (texture: "leaves", thickness: 0.2, wear: (0.9, 0.9), fineness: 0.7),
             ],
             overlays: {"dirt": (0.05, 0.3), "moss": (0.02, 0.12), "damp": (0.05, 0.3)},
         ),
