@@ -103,7 +103,7 @@ fn jede_art_im_klartext() {
         (
             benefit,
             "Sozialleistung 150,00 €",
-            "Das Geld ist in deiner Kasse.",
+            "Das Geld ist auf deinem Konto.",
             Tone::Bright,
         ),
         (
@@ -248,6 +248,15 @@ fn jede_art_im_klartext() {
             "Rückstand 248,50 €.\nKaution zurück: 0,00 €.\n\
              Schlafen kannst du in der Notunterkunft.",
             Tone::Alarm,
+        ),
+        (
+            MessageKind::Stored {
+                count: 1,
+                fee: Money(1_000),
+            },
+            "Deine Sachen lagern",
+            "1 Stück aus deiner Wohnung lagert im\nGemeindezentrum. Abholen kostet 10,00 €.",
+            Tone::Notice,
         ),
         (
             MessageKind::Stored {

@@ -216,7 +216,8 @@ Backen (oven.bake) · unterwegs bis 04:57:14
 nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
 ```
 
-In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+Mit Spieler fehlen LOD und ID, solange die Werte (`F7`) zu sind, und unter der offenen Tasche fehlt das
+Feld. In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
 dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
 Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
 im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
@@ -443,7 +444,7 @@ beginnt sie, `F` bricht ab.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
   verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
   ihn verlässt, verliert Platz und unbezahlte Ware.
-- Oben links stehen Kasse, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
+- Oben links stehen Kontostand, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
@@ -454,7 +455,7 @@ der Zeitraffer hält, sobald jemand bezahlt.
 
 - Eingabe scannt, nennt dann den Betrag und gibt zuletzt das Wechselgeld heraus. Dafür wählen
   Pfeil links und rechts die Münze oder den Schein, hoch legt ein Stück dazu, runter nimmt es weg.
-- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen.
+- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen und verlässt die Kasse.
 - Du hast beliebig viel Zeit, und wer ansteht, wartet (Notiz 0066). Wie viel zurückgeht, steht da. Bist du
   sehr schnell fertig, läuft der Rest mit 20× nach.
 - Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
@@ -516,8 +517,8 @@ Einzelheiten zum gewählten Eintrag.
   Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
 - `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
   neuen ein „•“ und oben links „1 neue Nachricht · P“.
-- In der Pause lässt sich lesen, aber nicht melden: „Pause – erst mit der Leertaste weiter“.
-  Im Zeitraffer geht beides.
+- In der Pause lässt sich lesen, aber weder melden noch zahlen: „Pause – erst mit der Leertaste weiter“.
+  Im Zeitraffer geht beides. Derselbe Hinweis kommt in der Pause auch bei `E`, `F`, `I`, `O` und `V`.
 - Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
   das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
 - Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die

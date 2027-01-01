@@ -27,6 +27,8 @@ pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 pub const CHOOSE_KEY: &str = "E beginnen";
 /// Dasselbe, solange nichts gewählt ist.
 pub const PICK_KEY: &str = "Q wählen";
+/// Dasselbe, solange die gewählte Zeile gesperrt ist, eine andere aber nicht.
+pub const SKIP_KEY: &str = "Q nächste";
 /// Ein Gegenstand, seine Ablagestelle oder ein Behälter ist außer Reichweite.
 const TOO_FAR: &str = "zu weit weg";
 /// Unter der laufenden Interaktion.
@@ -131,6 +133,7 @@ pub fn keys_line(rows: &[Row], selected: Option<usize>) -> &'static str {
     match rows {
         rows if rows.iter().all(|r| r.blocked.is_some()) => "",
         _ if selected.is_none() => PICK_KEY,
+        _ if selected.is_some_and(|i| rows[i].blocked.is_some()) => SKIP_KEY,
         [_] => CHOOSE_KEY,
         _ => CHOOSE_KEYS,
     }
@@ -219,11 +222,11 @@ pub fn bag(
         rows.push((format!("  und {} weitere", rest.len()), false));
     }
     BagPage {
-        title: format!("Tasche {load} von {room}"),
+        title: format!("Tasche · Platz {load} von {room}"),
         keys: match all.len() {
-            0 => "leer · I zu",
-            1 => "V ablegen · I zu",
-            _ => "C nächster · V ablegen · I zu",
+            0 => "leer · I schließt",
+            1 => "V ablegen · I schließt",
+            _ => "C nächster · V ablegen · I schließt",
         },
         rows,
     }
@@ -321,10 +324,11 @@ fn goods(error: &GoodsError) -> &'static str {
         GoodsError::ContainerFull | GoodsError::MachineFull => "voll",
         GoodsError::NotConsumable { .. } => "nicht zum Verzehr",
         GoodsError::NothingToCollect => "kein Pfand da",
-        GoodsError::UnknownGood(_)
-        | GoodsError::NoBusiness
-        | GoodsError::NoHousehold
-        | GoodsError::NoSize { .. } => "gerade nicht möglich",
+        GoodsError::UnknownGood(_) | GoodsError::NoBusiness | GoodsError::NoHousehold => {
+            "gerade nicht möglich"
+        }
+        // Portionsware, etwa ein Frühstück: Sie bleibt in der Tasche.
+        GoodsError::NoSize { .. } => "lässt sich nicht ablegen",
     }
 }
 
@@ -333,7 +337,7 @@ fn goods(error: &GoodsError) -> &'static str {
 fn missing(tag: &str) -> &'static str {
     match tag {
         "unpaid_goods" => "nichts zu bezahlen",
-        "ingredient" => "keine Zutat da",
+        "ingredient" => "keine Zutat dabei",
         "food" => "nichts zu essen dabei",
         "pantry" => "nichts zum Einräumen dabei",
         "deposit" => "kein Leergut dabei",
@@ -534,6 +538,14 @@ pub fn note(
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// Er war im Dienst an der Kasse und ist es nicht mehr.
+pub fn left_till(reason: AbortReason, asked: bool) -> String {
+    with_reason(
+        "Du hast die Kasse verlassen".to_owned(),
+        aborted(reason, asked),
+    )
+}
+
 fn with_reason(line: String, why: &str) -> String {
     if why.is_empty() {
         line
@@ -613,9 +625,9 @@ fn wrap(parts: impl IntoIterator<Item = String>, between: &str, width: usize) ->
     lines.join("\n")
 }
 
-/// Kasse und was er trägt.
+/// Kontostand und was er trägt.
 pub fn purse(funds: Money, carried: &[Carried], registry: &Registry) -> String {
-    let mut lines = vec![format!("Kasse {funds}")];
+    let mut lines = vec![format!("Konto {funds}")];
     for (unpaid, label) in [(true, "Unbezahlt"), (false, "Dabei")] {
         // Gleiche Ware liegt oft in mehreren Posten.
         let mut sums: Vec<(&str, u32)> = Vec::new();
