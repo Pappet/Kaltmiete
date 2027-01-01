@@ -62,7 +62,7 @@ PropsFile(
         Prop(id: "chainlink_fence_short", model: "props/street/chainlink_fence_short.glb", min: (-0.890, 0.000, -0.060), max: (0.890, 1.800, 0.060)), // 380
         Prop(id: "chair", model: "props/furniture/chair.glb", min: (-0.225, 0.000, -0.204), max: (0.225, 0.880, 0.220)), // 540
         Prop(id: "change_machine", model: "props/sanitary/change_machine.glb", min: (-0.210, 0.000, -0.130), max: (0.210, 0.680, 0.148)), // 2268
-        Prop(id: "chips_bag", model: "props/clutter/chips_bag.glb", min: (-0.091, 0.000, -0.033), max: (0.090, 0.250, 0.033)), // 186
+        Prop(id: "chips_bag", model: "props/clutter/chips_bag.glb", min: (-0.091, 0.000, -0.125), max: (0.090, 0.040, 0.125)), // 186
         Prop(id: "city_bus", model: "props/street/city_bus.glb", min: (-1.495, 0.000, -5.320), max: (1.535, 3.050, 5.430), foot: Some((-1.495, -5.320, 1.280, 5.343))), // 2798
         Prop(id: "clothesline", model: "props/street/clothesline.glb", min: (-1.028, 0.000, -0.500), max: (1.028, 1.823, 0.500)), // 800
         Prop(id: "coat_rack", model: "props/furniture/coat_rack.glb", min: (-0.219, 0.000, -0.219), max: (0.219, 1.780, 0.219)), // 1448
