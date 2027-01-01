@@ -63,11 +63,12 @@ use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::intent_log::ViewPose;
 use crate::lapse::Resting;
+use crate::letting::{self, Lettings};
 use crate::menu::Menu;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::recap::{self, Review};
-use crate::shots::{FloorSpec, Grip, MenuShot};
+use crate::shots::{FloorSpec, Grip, LettingKey, MenuShot};
 use crate::till::Desk;
 use crate::till_flow::Press;
 
@@ -153,6 +154,8 @@ pub enum Deed {
     Bag(bool),
     /// Zeigt eine Seite des Menüs, auch nur in der Ansicht.
     Menu(Option<MenuShot>),
+    /// Öffnet oder schließt die Vermietung oder drückt dort eine Taste.
+    Letting(LettingKey),
     /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
     OpenRest,
     /// Tippt an der Kasse. Erst der Abschluss geht an die Simulation.
@@ -172,6 +175,7 @@ struct Hud<'w> {
     review: Option<ResMut<'w, Review>>,
     menu: Option<ResMut<'w, Menu>>,
     bag: Option<ResMut<'w, Bag>>,
+    lettings: Option<ResMut<'w, Lettings>>,
 }
 
 impl Hud<'_> {
@@ -299,10 +303,41 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
     if let Some(rest) = &mut hud.rest {
         rest.posed = act.what == Deed::OpenRest;
     }
+    let lets = hud.lettings.as_ref().is_some_and(|l| l.open);
     let wish = match (&act.what, &mut hud.post) {
-        // Beide Kästen liegen am selben Platz.
-        (Deed::OpenRest, Some(post)) if post.open => {
+        // Die Kästen liegen am selben Platz.
+        (Deed::OpenRest | Deed::Letting(LettingKey::Open), Some(post)) if post.open => {
             return Err(fail("vorher `postfach … zu`".into()));
+        }
+        (Deed::OpenRest | Deed::OpenPost, _) if lets => {
+            return Err(fail("vorher `vermietung … zu`".into()));
+        }
+        (Deed::Letting(key), _) => {
+            let Some(lettings) = &mut hud.lettings else {
+                return Err(fail("ohne Vermietung".into()));
+            };
+            let press = match key {
+                LettingKey::Open if !letting::lets(sim) => {
+                    return Err(fail("ihm gehört kein Haus".into()));
+                }
+                LettingKey::Open => {
+                    lettings.show(sim);
+                    return Ok(());
+                }
+                LettingKey::Close => {
+                    lettings.close();
+                    return Ok(());
+                }
+                LettingKey::Press(_) if !lets => {
+                    return Err(fail("vorher `vermietung … auf`".into()));
+                }
+                LettingKey::Press(press) => *press,
+            };
+            match lettings.press(press, sim, false) {
+                Some(Ok(wish)) => wish,
+                Some(Err(why)) => return Err(fail(why)),
+                None => return Ok(()),
+            }
         }
         (Deed::OpenRest, _) => return Ok(()),
         (Deed::Till(typed), _) => {
@@ -407,6 +442,9 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
     }
     // Die erste Antwort zählt: Eine sehr kurze Interaktion könnte schon zu Ende sein.
     match (&wish, events.first().map(|e| &e.kind)) {
+        (_, Some(PlayerEventKind::LettingRejected(why))) => {
+            Err(fail(format!("Vermietung abgelehnt: {why}")))
+        }
         (Intent::ChooseInteraction { interaction, .. }, Some(PlayerEventKind::Rejected(why))) => {
             Err(fail(format!("`{interaction}` abgelehnt: {why}")))
         }
@@ -843,6 +881,7 @@ mod tests {
                 .insert_resource(mini_doors())
                 .insert_resource(Furniture(furn))
                 .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin))
+                .init_resource::<Lettings>()
                 .add_plugins((LapsePlugin, RecapPlugin { auto: true }, TillPlugin));
             more(app);
         });
@@ -1028,6 +1067,38 @@ abbruch 1 07:06
         // Was die Ansicht als gelesen zeigt, weiß auch die Simulation.
         assert_eq!(post.unread_count(sim), sim.player_unread());
         (titles, note, post.open, post.unread_count(sim))
+    }
+
+    /// Die mitgelieferte Serie „Vermietung“ kauft, inseriert, fragt und sagt zu, wie ihre
+    /// Dateinamen es sagen.
+    #[test]
+    fn serie_vermietung() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shots/vermietung.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let got = run_series(&series_args("vermietung"), &text, |world| {
+            let (sim, content) = (&world.resource::<Sim>().0, world.resource::<Content>());
+            let book = world.resource::<Lettings>().book(sim);
+            let page = crate::letting_text::page(&book, &content.registry);
+            let waiting = book.applicants.iter().filter(|a| a.moves_in_at.is_none());
+            (
+                page.flats[1].text.clone(),
+                waiting.count(),
+                book.ask.is_some(),
+            )
+        });
+        let state = |text: &str, waiting, asks| (text.to_owned(), waiting, asks);
+        assert_eq!(
+            got.unwrap(),
+            [
+                state("> Wohnung C3 · leer, nicht inseriert", 0, false),
+                state("> Wohnung C3 · inseriert, noch kein Bewerber", 0, false),
+                state("  Wohnung C3 · inseriert, 9 Bewerber", 9, false),
+                state("  Wohnung C3 · inseriert, 9 Bewerber", 9, false),
+                state("  Wohnung C3 · inseriert, 9 Bewerber", 9, true),
+                state("  Wohnung C3 · zugesagt, Einzug Mo 18:00", 0, false),
+                state("> Wohnung C3 · zugesagt, Einzug Mo 18:00", 0, false),
+            ]
+        );
     }
 
     /// Einblendung und Antwort stehen im Bild nach der Spielzeit, nicht nach der Zahl der

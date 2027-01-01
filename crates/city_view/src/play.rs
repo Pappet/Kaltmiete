@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 use crate::{
     act, act_hud, aim, autopilot, carry, carry_hud, furniture, gig_crates, hands, hud, lapse,
-    lapse_hud, post, post_hud, recap, recap_hud, till, till_hud,
+    lapse_hud, letting, letting_hud, post, post_hud, recap, recap_hud, till, till_hud,
 };
 
 /// Braucht die Plugins und `spawn`-Systeme der Ansicht aus `main`.
@@ -46,5 +46,7 @@ impl Plugin for PlayPlugin {
             .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
         app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))
             .add_systems(Startup, till_hud::spawn.after(act_hud::spawn));
+        app.add_plugins((letting::LettingPlugin, letting_hud::LettingHudPlugin))
+            .add_systems(Startup, letting_hud::spawn.after(post_hud::spawn));
     }
 }

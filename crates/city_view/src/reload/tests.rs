@@ -87,6 +87,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
             .add_plugins((DoorsPlugin, AgentsPlugin, FiguresPlugin, DaylightPlugin))
             .add_plugins((AimPlugin, LocksPlugin, ActPlugin, PostPlugin, LapsePlugin))
             .add_plugins((AutopilotPlugin, TillPlugin, HandsPlugin, GigCratesPlugin))
+            .add_plugins(crate::letting::LettingPlugin)
             .add_plugins((RecapPlugin { auto: true }, MenuPlugin, MenuHudPlugin))
             .add_plugins((SessionPlugin, LuggagePlugin, LoosePlugin, TramPlugin))
             .add_plugins(CarryPlugin)
@@ -576,7 +577,7 @@ fn ansicht_zeigt_den_stand() {
 /// der neue Zustand in [`enter`] und in die erste Liste, oder mit Grund in die zweite.
 #[test]
 fn jede_ressource_ist_eingeordnet() {
-    const RENEWED: [&str; 34] = [
+    const RENEWED: [&str; 35] = [
         "Aim",
         "AimedObject",
         "Aside",
@@ -595,6 +596,7 @@ fn jede_ressource_ist_eingeordnet() {
         "Inspected",
         "Lamps",
         "Leaving",
+        "Lettings",
         "Lit",
         "Locks",
         "LooseItems",
