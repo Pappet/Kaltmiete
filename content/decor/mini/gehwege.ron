@@ -1,0 +1,104 @@
+// Gehwege und Fahrbahn (Issues #276 und #295, Notiz 0075). Auswahl und Plätze sind vorläufig.
+//
+// Frei bleiben die Türen, die Übergänge bei x = 11, 33 und 55, die Warteplätze und auf jedem
+// Gehweg ein Streifen zum Gehen. Die Fahrbahn bleibt südlich der parkenden Autos frei: Dort fährt
+// später die Tram (#300). Die Laternen leuchten immer, bis #278 sie schaltet.
+DecorFile(
+    decor: [
+        // Laternen an der Bordsteinkante, auf beiden Seiten versetzt
+        Standing(prop: "street_lamp", room: "sidewalk_a", x: 7, y: 2.72),
+        Standing(prop: "street_lamp", room: "sidewalk_b", x: 24.5, y: 2.72),
+        Standing(prop: "street_lamp", room: "sidewalk_b", x: 41, y: 2.72),
+        Standing(prop: "street_lamp", room: "sidewalk_c", x: 58.5, y: 2.72),
+        Standing(prop: "street_lamp", room: "sidewalk_d", x: 16, y: 10.28),
+        Standing(prop: "street_lamp", room: "sidewalk_e", x: 31, y: 10.28),
+        Standing(prop: "street_lamp", room: "tram_stop", x: 49.5, y: 10.28),
+        // Bäume mit Baumscheibe
+        OnFloor(prop: "tree_grate", room: "sidewalk_a", x: 18, y: 2.3),
+        Standing(prop: "tree_street", room: "sidewalk_a", x: 18, y: 2.3),
+        OnFloor(prop: "tree_grate", room: "sidewalk_b", x: 37.5, y: 2.3),
+        Standing(prop: "tree_street", room: "sidewalk_b", x: 37.5, y: 2.3),
+        OnFloor(prop: "tree_grate", room: "sidewalk_c", x: 48, y: 2.3),
+        Standing(prop: "tree_street", room: "sidewalk_c", x: 48, y: 2.3),
+        OnFloor(prop: "tree_grate", room: "sidewalk_d", x: 7.6, y: 10.7),
+        Standing(prop: "tree_street", room: "sidewalk_d", x: 7.6, y: 10.7),
+        OnFloor(prop: "tree_grate", room: "sidewalk_e", x: 26, y: 10.7),
+        Standing(prop: "tree_street", room: "sidewalk_e", x: 26, y: 10.7),
+        OnFloor(prop: "tree_grate", room: "sidewalk_e", x: 37, y: 10.7),
+        Standing(prop: "tree_street", room: "sidewalk_e", x: 37, y: 10.7),
+        // Poller an den Übergängen
+        Standing(prop: "bollard", room: "sidewalk_a", x: 10, y: 2.85),
+        Standing(prop: "bollard", room: "sidewalk_d", x: 10, y: 10.15),
+        Standing(prop: "bollard", room: "sidewalk_a", x: 12, y: 2.85),
+        Standing(prop: "bollard", room: "sidewalk_d", x: 12, y: 10.15),
+        Standing(prop: "bollard", room: "sidewalk_b", x: 32, y: 2.85),
+        Standing(prop: "bollard", room: "sidewalk_e", x: 32, y: 10.15),
+        Standing(prop: "bollard", room: "sidewalk_b", x: 34, y: 2.85),
+        Standing(prop: "bollard", room: "sidewalk_e", x: 34, y: 10.15),
+        Standing(prop: "bollard", room: "sidewalk_c", x: 54, y: 2.85),
+        Standing(prop: "bollard", room: "tram_stop", x: 54, y: 10.15),
+        Standing(prop: "bollard", room: "sidewalk_c", x: 56, y: 2.85),
+        Standing(prop: "bollard", room: "tram_stop", x: 56, y: 10.15),
+        // Parkende Autos am nördlichen Rand, dazu Parkuhren
+        Standing(prop: "car_compact", room: "main_street_west", x: 5, y: 4.1, rot: 270),
+        Standing(prop: "car_wagon", room: "main_street_west", x: 16, y: 4.1, rot: 270),
+        Standing(prop: "delivery_van", room: "main_street", x: 28, y: 4.1, rot: 270),
+        Standing(prop: "car_compact", room: "main_street", x: 38.5, y: 4.1, rot: 270),
+        Standing(prop: "car_wagon", room: "main_street_east", x: 48.5, y: 4.1, rot: 270),
+        Standing(prop: "parking_meter", room: "sidewalk_a", x: 3.4, y: 2.85, rot: 180),
+        Standing(prop: "parking_meter", room: "sidewalk_a", x: 14.4, y: 2.85, rot: 180),
+        Standing(prop: "parking_meter", room: "sidewalk_b", x: 26.4, y: 2.85, rot: 180),
+        Standing(prop: "parking_meter", room: "sidewalk_b", x: 36.2, y: 2.85, rot: 180),
+        Standing(prop: "parking_meter", room: "sidewalk_c", x: 46.4, y: 2.85, rot: 180),
+        // Hydranten, Schilder, Gullys
+        Standing(prop: "hydrant_berlin", room: "sidewalk_a", x: 20.4, y: 2.7),
+        Standing(prop: "hydrant_berlin", room: "sidewalk_e", x: 42.6, y: 10.3, rot: 180),
+        Standing(prop: "street_name_sign", room: "sidewalk_a", x: 1.6, y: 2.7),
+        Standing(prop: "street_name_sign", room: "sidewalk_c", x: 62.6, y: 2.7),
+        Standing(prop: "no_parking_sign", room: "sidewalk_d", x: 19.9, y: 10.25, rot: 180),
+        OnFloor(prop: "manhole_cover", room: "main_street_west", x: 13.4, y: 6.4),
+        OnFloor(prop: "manhole_cover", room: "main_street", x: 40.2, y: 6.4),
+        // Kleine Baustelle am nördlichen Gehwegrand
+        Standing(prop: "street_barrier", room: "main_street_east", x: 60.4, y: 3.4, rot: 180),
+        Standing(prop: "street_barrier", room: "main_street_east", x: 60.4, y: 5.9),
+        OnFloor(prop: "manhole_cover", room: "main_street_east", x: 60.4, y: 4.6, rot: 20),
+        // Vor Bäckerei und Kiosk
+        Standing(prop: "a_frame_sign", room: "sidewalk_d", x: 5.5, y: 12.3, rot: 180),
+        Standing(prop: "a_frame_sign", room: "sidewalk_d", x: 17.2, y: 12.3, rot: 180),
+        Standing(prop: "planter_box", room: "sidewalk_d", x: 2.5, y: 12.6, rot: 180),
+        Standing(prop: "planter_box", room: "sidewalk_d", x: 9.4, y: 12.6, rot: 180),
+        // Verteilerkasten an der Hauswand; er schließt zugleich den Spalt zwischen Bäckerei und Kiosk
+        Standing(prop: "utility_box", room: "sidewalk_d", x: 14.75, y: 12.71, rot: 180),
+        // Maklerbüro und Hauseingänge
+        OnWall(prop: "shop_sign", room: "sidewalk_b", wall: North, along: 27.1, height: 2.25),
+        Standing(prop: "planter_box", room: "sidewalk_b", x: 27.3, y: 0.4),
+        Standing(prop: "planter_box", room: "sidewalk_b", x: 30.6, y: 0.4),
+        Standing(prop: "planter_box", room: "sidewalk_a", x: 8.6, y: 0.4),
+        Standing(prop: "mailbox_stand", room: "sidewalk_b", x: 30.2, y: 2.7, rot: 180),
+        Standing(prop: "park_bench", room: "sidewalk_a", x: 4.6, y: 0.5),
+        Standing(prop: "park_bench", room: "sidewalk_c", x: 50, y: 0.5),
+        Standing(prop: "grit_bin", room: "sidewalk_b", x: 41, y: 0.45),
+        Standing(prop: "grit_bin", room: "sidewalk_c", x: 57.4, y: 0.45),
+        Standing(prop: "bike_rack", room: "sidewalk_c", x: 45.6, y: 0.65, rot: 90),
+        Standing(prop: "bicycle", room: "sidewalk_c", x: 46, y: 1.1, rot: 180),
+        // Gemeindezentrum
+        Standing(prop: "park_bench", room: "sidewalk_e", x: 34.6, y: 12.55, rot: 180),
+        Standing(prop: "bike_rack", room: "sidewalk_e", x: 40.2, y: 12.4, rot: 90),
+        Standing(prop: "bicycle", room: "sidewalk_e", x: 40.6, y: 11.95),
+        Standing(prop: "planter_box", room: "sidewalk_e", x: 27.3, y: 12.6, rot: 180),
+        Standing(prop: "planter_box", room: "sidewalk_e", x: 30.7, y: 12.6, rot: 180),
+        // An der Haltestelle
+        Standing(prop: "phone_booth", room: "tram_stop", x: 45.9, y: 12.3, rot: 180),
+        Standing(prop: "advertising_pillar", room: "tram_stop", x: 53.2, y: 12.1),
+        // Fallrohre an den Hausecken, Satellitenschüsseln unter den Fenstern
+        OnWall(prop: "downpipe", room: "sidewalk_a", wall: North, along: 0.35, height: 0),
+        OnWall(prop: "downpipe", room: "sidewalk_a", wall: North, along: 0.35, height: 2.9),
+        OnWall(prop: "downpipe", room: "sidewalk_a", wall: North, along: 0.35, height: 5.8),
+        OnWall(prop: "downpipe", room: "sidewalk_b", wall: North, along: 41.65, height: 0),
+        OnWall(prop: "downpipe", room: "sidewalk_b", wall: North, along: 41.65, height: 2.9),
+        OnWall(prop: "downpipe", room: "sidewalk_b", wall: North, along: 41.65, height: 5.8),
+        OnWall(prop: "downpipe", room: "sidewalk_b", wall: North, along: 41.65, height: 8.7),
+        OnWall(prop: "downpipe", room: "sidewalk_c", wall: North, along: 44.35, height: 0),
+        OnWall(prop: "downpipe", room: "sidewalk_c", wall: North, along: 44.35, height: 2.9),
+    ],
+)
