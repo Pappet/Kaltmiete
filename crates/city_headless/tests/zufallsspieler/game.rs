@@ -343,7 +343,14 @@ impl Game {
         // Er selbst ist kein Kunde, der bleibt: Wer im Autopilot nach Ladenschluss die letzte
         // Kiste ins Lager trug, geht danach noch hinaus.
         let me = self.sim.player().unwrap().to_string();
-        let of_residents = |v: &&Violation| !v.message.ends_with(&format!(": {me}"));
+        // Und wo er kassiert, fehlt dem Personal eine Theke, den ganzen Tag, wenn er will. Warum
+        // das für die Bäcker schon ohne ihn gilt, steht in `aushilfe_8_tage.ron`.
+        let attendance = Expectation::ShiftAttendance {
+            min_share: 0.0,
+            roles: BTreeMap::new(),
+        };
+        let taken = |v: &Violation| self.watch.served && v.rule == attendance.rule();
+        let of_residents = |v: &&Violation| !v.message.ends_with(&format!(": {me}")) && !taken(v);
         match report.violations.iter().find(of_residents) {
             Some(v) => Err(format!("Erwartung „{}“: {} ({})", v.rule, v.message, v.at)),
             None => Ok(()),
@@ -400,6 +407,8 @@ struct Watch {
     open: bool,
     /// Der letzte Wunsch dieses Ticks war ein Abbruch.
     aborted: bool,
+    /// Er stand schon einmal im Dienst an einer Kasse.
+    served: bool,
     /// Zeit der letzten Prüfung.
     last: SimTime,
 }
@@ -440,6 +449,7 @@ impl Watch {
             chosen: 0,
             open: false,
             aborted: false,
+            served: false,
             last: sim.now(),
         }
     }
@@ -521,6 +531,7 @@ impl Watch {
                 return Err(format!("nicht dort, wo er etwas tut: {task:?}"));
             }
         }
+        self.served |= sim.player_till().is_some();
         if sim.autopilot_since().is_some() && sim.player_till().is_some() {
             return Err("im Autopilot noch im Dienst an der Kasse".into());
         }
