@@ -35,7 +35,7 @@ spray_body = revolve([
     (0.0165, 0.194),
     (0.0145, 0.195),
     (0.0000, 0.195),
-], segs=24)
+], segs=16)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
   | smooth(42)
@@ -49,21 +49,21 @@ spray_rim = revolve([
     (0.0128, 0.202),
     (0.0095, 0.199),
     (0.0000, 0.199),
-], segs=20)
+], segs=12)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
   | smooth(38)
   | mat("hp_spray_crimp_metal", color=(0.62, 0.64, 0.63), metallic=0.86, roughness=0.38)
 
 # Gedämpftes, verblichenes Petrol-Etikettband rund um die Dose
-spray_label = pipe(0.0284, 0.0278, 0.132, segs=24, z0=0.026)
+spray_label = pipe(0.0284, 0.0278, 0.132, segs=16, z0=0.026)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
   | smooth(40)
   | mat("hp_spray_teal_label", color=(0.24, 0.44, 0.46), metallic=0.18, roughness=0.52)
 
 # Helles, leicht vergilbtes Frontfeld (nach -y)
-spray_label_front = pipe(0.0289, 0.0283, 0.068, segs=24, z0=0.056)
+spray_label_front = pipe(0.0289, 0.0283, 0.068, segs=16, z0=0.056)
   | cut(_label_back_cut)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
@@ -71,7 +71,7 @@ spray_label_front = pipe(0.0289, 0.0283, 0.068, segs=24, z0=0.056)
   | mat("hp_spray_cream_patch", color=(0.82, 0.79, 0.70), roughness=0.72)
 
 # Schmaler dunkler Petrol-Streifen als Schrift-Andeutung auf dem Frontetikett
-spray_label_stripe = pipe(0.0292, 0.0286, 0.011, segs=24, z0=0.072)
+spray_label_stripe = pipe(0.0292, 0.0286, 0.011, segs=16, z0=0.072)
   | cut(_label_back_cut)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
@@ -79,7 +79,7 @@ spray_label_stripe = pipe(0.0292, 0.0286, 0.011, segs=24, z0=0.072)
   | mat("hp_spray_dark_teal_ink", color=(0.14, 0.25, 0.27), roughness=0.68)
 
 # Weißer Sprühkopf (Aktuator) oben auf dem Ventilteller
-spray_nozzle = cyl(0.0068, 0.021, segs=16, z0=0.199)
+spray_nozzle = cyl(0.0068, 0.021, segs=8, z0=0.199)
   | bevel(top_rim, 0.0012, segs=1)
   | rot(0, 0, _sp_yaw)
   | move(_sp_x, _sp_y, 0)
@@ -148,28 +148,28 @@ mousse_body = revolve([
     (0.0242, 0.151),
     (0.0195, 0.156),
     (0.0000, 0.156),
-], segs=24)
+], segs=16)
   | rot(0, 0, _mo_yaw)
   | move(_mo_x, _mo_y, 0)
   | smooth(42)
   | mat("hp_mousse_can_metal", color=(0.72, 0.69, 0.64), metallic=0.76, roughness=0.36)
 
 # Verblichenes Terrakotta-/Ocker-Etikettband
-mousse_label = pipe(0.0264, 0.0258, 0.114, segs=24, z0=0.022)
+mousse_label = pipe(0.0264, 0.0258, 0.114, segs=16, z0=0.022)
   | rot(0, 0, _mo_yaw)
   | move(_mo_x, _mo_y, 0)
   | smooth(40)
   | mat("hp_mousse_terracotta_label", color=(0.64, 0.36, 0.24), metallic=0.14, roughness=0.56)
 
 # Schmaler sand-/cremefarbener Zierstreifen rund um die Mousse-Dose
-mousse_label_stripe = pipe(0.0268, 0.0261, 0.016, segs=24, z0=0.098)
+mousse_label_stripe = pipe(0.0268, 0.0261, 0.016, segs=16, z0=0.098)
   | rot(0, 0, _mo_yaw)
   | move(_mo_x, _mo_y, 0)
   | smooth(40)
   | mat("hp_mousse_cream_stripe", color=(0.84, 0.76, 0.60), roughness=0.68)
 
-# Gerippte, leicht rauchige/klare Kunststoffkappe (h ≈ 0,046 m, Oberkante bei 0,190 m)
-_cap_shell = cyl(0.0246, 0.046, segs=20, z0=0.144)
+# Gerippte, rauchgraue Kunststoffkappe (h ≈ 0,046 m, Oberkante bei 0,190 m)
+_cap_shell = cyl(0.0246, 0.046, segs=12, z0=0.144)
   | bevel(top_rim, 0.003, segs=2)
 _cap_ribs = [
     box(0.0026, 0.0024, 0.036, z0=0.147)
@@ -181,4 +181,4 @@ mousse_cap = union([_cap_shell] + _cap_ribs)
   | rot(0, 0, _mo_yaw)
   | move(_mo_x, _mo_y, 0)
   | smooth(30)
-  | mat("hp_mousse_cap_smoked", color=(0.74, 0.72, 0.68), alpha=0.58, roughness=0.22, metallic=0.04)
+  | mat("hp_mousse_cap_smoked", color=(0.74, 0.72, 0.68), roughness=0.22, metallic=0.04)

@@ -35,7 +35,7 @@ cavity_back = box(0.276, 0.02, 0.172, at=(-0.065, -d/2 + 0.305, foot_h + body_h/
   | mat("cavity_dark", color=(0.24, 0.25, 0.27), metallic=0.35, roughness=0.45)
 
 turntable = cyl(0.125, 0.010, segs=24, at=(-0.065, -d/2 + 0.15, foot_h + 0.056))
-  | mat("turntable_glass", color=(0.76, 0.86, 0.88), alpha=0.45, roughness=0.10)
+  | mat("turntable_glass", color=(0.42, 0.48, 0.50), roughness=0.10)
 
 # Türrahmen links (-Y) mit Sichtfenster-Ausschnitt
 _door_outer = box(0.32, 0.022, body_h - 0.024, at=(-0.065, -d/2 - 0.006, foot_h + body_h/2))
