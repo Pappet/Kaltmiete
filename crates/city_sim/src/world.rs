@@ -299,6 +299,7 @@ impl SimWorld {
             (
                 crate::player::job::job_tick,
                 generate_day_plans_system,
+                crate::rent::moving_day::plan_moving_days,
                 weekly_payments,
                 crate::rent::rent_tick,
                 crate::player::estate::estate_tick,
