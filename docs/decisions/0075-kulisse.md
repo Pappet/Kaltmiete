@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen, ein Punkt festgelegt, fünf vorläufig (vier davon im Nachtrag)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
+- **Ergänzt durch:** 0083 (Vorlagen je Raumart)
 - **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
   0051 (Speichern), 0055 (Möbelmodelle), 0068 (Lichtschalter)
 
@@ -124,7 +125,9 @@ bleibt, wie es ist. Zwei Kniffe dafür:
 
 - **Auf einem Kulissen-Möbel:** `OnObject` kennt nur Möbel mit Funktion. Was auf einem Tisch aus der
   Kulisse an der Wand steht, ist deshalb `OnWall` mit der Tischhöhe als `height` (Blech und Radio in der
-  Backstube, Tüten der Tafel). Mitten im Raum geht das nicht, die Schreibtische im Büro bleiben leer.
+  Backstube, Tüten der Tafel). Mitten im Raum geht das nicht.
+  **Überholt durch Notiz 0083:** `OnDecor` stellt etwas auf jede Kulisse, auch mitten im Raum. Die
+  Schreibtische im Büro sind damit gefüllt.
 - **Gestapelt:** unten `Standing`, darüber `OnWall` in der Höhe der unteren Kiste.
 
 Vorläufig, von der Sitzung entschieden:

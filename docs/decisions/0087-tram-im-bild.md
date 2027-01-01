@@ -56,7 +56,7 @@ was vorher im Bild war, und Aussteigende kämen zu spät.
 - **Der Halt liegt neben dem Übergang** bei x = 55. So geht niemand durch die stehende Tram.
 
 **5. Straßenenden.** Die mittlere Schranke ist weg. In der Lücke von 2,90 m liegt Trittschutz im Gleis
-(`street/track_guard`). Dafür hat die Kulisse einen sechsten Eintrag, `Barred`: flach wie `OnFloor`, aber im Weg
+(`street/track_guard`). Dafür hat die Kulisse einen neuen Eintrag, `Barred`: flach wie `OnFloor`, aber im Weg
 wie ein Möbel, in Kollidern bis 2,20 m und in der Navigation. `strasse_ist_dicht` prüft ihn unverändert mit.
 
 **6. Woher sie kommt.** Hinter den Schranken ist leere Wiese, dort erschiene der Wagen vor aller Augen. An beiden Enden

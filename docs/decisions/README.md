@@ -83,4 +83,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0077 | Pause des Handwerkers in der Werkstatt | vorgeschlagen, ein Punkt festgelegt, zwei vorläufig |
 | 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |
 | 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, sieben Punkte vorläufig |
+| 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
 | 0087 | Die Tram im Bild | vorgeschlagen, zwei Punkte festgelegt, neun vorläufig |

@@ -1,5 +1,6 @@
-// Kulisse der Bruchbude A2 (Issue #270, Notiz 0075): ein Prop je Lage als Probe. Die übrige
-// Einrichtung folgt mit #273 und #274.
+// Kulisse der Bruchbude A2 (Issues #270 und #273, Notiz 0075): karg und von Hand, Vorlagen
+// gelten hier nicht. Die Mitte und die Ostwand bleiben frei, dort lagert der Spieler Leergut
+// (#177). Küche und Bad folgen mit #274.
 DecorFile(
     decor: [
         // Auf der großen Platte hinten rechts.
@@ -10,6 +11,12 @@ DecorFile(
         OnFloor(prop: "doormat", room: "a_stairs_0", x: 11.6, y: -8.5, rot: 270),
         // Neben dem Bett.
         OnFloor(prop: "pizza_box", room: "a_flat_2_room", x: 13.7, y: -10.6, rot: 20),
+        // Der einzige Stuhl ist der Nachttisch.
+        Standing(prop: "chair", room: "a_flat_2_room", x: 13.6, y: -11.6),
+        OnDecor(prop: "coffee_mug", room: "a_flat_2_room", x: 13.68, y: -11.5, height: 0.495, rot: 200),
+        // Noch nicht ausgepackt, an der Nordwand.
+        Standing(prop: "suitcase", room: "a_flat_2_room", x: 14.3, y: -11.75),
+        Standing(prop: "cardboard_box_open", room: "a_flat_2_room", x: 15.1, y: -11.6),
         // Gleich hinter der Tür, neben dem Lichtschalter.
         Standing(prop: "coat_rack", room: "a_flat_2_room", x: 12.35, y: -7.5),
     ],
