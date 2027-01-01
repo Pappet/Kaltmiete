@@ -1986,11 +1986,13 @@ mod tests {
             &mut reg.interactions.get_mut("trash_bin.search").unwrap().actors
         }
         fn add_slot(reg: &mut Registry, id: &str, binding: SlotBinding) {
-            let bin = reg.objects.get_mut("trash_bin").unwrap();
-            let mut slot = bin.slots[0].clone();
-            slot.id = id.into();
-            slot.binding = binding;
-            bin.slots.push(slot);
+            for kind in ["trash_bin", "street_trash_can"] {
+                let bin = reg.objects.get_mut(kind).unwrap();
+                let mut slot = bin.slots[0].clone();
+                slot.id = id.into();
+                slot.binding = binding;
+                bin.slots.push(slot);
+            }
         }
         let result = |break_it: Break| {
             let mut reg = Registry::load_dir(content_dir()).unwrap();

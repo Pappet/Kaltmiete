@@ -198,7 +198,7 @@ ObjectsFile(
         // Arbeitslosen: gleicher Slot, gleiche Interaktion.
         ObjectType(
             id: "crt_tv",
-            name: "Röhrenfernseher",
+            name: "Alter Fernseher",
             model: "props/furniture/crt_tv.glb",
             state: { "broken": Bool(false) },
             slots: [
