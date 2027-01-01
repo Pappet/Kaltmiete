@@ -223,6 +223,15 @@ impl LegPath {
         std::array::from_fn(|k| lerp(a[k], b[k], offset_mm, len))
     }
 
+    /// Laufrichtung zur Zeit `now` im Grundriss (x, z), nicht normiert. `None` am Ende.
+    pub(crate) fn direction(&self, now: SimTime) -> Option<[i32; 2]> {
+        let Progress::Segment { index: i, .. } = self.progress(now) else {
+            return None;
+        };
+        let (a, b) = (self.points_mm[i], self.points_mm[i + 1]);
+        Some([b[0] - a[0], b[2] - a[2]])
+    }
+
     /// Kachel, die der Weg bis `now` zuletzt durchlaufen hat. `None`, solange
     /// er nur über feste Stücke ging.
     fn last_tile(&self, now: SimTime) -> Option<TileId> {

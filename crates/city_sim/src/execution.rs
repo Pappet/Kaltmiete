@@ -1126,13 +1126,17 @@ fn run_steps(
                 task.target = Some(target);
                 if here == Some(place) {
                     let started = start_at_target(world, entity, &task, from_queue);
-                    if let (Ok(_), Some(target)) = (&started, &task.target)
-                        && target.item.is_none()
-                    {
-                        // Slot im selben Raum: Die Simulation beginnt sofort,
-                        // der Körper in LOD 0 geht hin (Issue #119). Ein
-                        // Gegenstand hat keinen Standpunkt.
-                        crate::nav::walk_to_slot(world, id, entity, target.object_id, &target.slot);
+                    if let (Ok(_), Some(target)) = (&started, &task.target) {
+                        // Ziel im selben Raum: Die Simulation beginnt sofort,
+                        // der Körper in LOD 0 geht hin (Issue #119), auch zu
+                        // einem losen Gegenstand (Notiz 0092).
+                        match target.item {
+                            Some(item) => crate::nav::walk_to_item(world, id, entity, item),
+                            None => {
+                                let (object, slot) = (target.object_id, &target.slot);
+                                crate::nav::walk_to_slot(world, id, entity, object, slot);
+                            }
+                        }
                     }
                     match started {
                         Ok(JoinOutcome::Waiting) => {

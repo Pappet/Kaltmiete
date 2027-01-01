@@ -682,6 +682,9 @@ fn fill(
 
     let world = sim.world_mut();
     debug_assert_eq!(world.resource::<Clock>().now, now);
+    for district in &districts {
+        crate::goods::ground::add_district(world, registry, district);
+    }
     world.insert_resource(Districts(districts));
     world.insert_resource(intents);
     world.insert_resource(inputs);
@@ -737,7 +740,7 @@ fn fill(
         crate::business::substitute::enlist(world, *id, stint);
     }
     world.insert_resource(departures);
-    crate::player::relink_player(world, registry);
+    crate::player::relink_player(world);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.

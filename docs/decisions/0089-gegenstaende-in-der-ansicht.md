@@ -115,9 +115,9 @@ gezeigte Ablagestelle, höchstens fünf Mal. Gemessen sind 2 bis 4 µs je Frage
 ## Folgen
 
 - Die Simulation ist unverändert, Hashes und Snapshots auch.
-- **Offen in #127:** Bewohner legen weiter an einen zufälligen Punkt im Raum, auch in LOD 0. Ihre Sachen können in
-  Möbeln, Kulisse oder Treppen stecken und sind dann nicht oder nur halb zu sehen. Auf den Bildern liegt eine Dose
-  in der Telefonzelle. Das Versetzen ändert die Hashes.
+- Bewohner legten bei diesem Stand noch an einen zufälligen Punkt im Raum, auch in Möbel. Seit Notiz 0092 liegt
+  alles auf freiem Boden, in LOD 0 vor den Füßen. In der Kulisse kann weiter etwas stecken: Auf den Bildern liegt
+  eine Dose in der Telefonzelle.
 - Alles steht aufrecht, auch eine weggeworfene Dose. Die Simulation kennt nur die Drehung um die Hochachse.
 - Nur was nicht in die Tasche passt (Werkzeugkasten, Bierkasten) wirft Schatten.
 

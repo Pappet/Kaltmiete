@@ -34,7 +34,6 @@ use thiserror::Error;
 pub(crate) mod autopilot;
 pub(crate) mod door;
 pub(crate) mod gig;
-pub(crate) mod ground;
 pub(crate) mod hands;
 mod interact;
 pub(crate) mod job;
@@ -103,8 +102,6 @@ pub(crate) struct Player {
     id: AgentId,
     entity: Entity,
     boxes: Vec<PlaceBox>,
-    /// Wo etwas liegen kann.
-    ground: ground::Ground,
 }
 
 /// Wann der Spieler zuletzt etwas getan hat: gewählt, abgebrochen oder sich
@@ -210,12 +207,7 @@ impl SimWorld {
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
         reporters_changed(world);
-        world.insert_resource(Player {
-            id,
-            entity,
-            boxes,
-            ground: ground::Ground::of(registry, district),
-        });
+        world.insert_resource(Player { id, entity, boxes });
         recap::begin(world, now);
         if start.autopilot {
             // Der nächste Tick schaltet ein. Ohne den Schalter bleibt ein Wunsch, der
@@ -271,7 +263,7 @@ pub(crate) fn lives_at(world: &World, place: PlaceId) -> bool {
 /// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit
 /// dem Marker und die Grundrisse im Viertel seines Haushalts. Den Ort setzt der
 /// nächste Tick, wie ohne Laden.
-pub(crate) fn relink_player(world: &mut World, registry: &Registry) {
+pub(crate) fn relink_player(world: &mut World) {
     let agents = &world.resource::<AgentIndex>().0;
     let found = agents.iter().find_map(|(&id, &entity)| {
         world.get::<PlayerControlled>(entity)?;
@@ -283,12 +275,7 @@ pub(crate) fn relink_player(world: &mut World, registry: &Registry) {
         return;
     };
     let boxes = place_boxes(world.resource::<PlaceIndex>(), &district);
-    world.insert_resource(Player {
-        id,
-        entity,
-        boxes,
-        ground: ground::Ground::of(registry, &district),
-    });
+    world.insert_resource(Player { id, entity, boxes });
 }
 
 /// Grundrisse aller Orte des Viertels mit Rechteck. Sie kommen aus dem Viertel

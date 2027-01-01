@@ -323,6 +323,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         UnitIndex
     );
     same!(
+        crate::goods::ground::Ground,
         BusinessCatalog,
         OwnerDirectory,
         OwnerPolicies,
