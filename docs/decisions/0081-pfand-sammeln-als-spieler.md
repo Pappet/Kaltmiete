@@ -201,6 +201,9 @@ auch mit Spieler, und ein Spieltag mit 150 Bewohnern rechnet 0,1 % mehr.
   `kasse.txt` zahlt die Kundin um 08:34:08.
 - **Ansicht:** Bei 5× steht jemand nach einem kurzen Halt jetzt mindestens 1/30 Echtsekunde. Vorher konnte
   er für zwei, drei Bilder zucken, wenn ihn beim Ankommen gleich wieder jemand wegrief.
+- **Tonnen in den Höfen** (Notiz 0075) sind Kulisse. Sammler und Autopilot suchen nur in echten Mülleimern,
+  das Fadenkreuz bietet an den Tonnen nichts an. Die graue sieht aus wie ein Mülleimer der Straße; ob das
+  stört, zeigt Teil B.
 - Der Spieler nimmt dem Flaschensammler die Hälfte weg. Das beantwortet Frage 34 in Notiz 0046.
 
 ## Vorläufig, Fragen an Peter
