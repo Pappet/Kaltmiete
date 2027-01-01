@@ -3,7 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.5, Issue #51)
-- **Ergänzt durch:** 0045 (Betrieb plant ohne krankgemeldetes Personal)
+- **Ergänzt durch:** 0045 (Betrieb plant ohne krankgemeldetes Personal), 0094 (Vertretung)
 
 ## Kontext
 

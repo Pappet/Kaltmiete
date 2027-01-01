@@ -195,7 +195,9 @@ pub fn estate_steps(interaction: &Interaction) -> impl Iterator<Item = EstateSte
 /// Tag der Objekte, an denen der Schritt geht; `None`: an dem, das er repariert.
 fn gig_object_tag(step: GigStep) -> Option<&'static str> {
     match step {
-        GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => Some(GIG_BOARD_TAG),
+        GigStep::TakeCrates | GigStep::TakeRepair | GigStep::TakeShift | GigStep::GiveBack => {
+            Some(GIG_BOARD_TAG)
+        }
         GigStep::PickUp => Some(GIG_PALLET_TAG),
         GigStep::Drop => Some(GIG_RACK_TAG),
         GigStep::Repair => None,
@@ -532,7 +534,10 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                     money_effects += 1;
                 }
                 GigStep::Repair => money_effects += 1,
-                GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => {}
+                GigStep::TakeCrates
+                | GigStep::TakeRepair
+                | GigStep::TakeShift
+                | GigStep::GiveBack => {}
             },
         }
     }

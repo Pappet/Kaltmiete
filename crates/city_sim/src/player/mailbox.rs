@@ -132,7 +132,13 @@ pub enum MessageKind {
     },
     /// Alles bezahlt, die Kündigung ist vom Tisch (16).
     Reinstated { contract: ContractId },
-    /// Der Makler bietet ihm das Haus `building` (`<viertel>/<gebäude>`) an (17): beim Kauf
+    /// Vertretung im Laden `shop` angenommen (17). Verschwindet mit dem Ende der Schicht.
+    GigShift {
+        shop: PlaceId,
+        start: SimTime,
+        end: SimTime,
+    },
+    /// Der Makler bietet ihm das Haus `building` (`<viertel>/<gebäude>`) an (18): beim Kauf
     /// `due_now`, der Rest in Wochenraten. `weekly_rent` zahlen die Mieter darin brutto.
     HouseOffer {
         building: String,
@@ -141,23 +147,23 @@ pub enum MessageKind {
         weekly_rate: Money,
         weekly_rent: Money,
     },
-    /// Es gehört ihm (18). `debt` ist noch in Raten zu zahlen.
+    /// Es gehört ihm (19). `debt` ist noch in Raten zu zahlen.
     HouseBought {
         building: String,
         debt: Money,
         weekly_rate: Money,
         weekly_tax: Money,
     },
-    /// Rate oder Grundsteuer nicht voll gezahlt (19). Ist um `back_at` noch etwas offen, geht
+    /// Rate oder Grundsteuer nicht voll gezahlt (20). Ist um `back_at` noch etwas offen, geht
     /// das Haus zurück.
     HouseRateOpen {
         building: String,
         open: Money,
         back_at: SimTime,
     },
-    /// Das Haus ging an den Verkäufer zurück (20).
+    /// Das Haus ging an den Verkäufer zurück (21).
     HouseLost { building: String },
-    /// Die letzte Rate ist gezahlt (21).
+    /// Die letzte Rate ist gezahlt (22).
     HousePaidOff { building: String },
 }
 
@@ -205,7 +211,9 @@ impl Mailbox {
         self.messages.retain(|m| {
             !matches!(
                 m.kind,
-                MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+                MessageKind::GigCrates { .. }
+                    | MessageKind::GigRepair { .. }
+                    | MessageKind::GigShift { .. }
             )
         });
     }
@@ -237,6 +245,7 @@ impl Mailbox {
             | MessageKind::Dismissal { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::Stored { .. }
             | MessageKind::MovedIn { .. }
             | MessageKind::Reinstated { .. }
@@ -410,6 +419,12 @@ impl MessageKind {
                 h.write_u64(16);
                 h.write_u64(u64::from(contract.raw()));
             }
+            Self::GigShift { shop, start, end } => {
+                h.write_u64(17);
+                h.write_u64(u64::from(shop.raw()));
+                h.write_u64(start.ticks());
+                h.write_u64(end.ticks());
+            }
             Self::HouseOffer {
                 building,
                 price,
@@ -417,7 +432,7 @@ impl MessageKind {
                 weekly_rate,
                 weekly_rent,
             } => {
-                h.write_u64(17);
+                h.write_u64(18);
                 h.write_str(building);
                 for amount in [price, due_now, weekly_rate, weekly_rent] {
                     money(h, *amount);
@@ -429,7 +444,7 @@ impl MessageKind {
                 weekly_rate,
                 weekly_tax,
             } => {
-                h.write_u64(18);
+                h.write_u64(19);
                 h.write_str(building);
                 for amount in [debt, weekly_rate, weekly_tax] {
                     money(h, *amount);
@@ -440,17 +455,17 @@ impl MessageKind {
                 open,
                 back_at,
             } => {
-                h.write_u64(19);
+                h.write_u64(20);
                 h.write_str(building);
                 money(h, *open);
                 h.write_u64(back_at.ticks());
             }
             Self::HouseLost { building } => {
-                h.write_u64(20);
+                h.write_u64(21);
                 h.write_str(building);
             }
             Self::HousePaidOff { building } => {
-                h.write_u64(21);
+                h.write_u64(22);
                 h.write_str(building);
             }
         }

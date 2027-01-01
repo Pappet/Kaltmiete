@@ -304,7 +304,10 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let mut q = world.query_filtered::<Entity, With<crate::day_plan::Role>>();
     let staff: Vec<Entity> = q.iter(world).collect();
     for entity in staff {
-        if crate::player::job::has_post(world, entity) {
+        // Auch wer nur aushilft, ist kein Melder.
+        if crate::player::job::has_post(world, entity)
+            || crate::business::substitute::stint_of(world, entity).is_some()
+        {
             continue;
         }
         for &(place, nr) in &places {

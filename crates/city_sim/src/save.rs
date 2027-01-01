@@ -741,6 +741,11 @@ fn fill(
         }
         world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
     }
+    // Vertretungen zählen für ihre Schicht zum Personal.
+    let stints = world.resource::<Businesses>().substitutes.active.clone();
+    for (id, stint) in stints.iter().filter(|(_, s)| s.covers) {
+        crate::business::substitute::enlist(world, *id, stint);
+    }
     world.insert_resource(departures);
     crate::player::relink_player(world);
     crate::player::estate::relink(world);

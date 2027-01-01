@@ -2,9 +2,10 @@
 
 use super::super::stock_tests::assert_conserved;
 use super::*;
+use crate::day_plan::Role;
 use crate::goods::{CreateReason, Item};
 use crate::objects::ObjectIndex;
-use crate::scheduler::AgentRng;
+use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::SimWorld;
 use city_content::{CrateDef, Registry, WalkInDrinksDef};
 use city_core::AgentId;
@@ -373,15 +374,23 @@ fn crates_follow_seed_and_day() {
 #[test]
 fn a_closed_shop_sells_nothing() {
     let mut sim = world(&registry(with_crate(1_000)), 3);
+    // Auch niemand, der einspringen könnte (Notiz 0094).
     let staff: Vec<AgentId> = {
-        let businesses = sim.world().resource::<Businesses>();
-        let days = &businesses.by_account[&account()].days;
-        days[&0].duty.keys().copied().collect()
+        let world = sim.world();
+        let roles = world.resource::<AgentIndex>().0.iter();
+        roles
+            .filter(|&(_, &e)| {
+                let role = world.get::<Role>(e).map(|r| r.role_id.as_str());
+                matches!(role, Some("shopkeeper" | "unemployed"))
+            })
+            .map(|(&id, _)| id)
+            .collect()
     };
     sim.run_until(SimTime::at(0, 7, 0), true);
     for id in staff {
         assert!(sim.despawn_agent(id));
     }
+    assert_eq!(sim.business_closed_on(&account(), 0), Some(true));
     sim.run_until(SimTime::at(1, 0, 0), true);
     assert_eq!(booked(&sim), []);
     assert!(loose(&sim).is_empty());

@@ -289,6 +289,7 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::Wage { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::MovedIn { .. }
             | MessageKind::Reinstated { .. }
             | MessageKind::HouseBought { .. }

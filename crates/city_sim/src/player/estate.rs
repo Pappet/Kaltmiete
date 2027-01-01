@@ -280,7 +280,8 @@ pub(crate) fn apply_effects(world: &mut World, entity: Entity, interaction: &Int
     }
 }
 
-fn buy(world: &mut World, now: SimTime) -> Option<String> {
+/// Der Kauf selbst; ob er darf, prüft [`refused`].
+pub(crate) fn buy(world: &mut World, now: SimTime) -> Option<String> {
     let owner = household_of_player(world)?;
     let (building, seller) = for_sale(world, owner)?;
     let rules = world.resource::<EstateRules>().0.clone();

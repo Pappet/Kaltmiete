@@ -668,6 +668,12 @@ pub struct BusinessBalance {
     /// So lange über `now` hinaus gilt gehaltenes Personal als im Dienst;
     /// erneuert an jedem 5-Minuten-Takt. Muss größer als 5 sein.
     pub hold_minutes: u16,
+    /// Fällt das Personal aus, kommt die Aushilfe frühestens so lange nach der Anfrage. So lange
+    /// vor der Schicht kann sie auch der Spieler noch übernehmen (Notiz 0094).
+    pub substitute_lead_minutes: u16,
+    /// Fehlt der Spieler in einer übernommenen Schicht so lange am Stück, sucht der Betrieb
+    /// jemand anderen.
+    pub substitute_wait_minutes: u16,
     /// Laufkundschaft je Betriebstyp (Schlüssel aus `businesses.ron`).
     pub walk_in: BTreeMap<String, WalkInDef>,
     /// Getränke der Laufkundschaft je Betriebstyp (Issue #79).
@@ -681,6 +687,8 @@ impl Default for BusinessBalance {
             last_entry_minutes: 15,
             open_tolerance_minutes: 15,
             hold_minutes: 10,
+            substitute_lead_minutes: 60,
+            substitute_wait_minutes: 30,
             walk_in: BTreeMap::new(),
             walk_in_drinks: BTreeMap::new(),
         }
@@ -755,6 +763,18 @@ impl BusinessBalance {
         for (field, value, min, max) in [
             // Länger als der 5-Minuten-Takt des Haltens.
             ("hold_minutes", self.hold_minutes, 6, 240),
+            (
+                "substitute_lead_minutes",
+                self.substitute_lead_minutes,
+                1,
+                180,
+            ),
+            (
+                "substitute_wait_minutes",
+                self.substitute_wait_minutes,
+                1,
+                240,
+            ),
             ("last_entry_minutes", self.last_entry_minutes, 0, 59),
             ("open_tolerance_minutes", self.open_tolerance_minutes, 0, 59),
         ] {

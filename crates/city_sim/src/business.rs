@@ -24,7 +24,7 @@
 //! mitwachsen (Entwurf 1.3). Krankgemeldete zählen am Krankheitstag nicht
 //! (Issue #57).
 
-use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at};
+use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at, agent_role};
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, DayPlans,
     MAX_WORK_END_MINUTE, Role, RoleCatalog, generate_day_plan,
@@ -58,7 +58,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod drinks;
+pub(crate) mod substitute;
 pub(crate) use drinks::{drinking_spots, sold_for_hours};
+pub use substitute::{Stint, SubstituteCounters, Substitutes};
 
 // ---------------------------------------------------------------------------
 // Abgeleitet aus dem Content (nicht im Hash)
@@ -94,6 +96,10 @@ pub struct BusinessRules {
     /// So lange über die aufgerundete Minute hinaus gilt gehaltenes Personal
     /// als im Dienst (Entwurf 6.3).
     pub hold_minutes: u16,
+    /// So lange im Voraus wird eine Aushilfe gefragt (Notiz 0094).
+    pub substitute_lead_ticks: u64,
+    /// Fehlt der Spieler in einer übernommenen Schicht so lange am Stück, ist sie weg.
+    pub substitute_wait_ticks: u64,
 }
 
 impl BusinessRules {
@@ -103,6 +109,8 @@ impl BusinessRules {
             last_entry_ticks: u64::from(b.last_entry_minutes) * SimTime::TICKS_PER_MINUTE,
             open_tolerance_ticks: u64::from(b.open_tolerance_minutes) * SimTime::TICKS_PER_MINUTE,
             hold_minutes: b.hold_minutes,
+            substitute_lead_ticks: u64::from(b.substitute_lead_minutes) * SimTime::TICKS_PER_MINUTE,
+            substitute_wait_ticks: u64::from(b.substitute_wait_minutes) * SimTime::TICKS_PER_MINUTE,
         }
     }
 }
@@ -143,6 +151,9 @@ pub struct Businesses {
     /// nicht bestellt wird. Gesetzt nur über einen Testhaken (Entwurf 1.5,
     /// I8); Zustand, deshalb im Hash.
     pub suspended: BTreeSet<(AccountId, String)>,
+    /// Vertretungen für ausgefallenes Personal; leer in Ständen vor Notiz 0094.
+    #[serde(default)]
+    pub substitutes: Substitutes,
 }
 
 /// Eine offene Bestellung beim Großhandel (Entwurf 1.5). Bezahlt wird bei
@@ -457,6 +468,7 @@ impl Businesses {
             business.hash_into(h);
             h.write_str(good);
         }
+        self.substitutes.hash_into(h);
     }
 }
 
@@ -574,8 +586,13 @@ fn business_staff(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> 
 
 /// Rein bis auf das Lesen der Welt: Dienstzeiten und Kundenfenster des
 /// Betriebs `account` an `day` aus den **unverlängerten** Plänen, ohne
-/// Krankgemeldete. Alle Fenster in Phase `Open`.
+/// Krankgemeldete, mit eingeteilten Aushilfen. Alle Fenster in Phase `Open`.
 pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) -> BusinessDay {
+    plan_day(world, account, day, true)
+}
+
+/// [`plan_business_day`], auf Wunsch nur mit der Stammbelegschaft.
+fn plan_day(world: &World, account: &AccountId, day: u64, substitutes: bool) -> BusinessDay {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(account) else {
         return BusinessDay {
             day,
@@ -605,6 +622,11 @@ pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) ->
             .collect();
         if !spans.is_empty() {
             duty.insert(agent, spans);
+        }
+    }
+    if substitutes {
+        for (agent, span) in substitute::duty(world, account, day) {
+            duty.entry(agent).or_insert_with(Vec::new).push(span);
         }
     }
     let windows = spec
@@ -648,6 +670,7 @@ fn closed_today(spec: &BusinessSpec, plan: &BusinessDay) -> bool {
 /// Erstbau eines Tages (Bevölkern, Bau von morgen): Fenster, die schon vor
 /// `now` endeten, sind erledigt; zählt „heute geschlossen“.
 fn build_day(world: &mut World, account: &AccountId, day: u64, now: SimTime) {
+    substitute::cover(world, account, day);
     let mut plan = plan_business_day(world, account, day);
     for w in plan.windows.values_mut().flatten() {
         if w.window.closes < now {
@@ -726,6 +749,7 @@ fn rebuild_business(world: &mut World, account: &AccountId) {
         .map(|s| s.days.keys().copied().collect())
         .unwrap_or_default();
     for day in days {
+        substitute::cover(world, account, day);
         let fresh = plan_business_day(world, account, day);
         let mut businesses = world.resource_mut::<Businesses>();
         let Some(plan) = businesses
@@ -757,6 +781,32 @@ pub(crate) fn staff_changed(world: &mut World, agent: AgentId) {
         return;
     }
     let affected = businesses_of(world, agent);
+    rebuild_all(world, affected);
+}
+
+/// `agent` ist weggezogen; `posts` sind die Betriebe, zu deren Stammpersonal er gehörte
+/// ([`posts_of`], vor dem Wegzug gelesen: Ein Kranker steht in keinem Dienstplan).
+pub(crate) fn staff_left(world: &mut World, agent: AgentId, posts: Vec<AccountId>) {
+    for account in &posts {
+        substitute::note_vacancy(world, account);
+    }
+    let mut affected = businesses_of(world, agent);
+    affected.extend(posts);
+    affected.sort();
+    affected.dedup();
+    rebuild_all(world, affected);
+}
+
+/// Betriebe, zu deren Stammpersonal `agent` gehört.
+pub(crate) fn posts_of(world: &World, agent: AgentId) -> Vec<AccountId> {
+    let catalog = world.resource::<BusinessCatalog>().0.iter();
+    catalog
+        .filter(|(_, spec)| business_staff(world, spec).iter().any(|&(a, _)| a == agent))
+        .map(|(account, _)| account.clone())
+        .collect()
+}
+
+fn rebuild_all(world: &mut World, affected: Vec<AccountId>) {
     if affected.is_empty() {
         return;
     }
@@ -805,6 +855,8 @@ pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)])
         for account in businesses_of(world, agent) {
             affected.entry(account).or_default().insert(day);
         }
+        // Erst danach: Auch eine kranke Aushilfe steht im Dienstplan.
+        substitute::called_in_sick(world, agent, day);
     }
     if affected.is_empty() {
         return;
@@ -1955,11 +2007,7 @@ fn release_holds(world: &mut World, account: &AccountId, now: SimTime) {
         let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
             continue;
         };
-        let Some(def) = world
-            .get::<Role>(entity)
-            .and_then(|r| world.resource::<RoleCatalog>().roles.get(&r.role_id))
-            .cloned()
-        else {
+        let Some(def) = agent_role(world, entity).map(|(_, def)| def.clone()) else {
             continue;
         };
         let generated = generate_day_plan(seed, agent, hold.day, &def);

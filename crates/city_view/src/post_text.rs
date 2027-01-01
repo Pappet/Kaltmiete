@@ -219,6 +219,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::GigRepair { type_id, .. } => {
             format!("Job: {} reparieren", object_name(registry, type_id))
         }
+        MessageKind::GigShift { .. } => "Job: Vertretung".into(),
         MessageKind::Stored { .. } => "Deine Sachen lagern".into(),
         MessageKind::MovedIn { .. } => "Du hast eine Wohnung".into(),
         MessageKind::Reinstated { .. } => "Kündigung vom Tisch".into(),
@@ -241,6 +242,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Wage { .. }
         | MessageKind::GigCrates { .. }
         | MessageKind::GigRepair { .. }
+        | MessageKind::GigShift { .. }
         | MessageKind::MovedIn { .. }
         | MessageKind::Reinstated { .. }
         | MessageKind::HouseOffer { .. }
@@ -385,6 +387,9 @@ pub fn message_detail(
         }
         MessageKind::GigRepair { place, until, .. } => {
             crate::gig_text::repair_detail(*place, *until, now, registry)
+        }
+        MessageKind::GigShift { shop, start, end } => {
+            crate::gig_text::shift_detail(*shop, (*start, *end), now, registry)
         }
         kind @ (MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }

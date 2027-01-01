@@ -30,6 +30,8 @@ const RANGES: &[Range] = &[
     ("queues.patience_max_minutes", "queues: (patience_min_minutes: 1, patience_base_minutes: 1, patience_max_minutes: ?)", 1, 240, ["1", "240"]),
     ("queues.partner_wait_minutes", "queues: (partner_wait_minutes: ?)", 1, 240, ["1", "240"]),
     ("businesses.hold_minutes", "businesses: (hold_minutes: ?)", 6, 240, ["6", "240"]),
+    ("businesses.substitute_lead_minutes", "businesses: (substitute_lead_minutes: ?)", 1, 180, ["1", "180"]),
+    ("businesses.substitute_wait_minutes", "businesses: (substitute_wait_minutes: ?)", 1, 240, ["1", "240"]),
     ("businesses.last_entry_minutes", "businesses: (last_entry_minutes: ?)", 0, 59, ["0", "59"]),
     ("businesses.open_tolerance_minutes", "businesses: (open_tolerance_minutes: ?)", 0, 59, ["0", "59"]),
     ("businesses.walk_in.kiosk.daily_cents", r#"businesses: (walk_in: { "kiosk": (daily_cents: ?) })"#, 0, 10_000_000, ["0", "10000000"]),
