@@ -150,7 +150,8 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
 - Eine neue Fläche ist ein Eintrag in der Datei. Neue Muster brauchen eine Formel in Rust.
 - Auflagen gelten für alles, auch für Modelle, die es noch nicht gibt.
 - Offen:
-  - Figuren sind weiter einfarbig: Ihr Mesh verformt sich, das Raster hängt an der Welt.
+  - Figuren sind weiter einfarbig. Ihre Modelle sind Platzhalter, Peter entscheidet später
+    (2027-01-01). Ihr Mesh verformt sich, das Raster bräuchte dort einen anderen Halt.
   - **Leistung:** Das Ziel ist erfüllt, im Treppenhaus mit 62,1 FPS im 1-%-Tief (`docs/perf/m3.md`).
     Der Abstand ist klein.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
