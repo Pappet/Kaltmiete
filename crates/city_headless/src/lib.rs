@@ -100,6 +100,7 @@ use std::sync::Arc;
 mod bands;
 pub mod collector_report;
 pub mod deposit_report;
+pub mod forage_report;
 mod items_report;
 pub mod package;
 pub mod perf;
@@ -113,6 +114,7 @@ mod status;
 
 pub use collector_report::{CollectorDay, CollectorMetrics, CollectorWeek};
 pub use deposit_report::DepositMetrics;
+pub use forage_report::ForageMetrics;
 pub use items_report::LooseMetrics;
 use player_report::PlayerLog;
 pub use player_report::PlayerMetrics;
@@ -185,6 +187,9 @@ pub struct DayMetrics {
     /// Spieler im Szenario fehlt der Schlüssel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub player: Option<PlayerMetrics>,
+    /// Pfandsammeln des Spielers (Issue #177); ohne Spieler fehlt der Schlüssel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foraging: Option<ForageMetrics>,
 }
 
 /// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
@@ -646,6 +651,10 @@ pub struct Report {
     /// Schlüssel.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub collector_weeks: Vec<CollectorWeek>,
+    /// Pfandsammeln des Spielers über den ganzen Lauf (Issue #177); ohne Spieler fehlt der
+    /// Schlüssel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foraging: Option<ForageMetrics>,
     /// Alle Verstöße, nach Tag sortiert; der erste ist der früheste.
     pub violations: Vec<Violation>,
 }
@@ -767,6 +776,9 @@ impl Report {
                 row(d.day, metric, key, value);
             }
             for (metric, key, n) in d.player.iter().flat_map(PlayerMetrics::csv_rows) {
+                row(d.day, metric, key, n);
+            }
+            for (metric, key, n) in d.foraging.iter().flat_map(ForageMetrics::csv_rows) {
                 row(d.day, metric, key, n);
             }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
@@ -1359,6 +1371,7 @@ pub(crate) fn run_with_hook(
         collector_report::CollectorLog::new(collectors.map(|(&id, _)| id).collect());
     let mut player_days: Vec<Option<PlayerMetrics>> = Vec::new();
     let mut player_log = PlayerLog::new(registry, &config.expectations);
+    let mut forage_log = forage_report::ForageLog::default();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1386,7 +1399,9 @@ pub(crate) fn run_with_hook(
         if has_player {
             player_log.sample(&sim, SAMPLE_MINUTES, &mut violations);
         }
+        let player = sim.player();
         for ev in sim.drain_task_events() {
+            forage_log.observe_task(player, &ev);
             let Some(resident) = residents.get(&ev.agent) else {
                 continue;
             };
@@ -1410,6 +1425,7 @@ pub(crate) fn run_with_hook(
         status_events.extend(sim.drain_status_events());
         let empties_events = sim.drain_empties_events();
         collectors.observe(&sim, &empties_events);
+        forage_log.observe_empties(&sim, &empties_events);
         empties.extend(empties_events);
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
@@ -1617,6 +1633,10 @@ pub(crate) fn run_with_hook(
         violations.extend(found);
     }
     player_log.finish(end, &mut violations);
+    let (forage_days, foraging) = forage_log.finish(end);
+    for rule in &config.expectations {
+        violations.extend(forage_report::check(rule, &foraging, end));
+    }
     // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
     closings.flush(end);
     // Am Laufende offene Tasks zählen bis zum Ende.
@@ -1703,6 +1723,8 @@ pub(crate) fn run_with_hook(
             deposit: deposit_days.get(day as usize).cloned().unwrap_or_default(),
             collectors: collectors.finish_day(day, collected),
             player: player_days.get(day as usize).cloned().flatten(),
+            foraging: (config.player.is_some())
+                .then(|| forage_days.get(&day).cloned().unwrap_or_default()),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
@@ -1890,7 +1912,8 @@ pub(crate) fn run_with_hook(
             | Expectation::DepositBacked
             | Expectation::PlayerSurvives { .. }
             | Expectation::PlayerRentOnTime { .. }
-            | Expectation::PlayerLivesOnWork { .. } => {}
+            | Expectation::PlayerLivesOnWork { .. }
+            | Expectation::PlayerForages { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1917,6 +1940,7 @@ pub(crate) fn run_with_hook(
         residents: resident_count,
         days,
         collector_weeks,
+        foraging: config.player.is_some().then_some(foraging),
         violations,
     })
 }

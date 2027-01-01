@@ -8,7 +8,11 @@ Scenario(
     district: "mini",
     seed: 1,
     days: 3,
-    households: { "a_flat_4": (member_roles: {1: "bottle_collector"}) },
+    // Der Sammler des Viertels aus `a_flat_1` setzt hier aus, es sammelt nur dieser eine.
+    households: {
+        "a_flat_4": (member_roles: {1: "bottle_collector"}),
+        "a_flat_1": (member_roles: {3: "unemployed"}),
+    },
     objects: {
         "b_flat_3_bed_1": (broken: Some(true)),
         "a_flat_1_stove": (broken: Some(true)),

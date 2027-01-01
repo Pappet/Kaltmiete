@@ -199,7 +199,8 @@ fn mini_district_meets_all_expectations() {
         let cleared: u64 = loose.disposed.values().sum();
         assert_eq!(d.deposit.fates.cleared, cleared);
     }
-    assert!(csv.contains("\n5,entsorgt_stueck,beer_empty,"));
+    // So lange bleibt neben dem Sammler nichts liegen (Notiz 0081). Ohne ihn räumt die
+    // Stadtreinigung: `street_cleaning_without_a_collector`.
     // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
     // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
     // 0025).
@@ -4849,6 +4850,30 @@ fn departed_resident_skips_attendance() {
         let label = Some(baker.to_string());
         let missing = missing.iter().filter(|v| v.agent == label);
         assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), [1, 2]);
+    }
+}
+
+/// Setzt der Flaschensammler aus (Notiz 0081), bleibt Leergut liegen, und die Stadtreinigung
+/// räumt es nach drei vollen Tagen, wie im Report steht.
+#[test]
+fn street_cleaning_without_a_collector() {
+    let (config, registry) = scenario_with("mini_7_tage.ron", |def| {
+        let home = city_content::HouseholdOverride {
+            member_roles: BTreeMap::from([(3, "unemployed".to_owned())]),
+            ..Default::default()
+        };
+        def.households.insert("a_flat_1".into(), home);
+    });
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let csv = report.to_csv();
+    assert!(csv.contains("\n5,entsorgt_stueck,beer_empty,"));
+    for d in &report.days {
+        let loose = &d.goods.loose;
+        assert!(loose.max_per_public_room <= 40, "{d:?}");
+        assert!(loose.disposed.keys().all(|good| good.ends_with("_empty")));
+        let cleared: u64 = loose.disposed.values().sum();
+        assert_eq!(d.deposit.fates.cleared, cleared);
     }
 }
 

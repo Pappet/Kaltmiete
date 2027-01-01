@@ -9,7 +9,7 @@ PropsFile(
     props: [
         Prop(id: "a_frame_sign", model: "props/shop/a_frame_sign.glb", min: (-0.310, 0.000, -0.276), max: (0.310, 1.049, 0.276)), // 538
         Prop(id: "advertising_pillar", model: "props/street/advertising_pillar.glb", min: (-0.650, 0.000, -0.650), max: (0.650, 3.200, 0.650)), // 3488
-        Prop(id: "apartment_mailboxes", model: "props/street/apartment_mailboxes.glb", min: (-0.575, 0.000, -0.144), max: (0.575, 1.540, 0.158)), // 2072
+        Prop(id: "apartment_mailboxes", model: "props/street/apartment_mailboxes.glb", min: (-0.575, 0.000, -0.144), max: (0.575, 1.540, 0.158)), // 1192
         Prop(id: "ashtray_full", model: "props/clutter/ashtray_full.glb", min: (-0.065, 0.000, -0.065), max: (0.079, 0.038, 0.065)), // 1440
         Prop(id: "awning", model: "props/building/awning.glb", min: (-1.500, 0.000, 0.000), max: (1.500, 0.500, 1.200)), // 344
         Prop(id: "back_bar_shelf", model: "props/shop/back_bar_shelf.glb", min: (-1.100, 0.000, -0.200), max: (1.100, 2.100, 0.200)), // 2604
@@ -35,7 +35,7 @@ PropsFile(
         Prop(id: "beer_tap", model: "props/shop/beer_tap.glb", min: (-0.190, 0.000, -0.160), max: (0.190, 0.474, 0.160)), // 3276
         Prop(id: "bicycle", model: "props/street/bicycle.glb", min: (-0.300, 0.000, -0.890), max: (0.300, 1.041, 0.890)), // 1368
         Prop(id: "bike_rack", model: "props/street/bike_rack.glb", min: (-0.455, 0.000, -0.075), max: (0.455, 0.875, 0.075)), // 616
-        Prop(id: "boiler", model: "props/heating/boiler.glb", min: (-0.372, 0.000, -0.794), max: (0.372, 1.580, 0.604)), // 3864
+        Prop(id: "boiler", model: "props/heating/boiler.glb", min: (-0.372, 0.000, -0.792), max: (0.372, 1.580, 0.604)), // 2702
         Prop(id: "bollard", model: "props/street/bollard.glb", min: (-0.095, 0.000, -0.095), max: (0.095, 0.940, 0.095)), // 300
         Prop(id: "bookshelf", model: "props/furniture/bookshelf.glb", min: (-0.420, 0.000, -0.160), max: (0.420, 1.820, 0.160)), // 684
         Prop(id: "bread_loaf", model: "props/clutter/bread_loaf.glb", min: (-0.118, 0.000, -0.062), max: (0.130, 0.110, 0.062)), // 494
@@ -88,7 +88,7 @@ PropsFile(
         Prop(id: "detergent_box", model: "props/clutter/detergent_box.glb", min: (-0.111, 0.000, -0.053), max: (0.111, 0.310, 0.053)), // 976
         Prop(id: "detergent_dispenser", model: "props/sanitary/detergent_dispenser.glb", min: (-0.240, 0.000, -0.140), max: (0.265, 0.825, 0.140)), // 2590
         Prop(id: "dining_table", model: "props/furniture/dining_table.glb", min: (-0.700, 0.000, -0.400), max: (0.700, 0.750, 0.400)), // 228
-        Prop(id: "doorbell_panel", model: "props/street/doorbell_panel.glb", min: (-0.075, 0.000, -0.020), max: (0.075, 0.400, 0.023)), // 1252
+        Prop(id: "doorbell_panel", model: "props/street/doorbell_panel.glb", min: (-0.075, 0.000, -0.020), max: (0.075, 0.400, 0.023)), // 740
         Prop(id: "doormat", model: "props/clutter/doormat.glb", min: (-0.300, 0.000, -0.200), max: (0.300, 0.020, 0.200)), // 220
         Prop(id: "dough_mixer", model: "props/shop/dough_mixer.glb", min: (-0.290, 0.000, -0.440), max: (0.290, 1.200, 0.450)), // 2160
         Prop(id: "downpipe", model: "props/building/downpipe.glb", min: (-0.066, 0.000, 0.000), max: (0.066, 2.900, 0.138)), // 288
@@ -144,7 +144,7 @@ PropsFile(
         Prop(id: "no_parking_sign", model: "props/street/no_parking_sign.glb", min: (-0.300, 0.000, -0.056), max: (0.300, 2.500, 0.057)), // 468
         Prop(id: "notice_board", model: "props/furniture/notice_board.glb", min: (-0.600, 0.000, -0.020), max: (0.600, 0.900, 0.016)), // 936
         Prop(id: "office_chair", model: "props/furniture/office_chair.glb", min: (-0.285, 0.000, -0.292), max: (0.285, 0.904, 0.250)), // 2580
-        Prop(id: "paint_bucket", model: "props/tools/paint_bucket.glb", min: (-0.261, 0.000, -0.175), max: (0.311, 0.427, 0.186)), // 2920
+        Prop(id: "paint_bucket", model: "props/tools/paint_bucket.glb", min: (-0.261, 0.000, -0.175), max: (0.311, 0.427, 0.186)), // 2008
         Prop(id: "park_bench", model: "props/street/park_bench.glb", min: (-0.850, 0.000, -0.335), max: (0.850, 0.851, 0.250)), // 556
         Prop(id: "parking_meter", model: "props/street/parking_meter.glb", min: (-0.110, 0.000, -0.075), max: (0.110, 1.350, 0.080)), // 1088
         Prop(id: "part_bed_slats", model: "props/tools/part_bed_slats.glb", min: (-0.450, 0.000, -0.030), max: (0.450, 0.041, 0.030)), // 272

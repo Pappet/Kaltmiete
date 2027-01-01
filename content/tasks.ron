@@ -238,6 +238,47 @@ TasksFile(
             steps: [ Interact(id: "deposit.return", at: "$shop") ],
             max_duration: Minutes(45),
         ),
+        // Der Spieler im Autopilot sammelt Pfand (Issue #177, Notiz 0081). Was davon ansteht,
+        // entscheidet `ai::forage::due`; es ist nie mehr als einer dieser Tasks Kandidat und für
+        // Bewohner keiner. Alle werben gleich.
+        Task(
+            id: "deposit.forage",
+            name: "Pfand sammeln",
+            bind_at_start: { "zone": DrinkingSpot("public_outdoor") },
+            advertises: { "household": 25 },
+            allowed_in: ["shop"],
+            steps: [ Interact(id: "area.collect_deposit", at: "$zone") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "deposit.forage_return",
+            name: "Leergut abgeben",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk") },
+            conditions: [ AdmissionOpenOnArrival("$shop") ],
+            advertises: { "household": 25 },
+            allowed_in: ["shop"],
+            steps: [ Interact(id: "deposit.return", at: "$shop") ],
+            max_duration: Minutes(45),
+        ),
+        // Ein Stück je Task: Vertrag und Reservierung gelten einzelnen Gegenständen.
+        Task(
+            id: "deposit.store",
+            name: "Leergut zu Hause lagern",
+            bind_at_start: { "home": Home, "empty": CarriedGoods("deposit") },
+            advertises: { "household": 25 },
+            allowed_in: ["shop"],
+            steps: [ GoTo("$home"), Interact(id: "item.put_down", at: "$empty") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "deposit.fetch",
+            name: "Leergut von zu Hause holen",
+            bind_at_start: { "empty": StoredGoods("deposit") },
+            advertises: { "household": 25 },
+            allowed_in: ["shop"],
+            steps: [ Interact(id: "item.pick_up", at: "$empty") ],
+            max_duration: Minutes(30),
+        ),
         // Kochen mit Vorrat (Issue #52, #61 Q6): eine eigene Zutat aus dem
         // Kühlschrank holen, dann am Herd kochen. Ohne Zutat scheitert die
         // Schätzung, dann ist der Task kein Kandidat. `bind: "zutat"` bindet

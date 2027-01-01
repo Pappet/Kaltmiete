@@ -42,7 +42,7 @@ housing = union([_cab_body, _cab_roof])
 def cell_x(c) = -(cols - 1) * pitch_x / 2 + c * pitch_x
 def cell_z(r) = cab_z0 + 0.028 + row_h / 2 + r * pitch_z
 
-_door_raw = box(col_w, 0.016, row_h, at=(0, 0, 0)) | bevel(all, 0.003, segs=1)
+_door_raw = box(col_w, 0.016, row_h, at=(0, 0, 0))
 _slot_cut = box(0.172, 0.024, 0.024, at=(0, -0.006, 0.095))
 _door_single = _door_raw | cut(_slot_cut)
 
@@ -59,9 +59,8 @@ slot_backs = [
 
 # Gealterte Messing-Einwurfklappen und Namensschild-Rahmen (klassischer Altbau-Kontrast)
 _flap = box(0.184, 0.008, 0.030, at=(0, 0, 0))
-  | bevel(all, 0.002, segs=1)
   | rot(-8, 0, 0)
-_name_frame = box(0.106, 0.006, 0.034, at=(0, 0, 0)) | bevel(all, 0.0015, segs=1)
+_name_frame = box(0.106, 0.006, 0.034, at=(0, 0, 0))
 
 brass_trims = [
     _flap | move(cell_x(i % cols), -d/2 - 0.014, cell_z(i // cols) + 0.098)
@@ -79,6 +78,6 @@ nameplates = [
 
 # Verchromte Zylinderschlösser rechts an jedem Fach
 locks = [
-    cyl(0.010, 0.010, segs=14, axis=y, at=(cell_x(i % cols) + 0.072, -d/2 - 0.015, cell_z(i // cols) + 0.018))
+    cyl(0.010, 0.010, segs=8, axis=y, at=(cell_x(i % cols) + 0.072, -d/2 - 0.015, cell_z(i // cols) + 0.018))
     for i in range(cols * rows)
 ] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

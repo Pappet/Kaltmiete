@@ -147,6 +147,7 @@ ohne laufenden Task (`city_sim::player::shop`).
 - **Werkzeug und Ersatzteile** nimmt er noch nicht: Er könnte sie weder gebrauchen
   noch ablegen, und sie belegten Hände und Tasche für immer. Frei werden sie mit dem
   Ablegen (4.15) oder der Selbstreparatur (5.3), je nachdem, was zuerst kommt.
+  *Nachtrag:* Frei seit Notiz 0081.
 - **Bezahlen:** Wer an der Kasse `checkout.pay` wählt, startet den Baustein
   `shop.checkout`: anstehen, dann bezahlen. So gelten Reihenfolge, Ruf nach dem
   Personal und Preis wie bei Bewohnern. Bezahlt wird alles, was er vom Betrieb

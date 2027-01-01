@@ -31,7 +31,7 @@ def row_z(i) = 0.048 + floor(i / 2) * 0.056
 def col_x(i) = -0.032 + (i % 2) * 0.064
 
 name_frames = union([
-    box(0.042, 0.005, 0.024, at=(col_x(i) - 0.008, -d/2 - 0.003, row_z(i))) | bevel(all, 0.001, segs=1)
+    box(0.042, 0.005, 0.024, at=(col_x(i) - 0.008, -d/2 - 0.003, row_z(i)))
     for i in range(8)
 ]) | mat("frame_dark", color=(0.24, 0.25, 0.27), metallic=0.65, roughness=0.42)
 
@@ -42,11 +42,11 @@ nameplates = union([
 
 # Acht Verchromte Klingeltaster und 4 Eckschauben
 buttons = union([
-    cyl(0.0065, 0.007, segs=16, axis=y, at=(col_x(i) + 0.020, -d/2 - 0.004, row_z(i)))
+    cyl(0.0065, 0.007, segs=10, axis=y, at=(col_x(i) + 0.020, -d/2 - 0.004, row_z(i)))
     for i in range(8)
 ] + [
-    cyl(0.004, 0.004, segs=10, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, 0.016)),
-    cyl(0.004, 0.004, segs=10, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, 0.016)),
-    cyl(0.004, 0.004, segs=10, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, h - 0.016)),
-    cyl(0.004, 0.004, segs=10, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, h - 0.016)),
+    cyl(0.004, 0.004, segs=6, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, 0.016)),
+    cyl(0.004, 0.004, segs=6, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, 0.016)),
+    cyl(0.004, 0.004, segs=6, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, h - 0.016)),
+    cyl(0.004, 0.004, segs=6, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, h - 0.016)),
 ]) | smooth(30) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

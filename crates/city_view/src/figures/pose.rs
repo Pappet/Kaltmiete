@@ -57,6 +57,9 @@ const SHORT_GLIDE: f32 = 0.4;
 /// danach steht er. Wer 10 bis 20 s Spielzeit ins Regal greift, steht nach dem Gleiten nur
 /// noch bis zu 0,035 s; ohne Überblenden wäre das ein Zucken.
 const STOP_SECONDS: f32 = 0.05;
+/// So lange steht er bei 5× dann mindestens (Echtsekunden), auch wenn er eher weitergeht: Sonst
+/// zuckte er für ein, zwei Bilder.
+const STAND_SECONDS: f32 = 1.0 / 30.0;
 /// Phase der festen Gehpose: Am Anfang des Clips stehen die Beine am weitesten
 /// auseinander.
 const STILL_CYCLE: f64 = 0.0;
@@ -454,14 +457,21 @@ pub fn advance(last: Option<&State>, now: &Now, who: &Resident, lengths: &Length
         && last.clip == Clip::Walk
         && who.spot.is_none()
         && last.stopped < STOP_SECONDS;
-    state.stopped = if stops {
+    // Ab dem ersten Bild im Stehen gezählt, das bis zu ein Bild nach der Frist kommt.
+    let stands = !stops
+        && now.scale == TimeScale::X5
+        && last.clip == Clip::Idle
+        && last.stopped >= STOP_SECONDS
+        && last.stopped < STOP_SECONDS + STAND_SECONDS + now.seconds;
+    state.stopped = if stops || stands {
         last.stopped + now.seconds
     } else {
         0.0
     };
-    let want = match pauses {
-        true => Clip::Walk,
-        false => wanted(who),
+    let want = match (pauses, stands) {
+        (true, _) => Clip::Walk,
+        (_, true) => Clip::Idle,
+        _ => wanted(who),
     };
 
     if now.is_still() {
