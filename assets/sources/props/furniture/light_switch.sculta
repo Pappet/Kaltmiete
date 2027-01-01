@@ -1,0 +1,37 @@
+# Lichtschalter (props/furniture/light_switch.glb)
+# Kaltmiete Basic Asset – Klassischer deutscher Altbau-Einzelwippenschalter (8×2×8 cm), Unterkante bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist flache Wandseite bei y = 0 (-Z in glTF), symmetrisch um x = 0.
+
+w = 0.080
+h = 0.080
+frame_d = 0.011
+inner_w = 0.056
+inner_h = 0.056
+rocker_w = 0.052
+rocker_h = 0.052
+rocker_d = 0.011
+
+# Äußerer Schalterrahmen (leicht vergilbtes Altbau-Cremeweiß) mit Innenöffnung für die Wippe
+_outer = box(w, frame_d, h, z0=0)
+  | move(0, -frame_d / 2, 0)
+  | bevel(all, 0.0018, segs=1)
+_cut = box(inner_w, frame_d + 0.02, inner_h, z0=(h - inner_h) / 2)
+  | move(0, -frame_d / 2, 0)
+
+switch_frame = (_outer | cut(_cut))
+  | mat("switch_plastic_cream", color=(0.90, 0.86, 0.76), roughness=0.38)
+
+# Dunkler Schattenfugen-Einsatz hinter der Wippe (sorgt für sauberen Kontrast im Spalt)
+switch_recess = box(inner_w + 0.002, 0.003, inner_h + 0.002, at=(0, -0.0015, h / 2))
+  | mat("switch_recess_dark", color=(0.30, 0.28, 0.24), roughness=0.75)
+
+# Quadratische Schaltwippe, leicht nach unten/vorn (-Y) gekippt (Unterkante exakt bei y = -0,020)
+# Negatives rx kippt die Unterkante Richtung -Y (Vorderseite) und die Oberkante Richtung +Y (Wandseite).
+_rocker_raw = box(rocker_w, rocker_d, rocker_h, at=(0, 0, 0))
+  | bevel(all, 0.0012, segs=1)
+  | rot(-8.5, 0, 0)
+
+switch_rocker = _rocker_raw
+  | align(y, min, -0.020)
+  | move(0, 0, h / 2)
+  | mat("switch_rocker_cream", color=(0.92, 0.88, 0.79), roughness=0.34)

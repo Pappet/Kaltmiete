@@ -1,0 +1,90 @@
+# Ladenmarkise / Ausziehmarkise (props/building/awning.glb)
+# Kaltmiete Basic Asset – Berliner Altbau-Ladenmarkise im 80er/90er-Stil (3,0×1,2×0,5 m).
+# Wandmontage: Rückseite exakt bei y = 0, Markise kragt nach vorn Richtung -y aus (y = 0..-1,20).
+# Bodenbezug: Unterkante des vorderen Volants steht exakt auf z = 0, Oberkante Kassette bei z = 0,50 m.
+# Symmetrisch um x = 0. Hartes Limit: max. 500 Dreiecke im exportierten GLB.
+
+w = 3.00
+d = 1.20
+h = 0.50
+
+# Kassette (Wandhalterungsbalken oben hinten bei y = 0, z = 0,39..0,50)
+cass_d = 0.10
+cass_h = 0.11
+cassette = box(w, cass_d, cass_h, at=(0, -cass_d / 2, h - cass_h / 2))
+  | mat("awning_metal_dark", color=(0.18, 0.19, 0.21), metallic=0.68, roughness=0.48)
+
+# Geneigtes Markisentuch (11 gleich breite, abwechselnde Streifen ohne Z-Fighting)
+n_stripes = 11
+sw = w / n_stripes
+fabric_t = 0.014
+
+# Spannweite von Kassette vorn (y = -0,08, z = 0,44) bis Ausfallprofil (y = -1,18, z = 0,165)
+canopy_y1 = -0.08
+canopy_z1 = 0.44
+canopy_y2 = -1.18
+canopy_z2 = 0.165
+canopy_dy = canopy_y2 - canopy_y1
+canopy_dz = canopy_z2 - canopy_z1
+canopy_len = sqrt(canopy_dy * canopy_dy + canopy_dz * canopy_dz)
+canopy_ang = atan2(-canopy_dz, -canopy_dy) * 180 / pi
+canopy_ym = (canopy_y1 + canopy_y2) / 2
+canopy_zm = (canopy_z1 + canopy_z2) / 2
+
+# Vorderer Volant (hängende Stoffblende, exakt y = -1,20 vorn und z = 0 unten)
+val_t = 0.014
+val_h = 0.172
+val_y = -d + val_t / 2
+
+def stripe_x(i) = -w / 2 + (i + 0.5) * sw
+
+def canopy_strip(i) = box(sw, canopy_len, fabric_t)
+  | rot(canopy_ang, 0, 0)
+  | move(stripe_x(i), canopy_ym, canopy_zm)
+
+def valance_strip(i) = box(sw, val_t, val_h, at=(stripe_x(i), val_y, val_h / 2))
+
+# Gerade Indizes: verblasstes Altrot / Ochsenblut (6 Streifen, auch außen links/rechts)
+# Ungerade Indizes: vergilbtes Creme (5 Streifen)
+fabric_burgundy = union(
+    [canopy_strip(i * 2) for i in range(6)]
+    + [valance_strip(i * 2) for i in range(6)]
+) | mat("awning_burgundy", color=(0.43, 0.16, 0.17), roughness=0.90)
+
+fabric_cream = union(
+    [canopy_strip(i * 2 + 1) for i in range(5)]
+    + [valance_strip(i * 2 + 1) for i in range(5)]
+) | mat("awning_cream", color=(0.82, 0.77, 0.63), roughness=0.90)
+
+# Vorderes Ausfallprofil (dunkle Metallstange hinter dem Volant)
+front_bar = box(w, 0.028, 0.028, at=(0, -d + val_t + 0.014, 0.156))
+  | mat("awning_metal_dark", color=(0.18, 0.19, 0.21), metallic=0.68, roughness=0.48)
+
+# Wandkonsolen und zwei einfache diagonale Stützarme unter dem Markisentuch
+arm_x = 1.22
+brk_d = 0.026
+brk_h = 0.085
+brk_z = 0.095
+
+def bracket(sign) = box(0.056, brk_d, brk_h, at=(sign * arm_x, -brk_d / 2, brk_z))
+
+arm_y1 = -0.020
+arm_z1 = brk_z
+arm_y2 = -0.780
+arm_z2 = 0.246
+arm_dy = arm_y2 - arm_y1
+arm_dz = arm_z2 - arm_z1
+arm_len = sqrt(arm_dy * arm_dy + arm_dz * arm_dz)
+# Positives rx kippt -y nach unten, negatives rx kippt -y nach oben
+arm_ang = -atan2(arm_dz, -arm_dy) * 180 / pi
+arm_ym = (arm_y1 + arm_y2) / 2
+arm_zm = (arm_z1 + arm_z2) / 2
+
+def support_arm(sign) = box(0.032, arm_len, 0.032)
+  | rot(arm_ang, 0, 0)
+  | move(sign * arm_x, arm_ym, arm_zm)
+
+support_hardware = union([
+    bracket(-1), bracket(1),
+    support_arm(-1), support_arm(1),
+]) | mat("awning_metal_dark", color=(0.18, 0.19, 0.21), metallic=0.68, roughness=0.48)

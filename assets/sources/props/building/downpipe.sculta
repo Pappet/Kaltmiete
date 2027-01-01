@@ -1,0 +1,38 @@
+# Fallrohr, 3,00 m hoch, stapelbar (props/building/downpipe.glb)
+# Kaltmiete Basic Asset – Verwittertes verzinktes Zink-Fallrohr mit oberer Steckmuffe
+# und zwei Rohrschellen für die Wandmontage.
+# Maße: Höhe exakt 3,00 m (z = 0,00..3,00), symmetrisch um x = 0.
+# Ausrichtung: Wandseite (flache Rückseite der Schellen) exakt bei y = 0, Rohr ragt nach -y.
+# Zielbudget: <= 300 Dreiecke im exportierten GLB.
+
+r_pipe = 0.050
+r_socket = 0.058
+h_total = 3.00
+pipe_y = -0.080
+
+# Rohrsegment mit leicht aufgeweiteter Steckmuffe oben (z = 2,90..3,00) zum Stapeln
+downpipe_body = revolve([
+    (0.0, 0.00),
+    (r_pipe, 0.00),
+    (r_pipe, 2.90),
+    (r_socket, 2.93),
+    (r_socket, h_total),
+    (0.0, h_total),
+], segs=8)
+  | move(0, pipe_y, 0)
+  | mat("zinc_weathered", color=(0.56, 0.58, 0.60), metallic=0.68, roughness=0.58)
+
+# Einfache Wand-Rohrschelle (Ring, Steg, flache Wandplatte bei y = 0)
+def wall_clamp(zc) = union([
+    # Schellenband um das Rohr
+    cyl(0.056, 0.032, segs=8, at=(0, pipe_y, zc - 0.016)),
+    # Kurze Verbindungsstege / Spannlaschen links und rechts
+    box(0.132, 0.016, 0.030, at=(0, pipe_y, zc)),
+    # Steg zur Wandplatte (überlappt ins Schellenband, ohne nach vorn durchzustoßen)
+    box(0.026, 0.044, 0.022, at=(0, -0.022, zc)),
+    # Flache Wandplatte bündig an y = 0
+    box(0.064, 0.012, 0.048, at=(0, 0, zc)) | align(y, max, 0),
+])
+
+clamps = union([wall_clamp(0.65), wall_clamp(2.25)])
+  | mat("zinc_clamp", color=(0.44, 0.46, 0.48), metallic=0.65, roughness=0.64)
