@@ -102,8 +102,8 @@ pub const ACT_KEYS: [(&str, &str); 4] = [
 pub fn help_text(mode: ViewMode, open: bool, plays: bool, menu: bool) -> String {
     if !open {
         return match mode {
-            ViewMode::Observer => "H Tasten · Tab zu Fuß · T Licht",
-            ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Licht",
+            ViewMode::Observer => "H Tasten · Tab zu Fuß · T Arbeitslicht",
+            ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Arbeitslicht",
         }
         .to_owned();
     }
@@ -205,9 +205,9 @@ struct HelpText;
 
 /// Welche Felder offen sind: Tastenliste (`H`) und Werte (`F7`).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Panels {
+pub struct Panels {
     help: bool,
-    values: bool,
+    pub values: bool,
 }
 
 #[derive(Component)]
@@ -788,7 +788,7 @@ pub(crate) mod tests {
             }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
             assert!(
-                help_text(mode, false, true, true).ends_with(" T Licht"),
+                help_text(mode, false, true, true).ends_with(" T Arbeitslicht"),
                 "{mode:?}"
             );
         }
