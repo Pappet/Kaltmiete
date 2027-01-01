@@ -21,3 +21,6 @@
 2 07:30 fp:5.5,0,7.0,175,2         alle fenster_14_baeckerei_morgens.png
 2 12:00 uebersicht                 alle fenster_15_uebersicht.png
 2 12:00 16,14,-4,0,-70             1    fenster_16_schnitt.png
+2 12:00 fp:32,5.4,15.5,0,-4        alle fenster_17_haus_b.png           # ganze Fassade
+2 21:00 fp:10,3.4,-26,180,-2        alle fenster_18_hof_nacht.png        # Licht in den Wohnungen
+2 21:00 fp:4,6,-16.5,180,0          alle fenster_19_hof_nacht_nah.png    # Wohnung A5

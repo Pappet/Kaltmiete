@@ -159,6 +159,10 @@ Nacht.
 
 ![Fenster im Spiel](previews/fenster_im_spiel.png)
 
+Haus B am Tag, der Hof von Haus A um 21 Uhr und Wohnung A5 von draußen:
+
+![Fassaden](previews/fenster_fassaden.png)
+
 ## Kleidung & Kopfbedeckungen (3)
 
 | Asset | Vorschau | Asset | Vorschau |
