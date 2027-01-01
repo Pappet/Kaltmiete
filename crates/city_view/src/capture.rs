@@ -62,10 +62,11 @@ use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::intent_log::ViewPose;
 use crate::lapse::Resting;
+use crate::menu::Menu;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::recap::{self, Review};
-use crate::shots::FloorSpec;
+use crate::shots::{FloorSpec, MenuShot};
 use crate::till::Desk;
 use crate::till_flow::Press;
 
@@ -145,6 +146,8 @@ pub enum Deed {
     ClosePost,
     /// Öffnet oder schließt den Tagesrückblick, auch nur in der Ansicht.
     Recap(bool),
+    /// Zeigt eine Seite des Menüs, auch nur in der Ansicht.
+    Menu(Option<MenuShot>),
     /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
     OpenRest,
     /// Tippt an der Kasse. Erst der Abschluss geht an die Simulation.
@@ -162,6 +165,7 @@ struct Hud<'w> {
     rest: Option<ResMut<'w, Resting>>,
     desk: Option<ResMut<'w, Desk>>,
     review: Option<ResMut<'w, Review>>,
+    menu: Option<ResMut<'w, Menu>>,
 }
 
 impl Hud<'_> {
@@ -321,6 +325,15 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
                 return Err(fail("es gibt noch keinen Rückblick".into()));
             }
             review.open = *open;
+            return Ok(());
+        }
+        (Deed::Menu(page), _) => {
+            let Some(menu) = &mut hud.menu else {
+                return Err(fail("ohne Menü".into()));
+            };
+            **menu = page.map_or_else(Menu::default, |page| {
+                Menu::sample(page, &hud.content.registry)
+            });
             return Ok(());
         }
         (Deed::Send(intent), _) => intent.clone(),
@@ -790,6 +803,16 @@ mod tests {
         text: &str,
         look: impl Fn(&World) -> T,
     ) -> Result<Vec<T>, String> {
+        run_series_with(args, text, |_| {}, look)
+    }
+
+    /// Wie [`run_series`]; `more` ergänzt die App vor dem ersten Bild.
+    fn run_series_with<T>(
+        args: &Args,
+        text: &str,
+        more: impl FnOnce(&mut App),
+        look: impl Fn(&World) -> T,
+    ) -> Result<Vec<T>, String> {
         let series = shots::parse(text, std::path::Path::new("")).unwrap();
         let mut app = view_app_with(60.0, true, false, |app| {
             let (content, sim, _) = crate::load(args, SimTime::ZERO).unwrap();
@@ -801,6 +824,7 @@ mod tests {
                 .insert_resource(Furniture(furn))
                 .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin, ActPlugin, PostPlugin))
                 .add_plugins((LapsePlugin, RecapPlugin { auto: true }, TillPlugin));
+            more(app);
         });
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut seen = Vec::new();
@@ -1175,6 +1199,31 @@ postfach 1 00:00:10 auf
         let early = "spieler\nrueckblick 1 07:01 auf\n1 07:02 uebersicht alle a.png\n";
         let e = run_series(&game(), early, |_| ()).unwrap_err();
         assert_eq!(e, "Zeile 2: es gibt noch keinen Rückblick");
+    }
+
+    /// Die mitgelieferte Serie zeigt jede Seite des Menüs und danach wieder das Spiel. Ohne
+    /// die Ressource endet sie.
+    #[test]
+    fn serie_menue_zeigt_jede_seite() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/shots/menue.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let page = |world: &World| crate::menu_text::text(world.resource::<Menu>()).title;
+        let with = |app: &mut App| _ = app.init_resource::<Menu>();
+        let got = run_series_with(&game(), &text, with, page).unwrap();
+        assert_eq!(
+            got,
+            [
+                "Kaltmiete",
+                "Kaltmiete",
+                "Neues Spiel",
+                "Spielstand laden",
+                "Spielstand laden",
+                "Ladebericht",
+                ""
+            ]
+        );
+        let e = run_series(&game(), &text, |_| ()).unwrap_err();
+        assert!(e.ends_with("ohne Menü"), "{e}");
     }
 
     /// Der Grund steht so lange im Bild wie bei 1×: sechs Echtsekunden, 180 Ticks. Von außen

@@ -1,0 +1,34 @@
+# Aufnahmeserie „Läden“ (Issue #277, Notiz 0075): jeder eingerichtete Raum bei Tag und im
+# Lampenlicht, dazu der Blick des Personals auf Kasse und Kundschaft.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/laeden.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 10:00 fp:6.6,0,13.6,150,-14    alle laeden_01_baeckerei.png
+2 10:00 fp:1.5,0,19.3,0,-20      alle laeden_02_baeckerei_kasse.png   # Blick beim Kassieren
+2 10:00 fp:4.4,0,16.0,215,-14    alle laeden_03_baeckerei_tisch.png
+2 10:00 fp:12.6,0,15.6,135,-20   alle laeden_04_backstube_west.png
+2 10:00 fp:9.4,0,15.6,250,-20    alle laeden_05_backstube_ost.png
+2 10:00 fp:12.4,0,23.8,60,-16    alle laeden_06_pausenraum.png
+2 10:00 fp:18.4,0,14.2,160,-16   alle laeden_07_kiosk.png
+2 10:00 fp:16.3,0,18.45,0,-20    alle laeden_08_kiosk_kasse.png       # Blick beim Kassieren
+2 10:00 fp:19.0,0,21.6,60,-22    alle laeden_09_lager_west.png
+2 10:00 fp:17.0,0,21.6,-60,-22   alle laeden_10_lager_ost.png
+2 10:00 fp:26.0,0,-1.2,0,-10     alle laeden_11_makler.png
+2 10:00 fp:26.0,0,-9.0,180,-12   alle laeden_12_makler_innen.png
+2 10:00 fp:26.0,0,2.6,0,-4       alle laeden_13_makler_schaufenster.png
+2 10:00 fp:28.0,0,16.9,-60,-14   alle laeden_14_saal.png
+2 10:00 fp:31.5,0,15.9,150,-14   alle laeden_15_saal_sued.png
+2 10:00 fp:36.0,0,16.0,210,-16   alle laeden_16_tafel.png
+2 10:00 fp:29.4,0,23.6,45,-14    alle laeden_17_schlafsaal.png
+2 07:05 fp:6.6,0,13.6,150,-14    alle laeden_18_baeckerei_abends.png
+2 04:30 fp:12.6,0,15.6,135,-20   alle laeden_19_backstube_nachts.png
+2 04:30 fp:12.4,0,23.8,60,-16    alle laeden_20_pausenraum_nachts.png
+2 17:45 fp:18.4,0,14.2,160,-16   alle laeden_21_kiosk_abends.png
+2 17:45 fp:16.3,0,18.45,0,-20    alle laeden_22_kiosk_kasse_abends.png
+2 17:45 fp:17.0,0,21.6,-60,-22   alle laeden_23_lager_abends.png
+2 16:55 fp:26.0,0,-1.2,0,-10     alle laeden_24_makler_abends.png
+2 20:30 fp:28.0,0,16.9,-60,-14   alle laeden_25_saal_abends.png
+2 20:30 fp:36.0,0,16.0,210,-16   alle laeden_26_tafel_abends.png
+2 20:30 fp:29.4,0,23.6,45,-14    alle laeden_27_schlafsaal_abends.png

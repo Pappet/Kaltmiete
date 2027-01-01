@@ -20,10 +20,10 @@
 //! An der Simulation ändert das Mitschreiben nichts: Ob in einem Zug oder in Stücken
 //! gerechnet, ist der Verlauf derselbe.
 
-use crate::SaveError;
 use crate::file::Autosaves;
 use crate::game::{SavedGame, Setup};
 use crate::replay::{ReplayError, ReplayHeader, ReplayWriter};
+use crate::{SaveError, SaveHeader};
 use city_core::{Intent, SimTime};
 use city_sim::SimWorld;
 use std::fs::File;
@@ -130,12 +130,27 @@ impl SessionLog {
         content_checksum: u64,
     ) -> Result<(), SaveError> {
         let (save, game) = SavedGame::capture(sim, setup, content_checksum);
+        self.store(sim, &save, &game)
+    }
+
+    /// Wie [`Self::autosave`] mit einem Stand, der für den aktuellen Tick schon festgehalten
+    /// ist. Die Ansicht trägt darin noch den Blick des Spielers ein (Notiz 0074).
+    ///
+    /// # Errors
+    /// Wie bei [`Self::autosave`].
+    pub fn store(
+        &mut self,
+        sim: &mut SimWorld,
+        save: &SaveHeader,
+        game: &SavedGame,
+    ) -> Result<(), SaveError> {
+        debug_assert_eq!(save.sim_time, sim.now(), "Stand von einem anderen Tick");
         let mut bytes = Vec::new();
-        game.write(&save, &mut bytes)?;
+        game.write(save, &mut bytes)?;
         self.saves
             .write(|out| out.write_all(&bytes).map_err(SaveError::from))?;
         self.finish(sim);
-        let header = ReplayHeader::from_save(&save, &game.setup, &bytes);
+        let header = ReplayHeader::from_save(save, &game.setup, &bytes);
         let mut begin = || {
             let file = File::create(self.saves.protocol(1))?;
             Recorder::new(BufWriter::new(file), &header, sim)

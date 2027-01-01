@@ -151,6 +151,11 @@ impl Moves {
         }
     }
 
+    /// Vergisst alle Bewohner, für einen anderen Spielstand.
+    pub fn restart(&mut self) {
+        self.tracks.clear();
+    }
+
     /// Rechnet die Pose eines Bewohners weiter. `v` ist schon geglättet. `None`, wenn es
     /// zu ihm keine Figur gibt.
     pub fn advance(

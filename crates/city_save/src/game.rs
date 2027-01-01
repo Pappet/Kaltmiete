@@ -1,7 +1,8 @@
 //! Ein Spielstand: Aufbau des Contents und Zustand der Simulation.
 
 use crate::{SaveError, SaveHeader, read_save, write_save};
-use city_sim::{SimState, SimWorld};
+use city_core::SimTime;
+use city_sim::{SimState, SimWorld, autosave_tick};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
@@ -14,6 +15,21 @@ pub struct Setup {
     pub scenario: serde_json::Value,
     /// Lokale Navigation (`off`, `grid`).
     pub nav: String,
+    /// Name des Spiels aus der Ansicht (Notiz 0074). Läufe ohne Ansicht haben keinen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Wo der Spieler in der Ansicht steht und wohin er sieht (Notiz 0074). Die Pose im Zustand
+/// kann davon abweichen: Über 1× und im Autopilot sendet die Ansicht keine.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    /// Fuß (Meter, Welt).
+    pub foot: [f32; 3],
+    /// Wie in `Intent::PlayerPose` (Grad).
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
 /// Inhalt eines Speicherstands neben dem Kopf.
@@ -22,6 +38,19 @@ pub struct Setup {
 pub struct SavedGame {
     pub setup: Setup,
     pub state: SimState,
+    /// Nur aus der Ansicht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
+}
+
+/// Erster Autosave nach `now`.
+pub fn next_autosave(now: SimTime) -> SimTime {
+    let today = autosave_tick(now.day());
+    if now < today {
+        today
+    } else {
+        autosave_tick(now.day() + 1)
+    }
 }
 
 impl SavedGame {
@@ -39,7 +68,8 @@ impl SavedGame {
             state_hash: sim.state_hash(),
         };
         let state = sim.snapshot();
-        (header, Self { setup, state })
+        let look = None;
+        (header, Self { setup, state, look })
     }
 
     pub fn write(&self, header: &SaveHeader, out: impl Write) -> Result<(), SaveError> {

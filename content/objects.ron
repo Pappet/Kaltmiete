@@ -473,12 +473,12 @@ ObjectsFile(
             price: 0,
             footprint: Some(Footprint(width: 1.2, depth: 0.14, height: 1.9)),
         ),
-        // Hier stehen die Kisten, solange der Kistenjob aushängt. Ohne Modell, die Ansicht
-        // zeichnet den Quader der Grundfläche.
+        // Hier stehen die Kisten, solange der Kistenjob aushängt. Die Höhe ist die genaue
+        // Oberkante des Modells, darauf stehen sie.
         ObjectType(
             id: "delivery_pallet",
             name: "Palette",
-            model: "",
+            model: "props/street/euro_pallet.glb",
             tags: ["gig", "gig_pallet"],
             state: {},
             wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
@@ -487,7 +487,7 @@ ObjectsFile(
             ],
             interactions: ["gig.pick_crate"],
             price: 0,
-            footprint: Some(Footprint(width: 1.2, depth: 0.8, height: 0.15)),
+            footprint: Some(Footprint(width: 1.2, depth: 0.8, height: 0.144)),
             container: Some((volume: 120, accepts: ["gig_crate"])),
         ),
         // Steht im Lager des Ladens, der die Kisten bekommt.
