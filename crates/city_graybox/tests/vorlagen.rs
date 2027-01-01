@@ -74,6 +74,25 @@ fn neben_dem_herd() {
     assert!(plan.x1 == 2_690 || plan.x0 == 3_310, "{plan:?}");
 }
 
+/// Mit `within` steht es nah am Möbel oder gar nicht: Der zweite Schrank passt noch daneben,
+/// der dritte stünde weiter weg.
+#[test]
+fn nur_nah_am_herd() {
+    let group = |i: u8| {
+        format!(
+            r#"DecorGroup(id: "s{i}", props: ["base_cabinet"], place: Wall(near: Some("stove")), within: Some(0.1))"#
+        )
+    };
+    let groups: Vec<String> = (0..3).map(group).collect();
+    let all = placed(&registry(
+        vec![stove()],
+        &[("a", &template(&groups.join(",")))],
+    ));
+    let mut left: Vec<i32> = all.iter().map(|d| d.plan().x0).collect();
+    left.sort_unstable();
+    assert_eq!(left, [2_070, 3_310]);
+}
+
 /// Was keinen Platz findet oder wonach es sich richten soll, fehlt ohne Befund.
 #[test]
 fn ohne_platz_entfaellt() {
@@ -152,5 +171,29 @@ fn nur_bewohnte_wohnungen() {
         reg.decor.districts.insert("zwei".into(), decor);
         let (_, furn) = city_graybox::furnish_registry(&reg, "zwei").unwrap();
         assert_eq!(furn.decor, []);
+    }
+}
+
+/// Mit `only_homes` bleibt ein Raum derselben Art außerhalb von Wohnungen leer.
+#[test]
+fn nur_in_wohnungen() {
+    let chair = r#"DecorGroup(id: "stuhl", props: ["chair"], place: Wall())"#;
+    for (only, want) in [(false, 2), (true, 1)] {
+        let text = format!(
+            r#"DecorFile(templates: [RoomTemplate(kind: "living", only_homes: {only}, groups: [{chair}])])"#
+        );
+        let mut reg = registry(Vec::new(), &[("a", &text)]);
+        let mut def = reg.district("test").unwrap().clone();
+        def.id = "zwei".into();
+        let mut unit = def.buildings[0].units[0].clone();
+        (unit.id, unit.kind, unit.occupancy) = ("laden".into(), UnitKind::Shop, None);
+        unit.rooms[0].id = "hinten".into();
+        unit.rooms[0].rect = GridRect::new(12, -12, 12, 12);
+        def.buildings[0].units.push(unit);
+        def.portals.push(door("hinten", "street", 9.0, 0.0));
+        reg.insert_district(def).unwrap();
+        reg.decor.add_file_str("zwei", "a", &text).unwrap();
+        let (_, furn) = city_graybox::furnish_registry(&reg, "zwei").unwrap();
+        assert_eq!(furn.decor.len(), want, "{only}");
     }
 }

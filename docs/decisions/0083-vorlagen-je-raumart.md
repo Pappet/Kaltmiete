@@ -4,6 +4,7 @@
 - **Datum:** 2027-01-01
 - **Phase:** 4 (Issue #273)
 - **Ergänzt:** 0075 (Kulisse)
+- **Ergänzt durch:** 0090 (Küchen und Bäder, Felder `within` und `only_homes`)
 - **Berührt:** 0035 (Posen), 0036 (Navigation), 0055 (Möbelmodelle)
 
 ## Kontext

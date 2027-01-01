@@ -202,6 +202,9 @@ fn point<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[i32; 2], D::Erro
 pub struct RoomTemplate {
     /// Raumart wie `RoomDef::kind`.
     pub kind: String,
+    /// Nur in Wohnungen von Haushalten, nicht in Räumen derselben Art anderswo (Notbad).
+    #[serde(default)]
+    pub only_homes: bool,
     /// Der Reihe nach aufgestellt; das Erste hat die freie Wahl.
     pub groups: Vec<DecorGroup>,
 }
@@ -222,6 +225,9 @@ pub struct DecorGroup {
     /// So viel Platz bleibt ringsum zu Wänden, Möbeln und Türen, nur bei [`GroupPlace::Free`].
     #[serde(default, rename = "clear", with = "meters_as_mm")]
     pub clear_mm: i32,
+    /// Höchstens so weit vom Möbel in `near`, Summe beider Achsen; sonst entfällt die Gruppe.
+    #[serde(default)]
+    pub within: Option<Meters>,
     #[serde(default)]
     pub parts: Vec<DecorPart>,
 }
@@ -767,6 +773,17 @@ fn template_findings(
                 format!("unbekannter Objekttyp `{object}`"),
             );
         }
+        let near = match &group.place {
+            GroupPlace::Wall { near } | GroupPlace::Free { near } => near.is_some(),
+            GroupPlace::Hang { near, .. } => near.is_some(),
+            _ => false,
+        };
+        if group.within.is_some_and(|w| !near || w.0 < 0) {
+            push(
+                Rule::Schema,
+                "`within` braucht `near` und ist nicht negativ".into(),
+            );
+        }
         let spots = group.place.spots();
         if spots.is_some_and(<[Spot]>::is_empty) {
             push(Rule::Schema, "`spots` ist leer".into());
@@ -999,6 +1016,11 @@ mod tests {
                 "living",
                 r#"DecorGroup(id: "a", props: ["rug"], place: Wall(near: Some("soffa")))"#,
                 "unbekannter Objekttyp `soffa`",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rug"], place: Wall(), within: Some(1))"#,
+                "`within` braucht `near`",
             ),
             (
                 "living",
