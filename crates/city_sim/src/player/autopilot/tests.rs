@@ -547,6 +547,9 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     without_foraging(&mut reg);
     let mut twins = [false, true].map(|second| {
         let (mut sim, player) = with_player(&reg, &START);
+        // Was der Spieler hinwirft, rückt auf eine freie Stelle, beim Bewohner bleibt es, wo es
+        // hinfällt (Notiz 0081). Ohne bekannte Flächen rückt nichts.
+        sim.world_mut().resource_mut::<Player>().ground = crate::player::ground::Ground::default();
         sim.set_decision_logging(true);
         sim.run_until(start, true);
         sim.drain_task_events();
