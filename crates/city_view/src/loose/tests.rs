@@ -15,13 +15,13 @@ fn shown(app: &App) -> &BTreeMap<ItemId, Shown> {
     &app.world().resource::<LooseItems>().0
 }
 
-fn place(app: &App, key: &str) -> PlaceId {
+pub(crate) fn place(app: &App, key: &str) -> PlaceId {
     let (_, plan) = app.world().resource::<Content>().plan().unwrap();
     plan.place_id(key).unwrap()
 }
 
 /// Legt herrenlose Ware in die Mitte eines Raums.
-fn put(app: &mut App, good: &str, key: &str) -> ItemId {
+pub(crate) fn put(app: &mut App, good: &str, key: &str) -> ItemId {
     let place = place(app, key);
     let mut sim = app.world_mut().resource_mut::<Sim>();
     let since = sim.0.now();
@@ -30,7 +30,7 @@ fn put(app: &mut App, good: &str, key: &str) -> ItemId {
 
 /// Im Bild liegt genau, was in der Simulation lose liegt, jedes an seiner Pose und mit allen
 /// Teilen; sonst nichts.
-fn assert_shows_the_sim(app: &mut App, what: &str) {
+pub(crate) fn assert_shows_the_sim(app: &mut App, what: &str) {
     let mut want = BTreeMap::new();
     for (id, item) in sim(app).world().resource::<Items>().iter() {
         if let ItemLocation::Loose { room, pose, .. } = item.location {
@@ -51,7 +51,7 @@ fn assert_shows_the_sim(app: &mut App, what: &str) {
 }
 
 /// Spielstand, in dem schon etwas herumliegt.
-fn played(dir: &TempDir) -> App {
+pub(crate) fn played(dir: &TempDir) -> App {
     let path = saved(&dir.0, "tag_5_18_uhr", |_| {});
     let mut app = program(&dir.0);
     load(&mut app, &path);
@@ -69,6 +69,7 @@ fn lying(good: &str, pose: LoosePose, floor: i8, size: ItemSize) -> LooseItems {
         at: stand(pose, floor),
         hull: [-half, half.with_y(size.y)],
         parts: Vec::new(),
+        fall: None,
     };
     LooseItems(BTreeMap::from([(ItemId(7), item)]))
 }
@@ -243,7 +244,7 @@ fn fadenkreuz_nennt_den_gegenstand() {
     assert_eq!(look(&mut app, at + Vec3::Y * 0.1), bottle);
     let world = app.world_mut();
     for text in world.query_filtered::<&Text, With<AimHint>>().iter(world) {
-        assert_eq!(text.0, "Leere Bierflasche");
+        assert_eq!(text.0, "Leere Bierflasche · 0,08 € Pfand");
     }
     assert_ne!(look(&mut app, at + Vec3::new(0.4, 0.0, 0.0)), bottle);
 }

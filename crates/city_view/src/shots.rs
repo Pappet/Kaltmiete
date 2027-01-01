@@ -71,6 +71,11 @@
 //! `rueckblick … auf` öffnet den Tagesrückblick (Notiz 0062), sobald es einen gibt; von selbst
 //! kommt er in Aufnahmen nicht. Er bleibt offen, bis `rueckblick … zu` kommt.
 //!
+//! `griff Tag Uhrzeit x,y,z,yaw,pitch WAS` greift zu (Notiz 0089): `aufheben` nimmt das nächste
+//! lose Stück an der Stelle, auf die er sieht, `ablegen`, `wegwerfen` und `umlagern` gelten dem,
+//! was er in der Hand hat, sonst dem ersten in der Tasche. `tasche … auf` öffnet die Tasche,
+//! bis `tasche … zu` kommt.
+//!
 //! `menue Tag Uhrzeit SEITE` zeigt eine Seite des Menüs (Notiz 0074) mit Beispielen:
 //! `start`, `spiel`, `name`, `laden`, `abgelehnt` oder `bericht`, bis `menue … zu` kommt. Es
 //! liest und schreibt keinen Spielstand.
@@ -119,7 +124,7 @@ pub struct ShotLine {
 }
 
 /// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `rueckblick`, `ruhe`, `warten`,
-/// `kasse` oder `menue`.
+/// `kasse`, `griff`, `tasche` oder `menue`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -137,6 +142,13 @@ pub enum ActSpec {
         interaction: String,
     },
     Abort,
+    /// Greift nach einem Gegenstand oder tut etwas mit einem getragenen.
+    Grip {
+        from: CamPoint,
+        what: Grip,
+    },
+    /// Öffnet (`true`) oder schließt die Tasche.
+    Bag(bool),
     /// Meldet den Mangel am Objekt mit diesem Schlüssel.
     Report {
         object: String,
@@ -154,6 +166,22 @@ pub enum ActSpec {
     /// Zeigt eine Seite des Menüs mit Beispielen, oder keine mehr.
     Menu(Option<MenuShot>),
 }
+
+/// Griff in einer Aufnahme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    PickUp,
+    PutDown,
+    Discard,
+    Stow,
+}
+
+const GRIPS: [(&str, Grip); 4] = [
+    ("aufheben", Grip::PickUp),
+    ("ablegen", Grip::PutDown),
+    ("wegwerfen", Grip::Discard),
+    ("umlagern", Grip::Stow),
+];
 
 /// Seite des Menüs in einer Aufnahme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,14 +246,18 @@ fn parse_time(day: &str, clock: &str) -> Result<SimTime, String> {
     Ok(SimTime::at(day - 1, h, m) + s * SimTime::TICKS_PER_SECOND)
 }
 
+/// Fuß und Blick des Spielers. Ein Kamerapunkt mit Namen ist kein Ort für einen Fuß.
+fn parse_foot(from: &str) -> Result<CamPoint, String> {
+    match parse_cam_spec(&format!("fp:{from}"))? {
+        CamSpec::FirstPerson(point) if from.contains(',') => Ok(point),
+        _ => Err(format!("Ort x,y,z,yaw,pitch erwartet, nicht `{from}`")),
+    }
+}
+
 fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
     match cols {
         ["wahl", day, clock, from, object, interaction] => {
-            // Ein Kamerapunkt mit Namen ist kein Ort für einen Fuß.
-            let spec = parse_cam_spec(&format!("fp:{from}"))?;
-            let (true, CamSpec::FirstPerson(from)) = (from.contains(','), spec) else {
-                return Err(format!("Ort x,y,z,yaw,pitch erwartet, nicht `{from}`"));
-            };
+            let from = parse_foot(from)?;
             let what = ActSpec::Choose {
                 from,
                 object: (*object).to_owned(),
@@ -233,6 +265,19 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             };
             Ok((parse_time(day, clock)?, what))
         }
+        ["griff", day, clock, from, what] => {
+            let Some((_, what)) = GRIPS.iter().find(|(name, _)| name == what) else {
+                let names = GRIPS.map(|(name, _)| name).join("|");
+                return Err(format!("Griff {names} erwartet, nicht `{what}`"));
+            };
+            let (from, what) = (parse_foot(from)?, *what);
+            Ok((parse_time(day, clock)?, ActSpec::Grip { from, what }))
+        }
+        ["griff", ..] => Err("erwartet `griff Tag Uhrzeit x,y,z,yaw,pitch WAS`".into()),
+        ["tasche", day, clock, way @ ("auf" | "zu")] => {
+            Ok((parse_time(day, clock)?, ActSpec::Bag(*way == "auf")))
+        }
+        ["tasche", ..] => Err("erwartet `tasche Tag Uhrzeit auf|zu`".into()),
         ["abbruch", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Abort)),
         ["abbruch", ..] => Err("erwartet `abbruch Tag Uhrzeit`".into()),
         ["melden", day, clock, object] => {
@@ -372,6 +417,8 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
                 | "warten"
                 | "kasse"
                 | "menue"
+                | "griff"
+                | "tasche"
         ) {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
@@ -442,6 +489,33 @@ mod tests {
     use crate::args::{Args, PlayerChoice};
     use crate::camera::FOLLOW_OFFSET;
     use bevy::math::Vec3;
+
+    /// Griffe und Tasche: Ort wie bei `wahl`, und ein unbekannter Griff nennt die bekannten.
+    #[test]
+    fn griffe_und_tasche() {
+        let read = |line: &str| {
+            let text = format!("spieler\n{line}\n2 12:10 uebersicht alle a.png");
+            parse(&text, Path::new("")).map(|s| s.shots[0].acts[0].what.clone())
+        };
+        let grip = read("griff 2 12:00 1,0,2,90,-40 ablegen").unwrap();
+        let ActSpec::Grip { from, what } = grip else {
+            panic!("{grip:?}");
+        };
+        assert_eq!(
+            (what, from.yaw_deg, from.pitch_deg),
+            (Grip::PutDown, 90.0, -40.0)
+        );
+        assert_eq!(read("tasche 2 12:00 auf"), Ok(ActSpec::Bag(true)));
+        let bad = read("griff 2 12:00 1,0,2,90,-40 werfen").unwrap_err();
+        assert!(bad.contains("aufheben|ablegen|wegwerfen|umlagern"), "{bad}");
+        for bad in [
+            "griff 2 12:00 uebersicht ablegen",
+            "griff 2 12:00",
+            "tasche 2 12:00",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
 
     /// Die Zeile `licht` gilt für die ganze Serie. Die älteren Serien haben sie, damit
     /// ihre Bilder vergleichbar bleiben.

@@ -11,6 +11,9 @@
 //! Körpern ([`LightMap::body_mesh`]), denn ein gemeinsames Mesh weiß nicht, wie das einzelne
 //! Stück gedreht ist.
 //!
+//! **Was der Spieler ablegt,** fällt aus seiner Hand an seine Stelle ([`fall`]), nur im Bild:
+//! In der Simulation liegt es sofort dort.
+//!
 //! Einen Körper haben sie nicht, man geht durch sie hindurch. Das Fadenkreuz fragt
 //! [`LooseItems::ahead`]. Schatten wirft nur, was nicht in die Tasche passt.
 
@@ -26,6 +29,7 @@ use city_sim::{ItemLocation, Items};
 
 use crate::aim;
 use crate::bridge::{BridgeSet, Content, Sim};
+use crate::carry::{self, Palms};
 use crate::furniture::{self, FurnitureItem, FurnitureView};
 use crate::graybox::{ViewCut, segment_enters_box};
 use crate::light::LightMap;
@@ -36,6 +40,8 @@ const COLOR: Color = Color::srgb(0.36, 0.52, 0.34);
 /// So weit daneben trifft das Fadenkreuz noch (Meter). Eine Flasche ist 7 cm breit; aus zwei
 /// Metern wäre sie sonst nur mit Mühe zu treffen. Vorläufig, Frage an Peter.
 const AIM_MARGIN: f32 = 0.04;
+/// So lange fällt Abgelegtes (Echtsekunden). Vorläufig, Frage an Peter.
+const FALL_SECONDS: f32 = 0.3;
 
 /// Breite, Höhe und Tiefe des Quaders ohne Modell (Meter).
 fn plain_size(size: Option<ItemSize>) -> Vec3 {
@@ -48,7 +54,7 @@ fn plain_size(size: Option<ItemSize>) -> Vec3 {
 }
 
 /// Lage in der Welt: auf dem Boden des Stockwerks, gedreht wie `PoseDef::rot`.
-fn stand(pose: LoosePose, floor: i8) -> Transform {
+pub fn stand(pose: LoosePose, floor: i8) -> Transform {
     let meters = |cm: i32| mm_to_meters(cm * 10);
     let y = mm_to_meters(floor_elevation_mm(floor));
     Transform::from_xyz(meters(pose.x_cm), y, meters(pose.y_cm))
@@ -65,6 +71,25 @@ struct Shown {
     /// Kleinste und größte Ecke um seinen Fußpunkt, vor der Drehung.
     hull: [Vec3; 2],
     parts: Vec<Entity>,
+    fall: Option<Fall>,
+}
+
+/// Unterwegs aus der Hand an seine Stelle.
+#[derive(Clone, Copy, Debug)]
+struct Fall {
+    from: Transform,
+    age: f32,
+}
+
+impl Fall {
+    /// Lage auf dem Weg nach `to`: gleichmäßig zur Seite, immer schneller nach unten.
+    fn at(&self, to: &Transform) -> Transform {
+        let t = (self.age / FALL_SECONDS).clamp(0.0, 1.0);
+        let way = to.translation - self.from.translation;
+        let along = Vec3::new(way.x * t, way.y * t * t, way.z * t);
+        Transform::from_translation(self.from.translation + along)
+            .with_rotation(self.from.rotation.slerp(to.rotation, t))
+    }
 }
 
 /// Was lose zu sehen ist.
@@ -90,6 +115,12 @@ impl LooseItems {
         near.min_by(|a, b| a.2.total_cmp(&b.2))
     }
 
+    /// Wo Gegenstände liegen, auf dem Boden.
+    pub fn spots(&self, room: PlaceId) -> impl Iterator<Item = Vec3> {
+        let here = self.0.values().filter(move |s| s.room == room);
+        here.map(|s| s.at.translation)
+    }
+
     /// Ware, Raum und Lage je Stück, für den Vergleich in Tests.
     #[cfg(test)]
     pub(crate) fn digest(&self) -> Vec<String> {
@@ -99,7 +130,7 @@ impl LooseItems {
 }
 
 /// Mesh und Material einer Oberfläche.
-type Part = (Handle<Mesh>, Handle<StandardMaterial>);
+pub type Part = (Handle<Mesh>, Handle<StandardMaterial>);
 
 /// Wie eine Ware aussieht.
 #[derive(Debug)]
@@ -114,22 +145,28 @@ struct Look {
 
 /// Meshes und Materialien aller Waren, angelegt, wenn die erste zu sehen ist.
 #[derive(Resource, Default)]
-struct GoodsLook {
+pub struct GoodsLook {
     plain: Option<Handle<StandardMaterial>>,
     paints: Paints,
     of: BTreeMap<String, Look>,
 }
 
 /// Woraus [`GoodsLook`] neue Meshes macht.
-struct Source<'a> {
-    registry: &'a Registry,
-    models: Option<&'a ModelSet>,
-    light: &'a LightMap,
-    meshes: &'a mut Assets<Mesh>,
-    materials: &'a mut Assets<StandardMaterial>,
+pub struct Source<'a> {
+    pub registry: &'a Registry,
+    pub models: Option<&'a ModelSet>,
+    pub light: &'a LightMap,
+    pub meshes: &'a mut Assets<Mesh>,
+    pub materials: &'a mut Assets<StandardMaterial>,
 }
 
 impl GoodsLook {
+    /// Alle Teile einer Ware im Licht von `room`, der Fußpunkt im Ursprung.
+    pub fn parts(&mut self, good: &str, room: Option<PlaceId>, source: &mut Source) -> &[Part] {
+        let room = source.light.room(room);
+        self.of(good, source).lit(room, source)
+    }
+
     fn of(&mut self, good: &str, source: &mut Source) -> &mut Look {
         if !self.of.contains_key(good) {
             let look = self.build(good, source);
@@ -196,7 +233,10 @@ impl Plugin for LoosePlugin {
             .init_resource::<GoodsLook>()
             .add_systems(
                 Update,
-                sync.after(BridgeSet::Scene)
+                (sync, fall)
+                    .chain()
+                    .after(BridgeSet::Scene)
+                    .before(carry::remember)
                     .before(aim::aim)
                     .before(furniture::apply_view),
             );
@@ -211,6 +251,7 @@ fn sync(
     (view, cut): (Res<FurnitureView>, Res<ViewCut>),
     (light, models): (Res<LightMap>, Option<Res<ModelSet>>),
     (mut shown, mut looks): (ResMut<LooseItems>, ResMut<GoodsLook>),
+    palms: Option<Res<Palms>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -271,6 +312,10 @@ fn sync(
                 at,
                 hull,
                 parts: parts.collect(),
+                fall: palms
+                    .as_ref()
+                    .and_then(|p| p.of(id))
+                    .map(|from| Fall { from, age: 0.0 }),
             };
             shown.0.insert(id, now);
         }
@@ -280,5 +325,42 @@ fn sync(
     }
 }
 
+/// Bewegt, was noch fällt.
+fn fall(
+    time: Res<Time<Real>>,
+    mut shown: ResMut<LooseItems>,
+    mut parts: Query<&mut Transform, With<Mesh3d>>,
+) {
+    for item in shown.0.values_mut() {
+        let Some(falling) = &mut item.fall else {
+            continue;
+        };
+        falling.age += time.delta_secs();
+        let at = match falling.age < FALL_SECONDS {
+            true => falling.at(&item.at),
+            false => item.at,
+        };
+        if falling.age >= FALL_SECONDS {
+            item.fall = None;
+        }
+        for &part in &item.parts {
+            if let Ok(mut part) = parts.get_mut(part) {
+                part.set_if_neq(at);
+            }
+        }
+    }
+}
+
+/// Nach dem Laden fällt nichts mehr aus dem alten Spiel.
+pub fn restart(world: &mut World) {
+    let old = world.get_resource_mut::<LooseItems>();
+    let old = old
+        .map(|mut l| std::mem::take(&mut l.0))
+        .unwrap_or_default();
+    for part in old.into_values().flat_map(|gone| gone.parts) {
+        world.despawn(part);
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

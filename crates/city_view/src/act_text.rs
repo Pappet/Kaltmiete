@@ -3,16 +3,17 @@
 //! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
 //! neuer Grund beim Bauen auffällt.
 
-use city_content::{NeedDef, Registry, StatusEnd};
+use city_content::{NeedDef, Registry, StatusEnd, unit_deposit};
 use city_core::rules::Condition;
-use city_core::{Money, SimTime};
+use city_core::{ItemAction, ItemId, Money, SimTime};
 use city_sim::components::Needs;
-use city_sim::goods::GoodsError;
+use city_sim::goods::{CarrySlot, GoodsError, carry::container_volume};
 use city_sim::player::{
     Carried, PlayerDefect, PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask, ReportError,
 };
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
+use crate::carry::Held;
 use crate::{gig_text, post_text};
 
 /// Es gibt keinen Spieler mehr (nur ohne Haushalt; die Räumung überlebt er, Notiz 0070).
@@ -25,6 +26,8 @@ pub const CHOOSE_KEYS: &str = "E beginnen · Q nächste";
 pub const CHOOSE_KEY: &str = "E beginnen";
 /// Dasselbe, solange nichts gewählt ist.
 pub const PICK_KEY: &str = "Q wählen";
+/// Ein Gegenstand, seine Ablagestelle oder ein Behälter ist außer Reichweite.
+const TOO_FAR: &str = "zu weit weg";
 /// Unter der laufenden Interaktion.
 pub const ABORT_KEY: &str = "F bricht ab";
 
@@ -56,6 +59,8 @@ pub struct Row {
     pub ticks: (u64, u64),
     /// Warum es gerade nicht geht.
     pub blocked: Option<String>,
+    /// Ein Griff statt einer Interaktion am Möbel (Notiz 0089).
+    pub does: Option<(ItemId, ItemAction)>,
 }
 
 const MINUTE: u64 = 60;
@@ -142,9 +147,85 @@ pub fn door(open: bool) -> String {
     format!("{}\n{key}", crate::hands::DOOR)
 }
 
-/// Unter dem Fadenkreuz an einem losen Gegenstand.
+/// Unter dem Fadenkreuz an einem losen Gegenstand: Name und Pfand.
 pub fn item(registry: &Registry, good: &str) -> String {
-    good_name(registry, good).to_owned()
+    let name = good_name(registry, good);
+    match unit_deposit(&registry.goods, good) {
+        deposit if deposit.is_positive() => format!("{name} · {deposit} Pfand"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Warum ein Griff nicht geht. Hier zählt der Abstand, nicht nur der Raum.
+pub fn grip_blocked(error: &InteractionError, now: SimTime) -> String {
+    match error {
+        InteractionError::OutOfReach => TOO_FAR.to_owned(),
+        error => blocked(error, false, now),
+    }
+}
+
+/// Zeile an einem Behälter: „Leere Limodose hineinlegen“.
+pub fn put_into(registry: &Registry, good: &str) -> String {
+    format!("{} hineinlegen", good_name(registry, good))
+}
+
+/// Die offene Tasche.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BagPage {
+    pub title: String,
+    /// Je Gegenstand eine Zeile und ob er gewählt ist.
+    pub rows: Vec<(String, bool)>,
+    pub keys: &'static str,
+}
+
+/// Was er trägt, mit Pfand und Platz. `room` ist das Volumen der Tasche. Mehr als `most` Zeilen
+/// werden es nicht, die letzte zählt dann den Rest; der Gewählte ist immer dabei.
+pub fn bag(
+    all: &[Held],
+    chosen: Option<ItemId>,
+    room: u32,
+    most: usize,
+    registry: &Registry,
+) -> BagPage {
+    let size = |held: &Held| registry.goods.get(&held.good).and_then(|g| g.size);
+    let in_bag = all.iter().filter(|held| held.slot == CarrySlot::Bag);
+    // Was in die Tasche passt, ist dort so groß wie in einem Behälter.
+    let load = in_bag.filter_map(|held| Some(container_volume(size(held)?) * held.qty));
+    let load: u32 = load.sum();
+    let line = |held: &Held| {
+        let picked = Some(held.id) == chosen;
+        let mark = if picked { '>' } else { ' ' };
+        let what = match held.qty {
+            1 => item(registry, &held.good),
+            qty => count(registry, &held.good, qty),
+        };
+        let place = match held.slot {
+            CarrySlot::Bag => "",
+            CarrySlot::LeftHand => " · linke Hand",
+            CarrySlot::RightHand => " · rechte Hand",
+            CarrySlot::BothHands => " · beide Hände",
+        };
+        let unpaid = if held.unpaid { " · unbezahlt" } else { "" };
+        (format!("{mark} {what}{place}{unpaid}"), picked)
+    };
+    let mut rows: Vec<_> = all.iter().map(line).collect();
+    if rows.len() > most {
+        let rest = rows.split_off(most - 1);
+        let hidden = rest.iter().find(|(_, picked)| *picked).cloned();
+        if let (Some(hidden), Some(last)) = (hidden, rows.last_mut()) {
+            *last = hidden;
+        }
+        rows.push((format!("  und {} weitere", rest.len()), false));
+    }
+    BagPage {
+        title: format!("Tasche {load} von {room}"),
+        keys: match all.len() {
+            0 => "leer · I zu",
+            1 => "V ablegen · I zu",
+            _ => "C nächster · V ablegen · I zu",
+        },
+        rows,
+    }
 }
 
 /// Name einer Ware ohne den Zusatz in Klammern.
@@ -369,7 +450,7 @@ pub fn note(
             PlayerEventKind::ItemRejected {
                 error: InteractionError::OutOfReach,
                 ..
-            } => refused("zu weit weg"),
+            } => refused(TOO_FAR),
             PlayerEventKind::Rejected(error) | PlayerEventKind::ItemRejected { error, .. } => refused(&blocked(error, closed, event.at)),
             PlayerEventKind::Finished
             | PlayerEventKind::Aborted(AbortReason::PlayerAborted | AbortReason::OrderCancelled)
