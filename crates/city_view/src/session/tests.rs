@@ -6,7 +6,7 @@ use crate::menu::tests::begin;
 use crate::menu::{LOAD, MENU, Page, QUICK_SAVE};
 use crate::player::ViewMode;
 use crate::player::tests::{frames, key, tap};
-use crate::reload::tests::{args, load, program, sim};
+use crate::reload::tests::{args, load, program, saved, sim};
 use crate::saves::Kind;
 use crate::saves::tests::TempDir;
 use bevy::time::TimeUpdateStrategy;
@@ -559,6 +559,45 @@ fn protokolle_einer_sitzung() {
     assert!(intents > 20 && hashes > 120, "{intents} {hashes}");
     assert!(logs["autosave_1.jsonl"].1 >= 12, "bis 06:00");
     assert!(logs["sitzung.jsonl"].0 > 10, "nach dem Laden wieder Posen");
+}
+
+/// Ein Nachbar zieht aus, während der Spieler bei 1× im Haus geht (Notiz 0080): Die Protokolle
+/// davor und ab der Mitte des Auszugs ergeben an jedem Prüfpunkt denselben Hash.
+#[test]
+fn protokoll_ueber_einen_auszug() {
+    let dir = TempDir::new("auszug-protokoll");
+    let eight = SimTime::at(1, 8, 0);
+    let before = saved(&dir.0, "neues_spiel", |sim| {
+        let contract = city_sim::contract_id("mini", "a_flat_6");
+        assert!(sim.force_eviction_for_test(contract, eight));
+        sim.run_until(SimTime::from_ticks(eight.ticks() - 20), true);
+        assert!(sim.departures().is_empty());
+    });
+    let mut app = program(&dir.0);
+    load(&mut app, &before);
+    let folder = app.world().resource::<Session>().game.as_ref().unwrap();
+    let folder = folder.dir.clone();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        100,
+    )));
+    key(&mut app, KeyCode::KeyW, true);
+    while sim(&app).now() < eight + 400 {
+        app.update();
+    }
+    assert!(!sim(&app).departures().is_empty(), "mitten im Auszug");
+    tap(&mut app, QUICK_SAVE);
+    while !sim(&app).departures().is_empty() {
+        app.update();
+        assert!(sim(&app).now() < eight + SimTime::TICKS_PER_HOUR);
+    }
+    frames(&mut app, 30);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let logs = replayed(&folder);
+    for name in ["sitzung.jsonl", "schnell.jsonl"] {
+        assert!(logs[name].0 > 300, "{name}: {logs:?}");
+    }
 }
 
 fn replay_lines(path: &Path) -> Vec<String> {

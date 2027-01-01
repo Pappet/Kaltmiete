@@ -185,6 +185,8 @@ Geprüft in `city_view/src/session/tests.rs`, alles über die Tasten und mit dem
 - Gehen bei 1×, Autopilot bei 20×, die Nacht bei 120× über den Autosave hinweg, Laden im Schlaf und beim
   Gehen, Schließen: Jedes Protokoll ergibt an jedem Prüfpunkt denselben Hash.
 - Fünf Tage: Neben den drei Autosaves liegen genau deren Protokolle, und alle spielen nach.
+- Ein Nachbar zieht aus (Notiz 0080), während der Spieler bei 1× geht; gespeichert wird mitten darin: Beide
+  Protokolle spielen nach.
 - An drei Stellen abgeschnitten: spielt bis zur letzten ganzen Zeile.
 - Ein Protokoll, das sich nicht anlegen lässt: Stand da, Spiel läuft, nächstes Protokoll vollständig.
 
