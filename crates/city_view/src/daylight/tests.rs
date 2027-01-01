@@ -812,8 +812,9 @@ fn lamp_levels(app: &App, l: &RoomLight) -> [f32; 2] {
     let images = app.world().resource::<Assets<Image>>();
     let (own, room) = map.seen(images, 0, Some(l.place));
     let outside = sky(app.world().resource::<Sim>().0.now()).outside;
-    let [off, on] = [0.0, 1.0].map(|lamp| texel(outside, Some((l.share, lamp)), Facing::Up).red);
-    [(room.red - off) / (on - off), own]
+    // Blau, denn Rot läuft mit Lampe und Tageslicht zusammen in die Sättigung.
+    let [off, on] = [0.0, 1.0].map(|lamp| texel(outside, Some((l.share, lamp)), Facing::Up).blue);
+    [(room.blue - off) / (on - off), own]
 }
 
 /// Lampe und Raum haben in jedem Bild dieselbe Stärke, auch mitten im Überblenden: in Räumen
@@ -865,7 +866,12 @@ fn im_arbeitslicht_sind_lampen_aus() {
         lamps.filter(|&level| level > 0.5).count()
     };
     app.update();
-    assert!(glowing(&app) > 1);
+    let lit = app.world().resource::<Lit>().0.len();
+    assert!(
+        lit > 1 && glowing(&app) >= lit,
+        "{} von {lit}",
+        glowing(&app)
+    );
     switch(&mut app, LightMode::Fixed);
     assert_eq!(glowing(&app), 0);
 }

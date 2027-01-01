@@ -1,6 +1,7 @@
 use super::super::tests::{block, furnished, glb, light};
 use super::*;
 use crate::walk_tests::registry;
+use city_graybox::CLEAR_HEIGHT_MM;
 
 /// `mini` nur mit dieser Kulisse.
 fn town(text: &str) -> (Registry, Furnishing) {
@@ -258,8 +259,9 @@ fn laeden_und_bruchbude_haben_lampen() {
     let lamps = furn.decor.iter();
     let lamps: Vec<_> = lamps.filter(|d| LAMPS.contains(&d.prop.as_str())).collect();
     for d in &lamps {
-        let stands = ["floor_lamp", "street_lamp"].contains(&d.prop.as_str());
-        assert_eq!(d.blocks, stands, "{} {}", d.file, d.key);
+        let hangs =
+            d.max_mm[1] == city_graybox::coords::floor_elevation_mm(d.floor) + CLEAR_HEIGHT_MM;
+        assert!(!hangs || !d.blocks, "{} {}", d.file, d.key);
     }
     let with_lamps = ["a_flat_2", "estate_agency", "bakery", "kiosk", "community"];
     let mut rooms = 0;

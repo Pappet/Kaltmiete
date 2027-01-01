@@ -5,6 +5,7 @@ use crate::daylight::DaylightPlugin;
 use crate::doors::tests::player_app_with;
 use crate::gig_crates::Stack;
 use crate::graybox::Occluders;
+use crate::light::LightMap;
 use crate::locks::distance;
 use crate::locks::tests::{beside, door, foot, handle, put, walk};
 use crate::player::EYE_HEIGHT;
