@@ -205,8 +205,9 @@ Leuchten kamen mit #278 dazu (Notiz 0085). Offen: Das Abgasrohr des Heizkessels 
 
 ## Nachtrag: Verdecktes nicht zeichnen (Issue #275, 2027-01-01)
 
-Mit der vollen Kulisse fiel das Treppenhaus in der Messung unter 55 FPS im 1-%-Tief. Gezeichnet wurde
-alles im Sichtkegel, auch hinter Wänden.
+Mit der vollen Kulisse fiel das Treppenhaus in der Messung unter 55 FPS im 1-%-Tief (49,2, Commit
+4603270). Seit #282 erfüllt es das Ziel wieder (61,6), auch ohne diese Änderung; sie schafft Abstand.
+Gezeichnet wurde alles im Sichtkegel, auch hinter Wänden.
 
 **Entscheidung:** In First-Person fehlt im Bild, was in Räumen liegt, in die man nicht sieht
 (`city_view::sight`). Vom Raum des Auges geht es durch Türen, Fenster und Treppenlöcher weiter, jede
@@ -222,7 +223,7 @@ draußen Blicke zu jedem Stück, und keins, das frei zu sehen ist, darf fehlen.
 - **Möbel** zeichnet die Ansicht weiter auch hinter Wänden. Sie lassen sich genauso teilen; das ist offen.
 
 Dreiecke je Bild, gezählt beim Einlaufen von `--messen`, mit Kapseln statt Figuren und ohne
-Schichtmaterial:
+Schichtmaterial, vor #282:
 
 | Szene | Bild vorher | nachher | Schatten vorher | nachher |
 | --- | ---: | ---: | ---: | ---: |
