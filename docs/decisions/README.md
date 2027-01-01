@@ -31,7 +31,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | vorgeschlagen |
 | 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
 | 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |
-| 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |
+| 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | angenommen |
 | 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
 | 0031 | Mietverträge, Mahnwesen und Räumung | vorgeschlagen, zwei Punkte vorläufig |
@@ -73,7 +73,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0067 | Freizeit der Untätigen, Getränke von Hand, Waschraum, Sofa | vorgeschlagen, zehn Punkte vorläufig |
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
-| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig |
+| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, zwei Punkte festgelegt, vierzehn vorläufig |
 | 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, drei Punkte festgelegt, fünf vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
