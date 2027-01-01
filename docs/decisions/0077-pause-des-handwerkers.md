@@ -1,6 +1,6 @@
 # 0077 – Pause des Handwerkers in der Werkstatt
 
-- **Status:** vorgeschlagen, zwei Punkte festgelegt, einer vorläufig (siehe Frage an Peter)
+- **Status:** vorgeschlagen, ein Punkt festgelegt, zwei vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Issue #220)
 - **Ergänzt:** 0025 (Personalessen), 0028 (Handwerker), 0048 (Balancing, Frage 8)
@@ -15,8 +15,8 @@ unter 10. Wasser und Toilette fehlten aus demselben Grund und kamen mit #191.
 
 ## Entscheidung
 
-**Festgelegt (Peter, 2026-12-31):** Unter Hunger 30 isst der Handwerker in der Werkstatt, bevor er
-arbeitet. In der Freizeit fährt er nicht extra zum Essen hin.
+**Festgelegt (Peter, 2026-12-31):** Der Handwerker isst in der Werkstatt, sobald sein Hunger unter 30
+fällt, und arbeitet danach weiter.
 
 - **Personaltisch in der Werkstatt** (`craft_staff_table`), wie in Bäckerei und Kiosk. Essen dort zählt
   als Schichtzeit (Notiz 0025, E2). Der Ort bleibt abstrakt: keine Pose, kein Modell.
@@ -96,7 +96,9 @@ Tests (`city_sim`): `hungry_craftsman_eats_in_the_workshop_before_the_next_job` 
 Hunger 18, Seeds 1–6; ohne den Tisch liegt der Hunger länger als 120 Minuten unter 10),
 `meal_break_comes_before_work_below_the_threshold`, `workshop_meal_is_no_reason_to_drive_there_off_duty`.
 
-## Frage an Peter
+## Fragen an Peter
 
-**Vorläufig, Frage an Peter: Soll die Beschränkung auf die Schicht auch für Bäckerei und Kiosk gelten?**
-Empfehlung: eigenes Issue. Es änderte den Alltag von vier Bewohnern.
+1. **Vorläufig, Frage an Peter: Fährt er in der Freizeit nicht extra zum Essen in die Werkstatt?**
+   Empfehlung: ja. Wer nach Feierabend noch dort ist, darf essen.
+2. **Vorläufig, Frage an Peter: Soll diese Beschränkung auch für Bäckerei und Kiosk gelten?**
+   Empfehlung: eigenes Issue. Es änderte den Alltag von vier Bewohnern.

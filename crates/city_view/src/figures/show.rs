@@ -519,7 +519,7 @@ fn init(
     glide.rests_in_pause = true;
 }
 
-fn place(v: &AgentVisual, lift: f32) -> Transform {
+pub(super) fn place(v: &AgentVisual, lift: f32) -> Transform {
     Transform::from_xyz(v.position.x, v.position.y + lift, v.position.z)
         .with_rotation(Quat::from_rotation_y(v.yaw.to_radians()))
 }
