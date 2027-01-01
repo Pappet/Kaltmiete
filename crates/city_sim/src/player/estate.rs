@@ -8,16 +8,17 @@
 //! - **Danach** montags 08:00, nach der Miete ([`settle`]): Grundsteuer an die Stadt und eine
 //!   Rate an den Verkäufer, bis der Kaufpreis gezahlt ist. Was fehlt, wird Rückstand, den er
 //!   täglich nachzahlt.
-//! - **Rückgabe** ([`give_back`]): Ist bei der dritten Fälligkeit in Folge noch etwas offen,
-//!   Rate oder Steuer, auch nach der letzten Rate,
-//!   geht das Haus an den Verkäufer zurück. Gezahltes ist weg, Schulden bleiben keine.
+//! - **Rückgabe** ([`give_back`]): Solange der Kaufpreis nicht ganz gezahlt ist, geht das Haus an
+//!   den Verkäufer zurück, wenn bei der dritten Fälligkeit in Folge noch etwas offen ist, Rate oder
+//!   Steuer. Gezahltes ist weg, Schulden bleiben keine. Ein abbezahltes Haus verliert er nie
+//!   ([`House::is_paid_off`]), offene Steuer wächst dann nur als Rückstand.
 //!
 //! Ein Haus ohne den Spieler als Eigentümer verhält sich, wie der Content es sagt. Ohne Spieler
 //! steht nichts davon im Hash.
 
 use super::interact::PlayerEventKind;
 use super::job::answer;
-use super::mailbox::{self, MessageKind};
+use super::mailbox::{self, Mailbox, MessageKind};
 use super::{Player, gig, household_of_player, letting};
 use crate::ai::PlaceIndex;
 use crate::determinism::StateHasher;
@@ -79,6 +80,11 @@ impl House {
     /// Was er dem Verkäufer insgesamt noch schuldet.
     pub fn owed(&self) -> Money {
         self.debt + self.open_rates
+    }
+
+    /// Ist der Kaufpreis ganz gezahlt, ohne Restschuld und ohne offene Rate? Dann bleibt es ihm.
+    pub fn is_paid_off(&self) -> bool {
+        self.owed() == Money::ZERO
     }
 
     /// Was davon und von der Steuer überfällig ist.
@@ -407,6 +413,7 @@ fn collect(world: &mut World, limit: Money, now: SimTime) {
 
 /// Der Takt um 08:00: erst Rückstand, montags dann Steuer und Rate dazu. Wie bei der Miete
 /// bleibt der Grundbedarf in der Kasse. Nur bevor das Haus zurückgeht, zählt alles, was er hat.
+/// Ein abbezahltes geht nicht zurück.
 fn settle(world: &mut World, now: SimTime) {
     let owner = house_mut(world).owner;
     let before = house_mut(world).owed();
@@ -429,7 +436,10 @@ fn settle(world: &mut World, now: SimTime) {
     if let Some(since) = house.overdue_since.filter(|_| due) {
         let rates = u64::from(world.resource::<EstateRules>().0.max_open_rates);
         let back_at = since + rates.saturating_sub(1) * SimTime::TICKS_PER_WEEK;
-        if now >= back_at {
+        if house.is_paid_off() {
+            let (open, building) = (house.open(), house.building);
+            mailbox::deliver(world, now, MessageKind::HouseTaxOpen { building, open });
+        } else if now >= back_at {
             let funds = world.resource::<Ledger>().balance(&house.account());
             let open = house.open();
             if funds.is_some_and(|funds| funds >= open) {
@@ -448,14 +458,14 @@ fn settle(world: &mut World, now: SimTime) {
             mailbox::deliver(world, now, message);
         }
     }
-    let paid_off = |estate: &Estate| {
-        let house = estate.house.as_ref()?;
-        (house.owed() == Money::ZERO).then(|| house.building.clone())
-    };
-    if before.is_positive()
-        && let Some(building) = paid_off(world.resource::<Estate>())
-    {
-        mailbox::deliver(world, now, MessageKind::HousePaidOff { building });
+    let house = world.resource::<Estate>().house.as_ref();
+    if let Some(building) = house.filter(|h| h.is_paid_off()).map(|h| &h.building) {
+        let building = building.clone();
+        // Was ihm den Verlust androhte, gilt nicht mehr.
+        world.resource_mut::<Mailbox>().forget_house_threats();
+        if before.is_positive() {
+            mailbox::deliver(world, now, MessageKind::HousePaidOff { building });
+        }
     }
     crate::queues::settle_queues(world);
 }

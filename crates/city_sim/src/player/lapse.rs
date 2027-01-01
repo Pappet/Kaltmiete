@@ -286,6 +286,7 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             }
             MessageKind::SocialBenefit { .. }
             | MessageKind::BenefitCut { .. }
+            | MessageKind::HouseTaxOpen { .. }
             | MessageKind::Rent { .. }
             | MessageKind::Repair { .. }
             | MessageKind::Hired { .. }

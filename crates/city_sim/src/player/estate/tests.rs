@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 
 /// Miete gegen Sozialleistung.
 mod benefit;
+/// Nach der letzten Rate.
+mod paid_off;
 
 const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
 const BOARD: &str = "agency_board";
@@ -172,6 +174,7 @@ impl Buyer {
                 MessageKind::HouseOffer { .. }
                     | MessageKind::HouseBought { .. }
                     | MessageKind::HouseRateOpen { .. }
+                    | MessageKind::HouseTaxOpen { .. }
                     | MessageKind::HouseLost { .. }
                     | MessageKind::HousePaidOff { .. }
             )
@@ -434,22 +437,21 @@ fn letzter_termin_zaehlt_die_ganze_kasse() {
     }
 }
 
-/// Auch nach der letzten Rate zählt offene Grundsteuer: Post mit Termin, und bei der dritten
-/// offenen Fälligkeit ist das Haus weg.
+/// Solange der Kaufpreis nicht gezahlt ist, zählt offene Grundsteuer wie eine Rate: Post mit
+/// Termin, und bei der dritten offenen Fälligkeit ist das Haus weg.
 #[test]
 fn offene_steuer_zaehlt_wie_eine_rate() {
     let mut registry = registry();
     registry.balance.estate.weekly_tax = Money(100_000);
     let mut b = landlord(&registry, 0);
-    house_mut(b.sim.world_mut()).debt = Money::ZERO;
     b.until(payday(1) + 1);
     let house = b.house().clone();
-    assert_eq!(house.owed(), Money::ZERO);
+    assert!(!house.is_paid_off());
     assert!(house.open_tax.is_positive());
     assert_eq!(house.overdue_since, Some(payday(1)));
     let letter = MessageKind::HouseRateOpen {
+        open: house.open(),
         building: house.building,
-        open: house.open_tax,
         back_at: payday(3),
     };
     assert_eq!(b.mail().last(), Some(&letter));

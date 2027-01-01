@@ -600,6 +600,10 @@ impl Relink for MessageKind {
                 back_at: _,
             }
             | Self::HouseLost { building: _ }
+            | Self::HouseTaxOpen {
+                building: _,
+                open: Money(_),
+            }
             | Self::HousePaidOff { building: _ }
             | Self::Applications { unit: _, count: _ }
             | Self::TenantMovedIn {

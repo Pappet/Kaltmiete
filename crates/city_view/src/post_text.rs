@@ -232,6 +232,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. } => house::title(kind, registry).unwrap_or_default(),
         MessageKind::Applications { .. }
@@ -266,6 +267,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Stored { .. }
         | MessageKind::Warning { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::TenantCancelled { .. } => Tone::Notice,
         MessageKind::Termination { .. }
         | MessageKind::Eviction { .. }
@@ -410,6 +412,7 @@ pub fn message_detail(
         kind @ (MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }) => house::detail(kind, now).unwrap_or_default(),
         kind @ (MessageKind::Applications { .. }

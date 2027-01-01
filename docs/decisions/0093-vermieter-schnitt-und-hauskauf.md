@@ -1,6 +1,6 @@
 # 0093 – Vermieter-Schnitt: Aufteilung von M5, Hauskauf
 
-- **Status:** vorgeschlagen, vier Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, ein Punkt vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgaben 5.1 und 5.2)
 - **Ergänzt:** 0019 (Konten), 0028 (Eigentümer und Handwerker), 0031 (Mietverträge), 0057 (Postfach)
@@ -80,7 +80,10 @@ Nebenkosten je Woche. Zwei sind vermietet, C3 steht leer.
 
 - Reicht das Geld nicht, wird der Rest Rückstand, und er bekommt Post mit dem Termin. Nachgebucht wird täglich um
   08:00. Wie bei der Miete bleiben ihm 150 €.
-- **Offene Grundsteuer zählt genauso,** auch wenn der Kaufpreis längst gezahlt ist: dieselbe Post, dieselbe Frist.
+- **Offene Grundsteuer zählt genauso,** solange der Kaufpreis nicht ganz gezahlt ist: dieselbe Post, dieselbe Frist.
+- **Ein abbezahltes Haus verliert er nie.** Abbezahlt heißt: keine Restschuld und keine offene Rate. Offene Grundsteuer
+  wächst dann als Rückstand, ohne Zinsen und Gebühren, und wird nachgebucht, sobald Geld da ist. Die Post dazu nennt
+  nur den Betrag (Nachrichtenart 41) und hält den Zeitraffer nicht an. Ältere Post, die mit dem Verlust droht, verschwindet.
 - Ist bei der dritten Fälligkeit in Folge noch etwas offen, geht das Haus an den Verkäufer zurück, mit Verträgen und
   Mängeln. Vorher zählt einmal die ganze Kasse, auch die 150 €.
 - **Rückabgewickelt wird nichts:** Anzahlung und gezahlte Raten behält der Verkäufer, Nebenkosten und Grundsteuer die
@@ -117,13 +120,14 @@ Nebenkosten je Woche. Zwei sind vermietet, C3 steht leer.
 
 Gebaut ist überall die Empfehlung.
 
-1. **Preis und Raten?** Empfehlung: 4.000 €, sofort 1.320 €, dann 30 × 100 € ohne Zinsen.
-2. **Kaufnebenkosten von 8 %?** Empfehlung: ja, wie im Projektplan. Ohne sie käme das Angebot rund eine Woche früher.
+1. **Preis und Raten?** Festgelegt (Peter, 2027-01-01): 4.000 €, davon 1.000 € Anzahlung, dazu 320 € Nebenkosten, dann
+   30 × 100 € ohne Zinsen und 20 € Grundsteuer je Woche.
+2. **Kaufnebenkosten von 8 %?** Festgelegt (Peter, 2027-01-01), siehe 1: wie im Projektplan. Ohne sie käme das Angebot rund eine Woche früher.
 3. **Wann erscheint das Angebot?** Festgelegt (Peter, 2027-01-01): wenn die Kasse genau für den Kauf reicht, und dann bleibt es. Nach
    dem Kauf ist sie leer; die nächste Miete kommt spätestens in einer Woche.
-4. **Was passiert bei ausbleibender Rate?** Empfehlung: wie oben, nach der dritten offenen Fälligkeit geht das Haus
-   ohne Restschuld zurück. Strenger wäre eine Restschuld, milder eine Teilerstattung.
-   Wegen offener Grundsteuer verlöre er auch ein abbezahltes Haus; milder wäre dort nur ein wachsender Rückstand.
+4. **Was passiert bei ausbleibender Rate?** Bleibt wie gebaut: Nach der dritten offenen Fälligkeit geht das Haus
+   ohne Restschuld zurück. Festgelegt (Peter, 2027-01-01): Ein abbezahltes Haus verliert er nie, offene Grundsteuer wächst
+   dort nur als Rückstand.
 5. **Behält er die ganze Miete, auch die Sozialleistung?** Festgelegt (Peter, 2027-01-01): Die Miete behält er, aber was
    nach Nebenkosten, Grundsteuer und Rate bleibt, zählt gegen die Sozialleistung. Regel und Messwerte in Notiz 0099.
 6. **Mietrückstände seiner Mieter von vor dem Kauf?** Festgelegt (Peter, 2027-01-01): Sie gehören ihm, es ist eine Summe je Vertrag.
