@@ -3,8 +3,8 @@
 //!
 //! Die Regeln der Simulation prüft der Zufallsspieler in `city_headless`
 //! (`tests/zufallsspieler`), hier geht es um Tasten, Kästen, Takt und Spielstände. Der Zufall
-//! kommt aus einem Seed. Mehr davon, mit `bis` als letztem Seed:
-//!   AFFE_SEEDS=1-50 AFFE_TASTEN=3000 cargo test --release -p city_view affe -- --nocapture
+//! kommt aus einem Seed. Mehr davon:
+//!   AFFE_SEEDS=1-50 AFFE_TASTEN=3000 cargo test --release -p city_view monkey_tests -- --nocapture
 
 use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;

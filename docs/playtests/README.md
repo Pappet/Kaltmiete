@@ -9,6 +9,7 @@ vielen Etappen wie nötig.
 | [`checkliste.md`](checkliste.md) | Was gespielt werden muss, und was man an jedem Ort gleich mit ansieht |
 | [`gate-m4.md`](gate-m4.md) | Die 12 Kriterien „MVP-Mieter“ mit ihrem Beleg |
 | [`vorprobe-2027-01-01.md`](vorprobe-2027-01-01.md) | Vorprobe headless auf den Seeds 1 bis 10: ohne Absturz, keine Erwartung verletzt |
+| [`zufallsspieler-2027-01-01.md`](zufallsspieler-2027-01-01.md) | Suche mit wahllosen Eingaben: kein Fehler im Spiel, und wie man selbst sucht |
 
 Alle Befehle laufen im Wurzelverzeichnis des Repositorys. Wo nur ein Befehl steht, gilt er für beide Rechner.
 Unter Windows hat noch niemand das Spiel geprüft (`docs/compat.md`); hakt dort ein Befehl, ist das auch ein

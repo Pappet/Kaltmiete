@@ -74,12 +74,9 @@ fn templates() -> Vec<String> {
     names
 }
 
-/// Was für die Bewohner gilt, auch neben einem Spieler, der Unsinn macht: was das Szenario
-/// selbst nennt, sonst das Übliche. Die Startvorlagen nennen nur Geld und Ware.
+/// Was für die Bewohner gilt, auch neben einem Spieler, der Unsinn macht: die Erwartungen aus
+/// `testspieler.ron` ohne die für den Spieler.
 fn for_residents(scenario: &ScenarioDef) -> Vec<Expectation> {
-    if scenario.expectations.len() > 2 {
-        return scenario.expectations.clone();
-    }
     let path = root().join("scenarios/testspieler.ron");
     let mut all = ScenarioDef::load(path).unwrap().expectations;
     all.retain(|e| {
@@ -91,6 +88,15 @@ fn for_residents(scenario: &ScenarioDef) -> Vec<Expectation> {
         )
     });
     assert!(all.len() >= 7, "{all:?}");
+    for e in &mut all {
+        if let Expectation::OpeningTime { max_delay_minutes } = e
+            && scenario.owners.contains_key("landlord_b")
+        {
+            // Nimmt er die Vertretung an und kommt nicht, wartet der Kiosk 30 Minuten, und die
+            // Aushilfe kommt eine Stunde danach (Notiz 0094). Dazu der Weg.
+            *max_delay_minutes = 100;
+        }
+    }
     all
 }
 
