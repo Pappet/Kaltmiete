@@ -151,7 +151,7 @@ fn point_at(app: &mut App, object: &str) {
     app.world_mut().run_system_once(offer).unwrap();
 }
 
-fn offered(app: &App) -> &Offer {
+pub(crate) fn offered(app: &App) -> &Offer {
     app.world().resource()
 }
 
