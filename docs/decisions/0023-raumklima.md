@@ -1,9 +1,11 @@
 # 0023 – Raumklima: Temperatur je Raum, Heizung und Komfort
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 2a (M2, Aufgabe 2.7, Issue #53)
-- **Ergänzt durch:** 0045 (eigener Zähler der Erkältung, Weckreiz)
+- **Ergänzt durch:** 0045 (eigener Zähler der Erkältung, Weckreiz), 0022 (`bed.sleep` weckt
+  auch bei Hygiene unter 10), 0024 und 0050 (kein neuer Weckreiz für Mehrpersonen-
+  Interaktionen und den Spieler von Hand), 0028 (Verschleiß und Reparatur)
 
 ## Kontext
 
@@ -38,6 +40,8 @@ Festlegungen aus dem M2-Überblick (#61, Abschnitt 3, jeweils die Empfehlung):
   an (`heating.adjust`, `heating.bleed`, Reparatur folgen mit 2.8). Die
   Registry verlangt von jedem Objekttyp mit Tag `heating` die Felder `on`
   (`Bool`) und `target_temp` (`Float`, 5–30 °C).
+  *Nachtrag:* Verschleiß und Reparatur gibt es seit Notiz 0028. `heating.adjust` und
+  `heating.bleed` sind nicht gebaut und bleiben für später.
 - Platziert in allen 15 Wohnungen, in Bäckerei, Kiosk und Gemeindezentrum
   (je einer, im ersten Raum der Einheit). Treppenhäuser, Keller und das
   Maklerbüro bleiben unbeheizt. In `validation.ron` ist die Heizquelle jetzt

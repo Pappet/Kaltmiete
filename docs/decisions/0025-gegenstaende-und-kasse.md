@@ -1,12 +1,14 @@
 # 0025 – Gegenstände, Ware im Laden und Kasse
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.3, Issue #49)
 - **Ergänzt durch:** 0026 (Bestand aus Startbestand, Lieferung und Backen
   statt `restock_on_demand`; letzter Einlass und „heute geschlossen“;
   Ladenschluss löst `ShopClosing` aus), 0046 (lose Gegenstände, Größen,
-  Handplätze und begrenzte Tasche, herrenlose Posten)
+  Handplätze und begrenzte Tasche, herrenlose Posten, Pfand), 0027 und 0032
+  (`groceries`, Einkauf für den Haushalt), 0050 (Spieler kauft ein), 0052 (zweiter Platz
+  am Kühlschrank), 0077 (Essen in der Werkstatt), 0094 (Vertretung zählt als Personal)
 
 ## Kontext
 
@@ -58,6 +60,8 @@ werden nur angehängt.
   im Abschluss (`advance_interactions`, nach `AgentId` sortiert) und beim
   Teilen. Rückgaben und Abgänge bewegen ganze Posten; ihre Reihenfolge ändert
   das Ergebnis nicht (proptest mit Permutation).
+  *Nachtrag:* Das Nachfüllen entfiel mit Notiz 0026. Neue IDs entstehen seitdem mit
+  jedem `Create` (Gründe in `CreateReason`) und beim Teilen.
 - Der Eigentümer ist ein `Option<AccountId>`. In #49 entsteht kein
   herrenloser Posten. „Eigene Ware“ heißt: Eigentümer ist der Haushalt der
   Person; ohne Haushalt gibt es keine eigene Ware.
@@ -76,6 +80,7 @@ werden nur angehängt.
 - **`MoneyCoversGoods`** statt `MoneyAtLeast` an `checkout.pay`: Die
   Haushaltskasse deckt den Preis aller unbezahlten Posten dieses Betriebs
   in der Tasche.
+  *Nachtrag:* Seit Notiz 0046 mit Pfand.
 - Neue Effekte `TakeGoods`, `PayForGoods` und `StoreGoods` (angehängt in
   `city_core::rules`); `InventoryHasTag` und `ConsumeTag` werden jetzt
   ausgewertet. Eine Plan-Funktion (`plan_effects`)
@@ -103,6 +108,8 @@ werden nur angehängt.
   Interaktion mit `TakeGoods` bindet den genommenen Posten. Ein
   Waren-Binding ist kein Ort; `Interact.at`, `GoTo`, `Queue.at` und
   `SubTask.pass` dürfen es nicht lesen (Ladeprüfung).
+  *Nachtrag:* Seit Notiz 0046 darf `Interact.at` es bei Interaktionen mit einem
+  Gegenstand lesen.
 - `StepOutcome { taken, paid }`: Bezahlte Posten entlasten ihre
   `ReturnGoods`-Kompensation.
 - `ReturnGoods("$goods")` legt unbezahlte Ware sofort in ihre Auslage zurück,
@@ -146,6 +153,7 @@ werden nur angehängt.
 
 - `content/goods.ron`: `bread`, `breakfast`, `snack` und `groceries` (nur
   als Typ, keine Auslage führt ihn, 2.6).
+  *Nachtrag:* Seit Notiz 0027 (#52) liegt `groceries` im Kiosk. Weitere Waren kamen dazu.
 - Objekttypen `bakery_display`, `kiosk_display`, `standing_table`, `fridge`
   und `staff_table`.
 - Interaktionen `goods.take_bread`, `goods.take_breakfast`,
@@ -208,6 +216,8 @@ werden nur angehängt.
 Erwartung `ItemConservation` („Waren-Erhaltung“) prüft am Tagesende die
 Lücke je Ware, herrenlose Posten, die Welt-Invarianten und Rückgaben aus dem
 Sicherheitsnetz. `mini_7_tage` und `last_300` haben sie.
+*Nachtrag:* Seit Notiz 0046 sind herrenlose Posten erlaubt, wenn sie lose oder in einem
+öffentlichen Behälter liegen.
 
 ## Bewusste Abweichungen
 
@@ -228,7 +238,7 @@ Vom Issue-Text (Festlegung O24):
 Vom Projektplan-Beispiel „Einkaufen in der Bäckerei“, das jetzt angepasst
 ist (O26): kein `GoTo($shop)` vorn, weil `Interact` selbst reist und nur der
 erste Blattschritt seinen Slot während der Reise reserviert;
-`allowed_in: ["shop"]` statt `free_time`/`errand` (die Tagespläne kennen
+`allowed_in: ["shop", "eat"]` statt `free_time`/`errand` (die Tagespläne kennen
 diese Tags nicht); `StaffOnDuty` neben `AdmissionOpenOnArrival`; keine
 Übergabe von `$goods` an das Essen, `ConsumeTag` findet die Ware des Tasks
 selbst; `MoneyCoversGoods` an der Kasse statt `MoneyAtLeast(4)` am Task.
@@ -384,6 +394,7 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   `satiated_buyer_stores_bread_hungry_buyer_eats` deterministisch im
   Testviertel der Kasse (satt: Ankunft an `pantry.store`, Brot als Ware des
   Haushalts im Kühlschrank; hungrig: `food.eat`, Kühlschrank leer).
+  *Nachtrag:* Seit #52 ist die Menge leer, `pantry.store` startet wieder je Seed.
   Mutationsprobe: Ohne den Zweig in `shop.buy_bread` werden beide neuen
   Tests rot. Grenze: Mit dem Tisch hängt die Vereinigung auf den Seeds
   1–3 allein an Seed 2 (zwei Einlagerungen). Die Snapshots `baker`,
@@ -572,4 +583,5 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   - Einkauf als Haushaltsaufgabe und Kochen mit Vorrat (2.6),
     Lieferungen und Bestände (2.5), lose Gegenstände und Pfand (2.15).
     *Nachtrag:* Lieferungen und Bestände sind mit Notiz 0026 (#51)
-    umgesetzt, lose Gegenstände mit Notiz 0046 (#79, Teil A).
+    umgesetzt, lose Gegenstände mit Notiz 0046 (#79, Teil A), Einkauf und
+    Vorrat mit Notiz 0027 (#52).
