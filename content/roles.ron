@@ -138,8 +138,7 @@ RolesFile(
         ),
         // Sammelt Pfandflaschen in den Außenbereichen (Issue #79, Notiz 0046).
         // Ohne Lohn: Das Pfand vom Automaten ist kein Einkommen, die
-        // Sozialleistung bleibt. In `mini` hat niemand diese Rolle; ein Szenario
-        // setzt sie ein.
+        // Sozialleistung bleibt. In `mini` hat sie ein Bewohner von `a_flat_1` (Notiz 0081).
         RoleDef(
             id: "bottle_collector",
             name: "Flaschensammler",

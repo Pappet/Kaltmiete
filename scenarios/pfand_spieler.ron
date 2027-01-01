@@ -10,7 +10,6 @@ Scenario(
     seed: 1,
     days: 7,
     player: Some((autopilot: true, no_openings: true)),
-    households: { "a_flat_4": (member_roles: {1: "bottle_collector"}) },
     expectations: [
         // Für die Bewohner wie `pfand_7_tage`.
         TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),

@@ -1,6 +1,6 @@
 # 0081 – Pfand sammeln als Spieler: Griffe, Lager zu Hause, Autopilot
 
-- **Status:** vorgeschlagen, sechzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, achtzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 4 (M4, Aufgabe 4.15 Teil A, Issue #177)
 - **Ergänzt:** 0046 (Gegenstände und Pfand), 0050 (Der Spieler als Agent), 0058 (Autopilot)
@@ -88,11 +88,27 @@ Autopilot mit Stelle in jeder freien Stunde, wäre dieser Nachweis hin. Daher di
   `spieler_leergut_gefunden`, `_gelagert`, `_abgegeben`, `spieler_pfand_je_stunde_cent` und
   `spieler_leergut_anteil_prozent` (Anteil an allem, was am Automaten ankam).
 - Erwartung **„Spieler sammelt Pfand“** (`PlayerForages`): Mindestanteil und Spanne je Stunde.
-- Szenario `pfand_spieler.ron`: eine Woche ohne offene Stelle, neben einem Flaschensammler.
+- Szenario `pfand_spieler.ron`: eine Woche ohne offene Stelle, neben dem Flaschensammler des Viertels.
+
+### Der Flaschensammler wohnt in `mini`
+
+- Die dritte Person in **`a_flat_1`** (auf Seed 1 Irina Schulz) ist `bottle_collector` statt `unemployed`.
+  Die Wohnung liegt auf demselben Stockwerk wie die des Spielers. Rolle, Schichten und Runde sind die aus
+  Notiz 0046.
+- **Warum diese Wohnung:** `a_flat_4` und `c_flat_2` schließt das Issue aus. Von den fünf übrigen mit einer
+  arbeitslosen Person halten alle beide Zielbänder. Die Mülleimer sind selten gefüllt; der ganze Weg samt
+  Mülleimer an einem einzigen Tag kommt deshalb nicht in jeder Woche vor: mit `a_flat_1` und `a_flat_5`
+  auf 47 von 48 Seeds, mit `c_flat_1` auf 44, mit `b_flat_1` und `b_flat_4` auf 13 und 14 von 16. Mit
+  `a_flat_1` liegt der Ertrag weiter vom Rand des Bands weg als mit `a_flat_5`.
+  Ohne ganzen Tag bleibt mit `a_flat_1` Seed 19. Der Ort ist vorläufig (Frage 17).
+- `pfand_7_tage` und `figuren_taetigkeiten` behalten ihren Alleinstehenden in `a_flat_4`, dort setzt der
+  Sammler aus `a_flat_1` aus. Beide laufen dadurch wie bisher.
+- `mini_14_tage` prüft seinen Ertrag mit (`CollectorIncome`, 20 bis 75 € je Woche).
 
 ### Zustand
 
-Kein neuer. Im Hash steht `UseItem` nur als Eingabe seines Ticks. Ohne Spieler bleibt alles bitgleich.
+Kein neuer. Im Hash steht `UseItem` nur als Eingabe seines Ticks. Die Regeln für den Spieler ändern ohne
+ihn nichts, der Sammler in `mini` ändert jeden Lauf.
 
 ## Messwerte
 
@@ -100,18 +116,22 @@ Kein neuer. Im Hash steht `UseItem` nur als Eingabe seines Ticks. Ohne Spieler b
 
 | | kleinster | Mittel | größter | verlangt |
 | --- | --- | --- | --- | --- |
-| Anteil des Spielers am abgegebenen Leergut | 46 % | 52 % | 57 % | mindestens 40 % |
+| Anteil des Spielers am abgegebenen Leergut | 45 % | 52 % | 56 % | mindestens 40 % |
 | Anteil am neu entstandenen Leergut | 45 % | 51 % | 56 % | – |
-| Pfand je Sammelstunde | 1,95 € | 2,21 € | 2,51 € | 1,76 bis 2,65 € |
-| Sammelstunden in der Woche | 12 | 14 | 15 | – |
-| zu Hause gelagerte Stücke | 9 | 20 | 27 | – |
-| Flaschensammler: Pfand in der Woche | 23,34 € | 28,15 € | 33,46 € | – |
-| Flaschensammler: Pfand je Stunde | 0,84 € | 1,02 € | 1,21 € | – |
+| Pfand je Sammelstunde | 1,80 € | 2,19 € | 2,54 € | 1,76 bis 2,65 € |
+| Sammelstunden in der Woche | 12 | 14 | 16 | – |
+| zu Hause gelagerte Stücke | 4 | 22 | 32 | – |
+| Flaschensammler: Pfand in der Woche | 24,65 € | 28,44 € | 36,46 € | – |
+| Flaschensammler: Pfand je Stunde | 0,90 € | 1,04 € | 1,35 € | – |
+
+Ohne Spieler bekommt der Flaschensammler 52,46 bis 60,76 € je Woche, im Mittel 56,18 € (`mini_14_tage`,
+20 Seeds). Kein Lauf verletzt eine Erwartung.
 
 Maßstab ist der Stundenlohn der Aushilfe: 265 € für 30 Stunden, also 8,83 €; 20 bis 30 % davon sind 1,76 bis
 2,65 €. Im Viertel fallen rund 58 € Pfand je Woche an, mehr gibt es für beide zusammen nicht.
 
-Wie die Stellwerte wirken (acht Seeds, Anteil und Pfand je Stunde, Mittel):
+Wie die Stellwerte wirken (acht Seeds, Anteil und Pfand je Stunde, Mittel; gemessen mit einem Sammler in
+`a_flat_4`):
 
 | Ruhe je Bereich tagsüber / abends | Anteil | je Stunde |
 | --- | --- | --- |
@@ -121,8 +141,32 @@ Wie die Stellwerte wirken (acht Seeds, Anteil und Pfand je Stunde, Mittel):
 | 5 / wie tagsüber | 45 % | 2,33 €, aber nichts wird gelagert |
 | 6 / 2 | 47 % | 1,99 € |
 
-Die Hashes ohne Spieler (Seed 1, drei Tage, mit und ohne `--nav grid`) sind unverändert, ebenso die aller
-Szenarien, die es schon gab, auch mit Spieler. Ein Spieltag mit 150 Bewohnern rechnet 0,1 % mehr.
+Ohne den Sammler in `mini` sind die Hashes ohne Spieler unverändert (Seed 1, drei Tage, mit und ohne
+`--nav grid`), ebenso die aller Szenarien, die es schon gab,
+auch mit Spieler, und ein Spieltag mit 150 Bewohnern rechnet 0,1 % mehr.
+
+**Neue Hashes** mit dem Sammler (Seed 1, `--days 3`, mit und ohne `--nav grid`): `003e6283dad92801`,
+`82d94ff7c7ac2e6e`, `17c35e30d4c75f07`. Bisher `8377aa9fafa35870`, `cbf8899abb5f53a9`, `cd020f59900486f4`
+(Notiz 0077).
+
+### Was der Sammler an Rechenzeit kostet
+
+`last_300` mit 150 Bewohnern, ein Spieltag, lokal gezählt wie in der CI (Notiz 0072):
+
+| | Instruktionen | Schedule-Läufe | je Lauf |
+| --- | --- | --- | --- |
+| ohne Sammler | 4,03 Mrd. | 12.093 | 333.000 |
+| mit Sammler, zunächst | 4,44 Mrd. (+10 %) | 13.129 | 338.000 |
+| mit Sammler, nach drei Verbesserungen | **4,16 Mrd. (+3,3 %)** | 13.129 | 317.000 |
+
+- **Verbesserungen ohne Änderung am Verhalten** (Hashes und sieben Szenarien bitgleich): Zwei Systeme bauten
+  ihre ECS-Abfrage in jedem Lauf neu auf und gingen dabei alle Archetypen durch. Die Suche nach dem am
+  längsten nicht besuchten Bereich rechnete die Wege zu allen elf Bereichen und schlug für jedes Objekt im
+  Viertel den Typ nach. Auch ohne Sammler spart das 5 %.
+- **Was bleibt, ist Arbeit:** Die Sammlerin beginnt 75 Tasks am Tag (52 Suchen, 7 Rückgaben), die übrigen 29
+  im Mittel 19. Sie wechselt 174 statt 78 Mal den Ort. Das sind 9 % mehr Tasks im Viertel, 8,6 % mehr
+  Schedule-Läufe und 9 % mehr Instruktionen als jetzt ohne sie.
+- Der Sollwert der CI bleibt.
 
 ## Alternativen
 
@@ -138,7 +182,8 @@ Szenarien, die es schon gab, auch mit Spieler. Ein Spieltag mit 150 Bewohnern re
 ## Folgen
 
 - Jeder Autopilot ohne Aussicht auf Arbeit sammelt jetzt. `no_foraging` im Szenario schaltet es ab.
-- Nach einer Räumung wäre er mit Pfand nach 12 bis 14 statt 19 bis 21 Tagen zurück (Seeds 1 und 2), dann aber im selben
+- Nach einer Räumung wäre er mit Pfand nach 12 bis 14 statt 19 bis 21 Tagen zurück (Seeds 1 und 2, gemessen ohne
+  Sammler in `mini`), dann aber im selben
   Lauf wieder im Rückstand. Kriterium 8 soll zeigen, dass Tafel und Jobs reichen; `raeumung_spieler` läuft
   deshalb mit `no_foraging` und bleibt, wie es war.
 - Ohne Stelle und ohne Gelegenheitsjobs reichte die Sozialleistung nicht für die zweite Miete. Mit Pfand reicht
@@ -146,6 +191,16 @@ Szenarien, die es schon gab, auch mit Spieler. Ein Spieltag mit 150 Bewohnern re
 - „Entscheidet wie ein Bewohner“ (Notiz 0058) hat damit eine zweite gewollte Ausnahme neben der Arbeitssuche. Der
   Zwillingstest vergleicht ohne Sammeln.
 - Werkzeug, das der Spieler bezahlt hat, wird er in der Ansicht erst mit Teil B wieder los.
+- **Die Straßen sind fast leer.** In `mini_7_tage` lagen ohne Sammler 50 bis 188 Flaschen herum, jetzt sind
+  es um Mitternacht 4 bis 8. Die Stadtreinigung findet kein Leergut mehr, das alt genug ist.
+- **Tagesabläufe** (Snapshots, Seed 1): Bis Montag 08:00 tun alle anderen genau dasselbe. Irina sammelt dann,
+  statt um 08:11 beim Bäcker zu frühstücken. Der Bäcker muss dort nicht kassieren und plant anders weiter.
+  Dadurch ändern sich bei ihm beide Tage und beim Pendler und beim Rentner ein paar Zeilen am Dienstag. Regeln für sie sind
+  nicht geändert.
+- **Vorlagen und Serien:** `kasse_mit_schlange` beginnt am selben Samstag um 07:48:50 statt 07:51:50. In
+  `kasse.txt` zahlt die Kundin um 08:34:08.
+- **Ansicht:** Bei 5× steht jemand nach einem kurzen Halt jetzt mindestens 1/30 Echtsekunde. Vorher konnte
+  er für zwei, drei Bilder zucken, wenn ihn beim Ankommen gleich wieder jemand wegrief.
 - Der Spieler nimmt dem Flaschensammler die Hälfte weg. Das beantwortet Frage 34 in Notiz 0046.
 
 ## Vorläufig, Fragen an Peter
@@ -170,3 +225,6 @@ Szenarien, die es schon gab, auch mit Spieler. Ein Spieltag mit 150 Bewohnern re
 15. **Eigenes Flaschenpfand zählt zum Ertrag** je Stunde, wie beim Flaschensammler. Empfehlung: so lassen.
 16. **Der Flaschensammler behält Schichten und Runde** und verdient neben einem sammelnden Spieler
     noch rund halb so viel. Empfehlung: so lassen.
+17. **Der Flaschensammler wohnt in `a_flat_1`,** nebenan? Empfehlung: ja, man begegnet ihm.
+18. **Dürfen die Straßen so sauber sein?** Wer zu Fuß sammelt, findet selten mehr als ein paar Flaschen.
+    Empfehlung: mit Teil B im Spiel ansehen; eine kürzere Runde ließe mehr liegen.

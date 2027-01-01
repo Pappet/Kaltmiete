@@ -360,6 +360,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - `member_roles` in einem Szenario ändert die Rolle einzelner Personen eines
   Haushalts, gezählt ab 1; `members` besetzt weiter den ganzen.
 - `pfand_7_tage`: Der Alleinstehende in `a_flat_4` ist Sammler statt arbeitslos.
+  *Nachtrag (Notiz 0081):* Seitdem wohnt in `mini` fest ein Sammler, in `a_flat_1`. In diesem
+  Szenario setzt er aus.
   Der Release-Test `pfand` prüft auf drei Seeds Auszahlung an mindestens fünf der
   sechs Öffnungstage, jede genau eine Buchung in Höhe des Pfandwerts, alle elf
   Außenbereiche und einen nie vollen Automaten.

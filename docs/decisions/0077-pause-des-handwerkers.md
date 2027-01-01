@@ -88,7 +88,7 @@ Tagesablauf, nur das Objekt kommt dazu. Kein Snapshot ändert sich.
 ## Folgen
 
 - In der Vorlage `kasse_uebernehmen` stehen an Tag 20 andere Kunden an. Die Aufnahmeserie `kasse.txt` zeigt
-  jetzt den Kunden um 08:49:15.
+  jetzt den Kunden um 08:49:15 (*Nachtrag:* seit Notiz 0081 die Kundin um 08:34:08).
 - Ein Auftrag beginnt nach einer Pause bis zu 20 Minuten später.
 - Alte Spielstände laden, der Tisch wird dabei aufgestellt.
 
