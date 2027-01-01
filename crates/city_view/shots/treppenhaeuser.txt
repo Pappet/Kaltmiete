@@ -16,7 +16,7 @@
 2 12:00 fp:31.2,0,-0.9,-30,-12     alle treppe_10_b_eingang.png      # Briefkästen, Fahrrad
 2 12:00 fp:32.6,0,-8.6,55,-10      alle treppe_11_b_zaehler.png
 2 12:00 fp:31.6,3,-7.9,-50,-28     alle treppe_12_b_1og.png
-2 12:00 fp:31.2,6,-3.8,-140,-15    alle treppe_13_b_2og_fenster.png
+2 12:00 fp:32.6,6,-3.8,140,-18    alle treppe_13_b_2og_fenster.png
 2 12:00 fp:32.6,9,-3.8,140,-18     alle treppe_14_b_3og_fenster.png
 2 12:00 fp:54.0,0,1.9,-20,-5       alle treppe_15_c_haustuer.png
 2 12:00 fp:53.2,0,-0.9,-30,-12     alle treppe_16_c_eingang.png
