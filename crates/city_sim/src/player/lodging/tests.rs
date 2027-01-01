@@ -2,7 +2,7 @@
 //! im Autopilot: `city_headless/tests/raeumung.rs`.
 
 use super::*;
-use crate::execution::{AbortReason, CurrentTask};
+use crate::execution::{AbortReason, CurrentTask, TaskEventKind};
 use crate::goods::world_invariant_violations;
 use crate::household::HouseholdChores;
 use crate::objects::InteractionError;
@@ -586,6 +586,10 @@ fn hash_der_raeumung() {
 
 /// Im Autopilot aus dem Schlaf geräumt: Er schläft danach in der Notunterkunft, holt Essen
 /// an der Tafel und mietet, sobald das Geld reicht. Die Gebühr zahlt er nie von selbst.
+///
+/// Die Tafel hat am Dienstag auf (Tag 29). Hat er bis dahin eine Stelle, isst er auch am
+/// Personaltisch und die Portionen erst später: Auf den Seeds 1–8 ist die erste spätestens am
+/// Donnerstagmorgen dran.
 #[test]
 fn autopilot_ohne_wohnung() {
     let mut t = tenant(4_000);
@@ -593,20 +597,28 @@ fn autopilot_ohne_wohnung() {
     t.until(EVICTION + 1);
     assert!(t.sim.player_homeless());
     let flat = place(&t.sim, "a_flat_2_room");
-    let (mut slept, mut ate) = (false, false);
-    while t.sim.now() < SimTime::at(30, 12, 0) {
+    let (mut slept, mut fetched, mut ate) = (false, false, false);
+    while t.sim.now() < SimTime::at(31, 12, 0) {
         t.until(t.sim.now() + 5 * MINUTE);
         assert_ne!(t.here(), flat);
         let active = t.sim.world().get::<ActiveInteraction>(t.entity);
         let doing = active.map(|a| a.interaction_id.clone());
         slept |= doing.as_deref() == Some("bed.sleep") && t.is_in("shelter_dorm");
         ate |= doing.as_deref() == Some("meal.eat");
+        fetched |= t.sim.drain_task_events().iter().any(|e| {
+            let taken = e.interaction_id.as_deref() == Some("foodbank.take_meals");
+            e.agent == t.id && taken && matches!(e.kind, TaskEventKind::Arrived { .. })
+        });
     }
-    assert!(slept && ate, "geschlafen {slept}, gegessen {ate}");
+    assert!(
+        slept && fetched && ate,
+        "geschlafen {slept}, geholt {fetched}, gegessen {ate}"
+    );
+    assert!(t.sim.player_homeless());
     assert!(t.sim.player_belongings().1 == FEE);
     t.check();
     t.set_funds(DEPOSIT + RENT);
-    t.until(SimTime::at(31, 12, 0));
+    t.until(SimTime::at(32, 12, 0));
     assert!(!t.sim.player_homeless(), "er mietet am selben Tag");
     t.check();
 }
