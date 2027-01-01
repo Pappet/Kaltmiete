@@ -1267,3 +1267,21 @@ fn tag_mit_den_tasten() {
     eprintln!("bis {}", city_scene::clock_text(now(&app)));
     assert_eq!(wishes, want);
 }
+
+/// Ohne Wohnung sagt die Zeile am Regal, dass der Vorrat nichts nützt. Was er gleich isst, und
+/// alles andere, heißt wie immer.
+#[test]
+fn vorrat_ohne_wohnung() {
+    let registry = registry();
+    let name = |id, homeless| super::offered(id, homeless, &registry);
+    assert_eq!(name("goods.take_groceries", false), "Lebensmittel nehmen");
+    assert_eq!(
+        name("goods.take_groceries", true),
+        "Lebensmittel nehmen (ohne Wohnung kein Herd)"
+    );
+    assert_eq!(
+        name("goods.take_snack", true),
+        "Imbiss aus dem Regal nehmen"
+    );
+    assert_eq!(name("trash_bin.search", true), "Durchsuchen");
+}
