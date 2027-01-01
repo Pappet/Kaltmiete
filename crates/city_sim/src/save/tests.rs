@@ -1076,6 +1076,19 @@ fn house_survives() {
     assert!(owned.player_house().is_none());
 }
 
+/// Mitten in der Reparatur im eigenen Haus und mit wartendem Auftrag geht es weiter wie ohne
+/// Laden, bis beides fertig ist (Notiz 0097).
+#[test]
+fn house_repairs_survive() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let (own, ordered) = crate::player::estate::repair::tests::repairing_and_ordered(&registry);
+    check_reloads(&own, &registry, "Reparatur", 1);
+    check_reloads(&ordered, &registry, "Auftrag", 2);
+    let mut loaded = reload(&own, &registry);
+    loaded.run_until(own.now() + SimTime::TICKS_PER_HOUR * 2, true);
+    assert!(own.player_house_defects().len() > loaded.player_house_defects().len());
+}
+
 /// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft
 /// bitgleich weiter bis über den Einzug (Notiz 0098).
 #[test]

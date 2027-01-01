@@ -6,7 +6,7 @@
 //! `debug_assertions` ignoriert; CI führt den Test im Release aus:
 //!   LEISTUNG_SEEDS=8 cargo test --release -p city_headless --test leistung -- --nocapture
 
-use city_content::{GIG_PALLET_TAG, HouseholdOverride, Registry, ScenarioDef};
+use city_content::{GIG_PALLET_TAG, HouseholdOverride, ObjectOverride, Registry, ScenarioDef};
 use city_core::Money;
 use city_headless::{PlayerMetrics, RunConfig, run};
 use std::path::PathBuf;
@@ -17,6 +17,16 @@ const DAYS: u64 = 57;
 fn seeds() -> std::ops::RangeInclusive<u64> {
     let last = std::env::var("LEISTUNG_SEEDS").map(|n| n.parse().unwrap());
     1..=last.unwrap_or(3)
+}
+
+/// Ein Thread je Seed; jeder Lauf für sich rechnet auf einem.
+fn each_seed(check: impl Fn(u64) + Sync) {
+    std::thread::scope(|scope| {
+        for seed in seeds() {
+            let check = &check;
+            scope.spawn(move || check(seed));
+        }
+    });
 }
 
 /// `file` über acht Wochen und ohne offene Stelle.
@@ -90,23 +100,32 @@ fn describe(name: &str, days: &[PlayerMetrics]) -> bool {
     house && !open
 }
 
-/// Normale Balance und MVP-Profil, mit Nebenjobs, auch wenn die Mieter in C2 im Rückstand sind:
+/// Lage im Haus: nichts Besonderes, arme Mieter in C2 oder fast verschlissene Einrichtung in beiden
+/// Wohnungen, die er auf eigene Kosten reparieren lässt (Notiz 0097).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lage {
+    Normal,
+    Rueckstand,
+    Verschlissen,
+}
+
+/// Normale Balance und MVP-Profil, mit Nebenjobs, in jeder [`Lage`]:
 /// Das Haus bleibt seins, und keine Rate bleibt offen.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn mit_nebenjobs_haelt_er_das_haus() {
-    for seed in seeds() {
+    each_seed(|seed| {
         for (file, label) in [
             ("hauskauf_29_tage.ron", "normal"),
             ("balance_mvp_29_tage.ron", "MVP"),
         ] {
-            for poor in [false, true] {
+            for lage in [Lage::Normal, Lage::Rueckstand, Lage::Verschlissen] {
                 let mut scenario = scenario(file, seed);
                 if label == "MVP" {
                     // Ohne Lohn reicht es an Tag 8 sonst nicht für den Kauf.
                     scenario.player.as_mut().unwrap().balance = Some(Money::from_euros(500));
                 }
-                if poor {
+                if lage == Lage::Rueckstand {
                     let tenants = HouseholdOverride {
                         members: Some(vec!["unemployed".into(); 2]),
                         balance: Some(Money::ZERO),
@@ -115,13 +134,32 @@ fn mit_nebenjobs_haelt_er_das_haus() {
                     };
                     scenario.households.insert("c_flat_2".into(), tenants);
                 }
+                if lage == Lage::Verschlissen {
+                    for flat in ["c_flat_1", "c_flat_2"] {
+                        for object in ["radiator", "stove", "faucet"] {
+                            let worn = ObjectOverride {
+                                condition: Some(25),
+                                ..ObjectOverride::default()
+                            };
+                            let key = format!("{flat}_{object}");
+                            scenario.objects.insert(key, worn);
+                        }
+                    }
+                }
                 let days = days(&scenario, true);
-                let name = format!("{label}, Mieter im Rückstand {poor}, Seed {seed}");
+                let name = format!("{label}, {lage:?}, Seed {seed}");
+                let repairs = days.iter().filter_map(|d| d.expenses.get("reparatur"));
+                let repairs: Money = repairs.copied().sum();
+                println!("{name}: {repairs} für Reparaturen");
+                assert!(
+                    lage != Lage::Verschlissen || repairs.is_positive(),
+                    "{name}"
+                );
                 check(&name, &days);
                 assert!(describe(&name, &days), "{name}");
             }
         }
-    }
+    });
 }
 
 /// Ganz ohne Arbeit, auch ohne Nebenjobs und Pfand. Ob das reicht, ist eine Frage der Balance und
@@ -129,14 +167,14 @@ fn mit_nebenjobs_haelt_er_das_haus() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn ohne_arbeit_stimmt_die_rechnung() {
-    for seed in seeds() {
+    each_seed(|seed| {
         let scenario = scenario("hauskauf_29_tage.ron", seed);
         let days = days(&scenario, false);
         assert_eq!(days.iter().map(|d| d.gigs).sum::<u64>(), 0);
         let name = format!("normal, ohne jede Arbeit, Seed {seed}");
         check(&name, &days);
         describe(&name, &days);
-    }
+    });
 }
 
 /// Ein dritter Mieter zieht ein: Seine erste Miete zählt, seine Kaution nicht.

@@ -1,9 +1,11 @@
 # 0019 – Konten, Geld und Wochentakt
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 2a (M2, Aufgabe 2.4, Issue #50)
-- **Ergänzt durch:** 0031 (#55: Miete, Wohnkostenanteil)
+- **Ergänzt durch:** 0025 (Kasse und Preise), 0027 (Startguthaben je Wohnung),
+  0031 (#55: Miete, Wohnkostenanteil), 0045 (Lohnausfall bei Krankheit), 0063 (Lohn
+  des Spielers), 0070 (Spieler ohne Wohnung)
 
 ## Kontext
 
@@ -72,6 +74,7 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
 - Geldkosten-Term der Aktionswahl: `40 · (1 + 0,5 · Sparsamkeit) ·
   min(Preis / Kasse, 1)` mit Preis = Summe der `TransferMoney` aus der
   Haushaltskasse. Ohne Preis ist er 0; heute hat keine Interaktion einen Preis.
+  *Nachtrag:* Preise gibt es seit Notiz 0025.
 
 **Wochentakt** Montag 08:00 (vorhandener Wochentakt in `PERIODIC_TICKS`)
 - Alles geht in die Haushaltskasse (Frage 2).
