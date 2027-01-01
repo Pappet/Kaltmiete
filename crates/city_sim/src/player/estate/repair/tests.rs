@@ -389,6 +389,30 @@ fn rueckgabe_mitten_in_der_reparatur() {
     b.conserved();
 }
 
+/// Die Rückgabe zieht nur Aufträge für das Haus zurück. Was er als Mieter für seine eigene Wohnung
+/// bestellt hat, bleibt beauftragt.
+#[test]
+fn rueckgabe_laesst_den_auftrag_der_mietwohnung() {
+    let registry = registry();
+    let mut b = landlord(&registry, 50_000);
+    b.break_and_report(RADIATOR);
+    b.decide(RADIATOR, RepairBy::Craftsman).unwrap();
+    let home = object("a_flat_2_faucet");
+    assert!(b.sim.fail_object_for_test(home));
+    let now = b.sim.now();
+    let request = OrderRequest {
+        object: home,
+        payer: b.account(),
+        origin: JobOrigin::Task(b.sim.player().unwrap()),
+        defect: None,
+    };
+    craft::place_order(b.sim.world_mut(), request, now).unwrap();
+    super::super::give_back(b.sim.world_mut(), now);
+    let jobs = b.sim.craft_jobs().active.values();
+    let left: Vec<_> = jobs.map(|j| (j.object, j.payer.clone())).collect();
+    assert_eq!(left, [(home, b.account())]);
+}
+
 /// Ein Gelegenheitsjob und ein Vorhaben im eigenen Haus stören sich nicht, und mit dem Job
 /// repariert er nicht auf eigene Kosten.
 #[test]

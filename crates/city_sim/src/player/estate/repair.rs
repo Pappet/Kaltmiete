@@ -227,8 +227,8 @@ fn order(world: &mut World, object: ObjectId, now: SimTime) -> Result<(), Repair
 pub(crate) fn is_own_order(world: &World, job: &Job) -> bool {
     let defects = &world.resource::<Defects>().open;
     let defect = job.defect.and_then(|id| defects.get(&id));
-    let mine = house(world).is_some_and(|house| house.account() == job.payer);
-    mine && defect.is_some_and(|d| d.owner.as_ref() == Some(&job.payer))
+    let player = matches!(job.payer, AccountId::Household(_));
+    player && defect.is_some_and(|d| d.owner.as_ref() == Some(&job.payer))
 }
 
 /// Im Autopilot, alle 5 Minuten: Für jeden Mangel, von dem er weiß, kommt der Handwerker,
@@ -258,10 +258,12 @@ pub(super) fn autopilot_orders(world: &mut World, now: SimTime) {
 }
 
 /// Das Haus geht zurück: Seine eigenen Aufträge, für die noch niemand zugeteilt ist, zieht er
-/// zurück. Alle anderen zahlt, wer sie vergeben hat.
+/// zurück, nicht aber den für seine Mietwohnung. Alle anderen zahlt, wer sie vergeben hat. Läuft
+/// vor `hand_over`: Noch gehören ihm die Mängel.
 pub(super) fn withdraw_orders(world: &mut World, payer: &AccountId, now: SimTime) {
     let jobs = world.resource::<CraftJobs>().active.values();
     let queued = jobs.filter(|j| j.payer == *payer && j.status == JobStatus::Queued);
+    let queued = queued.filter(|j| is_own_order(world, j));
     let queued: Vec<ObjectId> = queued.map(|j| j.object).collect();
     for object in queued {
         craft::withdraw_queued(world, object, now);
