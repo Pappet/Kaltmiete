@@ -731,7 +731,8 @@ Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
 Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
 (nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
 
-**Vorher:** Netzteil anschließen, andere Programme schließen. In den
+**Vorher:** Netzteil anschließen, andere Programme schließen, auch Leisten-Widgets, die
+regelmäßig Werte abfragen (GNOME: `gnome-extensions disable argos@pew.worldwidemann.com`). In den
 Energieeinstellungen Abschalten, Abdunkeln und Sperren des Bildschirms auf
 mindestens zehn Minuten stellen: Das Programm verhindert es nicht, und die
 gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
