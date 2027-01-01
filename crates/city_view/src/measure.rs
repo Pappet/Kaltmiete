@@ -4,6 +4,7 @@
 
 pub mod parent;
 pub mod run;
+mod slow;
 mod table;
 
 use bevy::math::Vec3;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::args::{Args, START_DAY};
 use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
+use slow::SlowFrame;
 
 /// So lange zählt die Messung je Szene (Sekunden); kürzer ist eine Probe.
 pub const FULL_SECONDS: u32 = 60;
@@ -247,6 +249,8 @@ pub struct SceneResult {
     pub decor: Option<ShownDecor>,
     /// Bewohner als Figuren; `None`, wenn alle Kapseln sind (`--kapseln` oder ohne GLBs).
     pub figures: Option<ShownFigures>,
+    /// Die langsamsten Bilder, das langsamste zuerst.
+    pub slow: Vec<SlowFrame>,
 }
 
 /// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über

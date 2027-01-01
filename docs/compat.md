@@ -787,6 +787,20 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   `--kapseln`.
 
   Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
+- **Langsamste Bilder:** Eine eigene Tabelle nennt je Szene die fünf längsten Bilder (Issue #255)
+  mit Messsekunde, Uhrzeit im Spiel und dem, was in ihnen geschah:
+  - **Hauptthread** und darin der **Takt** der Simulation.
+  - **Zeichnen:** Vorbereiten, auch das Warten auf die Grafikkarte, + Pipelines übersetzen und
+    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen.
+  - **neue Pipelines**, **Spawns** (neue Entities, soweit sie zwei Bilder später noch leben),
+    neue oder geänderte **Meshes** und **Texturen**.
+
+  Der Hauptthread rechnet ein Bild, während noch das davor gezeichnet wird. Erklärt ist ein
+  langes Bild also, wenn eine der beiden Zeiten fast so lang ist wie das Bild. Sind beide
+  kurz, lag es außerhalb: Fenstersystem, Treiber, andere Programme.
+  Die Messung setzt dafür je Bild nur ein paar Zeitstempel; Spawns zählt sie erst, wenn ein
+  Bild unter die fünf längsten kommt. Zeichenaufrufe fehlen, weil Zählen in jedem Bild Zeit
+  kostete.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
