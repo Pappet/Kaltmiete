@@ -27,13 +27,13 @@ const LIFT: f32 = 0.10;
 
 /// Ein Koffer im Bild.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-struct Suitcase {
-    agent: AgentId,
+pub(crate) struct Suitcase {
+    pub agent: AgentId,
 }
 
 /// Material und je Raum ein Mesh in dessen Licht, angelegt beim ersten Mal.
 #[derive(Resource, Default)]
-struct Look {
+struct LuggageLook {
     paint: Option<Handle<StandardMaterial>>,
     lit: BTreeMap<Option<PlaceId>, Handle<Mesh>>,
 }
@@ -42,7 +42,7 @@ pub struct LuggagePlugin;
 
 impl Plugin for LuggagePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Look>()
+        app.init_resource::<LuggageLook>()
             .add_systems(Update, carry.after(agents::sync_capsules));
     }
 }
@@ -60,7 +60,7 @@ fn place(v: &AgentVisual) -> Transform {
 fn carry(
     mut commands: Commands,
     (scene, content, cut): (Res<CurrentScene>, Res<Content>, Res<ViewCut>),
-    (figures, light, mut look): (Res<Figures>, Res<LightMap>, ResMut<Look>),
+    (figures, light, mut look): (Res<Figures>, Res<LightMap>, ResMut<LuggageLook>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut shown: Query<(
@@ -81,7 +81,7 @@ fn carry(
         true => Visibility::Inherited,
         false => Visibility::Hidden,
     };
-    let Look { paint, lit } = &mut *look;
+    let LuggageLook { paint, lit } = &mut *look;
     let mut mesh_in = |room| match lit.entry(room) {
         Entry::Occupied(mesh) => mesh.get().clone(),
         Entry::Vacant(new) => {

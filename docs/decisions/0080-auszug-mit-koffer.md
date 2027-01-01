@@ -60,6 +60,8 @@ Viertel (Notiz 0070).
 - **In der Hand der Figur** hängt `props/clutter/suitcase.glb` als Eintrag der Tabelle aus Notiz 0079,
   aufrecht unter der rechten Faust, die lange Seite in Laufrichtung, zu sehen bis 40 m. Dort gilt wie für
   alles: in der rechten Hand nur ein Gegenstand. Die Regeln kommen jetzt ohne Agenten aus.
+- **Nach dem Laden eines Stands** mitten im Auszug (Notiz 0074) stehen Figur und Koffer wieder da, und von
+  den alten bleibt keiner.
 - **Neben einer Kapsel** zeichnet `city_view::luggage` einen Quader.
 
 ## Messung
