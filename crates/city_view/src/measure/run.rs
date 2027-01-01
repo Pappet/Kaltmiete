@@ -8,7 +8,7 @@
 //! Einlaufen zählt jedes Bild.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::input::InputSystems;
@@ -25,6 +25,7 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
+use super::rhythm::{self, Began, Timed};
 use super::slow::{self, Cause, SlowFrame, Slowest, Tracing};
 use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
@@ -140,6 +141,8 @@ struct Run {
     requests: u32,
     asked_at: Option<(u32, u32)>,
     times: FrameTimes,
+    /// Alle Bilder des Messfensters, für [`rhythm::study`].
+    timed: Vec<Timed>,
     tick_sum: Duration,
     tick_max: Duration,
     lod0_sum: usize,
@@ -148,6 +151,8 @@ struct Run {
     /// Was hinter der Dauer des nächsten Bilds steckt; setzt der Aufrufer, wenn es
     /// [`Run::explains`] verlangt.
     cause: Option<Cause>,
+    /// Darin das Warten auf ein freies Bild, für jedes Bild (Millisekunden).
+    wait_ms: Option<f32>,
     dropped_before: u64,
     dropped: u64,
     invalid: Option<Invalid>,
@@ -167,12 +172,14 @@ impl Run {
             requests: 0,
             asked_at: None,
             times: FrameTimes::default(),
+            timed: Vec::new(),
             tick_sum: Duration::ZERO,
             tick_max: Duration::ZERO,
             lod0_sum: 0,
             figures: FigureSums::default(),
             slow: Slowest::default(),
             cause: None,
+            wait_ms: None,
             dropped_before: 0,
             dropped: 0,
             invalid: None,
@@ -250,6 +257,8 @@ impl Run {
     fn count(&mut self, f: &Frame, at: f32, lost: bool) {
         let ms = 1_000.0 * f.dt.as_secs_f32();
         self.times.push(ms);
+        let wait_ms = self.wait_ms.take();
+        self.timed.push(Timed { at, ms, wait_ms });
         let cause = self.cause.take();
         self.slow.push(SlowFrame { at, ms, cause });
         self.tick_sum += f.tick;
@@ -307,8 +316,21 @@ impl Run {
             decor: None,
             figures: self.figures.result(stats.frames),
             slow: self.slow.list().to_vec(),
+            long: None,
         })
     }
+}
+
+/// Beginn des Messfensters, das `seconds` lang war und gerade mit dem Bild von `time` endete.
+fn began(time: &Time<Real>, seconds: f32) -> Option<Began> {
+    let end = time.last_update()?;
+    let clock = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    // Die Bildzeit misst Bevy an einem Zeitstempel, der schon etwas her ist.
+    let ago = Duration::from_secs_f32(seconds) + Instant::now().saturating_duration_since(end);
+    Some(Began {
+        clock: clock.ok()?.checked_sub(ago)?,
+        program: time.startup().elapsed().saturating_sub(ago),
+    })
 }
 
 /// Bis hierhin spult die Ansicht vor, bevor [`prepare`] die Szene einrichtet.
@@ -497,6 +519,7 @@ fn drive(
     {
         window.resolution.set_physical_resolution(width, height);
     }
+    session.run.wait_ms = found.as_ref().map(|f| f.cause.wait_ms);
     if let Some(found) = found.filter(|_| session.run.explains(time.delta())) {
         session.run.cause = Some(tracing.explain(found));
     }
@@ -519,6 +542,9 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
+    let timed = &session.run.timed;
+    let began = timed.last().and_then(|last| began(&time, last.at));
+    result.long = rhythm::study(timed, began.unwrap_or_default());
     result.decor = furniture.as_ref().and_then(|f| {
         let c = models.decor_count(&f.0)?;
         Some(ShownDecor {
@@ -1196,6 +1222,8 @@ mod tests {
         assert!(models.loaded == 0 && models.wanted > 0);
         let doors = r.doors.unwrap();
         assert_eq!((doors.loaded, doors.wanted, doors.triangles), (0, 3, 0));
+        let long = r.long.unwrap();
+        assert_eq!((long.from_ms, long.count, long.beat), (37.5, 0, None));
         let figures = r.figures.unwrap();
         assert_eq!((figures.loaded, figures.wanted), (10, 11));
         assert!(figures.pose_ms_mean >= 2.0, "{figures:?}");
