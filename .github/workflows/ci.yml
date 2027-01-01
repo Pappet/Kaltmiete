@@ -117,6 +117,8 @@ jobs:
         run: cargo test --profile ci -p city_headless --test speicherstand
       - name: Nachspielen ab Spielstand (Issue #173, Einkauf, Autopilot und Nacht bei 120×, Abweichung auf den Tick, Fehlerpaket)
         run: cargo test --profile ci -p city_headless --test nachspielen
+      - name: Zufallsspieler (Issue #176, kurze Auswahl; die lange Suche läuft von Hand)
+        run: cargo test --profile ci -p city_headless --test zufallsspieler
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Flaschensammler, 7 Tage“ (Issue #79, mit Determinismus-Prüfung)
