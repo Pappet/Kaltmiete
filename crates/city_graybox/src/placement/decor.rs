@@ -5,8 +5,13 @@
 //! ist nur Bild. Geprüft wird jedes Stück mit seinem Hüllquader aus dem Katalog; was erst über
 //! Kopfhöhe auslädt (Baum, Laterne), steht nur mit seiner Standfläche im Weg.
 //!
+//! Vorlagen je Raumart (Notiz 0083) füllt [`fill`] danach mit denselben Prüfungen: Was es
+//! aufstellt, hat nie einen Befund.
+//!
 //! Lagen und Grundflächen dessen, was im Weg ist, sind ganze mm ohne Winkelfunktionen: Sie
 //! gehen in die Navigation. Schräg gedreht ist nur, wodurch man hindurchgeht.
+
+mod fill;
 
 use super::{Item, ReachFact, Room, floods, reach_facts, rotate, strictly_inside, walk_grid};
 use crate::boxes::{BoxKind, PlanRect};
@@ -16,10 +21,11 @@ use crate::switches::{LightSwitch, light_switches};
 use crate::walls::{DOOR_HEIGHT_MM, WALL_THICKNESS_MM, WallAxis};
 use crate::{CLEAR_HEIGHT_MM, Furnishing, Graybox, Space, spaces};
 use city_content::{
-    Decor, DecorDef, DecorSet, DistrictDef, DistrictLayout, MIN_FOOTPRINT_SIDE_MM, PoseDef, Prop,
-    WallSide,
+    Decor, DecorDef, DecorSet, DistrictDecor, DistrictDef, DistrictLayout, MIN_FOOTPRINT_SIDE_MM,
+    PoseDef, Prop, WallSide,
 };
 use city_core::PlaceId;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -79,6 +85,8 @@ pub enum DecorProblem {
     OffObject {
         object: String,
     },
+    /// Darunter ist keine Kulisse, auf oder in der es stehen könnte.
+    NothingBelow,
     /// Liegt dort, wo jemand auf dem Möbel sitzt, liegt oder steht.
     OnSlot {
         object: String,
@@ -118,6 +126,11 @@ pub enum DecorProblem {
         object: String,
         slot: String,
     },
+    /// Vor einem Möbel, auf dem man sitzt oder liegt, kann niemand mehr stehen.
+    InFrontOf {
+        object: String,
+        slot: String,
+    },
     /// Der Zugang eines Portals ist nicht mehr begehbar oder abgeschnitten.
     CutsOffPortal {
         a: String,
@@ -130,7 +143,9 @@ impl DecorProblem {
     pub const fn is_reachability(&self) -> bool {
         matches!(
             self,
-            DecorProblem::CutsOffSlot { .. } | DecorProblem::CutsOffPortal { .. }
+            DecorProblem::CutsOffSlot { .. }
+                | DecorProblem::InFrontOf { .. }
+                | DecorProblem::CutsOffPortal { .. }
         )
     }
 }
@@ -143,6 +158,9 @@ impl fmt::Display for DecorProblem {
             }
             DecorProblem::OffObject { object } => {
                 write!(f, "ragt über `{object}` hinaus oder schwebt darüber")
+            }
+            DecorProblem::NothingBelow => {
+                f.write_str("steht auf keiner Kulisse oder ragt über sie hinaus")
             }
             DecorProblem::OnSlot { object, slot } => {
                 write!(f, "liegt auf dem Slot `{object}.{slot}`")
@@ -167,6 +185,9 @@ impl fmt::Display for DecorProblem {
             }
             DecorProblem::CutsOffSlot { object, slot } => {
                 write!(f, "versperrt den Weg zum Slot `{object}.{slot}`")
+            }
+            DecorProblem::InFrontOf { object, slot } => {
+                write!(f, "steht dort, wo man an `{object}.{slot}` herantritt")
             }
             DecorProblem::CutsOffPortal { a, b } => {
                 write!(f, "versperrt den Weg zum Portal `{a} ↔ {b}`")
@@ -255,10 +276,12 @@ impl Body {
 
 /// Ein Stück mit dem, was die Prüfung braucht.
 struct Piece<'a> {
-    decor: &'a Decor,
+    decor: Cow<'a, Decor>,
     placed: DecorPlacement,
     /// Der Hüllquader. Mit eigener Standfläche zwei: bis zur Kopfhöhe und darüber.
     bodies: Vec<Body>,
+    /// Gruppe einer Vorlage und ob es deren Prop ist, nicht nur ein Teil.
+    group: Option<(usize, bool)>,
 }
 
 impl Piece<'_> {
@@ -271,6 +294,34 @@ impl Piece<'_> {
     fn heights(&self) -> [i32; 2] {
         let floor = floor_elevation_mm(self.placed.floor);
         [self.placed.min_mm[1], self.placed.max_mm[1]].map(|y| y - floor)
+    }
+
+    /// Steht oder liegt `self` zu Recht in `other`: ein Teil in oder unter dem Prop seiner
+    /// Gruppe, oder etwas auf oder in anderer Kulisse?
+    fn belongs_to(&self, other: &Self) -> bool {
+        match (self.group, other.group) {
+            (Some((a, false)), Some((b, true))) if a == b => true,
+            _ => matches!(self.decor.def, DecorDef::OnDecor { .. }) && self.sits_on(other),
+        }
+    }
+
+    /// Liegt `self` über der Grundfläche von `other`, auf oder in ihm?
+    fn sits_on(&self, other: &Self) -> bool {
+        let y = [other.placed.min_mm[1], other.placed.max_mm[1]];
+        !matches!(other.decor.def, DecorDef::OnDecor { .. })
+            && !other.is_flat()
+            && other.placed.place == self.placed.place
+            && (y[0]..=y[1] + ABOVE_MM).contains(&self.placed.min_mm[1])
+            && (other.placed.plan().grow(OVERHANG_MM)).contains_rect(&self.placed.plan())
+    }
+
+    /// Stoßen zwei Stücke ineinander?
+    fn clashes(&self, other: &Self) -> bool {
+        self.placed.place == other.placed.place
+            && self.is_flat() == other.is_flat()
+            && self.overlaps(&other.bodies)
+            && !self.belongs_to(other)
+            && !other.belongs_to(self)
     }
 
     fn is_flat(&self) -> bool {
@@ -302,18 +353,15 @@ fn on_wall(prop: &Prop, inner: &PlanRect, side: Side, along: i32) -> ([i32; 2], 
     (at, rot)
 }
 
-/// Stellt die Kulisse `decor` auf und prüft sie. Einträge mit unbekanntem Prop, Möbel oder Ort
-/// fehlen; die meldet schon die Ladeprüfung.
+/// Stellt die Kulisse `decor` auf und prüft sie, zuletzt die Vorlagen. Einträge mit unbekanntem
+/// Prop, Möbel oder Ort fehlen; die meldet schon die Ladeprüfung.
 pub fn decorate(
     def: &DistrictDef,
     layout: &DistrictLayout,
-    (set, decor): (&DecorSet, &[Decor]),
+    (set, decor): (&DecorSet, &DistrictDecor),
     gb: &Graybox,
     furn: &Furnishing,
 ) -> (Vec<DecorPlacement>, Vec<DecorFinding>) {
-    if decor.is_empty() {
-        return Default::default();
-    }
     let (all, _) = spaces(def, layout);
     let by_place: BTreeMap<PlaceId, &Space> = all.iter().map(|s| (s.place, s)).collect();
     let objects: BTreeMap<&str, &Placement> = furn
@@ -324,7 +372,7 @@ pub fn decorate(
     let mut rooms: BTreeMap<PlaceId, Room> = BTreeMap::new();
     let mut findings = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
-    for d in decor {
+    for d in &decor.decor {
         let Some(prop) = set.props.get(d.def.prop()) else {
             continue;
         };
@@ -350,7 +398,8 @@ pub fn decorate(
             DecorDef::OnWall { room, .. }
             | DecorDef::OnCeiling { room, .. }
             | DecorDef::OnFloor { room, .. }
-            | DecorDef::Standing { room, .. } => layout.place_id(room),
+            | DecorDef::Standing { room, .. }
+            | DecorDef::OnDecor { room, .. } => layout.place_id(room),
         };
         let Some(space) = place.and_then(|p| by_place.get(&p)) else {
             continue;
@@ -358,7 +407,7 @@ pub fn decorate(
         let room = rooms
             .entry(space.place)
             .or_insert_with(|| Room::new(space, &all, def, gb));
-        pieces.push(piece(d, prop, space, room, &objects));
+        pieces.push(piece(Cow::Borrowed(d), prop, space, room, &objects));
     }
     let switches = light_switches(layout, gb, furn);
     let faulty = faulty(furn);
@@ -379,24 +428,52 @@ pub fn decorate(
         let mut problems = Vec::new();
         ctx.own_place(p, &mut problems);
         ctx.surroundings(p, &switches, &mut problems);
+        if matches!(p.decor.def, DecorDef::OnDecor { .. }) && !pieces.iter().any(|o| p.sits_on(o)) {
+            problems.push(DecorProblem::NothingBelow);
+        }
         for other in &pieces[i + 1..] {
-            if p.is_flat() == other.is_flat() && p.overlaps(&other.bodies) {
+            if p.clashes(other) {
                 let other = other.decor.key.clone();
                 problems.push(DecorProblem::Overlap { other });
             }
         }
         for problem in problems {
-            push(&mut findings, p.decor, problem);
+            push(&mut findings, &p.decor, problem);
         }
     }
     for (place, room) in &rooms {
         let here = pieces.iter().filter(|p| p.placed.place == *place);
         let blocking: Vec<&Piece> = here.filter(|p| p.placed.blocks).collect();
         for (p, problem) in cut_off(def, room, (furn, &faulty), *place, &blocking) {
-            push(&mut findings, p.decor, problem);
+            push(&mut findings, &p.decor, problem);
         }
     }
+    let town = Town {
+        def,
+        layout,
+        set,
+        gb,
+        furn,
+        faulty: &faulty,
+        switches: &switches,
+        objects: &objects,
+        spaces: &all,
+    };
+    fill::fill(&town, &decor.templates, &mut rooms, &mut pieces);
     (pieces.into_iter().map(|p| p.placed).collect(), findings)
+}
+
+/// Was [`fill`] vom Viertel braucht.
+struct Town<'a> {
+    def: &'a DistrictDef,
+    layout: &'a DistrictLayout,
+    set: &'a DecorSet,
+    gb: &'a Graybox,
+    furn: &'a Furnishing,
+    faulty: &'a BTreeSet<&'a str>,
+    switches: &'a [LightSwitch],
+    objects: &'a BTreeMap<&'a str, &'a Placement>,
+    spaces: &'a [Space],
 }
 
 /// Möbel mit eigenem Befund. Gemeldet wird nur der Verursacher (Notiz 0035, Peter,
@@ -422,7 +499,7 @@ fn push(out: &mut Vec<DecorFinding>, decor: &Decor, problem: DecorProblem) {
 
 /// Rechnet die Lage eines Eintrags aus.
 fn piece<'a>(
-    decor: &'a Decor,
+    decor: Cow<'a, Decor>,
     prop: &Prop,
     space: &Space,
     room: &Room,
@@ -464,6 +541,13 @@ fn piece<'a>(
         | DecorDef::Standing {
             x_mm, y_mm, rot, ..
         } => ([*x_mm, *y_mm], 0, *rot),
+        DecorDef::OnDecor {
+            x_mm,
+            y_mm,
+            height_mm,
+            rot,
+            ..
+        } => ([*x_mm, *y_mm], *height_mm, *rot),
     };
     // `y` ist die Unterkante des Stücks, nicht der Ursprung des Modells.
     let origin_mm = [at[0], floor + y - prop.min_mm[1], at[1]];
@@ -490,8 +574,9 @@ fn piece<'a>(
     let wide = plan.width().min(plan.depth()) > MIN_FOOTPRINT_SIDE_MM;
     let blocks = match decor.def {
         DecorDef::Standing { .. } => true,
+        DecorDef::OnWall { curtain: true, .. } => false,
         DecorDef::OnWall { .. } | DecorDef::OnCeiling { .. } => wide && y < HEADROOM_MM,
-        DecorDef::OnObject { .. } | DecorDef::OnFloor { .. } => false,
+        DecorDef::OnObject { .. } | DecorDef::OnFloor { .. } | DecorDef::OnDecor { .. } => false,
     };
     let placed = DecorPlacement {
         file: decor.file.clone(),
@@ -511,6 +596,7 @@ fn piece<'a>(
         decor,
         placed,
         bodies,
+        group: None,
     }
 }
 
@@ -551,7 +637,7 @@ impl Check<'_> {
                 }
                 return;
             }
-            DecorDef::OnWall { wall, .. } => self.wall(p, side(*wall), out),
+            DecorDef::OnWall { wall, curtain, .. } => self.wall(p, side(*wall), *curtain, out),
             DecorDef::OnCeiling { .. } if p.placed.building.is_none() => {
                 out.push(DecorProblem::NoCeiling);
             }
@@ -564,8 +650,8 @@ impl Check<'_> {
         }
     }
 
-    /// Ist hinter dem ganzen Stück Wand, und kein Fenster?
-    fn wall(&self, p: &Piece, side: Side, out: &mut Vec<DecorProblem>) {
+    /// Ist hinter dem ganzen Stück Wand, und kein Fenster? Vorhänge dürfen davor hängen.
+    fn wall(&self, p: &Piece, side: Side, curtain: bool, out: &mut Vec<DecorProblem>) {
         let inner = self.room.inner;
         let half = WALL_THICKNESS_MM / 2;
         let (axis, line) = match side {
@@ -591,6 +677,9 @@ impl Check<'_> {
         let behind: Vec<PlanRect> = behind.map(|b| front(b.min_mm, b.max_mm)).collect();
         if !own.subtract(&behind).is_empty() {
             out.push(DecorProblem::NoWall);
+        }
+        if curtain {
+            return;
         }
         let mut panes = self.gb.windows.iter().filter(|w| {
             let edge = w.edge;
@@ -677,9 +766,14 @@ impl Check<'_> {
     }
 }
 
-/// Probleme mit Wegen in einem Ort: die der Slots und Portale, die nicht von einander aus
-/// erreichbar sind.
-type Ways = (BTreeSet<ReachFact>, BTreeSet<(usize, usize)>);
+/// Probleme mit Wegen in einem Ort: die der Slots, Portale, die nicht von einander aus
+/// erreichbar sind, und Slots (Möbel, Slot), deren erster Zugangspunkt nicht begehbar ist.
+/// Regel 5 genügt einer von dreien, aber am ersten setzt man sich aufs Sofa und kniet am Bett.
+type Ways = (
+    BTreeSet<ReachFact>,
+    BTreeSet<(usize, usize)>,
+    BTreeSet<(usize, usize)>,
+);
 
 fn ways(room: &Room, items: &[&Item], blocking: &[Item]) -> Ways {
     let all: Vec<&Item> = items.iter().copied().chain(blocking).collect();
@@ -696,44 +790,62 @@ fn ways(room: &Room, items: &[&Item], blocking: &[Item]) -> Ways {
             }
         }
     }
-    (reach_facts(room, &grid, items), apart)
+    let slots = items.iter().enumerate();
+    let slots = slots.flat_map(|(i, item)| item.slots.iter().enumerate().map(move |s| (i, s)));
+    let behind = slots
+        .filter(|(_, (_, slot))| {
+            let first = slot.access_mm.first();
+            first.is_some_and(|&p| grid.walkable(p).is_none())
+        })
+        .map(|(i, (s, _))| (i, s))
+        .collect();
+    (reach_facts(room, &grid, items), apart, behind)
 }
 
-/// Wer in diesem Ort einen Weg versperrt, der ohne ihn frei ist. Das Stück, mit dem es
-/// eng wird, bekommt den Befund und zählt für die übrigen nicht mehr.
-fn cut_off<'a, 'b>(
-    def: &DistrictDef,
-    room: &Room,
-    (furn, faulty): (&Furnishing, &BTreeSet<&str>),
-    place: PlaceId,
-    blocking: &[&'a Piece<'b>],
-) -> Vec<(&'a Piece<'b>, DecorProblem)> {
-    if blocking.is_empty() {
-        return Vec::new();
+/// Wege in einem Ort, wie sie ohne die geprüften Stücke sind.
+struct Paths<'a> {
+    def: &'a DistrictDef,
+    room: &'a Room,
+    items: Vec<Item>,
+    before: Ways,
+}
+
+impl<'a> Paths<'a> {
+    /// `already` steht schon da; was es versperrt, zählt nicht noch einmal.
+    fn new(
+        def: &'a DistrictDef,
+        room: &'a Room,
+        (furn, faulty): (&Furnishing, &BTreeSet<&str>),
+        place: PlaceId,
+        already: &[Item],
+    ) -> Self {
+        let here = furn.placements.iter().filter(|p| p.place == place);
+        let items: Vec<Item> = here
+            .filter(|p| p.source != PoseSource::Fallback)
+            .map(|p| Item {
+                key: p.object.clone(),
+                footprint: p.footprint,
+                slots: match faulty.contains(p.object.as_str()) {
+                    true => Vec::new(),
+                    false => p.slots.clone(),
+                },
+            })
+            .collect();
+        let before = ways(room, &items.iter().collect::<Vec<_>>(), already);
+        Self {
+            def,
+            room,
+            items,
+            before,
+        }
     }
-    let here = furn.placements.iter().filter(|p| p.place == place);
-    let items: Vec<Item> = here
-        .filter(|p| p.source != PoseSource::Fallback)
-        .map(|p| Item {
-            key: p.object.clone(),
-            footprint: p.footprint,
-            slots: match faulty.contains(p.object.as_str()) {
-                true => Vec::new(),
-                false => p.slots.clone(),
-            },
-        })
-        .collect();
-    let items: Vec<&Item> = items.iter().collect();
-    let item = |p: &Piece| Item {
-        key: p.decor.key.clone(),
-        footprint: Some(p.placed.way),
-        slots: Vec::new(),
-    };
-    let before = ways(room, &items, &[]);
-    let worse = |blocking: &[Item]| -> Option<DecorProblem> {
-        let after = ways(room, &items, blocking);
+
+    /// Was mit `blocking` im Weg nicht mehr erreichbar ist, vorher aber war.
+    fn worse(&self, blocking: &[Item]) -> Option<DecorProblem> {
+        let items: Vec<&Item> = self.items.iter().collect();
+        let (before, after) = (&self.before, ways(self.room, &items, blocking));
         let portal = |k: usize| {
-            let p = &def.portals[room.starts[k].portal];
+            let p = &self.def.portals[self.room.starts[k].portal];
             let (a, b) = (p.a.clone(), p.b.clone());
             DecorProblem::CutsOffPortal { a, b }
         };
@@ -749,20 +861,100 @@ fn cut_off<'a, 'b>(
                 slot: items[i].slots[s].slot.clone(),
             });
         }
-        after
-            .1
-            .difference(&before.1)
-            .next()
-            .map(|&(_, l)| portal(l))
+        if let Some(&(_, l)) = after.1.difference(&before.1).next() {
+            return Some(portal(l));
+        }
+        let &(i, s) = after.2.difference(&before.2).next()?;
+        Some(DecorProblem::InFrontOf {
+            object: items[i].key.clone(),
+            slot: items[i].slots[s].slot.clone(),
+        })
+    }
+}
+
+/// Radius des Spielers in der Ansicht, wie in `city_headless/tests/autopilot_lod0.rs`.
+const PLAYER_MM: i32 = 280;
+/// Abstand der geprüften Plätze. Der Radius zählt um die Hälfte kleiner, damit kein schmaler
+/// Streifen zwischen zwei Plätze fällt.
+const STAND_STEP_MM: i32 = 50;
+/// So weit ist es von jedem Platz, an dem der Spieler stehen kann, höchstens zur nächsten
+/// erreichbaren Zelle. Darunter bleibt der Versatz seines Körpers sicher unter 0,5 m.
+const NICHE_MM: i32 = 400;
+
+/// Plätze, auf denen der Spieler stehen kann, aber niemand in der Nähe gehen: Nischen hinter
+/// Tischen und neben Schränken.
+fn niches(room: &Room, items: &[Item], blocking: &[Item]) -> BTreeSet<[i32; 2]> {
+    let all: Vec<&Item> = items.iter().chain(blocking).collect();
+    let grid = walk_grid(room, &all);
+    let floods = floods(room, &grid);
+    let reached = |[x, y]: [i32; 2]| {
+        let cell = room
+            .inner
+            .contains_point(x, y)
+            .then(|| grid.walkable([x, y]));
+        let cell = cell.flatten();
+        cell.is_some_and(|c| floods.iter().flatten().any(|f| f[c]))
     };
-    let all: Vec<Item> = blocking.iter().map(|p| item(p)).collect();
-    if worse(&all).is_none() {
+    let solid = all.iter().filter_map(|i| i.footprint);
+    let solid: Vec<PlanRect> = solid.chain(room.stair_blocks.iter().copied()).collect();
+    let radius = PLAYER_MM - STAND_STEP_MM / 2;
+    let space = room.inner.grow(-radius);
+    let stands = |x: i32, y: i32| {
+        space.contains_point(x, y)
+            && solid.iter().all(|r| {
+                let dx = (r.x0 - x).max(x - r.x1).max(0);
+                let dy = (r.y0 - y).max(y - r.y1).max(0);
+                dx * dx + dy * dy >= radius * radius
+            })
+    };
+    let (step, cells) = (grid.cell, NICHE_MM / grid.cell);
+    let near = |x: i32, y: i32| {
+        (-cells..=cells).any(|j| {
+            (-cells..=cells)
+                .any(|i| i * i + j * j <= cells * cells && reached([x + i * step, y + j * step]))
+        })
+    };
+    let mut out = BTreeSet::new();
+    for y in (space.y0..=space.y1).step_by(STAND_STEP_MM as usize) {
+        for x in (space.x0..=space.x1).step_by(STAND_STEP_MM as usize) {
+            if stands(x, y) && !near(x, y) {
+                out.insert([x, y]);
+            }
+        }
+    }
+    out
+}
+
+/// Ein Stück als Hindernis.
+fn obstacle(p: &Piece) -> Item {
+    Item {
+        key: p.decor.key.clone(),
+        footprint: Some(p.placed.way),
+        slots: Vec::new(),
+    }
+}
+
+/// Wer in diesem Ort einen Weg versperrt, der ohne ihn frei ist. Das Stück, mit dem es
+/// eng wird, bekommt den Befund und zählt für die übrigen nicht mehr.
+fn cut_off<'a, 'b>(
+    def: &DistrictDef,
+    room: &Room,
+    furn: (&Furnishing, &BTreeSet<&str>),
+    place: PlaceId,
+    blocking: &[&'a Piece<'b>],
+) -> Vec<(&'a Piece<'b>, DecorProblem)> {
+    if blocking.is_empty() {
+        return Vec::new();
+    }
+    let paths = Paths::new(def, room, furn, place, &[]);
+    let all: Vec<Item> = blocking.iter().map(|p| obstacle(p)).collect();
+    if paths.worse(&all).is_none() {
         return Vec::new();
     }
     let (mut kept, mut out) = (Vec::new(), Vec::new());
     for &p in blocking {
-        kept.push(item(p));
-        if let Some(problem) = worse(&kept) {
+        kept.push(obstacle(p));
+        if let Some(problem) = paths.worse(&kept) {
             kept.pop();
             out.push((p, problem));
         }
@@ -773,6 +965,34 @@ fn cut_off<'a, 'b>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::placement::PortalPoint;
+
+    /// Zwischen einer Stuhlreihe und der Wand bleiben 0,61 m: Der Spieler passt hinein
+    /// (0,56 m), die Navigation nicht (0,6 m im 0,1-m-Raster).
+    #[test]
+    fn nische_hinter_der_stuhlreihe() {
+        let room = Room {
+            key: "r".into(),
+            inner: PlanRect::new(100, 100, 6_100, 5_100),
+            aprons: Vec::new(),
+            stair_zones: Vec::new(),
+            stair_blocks: Vec::new(),
+            starts: vec![PortalPoint {
+                point: [3_000, 4_500],
+                portal: 0,
+            }],
+            walls: [true; 4],
+        };
+        let row = |gap: i32| Item {
+            key: "stuhlreihe".into(),
+            footprint: Some(PlanRect::new(2_000, 100 + gap, 4_000, 1_500 + gap)),
+            slots: Vec::new(),
+        };
+        assert!(niches(&room, &[], &[]).is_empty());
+        assert!(niches(&room, &[], &[row(0)]).is_empty(), "an der Wand");
+        assert!(!niches(&room, &[], &[row(610)]).is_empty());
+        assert!(niches(&room, &[], &[row(900)]).is_empty(), "begehbar");
+    }
 
     /// Um 45° gedreht passt ein Quader neben einen anderen, auch wenn sich die Hüllen
     /// überdecken. Berührung ist keine Überlappung.

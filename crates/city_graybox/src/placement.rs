@@ -1424,8 +1424,11 @@ pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox,
     let layout = registry.district_layout(district)?;
     let gb = crate::build(def, layout);
     let mut furnishing = furnish(def, layout, &registry.objects, &gb);
-    let decor = (&registry.decor, registry.decor.district(district));
-    (furnishing.decor, furnishing.decor_findings) = decorate(def, layout, decor, &gb, &furnishing);
+    if let Some(decor) = registry.decor.district(district) {
+        let decor = (&registry.decor, decor);
+        (furnishing.decor, furnishing.decor_findings) =
+            decorate(def, layout, decor, &gb, &furnishing);
+    }
     Some((gb, furnishing))
 }
 
