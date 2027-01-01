@@ -1020,7 +1020,7 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 - Spontaner Bedarf (Kühlschrank leer, Toilette verstopft) erzeugt eine offene Haushaltsaufgabe. Das erste Mitglied, das sie in seiner Aktionswahl beansprucht, bekommt sie; für alle anderen ist sie reserviert. Die Beanspruchung läuft durch dieselbe deterministische Auflösungsphase wie Slot-Reservierungen.
 - Erledigt die zuständige Person die Aufgabe nicht in ihrem Zeitfenster, wird sie neu verteilt.
 - Der Spieler gehört in Version 1.0 keinem Mehrpersonen-Haushalt an; für ihn entfallen Haushaltsaufgaben.
-- Stand 2.6 (Notiz 0027): Haushaltsaufgaben sind „Vorräte einkaufen“ (Kiosk) und „Tafel“; Kochen ist je Person und keine Haushaltsaufgabe. Höchstens eine aktive Aufgabe je Haushalt, höchstens zwei erledigte je Tag. Die Verteilung um 04:00 nutzt keinen Zufall (Verfügbarkeit, Rolle, Gewissenhaftigkeit, `AgentId`); den Task sieht nur die Zuständige. Wer die Frist verpasst oder vor der Zahlung abbricht, ist für den Tag ausgeschlossen.
+- Stand 2.6 (Notiz 0027): Haushaltsaufgaben sind „Vorräte einkaufen“ (Kiosk) und „Tafel“; Kochen ist je Person und keine Haushaltsaufgabe. Höchstens eine aktive Aufgabe je Haushalt, höchstens zwei erledigte je Tag. Die Verteilung um 04:00 nutzt keinen Zufall (Verfügbarkeit, Rolle, Gewissenhaftigkeit, `AgentId`); den Task sieht nur die Zuständige. Wer die Frist verpasst oder vor der Zahlung abbricht, bekommt sie an dem Tag nicht noch einmal zugeteilt; eine offene Aufgabe darf auch diese Person nehmen (Notiz 0032).
 
 ### 3. Wirtschaftliche Ausfälle und Sackgassen
 
