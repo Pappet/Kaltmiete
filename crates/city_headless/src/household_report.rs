@@ -4,7 +4,7 @@
 //! `notunterkunft_mit_wohnung` kommt aus den Task-Ereignissen.
 
 use crate::GoodsMetrics;
-use crate::context::place_of_object;
+use crate::context::{RunContext, place_of_object};
 use city_content::{AccessRule, HouseholdKind, Registry};
 use city_core::{HouseholdId, PlaceId};
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
@@ -77,7 +77,7 @@ impl HouseholdMetrics {
 }
 
 /// Schlüssel einer Haushaltsaufgabe in Report und CSV.
-pub(crate) const fn chore_kind_key(kind: HouseholdKind) -> &'static str {
+const fn chore_kind_key(kind: HouseholdKind) -> &'static str {
     match kind {
         HouseholdKind::Groceries => "groceries",
         HouseholdKind::FoodBank => "food_bank",
@@ -87,8 +87,8 @@ pub(crate) const fn chore_kind_key(kind: HouseholdKind) -> &'static str {
 /// Haushalts-Kennzahlen des Tages `day` (0-basiert) am Tagesende: Differenz
 /// der Aufgabenzähler zu `before`, Bezieher aus `BenefitStats`, Verbrauch
 /// nach Quelle aus dem Waren-Verbrauch des Tages (`goods.consumed`) und der
-/// Vorrat je Haushalt. `shelter_with_home` setzt der Aufrufer.
-pub(crate) fn household_metrics(
+/// Vorrat je Haushalt. `shelter_with_home` setzt [`HouseholdLog`].
+fn household_metrics(
     registry: &Registry,
     before: &ChoreCounters,
     sim: &SimWorld,
@@ -125,7 +125,7 @@ pub(crate) fn household_metrics(
 }
 
 /// Schlüssel `<viertel>/<einheit>` der Haushalte, die jetzt da sind.
-pub(crate) fn household_keys_of(sim: &SimWorld) -> BTreeMap<HouseholdId, String> {
+fn household_keys_of(sim: &SimWorld) -> BTreeMap<HouseholdId, String> {
     let households = sim.world().resource::<Households>().0.values();
     households
         .map(|h| (h.id, format!("{}/{}", h.district, h.unit)))
@@ -134,7 +134,7 @@ pub(crate) fn household_keys_of(sim: &SimWorld) -> BTreeMap<HouseholdId, String>
 
 /// Schlüssel `<viertel>/<einheit>` eines Haushalts; ohne Eintrag (nicht vom
 /// Start) die ID in Anzeigeform.
-pub(crate) fn household_key(keys: &BTreeMap<HouseholdId, String>, hh: HouseholdId) -> String {
+fn household_key(keys: &BTreeMap<HouseholdId, String>, hh: HouseholdId) -> String {
     keys.get(&hh).cloned().unwrap_or_else(|| hh.to_string())
 }
 
@@ -223,4 +223,53 @@ pub(crate) fn uses_shelter_with_home(
         .get(&ev.agent)
         .and_then(|&e| world.get::<KnownPlaces>(e))
         .is_some_and(|k| k.home.is_some())
+}
+
+/// Misst die Haushalte je Tag.
+pub(crate) struct HouseholdLog {
+    /// Schlüssel aller Haushalte vom Start und des Spielers ab seinem Einzug, auch nach
+    /// einem Wegzug.
+    keys: BTreeMap<HouseholdId, String>,
+    /// Aufgabenzähler am Ende des Vortags.
+    before: ChoreCounters,
+    shelter: BTreeSet<PlaceId>,
+    /// `shelter_with_home` je Spieltag.
+    shelter_with_home: BTreeMap<u64, u64>,
+}
+
+impl HouseholdLog {
+    pub(crate) fn new(ctx: &RunContext, sim: &SimWorld) -> Self {
+        Self {
+            keys: household_keys_of(sim),
+            before: sim.world().resource::<HouseholdChores>().counters.clone(),
+            shelter: shelter_places(ctx.registry, &ctx.config.districts),
+            shelter_with_home: BTreeMap::new(),
+        }
+    }
+
+    /// Der Spieler ist eingezogen.
+    pub(crate) fn moved_in(&mut self, sim: &SimWorld) {
+        self.keys.extend(household_keys_of(sim));
+    }
+
+    pub(crate) fn observe(&mut self, sim: &SimWorld, ev: &TaskEvent) {
+        if uses_shelter_with_home(sim, &self.shelter, ev) {
+            *self.shelter_with_home.entry(ev.at.day()).or_default() += 1;
+        }
+    }
+
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet, mit seinen Waren
+    /// `goods`.
+    pub(crate) fn day_end(
+        &mut self,
+        registry: &Registry,
+        sim: &SimWorld,
+        goods: &GoodsMetrics,
+        day: u64,
+    ) -> HouseholdMetrics {
+        let mut metrics = household_metrics(registry, &self.before, sim, goods, &self.keys, day);
+        metrics.shelter_with_home = self.shelter_with_home.remove(&day).unwrap_or(0);
+        self.before = sim.world().resource::<HouseholdChores>().counters.clone();
+        metrics
+    }
 }

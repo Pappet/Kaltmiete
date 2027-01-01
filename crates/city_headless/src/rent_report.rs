@@ -3,6 +3,8 @@
 //! je Vertrag und der Zähler, Räumungen und Auflösungen zählen aus den beendeten
 //! Verträgen.
 
+use crate::context::RunContext;
+use crate::satisfaction::{ReductionRates, check_rent_reduction};
 use crate::{Violation, clock, payer_key};
 use city_content::{Expectation, Occupancy, Registry, UnitKind};
 use city_core::{Money, SimTime};
@@ -99,7 +101,7 @@ impl RentMetrics {
 
 /// Wohnungen, die ein privater Eigentümer vermietet: ohne die Spielerwohnung und
 /// ohne Gebäude der Stadt.
-pub(crate) fn lettable_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
+fn lettable_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
     let mut units = Vec::new();
     for def in districts.iter().filter_map(|d| registry.district(d)) {
         let private = def.buildings.iter().filter(|b| b.owner != CITY_OWNER);
@@ -113,7 +115,7 @@ pub(crate) fn lettable_units(registry: &Registry, districts: &[String]) -> Vec<U
 
 /// Wohnungen mit `occupancy: Player`. Über den Schlüssel erkennt man den Vertrag des
 /// Spielers auch, wenn es ihn nicht mehr gibt.
-pub(crate) fn player_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
+fn player_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
     let defs = districts.iter().filter_map(|d| registry.district(d));
     defs.filter_map(|def| {
         let (_, unit) = def.player_unit()?;
@@ -124,7 +126,7 @@ pub(crate) fn player_units(registry: &Registry, districts: &[String]) -> Vec<Uni
 
 /// Alle Verträge, laufende und beendete, je mit den Summen, die sie in `before`
 /// hatten.
-pub(crate) fn contracts_since<'a>(
+fn contracts_since<'a>(
     before: &'a Contracts,
     now: &'a Contracts,
 ) -> impl Iterator<Item = (&'a Contract, ContractStats)> {
@@ -136,12 +138,7 @@ pub(crate) fn contracts_since<'a>(
 
 /// Miet-Kennzahlen des Tages `day` (0-basiert) am Tagesende; `before` sind die
 /// Verträge am Ende des Vortags.
-pub(crate) fn rent_metrics(
-    before: &Contracts,
-    sim: &SimWorld,
-    lettable: &[UnitKey],
-    day: u64,
-) -> RentMetrics {
+fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u64) -> RentMetrics {
     let now = sim.contracts();
     let (counters, then) = (&now.counters, &before.counters);
     let vacant = lettable.iter().filter(|u| !now.by_unit.contains_key(u));
@@ -202,7 +199,7 @@ pub(crate) fn rent_metrics(
 /// Rückstand vor der Verrechnung mit der Kaution. Bei einer Räumung kommt das
 /// nicht vor: Sie liegt vor der neuen Miete. Die Wohnungen `player` zählen nicht:
 /// Erwartungen gelten für Bewohner (Notiz 0050).
-pub(crate) fn check_rent_on_time(
+fn check_rent_on_time(
     before: &Contracts,
     now: &Contracts,
     player: &[UnitKey],
@@ -227,4 +224,62 @@ pub(crate) fn check_rent_on_time(
         }
     })
     .collect()
+}
+
+/// Misst die Mieten je Tag und prüft „Miete pünktlich“ und „Mietminderung“.
+pub(crate) struct RentLog {
+    on_time: bool,
+    reductions: Vec<ReductionRates>,
+    lettable: Vec<UnitKey>,
+    player_units: Vec<UnitKey>,
+    /// Verträge am Ende des Vortags.
+    before: Contracts,
+}
+
+impl RentLog {
+    pub(crate) fn new(ctx: &RunContext, sim: &SimWorld) -> Self {
+        let expectations = &ctx.config.expectations;
+        let reductions = expectations.iter().filter_map(|e| match *e {
+            Expectation::RentReduction {
+                heating_percent: heating,
+                other_percent: other,
+            } => Some(ReductionRates { heating, other }),
+            _ => None,
+        });
+        Self {
+            on_time: expectations.contains(&Expectation::RentOnTime),
+            reductions: reductions.collect(),
+            lettable: lettable_units(ctx.registry, &ctx.config.districts),
+            player_units: player_units(ctx.registry, &ctx.config.districts),
+            before: sim.contracts().clone(),
+        }
+    }
+
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet.
+    pub(crate) fn day_end(
+        &mut self,
+        ctx: &RunContext,
+        sim: &SimWorld,
+        day: u64,
+        violations: &mut Vec<Violation>,
+    ) -> RentMetrics {
+        let (now, contracts) = (sim.now(), sim.contracts());
+        let metrics = rent_metrics(&self.before, sim, &self.lettable, day);
+        if self.on_time {
+            let player = &self.player_units;
+            violations.extend(check_rent_on_time(&self.before, contracts, player, now));
+        }
+        for &rates in &self.reductions {
+            violations.extend(check_rent_reduction(
+                contracts,
+                sim.defects(),
+                ctx.registry,
+                &ctx.object_keys,
+                rates,
+                now,
+            ));
+        }
+        self.before = contracts.clone();
+        metrics
+    }
 }

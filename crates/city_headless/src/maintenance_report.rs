@@ -5,6 +5,7 @@
 //! an diesem Tag behobenen gemeldeten Defekte und am Laufende die noch offenen
 //! (9.2).
 
+use crate::context::RunContext;
 use crate::{Violation, clock, payer_key};
 use city_content::Expectation;
 use city_core::{ObjectId, SimTime};
@@ -94,7 +95,7 @@ pub(crate) fn permille(part: u64, whole: u64) -> u32 {
 }
 
 /// Ticks in ganzen Minuten, gekappt auf `u32`.
-pub(crate) fn whole_minutes(ticks: u64) -> u32 {
+fn whole_minutes(ticks: u64) -> u32 {
     u32::try_from(ticks / SimTime::TICKS_PER_MINUTE).unwrap_or(u32::MAX)
 }
 
@@ -112,8 +113,8 @@ pub(crate) fn reaction_mean_minutes(c: &DefectCounters) -> BTreeMap<String, u32>
 }
 
 /// Instandhaltungs-Kennzahlen am Ende eines Tages (Issue #54, Entwurf 9.1)
-/// aus Zählern und Zustand; Auslastung und Verstöße setzt [`run`].
-pub(crate) fn maintenance_metrics(sim: &SimWorld, now: SimTime) -> MaintenanceMetrics {
+/// aus Zählern und Zustand; Auslastung und Verstöße setzt [`MaintenanceLog`].
+fn maintenance_metrics(sim: &SimWorld, now: SimTime) -> MaintenanceMetrics {
     let world = sim.world();
     let defects = sim.defects();
     let jobs = sim.craft_jobs();
@@ -257,7 +258,7 @@ pub(crate) fn check_repair_time(
 }
 
 /// Zustand des Auftrags eines offenen Defekts für die Meldung.
-pub(crate) fn job_state(d: &Defect, jobs: &CraftJobs) -> String {
+fn job_state(d: &Defect, jobs: &CraftJobs) -> String {
     let Some(job) = d.job.and_then(|id| jobs.active.get(&id)) else {
         return match d.retry_at {
             Some(t) => format!("keiner, Neuversuch {}", clock(t)),
@@ -268,5 +269,73 @@ pub(crate) fn job_state(d: &Defect, jobs: &CraftJobs) -> String {
         JobStatus::Queued => format!("{} in der Schlange", job.id.0),
         JobStatus::Assigned { agent, .. } => format!("{} zugeteilt an {agent}", job.id.0),
         JobStatus::Underway { agent, .. } => format!("{} unterwegs mit {agent}", job.id.0),
+    }
+}
+
+/// Misst die Instandhaltung je Tag und prüft die Erwartung „Reparaturzeit“, an jedem
+/// Tagesende für die seit der letzten Prüfung behobenen Defekte (Entwurf 9.2, Kritik 1
+/// I11).
+pub(crate) struct MaintenanceLog {
+    max_hours: Vec<u32>,
+    checked: SimTime,
+}
+
+impl MaintenanceLog {
+    pub(crate) fn new(expectations: &[Expectation], sim: &SimWorld) -> Self {
+        let max_hours = expectations.iter().filter_map(|e| match e {
+            Expectation::RepairTime { max_hours } => Some(*max_hours),
+            _ => None,
+        });
+        Self {
+            max_hours: max_hours.collect(),
+            checked: sim.now(),
+        }
+    }
+
+    /// Verstöße seit der letzten Prüfung; `open` zählt auch noch offene Defekte.
+    fn check(&self, ctx: &RunContext, sim: &SimWorld, open: bool) -> Vec<Violation> {
+        let now = sim.now();
+        let (defects, jobs, since) = (sim.defects(), sim.craft_jobs(), (self.checked, now));
+        let open_at = open.then_some(now);
+        let limits = self.max_hours.iter();
+        limits
+            .flat_map(|&max| {
+                check_repair_time(defects, jobs, &ctx.object_keys, max, since, open_at)
+            })
+            .collect()
+    }
+
+    /// `utilization_permille`: Auslastung der Handwerker am Tag, der gerade endet.
+    pub(crate) fn day_end(
+        &mut self,
+        ctx: &RunContext,
+        sim: &SimWorld,
+        utilization_permille: u32,
+        violations: &mut Vec<Violation>,
+    ) -> MaintenanceMetrics {
+        let found = self.check(ctx, sim, false);
+        self.checked = sim.now();
+        let metrics = MaintenanceMetrics {
+            craftsman_utilization_permille: utilization_permille,
+            repair_time_violations: found.len() as u32,
+            ..maintenance_metrics(sim, sim.now())
+        };
+        violations.extend(found);
+        metrics
+    }
+
+    /// Am Laufende zählen offene gemeldete Defekte (9.2), am letzten Tag `last`.
+    pub(crate) fn finish(
+        &self,
+        ctx: &RunContext,
+        sim: &SimWorld,
+        last: Option<&mut MaintenanceMetrics>,
+        violations: &mut Vec<Violation>,
+    ) {
+        let found = self.check(ctx, sim, true);
+        if let Some(last) = last {
+            last.repair_time_violations += found.len() as u32;
+        }
+        violations.extend(found);
     }
 }

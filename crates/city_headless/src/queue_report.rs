@@ -96,6 +96,15 @@ impl WaitStats {
         }
     }
 
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet.
+    pub(crate) fn day_end(&mut self, day: u64, keys: &BTreeMap<ObjectId, String>) -> WaitDay {
+        WaitDay {
+            queue_wait: self.queue_wait(day, keys),
+            impatience: self.impatience.remove(&day).unwrap_or(0),
+            interruptions: self.interruptions.remove(&day).unwrap_or_default(),
+        }
+    }
+
     /// Wartezeiten des Tages `day` (0-basiert) nach Schlüssel der Schlange;
     /// unbekannte Objekte unter ihrer ID.
     pub(crate) fn queue_wait(
@@ -124,4 +133,12 @@ impl WaitStats {
             })
             .collect()
     }
+}
+
+/// Warteschlangen und Unterbrechungen eines Spieltags, Felder wie in
+/// [`crate::DayMetrics`].
+pub(crate) struct WaitDay {
+    pub(crate) queue_wait: BTreeMap<String, QueueWait>,
+    pub(crate) impatience: u32,
+    pub(crate) interruptions: BTreeMap<u8, u32>,
 }

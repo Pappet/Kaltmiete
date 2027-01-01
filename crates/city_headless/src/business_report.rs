@@ -9,9 +9,7 @@
 use crate::{Violation, account_key};
 use city_content::{Expectation, Supply};
 use city_core::{AgentId, Money, SimTime};
-use city_sim::business::{
-    BusinessCatalog, BusinessCounters, Businesses, DepositCounters, is_deposit_machine,
-};
+use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, is_deposit_machine};
 use city_sim::{AccountId, ItemLocation, ItemStatus, Items, SimWorld};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,14 +186,14 @@ pub(crate) fn business_metrics(
 /// um 03:00) und die Kennzahl `restkunden_max_min`.
 pub(crate) struct ClosingWatch {
     /// Minuten der Erwartungen „Ladenschluss“ (leer ohne Erwartung).
-    pub(crate) checks: Vec<u64>,
+    checks: Vec<u64>,
     /// Schon erfasste Ladenschlüsse (Konto, Schluss). Zwei Verkaufsräume
     /// mit demselben Schluss zählen einmal.
-    pub(crate) seen: BTreeSet<(AccountId, SimTime)>,
+    seen: BTreeSet<(AccountId, SimTime)>,
     /// Fällige Prüfungen: (Prüftick, Konto, Schluss, Minuten).
-    pub(crate) due: BTreeSet<(SimTime, AccountId, SimTime, u64)>,
+    due: BTreeSet<(SimTime, AccountId, SimTime, u64)>,
     /// Schlüsse, nach denen die Einheit noch nicht leer gesehen wurde.
-    pub(crate) rest_open: BTreeSet<(AccountId, SimTime)>,
+    rest_open: BTreeSet<(AccountId, SimTime)>,
     /// Größter Rest je Spieltag des Schlusses (0-basiert) und Betrieb.
     pub(crate) rest_max: BTreeMap<u64, BTreeMap<String, u64>>,
 }
@@ -315,14 +313,15 @@ impl ClosingWatch {
         *m = (*m).max(minutes);
     }
 
-    /// Laufende: Einheiten, die seit ihrem Schluss nie leer waren, zählen bis
-    /// `end` (sonst stünde dort 0).
-    pub(crate) fn flush(&mut self, end: SimTime) {
+    /// Größter Rest je Spieltag (0-basiert) und Betrieb. Einheiten, die seit ihrem
+    /// Schluss nie leer waren, zählen bis zum Laufende `end` (sonst stünde dort 0).
+    pub(crate) fn finish(mut self, end: SimTime) -> BTreeMap<u64, BTreeMap<String, u64>> {
         for (account, closes) in std::mem::take(&mut self.rest_open) {
             if closes < end {
                 self.record_rest(&account, closes, end);
             }
         }
+        self.rest_max
     }
 
     /// Nachtprüfung um 03:00 (nur mit Erwartung): niemand ohne Dienst in einer
@@ -361,31 +360,27 @@ impl ClosingWatch {
     }
 }
 
-/// Pfanddeckung (Issue #79): Je Betrieb entsprechen die gebuchten Beträge dem
-/// Pfandwert der bewegten Gegenstände. Die Ungleichung gilt über alle Betriebe
-/// zusammen, denn Leergut darf an einem anderen Kiosk zurückgehen.
-pub fn check_deposit_backed(counters: &BTreeMap<AccountId, BusinessCounters>) -> Vec<String> {
-    let mut out = Vec::new();
-    for (account, c) in counters {
-        let d = &c.deposit;
-        for (what, booked, value) in [
-            ("ausgezahlt", d.paid_out, d.accepted),
-            ("vom Großhandel erstattet", d.refunded, d.picked_up),
-        ] {
-            if booked != value {
-                let key = account_key(account);
-                out.push(format!("`{key}`: {what} {booked}, Pfandwert {value}"));
-            }
-        }
+/// Misst die Betriebe je Tag.
+pub(crate) struct BusinessLog {
+    /// Zähler am Ende des Vortags.
+    pub(crate) before: BTreeMap<AccountId, BusinessCounters>,
+}
+
+impl BusinessLog {
+    pub(crate) fn new(sim: &SimWorld) -> Self {
+        let before = business_counters(sim);
+        Self { before }
     }
-    let total = |of: fn(&DepositCounters) -> Money| -> Money {
-        counters.values().map(|c| of(&c.deposit)).sum()
-    };
-    let (refunded, backed) = (total(|d| d.refunded), total(|d| d.paid + d.initial));
-    if refunded > backed {
-        out.push(format!(
-            "alle Betriebe: {refunded} erstattet, aber nur {backed} mit der Ware gekommen"
-        ));
+
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet, noch ohne
+    /// `rest_max_minutes`: Die letzte Kundschaft geht oft erst nach Mitternacht.
+    pub(crate) fn day_end(
+        &mut self,
+        sim: &SimWorld,
+        day: u64,
+    ) -> BTreeMap<String, BusinessMetrics> {
+        let metrics = business_metrics(&self.before, sim, day);
+        self.before = business_counters(sim);
+        metrics
     }
-    out
 }

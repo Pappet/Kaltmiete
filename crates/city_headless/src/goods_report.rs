@@ -162,3 +162,38 @@ pub fn check_item_conservation(
     }
     out
 }
+
+/// Misst die Waren je Tag und prüft die Waren-Erhaltung.
+pub(crate) struct GoodsLog {
+    conserve: bool,
+    /// Zähler am Ende des Vortags.
+    pub(crate) before: GoodsCounters,
+    /// Erhaltungslücke am Ende des Vortags je Warentyp.
+    gaps: BTreeMap<String, i64>,
+}
+
+impl GoodsLog {
+    pub(crate) fn new(expectations: &[Expectation], sim: &SimWorld) -> Self {
+        Self {
+            conserve: expectations.contains(&Expectation::ItemConservation),
+            before: sim.world().resource::<Items>().counters().clone(),
+            gaps: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn day_end(
+        &mut self,
+        registry: &Registry,
+        sim: &SimWorld,
+        violations: &mut Vec<Violation>,
+    ) -> GoodsMetrics {
+        let metrics = goods_metrics(&self.before, sim);
+        if self.conserve {
+            let (before, gaps, day) = (&self.before, &mut self.gaps, sim.now().day());
+            let found = check_item_conservation(registry, sim, before, &metrics, gaps, day);
+            violations.extend(found);
+        }
+        self.before = sim.world().resource::<Items>().counters().clone();
+        metrics
+    }
+}

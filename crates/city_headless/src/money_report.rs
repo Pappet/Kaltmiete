@@ -4,7 +4,7 @@
 use crate::Violation;
 use city_content::Expectation;
 use city_core::{FlowCategory, HouseholdId, Money, SimTime};
-use city_sim::{AccountId, Households, Ledger};
+use city_sim::{AccountId, Households, Ledger, SimWorld};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -135,5 +135,38 @@ pub(crate) fn money_metrics(
             .unwrap_or_default(),
         businesses,
         owners,
+    }
+}
+
+/// Misst das Geld je Tag und prüft die Geld-Erhaltung.
+pub(crate) struct MoneyLog {
+    conserve: bool,
+    /// Kontenbuch am Ende des Vortags.
+    before: Ledger,
+}
+
+impl MoneyLog {
+    pub(crate) fn new(expectations: &[Expectation], sim: &SimWorld) -> Self {
+        Self {
+            conserve: expectations.contains(&Expectation::MoneyConservation),
+            before: sim.ledger().clone(),
+        }
+    }
+
+    pub(crate) fn day_end(
+        &mut self,
+        sim: &SimWorld,
+        violations: &mut Vec<Violation>,
+    ) -> MoneyMetrics {
+        let ledger = sim.ledger().clone();
+        if self.conserve {
+            let day = sim.now().day();
+            violations.extend(check_money_conservation(&self.before, &ledger, day));
+        }
+        let households = sim.world().resource::<Households>();
+        let player = sim.player_household();
+        let metrics = money_metrics(&self.before, &ledger, households, player);
+        self.before = ledger;
+        metrics
     }
 }

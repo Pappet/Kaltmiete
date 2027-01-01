@@ -2,9 +2,10 @@
 //! (Statistik, nicht im Hash), dazu die Erwartung „Festhänger“ (Issue #121).
 
 use crate::Violation;
+use crate::context::RunContext;
 use city_content::Expectation;
 use city_core::{AgentId, PlaceId, SimTime};
-use city_sim::{LodStats, NavStats, StuckKind};
+use city_sim::{LodStats, NavStats, SimWorld, StuckKind};
 use serde::Serialize;
 
 /// LOD-Zuweisung eines Spieltags (Issue #120).
@@ -81,7 +82,7 @@ impl LodMetrics {
 }
 
 /// Wege der Körper seit dem Start, ohne die Untätiger.
-pub(crate) const fn walks(stats: &NavStats) -> u64 {
+const fn walks(stats: &NavStats) -> u64 {
     stats.edges + stats.inner
 }
 
@@ -135,4 +136,43 @@ pub(crate) fn check_stuck_bodies(
         out.push(violation(end, None, message));
     }
     out
+}
+
+/// Misst LOD 0 je Tag und prüft die Erwartung „Festhänger“.
+pub(crate) struct LodLog {
+    min_walks: Vec<u32>,
+    /// Zähler am Ende des Vortags.
+    before: (LodStats, NavStats),
+}
+
+impl LodLog {
+    pub(crate) fn new(expectations: &[Expectation], sim: &SimWorld) -> Self {
+        let min_walks = expectations.iter().filter_map(|e| match e {
+            Expectation::NoStuckBodies { min_walks_per_day } => Some(*min_walks_per_day),
+            _ => None,
+        });
+        Self {
+            min_walks: min_walks.collect(),
+            before: (sim.lod_stats(), sim.nav_stats()),
+        }
+    }
+
+    pub(crate) fn day_end(
+        &mut self,
+        ctx: &RunContext,
+        sim: &SimWorld,
+        violations: &mut Vec<Violation>,
+    ) -> LodMetrics {
+        let now = (sim.lod_stats(), sim.nav_stats());
+        let label = |id| ctx.label(id);
+        let place_key = |place| ctx.place_key(place);
+        for &min in &self.min_walks {
+            let (before, stats) = (&self.before.1, &now.1);
+            let found = check_stuck_bodies(before, stats, min, sim.now(), &label, &place_key);
+            violations.extend(found);
+        }
+        let metrics = LodMetrics::since(&self.before, &now);
+        self.before = now;
+        metrics
+    }
 }

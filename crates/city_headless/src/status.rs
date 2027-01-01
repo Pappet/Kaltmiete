@@ -7,7 +7,7 @@
 //!   Lohnausfall aus den Ereignissen; wer am Tagesende krank ist, aus dem Zustand,
 //!   denn ein Wegzug beendet einen Effekt ohne Ereignis.
 
-use crate::Resident;
+use crate::context::Resident;
 use city_content::Registry;
 use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime, Weekday};
 use city_sim::scheduler::AgentIndex;
@@ -139,7 +139,7 @@ impl StatusLog {
     }
 
     /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet, mit den jetzt
-    /// laufenden Effekten `active`.
+    /// laufenden Effekten `active` ([`active_cases`]).
     pub(crate) fn day_end(&mut self, active: BTreeMap<String, u32>, day: u64) -> StatusMetrics {
         let mut m = self.days.remove(&day).unwrap_or_default();
         m.active = active;
