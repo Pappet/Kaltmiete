@@ -29,6 +29,9 @@ Alle Programme gehen dieselben Schritte: Viertel aufbauen, bis zur Startzeit rec
 und rufen die Schritte selbst. Tests vergleichen die Hashes beider Wege. Ohne `start` bleibt
 alles wie bisher, jeder Hash ist gleich.
 
+*Nachtrag (2027-01-01):* Den Aufbau und den Vorlauf teilen sich die Programme jetzt in `city_run`
+(Notiz 0088). Selbst rechnen nur noch der Lauf mit Report und die Laufzeitmessung bis zum Einzug.
+
 ### Startwerte
 
 Alles steht im Feld `player`, jeder Eintrag darf fehlen:

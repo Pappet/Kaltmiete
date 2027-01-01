@@ -16,6 +16,7 @@ city_materials.workspace = true
 city_nav.workspace = true
 city_nav_grid.workspace = true
 city_physics.workspace = true
+city_run.workspace = true
 city_save.workspace = true
 city_scene.workspace = true
 city_sim.workspace = true

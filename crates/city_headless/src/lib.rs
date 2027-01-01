@@ -64,12 +64,10 @@
 
 use city_content::{
     AccessRule, BandMetric, Expectation, HouseholdKind, Occupancy, PlayerStartDef, Registry,
-    ScenarioDef, ScenarioIntent, Supply, UnitKind, resolve_intents,
+    ScenarioDef, ScenarioIntent, Supply, UnitKind,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
-use city_nav::NavBackend;
-use city_nav::geometry::NavGeometry;
-use city_nav_grid::GridBackend;
+use city_run::{Arrival, Nav, Plan};
 use city_sim::business::{
     BusinessCatalog, BusinessCounters, Businesses, DepositCounters, is_deposit_machine,
 };
@@ -95,7 +93,6 @@ use serde::Serialize;
 use status::SickDays;
 pub use status::StatusMetrics;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 mod bands;
 pub mod collector_report;
@@ -1034,36 +1031,37 @@ impl RunConfig {
         }
     }
 
-    /// Ein Spieler, der erst im Lauf einzieht, mit Viertel und Zeit.
-    fn late_player(&self) -> Option<(&str, &PlayerStartDef, SimTime)> {
-        let district = self.districts.first()?;
-        Some((district, self.player.as_ref()?, self.start?))
+    /// Was `city_run` daraus baut.
+    fn plan(&self) -> Plan<'_> {
+        Plan {
+            seed: self.seed,
+            districts: self.districts.clone(),
+            player: self.player.as_ref(),
+            start: self.start,
+            load_agents: self.load_agents,
+            nav: match self.nav {
+                NavMode::Off => Nav::Off,
+                NavMode::Grid => Nav::Grid,
+            },
+            intents: &self.intents,
+        }
     }
 
-    /// Wie [`Self::late_player`]. Ein Lauf, der vor dem Einzug endet, hätte nie einen
-    /// Spieler und sagt das lieber gleich.
-    fn entry(&self) -> Result<Option<SimTime>, String> {
-        let entry = self.late_player().map(|(.., at)| at);
-        match entry.filter(|&at| at >= SimTime::at(self.days, 0, 0)) {
+    /// Ein Spieler, der erst im Lauf einzieht. Ein Lauf, der vor dem Einzug endet, hätte nie
+    /// einen und sagt das lieber gleich.
+    fn arrival(&self) -> Result<Option<Arrival<'_>>, String> {
+        let arrival = self.plan().arrival();
+        let at = arrival.as_ref().map(|a| a.at);
+        match at.filter(|&at| at >= SimTime::at(self.days, 0, 0)) {
             Some(at) => Err(format!(
                 "Der Spieler zieht erst an Tag {} ein, der Lauf endet nach Tag {}; `--days` \
                  verlängert ihn",
                 at.day() + 1,
                 self.days
             )),
-            None => Ok(entry),
+            None => Ok(arrival),
         }
     }
-}
-
-/// Lässt den Spieler einziehen, der erst jetzt kommt.
-fn move_in(sim: &mut SimWorld, config: &RunConfig, registry: &Registry) -> Result<(), String> {
-    let Some((district, player, _)) = config.late_player() else {
-        return Ok(());
-    };
-    sim.spawn_player(registry, district, player)
-        .map(|_| ())
-        .map_err(|e| format!("Spieler: {e}"))
 }
 
 /// Ein abgeschlossener (oder am Laufende noch offener) Task eines Agenten.
@@ -1155,71 +1153,16 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
-/// Baut die Welt eines Laufs, wie sie der Spieler vorfindet: Viertel in Reihenfolge,
-/// Spieler, Last-Agenten, Navigation, Intents, auch die nach dem Ende des Laufs; die
-/// bleiben ungenutzt. Zieht der Spieler später ein, rechnet sie bis dahin vor
-/// ([`SimWorld::run_to_entry`]). Liefert die Welt mit der Zahl der Bewohner.
+/// Baut die Welt eines Laufs, wie sie der Spieler vorfindet ([`city_run::build`]): Zieht er
+/// später ein, rechnet sie bis dahin vor. Liefert die Welt mit der Zahl der Bewohner.
 pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
-    let (mut sim, residents) = build_quarter(config, registry)?;
-    if let Some((district, player, at)) = config.late_player() {
-        sim.run_to_entry(registry, district, player, at, |_| ())
-            .map_err(|e| format!("Spieler: {e}"))?;
+    let plan = config.plan();
+    let arrival = plan.arrival();
+    let (mut sim, residents) = city_run::build(plan, registry)?;
+    if let Some(arrival) = arrival {
+        arrival.run_up(&mut sim, registry, |sim, to| sim.run_until(to, true))?;
     }
     Ok((sim, residents))
-}
-
-/// [`build_world`] bei Tick 0. Ein Spieler mit [`RunConfig::start`] fehlt noch, für ihn
-/// ist [`move_in`].
-fn build_quarter(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
-    let mut sim = SimWorld::new(config.seed, registry);
-    let mut residents = 0;
-    for district in &config.districts {
-        residents += sim
-            .populate_district(registry, district)
-            .map_err(|e| format!("Viertel `{district}`: {e}"))?
-            .residents;
-    }
-    if let (Some(player), Some(district), None) =
-        (&config.player, config.districts.first(), config.start)
-    {
-        sim.spawn_player(registry, district, player)
-            .map_err(|e| format!("Spieler: {e}"))?;
-    }
-    // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
-    for i in 0..config.load_agents {
-        sim.spawn_agent(AgentId(i));
-    }
-    if config.nav == NavMode::Grid {
-        let (backend, geometry) = grid_nav(registry, &config.districts)?;
-        sim.set_nav(backend, geometry)
-            .map_err(|e| format!("Raster-Navigation: {e}"))?;
-    }
-    if let Some(district) = config.districts.first() {
-        let intents =
-            resolve_intents(registry, district, &config.intents).map_err(|e| e.to_string())?;
-        for (tick, intent) in intents {
-            sim.push_intent(tick, intent)
-                .map_err(|e| format!("Intent für {tick}: {e}"))?;
-        }
-    }
-    Ok((sim, residents))
-}
-
-/// Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für genau ein
-/// Viertel; Kopien lehnt sie ab.
-fn grid_nav(
-    registry: &Registry,
-    districts: &[String],
-) -> Result<(Arc<dyn NavBackend>, NavGeometry), String> {
-    let [district] = districts else {
-        return Err(format!(
-            "Raster-Navigation: nur ein Viertel, nicht {}",
-            districts.len()
-        ));
-    };
-    let geometry = city_graybox::registry_nav_geometry(registry, district)
-        .ok_or_else(|| format!("Raster-Navigation: Viertel `{district}` fehlt"))?;
-    Ok((Arc::new(GridBackend), geometry))
 }
 
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
@@ -1239,8 +1182,9 @@ pub(crate) fn run_with_hook(
 ) -> Result<Report, String> {
     // Der Report zählt ab Tag 1, auch wenn der Spieler später einzieht: So stehen die
     // Hashes des Viertels davor mit da und sind die eines Laufs ohne ihn (Notiz 0060).
-    let entry = config.entry()?;
-    let (mut sim, resident_count) = build_quarter(config, registry)?;
+    let arrival = config.arrival()?;
+    let entry = arrival.as_ref().map(|a| a.at);
+    let (mut sim, resident_count) = city_run::build(config.plan(), registry)?;
     let residents = residents_of(&sim, registry);
 
     let mut tasks: Vec<Task> = Vec::new();
@@ -1383,9 +1327,11 @@ pub(crate) fn run_with_hook(
         // Zusätzliche Haltepunkte nach den Ladenschlüssen im Abschnitt
         // (Entwurf 8, F10) und beim Einzug des Spielers; der letzte ist `target`.
         for stop in closings.plan(&sim, target) {
-            if let Some(at) = entry.filter(|&at| at >= sim.now() && at < stop) {
+            let due = |a: &&Arrival| a.at >= sim.now() && a.at < stop;
+            if let Some(arrival) = arrival.as_ref().filter(due) {
+                let at = arrival.at;
                 sim.run_until(at, true);
-                move_in(&mut sim, config, registry)?;
+                arrival.move_in(&mut sim, registry)?;
                 household_keys.extend(household_keys_of(&sim));
                 eprintln!("{}", run_up_line(at, at));
             }

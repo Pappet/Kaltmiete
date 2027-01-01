@@ -3,9 +3,10 @@
 //! Ein geladener Lauf gibt je Spieltag dieselbe Zeile aus wie der Lauf, aus dem
 //! er stammt. Einen Report gibt es nicht: Er zählt ab dem ersten Tag.
 
-use crate::{NavMode, Report, RunConfig, SAMPLE_MINUTES, grid_nav, run_with_hook};
+use crate::{NavMode, Report, RunConfig, SAMPLE_MINUTES, run_with_hook};
 use city_content::{Registry, ScenarioDef};
 use city_core::SimTime;
+use city_run::grid_nav;
 use city_save::file::{Autosaves, write_atomic};
 use city_save::game::{SavedGame, Setup, next_autosave};
 use city_save::session::SessionLog;
@@ -133,7 +134,7 @@ pub fn run_saving(
     targets.check()?;
     let end = SimTime::at(config.days, 0, 0);
     // Vor dem Einzug gibt es keinen Stand: Das Laden legt keinen Spieler an.
-    let start = config.entry()?.unwrap_or(SimTime::ZERO);
+    let start = config.arrival()?.map_or(SimTime::ZERO, |a| a.at);
     let mut saver = Saver::new(targets, setup, content_checksum, start, end);
     let report = run_with_hook(config, registry, |sim| saver.after_step(sim))?;
     Ok((report, saver.failed))

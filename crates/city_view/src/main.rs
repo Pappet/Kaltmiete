@@ -102,7 +102,6 @@ use std::{
     borrow::Borrow,
     path::{Path, PathBuf},
     process::{ExitCode, Termination},
-    sync::Arc,
     time::Duration,
 };
 
@@ -121,8 +120,8 @@ use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, LapseGoal, SimTime};
 use city_materials::LayeredMaterialPlugin;
 use city_nav::geometry::NavGeometry;
-use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
+use city_run::{Nav, Plan};
 use city_scene::SceneLayout;
 use city_sim::player::run_up_line;
 use city_sim::{SimWorld, object_id};
@@ -308,28 +307,22 @@ fn build<M: Borrow<ModelSet>>(
     models: impl FnOnce(&Registry) -> M,
 ) -> Result<(Content, SimWorld, ScenarioDef, M), String> {
     let (Stage { content, nav }, models) = stage(args, &scenario, models)?;
-    let (registry, district) = (&content.registry, &content.district);
-    let mut sim = SimWorld::new(scenario.seed, registry);
-    for d in scenario.districts() {
-        sim.populate_district(registry, &d)
-            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
-    }
-    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
-    let entry = scenario.start_time().map_err(|e| e.to_string())?;
-    if let (Some(player), None) = (&scenario.player, entry) {
-        sim.spawn_player(registry, district, player)
-            .map_err(|e| format!("Spieler: {e}"))?;
-    }
-    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
-    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
-    sim.set_nav(Arc::new(GridBackend), nav)
-        .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
+    let registry = &content.registry;
+    let plan = Plan {
+        // Nur für das gezeigte Viertel, aus derselben Geometrie wie das Bild.
+        nav: Nav::Geometry(nav),
+        // Die des Szenarios wendet die Ansicht nicht an.
+        intents: &[],
+        ..Plan::from_scenario(&scenario)?
+    };
+    let arrival = plan.arrival();
+    let (mut sim, _) = city_run::build(plan, registry)?;
     let t0 = std::time::Instant::now();
-    if let (Some(player), Some(at)) = (&scenario.player, entry) {
-        sim.run_to_entry(registry, district, player, at, |now| {
-            eprintln!("{}", run_up_line(now, at));
-        })
-        .map_err(|e| format!("Spieler: {e}"))?;
+    if let Some(arrival) = arrival {
+        arrival.run_up(&mut sim, registry, |sim, to| {
+            sim.run_until(to, true);
+            eprintln!("{}", run_up_line(sim.now(), arrival.at));
+        })?;
     }
     sim.run_until(start.max(sim.now()), true);
     eprintln!(
