@@ -213,10 +213,9 @@ fn findet_eingebaute_fehler() {
             sabotage: Some(sabotage),
             ..start("neues_spiel", NavMode::Off)
         };
-        let (_, result) = play(&start, 1, 1);
-        let found = result
-            .err()
-            .unwrap_or_else(|| panic!("{sabotage:?} bleibt verborgen"));
+        // Nicht in jedem Spiel kommt vor, was der Fehler braucht.
+        let found = (1..=10).find_map(|seed| play(&start, seed, 1).1.err());
+        let found = found.unwrap_or_else(|| panic!("{sabotage:?} bleibt verborgen"));
         println!("{sabotage:?}: {}\n{:#?}", found.error, found.steps);
         assert!(found.error.contains(error), "{sabotage:?}: {}", found.error);
         assert!(found.steps.len() <= most, "{sabotage:?}: {:?}", found.steps);

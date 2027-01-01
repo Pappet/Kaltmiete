@@ -376,14 +376,21 @@ impl Player {
 
     /// Ein Einfall.
     fn turn(&mut self, game: &mut Game) -> Played {
-        if self.dice.percent(3) {
+        // Am ehesten geht beim Laden etwas verloren, das gerade läuft.
+        let running = game.sim.autopilot() || game.sim.player_task().is_some();
+        if self.dice.percent(if running { 10 } else { 3 }) {
             self.count("speichern und laden");
+            if game.sim.autopilot() {
+                self.count("im Autopilot laden");
+            } else if running {
+                self.count("mitten in einer Tätigkeit laden");
+            }
             game.apply(Step::Reload)?;
         }
         let busy = game.sim.player_task().is_some();
         let autopilot = !self.by_hand(game);
-        let flicker = if self.mood == Mood::Flicker { 30 } else { 3 };
-        if self.dice.percent(flicker) || autopilot && self.dice.percent(25) {
+        let flicker = if self.mood == Mood::Flicker { 30 } else { 8 };
+        if self.dice.percent(flicker) || autopilot && self.dice.percent(10) {
             return self.toggle(game);
         }
         match self.dice.below(100) {
