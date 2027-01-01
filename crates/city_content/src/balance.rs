@@ -28,6 +28,7 @@ mod decision;
 mod estate;
 mod gigs;
 mod items;
+mod letting;
 mod pastime;
 mod player;
 mod profile;
@@ -42,6 +43,8 @@ pub use estate::EstateBalance;
 pub(crate) use estate::check_estate;
 pub use gigs::GigBalance;
 pub use items::ItemsBalance;
+pub(crate) use letting::check_letting;
+pub use letting::{ApplicantProfile, LettingBalance};
 pub(crate) use pastime::check_pastime;
 pub use pastime::{
     PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK, PASTIME_WALK_TASK, PastimeBalance,
@@ -124,6 +127,9 @@ pub struct BalanceDef {
     /// Hauskauf des Spielers beim Makler (M5, Notiz 0093).
     #[serde(default)]
     pub estate: EstateBalance,
+    /// Neuvermietung im Haus des Spielers: Bewerber und Einzug (M5, Notiz 0098).
+    #[serde(default)]
+    pub letting: LettingBalance,
     /// Aktionswahl: Gewichte und Schwellen der Bewertung (Issue #58, Notiz 0048).
     #[serde(default)]
     pub decision: DecisionBalance,
@@ -1018,6 +1024,7 @@ impl BalanceDef {
         out.extend(self.player.findings());
         out.extend(self.gigs.findings());
         out.extend(self.estate.findings());
+        out.extend(self.letting.findings());
         out.extend(self.decision.findings());
         out.extend(self.pastime.findings());
         out.extend(choices::findings(&self.choices));

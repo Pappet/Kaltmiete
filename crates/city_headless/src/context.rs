@@ -2,7 +2,7 @@
 
 use crate::RunConfig;
 use city_content::Registry;
-use city_core::{AgentId, HouseholdId, ObjectId, PlaceId};
+use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, SimTime};
 use city_sim::components::PlayerControlled;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{HouseholdMember, ObjectIndex, PlaceIndex, Role, SimWorld, SmartObject};
@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct RunContext<'a> {
     pub(crate) config: &'a RunConfig,
     pub(crate) registry: &'a Registry,
-    /// Bewohner beim Start, auch nach einem Auszug.
+    /// Bewohner beim Start und wer später einzog (Notiz 0098), auch nach einem Auszug.
     pub(crate) residents: BTreeMap<AgentId, Resident>,
     /// Wie viele von ihnen eine Rolle mit Schichten haben, je Rolle.
     pub(crate) shift_roles: BTreeMap<String, usize>,
@@ -48,6 +48,25 @@ impl<'a> RunContext<'a> {
         }
     }
 
+    /// Nimmt auf, wer seit dem letzten Mal eingezogen ist. Gibt es jemanden?
+    pub(crate) fn add_newcomers(&mut self, sim: &SimWorld) -> bool {
+        let known = self.residents.len();
+        let agents = sim.world().resource::<AgentIndex>();
+        let player = sim.player();
+        // Billig, solange niemand neu ist: In jedem Messabschnitt gefragt.
+        let new = |id: &&AgentId| player != Some(**id) && !self.residents.contains_key(id);
+        if !agents.0.keys().any(|id| new(&id)) {
+            return false;
+        }
+        for (id, mut resident) in residents_of(sim, self.registry) {
+            let household = resident.household;
+            let contract = household.and_then(|h| sim.contracts().of_tenant(h));
+            resident.since = contract.map_or(SimTime::ZERO, |c| c.start);
+            self.residents.entry(id).or_insert(resident);
+        }
+        self.residents.len() > known
+    }
+
     /// Name eines Agenten in Meldungen, mit seiner Rolle.
     pub(crate) fn label(&self, id: AgentId) -> String {
         let role = self.residents.get(&id).and_then(|r| r.role.as_deref());
@@ -67,6 +86,8 @@ impl<'a> RunContext<'a> {
 
 /// Agent mit Rolle und Pflicht-Tags.
 pub(crate) struct Resident {
+    /// Einzug; 0 für alle vom Start. Schichten davor sind nicht seine.
+    pub(crate) since: SimTime,
     pub(crate) role: Option<String>,
     pub(crate) duty_tags: Vec<String>,
     /// Haushalt beim Start; sein Abgang beendet die Schichten.
@@ -106,6 +127,7 @@ pub(crate) fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<Agen
             Some((
                 id,
                 Resident {
+                    since: SimTime::ZERO,
                     role,
                     duty_tags,
                     household: world.get::<HouseholdMember>(e).map(|m| m.0),

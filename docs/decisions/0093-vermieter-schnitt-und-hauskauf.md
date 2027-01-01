@@ -135,7 +135,7 @@ Gebaut ist überall die Empfehlung.
 ## Folgen
 
 - **5.4:** `contract_terms` nennt den Vermieter aus dem Content. Wer im Haus des Spielers neu vermietet, muss dort den
-  Eigentümer aus `Estate` einsetzen.
+  Eigentümer aus `Estate` einsetzen. *Nachtrag:* umgesetzt, siehe Notiz 0098.
 - **5.3:** ersetzt die selbsttätige Bestellung. `ActorRights::may_modify` hat den Arm für Eigentümer schon.
 - Ein zweites Haus bräuchte eine Liste statt `Option<House>`. Das ist erst nach dem MVP ein Thema.
 - Ein anderer Eigentümer von Haus C im Content macht Stände mit gekauftem Haus unladbar, wie jeder Wechsel des

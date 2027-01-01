@@ -12,6 +12,7 @@ use city_sim::player::{Message, MessageKind, PlayerDefect, PlayerRent};
 use city_sim::rent::DunningStage;
 
 pub mod house;
+pub mod letting;
 
 /// Breite des Kastens in Zeichen.
 pub const POST_CHARS: usize = 45;
@@ -228,6 +229,9 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         | MessageKind::HouseRateOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. } => house::title(kind, registry).unwrap_or_default(),
+        MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. }
+        | MessageKind::TenantCancelled { .. } => letting::title(kind, registry).unwrap_or_default(),
     }
 }
 
@@ -247,13 +251,16 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Reinstated { .. }
         | MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
-        | MessageKind::HousePaidOff { .. } => Tone::Bright,
+        | MessageKind::HousePaidOff { .. }
+        | MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. } => Tone::Bright,
         MessageKind::Reminder { .. }
         | MessageKind::SecondReminder { .. }
         | MessageKind::Defect { .. }
         | MessageKind::Stored { .. }
         | MessageKind::Warning { .. }
-        | MessageKind::HouseRateOpen { .. } => Tone::Notice,
+        | MessageKind::HouseRateOpen { .. }
+        | MessageKind::TenantCancelled { .. } => Tone::Notice,
         MessageKind::Termination { .. }
         | MessageKind::Eviction { .. }
         | MessageKind::Dismissal { .. }
@@ -396,6 +403,9 @@ pub fn message_detail(
         | MessageKind::HouseRateOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }) => house::detail(kind, now).unwrap_or_default(),
+        kind @ (MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. }
+        | MessageKind::TenantCancelled { .. }) => letting::detail(kind).unwrap_or_default(),
     }
 }
 

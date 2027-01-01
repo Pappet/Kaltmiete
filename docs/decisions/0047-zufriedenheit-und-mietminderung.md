@@ -259,7 +259,7 @@ Das prüft `RepairTime`.
 - **Jahreszeit:** Der Satz von 40 % gilt laut #61 für die Heizperiode. Der Code prüft keine Jahreszeit, weil
   das MVP fest im Spätherbst spielt. Echte Jahreszeiten brauchen einen zweiten Satz.
 - **Neuvermietung (M5):** Ein neuer Mieter erbte die offenen Mängel und ihre Reaktionszeit. Dann ist auf
-  den Vertragsbeginn zuzuschneiden.
+  den Vertragsbeginn zuzuschneiden. *Nachtrag:* für die Reaktionszeit umgesetzt, siehe Notiz 0098.
 - **Schlafverhalten (#159):** Ändert es die Wachzeit, sind die Grenzen in Minuten je Kopf nachzumessen.
 - **Monitor (#60, zweiter Teil)** liest `satisfaction()` und `satisfaction_details()`. Nach einem Auszug
   und direkt nach dem Laden fehlt dort ein Eintrag.
