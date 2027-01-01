@@ -2282,7 +2282,7 @@ fn fast_path_matches(leisure: bool) {
 
 /// Ereignissprung gleich vollem Lauf mit Mängeln (Issue #54, Entwurf 10.2):
 /// `maengel_7_tage` Seed 1 über zwei Tage. Im Fenster liegen drei Ausfälle
-/// ab Start, ihre Meldungen, die Fristen der Eigentümer (8 h und 24 h),
+/// ab Start, ihre Meldungen, die Fristen der Eigentümer (8 h und 20 h),
 /// Zuteilung, Fahrt, Reparatur und Zahlung an die Außenwelt; Meldungen und
 /// Reparaturen liegen zwischen den Vergleichspunkten. Gleich sind
 /// `state_hash` alle 5 Spielminuten, die Task-Ereignisse, die Ereignisse der
@@ -4356,7 +4356,7 @@ fn weekend_faucet_failure_keeps_critical_needs() {
 /// Issue #54, Akzeptanz 6 (Entwurf 13.1 Nr. 6, 9.2, O8): Am Freitag um 08:00
 /// fällt in jedem Haus ein Wasserhahn aus, je bei einer Politik:
 /// „gewissenhaft“ (Haus A, 2 h, im Test gesetzt), „normal“ (Haus B, 8 h),
-/// „sparsam“ (Haus C, 24 h). Gewissenhaft wird noch am Freitag repariert, die
+/// „sparsam“ (Haus C, 20 h). Gewissenhaft wird noch am Freitag repariert, die
 /// beiden anderen in der Samstags-Halbschicht, alle in 72 h ab der Meldung
 /// („Reparaturzeit“ im Lauf grün).
 #[test]
@@ -4516,14 +4516,13 @@ fn craftsman_does_not_go_home_to_drink_on_duty() {
 }
 
 /// Issue #54 (Entwurf 9.2, Kritik 2 W8, O8): schlimmster Fall über das
-/// Wochenende bei „sparsam“ (Haus C, 24 h). Der Ausfall am Freitag liegt so,
+/// Wochenende bei „sparsam“ (Haus C, 20 h). Der Ausfall am Freitag liegt so,
 /// dass die Frist am Samstag nach der letzten möglichen Zuteilung der
 /// Halbschicht endet (Hahn: 30 min Arbeit plus 60 min Aufschlag, späteste
 /// Zuteilung 11:00; Herd: 60 + 60 min, 10:30). Der Auftrag wartet bis
-/// Montag 07:30. Gerechnet sind es etwa 70 h ab der Meldung; geprüft gegen
-/// „Reparaturzeit 72 h“. Über die Seeds 1–36 sind es höchstens gut 71 h beim
-/// Herd und 70 h beim Hahn (Issue #132, Notiz 0053). Die Grenze trägt nur
-/// einen Auftrag: Ein zweiter am selben Montag kommt später.
+/// Montag 07:30, gerechnet etwa 66 h ab der Meldung; geprüft gegen
+/// „Reparaturzeit 72 h“. Messwerte über die Seeds 1–36 in Notiz 0053. Zwei
+/// Mängel am selben Tag prüft `two_stoves_on_one_friday_within_72_hours`.
 ///
 /// Der Haushalt kommt über das Wochenende (Issue #111): `CriticalNeeds` bleibt
 /// auch beim Herd grün, obwohl die Läden sonntags zu sind. Er isst kalt; ohne
@@ -4536,12 +4535,12 @@ fn weekend_worst_case_sparsam_within_72_hours() {
     for (key, at, latest) in [
         (
             "c_flat_2_faucet",
-            SimTime::at(4, 11, 0),
+            SimTime::at(4, 15, 0),
             SimTime::at(5, 11, 0),
         ),
         (
             "c_flat_2_stove",
-            SimTime::at(4, 10, 30),
+            SimTime::at(4, 14, 30),
             SimTime::at(5, 10, 30),
         ),
     ] {
@@ -4572,6 +4571,37 @@ fn weekend_worst_case_sparsam_within_72_hours() {
         println!("{key}: {h:.1} h ab Meldung");
         assert!(h <= 72.0, "{key}: {h:.1} h");
         assert!(report.violations.is_empty(), "{:?}", report.violations);
+    }
+}
+
+/// Issue #132: In Haus C fallen am selben Freitag zwei Herde aus, der
+/// Handwerker macht einen nach dem anderen. Ausfall um 10:30: Mit 20 h Reaktion
+/// kommen beide am Samstag dran, mit 24 h kam der zweite am Montag und nach mehr
+/// als 72 h. Ausfall um 14:30: Die Frist endet nach der letzten Zuteilung am
+/// Samstag, und der Auftrag wartet bis Montag.
+#[test]
+fn two_stoves_on_one_friday_within_72_hours() {
+    let (mut config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
+    config.days = 8;
+    let stoves = ["c_flat_1_stove", "c_flat_2_stove"];
+    for seed in 1..=3 {
+        config.seed = seed;
+        for at in [SimTime::at(4, 10, 30), SimTime::at(4, 14, 30)] {
+            let (report, defects) = run_failing(&config, &registry, at, &stoves);
+            for key in stoves {
+                let ctx = format!("Seed {seed}, Ausfall {at:?}, {key}");
+                let id = city_sim::object_id("mini", key);
+                let d = defects.closed.values().find(|d| d.object == id);
+                let d = d.unwrap_or_else(|| panic!("{ctx}: nicht behoben"));
+                let reported = d.report.as_ref().expect("gemeldet").reported_at;
+                let fixed = d.fixed_at.unwrap();
+                let h = (fixed - reported) as f64 / SimTime::TICKS_PER_HOUR as f64;
+                println!("{ctx}: gemeldet {reported:?}, behoben {fixed:?}, {h:.1} h");
+                assert_eq!(reported.day(), 4, "{ctx}: Freitag gemeldet");
+                assert!(h <= 72.0, "{ctx}: {h:.1} h");
+            }
+            assert!(report.violations.is_empty(), "{:?}", report.violations);
+        }
     }
 }
 
