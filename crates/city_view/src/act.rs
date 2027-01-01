@@ -29,7 +29,6 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
 use city_core::{Intent, ItemAction, ItemId, ObjectId, PlaceId, SimTime, TimeScale};
 use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
@@ -39,11 +38,13 @@ use crate::act_text::{self, Row};
 use crate::aim::{self, Aim, AimedObject};
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::camera::{ViewWindow, unfocused};
 use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 use crate::post::{PAUSED, Post};
+use crate::post_text::house;
 use crate::recap;
 use crate::till::Desk;
 use crate::till_text::TAKE_OVER;
@@ -146,7 +147,7 @@ impl Offer {
         }
         (self.object, self.item) = (object, item);
         (self.rows, self.closed) = (rows, closed);
-        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str());
+        let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str()) || r.id == house::BUY;
         let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str()) || of_board(r);
         let kept = self.selected().map(|i| &self.rows[i]);
         let crowded = self.rows.len() > 1;
@@ -283,7 +284,7 @@ pub fn grip(
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     fixed: Res<Time<Fixed>>,
     sim: Res<Sim>,
     mut clock: ResMut<Clockwork>,
@@ -293,7 +294,7 @@ pub fn keys(
     mut player: ResMut<Player>,
     resting: Option<Res<Resting>>,
 ) {
-    if window.is_some_and(|w| !w.focused) {
+    if unfocused(&window) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyQ) && !doing.busy() {
@@ -329,14 +330,13 @@ pub fn keys(
 #[allow(clippy::type_complexity)]
 fn paused_keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (sim, clock): (Res<Sim>, Res<Clockwork>),
     (offer, doing, aim): (Res<Offer>, Res<Doing>, Option<Res<Aim>>),
     (post, resting, desk): (Option<Res<Post>>, Option<Res<Resting>>, Option<Res<Desk>>),
     mut note: ResMut<Note>,
 ) {
-    if !clock.paused || clock.held || window.is_some_and(|w| !w.focused) || sim.0.player().is_none()
-    {
+    if !clock.paused || clock.held || unfocused(&window) || sim.0.player().is_none() {
         return;
     }
     let by_hand = matches!(aim.as_deref(), Some(Aim::Door { .. } | Aim::Switch(_)));
@@ -419,6 +419,9 @@ pub fn answers(
                 | PlayerEventKind::Evicted { .. }
                 | PlayerEventKind::ArrearsPaid { .. }
                 | PlayerEventKind::DepositPaid { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
+                | PlayerEventKind::LettingRejected(_)
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
@@ -529,6 +532,7 @@ pub fn offer(
         let closed_to_staff = shut_by_time(&sim.0, plan, aimed.place, false);
         let options = sim.0.player_options(aimed.object).into_iter();
         let gigs = sim.0.player_gigs();
+        let for_sale = sim.0.house_offer();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             let known = content.registry.interactions.get(&o.interaction);
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
@@ -543,7 +547,12 @@ pub fn offer(
             let name = match (o.serves, posted) {
                 (true, _) => TAKE_OVER.to_owned(),
                 (_, Some(posted)) => posted,
-                _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                _ => match &for_sale {
+                    Some(offer) if o.interaction == house::BUY => {
+                        house::offer(&content.registry, &offer.building)
+                    }
+                    _ => known.map_or_else(|| o.interaction.clone(), |i| i.name.clone()),
+                },
             };
             let id = o.interaction;
             Row {

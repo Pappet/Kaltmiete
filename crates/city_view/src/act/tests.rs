@@ -21,6 +21,7 @@ use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::till::TillPlugin;
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
+use bevy::window::PrimaryWindow;
 use city_content::ScenarioDef;
 use city_core::AgentId;
 use city_graybox::Side;
@@ -151,7 +152,7 @@ fn point_at(app: &mut App, object: &str) {
     app.world_mut().run_system_once(offer).unwrap();
 }
 
-fn offered(app: &App) -> &Offer {
+pub(crate) fn offered(app: &App) -> &Offer {
     app.world().resource()
 }
 
@@ -400,10 +401,11 @@ fn kuendigen_nur_mit_wahl() {
     assert_eq!(picked(&o).as_deref(), Some(QUIT));
 }
 
-/// Am Brett ist nie etwas vorgewählt, auch nicht bei einer einzigen Zeile.
+/// Am Brett und am Aushang des Maklers ist nie etwas vorgewählt, auch nicht bei einer einzigen
+/// Zeile.
 #[test]
 fn am_brett_nur_mit_wahl() {
-    let [crates, repair, back, rent] = gig_text::AT_BOARD;
+    let [crates, repair, _, back, rent] = gig_text::AT_BOARD;
     let mut o = Offer::default();
     let board = Some(ObjectId(1));
     for rows in [
@@ -412,6 +414,7 @@ fn am_brett_nur_mit_wahl() {
         vec![row(crates, true)],
         vec![row(back, true)],
         vec![row(rent, true)],
+        vec![row(house::BUY, true)],
     ] {
         o.set(None, Vec::new(), false);
         for _ in 0..2 {

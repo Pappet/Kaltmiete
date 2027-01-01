@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 use bevy::app::RunFixedMainLoop;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::{GIG_CRATE_TAG, ItemSize, Registry};
 use city_core::{Intent, ItemAction, ItemId, Money, ObjectId, PlaceId};
 use city_physics::prelude::{SpatialQuery, first_hit};
@@ -37,6 +36,7 @@ use crate::aim;
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::camera::FlyCam;
+use crate::camera::{ViewWindow, unfocused};
 use crate::gig_crates;
 use crate::intent_log::ViewPose;
 use crate::light::LightMap;
@@ -366,7 +366,7 @@ impl Plugin for CarryPlugin {
 #[allow(clippy::too_many_arguments)]
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     fixed: Res<Time<Fixed>>,
     (sim, content, mode): (Res<Sim>, Res<Content>, Res<ViewMode>),
     (mut bag, mut drop): (ResMut<Bag>, ResMut<Drop>),
@@ -374,7 +374,7 @@ fn keys(
     (mut doing, mut note, mut player): (ResMut<Doing>, ResMut<Note>, ResMut<Player>),
 ) {
     let free = first_person(mode)
-        && window.is_none_or(|w| w.focused)
+        && !unfocused(&window)
         && !clock.paused
         && !clock.held
         && !autopilot::steers(&sim.0, &clock);

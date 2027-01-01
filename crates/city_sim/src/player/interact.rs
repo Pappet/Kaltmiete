@@ -7,8 +7,8 @@
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
 use super::gig::{self, GigKind, GigWork};
-use super::{PlayerActivity, by_hand, household_of_player, job, lives_at, lodging};
-use super::{hands, place_of, shop, till};
+use super::{PlayerActivity, by_hand, estate, household_of_player, job, letting, lives_at};
+use super::{hands, lodging, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -137,6 +137,10 @@ pub enum PlayerEventKind {
     BelongingsFetched {
         left: u32,
     },
+    /// Das Haus `building` (`<viertel>/<gebäude>`) gehört jetzt ihm.
+    HouseBought {
+        building: String,
+    },
     /// Er hat `paid` auf seinen Mietrückstand gezahlt, `arrears` ist noch offen. 0 gezahlt:
     /// Es war nichts offen oder nichts in der Kasse.
     ArrearsPaid {
@@ -157,6 +161,20 @@ pub enum PlayerEventKind {
     DepositPaid {
         amount: Money,
     },
+    /// Die Wohnung `unit` (`<viertel>/<wohnung>`) ist inseriert oder nicht mehr (Notiz 0098).
+    /// Auch hier und bei den folgenden sind Objekt und Interaktion leer.
+    FlatAdvertised {
+        unit: String,
+        on: bool,
+    },
+    /// Der Bewerber `applicant` hat seine Antwort: mit einer Zusage zieht er dann ein, `None`
+    /// heißt Absage.
+    ApplicantAnswered {
+        applicant: u32,
+        moves_in_at: Option<SimTime>,
+    },
+    /// Inserat oder Antwort ging nicht, mit Grund. Nichts hat sich geändert.
+    LettingRejected(letting::LettingError),
 }
 
 /// Warum eine Mängelmeldung nicht zählt.
@@ -257,6 +275,7 @@ impl SimWorld {
                 self.player()
                     .is_some_and(|id| lodging::offers(world, id, i))
             })
+            .filter(|i| estate::offers(world, i))
             .filter(|i| suits_home(world, player, i))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
             .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
@@ -265,7 +284,9 @@ impl SimWorld {
                 price: if is_staff {
                     Money::ZERO
                 } else {
-                    shop::price(world, player, object, i) + lodging::price(world, i)
+                    shop::price(world, player, object, i)
+                        + lodging::price(world, i)
+                        + estate::price(world, i)
                 },
                 ticks: if gig::is_instant(world, player, i) {
                     (0, 0)
@@ -403,6 +424,7 @@ fn check(
             return Err(InteractionError::NoLodging);
         }
         lodging::refused(world, player, wanted)?;
+        estate::refused(world, wanted)?;
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     // Ein Gelegenheitsjob öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
@@ -506,9 +528,15 @@ pub(crate) fn act(
                 interaction,
             } => choose(world, id, player, object, interaction),
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
-            PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
+            PlayerCommand::PayArrears { amount } => pay_arrears(world, amount, now),
             PlayerCommand::UseItem { item, action } => {
                 hands::use_item(world, id, player, item, action);
+            }
+            PlayerCommand::AdvertiseFlat { unit, on } => {
+                letting::advertise(world, unit, on, now);
+            }
+            PlayerCommand::AnswerApplicant { applicant, accept } => {
+                letting::answer(world, applicant, accept, now);
             }
         }
     }
@@ -653,15 +681,11 @@ fn report(world: &mut World, id: AgentId, player: Entity, object: ObjectId) {
 
 /// Zahlt bis zu `amount` auf seinen Mietrückstand und antwortet ihm, auch im Autopilot. Ohne
 /// Mietvertrag passiert nichts.
-fn pay_arrears(world: &mut World, player: Entity, amount: Money, now: SimTime) {
+fn pay_arrears(world: &mut World, amount: Money, now: SimTime) {
     let paid = household_of_player(world)
         .and_then(|household| rent::pay_by_hand(world, household, amount, now));
     if let Some((paid, arrears)) = paid {
-        job::answer(
-            world,
-            player,
-            PlayerEventKind::ArrearsPaid { paid, arrears },
-        );
+        job::reply(world, PlayerEventKind::ArrearsPaid { paid, arrears });
     }
 }
 

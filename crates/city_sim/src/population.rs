@@ -19,8 +19,8 @@ use crate::determinism::{StateHasher, agent_rng};
 use crate::objects::{InteractionError, ObjectStart};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, Occupancy, Registry,
-    UnitDef, UnitKind,
+    AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, NameLists, Occupancy,
+    Registry, RoleDef, UnitDef, UnitKind,
 };
 use city_core::ids::generated_id;
 pub use city_core::ids::{GENERATED_ID_BIT, object_id};
@@ -154,7 +154,7 @@ pub fn resident_id(district: &str, unit: &str, index: usize) -> AgentId {
 }
 
 /// Zufallszahl in `0..n` (n > 0). Die winzige Schiefe von `%` ist hier egal.
-fn pick(rng: &mut ChaCha8Rng, n: usize) -> usize {
+pub(crate) fn pick(rng: &mut ChaCha8Rng, n: usize) -> usize {
     (rng.next_u64() % n as u64) as usize
 }
 
@@ -295,7 +295,7 @@ fn plan_household(
     members: &[String],
     shops: &[PlaceId],
     seed: u64,
-    names: &city_content::NameLists,
+    names: &NameLists,
     family_names: &mut BTreeSet<String>,
 ) -> Result<HouseholdPlan, PopulationError> {
     let first_room = unit
@@ -308,16 +308,7 @@ fn plan_household(
     let hh_id = household_id(district_id, &unit.id);
     // Eigener Strom je Haushalt (die HouseholdId dient nur als Schlüssel).
     let mut hh_rng = agent_rng(seed ^ HOUSEHOLD_STREAM, AgentId(hh_id.raw()));
-    // Familiennamen sind im Viertel eindeutig, solange die Liste reicht:
-    // ab dem Wurf linear zum nächsten freien Namen (Haushalte in
-    // Dateireihenfolge, also stabil). Ist die Liste erschöpft, bleibt der Wurf.
-    let len = names.family.len();
-    let start = pick(&mut hh_rng, len);
-    let free = (0..len)
-        .map(|step| (start + step) % len)
-        .find(|&i| !family_names.contains(&names.family[i]))
-        .unwrap_or(start);
-    let last_name = names.family[free].clone();
+    let last_name = draw_last_name(&mut hh_rng, names, family_names);
     family_names.insert(last_name.clone());
 
     let mut residents = Vec::with_capacity(members.len());
@@ -326,50 +317,22 @@ fn plan_household(
             .roles
             .get(role_id)
             .ok_or_else(|| PopulationError::UnknownRole(role_id.clone()))?;
-        let workplace = match (&role.workplace_kind, &role.workplace_place) {
-            (Some(kind), _) => Some((kind, workplace_of(layout, kind))),
-            (None, Some(key)) => Some((key, layout.place_id(key))),
-            (None, None) => None,
-        };
-        let workplace = workplace
-            .map(|(name, place)| {
-                place.ok_or_else(|| PopulationError::NoWorkplace {
-                    role: role_id.clone(),
-                    workplace: name.clone(),
-                })
-            })
-            .transpose()?;
+        let workplace =
+            role_workplace(layout, role).map_err(|workplace| PopulationError::NoWorkplace {
+                role: role_id.clone(),
+                workplace,
+            })?;
         let id = resident_id(district_id, &unit.id, index);
-        let mut rng = agent_rng(seed ^ IDENTITY_STREAM, id);
-        let gender = if rng.next_u64() & 1 == 0 {
-            Gender::Female
-        } else {
-            Gender::Male
-        };
-        let given = names.given(gender);
-        let mut first_name = given[pick(&mut rng, given.len())].clone();
-        for _ in 1..NAME_ATTEMPTS {
-            if !residents
-                .iter()
-                .any(|r: &ResidentPlan| r.identity.first_name == first_name)
-            {
-                break;
-            }
-            first_name = given[pick(&mut rng, given.len())].clone();
-        }
-        let (min_age, max_age) = role.age_range;
-        // `saturating_sub`: auch bei einer nicht validierten Registry kein Überlauf.
-        let age = min_age + pick(&mut rng, usize::from(max_age.saturating_sub(min_age)) + 1) as u8;
+        let taken: Vec<&str> = residents
+            .iter()
+            .map(|r: &ResidentPlan| r.identity.first_name.as_str())
+            .collect();
+        let identity = draw_identity(seed, id, role, names, &last_name, &taken);
         residents.push(ResidentPlan {
             id,
             role: role_id.clone(),
             workplace,
-            identity: Identity {
-                first_name,
-                last_name: last_name.clone(),
-                gender,
-                age,
-            },
+            identity,
         });
     }
 
@@ -389,6 +352,75 @@ fn plan_household(
         },
         start: unit.start.clone(),
     })
+}
+
+/// Familienname für einen neuen Haushalt. Familiennamen sind im Viertel eindeutig, solange
+/// die Liste reicht: ab dem Wurf linear zum nächsten, der nicht in `taken` steht (beim
+/// Bevölkern die Haushalte in Dateireihenfolge, also stabil). Ist die Liste erschöpft, bleibt
+/// der Wurf.
+pub(crate) fn draw_last_name(
+    rng: &mut ChaCha8Rng,
+    names: &NameLists,
+    taken: &BTreeSet<String>,
+) -> String {
+    let len = names.family.len();
+    let start = pick(rng, len);
+    let free = (0..len)
+        .map(|step| (start + step) % len)
+        .find(|&i| !taken.contains(&names.family[i]))
+        .unwrap_or(start);
+    names.family[free].clone()
+}
+
+/// Name, Geschlecht und Alter der Person `id`, aus ihrem eigenen Strom. `taken` sind die
+/// Vornamen, die es im Haushalt schon gibt.
+pub(crate) fn draw_identity(
+    seed: u64,
+    id: AgentId,
+    role: &RoleDef,
+    names: &NameLists,
+    last_name: &str,
+    taken: &[&str],
+) -> Identity {
+    let mut rng = agent_rng(seed ^ IDENTITY_STREAM, id);
+    let gender = if rng.next_u64() & 1 == 0 {
+        Gender::Female
+    } else {
+        Gender::Male
+    };
+    let given = names.given(gender);
+    let mut first_name = given[pick(&mut rng, given.len())].clone();
+    for _ in 1..NAME_ATTEMPTS {
+        if !taken.contains(&first_name.as_str()) {
+            break;
+        }
+        first_name = given[pick(&mut rng, given.len())].clone();
+    }
+    let (min_age, max_age) = role.age_range;
+    // `saturating_sub`: auch bei einer nicht validierten Registry kein Überlauf.
+    let age = min_age + pick(&mut rng, usize::from(max_age.saturating_sub(min_age)) + 1) as u8;
+    Identity {
+        first_name,
+        last_name: last_name.to_owned(),
+        gender,
+        age,
+    }
+}
+
+/// Arbeitsort der Rolle im Viertel; `Ok(None)`, wenn sie keinen hat.
+///
+/// # Errors
+/// Art oder Schlüssel des Orts, den es im Viertel nicht gibt.
+pub(crate) fn role_workplace(
+    layout: &DistrictLayout,
+    role: &RoleDef,
+) -> Result<Option<PlaceId>, String> {
+    let (name, place) = match (&role.workplace_kind, &role.workplace_place) {
+        (Some(kind), _) => (kind, workplace_of(layout, kind)),
+        (None, Some(key)) => (key, layout.place_id(key)),
+        (None, None) => return Ok(None),
+    };
+    place.map(Some).ok_or_else(|| name.clone())
 }
 
 /// Arbeitsort einer Rolle: der Ort mit Raumart `kind` mit der kleinsten

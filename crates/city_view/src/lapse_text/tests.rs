@@ -21,7 +21,7 @@ fn bed() -> What {
 
 /// So bricht die Zeile unter dem Kompass um: an Wortgrenzen, 23 Zeichen in 224 Pixeln.
 fn wrapped(text: &str) -> Vec<String> {
-    let room = ((crate::hud::TOP_COLUMN_WIDTH - 16.0) / (0.602 * 16.0)) as usize;
+    let room = ((crate::hud::TOP_COLUMN_WIDTH - 16.0) / (crate::hud::CHAR_WIDTH * 16.0)) as usize;
     let mut lines = Vec::new();
     for line in text.lines() {
         let mut now = String::new();

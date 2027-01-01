@@ -133,6 +133,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron 
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
+cargo run --release -p city_view -- --scenario scenarios/start/makler.ron                # Di 10:00 im Maklerbüro mit 1.500 €, Haus C kaufen
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -474,6 +475,9 @@ höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zei
   es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
 - Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
 - Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
+- Vertretung (Notiz 0094): Fehlt in einem Laden das ganze Personal, hängt auch dessen Schicht aus, bis
+  eine Stunde vorher. Geld gibt es am Ende für die Zeit im Laden. Fehlst du 30 Minuten am Stück, macht
+  sie jemand anderes. Im Autopilot nimmst du keine an.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält

@@ -542,7 +542,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["gig.take_crates", "gig.take_repair", "gig.give_back", "home.rent"],
+            interactions: ["gig.take_crates", "gig.take_repair", "gig.take_shift", "gig.give_back", "home.rent"],
             price: 0,
             footprint: Some(Footprint(width: 1.2, depth: 0.14, height: 1.9)),
         ),
@@ -595,6 +595,22 @@ ObjectsFile(
             price: 0,
             // cardboard_box.sculta: 0,54 × 0,36 × 0,38.
             footprint: Some(Footprint(width: 0.54, depth: 0.36, height: 0.38)),
+        ),
+        // Aushang für die Kundschaft im Maklerbüro (M5, Notiz 0093). Maße wie `expose_board`
+        // in `decor/props.ron`.
+        ObjectType(
+            id: "estate_board",
+            name: "Immobilienangebote",
+            model: "props/shop/expose_board.glb",
+            tags: ["gig", "estate"],
+            state: {},
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["estate.buy_house"],
+            price: 0,
+            footprint: Some(Footprint(width: 0.79, depth: 0.4, height: 1.8)),
         ),
     ],
 )

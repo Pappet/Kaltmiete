@@ -162,6 +162,8 @@ fn check_scenario(name: &str, minutes: u64, through: bool) {
         "heizung_startwohnung.ron" => &["Kältezähler", "Erkältung"],
         "heizungsausfall.ron" => &["Kältezähler", "Erkältung", "Krankmeldung"],
         "spieler_8_tage.ron" => &["Erschöpfung"],
+        // Notiz 0094: eingeteilt oder in der Schicht, und nach dem Auszug des Personals.
+        "vertretung_28_tage.ron" => &["Vertretung", "verwaister Betrieb"],
         _ => &[],
     };
     for lage in expected {
@@ -218,9 +220,11 @@ scenarios! {
     aushilfe_8_tage: "aushilfe_8_tage.ron", 97, true;
     autopilot_8_tage: "autopilot_8_tage.ron", 97, true;
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
+    balance_mvp_29_tage: "balance_mvp_29_tage.ron", 97, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
     figuren_taetigkeiten: "figuren_taetigkeiten.ron", 47, true;
     gelegenheitsjobs_8_tage: "gelegenheitsjobs_8_tage.ron", 97, true;
+    hauskauf_29_tage: "hauskauf_29_tage.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
@@ -239,6 +243,8 @@ scenarios! {
     pfand_spieler: "pfand_spieler.ron", 47, true;
     testspieler: "testspieler.ron", 97, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
+    vermietung_29_tage: "vermietung_29_tage.ron", 97, true;
+    vertretung_28_tage: "vertretung_28_tage.ron", 211, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
     start_bewerbung: "start/bewerbung.ron", 47, true;
@@ -246,6 +252,7 @@ scenarios! {
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
     start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;
     start_kistenjob: "start/kistenjob.ron", 47, true;
+    start_makler: "start/makler.ron", 47, true;
     start_neues_spiel: "start/neues_spiel.ron", 47, true;
     start_schichtbeginn: "start/schichtbeginn.ron", 47, true;
     start_tag_5_18_uhr: "start/tag_5_18_uhr.ron", 47, true;
@@ -293,6 +300,9 @@ fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
         businesses.by_account.values().any(|b| !b.held.is_empty()),
     );
     note("Lieferung offen", !businesses.pending.is_empty());
+    let substitutes = &businesses.substitutes;
+    note("Vertretung", !substitutes.active.is_empty());
+    note("verwaister Betrieb", !substitutes.vacant.is_empty());
     note("Defekt ungemeldet", !sim.defects().unreported.is_empty());
     note("Defekt offen", !sim.defects().open.is_empty());
     for job in sim.craft_jobs().active.values() {

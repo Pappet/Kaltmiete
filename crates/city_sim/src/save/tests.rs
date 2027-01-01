@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod deposit;
 mod status;
+mod substitute;
 
 fn content_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
@@ -310,6 +311,8 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         crate::player::Lapse,
         crate::player::GigBoard,
         crate::player::Lodging,
+        crate::player::Estate,
+        crate::player::Letting,
         crate::player::HandLamps,
         crate::player::OpenDoors
     );
@@ -1053,6 +1056,80 @@ fn player_contract_survives() {
         assert_eq!(contract(&loaded).stats.charges, before.stats.charges + 1);
         assert_eq!(loaded.ledger().conservation_gap(), city_core::Money::ZERO);
     }
+}
+
+/// Mit Angebot, mit eigenem Haus und mit offener Rate geht es weiter wie ohne Laden, auch über
+/// den Zahltag und die Rückgabe an den Verkäufer.
+#[test]
+fn house_survives() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.balance.estate.weekly_rate = city_core::Money(150_000);
+    let (offered, mut owned) = crate::player::estate::tests::offered_and_owned(&registry);
+    check_reloads(&offered, &registry, "Angebot", 1);
+    check_reloads(&owned, &registry, "gekauft", 1);
+    for (day, name) in [(7, "erste Rate"), (21, "Rückgabe")] {
+        owned.run_until(SimTime::at(day, 7, 40), true);
+        assert!(owned.player_house().is_some(), "{name}");
+        check_reloads(&owned, &registry, name, 1);
+    }
+    owned.run_until(SimTime::at(21, 9, 0), true);
+    assert!(owned.player_house().is_none());
+}
+
+/// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft
+/// bitgleich weiter bis über den Einzug (Notiz 0098).
+#[test]
+fn letting_survives() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    for (name, mut sim) in crate::player::letting::tests::stages(&registry) {
+        check_reloads(&sim, &registry, name, 1);
+        if name == "zugesagt" {
+            sim.run_until(SimTime::at(7, 17, 50), true);
+            check_reloads(&sim, &registry, "vor dem Einzug", 1);
+        }
+    }
+}
+
+/// Ein Stand von vor Hauskauf und Neuvermietung kennt die Felder nicht und lädt ohne Angebot und
+/// ohne Inserat.
+#[test]
+fn old_state_without_house() {
+    let (registry, mut sim) = mini();
+    spawn_player(&registry, &mut sim);
+    // Das Feld aus den Bytes schneiden und die Zahl der Felder im Kopf (`map16`) mindern.
+    let mut old = bytes(&sim);
+    let estate = rmp_serde::to_vec_named(&crate::player::Estate::default()).unwrap();
+    let letting = rmp_serde::to_vec_named(&crate::player::Letting::default()).unwrap();
+    for (name, none) in [("estate", estate), ("letting", letting)] {
+        let mut field = rmp_serde::to_vec_named(name).unwrap();
+        field.extend(none);
+        let at = old.windows(field.len()).position(|w| w == field).unwrap();
+        old.drain(at..at + field.len());
+    }
+    assert_eq!(old[0], 0xde);
+    let fields = u16::from_be_bytes([old[1], old[2]]) - 2;
+    old[1..3].copy_from_slice(&fields.to_be_bytes());
+    let old: SimState = rmp_serde::from_slice(&old).unwrap();
+    let (mut loaded, _) = SimWorld::restore(old, &registry, None).unwrap();
+    assert_eq!(loaded.state_hash(), sim.state_hash());
+}
+
+/// Gehört das gekaufte Haus im Content inzwischen jemand anderem, lehnt das Laden ab.
+#[test]
+fn house_needs_its_seller() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let (_, owned) = crate::player::estate::tests::offered_and_owned(&registry);
+    let changed = replaced(
+        "house_seller",
+        "districts/mini.ron",
+        "owner: \"landlord_c\"",
+        "owner: \"landlord_b\"",
+    );
+    let error = SimWorld::restore(round_trip(&owned), &changed, None)
+        .err()
+        .expect("abgelehnt")
+        .to_string();
+    assert!(error.contains("Verkäufer von `mini/house_c`"), "{error}");
 }
 
 /// Mitten im Einkauf gespeichert, geht er weiter wie ohne Laden: mit Ware in der

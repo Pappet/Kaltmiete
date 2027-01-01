@@ -24,7 +24,7 @@ use crate::carry::Bag;
 use crate::doors::Doors;
 use crate::figures::show::Figures;
 use crate::graybox::{Occluders, ViewCut};
-use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, Panels, TEXT_BACKGROUND};
+use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, Panels, text_box};
 use crate::keys::KeySet;
 use crate::player::ViewMode;
 
@@ -224,7 +224,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
             padding: UiRect::axes(px(8), px(4)),
             ..default()
         },
-        BackgroundColor(TEXT_BACKGROUND),
+        text_box(),
         GlobalZIndex(10),
         Visibility::Hidden,
     ));

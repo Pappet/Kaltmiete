@@ -132,6 +132,53 @@ pub enum MessageKind {
     },
     /// Alles bezahlt, die Kündigung ist vom Tisch (16).
     Reinstated { contract: ContractId },
+    /// Vertretung im Laden `shop` angenommen (17). Verschwindet mit dem Ende der Schicht.
+    GigShift {
+        shop: PlaceId,
+        start: SimTime,
+        end: SimTime,
+    },
+    /// Der Makler bietet ihm das Haus `building` (`<viertel>/<gebäude>`) an (18): beim Kauf
+    /// `due_now`, der Rest in Wochenraten. `weekly_rent` zahlen die Mieter darin brutto.
+    HouseOffer {
+        building: String,
+        price: Money,
+        due_now: Money,
+        weekly_rate: Money,
+        weekly_rent: Money,
+    },
+    /// Es gehört ihm (19). `debt` ist noch in Raten zu zahlen.
+    HouseBought {
+        building: String,
+        debt: Money,
+        weekly_rate: Money,
+        weekly_tax: Money,
+    },
+    /// Rate oder Grundsteuer nicht voll gezahlt (20). Ist um `back_at` noch etwas offen, geht
+    /// das Haus zurück.
+    HouseRateOpen {
+        building: String,
+        open: Money,
+        back_at: SimTime,
+    },
+    /// Das Haus ging an den Verkäufer zurück (21).
+    HouseLost { building: String },
+    /// Die letzte Rate ist gezahlt (22).
+    HousePaidOff { building: String },
+    /// Auf sein Inserat für die Wohnung `unit` (`<viertel>/<wohnung>`) haben sich `count`
+    /// Haushalte gemeldet (30, Notiz 0098).
+    Applications { unit: String, count: u32 },
+    /// Der neue Mieter ist eingezogen und hat Kaution und erste Woche gezahlt (31).
+    TenantMovedIn {
+        contract: ContractId,
+        unit: String,
+        /// Familienname.
+        tenant: String,
+        deposit: Money,
+        rent: Money,
+    },
+    /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
+    TenantCancelled { unit: String, tenant: String },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -178,7 +225,9 @@ impl Mailbox {
         self.messages.retain(|m| {
             !matches!(
                 m.kind,
-                MessageKind::GigCrates { .. } | MessageKind::GigRepair { .. }
+                MessageKind::GigCrates { .. }
+                    | MessageKind::GigRepair { .. }
+                    | MessageKind::GigShift { .. }
             )
         });
     }
@@ -210,9 +259,18 @@ impl Mailbox {
             | MessageKind::Dismissal { .. }
             | MessageKind::GigCrates { .. }
             | MessageKind::GigRepair { .. }
+            | MessageKind::GigShift { .. }
             | MessageKind::Stored { .. }
             | MessageKind::MovedIn { .. }
-            | MessageKind::Reinstated { .. } => true,
+            | MessageKind::Reinstated { .. }
+            | MessageKind::HouseOffer { .. }
+            | MessageKind::HouseBought { .. }
+            | MessageKind::HouseRateOpen { .. }
+            | MessageKind::HouseLost { .. }
+            | MessageKind::HousePaidOff { .. }
+            | MessageKind::Applications { .. }
+            | MessageKind::TenantMovedIn { .. }
+            | MessageKind::TenantCancelled { .. } => true,
         });
     }
 
@@ -377,6 +435,79 @@ impl MessageKind {
             Self::Reinstated { contract } => {
                 h.write_u64(16);
                 h.write_u64(u64::from(contract.raw()));
+            }
+            Self::GigShift { shop, start, end } => {
+                h.write_u64(17);
+                h.write_u64(u64::from(shop.raw()));
+                h.write_u64(start.ticks());
+                h.write_u64(end.ticks());
+            }
+            Self::HouseOffer {
+                building,
+                price,
+                due_now,
+                weekly_rate,
+                weekly_rent,
+            } => {
+                h.write_u64(18);
+                h.write_str(building);
+                for amount in [price, due_now, weekly_rate, weekly_rent] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseBought {
+                building,
+                debt,
+                weekly_rate,
+                weekly_tax,
+            } => {
+                h.write_u64(19);
+                h.write_str(building);
+                for amount in [debt, weekly_rate, weekly_tax] {
+                    money(h, *amount);
+                }
+            }
+            Self::HouseRateOpen {
+                building,
+                open,
+                back_at,
+            } => {
+                h.write_u64(20);
+                h.write_str(building);
+                money(h, *open);
+                h.write_u64(back_at.ticks());
+            }
+            Self::HouseLost { building } => {
+                h.write_u64(21);
+                h.write_str(building);
+            }
+            Self::HousePaidOff { building } => {
+                h.write_u64(22);
+                h.write_str(building);
+            }
+            Self::Applications { unit, count } => {
+                h.write_u64(30);
+                h.write_str(unit);
+                h.write_u64(u64::from(*count));
+            }
+            Self::TenantMovedIn {
+                contract,
+                unit,
+                tenant,
+                deposit,
+                rent,
+            } => {
+                h.write_u64(31);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_str(tenant);
+                money(h, *deposit);
+                money(h, *rent);
+            }
+            Self::TenantCancelled { unit, tenant } => {
+                h.write_u64(32);
+                h.write_str(unit);
+                h.write_str(tenant);
             }
         }
     }

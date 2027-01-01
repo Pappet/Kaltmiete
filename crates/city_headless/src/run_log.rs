@@ -126,6 +126,9 @@ impl<'a> RunLog<'a> {
     /// zählen zum Tag davor.
     pub(crate) fn sample(&mut self, sim: &mut SimWorld) {
         let now = sim.now();
+        if self.ctx.add_newcomers(sim) {
+            self.households.moved_in(sim);
+        }
         if self.has_player(now) {
             self.player
                 .sample(sim, SAMPLE_MINUTES, &mut self.violations);
@@ -163,7 +166,8 @@ impl<'a> RunLog<'a> {
             let Some(resident) = ctx.residents.get(&ev.agent) else {
                 continue;
             };
-            self.tasks.observe(ctx.registry, resident, &ev);
+            let substitute = sim.substitute_role(ev.agent);
+            self.tasks.observe(ctx.registry, resident, substitute, &ev);
             self.waits.observe(&ev);
             if no_unreachable {
                 let found = check_unreachable(&ev, &label, &ctx.object_keys);

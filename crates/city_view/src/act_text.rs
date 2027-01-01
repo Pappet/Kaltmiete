@@ -14,7 +14,8 @@ use city_sim::player::{
 use city_sim::{AbortReason, InteractionError, SimWorld};
 
 use crate::carry::Held;
-use crate::{gig_text, post_text};
+use crate::gig_text;
+use crate::post_text::{self, house, letting};
 
 /// Es gibt keinen Spieler mehr (nur ohne Haushalt; die Räumung überlebt er, Notiz 0070).
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
@@ -260,6 +261,7 @@ pub fn blocked(error: &InteractionError, closed: bool, now: SimTime) -> String {
         InteractionError::NoGig => return gig_text::not_posted(),
         InteractionError::TooExpensive { needed } => return format!("du brauchst {needed}"),
         InteractionError::NoLodging => "nichts frei",
+        InteractionError::NotForSale => house::NOT_FOR_SALE,
         InteractionError::RoomInaccessible if closed => "geschlossen",
         InteractionError::RoomInaccessible => "hier nicht erlaubt",
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => "besetzt",
@@ -432,6 +434,9 @@ pub fn note(
                 | PlayerEventKind::GigGone
                 | PlayerEventKind::GigExpired { .. }
                 | PlayerEventKind::MovedIn
+                | PlayerEventKind::HouseBought { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
                 | PlayerEventKind::BelongingsFetched { .. }
                 | PlayerEventKind::DepositPaid { .. }
         )
@@ -475,6 +480,14 @@ pub fn note(
             PlayerEventKind::GigCrateBack => gig_text::CRATE_BACK.into(),
             PlayerEventKind::Evicted { .. } => MOVED.into(),
             PlayerEventKind::MovedIn => "Du hast wieder eine Wohnung".into(),
+            PlayerEventKind::HouseBought { building } => house::bought(registry, building),
+            PlayerEventKind::FlatAdvertised { unit, on } => {
+                letting::advertised(registry, unit, *on)
+            }
+            PlayerEventKind::ApplicantAnswered { moves_in_at, .. } => {
+                letting::answered(*moves_in_at)
+            }
+            PlayerEventKind::LettingRejected(error) => refused(&letting::rejected(error)),
             PlayerEventKind::BelongingsFetched { left: 0 } => "Du hast alle deine Sachen".into(),
             PlayerEventKind::BelongingsFetched { left } => {
                 format!("Mehr kannst du nicht tragen\nIm Karton liegen noch {left} Stück")

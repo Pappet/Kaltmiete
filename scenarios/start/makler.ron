@@ -1,0 +1,16 @@
+// Dienstag, 10:00, im Maklerbüro mit 1.500 €: Haus C steht zum Verkauf (Notiz 0093). Am Aushang
+// an der Wand links mit `Q` wählen, mit `E` kaufen; Preis und Raten stehen im Postfach (`P`). Die Mieten
+// kommen am Montag um 08:00, und dann sind Grundsteuer und Rate fällig.
+//   cargo run --release -p city_view -- --scenario scenarios/start/makler.ron
+Scenario(
+    name: "Beim Makler",
+    district: "mini",
+    seed: 1,
+    days: 3,
+    start: Some("2 10:00"),
+    player: Some((
+        balance: Some(150_000),
+        place: Some("agency_office"),
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

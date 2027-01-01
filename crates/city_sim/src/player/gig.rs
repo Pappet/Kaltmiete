@@ -17,10 +17,11 @@
 //! auf vollen Stunden, also im Takt, den auch der Ereignissprung rechnet.
 
 use super::interact::{self, PlayerEventKind};
-use super::job::answer;
+use super::job::{self, answer};
 use super::mailbox::{self, Mailbox, MessageKind};
 use super::{Player, by_hand, lives_at};
 use crate::ai::PlaceIndex;
+use crate::business::substitute::{self, Offer, ShiftView};
 use crate::craft::{CraftJobs, JobOrigin, JobStatus};
 use crate::determinism::StateHasher;
 use crate::economy::{
@@ -63,6 +64,9 @@ impl GigRules {
 pub enum GigKind {
     Crates,
     Repair,
+    /// Vertretung (Notiz 0094). Steht nie in [`GigBoard::taken`]: Sie gehört zum Betrieb
+    /// (`business::substitute`).
+    Shift,
 }
 
 /// Was aushängt und was davon dem Spieler gehört. Gehört zum Zustand.
@@ -107,6 +111,7 @@ impl GigBoard {
             None => 0,
             Some(GigKind::Crates) => 1,
             Some(GigKind::Repair) => 2,
+            Some(GigKind::Shift) => 3,
         });
         h.write_u64(self.passed.len() as u64);
         for defect in &self.passed {
@@ -160,12 +165,16 @@ pub(crate) fn rights(world: &World, agent: AgentId) -> GigRights {
     let Some(board) = board_of(world, agent) else {
         return none;
     };
+    if shift_taken(world) {
+        return none.with(GigStep::GiveBack);
+    }
     match board.taken {
         Some(GigKind::Crates) => none
             .with(GigStep::GiveBack)
             .with(GigStep::PickUp)
             .with(GigStep::Drop),
         Some(GigKind::Repair) => none.with(GigStep::GiveBack).with(GigStep::Repair),
+        Some(GigKind::Shift) => none,
         None => {
             let mut rights = none;
             if board.crates.is_some() {
@@ -174,9 +183,27 @@ pub(crate) fn rights(world: &World, agent: AgentId) -> GigRights {
             if board.repair.is_some_and(|defect| is_open(world, defect)) {
                 rights = rights.with(GigStep::TakeRepair);
             }
+            if shift_offer(world).is_some() {
+                rights = rights.with(GigStep::TakeShift);
+            }
             rights
         }
     }
+}
+
+/// Hat der Spieler eine Vertretung übernommen?
+fn shift_taken(world: &World) -> bool {
+    living(world).is_some_and(|(_, entity)| substitute::stint_of(world, entity).is_some())
+}
+
+/// Vertretung, die für den Spieler aushängt. Wer eine Stelle oder schon
+/// eine Schicht hat, bekommt keine.
+fn shift_offer(world: &World) -> Option<Offer> {
+    let (_, entity) = living(world)?;
+    if job::has_post(world, entity) || shift_taken(world) {
+        return None;
+    }
+    substitute::offer(world, &players_district(world)?)
 }
 
 /// Schritt, mit dem ein Task des Autopilots beginnt; ohne das Recht dazu ist er kein
@@ -208,7 +235,8 @@ pub(crate) fn is_instant(world: &World, entity: Entity, interaction: &Interactio
 /// eine heute nicht aushängt, und an der vollen Palette, dass es dafür einen Job gibt. Alles
 /// Übrige gibt es nur mit dem Job, für den es ist.
 pub(super) fn offers(world: &World, agent: AgentId, interaction: &Interaction) -> bool {
-    let free = board_of(world, agent).is_some_and(|board| board.taken.is_none());
+    let board = board_of(world, agent);
+    let free = board.is_some_and(|board| board.taken.is_none()) && !shift_taken(world);
     gig_steps(interaction).all(|step| match step {
         GigStep::TakeCrates | GigStep::TakeRepair => free,
         // An der vollen Palette steht auch ohne Job, wofür sie da ist.
@@ -233,6 +261,10 @@ fn is_free(world: &World, defect: &Defect) -> bool {
     let Some(owner) = defect.owner.as_ref().filter(|_| ordered) else {
         return false;
     };
+    // In seinem eigenen Haus zahlte er sich selbst (Notiz 0093).
+    if matches!(owner, AccountId::Household(_)) {
+        return false;
+    }
     let jobs = world.resource::<CraftJobs>();
     let mut committed = jobs.committed(owner);
     if let Some(job) = jobs.for_object(defect.object) {
@@ -268,6 +300,8 @@ pub(crate) fn work_place(world: &World, agent: AgentId) -> Option<PlaceId> {
     match board.taken? {
         GigKind::Crates => place_of_object(world, board.crates?.rack),
         GigKind::Repair => taken_defect(world).map(|d| d.place),
+        // Dort hat er Personalrechte (`job::staff_role`).
+        GigKind::Shift => None,
     }
 }
 
@@ -390,12 +424,20 @@ pub(crate) fn apply_effects(
     let wage = world.resource::<GigRules>().0.wage;
     match step {
         // Währenddessen kann ein Handwerker den Mangel übernommen haben oder die Frist um sein.
+        GigStep::TakeShift => match shift_offer(world) {
+            Some(offer) if rights(world, id).allows(step) => take_shift(world, id, entity, offer),
+            _ => answer(world, entity, PlayerEventKind::GigGone),
+        },
         GigStep::TakeCrates | GigStep::TakeRepair => {
             if rights(world, id).allows(step) {
                 take(world, entity, step, now);
             } else {
                 answer(world, entity, PlayerEventKind::GigGone);
             }
+        }
+        GigStep::GiveBack if shift_taken(world) => {
+            substitute::give_back(world, id, entity);
+            answer(world, entity, PlayerEventKind::GigReturned);
         }
         GigStep::GiveBack => {
             put_back(world, id);
@@ -423,6 +465,24 @@ pub(crate) fn apply_effects(
     }
 }
 
+fn take_shift(world: &mut World, id: AgentId, entity: Entity, offer: Offer) {
+    let now = world.resource::<Clock>().now;
+    substitute::take(world, id, offer);
+    let Some(shift) = substitute::taken(world, entity) else {
+        return;
+    };
+    let ShiftView {
+        shop, start, end, ..
+    } = shift;
+    mailbox::deliver(world, now, MessageKind::GigShift { shop, start, end });
+    let work = GigWork::Shift { shop, start, end };
+    answer(
+        world,
+        entity,
+        PlayerEventKind::GigTaken { work, until: end },
+    );
+}
+
 fn take(world: &mut World, entity: Entity, step: GigStep, now: SimTime) {
     let (kind, index) = match step {
         GigStep::TakeCrates => (GigKind::Crates, 0),
@@ -448,6 +508,7 @@ fn take(world: &mut World, entity: Entity, step: GigStep, now: SimTime) {
             type_id,
             until,
         },
+        GigWork::Shift { shop, start, end } => MessageKind::GigShift { shop, start, end },
     };
     mailbox::deliver(world, now, message);
     answer(world, entity, PlayerEventKind::GigTaken { work, until });
@@ -463,9 +524,24 @@ fn pass(world: &mut World) {
     }
 }
 
+/// Der Spieler hat ein Haus gekauft: Was er dort für Lohn reparieren wollte, zahlte er jetzt
+/// selbst. Der Job ist damit zurückgegeben, und der Handwerker kommt wie immer.
+pub(super) fn owner_changed(world: &mut World) {
+    let own = taken_defect(world)
+        .and_then(|d| d.owner.as_ref())
+        .is_some_and(|owner| matches!(owner, AccountId::Household(_)));
+    let Some((_, entity)) = living(world).filter(|_| own) else {
+        return;
+    };
+    pass(world);
+    world.resource_mut::<GigBoard>().taken = None;
+    clear_mail(world);
+    answer(world, entity, PlayerEventKind::GigReturned);
+}
+
 /// Ohne angenommenen Job gibt es auch keine Post dazu: Sie nennt nur, was noch zu tun ist.
-fn clear_mail(world: &mut World) {
-    if world.resource::<GigBoard>().taken.is_none() {
+pub(crate) fn clear_mail(world: &mut World) {
+    if world.resource::<GigBoard>().taken.is_none() && !shift_taken(world) {
         world.resource_mut::<Mailbox>().forget_gigs();
     }
 }
@@ -732,6 +808,12 @@ pub enum GigWork {
         type_id: String,
         place: PlaceId,
     },
+    /// Eine Schicht von `start` bis `end` im Laden `shop` vertreten (Notiz 0094).
+    Shift {
+        shop: PlaceId,
+        start: SimTime,
+        end: SimTime,
+    },
 }
 
 /// Ein Aushang, wie ihn die Ansicht liest.
@@ -770,7 +852,7 @@ fn works(world: &World) -> [Option<GigWork>; 2] {
 }
 
 impl SimWorld {
-    /// Was am Schwarzen Brett hängt, dazu der angenommene Job.
+    /// Was am Schwarzen Brett hängt, dazu der angenommene Job; zuletzt eine Vertretung.
     pub fn player_gigs(&self) -> Vec<GigView> {
         let world = self.world();
         let taken = world.resource::<GigBoard>().taken;
@@ -778,6 +860,18 @@ impl SimWorld {
         let wage = world.resource::<GigRules>().0.wage;
         let kinds = [GigKind::Crates, GigKind::Repair];
         let posted = works(world).into_iter().zip(kinds);
+        let own = living(world).and_then(|(_, entity)| substitute::taken(world, entity));
+        let shift = own.or_else(|| shift_offer(world)?.view(world));
+        let shift = shift.map(|s| GigView {
+            work: GigWork::Shift {
+                shop: s.shop,
+                start: s.start,
+                end: s.end,
+            },
+            wage: s.wage,
+            until: if own.is_some() { s.end } else { s.until },
+            taken: own.is_some(),
+        });
         posted
             .filter_map(|(work, kind)| {
                 Some(GigView {
@@ -787,6 +881,7 @@ impl SimWorld {
                     taken: taken == Some(kind),
                 })
             })
+            .chain(shift)
             .collect()
     }
 

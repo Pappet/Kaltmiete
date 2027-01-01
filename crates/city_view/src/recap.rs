@@ -21,12 +21,12 @@ use bevy::input::InputSystems;
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_core::SimTime;
 use city_sim::SimWorld;
 
 use crate::autopilot::steers;
 use crate::bridge::{BridgeSet, Clockwork, Sim};
+use crate::camera::{ViewWindow, unfocused};
 use crate::player::{self, ViewMode, first_person};
 use crate::post::{self, Post};
 use crate::recap_text::Data;
@@ -126,7 +126,7 @@ pub fn guard(
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
     mut scroll: ResMut<AccumulatedMouseScroll>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     time: Res<Time<Real>>,
     mut clock: ResMut<Clockwork>,
     mut review: ResMut<Review>,
@@ -144,7 +144,7 @@ pub fn guard(
     review.shown += time.delta_secs().min(LONGEST_FRAME);
     let pressed = presses.any() || buttons.get_just_pressed().next().is_some();
     shutter::swallow(&mut keys, &mut buttons, &mut motion, &mut scroll);
-    let focused = window.is_none_or(|w| w.focused);
+    let focused = !unfocused(&window);
     if pressed && focused && !presses.windowing && review.unlocked() {
         review.open = false;
         review.shutter.close();
@@ -155,12 +155,12 @@ pub fn guard(
 /// `B` und `U` bei offenem Postfach, wenn es einen Rückblick gibt.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (sim, post): (Res<Sim>, Res<Post>),
     mut clock: ResMut<Clockwork>,
     mut review: ResMut<Review>,
 ) {
-    if clock.held || !post.open || window.is_some_and(|w| !w.focused) || data(&sim.0).is_none() {
+    if clock.held || !post.open || unfocused(&window) || data(&sim.0).is_none() {
         return;
     }
     if keys.just_pressed(KeyCode::KeyU) {

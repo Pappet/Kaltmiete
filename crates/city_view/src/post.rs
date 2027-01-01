@@ -23,7 +23,6 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{Intent, ObjectId};
 use city_sim::SimWorld;
@@ -32,6 +31,7 @@ use city_sim::player::Message;
 
 use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::camera::{ViewWindow, unfocused};
 use crate::player::{self, ViewMode, first_person, toggle};
 use crate::post_text::{self, Mail, Pick, ToastText};
 use crate::recap::{self, Review};
@@ -220,13 +220,13 @@ impl Plugin for PostPlugin {
 /// `P`, Pfeil hoch und runter, Eingabe.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     time: Res<Time<Real>>,
     sim: Res<Sim>,
     mut clock: ResMut<Clockwork>,
     mut post: ResMut<Post>,
 ) {
-    if clock.held || window.is_some_and(|w| !w.focused) {
+    if clock.held || unfocused(&window) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyP) {

@@ -16,12 +16,12 @@ use bevy::input::InputSystems;
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::Registry;
 use city_core::{AgentId, SimTime};
 use city_sim::{Correction, LoadReport, object_id};
 
 use crate::bridge::{Clockwork, Sim};
+use crate::camera::{ViewWindow, unfocused};
 use crate::menu_text;
 use crate::player::Player;
 use crate::post_text::{Line, Tone};
@@ -412,14 +412,14 @@ pub fn keys(
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
     mut scroll: ResMut<AccumulatedMouseScroll>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (review, sim): (Option<Res<Review>>, Res<Sim>),
     mut clock: ResMut<Clockwork>,
     mut menu: ResMut<Menu>,
     mut player: ResMut<Player>,
 ) {
     let lost = focus_lost.read().count() > 0;
-    let focused = window.is_none_or(|w| w.focused);
+    let focused = !unfocused(&window);
     if menu.page.is_none() {
         // Eben geschlossen: Was noch gehalten ist, geht zurück. Ein neuer Druck zählt schon.
         if menu.shutter.closing() {

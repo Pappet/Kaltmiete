@@ -99,6 +99,7 @@ fn observe(config: &RunConfig, registry: &Registry) -> Week {
             let kind = match gig.work {
                 GigWork::Crates { shop, .. } => format!("Kisten {shop:?}"),
                 GigWork::Repair { object, .. } => format!("Reparatur {object:?}"),
+                GigWork::Shift { .. } => panic!("hier fällt kein Personal aus"),
             };
             week.posted.insert((sim.now().day(), kind));
         }

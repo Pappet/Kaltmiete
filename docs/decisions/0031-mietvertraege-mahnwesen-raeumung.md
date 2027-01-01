@@ -184,7 +184,8 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
   Kündigung und Räumung für ihn heißen; `move_out` entfernte ihn wie jeden anderen. *Nachtrag:*
   umgesetzt, siehe Nachtrag in Notiz 0050. Die Räumung entfernt ihn wie jeden. *Nachtrag:* Seit
   Notiz 0070 bleibt er ohne Wohnung im Viertel und kann dieselbe Wohnung wieder mieten.
-- **Neuer Leerstand bleibt.** Bis M5 zieht niemand nach.
+- **Neuer Leerstand bleibt.** Bis M5 zieht niemand nach. *Nachtrag:* Im Haus des Spielers schon, siehe
+  Notiz 0098.
 - **Geldmenge:** Je Woche nehmen die Eigentümer in `mini` 2184 € ein und führen 312 € ab; 316 €
   kommen als Wohnkostenanteil hinzu. Eine Geldsenke fehlt, Kalibrierung in #58.
 - **Laden mit geändertem Content:** Hat eine vermietete Wohnung einen anderen Eigentümer, scheitert das

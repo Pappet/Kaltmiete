@@ -8,7 +8,7 @@ use crate::aim;
 use crate::bridge::Clockwork;
 use crate::compass;
 use crate::doors::tests::player_app_with;
-use crate::hud::HudBoxes;
+use crate::hud::{CHAR_WIDTH, HudBoxes};
 use crate::player::tests::{frames, tap};
 use crate::post::PostPlugin;
 use city_sim::object_id;
@@ -281,10 +281,10 @@ fn kasten_neben_der_mitte() {
         let column = middle + compass::WIDTH / 2.0;
         assert_eq!(column <= left, width >= 1008.0, "{width}: Kompass");
         let chars = act_text::PURSE_CHARS as f32;
-        let status = MARGIN + 16.0 + chars * 0.602 * LABEL_SIZE;
+        let status = MARGIN + 16.0 + chars * CHAR_WIDTH * LABEL_SIZE;
         assert!(status < left && status <= middle - compass::WIDTH / 2.0);
         for (chars, from) in act_text::OFFER_CHARS.into_iter().zip([1280.0, 1440.0]) {
-            let offer = middle + (chars as f32 * 0.602 * LABEL_SIZE + 16.0) / 2.0;
+            let offer = middle + (chars as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0) / 2.0;
             assert_eq!(offer <= left, width >= from, "{width}: Angebot {offer}");
         }
     }

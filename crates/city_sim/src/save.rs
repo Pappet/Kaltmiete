@@ -49,7 +49,8 @@ use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
 use crate::player::{
-    ActiveLapse, GigBoard, HandLamps, Lapse, Lodging, Mailbox, OpenDoors, PlayerActivity,
+    ActiveLapse, Estate, GigBoard, HandLamps, Lapse, Letting, Lodging, Mailbox, OpenDoors,
+    PlayerActivity,
 };
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
@@ -123,6 +124,12 @@ pub struct SimState {
     /// Leer in Ständen vor Issue #171: Bis dahin verschwand der Spieler mit der Räumung.
     #[serde(default)]
     lodging: Lodging,
+    /// Leer in Ständen vor Notiz 0093: Bis dahin gab es nichts zu kaufen.
+    #[serde(default)]
+    estate: Estate,
+    /// Leer in Ständen vor Notiz 0098.
+    #[serde(default)]
+    letting: Letting,
     /// Leer in Ständen vor Issue #247.
     #[serde(default)]
     hand_lamps: HandLamps,
@@ -477,6 +484,8 @@ impl SimWorld {
             lapse: world.resource::<Lapse>().0.clone(),
             gigs: world.resource::<GigBoard>().clone(),
             lodging: world.resource::<Lodging>().clone(),
+            estate: world.resource::<Estate>().clone(),
+            letting: world.resource::<Letting>().clone(),
             hand_lamps: world.resource::<HandLamps>().clone(),
             open_doors: world.resource::<OpenDoors>().clone(),
             items: world.resource::<Items>().saved(),
@@ -639,6 +648,8 @@ fn fill(
         lapse,
         gigs,
         lodging,
+        estate,
+        letting,
         hand_lamps,
         open_doors,
         items,
@@ -677,6 +688,8 @@ fn fill(
             households: &households,
             units: &defects.with_reporter,
             contracts: &contracts.active,
+            estate: &estate,
+            letting: &letting,
         },
     )?;
 
@@ -709,6 +722,8 @@ fn fill(
     world.insert_resource(Lapse(lapse));
     world.insert_resource(gigs);
     world.insert_resource(lodging);
+    world.insert_resource(estate);
+    world.insert_resource(letting);
     world.insert_resource(hand_lamps);
     world.insert_resource(open_doors);
     world.insert_resource(Items::restored(items));
@@ -734,8 +749,14 @@ fn fill(
         }
         world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
     }
+    // Vertretungen zählen für ihre Schicht zum Personal.
+    let stints = world.resource::<Businesses>().substitutes.active.clone();
+    for (id, stint) in stints.iter().filter(|(_, s)| s.covers) {
+        crate::business::substitute::enlist(world, *id, stint);
+    }
     world.insert_resource(departures);
     crate::player::relink_player(world);
+    crate::player::estate::relink(world);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.

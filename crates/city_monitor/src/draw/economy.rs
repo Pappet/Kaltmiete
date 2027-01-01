@@ -3,8 +3,8 @@
 use super::{empty, heading, stat, toggle_right};
 use city_core::Money;
 use city_monitor::economy::{
-    AccountRow, BusinessRow, Direction, EconomyView, HouseholdRow, OwnerRow, RejectedRow, ShopDay,
-    signed,
+    AccountRow, BusinessRow, Direction, EconomyView, HouseholdRow, OwnerRow, PlayerHouseRow,
+    RejectedRow, ShopDay, signed,
 };
 use city_monitor::views::day_clock;
 use city_tools_common::{Column, Table, TableRow, card, status_pill, tokens};
@@ -20,6 +20,10 @@ pub fn show(ui: &mut egui::Ui, view: &EconomyView, day: u64, total: &mut bool) {
     card(ui, |ui| businesses(ui, &view.businesses));
     ui.add_space(8.0);
     card(ui, |ui| owners(ui, &view.owners));
+    if let Some(house) = &view.player_house {
+        ui.add_space(8.0);
+        card(ui, |ui| player_house(ui, house));
+    }
     ui.add_space(8.0);
     ui.columns(2, |cols| {
         card(&mut cols[0], |ui| households(ui, &view.households));
@@ -217,6 +221,29 @@ fn stock(row: &mut TableRow, business: &BusinessRow) {
         RichText::new(cells.join(" · ")).size(11.0),
         tokens::ON_SURFACE,
     );
+}
+
+fn player_house(ui: &mut egui::Ui, house: &PlayerHouseRow) {
+    let since = day_clock(house.since);
+    heading(
+        ui,
+        &format!("{} gehört dem Spieler seit {since}", house.name),
+    );
+    ui.horizontal_wrapped(|ui| {
+        for (label, amount, note) in [
+            ("Restschuld", house.owed, String::new()),
+            ("Überfällig", house.open, String::new()),
+            (
+                "Mieten je Woche",
+                house.weekly_rent,
+                format!("{} Mieter", house.tenants),
+            ),
+            ("Mietrückstand", house.rent_arrears, String::new()),
+        ] {
+            stat(ui, label, &amount.to_string(), &note);
+            ui.add_space(16.0);
+        }
+    });
 }
 
 fn owners(ui: &mut egui::Ui, rows: &[OwnerRow]) {

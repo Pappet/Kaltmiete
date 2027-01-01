@@ -450,6 +450,14 @@ pub enum BookingPurpose {
     RentDepositPaid { contract: ContractId },
     /// Gebühr des Spielers für die eingelagerten Sachen, an die Stadt (Issue #171).
     StorageFee,
+    /// Anzahlung und Nebenkosten eines Hauskaufs (Notiz 0093).
+    HousePurchase,
+    /// Wochenrate des Spielers an den Verkäufer seines Hauses.
+    HouseRate,
+    /// Grundsteuer des Spielers an die Stadt.
+    PropertyTax,
+    /// Erspartes eines Haushalts, der neu ins Viertel zieht (Notiz 0098).
+    MovingIn,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -904,6 +912,24 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
     }
 }
 
+/// Grundbedarf eines Haushalts mit `members` Mitgliedern und was ihm die Stadt bei `income`
+/// dazugibt.
+pub(crate) fn basic_top_up(
+    rules: &city_content::SocialBenefitDef,
+    income: Money,
+    members: usize,
+) -> (Money, Money) {
+    let n = members as i64;
+    let basic_need = Money(rules.basic_need_per_member.cents() * n);
+    let below = income < Money(rules.income_threshold_per_member.cents() * n);
+    let top_up = if below {
+        (basic_need - income).max(Money::ZERO)
+    } else {
+        Money::ZERO
+    };
+    (basic_need, top_up)
+}
+
 /// Wochentakt (Montag 08:00, `SimSet::Periodic`): Zuflüsse vor Abbuchungen.
 ///
 /// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
@@ -995,21 +1021,15 @@ pub fn weekly_payments(world: &mut World) {
                 income += amount;
                 inflows.push((payer, account.clone(), amount, purpose));
             }
-            let n = members.len() as i64;
             let benefit = &rules.social_benefit;
-            let basic_need = Money(benefit.basic_need_per_member.cents() * n);
-            if income < Money(benefit.income_threshold_per_member.cents() * n)
-                && without_benefit != Some(hh_id)
-            {
-                let top_up = basic_need - income;
-                if top_up.is_positive() {
-                    inflows.push((
-                        Party::OutsideWorld(FlowCategory::SocialBenefit),
-                        account.clone(),
-                        top_up,
-                        BookingPurpose::SocialBenefit,
-                    ));
-                }
+            let (basic_need, top_up) = basic_top_up(benefit, income, members.len());
+            if top_up.is_positive() && without_benefit != Some(hh_id) {
+                inflows.push((
+                    Party::OutsideWorld(FlowCategory::SocialBenefit),
+                    account.clone(),
+                    top_up,
+                    BookingPurpose::SocialBenefit,
+                ));
             }
             if let Some((contract, share)) =
                 crate::rent::housing_benefit(world, hh_id, income, basic_need, now)

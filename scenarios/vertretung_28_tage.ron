@@ -1,0 +1,36 @@
+// Szenario „Vertretung im Kiosk, 28 Tage“ (Issue #170 Teil B, Notiz 0094): In beiden Wohnungen
+// der Verkäufer ist die Heizung ab Start kaputt, und der Eigentümer repariert nie. Erst sind
+// beide immer wieder krankgemeldet, nach gut zweieinhalb Wochen ziehen sie weg. An jedem Tag
+// ohne Stammpersonal springt jemand aus den Arbeitslosen des Viertels ein. Ohne Vertretung blieb
+// der Kiosk auf den Seeds 1–12 an 13 bis 17 von 24 Öffnungstagen zu, und Bewohner hungerten.
+// Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung; was wann geschieht, prüft
+// city_headless/tests/vertretung.rs (Seeds 1–3):
+//   cargo run --release -p city_headless -- --scenario scenarios/vertretung_28_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Vertretung im Kiosk, 28 Tage",
+    district: "mini",
+    seed: 1,
+    days: 28,
+    objects: {
+        "b_flat_1_radiator": (broken: Some(true)),
+        "b_flat_6_radiator": (broken: Some(true)),
+    },
+    owners: {
+        "landlord_b": "nie",
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen). Ohne `RepairTime` und `RentOnTime`: Die
+        // Mängel bleiben mit Absicht offen, und kranken Pendlern fehlt Lohn.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        // Zieht das Personal kurz vor der Öffnung weg, kommt die Aushilfe erst eine Stunde
+        // später (`substitute_lead_minutes`). Auf Seed 1 ist das so. Dass der Kiosk bei
+        // Krankheit pünktlich öffnet, prüft der Test.
+        OpeningTime(max_delay_minutes: 65),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+    ],
+)

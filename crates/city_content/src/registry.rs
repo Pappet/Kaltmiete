@@ -1,4 +1,4 @@
-use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
+use crate::balance::{BalanceDef, BalanceProfile, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
 use crate::decor::{DecorSet, check_decor};
 use crate::defs::{NeedDef, NeedsFile};
@@ -63,6 +63,9 @@ pub struct Registry {
     /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
     /// Standardwerte von [`BalanceDef`].
     pub balance: BalanceDef,
+    /// Abweichungen davon nach Namen (`balance_<name>.ron`, Notiz 0099). Sie gelten erst, wenn
+    /// ein Szenario eine wählt.
+    pub balance_profiles: BTreeMap<String, BalanceProfile>,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
     /// Kulisse (`decor/`, optional; Notiz 0075): nur Ansicht, Kollider und Navigation.
@@ -149,6 +152,24 @@ impl Registry {
         registry.validation = read_collecting(root, "validation.ron", false, issues);
         if let Some(balance) = read_collecting(root, "balance.ron", false, issues) {
             registry.balance = balance;
+        }
+        match sorted_ron_files(root) {
+            Ok(paths) => {
+                for path in paths {
+                    let Some(name) = (path.file_stem().and_then(|s| s.to_str()))
+                        .and_then(|stem| stem.strip_prefix("balance_"))
+                    else {
+                        continue;
+                    };
+                    match read_ron(&path) {
+                        Ok(profile) => {
+                            registry.balance_profiles.insert(name.to_owned(), profile);
+                        }
+                        Err(error) => issues.push(Rule::Load, &display_path(root, &path), error),
+                    }
+                }
+            }
+            Err(error) => issues.push(Rule::Load, "balance_*.ron", error),
         }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
@@ -567,7 +588,17 @@ impl Registry {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
         // Alle Befunde von `balance.ron` (Notiz 0020).
-        for error in self.balance.findings() {
+        let found = self.balance.findings();
+        // Ein Profil prüft auch, wer es nicht nutzt. Was schon `balance.ron` falsch hat, steht
+        // dort.
+        for (name, profile) in self.balance_profiles.iter().filter(|_| found.is_empty()) {
+            let mut balance = self.balance.clone();
+            profile.apply(&mut balance);
+            for error in balance.findings() {
+                issues.push(Rule::Schema, &format!("balance_{name}.ron"), error);
+            }
+        }
+        for error in found {
             issues.push(Rule::Schema, "balance.ron", error);
         }
 
@@ -699,6 +730,8 @@ impl Registry {
         crate::items::check_items(self, issues);
         check_businesses(self, issues);
         crate::balance::check_pastime(self, issues);
+        crate::balance::check_estate(self, issues);
+        crate::balance::check_letting(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
@@ -1705,7 +1738,7 @@ mod tests {
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 29);
+        assert_eq!(with, 30);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1714,7 +1747,7 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 28] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 29] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
@@ -1726,6 +1759,7 @@ mod tests {
         ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
+        ("estate_board", [-0.396, 0.396, -0.2, 0.2, 1.8]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
         (
             "food_bank_counter",

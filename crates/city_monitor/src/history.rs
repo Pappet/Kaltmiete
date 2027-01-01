@@ -206,6 +206,12 @@ pub enum FlowKind {
     /// Kaution des Spielers für eine neu gemietete Wohnung.
     RentDepositPaid,
     StorageFee,
+    /// Hauskauf des Spielers: Anzahlung und Nebenkosten, Raten, Grundsteuer.
+    HousePurchase,
+    HouseRate,
+    PropertyTax,
+    /// Erspartes neuer Mieter.
+    MovingIn,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -238,6 +244,10 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::Gig => FlowKind::Gig,
         BookingPurpose::RentDepositPaid { .. } => FlowKind::RentDepositPaid,
         BookingPurpose::StorageFee => FlowKind::StorageFee,
+        BookingPurpose::HousePurchase => FlowKind::HousePurchase,
+        BookingPurpose::HouseRate => FlowKind::HouseRate,
+        BookingPurpose::PropertyTax => FlowKind::PropertyTax,
+        BookingPurpose::MovingIn => FlowKind::MovingIn,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -277,6 +287,10 @@ impl FlowKind {
             FlowKind::Gig => "Gelegenheitsjob",
             FlowKind::RentDepositPaid => "Kaution vom Mieter",
             FlowKind::StorageFee => "Lagergebühr",
+            FlowKind::HousePurchase => "Hauskauf",
+            FlowKind::HouseRate => "Hausraten",
+            FlowKind::PropertyTax => "Grundsteuer",
+            FlowKind::MovingIn => "Zuzug",
             FlowKind::Other(name) => name,
         }
     }

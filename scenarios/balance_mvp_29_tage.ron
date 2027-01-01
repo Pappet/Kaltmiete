@@ -1,0 +1,45 @@
+// Szenario „Erstes Haus mit dem MVP-Profil, 29 Tage“ (M5, Notiz 0099): `testspieler.ron` mit
+// `balance_mvp.ron`. Er beginnt ohne Stelle mit 250 €, arbeitet, zahlt am Montag, Tag 8, die
+// erste Miete und kauft nach der Schicht Haus C. Danach lebt er im Autopilot weiter, mit drei
+// Zahltagen als Vermieter. Der Autopilot kauft nicht selbst (5.7), deshalb stehen Gang und Kauf in `intents`.
+// Den Kauf prüft `crates/city_headless/tests/balance_mvp.rs` auf den Seeds 1–8.
+//   cargo run --release -p city_headless -- --scenario scenarios/balance_mvp_29_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Erstes Haus mit dem MVP-Profil, 29 Tage",
+    district: "mini",
+    seed: 1,
+    days: 29,
+    balance: Some("mvp"),
+    start: Some("1 07:00"),
+    player: Some((
+        needs: {
+            "hunger": 38.0, "thirst": 10.0, "energy": 52.0, "hygiene": 59.0,
+            "bladder": 24.0, "comfort": 70.0, "social": 59.0, "fun": 52.0,
+        },
+        autopilot: true,
+    )),
+    intents: [
+        StandAt(at: "8 14:00", place: "agency_office"),
+        Choose(at: "8 14:01", object: "agency_board", interaction: "estate.buy_house"),
+        Autopilot(at: "8 14:35", on: true),
+    ],
+    expectations: [
+        // Für die Bewohner wie `testspieler`, dazu Miete, Reparaturen und Bänder wie
+        // `mini_56_tage`: Niemand rutscht ab, kein Betrieb kippt.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+        RepairTime(max_hours: 72),
+        Band(metric: Evictions, max: Some(0)),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+        Band(metric: BusinessDaysNegative, max: Some(7)),
+        // Für den Spieler, auch nach dem Kauf.
+        PlayerSurvives(needs: ["hunger", "thirst", "energy", "bladder", "hygiene", "comfort"], below: 10.0, max_minutes: 60),
+        PlayerRentOnTime(min_payments: 4),
+    ],
+)

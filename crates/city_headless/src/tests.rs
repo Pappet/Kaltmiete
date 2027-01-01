@@ -2359,6 +2359,7 @@ fn fast_path_matches_full_run_with_defects() {
 fn composite_task_rows_follow_the_task() {
     let registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: None,
         duty_tags: vec!["hygiene".into()],
         household: None,
@@ -2431,7 +2432,7 @@ fn composite_task_rows_follow_the_task() {
     ];
     let mut log = TaskLog::default();
     for e in &events {
-        log.observe(&registry, &resident, e);
+        log.observe(&registry, &resident, None, e);
     }
     let (tasks, meals) = (&log.tasks, &log.meals);
     assert!(log.open.is_empty());
@@ -2452,6 +2453,7 @@ fn composite_task_rows_follow_the_task() {
 fn cooking_counts_one_meal() {
     let registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: None,
         duty_tags: Vec::new(),
         household: None,
@@ -2503,7 +2505,7 @@ fn cooking_counts_one_meal() {
     ];
     let mut log = TaskLog::default();
     for e in &events {
-        log.observe(&registry, &resident, e);
+        log.observe(&registry, &resident, None, e);
     }
     let (tasks, meals) = (&log.tasks, &log.meals);
     assert_eq!(tasks.len(), 1);
@@ -4891,6 +4893,7 @@ fn street_cleaning_without_a_collector() {
 fn roles_without_fixed_hours_skip_attendance() {
     let mut registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: Some("bottle_collector".into()),
         duty_tags: Vec::new(),
         household: None,

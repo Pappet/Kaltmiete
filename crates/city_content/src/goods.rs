@@ -10,7 +10,7 @@ use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use city_core::Money;
-use city_core::rules::{CollectScope, Condition, Effect, GigStep, LodgingStep};
+use city_core::rules::{CollectScope, Condition, Effect, EstateStep, GigStep, LodgingStep};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +34,8 @@ pub const GIG_PALLET_TAG: &str = "gig_pallet";
 pub const GIG_RACK_TAG: &str = "gig_rack";
 /// Tag der Kiste, in der nach einer Räumung die Sachen des Spielers lagern (Notiz 0070).
 pub const BELONGINGS_TAG: &str = "belongings";
+/// Tag des Aushangs im Maklerbüro, an dem der Spieler ein Haus kauft (Notiz 0093).
+pub const ESTATE_TAG: &str = "estate";
 /// Tag der Kisten, die der Spieler dafür schleppt.
 pub const GIG_CRATE_TAG: &str = "gig_crate";
 
@@ -182,10 +184,20 @@ pub fn lodging_steps(interaction: &Interaction) -> impl Iterator<Item = LodgingS
     })
 }
 
+/// Schritte beim Makler (Notiz 0093); nach der Ladeprüfung höchstens einer.
+pub fn estate_steps(interaction: &Interaction) -> impl Iterator<Item = EstateStep> + '_ {
+    interaction.effects.iter().filter_map(|e| match e {
+        Effect::Estate(step) => Some(*step),
+        _ => None,
+    })
+}
+
 /// Tag der Objekte, an denen der Schritt geht; `None`: an dem, das er repariert.
 fn gig_object_tag(step: GigStep) -> Option<&'static str> {
     match step {
-        GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => Some(GIG_BOARD_TAG),
+        GigStep::TakeCrates | GigStep::TakeRepair | GigStep::TakeShift | GigStep::GiveBack => {
+            Some(GIG_BOARD_TAG)
+        }
         GigStep::PickUp => Some(GIG_PALLET_TAG),
         GigStep::Drop => Some(GIG_RACK_TAG),
         GigStep::Repair => None,
@@ -217,6 +229,7 @@ pub(crate) fn check_goods(registry: &Registry, issues: &mut Issues) {
     }
     check_gigs(registry, issues);
     check_lodging(registry, issues);
+    check_estate_steps(registry, issues);
 }
 
 fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
@@ -511,6 +524,8 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                 goods_moves = true;
                 money_effects += 1;
             }
+            // Preis und Übergang bestimmt `player::estate`.
+            Effect::Estate(EstateStep::BuyHouse) => money_effects += 1,
             // Der Lohn kommt aus `balance.ron` (`player::gig`).
             Effect::Gig(step) => match step {
                 GigStep::PickUp => goods_moves = true,
@@ -519,7 +534,10 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                     money_effects += 1;
                 }
                 GigStep::Repair => money_effects += 1,
-                GigStep::TakeCrates | GigStep::TakeRepair | GigStep::GiveBack => {}
+                GigStep::TakeCrates
+                | GigStep::TakeRepair
+                | GigStep::TakeShift
+                | GigStep::GiveBack => {}
             },
         }
     }
@@ -702,6 +720,38 @@ fn check_lodging(registry: &Registry, issues: &mut Issues) {
             if offered && !tagged {
                 push(format!(
                     "`{}` braucht die Tags `{GIG_TAG}` und `{tag}`",
+                    object.id
+                ));
+            }
+        }
+    }
+}
+
+/// Ein Haus kauft der Spieler nur von Hand und nur am Aushang des Maklers (Notiz 0093).
+fn check_estate_steps(registry: &Registry, issues: &mut Issues) {
+    for interaction in registry.interactions.values() {
+        let steps = estate_steps(interaction).count();
+        if steps == 0 {
+            continue;
+        }
+        let mut push = |reason: String| {
+            let error = invalid(&interaction.id, reason);
+            issues.push(Rule::References, INTERACTIONS, error);
+        };
+        if steps > 1
+            || interaction.actors.len() != 1
+            || interaction.modes != [ExecutionMode::PlayerAuto]
+        {
+            push("Estate: ein Schritt, ein Akteur, `modes: [PlayerAuto]`".into());
+        }
+        for object in registry.objects.values() {
+            let offered = object.interactions.contains(&interaction.id);
+            let tagged = [GIG_TAG, ESTATE_TAG]
+                .iter()
+                .all(|t| object.tags.iter().any(|o| o == t));
+            if offered && !tagged {
+                push(format!(
+                    "`{}` braucht die Tags `{GIG_TAG}` und `{ESTATE_TAG}`",
                     object.id
                 ));
             }
@@ -1353,6 +1403,44 @@ mod tests {
                     interaction(r, "home.rent").effects.push(twice);
                 },
                 "ein Schritt",
+            ),
+        ];
+        for (edit, expected) in cases {
+            let mut reg = fixture();
+            edit(&mut reg);
+            let found = findings(&reg);
+            assert!(
+                found.iter().any(|f| f.contains(expected)),
+                "{expected}: {found:?}"
+            );
+        }
+    }
+
+    /// Ein Haus gibt es nur am Aushang des Maklers und nie für Bewohner oder den Autopilot.
+    #[test]
+    fn estate_rules() {
+        type Edit = fn(&mut Registry);
+        let cases: [(Edit, &str); 3] = [
+            (
+                |r| {
+                    let sofa = r.objects.get_mut("sofa").unwrap();
+                    sofa.interactions.push("estate.buy_house".into());
+                },
+                "`sofa` braucht die Tags `gig` und `estate`",
+            ),
+            (
+                |r| {
+                    let modes = &mut interaction(r, "estate.buy_house").modes;
+                    modes.push(ExecutionMode::Npc);
+                },
+                "Estate: ein Schritt",
+            ),
+            (
+                |r| {
+                    let twice = Effect::Estate(EstateStep::BuyHouse);
+                    interaction(r, "estate.buy_house").effects.push(twice);
+                },
+                "Estate: ein Schritt",
             ),
         ];
         for (edit, expected) in cases {
