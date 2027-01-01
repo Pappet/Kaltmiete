@@ -203,42 +203,6 @@ Vorläufig, von der Sitzung entschieden:
 
 Leuchten kamen mit #278 dazu (Notiz 0085). Offen: Das Abgasrohr des Heizkessels endet unter der Decke, statt in die Wand zu gehen.
 
-## Nachtrag: Verdecktes nicht zeichnen (Issue #275, 2027-01-01)
-
-Mit der vollen Kulisse fiel das Treppenhaus in der Messung unter 55 FPS im 1-%-Tief (49,2, Commit
-4603270). Seit #282 erfüllt es das Ziel wieder (61,6), auch ohne diese Änderung; sie schafft Abstand.
-Gezeichnet wurde alles im Sichtkegel, auch hinter Wänden.
-
-**Entscheidung:** In First-Person fehlt im Bild, was in Räumen liegt, in die man nicht sieht
-(`city_view::sight`). Vom Raum des Auges geht es durch Türen, Fenster und Treppenlöcher weiter, jede
-Öffnung schränkt den Ausschnitt ein. Geschlossene Türen ohne Glas halten den Blick auf. Gerechnet wird
-je Bild und immer mit ganzen Hüllquadern, also eher zu viel: Ein Test schickt aus allen Räumen und von
-draußen Blicke zu jedem Stück, und keins, das frei zu sehen ist, darf fehlen.
-
-- Dafür ist die Kulisse je Raum zusammengefasst, draußen je Feld von 8 m, statt je Stockwerk.
-- Der **Schatten** eines Raums fällt nur weg, wenn der Raum nicht zu sehen ist und die Sonne nicht durch
-  ihn hindurch anderswo hinscheint.
-- Was durch eine Wand ragt, wird immer gezeichnet.
-- Im Beobachter ändert sich nichts, dort fehlen Decken und Dächer.
-- **Möbel** zeichnet die Ansicht weiter auch hinter Wänden. Sie lassen sich genauso teilen; das ist offen.
-
-Dreiecke je Bild, gezählt beim Einlaufen von `--messen`, mit Kapseln statt Figuren und ohne
-Schichtmaterial, vor #282:
-
-| Szene | Bild vorher | nachher | Schatten vorher | nachher |
-| --- | ---: | ---: | ---: | ---: |
-| Treppenhaus | 516 338 | 183 308 | 625 638 | 386 272 |
-| davon Kulisse | 356 746 | 24 504 | 397 088 | 157 722 |
-| Bäckerei | 340 948 | 272 570 | 357 634 | 336 411 |
-| Übersicht | 1 046 342 | 1 043 278 | 623 250 | 617 769 |
-
-Schatten: beide Stufen der Schattenkarte zusammen. Zeichenaufrufe gibt es kaum, Bevy fasst sie
-zusammen; Durchsichtiges zeichnet es einzeln (Treppenhaus 33 vorher, 23 nachher, Übersicht 90 und 108).
-Wie viel Zeit das spart, ist nicht gemessen.
-
-**Verworfen:** Keine Schatten von Kleinkram. Alles unter 25 cm macht nur 4 % der Dreiecke in den
-Schatten der Kulisse aus.
-
 ## Nachtrag: Hausnummern und Ladenschilder (2027-01-01)
 
 **Festgelegt (Peter, 2027-01-01):** Die Häuser bekommen eigene Hausnummern (3, 5, 7), Bäckerei und Kiosk

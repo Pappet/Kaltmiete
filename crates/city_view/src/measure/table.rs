@@ -2,8 +2,6 @@
 
 use city_core::TimeScale;
 
-use super::drawn::GroupLoad;
-use super::rhythm::{Beat, LONG};
 use super::run::ROUNDING;
 use super::{
     FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownDecor, ShownFigures, ShownModels,
@@ -296,11 +294,10 @@ fn slow_table(rows: &[Row]) -> String {
             let cause = match &f.cause {
                 None => " – | – | – | – | – | – | – | – |".into(),
                 Some(c) => format!(
-                    " {} | {} | {} | {} + {} + {} | {} | {} | {} | {} |",
+                    " {} | {} | {} | {} + {} | {} | {} | {} | {} |",
                     c.clock,
                     ms(c.main_ms),
                     ms(c.tick_ms),
-                    ms(c.wait_ms),
                     ms(c.prepare_ms),
                     ms(c.draw_ms),
                     c.pipelines,
@@ -320,145 +317,11 @@ fn slow_table(rows: &[Row]) -> String {
          neue Pipelines | Spawns | Meshes | Texturen |\n\
          | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
          Sekunde: seit Beginn der Messung. Zeiten in Millisekunden. Hauptthread: alles außer dem \
-         Zeichnen, samt Takt. Zeichnen: Warten auf ein freies Bild (Fenstersystem oder \
-         Grafikkarte) + Vorbereiten + Pipelines übersetzen und abschicken. Der Hauptthread \
-         rechnet, während noch das Bild davor gezeichnet wird: Erklärt ist ein Bild, wenn eine \
-         der beiden Zeiten fast so lang ist. Sind beide kurz, lag es außerhalb des Programms. \
-         Meshes und Texturen: neu oder geändert. Spawns: neue Entities.\n"
-    )
-}
-
-/// So weit darf die Stelle in der Sekunde zwischen Szenen schwanken und gilt noch als gleich.
-const SAME_PHASE: f32 = 0.1;
-
-/// Liegen alle Stellen in der Sekunde beieinander? Auch über den Wechsel der Sekunde hinweg.
-fn together(phases: &[f32]) -> bool {
-    let near = |a: f32, b: f32| {
-        let off = (a - b).rem_euclid(1.0);
-        off.min(1.0 - off) <= SAME_PHASE
-    };
-    phases.iter().all(|&a| phases.iter().all(|&b| near(a, b)))
-}
-
-/// Woher der Takt kommt, aus seiner Stelle in den Szenen. Unter drei Szenen kann sie zufällig
-/// gleich sein.
-fn beat_origin(beats: &[&Beat]) -> &'static str {
-    let phases =
-        |of: fn(&Beat) -> Option<f32>| -> Vec<f32> { beats.iter().filter_map(|b| of(b)).collect() };
-    let (clock, program) = (phases(|b| b.clock_phase), phases(|b| b.program_phase));
-    if clock.len() < 3 {
-        return "offen, zu wenige Szenen mit einem Takt ganzer Sekunden";
-    }
-    match (together(&clock), together(&program)) {
-        (true, false) => "außerhalb des Programms, denn er folgt der Uhr des Rechners",
-        (false, true) => "im Programm, denn er folgt seinem Start",
-        _ => "offen, die Stelle in der Sekunde gibt es nicht her",
-    }
-}
-
-/// Ob lange Bilder einem Takt folgen. Leer, wenn es in keiner Szene lange Bilder gab.
-fn rhythm_table(rows: &[Row]) -> String {
-    let (mut out, mut beats) = (String::new(), Vec::new());
-    for (scene, row) in rows {
-        let Some((r, long)) = row.as_ref().ok().and_then(|r| Some((r, r.long.as_ref()?))) else {
-            continue;
-        };
-        if long.count == 0 {
-            continue;
-        }
-        let two = |x: f32| format!("{x:.2}").replace('.', ",");
-        let start = format!(
-            "| {} | {} | {} | {} ms |",
-            scene.title,
-            scale_text(scene.scale),
-            long.count,
-            ms(long.from_ms)
-        );
-        let rest = match &long.beat {
-            None => " keiner | – | – | – | – | – |".into(),
-            Some(b) => {
-                beats.push(b);
-                let phase = |p: Option<f32>| p.map_or("–".into(), two);
-                format!(
-                    " {} s | {} von {} | {} | {} / {} ms | {} ({}) | {} / {} |",
-                    two(b.period),
-                    b.hit,
-                    b.beats,
-                    b.frames,
-                    ms(b.ms),
-                    b.wait_ms.map_or("–".into(), ms),
-                    floor1(b.low1_without),
-                    floor1(r.stats.low1_fps),
-                    phase(b.clock_phase),
-                    phase(b.program_phase),
-                )
-            }
-        };
-        out.push_str(&format!("{start}{rest}\n"));
-    }
-    if out.is_empty() {
-        return out;
-    }
-    let origin = match beats.is_empty() {
-        true => String::new(),
-        false => format!("\n**Ursache des Takts: {}.**\n", beat_origin(&beats)),
-    };
-    format!(
-        "\n| Lange Bilder | Tempo | Anzahl | ab | Takt | Schläge getroffen | Bilder im Takt | \
-         Dauer / davon Warten | 1-%-Tief ohne sie (mit) | Stelle: Uhr / Start |\n\
-         | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n{out}{origin}\n\
-         Nur ein Hinweis, für das Gate zählt das 1-%-Tief mit allen Bildern. Lang: ab dem \
-         {}-Fachen der mittleren Bildzeit (Median). Takt: Abstand, in dem lange Bilder \
-         wiederkehren. Warten: auf ein freies Bild von Fenstersystem oder Grafikkarte. Stelle: \
-         Nachkommastelle der Sekunde, zur Uhr des Rechners und zum Programmstart. Jede Szene ist \
-         ein eigenes Programm: Ist die erste Zahl überall gleich, kommt der Takt von außerhalb, \
-         ist es die zweite, aus dem Programm.\n",
-        ms(LONG)
-    )
-}
-
-/// Was je Szene gezeichnet wird, nach Gruppen. Leer ohne Ergebnis.
-fn drawn_table(rows: &[Row]) -> String {
-    let mut out = String::new();
-    for (scene, row) in rows {
-        let Some(d) = row.as_ref().ok().and_then(|r| r.drawing.as_ref()) else {
-            continue;
-        };
-        let mut line = |what: &str, l: &GroupLoad, calls: &str| {
-            out.push_str(&format!(
-                "| {} | {} | {what} | {} | {} | {} | {} | {calls} |\n",
-                scene.title,
-                scale_text(scene.scale),
-                l.meshes,
-                l.triangles,
-                l.shadow_meshes,
-                l.shadow_triangles,
-            ));
-        };
-        let mut all = GroupLoad::default();
-        for (group, l) in &d.groups {
-            line(group, l, "");
-            all.meshes += l.meshes;
-            all.triangles += l.triangles;
-            all.shadow_meshes += l.shadow_meshes;
-            all.shadow_triangles += l.shadow_triangles;
-        }
-        let calls = format!(
-            "{} / {} / {}",
-            d.opaque_calls, d.transparent_calls, d.shadow_calls
-        );
-        line("**zusammen**", &all, &calls);
-    }
-    if out.is_empty() {
-        return out;
-    }
-    format!(
-        "\n| Gezeichnet | Tempo | Gruppe | Meshes | Dreiecke | Schatten: Meshes | Dreiecke | \
-         Zeichenaufrufe |\n\
-         | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
-         Einmal gezählt, beim Einlaufen: was im Sichtkegel liegt, auch hinter Wänden, soweit \
-         die Ansicht es nicht weglässt. Schatten: beide Stufen der Schattenkarte zusammen. \
-         Zeichenaufrufe: deckend / durchsichtig / Schatten.\n"
+         Zeichnen, samt Takt. Zeichnen: Vorbereiten, auch das Warten auf die Grafikkarte, + \
+         Pipelines übersetzen und abschicken. Der Hauptthread rechnet, während noch das Bild \
+         davor gezeichnet wird: Erklärt ist ein Bild, wenn eine der beiden Zeiten fast so lang \
+         ist. Sind beide kurz, lag es außerhalb des Programms. Meshes und Texturen: \
+         neu oder geändert. Spawns: neue Entities.\n"
     )
 }
 
@@ -531,8 +394,6 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
     out.push_str(&slow_table(rows));
-    out.push_str(&rhythm_table(rows));
-    out.push_str(&drawn_table(rows));
     out.push_str(&figures_table(rows));
     out
 }
@@ -540,8 +401,6 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::SCENES;
-    use super::super::drawn::Drawing;
-    use super::super::rhythm::LongFrames;
     use super::super::slow::{Cause, SlowFrame};
     use super::*;
     use crate::frames::FrameStats;
@@ -586,8 +445,6 @@ pub(super) mod tests {
             }),
             figures: Some(shown_figures(11, 6.04)),
             slow: Vec::new(),
-            long: None,
-            drawing: None,
         }
     }
 
@@ -667,7 +524,6 @@ pub(super) mod tests {
                     clock: "Di 04:52".into(),
                     main_ms: 3.0,
                     tick_ms: 0.8,
-                    wait_ms: 30.4,
                     prepare_ms: 1.5,
                     draw_ms: 38.0,
                     pipelines: 2,
@@ -686,7 +542,7 @@ pub(super) mod tests {
         let text = table(&head(), &all);
         let title = "| Treppenhaus Haus A, First-Person | 1× |";
         let first = format!(
-            "{title} 12,3 | 41,9 ms | Di 04:52 | 3,0 | 0,8 | 30,4 + 1,5 + 38,0 | 2 | 14 | 1 | 3 |\n"
+            "{title} 12,3 | 41,9 ms | Di 04:52 | 3,0 | 0,8 | 1,5 + 38,0 | 2 | 14 | 1 | 3 |\n"
         );
         let second = format!("{title} 1,0 | 20,0 ms | – | – | – | – | – | – | – | – |\n");
         assert!(text.contains(&(first + &second)), "{text}");
@@ -698,81 +554,6 @@ pub(super) mod tests {
             .map(columns)
             .collect();
         assert_eq!(table, [13; 4], "{text}");
-    }
-
-    /// Je Gruppe eine Zeile und eine Summe mit den Zeichenaufrufen.
-    #[test]
-    fn gezeichnetes_nach_gruppen() {
-        let load = |n: u32| GroupLoad {
-            meshes: n,
-            triangles: 1_000 * n,
-            shadow_meshes: 2 * n,
-            shadow_triangles: 100 * n,
-        };
-        let mut all = rows([60.0; 5]);
-        all[0].1.as_mut().unwrap().drawing = Some(Drawing {
-            groups: [("Kulisse", 30), ("Möbel", 12)]
-                .map(|(group, n)| (group.to_owned(), load(n)))
-                .into(),
-            opaque_calls: 40,
-            transparent_calls: 3,
-            shadow_calls: 9,
-        });
-        let text = table(&head(), &all);
-        let title = "| Treppenhaus Haus A, First-Person | 1× |";
-        let want = format!(
-            "{title} Kulisse | 30 | 30000 | 60 | 3000 |  |\n\
-             {title} Möbel | 12 | 12000 | 24 | 1200 |  |\n\
-             {title} **zusammen** | 42 | 42000 | 84 | 4200 | 40 / 3 / 9 |\n"
-        );
-        assert!(text.contains(&want), "{text}");
-        assert!(!table(&head(), &rows([60.0; 5])).contains("Gezeichnet"));
-    }
-
-    /// Der Takt je Szene, und aus seiner Stelle in allen Szenen, woher er kommt. Die Grenze
-    /// gilt weiter dem 1-%-Tief mit allen Bildern.
-    #[test]
-    fn takt_langer_bilder() {
-        let beat = |clock_phase, program_phase| Beat {
-            period: 1.0,
-            hit: 58,
-            beats: 60,
-            frames: 59,
-            ms: 24.0,
-            wait_ms: Some(19.5),
-            low1_without: 71.04,
-            clock_phase: Some(clock_phase),
-            program_phase: Some(program_phase),
-        };
-        let text = |phases: &[(f32, f32)]| {
-            let mut all = rows([49.2; 5]);
-            for (row, &(clock, program)) in all.iter_mut().zip(phases) {
-                row.1.as_mut().unwrap().long = Some(LongFrames {
-                    from_ms: 12.4,
-                    count: 71,
-                    beat: Some(beat(clock, program)),
-                });
-            }
-            table(&head(), &all)
-        };
-        let clock = text(&[(0.97, 0.1), (0.02, 0.5), (0.99, 0.8)]);
-        let line = "| Treppenhaus Haus A, First-Person | 1× | 71 | 12,4 ms | 1,00 s | 58 von 60 | \
-                    59 | 24,0 / 19,5 ms | 71,0 (49,2) | 0,97 / 0,10 |\n";
-        assert!(clock.contains(line), "{clock}");
-        assert!(clock.contains("**Ursache des Takts: außerhalb des Programms"));
-        assert!(clock.contains("Gate-Szenen: nicht erfüllt"), "{clock}");
-        let columns = clock.lines().skip_while(|l| !l.starts_with("| Lange"));
-        let columns: Vec<_> = columns
-            .take_while(|l| l.starts_with('|'))
-            .map(|l| l.matches('|').count())
-            .collect();
-        assert_eq!(columns, [11; 5]);
-        let inside = text(&[(0.1, 0.97), (0.5, 0.02), (0.8, 0.99)]);
-        assert!(inside.contains("**Ursache des Takts: im Programm"));
-        for open in [&[(0.1, 0.1), (0.1, 0.1)][..], &[(0.1, 0.1); 3]] {
-            assert!(text(open).contains("**Ursache des Takts: offen"));
-        }
-        assert!(!text(&[]).contains("Lange Bilder"));
     }
 
     #[test]

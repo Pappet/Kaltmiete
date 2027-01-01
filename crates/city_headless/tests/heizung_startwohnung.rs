@@ -24,7 +24,7 @@ const COLD: f32 = 16.0;
 const WARM: f32 = 18.0;
 const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
 /// Die Politik „sparsam“ von `landlord_a`.
-const REACTION: u64 = SimTime::TICKS_PER_DAY;
+const REACTION: u64 = 20 * SimTime::TICKS_PER_HOUR;
 
 const SLEEP_AT: SimTime = SimTime::at(0, 0, 5);
 const REPORT_AT: SimTime = SimTime::at(0, 9, 0);

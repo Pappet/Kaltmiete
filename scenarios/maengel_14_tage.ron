@@ -2,7 +2,7 @@
 // Ausfälle aus echten Würfen statt ab Start. Vier Objekte beginnen an oder
 // unter ihrer Ausfallschwelle, ohne `broken`; Verschleiß und `failure_roll`
 // entscheiden, wann sie ausfallen. „Bruchbude Haus C“ (`landlord_c`,
-// „sparsam“, 24 h), Haus B zum Vergleich (`landlord_b`, „normal“, 8 h).
+// „sparsam“, 20 h), Haus B zum Vergleich (`landlord_b`, „normal“, 8 h).
 // Abgenutzte Startwerte gibt es nur in diesem Szenario (O7); `mini_7_tage`
 // bleibt die Grundlinie.
 // Abweichung von Entwurf 2.7 (gemessen, Seeds 1–36):

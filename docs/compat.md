@@ -796,10 +796,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Langsamste Bilder:** Eine eigene Tabelle nennt je Szene die fünf längsten Bilder (Issue #255)
   mit Messsekunde, Uhrzeit im Spiel und dem, was in ihnen geschah:
   - **Hauptthread** und darin der **Takt** der Simulation.
-  - **Zeichnen:** Warten auf ein freies Bild + Vorbereiten + Pipelines übersetzen und
-    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen. Steht
-    links viel, hielten Fenstersystem oder Grafikkarte noch alle Bilder; welches von beiden,
-    sagt die Zahl nicht.
+  - **Zeichnen:** Vorbereiten, auch das Warten auf die Grafikkarte, + Pipelines übersetzen und
+    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen.
   - **neue Pipelines**, **Spawns** (neue Entities, soweit sie zwei Bilder später noch leben),
     neue oder geänderte **Meshes** und **Texturen**.
 
@@ -807,19 +805,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   langes Bild also, wenn eine der beiden Zeiten fast so lang ist wie das Bild. Sind beide
   kurz, lag es außerhalb: Fenstersystem, Treiber, andere Programme.
   Die Messung setzt dafür je Bild nur ein paar Zeitstempel; Spawns zählt sie erst, wenn ein
-  Bild unter die fünf längsten kommt.
-- **Lange Bilder im Takt:** Eine weitere Tabelle sagt je Szene, ob lange Bilder (ab dem
-  1,5-Fachen der mittleren Bildzeit) in festem Abstand wiederkehren, wie viele es sind, wie lang
-  sie auf ein freies Bild warteten und wie hoch das 1-%-Tief ohne sie wäre. Das ist nur ein
-  Hinweis: Für das Gate zählt das 1-%-Tief mit allen Bildern.
-  - Die **Stelle in der Sekunde** sagt, woher ein Takt kommt, denn jede Szene ist ein eigenes
-    Programm. Liegt sie überall gleich zur Uhr des Rechners, kommt er von außerhalb (Leiste,
-    Fenstersystem, Überwachung, Treiber). Liegt sie überall gleich zum Programmstart, kommt er
-    von innen. Dafür braucht es drei Szenen und einen Abstand von ganzen Sekunden.
-  - Gesucht werden Abstände von 0,25 bis 10 s, mit mindestens sechs Schlägen im Messfenster.
-- **Gezeichnet:** Die letzte Tabelle zählt je Szene einmal beim Einlaufen Meshes und Dreiecke je
-  Gruppe (Graubox, Möbel, Kulisse, Türen, Figuren), auch die für die Schattenkarte, und die
-  Zeichenaufrufe. In First-Person fehlt Kulisse, die hinter Wänden liegt (Notiz 0075).
+  Bild unter die fünf längsten kommt. Zeichenaufrufe fehlen, weil Zählen in jedem Bild Zeit
+  kostete.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er

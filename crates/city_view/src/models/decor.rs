@@ -2,8 +2,7 @@
 //!
 //! Derselbe Weg wie bei den Möbeln ([`super`]): beim Start gelesen, je (Gebäude, Stockwerk,
 //! Oberfläche) zusammengeführt, im Licht des Raums, Schatten aus groben Formen. Schnitt und
-//! Taste `M` wirken über [`FurnitureItem`]. Anders als Möbel ist jeder Raum für sich, draußen
-//! jedes Feld von [`CELL_MM`]: So lässt [`crate::sight`] weg, was hinter Wänden liegt.
+//! Taste `M` wirken über [`FurnitureItem`].
 //!
 //! Was an einer Lampe leuchtet ([`LAMPS`]), leuchtet so stark wie das Licht ihres Raums
 //! (Notiz 0085).
@@ -14,7 +13,6 @@
 use city_graybox::DecorPlacement;
 
 use super::*;
-use crate::sight::{InRoom, Node};
 
 /// Props, die mit dem Raumlicht an- und ausgehen, draußen mit der Dunkelheit. Alles andere
 /// Leuchtende (Anzeigen, Lämpchen, Glut) leuchtet immer.
@@ -33,9 +31,6 @@ const LAMPS: [&str; 12] = [
     "upper_cabinet",
     "wall_lamp_stairwell",
 ];
-
-/// Kante der Felder, in die die Kulisse draußen zerfällt.
-const CELL_MM: i32 = 8_000;
 
 /// Farbe der Kästen.
 const BOX_COLOR: Color = Color::srgb(0.62, 0.56, 0.48);
@@ -147,13 +142,6 @@ fn turn_any(rot: u16, v: Vec3) -> Vec3 {
     }
 }
 
-/// Hüllquader (kleinste und größte Ecke).
-fn hull(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
-    points.fold((Vec3::MAX, Vec3::MIN), |(min, max), p| {
-        (min.min(p), max.max(p))
-    })
-}
-
 fn origin(d: &DecorPlacement) -> Vec3 {
     d.origin_mm.map(mm_to_meters).into()
 }
@@ -164,22 +152,9 @@ fn level(d: &DecorPlacement) -> Level<'_> {
     (d.building.as_deref(), d.floor)
 }
 
-/// Raum eines Stücks; draußen `None` und sein Feld.
-type Spot = (Node, [i32; 2]);
-
-fn spot(d: &DecorPlacement) -> Spot {
-    match d.building {
-        Some(_) => (Some(d.place), [0; 2]),
-        None => {
-            let [x, _, z] = d.origin_mm.map(|mm| mm.div_euclid(CELL_MM));
-            (None, [x, z])
-        }
-    }
-}
-
-/// Woraus ein Mesh entsteht: Stockwerk, Raum, Oberfläche und, wenn sie an Lampen leuchtet,
-/// ihre Nummer.
-type Batch<'a> = (Level<'a>, Spot, SurfaceKey, Option<usize>);
+/// Woraus ein Mesh entsteht: Stockwerk, Oberfläche und, wenn sie an Lampen leuchtet, ihre
+/// Nummer.
+type Batch<'a> = (Level<'a>, SurfaceKey, Option<usize>);
 
 /// Alle Stücke mit Modell, je [`Batch`].
 fn merge<'a>(
@@ -192,7 +167,7 @@ fn merge<'a>(
         for part in models.of(d).iter().flat_map(|m| &m.parts) {
             let lamp = models.lamp(d, &part.surface);
             let (_, shape) = out
-                .entry((level(d), spot(d), part.surface.key(), lamp))
+                .entry((level(d), part.surface.key(), lamp))
                 .or_insert_with(|| (part.surface, Shape::default()));
             let at = (|v| turn_any(d.rot, v), origin(d));
             shape.push(part, at, |_, facing| match lamp {
@@ -204,17 +179,14 @@ fn merge<'a>(
     out
 }
 
-/// Schattenformen aller Stücke mit Modell, je Stockwerk und Raum.
-fn merge_shadows<'a>(
-    furn: &'a Furnishing,
-    models: &DecorModels,
-) -> BTreeMap<(Level<'a>, Spot), Shadow> {
+/// Schattenformen aller Stücke mit Modell, je (Gebäude, Stockwerk).
+fn merge_shadows<'a>(furn: &'a Furnishing, models: &DecorModels) -> BTreeMap<Level<'a>, Shadow> {
     let mut out: BTreeMap<_, Shadow> = BTreeMap::new();
     for d in &furn.decor {
         let Some(model) = models.of(d).filter(|m| !m.shadow.triangles.is_empty()) else {
             continue;
         };
-        let all = out.entry((level(d), spot(d))).or_default();
+        let all = out.entry(level(d)).or_default();
         let (base, origin) = (all.positions.len() as u32, origin(d));
         let points = model.shadow.positions.iter();
         all.positions
@@ -275,10 +247,8 @@ pub(super) fn spawn(
     let (mut drawn, mut casters) = (Vec::new(), Vec::new());
     let (mut triangles, mut shadow_triangles) = (0, 0);
     let mut lamps: BTreeMap<usize, Handle<StandardMaterial>> = BTreeMap::new();
-    for ((level, (node, _), _, lamp), (surface, shape)) in merge(furn, models, light) {
+    for ((level, _, lamp), (surface, shape)) in merge(furn, models, light) {
         triangles += shape.indices.len() / 3;
-        let points = shape.positions.iter().map(|&p| Vec3::from(p));
-        let room = InRoom::new(node, hull(points), false);
         let material = match lamp {
             Some(lamp) => {
                 let new = || materials.add(light.lamp_material(lamp));
@@ -286,16 +256,15 @@ pub(super) fn spawn(
             }
             None => paints.of(&surface, materials, light),
         };
-        drawn.push((put("kulisse", level, shape.mesh(), material), room));
+        drawn.push(put("kulisse", level, shape.mesh(), material));
     }
     let shadows = merge_shadows(furn, models);
     if !shadows.is_empty() {
         let material = materials.add(shadow_material());
-        for ((level, (node, _)), shadow) in shadows {
+        for (level, shadow) in shadows {
             shadow_triangles += shadow.triangles.len();
-            let room = InRoom::new(node, hull(shadow.positions.iter().copied()), true);
-            let mesh = put("kulisse schatten", level, shadow.mesh(), material.clone());
-            casters.push((mesh, room));
+            let mesh = shadow.mesh();
+            casters.push(put("kulisse schatten", level, mesh, material.clone()));
         }
     }
     let boxes = boxes(furn, models);
@@ -312,12 +281,12 @@ pub(super) fn spawn(
         }
     }
     let count = drawn.len();
-    for (mesh, room) in drawn {
-        commands.entity(mesh).insert((NotShadowCaster, room));
+    for mesh in drawn {
+        commands.entity(mesh).insert(NotShadowCaster);
     }
-    for (mesh, room) in casters {
+    for mesh in casters {
         let layer = RenderLayers::layer(SHADOW_LAYER);
-        commands.entity(mesh).insert((layer, room));
+        commands.entity(mesh).insert(layer);
     }
     if !furn.decor.is_empty() {
         info!(

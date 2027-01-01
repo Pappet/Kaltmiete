@@ -17,7 +17,6 @@ use bevy::ecs::query::SpawnDetails;
 use bevy::ecs::system::{SystemChangeTick, SystemParam};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
-use bevy::render::view::prepare_windows;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +44,8 @@ pub struct Cause {
     pub main_ms: f32,
     /// Takt der Simulation.
     pub tick_ms: f32,
-    /// Warten auf ein freies Bild: Fenstersystem oder Grafikkarte halten noch alle.
-    pub wait_ms: f32,
-    /// Zeichnen bis vor dem Übersetzen der Pipelines, ohne das Warten.
+    /// Zeichnen bis vor dem Übersetzen der Pipelines. Darin liegt auch das Warten auf ein
+    /// freies Bild der Grafikkarte.
     pub prepare_ms: f32,
     /// Pipelines übersetzen, Befehle aufnehmen und abschicken.
     pub draw_ms: f32,
@@ -102,7 +100,6 @@ struct MainFrame {
 #[derive(Clone, Copy, Debug)]
 struct DrawnFrame {
     no: u64,
-    wait: Duration,
     prepare: Duration,
     draw: Duration,
     pipelines: u32,
@@ -127,9 +124,6 @@ pub struct Trace {
 struct Drawing {
     no: u64,
     started: Option<Instant>,
-    /// Beginn des Wartens auf ein freies Bild, danach seine Dauer.
-    asked: Option<Instant>,
-    waited: Duration,
     prepared: Option<Instant>,
     /// Pipelines bis zum Bild davor.
     pipelines: usize,
@@ -158,12 +152,6 @@ pub fn plugin(app: &mut App) {
             Render,
             (
                 draw_begins.before(RenderSystems::ExtractCommands),
-                (
-                    wait_begins
-                        .in_set(RenderSystems::PrepareViews)
-                        .before(prepare_windows),
-                    wait_ends.after(prepare_windows),
-                ),
                 draw_prepared
                     .after(RenderSystems::Prepare)
                     .before(RenderSystems::Render),
@@ -184,17 +172,6 @@ fn draw_begins(mut drawing: ResMut<Drawing>) {
     drawing.started = Some(Instant::now());
 }
 
-/// Bevy holt das Bild, in das gezeichnet wird, in [`prepare_windows`]. Ist keines frei, steht
-/// es dort. Dazwischen können andere Systeme laufen: Ein kurzes Warten ist eher zu lang
-/// angegeben, ein langes stimmt.
-fn wait_begins(mut drawing: ResMut<Drawing>) {
-    drawing.asked = Some(Instant::now());
-}
-
-fn wait_ends(mut drawing: ResMut<Drawing>) {
-    drawing.waited = drawing.asked.take().map_or(Duration::ZERO, |t| t.elapsed());
-}
-
 fn draw_prepared(mut drawing: ResMut<Drawing>) {
     drawing.prepared = Some(Instant::now());
 }
@@ -213,8 +190,7 @@ fn draw_ends(cache: Res<PipelineCache>, mut drawing: ResMut<Drawing>, drawn: Res
         &mut drawn,
         DrawnFrame {
             no: drawing.no,
-            wait: drawing.waited,
-            prepare: (prepared - started).saturating_sub(drawing.waited),
+            prepare: prepared - started,
             draw: now - prepared,
             pipelines: new as u32,
             ended: now,
@@ -273,7 +249,6 @@ impl Trace {
                 clock: frame.clock.clone(),
                 main_ms: ms(frame.main),
                 tick_ms: ms(frame.sim),
-                wait_ms: ms(drawn.wait),
                 prepare_ms: ms(drawn.prepare),
                 draw_ms: ms(drawn.draw),
                 pipelines: drawn.pipelines,
@@ -395,7 +370,6 @@ mod tests {
         }
         let drawn = |no: u64, ended: u64, pipelines: u32| DrawnFrame {
             no,
-            wait: Duration::from_millis(30),
             prepare: Duration::from_millis(2),
             draw: Duration::from_millis(40),
             pipelines,
@@ -406,8 +380,7 @@ mod tests {
         let found = trace.find(&ring, at(55)).unwrap();
         let c = &found.cause;
         assert_eq!((c.clock.as_str(), c.pipelines, c.meshes), ("Bild 1", 7, 1));
-        assert_eq!((c.tick_ms, c.wait_ms), (1.0, 30.0));
-        assert_eq!((c.prepare_ms, c.draw_ms), (2.0, 40.0));
+        assert_eq!((c.tick_ms, c.prepare_ms, c.draw_ms), (1.0, 2.0, 40.0));
         assert_eq!(found.spawned, (Tick::new(10), Tick::new(20)));
         assert!(trace.find(&ring, at(55)).is_none());
         assert_eq!(trace.find(&ring, at(60)).unwrap().cause.clock, "Bild 2");

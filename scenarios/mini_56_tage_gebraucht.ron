@@ -4,8 +4,9 @@
 // laufen Ausfall, Meldung, Reparatur und Erkältung mit (gemessen 15 bis 23
 // behobene Mängel je Lauf). Die Startzustände sind einmal gewürfelt, gleichverteilt
 // zwischen Ausfallschwelle und 100, und seitdem fest.
-// Seed 1 hält alle Erwartungen ein, von 72 Seeds verletzen 3 eine: Eine Reparatur
-// dauert über das Wochenende länger als 72 h (Notizen 0048, 0057 und 0077).
+// Seed 1 hält alle Erwartungen ein, von 72 Seeds verletzen 2 eine: Am Freitag fallen
+// mehr Objekte aus, als der Handwerker am Samstag schafft, und die letzte Reparatur
+// kommt erst am Montag nach mehr als 72 h (Notiz 0053).
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung; dass wirklich
 // repariert wird, prüft city_headless/tests/jahreslauf.rs:
 //   cargo run --release -p city_headless -- --scenario scenarios/mini_56_tage_gebraucht.ron --check-determinism --report csv

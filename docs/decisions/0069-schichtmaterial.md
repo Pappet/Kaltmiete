@@ -149,5 +149,5 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
   - **Leistung:** Das Ziel ist erfüllt, im Treppenhaus mit 62,1 FPS im 1-%-Tief (`docs/perf/m3.md`).
     Der Abstand ist klein.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.
-- Höchstens 32 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
+- Höchstens 24 Quellen wirken auf ein Mesh, die nächsten zuerst. Lange Fassaden müssen dafür
   geteilt werden.

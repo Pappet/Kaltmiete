@@ -44,7 +44,7 @@ use crate::{
 };
 
 /// So viele Quellen wirken höchstens auf ein Mesh.
-pub const MAX_SOURCES: usize = 32;
+pub const MAX_SOURCES: usize = 24;
 const SHADER_PATH: &str = "embedded://city_materials/layered.wesl";
 const NONE: i32 = -1;
 /// Farben, die eine Fläche höchstens zeigt: Schichten, ihre Fugen, dann Auflagen.

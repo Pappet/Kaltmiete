@@ -42,6 +42,8 @@ in der Notunterkunft, Kennzahlen, Szenarien und diese Notiz.
   (`gewissenhaft`, `normal`, `sparsam`); Haus C ist das langsame. Dazu
   `nie` für #56. *Nachtrag (2026-12-27):* Haus A ist jetzt auch `sparsam`, `mini` hat damit
   kein `gewissenhaft` mehr (Notiz 0057).
+  *Nachtrag (#132):* **Festgelegt (Peter, 2027-01-01):** `sparsam` reagiert nach 20 statt 24 h. Messung in
+  Notiz 0053, Frage 3.
 - **O4:** Festpreis bei der Vergabe: Anfahrt 35 €, 48 € je Stunde
   Arbeitszeit des Typs, Ersatzteil 8 € (Warenpreis `spare_parts`).
 - **O5:** Wasser in der Notunterkunft (Punkt 12).
