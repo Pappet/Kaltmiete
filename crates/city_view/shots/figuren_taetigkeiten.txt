@@ -32,7 +32,7 @@ licht tag
 1 08:11:33 folge:Ingrid@2.2,1.7,2.0  auto  taten_07_vor_ort_essen_frau.png
 1 06:41:11 folge:Günter@2.4,1.7,2.0  auto  taten_08_wasser_trinken_mann.png
 1 06:32:06 folge:Anna@2.4,1.7,2.0  auto  taten_09_wasser_trinken_frau.png
-1 08:53:19 folge:Ayşe@2.2,1.5,2.2  auto  taten_10_flasche_frau.png       # aus der Hand
+1 08:53:19 folge:Ayşe@-1.6,1.6,-2.4  auto  taten_10_flasche_frau.png       # aus der Hand
 2 14:03:04 folge:Marco@-1.6,1.6,-2.4  auto  taten_11_flasche_mann.png       # aus der Hand
 1 07:18:40 folge:Frank@3.0,1.8,0.9  auto  taten_12_kasse_mann.png         # beide greifen über die Theke
 1 08:10:07 folge:Ingrid@3.0,1.8,0.9  auto  taten_13_kasse_frau.png
