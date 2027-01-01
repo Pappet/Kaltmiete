@@ -128,6 +128,7 @@ PropsFile(
         Prop(id: "kiosk_counter", model: "props/shop/kiosk_counter.glb", min: (-0.920, 0.000, -0.410), max: (0.920, 1.372, 0.497)), // 792
         Prop(id: "kitchen_bin", model: "props/kitchen/kitchen_bin.glb", min: (-0.156, 0.000, -0.189), max: (0.156, 0.620, 0.217)), // 1146
         Prop(id: "kitchen_sink", model: "props/kitchen/kitchen_sink.glb", min: (-0.510, 0.000, -0.310), max: (0.510, 1.195, 0.323)), // 1122
+        Prop(id: "landline_phone", model: "props/furniture/landline_phone.glb", min: (-0.120, 0.000, -0.095), max: (0.112, 0.120, 0.095)), // 760
         Prop(id: "laundry_basket", model: "props/sanitary/laundry_basket.glb", min: (-0.226, 0.000, -0.176), max: (0.226, 0.562, 0.176)), // 756
         Prop(id: "laundry_cart_wire", model: "props/sanitary/laundry_cart_wire.glb", min: (-0.338, 0.000, -0.248), max: (0.338, 1.520, 0.248)), // 9716
         Prop(id: "laundry_pile", model: "props/clutter/laundry_pile.glb", min: (-0.222, 0.000, -0.254), max: (0.247, 0.219, 0.242)), // 8866
@@ -213,7 +214,7 @@ PropsFile(
         Prop(id: "tree_grate", model: "props/street/tree_grate.glb", min: (-0.600, 0.000, -0.600), max: (0.600, 0.030, 0.600)), // 364
         Prop(id: "tree_street", model: "props/street/tree_street.glb", min: (-1.517, 0.000, -1.518), max: (1.542, 5.985, 1.463), foot: Some((-0.165, -0.165, 0.165, 0.165))), // 1724
         Prop(id: "tree_street_bare", model: "props/street/tree_street_bare.glb", min: (-1.208, 0.000, -1.168), max: (1.278, 4.874, 0.962), foot: Some((-0.165, -0.165, 0.165, 0.165))), // 772
-        Prop(id: "tv", model: "props/furniture/tv.glb", min: (-0.590, 0.000, -0.210), max: (0.590, 1.130, 0.240)), // 512
+        Prop(id: "tv", model: "props/furniture/tv.glb", min: (-0.590, 0.000, -0.210), max: (0.590, 1.020, 0.240)), // 1116
         Prop(id: "upper_cabinet", model: "props/kitchen/upper_cabinet.glb", min: (-0.510, 0.000, -0.170), max: (0.510, 0.720, 0.199)), // 524
         Prop(id: "utility_box", model: "props/street/utility_box.glb", min: (-0.400, 0.000, -0.180), max: (0.400, 1.150, 0.180)), // 1000
         Prop(id: "viaduct_portal", model: "props/street/viaduct_portal.glb", min: (-6.800, 0.000, -12.000), max: (6.800, 6.945, 0.240)), // 668
