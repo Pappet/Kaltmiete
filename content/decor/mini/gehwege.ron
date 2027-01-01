@@ -67,6 +67,8 @@ DecorFile(
         Standing(prop: "a_frame_sign", room: "sidewalk_d", x: 17.2, y: 12.3, rot: 180),
         Standing(prop: "planter_box", room: "sidewalk_d", x: 2.5, y: 12.6, rot: 180),
         Standing(prop: "planter_box", room: "sidewalk_d", x: 9.4, y: 12.6, rot: 180),
+        OnWall(prop: "awning", room: "sidewalk_d", wall: South, along: 2, height: 2.2),
+        OnWall(prop: "awning", room: "sidewalk_d", wall: South, along: 16.7, height: 2.2),
         // Verteilerkasten an der Hauswand; er schließt zugleich den Spalt zwischen Bäckerei und Kiosk
         Standing(prop: "utility_box", room: "sidewalk_d", x: 14.75, y: 12.71, rot: 180),
         // Maklerbüro und Hauseingänge
