@@ -341,6 +341,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/jobs.txt --dichte 2 --out bilder/
 ```
 
+Haus gekauft, Wohnung inseriert, Bewerber verglichen und einem zugesagt, in sieben Bildern
+(`shots/vermietung.txt`, mit eigenem Szenario):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/vermietung.ron \
+  --shots crates/city_view/shots/vermietung.txt --size 1280x720 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 

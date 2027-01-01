@@ -62,6 +62,9 @@
 //! `kasse Tag Uhrzeit TASTEN` tippt an seiner Kasse (Szenario mit `till`), sobald dort jemand
 //! bezahlt: `e` Eingabe, `<` `>` Sorte, `+` `-` Stück, etwa `ee>+e`.
 //!
+//! `vermietung Tag Uhrzeit TASTE` öffnet (`auf`) und schließt (`zu`) die Vermietung (Notiz
+//! 0098) oder drückt dort `hoch`, `runter`, `eingabe`, `entf` oder `ja`.
+//!
 //! `warten` beginnt den Zeitraffer, bis zum Ziel oder mit `offen`, bis etwas geschieht; wer
 //! schläft, stellt damit den Wecker. Das Bild zeigt, dass er läuft, oder bis anderthalb Minuten
 //! Spielzeit nach dem Ende den Grund. Die Serie rechnet über das Ende hinweg, jedes steht im
@@ -99,6 +102,7 @@ use city_core::SimTime;
 use crate::args::parse_clock;
 use crate::camera::{CamPoint, CamSpec, parse_cam_spec};
 use crate::daylight::LightMode;
+use crate::letting;
 use crate::till_flow::Press;
 
 /// Stockwerk-Schnitt einer Aufnahme.
@@ -123,8 +127,8 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `rueckblick`, `ruhe`, `warten`,
-/// `kasse`, `griff`, `tasche` oder `menue`.
+/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `vermietung`, `rueckblick`, `ruhe`,
+/// `warten`, `kasse`, `griff`, `tasche` oder `menue`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -155,6 +159,8 @@ pub enum ActSpec {
     },
     /// Öffnet (`true`) oder schließt das Postfach.
     Post(bool),
+    /// Öffnet oder schließt die Vermietung oder drückt dort eine Taste.
+    Letting(LettingKey),
     /// Öffnet den Kasten zum Warten und Schlafen.
     Rest,
     /// Öffnet (`true`) oder schließt den Tagesrückblick.
@@ -165,6 +171,14 @@ pub enum ActSpec {
     Till(Vec<Press>),
     /// Zeigt eine Seite des Menüs mit Beispielen, oder keine mehr.
     Menu(Option<MenuShot>),
+}
+
+/// Was eine Zeile `vermietung` tut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LettingKey {
+    Open,
+    Close,
+    Press(letting::Press),
 }
 
 /// Griff in einer Aufnahme.
@@ -289,6 +303,24 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             Ok((parse_time(day, clock)?, ActSpec::Post(*way == "auf")))
         }
         ["postfach", ..] => Err("erwartet `postfach Tag Uhrzeit auf|zu`".into()),
+        ["vermietung", day, clock, key] => {
+            let key = match *key {
+                "auf" => LettingKey::Open,
+                "zu" => LettingKey::Close,
+                "hoch" => LettingKey::Press(letting::Press::Up),
+                "runter" => LettingKey::Press(letting::Press::Down),
+                "eingabe" => LettingKey::Press(letting::Press::Enter),
+                "entf" => LettingKey::Press(letting::Press::Refuse),
+                "ja" => LettingKey::Press(letting::Press::Yes),
+                _ => {
+                    return Err(format!(
+                        "auf, zu, hoch, runter, eingabe, entf oder ja erwartet, nicht `{key}`"
+                    ));
+                }
+            };
+            Ok((parse_time(day, clock)?, ActSpec::Letting(key)))
+        }
+        ["vermietung", ..] => Err("erwartet `vermietung Tag Uhrzeit TASTE`".into()),
         ["kasse", day, clock, typed] => {
             let press = |key| match key {
                 'e' => Ok(Press::Next),
@@ -412,6 +444,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
                 | "abbruch"
                 | "melden"
                 | "postfach"
+                | "vermietung"
                 | "rueckblick"
                 | "ruhe"
                 | "warten"
@@ -648,6 +681,32 @@ postfach 1 07:04 zu
     }
 
     #[test]
+    fn tasten_der_vermietung() {
+        let text = "\
+spieler
+vermietung 6 12:00 auf
+vermietung 6 12:01 runter
+vermietung 6 12:02 eingabe
+vermietung 6 12:03 ja
+vermietung 6 12:04 zu
+6 12:05 uebersicht alle a.png
+";
+        let series = parse(text, Path::new("")).unwrap();
+        let keys = series.shots[0].acts.iter().map(|a| a.what.clone());
+        let press = |p| ActSpec::Letting(LettingKey::Press(p));
+        assert_eq!(
+            keys.collect::<Vec<_>>(),
+            [
+                ActSpec::Letting(LettingKey::Open),
+                press(letting::Press::Down),
+                press(letting::Press::Enter),
+                press(letting::Press::Yes),
+                ActSpec::Letting(LettingKey::Close),
+            ]
+        );
+    }
+
+    #[test]
     fn ruhe_und_warten() {
         let text = "\
 spieler
@@ -725,6 +784,15 @@ warten 2 07:01 offen
                 "postfach 1 07:00 auf",
                 "Zeile 1: `postfach` braucht vorher `spieler`",
             ),
+            (
+                "vermietung 1 07:00 auf",
+                "Zeile 1: `vermietung` braucht vorher `spieler`",
+            ),
+            (
+                "spieler\nvermietung 1 07:00",
+                "Zeile 2: erwartet `vermietung",
+            ),
+            ("spieler\nvermietung 1 07:00 m", "Zeile 2: auf, zu, hoch"),
             ("spieler\nmelden 1 07:00", "Zeile 2: erwartet `melden"),
             ("spieler\npostfach 1 07:00", "Zeile 2: erwartet `postfach"),
             (
@@ -819,6 +887,7 @@ warten 2 07:01 offen
                 "spieler",
                 "stelle",
                 "tragen",
+                "vermietung",
                 "zeitraffer"
             ]
         );
