@@ -55,7 +55,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0049 | Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen | vorgeschlagen, zehn Punkte vorläufig |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
-| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
+| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen, ein Punkt festgelegt, zwei vorläufig |
 | 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Schwelle 30 festgelegt, übrige Werte vorläufig |
 | 0054 | Figuren und Animationen von Quaternius | angenommen |
 | 0055 | Modelle für Möbel und Türblätter in der Ansicht | vorgeschlagen |
