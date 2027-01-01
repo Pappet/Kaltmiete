@@ -123,10 +123,14 @@ fn alter_stand_laedt_ohne_ertrag() {
     let mut b = landlord(&registry(), 0);
     b.until(payday(1) + 1);
     let recap = b.sim.player_recap().unwrap();
-    let mut value = serde_json::to_value(recap).unwrap();
-    let house = value.as_object_mut().unwrap().remove("house");
-    assert_eq!(house, Some(serde_json::json!(KEPT.cents())));
-    let old: crate::player::recap::Recap = serde_json::from_value(value).unwrap();
+    let mut bytes = rmp_serde::to_vec_named(recap).unwrap();
+    // Das Feld herausschneiden und die Zahl der Felder im Kopf mindern.
+    let mut field = rmp_serde::to_vec_named("house").unwrap();
+    field.extend(rmp_serde::to_vec_named(&KEPT).unwrap());
+    let at = bytes.windows(field.len()).position(|w| w == field).unwrap();
+    bytes.drain(at..at + field.len());
+    bytes[0] -= 1;
+    let old: crate::player::recap::Recap = rmp_serde::from_slice(&bytes).unwrap();
     assert_eq!(old.house, Default::default());
-    assert_ne!(old, *recap);
+    assert_eq!(old.open, recap.open);
 }
