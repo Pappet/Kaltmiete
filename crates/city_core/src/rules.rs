@@ -187,6 +187,9 @@ pub enum GigStep {
     /// Das Objekt des angenommenen Jobs reparieren. Der Eigentümer zahlt den Lohn; Zustand
     /// und Flag setzen `SetCondition` und `SetFlag` daneben.
     Repair,
+    /// Eine Schicht als Vertretung am Schwarzen Brett annehmen (Notiz 0094). Den Lohn zahlt der
+    /// Betrieb am Ende der Schicht.
+    TakeShift,
 }
 
 /// Wo [`Effect::CollectDeposit`] sucht. Varianten nur anhängen, nie umbenennen.

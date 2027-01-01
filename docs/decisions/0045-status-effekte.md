@@ -7,6 +7,8 @@
   ohne kranke Mitarbeiter), 0028 (Kette Heizungsausfall)
 
 > **Ergänzt durch Notiz 0076 (2026-12-31):** Die Arbeitsqualität wirkt, wenn der Spieler selbst kassiert.
+>
+> **Ergänzt durch Notiz 0094 (2027-01-01):** Sind alle krank, öffnet der Betrieb mit einer Aushilfe.
 
 ## Kontext
 

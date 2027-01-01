@@ -77,6 +77,7 @@ mod menu_text;
 mod models;
 #[cfg(test)]
 mod monkey_tests;
+mod play;
 mod player;
 mod post;
 mod post_hud;
@@ -106,6 +107,7 @@ use std::{
     borrow::Borrow,
     path::{Path, PathBuf},
     process::{ExitCode, Termination},
+    sync::Arc,
     time::Duration,
 };
 
@@ -297,6 +299,7 @@ fn stage<M: Borrow<ModelSet>>(
         registry,
         district,
         layout,
+        built: Arc::new((gb, furnishing)),
     };
     let nav = geometry;
     Ok((Stage { content, nav }, models))
@@ -758,37 +761,10 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
+    // Nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
     // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
-        app.add_plugins((
-            act::ActPlugin,
-            act_hud::ActHudPlugin,
-            hands::HandsPlugin,
-            post::PostPlugin,
-            post_hud::PostHudPlugin,
-        ))
-        .add_systems(
-            Startup,
-            (act_hud::spawn, post_hud::spawn).chain().after(aim::spawn),
-        );
-    }
-    if plays {
-        app.add_plugins((carry::CarryPlugin, carry_hud::CarryHudPlugin))
-            .add_systems(Startup, carry_hud::spawn.after(hud::spawn));
-        app.add_plugins(gig_crates::GigCratesPlugin)
-            .add_systems(Startup, gig_crates::spawn.after(furniture::spawn));
-        app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
-            .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
-        app.add_plugins((
-            recap::RecapPlugin { auto: auto_recap },
-            recap_hud::RecapHudPlugin,
-        ))
-        .add_systems(Startup, recap_hud::spawn.after(hud::spawn));
-        app.add_plugins(autopilot::AutopilotPlugin)
-            .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
-        app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))
-            .add_systems(Startup, till_hud::spawn.after(act_hud::spawn));
+        app.add_plugins(play::PlayPlugin { auto_recap });
     }
     if let Some(session) = session {
         app.insert_resource(session)
@@ -851,10 +827,7 @@ fn setup(
     let (Some(def), Some(layout)) = (reg.district(district), reg.district_layout(district)) else {
         unreachable!("in `load` geprüft");
     };
-    // Graubox und Möbel in einem Aufruf (`build` und `furnish`).
-    let Some((gb, furnishing)) = city_graybox::furnish_registry(reg, district) else {
-        unreachable!("in `load` geprüft");
-    };
+    let (gb, furnishing) = (*content.built).clone();
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     let switches = city_graybox::light_switches(layout, &gb, &furnishing);
     let (spaces, _) = city_graybox::spaces(def, layout);

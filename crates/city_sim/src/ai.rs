@@ -1259,10 +1259,11 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
     }
 }
 
-/// Rolle eines Agenten mit ihrer Definition: was er tun soll. Ob sie jetzt Personalrechte
+/// Rolle eines Agenten mit ihrer Definition: was er tun soll, auch als Vertretung
+/// (Notiz 0094). Ob sie jetzt Personalrechte
 /// gibt, sagt [`staff_role`].
 pub(crate) fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
-    world.get::<Role>(entity).and_then(|r| {
+    crate::business::substitute::current_role(world, entity).and_then(|r| {
         world
             .resource::<RoleCatalog>()
             .roles

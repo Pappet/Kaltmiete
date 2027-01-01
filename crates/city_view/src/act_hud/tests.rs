@@ -5,6 +5,7 @@ use crate::act::ActPlugin;
 use crate::aim::{Aim, AimPlugin, AimedObject, Crosshair};
 use crate::doors::tests::{drawn_app, player_app_with};
 use crate::furniture::Furniture;
+use crate::hud::{AgentLabel, TEXT_BACKGROUND};
 use crate::player::tests::{frames, key, tap};
 use crate::player::{EYE_HEIGHT, Player};
 use crate::post::{Post, Toast};
@@ -374,13 +375,13 @@ fn erschoepfung_endet_mit_schlaf() {
     assert_eq!(node::<StatusLine>(&mut app).display, Display::None);
 }
 
-/// Kästen sind die sichtbaren Knoten mit dem Hintergrund der Anzeige, in logischen Pixeln.
-/// Beschriftungen zählen nicht, sonst verbärgen sie sich selbst.
+/// Kästen sind die sichtbaren Knoten mit [`HudBox`], in logischen Pixeln. Beschriftungen haben
+/// denselben Hintergrund und zählen nicht, sonst verbärgen sie sich selbst.
 #[test]
 fn kaesten_fuer_die_schilder() {
     let mut world = World::new();
     world.init_resource::<HudBoxes>();
-    let node = |visible, color| {
+    let node = |visible| {
         (
             ComputedNode {
                 size: Vec2::new(200.0, 80.0),
@@ -391,19 +392,18 @@ fn kaesten_fuer_die_schilder() {
                 300.0, 100.0,
             ))),
             visible,
-            BackgroundColor(color),
+            BackgroundColor(TEXT_BACKGROUND),
         )
     };
     let on = InheritedVisibility::VISIBLE;
-    world.spawn(node(on, TEXT_BACKGROUND));
-    world.spawn(node(InheritedVisibility::HIDDEN, TEXT_BACKGROUND));
-    world.spawn(node(on, BAR_BACK));
-    world.spawn((node(on, TEXT_BACKGROUND), AgentLabel));
+    world.spawn((node(on), HudBox));
+    world.spawn((node(InheritedVisibility::HIDDEN), HudBox));
+    world.spawn((node(on), AgentLabel));
     world.spawn((
         ComputedNode::DEFAULT,
         UiGlobalTransform::default(),
         on,
-        BackgroundColor(TEXT_BACKGROUND),
+        hud::text_box(),
     ));
     for _ in 0..2 {
         world.run_system_cached(collect_boxes).unwrap();

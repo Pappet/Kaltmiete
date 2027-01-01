@@ -9,7 +9,9 @@
 use crate::{Violation, account_key};
 use city_content::{Expectation, Supply};
 use city_core::{AgentId, Money, SimTime};
-use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, is_deposit_machine};
+use city_sim::business::{
+    BusinessCatalog, BusinessCounters, Businesses, SubstituteCounters, is_deposit_machine,
+};
 use city_sim::{AccountId, ItemLocation, ItemStatus, Items, SimWorld};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +54,10 @@ pub struct BusinessMetrics {
     /// die Einheit leer ist (Issue #100), dazu die Prüfticks der Erwartung
     /// „Ladenschluss“.
     pub rest_max_minutes: u64,
+    /// An dem Tag beendete Schichten von Vertretungen (`vertretung_schichten`, Notiz 0094).
+    pub substitute_shifts: u64,
+    /// Lohn dafür vom Konto des Betriebs (`vertretung_lohn_cent`).
+    pub substitute_wages: Money,
 }
 
 impl BusinessMetrics {
@@ -83,6 +89,8 @@ impl BusinessMetrics {
             ("schichtverlaengerung_min", self.extension_minutes),
             ("ladenschluss_gekehrt", self.swept),
             ("restkunden_max_min", self.rest_max_minutes),
+            ("vertretung_schichten", self.substitute_shifts),
+            ("vertretung_lohn_cent", self.substitute_wages.cents() as u64),
         ] {
             rows.push(of_business(metric, n.to_string()));
         }
@@ -113,7 +121,6 @@ pub(crate) fn business_metrics(
     if catalog.0.is_empty() {
         return BTreeMap::new();
     }
-    let businesses = world.resource::<Businesses>();
     // Eigener Bestand je Betrieb und Ware in einem Durchlauf, ohne Leergut im
     // Pfandautomaten.
     let mut stock: BTreeMap<(&AccountId, &str), u64> = BTreeMap::new();
@@ -127,6 +134,7 @@ pub(crate) fn business_metrics(
             *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
         }
     }
+    let businesses = world.resource::<Businesses>();
     let empty = BusinessCounters::default();
     catalog
         .0
@@ -175,6 +183,8 @@ pub(crate) fn business_metrics(
                 extension_minutes: now.extension_minutes - then.extension_minutes,
                 swept: now.swept - then.swept,
                 rest_max_minutes: 0,
+                substitute_shifts: 0,
+                substitute_wages: Money::ZERO,
             };
             (account_key(account), m)
         })
@@ -364,12 +374,17 @@ impl ClosingWatch {
 pub(crate) struct BusinessLog {
     /// Zähler am Ende des Vortags.
     pub(crate) before: BTreeMap<AccountId, BusinessCounters>,
+    /// Ebenso für die Vertretungen.
+    substitutes: BTreeMap<AccountId, SubstituteCounters>,
 }
 
 impl BusinessLog {
     pub(crate) fn new(sim: &SimWorld) -> Self {
         let before = business_counters(sim);
-        Self { before }
+        Self {
+            before,
+            substitutes: BTreeMap::new(),
+        }
     }
 
     /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet, noch ohne
@@ -379,7 +394,16 @@ impl BusinessLog {
         sim: &SimWorld,
         day: u64,
     ) -> BTreeMap<String, BusinessMetrics> {
-        let metrics = business_metrics(&self.before, sim, day);
+        let mut metrics = business_metrics(&self.before, sim, day);
+        let substitutes = &sim.world().resource::<Businesses>().substitutes.counters;
+        for (account, now) in substitutes {
+            if let Some(m) = metrics.get_mut(&account_key(account)) {
+                let then = self.substitutes.get(account).copied().unwrap_or_default();
+                m.substitute_shifts = now.shifts - then.shifts;
+                m.substitute_wages = now.wages - then.wages;
+            }
+        }
+        self.substitutes = substitutes.clone();
         self.before = business_counters(sim);
         metrics
     }

@@ -299,6 +299,7 @@ impl SimWorld {
                 weekly_payments,
                 crate::rent::rent_tick,
                 crate::business::business_tick,
+                crate::business::substitute::substitute_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
                 crate::player::gig::gig_tick,
@@ -1411,6 +1412,7 @@ impl SimWorld {
             "Fahrplan der Betriebe veraltet"
         );
         let shift = crate::player::job::next_due(&self.world, now);
+        let substitute = crate::business::substitute::next_due(&self.world, now);
         let departure = self.world.resource::<Departures>().next_due();
         let bound = [
             wake,
@@ -1420,6 +1422,7 @@ impl SimWorld {
             plan_window,
             business,
             shift,
+            substitute,
             departure,
         ]
         .into_iter()
@@ -1777,6 +1780,8 @@ impl SimWorld {
 /// und seinem Haushalt aus. Als freie Funktion, damit auch ein System mit
 /// `&mut World` einen Agenten entfernen kann. `false`, wenn es ihn nicht gibt.
 pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
+    // Solange er noch zu finden ist.
+    let posts = crate::business::posts_of(world, id);
     let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
         return false;
     };
@@ -1808,6 +1813,8 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
     crate::goods::return_all_unpaid(world, id, crate::goods::ReturnCause::AgentRemoved);
     crate::player::gig::on_agent_removed(world, id);
+    // Lohn einer Vertretung, solange es seine Haushaltskasse gibt (Notiz 0094).
+    crate::business::substitute::on_agent_removed(world, id, entity);
     // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
     // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
     // Haushalt.
@@ -1854,7 +1861,7 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // Kundenfenster der Betriebe, in deren Dienstplan er stand, und
     // gehaltenes Personal (Issue #51).
     crate::business::forget_held(world, id);
-    crate::business::staff_changed(world, id);
+    crate::business::staff_left(world, id, posts);
     // Seine Wohnung oder sein Laden hat vielleicht keinen Melder mehr (Issue #55).
     crate::maintenance::reporters_changed(world);
     // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich

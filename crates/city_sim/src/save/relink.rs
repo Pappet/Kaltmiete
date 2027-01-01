@@ -15,7 +15,7 @@ use crate::ai::{KnownPlaces, Location, Personality, VisitedPlaces};
 use crate::body::{Body, LegPath};
 use crate::business::{
     BusinessCounters, BusinessDay, BusinessState, Businesses, DepositCounters, Hold,
-    PendingDelivery, WindowPhase, WindowState,
+    PendingDelivery, Stint, SubstituteCounters, Substitutes, WindowPhase, WindowState,
 };
 use crate::climate::ClimateExposure;
 use crate::components::Needs;
@@ -384,7 +384,10 @@ relink! {
     Item { good, qty, owner, status, location }
     GoodsCounters { created, consumed, departed, sold, revenue, returned }
     // Betriebe
-    Businesses { by_account, pending, suspended }
+    Businesses { by_account, pending, suspended, substitutes }
+    Substitutes { active, vacant, counters }
+    Stint { business, role, start, end, covers, since, worked, left }
+    SubstituteCounters { shifts, wages }
     BusinessState { days, held, counters }
     BusinessDay { day, windows, duty, open_minutes, walk_in_done }
     WindowState { window, phase }
@@ -608,6 +611,11 @@ impl Relink for MessageKind {
                 place,
                 type_id: _,
                 until: _,
+            }
+            | Self::GigShift {
+                shop: place,
+                start: _,
+                end: _,
             } => place.relink(links),
         }
     }

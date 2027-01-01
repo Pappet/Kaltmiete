@@ -533,6 +533,19 @@ InteractionsFile(
             effects: [ Gig(TakeRepair) ],
             advertises: {},
         ),
+        // Nur da, wenn in einem Laden das Personal fehlt (Notiz 0094). Der Autopilot nimmt sie nicht.
+        Interaction(
+            id: "gig.take_shift",
+            name: "Vertretung annehmen",
+            tags: ["gig"],
+            actors: [ Actor(slot: "use", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(1)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ Gig(TakeShift) ],
+            advertises: {},
+        ),
         Interaction(
             id: "gig.give_back",
             name: "Job zurückgeben",

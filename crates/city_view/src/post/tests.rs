@@ -12,6 +12,7 @@ use crate::player::Player;
 use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
 use bevy::window::CursorOptions;
+use bevy::window::PrimaryWindow;
 use city_content::PlayerStartDef;
 use city_core::{Money, SimTime, TimeScale};
 use city_sim::Households;

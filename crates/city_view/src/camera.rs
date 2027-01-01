@@ -297,6 +297,11 @@ const POINT_KEYS: [KeyCode; 6] = [
 /// Fenster der Ansicht; `None` ohne Fenster.
 pub type ViewWindow<'w, 's> = Option<Single<'w, 's, &'static Window, With<PrimaryWindow>>>;
 
+/// Hat ein anderes Fenster die Tastatur? Dann ruhen alle Tasten. Ohne Fenster nicht.
+pub fn unfocused(window: &ViewWindow) -> bool {
+    window.as_ref().is_some_and(|w| !w.focused)
+}
+
 /// 1, −1 oder 0, wenn `plus`, `minus` oder keine von beiden gedrückt ist.
 fn axis(keys: &ButtonInput<KeyCode>, plus: KeyCode, minus: KeyCode) -> f32 {
     f32::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)))
@@ -306,7 +311,7 @@ fn axis(keys: &ButtonInput<KeyCode>, plus: KeyCode, minus: KeyCode) -> f32 {
 /// nach oben (Neigung). Damit sieht man sich auch ohne Maus im Gehen um: Viele
 /// Laptops sperren das Touchpad, solange man tippt. Ohne Fokus dreht nichts.
 pub fn arrow_turn(keys: &ButtonInput<KeyCode>, window: &ViewWindow, seconds: f32) -> Vec2 {
-    if window.as_ref().is_some_and(|w| !w.focused) {
+    if unfocused(window) {
         return Vec2::ZERO;
     }
     let left = axis(keys, KeyCode::ArrowLeft, KeyCode::ArrowRight);
