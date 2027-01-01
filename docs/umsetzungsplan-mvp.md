@@ -385,6 +385,7 @@ Am 2026-12-09 freigegeben:
 | MVP-Schnitt wie oben | angenommen (Entscheidung 0003) |
 | Navigation im MVP | `city_nav_grid` als eigene Rasterlösung (0004) |
 | Grafikstil im MVP | Graubox; endgültiger Stil nach dem MVP (0005) |
+| Neue Orte nach dem MVP | Ja, erst nach dem Vermieter-Teil (M5); zuerst die Kneipe (Peter, 2027-01-01) |
 | Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit (Teil von 0003) |
 | Einstieg in M3 | parallel zu M2, sobald M1 abgenommen ist |
 
