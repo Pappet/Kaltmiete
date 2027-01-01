@@ -3,8 +3,9 @@ use crate::act_hud::OFFER_LINES;
 use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::locks::tests::game;
 use crate::walk_tests::registry;
-use city_core::{Intent, ObjectId, TimeScale, Vec3};
+use city_core::{Intent, ObjectId, RepairBy, TimeScale, Vec3};
 use city_sim::object_id;
+use city_sim::player::RepairError;
 
 /// Zahl der Zeichen.
 fn len(text: &str) -> usize {
@@ -460,6 +461,47 @@ fn antwort_auf_eine_maengelmeldung() {
             ..radiator.clone()
         };
         say(&[event(5, "", DefectReported { deadline })], &[defect]);
+    }
+}
+
+/// Die Antwort auf jede Entscheidung über einen Mangel in seinem Haus.
+#[test]
+fn entscheidung_ueber_einen_mangel() {
+    let registry = registry();
+    let needed = city_core::Money(7_900);
+    for (kind, want) in [
+        (
+            PlayerEventKind::RepairDecided {
+                by: RepairBy::Craftsman,
+            },
+            "Der Handwerker ist beauftragt\nGezahlt wird nach der Reparatur",
+        ),
+        (
+            PlayerEventKind::RepairDecided {
+                by: RepairBy::Myself,
+            },
+            "Du reparierst es selbst\nWerkzeug und Ersatzteile gibt es im Kiosk",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::TooExpensive { needed }),
+            "Geht nicht: du brauchst 79,00 € auf dem Konto",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::AlreadyOrdered),
+            "Geht nicht: der Handwerker ist schon unterwegs",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::NoDefect),
+            "Geht nicht: dort ist nichts mehr kaputt",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::NoCraftsman),
+            "Geht nicht: das macht kein Handwerker",
+        ),
+    ] {
+        let text = note(&[event(5, "", kind)], None, false, &[], &registry).unwrap();
+        assert_plain(&text);
+        assert_eq!(text, want);
     }
 }
 
