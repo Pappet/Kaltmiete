@@ -1,6 +1,6 @@
 # 0102 – Fenster mit Rahmen
 
-- **Status:** vorgeschlagen, ein Punkt festgelegt, der Rest vorläufig
+- **Status:** vorgeschlagen, zwei Punkte festgelegt, der Rest vorläufig
 - **Datum:** 2027-01-01
 - **Phase:** 4
 - **Ergänzt:** 0033 (Graubox), 0044 (Tageslicht), 0055 (Modelle für Möbel und Türblätter)
@@ -18,7 +18,7 @@ Im Viertel `mini` sind es 119 Fenster. Die Bildzeit ist knapp, am knappsten im T
 
 ## Entscheidung
 
-**1. Fünf Modelle, je Ort eines** (vorläufig, Frage 1). Die Regel steht in
+**1. Fünf Modelle, je Ort eines** (vorläufig). Die Regel steht in
 `models::windows::WindowKind`, der Content bleibt unverändert:
 
 | Wo | Fenster | Öffnung |
@@ -28,6 +28,8 @@ Im Viertel `mini` sind es 119 Fenster. Die Bildzeit ist knapp, am knappsten im T
 | | Kunststoff: ein schmaler fester Teil, ein breiter Flügel | 1,0 × 1,2 m |
 | Treppenhäuser, Nebenräume von Betrieben, Notunterkunft | Stahlrahmen mit zwei Querstegen, ohne Griff | 1,0 × 1,2 m |
 | breite Öffnungen in Räumen mit Öffnungszeiten | Schaufenster mit schmalem Metallrahmen wie die Ladentür | 1,5 × 1,6 m |
+
+**Festgelegt (Peter, 2027-01-01):** Die drei Arten bleiben gemischt, jede Wohnung behält ihre eigene.
 
 Alle Fenster einer Wohnung sind gleich. Die laufende Nummer der Wohnung wählt die Art, wie bei Böden
 und Wänden (Notiz 0069). Es ist kein Zufall im Spiel und steht nicht im Spielstand.
@@ -92,10 +94,9 @@ Alle 119 Rahmen zusammen haben rund 26 000 Dreiecke; die Zahlen je Szene folgen.
 
 ## Fragen an Peter
 
-Alles vorläufig, die Empfehlung ist gebaut:
+Was offen ist, ist vorläufig, die Empfehlung ist gebaut:
 
-1. **Drei Arten reihum je Wohnung, innen wie außen gemischt?** Oder je Haus eine Art, sodass die Fassade
-   einheitlicher wirkt?
+1. **Festgelegt (Peter, 2027-01-01):** gemischt lassen, nicht je Haus eine Art.
 2. **Ist die Scheibe klar genug,** oder darf sie von außen stärker spiegeln, damit man weniger in die
    Wohnungen sieht?
 3. **Farben:** Kämpferfenster grau-beige, Sprossenfenster rotbraun, Kunststoff vergilbtes Weiß,

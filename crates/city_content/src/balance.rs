@@ -373,7 +373,7 @@ pub struct RepairDef {
 }
 
 impl Default for MaintenanceBalance {
-    /// Ausgelieferte Werte (Entwurf #54, 2.6; O3: 2 h, 8 h, 24 h).
+    /// Ausgelieferte Werte (Entwurf #54, 2.6; O3: 2 h, 8 h, 20 h).
     fn default() -> Self {
         let policy = |minutes: Option<u32>| PolicyDef {
             reaction_minutes: minutes,
@@ -392,7 +392,7 @@ impl Default for MaintenanceBalance {
             policies: [
                 ("gewissenhaft", policy(Some(120))),
                 ("normal", policy(Some(480))),
-                ("sparsam", policy(Some(1440))),
+                ("sparsam", policy(Some(1200))),
                 ("nie", policy(None)),
             ]
             .into_iter()
@@ -511,8 +511,9 @@ pub struct HouseholdBalance {
     pub assignment_window_minutes: u16,
     /// … und mindestens so lange.
     pub min_deadline_minutes: u16,
-    /// Nach der Frist muss für eine Neuverteilung noch so viel Zeit bis zur
-    /// letzten Startzeit bleiben.
+    /// Die Frist endet möglichst so lange vor der letzten Startzeit, damit danach
+    /// Zeit für eine Neuverteilung bleibt. Wo das passt, geht das Fenster in der
+    /// Rangfolge vor.
     pub reassign_slack_minutes: u16,
     /// Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
     pub start_margin_minutes: u16,

@@ -1,7 +1,7 @@
 // Szenario „Heizungsausfall, 9 Tage“ (Issue #57): Gate von M2 „Heizungsausfall
 // bis zur Reparatur kausal korrekt, inklusive Erkältung“. Die Heizung in
 // `c_flat_1` (zwei Pendler, eine Arbeitslose) ist ab Start kaputt. Der Eigentümer
-// `landlord_c` ist „sparsam“ (24 h) und reagiert damit langsam genug: Am ersten
+// `landlord_c` ist „sparsam“ (20 h) und reagiert damit langsam genug: Am ersten
 // Abend bricht die Erkältung aus, repariert wird am Dienstagvormittag. Die Pendler
 // melden sich krank, und am Zahltag (Tag 8, 08:00) fehlt der Lohn dafür.
 // Die Kette mit Zeitmarken und den Vergleich mit einem Lauf ohne Ausfall prüft

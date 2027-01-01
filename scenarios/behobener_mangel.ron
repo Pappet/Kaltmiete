@@ -1,6 +1,6 @@
 // Szenario „Behobener Mangel“ (Issue #56, Notiz 0047): dieselbe Ausgangslage
 // wie `vernachlaessigter_mangel` (Heizung in `c_flat_1` ab Start kaputt), aber
-// mit der normalen Politik des Eigentümers (`landlord_c`, „sparsam“, 24 h).
+// mit der normalen Politik des Eigentümers (`landlord_c`, „sparsam“, 20 h).
 // Repariert wird am nächsten Tag, die Zufriedenheit erholt sich, niemand zieht
 // aus. Gleich lang, damit „kein Auszug“ denselben Zeitraum abdeckt.
 // In CI prüft das der Release-Test city_headless/tests/zufriedenheit.rs (Seeds
