@@ -358,6 +358,124 @@ fn refusals_change_nothing() {
     assert_eq!(gone, InteractionError::Goods(GoodsError::ItemGone));
 }
 
+/// Fragt erst und greift dann im selben Tick: Pose und Grund müssen dieselben sein. Zurück
+/// kommt die Auskunft.
+fn asked(
+    sim: &mut SimWorld,
+    what: &str,
+    item: ItemId,
+    action: ItemAction,
+) -> Result<Option<LoosePose>, InteractionError> {
+    let before = sim.state_hash();
+    let told = sim.player_item_option(item, action);
+    assert_eq!(sim.state_hash(), before, "{what}: die Frage ändert nichts");
+    let answer = send(sim, item, action);
+    match &told {
+        Ok(pose) => {
+            assert_eq!(answer, PlayerEventKind::ItemUsed { item }, "{what}");
+            let location = sim.world().resource::<Items>().get(item).unwrap().location;
+            let lies = match location {
+                ItemLocation::Loose { pose, .. } => Some(pose),
+                _ => None,
+            };
+            assert_eq!(lies, *pose, "{what}");
+        }
+        Err(error) => {
+            let error = error.clone();
+            assert_eq!(
+                answer,
+                PlayerEventKind::ItemRejected { item, error },
+                "{what}"
+            );
+        }
+    }
+    told
+}
+
+/// Die Auskunft vorher stimmt mit dem Griff im selben Tick überein, in Pose und Grund.
+#[test]
+fn option_tells_what_the_grip_does() {
+    let (mut sim, _) = at_noon();
+    let (x, z) = middle(&sim, WALK);
+    let walk = place(&sim, WALK);
+    let free = sim.place_loose_for_test(EMPTY, None, walk, sim.now());
+    let neighbour = sim.world().resource::<crate::Households>().0.values();
+    let mut neighbour = neighbour.map(|h| h.id);
+    let neighbour = neighbour.find(|h| Some(*h) != sim.player_household());
+    let neighbour = neighbour.map(AccountId::Household);
+    let foreign = sim.place_loose_for_test(EMPTY, neighbour, walk, sim.now());
+
+    stand_at(&mut sim, WALK, x + 2.1, z);
+    let far = asked(&mut sim, "zu weit", free, ItemAction::PickUp);
+    assert_eq!(far, Err(InteractionError::OutOfReach));
+    stand_at(&mut sim, WALK, x, z);
+    let not_mine = asked(&mut sim, "fremd", foreign, ItemAction::PickUp);
+    assert!(matches!(
+        not_mine,
+        Err(InteractionError::ConditionFailed(_))
+    ));
+    assert_eq!(asked(&mut sim, "frei", free, ItemAction::PickUp), Ok(None));
+    assert_eq!(
+        asked(&mut sim, "umlagern", free, ItemAction::Stow),
+        Ok(None)
+    );
+    let spot = asked(&mut sim, "freie Fläche", free, put_down(x + 0.5, z));
+    let want = LoosePose::snapped(f64::from(x + 0.5), f64::from(z), 90.0);
+    assert_eq!(spot, Ok(Some(want)));
+    let over = asked(&mut sim, "ablegen zu weit", free, put_down(x, z));
+    assert!(
+        matches!(over, Err(InteractionError::Goods(_))),
+        "liegt schon: {over:?}"
+    );
+
+    let hands = [CarrySlot::RightHand, CarrySlot::LeftHand].map(|s| held(&mut sim, EMPTY, s));
+    let bag = [(); 3].map(|()| held(&mut sim, "water_empty", CarrySlot::Bag));
+    let full = asked(&mut sim, "voll", free, ItemAction::PickUp);
+    assert!(matches!(full, Err(InteractionError::ConditionFailed(_))));
+    let nowhere = asked(&mut sim, "ablegen zu weit", hands[0], put_down(x - 2.5, z));
+    assert_eq!(nowhere, Err(InteractionError::OutOfReach));
+
+    // Im Möbel und in der Tür liegt es daneben.
+    let ground = sim.world().resource::<Player>().ground.clone();
+    let [x0, y0, x1, y1] = ground.furniture_for_test(object_id("mini", "a_flat_2_bed"));
+    let bed = [(x0 + x1) as f32 / 2000.0, (y0 + y1) as f32 / 2000.0];
+    let registry = registry();
+    let (gb, _) = city_graybox::furnish_registry(&registry, "mini").unwrap();
+    let home = place(&sim, HOME);
+    let door = gb.openings.iter().find(|o| [o.a, o.b].contains(&home));
+    let door = door.unwrap().center();
+    for (what, [x, z], item) in [
+        ("Möbel", bed, hands[0]),
+        ("Tür", [door.x, door.z], hands[1]),
+        ("Tür, wegwerfen", [door.x, door.z], bag[0]),
+    ] {
+        stand_at(&mut sim, HOME, x, z);
+        let action = match what {
+            "Tür, wegwerfen" => discard(x, z),
+            _ => put_down(x, z),
+        };
+        let pose = asked(&mut sim, what, item, action).unwrap().unwrap();
+        let wanted = LoosePose::snapped(f64::from(x), f64::from(z), f64::from(pose.yaw_deg));
+        assert_ne!(pose, wanted, "{what}");
+    }
+
+    let kiosk = Some(AccountId::business("mini", "kiosk"));
+    let display = object_id("mini", "kiosk_display_1");
+    stand_in(&mut sim, "kiosk_shop");
+    sim.step();
+    let at = ItemLocation::Carried {
+        agent: sim.player().unwrap(),
+        slot: CarrySlot::RightHand,
+    };
+    let beer = create(&mut sim, "beer", kiosk, ItemStatus::Unpaid { display }, at);
+    let (kx, kz) = middle(&sim, "kiosk_shop");
+    for action in [put_down(kx, kz), discard(kx, kz), ItemAction::Consume] {
+        assert!(asked(&mut sim, "unbezahlt", beer, action).is_err());
+    }
+    let gone = asked(&mut sim, "weg", ItemId(4_000_000), ItemAction::PickUp);
+    assert_eq!(gone, Err(InteractionError::Goods(GoodsError::ItemGone)));
+}
+
 /// Trinken dauert, und währenddessen sind die Hände beschäftigt. Danach hält er das Leergut.
 #[test]
 fn drinking_takes_time() {

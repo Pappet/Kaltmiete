@@ -1,0 +1,26 @@
+# Aufnahmeserie „Tragen und Ablegen“ (Issue #177 Teil B, Notiz 0089): Ware in der Hand, die
+# offene Tasche mit Vorschau, Abgelegtes auf dem Gehweg.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/tragen.txt --out DIR
+#
+# Kurze Meldungen und das Fallen fehlen in Aufnahmen.
+
+spieler
+licht tag
+
+wahl 2 10:30 18.4,0,14.2,160,-16 kiosk_display_1 goods.take_tools
+wahl 2 10:34 18.4,0,14.2,160,-16 kiosk_cooler goods.take_beer
+wahl 2 10:38 18.4,0,14.2,160,-16 kiosk_cooler goods.take_water
+wahl 2 10:42 18.4,0,14.2,160,-16 kiosk_counter_1 checkout.pay
+2 11:10     fp:12.5,0,10.9,180,-12    alle  tragen_01_werkzeug_in_der_hand.png
+tasche 2 11:11 auf
+2 11:11:10  fp:12.5,0,10.9,180,-50    alle  tragen_02_tasche_mit_vorschau.png
+griff 2 11:12 12.5,0,10.9,180,-50 ablegen
+2 11:12:10  fp:12.5,0,10.9,180,-35    alle  tragen_03_abgelegt.png
+griff 2 11:13 12.5,0,10.9,180,-50 umlagern
+2 11:13:10  fp:12.5,0,10.9,180,-20    alle  tragen_04_flasche_in_der_hand.png
+tasche 2 11:14 zu
+2 11:14:10  fp:12.5,0,10.9,180,-50    alle  tragen_05_am_fadenkreuz.png
+2 11:15     fp:13.2,0,11.6,-150,-40   alle  tragen_06_muelleimer.png
+2 11:15:10  12.5,3,8.5,180,-45        alle  tragen_07_von_aussen.png

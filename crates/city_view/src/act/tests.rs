@@ -317,6 +317,7 @@ fn row(id: &str, free: bool) -> Row {
         price: city_core::Money::ZERO,
         ticks: (2, 4),
         blocked: (!free).then(|| "kaputt".into()),
+        does: None,
     }
 }
 

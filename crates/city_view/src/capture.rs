@@ -58,6 +58,7 @@ use crate::act::Note;
 use crate::act_text;
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
+use crate::carry::{self, Bag};
 use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::intent_log::ViewPose;
@@ -66,7 +67,7 @@ use crate::menu::Menu;
 use crate::player::{self, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::recap::{self, Review};
-use crate::shots::{FloorSpec, MenuShot};
+use crate::shots::{FloorSpec, Grip, MenuShot};
 use crate::till::Desk;
 use crate::till_flow::Press;
 
@@ -146,6 +147,10 @@ pub enum Deed {
     ClosePost,
     /// Öffnet oder schließt den Tagesrückblick, auch nur in der Ansicht.
     Recap(bool),
+    /// Greift nach dem, was vor ihm liegt, oder tut etwas mit dem, was er trägt.
+    Grip(Grip),
+    /// Öffnet oder schließt die Tasche, auch nur in der Ansicht.
+    Bag(bool),
     /// Zeigt eine Seite des Menüs, auch nur in der Ansicht.
     Menu(Option<MenuShot>),
     /// Öffnet den Kasten zum Warten und Schlafen, auch nur in der Ansicht.
@@ -166,6 +171,7 @@ struct Hud<'w> {
     desk: Option<ResMut<'w, Desk>>,
     review: Option<ResMut<'w, Review>>,
     menu: Option<ResMut<'w, Menu>>,
+    bag: Option<ResMut<'w, Bag>>,
 }
 
 impl Hud<'_> {
@@ -327,6 +333,17 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
             review.open = *open;
             return Ok(());
         }
+        (Deed::Bag(open), _) => {
+            let Some(bag) = &mut hud.bag else {
+                return Err(fail("ohne Tasche".into()));
+            };
+            bag.open = *open;
+            return Ok(());
+        }
+        (Deed::Grip(what), _) => {
+            let eyes = act.pose.as_ref().expect("ein Griff hat einen Ort");
+            carry::posed(*what, eyes, sim).map_err(fail)?
+        }
         (Deed::Menu(page), _) => {
             let Some(menu) = &mut hud.menu else {
                 return Err(fail("ohne Menü".into()));
@@ -392,6 +409,9 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
     match (&wish, events.first().map(|e| &e.kind)) {
         (Intent::ChooseInteraction { interaction, .. }, Some(PlayerEventKind::Rejected(why))) => {
             Err(fail(format!("`{interaction}` abgelehnt: {why}")))
+        }
+        (Intent::UseItem { .. }, Some(PlayerEventKind::ItemRejected { error, .. })) => {
+            Err(fail(format!("Griff abgelehnt: {error}")))
         }
         (_, None) => Err(fail("ohne Antwort, es war nichts zu tun".into())),
         _ => {

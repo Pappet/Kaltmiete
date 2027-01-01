@@ -25,8 +25,9 @@ use city_sim::object_id;
 
 use crate::act::Doing;
 use crate::act_text;
-use crate::bridge::{Clockwork, Content};
+use crate::bridge::{Clockwork, Content, Sim};
 use crate::camera::FlyCam;
+use crate::carry::Bag;
 use crate::colliders::{ColliderLevel, Layer};
 use crate::daylight::Lit;
 use crate::furniture::Furniture;
@@ -337,25 +338,34 @@ fn show_hint(
     doing: Option<Res<Doing>>,
     content: Res<Content>,
     lit: Option<Res<Lit>>,
+    (bag, sim): (Option<Res<Bag>>, Option<Res<Sim>>),
     mut hints: Query<(&mut Text, &mut Visibility), With<AimHint>>,
 ) {
     let (busy, running) = doing.map_or((false, false), |d| (d.busy(), d.task.is_some()));
+    // In der offenen Tasche gilt das Angebot dem gewählten Gegenstand, nicht dem Ziel.
+    let held = bag.filter(|b| b.open).zip(sim);
+    let held = held.and_then(|(bag, sim)| bag.chosen(&sim.0));
     for (mut name, mut vis) in &mut hints {
-        // Beim Schalten bleibt das Ziel, der Text wechselt.
-        if let Aim::Switch(place) = &*aim {
-            let on = lit.as_ref().is_some_and(|l| l.0.contains(place));
-            crate::hud::set_text(&mut name, act_text::switch(on));
-        } else if aim.is_changed() {
-            match &*aim {
-                Aim::Nothing => {}
-                Aim::Object(object_type) => {
-                    object_name(&content.registry, object_type).clone_into(&mut name.0);
-                }
-                Aim::Locked(_) => LOCKED.clone_into(&mut name.0),
-                Aim::Door { open, .. } => name.0 = act_text::door(*open),
-                Aim::Item { good, .. } => name.0 = act_text::item(&content.registry, good),
-                Aim::Switch(_) => {}
+        if let Some(held) = &held {
+            crate::hud::set_text(&mut name, act_text::item(&content.registry, &held.good));
+            vis.set_if_neq(shown(!busy));
+            continue;
+        }
+        let text = match &*aim {
+            Aim::Nothing => None,
+            Aim::Object(object_type) => {
+                Some(object_name(&content.registry, object_type).to_owned())
             }
+            Aim::Locked(_) => Some(LOCKED.to_owned()),
+            Aim::Door { open, .. } => Some(act_text::door(*open)),
+            Aim::Item { good, .. } => Some(act_text::item(&content.registry, good)),
+            Aim::Switch(place) => {
+                let on = lit.as_ref().is_some_and(|l| l.0.contains(place));
+                Some(act_text::switch(on))
+            }
+        };
+        if let Some(text) = text {
+            crate::hud::set_text(&mut name, text);
         }
         let on = match &*aim {
             Aim::Nothing => false,
