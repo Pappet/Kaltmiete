@@ -409,6 +409,8 @@ struct Watch {
     net: u64,
     /// Ungeklärte Wahlen dieses Ticks.
     chosen: usize,
+    /// Inserate und Antworten an Bewerber dieses Ticks.
+    letting: usize,
     /// Etwas Begonnenes, dessen Ende er noch nicht erfahren hat.
     open: bool,
     /// Der letzte Wunsch dieses Ticks war ein Abbruch.
@@ -453,6 +455,7 @@ impl Watch {
             gaps: gaps(sim),
             net: net(sim),
             chosen: 0,
+            letting: 0,
             open: false,
             aborted: false,
             served: false,
@@ -465,6 +468,7 @@ impl Watch {
             Intent::ChooseInteraction { .. } if sim.player().is_some() => self.chosen += 1,
             // Wer umschaltet, bekommt nicht auf alles eine Antwort.
             Intent::SetAutopilot(_) => (self.chosen, self.open) = (0, false),
+            Intent::AdvertiseFlat { .. } | Intent::AnswerApplicant { .. } => self.letting += 1,
             _ => {}
         }
         match intent {
@@ -519,6 +523,14 @@ impl Watch {
                 return Err(format!("{need} bei {value}"));
             }
         }
+        for flat in sim.player_flats() {
+            if flat.contract.is_some() && flat.listing.is_some() {
+                return Err(format!("vermietet und inseriert: {flat:?}"));
+            }
+        }
+        if sim.player_house().is_none() && !sim.player_applicants().is_empty() {
+            return Err("Bewerber ohne Haus".into());
+        }
         let task = sim.player_task();
         let by_hand = sim.autopilot_since().is_none() && !sim.autopilot();
         if let Some(task) = &task {
@@ -567,6 +579,21 @@ impl Watch {
             if answers < self.chosen {
                 return Err(format!("{} Wahlen, {answers} Antworten", self.chosen));
             }
+            // Die Vermietung antwortet immer genau einmal, auch im Autopilot.
+            let letting = |k: &PlayerEventKind| {
+                matches!(
+                    k,
+                    PlayerEventKind::FlatAdvertised { .. }
+                        | PlayerEventKind::ApplicantAnswered { .. }
+                        | PlayerEventKind::LettingRejected(_)
+                )
+            };
+            let answers = events.iter().filter(|e| letting(&e.kind)).count();
+            if answers != self.letting {
+                let asked = self.letting;
+                return Err(format!("Vermietung: {asked} Eingaben, {answers} Antworten"));
+            }
+            self.letting = 0;
             // Von selbst beginnt von Hand nichts, auch nicht Stunden später.
             if self.aborted && by_hand {
                 let unpaid = sim.player_carried().into_iter().find(|c| c.unpaid);

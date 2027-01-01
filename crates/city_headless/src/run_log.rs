@@ -126,6 +126,9 @@ impl<'a> RunLog<'a> {
     /// zählen zum Tag davor.
     pub(crate) fn sample(&mut self, sim: &mut SimWorld) {
         let now = sim.now();
+        if self.ctx.add_newcomers(sim) {
+            self.households.moved_in(sim);
+        }
         if self.has_player(now) {
             self.player
                 .sample(sim, SAMPLE_MINUTES, &mut self.violations);

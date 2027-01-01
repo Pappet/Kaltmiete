@@ -105,6 +105,12 @@ pub enum Intent {
     /// Der Spieler greift von Hand nach einem Gegenstand oder tut etwas mit einem, den er
     /// trägt (Notiz 0081).
     UseItem { item: ItemId, action: ItemAction },
+    /// Der Spieler inseriert die freie Wohnung `unit` (`<viertel>/<wohnung>`) in seinem Haus
+    /// oder zieht das Inserat zurück (Notiz 0098). Geht von überall.
+    AdvertiseFlat { unit: String, on: bool },
+    /// Der Spieler sagt dem Bewerber mit der Nummer `applicant` zu oder ab. Eine Zusage gilt,
+    /// und die übrigen Bewerber um dieselbe Wohnung sind damit abgelehnt.
+    AnswerApplicant { applicant: u32, accept: bool },
 }
 
 /// Was der Spieler mit einem Gegenstand tut ([`Intent::UseItem`]).
@@ -198,7 +204,9 @@ impl Intent {
             | Intent::AutomateInteraction
             | Intent::SwitchLamp { .. }
             | Intent::SetDoor { .. }
-            | Intent::PayArrears { .. } => self,
+            | Intent::PayArrears { .. }
+            | Intent::AdvertiseFlat { .. }
+            | Intent::AnswerApplicant { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
@@ -395,6 +403,14 @@ mod tests {
             })),
             Intent::PayArrears {
                 amount: Money(i64::MIN),
+            },
+            Intent::AdvertiseFlat {
+                unit: "mini/c_flat_3".into(),
+                on: true,
+            },
+            Intent::AnswerApplicant {
+                applicant: u32::MAX,
+                accept: false,
             },
             Intent::ChooseInteraction {
                 object: ObjectId(17),
