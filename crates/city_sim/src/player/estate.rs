@@ -9,6 +9,7 @@
 //!   Rate an den Verkäufer, bis der Kaufpreis gezahlt ist. Was fehlt, wird Rückstand, den er
 //!   täglich nachzahlt.
 //! - **Rückgabe** ([`give_back`]): Ist bei der dritten Fälligkeit in Folge noch etwas offen,
+//!   Rate oder Steuer, auch nach der letzten Rate,
 //!   geht das Haus an den Verkäufer zurück. Gezahltes ist weg, Schulden bleiben keine.
 //!
 //! Ein Haus ohne den Spieler als Eigentümer verhält sich, wie der Content es sagt. Ohne Spieler
@@ -70,7 +71,7 @@ pub struct House {
     /// Fällige Raten und Grundsteuer, die er noch nicht gezahlt hat.
     pub open_rates: Money,
     pub open_tax: Money,
-    /// Fälligkeit, seit der etwas von den Raten offen ist.
+    /// Fälligkeit, seit der etwas von Raten oder Steuer offen ist.
     pub overdue_since: Option<SimTime>,
 }
 
@@ -78,6 +79,11 @@ impl House {
     /// Was er dem Verkäufer insgesamt noch schuldet.
     pub fn owed(&self) -> Money {
         self.debt + self.open_rates
+    }
+
+    /// Was davon und von der Steuer überfällig ist.
+    pub fn open(&self) -> Money {
+        self.open_rates + self.open_tax
     }
 
     fn account(&self) -> AccountId {
@@ -389,11 +395,11 @@ fn collect(world: &mut World, limit: Money, now: SimTime) {
     }
     let (to, purpose) = (Party::Account(seller), BookingPurpose::HouseRate);
     if rent::book(world, now, from.clone(), to, rates, purpose) {
-        let house = house_mut(world);
-        house.open_rates -= rates;
-        if house.open_rates == Money::ZERO {
-            house.overdue_since = None;
-        }
+        house_mut(world).open_rates -= rates;
+    }
+    let house = house_mut(world);
+    if house.open() == Money::ZERO {
+        house.overdue_since = None;
     }
     crate::goods::funds_changed(world, &from);
 }
@@ -414,7 +420,7 @@ fn settle(world: &mut World, now: SimTime) {
         house.open_tax += house.weekly_tax;
         collect(world, rent::payable(world, owner), now);
         let house = house_mut(world);
-        if house.open_rates.is_positive() {
+        if house.open().is_positive() {
             house.overdue_since.get_or_insert(now);
         }
     }
@@ -424,7 +430,7 @@ fn settle(world: &mut World, now: SimTime) {
         let back_at = since + rates.saturating_sub(1) * SimTime::TICKS_PER_WEEK;
         if now >= back_at {
             let funds = world.resource::<Ledger>().balance(&house.account());
-            let open = house.open_tax + house.open_rates;
+            let open = house.open();
             if funds.is_some_and(|funds| funds >= open) {
                 collect(world, open, now);
             } else {
@@ -434,8 +440,8 @@ fn settle(world: &mut World, now: SimTime) {
             }
         } else {
             let message = MessageKind::HouseRateOpen {
+                open: house.open(),
                 building: house.building,
-                open: house.open_tax + house.open_rates,
                 back_at,
             };
             mailbox::deliver(world, now, message);

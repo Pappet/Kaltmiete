@@ -802,7 +802,7 @@ fn player_house_row(sim: &SimWorld, registry: &Registry) -> Option<PlayerHouseRo
         name: building_name(registry, &house.building),
         since: house.since,
         owed: house.owed(),
-        open: house.open_rates + house.open_tax,
+        open: house.open(),
         tenants: tenants.len(),
         weekly_rent: tenants.iter().map(|c| c.cold_rent + c.utilities).sum(),
         rent_arrears: tenants.iter().map(|c| c.arrears).sum(),

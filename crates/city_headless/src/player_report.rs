@@ -334,7 +334,7 @@ impl<'a> PlayerLog<'a> {
             let tenants = sim.player_tenants();
             HouseMetrics {
                 owed: house.owed(),
-                open: house.open_rates + house.open_tax,
+                open: house.open(),
                 tenants: tenants.len() as u64,
                 rent_arrears: tenants.iter().map(|c| c.arrears).sum(),
             }

@@ -80,6 +80,7 @@ Nebenkosten je Woche. Zwei sind vermietet, C3 steht leer.
 
 - Reicht das Geld nicht, wird der Rest Rückstand, und er bekommt Post mit dem Termin. Nachgebucht wird täglich um
   08:00. Wie bei der Miete bleiben ihm 150 €.
+- **Offene Grundsteuer zählt genauso,** auch wenn der Kaufpreis längst gezahlt ist: dieselbe Post, dieselbe Frist.
 - Ist bei der dritten Fälligkeit in Folge noch etwas offen, geht das Haus an den Verkäufer zurück, mit Verträgen und
   Mängeln. Vorher zählt einmal die ganze Kasse, auch die 150 €.
 - **Rückabgewickelt wird nichts:** Anzahlung und gezahlte Raten behält der Verkäufer, Nebenkosten und Grundsteuer die
@@ -122,6 +123,7 @@ Gebaut ist überall die Empfehlung.
    dem Kauf ist sie leer; die nächste Miete kommt spätestens in einer Woche.
 4. **Was passiert bei ausbleibender Rate?** Empfehlung: wie oben, nach der dritten offenen Fälligkeit geht das Haus
    ohne Restschuld zurück. Strenger wäre eine Restschuld, milder eine Teilerstattung.
+   Wegen offener Grundsteuer verlöre er auch ein abbezahltes Haus; milder wäre dort nur ein wachsender Rückstand.
 5. **Behält er die ganze Miete, auch die Sozialleistung?** Mieteinnahmen zählen heute nicht als Einkommen: Ohne Stelle
    bekommt er weiter 150 € je Woche. Empfehlung: vorerst so lassen und mit 5.6 entscheiden.
 6. **Mietrückstände seiner Mieter von vor dem Kauf?** Empfehlung: Sie gehören ihm, es ist eine Summe je Vertrag.

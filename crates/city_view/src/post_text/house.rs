@@ -37,7 +37,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> Option<String> {
     Some(match kind {
         MessageKind::HouseOffer { building, .. } => format!("Zu verkaufen: {}", name(building)),
         MessageKind::HouseBought { building, .. } => format!("{} gehört dir", name(building)),
-        MessageKind::HouseRateOpen { .. } => "Hausrate nicht gezahlt".into(),
+        MessageKind::HouseRateOpen { .. } => "Rate oder Steuer offen".into(),
         MessageKind::HouseLost { building } => format!("{} ist verloren", name(building)),
         MessageKind::HousePaidOff { building } => format!("{} ist abbezahlt", name(building)),
         _ => return None,
@@ -73,7 +73,7 @@ pub fn detail(kind: &MessageKind, now: SimTime) -> Option<String> {
             format!("Offen sind {open}.\nBleibt etwas offen, ist das Haus weg:\n{at}, {away}.")
         }
         MessageKind::HouseLost { .. } => {
-            "Die Raten waren zu lange offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts."
+            "Es war zu lange etwas offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts."
                 .into()
         }
         MessageKind::HousePaidOff { .. } => "Ab jetzt zahlst du nur noch die Grundsteuer.".into(),

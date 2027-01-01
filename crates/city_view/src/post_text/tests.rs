@@ -308,7 +308,7 @@ fn jede_art_im_klartext() {
                 open: Money(7_500),
                 back_at: SimTime::at(21, 8, 0),
             },
-            "Hausrate nicht gezahlt",
+            "Rate oder Steuer offen",
             "Offen sind 75,00 €.\nBleibt etwas offen, ist das Haus weg:\nMo 08:00, in 14 Tagen.",
             Tone::Notice,
         ),
@@ -317,7 +317,7 @@ fn jede_art_im_klartext() {
                 building: "mini/house_c".into(),
             },
             "Haus C ist verloren",
-            "Die Raten waren zu lange offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts.",
+            "Es war zu lange etwas offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts.",
             Tone::Alarm,
         ),
         (
