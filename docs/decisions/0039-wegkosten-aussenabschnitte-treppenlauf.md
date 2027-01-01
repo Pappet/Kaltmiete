@@ -153,6 +153,9 @@ von etwa 12 auf etwa 13 Minuten.
   davon 68 h Warten auf Reaktion und Montag. Ein einzelner Auftrag bleibt unter
   72 h, ein zweiter am selben Montag nicht. Ob „sparsam“ auf 20 h sinkt,
   entscheidet Peter.
+  *Nachtrag (#132):* **Festgelegt (Peter, 2027-01-01):** „sparsam“ reagiert nach 20 h. Der Herd von Freitag
+  10:30 ist damit am Samstag repariert, nach höchstens 23,4 h. Der Test nimmt jetzt den neuen schlimmsten
+  Zeitpunkt, 14:30: höchstens 67,2 h. Grenzen der Regel in Notiz 0053, Frage 3.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

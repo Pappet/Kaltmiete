@@ -420,7 +420,7 @@ fn rueckgabe_mitten_in_der_reparatur() {
         b.decide(RADIATOR, RepairBy::Myself),
         Err(RepairError::NoDefect)
     );
-    b.until(now + SimTime::TICKS_PER_DAY + 10 * MINUTE);
+    b.until(now + 20 * SimTime::TICKS_PER_HOUR + 10 * MINUTE);
     let payers: Vec<_> = b.sim.craft_jobs().active.values().collect();
     let payers: Vec<_> = payers.iter().map(|j| j.payer.to_string()).collect();
     assert_eq!(payers.len(), 2, "{payers:?}");
