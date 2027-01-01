@@ -19,7 +19,7 @@ StatusEffectsFile(
             end: Duration(min_hours: 48.0, max_hours: 96.0, warm_percent: 125, asleep_percent: 25, working_percent: 50),
             // Ein Bedürfnis mit Weckschwelle (`wake_below`) darf hier nicht stehen.
             need_decay: { "energy": 1.25 },
-            // Ohne Wirkung, bis NPCs mit Qualität arbeiten (M4).
+            // Wirkt nur, wenn der Spieler selbst kassiert (Notiz 0076).
             work_quality: -0.3,
             // Gilt ab dieser Intensität bis zur Genesung.
             sick_leave_from: Some(0.7),
@@ -34,7 +34,7 @@ StatusEffectsFile(
             end: Sleep(hours: 6.0),
             // Der Bedürfnisanteil in der Bewertung von Schlaf zählt doppelt.
             utility_by_tag: { "sleep": 2.0 },
-            // Ohne Wirkung, bis NPCs mit Qualität arbeiten (M4).
+            // Wirkt nur, wenn der Spieler selbst kassiert (Notiz 0076).
             work_quality: -0.4,
         ),
     ],

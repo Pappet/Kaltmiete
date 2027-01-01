@@ -1,0 +1,57 @@
+# Hofstrauch / Busch im Spätherbst (props/street/shrub.glb)
+# Kaltmiete Basic Asset – Niedriger, asymmetrischer Hofstrauch mit mattem Olivlaub und dunklen Trieben (ca. 1,00 × 1,00 × 0,90 m).
+# Ausrichtung: ungefähr zentriert um (0, 0), Boden exakt bei z = 0, -Y ist Vorderseite (+Z in glTF).
+
+# Bodenebene zum sauberen Abschneiden leicht geneigter Holzstämme auf exakt z = 0
+_ground_cut = box(0.80, 0.80, 0.20, z0=-0.20)
+
+# Kurze, dunkle holzige Stämme / Triebe an der Basis (unten bündig auf z = 0)
+def stem(bx, by, tilt_x, tilt_y, h, r_bot=0.024, r_top=0.014) = cone(r_bot, r_top, h, segs=6, z0=-0.02)
+  | rot(tilt_x, tilt_y, 0)
+  | move(bx, by, 0)
+  | cut(_ground_cut)
+
+stem_main = stem(-0.02, 0.01, -10, -14, 0.28, 0.028, 0.016)
+  | mat("shrub_bark", color=(0.26, 0.19, 0.14), roughness=0.90)
+stem_right = stem(0.06, -0.02, 12, 20, 0.24, 0.022, 0.013)
+  | mat("shrub_bark", color=(0.26, 0.19, 0.14), roughness=0.90)
+stem_back = stem(0.01, 0.06, -18, 6, 0.22, 0.020, 0.012)
+  | mat("shrub_bark", color=(0.26, 0.19, 0.14), roughness=0.90)
+stem_front = stem(-0.06, -0.05, 16, -16, 0.21, 0.019, 0.011)
+  | mat("shrub_bark", color=(0.26, 0.19, 0.14), roughness=0.90)
+
+# Asymmetrisches Laubpolster aus 8 überlappenden Icospheres (subdiv=1, je 80 Dreiecke)
+_blob = icosphere(1.0, subdiv=1)
+
+def lobe(px, py, pz, rx, ry, rz, ax, ay, az) = _blob
+  | scale(rx, ry, rz)
+  | rot(ax, ay, az)
+  | move(px, py, pz)
+
+# Untere, tiefere Laubschicht (gedecktes Dunkelgrün / Oliv, tief angesetzt)
+foliage_dark_a = lobe(-0.20, -0.17, 0.32, 0.30, 0.27, 0.25,  12, -16,  25)
+  | flat()
+  | mat("shrub_foliage_dark", color=(0.20, 0.26, 0.15), roughness=0.88)
+foliage_dark_b = lobe( 0.21, -0.12, 0.31, 0.28, 0.26, 0.24, -14,  18, -32)
+  | flat()
+  | mat("shrub_foliage_dark", color=(0.20, 0.26, 0.15), roughness=0.88)
+foliage_dark_c = lobe( 0.06,  0.20, 0.35, 0.32, 0.28, 0.27,  18,  12,  40)
+  | flat()
+  | mat("shrub_foliage_dark", color=(0.20, 0.26, 0.15), roughness=0.88)
+foliage_dark_d = lobe(-0.22,  0.14, 0.34, 0.27, 0.26, 0.24, -10, -20,  15)
+  | flat()
+  | mat("shrub_foliage_dark", color=(0.20, 0.26, 0.15), roughness=0.88)
+
+# Obere, spätherbstliche Oliv-Krone (leicht wärmer & heller, asymmetrisch gestuft)
+foliage_olive_a = lobe( 0.02, -0.21, 0.48, 0.27, 0.25, 0.22,  20, -10, -18)
+  | flat()
+  | mat("shrub_foliage_olive", color=(0.30, 0.34, 0.19), roughness=0.86)
+foliage_olive_b = lobe(-0.09,  0.02, 0.63, 0.29, 0.26, 0.26, -16,  14,  34)
+  | flat()
+  | mat("shrub_foliage_olive", color=(0.30, 0.34, 0.19), roughness=0.86)
+foliage_olive_c = lobe( 0.21,  0.04, 0.54, 0.26, 0.24, 0.22,  14, -18,  52)
+  | flat()
+  | mat("shrub_foliage_olive", color=(0.30, 0.34, 0.19), roughness=0.86)
+foliage_olive_d = lobe( 0.04,  0.18, 0.58, 0.25, 0.23, 0.22, -18, -12, -45)
+  | flat()
+  | mat("shrub_foliage_olive", color=(0.30, 0.34, 0.19), roughness=0.86)

@@ -1,0 +1,48 @@
+# Berliner Straßenschild "Ackerstraße" am Mast (props/street/street_name_sign.glb)
+# Kaltmiete Basic Asset – Klassisches Berliner Straßenschild auf verzinktem Stahlmast
+# (Gesamthöhe 2,80 m, Schild 78×2×16 cm bei z = 2,52..2,68 m), Boden exakt bei z = 0.
+# Ausrichtung: Vorderseite des Schildes zeigt nach -Y (+Z in glTF), Mast auf x = 0, y = 0.
+# Hinweis: Sculta verwendet keine Rastertexturen; der Schriftzug "Ackerstraße" ist als
+# dezente dunkle Low-Poly-Balkenzeile angedeutet.
+
+# Verzinkter Stahlmast (r = 0,03 m, segs = 8) mit leicht überstehender Abschlusskappe
+_post_shaft = cyl(0.030, 2.785, segs=8, z0=0)
+_post_cap = cyl(0.035, 0.015, segs=8, z0=2.785)
+
+post = union([_post_shaft, _post_cap])
+  | mat("galvanized_steel", color=(0.64, 0.67, 0.70), metallic=0.80, roughness=0.38)
+
+# Dunkler Bodenkragen am Mastfuß sowie zwei Halterungsschellen mit Abstandsblöcken
+_base_foot = cyl(0.058, 0.025, segs=8, z0=0)
+_base_collar = cyl(0.044, 0.065, segs=8, z0=0.020)
+_clamp_top = cyl(0.036, 0.022, segs=8, z0=2.634)
+_clamp_bot = cyl(0.036, 0.022, segs=8, z0=2.544)
+_bracket_top = box(0.034, 0.036, 0.020, at=(0, -0.022, 2.645))
+_bracket_bot = box(0.034, 0.036, 0.020, at=(0, -0.022, 2.555))
+
+hardware = union([_base_foot, _base_collar, _clamp_top, _clamp_bot, _bracket_top, _bracket_bot])
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Dunkler Rahmen / Schildträger (78×2×16 cm, z = 2,52..2,68 m)
+sign_frame = box(0.780, 0.018, 0.160, at=(0, -0.048, 2.600))
+  | mat("sign_border", color=(0.14, 0.15, 0.17), roughness=0.36, metallic=0.15)
+
+# Emaillierte cremeweiße Schilderfläche (leicht erhaben gegen Z-Fighting, kein Clipping)
+sign_plate = box(0.758, 0.022, 0.138, at=(0, -0.048, 2.600))
+  | mat("sign_enamel", color=(0.94, 0.92, 0.87), roughness=0.22)
+
+# Angedeutete dunkle Schriftzeile auf der Vorderseite (-Y) ohne Rastertextur
+_glyphs = [
+    box(0.046, 0.004, 0.052, at=(-0.278, -0.060, 2.606)),
+    box(0.088, 0.004, 0.036, at=(-0.196, -0.060, 2.598)),
+    box(0.032, 0.004, 0.052, at=(-0.124, -0.060, 2.606)),
+    box(0.092, 0.004, 0.036, at=(-0.050, -0.060, 2.598)),
+    box(0.054, 0.004, 0.036, at=( 0.036, -0.060, 2.598)),
+    box(0.028, 0.004, 0.050, at=( 0.090, -0.060, 2.605)),
+    box(0.082, 0.004, 0.036, at=( 0.158, -0.060, 2.598)),
+    box(0.036, 0.004, 0.054, at=( 0.230, -0.060, 2.607)),
+    box(0.042, 0.004, 0.036, at=( 0.282, -0.060, 2.598)),
+]
+
+sign_lettering = union(_glyphs)
+  | mat("sign_ink", color=(0.12, 0.13, 0.15), roughness=0.35)

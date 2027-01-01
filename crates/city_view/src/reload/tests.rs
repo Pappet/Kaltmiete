@@ -373,6 +373,32 @@ fn geladen_wie_frisch_gestartet() {
     }
 }
 
+/// Auch als Figur steht nach dem Laden jeder genau einmal da, und von den alten bleibt keine.
+#[test]
+fn figuren_nach_dem_laden() {
+    let dir = TempDir::new("figuren");
+    let path = saved(&dir.0, "tag_5_18_uhr", |_| {});
+    let mut app = program_with(&dir.0, crate::figures::tests::mini_set());
+    let mut before = Vec::new();
+    for round in 0..3 {
+        load(&mut app, &path);
+        frames(&mut app, 5);
+        let world = app.world_mut();
+        let mut all = world.query_filtered::<Entity, With<crate::figures::show::FigureRoot>>();
+        let mut drawn: Vec<_> = all.iter(world).collect();
+        let mut known: Vec<_> = world.resource::<Figures>().roots().collect();
+        drawn.sort();
+        known.sort();
+        assert!(!drawn.is_empty(), "Runde {round}");
+        assert_eq!(drawn, known, "Runde {round}");
+        for v in &world.resource::<CurrentScene>().0.agents {
+            assert!(world.resource::<Figures>().shows(v.agent), "{}", v.label);
+        }
+        assert!(drawn.iter().all(|e| !before.contains(e)), "Runde {round}");
+        before = drawn;
+    }
+}
+
 /// Was der Stand sagt, ist auch zu sehen: Pose, Tätigkeit, Wecker, Autopilot, Tür, Licht,
 /// Kunde, Nachrichten.
 #[test]
@@ -513,11 +539,15 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 33] = [
+    const KEPT: [(&str, &str); 35] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
         ("CaptureState", "nur Aufnahmen"),
+        (
+            "Carrying",
+            "gehört zur Wurzel einer Figur; eine neue bekommt ihre Gegenstände neu",
+        ),
         ("CrateLook", "Materialien"),
         ("FigureSet", "Assets"),
         (
@@ -541,6 +571,7 @@ fn jede_ressource_ist_eingeordnet() {
         ("PendingPipelines", "nur Aufnahmen"),
         ("PlayerBody", "Form des Spielers"),
         ("PoseSpent", "Messwert je Bild"),
+        ("Rack", "Meshes und Materialien"),
         ("RecentFps", "Bildrate"),
         ("Recorder", "gibt es nicht mit Spielständen"),
         ("Rooms", "Content"),
