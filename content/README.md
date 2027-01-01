@@ -96,6 +96,7 @@ DecorFile(
 IDs, Maße und Dreiecke stehen in `decor/props.ron`. Bei Props mit `foot` (Baum, Laterne) ist nur
 diese Fläche im Weg, nicht die Krone. Wo die Möbel stehen, zeigt der Snapshot
 `mini_placements`. Danach `--validate`, dann im Bild ansehen.
+Lampen gehen von selbst mit dem Licht ihres Raums an und aus (Notiz 0085).
 
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):

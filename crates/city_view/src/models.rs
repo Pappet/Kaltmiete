@@ -91,12 +91,11 @@ impl Surface {
         self.glow.iter().any(|&c| c > 0.0)
     }
 
-    /// Material im Raumlicht. Leuchtendes bleibt, wie es ist: Dort trägt `emissive`
-    /// schon das eigene Licht.
-    fn material(&self, light: &LightMap) -> StandardMaterial {
+    /// Material ohne Raumlicht, mit dem eigenen Leuchten in `emissive`.
+    fn plain(&self) -> StandardMaterial {
         let [r, g, b, a] = self.color;
         let [x, y, z] = self.glow;
-        let material = StandardMaterial {
+        StandardMaterial {
             base_color: LinearRgba::new(r, g, b, a).into(),
             metallic: self.metallic,
             perceptual_roughness: self.roughness,
@@ -110,10 +109,16 @@ impl Surface {
                 .cull_mode
                 .filter(|_| !self.double_sided),
             ..default()
-        };
+        }
+    }
+
+    /// Material im Raumlicht. Leuchtendes bleibt, wie es ist: Dort trägt `emissive`
+    /// schon das eigene Licht. Lampen gehen mit dem Raumlicht an und aus
+    /// ([`LightMap::lamp_material`]).
+    fn material(&self, light: &LightMap) -> StandardMaterial {
         match self.glows() {
-            true => material,
-            false => light.lit(material),
+            true => self.plain(),
+            false => light.lit(self.plain()),
         }
     }
 }

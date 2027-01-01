@@ -4,12 +4,33 @@
 //! Oberfläche) zusammengeführt, im Licht des Raums, Schatten aus groben Formen. Schnitt und
 //! Taste `M` wirken über [`FurnitureItem`].
 //!
+//! Was an einer Lampe leuchtet ([`LAMPS`]), leuchtet so stark wie das Licht ihres Raums
+//! (Notiz 0085).
+//!
 //! Ohne GLB oder mit `--kaesten` fehlt ein Prop. Nur was im Weg ist, bleibt ein Kasten, sonst
 //! stieße man an Unsichtbares.
 
 use city_graybox::DecorPlacement;
 
 use super::*;
+
+/// Props, die mit dem Raumlicht an- und ausgehen, draußen mit der Dunkelheit. Alles andere
+/// Leuchtende (Anzeigen, Lämpchen, Glut) leuchtet immer.
+const LAMPS: [&str; 12] = [
+    "bare_bulb_pendant",
+    "bulkhead_lamp",
+    "ceiling_lamp",
+    "cellar_lamp",
+    "floor_lamp",
+    "fluorescent_tube_ceiling",
+    // Mit Lampe über dem Spiegel und unter dem Schrank.
+    "mirror_cabinet",
+    "pub_pendant_lamp",
+    "street_lamp",
+    "table_lamp",
+    "upper_cabinet",
+    "wall_lamp_stairwell",
+];
 
 /// Farbe der Kästen.
 const BOX_COLOR: Color = Color::srgb(0.62, 0.56, 0.48);
@@ -20,6 +41,9 @@ pub(super) struct DecorModels {
     by_prop: BTreeMap<String, Arc<Model>>,
     /// Verschiedene Props in der Kulisse; `None` ohne Leseversuch.
     wanted: Option<u32>,
+    /// Was an Lampen leuchtet, je Oberfläche einmal. Die Stelle hier ist ihre Nummer in der
+    /// [`LightMap`].
+    lamps: Vec<Surface>,
 }
 
 /// Was von der Kulisse zu sehen ist, für `--messen`.
@@ -64,15 +88,32 @@ impl DecorModels {
             ));
         }
         out.wanted = Some(used.len() as u32);
+        let lamps = LAMPS.iter().filter_map(|&id| out.by_prop.get(id));
+        let glowing = lamps.flat_map(|m| &m.parts).map(|p| p.surface);
+        let glowing = glowing.filter(Surface::glows).map(|s| (s.key(), s));
+        out.lamps = BTreeMap::from_iter(glowing).into_values().collect();
         (out, notes)
     }
 
     fn of(&self, d: &DecorPlacement) -> Option<&Model> {
         self.by_prop.get(&d.prop).map(Arc::as_ref)
     }
+
+    /// Nummer der Oberfläche, wenn sie an dieser Lampe leuchtet.
+    fn lamp(&self, d: &DecorPlacement, surface: &Surface) -> Option<usize> {
+        if !LAMPS.contains(&d.prop.as_str()) {
+            return None;
+        }
+        self.lamps.iter().position(|s| s == surface)
+    }
 }
 
 impl ModelSet {
+    /// Materialien dessen, was an Lampen leuchtet, für [`LightMap::with_lamps`].
+    pub fn lamps(&self) -> impl Iterator<Item = StandardMaterial> {
+        self.decor.lamps.iter().map(Surface::plain)
+    }
+
     /// Kulisse mit Modell; `None` mit `--kaesten`.
     pub fn decor_count(&self, furn: &Furnishing) -> Option<DecorCount> {
         let models: Vec<&Model> = furn.decor.iter().filter_map(|d| self.decor.of(d)).collect();
@@ -112,20 +153,28 @@ fn level(d: &DecorPlacement) -> Level<'_> {
     (d.building.as_deref(), d.floor)
 }
 
-/// Alle Stücke mit Modell, je (Gebäude, Stockwerk, Oberfläche).
+/// Woraus ein Mesh entsteht: Stockwerk, Oberfläche und, wenn sie an Lampen leuchtet, ihre
+/// Nummer.
+type Batch<'a> = (Level<'a>, SurfaceKey, Option<usize>);
+
+/// Alle Stücke mit Modell, je [`Batch`].
 fn merge<'a>(
     furn: &'a Furnishing,
     models: &DecorModels,
     light: &LightMap,
-) -> BTreeMap<(Level<'a>, SurfaceKey), (Surface, Shape)> {
+) -> BTreeMap<Batch<'a>, (Surface, Shape)> {
     let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
     for d in &furn.decor {
         for part in models.of(d).iter().flat_map(|m| &m.parts) {
+            let lamp = models.lamp(d, &part.surface);
             let (_, shape) = out
-                .entry((level(d), part.surface.key()))
+                .entry((level(d), part.surface.key(), lamp))
                 .or_insert_with(|| (part.surface, Shape::default()));
             let at = (|v| turn_any(d.rot, v), origin(d));
-            shape.push(part, at, |_, facing| light.uv(Some(d.place), facing));
+            shape.push(part, at, |_, facing| match lamp {
+                Some(lamp) => light.lamp_uv(lamp, Some(d.place), facing),
+                None => light.uv(Some(d.place), facing),
+            });
         }
     }
     out
@@ -198,9 +247,16 @@ pub(super) fn spawn(
     };
     let (mut drawn, mut casters) = (Vec::new(), Vec::new());
     let (mut triangles, mut shadow_triangles) = (0, 0);
-    for ((level, _), (surface, shape)) in merge(furn, models, light) {
+    let mut lamps: BTreeMap<usize, Handle<StandardMaterial>> = BTreeMap::new();
+    for ((level, _, lamp), (surface, shape)) in merge(furn, models, light) {
         triangles += shape.indices.len() / 3;
-        let material = paints.of(&surface, materials, light);
+        let material = match lamp {
+            Some(lamp) => {
+                let new = || materials.add(light.lamp_material(lamp));
+                lamps.entry(lamp).or_insert_with(new).clone()
+            }
+            None => paints.of(&surface, materials, light),
+        };
         drawn.push(put("kulisse", level, shape.mesh(), material));
     }
     let shadows = merge_shadows(furn, models);
