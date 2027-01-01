@@ -102,5 +102,8 @@ DecorFile(
         OnWall(prop: "downpipe", room: "sidewalk_b", wall: North, along: 41.65, height: 8.7),
         OnWall(prop: "downpipe", room: "sidewalk_c", wall: North, along: 44.35, height: 0),
         OnWall(prop: "downpipe", room: "sidewalk_c", wall: North, along: 44.35, height: 2.9),
+        OnWall(prop: "satellite_dish", room: "sidewalk_a", wall: North, along: 4, height: 6.15),
+        OnWall(prop: "satellite_dish", room: "sidewalk_b", wall: North, along: 35.5, height: 9.15),
+        OnWall(prop: "satellite_dish", room: "sidewalk_c", wall: North, along: 61, height: 3.15),
     ],
 )
