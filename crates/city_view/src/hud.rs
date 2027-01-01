@@ -622,8 +622,7 @@ pub fn place_labels(
         if size.x > 0.0 {
             placed.push(rect);
         }
-        node.left = px(rect.min.x);
-        node.top = px(rect.min.y);
+        set_position(&mut node, rect.min);
         // Nähere Beschriftungen oben.
         z.set_if_neq(ZIndex(-(distance * 10.0) as i32));
         vis.set_if_neq(Visibility::Inherited);
@@ -677,6 +676,14 @@ fn state_text(clock: &Clockwork, cut: Option<&ViewCut>, stuck: u64) -> String {
         lines.push(format!("Festhänger {stuck} (F7)"));
     }
     lines.join("\n")
+}
+
+/// Setzt die Bildposition nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
+pub fn set_position(node: &mut Mut<Node>, at: Vec2) {
+    let (left, top) = (px(at.x), px(at.y));
+    if (node.left, node.top) != (left, top) {
+        (node.left, node.top) = (left, top);
+    }
 }
 
 /// Setzt einen Text nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
@@ -981,6 +988,29 @@ pub(crate) mod tests {
         (world, label)
     }
 
+    /// Steht alles, fasst `system` den Knoten nicht an: Jede Änderung ordnete die ganze Anzeige
+    /// neu (Issue #259). Bewegt sich die Kamera, folgt er wieder, sofern er zu sehen ist.
+    pub(crate) fn assert_stands_still<M>(
+        world: &mut World,
+        label: Entity,
+        system: impl IntoSystem<(), (), M> + Copy + 'static,
+    ) {
+        let node = |world: &World| {
+            let node = world.entity(label).get_ref::<Node>().unwrap();
+            (node.last_changed(), node.left)
+        };
+        let before = node(world);
+        world.increment_change_tick();
+        world.run_system_cached(system).unwrap();
+        assert_eq!(node(world), before);
+        let mut cams = world.query_filtered::<&mut Transform, With<FlyCam>>();
+        cams.single_mut(world).unwrap().translation.x += 0.1;
+        world.run_system_cached(system).unwrap();
+        if world.get::<Visibility>(label) != Some(&Visibility::Hidden) {
+            assert_ne!(node(world).1, before.1);
+        }
+    }
+
     /// Ein Schild, das einen Kasten der Anzeige träfe, fehlt, und Möbel-Beschriftungen
     /// erfahren von den Kästen. Ohne Spieler gibt es `HudBoxes` nicht, und es bleibt.
     #[test]
@@ -1015,6 +1045,7 @@ pub(crate) mod tests {
             }
             // Der Text ist trotzdem gesetzt, sonst stimmte seine Größe nicht.
             assert_eq!(world.get::<Text>(label).unwrap().0, v.label);
+            assert_stands_still(&mut world, label, place_labels);
         }
     }
 
