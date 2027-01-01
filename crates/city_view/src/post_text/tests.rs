@@ -131,6 +131,24 @@ fn jede_art_im_klartext() {
             Tone::Bright,
         ),
         (
+            MessageKind::BenefitCut {
+                amount: Money(12_600),
+                from_house: Money(2_400),
+            },
+            "Sozialleistung 126,00 €",
+            "Letzte Woche blieben dir 24,00 €\nvon den Mieten. Das zählt als Einkommen.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::BenefitCut {
+                amount: Money::ZERO,
+                from_house: Money(16_800),
+            },
+            "Keine Sozialleistung",
+            "Letzte Woche blieben dir 168,00 €\nvon den Mieten. Das zählt als Einkommen.",
+            Tone::Bright,
+        ),
+        (
             rent(12_425, 12_425, 0),
             "Miete gezahlt 124,25 €",
             "Abgebucht.",
@@ -337,6 +355,15 @@ fn jede_art_im_klartext() {
             Tone::Notice,
         ),
         (
+            MessageKind::HouseTaxOpen {
+                building: "mini/house_c".into(),
+                open: Money(4_000),
+            },
+            "Grundsteuer offen",
+            "Offen sind 40,00 €. Abgebucht wird,\nsobald Geld da ist. Das Haus bleibt deins.",
+            Tone::Notice,
+        ),
+        (
             MessageKind::HouseLost {
                 building: "mini/house_c".into(),
             },
@@ -349,7 +376,7 @@ fn jede_art_im_klartext() {
                 building: "mini/house_c".into(),
             },
             "Haus C ist abbezahlt",
-            "Ab jetzt zahlst du nur noch die Grundsteuer.",
+            "Ab jetzt zahlst du nur noch die Grundsteuer.\nVerlieren kannst du es nicht mehr.",
             Tone::Bright,
         ),
         (
@@ -597,6 +624,10 @@ fn nachrichten_passen_in_ihren_platz() {
     let much = MUCH.0;
     let mut kinds = vec![
         MessageKind::SocialBenefit { amount: MUCH },
+        MessageKind::BenefitCut {
+            amount: MUCH,
+            from_house: MUCH,
+        },
         rent(much, much, much),
         rent(much, 1, much),
         rent(much, 0, much),
@@ -638,6 +669,10 @@ fn nachrichten_passen_in_ihren_platz() {
             building: "mini/house_c".into(),
             open: MUCH,
             back_at: SimTime::at(14, 8, 0),
+        },
+        MessageKind::HouseTaxOpen {
+            building: "mini/house_c".into(),
+            open: MUCH,
         },
         MessageKind::HouseLost {
             building: "mini/house_c".into(),

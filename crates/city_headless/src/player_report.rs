@@ -440,6 +440,8 @@ fn kind_key(kind: RecapKind) -> &'static str {
 fn key(kind: &MessageKind) -> &'static str {
     match kind {
         MessageKind::SocialBenefit { .. } => "sozialleistung",
+        MessageKind::HouseTaxOpen { .. } => "grundsteuer_offen",
+        MessageKind::BenefitCut { .. } => "sozialleistung_gekuerzt",
         MessageKind::Rent { .. } => "miete",
         MessageKind::Reminder { .. } => "mahnung",
         MessageKind::SecondReminder { .. } => "zweite_mahnung",
