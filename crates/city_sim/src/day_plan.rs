@@ -232,6 +232,27 @@ impl DayPlan {
         Some(old)
     }
 
+    /// Legt die Arbeit dieses Tages auf `start` bis `end`, für eine Vertretung mit anderen
+    /// Zeiten, als der Plan gezogen hat (Notiz 0094): Der Block davor reicht bis `start`, der
+    /// danach beginnt mit `end`.
+    pub(crate) fn set_work_hours(&mut self, start: u16, end: u16) {
+        let works = |b: &PlanBlock| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard;
+        let Some(first) = self.blocks.iter().position(works) else {
+            return;
+        };
+        // Was ganz nach dem neuen Beginn läge, entfällt.
+        let kept = self.blocks[..first]
+            .iter()
+            .filter(|b| b.start_minute < start);
+        let kept = kept.count();
+        self.blocks.drain(kept..first);
+        if let Some(before) = kept.checked_sub(1) {
+            self.blocks[before].end_minute = start;
+        }
+        self.blocks[kept].start_minute = start;
+        self.set_work_end(start, end);
+    }
+
     /// Krankmeldung für diesen Tag: Jeder harte Arbeitsblock wird zu einem
     /// weichen Krank-Block mit [`SICK_TAGS`]. Die Zeiten bleiben, damit auch die
     /// Blockgrenzen, nach denen Weckzeiten geplant sind.

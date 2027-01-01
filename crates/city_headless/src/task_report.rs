@@ -96,7 +96,14 @@ pub(crate) struct TaskDay {
 }
 
 impl TaskLog {
-    pub(crate) fn observe(&mut self, registry: &Registry, resident: &Resident, ev: &TaskEvent) {
+    /// `substitute`: Rolle, die er gerade vertritt (Notiz 0094). Ihre Pflichten sind dann seine.
+    pub(crate) fn observe(
+        &mut self,
+        registry: &Registry,
+        resident: &Resident,
+        substitute: Option<&str>,
+        ev: &TaskEvent,
+    ) {
         match &ev.kind {
             TaskEventKind::Started { .. } => {
                 if let Some(mut previous) = self.open.remove(&ev.agent) {
@@ -107,9 +114,11 @@ impl TaskLog {
                 // Task aus `tasks.ron` heißt nach seiner ID und trägt die Tags aus
                 // `allowed_in`; sonst zählt die Interaktion des ersten Schritts.
                 let label = task_label(registry, ev);
+                let substitute = substitute.and_then(|role| registry.roles.get(role));
+                let duty_tags = substitute.map_or(&resident.duty_tags, |role| &role.duty_tags);
                 let duty = tags_of(registry, &label)
                     .iter()
-                    .any(|t| resident.duty_tags.contains(t));
+                    .any(|t| duty_tags.contains(t));
                 self.open.insert(
                     ev.agent,
                     Task {
@@ -432,7 +441,7 @@ pub(crate) fn check_attendance(
 /// Rolle ist, hat an jedem Öffnungstag spätestens `max_delay` Minuten nach
 /// Öffnung Personal im Dienst (erste Ankunft an einer Pflicht in derselben
 /// Einheit). Ein Tag entfällt nur, wenn alle krankgemeldet sind, die dort
-/// Schicht hätten ([`status::all_staff_sick`]).
+/// Schicht hätten ([`status::all_staff_sick`]), und auch niemand einspringt.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_opening(
     config: &RunConfig,
@@ -488,15 +497,15 @@ pub(crate) fn check_opening(
                 };
                 for day in 0..config.days {
                     let weekday = Weekday::from_day_index(day);
-                    if !hours.days.contains(&weekday)
-                        || status::all_staff_sick(registry, residents, sick, departures, place, day)
-                    {
+                    let first = first_on_duty.get(&(day, unit_id.clone())).copied();
+                    let all_sick = || {
+                        status::all_staff_sick(registry, residents, sick, departures, place, day)
+                    };
+                    if !hours.days.contains(&weekday) || first.is_none() && all_sick() {
                         continue;
                     }
                     let open_at = SimTime::at(day, 0, 0)
                         + u64::from(hours.open_minute) * SimTime::TICKS_PER_MINUTE;
-                    let first = first_on_duty.get(&(day, unit_id.clone())).copied();
-
                     let deadline = open_at + max_delay * SimTime::TICKS_PER_MINUTE;
                     let opens = format!(
                         "{}{} ({}) öffnet am {} um {:02}:{:02}",

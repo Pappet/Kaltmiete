@@ -19,6 +19,7 @@ use super::lapse::LapseRules;
 use super::mailbox::{self, MessageKind};
 use super::{Player, autopilot, by_hand, is_player, place_of, shop};
 use crate::ai::{PlaceIndex, agent_role};
+use crate::business::substitute::stint_of;
 use crate::business::{BusinessCatalog, shift_over};
 use crate::components::Agent;
 use crate::day_plan::{DayPlanTracker, DayPlans, Role, RoleCatalog, generate_day_plan};
@@ -147,7 +148,7 @@ fn shift_on(world: &World, entity: Entity, day: u64) -> Option<(SimTime, SimTime
         .flatten()
 }
 
-fn shift_of(role: &RoleDef, day: u64) -> Option<(SimTime, SimTime)> {
+pub(crate) fn shift_of(role: &RoleDef, day: u64) -> Option<(SimTime, SimTime)> {
     let shift = role.shift_for(Weekday::from_day_index(day))?;
     let at = |minute: u16| SimTime::at(day, 0, 0) + u64::from(minute) * SimTime::TICKS_PER_MINUTE;
     Some((at(shift.start_minute), at(shift.end_minute)))
@@ -165,11 +166,18 @@ fn first_shift(role: &RoleDef, day: u64) -> Option<SimTime> {
 /// Was er tun soll und wann er losgeht, fragt weiter [`agent_role`].
 pub(crate) fn staff_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     let role = agent_role(world, entity)?;
+    let now = world.resource::<Clock>().now;
+    let lead = world.resource::<LapseRules>().shift_lead;
+    // Als Vertretung ebenso; sie endet, wenn er fertig ist.
+    if is_player(world, entity)
+        && let Some(stint) = stint_of(world, entity)
+    {
+        let on_time = now.ticks() + lead >= stint.start.ticks();
+        return (on_time && !is_customer(world, entity)).then_some(role);
+    }
     if !has_post(world, entity) {
         return Some(role);
     }
-    let now = world.resource::<Clock>().now;
-    let lead = world.resource::<LapseRules>().shift_lead;
     let (start, end) = shift_on(world, entity, now.day())?;
     let on_time = now.ticks() + lead >= start.ticks() && now < end;
     (on_time && !is_customer(world, entity)).then_some(role)
@@ -251,7 +259,8 @@ pub(super) fn offers(
     };
     let own = post(world, player).map(|p| &p.business);
     opening_at(world, place).is_some_and(|(business, _)| match step {
-        Step::Apply => own.is_none(),
+        // Erst die Vertretung, dann die Stelle: Er kann nur eine Schicht zugleich haben.
+        Step::Apply => own.is_none() && stint_of(world, player).is_none(),
         Step::Quit => own == Some(business),
     })
 }
@@ -279,7 +288,9 @@ pub(super) fn refused(
 pub(crate) fn seeks_work(world: &World, id: AgentId) -> bool {
     let player = world.get_resource::<Player>().filter(|p| p.id == id);
     player.is_some_and(|p| {
-        !has_post(world, p.entity) && world.get::<autopilot::Autopilot>(p.entity).is_some()
+        !has_post(world, p.entity)
+            && stint_of(world, p.entity).is_none()
+            && world.get::<autopilot::Autopilot>(p.entity).is_some()
     })
 }
 
@@ -440,7 +451,7 @@ fn dismiss(world: &mut World, id: AgentId, entity: Entity) {
 
 /// Lohn für `worked` Ticks: der Anteil an den Schichten der Woche, je Schicht auf den Cent
 /// gerundet.
-fn wage(role: &RoleDef, worked: u64) -> Money {
+pub(crate) fn wage(role: &RoleDef, worked: u64) -> Money {
     let ticks =
         |day: u64| shift_of(role, day).map_or(0, |(start, end)| end.ticks() - start.ticks());
     let week: u64 = (0..7).map(ticks).sum();
@@ -679,7 +690,7 @@ fn absence(world: &mut World, entity: Entity, shift: Shift, until: SimTime) -> b
     lost
 }
 
-pub(super) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
+pub(crate) fn answer(world: &mut World, entity: Entity, kind: PlayerEventKind) {
     if !by_hand(world, entity) {
         return;
     }

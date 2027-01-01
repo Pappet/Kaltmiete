@@ -3,8 +3,9 @@
 //!
 //! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
 
+use crate::business::substitute::current_role;
 use crate::components::{Agent, Needs};
-use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
+use crate::day_plan::{BlockHardness, BlockKind, DayPlans};
 use crate::determinism::StateHasher;
 use crate::goods::{
     self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ItemClaims, ObjectGoods,
@@ -1343,10 +1344,8 @@ pub(crate) fn end_duty_at_block_end(world: &mut World, agent_entity: Entity, blo
 
 /// Ist `interaction` eine Pflicht der Rolle des Agenten?
 fn is_duty(world: &World, agent_entity: Entity, interaction: &Interaction) -> bool {
-    world
-        .get::<Role>(agent_entity)
-        .and_then(|role| world.resource::<RoleCatalog>().roles.get(&role.role_id))
-        .is_some_and(|def| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
+    crate::ai::agent_role(world, agent_entity)
+        .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
 }
 
 /// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
@@ -1377,7 +1376,7 @@ pub(crate) fn wake_time_before_work(
     from: PlaceId,
     now: SimTime,
 ) -> Option<SimTime> {
-    let workplace = world.get::<Role>(agent_entity)?.workplace?;
+    let workplace = current_role(world, agent_entity)?.workplace?;
     let shift_start = world.get::<DayPlans>(agent_entity)?.next_shift_start(now)?;
     let ctx = crate::ai::agent_access(world, agent_entity);
     let route = world
@@ -1388,6 +1387,19 @@ pub(crate) fn wake_time_before_work(
             .ticks()
             .saturating_sub(route + WAKE_BUFFER_TICKS),
     ))
+}
+
+/// Ein Schlafender hat eine Schicht bekommen, die es beim Hinlegen noch nicht gab: Der Wecker
+/// davor ([`wake_time_before_work`]) gilt ab jetzt.
+pub(crate) fn wake_for_work(world: &mut World, agent_entity: Entity) {
+    let now = world.resource::<Clock>().now;
+    let here = world
+        .get::<crate::ai::Location>(agent_entity)
+        .map(|l| l.place);
+    let alarm = here.and_then(|here| wake_time_before_work(world, agent_entity, here, now));
+    if let Some(alarm) = alarm {
+        shorten_interaction(world, agent_entity, alarm.max(now + 1));
+    }
 }
 
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,

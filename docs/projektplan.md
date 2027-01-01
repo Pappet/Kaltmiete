@@ -1011,7 +1011,7 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 - Wer bereits im Laden ist, darf seinen Task beenden. Das Kassenpersonal bleibt, bis die Schlange leer ist; das verlängert seine Schicht. Gehalten wird ab dem letzten Einlass, solange Kundschaft im Laden, in der Schlange oder an der Kasse ist; Wartende werden auch nach Ladenschluss noch bedient (Notiz 0026).
 - Zum Ladenschluss erhalten verbliebene Kunden das Abbruchereignis „Laden schließt": Ware zurücklegen (Rollback `ReturnGoods`), Laden verlassen.
 - Niemand wird eingeschlossen: Zugangsregeln gelten nur für das Betreten. Der Weg nach draußen ist für Anwesende immer offen; abgeschlossene Außentüren lassen sich von innen öffnen.
-- Stand 2.5 (Notiz 0026): Ein Abbruch durch den Ladenschluss hat keinen Malus. Wer nach Schluss ohne Task im Laden steht, verlässt ihn über den Task `shop.leave`. Die Regel gilt nur für Betriebe; „Personal nicht erschienen“ (Randfall 3) kommt mit der Aushilfe.
+- Stand 2.5 (Notiz 0026): Ein Abbruch durch den Ladenschluss hat keinen Malus. Wer nach Schluss ohne Task im Laden steht, verlässt ihn über den Task `shop.leave`. Die Regel gilt nur für Betriebe; Randfall 3: Fehlt das ganze Personal, öffnet eine Aushilfe (Notiz 0094).
 
 ### 2. Haushalts-Koordination
 

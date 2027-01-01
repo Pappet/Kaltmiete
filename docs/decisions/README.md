@@ -91,3 +91,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |
+| 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, zwölf Punkte vorläufig |

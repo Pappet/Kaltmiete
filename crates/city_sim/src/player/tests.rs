@@ -17,7 +17,7 @@ use city_content::{ObjectOverride, StartDunning};
 use city_core::{FlowCategory, Intent, Money, SimTime, Vec3};
 use std::collections::BTreeMap;
 
-pub(super) const START: PlayerStartDef = PlayerStartDef {
+pub(crate) const START: PlayerStartDef = PlayerStartDef {
     balance: None,
     pantry: None,
     autopilot: false,
@@ -33,7 +33,7 @@ pub(super) const START: PlayerStartDef = PlayerStartDef {
     no_foraging: false,
 };
 
-pub(super) fn registry() -> Registry {
+pub(crate) fn registry() -> Registry {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     Registry::load_dir(dir).unwrap()
 }
@@ -56,7 +56,7 @@ fn place(sim: &SimWorld, key: &str) -> PlaceId {
 }
 
 /// Pose in Augenhöhe in der Mitte des Orts `key`, jetzt.
-pub(super) fn stand_in(sim: &mut SimWorld, key: &str) {
+pub(crate) fn stand_in(sim: &mut SimWorld, key: &str) {
     let at = place(sim, key);
     let meta = sim.world().resource::<PlaceIndex>().meta(at).unwrap();
     let (x, z) = meta.rect.unwrap().center_meters();

@@ -473,6 +473,9 @@ höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zei
   es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
 - Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
 - Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
+- Vertretung (Notiz 0094): Fehlt in einem Laden das ganze Personal, hängt auch dessen Schicht aus, bis
+  eine Stunde vorher. Geld gibt es am Ende für die Zeit im Laden. Fehlst du 30 Minuten am Stück, macht
+  sie jemand anderes. Im Autopilot nimmst du keine an.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält

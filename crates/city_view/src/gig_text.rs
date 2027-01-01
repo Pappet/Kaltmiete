@@ -5,13 +5,14 @@ use city_content::Registry;
 use city_core::{PlaceId, SimTime};
 use city_sim::player::{GIG_POSTED_HOUR, GigKind, GigView, GigWork};
 
-use crate::post_text::when;
+use crate::post_text::{due_in, when};
 
 /// Zeilen am Brett. Sie wählt nur `Q`, wie die Bewerbung an der Theke. Mieten kostet auf
 /// einen Schlag Kaution und erste Woche.
-pub const AT_BOARD: [&str; 4] = [CRATES, REPAIR, "gig.give_back", "home.rent"];
+pub const AT_BOARD: [&str; 5] = [CRATES, REPAIR, SHIFT, "gig.give_back", "home.rent"];
 const CRATES: &str = "gig.take_crates";
 const REPAIR: &str = "gig.take_repair";
+const SHIFT: &str = "gig.take_shift";
 /// Nach dieser Interaktion trägt er eine Kiste.
 pub const PICK_UP: &str = "gig.pick_crate";
 /// An der Palette ohne den Job dazu.
@@ -73,6 +74,7 @@ pub fn posted(interaction: &str, gigs: &[GigView], registry: &Registry) -> Optio
     let gig = gigs.iter().find(|g| match g.work {
         GigWork::Crates { .. } => interaction == CRATES,
         GigWork::Repair { .. } => interaction == REPAIR,
+        GigWork::Shift { .. } => interaction == SHIFT,
     })?;
     let unit = |place| unit_name(registry, place);
     let work = match &gig.work {
@@ -81,6 +83,14 @@ pub fn posted(interaction: &str, gigs: &[GigView], registry: &Registry) -> Optio
         GigWork::Repair { type_id, place, .. } => {
             let object = object_name(registry, type_id);
             format!("{object} reparieren, {}", unit(*place))
+        }
+        GigWork::Shift { shop, start, end } => {
+            format!(
+                "Vertretung {}–{}, {}",
+                clock(*start),
+                clock(*end),
+                unit(*shop)
+            )
         }
     };
     Some(format!("Job: {work} · {} Lohn", gig.wage))
@@ -99,6 +109,11 @@ pub fn taken(work: &GigWork, until: SimTime, registry: &Registry) -> String {
             object_name(registry, type_id),
             address(registry, *place)
         ),
+        GigWork::Shift { shop, start, .. } => format!(
+            "Vertretung angenommen: {}\nVon {} bis {until} an der Kasse",
+            unit_name(registry, *shop),
+            clock(*start)
+        ),
     }
 }
 
@@ -114,6 +129,7 @@ pub fn expired(kind: GigKind) -> &'static str {
     match kind {
         GigKind::Crates => "Zu spät: Der Kistenjob ist vorbei",
         GigKind::Repair => "Zu spät: Die Reparatur macht jemand anderes",
+        GigKind::Shift => "Du warst nicht da: Die Schicht macht jemand anderes",
     }
 }
 
@@ -141,6 +157,24 @@ pub fn repair_detail(place: PlaceId, until: SimTime, now: SimTime, registry: &Re
         "{}.\nWerkzeug hast du dabei.\n{}",
         address(registry, place),
         deadline(until, now)
+    )
+}
+
+pub fn shift_detail(
+    shop: PlaceId,
+    (start, end): (SimTime, SimTime),
+    now: SimTime,
+    registry: &Registry,
+) -> String {
+    let from = if start > now {
+        format!("{}, {}", clock_text(start), due_in(start, now))
+    } else {
+        when(start, now)
+    };
+    format!(
+        "{}.\nBeginn: {from}, bis {}.\nLohn gibt es am Ende der Schicht.",
+        address(registry, shop),
+        clock(end)
     )
 }
 
