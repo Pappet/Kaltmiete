@@ -391,7 +391,7 @@ fn the_player_is_not_held() {
     let contract = sim.contracts().of_tenant(household(&sim, id)).unwrap();
     assert_eq!(contract.status.moving_day(), Some(28));
     assert_eq!(moving_at(sim.world(), entity(&sim, id)), None);
-    for (_, &e) in &sim.world().resource::<AgentIndex>().0 {
+    for &e in sim.world().resource::<AgentIndex>().0.values() {
         assert_eq!(moving_at(sim.world(), e), None);
     }
 }
