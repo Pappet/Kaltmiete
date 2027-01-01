@@ -21,7 +21,8 @@
 //!   -p city_headless --test zufallsspieler -- --ignored --nocapture
 //! ```
 //!
-//! `ZUFALL_VORLAGE` ist eine Datei aus `scenarios/start/`, ohne sie sind es alle.
+//! `ZUFALL_VORLAGE` ist eine Datei aus `scenarios/start/` oder `vertretung`, ohne sie sind es
+//! alle.
 //! `ZUFALL_NAV=grid` rechnet mit Körpern in LOD 0 wie das Spiel. Der Seed gilt dem Spieler, das
 //! Viertel bleibt das der Vorlage.
 
@@ -29,16 +30,33 @@ mod game;
 mod player;
 mod way_out;
 
-use city_content::{Expectation, ScenarioDef};
+use city_content::{Expectation, PlayerStartDef, ScenarioDef};
 use city_headless::NavMode;
 use game::{Game, Sabotage, Start, Step, root, shrink};
 use player::Player;
 use std::collections::BTreeMap;
 
+/// Eine Lage, die in keiner Vorlage vorkommt: Am Sonntag, Tag 21, sind beide Verkäufer des
+/// Kiosks weggezogen, und am Brett hängt die Vertretung für Montag (Notiz 0094).
+const SUBSTITUTE: &str = "vertretung";
+
 fn start(template: &str, nav: NavMode) -> Start {
-    let path = root().join(format!("scenarios/start/{template}.ron"));
+    let scenario = if template == SUBSTITUTE {
+        let path = root().join("scenarios/vertretung_28_tage.ron");
+        ScenarioDef {
+            start: Some("21 10:00".into()),
+            player: Some(PlayerStartDef {
+                place: Some("community_hall".into()),
+                ..PlayerStartDef::default()
+            }),
+            ..ScenarioDef::load(path).unwrap()
+        }
+    } else {
+        let path = root().join(format!("scenarios/start/{template}.ron"));
+        ScenarioDef::load(path).unwrap()
+    };
     Start {
-        scenario: ScenarioDef::load(path).unwrap(),
+        scenario,
         nav,
         sabotage: None,
     }
@@ -51,12 +69,17 @@ fn templates() -> Vec<String> {
         .filter(|p| p.extension().is_some_and(|e| e == "ron"))
         .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
         .collect();
+    names.push(SUBSTITUTE.into());
     names.sort_unstable();
     names
 }
 
-/// Was für die Bewohner gilt, auch neben einem Spieler, der Unsinn macht.
-fn for_residents() -> Vec<Expectation> {
+/// Was für die Bewohner gilt, auch neben einem Spieler, der Unsinn macht: was das Szenario
+/// selbst nennt, sonst das Übliche. Die Startvorlagen nennen nur Geld und Ware.
+fn for_residents(scenario: &ScenarioDef) -> Vec<Expectation> {
+    if scenario.expectations.len() > 2 {
+        return scenario.expectations.clone();
+    }
     let path = root().join("scenarios/testspieler.ron");
     let mut all = ScenarioDef::load(path).unwrap().expectations;
     all.retain(|e| {
@@ -76,7 +99,7 @@ type Check = fn(&mut Game) -> Result<(), String>;
 /// Was erst am Ende eines Spiels geprüft wird.
 const AT_END: [Check; 3] = [
     Game::replays,
-    |game| game.meets(&for_residents()),
+    |game| game.meets(&for_residents(&game.start.scenario)),
     way_out::check,
 ];
 
@@ -184,9 +207,13 @@ fn lange_suche() {
     let days = var("ZUFALL_TAGE").map_or(2, |n| n.parse().unwrap());
     let nav = var("ZUFALL_NAV").map_or(NavMode::Off, |n| NavMode::from_name(&n).unwrap());
     let mut failed = 0;
+    let mut all: BTreeMap<String, u64> = BTreeMap::new();
     for template in var("ZUFALL_VORLAGE").map_or_else(templates, |t| vec![t]) {
         for seed in first..=last {
-            let (_, result) = play(&start(&template, nav), seed, days);
+            let (done, result) = play(&start(&template, nav), seed, days);
+            for (what, n) in done {
+                *all.entry(what).or_default() += n;
+            }
             match result {
                 Ok(()) => println!("{template}, Seed {seed}: gut"),
                 Err(Found { error, steps }) => {
@@ -197,6 +224,7 @@ fn lange_suche() {
             }
         }
     }
+    println!("{all:#?}");
     assert_eq!(failed, 0, "{failed} Funde");
 }
 
