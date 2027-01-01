@@ -56,7 +56,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
 | 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
-| 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Werte vorläufig |
+| 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Schwelle 30 festgelegt, übrige Werte vorläufig |
 | 0054 | Figuren und Animationen von Quaternius | angenommen |
 | 0055 | Modelle für Möbel und Türblätter in der Ansicht | vorgeschlagen |
 | 0056 | Figuren als Standard | vorgeschlagen, acht Punkte vorläufig |
