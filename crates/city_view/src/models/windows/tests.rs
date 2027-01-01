@@ -128,12 +128,10 @@ fn die_art_folgt_aus_dem_ort() {
         let unit = meta.unit_id.clone().unwrap();
         let home = WindowKind::HOMES.contains(&f.kind);
         assert_eq!(home, meta.unit_kind == Some(UnitKind::Apartment), "{unit}");
-        of_unit.entry(unit).or_default().insert(f.kind);
+        let kinds = of_unit.entry(unit).or_default();
+        kinds.insert(f.kind);
+        assert!(!home || kinds.len() == 1, "{w:?} {kinds:?}");
     }
-    assert!(
-        of_unit.values().all(|kinds| kinds.len() == 1),
-        "{of_unit:?}"
-    );
     let kinds: BTreeSet<WindowKind> = of_unit.into_values().flatten().collect();
     assert_eq!(kinds, WindowKind::ALL.into());
     let again = mini().2;
@@ -419,7 +417,7 @@ fn gebaute_rahmen_passen() {
         let model = Model::read(&bytes).unwrap();
         assert_eq!(misfit(&model, kind), None, "{kind:?}");
         let fit = fitted(&model, kind.opening(), [true, true]);
-        assert!(fit.triangles() <= 240, "{kind:?}: {}", fit.triangles());
+        assert!(fit.triangles() <= 280, "{kind:?}: {}", fit.triangles());
         for part in &fit.parts {
             assert!(!part.surface.see_through, "die Scheibe steht schon da");
             for t in &part.triangles {

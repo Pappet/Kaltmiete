@@ -253,7 +253,7 @@ impl WindowFrame {
 
     /// Die Leisten als Quader, an der Wandlinie geteilt wie die Zargen der Türen: Jede Hälfte
     /// liegt im Licht ihrer Seite.
-    fn boxes(&self) -> impl Iterator<Item = (Cuboid, Sides)> {
+    pub fn boxes(&self) -> impl Iterator<Item = (Cuboid, Sides)> {
         let out = turn(self.rot, Vec3::Z);
         self.kind.bars().into_iter().flat_map(move |bar| {
             let [x0, y0, x1, y1] = bar;
@@ -322,8 +322,10 @@ fn hidden(corners: [Vec3; 3], normal: Vec3, opening: Vec2) -> bool {
     let above = normal.y > 0.99 && all(&|p| near(p.y, opening.y));
     let halves = normal.z.abs() > 0.99 && all(&|p| near(p.z, 0.0));
     // Die Rückseite der Nase neben der Öffnung.
-    let ears = all(&|p| near(p.z, -HALF_WALL) && p.x.abs() > half - FLAT) && normal.z > 0.99
-        || all(&|p| near(p.z, HALF_WALL) && p.x.abs() > half - FLAT) && normal.z < -0.99;
+    let beside = all(&|p| p.x > half - FLAT) || all(&|p| p.x < FLAT - half);
+    let ears = beside
+        && (all(&|p| near(p.z, -HALF_WALL)) && normal.z > 0.99
+            || all(&|p| near(p.z, HALF_WALL)) && normal.z < -0.99);
     in_wall && (at_sides || below || above || halves) || ears
 }
 

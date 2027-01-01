@@ -38,17 +38,16 @@ sash_in = _sashes(0.045, 0.0225)
   | cut(_lights(0.100, 0.020))
   | mat("window_sash_cream", color=(0.88, 0.84, 0.73), roughness=0.56)
 
-# Wetterschenkel: Hier ist der Lack ab.
-drip_rails = union([
-  box(0.400, 0.018, 0.030, at=(-0.225, -0.034, 0.084)),
-  box(0.400, 0.018, 0.030, at=( 0.225, -0.034, 0.084)),
-]) | mat("window_wood_bare", color=(0.47, 0.39, 0.30), roughness=0.90)
+# Wetterschenkel, nach außen abfallend: Hier ist der Lack ab.
+def _drip(x) = extrude2d([(-0.043, 0.069), (-0.025, 0.069), (-0.025, 0.101)], x - 0.200, x + 0.200)
+  | rot(90, 0, 90)
+drip_rails = union([_drip(-0.225), _drip(0.225)]) | mat("window_wood_bare", color=(0.47, 0.39, 0.30), roughness=0.90)
 
 # Fensterbank innen, mit Nase vor der Wand
-board = union([
-  box(w, 0.075, 0.026, at=(0, 0.0675, 0.013)),
-  box(1.08, 0.030, 0.026, at=(0, 0.115, 0.013)),
-]) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
+board = extrude2d([
+  (-0.50, 0.030), (0.50, 0.030), (0.50, 0.100), (0.54, 0.100),
+  (0.54, 0.130), (-0.54, 0.130), (-0.54, 0.100), (-0.50, 0.100),
+], 0, 0.026) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
 
 # Sims außen, mit Gefälle
 ledge = union([
@@ -57,8 +56,8 @@ ledge = union([
   box(1.08, 0.040, 0.038, at=(0, -0.120, -0.001)),
 ]) | mat("window_ledge_stone", color=(0.58, 0.56, 0.51), roughness=0.90)
 
-# Olive auf dem rechten Flügel
+# Olive auf dem rechten Flügel. Ein haarfeiner Spalt hält die Quader getrennt, das spart Dreiecke.
 handle = union([
   box(0.026, 0.010, 0.060, at=(0.0300, 0.049, 0.440)),
-  box(0.014, 0.018, 0.085, at=(0.0300, 0.061, 0.405)),
+  box(0.014, 0.018, 0.085, at=(0.0300, 0.0635, 0.405)),
 ]) | mat("brass_aged", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)

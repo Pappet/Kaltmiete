@@ -50,6 +50,7 @@ use crate::figures::{FigureSet, show::FiguresPlugin};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, SHADOW_LAYER, ViewCut, segment_hits_box};
 use crate::models::ModelSet;
+use crate::models::windows::Frames;
 use crate::player::tests::view_app_with;
 use crate::player::{Player, ViewMode};
 use crate::walk_tests::registry;
@@ -321,8 +322,8 @@ fn graubox_zeichnet_die_geprueften_flaechen() {
     };
     let mut drawn = Vec::new();
     for (name, part, mesh) in parts.iter(world) {
-        // Türen und das Gelände kommen nicht aus der Graubox.
-        if matches!(part.look, Look::Door | Look::Ground) {
+        // Türen, Fensterrahmen und das Gelände kommen nicht aus der Graubox.
+        if matches!(part.look, Look::Door | Look::Window | Look::Ground) {
             continue;
         }
         let mesh = meshes.get(&mesh.0).unwrap();
@@ -384,8 +385,8 @@ fn texel_je_raum() {
         if what == "graubox" {
             continue;
         }
-        // Bei beiden fehlen Seiten, es sind also keine ganzen Quader.
-        if ["zargen", "schalter"].contains(&what) {
+        // Hier fehlen Seiten, es sind also keine ganzen Quader.
+        if ["zargen", "schalter", "fenster"].contains(&what) {
             // Kurz hinter der Fläche liegt die Hälfte, zu der sie gehört.
             let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
             let normals = normals.as_float3().unwrap();
@@ -437,11 +438,20 @@ fn texel_je_raum() {
     // Ohne GLBs ist von der Kulisse nur zu sehen, was im Weg ist.
     let in_the_way = furn.decor.iter().filter(|d| d.blocks).count();
     let decor = (in_the_way > 0).then_some(("kulisse", in_the_way));
-    let (first, rest) = seen.split_at(usize::from(decor.is_some()));
-    assert_eq!(first, decor.as_slice());
+    let rest = seen.iter().filter(|(what, _)| *what != "kulisse");
+    let rest: Vec<_> = rest.copied().collect();
+    let first: Vec<_> = (seen.iter().copied())
+        .filter(|(what, _)| *what == "kulisse")
+        .collect();
+    let frames = &world.resource::<Frames>().0;
+    let bars: usize = frames.iter().map(|f| f.boxes().count()).sum();
+    assert!(bars > 119 * 2 * 4, "{bars}");
+    assert_eq!(first, Vec::from_iter(decor));
     assert_eq!(
         rest,
         [
+            // Je Leiste zwei Hälften mit je fünf Seiten.
+            ("fenster", bars * 5),
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             // Platte und Wippe mit je fünf Seiten.

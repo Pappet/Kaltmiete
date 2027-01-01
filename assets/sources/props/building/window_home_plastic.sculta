@@ -34,10 +34,10 @@ sash_in = _sash(0.045, 0.0225)
   | mat("window_plastic_white", color=(0.83, 0.82, 0.76), roughness=0.42)
 
 # Fensterbank innen, mit Nase vor der Wand
-board = union([
-  box(w, 0.075, 0.026, at=(0, 0.0675, 0.013)),
-  box(1.08, 0.030, 0.026, at=(0, 0.115, 0.013)),
-]) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
+board = extrude2d([
+  (-0.50, 0.030), (0.50, 0.030), (0.50, 0.100), (0.54, 0.100),
+  (0.54, 0.130), (-0.54, 0.130), (-0.54, 0.100), (-0.50, 0.100),
+], 0, 0.026) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
 
 # Sims außen: Blech mit Gefälle
 ledge = union([
@@ -46,8 +46,9 @@ ledge = union([
   box(1.08, 0.040, 0.038, at=(0, -0.120, -0.001)),
 ]) | mat("window_ledge_zinc", color=(0.55, 0.57, 0.58), metallic=0.45, roughness=0.55)
 
-# Griff am Flügel, auf der Seite des Pfostens
+# Griff am Flügel, auf der Seite des Pfostens. Ein haarfeiner Spalt hält die Quader getrennt,
+# das spart Dreiecke.
 handle = union([
   box(0.030, 0.012, 0.070, at=(-0.105, 0.050, 0.600)),
-  box(0.020, 0.018, 0.110, at=(-0.105, 0.064, 0.565)),
+  box(0.020, 0.018, 0.110, at=(-0.105, 0.0655, 0.565)),
 ]) | mat("window_handle_white", color=(0.90, 0.89, 0.85), roughness=0.38)
