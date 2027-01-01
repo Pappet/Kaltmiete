@@ -951,10 +951,10 @@ Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den ob
 Geschossen. Der Aufruf ist derselbe.
 
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
-dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
-2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
+dem Weg zur Arbeit, in der Wohnung, auf der Treppe und auf der Straße, dann Sandra Krüger in der Sonne, im
+Abstand von 2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
 
-Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 22 Bilder) zeigt je
+Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 21 Bilder) zeigt je
 Tätigkeit ein Bild, mitten in der Geste. Sie braucht ihr eigenes Szenario mit kaputtem Bett,
 kaputtem Herd und einer Flaschensammlerin:
 
