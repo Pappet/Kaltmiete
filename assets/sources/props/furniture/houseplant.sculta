@@ -9,8 +9,8 @@ saucer = revolve([
     (0.155, 0.034),
     (0.132, 0.010),
     (0.000, 0.010),
-], segs=26)
-  | smooth(35)
+], segs=18)
+  | smooth(40)
   | mat("terracotta_dark", color=(0.62, 0.31, 0.20), roughness=0.76)
 
 pot = revolve([
@@ -22,16 +22,16 @@ pot = revolve([
     (0.145, 0.260),
     (0.110, 0.030),
     (0.000, 0.030),
-], segs=26)
-  | smooth(35)
+], segs=18)
+  | smooth(40)
   | mat("terracotta", color=(0.72, 0.37, 0.24), roughness=0.74)
 
 # Blumenerde im Topf
-soil = cyl(0.144, 0.04, segs=24, z0=0.235)
+soil = cyl(0.144, 0.04, segs=18, z0=0.235)
   | mat("potting_soil", color=(0.20, 0.14, 0.10), roughness=0.95)
 
 # Stängel (leicht nach außen gebogene Zweige)
-def stem_at(ang, tilt, h) = cyl(0.008, h, segs=10, z0=0) | rot(tilt, 0, ang) | move(0, 0, 0.25)
+def stem_at(ang, tilt, h) = cyl(0.008, h, segs=5, z0=0) | rot(tilt, 0, ang) | move(0, 0, 0.25)
 
 stems = [
     stem_at(  0, 14, 0.39),
@@ -46,7 +46,7 @@ stems = [
 ] | mat("plant_stem", color=(0.24, 0.38, 0.20), roughness=0.72)
 
 # Stilisierte große Blätter (tropfenförmiges Blatt, leicht gewölbt und nach außen geneigt)
-_leaf_shape = sphere(0.11, segs=16, rings=10) | scale(0.78, 1.35, 0.14)
+_leaf_shape = sphere(0.11, segs=12, rings=6) | scale(0.78, 1.35, 0.17)
 
 def leaf_placed(ang, r, z, pitch, s=1.0) = _leaf_shape | scale(s, s, s) | rot(pitch, 0, ang) | move(r * sin(ang * pi / 180), -r * cos(ang * pi / 180), z)
 

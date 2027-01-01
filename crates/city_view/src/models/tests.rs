@@ -462,9 +462,7 @@ fn modell_oder_kasten() {
     let kept: std::collections::BTreeSet<&str> =
         boxes.boxes.iter().map(|b| b.object_type.as_str()).collect();
     let want = ["bed", "sofa", "staff_table", "standing_table", "tv"];
-    // Die Palette hat nie ein Modell.
-    let bare = ["delivery_pallet"];
-    assert_eq!(kept, want.into_iter().chain(bare).collect());
+    assert_eq!(kept, want.into_iter().collect());
     // Kollider und Fadenkreuz lesen die Posen, die bleiben alle.
     assert_eq!(boxes.placements, furn.placements);
     let drawn: usize = merge(&furn, &set, &light(&furn))
@@ -832,12 +830,9 @@ fn ansicht_zeigt_modell_oder_kasten() {
     let furn = &world.resource::<Furniture>().0;
     let of = |kind: &str| furn.boxes.iter().filter(|b| b.object_type == kind).count();
     let (sofas, beds) = (of("sofa"), of("bed"));
-    // Die Palette hat kein Modell.
-    let bare = of("delivery_pallet");
-    let models = furn.boxes.len() - sofas - bare + beds;
-    assert!(sofas > 0 && beds > 0 && bare == 1);
-    let boxes = sofas + bare;
-    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (boxes, boxes));
+    let models = furn.boxes.len() - sofas + beds;
+    assert!(sofas > 0 && beds > 0);
+    assert_eq!((drawn["moebel"], drawn["moebel-leisten"]), (sofas, sofas));
     assert_eq!((drawn["modell"], drawn["schatten"]), (models, models));
     let triangles = world.resource::<ModelSet>().triangles(furn);
     assert_eq!(triangles as usize, 12 * models);

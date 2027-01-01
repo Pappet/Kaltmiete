@@ -18,7 +18,7 @@ bag_body = (_bag_outer | cut(_bag_inner))
   | mat("kraft_paper", color=(0.72, 0.54, 0.35), roughness=0.88)
 
 # Zwei gedrehte Papierhenkel vorn (-Y) und hinten (+Y) bis z = 0,38 m
-_handle_arc = arc_tube(center=(0, 0, 0), rx=0.068, rz=0.090, start=0, end=180, r=0.0055)
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.068, rz=0.090, start=0, end=180, r=0.0055, segs=8)
 _patch = box(0.165, 0.005, 0.036, at=(0, 0, -0.008))
 
 handles = union([
@@ -26,7 +26,7 @@ handles = union([
     _handle_arc | rot(-5, 0, 0) | move(0,  0.083, 0.285),
     _patch | move(0, -0.079, 0.280),
     _patch | move(0,  0.079, 0.280),
-]) | smooth(35) | mat("kraft_handle", color=(0.64, 0.47, 0.29), roughness=0.86)
+]) | smooth(65) | mat("kraft_handle", color=(0.64, 0.47, 0.29), roughness=0.86)
 
 # Herausschauendes Baguette / Brot links (sauber innerhalb des Tütenrands)
 bread = (box(0.072, 0.062, 0.20, z0=0)
@@ -34,7 +34,7 @@ bread = (box(0.072, 0.062, 0.20, z0=0)
   | bevel(top_rim, 0.019, segs=2)
   | rot(-4, -7, 8)
   | move(-0.086, -0.012, 0.165))
-  | smooth(35)
+  | smooth(65)
   | mat("bread_crust", color=(0.66, 0.40, 0.17), roughness=0.78)
 
 # Vorrats-Packungen mittig & rechts (ohne Schriftzüge)
@@ -52,13 +52,13 @@ pack_cream = (box(0.088, 0.056, 0.140, z0=0)
 
 # Frisches Grünzeug (Lauchstangen + Blattgrün) und Obst vorn
 veg_green = union([
-    cyl(0.015, 0.17, segs=14, z0=0) | rot(6, 8, 0) | move(0.008, -0.024, 0.180),
-    cyl(0.014, 0.16, segs=14, z0=0) | rot(8, 12, 0) | move(0.032, -0.018, 0.184),
-    sphere(0.036, segs=14, rings=10) | scale(1.0, 0.9, 1.25) | move(0.020, -0.026, 0.328),
-    sphere(0.032, segs=14, rings=10) | scale(1.05, 0.9, 1.15) | move(0.044, -0.014, 0.320),
-]) | smooth(35) | mat("veg_green", color=(0.24, 0.54, 0.22), roughness=0.66)
+    cyl(0.015, 0.17, segs=8, z0=0) | rot(6, 8, 0) | move(0.008, -0.024, 0.180),
+    cyl(0.014, 0.16, segs=8, z0=0) | rot(8, 12, 0) | move(0.032, -0.018, 0.184),
+    sphere(0.036, segs=8, rings=6) | scale(1.0, 0.9, 1.25) | move(0.020, -0.026, 0.328),
+    sphere(0.032, segs=8, rings=6) | scale(1.05, 0.9, 1.15) | move(0.044, -0.014, 0.320),
+]) | smooth(65) | mat("veg_green", color=(0.24, 0.54, 0.22), roughness=0.66)
 
 veg_orange = union([
-    sphere(0.034, segs=16, rings=12) | move(0.092, -0.034, 0.295),
-    sphere(0.030, segs=16, rings=12) | move(-0.042, -0.036, 0.288),
-]) | smooth(35) | mat("veg_orange", color=(0.86, 0.42, 0.14), roughness=0.58)
+    sphere(0.034, segs=8, rings=6) | move(0.092, -0.034, 0.295),
+    sphere(0.030, segs=8, rings=6) | move(-0.042, -0.036, 0.288),
+]) | smooth(65) | mat("veg_orange", color=(0.86, 0.42, 0.14), roughness=0.58)
