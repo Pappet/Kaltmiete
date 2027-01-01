@@ -168,7 +168,7 @@ fn keys(
                 });
             }
         }
-        Aim::Nothing | Aim::Object(_) | Aim::Locked(_) => {}
+        Aim::Nothing | Aim::Object(_) | Aim::Locked(_) | Aim::Item { .. } => {}
     }
 }
 

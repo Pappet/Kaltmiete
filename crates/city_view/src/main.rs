@@ -66,6 +66,7 @@ mod lapse_hud;
 mod lapse_text;
 mod light;
 mod locks;
+mod loose;
 mod luggage;
 mod measure;
 mod menu;
@@ -713,7 +714,7 @@ fn main() -> ExitCode {
         .insert_resource(first_scene)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
-        .add_plugins(luggage::LuggagePlugin)
+        .add_plugins((luggage::LuggagePlugin, loose::LoosePlugin))
         .add_plugins((
             keys::KeysPlugin,
             compass::CompassPlugin,
