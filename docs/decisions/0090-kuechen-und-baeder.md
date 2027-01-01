@@ -75,6 +75,10 @@ Waschtisch fehlt dort, weil der Spieler ihn aus der Nähe sähe und nicht benutz
   Vorhang und kein Esstisch fällt weg.
 - Unterschrank, Mülleimer und alles Stehende im Bad haben einen Körper. `lod0`, `autopilot_lod0` und
   `mini_rundgang` laufen mit unveränderten Grenzen durch.
+- **Im Bad steht der Wäschekorb in der Reihe mit Toilette und Waschtisch.** Einzeln an der Wand belegte er in A4
+  einen Platz, an dem ein Untätiger in LOD 0 steht, und `mini_lod0` riss die Grenze von einem Zehntel: 8 352
+  statt 6 956 Ticks neben dem Standpunkt. Jetzt sind es so viele wie vorher. Der Spielraum ist klein, das trifft
+  auch spätere Möbel in Bädern.
 - Das Licht an Hänge- und Spiegelschrank geht mit dem Raumlicht (Notiz 0085). Anzeigen an Mikrowelle,
   Wasserkocher, Kaffeemaschine und Waschmaschine leuchten immer (Notiz 0055, Frage 2).
 - **Dreiecke und Zeichenaufrufe,** gezählt unter Lavapipe um 12:00 Uhr, 640 × 400. Zeichenaufrufe stehen als
@@ -82,15 +86,15 @@ Waschtisch fehlt dort, weil der Spieler ihn aus der Nähe sähe und nicht benutz
 
 | | vorher | nachher |
 | --- | ---: | ---: |
-| Kulisse im Viertel, Stücke | 785 | 1 011 |
-| Kulisse im Viertel, Dreiecke | 557 298 | 733 584 |
-| davon in Wohnungen | 263 482 | 439 768 |
+| Kulisse im Viertel, Stücke | 785 | 1 009 |
+| Kulisse im Viertel, Dreiecke | 557 298 | 731 368 |
+| davon in Wohnungen | 263 482 | 437 552 |
 | Meshes / Materialien im Viertel | 2 987 / 687 | 3 461 / 744 |
 | Übersicht über das Viertel | 31 / 72 / 50 | 31 / 72 / 78 |
 | Küche in A1 | 18 / 72 / 4 | 18 / 72 / 6 |
 | Bad in B4 | 25 / 60 / 13 | 25 / 60 / 14 |
 
-  Mit den alten Modellen wären es 825 356 Dreiecke. Glas zeichnet Bevy einzeln, deshalb sind die Wasserstände
+  Mit den alten Modellen wären es 820 660 Dreiecke. Glas zeichnet Bevy einzeln, deshalb sind die Wasserstände
   an Kocher und Kaffeemaschine, der Drehteller der Mikrowelle und eine Flaschenkappe jetzt deckend. Die
   Bildrate auf einer Grafikkarte ist nicht gemessen.
 

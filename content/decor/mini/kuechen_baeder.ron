@@ -116,7 +116,9 @@ DecorFile(
                         On(props: ["hair_product_bottles", "toilet_paper_pack"], percent: 75, x: -0.08, z: -0.04),
                     ],
                 ),
-                DecorGroup(id: "waeschekorb", props: ["laundry_basket"], percent: 75, place: Wall()),
+                // In der Reihe mit Toilette und Waschtisch. Einzeln an der Wand belegt er Plätze, an
+                // denen Untätige in LOD 0 stehen wollen (`mini_lod0`).
+                DecorGroup(id: "waeschekorb", props: ["laundry_basket"], percent: 75, place: Wall(near: Some("toilet"))),
                 DecorGroup(
                     id: "papiervorrat",
                     props: ["toilet_paper_pack"],
