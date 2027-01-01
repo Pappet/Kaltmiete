@@ -4799,8 +4799,8 @@ fn rent_metrics_match_counters() {
 }
 
 /// Issue #55: Wer mitten im Lauf auszieht, fehlt danach nicht in der Schicht.
-/// Die Schichten davor zählen, die laufende bis zum Auszug. Das gilt für die
-/// Räumung wie für die Auflösung des Haushalts, auch ohne Mietereignisse.
+/// Die Schichten davor zählen. Bei der Auflösung des Haushalts zählt auch die laufende bis
+/// dahin, am Tag der Räumung gibt es keine.
 #[test]
 fn departed_resident_skips_attendance() {
     let registry = registry();
@@ -4842,7 +4842,7 @@ fn departed_resident_skips_attendance() {
         assert_eq!(report.violations, Vec::new(), "{cause:?}");
 
         // Ohne einen einzigen Task fehlt der Bäcker nur an den Tagen, an denen er
-        // noch da war.
+        // noch da war. Am Tag der Räumung hat er keine Schicht mehr (Notiz 0080).
         let mut missing = Vec::new();
         check_attendance(
             &config,
@@ -4859,7 +4859,11 @@ fn departed_resident_skips_attendance() {
         );
         let label = Some(baker.to_string());
         let missing = missing.iter().filter(|v| v.agent == label);
-        assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), [1, 2]);
+        let expected: &[u64] = match cause {
+            EndCause::Eviction => &[1],
+            _ => &[1, 2],
+        };
+        assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), expected);
     }
 }
 

@@ -89,6 +89,7 @@ use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
+use crate::rent::moving_day::{HomeBy, moves_on};
 use crate::reservations::{ReservationKey, SlotKey};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
@@ -1134,6 +1135,8 @@ struct AgentView<'a> {
     /// gesetzt. An Auftragsorten prüft die Kandidatensuche Aktivitäten
     /// gegen diesen Kontext (Entwurf 1.9, Kritik 1 I6).
     access_without_job: Option<AccessContext>,
+    /// Muss er vor seinem Auszug rechtzeitig zu Hause sein (Notiz 0080)?
+    home_by: Option<HomeBy>,
 }
 
 impl AgentView<'_> {
@@ -1184,6 +1187,14 @@ impl AgentView<'_> {
         self.departure
             .or(self.next_shift)
             .is_some_and(|leave| end > leave)
+    }
+
+    /// Käme er von `place`, wo er spätestens um `end` fertig ist, nicht mehr rechtzeitig zum
+    /// Auszug nach Hause? Die Schicht am Tag davor ist ausgenommen.
+    fn misses_moving_out(&self, places: &PlaceIndex, place: PlaceId, end: SimTime) -> bool {
+        self.home_by.is_some_and(|by| {
+            !self.in_hard_work_block() && by.is_missed(places, &self.routes(places), place, end)
+        })
     }
 
     /// In der Schicht: harter Arbeitsblock.
@@ -1965,6 +1976,10 @@ fn score_agent(
                 {
                     continue;
                 }
+                let end = view.now + route_ticks + interaction.duration.max_ticks();
+                if view.misses_moving_out(places, place, end) {
+                    continue;
+                }
                 let Some(slot) = actor_slot(object_def, interaction, ActorSide::Auto { is_staff })
                 else {
                     continue;
@@ -2474,6 +2489,11 @@ fn score_defined_task(
         return None; // liefe sicher in das Zeitlimit
     }
     if !is_duty && view.must_leave_before(est.worst) {
+        return None;
+    }
+    // Führt etwas davon aus der Wohnung, muss alles zusammen vor dem Auszug fertig sein.
+    let mut stops = est.visits.keys().chain([&place, &est.pos]);
+    if stops.any(|&stop| view.misses_moving_out(places, stop, est.worst)) {
         return None;
     }
     let money = money_cost(
@@ -3460,6 +3480,7 @@ fn evaluate(
         job,
         job_places,
         access_without_job,
+        home_by: HomeBy::of(world, entity, known.and_then(|k| k.home)),
     };
     (eval.candidates, eval.slot_free_at) = {
         crate::trace_span!("decide_score_candidates");
@@ -3959,13 +3980,16 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         access: &access,
         block: block.map(|(kind, _)| kind),
         departure,
+        moving: moves_on(world, entity, now.day()),
     };
-    let at_leisure = chosen.is_none()
-        && forced.is_none()
-        && slot_free_at.is_none()
-        && !pre_shift_recheck
-        && household::assigned_idle_recheck_ticks(world, id, entity, now).is_none()
-        && collector_idle_recheck_ticks(world, entity, now).is_none();
+    // Wer heute auszieht, wartet auf nichts außer Haus (Notiz 0080).
+    let waits = || {
+        slot_free_at.is_some()
+            || pre_shift_recheck
+            || household::assigned_idle_recheck_ticks(world, id, entity, now).is_some()
+            || collector_idle_recheck_ticks(world, entity, now).is_some()
+    };
+    let at_leisure = chosen.is_none() && forced.is_none() && (idler.moving || !waits());
     let forced = match at_leisure.then(|| pastime::outing(world, idler)).flatten() {
         Some(outing) => {
             drop_task(world, id, entity);

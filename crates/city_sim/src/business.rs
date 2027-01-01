@@ -584,9 +584,15 @@ fn business_staff(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> 
         .collect()
 }
 
+/// Fällt die Schicht von `entity` an `day` aus, weil er krankgemeldet ist oder auszieht?
+fn is_absent(world: &World, entity: Entity, day: u64) -> bool {
+    crate::status::on_sick_leave(world, entity, day)
+        || crate::rent::moving_day::moves_on(world, entity, day)
+}
+
 /// Rein bis auf das Lesen der Welt: Dienstzeiten und Kundenfenster des
 /// Betriebs `account` an `day` aus den **unverlängerten** Plänen, ohne
-/// Krankgemeldete, mit eingeteilten Aushilfen. Alle Fenster in Phase `Open`.
+/// Ausgefallene ([`is_absent`]), mit eingeteilten Aushilfen. Alle Fenster in Phase `Open`.
 pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) -> BusinessDay {
     plan_day(world, account, day, true)
 }
@@ -604,7 +610,7 @@ fn plan_day(world: &World, account: &AccountId, day: u64, substitutes: bool) -> 
     let rules = *world.resource::<BusinessRules>();
     let mut duty = BTreeMap::new();
     for (agent, entity) in business_staff(world, spec) {
-        if crate::status::on_sick_leave(world, entity, day) {
+        if is_absent(world, entity, day) {
             continue;
         }
         let Some(def) = world
@@ -836,17 +842,14 @@ fn businesses_of(world: &World, agent: AgentId) -> Vec<AccountId> {
         .collect()
 }
 
-/// Personal hat sich krankgemeldet (Issue #57; [`on_sick_leave`] gilt schon):
-/// Baut die Betriebe der Kranken `absent` (Agent, Spieltag) neu und zählt „heute
-/// geschlossen“ für jeden Krankheitstag, an dem der Laden dadurch zubleibt; der
-/// Bau des Tages hat ihn noch als offen gezählt.
+/// Personal hat sich krankgemeldet (Issue #57) oder zieht an dem Tag aus (Notiz 0080);
+/// [`is_absent`] gilt schon. Baut die Betriebe der Fehlenden `absent` (Agent, Spieltag) neu
+/// und zählt „heute geschlossen“ für jeden solchen Tag, an dem der Laden dadurch zubleibt;
+/// der Bau des Tages hat ihn noch als offen gezählt.
 ///
-/// Läuft im Takt nach [`business_tick`]: Der Tick ist für den Fahrplan
-/// abgearbeitet. `settle_queues` am Ende ist Vorsorge wie nach jedem Eingriff
-/// außerhalb von `SimSet::Execute`; heute markiert der Neubau keinen Ort.
-///
-/// [`on_sick_leave`]: crate::status::on_sick_leave
-pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)]) {
+/// `from` wie in [`refresh_derived`]. `settle_queues` am Ende ist Vorsorge wie nach jedem
+/// Eingriff außerhalb von `SimSet::Execute`; heute markiert der Neubau keinen Ort.
+pub(crate) fn staff_absent(world: &mut World, absent: &[(AgentId, u64)], from: SimTime) {
     if world.resource::<BusinessCatalog>().0.is_empty() {
         return;
     }
@@ -855,8 +858,8 @@ pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)])
         for account in businesses_of(world, agent) {
             affected.entry(account).or_default().insert(day);
         }
-        // Erst danach: Auch eine kranke Aushilfe steht im Dienstplan.
-        substitute::called_in_sick(world, agent, day);
+        // Erst danach: Auch eine Aushilfe steht im Dienstplan.
+        substitute::called_off(world, agent, day);
     }
     if affected.is_empty() {
         return;
@@ -879,8 +882,7 @@ pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)])
             state.counters.closed_days += closed as u64;
         }
     }
-    let now = world.resource::<Clock>().now;
-    refresh_derived(world, now + 1);
+    refresh_derived(world, from);
     crate::queues::settle_queues(world);
 }
 
