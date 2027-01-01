@@ -304,6 +304,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         StandingOrders,
         BenefitStats,
         Contracts,
+        crate::Departures,
         Satisfaction,
         Mailbox,
         crate::player::Lapse,

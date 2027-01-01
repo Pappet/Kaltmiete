@@ -21,6 +21,8 @@
 //!   deshalb bei Ankunft und Aufbruch. `city_view` glättet das.
 //! - **Unsichtbar** sind Agenten an abstrakten Orten (Außenwelt) und auf
 //!   Tram-Kanten; sie zählen in [`SceneCounters::outside`].
+//! - **Ausgezogene** (Issue #206) sind keine Agenten mehr, stehen aber mit ihrem Koffer in
+//!   der Szene, bis sie die Tram erreichen ([`AgentVisual::luggage`]).
 //! - **In LOD 0** (Issue #119) kommen Lage, Blick, Haltung und Stockwerk aus
 //!   dem [`Body`] des Agenten statt aus den Formeln von LOD 2; dafür braucht
 //!   das Layout die Nav-Geometrie der Simulation ([`SceneLayout::with_nav`]).
@@ -61,8 +63,8 @@ use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
 use city_sim::climate::SLEEP_TAG;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    ActiveInteraction, Body, CurrentTask, Identity, Location, Role, SimWorld, SmartObject,
-    TaskPhase,
+    ActiveInteraction, Body, CurrentTask, Departure, Identity, Location, Role, SimWorld,
+    SmartObject, TaskPhase,
 };
 use std::collections::BTreeMap;
 
@@ -141,6 +143,9 @@ pub enum SlotStep {
     Leaving,
 }
 
+/// Beschriftung eines Ausgezogenen auf dem Weg zur Tram.
+pub(crate) const MOVING_OUT: &str = "zieht aus";
+
 /// Eine sichtbare Kapsel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentVisual {
@@ -183,6 +188,8 @@ pub struct AgentVisual {
     /// Kommt er in LOD 0 gerade am Slot an, oder verlässt er ihn? In LOD 2 gibt es dieses
     /// Stück nicht.
     pub slot_step: Option<SlotStep>,
+    /// Trägt er einen Koffer? Nur wer ausgezogen und auf dem Weg zur Tram ist (Issue #206).
+    pub luggage: bool,
 }
 
 /// Zähler für das Wertefeld.
@@ -367,6 +374,136 @@ fn visual_action(
     })
 }
 
+/// Wer steht, blickt vom Standpunkt zur Mitte des Orts.
+fn at_standpoint(agent: AgentId, here: &ScenePlace) -> (Vec3, f32) {
+    let position = standpoint(agent, here.area());
+    let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
+    (position, yaw)
+}
+
+/// Kapsel auf einer Kante, wie LOD 2 sie zeigt.
+struct OnEdge {
+    position: Vec3,
+    yaw: f32,
+    floor: i8,
+    building: Option<String>,
+    state: VisualState,
+    walked: Option<f32>,
+}
+
+/// Wer von `place` (in `here`) nach `next` geht und um `leg_arrival` ankommt. `None` auf dem
+/// Weg in die Außenwelt und in der Tram.
+fn on_edge(
+    layout: &SceneLayout,
+    agent: AgentId,
+    (place, next): (PlaceId, PlaceId),
+    leg_arrival: SimTime,
+    here: &ScenePlace,
+    t: f64,
+) -> Option<OnEdge> {
+    let edge = layout.edge(place, next);
+    let (there, leg) = (layout.place(next)?, layout.leg(agent, place, next)?);
+    if edge.is_some_and(|e| e.kind == EdgeKind::Tram) {
+        return None;
+    }
+    let cost = edge.map_or(1, |e| e.cost_ticks);
+    let fraction = leg_fraction(t, leg_arrival.ticks(), cost);
+    let lp = point_on_leg(&leg, fraction);
+    let length = leg.lengths[0] + leg.lengths[1];
+    let yaw = yaw_of(lp.direction)
+        .or_else(|| yaw_of(sub(leg.points[2], leg.points[0])))
+        .unwrap_or(0.0);
+    let on = if lp.segment == 0 { here } else { there };
+    let floor = if leg.kind == EdgeKind::Stairs {
+        floor_of_height(lp.position.y)
+    } else {
+        on.floor
+    };
+    Some(OnEdge {
+        position: lp.position,
+        yaw,
+        floor,
+        building: on.building.clone(),
+        state: VisualState::Travelling {
+            next,
+            kind: leg.kind,
+            fraction,
+        },
+        walked: (length > 0.0).then_some(fraction * length),
+    })
+}
+
+/// Ein Ausgezogener mit Koffer auf dem Weg zur Tram (Issue #206), in LOD 0 dort, wo sein
+/// Körper ist. `None`, wenn er nicht zu sehen ist.
+fn departing(
+    layout: &SceneLayout,
+    agent: AgentId,
+    departure: &Departure,
+    body: Option<&Body>,
+    ambiguous: impl Fn(&str) -> bool,
+    t: f64,
+) -> Option<AgentVisual> {
+    let place = departure.place;
+    let here = layout.place(place)?;
+    let shown = match departure.leg {
+        Some(leg) => on_edge(layout, agent, (place, leg.next), leg.arrival, here, t)?,
+        None => {
+            let (position, yaw) = at_standpoint(agent, here);
+            OnEdge {
+                position,
+                yaw,
+                floor: here.floor,
+                building: here.building.clone(),
+                state: VisualState::Waiting,
+                walked: None,
+            }
+        }
+    };
+    let OnEdge {
+        mut position,
+        mut yaw,
+        mut floor,
+        mut building,
+        state,
+        mut walked,
+    } = shown;
+    let mut posture = Posture::Standing;
+    let mut slot_step = None;
+    if let Some(body) = body {
+        let tile = body.tile.and_then(|tile| layout.place_of_tile(tile));
+        let on = tile.and_then(|place| layout.place(place)).unwrap_or(here);
+        let pose = body::pose(body, layout, at_standpoint(agent, on).1, t);
+        (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
+        (floor, building, walked) = (on.floor, on.building.clone(), pose.walked);
+        // Einen Slot, zu dem er ginge, gibt es nicht mehr.
+        slot_step = (pose.piece == Some(body::Piece::Leaving)).then_some(SlotStep::Leaving);
+    }
+    let identity = departure.identity.as_ref();
+    let name = identity.map_or_else(
+        || agent.to_string(),
+        |i| display_name(i, ambiguous(&i.first_name)),
+    );
+    Some(AgentVisual {
+        agent,
+        position,
+        yaw,
+        posture,
+        floor,
+        building,
+        place,
+        bound_for: departure.leg.map(|leg| leg.exit),
+        color: role_color(departure.role_id.as_deref()),
+        label: format!("{name} · {MOVING_OUT}"),
+        state,
+        asleep: false,
+        gender: identity.map(|i| i.gender),
+        action: None,
+        walked,
+        slot_step,
+        luggage: true,
+    })
+}
+
 /// Szene zur Darstellungszeit `t` (Ticks, siehe [`scene_time`]) für das
 /// Viertel `district`. Liest nur; Agenten außerhalb des Viertels fehlen und
 /// zählen nicht.
@@ -393,6 +530,10 @@ pub fn scene(
             *first_names.entry(id.first_name.as_str()).or_default() += 1;
         }
     }
+    let leaving = sim.departures().iter();
+    for id in leaving.filter_map(|(_, d)| d.identity.as_ref()) {
+        *first_names.entry(id.first_name.as_str()).or_default() += 1;
+    }
     for (&agent, &entity) in index {
         let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
             continue;
@@ -413,12 +554,7 @@ pub fn scene(
         let task = world.get::<CurrentTask>(entity);
         let interaction = world.get::<ActiveInteraction>(entity);
 
-        // Wer steht, blickt vom Standpunkt zur Mitte des Orts.
-        let rest = || {
-            let position = standpoint(agent, here.area());
-            let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
-            (position, yaw)
-        };
+        let rest = || at_standpoint(agent, here);
         let at_rest = |state| {
             let (position, yaw) = rest();
             (position, yaw, here.floor, here.building.clone(), state)
@@ -428,37 +564,13 @@ pub fn scene(
             Some(TaskPhase::Travelling {
                 next, leg_arrival, ..
             }) => {
-                let edge = layout.edge(place, *next);
-                let (Some(there), Some(leg)) =
-                    (layout.place(*next), layout.leg(agent, place, *next))
+                let Some(leg) = on_edge(layout, agent, (place, *next), *leg_arrival, here, t)
                 else {
                     counters.outside += 1;
                     continue;
                 };
-                if edge.is_some_and(|e| e.kind == EdgeKind::Tram) {
-                    counters.outside += 1;
-                    continue;
-                }
-                let cost = edge.map_or(1, |e| e.cost_ticks);
-                let fraction = leg_fraction(t, leg_arrival.ticks(), cost);
-                let lp = point_on_leg(&leg, fraction);
-                let length = leg.lengths[0] + leg.lengths[1];
-                walked = (length > 0.0).then_some(fraction * length);
-                let yaw = yaw_of(lp.direction)
-                    .or_else(|| yaw_of(sub(leg.points[2], leg.points[0])))
-                    .unwrap_or(0.0);
-                let on = if lp.segment == 0 { here } else { there };
-                let floor = if leg.kind == EdgeKind::Stairs {
-                    floor_of_height(lp.position.y)
-                } else {
-                    on.floor
-                };
-                let state = VisualState::Travelling {
-                    next: *next,
-                    kind: leg.kind,
-                    fraction,
-                };
-                (lp.position, yaw, floor, on.building.clone(), state)
+                walked = leg.walked;
+                (leg.position, leg.yaw, leg.floor, leg.building, leg.state)
             }
             Some(TaskPhase::Interacting { .. }) => at_rest(VisualState::Interacting),
             Some(TaskPhase::Waiting { .. } | TaskPhase::AwaitingPartners { .. }) => {
@@ -521,8 +633,25 @@ pub fn scene(
             action,
             walked,
             slot_step: piece.and_then(|p| slot_step(registry, p, task, interaction)),
+            luggage: false,
         });
     }
+    for (agent, departure) in sim.departures().iter() {
+        if !layout.contains(departure.place) {
+            continue;
+        }
+        let ambiguous = |name: &str| first_names.get(name) > Some(&1);
+        let Some(visual) = departing(layout, agent, departure, sim.body(agent), ambiguous, t)
+        else {
+            counters.outside += 1;
+            continue;
+        };
+        counters.full += usize::from(sim.body(agent).is_some());
+        let travelling = matches!(visual.state, VisualState::Travelling { .. });
+        counters.travelling += usize::from(travelling);
+        agents.push(visual);
+    }
+    agents.sort_by_key(|v| v.agent);
     counters.visible = agents.len();
     Scene {
         agents,

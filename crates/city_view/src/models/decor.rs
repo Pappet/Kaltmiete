@@ -42,12 +42,7 @@ impl DecorModels {
         file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
     ) -> (Self, Vec<String>) {
         let decor = &registry.decor;
-        let used: BTreeSet<&str> = decor
-            .districts
-            .values()
-            .flatten()
-            .map(|d| d.def.prop())
-            .collect();
+        let used: BTreeSet<&str> = decor.districts.values().flat_map(|d| d.props()).collect();
         let (mut out, mut notes, mut missing) = (Self::default(), Vec::new(), Vec::new());
         for prop in used.iter().filter_map(|&id| decor.props.get(id)) {
             let read = || file(&prop.model)?.map(|b| Model::read(&b)).transpose();
@@ -162,7 +157,11 @@ fn boxes<'a>(
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let bare = furn.decor.iter().filter(|d| models.of(d).is_none());
     for d in bare.filter(|d| d.blocks) {
-        let cuboid = [d.min_mm, d.max_mm].map(|c| c.map(mm_to_meters));
+        let cuboid = [
+            [d.way.x0, d.min_mm[1], d.way.y0],
+            [d.way.x1, d.max_mm[1], d.way.y1],
+        ]
+        .map(|c| c.map(mm_to_meters));
         out.entry(level(d))
             .or_default()
             .push((cuboid, Some(d.place)));

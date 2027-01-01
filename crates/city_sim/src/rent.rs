@@ -948,19 +948,21 @@ fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEv
 // Auszug und Vertragsende
 // ---------------------------------------------------------------------------
 
-/// Auszug eines ganzen Haushalts in die Außenwelt, sofort und wo immer seine
-/// Mitglieder gerade sind:
+/// Auszug eines ganzen Haushalts, sofort und wo immer seine Mitglieder gerade
+/// sind:
 ///
 /// 1. Alle laufenden Tasks brechen ab ([`AbortReason::MovedOut`]) und räumen
 ///    dabei auf: unbezahlte Ware zurück, eigene Aufträge storniert, Mitakteure
 ///    frei.
 /// 2. Der Mietvertrag endet mit `cause` ([`end_contract`]). Ohne Vertrag
 ///    entfällt das.
-/// 3. Die Mitglieder verschwinden ([`despawn_agent_in`]). Mit dem letzten gehen
-///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren;
-///    nur lose liegende bleiben herrenlos zurück (Notiz 0046).
+/// 3. Die Mitglieder sind keine Agenten mehr ([`despawn_agent_in`]). Mit dem
+///    letzten gehen die Kasse samt erstatteter Kaution („Wegzug“) und alle
+///    Waren; nur lose liegende bleiben herrenlos zurück (Notiz 0046).
+/// 4. Zu sehen sind sie noch auf dem Weg zur Tram ([`crate::departure`], Issue
+///    #206). Am Auszug ändert das nichts mehr.
 ///
-/// Wird der Spieler geräumt, bleibt er statt des dritten Schritts ohne Wohnung im Viertel
+/// Wird der Spieler geräumt, bleibt er statt der Schritte 3 und 4 ohne Wohnung im Viertel
 /// (`player::lodging::evict`).
 ///
 /// Außerhalb von `SimSet::Execute` erlaubt; die Schlangen sind danach
@@ -996,8 +998,15 @@ pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCaus
         crate::queues::settle_queues(world);
         return;
     }
+    let mut leaving = Vec::new();
     for member in members {
+        let entity = world.resource::<AgentIndex>().0.get(&member).copied();
+        let departure = entity.and_then(|e| crate::departure::of_agent(world, e, now));
+        leaving.extend(departure.map(|departure| (member, departure)));
         despawn_agent_in(world, member);
+    }
+    for (member, departure) in leaving {
+        crate::departure::begin(world, member, departure, now);
     }
 }
 

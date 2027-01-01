@@ -159,11 +159,15 @@ pub struct RentBalance {
     pub termination_after_days: u32,
     /// Räumung so viele Tage nach der Kündigung.
     pub eviction_after_days: u32,
+    /// So viele Spielminuten nach dem Auszug sind die Ausgezogenen spätestens
+    /// fort, auch wenn sie die Tram nicht erreichen (Issue #206).
+    pub move_out_minutes: u32,
 }
 
 impl Default for RentBalance {
     /// Beträge 0 (keine Miete), Kaution zwei Wochen, Gebühr 5 %, Fristen
-    /// 1/7/14 Tage ab der Fälligkeit und 7 Tage bis zur Räumung.
+    /// 1/7/14 Tage ab der Fälligkeit und 7 Tage bis zur Räumung, danach 30
+    /// Minuten für den Weg zur Tram.
     fn default() -> Self {
         Self {
             cold_cents_per_sqm: 0,
@@ -175,6 +179,7 @@ impl Default for RentBalance {
             second_reminder_after_days: 7,
             termination_after_days: 14,
             eviction_after_days: 7,
+            move_out_minutes: 30,
         }
     }
 }
@@ -221,6 +226,7 @@ impl RentBalance {
                 365,
             ),
             ("eviction_after_days", self.eviction_after_days, 1, 365),
+            ("move_out_minutes", self.move_out_minutes, 1, 720),
         ] {
             check_range(&mut out, &format!("rent.{field}"), value, min, max);
         }
@@ -313,6 +319,10 @@ pub struct CraftBalance {
     pub assign_timeout_minutes: u32,
     /// Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf.
     pub max_attempts: u8,
+    /// Liegt der Hunger in der Schicht unter diesem Wert (0 bis 100), isst der
+    /// Handwerker in der Werkstatt, bevor er weiterarbeitet (Notiz 0077). 0
+    /// schaltet die Regel ab.
+    pub meal_break_below: u8,
     /// Auswärtiger Betrieb, sobald der letzte Handwerker des Viertels
     /// weggezogen ist (Issue #221): Anfahrt und Arbeitszeit in Prozent der
     /// Preise oben.
@@ -332,6 +342,7 @@ impl Default for CraftBalance {
             lead_minutes: 30,
             assign_timeout_minutes: 60,
             max_attempts: 3,
+            meal_break_below: 30,
             outside_price_percent: 150,
             outside_lead_minutes: 2880,
         }
@@ -431,6 +442,14 @@ impl MaintenanceBalance {
         check_range(&mut out, field, percent, 100, 1_000);
         let attempts = craft.max_attempts;
         check_range(&mut out, "maintenance.craft.max_attempts", attempts, 1, 100);
+        let below = craft.meal_break_below;
+        check_range(
+            &mut out,
+            "maintenance.craft.meal_break_below",
+            below,
+            0,
+            100,
+        );
         for (ty, repair) in &self.repairs {
             let field = format!("maintenance.repairs.{ty}.labor_minutes");
             check_range(&mut out, &field, repair.labor_minutes, 1, MINUTES_PER_DAY);

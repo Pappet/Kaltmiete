@@ -364,6 +364,24 @@ fn kulisse_untereinander() {
     );
 }
 
+/// Auf anderer Kulisse: `height` zählt ab dem Boden, darunter muss etwas stehen.
+#[test]
+fn auf_anderer_kulisse() {
+    let mug = |x: f32, height: f32| {
+        format!(
+            r#"OnDecor(prop: "coffee_mug", room: "living", x: {x}, y: -3, height: {height}),
+               Standing(prop: "dining_table", room: "living", x: 5, y: -3)"#
+        )
+    };
+    let (_, _, furn) = set_up(living(), &mug(5.2, 0.75));
+    assert_eq!(furn.decor_findings, []);
+    assert_eq!(furn.decor[0].origin_mm, [5_200, 750, -3_000]);
+    assert!(!furn.decor[0].blocks);
+    for text in [mug(5.2, 1.0), mug(4.0, 0.75)] {
+        one(living(), &text, Rule::Placement, "steht auf keiner Kulisse");
+    }
+}
+
 /// Ein Schrank quer im Flur: Beide Portale sind da, aber der Weg dazwischen ist zu. Slots
 /// braucht der Raum dafür keine.
 #[test]
@@ -413,6 +431,15 @@ fn versperrter_slot() {
     assert!(f.message.contains("zum Slot `stove."), "{}", f.message);
 }
 
+/// Vor dem Sofa bleibt Platz zum Hinsetzen, auch wenn man von der Seite noch herankäme.
+#[test]
+fn vor_dem_sofa() {
+    let sofa = || living_with(vec![object("sofa", "sofa", Some((3.0, -5.4, 0)))]);
+    let table = |y: f32| format!(r#"Standing(prop: "coffee_table", room: "living", x: 3, y: {y})"#);
+    assert_eq!(findings(sofa(), &table(-4.0)), []);
+    one(sofa(), &table(-4.3), Rule::Slots, "herantritt");
+}
+
 #[test]
 fn an_der_treppe() {
     let def = || {
@@ -451,7 +478,11 @@ fn moebel_bleiben_stehen() {
     let (gb, with) = city_graybox::furnish_registry(&reg, "mini").unwrap();
     let (_, without) = city_graybox::furnish_registry(&bare, "mini").unwrap();
     assert_eq!(with.decor_findings, []);
-    assert_eq!(with.decor.len(), reg.decor.district("mini").len());
+    // Erst die einzelnen Stücke, dann die Vorlagen.
+    let by_hand = &reg.decor.district("mini").unwrap().decor;
+    let keys = by_hand.iter().map(|d| (&d.file, &d.key));
+    let placed = with.decor.iter().map(|d| (&d.file, &d.key));
+    assert!(placed.take(by_hand.len()).eq(keys));
     assert_eq!(
         (&with.placements, &with.boxes),
         (&without.placements, &without.boxes)
@@ -462,4 +493,44 @@ fn moebel_bleiben_stehen() {
         switches,
         city_graybox::light_switches(layout, &gb, &without)
     );
+}
+
+/// Was über Kopfhöhe auslädt, steht nur mit seiner Standfläche im Weg, darf über den Rand ragen
+/// und stößt oben trotzdem an.
+#[test]
+fn baum_am_strassenrand() {
+    let tree = |x: f32, y: f32| {
+        format!(r#"Standing(prop: "tree_street", room: "street", x: {x}, y: {y}, rot: 90)"#)
+    };
+    let (reg, gb, furn) = set_up(living(), "");
+    let layout = reg.district_layout("test").unwrap();
+    let spaces = city_graybox::spaces(reg.district("test").unwrap(), layout).0;
+    let street = spaces.iter().find(|s| s.key == "street").unwrap().rect;
+    drop((gb, furn));
+    // Der Stamm steht 0,3 m vor dem südlichen Rand, die Krone ragt darüber hinaus.
+    let edge = (street.y1 - 300) as f32 / 1_000.0;
+    let (_, gb, furn) = set_up(living(), &tree(3.0, edge));
+    assert_eq!(furn.decor_findings, []);
+    let [d] = &furn.decor[..] else { panic!() };
+    assert!(d.plan().y1 > street.y1 && d.way.y1 < street.y1);
+    assert!(d.way.width() < 400 && d.plan().width() > 2_500, "{d:?}");
+    let colliders = city_graybox::colliders(&gb, &furn);
+    let trunk = colliders.iter().find(|c| c.kind == ColliderKind::Decor);
+    let city_graybox::ColliderShape::Cuboid { min_mm, max_mm } = trunk.unwrap().shape else {
+        panic!("{trunk:?}");
+    };
+    assert_eq!((min_mm[0], max_mm[0]), (d.way.x0, d.way.x1));
+    // Nah am Haus steckt die Krone in der Wand, zwei Bäume wachsen ineinander.
+    one(living(), &tree(3.0, 0.8), Rule::Placement, "steckt in");
+    let pair = [tree(3.0, edge), tree(5.0, edge)].join(",");
+    one(
+        living(),
+        &pair,
+        Rule::Placement,
+        "überlappt `2 tree_street`",
+    );
+    // Darunter ist Platz.
+    let bench = r#"Standing(prop: "park_bench", room: "street", x: 4.2, y: 2)"#;
+    let under = format!("{}, {bench}", tree(3.0, 2.0));
+    assert_eq!(findings(living(), &under), []);
 }

@@ -37,7 +37,8 @@ fn unit<'a>(def: &'a mut DistrictDef, id: &str) -> &'a mut UnitDef {
 
 /// Festgelegte Werte (Issue #55): 1,50 €/m² kalt, 0,25 €/m² Nebenkosten,
 /// Kaution zwei Kaltmieten, Rest 150 € je Mitglied, 5 % Gebühr, Fristen
-/// 1/7/14 Tage und 7 Tage bis zur Räumung, Wohnkostenanteil bis 200 €.
+/// 1/7/14 Tage und 7 Tage bis zur Räumung, Wohnkostenanteil bis 200 €. Die 30
+/// Minuten für den Weg zur Tram sind vorläufig (Notiz 0080).
 fn planned_rent() -> RentBalance {
     RentBalance {
         cold_cents_per_sqm: 150,
@@ -49,6 +50,7 @@ fn planned_rent() -> RentBalance {
         second_reminder_after_days: 7,
         termination_after_days: 14,
         eviction_after_days: 7,
+        move_out_minutes: 30,
     }
 }
 
