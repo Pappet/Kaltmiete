@@ -13,13 +13,14 @@
 2 12:00 fp:40.1,6,-8.3,-36,-18     alle kueche_06_b4_herd_am_fenster.png
 2 21:00 fp:28.1,9,-8.5,-36,-18     alle kueche_07_b5_abends.png
 2 12:00 fp:18.9,3,-9.9,-90,-35     alle kueche_08_a4_arbeitsplatte.png
-2 12:00 fp:24.1,0,-10.7,0,-30      alle kueche_09_x_abwasch.png
+2 12:00 fp:22.9,6,-10.7,0,-30      alle kueche_09_b3_abwasch.png
 2 12:00 fp:17.9,0,-7.6,205,-18     alle kueche_10_bruchbude.png
 2 12:00 fp:27.5,3,-1.0,-36,-20     alle bad_01_b1.png
-2 12:00 fp:13.0,6,-4.6,205,-22     alle bad_02_a6_hinten.png
+2 12:00 fp:50.4,0,-4.3,205,-22     alle bad_02_c1_hinten.png
 2 12:00 fp:12.5,3,-1.0,-36,-20     alle bad_03_a4.png
 2 12:00 fp:5.5,3,-1.5,-36,-20      alle bad_04_a3.png
 2 21:00 fp:5.9,6,-2.2,-45,-15      alle bad_05_a5_abends.png
 2 12:00 fp:35.2,6,-4.5,200,-22     alle bad_06_b4_hinten.png
+2 12:00 fp:35.6,9,-3.6,130,-22     alle bad_08_b6_schraenkchen.png
 2 12:00 fp:14.4,0,-1.5,30,-25      alle bad_07_bruchbude.png
 2 12:00 4,11,-4,0,-70              0    kueche_11_a1_von_oben.png

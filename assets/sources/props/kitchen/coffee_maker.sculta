@@ -33,10 +33,10 @@ water_lid = box(0.15, 0.075, 0.014, z0=0.320)
   | bevel(top_rim, 0.004, segs=1)
   | mat("lid_dark", color=(0.13, 0.14, 0.16), roughness=0.42)
 
-# Transluzenter Wasserstandsanzeiger hinten seitlich (+Y / -X)
+# Deckender Wasserstandsanzeiger hinten seitlich (+Y / -X)
 water_gauge = box(0.014, 0.032, 0.20, at=(-0.085, 0.068, 0.165))
   | bevel(vertical, 0.003, segs=1)
-  | mat("water_clear", color=(0.72, 0.88, 0.96), alpha=0.45, roughness=0.10)
+  | mat("water_clear", color=(0.42, 0.50, 0.55), roughness=0.10)
 
 # Rot beleuchteter Netzschalter vorn rechts am Sockel
 power_switch = box(0.016, 0.014, 0.016, at=(0.070, -0.112, 0.020))

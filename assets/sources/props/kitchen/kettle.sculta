@@ -66,12 +66,12 @@ lid_button = cyl(0.013, 0.008, segs=10, z0=0.227)
   | bevel(top_rim, 0.002, segs=1)
   | mat("chrome", color=(0.84, 0.86, 0.88), metallic=0.94, roughness=0.16)
 
-# Wasserstandsfenster vorn (-Y) im dunklen Rahmen + Betriebs-LED
+# Wasserstandsfenster vorn (-Y) im dunklen Rahmen + Betriebs-LED, deckend: Glas kostet je Wohnung einen Zeichenaufruf
 water_window = box(0.018, 0.010, 0.106, at=(0, 0, 0))
   | bevel(vertical, 0.003, segs=1)
   | rot(-5.5, 0, 0)
   | move(0, -0.072, 0.118)
-  | mat("water_gauge", color=(0.74, 0.88, 0.96), alpha=0.52, roughness=0.10)
+  | mat("water_gauge", color=(0.42, 0.50, 0.55), roughness=0.10)
 
 power_led = box(0.018, 0.008, 0.010, at=(0, -0.076, 0.030))
   | mat("led_amber", color=(0.95, 0.55, 0.15), emissive=(0.95, 0.45, 0.10), emissive_strength=1.5, roughness=0.25)

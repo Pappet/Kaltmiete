@@ -23,8 +23,8 @@ Datei kommt vor `wohnungen.ron` dran: Die Küche wählt ihre Plätze am Herd zue
 | über dem Herd | Hängeschrank | |
 | auf den Unterschränken | | Kaffeemaschine oder Wasserkocher, Mikrowelle oder Einkaufstüte, Geschirr, Brot, Milch, Dosen, Kochlöffel |
 | auf dem Herd | | Topf, Pfanne |
-| an der Spüle | | Hängeschrank, Teller und Kochlöffel auf der Abtropffläche |
-| Bad | Waschtisch mit Spiegelschrank, Handtuch | Waschmaschine mit Waschmittel, Wäschekorb, Papierhalter, Papiervorrat, zweites Handtuch |
+| an der Spüle | | Hängeschrank, Teller oder Kochlöffel auf der Abtropffläche |
+| Bad | Waschtisch mit Spiegelschrank, Handtuch | Waschmaschine mit Waschmittel, Wäschekorb, Schränkchen mit Flaschen, Papierhalter, Papiervorrat, zweites Handtuch |
 
 **2. Zwei neue Felder der Vorlagen:**
 
@@ -77,6 +77,22 @@ Waschtisch fehlt dort, weil der Spieler ihn aus der Nähe sähe und nicht benutz
   `mini_rundgang` laufen mit unveränderten Grenzen durch.
 - Das Licht an Hänge- und Spiegelschrank geht mit dem Raumlicht (Notiz 0085). Anzeigen an Mikrowelle,
   Wasserkocher, Kaffeemaschine und Waschmaschine leuchten immer (Notiz 0055, Frage 2).
+- **Dreiecke und Zeichenaufrufe,** gezählt unter Lavapipe um 12:00 Uhr, 640 × 400. Zeichenaufrufe stehen als
+  deckend / Schatten / durchsichtig, nach dem Zusammenlegen zu Sammelaufrufen:
+
+| | vorher | nachher |
+| --- | ---: | ---: |
+| Kulisse im Viertel, Stücke | 785 | 1 011 |
+| Kulisse im Viertel, Dreiecke | 557 298 | 733 584 |
+| davon in Wohnungen | 263 482 | 439 768 |
+| Meshes / Materialien im Viertel | 2 987 / 687 | 3 461 / 744 |
+| Übersicht über das Viertel | 31 / 72 / 50 | 31 / 72 / 78 |
+| Küche in A1 | 18 / 72 / 4 | 18 / 72 / 6 |
+| Bad in B4 | 25 / 60 / 13 | 25 / 60 / 14 |
+
+  Mit den alten Modellen wären es 825 356 Dreiecke. Glas zeichnet Bevy einzeln, deshalb sind die Wasserstände
+  an Kocher und Kaffeemaschine, der Drehteller der Mikrowelle und eine Flaschenkappe jetzt deckend. Die
+  Bildrate auf einer Grafikkarte ist nicht gemessen.
 
 ## Fragen an Peter
 
@@ -88,5 +104,5 @@ Alles vorläufig, von der Sitzung entschieden:
 3. **Spüle getrennt von Herd und Kühlschrank?** Sie steht an der anderen Ecke des Raums. Empfehlung: erst
    ansehen; stört es, rücken wir die Möbel in einer eigenen Aufgabe zusammen.
 4. **Hoher Hängeschrank in B4, B6 und C2?** Empfehlung: ja, sonst hätten diese Küchen keinen am Herd.
-5. **Waschmaschine in etwa zwei Dritteln der Bäder,** obwohl es einen Waschraum für alle gibt? Empfehlung: ja.
+5. **Waschmaschine in 10 von 13 Bädern,** obwohl es einen Waschraum für alle gibt? Empfehlung: ja.
 6. **Essen und Geschirr sind Kulisse,** man kann sie nicht nehmen (wie Notiz 0083, Frage 3). Empfehlung: ja.

@@ -81,7 +81,7 @@ fn jede_bewohnte_wohnung_hat_kueche_und_bad() {
                 "bath" => &["faucet", "mirror_cabinet", "towel_rail"],
                 _ => &[],
             };
-            if !household {
+            if !household || want.is_empty() {
                 assert!(props.is_empty(), "{}: {props:?}", room.id);
                 continue;
             }
