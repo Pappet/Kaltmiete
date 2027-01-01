@@ -1,10 +1,12 @@
 # 0009 – Slot-Reservierungen und Konfliktauflösung
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.9, Issue #12)
 - **Ergänzt durch:** 0046 (Schlüssel ist ein Slot oder ein Gegenstand; beim
-  Aufheben gilt die Reservierung bis zum Ende der Interaktion)
+  Aufheben gilt die Reservierung bis zum Ende der Interaktion), 0021
+  (Reservierung je Schritt), 0024 (Warteschlangen), 0027 (Haushaltsaufgaben
+  werden vor den Slots vergeben), 0050 (Spieler: wer in der Schlange untätig ist, verliert den Platz)
 
 ## Kontext
 
@@ -38,7 +40,7 @@ kleinste `AgentId`.
   - Ein Umweg verschiebt Ankunft und Verfall (`renew`).
   - Verfällt die Reservierung trotzdem, bricht der Reisende mit
     „Reservierung verfallen“ ab (`expire_reservations` zu Beginn von
-    `advance_travel` in `SimSet::Execute`).
+    `advance_tasks` in `SimSet::Execute`, früher `advance_travel`).
   - Der Verfallszeitpunkt ist ein Ereignis für den Ereignissprung, damit Lauf
     mit und ohne Sprung identisch bleiben.
 - **Vertrag:** Ein von einem anderen reservierter Slot gilt als nicht

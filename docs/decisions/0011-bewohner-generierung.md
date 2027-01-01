@@ -1,8 +1,10 @@
 # 0011 – Bewohner-Generierung und stabile IDs
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.10, Issue #13)
+- **Ergänzt durch:** 0031 (`ContractId` nach demselben Schema), 0046
+  (`workplace_place` statt Raumart), 0050 (Spieler-Agent), 0098 (neue Mieter im Lauf)
 
 ## Kontext
 
