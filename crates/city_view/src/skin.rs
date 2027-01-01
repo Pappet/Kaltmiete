@@ -330,6 +330,13 @@ pub fn sources(
             out.push(source(&p.object_type, zone, plan, y, y + p.height_mm));
         }
     }
+    // Die Hoftonnen sind Kulisse und machen trotzdem Schmutz, gleich welcher Farbe.
+    const BIN: &str = "trash_bin";
+    for d in &furnishing.decor {
+        if d.prop.starts_with(BIN) && known.contains_key(BIN) && !indoor(d.place) {
+            out.push(source(BIN, OUTSIDE, d.way, d.min_mm[1], d.max_mm[1]));
+        }
+    }
     out
 }
 
@@ -495,5 +502,9 @@ mod tests {
             let of_kind = sources.iter().filter(|s| s.kind == kind);
             assert!(of_kind.clone().all(|s| (s.zone != OUTSIDE) == inside));
         }
+        // Auch die Tonnen der Höfe, die nur Kulisse sind.
+        let objects = furnishing.placements.iter();
+        let objects = objects.filter(|p| p.object_type == "trash_bin").count();
+        assert!(count("trash_bin") > objects);
     }
 }

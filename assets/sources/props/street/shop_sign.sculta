@@ -1,6 +1,7 @@
 # Ausleger-Leuchtkasten für Läden (props/street/shop_sign.glb)
 # Kaltmiete Basic Asset – Doppelseitiger Ausleger-Leuchtkasten mit neutralem Haus-Symbol ohne Schriftzug (60×12×60 cm), Unterkante bei z = 0.
-# Ausrichtung: -Y und +Y sind die beiden Leuchtseiten (+Z / -Z in glTF), -X ist der Wandanschluss-Ausleger, Unterkante bei z = 0.
+# Ausrichtung: +Y ist die Wandseite (-Z in glTF), der Kasten steht nach -Y heraus; -X und +X sind die beiden Leuchtseiten, Unterkante bei z = 0.
+# Gebaut mit der Wand links (-X) und am Schluss gedreht.
 
 # Wandmontage-Konsole links (-X) mit zwei Ausleger-Rohren
 _wall_plate = box(0.018, 0.10, 0.38, at=(-0.291, 0, 0.30)) | bevel(vertical, 0.003, segs=1)
@@ -18,12 +19,14 @@ _face_cut = box(0.42, 0.14, 0.54, at=(0.06, 0, 0.30))
 
 sign_frame = union([_wall_plate, _arm_top, _arm_bot, (_box_outer | cut(_face_cut))])
   | align_z0(0)
+  | rot(0, 0, -90)
   | smooth(35)
   | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.40)
 
 # Warm leuchtende Acryl-Leuchtflächen auf beiden Seiten (-Y und +Y)
 lit_panel = box(0.43, 0.098, 0.55, at=(0.06, 0, 0.30))
   | bevel(vertical, 0.012, segs=1)
+  | rot(0, 0, -90)
   | mat("lightbox_warm", color=(0.98, 0.94, 0.82), emissive=(1.0, 0.88, 0.58), emissive_strength=1.35, roughness=0.22)
 
 # Neutrales stilisiertes Haus-Symbol auf beiden Seiten (ohne Schriftzug)
@@ -41,4 +44,5 @@ _house_solid = extrude2d([
 _house_door = box(0.055, 0.130, 0.095, at=(0.06, 0, 0.220))
 
 symbol_house = (_house_solid | cut(_house_door))
+  | rot(0, 0, -90)
   | mat("sign_navy", color=(0.16, 0.28, 0.44), roughness=0.42)

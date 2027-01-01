@@ -116,3 +116,38 @@ Stücke, Props und Dreiecke; fehlt ein Prop, zählt die Messung nicht für das G
 1. **Eigene Liste statt Objekttypen ohne Interaktion?** Vorläufig ja.
 2. **Geht der Spieler durch kleine Sachen am Boden hindurch, bis 0,3 m Höhe?** Vorläufig ja,
    sonst bleibt man an Pizzakartons hängen.
+
+## Nachtrag: Straße und Höfe (Issues #276 und #295, 2026-12-31)
+
+**Festgelegt (Peter, 2026-12-31):** Eisenzaun am Hof von Haus A, Maschendraht am Hof von Haus B.
+Die Straßenenden sperrt `street_barrier`; für die Tram (#300) bleibt dort später eine Lücke, durch
+die der Spieler nicht kommt. Durch Kleinkram am Boden bis 0,3 m Höhe geht man hindurch (Frage 2).
+
+**Standfläche.** Ein Straßenbaum ist oben 3 m breit und unten 0,3 m. Mit dem Hüllquader sperrte er
+den ganzen Gehweg. Was erst über Kopfhöhe (2,0 m) auslädt, hat deshalb im Katalog `foot`: die
+Grundfläche darunter, gemessen von `measure-props.py`, wenn sie mehr als 15 cm schmaler ist.
+Steht ein solches Prop frei, ist nur `foot` im Weg, in Kollider, Navigation und Vorzonen. Die
+Krone darf über den Rand ihres Orts ragen, in Wänden oder anderer Kulisse stecken darf sie nicht.
+
+**Der Rand ist dicht.** `content/decor/mini/hof_zaun.ron` und `strassenenden.ron` schließen Höfe und
+Straße. Beides prüft `city_graybox/tests/outdoor_rim.rs` gegen die Kollider: Ein Kreis, etwas
+schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der Irrlauf in
+`city_view` kommt nicht mehr an den Rand des Geländes.
+
+- Die Ost- und Westseite der Höfe ist zwischen Nordzaun und Hauswand 7,78 m lang. Dort stehen drei
+  Felder und ein Endfeld von 1,78 m (`courtyard_fence_short`, `chainlink_fence_short`).
+- Zwischen den Schranken bleiben Lücken unter 0,5 m. Die mittlere Schranke je Ende (y = 6,5 m)
+  weicht später der Tram.
+- **Vorläufig:** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
+  Tore neben Haus C und zwischen Kiosk und Gemeindezentrum, ein Verteilerkasten vor dem Spalt
+  neben der Bäckerei, Maschendraht hinter der Haltestelle.
+
+**Vorläufig, Auswahl und Plätze aller Möbel draußen.** Autos parken nur am nördlichen Rand, südlich
+davon bleibt die Fahrbahn für die Tram frei. Die Laternen leuchten immer, bis #278 sie schaltet.
+
+**Nicht aufgestellt:** `house_number` zeigt die 14, die Häuser sind 3, 5 und 7. `shop_sign` zeigt ein
+Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk. Der kahle Baum wartet auf
+Jahreszeiten.
+
+**Schmutz** (Notiz 0069): Auch die Tonnen der Höfe verschmutzen ihre Umgebung, obwohl sie nur
+Kulisse sind.

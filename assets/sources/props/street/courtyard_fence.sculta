@@ -1,99 +1,53 @@
 # Hofzaun-Segment aus Schmiedeeisen (props/street/courtyard_fence.glb)
-# Kaltmiete Basic Asset – Modulares Berliner Altbau-Schmiedeeisenzaun-Segment (200×8×140 cm, 80er/90er-Stil) aus mattem Anthrazit-Eisen mit leichten Oxidationsspuren, Boden bei z = 0.
+# Kaltmiete Basic Asset – Modulares Berliner Altbau-Schmiedeeisenzaun-Segment (200×12×140 cm, 80er/90er-Stil) aus mattem Anthrazit-Eisen mit leicht oxidierten Füßen, Boden bei z = 0.
 # Ausrichtung: verläuft entlang X (wiederholbares 2,00 m Modul), symmetrisch um x = 0 und y = 0, Boden exakt bei z = 0.
+# Steht rund um den Hof in langer Reihe, deshalb schlicht: unter 400 Dreiecke, keine Fasen, keine
+# Booleans. Der Fuß ist 12 cm tief, sonst verschwindet das Feld im Raster der Navigation (Notiz 0036).
 
-post_x   = 0.96
+length   = 2.000
+post_x   = length * 0.5 - 0.04
 post_w   = 0.056
 post_h   = 1.320
+cap_top  = 1.400
+foot_d   = 0.120
 
-plate_w  = 0.080
-plate_h  = 0.016
+picket_n  = 10
+picket_z0 = 0.120
+picket_z1 = 1.250
+gap       = (post_x * 2) / (picket_n + 1)
 
-cap_base_h = 0.016
-cap_top_z  = 1.400
+def _square(a, b) = [(-a, -b), (a, -b), (a, b), (-a, b)]
 
-rail_z_low  = 0.160
-rail_z_high = 1.180
-rail_d      = 0.026
-rail_h      = 0.036
-rail_span   = post_x * 2 - post_w * 0.5   # überlappt sauber in beide Endpfosten
-
-picket_n   = 11
-picket_w   = 0.018
-picket_z0  = 0.148   # überlappt sauber im unteren Querriegel
-picket_z1  = 1.250
-spear_mid  = 1.272
-spear_top  = 1.320
-picket_gap = (post_x * 2) / (picket_n + 1)
-
-# --- Hilfsfunktionen ---
-def _pyramid_cap(px) = loft([
-    (post_h + cap_base_h - 0.002, [
-        (-0.033, -0.033), (0.033, -0.033), (0.033, 0.033), (-0.033, 0.033),
-    ]),
-    (cap_top_z, [
-        (-0.002, -0.002), (0.002, -0.002), (0.002, 0.002), (-0.002, 0.002),
-    ]),
+# Pfosten mit Pyramidenkappe in einem Zug
+def _post(px) = loft([
+    (0.010, _square(post_w / 2, post_w / 2)),
+    (post_h, _square(post_w / 2, post_w / 2)),
+    (post_h + 0.006, _square(0.034, 0.034)),
+    (cap_top, _square(0.002, 0.002)),
 ]) | move(px, 0, 0)
 
-def _post_shaft(px) = union([
-    box(post_w, post_w, post_h - 0.008, z0=0.008) | bevel(vertical, 0.002, segs=1) | move(px, 0, 0),
-    box(0.068, 0.068, cap_base_h, z0=post_h - 0.002) | bevel(all, 0.002, segs=1) | move(px, 0, 0),
-    _pyramid_cap(px),
+# Gitterstab mit Speerspitze in einem Zug
+def _picket(px) = loft([
+    (picket_z0, _square(0.009, 0.009)),
+    (picket_z1, _square(0.009, 0.009)),
+    (1.272, _square(0.017, 0.010)),
+    (1.320, _square(0.0015, 0.0015)),
+]) | move(px, 0, 0)
+
+_rail = post_x * 2 - post_w + 0.010
+
+# Eine Liste wird vereinigt; was sich durchdringt, sind deshalb eigene Teile, sonst kosten die
+# Schnittkanten ein Vielfaches an Dreiecken.
+def _iron(m) = m | mat("courtyard_fence_iron", color=(0.17, 0.18, 0.20), metallic=0.72, roughness=0.58)
+
+fence_posts   = _iron([_post(-post_x), _post(post_x)])
+fence_rails   = _iron([
+    box(_rail, 0.026, 0.036, at=(0, 0, 0.160)),
+    box(_rail, 0.026, 0.036, at=(0, 0, 1.180)),
 ])
+fence_pickets = _iron([_picket((i - (picket_n - 1) / 2) * gap) for i in range(picket_n)])
 
-def _base_plate(px) = union([
-    box(plate_w, plate_w, plate_h, z0=0) | bevel(top_rim, 0.002, segs=1) | move(px, 0, 0),
-    cyl(0.0055, 0.008, segs=6, z0=plate_h - 0.002) | move(px - 0.031, -0.031, 0),
-    cyl(0.0055, 0.008, segs=6, z0=plate_h - 0.002) | move(px + 0.031, -0.031, 0),
-    cyl(0.0055, 0.008, segs=6, z0=plate_h - 0.002) | move(px - 0.031,  0.031, 0),
-    cyl(0.0055, 0.008, segs=6, z0=plate_h - 0.002) | move(px + 0.031,  0.031, 0),
-])
-
-def _rail_flanges(rz) = union([
-    # Flache Befestigungsflansche an den Endpfosten
-    box(0.012, 0.044, 0.056, at=(-post_x + post_w * 0.5 + 0.002, 0, rz)),
-    box(0.012, 0.044, 0.056, at=( post_x - post_w * 0.5 - 0.002, 0, rz)),
-])
-
-def _picket(px) = union([
-    box(picket_w, picket_w, picket_z1 - picket_z0, z0=picket_z0) | move(px, 0, 0),
-    # Einfache geschmiedete Speerspitze (Rautenquerschnitt bis z = 1,32 m)
-    loft([
-        (picket_z1 - 0.004, [
-            (-0.010, -0.010), (0.010, -0.010), (0.010, 0.010), (-0.010, 0.010),
-        ]),
-        (spear_mid, [
-            (-0.016, -0.010), (0.016, -0.010), (0.016, 0.010), (-0.016, 0.010),
-        ]),
-        (spear_top, [
-            (-0.0015, -0.0015), (0.0015, -0.0015), (0.0015, 0.0015), (-0.0015, 0.0015),
-        ]),
-    ]) | move(px, 0, 0),
-])
-
-# --- Hauptgeometrie (mattes, verwittertes Anthrazit-Schmiedeeisen) ---
-_posts = [_post_shaft(-post_x), _post_shaft(post_x)]
-
-_rails = [
-    box(rail_span, rail_d, rail_h, at=(0, 0, rail_z_low)),
-    box(rail_span, rail_d, rail_h, at=(0, 0, rail_z_high)),
-]
-
-_pickets = [
-    _picket((i - 5) * picket_gap)
-    for i in range(picket_n)
-]
-
-fence_iron = union(_posts + _rails + _pickets)
-  | mat("courtyard_fence_iron", color=(0.17, 0.18, 0.20), metallic=0.72, roughness=0.58)
-
-# --- Bodenplatten, Ankerschrauben & Befestigungsflansche (leicht oxidiertes Eisen) ---
-fence_hardware = union([
-    _base_plate(-post_x),
-    _base_plate(post_x),
-    _rail_flanges(rail_z_low),
-    _rail_flanges(rail_z_high),
-])
-  | align_z0(0)
-  | mat("courtyard_fence_oxidized", color=(0.24, 0.19, 0.17), metallic=0.58, roughness=0.68)
+fence_hardware = [
+    box(0.080, foot_d, 0.020, z0=0) | move(-post_x, 0, 0),
+    box(0.080, foot_d, 0.020, z0=0) | move(post_x, 0, 0),
+] | mat("courtyard_fence_oxidized", color=(0.24, 0.19, 0.17), metallic=0.58, roughness=0.68)
