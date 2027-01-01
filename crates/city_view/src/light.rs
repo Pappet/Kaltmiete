@@ -11,6 +11,10 @@
 //! [`TEXEL_BRIGHTNESS`]. Das ist mehr als der helle Tag braucht, denn Lampen sind
 //! drinnen heller als das Himmelslicht.
 //!
+//! Lampen ([`LightMap::with_lamps`], Notiz 0085) leuchten auch selbst, so stark wie das Licht
+//! ihres Raums. Dafür hat jede leuchtende Oberfläche unten in der Textur ihre eigenen Zeilen:
+//! Raumlicht und Leuchten stehen dort zusammen, und alle Lampen teilen sich das Material.
+//!
 //! Jedes Mesh, dessen Material aus [`LightMap::lit`] kommt, braucht UVs aus dieser
 //! Textur. Ohne sie leuchtet es voll, und Bevy meldet nichts.
 
@@ -18,6 +22,7 @@ use std::collections::BTreeMap;
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::Exposure,
     image::ImageSampler,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
@@ -42,7 +47,7 @@ pub const TEXEL_BRIGHTNESS: f32 = 900.0;
 /// Zeilen für runde Körper unter denen je [`Facing`]: ein Verlauf von oben nach
 /// unten. Die Stufen sind so fein, dass man sie nicht sieht.
 const BODY_ROWS: u32 = 16;
-/// Zeilen der Textur.
+/// Zeilen der Textur ohne die der Lampen.
 const ROWS: u32 = Facing::ALL.len() as u32 + BODY_ROWS;
 
 /// Zeile im Verlauf für runde Körper, von 0 (oben) an; `height` läuft von 0 (unten) bis 1.
@@ -53,24 +58,69 @@ fn body_row(height: f32) -> f32 {
 /// Licht je Seite eines Quaders: der Raum und die Richtung, in die sie blickt.
 pub type Sides = [Option<(Option<PlaceId>, Facing)>; 6];
 
+/// Leuchtende Oberfläche von Lampen. Ihr Texel ist `room` mal dem des Raums plus `glow` mal
+/// der Stärke der Lampe; eine brennende Lampe im hellsten Raum gibt Weiß.
+#[derive(Clone, Debug)]
+struct Shade {
+    material: StandardMaterial,
+    room: Vec3,
+    glow: Vec3,
+}
+
+impl Shade {
+    /// `material` mit dem eigenen Leuchten in `emissive`.
+    fn new(material: StandardMaterial, map: &LightMap) -> Self {
+        // Eigenes Leuchten steht in Helligkeit am Bildschirm, das Raumlicht in der Szene.
+        let glow = material.emissive.to_vec3() / Exposure::default().exposure();
+        let mut material = map.lit(material);
+        let room = material.emissive.to_vec3();
+        let full = room + glow;
+        material.emissive = LinearRgba::rgb(full.x, full.y, full.z);
+        Self {
+            material,
+            room: room / full,
+            glow: glow / full,
+        }
+    }
+
+    fn texel(&self, room: LinearRgba, lamp: f32) -> LinearRgba {
+        let sum = self.room * room.to_vec3() + self.glow * lamp;
+        LinearRgba::rgb(sum.x, sum.y, sum.z)
+    }
+}
+
 /// Die Lichttextur. Spalte 0 ist draußen, danach kommen die Räume nach `PlaceId`.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct LightMap {
     image: Handle<Image>,
     columns: BTreeMap<PlaceId, u32>,
+    shades: Vec<Shade>,
 }
 
 impl LightMap {
     /// Schwarze Textur für `rooms`. Außenzonen gehören nicht hinein, sie sind
     /// draußen.
+    #[cfg(test)]
     pub fn new(images: &mut Assets<Image>, rooms: impl IntoIterator<Item = PlaceId>) -> Self {
+        Self::with_lamps(images, rooms, [])
+    }
+
+    /// Wie `new`, dazu die leuchtenden Oberflächen der Lampen; ihr Leuchten steht in
+    /// `emissive`. Unter ihrer Nummer hier finden sie [`Self::lamp_uv`] und
+    /// [`Self::lamp_material`].
+    pub fn with_lamps(
+        images: &mut Assets<Image>,
+        rooms: impl IntoIterator<Item = PlaceId>,
+        lamps: impl IntoIterator<Item = StandardMaterial>,
+    ) -> Self {
+        let lamps: Vec<StandardMaterial> = lamps.into_iter().collect();
         let mut columns: BTreeMap<PlaceId, u32> = rooms.into_iter().map(|p| (p, 0)).collect();
         for (column, i) in columns.values_mut().zip(1..) {
             *column = i;
         }
         let size = Extent3d {
             width: columns.len() as u32 + 1,
-            height: ROWS,
+            height: ROWS + (lamps.len() * Facing::ALL.len()) as u32,
             depth_or_array_layers: 1,
         };
         let mut image = Image::new_fill(
@@ -84,10 +134,17 @@ impl LightMap {
         // Mit linearem Filter färbt ein Texel auf die Nachbarspalte ab, wenn auch nur
         // um 1 von 255: Die Texelmitten sind als Kommazahl nicht genau.
         image.sampler = ImageSampler::nearest();
-        Self {
+        let mut map = Self {
             image: images.add(image),
             columns,
-        }
+            shades: Vec::new(),
+        };
+        map.shades = lamps.into_iter().map(|m| Shade::new(m, &map)).collect();
+        map
+    }
+
+    fn rows(&self) -> u32 {
+        ROWS + (self.shades.len() * Facing::ALL.len()) as u32
     }
 
     /// Spalte eines Orts; Außenzonen und Unbekanntes sind draußen.
@@ -110,16 +167,29 @@ impl LightMap {
 
     /// Mitte des Texels einer Fläche.
     pub fn uv(&self, place: Option<PlaceId>, facing: Facing) -> [f32; 2] {
-        let width = self.columns.len() as f32 + 1.0;
-        let (x, y) = (self.column(place) as f32, facing as u32 as f32);
-        [(x + 0.5) / width, (y + 0.5) / ROWS as f32]
+        self.at(place, facing as u32 as f32)
+    }
+
+    /// Mitte des Texels einer Fläche der leuchtenden Oberfläche Nr. `lamp`.
+    pub fn lamp_uv(&self, lamp: usize, place: Option<PlaceId>, facing: Facing) -> [f32; 2] {
+        let row = ROWS as usize + lamp * Facing::ALL.len() + facing as usize;
+        self.at(place, row as f32)
+    }
+
+    /// Material der leuchtenden Oberfläche Nr. `lamp`, für alle Lampen in allen Räumen.
+    pub fn lamp_material(&self, lamp: usize) -> StandardMaterial {
+        self.shades[lamp].material.clone()
+    }
+
+    fn at(&self, place: Option<PlaceId>, row: f32) -> [f32; 2] {
+        let (width, height) = (self.columns.len() as f32 + 1.0, self.rows() as f32);
+        let x = self.column(place) as f32;
+        [(x + 0.5) / width, (row + 0.5) / height]
     }
 
     /// Stelle im Verlauf für runde Körper; `height` läuft von 0 (unten) bis 1.
     pub(crate) fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
-        let [u, _] = self.uv(place, Facing::Up);
-        let row = Facing::ALL.len() as f32 + body_row(height);
-        [u, (row + 0.5) / ROWS as f32]
+        self.at(place, Facing::ALL.len() as f32 + body_row(height))
     }
 
     /// Farben des Verlaufs für runde Körper, von oben nach unten.
@@ -138,17 +208,28 @@ impl LightMap {
         Some(out)
     }
 
-    /// Schreibt alle Texel neu: `light` nennt das Licht je Raum (`None` =
-    /// draußen) und Blickrichtung, linear von 0 bis 1. Runde Körper bekommen den
-    /// Verlauf von [`Facing::Up`] nach [`Facing::Down`]. Ändert sich kein Byte,
-    /// geht nichts an die Grafikkarte; zurück kommt, ob sich etwas änderte.
-    ///
-    /// Größe und Format bleiben gleich. Bevy schreibt dann in dieselbe Textur
-    /// (`GpuImage::prepare_asset`), und kein Material wird neu gebaut.
+    /// [`Self::paint_lamps`], alle Lampen aus.
     pub fn paint(
         &self,
         images: &mut Assets<Image>,
         light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba,
+    ) -> bool {
+        self.paint_lamps(images, light, |_| 0.0)
+    }
+
+    /// Schreibt alle Texel neu: `light` nennt das Licht je Raum (`None` =
+    /// draußen) und Blickrichtung, linear von 0 bis 1. Runde Körper bekommen den
+    /// Verlauf von [`Facing::Up`] nach [`Facing::Down`]. `lamp` nennt die Stärke der Lampen
+    /// je Raum von 0 bis 1, dieselbe, die in `light` steckt. Ändert sich kein Byte,
+    /// geht nichts an die Grafikkarte; zurück kommt, ob sich etwas änderte.
+    ///
+    /// Größe und Format bleiben gleich. Bevy schreibt dann in dieselbe Textur
+    /// (`GpuImage::prepare_asset`), und kein Material wird neu gebaut.
+    pub fn paint_lamps(
+        &self,
+        images: &mut Assets<Image>,
+        light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba,
+        lamp: impl Fn(Option<PlaceId>) -> f32,
     ) -> bool {
         let sides = Facing::ALL
             .into_iter()
@@ -160,8 +241,16 @@ impl LightMap {
                 .map(|place| (light(place, Facing::Up), light(place, Facing::Down)))
                 .map(move |(top, bottom)| top.mix(&bottom, down))
         });
+        let (light, lamp) = (&light, &lamp);
+        let shades = self.shades.iter().flat_map(|shade| {
+            Facing::ALL.into_iter().flat_map(move |facing| {
+                let texel = move |place| shade.texel(light(place, facing), lamp(place));
+                self.places().map(texel)
+            })
+        });
         let data: Vec<u8> = sides
             .chain(bodies)
+            .chain(shades)
             .flat_map(|color| Srgba::from(color.with_alpha(1.0)).to_u8_array())
             .collect();
         let Some(mut image) = images.get_mut(&self.image) else {

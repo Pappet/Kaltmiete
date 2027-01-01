@@ -1,0 +1,32 @@
+# Aufnahmeserie „Lampen“ (Issue #278, Notiz 0085): jeder Raum mit Lampe bei Tag, im Lampenlicht
+# und ohne Licht.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/lampen.txt --out DIR
+#
+# In First-Person macht der Betrachter im Dunkeln selbst Licht, mit einer freien Kamera nicht:
+# So zeigt dieselbe Stelle nachts beides.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:19.2,0,-11.2,135,8    alle lampen_01_bruchbude_tag.png       # aus, Tageslicht
+2 21:00 fp:19.2,0,-11.2,135,8    alle lampen_02_bruchbude_an.png
+2 21:00 19.2,1.6,-11.2,135,8     alle lampen_03_bruchbude_aus.png
+2 21:00 fp:13.0,0,-0.7,15,14     alle lampen_04_bruchbude_bad.png
+2 10:00 fp:6.6,0,13.6,150,2      alle lampen_05_baeckerei_tag.png       # offen, also an
+2 07:05 fp:6.6,0,13.6,150,2      alle lampen_06_baeckerei_an.png
+2 23:30 6.6,1.6,13.6,150,2       alle lampen_07_baeckerei_aus.png
+2 04:30 fp:12.6,0,15.6,135,6     alle lampen_08_backstube_an.png
+2 04:30 fp:12.4,0,23.8,60,8      alle lampen_09_pausenraum_an.png
+2 17:45 fp:18.4,0,14.2,160,4     alle lampen_10_kiosk_an.png
+2 23:30 18.4,1.6,14.2,160,4      alle lampen_11_kiosk_aus.png
+2 17:45 fp:17.0,0,21.6,-60,6     alle lampen_12_lager_an.png
+2 10:00 fp:26.0,0,-1.2,0,4       alle lampen_13_makler_tag.png
+2 16:55 fp:26.0,0,-1.2,0,4       alle lampen_14_makler_an.png
+2 23:30 26.0,1.6,-1.2,0,4        alle lampen_15_makler_aus.png
+2 12:00 fp:33.0,0,19.0,45,8      alle lampen_16_saal_tag.png
+2 20:30 fp:33.0,0,19.0,45,8      alle lampen_17_saal_an.png
+2 20:30 fp:36.0,0,16.0,210,4     alle lampen_18_tafel_an.png
+2 20:30 fp:29.4,0,25.4,45,8      alle lampen_19_schlafsaal_an.png
+2 20:30 fp:37.4,0,25.4,45,10     alle lampen_20_notbad_an.png
+2 20:30 fp:25.0,0,19.6,0,10      alle lampen_21_waschraum_an.png
+2 20:30 fp:31.0,0,10.5,180,4     alle lampen_22_saal_von_draussen.png

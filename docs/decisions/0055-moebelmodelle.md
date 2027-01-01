@@ -167,7 +167,7 @@ Treppenhaus 21 statt 15.
 - Was dünner als 5 cm ist (Griffe, Rohre), wirft oft keinen Schatten.
 - Der Leser kennt nur, was die Modelle nutzen: Dreiecke, Farben und Werte als Zahlen.
   Ein Modell mit Textur gilt als defekt.
-- Leuchtendes beleuchtet nichts anderes und kennt keinen Zustand.
+- Leuchtendes beleuchtet nichts anderes und kennt keinen Zustand, außer an Lampen (Notiz 0085).
 - Im Arbeitslicht (`--licht fest`) glänzt Metall auch in geschlossenen Räumen: Das
   Gegenlicht dort wirft keinen Schatten. Im Tageslicht gibt es dieses Licht nicht.
 - Schiebetüren an den Läden werden beim Öffnen schmaler (0,25 s), Glas und Klinke mit

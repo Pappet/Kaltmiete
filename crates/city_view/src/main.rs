@@ -807,7 +807,8 @@ fn setup(
     }
     commands.insert_resource(furniture::Furniture(furnishing));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
-    let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
+    let lamps = models.iter().flat_map(|m| m.lamps());
+    let light = light::LightMap::with_lamps(&mut images, rooms.iter().map(|r| r.place), lamps);
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,

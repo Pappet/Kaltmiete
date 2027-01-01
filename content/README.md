@@ -68,6 +68,7 @@ DecorFile(
 
 IDs, Maße und Dreiecke stehen in `decor/props.ron`. Wo die Möbel stehen, zeigt der Snapshot
 `mini_placements`. Danach `--validate`, dann im Bild ansehen.
+Lampen gehen von selbst mit dem Licht ihres Raums an und aus (Notiz 0085).
 
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):
