@@ -46,6 +46,12 @@ pub enum RecapKind {
     Other,
     Gig,
     StorageFee,
+    /// Anzahlung und Nebenkosten des Hauses, danach Raten, Grundsteuer und was er für seine
+    /// Mieter an den Versorger zahlt (Notiz 0093).
+    HousePurchase,
+    HouseRate,
+    PropertyTax,
+    Utilities,
 }
 
 impl RecapKind {
@@ -61,6 +67,10 @@ impl RecapKind {
             | BookingPurpose::RentDepositRefund { .. }
             | BookingPurpose::RentDepositPaid { .. } => Self::RentDeposit,
             BookingPurpose::StorageFee => Self::StorageFee,
+            BookingPurpose::HousePurchase => Self::HousePurchase,
+            BookingPurpose::HouseRate => Self::HouseRate,
+            BookingPurpose::PropertyTax => Self::PropertyTax,
+            BookingPurpose::Utilities { .. } => Self::Utilities,
             BookingPurpose::Rent { late: false, .. } => Self::Rent,
             BookingPurpose::Rent { late: true, .. } => Self::RentArrears,
             BookingPurpose::Purchase { .. } => Self::Purchase,
@@ -72,7 +82,6 @@ impl RecapKind {
             BookingPurpose::Wholesale { .. }
             | BookingPurpose::Ingredients { .. }
             | BookingPurpose::WalkIn
-            | BookingPurpose::Utilities { .. }
             | BookingPurpose::DepositDelivery { .. }
             | BookingPurpose::DepositRefund
             | BookingPurpose::WalkInDrinks

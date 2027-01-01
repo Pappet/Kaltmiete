@@ -699,6 +699,7 @@ impl Registry {
         crate::items::check_items(self, issues);
         check_businesses(self, issues);
         crate::balance::check_pastime(self, issues);
+        crate::balance::check_estate(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
@@ -1705,7 +1706,7 @@ mod tests {
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 29);
+        assert_eq!(with, 30);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1714,7 +1715,7 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 28] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 29] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
@@ -1726,6 +1727,7 @@ mod tests {
         ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
+        ("estate_board", [-0.396, 0.396, -0.2, 0.2, 1.8]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
         (
             "food_bank_counter",

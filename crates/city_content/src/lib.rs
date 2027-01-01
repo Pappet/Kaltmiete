@@ -25,8 +25,8 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ChoiceWeight, ClimateBalance, ComfortClimateDef, CraftBalance,
-    CrateDef, DecisionBalance, GigBalance, GoodsBalance, HOURS_PER_DAY, HouseholdBalance,
-    ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
+    CrateDef, DecisionBalance, EstateBalance, GigBalance, GoodsBalance, HOURS_PER_DAY,
+    HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
     MaintenanceBalance, MoneyBalance, PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK,
     PASTIME_WALK_TASK, PastimeBalance, PlaceWeights, PlayerBalance, PlayerStartDef, PolicyDef,
     QueueBalance, RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance,
@@ -48,10 +48,10 @@ pub use district::{
     PortalKind, RoomDef, UnitDef, UnitKind,
 };
 pub use goods::{
-    BELONGINGS_TAG, DEPOSIT_TAG, GIG_BOARD_TAG, GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG,
-    GIG_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG,
-    collect_scope, collects_deposit, gig_steps, lodging_steps, returns_deposit, taken_good,
-    unit_deposit,
+    BELONGINGS_TAG, DEPOSIT_TAG, ESTATE_TAG, GIG_BOARD_TAG, GIG_CRATE_TAG, GIG_PALLET_TAG,
+    GIG_RACK_TAG, GIG_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS,
+    UNPAID_GOODS_TAG, collect_scope, collects_deposit, estate_steps, gig_steps, lodging_steps,
+    returns_deposit, taken_good, unit_deposit,
 };
 pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};

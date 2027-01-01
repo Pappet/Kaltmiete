@@ -30,7 +30,7 @@ use crate::objects::{
     ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
     SmartObject, cancel_interaction,
 };
-use crate::player::Mailbox;
+use crate::player::{Estate, Mailbox, estate};
 use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
@@ -141,6 +141,7 @@ pub(super) struct Parts<'a> {
     pub units: &'a BTreeSet<UnitKey>,
     /// Laufende Mietverträge.
     pub contracts: &'a BTreeMap<ContractId, Contract>,
+    pub estate: &'a Estate,
 }
 
 /// Lehnt ab, was [`correct`] nicht richten kann. `problems` sind schon bekannte
@@ -197,7 +198,8 @@ pub(super) fn check(
     // stehen im Vertrag und dürfen im Content andere sein.
     for contract in parts.contracts.values().filter(|c| units.contains(&c.unit)) {
         let (district, unit) = contract.unit.0.split_once('/').unwrap_or_default();
-        let landlord = contract_terms(registry, district, unit).map(|t| t.landlord);
+        let landlord = estate::owner_instead(parts.estate, registry, &contract.unit)
+            .or_else(|| contract_terms(registry, district, unit).map(|t| t.landlord));
         if landlord.as_ref() != Some(&contract.landlord) {
             let now = landlord.map_or_else(|| "keiner".into(), |l| l.to_string());
             problems.push(format!(
@@ -206,6 +208,8 @@ pub(super) fn check(
             ));
         }
     }
+
+    problems.extend(estate::check_saved(parts.estate, registry));
 
     let needs: BTreeSet<&String> = registry.needs.keys().collect();
     let saved: BTreeSet<&String> = parts
