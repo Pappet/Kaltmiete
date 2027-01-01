@@ -83,7 +83,7 @@ fn table() -> Vec<Entry> {
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
             goods::BusinessStaff, goods::CarryCapacity, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
-            player::Player,
+            player::Player, goods::ground::Ground,
         }
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,

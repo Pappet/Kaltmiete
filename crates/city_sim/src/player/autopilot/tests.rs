@@ -443,7 +443,6 @@ fn ereignissprung_verpasst_nichts() {
         id: AgentId(3),
         entity,
         boxes: Vec::new(),
-        ground: crate::player::ground::Ground::default(),
     });
     assert_eq!(sim.world().resource::<DayPlanTracker>().role_agents, 0);
     switch(&mut sim, true);
@@ -549,7 +548,8 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
         let (mut sim, player) = with_player(&reg, &START);
         // Was der Spieler hinwirft, rückt auf eine freie Stelle, beim Bewohner bleibt es, wo es
         // hinfällt (Notiz 0081). Ohne bekannte Flächen rückt nichts.
-        sim.world_mut().resource_mut::<Player>().ground = crate::player::ground::Ground::default();
+        sim.world_mut()
+            .insert_resource(crate::goods::ground::Ground::default());
         sim.set_decision_logging(true);
         sim.run_until(start, true);
         sim.drain_task_events();

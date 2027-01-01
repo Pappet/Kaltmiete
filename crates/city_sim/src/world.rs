@@ -107,6 +107,7 @@ impl SimWorld {
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
         world.insert_resource(Districts::default());
+        world.init_resource::<crate::goods::ground::Ground>();
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -1262,6 +1263,7 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        crate::goods::ground::add_district(&mut self.world, registry, district);
         self.world
             .resource_mut::<Districts>()
             .0

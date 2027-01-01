@@ -11,11 +11,11 @@
 //! - **Sofort:** Alle Griffe wirken im selben Tick, wie die Kisten aus Notiz 0066. Nur
 //!   Verzehren dauert und läuft als Task mit einem Schritt.
 
-use super::ground::{self, Ground};
 use super::interact::{PlayerEvent, PlayerEventKind, PlayerEvents};
 use super::{NO_OBJECT, Player, by_hand, place_of};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job};
 use crate::execution::{BeginOutcome, CurrentTask, TaskChoice, begin_task};
+use crate::goods::ground::{self, Ground};
 use crate::goods::loose::LoosePose;
 use crate::goods::{GoodsError, GoodsPlan, ItemChange, ItemLocation, Items};
 use crate::intents::{HandAction, SimInputs};
@@ -250,7 +250,7 @@ impl<'w> Reach<'w> {
                 let [x, _, z] = world_to_mm(p.position);
                 [x, z]
             }),
-            ground: &world.resource::<Player>().ground,
+            ground: world.resource::<Ground>(),
         }
     }
 
@@ -303,7 +303,8 @@ pub(crate) fn settled_pose(
     wanted: LoosePose,
 ) -> LoosePose {
     let player = world.get_resource::<Player>().filter(|p| p.id == agent);
-    let free = player.and_then(|p| p.ground.nearest_free(place, wanted, margin(world), None));
+    let ground = player.and_then(|_| world.get_resource::<Ground>());
+    let free = ground.and_then(|g| g.nearest_free(place, wanted, margin(world), None));
     free.unwrap_or(wanted)
 }
 

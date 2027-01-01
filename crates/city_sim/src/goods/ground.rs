@@ -1,10 +1,11 @@
 //! Wo im Raum etwas liegen kann (Notiz 0081): neben Möbeln, Türöffnungen und Treppen.
 //!
 //! Die Flächen kommen aus dem Grundriss des Viertels und nicht aus der Navigation, wie die
-//! Orte der Pose. Sonst hinge der Verlauf an `--nav grid`. Sie sind abgeleitet und gibt es
-//! nur mit Spieler: Bewohner legen weiter an einen zufälligen Punkt.
+//! Orte der Spieler-Pose. Sonst hinge der Verlauf an `--nav grid`. Sie sind abgeleitet: Das
+//! Bevölkern und das Laden bauen sie je Viertel ([`add_district`]).
 
 use crate::goods::loose::LoosePose;
+use bevy_ecs::prelude::{Resource, World};
 use city_content::Registry;
 use city_core::ids::object_id;
 use city_core::{ObjectId, PlaceId};
@@ -22,8 +23,8 @@ const ITEM_RADIUS_MM: i32 = 100;
 /// So weit vor und hinter der Wand hält er eine Türöffnung frei, in mm.
 const DOOR_DEPTH_MM: i32 = 300;
 
-/// Freie Flächen und Möbel eines Viertels.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Freie Flächen und Möbel aller bevölkerten Viertel.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ground {
     rooms: BTreeMap<PlaceId, Room>,
     furniture: BTreeMap<ObjectId, PlanRect>,
@@ -49,6 +50,14 @@ pub(crate) const fn point(pose: LoosePose) -> [i32; 2] {
 /// Ist `at` höchstens `reach` mm von `from` entfernt?
 pub(crate) fn within(from: [i32; 2], at: [i32; 2], reach: i32) -> bool {
     squared(from, at) <= i64::from(reach).pow(2)
+}
+
+/// Nimmt die Flächen des Viertels `district` auf.
+pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &str) {
+    let new = Ground::of(registry, district);
+    let mut ground = world.resource_mut::<Ground>();
+    ground.rooms.extend(new.rooms);
+    ground.furniture.extend(new.furniture);
 }
 
 impl Ground {

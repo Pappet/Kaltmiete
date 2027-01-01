@@ -1,5 +1,5 @@
-use super::super::tests::registry;
 use super::*;
+use crate::test_support::registry;
 
 const ROOM: PlaceId = PlaceId(1);
 

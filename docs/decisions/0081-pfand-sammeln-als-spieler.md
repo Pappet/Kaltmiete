@@ -36,7 +36,7 @@ Taschenliste kommen mit Teil B. Bis dahin sendet die Ansicht kein `UseItem`.
   die Bildmitte. In der Kasse und im Tagesrückblick stand er schon. Im Postfach steht er nicht.
 - Werkzeug und Ersatzteile aus dem Kiosk darf er jetzt nehmen (Merkposten aus #201).
 
-### Ablagepose (`city_sim::player::ground`)
+### Ablagepose (`city_sim::goods::ground`, bis Notiz 0092 unter `player`)
 
 Aus #127 braucht Teil A nur das Versetzen ungültiger Posen, und nur für den Spieler. Alles andere aus
 #127 (Props, Ablegen der Bewohner in LOD 0) bleibt dort offen.
