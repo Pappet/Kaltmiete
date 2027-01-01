@@ -2,7 +2,8 @@
 //!
 //! [`decorate`] liest nur, wo die Möbel schon stehen; verschoben wird nie eines. Was im Weg
 //! ist ([`DecorPlacement::blocks`]), bekommt Kollider und sperrt die Navigation, alles andere
-//! ist nur Bild. Geprüft wird jedes Stück mit seinem Hüllquader aus dem Katalog.
+//! ist nur Bild. Geprüft wird jedes Stück mit seinem Hüllquader aus dem Katalog; was erst über
+//! Kopfhöhe auslädt (Baum, Laterne), steht nur mit seiner Standfläche im Weg.
 //!
 //! Lagen und Grundflächen dessen, was im Weg ist, sind ganze mm ohne Winkelfunktionen: Sie
 //! gehen in die Navigation. Schräg gedreht ist nur, wodurch man hindurchgeht.
@@ -52,8 +53,11 @@ pub struct DecorPlacement {
     /// Hüllquader in der Welt.
     pub min_mm: [i32; 3],
     pub max_mm: [i32; 3],
-    /// Im Weg wie ein Möbel: hat Kollider und sperrt die Navigation.
+    /// Im Weg wie ein Möbel: hat Kollider und sperrt die Navigation, mit der Fläche [`Self::way`].
     pub blocks: bool,
+    /// Grundfläche unter Kopfhöhe. Kleiner als [`Self::plan`] nur bei dem, was frei steht und
+    /// erst darüber auslädt ([`Prop::foot_mm`]): Unter einer Baumkrone geht man hindurch.
+    pub way: PlanRect,
 }
 
 impl DecorPlacement {
@@ -253,14 +257,20 @@ impl Body {
 struct Piece<'a> {
     decor: &'a Decor,
     placed: DecorPlacement,
-    body: Body,
+    /// Der Hüllquader. Mit eigener Standfläche zwei: bis zur Kopfhöhe und darüber.
+    bodies: Vec<Body>,
 }
 
 impl Piece<'_> {
+    fn overlaps(&self, other: &[Body]) -> bool {
+        let mut all = self.bodies.iter();
+        all.any(|a| other.iter().any(|b| a.overlaps(b)))
+    }
+
     /// Unter- und Oberkante über dem Boden.
     fn heights(&self) -> [i32; 2] {
         let floor = floor_elevation_mm(self.placed.floor);
-        self.body.y.map(|y| y - floor)
+        [self.placed.min_mm[1], self.placed.max_mm[1]].map(|y| y - floor)
     }
 
     fn is_flat(&self) -> bool {
@@ -370,7 +380,7 @@ pub fn decorate(
         ctx.own_place(p, &mut problems);
         ctx.surroundings(p, &switches, &mut problems);
         for other in &pieces[i + 1..] {
-            if p.is_flat() == other.is_flat() && p.body.overlaps(&other.body) {
+            if p.is_flat() == other.is_flat() && p.overlaps(&other.bodies) {
                 let other = other.decor.key.clone();
                 problems.push(DecorProblem::Overlap { other });
             }
@@ -459,6 +469,24 @@ fn piece<'a>(
     let origin_mm = [at[0], floor + y - prop.min_mm[1], at[1]];
     let body = Body::of(prop, origin_mm, rot);
     let plan = body.plan();
+    let foot = match decor.def {
+        DecorDef::Standing { .. } => prop.foot_mm,
+        _ => None,
+    };
+    let bodies = match foot {
+        None => vec![body],
+        Some([x0, z0, x1, z1]) => {
+            let head = floor + HEADROOM_MM;
+            let mut narrow = prop.clone();
+            [narrow.min_mm[0], narrow.min_mm[2]] = [x0, z0];
+            [narrow.max_mm[0], narrow.max_mm[2]] = [x1, z1];
+            let mut below = Body::of(&narrow, origin_mm, rot);
+            let mut above = body;
+            (below.y[1], above.y[0]) = (head, head);
+            vec![below, above]
+        }
+    };
+    let way = bodies[0].plan();
     let wide = plan.width().min(plan.depth()) > MIN_FOOTPRINT_SIDE_MM;
     let blocks = match decor.def {
         DecorDef::Standing { .. } => true,
@@ -477,11 +505,12 @@ fn piece<'a>(
         min_mm: [plan.x0, body.y[0], plan.y0],
         max_mm: [plan.x1, body.y[1], plan.y1],
         blocks,
+        way,
     };
     Piece {
         decor,
         placed,
-        body,
+        bodies,
     }
 }
 
@@ -528,7 +557,8 @@ impl Check<'_> {
             }
             _ => {}
         }
-        if !self.room.inner.contains_rect(&plan) {
+        // Eine Krone darf über die Straße ragen.
+        if !self.room.inner.contains_rect(&p.placed.way) {
             let place = self.room.key.clone();
             out.push(DecorProblem::OutsideRoom { place });
         }
@@ -581,7 +611,7 @@ impl Check<'_> {
         let solid = self.gb.boxes.iter().filter(|b| same_house(&b.building));
         if solid
             .map(|b| Body::cuboid(b.min_mm, b.max_mm))
-            .any(|b| b.overlaps(&p.body))
+            .any(|b| p.overlaps(&[b]))
         {
             out.push(DecorProblem::InBuilding);
         }
@@ -594,7 +624,7 @@ impl Check<'_> {
         };
         let sound = |object: &str| !self.faulty.contains(object);
         for b in self.furn.boxes.iter().filter(|b| sound(&b.object)) {
-            if host != Some(&b.object) && Body::cuboid(b.min_mm, b.max_mm).overlaps(&p.body) {
+            if host != Some(&b.object) && p.overlaps(&[Body::cuboid(b.min_mm, b.max_mm)]) {
                 let other = b.object.clone();
                 out.push(DecorProblem::Overlap { other });
             }
@@ -602,7 +632,7 @@ impl Check<'_> {
         if host.is_some() {
             return;
         }
-        let plan = p.placed.plan();
+        let plan = p.placed.way;
         let pair = |portal: usize| {
             let portal = &self.def.portals[portal];
             (portal.a.clone(), portal.b.clone())
@@ -696,7 +726,7 @@ fn cut_off<'a, 'b>(
     let items: Vec<&Item> = items.iter().collect();
     let item = |p: &Piece| Item {
         key: p.decor.key.clone(),
-        footprint: Some(p.placed.plan()),
+        footprint: Some(p.placed.way),
         slots: Vec::new(),
     };
     let before = ways(room, &items, &[]);
@@ -753,6 +783,7 @@ mod tests {
             model: "p.glb".into(),
             min_mm: [-half, 0, -half],
             max_mm: [half, 100, half],
+            foot_mm: None,
         };
         let turned = Body::of(&prop(100), [0, 0, 0], 45);
         assert_eq!(turned.plan(), PlanRect::new(-141, -141, 141, 141));

@@ -1,0 +1,47 @@
+// Hofmöbel (Issues #276 und #295, Notiz 0075). Auswahl und Plätze sind vorläufig.
+//
+// Die Tonnen hier sind Kulisse und lassen sich nicht durchsuchen. Nichts sieht nach Pfand aus:
+// keine Flaschen, keine Dosen.
+DecorFile(
+    decor: [
+        // Hof von Haus A: Müllplatz neben dem Tor
+        Standing(prop: "trash_bin", room: "backyard", x: 17, y: -12.52, rot: 180),
+        Standing(prop: "trash_bin_blue", room: "backyard", x: 17.75, y: -12.52, rot: 180),
+        Standing(prop: "trash_bin_yellow", room: "backyard", x: 18.5, y: -12.52, rot: 180),
+        Standing(prop: "trash_bag", room: "backyard", x: 19.2, y: -12.5),
+        OnFloor(prop: "chips_bag", room: "backyard", x: 16.4, y: -12.9, rot: 35),
+        // Fahrräder an der Hauswand
+        Standing(prop: "bike_rack", room: "backyard", x: 13.2, y: -12.9, rot: 90),
+        Standing(prop: "bike_rack", room: "backyard", x: 14.6, y: -12.9, rot: 90),
+        Standing(prop: "bicycle", room: "backyard", x: 13.6, y: -13.1, rot: 180),
+        // Wäsche, Teppichstange und Sitzecke im Grünen
+        Standing(prop: "clothesline", room: "backyard", x: 3.6, y: -14.4),
+        Standing(prop: "carpet_beater_rack", room: "backyard", x: 6.6, y: -17.6),
+        Standing(prop: "tree_street", room: "backyard", x: 16, y: -17.4),
+        Standing(prop: "park_bench", room: "backyard", x: 13.4, y: -19.4),
+        OnFloor(prop: "coffee_cup_togo", room: "backyard", x: 14.5, y: -19.3),
+        Standing(prop: "shrub", room: "backyard", x: 1, y: -19.1),
+        Standing(prop: "shrub", room: "backyard", x: 2.2, y: -19.3),
+        Standing(prop: "shrub", room: "backyard", x: 8.6, y: -19.3),
+        Standing(prop: "shrub", room: "backyard", x: 18.8, y: -19.2),
+        Standing(prop: "planter_box", room: "backyard", x: 8.6, y: -12.4, rot: 180),
+        // Hof von Haus B: Müllplatz neben dem Tor
+        Standing(prop: "trash_bin", room: "backyard_east", x: 38.4, y: -12.52, rot: 180),
+        Standing(prop: "trash_bin_yellow", room: "backyard_east", x: 39.15, y: -12.52, rot: 180),
+        Standing(prop: "trash_bin_blue", room: "backyard_east", x: 39.9, y: -12.52, rot: 180),
+        Standing(prop: "trash_bag", room: "backyard_east", x: 40.6, y: -12.5),
+        Standing(prop: "trash_bag", room: "backyard_east", x: 40.7, y: -13.1, rot: 90),
+        OnFloor(prop: "newspaper", room: "backyard_east", x: 37.7, y: -13.2, rot: 70),
+        // Fahrräder, Sackkarre und Palette
+        Standing(prop: "bike_rack", room: "backyard_east", x: 35, y: -12.9, rot: 90),
+        Standing(prop: "bicycle", room: "backyard_east", x: 35.4, y: -13.1),
+        Standing(prop: "hand_truck", room: "backyard_east", x: 28.6, y: -12.4, rot: 180),
+        OnFloor(prop: "euro_pallet", room: "backyard_east", x: 27.4, y: -12.7, rot: 4),
+        // Teppichstange, Wäsche und ein Strauch am Zaun
+        Standing(prop: "carpet_beater_rack", room: "backyard_east", x: 26.4, y: -17.4),
+        Standing(prop: "clothesline", room: "backyard_east", x: 38.6, y: -16.6),
+        Standing(prop: "shrub", room: "backyard_east", x: 23.2, y: -19.2),
+        Standing(prop: "shrub", room: "backyard_east", x: 42.6, y: -19.1, rot: 90),
+        Standing(prop: "grit_bin", room: "backyard_east", x: 31.9, y: -19.5),
+    ],
+)
