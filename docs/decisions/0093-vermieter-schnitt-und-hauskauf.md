@@ -82,8 +82,11 @@ Nebenkosten je Woche. Zwei sind vermietet, C3 steht leer.
   08:00. Wie bei der Miete bleiben ihm 150 €.
 - Ist bei der dritten Fälligkeit in Folge noch etwas offen, geht das Haus an den Verkäufer zurück, mit Verträgen und
   Mängeln. Vorher zählt einmal die ganze Kasse, auch die 150 €.
-- Was er gezahlt hat, ist weg. Schulden bleiben keine, seine Mietwohnung ist nicht betroffen, und mit genug
-  Geld kommt das Angebot wieder. Eine Sackgasse gibt es damit nicht.
+- **Rückabgewickelt wird nichts:** Anzahlung und gezahlte Raten behält der Verkäufer, Nebenkosten und Grundsteuer die
+  Stadt. Eingenommene Mieten behält der Spieler. Die Kautionen der Mieter liegen die ganze Zeit auf ihren eigenen
+  Konten und bleiben dort; nur der Anspruch darauf geht mit dem Vertrag zurück.
+- Offene Raten und offene Steuer verfallen. Seine Mietwohnung ist nicht betroffen, und mit genug Geld kommt das
+  Angebot wieder. Eine Sackgasse gibt es damit nicht.
 
 ### Zustand
 
