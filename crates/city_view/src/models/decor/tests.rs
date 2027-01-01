@@ -1,8 +1,7 @@
 use super::super::tests::{block, furnished, glb, light};
 use super::*;
 use crate::walk_tests::registry;
-use city_content::{Occupancy, UnitDef};
-use city_graybox::CLEAR_HEIGHT_MM;
+use city_content::Occupancy;
 
 /// `mini` nur mit dieser Kulisse.
 fn town(text: &str) -> (Registry, Furnishing) {
@@ -248,32 +247,27 @@ fn lampen_teilen_sich_ein_material() {
     assert_eq!(materials.len(), 4);
 }
 
-/// In `mini` hat jeder Raum von Läden, Büro, Gemeindezentrum, Bruchbude und bewohnten Wohnungen
-/// eine Lampe, und an keiner hängenden stößt man sich.
+/// In `mini` hat jeder Raum eine Lampe, außer in der leeren Wohnung, und an keiner hängenden
+/// stößt man sich.
 #[test]
-fn laeden_und_wohnungen_haben_lampen() {
+fn jeder_raum_hat_eine_lampe() {
     let registry = registry();
     let furn = furnished(&registry);
     let layout = registry.district_layout("mini").unwrap();
-    let units = registry.district("mini").unwrap().buildings.iter();
-    let units = units.flat_map(|b| &b.units);
     let lamps = furn.decor.iter();
     let lamps: Vec<_> = lamps.filter(|d| LAMPS.contains(&d.prop.as_str())).collect();
     for d in &lamps {
-        let hangs =
-            d.max_mm[1] == city_graybox::coords::floor_elevation_mm(d.floor) + CLEAR_HEIGHT_MM;
-        assert!(!hangs || !d.blocks, "{} {}", d.file, d.key);
+        let stands = ["floor_lamp", "street_lamp"].contains(&d.prop.as_str());
+        let low = d.prop == "upper_cabinet" || d.prop == "mirror_cabinet";
+        assert!(stands || low || !d.blocks, "{} {}", d.file, d.key);
     }
-    let with_lamps = ["a_flat_2", "estate_agency", "bakery", "kiosk", "community"];
-    let lived_in = |u: &UnitDef| matches!(u.occupancy, Some(Occupancy::Household { .. }));
-    let mut rooms = 0;
-    for room in units
-        .filter(|u| with_lamps.contains(&u.id.as_str()) || lived_in(u))
-        .flat_map(|u| &u.rooms)
-    {
-        let place = layout.place_id(&room.id);
-        assert!(lamps.iter().any(|d| Some(d.place) == place), "{}", room.id);
-        rooms += 1;
+    let units = registry.district("mini").unwrap().buildings.iter();
+    for unit in units.flat_map(|b| &b.units) {
+        for room in &unit.rooms {
+            let place = layout.place_id(&room.id);
+            let has = lamps.iter().any(|d| Some(d.place) == place);
+            let empty = unit.occupancy == Some(Occupancy::Vacant);
+            assert_eq!(has, !empty, "{}", room.id);
+        }
     }
-    assert_eq!(rooms, 13 + 3 * 13);
 }

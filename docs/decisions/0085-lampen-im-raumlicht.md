@@ -45,7 +45,8 @@ sieben Straßenlaternen. Einen hellen Fleck auf dem Gehweg machen sie nicht: Das
 draußen nur eine Helligkeit, echte Lichtkegel wären ein eigenes Issue mit Messung.
 
 **6. Wo Lampen hängen** (vorläufig, Frage 4), steht in `content/decor/mini/lampen.ron` und
-`wohnungen_lampen.ron`:
+`wohnungen_lampen.ron` und
+`treppenhaus_lampen.ron`:
 
 | Raum | Lampe |
 | --- | --- |
@@ -54,6 +55,8 @@ draußen nur eine Helligkeit, echte Lichtkegel wären ein eigenes Issue mit Mess
 | Backstube, Pausenraum, Kiosk, Lager, Maklerbüro, Tafel, Schlafsaal, Notbad, Waschraum | Leuchtstoffröhren |
 | Wohnungen: Wohn- und Schlafzimmer | Pendelleuchte mit Milchglas in der Mitte |
 | Wohnungen: Bad | Leuchtstoffröhre |
+| Treppenhäuser | Wandleuchte, im Erdgeschoss zwei, darüber je Stockwerk eine |
+| Keller | vier Kellerleuchten mit Schutzkorb an den Wänden |
 
 In einem Teil der Wohnzimmer steht eine Stehlampe, in `mini` in 9 von 13. Den Platz sucht eine
 Vorlage (Notiz 0083), nach allem aus `wohnungen.ron`. Deckenlampen stehen einzeln im Content: Ihre
@@ -83,9 +86,9 @@ Alle hängen über 2,0 m und haben deshalb keinen Kollider (Notiz 0075).
 - Die Röhre leuchtet kühl, das Raumlicht bleibt warm (Notiz 0044): Jeder Raum hat dieselbe
   Lichtfarbe.
 - Altert Kulisse einmal (#282), müssen die Schirme ihr Leuchten behalten.
-- Pendelleuchte und Stehlampe sind vereinfacht: 744 statt 1 464 und 748 statt 1 472 Dreiecke.
-- Offen: Treppenhaus und Keller nach #275. Ladenschilder leuchten weiter
-  immer.
+- Vier Leuchten sind vereinfacht, in Dreiecken: Pendelleuchte 744 statt 1 464, Stehlampe 748 statt
+  1 472, Wandleuchte 642 statt 1 178, Kellerleuchte 1 206 statt 3 214.
+- Offen: Ladenschilder leuchten weiter immer.
 
 ## Fragen an Peter
 
