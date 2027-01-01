@@ -519,7 +519,11 @@ impl Relink for PlayerCommand {
             | Self::ReportDefect {
                 object: ObjectId(_),
             }
-            | Self::PayArrears { amount: Money(_) } => {}
+            | Self::PayArrears { amount: Money(_) }
+            | Self::UseItem {
+                item: ItemId(_),
+                action: _,
+            } => {}
         }
     }
 }

@@ -1039,12 +1039,17 @@ fn note_empties(
         household: household.clone(),
         amount: *amount,
         value,
+        units: goods::units(&plan.returned),
     });
+    let gain = payout.map(|p| p.2);
     let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
     let now = world.resource::<Clock>().now;
     let mut events = world.resource_mut::<EmptiesEvents>();
     for kind in kinds {
         events.push(now, kind);
+    }
+    if let Some(amount) = gain {
+        crate::player::note_deposit(world, agent_entity, amount);
     }
 }
 

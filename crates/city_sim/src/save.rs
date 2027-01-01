@@ -716,7 +716,7 @@ fn fill(
         }
         restore_agent(world, seed, agent);
     }
-    crate::player::relink_player(world);
+    crate::player::relink_player(world, registry);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.

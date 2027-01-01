@@ -347,6 +347,7 @@ mod tests {
                     household: AccountId::Household(city_core::HouseholdId(1)),
                     amount: Money(cents),
                     value: Money(cents),
+                    units: 1,
                 },
             )
         };

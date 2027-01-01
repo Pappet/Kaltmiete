@@ -343,6 +343,7 @@ pub fn note(
                 | PlayerEventKind::GigExpired { .. }
                 | PlayerEventKind::MovedIn
                 | PlayerEventKind::BelongingsFetched { .. }
+                | PlayerEventKind::DepositPaid { .. }
         )
     });
     for event in events.iter().filter(|e| e.at == last) {
@@ -350,14 +351,16 @@ pub fn note(
         let line = match &event.kind {
             PlayerEventKind::Started { .. }
             | PlayerEventKind::AwaitingPartners { .. }
-            | PlayerEventKind::Queued { .. } => continue,
+            | PlayerEventKind::Queued { .. }
+            // Das sieht man (Notiz 0081).
+            | PlayerEventKind::ItemUsed { .. } => continue,
             PlayerEventKind::DefectReported { deadline } => {
                 let defect = defects.iter().find(|d| d.object == event.object);
                 let object = defect.and_then(|d| registry.objects.get(&d.type_id));
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
-            PlayerEventKind::Rejected(error) => refused(&blocked(error, closed, event.at)),
+            PlayerEventKind::Rejected(error) | PlayerEventKind::ItemRejected { error, .. } => refused(&blocked(error, closed, event.at)),
             PlayerEventKind::Finished
             | PlayerEventKind::Aborted(AbortReason::PlayerAborted | AbortReason::OrderCancelled)
                 if told =>
@@ -370,6 +373,7 @@ pub fn note(
             PlayerEventKind::GigTaken { work, until } => gig_text::taken(work, *until, registry),
             PlayerEventKind::GigCrates { left } => gig_text::crates_left(*left),
             PlayerEventKind::GigPaid { wage } => format!("Job erledigt: {wage} bekommen"),
+            PlayerEventKind::DepositPaid { amount } => format!("{amount} Pfand bekommen"),
             PlayerEventKind::GigReturned => gig_text::RETURNED.into(),
             PlayerEventKind::GigGone => gig_text::GONE.into(),
             PlayerEventKind::GigExpired { kind } => gig_text::expired(*kind).into(),

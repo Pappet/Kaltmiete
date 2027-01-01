@@ -443,6 +443,7 @@ fn ereignissprung_verpasst_nichts() {
         id: AgentId(3),
         entity,
         boxes: Vec::new(),
+        ground: crate::player::ground::Ground::default(),
     });
     assert_eq!(sim.world().resource::<DayPlanTracker>().role_agents, 0);
     switch(&mut sim, true);

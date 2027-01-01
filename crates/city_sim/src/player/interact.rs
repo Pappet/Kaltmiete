@@ -8,7 +8,7 @@
 
 use super::gig::{self, GigKind, GigWork};
 use super::{PlayerActivity, by_hand, household_of_player, job, lives_at, lodging};
-use super::{place_of, shop, till};
+use super::{hands, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
@@ -32,7 +32,7 @@ use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode, Interaction, SlotBinding};
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
 
@@ -142,6 +142,20 @@ pub enum PlayerEventKind {
     ArrearsPaid {
         paid: Money,
         arrears: Money,
+    },
+    /// Der Griff nach `item` ist getan (`Intent::UseItem`); `PlayerEvent::interaction` nennt,
+    /// was er tat, `PlayerEvent::object` den Behälter beim Einlegen.
+    ItemUsed {
+        item: ItemId,
+    },
+    /// Mit `item` geht das nicht, mit Grund. Nichts hat sich geändert.
+    ItemRejected {
+        item: ItemId,
+        error: InteractionError,
+    },
+    /// Der Pfandautomat hat ihm so viel in die Kasse gezahlt.
+    DepositPaid {
+        amount: Money,
     },
 }
 
@@ -490,6 +504,9 @@ pub(crate) fn act(world: &mut World) {
             } => choose(world, id, player, object, interaction),
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
             PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
+            PlayerCommand::UseItem { item, action } => {
+                hands::use_item(world, id, player, item, action);
+            }
         }
     }
     if by_hand {

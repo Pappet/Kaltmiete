@@ -2762,6 +2762,7 @@ dependencies = [
  "bevy_ecs",
  "city_content",
  "city_core",
+ "city_graybox",
  "city_nav",
  "criterion 0.8.2",
  "insta",

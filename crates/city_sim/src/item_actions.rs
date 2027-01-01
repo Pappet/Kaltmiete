@@ -27,6 +27,7 @@ use crate::objects::{
     ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectsByPlace, activate,
     check_agent_free, clamp_end, draw_duration_ticks,
 };
+use crate::player::hands::settled_pose;
 use crate::reservations::Reservations;
 use crate::scheduler::AgentRng;
 use crate::tasks::{InteractionMatch, StepTarget};
@@ -411,6 +412,19 @@ pub fn plan_in_world(
     item: ItemId,
     container: Option<ObjectId>,
 ) -> Result<GoodsPlan, InteractionError> {
+    plan_at_pose(world, entity, interaction, mode, item, container, None)
+}
+
+/// [`plan_in_world`] mit der Ablagepose `pose`, die der Spieler gewählt hat.
+pub(crate) fn plan_at_pose(
+    world: &World,
+    entity: Entity,
+    interaction: &Interaction,
+    mode: ExecutionMode,
+    item: ItemId,
+    container: Option<ObjectId>,
+    pose: Option<LoosePose>,
+) -> Result<GoodsPlan, InteractionError> {
     let task_items = task_items_in_world(world, entity);
     let actor =
         ActorInWorld::of(world, entity, &task_items).ok_or(InteractionError::AgentNotFound)?;
@@ -429,9 +443,10 @@ pub fn plan_in_world(
             .resource::<PlaceIndex>()
             .meta(spot.place)
             .and_then(|m| m.rect);
-        spot.pose = rect.map(|rect| {
+        spot.pose = pose.or_else(|| {
             let mut rng = drop_rng(world.resource::<WorldSeed>().0, now, actor.agent);
-            loose::drop_pose(&mut rng, &rect, spot.limits.drop_margin_cm)
+            let drawn = loose::drop_pose(&mut rng, &rect?, spot.limits.drop_margin_cm);
+            Some(settled_pose(world, actor.agent, spot.place, drawn))
         });
     }
     check_item_contract(
@@ -469,6 +484,17 @@ pub(crate) fn interaction_at_item<'w>(
             item_effect(i).is_some_and(|e| (*e == Effect::PutItemInto) == into_container)
                 && matcher.matches(i)
         })
+        .min_by(|a, b| a.id.cmp(&b.id))
+}
+
+/// Die Interaktion mit genau dieser Wirkung auf einen Gegenstand.
+pub(crate) fn interaction_with_effect<'w>(
+    world: &'w World,
+    effect: &Effect,
+) -> Option<&'w Interaction> {
+    let interactions = world.resource::<ObjectCatalog>().interactions.values();
+    interactions
+        .filter(|i| item_effect(i) == Some(effect))
         .min_by(|a, b| a.id.cmp(&b.id))
 }
 

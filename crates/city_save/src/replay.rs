@@ -51,7 +51,9 @@ use crate::game::Setup;
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use city_core::hash::StateHasher;
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, LapseGoal, Money, ObjectId, SimTime, TimeScale};
+use city_core::{
+    Intent, IntentValueError, ItemAction, ItemId, LapseGoal, Money, ObjectId, SimTime, TimeScale,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
@@ -238,6 +240,9 @@ struct RawLine {
     pay_arrears: Option<Money>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<RawItem>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -263,6 +268,63 @@ struct RawDoor {
     from: String,
     to: String,
     open: bool,
+}
+
+/// Griff nach einem Gegenstand.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawItem {
+    id: ItemId,
+    #[serde(rename = "do")]
+    action: RawAction,
+}
+
+/// Ablageposen als X, Y, Z in mm und Yaw in Hundertstelgrad.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawAction {
+    PickUp,
+    PutDown([i32; 4]),
+    Discard([i32; 4]),
+    Stow,
+    PutInto(ObjectId),
+    Consume,
+}
+
+impl From<ItemAction> for RawAction {
+    fn from(action: ItemAction) -> Self {
+        let raw = |position, yaw| {
+            let [x, y, z] = world_to_mm(position);
+            [x, y, z, deg_to_cdeg(yaw)]
+        };
+        match action {
+            ItemAction::PickUp => Self::PickUp,
+            ItemAction::PutDown { position, yaw } => Self::PutDown(raw(position, yaw)),
+            ItemAction::Discard { position, yaw } => Self::Discard(raw(position, yaw)),
+            ItemAction::Stow => Self::Stow,
+            ItemAction::PutInto { container } => Self::PutInto(container),
+            ItemAction::Consume => Self::Consume,
+        }
+    }
+}
+
+impl From<RawAction> for ItemAction {
+    fn from(raw: RawAction) -> Self {
+        match raw {
+            RawAction::PickUp => Self::PickUp,
+            RawAction::PutDown([x, y, z, yaw]) => Self::PutDown {
+                position: mm_to_world([x, y, z]),
+                yaw: cdeg_to_deg(yaw),
+            },
+            RawAction::Discard([x, y, z, yaw]) => Self::Discard {
+                position: mm_to_world([x, y, z]),
+                yaw: cdeg_to_deg(yaw),
+            },
+            RawAction::Stow => Self::Stow,
+            RawAction::PutInto(container) => Self::PutInto { container },
+            RawAction::Consume => Self::Consume,
+        }
+    }
 }
 
 /// Qualität in Promille, Dauer in Ticks.
@@ -363,6 +425,12 @@ impl RawLine {
             Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
             Intent::SetDoor { from, to, open } => raw.door = Some(RawDoor { from, to, open }),
             Intent::PayArrears { amount } => raw.pay_arrears = Some(amount),
+            Intent::UseItem { item, action } => {
+                raw.item = Some(RawItem {
+                    id: item,
+                    action: action.into(),
+                });
+            }
         }
         Ok(raw)
     }
@@ -387,6 +455,7 @@ impl RawLine {
             lamp,
             door,
             pay_arrears,
+            item,
             hash,
         } = self;
         let focus = focus.map(|mm| Intent::SetFocus {
@@ -447,10 +516,14 @@ impl RawLine {
         let lamp = lamp.map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let door = door.map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
         let pay = pay_arrears.map(|amount| Intent::PayArrears { amount });
+        let item = item.map(|RawItem { id, action }| Intent::UseItem {
+            item: id,
+            action: action.into(),
+        });
         let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door, pay,
+            lamp, door, pay, item,
         ]
         .into_iter()
         .flatten()
