@@ -1,0 +1,17 @@
+# Aufnahmeserie „Lampen in Wohnungen“ (Issue #278, Notiz 0085): Wohnzimmer, Schlafzimmer und Bad
+# am Tag, im Lampenlicht und ohne Licht.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/lampen_wohnungen.txt --out DIR
+#
+# In First-Person macht der Betrachter im Dunkeln selbst Licht, mit einer freien Kamera nicht.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:7.5,0,-7.2,70,-4       alle wlampe_01_a1_wohnen_tag.png      # mit Stehlampe
+2 21:00 fp:7.5,0,-7.2,70,-4       alle wlampe_02_a1_wohnen_an.png
+2 23:30 7.5,1.6,-7.2,70,-4        alle wlampe_03_a1_wohnen_aus.png
+2 21:00 fp:2.5,0,-4.2,180,2       alle wlampe_04_a1_schlafen_an.png
+2 21:00 fp:7.4,0,-4.6,160,6       alle wlampe_05_a1_bad_an.png
+2 21:00 fp:12.6,3,-7.2,-70,-4     alle wlampe_06_a4_wohnen_an.png
+2 21:00 fp:37.0,6,-9.5,-170,-6    alle wlampe_07_b4_stehlampe_an.png
+2 21:00 fp:51.2,3,-7.2,70,-4      alle wlampe_08_c3_leer.png            # ohne Lampe
