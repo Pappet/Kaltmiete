@@ -61,7 +61,12 @@ pub fn running(until: Option<SimTime>, sleeps: bool, steered: bool) -> String {
         (false, false) => "Du wartest",
     };
     let until = until.map_or(String::new(), |at| format!(" bis {}", clock_only(at)));
-    format!("{what}{until}\n1 beendet")
+    // `1` ginge im Schlaf nur auf 1×, er schliefe weiter.
+    let key = match (steered, sleeps) {
+        (false, true) => "F steht auf",
+        _ => "1 beendet",
+    };
+    format!("{what}{until}\n{key}")
 }
 
 /// Warum er von selbst endete. `None`, wo es schon anderswo steht: das Ende einer Tätigkeit
