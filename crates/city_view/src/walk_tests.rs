@@ -723,8 +723,9 @@ fn tour(
     }
 }
 
-/// Die Lücken zwischen den Häusern: vom Gehweg hinunter aufs Gelände, hinter
-/// das Haus und zurück auf den Gehweg. Wer über den Rand läuft, kommt zurück.
+/// Die Lücken zwischen den Häusern (Issue #295). In die beiden Gassen neben Haus B geht es vom
+/// Gehweg hinunter aufs Gelände bis vor das Hoftor, das hält, und zurück. Die Lücken zwischen den
+/// Läden sind schon am Gehweg zu. Wer doch über den Rand des Geländes läuft, kommt zurück.
 #[test]
 fn mini_gelaende() {
     let mut mini = Mini::new();
@@ -752,27 +753,51 @@ fn mini_gelaende() {
     }
     eprintln!("Lücken: {gaps:?}");
     assert!(gaps.len() >= 3, "{gaps:?}");
+    let mut alleys = 0;
     for (label, x, z0, z1) in &gaps {
-        // Gehweg vorn, Gelände oder Hof hinten.
+        // Gehweg vorn, Hof oder Gelände hinten.
         let north = *z1 < street_mid;
-        let (front, back) = if north {
-            (z1 + 1_200, z0 - 1_500)
+        let (front, ahead) = if north {
+            (z1 + 1_200, Vec3::NEG_Z)
         } else {
-            (z0 - 1_200, z1 + 1_500)
+            (z0 - 1_200, Vec3::Z)
         };
         let at = |z: i32, y: f32| Vec3::new(mm_to_meters(*x), y, mm_to_meters(z));
-        let inside = at((z0 + z1) / 2, ground);
         for run in [false, true] {
+            if !north {
+                // Gegen Tor und Verteilerkasten, auch schräg: Hinter die Wand kommt er nie.
+                // Davor kann ein Stück Kulisse stehen, deshalb von der Fahrbahn aus.
+                let start = at(front, 0.0) - ahead * 2.5;
+                for degrees in [-30.0_f32, -15.0, 0.0, 15.0, 30.0] {
+                    let mut state = mini.stand(start).unwrap_or_else(|e| panic!("{label}: {e}"));
+                    let wish = Quat::from_rotation_y(degrees.to_radians()) * ahead;
+                    for _ in 0..(6.0 * HZ) as u32 {
+                        mini.step(&mut state, wish, run);
+                    }
+                    let way = (state.foot - at(*z0, 0.0)).dot(ahead);
+                    assert!(way < 0.0, "{label}, {degrees}°: {}", state.foot);
+                }
+                continue;
+            }
+            alleys += 1;
+            let inside = at((z0 + z1) / 2, ground);
+            let gate = at(z0 + 600, ground);
             let mut state = mini
                 .stand(at(front, 0.0))
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             let mut lowest = f32::MAX;
-            let there = [inside, at(back, ground)];
             let trace = mini
-                .follow(&mut state, &there, run, |_, p| lowest = lowest.min(p.y))
+                .follow(&mut state, &[inside, gate], run, |_, p| {
+                    lowest = lowest.min(p.y)
+                })
                 .unwrap_or_else(|e| panic!("{label} hin: {e}"));
             assert_eq!(trace.airborne, 0, "{label} hin");
             assert!((lowest - ground).abs() <= 5.0 * MM, "{label}: {lowest}");
+            // Drei Sekunden gegen das Tor: In den Hof kommt er nicht.
+            for _ in 0..(3.0 * HZ) as u32 {
+                mini.step(&mut state, ahead, run);
+            }
+            assert!(state.foot.z > mm_to_meters(*z0), "{label}: {}", state.foot);
             // Umkehren aus dem Stand: Beim Bremsen gibt es keinen Fortschritt.
             state.velocity = Vec3::ZERO;
             let home = [inside, at(front, 0.0)];
@@ -788,10 +813,11 @@ fn mini_gelaende() {
             );
         }
     }
+    assert_eq!(alleys, 4, "zwei Gassen, gehend und rennend");
 
-    // Vom Hof aus nach Norden über den Rand des Geländes.
-    let (_, x, z0, _) = gaps.iter().min_by_key(|g| g.2).unwrap();
-    let from = Vec3::new(mm_to_meters(*x), 0.0, mm_to_meters(z0 - 1_500));
+    // Hinter dem Hofzaun nach Norden über den Rand des Geländes. Zu Fuß kommt dort niemand mehr
+    // hin; das Netz bleibt trotzdem.
+    let from = Vec3::new(20.0, ground, -21.0);
     let mut state = WalkState::at(from + Vec3::Y * 0.06);
     let mut resets = 0;
     for _ in 0..(30.0 * HZ) as u32 {
@@ -897,8 +923,8 @@ pub fn route(keys: &[&str], goal: Vec3) -> Vec<Vec3> {
 
 /// Irrlauf: In jedem Ort wechselt ein Spieler zufällig die Richtung und läuft
 /// so an Wände, Möbel, Treppen und durch Türen. Er darf sich nirgends
-/// festlaufen: Aus jeder Lage führt eine von acht Richtungen heraus, und aus der
-/// Welt fällt nur, wer den Rand des Geländes erreicht.
+/// festlaufen: Aus jeder Lage führt eine von acht Richtungen heraus. Den Rand des
+/// Geländes erreicht er nicht, Zäune, Tore und Schranken halten ihn auf (Issue #295).
 #[test]
 fn mini_irrlauf() {
     const ROUNDS: u64 = 2;
@@ -973,5 +999,6 @@ fn mini_irrlauf() {
         longest.0,
         longest.1
     );
+    assert_eq!(rims, 0, "über den Rand");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

@@ -1,5 +1,5 @@
 //! Der Rand draußen (Issue #295): Aus den Höfen von `mini` kommt der Spieler nur durch die
-//! Häuser.
+//! Häuser, und von der Straße nirgends ins Leere.
 //!
 //! Gesucht wird im Grundriss gegen dieselben Kollider wie im Spiel, mit einem Kreis, der etwas
 //! schmaler ist als die Kapsel des Spielers (0,29 m). Türen zählen als zu.
@@ -102,4 +102,30 @@ fn hoefe_sind_dicht() {
     assert_eq!(out, None, "Spalt im Rand der Höfe");
     // Von Hof zu Hof ist der Weg offen.
     assert!(inside.iter().any(|&(x, _)| x > 30_000));
+}
+
+/// Von der Straße kommt er nur in die Gassen neben Haus B, nicht an den Enden vorbei, zwischen
+/// den Läden hindurch oder hinter die Haltestelle.
+#[test]
+fn strasse_ist_dicht() {
+    let plan = Plan::mini();
+    let street = PlanRect::new(0, 0, 66_000, 13_000);
+    let alleys = [20_000, 42_000].map(|x| PlanRect::new(x, -12_100, x + 2_000, 0));
+    let inside = plan.reach((11_000, 6_500));
+    let mut allowed = alleys.to_vec();
+    allowed.push(street);
+    let out = inside
+        .iter()
+        .find(|&&(x, y)| !allowed.iter().any(|r| r.contains_point(x, y)));
+    assert_eq!(out, None, "Lücke im Rand der Straße");
+    // Von Ende zu Ende ist der Weg frei, und in beide Gassen kommt er hinein.
+    for (x, y) in [
+        (1_500, 6_500),
+        (64_500, 6_500),
+        (21_000, -6_000),
+        (43_000, -6_000),
+    ] {
+        let near = |&(a, b): &(i32, i32)| (a - x).abs() < 60 && (b - y).abs() < 60;
+        assert!(inside.iter().any(near), "({x}, {y}) nicht erreicht");
+    }
 }
