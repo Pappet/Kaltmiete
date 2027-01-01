@@ -20,6 +20,6 @@
 2 12:00 4,11,-4,0,-70             0    wohnung_13_a1_von_oben.png
 2 12:00 16,14,-4,0,-70            1    wohnung_14_a4_von_oben.png
 2 12:00 26,14,-4,0,-70            1    wohnung_15_b3_von_oben.png
-2 21:00 fp:4.9,3,-10.9,-50,-35    alle wohnung_16_a3_esstisch.png
+2 21:00 fp:4.3,3,-9.0,-60,-35    alle wohnung_16_a3_esstisch.png
 2 21:00 fp:2.9,6,-6.6,80,-35      alle wohnung_17_a5_couchtisch.png
 2 12:00 fp:15.0,0,-9.9,45,-38     alle wohnung_18_bruchbude_bett.png

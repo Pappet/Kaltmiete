@@ -9,7 +9,7 @@
 ## Kontext
 
 Notiz 0075 kennt nur einzelne Einträge mit festen Koordinaten. Für 13 bewohnte Wohnungen wären
-das rund 340 Zeilen von Hand. Sie haben fast denselben Grundriss, aber ein bis vier Betten und
+das rund 350 Zeilen von Hand. Sie haben fast denselben Grundriss, aber ein bis vier Betten und
 gespiegelte Türen. Jedes Möbel mit Funktion, das dazukommt (#272, #274), rückt die anderen und
 ließe einen Teil der Koordinaten ungültig werden.
 
