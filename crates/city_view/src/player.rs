@@ -644,14 +644,15 @@ pub(crate) mod tests {
         let cam = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
         app.world_mut()
             .spawn((cam.transform(), FlyCam::new(&cam), Projection::default()));
+        let built = city_graybox::furnish_registry(&registry, "mini").unwrap();
         if ground {
-            add_ground(&mut app, &registry);
+            spawn_mini(&mut app, &built.0, &built.1);
         }
         app.insert_resource(Content {
             registry,
             district: "mini".into(),
             layout,
-            built: default(),
+            built: std::sync::Arc::new(built),
         });
         more(&mut app);
         app.finish();
