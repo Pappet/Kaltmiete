@@ -364,6 +364,24 @@ fn kulisse_untereinander() {
     );
 }
 
+/// Auf anderer Kulisse: `height` zählt ab dem Boden, darunter muss etwas stehen.
+#[test]
+fn auf_anderer_kulisse() {
+    let mug = |x: f32, height: f32| {
+        format!(
+            r#"OnDecor(prop: "coffee_mug", room: "living", x: {x}, y: -3, height: {height}),
+               Standing(prop: "dining_table", room: "living", x: 5, y: -3)"#
+        )
+    };
+    let (_, _, furn) = set_up(living(), &mug(5.2, 0.75));
+    assert_eq!(furn.decor_findings, []);
+    assert_eq!(furn.decor[0].origin_mm, [5_200, 750, -3_000]);
+    assert!(!furn.decor[0].blocks);
+    for text in [mug(5.2, 1.0), mug(4.0, 0.75)] {
+        one(living(), &text, Rule::Placement, "steht auf keiner Kulisse");
+    }
+}
+
 /// Ein Schrank quer im Flur: Beide Portale sind da, aber der Weg dazwischen ist zu. Slots
 /// braucht der Raum dafür keine.
 #[test]
@@ -451,7 +469,11 @@ fn moebel_bleiben_stehen() {
     let (gb, with) = city_graybox::furnish_registry(&reg, "mini").unwrap();
     let (_, without) = city_graybox::furnish_registry(&bare, "mini").unwrap();
     assert_eq!(with.decor_findings, []);
-    assert_eq!(with.decor.len(), reg.decor.district("mini").len());
+    // Erst die einzelnen Stücke, dann die Vorlagen.
+    let by_hand = &reg.decor.district("mini").unwrap().decor;
+    let keys = by_hand.iter().map(|d| (&d.file, &d.key));
+    let placed = with.decor.iter().map(|d| (&d.file, &d.key));
+    assert!(placed.take(by_hand.len()).eq(keys));
     assert_eq!(
         (&with.placements, &with.boxes),
         (&without.placements, &without.boxes)

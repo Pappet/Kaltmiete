@@ -1,0 +1,25 @@
+# Aufnahmeserie „Wohnungen“ (Issue #273, Notiz 0083): Wohn- und Schlafzimmer verschiedener
+# Haushalte, am Tag und im Lampenlicht, dazu die Bruchbude und die leere Wohnung.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/wohnungen.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:7.5,0,-7.2,70,-18      alle wohnung_01_a1_wohnen.png
+2 12:00 fp:0.6,0,-9.2,-90,-18     alle wohnung_02_a1_kueche.png
+2 12:00 fp:2.6,0,-1.9,20,-22      alle wohnung_03_a1_schlafen.png
+2 12:00 fp:2.5,0,-4.2,180,-22     alle wohnung_04_a1_schrank.png
+2 12:00 fp:12.6,3,-7.2,-70,-18    alle wohnung_05_a4_wohnen.png
+2 12:00 fp:19.4,3,-9.2,110,-18    alle wohnung_06_a4_sofa.png
+2 12:00 fp:17.5,3,-4.2,180,-22    alle wohnung_07_a4_schlafen.png
+2 21:00 fp:7.5,6,-7.2,70,-18      alle wohnung_08_a5_abends.png
+2 21:00 fp:37.0,3,-7.2,-50,-18    alle wohnung_09_b4_abends.png
+2 21:00 fp:2.5,3,-4.2,180,-22     alle wohnung_10_a3_schlafen_abends.png
+2 12:00 fp:19.2,0,-8.0,70,-20     alle wohnung_11_bruchbude.png
+2 12:00 fp:51.2,3,-7.2,70,-18     alle wohnung_12_c3_leer.png
+2 12:00 4,11,-4,0,-70             0    wohnung_13_a1_von_oben.png
+2 12:00 16,14,-4,0,-70            1    wohnung_14_a4_von_oben.png
+2 12:00 26,14,-4,0,-70            1    wohnung_15_b3_von_oben.png
+2 21:00 fp:4.9,3,-10.9,-50,-35    alle wohnung_16_a3_esstisch.png
+2 21:00 fp:2.9,6,-6.6,80,-35      alle wohnung_17_a5_couchtisch.png
+2 12:00 fp:15.0,0,-9.9,45,-38     alle wohnung_18_bruchbude_bett.png

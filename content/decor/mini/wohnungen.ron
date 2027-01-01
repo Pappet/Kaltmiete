@@ -1,0 +1,104 @@
+// Wohn- und Schlafzimmer aller bewohnten Wohnungen (Issue #273, Notiz 0083). Die Plätze sucht
+// `city_graybox`, was ein Raum bekommt, folgt aus seinem Schlüssel. Aussehen ansehen mit
+// `crates/city_view/shots/wohnungen.txt`, was wo steht, druckt
+// `cargo test -p city_graybox --test wohnungen -- --nocapture`.
+DecorFile(
+    templates: [
+        RoomTemplate(
+            kind: "living",
+            groups: [
+                // Zuerst, damit die Fenster frei bleiben.
+                DecorGroup(id: "vorhang", props: ["curtains"], percent: 75, place: Window()),
+                // Vor dem Sofa, wo nötig zur Seite gerückt: In den rechten Wohnungen liegt dort die Badtür.
+                DecorGroup(
+                    id: "couchtisch",
+                    props: ["coffee_table"],
+                    percent: 85,
+                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.1), (x: 0.25, z: 1.1), (x: 0.45, z: 1.1), (x: -0.45, z: 1.1)]),
+                    parts: [
+                        On(props: ["newspaper", "mail_stack"], percent: 60, x: -0.3, z: 0.05, turn: 40),
+                        On(props: ["coffee_mug", "soda_can", "water_bottle", "beer_bottle"], percent: 75, x: 0.15, z: 0.1, turn: 300),
+                        On(props: ["ashtray_full", "chips_bag", "coffee_mug"], percent: 40, x: 0.38, z: -0.1, turn: 60),
+                        On(props: ["newspaper", "pizza_box"], percent: 30, x: 0.1, y: Some(0.145), z: 0, turn: 15),
+                    ],
+                ),
+                DecorGroup(
+                    id: "teppich",
+                    props: ["rug"],
+                    percent: 65,
+                    place: Beside(object: "sofa", spots: [(x: 0, z: 1.15), (x: 0.1, z: 1.15), (x: 0.3, z: 1.2)]),
+                ),
+                DecorGroup(
+                    id: "esstisch",
+                    props: ["dining_table"],
+                    place: Free(near: Some("stove")),
+                    clear: 0.7,
+                    parts: [
+                        Beside(props: ["chair"], x: -0.3, z: 0.48, rot: 180),
+                        Beside(props: ["chair"], x: 0.3, z: -0.48),
+                        Beside(props: ["chair"], percent: 60, x: 0.33, z: 0.52, rot: 180),
+                        Beside(props: ["chair"], percent: 45, x: -0.33, z: -0.52),
+                        On(props: ["newspaper", "mail_stack"], percent: 65, x: -0.45, z: 0.1, turn: 35),
+                        On(props: ["coffee_mug"], percent: 70, x: -0.12, z: 0.05, turn: 300),
+                        On(props: ["milk_carton", "water_bottle", "soda_can"], percent: 60, x: 0.1, z: -0.02, turn: 90),
+                        On(props: ["bread_loaf", "bread_roll_bag", "soup_bowl"], percent: 55, x: 0.42, z: 0.02, turn: 50),
+                        On(props: ["key_ring", "smartphone"], percent: 60, x: 0.3, z: 0.17, turn: 90),
+                    ],
+                ),
+                DecorGroup(id: "garderobe", props: ["coat_rack"], percent: 75, place: Wall()),
+                DecorGroup(
+                    id: "regal",
+                    props: ["bookshelf"],
+                    percent: 85,
+                    place: Wall(near: Some("sofa")),
+                ),
+                DecorGroup(
+                    id: "kommode",
+                    props: ["dresser", "shoe_rack", "bookshelf"],
+                    percent: 70,
+                    place: Wall(),
+                ),
+                DecorGroup(id: "pflanze", props: ["houseplant"], percent: 70, place: Wall()),
+                DecorGroup(id: "waesche", props: ["drying_rack"], percent: 25, place: Free(), clear: 0.5),
+                // Auf dem Boden an die Wand gelehnt.
+                DecorGroup(id: "beutel", props: ["tote_bag"], percent: 45, place: Hang(height: 0)),
+                DecorGroup(id: "bild_sofa", props: ["picture_frame"], percent: 80, place: Hang(height: 1.35, near: Some("sofa"))),
+                DecorGroup(id: "bild", props: ["picture_frame", "wall_calendar"], percent: 60, place: Hang(height: 1.4)),
+                DecorGroup(id: "uhr", props: ["wall_clock_retro", "wall_calendar"], percent: 55, place: Hang(height: 1.75, near: Some("stove"))),
+            ],
+        ),
+        RoomTemplate(
+            kind: "bedroom",
+            groups: [
+                DecorGroup(id: "vorhang", props: ["curtains"], percent: 85, place: Window()),
+                DecorGroup(
+                    id: "nachttisch",
+                    props: ["nightstand"],
+                    percent: 80,
+                    place: Beside(object: "bed", spots: [(x: 0.85, z: -0.75), (x: -0.85, z: -0.75)]),
+                    parts: [
+                        On(props: ["coffee_mug", "water_bottle", "soda_can"], percent: 55, x: 0.12, z: -0.08, turn: 300),
+                        On(props: ["smartphone", "key_ring"], percent: 60, x: -0.1, z: 0.08, turn: 60),
+                        On(props: ["newspaper", "mail_stack"], percent: 30, x: -0.05, z: -0.1, turn: 20),
+                    ],
+                ),
+                DecorGroup(id: "schrank", props: ["wardrobe"], place: Wall()),
+                DecorGroup(
+                    id: "kommode",
+                    props: ["dresser"],
+                    percent: 75,
+                    place: Wall(),
+                    parts: [
+                        On(props: ["radio"], percent: 50, x: -0.25, z: -0.05),
+                        On(props: ["mail_stack", "newspaper"], percent: 45, x: 0.05, z: 0.02, turn: 30),
+                        On(props: ["key_ring", "smartphone", "coffee_mug"], percent: 60, x: 0.33, z: 0.02, turn: 90),
+                    ],
+                ),
+                DecorGroup(id: "waesche", props: ["laundry_basket"], percent: 50, place: Wall()),
+                DecorGroup(id: "stuhl", props: ["chair"], percent: 40, place: Wall()),
+                DecorGroup(id: "bild", props: ["picture_frame"], percent: 65, place: Hang(height: 1.45, near: Some("bed"))),
+                DecorGroup(id: "kalender", props: ["wall_calendar", "picture_frame"], percent: 40, place: Hang(height: 1.4)),
+            ],
+        ),
+    ],
+)

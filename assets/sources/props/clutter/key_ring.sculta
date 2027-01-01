@@ -3,13 +3,13 @@
 # Ausrichtung: -Y ist Vorderseite (Schlüsselbärte zeigen nach vorn).
 
 # Metallring hinten (+Y), flach liegend
-_ring = torus(0.015, 0.0026, segs=16, rings=8) | move(0, 0.032, 0.0026)
+_ring = torus(0.015, 0.0026, segs=12, rings=4) | move(0, 0.032, 0.0026)
 
 # Hilfsfunktion für einen einfachen Schlüssel in der XY-Ebene (Griff bei y=0, Bart Richtung -Y)
 def flat_key(len, blade_w, head_r) = union([
     # Schlüsselkopf (flacher Ring)
-    cyl(head_r, 0.0026, segs=12, z0=0)
-      | cut(cyl(0.0032, 0.006, segs=8, z0=-0.002, at=(0, head_r * 0.32, 0))),
+    cyl(head_r, 0.0026, segs=8, z0=0)
+      | cut(cyl(0.0032, 0.006, segs=4, z0=-0.002, at=(0, head_r * 0.32, 0))),
     # Schaft
     box(blade_w, len, 0.0024, z0=0) | move(0, -head_r - len/2 + 0.004, 0),
     # Zwei einfache Bartzacken
