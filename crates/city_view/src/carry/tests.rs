@@ -343,13 +343,13 @@ fn liste_der_tasche() {
     ];
     let page = act_text::bag(&all, Some(ItemId(2)), 6, 10, &registry);
     let want = BagPage {
-        title: "Tasche 3 von 6".into(),
+        title: "Tasche · Platz 3 von 6".into(),
         rows: vec![
             ("  Werkzeug · rechte Hand".into(), false),
             ("> Bier · 0,08 € Pfand · unbezahlt".into(), true),
             ("  Leere Wasserflasche · 0,25 € Pfand".into(), false),
         ],
-        keys: "C nächster · V ablegen · I zu",
+        keys: "C nächster · V ablegen · I schließt",
     };
     assert_eq!(page, want);
     let many: Vec<_> = (0..12)
@@ -361,6 +361,6 @@ fn liste_der_tasche() {
     assert_eq!(page.rows[9].0, "  und 3 weitere");
     assert_eq!(
         act_text::bag(&[], None, 6, 10, &registry).keys,
-        "leer · I zu"
+        "leer · I schließt"
     );
 }

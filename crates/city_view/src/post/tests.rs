@@ -579,6 +579,11 @@ fn rueckstand_zahlen_mit_eingabe() {
     let registry = registry();
     let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
     assert!(page.keys.contains("Eingabe zahlt"), "{}", page.keys);
+    // In der Pause ginge nichts hinaus, und das steht da.
+    tap(&mut app, KeyCode::Space);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!((note(&app), wishes(&app).len()), (PAUSED, 0));
+    tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::Enter);
     after_a_tick(&mut app);
     assert_eq!(sim(&app).player_rent().unwrap().arrears, Money::ZERO);

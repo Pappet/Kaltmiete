@@ -199,7 +199,12 @@ fn e_oeffnet_und_schliesst_die_tuer() {
     assert!((0.29..0.31).contains(&gap), "{gap}");
     assert_eq!(state(&app, &o), (0.0, false));
 
+    // Auch mit offener, leerer Tasche: Dort steht weiter „E öffnen“.
+    let mut bag = Bag::default();
+    bag.open = true;
+    app.insert_resource(bag);
     face_door(&mut app, &o, beside(&o, home, 1.0, 0.0));
+    assert_eq!(hint(&mut app).unwrap(), "Tür\nE öffnen");
     tap(&mut app, KeyCode::KeyE);
     frames(&mut app, 20);
     assert_eq!(state(&app, &o), (1.0, true));
