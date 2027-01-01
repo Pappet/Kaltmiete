@@ -73,11 +73,11 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0067 | Freizeit der Untätigen, Getränke von Hand, Waschraum, Sofa | vorgeschlagen, zehn Punkte vorläufig |
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
-| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, sechzehn Punkte vorläufig |
+| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig |
 | 0071 | Replay ab Speicherstand | vorgeschlagen, sechs Punkte vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
 | 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
-| 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, zwei Punkte vorläufig |
-| 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zehn Punkte vorläufig |
+| 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, ein Punkt festgelegt, fünf vorläufig |
+| 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zwei Punkte festgelegt, acht vorläufig |
 | 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |
