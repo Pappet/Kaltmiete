@@ -46,7 +46,9 @@ use city_physics::prelude::*;
 use crate::act::Doing;
 use crate::args::PlayerChoice;
 use crate::bridge::Clockwork;
-use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
+use crate::camera::{
+    CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn, unfocused,
+};
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
@@ -422,10 +424,10 @@ pub fn input(
     doing: Option<Res<Doing>>,
     mut clock: ResMut<Clockwork>,
     mut player: ResMut<Player>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
 ) {
     player.input = WalkInput::default();
-    if window.is_some_and(|w| !w.focused) {
+    if unfocused(&window) {
         return;
     }
     if clock.scale != TimeScale::X1 {
@@ -642,13 +644,15 @@ pub(crate) mod tests {
         let cam = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
         app.world_mut()
             .spawn((cam.transform(), FlyCam::new(&cam), Projection::default()));
+        let built = city_graybox::furnish_registry(&registry, "mini").unwrap();
         if ground {
-            add_ground(&mut app, &registry);
+            spawn_mini(&mut app, &built.0, &built.1);
         }
         app.insert_resource(Content {
             registry,
             district: "mini".into(),
             layout,
+            built: std::sync::Arc::new(built),
         });
         more(&mut app);
         app.finish();

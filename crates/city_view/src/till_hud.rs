@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE, show_node};
 use crate::aim::{HINT_GAP, shown};
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND, set_text};
+use crate::hud::{HudRoot, LABEL_SIZE, Labels, set_text, text_box};
 use crate::player::ViewMode;
 use crate::till::{Desk, follow};
 use crate::till_text::{self, MOST_LINES};
@@ -62,12 +62,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
         ..default()
     };
     commands.spawn((row, ChildOf(root.0))).with_children(|row| {
-        let mut frame = row.spawn((
-            TillBox,
-            frame,
-            BackgroundColor(TEXT_BACKGROUND),
-            Visibility::Hidden,
-        ));
+        let mut frame = row.spawn((TillBox, frame, text_box(), Visibility::Hidden));
         frame.with_children(|lines| {
             for i in 0..MOST_LINES {
                 lines.spawn(line(TillLine::Good(i), TEXT_SIZE, FREE));

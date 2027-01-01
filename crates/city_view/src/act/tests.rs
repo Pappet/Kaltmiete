@@ -21,6 +21,7 @@ use crate::recorder::{self, Recorder, RecorderPlugin};
 use crate::till::TillPlugin;
 use crate::walk_tests::{middle_of, registry, route};
 use bevy::ecs::system::RunSystemOnce;
+use bevy::window::PrimaryWindow;
 use city_content::ScenarioDef;
 use city_core::AgentId;
 use city_graybox::Side;

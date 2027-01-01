@@ -250,17 +250,18 @@ fn write_vec3(h: &mut StateHasher, v: Vec3) {
     h.write_f32(v.z);
 }
 
-/// Wunsch nach dem Autopilot nach `intent`: Wer steuert, schaltet ihn aus, auch mit
-/// unveränderter Pose. Umsehen als Beobachter, Tempo, Meldung und Postfach nicht.
-fn wants_autopilot(before: bool, intent: &Intent) -> bool {
+/// Wunsch nach dem Autopilot aus `intent`, `None`, wenn er nichts daran ändert: Wer steuert,
+/// schaltet ihn aus, auch mit unveränderter Pose. Umsehen als Beobachter, Tempo, Meldung und
+/// Postfach nicht. Auch die Ansicht fragt hier, solange der Intent noch aussteht.
+pub fn wants_autopilot(intent: &Intent) -> Option<bool> {
     match intent {
-        Intent::SetAutopilot(on) => *on,
+        Intent::SetAutopilot(on) => Some(*on),
         Intent::PlayerPose { .. }
         | Intent::ChooseInteraction { .. }
         | Intent::AbortInteraction
         | Intent::CompleteInteraction { .. }
         | Intent::AutomateInteraction
-        | Intent::UseItem { .. } => false,
+        | Intent::UseItem { .. } => Some(false),
         Intent::ReportDefect { .. }
         | Intent::MarkMessagesRead { .. }
         | Intent::SetFocus { .. }
@@ -268,7 +269,7 @@ fn wants_autopilot(before: bool, intent: &Intent) -> bool {
         | Intent::SetDoor { .. }
         | Intent::PayArrears { .. }
         | Intent::SetLapse(_)
-        | Intent::SetTimeScale(_) => before,
+        | Intent::SetTimeScale(_) => None,
     }
 }
 
@@ -287,7 +288,7 @@ pub fn apply_intents(
     }
     for intent in due {
         lapse.apply(&intent, clock.now, &mailbox);
-        inputs.autopilot = wants_autopilot(inputs.autopilot, &intent);
+        inputs.autopilot = wants_autopilot(&intent).unwrap_or(inputs.autopilot);
         match intent {
             Intent::PlayerPose {
                 position,
