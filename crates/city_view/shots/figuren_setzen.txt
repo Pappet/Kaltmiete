@@ -16,31 +16,31 @@
 
 licht tag
 
-2 03:28:29 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_1.png
-2 03:28:33 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_2.png
-2 03:28:37 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_3.png
-2 03:28:41 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_4.png
-2 03:28:45 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_5.png
-2 03:28:49 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_hin_6.png
-2 03:31:50 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_1.png
-2 03:31:54 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_2.png
-2 03:31:57 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_3.png
-2 03:32:00 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_4.png
-2 03:32:02 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_5.png
-2 03:32:04 folge:Peter_Schwarz@0.2,2.0,2.8  auto  setzen_toilette_mann_auf_6.png
+2 03:28:29 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_1.png
+2 03:28:33 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_2.png
+2 03:28:37 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_3.png
+2 03:28:41 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_4.png
+2 03:28:45 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_5.png
+2 03:28:49 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_hin_6.png
+2 03:31:50 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_1.png
+2 03:31:54 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_2.png
+2 03:31:57 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_3.png
+2 03:32:00 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_4.png
+2 03:32:02 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_5.png
+2 03:32:04 folge:Peter_Schwarz@-0.7,2.0,2.7 auto  setzen_toilette_mann_auf_6.png
 
-2 06:23:45 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_1.png
-2 06:23:49 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_2.png
-2 06:23:53 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_3.png
-2 06:23:57 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_4.png
-2 06:24:01 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_5.png
-2 06:24:05 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_hin_6.png
-2 06:26:33 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_1.png
-2 06:26:37 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_2.png
-2 06:26:40 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_3.png
-2 06:26:43 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_4.png
-2 06:26:45 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_5.png
-2 06:26:47 folge:Petra@0.2,2.0,2.8          auto  setzen_toilette_frau_auf_6.png
+2 06:23:45 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_1.png
+2 06:23:49 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_2.png
+2 06:23:53 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_3.png
+2 06:23:57 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_4.png
+2 06:24:01 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_5.png
+2 06:24:05 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_hin_6.png
+2 06:26:33 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_1.png
+2 06:26:37 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_2.png
+2 06:26:40 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_3.png
+2 06:26:43 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_4.png
+2 06:26:45 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_5.png
+2 06:26:47 folge:Petra@-0.7,2.0,2.7         auto  setzen_toilette_frau_auf_6.png
 
 2 08:42:55 folge:Jan@2.3,1.6,-2.3           auto  setzen_sofa_mann_hin_1.png
 2 08:42:59 folge:Jan@2.3,1.6,-2.3           auto  setzen_sofa_mann_hin_2.png

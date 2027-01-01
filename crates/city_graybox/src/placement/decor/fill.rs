@@ -8,7 +8,7 @@
 //! an Uhr oder Zufall der Simulation. Alles in ganzen mm und fester Reihenfolge.
 
 use super::*;
-use city_content::{DecorGroup, DecorPart, GroupPlace, Occupancy, RoomTemplate};
+use city_content::{DecorGroup, DecorPart, GroupPlace, Occupancy, RoomTemplate, UnitKind};
 
 /// Schritt der Plätze an der Wand und im Raum.
 const STEP_MM: i32 = 100;
@@ -60,13 +60,11 @@ pub(super) fn fill<'a>(
     pieces: &mut Vec<Piece<'a>>,
 ) {
     let homes = (town.def.buildings.iter()).flat_map(|b| &b.units);
-    let homes: BTreeMap<&str, bool> = homes
+    // Je Einheit: bewohnt von einem Haushalt, überhaupt eine Wohnung.
+    let homes: BTreeMap<&str, (bool, bool)> = homes
         .map(|u| {
             let lived_in = matches!(u.occupancy, Some(Occupancy::Household { .. }));
-            (
-                &*u.id,
-                lived_in || u.kind != city_content::UnitKind::Apartment,
-            )
+            (&*u.id, (lived_in, u.kind == UnitKind::Apartment))
         })
         .collect();
     let mut fronts: BTreeMap<PlaceId, Vec<PlanRect>> = BTreeMap::new();
@@ -75,8 +73,10 @@ pub(super) fn fill<'a>(
             let Some(meta) = town.layout.place_meta(space.place) else {
                 continue;
             };
-            let unit = meta.unit_id.as_deref();
-            if meta.kind != template.kind || unit.is_some_and(|u| !homes[u]) {
+            let unit = meta.unit_id.as_deref().map(|u| homes[u]);
+            let (lived_in, apartment) = unit.unwrap_or((false, false));
+            let meant = lived_in || !(apartment || template.only_homes);
+            if meta.kind != template.kind || !meant {
                 continue;
             }
             let room = rooms
@@ -230,6 +230,10 @@ impl<'a> Work<'_, 'a> {
     ) -> Vec<DecorDef> {
         let inner = self.room.inner;
         let goal = target.and_then(|p| p.footprint);
+        let too_far = |plan: &PlanRect| match (goal, group.within) {
+            (Some(g), Some(within)) => gap(&g, plan) > i64::from(within.0),
+            _ => false,
+        };
         // Je kleiner der Schlüssel, desto besser; zuletzt entscheidet das Los.
         let mut out: Vec<((i64, u64), DecorDef)> = Vec::new();
         let mut add = |rank: i64, def| {
@@ -249,7 +253,10 @@ impl<'a> Work<'_, 'a> {
                         // Gleich nah am Ziel gewinnt der Platz mit sauberer Fuge.
                         let near = goal.map_or(0, |g| gap(&g, &plan).max(SEAM_MM.into()));
                         let rank = near * 2 + i64::from(!snug);
-                        if self.is_open(prop, &plan) && self.front_is_free(&plan, rot) {
+                        if !too_far(&plan)
+                            && self.is_open(prop, &plan)
+                            && self.front_is_free(&plan, rot)
+                        {
                             add(rank, def);
                         }
                     }
@@ -274,7 +281,7 @@ impl<'a> Work<'_, 'a> {
                     for along_mm in grid.chain(middle) {
                         let (at, rot) = on_wall(prop, &inner, side(wall), along_mm);
                         let plan = plan_at(prop, at, rot);
-                        if !inner.contains_rect(&plan) {
+                        if !inner.contains_rect(&plan) || too_far(&plan) {
                             continue;
                         }
                         let off = middle.map_or(0, |m| i64::from((m - along_mm).abs()));
@@ -300,6 +307,7 @@ impl<'a> Work<'_, 'a> {
                             let plan = plan_at(prop, [x, y], rot);
                             let around = plan.grow(group.clear_mm);
                             if inner.contains_rect(&around)
+                                && !too_far(&plan)
                                 && self.is_open(prop, &plan)
                                 && !self.solid().any(|f| f.overlaps(&around))
                                 && !self.room.hard().any(|h| h.overlaps(&around))

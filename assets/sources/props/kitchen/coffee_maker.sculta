@@ -11,14 +11,14 @@ _column = box(0.18, 0.088, 0.285, at=(0, 0.068, 0.03 + 0.285/2))
 _top_arm = box(0.18, 0.215, 0.042, at=(0, 0.004, 0.302))
   | bevel(vertical, 0.020, segs=2)
   | bevel(top_rim, 0.006, segs=1)
-_filter_cone = cone(0.038, 0.064, 0.092, segs=24, at=(0, -0.036, 0.238))
+_filter_cone = cone(0.038, 0.064, 0.092, segs=16, at=(0, -0.036, 0.238))
   | smooth(35)
 
 housing = union([_base_plate, _column, _top_arm, _filter_cone])
   | mat("appliance_anthracite", color=(0.18, 0.19, 0.21), roughness=0.38)
 
 # Gebürstete Edelstahl-Akzente (Warmhalteplatte + Frontblende oben)
-hotplate = cyl(0.062, 0.008, segs=26, z0=0.034)
+hotplate = cyl(0.062, 0.008, segs=16, z0=0.034)
   | move(0, -0.036, 0)
   | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.24)
 
@@ -33,10 +33,10 @@ water_lid = box(0.15, 0.075, 0.014, z0=0.320)
   | bevel(top_rim, 0.004, segs=1)
   | mat("lid_dark", color=(0.13, 0.14, 0.16), roughness=0.42)
 
-# Transluzenter Wasserstandsanzeiger hinten seitlich (+Y / -X)
+# Deckender Wasserstandsanzeiger hinten seitlich (+Y / -X)
 water_gauge = box(0.014, 0.032, 0.20, at=(-0.085, 0.068, 0.165))
   | bevel(vertical, 0.003, segs=1)
-  | mat("water_clear", color=(0.72, 0.88, 0.96), alpha=0.45, roughness=0.10)
+  | mat("water_clear", color=(0.42, 0.50, 0.55), roughness=0.10)
 
 # Rot beleuchteter Netzschalter vorn rechts am Sockel
 power_switch = box(0.016, 0.014, 0.016, at=(0.070, -0.112, 0.020))
@@ -58,7 +58,7 @@ carafe_glass = revolve([
     (0.060, 0.058),
     (0.045, 0.046),
     (0.000, 0.046),
-], segs=28)
+], segs=18)
   | move(0, -0.036, 0)
   | smooth(45)
   | mat("carafe_glass", color=(0.82, 0.90, 0.92), alpha=0.38, roughness=0.07, metallic=0.05)
@@ -70,18 +70,17 @@ coffee_liquid = revolve([
     (0.060, 0.082),
     (0.054, 0.108),
     (0.000, 0.108),
-], segs=24)
+], segs=18)
   | move(0, -0.036, 0)
   | smooth(40)
   | mat("coffee_dark", color=(0.11, 0.05, 0.02), roughness=0.14)
 
 # Schwarzer Kannen-Deckel, Haltering und Griff vorn (-Y)
-_carafe_ring = pipe(0.051, 0.046, 0.020) | move(0, -0.036, 0.154)
-_carafe_lid = cyl(0.051, 0.014, segs=26, z0=0.160)
+_carafe_ring = pipe(0.051, 0.046, 0.020, segs=18) | move(0, -0.036, 0.154)
+_carafe_lid = cyl(0.051, 0.014, segs=18, z0=0.160)
   | bevel(top_rim, 0.003, segs=1)
   | move(0, -0.036, 0)
-_handle_arc = arc_tube(center=(0, 0, 0), rx=0.042, rz=0.048, start=-90, end=90, r=0.008)
-  | rot(0, 0, -90)
+_handle_arc = tube([(0, 0, -0.048), (0, -0.0297, -0.0339), (0, -0.042, 0), (0, -0.0297, 0.0339), (0, 0, 0.048)], r=0.008, segs=6)
   | move(0, -0.084, 0.108)
 _handle_top_join = box(0.016, 0.020, 0.014, at=(0, -0.086, 0.154))
 _handle_bot_join = box(0.016, 0.020, 0.014, at=(0, -0.088, 0.062))

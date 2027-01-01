@@ -1,0 +1,26 @@
+# Aufnahmeserie „Küchen und Bäder“ (Issue #274, Notiz 0090): Herd, Spüle und Bad verschiedener
+# Haushalte, am Tag und im Lampenlicht, dazu Küche und Bad der Bruchbude.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/kuechen_baeder.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:6.1,0,-8.7,-36,-18      alle kueche_01_a1_herd.png
+2 12:00 fp:1.9,0,-9.6,28,-20       alle kueche_02_a1_spuele.png
+2 12:00 fp:6.1,3,-8.5,-36,-18      alle kueche_03_a3_herd.png
+2 12:00 fp:18.1,3,-8.5,-36,-18     alle kueche_04_a4_herd.png
+2 12:00 fp:28.1,6,-8.5,-36,-18     alle kueche_05_b3_herd.png
+2 12:00 fp:40.1,6,-8.3,-36,-18     alle kueche_06_b4_herd_am_fenster.png
+2 21:00 fp:28.1,9,-8.5,-36,-18     alle kueche_07_b5_abends.png
+2 12:00 fp:18.9,3,-9.9,-90,-35     alle kueche_08_a4_arbeitsplatte.png
+2 12:00 fp:22.9,6,-10.7,0,-30      alle kueche_09_b3_abwasch.png
+2 12:00 fp:17.9,0,-7.6,205,-18     alle kueche_10_bruchbude.png
+2 12:00 fp:27.5,3,-1.0,-36,-20     alle bad_01_b1.png
+2 12:00 fp:50.4,0,-4.3,205,-22     alle bad_02_c1_hinten.png
+2 12:00 fp:12.5,3,-1.0,-36,-20     alle bad_03_a4.png
+2 12:00 fp:5.5,3,-1.5,-36,-20      alle bad_04_a3.png
+2 21:00 fp:5.9,6,-2.2,-45,-15      alle bad_05_a5_abends.png
+2 12:00 fp:35.2,6,-4.5,200,-22     alle bad_06_b4_hinten.png
+2 12:00 fp:35.6,9,-3.6,130,-22     alle bad_08_b6_schraenkchen.png
+2 12:00 fp:14.4,0,-1.5,30,-25      alle bad_07_bruchbude.png
+2 12:00 4,11,-4,0,-70              0    kueche_11_a1_von_oben.png
