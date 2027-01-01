@@ -15,7 +15,7 @@ Die Bildrate darf nicht leiden.
 
 **Woran es liegt:** Licht ist heute eine Zahl je Raum und Blickrichtung (`daylight::texel`). Eine Lampe
 hat keinen Ort. Jedes Stockwerk eines Treppenhauses ist ein eigener Raum, also springt die Helligkeit
-genau an der Decke, mit dem Zeitlicht im Erdgeschoss auf das 6,9-Fache. Draußen gibt es nur einen
+genau an der Decke, wenn nur das Erdgeschoss Licht hat auf das 6,9-Fache. Draußen gibt es nur einen
 Wert für alles. Laternen, Schilder und die Glut im Ofen sind helle Flächen, die nichts beleuchten; der
 Bildschirm des Fernsehers ist nicht einmal hell.
 
@@ -102,7 +102,7 @@ von heute, rechts das Feld. Beides sind Bilder des Spikes, nicht des Spiels; Far
 - Mit zufälligen Strahlen je Punkt war das Feld fleckig. Dieselben Strahlen an jedem Punkt beheben das
   weitgehend; an Wänden nahe der Lampe bleiben schwache Schlieren.
 - Oben im Treppenhaus bleibt es trotz Licht unten recht dunkel, weil Wände um die Treppe stehen. Dagegen
-  hilft Frage 1.
+  hilft das Zeitlicht für das ganze Haus (Frage 1).
 - **Nicht geprüft:** Kosten auf einer Grafikkarte, Himmel im Feld, offene Türen, echte Modelle.
 
 ## Leistung
@@ -156,8 +156,8 @@ Schritt 2 löst das Treppenhaus. Nach jedem Schritt kann man aufhören und hat e
 
 ## Fragen an Peter
 
-1. **Schaltet das Zeitlicht das ganze Treppenhaus statt nur eines Stockwerks?** Empfehlung: ja, wie in echten
-   Mietshäusern. Das ginge auch sofort, unabhängig vom Umbau.
+1. **Schaltet das Zeitlicht das ganze Treppenhaus statt nur eines Stockwerks?** Ja, sofort (Peter,
+   2027-01-01). Gebaut, Notiz 0068.
 2. **Dürfen unbeleuchtete Räume dunkler werden als heute?** Empfehlung: ja, innen das halbe Restlicht,
    draußen unverändert. Erst Dunkelheit macht Lampen sichtbar.
 3. **Wann leuchten Ladenschilder?** Empfehlung: im Dunkeln bis zum Ladenschluss, morgens ab Öffnung.

@@ -97,4 +97,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0097 | Reparatur im eigenen Haus | vorgeschlagen, sechs Punkte vorläufig |
 | 0098 | Neuvermietung: Inserat, Bewerber, Einzug | vorgeschlagen, neun Punkte vorläufig |
 | 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, zwei Punkte vorläufig |
-| 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, drei Fragen offen |
+| 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, zwei Fragen offen |
