@@ -149,17 +149,17 @@ mod tests {
         let furn = city_graybox::furnish_registry(&registry, "mini").unwrap().1;
         let layout = registry.district_layout("mini").unwrap();
         let finish = materials(&mut Assets::default()).def.district;
-        let worst = |unit: Option<&str>| {
+        let worst = |unit: &str| {
             let of = |d: &&DecorPlacement| {
                 let meta = layout.place_meta(d.place).unwrap();
-                d.building.is_some() && meta.unit_id.as_deref() == unit
+                d.building.is_some() && meta.unit_id.as_deref() == Some(unit)
             };
             let states = furn.decor.iter().filter(of);
             let states = states.map(|d| decor_state(&finish, layout, d));
             states.reduce(f32::min).unwrap()
         };
-        assert!(worst(Some("a_flat_2")) < worst(Some("a_flat_1")));
-        assert_eq!(worst(None), finish.furniture);
+        assert!(worst("a_flat_2") < worst("a_flat_1"));
+        assert_eq!(worst("a_flat_1"), finish.furniture);
         let outside = furn.decor.iter().find(|d| d.building.is_none()).unwrap();
         assert_eq!(decor_state(&finish, layout, outside), finish.outside);
     }
