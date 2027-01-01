@@ -41,9 +41,9 @@ licht tag
 2 03:00    folge:Peter_Schwarz@2.0,2.1,1.0   auto  figuren_14_bett_mann.png
 2 03:00    folge:Petra@-1.5,1.9,2.0          auto  figuren_15_bett_frau.png
 2 03:55    folge:Peter_Schwarz@1.2,1.4,4.0   auto  figuren_16_dusche_mann.png
-2 03:30:00 folge:Peter_Schwarz@0.2,1.7,2.4   auto  figuren_17_toilette_mann.png
+2 03:30:00 folge:Peter_Schwarz@-0.7,1.7,2.3  auto  figuren_17_toilette_mann.png
 2 06:25    folge:Elif@1.2,1.4,4.0            auto  figuren_18_dusche_frau.png
-2 06:25    folge:Petra@0.2,1.7,2.4           auto  figuren_19_toilette_frau.png
+2 06:25    folge:Petra@-0.7,1.7,2.3          auto  figuren_19_toilette_frau.png
 2 09:00    folge:Jan@1.9,1.3,-1.9            auto  figuren_20_sofa_mann.png
 2 09:00    folge:Sofia@1.9,1.3,-1.9          auto  figuren_21_sofa_frau.png
 2 09:00    folge:Marco@2.1,1.5,3.1           auto  figuren_22_fernsehen_mann.png
