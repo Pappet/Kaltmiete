@@ -274,7 +274,7 @@ const LINE_HEIGHT: f32 = 0.1;
 /// einer Messung also vor dem Messfenster. So hält es auch die Sonne mit ihren Schatten.
 pub const WARM_UP_FRAMES: u32 = 60;
 
-/// Zeichnet den Weg. Eigenes Plugin, denn es braucht Bevys Gizmos.
+/// Zeichnet den Weg, nur im Beobachter: Zu Fuß sähe man Fremde durch Wände. Eigenes Plugin, denn es braucht Bevys Gizmos.
 pub struct PathPlugin;
 
 impl Plugin for PathPlugin {
@@ -297,6 +297,7 @@ fn draw_path(
     inspected: Res<Inspected>,
     labels: Res<Labels>,
     clock: Res<Clockwork>,
+    (mode, doors): (Res<ViewMode>, Option<Res<Doors>>),
     (sim, content): (Res<Sim>, Res<Content>),
     scene: Res<CurrentScene>,
     mut frame: Local<u32>,
@@ -322,7 +323,12 @@ fn draw_path(
         };
         draw(path, Color::NONE, Color::NONE);
     }
-    let Some(id) = inspected.agent.filter(|_| labels.on) else {
+    // Ein Bild aus den Augen des Spielers kennt eine Serie nur an `viewer`.
+    let on_foot = match clock.held {
+        true => doors.is_some_and(|d| d.viewer.is_some()),
+        false => *mode == ViewMode::FirstPerson,
+    };
+    let Some(id) = inspected.agent.filter(|_| labels.on && !on_foot) else {
         return;
     };
     // In der Außenwelt und in der Tram ist er nicht in der Szene.
@@ -786,6 +792,13 @@ pub(crate) mod tests {
             // Die laufende Kante kräftig, die danach blass.
             let colors = colors(&mut app).unwrap();
             assert!(colors.contains(&WALKED.into()) && colors.contains(&PLANNED.into()));
+            // Zu Fuß sieht man sie nicht.
+            if !held {
+                app.insert_resource(ViewMode::FirstPerson);
+                assert!(!drawn(&mut app));
+                app.insert_resource(ViewMode::Observer);
+                assert!(drawn(&mut app));
+            }
             app.world_mut().resource_mut::<Labels>().on = false;
             assert!(!drawn(&mut app));
         }

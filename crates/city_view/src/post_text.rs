@@ -145,7 +145,7 @@ fn since(at: SimTime, now: SimTime) -> String {
         .map_or(text.clone(), str::to_owned)
 }
 
-fn clock_only(at: SimTime) -> String {
+pub fn clock_only(at: SimTime) -> String {
     format!("{:02}:{:02}", at.hour(), at.minute())
 }
 

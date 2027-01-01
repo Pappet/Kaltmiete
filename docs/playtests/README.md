@@ -62,7 +62,7 @@ cargo run --release -p city_view
 
 | | |
 | --- | --- |
-| Aufhören | Fenster schließen, das speichert. Oder `F10` → „Speichern und beenden“ |
+| Aufhören | Fenster schließen, das speichert. Oder `Esc` → „Speichern und beenden“ |
 | Weiterspielen | Starten, „Fortsetzen“ |
 | Zwischendurch sichern | `F8`, ein Platz je Spiel |
 | Zurück zu einem Stand | `F9`; dazu gibt es drei Autosaves, je einen kurz nach 04:00 |

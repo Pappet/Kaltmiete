@@ -49,7 +49,7 @@ Das ist bekannt oder so gewollt:
 
 - [ ] Alle Treppen hinauf und in den Keller, auch rennend, ohne hängen zu bleiben (Kriterium 1).
 - Zeitlicht statt Schalter (0068/1). Rennend muss man vor Türen kurz warten (0068/12).
-- Fremde Wohnungen sind zu. Reicht das Wort „Abgeschlossen“ (0043/1)?
+- Fremde Wohnungen sind zu, dort steht „Abgeschlossen“ (0043/1).
 - Irina Schulz, die Flaschensammlerin, wohnt nebenan. Begegnet man ihr (0081/17)?
 
 ### Straße und Höfe

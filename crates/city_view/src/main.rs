@@ -59,6 +59,7 @@ mod glb;
 mod glide;
 mod graybox;
 mod hands;
+mod hours;
 mod hud;
 mod inspect;
 mod intent_log;

@@ -1179,7 +1179,7 @@ postfach 1 00:00:10 auf
             page("Warten", "Bis 08:00 · 40 min"),
             line("Du wartest bis 09:00\n1 beendet"),
             page("Schlafen", "Wecker 07:00 · 7 h 59 min · höchstens 8 h"),
-            line("Du schläfst bis 07:00\n1 beendet"),
+            line("Du schläfst bis 07:00\nF steht auf"),
             line("07:00 – dein Wecker"),
             post,
         ];
