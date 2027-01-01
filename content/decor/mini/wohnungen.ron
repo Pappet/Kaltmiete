@@ -44,7 +44,7 @@ DecorFile(
                         On(props: ["coffee_mug"], percent: 70, x: -0.12, z: 0.05, turn: 300),
                         On(props: ["milk_carton", "water_bottle", "soda_can"], percent: 60, x: 0.1, z: -0.02, turn: 90),
                         On(props: ["bread_loaf", "bread_roll_bag", "soup_bowl"], percent: 55, x: 0.42, z: 0.02, turn: 50),
-                        On(props: ["key_ring", "smartphone"], percent: 60, x: 0.3, z: 0.17, turn: 90),
+                        On(props: ["key_ring", "landline_phone"], percent: 60, x: 0.3, z: 0.17, turn: 90),
                     ],
                 ),
                 DecorGroup(id: "garderobe", props: ["coat_rack"], percent: 75, place: Wall()),
@@ -80,7 +80,7 @@ DecorFile(
                     place: Beside(object: "bed", spots: [(x: 0.85, z: -0.75), (x: -0.85, z: -0.75)]),
                     parts: [
                         On(props: ["coffee_mug", "water_bottle", "soda_can"], percent: 55, x: 0.12, z: -0.08, turn: 300),
-                        On(props: ["smartphone", "key_ring"], percent: 60, x: -0.1, z: 0.08, turn: 60),
+                        On(props: ["landline_phone", "key_ring"], percent: 60, x: -0.1, z: 0.08, turn: 60),
                         On(props: ["newspaper", "mail_stack"], percent: 30, x: -0.05, z: -0.1, turn: 20),
                     ],
                 ),
@@ -93,7 +93,7 @@ DecorFile(
                     parts: [
                         On(props: ["radio"], percent: 50, x: -0.25, z: -0.05),
                         On(props: ["mail_stack", "newspaper"], percent: 45, x: 0.05, z: 0.02, turn: 30),
-                        On(props: ["key_ring", "smartphone", "coffee_mug"], percent: 60, x: 0.33, z: 0.02, turn: 90),
+                        On(props: ["key_ring", "landline_phone", "coffee_mug"], percent: 60, x: 0.33, z: 0.02, turn: 90),
                     ],
                 ),
                 DecorGroup(id: "waesche", props: ["laundry_basket"], percent: 50, place: Wall()),
