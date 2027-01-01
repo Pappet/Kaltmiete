@@ -1,6 +1,6 @@
 # 0099 – Balance-Profil „MVP“: das erste Haus nach sieben Tagen
 
-- **Status:** vorgeschlagen, drei Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.6)
 - **Ergänzt:** 0093 (Hauskauf, mit Messwerten zu Frage 5), 0060 (Szenario-Start)
@@ -103,10 +103,43 @@ ein Vermieter ohne Stelle, 57 Tage ab `hauskauf_29_tage.ron` (normale Balance, `
 Darin stecken 120 € aus Gelegenheitsjobs und rund 30 € Pfand. Ohne jede Arbeit blieben heute rund 100 € übrig, mit Anrechnung
 fehlten rund 50 €, solange die Raten laufen. Keiner der Läufe hatte je eine offene Rate.
 
-**Empfehlung: anrechnen,** und zwar das, was nach Nebenkosten, Grundsteuer und Rate von der Miete bleibt. Sonst
-zahlt das Amt einem Hausbesitzer 150 € je Woche, und mit dem Haus wird Arbeiten fast überflüssig. Der Abzug von Rate und Steuer hält
-das Auffangnetz: Fällt ein Mieter aus, bleiben 24 €, und er bekommt 126 € dazu. Die Regel ist **nicht gebaut**; sie
-ändert die Simulation und gehört in ein eigenes PR.
+So war es, bevor die Regel stand; was sie wirklich ergibt, folgt.
+
+### Miete zählt als Einkommen
+
+**Festgelegt (Peter, 2027-01-01):** Was von den Mieten nach Nebenkosten, Grundsteuer und Rate übrig bleibt, zählt gegen
+die Sozialleistung (`player::house_income`).
+
+- **Zeitraum:** seit dem letzten Zahltag, wie beim Lohn. Montags um 08:00 kommt zuerst die Sozialleistung, dann kommen
+  die Mieten, dann Steuer und Rate. Die Mieten vom selben Morgen zählen deshalb am nächsten Montag, und jede
+  genau einmal. Am ersten Zahltag nach dem Kauf gibt es noch die ganze Leistung, nach einer
+  Rückgabe des Hauses zählt dessen letzte Woche noch einmal.
+- **Gezählt wird, was gebucht ist:** eingegangene Miete, auch nachgezahlte Rückstände, und nur gezahlte
+  Raten und Steuern. Kaution, Kaufpreis, Nebenkosten des Kaufs und Reparaturen zählen nicht. Lohn und
+  Gelegenheitsjobs zählen wie bisher.
+- **Nie negativ:** Ein Minus gilt als 0 und wandert nicht in die nächste Woche.
+- **Fällt ein Mieter aus,** bleiben 24 € statt 168 €, und am Montag danach kommen 126 € Leistung.
+- **Post:** „Keine Sozialleistung“ oder der kleinere Betrag, dazu was von den Mieten blieb (Nachrichtenart 40). Mit
+  Stelle ändert sich nichts, dann kommt auch keine Post. Den Zeitraffer hält sie nicht an.
+- **Zustand:** ein Betrag am Rückblick im `Ledger`, im Hash nur, wenn er nicht 0 ist. Ohne Spieler und ohne Haus
+  bleibt jeder Hash gleich. Ältere Stände laden mit 0, dort gibt es einmal die ganze Leistung.
+
+**Gemessen** (Test `leistung`, 57 Tage, Seeds 1 bis 8, nie eine Stelle, mit Sozialleistung; die Mieter in C2 sind je einmal
+normal und einmal arbeitslos und im Rückstand):
+
+| | Überschuss je Woche, Tage 9 bis 50 | kleinste Kasse nach dem ersten Zahltag | offene Rate |
+| --- | ---: | ---: | --- |
+| normal, mit Nebenjobs | 100 bis 104 € | 436 € | nie |
+| normal, Mieter im Rückstand | 139 bis 157 € | 262 € | nie |
+| MVP, mit Nebenjobs | 121 bis 132 € | 261 € | nie |
+| MVP, Mieter im Rückstand | 138 bis 156 € | 259 € | nie |
+| normal, ohne jede Arbeit | −28 bis −23 € | 63 € | ja |
+
+- **Mit Nebenjobs ist das Haus haltbar,** auch ohne Stelle. Die MVP-Läufe beginnen mit 500 €, damit es ohne Lohn an Tag 8 für den Kauf reicht.
+- **Ganz ohne Arbeit nicht:** Auf den Seeds 1 bis 4, auf 141 Tage verlängert, zehrt er das Geld vom Kauf auf, zahlt ab
+  der fünften oder sechsten Woche nur noch Teile der Rate und verliert das Haus an Tag 64 oder 71. Seine Wohnung behält er.
+- **Mieter im Rückstand** bringen ihm mehr, nicht weniger: Er bekommt den Rückstand von vor dem Kauf nachgezahlt und
+  in der Woche nach dem Ausfall Sozialleistung.
 
 ## Alternativen
 
@@ -120,12 +153,12 @@ das Auffangnetz: Fällt ein Mieter aus, bleiben 24 €, und er bekommt 126 € d
 
 ## Vorläufig, Fragen an Peter
 
-Gebaut ist die Empfehlung, außer bei Frage 2.
+Gebaut ist die Empfehlung.
 
 1. **Nur die Anzahlung streichen?** Empfehlung: ja, 0 € statt 1.000 €, alles andere wie normal. Der Nachteil:
    Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
-2. **Zählt die Miete gegen die Sozialleistung?** Empfehlung: ja, nach Abzug von Nebenkosten, Grundsteuer und Rate, als
-   eigene Aufgabe (siehe oben).
+2. **Zählt die Miete gegen die Sozialleistung?** Festgelegt (Peter, 2027-01-01): ja, was nach Nebenkosten, Grundsteuer und
+   Rate bleibt. Umgesetzt, siehe oben.
 3. **Muss er für Tag 8 nebenher jobben?** Empfehlung: ja. Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
    es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge das Angebot schon an Tag 2 oder 3.
 

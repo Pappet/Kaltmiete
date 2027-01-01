@@ -610,6 +610,10 @@ impl Relink for MessageKind {
                 rent: Money(_),
             }
             | Self::TenantCancelled { unit: _, tenant: _ }
+            | Self::BenefitCut {
+                amount: Money(_),
+                from_house: Money(_),
+            }
             | Self::Stored {
                 count: _,
                 fee: Money(_),

@@ -107,6 +107,24 @@ fn jede_art_im_klartext() {
             Tone::Bright,
         ),
         (
+            MessageKind::BenefitCut {
+                amount: Money(12_600),
+                from_house: Money(2_400),
+            },
+            "Sozialleistung 126,00 €",
+            "Von deinen Mieten blieben 24,00 €\nseit dem letzten Montag. Das zählt als Einkommen.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::BenefitCut {
+                amount: Money::ZERO,
+                from_house: Money(16_800),
+            },
+            "Keine Sozialleistung",
+            "Von deinen Mieten blieben 168,00 €\nseit dem letzten Montag. Das zählt als Einkommen.",
+            Tone::Bright,
+        ),
+        (
             rent(12_425, 12_425, 0),
             "Miete gezahlt 124,25 €",
             "Abgebucht.",
@@ -560,6 +578,10 @@ fn nachrichten_passen_in_ihren_platz() {
     let much = MUCH.0;
     let mut kinds = vec![
         MessageKind::SocialBenefit { amount: MUCH },
+        MessageKind::BenefitCut {
+            amount: MUCH,
+            from_house: MUCH,
+        },
         rent(much, much, much),
         rent(much, 1, much),
         rent(much, 0, much),

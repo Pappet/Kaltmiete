@@ -179,6 +179,9 @@ pub enum MessageKind {
     },
     /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
     TenantCancelled { unit: String, tenant: String },
+    /// Sozialleistung wie in (0), aber kleiner oder 0, weil ihm seit dem letzten Zahltag
+    /// `from_house` von den Mieten blieb (40, Notiz 0099).
+    BenefitCut { amount: Money, from_house: Money },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -248,6 +251,7 @@ impl Mailbox {
                 !lost(*object)
             }
             MessageKind::SocialBenefit { .. }
+            | MessageKind::BenefitCut { .. }
             | MessageKind::Rent { .. }
             | MessageKind::Reminder { .. }
             | MessageKind::SecondReminder { .. }
@@ -509,6 +513,11 @@ impl MessageKind {
                 h.write_str(unit);
                 h.write_str(tenant);
             }
+            Self::BenefitCut { amount, from_house } => {
+                h.write_u64(40);
+                money(h, *amount);
+                money(h, *from_house);
+            }
         }
     }
 }
@@ -523,6 +532,11 @@ pub(crate) fn note_benefit(world: &mut World, household: HouseholdId, amount: Mo
     if household_of_player(world) == Some(household) {
         deliver(world, now, MessageKind::SocialBenefit { amount });
     }
+}
+
+/// Dem Spieler ist am Zahltag die Sozialleistung um den Ertrag seines Hauses gekürzt.
+pub(crate) fn note_benefit_cut(world: &mut World, amount: Money, from_house: Money, now: SimTime) {
+    deliver(world, now, MessageKind::BenefitCut { amount, from_house });
 }
 
 /// Ereignis eines Mietvertrags. Nachzahlungen und was der Vermieter mit dem

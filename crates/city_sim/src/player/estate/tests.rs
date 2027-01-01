@@ -15,6 +15,9 @@ use city_content::PlayerStartDef;
 use city_core::{AgentId, ContractId, Intent};
 use std::collections::BTreeMap;
 
+/// Miete gegen Sozialleistung.
+mod benefit;
+
 const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
 const BOARD: &str = "agency_board";
 const BUY: &str = "estate.buy_house";
@@ -417,8 +420,9 @@ fn letzter_termin_zaehlt_die_ganze_kasse() {
         let house = house_mut(world);
         house.open_rates = open;
         house.overdue_since = Some(payday(1));
-        // Was am Morgen kommt und geht, steht fest: Sozialleistung, Mieten, eigene Miete.
-        let morning = Money(15_000) + RENTS - UTILITIES - OWN_RENT;
+        // Was am Morgen kommt und geht, steht fest: Mieten und eigene Miete. Sozialleistung gibt es
+        // keine, letzte Woche blieben ihm 168 € aus dem Haus.
+        let morning = RENTS - UTILITIES - OWN_RENT;
         b.set_funds(open + RATE + TAX - morning - Money(short));
         b.until(payday(3) + 1);
         assert_eq!(b.sim.player_house().is_some(), keeps, "{short} Cent fehlen");

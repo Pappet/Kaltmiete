@@ -1,6 +1,6 @@
 # 0093 – Vermieter-Schnitt: Aufteilung von M5, Hauskauf
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, vier Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgaben 5.1 und 5.2)
 - **Ergänzt:** 0019 (Konten), 0028 (Eigentümer und Handwerker), 0031 (Mietverträge), 0057 (Postfach)
@@ -119,18 +119,18 @@ Gebaut ist überall die Empfehlung.
 
 1. **Preis und Raten?** Empfehlung: 4.000 €, sofort 1.320 €, dann 30 × 100 € ohne Zinsen.
 2. **Kaufnebenkosten von 8 %?** Empfehlung: ja, wie im Projektplan. Ohne sie käme das Angebot rund eine Woche früher.
-3. **Wann erscheint das Angebot?** Empfehlung: wenn die Kasse genau für den Kauf reicht, und dann bleibt es. Nach
+3. **Wann erscheint das Angebot?** Festgelegt (Peter, 2027-01-01): wenn die Kasse genau für den Kauf reicht, und dann bleibt es. Nach
    dem Kauf ist sie leer; die nächste Miete kommt spätestens in einer Woche.
 4. **Was passiert bei ausbleibender Rate?** Empfehlung: wie oben, nach der dritten offenen Fälligkeit geht das Haus
    ohne Restschuld zurück. Strenger wäre eine Restschuld, milder eine Teilerstattung.
    Wegen offener Grundsteuer verlöre er auch ein abbezahltes Haus; milder wäre dort nur ein wachsender Rückstand.
-5. **Behält er die ganze Miete, auch die Sozialleistung?** Mieteinnahmen zählen heute nicht als Einkommen: Ohne Stelle
-   bekommt er weiter 150 € je Woche. Empfehlung: vorerst so lassen und mit 5.6 entscheiden.
-6. **Mietrückstände seiner Mieter von vor dem Kauf?** Empfehlung: Sie gehören ihm, es ist eine Summe je Vertrag.
-7. **Zahlen auch die anderen Eigentümer Grundsteuer?** Empfehlung: nicht im MVP. Es änderte jeden Hash und das
+5. **Behält er die ganze Miete, auch die Sozialleistung?** Festgelegt (Peter, 2027-01-01): Die Miete behält er, aber was
+   nach Nebenkosten, Grundsteuer und Rate bleibt, zählt gegen die Sozialleistung. Regel und Messwerte in Notiz 0099.
+6. **Mietrückstände seiner Mieter von vor dem Kauf?** Festgelegt (Peter, 2027-01-01): Sie gehören ihm, es ist eine Summe je Vertrag.
+7. **Zahlen auch die anderen Eigentümer Grundsteuer?** Festgelegt (Peter, 2027-01-01): nicht im MVP. Es änderte jeden Hash und das
    Geldband aus Notiz 0048.
 8. **Reparaturen bis 5.3 von selbst auf seine Kosten?** Empfehlung: ja. Sie dürfen seine Kasse bis auf 0 € leeren.
-9. **Kauft der Autopilot?** Empfehlung: erst mit 5.7.
+9. **Kauft der Autopilot?** Festgelegt (Peter, 2027-01-01): erst mit 5.7.
 
 ## Folgen
 

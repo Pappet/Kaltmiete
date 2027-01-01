@@ -36,6 +36,7 @@ pub(crate) mod door;
 pub(crate) mod estate;
 pub(crate) mod gig;
 pub(crate) mod hands;
+pub(crate) mod house_income;
 mod interact;
 pub(crate) mod job;
 pub(crate) mod lamp;
