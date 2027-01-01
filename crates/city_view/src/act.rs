@@ -29,7 +29,6 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
 use city_core::{Intent, ItemAction, ItemId, ObjectId, PlaceId, SimTime, TimeScale};
 use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
@@ -39,6 +38,7 @@ use crate::act_text::{self, Row};
 use crate::aim::{self, Aim, AimedObject};
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::camera::{ViewWindow, unfocused};
 use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
@@ -277,7 +277,7 @@ pub fn grip(
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     fixed: Res<Time<Fixed>>,
     sim: Res<Sim>,
     mut clock: ResMut<Clockwork>,
@@ -287,7 +287,7 @@ pub fn keys(
     mut player: ResMut<Player>,
     resting: Option<Res<Resting>>,
 ) {
-    if window.is_some_and(|w| !w.focused) {
+    if unfocused(&window) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyQ) && !doing.busy() {

@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 use crate::camera::FlyCam;
-use crate::hud::{ALARM, HudRoot, LABEL_SIZE, Labels, MARGIN, NOTICE, TEXT_BACKGROUND};
+use crate::hud::{ALARM, HudRoot, LABEL_SIZE, Labels, MARGIN, NOTICE, text_box};
 
 /// Breite des Streifens (logische Pixel).
 pub const WIDTH: f32 = 240.0;
@@ -109,7 +109,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
                 padding: UiRect::axes(px(0), px(4)),
                 ..default()
             },
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             GlobalZIndex(10),
             ChildOf(row),
         ))

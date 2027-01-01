@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE};
 use crate::aim::shown;
 use crate::bridge::Sim;
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND, TOP_COLUMN, set_text};
+use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, TOP_COLUMN, set_text, text_box};
 use crate::lapse::{Resting, settle};
 use crate::lapse_text;
 use crate::player::ViewMode;
@@ -56,7 +56,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
             row_gap: px(3),
             ..default()
         },
-        BackgroundColor(TEXT_BACKGROUND),
+        text_box(),
         GlobalZIndex(11),
         Visibility::Hidden,
         ChildOf(root.0),

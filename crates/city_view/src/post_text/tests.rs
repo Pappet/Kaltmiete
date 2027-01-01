@@ -1,6 +1,6 @@
 use super::*;
 use crate::act_text::tests::assert_plain;
-use crate::hud::LABEL_SIZE;
+use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::walk_tests::registry;
 use city_core::ContractId;
 use city_sim::maintenance::DefectId;
@@ -702,7 +702,7 @@ fn zaehler_und_einblendung() {
     assert_eq!(three.heading, "3 neue Nachrichten");
     assert_eq!(three.titles, [line("Kündigung", Tone::Alarm), unpaid]);
     // Die Einblendung bleibt so schmal wie der Kompass.
-    let width = |chars: usize| chars as f32 * 0.602 * LABEL_SIZE + 16.0;
+    let width = |chars: usize| chars as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
     assert!(width(TITLE_CHARS) <= crate::compass::WIDTH);
     assert!(width(len(TOAST_KEY)) <= crate::compass::WIDTH);
 }

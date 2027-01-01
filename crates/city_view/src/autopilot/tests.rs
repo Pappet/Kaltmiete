@@ -630,7 +630,7 @@ fn zeile_passt_in_die_spalte() {
     let trips = places.map(|p| format!("unterwegs → {}", p.name));
     let deeds = content.registry.interactions.values();
     let deeds = deeds.map(|i| i.name.clone());
-    let width = (LINE_WIDTH / (0.602 * LABEL_SIZE)) as usize;
+    let width = (LINE_WIDTH / (crate::hud::CHAR_WIDTH * LABEL_SIZE)) as usize;
     for activity in trips.chain(deeds) {
         let ride = Ride {
             activity: Some(activity),

@@ -48,6 +48,9 @@ Die rund 11 aus Frage 8 galten für das frühere Tempo von 24 Ticks je Echtsekun
 
 - **Fertig:** `CompleteInteraction` klemmt die Zeit auf Mindest- und Höchstdauer. Ist er früher
   fertig, läuft der Rest von selbst mit 20× nach, dann gilt wieder 1×.
+  *Nachtrag (2027-01-01, vorläufig):* Drückt er im selben Bild eine Ziffer, gilt sein Tempo und
+  nicht die 20×. Was er selbst wählt, geht vor, was das Spiel von sich aus tut. Ein Bild später
+  galt das schon immer, denn dann wechselt die Ziffer das laufende Tempo.
 - **Zu spät:** Nach dem 1,5-Fachen der Höchstdauer endet die Bezahlung mit Qualität 0,5.
 - **Automatisch:** Der neue Intent `AutomateInteraction` geht jederzeit. Dann gilt die Dauer, die
   beim Beginn gezogen wurde, als hätte er sie nie ausgeführt; war sie schon um, endet sie im
