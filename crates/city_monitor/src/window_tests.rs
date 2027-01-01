@@ -211,17 +211,23 @@ fn the_start_jump_runs_in_the_window() {
     let mut pieces = app("heizungsausfall", start());
     let mut screen = Screen::new();
     let mut frames = 0;
+    // Die Gebäude zuerst: Nur sie wählen eine Einheit vor, und im ersten Bild läuft der Sprung
+    // sicher noch. In welchem Bild er ankommt, hängt vom Tempo der Maschine ab.
+    let buildings = Tab::ALL.iter().position(|&(tab, _)| tab == Tab::Buildings);
+    let buildings = buildings.unwrap();
     while pieces.jump.is_some() {
-        pieces.tab = Tab::ALL[frames % Tab::ALL.len()].0;
+        pieces.tab = Tab::ALL[(buildings + frames) % Tab::ALL.len()].0;
         let before = pieces.run.now();
         screen.frame(&mut pieces);
         assert!(pieces.run.now() > before, "Bild {frames} steht still");
+        if pieces.jump.is_some() {
+            assert_eq!(pieces.unit, None, "gewählt wird erst am Ziel");
+        }
         frames += 1;
     }
     assert!(frames > 1);
     assert_eq!(pieces.run.now(), target);
     assert_eq!(pieces.selected, whole.selected);
-    assert_eq!(pieces.unit, None, "gewählt wird erst am Ziel");
     pieces.tab = Tab::Buildings;
     whole.tab = Tab::Buildings;
     let mut other = Screen::new();
