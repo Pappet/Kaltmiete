@@ -126,8 +126,9 @@ Punkt 1 und 3 hat Peter entschieden. Bei Frage 2 ist die Empfehlung noch nicht g
    Der Nachteil: Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
 2. **Zählt die Miete gegen die Sozialleistung?** Empfehlung: ja, nach Abzug von Nebenkosten, Grundsteuer und Rate, als
    eigene Aufgabe (siehe oben).
-3. **Für Tag 8 muss er nebenher jobben,** etwa zweimal. **Festgelegt (Peter, 2027-01-01).** Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
-   es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge das Angebot schon an Tag 2 oder 3.
+3. **Für Tag 8 muss er nebenher jobben,** etwa zweimal. **Festgelegt (Peter, 2027-01-01).** Nur mit der Stelle
+   fehlen an Tag 8 rund 30 €, dann ist es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge
+   das Angebot schon an Tag 2 oder 3.
 
 ## Folgen
 
