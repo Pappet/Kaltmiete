@@ -75,6 +75,8 @@ mod menu;
 mod menu_hud;
 mod menu_text;
 mod models;
+#[cfg(test)]
+mod monkey_tests;
 mod play;
 mod player;
 mod post;

@@ -188,6 +188,8 @@ pub enum FlowCategory {
     ClosingCosts,
     /// Grundsteuer des Spielers für sein Haus, an die Stadt (Notiz 0093).
     PropertyTax,
+    /// Erspartes eines Haushalts, der ins Viertel zieht (Notiz 0098).
+    MovingIn,
 }
 
 impl FlowCategory {
@@ -208,6 +210,7 @@ impl FlowCategory {
             FlowCategory::StorageFee => "lagergebuehr",
             FlowCategory::ClosingCosts => "kaufnebenkosten",
             FlowCategory::PropertyTax => "grundsteuer",
+            FlowCategory::MovingIn => "zuzug",
         }
     }
 }

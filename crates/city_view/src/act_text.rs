@@ -15,7 +15,7 @@ use city_sim::{AbortReason, InteractionError, SimWorld};
 
 use crate::carry::Held;
 use crate::gig_text;
-use crate::post_text::{self, house};
+use crate::post_text::{self, house, letting};
 
 /// Es gibt keinen Spieler mehr (nur ohne Haushalt; die Räumung überlebt er, Notiz 0070).
 pub const EVICTED: &str = "Du hast die Wohnung verloren";
@@ -435,6 +435,8 @@ pub fn note(
                 | PlayerEventKind::GigExpired { .. }
                 | PlayerEventKind::MovedIn
                 | PlayerEventKind::HouseBought { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
                 | PlayerEventKind::BelongingsFetched { .. }
                 | PlayerEventKind::DepositPaid { .. }
         )
@@ -479,6 +481,13 @@ pub fn note(
             PlayerEventKind::Evicted { .. } => MOVED.into(),
             PlayerEventKind::MovedIn => "Du hast wieder eine Wohnung".into(),
             PlayerEventKind::HouseBought { building } => house::bought(registry, building),
+            PlayerEventKind::FlatAdvertised { unit, on } => {
+                letting::advertised(registry, unit, *on)
+            }
+            PlayerEventKind::ApplicantAnswered { moves_in_at, .. } => {
+                letting::answered(*moves_in_at)
+            }
+            PlayerEventKind::LettingRejected(error) => refused(&letting::rejected(error)),
             PlayerEventKind::BelongingsFetched { left: 0 } => "Du hast alle deine Sachen".into(),
             PlayerEventKind::BelongingsFetched { left } => {
                 format!("Mehr kannst du nicht tragen\nIm Karton liegen noch {left} Stück")

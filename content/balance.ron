@@ -415,6 +415,31 @@ Balance(
         // den Verkäufer zurück (1 bis 52).
         max_open_rates: 3,
     ),
+    // Abschnitt Neuvermietung (M5, Notiz 0098): wer sich auf ein Inserat im Haus des Spielers
+    // meldet. Wirkt nur mit Spieler und Haus. Alle Werte vorläufig, Fragen an Peter.
+    letting: (
+        // Volle Stunde, zu der sich neue Bewerber melden (5 bis 21).
+        applications_hour: 10,
+        // Je Tag und Inserat 0 bis höchstens so viele; weniger, wenn seine Mieter
+        // unzufrieden sind.
+        max_per_day: 4,
+        // So viele Tage wartet ein Bewerber auf die Zusage, dann springt er ab.
+        patience_days: 3,
+        // Einzug am Montag nach der Zusage zu dieser vollen Stunde (9 bis 21).
+        move_in_hour: 18,
+        // Haushalte nach Rolle der Mitglieder. Es meldet sich nur, wer für jeden ein Bett
+        // findet. Kaution und erste Woche kosten in Haus C 456 €: Wer weniger gespart hat,
+        // kann nicht einziehen.
+        profiles: [
+            (roles: ["commuter"], weight: 3, savings: (60_000, 140_000)),
+            (roles: ["retiree"], weight: 2, savings: (50_000, 120_000)),
+            (roles: ["unemployed"], weight: 2, savings: (30_000, 70_000)),
+            (roles: ["commuter", "commuter"], weight: 2, savings: (90_000, 200_000)),
+            (roles: ["retiree", "retiree"], weight: 1, savings: (80_000, 160_000)),
+            (roles: ["commuter", "unemployed"], weight: 2, savings: (60_000, 140_000)),
+            (roles: ["commuter", "commuter", "unemployed"], weight: 1, savings: (90_000, 200_000)),
+        ],
+    ),
     // Abschnitt Aktionswahl (Notiz 0048): Wie ein Bewohner seine
     // nächste Handlung bewertet. Ein Punkt ist ein Bedürfnispunkt (Skala 0 bis
     // 100) bei voller Dringlichkeit und durchschnittlicher Persönlichkeit; der

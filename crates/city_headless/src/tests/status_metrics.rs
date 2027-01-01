@@ -81,6 +81,7 @@ fn healthy_district_only_reports_zero_lost_wages() {
 #[test]
 fn metrics_assign_events_to_days() {
     let resident = |role: &str| Resident {
+        since: SimTime::ZERO,
         role: Some(role.into()),
         duty_tags: Vec::new(),
         household: None,

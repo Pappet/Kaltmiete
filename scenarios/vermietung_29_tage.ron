@@ -1,0 +1,36 @@
+// Szenario „Vermietung, 29 Tage“ (M5, Notiz 0098): Der Spieler kauft am Dienstag Haus C, inseriert
+// die leere Wohnung C3 und sagt am Samstag einem Bewerber zu. Der zieht am Montag, Tag 8, um
+// 18:00 ein und zahlt danach dreimal Miete. Die Zahlen prüft
+// `crates/city_headless/tests/vermietung.rs` auf den Seeds 1–3, dort mit einer Auswahl je Seed.
+//   cargo run --release -p city_headless -- --scenario scenarios/vermietung_29_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Vermietung, 29 Tage",
+    district: "mini",
+    seed: 1,
+    days: 29,
+    start: Some("2 10:00"),
+    player: Some((
+        balance: Some(150_000),
+        place: Some("agency_office"),
+    )),
+    intents: [
+        Choose(at: "2 10:10", object: "agency_board", interaction: "estate.buy_house"),
+        Autopilot(at: "2 10:45", on: true),
+        AdvertiseFlat(at: "2 11:00", unit: "c_flat_3", on: true),
+        AnswerApplicant(at: "6 12:00", applicant: 3, accept: true),
+    ],
+    expectations: [
+        // Für alle Bewohner, auch für den neuen ab seinem Einzug. Warum die Bäcker weniger
+        // müssen, steht in `aushilfe_8_tage`.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+        RepairTime(max_hours: 72),
+        PlayerRentOnTime(min_payments: 4),
+    ],
+)

@@ -247,7 +247,7 @@ impl HouseholdLog {
         }
     }
 
-    /// Der Spieler ist eingezogen.
+    /// Der Spieler ist eingezogen oder ein neuer Mieter.
     pub(crate) fn moved_in(&mut self, sim: &SimWorld) {
         self.keys.extend(household_keys_of(sim));
     }
