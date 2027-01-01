@@ -2,9 +2,10 @@
 
 use super::super::stock_tests::assert_conserved;
 use super::*;
+use crate::day_plan::Role;
 use crate::goods::{CreateReason, Item};
 use crate::objects::ObjectIndex;
-use crate::scheduler::AgentRng;
+use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::SimWorld;
 use city_content::{CrateDef, Registry, WalkInDrinksDef};
 use city_core::AgentId;

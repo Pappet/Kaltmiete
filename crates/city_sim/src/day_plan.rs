@@ -892,6 +892,41 @@ mod tests {
         assert_eq!(soft.set_work_end(10, 700), None);
     }
 
+    /// Der Arbeitsblock bekommt andere Zeiten, der Plan bleibt lückenlos; was davor keinen
+    /// Platz mehr hat, entfällt.
+    #[test]
+    fn set_work_hours_keeps_the_plan_contiguous() {
+        use BlockHardness::{Hard, Open, Soft};
+        use BlockKind::{Leisure, MorningRoutine, Night, Sleep, Work};
+        let base = plan(
+            3,
+            &[
+                (Sleep, Hard, 0, 420),
+                (MorningRoutine, Soft, 420, 480),
+                (Work, Hard, 480, 1080),
+                (Leisure, Open, 1080, 1380),
+                (Night, Hard, 1380, 1440),
+            ],
+        );
+        for (start, end, blocks) in [
+            (480, 1080, 5),
+            (600, 1080, 5),
+            (430, 900, 5),
+            (400, 1080, 4),
+        ] {
+            let mut plan = base.clone();
+            plan.set_work_hours(start, end);
+            assert_eq!(plan.blocks.len(), blocks, "{start}–{end}");
+            let work = plan.blocks.iter().find(|b| b.kind == Work).unwrap();
+            assert_eq!((work.start_minute, work.end_minute), (start, end));
+            assert_plan_is_contiguous_and_monotonic(&plan);
+        }
+        let mut free = plan(4, &[(Sleep, Hard, 0, 480), (Leisure, Open, 480, 1440)]);
+        let before = free.clone();
+        free.set_work_hours(480, 1080);
+        assert_eq!(free, before, "ohne Arbeit ändert sich nichts");
+    }
+
     /// Nächster Schichtbeginn über die Tagesgrenze; eine Schicht über
     /// Mitternacht beginnt nicht um 00:00 neu, ein weicher Arbeitsblock zählt
     /// nicht (Notiz 0012).

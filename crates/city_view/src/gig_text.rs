@@ -3,6 +3,7 @@
 
 use city_content::Registry;
 use city_core::{PlaceId, SimTime};
+use city_scene::clock_text;
 use city_sim::player::{GIG_POSTED_HOUR, GigKind, GigView, GigWork};
 
 use crate::post_text::{due_in, when};
@@ -261,6 +262,41 @@ mod tests {
         assert_eq!(
             repair_detail(flat, until, SimTime::at(2, 9, 0), &r),
             "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\nZeit war bis gestern 20:00."
+        );
+    }
+
+    /// Die Vertretung nennt Zeiten, Laden und Lohn, morgen auch den Tag.
+    #[test]
+    fn texte_der_vertretung() {
+        let r = registry();
+        let shop = place(&r, "kiosk_shop");
+        let (start, end) = (SimTime::at(1, 8, 3), SimTime::at(1, 18, 3));
+        let work = GigWork::Shift { shop, start, end };
+        let gig = GigView {
+            work: work.clone(),
+            wage: Money(8_667),
+            until: SimTime::at(1, 7, 3),
+            taken: false,
+        };
+        assert_eq!(
+            posted(SHIFT, &[gig], &r).unwrap(),
+            "Job: Vertretung 08:03–18:03, Kiosk · 86,67 € Lohn"
+        );
+        assert_eq!(posted(SHIFT, &[], &r), None);
+        assert_eq!(
+            taken(&work, end, &r),
+            "Vertretung angenommen: Kiosk\nVon 08:03 bis 18:03 an der Kasse"
+        );
+        let detail = |now| shift_detail(shop, (start, end), now, &r);
+        assert_eq!(
+            detail(SimTime::at(0, 20, 0)),
+            "Kiosk, Erdgeschoss.\nBeginn: Di 08:03, morgen, bis 18:03.\n\
+             Lohn gibt es am Ende der Schicht."
+        );
+        assert_eq!(
+            detail(SimTime::at(1, 9, 0)),
+            "Kiosk, Erdgeschoss.\nBeginn: heute 08:03, bis 18:03.\n\
+             Lohn gibt es am Ende der Schicht."
         );
     }
 
