@@ -227,6 +227,12 @@ fn sets_out() -> SimWorld {
     sim
 }
 
+/// [`carried`] ohne Leergut: Das sammelt er nebenher (Notiz 0081).
+fn goods(sim: &SimWorld) -> [u32; 2] {
+    let [unpaid, owned] = carried(sim);
+    [unpaid, owned - empties(sim)]
+}
+
 fn names(changes: &[(SimTime, Phase)]) -> Vec<(u16, &str)> {
     changes.iter().map(|(_, (s, n))| (*s, n.as_str())).collect()
 }
@@ -311,7 +317,7 @@ fn ausschalten_beim_einkaufen() {
     for (at, (step, name)) in &changes[..changes.len() - 1] {
         sim.run_until(*at, true);
         let mut off = copy(&sim);
-        let before = carried(&off);
+        let before = goods(&off);
         switch(&mut off, false);
         off.step();
         let day = &chores(&off).days[&household];
@@ -320,7 +326,7 @@ fn ausschalten_beim_einkaufen() {
         let paid = *step > 2;
         if name == "unterwegs" {
             assert!(task(&off).is_none());
-            assert_eq!((expired(status), carried(&off)), (!paid, before));
+            assert_eq!((expired(status), goods(&off)), (!paid, before));
             assert!(kinds(&mut off).is_empty());
             continue;
         }
@@ -344,15 +350,15 @@ fn ausschalten_beim_einkaufen() {
         match name.as_str() {
             // Von Hand ist es ein Stück; er darf damit zur Kasse gehen.
             "goods.take_groceries" => {
-                assert_eq!(carried(&off), [1, 0]);
+                assert_eq!(goods(&off), [1, 0]);
                 assert!(expired(status));
             }
             "steht an" | PAY => {
-                assert_eq!(carried(&off), [0, before[0]]);
+                assert_eq!(goods(&off), [0, before[0]]);
                 assert!(before[0] > 1);
                 assert!(matches!(status, ChoreStatus::Done { .. }));
             }
-            _ => assert_eq!(carried(&off), [0, 0]),
+            _ => assert_eq!(goods(&off), [0, 0]),
         }
         // Danach beginnt nichts mehr von allein.
         let player = player_of(&off);
@@ -566,7 +572,7 @@ fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
         sim.run_until(sim.next_event_tick(sim.now()), true);
     }
     until_doing(&mut sim, "steht an", SimTime::at(3, 0, 0));
-    let taken = carried(&sim)[0];
+    let taken = goods(&sim)[0];
     assert!(is_shopping(&mut sim) && taken > 1);
     let household = sim.player_household().unwrap();
     switch(&mut sim, false);
@@ -580,7 +586,7 @@ fn ausschalten_in_einer_schlange_nur_fuer_bewohner() {
     let cause = ReturnCause::Aborted(AbortReason::PlayerAborted);
     let returned = &world.resource::<Items>().counters().returned;
     assert_eq!(returned[&("groceries".to_owned(), cause)], u64::from(taken));
-    assert_eq!(carried(&sim), [0, 0]);
+    assert_eq!(goods(&sim), [0, 0]);
     let status = chores(&sim).days[&household]
         .current
         .as_ref()
@@ -979,7 +985,15 @@ fn ausschalten_ohne_modus_von_hand() {
     hungry_at_home(&mut cold);
     until_doing(&mut cold, "stove.eat_cold", SimTime::at(1, 0, 0));
     // Tafel: kein Geld, kein Vorrat. Er bekommt, was er auch von Hand bekäme (Notiz 0070).
-    let (mut bank, _) = start(Some(Money::ZERO), 0);
+    // Ohne Pfand, sonst kaufte er vorher etwas.
+    let mut reg = without_job();
+    without_foraging(&mut reg);
+    let broke = PlayerStartDef {
+        balance: Some(Money::ZERO),
+        pantry: Some(0),
+        ..PlayerStartDef::default()
+    };
+    let (mut bank, _) = with_player(&reg, &broke);
     switch(&mut bank, true);
     until_doing(&mut bank, "foodbank.take", SimTime::at(5, 0, 0));
     // Getränk: Er hat es erst in der Hand.
@@ -991,10 +1005,7 @@ fn ausschalten_ohne_modus_von_hand() {
         (beer, "goods.take_beer", Some([1, 0])),
     ] {
         // Leergut kann er daneben noch tragen.
-        let carried = |sim: &SimWorld| {
-            let [unpaid, owned] = carried(sim);
-            [unpaid, owned - empties(sim)]
-        };
+        let carried = goods;
         let before = carried(&sim);
         let player = player_of(&sim);
         let hunger = |sim: &SimWorld| sim.needs_now(player).unwrap().values["hunger"];

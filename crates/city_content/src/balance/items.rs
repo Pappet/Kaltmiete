@@ -3,7 +3,7 @@
 
 use super::check_range;
 use crate::registry::ContentError;
-use city_core::Weekday;
+use city_core::{Money, Weekday};
 use serde::{Deserialize, Serialize};
 
 /// Der Standard im Code ist der ausgelieferte Wert.
@@ -37,6 +37,17 @@ pub struct ItemsBalance {
     /// So oft sieht er in der Schicht mit eigenem Leergut untätig nach, ob der
     /// Laden offen ist.
     pub collector_idle_recheck_minutes: u32,
+    /// Spieler im Autopilot (Notiz 0081): Ab diesem Volumen an Leergut sammelt er nicht
+    /// weiter, sondern gibt es ab oder lagert es zu Hause.
+    pub forage_return_from: u32,
+    /// Denselben Außenbereich sucht er erst wieder ab, wenn seit dem Besuch zu so vielen vollen
+    /// Stunden Getränke verkauft wurden. Nachts und sonntags kommt nichts Neues dazu.
+    pub forage_rest_hours: u32,
+    /// Dasselbe nach Ladenschluss: Warten bringt dann nichts mehr, also lohnt eine letzte Runde
+    /// früher. Was er findet, lagert er bis zum Morgen zu Hause.
+    pub forage_evening_hours: u32,
+    /// Mit Stelle sammelt er in der Freizeit nur, wenn weniger als das in der Kasse ist.
+    pub forage_money_below: Money,
 }
 
 impl Default for ItemsBalance {
@@ -54,6 +65,10 @@ impl Default for ItemsBalance {
             collector_return_from: 12,
             collector_last_call_minutes: 30,
             collector_idle_recheck_minutes: 10,
+            forage_return_from: 6,
+            forage_rest_hours: 5,
+            forage_evening_hours: 2,
+            forage_money_below: Money::from_euros(100),
         }
     }
 }
@@ -94,9 +109,19 @@ impl ItemsBalance {
                 self.collector_idle_recheck_minutes,
                 1_440,
             ),
+            ("forage_return_from", self.forage_return_from, 1_000),
+            ("forage_rest_hours", self.forage_rest_hours, 168),
+            ("forage_evening_hours", self.forage_evening_hours, 168),
         ] {
             check_range(&mut out, &format!("items.{field}"), value, 1, max);
         }
+        check_range(
+            &mut out,
+            "items.forage_money_below",
+            self.forage_money_below,
+            Money::ZERO,
+            super::MAX_FEE,
+        );
         // Mehr Leergut, als in die Tasche passt, sammelt niemand an.
         for (field, value, bag_field, bag) in [
             (
@@ -110,6 +135,12 @@ impl ItemsBalance {
                 self.collector_return_from,
                 "bag_volume_gear",
                 self.bag_volume_gear,
+            ),
+            (
+                "forage_return_from",
+                self.forage_return_from,
+                "bag_volume",
+                self.bag_volume,
             ),
         ] {
             if bag > 0 && value > bag {
@@ -189,8 +220,12 @@ mod tests {
             collector_return_from: 0,
             collector_last_call_minutes: 0,
             collector_idle_recheck_minutes: 0,
+            forage_return_from: 0,
+            forage_rest_hours: 0,
+            forage_evening_hours: 0,
+            forage_money_below: Money(-1),
         };
-        assert_eq!(found(all_zero).len(), 11);
+        assert_eq!(found(all_zero).len(), 15);
         let texts = found(ItemsBalance {
             bag_volume: 21,
             max_loose_public_total: 39,
@@ -203,11 +238,13 @@ mod tests {
         let texts = found(ItemsBalance {
             return_empties_from: 7,
             collector_return_from: 21,
+            forage_return_from: 8,
             ..ItemsBalance::default()
         });
-        assert_eq!(texts.len(), 2, "{texts:#?}");
+        assert_eq!(texts.len(), 3, "{texts:#?}");
         assert!(texts[0].contains("return_empties_from`: 7 liegt über bag_volume (6)"));
         assert!(texts[1].contains("collector_return_from`: 21 liegt über bag_volume_gear (20)"));
+        assert!(texts[2].contains("forage_return_from`: 8 liegt über bag_volume (6)"));
         let texts = found(ItemsBalance {
             bin_days: vec![Weekday::Monday, Weekday::Friday, Weekday::Monday],
             ..ItemsBalance::default()

@@ -143,9 +143,13 @@ fn agent_lines_follow_the_phase() {
     let cooking = "Kochen (food.cook) · Kochen und essen bis 06:38:02";
     assert_eq!(cook[1..], [cooking]);
 
-    // Der Bäcker wartet an der Kasse auf Kundschaft.
+    // Der andere Bäcker wartet an der Kasse auf Kundschaft.
+    m.baker = agents(&m.sim)
+        .into_iter()
+        .find(|&id| m.lines(id)[0].starts_with("Tobias Becker"))
+        .unwrap();
     m.step_until(|p| matches!(p, Some(TaskPhase::AwaitingPartners { .. })));
-    let lines = m.lines(baker);
+    let lines = m.lines(m.baker);
     assert_eq!(lines.len(), 2);
     let start = "Bezahlen an der Kasse (checkout.pay) · wartet, höchstens bis ";
     assert!(lines[1].starts_with(start), "{}", lines[1]);

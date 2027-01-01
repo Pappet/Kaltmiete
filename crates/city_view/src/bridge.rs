@@ -306,7 +306,8 @@ impl Clockwork {
             | Intent::ChooseInteraction { .. }
             | Intent::AbortInteraction
             | Intent::CompleteInteraction { .. }
-            | Intent::AutomateInteraction => self.autopilot = Some(false),
+            | Intent::AutomateInteraction
+            | Intent::UseItem { .. } => self.autopilot = Some(false),
             Intent::ReportDefect { .. }
             | Intent::MarkMessagesRead { .. }
             | Intent::SetFocus { .. }

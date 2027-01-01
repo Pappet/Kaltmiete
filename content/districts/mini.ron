@@ -56,7 +56,7 @@ DistrictDef(
                     id: "a_flat_1",
                     kind: Apartment,
                     name: "Wohnung A1",
-                    occupancy: Some(Household(members: ["commuter", "commuter", "unemployed"])),
+                    occupancy: Some(Household(members: ["commuter", "commuter", "bottle_collector"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_1_living",

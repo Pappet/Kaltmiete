@@ -77,7 +77,7 @@ fn same_seed_gives_the_snapshot_resident_list() {
         "2311341299 a_flat_4 unemployed Jasmin Zimmermann Female 47",
         "3959693304 a_flat_1 commuter Piotr Schulz Male 41",
         "3959691439 a_flat_1 commuter Anna Schulz Female 54",
-        "3959691926 a_flat_1 unemployed Irina Schulz Female 39",
+        "3959691926 a_flat_1 bottle_collector Irina Schulz Female 39",
         "2384681189 a_flat_6 commuter Amira Ferrari Female 57",
         "2384681782 a_flat_6 retiree Mustafa Ferrari Male 86",
         "2880995250 a_flat_3 retiree Ayşe Richter Female 79",
@@ -201,7 +201,11 @@ fn households_match_occupancy_and_roles_match_workplaces() {
             let def = &reg.roles[&role.role_id];
             let (min, max) = def.age_range;
             assert!((min..=max).contains(&identity.age), "{identity:?}");
-            assert_eq!(def.workplace_place, None, "in `mini` sammelt niemand");
+            // Der Flaschensammler hat statt einer Art von Ort einen festen Treffpunkt.
+            if let Some(key) = &def.workplace_place {
+                assert_eq!(role.workplace, layout.place_id(key), "{}", role.role_id);
+                continue;
+            }
             match (&def.workplace_kind, role.workplace) {
                 (Some(kind), Some(w)) => assert_eq!(&layout.place_meta(w).unwrap().kind, kind),
                 (None, None) => {}
@@ -800,6 +804,7 @@ fn routine(seed: u64, last_day: u64) -> Routine {
 /// als 30 Minuten am Stück.
 #[test]
 fn employees_reach_their_shift_and_still_sleep() {
+    let roles = registry().roles;
     for seed in [1, 2, 3] {
         let r = routine(seed, 7);
         assert!(r.shifts.len() > 80, "Seed {seed}: zu wenige Schichten");
@@ -814,14 +819,17 @@ fn employees_reach_their_shift_and_still_sleep() {
         } in &r.shifts
         {
             let running = r.running.get(&(*day, *id)).map_or("-", String::as_str);
-            let arr = arrival.unwrap_or_else(|| {
-                panic!("Seed {seed}, Tag {day}: {role} {id} nie angekommen ({running})")
-            });
-            assert!(
-                arr <= 15,
-                "Seed {seed}, Tag {day}: {role} {id} kommt {arr} min nach Schichtbeginn an \
-                 (Aufbruch {departure:?} min, lief zu Schichtbeginn: {running})"
-            );
+            // Wer keine festen Zeiten hat, kommt nicht zu spät (wie `ShiftAttendance`).
+            if roles[role].fixed_hours {
+                let arr = arrival.unwrap_or_else(|| {
+                    panic!("Seed {seed}, Tag {day}: {role} {id} nie angekommen ({running})")
+                });
+                assert!(
+                    arr <= 15,
+                    "Seed {seed}, Tag {day}: {role} {id} kommt {arr} min nach Schichtbeginn an \
+                     (Aufbruch {departure:?} min, lief zu Schichtbeginn: {running})"
+                );
+            }
             // Issues #33 und #36: Niemand ist während der Schicht länger als
             // 30 min am Stück erschöpft, unabhängig von der Energie zu
             // Schichtbeginn.
@@ -1648,10 +1656,6 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Ohne Wohnung ist nur der Spieler nach einer Räumung (Issue #171). Den Weg prüfen
             // `player::lodging` und `city_headless/tests/raeumung.rs`.
             .filter(|id| !["foodbank.take_meals", "meal.eat", "home.rent"].contains(&id.as_str()))
-            // Die ganze Zone absammeln (Issue #79) ist die Arbeit des
-            // Flaschensammlers; `mini` hat keinen. Sein Szenario
-            // `pfand_7_tage` weist sie nach (`city_headless/tests/pfand.rs`).
-            .filter(|id| id.as_str() != "area.collect_deposit")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

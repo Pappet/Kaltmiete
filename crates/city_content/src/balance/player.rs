@@ -159,6 +159,9 @@ pub struct PlayerStartDef {
     /// Ohne offene Stellen im Viertel (Issue #171): Es bleiben Gelegenheitsjobs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_openings: bool,
+    /// Ohne Pfandsammeln im Autopilot (Issue #177), um zu prüfen, was Jobs allein bringen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_foraging: bool,
 }
 
 #[cfg(test)]

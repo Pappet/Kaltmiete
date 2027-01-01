@@ -6,7 +6,7 @@
 //! Speicherstände referenzieren sie über ihren Namen.
 
 use crate::geom::{MAX_COORD_MM, Vec3, cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
-use crate::ids::ObjectId;
+use crate::ids::{ItemId, ObjectId};
 use crate::money::Money;
 use crate::time::SimTime;
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,44 @@ pub enum Intent {
     /// Rest, den die Abbuchung in der Kasse lässt (Notiz 0070). Gezahlt wird höchstens der
     /// Rückstand und was da ist. Geht von überall.
     PayArrears { amount: Money },
+    /// Der Spieler greift von Hand nach einem Gegenstand oder tut etwas mit einem, den er
+    /// trägt (Notiz 0081).
+    UseItem { item: ItemId, action: ItemAction },
+}
+
+/// Was der Spieler mit einem Gegenstand tut ([`Intent::UseItem`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ItemAction {
+    /// Aufheben: lose oder aus einem öffentlichen Behälter.
+    PickUp,
+    /// Hinlegen; er bleibt sein Eigentum. `position` in Metern, die Höhe zählt nicht,
+    /// `yaw` in Grad wie bei der Pose. Wo nichts liegen kann, legt die Simulation ihn an
+    /// den nächsten freien Punkt.
+    PutDown { position: Vec3, yaw: f32 },
+    /// Wegwerfen: hinlegen und das Eigentum aufgeben.
+    Discard { position: Vec3, yaw: f32 },
+    /// Von der Hand in die Tasche oder zurück.
+    Stow,
+    /// In einen Behälter legen.
+    PutInto { container: ObjectId },
+    /// Verbrauchen, zum Beispiel ein Getränk trinken.
+    Consume,
+}
+
+impl ItemAction {
+    fn quantized(self) -> Result<Self, IntentValueError> {
+        Ok(match self {
+            Self::PutDown { position, yaw } => Self::PutDown {
+                position: quantized_position(position)?,
+                yaw: quantized_yaw(yaw)?,
+            },
+            Self::Discard { position, yaw } => Self::Discard {
+                position: quantized_position(position)?,
+                yaw: quantized_yaw(yaw)?,
+            },
+            Self::PickUp | Self::Stow | Self::PutInto { .. } | Self::Consume => self,
+        })
+    }
 }
 
 /// Bis wann der Zeitraffer läuft, wenn vorher nichts geschieht. Schläft der Spieler, ist
@@ -164,6 +202,10 @@ impl Intent {
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
                 quality: f32::from(quality_permille(quality)?) / 1000.0,
                 elapsed,
+            },
+            Intent::UseItem { item, action } => Intent::UseItem {
+                item,
+                action: action.quantized()?,
             },
         })
     }
@@ -359,6 +401,40 @@ mod tests {
                 interaction: "sit".into(),
             },
         ] {
+            assert_eq!(intent.clone().quantized(), Ok(intent));
+        }
+    }
+
+    /// Ablagepose wie jede Pose gerundet, zweimal ändert nichts; der Rest bleibt.
+    #[test]
+    fn drop_pose_is_rounded() {
+        let item = ItemId(7);
+        let at = |x, yaw| {
+            let position = Vec3::new(x, 0.000_4, 2.0);
+            [
+                ItemAction::PutDown { position, yaw },
+                ItemAction::Discard { position, yaw },
+            ]
+        };
+        for (raw, want) in at(1.234_56, 270.0).into_iter().zip(at(1.235, -90.0)) {
+            let use_item = |action| Intent::UseItem { item, action };
+            let once = use_item(raw).quantized().unwrap();
+            assert_eq!(once, use_item(want).quantized().unwrap());
+            assert_eq!(once.clone().quantized(), Ok(once));
+        }
+        for bad in at(f32::NAN, 0.0).into_iter().chain(at(0.0, f32::NAN)) {
+            let intent = Intent::UseItem { item, action: bad };
+            assert_eq!(intent.quantized(), Err(IntentValueError::NotFinite));
+        }
+        for action in [
+            ItemAction::PickUp,
+            ItemAction::Stow,
+            ItemAction::Consume,
+            ItemAction::PutInto {
+                container: ObjectId(1),
+            },
+        ] {
+            let intent = Intent::UseItem { item, action };
             assert_eq!(intent.clone().quantized(), Ok(intent));
         }
     }

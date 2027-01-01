@@ -700,13 +700,19 @@ pub fn apply_completion_effects(
 /// `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag oder Objekt
 /// zwischenzeitlich fehlen). Der Agent wird im Folgetick geweckt und wählt neu
 /// (nicht im selben Tick: `Decide` läuft vor `Execute`).
-pub fn advance_interactions(world: &mut World) {
+///
+/// Die Abfrage `running` bleibt zwischen den Läufen bestehen: Neu aufgebaut ginge sie jedes Mal
+/// alle Archetypen durch, und die werden mit jeder Art von Bewohner mehr.
+pub fn advance_interactions(
+    world: &mut World,
+    running: &mut QueryState<(Entity, &Agent, &ActiveInteraction)>,
+) {
     let now = world.resource::<Clock>().now;
 
     let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
         crate::trace_span!("interactions_scan");
-        let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
-        q.iter(world)
+        running
+            .iter(world)
             .filter(|(_, _, act)| now >= act.ends_at)
             .map(|(e, a, act)| (a.id, e, act.clone()))
             .collect()
@@ -1069,12 +1075,17 @@ fn note_empties(
         household: household.clone(),
         amount: *amount,
         value,
+        units: goods::units(&plan.returned),
     });
+    let gain = payout.map(|p| p.2);
     let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
     let now = world.resource::<Clock>().now;
     let mut events = world.resource_mut::<EmptiesEvents>();
     for kind in kinds {
         events.push(now, kind);
+    }
+    if let Some(amount) = gain {
+        crate::player::note_deposit(world, agent_entity, amount);
     }
 }
 

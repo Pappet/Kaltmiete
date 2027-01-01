@@ -426,7 +426,8 @@ fn locked_bin_contents_are_skipped() {
 fn emptying_days_match_on_the_fast_path() {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     let mut reg = Registry::load_dir(content).unwrap();
-    // Nur, was der Test einwirft.
+    // Nur, was der Test einwirft, und niemand holt es heraus.
+    crate::test_support::without_collector(&mut reg);
     reg.balance.businesses.walk_in_drinks.clear();
     reg.tasks.remove("kiosk.buy_drink").unwrap();
     let mut worlds = [(); 2].map(|()| {

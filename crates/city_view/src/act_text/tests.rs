@@ -234,6 +234,28 @@ fn event(at: u64, interaction: &str, kind: PlayerEventKind) -> PlayerEvent {
     }
 }
 
+/// Griffe nach Gegenständen und die Auszahlung am Pfandautomaten (Notiz 0081).
+#[test]
+fn gegenstaende_und_pfand() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let say = |events: &[PlayerEvent]| note(events, None, false, &[], &registry);
+    let item = city_core::ItemId(3);
+    let refused = |error| say(&[event(5, "item.pick_up", ItemRejected { item, error })]).unwrap();
+    assert_eq!(say(&[event(5, "item.pick_up", ItemUsed { item })]), None);
+    assert!(refused(InteractionError::OutOfReach).contains("zu weit weg"));
+    let full = GoodsError::NoCarrySpace {
+        good: "beer".into(),
+    };
+    assert!(refused(InteractionError::Goods(full)).contains("Hände und Tasche voll"));
+    let amount = city_core::Money(125);
+    let paid = [
+        event(5, "", DepositPaid { amount }),
+        event(5, "deposit.return", Finished),
+    ];
+    assert_eq!(say(&paid).unwrap(), "1,25 € Pfand bekommen");
+}
+
 #[test]
 fn meldungen() {
     use PlayerEventKind::*;

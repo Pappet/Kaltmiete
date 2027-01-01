@@ -16,7 +16,7 @@ use city_core::rules::{Condition, Effect};
 use city_core::{Intent, SimTime, TimeScale, Vec3};
 use proptest::prelude::*;
 
-use PlayerEventKind::{Aborted, Finished, GoodsReturned, Queued, Rejected, Started};
+use PlayerEventKind::{Aborted, DepositPaid, Finished, GoodsReturned, Queued, Rejected, Started};
 
 const NOON: SimTime = SimTime::at(1, 12, 0);
 const PAY: &str = "checkout.pay";

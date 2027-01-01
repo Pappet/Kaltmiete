@@ -216,7 +216,7 @@ fn deposit_cycle_books_every_leg() {
     let took = ends_at.ticks() - now.ticks();
     assert!((24..=39).contains(&took), "{took}");
     s.sim.run_until(ends_at + 1, true);
-    assert_eq!(s.kinds(), [Finished]);
+    assert_eq!(s.kinds(), [DepositPaid { amount: DEPOSIT }, Finished]);
     assert_eq!(s.balance(), Money(200 - 100));
     assert_eq!(s.carried(), [0, 0]);
     want.accepted = DEPOSIT;
@@ -365,7 +365,8 @@ fn player_searches_the_bin_and_cashes_in() {
         panic!("nicht begonnen");
     };
     s.sim.run_until(ends_at + 1, true);
-    assert_eq!(s.kinds(), [Finished]);
+    let amount = Money(3 * 8);
+    assert_eq!(s.kinds(), [DepositPaid { amount }, Finished]);
     assert_eq!(s.carried(), [0, 0]);
     assert_eq!(s.balance(), before + Money(3 * 8));
 }

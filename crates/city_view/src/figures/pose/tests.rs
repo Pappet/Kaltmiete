@@ -235,6 +235,32 @@ fn erscheint_mitten_im_schritt() {
     assert_eq!(film.frame().play, pose.play);
 }
 
+/// Egal wie lange ein Halt bei 5× dauert: Steht er überhaupt, dann mindestens 1/30 Sekunde.
+#[test]
+fn kein_zucken_nach_einem_halt_bei_5x() {
+    for hz in [30.0, 60.0, 144.0] {
+        let mut stood = 0;
+        for halt in 1..=30 {
+            let mut film = Film::new(TimeScale::X5);
+            film.now.seconds = 1.0 / hz;
+            for _ in 0..20 {
+                film.walk(1.875);
+            }
+            let stops = (0..halt).map(|_| film.stop()).collect::<Vec<_>>();
+            let goes = (0..30).map(|_| film.walk(1.875)).collect::<Vec<_>>();
+            assert_eq!(goes.last().unwrap().play.clip, Clip::Walk);
+            let idle = (stops.iter().chain(&goes)).filter(|p| p.play.clip == Clip::Idle);
+            let idle = idle.count() as f32;
+            assert!(
+                idle == 0.0 || idle * 30.0 >= hz - 1e-3,
+                "{hz} Hz, {halt}: {idle}"
+            );
+            stood += u32::from(idle > 0.0);
+        }
+        assert!(stood > 15, "{hz} Hz: {stood}");
+    }
+}
+
 /// Bei 5× hält für einen ganz kurzen Halt nur der Schritt an, auch bei hohem Tempo. Wer länger
 /// bleibt, steht, und wer einen Platz hat, nimmt ihn sofort ein.
 #[test]

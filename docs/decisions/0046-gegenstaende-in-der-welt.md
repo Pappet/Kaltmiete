@@ -360,6 +360,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - `member_roles` in einem Szenario ändert die Rolle einzelner Personen eines
   Haushalts, gezählt ab 1; `members` besetzt weiter den ganzen.
 - `pfand_7_tage`: Der Alleinstehende in `a_flat_4` ist Sammler statt arbeitslos.
+  *Nachtrag (Notiz 0081):* Seitdem wohnt in `mini` fest ein Sammler, in `a_flat_1`. In diesem
+  Szenario setzt er aus.
   Der Release-Test `pfand` prüft auf drei Seeds Auszahlung an mindestens fünf der
   sechs Öffnungstage, jede genau eine Buchung in Höhe des Pfandwerts, alle elf
   Außenbereiche und einen nie vollen Automaten.
@@ -493,6 +495,8 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
     bleibt nichts, für einen sammelnden Spieler nur, was er vor ihm findet. Der
     Projektplan will dem Spieler etwa die Hälfte lassen. Zu klären mit 4.15, etwa
     über kürzere Schichten oder weniger Zonen je Tag.
+    *Nachtrag (Notiz 0081):* Neben einem sammelnden Spieler bekommt er rund die Hälfte, ohne
+    Änderung an Schichten und Zonen.
 35. **Leidet der Spaß des Sammlers zu sehr?** Vorläufig, Frage an Peter: so
     belassen. Spaß liegt bei ihm in der ersten Woche im Mittel 390 Minuten unter
     10, über vier Wochen 580 Minuten je Woche (je Seed 380 bis 840). Bei derselben
@@ -602,7 +606,7 @@ Zum Flaschensammler (Teil C), ebenfalls vorläufig:
   öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
   unterwegs ist, bricht ohne Malus ab. Wird der Automat größer, bleibt ein
   voller wie im laufenden Spiel bis zur nächsten Lieferung gesperrt.
-- **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
+- **Spieler** (*Nachtrag:* seit Notiz 0081 mit `UseItem`)**:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
   Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
   nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
   nur eine Auswahl für Gegenstände und das Zielen darauf.
