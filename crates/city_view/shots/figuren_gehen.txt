@@ -19,17 +19,17 @@ licht tag
 lod0 Peter_Schwarz
 lod0 Tobias_Becker
 
-2 03:45    folge:Peter_Schwarz@0,6,4         auto  gehen_00_bett.png        # schläft noch; unterwegs ginge LOD 0 nicht
-2 03:50:00 folge:Peter_Schwarz@2.5,1.8,2.5   auto  gehen_01_wohnung.png     # aus dem Schlafzimmer
+2 03:20    folge:Peter_Schwarz@0,6,4         auto  gehen_00_bett.png        # schläft noch; unterwegs ginge LOD 0 nicht
+2 03:26:12 folge:Peter_Schwarz@2.5,1.8,2.5   auto  gehen_01_wohnung.png     # aus dem Schlafzimmer
 2 03:51:06 folge:Peter_Schwarz@1,3,3         auto  gehen_02_bad.png         # zur Dusche
 2 04:51:47 folge:Peter_Schwarz@2,4,1         auto  gehen_03_treppe.png      # die Treppe hinab
 2 04:51:50 folge:Peter_Schwarz@2,4,1         auto  gehen_04_treppe.png
 2 04:51:53 folge:Peter_Schwarz@2,4,1         auto  gehen_05_treppe.png
 2 04:51:56 folge:Peter_Schwarz@2,4,1         auto  gehen_06_treppe.png
 2 04:55:40 folge:Peter_Schwarz@3,1.5,0.5     auto  gehen_07_strasse.png     # nachts über die Fahrbahn
-2 13:28:00 folge:Sofia@0,2,4                 auto  gehen_08_sonne.png       # Sofia am Tag, sechs Bilder für einen
-2 13:28:02 folge:Sofia@0,2,4                 auto  gehen_09_sonne.png       # Schritt. Der Schatten geht mit.
-2 13:28:04 folge:Sofia@0,2,4                 auto  gehen_10_sonne.png
-2 13:28:06 folge:Sofia@0,2,4                 auto  gehen_11_sonne.png
-2 13:28:08 folge:Sofia@0,2,4                 auto  gehen_12_sonne.png
-2 13:28:10 folge:Sofia@0,2,4                 auto  gehen_13_sonne.png
+2 10:59:20 folge:Sofia@0,2,4                 auto  gehen_08_sonne.png       # Sofia am Tag, sechs Bilder für einen
+2 10:59:22 folge:Sofia@0,2,4                 auto  gehen_09_sonne.png       # Schritt. Der Schatten geht mit.
+2 10:59:24 folge:Sofia@0,2,4                 auto  gehen_10_sonne.png
+2 10:59:26 folge:Sofia@0,2,4                 auto  gehen_11_sonne.png
+2 10:59:28 folge:Sofia@0,2,4                 auto  gehen_12_sonne.png
+2 10:59:30 folge:Sofia@0,2,4                 auto  gehen_13_sonne.png
