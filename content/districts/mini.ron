@@ -1271,6 +1271,9 @@ DistrictDef(
                 // zum Trinken und zur Toilette nach Hause (Issue #191).
                 PlacedObjectDef(id: "craft_faucet", object_type: "faucet"),
                 PlacedObjectDef(id: "craft_toilet", object_type: "toilet"),
+                // Essplatz für die Schicht (Issue #220). In der Freizeit fährt er
+                // dafür nicht her (Notiz 0077).
+                PlacedObjectDef(id: "craft_staff_table", object_type: "staff_table"),
             ],
         ),
     ],
