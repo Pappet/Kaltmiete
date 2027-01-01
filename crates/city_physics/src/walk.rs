@@ -307,6 +307,53 @@ fn sunk_into_floor(mas: &MoveAndSlide, shape: &Collider, center: Vec3, cfg: &Wal
     sunk
 }
 
+/// Schiebt den Spieler waagerecht um `by`, etwa vor einem Fahrzeug her. Wände halten ihn auf;
+/// Tempo und Boden bleiben, wie sie sind.
+pub fn shove(
+    mas: &MoveAndSlide,
+    shape: &Collider,
+    state: &mut WalkState,
+    by: Vec3,
+    cfg: &WalkConfig,
+) {
+    let to_center = Vec3::Y * (LENGTH / 2.0 + RADIUS + cfg.skin);
+    let config = MoveAndSlideConfig {
+        skin_width: cfg.skin,
+        ..default()
+    };
+    let second = Duration::from_secs(1);
+    let moved = mas.move_and_slide(
+        shape,
+        state.foot + to_center,
+        Quat::IDENTITY,
+        by.with_y(0.0),
+        second,
+        &config,
+        &SpatialQueryFilter::default(),
+        |_| MoveAndSlideHitResponse::Accept,
+    );
+    let foot = moved.position - to_center;
+    state.foot = foot.with_y(state.foot.y);
+}
+
+/// Ist dort Platz für ihn, ohne Boden und Decke?
+pub fn fits(mas: &MoveAndSlide, shape: &Collider, foot: Vec3, cfg: &WalkConfig) -> bool {
+    let center = foot + Vec3::Y * (LENGTH / 2.0 + RADIUS + cfg.skin);
+    let mut free = true;
+    mas.intersections(
+        shape,
+        center,
+        Quat::IDENTITY,
+        0.0,
+        &SpatialQueryFilter::default(),
+        |_, _, normal| {
+            free &= normal.y.abs() >= cfg.max_slope_cos;
+            free
+        },
+    );
+    free
+}
+
 /// Ein Schritt von `dt`. `shape` ist [`player_shape`].
 ///
 /// Ohne Eingabe und Tempo bleibt ein Stehender ohne Abfrage genau, wo er ist –

@@ -108,3 +108,8 @@ Viertel (Notiz 0070).
   um. Bewohner bleiben davor stehen (Notiz 0037, Nachtrag).
 - Der Monitor führt Ausgezogene nicht in der Liste der Bewohner.
 - Den Zuzug mit Koffer (M5) kann dieselbe Darstellung zeigen, der Weg dorthin ist neu zu bauen.
+
+## Nachtrag: Tram im Bild (Issue #300, 2027-01-01)
+
+Zu Frage 6: In der Simulation ist weiter fort, wer die Haltestelle erreicht. Im Bild wartet er dort mit dem Koffer
+auf die nächste Tram und steigt ein (Notiz 0087).

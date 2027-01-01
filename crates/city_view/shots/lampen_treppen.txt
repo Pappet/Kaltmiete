@@ -1,0 +1,19 @@
+# Aufnahmeserie „Leuchten in Treppenhäusern und Keller“ (Issue #278, Notiz 0085): mit und ohne
+# Zeitlicht.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/lampen_treppen.txt --out DIR
+#
+# In First-Person brennt das Zeitlicht im Dunkeln, mit einer freien Kamera nicht.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 21:00 fp:11.2,0,-9.8,150,2      alle tlampe_01_a_flur_an.png
+2 21:00 11.2,1.6,-9.8,150,2       alle tlampe_02_a_flur_aus.png
+2 21:00 fp:8.6,0,-0.6,-50,8       alle tlampe_03_a_eingang_an.png
+2 21:00 fp:8.6,3,-9.8,-150,2      alle tlampe_04_a_1og_an.png
+2 12:00 fp:33.2,6,-9.8,150,2      alle tlampe_05_b_2og_tag.png
+2 21:00 fp:53.0,0,-0.9,-50,8      alle tlampe_06_c_eingang_an.png
+2 21:00 fp:14.0,-3,-7.5,15,4      alle tlampe_07_keller_werkbank_an.png
+2 21:00 14.0,-1.4,-7.5,15,4       alle tlampe_08_keller_werkbank_aus.png
+2 21:00 fp:6.0,-3,-5.0,70,2       alle tlampe_09_keller_west_an.png
+2 21:00 fp:15.0,-3,-4.5,170,4     alle tlampe_10_keller_sued_an.png

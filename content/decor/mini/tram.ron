@@ -1,0 +1,28 @@
+// Strecke der Tram und Sperren an den Straßenenden (Issue #300, Notiz 0087). Alles vorläufig.
+//
+// Die Tram fährt von West nach Ost durch die Ackerstraße und hält westlich des Übergangs bei
+// x = 55: Wer hinübergeht, geht vor ihr. Die Lücken zwischen den Schranken (`strassenenden.ron`)
+// sperrt Trittschutz im Gleis; der Spieler kommt nicht hinüber (`strasse_ist_dicht`).
+DecorFile(
+    decor: [
+        Barred(prop: "track_guard", room: "main_street_west", x: 0.6, y: 6.5, rot: 90),
+        Barred(prop: "track_guard", room: "main_street_east", x: 65.4, y: 6.5, rot: 90),
+    ],
+    tram: Some(Tram(
+        prop: "tram_car",
+        stop: "tram_stop",
+        y: 6.5,
+        from: -7.4,
+        halt: 48,
+        to: 73.4,
+        doors: [3.88, -0.96, -3.96],
+        curb: (52, 10.1),
+        // Die schwarze Fläche im Bogen liegt 1,2 m hinter der Vorderkante.
+        gate: Gate(prop: "viaduct_portal", west: -0.4, east: 66.4),
+        timetable: [
+            Service(from: (7, 0), until: (8, 45), every: 5),
+            Service(from: (16, 0), until: (17, 15), every: 5),
+            Service(from: (5, 0), until: (24, 0), every: 20),
+        ],
+    )),
+)

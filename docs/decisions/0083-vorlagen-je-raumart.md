@@ -104,7 +104,7 @@ Alles vorläufig, von der Sitzung entschieden:
 2. **Vorhänge** hängen an den meisten freien Fenstern und sind nicht im Weg. In Ordnung?
 3. **Getränke und Essen auf Tischen** sind Kulisse. Man kann sie nicht nehmen, und leere Flaschen
    dort bringen kein Pfand. Stört das neben echtem Leergut?
-4. **Lampen fehlen** bis #278, weil Modelle heute immer leuchten.
+4. **Lampen fehlten** bis #278. Erledigt mit Notiz 0085.
 5. **Die Auswahl hängt nur am Raum,** nicht an den Bewohnern. Rentner und Familien richten sich
    also gleich ein.
 6. **Nach einem Auszug bleibt die Kulisse stehen,** auch wenn die Wohnung dann leer ist.

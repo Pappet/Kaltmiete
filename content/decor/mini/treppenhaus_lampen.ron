@@ -1,0 +1,27 @@
+// Leuchten in Treppenhäusern und Keller (Issue #278, Notiz 0085). Sie gehen mit dem Zeitlicht.
+// Alle hängen ab 2,0 m Höhe, darunter stieße man sich daran.
+DecorFile(
+    decor: [
+        // Haus A
+        OnWall(prop: "wall_lamp_stairwell", room: "a_stairs_0", wall: West, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "a_stairs_0", wall: East, along: -2.2, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "a_stairs_1", wall: East, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "a_stairs_2", wall: West, along: -7.0, height: 2.0),
+        // Haus B
+        OnWall(prop: "wall_lamp_stairwell", room: "b_stairs_0", wall: West, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "b_stairs_0", wall: East, along: -2.2, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "b_stairs_1", wall: East, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "b_stairs_2", wall: West, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "b_stairs_3", wall: East, along: -7.0, height: 2.0),
+        // Haus C
+        OnWall(prop: "wall_lamp_stairwell", room: "c_stairs_0", wall: West, along: -7.0, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "c_stairs_0", wall: East, along: -2.2, height: 2.0),
+        OnWall(prop: "wall_lamp_stairwell", room: "c_stairs_1", wall: East, along: -7.0, height: 2.0),
+
+        // Keller: über der Werkbank, zwischen Heizung und Treppe, bei den Fahrrädern und im Süden
+        OnWall(prop: "cellar_lamp", room: "a_cellar", wall: North, along: 14.2, height: 2.1),
+        OnWall(prop: "cellar_lamp", room: "a_cellar", wall: North, along: 6.5, height: 2.1),
+        OnWall(prop: "cellar_lamp", room: "a_cellar", wall: West, along: -7.8, height: 2.1),
+        OnWall(prop: "cellar_lamp", room: "a_cellar", wall: South, along: 14.0, height: 2.1),
+    ],
+)
