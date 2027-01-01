@@ -440,6 +440,7 @@ Materials(
     // Quellen in der Umgebung. `effects` nennt Auflagen, `wear` hilft den Schichten beim Abfallen.
     sources: {
         "trash_bin": (shape: Around, reach: 1.1, effects: {"dirt": 0.95, "damp": 0.3}),
+        "street_trash_can": (shape: Around, reach: 1.1, effects: {"dirt": 0.95, "damp": 0.3}),
         "stove": (shape: Around, reach: 0.5, effects: {"dirt": 0.45, "rust": 0.3}),
         "window_sill": (shape: Below, reach: 1.1, wear: 0.16, effects: {"soot": 0.6, "damp": 0.35}),
         "roof_edge": (shape: Below, reach: 0.8, wear: 0.08, effects: {"soot": 0.35, "damp": 0.3}),

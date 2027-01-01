@@ -210,9 +210,9 @@ shelter_toilet             toilet             S     x  37.50 y  25.62 rot 180
 tram_stop_1                tram_stop          S     x  64.33 y  12.19 rot 180
 tram_stop_2                tram_stop          S     x  60.83 y  12.19 rot 180
 tram_stop_3                tram_stop          S     x  57.33 y  12.19 rot 180
-trash_bin_a                trash_bin          pose  x  14.00 y   0.50 rot   0
-trash_bin_b                trash_bin          pose  x  38.00 y   0.50 rot   0
-trash_bin_c                trash_bin          pose  x  60.00 y   0.50 rot   0
-trash_bin_d                trash_bin          pose  x  14.00 y  12.50 rot 180
-trash_bin_e                trash_bin          pose  x  38.00 y  12.50 rot 180
-trash_bin_tram             trash_bin          pose  x  48.00 y  12.50 rot 180
+trash_bin_a                street_trash_can   pose  x  14.00 y   0.50 rot   0
+trash_bin_b                street_trash_can   pose  x  38.00 y   0.50 rot   0
+trash_bin_c                street_trash_can   pose  x  60.00 y   0.50 rot   0
+trash_bin_d                street_trash_can   pose  x  14.00 y  12.50 rot 180
+trash_bin_e                street_trash_can   pose  x  38.00 y  12.50 rot 180
+trash_bin_tram             street_trash_can   pose  x  48.00 y  12.50 rot 180

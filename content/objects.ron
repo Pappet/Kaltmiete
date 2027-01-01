@@ -475,6 +475,26 @@ ObjectsFile(
             footprint: Some(Footprint(width: 0.61, depth: 0.75, height: 1.06, offset: (0.0, -0.015))),
             container: Some((volume: 40, accepts: ["deposit"], public: true)),
         ),
+        // Variante von `trash_bin` (Issue #272) für Gehwege und Haltestelle:
+        // Straßen-Papierkorb mit demselben Behälter, damit sich die
+        // Pfandmengen nicht ändern. Man steht näher, weil er flacher ist.
+        ObjectType(
+            id: "street_trash_can",
+            name: "Papierkorb",
+            model: "props/street/street_trash_can.glb",
+            tags: ["trash"],
+            state: {},
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.55), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["trash_bin.search"],
+            price: 60,
+            // street_trash_can.sculta: Haube 0,34 breit, vorn bis +0,155,
+            // Bodenplatte des Pfostens hinten bis −0,263; Haube bis 1,1525.
+            footprint: Some(Footprint(width: 0.34, depth: 0.42, height: 1.15, offset: (0.0, -0.054))),
+            container: Some((volume: 40, accepts: ["deposit"], public: true)),
+        ),
         // Außenbereich (Issue #79): je öffentlicher Außenzone höchstens einer.
         // Kein Ding, sondern der Anfasser für Arbeiten an der ganzen Zone,
         // daher ohne Modell und Grundfläche. Zwei Plätze, damit zwei Personen

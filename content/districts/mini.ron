@@ -1152,10 +1152,10 @@ DistrictDef(
             id: "sidewalk_a",
             kind: Sidewalk,
             rect: GridRect(x: 0, y: 0, w: 44, h: 6),
-            // Mülleimer (#79) mit dem Rücken zur Hauswand, neben den Türen.
+            // Papierkörbe (#79, #272) mit dem Rücken zur Hauswand, neben den Türen.
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_a", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_a", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_a", object_type: "street_trash_can", pose: Some(PoseDef(x: 14.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1164,7 +1164,7 @@ DistrictDef(
             rect: GridRect(x: 44, y: 0, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_b", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_b", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_b", object_type: "street_trash_can", pose: Some(PoseDef(x: 38.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1173,7 +1173,7 @@ DistrictDef(
             rect: GridRect(x: 88, y: 0, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_c", object_type: "outdoor_area", pose: Some(PoseDef(x: 55.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_c", object_type: "trash_bin", pose: Some(PoseDef(x: 60.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_c", object_type: "street_trash_can", pose: Some(PoseDef(x: 60.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1206,7 +1206,7 @@ DistrictDef(
             rect: GridRect(x: 0, y: 20, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_d", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 11.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_d", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_d", object_type: "street_trash_can", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
                 // Palette der Lieferung (Issue #170) rechts neben der Kiosktür.
                 PlacedObjectDef(id: "kiosk_pallet", object_type: "delivery_pallet", pose: Some(PoseDef(x: 20.6, y: 12.45, rot: 180))),
             ],
@@ -1217,7 +1217,7 @@ DistrictDef(
             rect: GridRect(x: 44, y: 20, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_e", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 11.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_e", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_e", object_type: "street_trash_can", pose: Some(PoseDef(x: 38.0, y: 12.5, rot: 180))),
             ],
         ),
         OutdoorZoneDef(
@@ -1229,7 +1229,7 @@ DistrictDef(
                 PlacedObjectDef(id: "tram_stop_1", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_2", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_3", object_type: "tram_stop"),
-                PlacedObjectDef(id: "trash_bin_tram", object_type: "trash_bin", pose: Some(PoseDef(x: 48.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_tram", object_type: "street_trash_can", pose: Some(PoseDef(x: 48.0, y: 12.5, rot: 180))),
             ],
         ),
     ],

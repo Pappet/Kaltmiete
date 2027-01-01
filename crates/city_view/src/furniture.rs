@@ -84,7 +84,7 @@ impl Kind {
             "bakery_counter" | "kiosk_counter" | "bakery_display" | "kiosk_display"
             | "standing_table" | "staff_table" | "food_bank_counter" => Kind::Shop,
             "radiator" => Kind::Heating,
-            "tram_stop" => Kind::Street,
+            "tram_stop" | "street_trash_can" => Kind::Street,
             _ => Kind::Other,
         }
     }
@@ -692,6 +692,7 @@ mod tests {
             "food_bank_counter",
             "fridge",
             "tram_stop",
+            "street_trash_can",
         ];
         for id in known {
             assert_ne!(Kind::of(id), Kind::Other, "{id}");
