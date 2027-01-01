@@ -1,6 +1,6 @@
 # 0073 – Die Simulation rechnet auf einem Thread
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-31
 - **Phase:** 4 (nachgetragen zu #249, Issue #263)
 - **Bezug:** `docs/perf/m1.md`, Projektplan „Determinismus“, Regeln 5 und 7

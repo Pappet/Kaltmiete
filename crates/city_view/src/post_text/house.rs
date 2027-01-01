@@ -1,10 +1,12 @@
-//! Texte zum Hauskauf (M5, Notiz 0093): die Zeile am Aushang des Maklers, Meldung und Post.
+//! Texte zum eigenen Haus (M5): die Zeile am Aushang des Maklers, Meldung und Post (Notiz 0093),
+//! Mängel darin und wer sie behebt (Notiz 0097).
 
-use super::due_in;
+use super::{Tone, due_in, object_name, since};
+use crate::gig_text::{address, unit_name};
 use city_content::Registry;
-use city_core::{Money, SimTime};
+use city_core::{Money, ObjectId, RepairBy, SimTime};
 use city_scene::clock_text;
-use city_sim::player::MessageKind;
+use city_sim::player::{HouseDefect, MessageKind, RepairError, RepairState};
 
 /// Die Zeile am Aushang. Sie wählt nur `Q`: Der Kauf kostet auf einen Schlag mehr als alles andere.
 pub const BUY: &str = "estate.buy_house";
@@ -40,12 +42,18 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> Option<String> {
         MessageKind::HouseRateOpen { .. } => "Rate oder Steuer offen".into(),
         MessageKind::HouseLost { building } => format!("{} ist verloren", name(building)),
         MessageKind::HousePaidOff { building } => format!("{} ist abbezahlt", name(building)),
+        MessageKind::HouseDefect { type_id, .. } => {
+            format!("Haus: {} kaputt", object_name(registry, type_id))
+        }
+        MessageKind::HouseRepaired { type_id, .. } => {
+            format!("Haus: {} repariert", object_name(registry, type_id))
+        }
         _ => return None,
     })
 }
 
 /// Einzelheiten dazu, höchstens drei Zeilen.
-pub fn detail(kind: &MessageKind, now: SimTime) -> Option<String> {
+pub fn detail(kind: &MessageKind, now: SimTime, registry: &Registry) -> Option<String> {
     let week = |amount: &Money| format!("{amount} je Woche");
     Some(match kind {
         MessageKind::HouseOffer {
@@ -77,6 +85,98 @@ pub fn detail(kind: &MessageKind, now: SimTime) -> Option<String> {
                 .into()
         }
         MessageKind::HousePaidOff { .. } => "Ab jetzt zahlst du nur noch die Grundsteuer.".into(),
+        MessageKind::HouseDefect { place, .. } => format!(
+            "{}.\nSolange es kaputt ist, steht es oben.\nDort entscheidest du, wer es repariert.",
+            address(registry, *place)
+        ),
+        MessageKind::HouseRepaired { place, .. } => {
+            format!("{}.\nEs funktioniert wieder.", address(registry, *place))
+        }
         _ => return None,
     })
+}
+
+/// Was er bei einem Mangel in seinem Haus noch wählen kann.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub object: ObjectId,
+    pub craftsman: bool,
+    pub myself: bool,
+}
+
+/// `None`, wenn nichts mehr zu entscheiden ist.
+pub fn choice(defect: &HouseDefect) -> Option<Choice> {
+    let (craftsman, myself) = match defect.state {
+        RepairState::Open { price } => (price.is_some(), true),
+        RepairState::Myself { price } => (price.is_some(), false),
+        RepairState::Ordered { fixed, .. } => (false, !fixed),
+    };
+    (craftsman || myself).then_some(Choice {
+        object: defect.object,
+        craftsman,
+        myself,
+    })
+}
+
+/// Die Tasten dazu, in der letzten Zeile des Postfachs.
+pub fn keys(choice: Choice) -> &'static str {
+    match (choice.craftsman, choice.myself) {
+        (true, true) => "Eingabe: Handwerker · J: selbst · P schließt",
+        (true, false) => "Eingabe: Handwerker · P schließt",
+        (false, _) => "J: selbst machen · P schließt",
+    }
+}
+
+/// Zeile eines Mangels: „Heizkörper, Wohnung C1 · offen“.
+pub fn defect_line(defect: &HouseDefect, registry: &Registry) -> (String, Tone) {
+    let (state, tone) = match defect.state {
+        RepairState::Open { .. } => ("offen", Tone::Notice),
+        RepairState::Myself { .. } => ("machst du", Tone::Notice),
+        RepairState::Ordered { .. } => ("beauftragt", Tone::Plain),
+    };
+    let (name, unit) = (
+        object_name(registry, &defect.type_id),
+        unit_name(registry, defect.place),
+    );
+    (format!("{name}, {unit} · {state}"), tone)
+}
+
+/// Einzelheiten dazu, höchstens drei Zeilen.
+pub fn defect_detail(defect: &HouseDefect, now: SimTime, registry: &Registry) -> String {
+    let at = address(registry, defect.place);
+    let rest = match defect.state {
+        RepairState::Open { price } => {
+            let from = since(defect.since, now);
+            let price = price.map_or("Einen Handwerker gibt es nicht.".into(), |price| {
+                format!("Der Handwerker kostet {price}.")
+            });
+            format!("Kaputt seit {from}.\n{price}")
+        }
+        RepairState::Myself { .. } => {
+            "Werkzeug und Ersatzteile gibt es im Kiosk.\nDie Wohnung ist für dich offen.".into()
+        }
+        RepairState::Ordered { start, .. } if start > now => {
+            format!("Der Handwerker kommt etwa {}.", clock_text(start))
+        }
+        RepairState::Ordered { .. } => "Der Handwerker kommt bald.".into(),
+    };
+    format!("{at}.\n{rest}")
+}
+
+/// Meldung, wenn er entschieden hat.
+pub fn decided(by: RepairBy) -> &'static str {
+    match by {
+        RepairBy::Craftsman => "Der Handwerker ist beauftragt\nGezahlt wird nach der Reparatur",
+        RepairBy::Myself => "Du reparierst es selbst\nWerkzeug und Ersatzteile gibt es im Kiosk",
+    }
+}
+
+/// Warum die Entscheidung nicht zählt.
+pub fn undecided(error: RepairError) -> String {
+    match error {
+        RepairError::NoDefect => "dort ist nichts mehr kaputt".into(),
+        RepairError::AlreadyOrdered => "der Handwerker ist schon unterwegs".into(),
+        RepairError::TooExpensive { needed } => format!("du brauchst {needed} auf dem Konto"),
+        RepairError::NoCraftsman => "das macht kein Handwerker".into(),
+    }
 }

@@ -85,7 +85,7 @@ Ohne Arbeit gibt es kein Angebot, mit Arbeit an Tag 8 sicher.
 **Schlechte Wochen** (Test `haus_traegt_sich_in_schlechten_wochen`, 43 Tage): Er hat nie eine Stelle und nie
 Sozialleistung, die Mieter in C2 sind arbeitslos und im Rückstand, zwei Heizungen und ein Herd sind fast
 verschlissen. Je nach Seed zahlt er bis zu 170 € Reparatur. Auf allen Seeds bleibt keine Rate und keine Steuer
-offen; die Kasse fällt nach dem Kauf nie unter 40 € und steht an Tag 43 bei 598 bis 830 €. Ohne Nebenverdienst ginge
+offen; die Kasse fällt nach dem Kauf nie unter 40 € und steht an Tag 43 bei 592 bis 830 €. Ohne Nebenverdienst ginge
 es nicht, siehe unten.
 
 ### Zu Notiz 0093, Frage 5: Zählen Mieteinnahmen gegen die Sozialleistung?

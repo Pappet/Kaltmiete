@@ -11,7 +11,7 @@ use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
 use city_core::ids::object_id;
-use city_core::{Intent, Money, ObjectId, SimTime, TimeScale, Vec3};
+use city_core::{Intent, Money, ObjectId, RepairBy, SimTime, TimeScale, Vec3};
 use city_nav::FLOOR_HEIGHT_METERS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -107,6 +107,12 @@ pub enum ScenarioIntent {
         at: String,
         on: bool,
     },
+    /// Der Spieler entscheidet über den Mangel an `object` in seinem Haus (Notiz 0097).
+    DecideRepair {
+        at: String,
+        object: String,
+        by: RepairBy,
+    },
     /// Der Spieler zahlt von Hand bis zu `amount` Cent auf seinen Mietrückstand.
     PayArrears {
         at: String,
@@ -140,6 +146,7 @@ impl ScenarioIntent {
             Self::Focus { at, .. }
             | Self::TimeScale { at, .. }
             | Self::ReportDefect { at, .. }
+            | Self::DecideRepair { at, .. }
             | Self::Choose { at, .. }
             | Self::Autopilot { at, .. }
             | Self::PayArrears { at, .. }
@@ -153,6 +160,7 @@ impl ScenarioIntent {
     pub fn of_player(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::ReportDefect { object, .. } => Some((object, "ReportDefect")),
+            Self::DecideRepair { object, .. } => Some((object, "DecideRepair")),
             Self::Choose { object, .. } => Some((object, "Choose")),
             Self::Autopilot { at, .. } => Some((at, "Autopilot")),
             Self::PayArrears { at, .. } => Some((at, "PayArrears")),
@@ -193,6 +201,10 @@ pub fn resolve_intents(
             ScenarioIntent::ReportDefect { at, object } => {
                 let object = placed_object(registry, district, object, None)?;
                 Ok((time(at)?, Intent::ReportDefect { object }))
+            }
+            ScenarioIntent::DecideRepair { at, object, by } => {
+                let object = placed_object(registry, district, object, None)?;
+                Ok((time(at)?, Intent::DecideRepair { object, by: *by }))
             }
             ScenarioIntent::Choose {
                 at,
@@ -1230,10 +1242,20 @@ mod tests {
                 (SimTime::at(1, 8, 0), Intent::SetAutopilot(true)),
             ]
         );
+        // Mängel im eigenen Haus (Notiz 0097).
+        let decide = r#"DecideRepair(at: "1 09:00", object: "c_flat_1_bed_1", by: Craftsman)"#;
+        let scenario = parse(player, decide);
+        let object = object_id("mini", "c_flat_1_bed_1");
+        let by = RepairBy::Craftsman;
+        assert_eq!(
+            resolve_intents(&content(), "mini", &scenario.intents).unwrap(),
+            [(SimTime::at(0, 9, 0), Intent::DecideRepair { object, by })]
+        );
         for (player, intent, expected) in [
             ("", on, "`Autopilot` ohne Spieler"),
             ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
+            ("", decide, "`DecideRepair` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
             (
                 "",
@@ -1267,8 +1289,8 @@ mod tests {
             ),
             (
                 player,
-                r#"Choose(at: "1 09:00", object: "a_flat_2_radiator", interaction: "repair.radiator")"#,
-                "`repair.radiator` ist nicht für Spieler",
+                r#"Choose(at: "1 09:00", object: "a_flat_2_stove", interaction: "stove.eat_cold")"#,
+                "`stove.eat_cold` ist nicht für Spieler",
             ),
             (
                 player,
