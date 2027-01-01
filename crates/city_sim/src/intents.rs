@@ -4,6 +4,7 @@
 //! Ereignissprung überspringt nie einen Tick, für den ein Intent vorliegt.
 
 use crate::determinism::StateHasher;
+use crate::goods::loose::LoosePose;
 use crate::player::Mailbox;
 use crate::player::door::DoorRequests;
 use crate::player::lamp::SwitchRequests;
@@ -11,7 +12,9 @@ use crate::player::lapse::LapseInput;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, Money, ObjectId, SimTime, TimeScale, Vec3};
+use city_core::{
+    Intent, IntentValueError, ItemAction, ItemId, Money, ObjectId, SimTime, TimeScale, Vec3,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -92,6 +95,71 @@ pub enum PlayerCommand {
     Automate,
     /// Bis zu `amount` auf den Mietrückstand zahlen.
     PayArrears { amount: Money },
+    /// Nach einem Gegenstand greifen oder etwas mit einem getragenen tun.
+    UseItem { item: ItemId, action: HandAction },
+    /// Eine Wohnung inserieren oder das Inserat zurückziehen.
+    AdvertiseFlat { unit: String, on: bool },
+    /// Einem Bewerber zu- oder absagen.
+    AnswerApplicant { applicant: u32, accept: bool },
+}
+
+/// [`ItemAction`] mit eingerasteter Ablagepose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HandAction {
+    PickUp,
+    PutDown { pose: LoosePose },
+    Discard { pose: LoosePose },
+    Stow,
+    PutInto { container: ObjectId },
+    Consume,
+}
+
+impl From<ItemAction> for HandAction {
+    fn from(action: ItemAction) -> Self {
+        // Nach Osten x, nach Süden z: das y des Grundrisses.
+        let snapped = |at: Vec3, yaw: f32| {
+            LoosePose::snapped(f64::from(at.x), f64::from(at.z), f64::from(yaw))
+        };
+        match action {
+            ItemAction::PickUp => Self::PickUp,
+            ItemAction::PutDown { position, yaw } => Self::PutDown {
+                pose: snapped(position, yaw),
+            },
+            ItemAction::Discard { position, yaw } => Self::Discard {
+                pose: snapped(position, yaw),
+            },
+            ItemAction::Stow => Self::Stow,
+            ItemAction::PutInto { container } => Self::PutInto { container },
+            ItemAction::Consume => Self::Consume,
+        }
+    }
+}
+
+impl HandAction {
+    fn hash_into(self, h: &mut StateHasher) {
+        let mut write = |tag: u64, values: [u64; 3]| {
+            h.write_u64(tag);
+            for value in values {
+                h.write_u64(value);
+            }
+        };
+        let of = |pose: LoosePose| {
+            let LoosePose {
+                x_cm,
+                y_cm,
+                yaw_deg,
+            } = pose;
+            [x_cm as u64, y_cm as u64, u64::from(yaw_deg)]
+        };
+        match self {
+            Self::PickUp => write(0, [0; 3]),
+            Self::PutDown { pose } => write(1, of(pose)),
+            Self::Discard { pose } => write(2, of(pose)),
+            Self::Stow => write(3, [0; 3]),
+            Self::PutInto { container } => write(4, [u64::from(container.raw()), 0, 0]),
+            Self::Consume => write(5, [0; 3]),
+        }
+    }
 }
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
@@ -159,6 +227,21 @@ impl SimInputs {
                     h.write_u64(u64::MAX - 4);
                     h.write_u64(amount.cents() as u64);
                 }
+                PlayerCommand::UseItem { item, action } => {
+                    h.write_u64(u64::MAX - 5);
+                    h.write_u64(u64::from(item.raw()));
+                    action.hash_into(h);
+                }
+                PlayerCommand::AdvertiseFlat { unit, on } => {
+                    h.write_u64(u64::MAX - 10);
+                    h.write_str(unit);
+                    h.write_u64(u64::from(*on));
+                }
+                PlayerCommand::AnswerApplicant { applicant, accept } => {
+                    h.write_u64(u64::MAX - 11);
+                    h.write_u64(u64::from(*applicant));
+                    h.write_u64(u64::from(*accept));
+                }
             }
         }
         match self.last_intent_tick {
@@ -181,24 +264,28 @@ fn write_vec3(h: &mut StateHasher, v: Vec3) {
     h.write_f32(v.z);
 }
 
-/// Wunsch nach dem Autopilot nach `intent`: Wer steuert, schaltet ihn aus, auch mit
-/// unveränderter Pose. Umsehen als Beobachter, Tempo, Meldung und Postfach nicht.
-fn wants_autopilot(before: bool, intent: &Intent) -> bool {
+/// Wunsch nach dem Autopilot aus `intent`, `None`, wenn er nichts daran ändert: Wer steuert,
+/// schaltet ihn aus, auch mit unveränderter Pose. Umsehen als Beobachter, Tempo, Meldung und
+/// Postfach nicht. Auch die Ansicht fragt hier, solange der Intent noch aussteht.
+pub fn wants_autopilot(intent: &Intent) -> Option<bool> {
     match intent {
-        Intent::SetAutopilot(on) => *on,
+        Intent::SetAutopilot(on) => Some(*on),
         Intent::PlayerPose { .. }
         | Intent::ChooseInteraction { .. }
         | Intent::AbortInteraction
         | Intent::CompleteInteraction { .. }
-        | Intent::AutomateInteraction => false,
+        | Intent::AutomateInteraction
+        | Intent::UseItem { .. } => Some(false),
         Intent::ReportDefect { .. }
         | Intent::MarkMessagesRead { .. }
         | Intent::SetFocus { .. }
         | Intent::SwitchLamp { .. }
         | Intent::SetDoor { .. }
         | Intent::PayArrears { .. }
+        | Intent::AdvertiseFlat { .. }
+        | Intent::AnswerApplicant { .. }
         | Intent::SetLapse(_)
-        | Intent::SetTimeScale(_) => before,
+        | Intent::SetTimeScale(_) => None,
     }
 }
 
@@ -217,7 +304,7 @@ pub fn apply_intents(
     }
     for intent in due {
         lapse.apply(&intent, clock.now, &mailbox);
-        inputs.autopilot = wants_autopilot(inputs.autopilot, &intent);
+        inputs.autopilot = wants_autopilot(&intent).unwrap_or(inputs.autopilot);
         match intent {
             Intent::PlayerPose {
                 position,
@@ -261,6 +348,22 @@ pub fn apply_intents(
                 inputs
                     .pending_choices
                     .push(PlayerCommand::PayArrears { amount });
+            }
+            Intent::UseItem { item, action } => {
+                let action = action.into();
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::UseItem { item, action });
+            }
+            Intent::AdvertiseFlat { unit, on } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::AdvertiseFlat { unit, on });
+            }
+            Intent::AnswerApplicant { applicant, accept } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::AnswerApplicant { applicant, accept });
             }
             // Erst nach allen Posen des Ticks steht fest, was er erreicht (`player::lamp`,
             // `player::door`).
@@ -357,6 +460,11 @@ mod tests {
         let report = |id| PlayerCommand::ReportDefect {
             object: ObjectId(id),
         };
+        let using = |action| PlayerCommand::UseItem {
+            item: ItemId(1),
+            action,
+        };
+        let pose = LoosePose::snapped(1.0, -2.0, 90.0);
         let hashes = [
             hash(vec![]),
             hash(vec![choose.clone()]),
@@ -366,6 +474,10 @@ mod tests {
             hash(vec![report(1)]),
             hash(vec![report(2)]),
             hash(vec![PlayerCommand::Automate]),
+            hash(vec![using(HandAction::PickUp)]),
+            hash(vec![using(HandAction::Stow)]),
+            hash(vec![using(HandAction::PutDown { pose })]),
+            hash(vec![using(HandAction::Discard { pose })]),
         ];
         let distinct: std::collections::BTreeSet<u64> = hashes.into_iter().collect();
         assert_eq!(distinct.len(), hashes.len());
@@ -389,6 +501,10 @@ mod tests {
                 elapsed: 1,
             },
             Intent::AutomateInteraction,
+            Intent::UseItem {
+                item: ItemId(1),
+                action: ItemAction::PickUp,
+            },
             Intent::SetAutopilot(false),
         ];
         let neutral = [

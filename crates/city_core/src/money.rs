@@ -184,6 +184,12 @@ pub enum FlowCategory {
     OddJobs,
     /// Lagergebühr der Stadt nach einer Räumung (Issue #171).
     StorageFee,
+    /// Kaufnebenkosten eines Hauses: Notar und Stadt (Notiz 0093).
+    ClosingCosts,
+    /// Grundsteuer des Spielers für sein Haus, an die Stadt (Notiz 0093).
+    PropertyTax,
+    /// Erspartes eines Haushalts, der ins Viertel zieht (Notiz 0098).
+    MovingIn,
 }
 
 impl FlowCategory {
@@ -202,6 +208,9 @@ impl FlowCategory {
             FlowCategory::Deposit => "pfand",
             FlowCategory::OddJobs => "gelegenheitsjobs",
             FlowCategory::StorageFee => "lagergebuehr",
+            FlowCategory::ClosingCosts => "kaufnebenkosten",
+            FlowCategory::PropertyTax => "grundsteuer",
+            FlowCategory::MovingIn => "zuzug",
         }
     }
 }

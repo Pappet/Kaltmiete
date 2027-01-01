@@ -56,7 +56,7 @@ DistrictDef(
                     id: "a_flat_1",
                     kind: Apartment,
                     name: "Wohnung A1",
-                    occupancy: Some(Household(members: ["commuter", "commuter", "unemployed"])),
+                    occupancy: Some(Household(members: ["commuter", "commuter", "bottle_collector"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_1_living",
@@ -69,7 +69,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_1_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_1_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_1_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_1_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "a_flat_1_tv", object_type: "tv"),
                             ],
@@ -122,10 +122,10 @@ DistrictDef(
                             // hier niemand; `below_threshold` im Report zählt sie mit.
                             objects: [
                                 PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
-                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
+                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed_metal", condition: Some(35)),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet", condition: Some(45)),
+                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "kitchen_sink", condition: Some(45)),
                             ],
                         ),
                         RoomDef(
@@ -158,9 +158,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_3_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_3_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_3_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_3_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "a_flat_3_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "a_flat_3_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -206,9 +206,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_4_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_4_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_4_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_4_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_4_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_4_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "a_flat_4_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "a_flat_4_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -253,7 +253,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_5_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_5_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_5_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_5_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_5_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_5_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "a_flat_5_tv", object_type: "tv"),
                             ],
@@ -303,7 +303,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "a_flat_6_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_6_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_6_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_6_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_6_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "a_flat_6_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "a_flat_6_tv", object_type: "tv"),
                             ],
@@ -395,6 +395,9 @@ DistrictDef(
                             access: Public,
                             opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday], open_minute: 540, close_minute: 1020)),
                             capacity: 6,
+                            objects: [
+                                PlacedObjectDef(id: "agency_board", object_type: "estate_board", pose: Some(PoseDef(x: 22.45, y: -3.4, rot: 90))),
+                            ],
                         ),
                     ],
                 ),
@@ -415,7 +418,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_1_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_1_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_1_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_1_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "b_flat_1_tv", object_type: "tv"),
                             ],
@@ -464,9 +467,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_2_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_2_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_2_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_2_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "b_flat_2_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "b_flat_2_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -511,7 +514,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_3_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_3_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_3_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_3_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "b_flat_3_tv", object_type: "tv"),
                             ],
@@ -559,7 +562,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_4_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_4_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_4_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_4_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_4_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_4_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "b_flat_4_tv", object_type: "tv"),
                             ],
@@ -608,9 +611,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_5_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_5_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_5_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_5_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_5_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_5_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "b_flat_5_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "b_flat_5_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -656,7 +659,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "b_flat_6_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_6_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_6_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "b_flat_6_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "b_flat_6_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "b_flat_6_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "b_flat_6_tv", object_type: "tv"),
                             ],
@@ -739,7 +742,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "c_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_1_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_1_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "c_flat_1_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "c_flat_1_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "c_flat_1_tv", object_type: "tv"),
                             ],
@@ -788,9 +791,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "c_flat_2_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_2_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "c_flat_2_faucet", object_type: "kitchen_sink"),
                                 PlacedObjectDef(id: "c_flat_2_sofa", object_type: "sofa"),
-                                PlacedObjectDef(id: "c_flat_2_tv", object_type: "tv"),
+                                PlacedObjectDef(id: "c_flat_2_tv", object_type: "crt_tv"),
                             ],
                         ),
                         RoomDef(
@@ -836,7 +839,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "c_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_3_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_3_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "c_flat_3_faucet", object_type: "kitchen_sink"),
                             ],
                         ),
                         RoomDef(
@@ -1081,10 +1084,10 @@ DistrictDef(
                             ),
                             capacity: 6,
                             objects: [
-                                PlacedObjectDef(id: "shelter_bed_1", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_2", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_3", object_type: "bed"),
-                                PlacedObjectDef(id: "shelter_bed_4", object_type: "bed"),
+                                PlacedObjectDef(id: "shelter_bed_1", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_2", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_3", object_type: "bed_metal"),
+                                PlacedObjectDef(id: "shelter_bed_4", object_type: "bed_metal"),
                             ],
                         ),
                         RoomDef(
@@ -1152,10 +1155,10 @@ DistrictDef(
             id: "sidewalk_a",
             kind: Sidewalk,
             rect: GridRect(x: 0, y: 0, w: 44, h: 6),
-            // Mülleimer (#79) mit dem Rücken zur Hauswand, neben den Türen.
+            // Papierkörbe (#79, #272) mit dem Rücken zur Hauswand, neben den Türen.
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_a", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_a", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_a", object_type: "street_trash_can", pose: Some(PoseDef(x: 14.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1164,7 +1167,7 @@ DistrictDef(
             rect: GridRect(x: 44, y: 0, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_b", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_b", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_b", object_type: "street_trash_can", pose: Some(PoseDef(x: 38.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1173,7 +1176,7 @@ DistrictDef(
             rect: GridRect(x: 88, y: 0, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_c", object_type: "outdoor_area", pose: Some(PoseDef(x: 55.0, y: 1.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_c", object_type: "trash_bin", pose: Some(PoseDef(x: 60.0, y: 0.5, rot: 0))),
+                PlacedObjectDef(id: "trash_bin_c", object_type: "street_trash_can", pose: Some(PoseDef(x: 60.0, y: 0.5, rot: 0))),
             ],
         ),
         OutdoorZoneDef(
@@ -1206,7 +1209,7 @@ DistrictDef(
             rect: GridRect(x: 0, y: 20, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_d", object_type: "outdoor_area", pose: Some(PoseDef(x: 11.0, y: 11.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_d", object_type: "trash_bin", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_d", object_type: "street_trash_can", pose: Some(PoseDef(x: 14.0, y: 12.5, rot: 180))),
                 // Palette der Lieferung (Issue #170) rechts neben der Kiosktür.
                 PlacedObjectDef(id: "kiosk_pallet", object_type: "delivery_pallet", pose: Some(PoseDef(x: 20.6, y: 12.45, rot: 180))),
             ],
@@ -1217,7 +1220,7 @@ DistrictDef(
             rect: GridRect(x: 44, y: 20, w: 44, h: 6),
             objects: [
                 PlacedObjectDef(id: "area_sidewalk_e", object_type: "outdoor_area", pose: Some(PoseDef(x: 33.0, y: 11.5, rot: 0))),
-                PlacedObjectDef(id: "trash_bin_e", object_type: "trash_bin", pose: Some(PoseDef(x: 38.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_e", object_type: "street_trash_can", pose: Some(PoseDef(x: 38.0, y: 12.5, rot: 180))),
             ],
         ),
         OutdoorZoneDef(
@@ -1229,7 +1232,7 @@ DistrictDef(
                 PlacedObjectDef(id: "tram_stop_1", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_2", object_type: "tram_stop"),
                 PlacedObjectDef(id: "tram_stop_3", object_type: "tram_stop"),
-                PlacedObjectDef(id: "trash_bin_tram", object_type: "trash_bin", pose: Some(PoseDef(x: 48.0, y: 12.5, rot: 180))),
+                PlacedObjectDef(id: "trash_bin_tram", object_type: "street_trash_can", pose: Some(PoseDef(x: 48.0, y: 12.5, rot: 180))),
             ],
         ),
     ],

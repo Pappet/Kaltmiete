@@ -14,7 +14,6 @@
 use bevy::app::RunFixedMainLoop;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_core::{Intent, PlaceId};
 use city_graybox::coords::meters_to_mm;
 
@@ -22,6 +21,8 @@ use crate::act::Doing;
 use crate::aim::Aim;
 use crate::autopilot;
 use crate::bridge::{Clockwork, Content, Sim};
+use crate::camera::{ViewWindow, unfocused};
+use crate::carry::Bag;
 use crate::daylight::Lit;
 use crate::doors::{Door, Doors};
 use crate::lapse::{self, Resting};
@@ -126,18 +127,21 @@ impl Plugin for HandsPlugin {
 #[allow(clippy::too_many_arguments)]
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (aim, lit): (Res<Aim>, Res<Lit>),
     (sim, content): (Res<Sim>, Res<Content>),
     (doors, player): (Res<Doors>, Res<Player>),
-    doing: Option<Res<Doing>>,
+    (doing, bag): (Option<Res<Doing>>, Option<Res<Bag>>),
     resting: Option<Res<Resting>>,
     mut clock: ResMut<Clockwork>,
 ) {
-    let busy = doing.is_some_and(|d| d.busy()) || resting.is_some_and(|r| r.owns_e);
+    // In der offenen Tasche gilt `E` dem Gegenstand. Ist sie leer, der Tür wie sonst.
+    let busy = doing.is_some_and(|d| d.busy())
+        || resting.is_some_and(|r| r.owns_e)
+        || bag.is_some_and(|b| b.open && b.chosen(&sim.0).is_some());
     if !keys.just_pressed(KeyCode::KeyE)
         || busy
-        || window.is_some_and(|w| !w.focused)
+        || unfocused(&window)
         || clock.paused
         || clock.held
         || autopilot::steers(&sim.0, &clock)
@@ -168,7 +172,7 @@ fn keys(
                 });
             }
         }
-        Aim::Nothing | Aim::Object(_) | Aim::Locked(_) => {}
+        Aim::Nothing | Aim::Object(_) | Aim::Locked(_) | Aim::Item { .. } => {}
     }
 }
 

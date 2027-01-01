@@ -8,15 +8,18 @@
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{AgentId, PlaceId, Vec3};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_graybox::walls::WALL_THICKNESS_MM;
 use city_graybox::{Finding, Furnishing, Placement, PlanRect};
-use city_nav::geometry::{NavGeometry, NavSlotPose};
+use city_nav::geometry::{NavGeometry, NavSlotPose, STANDPOINT_CLEARANCE_MM};
 use city_nav::motion::{
-    Leg, PlaceArea, PlaceBox, PlaceRect, PortalOption, cheapest_portal, leg_polyline, place_at,
+    Leg, PlaceArea, PlaceBox, PlaceRect, PortalOption, cheapest_portal, leg_between, place_at,
     standpoint,
 };
 use city_nav::{EdgeKind, TileId};
 use city_sim::body::mm_to_world;
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::beside::beside;
 
 /// Ein Ort mit Rechteck (Raum oder Außenzone).
 #[derive(Clone, Debug, PartialEq)]
@@ -102,8 +105,16 @@ pub struct SceneLayout {
     /// [`Self::with_nav`].
     tiles: BTreeMap<TileId, PlaceId>,
     postures: Vec<Posture>,
+    /// Grundflächen von Möbeln und Kulisse im Weg je Ort, um den Radius eines Bewohners
+    /// vergrößert, und dieser Radius (mm), ebenso.
+    solid: BTreeMap<PlaceId, Vec<PlanRect>>,
+    radius_mm: i32,
     /// Mitte der Tür auf der Wandlinie je gerichtetem Ortspaar, ebenso.
     doors: BTreeMap<(PlaceId, PlaceId), Vec3>,
+}
+
+fn to_mm(v: f32) -> i32 {
+    (v * 1_000.0).round() as i32
 }
 
 fn place_rect(rect: &PlanRect, floor: i8) -> PlaceRect {
@@ -231,11 +242,14 @@ impl SceneLayout {
             findings,
             tiles: BTreeMap::new(),
             postures: Vec::new(),
+            solid: BTreeMap::new(),
+            radius_mm: 0,
             doors: BTreeMap::new(),
         }
     }
 
-    /// Ergänzt, was Körper in LOD 0 brauchen. `geometry` muss dieselbe sein,
+    /// Ergänzt, was Körper in LOD 0 brauchen, und was im Weg steht: In LOD 2 stellt sich danach
+    /// niemand mehr in Möbel und Kulisse ([`Self::standpoint`]). `geometry` muss dieselbe sein,
     /// die die Simulation über `SimWorld::set_nav` bekommt: Ein Körper nennt
     /// seinen Slot nur als Index.
     ///
@@ -262,6 +276,14 @@ impl SceneLayout {
                 surface(p, at).unwrap_or_else(|| mm_to_meters(p.height_mm))
             })
         };
+        self.radius_mm = to_mm(geometry.agent.radius);
+        let furniture = furnishing.placements.iter();
+        let furniture = furniture.filter_map(|p| Some((p.place, p.footprint?)));
+        let decor = furnishing.decor.iter().filter(|d| d.blocks);
+        for (place, rect) in furniture.chain(decor.map(|d| (d.place, d.way))) {
+            let solid = self.solid.entry(place).or_default();
+            solid.push(rect.grow(self.radius_mm));
+        }
         self.tiles = geometry.places.iter().map(|p| (p.tile, p.place)).collect();
         let door = |&((from, to), _): &((PlaceId, PlaceId), usize)| {
             let portal = geometry.portal_between(from, to)?;
@@ -371,9 +393,28 @@ impl SceneLayout {
     }
 
     /// Fester Standpunkt von `agent` an `place` (mit Rechteck), frei von
-    /// Treppen.
+    /// Treppen. Mit [`Self::with_nav`] steht er auch neben Möbeln und Kulisse statt darin.
+    ///
+    /// Nur Bild: Die Simulation rechnet mit dem Punkt ohne Möbel (`standpoint_mm`) und zieht
+    /// ihn in LOD 0 auf ihr Netz. Beides ergibt fast dieselbe Stelle.
     pub fn standpoint(&self, agent: AgentId, place: PlaceId) -> Option<Vec3> {
-        Some(standpoint(agent, self.places.get(&place)?.area()))
+        let here = self.places.get(&place)?;
+        let home = standpoint(agent, here.area());
+        let Some(solid) = self.solid.get(&place) else {
+            return Some(home);
+        };
+        let plan = |r: &PlaceRect| {
+            let [x0, z0, x1, z1] = [r.min_x, r.min_z, r.max_x, r.max_z].map(to_mm);
+            PlanRect::new(x0, z0, x1, z1)
+        };
+        let stairs: Vec<PlanRect> = (here.blocked.iter())
+            .map(|r| plan(r).grow(STANDPOINT_CLEARANCE_MM))
+            .collect();
+        let room = plan(&here.rect).grow(-(WALL_THICKNESS_MM / 2 + self.radius_mm));
+        let at = beside([home.x, home.z].map(to_mm), &room, solid, &stairs);
+        Some(at.map_or(home, |[x, z]| {
+            Vec3::new(mm_to_meters(x), home.y, mm_to_meters(z))
+        }))
     }
 
     /// Günstigste Kante `from → to` des Ortsgraphen.
@@ -390,21 +431,14 @@ impl SceneLayout {
     /// Rechteck haben. Art aus dem Ortsgraphen; ohne gewähltes Portal geht
     /// der Weg geradeaus.
     pub fn leg(&self, agent: AgentId, from: PlaceId, to: PlaceId) -> Option<Leg> {
-        let a = self.places.get(&from)?;
-        let b = self.places.get(&to)?;
+        let (a, b) = (self.standpoint(agent, from)?, self.standpoint(agent, to)?);
         let portal = self.portal(from, to);
         let kind = self
             .edge(from, to)
             .map(|e| e.kind)
             .or(portal.map(|p| p.kind))
             .unwrap_or(EdgeKind::Door);
-        Some(leg_polyline(
-            agent,
-            a.area(),
-            b.area(),
-            kind,
-            portal.and_then(|p| p.position),
-        ))
+        Some(leg_between(a, b, kind, portal.and_then(|p| p.position)))
     }
 }
 

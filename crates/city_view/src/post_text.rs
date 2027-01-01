@@ -11,6 +11,9 @@ use city_scene::clock_text;
 use city_sim::player::{Message, MessageKind, PlayerDefect, PlayerRent};
 use city_sim::rent::DunningStage;
 
+pub mod house;
+pub mod letting;
+
 /// Breite des Kastens in Zeichen.
 pub const POST_CHARS: usize = 45;
 /// Längster Titel: So viel bleibt in einer Zeile neben der Zeit und in der Einblendung.
@@ -217,9 +220,18 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::GigRepair { type_id, .. } => {
             format!("Job: {} reparieren", object_name(registry, type_id))
         }
+        MessageKind::GigShift { .. } => "Job: Vertretung".into(),
         MessageKind::Stored { .. } => "Deine Sachen lagern".into(),
         MessageKind::MovedIn { .. } => "Du hast eine Wohnung".into(),
         MessageKind::Reinstated { .. } => "Kündigung vom Tisch".into(),
+        MessageKind::HouseOffer { .. }
+        | MessageKind::HouseBought { .. }
+        | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseLost { .. }
+        | MessageKind::HousePaidOff { .. } => house::title(kind, registry).unwrap_or_default(),
+        MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. }
+        | MessageKind::TenantCancelled { .. } => letting::title(kind, registry).unwrap_or_default(),
     }
 }
 
@@ -234,16 +246,25 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Wage { .. }
         | MessageKind::GigCrates { .. }
         | MessageKind::GigRepair { .. }
+        | MessageKind::GigShift { .. }
         | MessageKind::MovedIn { .. }
-        | MessageKind::Reinstated { .. } => Tone::Bright,
+        | MessageKind::Reinstated { .. }
+        | MessageKind::HouseOffer { .. }
+        | MessageKind::HouseBought { .. }
+        | MessageKind::HousePaidOff { .. }
+        | MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. } => Tone::Bright,
         MessageKind::Reminder { .. }
         | MessageKind::SecondReminder { .. }
         | MessageKind::Defect { .. }
         | MessageKind::Stored { .. }
-        | MessageKind::Warning { .. } => Tone::Notice,
+        | MessageKind::Warning { .. }
+        | MessageKind::HouseRateOpen { .. }
+        | MessageKind::TenantCancelled { .. } => Tone::Notice,
         MessageKind::Termination { .. }
         | MessageKind::Eviction { .. }
-        | MessageKind::Dismissal { .. } => Tone::Alarm,
+        | MessageKind::Dismissal { .. }
+        | MessageKind::HouseLost { .. } => Tone::Alarm,
     }
 }
 
@@ -273,7 +294,7 @@ pub fn message_detail(
 ) -> String {
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
-        MessageKind::SocialBenefit { .. } => "Das Geld ist in deiner Kasse.".into(),
+        MessageKind::SocialBenefit { .. } => "Das Geld ist auf deinem Konto.".into(),
         MessageKind::Rent {
             charged,
             paid,
@@ -322,6 +343,9 @@ pub fn message_detail(
             "{}\nKaution zurück: {refund}.\nSchlafen kannst du in der Notunterkunft.",
             behind(*arrears)
         ),
+        MessageKind::Stored { count: 1, fee } => {
+            format!("1 Stück aus deiner Wohnung lagert im\nGemeindezentrum. Abholen kostet {fee}.")
+        }
         MessageKind::Stored { count, fee } => format!(
             "{count} Stück aus deiner Wohnung lagern im\nGemeindezentrum. Abholen kostet {fee}."
         ),
@@ -371,6 +395,17 @@ pub fn message_detail(
         MessageKind::GigRepair { place, until, .. } => {
             crate::gig_text::repair_detail(*place, *until, now, registry)
         }
+        MessageKind::GigShift { shop, start, end } => {
+            crate::gig_text::shift_detail(*shop, (*start, *end), now, registry)
+        }
+        kind @ (MessageKind::HouseOffer { .. }
+        | MessageKind::HouseBought { .. }
+        | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseLost { .. }
+        | MessageKind::HousePaidOff { .. }) => house::detail(kind, now).unwrap_or_default(),
+        kind @ (MessageKind::Applications { .. }
+        | MessageKind::TenantMovedIn { .. }
+        | MessageKind::TenantCancelled { .. }) => letting::detail(kind).unwrap_or_default(),
     }
 }
 

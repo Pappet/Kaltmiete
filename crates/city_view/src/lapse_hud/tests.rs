@@ -7,7 +7,7 @@ use crate::act_text::OFFER_CHARS;
 use crate::aim;
 use crate::compass;
 use crate::doors::tests::player_app_with;
-use crate::hud::{HudBoxes, TOP_COLUMN_WIDTH};
+use crate::hud::{CHAR_WIDTH, HudBoxes, TOP_COLUMN_WIDTH};
 use crate::lapse::{LapsePlugin, Panel, What};
 use crate::player::tests::{frames, tap};
 use crate::post::PostPlugin;
@@ -103,7 +103,7 @@ fn kasten_an_seinem_platz() {
         },
         What::SleepOn { interaction },
     ];
-    let width = |text: &str, size: f32| text.chars().count() as f32 * 0.602 * size + 16.0;
+    let width = |text: &str, size: f32| text.chars().count() as f32 * CHAR_WIDTH * size + 16.0;
     let ends = (1..=16).map(|half| sim.now() + half * 30 * SimTime::TICKS_PER_MINUTE);
     let mut widest = 0.0_f32;
     for what in what {
@@ -132,6 +132,6 @@ fn kasten_an_seinem_platz() {
     // Unter 800 Pixeln Breite läge er im Fadenkreuz, das breiteste Angebot passt ab 1440.
     let left = |window: f32| window - MARGIN - widest;
     assert!(400.0 + 4.0 < left(800.0));
-    let offer = OFFER_CHARS[1] as f32 * 0.602 * LABEL_SIZE + 16.0;
+    let offer = OFFER_CHARS[1] as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
     assert!(720.0 + offer / 2.0 <= left(1440.0));
 }

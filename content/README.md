@@ -18,7 +18,8 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021); Schrittart `Queue` (Notiz 0024); Einkaufen mit Kasse `shop.buy_bread` mit `ReturnGoods` (Notiz 0025); `shop.leave` (Laden verlassen nach Schluss, feste Form, Notiz 0026); Haushaltsaufgaben mit `household: Some(Groceries)` bzw. `Some(FoodBank)` (höchstens ein Task je Art), `food.cook`, `pantry.put_away` (Notiz 0027); Auftrags-Task `craft.job` (`AssignedJob`), Schritt `Order` mit Kompensation `CancelOrder` in `defect.order_repair` (Notiz 0028); bei `item.*` nennt `at` den Gegenstand, beim Einlegen `at` den Behälter und `item` den Gegenstand; Quellen `FrontOf` und `CarriedGoods`, Bedingung `MoneyAtLeast`, gewichtete Wahl `WeightedOf`; Getränk am Kiosk `kiosk.buy_drink`, `kiosk.finish_drink`, Leergut wegbringen `deposit.return_own`; Runde und Einlösen des Flaschensammlers `deposit.collect_round`, `deposit.return_all`, Quelle `LeastRecentlyVisitedPlace` (Notiz 0046); `shop.checkout` (anstehen und bezahlen, für den Spieler, Notiz 0050); Gelegenheitsjobs `gig.*` im Autopilot (Notiz 0064); Freizeit der Untätigen `pastime.*`, feste Form wie `shop.leave` (Notiz 0067) | 2a |
 | `status_effects.ron` | Status-Effekte (Notiz 0045): Erkältung und Erschöpfung mit Auslöser, Verlauf der Intensität, Ende (mit `working_percent` langsamer bei der Arbeit), Faktoren auf Abbauraten (`need_decay`, kein Bedürfnis mit `wake_below`) und auf Tags in der Aktionswahl (`utility_by_tag`), Krankmeldung (`sick_leave_from`) und Arbeitsqualität (`work_quality`, ohne Wirkung bis M4); den Lohn bei Krankheit regelt `sick_pay` in `roles.ron` | 2b |
 | `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen (`queues`) mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); Waren (Notiz 0025, seit Notiz 0026 leer); Betriebe mit letztem Einlass, Toleranz beim Öffnen, Halten des Personals und Laufkundschaft (Notiz 0026), dazu deren Getränke mit Pfand (`walk_in_drinks`, Notiz 0046); Haushalt mit Startvorrat, Tagesbedarf, Reserve, Fristen, Vorlauf und Dringlichkeit der Haushaltsaufgaben und Tafel-Schwelle (Notiz 0027); Instandhaltung (`maintenance`): Eigentümer-Politik, Handwerksbetrieb mit Festpreis, Reparaturen je Typ (Notiz 0028); Miete (`rent`) mit Grundpreisen je m², Kaution, Grundbedarf-Rest und Mahnfristen (Notiz 0031); Mietminderung (`rent_reduction`) mit Pflichtobjekten und Sätzen, Zufriedenheit der Mieter (`satisfaction`) mit Gewichten, Tagesschritten und Kündigungsfrist (Notiz 0047); Gegenstände in der Welt (`items`): Taschenvolumen, Räumfrist der Stadtreinigung (täglich 04:00), Leerungstage der Mülleimer (`bin_days`), Obergrenzen loser Gegenstände, Abstand zur Raumkante, Volumen für den eigenen Gang zum Automaten (`return_empties_from`), Schwelle, letzte Minuten und Wiedervorlage des Flaschensammlers (`collector_*`); Gewichte für `WeightedOf` nach Persönlichkeit (`choices`) (Notiz 0046); Aktionswahl (`decision`) mit Punkten für Weg, Geld, Plan, Pflicht und Rufe, Schwellen für Anlass und Auswahl, Vorrang bei kritischem Durst (Notiz 0022) und der Sperre nach einem Abbruch (Notiz 0048); Spieler (`player`) mit Startguthaben und Vorrat (Notiz 0050). Werte außerhalb ihres Bereichs und unbekannte Felder sind Fehler; Gelegenheitsjobs (`gigs`) mit Lohn, Kistenzahl und Frist (Notiz 0064); Freizeit der Untätigen (`pastime`) mit Abschnitten, Gewichten und Obergrenzen (Notiz 0067) | 2a |
-| `decor/<viertel>/` | Kulisse (Notiz 0075): Props ohne Funktion, eine Datei je Raumgruppe, der Name ist frei. Einträge `OnObject`, `OnWall`, `OnCeiling`, `OnFloor`, `Standing`; Beispiel `decor/mini/a_flat_2.ron` | 4 |
+| `balance_<name>.ron` | Balance-Profil: nur die Abweichungen von `balance.ron`, erlaubt sind `player.balance` und die Beträge unter `estate`. Ein Szenario wählt es mit `balance: Some("<name>")`, die Kommandozeile mit `--balance <name>` (Notiz 0099) | 5 |
+| `decor/<viertel>/` | Kulisse (Notiz 0075): Props ohne Funktion, eine Datei je Raumgruppe, der Name ist frei. Einträge `OnObject`, `OnWall`, `OnCeiling`, `OnFloor`, `Standing`; Beispiel `decor/mini/a_flat_2.ron`; dazu Vorlagen je Raumart (`templates`, Notiz 0083), Beispiel `decor/mini/wohnungen.ron` | 4 |
 | `decor/props.ron` | Katalog der Kulisse mit Maßen, erzeugt von `scripts/measure-props.py` | 4 |
 | `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020); Pflicht-Tags bestimmen auch, was in einer Wohnung „fehlt“ (`HomelessOrLacking`, Notiz 0027) | 2a |
 
@@ -66,9 +67,40 @@ DecorFile(
 )
 ```
 
+`OnDecor` stellt etwas auf andere Kulisse (`height` ab dem Boden), `curtain: true` an `OnWall` hängt
+einen Vorhang vor ein Fenster. Statt einzelner Plätze richtet eine Vorlage alle Räume einer Art ein
+und sucht die Plätze selbst (Notiz 0083, Beispiel `decor/mini/wohnungen.ron`):
+
+```ron
+DecorFile(
+    templates: [
+        RoomTemplate(
+            kind: "living",
+            groups: [
+                DecorGroup(
+                    id: "esstisch",                    // daraus folgt die Auswahl je Raum
+                    props: ["dining_table"],           // eins davon
+                    percent: 80,                       // in so vielen von hundert Räumen
+                    place: Free(near: Some("stove")),  // oder Wall, Hang, Window, Beside, OnTop
+                    clear: 0.7,
+                    parts: [
+                        Beside(props: ["chair"], x: 0, z: 0.48, rot: 180),
+                        On(props: ["coffee_mug", "newspaper"], x: 0.2, z: 0.1, turn: 300),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)
+```
+
+`within: Some(0.1)` lässt eine Gruppe weg, wenn sie weiter vom Möbel in `near` entfernt stünde.
+`only_homes: true` an der Vorlage nimmt Räume derselben Art außerhalb von Wohnungen aus (Notiz 0090).
+
 IDs, Maße und Dreiecke stehen in `decor/props.ron`. Bei Props mit `foot` (Baum, Laterne) ist nur
 diese Fläche im Weg, nicht die Krone. Wo die Möbel stehen, zeigt der Snapshot
 `mini_placements`. Danach `--validate`, dann im Bild ansehen.
+Lampen gehen von selbst mit dem Licht ihres Raums an und aus (Notiz 0085).
 
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):

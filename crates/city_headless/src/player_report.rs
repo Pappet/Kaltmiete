@@ -7,7 +7,7 @@ use city_content::{Expectation, Registry};
 use city_core::{Money, SimTime};
 use city_sim::SimWorld;
 use city_sim::household::HouseholdChores;
-use city_sim::player::{MessageKind, RecapKind, RecapPeriod, RecapSums};
+use city_sim::player::{FlatView, MessageKind, RecapKind, RecapPeriod, RecapSums};
 use city_sim::rent::ContractStats;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -40,6 +40,26 @@ pub struct PlayerMetrics {
     pub critical_hours: BTreeMap<String, f64>,
     /// Portionen von der Tafel (`spieler_tafel`).
     pub food_bank_portions: u64,
+    /// Sein Haus am Tagesende; fehlt ohne Haus (Notiz 0093).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub house: Option<HouseMetrics>,
+}
+
+/// Das Haus des Spielers an einem Spieltag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct HouseMetrics {
+    /// Was vom Kaufpreis noch zu zahlen ist, mit offenen Raten (`haus_restschuld`).
+    pub owed: Money,
+    /// Fällige Raten und Grundsteuer, die er nicht gezahlt hat (`haus_rueckstand`).
+    pub open: Money,
+    /// Laufende Mietverträge (`haus_mieter`) und ihr Mietrückstand (`haus_mietrueckstand`).
+    pub tenants: u64,
+    pub rent_arrears: Money,
+    /// Leere Wohnungen (`haus_leer`), Inserate (`haus_inserate`) und Bewerber darauf
+    /// (`haus_bewerber`, Notiz 0098).
+    pub vacant: u64,
+    pub listed: u64,
+    pub applicants: u64,
 }
 
 impl PlayerMetrics {
@@ -73,6 +93,19 @@ impl PlayerMetrics {
             rows.push(("spieler_kritisch_h", need, format!("{hours:.2}")));
         }
         rows.push(("spieler_tafel", "", self.food_bank_portions.to_string()));
+        if let Some(house) = self.house {
+            for (metric, value) in [
+                ("haus_restschuld", house.owed.cents()),
+                ("haus_rueckstand", house.open.cents()),
+                ("haus_mieter", house.tenants as i64),
+                ("haus_mietrueckstand", house.rent_arrears.cents()),
+                ("haus_leer", house.vacant as i64),
+                ("haus_inserate", house.listed as i64),
+                ("haus_bewerber", house.applicants as i64),
+            ] {
+                rows.push((metric, "", value.to_string()));
+            }
+        }
         rows
     }
 }
@@ -279,11 +312,7 @@ impl<'a> PlayerLog<'a> {
     }
 
     /// Schließt den Spieltag ab, der gerade endet.
-    pub(crate) fn finish_day(
-        &mut self,
-        sim: &SimWorld,
-        found: &mut Vec<Violation>,
-    ) -> PlayerMetrics {
+    pub(crate) fn day_end(&mut self, sim: &SimWorld, found: &mut Vec<Violation>) -> PlayerMetrics {
         let now = sim.now();
         let contract = sim
             .player_household()
@@ -309,6 +338,20 @@ impl<'a> PlayerLog<'a> {
         m.unread = sim.player_unread() as u64;
         m.funds = sim.player_funds();
         m.homeless = sim.player_homeless();
+        m.house = sim.player_house().map(|house| {
+            let tenants = sim.player_tenants();
+            let flats = sim.player_flats();
+            let count = |pick: fn(&&FlatView) -> bool| flats.iter().filter(pick).count() as u64;
+            HouseMetrics {
+                owed: house.owed(),
+                open: house.open(),
+                tenants: tenants.len() as u64,
+                rent_arrears: tenants.iter().map(|c| c.arrears).sum(),
+                vacant: count(|f| f.contract.is_none()),
+                listed: count(|f| f.listing.is_some()),
+                applicants: sim.player_applicants().len() as u64,
+            }
+        });
         let from = self.next_message;
         for message in sim.player_messages().filter(|m| m.id >= from) {
             *m.messages.entry(key(&message.kind)).or_default() += 1;
@@ -386,6 +429,10 @@ fn kind_key(kind: RecapKind) -> &'static str {
         RecapKind::MovingAway => "wegzug",
         RecapKind::Other => "sonstiges",
         RecapKind::StorageFee => "lagergebuehr",
+        RecapKind::HousePurchase => "hauskauf",
+        RecapKind::HouseRate => "hausrate",
+        RecapKind::PropertyTax => "grundsteuer",
+        RecapKind::Utilities => "nebenkosten",
     }
 }
 
@@ -405,10 +452,19 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Warning { .. } => "verwarnung",
         MessageKind::Dismissal { .. } => "stelle_gekuendigt",
         MessageKind::GigCrates { .. } => "kistenjob",
+        MessageKind::GigShift { .. } => "vertretung",
         MessageKind::GigRepair { .. } => "reparaturjob",
         MessageKind::Stored { .. } => "eingelagert",
         MessageKind::MovedIn { .. } => "eingezogen",
         MessageKind::Reinstated { .. } => "kuendigung_vom_tisch",
+        MessageKind::HouseOffer { .. } => "hausangebot",
+        MessageKind::HouseBought { .. } => "haus_gekauft",
+        MessageKind::HouseRateOpen { .. } => "hausrate_offen",
+        MessageKind::HouseLost { .. } => "haus_verloren",
+        MessageKind::HousePaidOff { .. } => "haus_abbezahlt",
+        MessageKind::Applications { .. } => "bewerber",
+        MessageKind::TenantMovedIn { .. } => "mieter_eingezogen",
+        MessageKind::TenantCancelled { .. } => "einzug_geplatzt",
     }
 }
 
@@ -578,6 +634,9 @@ mod tests {
         let start = PlayerStartDef {
             autopilot: true,
             balance: Some(Money(5_000)),
+            // Nötig sind 337,25 €, mit Kaution und Jobs hat er 333,20 €. Schon 9 € Pfand brächten
+            // ihn am vierten Tag zurück (Notiz 0081).
+            no_foraging: true,
             ..PlayerStartDef::default()
         };
         let report = lived(4, start, survives(120), content(), evict);

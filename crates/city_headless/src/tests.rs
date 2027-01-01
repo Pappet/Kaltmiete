@@ -1,4 +1,29 @@
 use super::*;
+use crate::business_report::*;
+use crate::context::*;
+use crate::goods_report::*;
+use crate::household_report::*;
+use crate::lod_report::*;
+use crate::maintenance_report::*;
+use crate::money_report::*;
+use crate::queue_report::*;
+use crate::status::SickDays;
+use crate::task_report::*;
+use city_content::{AccessRule, HouseholdKind};
+use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, Weekday};
+use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, DepositCounters};
+use city_sim::climate::outside_temperature;
+use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs};
+use city_sim::day_plan::generate_day_plan;
+use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
+use city_sim::maintenance::{DefectCounters, Defects};
+use city_sim::scheduler::AgentIndex;
+use city_sim::{
+    AbortReason, BenefitStats, BlockHardness, BlockKind, ContractStats, Contracts, CurrentTask,
+    DayPlans, EndCause, GoodsCounters, Households, Items, KnownPlaces, LodStats, NavStats,
+    ObjectIndex, PlaceIndex, Role, SmartObject, StatusEvent, StuckKind, TaskEvent, TaskEventKind,
+};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 mod sick_leave;
@@ -199,7 +224,8 @@ fn mini_district_meets_all_expectations() {
         let cleared: u64 = loose.disposed.values().sum();
         assert_eq!(d.deposit.fates.cleared, cleared);
     }
-    assert!(csv.contains("\n5,entsorgt_stueck,beer_empty,"));
+    // So lange bleibt neben dem Sammler nichts liegen (Notiz 0081). Ohne ihn räumt die
+    // Stadtreinigung: `street_cleaning_without_a_collector`.
     // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
     // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
     // 0025).
@@ -2333,6 +2359,7 @@ fn fast_path_matches_full_run_with_defects() {
 fn composite_task_rows_follow_the_task() {
     let registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: None,
         duty_tags: vec!["hygiene".into()],
         household: None,
@@ -2403,20 +2430,12 @@ fn composite_task_rows_follow_the_task() {
             TaskEventKind::Finished,
         ),
     ];
-    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    let mut log = TaskLog::default();
     for e in &events {
-        handle_event(
-            &registry,
-            &resident,
-            e,
-            &mut open,
-            &mut tasks,
-            &mut meals,
-            &mut aborts,
-        );
+        log.observe(&registry, &resident, None, e);
     }
-    let tasks: Vec<Task> = tasks;
-    assert!(open.is_empty());
+    let (tasks, meals) = (&log.tasks, &log.meals);
+    assert!(log.open.is_empty());
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].interaction, composite);
     assert!(tasks[0].duty, "Pflicht aus `allowed_in` des Tasks");
@@ -2425,7 +2444,6 @@ fn composite_task_rows_follow_the_task() {
     assert_eq!(tasks[1].interaction, "stove.cook");
     assert!(!tasks[1].duty);
     assert_eq!(tasks[1].route, 4);
-    let meals: BTreeMap<u64, u32> = meals;
     assert_eq!(meals.get(&0), Some(&2));
 }
 
@@ -2435,6 +2453,7 @@ fn composite_task_rows_follow_the_task() {
 fn cooking_counts_one_meal() {
     let registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: None,
         duty_tags: Vec::new(),
         household: None,
@@ -2484,22 +2503,13 @@ fn cooking_counts_one_meal() {
         ),
         ev(t(25), 1, Some("stove.cook"), TaskEventKind::Finished),
     ];
-    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    let mut log = TaskLog::default();
     for e in &events {
-        handle_event(
-            &registry,
-            &resident,
-            e,
-            &mut open,
-            &mut tasks,
-            &mut meals,
-            &mut aborts,
-        );
+        log.observe(&registry, &resident, None, e);
     }
-    let tasks: Vec<Task> = tasks;
+    let (tasks, meals) = (&log.tasks, &log.meals);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].interaction, "food.cook");
-    let meals: BTreeMap<u64, u32> = meals;
     assert_eq!(meals.get(&0), Some(&1));
 }
 
@@ -3943,7 +3953,8 @@ fn mini_7_tage_has_no_failures() {
         })
         .unwrap();
         let min = seen.expect("Messung in der letzten Stunde");
-        assert_eq!(min.len(), 4, "{min:?}");
+        // Heizkörper, Wasserhahn, Herd und Bett, dazu Küchenspüle und Metallbett (#272).
+        assert_eq!(min.len(), 6, "{min:?}");
         println!("Seed {seed}: kleinster Zustand je Typ (Tausendstel) {min:?}");
     }
 }
@@ -4852,12 +4863,37 @@ fn departed_resident_skips_attendance() {
     }
 }
 
+/// Setzt der Flaschensammler aus (Notiz 0081), bleibt Leergut liegen, und die Stadtreinigung
+/// räumt es nach drei vollen Tagen, wie im Report steht.
+#[test]
+fn street_cleaning_without_a_collector() {
+    let (config, registry) = scenario_with("mini_7_tage.ron", |def| {
+        let home = city_content::HouseholdOverride {
+            member_roles: BTreeMap::from([(3, "unemployed".to_owned())]),
+            ..Default::default()
+        };
+        def.households.insert("a_flat_1".into(), home);
+    });
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let csv = report.to_csv();
+    assert!(csv.contains("\n5,entsorgt_stueck,beer_empty,"));
+    for d in &report.days {
+        let loose = &d.goods.loose;
+        assert!(loose.max_per_public_room <= 40, "{d:?}");
+        assert!(loose.disposed.keys().all(|good| good.ends_with("_empty")));
+        let cleared: u64 = loose.disposed.values().sum();
+        assert_eq!(d.deposit.fates.cleared, cleared);
+    }
+}
+
 /// Issue #79: Eine Rolle ohne feste Arbeitszeit zählt nicht für `ShiftAttendance`,
 /// dieselbe Rolle mit fester schon, je Schicht einmal.
 #[test]
 fn roles_without_fixed_hours_skip_attendance() {
     let mut registry = registry();
     let resident = Resident {
+        since: SimTime::ZERO,
         role: Some("bottle_collector".into()),
         duty_tags: Vec::new(),
         household: None,

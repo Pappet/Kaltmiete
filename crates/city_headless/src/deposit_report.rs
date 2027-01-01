@@ -2,10 +2,13 @@
 //! Rückgabe sind Tagesdifferenzen der Zähler; wo Leergut entsteht und was die
 //! Leute damit tun, melden die Ereignisse der Simulation.
 
-use crate::account_key;
-use city_content::{PlaceCategory, unit_deposit};
+use crate::business_report::business_counters;
+use crate::{Violation, account_key};
+use city_content::{Expectation, PlaceCategory, unit_deposit};
 use city_core::{Money, SimTime};
-use city_sim::business::{BusinessCatalog, BusinessCounters, BusinessSpec, Businesses};
+use city_sim::business::{
+    BusinessCatalog, BusinessCounters, BusinessSpec, Businesses, DepositCounters,
+};
 use city_sim::goods::empties::{EmptiesEvent, EmptiesEventKind, EmptiesFate};
 use city_sim::{
     AccountId, DepartReason, GoodsCatalog, GoodsCounters, Households, Items, PlaceIndex, SimWorld,
@@ -76,15 +79,48 @@ impl BusinessDeposit {
     }
 }
 
-/// Leergut-Ereignisse je Spieltag.
-#[derive(Default)]
-pub(crate) struct EmptiesLog(BTreeMap<u64, Vec<EmptiesEvent>>);
+/// Sammelt die Leergut-Ereignisse je Spieltag und prüft die Pfanddeckung.
+pub(crate) struct DepositLog {
+    backed: bool,
+    events: BTreeMap<u64, Vec<EmptiesEvent>>,
+}
 
-impl EmptiesLog {
-    pub(crate) fn extend(&mut self, events: Vec<EmptiesEvent>) {
-        for event in events {
-            self.0.entry(event.at.day()).or_default().push(event);
+impl DepositLog {
+    pub(crate) fn new(expectations: &[Expectation]) -> Self {
+        Self {
+            backed: expectations.contains(&Expectation::DepositBacked),
+            events: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn observe(&mut self, events: Vec<EmptiesEvent>) {
+        for event in events {
+            self.events.entry(event.at.day()).or_default().push(event);
+        }
+    }
+
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet; `goods` und
+    /// `businesses` sind die Zähler des Vortags.
+    pub(crate) fn day_end(
+        &mut self,
+        goods: &GoodsCounters,
+        businesses: &BTreeMap<AccountId, BusinessCounters>,
+        sim: &SimWorld,
+        day: u64,
+        violations: &mut Vec<Violation>,
+    ) -> DepositMetrics {
+        if self.backed {
+            let found = check_deposit_backed(&business_counters(sim));
+            violations.extend(found.into_iter().map(|message| Violation {
+                day: day + 1,
+                at: sim.now(),
+                agent: None,
+                rule: Expectation::DepositBacked.rule().into(),
+                message,
+            }));
+        }
+        let events = self.events.remove(&day).unwrap_or_default();
+        DepositMetrics::measure(goods, businesses, events, sim, day)
     }
 }
 
@@ -105,11 +141,11 @@ fn sells_deposit_goods(spec: &BusinessSpec, catalog: &GoodsCatalog) -> bool {
 
 impl DepositMetrics {
     /// Misst am Ende des Spieltags `day` (0-basiert); `goods` und `businesses`
-    /// sind die Zähler des Vortags.
-    pub(crate) fn measure(
+    /// sind die Zähler des Vortags, `events` die Ereignisse des Tages.
+    fn measure(
         goods: &GoodsCounters,
         businesses: &BTreeMap<AccountId, BusinessCounters>,
-        log: &mut EmptiesLog,
+        events: Vec<EmptiesEvent>,
         sim: &SimWorld,
         day: u64,
     ) -> Self {
@@ -164,7 +200,7 @@ impl DepositMetrics {
             };
             m.businesses.insert(account_key(account), row);
         }
-        for event in log.0.remove(&day).unwrap_or_default() {
+        for event in events {
             m.count(sim, event.kind);
         }
         m
@@ -262,6 +298,35 @@ impl DepositMetrics {
     }
 }
 
+/// Pfanddeckung (Issue #79): Je Betrieb entsprechen die gebuchten Beträge dem
+/// Pfandwert der bewegten Gegenstände. Die Ungleichung gilt über alle Betriebe
+/// zusammen, denn Leergut darf an einem anderen Kiosk zurückgehen.
+pub fn check_deposit_backed(counters: &BTreeMap<AccountId, BusinessCounters>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (account, c) in counters {
+        let d = &c.deposit;
+        for (what, booked, value) in [
+            ("ausgezahlt", d.paid_out, d.accepted),
+            ("vom Großhandel erstattet", d.refunded, d.picked_up),
+        ] {
+            if booked != value {
+                let key = account_key(account);
+                out.push(format!("`{key}`: {what} {booked}, Pfandwert {value}"));
+            }
+        }
+    }
+    let total = |of: fn(&DepositCounters) -> Money| -> Money {
+        counters.values().map(|c| of(&c.deposit)).sum()
+    };
+    let (refunded, backed) = (total(|d| d.refunded), total(|d| d.paid + d.initial));
+    if refunded > backed {
+        out.push(format!(
+            "alle Betriebe: {refunded} erstattet, aber nur {backed} mit der Ware gekommen"
+        ));
+    }
+    out
+}
+
 /// Erwartung „Neues Leergut“ über alle Tage eines Laufs: an jedem Öffnungstag
 /// `per_day` Stück (bei verkürzter Öffnung nur höchstens), im ganzen Lauf
 /// mindestens `least` Außenzonen und Getränke an der Kasse. Liefert Tag
@@ -346,18 +411,18 @@ mod tests {
                 household: AccountId::Household(id),
                 amount: Money(8),
                 value: Money(8),
+                units: 1,
             },
         ];
-        let mut log = EmptiesLog::default();
+        let mut log = DepositLog::new(&[]);
         let at = SimTime::at(0, 12, 0);
-        log.extend(kinds.map(|kind| EmptiesEvent { at, kind }).into());
+        log.observe(kinds.map(|kind| EmptiesEvent { at, kind }).into());
         // Der nächste Tag zählt für sich.
         let kind = EmptiesEventKind::Fate(EmptiesFate::Beside);
         let at = SimTime::at(1, 0, 0);
-        log.extend(vec![EmptiesEvent { at, kind }]);
+        log.observe(vec![EmptiesEvent { at, kind }]);
         let goods = sim.world().resource::<Items>().counters().clone();
-        let mut measure =
-            |day| DepositMetrics::measure(&goods, &BTreeMap::new(), &mut log, &sim, day);
+        let mut measure = |day| log.day_end(&goods, &BTreeMap::new(), &sim, day, &mut Vec::new());
 
         let first = measure(0);
         assert_eq!(first.new_total(), 3);
@@ -396,6 +461,7 @@ mod tests {
             household,
             amount,
             value: amount,
+            units: 1,
         };
         m.count(&sim, gone_paid);
         assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
@@ -421,6 +487,7 @@ mod tests {
                 household,
                 amount,
                 value: amount,
+                units: 1,
             };
             m.count(&sim, paid);
         }

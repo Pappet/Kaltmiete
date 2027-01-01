@@ -95,8 +95,6 @@ pub struct Districts(pub Vec<String>);
 pub struct SimWorld {
     world: World,
     schedule: Schedule,
-    /// Startwerte der Bedürfnisse für neue Agenten (aus der Registry).
-    start_needs: Vec<(String, f32)>,
     /// Wie oft der Schedule bisher lief. Nur Statistik, geht nicht in den Hash.
     schedule_runs: u64,
 }
@@ -107,6 +105,7 @@ impl SimWorld {
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
         world.insert_resource(Districts::default());
+        world.init_resource::<crate::goods::ground::Ground>();
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -145,6 +144,11 @@ impl SimWorld {
         world.insert_resource(crate::player::GigRules::from_registry(registry));
         world.insert_resource(crate::player::Lodging::default());
         world.insert_resource(crate::player::LodgingRules::from_registry(registry));
+        world.insert_resource(crate::player::Estate::default());
+        world.insert_resource(crate::player::EstateRules::from_registry(registry));
+        // Neuvermietung im Haus des Spielers (Notiz 0098): im Hash, ohne Inserat nichts.
+        world.insert_resource(crate::player::Letting::default());
+        world.insert_resource(crate::player::LettingRules::from_registry(registry));
         // Zeitraffer des Spielers (Issue #166): im Hash, solange einer läuft.
         world.insert_resource(crate::player::Lapse::default());
         world.insert_resource(crate::player::LastHalt::default());
@@ -297,7 +301,10 @@ impl SimWorld {
                 generate_day_plans_system,
                 weekly_payments,
                 crate::rent::rent_tick,
+                crate::player::estate::estate_tick,
+                crate::player::letting::letting_tick,
                 crate::business::business_tick,
+                crate::business::substitute::substitute_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
                 crate::player::gig::gig_tick,
@@ -322,16 +329,9 @@ impl SimWorld {
                 .in_set(SimSet::Events),
         );
 
-        let start_needs = registry
-            .needs
-            .values()
-            .map(|n| (n.id.clone(), n.start))
-            .collect();
-
         Self {
             world,
             schedule,
-            start_needs,
             schedule_runs: 0,
         }
     }
@@ -384,39 +384,7 @@ impl SimWorld {
     /// # Panics
     /// Wenn es bereits einen Agenten mit dieser `id` gibt.
     pub fn spawn_agent(&mut self, id: AgentId) -> Entity {
-        assert!(
-            !self.world.resource::<AgentIndex>().0.contains_key(&id),
-            "Agent {id:?} existiert bereits"
-        );
-        let now = self.now();
-        let seed = self.world.resource::<WorldSeed>().0;
-        let mut rng = agent_rng(seed, id);
-        let lod = SimLod {
-            level: Default::default(),
-            next_wake: initial_wake(now, &mut rng),
-        };
-        let values = self.start_needs.iter().cloned().collect();
-        let entity = self
-            .world
-            .spawn((
-                Agent { id },
-                Needs {
-                    values,
-                    updated_at: now,
-                },
-                lod,
-                AgentRng(rng),
-                WakeStats::default(),
-                Personality::generate(seed, id),
-                DecisionLog::default(),
-                CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, None),
-            ))
-            .id();
-        self.world.resource_mut::<AgentIndex>().0.insert(id, entity);
-        self.world
-            .resource_mut::<WakeQueue>()
-            .schedule(id, lod.next_wake);
-        entity
+        spawn_agent_in(&mut self.world, id)
     }
 
     /// Erzeugt einen Agenten mit Rolle und optionalem Arbeitsort (baut auf
@@ -431,35 +399,7 @@ impl SimWorld {
         role_id: impl Into<String>,
         workplace: Option<PlaceId>,
     ) -> Result<Entity, RoleError> {
-        let role_id = role_id.into();
-        let role_def = self
-            .world
-            .resource::<RoleCatalog>()
-            .roles
-            .get(&role_id)
-            .cloned()
-            .ok_or_else(|| RoleError::UnknownRole(role_id.clone()))?;
-
-        let now = self.now();
-        let seed = self.world.resource::<WorldSeed>().0;
-        let plans = DayPlans::from_now(seed, id, now, &role_def);
-
-        let entity = self.spawn_agent(id);
-        let role = Role { role_id, workplace };
-        // Personal je Laden (abgeleitet, Issue #49, Entwurf 6.4).
-        self.world
-            .resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
-                staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
-            });
-        let capacity =
-            CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, Some(&role_def));
-        self.world
-            .entity_mut(entity)
-            .insert((role, plans, capacity));
-        self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
-        // Kundenfenster der Betriebe, zu deren Personal er gehört (Issue #51).
-        crate::business::staff_changed(&mut self.world, id);
-        Ok(entity)
+        spawn_agent_with_role_in(&mut self.world, id, role_id.into(), workplace)
     }
 
     /// Entfernt einen Agenten: gibt Reservierung und belegten Slot frei und
@@ -473,11 +413,7 @@ impl SimWorld {
     /// Aktionswahl keine Kandidaten. (Bewegung folgt mit #11, Bewohner-Generierung
     /// mit 1.10.)
     pub fn place_agent(&mut self, agent: Entity, location: PlaceId, known: KnownPlaces) {
-        self.world
-            .entity_mut(agent)
-            .insert((Location { place: location }, known));
-        // Abbauraten des Raums gelten ab jetzt (Raumklima, Notiz 0023).
-        crate::climate::refresh_agent(&mut self.world, agent);
+        place_agent_in(&mut self.world, agent, location, known);
     }
 
     /// Setzt die lokale Navigation für Körper in LOD 0 (Issue #119) und baut
@@ -1262,6 +1198,7 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        crate::goods::ground::add_district(&mut self.world, registry, district);
         self.world
             .resource_mut::<Districts>()
             .0
@@ -1409,6 +1346,7 @@ impl SimWorld {
             "Fahrplan der Betriebe veraltet"
         );
         let shift = crate::player::job::next_due(&self.world, now);
+        let substitute = crate::business::substitute::next_due(&self.world, now);
         let departure = self.world.resource::<Departures>().next_due();
         let bound = [
             wake,
@@ -1418,6 +1356,7 @@ impl SimWorld {
             plan_window,
             business,
             shift,
+            substitute,
             departure,
         ]
         .into_iter()
@@ -1479,12 +1418,27 @@ impl SimWorld {
     }
 
     /// Wie [`state_hash`](Self::state_hash), aber ohne LOD 0: Körper fehlen,
-    /// `LodLevel::Full` zählt als `Abstract`. Gleich dem Hash desselben Laufs
-    /// ohne LOD-0-Agenten, solange der Körper die Simulation nicht verändert.
+    /// `LodLevel::Full` zählt als `Abstract`, und Abgelegtes liegt, wo es ohne Körper läge.
+    /// Gleich dem Hash desselben Laufs ohne LOD-0-Agenten, solange der Körper die Simulation
+    /// sonst nicht verändert.
     /// Nur für Tests (Feature `test-hooks`).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn state_hash_masked(&mut self) -> u64 {
         self.state_hash_with(true)
+    }
+
+    /// Waren mit Zählern. Ohne LOD 0 liegt, was ein Körper vor seinen Füßen ablegte, dort, wo
+    /// es ohne ihn läge (`goods::ground::BodyDrops`).
+    fn hash_items(&self, h: &mut StateHasher, mask_lod0: bool) {
+        let items = self.world.resource::<Items>();
+        #[cfg(any(test, feature = "test-hooks"))]
+        if mask_lod0
+            && let Some(drops) = self.world.get_resource::<crate::goods::ground::BodyDrops>()
+        {
+            return items.without_bodies(&drops.0).hash_into(h);
+        }
+        let _ = mask_lod0;
+        items.hash_into(h);
     }
 
     fn state_hash_with(&mut self, mask_lod0: bool) -> u64 {
@@ -1511,7 +1465,7 @@ impl SimWorld {
         self.world.resource::<Ledger>().hash_into(&mut h);
         self.world.resource::<StandingOrders>().hash_into(&mut h);
         // Waren mit Zählern (Issue #49); die Indizes nicht.
-        self.world.resource::<Items>().hash_into(&mut h);
+        self.hash_items(&mut h, mask_lod0);
         // Betriebe: Tage, Fenster mit Phase, Dienstzeiten, Zähler (Issue #51);
         // Katalog, Kundenfenster-Sicht und Fahrplan sind abgeleitet.
         self.world
@@ -1551,6 +1505,14 @@ impl SimWorld {
         // Räumung des Spielers (Issue #171); vorher nichts.
         self.world
             .resource::<crate::player::Lodging>()
+            .hash_into(&mut h);
+        // Hauskauf des Spielers (Notiz 0093); ohne Angebot nichts.
+        self.world
+            .resource::<crate::player::Estate>()
+            .hash_into(&mut h);
+        // Seine Inserate und Bewerber (Notiz 0098); ohne sie nichts.
+        self.world
+            .resource::<crate::player::Letting>()
             .hash_into(&mut h);
         // Postfach des Spielers (Issue #165); ohne Nachricht nichts.
         self.world
@@ -1755,11 +1717,89 @@ impl SimWorld {
     }
 }
 
+/// Erzeugt einen Agenten (Kern von [`SimWorld::spawn_agent`]), auch aus einem System.
+pub(crate) fn spawn_agent_in(world: &mut World, id: AgentId) -> Entity {
+    assert!(
+        !world.resource::<AgentIndex>().0.contains_key(&id),
+        "Agent {id:?} existiert bereits"
+    );
+    let now = world.resource::<Clock>().now;
+    let seed = world.resource::<WorldSeed>().0;
+    let mut rng = agent_rng(seed, id);
+    let lod = SimLod {
+        level: Default::default(),
+        next_wake: initial_wake(now, &mut rng),
+    };
+    let needs = world.resource::<NeedCurves>().0.values();
+    let needs = Needs {
+        values: needs.map(|n| (n.id.clone(), n.start)).collect(),
+        updated_at: now,
+    };
+    let capacity = CarryCapacity::for_role(&world.resource::<ItemRules>().0, None);
+    let entity = world
+        .spawn((
+            Agent { id },
+            needs,
+            lod,
+            AgentRng(rng),
+            WakeStats::default(),
+            Personality::generate(seed, id),
+            DecisionLog::default(),
+            capacity,
+        ))
+        .id();
+    world.resource_mut::<AgentIndex>().0.insert(id, entity);
+    world
+        .resource_mut::<WakeQueue>()
+        .schedule(id, lod.next_wake);
+    entity
+}
+
+/// Kern von [`SimWorld::spawn_agent_with_role`].
+pub(crate) fn spawn_agent_with_role_in(
+    world: &mut World,
+    id: AgentId,
+    role_id: String,
+    workplace: Option<PlaceId>,
+) -> Result<Entity, RoleError> {
+    let role_def = world
+        .resource::<RoleCatalog>()
+        .roles
+        .get(&role_id)
+        .cloned()
+        .ok_or_else(|| RoleError::UnknownRole(role_id.clone()))?;
+    let now = world.resource::<Clock>().now;
+    let seed = world.resource::<WorldSeed>().0;
+    let plans = DayPlans::from_now(seed, id, now, &role_def);
+
+    let entity = spawn_agent_in(world, id);
+    let role = Role { role_id, workplace };
+    // Personal je Laden (abgeleitet, Issue #49, Entwurf 6.4).
+    world.resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
+        staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
+    });
+    let capacity = CarryCapacity::for_role(&world.resource::<ItemRules>().0, Some(&role_def));
+    world.entity_mut(entity).insert((role, plans, capacity));
+    world.resource_mut::<DayPlanTracker>().role_agents += 1;
+    // Kundenfenster der Betriebe, zu deren Personal er gehört (Issue #51).
+    crate::business::staff_changed(world, id);
+    Ok(entity)
+}
+
+/// Kern von [`SimWorld::place_agent`].
+pub(crate) fn place_agent_in(world: &mut World, agent: Entity, place: PlaceId, known: KnownPlaces) {
+    world.entity_mut(agent).insert((Location { place }, known));
+    // Abbauraten des Raums gelten ab jetzt (Raumklima, Notiz 0023).
+    crate::climate::refresh_agent(world, agent);
+}
+
 /// Entfernt einen Agenten (Kern von [`SimWorld::despawn_agent`], Issue #55):
 /// gibt Reservierung und belegten Slot frei und trägt ihn aus allen Indizes
 /// und seinem Haushalt aus. Als freie Funktion, damit auch ein System mit
 /// `&mut World` einen Agenten entfernen kann. `false`, wenn es ihn nicht gibt.
 pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
+    // Solange er noch zu finden ist.
+    let posts = crate::business::posts_of(world, id);
     let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
         return false;
     };
@@ -1791,6 +1831,8 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
     crate::goods::return_all_unpaid(world, id, crate::goods::ReturnCause::AgentRemoved);
     crate::player::gig::on_agent_removed(world, id);
+    // Lohn einer Vertretung, solange es seine Haushaltskasse gibt (Notiz 0094).
+    crate::business::substitute::on_agent_removed(world, id, entity);
     // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
     // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
     // Haushalt.
@@ -1837,7 +1879,7 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // Kundenfenster der Betriebe, in deren Dienstplan er stand, und
     // gehaltenes Personal (Issue #51).
     crate::business::forget_held(world, id);
-    crate::business::staff_changed(world, id);
+    crate::business::staff_left(world, id, posts);
     // Seine Wohnung oder sein Laden hat vielleicht keinen Melder mehr (Issue #55).
     crate::maintenance::reporters_changed(world);
     // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich

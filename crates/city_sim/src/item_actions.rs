@@ -18,6 +18,7 @@ use crate::determinism::drop_rng;
 use crate::economy::AccountId;
 use crate::execution::{AbortReason, start_failure};
 use crate::goods::carry::{self, ItemRules};
+use crate::goods::ground;
 use crate::goods::loose::{self, LoosePose};
 use crate::goods::{
     ActorGoods, ActorInWorld, CarrySlot, GoodsCatalog, GoodsError, GoodsPlan, HeldGoods, Item,
@@ -399,7 +400,8 @@ pub fn check_item_contract(
 
 /// Vertrag und Plan aus der Welt: `entity` führt `interaction` am Gegenstand
 /// `item` aus, beim Einlegen mit dem Behälter `container`. Die Ablagepose
-/// zieht sie aus [`drop_rng`], in jeder LOD-Stufe gleich.
+/// zieht sie aus [`drop_rng`] und rückt sie auf freien Boden; mit einem Körper (LOD 0) liegt
+/// sie vor dessen Füßen.
 ///
 /// Ob jemand anderes den Gegenstand reserviert hat, prüft der Aufrufer
 /// ([`locked_by`]).
@@ -410,6 +412,19 @@ pub fn plan_in_world(
     mode: ExecutionMode,
     item: ItemId,
     container: Option<ObjectId>,
+) -> Result<GoodsPlan, InteractionError> {
+    plan_at_pose(world, entity, interaction, mode, item, container, None)
+}
+
+/// [`plan_in_world`] mit der Ablagepose `pose`, die der Spieler gewählt hat.
+pub(crate) fn plan_at_pose(
+    world: &World,
+    entity: Entity,
+    interaction: &Interaction,
+    mode: ExecutionMode,
+    item: ItemId,
+    container: Option<ObjectId>,
+    pose: Option<LoosePose>,
 ) -> Result<GoodsPlan, InteractionError> {
     let task_items = task_items_in_world(world, entity);
     let actor =
@@ -425,13 +440,13 @@ pub fn plan_in_world(
         .ok_or(InteractionError::AgentNotFound)?;
     let now = world.resource::<Clock>().now;
     if matches!(item_effect(interaction), Some(Effect::PutDownItem { .. })) {
-        let rect = world
-            .resource::<PlaceIndex>()
-            .meta(spot.place)
-            .and_then(|m| m.rect);
-        spot.pose = rect.map(|rect| {
-            let mut rng = drop_rng(world.resource::<WorldSeed>().0, now, actor.agent);
-            loose::drop_pose(&mut rng, &rect, spot.limits.drop_margin_cm)
+        spot.pose = pose.or_else(|| {
+            let drawn = drawn_pose(world, actor.agent, spot.place, now)?;
+            // Wer einen Körper hat, legt vor dessen Füßen ab (Notiz 0092).
+            Some(match crate::nav::feet_ahead(world, entity) {
+                Some(feet) => ground::before_feet(world, spot.place, feet, drawn),
+                None => ground::settled(world, spot.place, drawn),
+            })
         });
     }
     check_item_contract(
@@ -443,6 +458,39 @@ pub fn plan_in_world(
         now,
         world.resource::<GoodsCatalog>(),
     )
+}
+
+/// Zufällige Ablagepose des Agenten in `place`, noch ohne Rücksicht auf Möbel.
+fn drawn_pose(world: &World, agent: AgentId, place: PlaceId, now: SimTime) -> Option<LoosePose> {
+    let rect = world.resource::<PlaceIndex>().meta(place)?.rect?;
+    let mut rng = drop_rng(world.resource::<WorldSeed>().0, now, agent);
+    let margin = world.resource::<ItemRules>().0.drop_margin_cm;
+    Some(loose::drop_pose(&mut rng, &rect, margin))
+}
+
+/// Merkt sich zu dem, was `entity` mit einem Körper abgelegt hat, die Pose ohne ihn
+/// ([`ground::BodyDrops`]). `ids` nennt, wo die Änderungen von `plan` endeten.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn note_body_drop(world: &mut World, entity: Entity, plan: &GoodsPlan, ids: &[ItemId]) {
+    if crate::nav::feet_ahead(world, entity).is_none() {
+        return;
+    }
+    let Ok(agent) = agent_id(world, entity) else {
+        return;
+    };
+    for (change, &item) in plan.changes.iter().zip(ids) {
+        let ItemChange::Move { to, .. } = change else {
+            continue;
+        };
+        let ItemLocation::Loose { room, since, .. } = *to else {
+            continue;
+        };
+        if let Some(drawn) = drawn_pose(world, agent, room, since) {
+            let pose = ground::settled(world, room, drawn);
+            let mut drops = world.get_resource_or_init::<ground::BodyDrops>();
+            drops.0.insert(item, (since, pose));
+        }
+    }
 }
 
 /// Wer den Gegenstand sperrt: durch einen Anspruch (`goods::claims`) oder eine
@@ -469,6 +517,17 @@ pub(crate) fn interaction_at_item<'w>(
             item_effect(i).is_some_and(|e| (*e == Effect::PutItemInto) == into_container)
                 && matcher.matches(i)
         })
+        .min_by(|a, b| a.id.cmp(&b.id))
+}
+
+/// Die Interaktion mit genau dieser Wirkung auf einen Gegenstand.
+pub(crate) fn interaction_with_effect<'w>(
+    world: &'w World,
+    effect: &Effect,
+) -> Option<&'w Interaction> {
+    let interactions = world.resource::<ObjectCatalog>().interactions.values();
+    interactions
+        .filter(|i| item_effect(i) == Some(effect))
         .min_by(|a, b| a.id.cmp(&b.id))
 }
 

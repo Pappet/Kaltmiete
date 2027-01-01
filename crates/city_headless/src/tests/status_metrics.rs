@@ -81,6 +81,7 @@ fn healthy_district_only_reports_zero_lost_wages() {
 #[test]
 fn metrics_assign_events_to_days() {
     let resident = |role: &str| Resident {
+        since: SimTime::ZERO,
         role: Some(role.into()),
         duty_tags: Vec::new(),
         household: None,
@@ -127,7 +128,9 @@ fn metrics_assign_events_to_days() {
     let day = |day: u64| {
         let until = events.iter().filter(|e| e.at.day() <= day);
         let until: Vec<StatusEvent> = until.cloned().collect();
-        status::metrics(&until, BTreeMap::new(), &residents, day)
+        let mut log = status::StatusLog::default();
+        log.observe(&residents, until);
+        log.day_end(BTreeMap::new(), day)
     };
     let counts = |entries: &[(&str, u32)]| -> BTreeMap<String, u32> {
         entries.iter().map(|&(k, n)| (k.into(), n)).collect()

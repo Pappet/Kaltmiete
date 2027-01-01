@@ -133,7 +133,8 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron 
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
-cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:51:50 in der Bäckerei, Schlange an der Kasse
+cargo run --release -p city_view -- --scenario scenarios/start/makler.ron                # Di 10:00 im Maklerbüro mit 1.500 €, Haus C kaufen
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron     # Sa 07:58 hinter der Theke im Kiosk, kassieren
@@ -215,7 +216,8 @@ Backen (oven.bake) · unterwegs bis 04:57:14
 nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
 ```
 
-In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+Mit Spieler fehlen LOD und ID, solange die Werte (`F7`) zu sind, und unter der offenen Tasche fehlt das
+Feld. In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
 dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
 Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
 im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
@@ -442,7 +444,7 @@ beginnt sie, `F` bricht ab.
 - An der Kasse stellt er sich an. Der Takt geht dafür einmal auf 1×, denn der Platz
   verfällt nach 30 s, in denen er weder geht noch sich umsieht. Gehen ist im Laden erlaubt; wer
   ihn verlässt, verliert Platz und unbezahlte Ware.
-- Oben links stehen Kasse, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
+- Oben links stehen Kontostand, was er trägt, fünf Bedürfnisse als Balken (voll heißt gut) und
   Status-Effekte mit Restdauer. Knappes ist gelb, Kritisches rot mit „!“ davor. Kästen
   verdecken Schilder ganz, statt sie durchschimmern zu lassen.
 - Was nur Personal darf, steht nicht da.
@@ -453,7 +455,7 @@ der Zeitraffer hält, sobald jemand bezahlt.
 
 - Eingabe scannt, nennt dann den Betrag und gibt zuletzt das Wechselgeld heraus. Dafür wählen
   Pfeil links und rechts die Münze oder den Schein, hoch legt ein Stück dazu, runter nimmt es weg.
-- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen.
+- `K` gibt den Kunden ab, auch mittendrin. `F` lässt ihn stehen und verlässt die Kasse.
 - Du hast beliebig viel Zeit, und wer ansteht, wartet (Notiz 0066). Wie viel zurückgeht, steht da. Bist du
   sehr schnell fertig, läuft der Rest mit 20× nach.
 - Falsches Wechselgeld senkt nur die Qualität. Sie bewirkt noch nichts.
@@ -473,6 +475,9 @@ höchstens zwei Jobs für je 20 €. `Q` wählt einen, `E` nimmt ihn an; `P` zei
   es für die letzte. `F` stellt eine Kiste zurück. Sonntags gibt es keine.
 - Reparatur: `E` am kaputten Möbel in der genannten Wohnung. Werkzeug hast du dabei.
 - Zurückgeben geht am Brett und kostet nichts. Im Autopilot machst du die Jobs von selbst.
+- Vertretung (Notiz 0094): Fehlt in einem Laden das ganze Personal, hängt auch dessen Schicht aus, bis
+  eine Stunde vorher. Geld gibt es am Ende für die Zeit im Laden. Fehlst du 30 Minuten am Stück, macht
+  sie jemand anderes. Im Autopilot nimmst du keine an.
 
 **Autopilot** (nur im Spiel, Notiz 0058): `O` schaltet ihn um. Der Spieler lebt dann wie ein
 Bewohner ohne Arbeit. Zu Fuß gelten die Tempi des Zeitraffers: bis 20×, im Schlaf 120×. Der hält
@@ -515,8 +520,8 @@ Einzelheiten zum gewählten Eintrag.
   Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
 - `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
   neuen ein „•“ und oben links „1 neue Nachricht · P“.
-- In der Pause lässt sich lesen, aber nicht melden: „Pause – erst mit der Leertaste weiter“.
-  Im Zeitraffer geht beides.
+- In der Pause lässt sich lesen, aber weder melden noch zahlen: „Pause – erst mit der Leertaste weiter“.
+  Im Zeitraffer geht beides. Derselbe Hinweis kommt in der Pause auch bei `E`, `F`, `I`, `O` und `V`.
 - Kommt Post, während das Postfach zu ist, steht sie kurz unter dem Kompass, bei mehreren
   das Dringendste zuerst. Zur Räumung steht nur die Meldung in der Bildmitte.
 - Die Miete lässt dir den Grundbedarf: Bleibt sie trotz Geld in der Kasse offen, nennt die
@@ -787,6 +792,20 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   `--kapseln`.
 
   Wessen Figur fehlt, der ist eine Kapsel und zählt hier nicht.
+- **Langsamste Bilder:** Eine eigene Tabelle nennt je Szene die fünf längsten Bilder (Issue #255)
+  mit Messsekunde, Uhrzeit im Spiel und dem, was in ihnen geschah:
+  - **Hauptthread** und darin der **Takt** der Simulation.
+  - **Zeichnen:** Vorbereiten, auch das Warten auf die Grafikkarte, + Pipelines übersetzen und
+    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen.
+  - **neue Pipelines**, **Spawns** (neue Entities, soweit sie zwei Bilder später noch leben),
+    neue oder geänderte **Meshes** und **Texturen**.
+
+  Der Hauptthread rechnet ein Bild, während noch das davor gezeichnet wird. Erklärt ist ein
+  langes Bild also, wenn eine der beiden Zeiten fast so lang ist wie das Bild. Sind beide
+  kurz, lag es außerhalb: Fenstersystem, Treiber, andere Programme.
+  Die Messung setzt dafür je Bild nur ein paar Zeitstempel; Spawns zählt sie erst, wenn ein
+  Bild unter die fünf längsten kommt. Zeichenaufrufe fehlen, weil Zählen in jedem Bild Zeit
+  kostete.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
@@ -951,10 +970,10 @@ Treppenhaus. Dort sieht man nur wenige Bewohner, in der Übersicht die in den ob
 Geschossen. Der Aufruf ist derselbe.
 
 Die Serie „Figuren gehen“ (`shots/figuren_gehen.txt`, 14 Bilder) zeigt Peter Schwarz auf
-dem Weg zur Arbeit und Sofia in der Sonne, auf der Treppe und in der Sonne im Abstand von
-2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
+dem Weg zur Arbeit, in der Wohnung, auf der Treppe und auf der Straße, dann Sandra Krüger in der Sonne, im
+Abstand von 2 bis 3 s Spielzeit. Sie braucht zusätzlich `--features lod0-hook`.
 
-Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 22 Bilder) zeigt je
+Die Serie „Tätigkeiten der Figuren“ (`shots/figuren_taetigkeiten.txt`, 21 Bilder) zeigt je
 Tätigkeit ein Bild, mitten in der Geste. Sie braucht ihr eigenes Szenario mit kaputtem Bett,
 kaputtem Herd und einer Flaschensammlerin:
 

@@ -30,7 +30,7 @@ use crate::objects::{
     ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
     SmartObject, cancel_interaction,
 };
-use crate::player::Mailbox;
+use crate::player::{Estate, Letting, Mailbox, estate};
 use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
@@ -141,6 +141,8 @@ pub(super) struct Parts<'a> {
     pub units: &'a BTreeSet<UnitKey>,
     /// Laufende Mietverträge.
     pub contracts: &'a BTreeMap<ContractId, Contract>,
+    pub estate: &'a Estate,
+    pub letting: &'a Letting,
 }
 
 /// Lehnt ab, was [`correct`] nicht richten kann. `problems` sind schon bekannte
@@ -157,6 +159,20 @@ pub(super) fn check(
         .agents
         .iter()
         .filter_map(|a| a.role.as_ref().map(|r| &r.role_id))
+        .chain(
+            parts
+                .businesses
+                .substitutes
+                .active
+                .values()
+                .map(|s| &s.role.role_id),
+        )
+        .chain(
+            parts
+                .letting
+                .people()
+                .flat_map(|a| a.members.iter().map(|m| &m.role)),
+        )
         .collect();
     let lost = used_roles.into_iter().filter(|r| !roles.contains_key(*r));
     problems.extend(lost.map(|r| format!("Rolle `{r}` fehlt")));
@@ -180,7 +196,10 @@ pub(super) fn check(
     // Ihre Bewohner könnten nichts mehr melden.
     let homes = parts.households.0.values();
     let homes = homes.map(|h| UnitKey(format!("{}/{}", h.district, h.unit)));
-    let used_units: BTreeSet<UnitKey> = homes.chain(parts.units.iter().cloned()).collect();
+    let used_units: BTreeSet<UnitKey> = homes
+        .chain(parts.units.iter().cloned())
+        .chain(parts.letting.listings.keys().cloned())
+        .collect();
     let units = &world.resource::<UnitIndex>().keys;
     let lost = used_units.iter().filter(|u| !units.contains(u));
     problems.extend(lost.map(|u| format!("Einheit `{}` fehlt", u.0)));
@@ -189,7 +208,8 @@ pub(super) fn check(
     // stehen im Vertrag und dürfen im Content andere sein.
     for contract in parts.contracts.values().filter(|c| units.contains(&c.unit)) {
         let (district, unit) = contract.unit.0.split_once('/').unwrap_or_default();
-        let landlord = contract_terms(registry, district, unit).map(|t| t.landlord);
+        let landlord = estate::owner_instead(parts.estate, registry, &contract.unit)
+            .or_else(|| contract_terms(registry, district, unit).map(|t| t.landlord));
         if landlord.as_ref() != Some(&contract.landlord) {
             let now = landlord.map_or_else(|| "keiner".into(), |l| l.to_string());
             problems.push(format!(
@@ -198,6 +218,8 @@ pub(super) fn check(
             ));
         }
     }
+
+    problems.extend(estate::check_saved(parts.estate, registry));
 
     let needs: BTreeSet<&String> = registry.needs.keys().collect();
     let saved: BTreeSet<&String> = parts
@@ -619,7 +641,11 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
             PlayerCommand::Abort
             | PlayerCommand::Complete { .. }
             | PlayerCommand::Automate
-            | PlayerCommand::PayArrears { .. } => true,
+            | PlayerCommand::PayArrears { .. }
+            | PlayerCommand::AdvertiseFlat { .. }
+            | PlayerCommand::AnswerApplicant { .. }
+            // Fehlt der Behälter, bekommt er eine Absage.
+            | PlayerCommand::UseItem { .. } => true,
         });
     world
         .resource_mut::<Mailbox>()

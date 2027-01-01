@@ -12,6 +12,7 @@ use crate::player::Player;
 use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
 use bevy::window::CursorOptions;
+use bevy::window::PrimaryWindow;
 use city_content::PlayerStartDef;
 use city_core::{Money, SimTime, TimeScale};
 use city_sim::Households;
@@ -474,7 +475,7 @@ fn einblendung_bei_neuer_post() {
     fail(&mut app, FAUCET);
     fail(&mut app, STOVE);
     app.update();
-    let faucet = "Wasserhahn ist kaputt".to_owned();
+    let faucet = "Küchenspüle ist kaputt".to_owned();
     let two = vec![faucet, "Herd ist kaputt".to_owned()];
     assert_eq!(
         toast(&app),
@@ -579,6 +580,11 @@ fn rueckstand_zahlen_mit_eingabe() {
     let registry = registry();
     let page = post_text::page(&post(&app).mail(sim(&app)), &registry);
     assert!(page.keys.contains("Eingabe zahlt"), "{}", page.keys);
+    // In der Pause ginge nichts hinaus, und das steht da.
+    tap(&mut app, KeyCode::Space);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!((note(&app), wishes(&app).len()), (PAUSED, 0));
+    tap(&mut app, KeyCode::Space);
     tap(&mut app, KeyCode::Enter);
     after_a_tick(&mut app);
     assert_eq!(sim(&app).player_rent().unwrap().arrears, Money::ZERO);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::act_text::tests::assert_plain;
-use crate::hud::LABEL_SIZE;
+use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::walk_tests::registry;
 use city_core::ContractId;
 use city_sim::maintenance::DefectId;
@@ -103,7 +103,7 @@ fn jede_art_im_klartext() {
         (
             benefit,
             "Sozialleistung 150,00 €",
-            "Das Geld ist in deiner Kasse.",
+            "Das Geld ist auf deinem Konto.",
             Tone::Bright,
         ),
         (
@@ -251,6 +251,15 @@ fn jede_art_im_klartext() {
         ),
         (
             MessageKind::Stored {
+                count: 1,
+                fee: Money(1_000),
+            },
+            "Deine Sachen lagern",
+            "1 Stück aus deiner Wohnung lagert im\nGemeindezentrum. Abholen kostet 10,00 €.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::Stored {
                 count: 7,
                 fee: Money(1_000),
             },
@@ -267,6 +276,96 @@ fn jede_art_im_klartext() {
             "Du hast eine Wohnung",
             "Kaution 213,00 € und erste Woche 124,25 €\nsind gezahlt.",
             Tone::Bright,
+        ),
+        (
+            MessageKind::HouseOffer {
+                building: "mini/house_c".into(),
+                price: Money(400_000),
+                due_now: Money(132_000),
+                weekly_rate: Money(10_000),
+                weekly_rent: Money(33_600),
+            },
+            "Zu verkaufen: Haus C",
+            "4000,00 €, sofort 1320,00 €,\ndann 100,00 € je Woche. Miete 336,00 €.\n\
+             Kaufen kannst du im Maklerbüro (Mo–Fr).",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::HouseBought {
+                building: "mini/house_c".into(),
+                debt: Money(300_000),
+                weekly_rate: Money(10_000),
+                weekly_tax: Money(2_000),
+            },
+            "Haus C gehört dir",
+            "Noch 3000,00 € in Raten zu 100,00 €,\ndazu 20,00 € Grundsteuer, montags.\n\
+             Reparaturen zahlst jetzt du.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::HouseRateOpen {
+                building: "mini/house_c".into(),
+                open: Money(7_500),
+                back_at: SimTime::at(21, 8, 0),
+            },
+            "Rate oder Steuer offen",
+            "Offen sind 75,00 €.\nBleibt etwas offen, ist das Haus weg:\nMo 08:00, in 14 Tagen.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::HouseLost {
+                building: "mini/house_c".into(),
+            },
+            "Haus C ist verloren",
+            "Es war zu lange etwas offen. Es gehört\nwieder dem Verkäufer, du schuldest nichts.",
+            Tone::Alarm,
+        ),
+        (
+            MessageKind::HousePaidOff {
+                building: "mini/house_c".into(),
+            },
+            "Haus C ist abbezahlt",
+            "Ab jetzt zahlst du nur noch die Grundsteuer.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Applications {
+                unit: "mini/c_flat_3".into(),
+                count: 1,
+            },
+            "Bewerber: Wohnung C3",
+            "Ein Haushalt hat sich gemeldet.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::Applications {
+                unit: "mini/c_flat_3".into(),
+                count: 3,
+            },
+            "Bewerber: Wohnung C3",
+            "3 Haushalte haben sich gemeldet.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::TenantMovedIn {
+                contract: CONTRACT,
+                unit: "mini/c_flat_3".into(),
+                tenant: "Nowak".into(),
+                deposit: Money(28_800),
+                rent: Money(16_800),
+            },
+            "Vermietet: Wohnung C3",
+            "Eingezogen: Nowak.\nKaution 288,00 €, erste Woche 168,00 €.",
+            Tone::Bright,
+        ),
+        (
+            MessageKind::TenantCancelled {
+                unit: "mini/c_flat_3".into(),
+                tenant: "Nowak".into(),
+            },
+            "Der Einzug ist geplatzt",
+            "Abgesagt: Nowak.\nDie Wohnung ist weiter inseriert.",
+            Tone::Notice,
         ),
         (
             MessageKind::Reinstated { contract: CONTRACT },
@@ -485,6 +584,45 @@ fn nachrichten_passen_in_ihren_platz() {
             rent: MUCH,
         },
         MessageKind::Reinstated { contract: CONTRACT },
+        MessageKind::HouseOffer {
+            building: "mini/house_c".into(),
+            price: MUCH,
+            due_now: MUCH,
+            weekly_rate: MUCH,
+            weekly_rent: MUCH,
+        },
+        MessageKind::HouseBought {
+            building: "mini/house_c".into(),
+            debt: MUCH,
+            weekly_rate: MUCH,
+            weekly_tax: MUCH,
+        },
+        MessageKind::HouseRateOpen {
+            building: "mini/house_c".into(),
+            open: MUCH,
+            back_at: SimTime::at(14, 8, 0),
+        },
+        MessageKind::HouseLost {
+            building: "mini/house_c".into(),
+        },
+        MessageKind::HousePaidOff {
+            building: "mini/house_c".into(),
+        },
+        MessageKind::Applications {
+            unit: "mini/c_flat_3".into(),
+            count: 99,
+        },
+        MessageKind::TenantMovedIn {
+            contract: CONTRACT,
+            unit: "mini/c_flat_3".into(),
+            tenant: "Zimmermann".into(),
+            deposit: MUCH,
+            rent: MUCH,
+        },
+        MessageKind::TenantCancelled {
+            unit: "mini/c_flat_3".into(),
+            tenant: "Zimmermann".into(),
+        },
         MessageKind::Eviction {
             contract: CONTRACT,
             arrears: MUCH,
@@ -702,7 +840,7 @@ fn zaehler_und_einblendung() {
     assert_eq!(three.heading, "3 neue Nachrichten");
     assert_eq!(three.titles, [line("Kündigung", Tone::Alarm), unpaid]);
     // Die Einblendung bleibt so schmal wie der Kompass.
-    let width = |chars: usize| chars as f32 * 0.602 * LABEL_SIZE + 16.0;
+    let width = |chars: usize| chars as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
     assert!(width(TITLE_CHARS) <= crate::compass::WIDTH);
     assert!(width(len(TOAST_KEY)) <= crate::compass::WIDTH);
 }

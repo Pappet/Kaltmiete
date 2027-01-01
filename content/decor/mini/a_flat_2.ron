@@ -1,16 +1,34 @@
-// Kulisse der Bruchbude A2 (Issue #270, Notiz 0075): ein Prop je Lage als Probe. Die übrige
-// Einrichtung folgt mit #273 und #274.
+// Kulisse der Bruchbude A2 (Issues #270 und #273, Notiz 0075): karg und von Hand, Vorlagen
+// gelten hier nicht. Die Mitte und die Ostwand bleiben frei, dort lagert der Spieler Leergut
+// (#177). Im Bad fehlt der Waschtisch mit Absicht: Der Spieler könnte ihn nicht benutzen
+// (Notiz 0090).
 DecorFile(
     decor: [
         // Auf der großen Platte hinten rechts.
         OnObject(prop: "cooking_pot", object: "a_flat_2_stove", x: 0.145, y: 0.91, z: -0.12, rot: 25),
         // Über dem Herd, links vom Kühlschrank.
         OnWall(prop: "upper_cabinet", room: "a_flat_2_room", wall: South, along: 18.65, height: 1.45),
+        // Darunter neben dem Herd ein einzelner Unterschrank, das Nötigste darauf.
+        Standing(prop: "base_cabinet", room: "a_flat_2_room", x: 18.18, y: -5.41, rot: 180),
+        OnDecor(prop: "kettle", room: "a_flat_2_room", x: 18.3, y: -5.3, height: 0.86, rot: 200),
+        OnDecor(prop: "tin_can", room: "a_flat_2_room", x: 18.02, y: -5.26, height: 0.86, rot: 120),
+        OnDecor(prop: "tin_can", room: "a_flat_2_room", x: 17.98, y: -5.37, height: 0.86, rot: 30),
+        // Abwasch auf der Abtropffläche.
+        OnObject(prop: "plate_stack", object: "a_flat_2_faucet", x: 0.17, y: 0.874, z: -0.05),
         // Im Treppenhaus vor der Wohnungstür.
         OnFloor(prop: "doormat", room: "a_stairs_0", x: 11.6, y: -8.5, rot: 270),
         // Neben dem Bett.
         OnFloor(prop: "pizza_box", room: "a_flat_2_room", x: 13.7, y: -10.6, rot: 20),
+        // Der einzige Stuhl ist der Nachttisch.
+        Standing(prop: "chair", room: "a_flat_2_room", x: 13.6, y: -11.6),
+        OnDecor(prop: "coffee_mug", room: "a_flat_2_room", x: 13.68, y: -11.5, height: 0.495, rot: 200),
+        // Noch nicht ausgepackt, an der Nordwand.
+        Standing(prop: "suitcase", room: "a_flat_2_room", x: 14.3, y: -11.75),
+        Standing(prop: "cardboard_box_open", room: "a_flat_2_room", x: 15.1, y: -11.6),
         // Gleich hinter der Tür, neben dem Lichtschalter.
         Standing(prop: "coat_rack", room: "a_flat_2_room", x: 12.35, y: -7.5),
+        // Bad: Papier auf dem Boden, ein Handtuch, sonst nichts.
+        OnFloor(prop: "toilet_paper_pack", room: "a_flat_2_bath", x: 12.8, y: -4.72, rot: 20),
+        OnWall(prop: "towel_rail", room: "a_flat_2_bath", wall: West, along: -3.3, height: 0.9),
     ],
 )

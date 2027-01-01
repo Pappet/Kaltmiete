@@ -40,6 +40,7 @@ use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
 pub mod decor;
+mod goods;
 
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
@@ -63,6 +64,16 @@ pub struct Surface {
     pub see_through: bool,
     pub double_sided: bool,
 }
+
+/// Innenraum der Tram hinter einer offenen Tür.
+pub const TRAM_INSIDE: Surface = Surface {
+    color: [0.05, 0.042, 0.03, 1.0],
+    metallic: 0.0,
+    roughness: 0.9,
+    glow: [0.5, 0.38, 0.19],
+    see_through: false,
+    double_sided: false,
+};
 
 /// Sortierbare Form einer [`Surface`]: Gleiche Oberflächen verschiedener Modelle fallen
 /// zusammen.
@@ -91,12 +102,11 @@ impl Surface {
         self.glow.iter().any(|&c| c > 0.0)
     }
 
-    /// Material im Raumlicht. Leuchtendes bleibt, wie es ist: Dort trägt `emissive`
-    /// schon das eigene Licht.
-    fn material(&self, light: &LightMap) -> StandardMaterial {
+    /// Material ohne Raumlicht, mit dem eigenen Leuchten in `emissive`.
+    fn plain(&self) -> StandardMaterial {
         let [r, g, b, a] = self.color;
         let [x, y, z] = self.glow;
-        let material = StandardMaterial {
+        StandardMaterial {
             base_color: LinearRgba::new(r, g, b, a).into(),
             metallic: self.metallic,
             perceptual_roughness: self.roughness,
@@ -110,10 +120,16 @@ impl Surface {
                 .cull_mode
                 .filter(|_| !self.double_sided),
             ..default()
-        };
+        }
+    }
+
+    /// Material im Raumlicht. Leuchtendes bleibt, wie es ist: Dort trägt `emissive`
+    /// schon das eigene Licht. Lampen gehen mit dem Raumlicht an und aus
+    /// ([`LightMap::lamp_material`]).
+    fn material(&self, light: &LightMap) -> StandardMaterial {
         match self.glows() {
-            true => material,
-            false => light.lit(material),
+            true => self.plain(),
+            false => light.lit(self.plain()),
         }
     }
 }
@@ -307,6 +323,20 @@ impl Model {
         out
     }
 
+    /// Um `rot` gedreht, ein Vielfaches von 90° wie bei [`turn`].
+    pub fn turned(&self, rot: u16) -> Self {
+        let mut out = self.moved(|p| turn(rot, p));
+        for normal in out.parts.iter_mut().flat_map(|p| &mut p.normals) {
+            *normal = turn(rot, *normal);
+        }
+        out
+    }
+
+    /// Die grobe Form für den Schatten. Ihr Material ist [`shadow_material`].
+    pub fn shadow_mesh(&self) -> Mesh {
+        self.shadow.clone().mesh()
+    }
+
     /// Alle Ecken mit `by` verschoben.
     fn moved(&self, by: impl Fn(Vec3) -> Vec3) -> Self {
         let mut out = self.clone();
@@ -358,6 +388,24 @@ impl Model {
                 .or_insert_with(|| (part.surface, Shape::default()))
                 .1
                 .push(part, (|v| v, by), &uv);
+        }
+        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
+        meshes.collect()
+    }
+
+    /// Ein Mesh je Oberfläche; `uv` nennt das Licht einer Oberfläche, die in diese Richtung
+    /// blickt.
+    pub fn surface_meshes(
+        &self,
+        uv: impl Fn(&Surface, Facing) -> [f32; 2],
+    ) -> Vec<(Surface, Mesh)> {
+        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+        for part in &self.parts {
+            let (surface, shape) = out
+                .entry(part.surface.key())
+                .or_insert_with(|| (part.surface, Shape::default()));
+            let at = (|v| v, Vec3::ZERO);
+            shape.push(part, at, |_, facing| uv(surface, facing));
         }
         let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
         meshes.collect()
@@ -493,8 +541,16 @@ pub struct ModelSet {
     leaves: BTreeMap<LeafKind, Arc<Model>>,
     /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
     carton: Option<Arc<Model>>,
+    /// Waren, die lose liegen können.
+    goods: BTreeMap<String, Arc<Model>>,
     /// Kulisse (Notiz 0075).
     decor: decor::DecorModels,
+    /// Der Wagen der Tram und die Durchfahrt an den Enden ihrer Strecke (Notiz 0087).
+    tram: Option<Arc<Model>>,
+    gate: Option<Arc<Model>>,
+    /// Was an ihr leuchtet, je Oberfläche einmal. In der [`LightMap`] kommen sie nach den Lampen
+    /// der Kulisse.
+    tram_lamps: Vec<Surface>,
 }
 
 /// Was beim Lesen auffiel.
@@ -509,6 +565,29 @@ struct Report {
 }
 
 impl ModelSet {
+    /// Der Wagen der Tram.
+    pub fn tram(&self) -> Option<&Model> {
+        self.tram.as_deref()
+    }
+
+    /// Nummer dieser Oberfläche der Tram in der [`LightMap`], wenn sie leuchtet. Sie geht mit
+    /// den Straßenlaternen an und aus (Notiz 0085).
+    pub fn tram_lamp(&self, surface: &Surface) -> Option<usize> {
+        let i = self.tram_lamps.iter().position(|s| s == surface)?;
+        Some(self.decor.lamps().len() + i)
+    }
+
+    /// Materialien dessen, was an Lampen leuchtet, für [`LightMap::with_lamps`].
+    pub fn lamps(&self) -> impl Iterator<Item = StandardMaterial> {
+        let all = self.decor.lamps().iter().chain(&self.tram_lamps);
+        all.map(Surface::plain)
+    }
+
+    /// Die Durchfahrt an den Enden ihrer Strecke.
+    pub fn gate(&self) -> Option<&Model> {
+        self.gate.as_deref()
+    }
+
     /// Liest die Modelle aller Objekttypen aus `dir` und meldet auf stderr, was fehlt.
     /// Das Log von Bevy gibt es hier noch nicht.
     pub fn load(registry: &Registry, dir: &Path) -> Self {
@@ -519,8 +598,28 @@ impl ModelSet {
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
         set.read_carton(registry, file, &mut report);
+        set.read_goods(registry, file, &mut report);
         let (decor, notes) = decor::DecorModels::read(registry, file);
         set.decor = decor;
+        for tram in registry.decor.trams.values() {
+            let mut read = |id: &str| {
+                let prop = registry.decor.props.get(id)?;
+                match file(&prop.model).and_then(|f| f.map(|b| Model::read(&b)).transpose()) {
+                    Ok(Some(model)) => return Some(Arc::new(model)),
+                    Ok(None) => report.missing.push(prop.model.clone()),
+                    Err(e) => report.broken.push(format!("{}: {e}", prop.model)),
+                }
+                None
+            };
+            (set.tram, set.gate) = (read(&tram.prop), read(&tram.gate.prop));
+            if let Some(model) = &set.tram {
+                let glowing = model.parts.iter().map(|p| p.surface);
+                let glowing = glowing.chain([TRAM_INSIDE]).filter(Surface::glows);
+                set.tram_lamps = BTreeMap::from_iter(glowing.map(|s| (s.key(), s)))
+                    .into_values()
+                    .collect();
+            }
+        }
         for line in set.notes(&report, dir).into_iter().chain(notes) {
             eprintln!("{line}");
         }

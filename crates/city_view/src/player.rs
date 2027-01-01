@@ -39,20 +39,23 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use city_core::{AgentId, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
 use city_physics::prelude::walk::{
-    WalkConfig, WalkInput, WalkState, player_shape, walk_step, wish_from_yaw,
+    WalkConfig, WalkInput, WalkState, fits, player_shape, shove, walk_step, wish_from_yaw,
 };
 use city_physics::prelude::*;
 
 use crate::act::Doing;
 use crate::args::PlayerChoice;
 use crate::bridge::Clockwork;
-use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
+use crate::camera::{
+    CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn, unfocused,
+};
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
 use crate::lapse::Resting;
 use crate::post::Post;
 use crate::till::Desk;
+use crate::tram::{self, OnStreet};
 
 /// Höhe der Augen über dem Fuß (Meter).
 pub const EYE_HEIGHT: f32 = 1.65;
@@ -421,10 +424,10 @@ pub fn input(
     doing: Option<Res<Doing>>,
     mut clock: ResMut<Clockwork>,
     mut player: ResMut<Player>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
 ) {
     player.input = WalkInput::default();
-    if window.is_some_and(|w| !w.focused) {
+    if unfocused(&window) {
         return;
     }
     if clock.scale != TimeScale::X1 {
@@ -450,11 +453,55 @@ pub fn input(
     };
 }
 
+/// So schnell schiebt ihn die Tram aus dem Gleis (m/s). Quer hinüber sind es höchstens 3,1 m, und
+/// sie kommt frühestens nach einer Sekunde ([`tram`]).
+const PUSH_SPEED: f32 = 4.5;
+/// Radius, mit dem er neben der Tram steht: Kapsel, Haut und etwas Luft (Meter).
+pub const BESIDE_TRAM: f32 = 0.33;
+
+/// Ein Schritt neben der Tram. Steht er in dem Stück, das sie gleich erreicht, schiebt sie ihn
+/// zur nächsten Seite, an der Platz ist, und seine Tasten zählen nicht. Kommt er ihr gehend zu
+/// nah, hält sie ihn auf wie eine Wand. Mitten in ihr steht er nur, wenn sie ohne Vorlauf
+/// erscheint, nach dem Laden oder nach 120×: Dann ist er im selben Schritt draußen.
+pub fn step_by_tram(
+    mas: &MoveAndSlide,
+    shape: &Collider,
+    state: &mut WalkState,
+    input: WalkInput,
+    dt: std::time::Duration,
+    cfg: &WalkConfig,
+    street: &OnStreet,
+) -> bool {
+    let now = street.now();
+    let inside = tram::push_out(state.foot, street.z, BESIDE_TRAM, now, now).is_some();
+    let step = PUSH_SPEED * dt.as_secs_f32();
+    let way = if inside { f32::MAX } else { step };
+    let out = |state: &WalkState| {
+        let spots = tram::push_out(state.foot, street.z, BESIDE_TRAM, street.ahead, now)?;
+        let free = spots.into_iter().find(|&at| fits(mas, shape, at, cfg));
+        Some(free.unwrap_or(spots[0]) - state.foot)
+    };
+    if let Some(by) = out(state).filter(|by| by.length() > step) {
+        state.velocity = state.velocity.with_x(0.0).with_z(0.0);
+        shove(mas, shape, state, by.clamp_length_max(way), cfg);
+        return false;
+    }
+    let report = walk_step(mas, shape, state, input, dt, cfg);
+    if let Some(by) = out(state) {
+        shove(mas, shape, state, by.clamp_length_max(way), cfg);
+        // Nur das Tempo, das in die Tram ginge.
+        let against = by.with_y(0.0).normalize_or_zero();
+        let into = state.velocity.dot(against).min(0.0);
+        state.velocity -= against * into;
+    }
+    report.reset
+}
+
 /// Ein fester Schritt. Vor dem ersten Boden unter dem Startpunkt geschieht
 /// nichts.
 fn step(
     time: Res<Time>,
-    clock: Res<Clockwork>,
+    (clock, street): (Res<Clockwork>, Option<Res<OnStreet>>),
     mas: MoveAndSlide,
     body: Res<PlayerBody>,
     mut player: ResMut<Player>,
@@ -480,15 +527,16 @@ fn step(
     }
     let input = player.input;
     player.prev = player.walk.foot;
-    let report = walk_step(
+    let reset = step_by_tram(
         &mas,
         &body.0,
         &mut player.walk,
         input,
         time.delta(),
         &walk_config(clock.x1),
+        street.as_deref().unwrap_or(&OnStreet::default()),
     );
-    if report.reset {
+    if reset {
         // Sonst zöge die Kamera in einem Schritt durch die Welt.
         player.prev = player.walk.foot;
     }
@@ -596,13 +644,15 @@ pub(crate) mod tests {
         let cam = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
         app.world_mut()
             .spawn((cam.transform(), FlyCam::new(&cam), Projection::default()));
+        let built = city_graybox::furnish_registry(&registry, "mini").unwrap();
         if ground {
-            add_ground(&mut app, &registry);
+            spawn_mini(&mut app, &built.0, &built.1);
         }
         app.insert_resource(Content {
             registry,
             district: "mini".into(),
             layout,
+            built: std::sync::Arc::new(built),
         });
         more(&mut app);
         app.finish();

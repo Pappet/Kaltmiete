@@ -2653,6 +2653,7 @@ dependencies = [
  "city_graybox",
  "city_nav",
  "city_nav_grid",
+ "city_run",
  "city_save",
  "city_scene",
  "city_sim",
@@ -2686,8 +2687,7 @@ version = "0.0.1"
 dependencies = [
  "city_content",
  "city_core",
- "city_graybox",
- "city_nav_grid",
+ "city_run",
  "city_sim",
  "city_tools_common",
  "eframe",
@@ -2731,6 +2731,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "city_run"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_core",
+ "city_graybox",
+ "city_nav",
+ "city_nav_grid",
+ "city_sim",
+]
+
+[[package]]
 name = "city_save"
 version = "0.0.1"
 dependencies = [
@@ -2763,6 +2775,7 @@ dependencies = [
  "bevy_ecs",
  "city_content",
  "city_core",
+ "city_graybox",
  "city_nav",
  "criterion 0.8.2",
  "insta",
@@ -2794,6 +2807,7 @@ dependencies = [
  "city_nav",
  "city_nav_grid",
  "city_physics",
+ "city_run",
  "city_save",
  "city_scene",
  "city_sim",

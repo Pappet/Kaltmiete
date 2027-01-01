@@ -1,0 +1,66 @@
+// Keller von Haus A (Issue #275, Notiz 0075). Auswahl und Plätze sind vorläufig. Bedienbar ist
+// hier nichts: Heizung und Sicherungen sind nur Bild. Nichts sieht nach Pfand aus.
+DecorFile(
+    decor: [
+        // Am Fuß der Treppe: Sicherungskasten, Besen, Schneeschieber
+        OnWall(prop: "fuse_box", room: "a_cellar", wall: North, along: 11.3, height: 1),
+        OnWall(prop: "broom", room: "a_cellar", wall: North, along: 12.3, height: 0),
+        OnWall(prop: "snow_shovel", room: "a_cellar", wall: North, along: 12.8, height: 0),
+
+        // Werkbank mit Werkzeug auf der Platte (0,9 m)
+        Standing(prop: "workbench", room: "a_cellar", x: 14.2, y: -11.55),
+        OnDecor(prop: "radio", room: "a_cellar", x: 13.7, y: -11.76, height: 0.9, rot: 15),
+        OnDecor(prop: "screwdriver", room: "a_cellar", x: 14.05, y: -11.5, height: 0.9, rot: 65),
+        OnDecor(prop: "wrench", room: "a_cellar", x: 14.2, y: -11.6, height: 0.9, rot: 20),
+        OnDecor(prop: "toolbox_open", room: "a_cellar", x: 14.67, y: -11.65, height: 0.9, rot: 355),
+        Standing(prop: "stepladder", room: "a_cellar", x: 15.6, y: -11.5),
+        Standing(prop: "paint_bucket", room: "a_cellar", x: 16.3, y: -11.7),
+        Standing(prop: "hand_truck", room: "a_cellar", x: 17.3, y: -11.65),
+
+        // Kellerregale an der Ostwand. Böden bei 0,10, 0,52, 0,94, 1,36 und 1,78 m
+        Standing(prop: "shelving_rack", room: "a_cellar", x: 19.67, y: -11.39, rot: 270),
+        Standing(prop: "shelving_rack", room: "a_cellar", x: 19.67, y: -10.37, rot: 270),
+        Standing(prop: "shelving_rack", room: "a_cellar", x: 19.67, y: -9.35, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -11.55, height: 0.1, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -11.2, height: 0.94, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -11.45, height: 1.78, rot: 272),
+        OnDecor(prop: "detergent_box", room: "a_cellar", x: 19.67, y: -11.72, height: 0.94, rot: 250),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -10.55, height: 0.52, rot: 270),
+        OnDecor(prop: "toolbox", room: "a_cellar", x: 19.67, y: -10.3, height: 0.1, rot: 275),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -10.25, height: 1.36, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -10.5, height: 1.78, rot: 267),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -9.2, height: 0.1, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.67, y: -9.5, height: 0.94, rot: 270),
+        OnDecor(prop: "suitcase", room: "a_cellar", x: 19.67, y: -9.3, height: 1.78, rot: 270),
+        OnDecor(prop: "detergent_box", room: "a_cellar", x: 19.67, y: -9.05, height: 0.52, rot: 285),
+        OnDecor(prop: "detergent_box", room: "a_cellar", x: 19.67, y: -9.3, height: 0.52, rot: 262),
+        Standing(prop: "cardboard_box", room: "a_cellar", x: 19.7, y: -8.55, rot: 270),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.7, y: -8.55, height: 0.384, rot: 266),
+        Standing(prop: "cardboard_box_open", room: "a_cellar", x: 19.6, y: -7.85, rot: 270),
+
+        // Heizung im Westen
+        Standing(prop: "boiler", room: "a_cellar", x: 2.4, y: -11.1),
+        Standing(prop: "grit_bin", room: "a_cellar", x: 4.2, y: -11.59),
+
+        // Fahrräder an der Westwand
+        Standing(prop: "bike_rack", room: "a_cellar", x: 0.6, y: -6.4),
+        Standing(prop: "bicycle", room: "a_cellar", x: 1, y: -6.0, rot: 90),
+        Standing(prop: "bike_rack", room: "a_cellar", x: 0.6, y: -5.2),
+        Standing(prop: "bicycle", room: "a_cellar", x: 1, y: -4.8, rot: 270),
+
+        // Abgestelltes an der Südwand
+        Standing(prop: "wardrobe", room: "a_cellar", x: 0.72, y: -0.41, rot: 180),
+        OnWall(prop: "radiator_old", room: "a_cellar", wall: South, along: 2, height: 0),
+        Standing(prop: "crt_tv", room: "a_cellar", x: 3.1, y: -0.33, rot: 180),
+        Standing(prop: "chair", room: "a_cellar", x: 3.8, y: -0.32, rot: 180),
+        OnWall(prop: "picture_frame", room: "a_cellar", wall: South, along: 4.5, height: 0),
+        OnFloor(prop: "newspaper", room: "a_cellar", x: 5, y: -0.35, rot: 15),
+
+        // Umzugskartons und Wäscheständer im Südosten
+        Standing(prop: "cardboard_box", room: "a_cellar", x: 19.6, y: -0.29, rot: 180),
+        OnDecor(prop: "cardboard_box", room: "a_cellar", x: 19.6, y: -0.3, height: 0.384, rot: 183),
+        Standing(prop: "cardboard_box", room: "a_cellar", x: 18.98, y: -0.29, rot: 180),
+        Standing(prop: "drying_rack", room: "a_cellar", x: 16, y: -1.6),
+        Standing(prop: "laundry_basket", room: "a_cellar", x: 17, y: -1.5, rot: 90),
+    ],
+)

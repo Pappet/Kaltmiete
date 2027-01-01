@@ -1,20 +1,21 @@
 use super::*;
-use crate::act::tests::{playing, sim};
+use crate::act::tests::{doing, note, offered, playing, sim, stand_at};
 use crate::args::PlayerChoice;
 use crate::locks::tests::now;
-use crate::player::tests::frames;
+use crate::player::tests::{frames, tap};
 use crate::player::{HOME_FOOT, HOME_YAW, Player};
 use bevy::prelude::*;
 use city_content::{AccessContext, Registry};
 use std::collections::BTreeSet;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 10] = [
+const TEMPLATES: [&str; 11] = [
     "bewerbung",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
     "kistenjob",
+    "makler",
     "neues_spiel",
     "schichtbeginn",
     "tag_5_18_uhr",
@@ -155,6 +156,45 @@ fn vorlagen_in_der_ansicht() {
         assert_eq!(crate::act::tests::place(&app), place, "{name}");
         assert!(sim(&app).player().is_some());
     }
+}
+
+/// Der Hauskauf mit den Tasten (Notiz 0093): `E` allein kauft nichts, `Q` und `E` beginnen, und
+/// nach einer halben Stunde gehört Haus C ihm.
+#[test]
+fn haus_kaufen_mit_den_tasten() {
+    let (args, scenario) = begin(&["--scenario", &file("makler")]);
+    let at = scenario.start_time().unwrap().unwrap();
+    let mut app = playing(&args, 60.0, at, None);
+    let wait = |app: &mut App, ticks: u64| {
+        let mut sim = app.world_mut().resource_mut::<crate::bridge::Sim>();
+        for _ in 0..ticks {
+            sim.0.step();
+        }
+        frames(app, 5);
+    };
+    // Das Angebot kommt mit dem ersten 5-Minuten-Takt.
+    wait(&mut app, 5 * SimTime::TICKS_PER_MINUTE);
+    stand_at(&mut app, "agency_board");
+    let row = &offered(&app).rows[0];
+    assert_eq!(row.name, "Haus C kaufen");
+    assert_eq!(row.price, city_core::Money(132_000));
+    assert_eq!(row.blocked, None);
+    tap(&mut app, KeyCode::KeyE);
+    frames(&mut app, 5);
+    assert!(!doing(&app).busy());
+    tap(&mut app, KeyCode::KeyQ);
+    frames(&mut app, 2);
+    tap(&mut app, KeyCode::KeyE);
+    frames(&mut app, 3);
+    assert!(doing(&app).busy());
+    wait(&mut app, 31 * SimTime::TICKS_PER_MINUTE);
+    assert!(sim(&app).player_house().is_some());
+    assert!(
+        note(&app).starts_with("Haus C gehört jetzt dir"),
+        "{}",
+        note(&app)
+    );
+    assert!(offered(&app).rows.is_empty());
 }
 
 /// Beim Start von `kistenjob` ist das Schwarze Brett im Bild: vor ihm und nicht am Rand.

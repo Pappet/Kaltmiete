@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen, ein Punkt festgelegt, fünf vorläufig (vier davon im Nachtrag)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
+- **Ergänzt durch:** 0083 (Vorlagen je Raumart)
 - **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
   0051 (Speichern), 0055 (Möbelmodelle), 0068 (Lichtschalter)
 
@@ -124,7 +125,9 @@ bleibt, wie es ist. Zwei Kniffe dafür:
 
 - **Auf einem Kulissen-Möbel:** `OnObject` kennt nur Möbel mit Funktion. Was auf einem Tisch aus der
   Kulisse an der Wand steht, ist deshalb `OnWall` mit der Tischhöhe als `height` (Blech und Radio in der
-  Backstube, Tüten der Tafel). Mitten im Raum geht das nicht, die Schreibtische im Büro bleiben leer.
+  Backstube, Tüten der Tafel). Mitten im Raum geht das nicht.
+  **Überholt durch Notiz 0083:** `OnDecor` stellt etwas auf jede Kulisse, auch mitten im Raum. Die
+  Schreibtische im Büro sind damit gefüllt.
 - **Gestapelt:** unten `Standing`, darüber `OnWall` in der Höhe der unteren Kiste.
 
 Vorläufig, von der Sitzung entschieden:
@@ -137,7 +140,7 @@ Vorläufig, von der Sitzung entschieden:
 4. **Die Palette des Kistenjobs nutzt `street/euro_pallet`** statt eines neuen Modells. Ihre Grundfläche
    ist jetzt 0,144 m hoch wie das Modell, damit die Kisten aufliegen.
 
-Offen: Lampen (#278).
+Lampen kamen mit #278 dazu (Notiz 0085).
 
 ## Nachtrag: Straße und Höfe (Issues #276 und #295, 2026-12-31)
 
@@ -159,13 +162,15 @@ schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der I
 - Die Ost- und Westseite der Höfe ist zwischen Nordzaun und Hauswand 7,78 m lang. Dort stehen drei
   Felder und ein Endfeld von 1,78 m (`courtyard_fence_short`, `chainlink_fence_short`).
 - Zwischen den Schranken bleiben Lücken unter 0,5 m. Die mittlere Schranke je Ende (y = 6,5 m)
-  weicht später der Tram.
+  ist seit #300 der Tram gewichen; in der Lücke liegt Trittschutz als neuer Eintrag `Barred`: flach wie
+  `OnFloor`, aber im Weg (Notiz 0087).
 - **Vorläufig:** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
   Tore neben Haus C und zwischen Kiosk und Gemeindezentrum, ein Verteilerkasten vor dem Spalt
   neben der Bäckerei, Maschendraht hinter der Haltestelle.
 
 **Vorläufig, Auswahl und Plätze aller Möbel draußen.** Autos parken nur am nördlichen Rand, südlich
-davon bleibt die Fahrbahn für die Tram frei. Die Laternen leuchten immer, bis #278 sie schaltet.
+davon bleibt die Fahrbahn für die Tram frei. Die Laternen gehen mit der
+Dunkelheit an und aus (Notiz 0085).
 
 **Nicht aufgestellt:** `house_number` zeigt die 14, die Häuser sind 3, 5 und 7. `shop_sign` zeigt ein
 Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk. Der kahle Baum wartet auf
@@ -173,3 +178,27 @@ Jahreszeiten.
 
 **Schmutz** (Notiz 0069): Auch die Tonnen der Höfe verschmutzen ihre Umgebung, obwohl sie nur
 Kulisse sind.
+
+## Nachtrag: Treppenhäuser, Hauseingänge und Keller (Issue #275, 2027-01-01)
+
+Zwei Dateien: `treppenhaeuser.ron` für die Häuser A, B und C samt Klingeln draußen, `keller.ron` für
+den Keller von Haus A. Podeste, Türvorzonen und der Durchgang neben der Treppe bleiben frei.
+
+- **Briefkästen** stehen vor der Rückwand der Treppe, gegenüber der Haustür, und damit nicht auf dem
+  Weg zur Treppe.
+- **Fußmatten** liegen vor jeder bewohnten Wohnung, die der Bruchbude steht in `a_flat_2.ron`.
+- **Nischen:** Was vor einer Wand einen Spalt lässt, in den nur der Spieler passt, kennt die Navigation
+  dort nicht. Den Spalt meldet nicht der Validator, sondern `einschalten_an_jedem_ort` in
+  `city_headless/tests/autopilot_lod0.rs`. Deshalb steht die Pflanze in B2 in der Ecke.
+- **Vereinfacht** sind Briefkästen (1 192 statt 2 072 Dreiecke), Klingel (740 statt 1 252), Heizkessel
+  (2 702 statt 3 864) und Farbeimer (2 008 statt 2 920). Die Maße bleiben gleich.
+
+Vorläufig, von der Sitzung entschieden:
+
+1. **Mehr als im Issue:** Fahrräder in den Eingängen von B und C, Schuhregale, Stühle und ein
+   Wäscheständer an den Flurfenstern, ein Stromkasten in B und C, die keinen Keller haben.
+2. **Im Keller** dazu Fahrräder, Streugutkiste, Sperrmüll und Umzugskartons. Bedienbar ist nichts.
+3. **Vor der leeren Wohnung C3** liegt alte Post statt einer Matte. Zieht dort jemand ein, bleibt das so.
+4. **Briefkästen und Klingel haben acht Felder,** auch im Haus C mit drei Wohnungen.
+
+Leuchten kamen mit #278 dazu (Notiz 0085). Offen: Das Abgasrohr des Heizkessels endet unter der Decke, statt in die Wand zu gehen.

@@ -6,12 +6,12 @@
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
 use crate::balance::PlayerStartDef;
-use crate::district::{GRID_CELL_METERS, Occupancy};
+use crate::district::{GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
 use city_core::ids::object_id;
-use city_core::{Intent, Money, ObjectId, SimTime, TimeScale};
+use city_core::{Intent, Money, ObjectId, SimTime, TimeScale, Vec3};
 use city_nav::FLOOR_HEIGHT_METERS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,6 +69,10 @@ pub struct ScenarioDef {
     /// 00:00 an da.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// Balance-Profil, z. B. `Some("mvp")` für `balance_mvp.ron` (Notiz 0099). Ohne das Feld
+    /// gilt `balance.ron`. Es steht auch im Spielstand und im Protokoll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,
 }
 
 /// Eingabe an die Simulation zu einer Spielzeit (Issue #120). `at` ist Spieltag
@@ -108,6 +112,26 @@ pub enum ScenarioIntent {
         at: String,
         amount: Money,
     },
+    /// Der Spieler inseriert die Wohnung `unit` (Schlüssel im Viertel) oder zieht das Inserat
+    /// zurück (Notiz 0098).
+    AdvertiseFlat {
+        at: String,
+        unit: String,
+        on: bool,
+    },
+    /// Der Spieler sagt dem Bewerber `applicant` zu oder ab. Die Nummern zählen ab 1.
+    AnswerApplicant {
+        at: String,
+        applicant: u32,
+        accept: bool,
+    },
+    /// Der Spieler steht in der Mitte des Orts `place` (Notiz 0099), ohne Weg dorthin: Den geht
+    /// sonst die Ansicht. Wie jede Pose bricht das ab, was er woanders tat, und schaltet den
+    /// Autopilot aus.
+    StandAt {
+        at: String,
+        place: String,
+    },
 }
 
 impl ScenarioIntent {
@@ -118,7 +142,10 @@ impl ScenarioIntent {
             | Self::ReportDefect { at, .. }
             | Self::Choose { at, .. }
             | Self::Autopilot { at, .. }
-            | Self::PayArrears { at, .. } => at,
+            | Self::PayArrears { at, .. }
+            | Self::AdvertiseFlat { at, .. }
+            | Self::AnswerApplicant { at, .. }
+            | Self::StandAt { at, .. } => at,
         }
     }
 
@@ -129,6 +156,9 @@ impl ScenarioIntent {
             Self::Choose { object, .. } => Some((object, "Choose")),
             Self::Autopilot { at, .. } => Some((at, "Autopilot")),
             Self::PayArrears { at, .. } => Some((at, "PayArrears")),
+            Self::AdvertiseFlat { unit, .. } => Some((unit, "AdvertiseFlat")),
+            Self::AnswerApplicant { at, .. } => Some((at, "AnswerApplicant")),
+            Self::StandAt { place, .. } => Some((place, "StandAt")),
             Self::Focus { .. } | Self::TimeScale { .. } => None,
         }
     }
@@ -154,7 +184,8 @@ pub fn resolve_intents(
         .iter()
         .map(|intent| match intent {
             ScenarioIntent::Focus { at, place } => {
-                Ok((time(at)?, focus_on(registry, district, place)?))
+                let position = middle_of(registry, district, place, 0)?;
+                Ok((time(at)?, Intent::SetFocus { position }))
             }
             ScenarioIntent::TimeScale { at, scale } => {
                 Ok((time(at)?, Intent::SetTimeScale(*scale)))
@@ -180,10 +211,43 @@ pub fn resolve_intents(
             ScenarioIntent::PayArrears { at, amount } => {
                 Ok((time(at)?, Intent::PayArrears { amount: *amount }))
             }
+            ScenarioIntent::AdvertiseFlat { at, unit, on } => {
+                let unit = apartment(registry, district, unit)?;
+                Ok((time(at)?, Intent::AdvertiseFlat { unit, on: *on }))
+            }
+            ScenarioIntent::AnswerApplicant {
+                at,
+                applicant,
+                accept,
+            } => {
+                let (applicant, accept) = (*applicant, *accept);
+                Ok((time(at)?, Intent::AnswerApplicant { applicant, accept }))
+            }
+            ScenarioIntent::StandAt { at, place } => {
+                let pose = Intent::PlayerPose {
+                    position: middle_of(registry, district, place, EYES_MM)?,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                };
+                Ok((time(at)?, pose))
+            }
         })
         .collect::<Result<Vec<_>, ContentError>>()?;
     resolved.sort_by_key(|&(tick, _)| tick);
     Ok(resolved)
+}
+
+/// `<viertel>/<wohnung>` der Wohnung `key`.
+fn apartment(registry: &Registry, district: &str, key: &str) -> Result<String, ContentError> {
+    let buildings = registry.district(district).map(|d| &d.buildings);
+    let mut units = buildings.into_iter().flatten().flat_map(|b| &b.units);
+    if units.any(|u| u.id == key && u.kind == UnitKind::Apartment) {
+        return Ok(format!("{district}/{key}"));
+    }
+    Err(ContentError::Invalid {
+        id: key.to_owned(),
+        reason: format!("unbekannte Wohnung im Viertel `{district}`"),
+    })
 }
 
 /// Spieltag ab 1 und Uhrzeit, wie sie in Szenarien steht.
@@ -230,11 +294,19 @@ fn placed_object(
     Ok(object_id(district, key))
 }
 
-/// Fokus in der Mitte des Orts `key`.
-fn focus_on(registry: &Registry, district: &str, key: &str) -> Result<Intent, ContentError> {
+/// Augenhöhe des Spielers über dem Boden, wie `city_sim::player::EYE_HEIGHT_MM`.
+const EYES_MM: i32 = 1_650;
+
+/// Die Mitte des Orts `key`, `above_mm` über seinem Boden.
+fn middle_of(
+    registry: &Registry,
+    district: &str,
+    key: &str,
+    above_mm: i32,
+) -> Result<Vec3, ContentError> {
     let invalid = |reason: String| ContentError::Invalid {
         id: key.to_owned(),
-        reason: format!("Fokus: {reason}"),
+        reason: format!("Eingabe: {reason}"),
     };
     let meta = registry
         .district_layout(district)
@@ -247,10 +319,10 @@ fn focus_on(registry: &Registry, district: &str, key: &str) -> Result<Intent, Co
     let half_mm = (GRID_CELL_METERS * 500.0) as i32;
     let middle = |start: i32, extent: u32| (2 * start + extent as i32) * half_mm;
     let floor_mm = i32::from(meta.floor) * (FLOOR_HEIGHT_METERS * 1000.0) as i32;
-    let position = mm_to_world([middle(rect.x, rect.w), floor_mm, middle(rect.y, rect.h)]);
-    Intent::SetFocus { position }
-        .quantized()
-        .map_err(|e| invalid(e.to_string()))
+    let (x, z) = (middle(rect.x, rect.w), middle(rect.y, rect.h));
+    let position = mm_to_world([x, floor_mm + above_mm, z]);
+    let usable = Intent::SetFocus { position }.quantized();
+    usable.map(|_| position).map_err(|e| invalid(e.to_string()))
 }
 
 /// Überschreibung des Startzustands eines platzierten Objekts (Issue #54,
@@ -427,6 +499,14 @@ pub enum Expectation {
         min_wage: Money,
         max_bottle_deposit: Money,
     },
+    /// Der Spieler im Autopilot sammelt Pfand (Issue #177): Vom Leergut, das im Lauf alle
+    /// zusammen abgeben, kommen mindestens `min_share_percent` von ihm, und je Stunde Sammeln
+    /// samt Wegen bekommt er `min_per_hour` bis `max_per_hour`.
+    PlayerForages {
+        min_share_percent: u32,
+        min_per_hour: Money,
+        max_per_hour: Money,
+    },
 }
 
 /// Kennzahl eines Bands ([`Expectation::Band`]). Varianten nur anhängen, nie
@@ -471,6 +551,7 @@ impl Expectation {
             Expectation::PlayerSurvives { .. } => "Spieler überlebt",
             Expectation::PlayerRentOnTime { .. } => "Spieler zahlt Miete",
             Expectation::PlayerLivesOnWork { .. } => "Spieler lebt von Arbeit",
+            Expectation::PlayerForages { .. } => "Spieler sammelt Pfand",
         }
     }
 
@@ -529,6 +610,18 @@ impl Expectation {
             } => {
                 let sane = min_wage.is_positive() && *max_bottle_deposit >= Money::ZERO;
                 (!sane).then(|| "`min_wage` über 0 und `max_bottle_deposit` ab 0 nötig".into())
+            }
+            Expectation::PlayerForages {
+                min_share_percent,
+                min_per_hour,
+                max_per_hour,
+            } => {
+                let sane = (1..=100).contains(min_share_percent)
+                    && min_per_hour.is_positive()
+                    && min_per_hour <= max_per_hour;
+                (!sane).then(|| {
+                    "Anteil 1 bis 100 %, `min_per_hour` über 0 und bis `max_per_hour` nötig".into()
+                })
             }
             _ => return Ok(()),
         };
@@ -613,6 +706,7 @@ impl ScenarioDef {
                 reason: format!("Szenario `{}`: unbekanntes Viertel", self.name),
             });
         }
+        self.apply_balance(registry)?;
         for expectation in &self.expectations {
             expectation
                 .check_band()
@@ -645,6 +739,27 @@ impl ScenarioDef {
             .map_err(|e| self.invalid_in_scenario(e))
     }
 
+    /// Setzt die Werte des Balance-Profils.
+    fn apply_balance(&self, registry: &mut Registry) -> Result<(), ContentError> {
+        let Some(name) = &self.balance else {
+            return Ok(());
+        };
+        let Some(profile) = registry.balance_profiles.get(name) else {
+            let known = registry.balance_profiles.keys();
+            let known: Vec<String> = known.map(|name| format!("`{name}`")).collect();
+            return Err(ContentError::Invalid {
+                id: name.clone(),
+                reason: format!(
+                    "Szenario `{}`: unbekanntes Balance-Profil, es gibt: {}",
+                    self.name,
+                    known.join(", ")
+                ),
+            });
+        };
+        profile.apply(&mut registry.balance);
+        Ok(())
+    }
+
     /// Fehler einer Überschreibung mit dem Namen des Szenarios.
     fn invalid_in_scenario(&self, error: ContentError) -> ContentError {
         match error {
@@ -656,7 +771,8 @@ impl ScenarioDef {
         }
     }
 
-    /// Schaltet ab, was dem Spieler in diesem Szenario fehlt (`no_benefit`, `no_openings`).
+    /// Schaltet ab, was dem Spieler in diesem Szenario fehlt (`no_benefit`, `no_openings`,
+    /// `no_foraging`).
     /// Das gilt den ganzen Lauf und steht nicht im Zustand: Wer einen Spielstand lädt, muss
     /// es wieder tun.
     pub fn limit_player(&self, registry: &mut Registry) {
@@ -665,6 +781,9 @@ impl ScenarioDef {
         };
         if player.no_benefit {
             registry.balance.player.social_benefit = false;
+        }
+        if player.no_foraging {
+            registry.tasks.remove(crate::tasks::FORAGE_TASK);
         }
         if player.no_openings {
             for business in registry.businesses.values_mut() {
@@ -831,6 +950,7 @@ impl ScenarioDef {
             intents: Vec::new(),
             player: None,
             start: None,
+            balance: None,
         }
     }
 
@@ -1047,6 +1167,26 @@ mod tests {
             );
             ron::from_str(&text).unwrap()
         };
+        // Er steht in der Mitte des Raums, die Augen über dessen Boden.
+        let stand = r#"StandAt(at: "1 09:00", place: "a_flat_4_living")"#;
+        let scenario = parse("player: Some(()),", stand);
+        let mut reg = content();
+        scenario.apply(&mut reg).unwrap();
+        let layout = reg.district_layout("mini").unwrap();
+        let room = layout.place_meta(layout.place_id("a_flat_4_living").unwrap());
+        let (x, z) = room.unwrap().rect.unwrap().center_meters();
+        let pose = Intent::PlayerPose {
+            position: Vec3::new(x as f32, 3.0 + 1.65, z as f32),
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        assert_eq!(
+            resolve_intents(&reg, "mini", &scenario.intents).unwrap(),
+            [(SimTime::at(0, 9, 0), pose)]
+        );
+        let error = parse("", stand).apply(&mut content()).unwrap_err();
+        assert!(error.to_string().contains("ohne Spieler"), "{error}");
+
         let report = r#"ReportDefect(at: "1 09:00", object: "a_flat_2_radiator")"#;
         let sleep = r#"Choose(at: "1 00:05", object: "a_flat_2_bed", interaction: "bed.sleep")"#;
         let player = "player: Some(()),";
@@ -1074,13 +1214,14 @@ mod tests {
         // Räumung und Rückweg (Issue #171).
         let on = r#"Autopilot(at: "2 08:00", on: true)"#;
         let pay = r#"PayArrears(at: "1 08:00", amount: 7_425)"#;
-        let alone = "player: Some((no_benefit: true, no_openings: true)),";
+        let alone = "player: Some((no_benefit: true, no_openings: true, no_foraging: true)),";
         let scenario = parse(alone, &format!("{on}, {pay}"));
         let mut reg = content();
         let open = |reg: &Registry| reg.businesses.values().any(|b| !b.openings.is_empty());
-        assert!(reg.balance.player.social_benefit && open(&reg));
+        let forages = |reg: &Registry| reg.tasks.contains_key(crate::FORAGE_TASK);
+        assert!(reg.balance.player.social_benefit && open(&reg) && forages(&reg));
         scenario.apply(&mut reg).unwrap();
-        assert!(!reg.balance.player.social_benefit && !open(&reg));
+        assert!(!reg.balance.player.social_benefit && !open(&reg) && !forages(&reg));
         let amount = Money(7_425);
         assert_eq!(
             resolve_intents(&reg, "mini", &scenario.intents).unwrap(),
@@ -1094,6 +1235,21 @@ mod tests {
             ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
+            (
+                "",
+                r#"AdvertiseFlat(at: "1 09:00", unit: "c_flat_3", on: true)"#,
+                "`AdvertiseFlat` ohne Spieler",
+            ),
+            (
+                "",
+                r#"AnswerApplicant(at: "1 09:00", applicant: 1, accept: true)"#,
+                "`AnswerApplicant` ohne Spieler",
+            ),
+            (
+                player,
+                r#"AdvertiseFlat(at: "1 09:00", unit: "bakery", on: true)"#,
+                "unbekannte Wohnung im Viertel `mini`",
+            ),
             (
                 player,
                 r#"ReportDefect(at: "1 09:00", object: "mond")"#,
@@ -1570,12 +1726,14 @@ mod tests {
     fn player_expectations() {
         let text = "[PlayerSurvives(needs: [\"hunger\"], below: 10.0, max_minutes: 60), \
                     PlayerRentOnTime(min_payments: 2), \
-                    PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100)]";
+                    PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100), \
+                    PlayerForages(min_share_percent: 40, min_per_hour: 176, max_per_hour: 265)]";
         let all: Vec<Expectation> = ron::from_str(text).unwrap();
         let rules = [
             "Spieler überlebt",
             "Spieler zahlt Miete",
             "Spieler lebt von Arbeit",
+            "Spieler sammelt Pfand",
         ];
         assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
         let apply = |expectation: Expectation, player: bool| {
@@ -1615,6 +1773,18 @@ mod tests {
             (
                 "PlayerLivesOnWork(min_wage: 1, max_bottle_deposit: -1)",
                 "`max_bottle_deposit`",
+            ),
+            (
+                "PlayerForages(min_share_percent: 0, min_per_hour: 1, max_per_hour: 2)",
+                "Anteil",
+            ),
+            (
+                "PlayerForages(min_share_percent: 101, min_per_hour: 1, max_per_hour: 2)",
+                "Anteil",
+            ),
+            (
+                "PlayerForages(min_share_percent: 40, min_per_hour: 3, max_per_hour: 2)",
+                "`max_per_hour`",
             ),
         ] {
             let error = apply(ron::from_str(text).unwrap(), true).unwrap_err();

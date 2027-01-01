@@ -23,7 +23,6 @@
 
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use city_core::{Intent, TimeScale};
 use city_graybox::coords::meters_to_mm;
 use city_physics::prelude::walk::player_shape;
@@ -34,6 +33,7 @@ use city_sim::SimWorld;
 use crate::act::{self, Doing, NOTE_SECONDS, Note};
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::camera::FlyCam;
+use crate::camera::{ViewWindow, unfocused};
 use crate::doors::Doors;
 use crate::glide;
 use crate::hud::{ClockText, LABEL_SIZE, Labels};
@@ -140,7 +140,7 @@ impl Plugin for AutopilotPlugin {
 #[allow(clippy::too_many_arguments)]
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    window: ViewWindow,
     (mode, fixed): (Res<ViewMode>, Res<Time<Fixed>>),
     (sim, ride): (Res<Sim>, Res<Ride>),
     mut clock: ResMut<Clockwork>,
@@ -150,8 +150,7 @@ fn keys(
 ) {
     let leaving = matches!(ride.driver, Driver::Leaving { .. });
     player.carried = leaving || steers(&sim.0, &clock);
-    if window.is_some_and(|w| !w.focused) || clock.paused || clock.held || sim.0.player().is_none()
-    {
+    if unfocused(&window) || clock.paused || clock.held || sim.0.player().is_none() {
         return;
     }
     let toggles = keys.just_pressed(KEY);

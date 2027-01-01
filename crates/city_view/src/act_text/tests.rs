@@ -1,6 +1,6 @@
 use super::*;
 use crate::act_hud::OFFER_LINES;
-use crate::hud::LABEL_SIZE;
+use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::locks::tests::game;
 use crate::walk_tests::registry;
 use city_core::{Intent, ObjectId, TimeScale, Vec3};
@@ -58,6 +58,7 @@ fn row(id: &str, blocked: Option<&str>) -> Row {
         price: Money(300),
         ticks: (20, 40),
         blocked: blocked.map(str::to_owned),
+        does: None,
     }
 }
 
@@ -76,7 +77,10 @@ fn zeile_des_angebots() {
     assert_eq!(keys_line(std::slice::from_ref(&shut), Some(0)), "");
     assert_eq!(keys_line(std::slice::from_ref(&free), Some(0)), CHOOSE_KEY);
     assert_eq!(keys_line(std::slice::from_ref(&free), None), PICK_KEY);
-    assert_eq!(keys_line(&[shut, free], Some(0)), CHOOSE_KEYS);
+    let rows = [shut, free];
+    assert_eq!(keys_line(&rows, Some(1)), CHOOSE_KEYS);
+    // `E` auf der gesperrten Zeile begänne nichts.
+    assert_eq!(keys_line(&rows, Some(0)), SKIP_KEY);
 }
 
 /// Stellt den Spieler für die Simulation mitten ins Möbel und rechnet einen Tick.
@@ -111,6 +115,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 price: o.price,
                 ticks: o.ticks,
                 blocked: o.blocked.as_ref().map(|e| blocked(e, false, SimTime::ZERO)),
+                does: None,
             };
             if let Some(why) = &row.blocked {
                 assert_plain(why);
@@ -130,7 +135,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 }
                 widest[1] = widest[1].max(len(&line));
             }
-            let width = len(&line) as f32 * 0.602 * LABEL_SIZE + 16.0;
+            let width = len(&line) as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
             assert!(width < 800.0, "{line}: {width} px");
         }
     };
@@ -203,7 +208,7 @@ fn gruende_sind_kurz_und_lesbar() {
         "erst fertig werden",
         "hier nicht erlaubt",
         "kaputt",
-        "keine Zutat da",
+        "keine Zutat dabei",
         "nicht in diesem Raum",
         "nichts zu bezahlen",
         "nichts zum Einräumen dabei",
@@ -232,6 +237,28 @@ fn event(at: u64, interaction: &str, kind: PlayerEventKind) -> PlayerEvent {
         interaction: interaction.into(),
         kind,
     }
+}
+
+/// Griffe nach Gegenständen und die Auszahlung am Pfandautomaten (Notiz 0081).
+#[test]
+fn gegenstaende_und_pfand() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let say = |events: &[PlayerEvent]| note(events, None, false, &[], &registry);
+    let item = city_core::ItemId(3);
+    let refused = |error| say(&[event(5, "item.pick_up", ItemRejected { item, error })]).unwrap();
+    assert_eq!(say(&[event(5, "item.pick_up", ItemUsed { item })]), None);
+    assert!(refused(InteractionError::OutOfReach).contains("zu weit weg"));
+    let full = GoodsError::NoCarrySpace {
+        good: "beer".into(),
+    };
+    assert!(refused(InteractionError::Goods(full)).contains("Hände und Tasche voll"));
+    let amount = city_core::Money(125);
+    let paid = [
+        event(5, "", DepositPaid { amount }),
+        event(5, "deposit.return", Finished),
+    ];
+    assert_eq!(say(&paid).unwrap(), "1,25 € Pfand bekommen");
 }
 
 #[test]
@@ -498,7 +525,7 @@ fn laufende_interaktion() {
 #[test]
 fn zeile_des_spielers() {
     let registry = registry();
-    assert_eq!(purse(Money(25_000), &[], &registry), "Kasse 250,00 €");
+    assert_eq!(purse(Money(25_000), &[], &registry), "Konto 250,00 €");
     let item = |good: &str, qty, unpaid| Carried {
         good: good.into(),
         qty,
@@ -514,7 +541,7 @@ fn zeile_des_spielers() {
     let text = purse(Money(-1_234_567), &carried, &registry);
     assert_eq!(
         text,
-        "Kasse -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
+        "Konto -12345,67 €\nUnbezahlt: 3 × Lebensmittel\n2 × Frühstück, 1 × Imbiss\n\
          Dabei: 1 × Brot"
     );
     assert!(text.lines().all(|l| len(l) <= PURSE_CHARS));
@@ -564,7 +591,7 @@ fn stufen_der_beduerfnisse() {
     assert_eq!(labels(21.0)[..2], ["!Hunger", "!Durst"]);
     assert_eq!(labels(23.0)[..2], ["Hunger", "!Durst"]);
     // Auch mit „!“ passt der Name vor den Balken (`act_hud`: 63 Pixel).
-    let width = |l: String| len(&l) as f32 * 0.602 * LABEL_SIZE;
+    let width = |l: String| len(&l) as f32 * CHAR_WIDTH * LABEL_SIZE;
     assert!(labels(0.0).into_iter().all(|l| width(l) <= 63.0));
     // Abgerundet, und nie über den Rand.
     assert_eq!(rows(99.9)[0].percent, 99);

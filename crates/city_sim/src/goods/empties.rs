@@ -57,6 +57,8 @@ pub enum EmptiesEventKind {
         household: AccountId,
         amount: Money,
         value: Money,
+        /// Angenommene Stücke.
+        units: u32,
     },
     /// `agent` hat aufgehört, den ganzen Außenbereich `place` abzusuchen, auch
     /// durch Abbruch, und dabei `units` Stück genommen, auch keins.

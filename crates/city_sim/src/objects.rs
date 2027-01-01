@@ -3,8 +3,9 @@
 //!
 //! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
 
+use crate::business::substitute::current_role;
 use crate::components::{Agent, Needs};
-use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
+use crate::day_plan::{BlockHardness, BlockKind, DayPlans};
 use crate::determinism::StateHasher;
 use crate::goods::{
     self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ItemClaims, ObjectGoods,
@@ -23,7 +24,7 @@ use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 /// Katalog aller Objekttypen und Interaktionen aus der `Registry`.
@@ -83,20 +84,28 @@ impl ObjectsByPlace {
 #[derive(Resource, Debug, Default)]
 pub struct InteractionSchedule {
     active_ends: BTreeMap<AgentId, SimTime>,
+    /// Abgeleitet aus `active_ends`: nach Zeit geordnet. [`Self::next_end`]
+    /// läuft in jedem Schritt.
+    by_end: BTreeSet<(SimTime, AgentId)>,
 }
 
 impl InteractionSchedule {
     pub fn record(&mut self, agent: AgentId, ends_at: SimTime) {
-        self.active_ends.insert(agent, ends_at);
+        if let Some(old) = self.active_ends.insert(agent, ends_at) {
+            self.by_end.remove(&(old, agent));
+        }
+        self.by_end.insert((ends_at, agent));
     }
 
     pub fn remove(&mut self, agent: AgentId) {
-        self.active_ends.remove(&agent);
+        if let Some(end) = self.active_ends.remove(&agent) {
+            self.by_end.remove(&(end, agent));
+        }
     }
 
     /// Frühester Abschlusszeitpunkt einer laufenden Interaktion.
     pub fn next_end(&self) -> Option<SimTime> {
-        self.active_ends.values().copied().min()
+        self.by_end.first().map(|&(end, _)| end)
     }
 }
 
@@ -340,6 +349,9 @@ pub enum InteractionError {
     /// Hier ist keine Wohnung zu mieten, oder es liegt nichts von ihm da (Notiz 0070).
     #[error("Hier ist keine Wohnung frei und nichts eingelagert")]
     NoLodging,
+    /// Der Makler hat kein Angebot für ihn (Notiz 0093).
+    #[error("Der Makler hat gerade kein Haus für ihn")]
+    NotForSale,
     /// So viel muss dafür in der Kasse liegen (Notiz 0070).
     #[error("Dafür braucht er {needed}")]
     TooExpensive { needed: Money },
@@ -572,6 +584,20 @@ pub fn over_time_gains(interaction: &Interaction) -> NeedGains {
     gains
 }
 
+/// Der Eintrag für `need` aus [`over_time_gains`], 0 ohne einen; ohne die übrigen
+/// anzulegen.
+pub(crate) fn over_time_gain(interaction: &Interaction, need: &str) -> f32 {
+    let mut gain = 0.0;
+    for effect in &interaction.effects {
+        if let Effect::ChangeNeedOverTime(id, rate_per_hour) = effect
+            && id == need
+        {
+            gain += rate_per_hour;
+        }
+    }
+    gain
+}
+
 /// Laufende Bedürfnis-Gewinne eines Agenten (leer, wenn er nichts tut oder die
 /// Interaktion nicht mehr im Katalog steht).
 pub fn active_gains(catalog: &ObjectCatalog, active: Option<&ActiveInteraction>) -> NeedGains {
@@ -687,6 +713,8 @@ pub fn apply_completion_effects(
             Effect::Gig(_) => {}
             // Geld, Vertrag und Ware bucht `player::lodging`.
             Effect::Lodging(_) => {}
+            // Ebenso `player::estate`.
+            Effect::Estate(_) => {}
         }
     }
 }
@@ -700,13 +728,19 @@ pub fn apply_completion_effects(
 /// `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag oder Objekt
 /// zwischenzeitlich fehlen). Der Agent wird im Folgetick geweckt und wählt neu
 /// (nicht im selben Tick: `Decide` läuft vor `Execute`).
-pub fn advance_interactions(world: &mut World) {
+///
+/// Die Abfrage `running` bleibt zwischen den Läufen bestehen: Neu aufgebaut ginge sie jedes Mal
+/// alle Archetypen durch, und die werden mit jeder Art von Bewohner mehr.
+pub fn advance_interactions(
+    world: &mut World,
+    running: &mut QueryState<(Entity, &Agent, &ActiveInteraction)>,
+) {
     let now = world.resource::<Clock>().now;
 
     let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
         crate::trace_span!("interactions_scan");
-        let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
-        q.iter(world)
+        running
+            .iter(world)
             .filter(|(_, _, act)| now >= act.ends_at)
             .map(|(e, a, act)| (a.id, e, act.clone()))
             .collect()
@@ -866,6 +900,7 @@ pub fn advance_interactions(world: &mut World) {
             );
             crate::player::gig::apply_effects(world, agent_id, agent_entity, interaction);
             crate::player::lodging::apply_effects(world, agent_id, agent_entity, interaction);
+            crate::player::estate::apply_effects(world, agent_entity, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
@@ -958,6 +993,8 @@ fn settle_goods_and_money(
             .expect("Warenänderungen vorher geprüft")
             .ids
     };
+    #[cfg(any(test, feature = "test-hooks"))]
+    crate::item_actions::note_body_drop(world, agent_entity, &plan, &ids);
     // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
     crate::business::record_production(world, &plan);
     let returned_value =
@@ -1069,12 +1106,17 @@ fn note_empties(
         household: household.clone(),
         amount: *amount,
         value,
+        units: goods::units(&plan.returned),
     });
+    let gain = payout.map(|p| p.2);
     let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
     let now = world.resource::<Clock>().now;
     let mut events = world.resource_mut::<EmptiesEvents>();
     for kind in kinds {
         events.push(now, kind);
+    }
+    if let Some(amount) = gain {
+        crate::player::note_deposit(world, agent_entity, amount);
     }
 }
 
@@ -1193,7 +1235,6 @@ pub(crate) fn need_wake_time(
     rates: &NeedRates,
     now: SimTime,
 ) -> Option<SimTime> {
-    let gains = over_time_gains(interaction);
     interaction
         .wake_below
         .iter()
@@ -1203,7 +1244,7 @@ pub(crate) fn need_wake_time(
                 return Some(now);
             }
             let decay = rates.0.get(need).copied().unwrap_or(0.0);
-            let net = gains.get(need).copied().unwrap_or(0.0) - decay;
+            let net = over_time_gain(interaction, need) - decay;
             if net >= 0.0 {
                 return None;
             }
@@ -1311,10 +1352,8 @@ pub(crate) fn end_duty_at_block_end(world: &mut World, agent_entity: Entity, blo
 
 /// Ist `interaction` eine Pflicht der Rolle des Agenten?
 fn is_duty(world: &World, agent_entity: Entity, interaction: &Interaction) -> bool {
-    world
-        .get::<Role>(agent_entity)
-        .and_then(|role| world.resource::<RoleCatalog>().roles.get(&role.role_id))
-        .is_some_and(|def| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
+    crate::ai::agent_role(world, agent_entity)
+        .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
 }
 
 /// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
@@ -1345,7 +1384,7 @@ pub(crate) fn wake_time_before_work(
     from: PlaceId,
     now: SimTime,
 ) -> Option<SimTime> {
-    let workplace = world.get::<Role>(agent_entity)?.workplace?;
+    let workplace = current_role(world, agent_entity)?.workplace?;
     let shift_start = world.get::<DayPlans>(agent_entity)?.next_shift_start(now)?;
     let ctx = crate::ai::agent_access(world, agent_entity);
     let route = world
@@ -1356,6 +1395,19 @@ pub(crate) fn wake_time_before_work(
             .ticks()
             .saturating_sub(route + WAKE_BUFFER_TICKS),
     ))
+}
+
+/// Ein Schlafender hat eine Schicht bekommen, die es beim Hinlegen noch nicht gab: Der Wecker
+/// davor ([`wake_time_before_work`]) gilt ab jetzt.
+pub(crate) fn wake_for_work(world: &mut World, agent_entity: Entity) {
+    let now = world.resource::<Clock>().now;
+    let here = world
+        .get::<crate::ai::Location>(agent_entity)
+        .map(|l| l.place);
+    let alarm = here.and_then(|here| wake_time_before_work(world, agent_entity, here, now));
+    if let Some(alarm) = alarm {
+        shorten_interaction(world, agent_entity, alarm.max(now + 1));
+    }
 }
 
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
@@ -1869,6 +1921,52 @@ mod tests {
 
     fn repo_registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
+    }
+
+    /// Der frühere Eintrag eines Agenten zählt nach Verkürzen und Entfernen nicht mehr.
+    #[test]
+    fn next_end_follows_changes() {
+        let mut schedule = InteractionSchedule::default();
+        assert_eq!(schedule.next_end(), None);
+        schedule.record(AgentId(1), SimTime(50));
+        schedule.record(AgentId(2), SimTime(50));
+        schedule.record(AgentId(3), SimTime(80));
+        schedule.record(AgentId(3), SimTime(20));
+        assert_eq!(schedule.next_end(), Some(SimTime(20)));
+        schedule.record(AgentId(3), SimTime(90));
+        assert_eq!(schedule.next_end(), Some(SimTime(50)));
+        schedule.remove(AgentId(1));
+        schedule.remove(AgentId(1));
+        assert_eq!(schedule.next_end(), Some(SimTime(50)));
+        schedule.remove(AgentId(2));
+        assert_eq!(schedule.next_end(), Some(SimTime(90)));
+        schedule.remove(AgentId(3));
+        assert_eq!(schedule.next_end(), None);
+        assert!(schedule.by_end.is_empty());
+    }
+
+    /// Der einzelne Gewinn ist bitgleich mit dem Eintrag in der ganzen Liste, auch wenn
+    /// eine Interaktion ein Bedürfnis mehrfach nennt.
+    #[test]
+    fn single_gain_matches_all_gains() {
+        let reg = repo_registry();
+        let mut double = reg.interactions["bed.sleep"].clone();
+        double
+            .effects
+            .push(Effect::ChangeNeedOverTime("energy".into(), 0.1));
+        for interaction in reg.interactions.values().chain([&double]) {
+            let all = over_time_gains(interaction);
+            for need in reg.needs.keys() {
+                let expected = all.get(need).copied().unwrap_or(0.0);
+                let gain = over_time_gain(interaction, need);
+                assert_eq!(
+                    gain.to_bits(),
+                    expected.to_bits(),
+                    "{} {need}",
+                    interaction.id
+                );
+            }
+        }
     }
 
     #[test]

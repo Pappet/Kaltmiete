@@ -79,6 +79,20 @@ pub fn business_rng(
     ChaCha8Rng::seed_from_u64(splitmix64(world_seed ^ stream ^ splitmix64(key.finish())))
 }
 
+/// Strom der Bewerber auf ein Inserat des Spielers (Notiz 0098).
+pub const LETTING_STREAM: u64 = 0x4C45_5454_494E_4731; // "LETTING1"
+
+/// Zufall für die Bewerber, die sich im Tick `tick` auf die Wohnung `unit` melden. Zustandslos
+/// wie [`business_rng`].
+pub fn letting_rng(world_seed: u64, unit: &str, tick: SimTime) -> ChaCha8Rng {
+    let mut key = StateHasher::default();
+    key.write_str(unit);
+    key.write_u64(tick.ticks());
+    ChaCha8Rng::seed_from_u64(splitmix64(
+        world_seed ^ LETTING_STREAM ^ splitmix64(key.finish()),
+    ))
+}
+
 /// Prüfsumme über alle Felder eines Werts, gebildet aus seiner Debug-Ausgabe.
 /// Gleich nur im selben Build; für den Vergleich von Definitionen und Geometrie
 /// im Speicherstand (Notiz 0051).

@@ -39,6 +39,7 @@ pub struct EconomyView {
     pub flows: Vec<FlowRow>,
     pub businesses: Vec<BusinessRow>,
     pub owners: Vec<OwnerRow>,
+    pub player_house: Option<PlayerHouseRow>,
     /// Nach Wohnung.
     pub households: Vec<HouseholdRow>,
     pub other_accounts: Vec<AccountRow>,
@@ -257,6 +258,21 @@ pub struct OwnerRow {
     pub open_defects: usize,
 }
 
+/// Das gekaufte Haus des Spielers, jetzt (Notiz 0093). Sein Geld steht bei den Haushalten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerHouseRow {
+    pub name: String,
+    pub since: SimTime,
+    /// Was er dem Verkäufer noch schuldet.
+    pub owed: Money,
+    /// Fällige Raten und Grundsteuer, die er nicht gezahlt hat.
+    pub open: Money,
+    /// Laufende Mietverträge, ihre Bruttomiete je Woche und ihr Rückstand.
+    pub tenants: usize,
+    pub weekly_rent: Money,
+    pub rent_arrears: Money,
+}
+
 /// Eine Haushaltskasse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HouseholdRow {
@@ -355,8 +371,11 @@ pub fn flow_label(category: FlowCategory) -> &'static str {
         FlowCategory::SocialBenefit => "Sozialleistung",
         FlowCategory::Wholesale => "Großhandel",
         FlowCategory::MovingAway => "Wegzug",
+        FlowCategory::MovingIn => "Zuzug",
         FlowCategory::OddJobs => "Gelegenheitsjobs",
         FlowCategory::StorageFee => "Lagergebühr",
+        FlowCategory::ClosingCosts => "Kaufnebenkosten",
+        FlowCategory::PropertyTax => "Grundsteuer",
         FlowCategory::WalkInCustomers => "Laufkundschaft",
         FlowCategory::CraftServices => "Handwerk",
         FlowCategory::Deposit => "Pfand",
@@ -537,7 +556,7 @@ pub fn economy_view(
 ) -> EconomyView {
     let period = Period::new(sim, history, scope);
     let booked = Booked::new(&period.days);
-    let homes = household_homes(registry);
+    let homes = household_homes(sim, registry);
     let households = &sim.world().resource::<Households>().0;
     let mut household_rows = Vec::new();
     let mut total_change = Money::ZERO;
@@ -562,6 +581,7 @@ pub fn economy_view(
         flows: flow_rows(period.before, period.after, &period.days),
         businesses: business_rows(sim, registry, &period, &booked),
         owners: owner_rows(sim, registry, &period, &booked),
+        player_house: player_house_row(sim, registry),
         households: household_rows,
         other_accounts: other_account_rows_named(period.before, period.after, &|id| {
             other_account_name(sim, id)
@@ -589,8 +609,8 @@ pub(crate) fn find_contract(sim: &SimWorld, id: ContractId) -> Option<&Contract>
 }
 
 /// Wohnung je Haushalt aus dem Content: `Households` kennt weggezogene nicht
-/// mehr, ihr Konto bleibt aber stehen.
-fn household_homes(registry: &Registry) -> BTreeMap<HouseholdId, String> {
+/// mehr, ihr Konto bleibt aber stehen. Wer erst später einzog, steht nur im Mietvertrag.
+fn household_homes(sim: &SimWorld, registry: &Registry) -> BTreeMap<HouseholdId, String> {
     let mut homes = BTreeMap::new();
     for (district, def) in registry.districts() {
         for unit in def.buildings.iter().flat_map(|b| &b.units) {
@@ -599,6 +619,10 @@ fn household_homes(registry: &Registry) -> BTreeMap<HouseholdId, String> {
                 format!("{district}/{}", unit.id),
             );
         }
+    }
+    let contracts = sim.contracts();
+    for contract in contracts.active.values().chain(contracts.ended.values()) {
+        homes.insert(contract.tenant, contract.unit.0.clone());
     }
     homes
 }
@@ -736,6 +760,13 @@ fn owner_rows(
                 .push(building.name.clone());
         }
     }
+    // Was der Spieler gekauft hat, gehört dem Verkäufer nicht mehr.
+    if let Some(house) = sim.player_house()
+        && let Some(names) = buildings.get_mut(&house.seller)
+    {
+        let name = building_name(registry, &house.building);
+        names.retain(|n| *n != name);
+    }
     let mut open_defects: BTreeMap<&AccountId, usize> = BTreeMap::new();
     for defect in sim.defects().open.values() {
         if let Some(owner) = &defect.owner {
@@ -767,6 +798,29 @@ fn owner_rows(
         });
     }
     rows
+}
+
+fn player_house_row(sim: &SimWorld, registry: &Registry) -> Option<PlayerHouseRow> {
+    let house = sim.player_house()?;
+    let tenants = sim.player_tenants();
+    Some(PlayerHouseRow {
+        name: building_name(registry, &house.building),
+        since: house.since,
+        owed: house.owed(),
+        open: house.open(),
+        tenants: tenants.len(),
+        weekly_rent: tenants.iter().map(|c| c.cold_rent + c.utilities).sum(),
+        rent_arrears: tenants.iter().map(|c| c.arrears).sum(),
+    })
+}
+
+/// Name des Gebäudes `<viertel>/<gebäude>`, sonst der Schlüssel.
+fn building_name(registry: &Registry, key: &str) -> String {
+    let found = key.split_once('/').and_then(|(district, id)| {
+        let mut buildings = registry.district(district)?.buildings.iter();
+        buildings.find(|b| b.id == id)
+    });
+    found.map_or_else(|| key.to_owned(), |b| b.name.clone())
 }
 
 fn rejected_rows(days: &[&MoneyDay], homes: &BTreeMap<HouseholdId, String>) -> Vec<RejectedRow> {

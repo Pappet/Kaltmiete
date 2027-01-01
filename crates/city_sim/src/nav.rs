@@ -25,6 +25,8 @@ use crate::ai::{Location, PlaceIndex, Routes, agent_access};
 use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
 use crate::components::Agent;
 use crate::execution::{CurrentTask, TaskPhase, current_step};
+use crate::goods::ground::point;
+use crate::goods::{ItemLocation, Items};
 use crate::objects::ActiveInteraction;
 use crate::population::object_id;
 use crate::queues::{Queues, capacity, select_queue, waiting_slot};
@@ -32,7 +34,7 @@ use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, StepDef};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use city_nav::geometry::{
     NavGeometry, NavPlace, NavPortal, NavSlot, SIDE_RADIUS_MM, side_points, standpoint_mm,
 };
@@ -74,8 +76,8 @@ pub enum LegEnd {
     Standpoint,
     /// Slot, Index in [`NavGeometry::slots`].
     Slot(u32),
-    /// Ruhepunkt eines Untätigen auf dem Netz: sein Standpunkt oder ein Punkt
-    /// daneben.
+    /// Punkt auf dem Netz: Ruhepunkt eines Untätigen, sein Standpunkt oder ein Punkt
+    /// daneben, oder die Stelle neben einem Gegenstand, den er aufhebt.
     Rest([i32; 3]),
 }
 
@@ -114,6 +116,9 @@ pub const LATE_TICKS: u64 = 360;
 /// Abstand, den Untätige zu Stehenden halten: zwei Kapseln (Radius 0,28 m) und
 /// etwas Luft.
 pub const REST_GAP_MM: i32 = 600;
+
+/// So weit vor den Füßen legt ein Körper etwas ab, und so nah stellt er sich dazu (mm).
+const FEET_AHEAD_MM: i32 = 400;
 
 /// So oft prüfen Untätige, ob ihnen jemand zu nah steht oder ein Abbruch auf
 /// der Kante sie stehen ließ (1,6 s bei 1×).
@@ -766,7 +771,7 @@ pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: P
     };
     let last = remaining.is_empty();
     let end = match last {
-        true => edge_end(world, entity, next),
+        true => edge_end(world, id, entity, next),
         false => LegEnd::Standpoint,
     };
     with_body(world, entity, |nav, body, stats, now| {
@@ -774,9 +779,15 @@ pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: P
     });
 }
 
-/// Ende der letzten Kante einer Reise: der Slot des Ziels, bei einem
+/// Ende der letzten Kante einer Reise: der Slot des Ziels, neben einem losen Gegenstand, bei einem
 /// `Queue`-Schritt der nächste freie Warteplatz, sonst der Standpunkt.
-fn edge_end(world: &World, entity: Entity, place: PlaceId) -> LegEnd {
+fn edge_end(world: &World, id: AgentId, entity: Entity, place: PlaceId) -> LegEnd {
+    let item = world
+        .get::<CurrentTask>(entity)
+        .and_then(|task| task.target.as_ref()?.item);
+    if let Some(end) = item.and_then(|item| beside_item(world, id, place, item)) {
+        return end;
+    }
     let slot = world
         .get::<CurrentTask>(entity)
         .and_then(|task| match &task.target {
@@ -785,6 +796,87 @@ fn edge_end(world: &World, entity: Entity, place: PlaceId) -> LegEnd {
         });
     slot.and_then(|(object, slot)| world.resource::<Nav>().slot_at(object, &slot, place))
         .map_or(LegEnd::Standpoint, LegEnd::Slot)
+}
+
+/// Punkt vor den Füßen des Körpers (x, z in mm): [`FEET_AHEAD_MM`] in die Richtung, in die ihn
+/// die Ansicht blicken lässt. Unterwegs ist das die Laufrichtung, am Slot dessen Blick, sonst
+/// die Mitte des Orts. `None` ohne Körper und für einen, der in keiner Kachel steht.
+pub(crate) fn feet_ahead(world: &World, entity: Entity) -> Option<[i32; 2]> {
+    let body = world.get::<Body>(entity)?;
+    let now = world.resource::<Clock>().now;
+    let at = body
+        .leg
+        .as_ref()
+        .map_or(body.pos_mm, |leg| leg.position(now));
+    let walking = body.leg.as_ref().and_then(|leg| leg.direction(now));
+    let ahead = match (walking, body.at_slot) {
+        (Some(way), _) => way,
+        (None, Some(_)) => compass(body.yaw_cdeg),
+        (None, None) => {
+            let nav = world.resource::<Nav>();
+            let place = nav.place_by_tile.get(&body.tile?)?;
+            let [x0, z0, x1, z1] = nav.geometry.place(*place)?.rect_mm;
+            [(x0 + x1) / 2 - at[0], (z0 + z1) / 2 - at[2]]
+        }
+    };
+    Some(toward(plan(at), ahead, FEET_AHEAD_MM))
+}
+
+/// Himmelsrichtung eines Blicks (Hundertstelgrad, 0 = Norden, gegen den Uhrzeigersinn), auf
+/// 45° gerundet: So bleibt es ganzzahlig.
+fn compass(yaw_cdeg: i32) -> [i32; 2] {
+    let eighth = (yaw_cdeg + 2_250).rem_euclid(36_000) / 4_500;
+    [
+        [0, -1],
+        [-1, -1],
+        [-1, 0],
+        [-1, 1],
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [1, -1],
+    ][eighth as usize]
+}
+
+/// Punkt `reach` mm von `from` in Richtung `way`; ohne Richtung nach Süden.
+fn toward(from: [i32; 2], way: [i32; 2], reach: i32) -> [i32; 2] {
+    let way = if way == [0, 0] { [0, 1] } else { way };
+    // Kurze Richtungen gestreckt, sonst rundete die Länge zu grob.
+    let way = way.map(|c| i64::from(c) * 1_000);
+    let length = (way[0].unsigned_abs().pow(2) + way[1].unsigned_abs().pow(2)).isqrt() as i64;
+    [0, 1].map(|k| from[k] + (way[k] * i64::from(reach) / length) as i32)
+}
+
+/// Stelle, an der ein Agent in `place` steht, um den losen Gegenstand `item` aufzuheben:
+/// [`FEET_AHEAD_MM`] vor ihm, von seinem Standpunkt aus gesehen. `None`, wenn der Gegenstand
+/// dort nicht lose liegt oder kein Weg hinführt.
+fn beside_item(world: &World, id: AgentId, place: PlaceId, item: ItemId) -> Option<LegEnd> {
+    let ItemLocation::Loose { room, pose, .. } = world.resource::<Items>().get(item)?.location
+    else {
+        return None;
+    };
+    let nav = world.get_resource::<Nav>()?;
+    let here = nav.geometry.place(place).filter(|_| room == place)?;
+    let home = nav.standpoint(id, here);
+    let [x, z] = point(pose);
+    let way = [home[0] - x, home[2] - z];
+    let [x, z] = toward([x, z], way, FEET_AHEAD_MM);
+    let at = nav.nearest(here.tile, [x, here.floor_mm, z])?;
+    nav.inner_points(here.tile, home, at)?;
+    Some(LegEnd::Rest(at))
+}
+
+/// Innenweg zum losen Gegenstand `item`, wie [`walk_to_slot`] zu einem Slot.
+pub(crate) fn walk_to_item(world: &mut World, id: AgentId, entity: Entity, item: ItemId) {
+    if world.get::<Body>(entity).is_none() {
+        return;
+    }
+    let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
+        return;
+    };
+    if let Some(end) = beside_item(world, id, place, item) {
+        walk_inside(world, id, entity, place, end, |stats| &mut stats.inner);
+    }
 }
 
 /// Warteplatz, den ein `Queue`-Schritt nach dem jetzigen Stand in `place`

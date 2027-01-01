@@ -160,7 +160,7 @@ Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusch
 - Finanziert wird der erste Kauf mit einem **Bankkredit**: Eigenkapital etwa 25 % des Kaufpreises, angespart aus Lohn, Gelegenheitsarbeit und Handel. Die erste Bruchbude kostet etwa das 25- bis 35-Fache einer Wochenmiete der Startwohnung.
 - Ein renoviertes Haus mit 3 bis 4 vermieteten Wohnungen erwirtschaftet nach Kreditrate und Instandhaltung mehr als eine feste Stelle.
 - Ein vernachlässigtes Haus verliert innerhalb von zwei Spielwochen spürbar Mieter und Einnahmen.
-- Pfandsammeln bringt je Spielstunde aktiven Sammelns 20 bis 30 % des Stundenlohns einer Aushilfe: genug für Essen, nicht für die Miete. Ein NPC-Flaschensammler verdient in der Woche höchstens die Hälfte der Sozialleistung; ein Spieler, der daneben sammelt, bekommt etwa die Hälfte des Leerguts.
+- Pfandsammeln bringt je Spielstunde aktiven Sammelns 20 bis 30 % des Stundenlohns einer Aushilfe: genug für Essen, nicht für die Miete. Ein NPC-Flaschensammler verdient in der Woche höchstens die Hälfte der Sozialleistung; ein Spieler, der daneben sammelt, bekommt etwa die Hälfte des Leerguts, mindestens 40 % (Umsetzungsplan 4.15, Notiz 0081).
 - Alle Werte stehen in einem Balancing-Profil (`balance.ron`) und werden mit dem Szenario-Runner über ganze Spieljahre geprüft.
 
 ## Technologie-Stack und Versionierung
@@ -213,12 +213,13 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 | `city_nav` | Bibliothek | Ortsgraph, A\*, Trait `NavBackend`, Navmesh-Datenformat, Laufzeit-Kachelaktualisierung | `city_core` |
 | `city_nav_<backend>` | Bibliothek | Adapter für das gewählte Navmesh-Backend | `city_nav`, Backend-Crate |
 | `city_sim` | Bibliothek | ECS-Welt mit `bevy_ecs`. Module: Zeit und Kalender, Raumtemperatur und Wetter, Bedürfnisse, Status-Effekte, Tagespläne, Utility-AI, Tasks, Ausführung, Reservierungen, Verschleiß und Defekte, Wirtschaft, Mietverträge und Immobilien, Haushalte, LOD-Scheduler, Events | `city_core`, `city_content`, `city_nav`, `bevy_ecs` |
+| `city_run` | Bibliothek | Weltaufbau für Runner, Monitor und Ansicht: Viertel, Spieler, Navigation, Eingaben, Vorlauf (Notiz 0088) | `city_sim`, `city_content`, `city_graybox`, `city_nav_grid` |
 | `city_save` | Bibliothek | Speicherstände, Versionierung, Migration, Ladebericht, Replays, Zustands-Hash | `city_sim` |
 | `city_physics` | Bibliothek | Adapter für Avian 3D: First-Person-Controller, Kollider, Raycasts | Avian, Bevy |
 | `city_import` | Programm | Blender-glTF einlesen; Gebäude-Definitionen, Navmesh-Caches und Render-Szenen erzeugen; Validator aufrufen | `city_content`, `city_nav`, gltf |
-| `city_view` | Programm | Bevy-App: Brücke, Rendering, Animation, First-Person- und Beobachterkamera, HUD und Telefon, aktive Interaktions-UIs, Platzierungsmodus | `city_sim`, `city_save`, `city_physics`, Bevy |
-| `city_headless` | Programm | Szenario-Runner, Wirtschafts-Jahresläufe, Benchmarks, Determinismus-Prüfung | `city_sim`, `city_save` |
-| `city_monitor` | Programm | Viertel-Monitor, Replay-Viewer | `city_sim`, `city_save`, `city_tools_common` |
+| `city_view` | Programm | Bevy-App: Brücke, Rendering, Animation, First-Person- und Beobachterkamera, HUD und Telefon, aktive Interaktions-UIs, Platzierungsmodus | `city_sim`, `city_run`, `city_save`, `city_physics`, Bevy |
+| `city_headless` | Programm | Szenario-Runner, Wirtschafts-Jahresläufe, Benchmarks, Determinismus-Prüfung | `city_sim`, `city_run`, `city_save` |
+| `city_monitor` | Programm | Viertel-Monitor, Replay-Viewer | `city_sim`, `city_run`, `city_save`, `city_tools_common` |
 | `city_editor` | Programm | Content-Editor | `city_content`, `city_tools_common` |
 | `city_planner` | Programm | Viertelplaner, Bewohner- und Startzustands-Generator | `city_content`, `city_nav`, `city_tools_common` |
 | `city_tools_common` | Bibliothek | SPECTRUM-Look, gemeinsame egui-Widgets | egui |
@@ -233,7 +234,7 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 
 ### Abhängigkeitsregeln
 
-- `city_sim` und alles darunter dürfen nie von `bevy` (der Gesamt-Crate), `bevy_render`, `egui` oder einer Fenster-Bibliothek abhängen. Ein CI-Check prüft das mit `cargo tree`.
+- `city_sim`, `city_run` und alles darunter dürfen nie von `bevy` (der Gesamt-Crate), `bevy_render`, `egui` oder einer Fenster-Bibliothek abhängen. Ein CI-Check prüft das mit `cargo tree`.
 - Tools greifen nie in den Simulationszustand ein, außer über dieselben Intents wie das Spiel.
 - Content wird ausschließlich über `city_content` geladen; kein anderes Crate liest RON-Dateien direkt.
 
@@ -937,7 +938,7 @@ Gegenstands-Interaktionen stehen wie alle Interaktionen in `interactions.ron`. I
 | liegen lassen | `item.discard` | niedrige Gewissenhaftigkeit und Sparsamkeit |
 
 - Behaltenes Leergut geben NPCs beim nächsten Kioskbesuch als ersten Schritt des Einkaufs zurück.
-- **Öffentliche Mülleimer** (Objekttyp `trash_bin`) stehen an Gehwegen und Haltestelle. Ihr Inhalt ist herrenlos. Ist ein Mülleimer voll, stellen NPCs die Flasche daneben.
+- **Öffentliche Mülleimer** (Objekttyp `street_trash_can`, vorläufig, Notiz 0086) stehen an Gehwegen und Haltestelle. Ihr Inhalt ist herrenlos. Ist ein Mülleimer voll, stellen NPCs die Flasche daneben.
 - **Stadtreinigung:** ein System der Außenwelt ohne Agenten. Sie leert die öffentlichen Mülleimer an festen Wochentagen und räumt täglich um 04:00 herrenlose lose Gegenstände in Außenzonen, die älter als die Räumfrist aus `balance.ron` sind (Startwert 3 Spieltage). Abgang „Entsorgung", kein Geldfluss. Hausmülltonnen im Hof und der Hausmeister (`trash.empty`) kommen mit der Rolle Hausmeister.
 
 **Sammeln:**
@@ -1010,7 +1011,7 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 - Wer bereits im Laden ist, darf seinen Task beenden. Das Kassenpersonal bleibt, bis die Schlange leer ist; das verlängert seine Schicht. Gehalten wird ab dem letzten Einlass, solange Kundschaft im Laden, in der Schlange oder an der Kasse ist; Wartende werden auch nach Ladenschluss noch bedient (Notiz 0026).
 - Zum Ladenschluss erhalten verbliebene Kunden das Abbruchereignis „Laden schließt": Ware zurücklegen (Rollback `ReturnGoods`), Laden verlassen.
 - Niemand wird eingeschlossen: Zugangsregeln gelten nur für das Betreten. Der Weg nach draußen ist für Anwesende immer offen; abgeschlossene Außentüren lassen sich von innen öffnen.
-- Stand 2.5 (Notiz 0026): Ein Abbruch durch den Ladenschluss hat keinen Malus. Wer nach Schluss ohne Task im Laden steht, verlässt ihn über den Task `shop.leave`. Die Regel gilt nur für Betriebe; „Personal nicht erschienen“ (Randfall 3) kommt mit der Aushilfe.
+- Stand 2.5 (Notiz 0026): Ein Abbruch durch den Ladenschluss hat keinen Malus. Wer nach Schluss ohne Task im Laden steht, verlässt ihn über den Task `shop.leave`. Die Regel gilt nur für Betriebe; Randfall 3: Fehlt das ganze Personal, öffnet eine Aushilfe (Notiz 0094).
 
 ### 2. Haushalts-Koordination
 

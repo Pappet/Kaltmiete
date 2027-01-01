@@ -332,8 +332,7 @@ InteractionsFile(
         // Werkzeug und Ersatzteile (Issue #51, Notiz 0010): nur Ware im
         // Kiosk-Sortiment. Kein Task nimmt sie vor der Selbstreparatur (5.3);
         // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments. Der
-        // Spieler nimmt sie bis dahin auch nicht, er könnte sie weder
-        // gebrauchen noch ablegen (Notiz 0050).
+        // Spieler darf sie kaufen, seit er etwas ablegen kann (Notiz 0081).
         Interaction(
             id: "goods.take_tools",
             name: "Werkzeug aus dem Regal nehmen",
@@ -341,7 +340,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("tools") ],
             advertises: {},
@@ -353,7 +352,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
@@ -534,6 +533,19 @@ InteractionsFile(
             effects: [ Gig(TakeRepair) ],
             advertises: {},
         ),
+        // Nur da, wenn in einem Laden das Personal fehlt (Notiz 0094). Der Autopilot nimmt sie nicht.
+        Interaction(
+            id: "gig.take_shift",
+            name: "Vertretung annehmen",
+            tags: ["gig"],
+            actors: [ Actor(slot: "use", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(1)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ Gig(TakeShift) ],
+            advertises: {},
+        ),
         Interaction(
             id: "gig.give_back",
             name: "Job zurückgeben",
@@ -571,6 +583,20 @@ InteractionsFile(
             modes: [PlayerAuto],
             interruptible: Always,
             effects: [ Lodging(FetchBelongings) ],
+            advertises: {},
+        ),
+        // Beim Makler (M5, Notiz 0093), nur für den Spieler. Haus, Preis und Raten stehen in
+        // `balance.ron`, Abschnitt `estate`.
+        Interaction(
+            id: "estate.buy_house",
+            name: "Haus kaufen",
+            tags: ["estate"],
+            actors: [ Actor(slot: "use", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(30)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ Estate(BuyHouse) ],
             advertises: {},
         ),
         // Sechs Runden dauern mit den Wegen etwa eine Spielstunde.

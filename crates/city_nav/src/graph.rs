@@ -121,6 +121,7 @@ impl PlaceGraph {
     ///
     /// Zugangsregeln (Öffnungszeiten, Schlüssel, Hausverbot) werden über
     /// `allowed` ausgewertet: Kanten, für die `allowed` `false` liefert, werden ignoriert.
+    /// `allowed` muss rein sein: Gefragt wird nur nach Kanten, die einen Weg verkürzen.
     pub fn find_route(
         &self,
         from: PlaceId,
@@ -151,14 +152,12 @@ impl PlaceGraph {
                 continue;
             }
             for edge in self.neighbors(place) {
-                if !allowed(place, edge) {
-                    continue;
-                }
                 // Sättigend: extreme Kantenkosten dürfen weder überlaufen noch
                 // (im Release-Build) zu einem billigen Weg umschlagen.
                 let next = cost.saturating_add(edge.cost_ticks);
                 let better = dist.get(&edge.to).is_none_or(|&d| next < d);
-                if better {
+                // Die Zugangsregel zuletzt: Sie ist teurer als der Vergleich.
+                if better && allowed(place, edge) {
                     dist.insert(edge.to, next);
                     prev.insert(edge.to, place);
                     heap.push(Reverse((next, edge.to)));
@@ -211,16 +210,12 @@ impl CostSearch {
                 _ => continue,
             }
             for edge in graph.neighbors(place) {
-                if !allowed(place, edge) {
-                    continue;
-                }
                 let next = cost.saturating_add(edge.cost_ticks);
-                match self.dist.get(&edge.to) {
-                    Some(&(d, _)) if next >= d => {}
-                    _ => {
-                        self.dist.insert(edge.to, (next, false));
-                        self.heap.push(Reverse((next, edge.to)));
-                    }
+                let better = self.dist.get(&edge.to).is_none_or(|&(d, _)| next < d);
+                // Wie in `find_route` die Zugangsregel zuletzt.
+                if better && allowed(place, edge) {
+                    self.dist.insert(edge.to, (next, false));
+                    self.heap.push(Reverse((next, edge.to)));
                 }
             }
             if place == to {

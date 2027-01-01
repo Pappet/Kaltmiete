@@ -1,10 +1,10 @@
-// Kulisse des Maklerbüros (Issue #277, Notiz 0075). Der Raum hat keine Möbel mit Funktion.
+// Kulisse des Maklerbüros (Issue #277, Notiz 0075). Der Aushang an der Westwand ist ein Möbel
+// mit Funktion (`agency_board`, Notiz 0093).
 DecorFile(
     decor: [
-        // Aushang: in beiden Schaufenstern nach außen und einer an der Wand für die Kundschaft.
+        // Aushang in beiden Schaufenstern nach außen.
         Standing(prop: "expose_board", room: "agency_office", x: 23.9, y: -0.5),
         Standing(prop: "expose_board", room: "agency_office", x: 28.2, y: -0.5),
-        Standing(prop: "expose_board", room: "agency_office", x: 22.45, y: -3.4, rot: 90),
 
         // Zwei Arbeitsplätze mit Blick zur Tür, davor je zwei Stühle für die Kundschaft.
         Standing(prop: "desk", room: "agency_office", x: 24.0, y: -6.6, rot: 180),
@@ -15,6 +15,11 @@ DecorFile(
         Standing(prop: "office_chair", room: "agency_office", x: 28.0, y: -7.35),
         Standing(prop: "chair", room: "agency_office", x: 27.65, y: -5.85, rot: 180),
         Standing(prop: "chair", room: "agency_office", x: 28.35, y: -5.85, rot: 180),
+        // Auf den Tischen (Notiz 0083).
+        OnDecor(prop: "mail_stack", room: "agency_office", x: 23.5, y: -6.55, height: 0.75, rot: 200),
+        OnDecor(prop: "coffee_mug", room: "agency_office", x: 24.5, y: -6.7, height: 0.75, rot: 150),
+        OnDecor(prop: "newspaper", room: "agency_office", x: 28.5, y: -6.55, height: 0.75, rot: 165),
+        OnDecor(prop: "key_ring", room: "agency_office", x: 27.45, y: -6.75, height: 0.75, rot: 40),
 
         // Akten an der Nordwand zwischen den Fenstern, Ordner im Regal.
         Standing(prop: "filing_cabinet", room: "agency_office", x: 25.5, y: -11.59),

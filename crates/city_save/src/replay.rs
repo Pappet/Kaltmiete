@@ -16,6 +16,8 @@
 //! {"tick":180975,"lapse":{"until":230400}}
 //! {"tick":180980,"autopilot":true}
 //! {"tick":180993,"pay_arrears":37896}
+//! {"tick":180995,"flat":{"unit":"mini/c_flat_3","on":true}}
+//! {"tick":180996,"applicant":{"number":2,"accept":true}}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -30,6 +32,8 @@
 //!   Ziel. `{"off":true}` beendet ihn. Dass er von selbst endete, steht nicht im Protokoll.
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
+//! - `flat` inseriert eine Wohnung im Haus des Spielers oder beendet das Inserat, `applicant` sagt
+//!   einem Bewerber zu oder ab (Notiz 0098).
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
 //!   dieses Ticks.
 //! - Beginnt das Protokoll an einem Spielstand, nennt der Kopf ihn (Notiz 0071):
@@ -51,7 +55,9 @@ use crate::game::Setup;
 use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use city_core::hash::StateHasher;
 use city_core::intent::quality_permille;
-use city_core::{Intent, IntentValueError, LapseGoal, Money, ObjectId, SimTime, TimeScale};
+use city_core::{
+    Intent, IntentValueError, ItemAction, ItemId, LapseGoal, Money, ObjectId, SimTime, TimeScale,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
@@ -238,6 +244,15 @@ struct RawLine {
     pay_arrears: Option<Money>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<RawItem>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flat: Option<RawFlat>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applicant: Option<RawApplicant>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<Hex64>,
 }
 
@@ -263,6 +278,79 @@ struct RawDoor {
     from: String,
     to: String,
     open: bool,
+}
+
+/// Griff nach einem Gegenstand.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawItem {
+    id: ItemId,
+    #[serde(rename = "do")]
+    action: RawAction,
+}
+
+/// Inserat für eine Wohnung oder sein Ende.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFlat {
+    unit: String,
+    on: bool,
+}
+
+/// Zu- oder Absage an einen Bewerber.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApplicant {
+    number: u32,
+    accept: bool,
+}
+
+/// Ablageposen als X, Y, Z in mm und Yaw in Hundertstelgrad.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawAction {
+    PickUp,
+    PutDown([i32; 4]),
+    Discard([i32; 4]),
+    Stow,
+    PutInto(ObjectId),
+    Consume,
+}
+
+impl From<ItemAction> for RawAction {
+    fn from(action: ItemAction) -> Self {
+        let raw = |position, yaw| {
+            let [x, y, z] = world_to_mm(position);
+            [x, y, z, deg_to_cdeg(yaw)]
+        };
+        match action {
+            ItemAction::PickUp => Self::PickUp,
+            ItemAction::PutDown { position, yaw } => Self::PutDown(raw(position, yaw)),
+            ItemAction::Discard { position, yaw } => Self::Discard(raw(position, yaw)),
+            ItemAction::Stow => Self::Stow,
+            ItemAction::PutInto { container } => Self::PutInto(container),
+            ItemAction::Consume => Self::Consume,
+        }
+    }
+}
+
+impl From<RawAction> for ItemAction {
+    fn from(raw: RawAction) -> Self {
+        match raw {
+            RawAction::PickUp => Self::PickUp,
+            RawAction::PutDown([x, y, z, yaw]) => Self::PutDown {
+                position: mm_to_world([x, y, z]),
+                yaw: cdeg_to_deg(yaw),
+            },
+            RawAction::Discard([x, y, z, yaw]) => Self::Discard {
+                position: mm_to_world([x, y, z]),
+                yaw: cdeg_to_deg(yaw),
+            },
+            RawAction::Stow => Self::Stow,
+            RawAction::PutInto(container) => Self::PutInto { container },
+            RawAction::Consume => Self::Consume,
+        }
+    }
 }
 
 /// Qualität in Promille, Dauer in Ticks.
@@ -363,6 +451,19 @@ impl RawLine {
             Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
             Intent::SetDoor { from, to, open } => raw.door = Some(RawDoor { from, to, open }),
             Intent::PayArrears { amount } => raw.pay_arrears = Some(amount),
+            Intent::UseItem { item, action } => {
+                raw.item = Some(RawItem {
+                    id: item,
+                    action: action.into(),
+                });
+            }
+            Intent::AdvertiseFlat { unit, on } => raw.flat = Some(RawFlat { unit, on }),
+            Intent::AnswerApplicant { applicant, accept } => {
+                raw.applicant = Some(RawApplicant {
+                    number: applicant,
+                    accept,
+                });
+            }
         }
         Ok(raw)
     }
@@ -387,6 +488,9 @@ impl RawLine {
             lamp,
             door,
             pay_arrears,
+            item,
+            flat,
+            applicant,
             hash,
         } = self;
         let focus = focus.map(|mm| Intent::SetFocus {
@@ -447,10 +551,19 @@ impl RawLine {
         let lamp = lamp.map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let door = door.map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
         let pay = pay_arrears.map(|amount| Intent::PayArrears { amount });
+        let item = item.map(|RawItem { id, action }| Intent::UseItem {
+            item: id,
+            action: action.into(),
+        });
+        let flat = flat.map(|RawFlat { unit, on }| Intent::AdvertiseFlat { unit, on });
+        let applicant = applicant.map(|a| Intent::AnswerApplicant {
+            applicant: a.number,
+            accept: a.accept,
+        });
         let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door, pay,
+            lamp, door, pay, item, flat, applicant,
         ]
         .into_iter()
         .flatten()

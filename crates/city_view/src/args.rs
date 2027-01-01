@@ -1,7 +1,7 @@
 //! Kommandozeile von `city_view`.
 //!
 //! ```text
-//! city_view [--content DIR] [--scenario DATEI.ron] [--beobachter]
+//! city_view [--content DIR] [--scenario DATEI.ron] [--balance NAME] [--beobachter]
 //!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
@@ -106,6 +106,9 @@ pub struct Args {
     pub capsules: bool,
     /// Szenario (RON); sonst `mini` mit Seed 1.
     pub scenario: Option<PathBuf>,
+    /// Balance-Profil eines neuen Spiels (`--balance mvp`, Notiz 0099). Ein Spielstand behält
+    /// seines.
+    pub balance: Option<String>,
     /// Starttag, 1-basiert.
     pub day: Option<u64>,
     /// Startzeit (Stunde, Minute, Sekunde).
@@ -283,6 +286,7 @@ impl Default for Args {
             plain: false,
             capsules: false,
             scenario: None,
+            balance: None,
             day: None,
             at: None,
             tick: None,
@@ -306,7 +310,7 @@ impl Default for Args {
 /// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
 pub const MAX_MIN_FRAMES: u32 = 10_000;
 
-pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--beobachter] [--ohne-rueckblick] \
+pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--balance NAME] [--beobachter] [--ohne-rueckblick] \
 [--spielstaende DIR] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
@@ -425,6 +429,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--kapseln" => out.capsules = true,
             // Ohne Wirkung: Figuren sind der Standard.
             "--figuren" => {}
+            "--balance" => out.balance = Some(value("--balance")?),
             "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
             "--day" => {
                 let v = value("--day")?;
@@ -609,6 +614,7 @@ mod tests {
         for looks in [
             &[][..],
             &["--spielstaende", "x"],
+            &["--balance", "mvp"],
             &["--ohne-rueckblick", "--licht", "fest", "--size", "800x600"],
             &["--x1", "20", "--kapseln", "--content", "content"],
         ] {

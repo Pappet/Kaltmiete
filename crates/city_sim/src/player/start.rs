@@ -16,9 +16,8 @@ use city_core::ids::object_id;
 use city_core::{AgentId, ContractId, ObjectId, PlaceId, SimTime};
 
 impl SimWorld {
-    /// Der gemeinsame Startweg von Runner, Monitor und Ansicht: rechnet ohne Spieler bis
-    /// `at` und lässt ihn dort einziehen. `progress` bekommt nach jedem Spieltag und
-    /// beim Einzug den erreichten Stand.
+    /// Rechnet ohne Spieler bis `at` und lässt ihn dort einziehen. `progress` bekommt nach
+    /// jedem Spieltag und beim Einzug den erreichten Stand.
     ///
     /// # Errors
     /// Wie [`SimWorld::spawn_player`], oder `at` ist schon vorbei.
@@ -30,6 +29,26 @@ impl SimWorld {
         at: SimTime,
         mut progress: impl FnMut(SimTime),
     ) -> Result<AgentId, PlayerError> {
+        self.run_to_entry_with(registry, district, start, at, |sim, to| {
+            sim.run_until(to, true);
+            progress(sim.now());
+        })
+    }
+
+    /// Wie [`SimWorld::run_to_entry`], aber `advance` rechnet selbst: Es bringt die Welt je
+    /// Aufruf bis zur genannten Zeit. Der gemeinsame Startweg der Programme (`city_run`,
+    /// Notiz 0088).
+    ///
+    /// # Errors
+    /// Wie [`SimWorld::run_to_entry`].
+    pub fn run_to_entry_with(
+        &mut self,
+        registry: &Registry,
+        district: &str,
+        start: &PlayerStartDef,
+        at: SimTime,
+        mut advance: impl FnMut(&mut SimWorld, SimTime),
+    ) -> Result<AgentId, PlayerError> {
         if self.now() > at {
             return Err(PlayerError::Late {
                 at,
@@ -38,8 +57,7 @@ impl SimWorld {
         }
         while self.now() < at {
             let midnight = SimTime::at(self.now().day() + 1, 0, 0);
-            self.run_until(midnight.min(at), true);
-            progress(self.now());
+            advance(self, midnight.min(at));
         }
         self.spawn_player(registry, district, start)
     }

@@ -90,8 +90,8 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
 
 /// Tasten zu Fuß, die nur mit einem Spieler im Viertel etwas tun.
 pub const ACT_KEYS: [(&str, &str); 4] = [
-    ("E", "beginnen, Licht, Türen"),
-    ("Q", "nächste Zeile wählen"),
+    ("E Q", "beginnen, Türen, Licht · wählen"),
+    ("I V", "Tasche · ablegen, halten zeigt wo"),
     ("F", "abbrechen, Ware zurücklegen"),
     ("P", "Postfach, Mangel melden"),
 ];
@@ -102,8 +102,8 @@ pub const ACT_KEYS: [(&str, &str); 4] = [
 pub fn help_text(mode: ViewMode, open: bool, plays: bool, menu: bool) -> String {
     if !open {
         return match mode {
-            ViewMode::Observer => "H Tasten · Tab zu Fuß · T Licht",
-            ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Licht",
+            ViewMode::Observer => "H Tasten · Tab zu Fuß · T Arbeitslicht",
+            ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Arbeitslicht",
         }
         .to_owned();
     }
@@ -165,9 +165,21 @@ pub const HELP_WIDTH: f32 = 376.0;
 /// Höchste Breite des Wertefelds; längere Zeilen brechen um.
 const VALUES_WIDTH: f32 = 252.0;
 
+/// Breite eines Zeichens in Hack (dicktengleich) als Anteil der Schriftgröße.
+pub const CHAR_WIDTH: f32 = 0.602;
+
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
 /// Wände sind hell.
 pub const TEXT_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.62);
+
+/// Kasten der Anzeige, hinter dem keine Namen schimmern sollen (`act_hud::collect_boxes`).
+#[derive(Component)]
+pub struct HudBox;
+
+/// Hintergrund eines Kastens, für jeden Kasten über dem Bild.
+pub fn text_box() -> impl Bundle {
+    (HudBox, BackgroundColor(TEXT_BACKGROUND))
+}
 
 /// Fällt auf: Marke des Kompasses, knappe Bedürfnisse, Status-Effekte.
 pub const NOTICE: Color = Color::srgb(1.0, 0.85, 0.3);
@@ -205,9 +217,9 @@ struct HelpText;
 
 /// Welche Felder offen sind: Tastenliste (`H`) und Werte (`F7`).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Panels {
+pub struct Panels {
     help: bool,
-    values: bool,
+    pub values: bool,
 }
 
 #[derive(Component)]
@@ -324,7 +336,7 @@ pub fn spawn(
                 padding: UiRect::axes(px(8), px(4)),
                 ..node
             },
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             GlobalZIndex(10),
             ChildOf(root),
         )
@@ -389,7 +401,7 @@ pub fn spawn(
                     max_width: px(TOP_COLUMN_WIDTH),
                     ..default()
                 },
-                BackgroundColor(TEXT_BACKGROUND),
+                text_box(),
                 Visibility::Hidden,
                 ChildOf(column),
             ));
@@ -749,7 +761,7 @@ pub(crate) mod tests {
     /// Breite eines Textes in Hack (dicktengleich, Vorschub 0,602 em), ohne Rand.
     fn text_width(text: &str, size: f32) -> f32 {
         let chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-        chars as f32 * 0.602 * size
+        chars as f32 * CHAR_WIDTH * size
     }
 
     /// Schmalstes Fenster, in dem sich oben nichts überdeckt.
@@ -788,7 +800,7 @@ pub(crate) mod tests {
             }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
             assert!(
-                help_text(mode, false, true, true).ends_with(" T Licht"),
+                help_text(mode, false, true, true).ends_with(" T Arbeitslicht"),
                 "{mode:?}"
             );
         }

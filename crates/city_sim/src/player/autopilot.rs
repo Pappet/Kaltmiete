@@ -8,6 +8,7 @@
 
 use super::job::answer;
 use super::{EYE_HEIGHT_MM, Player, PlayerActivity, gig, interact, shop, till};
+use crate::business::substitute::{self, stint_of};
 use crate::components::PlayerControlled;
 use crate::day_plan::{DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
@@ -51,6 +52,12 @@ impl Autopilot {
 /// hängt (Kündigung, Postfach, Kennzahlen), fragt weiter nach [`PlayerControlled`].
 pub(crate) fn by_hand(world: &World, entity: Entity) -> bool {
     world.get::<PlayerControlled>(entity).is_some() && world.get::<Autopilot>(entity).is_none()
+}
+
+/// Ist das der Spieler, und steuert ihn der Autopilot?
+pub(crate) fn is_on_autopilot(world: &World, id: AgentId) -> bool {
+    let player = world.get_resource::<Player>().filter(|p| p.id == id);
+    player.is_some_and(|p| world.get::<Autopilot>(p.entity).is_some())
 }
 
 /// Rollen-Definition, nach der die Tagespläne des Agenten entstehen: die seiner
@@ -115,8 +122,9 @@ pub(crate) fn release(world: &mut World) {
     }
     let mut player = world.entity_mut(entity);
     player.remove::<Autopilot>();
-    if !player.contains::<Role>() {
-        player.remove::<DayPlans>();
+    let has_role = player.contains::<Role>();
+    if !has_role && stint_of(world, entity).is_none() {
+        world.entity_mut(entity).remove::<DayPlans>();
     }
     // Mit dem Abbruch steht eine Kiste wieder auf der Palette. Das erfährt er wie bei `F`.
     if had_crate && !gig::carries(world, id) {
@@ -172,12 +180,14 @@ pub(crate) fn engage(world: &mut World) {
     gig::hand_over(world, id, entity);
 
     world.entity_mut(entity).insert(Autopilot { since: now });
-    if world.get::<DayPlans>(entity).is_none() {
+    // Von Hand hat er höchstens den Plan für eine Vertretung.
+    if world.get::<Role>(entity).is_none() {
         let seed = world.resource::<WorldSeed>().0;
         let plans = plan_role(world, entity).map(|role| DayPlans::from_now(seed, id, now, role));
         if let Some(plans) = plans {
             world.entity_mut(entity).insert(plans);
         }
+        substitute::apply_plan(world, id, entity);
     }
     if let Some(&HouseholdMember(household)) = world.get::<HouseholdMember>(entity) {
         household::resume(world, household, now);

@@ -2,6 +2,7 @@
 //! #79, Notiz 0046). Sammler ist, wessen Rolle die Pflicht [`ROUND_TASK`] hat.
 //! Ohne Sammler steht davon nichts im Report.
 
+use crate::context::Resident;
 use crate::status::SickDays;
 use city_core::{AgentId, Money, SimTime};
 use city_sim::goods::empties::{EmptiesEvent, EmptiesEventKind};
@@ -81,10 +82,14 @@ pub(crate) struct CollectorLog {
 }
 
 impl CollectorLog {
-    /// `agents`: die Sammler beim Start des Laufs.
-    pub(crate) fn new(agents: BTreeSet<AgentId>) -> Self {
-        let days = BTreeMap::new();
-        Self { agents, days }
+    /// `residents`: die Bewohner beim Start des Laufs.
+    pub(crate) fn new(residents: &BTreeMap<AgentId, Resident>) -> Self {
+        let collects = |r: &Resident| r.duty_tags.iter().any(|t| t == ROUND_TASK);
+        let agents = residents.iter().filter(|(_, r)| collects(r));
+        Self {
+            agents: agents.map(|(&id, _)| id).collect(),
+            days: BTreeMap::new(),
+        }
     }
 
     pub(crate) fn observe(&mut self, sim: &SimWorld, events: &[EmptiesEvent]) {
@@ -114,17 +119,18 @@ impl CollectorLog {
         day.people.entry(agent.to_string()).or_default()
     }
 
-    /// Kennzahlen des Spieltags `day` (0-basiert); `worked` liefert die Ticks, die
+    /// Kennzahlen des Spieltags `day` (0-basiert); `worked` sind die Ticks, die
     /// jemand an ihm sammelte oder einlöste.
-    pub(crate) fn finish_day(
+    pub(crate) fn day_end(
         &mut self,
         day: u64,
-        worked: impl Fn(AgentId) -> u64,
+        worked: &BTreeMap<AgentId, u64>,
     ) -> CollectorMetrics {
         let mut metrics = self.days.remove(&day).unwrap_or_default();
         for &agent in &self.agents {
             let person = metrics.people.entry(agent.to_string()).or_default();
-            person.minutes = worked(agent) / SimTime::TICKS_PER_MINUTE;
+            let ticks = worked.get(&agent).copied().unwrap_or(0);
+            person.minutes = ticks / SimTime::TICKS_PER_MINUTE;
         }
         metrics
     }
@@ -211,7 +217,8 @@ mod tests {
         Registry::load_dir(content).unwrap()
     }
 
-    /// Zwei Tage im Grundviertel, mit und ohne Sammler in `a_flat_4`.
+    /// Zwei Tage im Grundviertel, mit und ohne Sammler in `a_flat_4`. Der aus `a_flat_1`
+    /// setzt aus.
     fn report(collector: bool) -> crate::Report {
         report_with(collector, Vec::new())
     }
@@ -223,12 +230,16 @@ mod tests {
 
     fn setup(collector: bool, expectations: Vec<Expectation>) -> (Registry, RunConfig) {
         let mut scenario = ScenarioDef::ad_hoc("mini", 1, 2);
-        if collector {
+        let mut set_role = |unit: &str, member, role: &str| {
             let home = HouseholdOverride {
-                member_roles: BTreeMap::from([(1, "bottle_collector".to_owned())]),
+                member_roles: BTreeMap::from([(member, role.to_owned())]),
                 ..HouseholdOverride::default()
             };
-            scenario.households.insert("a_flat_4".into(), home);
+            scenario.households.insert(unit.into(), home);
+        };
+        set_role("a_flat_1", 3, "unemployed");
+        if collector {
+            set_role("a_flat_4", 1, "bottle_collector");
         }
         scenario.expectations = expectations;
         let mut registry = content();
@@ -347,6 +358,7 @@ mod tests {
                     household: AccountId::Household(city_core::HouseholdId(1)),
                     amount: Money(cents),
                     value: Money(cents),
+                    units: 1,
                 },
             )
         };
@@ -361,7 +373,10 @@ mod tests {
                 },
             )
         };
-        let mut log = CollectorLog::new(BTreeSet::from([a, b]));
+        let mut log = CollectorLog {
+            agents: BTreeSet::from([a, b]),
+            days: BTreeMap::new(),
+        };
         log.observe(
             &sim,
             &[
@@ -378,10 +393,7 @@ mod tests {
         );
         let minute = SimTime::TICKS_PER_MINUTE;
         let days: Vec<CollectorMetrics> = (0..16)
-            .map(|day| {
-                let worked = |agent| if agent == a { 60 * minute } else { 0 };
-                log.finish_day(day, worked)
-            })
+            .map(|day| log.day_end(day, &BTreeMap::from([(a, 60 * minute)])))
             .collect();
         let first = &days[0];
         assert_eq!(first.people[&a.to_string()].units, 4);

@@ -42,6 +42,8 @@ mod autopilot;
 mod bridge;
 mod camera;
 mod capture;
+mod carry;
+mod carry_hud;
 mod colliders;
 mod compass;
 mod daylight;
@@ -66,12 +68,16 @@ mod lapse_hud;
 mod lapse_text;
 mod light;
 mod locks;
+mod loose;
 mod luggage;
 mod measure;
 mod menu;
 mod menu_hud;
 mod menu_text;
 mod models;
+#[cfg(test)]
+mod monkey_tests;
+mod play;
 mod player;
 mod post;
 mod post_hud;
@@ -93,6 +99,7 @@ mod till;
 mod till_flow;
 mod till_hud;
 mod till_text;
+mod tram;
 #[cfg(test)]
 mod walk_tests;
 
@@ -119,8 +126,8 @@ use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
 use city_core::{Intent, LapseGoal, SimTime};
 use city_materials::LayeredMaterialPlugin;
 use city_nav::geometry::NavGeometry;
-use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
+use city_run::{Nav, Plan};
 use city_scene::SceneLayout;
 use city_sim::player::run_up_line;
 use city_sim::{SimWorld, object_id};
@@ -232,6 +239,7 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
         }
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
+    scenario.balance = args.balance.clone().or(scenario.balance);
     match args.player {
         // Eine Serie mit Spieler kann ein Szenario haben, das ihn schon beschreibt.
         PlayerChoice::Game => {
@@ -292,6 +300,7 @@ fn stage<M: Borrow<ModelSet>>(
         registry,
         district,
         layout,
+        built: Arc::new((gb, furnishing)),
     };
     let nav = geometry;
     Ok((Stage { content, nav }, models))
@@ -306,28 +315,22 @@ fn build<M: Borrow<ModelSet>>(
     models: impl FnOnce(&Registry) -> M,
 ) -> Result<(Content, SimWorld, ScenarioDef, M), String> {
     let (Stage { content, nav }, models) = stage(args, &scenario, models)?;
-    let (registry, district) = (&content.registry, &content.district);
-    let mut sim = SimWorld::new(scenario.seed, registry);
-    for d in scenario.districts() {
-        sim.populate_district(registry, &d)
-            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
-    }
-    // Reihenfolge wie `city_headless::build_world`, sonst weicht `--replay` ab.
-    let entry = scenario.start_time().map_err(|e| e.to_string())?;
-    if let (Some(player), None) = (&scenario.player, entry) {
-        sim.spawn_player(registry, district, player)
-            .map_err(|e| format!("Spieler: {e}"))?;
-    }
-    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
-    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
-    sim.set_nav(Arc::new(GridBackend), nav)
-        .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
+    let registry = &content.registry;
+    let plan = Plan {
+        // Nur für das gezeigte Viertel, aus derselben Geometrie wie das Bild.
+        nav: Nav::Geometry(nav),
+        // Die des Szenarios wendet die Ansicht nicht an.
+        intents: &[],
+        ..Plan::from_scenario(&scenario)?
+    };
+    let arrival = plan.arrival();
+    let (mut sim, _) = city_run::build(plan, registry)?;
     let t0 = std::time::Instant::now();
-    if let (Some(player), Some(at)) = (&scenario.player, entry) {
-        sim.run_to_entry(registry, district, player, at, |now| {
-            eprintln!("{}", run_up_line(now, at));
-        })
-        .map_err(|e| format!("Spieler: {e}"))?;
+    if let Some(arrival) = arrival {
+        arrival.run_up(&mut sim, registry, |sim, to| {
+            sim.run_until(to, true);
+            eprintln!("{}", run_up_line(sim.now(), arrival.at));
+        })?;
     }
     sim.run_until(start.max(sim.now()), true);
     eprintln!(
@@ -337,6 +340,9 @@ fn build<M: Borrow<ModelSet>>(
         city_scene::clock_text(sim.now()),
         t0.elapsed()
     );
+    if let Some(name) = &scenario.balance {
+        eprintln!("Balance-Profil `{name}`");
+    }
     if !scenario.intents.is_empty() {
         eprintln!(
             "{} Intent(s) des Szenarios wendet die Ansicht nicht an",
@@ -385,6 +391,8 @@ fn act_of(line: &ActLine, district: &str) -> Act {
             (Some(capture::view_pose(from)), Deed::Send(choice))
         }
         ActSpec::Abort => (None, Deed::Send(Intent::AbortInteraction)),
+        ActSpec::Grip { from, what } => (Some(capture::view_pose(from)), Deed::Grip(*what)),
+        ActSpec::Bag(open) => (None, Deed::Bag(*open)),
         ActSpec::Report { object } => {
             let object = object_id(district, object);
             (None, Deed::Send(Intent::ReportDefect { object }))
@@ -713,7 +721,7 @@ fn main() -> ExitCode {
         .insert_resource(first_scene)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
-        .add_plugins(luggage::LuggagePlugin)
+        .add_plugins((luggage::LuggagePlugin, loose::LoosePlugin))
         .add_plugins((
             keys::KeysPlugin,
             compass::CompassPlugin,
@@ -727,6 +735,7 @@ fn main() -> ExitCode {
             }),
             inspect::PathPlugin,
             locks::LocksPlugin,
+            tram::TramPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
                 at: start_point,
@@ -756,35 +765,10 @@ fn main() -> ExitCode {
                 .chain()
                 .after(keys::KeySet),
         );
-    // Beides nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
+    // Nur bei Bedarf: Schon ein leerlaufendes Plugin oder eine Ressource mehr
     // (`aim::AimedObject`) änderte in Aufnahmen einzelne Pixel an Schriftkanten.
     if plays {
-        app.add_plugins((
-            act::ActPlugin,
-            act_hud::ActHudPlugin,
-            hands::HandsPlugin,
-            post::PostPlugin,
-            post_hud::PostHudPlugin,
-        ))
-        .add_systems(
-            Startup,
-            (act_hud::spawn, post_hud::spawn).chain().after(aim::spawn),
-        );
-    }
-    if plays {
-        app.add_plugins(gig_crates::GigCratesPlugin)
-            .add_systems(Startup, gig_crates::spawn.after(furniture::spawn));
-        app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))
-            .add_systems(Startup, lapse_hud::spawn.after(aim::spawn));
-        app.add_plugins((
-            recap::RecapPlugin { auto: auto_recap },
-            recap_hud::RecapHudPlugin,
-        ))
-        .add_systems(Startup, recap_hud::spawn.after(hud::spawn));
-        app.add_plugins(autopilot::AutopilotPlugin)
-            .add_systems(Startup, autopilot::spawn.after(act_hud::spawn));
-        app.add_plugins((till::TillPlugin, till_hud::TillHudPlugin))
-            .add_systems(Startup, till_hud::spawn.after(act_hud::spawn));
+        app.add_plugins(play::PlayPlugin { auto_recap });
     }
     if let Some(session) = session {
         app.insert_resource(session)
@@ -847,10 +831,7 @@ fn setup(
     let (Some(def), Some(layout)) = (reg.district(district), reg.district_layout(district)) else {
         unreachable!("in `load` geprüft");
     };
-    // Graubox und Möbel in einem Aufruf (`build` und `furnish`).
-    let Some((gb, furnishing)) = city_graybox::furnish_registry(reg, district) else {
-        unreachable!("in `load` geprüft");
-    };
+    let (gb, furnishing) = (*content.built).clone();
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     let switches = city_graybox::light_switches(layout, &gb, &furnishing);
     let (spaces, _) = city_graybox::spaces(def, layout);
@@ -861,7 +842,8 @@ fn setup(
     }
     commands.insert_resource(furniture::Furniture(furnishing));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
-    let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
+    let lamps = models.iter().flat_map(|m| m.lamps());
+    let light = light::LightMap::with_lamps(&mut images, rooms.iter().map(|r| r.place), lamps);
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,

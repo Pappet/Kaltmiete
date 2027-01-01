@@ -62,6 +62,7 @@ fn observe(registry: &Registry, config: &RunConfig) -> Observed {
                     household,
                     amount,
                     value,
+                    ..
                 } if agent == collector => {
                     assert_eq!(household, own);
                     seen.payouts.push((event.at, amount, value));

@@ -236,6 +236,18 @@ pub(crate) fn without_gigs(reg: &mut Registry) {
     }
 }
 
+/// Ohne Pfandsammeln des Spielers (Issue #177). Für Vergleiche des Autopilots mit Bewohnern, die
+/// das nicht tun.
+pub(crate) fn without_foraging(reg: &mut Registry) {
+    reg.tasks.retain(|id, _| !crate::ai::forage::is_task(id));
+}
+
+/// Ohne den Flaschensammler in `a_flat_1` (Notiz 0081): Er ist arbeitslos wie in
+/// `a_flat_4`. Für Tests, in denen niemand Leergut anrühren soll.
+pub(crate) fn without_collector(reg: &mut Registry) {
+    set_roles(reg, &[("a_flat_1", 3, "unemployed")]);
+}
+
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar
@@ -312,15 +324,23 @@ pub(crate) fn stock(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) 
 }
 
 /// Der Alleinstehende in `a_flat_4` bekommt die Rolle `role`, wie in einem
-/// Szenario.
+/// Szenario. Der Flaschensammler aus `a_flat_1` setzt aus, es sammelt sonst niemand.
 pub(crate) fn give_role(reg: &mut Registry, role: &str) {
-    let household = city_content::HouseholdOverride {
-        member_roles: BTreeMap::from([(1, role.into())]),
-        ..Default::default()
-    };
+    set_roles(reg, &[("a_flat_4", 1, role), ("a_flat_1", 3, "unemployed")]);
+}
+
+/// Setzt Rollen in `mini`: Wohnung, Person gezählt ab 1, Rolle.
+fn set_roles(reg: &mut Registry, roles: &[(&str, u32, &str)]) {
+    let households = roles.iter().map(|&(unit, member, role)| {
+        let household = city_content::HouseholdOverride {
+            member_roles: BTreeMap::from([(member, role.into())]),
+            ..Default::default()
+        };
+        (unit.to_owned(), household)
+    });
     let scenario = city_content::ScenarioDef {
         name: "Test".into(),
-        households: BTreeMap::from([("a_flat_4".to_owned(), household)]),
+        households: households.collect(),
         ..city_content::ScenarioDef::ad_hoc("mini", 1, 1)
     };
     scenario.apply(reg).unwrap();

@@ -48,8 +48,8 @@ use crate::ai::{
     VisitedPlaces, agent_access, agent_is_staff_at, resolve_binding_source_in_world,
     shop_conditions_hold_in_world, task_conditions_hold_in_world,
 };
+use crate::business::substitute::current_role;
 use crate::choice;
-use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::events::{self, EventKind};
@@ -1126,13 +1126,17 @@ fn run_steps(
                 task.target = Some(target);
                 if here == Some(place) {
                     let started = start_at_target(world, entity, &task, from_queue);
-                    if let (Ok(_), Some(target)) = (&started, &task.target)
-                        && target.item.is_none()
-                    {
-                        // Slot im selben Raum: Die Simulation beginnt sofort,
-                        // der Körper in LOD 0 geht hin (Issue #119). Ein
-                        // Gegenstand hat keinen Standpunkt.
-                        crate::nav::walk_to_slot(world, id, entity, target.object_id, &target.slot);
+                    if let (Ok(_), Some(target)) = (&started, &task.target) {
+                        // Ziel im selben Raum: Die Simulation beginnt sofort,
+                        // der Körper in LOD 0 geht hin (Issue #119), auch zu
+                        // einem losen Gegenstand (Notiz 0092).
+                        match target.item {
+                            Some(item) => crate::nav::walk_to_item(world, id, entity, item),
+                            None => {
+                                let (object, slot) = (target.object_id, &target.slot);
+                                crate::nav::walk_to_slot(world, id, entity, object, slot);
+                            }
+                        }
                     }
                     match started {
                         Ok(JoinOutcome::Waiting) => {
@@ -1731,8 +1735,10 @@ fn on_round(world: &World, task: &CurrentTask) -> bool {
         return false;
     };
     spec.def.bind_at_start.iter().any(|(name, source)| {
-        matches!(source, BindingSource::LeastRecentlyVisitedPlace(_))
-            && frame.bindings.get(name) == Some(&Binding::Place(task.place))
+        matches!(
+            source,
+            BindingSource::LeastRecentlyVisitedPlace(_) | BindingSource::DrinkingSpot(_)
+        ) && frame.bindings.get(name) == Some(&Binding::Place(task.place))
     })
 }
 
@@ -2273,7 +2279,7 @@ fn arrive_at(
         // diesem Tick.
         crate::climate::refresh_agent(world, entity);
         // Personal betritt den Laden: Wartende dort werden neu geprüft.
-        if world.get::<Role>(entity).is_some() {
+        if current_role(world, entity).is_some() {
             touch_unit(world, next);
         }
         if remaining.is_empty() {
