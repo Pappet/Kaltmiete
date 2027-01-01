@@ -140,7 +140,7 @@ Vorläufig, von der Sitzung entschieden:
 4. **Die Palette des Kistenjobs nutzt `street/euro_pallet`** statt eines neuen Modells. Ihre Grundfläche
    ist jetzt 0,144 m hoch wie das Modell, damit die Kisten aufliegen.
 
-Offen: Lampen (#278).
+Lampen kamen mit #278 dazu (Notiz 0085).
 
 ## Nachtrag: Straße und Höfe (Issues #276 und #295, 2026-12-31)
 
@@ -168,7 +168,8 @@ schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der I
   neben der Bäckerei, Maschendraht hinter der Haltestelle.
 
 **Vorläufig, Auswahl und Plätze aller Möbel draußen.** Autos parken nur am nördlichen Rand, südlich
-davon bleibt die Fahrbahn für die Tram frei. Die Laternen leuchten immer, bis #278 sie schaltet.
+davon bleibt die Fahrbahn für die Tram frei. Die Laternen gehen mit der
+Dunkelheit an und aus (Notiz 0085).
 
 **Nicht aufgestellt:** `house_number` zeigt die 14, die Häuser sind 3, 5 und 7. `shop_sign` zeigt ein
 Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk. Der kahle Baum wartet auf
@@ -199,4 +200,4 @@ Vorläufig, von der Sitzung entschieden:
 3. **Vor der leeren Wohnung C3** liegt alte Post statt einer Matte. Zieht dort jemand ein, bleibt das so.
 4. **Briefkästen und Klingel haben acht Felder,** auch im Haus C mit drei Wohnungen.
 
-Offen: Leuchten (#278). Das Abgasrohr des Heizkessels endet unter der Decke, statt in die Wand zu gehen.
+Leuchten kamen mit #278 dazu (Notiz 0085). Offen: Das Abgasrohr des Heizkessels endet unter der Decke, statt in die Wand zu gehen.
