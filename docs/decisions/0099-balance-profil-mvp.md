@@ -1,6 +1,6 @@
 # 0099 – Balance-Profil „MVP“: das erste Haus nach sieben Tagen
 
-- **Status:** vorgeschlagen, ein Punkt festgelegt, zwei vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte festgelegt, einer vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.6)
 - **Ergänzt:** 0093 (Hauskauf, mit Messwerten zu Frage 5), 0060 (Szenario-Start)
@@ -120,13 +120,13 @@ das Auffangnetz: Fällt ein Mieter aus, bleiben 24 €, und er bekommt 126 € d
 
 ## Vorläufig, Fragen an Peter
 
-Gebaut ist die Empfehlung, außer bei Frage 2.
+Punkt 1 und 3 hat Peter entschieden. Bei Frage 2 ist die Empfehlung noch nicht gebaut.
 
 1. **Nur die Anzahlung fällt weg:** 0 € statt 1.000 €, alles andere wie normal. **Festgelegt (Peter, 2027-01-01).**
    Der Nachteil: Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
 2. **Zählt die Miete gegen die Sozialleistung?** Empfehlung: ja, nach Abzug von Nebenkosten, Grundsteuer und Rate, als
    eigene Aufgabe (siehe oben).
-3. **Muss er für Tag 8 nebenher jobben?** Empfehlung: ja. Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
+3. **Für Tag 8 muss er nebenher jobben,** etwa zweimal. **Festgelegt (Peter, 2027-01-01).** Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
    es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge das Angebot schon an Tag 2 oder 3.
 
 ## Folgen
