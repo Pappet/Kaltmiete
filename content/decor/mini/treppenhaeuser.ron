@@ -1,0 +1,57 @@
+// Treppenhäuser und Hauseingänge der Häuser A, B und C (Issue #275, Notiz 0075). Auswahl und
+// Plätze sind vorläufig. Leuchten kommen mit #278.
+//
+// Podeste, Türvorzonen und der Durchgang neben der Treppe bleiben frei. Die Fußmatte vor der
+// Bruchbude steht in `a_flat_2.ron`; vor der leeren Wohnung C3 liegt keine.
+DecorFile(
+    decor: [
+        // Klingeln rechts neben den Haustüren
+        OnWall(prop: "doorbell_panel", room: "sidewalk_a", wall: North, along: 10.72, height: 1.25),
+        OnWall(prop: "doorbell_panel", room: "sidewalk_b", wall: North, along: 32.72, height: 1.25),
+        OnWall(prop: "doorbell_panel", room: "sidewalk_c", wall: North, along: 54.72, height: 1.25),
+
+        // Briefkästen vor der Rückwand der Treppe, gegenüber der Haustür
+        Standing(prop: "apartment_mailboxes", room: "a_stairs_0", x: 10.9, y: -4.15),
+        Standing(prop: "apartment_mailboxes", room: "b_stairs_0", x: 32.9, y: -4.15),
+        Standing(prop: "apartment_mailboxes", room: "c_stairs_0", x: 54.9, y: -4.15),
+
+        // Fußmatten, nie ganz gerade
+        OnFloor(prop: "doormat", room: "a_stairs_0", x: 8.4, y: -8.5, rot: 91),
+        OnFloor(prop: "doormat", room: "a_stairs_1", x: 8.4, y: -8.5, rot: 90),
+        OnFloor(prop: "doormat", room: "a_stairs_1", x: 11.6, y: -8.48, rot: 273),
+        OnFloor(prop: "doormat", room: "a_stairs_2", x: 8.41, y: -8.53, rot: 86),
+        OnFloor(prop: "doormat", room: "a_stairs_2", x: 11.6, y: -8.5, rot: 270),
+        OnFloor(prop: "doormat", room: "b_stairs_1", x: 30.4, y: -8.5, rot: 92),
+        OnFloor(prop: "doormat", room: "b_stairs_1", x: 33.6, y: -8.5, rot: 270),
+        OnFloor(prop: "doormat", room: "b_stairs_2", x: 30.4, y: -8.5, rot: 90),
+        OnFloor(prop: "doormat", room: "b_stairs_2", x: 33.59, y: -8.47, rot: 267),
+        OnFloor(prop: "doormat", room: "b_stairs_3", x: 30.4, y: -8.5, rot: 90),
+        OnFloor(prop: "doormat", room: "b_stairs_3", x: 33.6, y: -8.5, rot: 271),
+        OnFloor(prop: "doormat", room: "c_stairs_0", x: 52.42, y: -8.52, rot: 95),
+        OnFloor(prop: "doormat", room: "c_stairs_0", x: 55.6, y: -8.5, rot: 270),
+
+        // Haus A: Besen hinter der Hoftür, Müllsack vor A4, Raucherecke am Fenster
+        OnWall(prop: "broom", room: "a_stairs_0", wall: East, along: -11.6, height: 0),
+        Standing(prop: "trash_bag", room: "a_stairs_1", x: 11.65, y: -9.35),
+        OnFloor(prop: "newspaper", room: "a_stairs_1", x: 8.3, y: -9.05, rot: 70),
+        Standing(prop: "chair", room: "a_stairs_1", x: 8.4, y: -0.6, rot: 90),
+        Standing(prop: "shoe_rack", room: "a_stairs_2", x: 8.26, y: -9.5, rot: 90),
+        Standing(prop: "drying_rack", room: "a_stairs_2", x: 11.2, y: -2.2, rot: 90),
+
+        // Haus B: Stromzähler im Erdgeschoss, es hat keinen Keller
+        OnWall(prop: "fuse_box", room: "b_stairs_0", wall: West, along: -10.4, height: 0.95),
+        Standing(prop: "bicycle", room: "b_stairs_0", x: 33.58, y: -1.5),
+        Standing(prop: "shoe_rack", room: "b_stairs_1", x: 33.74, y: -9.5, rot: 270),
+        OnFloor(prop: "newspaper", room: "b_stairs_2", x: 30.35, y: -9.05, rot: 100),
+        Standing(prop: "houseplant", room: "b_stairs_2", x: 33.5, y: -0.5),
+        Standing(prop: "chair", room: "b_stairs_3", x: 30.5, y: -0.5, rot: 90),
+        OnFloor(prop: "ashtray_full", room: "b_stairs_3", x: 30.95, y: -0.35, rot: 30),
+
+        // Haus C: Stromzähler, Fahrrad; vor der leeren Wohnung liegt alte Post
+        OnWall(prop: "fuse_box", room: "c_stairs_0", wall: North, along: 54, height: 0.95),
+        Standing(prop: "bicycle", room: "c_stairs_0", x: 55.58, y: -1.5, rot: 180),
+        Standing(prop: "shoe_rack", room: "c_stairs_0", x: 52.26, y: -9.5, rot: 90),
+        OnFloor(prop: "mail_stack", room: "c_stairs_1", x: 52.4, y: -8.6, rot: 65),
+        OnFloor(prop: "newspaper", room: "c_stairs_1", x: 52.35, y: -8.25, rot: 100),
+    ],
+)
