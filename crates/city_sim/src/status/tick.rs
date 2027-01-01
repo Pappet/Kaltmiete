@@ -46,7 +46,8 @@ pub(crate) fn status_tick(world: &mut World) {
         absent.extend(super::sick::report_sick(world, entity, &catalog, now));
     }
     if !absent.is_empty() {
-        crate::business::staff_called_in_sick(world, &absent);
+        // Nach den Betrieben: Der Tick ist für deren Fahrplan abgearbeitet.
+        crate::business::staff_absent(world, &absent, now + 1);
     }
 }
 

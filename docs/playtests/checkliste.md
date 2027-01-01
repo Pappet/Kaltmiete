@@ -58,7 +58,7 @@ Das ist bekannt oder so gewollt:
 - Durch Kleines am Boden läuft man hindurch, ebenso durch einen Bierkasten (0089/5).
 - Straßenenden, Zäune, Laternen, Autos: Aussehen in Ordnung (#276, #295)? Papierkorb an allen sechs Stellen
   (0086/2).
-- **Tram:** alle fünf Minuten im Berufsverkehr, sonst alle 20 (0087/1). Wartende stehen bis zu 17, Angekommene
+- **Tram:** alle zehn Minuten im Berufsverkehr, sonst alle 40. Wartende stehen bis zu 17, Angekommene
   bis zu 22 Sekunden an der Haltestelle (0087/2, 0087/3). Einmal ins Gleis stellen: Sie schiebt einen zur
   Seite (0087/4). Viadukt und Trittschutz an den Straßenenden (0087/5, 0087/6). Beste Zeit: 07:00 bis 08:45.
 - Die Straßen sind fast leer von Flaschen. Zu sauber (0081/18)?

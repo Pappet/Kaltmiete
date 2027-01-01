@@ -221,7 +221,7 @@ fn morgens_fahren_alle_sichtbar_ab() {
     println!("{seen:?}");
     assert_eq!((seen.left.len(), seen.came.len()), (12, 0));
     assert_eq!(seen.inside, seen.left);
-    // Eine Tram alle fünf Minuten: höchstens ein Takt und der Weg zur Tür.
+    // Spätestens die übernächste mögliche Tram nimmt ihn mit, auch außer der Reihe.
     assert!(seen.waits < 900.0, "{}", seen.waits);
     assert!(seen.step < 0.5, "{}", seen.step);
 }
@@ -489,8 +489,9 @@ fn ausgezogene_steigen_ein() {
 #[test]
 fn niemand_wird_ueberfahren() {
     let line = line::tests::mini_line();
-    // Mittags kommt die nächste erst nach 20 Minuten.
-    let (slot, pace) = (12 * 12, 1.0 / 16.0);
+    // Um 12:20 kommt eine, die nächste erst nach 40 Minuten.
+    let (slot, pace) = (12 * 12 + 4, 1.0 / 16.0);
+    assert!(line.scheduled(slot));
     let halt = halt_at(slot);
     let (mut delayed, mut aside_by) = (0, 0.0_f32);
     for scale in [0.5_f64, 2.5, 10.0] {

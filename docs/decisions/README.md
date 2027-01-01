@@ -82,12 +82,12 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zwei Punkte festgelegt, acht vorläufig |
 | 0077 | Pause des Handwerkers in der Werkstatt | vorgeschlagen, ein Punkt festgelegt, zwei vorläufig |
 | 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, sieben Punkte festgelegt, neun vorläufig |
-| 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, sieben Punkte vorläufig |
+| 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, ein Punkt festgelegt, zehn vorläufig |
 | 0081 | Pfand sammeln als Spieler: Griffe, Lager zu Hause, Autopilot | vorgeschlagen, achtzehn Punkte vorläufig |
 | 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
 | 0085 | Lampen gehen mit dem Raumlicht | vorgeschlagen, fünf Punkte vorläufig |
 | 0086 | Möbelvarianten mit eigenem Objekttyp | vorgeschlagen, vier Punkte vorläufig |
-| 0087 | Die Tram im Bild | vorgeschlagen, zwei Punkte festgelegt, neun vorläufig |
+| 0087 | Die Tram im Bild | vorgeschlagen, drei Punkte festgelegt, acht vorläufig |
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |

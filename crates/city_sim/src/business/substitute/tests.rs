@@ -9,7 +9,7 @@ use crate::objects::ActiveInteraction;
 use crate::player::tests::{START, registry, stand_in};
 use crate::player::{GigView, GigWork, MessageKind};
 use crate::population::object_id;
-use crate::status::{StatusSource, set_status};
+use crate::status::{StatusSource, on_sick_leave, set_status};
 use city_content::PlayerStartDef;
 use city_core::Intent;
 
