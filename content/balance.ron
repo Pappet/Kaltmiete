@@ -207,7 +207,7 @@ Balance(
         policies: {
             "gewissenhaft": (reaction_minutes: Some(120)),
             "normal": (reaction_minutes: Some(480)),
-            "sparsam": (reaction_minutes: Some(1440)),
+            "sparsam": (reaction_minutes: Some(1200)),
             "nie": (reaction_minutes: None),
         },
         // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →

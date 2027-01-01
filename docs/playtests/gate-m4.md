@@ -108,7 +108,7 @@ unter `crates/city_headless/tests/` in den Jobs „Simulation“ und „Gates“
 ### 9. Kaputte Heizung
 
 - `heizung_startwohnung.rs`, `reported_heating_is_repaired_unreported_is_not`: unter 16 °C, Erkältung
-  frühestens acht Stunden später, Auftrag erst 24 Stunden nach der Meldung, Reparatur, wieder warm. Gegenprobe
+  frühestens acht Stunden später, Auftrag erst 20 Stunden nach der Meldung, Reparatur, wieder warm. Gegenprobe
   ohne Meldung: keine Reparatur. Seeds 1 bis 3.
 - Repariert wird nur, was der Spieler meldet, von Hand oder im Autopilot.
 

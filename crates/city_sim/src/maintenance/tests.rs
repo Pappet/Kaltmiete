@@ -766,7 +766,7 @@ fn report_of(sim: &Sim, object: ObjectId) -> Option<DefectReport> {
 /// 13.2 `report_by_household_member_on_first_pick` und
 /// `deadline_rounded_to_grid`: Ein Ausfall nachts außerhalb des Rasters wird
 /// bei der ersten Aktionswahl eines Mitglieds gemeldet, mit Haushalt und
-/// Frist `ceil5(Meldung + 24 h)` (Haus A sparsam). Eine Behebung danach
+/// Frist `ceil5(Meldung + 20 h)` (Haus A sparsam). Eine Behebung danach
 /// zählt die Reaktionszeit.
 #[test]
 fn report_by_household_member_on_first_pick() {
@@ -811,7 +811,7 @@ fn report_by_household_member_on_first_pick() {
     let deadline = report.deadline.unwrap();
     assert_eq!(
         deadline,
-        ceil_to_grid(report.reported_at + 24 * SimTime::TICKS_PER_HOUR)
+        ceil_to_grid(report.reported_at + 20 * SimTime::TICKS_PER_HOUR)
     );
     assert!(deadline.is_aligned(SimTime::NEEDS_PERIOD));
     let defects = sim.defects();
@@ -977,9 +977,9 @@ fn owner_policies_and_never() {
             .reaction
             .map(|t| t / SimTime::TICKS_PER_HOUR)
     };
-    assert_eq!(hours("landlord_a"), Some(24));
+    assert_eq!(hours("landlord_a"), Some(20));
     assert_eq!(hours("landlord_b"), Some(8));
-    assert_eq!(hours("landlord_c"), Some(24));
+    assert_eq!(hours("landlord_c"), Some(20));
     assert_eq!(hours("bakery_owner"), Some(8));
     assert!(
         !policies

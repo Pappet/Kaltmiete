@@ -1121,7 +1121,7 @@ postfach 1 07:06 zu
 ";
         let got = run_series(&broken_radiator(), text, shown).unwrap();
         let toast = Some(vec!["Heizkörper ist kaputt".to_owned()]);
-        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 07:05 beauftragt";
+        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 03:05 beauftragt";
         let want: [Shown; 6] = [
             (toast, String::new(), false, 1),
             (None, String::new(), false, 1),
@@ -1154,7 +1154,7 @@ postfach 1 00:00:10 auf
             let sick = crate::act_hud::player_status(&world.resource::<Sim>().0);
             (shown(world), sick.len())
         });
-        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 07:05 beauftragt";
+        let answer = "Mangel gemeldet: Heizkörper\nDie Reparatur wird bis Di 03:05 beauftragt";
         let still = |text: &str, open, unread| (None, text.to_owned(), open, unread);
         let repaired = Some(vec!["Heizkörper ist repariert".to_owned()]);
         assert_eq!(
