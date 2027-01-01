@@ -399,3 +399,4 @@ Am 2027-01-01 ergänzt (Peter):
 | Entscheidung | Ergebnis |
 | --- | --- |
 | Neue Orte nach dem MVP | ja, nach dem Vermieter-Teil (M5); zuerst die Kneipe |
+| Hausbesetzer: Leute wohnen wild in leeren Gebäuden, vielleicht auch der Spieler | nach der Kneipe; zuerst ein kurzes Konzept mit Vorschlägen zum Auswählen, vorher wird nichts gebaut |
