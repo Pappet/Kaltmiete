@@ -58,6 +58,7 @@ fn row(id: &str, blocked: Option<&str>) -> Row {
         price: Money(300),
         ticks: (20, 40),
         blocked: blocked.map(str::to_owned),
+        does: None,
     }
 }
 
@@ -111,6 +112,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 price: o.price,
                 ticks: o.ticks,
                 blocked: o.blocked.as_ref().map(|e| blocked(e, false, SimTime::ZERO)),
+                does: None,
             };
             if let Some(why) = &row.blocked {
                 assert_plain(why);

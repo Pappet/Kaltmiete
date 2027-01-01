@@ -448,6 +448,7 @@ impl Clockwork {
                     | Intent::SetAutopilot(_)
                     | Intent::SwitchLamp { .. }
                     | Intent::SetDoor { .. }
+                    | Intent::UseItem { .. }
             );
             if let Some(pose) = pose.filter(|_| places) {
                 self.send_pose(sim, now, pose);
