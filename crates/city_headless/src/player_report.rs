@@ -578,7 +578,8 @@ mod tests {
         let start = PlayerStartDef {
             autopilot: true,
             balance: Some(Money(5_000)),
-            // Mit Pfand reichte es am vierten Tag (Notiz 0081).
+            // Nötig sind 337,25 €, mit Kaution und Jobs hat er 333,20 €. Schon 9 € Pfand brächten
+            // ihn am vierten Tag zurück (Notiz 0081).
             no_foraging: true,
             ..PlayerStartDef::default()
         };
