@@ -1,0 +1,35 @@
+// Kulisse des Gemeindezentrums (Issue #277, Notiz 0075): Saal, Tafel und Schlafsaal. Die Wege
+// zwischen den vier Türen des Saals bleiben frei.
+DecorFile(
+    decor: [
+        // Saal: Tisch mit vier Stühlen, weitere Stühle an den Wänden.
+        Standing(prop: "dining_table", room: "community_hall", x: 31.2, y: 14.6),
+        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 13.94),
+        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 13.94),
+        Standing(prop: "chair", room: "community_hall", x: 30.85, y: 15.26, rot: 180),
+        Standing(prop: "chair", room: "community_hall", x: 31.55, y: 15.26, rot: 180),
+        Standing(prop: "chair", room: "community_hall", x: 26.32, y: 17.4, rot: 90),
+        Standing(prop: "chair", room: "community_hall", x: 26.32, y: 17.95, rot: 90),
+        Standing(prop: "chair", room: "community_hall", x: 33.68, y: 17.4, rot: 270),
+        Standing(prop: "chair", room: "community_hall", x: 33.68, y: 17.95, rot: 270),
+        Standing(prop: "chair", room: "community_hall", x: 33.68, y: 18.5, rot: 270),
+        Standing(prop: "houseplant", room: "community_hall", x: 33.55, y: 19.55),
+        OnWall(prop: "wall_clock_retro", room: "community_hall", wall: South, along: 30.1, height: 2.1),
+
+        // Tafel: gepackte Tüten auf einem Tisch an der Südwand, daneben Gemüse. Was auf dem
+        // Tisch steht, hängt an der Wand in Tischhöhe.
+        Standing(prop: "dining_table", room: "food_bank", x: 37.0, y: 19.49, rot: 180),
+        OnWall(prop: "grocery_bag", room: "food_bank", wall: South, along: 36.6, height: 0.75),
+        OnWall(prop: "grocery_bag", room: "food_bank", wall: South, along: 37.05, height: 0.75),
+        OnWall(prop: "grocery_bag", room: "food_bank", wall: South, along: 37.5, height: 0.75),
+        Standing(prop: "produce_crate", room: "food_bank", x: 38.1, y: 19.74, rot: 180),
+        OnWall(prop: "produce_crate", room: "food_bank", wall: South, along: 38.1, height: 0.233),
+        Standing(prop: "produce_crate", room: "food_bank", x: 38.6, y: 19.74, rot: 180),
+
+        // Schlafsaal: ein Spind je Bett.
+        Standing(prop: "locker", room: "shelter_dorm", x: 26.2, y: 20.36),
+        Standing(prop: "locker", room: "shelter_dorm", x: 26.61, y: 20.36),
+        Standing(prop: "locker", room: "shelter_dorm", x: 27.02, y: 20.36),
+        Standing(prop: "locker", room: "shelter_dorm", x: 27.43, y: 20.36),
+    ],
+)
