@@ -419,6 +419,9 @@ pub fn answers(
                 | PlayerEventKind::Evicted { .. }
                 | PlayerEventKind::ArrearsPaid { .. }
                 | PlayerEventKind::DepositPaid { .. }
+                | PlayerEventKind::FlatAdvertised { .. }
+                | PlayerEventKind::ApplicantAnswered { .. }
+                | PlayerEventKind::LettingRejected(_)
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {

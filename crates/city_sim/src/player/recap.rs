@@ -85,7 +85,8 @@ impl RecapKind {
             | BookingPurpose::DepositDelivery { .. }
             | BookingPurpose::DepositRefund
             | BookingPurpose::WalkInDrinks
-            | BookingPurpose::WalkInDeposit => Self::Other,
+            | BookingPurpose::WalkInDeposit
+            | BookingPurpose::MovingIn => Self::Other,
         }
     }
 }

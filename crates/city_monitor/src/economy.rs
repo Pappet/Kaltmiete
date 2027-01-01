@@ -371,6 +371,7 @@ pub fn flow_label(category: FlowCategory) -> &'static str {
         FlowCategory::SocialBenefit => "Sozialleistung",
         FlowCategory::Wholesale => "Großhandel",
         FlowCategory::MovingAway => "Wegzug",
+        FlowCategory::MovingIn => "Zuzug",
         FlowCategory::OddJobs => "Gelegenheitsjobs",
         FlowCategory::StorageFee => "Lagergebühr",
         FlowCategory::ClosingCosts => "Kaufnebenkosten",
@@ -555,7 +556,7 @@ pub fn economy_view(
 ) -> EconomyView {
     let period = Period::new(sim, history, scope);
     let booked = Booked::new(&period.days);
-    let homes = household_homes(registry);
+    let homes = household_homes(sim, registry);
     let households = &sim.world().resource::<Households>().0;
     let mut household_rows = Vec::new();
     let mut total_change = Money::ZERO;
@@ -608,8 +609,8 @@ pub(crate) fn find_contract(sim: &SimWorld, id: ContractId) -> Option<&Contract>
 }
 
 /// Wohnung je Haushalt aus dem Content: `Households` kennt weggezogene nicht
-/// mehr, ihr Konto bleibt aber stehen.
-fn household_homes(registry: &Registry) -> BTreeMap<HouseholdId, String> {
+/// mehr, ihr Konto bleibt aber stehen. Wer erst später einzog, steht nur im Mietvertrag.
+fn household_homes(sim: &SimWorld, registry: &Registry) -> BTreeMap<HouseholdId, String> {
     let mut homes = BTreeMap::new();
     for (district, def) in registry.districts() {
         for unit in def.buildings.iter().flat_map(|b| &b.units) {
@@ -618,6 +619,10 @@ fn household_homes(registry: &Registry) -> BTreeMap<HouseholdId, String> {
                 format!("{district}/{}", unit.id),
             );
         }
+    }
+    let contracts = sim.contracts();
+    for contract in contracts.active.values().chain(contracts.ended.values()) {
+        homes.insert(contract.tenant, contract.unit.0.clone());
     }
     homes
 }

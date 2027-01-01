@@ -49,7 +49,8 @@ use crate::player::autopilot::Autopilot;
 use crate::player::job::Employment;
 use crate::player::till::Till;
 use crate::player::{
-    ActiveLapse, Estate, GigBoard, HandLamps, Lapse, Lodging, Mailbox, OpenDoors, PlayerActivity,
+    ActiveLapse, Estate, GigBoard, HandLamps, Lapse, Letting, Lodging, Mailbox, OpenDoors,
+    PlayerActivity,
 };
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
@@ -126,6 +127,9 @@ pub struct SimState {
     /// Leer in Ständen vor Notiz 0093: Bis dahin gab es nichts zu kaufen.
     #[serde(default)]
     estate: Estate,
+    /// Leer in Ständen vor Notiz 0098.
+    #[serde(default)]
+    letting: Letting,
     /// Leer in Ständen vor Issue #247.
     #[serde(default)]
     hand_lamps: HandLamps,
@@ -481,6 +485,7 @@ impl SimWorld {
             gigs: world.resource::<GigBoard>().clone(),
             lodging: world.resource::<Lodging>().clone(),
             estate: world.resource::<Estate>().clone(),
+            letting: world.resource::<Letting>().clone(),
             hand_lamps: world.resource::<HandLamps>().clone(),
             open_doors: world.resource::<OpenDoors>().clone(),
             items: world.resource::<Items>().saved(),
@@ -644,6 +649,7 @@ fn fill(
         gigs,
         lodging,
         estate,
+        letting,
         hand_lamps,
         open_doors,
         items,
@@ -683,6 +689,7 @@ fn fill(
             units: &defects.with_reporter,
             contracts: &contracts.active,
             estate: &estate,
+            letting: &letting,
         },
     )?;
 
@@ -716,6 +723,7 @@ fn fill(
     world.insert_resource(gigs);
     world.insert_resource(lodging);
     world.insert_resource(estate);
+    world.insert_resource(letting);
     world.insert_resource(hand_lamps);
     world.insert_resource(open_doors);
     world.insert_resource(Items::restored(items));

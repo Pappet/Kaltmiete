@@ -112,10 +112,19 @@ cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --r
 cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --seed 7 --check-determinism
 ```
 
+**Balance-Profil:** `balance: Some("mvp")` im Szenario oder `--balance mvp` auf der Kommandozeile setzt die
+Abweichungen aus `content/balance_mvp.ron` (erstes Haus nach rund sieben Spieltagen, Notiz 0099). Im Spiel:
+
+```bash
+cargo run --release -p city_view -- --balance mvp
+```
+
+Ein Spielstand behält sein Profil.
+
 Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
 die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), Wechsel des
 Zeitfaktors und mit `player: Some(())` auch Eingaben des Spielers: eine Interaktion
-beginnen (`Choose`) und einen Mangel melden (`ReportDefect`). Mit
+beginnen (`Choose`), einen Mangel melden (`ReportDefect`) und in einem Raum stehen (`StandAt`). Mit
 `player: Some((autopilot: true))` steuert ihn von Anfang an der Autopilot. `at` ist
 Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts, `object` der eines Objekts. Der Fokus
 braucht `--nav grid`. Auch `city_monitor` wendet die Liste `intents` an, `city_view` nicht; den
@@ -158,6 +167,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `gelegenheitsjobs_8_tage` | 8 | Der Spieler nimmt im Autopilot jeden Tag die Jobs vom Schwarzen Brett und bewirbt sich in der Bäckerei (#170, Notiz 0064) | ja, mit Determinismus-Prüfung; Release-Test `gelegenheitsjobs`, Seeds 1–3 |
 | `vertretung_28_tage` | 28 | Die Wohnungen beider Verkäufer bleiben kalt: Erst sind sie krank, dann ziehen sie weg, und jeden Tag springt ein Arbeitsloser im Kiosk ein (#170, Notiz 0094) | ja, mit Determinismus-Prüfung; Release-Test `vertretung`, Seeds 1–3 |
 | `testspieler` | 15 | Der Testspieler: ein neues Spiel im Autopilot, ohne Stelle und mit 250 €. Er sucht Arbeit, lebt von Lohn und Gelegenheitsjobs und zahlt beide Mieten (`PlayerSurvives`, `PlayerRentOnTime`, `PlayerLivesOnWork`; #167, Notiz 0065) | ja, mit Determinismus-Prüfung; Release-Test `testspieler`, Seeds 1–3 |
+| `balance_mvp_29_tage` | 29 | Der Testspieler mit dem Balance-Profil `mvp`: Er kauft an Tag 8 Haus C und ist drei Zahltage lang Vermieter, im Viertel rutscht niemand ab (Notiz 0099) | ja, mit Determinismus-Prüfung; Release-Test `balance_mvp`, Seeds 1–8 |
 | `raeumung_spieler` | 57 | Der Spieler ohne Geld, Sozialleistung und Stelle: Mahnung bis Räumung, dann im Autopilot über Notunterkunft, Tafel und Gelegenheitsjobs zurück in die Wohnung (#171, Notiz 0070) | ja, mit Determinismus-Prüfung; Release-Test `raeumung`, Seeds 1–3 |
 | `start/*` | 2–29 | Zehn Vorlagen, in denen der Spieler mitten im Geschehen beginnt: neues Spiel, Tag 5 um 18:00, Bewerbung, Schichtbeginn, Kasse mit Schlange, Kasse übernehmen, Kistenjob, Zahltag, kalte Wohnung, Tag vor der Räumung (#175, Notiz 0060) | Release-Tests `szenario_start` und `speicherstand`; `tag_5_18_uhr` mit Determinismus-Prüfung |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |

@@ -7,7 +7,7 @@ use city_content::{Expectation, Registry};
 use city_core::{Money, SimTime};
 use city_sim::SimWorld;
 use city_sim::household::HouseholdChores;
-use city_sim::player::{MessageKind, RecapKind, RecapPeriod, RecapSums};
+use city_sim::player::{FlatView, MessageKind, RecapKind, RecapPeriod, RecapSums};
 use city_sim::rent::ContractStats;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -55,6 +55,11 @@ pub struct HouseMetrics {
     /// Laufende Mietverträge (`haus_mieter`) und ihr Mietrückstand (`haus_mietrueckstand`).
     pub tenants: u64,
     pub rent_arrears: Money,
+    /// Leere Wohnungen (`haus_leer`), Inserate (`haus_inserate`) und Bewerber darauf
+    /// (`haus_bewerber`, Notiz 0098).
+    pub vacant: u64,
+    pub listed: u64,
+    pub applicants: u64,
 }
 
 impl PlayerMetrics {
@@ -94,6 +99,9 @@ impl PlayerMetrics {
                 ("haus_rueckstand", house.open.cents()),
                 ("haus_mieter", house.tenants as i64),
                 ("haus_mietrueckstand", house.rent_arrears.cents()),
+                ("haus_leer", house.vacant as i64),
+                ("haus_inserate", house.listed as i64),
+                ("haus_bewerber", house.applicants as i64),
             ] {
                 rows.push((metric, "", value.to_string()));
             }
@@ -332,11 +340,16 @@ impl<'a> PlayerLog<'a> {
         m.homeless = sim.player_homeless();
         m.house = sim.player_house().map(|house| {
             let tenants = sim.player_tenants();
+            let flats = sim.player_flats();
+            let count = |pick: fn(&&FlatView) -> bool| flats.iter().filter(pick).count() as u64;
             HouseMetrics {
                 owed: house.owed(),
                 open: house.open(),
                 tenants: tenants.len() as u64,
                 rent_arrears: tenants.iter().map(|c| c.arrears).sum(),
+                vacant: count(|f| f.contract.is_none()),
+                listed: count(|f| f.listing.is_some()),
+                applicants: sim.player_applicants().len() as u64,
             }
         });
         let from = self.next_message;
@@ -449,6 +462,9 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::HouseRateOpen { .. } => "hausrate_offen",
         MessageKind::HouseLost { .. } => "haus_verloren",
         MessageKind::HousePaidOff { .. } => "haus_abbezahlt",
+        MessageKind::Applications { .. } => "bewerber",
+        MessageKind::TenantMovedIn { .. } => "mieter_eingezogen",
+        MessageKind::TenantCancelled { .. } => "einzug_geplatzt",
     }
 }
 

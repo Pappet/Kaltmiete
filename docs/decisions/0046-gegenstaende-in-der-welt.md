@@ -386,7 +386,7 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
    ohne Größe lädt kein Stand mehr, in dem ein Handwerker sein Werkzeug trägt.
 6. **Wohin legt ein Bewohner etwas ab, wenn man zusieht (LOD 0)?** Vorläufig
    überall derselbe zufällige Punkt im Raum. „Vor die Füße“ aus dem Projektplan
-   kommt mit den Möbelprüfungen in 3.12. **Ersetzt, vorläufig, durch Notiz 0092:** Ein
+   kommt mit den Möbelprüfungen in 3.12. **Ersetzt durch Notiz 0092 (Peter, 2027-01-01):** Ein
    Bewohner mit Körper legt vor dessen Füßen ab, und nichts landet mehr in Möbeln.
 
 Beim Bau dazugekommen, ebenfalls vorläufig:

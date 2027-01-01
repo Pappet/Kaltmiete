@@ -10,7 +10,7 @@ use crate::reload::tests::{args, load, program, saved, sim};
 use crate::saves::Kind;
 use crate::saves::tests::TempDir;
 use bevy::time::TimeUpdateStrategy;
-use city_core::{Intent, TimeScale};
+use city_core::{Intent, Money, TimeScale};
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
@@ -762,4 +762,33 @@ fn messung_spielstand() {
         "Laden mit dem ersten Bild",
         Box::new(|| load(&mut app, &path)),
     );
+}
+
+/// Ein neues Spiel mit `--balance mvp` hat das günstige Angebot, und sein Stand trägt das Profil:
+/// Er lädt damit auch in einem Programm ohne die Option (Notiz 0099).
+#[test]
+fn balance_profil_bleibt_im_stand() {
+    use city_sim::player::EstateRules;
+    let due = |sim: &SimWorld| sim.world().resource::<EstateRules>().0.due_at_purchase();
+    let dir = TempDir::new("profil");
+    let plain = args(&dir.0);
+    let profile = Args {
+        balance: Some("mvp".into()),
+        ..plain.clone()
+    };
+    let models = ModelSet::default();
+    let session = Session::new(&profile).unwrap();
+    let mut opened = session.new_game("Anna", &models).unwrap();
+    assert_eq!(due(&opened.sim), Money::from_euros(320));
+
+    let (setup, checksum) = (opened.game.setup.clone(), session.content_checksum);
+    let (header, game) = SavedGame::capture(&mut opened.sim, setup, checksum);
+    let path = dir.0.join("profil.kalt");
+    game.write(&header, fs::File::create(&path).unwrap())
+        .unwrap();
+    let session = Session::new(&plain).unwrap();
+    let loaded = session.open(&path, "mini", &models).unwrap();
+    assert_eq!(due(&loaded.sim), Money::from_euros(320));
+    let normal = session.new_game("Anna", &models).unwrap();
+    assert_eq!(due(&normal.sim), Money::from_euros(1_320));
 }

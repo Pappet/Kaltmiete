@@ -6,12 +6,12 @@
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
 use crate::balance::PlayerStartDef;
-use crate::district::{GRID_CELL_METERS, Occupancy};
+use crate::district::{GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::objects::ExecutionMode;
 use crate::registry::{ContentError, Registry, read_ron};
 use city_core::geom::mm_to_world;
 use city_core::ids::object_id;
-use city_core::{Intent, Money, ObjectId, SimTime, TimeScale};
+use city_core::{Intent, Money, ObjectId, SimTime, TimeScale, Vec3};
 use city_nav::FLOOR_HEIGHT_METERS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,6 +69,10 @@ pub struct ScenarioDef {
     /// 00:00 an da.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// Balance-Profil, z. B. `Some("mvp")` für `balance_mvp.ron` (Notiz 0099). Ohne das Feld
+    /// gilt `balance.ron`. Es steht auch im Spielstand und im Protokoll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,
 }
 
 /// Eingabe an die Simulation zu einer Spielzeit (Issue #120). `at` ist Spieltag
@@ -108,6 +112,26 @@ pub enum ScenarioIntent {
         at: String,
         amount: Money,
     },
+    /// Der Spieler inseriert die Wohnung `unit` (Schlüssel im Viertel) oder zieht das Inserat
+    /// zurück (Notiz 0098).
+    AdvertiseFlat {
+        at: String,
+        unit: String,
+        on: bool,
+    },
+    /// Der Spieler sagt dem Bewerber `applicant` zu oder ab. Die Nummern zählen ab 1.
+    AnswerApplicant {
+        at: String,
+        applicant: u32,
+        accept: bool,
+    },
+    /// Der Spieler steht in der Mitte des Orts `place` (Notiz 0099), ohne Weg dorthin: Den geht
+    /// sonst die Ansicht. Wie jede Pose bricht das ab, was er woanders tat, und schaltet den
+    /// Autopilot aus.
+    StandAt {
+        at: String,
+        place: String,
+    },
 }
 
 impl ScenarioIntent {
@@ -118,7 +142,10 @@ impl ScenarioIntent {
             | Self::ReportDefect { at, .. }
             | Self::Choose { at, .. }
             | Self::Autopilot { at, .. }
-            | Self::PayArrears { at, .. } => at,
+            | Self::PayArrears { at, .. }
+            | Self::AdvertiseFlat { at, .. }
+            | Self::AnswerApplicant { at, .. }
+            | Self::StandAt { at, .. } => at,
         }
     }
 
@@ -129,6 +156,9 @@ impl ScenarioIntent {
             Self::Choose { object, .. } => Some((object, "Choose")),
             Self::Autopilot { at, .. } => Some((at, "Autopilot")),
             Self::PayArrears { at, .. } => Some((at, "PayArrears")),
+            Self::AdvertiseFlat { unit, .. } => Some((unit, "AdvertiseFlat")),
+            Self::AnswerApplicant { at, .. } => Some((at, "AnswerApplicant")),
+            Self::StandAt { place, .. } => Some((place, "StandAt")),
             Self::Focus { .. } | Self::TimeScale { .. } => None,
         }
     }
@@ -154,7 +184,8 @@ pub fn resolve_intents(
         .iter()
         .map(|intent| match intent {
             ScenarioIntent::Focus { at, place } => {
-                Ok((time(at)?, focus_on(registry, district, place)?))
+                let position = middle_of(registry, district, place, 0)?;
+                Ok((time(at)?, Intent::SetFocus { position }))
             }
             ScenarioIntent::TimeScale { at, scale } => {
                 Ok((time(at)?, Intent::SetTimeScale(*scale)))
@@ -180,10 +211,43 @@ pub fn resolve_intents(
             ScenarioIntent::PayArrears { at, amount } => {
                 Ok((time(at)?, Intent::PayArrears { amount: *amount }))
             }
+            ScenarioIntent::AdvertiseFlat { at, unit, on } => {
+                let unit = apartment(registry, district, unit)?;
+                Ok((time(at)?, Intent::AdvertiseFlat { unit, on: *on }))
+            }
+            ScenarioIntent::AnswerApplicant {
+                at,
+                applicant,
+                accept,
+            } => {
+                let (applicant, accept) = (*applicant, *accept);
+                Ok((time(at)?, Intent::AnswerApplicant { applicant, accept }))
+            }
+            ScenarioIntent::StandAt { at, place } => {
+                let pose = Intent::PlayerPose {
+                    position: middle_of(registry, district, place, EYES_MM)?,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                };
+                Ok((time(at)?, pose))
+            }
         })
         .collect::<Result<Vec<_>, ContentError>>()?;
     resolved.sort_by_key(|&(tick, _)| tick);
     Ok(resolved)
+}
+
+/// `<viertel>/<wohnung>` der Wohnung `key`.
+fn apartment(registry: &Registry, district: &str, key: &str) -> Result<String, ContentError> {
+    let buildings = registry.district(district).map(|d| &d.buildings);
+    let mut units = buildings.into_iter().flatten().flat_map(|b| &b.units);
+    if units.any(|u| u.id == key && u.kind == UnitKind::Apartment) {
+        return Ok(format!("{district}/{key}"));
+    }
+    Err(ContentError::Invalid {
+        id: key.to_owned(),
+        reason: format!("unbekannte Wohnung im Viertel `{district}`"),
+    })
 }
 
 /// Spieltag ab 1 und Uhrzeit, wie sie in Szenarien steht.
@@ -230,11 +294,19 @@ fn placed_object(
     Ok(object_id(district, key))
 }
 
-/// Fokus in der Mitte des Orts `key`.
-fn focus_on(registry: &Registry, district: &str, key: &str) -> Result<Intent, ContentError> {
+/// Augenhöhe des Spielers über dem Boden, wie `city_sim::player::EYE_HEIGHT_MM`.
+const EYES_MM: i32 = 1_650;
+
+/// Die Mitte des Orts `key`, `above_mm` über seinem Boden.
+fn middle_of(
+    registry: &Registry,
+    district: &str,
+    key: &str,
+    above_mm: i32,
+) -> Result<Vec3, ContentError> {
     let invalid = |reason: String| ContentError::Invalid {
         id: key.to_owned(),
-        reason: format!("Fokus: {reason}"),
+        reason: format!("Eingabe: {reason}"),
     };
     let meta = registry
         .district_layout(district)
@@ -247,10 +319,10 @@ fn focus_on(registry: &Registry, district: &str, key: &str) -> Result<Intent, Co
     let half_mm = (GRID_CELL_METERS * 500.0) as i32;
     let middle = |start: i32, extent: u32| (2 * start + extent as i32) * half_mm;
     let floor_mm = i32::from(meta.floor) * (FLOOR_HEIGHT_METERS * 1000.0) as i32;
-    let position = mm_to_world([middle(rect.x, rect.w), floor_mm, middle(rect.y, rect.h)]);
-    Intent::SetFocus { position }
-        .quantized()
-        .map_err(|e| invalid(e.to_string()))
+    let (x, z) = (middle(rect.x, rect.w), middle(rect.y, rect.h));
+    let position = mm_to_world([x, floor_mm + above_mm, z]);
+    let usable = Intent::SetFocus { position }.quantized();
+    usable.map(|_| position).map_err(|e| invalid(e.to_string()))
 }
 
 /// Überschreibung des Startzustands eines platzierten Objekts (Issue #54,
@@ -634,6 +706,7 @@ impl ScenarioDef {
                 reason: format!("Szenario `{}`: unbekanntes Viertel", self.name),
             });
         }
+        self.apply_balance(registry)?;
         for expectation in &self.expectations {
             expectation
                 .check_band()
@@ -664,6 +737,27 @@ impl ScenarioDef {
         resolve_intents(registry, &self.district, &self.intents)
             .map(|_| ())
             .map_err(|e| self.invalid_in_scenario(e))
+    }
+
+    /// Setzt die Werte des Balance-Profils.
+    fn apply_balance(&self, registry: &mut Registry) -> Result<(), ContentError> {
+        let Some(name) = &self.balance else {
+            return Ok(());
+        };
+        let Some(profile) = registry.balance_profiles.get(name) else {
+            let known = registry.balance_profiles.keys();
+            let known: Vec<String> = known.map(|name| format!("`{name}`")).collect();
+            return Err(ContentError::Invalid {
+                id: name.clone(),
+                reason: format!(
+                    "Szenario `{}`: unbekanntes Balance-Profil, es gibt: {}",
+                    self.name,
+                    known.join(", ")
+                ),
+            });
+        };
+        profile.apply(&mut registry.balance);
+        Ok(())
     }
 
     /// Fehler einer Überschreibung mit dem Namen des Szenarios.
@@ -856,6 +950,7 @@ impl ScenarioDef {
             intents: Vec::new(),
             player: None,
             start: None,
+            balance: None,
         }
     }
 
@@ -1072,6 +1167,26 @@ mod tests {
             );
             ron::from_str(&text).unwrap()
         };
+        // Er steht in der Mitte des Raums, die Augen über dessen Boden.
+        let stand = r#"StandAt(at: "1 09:00", place: "a_flat_4_living")"#;
+        let scenario = parse("player: Some(()),", stand);
+        let mut reg = content();
+        scenario.apply(&mut reg).unwrap();
+        let layout = reg.district_layout("mini").unwrap();
+        let room = layout.place_meta(layout.place_id("a_flat_4_living").unwrap());
+        let (x, z) = room.unwrap().rect.unwrap().center_meters();
+        let pose = Intent::PlayerPose {
+            position: Vec3::new(x as f32, 3.0 + 1.65, z as f32),
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        assert_eq!(
+            resolve_intents(&reg, "mini", &scenario.intents).unwrap(),
+            [(SimTime::at(0, 9, 0), pose)]
+        );
+        let error = parse("", stand).apply(&mut content()).unwrap_err();
+        assert!(error.to_string().contains("ohne Spieler"), "{error}");
+
         let report = r#"ReportDefect(at: "1 09:00", object: "a_flat_2_radiator")"#;
         let sleep = r#"Choose(at: "1 00:05", object: "a_flat_2_bed", interaction: "bed.sleep")"#;
         let player = "player: Some(()),";
@@ -1120,6 +1235,21 @@ mod tests {
             ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
+            (
+                "",
+                r#"AdvertiseFlat(at: "1 09:00", unit: "c_flat_3", on: true)"#,
+                "`AdvertiseFlat` ohne Spieler",
+            ),
+            (
+                "",
+                r#"AnswerApplicant(at: "1 09:00", applicant: 1, accept: true)"#,
+                "`AnswerApplicant` ohne Spieler",
+            ),
+            (
+                player,
+                r#"AdvertiseFlat(at: "1 09:00", unit: "bakery", on: true)"#,
+                "unbekannte Wohnung im Viertel `mini`",
+            ),
             (
                 player,
                 r#"ReportDefect(at: "1 09:00", object: "mond")"#,
