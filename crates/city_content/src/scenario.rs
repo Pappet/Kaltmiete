@@ -427,6 +427,14 @@ pub enum Expectation {
         min_wage: Money,
         max_bottle_deposit: Money,
     },
+    /// Der Spieler im Autopilot sammelt Pfand (Issue #177): Vom Leergut, das im Lauf alle
+    /// zusammen abgeben, kommen mindestens `min_share_percent` von ihm, und je Stunde Sammeln
+    /// samt Wegen bekommt er `min_per_hour` bis `max_per_hour`.
+    PlayerForages {
+        min_share_percent: u32,
+        min_per_hour: Money,
+        max_per_hour: Money,
+    },
 }
 
 /// Kennzahl eines Bands ([`Expectation::Band`]). Varianten nur anhängen, nie
@@ -471,6 +479,7 @@ impl Expectation {
             Expectation::PlayerSurvives { .. } => "Spieler überlebt",
             Expectation::PlayerRentOnTime { .. } => "Spieler zahlt Miete",
             Expectation::PlayerLivesOnWork { .. } => "Spieler lebt von Arbeit",
+            Expectation::PlayerForages { .. } => "Spieler sammelt Pfand",
         }
     }
 
@@ -529,6 +538,18 @@ impl Expectation {
             } => {
                 let sane = min_wage.is_positive() && *max_bottle_deposit >= Money::ZERO;
                 (!sane).then(|| "`min_wage` über 0 und `max_bottle_deposit` ab 0 nötig".into())
+            }
+            Expectation::PlayerForages {
+                min_share_percent,
+                min_per_hour,
+                max_per_hour,
+            } => {
+                let sane = (1..=100).contains(min_share_percent)
+                    && min_per_hour.is_positive()
+                    && min_per_hour <= max_per_hour;
+                (!sane).then(|| {
+                    "Anteil 1 bis 100 %, `min_per_hour` über 0 und bis `max_per_hour` nötig".into()
+                })
             }
             _ => return Ok(()),
         };
@@ -1553,12 +1574,14 @@ mod tests {
     fn player_expectations() {
         let text = "[PlayerSurvives(needs: [\"hunger\"], below: 10.0, max_minutes: 60), \
                     PlayerRentOnTime(min_payments: 2), \
-                    PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100)]";
+                    PlayerLivesOnWork(min_wage: 42400, max_bottle_deposit: 100), \
+                    PlayerForages(min_share_percent: 40, min_per_hour: 176, max_per_hour: 265)]";
         let all: Vec<Expectation> = ron::from_str(text).unwrap();
         let rules = [
             "Spieler überlebt",
             "Spieler zahlt Miete",
             "Spieler lebt von Arbeit",
+            "Spieler sammelt Pfand",
         ];
         assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
         let apply = |expectation: Expectation, player: bool| {
@@ -1598,6 +1621,18 @@ mod tests {
             (
                 "PlayerLivesOnWork(min_wage: 1, max_bottle_deposit: -1)",
                 "`max_bottle_deposit`",
+            ),
+            (
+                "PlayerForages(min_share_percent: 0, min_per_hour: 1, max_per_hour: 2)",
+                "Anteil",
+            ),
+            (
+                "PlayerForages(min_share_percent: 101, min_per_hour: 1, max_per_hour: 2)",
+                "Anteil",
+            ),
+            (
+                "PlayerForages(min_share_percent: 40, min_per_hour: 3, max_per_hour: 2)",
+                "`max_per_hour`",
             ),
         ] {
             let error = apply(ron::from_str(text).unwrap(), true).unwrap_err();

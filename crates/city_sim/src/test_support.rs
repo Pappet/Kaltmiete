@@ -236,6 +236,12 @@ pub(crate) fn without_gigs(reg: &mut Registry) {
     }
 }
 
+/// Ohne Pfandsammeln des Spielers (Issue #177). Für Vergleiche des Autopilots mit Bewohnern, die
+/// das nicht tun.
+pub(crate) fn without_foraging(reg: &mut Registry) {
+    reg.tasks.retain(|id, _| !crate::ai::forage::is_task(id));
+}
+
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar

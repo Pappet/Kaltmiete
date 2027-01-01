@@ -360,6 +360,11 @@ pub fn note(
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
+            // Bei einem Gegenstand zählt der Abstand, nicht nur der Raum (Notiz 0081).
+            PlayerEventKind::ItemRejected {
+                error: InteractionError::OutOfReach,
+                ..
+            } => refused("zu weit weg"),
             PlayerEventKind::Rejected(error) | PlayerEventKind::ItemRejected { error, .. } => refused(&blocked(error, closed, event.at)),
             PlayerEventKind::Finished
             | PlayerEventKind::Aborted(AbortReason::PlayerAborted | AbortReason::OrderCancelled)

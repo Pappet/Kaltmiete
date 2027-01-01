@@ -52,6 +52,14 @@ pub enum BindingSource {
     /// ein Ort, sobald dort eine Interaktion mit diesem Binding begonnen hat. Nie
     /// besuchte zuerst, dann der nähere.
     LeastRecentlyVisitedPlace(String),
+    /// Eigenes Stück mit diesem Warentag, das lose in der eigenen Wohnung liegt und das der
+    /// Agent noch tragen kann, das mit der kleinsten ID, als Waren-Binding (Issue #177).
+    /// Ohne ein solches nicht auflösbar.
+    StoredGoods(String),
+    /// Wie `LeastRecentlyVisitedPlace`, aber nur unter den Außenorten, an denen Laufkundschaft
+    /// trinkt (`place_weights` über 0 in `balance.ron`, Issue #177): Anderswo bleibt kein
+    /// Leergut liegen.
+    DrinkingSpot(String),
 }
 
 /// Bedingung für den ganzen Task, geprüft vor der Wahl.
@@ -282,7 +290,7 @@ pub fn binding_name(reference: &str) -> Option<&str> {
 /// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort
 /// (mit `AssignedJob` ein Objekt), `bind` ein Objekt (bei `Queue` das bediente
 /// Objekt, bei einer Interaktion mit Waren-Bindung, `binds_item`, den Posten);
-/// `CarriedGoods` liefert einen Posten. Eingaben (`inputs`) und Bindings, die
+/// `CarriedGoods` und `StoredGoods` liefern einen Posten. Eingaben (`inputs`) und Bindings, die
 /// nach einer Wahl je nach Alternative verschieden sind, bleiben offen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BindingKind {
@@ -412,23 +420,29 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
             BindingSource::FrontOf(kind) => place_of("FrontOf", kind)?,
             // Das Objekt des Auftrags (Issue #54).
             BindingSource::AssignedJob => BindingKind::Object,
-            BindingSource::CarriedGoods(tag) => {
+            BindingSource::CarriedGoods(tag) | BindingSource::StoredGoods(tag) => {
+                let source = match source {
+                    BindingSource::CarriedGoods(_) => "CarriedGoods",
+                    _ => "StoredGoods",
+                };
                 if !content_goods_tag(registry, tag) {
                     return Err(invalid(
                         task,
-                        format!("CarriedGoods für `{name}`: keine Ware mit Tag `{tag}`"),
+                        format!("{source} für `{name}`: keine Ware mit Tag `{tag}`"),
                     ));
                 }
                 BindingKind::Item
             }
-            BindingSource::LeastRecentlyVisitedPlace(tag) => {
+            BindingSource::LeastRecentlyVisitedPlace(tag) | BindingSource::DrinkingSpot(tag) => {
+                let source = match source {
+                    BindingSource::DrinkingSpot(_) => "DrinkingSpot",
+                    _ => "LeastRecentlyVisitedPlace",
+                };
                 let tagged = |o: &ObjectType| o.tags.contains(tag);
                 if !registry.objects.is_empty() && !registry.objects.values().any(tagged) {
                     return Err(invalid(
                         task,
-                        format!(
-                            "LeastRecentlyVisitedPlace für `{name}`: kein Objekttyp mit Tag `{tag}`"
-                        ),
+                        format!("{source} für `{name}`: kein Objekttyp mit Tag `{tag}`"),
                     ));
                 }
                 BindingKind::Place
@@ -1999,6 +2013,18 @@ mod tests {
                 "",
                 go.to_owned(),
                 "FrontOf für `front` ohne Raumtyp",
+            ),
+            (
+                r#""x": StoredGoods("nix")"#,
+                "",
+                go.to_owned(),
+                "StoredGoods für `x`: keine Ware mit Tag `nix`",
+            ),
+            (
+                r#""x": DrinkingSpot("nix")"#,
+                "",
+                go.to_owned(),
+                "DrinkingSpot für `x`: kein Objekttyp mit Tag `nix`",
             ),
             (
                 r#""x": CarriedGoods("nix")"#,

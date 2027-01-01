@@ -1288,7 +1288,7 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
 /// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
 /// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar. `FrontOf`: siehe
-/// [`front_of`]. `CarriedGoods`: `carried` zum Warentag ([`carried_goods`]).
+/// [`front_of`]. `CarriedGoods` und `StoredGoods`: `own_goods` ([`own_goods`]).
 /// `LeastRecentlyVisitedPlace`: siehe [`least_recently_visited`].
 #[allow(clippy::too_many_arguments)]
 fn resolve_binding_source(
@@ -1301,7 +1301,7 @@ fn resolve_binding_source(
     visited: Option<&VisitedPlaces>,
     role: Option<(&Role, &RoleDef)>,
     job: Option<ObjectId>,
-    carried: &dyn Fn(&str) -> Option<Binding>,
+    own_goods: &dyn Fn(&BindingSource) -> Option<Binding>,
 ) -> Option<Binding> {
     let nearest = |kind: &str| {
         best_place_of_type(
@@ -1317,11 +1317,29 @@ fn resolve_binding_source(
         BindingSource::BestPlaceOfType(kind) => nearest(kind),
         BindingSource::AssignedJob => job.map(Binding::Object),
         BindingSource::FrontOf(kind) => front_of(routes.places, nearest(kind)?),
-        BindingSource::CarriedGoods(tag) => carried(tag),
+        BindingSource::CarriedGoods(_) | BindingSource::StoredGoods(_) => own_goods(source),
         BindingSource::LeastRecentlyVisitedPlace(tag) => {
-            least_recently_visited(world, routes, visited, tag, here, depart)
+            least_recently_visited(world, routes, visited, tag, here, depart, |_| true)
+        }
+        BindingSource::DrinkingSpot(tag) => {
+            drinking_spot(world, routes, visited, tag, here, depart)
         }
     }
+}
+
+/// `DrinkingSpot` (Issue #177): [`least_recently_visited`] unter den Außenorten, an denen
+/// Laufkundschaft trinkt.
+fn drinking_spot(
+    world: &World,
+    routes: &Routes,
+    visited: Option<&VisitedPlaces>,
+    tag: &str,
+    here: PlaceId,
+    depart: SimTime,
+) -> Option<Binding> {
+    let spots = crate::business::drinking_spots(world, here);
+    let drunk_at = |place| spots.contains(&place);
+    least_recently_visited(world, routes, visited, tag, here, depart, drunk_at)
 }
 
 /// `LeastRecentlyVisitedPlace` (Issue #79): unter den Orten mit einem Objekt,
@@ -1336,6 +1354,7 @@ fn least_recently_visited(
     tag: &str,
     here: PlaceId,
     depart: SimTime,
+    wanted: impl Fn(PlaceId) -> bool,
 ) -> Option<Binding> {
     let catalog = world.resource::<ObjectCatalog>();
     let tagged = |&(_, entity): &(ObjectId, Entity)| {
@@ -1347,6 +1366,7 @@ fn least_recently_visited(
     // Wege führen nie in ein anderes Viertel.
     (routes.places.district_places(here))
         .map(|meta| meta.id)
+        .filter(|&place| wanted(place))
         .filter(|place| objects.get(place).is_some_and(|o| o.iter().any(tagged)))
         .filter_map(|place| {
             let route = routes.ticks_on_arrival(here, place, depart)?;
@@ -1438,12 +1458,30 @@ pub(crate) fn resolve_binding_source_in_world(
         world
             .get::<crate::components::Agent>(entity)
             .and_then(|a| crate::craft::commission_of(world, a.id)),
-        &|tag| {
+        &|source| {
             let actor = goods::ActorInWorld::of(world, entity, &[])?;
-            let actor = actor.view();
-            carried_goods(world, actor.held, actor.household, tag)
+            let known = world.get::<KnownPlaces>(entity);
+            own_goods(world, &actor.view(), known, source)
         },
     )
+}
+
+/// Posten aus `CarriedGoods` und `StoredGoods`, sonst `None`.
+fn own_goods(
+    world: &World,
+    actor: &ActorGoods,
+    known: Option<&KnownPlaces>,
+    source: &BindingSource,
+) -> Option<Binding> {
+    let (household, held) = (actor.household, actor.held);
+    match source {
+        BindingSource::CarriedGoods(tag) => carried_goods(world, held, household, tag),
+        BindingSource::StoredGoods(tag) => {
+            let capacity = actor.capacity;
+            forage::stored_goods(world, actor.agent, known, household, held, capacity, tag)
+        }
+        _ => None,
+    }
 }
 
 /// Bedingungen eines Tasks (`conditions`) beim Kassenstand `money`.
@@ -2259,7 +2297,16 @@ fn score_defined_tasks(
     let Some(here) = view.location else {
         return;
     };
+    let foraging = forage::due(view, places, world, candidates, here);
     for spec in catalog.tasks.values() {
+        // Vom Sammeln des Spielers höchstens ein Schritt, und der ersetzt den eigenen Gang
+        // mit Leergut (Notiz 0081).
+        let id = spec.def.id.as_str();
+        if forage::is_task(id) && foraging != Some(id)
+            || id == RETURN_EMPTIES_TASK && foraging.is_some()
+        {
+            continue;
+        }
         if let Some(c) = score_defined_task(view, places, world, curves, spec, here, candidates) {
             out.push(c);
         }
@@ -2306,12 +2353,17 @@ fn score_defined_task(
             BindingSource::BestPlaceOfType(kind) => nearest(kind),
             BindingSource::AssignedJob => view.job.map(|j| Binding::Object(j.object)),
             BindingSource::FrontOf(kind) => front_of(places, nearest(kind)?),
-            BindingSource::CarriedGoods(tag) => {
-                carried_goods(world, &view.carried, view.household.as_ref(), tag)
+            BindingSource::CarriedGoods(_) | BindingSource::StoredGoods(_) => {
+                own_goods(world, &view.goods(view.money), view.known, source)
             }
             BindingSource::LeastRecentlyVisitedPlace(tag) => {
                 let routes = view.routes(places);
-                least_recently_visited(world, &routes, view.visited, tag, here, view.now)
+                let any = |_| true;
+                least_recently_visited(world, &routes, view.visited, tag, here, view.now, any)
+            }
+            BindingSource::DrinkingSpot(tag) => {
+                let routes = view.routes(places);
+                drinking_spot(world, &routes, view.visited, tag, here, view.now)
             }
         }?;
         bindings.insert(name.clone(), value);
@@ -2470,6 +2522,8 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
         // Ohne Wohnung (Notiz 0070): essen und wieder eine mieten, beides dringend.
         household::FETCH_MEALS_TASK => household::wants_meals(world, view.id).then_some(1.0),
         lodging::MOVE_IN_TASK => lodging::can_rent(world, view.id).then_some(1.0),
+        // Was von beidem ansteht, hat `forage::due` schon entschieden.
+        id if forage::is_task(id) => Some(1.0),
         // Ohne Stelle gibt es bald kein Geld: volle Dringlichkeit.
         job::SEEK_TASK => job::seeks_work(world, view.id).then_some(1.0),
         _ => Some(household::base_urgency(world)),
@@ -2785,7 +2839,7 @@ fn estimate_step(
                     view.visited,
                     view.role,
                     view.job.map(|j| j.object),
-                    &|tag| carried_goods(world, &est.held, view.household.as_ref(), tag),
+                    &|source| own_goods(world, &est.actor(view), view.known, source),
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -4131,6 +4185,7 @@ pub(crate) fn pool_for_test(world: &World, id: AgentId) -> Vec<String> {
     (pool.iter().map(|&i| candidates[i].task_id.clone())).collect()
 }
 
+pub(crate) mod forage;
 mod items;
 #[cfg(test)]
 mod tests;

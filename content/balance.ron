@@ -272,6 +272,15 @@ Balance(
         collector_return_from: 12,
         collector_last_call_minutes: 30,
         collector_idle_recheck_minutes: 10,
+        // Der Spieler im Autopilot sammelt Pfand (Notiz 0081), solange er keine Stelle hat und
+        // keine zu haben ist, mit Stelle nur bei leerer Kasse. Ab diesem Volumen gibt er ab
+        // oder lagert zu Hause. Einen Außenbereich lässt er in Ruhe, bis seit dem Besuch zu so
+        // vielen vollen Stunden Getränke verkauft wurden; nach Ladenschluss reichen weniger.
+        // Vorläufig, Fragen an Peter.
+        forage_return_from: 6,
+        forage_rest_hours: 5,
+        forage_evening_hours: 2,
+        forage_money_below: 10_000, // 100,00 €
     ),
     // Abschnitt Miete (Notiz 0031): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im

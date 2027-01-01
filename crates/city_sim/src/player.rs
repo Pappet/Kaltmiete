@@ -47,7 +47,7 @@ mod shop;
 mod start;
 pub(crate) mod till;
 mod view;
-pub(crate) use autopilot::by_hand;
+pub(crate) use autopilot::{by_hand, is_on_autopilot};
 pub use door::OpenDoors;
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
@@ -367,5 +367,7 @@ pub(crate) fn hash_marker(h: &mut StateHasher, is_player: bool) {
     }
 }
 
+#[cfg(test)]
+mod forage_tests;
 #[cfg(test)]
 mod tests;

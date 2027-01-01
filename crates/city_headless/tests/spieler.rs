@@ -3,12 +3,13 @@
 
 use city_content::{ObjectOverride, PlayerStartDef, Registry, ScenarioDef};
 use city_core::geom::mm_to_world;
-use city_core::{Intent, Money, SimTime, Vec3};
+use city_core::{Intent, ItemAction, Money, SimTime, Vec3};
 use city_headless::replay::replay;
 use city_headless::{NavMode, RunConfig, build_world, run};
 use city_nav::geometry::NavPlace;
 use city_nav::motion::place_at;
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
+use city_sim::goods::{ItemLocation, Items};
 use city_sim::player::PlayerEventKind;
 use city_sim::population::object_id;
 use city_sim::scheduler::AgentIndex;
@@ -390,6 +391,92 @@ fn tag_mit_eingaben() {
     assert_eq!(events, nav.drain_player_events());
 
     assert_replay(&with_player(), &day, end, full.state_hash());
+}
+
+/// Flaschen von Hand: aufheben, umlagern, daheim ablegen, holen und abgeben, dazu Absagen. Ohne
+/// und mit Ereignissprung und nachgespielt gleich (Issue #177).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn flaschen_mit_eingaben() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let layout = registry.district_layout("mini").unwrap();
+    let eye = |key: &str| {
+        let id = layout.place_id(key).unwrap();
+        eye_in(places.iter().find(|p| p.place == id).unwrap())
+    };
+    let mut sim = world(&registry, NavMode::Off, true);
+    let mut day: Vec<(SimTime, Intent)> = Vec::new();
+    let mut send = |sim: &mut SimWorld, intent: Intent| {
+        day.push((sim.now(), intent.clone()));
+        sim.push_intent(sim.now(), intent).unwrap();
+        sim.run_until(sim.now() + 20, true);
+    };
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    // Die erste lose Flasche, neben die er sich stellt.
+    let (bottle, at) = (sim.world().resource::<Items>().iter())
+        .find_map(|(id, item)| match item.location {
+            ItemLocation::Loose { pose, .. } if item.owner.is_none() => {
+                let meters = |cm: i32| cm as f32 / 100.0;
+                Some((id, Vec3::new(meters(pose.x_cm), 1.65, meters(pose.y_cm))))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let using = |action| Intent::UseItem {
+        item: bottle,
+        action,
+    };
+    send(&mut sim, pose(at));
+    send(&mut sim, using(ItemAction::PickUp));
+    send(&mut sim, using(ItemAction::PickUp));
+    send(&mut sim, using(ItemAction::Stow));
+    let home = eye("a_flat_2_room");
+    let drop = ItemAction::PutDown {
+        position: home,
+        yaw: 45.0,
+    };
+    send(&mut sim, using(drop));
+    send(&mut sim, pose(home));
+    send(&mut sim, using(drop));
+    send(&mut sim, using(ItemAction::PickUp));
+    send(&mut sim, pose(eye("kiosk_shop")));
+    send(
+        &mut sim,
+        Intent::ChooseInteraction {
+            object: object_id("mini", "kiosk_deposit_machine"),
+            interaction: "deposit.return".into(),
+        },
+    );
+    let end = SimTime::at(0, 13, 0);
+    sim.run_until(end, true);
+    let events = sim.drain_player_events();
+    let count =
+        |want: fn(&PlayerEventKind) -> bool| events.iter().filter(|e| want(&e.kind)).count();
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::ItemUsed { .. })), 4);
+    assert_eq!(
+        count(|k| matches!(k, PlayerEventKind::ItemRejected { .. })),
+        2
+    );
+    assert_eq!(
+        count(|k| matches!(k, PlayerEventKind::DepositPaid { .. })),
+        1
+    );
+
+    for fast in [false, true] {
+        let mut again = world(&registry, NavMode::Off, true);
+        for (tick, intent) in &day {
+            again.push_intent(*tick, intent.clone()).unwrap();
+        }
+        again.run_until(end, fast);
+        assert_eq!(
+            again.state_hash(),
+            sim.state_hash(),
+            "Ereignissprung {fast}"
+        );
+        assert_eq!(again.drain_player_events(), events);
+    }
+    assert_replay(&with_player(), &day, end, sim.state_hash());
 }
 
 /// Zwei Tage, in denen der Autopilot an- und ausgeht: durch den Schalter, durch Gehen
