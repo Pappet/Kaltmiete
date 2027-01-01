@@ -23,7 +23,7 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 
 ## Harte Regeln
 
-- `city_core`, `city_content`, `city_nav`, `city_sim`, `city_save` hängen **nie** von
+- `city_core`, `city_content`, `city_nav`, `city_sim`, `city_run`, `city_save` hängen **nie** von
   `bevy` (Gesamt-Crate), `bevy_render`, `egui`, `winit`, `wgpu` oder Avian ab. Nur `bevy_ecs`.
 - RON-Dateien liest ausschließlich `city_content`.
 - Tools verändern den Simulationszustand nur über dieselben Intents wie das Spiel.

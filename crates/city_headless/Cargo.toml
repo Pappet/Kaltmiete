@@ -11,8 +11,7 @@ rust-version.workspace = true
 city_core.workspace = true
 city_content.workspace = true
 city_graybox.workspace = true
-city_nav.workspace = true
-city_nav_grid.workspace = true
+city_run.workspace = true
 city_save.workspace = true
 city_sim.workspace = true
 serde.workspace = true
@@ -29,6 +28,8 @@ profile = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber"]
 tracy = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy"]
 
 [dev-dependencies]
+city_nav.workspace = true
+city_nav_grid.workspace = true
 # Testhilfe: absichtlich unausgeglichene Buchung für die Geld-Erhaltung.
 city_sim = { workspace = true, features = ["test-hooks"] }
 # Linie der Ansicht in LOD 2, gegen die tests/lod0.rs aufgestufte Körper misst.

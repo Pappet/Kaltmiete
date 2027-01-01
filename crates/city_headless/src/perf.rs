@@ -76,9 +76,9 @@ pub fn measure(
     mode: TickMode,
     budget: Duration,
 ) -> Result<PerfReport, String> {
-    let entry = config.entry()?;
+    let arrival = config.arrival()?;
     let setup = Instant::now();
-    let (mut sim, residents) = crate::build_quarter(config, registry)?;
+    let (mut sim, residents) = city_run::build(config.plan(), registry)?;
     let setup_ms = ms(setup.elapsed());
 
     let mut days = Vec::new();
@@ -93,9 +93,9 @@ pub fn measure(
             Some(log) => log.run_until(sim, to),
             None => sim.run_until(to, true),
         };
-        if let Some(at) = entry.filter(|at| at.day() == day) {
-            advance(&mut sim, at);
-            crate::move_in(&mut sim, config, registry)?;
+        if let Some(arrival) = arrival.as_ref().filter(|a| a.at.day() == day) {
+            advance(&mut sim, arrival.at);
+            arrival.move_in(&mut sim, registry)?;
             run_up_ms = Some(ms(begin.elapsed()));
         }
         advance(&mut sim, end);

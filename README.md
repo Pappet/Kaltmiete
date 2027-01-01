@@ -35,6 +35,7 @@ crates/
   city_nav_grid      Raster-Navigation je Ort hinter NavBackend (Notiz 0036)
   city_sim           Simulation mit bevy_ecs – headless, deterministisch
   city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
+  city_run           Weltaufbau für Runner, Monitor und Ansicht
   city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
   city_materials     Schichtmaterial: Texturen, Auflagen, Umgebung

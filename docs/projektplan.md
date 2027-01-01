@@ -213,12 +213,13 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 | `city_nav` | Bibliothek | Ortsgraph, A\*, Trait `NavBackend`, Navmesh-Datenformat, Laufzeit-Kachelaktualisierung | `city_core` |
 | `city_nav_<backend>` | Bibliothek | Adapter für das gewählte Navmesh-Backend | `city_nav`, Backend-Crate |
 | `city_sim` | Bibliothek | ECS-Welt mit `bevy_ecs`. Module: Zeit und Kalender, Raumtemperatur und Wetter, Bedürfnisse, Status-Effekte, Tagespläne, Utility-AI, Tasks, Ausführung, Reservierungen, Verschleiß und Defekte, Wirtschaft, Mietverträge und Immobilien, Haushalte, LOD-Scheduler, Events | `city_core`, `city_content`, `city_nav`, `bevy_ecs` |
+| `city_run` | Bibliothek | Weltaufbau für Runner, Monitor und Ansicht: Viertel, Spieler, Navigation, Eingaben, Vorlauf (Notiz 0088) | `city_sim`, `city_content`, `city_graybox`, `city_nav_grid` |
 | `city_save` | Bibliothek | Speicherstände, Versionierung, Migration, Ladebericht, Replays, Zustands-Hash | `city_sim` |
 | `city_physics` | Bibliothek | Adapter für Avian 3D: First-Person-Controller, Kollider, Raycasts | Avian, Bevy |
 | `city_import` | Programm | Blender-glTF einlesen; Gebäude-Definitionen, Navmesh-Caches und Render-Szenen erzeugen; Validator aufrufen | `city_content`, `city_nav`, gltf |
-| `city_view` | Programm | Bevy-App: Brücke, Rendering, Animation, First-Person- und Beobachterkamera, HUD und Telefon, aktive Interaktions-UIs, Platzierungsmodus | `city_sim`, `city_save`, `city_physics`, Bevy |
-| `city_headless` | Programm | Szenario-Runner, Wirtschafts-Jahresläufe, Benchmarks, Determinismus-Prüfung | `city_sim`, `city_save` |
-| `city_monitor` | Programm | Viertel-Monitor, Replay-Viewer | `city_sim`, `city_save`, `city_tools_common` |
+| `city_view` | Programm | Bevy-App: Brücke, Rendering, Animation, First-Person- und Beobachterkamera, HUD und Telefon, aktive Interaktions-UIs, Platzierungsmodus | `city_sim`, `city_run`, `city_save`, `city_physics`, Bevy |
+| `city_headless` | Programm | Szenario-Runner, Wirtschafts-Jahresläufe, Benchmarks, Determinismus-Prüfung | `city_sim`, `city_run`, `city_save` |
+| `city_monitor` | Programm | Viertel-Monitor, Replay-Viewer | `city_sim`, `city_run`, `city_save`, `city_tools_common` |
 | `city_editor` | Programm | Content-Editor | `city_content`, `city_tools_common` |
 | `city_planner` | Programm | Viertelplaner, Bewohner- und Startzustands-Generator | `city_content`, `city_nav`, `city_tools_common` |
 | `city_tools_common` | Bibliothek | SPECTRUM-Look, gemeinsame egui-Widgets | egui |
@@ -233,7 +234,7 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 
 ### Abhängigkeitsregeln
 
-- `city_sim` und alles darunter dürfen nie von `bevy` (der Gesamt-Crate), `bevy_render`, `egui` oder einer Fenster-Bibliothek abhängen. Ein CI-Check prüft das mit `cargo tree`.
+- `city_sim`, `city_run` und alles darunter dürfen nie von `bevy` (der Gesamt-Crate), `bevy_render`, `egui` oder einer Fenster-Bibliothek abhängen. Ein CI-Check prüft das mit `cargo tree`.
 - Tools greifen nie in den Simulationszustand ein, außer über dieselben Intents wie das Spiel.
 - Content wird ausschließlich über `city_content` geladen; kein anderes Crate liest RON-Dateien direkt.
 
