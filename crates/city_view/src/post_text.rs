@@ -304,7 +304,7 @@ pub fn message_detail(
     match &message.kind {
         MessageKind::SocialBenefit { .. } => "Das Geld ist auf deinem Konto.".into(),
         MessageKind::BenefitCut { from_house, .. } => format!(
-            "Von deinen Mieten blieben {from_house}\nseit dem letzten Montag. Das zählt als Einkommen."
+            "Letzte Woche blieben dir {from_house}\nvon den Mieten. Das zählt als Einkommen."
         ),
         MessageKind::Rent {
             charged,

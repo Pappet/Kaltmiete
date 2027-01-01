@@ -112,7 +112,7 @@ fn jede_art_im_klartext() {
                 from_house: Money(2_400),
             },
             "Sozialleistung 126,00 €",
-            "Von deinen Mieten blieben 24,00 €\nseit dem letzten Montag. Das zählt als Einkommen.",
+            "Letzte Woche blieben dir 24,00 €\nvon den Mieten. Das zählt als Einkommen.",
             Tone::Bright,
         ),
         (
@@ -121,7 +121,7 @@ fn jede_art_im_klartext() {
                 from_house: Money(16_800),
             },
             "Keine Sozialleistung",
-            "Von deinen Mieten blieben 168,00 €\nseit dem letzten Montag. Das zählt als Einkommen.",
+            "Letzte Woche blieben dir 168,00 €\nvon den Mieten. Das zählt als Einkommen.",
             Tone::Bright,
         ),
         (
