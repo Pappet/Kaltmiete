@@ -474,7 +474,7 @@ fn einblendung_bei_neuer_post() {
     fail(&mut app, FAUCET);
     fail(&mut app, STOVE);
     app.update();
-    let faucet = "Wasserhahn ist kaputt".to_owned();
+    let faucet = "Küchenspüle ist kaputt".to_owned();
     let two = vec![faucet, "Herd ist kaputt".to_owned()];
     assert_eq!(
         toast(&app),

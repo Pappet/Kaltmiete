@@ -281,7 +281,7 @@ fn full_rooms_use_the_bin_and_then_nothing() {
         let mut reg = registry(edit);
         reg.balance.items.max_loose_public_room = room;
         reg.balance.items.max_loose_public_total = total;
-        let bin = reg.objects.get_mut("trash_bin").unwrap();
+        let bin = reg.objects.get_mut("street_trash_can").unwrap();
         bin.container.as_mut().unwrap().volume = volume;
         let mut sim = world(&reg, 3);
         let sale = planned(&sim, now);
@@ -295,7 +295,7 @@ fn full_rooms_use_the_bin_and_then_nothing() {
     // Ohne Mülleimer bleibt nur der Abgang.
     let mut reg = registry(edit);
     reg.balance.items.max_loose_public_room = 5;
-    reg.objects.get_mut("trash_bin").unwrap().container = None;
+    reg.objects.get_mut("street_trash_can").unwrap().container = None;
     let sale = planned(&world(&reg, 3), now);
     assert_eq!(count(&sale), [5, 0, 7]);
 }

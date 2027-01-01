@@ -182,7 +182,7 @@ mod tests {
         };
         let repair = GigWork::Repair {
             object: object_id("mini", "b_flat_5_faucet"),
-            type_id: "faucet".into(),
+            type_id: "kitchen_sink".into(),
             place: place(&r, "b_flat_5_living"),
         };
         let gigs = |left| {
@@ -204,7 +204,7 @@ mod tests {
         );
         assert_eq!(
             row(REPAIR, 6).unwrap(),
-            "Job: Wasserhahn reparieren, Wohnung B5 · 20,00 € Lohn"
+            "Job: Küchenspüle reparieren, Wohnung B5 · 20,00 € Lohn"
         );
         assert_eq!(row("gig.give_back", 6), None);
         assert_eq!(posted(CRATES, &[], &r), None);
@@ -214,7 +214,7 @@ mod tests {
         );
         assert_eq!(
             taken(&repair, until, &r),
-            "Job angenommen, bis 20:00\nWasserhahn in Wohnung B5, Haus B, 3. Stock"
+            "Job angenommen, bis 20:00\nKüchenspüle in Wohnung B5, Haus B, 3. Stock"
         );
         let shop = place(&r, "kiosk_storage");
         assert_eq!(address(&r, shop), "Kiosk, Erdgeschoss");

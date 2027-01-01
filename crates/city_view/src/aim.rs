@@ -607,6 +607,7 @@ mod tests {
         let registry = registry();
         for (id, name) in [
             ("bed", "Bett"),
+            ("bed_metal", "Metallbett"),
             ("stove", "Herd"),
             ("bakery_counter", "Bäckerei-Theke"),
             ("queue", "Warteschlange"),
@@ -665,7 +666,7 @@ mod tests {
             (p.prev, p.yaw, p.pitch) = (foot, yaw, -45.0);
             frames(app, 3);
         };
-        let on_bed = Aim::Object("bed".into());
+        let on_bed = Aim::Object("bed_metal".into());
         set(&mut app, yaw);
         assert_eq!(shown_aim(&mut app), Aim::Nothing, "Beobachter");
         tap(&mut app, KeyCode::Tab);
@@ -745,7 +746,10 @@ mod tests {
         );
         // Auf und ab vor dem Bett der Bruchbude und zurück zur Tür.
         let beside_bed = bed.with_y(0.0) + Vec3::X * 0.9;
-        assert_eq!(look(&mut app, beside_bed, bed), Aim::Object("bed".into()));
+        assert_eq!(
+            look(&mut app, beside_bed, bed),
+            Aim::Object("bed_metal".into())
+        );
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
         set_active(&mut app, false);
         frames(&mut app, 2);

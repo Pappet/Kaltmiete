@@ -96,7 +96,7 @@ fn hinweis_nennt_das_angebot() {
     look(&mut app, "a_flat_2_bed");
     assert_eq!(
         hint(&mut app).as_deref(),
-        Some("Bett\n> Schlafen · 7–8 h\nE beginnen")
+        Some("Metallbett\n> Schlafen · 7–8 h\nE beginnen")
     );
     look(&mut app, "a_flat_2_stove");
     assert_eq!(
