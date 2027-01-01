@@ -197,7 +197,7 @@ fn jede_art_im_klartext() {
                 until: SimTime::at(7, 20, 0),
             },
             "Job: Heizkörper reparieren",
-            "Wohnung B5, Haus B, 3. Stock.\nWerkzeug hast du dabei.\n\
+            "Wohnung B5, Haus B, 3. OG.\nWerkzeug hast du dabei.\n\
              Zeit hast du bis heute 20:00.",
             Tone::Bright,
         ),

@@ -293,6 +293,7 @@ impl Plugin for PathPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_path(
     inspected: Res<Inspected>,
     labels: Res<Labels>,
