@@ -1,0 +1,52 @@
+# Gullydeckel / Kanaldeckel (props/street/manhole_cover.glb)
+# Kaltmiete Basic Asset – Gusseiserner Berliner Straßendeckel (Ø 0,65 m, Höhe 0,02 m), Boden bei z = 0.
+# Ausrichtung: symmetrisch um x = 0, y = 0; Zielbudget: max. 400 Dreiecke.
+
+# Dunkel verwitterter gusseiserner Außenrahmen (Ø 0,65 m, Höhe 0,020 m)
+frame = revolve([
+    (0.264, 0.000),
+    (0.325, 0.000),
+    (0.325, 0.016),
+    (0.317, 0.020),
+    (0.264, 0.020),
+    (0.264, 0.000),
+], segs=16)
+  | smooth(35)
+  | mat("cast_iron_frame", color=(0.16, 0.17, 0.19), metallic=0.68, roughness=0.58)
+
+# Leicht vertiefte Deckelscheibe (Oberkante bei z = 0,014 m) mit 2 ausgefrästen Aushebeschlitzen
+_slot_cut_l = box(0.032, 0.016, 0.018, at=(-0.205, 0.0, 0.016))
+_slot_cut_r = box(0.032, 0.016, 0.018, at=( 0.205, 0.0, 0.016))
+
+lid = cyl(0.266, 0.014, segs=16, z0=0.000)
+  | cut([_slot_cut_l, _slot_cut_r])
+  | flat()
+  | mat("cast_iron_lid", color=(0.21, 0.22, 0.24), metallic=0.65, roughness=0.54)
+
+# Erhabenes radiales und gitterförmiges Profil (z = 0,014..0,0185 m, max. Höhe <= 0,020 m)
+_tread_diag = [
+    box(0.150, 0.022, 0.0045, z0=0.014)
+      | move(0.152, 0.0, 0.0)
+      | rot(0, 0, i * 90 + 45)
+    for i in range(4)
+]
+
+_tread_y = [
+    box(0.022, 0.145, 0.0045, at=(0.0, s * 0.150, 0.014 + 0.00225))
+    for s in [-1, 1]
+]
+
+_tread_x = [
+    box(0.088, 0.022, 0.0045, at=(s * 0.118, 0.0, 0.014 + 0.00225))
+    for s in [-1, 1]
+]
+
+_tread_cross = [
+    box(0.110, 0.020, 0.0045, at=(0.0, 0.0, 0.014 + 0.00225)),
+    box(0.020, 0.044, 0.0045, at=(0.0,  0.033, 0.014 + 0.00225)),
+    box(0.020, 0.044, 0.0045, at=(0.0, -0.033, 0.014 + 0.00225)),
+]
+
+tread_bars = _tread_diag + _tread_y + _tread_x + _tread_cross
+  | flat()
+  | mat("cast_iron_tread", color=(0.25, 0.26, 0.28), metallic=0.72, roughness=0.46)

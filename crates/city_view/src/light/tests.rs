@@ -432,9 +432,15 @@ fn texel_je_raum() {
         }
     }
     let seen: Vec<_> = seen.into_iter().collect();
-    let boxes = world.resource::<Furniture>().0.boxes.len();
+    let furn = &world.resource::<Furniture>().0;
+    let boxes = furn.boxes.len();
+    // Ohne GLBs ist von der Kulisse nur zu sehen, was im Weg ist.
+    let in_the_way = furn.decor.iter().filter(|d| d.blocks).count();
+    let decor = (in_the_way > 0).then_some(("kulisse", in_the_way));
+    let (first, rest) = seen.split_at(usize::from(decor.is_some()));
+    assert_eq!(first, decor.as_slice());
     assert_eq!(
-        seen,
+        rest,
         [
             ("moebel", boxes),
             ("moebel-leisten", boxes),

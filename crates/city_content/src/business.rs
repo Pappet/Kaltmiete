@@ -50,6 +50,10 @@ pub struct OpeningDef {
     pub warnings: u8,
     /// So viele Tage danach nimmt er keine Bewerbung an.
     pub rehire_days: u32,
+    /// Höchster Aufschlag auf den Lohn einer Schicht, wenn an der Kasse alles stimmt, in
+    /// Prozent (Notiz 0076). Einen Abzug gibt es nicht.
+    #[serde(default)]
+    pub bonus_percent: u8,
 }
 
 impl BusinessDef {
@@ -291,6 +295,9 @@ fn check_opening(
     }
     if !(1..=100).contains(&opening.min_presence_percent) || opening.warnings == 0 {
         return Err("Anwesenheit 1 bis 100 Prozent, mindestens eine Verwarnung");
+    }
+    if opening.bonus_percent > 100 {
+        return Err("Lohnbonus höchstens 100 Prozent");
     }
     Ok(())
 }
@@ -981,7 +988,7 @@ DistrictDef(
             }
         }
         type Edit = fn(&mut BusinessDef, &mut crate::RoleDef);
-        let cases: [(Edit, &str); 12] = [
+        let cases: [(Edit, &str); 13] = [
             (
                 |b, _| b.openings.push(b.openings[0].clone()),
                 "höchstens eine je",
@@ -1006,6 +1013,7 @@ DistrictDef(
             (|b, _| b.openings[0].min_presence_percent = 0, "1 bis 100"),
             (|b, _| b.openings[0].min_presence_percent = 101, "1 bis 100"),
             (|b, _| b.openings[0].warnings = 0, "eine Verwarnung"),
+            (|b, _| b.openings[0].bonus_percent = 101, "Lohnbonus"),
         ];
         for (edit, expected) in cases {
             let mut reg = load();

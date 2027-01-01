@@ -175,7 +175,7 @@ jobs:
           cargo run --profile ci -p city_headless -- --scenario scenarios/start/tag_5_18_uhr.ron --perf days
       - name: Startvorlagen (Issue #175, nur der Spieler weicht ab, jede Vorlage einen Spieltag, Lagen, Nachspielen)
         run: cargo test --profile ci -p city_headless --test szenario_start
-      - name: Spieler kassiert (Issue #169, zehn Kunden hintereinander, Geld- und Warenerhaltung, Nachspielen)
+      - name: Spieler kassiert (Issue #169, zehn Kunden hintereinander, Schicht mit Bonus auf Seeds 1–3, Geld- und Warenerhaltung, Nachspielen)
         run: cargo test --profile ci -p city_headless --test kassieren
       - name: Szenario „Aushilfe, 8 Tage“ (Issue #168, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/aushilfe_8_tage.ron --check-determinism --report csv

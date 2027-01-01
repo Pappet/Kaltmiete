@@ -8,6 +8,8 @@
 - **Bezug:** 0019 (Geld), 0045 (Krankmeldung), 0051 (Speicherstand), 0057 (Postfach),
   0062 (Tagesrückblick)
 
+> **Ergänzt durch Notiz 0076 (2026-12-31):** Gutes Kassieren bringt bis zu 10 % mehr Lohn je Schicht.
+
 ## Kontext
 
 Der Spieler braucht regelmäßig Geld. Bisher bekommt er nur Sozialleistung, und kassieren darf er

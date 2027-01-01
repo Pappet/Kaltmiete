@@ -1,0 +1,85 @@
+# Baumscheibe mit Graniteinfassung (props/street/tree_grate.glb)
+# Kaltmiete Basic Asset – Berliner Gehweg-Baumscheibe (1,20 × 1,20 × 0,05 m) mit verwitterter
+# Granit-Einfassung, vertieftem Erdbeet und gusseisernem Baumrost (Stammöffnung 0,42 × 0,42 m).
+# Ausrichtung: symmetrisch um x = 0, y = 0, Boden exakt bei z = 0.
+
+# --- Maße (Meter) ---
+outer = 0.600         # Außenkante Granitrahmen (1,20 × 1,20 m)
+curb_inner = 0.500    # Innenkante Granitrahmen (1,00 × 1,00 m)
+curb_h = 0.050        # Gesamthöhe exakt 0,05 m
+
+soil_half = 0.498     # Knapp innerhalb der Einfassung
+soil_h = 0.026        # Leicht vertieftes Erdbeet
+
+grate_outer = 0.496   # 4 mm Schattenfuge zur Graniteinfassung
+grate_rim = 0.460     # Innere Kante des äußeren Gitterrahmens
+trunk_half = 0.210    # Stammöffnung: 0,42 × 0,42 m
+ring_outer = 0.246    # Äußere Kante des Stammrings (Ringbreite 3,6 cm)
+bar_half = 0.020      # Halbe Breite der Achskreuze (4,0 cm)
+diag_off = 0.022      # Diagonalstreben-Versatz in den Ecken
+grate_z0 = 0.024      # Leicht im Erdreich verankert (kein Schwebe-Spalt)
+grate_z1 = 0.046      # 4 mm unter Oberkante Granitrahmen
+
+# --- Graniteinfassung (1,20 × 1,20 × 0,05 m) ---
+curb_frame = extrude2d(
+    [(-outer, -outer), (outer, -outer), (outer, outer), (-outer, outer)],
+    0.0, curb_h,
+    holes=[
+        [(-curb_inner, -curb_inner), (curb_inner, -curb_inner), (curb_inner, curb_inner), (-curb_inner, curb_inner)],
+    ]
+) | mat("granite_curb", color=(0.35, 0.35, 0.34), roughness=0.88)
+
+# --- Vertieftes Erdbeet ---
+soil_bed = box(soil_half * 2, soil_half * 2, soil_h, z0=0.0)
+  | mat("tree_grate_soil", color=(0.19, 0.14, 0.10), roughness=0.95)
+
+# --- Gusseiserner Baumrost (ein wasserdichtes Extrusions-Mesh mit 17 Öffnungen) ---
+# Zentrale Stammöffnung (0,42 × 0,42 m), 8 Seitenfelder und 8 diagonale Eckfelder.
+_trunk_hole = [
+    (-trunk_half, -trunk_half),
+    ( trunk_half, -trunk_half),
+    ( trunk_half,  trunk_half),
+    (-trunk_half,  trunk_half),
+]
+
+_side_holes = [
+    # Nord (+Y)
+    [(-trunk_half, ring_outer), (-bar_half, ring_outer), (-bar_half, grate_rim), (-trunk_half, grate_rim)],
+    [( bar_half,   ring_outer), ( trunk_half, ring_outer), ( trunk_half, grate_rim), ( bar_half,   grate_rim)],
+    # Süd (-Y)
+    [(-trunk_half, -grate_rim), (-bar_half, -grate_rim), (-bar_half, -ring_outer), (-trunk_half, -ring_outer)],
+    [( bar_half,   -grate_rim), ( trunk_half, -grate_rim), ( trunk_half, -ring_outer), ( bar_half,   -ring_outer)],
+    # Ost (+X)
+    [(ring_outer,  bar_half),   (grate_rim,  bar_half),   (grate_rim,  trunk_half), (ring_outer,  trunk_half)],
+    [(ring_outer, -trunk_half), (grate_rim, -trunk_half), (grate_rim, -bar_half),   (ring_outer, -bar_half)],
+    # West (-X)
+    [(-grate_rim,  bar_half),   (-ring_outer,  bar_half),   (-ring_outer,  trunk_half), (-grate_rim,  trunk_half)],
+    [(-grate_rim, -trunk_half), (-ring_outer, -trunk_half), (-ring_outer, -bar_half),   (-grate_rim, -bar_half)],
+]
+
+# Eckfelder diagonal geteilt (3-eckige Öffnungen für klassisches Berliner Muster)
+_c0 = ring_outer
+_c1 = grate_rim
+_d0 = ring_outer + diag_off
+_d1 = grate_rim - diag_off
+
+_corner_holes = [
+    # Nordost (+X, +Y)
+    [(_d0, _c0), (_c1, _c0), (_c1, _d1)],
+    [(_c0, _d0), (_d1, _c1), (_c0, _c1)],
+    # Nordwest (-X, +Y)
+    [(-_d0, _c0), (-_c1, _d1), (-_c1, _c0)],
+    [(-_c0, _d0), (-_c0, _c1), (-_d1, _c1)],
+    # Südost (+X, -Y)
+    [(_d0, -_c0), (_c1, -_d1), (_c1, -_c0)],
+    [(_c0, -_d0), (_c0, -_c1), (_d1, -_c1)],
+    # Südwest (-X, -Y)
+    [(-_d0, -_c0), (-_c1, -_c0), (-_c1, -_d1)],
+    [(-_c0, -_d0), (-_d1, -_c1), (-_c0, -_c1)],
+]
+
+iron_grate = extrude2d(
+    [(-grate_outer, -grate_outer), (grate_outer, -grate_outer), (grate_outer, grate_outer), (-grate_outer, grate_outer)],
+    grate_z0, grate_z1,
+    holes=[_trunk_hole] + _side_holes + _corner_holes
+) | mat("cast_iron_grate", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)

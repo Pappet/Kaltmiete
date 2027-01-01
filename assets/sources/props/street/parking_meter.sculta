@@ -1,0 +1,112 @@
+# Mechanische Parkuhr (props/street/parking_meter.glb)
+# Kaltmiete Basic Asset – Verwitterte 1980er/90er-Jahre Parkuhr im Berliner Straßenbild
+# (Gussmetall-Kopf in stumpfem Grau-Oliv auf verzinktem Stahlpfosten mit Bodenflansch).
+# Maße: Breite 0,22 m, Tiefe 0,16 m, Höhe 1,35 m.
+# Ausrichtung: Z-up in Metern, Boden exakt bei z = 0, symmetrisch um x = 0,
+# Skalenfenster / Vorderseite zeigt nach -Y (+Z in glTF).
+
+# Hilfsfunktion für abgerundetes Bogenprofil in der XY-Ebene (Symmetrie um x = 0)
+def _arch_pts(w, z_bot, z_spring, r_top, n=12) = (
+    [(-w / 2, z_bot), (w / 2, z_bot)]
+    + [(r_top * cos(i * pi / n), z_spring + r_top * sin(i * pi / n)) for i in range(n + 1)]
+)
+
+# 1. Verzinkter Stahlpfosten mit kleinem Bodenflansch (z = 0..1,02 m)
+_flange_raw = revolve([
+    (0.075, 0.000),
+    (0.075, 0.014),
+    (0.071, 0.018),
+    (0.044, 0.020),
+    (0.036, 0.048),
+    (0.029, 0.056),
+    (0.029, 1.015),
+    (0.038, 1.015),
+    (0.038, 1.028),
+    (0.000, 1.028),
+], segs=18)
+
+meter_post = _flange_raw
+  | smooth(35)
+  | mat("meter_post_galv", color=(0.56, 0.58, 0.59), metallic=0.82, roughness=0.46)
+
+# Vier Sechskant-Ankerschrauben auf dem Bodenflansch
+_bolts_list = [
+    cyl(0.006, 0.009, segs=6, z0=0.016)
+      | move(0.059 * cos((45 + i * 90) * pi / 180), 0.059 * sin((45 + i * 90) * pi / 180), 0)
+    for i in range(4)
+]
+meter_bolts = union(_bolts_list)
+  | mat("meter_bolt_dark", color=(0.24, 0.25, 0.26), metallic=0.72, roughness=0.58)
+
+# 2. Gussmetall-Kopf mit rundem Dach (0,22 x 0,14 x 0,34 m, z = 1,01..1,35 m)
+_head_outer = extrude2d(_arch_pts(0.220, 0.000, 0.230, 0.110, 12), -0.070, 0.070)
+  | rot(90, 0, 0)
+  | move(0, 0, 1.010)
+
+# Vertiefter Ausschnitt für das Bogenfenster auf der Vorderseite (-Y)
+_win_cut = extrude2d(_arch_pts(0.156, 0.000, 0.080, 0.078, 10), -0.030, 0.030)
+  | rot(90, 0, 0)
+  | move(0, -0.074, 1.158)
+
+# Dezente Pfosten-Aufnahmehülse unten am Kopf
+_collar = cyl(0.044, 0.034, segs=18, z0=0.990)
+
+# Flache Seitenfuge / Münzbehälter-Klappenvertiefung auf der Rückseite (+Y)
+_vault_recess = box(0.116, 0.010, 0.096, at=(0, 0.068, 1.084))
+
+meter_head = (union([_head_outer, _collar]) | cut(_win_cut) | cut(_vault_recess))
+  | smooth(30)
+  | mat("meter_head_olive", color=(0.38, 0.40, 0.35), metallic=0.38, roughness=0.66)
+
+# 3. Dunkler Fensterrahmen (Bogenblende an der Front -Y)
+_bezel_outer = _arch_pts(0.172, 0.000, 0.086, 0.086, 10)
+_bezel_hole = _arch_pts(0.148, 0.010, 0.082, 0.074, 10)
+_bezel = extrude2d(_bezel_outer, -0.016, 0.016, holes=[_bezel_hole])
+  | rot(90, 0, 0)
+  | move(0, -0.061, 1.152)
+
+# Untere Münzeinwurf-Platte und kleiner dunkler Drehknauf auf der unteren Front (-Y)
+_coin_plate = box(0.046, 0.012, 0.068, at=(0.044, -0.070, 1.082))
+  | bevel(all, 0.003, segs=1)
+_knob_stem = cyl(0.010, 0.014, segs=12, axis=y, at=(-0.042, -0.070, 1.082))
+_knob_bar = box(0.014, 0.014, 0.036, at=(-0.042, -0.073, 1.082))
+  | bevel(all, 0.002, segs=1)
+
+meter_bezel = union([_bezel, _coin_plate, _knob_stem, _knob_bar])
+  | mat("meter_bezel_charcoal", color=(0.17, 0.18, 0.19), metallic=0.45, roughness=0.58)
+
+# 4. Zifferblatt-Karte (vergilbtes Off-White) im vertieften Fenster
+meter_dial = extrude2d(_arch_pts(0.148, 0.000, 0.076, 0.074, 10), -0.006, 0.006)
+  | rot(90, 0, 0)
+  | move(0, -0.056, 1.160)
+  | mat("meter_dial_ivory", color=(0.86, 0.83, 0.75), metallic=0.0, roughness=0.78)
+
+# 5. Verblasste rote "Abgelaufen"-Fahne im Fenster (sauber vor dem Zifferblatt ohne Koplanarität)
+_flag_bar = box(0.112, 0.006, 0.032, at=(0.000, -0.0635, 1.186))
+meter_flag = _flag_bar
+  | mat("meter_flag_crimson", color=(0.64, 0.19, 0.18), metallic=0.05, roughness=0.68)
+
+# 6. Münzschlitz-Vertiefung, Zeiger und einfache Skalenmarkierungen
+_coin_slot = box(0.007, 0.010, 0.036, at=(0.044, -0.074, 1.082))
+_pointer = box(0.006, 0.006, 0.058, at=(0, 0, 0.022))
+  | rot(0, -28, 0)
+  | move(0, -0.0645, 1.226)
+_ticks = [
+    box(0.005, 0.005, 0.014, at=(0, 0, 0.056))
+      | rot(0, -60 + i * 30, 0)
+      | move(0, -0.0625, 1.234)
+    for i in range(5)
+]
+
+meter_accents = union([_coin_slot, _pointer] + _ticks)
+  | mat("meter_slot_void", color=(0.08, 0.08, 0.09), metallic=0.15, roughness=0.72)
+
+# 7. Münzbehälter-Klappe (leicht zurückgesetzt) und Schlüsselschloss auf der Rückseite (+Y)
+_vault_door = box(0.106, 0.010, 0.086, at=(0, 0.068, 1.084))
+  | bevel(all, 0.002, segs=1)
+meter_vault_door = _vault_door
+  | mat("meter_vault_plate", color=(0.31, 0.33, 0.30), metallic=0.42, roughness=0.68)
+
+_lock_cyl = cyl(0.011, 0.010, segs=12, axis=y, at=(0.034, 0.070, 1.084))
+meter_lock = _lock_cyl
+  | mat("meter_lock_steel", color=(0.66, 0.65, 0.58), metallic=0.80, roughness=0.38)

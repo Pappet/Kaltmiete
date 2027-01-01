@@ -1,0 +1,57 @@
+# Absolutes Haltverbot am Mast (props/street/no_parking_sign.glb)
+# Kaltmiete Basic Asset – Deutsches Verkehrszeichen 283 (Absolutes Haltverbot)
+# an verzinktem Stahlmast mit dunklem Sockelkragen und Rohrschellen.
+# Maße: Ø 0,60 m Schildplatte (Mitte bei z = 2,18 m), Gesamthöhe 2,50 m.
+# Ausrichtung: Z-up in Metern, Boden exakt bei z = 0, symmetrisch um x = 0,
+# Vorderseite des Schildes zeigt nach -Y (+Z in glTF).
+
+# 1. Kleiner dunkler Sockelkragen am Boden (z = 0..0,065 m)
+base_collar = cyl(0.056, 0.065, segs=8, z0=0.0)
+  | mat("sign_base_dark", color=(0.17, 0.18, 0.20), metallic=0.62, roughness=0.58)
+
+# 2. Verzinkter Stahlmast (r = 0,028 m, h = 2,48 m) mit Abschlusskappe (Gesamthöhe 2,50 m)
+_post_shaft = cyl(0.028, 2.482, segs=8, z0=0.0)
+post_shaft = _post_shaft
+  | smooth(45)
+  | mat("sign_post_galv", color=(0.58, 0.60, 0.62), metallic=0.80, roughness=0.44)
+
+post_cap = cyl(0.032, 0.024, segs=8, z0=2.476)
+  | mat("sign_cap_dark", color=(0.20, 0.21, 0.23), metallic=0.45, roughness=0.62)
+
+# 3. Zwei einfache Rohrschellen / Halterungen zwischen Mast und Schildrückseite
+_clamp_ring_low = cyl(0.036, 0.028, segs=8, z0=2.016)
+_clamp_bar_low = box(0.052, 0.044, 0.022, at=(0, -0.028, 2.030))
+_clamp_ring_high = cyl(0.036, 0.028, segs=8, z0=2.316)
+_clamp_bar_high = box(0.052, 0.044, 0.022, at=(0, -0.028, 2.330))
+
+clamp_low = union([_clamp_ring_low, _clamp_bar_low])
+  | mat("sign_clamp_steel", color=(0.44, 0.46, 0.48), metallic=0.78, roughness=0.48)
+
+clamp_high = union([_clamp_ring_high, _clamp_bar_high])
+  | mat("sign_clamp_steel", color=(0.44, 0.46, 0.48), metallic=0.78, roughness=0.48)
+
+# 4. Aluminium-Rückplatte des Verkehrszeichens (Ø 0,60 m, z = 2,18 m, nach -Y versetzt)
+sign_back = cyl(0.299, 0.010, segs=16, axis=y, at=(0, -0.044, 2.18))
+  | smooth(35)
+  | mat("sign_back_alu", color=(0.62, 0.64, 0.66), metallic=0.70, roughness=0.42)
+
+# 5. Verblasst-blaue Innenfläche (leicht vor der Rückplatte)
+sign_blue = cyl(0.232, 0.006, segs=16, axis=y, at=(0, -0.050, 2.18))
+  | mat("sign_face_blue", color=(0.14, 0.30, 0.56), metallic=0.05, roughness=0.52)
+
+# 6. Gedämpft-roter Außenring (Ø 0,60 m, Innenradius 0,228 m)
+sign_red_ring = pipe(0.300, 0.228, 0.008, segs=16)
+  | rot(90, 0, 0)
+  | move(0, -0.051, 2.18)
+  | mat("sign_face_red", color=(0.68, 0.14, 0.14), metallic=0.05, roughness=0.50)
+
+# 7. Gekreuzte Diagonalbalken (±45°) auf der Vorderseite (-Y), minimal gestaffelt gegen Koplanarität
+sign_bar_a = box(0.068, 0.005, 0.50, at=(0, 0, 0))
+  | rot(0, 45, 0)
+  | move(0, -0.0540, 2.18)
+  | mat("sign_face_red", color=(0.68, 0.14, 0.14), metallic=0.05, roughness=0.50)
+
+sign_bar_b = box(0.068, 0.005, 0.50, at=(0, 0, 0))
+  | rot(0, -45, 0)
+  | move(0, -0.0545, 2.18)
+  | mat("sign_face_red", color=(0.68, 0.14, 0.14), metallic=0.05, roughness=0.50)

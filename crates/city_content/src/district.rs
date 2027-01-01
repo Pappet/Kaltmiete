@@ -413,7 +413,7 @@ impl PoseDef {
 /// Meter im RON, ganze Millimeter im Speicher. Gleiche Rundung wie
 /// `city_graybox::coords::meters_to_mm`; nicht endliche Werte und Beträge
 /// über [`MAX_PORTAL_COORD_METERS`] lehnt das Lesen ab (`NaN as i32` wäre 0).
-mod meters_as_mm {
+pub(crate) mod meters_as_mm {
     use super::MAX_PORTAL_COORD_METERS;
     use serde::{Deserialize, Deserializer, Serializer};
 
