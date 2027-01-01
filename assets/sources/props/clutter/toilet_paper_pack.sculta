@@ -5,16 +5,15 @@
 # Einzelne Toilettenpapierrolle mit abgerundeten Kanten
 def tp_roll() = revolve([
     (0.021, 0.000),
-    (0.050, 0.000),
-    (0.053, 0.003),
+    (0.053, 0.000),
     (0.053, 0.093),
     (0.050, 0.096),
     (0.021, 0.096),
     (0.021, 0.000),
-], segs=24)
+], segs=16)
 
 _roll = tp_roll()
-_core = pipe(0.0212, 0.019, 0.097) | align_z0(0.002)
+_core = pipe(0.0212, 0.019, 0.097, segs=10) | align_z0(0.002)
 
 # Vier weiße Papierrollen im 2×2-Raster (sitzen innerhalb der Folie ab z = 0.0025)
 rolls = [
@@ -35,7 +34,7 @@ cores = [
 
 # Halbtransparente Kunststoff-Umverpackung + Tragegriff-Naht oben (Boden exakt bei z = 0)
 _wrap_box = box(0.222, 0.222, 0.102, z0=0)
-  | bevel(vertical, 0.052, segs=3)
+  | bevel(vertical, 0.052, segs=2)
   | bevel(top_rim, 0.006, segs=1)
 _top_seam = box(0.18, 0.006, 0.014, z0=0.100)
   | bevel(top_rim, 0.002, segs=1)

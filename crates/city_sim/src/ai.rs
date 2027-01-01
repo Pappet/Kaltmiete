@@ -102,9 +102,9 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, ExecutionMode,
-    NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef,
-    TaskCondition, WaitCondition, binding_name,
+    AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, Entry,
+    ExecutionMode, NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK,
+    SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -752,6 +752,14 @@ impl PlaceIndex {
         }
     }
 
+    /// Wie [`Self::can_enter`], aber unter den Umständen `entry`.
+    pub(crate) fn can_enter_as(&self, place: PlaceId, ctx: &AccessContext, entry: Entry) -> bool {
+        match self.layout_of(place) {
+            Some(layout) => layout.can_enter_as(place, ctx, entry),
+            None => true,
+        }
+    }
+
     /// Reisezeit in Ticks oder `None`, wenn `to` von `from` aus nicht
     /// erreichbar ist. Öffnungszeiten unterwegs werden nicht geprüft (nur am
     /// Ziel bei Ankunft, siehe `score_agent`).
@@ -789,13 +797,12 @@ impl PlaceIndex {
         // steht, erreicht ihre Orte als Weg ohne Uhr; von außen gilt der
         // letzte Einlass. Ob dort etwas Neues beginnen darf, prüfen die
         // Stellen mit `AccessPurpose::Activity`.
-        let at_arrival = AccessContext {
+        let at_arrival = Entry {
             time: Some(arrival),
             inside: Some(from),
             purpose: AccessPurpose::Move,
-            ..ctx.clone()
         };
-        self.can_enter(to, &at_arrival)
+        self.can_enter_as(to, ctx, at_arrival)
     }
 
     /// Wie [`Self::route_ticks`], aber über die Suchen in `memo` (Issue #88).
@@ -831,14 +838,28 @@ impl PlaceIndex {
         if a != b {
             return None;
         }
-        self.layouts[a].1.find_route(from, to, &static_access(ctx))
+        // Ohne Öffnungszeiten, wie mit [`static_access`].
+        let layout = &self.layouts[a].1;
+        layout.graph().find_route(from, to, |edge_from, edge| {
+            let entry = Entry {
+                time: None,
+                inside: Some(edge_from),
+                purpose: ctx.purpose,
+            };
+            layout.can_enter_as(edge.to, ctx, entry)
+        })
     }
 
     /// Kosten der günstigsten erlaubten Kante `from → to`. Entlang einer
     /// Route aus [`Self::route`] ergibt die Summe genau `Route::cost_ticks`.
     pub fn leg_ticks(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<u64> {
         let layout = self.layout_of(from)?;
-        if !layout.can_enter(to, &static_access(ctx)) {
+        let entry = Entry {
+            time: None,
+            inside: ctx.inside,
+            purpose: ctx.purpose,
+        };
+        if !layout.can_enter_as(to, ctx, entry) {
             return None;
         }
         self.edge_ticks(from, to)
@@ -896,10 +917,14 @@ impl PlaceIndex {
 
     /// Alle Orte in derselben Einheit (Wohnung, Laden) oder nur `place` selbst.
     pub fn places_in_unit(&self, place: PlaceId) -> Vec<PlaceId> {
+        self.unit_of(&place).to_vec()
+    }
+
+    /// [`Self::places_in_unit`] ohne Kopie.
+    pub(crate) fn unit_of<'a>(&'a self, place: &'a PlaceId) -> &'a [PlaceId] {
         self.unit_places
-            .get(&place)
-            .cloned()
-            .unwrap_or_else(|| vec![place])
+            .get(place)
+            .map_or(std::slice::from_ref(place), Vec::as_slice)
     }
 
     /// Ausgänge der Einheit von `place` (Issue #51, Entwurf 7.3, K8): Orte
@@ -1807,7 +1832,7 @@ fn candidate_places_from(
         known.extend(k.recent.iter().rev());
     }
     for place in known {
-        for p in places.places_in_unit(place) {
+        for &p in places.unit_of(&place) {
             push(p, CandidateTier::KnownPlace, &mut out);
         }
     }
@@ -1826,6 +1851,8 @@ fn score_agent(
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let rates = &*view.rates;
+    let urgency = household::base_urgency(world);
+    let rules = goods_rules(world);
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return (out, None);
@@ -1896,7 +1923,7 @@ fn score_agent(
                 }
                 // Nur für den Spieler von Hand, oder ohne Anlass: Beides steht ohne Weg,
                 // Slot und Vertrag fest. Verzehr wirbt erst mit seiner Ware.
-                let (tags, urgency) = (&interaction.tags, household::base_urgency(world));
+                let tags = &interaction.tags;
                 if !interaction.modes.contains(&ExecutionMode::Npc)
                     || (!goods::has_goods_effects(interaction)
                         && !view.is_duty(tags)
@@ -1977,7 +2004,7 @@ fn score_agent(
                     ctx,
                     &actor,
                     &goods_view.view(),
-                    goods_rules(world),
+                    rules,
                     false,
                 )
                 .is_err()
@@ -1988,7 +2015,7 @@ fn score_agent(
                 // äße (Entwurf 3.4); Bewertung und Anlass lesen dieselbe
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
                 let advertises = if goods::has_goods_effects(interaction) {
-                    let (catalog, ..) = goods_rules(world);
+                    let (catalog, ..) = rules;
                     match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog) {
                         Ok(plan) => goods::advertised_with(interaction, &plan),
                         Err(_) => continue,
@@ -2004,7 +2031,7 @@ fn score_agent(
                     view.is_duty(&interaction.tags),
                     false,
                     alarm,
-                    household::base_urgency(world),
+                    urgency,
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -2071,14 +2098,12 @@ fn admits_activity(
         Some(without) if view.job_places.binary_search(&place).is_ok() => without,
         _ => &view.access,
     };
-    places.can_enter(
-        place,
-        &AccessContext {
-            time: Some(arrival),
-            purpose: AccessPurpose::Activity,
-            ..access.clone()
-        },
-    )
+    let entry = Entry {
+        time: Some(arrival),
+        inside: access.inside,
+        purpose: AccessPurpose::Activity,
+    };
+    places.can_enter_as(place, access, entry)
 }
 
 /// Nimmt die belegten Kandidaten ([`CandidateScore::free_at`]) aus der Wahl,
@@ -3176,20 +3201,27 @@ fn lacks_occasion(
     if (tags.iter()).any(|t| t == SLEEP_TAG || t == MORNING_TAG) {
         return false;
     }
-    let terms = advertises.iter().filter_map(|(need, &advertised)| {
-        let urgency = match need.as_str() {
-            DUTY_PRESSURE => return None,
-            HOUSEHOLD_PRESSURE => household_urgency,
-            _ => (curves.0.get(need)?).urgency_at(*view.needs.values.get(need)?),
-        };
-        Some((urgency, advertised))
-    });
     let rules = view.decision;
-    let largest = terms.clone().map(|(_, a)| a).max().unwrap_or(0);
+    // Größter beworbener Gewinn insgesamt und unter den spürbaren Bedürfnissen.
+    let (mut largest, mut largest_felt) = (0, None);
+    for (need, &advertised) in advertises {
+        let urgency = match need.as_str() {
+            DUTY_PRESSURE => continue,
+            HOUSEHOLD_PRESSURE => household_urgency,
+            _ => match (curves.0.get(need), view.needs.values.get(need)) {
+                (Some(curve), Some(&value)) => curve.urgency_at(value),
+                _ => continue,
+            },
+        };
+        largest = largest.max(advertised);
+        let unnoticed = urgency < rules.min_occasion_urgency;
+        if !unnoticed {
+            largest_felt = largest_felt.max(Some(advertised));
+        }
+    }
+    // Kein Hauptbedürfnis (`primary_need_share`) ist spürbar.
     largest > 0
-        && terms
-            .filter(|&(_, a)| a as f32 >= rules.primary_need_share * largest as f32)
-            .all(|(urgency, _)| urgency < rules.min_occasion_urgency)
+        && largest_felt.is_none_or(|a| (a as f32) < rules.primary_need_share * largest as f32)
 }
 
 /// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:
