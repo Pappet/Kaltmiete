@@ -1363,25 +1363,35 @@ fn least_recently_visited(
     depart: SimTime,
     wanted: impl Fn(PlaceId) -> bool,
 ) -> Option<Binding> {
-    let catalog = world.resource::<ObjectCatalog>();
+    // Erst die wenigen Typen mit dem Tag, sonst schlüge jedes Objekt im Viertel seinen nach.
+    let types: Vec<&str> = (world.resource::<ObjectCatalog>().objects.values())
+        .filter(|def| def.tags.iter().any(|t| t == tag))
+        .map(|def| def.id.as_str())
+        .collect();
     let tagged = |&(_, entity): &(ObjectId, Entity)| {
-        (world.get::<SmartObject>(entity))
-            .and_then(|o| catalog.objects.get(&o.type_id))
-            .is_some_and(|def| def.tags.iter().any(|t| t == tag))
+        (world.get::<SmartObject>(entity)).is_some_and(|o| types.contains(&o.type_id.as_str()))
     };
     let objects = objects_by_place(world);
     // Wege führen nie in ein anderes Viertel.
-    (routes.places.district_places(here))
+    let mut zones: Vec<(Option<SimTime>, PlaceId)> = (routes.places.district_places(here))
         .map(|meta| meta.id)
         .filter(|&place| wanted(place))
         .filter(|place| objects.get(place).is_some_and(|o| o.iter().any(tagged)))
-        .filter_map(|place| {
-            let route = routes.ticks_on_arrival(here, place, depart)?;
-            let last = visited.and_then(|v| v.0.get(&place).copied());
-            Some((last, route, place))
+        .map(|place| (visited.and_then(|v| v.0.get(&place).copied()), place))
+        .collect();
+    zones.sort_unstable();
+    // Wege sind teuer. Meist reicht der zum ersten, nur bei gleichem Besuch zählen mehrere.
+    zones
+        .chunk_by(|a, b| a.0 == b.0)
+        .find_map(|same| {
+            same.iter()
+                .filter_map(|&(_, place)| {
+                    let route = routes.ticks_on_arrival(here, place, depart)?;
+                    Some((route, place))
+                })
+                .min()
         })
-        .min()
-        .map(|(.., place)| Binding::Place(place))
+        .map(|(_, place)| Binding::Place(place))
 }
 
 /// `FrontOf` (Issue #79): die Außenzone hinter einem Ausgang der Einheit des

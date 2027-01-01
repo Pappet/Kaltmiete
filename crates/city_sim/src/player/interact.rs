@@ -460,8 +460,11 @@ fn check(
 ///
 /// Läuft nach `advance_interactions` und vor `settle_queues`. Ohne Spieler
 /// passiert nichts, und die Eingaben bleiben liegen.
-pub(crate) fn act(world: &mut World) {
-    let mut query = world.query_filtered::<(Entity, &Agent), With<PlayerControlled>>();
+pub(crate) fn act(
+    world: &mut World,
+    // Bleibt bestehen wie in `objects::advance_interactions`.
+    query: &mut QueryState<(Entity, &Agent), With<PlayerControlled>>,
+) {
     let Some((player, id)) = query.iter(world).next().map(|(e, a)| (e, a.id)) else {
         return;
     };

@@ -700,13 +700,19 @@ pub fn apply_completion_effects(
 /// `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag oder Objekt
 /// zwischenzeitlich fehlen). Der Agent wird im Folgetick geweckt und wählt neu
 /// (nicht im selben Tick: `Decide` läuft vor `Execute`).
-pub fn advance_interactions(world: &mut World) {
+///
+/// Die Abfrage `running` bleibt zwischen den Läufen bestehen: Neu aufgebaut ginge sie jedes Mal
+/// alle Archetypen durch, und die werden mit jeder Art von Bewohner mehr.
+pub fn advance_interactions(
+    world: &mut World,
+    running: &mut QueryState<(Entity, &Agent, &ActiveInteraction)>,
+) {
     let now = world.resource::<Clock>().now;
 
     let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
         crate::trace_span!("interactions_scan");
-        let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
-        q.iter(world)
+        running
+            .iter(world)
             .filter(|(_, _, act)| now >= act.ends_at)
             .map(|(e, a, act)| (a.id, e, act.clone()))
             .collect()
