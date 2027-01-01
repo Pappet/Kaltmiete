@@ -1,6 +1,6 @@
 # 0052 – Nacharbeiten zu Kühlschrank, Ruf und Freigabe
 
-- **Status:** vorgeschlagen
+- **Status:** vorgeschlagen, ein Punkt festgelegt, zwei vorläufig
 - **Datum:** 2026-12-23
 - **Phase:** 2 (Issues #94, #99, #100; Folgen von #49 und #51)
 - **Ergänzt:** 0024 (Umkehr nach einem erledigten Ruf), 0025 (Kühlschrank),
@@ -73,7 +73,7 @@ Schaden. Mit zwei Theken (O8) kam der Fall aber in 28 von 36 Läufen vor.
 Ein `debug_assert` vergleicht beide.
 
 **6. Sonntagsschicht (#100, Punkt 2): nicht geändert.**
-*Frage an Peter, Empfehlung: so lassen.*
+**Festgelegt (Peter, 2027-01-01):** Der Bäcker arbeitet weiter sonntags, auch wenn der Laden zu ist.
 
 - Der Anlass (Seed 27, 90 %) besteht nicht mehr: Über 72 Sonntagsschichten
   liegt der Anteil bei mindestens 97 %, im Mittel bei 99 %.

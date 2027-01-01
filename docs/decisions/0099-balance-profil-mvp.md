@@ -1,6 +1,6 @@
 # 0099 – Balance-Profil „MVP“: das erste Haus nach sieben Tagen
 
-- **Status:** vorgeschlagen, zwei Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, drei Punkte festgelegt (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.6)
 - **Ergänzt:** 0093 (Hauskauf, mit Messwerten zu Frage 5), 0060 (Szenario-Start)
@@ -158,14 +158,15 @@ Mieter in C2 sind arbeitslos und im Rückstand, oder Heizung, Herd und Hahn in C
 
 ## Vorläufig, Fragen an Peter
 
-Gebaut ist die Empfehlung.
+Alle drei Punkte hat Peter entschieden, gebaut sind sie so.
 
-1. **Nur die Anzahlung streichen?** Empfehlung: ja, 0 € statt 1.000 €, alles andere wie normal. Der Nachteil:
-   Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
-2. **Zählt die Miete gegen die Sozialleistung?** Festgelegt (Peter, 2027-01-01): ja, was nach Nebenkosten, Grundsteuer und
-   Rate bleibt. Umgesetzt, siehe oben.
-3. **Muss er für Tag 8 nebenher jobben?** Empfehlung: ja. Nur mit der Stelle fehlen an Tag 8 rund 30 €, dann ist
-   es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge das Angebot schon an Tag 2 oder 3.
+1. **Nur die Anzahlung fällt weg:** 0 € statt 1.000 €, alles andere wie normal. **Festgelegt (Peter, 2027-01-01).**
+   Der Nachteil: Wer das Haus verliert, verliert nur 320 €, und abbezahlt ist es erst nach 40 statt 30 Wochen.
+2. **Die Miete zählt gegen die Sozialleistung:** was nach Nebenkosten, Grundsteuer und Rate bleibt. **Festgelegt
+   (Peter, 2027-01-01).** Umgesetzt, siehe oben.
+3. **Für Tag 8 muss er nebenher jobben,** etwa zweimal. **Festgelegt (Peter, 2027-01-01).** Nur mit der Stelle
+   fehlen an Tag 8 rund 30 €, dann ist es Tag 15. Mit 7 % Nebenkosten (280 €) ginge es ohne, aber mit Jobs hinge
+   das Angebot schon an Tag 2 oder 3.
 
 ## Folgen
 

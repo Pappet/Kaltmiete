@@ -126,9 +126,9 @@ fn klinke_gegenueber_dem_band_spion_aussen() {
     for (i, mut d) in every_way(&door).into_iter().enumerate() {
         let model = d.outward(models.leaf(LeafKind::Apartment).unwrap());
         let by = Vec3::X * (LEAF_WIDTH / 2.0);
-        let parts = model.leaf_meshes(by, |_, _| [0.0; 2]);
+        let parts = model.leaf_meshes(by, [0.0; 2], |_, _| [0.0; 2]);
         let find = |is: fn(&crate::models::Surface) -> bool| {
-            let (_, mesh) = parts.iter().find(|(s, _)| is(s)).unwrap();
+            let (_, _, mesh) = parts.iter().find(|(s, _, _)| is(s)).unwrap();
             points(mesh)
         };
         let peephole = find(|s| s.glow[0] > 0.0);
@@ -161,7 +161,7 @@ fn klinke_gegenueber_dem_band_spion_aussen() {
         }
         mirrored.insert(d.plus_z() != d.outside);
         // Gespiegelt liegt außen weiter außen.
-        for (_, mesh) in &parts {
+        for (_, _, mesh) in &parts {
             let (points, normals) = (points(mesh), mesh.attribute(Mesh::ATTRIBUTE_NORMAL));
             let normals = normals.unwrap().as_float3().unwrap();
             let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
@@ -419,7 +419,7 @@ fn licht_wie_beim_quader() {
         let model = d.outward(models.leaf(LeafKind::Apartment).unwrap());
         let sides = d.leaf_sides();
         let seen = std::cell::Cell::new(0);
-        model.leaf_meshes(Vec3::ZERO, |corners, side| {
+        model.leaf_meshes(Vec3::ZERO, [0.0; 2], |corners, side| {
             let (place, facing) = d.triangle_light(corners, side);
             assert_eq!(Some(facing), sides[side as usize].map(|(_, f)| f));
             // Klinken und Spion stehen ganz vor einer Seite.

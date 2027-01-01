@@ -1,6 +1,6 @@
 # 0053 – Dringendes vor der Schicht, kalt essen bei kaputtem Herd
 
-- **Status:** vorgeschlagen, Werte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, Schwelle 30 festgelegt, übrige Werte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-23
 - **Phase:** 3 (Issues #134, #87, #111, #132; dazu #133 und #135)
 - **Ergänzt:** 0013 und 0015 (Stunde vor dem Aufbruch), 0022 (Warten auf die
@@ -195,9 +195,32 @@ hingen, sind angepasst.
 
 ## Fragen an Peter
 
-1. **Schwelle 30 für den Vorrang?** Vorläufig ja.
+1. **Schwelle 30 für den Vorrang:** bleibt. **Festgelegt (Peter, 2027-01-01).**
 2. **Kalt essen: +35 Hunger und −5 Komfort?** Vorläufig ja.
 3. **„Sparsam“ von 24 h auf 20 h?** Empfehlung: ja, das schafft rund 5 h Abstand,
    auch bei zwei Mängeln. Nicht gebaut, denn die 24 h sind festgelegt (O3).
+   *Nachtrag (#132):* **Festgelegt (Peter, 2027-01-01):** 20 h, gebaut. Gemessen mit 24 und mit 20 h:
+
+   | Größte Zeit von Meldung bis Reparatur, Seeds 1–36 | 24 h | 20 h |
+   | --- | ---: | ---: |
+   | ein Herd (`c_flat_2`), Ausfall Freitag 10:30 | 71,4 h | 23,4 h |
+   | ein Herd, Freitag 14:30 | 67,2 h | 67,2 h |
+   | zwei Herde in Haus C, Freitag 10:30 | 73,5 h | 70,7 h |
+   | … Seeds über 72 h | 27 | keiner |
+   | zwei Herde in Haus C, Freitag 14:30 | 69,4 h | 69,4 h |
+
+   - **Der Abstand ist kleiner als geschätzt.** Der Handwerker beginnt samstags bis 10:30 einen Herd. Dauert
+     der erste länger, wartet der zweite bis Montag.
+   - **Es bleibt eine Lücke am frühen Freitag:** Fallen zwei Herde zwischen 07:00 und 09:00 aus, kommt der
+     zweite in 12 von 360 Läufen erst nach mehr als 72 h, höchstens nach 74,9 h. Ab 08:00 hilft die neue Regel
+     (zwei Herde in Haus C: 4 statt 52 von 108 Läufen), davor nicht: Dann ist die Frist auch mit 24 h schon vor
+     der Samstagsschicht um.
+   - **`mini_56_tage_gebraucht`**, Seeds 1–72: rot sind 2 statt 4 Seeds, 6 und 43 statt 6, 27, 43 und 52. Dort
+     sind es drei Reparaturen für einen Samstag, der Höchstwert bleibt bei 74,4 h. Der Median bleibt bei 26,9 h.
+     Geldmenge je Woche unverändert 11.295 bis 12.391 €, kein Auszug, keine Räumung.
+   - `mini_7_tage`, `maengel_14_tage` (je Seeds 1–36) und `mini_56_tage` (Seeds 1–72) sind wie vorher auf allen
+     Seeds grün.
+
+   Test: `two_stoves_on_one_friday_within_72_hours` (Freitag 10:30 und 14:30).
 4. **Soll Dringendes auch nach Feierabend sicher vorgehen?** Empfehlung: eigenes
    Issue, zusammen mit dem Abend aus #159.
