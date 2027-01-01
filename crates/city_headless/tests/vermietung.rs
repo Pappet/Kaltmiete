@@ -7,7 +7,7 @@
 //!   cargo test --release -p city_headless --test vermietung -- --nocapture
 
 use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, resolve_intents};
-use city_core::{FlowCategory, Money, SimTime};
+use city_core::{FlowCategory, Intent, Money, SimTime};
 use city_headless::replay::replay;
 use city_headless::{NavMode, RunConfig, build_world, run};
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
@@ -236,4 +236,37 @@ fn nachspielen() {
     let report = replay(&protocol[..], content(), header.content_checksum).unwrap();
     assert_eq!((report.intents, report.hashes), (4, 2));
     assert_eq!(report.divergence, None);
+}
+
+/// Mit dem Profil „MVP“ (Notiz 0099): Nach dem Kauf an Tag 8 inseriert er, und am Montag darauf
+/// wohnt jemand in C3, auch wenn seine Kasse nach dem Kauf fast leer ist.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn mit_mvp_profil() {
+    let mut registry = content();
+    let file = root().join("scenarios/balance_mvp_29_tage.ron");
+    let mut scenario = ScenarioDef::load(file).unwrap();
+    scenario.intents.push(ScenarioIntent::AdvertiseFlat {
+        at: "8 15:00".into(),
+        unit: "c_flat_3".into(),
+        on: true,
+    });
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let mut sim = build_world(&config, &registry).unwrap().0;
+    sim.run_until(SimTime::at(12, 12, 0), true);
+    assert!(sim.player_house().is_some());
+    let all = sim.player_applicants();
+    let chosen = all.iter().find(|a| a.can_pay).expect("kann zahlen");
+    let accept = Intent::AnswerApplicant {
+        applicant: chosen.number,
+        accept: true,
+    };
+    sim.push_intent(sim.now(), accept).unwrap();
+    sim.run_until(SimTime::at(21, 9, 0), true);
+    let tenants = sim.player_tenants();
+    assert_eq!(tenants.len(), 3);
+    let new = tenants.iter().find(|c| c.unit.0 == FLAT).unwrap();
+    assert_eq!((new.start, new.stats.on_time), (SimTime::at(14, 18, 0), 2));
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }

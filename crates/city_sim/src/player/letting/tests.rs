@@ -575,3 +575,25 @@ fn ohne_inserat_kein_hash() {
     let about = |m: &crate::player::Message| matches!(m.kind, MessageKind::Applications { .. });
     assert!(!mailbox.messages.iter().any(about));
 }
+
+/// Inserieren, zu- und absagen und die Miete nachzahlen geht auch im Autopilot, und er bekommt
+/// dort genauso eine Antwort. Der Autopilot bleibt an.
+#[test]
+fn antwort_im_autopilot() {
+    let registry = registry();
+    let mut l = landlord(&registry);
+    let now = l.sim.now();
+    l.sim.push_intent(now, Intent::SetAutopilot(true)).unwrap();
+    l.sim.step();
+    l.advertise(C3, true);
+    l.until(SimTime::at(4, 11, 0));
+    l.promise(C3);
+    assert_eq!(l.answer(99, false), rejected(LettingError::NoApplicant));
+    let nothing = PlayerEventKind::ArrearsPaid {
+        paid: Money::ZERO,
+        arrears: Money::ZERO,
+    };
+    let amount = Money(1);
+    assert_eq!(l.send(Intent::PayArrears { amount }), nothing);
+    assert!(l.sim.autopilot());
+}

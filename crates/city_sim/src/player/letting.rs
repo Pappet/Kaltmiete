@@ -303,13 +303,13 @@ fn beds(world: &World, home: PlaceId) -> usize {
 
 /// Inseriert `unit` oder zieht das Inserat zurück, und antwortet ihm. Zweimal dasselbe ändert
 /// nichts. Nach einer Zusage bleibt es dabei.
-pub(super) fn advertise(world: &mut World, player: Entity, unit: String, on: bool, now: SimTime) {
+pub(super) fn advertise(world: &mut World, unit: String, on: bool, now: SimTime) {
     let unit = UnitKey(unit);
     let kind = match set_listing(world, &unit, on, now) {
         Ok(()) => PlayerEventKind::FlatAdvertised { unit: unit.0, on },
         Err(error) => PlayerEventKind::LettingRejected(error),
     };
-    job::answer(world, player, kind);
+    job::reply(world, kind);
 }
 
 fn set_listing(
@@ -336,7 +336,7 @@ fn set_listing(
 }
 
 /// Sagt dem Bewerber `number` zu oder ab und antwortet dem Spieler.
-pub(super) fn answer(world: &mut World, player: Entity, number: u32, accept: bool, now: SimTime) {
+pub(super) fn answer(world: &mut World, number: u32, accept: bool, now: SimTime) {
     let kind = match decide(world, number, accept, now) {
         Ok(moves_in_at) => PlayerEventKind::ApplicantAnswered {
             applicant: number,
@@ -344,7 +344,7 @@ pub(super) fn answer(world: &mut World, player: Entity, number: u32, accept: boo
         },
         Err(error) => PlayerEventKind::LettingRejected(error),
     };
-    job::answer(world, player, kind);
+    job::reply(world, kind);
 }
 
 /// Der Einzug nach einer Zusage, `None` nach einer Absage.

@@ -528,15 +528,15 @@ pub(crate) fn act(
                 interaction,
             } => choose(world, id, player, object, interaction),
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
-            PlayerCommand::PayArrears { amount } => pay_arrears(world, player, amount, now),
+            PlayerCommand::PayArrears { amount } => pay_arrears(world, amount, now),
             PlayerCommand::UseItem { item, action } => {
                 hands::use_item(world, id, player, item, action);
             }
             PlayerCommand::AdvertiseFlat { unit, on } => {
-                letting::advertise(world, player, unit, on, now);
+                letting::advertise(world, unit, on, now);
             }
             PlayerCommand::AnswerApplicant { applicant, accept } => {
-                letting::answer(world, player, applicant, accept, now);
+                letting::answer(world, applicant, accept, now);
             }
         }
     }
@@ -681,15 +681,11 @@ fn report(world: &mut World, id: AgentId, player: Entity, object: ObjectId) {
 
 /// Zahlt bis zu `amount` auf seinen Mietrückstand und antwortet ihm, auch im Autopilot. Ohne
 /// Mietvertrag passiert nichts.
-fn pay_arrears(world: &mut World, player: Entity, amount: Money, now: SimTime) {
+fn pay_arrears(world: &mut World, amount: Money, now: SimTime) {
     let paid = household_of_player(world)
         .and_then(|household| rent::pay_by_hand(world, household, amount, now));
     if let Some((paid, arrears)) = paid {
-        job::answer(
-            world,
-            player,
-            PlayerEventKind::ArrearsPaid { paid, arrears },
-        );
+        job::reply(world, PlayerEventKind::ArrearsPaid { paid, arrears });
     }
 }
 
