@@ -172,6 +172,8 @@ pub struct Player {
     mood: Mood,
     mood_until: SimTime,
     end: SimTime,
+    /// Ab dieser Nummer ist die Post neu.
+    next_post: u64,
     /// Wie oft er etwas tat und was die Simulation antwortete.
     pub done: BTreeMap<String, u64>,
 }
@@ -190,6 +192,7 @@ impl Player {
             mood: Mood::Any,
             mood_until: SimTime::ZERO,
             end: SimTime::ZERO,
+            next_post: 0,
             done: BTreeMap::new(),
         }
     }
@@ -205,8 +208,24 @@ impl Player {
             }
             self.turn(game)?;
             self.pass_time(game, end)?;
+            self.read_post(game);
         }
         Ok(())
+    }
+
+    /// Zählt neue Nachrichten nach ihrer Art: Was ihm geschah, steht im Postfach.
+    fn read_post(&mut self, game: &Game) {
+        for message in game
+            .sim
+            .player_messages()
+            .filter(|m| m.id >= self.next_post)
+        {
+            let kind = format!("{:?}", message.kind);
+            let name = kind.split([' ', '(', '{']).next().unwrap_or_default();
+            *self.done.entry(format!("Post: {name}")).or_default() += 1;
+        }
+        let last = game.sim.player_messages().last();
+        self.next_post = last.map_or(self.next_post, |m| m.id + 1);
     }
 
     fn count(&mut self, what: impl Into<String>) {

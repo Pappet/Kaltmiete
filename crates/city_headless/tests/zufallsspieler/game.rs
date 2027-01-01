@@ -63,6 +63,8 @@ pub struct Start {
     pub scenario: ScenarioDef,
     pub nav: NavMode,
     pub sabotage: Option<Sabotage>,
+    /// Die Rate für das gekaufte Haus ist zu hoch für ihn.
+    pub high_rate: bool,
 }
 
 impl Start {
@@ -73,7 +75,11 @@ impl Start {
         registry
     }
 
+    /// Was am Content anders ist, auch beim Laden und Nachspielen.
     fn spoil(&self, registry: &mut Registry) {
+        if self.high_rate {
+            registry.balance.estate.weekly_rate = Money(90_000);
+        }
         if self.sabotage == Some(Sabotage::NoFood) {
             let meals = [
                 "stove.cook",

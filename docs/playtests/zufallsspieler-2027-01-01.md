@@ -5,7 +5,8 @@ Hier spielt ein Programm, das wahllos abbricht, lädt, kündigt, Ware herumträg
 
 **Ergebnis: im Spiel kein Fehler gefunden.** Kein Absturz, kein Verlust von Geld oder Ware, keine Sackgasse.
 
-- **Stand:** main mit #331 und #332, Linux-Container, mit eingeschalteten `debug_assert`.
+- **Stand:** main mit #331 und #332, Linux-Container, mit eingeschalteten `debug_assert`. Ein Teil
+  lief auch nach #328 (Hauskauf), siehe Tabelle.
 - **Nicht geprüft:** Windows, echte Grafikkarte, Ton, ob Texte verständlich sind und wie es sich anfühlt.
 
 ## Was gelaufen ist
@@ -16,8 +17,22 @@ Hier spielt ein Programm, das wahllos abbricht, lädt, kündigt, Ware herumträg
 | Vertretung im Kiosk hängt aus (Notiz 0094) | 12 | bis 3 Spieltage | alle gut |
 | mit Körpern in LOD 0 | 10 | bis 2 Spieltage | alle gut |
 | ab dem Tag vor der Räumung | 6 | bis 14 Spieltage | alle gut |
-| neues Spiel | 3 | bis 35 Spieltage | alle gut |
-| wahllose Tasten im ganzen Programm ohne Bild | 17 | 900 Einfälle | alle gut |
+| neues Spiel | 6 | bis 35 Spieltage | alle gut |
+| wahllose Tasten im ganzen Programm ohne Bild | 33 | 900 Einfälle | alle gut |
+
+Mit #328:
+
+| Lage | Spiele | Dauer je Spiel | Ergebnis |
+| --- | ---: | --- | --- |
+| beim Makler mit 1.500 € | 16 | bis 3 Spieltage | alle gut |
+| beim Makler mit 1.500 € | 25 | bis 28 Spieltage | alle gut |
+| dasselbe mit Raten, die er kaum zahlen kann | 16 | bis 28 Spieltage | alle gut |
+| sechs Vorlagen und die Vertretung, je 6 Seeds | 42 | bis 3 Spieltage | alle gut |
+| mit Körpern in LOD 0 | 3 | bis 2 Spieltage | alle gut |
+
+Mit der normalen Rate fiel in den 16 ausgezählten langen Spielen keine aus: Mieten und Sozialleistung reichten.
+Erst mit 900 € je Woche ging das Haus zurück, in 5 von 6 Käufen. Auch danach kam er wieder auf die Beine. Mit dem
+Hauskauf nicht geprüft sind die wahllosen Tasten.
 
 Geprüft wird nach jedem Schritt: Geld, Ware, Pfand, Bedürfnisse, hängende Tätigkeiten, eine Antwort auf jede
 Wahl. Am Ende: Nachspielen mit gleichen Hashes, obwohl unterwegs geladen wurde, die Erwartungen für die Bewohner,
@@ -31,7 +46,7 @@ alle 30 Einfälle nur mit Tasten zurück ins Spiel und kann gehen, und jedes Pro
 | Verkäufer arbeitet nur 85 bis 89 % der Schicht | Der Spieler steht den ganzen Tag an der Theke (Notiz 0061). |
 | Kiosk öffnet erst 09:19 | Er nahm die Vertretung an und kam nicht (Notiz 0094). |
 | Bäcker arbeitet nur 68 bis 86 % | Der Spieler hat dort die Stelle (`aushilfe_8_tage.ron`). |
-| im Autopilot nach 18:15 noch im Kiosk | Er trug die letzte Kiste ins Lager und geht danach. |
+| im Autopilot um 18:15 noch im Kiosk | Er trug die letzte Kiste ins Lager und geht danach. |
 | Simulation sieht ihn auf dem Gehweg | Er steht in der Gasse zwischen Haus A und B, die zu keinem Ort gehört (Notiz 0050). |
 
 ## Aufgefallen, Entscheidung offen

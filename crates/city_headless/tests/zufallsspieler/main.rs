@@ -21,8 +21,8 @@
 //!   -p city_headless --test zufallsspieler -- --ignored --nocapture
 //! ```
 //!
-//! `ZUFALL_VORLAGE` ist eine Datei aus `scenarios/start/` oder `vertretung`, ohne sie sind es
-//! alle.
+//! `ZUFALL_VORLAGE` ist eine Datei aus `scenarios/start/` `vertretung` oder `ratennot`, ohne
+//! sie sind es alle.
 //! `ZUFALL_NAV=grid` rechnet mit Körpern in LOD 0 wie das Spiel. Der Seed gilt dem Spieler, das
 //! Viertel bleibt das der Vorlage.
 
@@ -40,6 +40,10 @@ use std::collections::BTreeMap;
 /// Kiosks weggezogen, und am Brett hängt die Vertretung für Montag (Notiz 0094).
 const SUBSTITUTE: &str = "vertretung";
 
+/// Wie `makler`, aber mit einer Rate, die er kaum zahlen kann: Sonst fällt nie eine aus, und das
+/// Haus geht nie zurück (Notiz 0093).
+const STRAPPED: &str = "ratennot";
+
 fn start(template: &str, nav: NavMode) -> Start {
     let scenario = if template == SUBSTITUTE {
         let path = root().join("scenarios/vertretung_28_tage.ron");
@@ -52,13 +56,19 @@ fn start(template: &str, nav: NavMode) -> Start {
             ..ScenarioDef::load(path).unwrap()
         }
     } else {
-        let path = root().join(format!("scenarios/start/{template}.ron"));
+        let file = if template == STRAPPED {
+            "makler"
+        } else {
+            template
+        };
+        let path = root().join(format!("scenarios/start/{file}.ron"));
         ScenarioDef::load(path).unwrap()
     };
     Start {
         scenario,
         nav,
         sabotage: None,
+        high_rate: template == STRAPPED,
     }
 }
 
@@ -69,7 +79,7 @@ fn templates() -> Vec<String> {
         .filter(|p| p.extension().is_some_and(|e| e == "ron"))
         .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
         .collect();
-    names.push(SUBSTITUTE.into());
+    names.extend([SUBSTITUTE, STRAPPED].map(str::to_owned));
     names.sort_unstable();
     names
 }
