@@ -1,6 +1,6 @@
 use super::*;
 use crate::act_hud::OFFER_LINES;
-use crate::hud::LABEL_SIZE;
+use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::locks::tests::game;
 use crate::walk_tests::registry;
 use city_core::{Intent, ObjectId, TimeScale, Vec3};
@@ -135,7 +135,7 @@ fn gruende_sind_kurz_und_lesbar() {
                 }
                 widest[1] = widest[1].max(len(&line));
             }
-            let width = len(&line) as f32 * 0.602 * LABEL_SIZE + 16.0;
+            let width = len(&line) as f32 * CHAR_WIDTH * LABEL_SIZE + 16.0;
             assert!(width < 800.0, "{line}: {width} px");
         }
     };
@@ -591,7 +591,7 @@ fn stufen_der_beduerfnisse() {
     assert_eq!(labels(21.0)[..2], ["!Hunger", "!Durst"]);
     assert_eq!(labels(23.0)[..2], ["Hunger", "!Durst"]);
     // Auch mit „!“ passt der Name vor den Balken (`act_hud`: 63 Pixel).
-    let width = |l: String| len(&l) as f32 * 0.602 * LABEL_SIZE;
+    let width = |l: String| len(&l) as f32 * CHAR_WIDTH * LABEL_SIZE;
     assert!(labels(0.0).into_iter().all(|l| width(l) <= 63.0));
     // Abgerundet, und nie über den Rand.
     assert_eq!(rows(99.9)[0].percent, 99);

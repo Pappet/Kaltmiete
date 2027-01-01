@@ -10,6 +10,7 @@ use crate::intent_log::LogEntry;
 use crate::locks::tests::{foot, game, now};
 use crate::player::tests::{frames, key, tap};
 use crate::walk_tests::registry;
+use bevy::window::PrimaryWindow;
 use city_sim::object_id;
 use city_sim::player::{HaltReason, MessageKind};
 

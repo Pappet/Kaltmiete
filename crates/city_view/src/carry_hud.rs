@@ -10,7 +10,7 @@ use crate::act_text;
 use crate::aim::shown;
 use crate::bridge::{Content, Sim};
 use crate::carry::{self, Bag};
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND, set_text};
+use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, set_text, text_box};
 use crate::player::ViewMode;
 
 /// Mehr Zeilen hat die Liste nicht; was darüber geht, zählt die letzte. Hände und Tasche fassen
@@ -63,7 +63,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
                 row_gap: px(2),
                 ..default()
             },
-            BackgroundColor(TEXT_BACKGROUND),
+            text_box(),
             Visibility::Hidden,
             ChildOf(root.0),
         ))

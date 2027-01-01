@@ -301,7 +301,7 @@ pub fn spawn(
                 padding: UiRect::axes(px(8), px(4)),
                 ..default()
             },
-            BackgroundColor(crate::hud::TEXT_BACKGROUND),
+            crate::hud::text_box(),
             Visibility::Hidden,
         ));
 }

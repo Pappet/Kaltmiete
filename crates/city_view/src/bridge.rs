@@ -33,14 +33,17 @@
 //!   `city_scene`, und `glide` glättet darin Sprünge; alle Darstellungssysteme
 //!   lesen nur sie.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
+use city_graybox::{Furnishing, Graybox};
 use city_save::session::Cadence;
 use city_scene::{AgentVisual, Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
+use city_sim::intents::wants_autopilot;
 use city_sim::player::Stop;
 use city_sim::{IntentError, SimWorld};
 
@@ -81,6 +84,8 @@ pub struct Content {
     pub registry: Registry,
     pub district: String,
     pub layout: SceneLayout,
+    /// Graubox und Möbel des Viertels. Sie kosten beim Start am meisten und entstehen nur einmal.
+    pub built: Arc<(Graybox, Furnishing)>,
 }
 
 impl Content {
@@ -300,22 +305,8 @@ impl Clockwork {
             }
         }
         sim.push_intent(tick, intent.clone())?;
-        match intent {
-            Intent::SetAutopilot(on) => self.autopilot = Some(on),
-            Intent::PlayerPose { .. }
-            | Intent::ChooseInteraction { .. }
-            | Intent::AbortInteraction
-            | Intent::CompleteInteraction { .. }
-            | Intent::AutomateInteraction
-            | Intent::UseItem { .. } => self.autopilot = Some(false),
-            Intent::ReportDefect { .. }
-            | Intent::MarkMessagesRead { .. }
-            | Intent::SetFocus { .. }
-            | Intent::SwitchLamp { .. }
-            | Intent::SetDoor { .. }
-            | Intent::PayArrears { .. }
-            | Intent::SetLapse(_)
-            | Intent::SetTimeScale(_) => {}
+        if let Some(on) = wants_autopilot(&intent) {
+            self.autopilot = Some(on);
         }
         self.log.sent(tick, intent);
         Ok(())
@@ -724,6 +715,7 @@ mod tests {
                 registry,
                 district: "mini".into(),
                 layout,
+                built: default(),
             })
             .insert_resource(Clockwork::new(TimeScale::X1))
             .add_plugins(BridgePlugin);

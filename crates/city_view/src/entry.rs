@@ -73,7 +73,7 @@ pub fn start_point(args: &Args, scenario: &ScenarioDef, content: &Content) -> (V
 /// Am Personalplatz der Theke `key`, mit Blick über sie zur Kundschaft und so weit
 /// hinunter, dass sie im Fadenkreuz liegt.
 fn behind_till(content: &Content, key: &str) -> Option<(Vec3, f32, f32)> {
-    let (_, furniture) = city_graybox::furnish_registry(&content.registry, &content.district)?;
+    let (_, furniture) = &*content.built;
     let placement = furniture.placements.iter().find(|p| p.object == key)?;
     let counter = furniture.boxes.iter().find(|b| b.object == key)?;
     let staff = |s: &&city_graybox::SlotPlacement| s.binding == SlotBinding::Staff;

@@ -5,13 +5,13 @@ use bevy::prelude::*;
 
 use crate::act_hud::{BLOCKED, FREE, TEXT_SIZE};
 use crate::aim::shown;
-use crate::hud::{HudRoot, Labels, set_text};
+use crate::hud::{CHAR_WIDTH, HudRoot, Labels, set_text};
 use crate::menu::Menu;
 use crate::menu_text::{self, MENU_CHARS, MENU_LINES, MESSAGE_CHARS};
 use crate::post_hud::{color, show_line};
-use crate::recap_hud::{BACKGROUND, CHAR, GAP, LINE_HEIGHT, TITLE_SIZE};
+use crate::recap_hud::{BACKGROUND, GAP, LINE_HEIGHT, TITLE_SIZE};
 
-const WIDTH: f32 = MENU_CHARS as f32 * CHAR * TEXT_SIZE + 4.0;
+const WIDTH: f32 = MENU_CHARS as f32 * CHAR_WIDTH * TEXT_SIZE + 4.0;
 /// Zeilen der längsten Meldung, mit einer Zeile Luft für den Umbruch an Wörtern.
 const MESSAGE_LINES: usize = MESSAGE_CHARS / MENU_CHARS + 1;
 /// Höhe der vollsten Seite: Überschrift, bis zu zwei Zeilen darunter, Mitte, Meldung, Tasten.
