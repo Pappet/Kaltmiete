@@ -56,7 +56,7 @@ machte jede Farbkorrektur Spielstände ungültig (wie Notiz 0069, Punkt 6).
 | --- | --- | --- |
 | Raum- und Treppenlampen | warm, Röhren kühl | wie heute (`Lamps`, Notiz 0068) |
 | Straßenlaterne | warmer Kegel auf Gehweg und Fassade | mit der Dunkelheit, wie heute |
-| Ladenschild | weicher Schein auf Fassade und Gehweg | im Dunkeln |
+| Ladenschild | weicher Schein auf Fassade und Gehweg | im Dunkeln während der Öffnungszeit |
 | Fenster mit Licht | fällt nachts auf Gehweg und Hof | mit dem Raum, ohne eigene Regel |
 | Backofen | orange Glut auf Boden und Gegenüber | solange gebacken wird |
 | Fernseher | bläulich, wechselt langsam | solange jemand schaut |
@@ -160,5 +160,5 @@ Schritt 2 löst das Treppenhaus. Nach jedem Schritt kann man aufhören und hat e
    2027-01-01). Gebaut, Notiz 0068.
 2. **Dürfen unbeleuchtete Räume dunkler werden als heute?** Empfehlung: ja, innen das halbe Restlicht,
    draußen unverändert. Erst Dunkelheit macht Lampen sichtbar.
-3. **Wann leuchten Ladenschilder?** Empfehlung: im Dunkeln bis zum Ladenschluss, morgens ab Öffnung.
+3. **Wann leuchten Ladenschilder?** Im Dunkeln bei offenem Laden (Peter, 2027-01-01), mit Schritt 3.
 4. **Mit Schritt 1 beginnen, sobald #282 und #350 zusammengeführt sind?** Ja (Peter, 2027-01-01).
