@@ -347,7 +347,7 @@ fn koerper_nur_im_autopilot() {
     };
     let mut households = sim.world_mut().resource_mut::<Households>();
     households.0.insert(household, home);
-    crate::player::relink_player(sim.world_mut(), &crate::test_support::registry());
+    crate::player::relink_player(sim.world_mut());
     focus(&mut sim, IN_SHOP);
     sim.step();
     assert!(!is_full(&sim, ID));

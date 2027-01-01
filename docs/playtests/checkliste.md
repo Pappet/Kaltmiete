@@ -21,7 +21,7 @@ Das ist bekannt oder so gewollt:
 - Am ersten Morgen ist Durst rot (0060/1).
 - Den eigenen Körper sieht man nicht, im Beobachter nur im Autopilot (`docs/compat.md`).
 - Ab 20× stehen Figuren in festen Posen und gleiten, bei 120× und „Max“ fährt keine Tram (0054, 0087/7).
-- Was Bewohner ablegen, kann in Möbeln oder Kulisse stecken (0089, offen in #127).
+- Was jemand ablegt, kann in Kulisse stecken, etwa in der Telefonzelle, aber nicht in Möbeln, Türen oder Treppen (0092/5).
 - „Abgeschlossen“, obwohl das Türblatt noch offen steht, weil gerade jemand hindurchging (0043/1).
 - Mit `--scenario`, `--fp` oder `--beobachter` gibt es weder Menü noch Spielstände (0074).
 
