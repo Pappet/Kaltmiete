@@ -169,6 +169,7 @@ Nur die Ansicht ändert sich: kein neuer Zustand, kein Hash, kein Speicherformat
 | Eingabe | inserieren, Inserat zurückziehen, zusagen |
 | `Entf`, Rücktaste | absagen |
 | `J` | bestätigt die Frage, sonst ohne Wirkung |
+| `Esc` | nimmt erst die Frage zurück, dann schließt es den Kasten (Notiz 0074) |
 
 **Endgültiges fragt nach:** Zusage, Absage und ein Inserat, auf das schon jemand wartet. Die Frage nennt die Folgen, und nur
 `J` bestätigt sie. Eingabe prallt ab, ein Doppeldruck sagt also niemandem zu. Ein Pfeil nimmt die Frage zurück.

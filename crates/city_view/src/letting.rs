@@ -103,6 +103,13 @@ impl Lettings {
         *self = Self::default();
     }
 
+    /// `Esc`: nimmt erst die Frage zurück, dann schließt es.
+    pub fn back(&mut self) {
+        if self.ask.take().is_none() {
+            self.close();
+        }
+    }
+
     fn choose(&mut self, entries: &[Pick], row: usize) {
         (self.pick, self.row) = (entries.get(row).cloned(), row);
     }

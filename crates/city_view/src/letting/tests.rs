@@ -3,7 +3,9 @@
 use super::*;
 use crate::act::tests::{clock, note, pace, playing_scenario, record_path, replayed, sim};
 use crate::args::{Args, PlayerChoice};
+use crate::carry::Bag;
 use crate::intent_log::LogEntry;
+use crate::player::Player;
 use crate::player::tests::{frames, key, tap};
 use city_content::ScenarioDef;
 use city_core::{RepairBy, SimTime, TimeScale};
@@ -342,6 +344,46 @@ fn nur_ein_kasten() {
     assert_eq!(open(&app), (false, false, false));
     tap(&mut app, KeyCode::KeyM);
     assert_eq!(open(&app), (false, false, false), "dort sind es die Möbel");
+}
+
+/// `Esc` nimmt erst die Frage zurück, dann schließt es den Kasten, dann die Tasche, und der Zeiger
+/// bleibt gefangen. Zugesagt ist nichts. Erst danach gehört die Taste dem Menü oder dem Zeiger.
+#[test]
+fn esc_erst_die_frage_dann_der_kasten() {
+    let mut app = landlord(2);
+    let (before, all) = (wishes(&app).len(), waiting(&app));
+    app.world_mut()
+        .resource_mut::<Player>()
+        .capture_pointer(true);
+    let caught = |app: &mut App| {
+        let mut player = app.world_mut().resource_mut::<Player>();
+        let was = player.capture_pointer(true);
+        player.capture_pointer(was);
+        was
+    };
+    app.init_resource::<Bag>();
+    app.world_mut().resource_mut::<Bag>().open = true;
+    tap(&mut app, KeyCode::KeyM);
+    tap(&mut app, KeyCode::Enter);
+    let state = |app: &App| {
+        let bag = app.world().resource::<Bag>().open;
+        (lettings(app).ask.is_some(), lettings(app).open, bag)
+    };
+    assert_eq!(state(&app), (true, true, true));
+    let pick = lettings(&app).pick.clone();
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), (false, true, true));
+    assert_eq!(lettings(&app).pick, pick, "die Wahl bleibt");
+    tap(&mut app, KeyCode::KeyJ);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), (false, false, true));
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), (false, false, false));
+    assert!(caught(&mut app));
+    tap(&mut app, KeyCode::Escape);
+    assert!(!caught(&mut app), "jetzt ist nichts mehr offen");
+    frames(&mut app, 10);
+    assert_eq!((wishes(&app).len(), waiting(&app)), (before, all));
 }
 
 /// `J` heißt im Postfach „selbst reparieren“ und hier „ja“. Es gilt nur dem offenen Kasten, auch
