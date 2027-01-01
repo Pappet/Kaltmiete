@@ -199,6 +199,19 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_vor_der_raeum
 - In der ersten Nacht gibt es vielleicht nichts zu essen (0070/15). Karton 10 € (0070/8).
 - Mieten am Schwarzen Brett ohne Vermieter (0070/11). Spaß und Gesellschaft bleiben lange leer (0070/16).
 
+### Eigenes Haus vermieten
+
+```text
+cargo run --release -p city_view -- --scenario scenarios/start/eigenes_haus.ron
+```
+
+- [ ] Di 09:45 vor Haus C, das gerade gekauft ist. Mit `M` und Eingabe C3 inserieren, um 10:00 kommen die ersten
+  Bewerber. Vergleichen, zusagen (Eingabe, dann `J`), am Montag um 18:00 zieht jemand ein. Mit Warten und
+  Schlafen oder `O` geht es schnell.
+- Eigener Kasten statt im Postfach (0098/10). Eingabe fragt, `J` bestätigt (0098/11). Wörter für das Wesen (0098/12).
+- Zahl der Bewerber und wie lange sie warten (0098/5, 0098/7). Meldet sich an einem Tag niemand, kommen am nächsten neue.
+- So gewollt: Einzug nur montags, in C3 wohnt immer nur einer, und die Möbel stehen schon darin.
+
 ### Wenn noch Lust ist
 
 | Vorlage in `scenarios/start/` | Wozu |

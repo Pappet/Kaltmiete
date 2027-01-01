@@ -152,6 +152,10 @@ pub struct PlayerStartDef {
     /// Schicht, ist heute seine erste, sonst die nächste.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    /// Gebäude, das er beim Einzug kauft (M5, Notiz 0098): Anzahlung und Nebenkosten gehen von
+    /// `balance` ab, der Rest läuft in Raten. Es muss das sein, das der Makler anbietet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub house: Option<String>,
     /// Ohne Sozialleistung (Issue #171), um den Weg allein über Arbeit zu prüfen. Geschrieben nur,
     /// wenn gesetzt.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
