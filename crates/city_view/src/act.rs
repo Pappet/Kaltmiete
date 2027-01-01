@@ -389,7 +389,10 @@ fn paused_keys(
     let by_hand = matches!(aim.as_deref(), Some(Aim::Door { .. } | Aim::Switch(_)));
     let panel = resting.is_some_and(|r| r.panel.is_some());
     let sells = desk.is_some_and(|d| d.busy());
-    let pays = post.is_some_and(|p| p.open && p.mail(&sim.0).payable().is_some());
+    let mail = post.as_ref().filter(|p| p.open).map(|p| p.mail(&sim.0));
+    let pays = mail.as_ref().is_some_and(|m| m.payable().is_some());
+    let choices = mail.and_then(|m| m.repairable());
+    let (orders, myself) = choices.map_or((false, false), |c| (c.craftsman, c.myself));
     let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
     let wanted = [
         (KeyCode::KeyE, panel || by_hand || offer.row().is_some()),
@@ -398,8 +401,9 @@ fn paused_keys(
         (KeyCode::KeyV, true),
         (KeyCode::KeyO, true),
         (KeyCode::KeyK, sells),
-        (KeyCode::Enter, panel || sells || pays),
-        (KeyCode::NumpadEnter, panel || sells || pays),
+        (crate::post::MYSELF, myself),
+        (KeyCode::Enter, panel || sells || pays || orders),
+        (KeyCode::NumpadEnter, panel || sells || pays || orders),
     ];
     if wanted.iter().any(|&(key, on)| on && keys.just_pressed(key)) {
         note.show(PAUSED.to_owned(), NOTE_SECONDS);
@@ -458,6 +462,8 @@ pub fn answers(
             PlayerEventKind::GoodsReturned { .. }
                 | PlayerEventKind::DefectReported { .. }
                 | PlayerEventKind::ReportRejected(_)
+                | PlayerEventKind::RepairDecided { .. }
+                | PlayerEventKind::RepairRejected(_)
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick

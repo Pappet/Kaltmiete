@@ -356,6 +356,8 @@ fn missing(tag: &str) -> &'static str {
         "drink" => "kein Getränk dabei",
         "gig_crate" => "keine Kiste dabei",
         "ready_meal" => "nichts zu essen dabei",
+        "toolbox" => "kein Werkzeug dabei",
+        "spare_part" | "part_valve" => "kein Ersatzteil dabei",
         _ => "etwas fehlt",
     }
 }
@@ -474,6 +476,8 @@ pub fn note(
                 reported(object.map(|o| o.name.as_str()), *deadline)
             }
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
+            PlayerEventKind::RepairDecided { by } => house::decided(*by).into(),
+            PlayerEventKind::RepairRejected(error) => refused(&house::undecided(*error)),
             // Bei einem Gegenstand zählt der Abstand, nicht nur der Raum (Notiz 0081).
             PlayerEventKind::ItemRejected {
                 error: InteractionError::OutOfReach,

@@ -3,6 +3,8 @@
 //!
 //! `P` öffnet und schließt, Pfeil hoch und runter wählen, Eingabe meldet den gewählten
 //! Mangel oder zahlt bei einer Nachricht zur offenen Miete den Rückstand, alles nur zu Fuß.
+//! Bei einem Mangel in seinem Haus beauftragt sie den Handwerker, und `J` heißt: selbst machen
+//! (Notiz 0097).
 //! Das Spiel läuft dabei weiter, gehen und umsehen gehen auch.
 //! Die Nachrichten und Mängel gehören der Simulation; beide Änderungen, melden und als
 //! gelesen markieren, gehen als Wunsch an den Takt ([`Clockwork::acts`]).
@@ -24,12 +26,13 @@
 use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
 use city_content::Registry;
-use city_core::{Intent, ObjectId};
+use city_core::{Intent, ObjectId, RepairBy};
 use city_sim::SimWorld;
 use city_sim::craft::CraftJobs;
 use city_sim::player::Message;
 
 use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
+use crate::aim::AimedObject;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
 use crate::camera::{ViewWindow, unfocused};
 use crate::player::{self, ViewMode, first_person, toggle};
@@ -41,6 +44,8 @@ const TOAST_SECONDS: f32 = 6.0;
 /// Eine gehaltene Pfeiltaste blättert nach dieser Zeit weiter, dann in diesem Takt.
 const REPEAT_AFTER: f32 = 0.4;
 const REPEAT_EVERY: f32 = 0.1;
+/// „Mache ich selbst“, bei einem Mangel in seinem Haus.
+pub const MYSELF: KeyCode = KeyCode::KeyJ;
 /// Antwort auf eine Meldung in der Pause: Gesendet würde nichts.
 pub const PAUSED: &str = "Pause – erst mit der Leertaste weiter";
 
@@ -109,6 +114,7 @@ impl Post {
             rent: sim.player_rent(),
             ordered: broken.filter(|id| jobs.contains_key(id)).collect(),
             defects,
+            house: sim.player_house_defects(),
             messages: messages.map(|m| (m, self.unread(m))).collect(),
             pick: self.pick,
         }
@@ -118,16 +124,14 @@ impl Post {
         (self.pick, self.row) = (entries.get(row).copied(), row);
     }
 
-    /// Öffnet auf dem ersten ungemeldeten Mangel, sonst auf der neuesten Nachricht.
-    pub fn show(&mut self, sim: &SimWorld) {
+    /// Öffnet auf dem, was am meisten drängt ([`Mail::most_urgent`]). `aimed` ist das Möbel im
+    /// Fadenkreuz.
+    pub fn show(&mut self, sim: &SimWorld, aimed: Option<ObjectId>) {
         let mail = self.mail(sim);
-        let defects = mail.open_defects();
-        let row = defects.iter().position(|d| d.reported_at.is_none());
-        let row = row.unwrap_or(match mail.messages.is_empty() {
-            true => 0,
-            false => defects.len(),
-        });
-        self.choose(&mail.entries(), row);
+        let entries = mail.entries();
+        let urgent = mail.most_urgent(aimed);
+        let row = entries.iter().position(|e| Some(*e) == urgent);
+        self.choose(&entries, row.unwrap_or(0));
         (self.open, self.repeat) = (true, Repeat::default());
     }
 
@@ -217,12 +221,12 @@ impl Plugin for PostPlugin {
     }
 }
 
-/// `P`, Pfeil hoch und runter, Eingabe.
+/// `P`, Pfeil hoch und runter, Eingabe, `J`.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: ViewWindow,
     time: Res<Time<Real>>,
-    sim: Res<Sim>,
+    (sim, aimed): (Res<Sim>, Option<Res<AimedObject>>),
     mut clock: ResMut<Clockwork>,
     mut post: ResMut<Post>,
 ) {
@@ -233,7 +237,7 @@ pub fn keys(
         if post.open {
             post.close(&sim.0);
         } else {
-            post.show(&sim.0);
+            post.show(&sim.0, aimed.and_then(|a| a.0).map(|a| a.object));
         }
     }
     if !post.open {
@@ -257,6 +261,18 @@ pub fn keys(
         && let Some(amount) = mail.payable()
     {
         clock.acts.push(Intent::PayArrears { amount });
+    } else if let Some(choice) = mail.repairable() {
+        // Der Handwerker kostet Geld, hat aber die Taste, mit der er auch sonst etwas abgibt.
+        let order = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+        let by = if order && choice.craftsman {
+            RepairBy::Craftsman
+        } else if keys.just_pressed(MYSELF) && choice.myself {
+            RepairBy::Myself
+        } else {
+            return;
+        };
+        let object = choice.object;
+        clock.acts.push(Intent::DecideRepair { object, by });
     }
 }
 

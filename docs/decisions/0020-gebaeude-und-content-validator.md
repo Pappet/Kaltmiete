@@ -1,8 +1,10 @@
 # 0020 – Gebäude- und Content-Validator
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 2a (M2, Aufgabe 2.13, Issue #59)
+- **Ergänzt durch:** 0023 (Heizquelle ist ein Fehler), 0025 (Waren-Tags), 0027
+  (`household`), 0035 (Regeln 5 und 10 am Grundriss), 0046 (Tasks als Pflicht)
 
 ## Kontext
 
@@ -66,6 +68,7 @@ der Editor und die Simulation.
     - `heating` ist eine **Warnung**, bis das Raumklima (2.7, #53) Heizquellen
       liefert. 2.7 stattet die Wohnungen aus und entfernt dann `severity:
       Warning`. Das passt zu Festlegung 31: eine Heizquelle je Wohnung.
+      *Nachtrag:* Erledigt mit Notiz 0023, sie ist jetzt ein Fehler.
     - Für Ladenflächen gilt nach Festlegung 22 nicht Regel 3, sondern:
       mindestens ein öffentlicher Raum hat ein Portal zur Straße oder zum
       Gehweg. Alle Läden des Mini-Viertels öffnen auf den Gehweg.
@@ -79,14 +82,17 @@ der Editor und die Simulation.
   - **Regel 6:** Jeder Objekttyp der Möblierung existiert (aus `validate`).
   - **Regel 7:** Interaktionen nennen nur bekannte Bedürfnisse in Effekten und
     `wake_below` (aus `validate`). In `advertises` stehen Bedürfnisse oder die
-    Sonderschlüssel aus `validation.ron` (`duty`, `travel`). Weitere Verweise:
+    Sonderschlüssel aus `validation.ron` (`duty`, `travel`, seit Notiz 0027
+      `household`). Weitere Verweise:
     - Objekttypen nennen nur bekannte Interaktionen.
     - Haushalte nennen nur bekannte Rollen.
-    - Die `duty_tags` einer Rolle sind Tags einer Interaktion.
+    - Die `duty_tags` einer Rolle sind Tags einer Interaktion, seit #79 auch eines
+      Tasks (`allowed_in`).
     - `staff_access` nennt einen Ort, eine Einheit oder ein Gebäude.
     - `workplace_kind` ist die Art eines Orts im kompilierten Layout, auch
       einer Außenzone (`street`, `sidewalk`, `courtyard`). Das ist dieselbe
       Quelle, aus der die Simulation den Arbeitsort wählt.
+      Seit #54 gilt das nur für Rollen, die im Viertel jemand hat.
     - Gegenstands-Tags (`InventoryHasTag`, `ConsumeTag`) bleiben ungeprüft,
       bis 2.3 (#49) die Warentypen bringt. Tasks (#47) und Status-Effekte
       (#57) ergänzen ihre Verweise selbst.
@@ -106,7 +112,7 @@ der Editor und die Simulation.
   - **Regel 12:** Kapazität × Mindestfläche je Person ≤ Fläche aus dem
     `GridRect`, nur für Räume. Außenzonen haben eine Pauschal-Kapazität. Der
     Faktor steht in `validation.ron` (1,0 m²; am engsten ist heute der Saal mit
-    rund 2,3 m² je Person).
+    rund 1,9 m² je Person).
 - **Eigene Datei `content/validation.ron`** statt eines Abschnitts in
   `balance.ron`: `balance.ron` legt 2.4 (#50) parallel an (Festlegung 23), und
   die Validator-Regeln sind kein Balancing. Spätere Issues ergänzen dort nur
@@ -153,5 +159,7 @@ der Editor und die Simulation.
 - Die Regeln 5 (Slot auf begehbarem Raster) und 10 (Platzierung) prüft der
   Validator erst mit 3.1 und 3.2 in M3. Regel 11 (Lizenzen) kommt mit den
   ersten fremden Assets.
+  *Nachtrag:* Die Regeln 5 und 10 prüft seit Notiz 0035 `city_graybox::validate`,
+  nicht `city_content`; `city_headless --validate` meldet beide Listen.
 - `city_import` und der Editor rufen `validate_registry` bzw. `validate_dir`
   nach dem MVP auf.

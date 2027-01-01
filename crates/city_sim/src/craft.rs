@@ -21,7 +21,7 @@ use crate::maintenance::{
     DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
 use crate::objects::{ObjectIndex, ObjectState, SmartObject};
-use crate::player::gig;
+use crate::player::{estate::repair, gig};
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, RoleDef};
@@ -817,6 +817,8 @@ pub(crate) fn owner_orders(world: &mut World, now: SimTime) {
             d.job.is_none()
                 && !jobs.by_object.contains_key(&d.object)
                 && !gig::is_taken(world, d.object)
+                // Der Spieler entscheidet selbst (Notiz 0097), auch bei Fristen von früher.
+                && !matches!(d.owner, Some(AccountId::Household(_)))
                 && prices.contains_key(&d.type_id)
                 && d.retry_at.is_none_or(|t| t <= now)
                 && d.report
@@ -916,6 +918,7 @@ pub(crate) fn on_repaired(
     let closed = crate::maintenance::close_defect(world, object, now);
     if let Some(defect) = closed {
         gig::defect_closed(world, defect);
+        repair::defect_closed(world, defect);
     }
     crate::queues::touch_object(world, object);
     if let Some(agent) = agent {
@@ -935,7 +938,7 @@ pub(crate) fn on_repaired(
             },
         );
         if let Some(defect) = closed {
-            crate::player::mailbox::note_repair(world, defect, now);
+            crate::player::mailbox::note_repair(world, defect, Some(agent), now);
         }
     }
 }
@@ -979,6 +982,7 @@ pub(crate) fn outside_repairs(world: &mut World, now: SimTime) {
         let closed = crate::maintenance::close_defect(world, job.object, now);
         if let Some(defect) = closed {
             gig::defect_closed(world, defect);
+            repair::defect_closed(world, defect);
         }
         crate::queues::touch_object(world, job.object);
         world.resource_mut::<MaintenanceEvents>().push(
@@ -990,7 +994,7 @@ pub(crate) fn outside_repairs(world: &mut World, now: SimTime) {
             },
         );
         if let Some(defect) = closed {
-            crate::player::mailbox::note_repair(world, defect, now);
+            crate::player::mailbox::note_repair(world, defect, None, now);
         }
     }
 }
@@ -1160,12 +1164,16 @@ pub(crate) fn takes_meal_break(world: &World, role: &str, hunger: f32) -> bool {
 /// Freigabe endet mit dem Auftrag (erledigt, storniert, abgelaufen, zurück in
 /// der Schlange). Aufsteigend nach `PlaceId`.
 pub fn job_places(world: &World, agent: AgentId) -> Vec<PlaceId> {
-    match commission_place(world, agent) {
-        Some(place) => world
-            .resource::<crate::ai::PlaceIndex>()
-            .places_in_unit(place),
-        None => Vec::new(),
+    let places = world.resource::<crate::ai::PlaceIndex>();
+    let unit = |place| places.places_in_unit(place);
+    let mut all = commission_place(world, agent).map_or_else(Vec::new, unit);
+    // Was er im eigenen Haus selbst repariert (Notiz 0097).
+    if let Some(place) = repair::own_place(world, agent) {
+        all.extend(unit(place));
+        all.sort_unstable();
+        all.dedup();
     }
+    all
 }
 
 /// Ort des Objekts im eigenen Auftrag (Assigned oder Underway), beim Spieler auch der seines
@@ -1525,6 +1533,8 @@ pub(crate) fn release_before_abort(world: &mut World, agent: AgentId, now: SimTi
         .active
         .values()
         .filter(|j| j.origin == JobOrigin::Task(agent))
+        // Im eigenen Haus hat der Spieler ihn nicht mit einem Task vergeben (Notiz 0097).
+        .filter(|j| !repair::is_own_order(world, j))
         .map(|j| j.id)
         .collect();
     if let Some(id) = own {

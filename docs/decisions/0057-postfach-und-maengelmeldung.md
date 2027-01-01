@@ -223,6 +223,11 @@ stehen erst 93,82 €, abgerechnet werden 124,25 €.
 - **Die Tastenzeile unten links** nennt zu Fuß „WASD gehen · E nutzen · P Postfach · H Tasten“ statt
   Beobachter und Arbeitslicht. Ohne Spieler bleibt sie, wie sie war.
 - **Die Weglinie** eines Bewohners gibt es nur im Beobachter.
+- **Das Postfach öffnet auf der dringendsten Nachricht,** etwa der Kündigung.
+
+Die Reihenfolge dazu ist vorläufig: der ungemeldete Mangel im Fadenkreuz, die neueste ungelesene Nachricht in
+Rot, ein ungemeldeter Mangel, ein offener im eigenen Haus, die neueste ungelesene in Gelb, sonst die neueste.
+Gelesenes steht nie vorn, und eine Mahnung oder Kündigung nur, solange sie noch gilt.
 
 ### Vorläufig, Fragen an Peter
 

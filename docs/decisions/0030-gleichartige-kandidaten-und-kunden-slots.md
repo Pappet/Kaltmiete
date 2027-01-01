@@ -1,9 +1,10 @@
 # 0030 – Gleichartige Kandidaten und Kunden-Slots für Personal
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-17
 - **Phase:** 1 (M1, Issue #65, Folge von #46)
-- **Ergänzt durch:** 0032 (Hungerfalle, #105)
+- **Ergänzt durch:** 0032 (Hungerfalle, #105), 0022 (belegte Objekte, kritischer Durst),
+  0046 (Getränke), 0063 (Kunden-Slots im Vertrag, Spieler als Personal)
 
 ## Kontext
 
@@ -81,6 +82,8 @@ dieselben Randbedingungen wie in den Notizen 0021 bis 0027:
 - Es bleibt bei genau einem Wurf, und nur bei nicht leerer Auswahl. Der
   beste Kandidat bleibt immer erhalten. Der Verbrauch an Zufallszahlen
   ändert sich also nicht, nur die Wahl selbst.
+  *Nachtrag:* Löscht ein Kandidat kritischen Durst, scheiden die anderen danach aus
+  (Nachtrag zu #203 in Notiz 0022).
 - Damit behandelt die Aktionswahl implizite Tasks wie zusammengesetzte: je
   Task ein Kandidat mit dem besten Objekt (vgl. `select_object`, Notiz 0021).
 - **Rückfallebene B′** (Pflichten nicht zusammenfassen) war nur für den Fall
@@ -103,6 +106,8 @@ dieselben Randbedingungen wie in den Notizen 0021 bis 0027:
   - in `select_object` für `Interact`-Schritte, mit `depart + route_ticks`
     und `inside = Some(from)` wie in `ticks_on_arrival`. Schätzung und
     Ausführung wählen damit dasselbe Ziel.
+  *Nachtrag:* Seit Notiz 0063 steht die Regel im Vertrag (`check_contract`). Beide
+  Stellen und die Wahl des Spielers berechnen dafür die Kundenzeit.
 - **Vorabbruch:** Ist Personal im eigenen Betrieb auf Kundenbesuch, bricht
   es nach Ladenschluss wie Kundschaft mit `ShopClosing` ohne Malus ab
   (`business::staff_visit_closed`).
@@ -114,6 +119,7 @@ dieselben Randbedingungen wie in den Notizen 0021 bis 0027:
     nach Ladenschluss weiter nicht ab.
 - Der Spieler ist nicht betroffen. Sein Pfad setzt `is_staff: false`;
   Personalrechte hat er heute nie.
+  *Nachtrag:* Seit Notiz 0063 kann er sie haben. Die Regel gilt auch für ihn.
 
 **E3 A: Die Imbiss-Wiederholung bleibt.** Sie ist nachgemessen (siehe
 Folgen) und liegt unter der Schwelle aus dem Entwurf: höchstens eine
@@ -121,6 +127,8 @@ direkte Wiederholung bei Durst über 70 je Bewohner und Woche, Seeds 1–3.
 Eine Wiederholung aus Durst am Kiosk ist plausibel, solange der Kiosk
 nichts anderes gegen Durst verkauft. Das fehlende Getränk bringt 2.15
 (Pfand).
+*Nachtrag:* Getränke gibt es seit Notiz 0046. Sie werben vor allem mit Spaß; gegen Durst
+bleiben Wasserhahn und Imbiss.
 
 **E4 (Personalräume nur um die Schicht) ist nicht Teil von #65.** Die
 Sonde liefert nur Zahlen dazu (siehe Folgen).
@@ -232,7 +240,7 @@ bleiben erfüllt.
 | Hygiene-Minimum | 0,0 | 0,0 |
 | Abbrüche „Mitakteur fehlt“ / insgesamt | 39 / 4308 | 32 / 4477 |
 
-**Hungerfalle in `last_300`** (offen, Entscheidung bei Peter):
+**Hungerfalle in `last_300`** (damals offen):
 
 *Nachtrag:* Erledigt mit #105 (Notiz 0032). #65 wurde mit B abgeschlossen
 (PR #104), die Falle kam als Folge-Issue #105, das #101 umfasst. Die
@@ -517,6 +525,7 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   Frage, ob die roten Seeds in `mini` über 14 Tage als „vorher grüner Seed
   wird rot“ zählen. Das Abbruchkriterium war auf 7 Tage festgelegt; dort
   stehen alle 36 Seeds auf grün.
+  Peter hat entschieden, dass sie nicht zählen (PR #104).
   *Erledigt* mit #105 (Notiz 0032). In `mini` über 14 Tage sind danach nur
   noch Hygiene-Seeds rot (#87).
 - **Merkposten E2 b:** Sobald der Spieler eine Rolle mit Personalrechten
@@ -544,6 +553,8 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   `staff_uses_no_customer_slot_outside_customer_hours` in seinen Seeds
   keinen einzigen Fall. Sein Wert liegt in der Rot-Probe; die Seeds sind
   bei Änderungen an der Aktionswahl neu zu wählen.
+  *Nachtrag:* Den Schutz trägt seit #133
+  `staff_with_own_goods_gets_no_customer_slot_in_closed_shop`.
 - **`SlotTaken`** steigt (104 → 125); ein Folgepunkt für #88.
 - **E4:** `staff.meal` außerhalb der Schicht (222 in 36 Seeds) bleibt.
   Darüber entscheidet ein eigenes Issue.

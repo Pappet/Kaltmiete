@@ -516,6 +516,7 @@ den Kasten „Schlafen“ mit Wecker.
 den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und
 Einzelheiten zum gewählten Eintrag.
 
+- Es öffnet auf dem, was am meisten drängt, etwa der Kündigung oder einem ungemeldeten Mangel (Notiz 0057).
 - Pfeil hoch und runter wählen; der Blick folgt solange nur links und rechts. Gehen und
   Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
 - `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor

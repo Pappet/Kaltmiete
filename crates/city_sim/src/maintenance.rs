@@ -996,6 +996,7 @@ pub(crate) fn file_report(
             urgent,
         },
     );
+    crate::player::mailbox::note_house_defect(world, id, now);
 }
 
 /// Periodischer Takt der Instandhaltung (Entwurf 3.2), nach

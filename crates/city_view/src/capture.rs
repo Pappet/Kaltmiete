@@ -356,7 +356,7 @@ fn perform(act: &Act, sim: &mut Sim, clock: &mut Clockwork, hud: &mut Hud) -> Re
         (Deed::Send(intent), _) => intent.clone(),
         (Deed::OpenPost | Deed::ClosePost, None) => return Err(fail("ohne Postfach".into())),
         (Deed::OpenPost, Some(post)) => {
-            post.show(sim);
+            post.show(sim, None);
             return Ok(());
         }
         (Deed::ClosePost, Some(post)) => {

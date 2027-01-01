@@ -39,13 +39,13 @@ fn find(registry: &Registry, place: PlaceId) -> Option<(&str, &str, i8)> {
 }
 
 /// Name der Einheit: „Kiosk“, „Wohnung B5“.
-fn unit_name(registry: &Registry, place: PlaceId) -> &str {
+pub fn unit_name(registry: &Registry, place: PlaceId) -> &str {
     find(registry, place).map_or("Laden", |(unit, ..)| unit)
 }
 
 /// Mit Haus und Stockwerk: „Wohnung B5, Haus B, 3. OG“. Heißt das Haus wie die Einheit,
 /// steht der Name nur einmal da: „Kiosk, EG“.
-fn address(registry: &Registry, place: PlaceId) -> String {
+pub fn address(registry: &Registry, place: PlaceId) -> String {
     let Some((unit, house, floor)) = find(registry, place) else {
         return "Unbekannt".to_owned();
     };
