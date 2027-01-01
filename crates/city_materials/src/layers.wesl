@@ -46,7 +46,7 @@ struct Params {
     counts: vec4<i32>,
     layers: array<Layer, 6>,
     overlays: array<Overlay, 8>,
-    sources: array<Source, 24>,
+    sources: array<Source, 32>,
     // Farben dieser Fläche: Rampe, Rauheit trocken und nass (negativ = bleibt)
     slots: array<vec4<f32>, 16>,
 }

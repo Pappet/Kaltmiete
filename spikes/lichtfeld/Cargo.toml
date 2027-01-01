@@ -1,0 +1,16 @@
+[package]
+name = "spike_lichtfeld"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Eigener Workspace: Der Wegwerf-Code läuft nicht in Tests, Lint und CI mit.
+[workspace]
+
+[dependencies]
+city_content = { path = "../../crates/city_content" }
+city_graybox = { path = "../../crates/city_graybox" }
+png = "0.18"
+
+[profile.release]
+debug = false

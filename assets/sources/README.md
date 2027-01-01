@@ -1,12 +1,12 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 230 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 231 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
 für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.md).
 
-## Wohnen & Möbel (36)
+## Wohnen & Möbel (37)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Gerahmtes Bild](props/furniture/picture_frame.sculta)<br>`props/furniture/picture_frame.glb` | ![Gerahmtes Bild](previews/picture_frame.png) | [Wandkalender](props/furniture/wall_calendar.sculta)<br>`props/furniture/wall_calendar.glb` | ![Wandkalender](previews/wall_calendar.png) |
 | [Schuhregal mit Schuhen](props/furniture/shoe_rack.sculta)<br>`props/furniture/shoe_rack.glb` | ![Schuhregal](previews/shoe_rack.png) | [Kofferradio](props/furniture/radio.sculta)<br>`props/furniture/radio.glb` | ![Kofferradio](previews/radio.png) |
 | [Lichtschalter](props/furniture/light_switch.sculta)<br>`props/furniture/light_switch.glb` | ![Lichtschalter](previews/light_switch.png) | [Steckdose](props/furniture/wall_socket.sculta)<br>`props/furniture/wall_socket.glb` | ![Steckdose](previews/wall_socket.png) |
+| [Kabel-Festnetztelefon](props/furniture/landline_phone.sculta)<br>`props/furniture/landline_phone.glb` | ![Kabel-Festnetztelefon](previews/landline_phone.png) | | |
 
 ## Küche, Sanitär & Heizung (29)
 

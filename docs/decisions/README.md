@@ -95,6 +95,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, ein Punkt vorläufig |
 | 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, sechs Punkte festgelegt, sechs vorläufig |
 | 0097 | Reparatur im eigenen Haus, Rechnung des Handwerkers | vorgeschlagen, neun Punkte festgelegt, zwei vorläufig |
-| 0098 | Neuvermietung: Inserat, Bewerber, Einzug | vorgeschlagen, neun Punkte vorläufig |
+| 0098 | Neuvermietung: Inserat, Bewerber, Auswahl, Einzug | vorgeschlagen, vier Punkte festgelegt, acht vorläufig |
 | 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, drei Punkte festgelegt |
 | 0100 | Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug | vorgeschlagen, zwei Punkte festgelegt, zwei vorläufig |
+| 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, vier Punkte festgelegt |

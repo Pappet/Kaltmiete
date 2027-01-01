@@ -1,7 +1,9 @@
-# Fernseher auf Lowboard (props/furniture/tv.glb)
-# Kaltmiete Basic Asset – Boden bei z = 0.
+# Röhrenfernseher auf Lowboard (props/furniture/tv.glb)
+# Kaltmiete Basic Asset – Klassischer 90er-Röhrenfernseher auf Eichen-Lowboard mit
+# VHS-Rekorder/Receiver im Mittelfach. Boden exakt bei z = 0.
 # Ausrichtung: Bildschirm zeigt nach -Y (+Z in glTF).
 # Slot `watch`: offset (0, 0, 1.8) -> in Sculta y = -1.8, facing 180° (Blick zum Gerät).
+# Maße: ca. 1,18 × 0,45 × 1,04 m (passt exakt in die Grundfläche in objects.ron).
 
 board_w = 1.18
 board_d = 0.42
@@ -40,32 +42,64 @@ handles = [
     box(0.015, 0.02, 0.07, at=( board_w/2 - door_w + 0.01, -board_d/2 - 0.02, leg_h + cab_h/2)),
 ] | mat("brushed_steel", color=(0.75, 0.77, 0.79), metallic=0.85, roughness=0.28)
 
-# Receiver / Set-Top-Box im Mittelfach
-receiver = box(0.32, 0.22, 0.055, at=(0, -0.04, leg_h + 0.06))
+# VHS-Rekorder / Receiver im Mittelfach
+receiver = box(0.38, 0.24, 0.072, at=(0, -0.04, leg_h + 0.070))
   | bevel(all, 0.006, segs=1)
   | mat("tv_plastic", color=(0.14, 0.15, 0.17), metallic=0.15, roughness=0.42)
 
-# Standfuß des Fernsehers
-_stand_plate = box(0.42, 0.22, 0.018, z0=top_z)
-  | bevel(top_rim, 0.005, segs=1)
-_stand_neck = box(0.11, 0.05, 0.12, at=(0, 0.04, top_z + 0.06))
-tv_stand = union([_stand_plate, _stand_neck])
-  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.7, roughness=0.45)
+# Kassetten-Klappe & grüne Uhrzeit-Anzeige am VHS-Rekorder
+vhs_slot = box(0.18, 0.008, 0.026, at=(-0.05, -0.161, leg_h + 0.078))
+  | mat("grille_dark", color=(0.08, 0.09, 0.10), roughness=0.55)
 
-# Fernsehgehäuse (43-Zoll-Flachbildschirm, ca. 0,98 × 0,58 m)
-tv_w = 0.98
-tv_h = 0.58
-tv_z0 = top_z + 0.09
-_frame_outer = box(tv_w, 0.048, tv_h, at=(0, 0.02, tv_z0 + tv_h/2))
-  | bevel(all, 0.008, segs=1)
-_bezel_recess = box(tv_w - 0.05, 0.03, tv_h - 0.06, at=(0, -0.006, tv_z0 + tv_h/2 + 0.006))
-tv_frame = _frame_outer | cut(_bezel_recess)
-  | mat("tv_plastic", color=(0.14, 0.15, 0.17), metallic=0.15, roughness=0.42)
+vhs_display = box(0.072, 0.008, 0.018, at=(0.11, -0.161, leg_h + 0.078))
+  | mat("vhs_green", color=(0.18, 0.72, 0.36), emissive=(0.16, 0.65, 0.32), emissive_strength=1.2, roughness=0.25)
 
-# Bildschirmfläche (dunkles Glas mit leichter Reflexion)
-tv_screen = box(tv_w - 0.052, 0.012, tv_h - 0.062, at=(0, -0.001, tv_z0 + tv_h/2 + 0.006))
-  | mat("tv_glass", color=(0.06, 0.07, 0.09), metallic=0.1, roughness=0.10)
+# --- 90er-Röhrenfernseher oben auf dem Lowboard (ab z = top_z = 0.46) ---
+tv_w = 0.74
+tv_h = 0.56
+tv_y0 = 0.01
 
-# Kleine Standby-LED unten rechts
-standby_led = box(0.016, 0.008, 0.008, at=(tv_w/2 - 0.06, -0.007, tv_z0 + 0.015))
+# Vier kleine Gummifüße auf dem Lowboard
+_tv_foot = cyl(0.024, 0.022, segs=12, z0=top_z)
+tv_feet = [
+    _tv_foot | move(-tv_w/2 + 0.08, tv_y0 - 0.15, 0),
+    _tv_foot | move( tv_w/2 - 0.08, tv_y0 - 0.15, 0),
+    _tv_foot | move(-tv_w/2 + 0.08, tv_y0 + 0.02, 0),
+    _tv_foot | move( tv_w/2 - 0.08, tv_y0 + 0.02, 0),
+] | mat("rubber_dark", color=(0.12, 0.12, 0.13), roughness=0.80)
+
+# Hauptgehäuse mit verjüngtem Röhren-Rücken
+_front_shell = box(tv_w, 0.25, tv_h - 0.02, at=(0, tv_y0 - 0.07, top_z + 0.02 + (tv_h - 0.02)/2))
+  | bevel(vertical, 0.024, segs=2)
+  | bevel(top_rim, 0.018, segs=2)
+_rear_hump = box(tv_w - 0.18, 0.18, tv_h - 0.15, at=(0, tv_y0 + 0.11, top_z + 0.02 + (tv_h - 0.02)/2))
+  | bevel(vertical, 0.024, segs=2)
+  | bevel(top_rim, 0.018, segs=2)
+_screen_recess = box(0.51, 0.06, 0.39, at=(-0.055, tv_y0 - 0.195, top_z + 0.305))
+  | bevel(vertical, 0.022, segs=2)
+
+tv_frame = (union([_front_shell, _rear_hump]) | cut(_screen_recess))
+  | mat("crt_plastic", color=(0.24, 0.25, 0.27), roughness=0.48)
+
+# Leicht gewölbte Glas-Bildröhre
+tv_screen = box(0.50, 0.055, 0.38, at=(-0.055, tv_y0 - 0.172, top_z + 0.305))
+  | bevel(all, 0.024, segs=2)
+  | smooth(45)
+  | mat("crt_glass", color=(0.11, 0.14, 0.16), metallic=0.14, roughness=0.10)
+
+# Bedienleiste rechts (2 Drehregler, Netzschalter, Standby-LED, Lautsprecherschlitze)
+tv_knobs = [
+    cyl(0.022, 0.024, segs=18, axis=y, at=(0.285, tv_y0 - 0.200, top_z + 0.42)),
+    cyl(0.022, 0.024, segs=18, axis=y, at=(0.285, tv_y0 - 0.200, top_z + 0.35)),
+] | mat("chrome", color=(0.76, 0.78, 0.80), metallic=0.86, roughness=0.25)
+
+tv_power_btn = box(0.028, 0.020, 0.020, at=(0.285, tv_y0 - 0.198, top_z + 0.13))
+  | mat("btn_red", color=(0.72, 0.18, 0.16), roughness=0.40)
+
+standby_led = box(0.014, 0.008, 0.008, at=(0.245, tv_y0 - 0.198, top_z + 0.13))
   | mat("led_red", color=(0.9, 0.15, 0.12), emissive=(0.9, 0.12, 0.10), emissive_strength=1.5, roughness=0.3)
+
+tv_speaker_bars = [
+    box(0.082, 0.012, 0.008, at=(0.285, tv_y0 - 0.196, top_z + 0.175 + i * 0.018))
+    for i in range(7)
+] | mat("grille_dark", color=(0.12, 0.13, 0.14), roughness=0.65)

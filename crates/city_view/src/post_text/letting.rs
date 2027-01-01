@@ -1,9 +1,13 @@
-//! Texte zur Neuvermietung (M5, Notiz 0098): Meldung und Post. Auswählen kommt mit 5.4 B.
+//! Texte zur Neuvermietung (M5, Notiz 0098): Meldung und Post. Der
+//! Kasten zum Auswählen steht in `letting_text`.
 
 use city_content::Registry;
 use city_core::SimTime;
 use city_scene::clock_text;
 use city_sim::player::{LettingError, MessageKind};
+
+/// Wo es weitergeht, in der Post.
+const KEY: &str = "Mit M vergleichst du sie.";
 
 /// Name der Wohnung `<viertel>/<wohnung>`, ohne einen Zusatz wie „(leer)“.
 pub fn flat_name<'a>(registry: &'a Registry, key: &str) -> &'a str {
@@ -59,9 +63,11 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> Option<String> {
 /// Einzelheiten dazu, höchstens drei Zeilen.
 pub fn detail(kind: &MessageKind) -> Option<String> {
     Some(match kind {
-        MessageKind::Applications { count: 1, .. } => "Ein Haushalt hat sich gemeldet.".into(),
+        MessageKind::Applications { count: 1, .. } => {
+            format!("Ein Haushalt hat sich gemeldet.\n{KEY}")
+        }
         MessageKind::Applications { count, .. } => {
-            format!("{count} Haushalte haben sich gemeldet.")
+            format!("{count} Haushalte haben sich gemeldet.\n{KEY}")
         }
         MessageKind::TenantMovedIn {
             tenant,

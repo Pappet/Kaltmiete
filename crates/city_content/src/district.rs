@@ -549,7 +549,8 @@ pub struct PlaceMeta {
 /// Wer das Licht eines Raums schaltet (Notiz 0068). Vorläufig, Frage an Peter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LampControl {
-    /// Zeitlicht: brennt, solange jemand da ist. Treppenhäuser und Keller.
+    /// Zeitlicht: brennt, solange jemand da ist, im Treppenhaus auf allen Stockwerken.
+    /// Treppenhäuser und Keller.
     Timer,
     /// Laden: brennt während der Öffnungszeit, sonst wie ein Zeitlicht.
     Hours,
