@@ -495,6 +495,8 @@ impl Player {
             self.abort(game)?;
         }
         self.ticks(game, 1)?;
+        let queued = |k: &PlayerEventKind| matches!(k, PlayerEventKind::Queued { .. });
+        let queued = game.answers.iter().any(|e| queued(&e.kind));
         let answer = game.answers.iter().find(|e| e.interaction == id);
         let answer = match answer.map(|e| &e.kind) {
             Some(PlayerEventKind::Rejected(why)) => {
@@ -508,6 +510,13 @@ impl Player {
             None => format!("  {id}: ohne Antwort"),
         };
         self.count(answer);
+        if queued
+            && self.dice.percent(25)
+            && let Some(goal) = self.goal(game)
+        {
+            self.count("aus der Schlange gehen");
+            return self.walk(game, goal);
+        }
         if id == "bed.sleep" && self.dice.percent(70) {
             let until = game.sim.suggested_alarm(&id);
             let until = until.filter(|_| self.dice.percent(70));

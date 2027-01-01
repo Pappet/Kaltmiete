@@ -139,6 +139,7 @@ fn by_hand(game: &mut Game) -> Result<(), String> {
     }
     let mut bot = Sensible { map };
     let mut best = Best::default();
+    let mut paid = false;
     for day in 1..=DAYS {
         let end = game.sim.now() + 24 * HOUR;
         while game.sim.now() < end {
@@ -147,10 +148,14 @@ fn by_hand(game: &mut Game) -> Result<(), String> {
             let at = game.sim.now() + 10 * MINUTE;
             game.apply(Step::Until(at))?;
             best.note(game);
+            paid |= earned(game);
         }
         if day % 2 == 0 {
             best.judge(day)?;
         }
+    }
+    if !paid {
+        return Err("kein Geld bekommen".into());
     }
     Ok(())
 }
