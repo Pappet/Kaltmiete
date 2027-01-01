@@ -33,6 +33,8 @@ use std::fmt;
 pub const HEADROOM_MM: i32 = 2_000;
 /// So flach darf etwas überall auf dem Boden liegen, auch vor Türen und unter Möbeln.
 pub const FLAT_MM: i32 = 30;
+/// So hoch über dem Boden hält eine flache Sperre ([`DecorDef::Barred`]) den Spieler auf.
+pub const BARRED_MM: i32 = 2_200;
 /// So tief dürfen zwei Hüllquader ineinanderragen: Rundung und Berührung.
 const TOUCH_MM: f64 = 5.0;
 /// So weit darf etwas über die Grundfläche seines Möbels ragen.
@@ -56,7 +58,7 @@ pub struct DecorPlacement {
     pub origin_mm: [i32; 3],
     /// Drehung in Grad wie `PoseDef::rot`, aber jedes ganze Grad.
     pub rot: u16,
-    /// Hüllquader in der Welt.
+    /// Hüllquader in der Welt, bei einer flachen Sperre bis [`BARRED_MM`].
     pub min_mm: [i32; 3],
     pub max_mm: [i32; 3],
     /// Im Weg wie ein Möbel: hat Kollider und sperrt die Navigation, mit der Fläche [`Self::way`].
@@ -399,7 +401,8 @@ pub fn decorate(
             | DecorDef::OnCeiling { room, .. }
             | DecorDef::OnFloor { room, .. }
             | DecorDef::Standing { room, .. }
-            | DecorDef::OnDecor { room, .. } => layout.place_id(room),
+            | DecorDef::OnDecor { room, .. }
+            | DecorDef::Barred { room, .. } => layout.place_id(room),
         };
         let Some(space) = place.and_then(|p| by_place.get(&p)) else {
             continue;
@@ -540,6 +543,9 @@ fn piece<'a>(
         }
         | DecorDef::Standing {
             x_mm, y_mm, rot, ..
+        }
+        | DecorDef::Barred {
+            x_mm, y_mm, rot, ..
         } => ([*x_mm, *y_mm], 0, *rot),
         DecorDef::OnDecor {
             x_mm,
@@ -573,10 +579,14 @@ fn piece<'a>(
     let way = bodies[0].plan();
     let wide = plan.width().min(plan.depth()) > MIN_FOOTPRINT_SIDE_MM;
     let blocks = match decor.def {
-        DecorDef::Standing { .. } => true,
+        DecorDef::Standing { .. } | DecorDef::Barred { .. } => true,
         DecorDef::OnWall { curtain: true, .. } => false,
         DecorDef::OnWall { .. } | DecorDef::OnCeiling { .. } => wide && y < HEADROOM_MM,
         DecorDef::OnObject { .. } | DecorDef::OnFloor { .. } | DecorDef::OnDecor { .. } => false,
+    };
+    let top = match decor.def {
+        DecorDef::Barred { .. } => floor + BARRED_MM,
+        _ => body.y[1],
     };
     let placed = DecorPlacement {
         file: decor.file.clone(),
@@ -588,7 +598,7 @@ fn piece<'a>(
         origin_mm,
         rot,
         min_mm: [plan.x0, body.y[0], plan.y0],
-        max_mm: [plan.x1, body.y[1], plan.y1],
+        max_mm: [plan.x1, top, plan.y1],
         blocks,
         way,
     };

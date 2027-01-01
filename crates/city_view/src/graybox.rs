@@ -386,6 +386,8 @@ pub struct Occluders {
     pub boxes: Vec<(GrayPart, Vec3, Vec3)>,
     /// Blätter und Zargen der Türen, geführt von `doors`.
     pub doors: Vec<DoorPart>,
+    /// Der Wagen der Tram, solange er da ist, geführt von `tram`.
+    pub tram: Option<(Vec3, Vec3)>,
 }
 
 /// Blatt oder Zargenstück einer Tür als Hindernis für Blicke: ein Quader in
@@ -415,6 +417,7 @@ impl Occluders {
         let mut doors = self.doors.iter();
         boxes.any(|(part, min, max)| cut.shows(part) && segment_hits_box(a, b, *min, *max))
             || doors.any(|d| cut.shows(&d.part) && d.hit_by(a, b))
+            || (self.tram).is_some_and(|(min, max)| segment_hits_box(a, b, min, max))
     }
 
     /// Geht die Strecke `a → b` durch ein Türblatt, offen oder zu, oder eine Zarge?
