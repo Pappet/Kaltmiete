@@ -1,0 +1,16 @@
+// Kulisse der Bruchbude A2 (Issue #270, Notiz 0075): ein Prop je Lage als Probe. Die übrige
+// Einrichtung folgt mit #273 und #274.
+DecorFile(
+    decor: [
+        // Auf der großen Platte hinten rechts.
+        OnObject(prop: "cooking_pot", object: "a_flat_2_stove", x: 0.145, y: 0.91, z: -0.12, rot: 25),
+        // Über dem Herd, links vom Kühlschrank.
+        OnWall(prop: "upper_cabinet", room: "a_flat_2_room", wall: South, along: 18.65, height: 1.45),
+        // Im Treppenhaus vor der Wohnungstür.
+        OnFloor(prop: "doormat", room: "a_stairs_0", x: 11.6, y: -8.5, rot: 270),
+        // Neben dem Bett.
+        OnFloor(prop: "pizza_box", room: "a_flat_2_room", x: 13.7, y: -10.6, rot: 20),
+        // Gleich hinter der Tür, neben dem Lichtschalter.
+        Standing(prop: "coat_rack", room: "a_flat_2_room", x: 12.35, y: -7.5),
+    ],
+)
