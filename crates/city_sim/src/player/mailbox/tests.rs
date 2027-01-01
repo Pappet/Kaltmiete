@@ -84,11 +84,17 @@ fn geld_und_mietvertrag_bis_zur_raeumung() {
                     paid,
                     arrears,
                 },
-                RentEventKind::Reminder { arrears } => MessageKind::Reminder { contract, arrears },
+                // Von Tag 8 auf 14 und von 14 auf 21.
+                RentEventKind::Reminder { arrears } => MessageKind::Reminder {
+                    contract,
+                    arrears,
+                    next: Some(event.at + 6 * SimTime::TICKS_PER_DAY),
+                },
                 RentEventKind::SecondReminder { arrears, fee } => MessageKind::SecondReminder {
                     contract,
                     arrears,
                     fee,
+                    next: Some(event.at + 7 * SimTime::TICKS_PER_DAY),
                 },
                 RentEventKind::Terminated {
                     arrears,
@@ -113,8 +119,11 @@ fn geld_und_mietvertrag_bis_zur_raeumung() {
             want.push((event.at, kind));
         }
     }
-    assert_eq!(sim.player(), None, "geräumt");
-    let got = messages(&sim);
+    assert!(sim.player_homeless(), "geräumt");
+    // Zuletzt kommt, was mit seinen Sachen ist.
+    let mut got = messages(&sim);
+    let stored = got.pop();
+    assert!(matches!(stored, Some((at, MessageKind::Stored { .. })) if at == eviction));
     assert_eq!(got, want);
     assert!(others > 0 && silent > 0, "{others} {silent}");
     let count = |pick: fn(&MessageKind) -> bool| got.iter().filter(|(_, k)| pick(k)).count();
@@ -134,8 +143,8 @@ fn geld_und_mietvertrag_bis_zur_raeumung() {
         got.last(),
         Some((at, MessageKind::Eviction { .. })) if *at == eviction
     ));
-    assert_eq!(sim.player_unread(), got.len());
-    assert!(sim.player_messages().map(|m| m.id).eq(0..got.len() as u64));
+    assert_eq!(sim.player_unread(), got.len() + 1);
+    assert!(sim.player_messages().map(|m| m.id).eq(0..=got.len() as u64));
 }
 
 /// Ausfall und Reparatur in der eigenen Wohnung geben je eine Nachricht, auch wenn er
@@ -242,8 +251,8 @@ fn gelesen_bis() {
     assert_eq!(sim.player_unread(), 1, "erst nach dem Lesen gekommen");
 }
 
-/// Nach der Räumung gibt es keinen Spieler mehr, lesen geht trotzdem, und das Lesen
-/// bleibt nicht liegen. Eine Meldung hat keine Wirkung.
+/// Ohne Wohnung geht lesen weiter. Was in der alten Wohnung kaputtgeht, betrifft ihn nicht,
+/// melden kann er es auch nicht.
 #[test]
 fn lesen_nach_der_raeumung() {
     let (mut sim, _) = with_player(&registry(), &START);
@@ -252,14 +261,15 @@ fn lesen_nach_der_raeumung() {
     let eight = SimTime::at(1, 8, 0);
     assert!(sim.force_eviction_for_test(contract, eight));
     sim.run_until(eight + 1, true);
-    assert_eq!(sim.player(), None);
+    assert!(sim.player_homeless());
     let found = messages(&sim);
     assert!(
         matches!(
             found[..],
             [
                 (_, MessageKind::Termination { .. }),
-                (_, MessageKind::Eviction { .. })
+                (_, MessageKind::Eviction { .. }),
+                (_, MessageKind::Stored { .. })
             ]
         ),
         "{found:?}"
@@ -267,22 +277,24 @@ fn lesen_nach_der_raeumung() {
     // Auch ein Defekt in seiner alten Wohnung betrifft ihn nicht mehr.
     let stove = object_id("mini", "a_flat_2_stove");
     assert!(sim.fail_object_for_test(stove));
-    assert_eq!(sim.player_unread(), 2);
-    sim.push_intent(sim.now(), Intent::MarkMessagesRead { up_to: 1 })
+    assert_eq!(sim.player_unread(), 3);
+    sim.push_intent(sim.now(), Intent::MarkMessagesRead { up_to: 2 })
         .unwrap();
     sim.step();
-    assert_eq!((sim.player_messages().len(), sim.player_unread()), (2, 0));
+    assert_eq!((sim.player_messages().len(), sim.player_unread()), (3, 0));
     assert_eq!(sim.inputs().pending_choices, []);
     assert_eq!(sim.player_rent(), None);
-    // Der nächste Zahltag geht ihn nichts mehr an.
+    // Am Zahltag kommt der Grundbedarf, aber keine Miete.
     sim.run_until(SimTime::at(7, 8, 0) + 1, true);
-    assert_eq!(sim.player_messages().len(), 2);
+    let last = sim.player_messages().next_back().unwrap();
+    assert!(matches!(last.kind, MessageKind::SocialBenefit { .. }));
+    assert_eq!(sim.player_messages().len(), 4);
     // Und melden kann er ihn auch nicht mehr.
     sim.push_intent(sim.now(), Intent::ReportDefect { object: stove })
         .unwrap();
     sim.step();
     assert_eq!(sim.defects().open_at(stove).unwrap().report, None);
-    assert_eq!(sim.player_messages().len(), 2);
+    assert_eq!(sim.player_messages().len(), 4);
 }
 
 fn benefit(cents: i64) -> MessageKind {
@@ -352,6 +364,7 @@ fn postfach_im_hash() {
         contract,
         arrears,
         fee,
+        next: None,
     };
     let termination = |contract, arrears, at| MessageKind::Termination {
         contract,
@@ -385,14 +398,22 @@ fn postfach_im_hash() {
         MessageKind::Reminder {
             contract,
             arrears: a,
+            next: None,
         },
         MessageKind::Reminder {
             contract: other,
             arrears: a,
+            next: None,
+        },
+        MessageKind::Reminder {
+            contract,
+            arrears: a,
+            next: Some(SimTime(1)),
         },
         MessageKind::Reminder {
             contract,
             arrears: b,
+            next: None,
         },
         second(contract, a, b),
         second(other, a, b),

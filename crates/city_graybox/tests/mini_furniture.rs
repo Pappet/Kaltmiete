@@ -52,8 +52,8 @@ fn every_object_with_rect_has_one_pose() {
         .filter(|o| !keys.contains(o.key.as_str()))
         .map(|o| o.key.as_str())
         .collect();
-    assert_eq!(total, 228);
-    assert_eq!(furn.placements.len(), 212);
+    assert_eq!(total, 229);
+    assert_eq!(furn.placements.len(), 213);
     assert_eq!(abstract_places.len(), 16, "{abstract_places:?}");
     for key in abstract_places {
         let obj = layout
@@ -399,6 +399,12 @@ fn mini_colliders_snapshot() {
         .count();
     assert_eq!(points, 13, "zwei Warteschlangen, elf Außenbereiche");
     assert_eq!(furn.boxes.len(), furn.placements.len() - points);
+    // Kulisse zählt nur hier und steht nicht im Snapshot: Sonst änderte ihn jeder Raum, der
+    // eingerichtet wird (Notiz 0075).
+    let in_the_way = furn.decor.iter().filter(|d| d.blocks).count();
+    let (decor, all): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|c| c.kind == ColliderKind::Decor);
+    assert_eq!(decor.len(), in_the_way);
     assert_eq!(
         all.len(),
         gb.boxes.len() - steps + 2 * gb.stairs.len() + furn.boxes.len()

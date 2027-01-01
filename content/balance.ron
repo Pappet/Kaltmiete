@@ -232,8 +232,14 @@ Balance(
             max_attempts: 3,
             // Hunger (0 bis 100), unter dem der Handwerker in der Schicht erst
             // isst und dann weiterarbeitet (Notiz 0077). 0 schaltet die Regel
-            // ab. Vorläufig, Frage an Peter.
+            // ab. Festgelegt (Peter, 2026-12-31).
             meal_break_below: 30,
+            // Zieht der letzte Handwerker weg, übernimmt ein auswärtiger
+            // Betrieb (Notiz 0028, Issue #221): Anfahrt und Arbeitszeit kosten
+            // so viel Prozent, und er kommt frühestens nach zwei Tagen.
+            // Festgelegt (Peter, 2026-12-31).
+            outside_price_percent: 150,
+            outside_lead_minutes: 2880,
         ),
         // Je Objekttyp: Arbeitszeit für Preis und Schätzung, Ersatzteil
         // (Ware aus `goods.ron`, Materialpreis = deren `price`).
@@ -357,6 +363,12 @@ Balance(
         // Ab so vielen Spielminuten Schlaf (1 bis 1440) gibt es beim Aufwachen einen
         // Tagesrückblick (Notiz 0062). Vorläufig, Frage an Peter.
         recap_sleep_minutes: 240,  // 4 h
+        // Einmalige Gebühr (0 bis 1.000 €) für die Sachen, die nach einer Räumung im
+        // Gemeindezentrum lagern (Notiz 0070). Vorläufig, Frage an Peter.
+        storage_fee: 1_000,  // 10,00 €
+        // Bekommt sein Haushalt den Grundbedarf der Sozialleistung, auch ohne Wohnung?
+        // Szenarien schalten ihn mit `no_benefit` ab.
+        social_benefit: true,
     ),
     // Abschnitt Gelegenheitsjobs (Issue #170, Notiz 0064). Wirkt nur mit Spieler. Alle Werte
     // vorläufig, Fragen an Peter.

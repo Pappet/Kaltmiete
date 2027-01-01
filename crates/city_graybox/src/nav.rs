@@ -14,7 +14,7 @@
 //!   eigene Teil ist schon Boden). Ohne diese Vorzone fräße die Erosion von
 //!   der Kachelkante her die Türmitte in beiden Kacheln weg.
 //! - Davon abgezogen: Wände und Füller des Stockwerks (ohne Stürze), alle
-//!   Möbel-Grundflächen des Stockwerks ([`blocks_nav`]) und die
+//!   Möbel-Grundflächen des Stockwerks ([`blocks_nav`]), Kulisse im Weg und die
 //!   Treppen-Fußabdrücke (der eigene Aufgang und das Loch einer Treppe von
 //!   unten). Die Stücke aus [`PlanRect::subtract`] sind disjunkt und werden
 //!   im Backend geschlossen gerastert.
@@ -274,6 +274,12 @@ pub fn nav_input(
                 .iter()
                 .filter(|f| f.floor == s.floor && blocks_nav(f))
                 .map(|f| PlanRect::new(f.min_mm[0], f.min_mm[2], f.max_mm[0], f.max_mm[2])),
+        );
+        let decor = furn.decor.iter();
+        cuts.extend(
+            decor
+                .filter(|d| d.floor == s.floor && d.blocks)
+                .map(|d| d.plan()),
         );
         cuts.extend(
             gb.stairs

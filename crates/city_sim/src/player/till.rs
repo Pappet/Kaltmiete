@@ -32,6 +32,7 @@ use crate::objects::{
 use crate::queues::Queues;
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
+use crate::status::work_permille;
 use crate::tasks::{ActorSide, actor_slot};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
@@ -456,6 +457,10 @@ pub struct TillView {
     pub object: ObjectId,
     /// `None`, solange er auf Kundschaft wartet.
     pub customer: Option<Customer>,
+    /// Wie gut er gerade arbeitet, in Promille; für [`job::rated`].
+    pub work: u16,
+    /// Stand der laufenden Schicht.
+    pub shift: Option<job::ShiftRating>,
 }
 
 /// Eine laufende Bezahlung.
@@ -491,6 +496,8 @@ impl SimWorld {
         Some(TillView {
             object: till.counter()?,
             customer: customer(world, id, player, till),
+            work: work_permille(world, player),
+            shift: job::rating(world, player),
         })
     }
 }

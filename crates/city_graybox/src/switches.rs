@@ -41,6 +41,23 @@ pub struct LightSwitch {
     pub max_mm: [i32; 3],
 }
 
+impl LightSwitch {
+    /// Was vor und um ihn frei bleibt: Fläche im Grundriss, Unter- und Oberkante (mm, Welt).
+    pub(crate) fn keep_free(&self) -> (PlanRect, i32, i32) {
+        let plan = PlanRect::new(
+            self.min_mm[0],
+            self.min_mm[2],
+            self.max_mm[0],
+            self.max_mm[2],
+        );
+        let [x, _, z] = self.facing.normal().map(|n| n * FRONT_MM);
+        let front = PlanRect::new(plan.x0 + x, plan.y0 + z, plan.x1 + x, plan.y1 + z);
+        let area = front.union_bounds(&plan).grow(MARGIN_MM);
+        let [low, high] = [self.min_mm[1] - MARGIN_MM, self.max_mm[1] + MARGIN_MM];
+        (area, low, high)
+    }
+}
+
 /// Je kleiner, desto weiter draußen liegt der Ort hinter einer Tür von `room`.
 fn depth(room: &PlaceMeta, other: &PlaceMeta) -> u8 {
     match other.unit_kind {
@@ -120,9 +137,7 @@ fn spots(room: &PlaceMeta, o: &Opening) -> Vec<LightSwitch> {
 fn is_free(s: &LightSwitch, room: &PlaceMeta, gb: &Graybox, furn: &Furnishing) -> bool {
     let plan = PlanRect::new(s.min_mm[0], s.min_mm[2], s.max_mm[0], s.max_mm[2]);
     let around = plan.grow(MARGIN_MM);
-    let [x, _, z] = s.facing.normal().map(|n| n * FRONT_MM);
-    let front = PlanRect::new(plan.x0 + x, plan.y0 + z, plan.x1 + x, plan.y1 + z);
-    let front = front.union_bounds(&plan).grow(MARGIN_MM);
+    let (front, low, _) = s.keep_free();
     let floor = |f: i8| f == s.floor;
     // Innenseite der Wände: Der Schalter liegt daran, zu den Seiten bleibt Platz.
     let inner = room.rect.is_some_and(|r| {
@@ -147,7 +162,7 @@ fn is_free(s: &LightSwitch, room: &PlaceMeta, gb: &Graybox, furn: &Furnishing) -
         && !boxes.any(|b| {
             let r = PlanRect::new(b.min_mm[0], b.min_mm[2], b.max_mm[0], b.max_mm[2]);
             // Was niedriger ist, stört nicht.
-            floor(b.floor) && b.max_mm[1] > s.min_mm[1] - MARGIN_MM && r.overlaps(&front)
+            floor(b.floor) && b.max_mm[1] > low && r.overlaps(&front)
         })
 }
 

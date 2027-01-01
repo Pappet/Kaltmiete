@@ -62,7 +62,7 @@ fn label(kind: RecapKind) -> &'static str {
         RecapKind::SocialBenefit => "Sozialleistung",
         RecapKind::HousingBenefit => "Wohnkostenanteil",
         RecapKind::BottleDeposit => "Flaschenpfand",
-        RecapKind::RentDeposit => "Kaution zurück",
+        RecapKind::RentDeposit => "Kaution",
         RecapKind::Rent => "Miete",
         RecapKind::RentArrears => "Mietrückstand",
         RecapKind::Purchase => "Einkäufe",
@@ -70,6 +70,7 @@ fn label(kind: RecapKind) -> &'static str {
         RecapKind::MovingAway => "Beim Auszug mitgenommen",
         RecapKind::Other => "Sonstiges",
         RecapKind::Gig => "Gelegenheitsjobs",
+        RecapKind::StorageFee => "Lagergebühr",
     }
 }
 

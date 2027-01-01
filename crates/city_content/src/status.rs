@@ -40,9 +40,8 @@ pub struct StatusEffectDef {
     /// Faktor auf den Bedürfnisanteil der Bewertung je Interaktions-Tag.
     #[serde(default)]
     pub utility_by_tag: BTreeMap<String, f32>,
-    /// Änderung der Arbeitsqualität (−0,3 heißt 30 % schlechter). **Ohne
-    /// Wirkung**, bis Interaktionen von NPCs eine Qualität haben (M4, #61
-    /// Q29).
+    /// Änderung der Arbeitsqualität (−0,3 heißt 30 % schlechter). Wirkt nur beim Spieler
+    /// an der Kasse (Notiz 0076); die Arbeit der Bewohner hat keine Qualität (#61 Q29).
     #[serde(default)]
     pub work_quality: f32,
     /// Ab dieser Intensität meldet sich der Agent krank. `None`: nie.

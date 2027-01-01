@@ -10,10 +10,11 @@
 //! stehen muss, prüft [`read`].
 //!
 //! Gezeichnet werden sie in [`show`], bewegt in [`motion`]. Weiter weg genügen gröbere
-//! Formen ([`levels`]).
+//! Formen ([`levels`]). Mützen und Werkzeug hängt [`gear`] an ihre Knochen.
 
 mod acts;
 pub mod cost;
+mod gear;
 mod levels;
 mod motion;
 mod pose;
@@ -29,6 +30,7 @@ use bevy::prelude::*;
 use city_content::Gender;
 use city_scene::{FIGURES_FEMALE, FIGURES_MALE};
 
+use gear::Gear;
 use read::{Clips, Figure};
 
 /// Verzeichnis unter `assets/`.
@@ -56,6 +58,7 @@ pub struct FigureSet {
     /// Nur Outfits, zu denen auch die Clips da sind.
     figures: BTreeMap<&'static str, (Gender, Figure)>,
     clips: BTreeMap<Gender, Clips>,
+    gear: Gear,
 }
 
 /// Was beim Lesen auffiel.
@@ -78,8 +81,14 @@ fn path(name: &str) -> String {
 impl FigureSet {
     /// Liest alle Figuren unter `assets`, dazu die Zeilen, was gelesen ist und was fehlt.
     pub fn load(assets: &Path) -> (Self, Vec<String>) {
-        let (set, report) = Self::read_dir(assets);
-        let notes = set.notes(&report, assets);
+        let (mut set, report) = Self::read_dir(assets);
+        let mut notes = set.notes(&report, assets);
+        // Ohne Figur trägt es niemand.
+        if set.count().0 > 0 {
+            let (gear, more) = Gear::load(assets);
+            set.gear = gear;
+            notes.extend(more);
+        }
         (set, notes)
     }
 

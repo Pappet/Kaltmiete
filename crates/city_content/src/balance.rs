@@ -317,6 +317,12 @@ pub struct CraftBalance {
     /// Handwerker in der Werkstatt, bevor er weiterarbeitet (Notiz 0077). 0
     /// schaltet die Regel ab.
     pub meal_break_below: u8,
+    /// Auswärtiger Betrieb, sobald der letzte Handwerker des Viertels
+    /// weggezogen ist (Issue #221): Anfahrt und Arbeitszeit in Prozent der
+    /// Preise oben.
+    pub outside_price_percent: u32,
+    /// So viele Minuten nach der Vergabe beginnt er frühestens.
+    pub outside_lead_minutes: u32,
 }
 
 impl Default for CraftBalance {
@@ -331,6 +337,8 @@ impl Default for CraftBalance {
             assign_timeout_minutes: 60,
             max_attempts: 3,
             meal_break_below: 30,
+            outside_price_percent: 150,
+            outside_lead_minutes: 2880,
         }
     }
 }
@@ -420,6 +428,12 @@ impl MaintenanceBalance {
             let field = format!("maintenance.craft.{field}");
             check_range(&mut out, &field, value, min, MINUTES_PER_DAY);
         }
+        let lead = craft.outside_lead_minutes;
+        let field = "maintenance.craft.outside_lead_minutes";
+        check_range(&mut out, field, lead, 0, 14 * MINUTES_PER_DAY);
+        let percent = craft.outside_price_percent;
+        let field = "maintenance.craft.outside_price_percent";
+        check_range(&mut out, field, percent, 100, 1_000);
         let attempts = craft.max_attempts;
         check_range(&mut out, "maintenance.craft.max_attempts", attempts, 1, 100);
         let below = craft.meal_break_below;

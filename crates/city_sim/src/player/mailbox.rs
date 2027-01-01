@@ -10,8 +10,8 @@
 use super::{household_of_player, lives_at};
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
-use crate::maintenance::{Defect, DefectId, Defects};
-use crate::rent::{Contracts, EndCause, RentEventKind};
+use crate::maintenance::{Defect, DefectId, Defects, hash_time};
+use crate::rent::{Contracts, EndCause, RentEventKind, RentRules};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{ContractId, HouseholdId, Money, ObjectId, PlaceId, SimTime};
@@ -50,16 +50,22 @@ pub enum MessageKind {
         paid: Money,
         arrears: Money,
     },
-    /// Erste Mahnung (2).
+    /// Erste Mahnung (2). Bleibt etwas offen, kommt um `next` die zweite.
     Reminder {
         contract: ContractId,
         arrears: Money,
+        /// Fehlt in Ständen vor Issue #171.
+        #[serde(default)]
+        next: Option<SimTime>,
     },
-    /// Zweite Mahnung mit Säumnisgebühr (3).
+    /// Zweite Mahnung mit Säumnisgebühr (3). Bleibt etwas offen, kommt um `next` die
+    /// Kündigung.
     SecondReminder {
         contract: ContractId,
         arrears: Money,
         fee: Money,
+        #[serde(default)]
+        next: Option<SimTime>,
     },
     /// Kündigung durch den Vermieter (4).
     Termination {
@@ -115,6 +121,17 @@ pub enum MessageKind {
         type_id: String,
         until: SimTime,
     },
+    /// Nach der Räumung (14): `count` Stück aus seiner Wohnung lagern im Karton im
+    /// Gemeindezentrum, Abholung gegen `fee`.
+    Stored { count: u32, fee: Money },
+    /// Neuer Mietvertrag (15) mit gezahlter Kaution und erster Wochenmiete.
+    MovedIn {
+        contract: ContractId,
+        deposit: Money,
+        rent: Money,
+    },
+    /// Alles bezahlt, die Kündigung ist vom Tisch (16).
+    Reinstated { contract: ContractId },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -192,7 +209,10 @@ impl Mailbox {
             | MessageKind::Warning { .. }
             | MessageKind::Dismissal { .. }
             | MessageKind::GigCrates { .. }
-            | MessageKind::GigRepair { .. } => true,
+            | MessageKind::GigRepair { .. }
+            | MessageKind::Stored { .. }
+            | MessageKind::MovedIn { .. }
+            | MessageKind::Reinstated { .. } => true,
         });
     }
 
@@ -233,20 +253,27 @@ impl MessageKind {
                 money(h, *paid);
                 money(h, *arrears);
             }
-            Self::Reminder { contract, arrears } => {
+            Self::Reminder {
+                contract,
+                arrears,
+                next,
+            } => {
                 h.write_u64(2);
                 h.write_u64(u64::from(contract.raw()));
                 money(h, *arrears);
+                hash_time(h, *next);
             }
             Self::SecondReminder {
                 contract,
                 arrears,
                 fee,
+                next,
             } => {
                 h.write_u64(3);
                 h.write_u64(u64::from(contract.raw()));
                 money(h, *arrears);
                 money(h, *fee);
+                hash_time(h, *next);
             }
             Self::Termination {
                 contract,
@@ -332,6 +359,25 @@ impl MessageKind {
                 h.write_str(type_id);
                 h.write_u64(until.ticks());
             }
+            Self::Stored { count, fee } => {
+                h.write_u64(14);
+                h.write_u64(u64::from(*count));
+                money(h, *fee);
+            }
+            Self::MovedIn {
+                contract,
+                deposit,
+                rent,
+            } => {
+                h.write_u64(15);
+                h.write_u64(u64::from(contract.raw()));
+                money(h, *deposit);
+                money(h, *rent);
+            }
+            Self::Reinstated { contract } => {
+                h.write_u64(16);
+                h.write_u64(u64::from(contract.raw()));
+            }
         }
     }
 }
@@ -359,6 +405,11 @@ pub(crate) fn note_rent(
     let Some(household) = household_of_player(world) else {
         return;
     };
+    // Mahnfristen zählen ab der ältesten offenen Fälligkeit.
+    let rules = world.resource::<RentRules>().rent;
+    let overdue = world.resource::<Contracts>().active.get(&contract);
+    let overdue = overdue.and_then(|c| c.overdue_since);
+    let after = |days: u32| overdue.map(|at| at + u64::from(days) * SimTime::TICKS_PER_DAY);
     let kind = match *event {
         RentEventKind::Charged {
             charge,
@@ -370,11 +421,16 @@ pub(crate) fn note_rent(
             paid,
             arrears,
         },
-        RentEventKind::Reminder { arrears } => MessageKind::Reminder { contract, arrears },
+        RentEventKind::Reminder { arrears } => MessageKind::Reminder {
+            contract,
+            arrears,
+            next: after(rules.second_reminder_after_days),
+        },
         RentEventKind::SecondReminder { arrears, fee } => MessageKind::SecondReminder {
             contract,
             arrears,
             fee,
+            next: after(rules.termination_after_days),
         },
         RentEventKind::Terminated {
             arrears,
@@ -394,6 +450,7 @@ pub(crate) fn note_rent(
             arrears,
             refund,
         },
+        RentEventKind::Reinstated => MessageKind::Reinstated { contract },
         RentEventKind::Ended {
             cause: EndCause::Dissolved | EndCause::TenantNotice,
             ..

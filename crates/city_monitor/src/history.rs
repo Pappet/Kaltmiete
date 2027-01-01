@@ -28,6 +28,13 @@ use std::fmt;
 /// Raster der Bedürfnis-Abtastung und größter Vorlauf am Stück.
 pub const SAMPLE_MINUTES: u64 = 10;
 
+/// Nächster Punkt des Rasters nach `now`: Bis dahin rückt der Monitor höchstens
+/// vor, bevor er einsammelt.
+pub(crate) fn next_sample(now: SimTime) -> SimTime {
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    SimTime::from_ticks((now.ticks() / step + 1) * step)
+}
+
 /// Art einer Phase innerhalb eines Task-Balkens (Issue #48 / #49).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskPhaseKind {
@@ -196,6 +203,9 @@ pub enum FlowKind {
     WalkInDrinks,
     WalkInDeposit,
     Gig,
+    /// Kaution des Spielers für eine neu gemietete Wohnung.
+    RentDepositPaid,
+    StorageFee,
     /// Zweck ohne eigene Art, unter seinem Variantennamen.
     Other(String),
 }
@@ -226,6 +236,8 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
         BookingPurpose::WalkInDrinks => FlowKind::WalkInDrinks,
         BookingPurpose::WalkInDeposit => FlowKind::WalkInDeposit,
         BookingPurpose::Gig => FlowKind::Gig,
+        BookingPurpose::RentDepositPaid { .. } => FlowKind::RentDepositPaid,
+        BookingPurpose::StorageFee => FlowKind::StorageFee,
         other => FlowKind::Other(variant_name(other)),
     }
 }
@@ -263,6 +275,8 @@ impl FlowKind {
             FlowKind::WalkInDrinks => "Getränke an Laufkundschaft",
             FlowKind::WalkInDeposit => "Pfand von Laufkundschaft",
             FlowKind::Gig => "Gelegenheitsjob",
+            FlowKind::RentDepositPaid => "Kaution vom Mieter",
+            FlowKind::StorageFee => "Lagergebühr",
             FlowKind::Other(name) => name,
         }
     }
@@ -390,11 +404,8 @@ impl History {
 
     /// Simuliert bis `target` (exklusive) und sammelt unterwegs ein.
     pub fn advance(&mut self, sim: &mut SimWorld, target: SimTime) {
-        let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
         while sim.now() < target {
-            let next_sample = (sim.now().ticks() / step + 1) * step;
-            let chunk = SimTime::from_ticks(next_sample.min(target.ticks()));
-            sim.run_until(chunk, true);
+            sim.run_until(next_sample(sim.now()).min(target), true);
             self.collect(sim);
         }
     }
@@ -526,7 +537,8 @@ impl History {
         for MaintenanceEvent { at, kind } in events {
             let named = match &kind {
                 MaintenanceEventKind::Failed { object, .. }
-                | MaintenanceEventKind::Repaired { object, .. } => Some(*object),
+                | MaintenanceEventKind::Repaired { object, .. }
+                | MaintenanceEventKind::RepairedFromOutside { object, .. } => Some(*object),
                 other => event_defect(other).and_then(of_defect),
             };
             let job = event_job(&kind);
@@ -766,7 +778,8 @@ fn event_job(kind: &MaintenanceEventKind) -> Option<JobId> {
         | MaintenanceEventKind::Requeued { job, .. }
         | MaintenanceEventKind::GaveUp { job, .. }
         | MaintenanceEventKind::Cancelled { job, .. }
-        | MaintenanceEventKind::Unpaid { job, .. } => Some(*job),
+        | MaintenanceEventKind::Unpaid { job, .. }
+        | MaintenanceEventKind::RepairedFromOutside { job, .. } => Some(*job),
         MaintenanceEventKind::Repaired { job, .. } => *job,
         _ => None,
     }

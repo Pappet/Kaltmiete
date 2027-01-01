@@ -182,6 +182,8 @@ pub enum FlowCategory {
     Deposit,
     /// Lohn für Gelegenheitsjobs, die ein Auftraggeber von außerhalb zahlt (Issue #170).
     OddJobs,
+    /// Lagergebühr der Stadt nach einer Räumung (Issue #171).
+    StorageFee,
 }
 
 impl FlowCategory {
@@ -199,6 +201,7 @@ impl FlowCategory {
             FlowCategory::HousingBenefit => "wohnkostenanteil",
             FlowCategory::Deposit => "pfand",
             FlowCategory::OddJobs => "gelegenheitsjobs",
+            FlowCategory::StorageFee => "lagergebuehr",
         }
     }
 }

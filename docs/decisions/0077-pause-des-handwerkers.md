@@ -1,6 +1,6 @@
 # 0077 – Pause des Handwerkers in der Werkstatt
 
-- **Status:** vorgeschlagen, vier Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte festgelegt, einer vorläufig (siehe Frage an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Issue #220)
 - **Ergänzt:** 0025 (Personalessen), 0028 (Handwerker), 0048 (Balancing, Frage 8)
@@ -14,6 +14,9 @@ Schicht 60 Punkte. An langen Tagen oder nach einem Morgen ohne Frühstück fiel 
 unter 10. Wasser und Toilette fehlten aus demselben Grund und kamen mit #191.
 
 ## Entscheidung
+
+**Festgelegt (Peter, 2026-12-31):** Unter Hunger 30 isst der Handwerker in der Werkstatt, bevor er
+arbeitet. In der Freizeit fährt er nicht extra zum Essen hin.
 
 - **Personaltisch in der Werkstatt** (`craft_staff_table`), wie in Bäckerei und Kiosk. Essen dort zählt
   als Schichtzeit (Notiz 0025, E2). Der Ort bleibt abstrakt: keine Pose, kein Modell.
@@ -91,13 +94,7 @@ Tests (`city_sim`): `hungry_craftsman_eats_in_the_workshop_before_the_next_job` 
 Hunger 18, Seeds 1–6; ohne den Tisch liegt der Hunger länger als 120 Minuten unter 10),
 `meal_break_comes_before_work_below_the_threshold`, `workshop_meal_is_no_reason_to_drive_there_off_duty`.
 
-## Fragen an Peter
+## Frage an Peter
 
-1. **Vorläufig, Frage an Peter: Darf ein Personaltisch in die Werkstatt** (auch Notiz 0048, Frage 8)?
-   Empfehlung: ja, wie Hahn und Toilette.
-2. **Vorläufig, Frage an Peter: Geht Essen unter Hunger 30 der Arbeit vor?** Empfehlung: ja. 30 ist
-   dieselbe Schwelle wie vor der Schicht (Notiz 0053).
-3. **Vorläufig, Frage an Peter: In der Freizeit nicht zum Essen in die Werkstatt?** Empfehlung: ja. Wer
-   nach Feierabend noch dort ist, darf essen.
-4. **Vorläufig, Frage an Peter: Soll das auch für Bäckerei und Kiosk gelten?** Empfehlung: eigenes Issue.
-   Es änderte den Alltag von vier Bewohnern.
+**Vorläufig, Frage an Peter: Soll die Beschränkung auf die Schicht auch für Bäckerei und Kiosk gelten?**
+Empfehlung: eigenes Issue. Es änderte den Alltag von vier Bewohnern.

@@ -337,6 +337,12 @@ pub enum InteractionError {
     /// Der Gelegenheitsjob hängt nicht aus oder ist nicht seiner (Notiz 0064).
     #[error("Diesen Gelegenheitsjob hat er nicht und kann ihn gerade nicht bekommen")]
     NoGig,
+    /// Hier ist keine Wohnung zu mieten, oder es liegt nichts von ihm da (Notiz 0070).
+    #[error("Hier ist keine Wohnung frei und nichts eingelagert")]
+    NoLodging,
+    /// So viel muss dafür in der Kasse liegen (Notiz 0070).
+    #[error("Dafür braucht er {needed}")]
+    TooExpensive { needed: Money },
 }
 
 /// Zustandsflag eines Pfandautomaten ohne freies Volumen (Issue #79).
@@ -459,6 +465,7 @@ pub(crate) fn check_contract(
             | Condition::FoodBankEligible
             | Condition::CarryFree { .. }
             | Condition::HasStatus(_)
+            | Condition::Housed(_)
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -491,6 +498,11 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
+            Condition::Housed(housed) => {
+                if actor.housed != Some(*housed) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
             // Platz für `volume` (Issue #79). Den Zielgegenstand (`volume` 0,
             // `ItemOwner`) kennt nur `item_actions`; die Ladeprüfung lässt
             // beides an Objekten nicht zu.
@@ -509,6 +521,10 @@ pub(crate) fn check_contract(
     // Gelegenheitsjobs (Notiz 0064): nur für den Spieler, und nur, was gerade seiner ist.
     if !city_content::gig_steps(interaction).all(|step| actor.rights.gigs.allows(step)) {
         return Err(InteractionError::NoGig);
+    }
+    // Nach einer Räumung (Notiz 0070): ebenso.
+    if !city_content::lodging_steps(interaction).all(|step| actor.rights.lodging.allows(step)) {
+        return Err(InteractionError::NoLodging);
     }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
     // wie beim Abschluss.
@@ -577,6 +593,36 @@ fn condition_from_quality(min: u8, max: u8, by_quality: bool, quality: Option<u1
     }
 }
 
+/// Der auswärtige Betrieb repariert `object` (Issue #221): Flags und Zustand
+/// aus den Effekten der Reparatur im Content (`Tag repair`), mit mittlerer
+/// Qualität. Ohne Agenten, also ohne dessen Bedürfnisse und Ware. Liefert den
+/// Zustand in Punkten; `None` ohne Objekt oder Reparatur.
+pub(crate) fn repair_from_outside(world: &mut World, object: ObjectId) -> Option<u8> {
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let type_id = &world.get::<SmartObject>(entity)?.type_id;
+    let catalog = world.resource::<ObjectCatalog>();
+    let interactions = &catalog.objects.get(type_id)?.interactions;
+    let effects = interactions
+        .iter()
+        .filter_map(|id| catalog.interactions.get(id))
+        .find(|i| i.tags.iter().any(|t| t == "repair"))?
+        .effects
+        .clone();
+    let mut state = world.get_mut::<ObjectState>(entity)?;
+    for effect in effects {
+        match effect {
+            Effect::SetFlag(flag, value) => state.set_flag(flag, value),
+            Effect::SetCondition {
+                min,
+                max,
+                by_quality,
+            } => state.condition_milli = condition_from_quality(min, max, by_quality, Some(500)),
+            _ => {}
+        }
+    }
+    Some(state.condition())
+}
+
 /// Wendet Abschlusseffekte einer Interaktion genau einmal an.
 ///
 /// Agenten-Effekte (`ChangeNeed`) wirken auch dann, wenn das Objekt inzwischen
@@ -639,6 +685,8 @@ pub fn apply_completion_effects(
             Effect::ApplyForJob | Effect::QuitJob => {}
             // Kisten wandern mit dem Waren-Plan, das Übrige macht `player::gig`.
             Effect::Gig(_) => {}
+            // Geld, Vertrag und Ware bucht `player::lodging`.
+            Effect::Lodging(_) => {}
         }
     }
 }
@@ -666,6 +714,10 @@ pub fn advance_interactions(world: &mut World) {
     finished_rows.sort_by_key(|(id, _, _)| *id);
     // Ausfälle nach Nutzung (Issue #54): Flag sofort, Defekt nach der Schleife.
     let mut failed: Vec<ObjectId> = Vec::new();
+    // Wo jemand bezahlt hat, und wo der Spieler dabei bediente (Notiz 0076). Wer von beiden
+    // zuerst an der Reihe ist, hängt an den IDs; gewertet wird deshalb nach der Schleife.
+    let mut paid: Vec<ObjectId> = Vec::new();
+    let mut attended: Option<(Entity, ObjectId, Option<u16>)> = None;
 
     for (agent_id, agent_entity, active) in finished_rows {
         // Veraltete Zeile: Die Interaktion wurde in diesem Durchlauf schon
@@ -813,12 +865,23 @@ pub fn advance_interactions(world: &mut World) {
                 interaction,
             );
             crate::player::gig::apply_effects(world, agent_id, agent_entity, interaction);
+            crate::player::lodging::apply_effects(world, agent_id, agent_entity, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
         // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now, outcome);
         crate::player::recap::interaction_ended(world, agent_entity, &active, now);
+        if interaction.is_some_and(|i| i.effects.contains(&Effect::PayForGoods)) {
+            if applies_once {
+                paid.push(active.object_id);
+            } else if crate::player::is_player(world, agent_entity) {
+                attended = Some((agent_entity, active.object_id, active.quality));
+            }
+        }
+    }
+    if let Some((player, object, quality)) = attended.filter(|(_, o, _)| paid.contains(o)) {
+        crate::player::job::served(world, player, object, quality);
     }
     // Defekte in `ObjectId`-Reihenfolge; `settle_queues` folgt in der Kette.
     failed.sort_unstable();

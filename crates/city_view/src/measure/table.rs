@@ -4,7 +4,8 @@ use city_core::TimeScale;
 
 use super::run::ROUNDING;
 use super::{
-    FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownFigures, ShownModels, TARGET_FPS,
+    FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, ShownDecor, ShownFigures, ShownModels,
+    TARGET_FPS,
 };
 use crate::bridge::scale_text;
 
@@ -27,6 +28,8 @@ pub struct Header {
     pub daylight: bool,
     /// Mit `--kapseln` gemessen.
     pub capsules: bool,
+    /// Schichtmaterial statt einfarbiger Flächen.
+    pub layered: bool,
 }
 
 impl Header {
@@ -53,6 +56,9 @@ impl Header {
         if !self.shadows {
             why.push("ohne Schatten");
         }
+        if !self.layered {
+            why.push("Flächen einfarbig");
+        }
         // Kästen und Kapseln sind billiger als Modelle, auch wenn nur eins fehlt.
         let simple = |of: fn(&SceneResult) -> Option<(u32, u32)>| {
             let gate = rows.iter().filter(|(s, _)| s.gate);
@@ -64,6 +70,9 @@ impl Header {
         }
         if simple(|r| r.doors.map(|m| (m.loaded, m.wanted))) {
             why.push("Türen als Quader");
+        }
+        if simple(|r| r.decor.map(|d| (d.loaded, d.wanted))) {
+            why.push("Kulisse unvollständig");
         }
         if simple(|r| r.figures.map(|f| (f.loaded, f.wanted))) {
             why.push("Bewohner als Kapseln");
@@ -212,6 +221,16 @@ fn shown_text(models: Option<ShownModels>, unit: &str, without: &str) -> String 
     format!("Modelle ({loaded} von {wanted} {unit}, {triangles} Dreiecke)")
 }
 
+fn decor_text(decor: Option<ShownDecor>) -> String {
+    let Some(d) = decor else {
+        return "nur Kästen für das, was im Weg ist".into();
+    };
+    format!(
+        "{} Stücke ({} von {} Props, {} Dreiecke)",
+        d.pieces, d.loaded, d.wanted, d.triangles
+    )
+}
+
 /// Ohne Figuren weiß nur der Aufruf (`capsules`), ob das so gewollt war.
 fn figures_text(figures: Option<ShownFigures>, capsules: bool) -> String {
     match figures {
@@ -276,8 +295,10 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
          - Licht {}\n\
+         - Flächen: {}\n\
          - Möbel: {}\n\
          - Türen: {}\n\
+         - Kulisse: {}\n\
          - Figuren: {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
@@ -294,8 +315,14 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         } else {
             "fest"
         },
+        if head.layered {
+            "Schichtmaterial"
+        } else {
+            "Graubox"
+        },
         distinct(rows, |r| shown_text(r.models, "Typen", "Kästen")),
         distinct(rows, |r| shown_text(r.doors, "Arten", "Quader")),
+        distinct(rows, |r| decor_text(r.decor)),
         distinct(rows, |r| figures_text(r.figures, head.capsules)),
         if head.msaa == 1 {
             "aus".into()
@@ -362,6 +389,12 @@ pub(super) mod tests {
                 wanted: 3,
                 triangles: 20_000,
             }),
+            decor: Some(ShownDecor {
+                loaded: 5,
+                wanted: 5,
+                pieces: 12,
+                triangles: 7_000,
+            }),
             figures: Some(shown_figures(11, 6.04)),
         }
     }
@@ -390,6 +423,7 @@ pub(super) mod tests {
             shadows: true,
             daylight: false,
             capsules: false,
+            layered: true,
         }
     }
 
@@ -417,6 +451,14 @@ pub(super) mod tests {
              0 | ja |  |"
         );
         assert!(row(&text, 4).contains("| nur Info |"));
+        assert!(text.contains("- Flächen: Schichtmaterial\n"), "{text}");
+        let gray = Header {
+            layered: false,
+            ..head()
+        };
+        let text = table(&gray, &rows([60.0; 5]));
+        assert!(text.contains("- Flächen: Graubox\n"), "{text}");
+        assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
     }
 
     #[test]
@@ -538,6 +580,27 @@ pub(super) mod tests {
             let text = table(&head(), &all);
             assert!(text.contains(what), "{text}");
             let summary = "zählt nicht für das Gate (Türen als Quader).**";
+            assert!(text.contains(summary), "{text}");
+        }
+    }
+
+    /// Die Kulisse hat eine eigene Zeile. Fehlt ein Prop, zählt die Messung nicht.
+    #[test]
+    fn kulisse_steht_in_der_tabelle() {
+        let text = table(&head(), &rows([90.0; 5]));
+        let line = "- Kulisse: 12 Stücke (5 von 5 Props, 7000 Dreiecke)\n";
+        assert!(text.contains(line), "{text}");
+        for loaded in [Some(4), None] {
+            let mut all = rows([90.0; 5]);
+            for (_, row) in &mut all {
+                let decor = &mut row.as_mut().unwrap().decor;
+                *decor = loaded.map(|loaded| ShownDecor {
+                    loaded,
+                    ..decor.unwrap()
+                });
+            }
+            let text = table(&head(), &all);
+            let summary = "zählt nicht für das Gate (Kulisse unvollständig).**";
             assert!(text.contains(summary), "{text}");
         }
     }

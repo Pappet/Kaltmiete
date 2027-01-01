@@ -1047,6 +1047,9 @@ DistrictDef(
                                 // Schwarzes Brett (Issue #170) an der Südwand gegenüber dem
                                 // Eingang, neben der Tür zur Notunterkunft.
                                 PlacedObjectDef(id: "community_board", object_type: "notice_board", pose: Some(PoseDef(x: 31.2, y: 19.82, rot: 180))),
+                                // Karton für die Sachen des Spielers nach einer Räumung (Issue
+                                // #171), an derselben Wand auf der anderen Seite der Tür.
+                                PlacedObjectDef(id: "community_belongings", object_type: "belongings_box", pose: Some(PoseDef(x: 27.2, y: 19.7, rot: 180))),
                             ],
                         ),
                         RoomDef(

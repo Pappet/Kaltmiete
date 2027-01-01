@@ -84,6 +84,7 @@ use crate::objects::{
 };
 use crate::pastime;
 use crate::player::job::{self, staff_role};
+use crate::player::lodging;
 use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
@@ -1071,6 +1072,10 @@ struct AgentView<'a> {
     /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe
     /// (`household::pantry_need`), 0 ohne aktive Aufgabe.
     pantry_need: u32,
+    /// Portionen, die ihm die Tafel höchstens gibt (`household::food_bank_need_of`).
+    food_bank_need: u32,
+    /// Hat sein Haushalt eine Wohnung? `None` ohne Haushalt.
+    housed: Option<bool>,
     /// Haushalt des Agenten (Issue #52; Haushaltsaufgaben).
     household_id: Option<HouseholdId>,
     /// Eigene Zutaten des Haushalts (`household::pantry_stock`), einmal je
@@ -1117,6 +1122,8 @@ impl AgentView<'_> {
             capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
+            food_bank_need: self.food_bank_need,
+            housed: self.housed,
             rights: self.rights,
             statuses: &self.statuses,
         }
@@ -1834,7 +1841,9 @@ fn score_agent(
                     continue;
                 }
                 // Gelegenheitsjobs holt der Spieler nur mit seinen Tasks (Issue #170).
-                if crate::player::gig::concerns(interaction) {
+                if crate::player::gig::concerns(interaction)
+                    || crate::player::lodging::concerns(interaction)
+                {
                     continue;
                 }
                 // Nur für den Spieler von Hand, oder ohne Anlass: Beides steht ohne Weg,
@@ -2232,6 +2241,8 @@ impl TaskEstimate {
             capacity: view.capacity,
             members: view.members,
             pantry_need: view.pantry_need,
+            food_bank_need: view.food_bank_need,
+            housed: view.housed,
             rights: view.rights,
             statuses: &view.statuses,
         }
@@ -2357,6 +2368,15 @@ fn score_defined_task(
     if !shop_conditions_hold(view, places, world, &def.conditions, &bindings, &est.visits) {
         return None;
     }
+    // Ohne Wohnung spart er für eine neue (Notiz 0070): Solange er noch eine Portion von der
+    // Tafel hat, kauft er nichts.
+    if est.price.is_positive() && view.housed == Some(false) {
+        let catalog = world.resource::<goods::GoodsCatalog>();
+        let meal = |h: &goods::HeldGoods| catalog.has_tag(&h.good, household::READY_MEAL_TAG);
+        if view.carried.iter().any(meal) {
+            return None;
+        }
+    }
     let (target, place) = est.first.clone()?;
     if def.id == job::SEEK_TASK && !job::seeks_at(world, view.id, place) {
         return None;
@@ -2462,6 +2482,9 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
             None
         }
         RETURN_ALL_TASK if !collector_return_due(view, world, empties()) => None,
+        // Ohne Wohnung (Notiz 0070): essen und wieder eine mieten, beides dringend.
+        household::FETCH_MEALS_TASK => household::wants_meals(world, view.id).then_some(1.0),
+        lodging::MOVE_IN_TASK => lodging::can_rent(world, view.id).then_some(1.0),
         // Ohne Stelle gibt es bald kein Geld: volle Dringlichkeit.
         job::SEEK_TASK => job::seeks_work(world, view.id).then_some(1.0),
         _ => Some(household::base_urgency(world)),
@@ -3323,6 +3346,9 @@ fn evaluate(
         household: household_account(world, entity),
         members: household_members(world, entity),
         pantry_need: household_id.map_or(0, |hh| pantry_need(world, hh)),
+        // Mit Wohnung wie `pantry_need`; von Hand gesteuert bewertet sich niemand.
+        food_bank_need: household::food_bank_need_of(world, entity),
+        housed: household::housed(world, entity),
         household_id,
         pantry_stock: match household_id {
             Some(hh) if world.resource::<ChoreRules>().tracks_pantry => pantry_stock(world, hh),

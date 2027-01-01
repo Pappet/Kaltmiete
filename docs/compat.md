@@ -715,6 +715,9 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1`, `--no-shadows`, `--kaesten` und
   `--kapseln` gehen zur Fehlersuche, `--assets DIR` nennt den Ordner der Modelle.
   Alle anderen Optionen lehnt `--messen` ab.
+- **Flächen:** Der Kopf nennt „Schichtmaterial“ oder „Graubox“ (`--graubox` oder Materialdatei
+  nicht lesbar). Mit Graubox zählt die Messung nicht für das Gate, und der Bericht heißt
+  `m3-…-graubox.md`.
 - **Figuren:** Der Kopf nennt, wie viele der 11 Modelle gelesen sind, oder „Kapseln“ mit dem
   Grund: `--kapseln` oder „Modelle fehlen“. Fehlt auch nur eins, zählt die Messung nicht für das
   Gate (vorläufig, Notiz 0056). Also vorher `./scripts/build-figures.sh`. Was fehlt, steht einmal
@@ -860,7 +863,9 @@ cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
-  - Gegenstände in der Hand sind nicht zu sehen.
+- **Mütze und Werkzeug** (Probe, vorläufig, Notiz 0079): Bäcker tragen in der Schicht in ihrem
+  Laden eine Mütze, wer repariert, hält einen Schraubenschlüssel in der rechten Hand. Die Modelle
+  baut `./scripts/build-assets.sh`; fehlen sie, sagt es der Start, und die Figuren tragen nichts.
 - **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
   dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
   22,5 m. In Aufnahmen zählt allein die Entfernung.
@@ -909,6 +914,16 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless \
   --scenario scenarios/figuren_taetigkeiten.ron \
   --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
+```
+
+Die Serie „Gegenstände an Figuren“ (`shots/figuren_gegenstaende.txt`, 6 Bilder) zeigt
+Bäckermütze und Schraubenschlüssel aus der Nähe (Notiz 0079), mit demselben Szenario:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless \
+  --scenario scenarios/figuren_taetigkeiten.ron \
+  --shots crates/city_view/shots/figuren_gegenstaende.txt --out bilder/
 ```
 
 Die Serie „Hinsetzen und Aufstehen“ (`shots/figuren_setzen.txt`, 48 Bilder) zeigt je einen Mann

@@ -1,0 +1,233 @@
+# Geparkter alter Kombi (props/street/car_wagon.glb)
+# Kaltmiete Basic Asset – Boxy 1980er/90er Station Wagon ohne Marken, Logos oder Kennzeichen.
+# Maße (Sculta Z-up, m): ca. 1.72 x 4.40 x 1.45 m (Karosseriebreite 1.66 m, Stoßfänger 1.70 m).
+# Ausrichtung: Vorderseite (Motorhaube/Scheinwerfer) Richtung -y, Heckklappe Richtung +y.
+# Boden: Alle 4 Reifen stehen exakt plan auf z = 0.000.
+# Fenster: dunkel und deckend (kein Alpha!).
+
+# --- Hauptmaße ---
+body_hw = 0.83      # halbe Karosseriebreite (1.66 m)
+roof_hw = 0.72      # halbe Dachbreite (klassisches Tumblehome)
+z_sill = 0.23       # Unterkante Schweller
+z_belt = 0.83       # Gürtellinie / Fensterunterkante
+z_roof = 1.39       # Dachoberkante (mit Reling exakt 1.45 m)
+
+# Achsen (langer Kombi-Überhang hinten)
+y_front_axle = -1.32
+y_rear_axle = 1.26
+wheel_r = 0.30      # Reifenradius -> Radmitte z = 0.30, Boden exakt z = 0
+wheel_w = 0.18
+wheel_x = 0.71      # Radmitte seitlich (Außenkante 0.80 m, bündig im Radhaus)
+
+# Hilfsfunktionen (nur Einzeiler-Ausdrücke gemäß Sculta-Syntax)
+def side_x(z) = body_hw - (body_hw - roof_hw) * ((z - z_belt) / (z_roof - z_belt))
+def front_y(z) = -1.08 + (-0.56 - (-1.08)) * ((z - z_belt) / (z_roof - z_belt))
+def rear_y(z) = 2.04 + (1.80 - 2.04) * ((z - z_belt) / (z_roof - z_belt))
+
+# --- 1. Untere Karosserie + Greenhouse (Lack: verblasstes Oliv-/Waldgrau) ---
+# 2D-Seitenprofil in (z_car, y_car), extrudiert über [-body_hw, +body_hw],
+# dann mit rot(0, -90, 0) in das Fahrzeug-Koordinatensystem gedreht.
+_arch_f0 = y_front_axle - 0.37
+_arch_f1 = y_front_axle - 0.25
+_arch_f2 = y_front_axle + 0.25
+_arch_f3 = y_front_axle + 0.37
+
+_arch_r0 = y_rear_axle - 0.37
+_arch_r1 = y_rear_axle - 0.25
+_arch_r2 = y_rear_axle + 0.25
+_arch_r3 = y_rear_axle + 0.37
+
+_z_arch_top = 0.64
+
+_lower_profile = [
+    # Nase / Frontschürze (-y)
+    (0.32, -2.10),
+    (0.71, -2.10),
+    (0.76, -2.02),
+    # Leicht abfallende Motorhaube
+    (0.83, -1.08),
+    # Gürtellinie bis Heck
+    (0.83, 2.04),
+    # Heckabschluss (+y)
+    (0.72, 2.09),
+    (0.32, 2.09),
+    # Unterboden von hinten nach vorn mit trapezförmigen Radhausausschnitten
+    (z_sill, 1.98),
+    (z_sill, _arch_r3),
+    (_z_arch_top, _arch_r2),
+    (_z_arch_top, _arch_r1),
+    (z_sill, _arch_r0),
+    (z_sill, _arch_f3),
+    (_z_arch_top, _arch_f2),
+    (_z_arch_top, _arch_f1),
+    (z_sill, _arch_f0),
+    (z_sill, -1.96),
+]
+
+_body_lower = extrude2d(_lower_profile, -body_hw, body_hw) | rot(0, -90, 0)
+
+# Oberer Aufbau (Greenhouse) mit Tumblehome, schräger Front- und Heckscheibe
+_cabin = loft([
+    (z_belt - 0.01, [(-body_hw, -1.08), (body_hw, -1.08), (body_hw, 2.04), (-body_hw, 2.04)]),
+    (z_roof,        [(-roof_hw, -0.56), (roof_hw, -0.56), (roof_hw, 1.80), (-roof_hw, 1.80)]),
+])
+
+wagon_body = union([_body_lower, _cabin])
+  | mat("wagon_paint", color=(0.34, 0.38, 0.32), roughness=0.50, metallic=0.18)
+
+# Dezenter Dachrand / Tropfleiste und dunkle Grillstreben
+_roof_cap = box(roof_hw * 2.0 + 0.02, 2.38, 0.024, at=(0, 0.62, z_roof - 0.004))
+_grille_slats = [
+    box(0.82, 0.03, 0.016, at=(0, -2.118, z))
+    for z in [0.51, 0.56, 0.61]
+]
+wagon_paint_dark = union([_roof_cap] + _grille_slats)
+  | mat("wagon_paint_dark", color=(0.24, 0.27, 0.23), roughness=0.58, metallic=0.15)
+
+# --- 2. Dunkle, deckende Fenster (kein Alpha!) ---
+_g_z0 = 0.89
+_g_z1 = 1.33
+_g_pad = 0.012
+
+_glass_front = loft([
+    (_g_z0, [(-side_x(_g_z0) + 0.09, front_y(_g_z0) - _g_pad),
+             ( side_x(_g_z0) - 0.09, front_y(_g_z0) - _g_pad),
+             ( side_x(_g_z0) - 0.09, front_y(_g_z0) + 0.02),
+             (-side_x(_g_z0) + 0.09, front_y(_g_z0) + 0.02)]),
+    (_g_z1, [(-side_x(_g_z1) + 0.09, front_y(_g_z1) - _g_pad),
+             ( side_x(_g_z1) - 0.09, front_y(_g_z1) - _g_pad),
+             ( side_x(_g_z1) - 0.09, front_y(_g_z1) + 0.02),
+             (-side_x(_g_z1) + 0.09, front_y(_g_z1) + 0.02)]),
+])
+
+_glass_rear = loft([
+    (_g_z0, [(-side_x(_g_z0) + 0.10, rear_y(_g_z0) - 0.02),
+             ( side_x(_g_z0) - 0.10, rear_y(_g_z0) - 0.02),
+             ( side_x(_g_z0) - 0.10, rear_y(_g_z0) + _g_pad),
+             (-side_x(_g_z0) + 0.10, rear_y(_g_z0) + _g_pad)]),
+    (_g_z1, [(-side_x(_g_z1) + 0.10, rear_y(_g_z1) - 0.02),
+             ( side_x(_g_z1) - 0.10, rear_y(_g_z1) - 0.02),
+             ( side_x(_g_z1) - 0.10, rear_y(_g_z1) + _g_pad),
+             (-side_x(_g_z1) + 0.10, rear_y(_g_z1) + _g_pad)]),
+])
+
+# Drei Seitenfenster rechts (+x), links (-x) über mirror(x) erzeugt
+def side_window_r(y0_b, y1_b, y0_t, y1_t) = loft([
+    (_g_z0, [(side_x(_g_z0) - 0.015, y0_b), (side_x(_g_z0) + _g_pad, y0_b),
+             (side_x(_g_z0) + _g_pad, y1_b), (side_x(_g_z0) - 0.015, y1_b)]),
+    (_g_z1, [(side_x(_g_z1) - 0.015, y0_t), (side_x(_g_z1) + _g_pad, y0_t),
+             (side_x(_g_z1) + _g_pad, y1_t), (side_x(_g_z1) - 0.015, y1_t)]),
+])
+
+_gr_f = side_window_r(-0.92, -0.05, -0.50, -0.05)
+_gr_m = side_window_r( 0.04,  0.80,  0.04,  0.79)
+_gr_r = side_window_r( 0.89,  1.88,  0.88,  1.72)
+
+_gl_f = _gr_f | mirror(x)
+_gl_m = _gr_m | mirror(x)
+_gl_r = _gr_r | mirror(x)
+
+wagon_glass = union([_glass_front, _glass_rear, _gr_f, _gr_m, _gr_r, _gl_f, _gl_m, _gl_r])
+  | mat("wagon_glass", color=(0.10, 0.12, 0.15), roughness=0.14, metallic=0.25)
+
+# --- 3. Schwarze Kunststoffteile: Stoßfänger, Leisten, Dachreling, Spiegel, Kennzeichenhalter ---
+_underbody = box(1.18, 3.88, 0.42, at=(0, -0.01, 0.44))
+
+_bumper_f = box(1.70, 0.22, 0.16, at=(0, -2.09, 0.34))
+_bumper_lip = box(1.56, 0.08, 0.06, at=(0, -2.06, 0.24))
+_bumper_r = box(1.70, 0.22, 0.16, at=(0, 2.09, 0.36))
+
+# Seitliche Rammschutzleisten
+_rub_mid = [box(0.035, 1.82, 0.055, at=(s * (body_hw + 0.012), -0.03, 0.49)) for s in [-1, 1]]
+_rub_f   = [box(0.035, 0.34, 0.055, at=(s * (body_hw + 0.012), -1.87, 0.49)) for s in [-1, 1]]
+_rub_r   = [box(0.035, 0.36, 0.055, at=(s * (body_hw + 0.012),  1.83, 0.49)) for s in [-1, 1]]
+
+# Kühlergrill (ohne Markenlogo)
+_grille_back = box(0.84, 0.04, 0.17, at=(0, -2.10, 0.56))
+
+# Leere Kennzeichenhalter vorn & hinten
+_plate_holder_f = box(0.56, 0.03, 0.13, at=(0, -2.20, 0.34))
+_plate_holder_r = box(0.56, 0.03, 0.13, at=(0, 2.095, 0.60))
+
+# Schmutzfänger hinter den Hinterrädern
+_mudflaps = [box(0.18, 0.02, 0.16, at=(s * wheel_x, 1.63, 0.21)) for s in [-1, 1]]
+
+# Dachreling + 3 Füße pro Seite + 2 Querträger (Oberkante exakt z = 1.45 m)
+_rail_bars = [box(0.032, 1.98, 0.024, at=(s * 0.62, 0.68, 1.438)) for s in [-1, 1]]
+_rail_feet_r = [box(0.034, 0.07, 0.05, at=( 0.62, y, 1.408)) for y in [-0.24, 0.68, 1.60]]
+_rail_feet_l = [box(0.034, 0.07, 0.05, at=(-0.62, y, 1.408)) for y in [-0.24, 0.68, 1.60]]
+_rack_cross = [box(1.24, 0.032, 0.020, at=(0, y, 1.436)) for y in [0.18, 1.24]]
+
+# Außenspiegel (schlicht, eckig)
+_mirror_stalks = [box(0.07, 0.035, 0.028, at=(s * (body_hw + 0.01), -0.78, 0.90)) for s in [-1, 1]]
+_mirror_heads  = [box(0.09, 0.08, 0.095, at=(s * (body_hw + 0.06), -0.76, 0.91)) for s in [-1, 1]]
+
+# Türgriffe
+_handles_f = [box(0.026, 0.12, 0.032, at=(s * (body_hw + 0.008), -0.22, 0.76)) for s in [-1, 1]]
+_handles_r = [box(0.026, 0.12, 0.032, at=(s * (body_hw + 0.008),  0.64, 0.76)) for s in [-1, 1]]
+
+# Scheibenwischer vorn & hinten
+_wiper_f1 = box(0.38, 0.020, 0.018, at=(0, 0, 0)) | rot(0, 0, -10) | move(-0.22, -1.045, 0.925)
+_wiper_f2 = box(0.38, 0.020, 0.018, at=(0, 0, 0)) | rot(0, 0, -10) | move( 0.24, -1.045, 0.925)
+_wiper_r  = box(0.30, 0.020, 0.018, at=(0, 0, 0)) | rot(0, 0,   8) | move( 0.12,  2.035, 0.935)
+
+# Radnabenkappen (cyl mit axis="x" ist um x=0 zentriert!)
+_hub_dx = wheel_x + wheel_w / 2 + 0.002
+_hubcap_rf = cyl(0.068, 0.024, segs=8, axis="x") | move( _hub_dx, y_front_axle, wheel_r)
+_hubcap_lf = cyl(0.068, 0.024, segs=8, axis="x") | move(-_hub_dx, y_front_axle, wheel_r)
+_hubcap_rr = cyl(0.068, 0.024, segs=8, axis="x") | move( _hub_dx, y_rear_axle,  wheel_r)
+_hubcap_lr = cyl(0.068, 0.024, segs=8, axis="x") | move(-_hub_dx, y_rear_axle,  wheel_r)
+
+wagon_plastic = union(
+    [_underbody, _bumper_f, _bumper_lip, _bumper_r, _grille_back,
+     _plate_holder_f, _plate_holder_r, _wiper_f1, _wiper_f2, _wiper_r,
+     _hubcap_rf, _hubcap_lf, _hubcap_rr, _hubcap_lr]
+    + _rub_mid + _rub_f + _rub_r + _mudflaps
+    + _rail_bars + _rail_feet_r + _rail_feet_l + _rack_cross
+    + _mirror_stalks + _mirror_heads + _handles_f + _handles_r
+) | mat("wagon_plastic", color=(0.14, 0.14, 0.15), roughness=0.78, metallic=0.05)
+
+# --- 4. Leere Kennzeichenplatten (blank, ohne Schrift!) ---
+_plate_f = box(0.52, 0.018, 0.11, at=(0, -2.212, 0.34))
+_plate_r = box(0.52, 0.018, 0.11, at=(0,  2.107, 0.60))
+wagon_plates = union([_plate_f, _plate_r])
+  | mat("wagon_plate_blank", color=(0.78, 0.79, 0.76), roughness=0.55)
+
+# --- 5. Rechteckige Scheinwerfer, Blinker & Rückleuchten ---
+wagon_headlights = union([
+    box(0.28, 0.04, 0.15, at=(s * 0.56, -2.102, 0.57)) for s in [-1, 1]
+]) | mat("wagon_headlight", color=(0.86, 0.88, 0.82), roughness=0.18, metallic=0.12)
+
+wagon_indicators = union(
+    [box(0.11, 0.045, 0.15, at=(s * 0.755, -2.100, 0.57)) for s in [-1, 1]]
+    + [box(0.26, 0.042, 0.055, at=(s * 0.66, 2.087, 0.655)) for s in [-1, 1]]
+) | mat("wagon_amber", color=(0.86, 0.48, 0.10), roughness=0.30)
+
+wagon_taillights = union([
+    box(0.26, 0.04, 0.14, at=(s * 0.66, 2.087, 0.56)) for s in [-1, 1]
+]) | mat("wagon_tail_red", color=(0.68, 0.12, 0.10), roughness=0.24)
+
+# --- 6. Kleine Stabantenne vorn rechts (sauber auf dem Kotflügel) ---
+wagon_antenna = cyl(0.005, 0.38, segs=6, z0=0.80)
+  | move(0.75, -1.16, 0)
+  | mat("wagon_chrome", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.24)
+
+# --- 7. Vier Räder (exakt auf z = 0.000) & matte Stahlfelgen ---
+# cyl(..., axis="x") ist um x=0 zentriert; 16 Segmente -> Unterkante exakt z = 0.000!
+def tire(wx, wy) = cyl(wheel_r, wheel_w, segs=16, axis="x") | move(wx, wy, wheel_r)
+
+wheel_rf = tire( wheel_x, y_front_axle) | mat("wagon_tire", color=(0.11, 0.11, 0.12), roughness=0.88)
+wheel_lf = tire(-wheel_x, y_front_axle) | mat("wagon_tire", color=(0.11, 0.11, 0.12), roughness=0.88)
+wheel_rr = tire( wheel_x, y_rear_axle)  | mat("wagon_tire", color=(0.11, 0.11, 0.12), roughness=0.88)
+wheel_lr = tire(-wheel_x, y_rear_axle)  | mat("wagon_tire", color=(0.11, 0.11, 0.12), roughness=0.88)
+
+# Matte Stahlfelgen + Auspuffendrohr hinten links
+_rim_dx = wheel_x + wheel_w / 2 - 0.008
+_rim_rf = cyl(0.185, 0.022, segs=12, axis="x") | move( _rim_dx, y_front_axle, wheel_r)
+_rim_lf = cyl(0.185, 0.022, segs=12, axis="x") | move(-_rim_dx, y_front_axle, wheel_r)
+_rim_rr = cyl(0.185, 0.022, segs=12, axis="x") | move( _rim_dx, y_rear_axle,  wheel_r)
+_rim_lr = cyl(0.185, 0.022, segs=12, axis="x") | move(-_rim_dx, y_rear_axle,  wheel_r)
+_exhaust = cyl(0.026, 0.18, segs=8, axis="y") | move(-0.48, 2.12, 0.26)
+
+wagon_steel = union([_rim_rf, _rim_lf, _rim_rr, _rim_lr, _exhaust])
+  | mat("wagon_steel_rim", color=(0.54, 0.56, 0.58), metallic=0.75, roughness=0.42)
