@@ -114,9 +114,10 @@ pub fn validate(registry: &Registry) -> Vec<Finding> {
         }
         let furn = furnish(def, layout, &registry.objects, &gb);
         out.extend(furn.findings.iter().map(|f| placement_finding(&scope, f)));
-        let decor = (&registry.decor, registry.decor.district(id));
-        let (_, findings) = decorate(def, layout, decor, &gb, &furn);
-        out.extend(findings.iter().map(decor_finding));
+        if let Some(decor) = registry.decor.district(id) {
+            let (_, findings) = decorate(def, layout, (&registry.decor, decor), &gb, &furn);
+            out.extend(findings.iter().map(decor_finding));
+        }
     }
     out.sort_by(|a, b| {
         (a.rule, &a.scope, &a.id, &a.message).cmp(&(b.rule, &b.scope, &b.id, &b.message))

@@ -74,7 +74,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
 | 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig |
-| 0071 | Replay ab Speicherstand | vorgeschlagen, sechs Punkte vorläufig |
+| 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, neun Punkte vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
 | 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
@@ -84,3 +84,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |
 | 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, sieben Punkte vorläufig |
 | 0081 | Pfand sammeln als Spieler: Griffe, Lager zu Hause, Autopilot | vorgeschlagen, sechzehn Punkte vorläufig |
+| 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
+| 0085 | Lampen gehen mit dem Raumlicht | vorgeschlagen, fünf Punkte vorläufig |

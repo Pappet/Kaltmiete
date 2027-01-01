@@ -39,6 +39,7 @@ use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
+use city_save::session::Cadence;
 use city_scene::{AgentVisual, Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
 use city_sim::player::Stop;
 use city_sim::{IntentError, SimWorld};
@@ -227,6 +228,8 @@ impl Clockwork {
             log: IntentLog {
                 entries: Vec::new(),
                 full: self.log.full,
+                // Ein neues Protokoll beginnt erst an einem Stand.
+                dense: None,
             },
             ..Self::new(TimeScale::X1)
         }
@@ -286,6 +289,16 @@ impl Clockwork {
         intent: Intent,
     ) -> Result<(), IntentError> {
         let intent = intent.quantized()?;
+        if let Some(cadence) = &self.log.dense {
+            debug_assert_eq!(
+                tick,
+                sim.now(),
+                "das Protokoll kennt nur den aktuellen Tick"
+            );
+            if cadence.lacks(tick) {
+                self.mark(sim);
+            }
+        }
         sim.push_intent(tick, intent.clone())?;
         match intent {
             Intent::SetAutopilot(on) => self.autopilot = Some(on),
@@ -322,6 +335,12 @@ impl Clockwork {
     pub fn log_hash(&mut self, sim: &mut SimWorld) {
         let entry = LogEntry::Hash(sim.now(), sim.state_hash());
         self.log.entries.push(entry);
+    }
+
+    /// Setzt einen Hash in das Protokoll des laufenden Spiels.
+    fn mark(&mut self, sim: &mut SimWorld) {
+        self.log_hash(sim);
+        self.log.dense = Some(Cadence::at(sim.now()));
     }
 
     /// Sendet den gewünschten Fokus für den aktuellen Tick.
@@ -374,7 +393,11 @@ impl Clockwork {
     fn advance(&mut self, sim: &mut SimWorld, target: SimTime, pose: Option<&ViewPose>) -> Stop {
         while sim.now() < target {
             let now = sim.now().ticks();
-            let stop = if self.log.full {
+            let stop = if let Some(cadence) = &self.log.dense {
+                // Mit Pose je Tick auch je Tick ein Hash davor und danach.
+                let target = pose.map_or(target, |_| target.min(sim.now() + 1));
+                cadence.next_stop(sim.now(), target)
+            } else if self.log.full {
                 target.min(sim.now().next_aligned(HASH_EVERY))
             } else {
                 target
@@ -390,7 +413,11 @@ impl Clockwork {
             } else {
                 sim.run_until_halt(stop, true)
             };
-            if self.log.full && sim.now() == stop && stop.is_aligned(HASH_EVERY) {
+            if let Some(cadence) = &self.log.dense {
+                if cadence.due(sim.now()) {
+                    self.mark(sim);
+                }
+            } else if self.log.full && sim.now() == stop && stop.is_aligned(HASH_EVERY) {
                 self.log_hash(sim);
             }
             if ended == Stop::Halt {

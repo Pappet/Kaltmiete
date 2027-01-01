@@ -263,6 +263,11 @@ Der Spieler schaltet Licht jetzt am Schalter, und Bewohner machen nur dort welch
 bleiben. Zeitlicht im Treppenhaus und Licht nach Öffnungszeit bleiben. Texturen, Werte und
 Nachleuchten ändern sich nicht (Notiz 0068).
 
+## Nachtrag: Lampen (#278, 2027-01-01)
+
+Lampen zeigen, woher das Raumlicht kommt, und leuchten so stark wie dieses. Die Textur hat dafür
+eigene Zeilen je leuchtender Oberfläche (Notiz 0085).
+
 ## Offene Fragen an Peter
 
 1. **Gefallen Farben und Helligkeiten?** Beantwortet am 2026-12-23, siehe oben.
