@@ -326,7 +326,7 @@ pub fn keys(
 
 /// Was in der Pause gedrückt wird, ginge nicht hinaus. Das sagt die Meldung, sonst sähe es aus,
 /// als hinge das Spiel. Beim Melden eines Mangels sagt es `post`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn paused_keys(
     keys: Res<ButtonInput<KeyCode>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
