@@ -41,6 +41,7 @@ use crate::light::LightMap;
 
 pub mod decor;
 mod goods;
+pub mod windows;
 
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
@@ -545,6 +546,8 @@ pub struct ModelSet {
     goods: BTreeMap<String, Arc<Model>>,
     /// Kulisse (Notiz 0075).
     decor: decor::DecorModels,
+    /// Fensterrahmen (Notiz 0102).
+    windows: windows::WindowModels,
     /// Der Wagen der Tram und die Durchfahrt an den Enden ihrer Strecke (Notiz 0087).
     tram: Option<Arc<Model>>,
     gate: Option<Arc<Model>>,
@@ -601,6 +604,8 @@ impl ModelSet {
         set.read_goods(registry, file, &mut report);
         let (decor, notes) = decor::DecorModels::read(registry, file);
         set.decor = decor;
+        let (windows, more) = windows::WindowModels::read(file);
+        set.windows = windows;
         for tram in registry.decor.trams.values() {
             let mut read = |id: &str| {
                 let prop = registry.decor.props.get(id)?;
@@ -620,7 +625,7 @@ impl ModelSet {
                     .collect();
             }
         }
-        for line in set.notes(&report, dir).into_iter().chain(notes) {
+        for line in set.notes(&report, dir).into_iter().chain(notes).chain(more) {
             eprintln!("{line}");
         }
         set

@@ -1,0 +1,53 @@
+# Kunststofffenster (props/building/window_home_plastic.glb)
+# Kaltmiete Basic Asset – Billig saniert: ein schmaler fester und ein breiter Flügel, vergilbtes
+# Weiß, für die Öffnung 1,00 × 1,20 m in einer 0,20 m dicken Wand. Ohne Scheibe: Die steht schon
+# in der Graubox (y = ±0,01).
+# z = 0 ist die Unterkante der Öffnung, nicht der Boden. Nur die Nasen der Bänke ragen über die
+# Wand hinaus: innen 3 cm, außen 4 cm.
+# Ausrichtung: -Y ist außen (+Z in glTF). Außen und innen sind getrennte Teile, die sich bei
+# y = 0 berühren: Jede Hälfte liegt im Licht ihrer Seite.
+
+w = 1.00
+h = 1.20
+
+# Links fest, rechts der Flügel mit 7 cm breitem Profil
+def _lights(d, y) = union([
+  box(0.270, d, 1.060, at=(-0.305, y, 0.605)),
+  box(0.450, d, 0.960, at=( 0.155, y, 0.605)),
+])
+def _sash(d, y) = box(0.590, d, 1.090, at=(0.155, y, 0.605))
+
+# Außen liegt der Flügel 1,2 cm hinter dem Blendrahmen, innen steht er 1,5 cm vor.
+frame_out = box(w, 0.040, h, at=(0, -0.020, h/2))
+  | cut(_sash(0.024, -0.040))
+  | cut(_lights(0.100, -0.020))
+  | mat("window_plastic_white", color=(0.83, 0.82, 0.76), roughness=0.42)
+
+frame_in = box(w, 0.030, h, at=(0, 0.015, h/2))
+  | cut(_sash(0.100, 0.020))
+  | cut(_lights(0.100, 0.020))
+  | mat("window_plastic_grey", color=(0.69, 0.69, 0.64), roughness=0.46)
+
+# Heller als der Blendrahmen: Raumlicht ist flach, nur die Farbe trennt beide.
+sash_in = _sash(0.045, 0.0225)
+  | cut(_lights(0.100, 0.020))
+  | mat("window_plastic_white", color=(0.83, 0.82, 0.76), roughness=0.42)
+
+# Fensterbank innen, mit Nase vor der Wand
+board = union([
+  box(w, 0.075, 0.026, at=(0, 0.0675, 0.013)),
+  box(1.08, 0.030, 0.026, at=(0, 0.115, 0.013)),
+]) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
+
+# Sims außen: Blech mit Gefälle
+ledge = union([
+  extrude2d([(-0.110, 0), (-0.035, 0), (-0.035, 0.034), (-0.110, 0.018)], -w/2, w/2)
+    | rot(90, 0, 90),
+  box(1.08, 0.040, 0.038, at=(0, -0.120, -0.001)),
+]) | mat("window_ledge_zinc", color=(0.55, 0.57, 0.58), metallic=0.45, roughness=0.55)
+
+# Griff am Flügel, auf der Seite des Pfostens
+handle = union([
+  box(0.030, 0.012, 0.070, at=(-0.105, 0.050, 0.600)),
+  box(0.020, 0.018, 0.110, at=(-0.105, 0.064, 0.565)),
+]) | mat("window_handle_white", color=(0.90, 0.89, 0.85), roughness=0.38)

@@ -5,7 +5,8 @@
 //! ein Stockwerk als Ganzes aus- und eingeblendet werden kann und die Zahl
 //! der Draw-Calls klein bleibt.
 //!
-//! Fenster sind nur hier Löcher in der Wand, mit durchscheinenden Scheiben. Die
+//! Fenster sind nur hier Löcher in der Wand, mit durchscheinenden Scheiben ([`glass_mesh`]);
+//! ihre Rahmen zeichnet `models::windows`. Die
 //! Kollider bleiben dort zu; Taste `G` zeigt deshalb eine volle Wand.
 //!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
@@ -57,6 +58,8 @@ pub enum Look {
     Ground,
     /// Tür (`doors`, kein Teil der Graubox).
     Door,
+    /// Fensterrahmen (`models::windows`, kein Teil der Graubox).
+    Window,
 }
 
 impl Look {
@@ -70,12 +73,14 @@ impl Look {
             Look::Stairs => Color::srgb(0.90, 0.52, 0.20),
             Look::Filler => Color::srgb(0.50, 0.30, 0.32),
             Look::Roof => Color::srgb(0.55, 0.36, 0.30),
-            Look::Glass => Color::srgba(0.55, 0.75, 0.88, 0.25),
+            // Hell und kaum blau; wie dicht, sagt je Ecke [`glass_mesh`].
+            Look::Glass => Color::srgba(0.82, 0.90, 0.93, 0.30),
             Look::Street => Color::srgb(0.24, 0.24, 0.27),
             Look::Sidewalk => Color::srgb(0.60, 0.60, 0.58),
             Look::Courtyard => Color::srgb(0.46, 0.58, 0.36),
             Look::Ground => Color::srgb(0.33, 0.38, 0.30),
             Look::Door => Color::srgb(0.74, 0.52, 0.32),
+            Look::Window => Color::srgb(0.84, 0.80, 0.69),
         }
     }
 
@@ -84,9 +89,9 @@ impl Look {
     }
 
     /// Wirft das Teil Schatten, auch wenn der Schnitt es verbirgt? Scheiben werfen
-    /// nie einen, und Türen stecken in den Wänden.
+    /// nie einen, und Türen und Fensterrahmen stecken in den Wänden.
     const fn keeps_shadow(self) -> bool {
-        !matches!(self, Look::Glass | Look::Door)
+        !matches!(self, Look::Glass | Look::Door | Look::Window)
     }
 }
 
@@ -459,6 +464,28 @@ pub fn segment_enters_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> Option<f32>
     Some(t0)
 }
 
+/// Wie dicht eine Scheibe an ihren Ecken ist, als Anteil am Alphawert von [`Look::Glass`]: unten
+/// links, unten rechts, oben rechts, oben links, von der Seite gesehen, auf die man blickt.
+/// Der helle Schein in der oberen Ecke sieht nach Spiegelung aus und kostet kein Dreieck. Von
+/// draußen spiegelt eine Scheibe am Tag mehr als von drinnen.
+const SHEEN_OUTSIDE: [f32; 4] = [0.35, 0.20, 0.45, 1.0];
+const SHEEN_INSIDE: [f32; 4] = [0.20, 0.12, 0.25, 0.50];
+
+/// Scheiben: wie [`LightMap::faces_mesh`], mit dem Schein als Farbe der Ecken.
+fn glass_mesh(light: &LightMap, faces: &[LitFace]) -> Mesh {
+    let colors: Vec<[f32; 4]> = faces
+        .iter()
+        .flat_map(|face| match face.place {
+            None => SHEEN_OUTSIDE,
+            Some(_) => SHEEN_INSIDE,
+        })
+        .map(|share| [1.0, 1.0, 1.0, share])
+        .collect();
+    light
+        .faces_mesh(faces)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
 /// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
@@ -523,7 +550,13 @@ pub fn spawn(
                 &city_graybox::spaces(def, layout).0,
                 skin.as_ref(),
             );
-            let faces = faces.iter().map(|(k, f)| (k.clone(), light.faces_mesh(f)));
+            let faces = faces.iter().map(|(k, f)| {
+                let mesh = match k.2 {
+                    Look::Glass => glass_mesh(light, f),
+                    _ => light.faces_mesh(f),
+                };
+                (k.clone(), mesh)
+            });
             // Das Gelände liegt ganz draußen.
             // Von unten sieht es niemand, und die Fläche kostete im Atlas ein Zehntel.
             let sides = city_graybox::Facing::ALL
@@ -558,8 +591,8 @@ pub fn spawn(
                         Look::Glass => AlphaMode::Blend,
                         _ => AlphaMode::Opaque,
                     },
-                    perceptual_roughness: 0.9,
-                    reflectance: 0.2,
+                    perceptual_roughness: if look == Look::Glass { 0.1 } else { 0.9 },
+                    reflectance: if look == Look::Glass { 0.5 } else { 0.2 },
                     ..default()
                 };
                 materials.add(match light {
