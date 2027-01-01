@@ -449,12 +449,19 @@ fn nur_ablageposen_weichen_ab() {
         };
         let [mut full, mut plain] = [NavMode::Grid, NavMode::Off]
             .map(|nav| build_world(&config(&scenario, nav), &registry).unwrap().0);
+        // Der Einzelschritt ist teuer; ein Seed reicht.
+        let grid = config(&scenario, NavMode::Grid);
+        let mut single = (seed == 1).then(|| build_world(&grid, &registry).unwrap().0);
         let (mut moved, mut compared) = (BTreeSet::new(), 0);
         for quarter in 0..(end - start) / (15 * SimTime::TICKS_PER_MINUTE) {
             let t = start + quarter * 15 * SimTime::TICKS_PER_MINUTE;
             full.run_until(t, true);
             plain.run_until(t, true);
             assert_eq!(full.state_hash_masked(), plain.state_hash(), "{seed}: {t}");
+            if let Some(single) = &mut single {
+                single.run_until(t, false);
+                assert_eq!(full.state_hash(), single.state_hash(), "Einzelschritt: {t}");
+            }
             let [a, b] = [&full, &plain].map(|sim| sim.world().resource::<Items>());
             assert_eq!(a.iter().count(), b.iter().count());
             for ((id, one), (other, two)) in a.iter().zip(b.iter()) {
