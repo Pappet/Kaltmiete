@@ -323,12 +323,11 @@ fn nur_bekannte_maengel_im_eigenen_haus() {
     assert_eq!(b.letters().len(), 1);
 }
 
-/// Tut er nichts, bestellt niemand. Der Autopilot bestellt, sobald der Grundbedarf übrig bleibt,
-/// auch für das, was er sich vorgenommen hat.
+/// Tut er nichts, bestellt niemand. Der Autopilot bestellt, sobald das Geld reicht, auch für das, was er sich vorgenommen hat.
 #[test]
 fn autopilot_bestellt_wenn_geld_da_ist() {
     let registry = registry();
-    let mut b = landlord(&registry, 15_000 + PRICE.cents() - 1);
+    let mut b = landlord(&registry, PRICE.cents() - 1);
     b.break_and_report(RADIATOR);
     b.decide(RADIATOR, RepairBy::Myself).unwrap();
     b.until(SimTime::at(3, 12, 0));
@@ -339,14 +338,14 @@ fn autopilot_bestellt_wenn_geld_da_ist() {
     b.sim
         .push_intent(b.sim.now(), Intent::SetAutopilot(true))
         .unwrap();
-    b.set_funds(Money(15_000) + PRICE - Money(1));
+    b.set_funds(PRICE - Money(1));
     b.until(b.sim.now() + 6 * MINUTE);
     assert!(matches!(
         b.state(RADIATOR),
         Some(RepairState::Myself { .. })
     ));
     // Ein paar Euro mehr, denn im Autopilot kauft er auch ein.
-    b.set_funds(Money(17_000) + PRICE);
+    b.set_funds(Money(2_000) + PRICE);
     b.until(b.sim.now() + 5 * MINUTE);
     let state = b.state(RADIATOR);
     assert!(

@@ -53,8 +53,9 @@ Im Postfach, von überall (`Intent::DecideRepair`). Nur für bekannte Mängel in
 
 ### Autopilot
 
-Alle 5 Minuten bestellt er für jeden bekannten Mangel den Handwerker, den ältesten zuerst, sobald danach der
-Grundbedarf von 150 € übrig bleibt. Das gilt auch für das, was der Spieler sich vorgenommen hat, außer er ist gerade
+Alle 5 Minuten bestellt er für jeden bekannten Mangel den Handwerker, den ältesten zuerst, sobald das Geld für den
+Auftrag reicht. Eine Reserve hält er nicht: Mit 150 € Vorbehalt warteten Mieter in den schlechten Wochen aus Notiz 0099
+(Seed 2) 181 Stunden auf ihren Herd. Das gilt auch für das, was der Spieler sich vorgenommen hat, außer er ist gerade
 dabei. Selbst reparieren kann der Autopilot nicht.
 
 ### Rückgabe des Hauses
@@ -82,8 +83,9 @@ Frist ab der Rückgabe.
 
 Gebaut ist überall die Empfehlung.
 
-1. **Was macht der Autopilot?** Empfehlung: Handwerker, sobald 150 € übrig bleiben. Alternative: nichts bestellen und
-   alles dem Spieler lassen. Dann ziehen im Zeitraffer Mieter aus.
+1. **Was macht der Autopilot?** Empfehlung: Handwerker, sobald das Geld reicht, auch wenn das Konto danach leer ist.
+   Alternativen: eine Reserve behalten, dann warten Mieter länger, oder nichts bestellen, dann ziehen im Zeitraffer
+   Mieter aus.
 2. **Zahlt er, was er bestellt hat?** Das Geld ist nur für weitere Aufträge vorgemerkt. Gibt er es vorher anders aus,
    ist die Reparatur umsonst, wie heute schon bei jedem Haushalt. Empfehlung: vorerst so lassen; strenger wäre, beim
    Bestellen zu zahlen.

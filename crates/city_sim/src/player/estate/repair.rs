@@ -17,7 +17,6 @@ use crate::maintenance::{Defect, DefectId, Defects, UnitIndex};
 use crate::objects::ObjectCatalog;
 use crate::player::interact::{self, PlayerEvent, PlayerEventKind, PlayerEvents};
 use crate::player::{Player, is_on_autopilot};
-use crate::rent;
 use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
@@ -233,16 +232,13 @@ pub(crate) fn is_own_order(world: &World, job: &Job) -> bool {
 }
 
 /// Im Autopilot, alle 5 Minuten: Für jeden Mangel, von dem er weiß, kommt der Handwerker,
-/// sobald der Grundbedarf übrig bleibt, der älteste zuerst. Das gilt auch für das, was der
-/// Spieler sich vorgenommen hat, außer er ist gerade dabei.
+/// sobald das Geld dafür reicht, der älteste zuerst. Mieter sollen nicht warten, bis er reich
+/// ist (Notiz 0099). Das gilt auch für das, was der Spieler sich vorgenommen hat, außer er ist
+/// gerade dabei.
 pub(super) fn autopilot_orders(world: &mut World, now: SimTime) {
     let Some((id, entity)) = player(world).filter(|&(id, _)| is_on_autopilot(world, id)) else {
         return;
     };
-    let Some(house) = house(world) else {
-        return;
-    };
-    let (owner, payer) = (house.owner, house.account());
     let task = world
         .get::<CurrentTask>(entity)
         .and_then(|t| t.target.as_ref());
@@ -254,15 +250,9 @@ pub(super) fn autopilot_orders(world: &mut World, now: SimTime) {
         .map(|d| d.object)
         .collect();
     for object in open {
-        let jobs = world.resource::<CraftJobs>();
-        if jobs.for_object(object).is_some() {
-            continue;
-        }
-        let free = rent::payable(world, owner) - jobs.committed(&payer);
-        let price = craft::order_estimate(world, object, now).map(|(price, _)| price);
-        if price.is_some_and(|price| price <= free) {
-            let ordered = order(world, object, now);
-            debug_assert!(ordered.is_ok(), "Auftrag des Autopilots: {ordered:?}");
+        if world.resource::<CraftJobs>().for_object(object).is_none() {
+            // Fehlt das Geld, bleibt es beim Mangel, und er versucht es wieder.
+            let _ = order(world, object, now);
         }
     }
 }

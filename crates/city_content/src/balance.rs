@@ -30,6 +30,7 @@ mod gigs;
 mod items;
 mod pastime;
 mod player;
+mod profile;
 #[cfg(test)]
 mod range_tests;
 mod satisfaction;
@@ -46,6 +47,7 @@ pub use pastime::{
     PASTIME_GOAL, PASTIME_HOME_TASK, PASTIME_SHOP_TASK, PASTIME_WALK_TASK, PastimeBalance,
 };
 pub use player::{PlayerBalance, PlayerStartDef};
+pub use profile::{BalanceProfile, EstateProfile, PlayerProfile};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
 /// Meldet `value`, wenn er nicht in `min..=max` liegt (auch NaN), mit Pfad unter
