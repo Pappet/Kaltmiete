@@ -108,6 +108,11 @@ impl FigureLight {
         self.columns[column] = None;
     }
 
+    /// Alle Spalten sind wieder frei.
+    pub fn release_all(&mut self) {
+        self.columns.fill(None);
+    }
+
     /// UV einer Ecke mit der Farbe Nr. `color`; `height` läuft von 0 (unten) bis 1 (oben).
     /// Die Spalte kommt erst im Material dazu.
     pub fn uv(color: usize, height: f32) -> [f32; 2] {

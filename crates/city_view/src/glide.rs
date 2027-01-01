@@ -99,6 +99,14 @@ pub struct Glide {
 }
 
 impl Glide {
+    /// Ein anderer Spielstand: Niemand gleitet von dort, wo er im alten war.
+    pub fn restart(&mut self) {
+        *self = Self {
+            rests_in_pause: self.rests_in_pause,
+            ..Self::default()
+        };
+    }
+
     /// Glättet die Szene zur Zeit `t` (Ticks, [`scene_time`]), `seconds`
     /// Echtsekunden nach der letzten.
     pub fn apply(&mut self, scene: &mut Scene, t: f64, seconds: f32) {
