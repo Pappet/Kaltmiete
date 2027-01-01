@@ -603,6 +603,19 @@ pub struct AccessContext {
     pub home_lacking: BTreeSet<String>,
 }
 
+/// Unter welchen Umständen ein Ort betreten wird, soweit das vom
+/// [`AccessContext`] abweicht. So braucht eine Prüfung für eine andere Zeit
+/// oder einen anderen Zweck keine Kopie des Kontexts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Wie [`AccessContext::time`].
+    pub time: Option<SimTime>,
+    /// Wie [`AccessContext::inside`].
+    pub inside: Option<PlaceId>,
+    /// Wie [`AccessContext::purpose`].
+    pub purpose: AccessPurpose,
+}
+
 /// Kundenfenster eines Verkaufsraums (Issue #51): die Zeit, in der Kundschaft
 /// eingelassen wird und Neues beginnen darf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1233,21 +1246,39 @@ impl DistrictLayout {
     /// Prüft, ob ein Agent mit dem gegebenen [`AccessContext`] den Ort `place`
     /// betreten darf. Betreten wird von `ctx.inside` aus.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
-        self.can_enter_inner(place, ctx, ctx.inside)
+        self.can_enter_as(
+            place,
+            ctx,
+            Entry {
+                time: ctx.time,
+                inside: ctx.inside,
+                purpose: ctx.purpose,
+            },
+        )
     }
 
     /// Wie [`Self::can_enter`], aber betreten von `from` aus (Wegsuche je
     /// Kante, Issue #51).
     pub fn can_enter_from(&self, from: PlaceId, place: PlaceId, ctx: &AccessContext) -> bool {
-        self.can_enter_inner(place, ctx, Some(from))
+        self.can_enter_as(
+            place,
+            ctx,
+            Entry {
+                time: ctx.time,
+                inside: Some(from),
+                purpose: ctx.purpose,
+            },
+        )
     }
 
-    fn can_enter_inner(
-        &self,
-        place: PlaceId,
-        ctx: &AccessContext,
-        inside: Option<PlaceId>,
-    ) -> bool {
+    /// Wie [`Self::can_enter`], aber unter den Umständen `entry` statt denen
+    /// aus `ctx`.
+    pub fn can_enter_as(&self, place: PlaceId, ctx: &AccessContext, entry: Entry) -> bool {
+        let Entry {
+            time,
+            inside,
+            purpose,
+        } = entry;
         let Some(meta) = self.places.get(&place) else {
             return false;
         };
@@ -1257,29 +1288,34 @@ impl DistrictLayout {
         if ctx.locked_places.contains(&place) {
             return false;
         }
-        let is_staff = ctx.staff_places.contains(&meta.key)
-            || meta
-                .unit_id
-                .as_ref()
-                .is_some_and(|u| ctx.staff_places.contains(u))
-            || meta
-                .building_id
-                .as_ref()
-                .is_some_and(|b| ctx.staff_places.contains(b));
+        // Erst bei Bedarf: Die Wegsuche fragt je Kante, und an den meisten
+        // Orten (öffentlich, ohne Uhrzeit) ist es gleich.
+        let is_staff = || {
+            !ctx.staff_places.is_empty()
+                && (ctx.staff_places.contains(&meta.key)
+                    || meta
+                        .unit_id
+                        .as_ref()
+                        .is_some_and(|u| ctx.staff_places.contains(u))
+                    || meta
+                        .building_id
+                        .as_ref()
+                        .is_some_and(|b| ctx.staff_places.contains(b)))
+        };
 
         // Kundschaft: an Orten von Betrieben das Kundenfenster (Issue #51),
         // sonst die Öffnungszeiten. Personal ist von beidem ausgenommen.
         let open = || {
-            let Some(time) = ctx.time else {
+            let Some(time) = time else {
                 return true;
             };
-            if is_staff {
+            if is_staff() {
                 return true;
             }
             if let Some(admitted) = ctx
                 .customer_hours
                 .as_ref()
-                .and_then(|c| c.admits(place, time, inside, ctx.purpose))
+                .and_then(|c| c.admits(place, time, inside, purpose))
             {
                 return admitted;
             }
@@ -1293,7 +1329,7 @@ impl DistrictLayout {
         // beginnen (`Activity`) bleibt verboten. Liefert den Ort, an dem er steht.
         let from_same_unit = || {
             let from = self.places.get(&inside?)?;
-            (ctx.purpose == AccessPurpose::Move
+            (purpose == AccessPurpose::Move
                 && from.unit_id.is_some()
                 && from.unit_id == meta.unit_id
                 && from.building_id == meta.building_id)
@@ -1301,7 +1337,7 @@ impl DistrictLayout {
         };
         match meta.access {
             AccessRule::Public => open(),
-            AccessRule::HomelessOnly => (is_staff || ctx.is_homeless()) && open(),
+            AccessRule::HomelessOnly => (is_staff() || ctx.is_homeless()) && open(),
             // Notunterkunft (Issue #52): Neues beginnen nur mit einem Mangel
             // aus `stay`; betreten (Weg) auch mit einem Mangel aus `pass`.
             // Hinaus und innerhalb der Notunterkunft geht immer, sonst säße
@@ -1309,9 +1345,9 @@ impl DistrictLayout {
             AccessRule::HomelessOrLacking { ref stay, ref pass } => {
                 let lacks =
                     |needs: &[HomeNeed]| needs.iter().any(|n| ctx.home_lacking.contains(&n.tag));
-                let admitted = is_staff
+                let admitted = is_staff()
                     || ctx.is_homeless()
-                    || match ctx.purpose {
+                    || match purpose {
                         AccessPurpose::Activity => lacks(stay),
                         AccessPurpose::Move => {
                             lacks(stay)
@@ -1324,7 +1360,7 @@ impl DistrictLayout {
             // Nur von einem Personalraum aus: Kundschaft kommt aus dem Laden
             // nicht in die Backstube (Issue #189).
             AccessRule::StaffOnly => {
-                is_staff || from_same_unit().is_some_and(|m| m.access == AccessRule::StaffOnly)
+                is_staff() || from_same_unit().is_some_and(|m| m.access == AccessRule::StaffOnly)
             }
             AccessRule::HouseholdOnly => {
                 ctx.household_units.contains(&meta.key)

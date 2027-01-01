@@ -9,8 +9,8 @@
 #
 # Spalten: Tag Uhrzeit Kamera Stockwerk Datei
 2 07:34:20 fp:56.5,0,9.3,75,-3     alle tram_01_einfahrt_morgens.png
-2 07:35:20 fp:58,0,9.6,65,-3       alle tram_02_halt_morgens.png      # Wartende steigen ein
-2 07:35:44 fp:46,0,11.6,-60,-5     alle tram_03_einsteigen.png
+2 07:35:20 fp:58,0,9.6,65,-3       alle tram_02_halt_morgens.png      # Magdalena geht zur Tür
+2 07:35:12 fp:46,0,11.6,-60,-5     alle tram_03_einsteigen.png
 2 07:36:55 fp:46,0,9.4,-80,-3      alle tram_04_abfahrt.png
 2 11:57:30 fp:14,0,6.9,90,-1       alle tram_05_ende_west.png         # Viadukt, Trittschutz
 2 11:58:08 fp:14,0,8.4,82,-1       alle tram_06_aus_dem_bogen.png
@@ -19,7 +19,7 @@
 2 12:00:20 52,16,26,0,-50          alle tram_09_von_oben.png
 2 12:02:16 fp:54,0,8.6,-88,-1      alle tram_10_in_den_bogen.png
 2 12:10 33,42,26,0,-60             alle tram_11_uebersicht.png
-2 16:25:36 fp:55,0,9.6,55,-3       alle tram_12_aussteigen.png
-2 16:25:50 fp:60.5,0,12.3,40,-2    alle tram_13_aus_dem_haeuschen.png
+2 16:35:36 fp:55,0,9.6,55,-3       alle tram_12_aussteigen.png
+2 16:35:50 fp:60.5,0,12.3,40,-2    alle tram_13_aus_dem_haeuschen.png
 2 23:19:10 fp:50,0,9.6,80,-3       alle tram_14_nacht_einfahrt.png
 2 23:20:20 fp:56,0,11.0,55,-3      alle tram_15_nacht_halt.png
