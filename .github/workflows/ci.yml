@@ -215,6 +215,8 @@ jobs:
         run: cargo test --profile ci -p city_headless --test vermietung -- --nocapture
       - name: Mieter im Haus des Spielers (Notiz 0100, vernachlässigt und gepflegt, Seeds 1–5)
         run: cargo test --profile ci -p city_headless --test mieter -- --nocapture
+      - name: Miete gegen Sozialleistung (Notiz 0099, jeder Zahltag nachgerechnet, ohne Stelle, mit und ohne Nebenjobs, Seeds 1–3)
+        run: cargo test --profile ci -p city_headless --test leistung -- --nocapture
       - name: Szenario „Erstes Haus mit dem MVP-Profil, 29 Tage“ (Notiz 0099, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/balance_mvp_29_tage.ron --check-determinism --report csv
       - name: Balance-Profil „MVP“ (Notiz 0099, Kauf an Tag 8, Bewohner, schlechte Wochen danach, Seeds 1–8)

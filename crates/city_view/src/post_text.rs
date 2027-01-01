@@ -9,7 +9,7 @@ use city_content::Registry;
 use city_core::{Money, ObjectId, SimTime};
 use city_scene::clock_text;
 use city_sim::craft::JobId;
-use city_sim::player::{HouseDefect, Message, MessageKind, PlayerDefect, PlayerRent};
+use city_sim::player::{HouseDefect, Message, MessageKind, PlayerDefect, PlayerRent, RepairState};
 use city_sim::rent::DunningStage;
 
 pub mod house;
@@ -109,6 +109,67 @@ impl Mail<'_> {
         self.bills.get(&job).map(|&open| (job, open))
     }
 
+    /// Worauf das Postfach öffnet. Ungelesenes zählt nur, solange es noch gilt: Eine Mahnung ohne
+    /// Rückstand drängt nicht mehr, und was er gelesen hat, steht nie wieder vorn.
+    ///
+    /// 1. der ungemeldete Mangel im Fadenkreuz, denn dort steht „P melden“,
+    /// 2. die neueste ungelesene Nachricht in Rot, etwa die Kündigung,
+    /// 3. ein ungemeldeter Mangel seiner Wohnung, dann einer in seinem Haus, um den sich niemand
+    ///    kümmert,
+    /// 4. die neueste ungelesene Nachricht in Gelb, etwa die Mahnung,
+    /// 5. die neueste Nachricht.
+    pub fn most_urgent(&self, aimed: Option<ObjectId>) -> Option<Pick> {
+        let mut unreported = self
+            .open_defects()
+            .iter()
+            .map(|d| (d.object, d.reported_at));
+        let at = |object| Some(object) == aimed;
+        let mut ahead = unreported.clone();
+        let ahead = ahead.find(|&(object, reported)| at(object) && reported.is_none());
+        let defect = |(object, _)| Pick::Defect(object);
+        let unread = |wanted: Tone| {
+            let mut all = self.messages.iter();
+            let found = all.find(|(m, unread)| {
+                *unread && tone(&m.kind) == wanted && self.still_counts(&m.kind)
+            });
+            found.map(|(m, _)| Pick::Message(m.id))
+        };
+        let house = || {
+            let mut all = self.house.iter();
+            let open = all.find(|d| matches!(d.state, RepairState::Open { .. }));
+            open.map(|d| Pick::House(d.object))
+        };
+        ahead
+            .map(defect)
+            .or_else(|| unread(Tone::Alarm))
+            .or_else(|| {
+                unreported
+                    .find(|(_, reported)| reported.is_none())
+                    .map(defect)
+            })
+            .or_else(house)
+            .or_else(|| unread(Tone::Notice))
+            .or_else(|| self.messages.first().map(|(m, _)| Pick::Message(m.id)))
+            .or_else(|| self.entries().first().copied())
+    }
+
+    /// Ist das, wovon die Nachricht spricht, noch offen? Mängel zählen nicht hier: Sie haben oben
+    /// eigene Zeilen.
+    fn still_counts(&self, kind: &MessageKind) -> bool {
+        let rent = self.rent.as_ref();
+        match kind {
+            MessageKind::Termination { .. } => rent.is_some_and(|r| r.eviction_at.is_some()),
+            MessageKind::Rent { .. }
+            | MessageKind::Reminder { .. }
+            | MessageKind::SecondReminder { .. } => rent.is_some_and(|r| r.arrears.is_positive()),
+            MessageKind::Defect { .. } | MessageKind::HouseDefect { .. } => false,
+            MessageKind::RepairBill { job, .. } | MessageKind::BillOverdue { job, .. } => {
+                self.bills.contains_key(job)
+            }
+            _ => true,
+        }
+    }
+
     /// Der gewählte Mangel in seinem Haus, wenn es noch etwas zu entscheiden gibt.
     pub fn repairable(&self) -> Option<house::Choice> {
         let mut all = self.house.iter();
@@ -173,7 +234,7 @@ fn since(at: SimTime, now: SimTime) -> String {
         .map_or(text.clone(), str::to_owned)
 }
 
-fn clock_only(at: SimTime) -> String {
+pub fn clock_only(at: SimTime) -> String {
     format!("{:02}:{:02}", at.hour(), at.minute())
 }
 
@@ -224,7 +285,12 @@ pub fn rent_lines(rent: Option<&PlayerRent>, now: SimTime) -> Vec<Line> {
 /// Titel einer Nachricht, höchstens [`TITLE_CHARS`] Zeichen.
 pub fn title(kind: &MessageKind, registry: &Registry) -> String {
     match kind {
-        MessageKind::SocialBenefit { amount } => format!("Sozialleistung {amount}"),
+        MessageKind::BenefitCut { amount, .. } if !amount.is_positive() => {
+            "Keine Sozialleistung".into()
+        }
+        MessageKind::SocialBenefit { amount } | MessageKind::BenefitCut { amount, .. } => {
+            format!("Sozialleistung {amount}")
+        }
         MessageKind::Rent { charged, paid, .. } if paid >= charged => {
             format!("Miete gezahlt {paid}")
         }
@@ -255,6 +321,7 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }
@@ -276,6 +343,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
     match kind {
         MessageKind::Rent { arrears, .. } if arrears.is_positive() => Tone::Notice,
         MessageKind::SocialBenefit { .. }
+        | MessageKind::BenefitCut { .. }
         | MessageKind::Rent { .. }
         | MessageKind::Repair { .. }
         | MessageKind::Hired { .. }
@@ -297,6 +365,7 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Stored { .. }
         | MessageKind::Warning { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseDefect { .. }
         | MessageKind::TenantCancelled { .. }
         | MessageKind::RentReduced { .. }
@@ -339,6 +408,9 @@ pub fn message_detail(
     let behind = |arrears: Money| format!("Rückstand {arrears}.");
     match &message.kind {
         MessageKind::SocialBenefit { .. } => "Das Geld ist auf deinem Konto.".into(),
+        MessageKind::BenefitCut { from_house, .. } => format!(
+            "Letzte Woche blieben dir {from_house}\nvon den Mieten. Das zählt als Einkommen."
+        ),
         MessageKind::Rent {
             charged,
             paid,
@@ -445,6 +517,7 @@ pub fn message_detail(
         kind @ (MessageKind::HouseOffer { .. }
         | MessageKind::HouseBought { .. }
         | MessageKind::HouseRateOpen { .. }
+        | MessageKind::HouseTaxOpen { .. }
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }

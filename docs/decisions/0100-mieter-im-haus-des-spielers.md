@@ -38,7 +38,7 @@ gibt es einen Brief:
 - **Kaution:** deckt zuerst den Rückstand und geht an den Spieler, der Rest an den Mieter. Was sie nicht deckt, bleibt
   unbezahlt und steht im Brief. Tests prüfen alle drei Beträge auf den Cent.
 - **Sozialleistung:** Notiz 0099 rechnet die gebuchten Mieten an. Eine geminderte Miete zählt dort deshalb von selbst
-  nur mit dem, was ankam; die Kaution zählt nicht.
+  nur mit dem, was ankam; die Kaution zählt nicht. Der Test `mieter` rechnet jeden Zahltag nach.
 
 ### Zustand
 

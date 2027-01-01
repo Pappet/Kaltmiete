@@ -606,6 +606,10 @@ impl Relink for MessageKind {
                 back_at: _,
             }
             | Self::HouseLost { building: _ }
+            | Self::HouseTaxOpen {
+                building: _,
+                open: Money(_),
+            }
             | Self::HousePaidOff { building: _ }
             | Self::HouseDefect {
                 defect: DefectId(_),
@@ -666,6 +670,10 @@ impl Relink for MessageKind {
                 from_deposit: Money(_),
                 refund: Money(_),
                 written_off: Money(_),
+            }
+            | Self::BenefitCut {
+                amount: Money(_),
+                from_house: Money(_),
             }
             | Self::Stored {
                 count: _,

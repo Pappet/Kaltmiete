@@ -505,3 +505,59 @@ fn ohne_spieler_nur_der_name() {
         .query_filtered::<Option<&Children>, With<hud::TopColumn>>();
     assert!(columns.single(held.world()).unwrap().is_none());
 }
+
+/// Am kaputten Heizkörper seiner Wohnung steht, was zu tun ist, bis er gemeldet ist. Am heilen
+/// und an einem fremden steht nur der Name.
+#[test]
+fn kaputtes_sagt_es_am_fadenkreuz() {
+    let mut app = acting();
+    look(&mut app, "a_flat_2_radiator");
+    assert_eq!(hint(&mut app).as_deref(), Some("Heizkörper"));
+    let radiator = object_id("mini", "a_flat_2_radiator");
+    let sim = |app: &mut App, act: &dyn Fn(&mut city_sim::SimWorld)| {
+        act(&mut app.world_mut().resource_mut::<Sim>().0);
+        frames(app, 20);
+    };
+    sim(&mut app, &|sim| {
+        assert!(sim.fail_object_for_test(radiator));
+    });
+    look(&mut app, "a_flat_2_radiator");
+    let hinted = hint(&mut app).unwrap();
+    assert!(
+        hinted.starts_with("Heizkörper · kaputt · P melden"),
+        "{hinted}"
+    );
+    sim(&mut app, &|sim| {
+        let now = sim.now();
+        let report = city_core::Intent::ReportDefect { object: radiator };
+        sim.push_intent(now, report).unwrap();
+    });
+    look(&mut app, "a_flat_2_radiator");
+    let hinted = hint(&mut app).unwrap();
+    assert!(
+        hinted.starts_with("Heizkörper · kaputt, gemeldet"),
+        "{hinted}"
+    );
+}
+
+/// Vor dem geschlossenen Kiosk steht, wann er öffnet.
+#[test]
+fn geschlossener_laden_nennt_die_oeffnung() {
+    use crate::locks::tests::{beside, door};
+    let mut app = acting();
+    let o = door(&app, "sidewalk_d", "kiosk_shop");
+    let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+    let street = plan.place_id("sidewalk_d").unwrap();
+    let foot = beside(&o, street, 1.0, 0.0);
+    let dir = beside(&o, street, 0.0, 0.0) - foot;
+    let mut player = app.world_mut().resource_mut::<Player>();
+    (player.walk, player.prev) = (WalkState::at(foot), foot);
+    (player.yaw, player.pitch) = ((-dir.x).atan2(-dir.z).to_degrees(), 0.0);
+    frames(&mut app, 5);
+    assert_eq!(*app.world().resource::<Aim>(), Aim::Locked(o.portal));
+    let sign = hint(&mut app).unwrap();
+    assert!(
+        sign.starts_with("Öffnet ") && sign.ends_with("08:00"),
+        "{sign}"
+    );
+}

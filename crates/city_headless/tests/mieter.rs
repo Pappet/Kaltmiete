@@ -5,6 +5,8 @@
 //!   ziehen aus, je Schritt ein Brief.
 //! - **Gepflegt:** Der Autopilot ruft den Handwerker. Beide bleiben und zahlen voll.
 //!
+//! In beiden Fällen senkt nur die Miete, die wirklich ankam, seine Sozialleistung (Notiz 0099).
+//!
 //! Die Szenarien dazu kommen mit 5.8. Mit `debug_assertions` ignoriert; CI führt den Test im
 //! Release aus:
 //!   cargo test --release -p city_headless --test mieter -- --nocapture
@@ -27,6 +29,8 @@ const DAYS: u64 = 44;
 /// 144 € kalt und 24 € Nebenkosten je Woche, zwei Wochen Kaution.
 const RENT: Money = Money(16_800);
 const DEPOSIT: Money = Money(28_800);
+/// Sozialleistung je Woche ohne jedes Einkommen.
+const NEED: Money = Money(15_000);
 
 /// `hauskauf_29_tage` ab dem Kauf; `cares`: Danach läuft der Autopilot.
 fn world(seed: u64, cares: bool) -> SimWorld {
@@ -36,7 +40,10 @@ fn world(seed: u64, cares: bool) -> SimWorld {
     scenario.seed = seed;
     scenario.days = DAYS;
     // Genug für Raten, Steuer und eigene Miete: Es geht um die Mieter.
-    scenario.player.as_mut().unwrap().balance = Some(Money::from_euros(3_000));
+    let player = scenario.player.as_mut().unwrap();
+    player.balance = Some(Money::from_euros(3_000));
+    // Lohn zählte gegen die Sozialleistung mit.
+    player.no_openings = true;
     if !cares {
         let autopilot = |i: &ScenarioIntent| matches!(i, ScenarioIntent::Autopilot { .. });
         scenario.intents.retain(|i| !autopilot(i));
@@ -79,9 +86,25 @@ fn finish(sim: &mut SimWorld) -> (BTreeMap<String, Vec<Money>>, Vec<Money>) {
     let me = Party::Account(AccountId::Household(sim.player_household().unwrap()));
     sim.drain_bookings();
     let (mut rents, mut refunds) = (BTreeMap::<String, Vec<Money>>::new(), Vec::new());
+    // Je Woche ab Montag 08:00: Sozialleistung, und was vom Haus blieb.
+    let mut weeks = BTreeMap::<u64, (Money, Money)>::new();
     while sim.now() < SimTime::at(DAYS, 0, 0) {
         sim.run_until(sim.now() + SimTime::TICKS_PER_DAY / 2, true);
         for booking in sim.drain_bookings().iter().filter(|b| b.result.is_ok()) {
+            let received = booking.to == me;
+            let (benefit, kept) = weeks.entry(booking.at.day() / 7).or_default();
+            match &booking.purpose {
+                BookingPurpose::SocialBenefit if received => *benefit += booking.amount,
+                BookingPurpose::Rent { .. } if received => *kept += booking.amount,
+                BookingPurpose::Utilities { .. }
+                | BookingPurpose::PropertyTax
+                | BookingPurpose::HouseRate
+                    if booking.from == me =>
+                {
+                    *kept -= booking.amount;
+                }
+                _ => {}
+            }
             match &booking.purpose {
                 BookingPurpose::Rent { contract, .. } if booking.to == me => {
                     rents
@@ -98,6 +121,13 @@ fn finish(sim: &mut SimWorld) -> (BTreeMap<String, Vec<Money>>, Vec<Money>) {
             }
         }
         assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+    }
+    for (week, (benefit, _)) in weeks.iter().skip_while(|(week, _)| **week == 0) {
+        let kept = weeks
+            .get(&(week - 1))
+            .map_or(Money::ZERO, |(_, kept)| *kept);
+        let want = (NEED - kept.max(Money::ZERO)).max(Money::ZERO);
+        assert_eq!(*benefit, want, "Sozialleistung, Woche {week}");
     }
     (rents, refunds)
 }
