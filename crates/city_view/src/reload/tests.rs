@@ -16,6 +16,7 @@ use crate::gig_crates::{self, GigCratesPlugin, Stack};
 use crate::hands::HandsPlugin;
 use crate::lapse::LapsePlugin;
 use crate::locks::{Locks, LocksPlugin};
+use crate::luggage::{LuggagePlugin, Suitcase};
 use crate::menu::{Menu, MenuPlugin};
 use crate::menu_hud::{self, MenuHudPlugin};
 use crate::models::ModelSet;
@@ -27,7 +28,7 @@ use crate::session::{Session, SessionPlugin};
 use crate::till::TillPlugin;
 use bevy::animation::AnimationPlugin;
 use city_content::ScenarioDef;
-use city_core::{Intent, LapseGoal, SimTime};
+use city_core::{AgentId, Intent, LapseGoal, SimTime};
 use city_save::file::write_atomic;
 use city_save::game::{SavedGame, Setup};
 use city_sim::object_id;
@@ -84,7 +85,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
             .add_plugins((AimPlugin, LocksPlugin, ActPlugin, PostPlugin, LapsePlugin))
             .add_plugins((AutopilotPlugin, TillPlugin, HandsPlugin, GigCratesPlugin))
             .add_plugins((RecapPlugin { auto: true }, MenuPlugin, MenuHudPlugin))
-            .add_plugins(SessionPlugin)
+            .add_plugins((SessionPlugin, LuggagePlugin))
             .add_systems(
                 Startup,
                 (
@@ -173,6 +174,7 @@ fn digest(app: &mut App) -> BTreeMap<&'static str, String> {
     let mut stacks: Vec<_> = stacks.iter(world).map(|s| format!("{s:?}")).collect();
     stacks.sort();
     out.insert("Kisten", format!("{stacks:?}"));
+    out.insert("Koffer", format!("{:?}", suitcases(world)));
     let mut bodies = Vec::new();
     for (agent, e) in &world.resource::<Capsules>().0 {
         let at = world.get::<Transform>(e.capsule);
@@ -181,6 +183,17 @@ fn digest(app: &mut App) -> BTreeMap<&'static str, String> {
     }
     out.insert("Körper", format!("{bodies:?}"));
     out
+}
+
+/// Die Koffer im Bild mit Träger und Lage.
+fn suitcases(world: &mut World) -> Vec<(AgentId, String)> {
+    let mut all = world.query::<(&Suitcase, &Transform, &Visibility)>();
+    let all = all.iter(world);
+    let mut all: Vec<_> = all
+        .map(|(case, at, shown)| (case.agent, format!("{at:?} {shown:?}")))
+        .collect();
+    all.sort();
+    all
 }
 
 fn assert_same(what: &str, frame: u32, left: &mut App, right: &mut App) {
@@ -224,6 +237,17 @@ fn choose(sim: &mut SimWorld, object: &str, interaction: &str) {
     };
     send(sim, intent);
     sim.run_until(sim.now() + 2, true);
+}
+
+/// Ein Stand mitten im Auszug eines Nachbarn (Notiz 0080): kein Agent mehr, aber noch zu sehen.
+fn moving_out(dir: &Path) -> std::path::PathBuf {
+    saved(dir, "neues_spiel", |sim| {
+        let eight = SimTime::at(sim.now().day() + 1, 8, 0);
+        let contract = city_sim::contract_id("mini", "a_flat_6");
+        assert!(sim.force_eviction_for_test(contract, eight));
+        sim.run_until(eight + 2 * SimTime::TICKS_PER_MINUTE, true);
+        assert!(!sim.departures().is_empty());
+    })
 }
 
 /// Schwierige Lagen, je eine als Stand.
@@ -342,6 +366,7 @@ fn situations(dir: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
                 assert!(sim.player().is_some() && sim.player_homeless());
             }),
         ),
+        ("Auszug", moving_out(dir)),
         // Viel Post, darunter eine Kündigung.
         ("Post", saved(dir, "tag_vor_der_raeumung", |_| {})),
     ]
@@ -378,10 +403,12 @@ fn geladen_wie_frisch_gestartet() {
 fn figuren_nach_dem_laden() {
     let dir = TempDir::new("figuren");
     let path = saved(&dir.0, "tag_5_18_uhr", |_| {});
+    // Auch Ausgezogene haben eine Figur.
+    let moving = moving_out(&dir.0);
     let mut app = program_with(&dir.0, crate::figures::tests::mini_set());
     let mut before = Vec::new();
-    for round in 0..3 {
-        load(&mut app, &path);
+    for (round, path) in [&path, &path, &moving, &moving, &path].iter().enumerate() {
+        load(&mut app, path);
         frames(&mut app, 5);
         let world = app.world_mut();
         let mut all = world.query_filtered::<Entity, With<crate::figures::show::FigureRoot>>();
@@ -425,6 +452,11 @@ fn ansicht_zeigt_den_stand() {
         let own = !sim(&app).autopilot();
         assert_eq!(doing.task, sim(&app).player_task().filter(|_| own));
         assert_eq!(clock.autopilot(), sim(&app).autopilot());
+        if *what != "Auszug" {
+            assert_eq!(suitcases(app.world_mut()), [], "{what}: alter Koffer");
+        }
+        let world = app.world();
+        let doing = world.resource::<Doing>();
         match *what {
             "Schlaf" => {
                 assert!(doing.holds());
@@ -499,6 +531,15 @@ fn ansicht_zeigt_den_stand() {
                 tap(&mut app, KeyCode::KeyB);
                 assert!(app.world().resource::<Review>().open, "`B` zeigt ihn");
             }
+            "Auszug" => {
+                let world = app.world_mut();
+                let scene = &world.resource::<CurrentScene>().0;
+                let shown = scene.agents.iter().filter(|v| v.luggage);
+                let shown: Vec<_> = shown.map(|v| v.agent).collect();
+                assert!(!shown.is_empty());
+                let cases = suitcases(world).into_iter().map(|(id, _)| id);
+                assert_eq!(cases.collect::<Vec<_>>(), shown);
+            }
             other => unreachable!("{other}"),
         }
     }
@@ -539,7 +580,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 35] = [
+    const KEPT: [(&str, &str); 36] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -563,6 +604,10 @@ fn jede_ressource_ist_eingeordnet() {
         ("LightMap", "Content; bemalt je Bild"),
         ("LightMode", "Schalter der Ansicht"),
         ("Looks", "Assets"),
+        (
+            "LuggageLook",
+            "Mesh und Material; die Koffer selbst folgen jedes Bild der Szene",
+        ),
         ("Menu", "stellt `session::begin` um"),
         ("ModelSet", "Assets"),
         ("Occluders", "folgt den Türen"),

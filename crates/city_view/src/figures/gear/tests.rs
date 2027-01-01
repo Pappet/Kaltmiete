@@ -15,6 +15,7 @@ use crate::models::tests::leaf_glb;
 
 const HAT: usize = 0;
 const WRENCH: usize = 1;
+const SUITCASE: usize = PROPS.len() - 1;
 
 /// Was eine Regel außer der Simulation sieht.
 struct Town {
@@ -33,7 +34,12 @@ impl Town {
         Who {
             v,
             sim,
-            entity: sim.world().resource::<AgentIndex>().0[&v.agent],
+            entity: sim
+                .world()
+                .resource::<AgentIndex>()
+                .0
+                .get(&v.agent)
+                .copied(),
             content: &self.content,
             plan: self.content.plan().unwrap().1,
             furniture: &self.furniture,
@@ -185,6 +191,69 @@ fn schluessel_liegt_in_der_faust() {
     near(all[0].translation, all[1].translation);
 }
 
+/// Der Koffer hängt aufrecht unter der rechten Faust, die lange Seite in Laufrichtung. Wie Arm und
+/// Hand gerade stehen, ist gleich (`teller_bleibt_waagerecht`).
+#[test]
+fn koffer_haengt_an_der_hand() {
+    let case = &PROPS[SUITCASE];
+    assert_eq!(case.model, "props/clutter/suitcase.glb");
+    assert_eq!(case.at, Anchor::Level(Side::Right));
+    // An derselben Stelle wie der Schlüssel: In der Hand ist nie beides.
+    assert_eq!(case.at.spot(), PROPS[WRENCH].at.spot());
+    let own = case.own(1.0);
+    near(own.rotation * Vec3::Y, Vec3::Y);
+    assert!((own.rotation * Vec3::X).z.abs() > 0.999);
+    // Mitte des Griffs im Modell.
+    near(own.transform_point(Vec3::Y * 0.63), Vec3::ZERO);
+}
+
+/// Wer ausgezogen ist, trägt den Koffer bis zur Tram, und sonst niemand. Er ist dabei kein Agent
+/// mehr, Mütze und Schlüssel bekommt er nicht.
+#[test]
+fn koffer_auf_dem_weg_zur_tram() {
+    let eight = SimTime::at(1, 8, 0);
+    // Davor gibt es ihn schon als Bewohner: Die Figur bleibt dieselbe.
+    let mut app = town_swapped(
+        SimTime(eight.ticks() - 120),
+        TimeScale::X5,
+        |_| ModelSet::default(),
+        dressed(),
+        |_, mut sim| {
+            let contract = city_sim::contract_id("mini", "a_flat_6");
+            assert!(sim.force_eviction_for_test(contract, eight));
+            sim
+        },
+    );
+    // Eine neue Figur hat im ersten Bild noch keine Knochen.
+    app.update();
+    let root = |world: &World, id| Some(world.resource::<Figures>().standing(id)?.0);
+    let mut roots = BTreeMap::new();
+    let (mut with, mut gone) = (0, 0);
+    for _ in 0..4_000 {
+        app.update();
+        let world = app.world();
+        for v in &scene(world).agents {
+            let now = root(world, v.agent);
+            let first = *roots.entry(v.agent).or_insert(now);
+            assert!(!v.luggage || now == first && now.is_some(), "neue Figur");
+        }
+        let held = &world.resource::<Carrying>().0;
+        let held: Vec<_> = held.keys().filter(|(_, prop)| *prop == SUITCASE).collect();
+        let shown = scene(world).agents.iter().filter(|v| v.luggage);
+        let shown: Vec<_> = shown.map(|v| v.agent).collect();
+        assert_eq!(held.iter().map(|(id, _)| *id).collect::<Vec<_>>(), shown);
+        for &id in &shown {
+            assert!(parts(world, id, HAT).is_empty() && parts(world, id, WRENCH).is_empty());
+        }
+        with += u32::from(!shown.is_empty());
+        gone += u32::from(with > 0 && shown.is_empty());
+        if gone > 3 {
+            break;
+        }
+    }
+    assert!(with > 20 && gone > 3, "{with} mit, {gone} danach");
+}
+
 /// Links ist gespiegelt: Die Handfläche zeigt auch dort nach unten.
 #[test]
 fn linke_hand() {
@@ -276,7 +345,7 @@ fn start_meldet_was_fehlt() {
         "props/clothing/baker_hat.glb" => Ok(Some(b"glTF".to_vec())),
         _ => Ok(Some(leaf.clone())),
     });
-    assert_eq!(gear.0.len(), 10);
+    assert_eq!(gear.0.len(), 11);
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes[0].starts_with("Modell props/clothing/baker_hat.glb: kein lesbares GLB"));
     assert_eq!(
@@ -606,6 +675,8 @@ fn serien_zeigen_die_gegenstaende() {
         }
         assert!(found > 0, "{path}: {}", who.v.label);
     }
+    // Den Koffer zeigt die Serie `auszug.txt` in einem anderen Szenario.
+    seen[SUITCASE] += 1;
     let never = PROPS.iter().zip(seen).filter(|(_, n)| *n == 0);
     let never: Vec<_> = never.map(|(p, _)| p.model).collect();
     assert!(never.is_empty(), "auf keinem Bild: {never:?}");
@@ -663,8 +734,10 @@ fn alles_kommt_vor() {
             prop.at,
             times.len()
         );
-        let drink = prop.shift.y < 0.0;
-        assert!(drink || !times.is_empty(), "{} nie", prop.model);
+        let drink = prop.shift.y < 0.0 && prop.at == Anchor::Hand(Side::Right);
+        // Hier zieht niemand aus, siehe `koffer_auf_dem_weg_zur_tram`.
+        let moves = prop.model == PROPS[SUITCASE].model;
+        assert!(drink || moves || !times.is_empty(), "{} nie", prop.model);
     }
     assert!(
         seen.iter()
