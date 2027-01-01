@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::act::Doing;
+use crate::act::{Doing, Offer};
 use crate::bridge::{Clockwork, Content};
 use crate::furniture::Furniture;
 use crate::menu::tests::begin;
@@ -86,6 +86,8 @@ struct Monkey {
     task: Option<String>,
     /// Was er wie oft begann.
     begun: BTreeMap<String, u64>,
+    /// Was im Fadenkreuz lag, wenn er vor einem Möbel `E` drückte.
+    tried: BTreeMap<&'static str, u64>,
 }
 
 impl Monkey {
@@ -136,11 +138,20 @@ impl Monkey {
     fn turn(&mut self, app: &mut App) {
         match self.below(100) {
             0..20 => {
+                // Sonst drückte er meist in der Pause oder im Beobachter ins Leere.
+                self.back_to_game(app);
                 self.step_to(app);
                 for _ in 0..self.below(4) {
                     self.note("KeyQ".into());
                     tap(app, KeyCode::KeyQ);
                 }
+                let offer = app.world().resource::<Offer>();
+                let what = match offer.row() {
+                    None => "nichts im Fadenkreuz",
+                    Some(row) if row.blocked.is_some() => "gesperrt",
+                    Some(_) => "geht",
+                };
+                *self.tried.entry(what).or_default() += 1;
                 self.note("KeyE".into());
                 key(app, KeyCode::KeyE, true);
                 self.run(app, 1);
@@ -231,9 +242,8 @@ impl Monkey {
         self.run(app, 4);
     }
 
-    /// Nur mit Tasten zurück ins Spiel: kein Kasten, keine Pause, zu Fuß, 1×, nichts zu tun.
-    /// Dann muss er gehen können.
-    fn come_to_rest(&mut self, app: &mut App) {
+    /// Drückt, was ihn zurück ins Spiel bringt, höchstens zwölfmal.
+    fn back_to_game(&mut self, app: &mut App) {
         for _ in 0..12 {
             let world = app.world();
             let menu = world.resource::<Menu>();
@@ -258,6 +268,12 @@ impl Monkey {
             tap(app, code);
             frames(app, 4);
         }
+    }
+
+    /// Nur mit Tasten zurück ins Spiel: kein Kasten, keine Pause, zu Fuß, 1×, nichts zu tun.
+    /// Dann muss er gehen können.
+    fn come_to_rest(&mut self, app: &mut App) {
+        self.back_to_game(app);
         // Ein Kasten hält die Tasten noch.
         tap(app, KeyCode::Escape);
         if app.world().resource::<Menu>().page.is_some() {
@@ -387,6 +403,9 @@ fn affe_an_der_tastatur() {
     for seed in first.parse::<u64>().unwrap()..=last.parse().unwrap() {
         let dir = TempDir::new(&format!("affe-{seed}"));
         let mut app = program(&dir.0);
+        // „Max“ rechnet je Bild, so viel die Wanduhr hergibt. Ohne Budget ist es immer ein Stück,
+        // sonst liefe derselbe Seed jedes Mal anders.
+        app.world_mut().resource_mut::<Clockwork>().frame_budget = Duration::ZERO;
         begin(&mut app, "Test");
         let mut monkey = Monkey {
             dice: splitmix64(seed),
@@ -394,6 +413,7 @@ fn affe_an_der_tastatur() {
             waiting: 0,
             task: None,
             begun: BTreeMap::new(),
+            tried: BTreeMap::new(),
         };
         for turn in 1..=turns {
             monkey.turn(&mut app);
@@ -412,8 +432,8 @@ fn affe_an_der_tastatur() {
         drop(app);
         let logs = replay_all(&dir.0);
         println!(
-            "Seed {seed}: bis {now}, {logs} Protokolle, {:?}",
-            monkey.begun
+            "Seed {seed}: bis {now}, {logs} Protokolle, {:?}, {:?}",
+            monkey.tried, monkey.begun
         );
         all.extend(monkey.begun.into_keys());
     }
