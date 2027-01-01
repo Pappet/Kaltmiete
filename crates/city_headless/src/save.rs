@@ -7,11 +7,10 @@ use crate::{NavMode, Report, RunConfig, SAMPLE_MINUTES, grid_nav, run_with_hook}
 use city_content::{Registry, ScenarioDef};
 use city_core::SimTime;
 use city_save::file::{Autosaves, write_atomic};
-use city_save::game::{SavedGame, Setup};
+use city_save::game::{SavedGame, Setup, next_autosave};
 use city_save::session::SessionLog;
 use city_save::{SaveError, SaveHeader};
-use city_sim::{LoadReport, SimWorld, autosave_tick};
-use std::collections::BTreeMap;
+use city_sim::{LoadReport, SimWorld};
 use std::path::{Path, PathBuf};
 
 /// Wohin ein Lauf seine Stände schreibt.
@@ -32,6 +31,7 @@ pub fn setup(scenario: &ScenarioDef, nav: NavMode) -> Setup {
     Setup {
         scenario: serde_json::to_value(scenario).expect("ein Szenario ist serialisierbar"),
         nav: nav.name().to_owned(),
+        name: None,
     }
 }
 
@@ -117,16 +117,6 @@ impl Saver {
     }
 }
 
-/// Erster Autosave nach `now`.
-fn next_autosave(now: SimTime) -> SimTime {
-    let today = autosave_tick(now.day());
-    if now < today {
-        today
-    } else {
-        autosave_tick(now.day() + 1)
-    }
-}
-
 /// Wie [`crate::run`], schreibt aber Stände. Am Ergebnis ändert das nichts. Der
 /// zweite Wert ist der Fehler beim Schreiben am Laufende: Der fertige Report soll
 /// daran nicht verloren gehen.
@@ -179,22 +169,16 @@ pub fn load(
     registry: &mut Registry,
     content_checksum: u64,
 ) -> Result<Loaded, String> {
-    let SavedGame { setup, state } = game;
+    let SavedGame {
+        setup,
+        state,
+        look: _,
+    } = game;
     let nav = NavMode::from_name(&setup.nav)
         .ok_or_else(|| format!("unbekannte Navigation `{}`", setup.nav))?;
     let scenario: ScenarioDef = serde_json::from_value(setup.scenario.clone())
         .map_err(|e| format!("Szenario unlesbar: {e}"))?;
-    // Startwerte einzelner Objekte und des Spielers stecken längst im Zustand. `apply`
-    // lehnte sie ab, wenn der Content Objekt, Ort oder Wert nicht mehr kennt. Erwartungen
-    // prüft nur der Report, den ein geladener Lauf nicht hat; die an den Spieler scheiterten
-    // hier an `player: None`.
-    let applied = ScenarioDef {
-        objects: BTreeMap::new(),
-        player: None,
-        start: None,
-        expectations: Vec::new(),
-        ..scenario.clone()
-    };
+    let applied = scenario.for_restore();
     applied.apply(registry).map_err(|e| e.to_string())?;
     scenario.limit_player(registry);
     let nav = match nav {

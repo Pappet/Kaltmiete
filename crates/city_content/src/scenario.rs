@@ -587,6 +587,23 @@ impl ScenarioDef {
         read_ron(path.as_ref())
     }
 
+    /// Das Szenario, wie es [`apply`](Self::apply) für einen Spielstand braucht.
+    ///
+    /// Startwerte einzelner Objekte und des Spielers stecken längst im Zustand. `apply`
+    /// lehnte sie ab, wenn der Content Objekt, Ort oder Wert nicht mehr kennt. Erwartungen
+    /// prüft nur der Report, den ein geladener Lauf nicht hat; die an den Spieler scheiterten
+    /// hier an `player: None`. Eingaben ebenso: Die anstehenden stehen im Zustand.
+    pub fn for_restore(&self) -> Self {
+        Self {
+            objects: BTreeMap::new(),
+            player: None,
+            start: None,
+            expectations: Vec::new(),
+            intents: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     /// Wendet die Content-Änderungen des Szenarios auf `registry` an und
     /// prüft das Ergebnis.
     pub fn apply(&self, registry: &mut Registry) -> Result<(), ContentError> {

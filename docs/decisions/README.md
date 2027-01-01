@@ -77,4 +77,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0071 | Replay ab Speicherstand | vorgeschlagen, sechs Punkte vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
+| 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
+| 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, zwei Punkte vorläufig |
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zehn Punkte vorläufig |
+| 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |

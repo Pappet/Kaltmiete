@@ -1,0 +1,112 @@
+# Berliner Eckkneipen-Pendelleuchte (props/shop/pub_pendant_lamp.glb)
+# Kaltmiete Basic Asset – Dunkelgrüne Emaille-Hängelampe mit cremefarbenem Innenreflektor,
+# gealterter Messingfassung/-rosette, Textilkabel und warm leuchtender Birne (Ø 38 × H 72 cm).
+# Ausrichtung: rotationssymmetrisch um x = 0, y = 0; Unterkante des Schirms exakt bei z = 0,
+# Deckenrosette oben bei z = 0,72 m.
+
+# Messing-Deckenrosette oben (z = 0,660..0,720 m)
+_canopy = revolve([
+    (0.000, 0.720),
+    (0.056, 0.720),
+    (0.056, 0.708),
+    (0.048, 0.696),
+    (0.036, 0.680),
+    (0.020, 0.672),
+    (0.012, 0.670),
+    (0.012, 0.660),
+    (0.000, 0.660),
+], segs=24)
+
+# Messing-Gliederkappe / Zugentlastung oben auf dem Schirm (z = 0,164..0,245 m)
+_shade_cap = revolve([
+    (0.000, 0.245),
+    (0.013, 0.245),
+    (0.013, 0.228),
+    (0.024, 0.224),
+    (0.024, 0.205),
+    (0.038, 0.194),
+    (0.050, 0.180),
+    (0.055, 0.172),
+    (0.055, 0.164),
+    (0.000, 0.164),
+], segs=24)
+
+# Innere E27-Fassung unter der Kappe
+_socket = cyl(0.019, 0.038, segs=16, z0=0.132)
+
+# Dünner gebördelter Messing-Abschlussring an der Unterkante (z = 0,000..0,011 m, Ø 38 cm)
+_rim_ring = revolve([
+    (0.180, 0.000),
+    (0.186, 0.000),
+    (0.190, 0.005),
+    (0.188, 0.011),
+    (0.177, 0.011),
+    (0.176, 0.005),
+    (0.180, 0.000),
+], segs=32)
+
+# Alle gealterten Messingteile zusammenführen
+brass_parts = union([_canopy, _shade_cap, _socket, _rim_ring])
+  | smooth(35)
+  | mat("pub_lamp_brass", color=(0.68, 0.52, 0.25), metallic=0.82, roughness=0.36)
+
+# Dunkles geflochtenes Textilkabel zwischen Rosette und Schirmkappe
+cord = cyl(0.0055, 0.435, segs=12, z0=0.235)
+  | smooth(30)
+  | mat("pub_lamp_cord", color=(0.14, 0.13, 0.12), roughness=0.90)
+
+# Äußerer hohler Emaille-Lampenschirm (dunkelgrün, weit ausgestellt)
+shade_outer = revolve([
+    (0.187, 0.007),
+    (0.179, 0.036),
+    (0.158, 0.072),
+    (0.128, 0.108),
+    (0.094, 0.138),
+    (0.064, 0.160),
+    (0.050, 0.174),
+    (0.046, 0.174),
+    (0.060, 0.157),
+    (0.090, 0.134),
+    (0.124, 0.104),
+    (0.154, 0.068),
+    (0.175, 0.034),
+    (0.183, 0.007),
+    (0.187, 0.007),
+], segs=32)
+  | smooth(45)
+  | mat("pub_lamp_enamel_green", color=(0.10, 0.24, 0.16), metallic=0.18, roughness=0.28)
+
+# Innerer cremefarbener Reflektor-Einsatz mit dezentem warmen Widerschein
+shade_inner = revolve([
+    (0.182, 0.008),
+    (0.174, 0.034),
+    (0.153, 0.068),
+    (0.123, 0.103),
+    (0.089, 0.133),
+    (0.059, 0.156),
+    (0.045, 0.170),
+    (0.041, 0.170),
+    (0.055, 0.153),
+    (0.085, 0.129),
+    (0.119, 0.099),
+    (0.149, 0.064),
+    (0.170, 0.032),
+    (0.178, 0.008),
+    (0.182, 0.008),
+], segs=32)
+  | smooth(45)
+  | mat("pub_lamp_reflector_cream", color=(0.94, 0.90, 0.80), emissive=(0.95, 0.78, 0.48), emissive_strength=0.12, roughness=0.24)
+
+# Warm leuchtende, mattierte Birne im hohlen Schirm
+bulb = revolve([
+    (0.000, 0.056),
+    (0.015, 0.059),
+    (0.028, 0.069),
+    (0.034, 0.086),
+    (0.031, 0.106),
+    (0.021, 0.124),
+    (0.015, 0.140),
+    (0.000, 0.140),
+], segs=18)
+  | smooth(45)
+  | mat("pub_lamp_bulb_amber", color=(1.0, 0.88, 0.60), emissive=(1.0, 0.74, 0.34), emissive_strength=1.8, roughness=0.25)

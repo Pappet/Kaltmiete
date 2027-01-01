@@ -43,7 +43,8 @@ Start im Repository-Wurzelverzeichnis, weil der Content aus `content/`
 geladen wird:
 
 ```bash
-cargo run --release -p city_view                         # das Spiel, zu Fuß in der Wohnung
+cargo run --release -p city_view                         # Startmenü: fortsetzen, neues Spiel, laden
+cargo run --release -p city_view -- --fp                 # gleich das neue Spiel, ohne Menü und Spielstände
 cargo run --release -p city_view -- --beobachter         # Übersicht, alle Stockwerke
 cargo run --release -p city_view -- --beobachter --cam haus_a --floor 0
 ```
@@ -97,13 +98,14 @@ bis zur Datei.
 ## `city_view`: Simulation, Zeitfaktor und Aufnahmeserie (ab 3.3)
 
 Die Ansicht lädt Content und Szenario wie `city_monitor` und rechnet die
-Simulation selbst (Notiz 0034). Das Vorspulen dauert unter einer Sekunde. Ohne
-Optionen beginnt das Spiel im Mini-Viertel (Seed 1), der Spieler wohnt in der
+Simulation selbst (Notiz 0034). Das Vorspulen dauert unter einer Sekunde. Das
+Spiel läuft im Mini-Viertel (Seed 1), der Spieler wohnt in der
 Bruchbude (Notiz 0050):
 
 | Aufruf | Spieler | Beginn |
 | --- | --- | --- |
-| `city_view` | ja | Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
+| `city_view` | ja | Startmenü; ein neues Spiel Mo 07:00 (Tag 1), 1×, zu Fuß in der Wohnung |
+| `--fp` | ja | dasselbe neue Spiel, ohne Menü und Spielstände |
 | dazu `--day`, `--at` oder `--tick` | ja, er zieht erst dann ein | dort, sonst ebenso |
 | dazu `--cam`, `--floor` oder ein `--scale` außer 1 | ja | im Beobachter; `Tab` führt zum Spieler |
 | `--beobachter` | nein | Di 03:30 (Tag 2), 5×, Übersicht, kurz bevor der Bäcker aufsteht |
@@ -355,6 +357,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/rueckblick.txt --dichte 2 --out bilder/
 ```
 
+Das Menü mit Beispielen (`shots/menue.txt`):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/menue.txt --dichte 2 --out bilder/
+```
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -370,13 +379,13 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ## `city_view`: First-Person (ab 3.7)
 
 `Tab` wechselt zwischen Beobachter und Spieler. Das Spiel beginnt zu Fuß in der
-Bruchbude, `--fp` ist dafür nicht nötig. In Läufen ohne Spieler führen `Tab` und
+Bruchbude, mit `--fp` ohne das Startmenü davor. In Läufen ohne Spieler führen `Tab` und
 `--fp` in das Treppenhaus von Haus A vor deren Tür; dort ist dann nichts gesperrt.
 Den eigenen Körper sieht man nie, im Beobachter nur im Autopilot (vorläufig, Frage an Peter).
 Regeln und Kennwerte stehen in Notiz 0041.
 
 ```bash
-cargo run --release -p city_view                            # Mo 07:00, 1×
+cargo run --release -p city_view -- --fp                    # Mo 07:00, 1×
 cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, Kiosk zu
 ```
 
@@ -395,6 +404,7 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
 | Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
+| F8, F9, F10 | nur im Spiel mit Menü: speichern, Spielstände, Menü (siehe „Spielstände“) | wie im Beobachter |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
@@ -552,6 +562,30 @@ Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
 gedrückter rechter Maustaste. Unter X11 kann das beim Start vorkommen,
 solange das Fenster noch nicht zu sehen ist.
+
+## `city_view`: Spielstände (ab 4.10)
+
+`city_view` ohne Angaben zum Beginn startet mit einem Menü und hat Spielstände (Notiz 0074). Alles geht
+mit Pfeilen, Eingabe und `Esc`.
+
+| Taste im Spiel | Wirkung |
+| --- | --- |
+| F8 | speichert sofort, ein Platz je Spiel |
+| F9 | Liste der Spielstände, Eingabe lädt |
+| F10 | Menü: speichern, laden, neues Spiel, beenden mit und ohne Speichern |
+
+Dazu kommt je Spieltag kurz nach 04:00 ein Autosave auf drei Plätzen, bei jedem Tempo, und beim
+Schließen des Fensters ein Stand auf einem eigenen Platz. Die Stände liegen
+je Spiel in einem Ordner, unter Linux in `~/.local/share/kaltmiete/spielstaende` (oder unter
+`$XDG_DATA_HOME`), unter Windows in `%APPDATA%\Kaltmiete\spielstaende`; `--spielstaende DIR` nimmt einen
+anderen:
+
+```bash
+cargo run --release -p city_view -- --spielstaende /tmp/kaltmiete   # zum Ausprobieren
+```
+
+Im Log steht zu jedem Stand, wie lange er im Bild und beim Schreiben brauchte. Mit `--day`, `--scenario`,
+`--beobachter`, `--record` und in Messungen und Aufnahmen gibt es weder Menü noch Stände.
 
 ## `city_view`: Fahrt aufzeichnen und nachspielen (ab 3.7)
 
@@ -863,7 +897,10 @@ cargo run --release -p city_view   # nennt beim Start Figuren, die fehlen
   - Ab 20× gibt es keine Gesten. Knien und verschränkte Arme bleiben als feste Pose.
   - Figuren aus einem älteren Bau haben diese Clips nicht. Dann stehen sie dabei, und das
     Terminal nennt die fehlenden Clips. `./scripts/build-figures.sh` baut sie neu.
-  - Gegenstände in der Hand sind nicht zu sehen.
+- **Hüte und Gegenstände** (vorläufig, Notiz 0079): Bäcker tragen im Laden eine Mütze, Handwerker mit
+  Auftrag einen Helm, manche draußen eine Wollmütze. Dazu kommen Schraubenschlüssel und
+  Werkzeugkasten, Teller und Gabel, Brot, Getränke und der Einkaufsroller beim Pfandsammeln. Die Modelle
+  baut `./scripts/build-assets.sh`; fehlen sie, sagt es der Start, und die Figuren tragen nichts.
 - **Entfernung:** Bis 8 m zur Kamera zeigt eine Figur alle Dreiecke, bis 25 m rund 2.000,
   dahinter rund 600. Zurück zur feineren Stufe geht es erst 10 % näher, also unter 7,2 und
   22,5 m. In Aufnahmen zählt allein die Entfernung.
@@ -912,6 +949,17 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -p city_view -- --headless \
   --scenario scenarios/figuren_taetigkeiten.ron \
   --shots crates/city_view/shots/figuren_taetigkeiten.txt --out bilder/
+```
+
+Die Serie „Gegenstände an Figuren“ (`shots/figuren_gegenstaende.txt`, 6 Bilder) zeigt
+Bäckermütze und Schraubenschlüssel aus der Nähe (Notiz 0079), Teil 2
+(`shots/figuren_gegenstaende_2.txt`, 12 Bilder) alles Übrige, mit demselben Szenario:
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless \
+  --scenario scenarios/figuren_taetigkeiten.ron \
+  --shots crates/city_view/shots/figuren_gegenstaende.txt --out bilder/
 ```
 
 Die Serie „Hinsetzen und Aufstehen“ (`shots/figuren_setzen.txt`, 48 Bilder) zeigt je einen Mann

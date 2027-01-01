@@ -1,0 +1,197 @@
+# Telefonzelle FeH 78 (props/street/phone_booth.glb)
+# Kaltmiete Basic Asset – Ikonische West-Berliner Bundespost-Telefonzelle (1980er, RAL 1032 verwittert).
+# Maße: Breite 1.00 m, Tiefe 1.00 m, Höhe 2.28 m.
+# Ausrichtung: -Y ist Vorderseite mit Tür (+Z in glTF), +Y ist geschlossene Rückwand mit Münzfernsprecher (-Z in glTF).
+# Boden: exakt bei z = 0.00 m.
+
+w = 1.00
+d = 1.00
+h = 2.28
+
+body_w = 0.94
+body_d = 0.94
+plinth_h = 0.06
+pillar_s = 0.075
+px = body_w/2 - pillar_s/2
+py = body_d/2 - pillar_s/2
+
+roof_z0 = 2.02
+band_z0 = 2.08
+band_z1 = 2.18
+back_inner_y = body_d/2 - 0.055
+
+# Dunkler Beton-/Anthrazitsockel (z = 0..0.06 m)
+base_plinth = box(0.98, 0.98, plinth_h, z0=0)
+  | bevel(vertical, 0.014, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+  | mat("booth_plinth", color=(0.20, 0.21, 0.23), roughness=0.84, metallic=0.08)
+
+# Vier Eckpfosten (abgerundete GFK-Optik)
+_pillar_h = roof_z0 - plinth_h + 0.03
+_pillars = [
+    box(pillar_s, pillar_s, _pillar_h, z0=plinth_h - 0.01) | bevel(vertical, 0.012, segs=1) | move(-px, -py, 0),
+    box(pillar_s, pillar_s, _pillar_h, z0=plinth_h - 0.01) | bevel(vertical, 0.012, segs=1) | move( px, -py, 0),
+    box(pillar_s, pillar_s, _pillar_h, z0=plinth_h - 0.01) | bevel(vertical, 0.012, segs=1) | move(-px,  py, 0),
+    box(pillar_s, pillar_s, _pillar_h, z0=plinth_h - 0.01) | bevel(vertical, 0.012, segs=1) | move( px,  py, 0),
+]
+
+# Untere Brüstungspaneele links und rechts (Sockelbereich z = 0.05..0.68 m)
+_kick_l = box(0.044, 0.82, 0.63, z0=0.05) | move(-body_w/2 + 0.030, 0, 0)
+_kick_r = box(0.044, 0.82, 0.63, z0=0.05) | move( body_w/2 - 0.030, 0, 0)
+_rail_l = box(0.050, 0.82, 0.042, z0=0.66) | move(-body_w/2 + 0.030, 0, 0)
+_rail_r = box(0.050, 0.82, 0.042, z0=0.66) | move( body_w/2 - 0.030, 0, 0)
+_top_l  = box(0.050, 0.82, 0.050, z0=1.98) | move(-body_w/2 + 0.030, 0, 0)
+_top_r  = box(0.050, 0.82, 0.050, z0=1.98) | move( body_w/2 - 0.030, 0, 0)
+
+# Geschlossene Rückwand (+Y) mit leicht abgesetztem unterem Sockelbereich
+_back_wall = box(0.82, 0.050, roof_z0 - plinth_h + 0.03, z0=plinth_h - 0.01)
+  | move(0, back_inner_y + 0.025, 0)
+_back_kick = box(0.82, 0.014, 0.63, z0=0.05)
+  | move(0, body_d/2 - 0.005, 0)
+
+# Vordertür (-Y): Rahmen + unteres Kick-Panel (bündig auf Sockel, schmaler Türspalt)
+_door_y = -0.432
+_door_t = 0.036
+_door_w = 0.778
+_door_kick = box(_door_w, _door_t, 0.62, z0=plinth_h) | move(0, _door_y, 0)
+_door_st_l = box(0.062, _door_t, 1.30, z0=0.67) | move(-_door_w/2 + 0.031, _door_y, 0)
+_door_st_r = box(0.062, _door_t, 1.30, z0=0.67) | move( _door_w/2 - 0.031, _door_y, 0)
+_door_top  = box(_door_w, _door_t, 0.072, z0=1.91) | move(0, _door_y, 0)
+_front_lintel = box(0.82, 0.052, 0.055, z0=1.98) | move(0, -body_d/2 + 0.032, 0)
+
+# Klobige, leicht abgerundete Dachkappe (z = 2.02..2.28 m, 1.00 x 1.00 m Überstand)
+_roof_low = box(w, d, band_z0 - roof_z0, z0=roof_z0)
+  | bevel(vertical, 0.026, segs=2)
+_roof_top = box(w, d, h - band_z1, z0=band_z1)
+  | bevel(vertical, 0.026, segs=2)
+  | bevel(top_rim, 0.022, segs=2)
+
+# Innere gelbe Deckenverkleidung
+_inner_ceil = box(body_w - 0.06, body_d - 0.06, 0.032, z0=roof_z0 - 0.015)
+
+booth_body = union(
+    _pillars + [
+        _kick_l, _kick_r, _rail_l, _rail_r, _top_l, _top_r,
+        _back_wall, _back_kick,
+        _door_kick, _door_st_l, _door_st_r, _door_top, _front_lintel,
+        _roof_low, _roof_top, _inner_ceil,
+    ]
+) | mat("booth_yellow", color=(0.82, 0.63, 0.14), roughness=0.48, metallic=0.06)
+
+# Dunkles umlaufendes Zier-/Schildband in der Dachkappe
+roof_band = box(0.974, 0.974, band_z1 - band_z0 + 0.012, z0=band_z0 - 0.006)
+  | bevel(vertical, 0.020, segs=2)
+  | mat("booth_band", color=(0.14, 0.15, 0.16), roughness=0.52, metallic=0.12)
+
+# Schlichte helle Schildstreifen vorn und an den Seiten (ohne feine Schriftgeometrie)
+_sign_f = box(0.56, 0.010, 0.052, at=(0, -0.488, (band_z0 + band_z1)/2))
+_sign_l = box(0.010, 0.56, 0.052, at=(-0.488, 0, (band_z0 + band_z1)/2))
+_sign_r = box(0.010, 0.56, 0.052, at=( 0.488, 0, (band_z0 + band_z1)/2))
+sign_strips = union([_sign_f, _sign_l, _sign_r])
+  | mat("booth_sign_strip", color=(0.88, 0.85, 0.76), roughness=0.46, metallic=0.02)
+
+# Dunkle Gummidichtungen an Fenstern, Türglas, Scharnieren und Deckenleuchte
+_gx = body_w/2 - 0.030
+_side_gaskets = [
+    box(0.026, 0.80, 0.018, at=(-_gx, 0, 0.71)),
+    box(0.026, 0.80, 0.018, at=( _gx, 0, 0.71)),
+    box(0.026, 0.80, 0.018, at=(-_gx, 0, 1.972)),
+    box(0.026, 0.80, 0.018, at=( _gx, 0, 1.972)),
+    box(0.026, 0.018, 1.28, at=(-_gx, -0.388, 1.34)),
+    box(0.026, 0.018, 1.28, at=(-_gx,  0.388, 1.34)),
+    box(0.026, 0.018, 1.28, at=( _gx, -0.388, 1.34)),
+    box(0.026, 0.018, 1.28, at=( _gx,  0.388, 1.34)),
+]
+
+_gasket_door = [
+    box(0.662, 0.024, 0.016, at=(0, _door_y, 0.696)),
+    box(0.662, 0.024, 0.016, at=(0, _door_y, 1.904)),
+    box(0.016, 0.024, 1.224, at=(-0.324, _door_y, 1.30)),
+    box(0.016, 0.024, 1.224, at=( 0.324, _door_y, 1.30)),
+]
+
+# Scharniere links an der Vordertür (verbinden Tür mit linkem Frontpfosten)
+_hinges = [
+    box(0.024, 0.028, 0.075, at=(-0.392, _door_y - 0.008, 0.42)),
+    box(0.024, 0.028, 0.075, at=(-0.392, _door_y - 0.008, 1.62)),
+]
+
+# Rahmen um den Deckenlicht-Diffusor
+_ceil_frame = [
+    box(0.52, 0.022, 0.024, at=(0, -0.25, 1.994)),
+    box(0.52, 0.022, 0.024, at=(0,  0.25, 1.994)),
+    box(0.022, 0.52, 0.024, at=(-0.25, 0, 1.994)),
+    box(0.022, 0.52, 0.024, at=( 0.25, 0, 1.994)),
+]
+
+rubber_trim = union(
+    _side_gaskets
+    + _gasket_door
+    + _hinges
+    + _ceil_frame
+) | mat("booth_rubber", color=(0.13, 0.13, 0.14), roughness=0.80, metallic=0.04)
+
+# Leicht zurückgesetzte, trübe/getönte Glasscheiben (Seiten & Tür)
+_glass_l = box(0.014, 0.78, 1.27, at=(-body_w/2 + 0.030, 0, 1.34))
+_glass_r = box(0.014, 0.78, 1.27, at=( body_w/2 - 0.030, 0, 1.34))
+_glass_door = box(0.654, 0.012, 1.21, at=(0, _door_y + 0.002, 1.30))
+glass_panes = [_glass_l, _glass_r, _glass_door]
+  | mat("booth_glass", color=(0.76, 0.83, 0.82), alpha=0.28, roughness=0.14, metallic=0.05)
+
+# Senkrechter Metall-Türgriff rechts außen auf der Tür (-Y) + kleine Zierleiste am Münzfernsprecher
+_handle_bar = cyl(0.011, 0.34, segs=16, at=(0.342, -0.484, 1.12))
+_handle_top = box(0.020, 0.044, 0.020, at=(0.342, -0.465, 1.26))
+_handle_bot = box(0.020, 0.044, 0.020, at=(0.342, -0.465, 0.98))
+_keypad_plate = box(0.11, 0.012, 0.13, at=(0.045, 0.232, 1.40))
+  | bevel(all, 0.003, segs=1)
+metal_hardware = union([_handle_bar, _handle_top, _handle_bot, _keypad_plate])
+  | mat("booth_metal", color=(0.68, 0.70, 0.73), metallic=0.86, roughness=0.30)
+
+# Dezent leuchtender Deckenlicht-Diffusor innen
+ceiling_light = box(0.48, 0.48, 0.026, at=(0, 0, 1.990))
+  | bevel(bottom_rim, 0.006, segs=1)
+  | mat("ceiling_light", color=(0.94, 0.95, 0.90), emissive=(0.92, 0.90, 0.80), emissive_strength=1.10, roughness=0.35)
+
+# Kleine Innenablage an der Rückwand + zwei Stützwinkel
+_shelf_top = box(0.74, 0.24, 0.030, at=(0, back_inner_y - 0.115, 0.94))
+  | bevel(all, 0.005, segs=1)
+_shelf_br_l = box(0.024, 0.17, 0.09, at=(-0.27, back_inner_y - 0.080, 0.885))
+_shelf_br_r = box(0.024, 0.17, 0.09, at=( 0.27, back_inner_y - 0.080, 0.885))
+phone_shelf = union([_shelf_top, _shelf_br_l, _shelf_br_r])
+  | mat("booth_shelf", color=(0.30, 0.31, 0.33), metallic=0.55, roughness=0.48)
+
+# Grauer Wand-Münzfernsprecher an der Rückwand (Blick nach -Y)
+payphone_box = box(0.28, 0.19, 0.54, at=(0, back_inner_y - 0.085, 1.40))
+  | bevel(vertical, 0.014, segs=1)
+  | bevel(top_rim, 0.010, segs=1)
+  | mat("payphone_grey", color=(0.46, 0.48, 0.50), metallic=0.35, roughness=0.50)
+
+# Dunkle Details am Münzfernsprecher: Display/Münzeinwurf, Rückgabefach, Gabel, Hörer & Kabel
+_disp_panel = box(0.21, 0.014, 0.075, at=(0.015, 0.232, 1.56))
+_coin_return = box(0.11, 0.018, 0.085, at=(0.045, 0.232, 1.22))
+_cradle_top = box(0.036, 0.036, 0.024, at=(-0.092, 0.222, 1.50))
+_cradle_bot = box(0.036, 0.036, 0.024, at=(-0.092, 0.222, 1.32))
+
+# Klassischer Telefonhörer (hängend auf der linken Gabel, Ansicht von vorn -Y)
+_hs_grip = box(0.034, 0.034, 0.20, at=(-0.092, 0.198, 1.41))
+  | bevel(all, 0.008, segs=1)
+_hs_ear = box(0.044, 0.056, 0.048, at=(-0.092, 0.210, 1.515))
+  | bevel(all, 0.008, segs=1)
+_hs_mic = box(0.044, 0.056, 0.048, at=(-0.092, 0.210, 1.305))
+  | bevel(all, 0.008, segs=1)
+
+# Kurzes Kabel vom Hörer unten in das Gehäuse
+_cord = tube(
+    [
+        (-0.092, 0.202, 1.285),
+        (-0.092, 0.196, 1.20),
+        (-0.072, 0.220, 1.15),
+        (-0.045, 0.265, 1.155),
+    ],
+    r=0.008,
+)
+
+payphone_dark = union([
+    _disp_panel, _coin_return, _cradle_top, _cradle_bot,
+    _hs_grip, _hs_ear, _hs_mic, _cord,
+]) | mat("payphone_dark", color=(0.12, 0.13, 0.14), metallic=0.22, roughness=0.56)

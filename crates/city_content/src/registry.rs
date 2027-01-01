@@ -1,5 +1,6 @@
 use crate::balance::{BalanceDef, MAX_WEEKLY_RENT, cold_rent};
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
+use crate::decor::{DecorSet, check_decor};
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef, UnitKind};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
@@ -64,6 +65,8 @@ pub struct Registry {
     pub balance: BalanceDef,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
+    /// Kulisse (`decor/`, optional; Notiz 0075): nur Ansicht, Kollider und Navigation.
+    pub decor: DecorSet,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
@@ -163,6 +166,7 @@ impl Registry {
                 Err(error) => issues.push(Rule::Load, "districts", error),
             }
         }
+        registry.decor = DecorSet::load(root, issues);
         registry
     }
 
@@ -485,6 +489,11 @@ impl Registry {
             copy.name = format!("{} ({k})", source.name);
             ids.push(copy.id.clone());
             self.insert_district(copy)?;
+            if let Some(decor) = self.decor.districts.get(district_id).cloned() {
+                self.decor
+                    .districts
+                    .insert(ids[ids.len() - 1].clone(), decor);
+            }
         }
         Ok(ids)
     }
@@ -694,6 +703,7 @@ impl Registry {
         crate::maintenance::check_maintenance(self, issues);
         check_status_effects(self, issues);
         self.check_district_references(issues);
+        check_decor(self, issues);
         self.check_households(issues);
         self.check_area_rents(issues);
         if let Some(names) = &self.names {
@@ -1118,14 +1128,14 @@ fn read_collecting<T: serde::de::DeserializeOwned>(
 }
 
 /// Pfad relativ zum Content-Verzeichnis für Befunde.
-fn display_path(root: &Path, path: &Path) -> String {
+pub(crate) fn display_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .display()
         .to_string()
 }
 
-fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
+pub(crate) fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
     let entries = std::fs::read_dir(dir).map_err(|source| ContentError::Io {
         path: dir.to_owned(),
         source,
@@ -1681,8 +1691,7 @@ mod tests {
     }
 
     /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
-    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine. Brett, Palette
-    /// und Regal der Gelegenheitsjobs sind Quader ohne Modell (Notiz 0064).
+    /// Modell (Außenwelt, Werkbank, Warteschlange, Außenbereich) haben keine.
     #[test]
     fn objects_with_model_have_footprint() {
         let registry = Registry::load_dir(content_dir()).unwrap();
@@ -1690,7 +1699,7 @@ mod tests {
         for object in registry.objects.values() {
             assert_eq!(
                 object.footprint.is_some(),
-                !object.model.is_empty() || object.tags.iter().any(|t| t == crate::GIG_TAG),
+                !object.model.is_empty(),
                 "Grundfläche von `{}`",
                 object.id
             );
@@ -1705,13 +1714,14 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 23] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 24] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
         ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
         // Griffmulden und Klebeband zählen nicht.
         ("belongings_box", [-0.27, 0.27, -0.18, 0.18, 0.38]),
+        ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
         ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),

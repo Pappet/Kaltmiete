@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 # Ohne Argument installiert `rustup toolchain install` die Version aus rust-toolchain.toml.
+#
+# Caches speichert nur `main`, Pull Requests lesen sie: Je Satz sind es fast 3 GB, und der Speicher
+# des Repos ist begrenzt. Nachteil: Ein Pull Request, der die Rust-Version ändert, baut bei jedem
+# Push ohne Cache.
 jobs:
   fmt:
     name: rustfmt
@@ -49,6 +53,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: sim
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: >-
           cargo clippy --all-targets
@@ -85,6 +90,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: gates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Alles auf einmal bauen, die Schritte danach starten nur noch.
       - name: Bauen
         run: |
@@ -147,6 +153,8 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/vernachlaessigter_mangel.ron --check-determinism --report csv
       - name: Szenario „Behobener Mangel“ (Issue #56, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/behobener_mangel.ron --check-determinism --report csv
+      - name: Handwerker zieht aus, auswärtiger Betrieb repariert (Issue #221, 56 Tage, Seeds 1–3)
+        run: cargo test --profile ci -p city_headless --test handwerker_auszug -- --nocapture
       - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
         run: cargo test --profile ci -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte, Mietvertrag über vier Wochen)
@@ -206,6 +214,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: workspace
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Im ganzen Workspace, damit nur city_view neu geprüft wird: Mit
       # `-p city_view` wählt Cargo andere Features der Abhängigkeiten.

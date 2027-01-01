@@ -323,7 +323,7 @@ fn in_hands(
 }
 
 /// Raum des Spielers.
-fn place(sim: &SimWorld) -> Option<PlaceId> {
+pub fn place(sim: &SimWorld) -> Option<PlaceId> {
     let index = sim.world().resource::<city_sim::scheduler::AgentIndex>();
     let &entity = index.0.get(&sim.player()?)?;
     sim.world().get::<Location>(entity).map(|l| l.place)

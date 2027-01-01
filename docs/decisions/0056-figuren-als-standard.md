@@ -159,3 +159,9 @@ Gebaut ist jeweils die Empfehlung.
 - Simulation, Hashes und Bilder ohne GLBs ändern sich nicht.
 - **Nur an Kunstfiguren geprüft:** das Knien, das Weglassen von Gerät, schnelles Gehen im Bild und
   die Startzeit.
+
+## Nachtrag 2026-12-31: Figuren dürfen etwas halten
+
+**Festgelegt (Peter, 2026-12-31):** „Klar dürfen Figuren etwas halten“. „Niemand hält Gerät in der
+Hand“ oben meint damit nur noch, was aus dem Figurenpaket kommt, also die Pistolen. Das Bauskript
+lässt sie weiter weg. Was Figuren stattdessen tragen, hängt die Ansicht selbst an (Notiz 0079).

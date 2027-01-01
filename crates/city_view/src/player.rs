@@ -171,6 +171,24 @@ impl Player {
         (self.yaw, self.pitch) = (yaw, pitch);
     }
 
+    /// Ein anderer Spielstand: Er steht still an einem neuen Ort, zu Fuß. `observes`: Die
+    /// Ansicht ist gerade im Beobachter und wechselt im nächsten Bild zu ihm.
+    pub fn restart(&mut self, (foot, yaw, pitch): (Vec3, f32, f32), observes: bool) {
+        *self = Self {
+            pitch,
+            enter: observes,
+            capture: self.capture,
+            captured: self.captured,
+            saved: self.saved.take(),
+            ..Self::at(foot, yaw)
+        };
+    }
+
+    /// Soll das Spiel den Zeiger fangen? Gibt zurück, was vorher galt.
+    pub fn capture_pointer(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.capture, on)
+    }
+
     /// Hält ihn auf der Stelle an, genau dort, wo das Bild ihn zeigt und die letzte Pose
     /// ihn meldet. Am Fuß des letzten Schritts wäre er bis zu 6 cm weiter, vielleicht
     /// schon im nächsten Raum. Wer fällt, fällt weiter.

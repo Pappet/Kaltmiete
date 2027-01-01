@@ -270,7 +270,7 @@ fn holds(scale: TimeScale) -> bool {
 ///
 /// Die Restzeit läuft auch in der Pause ab, das Arbeitslicht löscht sie. Danach zeigt das Bild wie eine Aufnahme nur
 /// den Zustand des Ticks, egal was davor war.
-#[derive(Default, Debug)]
+#[derive(Resource, Default, Debug)]
 pub struct Lamps(BTreeMap<PlaceId, Lamp>);
 
 #[derive(Clone, Copy, Debug)]
@@ -400,6 +400,7 @@ impl Plugin for DaylightPlugin {
         app.init_resource::<LightMode>()
             .init_resource::<ShownLight>()
             .init_resource::<Lit>()
+            .init_resource::<Lamps>()
             .insert_resource(ClearColor(now.sky))
             .insert_resource(GlobalAmbientLight {
                 color: AMBIENT_COLOR,
@@ -431,7 +432,7 @@ impl Plugin for DaylightPlugin {
 pub fn apply(
     shown: Res<ShownLight>,
     (time, clock): (Res<Time<Real>>, Res<Clockwork>),
-    (mut lamps, mut frame, mut shown_lit): (Local<Lamps>, Local<u32>, ResMut<Lit>),
+    (mut lamps, mut frame, mut shown_lit): (ResMut<Lamps>, Local<u32>, ResMut<Lit>),
     sim: Res<Sim>,
     scene: Res<CurrentScene>,
     content: Res<Content>,
