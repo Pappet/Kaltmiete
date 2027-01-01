@@ -15,7 +15,7 @@ use city_graybox::Placement;
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_sim::{Items, Location, SimWorld, object_id};
 
-use crate::bridge::{BridgeSet, Content, Sim};
+use crate::bridge::{BridgeSet, Content, Sim, ticked};
 use crate::camera::FlyCam;
 use crate::furniture::{Furniture, FurnitureItem, FurnitureView};
 use crate::graybox::{Cuboid, SHADOW_LAYER, ViewCut};
@@ -67,7 +67,7 @@ impl Plugin for GigCratesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (stacks, in_hands)
+            (stacks.run_if(ticked), in_hands)
                 .after(BridgeSet::Scene)
                 .before(crate::furniture::apply_view),
         );

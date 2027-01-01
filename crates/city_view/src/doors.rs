@@ -38,6 +38,7 @@ use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
 use city_graybox::{Graybox, Opening, WallAxis};
+use city_materials::Shared;
 use city_scene::{AgentVisual, VisualState};
 use city_sim::SimWorld;
 
@@ -51,6 +52,7 @@ use crate::locks::{CLOSE_DISTANCE, Locks, distance};
 use crate::models::{Model, ModelSet, Paints, shadow_material};
 use crate::player::{Player, ViewMode};
 use crate::switches::ray_enters;
+use crate::wear;
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
 pub const CLOSE_AFTER: f32 = 2.0;
@@ -87,6 +89,10 @@ const FRAME_WIDTH: f32 = 0.05;
 const FRAME_DEPTH: f32 = 0.22;
 /// Hell, damit die Zarge sich vom Blatt und von der Wand abhebt.
 const FRAME_COLOR: Color = Color::srgb(0.93, 0.91, 0.86);
+
+/// Wie Zargen und einfarbige Blätter altern: Schlüssel in `props` der Materialdatei.
+const FRAME_NAME: &str = "door_frame";
+const LEAF_NAME: &str = "door_wood";
 
 /// Fuß eines Gehenden im letzten und in diesem Frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -765,11 +771,12 @@ pub fn spawn(
             Visibility::Hidden
         }
     };
-    let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let mut frames: BTreeMap<_, (Vec<_>, Vec<_>)> = BTreeMap::new();
     let shadow_paint = materials.add(shadow_material());
     let mut paints = Paints::default();
     let mut shadows: BTreeMap<LeafKind, _> = BTreeMap::new();
     for (i, door) in doors.all.iter().enumerate() {
+        let owner = wear::owner(wear::DOOR_ROW, i);
         let (a, b) = (&door.opening.a_key, &door.opening.b_key);
         let mut leaf = commands.spawn((
             Name::new(format!("tür {a} {b}")),
@@ -794,11 +801,12 @@ pub fn spawn(
                 RenderLayers::layer(SHADOW_LAYER),
             ))
             .with_children(|parts| {
-                for (surface, mesh) in door.outward(model).leaf_meshes(by, uv) {
+                for (surface, name, mesh) in door.outward(model).leaf_meshes(by, owner, uv) {
                     parts.spawn((
                         Name::new(format!("türblatt {a} {b}")),
                         Mesh3d(meshes.add(mesh)),
                         MeshMaterial3d(paints.of(&surface, materials, light)),
+                        Shared(name.to_string()),
                         NotShadowCaster,
                         Visibility::Inherited,
                     ));
@@ -806,14 +814,28 @@ pub fn spawn(
             });
         } else {
             leaf.insert((
-                Mesh3d(meshes.add(light.sided_mesh([(LEAF, door.leaf_sides())]))),
+                Mesh3d(meshes.add(wear::owned(
+                    light.sided_mesh([(LEAF, door.leaf_sides())]),
+                    owner,
+                ))),
                 MeshMaterial3d(wood.clone()),
+                Shared(LEAF_NAME.into()),
             ));
         }
         let key = (door.part.building.clone(), door.part.floor);
-        frames.entry(key).or_default().extend(door.frame_halves());
+        let (boxes, owners) = frames.entry(key).or_default();
+        for (bar, sides) in door.frame_halves() {
+            // Vier Ecken je gezeichneter Seite, wie in `sided_mesh`.
+            owners.extend(std::iter::repeat_n(
+                owner,
+                4 * sides.iter().flatten().count(),
+            ));
+            boxes.push((bar, sides));
+        }
     }
-    for ((building, floor), boxes) in frames {
+    for ((building, floor), (boxes, owners)) in frames {
+        let mesh = light.sided_mesh(boxes);
+        let mesh = mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, owners);
         let part = GrayPart {
             building,
             floor,
@@ -824,8 +846,9 @@ pub fn spawn(
                 "zargen {} {floor}",
                 part.building.as_deref().unwrap_or("aussen")
             )),
-            Mesh3d(meshes.add(light.sided_mesh(boxes))),
+            Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(frame_paint.clone()),
+            Shared(FRAME_NAME.into()),
             visibility(cut.shows(&part)),
             part,
         ));

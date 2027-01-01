@@ -12,7 +12,7 @@ use city_sim::{SimWorld, StatusEffects};
 use crate::act::{Doing, Note, Offer};
 use crate::act_text::{self, NEEDS, NeedLevel, PURSE_CHARS, Pace};
 use crate::aim::{self, AimHint, HINT_GAP, shown};
-use crate::bridge::{Clockwork, Content, Sim};
+use crate::bridge::{Clockwork, Content, Sim, ticked};
 use crate::hud::{
     self, ALARM, CHAR_WIDTH, CLOCK_SIZE, ClockText, HELP_HEIGHT, HudBox, HudBoxes, HudRoot,
     LABEL_SIZE, Labels, MARGIN, NOTICE, set_text, text_box,
@@ -103,9 +103,7 @@ impl Plugin for ActHudPlugin {
                     show_offer,
                     show_progress,
                     show_note,
-                    show_player_line,
-                    show_needs,
-                    show_status,
+                    (show_player_line, show_needs, show_status).run_if(ticked),
                 )
                     .after(crate::act::offer)
                     .after(aim::aim),

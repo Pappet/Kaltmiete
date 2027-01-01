@@ -602,6 +602,19 @@ fn licht_je_raum_und_richtung() {
             );
         }
     }
+    // Zusammengefasst nennt jede Ecke noch ihr Möbel.
+    let mut owners = std::collections::BTreeSet::new();
+    for batch in merge(&furn, &set, &light) {
+        assert_eq!(batch.shape.owners.len(), batch.shape.positions.len());
+        for [i, row] in batch.shape.owners {
+            assert_eq!(row, FURNITURE_ROW as f32);
+            let p = &furn.placements[i as usize];
+            assert_eq!((&p.building, p.floor), (&batch.building, batch.floor));
+            owners.insert(i as usize);
+        }
+    }
+    let modelled = |i: &usize| has_model(&registry, &furn.placements[*i]);
+    assert!((0..furn.placements.len()).filter(modelled).eq(owners));
     // Fasen mit 45° hängen nicht an der Rundung.
     for noise in [-1e-4, 0.0, 1e-4] {
         assert_eq!(
@@ -752,6 +765,7 @@ fn part_of(mesh: &Mesh, surface: Surface) -> Part {
     };
     let indices: Vec<u32> = mesh.indices().unwrap().iter().map(|i| i as u32).collect();
     Part {
+        name: "".into(),
         surface,
         positions: vectors(Mesh::ATTRIBUTE_POSITION),
         normals: vectors(Mesh::ATTRIBUTE_NORMAL),

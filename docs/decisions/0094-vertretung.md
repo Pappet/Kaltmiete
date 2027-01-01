@@ -1,6 +1,6 @@
 # 0094 – Vertretung für ausgefallenes Personal
 
-- **Status:** vorgeschlagen, zwölf Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, sechs Punkte festgelegt, sechs vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 4 (M4, Aufgabe 4.8, Issue #170 Teil B)
 - **Ergänzt:** 0026 (Betriebe), 0045 (Krankmeldung), 0063 (Feste Stelle), 0064 (Gelegenheitsjobs)
@@ -161,6 +161,9 @@ zusätzlich die Arbeitslosen aus dem Viertel; was sie verlangen, ist gleich.
 - `city_headless/tests/vertretung.rs` (Release, Seeds 1–3) und Szenario `vertretung_28_tage` in CI.
 
 ## Vorläufig, Fragen an Peter
+
+**Festgelegt (Peter, 2027-01-01):** Die Punkte 1, 2, 4, 6, 8 und 10 bleiben wie gebaut. Punkt 4 kommt nach dem
+Spieltest noch einmal dran. Die übrigen sind vorläufig.
 
 1. **Lohn** wie die Rolle, die fehlt (86,67 € und 84,53 €). Für den Spieler sind das im Kiosk gut vier
    Gelegenheitsjobs, aber für zehn Stunden. Empfehlung: so lassen, weil es selten vorkommt.

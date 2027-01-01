@@ -1,6 +1,6 @@
 # 0053 – Dringendes vor der Schicht, kalt essen bei kaputtem Herd
 
-- **Status:** vorgeschlagen, Werte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, Schwelle 30 festgelegt, übrige Werte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-23
 - **Phase:** 3 (Issues #134, #87, #111, #132; dazu #133 und #135)
 - **Ergänzt:** 0013 und 0015 (Stunde vor dem Aufbruch), 0022 (Warten auf die
@@ -195,7 +195,7 @@ hingen, sind angepasst.
 
 ## Fragen an Peter
 
-1. **Schwelle 30 für den Vorrang?** Vorläufig ja.
+1. **Schwelle 30 für den Vorrang:** bleibt. **Festgelegt (Peter, 2027-01-01).**
 2. **Kalt essen: +35 Hunger und −5 Komfort?** Vorläufig ja.
 3. **„Sparsam“ von 24 h auf 20 h?** Empfehlung: ja, das schafft rund 5 h Abstand,
    auch bei zwei Mängeln. Nicht gebaut, denn die 24 h sind festgelegt (O3).
