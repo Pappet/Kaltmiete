@@ -32,7 +32,9 @@ DecorFile(
                     id: "esstisch",
                     props: ["dining_table"],
                     place: Free(near: Some("stove")),
-                    clear: 0.7,
+                    // Mit 0,7 wurde der Weg vom Herd ins Schlafzimmer 15 m lang und der
+                    // Körper kam 27 Ticks zu spät an (Notiz 0086).
+                    clear: 0.8,
                     parts: [
                         Beside(props: ["chair"], x: -0.3, z: 0.48, rot: 180),
                         Beside(props: ["chair"], x: 0.3, z: -0.48),
