@@ -53,6 +53,7 @@ was vorher im Bild war, und Aussteigende kämen zu spät.
 - **Bewohner:** Die Simulation rechnet sie ohne Tram. Wer hinüberwill, bleibt im Bild vor dem Gleis stehen, wenn
   die Tram in den nächsten 75 Ticks (2,5 s bei 1×) kommt, und geht seinen Weg danach schneller nach. Wer im Gleis
   steht, tritt zur Seite und danach zurück. In der Simulation ist er solange einige Schritte weiter.
+  Das kommt täglich vor: Die Flaschensammlerin (Notiz 0081) sucht an drei Stellen mitten im Gleis.
 - **Der Halt liegt neben dem Übergang** bei x = 55. So geht niemand durch die stehende Tram.
 
 **5. Straßenenden.** Die mittlere Schranke ist weg. In der Lücke von 2,90 m liegt Trittschutz im Gleis
@@ -114,7 +115,7 @@ demselben Weg (Notiz 0085). Licht auf die Fahrbahn werfen sie nicht.
 - `tram/line.rs`: Bewegung ohne Ruck, Halt, Abstand zweier Fahrten, Fahrplan.
 - `tram/tests.rs`: alle zwölf Fahrgäste morgens und am Nachmittag bei 5× und 20×, eine Fahrt bei 1× mit Körpern in LOD 0,
   Zustand genügt, kein Bild bei 120×, Auszug mit Koffer, Bewohner quer über das Gleis zu jedem Zeitpunkt einer
-  Fahrt, Spieler an jeder Stelle der Fahrbahn.
+  Fahrt, die Flaschensammlerin am Morgen und am Nachmittag, Spieler an jeder Stelle der Fahrbahn.
 - `reload/tests.rs`: Laden, während die Tram hält.
 - `city_graybox/tests/outdoor_rim.rs`: Straßenenden bleiben dicht.
 

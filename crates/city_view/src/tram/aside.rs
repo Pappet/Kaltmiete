@@ -31,6 +31,9 @@ const YIELDS: f64 = 25.0;
 const SIDESTEP: f32 = 0.11;
 /// Wer wartete, geht danach um so viel schneller, bis er wieder dort ist, wo er sein soll.
 const CATCH_UP: f64 = 1.5;
+/// Schneller holt niemand auf (Meter je Tick), auch wenn sein Weg einen Übergang von
+/// [`crate::glide`] enthält.
+const HURRY: f32 = 0.2;
 /// Weiter zurück merkt sich niemand seinen Weg (Ticks).
 const MEMORY: f64 = 1_200.0;
 /// So nah am Gleis beginnt das Merken (Meter).
@@ -124,8 +127,14 @@ impl Aside {
             let first = delay.path.len() == 1;
             let before = delay.shown.max(delay.path[0].0);
             let from = delay.at(before);
-            let want = (before + ticks * (1.0 + CATCH_UP)).min(t);
-            let to = delay.at(want);
+            let mut want = (before + ticks * (1.0 + CATCH_UP)).min(t);
+            let mut to = delay.at(want);
+            let late = t - before > ticks + 1e-6;
+            let way = foot(&from).distance(foot(&to));
+            if late && way > HURRY * ticks as f32 {
+                want = before + (want - before) * f64::from(HURRY * ticks as f32 / way);
+                to = delay.at(want);
+            }
             let in_track = |v: &AgentVisual| (v.position.z - z).abs() < CLEAR;
             // Auch wer bei 20× in einem Bild ganz hinüberkäme, betritt es.
             let crosses = |a: &AgentVisual, b: &AgentVisual| {

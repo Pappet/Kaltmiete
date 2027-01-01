@@ -69,6 +69,9 @@ fn hit(street: &OnStreet, foot: Vec3, radius: f32) -> bool {
     })
 }
 
+/// So nah (Meter) kommt der Wagen einem Bewohner nie, um den Fuß gemessen.
+const BODY: f32 = 0.2;
+
 /// Abgefahrene und Angekommene, wie sie im Bild waren.
 #[derive(Debug, Default)]
 struct Seen {
@@ -77,12 +80,12 @@ struct Seen {
     /// Längstes Warten auf die Tram und längstes Stehen nach dem Aussteigen (Ticks).
     waits: f64,
     stands: f64,
-    /// Wer schon halb in der Tür zu sehen war.
+    /// Fahrgäste, die im Umriss des haltenden Wagens in einer offenen Tür zu sehen waren.
     inside: BTreeSet<AgentId>,
     /// Fahrten und Bilder mit Tram.
     trips: u32,
     frames: u32,
-    /// Größter Schritt eines Bewohners an der Haltestelle je Bild (Meter).
+    /// Größter Schritt eines Fahrgasts an der Haltestelle je Bild (Meter).
     step: f32,
 }
 
@@ -137,14 +140,18 @@ fn watch(mut app: App, end: SimTime) -> Seen {
         let open = street.car.map_or(0.0, |(_, since)| draw::doors_open(since));
         let mut now = BTreeMap::new();
         for v in people(&app).iter().filter(|v| v.building.is_none()) {
+            // Nur Fahrgäste dürfen in den Wagen, und nur durch eine offene Tür.
+            let rides = street.riders.contains(&v.agent);
+            let enters = rides && open > 0.0 && door(v);
+            let radius = if rides { 0.0 } else { BODY };
             assert!(
-                !hit(street, at(v), 0.0) || (open > 0.0 && door(v)),
+                !hit(street, at(v), radius) || enters,
                 "{t}: {} bei {} im Wagen {:?}",
                 v.label,
                 at(v),
                 street.car
             );
-            if v.place == line.stop && (at(v).z - line.z).abs() < HALF_WIDTH {
+            if enters && hit(street, at(v), 0.0) {
                 seen.inside.insert(v.agent);
             }
             now.insert(v.agent, v.clone());
@@ -152,7 +159,7 @@ fn watch(mut app: App, end: SimTime) -> Seen {
         let here = |v: &AgentVisual| v.place == line.stop;
         for (id, v) in &now {
             match last.get(id) {
-                Some(old) if here(v) && here(old) => {
+                Some(old) if here(v) && here(old) && street.riders.contains(id) => {
                     seen.step = seen.step.max(at(old).distance(at(v)));
                 }
                 None if here(v) => {
@@ -221,7 +228,77 @@ fn abends_kommen_alle_sichtbar_zurueck() {
         let seen = watch(app(SimTime::at(1, 16, 0), scale), SimTime::at(1, 17, 5));
         println!("{seen:?}");
         assert_eq!((seen.left.len(), seen.came.len()), (0, 12), "{scale:?}");
+        // Bei 20× liegt der Schritt durch die Tür oft zwischen zwei Bildern.
+        assert!(seen.inside.is_subset(&seen.came) && !seen.inside.is_empty());
+        assert!(scale != TimeScale::X5 || seen.inside == seen.came);
         assert!(seen.stands < 900.0, "{}", seen.stands);
+    }
+}
+
+/// Die Flaschensammlerin (#306) sucht mitten auf der Fahrbahn, auch vor der Haltestelle. Kommt die
+/// Tram, tritt sie zur Seite und sucht danach an ihrem Platz weiter. Der Wagen berührt dabei weder
+/// sie noch sonst jemanden, und niemand springt.
+#[test]
+fn pfand_sammeln_im_gleis() {
+    for (scale, from, until) in [
+        (TimeScale::X5, (7, 0), (9, 0)),
+        (TimeScale::X20, (7, 0), (9, 0)),
+        (TimeScale::X5, (15, 0), (17, 0)),
+    ] {
+        let mut app = app(SimTime::at(1, from.0, from.1), scale);
+        let line = app.world().resource::<Track>().0.clone();
+        // Plätze im Gleis, an denen sie suchte, und die davon, an denen sie auswich.
+        let (mut places, mut yielded) = (BTreeSet::new(), BTreeSet::new());
+        let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
+        let mut step = 0.0_f32;
+        while sim(&app).now() < SimTime::at(1, until.0, until.1) {
+            app.update();
+            let street = street(&app);
+            let clock = app.world().resource::<Clockwork>();
+            let t = scene_time(sim(&app).now(), clock.fraction());
+            let content = app.world().resource::<Content>();
+            let raw = CurrentScene::at(sim(&app), content, clock.fraction()).0;
+            let mut now = BTreeMap::new();
+            for v in people(&app).iter().filter(|v| v.building.is_none()) {
+                let foot = at(v);
+                if street.riders.contains(&v.agent) {
+                    continue;
+                }
+                assert!(
+                    !hit(street, foot, BODY),
+                    "{t}: {} {foot} {street:?}",
+                    v.label
+                );
+                if let Some(old) = last.get(&v.agent) {
+                    step = step.max(old.distance(foot));
+                }
+                now.insert(v.agent, foot);
+                let seen = raw.agents.iter().find(|r| r.agent == v.agent);
+                let Some(seen) = seen.filter(|r| r.label.contains("Pfand sammeln")) else {
+                    continue;
+                };
+                let place = at(seen);
+                if (place.z - line.z).abs() < HALF_WIDTH {
+                    let key = (place.x * 10.0) as i32;
+                    places.insert(key);
+                    // Der Wagen fährt gerade über ihren Platz.
+                    if hit(street, place, 0.0) {
+                        yielded.insert(key);
+                        assert!((foot.z - line.z).abs() > HALF_WIDTH + BODY, "{foot}");
+                    }
+                }
+            }
+            last = now;
+        }
+        println!("{scale:?}: {places:?}, ausgewichen {yielded:?}, Schritt {step}");
+        assert!(
+            places.len() >= 3 && !yielded.is_empty(),
+            "{places:?}, {yielded:?}"
+        );
+        let ticks = scale.ticks_per_real_second().unwrap() as f32 / 60.0;
+        // Aufholen und zur Seite zugleich, oder ein Übergang von `glide`.
+        let most = (ticks * (0.2 + 0.11)).max(0.7);
+        assert!(step < most, "{scale:?}: {step} m in einem Bild");
     }
 }
 

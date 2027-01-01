@@ -2,7 +2,8 @@
 //
 // Frei bleiben die Türen, die Übergänge bei x = 11, 33 und 55, die Warteplätze und auf jedem
 // Gehweg ein Streifen zum Gehen. Die Fahrbahn bleibt südlich der parkenden Autos frei: Dort fährt
-// die Tram (`tram.ron`), zwischen y = 5,2 und 7,8. Die Laternen leuchten immer, bis #278 sie schaltet.
+// die Tram (`tram.ron`), zwischen y = 5,2 und 7,8.
+// Die Laternen gehen mit der Dunkelheit an und aus.
 DecorFile(
     decor: [
         // Laternen an der Bordsteinkante, auf beiden Seiten versetzt
