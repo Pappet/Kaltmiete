@@ -24,7 +24,7 @@ fällt, und arbeitet danach weiter.
   Handwerker in der Werkstatt essen, stehen Bereitschaft und Auftrag so lange nicht zur Wahl.
   Trinken und Toilette bleiben darin. Ein zugeteilter Auftrag wartet, die Pause dauert 10 bis 20
   Minuten. Die Zuteilung liefe erst nach 60 Minuten ab.
-- **Keine Fahrten zum Essen:** Personalessen in der Werkstatt steht nur in der Schicht zur Wahl oder für
+- **Keine Fahrten zum Essen (vorläufig):** Personalessen in der Werkstatt steht nur in der Schicht zur Wahl oder für
   den, der schon dort ist. Sonst führe er am Wochenende dafür hin, denn es kostet nichts.
 - `meal_break_below` steht in `balance.ron`, Abschnitt `maintenance.craft`. 0 schaltet die Pause ab.
 - Kein neuer Zustand im Speicherstand.
