@@ -140,13 +140,16 @@ fn folgt_schnitt_und_taste() {
             Has<FurnitureItem>,
             Has<NotShadowCaster>,
             Option<&RenderLayers>,
+            Has<Shared>,
         )>();
         let mut names = Vec::new();
-        for (name, visible, item, no_shadow, layers) in items.iter(&world) {
+        for (name, visible, item, no_shadow, layers, ages) in items.iter(&world) {
             assert_eq!(*visible == Visibility::Inherited, floor == 0 && furniture);
             assert!(item, "{name}");
             let coarse = name.contains("schatten");
             assert_eq!(layers.is_some(), coarse, "{name}");
+            // Alles, was man sieht, hat Schichtmaterial.
+            assert_eq!(ages, !coarse, "{name}");
             assert_eq!(no_shadow, name.as_str() == "kulisse house_a 0", "{name}");
             names.push(name.as_str().to_owned());
         }

@@ -90,7 +90,12 @@ Böden, Wände und Decken zur Auswahl.
 - Das Raster hängt am Mesh: Bei Möbeln ist das die Welt, bei Türen das Blatt. Die Flecken
   schwingen also mit.
 - `props` kennt Holz, Stoff, Email, Metall, Keramik und Kunststoff. `texture` legt Maserung oder
-  Gewebe darüber und ändert nur die Helligkeit. Waren, Papier und Leuchtendes bleiben sauber.
+  Gewebe darüber und ändert nur die Helligkeit. Waren, Papier und Leuchtendes sind
+  pixelig, aber ohne Flecken.
+- Kulisse, Waren, Kisten, Tram, Schalter, Fenster und Kästen ohne GLB nutzen dasselbe Material.
+  Peter: „alles soll diesen Look erhalten. Keine Ausnahmen“ (2027-01-01). Die Simulation kennt für
+  sie keinen Zustand: Kulisse ist so gepflegt wie ihre Wohnung (`district.furniture` mal Faktor aus
+  `units`), draußen gilt `district.outside`. Waren haben keinen, sie sind pixelig und fast sauber.
 - Quellen wirken nicht auf Möbel und Türen.
 - Möbel und Türen haben ein eigenes, kleines Material (`props.rs`). Ab welchem Zustand ein Texel
   Rost oder Schmutz zeigt, steht fertig in einer gemeinsamen Textur (11 MB), die alle 16 m von vorn
@@ -145,7 +150,7 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
 - Eine neue Fläche ist ein Eintrag in der Datei. Neue Muster brauchen eine Formel in Rust.
 - Auflagen gelten für alles, auch für Modelle, die es noch nicht gibt.
 - Offen:
-  - Möbel ohne GLB (Kästen), Kisten aus Aufträgen, Schalter und Figuren sind weiter einfarbig.
+  - Figuren sind weiter einfarbig: Ihr Mesh verformt sich, das Raster hängt an der Welt.
   - **Leistung:** Das Ziel ist erfüllt, im Treppenhaus mit 62,1 FPS im 1-%-Tief (`docs/perf/m3.md`).
     Der Abstand ist klein.
     Die Graubox hat jetzt 404 statt 132 Meshes, weil jeder Raum eigene hat.

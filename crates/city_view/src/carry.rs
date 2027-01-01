@@ -555,8 +555,8 @@ fn in_hands(
                 ChildOf(*cam),
             ))
             .with_children(|hand| {
-                for (mesh, paint) in parts {
-                    hand.spawn((Mesh3d(mesh), MeshMaterial3d(paint), NotShadowCaster));
+                for (mesh, paint, name) in parts {
+                    hand.spawn((Mesh3d(mesh), MeshMaterial3d(paint), name, NotShadowCaster));
                 }
             });
     }
@@ -639,7 +639,7 @@ fn ghost(
     commands
         .spawn((Name::new("vorschau"), stand, Visibility::Inherited, ghost))
         .with_children(|ghost| {
-            for (mesh, _) in parts {
+            for (mesh, ..) in parts {
                 ghost.spawn((
                     Mesh3d(mesh),
                     MeshMaterial3d(material.clone()),

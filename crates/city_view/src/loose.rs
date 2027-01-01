@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use city_content::{ItemSize, Registry};
 use city_core::{ItemId, PlaceId};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_materials::Shared;
 use city_sim::goods::LoosePose;
 use city_sim::{ItemLocation, Items};
 
@@ -142,8 +143,8 @@ impl LooseItems {
     }
 }
 
-/// Mesh und Material einer Oberfläche.
-pub type Part = (Handle<Mesh>, Handle<StandardMaterial>);
+/// Mesh und Material einer Oberfläche, und wie sie altert.
+pub type Part = (Handle<Mesh>, Handle<StandardMaterial>, Shared);
 
 /// Wie eine Ware aussieht.
 #[derive(Debug)]
@@ -151,7 +152,7 @@ struct Look {
     hull: [Vec3; 2],
     casts_shadow: bool,
     /// Das Mesh noch ohne Licht.
-    bare: Vec<(Mesh, Handle<StandardMaterial>)>,
+    bare: Vec<(Mesh, Handle<StandardMaterial>, Shared)>,
     /// Im Licht eines Raums, angelegt beim ersten Mal.
     lit: BTreeMap<Option<PlaceId>, Vec<Part>>,
 }
@@ -194,9 +195,9 @@ impl GoodsLook {
             Some(model) => {
                 // Das Licht kommt je Raum dazu.
                 let parts = model.copies(0, &[Vec3::ZERO], |_| [0.0; 2]).into_iter();
-                let paint = |(surface, mesh)| {
+                let paint = |(surface, name, mesh)| {
                     let paint = self.paints.of(&surface, source.materials, source.light);
-                    (mesh, paint)
+                    (mesh, paint, name)
                 };
                 (model.hull(), parts.map(paint).collect())
             }
@@ -212,7 +213,7 @@ impl GoodsLook {
                 let size = plain_size(size);
                 let mesh =
                     Mesh::from(Cuboid::from_size(size)).translated_by(Vec3::Y * size.y / 2.0);
-                (hull, vec![(mesh, plain.clone())])
+                (hull, vec![(mesh, plain.clone(), Shared::default())])
             }
         };
         Look {
@@ -229,9 +230,9 @@ impl Look {
         let [min, max] = self.hull;
         let bare = self.bare.iter();
         self.lit.entry(room).or_insert_with(|| {
-            bare.map(|(mesh, paint)| {
+            bare.map(|(mesh, paint, name)| {
                 let mesh = source.light.body_mesh(mesh.clone(), [min.y, max.y], room);
-                (source.meshes.add(mesh), paint.clone())
+                (source.meshes.add(mesh), paint.clone(), name.clone())
             })
             .collect()
         })
@@ -304,11 +305,12 @@ fn sync(
                 marker: false,
             };
             let parts = look.lit(light.room(Some(room)), &mut source).iter();
-            let parts = parts.map(|(mesh, paint)| {
+            let parts = parts.map(|(mesh, paint, name)| {
                 let mut part = commands.spawn((
                     Name::new(format!("lose {id}")),
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(paint.clone()),
+                    name.clone(),
                     at,
                     view.visibility(&cut, &level),
                     level.clone(),

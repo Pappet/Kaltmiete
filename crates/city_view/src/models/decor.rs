@@ -152,9 +152,9 @@ fn level(d: &DecorPlacement) -> Level<'_> {
     (d.building.as_deref(), d.floor)
 }
 
-/// Woraus ein Mesh entsteht: Stockwerk, Oberfläche und, wenn sie an Lampen leuchtet, ihre
-/// Nummer.
-type Batch<'a> = (Level<'a>, SurfaceKey, Option<usize>);
+/// Woraus ein Mesh entsteht: Stockwerk, Oberfläche, Name des Materials und, wenn es an Lampen
+/// leuchtet, deren Nummer.
+type Batch<'a> = (Level<'a>, SurfaceKey, Arc<str>, Option<usize>);
 
 /// Alle Stücke mit Modell, je [`Batch`].
 fn merge<'a>(
@@ -163,17 +163,18 @@ fn merge<'a>(
     light: &LightMap,
 ) -> BTreeMap<Batch<'a>, (Surface, Shape)> {
     let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
-    for d in &furn.decor {
+    for (i, d) in furn.decor.iter().enumerate() {
         for part in models.of(d).iter().flat_map(|m| &m.parts) {
             let lamp = models.lamp(d, &part.surface);
             let (_, shape) = out
-                .entry((level(d), part.surface.key(), lamp))
+                .entry((level(d), part.surface.key(), part.name.clone(), lamp))
                 .or_insert_with(|| (part.surface, Shape::default()));
             let at = (|v| turn_any(d.rot, v), origin(d));
             shape.push(part, at, |_, facing| match lamp {
                 Some(lamp) => light.lamp_uv(lamp, Some(d.place), facing),
                 None => light.uv(Some(d.place), facing),
             });
+            shape.own(owner(DECOR_ROW, i + 1));
         }
     }
     out
@@ -244,10 +245,10 @@ pub(super) fn spawn(
             ))
             .id()
     };
-    let (mut drawn, mut casters) = (Vec::new(), Vec::new());
+    let (mut drawn, mut casters, mut plain) = (Vec::new(), Vec::new(), Vec::new());
     let (mut triangles, mut shadow_triangles) = (0, 0);
     let mut lamps: BTreeMap<usize, Handle<StandardMaterial>> = BTreeMap::new();
-    for ((level, _, lamp), (surface, shape)) in merge(furn, models, light) {
+    for ((level, _, name, lamp), (surface, shape)) in merge(furn, models, light) {
         triangles += shape.indices.len() / 3;
         let material = match lamp {
             Some(lamp) => {
@@ -256,7 +257,8 @@ pub(super) fn spawn(
             }
             None => paints.of(&surface, materials, light),
         };
-        drawn.push(put("kulisse", level, shape.mesh(), material));
+        let mesh = put("kulisse", level, shape.mesh(), material);
+        drawn.push((mesh, name));
     }
     let shadows = merge_shadows(furn, models);
     if !shadows.is_empty() {
@@ -277,12 +279,17 @@ pub(super) fn spawn(
         }));
         for (level, boxes) in boxes {
             let mesh = light.cuboids_mesh(boxes);
-            put("kulisse kasten", level, mesh, material.clone());
+            let mesh = put("kulisse kasten", level, mesh, material.clone());
+            plain.push(mesh);
         }
     }
     let count = drawn.len();
-    for mesh in drawn {
-        commands.entity(mesh).insert(NotShadowCaster);
+    for (mesh, name) in drawn {
+        let look = (Shared(name.to_string()), NotShadowCaster);
+        commands.entity(mesh).insert(look);
+    }
+    for mesh in plain {
+        commands.entity(mesh).insert(Shared::default());
     }
     for mesh in casters {
         let layer = RenderLayers::layer(SHADOW_LAYER);
