@@ -43,7 +43,7 @@ DecorFile(
         Standing(prop: "bicycle", room: "b_stairs_0", x: 33.58, y: -1.5),
         Standing(prop: "shoe_rack", room: "b_stairs_1", x: 33.74, y: -9.5, rot: 270),
         OnFloor(prop: "newspaper", room: "b_stairs_2", x: 30.35, y: -9.05, rot: 100),
-        Standing(prop: "houseplant", room: "b_stairs_2", x: 31, y: -0.45),
+        Standing(prop: "houseplant", room: "b_stairs_2", x: 30.4, y: -0.42),
         Standing(prop: "chair", room: "b_stairs_3", x: 30.5, y: -0.5, rot: 90),
         OnFloor(prop: "ashtray_full", room: "b_stairs_3", x: 30.95, y: -0.35, rot: 30),
 
