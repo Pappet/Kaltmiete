@@ -15,13 +15,56 @@ use crate::models::tests::leaf_glb;
 
 const HAT: usize = 0;
 const WRENCH: usize = 1;
-const SUITCASE: usize = 2;
+const SUITCASE: usize = PROPS.len() - 1;
+
+/// Was eine Regel außer der Simulation sieht.
+struct Town {
+    content: Content,
+    furniture: Furnishing,
+}
+
+impl Town {
+    fn new(content: Content) -> Self {
+        let furnished = city_graybox::furnish_registry(&content.registry, &content.district);
+        let furniture = furnished.unwrap().1;
+        Self { content, furniture }
+    }
+
+    fn who<'a>(&'a self, sim: &'a SimWorld, v: &'a AgentVisual) -> Who<'a> {
+        Who {
+            v,
+            sim,
+            entity: sim
+                .world()
+                .resource::<AgentIndex>()
+                .0
+                .get(&v.agent)
+                .copied(),
+            content: &self.content,
+            plan: self.content.plan().unwrap().1,
+            furniture: &self.furniture,
+            models: None,
+        }
+    }
+}
+
+/// Das Szenario der Bildserien: ein kaputtes Bett, ein kaputter Herd, eine Flaschensammlerin.
+fn series_town(start: SimTime) -> (Town, SimWorld) {
+    let scenario = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenarios/figuren_taetigkeiten.ron"
+    );
+    let args = ["--scenario", scenario].map(str::to_owned);
+    let args = crate::args::parse(args).unwrap();
+    let (content, sim, _) = crate::load(&args, start).unwrap();
+    (Town::new(content), sim)
+}
 
 /// Ein Gegenstand aus der Tabelle an einer erfundenen Stelle.
 fn at(at: Anchor) -> Prop {
     Prop {
         at,
-        turn: [0.0; 3],
+        turn: [0.0; 2],
         shift: Vec3::ZERO,
         ..PROPS[WRENCH]
     }
@@ -57,6 +100,17 @@ fn right_hand(turn: Quat) -> [(&'static str, Vec3, Quat); 4] {
         ("Index2.R", Vec3::new(0.80, 1.4, -0.03), turn),
         ("Pinky2.R", Vec3::new(0.80, 1.4, 0.03), turn),
     ]
+}
+
+/// [`right_hand`] gespiegelt.
+fn left_hand() -> Vec<(String, Vec3, Quat)> {
+    let mirrored = right_hand(Quat::IDENTITY)
+        .into_iter()
+        .map(|(name, at, turn)| {
+            let at = at * Vec3::new(-1.0, 1.0, 1.0);
+            (name.replace(".R", ".L"), at, turn)
+        });
+    mirrored.collect()
 }
 
 fn mini_figure() -> Figure {
@@ -137,24 +191,20 @@ fn schluessel_liegt_in_der_faust() {
     near(all[0].translation, all[1].translation);
 }
 
-/// Der Arm hängt, der Daumen zeigt nach vorn: Der Koffer hängt aufrecht darunter, die lange Seite in
-/// Laufrichtung, der Griff in der Faust und der Boden über der Straße.
+/// Der Koffer hängt aufrecht unter der rechten Faust, die lange Seite in Laufrichtung. Wie Arm und
+/// Hand gerade stehen, ist gleich (`teller_bleibt_waagerecht`).
 #[test]
 fn koffer_haengt_an_der_hand() {
-    let down = |(name, at, turn): (&'static str, Vec3, Quat)| {
-        let off = at - Vec3::new(0.70, 1.4, 0.0);
-        (name, Vec3::new(0.25 + off.y, 0.85 - off.x, off.z), turn)
-    };
-    let figure = with_bones(mini_figure(), &right_hand(Quat::IDENTITY).map(down));
-    let hand = stands(&at(Anchor::Hand(Side::Right)), &figure);
-    near(hand.rotation * Vec3::NEG_Z, Vec3::NEG_Y);
-    near(hand.rotation * Vec3::Y, Vec3::NEG_Z);
-    let case = stands(&PROPS[SUITCASE], &figure);
-    near(case.rotation * Vec3::Y, Vec3::Y);
-    assert!((case.rotation * Vec3::X).z.abs() > 0.999);
+    let case = &PROPS[SUITCASE];
+    assert_eq!(case.model, "props/clutter/suitcase.glb");
+    assert_eq!(case.at, Anchor::Level(Side::Right));
+    // An derselben Stelle wie der Schlüssel: In der Hand ist nie beides.
+    assert_eq!(case.at.spot(), PROPS[WRENCH].at.spot());
+    let own = case.own(1.0);
+    near(own.rotation * Vec3::Y, Vec3::Y);
+    assert!((own.rotation * Vec3::X).z.abs() > 0.999);
     // Mitte des Griffs im Modell.
-    near(case.transform_point(Vec3::Y * 0.63), hand.translation);
-    assert!((0.05..0.25).contains(&case.translation.y), "{case:?}");
+    near(own.transform_point(Vec3::Y * 0.63), Vec3::ZERO);
 }
 
 /// Wer ausgezogen ist, trägt den Koffer bis zur Tram, und sonst niemand. Er ist dabei kein Agent
@@ -200,16 +250,7 @@ fn koffer_auf_dem_weg_zur_tram() {
 /// Links ist gespiegelt: Die Handfläche zeigt auch dort nach unten.
 #[test]
 fn linke_hand() {
-    let left: Vec<_> = right_hand(Quat::IDENTITY)
-        .into_iter()
-        .map(|(name, at, turn)| {
-            (
-                name.replace(".R", ".L"),
-                at * Vec3::new(-1.0, 1.0, 1.0),
-                turn,
-            )
-        })
-        .collect();
+    let left = left_hand();
     let left: Vec<_> = left
         .iter()
         .map(|(n, at, q)| (n.as_str(), *at, *q))
@@ -226,7 +267,9 @@ fn linke_hand() {
 fn wer_nichts_bekommt() {
     let bare = mini_figure();
     let rest = Rest::new(&bare);
-    assert!(PROPS.iter().all(|p| p.fit("man_suit", &rest).is_none()));
+    let on_bone = |p: &&Prop| p.at.spot() < 3;
+    let mut on_bones = PROPS.iter().filter(on_bone);
+    assert!(on_bones.all(|p| p.fit("man_suit", &rest).is_none()));
     let ground = at(Anchor::Ground).fit("man_suit", &rest).unwrap();
     assert_eq!((ground.bone, ground.local), (None, Transform::IDENTITY));
     let whole = wearer(bare);
@@ -240,7 +283,13 @@ fn wer_nichts_bekommt() {
 
 /// Mit Kopf und rechter Hand; am Kopf hängt, was sonst am `Arm.L` hängt.
 fn wearer(figure: Figure) -> Figure {
-    let mut figure = with_bones(figure, &right_hand(Quat::IDENTITY));
+    let figure = with_bones(figure, &right_hand(Quat::IDENTITY));
+    let left = left_hand();
+    let left: Vec<_> = left
+        .iter()
+        .map(|(n, at, q)| (n.as_str(), *at, *q))
+        .collect();
+    let mut figure = with_bones(figure, &left);
     figure.skeleton.bones[1].name = "Head".into();
     figure
 }
@@ -253,7 +302,8 @@ fn dressed() -> FigureSet {
     }
     let leaf = || leaf_glb(crate::doors::LeafKind::ALL[0]);
     let (gear, notes) = Gear::read(Path::new("assets"), |_| Ok(Some(leaf())));
-    assert_eq!((gear.0.len(), notes), (PROPS.len(), Vec::new()));
+    let models: BTreeSet<_> = PROPS.iter().map(|p| p.model).collect();
+    assert_eq!((gear.0.len(), notes), (models.len(), Vec::new()));
     set.gear = gear;
     set
 }
@@ -282,16 +332,17 @@ fn tabelle_passt_zu_den_daten() {
 #[test]
 fn start_meldet_was_fehlt() {
     let assets = Path::new("assets");
-    let (gear, notes) = Gear::read(assets, |path| match path.contains("wrench") {
-        true => Ok(None),
-        false => Ok(Some(b"glTF".to_vec())),
+    let leaf = leaf_glb(crate::doors::LeafKind::ALL[0]);
+    let (gear, notes) = Gear::read(assets, |path| match path {
+        "props/tools/wrench.glb" => Ok(None),
+        "props/clothing/baker_hat.glb" => Ok(Some(b"glTF".to_vec())),
+        _ => Ok(Some(leaf.clone())),
     });
-    assert!(gear.0.is_empty());
-    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert_eq!(gear.0.len(), 11);
+    assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes[0].starts_with("Modell props/clothing/baker_hat.glb: kein lesbares GLB"));
-    assert!(notes[1].starts_with("Modell props/clutter/suitcase.glb: kein lesbares GLB"));
     assert_eq!(
-        notes[2],
+        notes[1],
         "Figuren ohne props/tools/wrench.glb (in assets). ./scripts/build-assets.sh baut sie."
     );
 }
@@ -302,19 +353,15 @@ fn start_meldet_was_fehlt() {
 fn muetze_nur_in_der_schicht() {
     let args = crate::args::parse(std::iter::empty()).unwrap();
     let (content, mut sim, _) = crate::load(&args, SimTime::at(1, 4, 0)).unwrap();
-    let plan = content.plan().unwrap().1;
+    let town = Town::new(content);
+    let plan = town.content.plan().unwrap().1;
     let mut hats: BTreeMap<AgentId, u32> = BTreeMap::new();
     let (mut rooms, mut bare) = (BTreeSet::new(), 0);
     while sim.now() < SimTime::at(2, 0, 0) {
         sim.run_until(sim.now() + 300, true);
-        for v in &CurrentScene::at(&sim, &content, 0.0).0.agents {
+        for v in &CurrentScene::at(&sim, &town.content, 0.0).0.agents {
             let entity = sim.world().resource::<AgentIndex>().0[&v.agent];
-            let who = Who {
-                v,
-                sim: &sim,
-                entity: Some(entity),
-                plan,
-            };
+            let who = town.who(&sim, v);
             let key = plan.place_key(v.place).unwrap();
             let baker = sim.world().get::<Role>(entity);
             let baker = baker.is_some_and(|r| r.role_id == "baker");
@@ -450,8 +497,8 @@ fn licht_des_raums() {
         let (light, content) = (world.resource::<LightMap>(), world.resource::<Content>());
         let rack = world.resource::<Rack>();
         let mut paints = Vec::new();
-        for ((agent, prop), held) in &world.resource::<Carrying>().0 {
-            assert_eq!(*prop, HAT);
+        let all = world.resource::<Carrying>().0.iter();
+        for ((agent, _), held) in all.filter(|((_, prop), _)| *prop == HAT) {
             let v = scene(world).agents.iter().find(|v| v.agent == *agent);
             let room = agents::room_of(v.unwrap(), &content.layout, light);
             assert_eq!(held.room, room);
@@ -470,7 +517,7 @@ fn licht_des_raums() {
     // Oben ist der Verlauf hell, die Mütze liegt ganz in seinem oberen Teil.
     let world = app.world();
     let (light, rack) = (world.resource::<LightMap>(), world.resource::<Rack>());
-    let ((_, room), _) = rack.lit.iter().next().unwrap();
+    let ((_, room), _) = rack.lit.iter().find(|((p, _), _)| *p == HAT).unwrap();
     let height = PROPS[HAT].at.height();
     let body = [-height, CAPSULE_HEIGHT - height];
     let lit = light.body_mesh(rack.parts[HAT][0].0.clone(), body, *room);
@@ -580,42 +627,227 @@ fn masse_der_gegenstaende() {
     }
 }
 
-/// Auf den Bildern der Probe trägt der Gezeigte wirklich, wonach das Bild heißt. Ändert sich der
-/// Tagesablauf, brauchen sie neue Zeiten.
+/// Auf den Bildern der beiden Serien trägt der Gezeigte wirklich, wonach das Bild heißt. Ändert
+/// sich der Tagesablauf, brauchen sie neue Zeiten.
 #[test]
-fn serie_zeigt_die_probe() {
-    let text = include_str!("../../../shots/figuren_gegenstaende.txt");
-    let series = crate::shots::parse(text, Path::new("")).unwrap();
-    let scenario = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/figuren_taetigkeiten.ron"
-    );
-    let args = ["--scenario", scenario].map(str::to_owned);
-    let args = crate::args::parse(args).unwrap();
-    let (content, mut sim, _) = crate::load(&args, SimTime::ZERO).unwrap();
-    let plan = content.plan().unwrap().1;
-    // Den Koffer zeigt die Serie `auszug.txt`.
-    let mut seen = [0; 2];
-    for shot in &series.shots {
+fn serien_zeigen_die_gegenstaende() {
+    let texts = [
+        include_str!("../../../shots/figuren_gegenstaende.txt"),
+        include_str!("../../../shots/figuren_gegenstaende_2.txt"),
+    ];
+    let shots = texts.map(|text| crate::shots::parse(text, Path::new("")).unwrap().shots);
+    let mut shots = shots.concat();
+    shots.sort_by_key(|s| s.at);
+    let (town, mut sim) = series_town(SimTime::ZERO);
+    let mut seen = [0; PROPS.len()];
+    for shot in &shots {
         let crate::camera::CamSpec::Follow { name, .. } = &shot.cam else {
             continue;
         };
         sim.run_until(shot.at, true);
         let agent = crate::camera::find_agent(&sim, name).unwrap();
-        let scene = CurrentScene::at(&sim, &content, 0.0).0;
-        let v = scene.agents.iter().find(|v| v.agent == agent);
-        let who = Who {
-            v: v.unwrap(),
-            sim: &sim,
-            entity: sim.world().resource::<AgentIndex>().0.get(&agent).copied(),
-            plan,
-        };
-        let path = shot.path.to_str().unwrap();
-        let prop = [HAT, WRENCH][usize::from(path.contains("schluessel"))];
-        assert!((PROPS[prop].when)(&who), "{path}: {}", who.v.label);
+        let scene = CurrentScene::at(&sim, &town.content, 0.0).0;
+        let who = town.who(
+            &sim,
+            scene.agents.iter().find(|v| v.agent == agent).unwrap(),
+        );
         let outfit = city_scene::figure(agent, who.v.gender.unwrap());
-        assert!(prop != HAT || !HATTED.contains(&outfit), "{path}: {outfit}");
-        seen[prop] += 1;
+        let path = shot.path.to_str().unwrap();
+        let mut found = 0;
+        for (i, prop) in PROPS.iter().enumerate() {
+            let file = Path::new(prop.model).file_stem().unwrap();
+            if path.contains(file.to_str().unwrap())
+                && (prop.when)(&who)
+                && who.stand(prop.at).is_some()
+            {
+                let hat = matches!(prop.at, Anchor::Head { .. });
+                assert!(!hat || !HATTED.contains(&outfit), "{path}: {outfit}");
+                seen[i] += 1;
+                found += 1;
+            }
+        }
+        assert!(found > 0, "{path}: {}", who.v.label);
     }
-    assert!(seen.iter().all(|n| *n > 1), "{seen:?}");
+    // Den Koffer zeigt die Serie `auszug.txt` in einem anderen Szenario.
+    seen[SUITCASE] += 1;
+    let never = PROPS.iter().zip(seen).filter(|(_, n)| *n == 0);
+    let never: Vec<_> = never.map(|(p, _)| p.model).collect();
+    assert!(never.is_empty(), "auf keinem Bild: {never:?}");
+}
+
+/// Drei Tage im Szenario der Bildserien: Jeder Gegenstand kommt vor, bis auf die Getränke, die
+/// niemand kauft, und jeder steht, wo er soll.
+#[test]
+fn alles_kommt_vor() {
+    let (town, mut sim) = series_town(SimTime::at(0, 5, 0));
+    let mut seen: Vec<Vec<String>> = vec![Vec::new(); PROPS.len()];
+    let (mut free, mut tight) = (0, 0);
+    while sim.now() < SimTime::at(3, 0, 0) {
+        sim.run_until(sim.now() + 60, true);
+        let scene = CurrentScene::at(&sim, &town.content, 0.0).0;
+        for v in &scene.agents {
+            let who = town.who(&sim, v);
+            for (i, prop) in PROPS.iter().enumerate() {
+                if !(prop.when)(&who) {
+                    continue;
+                }
+                let at = who.stand(prop.at);
+                match prop.at {
+                    // Am Bett rückt erst die Ansicht die Figur vom Slot ans Fußende.
+                    Anchor::Beside if v.label.ends_with("Bett reparieren") => {}
+                    Anchor::Beside if at.is_none() => tight += 1,
+                    Anchor::Beside => {
+                        free += 1;
+                        let far = at.unwrap().translation.distance(who.foot().translation);
+                        assert!((0.5..0.9).contains(&far), "{}: {far}", v.label);
+                    }
+                    Anchor::Table => {
+                        // Beide Tische sind 1,08 m hoch.
+                        let Some(at) = at else { continue };
+                        let above = at.translation - who.foot().translation;
+                        assert!((above.y - 1.08).abs() < 1e-3, "{}: {above}", v.label);
+                        let far = above.with_y(0.0).length();
+                        assert!((0.3..0.7).contains(&far), "{}: {far}", v.label);
+                    }
+                    _ => {}
+                }
+                let time = city_scene::clock_text_seconds(sim.now());
+                let outfit = city_scene::figure(v.agent, v.gender.unwrap());
+                seen[i].push(format!("{time} {} {outfit} Blick {:.0}°", v.label, v.yaw));
+            }
+        }
+    }
+    println!("Werkzeugkasten: {free} mal frei, {tight} mal zu eng");
+    for (prop, times) in PROPS.iter().zip(&seen) {
+        let step = (times.len() / 6).max(1);
+        let some: Vec<_> = times.iter().step_by(step).collect();
+        println!(
+            "{} {:?}: {} mal, {some:#?}",
+            prop.model,
+            prop.at,
+            times.len()
+        );
+        let drink = prop.shift.y < 0.0 && prop.at == Anchor::Hand(Side::Right);
+        // Hier zieht niemand aus, siehe `koffer_auf_dem_weg_zur_tram`.
+        let moves = prop.model == PROPS[SUITCASE].model;
+        assert!(drink || moves || !times.is_empty(), "{} nie", prop.model);
+    }
+    assert!(
+        seen.iter()
+            .zip(&PROPS)
+            .any(|(t, p)| p.shift.y < 0.0 && !t.is_empty())
+    );
+    assert!(
+        free > 20 && tight == 0,
+        "{free} mal frei, {tight} mal zu eng"
+    );
+}
+
+/// Kulisse auf dem Boden ist im Weg, eine Fußmatte und ein Hängeschrank nicht. Ist alles voll,
+/// gibt es keinen Werkzeugkasten.
+#[test]
+fn werkzeugkasten_meidet_die_kulisse() {
+    use city_graybox::placement::decor::DecorPlacement;
+    let (mut town, sim) = series_town(SimTime::at(1, 8, 50));
+    let agent = crate::camera::find_agent(&sim, "Florian").unwrap();
+    let scene = CurrentScene::at(&sim, &town.content, 0.0).0;
+    let v = scene.agents.iter().find(|v| v.agent == agent).unwrap();
+    let spot = |town: &Town| town.who(&sim, v).free_floor().map(|at| at.translation);
+    let first = spot(&town).unwrap();
+    // Ein Stück um `at`, so breit und von `low` bis `high` über dem Boden (mm).
+    let piece = |at: Vec3, half: i32, [low, high]: [i32; 2]| {
+        let [x, y, z] = at.to_array().map(|m| meters_to_mm(f64::from(m)));
+        DecorPlacement {
+            file: String::new(),
+            key: String::new(),
+            prop: String::new(),
+            place: v.place,
+            building: v.building.clone(),
+            floor: v.floor,
+            origin_mm: [x, y + low, z],
+            rot: 0,
+            min_mm: [x - half, y + low, z - half],
+            max_mm: [x + half, y + high, z + half],
+            blocks: false,
+        }
+    };
+    for (range, moves) in [([0, 20], false), ([1_400, 2_000], false), ([0, 50], true)] {
+        town.furniture.decor = vec![piece(first, 100, range)];
+        let now = spot(&town);
+        assert_eq!(now != Some(first), moves, "{range:?}: {now:?}");
+    }
+    town.furniture.decor = vec![piece(first, 3_000, [0, 50])];
+    assert_eq!(spot(&town), None);
+}
+
+/// Zu jedem Getränk des Contents, das ein Modell hat, gibt es eine Zeile. Eine neue Flasche fiele
+/// sonst nicht auf.
+#[test]
+fn jedes_getraenk_hat_eine_zeile() {
+    let registry = crate::walk_tests::registry();
+    let drinks = registry.goods.values();
+    let drinks = drinks.filter(|g| g.tags.iter().any(|t| t == "drink"));
+    let models: BTreeSet<_> = drinks.filter_map(|g| g.model.as_deref()).collect();
+    assert!(models.len() > 1);
+    for model in models {
+        assert!(PROPS.iter().any(|p| p.model == model), "{model}");
+    }
+}
+
+/// An einer Stelle hängt nie zweierlei: Der Handwerker mit Auftrag trägt draußen den Helm, keine
+/// Wollmütze. Mehrere Hüte nennt die Tabelle deshalb in dieser Reihenfolge.
+#[test]
+fn eine_stelle_ein_gegenstand() {
+    let mut app = town_of(
+        SimTime::at(1, 6, 25),
+        TimeScale::X120,
+        |_| ModelSet::default(),
+        dressed(),
+    );
+    let mut most = 0;
+    for _ in 0..600 {
+        app.update();
+        let mut spots = BTreeSet::new();
+        let held = &app.world().resource::<Carrying>().0;
+        for (agent, prop) in held.keys() {
+            assert!(spots.insert((*agent, PROPS[*prop].at.spot())), "{prop}");
+        }
+        most = most.max(held.len());
+    }
+    assert!(most > 2, "{most}");
+}
+
+/// Der Teller in der Hand bleibt waagerecht, egal wie Arm und Hand stehen, und seine Mitte liegt
+/// vor dem Griff.
+#[test]
+fn teller_bleibt_waagerecht() {
+    let mut app = App::new();
+    app.add_systems(Update, keep_level);
+    let world = app.world_mut();
+    let root = world.spawn(Transform::from_xyz(5.0, 1.0, 2.0)).id();
+    let arm = Transform::from_xyz(0.2, 1.4, 0.0).with_rotation(Quat::from_rotation_x(0.7));
+    let arm = world.spawn((arm, ChildOf(root))).id();
+    let hand = Transform::from_xyz(0.0, -0.5, 0.0).with_scale(Vec3::splat(0.5));
+    let hand = world.spawn((hand, ChildOf(arm))).id();
+    let own = Transform::from_xyz(0.0, 0.0, -0.11);
+    let level = KeptLevel {
+        grip: Vec3::new(0.0, -0.1, 0.0),
+        own,
+    };
+    let worn = Worn { root, reach: 9.0 };
+    let plate = (worn, level, Transform::IDENTITY, ChildOf(hand));
+    let plate = world.spawn(plate).id();
+    for turn in [0.0, 1.0, -2.3] {
+        let world = app.world_mut();
+        let mut at = world.get_mut::<Transform>(hand).unwrap();
+        at.rotation = Quat::from_euler(EulerRot::XYZ, turn, 0.3, turn / 2.0);
+        app.update();
+        let of = |e: Entity| app.world().get::<Transform>(e).unwrap().to_matrix();
+        let to_figure = of(arm) * of(hand);
+        let shown = Transform::from_matrix(to_figure * of(plate));
+        near(shown.rotation * Vec3::Y, Vec3::Y);
+        near(shown.scale, Vec3::ONE);
+        let grip = to_figure.transform_point3(level.grip);
+        near(shown.translation, grip + own.translation);
+    }
 }

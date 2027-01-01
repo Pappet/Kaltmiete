@@ -1776,8 +1776,8 @@ fn failure_and_order_in_same_tick_are_linked() {
 
 /// Review rv1 (7.3): Zieht der letzte Handwerker des Viertels weg, gibt der
 /// Betrieb alle Aufträge des Viertels auf: ohne Kosten, Reservierung frei,
-/// Defekt ohne Auftrag mit Neuversuch um 04:00. Danach verschiebt die
-/// Eigentümer-Regel mangels Betrieb.
+/// Defekt ohne Auftrag mit Neuversuch um 04:00. Danach übernimmt der
+/// auswärtige Betrieb (Issue #221).
 #[test]
 fn last_craftsman_leaving_gives_up_district_jobs() {
     let mut sim = craft_fixture(1);
@@ -1815,14 +1815,54 @@ fn last_craftsman_leaving_gives_up_district_jobs() {
             "{kinds:?}"
         );
     }
+    // Issue #221: An der Frist geht der Auftrag an den auswärtigen Betrieb,
+    // teurer und frühestens nach zwei Tagen.
     sim.run_until(SimTime::at(1, 10, 0) + 1, true);
-    assert!(sim.craft_jobs().active.is_empty());
-    let d = sim.defects().open_at(RADIATOR).unwrap().clone();
-    assert_eq!(d.retry_at, Some(SimTime::at(2, 4, 0)));
-    assert!(events(&mut sim).contains(&MaintenanceEventKind::Deferred {
-        defect: d.id,
-        retry_at: SimTime::at(2, 4, 0),
-    }));
+    let job = sim.craft_jobs().for_object(RADIATOR).unwrap().clone();
+    assert_eq!(job.status, JobStatus::Queued);
+    assert_eq!(job.quoted_start, SimTime::at(3, 10, 0));
+    // (35 € + 45 min zu 48 €) mal 1,5, dazu 8 € Material.
+    assert_eq!(job.price.total(), Money::from_cents(11_450));
+    let before = balance(&sim, &owner());
+    sim.drain_maintenance_events();
+    // Beginn plus 45 Minuten Arbeit, ohne dass jemand kommt.
+    sim.run_until(SimTime::at(3, 10, 44), true);
+    assert!(sim.defects().open_at(RADIATOR).is_some());
+    sim.run_until(SimTime::at(3, 10, 45) + 1, true);
+    assert!(sim.defects().open_at(RADIATOR).is_none());
+    assert!(sim.craft_jobs().for_object(RADIATOR).is_none());
+    assert_eq!(sim.craft_jobs().counters.done, 1);
+    assert_eq!(balance(&sim, &owner()), before - job.price.total());
+    let entity = sim.world().resource::<ObjectIndex>().0[&RADIATOR];
+    let state = sim.world().get::<ObjectState>(entity).unwrap();
+    assert!(!crate::household::is_broken(state));
+    assert_eq!(state.condition(), 75);
+    assert!(
+        events(&mut sim).contains(&MaintenanceEventKind::RepairedFromOutside {
+            job: job.id,
+            object: RADIATOR,
+            condition: 75,
+        })
+    );
+}
+
+/// Issue #221: Jeder reparierbare Typ hat eine Reparatur, die der auswärtige
+/// Betrieb übernehmen kann.
+#[test]
+fn every_priced_type_can_be_repaired_from_outside() {
+    let reg = content();
+    let mut sim = craft_world(&craft_registry(&["craftsman"]), 1);
+    let living = place(&sim, "apt_1_living");
+    for (nr, type_id) in (700..).zip(reg.balance.maintenance.repairs.keys()) {
+        let object = ObjectId(nr);
+        sim.spawn_object(object, type_id, living).unwrap();
+        assert!(sim.fail_object_for_test(object), "{type_id}");
+        let condition = crate::objects::repair_from_outside(sim.world_mut(), object);
+        assert_eq!(condition, Some(75), "{type_id}");
+        let entity = sim.world().resource::<ObjectIndex>().0[&object];
+        let state = sim.world().get::<ObjectState>(entity).unwrap();
+        assert!(!crate::household::is_broken(state), "{type_id}");
+    }
 }
 
 /// Review rv2 (Kritik 2 W1, 6.3): Mit zugeteiltem Auftrag fällt die

@@ -57,9 +57,9 @@ Viertel (Notiz 0070).
 
 - `city_scene` zeigt Ausgezogene wie Bewohner, dieselbe Figur und Farbe, mit „zieht aus“ und
   `AgentVisual::luggage`. Das Feld zum Bewohner nennt Ziel und Frist, die Folgekamera bleibt an ihm.
-- **In der Hand der Figur** hängt `props/clutter/suitcase.glb` als Eintrag der Tabelle aus Notiz 0079:
-  Griff in der rechten Faust, lange Seite in Laufrichtung, zu sehen bis 40 m. Die Tabelle dreht jetzt
-  auch um Z, und ihre Regeln kommen ohne Agenten aus.
+- **In der Hand der Figur** hängt `props/clutter/suitcase.glb` als Eintrag der Tabelle aus Notiz 0079,
+  aufrecht unter der rechten Faust, die lange Seite in Laufrichtung, zu sehen bis 40 m. Dort gilt wie für
+  alles: in der rechten Hand nur ein Gegenstand. Die Regeln kommen jetzt ohne Agenten aus.
 - **Neben einer Kapsel** zeichnet `city_view::luggage` einen Quader.
 
 ## Messung
@@ -95,9 +95,8 @@ Viertel (Notiz 0070).
 5. **Jeder trägt einen Koffer,** alle denselben. Empfehlung: so lassen.
 6. **Er steigt mit der Ankunft an der Haltestelle ein,** ohne auf eine Tram zu warten. Empfehlung: so
    lassen, bis es sichtbare Trams gibt.
-7. **Der Koffer schwingt starr mit dem Arm.** An den echten Figuren hat es noch niemand gesehen.
-   Empfehlung: an den Bildern entscheiden. Gegenvorschlag: Er hängt fest neben der Hüfte, dann bewegt sich
-   die Hand gegen den Griff.
+7. **Der Koffer hängt immer aufrecht unter der Faust** und schwingt mit ihr vor und zurück. An den
+   echten Figuren hat es noch niemand gesehen. Empfehlung: an den Bildern entscheiden.
 
 ## Folgen
 
