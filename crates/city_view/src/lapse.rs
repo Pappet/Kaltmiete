@@ -211,6 +211,21 @@ pub struct Resting {
 }
 
 impl Resting {
+    /// Nach dem Laden. Ein Zeitraffer im Stand endet mit 1×, aber sein Ziel bleibt
+    /// vorgeschlagen: Sonst stellte „Weiterschlafen“ den Wecker um.
+    pub fn resumed(sim: &SimWorld) -> Self {
+        let sleeps = sim.player_task().is_some_and(|task| {
+            let running = matches!(task.phase, PlayerPhase::Running { .. });
+            running && sim.latest_alarm(&task.interaction).is_some()
+        });
+        let until = sim.lapse().and_then(|lapse| lapse.until);
+        Self {
+            goal: until.map(|until| Goal { until, sleeps }),
+            seen: sim.last_halt().cloned(),
+            ..Self::default()
+        }
+    }
+
     fn sleep_panel(&self) -> bool {
         let what = self.panel.as_ref().map(|p| &p.what);
         matches!(what, Some(What::Sleep { .. } | What::SleepOn { .. }))

@@ -193,7 +193,7 @@ pub fn spawn(
     }
 }
 
-fn color(tone: Tone) -> Color {
+pub fn color(tone: Tone) -> Color {
     match tone {
         Tone::Dim => BLOCKED,
         Tone::Plain => FREE,

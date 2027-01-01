@@ -6,6 +6,7 @@ use crate::act::tests::{
 };
 use crate::locks::tests::{foot, game, now};
 use crate::player::tests::{frames, key, tap};
+use crate::shutter::PASSIVE;
 use city_core::{Intent, TimeScale};
 use city_sim::object_id;
 
