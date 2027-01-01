@@ -241,7 +241,9 @@ impl<'a> Work<'_, 'a> {
                         let (at, rot) = on_wall(prop, &inner, side(wall), along);
                         let def = self.on_ground(prop, at, rot);
                         let plan = plan_at(prop, at, rot);
-                        let rank = goal.map_or(i64::from(!snug), |g| gap(&g, &plan));
+                        // Gleich nah am Ziel gewinnt der Platz mit sauberer Fuge.
+                        let near = goal.map_or(0, |g| gap(&g, &plan).max(SEAM_MM.into()));
+                        let rank = near * 2 + i64::from(!snug);
                         if self.is_open(prop, &plan) && self.front_is_free(&plan, rot) {
                             add(rank, def);
                         }
