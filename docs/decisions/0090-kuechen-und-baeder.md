@@ -125,9 +125,16 @@ Kulisse. Wege in LOD 2 beginnen und enden an diesem Punkt, damit beim Losgehen n
   Möbel und Neueinzüge blieben offen, und die Plätze der Kulisse hingen an der Besetzung. Der Weg über die Ansicht
   gilt für jeden an jedem Ort und braucht keinen Content.
 - **Kein Hash hängt daran:** Die Simulation rechnet weiter mit `standpoint_mm`. Geändert ist nur, was gezeigt wird.
-- **Gemessen** über eine Woche, Seed 1, jede Minute: 32 Paare aus Bewohner und Hindernis standen vorher zu nah,
-  jetzt keines. Niemand steht weiter als 1,15 m neben seinem Standpunkt. Beim Wechsel in LOD 0 springen an einem
-  Tag 91 statt 116 Ruhende um mehr als 0,5 m.
+- **Gemessen** für alle 2 280 Paare aus Bewohner und Ort (Seed 1). Zu nah heißt: näher als der Radius, mit dem das
+  Netz von LOD 0 rechnet. Näher kommt auch dort niemand.
+
+  | | vorher zu nah | davon mitten darin | jetzt |
+  | --- | ---: | ---: | ---: |
+  | Möbel mit Funktion | 177 | 107 | 0 |
+  | Kulisse | 128 | 30 | 0 |
+
+  Niemand steht weiter als 1,15 m neben seinem Standpunkt. Beim Wechsel in LOD 0 springen an einem Dienstag 91 statt
+  116 Ruhende um mehr als 0,5 m.
 - **`mini_lod0`:** unverändert 6 956 Ticks neben dem Standpunkt (9,3 %).
 - **Test:** `city_scene/tests/mini_lod2_kulisse.rs`.
 - Wer in LOD 2 geht, geht weiter in gerader Linie durch Möbel, wie bisher.
