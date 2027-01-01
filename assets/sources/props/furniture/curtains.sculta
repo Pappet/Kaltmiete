@@ -1,0 +1,98 @@
+# Altbau-Vorhang mit Gardinenstange (props/furniture/curtains.glb)
+# Kaltmiete Basic Asset – Zwei geteilte, leicht gefaltete Vorhangbahnen mit Messingstange,
+# Endkugeln und Wandkonsolen (1,60 × 0,15 × 2,20 m), Saum exakt bei z = 0.
+# Ausrichtung: Rückseite der Wandkonsolen bei y = 0 (-Z in glTF), Stange und Stoff ragen
+# nach -y (+Z in glTF, y = 0..-0,15), symmetrisch um x = 0.
+# Budget: max. 800 Dreiecke im exportierten GLB.
+
+rod_y = -0.095
+rod_z = 2.170
+rod_r = 0.014
+
+# Hilfsfunktion für einen gefalteten Vorhang-Querschnitt (geschlossenes Wellenband in XY)
+# x_center: Mitte der Bahn, half_w: halbe Breite, y_mid: Mittellinie in Y, amp: Faltentiefe,
+# thick: Stoffdicke. 5 Wellenpunkte (3 Wellenberge, 2 Täler) -> 18 Eckpunkte pro Ebene.
+def _pleat_ring(x_center, half_w, y_mid, amp, thick) = [
+  (x_center - half_w,        y_mid - amp * 0.45 - thick * 0.5),
+  (x_center - half_w * 0.72, y_mid + amp        - thick * 0.5),
+  (x_center - half_w * 0.42, y_mid - amp        - thick * 0.5),
+  (x_center - half_w * 0.14, y_mid + amp        - thick * 0.5),
+  (x_center + half_w * 0.14, y_mid - amp        - thick * 0.5),
+  (x_center + half_w * 0.42, y_mid + amp        - thick * 0.5),
+  (x_center + half_w * 0.72, y_mid - amp        - thick * 0.5),
+  (x_center + half_w,        y_mid + amp * 0.45 - thick * 0.5),
+  (x_center + half_w,        y_mid + amp * 0.45 + thick * 0.5),
+  (x_center + half_w * 0.72, y_mid - amp        + thick * 0.5),
+  (x_center + half_w * 0.42, y_mid + amp        + thick * 0.5),
+  (x_center + half_w * 0.14, y_mid - amp        + thick * 0.5),
+  (x_center - half_w * 0.14, y_mid + amp        + thick * 0.5),
+  (x_center - half_w * 0.42, y_mid - amp        + thick * 0.5),
+  (x_center - half_w * 0.72, y_mid + amp        + thick * 0.5),
+  (x_center - half_w,        y_mid - amp * 0.45 + thick * 0.5),
+]
+
+# Linke Vorhangbahn (x ≈ -0,74..-0,30, leicht nach außen fallender Saum bei z = 0)
+curtain_left = loft([
+  (0.000, _pleat_ring(-0.525, 0.220, -0.095, 0.046, 0.012)),
+  (0.750, _pleat_ring(-0.522, 0.214, -0.095, 0.043, 0.012)),
+  (1.550, _pleat_ring(-0.518, 0.208, -0.095, 0.039, 0.012)),
+  (2.145, _pleat_ring(-0.515, 0.202, -0.095, 0.035, 0.012)),
+])
+  | flat()
+  | mat("curtain_fabric_olive", color=(0.71, 0.68, 0.54), roughness=0.92)
+
+# Rechte Vorhangbahn (symmetrisch, x ≈ +0,30..+0,74)
+curtain_right = loft([
+  (0.000, _pleat_ring(0.525, 0.220, -0.095, 0.046, 0.012)),
+  (0.750, _pleat_ring(0.522, 0.214, -0.095, 0.043, 0.012)),
+  (1.550, _pleat_ring(0.518, 0.208, -0.095, 0.039, 0.012)),
+  (2.145, _pleat_ring(0.515, 0.202, -0.095, 0.035, 0.012)),
+])
+  | flat()
+  | mat("curtain_fabric_olive", color=(0.71, 0.68, 0.54), roughness=0.92)
+
+# Gardinenstange aus angelaufenem Messing (Länge 1,52 m, z = 2,170)
+curtain_rod = cyl(rod_r, 1.520, segs=10, axis=x, at=(0, rod_y, rod_z))
+  | smooth(45)
+  | mat("curtain_brass_tarnished", color=(0.68, 0.55, 0.30), metallic=0.78, roughness=0.36)
+
+# Zwei kleine runde Endkugeln mit Halsring (Gesamtbreite exakt 1,60 m: x = -0,80..+0,80)
+def _finial(side) = revolve([
+  (0.000, 0.000),
+  (0.018, 0.000),
+  (0.016, 0.010),
+  (0.024, 0.020),
+  (0.025, 0.030),
+  (0.017, 0.042),
+  (0.000, 0.046),
+], segs=8)
+  | rot(0, side * 90, 0)
+  | move(side * 0.754, rod_y, rod_z)
+
+finials = union([_finial(-1), _finial(1)])
+  | smooth(45)
+  | mat("curtain_brass_tarnished", color=(0.68, 0.55, 0.30), metallic=0.78, roughness=0.36)
+
+# Zwei Wandkonsolen (Wandplatte exakt bis y = 0, Oberkante bei z = 2,200)
+def _bracket(x_pos) = union([
+  # Wandplatte (y = -0,010..0,000, z = 2,140..2,200)
+  box(0.034, 0.010, 0.060, at=(x_pos, -0.005, rod_z)),
+  # Haltearm von der Wand zur Stange
+  box(0.014, 0.092, 0.018, at=(x_pos, -0.050, rod_z)),
+  # Tragring um die Stange
+  cyl(0.020, 0.018, segs=8, axis=x, at=(x_pos, rod_y, rod_z)),
+])
+
+brackets = union([_bracket(-0.680), _bracket(0.680)])
+  | smooth(35)
+  | mat("curtain_brass_dark", color=(0.48, 0.39, 0.22), metallic=0.76, roughness=0.42)
+
+# Low-Poly-Gardinenringe oben an beiden Bahnen (je 4 Stück, budgetschonend mit 6 Segmenten)
+def _ring(x_pos) = cyl(0.020, 0.010, segs=6, axis=x, at=(x_pos, rod_y, rod_z))
+
+curtain_rings = union([
+  _ring(-0.630), _ring(-0.555), _ring(-0.480), _ring(-0.405),
+  _ring(0.405),  _ring(0.480),  _ring(0.555),  _ring(0.630),
+])
+  | smooth(40)
+  | mat("curtain_brass_dark", color=(0.48, 0.39, 0.22), metallic=0.76, roughness=0.42)

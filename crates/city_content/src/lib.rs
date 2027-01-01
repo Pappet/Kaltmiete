@@ -6,6 +6,7 @@
 mod balance;
 mod business;
 mod checksum;
+mod decor;
 mod defs;
 mod district;
 mod goods;
@@ -33,6 +34,7 @@ pub use balance::{
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
+pub use decor::{Decor, DecorDef, DecorFile, DecorSet, MAX_ON_FLOOR_MM, Prop, PropsFile, WallSide};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;
 pub use district::{

@@ -1,0 +1,167 @@
+# Wäscheständer für drinnen (props/clutter/drying_rack.glb)
+# Kaltmiete Basic Asset – Klappbarer Flügelwäscheständer (ca. 1,20 × 0,55 × 1,00 m), Boden exakt bei z = 0.
+# Ausrichtung: symmetrisch um x = 0 und y = 0; Flügel entlang ±X, Hauptleinen entlang X.
+# Optimiert für max. 1200 Dreiecke im exportierten GLB.
+
+# --- Parameter ---
+x_hinge = 0.425
+y_rail = 0.260
+z_main = 0.850
+
+r_frame = 0.0085
+r_wire = 0.0028
+
+# Flügelgeometrie (Gesamtbreite ~1,20 m, Gesamthöhe ~1,00 m)
+dx_wing = 0.167
+dz_wing = 0.142
+x_tip = x_hinge + dx_wing
+z_tip = z_main + dz_wing
+wing_len = sqrt(dx_wing * dx_wing + dz_wing * dz_wing)
+wing_angle = atan2(dz_wing, dx_wing) * 180 / pi
+
+# X-Gestell (Klappbeine)
+x_foot = 0.350
+z_foot = 0.014
+z_pivot = (z_foot + z_main) / 2
+dx_leg = 2 * x_foot
+dz_leg = z_main - z_foot
+leg_len = sqrt(dx_leg * dx_leg + dz_leg * dz_leg)
+leg_angle = atan2(dz_leg, dx_leg) * 180 / pi
+
+# --- Hauptrahmen (weiß-vergiltes, emailliertes Stahlrohr) ---
+frame_main_f = cyl(r_frame, 2 * x_hinge, segs=8, axis=x, at=(0, -y_rail, z_main))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+frame_main_b = cyl(r_frame, 2 * x_hinge, segs=8, axis=x, at=(0,  y_rail, z_main))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+frame_main_l = cyl(r_frame, 2 * y_rail, segs=8, axis=y, at=(-x_hinge, 0, z_main))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+frame_main_r = cyl(r_frame, 2 * y_rail, segs=8, axis=y, at=( x_hinge, 0, z_main))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# 6 Haupt-Trockenleinen entlang X
+wires_main = [
+    cyl(r_wire, 2 * x_hinge - 0.008, segs=6, axis=x, at=(0, -0.195 + i * 0.078, z_main))
+    for i in range(6)
+] | smooth(65) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# --- Seitliche Klappflügel (leicht nach oben gewinkelt) ---
+def _wing_rail(side, y_pos) = cyl(0.008, wing_len, segs=8, axis=x)
+  | move(side * wing_len / 2, 0, 0)
+  | rot(0, -side * wing_angle, 0)
+  | move(side * x_hinge, y_pos, z_main)
+
+wing_r_f = _wing_rail(1, -y_rail) | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+wing_r_b = _wing_rail(1,  y_rail) | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+wing_r_end = cyl(0.008, 2 * y_rail, segs=8, axis=y, at=(x_tip, 0, z_tip))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+wing_l_f = _wing_rail(-1, -y_rail) | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+wing_l_b = _wing_rail(-1,  y_rail) | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+wing_l_end = cyl(0.008, 2 * y_rail, segs=8, axis=y, at=(-x_tip, 0, z_tip))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# Je 3 Trockenleinen pro Flügel entlang Y
+wires_wing_r = [
+    cyl(r_wire, 2 * y_rail - 0.006, segs=6, axis=y, at=(x_hinge + (i + 1) * 0.25 * dx_wing, 0, z_main + (i + 1) * 0.25 * dz_wing))
+    for i in range(3)
+] | smooth(65) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+wires_wing_l = [
+    cyl(r_wire, 2 * y_rail - 0.006, segs=6, axis=y, at=(-x_hinge - (i + 1) * 0.25 * dx_wing, 0, z_main + (i + 1) * 0.25 * dz_wing))
+    for i in range(3)
+] | smooth(65) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# --- X-Klappgestell (leicht in Y versetzt, damit die Streben sauber aneinander vorbeilaufen) ---
+leg_a_f = cyl(r_frame, leg_len, segs=8, axis=x) | rot(0, -leg_angle, 0) | move(0, -0.228, z_pivot)
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+leg_a_b = cyl(r_frame, leg_len, segs=8, axis=x) | rot(0, -leg_angle, 0) | move(0,  0.228, z_pivot)
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+leg_b_f = cyl(r_frame, leg_len, segs=8, axis=x) | rot(0,  leg_angle, 0) | move(0, -0.246, z_pivot)
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+leg_b_b = cyl(r_frame, leg_len, segs=8, axis=x) | rot(0,  leg_angle, 0) | move(0,  0.246, z_pivot)
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# Untere Querstreben zwischen Vorder- und Hinterbeinen
+foot_bar_l = cyl(r_frame, 0.492, segs=8, axis=y, at=(-x_foot, 0, z_foot))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+foot_bar_r = cyl(r_frame, 0.492, segs=8, axis=y, at=( x_foot, 0, z_foot))
+  | smooth(55) | mat("enamel_white", color=(0.88, 0.86, 0.80), metallic=0.18, roughness=0.34)
+
+# --- Dunkle Kunststoffkappen, Scharniere & Drehgelenke ---
+foot_caps = [
+    cyl(0.014, 0.044, segs=8, axis=y, at=(-x_foot, -0.250, z_foot)),
+    cyl(0.014, 0.044, segs=8, axis=y, at=(-x_foot,  0.250, z_foot)),
+    cyl(0.014, 0.044, segs=8, axis=y, at=( x_foot, -0.250, z_foot)),
+    cyl(0.014, 0.044, segs=8, axis=y, at=( x_foot,  0.250, z_foot)),
+] | align_z0(0) | smooth(45) | mat("plastic_dark", color=(0.15, 0.16, 0.18), roughness=0.58)
+
+pivot_caps = [
+    cyl(0.011, 0.038, segs=8, axis=y, at=(0, -0.237, z_pivot)),
+    cyl(0.011, 0.038, segs=8, axis=y, at=(0,  0.237, z_pivot)),
+] | smooth(45) | mat("plastic_dark", color=(0.15, 0.16, 0.18), roughness=0.58)
+
+hinge_caps = [
+    box(0.030, 0.024, 0.024, at=(-x_hinge, -y_rail, z_main)),
+    box(0.030, 0.024, 0.024, at=(-x_hinge,  y_rail, z_main)),
+    box(0.030, 0.024, 0.024, at=( x_hinge, -y_rail, z_main)),
+    box(0.030, 0.024, 0.024, at=( x_hinge,  y_rail, z_main)),
+    box(0.026, 0.044, 0.024, at=(-x_foot, -0.244, z_main)),
+    box(0.026, 0.044, 0.024, at=(-x_foot,  0.244, z_main)),
+    box(0.026, 0.044, 0.024, at=( x_foot, -0.244, z_main)),
+    box(0.026, 0.044, 0.024, at=( x_foot,  0.244, z_main)),
+] | mat("plastic_dark", color=(0.15, 0.16, 0.18), roughness=0.58)
+
+# --- Locker übergehängte Geschirrtücher (gedämpfte Farben) ---
+# Salbeigrünes Geschirrtuch über Hauptleine 4 (y = +0,039)
+towel_sage = extrude2d([
+    (-0.020, -0.220),
+    (-0.016, -0.080),
+    (-0.014, -0.010),
+    (-0.009,  0.008),
+    ( 0.000,  0.013),
+    ( 0.009,  0.008),
+    ( 0.014, -0.010),
+    ( 0.016, -0.090),
+    ( 0.021, -0.265),
+    ( 0.014, -0.265),
+    ( 0.009, -0.090),
+    ( 0.007, -0.010),
+    ( 0.004,  0.003),
+    ( 0.000,  0.005),
+    (-0.004,  0.003),
+    (-0.007, -0.010),
+    (-0.009, -0.080),
+    (-0.013, -0.220),
+], -0.12, 0.12)
+  | rot(90, 0, 90)
+  | move(-0.14, 0.039, z_main)
+  | smooth(55)
+  | mat("cloth_olive_sage", color=(0.38, 0.46, 0.37), roughness=0.92)
+
+# Kleines Terrakotta-Tuch über mittlerer Leine des rechten Flügels
+_wx_mid = x_hinge + 0.5 * dx_wing
+_wz_mid = z_main + 0.5 * dz_wing
+towel_terracotta = extrude2d([
+    (-0.018, -0.155),
+    (-0.014, -0.055),
+    (-0.012, -0.008),
+    (-0.008,  0.008),
+    ( 0.000,  0.013),
+    ( 0.008,  0.008),
+    ( 0.012, -0.008),
+    ( 0.014, -0.060),
+    ( 0.019, -0.185),
+    ( 0.012, -0.185),
+    ( 0.007, -0.060),
+    ( 0.006, -0.008),
+    ( 0.004,  0.003),
+    ( 0.000,  0.005),
+    (-0.004,  0.003),
+    (-0.006, -0.008),
+    (-0.007, -0.055),
+    (-0.011, -0.155),
+], -0.085, 0.085)
+  | rot(90, 0, 0)
+  | move(_wx_mid, -0.04, _wz_mid)
+  | smooth(55)
+  | mat("cloth_terracotta", color=(0.54, 0.30, 0.26), roughness=0.93)

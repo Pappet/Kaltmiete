@@ -27,7 +27,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-use city_content::Registry;
+use city_content::{GIG_CRATE_TAG, Registry};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
 use city_graybox::{Furnishing, Placement};
@@ -39,17 +39,14 @@ use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
 
+pub mod decor;
+
 /// Weicht das Modell seitlich mehr als so weit von der Grundfläche ab (Meter), passt es
 /// nicht zu Kollider und Platzierung.
 const FIT_TOLERANCE: f32 = 0.01;
 
 /// Tag der Objekttypen, deren Modell an der Wand hängt.
 const WALL_TAG: &str = "wall_mounted";
-
-/// Modell der Kiste des Kistenjobs. Sie ist Ware und kein Objekt, der Content nennt keins.
-const CARTON: &str = "props/clutter/cardboard_box.glb";
-/// Koffer der Ausgezogenen ([`crate::luggage`]).
-const SUITCASE: &str = "props/clutter/suitcase.glb";
 
 /// Raster, auf das die Ecken der Schattenform zusammenfallen (Meter). Ein Punkt der
 /// Schattenkarte ist drinnen einige Zentimeter groß, Feineres zeigt sie nicht.
@@ -496,7 +493,8 @@ pub struct ModelSet {
     leaves: BTreeMap<LeafKind, Arc<Model>>,
     /// Die Kiste des Kistenjobs, schon so klein wie im Spiel.
     carton: Option<Arc<Model>>,
-    suitcase: Option<Arc<Model>>,
+    /// Kulisse (Notiz 0075).
+    decor: decor::DecorModels,
 }
 
 /// Was beim Lesen auffiel.
@@ -520,9 +518,10 @@ impl ModelSet {
         };
         let (mut set, mut report) = Self::read(registry, file);
         set.read_leaves(file, &mut report);
-        set.read_carton(file, &mut report);
-        set.read_suitcase(file, &mut report);
-        for line in set.notes(&report, dir) {
+        set.read_carton(registry, file, &mut report);
+        let (decor, notes) = decor::DecorModels::read(registry, file);
+        set.decor = decor;
+        for line in set.notes(&report, dir).into_iter().chain(notes) {
             eprintln!("{line}");
         }
         set
@@ -575,13 +574,21 @@ impl ModelSet {
         }
     }
 
-    /// Liest die Kiste; `file` wie bei [`Self::read`].
+    /// Liest die Kiste des Kistenjobs: das Modell der Ware mit dem Tag [`GIG_CRATE_TAG`].
+    /// `file` wie bei [`Self::read`].
     fn read_carton(
         &mut self,
+        registry: &Registry,
         file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
         report: &mut Report,
     ) {
-        let read = || file(CARTON)?.map(|b| Model::read(&b)).transpose();
+        let is_crate = |tags: &[String]| tags.iter().any(|t| t == GIG_CRATE_TAG);
+        let mut goods = registry.goods.values();
+        let good = goods.find(|g| is_crate(&g.tags));
+        let Some(path) = good.and_then(|g| g.model.as_deref()) else {
+            return;
+        };
+        let read = || file(path)?.map(|b| Model::read(&b)).transpose();
         match read() {
             Ok(Some(model)) => {
                 let [min, max] = model.hull();
@@ -590,32 +597,13 @@ impl ModelSet {
                     .map(|(side, k)| (side, size[k] - gig_crates::CARTON[k]));
                 let off = deviations(&off);
                 if !off.is_empty() {
-                    report.misfits.push(format!("{CARTON}: {}", off.join(", ")));
+                    report.misfits.push(format!("{path}: {}", off.join(", ")));
                 }
                 self.carton = Some(Arc::new(model.moved(|p| p * gig_crates::SCALE)));
             }
-            Ok(None) => report.missing.push(CARTON.to_owned()),
-            Err(e) => report.broken.push(format!("{CARTON}: {e}")),
+            Ok(None) => report.missing.push(path.to_owned()),
+            Err(e) => report.broken.push(format!("{path}: {e}")),
         }
-    }
-
-    /// Liest den Koffer; `file` wie bei [`Self::read`].
-    fn read_suitcase(
-        &mut self,
-        file: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
-        report: &mut Report,
-    ) {
-        let read = || file(SUITCASE)?.map(|b| Model::read(&b)).transpose();
-        match read() {
-            Ok(Some(model)) => self.suitcase = Some(Arc::new(model)),
-            Ok(None) => report.missing.push(SUITCASE.to_owned()),
-            Err(e) => report.broken.push(format!("{SUITCASE}: {e}")),
-        }
-    }
-
-    /// Modell des Koffers; ohne bleibt er ein Quader.
-    pub fn suitcase(&self) -> Option<&Model> {
-        self.suitcase.as_deref()
     }
 
     /// Modell der Kiste; ohne bleibt sie ein Quader.
@@ -909,6 +897,15 @@ pub fn spawn(
             ));
         }
     }
+    decor::spawn(
+        commands,
+        meshes,
+        materials,
+        &mut paints,
+        (furn, models),
+        light,
+        (view, cut),
+    );
     if count > 0 {
         let types = models.by_type.len();
         info!(

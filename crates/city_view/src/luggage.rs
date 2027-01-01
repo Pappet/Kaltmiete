@@ -1,99 +1,49 @@
-//! Der Koffer der Ausgezogenen auf dem Weg zur Tram (Issue #206, Notiz 0080). Ohne das GLB
-//! ist er ein Quader.
+//! Der Koffer der Ausgezogenen auf dem Weg zur Tram (Issue #206, Notiz 0080) neben einer Kapsel,
+//! als Quader. An einer Figur hängt das Modell in der Hand (`figures::gear`).
 //!
-//! Wer einen trägt, sagt die Szene ([`AgentVisual::luggage`]). Er hängt neben der rechten
-//! Hüfte, für Kapseln und Figuren gleich, und steht auf dem Boden, solange sein Träger
-//! wartet. In die Hand der Figur kommt er mit den übrigen Gegenständen (Issue #279).
+//! Wer einen trägt, sagt die Szene ([`AgentVisual::luggage`]). Er steht auf dem Boden, solange
+//! sein Träger wartet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use city_core::{AgentId, PlaceId};
 use city_scene::AgentVisual;
 
-use crate::agents::{CAPSULE_HEIGHT, capsule_shown, room_of};
-use crate::bridge::{BridgeSet, Content, CurrentScene};
+use crate::agents::{self, CAPSULE_HEIGHT, capsule_shown, room_of};
+use crate::bridge::{Content, CurrentScene};
+use crate::figures::show::Figures;
 use crate::graybox::ViewCut;
 use crate::light::LightMap;
-use crate::models::{ModelSet, Paints};
 
 /// Breite, Höhe und Tiefe (Meter), wie in `suitcase.sculta`.
 const SIZE: Vec3 = Vec3::new(0.45, 0.65, 0.25);
 const COLOR: Color = Color::srgb(0.44, 0.27, 0.16);
-/// So weit rechts neben dem Fußpunkt ist seine Mitte: neben Rumpf und Arm.
-const BESIDE: f32 = 0.38;
-/// So hoch hängt sein Boden beim Gehen: Der Griff ist dann auf Höhe der Hand.
+/// So weit rechts neben dem Fußpunkt ist seine Mitte.
+const BESIDE: f32 = 0.42;
+/// So hoch hängt sein Boden beim Gehen.
 const LIFT: f32 = 0.10;
 
 /// Ein Koffer im Bild.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 struct Suitcase {
     agent: AgentId,
-    /// Raum, dessen Licht seine Meshes zeigen.
-    room: Option<PlaceId>,
 }
 
-/// Oberflächen des Koffers und seine Meshes je Raum, angelegt beim ersten Mal.
+/// Material und je Raum ein Mesh in dessen Licht, angelegt beim ersten Mal.
 #[derive(Resource, Default)]
 struct Look {
-    paints: Paints,
-    lit: BTreeMap<Option<PlaceId>, Vec<Part>>,
-    plain: Option<Handle<StandardMaterial>>,
-}
-
-type Part = (Handle<Mesh>, Handle<StandardMaterial>);
-
-impl Look {
-    fn parts(
-        &mut self,
-        room: Option<PlaceId>,
-        (light, models): (&LightMap, Option<&ModelSet>),
-        meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<StandardMaterial>,
-    ) -> Vec<Part> {
-        if let Some(parts) = self.lit.get(&room) {
-            return parts.clone();
-        }
-        let mut lit = |mesh: Mesh| meshes.add(light.body_mesh(mesh, [0.0, CAPSULE_HEIGHT], room));
-        let parts: Vec<Part> = match models.and_then(ModelSet::suitcase) {
-            Some(model) => {
-                let copies = model.copies(0, &[Vec3::ZERO], |_| [0.0; 2]).into_iter();
-                let paint = |(surface, mesh)| {
-                    let paint = self.paints.of(&surface, materials, light);
-                    (lit(mesh), paint)
-                };
-                copies.map(paint).collect()
-            }
-            None => {
-                let new = || {
-                    materials.add(light.lit(StandardMaterial {
-                        base_color: COLOR,
-                        perceptual_roughness: 0.7,
-                        ..default()
-                    }))
-                };
-                let paint = self.plain.get_or_insert_with(new).clone();
-                let center = Vec3::Y * (SIZE.y / 2.0);
-                let mesh = Mesh::from(Cuboid::from_size(SIZE)).translated_by(center);
-                vec![(lit(mesh), paint)]
-            }
-        };
-        self.lit.insert(room, parts.clone());
-        parts
-    }
+    paint: Option<Handle<StandardMaterial>>,
+    lit: BTreeMap<Option<PlaceId>, Handle<Mesh>>,
 }
 
 pub struct LuggagePlugin;
 
 impl Plugin for LuggagePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Look>().add_systems(
-            Update,
-            carry
-                .after(BridgeSet::Scene)
-                .after(crate::graybox::apply_cut),
-        );
+        app.init_resource::<Look>()
+            .add_systems(Update, carry.after(agents::sync_capsules));
     }
 }
 
@@ -106,49 +56,68 @@ fn place(v: &AgentVisual) -> Transform {
         .with_rotation(yaw * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
 }
 
-/// Gibt jedem in der Szene, der einen trägt, seinen Koffer und nimmt die übrigen weg.
-#[allow(clippy::too_many_arguments)]
+/// Gibt jeder Kapsel in der Szene, die einen trägt, ihren Koffer und nimmt die übrigen weg.
 fn carry(
     mut commands: Commands,
     (scene, content, cut): (Res<CurrentScene>, Res<Content>, Res<ViewCut>),
-    (light, models, mut look): (Res<LightMap>, Option<Res<ModelSet>>, ResMut<Look>),
+    (figures, light, mut look): (Res<Figures>, Res<LightMap>, ResMut<Look>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut shown: Query<(Entity, &Suitcase, &mut Transform, &mut Visibility)>,
+    mut shown: Query<(
+        Entity,
+        &Suitcase,
+        &mut Transform,
+        &mut Visibility,
+        &mut Mesh3d,
+    )>,
 ) {
-    let carriers = scene.0.agents.iter().filter(|v| v.luggage);
+    let carriers = scene.0.agents.iter();
+    let carriers = carriers.filter(|v| v.luggage && !figures.shows(v.agent));
     let mut wanted: BTreeMap<AgentId, &AgentVisual> = carriers.map(|v| (v.agent, v)).collect();
+    if wanted.is_empty() && shown.is_empty() {
+        return;
+    }
     let visibility = |v| match capsule_shown(&cut, v) {
         true => Visibility::Inherited,
         false => Visibility::Hidden,
     };
-    for (entity, case, mut at, mut visible) in &mut shown {
-        let same_light = |v: &&AgentVisual| room_of(v, &content.layout, &light) == case.room;
-        if wanted.get(&case.agent).is_some_and(same_light) {
-            let v = wanted.remove(&case.agent).expect("eben gesehen");
-            at.set_if_neq(place(v));
-            visible.set_if_neq(visibility(v));
-        } else {
-            // Im neuen Raum entsteht er unten mit dessen Licht.
-            commands.entity(entity).despawn();
+    let Look { paint, lit } = &mut *look;
+    let mut mesh_in = |room| match lit.entry(room) {
+        Entry::Occupied(mesh) => mesh.get().clone(),
+        Entry::Vacant(new) => {
+            let mesh = Mesh::from(Cuboid::from_size(SIZE)).translated_by(Vec3::Y * SIZE.y / 2.0);
+            let mesh = light.body_mesh(mesh, [0.0, CAPSULE_HEIGHT], room);
+            new.insert(meshes.add(mesh)).clone()
         }
+    };
+    for (entity, case, mut at, mut visible, mut mesh) in &mut shown {
+        let Some(v) = wanted.remove(&case.agent) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        at.set_if_neq(place(v));
+        visible.set_if_neq(visibility(v));
+        mesh.set_if_neq(Mesh3d(mesh_in(room_of(v, &content.layout, &light))));
     }
     for (agent, v) in wanted {
-        let room = room_of(v, &content.layout, &light);
-        let sources = (&*light, models.as_deref());
-        let parts = look.parts(room, sources, &mut meshes, &mut materials);
-        commands
-            .spawn((
-                Name::new(format!("koffer {}", agent.raw())),
-                Suitcase { agent, room },
-                place(v),
-                visibility(v),
-            ))
-            .with_children(|case| {
-                for (mesh, material) in parts {
-                    case.spawn((Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster));
-                }
-            });
+        let mesh = mesh_in(room_of(v, &content.layout, &light));
+        let new = || {
+            materials.add(light.lit(StandardMaterial {
+                base_color: COLOR,
+                perceptual_roughness: 0.7,
+                ..default()
+            }))
+        };
+        let paint = paint.get_or_insert_with(new).clone();
+        commands.spawn((
+            Name::new(format!("koffer {}", agent.raw())),
+            Suitcase { agent },
+            Mesh3d(mesh),
+            MeshMaterial3d(paint),
+            place(v),
+            visibility(v),
+            NotShadowCaster,
+        ));
     }
 }
 
@@ -177,6 +146,6 @@ mod tests {
             v.walked = None;
             assert!((place(&v).translation.y - foot.y).abs() < 1e-5);
         }
-        const { assert!(BESIDE - SIZE.z / 2.0 > CAPSULE_RADIUS - 0.03) };
+        const { assert!(BESIDE - SIZE.z / 2.0 > CAPSULE_RADIUS) };
     }
 }

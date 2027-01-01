@@ -1,11 +1,12 @@
 # 0080 – Auszug mit Koffer zur Tram
 
-- **Status:** vorgeschlagen, sechs Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, sieben Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Folgeaufgabe aus 2.9, Issue #206)
 - **Ergänzt:** 0031 (Auszug, Frage 1), 0040 (LOD-Zuweisung), 0047 (Auszug aus Unzufriedenheit),
   0051 (Speicherstand)
-- **Bezug:** 0008 (Reisen Kante für Kante), 0037 (Bewegung in LOD 0), 0070 (der Spieler bleibt)
+- **Bezug:** 0008 (Reisen Kante für Kante), 0037 (Bewegung in LOD 0), 0070 (der Spieler bleibt), 0079
+  (Figuren tragen Gegenstände)
 
 ## Kontext
 
@@ -56,10 +57,10 @@ Viertel (Notiz 0070).
 
 - `city_scene` zeigt Ausgezogene wie Bewohner, dieselbe Figur und Farbe, mit „zieht aus“ und
   `AgentVisual::luggage`. Das Feld zum Bewohner nennt Ziel und Frist, die Folgekamera bleibt an ihm.
-- `city_view::luggage` zeichnet dazu `props/clutter/suitcase.glb` neben der rechten Hüfte, ohne GLB
-  einen Quader. Wartet er, steht der Koffer am Boden. Das gilt für Kapseln und Figuren.
-- **In die Hand** kommt der Koffer mit der Tabelle aus Issue #279, sobald sie auf main ist. Sie
-  schlägt heute die Rolle über den `AgentIndex` nach; Ausgezogene stehen dort nicht.
+- **In der Hand der Figur** hängt `props/clutter/suitcase.glb` als Eintrag der Tabelle aus Notiz 0079:
+  Griff in der rechten Faust, lange Seite in Laufrichtung, zu sehen bis 40 m. Die Tabelle dreht jetzt
+  auch um Z, und ihre Regeln kommen ohne Agenten aus.
+- **Neben einer Kapsel** zeichnet `city_view::luggage` einen Quader.
 
 ## Messung
 
@@ -94,6 +95,9 @@ Viertel (Notiz 0070).
 5. **Jeder trägt einen Koffer,** alle denselben. Empfehlung: so lassen.
 6. **Er steigt mit der Ankunft an der Haltestelle ein,** ohne auf eine Tram zu warten. Empfehlung: so
    lassen, bis es sichtbare Trams gibt.
+7. **Der Koffer schwingt starr mit dem Arm.** An den echten Figuren hat es noch niemand gesehen.
+   Empfehlung: an den Bildern entscheiden. Gegenvorschlag: Er hängt fest neben der Hüfte, dann bewegt sich
+   die Hand gegen den Griff.
 
 ## Folgen
 

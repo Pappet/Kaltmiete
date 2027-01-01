@@ -31,6 +31,9 @@ pub enum Layer {
     Cover,
     /// Möbel (Taste `M`).
     Furniture,
+    /// Kulisse, die im Weg ist (Taste `M`). Eigene Schicht: Das Fadenkreuz sucht zu einem
+    /// Treffer auf [`Layer::Furniture`] das Möbel.
+    Decor,
 }
 
 impl Layer {
@@ -38,6 +41,7 @@ impl Layer {
         match kind {
             ColliderKind::Cover => Layer::Cover,
             ColliderKind::Furniture => Layer::Furniture,
+            ColliderKind::Decor => Layer::Decor,
             ColliderKind::Structure | ColliderKind::Stairs => Layer::Building,
         }
     }
@@ -47,6 +51,7 @@ impl Layer {
             Layer::Building => "gebaeude",
             Layer::Cover => "decken",
             Layer::Furniture => "moebel",
+            Layer::Decor => "kulisse",
         }
     }
 }
@@ -66,7 +71,7 @@ impl ColliderLevel {
         let on = match self.layer {
             Layer::Building => true,
             Layer::Cover => cut.covers,
-            Layer::Furniture => view.furniture,
+            Layer::Furniture | Layer::Decor => view.furniture,
         };
         on && cut.shows_level(self.building.is_some(), self.floor)
     }
@@ -272,8 +277,8 @@ mod tests {
                     m
                 });
         assert!(
-            layers.len() == 3,
-            "alle drei Schichten in `mini`: {layers:?}"
+            layers.len() == 4,
+            "alle vier Schichten in `mini`: {layers:?}"
         );
 
         let mut q = world.query::<(&ColliderLevel, &ColliderGizmo)>();
@@ -292,7 +297,7 @@ mod tests {
                 let want = match level.layer {
                     Layer::Building => true,
                     Layer::Cover => covers,
-                    Layer::Furniture => furniture,
+                    Layer::Furniture | Layer::Decor => furniture,
                 };
                 assert_eq!(gizmo.shown, want, "C {covers}, M {furniture}: {level:?}");
             }
@@ -302,7 +307,8 @@ mod tests {
         world.resource_mut::<FurnitureView>().furniture = false;
         world.run_system_cached(apply_cut).unwrap();
         for (level, gizmo) in q.iter(&world) {
-            assert_eq!(gizmo.shown, level.layer != Layer::Furniture, "{level:?}");
+            let kept = !matches!(level.layer, Layer::Furniture | Layer::Decor);
+            assert_eq!(gizmo.shown, kept, "{level:?}");
         }
     }
 
