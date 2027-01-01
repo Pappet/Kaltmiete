@@ -10,7 +10,7 @@
 //! Dort stehen die Kennzahlen mit ihren CSV-Zeilen, die Messung und die Erwartungen.
 
 use city_content::{Expectation, PlayerStartDef, Registry, ScenarioDef, ScenarioIntent};
-use city_core::SimTime;
+use city_core::{Intent, SimTime};
 use city_run::{Arrival, Nav, Plan};
 use city_sim::player::run_up_line;
 use city_sim::{AccountId, SimWorld};
@@ -183,6 +183,16 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
     run_with_hook(config, registry, |_| {})
 }
 
+/// Wie [`run`] mit fertigen Eingaben, etwa denen eines gespielten Laufs. Sie müssen nach dem
+/// Einzug des Spielers liegen und nach der Zeit sortiert sein.
+pub fn run_with_intents(
+    config: &RunConfig,
+    registry: &Registry,
+    intents: &[(SimTime, Intent)],
+) -> Result<Report, String> {
+    run_all(config, registry, intents, |_| {})
+}
+
 /// Wie [`run`], ruft aber nach jedem Messabschnitt (alle
 /// [`SAMPLE_MINUTES`] Spielminuten, vor der Messung) `hook` auf. Damit schreibt
 /// [`save`] die Spielstände, und Tests greifen absichtlich in die Simulation ein
@@ -190,6 +200,15 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
 pub(crate) fn run_with_hook(
     config: &RunConfig,
     registry: &Registry,
+    hook: impl FnMut(&mut SimWorld),
+) -> Result<Report, String> {
+    run_all(config, registry, &[], hook)
+}
+
+fn run_all(
+    config: &RunConfig,
+    registry: &Registry,
+    intents: &[(SimTime, Intent)],
     mut hook: impl FnMut(&mut SimWorld),
 ) -> Result<Report, String> {
     // Der Report zählt ab Tag 1, auch wenn der Spieler später einzieht: So stehen die
@@ -197,6 +216,10 @@ pub(crate) fn run_with_hook(
     let arrival = config.arrival()?;
     let entry = arrival.as_ref().map(|a| a.at);
     let (mut sim, resident_count) = city_run::build(config.plan(), registry)?;
+    for (tick, intent) in intents {
+        sim.push_intent(*tick, intent.clone())
+            .map_err(|e| format!("Intent für {tick}: {e}"))?;
+    }
     let mut log = RunLog::new(config, registry, &sim, resident_count, entry);
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
