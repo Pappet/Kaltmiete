@@ -354,8 +354,11 @@ pub fn leg_polyline(
     kind: EdgeKind,
     portal: Option<(f32, f32)>,
 ) -> Leg {
-    let start = standpoint(agent, from);
-    let end = standpoint(agent, to);
+    leg_between(standpoint(agent, from), standpoint(agent, to), kind, portal)
+}
+
+/// [`leg_polyline`] zwischen zwei gegebenen Punkten.
+pub fn leg_between(start: Vec3, end: Vec3, kind: EdgeKind, portal: Option<(f32, f32)>) -> Leg {
     let (px, pz) = portal.unwrap_or(((start.x + end.x) * 0.5, (start.z + end.z) * 0.5));
     let mut mid = Vec3::new(px, start.y, pz);
     let lengths = [horizontal_length(start, mid), horizontal_length(mid, end)];

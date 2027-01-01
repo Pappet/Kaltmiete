@@ -110,3 +110,24 @@ Alles vorläufig, von der Sitzung entschieden:
 4. **Hoher Hängeschrank in B4, B6 und C2?** Empfehlung: ja, sonst hätten diese Küchen keinen am Herd.
 5. **Waschmaschine in 10 von 13 Bädern,** obwohl es einen Waschraum für alle gibt? Empfehlung: ja.
 6. **Essen und Geschirr sind Kulisse,** man kann sie nicht nehmen (wie Notiz 0083, Frage 3). Empfehlung: ja.
+
+## Nachtrag: Untätige stehen neben der Kulisse (2027-01-01)
+
+In LOD 0 zieht die Navigation jeden auf ihr Netz. In LOD 2 zeigte die Ansicht Untätige am festen Standpunkt
+(Notiz 0034), auch wenn dort ein Möbel steht: Jan stand im Waschtisch von B5, Mustafa in der Waschmaschine von
+A6, Ingrid im Esstisch von B5.
+
+**Entscheidung:** Die Ansicht rückt sie beim Zeichnen daneben. `SceneLayout::standpoint` nimmt den nächsten
+Punkt im Raum, der vom Radius eines Bewohners (wie im Netz) und allen Grundflächen im Weg frei ist, Möbeln wie
+Kulisse. Wege in LOD 2 beginnen und enden an diesem Punkt, damit beim Losgehen niemand springt.
+
+- **Warum nicht in den Vorlagen:** Die kennen nur, wer in der Wohnung gemeldet ist. Besucher, von Hand Gestelltes,
+  Möbel und Neueinzüge blieben offen, und die Plätze der Kulisse hingen an der Besetzung. Der Weg über die Ansicht
+  gilt für jeden an jedem Ort und braucht keinen Content.
+- **Kein Hash hängt daran:** Die Simulation rechnet weiter mit `standpoint_mm`. Geändert ist nur, was gezeigt wird.
+- **Gemessen** über eine Woche, Seed 1, jede Minute: 32 Paare aus Bewohner und Hindernis standen vorher zu nah,
+  jetzt keines. Niemand steht weiter als 1,15 m neben seinem Standpunkt. Beim Wechsel in LOD 0 springen an einem
+  Tag 91 statt 116 Ruhende um mehr als 0,5 m.
+- **`mini_lod0`:** unverändert 6 956 Ticks neben dem Standpunkt (9,3 %).
+- **Test:** `city_scene/tests/mini_lod2_kulisse.rs`.
+- Wer in LOD 2 geht, geht weiter in gerader Linie durch Möbel, wie bisher.
