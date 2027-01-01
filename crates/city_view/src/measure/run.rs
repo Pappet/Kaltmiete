@@ -25,7 +25,7 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
-use super::{Invalid, SceneResult, SceneView, ShownFigures, ShownModels};
+use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::doors::Doors;
@@ -287,6 +287,7 @@ impl Run {
             invalid: self.invalid,
             models: None,
             doors: None,
+            decor: None,
             figures: self.figures.result(stats.frames),
         })
     }
@@ -495,6 +496,15 @@ fn drive(
     };
     session.over = true;
     result.refused = session.refused;
+    result.decor = furniture.as_ref().and_then(|f| {
+        let c = models.decor_count(&f.0)?;
+        Some(ShownDecor {
+            loaded: c.loaded,
+            wanted: c.wanted,
+            pieces: c.pieces,
+            triangles: c.triangles,
+        })
+    });
     result.models = models.count().map(|(loaded, wanted)| ShownModels {
         loaded,
         wanted,

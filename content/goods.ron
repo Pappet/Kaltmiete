@@ -16,6 +16,7 @@ GoodsFile(
             purchase_price: 120, // Großhandel (Lieferung, Zutaten; 2.5)
             gains: { "hunger": 35 },
             size: Some(Medium),
+            model: Some("props/clutter/bread_loaf.glb"),
         ),
         Good(
             id: "breakfast",
@@ -25,6 +26,7 @@ GoodsFile(
             purchase_price: 140,
             gains: { "hunger": 55, "thirst": 20 },
             size: Some(Small),
+            model: Some("props/clutter/bread_roll_bag.glb"),
         ),
         Good(
             id: "snack",
@@ -34,6 +36,7 @@ GoodsFile(
             purchase_price: 110,
             gains: { "hunger": 35, "thirst": 35 },
             size: Some(Small),
+            model: Some("props/clutter/sandwich_wrapped.glb"),
         ),
         // Vorrat für das Kochen (Issue #52, 2.6): eine Portion ist eine
         // gekochte Mahlzeit. `ingredient` verbraucht `stove.cook`, `pantry`
@@ -88,6 +91,7 @@ GoodsFile(
             purchase_price: 900,
             gains: {},
             size: Some(Large), // Werkzeugkasten: nur in der Hand
+            model: Some("props/tools/toolbox.glb"),
         ),
         Good(
             id: "spare_parts",
@@ -97,6 +101,7 @@ GoodsFile(
             purchase_price: 450,
             gains: {},
             size: Some(Medium),
+            model: Some("props/tools/spare_part_box.glb"),
         ),
         // Getränke (Issue #79). Preise ohne Pfand; das steht am leeren Typ und
         // kommt an der Kasse dazu. Nie `food` oder `pantry`: Sonst nähmen
@@ -189,6 +194,7 @@ GoodsFile(
             purchase_price: 0,
             gains: {},
             size: Some(Bulky),
+            model: Some("props/clutter/cardboard_box.glb"),
         ),
     ],
 )

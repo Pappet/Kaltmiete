@@ -1,0 +1,78 @@
+# Schuhregal mit Schuhen (props/furniture/shoe_rack.glb)
+# Kaltmiete Basic Asset – Zweistufiges Schuhregal (80×30×50 cm) aus dunklem Holz
+# und matten Stahlrohren mit 3 Paar schlichten Low-Poly-Schuhen.
+# Ausrichtung: -Y ist offene Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF),
+# symmetrisch um x = 0, Boden exakt bei z = 0.
+
+w = 0.80
+d = 0.30
+h = 0.46
+post = 0.024
+rail = 0.022
+bar = 0.014
+
+# Ebenen (Oberkanten der Auflagen)
+z_s1 = 0.168
+z_s2 = 0.348
+
+# 8-Punkt-Schuhgrundriss mit abgerundeter Zehenkappe (Zehe bei -Y, Ferse bei +Y)
+def shoe_pts(hw, y_toe, y_heel, k_toe=0.58, k_heel=0.68) = [(-hw * k_heel, y_heel), (hw * k_heel, y_heel), (hw * 0.92, y_heel * 0.45), (hw, y_toe * 0.28), (hw * k_toe, y_toe), (-hw * k_toe, y_toe), (-hw, y_toe * 0.28), (-hw * 0.92, y_heel * 0.45)]
+
+# --- Regalgestell (dunkles Holz, saubere Stoßfugen ohne Überlappung) ---
+_px = w/2 - post/2
+_py = d/2 - post/2
+
+_posts = [box(post, post, h, z0=0) | move(sx * _px, sy * _py, 0) for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]]
+
+# Seitliche Querstreben genau zwischen den Pfosten
+_side_rails = [box(rail, d - 2*post, rail, z0=rz) | move(sx * _px, 0, 0) for (sx, rz) in [(-1, z_s1 - rail), (-1, z_s2 - rail), (-1, h - rail), (1, z_s1 - rail), (1, z_s2 - rail), (1, h - rail)]]
+
+# Rückwärtige Querstange für Stabilität
+_back_rail = box(w - 2*post, 0.016, 0.026, z0=h - 0.065) | move(0, _py, 0)
+
+rack_wood = union(_posts + _side_rails + [_back_rail])
+  | mat("wood_dark", color=(0.34, 0.23, 0.15), roughness=0.68)
+
+# --- Stahlrohr-Latten der zwei Ablagen (matte Rohre, quadratischer Querschnitt) ---
+_bar_ys = [-0.105, -0.035, 0.035, 0.105]
+_shelf_bars = [box(w - 2*post, bar, bar, z0=z_s1 - bar) | move(0, by, 0) for by in _bar_ys] + [box(w - 2*post, bar, bar, z0=z_s2 - bar) | move(0, by, 0) for by in _bar_ys]
+
+rack_metal = union(_shelf_bars)
+  | mat("steel_dull", color=(0.24, 0.25, 0.27), metallic=0.70, roughness=0.48)
+
+# Schuh-Helfer: Sohle und einteiliger 3-stufiger Loft-Schaft (Zehe bei -Y)
+def mk_sole(hw, l_toe, l_heel, t, x, y, z, ang) = extrude2d(shoe_pts(hw, -l_toe, l_heel), 0.0, t) | rot(0, 0, ang) | move(x, y, z)
+def mk_upper(hw, l_toe, l_heel, z0, z1, z2, t1, t2, h2, x, y, z, ang) = loft([(z0, shoe_pts(hw * 0.94, -l_toe * 0.95, l_heel * 0.96)), (z1, shoe_pts(hw * 0.86, -l_toe * t1, l_heel * 0.92)), (z2, shoe_pts(hw * 0.76, t2, h2, 0.68, 0.74))]) | smooth(angle=45) | rot(0, 0, ang) | move(x, y, z)
+
+# --- Paar 1 (Boden, z = 0): Abgetragene braune Halbschuhe (mitte) ---
+brown_shoes_sole = union([
+    mk_sole(0.047, 0.128, 0.114, 0.018, -0.065, -0.004, 0, 4),
+    mk_sole(0.047, 0.128, 0.114, 0.018,  0.065,  0.006, 0, -5),
+]) | mat("sole_dark", color=(0.15, 0.13, 0.12), roughness=0.86)
+
+brown_shoes_upper = union([
+    mk_upper(0.047, 0.128, 0.114, 0.018, 0.046, 0.084, 0.80, 0.012, 0.098, -0.065, -0.004, 0, 4),
+    mk_upper(0.047, 0.128, 0.114, 0.018, 0.046, 0.084, 0.80, 0.012, 0.098,  0.065,  0.006, 0, -5),
+]) | mat("leather_brown", color=(0.40, 0.25, 0.14), roughness=0.66)
+
+# --- Paar 2 (Untere Ablage, z = z_s1): Verblasste Canvas-Sneaker (links) ---
+sneakers_sole = union([
+    mk_sole(0.048, 0.126, 0.112, 0.022, -0.265, -0.008, z_s1, 6),
+    mk_sole(0.048, 0.126, 0.112, 0.022, -0.135,  0.002, z_s1, -2),
+]) | mat("sole_cream", color=(0.82, 0.79, 0.72), roughness=0.80)
+
+sneakers_upper = union([
+    mk_upper(0.048, 0.126, 0.112, 0.022, 0.054, 0.094, 0.82, 0.010, 0.096, -0.265, -0.008, z_s1, 6),
+    mk_upper(0.048, 0.126, 0.112, 0.022, 0.054, 0.094, 0.82, 0.010, 0.096, -0.135,  0.002, z_s1, -2),
+]) | mat("canvas_slate", color=(0.35, 0.43, 0.49), roughness=0.90)
+
+# --- Paar 3 (Obere Ablage, z = z_s2): Dunkle Lederstiefeletten (rechts) ---
+boots_sole = union([
+    mk_sole(0.050, 0.130, 0.116, 0.026, 0.130,  0.0,   z_s2, -3),
+    mk_sole(0.050, 0.130, 0.116, 0.026, 0.268, -0.006, z_s2, 5),
+]) | mat("sole_rubber", color=(0.12, 0.12, 0.13), roughness=0.88)
+
+boots_upper = union([
+    mk_upper(0.050, 0.130, 0.116, 0.026, 0.064, 0.152, 0.80, 0.014, 0.100, 0.130,  0.0,   z_s2, -3),
+    mk_upper(0.050, 0.130, 0.116, 0.026, 0.064, 0.152, 0.80, 0.014, 0.100, 0.268, -0.006, z_s2, 5),
+]) | mat("leather_dark", color=(0.18, 0.15, 0.14), roughness=0.58)
