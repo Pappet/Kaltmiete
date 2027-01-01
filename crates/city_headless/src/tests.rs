@@ -1,4 +1,5 @@
 use super::*;
+use crate::context::{residents_of, tags_of};
 use crate::household_report::*;
 use crate::lod_report::*;
 use crate::maintenance_report::*;
@@ -8,14 +9,14 @@ use crate::task_report::*;
 use city_content::{AccessRule, HouseholdKind};
 use city_core::{FlowCategory, HouseholdId, Weekday};
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses, DepositCounters};
-use city_sim::craft::CraftJobs;
+use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::household::{ChoreCounters, pantry_stock};
 use city_sim::maintenance::{DefectCounters, Defects};
 use city_sim::{
     AbortReason, BenefitStats, BlockHardness, BlockKind, ContractStats, Contracts, EndCause,
     GoodsCounters, KnownPlaces, LodStats, NavStats, ObjectIndex, PlaceIndex, Role, SmartObject,
-    StuckKind, TaskEvent, TaskEventKind,
+    StatusEvent, StuckKind, TaskEvent, TaskEventKind,
 };
 use std::path::PathBuf;
 
@@ -2422,20 +2423,12 @@ fn composite_task_rows_follow_the_task() {
             TaskEventKind::Finished,
         ),
     ];
-    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    let mut log = TaskLog::default();
     for e in &events {
-        handle_event(
-            &registry,
-            &resident,
-            e,
-            &mut open,
-            &mut tasks,
-            &mut meals,
-            &mut aborts,
-        );
+        log.observe(&registry, &resident, e);
     }
-    let tasks: Vec<Task> = tasks;
-    assert!(open.is_empty());
+    let (tasks, meals) = (&log.tasks, &log.meals);
+    assert!(log.open.is_empty());
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].interaction, composite);
     assert!(tasks[0].duty, "Pflicht aus `allowed_in` des Tasks");
@@ -2444,7 +2437,6 @@ fn composite_task_rows_follow_the_task() {
     assert_eq!(tasks[1].interaction, "stove.cook");
     assert!(!tasks[1].duty);
     assert_eq!(tasks[1].route, 4);
-    let meals: BTreeMap<u64, u32> = meals;
     assert_eq!(meals.get(&0), Some(&2));
 }
 
@@ -2503,22 +2495,13 @@ fn cooking_counts_one_meal() {
         ),
         ev(t(25), 1, Some("stove.cook"), TaskEventKind::Finished),
     ];
-    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    let mut log = TaskLog::default();
     for e in &events {
-        handle_event(
-            &registry,
-            &resident,
-            e,
-            &mut open,
-            &mut tasks,
-            &mut meals,
-            &mut aborts,
-        );
+        log.observe(&registry, &resident, e);
     }
-    let tasks: Vec<Task> = tasks;
+    let (tasks, meals) = (&log.tasks, &log.meals);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].interaction, "food.cook");
-    let meals: BTreeMap<u64, u32> = meals;
     assert_eq!(meals.get(&0), Some(&1));
 }
 

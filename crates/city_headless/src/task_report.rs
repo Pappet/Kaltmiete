@@ -2,20 +2,23 @@
 //! Kennzahlen je Kopf und je Rolle und die Erwartungen „Task-Dauer“,
 //! „Schichtzeit“, „Öffnungszeit“ und „Erreichbarkeit“.
 
-use crate::context::{Resident, tags_of};
+use crate::collector_report::{RETURN_TASK, ROUND_TASK};
+use crate::context::{Resident, RunContext, place_of_object, tags_of};
+use crate::maintenance_report::permille;
 use crate::status::{self, SickDays};
 use crate::{RunConfig, Violation};
 use city_content::{Expectation, Registry};
 use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, SimTime, Weekday};
+use city_sim::craft::{CRAFT_JOB_TASK, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::{
-    AbortReason, BlockHardness, BlockKind, Contracts, ObjectIndex, PlaceIndex, SimWorld,
-    SmartObject, TaskEvent, TaskEventKind,
+    AbortReason, BlockHardness, BlockKind, Contracts, PlaceIndex, SimWorld, TaskEvent,
+    TaskEventKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Interaktion des Personalessens im Personalraum (Notiz 0025).
-pub(crate) const STAFF_MEAL: &str = "staff.meal";
+const STAFF_MEAL: &str = "staff.meal";
 
 /// Ein abgeschlossener (oder am Laufende noch offener) Task eines Agenten.
 #[derive(Clone, Debug)]
@@ -64,103 +67,194 @@ pub(crate) fn check_unreachable(
     })
 }
 
-pub(crate) fn handle_event(
-    registry: &Registry,
-    resident: &Resident,
-    ev: &TaskEvent,
-    open: &mut BTreeMap<AgentId, Task>,
-    tasks: &mut Vec<Task>,
-    meals: &mut BTreeMap<u64, u32>,
-    aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
-) {
-    match &ev.kind {
-        TaskEventKind::Started { .. } => {
-            if let Some(mut previous) = open.remove(&ev.agent) {
-                previous.end = ev.at;
-                tasks.push(previous);
+/// Zeichnet die Tasks der Bewohner auf und rechnet sie am Tagesende ab.
+#[derive(Default)]
+pub(crate) struct TaskLog {
+    /// Laufende Tasks.
+    pub(crate) open: BTreeMap<AgentId, Task>,
+    /// Beendete Tasks des ganzen Laufs in der Reihenfolge ihres Endes.
+    pub(crate) tasks: Vec<Task>,
+    /// So viele davon waren beim letzten Tagesende schon beendet.
+    settled: usize,
+    /// Mahlzeiten und Abbrüche (nach Grund) je Tag.
+    pub(crate) meals: BTreeMap<u64, u32>,
+    aborts: BTreeMap<u64, BTreeMap<String, u32>>,
+}
+
+/// Was die Bewohner an einem Spieltag taten.
+pub(crate) struct TaskDay {
+    /// Wie die gleichnamigen Felder in [`crate::DayMetrics`].
+    pub(crate) sleep_hours: f64,
+    pub(crate) meals: f64,
+    pub(crate) work_hours: BTreeMap<String, f64>,
+    pub(crate) travel_minutes: f64,
+    pub(crate) aborts: BTreeMap<String, u32>,
+    /// Zeit der Handwerker im Auftrag an der in Auftrag und Bereitschaft, Promille.
+    pub(crate) craftsman_utilization_permille: u32,
+    /// Ticks je Agent mit Sammeln und Einlösen von Leergut.
+    pub(crate) collecting: BTreeMap<AgentId, u64>,
+}
+
+impl TaskLog {
+    pub(crate) fn observe(&mut self, registry: &Registry, resident: &Resident, ev: &TaskEvent) {
+        match &ev.kind {
+            TaskEventKind::Started { .. } => {
+                if let Some(mut previous) = self.open.remove(&ev.agent) {
+                    previous.end = ev.at;
+                    self.tasks.push(previous);
+                }
+                // Bezeichnung und Pflicht (Entwurf #49, 8.3): Ein zusammengesetzter
+                // Task aus `tasks.ron` heißt nach seiner ID und trägt die Tags aus
+                // `allowed_in`; sonst zählt die Interaktion des ersten Schritts.
+                let label = task_label(registry, ev);
+                let duty = tags_of(registry, &label)
+                    .iter()
+                    .any(|t| resident.duty_tags.contains(t));
+                self.open.insert(
+                    ev.agent,
+                    Task {
+                        agent: ev.agent,
+                        interaction: label,
+                        object: ev.object_id,
+                        start: ev.at,
+                        // Summe aller Schrittwege (`StepStarted`, auch der des
+                        // ersten Schritts).
+                        route: 0,
+                        arrived: None,
+                        end: ev.at,
+                        duty,
+                    },
+                );
             }
-            // Bezeichnung und Pflicht (Entwurf #49, 8.3): Ein zusammengesetzter
-            // Task aus `tasks.ron` heißt nach seiner ID und trägt die Tags aus
-            // `allowed_in`; sonst zählt die Interaktion des ersten Schritts.
-            let label = task_label(registry, ev);
-            let duty = tags_of(registry, &label)
-                .iter()
-                .any(|t| resident.duty_tags.contains(t));
-            open.insert(
-                ev.agent,
-                Task {
-                    agent: ev.agent,
-                    interaction: label,
-                    object: ev.object_id,
-                    start: ev.at,
-                    // Summe aller Schrittwege (`StepStarted`, auch der des
-                    // ersten Schritts).
-                    route: 0,
-                    arrived: None,
-                    end: ev.at,
-                    duty,
-                },
-            );
-        }
-        TaskEventKind::StepStarted { route_ticks } => {
-            if let Some(task) = open.get_mut(&ev.agent) {
-                task.route += route_ticks;
+            TaskEventKind::StepStarted { route_ticks } => {
+                if let Some(task) = self.open.get_mut(&ev.agent) {
+                    task.route += route_ticks;
+                }
             }
+            TaskEventKind::Arrived { .. } => {
+                // Bei mehrschrittigen Tasks zählt die erste Ankunft.
+                if let Some(task) = self.open.get_mut(&ev.agent)
+                    && task.arrived.is_none()
+                {
+                    task.arrived = Some(ev.at);
+                    task.object = task.object.or(ev.object_id);
+                }
+                // Mahlzeit: nur eine Interaktion mit Tag `eat`, nie die Tags
+                // eines Tasks (Nehmen und Bezahlen sind keine Mahlzeit).
+                if ev
+                    .interaction_id
+                    .as_deref()
+                    .is_some_and(|i| tags_of(registry, i).iter().any(|t| t == "eat"))
+                {
+                    *self.meals.entry(ev.at.day()).or_default() += 1;
+                }
+            }
+            TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
+                if let TaskEventKind::Aborted(reason) = ev.kind {
+                    *self
+                        .aborts
+                        .entry(ev.at.day())
+                        .or_default()
+                        .entry(reason.as_str().to_owned())
+                        .or_default() += 1;
+                }
+                if let Some(mut task) = self.open.remove(&ev.agent) {
+                    task.end = ev.at;
+                    self.tasks.push(task);
+                }
+            }
+            // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
+            // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
+            TaskEventKind::StepFinished | TaskEventKind::CompensationRan { .. } => {}
+            // Waren (Issue #49): Kennzahlen lesen die Zähler im Zustand
+            // (`GoodsCounters`), nicht diese Ereignisse.
+            TaskEventKind::GoodsTaken { .. }
+            | TaskEventKind::GoodsPaid { .. }
+            | TaskEventKind::GoodsReturned { .. } => {}
+            // Warteschlangen und Unterbrechungen (Issue #48) zählt `WaitStats`;
+            // eine Task-Zeile endet erst mit `Finished` oder `Aborted`.
+            // `AwaitingPartners` zählt nie als Ankunft; `Arrived` kommt beim
+            // gemeinsamen Start genau einmal.
+            TaskEventKind::QueueJoined { .. }
+            | TaskEventKind::QueueLeft { .. }
+            | TaskEventKind::InterruptedBy { .. }
+            | TaskEventKind::AwaitingPartners { .. } => {}
         }
-        TaskEventKind::Arrived { .. } => {
-            // Bei mehrschrittigen Tasks zählt die erste Ankunft.
-            if let Some(task) = open.get_mut(&ev.agent)
-                && task.arrived.is_none()
+    }
+
+    /// Rechnet den Spieltag `day` (0-basiert) ab, der gerade endet. Was vor ihm endete,
+    /// ist schon abgerechnet; laufende Tasks zählen bis Mitternacht.
+    pub(crate) fn day_end(&mut self, ctx: &RunContext, day: u64) -> TaskDay {
+        let window = (SimTime::at(day, 0, 0), SimTime::at(day + 1, 0, 0));
+        let ended = self.tasks[self.settled..].iter().map(|t| (t, t.end));
+        let running = self.open.values().map(|t| (t, window.1));
+        let (mut sleep, mut travel, mut craft_job, mut craft_standby) = (0, 0, 0, 0);
+        let mut work: BTreeMap<&str, u64> = BTreeMap::new();
+        let mut collecting: BTreeMap<AgentId, u64> = BTreeMap::new();
+        for (t, end) in ended.chain(running) {
+            let tags = tags_of(ctx.registry, &t.interaction);
+            let has = |tag: &str| tags.iter().any(|t| t == tag);
+            let whole = overlap((t.start, end), window);
+            // Handwerker (Issue #54): Zeit im Auftrag und in Bereitschaft.
+            if t.interaction == CRAFT_JOB_TASK {
+                craft_job += whole;
+            } else if has(STANDBY_TAG) {
+                craft_standby += whole;
+            }
+            if has("sleep")
+                && let Some(arrived) = t.arrived
             {
-                task.arrived = Some(ev.at);
-                task.object = task.object.or(ev.object_id);
+                sleep += overlap((arrived, end), window);
             }
-            // Mahlzeit: nur eine Interaktion mit Tag `eat`, nie die Tags
-            // eines Tasks (Nehmen und Bezahlen sind keine Mahlzeit).
-            if ev
-                .interaction_id
-                .as_deref()
-                .is_some_and(|i| tags_of(registry, i).iter().any(|t| t == "eat"))
+            // Ohne Ankunft (abgebrochen oder ersetzt) zählt der Weg bis
+            // zum Ende des Tasks.
+            travel += overlap((t.start, t.arrived.unwrap_or(end)), window);
+            if t.duty
+                && let Some(resident) = ctx.residents.get(&t.agent)
+                && let Some(role) = &resident.role
             {
-                *meals.entry(ev.at.day()).or_default() += 1;
+                *work.entry(role).or_default() += whole;
+            }
+            if [ROUND_TASK, RETURN_TASK].contains(&t.interaction.as_str()) {
+                *collecting.entry(t.agent).or_default() += whole;
             }
         }
-        TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
-            if let TaskEventKind::Aborted(reason) = ev.kind {
-                *aborts
-                    .entry(ev.at.day())
-                    .or_default()
-                    .entry(reason.as_str().to_owned())
-                    .or_default() += 1;
-            }
-            if let Some(mut task) = open.remove(&ev.agent) {
-                task.end = ev.at;
-                tasks.push(task);
-            }
+        self.settled = self.tasks.len();
+
+        // Je Kopf und je Rolle geteilt durch den Stand vom Start, auch nach einem Auszug.
+        let residents = ctx.residents.len().max(1) as f64;
+        let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
+        let roles = ctx.shift_roles.iter();
+        TaskDay {
+            sleep_hours: hours(sleep) / residents,
+            meals: f64::from(self.meals.remove(&day).unwrap_or(0)) / residents,
+            work_hours: roles
+                .map(|(role, &n)| {
+                    let worked = work.get(role.as_str()).copied().unwrap_or(0);
+                    (role.clone(), hours(worked) / n as f64)
+                })
+                .collect(),
+            travel_minutes: travel as f64 / SimTime::TICKS_PER_MINUTE as f64 / residents,
+            aborts: self.aborts.remove(&day).unwrap_or_default(),
+            craftsman_utilization_permille: permille(craft_job, craft_job + craft_standby),
+            collecting,
         }
-        // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
-        // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
-        TaskEventKind::StepFinished | TaskEventKind::CompensationRan { .. } => {}
-        // Waren (Issue #49): Kennzahlen lesen die Zähler im Zustand
-        // (`GoodsCounters`), nicht diese Ereignisse.
-        TaskEventKind::GoodsTaken { .. }
-        | TaskEventKind::GoodsPaid { .. }
-        | TaskEventKind::GoodsReturned { .. } => {}
-        // Warteschlangen und Unterbrechungen (Issue #48) zählt `WaitStats`;
-        // eine Task-Zeile endet erst mit `Finished` oder `Aborted`.
-        // `AwaitingPartners` zählt nie als Ankunft; `Arrived` kommt beim
-        // gemeinsamen Start genau einmal.
-        TaskEventKind::QueueJoined { .. }
-        | TaskEventKind::QueueLeft { .. }
-        | TaskEventKind::InterruptedBy { .. }
-        | TaskEventKind::AwaitingPartners { .. } => {}
+    }
+
+    /// Alle Tasks des Laufs; am Laufende offene zählen bis `end`.
+    pub(crate) fn finish(mut self, end: SimTime) -> Vec<Task> {
+        for (_, mut task) in self.open {
+            task.end = end;
+            self.tasks.push(task);
+        }
+        self.tasks
     }
 }
 
 /// Bezeichnung einer Task-Zeile (Entwurf #49, 8.3): die Task-ID bei einem
 /// zusammengesetzten Task aus `tasks.ron`, sonst die Interaktion des ersten
 /// Schritts (bei Ein-Schritt-Tasks gleich der Task-ID).
-pub(crate) fn task_label(registry: &Registry, ev: &TaskEvent) -> String {
+fn task_label(registry: &Registry, ev: &TaskEvent) -> String {
     if registry.tasks.contains_key(&ev.task_id) {
         return ev.task_id.clone();
     }
@@ -170,13 +264,13 @@ pub(crate) fn task_label(registry: &Registry, ev: &TaskEvent) -> String {
 }
 
 /// Überlappung zweier halboffener Zeitintervalle in Ticks.
-pub(crate) fn overlap((a0, a1): (SimTime, SimTime), (b0, b1): (SimTime, SimTime)) -> u64 {
+fn overlap((a0, a1): (SimTime, SimTime), (b0, b1): (SimTime, SimTime)) -> u64 {
     let start = a0.max(b0);
     let end = a1.min(b1);
     end.ticks().saturating_sub(start.ticks())
 }
 
-pub(crate) const fn weekday_name(day: Weekday) -> &'static str {
+const fn weekday_name(day: Weekday) -> &'static str {
     match day {
         Weekday::Monday => "Montag",
         Weekday::Tuesday => "Dienstag",
@@ -193,6 +287,41 @@ pub(crate) const fn weekday_name(day: Weekday) -> &'static str {
 pub(crate) fn departures(contracts: &Contracts) -> BTreeMap<HouseholdId, SimTime> {
     let ended = contracts.ended.values();
     ended.filter_map(|c| Some((c.tenant, c.ended?.0))).collect()
+}
+
+/// Task-Dauer: Ohne den Weg dauert kein Task länger als `max_minutes`, außer er trägt
+/// einen Tag aus `allowed`.
+pub(crate) fn check_duration(
+    registry: &Registry,
+    tasks: &[Task],
+    (max_minutes, allowed): (u32, &[String]),
+    label: &dyn Fn(AgentId) -> String,
+    violations: &mut Vec<Violation>,
+) {
+    let max = u64::from(max_minutes) * SimTime::TICKS_PER_MINUTE;
+    for t in tasks {
+        let duration = t.duration_without_route();
+        if duration <= max
+            || tags_of(registry, &t.interaction)
+                .iter()
+                .any(|tag| allowed.contains(tag))
+        {
+            continue;
+        }
+        violations.push(Violation {
+            day: t.start.day() + 1,
+            at: t.start,
+            agent: Some(label(t.agent)),
+            rule: "Task-Dauer".into(),
+            message: format!(
+                "`{}` dauert ohne Weg {} min (ab {:02}:{:02}, erlaubt {max_minutes} min)",
+                t.interaction,
+                duration / SimTime::TICKS_PER_MINUTE,
+                t.start.hour(),
+                t.start.minute()
+            ),
+        });
+    }
 }
 
 /// Schichtzeit: Anteil des harten Arbeitsblocks, in dem der Agent einen
@@ -217,7 +346,13 @@ pub(crate) fn check_attendance(
     place_of: &dyn Fn(ObjectId) -> Option<PlaceId>,
     violations: &mut Vec<Violation>,
 ) {
+    // Je Agent nach der Zeit sortiert: Niemand hat zwei Tasks zugleich.
+    let mut by_agent: BTreeMap<AgentId, Vec<&Task>> = BTreeMap::new();
+    for task in tasks {
+        by_agent.entry(task.agent).or_default().push(task);
+    }
     for (&id, resident) in residents {
+        let own = by_agent.get(&id).map_or(&[][..], Vec::as_slice);
         let Some(role) = &resident.role else {
             continue;
         };
@@ -248,9 +383,10 @@ pub(crate) fn check_attendance(
                     }
                     window.1 = window.1.min(departure);
                 }
-                let worked: u64 = tasks
+                let first = own.partition_point(|t| t.end <= window.0);
+                let worked: u64 = own[first..]
                     .iter()
-                    .filter(|t| t.agent == id)
+                    .take_while(|t| t.start < window.1)
                     .filter_map(|t| {
                         if t.duty {
                             Some((t.start, t.end))
@@ -311,20 +447,23 @@ pub(crate) fn check_opening(
 ) {
     let world = sim.world();
     let places = world.resource::<PlaceIndex>();
-    let objects = world.resource::<ObjectIndex>();
     let unit_of = |place: PlaceId| places.meta(place).and_then(|m| m.unit_id.clone());
-    let place_of = |object: ObjectId| {
-        objects
-            .0
-            .get(&object)
-            .and_then(|&e| world.get::<SmartObject>(e))
-            .map(|o| o.place)
-    };
+    let place_of = |object: ObjectId| place_of_object(sim, object);
     let workplace_kinds: BTreeSet<&str> = registry
         .roles
         .values()
         .filter_map(|r| r.workplace_kind.as_deref())
         .collect();
+    // Erste Ankunft an einer Pflicht je Tag und Einheit.
+    let mut first_on_duty: BTreeMap<(u64, String), SimTime> = BTreeMap::new();
+    for task in tasks.iter().filter(|t| t.duty) {
+        if let Some((at, object)) = task.arrived.zip(task.object)
+            && let Some(unit) = place_of(object).and_then(unit_of)
+        {
+            let first = first_on_duty.entry((at.day(), unit)).or_insert(at);
+            *first = at.min(*first);
+        }
+    }
     let copies = config.districts.len() > 1;
     for district in &config.districts {
         let (Some(def), Some(layout)) = (
@@ -356,14 +495,8 @@ pub(crate) fn check_opening(
                     }
                     let open_at = SimTime::at(day, 0, 0)
                         + u64::from(hours.open_minute) * SimTime::TICKS_PER_MINUTE;
-                    let first = tasks
-                        .iter()
-                        .filter(|t| t.duty)
-                        .filter_map(|t| t.arrived.zip(t.object))
-                        .filter(|&(a, _)| a.day() == day)
-                        .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
-                        .map(|(a, _)| a)
-                        .min();
+                    let first = first_on_duty.get(&(day, unit_id.clone())).copied();
+
                     let deadline = open_at + max_delay * SimTime::TICKS_PER_MINUTE;
                     let opens = format!(
                         "{}{} ({}) öffnet am {} um {:02}:{:02}",

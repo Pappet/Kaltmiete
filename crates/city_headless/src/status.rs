@@ -1,7 +1,7 @@
 //! Status-Effekte im Report (Issue #57).
 //!
 //! - **Erwartungen:** Wer krankgemeldet ist, muss an dem Tag nicht arbeiten, und
-//!   ein Laden ohne verfügbares Personal muss nicht öffnen ([`sick_days`],
+//!   ein Laden ohne verfügbares Personal muss nicht öffnen ([`SickDays`],
 //!   [`all_staff_sick`]).
 //! - **Kennzahlen** je Tag ([`StatusMetrics`]): Fälle, Dauer, Krankmeldungen und
 //!   Lohnausfall aus den Ereignissen; wer am Tagesende krank ist, aus dem Zustand,
@@ -82,68 +82,74 @@ pub(crate) fn active_cases(
     out
 }
 
-/// Kennzahlen des Spieltags `day` (0-basiert) aus allen Ereignissen vom Start bis
-/// zu seinem Ende und den dann laufenden Effekten `active`. Eine Krankmeldung
-/// zählt am Tag der Schicht; gemeldet wird sie Stunden vorher, womöglich schon am
-/// Vortag. Der Lohnausfall zählt am Zahltag.
-pub(crate) fn metrics(
-    events: &[StatusEvent],
-    active: BTreeMap<String, u32>,
-    residents: &BTreeMap<AgentId, Resident>,
-    day: u64,
-) -> StatusMetrics {
-    let mut m = StatusMetrics {
-        active,
-        ..Default::default()
-    };
-    // Beendete Fälle: Anzahl, Summe und größte Dauer in Ticks.
-    let mut ended: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
-    for e in events {
-        let Some(resident) = residents.get(&e.agent) else {
-            continue;
-        };
-        let today = e.at.day() == day;
-        match &e.kind {
-            StatusEventKind::Started { status, .. } if today => {
-                *m.started.entry(status.clone()).or_default() += 1;
-            }
-            StatusEventKind::Ended { status, since } => {
-                let ticks = e.at - *since;
-                let (n, sum, max) = ended.entry(status).or_default();
-                *n += 1;
-                *sum += ticks;
-                *max = ticks.max(*max);
-            }
-            StatusEventKind::SickNote { day: shift, .. } if *shift == day => {
-                // Ohne Rolle gibt es keine Schicht und keine Krankmeldung.
-                let role = resident.role.clone().unwrap_or_default();
-                *m.sick_shifts.entry(role).or_default() += 1;
-            }
-            StatusEventKind::WageLost { amount, .. } if today => {
-                m.lost_wages += *amount;
-            }
-            _ => {}
-        }
-    }
-    let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
-    for (status, (n, sum, max)) in ended {
-        m.mean_hours.insert(status.into(), hours(sum) / n as f64);
-        m.max_hours.insert(status.into(), hours(max));
-    }
-    m
-}
-
 /// Krankgemeldete Schichten: Agent und Spieltag (0-basiert).
 pub(crate) type SickDays = BTreeSet<(AgentId, u64)>;
 
-pub(crate) fn sick_days(events: &[StatusEvent]) -> SickDays {
-    events
-        .iter()
-        .filter_map(|e| match e.kind {
-            StatusEventKind::SickNote { day, .. } => Some((e.agent, day)),
-            _ => None,
-        })
-        .collect()
+/// Zählt die Ereignisse im Lauf mit.
+#[derive(Default)]
+pub(crate) struct StatusLog {
+    /// Beginn, Krankmeldung und Lohnausfall je Spieltag. Eine Krankmeldung zählt am Tag
+    /// der Schicht; gemeldet wird sie Stunden vorher, womöglich schon am Vortag. Der
+    /// Lohnausfall zählt am Zahltag.
+    days: BTreeMap<u64, StatusMetrics>,
+    /// Beendete Fälle seit dem Start: Anzahl, Summe und größte Dauer in Ticks.
+    ended: BTreeMap<String, (u64, u64, u64)>,
+    /// Alle Krankmeldungen, auch von Leuten, die keine Bewohner sind.
+    pub(crate) sick: SickDays,
+}
+
+impl StatusLog {
+    pub(crate) fn observe(
+        &mut self,
+        residents: &BTreeMap<AgentId, Resident>,
+        events: Vec<StatusEvent>,
+    ) {
+        for e in events {
+            if let StatusEventKind::SickNote { day, .. } = e.kind {
+                self.sick.insert((e.agent, day));
+            }
+            let Some(resident) = residents.get(&e.agent) else {
+                continue;
+            };
+            match e.kind {
+                StatusEventKind::Started { status, .. } => {
+                    *self.day(e.at.day()).started.entry(status).or_default() += 1;
+                }
+                StatusEventKind::Ended { status, since } => {
+                    let ticks = e.at - since;
+                    let (n, sum, max) = self.ended.entry(status).or_default();
+                    *n += 1;
+                    *sum += ticks;
+                    *max = ticks.max(*max);
+                }
+                StatusEventKind::SickNote { day, .. } => {
+                    // Ohne Rolle gibt es keine Schicht und keine Krankmeldung.
+                    let role = resident.role.clone().unwrap_or_default();
+                    *self.day(day).sick_shifts.entry(role).or_default() += 1;
+                }
+                StatusEventKind::WageLost { amount, .. } => {
+                    self.day(e.at.day()).lost_wages += amount;
+                }
+            }
+        }
+    }
+
+    fn day(&mut self, day: u64) -> &mut StatusMetrics {
+        self.days.entry(day).or_default()
+    }
+
+    /// Kennzahlen des Spieltags `day` (0-basiert), der gerade endet, mit den jetzt
+    /// laufenden Effekten `active`.
+    pub(crate) fn day_end(&mut self, active: BTreeMap<String, u32>, day: u64) -> StatusMetrics {
+        let mut m = self.days.remove(&day).unwrap_or_default();
+        m.active = active;
+        let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
+        for (status, &(n, sum, max)) in &self.ended {
+            m.mean_hours.insert(status.clone(), hours(sum) / n as f64);
+            m.max_hours.insert(status.clone(), hours(max));
+        }
+        m
+    }
 }
 
 /// Sind am Spieltag `day` alle krankgemeldet, die in der Einheit des Raums

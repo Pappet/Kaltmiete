@@ -15,11 +15,10 @@ use city_content::{
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_run::{Arrival, Nav, Plan};
 use city_sim::climate::outside_temperature;
-use city_sim::craft::{CRAFT_JOB_TASK, STANDBY_TAG};
 use city_sim::household::HouseholdChores;
 use city_sim::player::run_up_line;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{AccountId, CurrentTask, DayPlans, Households, Items, SimWorld, StatusEvent};
+use city_sim::{AccountId, CurrentTask, DayPlans, Households, Items, SimWorld};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bands;
@@ -68,20 +67,22 @@ pub use status::StatusMetrics;
 
 use business_report::{ClosingWatch, business_counters, business_metrics};
 use climate_report::ClimateSamples;
-use context::{Resident, place_of_object, residents_of, tags_of};
+use context::{Resident, RunContext, place_of_object};
 use goods_report::goods_metrics;
 use household_report::{
     household_keys_of, household_metrics, shelter_places, uses_shelter_with_home,
 };
 use lod_report::check_stuck_bodies;
-use maintenance_report::{check_repair_time, maintenance_metrics, permille};
+use maintenance_report::{check_repair_time, maintenance_metrics};
 use money_report::money_metrics;
 use player_report::PlayerLog;
 use queue_report::WaitStats;
 use rent_report::{check_rent_on_time, lettable_units, player_units, rent_metrics};
 use satisfaction::SatisfactionMetrics;
+use status::StatusLog;
 use task_report::{
-    Task, check_attendance, check_opening, check_unreachable, departures, handle_event, overlap,
+    TaskDay, TaskLog, check_attendance, check_duration, check_opening, check_unreachable,
+    departures,
 };
 
 /// Messraster für Bedürfnisse und steckende Agenten.
@@ -218,28 +219,16 @@ pub(crate) fn run_with_hook(
     let arrival = config.arrival()?;
     let entry = arrival.as_ref().map(|a| a.at);
     let (mut sim, resident_count) = city_run::build(config.plan(), registry)?;
-    let residents = residents_of(&sim, registry);
+    let ctx = RunContext::new(config, registry, &sim);
+    let residents = &ctx.residents;
+    let object_keys = &ctx.object_keys;
+    let label = |id: AgentId| ctx.label(id);
 
-    let mut tasks: Vec<Task> = Vec::new();
-    let mut open: BTreeMap<AgentId, Task> = BTreeMap::new();
-    let mut meals: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut aborts: BTreeMap<u64, BTreeMap<String, u32>> = BTreeMap::new();
+    let mut task_log = TaskLog::default();
+    let mut task_days: Vec<TaskDay> = Vec::new();
     let mut min_needs: BTreeMap<u64, BTreeMap<String, f32>> = BTreeMap::new();
     let mut stuck: BTreeMap<u64, BTreeSet<AgentId>> = BTreeMap::new();
     let mut wait_stats = WaitStats::default();
-    // Schlüssel `<viertel>/<objekt>` je platziertem Objekt (für die
-    // Warteschlangen), auch in Kopien des Viertels.
-    let object_keys: BTreeMap<ObjectId, String> = config
-        .districts
-        .iter()
-        .filter_map(|d| Some((d, registry.district_layout(d)?)))
-        .flat_map(|(d, layout)| {
-            layout
-                .placed_objects()
-                .iter()
-                .map(move |o| (city_sim::object_id(d, &o.key), format!("{d}/{}", o.key)))
-        })
-        .collect();
     // Strähne je Erwartung, Agent und Bedürfnis: mehrere Erwartungen zum
     // selben Bedürfnis (z. B. verschiedene Schwellen) zählen unabhängig.
     let mut need_streaks: BTreeMap<(usize, AgentId, String), u64> = BTreeMap::new();
@@ -254,11 +243,7 @@ pub(crate) fn run_with_hook(
             _ => None,
         })
         .collect();
-    let place_key = |place: PlaceId| -> String {
-        let mut layouts = config.districts.iter();
-        let key = layouts.find_map(|d| registry.district_layout(d)?.place_key(place));
-        key.map_or_else(|| format!("{place:?}"), str::to_owned)
-    };
+    let place_key = |place: PlaceId| ctx.place_key(place);
 
     let critical: Vec<(Vec<String>, f32, u64)> = config
         .expectations
@@ -272,13 +257,6 @@ pub(crate) fn run_with_hook(
             _ => None,
         })
         .collect();
-    let label = |id: AgentId| -> String {
-        let role = residents.get(&id).and_then(|r| r.role.as_deref());
-        match role.and_then(|r| registry.roles.get(r)) {
-            Some(def) => format!("{id} ({})", def.name),
-            None => id.to_string(),
-        }
-    };
 
     let conserve = config
         .expectations
@@ -333,8 +311,7 @@ pub(crate) fn run_with_hook(
             _ => None,
         })
         .collect();
-    // Status-Effekte (Issue #57): alle Ereignisse des Laufs.
-    let mut status_events: Vec<StatusEvent> = Vec::new();
+    let mut status_log = StatusLog::default();
     let mut status_days: Vec<StatusMetrics> = Vec::new();
     let mut deposit_days: Vec<DepositMetrics> = Vec::new();
     let mut empties = deposit_report::EmptiesLog::default();
@@ -384,24 +361,16 @@ pub(crate) fn run_with_hook(
             let Some(resident) = residents.get(&ev.agent) else {
                 continue;
             };
-            handle_event(
-                registry,
-                resident,
-                &ev,
-                &mut open,
-                &mut tasks,
-                &mut meals,
-                &mut aborts,
-            );
+            task_log.observe(registry, resident, &ev);
             wait_stats.observe(&ev);
             if no_unreachable {
-                violations.extend(check_unreachable(&ev, &label, &object_keys));
+                violations.extend(check_unreachable(&ev, &label, object_keys));
             }
             if uses_shelter_with_home(&sim, &shelter, &ev) {
                 *shelter_with_home.entry(ev.at.day()).or_default() += 1;
             }
         }
-        status_events.extend(sim.drain_status_events());
+        status_log.observe(residents, sim.drain_status_events());
         let empties_events = sim.drain_empties_events();
         collectors.observe(&sim, &empties_events);
         forage_log.observe_empties(&sim, &empties_events);
@@ -489,6 +458,7 @@ pub(crate) fn run_with_hook(
             runs_before = runs;
             let ledger = sim.ledger().clone();
             let day = now.day();
+            task_days.push(task_log.day_end(&ctx, day - 1));
             if conserve && let Some(v) = check_money_conservation(&money_before, &ledger, day) {
                 violations.push(Violation { at: now, ..v });
             }
@@ -550,7 +520,7 @@ pub(crate) fn run_with_hook(
                 let found = check_repair_time(
                     sim.defects(),
                     sim.craft_jobs(),
-                    &object_keys,
+                    object_keys,
                     max_hours,
                     (repair_checked, now),
                     None,
@@ -575,14 +545,14 @@ pub(crate) fn run_with_hook(
                     sim.contracts(),
                     sim.defects(),
                     registry,
-                    &object_keys,
+                    object_keys,
                     rates,
                     now,
                 ));
             }
             rent_before = sim.contracts().clone();
-            let active = status::active_cases(&sim, &residents);
-            status_days.push(status::metrics(&status_events, active, &residents, day - 1));
+            let active = status::active_cases(&sim, residents);
+            status_days.push(status_log.day_end(active, day - 1));
             // Nach dem Szenario und nicht nach dem Agenten: Den gibt es nach einer
             // Räumung nicht mehr, ihre Nachricht schon.
             player_days.push(has_player.then(|| player_log.finish_day(&sim, &mut violations)));
@@ -601,7 +571,7 @@ pub(crate) fn run_with_hook(
         let found = check_repair_time(
             sim.defects(),
             sim.craft_jobs(),
-            &object_keys,
+            object_keys,
             max_hours,
             (repair_checked, sim.now()),
             Some(sim.now()),
@@ -618,84 +588,24 @@ pub(crate) fn run_with_hook(
     }
     // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
     closings.flush(end);
-    // Am Laufende offene Tasks zählen bis zum Ende.
-    for (_, mut task) in std::mem::take(&mut open) {
-        task.end = end;
-        tasks.push(task);
-    }
+    let tasks = task_log.finish(end);
 
     let mut days = Vec::new();
-    // Kennzahlen je Kopf und je Rolle teilen durch den Stand vom Start, auch
-    // nach einem Auszug.
-    let residents_n = residents.len().max(1) as f64;
-    let mut role_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for r in residents.values() {
-        if let Some(role) = &r.role
-            && registry
-                .roles
-                .get(role)
-                .is_some_and(|d| !d.shifts.is_empty())
-        {
-            *role_counts.entry(role.clone()).or_default() += 1;
-        }
-    }
-    for (day, (hash, schedule_runs)) in hashes.into_iter().enumerate() {
+    for (day, ((hash, schedule_runs), done)) in hashes.into_iter().zip(task_days).enumerate() {
         let day = day as u64;
-        let window = (SimTime::at(day, 0, 0), SimTime::at(day + 1, 0, 0));
-        let mut sleep = 0;
-        let mut travel = 0;
-        let mut work: BTreeMap<String, u64> = BTreeMap::new();
-        // Handwerker (Issue #54): Zeit im Auftrag und in Bereitschaft.
-        let mut craft_job = 0;
-        let mut craft_standby = 0;
-        for t in &tasks {
-            let tags = tags_of(registry, &t.interaction);
-            if t.interaction == CRAFT_JOB_TASK {
-                craft_job += overlap((t.start, t.end), window);
-            } else if tags.iter().any(|tag| tag == STANDBY_TAG) {
-                craft_standby += overlap((t.start, t.end), window);
-            }
-            if tags.iter().any(|tag| tag == "sleep")
-                && let Some(arrived) = t.arrived
-            {
-                sleep += overlap((arrived, t.end), window);
-            }
-            // Ohne Ankunft (abgebrochen oder ersetzt) zählt der Weg bis
-            // zum Ende des Tasks.
-            travel += overlap((t.start, t.arrived.unwrap_or(t.end)), window);
-            if t.duty
-                && let Some(role) = residents.get(&t.agent).and_then(|r| r.role.clone())
-            {
-                *work.entry(role).or_default() += overlap((t.start, t.end), window);
-            }
-        }
-        let collected = |agent: AgentId| -> u64 {
-            let own = tasks.iter().filter(|t| {
-                let task = t.interaction.as_str();
-                t.agent == agent
-                    && [collector_report::ROUND_TASK, collector_report::RETURN_TASK].contains(&task)
-            });
-            own.map(|t| overlap((t.start, t.end), window)).sum()
-        };
-        let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
+        let collected = |agent| done.collecting.get(&agent).copied().unwrap_or(0);
         days.push(DayMetrics {
             day: day + 1,
             hash,
             schedule_runs,
-            sleep_hours: hours(sleep) / residents_n,
-            meals: f64::from(meals.get(&day).copied().unwrap_or(0)) / residents_n,
-            work_hours: role_counts
-                .iter()
-                .map(|(role, &n)| {
-                    let w = work.get(role).copied().unwrap_or(0);
-                    (role.clone(), hours(w) / n as f64)
-                })
-                .collect(),
-            travel_minutes: travel as f64 / SimTime::TICKS_PER_MINUTE as f64 / residents_n,
+            sleep_hours: done.sleep_hours,
+            meals: done.meals,
+            work_hours: done.work_hours,
+            travel_minutes: done.travel_minutes,
             min_needs: min_needs.remove(&day).unwrap_or_default(),
-            aborts: aborts.remove(&day).unwrap_or_default(),
+            aborts: done.aborts,
             stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
-            queue_wait: wait_stats.queue_wait(day, &object_keys),
+            queue_wait: wait_stats.queue_wait(day, object_keys),
             impatience: wait_stats.impatience.get(&day).copied().unwrap_or(0),
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
@@ -713,7 +623,7 @@ pub(crate) fn run_with_hook(
                     .unwrap_or_default()
             },
             maintenance: MaintenanceMetrics {
-                craftsman_utilization_permille: permille(craft_job, craft_job + craft_standby),
+                craftsman_utilization_permille: done.craftsman_utilization_permille,
                 ..maintenance_days
                     .get(day as usize)
                     .cloned()
@@ -767,7 +677,7 @@ pub(crate) fn run_with_hook(
     let departed = departures(sim.contracts());
     let left = |agent| departed.get(&residents.get(&agent)?.household?).copied();
     let collector_days: Vec<&CollectorMetrics> = days.iter().map(|d| &d.collectors).collect();
-    let sick = status::sick_days(&status_events);
+    let sick = status_log.sick;
     let collector_weeks = collectors.weeks(&collector_days, left, &sick);
     for expectation in &config.expectations {
         match expectation {
@@ -775,34 +685,15 @@ pub(crate) fn run_with_hook(
                 max_minutes,
                 allowed_tags,
             } => {
-                let max = u64::from(*max_minutes) * SimTime::TICKS_PER_MINUTE;
-                for t in &tasks {
-                    let tags = tags_of(registry, &t.interaction);
-                    let duration = t.duration_without_route();
-                    if duration > max && !tags.iter().any(|tag| allowed_tags.contains(tag)) {
-                        violations.push(Violation {
-                            day: t.start.day() + 1,
-                            at: t.start,
-                            agent: Some(label(t.agent)),
-                            rule: expectation.rule().into(),
-                            message: format!(
-                                "`{}` dauert ohne Weg {} min (ab {:02}:{:02}, erlaubt \
-                                 {max_minutes} min)",
-                                t.interaction,
-                                duration / SimTime::TICKS_PER_MINUTE,
-                                t.start.hour(),
-                                t.start.minute()
-                            ),
-                        });
-                    }
-                }
+                let limits = (*max_minutes, allowed_tags.as_slice());
+                check_duration(registry, &tasks, limits, &label, &mut violations);
             }
             Expectation::ShiftAttendance { min_share, roles } => {
                 let place_of = |object: ObjectId| place_of_object(&sim, object);
                 check_attendance(
                     config,
                     registry,
-                    &residents,
+                    residents,
                     &sick,
                     &departures(sim.contracts()),
                     &tasks,
@@ -898,7 +789,7 @@ pub(crate) fn run_with_hook(
                     config,
                     registry,
                     &sim,
-                    &residents,
+                    residents,
                     &sick,
                     &departures(sim.contracts()),
                     &tasks,
