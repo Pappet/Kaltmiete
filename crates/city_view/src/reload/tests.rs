@@ -207,7 +207,7 @@ fn assert_same(what: &str, frame: u32, left: &mut App, right: &mut App) {
 }
 
 /// Eine Vorlage aus `scenarios/start/`, darin `act`, dann der Stand als Datei.
-fn saved(dir: &Path, name: &str, act: impl FnOnce(&mut SimWorld)) -> std::path::PathBuf {
+pub(crate) fn saved(dir: &Path, name: &str, act: impl FnOnce(&mut SimWorld)) -> std::path::PathBuf {
     let args = args(dir);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scenario = root.join(format!("scenarios/start/{name}.ron"));

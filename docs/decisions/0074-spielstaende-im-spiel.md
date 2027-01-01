@@ -58,7 +58,8 @@ Simulation: Dort hat der Spieler weiter keinen (Notiz 0050, Frage 6).
 | macOS (ungetestet) | `~/Library/Application Support/Kaltmiete/spielstaende` |
 
 `--spielstaende DIR` überschreibt das. Jedes Spiel hat darin einen Ordner aus Name und Nummer
-(`anna-1`) mit `autosave_1` bis `autosave_3`, `schnell` und `schliessen`. Ein neues Spiel überschreibt so nie ein
+(`anna-1`) mit `autosave_1` bis `autosave_3`, `schnell` und `schliessen`, jeweils mit dem Protokoll
+daneben, und `sitzung`, dem verborgenen Beginn der letzten Sitzung (Notiz 0071). Ein neues Spiel überschreibt so nie ein
 altes, auch nicht mit demselben Namen. Ein Stand, der von Hand im Ordner liegt, lädt auch; das Spiel
 schreibt dann in einem neuen Ordner weiter, und er bleibt, wie er ist.
 
@@ -102,11 +103,9 @@ denselben Weg.
 
 ### Stelle für das Mitschreiben
 
-Ein Protokoll ab einem Stand (Notiz 0071) beginnt an zwei Stellen: `session::save`, wo ein Stand
-entsteht, und `reload::enter`, wo ein Spiel beginnt. Der Takt sendet weiter nur an einer Stelle
-(`Clockwork::send`). Gebaut ist es hier nicht. Vorbereitet ist `SessionLog::store`: Es nimmt einen
-Stand mit Name und Blick und beginnt das Protokoll daneben. Offen bleibt dabei, dass es selbst und damit
-im Bild schreibt; dafür müsste es das Schreiben an den eigenen Thread abgeben.
+*Nachtrag 2027-01-01:* Gebaut mit #173, siehe Nachtrag in Notiz 0071. Ein Protokoll beginnt in
+`Session::write`, also an jedem Stand, und gleich nach `reload::enter` an `sitzung`. Geschrieben wird es
+im selben eigenen Thread wie die Stände.
 
 Ein Stand mit Name und Blick taugt für `--replay` und `--package` (Test
 `stand_der_ansicht_nachspielen`). Ein Fehlerpaket enthält damit den eingegebenen Namen (Frage 15).
