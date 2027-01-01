@@ -510,3 +510,59 @@ Test: `craftsman_waits_at_home_instead_of_driving_to_the_workshop`.
   dem Startguthaben.
 - Ein Auszug storniert Aufträge, die der Haushalt selbst erteilt hat. Ein Mangel in der
   leeren Wohnung bleibt offen; war er noch nicht gemeldet, meldet ihn niemand mehr.
+
+## Nachtrag: Auswärtiger Betrieb nach dem Auszug des Handwerkers (Issue #221, 2026-12-31)
+
+**Befund.** Zieht der einzige Handwerker aus, nahm niemand mehr einen Auftrag an. Mängel
+sammelten sich, und auch Vermieter, die reparieren lassen, verloren ihre Mieter (Notiz 0048,
+Folgen). Von selbst kam das in 144 Läufen über 56 Tage nicht vor.
+
+**Umgesetzt.** Alles Weitere ist vorläufig, siehe Fragen.
+
+- Verliert ein Viertel seinen letzten Handwerker, nimmt ein auswärtiger Betrieb die Aufträge an.
+  Ein Viertel, das nie eine Werkstatt hatte, hat weiter keinen Betrieb.
+- **Teurer:** Anfahrt und Arbeitszeit kosten 150 % (`outside_price_percent`), Material kostet
+  gleich viel. Eine Heizung kostet 114,50 € statt 79 €.
+- **Später:** Beginn frühestens zwei Tage nach der Vergabe (`outside_lead_minutes`), in der
+  Arbeitszeit der Rolle. Einen Rückstand hat er nicht.
+- **Kein Agent:** Niemand fährt sichtbar vor. Der Auftrag wartet in der Schlange, nach der
+  Arbeitszeit ist das Objekt heil und der Preis gebucht. Der Zustand danach ist die Mitte des
+  Bereichs der Reparatur (75), ohne Zufall.
+- Der Spieler kann einen wartenden Auftrag weiter als Gelegenheitsjob übernehmen. Der Betrieb tritt dann
+  ohne Kosten zurück. Ist er fertig, bevor der Spieler angenommen hat, ist der Job weg.
+- Die alten Aufträge gibt der Betrieb wie bisher auf; die Eigentümer vergeben sie am Folgetag neu.
+- Kein neuer gespeicherter Zustand, kein neues Format. Solange der Handwerker da ist, bleiben alle
+  Hashes gleich.
+
+**Messung.** `mini_56_tage_gebraucht` mit kaputter Heizung in `a_flat_5`, je 12 Seeds. Der
+Handwerker zieht in jedem Lauf an Tag 19 aus.
+
+| | bisher | auswärtiger Betrieb |
+| --- | --- | --- |
+| **`landlord_a` repariert nie:** Reparaturen nach dem Auszug | 0 | 5 bis 9 |
+| offene Mängel am Ende | 15 bis 20 | 8 bis 13 |
+| Auszüge aus Haus B | 0 bis 3 | 0 |
+| Auszüge aus Haus A, seiner eingeschlossen | 2 bis 4 | 2 bis 4 |
+| **Alle Eigentümer starten mit 0 €:** Reparaturen nach dem Auszug | 0 | 10 bis 16 |
+| offene Mängel am Ende | 13 bis 18 | 2 bis 5 |
+| Auszüge aus Haus B | 0 bis 3 | 0 |
+| Auszüge aus Haus A, seiner eingeschlossen | 1 bis 4 | 1 |
+
+„Alle Eigentümer mit 0 €“ hat dieselbe kaputte Heizung. Offen bleiben in der ersten Lage vor allem
+Mängel in Haus A, dessen Eigentümer nie repariert.
+
+**Nicht gelöst:** Die Werkstatt bleibt leer, bis es Neuvermietung gibt (M5). Von der Meldung bis zur
+Reparatur vergehen bis zu 103 Stunden, `RepairTime(72)` hielte ein solcher Lauf also nicht.
+
+**Fragen an Peter.**
+
+1. **Vorläufig, Frage an Peter:** Soll ein auswärtiger Betrieb einspringen? Empfehlung: ja.
+   Notiz 0048 (Frage 5) empfahl, die Lücke in M2 hinzunehmen und das später so zu lösen.
+2. **Vorläufig, Frage an Peter:** 150 % und zwei Tage? Empfehlung: ja. Die Folge bleibt spürbar,
+   aber Haus B verliert niemanden mehr.
+
+Tests: `last_craftsman_leaving_gives_up_district_jobs`,
+`every_priced_type_can_be_repaired_from_outside`,
+`auswaertiger_betrieb_laesst_dem_spieler_den_vortritt`,
+`auswaertiger_betrieb_ist_schneller_als_die_annahme`, `nie_beide_am_selben_mangel` (`city_sim`),
+`repairs_go_on_after_the_only_craftsman_moved_out` (`city_headless`, Seeds 1–3, in CI).
