@@ -82,9 +82,15 @@ const MAT_MM: i32 = 30;
 const BEANIE_EVERY: u64 = 3;
 const BEANIE_SALT: u64 = 0x6265_616e_6965_0000;
 
-/// Outfits mit eigenem Hut; sie bekommen keinen zweiten. Vorläufig: nach der Beschreibung der
-/// Pakete, an den gebauten Figuren hat es noch niemand geprüft.
-const HATTED: [&str; 3] = ["man_worker", "man_farmer", "woman_worker"];
+/// Outfits, die keinen zweiten Hut bekommen, weil sie schon etwas auf dem Kopf haben (Notiz 0079,
+/// dort stehen auch die aus den Paketen, die hier noch niemand trägt).
+const HATTED: [&str; 5] = [
+    "man_worker",
+    "man_farmer",
+    "man_punk",
+    "woman_worker",
+    "woman_punk",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
