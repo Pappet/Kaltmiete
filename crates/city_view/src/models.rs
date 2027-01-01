@@ -31,6 +31,7 @@ use city_content::{GIG_CRATE_TAG, Registry};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::lit::Facing;
 use city_graybox::{Furnishing, Placement};
+use city_materials::Shared;
 
 use crate::doors::{HANDLE_REACH, LEAF, LeafKind};
 use crate::furniture::{FurnitureItem, FurnitureView};
@@ -38,6 +39,7 @@ use crate::gig_crates;
 use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
+use crate::wear::{FURNITURE_ROW, owner};
 
 pub mod decor;
 mod goods;
@@ -139,6 +141,8 @@ impl Surface {
 /// Vorderseite +Z.
 #[derive(Clone, Debug)]
 struct Part {
+    /// Name des Materials im GLB: Nach ihm richtet sich, wie es altert.
+    name: Arc<str>,
     surface: Surface,
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
@@ -214,6 +218,8 @@ struct Shape {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    /// Wem die Ecke gehört ([`Shared`]); leer, wenn das Mesh nicht altert.
+    owners: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
 
@@ -250,15 +256,24 @@ impl Shape {
         }
     }
 
+    /// Alle Ecken seit dem letzten Aufruf gehören zu `owner`.
+    fn own(&mut self, owner: [f32; 2]) {
+        self.owners.resize(self.positions.len(), owner);
+    }
+
     fn mesh(self) -> Mesh {
-        Mesh::new(
+        let mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
-        .with_inserted_indices(Indices::U32(self.indices))
+        .with_inserted_indices(Indices::U32(self.indices));
+        match self.owners.is_empty() {
+            true => mesh,
+            false => mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.owners),
+        }
     }
 }
 
@@ -376,21 +391,24 @@ impl Model {
         meshes.collect()
     }
 
-    /// Das Modell als bewegliches Türblatt, um `by` verschoben: ein Mesh je Oberfläche.
-    /// `uv` nennt das Licht eines Dreiecks (ohne die Verschiebung).
+    /// Das Modell als bewegliches Türblatt, um `by` verschoben: ein Mesh je Material.
+    /// `uv` nennt das Licht eines Dreiecks (ohne die Verschiebung), `owner` seinen Zustand.
     pub fn leaf_meshes(
         &self,
         by: Vec3,
+        owner: [f32; 2],
         uv: impl Fn([Vec3; 3], Facing) -> [f32; 2],
-    ) -> Vec<(Surface, Mesh)> {
-        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+    ) -> Vec<(Surface, Arc<str>, Mesh)> {
+        let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
         for part in &self.parts {
-            out.entry(part.surface.key())
-                .or_insert_with(|| (part.surface, Shape::default()))
-                .1
-                .push(part, (|v| v, by), &uv);
+            let (_, shape) = out
+                .entry((part.surface.key(), part.name.clone()))
+                .or_insert_with(|| (part.surface, Shape::default()));
+            shape.push(part, (|v| v, by), &uv);
+            shape.own(owner);
         }
-        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
+        let meshes = out.into_iter();
+        let meshes = meshes.map(|((_, name), (s, shape))| (s, name, shape.mesh()));
         meshes.collect()
     }
 
@@ -507,6 +525,7 @@ fn read_part(primitive: &gltf::Primitive, to_object: Mat4, blob: &[u8]) -> Resul
         triangles.iter_mut().for_each(|t| t.swap(1, 2));
     }
     Ok(Part {
+        name: primitive.material().name().unwrap_or_default().into(),
         surface: read_surface(&primitive.material())?,
         positions,
         normals,
@@ -894,33 +913,38 @@ pub fn origin(p: &Placement) -> Vec3 {
 struct Batch {
     building: Option<String>,
     floor: i8,
+    name: Arc<str>,
     surface: Surface,
     shape: Shape,
 }
 
 impl Batch {
-    /// Hängt `part` an der Pose von `p` an, im Licht seines Raums.
-    fn push(&mut self, part: &Part, p: &Placement, light: &LightMap) {
+    /// Hängt `part` an der Pose von `p` an, im Licht seines Raums und mit der Nummer des
+    /// Möbels.
+    fn push(&mut self, part: &Part, (i, p): (usize, &Placement), light: &LightMap) {
         let at = (|v| turn(p.pose.rot, v), origin(p));
         self.shape
             .push(part, at, |_, facing| light.uv(Some(p.place), facing));
+        self.shape.own(owner(FURNITURE_ROW, i));
     }
 }
 
 /// Alle Möbel mit Modell an ihrer Pose, zusammengefasst je (Gebäude, Stockwerk,
-/// Oberfläche).
+/// Material).
 fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
-    let mut out: BTreeMap<(Option<&str>, i8, SurfaceKey), Batch> = BTreeMap::new();
-    for p in &furn.placements {
+    let mut out: BTreeMap<_, Batch> = BTreeMap::new();
+    for (i, p) in furn.placements.iter().enumerate() {
         for part in models.of(p).iter().flat_map(|m| &m.parts) {
-            out.entry((p.building.as_deref(), p.floor, part.surface.key()))
+            let key = (p.building.as_deref(), p.floor, part.surface.key());
+            out.entry((key, part.name.clone()))
                 .or_insert_with(|| Batch {
                     building: p.building.clone(),
                     floor: p.floor,
+                    name: part.name.clone(),
                     surface: part.surface,
                     shape: Shape::default(),
                 })
-                .push(part, p, light);
+                .push(part, (i, p), light);
         }
     }
     out.into_values().collect()
@@ -975,6 +999,7 @@ pub fn spawn(
             Name::new(format!("modell {place} {}", item.floor)),
             Mesh3d(mesh),
             MeshMaterial3d(material),
+            Shared(batch.name.to_string()),
             NotShadowCaster,
             view.visibility(cut, &item),
             item,
