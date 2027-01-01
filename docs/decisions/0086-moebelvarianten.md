@@ -63,11 +63,13 @@ weiter hinten.
   Katalog schlägt Objekttypen nach ihrem Namen nach und hat vier Einträge mehr.
 - **Kulisse nach Vorlagen** (Notiz 0083): kein Stück fällt weg, in den Wohnzimmern rücken einige, weil
   die Spüle breiter ist.
-- **Esstische mit 0,8 statt 0,7 m Platz ringsum.** Der Weg vom Herd um den Tisch ins Schlafzimmer war
+- **Esstische mit 0,9 statt 0,7 m Platz ringsum.** Der Weg vom Herd um den Tisch ins Schlafzimmer war
   in B1 schon vorher so lang, dass der Körper in LOD 0 genau die erlaubten 24 Ticks zu spät kam. Neben
-  der Spüle rückte der Tisch um 20 cm, und es wurden 27. Mit 0,8 m sind es auf sechs Seeds höchstens
-  17, ohne Tisch wären es 12. Die Grenze im Test bleibt. Alle 13 Tische finden weiter Platz und rücken
-  um 10 bis 50 cm.
+  der Spüle rückte der Tisch um 20 cm, und es wurden 27. Mit 0,9 m sind es auf sechs Seeds höchstens
+  16, ohne Tisch wären es 12. Die Grenze im Test bleibt. Alle 13 Tische finden weiter Platz.
+  0,8 m hätte dafür auch gereicht, stellt in B2 aber den Wäscheständer in die Raummitte: Beim Rennen
+  trägt es den Spieler dann in der Kurve gegen die Sofaseite, und `mini_rundgang` meldet das Abgleiten
+  als Hängen.
 - **Dreiecke der Möbel in `mini`:** 21 288 mehr, gerechnet aus dem Katalog: Metallbett 9 330,
   Papierkorb 6 048, Spüle 3 030, Röhrenfernseher 2 880. Die Bildrate ist nicht gemessen.
 
