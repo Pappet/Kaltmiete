@@ -40,6 +40,7 @@ Das ist bekannt oder so gewollt:
 - [ ] Den ganzen Tag nur mit Anzeige und Fadenkreuz spielen, ohne `F7` (#165).
 - Anzeige: fünf Balken statt Zahlen, ab wann gelb und rot (0057/12, 0057/13). Stören Bodentexte oder Kästen?
 - Metallbett (0086/1), nackte Birne (0085/4), kahle Einrichtung mit Koffer und Karton (0083).
+- Kein Waschtisch im Bad und eine fast leere Küche (0090/2).
 - Ein Schalter je Raum (0068/3). Das Licht ist beim Einzug an (0068/4).
 - Die Wohnungstür bleibt offen, wenn man sie offen lässt (0068/9), ohne Folgen (0068/13).
 - Man sieht nicht, dass die Dusche fehlt: Findet man den Waschraum im Gemeindezentrum (0067/7)?
@@ -153,6 +154,9 @@ Im Beobachter (`Tab`), während er arbeitet:
   bis 0079/11, #279).
 - Wohnungen: voll genug, Vorhänge, Essen auf Tischen als Kulisse (0083/1 bis 0083/3, #273, #274).
   Röhrenfernseher auf dem Boden, nur ohne Arbeit (0086/3, 0086/4).
+- Küchen und Bäder: Waschtisch nur als Kulisse (0090/1), Spüle getrennt von Herd und Kühlschrank (0090/3),
+  hoher Hängeschrank in B4, B6 und C2 (0090/4), Waschmaschine in 10 von 13 Bädern (0090/5), Essen und Geschirr
+  kann man nicht nehmen (0090/6).
 - Läden, Büro, Keller und Treppenhäuser (#275, #277).
 - `F` folgt dem Bewohner unter der Maus, `V` senkt das Stockwerk: Geht das am Touchpad (`docs/compat.md`)?
 
