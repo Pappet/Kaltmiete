@@ -1,0 +1,37 @@
+# Aufnahmeserie „Treppenhäuser und Keller“ (Issue #275, Notiz 0075).
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --shots crates/city_view/shots/treppenhaeuser.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:10.0,0,1.9,-20,-5       alle treppe_01_a_haustuer.png     # Klingel rechts neben der Tür
+2 12:00 fp:9.6,0,-0.9,-22,-12      alle treppe_02_a_briefkaesten.png
+2 12:00 fp:8.6,0,-10.5,-160,-8     alle treppe_03_a_flur.png         # wie in der Messszene
+2 12:00 fp:10.0,0,-6.9,10,-25      alle treppe_04_a_hoftuer.png
+2 12:00 fp:9.6,3,-7.9,-50,-28      alle treppe_05_a_1og.png          # Müllsack, Fußmatte
+2 12:00 fp:10.6,3,-3.8,140,-18     alle treppe_06_a_1og_fenster.png
+2 12:00 fp:10.6,6,-9.9,75,-28      alle treppe_07_a_2og.png
+2 12:00 fp:8.8,6,-3.6,-135,-15     alle treppe_08_a_2og_fenster.png
+2 12:00 fp:32.0,0,1.9,-20,-5       alle treppe_09_b_haustuer.png
+2 12:00 fp:31.2,0,-0.9,-30,-12     alle treppe_10_b_eingang.png      # Briefkästen, Fahrrad
+2 12:00 fp:32.6,0,-8.6,55,-10      alle treppe_11_b_zaehler.png
+2 12:00 fp:31.6,3,-7.9,-50,-28     alle treppe_12_b_1og.png
+2 12:00 fp:32.6,6,-3.8,140,-18    alle treppe_13_b_2og_fenster.png
+2 12:00 fp:32.6,9,-3.8,140,-18     alle treppe_14_b_3og_fenster.png
+2 12:00 fp:54.0,0,1.9,-20,-5       alle treppe_15_c_haustuer.png
+2 12:00 fp:53.2,0,-0.9,-30,-12     alle treppe_16_c_eingang.png
+2 12:00 fp:54.6,0,-8.2,35,-20      alle treppe_17_c_flur.png
+2 12:00 fp:53.9,3,-7.9,70,-35      alle treppe_18_c_1og.png          # leere Wohnung, alte Post
+2 12:00 fp:11.2,-3,-8.3,-8,-8      alle keller_01_treppenfuss.png
+2 12:00 fp:14.3,-3,-9.9,0,-25      alle keller_02_werkbank.png
+2 12:00 fp:16.9,-3,-9.8,-90,-5     alle keller_03_regale.png
+2 12:00 fp:4.2,-3,-8.6,30,-10      alle keller_04_heizung.png
+2 12:00 fp:3.8,-3,-5.6,90,-15      alle keller_05_fahrraeder.png
+2 12:00 fp:3.2,-3,-3.0,165,-15     alle keller_06_abgestelltes.png
+2 12:00 fp:15.2,-3,-4.0,-145,-12   alle keller_07_umzug.png
+2 21:00 fp:10.0,0,1.9,-20,-5       alle abend_01_a_haustuer.png
+2 21:00 fp:9.6,0,-0.9,-22,-12      alle abend_02_a_briefkaesten.png
+2 21:00 fp:9.6,3,-7.9,-50,-28      alle abend_03_a_1og.png
+2 21:00 fp:31.2,0,-0.9,-30,-12     alle abend_04_b_eingang.png
+2 21:00 fp:53.2,0,-0.9,-30,-12     alle abend_05_c_eingang.png
+2 21:00 fp:14.3,-3,-9.9,0,-25      alle abend_06_keller.png
