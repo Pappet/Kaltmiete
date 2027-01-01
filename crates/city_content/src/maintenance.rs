@@ -6,8 +6,8 @@
 //!   führt `state.broken` als Bool, hat eine Interaktion mit dem Tag
 //!   `repair` und einen Eintrag in `maintenance.repairs`, dessen Ersatzteil
 //!   eine Ware ist.
-//! - **Regel 3:** Interaktionen mit `MayModify` erlauben keinen
-//!   Spielermodus, außer mit `Gig(Repair)`.
+//! - **Regel 3:** Interaktionen mit `MayModify` erlauben den Spielermodus nur
+//!   mit `Gig(Repair)` oder mit eigenem Werkzeug und Ersatzteil.
 //! - **Regel 4:** `maintenance` nennt nur bekannte Politiken, die Rolle des
 //!   Handwerksbetriebs steht in `roles.ron`.
 //! - **Regel 8:** Ausrüstung (Ersatzteile und Werkzeug) trägt keinen Tag,
@@ -122,30 +122,28 @@ fn check_failing_types(registry: &Registry, issues: &mut Issues) {
     }
 }
 
-/// Regel 3, **vorläufig für M2**: Reparieren darf nur der beauftragte
-/// Handwerker (NPC), und der Spieler nur mit einem Gelegenheitsjob (`Gig(Repair)`, Notiz
-/// 0064). Die Regel fällt mit 5.3/5.5, wenn der Spieler selbst
-/// reparieren oder als Eigentümer ändern darf (Projektplan: `repair.radiator`
-/// mit `modes: [Npc, PlayerActive, PlayerAuto]`).
+/// Regel 3: Mit `MayModify` repariert der Spieler als Gelegenheitsjob (`Gig(Repair)`, Notiz
+/// 0064) oder im eigenen Haus mit eigenen Mitteln (Notiz 0097). Ohne Job braucht es deshalb
+/// Werkzeug und ein Ersatzteil, das dabei verbraucht wird.
 fn check_may_modify(registry: &Registry, issues: &mut Issues) {
     for interaction in registry.interactions.values() {
-        let modifies = interaction
-            .conditions
-            .iter()
-            .any(|c| matches!(c, Condition::MayModify));
+        let modifies = interaction.conditions.contains(&Condition::MayModify);
         let player = interaction
             .modes
             .iter()
             .any(|m| matches!(m, ExecutionMode::PlayerActive | ExecutionMode::PlayerAuto));
         let gig = gig_steps(interaction).any(|step| step == GigStep::Repair);
-        if modifies && player && !gig {
+        let toolbox = Condition::InventoryHasTag(TOOLBOX_TAG.into());
+        let own_means = interaction.conditions.contains(&toolbox)
+            && (interaction.effects.iter()).any(|e| matches!(e, Effect::ConsumeTag(_)));
+        if modifies && player && !gig && !own_means {
             issues.push(
                 Rule::Schema,
                 INTERACTIONS,
                 invalid(
                     &interaction.id,
-                    "MayModify mit Spielermodus nur mit Gig(Repair): sonst repariert der \
-                     beauftragte Handwerker"
+                    "MayModify mit Spielermodus nur mit Gig(Repair) oder mit Werkzeug und \
+                     Ersatzteil: sonst repariert er im eigenen Haus umsonst"
                         .into(),
                 ),
             );

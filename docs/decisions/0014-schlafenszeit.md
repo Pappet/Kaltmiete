@@ -1,8 +1,9 @@
 # 0014 – Schlafenszeit
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #36, Rest von #33)
+- **Ergänzt durch:** 0016 (Weckreiz), 0022 (Notdusche in der Schlafenszeit)
 
 ## Kontext
 

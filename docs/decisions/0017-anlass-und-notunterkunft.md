@@ -1,8 +1,11 @@
 # 0017 – Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #46)
+- **Ergänzt durch:** 0022 (Anlass auch durch den Morgenbonus), 0027
+  (`HomelessOrLacking`), 0030 (gleiche Objekte), 0048 (Werte in `balance.ron`), 0067
+  (Untätige verbringen ihre Freizeit, Waschraum), 0070 (Spieler ohne Wohnung)
 
 ## Kontext
 

@@ -173,8 +173,8 @@ davon bleibt die Fahrbahn für die Tram frei. Die Laternen gehen mit der
 Dunkelheit an und aus (Notiz 0085).
 
 **Nicht aufgestellt:** `house_number` zeigt die 14, die Häuser sind 3, 5 und 7. `shop_sign` zeigt ein
-Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk. Der kahle Baum wartet auf
-Jahreszeiten.
+Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk; beide haben seit dem Nachtrag
+„Hausnummern und Ladenschilder“ eigene Schilder. Der kahle Baum wartet auf Jahreszeiten.
 
 **Schmutz** (Notiz 0069): Auch die Tonnen der Höfe verschmutzen ihre Umgebung, obwohl sie nur
 Kulisse sind.
@@ -237,3 +237,28 @@ Wie viel Zeit das spart, ist nicht gemessen.
 
 **Verworfen:** Keine Schatten von Kleinkram. Alles unter 25 cm macht nur 4 % der Dreiecke in den
 Schatten der Kulisse aus.
+
+## Nachtrag: Hausnummern und Ladenschilder (2027-01-01)
+
+**Festgelegt (Peter, 2027-01-01):** Die Häuser bekommen eigene Hausnummern (3, 5, 7), Bäckerei und Kiosk
+eigene Ladenschilder.
+
+Vorläufig, von der Sitzung entschieden:
+
+1. **Hausnummern** sind `house_number_3`, `_5` und `_7`: Platte, Rahmen und Farben wie beim Schild mit der
+   14, die eine Ziffer etwas größer. Sie hängen über der Klingel rechts neben der Haustür.
+2. **Ladenschilder** sind `shop_sign_bakery` mit einer Brezel und `shop_sign_kiosk` mit einer
+   Getränkeflasche: derselbe Leuchtkasten wie am Maklerbüro, nur das Zeichen ist neu. Beide Zeichen sind
+   symmetrisch und damit von keiner Seite spiegelverkehrt. Sie hängen neben der Ladentür und leuchten
+   immer (Notiz 0085), mit 2,1 m etwas tiefer als am Maklerbüro: Sonst verdeckt die Markise des Kiosks von
+   Westen den Flaschenhals.
+3. **Bäckerei, Kiosk und Gemeindezentrum** (4, 6 und 8) haben keine Hausnummer.
+
+`city_graybox/tests/schilder.rs` vergleicht jedes Nummernschild mit der Adresse des Hauses, neben dessen Tür
+es hängt, und jedes Ladenschild mit seinem Laden. Dass die Ziffer im Modell zur ID passt, prüft kein Test;
+das zeigt das Vorschaubild.
+
+In Dreiecken: 164, 152 und 124 für die Nummern (die 14 hat 192), 568 für die Brezel und 440 für die Flasche
+(das Haus hat 392), zusammen 1 448. Von der anderen Straßenseite sind die Nummern bei Tag in Full HD gerade
+noch zu lesen, nachts nur von nah. Die Ladenschilder sieht man entlang der Straße; von genau gegenüber zeigt
+der Kasten wie am Maklerbüro nur seine Kante.

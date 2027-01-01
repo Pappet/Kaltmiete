@@ -1,8 +1,11 @@
 # 0007 – Aktionswahl (Utility-AI) im MVP
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-13
 - **Phase:** 1 (M1, Aufgabe 1.7, Issue #10)
+- **Ergänzt durch:** 0022 (Morgenbonus, kritischer Durst geht vor), 0046 (Pflicht
+  über die eigene Rolle), 0048 (Werte in `balance.ron`), 0053 (Vorrang und
+  Wiedervorlage vor der Schicht), 0067 (Freizeit der Untätigen); weitere unter Folgen
 
 ## Kontext
 
@@ -17,6 +20,8 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   5 (offen), wenn kein Tag der Interaktion im aktiven Block erlaubt ist.
   Persönlichkeitsgewichte 1 ± 0,2–0,4 je nach Bedürfnis; Vorlieben in M1 nur
   über Sparsamkeit (selbst kochen statt kaufen, ±5).
+  *Nachtrag:* Die Zahlen stehen seit Notiz 0048 in `balance.ron`, Abschnitt
+  `decision`. Die Persönlichkeitsgewichte bleiben im Code.
 - **Auswahl:** höchstens drei Kandidaten mit positivem Score und mindestens
   50 % des besten Scores, gewichtet nach Score, genau ein Wurf aus `AgentRng`.
   Ohne Kandidaten wartet der Agent 10–60 Minuten, höchstens bis zum nächsten
@@ -24,6 +29,8 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
 - **Pflichtdruck** zählt nur für Interaktionen mit einem `duty_tag` der eigenen
   Rolle an Orten, an denen der Agent Personal ist (Arbeitsplatz und dessen
   Einheit, `staff_access`).
+  *Nachtrag:* Seit Notiz 0046 (#79) zählt auch ein Task, der mit `HasRole` die
+  eigene Rolle verlangt, an jedem Ort.
 - **Öffnungszeiten** werden am Ziel zum Ankunftszeitpunkt (jetzt + Wegzeit)
   geprüft, unterwegs nur die statischen Zugangsregeln.
 - **Übergang bis #11/#12:** Ziele im aktuellen Raum startet die Aktionswahl

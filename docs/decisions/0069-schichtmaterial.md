@@ -1,6 +1,6 @@
 # 0069 – Schichtmaterial: Stapel, Auflagen und Umgebung
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-31
 - **Phase:** 3
 - **Berührt:** 0005 (Graubox), 0044 (Tageslicht), 0055 (Möbelmodelle)

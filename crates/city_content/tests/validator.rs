@@ -1087,17 +1087,14 @@ fn failing_type_needs_repair_and_part() {
     assert!(report.findings.is_empty(), "{report}");
 }
 
-/// Issue #54, Ladeprüfung 2.8 Regel 3 (vorläufig für M2): `MayModify` nur
-/// ohne Spielermodus.
+/// Ladeprüfung 2.8 Regel 3 (seit Notiz 0097): Ohne Gelegenheitsjob repariert der Spieler nur
+/// mit eigenem Werkzeug.
 #[test]
-fn may_modify_without_player_mode() {
+fn player_repairs_with_own_tools() {
     let mut v = validator();
-    v.registry_mut()
-        .interactions
-        .get_mut("repair.stove")
-        .unwrap()
-        .modes
-        .push(city_content::ExecutionMode::PlayerAuto);
+    let stove = v.registry_mut().interactions.get_mut("repair.stove");
+    let toolbox = city_core::rules::Condition::InventoryHasTag("toolbox".into());
+    stove.unwrap().conditions.retain(|c| *c != toolbox);
     let report = v.report();
     assert_only(&report, Rule::Schema, &["repair.stove"]);
     assert!(

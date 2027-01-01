@@ -1282,6 +1282,8 @@ pub struct ActorRights {
     pub gigs: GigRights,
     /// Schritte nach einer Räumung (Issue #171), nur beim Spieler.
     pub lodging: LodgingRights,
+    /// Was er im eigenen Haus selbst repariert (Notiz 0097), nur beim Spieler.
+    pub own_repair: Option<ObjectId>,
 }
 
 impl ActorRights {
@@ -1291,14 +1293,14 @@ impl ActorRights {
             commission: crate::craft::commission_of(world, agent),
             gigs: crate::player::gig::rights(world, agent),
             lodging: crate::player::lodging::rights(world, agent),
+            own_repair: crate::player::estate::repair::own_object(world, agent),
         }
     }
 
-    /// `MayModify`: beauftragter Handwerker am Objekt oder Eigentümer des
-    /// Objekts. In M2 ist kein Agent Eigentümer (`owner_agent` immer
-    /// `None`); der Arm bleibt für den Spieler als Vermieter.
-    pub fn may_modify(&self, object: ObjectId, owner_agent: Option<AgentId>, me: AgentId) -> bool {
-        self.commission == Some(object) || owner_agent == Some(me)
+    /// `MayModify`: beauftragter Handwerker am Objekt oder sein Eigentümer, der es sich
+    /// vorgenommen hat.
+    pub fn may_modify(&self, object: ObjectId) -> bool {
+        [self.commission, self.own_repair].contains(&Some(object))
     }
 }
 

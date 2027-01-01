@@ -1,8 +1,11 @@
 # 0010 – Möblierung und Belegung im Viertel-Format
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.2, Issue #5)
+- **Ergänzt durch:** 0026 (Werkzeug und Ersatzteile im Kiosk), 0027 (Objekte der
+  Tafel, Startwerte je Wohnung), 0028 (Startzustand je Objekt), 0035 (Pose im Raum),
+  0046 (`workplace_place` als Treffpunkt einer Rolle)
 
 ## Kontext
 
