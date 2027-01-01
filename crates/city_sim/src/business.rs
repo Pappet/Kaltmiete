@@ -58,6 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod drinks;
+pub(crate) use drinks::{drinking_spots, sold_for_hours};
 
 // ---------------------------------------------------------------------------
 // Abgeleitet aus dem Content (nicht im Hash)

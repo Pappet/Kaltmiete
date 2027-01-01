@@ -29,12 +29,12 @@ drawers = [
 
 # Je zwei Messing-Knäufe pro Schublade
 _knob_l = union([
-    cyl(0.006, 0.014, segs=12, axis=y, at=(-0.22, -d/2 - 0.020, 0)),
-    sphere(0.014, segs=14, rings=10) | move(-0.22, -d/2 - 0.029, 0),
+    cyl(0.006, 0.014, segs=6, axis=y, at=(-0.22, -d/2 - 0.020, 0)),
+    sphere(0.014, segs=8, rings=4) | move(-0.22, -d/2 - 0.029, 0),
 ])
 _knob_r = union([
-    cyl(0.006, 0.014, segs=12, axis=y, at=( 0.22, -d/2 - 0.020, 0)),
-    sphere(0.014, segs=14, rings=10) | move( 0.22, -d/2 - 0.029, 0),
+    cyl(0.006, 0.014, segs=6, axis=y, at=( 0.22, -d/2 - 0.020, 0)),
+    sphere(0.014, segs=8, rings=4) | move( 0.22, -d/2 - 0.029, 0),
 ])
 
 handles = [

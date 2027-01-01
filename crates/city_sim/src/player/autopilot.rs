@@ -53,6 +53,12 @@ pub(crate) fn by_hand(world: &World, entity: Entity) -> bool {
     world.get::<PlayerControlled>(entity).is_some() && world.get::<Autopilot>(entity).is_none()
 }
 
+/// Ist das der Spieler, und steuert ihn der Autopilot?
+pub(crate) fn is_on_autopilot(world: &World, id: AgentId) -> bool {
+    let player = world.get_resource::<Player>().filter(|p| p.id == id);
+    player.is_some_and(|p| world.get::<Autopilot>(p.entity).is_some())
+}
+
 /// Rollen-Definition, nach der die Tagespläne des Agenten entstehen: die seiner
 /// [`Role`], im Autopilot ohne Rolle die von [`AUTOPILOT_ROLE`].
 pub(crate) fn plan_role(world: &World, entity: Entity) -> Option<&RoleDef> {

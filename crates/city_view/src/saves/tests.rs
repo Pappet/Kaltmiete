@@ -151,6 +151,7 @@ fn liste() {
     // Zählt nicht dazu.
     fs::write(dir.0.join("anna-1/schnell.kalt.tmp"), b"halb").unwrap();
     fs::write(dir.0.join("anna-1/autosave_1.jsonl"), b"{}").unwrap();
+    fs::write(dir.0.join("anna-1/sitzung.kalt"), &good).unwrap();
     fs::create_dir(dir.0.join("ordner.kalt")).unwrap();
 
     let list = saves.list();

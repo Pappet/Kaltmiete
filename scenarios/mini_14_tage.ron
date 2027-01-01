@@ -20,6 +20,8 @@ Scenario(
         ItemConservation,
         DepositBacked,
         ClosingTime(max_minutes_after_close: 15),
+        // Der Flaschensammler aus `a_flat_1` verdient wie in `pfand_7_tage`.
+        CollectorIncome(min: 2000, max: 7500),
         // Jede Miete voll am Fälligkeitstag, kein Rückstand.
         RentOnTime,
     ],

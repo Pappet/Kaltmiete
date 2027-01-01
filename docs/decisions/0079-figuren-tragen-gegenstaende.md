@@ -36,6 +36,7 @@ Modell, Stelle, Drehung, Verschiebung, Größe, Reichweite und eine Regel, wann 
 | `bread_slice` | rechte Hand | `stove.eat_cold` | 10 m |
 | `water_bottle`, `soda_can`, `beer_bottle` | rechte Hand | Getränk aus der Hand, Modell der Ware aus `goods.ron` | 10 m |
 | `collector_trolley` | am Boden hinter der Figur | Aufgabe `deposit.collect_round` oder `deposit.return_all` | 20 m |
+| `suitcase` | rechte Hand, hängt aufrecht | ausgezogen und auf dem Weg zur Tram (Nachtrag, Notiz 0080) | 40 m |
 
 - **Nur abgeleitet.** Die Regeln lesen Rolle, Tagesplan, Ort, Aufgabe und Tätigkeit. Es gibt keinen neuen
   Zustand; nach dem Laden, im Zeitraffer und in Aufnahmen stimmt es deshalb von selbst.

@@ -1,15 +1,15 @@
 # Baumscheibe mit Graniteinfassung (props/street/tree_grate.glb)
-# Kaltmiete Basic Asset – Berliner Gehweg-Baumscheibe (1,20 × 1,20 × 0,05 m) mit verwitterter
+# Kaltmiete Basic Asset – Berliner Gehweg-Baumscheibe (1,20 × 1,20 × 0,03 m) mit verwitterter
 # Granit-Einfassung, vertieftem Erdbeet und gusseisernem Baumrost (Stammöffnung 0,42 × 0,42 m).
 # Ausrichtung: symmetrisch um x = 0, y = 0, Boden exakt bei z = 0.
 
 # --- Maße (Meter) ---
 outer = 0.600         # Außenkante Granitrahmen (1,20 × 1,20 m)
 curb_inner = 0.500    # Innenkante Granitrahmen (1,00 × 1,00 m)
-curb_h = 0.050        # Gesamthöhe exakt 0,05 m
+curb_h = 0.030        # Gesamthöhe exakt 0,03 m: Flaches darf überall liegen (Notiz 0075)
 
 soil_half = 0.498     # Knapp innerhalb der Einfassung
-soil_h = 0.026        # Leicht vertieftes Erdbeet
+soil_h = 0.016        # Leicht vertieftes Erdbeet
 
 grate_outer = 0.496   # 4 mm Schattenfuge zur Graniteinfassung
 grate_rim = 0.460     # Innere Kante des äußeren Gitterrahmens
@@ -17,10 +17,10 @@ trunk_half = 0.210    # Stammöffnung: 0,42 × 0,42 m
 ring_outer = 0.246    # Äußere Kante des Stammrings (Ringbreite 3,6 cm)
 bar_half = 0.020      # Halbe Breite der Achskreuze (4,0 cm)
 diag_off = 0.022      # Diagonalstreben-Versatz in den Ecken
-grate_z0 = 0.024      # Leicht im Erdreich verankert (kein Schwebe-Spalt)
-grate_z1 = 0.046      # 4 mm unter Oberkante Granitrahmen
+grate_z0 = 0.014      # Leicht im Erdreich verankert (kein Schwebe-Spalt)
+grate_z1 = 0.027      # 3 mm unter Oberkante Granitrahmen
 
-# --- Graniteinfassung (1,20 × 1,20 × 0,05 m) ---
+# --- Graniteinfassung (1,20 × 1,20 × 0,03 m) ---
 curb_frame = extrude2d(
     [(-outer, -outer), (outer, -outer), (outer, outer), (-outer, outer)],
     0.0, curb_h,

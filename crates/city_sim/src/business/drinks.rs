@@ -147,6 +147,44 @@ fn spots(world: &World, place: PlaceId, weights: &PlaceWeights) -> Vec<Spot> {
     places.district_places(place).filter_map(spot).collect()
 }
 
+/// Außenorte im Viertel von `place`, an denen Laufkundschaft irgendeines Betriebs trinkt. Nur
+/// dort bleibt ihr Leergut liegen.
+pub(crate) fn drinking_spots(world: &World, place: PlaceId) -> BTreeSet<PlaceId> {
+    let specs = world.resource::<BusinessCatalog>().0.values();
+    specs
+        .flat_map(|spec| spots(world, place, &spec.walk_in_drinks.place_weights))
+        .map(|spot| spot.room)
+        .collect()
+}
+
+/// Verkauft im Viertel von `place` nach `from` und bis `to` zu mindestens `hours` vollen
+/// Stunden ein Betrieb nach seinen festen Öffnungszeiten Getränke an Laufkundschaft? Zwischen
+/// ihnen entsteht kein Leergut ([`walk_in_drinks`]).
+pub(crate) fn sold_for_hours(
+    world: &World,
+    place: PlaceId,
+    from: SimTime,
+    to: SimTime,
+    hours: u32,
+) -> bool {
+    let district = world.resource::<PlaceIndex>().district_id(place);
+    let places = world.resource::<PlaceIndex>();
+    let specs: Vec<&BusinessSpec> = (world.resource::<BusinessCatalog>().0.values())
+        .filter(|spec| !spec.walk_in_drinks.per_hour.is_empty())
+        .filter(|spec| (spec.places.first()).is_some_and(|&p| places.district_id(p) == district))
+        .collect();
+    let first = from.ticks() / SimTime::TICKS_PER_HOUR + 1;
+    (first..=to.ticks() / SimTime::TICKS_PER_HOUR)
+        .map(|hour| SimTime::from_ticks(hour * SimTime::TICKS_PER_HOUR))
+        .filter(|&at| {
+            let mut sales = specs.iter().flat_map(|spec| spec.sales.values());
+            sales.any(|open| open.is_open(at))
+        })
+        .take(hours as usize)
+        .count()
+        >= hours as usize
+}
+
 fn is_tram_stop(world: &World, place: PlaceId) -> bool {
     let types = &world.resource::<ObjectCatalog>().objects;
     let boards = |entity| {

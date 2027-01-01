@@ -1,8 +1,10 @@
 use super::*;
+use city_content::LampControl;
 use city_core::TimeScale;
 
 use crate::graybox::{GrayPart, Look, ViewCut, apply_cut};
-use crate::light::tests::{painted, town};
+use crate::light::tests::{painted, town, town_with};
+use crate::models::ModelSet;
 use crate::player::ViewMode;
 use crate::player::tests::{key, tap};
 
@@ -801,4 +803,76 @@ fn max_zeigt_das_arbeitslicht() {
     assert_eq!(*app.world().resource::<LightMode>(), day);
     press(&mut app, KeyCode::Digit1, day);
     press(&mut app, KeyCode::Digit4, day);
+}
+
+/// So stark brennt die Lampe eines Raums: einmal aus dem Licht auf seinem Boden gelesen,
+/// einmal aus dem Leuchten einer Lampe darin.
+fn lamp_levels(app: &App, l: &RoomLight) -> [f32; 2] {
+    let map = app.world().resource::<LightMap>();
+    let images = app.world().resource::<Assets<Image>>();
+    let (own, room) = map.seen(images, 0, Some(l.place));
+    let outside = sky(app.world().resource::<Sim>().0.now()).outside;
+    // Blau, denn Rot läuft mit Lampe und Tageslicht zusammen in die Sättigung.
+    let [off, on] = [0.0, 1.0].map(|lamp| texel(outside, Some((l.share, lamp)), Facing::Up).blue);
+    [(room.blue - off) / (on - off), own]
+}
+
+/// Lampe und Raum haben in jedem Bild dieselbe Stärke, auch mitten im Überblenden: in Räumen
+/// mit Schalter, im Treppenhaus mit Zeitlicht und im Laden mit Öffnungszeit. Damit blinkt im
+/// Zeitraffer auch keine Lampe (`lampen_bei_120x_ruhig`).
+#[test]
+fn lampe_und_raum_sind_gleich_hell() {
+    let start = SimTime::at(1, 15, 0);
+    let mut app = town_with(start, TimeScale::X120, ModelSet::with_lamps);
+    let count = scene_lights(&app).len();
+    let mut range = vec![(1.0_f32, 0.0_f32); count];
+    let (mut fading, mut street) = (0, vec![]);
+    // Bis 20:30 dauert es 11 s.
+    for _ in 0..11 * 60 {
+        app.update();
+        for (l, (low, high)) in scene_lights(&app).iter().zip(&mut range) {
+            let [room, lamp] = lamp_levels(&app, l);
+            assert!((room - lamp).abs() < 0.03, "{:?}: {room} {lamp}", l.place);
+            (*low, *high) = (low.min(lamp), high.max(lamp));
+            fading += usize::from((0.2..0.8).contains(&lamp));
+        }
+        let map = app.world().resource::<LightMap>();
+        street.push(map.seen(app.world().resource(), 0, None).0);
+    }
+    assert!(fading > 100, "{fading}");
+    let content = app.world().resource::<Content>();
+    let layout = content.registry.district_layout("mini").unwrap();
+    for control in [LampControl::Switch, LampControl::Timer, LampControl::Hours] {
+        let lights = scene_lights(&app);
+        let switched = lights.iter().zip(&range).filter(|(l, (low, high))| {
+            let meta = layout.place_meta(l.place).unwrap();
+            meta.lamp() == Some(control) && *low < 0.01 && *high > 0.98
+        });
+        assert!(switched.count() > 0, "{control:?}");
+    }
+    // Straßenlaternen gehen einmal an und bleiben es.
+    assert!(street[0].abs() < 0.01 && street.last().unwrap() > &0.99);
+    assert!(street.windows(2).all(|w| w[1] > w[0] - 0.01));
+}
+
+/// Im Arbeitslicht, und damit auch bei „Max“, leuchtet keine Lampe.
+/// Um 06:00 ist es dunkel, und die Ersten sind wach.
+#[test]
+fn im_arbeitslicht_sind_lampen_aus() {
+    let mut app = town_with(SimTime::at(1, 6, 0), TimeScale::X1, ModelSet::with_lamps);
+    let glowing = |app: &App| {
+        let map = app.world().resource::<LightMap>();
+        let images = app.world().resource::<Assets<Image>>();
+        let lamps = map.places().map(|p| map.seen(images, 0, p).0);
+        lamps.filter(|&level| level > 0.5).count()
+    };
+    app.update();
+    let lit = app.world().resource::<Lit>().0.len();
+    assert!(
+        lit > 1 && glowing(&app) >= lit,
+        "{} von {lit}",
+        glowing(&app)
+    );
+    switch(&mut app, LightMode::Fixed);
+    assert_eq!(glowing(&app), 0);
 }

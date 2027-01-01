@@ -1,105 +1,57 @@
 # Maschendrahtzaun-Feld (props/street/chainlink_fence.glb)
-# Kaltmiete Basic Asset – Verwittertes verzinktes Berliner Hinterhof-/Garagen-Zaunfeld (200×8×180 cm) mit Rohrpfosten, Spannstangen und Drahtgeflecht, Boden bei z = 0.
+# Kaltmiete Basic Asset – Verwittertes verzinktes Berliner Hinterhof-/Garagen-Zaunfeld (200×12×180 cm) mit Rohrpfosten, Spannstangen und Drahtgeflecht, Boden bei z = 0.
 # Ausrichtung: symmetrisch um x = 0, y = 0; Zaunverlauf in X, -Y ist Vorderseite (+Z in glTF), Boden exakt bei z = 0.
+# Steht in langer Reihe, deshalb schlicht: unter 400 Dreiecke, Drähte dreikantig, keine Booleans. Der
+# Fuß ist 12 cm tief, sonst verschwindet das Feld im Raster der Navigation (Notiz 0036).
 
-post_x    = 0.970
+length    = 2.000
+post_x    = length * 0.5 - 0.030
 r_post    = 0.024
-r_cap     = 0.028
 h_total   = 1.800
 
 z_rail_lo = 0.080
-z_rail_md = 0.900
 z_rail_hi = 1.720
-r_rail    = 0.009
 
-# Innenfeld des Drahtgeflechts (bündig an Pfostenkanten und unter/über den Spannstangen)
-x_in      = post_x - r_post
+# Innenfeld des Drahtgeflechts (bis in Pfosten und Spannstangen)
+x_in      = post_x - 0.015
 h_half    = (z_rail_hi - z_rail_lo) * 0.5
 z_mid     = (z_rail_hi + z_rail_lo) * 0.5
-wire_t    = 0.0055
-wire_y    = 0.0040
-grid_step = 0.160
+r_wire    = 0.0038
+grid_step = 0.220
+n_side    = 7
 
 def _max(a, b) = (a + b + abs(a - b)) * 0.5
 def _min(a, b) = (a + b - abs(a - b)) * 0.5
 
-# Zwei runde, verzinkte Stahlrohr-Endpfosten (x = ±0,97 m)
-_post_l = cyl(r_post, 1.774, segs=12, z0=0.008) | move(-post_x, 0, 0)
-_post_r = cyl(r_post, 1.774, segs=12, z0=0.008) | move( post_x, 0, 0)
-
-galv_posts = union([_post_l, _post_r])
-  | smooth(35)
+galv_posts = [
+    cyl(r_post, h_total - 0.030, segs=8, z0=0.010) | move(-post_x, 0, 0),
+    cyl(r_post, h_total - 0.030, segs=8, z0=0.010) | move( post_x, 0, 0),
+]
+  | smooth(50)
   | mat("fence_galv_post", color=(0.58, 0.60, 0.59), metallic=0.68, roughness=0.56)
 
-# Pfostenkappen (Oberkante exakt bei z = 1,80 m) und drei horizontale Spannstangen/-drähte
-_cap_l = cyl(r_cap, 0.026, segs=12, z0=h_total - 0.026) | bevel(top_rim, 0.004, segs=1) | move(-post_x, 0, 0)
-_cap_r = cyl(r_cap, 0.026, segs=12, z0=h_total - 0.026) | bevel(top_rim, 0.004, segs=1) | move( post_x, 0, 0)
+# Kappen (Oberkante exakt bei z = 1,80 m) und drei Spanndrähte
+_span = post_x * 2
+rails_and_caps = [
+    box(0.056, 0.056, 0.024, z0=h_total - 0.024) | move(-post_x, 0, 0),
+    box(0.056, 0.056, 0.024, z0=h_total - 0.024) | move( post_x, 0, 0),
+    box(_span, 0.016, 0.016, at=(0, 0, z_rail_lo)),
+    box(_span, 0.011, 0.011, at=(0, 0, 0.900)),
+    box(_span, 0.016, 0.016, at=(0, 0, z_rail_hi)),
+] | mat("fence_galv_cap", color=(0.50, 0.52, 0.52), metallic=0.65, roughness=0.62)
 
-_rail_span = (post_x - r_post + 0.010) * 2
-_rail_lo   = cyl(r_rail, _rail_span, segs=8, axis=x, at=(0, 0, z_rail_lo))
-_rail_md   = cyl(0.0065, _rail_span, segs=8, axis=x, at=(0, 0, z_rail_md))
-_rail_hi   = cyl(r_rail, _rail_span, segs=8, axis=x, at=(0, 0, z_rail_hi))
+base_collars = [
+    box(0.060, 0.120, 0.024, z0=0) | move(-post_x, 0, 0),
+    box(0.060, 0.120, 0.024, z0=0) | move( post_x, 0, 0),
+] | mat("fence_base_collar", color=(0.17, 0.16, 0.16), metallic=0.55, roughness=0.78)
 
-rails_and_caps = union([_cap_l, _cap_r, _rail_lo, _rail_md, _rail_hi])
-  | smooth(35)
-  | mat("fence_galv_cap", color=(0.50, 0.52, 0.52), metallic=0.65, roughness=0.62)
-
-# Dunkle verwitterte Fußmanschetten / Bodenplatten (exakt 2,00 × 0,08 m, satt auf z = 0)
-def _base_collar(px) = union([
-    box(0.060, 0.080, 0.022, z0=0) | bevel(top_rim, 0.003, segs=1) | move(px, 0, 0),
-    cyl(0.029, 0.068, segs=10, z0=0.016) | bevel(top_rim, 0.002, segs=1) | move(px, 0, 0),
-])
-
-base_collars = union([_base_collar(-post_x), _base_collar(post_x)])
-  | mat("fence_base_collar", color=(0.17, 0.16, 0.16), metallic=0.55, roughness=0.78)
-
-# Dunkle Befestigungsschellen an den Pfosten und dezente Drahtspanner an den Horizontaldrähten
-def _clamp_ring(px, pz) = cyl(r_post + 0.004, 0.024, segs=10, at=(px, 0, pz))
-
-_clamps = [
-    _clamp_ring(-post_x, z_rail_lo),
-    _clamp_ring( post_x, z_rail_lo),
-    _clamp_ring(-post_x, z_rail_md),
-    _clamp_ring( post_x, z_rail_md),
-    _clamp_ring(-post_x, z_rail_hi),
-    _clamp_ring( post_x, z_rail_hi),
-    # Drahtspanner nahe dem rechten Pfosten
-    cyl(0.011, 0.055, segs=6, axis=x, at=(post_x - 0.12, 0, z_rail_lo)),
-    cyl(0.009, 0.050, segs=6, axis=x, at=(post_x - 0.12, 0, z_rail_md)),
-    cyl(0.011, 0.055, segs=6, axis=x, at=(post_x - 0.12, 0, z_rail_hi)),
-]
-
-tension_clamps = union(_clamps)
-  | mat("fence_clamp_dark", color=(0.22, 0.23, 0.23), metallic=0.60, roughness=0.68)
-
-# Offenes Maschendraht-Rautengitter aus dünnen, flachen Rechteckstäben (ohne teure Boolesche Schnitte)
-# +45°-Diagonalen: z - z_mid = x + c  (vorne leicht versetzt: y = -0,0022)
-def _diag_pos(c) = box(
-    (_min(x_in, h_half - c) - _max(-x_in, -h_half - c)) * sqrt(2) - 0.004,
-    wire_y,
-    wire_t
-)
+# Rautengeflecht aus Diagonalen z - z_mid = ±x + c, vorn und hinten leicht versetzt
+def _from(c) = _max(-x_in, -h_half - c)
+def _to(c) = _min(x_in, h_half - c)
+def _wire(c) = cyl(r_wire, (_to(c) - _from(c)) * sqrt(2), segs=3, axis=x)
   | rot(0, -45, 0)
-  | move(
-      (_min(x_in, h_half - c) + _max(-x_in, -h_half - c)) * 0.5,
-      -0.0022,
-      z_mid + (_min(x_in, h_half - c) + _max(-x_in, -h_half - c)) * 0.5 + c
-    )
+  | move((_from(c) + _to(c)) * 0.5, -0.0045, (_from(c) + _to(c)) * 0.5 + c)
 
-# -45°-Diagonalen: z - z_mid = -x + c (hinten leicht versetzt: y = +0,0022)
-def _diag_neg(c) = box(
-    (_min(x_in, h_half + c) - _max(-x_in, -h_half + c)) * sqrt(2) - 0.004,
-    wire_y,
-    wire_t
-)
-  | rot(0, 45, 0)
-  | move(
-      (_min(x_in, h_half + c) + _max(-x_in, -h_half + c)) * 0.5,
-       0.0022,
-      z_mid - (_min(x_in, h_half + c) + _max(-x_in, -h_half + c)) * 0.5 + c
-    )
-
-_offsets = [(i - 10) * grid_step for i in range(21)]
-
-wire_mesh = [_diag_pos(c) for c in _offsets] + [_diag_neg(c) for c in _offsets]
+_lines = [_wire((i - n_side) * grid_step) for i in range(2 * n_side + 1)]
+wire_mesh = [w | move(0, 0, z_mid) for w in _lines] + [w | rot(0, 0, 180) | move(0, 0, z_mid) for w in _lines]
   | mat("fence_galv_wire", color=(0.62, 0.64, 0.62), metallic=0.62, roughness=0.60)

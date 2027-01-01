@@ -1,6 +1,6 @@
 //! Texte der Anzeige (Werte, Bewohner im Blick) als reine Funktionen (Issue #124).
 
-use crate::{SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
+use crate::{MOVING_OUT, SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime};
 use city_sim::scheduler::AgentIndex;
@@ -68,12 +68,14 @@ fn place_text(layout: &SceneLayout, id: PlaceId) -> String {
     }
 }
 
-/// Voller Name eines Bewohners, sonst seine Nummer.
+/// Voller Name eines Bewohners oder Ausgezogenen, sonst seine Nummer.
 fn full_name(sim: &SimWorld, id: AgentId) -> String {
     let world = sim.world();
     let entity = world.resource::<AgentIndex>().0.get(&id);
+    let left = || sim.departures().get(id)?.identity.as_ref();
     entity
         .and_then(|&e| world.get::<Identity>(e))
+        .or_else(left)
         .map_or_else(|| id.to_string(), Identity::full_name)
 }
 
@@ -112,16 +114,39 @@ pub fn agent_lines(
     id: AgentId,
 ) -> Option<Vec<String>> {
     let world = sim.world();
+    let role_name = |role: Option<&str>| {
+        role.map_or("ohne Rolle".to_owned(), |id| {
+            registry
+                .roles
+                .get(id)
+                .map_or(id.to_owned(), |r| r.name.clone())
+        })
+    };
+    if let Some(departure) = sim.departures().get(id) {
+        let role = role_name(departure.role_id.as_deref());
+        let lod = if sim.body(id).is_some() { 0 } else { 2 };
+        let until = time_text(sim.now(), departure.until);
+        let way = match departure.leg {
+            Some(leg) => format!(
+                "nächster Ort {} · Ziel {}",
+                place_text(layout, leg.next),
+                place_text(layout, leg.exit)
+            ),
+            None => "der Weg ist versperrt".to_owned(),
+        };
+        return Some(vec![
+            format!("{} · {role} · LOD {lod}", full_name(sim, id)),
+            format!("{MOVING_OUT} · spätestens fort um {until}"),
+            way,
+        ]);
+    }
     let &entity = world.resource::<AgentIndex>().0.get(&id)?;
     // Der Spieler hat keinen Namen.
     let name = match sim.player() {
         Some(player) if player == id => "Du".to_owned(),
         _ => full_name(sim, id),
     };
-    let role = world.get::<Role>(entity).map(|r| r.role_id.as_str());
-    let role = role.map_or("ohne Rolle", |id| {
-        registry.roles.get(id).map_or(id, |r| &r.name)
-    });
+    let role = role_name(world.get::<Role>(entity).map(|r| r.role_id.as_str()));
     let lod = match sim.lod_level(id)? {
         LodLevel::Full => 0,
         LodLevel::Abstract => 2,

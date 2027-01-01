@@ -3,8 +3,8 @@
 # zwei schwere Recyclinggummi-Fußplatten, verzinkte Stahlpfosten, rot-weiß diagonal gestreifter
 # Schrankenholm, unterer Knieholm und zwei runde gelbe Warnleuchten obenauf.
 # Ausrichtung: symmetrisch um x = 0, y = 0; gestreifte Vorderseite nach -y (+Z in glTF); Boden exakt bei z = 0.
+# Steht in Reihe quer über der Straße, deshalb schlicht: unter 400 Dreiecke, keine Fasen, keine Booleans.
 
-# Hauptmaße
 plank_w = 2.000
 plank_t = 0.036
 plank_h = 0.240
@@ -13,114 +13,49 @@ plank_y = -0.040
 
 post_x  = 0.780
 post_w  = 0.044
-post_h  = 0.900
 
-knee_z  = 0.360
-knee_w  = 1.660
-knee_t  = 0.028
-knee_h  = 0.046
+# Eine Liste wird vereinigt; was sich durchdringt, sind deshalb eigene Teile.
+def _rubber(m) = m | mat("barrier_rubber", color=(0.14, 0.14, 0.15), roughness=0.90, metallic=0.02)
+def _steel(m) = m | mat("barrier_galvanized_steel", color=(0.56, 0.58, 0.60), metallic=0.82, roughness=0.46)
 
-# 1. Zwei schwere schwarze Recyclinggummi-Fußplatten (x = ±0,78 m, Länge 0,55 m entlang Y, Boden z = 0)
-def _rubber_foot(sx) = union([
-    # Untere Hauptplatte
-    box(0.240, 0.550, 0.072, z0=0) | bevel(vertical, 0.018, segs=1) | bevel(top_rim, 0.010, segs=1),
-    # Oberer abgestufter Sockelblock
-    box(0.180, 0.420, 0.044, z0=0.064) | bevel(vertical, 0.012, segs=1) | bevel(top_rim, 0.008, segs=1),
-    # Verstärkter Kragen rund um den Pfosteneinsatz
-    box(0.110, 0.140, 0.032, z0=0.100) | bevel(vertical, 0.008, segs=1) | bevel(top_rim, 0.005, segs=1),
+# 1. Zwei Fußplatten (x = ±0,78 m, Länge 0,55 m entlang Y) mit abgeschrägter Oberseite
+def _slab(a, b) = [(-a, -b), (a, -b), (a, b), (-a, b)]
+def _foot(sx) = loft([
+    (0.000, _slab(0.120, 0.275)),
+    (0.066, _slab(0.120, 0.275)),
+    (0.108, _slab(0.085, 0.200)),
 ]) | move(sx, 0, 0)
+rubber_feet = _rubber([_foot(-post_x), _foot(post_x)])
 
-rubber_feet = union([_rubber_foot(-post_x), _rubber_foot(post_x)])
-  | align_z0(0)
-  | mat("barrier_rubber", color=(0.14, 0.14, 0.15), roughness=0.90, metallic=0.02)
+# 2. Vierkantpfosten und Knieholm
+steel_posts = _steel([
+    box(post_w, post_w, 0.830, z0=0.100) | move(-post_x, 0, 0),
+    box(post_w, post_w, 0.830, z0=0.100) | move( post_x, 0, 0),
+])
+knee_rail = _steel(box(1.660, 0.028, 0.046, at=(0, 0, 0.360)))
 
-# 2. Verzinkte Stahlpfosten (vierkant 44×44 mm, sitzen tief in den Fußplatten bis z = 0,90 m)
-_posts = [
-    box(post_w, post_w, post_h - 0.040, z0=0.040) | bevel(vertical, 0.004, segs=1) | move(-post_x, 0, 0),
-    box(post_w, post_w, post_h - 0.040, z0=0.040) | bevel(vertical, 0.004, segs=1) | move( post_x, 0, 0),
-]
-
-# Knieholm auf z = 0,36 m (zwischen und leicht vor/um die Pfosten geklemmt)
-_knee_rail = box(knee_w, knee_t, knee_h, at=(0, 0, knee_z)) | bevel(all, 0.004, segs=1)
-
-# Pfostenmanschetten / Klemmschellen am Fuß, Knieholm und unter der Warnleuchte
-def _post_collars(sx) = union([
-    # Fußhülse
-    box(0.064, 0.064, 0.038, z0=0.124) | bevel(vertical, 0.005, segs=1) | bevel(top_rim, 0.003, segs=1),
-    # Klemmschelle am Knieholm
-    box(0.062, 0.060, 0.062, at=(0, 0, knee_z)) | bevel(vertical, 0.004, segs=1),
-    # Montageplatte zwischen Pfosten und vorderem Schrankenholm
-    box(0.064, 0.052, 0.210, at=(0, 0.002, plank_z)) | bevel(all, 0.003, segs=1),
-    # Obere Abschlusskappe und kurzer Lampenstiel
-    box(0.056, 0.056, 0.016, z0=0.892) | bevel(vertical, 0.004, segs=1),
-    cyl(0.014, 0.034, segs=12, z0=0.904),
-]) | move(sx, 0, 0)
-
-# Schmale verzinkte Einfassleisten oben und unten am Hauptbrett (rahmen die Streifen sauber ein)
-_rail_trim_top = box(plank_w + 0.004, plank_t + 0.006, 0.012, at=(0, plank_y, plank_z + plank_h * 0.5 - 0.004))
-  | bevel(all, 0.002, segs=1)
-_rail_trim_bot = box(plank_w + 0.004, plank_t + 0.006, 0.012, at=(0, plank_y, plank_z - plank_h * 0.5 + 0.004))
-  | bevel(all, 0.002, segs=1)
-
-# Vier kleine Schraubköpfe vorn an den Pfostenbefestigungen des Hauptbretts
-_bolt_zs = [plank_z - 0.072, plank_z + 0.072]
-_bolts = [
-    cyl(0.006, 0.008, segs=6, axis=y) | move(-post_x, plank_y - 0.022, bz)
-    for bz in _bolt_zs
-] + [
-    cyl(0.006, 0.008, segs=6, axis=y) | move( post_x, plank_y - 0.022, bz)
-    for bz in _bolt_zs
-]
-
-steel_frame = union(_posts + [_knee_rail, _post_collars(-post_x), _post_collars(post_x), _rail_trim_top, _rail_trim_bot] + _bolts)
-  | mat("barrier_galvanized_steel", color=(0.56, 0.58, 0.60), metallic=0.82, roughness=0.46)
-
-# 3. Haupt-Schrankenholm: vergilbtes Weiß als Kernbrett (2,00 × 0,036 × 0,24 m), vor den Pfosten montiert
-plank_white = box(plank_w, plank_t, plank_h - 0.012, at=(0, plank_y, plank_z))
-  | bevel(vertical, 0.004, segs=1)
+# 3. Schrankenholm: vergilbtes Weiß, vor den Pfosten montiert
+plank_white = box(plank_w, plank_t, plank_h, at=(0, plank_y, plank_z))
   | mat("barrier_stripe_white", color=(0.86, 0.83, 0.75), roughness=0.62, metallic=0.05)
 
-# Diagonale verblasst-rote Warnstreifen (leicht erhaben auf ±0,020 m um plank_y, kein Z-Fighting)
+# Verblasst-rote Warnstreifen, auf beiden Seiten leicht erhaben
 _sw = 0.135
 _dx = 0.145
 _hh = plank_h * 0.5 - 0.008
-
-def _diag_stripe(x0) = extrude2d([
+def _stripe(x0) = extrude2d([
     (x0, -_hh),
     (x0 + _sw, -_hh),
     (x0 + _sw + _dx, _hh),
     (x0 + _dx, _hh),
-], -0.020, 0.020) | rot(90, 0, 0) | move(0, plank_y, plank_z)
-
-_stripe_starts = [-1.18, -0.91, -0.64, -0.37, -0.10, 0.17, 0.44, 0.71, 0.98]
-_red_raw = union([_diag_stripe(x0) for x0 in _stripe_starts])
-
-# Sauber an den linken/rechten Brettkanten abschneiden (ohne koplanare Streifschnitte)
-_clip_left  = box(0.60, 0.20, 0.50, at=(-plank_w * 0.5 + 0.004 - 0.30, plank_y, plank_z))
-_clip_right = box(0.60, 0.20, 0.50, at=( plank_w * 0.5 - 0.004 + 0.30, plank_y, plank_z))
-
-plank_red_stripes = _red_raw
-  | cut(_clip_left)
-  | cut(_clip_right)
+], -0.021, 0.021) | rot(90, 0, 0) | move(0, plank_y, plank_z)
+plank_red_stripes = [_stripe(-0.94 + i * 0.267) for i in range(7)]
   | mat("barrier_stripe_red", color=(0.68, 0.17, 0.14), roughness=0.64, metallic=0.04)
 
-# 4. Zwei klassische runde gelbe Warnleuchten oben auf den Pfosten (z = 0,90..1,01 m)
+# 4. Zwei runde gelbe Warnleuchten auf den Pfosten
 _lamp_z = 0.964
-
-def _lamp_housing(sx) = union([
-    # Dunkler Gehäusering / Reflektor-Fassung
-    cyl(0.048, 0.040, segs=20, axis=y),
-    # Kleiner Sockelübergang zum Stiel
-    box(0.042, 0.036, 0.034, at=(0, 0, -0.030)) | bevel(vertical, 0.004, segs=1),
-]) | move(sx, 0, _lamp_z)
-
-lamp_housings = union([_lamp_housing(-post_x), _lamp_housing(post_x)])
-  | smooth(35)
+lamp_housings = [cyl(0.048, 0.036, segs=10, axis=y) | move(sx, 0, _lamp_z) for sx in [-post_x, post_x]]
+  | smooth(50)
   | mat("barrier_lamp_housing", color=(0.15, 0.15, 0.16), roughness=0.68, metallic=0.22)
-
-# Bernstein-Linse auf Vorder- und Rückseite (leicht erhaben ohne Koplanarität)
-def _lamp_lens(sx) = cyl(0.038, 0.048, segs=20, axis=y) | move(sx, 0, _lamp_z)
-
-lamp_lenses = union([_lamp_lens(-post_x), _lamp_lens(post_x)])
-  | smooth(35)
+lamp_lenses = [cyl(0.038, 0.046, segs=10, axis=y) | move(sx, 0, _lamp_z) for sx in [-post_x, post_x]]
+  | smooth(50)
   | mat("barrier_lamp_amber", color=(0.95, 0.54, 0.06), emissive=(1.0, 0.52, 0.06), emissive_strength=1.4, roughness=0.22, metallic=0.05)

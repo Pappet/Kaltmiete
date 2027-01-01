@@ -34,7 +34,10 @@ pub use balance::{
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
-pub use decor::{Decor, DecorDef, DecorFile, DecorSet, MAX_ON_FLOOR_MM, Prop, PropsFile, WallSide};
+pub use decor::{
+    Decor, DecorDef, DecorFile, DecorGroup, DecorPart, DecorSet, DistrictDecor, GroupPlace,
+    MAX_ON_FLOOR_MM, Meters, Prop, PropsFile, RoomTemplate, Spot, WallSide,
+};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;
 pub use district::{
@@ -75,8 +78,8 @@ pub use scenario::{
 };
 pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
-    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, HouseholdKind, StepDef,
-    TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
+    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, FORAGE_TASK, HouseholdKind,
+    StepDef, TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
 };
 pub use validator::district_scope;
 pub use validator::{

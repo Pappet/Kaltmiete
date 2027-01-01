@@ -21,6 +21,7 @@ use crate::climate::ClimateExposure;
 use crate::components::Needs;
 use crate::craft::{CraftCounters, Job, JobId, JobOrigin, JobPrice, JobStatus};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlan, DayPlans, PlanBlock, Role};
+use crate::departure::{Departure, DepartureLeg, Departures};
 use crate::economy::{AccountId, BenefitStats, Ledger, Party, StandingOrder, StandingOrders};
 use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
@@ -264,6 +265,7 @@ macro_rules! relink_inner {
 }
 
 relink_inner!(
+    Departures,
     HandLamps,
     HouseholdMember,
     Households,
@@ -283,7 +285,7 @@ relink! {
     SimState {
         now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
         place_locks, reservations, claims, queues, joints, calls, households, chores, ledger,
-        standing_orders, benefits, contracts, satisfaction, mailbox, lapse, gigs, lodging, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
+        standing_orders, benefits, contracts, departures, satisfaction, mailbox, lapse, gigs, lodging, hand_lamps, open_doors, items, businesses, defects, craft, outside_temp,
         temps, agents, objects,
     }
     SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
@@ -315,6 +317,8 @@ relink! {
     TriggerProgress { ticks, sampled }
     SickLeave { days }
     Body { pos_mm, yaw_cdeg, tile, at_slot, leg }
+    Departure { identity, role_id, place, leg, until, body }
+    DepartureLeg { next, arrival, exit }
     LegPath { depart, arrive, points_mm, cum_len_mm, tiles, end_tile, end_slot }
     // Laufender Task
     CurrentTask {
@@ -519,7 +523,11 @@ impl Relink for PlayerCommand {
             | Self::ReportDefect {
                 object: ObjectId(_),
             }
-            | Self::PayArrears { amount: Money(_) } => {}
+            | Self::PayArrears { amount: Money(_) }
+            | Self::UseItem {
+                item: ItemId(_),
+                action: _,
+            } => {}
         }
     }
 }

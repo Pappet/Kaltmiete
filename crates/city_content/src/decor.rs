@@ -4,6 +4,9 @@
 //! `scripts/measure-props.py`. Was wo steht, sagen die Dateien unter
 //! `content/decor/<viertel>/`, eine je Raumgruppe; der Name ist frei, es zählen alle.
 //!
+//! Eine Datei kann dazu Vorlagen nennen ([`RoomTemplate`], Notiz 0083): Sie richten alle Räume
+//! einer Art ein, die Plätze sucht `city_graybox`.
+//!
 //! Kulisse ist kein Objekt der Simulation. Hier werden nur Verweise und Werte geprüft; Platz
 //! und Wege prüft `city_graybox`.
 
@@ -42,6 +45,34 @@ pub struct Prop {
     pub min_mm: [i32; 3],
     #[serde(rename = "max", deserialize_with = "corner")]
     pub max_mm: [i32; 3],
+    /// Standfläche `[x0, z0, x1, z1]` (mm), wenn das Prop erst über Kopfhöhe ausladend wird,
+    /// etwa ein Baum. Im Weg ist dann nur sie.
+    #[serde(rename = "foot", default, deserialize_with = "foot")]
+    pub foot_mm: Option<[i32; 4]>,
+}
+
+impl Prop {
+    /// Seite des Hüllquaders (mm), `k` wie in `min_mm`.
+    const fn size(&self, k: usize) -> i32 {
+        self.max_mm[k] - self.min_mm[k]
+    }
+
+    /// So niedrig, dass man hindurchgeht ([`DecorDef::OnFloor`]).
+    pub const fn is_low(&self) -> bool {
+        self.size(1) <= MAX_ON_FLOOR_MM
+    }
+}
+
+/// Könnte zwischen zwei Zellen der Navigation verschwinden.
+fn too_narrow(prop: &Prop) -> bool {
+    prop.size(0).min(prop.size(2)) <= MIN_FOOTPRINT_SIDE_MM
+}
+
+fn narrow_reason(prop: &Prop) -> String {
+    format!(
+        "`{}` ist zu schmal, frei Stehendes ist je Seite breiter als {MIN_FOOTPRINT_SIDE_MM} mm",
+        prop.id
+    )
 }
 
 /// Ecke im RON in Metern.
@@ -56,11 +87,188 @@ fn corner<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[i32; 3], D::Err
     Ok([x, y, z])
 }
 
+/// Standfläche im RON in Metern.
+fn foot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<[i32; 4]>, D::Error> {
+    #[derive(Deserialize)]
+    struct Foot(
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+        #[serde(with = "meters_as_mm")] i32,
+    );
+    let foot = Option::<Foot>::deserialize(deserializer)?;
+    Ok(foot.map(|Foot(x0, z0, x1, z1)| [x0, z0, x1, z1]))
+}
+
 /// Inhalt einer Datei unter `content/decor/<viertel>/`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecorFile {
+    #[serde(default)]
     pub decor: Vec<DecorDef>,
+    #[serde(default)]
+    pub templates: Vec<RoomTemplate>,
+}
+
+/// Vorlage: richtet alle Räume einer Art ein, in Wohnungen nur die von Haushalten. Was keinen
+/// Platz findet, entfällt ohne Befund.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomTemplate {
+    /// Raumart wie `RoomDef::kind`.
+    pub kind: String,
+    /// Der Reihe nach aufgestellt; das Erste hat die freie Wahl.
+    pub groups: Vec<DecorGroup>,
+}
+
+/// Ein Stück mit dem, was dazugehört, etwa ein Tisch mit Stühlen und Geschirr.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecorGroup {
+    /// Eindeutig in der Vorlage. Aus ihr und dem Schlüssel des Raums folgt jede Auswahl: Eine
+    /// neue Gruppe ändert die Auswahl der anderen nicht.
+    pub id: String,
+    /// Eins davon je Raum; passt es nicht, das nächste.
+    pub props: Vec<String>,
+    /// In so vielen von hundert Räumen.
+    #[serde(default = "always")]
+    pub percent: u8,
+    pub place: GroupPlace,
+    /// So viel Platz bleibt ringsum zu Wänden, Möbeln und Türen, nur bei [`GroupPlace::Free`].
+    #[serde(default, rename = "clear", with = "meters_as_mm")]
+    pub clear_mm: i32,
+    #[serde(default)]
+    pub parts: Vec<DecorPart>,
+}
+
+const fn always() -> u8 {
+    100
+}
+
+/// Wo eine Gruppe steht. `near` nennt einen Objekttyp: Die Plätze bei ihm kommen zuerst, und
+/// ohne ihn im Raum entfällt die Gruppe.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum GroupPlace {
+    /// Mit dem Rücken an einer Wand, gern in einer Ecke oder neben einem Möbel.
+    Wall {
+        #[serde(default)]
+        near: Option<String>,
+    },
+    /// Frei im Raum.
+    Free {
+        #[serde(default)]
+        near: Option<String>,
+    },
+    /// An der Wand aufgehängt, Unterkante in `height`.
+    Hang {
+        #[serde(rename = "height", with = "meters_as_mm")]
+        height_mm: i32,
+        #[serde(default)]
+        near: Option<String>,
+    },
+    /// Vor jedem Fenster, Unterkante in `height`.
+    Window {
+        #[serde(default, rename = "height", with = "meters_as_mm")]
+        height_mm: i32,
+    },
+    /// Auf dem Boden bei jedem Möbel dieses Typs, in dessen Koordinaten; der erste freie Platz
+    /// zählt.
+    Beside { object: String, spots: Vec<Spot> },
+    /// Auf oder in jedem Möbel dieses Typs; `y` ist die Höhe.
+    OnTop {
+        object: String,
+        #[serde(rename = "y", with = "meters_as_mm")]
+        y_mm: i32,
+        spots: Vec<Spot>,
+    },
+}
+
+/// Punkt vor (`z`) und neben (`x`) dem Ursprung eines Möbels oder Props, Drehung dagegen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spot {
+    #[serde(rename = "x", with = "meters_as_mm")]
+    pub x_mm: i32,
+    #[serde(rename = "z", with = "meters_as_mm")]
+    pub z_mm: i32,
+    #[serde(default)]
+    pub rot: u16,
+}
+
+/// Was zu einer Gruppe gehört, in den Koordinaten ihres Props. Passt es nicht, entfällt nur
+/// dieses Teil.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DecorPart {
+    /// Auf dem Prop, oder mit `y` auf einem seiner Böden.
+    On {
+        props: Vec<String>,
+        #[serde(default = "always")]
+        percent: u8,
+        #[serde(rename = "x", with = "meters_as_mm")]
+        x_mm: i32,
+        #[serde(default, rename = "y")]
+        y: Option<Meters>,
+        #[serde(rename = "z", with = "meters_as_mm")]
+        z_mm: i32,
+        #[serde(default)]
+        rot: u16,
+        /// Je Raum zufällig um bis zu so viele Grad weitergedreht.
+        #[serde(default)]
+        turn: u16,
+    },
+    /// Daneben auf dem Boden. Darf unter das Prop ragen wie ein Stuhl unter den Tisch.
+    Beside {
+        props: Vec<String>,
+        #[serde(default = "always")]
+        percent: u8,
+        #[serde(rename = "x", with = "meters_as_mm")]
+        x_mm: i32,
+        #[serde(rename = "z", with = "meters_as_mm")]
+        z_mm: i32,
+        #[serde(default)]
+        rot: u16,
+    },
+}
+
+/// Länge in ganzen mm, im RON in Metern; für `Option`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Meters(#[serde(with = "meters_as_mm")] pub i32);
+
+impl DecorPart {
+    pub fn props(&self) -> &[String] {
+        match self {
+            DecorPart::On { props, .. } | DecorPart::Beside { props, .. } => props,
+        }
+    }
+
+    pub const fn percent(&self) -> u8 {
+        match self {
+            DecorPart::On { percent, .. } | DecorPart::Beside { percent, .. } => *percent,
+        }
+    }
+}
+
+impl GroupPlace {
+    /// Objekttyp, an dem sich die Gruppe ausrichtet.
+    pub fn object(&self) -> Option<&str> {
+        match self {
+            GroupPlace::Wall { near }
+            | GroupPlace::Free { near }
+            | GroupPlace::Hang { near, .. } => near.as_deref(),
+            GroupPlace::Window { .. } => None,
+            GroupPlace::Beside { object, .. } | GroupPlace::OnTop { object, .. } => Some(object),
+        }
+    }
+
+    fn spots(&self) -> Option<&[Spot]> {
+        match self {
+            GroupPlace::Beside { spots, .. } | GroupPlace::OnTop { spots, .. } => Some(spots),
+            _ => None,
+        }
+    }
 }
 
 /// Wand eines Orts, nach der Himmelsrichtung, in der sie liegt.
@@ -101,6 +309,9 @@ pub enum DecorDef {
         along_mm: i32,
         #[serde(rename = "height", with = "meters_as_mm")]
         height_mm: i32,
+        /// Vorhang: darf vor einem Fenster hängen und ist nie im Weg.
+        #[serde(default)]
+        curtain: bool,
     },
     /// Unter der Decke, Oberkante bündig. `rot` nur in Vierteldrehungen.
     OnCeiling {
@@ -136,6 +347,20 @@ pub enum DecorDef {
         #[serde(default)]
         rot: u16,
     },
+    /// Auf oder in anderer Kulisse, etwa auf einem Tisch. Lage im Grundriss wie [`PoseDef`],
+    /// `height`: Unterkante über dem Boden, `rot` in ganzen Grad.
+    OnDecor {
+        prop: String,
+        room: String,
+        #[serde(rename = "x", with = "meters_as_mm")]
+        x_mm: i32,
+        #[serde(rename = "y", with = "meters_as_mm")]
+        y_mm: i32,
+        #[serde(rename = "height", with = "meters_as_mm")]
+        height_mm: i32,
+        #[serde(default)]
+        rot: u16,
+    },
 }
 
 impl DecorDef {
@@ -146,7 +371,8 @@ impl DecorDef {
             | DecorDef::OnWall { prop, .. }
             | DecorDef::OnCeiling { prop, .. }
             | DecorDef::OnFloor { prop, .. }
-            | DecorDef::Standing { prop, .. } => prop,
+            | DecorDef::Standing { prop, .. }
+            | DecorDef::OnDecor { prop, .. } => prop,
         }
     }
 
@@ -157,7 +383,8 @@ impl DecorDef {
             DecorDef::OnWall { room, .. }
             | DecorDef::OnCeiling { room, .. }
             | DecorDef::OnFloor { room, .. }
-            | DecorDef::Standing { room, .. } => Some(room),
+            | DecorDef::Standing { room, .. }
+            | DecorDef::OnDecor { room, .. } => Some(room),
         }
     }
 
@@ -167,7 +394,8 @@ impl DecorDef {
             DecorDef::OnObject { rot, .. }
             | DecorDef::OnCeiling { rot, .. }
             | DecorDef::OnFloor { rot, .. }
-            | DecorDef::Standing { rot, .. } => *rot,
+            | DecorDef::Standing { rot, .. }
+            | DecorDef::OnDecor { rot, .. } => *rot,
         }
     }
 }
@@ -187,35 +415,67 @@ pub struct Decor {
 pub struct DecorSet {
     /// Nach ID.
     pub props: BTreeMap<String, Prop>,
-    /// Je Viertel, nach Datei und Stelle darin.
-    pub districts: BTreeMap<String, Vec<Decor>>,
+    pub districts: BTreeMap<String, DistrictDecor>,
+}
+
+/// Kulisse eines Viertels, nach Datei und Stelle darin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DistrictDecor {
+    pub decor: Vec<Decor>,
+    /// Mit ihrer Datei. Sie kommen nach allen einzelnen Stücken dran, nach Dateiname.
+    pub templates: Vec<(String, RoomTemplate)>,
+}
+
+impl DistrictDecor {
+    /// Alle genannten Props, auch solche, für die am Ende kein Platz ist.
+    pub fn props(&self) -> impl Iterator<Item = &str> {
+        let groups = self.templates.iter().flat_map(|(_, t)| &t.groups);
+        let named = groups.flat_map(|g| {
+            let parts = g.parts.iter().flat_map(DecorPart::props);
+            g.props.iter().chain(parts).map(String::as_str)
+        });
+        self.decor.iter().map(|d| d.def.prop()).chain(named)
+    }
 }
 
 impl DecorSet {
-    /// Kulisse eines Viertels; leer, wenn es keine hat.
-    pub fn district(&self, id: &str) -> &[Decor] {
-        self.districts.get(id).map_or(&[], Vec::as_slice)
+    /// Kulisse eines Viertels; `None`, wenn es keine hat.
+    pub fn district(&self, id: &str) -> Option<&DistrictDecor> {
+        self.districts.get(id)
     }
 
     /// Wie eine Datei mit den Einträgen `text`, etwa für Tests anderer Crates. Geprüft wird
     /// erst mit [`Registry::validate`].
     pub fn add_str(&mut self, district: &str, file: &str, text: &str) -> Result<(), ContentError> {
-        let read = ron::from_str(&format!("DecorFile(decor: [{text}])"));
-        let content: DecorFile = read.map_err(|source| ContentError::Ron {
+        self.add_file_str(district, file, &format!("DecorFile(decor: [{text}])"))
+    }
+
+    /// Wie [`Self::add_str`], aber mit einer ganzen Datei, also auch mit Vorlagen.
+    pub fn add_file_str(
+        &mut self,
+        district: &str,
+        file: &str,
+        text: &str,
+    ) -> Result<(), ContentError> {
+        let content: DecorFile = ron::from_str(text).map_err(|source| ContentError::Ron {
             path: file.into(),
             source: Box::new(source),
         })?;
-        self.add(district, file, content.decor);
+        self.add(district, file, content);
         Ok(())
     }
 
-    fn add(&mut self, district: &str, file: &str, decor: Vec<DecorDef>) {
+    fn add(&mut self, district: &str, file: &str, content: DecorFile) {
         let all = self.districts.entry(district.to_owned()).or_default();
-        all.extend(decor.into_iter().zip(1..).map(|(def, n)| Decor {
-            file: file.to_owned(),
-            key: format!("{n} {}", def.prop()),
-            def,
-        }));
+        let templates = content.templates.into_iter();
+        all.templates
+            .extend(templates.map(|t| (file.to_owned(), t)));
+        all.decor
+            .extend(content.decor.into_iter().zip(1..).map(|(def, n)| Decor {
+                file: file.to_owned(),
+                key: format!("{n} {}", def.prop()),
+                def,
+            }));
     }
 
     /// Liest `content/decor/`; der Ordner ist optional.
@@ -260,7 +520,7 @@ impl DecorSet {
             for path in files {
                 let name = display_path(root, &path);
                 match read_ron::<DecorFile>(&path) {
-                    Ok(file) => out.add(&district, &name, file.decor),
+                    Ok(file) => out.add(&district, &name, file),
                     Err(error) => issues.push(Rule::Load, &name, error),
                 }
             }
@@ -298,6 +558,12 @@ pub(crate) fn check_decor(registry: &Registry, issues: &mut Issues) {
             let error = invalid(&prop.id, "`min` liegt nicht unter `max`".into());
             issues.push(Rule::Schema, PROPS, error);
         }
+        if let Some([x0, z0, x1, z1]) = prop.foot_mm
+            && (x1 - x0).min(z1 - z0) <= MIN_FOOTPRINT_SIDE_MM
+        {
+            let reason = format!("`foot` ist nicht breiter als {MIN_FOOTPRINT_SIDE_MM} mm");
+            issues.push(Rule::Schema, PROPS, invalid(&prop.id, reason));
+        }
     }
     for (district, all) in &set.districts {
         let Some(layout) = registry.district_layout(district) else {
@@ -308,12 +574,99 @@ pub(crate) fn check_decor(registry: &Registry, issues: &mut Issues) {
             issues.push(Rule::References, DIR, error);
             continue;
         };
-        for decor in all {
+        for decor in &all.decor {
             for (rule, reason) in findings(&decor.def, set, layout) {
                 issues.push(rule, &decor.file, invalid(&decor.key, reason));
             }
         }
+        for (file, template) in &all.templates {
+            for (rule, id, reason) in template_findings(template, registry, layout) {
+                issues.push(rule, file, invalid(&id, reason));
+            }
+        }
     }
+}
+
+/// Verweise und Werte einer Vorlage: Regel, Element und Grund.
+fn template_findings(
+    template: &RoomTemplate,
+    registry: &Registry,
+    layout: &crate::district::DistrictLayout,
+) -> Vec<(Rule, String, String)> {
+    let mut out = Vec::new();
+    let kind = &template.kind;
+    let mut places = layout.place_ids().values();
+    if !places.any(|&id| layout.place_meta(id).is_some_and(|m| m.kind == *kind)) {
+        let reason = format!("kein Raum hat die Art `{kind}`");
+        out.push((Rule::References, kind.clone(), reason));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for group in &template.groups {
+        let mut push =
+            |rule, reason: String| out.push((rule, format!("{kind} › {}", group.id), reason));
+        if !seen.insert(&group.id) {
+            push(Rule::Schema, "Gruppe steht doppelt in der Vorlage".into());
+        }
+        if let Some(object) = group.place.object()
+            && !registry.objects.contains_key(object)
+        {
+            push(
+                Rule::References,
+                format!("unbekannter Objekttyp `{object}`"),
+            );
+        }
+        let spots = group.place.spots();
+        if spots.is_some_and(<[Spot]>::is_empty) {
+            push(Rule::Schema, "`spots` ist leer".into());
+        }
+        // Was steht, dreht sich in Vierteln; was auf etwas liegt, um jedes Grad.
+        let standing = |rot: u16| PoseDef::ROTATIONS.contains(&rot);
+        let lying = |rot: u16| rot < 360;
+        let on_top = matches!(group.place, GroupPlace::OnTop { .. });
+        let valid = |rot: u16| if on_top { lying(rot) } else { standing(rot) };
+        let mut rots = vec![spots.unwrap_or(&[]).iter().all(|s| valid(s.rot))];
+        rots.extend(group.parts.iter().map(|p| match p {
+            DecorPart::On { rot, turn, .. } => lying(*rot) && lying(*turn),
+            DecorPart::Beside { rot, .. } => standing(*rot),
+        }));
+        if rots.contains(&false) {
+            push(
+                Rule::Schema,
+                "ungültige Drehung: am Boden 0, 90, 180 oder 270, sonst 0 bis 359".into(),
+            );
+        }
+        let stands = matches!(
+            group.place,
+            GroupPlace::Wall { .. } | GroupPlace::Free { .. } | GroupPlace::Beside { .. }
+        );
+        let parts = group.parts.iter().map(|p| {
+            let stands = matches!(p, DecorPart::Beside { .. });
+            (p.props(), p.percent(), stands)
+        });
+        let own = (&group.props[..], group.percent, stands);
+        for (props, percent, stands) in std::iter::once(own).chain(parts) {
+            if props.is_empty() {
+                push(Rule::Schema, "`props` ist leer".into());
+            }
+            if !(1..=100).contains(&percent) {
+                let reason = format!("`percent` ist {percent}, erwartet 1 bis 100");
+                push(Rule::Schema, reason);
+            }
+            for prop in props {
+                match registry.decor.props.get(prop) {
+                    None => {
+                        let reason = format!("unbekanntes Prop `{prop}`, nicht im Katalog");
+                        push(Rule::References, reason);
+                    }
+                    Some(p) if stands && too_narrow(p) && !p.is_low() => {
+                        push(Rule::Schema, narrow_reason(p));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    out
 }
 
 fn findings(
@@ -353,27 +706,19 @@ fn findings(
         out.push((Rule::Schema, format!("Drehung {rot}°, erwartet {want}")));
     }
     if let Some(prop) = prop {
-        let size = |k: usize| prop.max_mm[k] - prop.min_mm[k];
         match def {
-            DecorDef::OnFloor { .. } if size(1) > MAX_ON_FLOOR_MM => out.push((
+            DecorDef::OnFloor { .. } if !prop.is_low() => out.push((
                 Rule::Schema,
                 format!(
                     "`{}` ist {} mm hoch, durch höchstens {MAX_ON_FLOOR_MM} mm geht man \
                      hindurch: als `Standing` aufstellen",
                     prop.id,
-                    size(1)
+                    prop.size(1)
                 ),
             )),
             // Schmaleres kann zwischen zwei Zellen der Navigation verschwinden.
-            DecorDef::Standing { .. } if size(0).min(size(2)) <= MIN_FOOTPRINT_SIDE_MM => {
-                out.push((
-                    Rule::Schema,
-                    format!(
-                        "`{}` ist zu schmal, frei Stehendes ist je Seite breiter als \
-                         {MIN_FOOTPRINT_SIDE_MM} mm",
-                        prop.id
-                    ),
-                ));
+            DecorDef::Standing { .. } if too_narrow(prop) => {
+                out.push((Rule::Schema, narrow_reason(prop)));
             }
             _ => {}
         }
@@ -458,10 +803,76 @@ mod tests {
         }
     }
 
+    /// Befunde einer Vorlage mit dieser Gruppe.
+    fn group_reasons(kind: &str, groups: &str) -> Vec<String> {
+        let mut registry = registry();
+        registry.decor.districts.clear();
+        let text =
+            format!(r#"DecorFile(templates: [RoomTemplate(kind: "{kind}", groups: [{groups}])])"#);
+        let decor = &mut registry.decor;
+        decor.add_file_str("mini", "x.ron", &text).unwrap();
+        let mut issues = Issues::default();
+        check_decor(&registry, &mut issues);
+        issues.0.iter().map(|i| i.error.to_string()).collect()
+    }
+
+    #[test]
+    fn vorlagen_werden_geprueft() {
+        let good = r#"DecorGroup(id: "a", props: ["rug"], place: Free(), parts: [
+            On(props: ["coffee_mug"], x: 0, y: Some(0.1), z: 0, rot: 17, turn: 20)])"#;
+        assert_eq!(group_reasons("living", good), [""; 0]);
+        let twice = format!("{good}, {good}");
+        for (kind, groups, want) in [
+            ("livin", good, "kein Raum hat die Art `livin`"),
+            ("living", &*twice, "doppelt"),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: [], place: Free())"#,
+                "`props` ist leer",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rugg"], place: Free())"#,
+                "unbekanntes Prop `rugg`",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rug"], percent: 0, place: Free())"#,
+                "`percent` ist 0",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rug"], place: Wall(near: Some("soffa")))"#,
+                "unbekannter Objekttyp `soffa`",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rug"], place: Beside(object: "sofa", spots: []))"#,
+                "`spots` ist leer",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["rug"], place: Beside(object: "sofa", spots: [(x: 0, z: 1, rot: 45)]))"#,
+                "ungültige Drehung",
+            ),
+            (
+                "living",
+                r#"DecorGroup(id: "a", props: ["tote_bag"], place: Wall())"#,
+                "zu schmal",
+            ),
+        ] {
+            let found = group_reasons(kind, groups);
+            assert!(found.len() == 1 && found[0].contains(want), "{found:?}");
+        }
+    }
+
     #[test]
     fn unbekanntes_viertel_und_kaputter_katalog() {
         let mut registry = registry();
-        registry.decor.districts.insert("mimi".into(), Vec::new());
+        registry
+            .decor
+            .districts
+            .insert("mimi".into(), DistrictDecor::default());
         let pot = registry.decor.props.get_mut("cooking_pot").unwrap();
         pot.max_mm[1] = pot.min_mm[1];
         let mut issues = Issues::default();

@@ -15,6 +15,11 @@ DecorFile(
         Standing(prop: "office_chair", room: "agency_office", x: 28.0, y: -7.35),
         Standing(prop: "chair", room: "agency_office", x: 27.65, y: -5.85, rot: 180),
         Standing(prop: "chair", room: "agency_office", x: 28.35, y: -5.85, rot: 180),
+        // Auf den Tischen (Notiz 0083).
+        OnDecor(prop: "mail_stack", room: "agency_office", x: 23.5, y: -6.55, height: 0.75, rot: 200),
+        OnDecor(prop: "coffee_mug", room: "agency_office", x: 24.5, y: -6.7, height: 0.75, rot: 150),
+        OnDecor(prop: "newspaper", room: "agency_office", x: 28.5, y: -6.55, height: 0.75, rot: 165),
+        OnDecor(prop: "key_ring", room: "agency_office", x: 27.45, y: -6.75, height: 0.75, rot: 40),
 
         // Akten an der Nordwand zwischen den Fenstern, Ordner im Regal.
         Standing(prop: "filing_cabinet", room: "agency_office", x: 25.5, y: -11.59),

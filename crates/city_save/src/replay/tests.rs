@@ -112,6 +112,16 @@ fn format_ist_festgeschrieben() {
                 amount: Money(37_896),
             },
         ),
+        (
+            180_994,
+            Intent::UseItem {
+                item: ItemId(12),
+                action: ItemAction::PutDown {
+                    position: Vec3::new(1.5, 0.0, -2.25),
+                    yaw: 90.0,
+                },
+            },
+        ),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -143,6 +153,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180991,"lamp":{{"place":"a_flat_2_room","on":false}}}}
 {{"tick":180992,"door":{{"from":"a_flat_2_room","to":"a_stairs_0","open":true}}}}
 {{"tick":180993,"pay_arrears":37896}}
+{{"tick":180994,"item":{{"id":12,"do":{{"put_down":[1500,0,-2250,9000]}}}}}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -491,6 +502,11 @@ fn meldung_nennt_die_echte_zeile() {
     assert!(!message.contains("line 1"), "{message}");
 }
 
+fn using(action: ItemAction) -> Intent {
+    let item = ItemId(12);
+    Intent::UseItem { item, action }
+}
+
 /// Zählt die Arten von Intents auf, je mit Beispielen. Eine neue Variante ohne Eintrag
 /// bricht den Bau: Das `match` ist erschöpfend.
 macro_rules! every_intent {
@@ -552,6 +568,14 @@ every_intent! {
     Intent::PayArrears { .. } => [
         Intent::PayArrears { amount: Money(1) },
         Intent::PayArrears { amount: Money(i64::MAX) },
+    ],
+    Intent::UseItem { .. } => [
+        using(ItemAction::PickUp),
+        using(ItemAction::PutDown { position: Vec3::new(1.0, 2.0, -3.0), yaw: -90.0 }),
+        using(ItemAction::Discard { position: Vec3::new(1.0, 2.0, -3.0), yaw: -90.0 }),
+        using(ItemAction::Stow),
+        using(ItemAction::PutInto { container: ObjectId(3) }),
+        using(ItemAction::Consume),
     ],
 }
 

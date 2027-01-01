@@ -5,6 +5,7 @@ use crate::daylight::DaylightPlugin;
 use crate::doors::tests::player_app_with;
 use crate::gig_crates::Stack;
 use crate::graybox::Occluders;
+use crate::light::LightMap;
 use crate::locks::distance;
 use crate::locks::tests::{beside, door, foot, handle, put, walk};
 use crate::player::EYE_HEIGHT;
@@ -448,4 +449,44 @@ fn kiste_vor_schalter_und_tuer() {
     app.world_mut().resource_mut::<Player>().pitch = 0.0;
     frames(&mut app, 3);
     check(&mut app, shut(true), 1.9);
+}
+
+/// Ein Druck auf den Schalter: Lampe und Raum werden im selben Bild heller und dunkler und
+/// sind in jedem Bild gleich weit.
+#[test]
+fn schalter_schaltet_lampe_und_raum_zugleich() {
+    let mut app = player_app_with(|app| {
+        app.insert_resource(crate::models::ModelSet::with_lamps(
+            &crate::walk_tests::registry(),
+        ))
+        .add_plugins((HandsPlugin, DaylightPlugin));
+    });
+    let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+    sim.run_until(SimTime::at(1, 3, 30), true);
+    tap(&mut app, KeyCode::Tab);
+    let s = switch(&app, "a_flat_2_room");
+    face(&mut app, &s, 0.7);
+    // Draußen ist es ganz dunkel: Heller als das Restlicht macht den Raum nur die Lampe.
+    let levels = |app: &App| {
+        let map = app.world().resource::<LightMap>();
+        let (lamp, room) = map.seen(app.world().resource(), 0, Some(s.place));
+        let [off, on] = [0.0, 1.0].map(|lamp| {
+            crate::daylight::texel(0, Some((0, lamp)), city_graybox::lit::Facing::Up).red
+        });
+        (lamp, (room.red - off) / (on - off))
+    };
+    for want in [0.0, 1.0, 0.0] {
+        let before = levels(&app).0;
+        assert!((before - want).abs() > 0.98, "{before}");
+        tap(&mut app, KeyCode::KeyE);
+        let mut between = 0;
+        for _ in 0..120 {
+            let (lamp, room) = levels(&app);
+            assert!((lamp - room).abs() < 0.03, "{lamp} {room}");
+            between += usize::from((0.1..0.9).contains(&lamp));
+            app.update();
+        }
+        assert!(between > 10, "blendet über");
+        assert!((levels(&app).0 - want).abs() < 0.01);
+    }
 }

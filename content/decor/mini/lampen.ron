@@ -1,0 +1,37 @@
+// Lampen in Läden, Büro, Gemeindezentrum und der Bruchbude A2 (Issue #278, Notiz 0085). Sie
+// gehen mit dem Licht ihres Raums an und aus und hängen hoch genug, um darunter durchzugehen.
+DecorFile(
+    decor: [
+        // Bruchbude: nackte Birnen, in der Mitte von Zimmer und Bad.
+        OnCeiling(prop: "bare_bulb_pendant", room: "a_flat_2_room", x: 16.0, y: -8.5),
+        OnCeiling(prop: "bare_bulb_pendant", room: "a_flat_2_bath", x: 13.5, y: -2.5),
+
+        // Maklerbüro: Leuchtstoffröhren über den Arbeitsplätzen und vor den Schaufenstern.
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "agency_office", x: 24.0, y: -6.9),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "agency_office", x: 28.0, y: -6.9),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "agency_office", x: 24.0, y: -2.8),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "agency_office", x: 28.0, y: -2.8),
+
+        // Bäckerei: Milchglas im Laden, Röhren in Backstube und Pausenraum.
+        OnCeiling(prop: "ceiling_lamp", room: "bakery_shop", x: 2.6, y: 16.5),
+        OnCeiling(prop: "ceiling_lamp", room: "bakery_shop", x: 5.6, y: 16.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "bakehouse", x: 11.0, y: 15.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "bakehouse", x: 11.0, y: 18.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "bakery_staff_room", x: 11.0, y: 22.5),
+
+        // Kiosk und Lager.
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "kiosk_shop", x: 17.0, y: 16.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "kiosk_shop", x: 20.0, y: 16.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "kiosk_storage", x: 18.5, y: 21.0),
+
+        // Gemeindezentrum: Milchglas im Saal, sonst Röhren.
+        OnCeiling(prop: "ceiling_lamp", room: "community_hall", x: 28.3, y: 16.5),
+        OnCeiling(prop: "ceiling_lamp", room: "community_hall", x: 31.7, y: 16.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "food_bank", x: 36.5, y: 16.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "food_bank", x: 39.5, y: 16.5),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "shelter_dorm", x: 27.0, y: 23.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "shelter_dorm", x: 31.0, y: 23.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "shelter_bath", x: 36.0, y: 23.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "community_washroom", x: 25.0, y: 16.5, rot: 90),
+    ],
+)

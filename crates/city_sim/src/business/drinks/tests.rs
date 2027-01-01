@@ -16,10 +16,12 @@ fn account() -> AccountId {
     AccountId::business("mini", "kiosk")
 }
 
-/// `mini` mit diesen Werten für den Kiosk; `edit` ändert den Rest.
+/// `mini` mit diesen Werten für den Kiosk und ohne Flaschensammler, damit liegen bleibt, was
+/// die Laufkundschaft hinterlässt; `edit` ändert den Rest.
 fn registry(edit: impl Fn(&mut WalkInDrinksDef)) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    crate::test_support::without_collector(&mut reg);
     let mut def = WalkInDrinksDef {
         per_hour: [("water", 2), ("lemonade", 2), ("beer", 3)]
             .map(|(good, n)| (good.to_owned(), n))

@@ -15,10 +15,9 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 **M4 – Spieler als Mieter** in Arbeit. Das Headless-Viertel (M1) läuft mit 30 Bewohnern,
 Wirtschaft und Verfall (M2) und das begehbare 3D-Viertel (M3) sind umgesetzt; offen sind
 dort Abnahmen am Rechner (#16, #42, #60) und einzelne Folge-Issues. In M4 gibt es den
-Spieler mit Wohnung, Postfach, Zeitraffer, Autopilot, fester Stelle, Gelegenheitsjobs und
-Tagesrückblick; nach einer Räumung führt ein Weg zurück in die Wohnung (#171). Es fehlen
-Speichern in der Ansicht (#172), Mitschreiben im Spiel (#173) und Pfand für den Spieler
-(#177). `city_view` zeigt das
+Spieler mit Wohnung, Postfach, Zeitraffer, Autopilot, fester Stelle, Gelegenheitsjobs,
+Tagesrückblick und Spielständen, zu denen ein Protokoll zum Nachspielen mitläuft; nach einer
+Räumung führt ein Weg zurück in die Wohnung (#171). Es fehlt Pfand für den Spieler (#177). `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Figuren ihren
 Tag leben, ohne gebaute Figuren als Kapseln. Ohne Optionen spielt man darin als Mieter
 der Bruchbude: kochen, einkaufen, warten und schlafen im Zeitraffer, bis dich etwas
@@ -95,7 +94,8 @@ gefunden wird.
 `--replay` nimmt Szenario, Seed und Navigation aus dem Protokoll; daneben ist nur
 `--content` erlaubt. Exit-Code 0: alle Hashes gleich, 1: erste Abweichung, 2:
 falscher Aufruf, unlesbares Protokoll, anderer Content oder kein Hash (Notiz
-0040). Protokolle schreibt `city_view --record` (Notiz 0041).
+0040). Protokolle schreibt `city_view --record` (Notiz 0041) und im Spiel von selbst neben
+jeden Spielstand (Notiz 0071).
 
 ## Szenarien
 
@@ -135,7 +135,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `mini_7_tage` | 7 | Grundlinie des Mini-Viertels: feste Erwartungen der Phase-1- und M2-Systeme | ja |
 | `last_300` | 14 | Lasttest: zehn Kopien des Mini-Viertels, 300 Bewohner, `--perf days` (Notiz 0032) | nur geladen (Unit-Test) |
 | `ohne_geld_14_tage` | 14 | Zwei Haushalte ohne Geld: Tafel, Sozialleistung, Einkauf (#52, Notiz 0027) | Release-Test `ohne_geld`, Seeds 1–3 |
-| `mini_14_tage` | 15 | Zwei Zahltage mit normalem Balancing: Jede Miete kommt voll und pünktlich, `RentOnTime` (#55, Notiz 0031) | Release-Test `miete`, Seeds 1–3 |
+| `mini_14_tage` | 15 | Zwei Zahltage mit normalem Balancing: Jede Miete kommt voll und pünktlich, `RentOnTime` (#55, Notiz 0031). Der Flaschensammler des Viertels verdient 20 bis 75 € je Woche (Notiz 0081) | Release-Test `miete`, Seeds 1–3 |
 | `mini_56_tage` | 56 | Wirtschafts-Jahreslauf des Viertels, wie es ausgeliefert wird: alle festen Erwartungen, dazu Bänder für Geldwachstum je Woche, Räumungen, Auszüge und Betriebe im Minus (#58, Notiz 0048) | ja, mit Determinismus-Prüfung |
 | `mini_56_tage_gebraucht` | 56 | Derselbe Jahreslauf mit verschieden stark abgenutzter Einrichtung: Ausfälle, Reparaturen und Erkältungen laufen mit (#58) | ja, mit Determinismus-Prüfung; Release-Test `jahreslauf` |
 | `zahlungsunfaehiger_mieter` | 30 | Ein Mieter ohne Einkommen und Wohnkostenanteil: Mahnung, zweite Mahnung, Kündigung, Räumung (#55, Notiz 0031) | Release-Test `zahlungsunfaehig`, Seeds 1–3; Determinismus-Prüfung |
@@ -147,6 +147,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `wasserhahn_baeckerei` | 4 | Hahn im Personalraum der Bäckerei ab Start kaputt: Der Handwerker kommt nach der Reparatur wieder hinaus (#189) | Release-Test `maengel`, Seeds 1–12 |
 | `figuren_taetigkeiten` | 3 | Bett und Herd ab Start kaputt, dazu eine Flaschensammlerin: für die Aufnahmeserie `figuren_taetigkeiten.txt` in `city_view` (#210) | Release-Test `speicherstand` |
 | `pfand_7_tage` | 7 | Ein Alleinstehender ist Flaschensammler statt arbeitslos: Runden durch alle Außenbereiche, Pfand am Automaten, Wochenertrag 20 bis 75 € (`CollectorIncome`; #79, Notiz 0046) | ja, mit Determinismus-Prüfung; Release-Test `pfand`, Seeds 1–3 |
+| `pfand_spieler` | 7 | Der Spieler im Autopilot sammelt Pfand neben dem Flaschensammler des Viertels: mindestens 40 % des Leerguts, je Stunde 20 bis 30 % vom Lohn der Aushilfe (`PlayerForages`; #177, Notiz 0081) | ja, mit Determinismus-Prüfung; Release-Test `pfand_spieler`, Seeds 1–3 |
 | `heizungsausfall` | 9 | Heizung einer Wohnung mit zwei Pendlern ab Start kaputt: Auskühlung, Erkältung, Krankmeldung, Lohnausfall am Zahltag, Reparatur und Genesung (#57) | ja, mit Determinismus-Prüfung; Release-Test `heizungsausfall`, Seeds 1–3 mit Kontrolllauf |
 | `heizung_startwohnung` | 5 | Heizung des Spielers ab Start kaputt: Er schläft im Kalten, meldet den Mangel und erkältet sich; nach der Frist von 24 h kommt der Handwerker (#165) | ja, mit Determinismus-Prüfung; Release-Test `heizung_startwohnung`, Seeds 1–3 mit Lauf ohne Meldung |
 | `autopilot_8_tage` | 8 | Der Spieler im Autopilot: Er meldet die kaputte Heizung, bewirbt sich in der Bäckerei, kauft ein und zahlt die Miete (#167, Notiz 0058) | ja, mit Determinismus-Prüfung; Release-Test `autopilot`, Seeds 1–3 |

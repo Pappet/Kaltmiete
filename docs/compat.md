@@ -133,7 +133,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/tag_5_18_uhr.ron 
 cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron         # Di 06:50 vor der Bäckerei, um 07:00 beginnt deine Schicht
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
-cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:51:50 in der Bäckerei, Schlange an der Kasse
+cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_uebernehmen.ron     # Sa 07:58 hinter der Theke im Kiosk, kassieren
@@ -583,6 +583,20 @@ anderen:
 ```bash
 cargo run --release -p city_view -- --spielstaende /tmp/kaltmiete   # zum Ausprobieren
 ```
+
+Neben jedem Stand liegt ein Protokoll der Eingaben ab ihm (`autosave_1.jsonl` zu `autosave_1.kalt`), bis
+zum nächsten Stand. Nach dem Laden und im neuen Spiel beginnt es an `sitzung.kalt`; dieser Stand steht
+nicht in der Liste. Nach einem Fehler oder Absturz ist das zuletzt geänderte Protokoll das richtige. Es
+muss vor dem nächsten Spielen gesichert werden, sonst überschreibt es der nächste Stand:
+
+```bash
+cd /tmp/kaltmiete/anna-1 && ls -t *.jsonl | head -1     # das letzte Protokoll
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl
+cargo run --release -p city_headless -- --replay /tmp/kaltmiete/anna-1/sitzung.jsonl --package fehler_1
+```
+
+Lässt sich ein Protokoll nicht schreiben, läuft das Spiel weiter, und unten steht „Mitschreiben
+fehlgeschlagen“; der nächste Stand beginnt ein neues.
 
 Im Log steht zu jedem Stand, wie lange er im Bild und beim Schreiben brauchte. Mit `--day`, `--scenario`,
 `--beobachter`, `--record` und in Messungen und Aufnahmen gibt es weder Menü noch Stände.

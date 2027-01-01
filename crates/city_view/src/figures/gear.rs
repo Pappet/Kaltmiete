@@ -149,7 +149,7 @@ struct Prop {
 
 /// Alles, was Figuren tragen. Lage, Größe und Entfernungen sind vorläufig (Fragen an Peter in
 /// Notiz 0079). An jeder Stelle gilt nur der erste, der passt.
-const PROPS: [Prop; 13] = [
+const PROPS: [Prop; 14] = [
     // Der Schirm zeigt im Modell nach +Z.
     Prop {
         model: "props/clothing/baker_hat.glb",
@@ -266,6 +266,17 @@ const PROPS: [Prop; 13] = [
         reach: 20.0,
         when: |who| who.collects(),
     },
+    // Der Koffer der Ausgezogenen (Issue #206, Notiz 0080): Der Griff liegt in der Faust, darunter
+    // hängt er aufrecht, die lange Seite in Laufrichtung. Ohne Figur zeichnet ihn `crate::luggage`.
+    Prop {
+        model: "props/clutter/suitcase.glb",
+        at: Anchor::Level(Side::Right),
+        turn: [0.0, 90.0],
+        shift: Vec3::new(0.0, -0.63, 0.0),
+        scale: 1.0,
+        reach: 40.0,
+        when: |who| who.v.luggage,
+    },
 ];
 
 /// Ein Getränk, aufrecht in der rechten Faust, die es in dieser Höhe (Meter) fasst.
@@ -285,7 +296,8 @@ const fn drink(model: &'static str, grip: f32, when: fn(&Who) -> bool) -> Prop {
 struct Who<'a> {
     v: &'a AgentVisual,
     sim: &'a SimWorld,
-    entity: Entity,
+    /// Fehlt bei Ausgezogenen auf dem Weg zur Tram: Sie sind keine Agenten mehr.
+    entity: Option<Entity>,
     content: &'a Content,
     plan: &'a DistrictLayout,
     furniture: &'a Furnishing,
@@ -301,12 +313,15 @@ impl Who<'_> {
     /// Hat er mit dieser Rolle gerade Schicht, und ist er in seinem Betrieb? Pausen dort zählen
     /// mit, der Weg zur Arbeit nicht.
     fn works_as(&self, role: &str) -> bool {
+        let Some(entity) = self.entity else {
+            return false;
+        };
         let world = self.sim.world();
-        let own = world.get::<Role>(self.entity);
+        let own = world.get::<Role>(entity);
         let Some(workplace) = own.filter(|r| r.role_id == role).and_then(|r| r.workplace) else {
             return false;
         };
-        let plans = world.get::<DayPlans>(self.entity);
+        let plans = world.get::<DayPlans>(entity);
         let block = plans.and_then(|p| p.block_at(self.sim.now()));
         let on_shift =
             block.is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard);
@@ -314,7 +329,7 @@ impl Who<'_> {
     }
 
     fn task(&self) -> Option<&str> {
-        let task = self.sim.world().get::<CurrentTask>(self.entity);
+        let task = self.sim.world().get::<CurrentTask>(self.entity?);
         task.map(|t| t.task_id.as_str())
     }
 
@@ -344,7 +359,7 @@ impl Who<'_> {
     /// Die laufende Tätigkeit, aber nur, solange man sie sieht.
     fn active(&self) -> Option<&ActiveInteraction> {
         self.v.action.as_ref()?;
-        self.sim.world().get(self.entity)
+        self.sim.world().get(self.entity?)
     }
 
     fn eats_cold(&self) -> bool {
@@ -435,7 +450,7 @@ impl Who<'_> {
                 .filter(|d| d.place == self.v.place);
             let decor = near.any(|d| {
                 let high = d.max_mm[1] - floor > MAT_MM && d.min_mm[1] - floor < BOX_HEIGHT_MM;
-                high && hits(d.plan())
+                high && hits(d.way)
             });
             same_room && !furniture && !decor
         })
@@ -788,16 +803,14 @@ fn carry(
     let index = &sim.0.world().resource::<AgentIndex>().0;
     let mut old = std::mem::take(&mut carrying.0);
     for v in &scene.0.agents {
-        let (Some((root, outfit, lift)), Some(&entity)) =
-            (figures.standing(v.agent), index.get(&v.agent))
-        else {
+        let Some((root, outfit, lift)) = figures.standing(v.agent) else {
             continue;
         };
         let sim = &sim.0;
         let who = Who {
             v,
             sim,
-            entity,
+            entity: index.get(&v.agent).copied(),
             content: &content,
             plan,
             furniture: &furniture.0,

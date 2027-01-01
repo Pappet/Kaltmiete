@@ -34,6 +34,8 @@ use thiserror::Error;
 pub(crate) mod autopilot;
 pub(crate) mod door;
 pub(crate) mod gig;
+pub(crate) mod ground;
+pub(crate) mod hands;
 mod interact;
 pub(crate) mod job;
 pub(crate) mod lamp;
@@ -45,11 +47,13 @@ mod shop;
 mod start;
 pub(crate) mod till;
 mod view;
-pub(crate) use autopilot::by_hand;
+pub(crate) use autopilot::{by_hand, is_on_autopilot};
 pub use door::OpenDoors;
 pub use gig::{
     GigBoard, GigKind, GigRights, GigRules, GigView, GigWork, POSTED_HOUR as GIG_POSTED_HOUR,
 };
+pub use hands::REACH_MM;
+pub(crate) use hands::note_deposit;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
 pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
 pub use job::{AUTO_QUALITY, JobView, NO_OBJECT, ShiftRating, rated};
@@ -99,6 +103,8 @@ pub(crate) struct Player {
     id: AgentId,
     entity: Entity,
     boxes: Vec<PlaceBox>,
+    /// Wo etwas liegen kann.
+    ground: ground::Ground,
 }
 
 /// Wann der Spieler zuletzt etwas getan hat: gewählt, abgebrochen oder sich
@@ -204,7 +210,12 @@ impl SimWorld {
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
         reporters_changed(world);
-        world.insert_resource(Player { id, entity, boxes });
+        world.insert_resource(Player {
+            id,
+            entity,
+            boxes,
+            ground: ground::Ground::of(registry, district),
+        });
         recap::begin(world, now);
         if start.autopilot {
             // Der nächste Tick schaltet ein. Ohne den Schalter bleibt ein Wunsch, der
@@ -260,7 +271,7 @@ pub(crate) fn lives_at(world: &World, place: PlaceId) -> bool {
 /// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit
 /// dem Marker und die Grundrisse im Viertel seines Haushalts. Den Ort setzt der
 /// nächste Tick, wie ohne Laden.
-pub(crate) fn relink_player(world: &mut World) {
+pub(crate) fn relink_player(world: &mut World, registry: &Registry) {
     let agents = &world.resource::<AgentIndex>().0;
     let found = agents.iter().find_map(|(&id, &entity)| {
         world.get::<PlayerControlled>(entity)?;
@@ -272,7 +283,12 @@ pub(crate) fn relink_player(world: &mut World) {
         return;
     };
     let boxes = place_boxes(world.resource::<PlaceIndex>(), &district);
-    world.insert_resource(Player { id, entity, boxes });
+    world.insert_resource(Player {
+        id,
+        entity,
+        boxes,
+        ground: ground::Ground::of(registry, &district),
+    });
 }
 
 /// Grundrisse aller Orte des Viertels mit Rechteck. Sie kommen aus dem Viertel
@@ -351,5 +367,7 @@ pub(crate) fn hash_marker(h: &mut StateHasher, is_player: bool) {
     }
 }
 
+#[cfg(test)]
+mod forage_tests;
 #[cfg(test)]
 mod tests;

@@ -1575,24 +1575,49 @@ mod tests {
 
     /// Notiz 0050: Was der Spieler aus der Auslage nehmen kann, muss er auch
     /// wieder loswerden, sonst sind Hände und Tasche dauerhaft belegt. Essbares
-    /// verzehrt er, Ware ohne Größe belegt keinen Platz.
+    /// verzehrt er, Ware ohne Größe belegt keinen Platz, und alles Übrige legt er ab oder
+    /// wirft es weg (Notiz 0081).
     #[test]
     fn player_can_get_rid_of_what_they_take() {
-        let reg = fixture();
-        let taken: Vec<&str> = reg
+        let mut reg = fixture();
+        let taken: Vec<String> = reg
             .interactions
             .values()
             .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
             .flat_map(|i| i.effects.iter().filter_map(taken_good))
+            .map(str::to_owned)
             .collect();
-        for good in ["bread", "groceries", "beer", "lemonade", "water"] {
-            assert!(taken.contains(&good), "{good}");
+        for good in [
+            "bread",
+            "groceries",
+            "beer",
+            "lemonade",
+            "water",
+            "tools",
+            "spare_parts",
+        ] {
+            assert!(taken.iter().any(|t| t == good), "{good}");
         }
-        for good in taken {
-            let def = &reg.goods[good];
-            let edible = def.tags.iter().any(|t| t == "food" || t == "drink");
-            assert!(edible || def.size.is_none(), "{good}");
-        }
+        // Was ohne Ablegen für immer in den Händen bliebe.
+        let stuck = |reg: &Registry| -> Vec<String> {
+            let lays_down = |give_up| {
+                let effect = Effect::PutDownItem { give_up };
+                let mut all = reg.interactions.values();
+                all.any(|i| {
+                    i.modes.contains(&ExecutionMode::PlayerAuto) && i.effects.contains(&effect)
+                })
+            };
+            let can_lay_down = lays_down(true) && lays_down(false);
+            let stuck = taken.iter().filter(|&good| {
+                let def = &reg.goods[good];
+                let edible = def.tags.iter().any(|t| t == "food" || t == "drink");
+                !(edible || def.size.is_none() || can_lay_down)
+            });
+            stuck.cloned().collect()
+        };
+        assert_eq!(stuck(&reg), [""; 0]);
+        interaction(&mut reg, "item.discard").modes = vec![ExecutionMode::Npc];
+        assert_eq!(stuck(&reg), ["spare_parts", "tools"]);
     }
 
     /// Notiz 0058: Schaltet der Spieler den Autopilot aus, behält er, was ein Task eben
