@@ -81,7 +81,17 @@ Türblätter. Die Prüfsumme des Contents bleibt damit gleich, ältere Spielstä
 
 ## Folgen
 
-Alle 119 Rahmen zusammen haben rund 26 000 Dreiecke; die Zahlen je Szene folgen.
+Dreiecke und Meshes im Sichtkegel der Kamera, an den Blickpunkten von `--messen` mit allen Modellen und
+Arbeitslicht, gezählt in Bevys Sichtbarkeitslisten:
+
+| Szene | vorher | nachher | davon Fenster |
+| --- | ---: | ---: | ---: |
+| Treppenhaus | 549 246 / 1 209 | 562 332 / 1 272 | 13 086 / 63 |
+| Bäckerei | 377 544 / 922 | 382 348 / 945 | 4 804 / 23 |
+| Übersicht | 1 051 902 / 3 006 | 1 074 301 / 3 105 | 22 399 / 99 |
+
+Die Schattenkarte zeichnet für Fenster höchstens 2 808 Dreiecke mehr, beide Stufen zusammen. Die Zahl der
+durchsichtigen Flächen bleibt gleich.
 
 - Fenster lassen sich nicht öffnen. Lüften wäre eine eigene Aufgabe.
 - Abgeplatzter Lack zeigt kein Holz: Die Auflage dafür zeigt blankes Eisen, und acht Auflagen sind das

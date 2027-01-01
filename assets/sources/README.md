@@ -154,8 +154,8 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Kunststofffenster](props/building/window_home_plastic.sculta)<br>`props/building/window_home_plastic.glb` | ![Kunststofffenster](previews/window_home_plastic.png) | [Treppenhausfenster](props/building/window_stairs.sculta)<br>`props/building/window_stairs.glb` | ![Treppenhausfenster](previews/window_stairs.png) |
 | [Schaufenster](props/building/window_shop.sculta)<br>`props/building/window_shop.glb` | ![Schaufenster](previews/window_shop.png) | | |
 
-Fenster im Spiel (Notiz 0102), links vorher, rechts nachher: Wohnung, Fassade, Bäckerei, Wohnung bei
-Nacht.
+Fenster im Spiel (Notiz 0102), links vorher, rechts nachher: Wohnung, Fassade, Bäckerei, dann
+Treppenhaus und Wohnung bei Nacht.
 
 ![Fenster im Spiel](previews/fenster_im_spiel.png)
 
