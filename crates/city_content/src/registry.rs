@@ -1705,7 +1705,7 @@ mod tests {
             );
             with += usize::from(object.footprint.is_some());
         }
-        assert_eq!(with, 25);
+        assert_eq!(with, 29);
         let bed = registry.objects["bed"].footprint.unwrap();
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
@@ -1714,13 +1714,15 @@ mod tests {
     /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
     /// das Dach (ohne das Schild darauf bis 3,00), Wasserhahn nur bis
     /// zum Hals (Auslaufbogen bis 1,1151).
-    const MODEL_HULLS: [(&str, [f64; 5]); 24] = [
+    const MODEL_HULLS: [(&str, [f64; 5]); 28] = [
         ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
         ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
         ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
         ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
+        ("bed_metal", [-0.448, 0.448, -0.998, 0.998, 0.8]),
         // Griffmulden und Klebeband zählen nicht.
         ("belongings_box", [-0.27, 0.27, -0.18, 0.18, 0.38]),
+        ("crt_tv", [-0.32, 0.32, -0.22, 0.237, 0.849]),
         ("delivery_pallet", [-0.6, 0.6, -0.4, 0.4, 0.144]),
         ("deposit_machine", [-0.39, 0.399, -0.37, 0.4249, 1.715]),
         ("drink_cooler", [-0.34, 0.34, -0.32, 0.386, 1.94]),
@@ -1732,6 +1734,7 @@ mod tests {
         ("fridge", [-0.3, 0.3, -0.3, 0.3527, 1.74]),
         ("kiosk_counter", [-0.92, 0.92, -0.41, 0.497, 1.3725]),
         ("kiosk_display", [-0.62, 0.62, -0.22, 0.219, 1.56]),
+        ("kitchen_sink", [-0.51, 0.51, -0.31, 0.323, 1.195]),
         ("radiator", [-0.474, 0.5855, -0.07, 0.07, 0.72]),
         ("shower", [-0.45, 0.45, -0.45, 0.45, 2.131]),
         ("sofa", [-0.92, 0.92, -0.42, 0.4, 0.8]),
@@ -1739,6 +1742,7 @@ mod tests {
         ("standing_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
         ("storage_rack", [-0.504, 0.504, -0.229, 0.229, 1.808]),
         ("stove", [-0.3, 0.3, -0.3, 0.3557, 0.9095]),
+        ("street_trash_can", [-0.17, 0.17, -0.263, 0.155, 1.1525]),
         ("toilet", [-0.2, 0.2, -0.28, 0.3001, 0.836]),
         ("tram_stop", [-1.675, 1.675, -0.815, 0.815, 2.485]),
         ("trash_bin", [-0.305, 0.305, -0.3906, 0.361, 1.057]),
@@ -1982,11 +1986,13 @@ mod tests {
             &mut reg.interactions.get_mut("trash_bin.search").unwrap().actors
         }
         fn add_slot(reg: &mut Registry, id: &str, binding: SlotBinding) {
-            let bin = reg.objects.get_mut("trash_bin").unwrap();
-            let mut slot = bin.slots[0].clone();
-            slot.id = id.into();
-            slot.binding = binding;
-            bin.slots.push(slot);
+            for kind in ["trash_bin", "street_trash_can"] {
+                let bin = reg.objects.get_mut(kind).unwrap();
+                let mut slot = bin.slots[0].clone();
+                slot.id = id.into();
+                slot.binding = binding;
+                bin.slots.push(slot);
+            }
         }
         let result = |break_it: Break| {
             let mut reg = Registry::load_dir(content_dir()).unwrap();

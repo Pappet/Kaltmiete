@@ -21,6 +21,8 @@
 //! er eben begonnen hat.
 //!
 //! `E` am Bett öffnet erst den Wecker (`lapse`), der dann wählt.
+//! An einem losen Gegenstand und in der offenen Tasche sind die Zeilen Griffe ([`Row::does`],
+//! `carry`): `E` sendet dann `UseItem`, und er bleibt dabei nicht stehen.
 //! Steuert der Autopilot, ruht das alles (`autopilot`).
 //!
 //! Das Plugin gehört nur in Läufe mit Spieler.
@@ -29,14 +31,15 @@ use bevy::app::RunFixedMainLoop;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use city_content::{AccessContext, AccessPurpose, DistrictLayout, Registry};
-use city_core::{Intent, ObjectId, PlaceId, SimTime, TimeScale};
+use city_core::{Intent, ItemAction, ItemId, ObjectId, PlaceId, SimTime, TimeScale};
 use city_sim::player::{PlayerEvent, PlayerEventKind, PlayerPhase, PlayerTask};
 use city_sim::{InteractionError, SimWorld};
 
 use crate::act_text::{self, Row};
-use crate::aim::{self, AimedObject};
+use crate::aim::{self, Aim, AimedObject};
 use crate::autopilot;
 use crate::bridge::{BridgeSet, Clockwork, Content, Sim};
+use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
@@ -90,6 +93,8 @@ impl Doing {
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct Offer {
     object: Option<ObjectId>,
+    /// Der Gegenstand, wenn das Angebot einem gilt und keinem Möbel.
+    item: Option<ItemId>,
     pub rows: Vec<Row>,
     /// Gewählte Interaktion. Eine ID, denn die Zeilen wechseln.
     selected: Option<String>,
@@ -105,6 +110,11 @@ impl Offer {
         self.rows.iter().position(|r| r.id == *id)
     }
 
+    /// Die gewählte Zeile.
+    pub fn row(&self) -> Option<&Row> {
+        Some(&self.rows[self.selected()?])
+    }
+
     /// Möbel und gewählte Zeile.
     pub fn chosen(&self) -> Option<(ObjectId, &Row)> {
         Some((self.object?, &self.rows[self.selected()?]))
@@ -117,11 +127,21 @@ impl Offer {
     /// begänne es das nächste `E`. Nur wo es beim Hinsehen nichts anderes gibt, steht sie
     /// gleich auf der Bewerbung. Am Schwarzen Brett wählt immer `Q` ([`gig_text::AT_BOARD`]).
     fn set(&mut self, object: Option<ObjectId>, rows: Vec<Row>, closed: bool) {
-        let fresh = object != self.object;
+        self.put((object, None), rows, closed);
+    }
+
+    fn put(
+        &mut self,
+        (object, item): (Option<ObjectId>, Option<ItemId>),
+        rows: Vec<Row>,
+        closed: bool,
+    ) {
+        let fresh = (object, item) != (self.object, self.item);
         if fresh {
             (self.selected, self.picked) = (None, false);
         }
-        (self.object, self.rows, self.closed) = (object, rows, closed);
+        (self.object, self.item) = (object, item);
+        (self.rows, self.closed) = (rows, closed);
         let of_board = |r: &Row| gig_text::AT_BOARD.contains(&r.id.as_str());
         let of_job = |r: &Row| [APPLY, QUIT].contains(&r.id.as_str()) || of_board(r);
         let kept = self.selected().map(|i| &self.rows[i]);
@@ -237,6 +257,22 @@ pub fn choose(
     player.halt(overstep);
 }
 
+/// Greift nach einem Gegenstand oder tut etwas mit einem getragenen. Alles wirkt mit dem
+/// nächsten Tick, nur Verzehren dauert und hält ihn an wie eine Wahl.
+pub fn grip(
+    (item, action): (ItemId, ItemAction),
+    overstep: f32,
+    clock: &mut Clockwork,
+    doing: &mut Doing,
+    player: &mut Player,
+) {
+    clock.acts.push(Intent::UseItem { item, action });
+    if action == ItemAction::Consume {
+        doing.unanswered = true;
+        player.halt(overstep);
+    }
+}
+
 /// `E`, `Q` und `F`. In der Pause geht nur die Auswahl: Gesendet würde nichts.
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
@@ -264,12 +300,14 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyE)
         && !resting.is_some_and(|r| r.owns_e)
         && !doing.busy()
-        && let Some((object, row)) = offer.chosen()
+        && let Some(row) = offer.row()
     {
+        let overstep = fixed.overstep_fraction();
         if let Some(why) = &row.blocked {
             note.show(act_text::refused(why), NOTE_SECONDS);
-        } else {
-            let overstep = fixed.overstep_fraction();
+        } else if let Some(does) = row.does {
+            grip(does, overstep, &mut clock, &mut doing, &mut player);
+        } else if let Some(object) = offer.object {
             let id = row.id.clone();
             choose(object, id, overstep, &mut clock, &mut doing, &mut player);
         }
@@ -399,15 +437,38 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
 }
 
 /// Fragt die Simulation, was am Möbel im Fadenkreuz geht. Was nur Personal darf, fehlt.
+#[allow(clippy::too_many_arguments)]
 pub fn offer(
-    aimed: Res<AimedObject>,
+    (aimed, aim): (Res<AimedObject>, Option<Res<Aim>>),
+    (bag, drop): (Option<Res<Bag>>, Option<Res<Drop>>),
     sim: Res<Sim>,
     clock: Res<Clockwork>,
     content: Res<Content>,
     mut offer: ResMut<Offer>,
 ) {
     let mut next = offer.clone();
-    let aimed = aimed.0.filter(|_| !autopilot::steers(&sim.0, &clock));
+    let free = !autopilot::steers(&sim.0, &clock);
+    let hands = carry::Reach {
+        sim: &sim.0,
+        registry: &content.registry,
+        stale: clock.scale != TimeScale::X1,
+    };
+    let held = bag.as_ref().and_then(|bag| bag.chosen(&sim.0));
+    if let Some(held) = held
+        .as_ref()
+        .filter(|_| free && bag.as_ref().is_some_and(|b| b.open))
+    {
+        let spot = drop.as_ref().and_then(|d| d.want);
+        next.put((None, Some(held.id)), hands.in_bag(held, spot), false);
+        offer.set_if_neq(next);
+        return;
+    }
+    if let (Some(Aim::Item { item, .. }), true) = (aim.as_deref(), free) {
+        next.put((None, Some(*item)), vec![hands.pick_up(*item)], false);
+        offer.set_if_neq(next);
+        return;
+    }
+    let aimed = aimed.0.filter(|_| free);
     let found = aimed.zip(content.plan());
     if let Some((aimed, (_, plan))) = found {
         let closed = shut_by_time(&sim.0, plan, aimed.place, true);
@@ -443,10 +504,13 @@ pub fn offer(
                     }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),
+                does: None,
                 id,
             }
         });
-        next.set(Some(aimed.object), rows.collect(), closed);
+        let mut rows: Vec<Row> = rows.collect();
+        rows.extend(held.and_then(|held| hands.at_container(&held, aimed.object)));
+        next.set(Some(aimed.object), rows, closed);
     } else {
         next.set(None, Vec::new(), false);
     }

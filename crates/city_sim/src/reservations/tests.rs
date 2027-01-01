@@ -43,6 +43,26 @@ fn reserve_renew_release_keep_indices_in_sync() {
     assert!(r.is_empty() && r.next_expiry().is_none() && r.holder(&key(2)).is_none());
 }
 
+/// Die Suche ohne Schlüssel findet denselben Inhaber wie die mit.
+#[test]
+fn slot_holder_matches_holder() {
+    let mut r = Reservations::default();
+    let slots = [(1, "b"), (2, "a"), (2, "c"), (3, "a")];
+    for (agent, (object, slot)) in (1..).zip(slots) {
+        let key = SlotKey::new(ObjectId(object), slot);
+        r.reserve(AgentId(agent), key, SimTime(10)).unwrap();
+    }
+    r.reserve(AgentId(9), ItemId(2), SimTime(10)).unwrap();
+    for object in 0..5 {
+        for slot in ["", "a", "b", "c", "d"] {
+            let key = SlotKey::new(ObjectId(object), slot).into();
+            let found = r.slot_holder(ObjectId(object), slot);
+            assert_eq!(found, r.holder(&key), "{object} {slot}");
+        }
+    }
+    assert_eq!(r.slot_holder(ObjectId(2), "c"), Some(AgentId(3)));
+}
+
 /// Issue #79: Ein Gegenstand lässt sich wie ein Slot reservieren; je Agent
 /// bleibt es bei einer Reservierung.
 #[test]

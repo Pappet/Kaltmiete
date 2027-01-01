@@ -42,6 +42,8 @@ mod autopilot;
 mod bridge;
 mod camera;
 mod capture;
+mod carry;
+mod carry_hud;
 mod colliders;
 mod compass;
 mod daylight;
@@ -66,6 +68,7 @@ mod lapse_hud;
 mod lapse_text;
 mod light;
 mod locks;
+mod loose;
 mod luggage;
 mod measure;
 mod menu;
@@ -379,6 +382,8 @@ fn act_of(line: &ActLine, district: &str) -> Act {
             (Some(capture::view_pose(from)), Deed::Send(choice))
         }
         ActSpec::Abort => (None, Deed::Send(Intent::AbortInteraction)),
+        ActSpec::Grip { from, what } => (Some(capture::view_pose(from)), Deed::Grip(*what)),
+        ActSpec::Bag(open) => (None, Deed::Bag(*open)),
         ActSpec::Report { object } => {
             let object = object_id(district, object);
             (None, Deed::Send(Intent::ReportDefect { object }))
@@ -707,7 +712,7 @@ fn main() -> ExitCode {
         .insert_resource(first_scene)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
-        .add_plugins(luggage::LuggagePlugin)
+        .add_plugins((luggage::LuggagePlugin, loose::LoosePlugin))
         .add_plugins((
             keys::KeysPlugin,
             compass::CompassPlugin,
@@ -767,6 +772,8 @@ fn main() -> ExitCode {
         );
     }
     if plays {
+        app.add_plugins((carry::CarryPlugin, carry_hud::CarryHudPlugin))
+            .add_systems(Startup, carry_hud::spawn.after(hud::spawn));
         app.add_plugins(gig_crates::GigCratesPlugin)
             .add_systems(Startup, gig_crates::spawn.after(furniture::spawn));
         app.add_plugins((lapse::LapsePlugin, lapse_hud::LapseHudPlugin))

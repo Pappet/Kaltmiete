@@ -472,7 +472,7 @@ pub(crate) fn slot_free_for(
         return Err(active.and_then(|a| next_look(&[a.ends_at])));
     }
     let reservations = world.resource::<Reservations>();
-    match reservations.holder(&SlotKey::new(object, slot).into()) {
+    match reservations.slot_holder(object, slot) {
         Some(by) if by != agent => Err(reservations
             .of(by)
             .and_then(|r| next_look(&[r.eta, r.expires_at]))),
@@ -547,16 +547,12 @@ pub(crate) fn select_object(
         InteractionMatch::Id(id) => Some(catalog.interactions.get(id)?),
         InteractionMatch::Tag(_) => None,
     };
-    let matching = |def: &ObjectType| {
-        let ids = def.interactions.iter();
-        ids.filter_map(|id| match wanted {
-            Some(wanted) => (*id == wanted.id).then_some(wanted),
-            None => (catalog.interactions.get(id)).filter(|i| matcher.matches(i)),
-        })
-        .collect::<Vec<_>>()
+    let matching = |id: &String| match wanted {
+        Some(wanted) => (*id == wanted.id).then_some(wanted),
+        None => (catalog.interactions.get(id)).filter(|i| matcher.matches(i)),
     };
     let mut best: Option<(Option<SimTime>, u64, ObjectId, String, SelectedObject)> = None;
-    for place in places.places_in_unit(at) {
+    for &place in places.unit_of(&at) {
         let Some(objects) = by_place.get(&place) else {
             continue;
         };
@@ -565,7 +561,7 @@ pub(crate) fn select_object(
             world
                 .get::<SmartObject>(entity)
                 .and_then(|smart| catalog.objects.get(&smart.type_id))
-                .is_some_and(|def| !matching(def).is_empty())
+                .is_some_and(|def| def.interactions.iter().any(|id| matching(id).is_some()))
         };
         if !objects.iter().any(offers) {
             continue;
@@ -585,7 +581,7 @@ pub(crate) fn select_object(
             let Some(def) = catalog.objects.get(&smart.type_id) else {
                 continue;
             };
-            for interaction in matching(def) {
+            for interaction in def.interactions.iter().filter_map(matching) {
                 let side = ActorSide::Auto {
                     is_staff: staff_here,
                 };
