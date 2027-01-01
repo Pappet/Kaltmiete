@@ -404,7 +404,7 @@ fn kuendigen_nur_mit_wahl() {
 /// Am Brett ist nie etwas vorgewählt, auch nicht bei einer einzigen Zeile.
 #[test]
 fn am_brett_nur_mit_wahl() {
-    let [crates, repair, back, rent] = gig_text::AT_BOARD;
+    let [crates, repair, _, back, rent] = gig_text::AT_BOARD;
     let mut o = Offer::default();
     let board = Some(ObjectId(1));
     for rows in [

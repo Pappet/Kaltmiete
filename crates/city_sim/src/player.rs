@@ -357,4 +357,4 @@ pub(crate) fn hash_marker(h: &mut StateHasher, is_player: bool) {
 #[cfg(test)]
 mod forage_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

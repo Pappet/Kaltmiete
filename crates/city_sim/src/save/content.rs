@@ -157,6 +157,14 @@ pub(super) fn check(
         .agents
         .iter()
         .filter_map(|a| a.role.as_ref().map(|r| &r.role_id))
+        .chain(
+            parts
+                .businesses
+                .substitutes
+                .active
+                .values()
+                .map(|s| &s.role.role_id),
+        )
         .collect();
     let lost = used_roles.into_iter().filter(|r| !roles.contains_key(*r));
     problems.extend(lost.map(|r| format!("Rolle `{r}` fehlt")));

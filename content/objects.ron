@@ -542,7 +542,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["gig.take_crates", "gig.take_repair", "gig.give_back", "home.rent"],
+            interactions: ["gig.take_crates", "gig.take_repair", "gig.take_shift", "gig.give_back", "home.rent"],
             price: 0,
             footprint: Some(Footprint(width: 1.2, depth: 0.14, height: 1.9)),
         ),

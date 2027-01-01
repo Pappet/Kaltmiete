@@ -163,7 +163,8 @@ impl<'a> RunLog<'a> {
             let Some(resident) = ctx.residents.get(&ev.agent) else {
                 continue;
             };
-            self.tasks.observe(ctx.registry, resident, &ev);
+            let substitute = sim.substitute_role(ev.agent);
+            self.tasks.observe(ctx.registry, resident, substitute, &ev);
             self.waits.observe(&ev);
             if no_unreachable {
                 let found = check_unreachable(&ev, &label, &ctx.object_keys);
