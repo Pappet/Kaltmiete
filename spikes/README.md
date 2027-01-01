@@ -11,5 +11,6 @@ in die passende Crate.
 | Blender-Import | Kommen alle Custom Properties über glTF `extras` an? | offen |
 | First-Person | Kinematischer Controller mit Avian 3D, Treppen, Türen, Raycast | ja, in `city_physics` und `city_view` (Notiz 0041) |
 | NPC-Animation | Humanoid-Rig läuft zum Stuhl-Slot und setzt sich | ja, mit Figuren und Clips von Quaternius (Notiz 0054, `npc_animation/`) |
+| Lichtfeld | Trägt vorab gerechnetes Licht je Raum und Quelle? | Bild ja, Kosten auf der Grafikkarte offen (Notiz 0101, `lichtfeld/`) |
 | Query-Determinismus | Sortierung nach stabiler ID über Archetyp-Wechsel | erster Test in `city_sim::determinism` |
 | Schedule-Overhead | Kosten pro Tick, Wirkung des Ereignissprungs | Benchmark `cargo bench -p city_sim` |
