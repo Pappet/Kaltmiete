@@ -584,6 +584,17 @@ impl Plugin for BridgePlugin {
     }
 }
 
+/// Hat die Simulation seit dem letzten Bild gerechnet, oder ist ein anderes Spiel geladen?
+/// Bedingung für Anzeigen, die nur vom Zustand der Simulation abhängen (Issue #259). Wer auch
+/// auf Eingaben, Blick oder Echtzeit antwortet, darf sie nicht nehmen: In der Pause bliebe er
+/// stehen.
+///
+/// Ein geladenes Spiel kann im selben Tick stehen; `reload::enter` setzt dabei [`Content`] neu.
+pub fn ticked(sim: Res<Sim>, content: Res<Content>, mut last: Local<Option<SimTime>>) -> bool {
+    let now = Some(sim.0.now());
+    last.replace(sim.0.now()) != now || content.is_changed()
+}
+
 /// Läuft im Hauptthread: `SimWorld::run_until` startet einen eigenen Ablauf
 /// im selben Thread-Vorrat und wartet darauf. Auf einem Arbeitsthread nähme der
 /// Takt ihm einen Platz weg; sind alle so belegt (ein Kern, oder zwei Apps in

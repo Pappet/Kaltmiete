@@ -1,6 +1,6 @@
 # 0070 – Räumung und Rückweg des Spielers
 
-- **Status:** vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zwei Punkte festgelegt, vierzehn vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.9, Issue #171)
 - **Ergänzt:** 0017 (Notunterkunft), 0027 (Tafel), 0031 (Mietverträge), 0050 (Der Spieler als
@@ -112,7 +112,8 @@ weniger als eine Woche für Spaß und Gesellschaft.
 2. **Am Morgen der Räumung wird noch abgebucht,** wenn es für alles reicht. Empfehlung: so lassen,
    sonst verlöre er die Wohnung mit dem Geld auf dem Konto.
 3. **Eingabe im Postfach zahlt sofort,** ohne Rückfrage und auch Teilbeträge. Empfehlung: ausprobieren.
-4. **Tafel ohne Einkommensgrenze für Wohnungslose.** Empfehlung: so lassen, sonst kann er nicht sparen.
+4. **Festgelegt (Peter, 2027-01-01): Tafel ohne Einkommensgrenze für Wohnungslose,** sonst kann er nicht
+   sparen.
 5. **Eine Portion füllt Hunger um 45,** frisch Gekochtes um 65. Empfehlung: so lassen.
 6. **Menge bis zur nächsten Ausgabe** nach der Regel des Vorrats: 8, 8 und am Samstag 11.
    Empfehlung: so lassen.
