@@ -1,5 +1,6 @@
 // Treppenhäuser und Hauseingänge der Häuser A, B und C (Issue #275, Notiz 0075). Auswahl und
-// Plätze sind vorläufig. Leuchten kommen mit #278.
+// Plätze sind vorläufig. Leuchten stehen in
+// `treppenhaus_lampen.ron`.
 //
 // Podeste, Türvorzonen und der Durchgang neben der Treppe bleiben frei. Die Fußmatte vor der
 // Bruchbude steht in `a_flat_2.ron`; vor der leeren Wohnung C3 liegt keine.

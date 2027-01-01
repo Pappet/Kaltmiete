@@ -5,12 +5,12 @@
 r_base = 0.075
 
 # Runder Aluguss-Grundkörper mit Kabeleinführung unten und Schutzkragen
-_plate = cyl(r_base, 0.032, segs=24, axis=y, at=(0, 0.044, r_base))
+_plate = cyl(r_base, 0.032, segs=14, axis=y, at=(0, 0.044, r_base))
   | bevel(all, 0.004, segs=1)
-_collar = pipe(0.062, 0.046, 0.022)
+_collar = pipe(0.062, 0.046, 0.022, segs=14)
   | rot(90, 0, 0)
   | move(0, 0.024, r_base)
-_gland = cyl(0.011, 0.018, segs=12, z0=0) | move(0, 0.043, 0)
+_gland = cyl(0.011, 0.018, segs=6, z0=0) | move(0, 0.043, 0)
 
 housing = union([_plate, _collar, _gland])
   | align_z0(0)
@@ -18,7 +18,7 @@ housing = union([_plate, _collar, _gland])
   | mat("cast_iron", color=(0.24, 0.26, 0.29), metallic=0.72, roughness=0.44)
 
 # Gerippte Milchglas-Kuppel innen (Rückseite sauber innerhalb des Gehäuses abgeschnitten)
-_dome_raw = sphere(0.047, segs=24, rings=14)
+_dome_raw = sphere(0.047, segs=12, rings=8)
   | scale(1.0, 1.35, 1.0)
   | move(0, 0.016, r_base)
 _dome_cut = box(0.12, 0.10, 0.12, at=(0, 0.074, r_base))
@@ -28,9 +28,9 @@ glass_dome = (_dome_raw | cut(_dome_cut))
   | mat("shade_milkglass", color=(0.96, 0.94, 0.88), emissive=(1.0, 0.88, 0.62), emissive_strength=0.80, roughness=0.28)
 
 # Verzinkter Draht-Schutzkorb über der Glaskuppel (-Y-Front, Gesamttiefe ~12 cm)
-_ring_outer = pipe(0.056, 0.050, 0.008) | rot(90, 0, 0) | move(0, 0.008, r_base)
-_arch_base = arc_tube(center=(0, 0, 0), rx=0.054, rz=0.070, start=0, end=180, r=0.0032)
-  | rot(90, 0, 0)
+_ring_outer = pipe(0.056, 0.050, 0.008, segs=14) | rot(90, 0, 0) | move(0, 0.008, r_base)
+# Je Bügel nur sechs Stücke: Der Draht ist 6 mm dünn.
+_arch_base = tube([(0.054 * cos(i * pi / 6), -0.070 * sin(i * pi / 6), 0) for i in range(7)], r=0.0032, segs=6)
 
 _arches = [
     _arch_base | rot(0, i * 45, 0) | move(0, 0.012, r_base)

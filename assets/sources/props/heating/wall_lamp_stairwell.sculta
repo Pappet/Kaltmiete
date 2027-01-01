@@ -5,12 +5,12 @@
 r_base = 0.125
 
 # Runder Wand-Grundträger und umlaufender Schutzring (Unterkante bei z = 0, Wandseite bei +Y)
-_backplate = cyl(r_base, 0.026, segs=28, axis=y, at=(0, 0.047, r_base))
+_backplate = cyl(r_base, 0.026, segs=18, axis=y, at=(0, 0.047, r_base))
   | bevel(all, 0.004, segs=1)
-_bezel_outer = cyl(r_base - 0.008, 0.024, segs=28, axis=y, at=(0, 0.026, r_base))
-_bezel_cut = cyl(r_base - 0.026, 0.040, segs=28, axis=y, at=(0, 0.026, r_base))
+_bezel_outer = cyl(r_base - 0.008, 0.024, segs=18, axis=y, at=(0, 0.026, r_base))
+_bezel_cut = cyl(r_base - 0.026, 0.040, segs=18, axis=y, at=(0, 0.026, r_base))
 _lugs = [
-    cyl(0.008, 0.014, segs=10, axis=y, at=(0, 0.030, r_base)) | move(cos(i * 120 * pi / 180) * 0.112, 0, sin(i * 120 * pi / 180) * 0.112)
+    cyl(0.008, 0.014, segs=6, axis=y, at=(0, 0.030, r_base)) | move(cos(i * 120 * pi / 180) * 0.112, 0, sin(i * 120 * pi / 180) * 0.112)
     for i in range(3)
 ]
 
@@ -20,7 +20,7 @@ housing = union([_backplate, (_bezel_outer | cut(_bezel_cut))] + _lugs)
   | mat("cast_iron", color=(0.20, 0.22, 0.25), metallic=0.72, roughness=0.42)
 
 # Milchglas-Halbkugel vorn (-Y bis y = -0,06 m, Gesamttiefe 12 cm)
-_dome_raw = sphere(0.102, segs=28, rings=16)
+_dome_raw = sphere(0.102, segs=16, rings=10)
   | scale(1.0, 0.92, 1.0)
   | move(0, 0.034, r_base)
 _dome_cut = box(0.24, 0.14, 0.24, at=(0, 0.105, r_base))
