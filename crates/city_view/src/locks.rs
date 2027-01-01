@@ -119,6 +119,25 @@ impl Plugin for LocksPlugin {
     }
 }
 
+/// Öffnet alle Flächen, für einen anderen Spielstand: Eine, die im alten zu war, stünde
+/// sonst auf dem Spieler. Vor dem nächsten Schritt stellt [`update`] sie neu.
+pub fn release(world: &mut World) {
+    let Some(mut locks) = world.get_resource_mut::<Locks>() else {
+        return;
+    };
+    let closed = std::mem::take(&mut locks.closed);
+    locks.locked.clear();
+    let mut faces = world.query::<(Entity, &LockFace)>();
+    let shut = faces
+        .iter(world)
+        .filter(|(_, f)| closed.contains(&f.portal));
+    let shut: Vec<_> = shut.map(|(body, _)| body).collect();
+    for body in shut {
+        set_blocking(&mut world.commands().entity(body), false);
+    }
+    world.flush();
+}
+
 /// Waagerechter Abstand eines Fußes vom Lichtraum einer Tür (Meter).
 pub fn distance(o: &Opening, foot: Vec3) -> f32 {
     let r = o.clearance().plan();

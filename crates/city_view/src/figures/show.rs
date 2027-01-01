@@ -224,6 +224,11 @@ impl Figures {
         }
     }
 
+    /// Alle Figuren im Bild.
+    pub fn roots(&self) -> impl Iterator<Item = Entity> {
+        self.0.values().map(|figure| figure.root)
+    }
+
     /// Wurzel, Outfit und Höhe über dem Boden (Meter) der Figur, die statt der Kapsel steht.
     pub(super) fn standing(&self, agent: AgentId) -> Option<(Entity, &'static str, f32)> {
         let figure = self.0.get(&agent).filter(|f| f.stands)?;

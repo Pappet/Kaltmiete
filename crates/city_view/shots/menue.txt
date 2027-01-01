@@ -1,0 +1,27 @@
+# Aufnahmeserie „Menü“ (#172, Notiz 0074): Startmenü, Menü im Spiel, Name, Spielstände und
+# Ladebericht. Die Stände sind Beispiele, gelesen und geschrieben wird keiner.
+#
+# Mini-Viertel, Seed 1. Aufruf aus dem Workspace (Lavapipe, ohne Fenster), in doppelter Dichte
+# 2560 × 1440 Pixel:
+#   city_view --headless --shots crates/city_view/shots/menue.txt --dichte 2 --out DIR
+#
+# Worauf zu achten ist: Man sieht sofort, was gewählt ist, und jede Seite nennt ihre Tasten.
+# Dahinter scheint nichts durch.
+
+spieler
+licht tag
+
+menue 1 07:01 start
+1 07:01:30 fp:15.5,0,-8.5,-135,0                alle  menue_01_start.png
+menue 1 07:02 spiel
+1 07:02:30 fp:15.5,0,-8.5,-135,0                alle  menue_02_im_spiel.png
+menue 1 07:03 name
+1 07:03:30 fp:15.5,0,-8.5,-135,0                alle  menue_03_name.png
+menue 1 07:04 laden
+1 07:04:30 fp:15.5,0,-8.5,-135,0                alle  menue_04_laden.png
+menue 1 07:05 abgelehnt
+1 07:05:30 fp:15.5,0,-8.5,-135,0                alle  menue_05_abgelehnt.png
+menue 1 07:06 bericht
+1 07:06:30 fp:15.5,0,-8.5,-135,0                alle  menue_06_bericht.png
+menue 1 07:07 zu
+1 07:07:30 fp:15.5,0,-8.5,-135,0                alle  menue_07_zu.png
