@@ -578,6 +578,8 @@ mod tests {
         let start = PlayerStartDef {
             autopilot: true,
             balance: Some(Money(5_000)),
+            // Mit Pfand reichte es am vierten Tag (Notiz 0081).
+            no_foraging: true,
             ..PlayerStartDef::default()
         };
         let report = lived(4, start, survives(120), content(), evict);
