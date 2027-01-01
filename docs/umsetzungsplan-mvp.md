@@ -329,7 +329,7 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 | 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag – umgesetzt (Notiz 0097): Mängel kommen als Post, im Postfach wählt er den Handwerker auf seine Rechnung oder `J` für selbst. Das Vorhaben öffnet ihm nur diese Wohnung. Der Autopilot bestellt, sobald das Geld reicht. Vorläufig, Frage an Peter: sechs Punkte in Notiz 0097 | [H] |
 | 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug – Simulationsseite umgesetzt (Notiz 0098): Der Spieler inseriert leere Wohnungen in seinem Haus, täglich melden sich 0 bis 4 Haushalte, nach der Zusage zieht einer am Montag um 18:00 ein und zahlt Kaution und erste Woche. Szenario `vermietung_29_tage` in CI. Offen: Auswahl im Overlay (5.4 B). Vorläufig, Frage an Peter: neun Punkte in Notiz 0098 | [H] / [P] |
 | 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung | [H] |
-| 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) – umgesetzt (Notiz 0099): Es ändert nur die Anzahlung (0 statt 1.000 €), der Testspieler kauft auf den Seeds 1–8 an Tag 8. Wählen mit `--balance mvp` oder im Szenario; Szenario `balance_mvp_29_tage` in CI. Vorläufig, Frage an Peter: Anzahlung, Miete gegen Sozialleistung, Nebenjobs | [H] |
+| 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) – umgesetzt (Notiz 0099): Es ändert nur die Anzahlung (0 statt 1.000 €), der Testspieler kauft auf den Seeds 1–8 an Tag 8. Wählen mit `--balance mvp` oder im Szenario; Szenario `balance_mvp_29_tage` in CI. Was von den Mieten bleibt, zählt gegen die Sozialleistung (Test `leistung`). Anzahlung, Nebenjobs und Anrechnung hat Peter am 2027-01-01 festgelegt | [H] |
 | 5.7 | Szenario „Vom Mieter zum Vermieter“ headless mit Autopilot und beschleunigtem Profil | [H] |
 | 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | [H] |
 | 5.9 | Spieltest der Kauf- und Vermietungsstrecke ab Szenario-Start | [P] |
@@ -393,3 +393,9 @@ Am 2026-12-16 ergänzt:
 | Entscheidung | Ergebnis |
 | --- | --- |
 | Pfand sammeln im MVP | aufgenommen: Simulation in M2 (2.15), Darstellung in M3 (3.12), Spieler in M4 (4.15); Handel und Trödelladen bleiben draußen. Verbindlich ist die Schnitt-Tabelle (Entscheidung 0003) |
+
+Am 2027-01-01 ergänzt (Peter):
+
+| Entscheidung | Ergebnis |
+| --- | --- |
+| Neue Orte nach dem MVP | ja, nach dem Vermieter-Teil (M5); zuerst die Kneipe |

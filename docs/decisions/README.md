@@ -31,7 +31,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | angenommen |
 | 0025 | Gegenstände, Ware im Laden und Kasse | angenommen |
 | 0026 | Betriebe, Lieferungen und Ladenschluss | angenommen |
-| 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |
+| 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | angenommen |
 | 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | angenommen |
 | 0031 | Mietverträge, Mahnwesen und Räumung | vorgeschlagen, zwei Punkte vorläufig |
@@ -55,8 +55,8 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0049 | Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen | vorgeschlagen, zehn Punkte vorläufig |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
-| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
-| 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Werte vorläufig |
+| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen, ein Punkt festgelegt, zwei vorläufig |
+| 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Schwelle 30 festgelegt, übrige Werte vorläufig |
 | 0054 | Figuren und Animationen von Quaternius | angenommen |
 | 0055 | Modelle für Möbel und Türblätter in der Ansicht | vorgeschlagen |
 | 0056 | Figuren als Standard | vorgeschlagen, acht Punkte vorläufig |
@@ -73,15 +73,15 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0067 | Freizeit der Untätigen, Getränke von Hand, Waschraum, Sofa | vorgeschlagen, zehn Punkte vorläufig |
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
 | 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | angenommen |
-| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig |
+| 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, zwei Punkte festgelegt, vierzehn vorläufig |
 | 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, drei Punkte festgelegt, fünf vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
 | 0073 | Die Simulation rechnet auf einem Thread | angenommen |
 | 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
-| 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, ein Punkt festgelegt, fünf vorläufig |
+| 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, drei Punkte festgelegt, die übrigen vorläufig |
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zwei Punkte festgelegt, acht vorläufig |
 | 0077 | Pause des Handwerkers in der Werkstatt | vorgeschlagen, ein Punkt festgelegt, zwei vorläufig |
-| 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, vier Punkte festgelegt, zwölf vorläufig |
+| 0079 | Figuren tragen Hüte, Werkzeug, Essen und Getränke | vorgeschlagen, sieben Punkte festgelegt, neun vorläufig |
 | 0080 | Auszug mit Koffer zur Tram | vorgeschlagen, sieben Punkte vorläufig |
 | 0081 | Pfand sammeln als Spieler: Griffe, Lager zu Hause, Autopilot | vorgeschlagen, achtzehn Punkte vorläufig |
 | 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
@@ -92,8 +92,8 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |
 | 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte festgelegt |
-| 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, acht Punkte vorläufig |
-| 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, zwölf Punkte vorläufig |
+| 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, ein Punkt vorläufig |
+| 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, sechs Punkte festgelegt, sechs vorläufig |
 | 0097 | Reparatur im eigenen Haus | vorgeschlagen, sechs Punkte vorläufig |
 | 0098 | Neuvermietung: Inserat, Bewerber, Einzug | vorgeschlagen, neun Punkte vorläufig |
-| 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen | vorgeschlagen, drei Punkte vorläufig |
+| 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, drei Punkte festgelegt |

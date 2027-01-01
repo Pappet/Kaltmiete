@@ -1,6 +1,6 @@
 # 0075 – Kulisse: Props ohne Funktion
 
-- **Status:** vorgeschlagen, ein Punkt festgelegt, fünf vorläufig (vier davon im Nachtrag)
+- **Status:** vorgeschlagen, drei Punkte festgelegt (Kleinkram, Zäune, Ränder), die übrigen vorläufig
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
 - **Ergänzt durch:** 0083 (Vorlagen je Raumart)
@@ -164,7 +164,7 @@ schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der I
 - Zwischen den Schranken bleiben Lücken unter 0,5 m. Die mittlere Schranke je Ende (y = 6,5 m)
   ist seit #300 der Tram gewichen; in der Lücke liegt Trittschutz als neuer Eintrag `Barred`: flach wie
   `OnFloor`, aber im Weg (Notiz 0087).
-- **Vorläufig:** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
+- **Festgelegt (Peter, 2027-01-01):** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
   Tore neben Haus C und zwischen Kiosk und Gemeindezentrum, ein Verteilerkasten vor dem Spalt
   neben der Bäckerei, Maschendraht hinter der Haltestelle.
 

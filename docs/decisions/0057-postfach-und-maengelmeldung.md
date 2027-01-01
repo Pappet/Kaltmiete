@@ -214,6 +214,21 @@ Nebenraum („… – nicht in diesem Raum“). Das Fadenkreuz bleibt ab 800 px 
 deshalb „voraussichtlich“. Kommt die Reparatur vorher, steigt der Betrag wieder. In der Bildserie
 stehen erst 93,82 €, abgerechnet werden 124,25 €.
 
+### Nachtrag 2027-01-01 (#176)
+
+**Festgelegt (Peter, 2027-01-01):**
+
+- **Kaputtes sagt es am Fadenkreuz:** An einem kaputten Objekt seiner Wohnung steht „Heizkörper · kaputt ·
+  P melden“, nach der Meldung „kaputt, gemeldet“. Gehört ihm das Haus, steht nur „kaputt“.
+- **Die Tastenzeile unten links** nennt zu Fuß „WASD gehen · E nutzen · P Postfach · H Tasten“ statt
+  Beobachter und Arbeitslicht. Ohne Spieler bleibt sie, wie sie war.
+- **Die Weglinie** eines Bewohners gibt es nur im Beobachter.
+- **Das Postfach öffnet auf der dringendsten Nachricht,** etwa der Kündigung.
+
+Die Reihenfolge dazu ist vorläufig: der ungemeldete Mangel im Fadenkreuz, die neueste ungelesene Nachricht in
+Rot, ein ungemeldeter Mangel, ein offener im eigenen Haus, die neueste ungelesene in Gelb, sonst die neueste.
+Gelesenes steht nie vorn, und eine Mahnung oder Kündigung nur, solange sie noch gilt.
+
 ### Vorläufig, Fragen an Peter
 
 11. **`P` für das Postfach, Pfeile und Eingabe darin?** Vorläufig ja, alles geht ohne Maus. Pfeil hoch und

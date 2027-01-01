@@ -1,7 +1,7 @@
 //! Menü des Spiels (Issue #172, Notiz 0074): Startmenü, Name, Spielstände, Ladebericht.
 //!
 //! Eine ganze Seite wie der Tagesrückblick. `city_view` ohne Optionen beginnt damit; im Spiel
-//! öffnet sie `F10`, `F9` geht gleich zu den Ständen, `F8` speichert ohne Seite. Alles geht mit
+//! öffnet sie `F10` oder `Esc`, `F9` geht gleich zu den Ständen, `F8` speichert ohne Seite. Alles geht mit
 //! Pfeilen, Eingabe und `Esc`. Solange sie offen ist, pausiert der Takt, und kein anderes
 //! System sieht eine Taste (`shutter`).
 //!
@@ -435,7 +435,8 @@ pub fn keys(
             menu.wish = Some(Wish::Save);
         }
         let direct = keys.just_pressed(LOAD);
-        if !direct && !keys.just_pressed(MENU) {
+        // Ist ein Kasten offen, hat `Esc` ihn schon geschlossen (`act::escape`).
+        if !direct && !keys.any_just_pressed([MENU, KeyCode::Escape]) {
             return;
         }
         menu.turn_to(if direct { Page::Load } else { Page::Home });

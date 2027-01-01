@@ -146,6 +146,13 @@ nebenher. Auf echter Hardware im Fenster ist das nicht gemessen; dort stehen bei
 - „Fortsetzen“ richtet sich nach der Änderungszeit der Dateien. Wer sie kopiert, ändert vielleicht die
   Reihenfolge; die Liste zeigt alle.
 
+## Nachtrag 2027-01-01 (#176): `Esc`
+
+**Festgelegt (Peter, 2027-01-01):** `Esc` öffnet das Menü, `F10` weiterhin auch. Zu Fuß schließt es erst, was
+offen ist, eins je Druck: Kasten zum Warten und Schlafen, Postfach, Tasche. Dabei bleibt die Maus gefangen;
+im Menü ist sie frei. Was er gerade tut, bricht `Esc` nicht ab, das macht `F`. In Läufen ohne Menü gibt es
+wie bisher die Maus frei.
+
 ## Vorläufig, Fragen an Peter
 
 Außer Frage 6 ist alles vorläufig, die Empfehlung ist jeweils gebaut:

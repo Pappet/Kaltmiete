@@ -182,7 +182,7 @@ das Zeigen am Touchpad gut genug geht.
 | oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt, mit Spieler sein Stand (siehe „Handeln“) |
 | oben Mitte | Kompass, darunter zu Fuß der Hinweis bei Pause und Zeitraffer und mit Spieler sechs Sekunden lang, warum der Zeitraffer endete, und neue Post |
 | oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu; mit Spieler das Postfach (`P`) oder der Kasten zum Warten und Schlafen, solange einer offen ist statt der Werte |
-| unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
+| unten links | die wichtigsten Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
 
 **Werte (`F7`):** Bildrate der letzten zehn Sekunden als Mittel und 1-%-Tief (Mittel
@@ -225,7 +225,7 @@ im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
 mit `--info`: Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in
 der Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
 
-Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
+Dazu liegt im Beobachter sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
 kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
 blass die Kanten danach. Der blasse Teil ist nur ungefähr, denn die Simulation
 plant erst, wenn eine Kante beginnt. Vor der Tram und der Außenwelt endet die
@@ -394,11 +394,11 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Taste | Beobachter | First-Person |
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
-| Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
+| Maus | mit rechter Taste umsehen | umsehen; bei freier Maus mit rechter Taste |
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
-| Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
+| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, Tür oder Lichtschalter bedienen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
@@ -431,7 +431,7 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 Tür oder einen Lichtschalter trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
 auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
 dahinter sind trotzdem zu lesen. Am Möbel steht unter dem Punkt sein Name, an einer
-gesperrten Tür „Abgeschlossen“, an anderen und am Schalter, was `E` tut. Ladentüren und
+gesperrten Tür „Abgeschlossen“, am geschlossenen Laden „Öffnet 08:00“, an anderen und am Schalter, was `E` tut. Ladentüren und
 Läufe ohne Spieler zeigen dort nichts. In Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen
 Punkt.
 
@@ -516,6 +516,7 @@ den Kasten „Schlafen“ mit Wecker.
 den Rückstand, was in der Wohnung kaputt ist, die Nachrichten, die neueste zuerst, und
 Einzelheiten zum gewählten Eintrag.
 
+- Es öffnet auf dem, was am meisten drängt, etwa der Kündigung oder einem ungemeldeten Mangel (Notiz 0057).
 - Pfeil hoch und runter wählen; der Blick folgt solange nur links und rechts. Gehen und
   Handeln bleiben möglich. Eingabe meldet den Mangel mit dem `>`.
 - `P` oder `Tab` schließt. Dann gelten alle Nachrichten als gelesen; bis dahin steht vor
@@ -557,7 +558,7 @@ halten sie trotzdem auf (vorläufig, Notiz 0055).
 **Sperren** (Notiz 0043) gelten mit Spieler immer; `--locks` und die Taste `K` gibt es
 dafür nicht mehr. Er kommt nur hinein, wo er als Mieter der Bruchbude hinein darf. Fremde
 Wohnungen und Räume für Personal sind zu, Läden nach Öffnungszeit; an der Tür steht
-„Abgeschlossen“, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
+„Abgeschlossen“ oder an einem Laden, wann er öffnet, auch wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
 Hinaus geht es immer. Wer beim Ladenschluss in der Tür steht, kommt noch vor und
 zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
 dürfen. Sperren stehen nicht in der Aufnahme und stören das Nachspielen nicht. Ohne
@@ -577,7 +578,7 @@ mit Pfeilen, Eingabe und `Esc`.
 | --- | --- |
 | F8 | speichert sofort, ein Platz je Spiel |
 | F9 | Liste der Spielstände, Eingabe lädt |
-| F10 | Menü: speichern, laden, neues Spiel, beenden mit und ohne Speichern |
+| F10, Esc | Menü: speichern, laden, neues Spiel, beenden mit und ohne Speichern |
 
 Dazu kommt je Spieltag kurz nach 04:00 ein Autosave auf drei Plätzen, bei jedem Tempo, und beim
 Schließen des Fensters ein Stand auf einem eigenen Platz. Die Stände liegen
