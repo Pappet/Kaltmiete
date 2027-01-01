@@ -1,4 +1,5 @@
-// Strecke der Tram und Sperren an den Straßenenden (Issue #300, Notiz 0087). Alles vorläufig.
+// Strecke der Tram und Sperren an den Straßenenden (Issue #300, Notiz 0087). Alles vorläufig bis
+// auf den Fahrplan (Peter, 2027-01-01).
 //
 // Die Tram fährt von West nach Ost durch die Ackerstraße und hält westlich des Übergangs bei
 // x = 55: Wer hinübergeht, geht vor ihr. Die Lücken zwischen den Schranken (`strassenenden.ron`)
@@ -20,9 +21,9 @@ DecorFile(
         // Die schwarze Fläche im Bogen liegt 1,2 m hinter der Vorderkante.
         gate: Gate(prop: "viaduct_portal", west: -0.4, east: 66.4),
         timetable: [
-            Service(from: (7, 0), until: (8, 45), every: 5),
-            Service(from: (16, 0), until: (17, 15), every: 5),
-            Service(from: (5, 0), until: (24, 0), every: 20),
+            Service(from: (7, 0), until: (8, 45), every: 10),
+            Service(from: (16, 0), until: (17, 15), every: 10),
+            Service(from: (5, 0), until: (24, 0), every: 40),
         ],
     )),
 )
