@@ -329,7 +329,7 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 | 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag | [H] |
 | 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug | [H] / [P] |
 | 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung | [H] |
-| 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) | [H] |
+| 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) – umgesetzt (Notiz 0099): Es ändert nur die Anzahlung (0 statt 1.000 €), der Testspieler kauft auf den Seeds 1–8 an Tag 8. Wählen mit `--balance mvp` oder im Szenario; Szenario `balance_mvp_29_tage` in CI. Vorläufig, Frage an Peter: Anzahlung, Miete gegen Sozialleistung, Nebenjobs | [H] |
 | 5.7 | Szenario „Vom Mieter zum Vermieter“ headless mit Autopilot und beschleunigtem Profil | [H] |
 | 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | [H] |
 | 5.9 | Spieltest der Kauf- und Vermietungsstrecke ab Szenario-Start | [P] |

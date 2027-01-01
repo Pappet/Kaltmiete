@@ -94,3 +94,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte vorläufig |
 | 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, neun Punkte vorläufig |
 | 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, zwölf Punkte vorläufig |
+| 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen | vorgeschlagen, drei Punkte vorläufig |

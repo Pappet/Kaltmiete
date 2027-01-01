@@ -237,6 +237,7 @@ fn read_scenario(args: &Args) -> Result<ScenarioDef, String> {
         }
         None => ScenarioDef::ad_hoc("mini", 1, 1),
     };
+    scenario.balance = args.balance.clone().or(scenario.balance);
     match args.player {
         // Eine Serie mit Spieler kann ein Szenario haben, das ihn schon beschreibt.
         PlayerChoice::Game => {
@@ -337,6 +338,9 @@ fn build<M: Borrow<ModelSet>>(
         city_scene::clock_text(sim.now()),
         t0.elapsed()
     );
+    if let Some(name) = &scenario.balance {
+        eprintln!("Balance-Profil `{name}`");
+    }
     if !scenario.intents.is_empty() {
         eprintln!(
             "{} Intent(s) des Szenarios wendet die Ansicht nicht an",
