@@ -1,10 +1,11 @@
 # 0016 – Bedürfnisse im Tagesablauf
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Voraussetzung für #14)
 - **Ergänzt durch:** 0025 (Personalessen `staff.meal` im harten Arbeitsblock,
-  zählt am Arbeitsort als Schichtzeit), 0026 (Schichtverlängerung bis zur
+  zählt am Arbeitsort als Schichtzeit), 0022 (`bed.sleep` weckt auch bei Hygiene
+  unter 10), 0026 (Schichtverlängerung bis zur
   leeren Schlange), 0032 (Hungerfalle: Weckreiz ohne Ausweg, nicht
   geändert)
 
@@ -58,9 +59,9 @@ Gründe:
   - Gebaut wurde sie nicht. Nach dem Samstagsfix und dem Wocheneinkauf
     aus #105 trat der Fall in keinem Messlauf mehr auf, weder in 14 noch
     in 28 Tagen.
-  - Sie ist als Folge-Issue „kein Schlaf ohne Ausweg“ vorgemerkt.
-    Wieder relevant wird sie z. B. mit Ausfällen von Herd oder Kühlschrank
-    (#54).
+  - Das Folge-Issue „kein Schlaf ohne Ausweg“ (#108) ist seit 2027-01-01 als
+    überholt geschlossen. Tritt der Fall wieder auf, z. B. mit Ausfällen von Herd
+    oder Kühlschrank (#54), kommt ein neues Issue.
 - **Langsamer Stoffwechsel im Schlaf:** `bed.sleep` gleicht einen Teil des
   Abbaus aus (Durst +7, Hunger +4, Blase +5 pro Stunde). Netto verliert ein
   Schlafender 3, 2 und 3 pro Stunde. Eine Nacht kostet damit gut 20 Punkte

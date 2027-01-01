@@ -1,6 +1,6 @@
 # 0071 – Replay ab Speicherstand
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, drei Punkte festgelegt, fünf vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.11, Issue #173, Teil ohne Ansicht)
 - **Ergänzt:** 0040 (Protokoll und `--replay`), 0051 (Speichern und Laden)
@@ -137,7 +137,7 @@ hochgerechnet rund 16 MB für einen ganzen Spieltag bei 1×.
 2. **Größe:** Drei Protokolle können bei viel 1× zusammen rund 50 MB belegen. Empfehlung: im
    Spieltest so lassen, erst danach über Kompression entscheiden.
 3. **Lücke bis zum ersten Autosave:** Nach dem Start oder dem Laden schriebe bis 04:00 niemand
-   mit. Vorläufig gebaut, siehe Frage 7: ein eigener Platz statt eines Autosaves, der den ältesten
+   mit. *Entschieden* mit Frage 7: ein eigener Platz statt eines Autosaves, der den ältesten
    verdrängte.
 4. **Abgeschnitten heißt Exit-Code 0** mit Hinweis, wenn sonst alles gleich ist. Empfehlung: so
    lassen, ein Absturz ist der übliche Fall.
@@ -148,15 +148,14 @@ hochgerechnet rund 16 MB für einen ganzen Spieltag bei 1×.
    Content lässt es sich woanders nicht nachspielen. Empfehlung: vorerst so lassen, `version.txt`
    nennt Änderungen.
 
-Mit dem Nachtrag unten kamen dazu, ebenfalls vorläufig:
+Mit dem Nachtrag unten kamen drei dazu. **Festgelegt (Peter, 2027-01-01):** Alle drei bleiben wie gebaut,
+Punkt 8 vorerst.
 
-7. **Eigener Platz `sitzung` statt eines Autosaves zu Beginn?** Er schließt die Lücke aus Frage 3 und
-   verdrängt keinen Autosave. Empfehlung: so lassen.
+7. **Eigener Platz `sitzung` statt eines Autosaves zu Beginn:** Er schließt die Lücke aus Frage 3 und
+   verdrängt keinen Autosave.
 8. **Nur das Protokoll der letzten Sitzung bleibt ab ihrem Beginn:** Wer nach einem Absturz neu lädt,
-   überschreibt `sitzung`. Empfehlung: im Spieltest Protokolle gleich sichern; wird es lästig, hebt das
-   Spiel die vorletzte auf.
-9. **Meldung bei einem Fehler am Protokoll:** zehn Sekunden unten im Bild und auf stderr. Empfehlung: so
-   lassen, im Spieltest will man es wissen.
+   überschreibt `sitzung`. Im Spieltest Protokolle deshalb gleich nach einem Fehler sichern.
+9. **Meldung bei einem Fehler am Protokoll:** zehn Sekunden unten im Bild und auf stderr.
 
 ## Nachtrag 2027-01-01: Mitschreiben im Spiel
 

@@ -1,6 +1,6 @@
 # 0006 – Aufbau des Ortsgraphen in `city_content`
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-13
 - **Phase:** 1 (M1)
 

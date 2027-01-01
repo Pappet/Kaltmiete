@@ -1,9 +1,9 @@
 # 0092 – Ablegen vor den Füßen, nie in Möbeln
 
-- **Status:** vorgeschlagen, fünf Punkte vorläufig
+- **Status:** vorgeschlagen, fünf Punkte festgelegt
 - **Datum:** 2027-01-01
 - **Phase:** 3 (M3, Aufgabe 3.12, Issue #127, Rest)
-- **Bezug:** weicht vorläufig von 0046 (Frage 6) ab; baut auf 0081 (Ablagepose) und 0089 (Ansicht)
+- **Bezug:** weicht von 0046 (Frage 6) ab; baut auf 0081 (Ablagepose) und 0089 (Ansicht)
   auf; 0075 (Kulisse), 0073 (ein Thread)
 
 ## Kontext
@@ -73,18 +73,17 @@ Sammler und Stadtreinigung wählen nach Raum, ID und Liegezeit.
   demselben Ergebnis. Das Versetzen selbst kostet fast nichts.
 - Was vor dieser Änderung abgelegt wurde, bleibt in alten Spielständen liegen, wo es liegt.
 - **Kulisse zählt weiter nicht** (0075: kein Hash hängt von ihr ab). Auf dem Gehweg kann eine Dose in der
-  Telefonzelle landen. Vorschlag für später, ohne Hash: Die Ansicht rückt ein Stück, das in Kulisse steckt,
-  an deren Rand. Dann weichen Bild und Griffpunkt um bis zu einen halben Meter ab. Oder der Content stellt
-  Kulisse nur, wo niemand ablegt.
+  Telefonzelle landen, und das bleibt so. Verworfen: Die Ansicht rückt solche Stücke an den Rand der Kulisse.
+  Dann wichen Bild und Griffpunkt um bis zu einen halben Meter voneinander ab.
 - Sammler in einer Außenzone suchen die ganze Zone ab (`area.collect_deposit`) und gehen nicht zu den
   einzelnen Flaschen.
 
-## Vorläufig, Fragen an Peter
+## Festgelegt (Peter, 2027-01-01)
 
-1. **Darf die Ablagestelle davon abhängen, ob jemand zusieht?** Vorläufig ja, mit den Grenzen oben.
-2. **Sind 40 cm vor den Füßen richtig?** Vorläufig ja, beim Ablegen wie beim Aufheben.
-3. **Sind 12 cm Abstand zum Nächsten richtig?** Vorläufig ja. So entstehen Grüppchen statt Stapel.
-4. **Soll das Aufheben im selben Raum warten, bis der Körper da ist?** Vorläufig nein. Der Griff dauert
-   2 bis 5 Spielsekunden; ist der Weg länger, verschwindet der Gegenstand vor der Ankunft. Warten änderte
-   die Dauer und damit den Ablauf je LOD-Stufe.
-5. **Darf etwas in der Kulisse stecken?** Vorläufig ja, siehe Folgen.
+1. **Die Ablagestelle darf davon abhängen, ob jemand zusieht**, mit den Grenzen oben.
+2. **40 cm vor den Füßen**, beim Ablegen wie beim Aufheben.
+3. **12 cm Abstand zum Nächsten.** So entstehen Grüppchen statt Stapel.
+4. **Das Aufheben im selben Raum wartet nicht auf den Körper.** Der Griff dauert 2 bis 5 Spielsekunden;
+   ist der Weg länger, verschwindet der Gegenstand vor der Ankunft. Warten änderte die Dauer und damit
+   den Ablauf je LOD-Stufe.
+5. **Abgelegtes darf in der Kulisse stecken**, siehe Folgen.

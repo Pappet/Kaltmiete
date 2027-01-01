@@ -1,10 +1,11 @@
 # 0008 – Abstrakte Ausführung: Reisen und Abbruch
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.8, Issue #11)
 - **Ergänzt durch:** 0026 (Zugang zu Verkaufsräumen von Betrieben über das
-  Kundenfenster, Weg hinaus nach Ladenschluss)
+  Kundenfenster, Weg hinaus nach Ladenschluss), 0021 (mehrere Schritte je Task),
+  0024 (Warten, Schlangen, Unterbrechungen)
 
 ## Kontext
 

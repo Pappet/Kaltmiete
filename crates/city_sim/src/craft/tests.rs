@@ -961,21 +961,22 @@ fn equipment_without_space_creates_nothing() {
     );
 }
 
-/// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt (oder als Eigentümer);
-/// ohne Auftrag scheitert die Reparatur am Vertrag.
+/// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt oder als Eigentümer, der es sich
+/// vorgenommen hat (Notiz 0097); ohne Auftrag scheitert die Reparatur am Vertrag.
 #[test]
 fn may_modify_needs_commission() {
     let rights = crate::goods::ActorRights {
         commission: Some(FAUCET),
         ..Default::default()
     };
-    assert!(rights.may_modify(FAUCET, None, AgentId(1)));
-    assert!(!rights.may_modify(RADIATOR, None, AgentId(1)));
-    assert!(crate::goods::ActorRights::default().may_modify(
-        RADIATOR,
-        Some(AgentId(1)),
-        AgentId(1)
-    ));
+    assert!(rights.may_modify(FAUCET));
+    assert!(!rights.may_modify(RADIATOR));
+    let rights = crate::goods::ActorRights {
+        own_repair: Some(RADIATOR),
+        ..Default::default()
+    };
+    assert!(rights.may_modify(RADIATOR));
+    assert!(!rights.may_modify(FAUCET));
     let mut sim = craft_fixture(1);
     let agent = craftsman(&sim);
     sim.fail_object_for_test(FAUCET);

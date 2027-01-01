@@ -1,6 +1,6 @@
 # 0013 – Aufbruch zur Schicht
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #32)
 - **Ergänzt durch:** 0015 (Puffer 65 min, mit dem Wecker beginnt die

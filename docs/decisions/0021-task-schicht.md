@@ -1,8 +1,13 @@
 # 0021 – Task-Schicht: Schritte, Bindings, Kompensationen
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-15
 - **Phase:** 2 (M2, Aufgabe 2.1, Issue #47)
+- **Ergänzt durch:** 0022 (belegte Objekte in der Objektwahl), 0024 (`Queue`,
+  Unterbrechungen, Malus je Grund), 0025 (Waren, `ReturnGoods`), 0027
+  (Haushaltsaufgaben), 0028 (`Order`, `CancelOrder`), 0030 (beste Instanz je Task,
+  Kunden-Slots), 0046 (Gegenstände, neue Quellen), 0048 (Werte in `balance.ron`), 0050
+  und 0058 (Spieler), 0052 (Ruf erledigt), 0081 (`DrinkingSpot`)
 
 ## Kontext
 
@@ -56,6 +61,8 @@ Randbedingungen:
 - Seit Notiz 0046 kommen dazu: die Quellen `FrontOf`, `CarriedGoods` und
   `LeastRecentlyVisitedPlace`, die Bedingung `MoneyAtLeast` und der Schritt
   `WeightedOf`.
+  Aus anderen Notizen: die Quelle `AssignedJob` (0028), die Bedingungen
+  `AdmissionOpenOnArrival` und `StaffOnDuty` (0025), das Feld `household` (0027).
 - Bindings werden als Zeichenkette `"$name"` gelesen.
 - Ladeprüfungen:
   - Jedes Binding ist gesetzt, bevor es gelesen wird. Nach `FirstOf` zählen
@@ -67,6 +74,8 @@ Randbedingungen:
     die Art jedes Bindings: `bind_at_start` ergibt einen Ort, `bind` ein
     Objekt, `inputs` bleiben offen, nach `FirstOf` mit verschiedenen Arten
     ebenso.
+    *Nachtrag:* `AssignedJob` ergibt ein Objekt (0028). Waren-Quellen und `bind` beim
+    Nehmen ergeben einen Posten (0025, 0046).
   - Untertasks bekommen genau ihre `inputs` übergeben und bilden keine Kreise.
 - Die Meldungen nennen Task, Schritt und Binding, z. B. „Schritt 2
   (Interact) liest `$tap`, bevor es gesetzt ist“.
@@ -103,6 +112,7 @@ Randbedingungen:
   wählt das Objekt in der Einheit dieses Orts (`tasks::select_object`).
   Kriterien sind der kürzeste Weg, dann `ObjectId`, dann Interaktions-ID.
   Vertrag und Zugang werden bei Ankunft geprüft.
+  *Nachtrag:* Freie Objekte gehen vor belegten (Nachtrag zu #190 in Notiz 0022).
 
 **Reservierung je Schritt.**
 
@@ -194,6 +204,10 @@ Randbedingungen:
   Bedürfnisgewinne sind je Bedürfnis auf 100 begrenzt, der Pflicht-Term
   wächst aber mit `advertises` ohne Obergrenze. Abgelaufene Einträge fallen beim nächsten Abbruch
   desselben Agenten heraus, nie in einem eigenen System.
+  *Nachtrag:* Der Malus hängt am Grund (`AbortReason::penalizes`). Keinen gibt es, wenn
+  der Grund nicht beim Agenten liegt oder der Spieler abbricht, etwa bei Unterbrechung
+  (0024), Ladenschluss (0025), erledigtem Ruf (0052) oder verschwundenem Gegenstand (0046).
+  Die Dauer steht in `balance.ron` (0048).
 - Scheitert schon der erste Schritt, bevor der Task begonnen hat, gilt das
   wie bisher als „Slot belegt“: kein Ereignis, kein Malus.
 - In diesem Issue gibt es nur die Kompensation `Test`. Sie ändert die Welt
@@ -202,6 +216,7 @@ Randbedingungen:
   *Nachtrag:* `ReturnGoods` ist seit Notiz 0025 (#49) umgesetzt, mit
   Waren-Binding, Entlastung beim Bezahlen und einem Sicherheitsnetz in
   `drop_task`.
+  `CancelOrder` storniert seit Notiz 0028 (#54) den eigenen Auftrag.
 
 **Ereignisse.** Neu sind `StepStarted`, `StepFinished` und `CompensationRan`.
 `TaskEvent` trägt Task-ID und Schritt, Objekt und Interaktion sind optional.
@@ -255,3 +270,4 @@ Die Ereignisse sind Debug-Daten und gehen nicht in den Hash.
     auslösen.
   - Kompensationen mit Wirkung auf die Welt kommen mit 2.3 und 2.8.
   - Warteschlangen kommen mit 2.2.
+  *Nachtrag:* Alle drei sind gebaut (Notizen 0024, 0025 und 0028).

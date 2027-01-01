@@ -6,7 +6,7 @@ use crate::args::{Args, PlayerChoice};
 use crate::intent_log::LogEntry;
 use crate::player::tests::{frames, key, tap};
 use city_content::ScenarioDef;
-use city_core::{SimTime, TimeScale};
+use city_core::{RepairBy, SimTime, TimeScale};
 use city_sim::object_id;
 use std::path::Path;
 
@@ -342,6 +342,53 @@ fn nur_ein_kasten() {
     assert_eq!(open(&app), (false, false, false));
     tap(&mut app, KeyCode::KeyM);
     assert_eq!(open(&app), (false, false, false), "dort sind es die Möbel");
+}
+
+/// `J` heißt im Postfach „selbst reparieren“ und hier „ja“. Es gilt nur dem offenen Kasten, auch
+/// wenn es für beide etwas zu tun gibt.
+#[test]
+fn j_gilt_nur_dem_offenen_kasten() {
+    let mut app = landlord(2);
+    let all = waiting(&app);
+    // In der leeren Wohnung erfährt er es sofort.
+    let broken = object_id("mini", "c_flat_3_radiator");
+    assert!(sim_mut(&mut app).fail_object_for_test(broken));
+    frames(&mut app, 5);
+    let decided = |app: &App| -> Vec<Intent> {
+        let entries = clock(app).log.entries.iter();
+        let repairs = entries.filter_map(|e| match e {
+            LogEntry::Intent(_, i @ Intent::DecideRepair { .. }) => Some(i.clone()),
+            _ => None,
+        });
+        repairs.collect()
+    };
+    let before = wishes(&app).len();
+
+    // Die Frage steht, dann öffnet er das Postfach: `J` nimmt sich den Heizkörper vor.
+    tap(&mut app, KeyCode::KeyM);
+    tap(&mut app, KeyCode::Enter);
+    assert!(lettings(&app).ask.is_some());
+    tap(&mut app, KeyCode::KeyP);
+    let mail = app.world().resource::<Post>().mail(sim(&app));
+    assert_eq!(mail.repairable().map(|c| c.object), Some(broken));
+    assert!(!lettings(&app).open && lettings(&app).ask.is_none());
+    tap(&mut app, KeyCode::KeyJ);
+    frames(&mut app, 10);
+    let myself = [Intent::DecideRepair {
+        object: broken,
+        by: RepairBy::Myself,
+    }];
+    assert_eq!(decided(&app), myself);
+    assert_eq!((wishes(&app).len(), waiting(&app)), (before, all));
+
+    // Umgekehrt sagt `J` zu und entscheidet keine Reparatur.
+    tap(&mut app, KeyCode::KeyM);
+    assert!(!app.world().resource::<Post>().open);
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::KeyJ);
+    frames(&mut app, 10);
+    assert_eq!(wishes(&app).len(), before + 1);
+    assert_eq!(decided(&app), myself);
 }
 
 /// Geht das Haus zurück, während der Kasten samt Frage offen ist, ist er zu, und `M` sagt es.

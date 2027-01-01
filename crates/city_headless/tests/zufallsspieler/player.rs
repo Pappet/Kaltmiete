@@ -11,7 +11,7 @@ use city_content::GRID_CELL_METERS;
 use city_core::geom::mm_to_world;
 use city_core::hash::splitmix64;
 use city_core::{
-    Intent, ItemAction, ItemId, LapseGoal, Money, ObjectId, PlaceId, SimTime, TimeScale,
+    Intent, ItemAction, ItemId, LapseGoal, Money, ObjectId, PlaceId, RepairBy, SimTime, TimeScale,
 };
 use city_graybox::furnish_registry;
 use city_sim::access::{door_blocked, visitor_access};
@@ -658,8 +658,23 @@ impl Player {
         Ok(())
     }
 
-    /// Postfach: lesen, melden, zahlen.
+    /// Postfach: lesen, melden, zahlen, über Mängel im eigenen Haus entscheiden.
     fn post(&mut self, game: &mut Game) -> Played {
+        let broken = game.sim.player_house_defects();
+        if !broken.is_empty() && self.dice.percent(50) {
+            let object = self.dice.pick(&broken).unwrap().object;
+            let (by, name) = if self.dice.percent(60) {
+                (RepairBy::Myself, "Mangel im Haus: selbst")
+            } else {
+                (RepairBy::Craftsman, "Mangel im Haus: Handwerker")
+            };
+            self.count(name);
+            let intent = Intent::DecideRepair { object, by };
+            if self.dice.percent(15) {
+                self.send(game, intent.clone())?;
+            }
+            return self.send(game, intent);
+        }
         match self.dice.below(3) {
             0 => {
                 let last = game.sim.player_messages().last().map(|m| m.id);

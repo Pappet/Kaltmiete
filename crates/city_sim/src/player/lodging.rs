@@ -19,7 +19,7 @@
 use super::interact::PlayerEventKind;
 use super::job::answer;
 use super::mailbox::{self, MessageKind};
-use super::{Player, PlayerActivity, autopilot::Autopilot, gig, household_of_player, recap};
+use super::{Player, PlayerActivity, autopilot::Autopilot, household_of_player, recap};
 use crate::ai::{KnownPlaces, Location, PlaceIndex};
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party, post};
@@ -209,19 +209,16 @@ pub(crate) fn household_without_benefit(world: &World) -> Option<HouseholdId> {
 
 /// Zählt `place` für den Spieler als verschlossen, weil er dort geräumt wurde? Dann ändert
 /// eine Pose von dort seinen Ort nicht: Die Ansicht braucht nach der Räumung einen Moment,
-/// und eine alte Pose holte ihn sonst zurück. Ein Gelegenheitsjob öffnet ihm auch diese Tür.
+/// und eine alte Pose holte ihn sonst zurück. Eine Arbeit dort öffnet ihm auch diese Tür.
 pub(super) fn is_locked_out(world: &World, place: PlaceId) -> bool {
     let last = world.resource::<Lodging>().last_home;
     last.is_some_and(|home| {
-        let same_unit = |other| {
-            let places = world.resource::<PlaceIndex>();
-            places.places_in_unit(home).contains(&other)
-        };
+        let rooms = world.resource::<PlaceIndex>().places_in_unit(home);
         let job = || {
             let id = world.get_resource::<Player>().map(|p| p.id);
-            id.and_then(|id| gig::work_place(world, id))
+            id.is_some_and(|id| crate::craft::job_places(world, id).contains(&place))
         };
-        same_unit(place) && homeless(world).is_some() && !job().is_some_and(same_unit)
+        rooms.contains(&place) && homeless(world).is_some() && !job()
     })
 }
 
