@@ -46,7 +46,7 @@ weiter hinten.
 
 ## Folgen
 
-- **Verlauf:** Ohne Körper in LOD 0 ändert sich nur der Name des Typs. Die Berichte von 18 Szenarien
+- **Verlauf:** Ohne Körper in LOD 0 ändert sich nur der Name des Typs. Die Berichte von 19 Szenarien
   auf je drei Seeds sind vorher und nachher gleich, wenn man die Typnamen zurückübersetzt. Der
   Zustands-Hash ändert sich, weil er den Typnamen enthält. In LOD 0 gehen die Körper andere Wege.
 - **Zähler je Typ** (Ausfälle, Meldungen, Reaktionszeit im Report) trennen Wasserhahn und Spüle sowie
@@ -57,7 +57,12 @@ weiter hinten.
   aufgestellt (Notiz 0051). Die 31 Möbel stehen mit dem Startzustand aus dem Content da, ein offener
   Defekt daran ist behoben, ein Auftrag dazu endet ohne Kosten. Wer darin schläft, wacht auf. Leergut
   in den sechs Tonnen geht verloren, in den geprüften Ständen höchstens 6 Stück. Alles steht im
-  Ladebericht. Geprüft mit 27 Ständen vom Stand davor.
+  Ladebericht. Geprüft mit 27 Ständen von vor und 56 von
+  nach #306.
+- **Rechenaufwand:** 1,0 % mehr Instruktionen als main bei gleicher Zahl an Schedule-Läufen. Der
+  Katalog schlägt Objekttypen nach ihrem Namen nach und hat vier Einträge mehr.
+- **Kulisse nach Vorlagen** (Notiz 0083): kein Stück fällt weg, in den Wohnzimmern rücken einige, weil
+  die Spüle breiter ist.
 - **Dreiecke der Möbel in `mini`:** 21 288 mehr, gerechnet aus dem Katalog: Metallbett 9 330,
   Papierkorb 6 048, Spüle 3 030, Röhrenfernseher 2 880. Die Bildrate ist nicht gemessen.
 
