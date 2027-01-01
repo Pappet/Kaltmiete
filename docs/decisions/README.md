@@ -91,7 +91,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |
-| 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte vorläufig |
+| 0092 | Ablegen vor den Füßen, nie in Möbeln | vorgeschlagen, fünf Punkte festgelegt |
 | 0093 | Vermieter-Schnitt: Aufteilung von M5, Hauskauf | vorgeschlagen, acht Punkte vorläufig |
 | 0094 | Vertretung für ausgefallenes Personal | vorgeschlagen, zwölf Punkte vorläufig |
 | 0097 | Reparatur im eigenen Haus | vorgeschlagen, sechs Punkte vorläufig |
