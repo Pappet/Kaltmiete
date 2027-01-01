@@ -10,6 +10,7 @@
 
 mod atlas;
 mod bake;
+mod depth;
 pub mod pattern;
 mod props;
 
@@ -249,6 +250,7 @@ impl Plugin for LayeredMaterialPlugin {
         embedded_asset!(app, "layered.wesl");
         bake::build(app);
         props::build(app);
+        depth::build(app);
         app.add_plugins(MaterialPlugin::<LayeredMaterial>::default());
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let materials = Materials::build(self.0.clone(), &mut images);
@@ -588,6 +590,7 @@ fn lay_out(
     mut materials: ResMut<Materials>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut walls: ResMut<depth::Walls>,
     parts: Query<(Entity, &Layered, &Mesh3d, &GlobalTransform)>,
 ) {
     if materials.pages != Pages::default() {
@@ -614,6 +617,7 @@ fn lay_out(
         // Ohne Meldung: Neu ist das Mesh ohnehin, und nach dem ersten Bild hat Bevy seine
         // Daten nicht mehr.
         if let Some(mesh) = meshes.get_mut_untracked(&handle) {
+            walls.add(entity, mesh, &place);
             let corners = atlas::corners(mesh, &place, &parts);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, corners);
         }

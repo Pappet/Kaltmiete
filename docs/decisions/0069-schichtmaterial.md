@@ -115,6 +115,17 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
 - Was erst später dazukommt, schräg liegt oder über 128 m lang ist, und alle Modelle rechnen
   weiter in jedem Bild.
 
+**12. Tiefe der Bauflächen vorab zeichnen** (`depth.rs`).
+
+- Bevy zeichnet Undurchsichtiges nach Shader sortiert, nicht von vorn nach hinten. Im Treppenhaus
+  rechnete die Grafikkarte deshalb jeden Bildpunkt 2,7-mal: erst Räume und Möbel hinter der Wand,
+  dann die Wand.
+- Jetzt kommt zuerst nur die Tiefe der sichtbaren Bauflächen, rund 15.000 Dreiecke aus einem
+  eigenen Puffer. Was dahinter liegt, verwirft die Grafikkarte ungerechnet: 59 % weniger
+  Bildpunkte im Treppenhaus, 31 % weniger in der Übersicht, bei gleichem Bild.
+- Die Dreiecke entstehen einmal beim Start. Bauflächen dürfen sich danach nicht bewegen, nur
+  ein- und ausblenden.
+
 ## Alternativen
 
 - **Ein Material je Möbel:** einfacher, aber ohne Zusammenfassung viele hundert Meshes mehr.
@@ -125,8 +136,9 @@ Auf der Radeon 890M kosteten die Masken im Treppenhaus 15,5 ms je Bild (Issue #2
   bis fünf. Teuer sind auch die vielen Zufallsmuster, und nötig war ein Siebtel der Kosten.
 - **Decals für Schmutz:** Sie lägen über den Schichten, kennten das Material darunter nicht
   und hätten ein eigenes Raster.
-- **Depth Prepass** (erst die Tiefe zeichnen, dann nur Sichtbares rechnen): gemessen und
-  verworfen, im Treppenhaus 51,9 statt 62,1 FPS im 1-%-Tief.
+- **Depth Prepass von Bevy:** gemessen und verworfen, im Treppenhaus 51,9 statt 62,1 FPS im
+  1-%-Tief. Er zeichnet auch alle Möbel und kopiert die Tiefentextur.
+- **Wände nur zuerst einsortieren:** spart 2 %, denn verdeckt sind vor allem andere Wände.
 
 ## Folgen
 
