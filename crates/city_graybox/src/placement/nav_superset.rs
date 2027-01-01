@@ -43,7 +43,7 @@ fn check(
     let mut checked = 0;
     for j in 0..grid.ny {
         for i in 0..grid.nx {
-            if !grid.walk[(j * grid.nx + i) as usize] {
+            if grid.run_at((i, j)).is_none() {
                 continue;
             }
             let Some(cell) = nav_cell(i, j) else {
@@ -57,7 +57,7 @@ fn check(
             };
             checked += 1;
             for (ni, nj) in [(i + 1, j), (i, j + 1)] {
-                if ni >= grid.nx || nj >= grid.ny || !grid.walk[(nj * grid.nx + ni) as usize] {
+                if ni >= grid.nx || nj >= grid.ny || grid.run_at((ni, nj)).is_none() {
                     continue;
                 }
                 let Some(other) = nav_cell(ni, nj) else {
@@ -164,7 +164,7 @@ proptest! {
         }
         let Ok(mesh) = GridBackend.build(&input, &NavSettings::default()) else {
             // Keine Fläche übrig: dann ist auch in Regel 5 nichts begehbar.
-            prop_assert!(grid.walk.iter().all(|w| !w));
+            prop_assert!(grid.runs.is_empty());
             return Ok(());
         };
         let view = GridView::decode(&mesh).unwrap();
