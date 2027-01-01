@@ -585,6 +585,20 @@ InteractionsFile(
             effects: [ Lodging(FetchBelongings) ],
             advertises: {},
         ),
+        // Beim Makler (M5, Notiz 0093), nur für den Spieler. Haus, Preis und Raten stehen in
+        // `balance.ron`, Abschnitt `estate`.
+        Interaction(
+            id: "estate.buy_house",
+            name: "Haus kaufen",
+            tags: ["estate"],
+            actors: [ Actor(slot: "use", animation: "counter_buy") ],
+            conditions: [],
+            duration: Fixed(Minutes(30)),
+            modes: [PlayerAuto],
+            interruptible: Always,
+            effects: [ Estate(BuyHouse) ],
+            advertises: {},
+        ),
         // Sechs Runden dauern mit den Wegen etwa eine Spielstunde.
         Interaction(
             id: "gig.pick_crate",

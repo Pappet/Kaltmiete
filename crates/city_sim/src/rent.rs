@@ -219,7 +219,7 @@ pub struct Contract {
     /// Wohnung `<viertel>/<wohnung>`, derselbe Schlüssel wie in `Defect::unit`.
     pub unit: UnitKey,
     pub tenant: HouseholdId,
-    /// Eigentümerkonto des Gebäudes.
+    /// Eigentümerkonto des Gebäudes, nach einem Hauskauf die Kasse des Spielers (Notiz 0093).
     pub landlord: AccountId,
     /// Kaltmiete und Nebenkostenpauschale je Woche.
     pub cold_rent: Money,
@@ -590,7 +590,8 @@ pub fn rent_tick(world: &mut World) {
     let saved = contract_ids(world, saved);
     collect_arrears(world, now, saved, &mut debited);
     move_out_due(world, now);
-    let open = contract_ids(world, |c| c.arrears.is_positive());
+    let mut open = contract_ids(world, |c| c.arrears.is_positive());
+    landlords_last(world, &mut open);
     collect_arrears(world, now, open, &mut debited);
     advance_dunning(world, now);
     let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
@@ -801,7 +802,9 @@ pub(crate) fn give_notice(
 /// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der
 /// Wochenmiete und lässt den Eigentümer die Nebenkosten abführen.
 fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
-    for id in contract_ids(world, |c| c.paid_until.is_none_or(|until| now >= until)) {
+    let mut due = contract_ids(world, |c| c.paid_until.is_none_or(|until| now >= until));
+    landlords_last(world, &mut due);
+    for id in due {
         let charge = weekly_charge(world, &world.resource::<Contracts>().active[&id], now);
         let total = charge.total();
         let paid = pay_rent(world, id, total, false, now);
@@ -835,7 +838,23 @@ fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<Household
             },
         );
         pay_utilities(world, id, charge.utilities, now);
+        // Ein Spieler mit Haus zahlt sie aus seiner Haushaltskasse.
+        if let AccountId::Household(landlord) = world.resource::<Contracts>().active[&id].landlord {
+            debited.insert(landlord);
+        }
     }
+}
+
+/// Wer selbst Vermieter ist, zahlt seine Miete nach seinen Mietern: Ihr Geld vom selben Morgen
+/// zählt noch. Das ist nur der Spieler mit Haus; ohne ihn bleibt die Reihenfolge.
+fn landlords_last(world: &World, ids: &mut [ContractId]) {
+    let active = &world.resource::<Contracts>().active;
+    let landlords = active.values().filter_map(|c| match c.landlord {
+        AccountId::Household(household) => Some(household),
+        _ => None,
+    });
+    let landlords: BTreeSet<HouseholdId> = landlords.collect();
+    ids.sort_by_key(|id| (landlords.contains(&active[id].tenant), *id));
 }
 
 /// Bucht vom Mieter an den Eigentümer bis zu `amount`, höchstens aber, was über
@@ -881,7 +900,7 @@ fn pay_utilities(world: &mut World, id: ContractId, amount: Money, now: SimTime)
 
 /// Was der Haushalt für die Miete aufbringen kann: die Kasse ohne den
 /// Grundbedarf-Rest je Mitglied.
-fn payable(world: &World, household: HouseholdId) -> Money {
+pub(crate) fn payable(world: &World, household: HouseholdId) -> Money {
     let members = world
         .resource::<Households>()
         .0
@@ -896,7 +915,7 @@ fn payable(world: &World, household: HouseholdId) -> Money {
 }
 
 /// Bucht einen positiven Betrag und meldet, ob das gelang; 0 bucht nichts.
-fn book(
+pub(crate) fn book(
     world: &mut World,
     now: SimTime,
     from: AccountId,
@@ -1014,6 +1033,7 @@ pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCaus
 /// ([`despawn_agent_in`]). Hat der Haushalt noch einen Vertrag, endet der hier;
 /// nach [`move_out`] gibt es keinen mehr. Vor dem Schließen der Kasse zu rufen.
 pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId, now: SimTime) {
+    crate::player::estate::on_household_dissolved(world, household);
     let contract = world.resource::<Contracts>().by_tenant.get(&household);
     if let Some(&contract) = contract {
         end_contract(world, contract, EndCause::Dissolved, Vec::new(), now);

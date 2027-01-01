@@ -10,7 +10,7 @@ use crate::contracts::{
 };
 use crate::economy::{Scope, economy_view};
 use crate::history::History;
-use crate::setup::build_world;
+use crate::setup::{build_world, run_up};
 use crate::views::{
     agent_detail, agent_rows, candidate_rows, control_note, day_summary, decision_for_task,
     departed, gantt_day, inventory_overview, known_name, need_series, status_series,
@@ -99,6 +99,39 @@ fn advance_and_look(
     look_at_everything(sim, registry, history);
     plain.run_until(end, true);
     assert_eq!(sim.state_hash(), plain.state_hash(), "{end}");
+}
+
+/// Nach dem Hauskauf (Notiz 0093) steht der Spieler als Eigentümer da, das Geld zählt nur einmal,
+/// und jede Buchung hat ihren Namen.
+#[test]
+fn player_buys_a_house() {
+    let (registry, mut sim) = scenario("hauskauf_29_tage");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let def = ScenarioDef::load(root.join("scenarios/hauskauf_29_tage.ron")).unwrap();
+    let mut history = History::start(&mut sim);
+    run_up(&mut sim, &mut history, &registry, &def).unwrap();
+    let view = economy_view(&sim, &registry, &history, Scope::Total);
+    assert_eq!(view.player_house, None);
+    history.advance(&mut sim, SimTime::at(7, 8, 5));
+    look_at_everything(&sim, &registry, &history);
+
+    let view = economy_view(&sim, &registry, &history, Scope::Total);
+    let house = view.player_house.as_ref().unwrap();
+    assert_eq!((house.name.as_str(), house.tenants), ("Haus C", 2));
+    assert_eq!(house.owed, Money(290_000));
+    assert_eq!((house.open, house.rent_arrears), (Money::ZERO, Money::ZERO));
+    let seller = view.owners.iter().find(|o| o.key == "mini/landlord_c");
+    let seller = seller.unwrap();
+    assert!(seller.buildings.is_empty());
+    assert_eq!((seller.rent, seller.other), (Money::ZERO, Money(110_000)));
+    let groups: Money = view.groups().iter().map(|g| g.balance).sum();
+    assert_eq!(groups, view.total);
+    for name in ["Hauskauf", "Hausraten", "Kaufnebenkosten", "Grundsteuer"] {
+        assert!(view.flows.iter().any(|f| f.category == name), "{name}");
+    }
+    let units = unit_rows(&sim, &registry);
+    let flat = units.iter().find(|u| u.key == unit("mini/c_flat_1"));
+    assert!(flat.unwrap().owner.starts_with("Haushalt"));
 }
 
 /// „Zahlungsunfähiger Mieter“: Zeile und Kette zeigen jede Mahnstufe bis zur

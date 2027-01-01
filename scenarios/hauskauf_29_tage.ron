@@ -1,0 +1,30 @@
+// Szenario „Hauskauf, 29 Tage“ (M5, Notiz 0093): Der Spieler steht am Dienstag mit 1.500 € im
+// Maklerbüro, kauft Haus C am Aushang und lebt danach im Autopilot. Ab Montag, Tag 8, bekommt er
+// die Mieten und zahlt Nebenkosten, Grundsteuer und Rate, viermal. Die Zahlen
+// prüft `crates/city_headless/tests/hauskauf.rs` auf den Seeds 1–3.
+//   cargo run --release -p city_headless -- --scenario scenarios/hauskauf_29_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Hauskauf, 29 Tage",
+    district: "mini",
+    seed: 1,
+    days: 29,
+    start: Some("2 10:00"),
+    player: Some((
+        balance: Some(150_000),
+        place: Some("agency_office"),
+    )),
+    intents: [
+        Choose(at: "2 10:10", object: "agency_board", interaction: "estate.buy_house"),
+        Autopilot(at: "2 10:45", on: true),
+    ],
+    expectations: [
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+        RepairTime(max_hours: 72),
+        PlayerRentOnTime(min_payments: 4),
+    ],
+)

@@ -42,7 +42,7 @@ pub struct RentMetrics {
     /// `saeumnisgebuehren` und `forderungsausfall` (abgeschriebener Rückstand).
     pub fees: Money,
     pub written_off: Money,
-    /// Je Eigentümer: gezahlte Bruttomiete ohne verrechnete Kaution
+    /// Je Eigentümer (`spieler` für sein gekauftes Haus): gezahlte Bruttomiete ohne verrechnete Kaution
     /// (`miete_brutto`) und an den Versorger abgeführte Nebenkosten
     /// (`nebenkosten`), nur mit Werten.
     pub gross_by_owner: BTreeMap<String, Money>,
@@ -124,15 +124,16 @@ fn player_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
     .collect()
 }
 
-/// Alle Verträge, laufende und beendete, je mit den Summen, die sie in `before`
-/// hatten.
+/// Alle Verträge, laufende und beendete, je mit den Summen und dem Vermieter, die sie in
+/// `before` hatten.
 fn contracts_since<'a>(
     before: &'a Contracts,
     now: &'a Contracts,
-) -> impl Iterator<Item = (&'a Contract, ContractStats)> {
+) -> impl Iterator<Item = (&'a Contract, ContractStats, &'a AccountId)> {
     now.active.values().chain(now.ended.values()).map(|c| {
         let then = before.active.get(&c.id).or(before.ended.get(&c.id));
-        (c, then.map(|c| c.stats).unwrap_or_default())
+        let landlord = then.map_or(&c.landlord, |c| &c.landlord);
+        (c, then.map(|c| c.stats).unwrap_or_default(), landlord)
     })
 }
 
@@ -154,7 +155,7 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
         housing_recipients: recipients.get(&day).map_or(0, |r| r.len() as u64),
         ..Default::default()
     };
-    for (contract, then) in contracts_since(before, now) {
+    for (contract, then, landlord) in contracts_since(before, now) {
         let stats = &contract.stats;
         m.charges += u64::from(stats.charges - then.charges);
         m.on_time += u64::from(stats.on_time - then.on_time);
@@ -171,7 +172,13 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
             ),
         ] {
             if amount != Money::ZERO {
-                *by_owner.entry(payer_key(&contract.landlord)).or_default() += amount;
+                // Mieten fließen um 08:00. Ein Haus wechselt den Eigentümer erst danach
+                // (Notiz 0093), die des Tages gehören also noch dem vorigen.
+                let owner = match landlord {
+                    AccountId::Household(_) => "spieler".to_owned(),
+                    landlord => payer_key(landlord),
+                };
+                *by_owner.entry(owner).or_default() += amount;
             }
         }
         match contract.ended {
@@ -206,9 +213,9 @@ fn check_rent_on_time(
     end: SimTime,
 ) -> Vec<Violation> {
     let late = contracts_since(before, now)
-        .filter(|(c, _)| !player.contains(&c.unit))
-        .filter(|(c, then)| c.stats.late > then.late || c.arrears.is_positive());
-    late.map(|(c, _)| {
+        .filter(|(c, ..)| !player.contains(&c.unit))
+        .filter(|(c, then, _)| c.stats.late > then.late || c.arrears.is_positive());
+    late.map(|(c, ..)| {
         let owed = c.arrears + c.stats.from_deposit + c.stats.written_off;
         let since = c.overdue_since.map_or_else(String::new, clock);
         Violation {

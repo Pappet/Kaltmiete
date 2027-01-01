@@ -395,6 +395,9 @@ DistrictDef(
                             access: Public,
                             opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday], open_minute: 540, close_minute: 1020)),
                             capacity: 6,
+                            objects: [
+                                PlacedObjectDef(id: "agency_board", object_type: "estate_board", pose: Some(PoseDef(x: 22.45, y: -3.4, rot: 90))),
+                            ],
                         ),
                     ],
                 ),

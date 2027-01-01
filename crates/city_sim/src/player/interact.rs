@@ -7,7 +7,7 @@
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
 use super::gig::{self, GigKind, GigWork};
-use super::{PlayerActivity, by_hand, household_of_player, job, lives_at, lodging};
+use super::{PlayerActivity, by_hand, estate, household_of_player, job, lives_at, lodging};
 use super::{hands, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
@@ -137,6 +137,10 @@ pub enum PlayerEventKind {
     BelongingsFetched {
         left: u32,
     },
+    /// Das Haus `building` (`<viertel>/<gebäude>`) gehört jetzt ihm.
+    HouseBought {
+        building: String,
+    },
     /// Er hat `paid` auf seinen Mietrückstand gezahlt, `arrears` ist noch offen. 0 gezahlt:
     /// Es war nichts offen oder nichts in der Kasse.
     ArrearsPaid {
@@ -257,6 +261,7 @@ impl SimWorld {
                 self.player()
                     .is_some_and(|id| lodging::offers(world, id, i))
             })
+            .filter(|i| estate::offers(world, i))
             .filter(|i| suits_home(world, player, i))
             // An seiner Kasse kassiert er; die Füllarbeit des Personals ist nichts für ihn.
             .filter(|i| !is_staff || till::staff_slot(object_type, i).is_some() || job::concerns(i))
@@ -265,7 +270,9 @@ impl SimWorld {
                 price: if is_staff {
                     Money::ZERO
                 } else {
-                    shop::price(world, player, object, i) + lodging::price(world, i)
+                    shop::price(world, player, object, i)
+                        + lodging::price(world, i)
+                        + estate::price(world, i)
                 },
                 ticks: if gig::is_instant(world, player, i) {
                     (0, 0)
@@ -403,6 +410,7 @@ fn check(
             return Err(InteractionError::NoLodging);
         }
         lodging::refused(world, player, wanted)?;
+        estate::refused(world, wanted)?;
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     // Ein Gelegenheitsjob öffnet ihm fremde Räume nur für sich selbst: Bett und Dusche der
