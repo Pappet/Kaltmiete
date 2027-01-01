@@ -102,7 +102,7 @@ fn hinweis_nennt_das_angebot() {
     look(&mut app, "a_flat_2_stove");
     assert_eq!(
         hint(&mut app).as_deref(),
-        Some("Herd\n> Kochen und essen · 15–30 min – keine Zutat da")
+        Some("Herd\n> Kochen und essen · 15–30 min – keine Zutat dabei")
     );
     look(&mut app, "a_flat_2_fridge");
     let fridge = hint(&mut app).unwrap();
@@ -244,7 +244,7 @@ fn spalte_unter_der_uhr() {
     frames(&mut app, 5);
     let sim = &app.world().resource::<Sim>().0;
     let funds = sim.player_funds().unwrap();
-    assert_eq!(text::<PlayerLine>(&mut app), format!("Kasse {funds}"));
+    assert_eq!(text::<PlayerLine>(&mut app), format!("Konto {funds}"));
     let parent = |app: &mut App, entity: Entity| app.world().get::<ChildOf>(entity).unwrap().0;
     let mut clock = app
         .world_mut()

@@ -135,10 +135,10 @@ fn keys(
     resting: Option<Res<Resting>>,
     mut clock: ResMut<Clockwork>,
 ) {
-    // In der offenen Tasche gilt `E` dem Gegenstand.
+    // In der offenen Tasche gilt `E` dem Gegenstand. Ist sie leer, der Tür wie sonst.
     let busy = doing.is_some_and(|d| d.busy())
         || resting.is_some_and(|r| r.owns_e)
-        || bag.is_some_and(|b| b.open);
+        || bag.is_some_and(|b| b.open && b.chosen(&sim.0).is_some());
     if !keys.just_pressed(KeyCode::KeyE)
         || busy
         || unfocused(&window)

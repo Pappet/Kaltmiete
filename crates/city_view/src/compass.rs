@@ -17,6 +17,8 @@ const HEIGHT: f32 = 20.0;
 const SPAN: f32 = 180.0;
 /// Platz eines Namens, mittig über seiner Richtung (Pixel).
 const NAME_WIDTH: f32 = 30.0;
+/// So breit ist ein Name mit zwei Zeichen höchstens (Pixel).
+const NAME_INK: f32 = 17.0;
 /// Striche alle so viele Grad, außer wo ein Name steht.
 const TICK_DEG: u16 = 15;
 
@@ -51,11 +53,13 @@ fn heading_text(deg: f32) -> String {
     format!("{} {}°", name(deg), deg.round() as u16 % 360)
 }
 
-/// Mitte eines Zeichens auf dem Streifen (Pixel von links); außerhalb `None`.
+/// Mitte eines Zeichens auf dem Streifen (Pixel von links); `None`, wenn es nicht ganz darauf
+/// passt: Ein halbes „NO“ läse sich als „O“.
 fn place(mark: Mark, heading: f32) -> Option<f32> {
     let off = (mark.deg - heading + 180.0).rem_euclid(360.0) - 180.0;
     let x = (0.5 + off / SPAN) * WIDTH;
-    (x > -mark.width / 2.0 && x < WIDTH + mark.width / 2.0).then_some(x)
+    let half = mark.width.min(NAME_INK) / 2.0;
+    (x >= half && x <= WIDTH - half).then_some(x)
 }
 
 pub struct CompassPlugin;
@@ -254,5 +258,9 @@ mod tests {
         assert_eq!(at(0.0, 315.0), Some(WIDTH * 0.75));
         assert_eq!(at(315.0, 0.0), Some(WIDTH * 0.25));
         assert_eq!(at(180.0, 0.0), None);
+        // Am Rand steht ein Name ganz oder gar nicht.
+        assert_eq!(at(45.0, 135.0), None);
+        assert_eq!(at(225.0, 135.0), None);
+        assert!(at(45.0, 127.0).is_some());
     }
 }

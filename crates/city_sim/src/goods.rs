@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod carry;
 pub mod claims;
 pub mod empties;
+pub(crate) mod ground;
 pub mod loose;
 pub use carry::{CarryCapacity, ItemRules};
 pub use claims::{Claim, ItemClaims, Locks};
@@ -714,6 +715,22 @@ impl Items {
             item.hash_into(h);
         }
         self.counters.hash_into(h);
+    }
+
+    /// Derselbe Bestand, aber mit den Posen aus `drops`, sofern der Gegenstand seit dem
+    /// genannten Zeitpunkt liegt (`ground::BodyDrops`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn without_bodies(&self, drops: &BTreeMap<ItemId, (SimTime, LoosePose)>) -> Self {
+        let mut all = self.clone();
+        for (id, &(at, without)) in drops {
+            let item = all.posts.get_mut(id);
+            if let Some(ItemLocation::Loose { pose, since, .. }) = item.map(|i| &mut i.location)
+                && *since == at
+            {
+                *pose = without;
+            }
+        }
+        all
     }
 
     fn indexed<'a>(

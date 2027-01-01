@@ -3,8 +3,9 @@
 //! Je Frame wählt [`select`] einen Bewohner ([`Inspected`]): im Beobachter den
 //! unter dem Mauszeiger, in First-Person den in der Bildmitte, sonst den
 //! Verfolgten. Unten rechts steht dann, wer das ist, was er tut und wohin er
-//! will (`city_scene::agent_lines`). Taste `L` schaltet das Feld mit den Namen
-//! ab. Sein Weg liegt als Linie im Viertel ([`draw_path`]).
+//! will (`city_scene::agent_field`), mit Spieler ohne LOD und IDs, solange die Werte (`F7`)
+//! zu sind. Taste `L` schaltet das Feld mit den Namen ab, und unter der offenen Tasche
+//! fehlt es. Sein Weg liegt als Linie im Viertel ([`draw_path`]).
 //!
 //! Zeigen ändert nichts: Hier wird nur gelesen, den Fokus setzt erst das
 //! Folgen (`camera`).
@@ -13,15 +14,17 @@
 
 use bevy::prelude::*;
 use city_core::AgentId;
-use city_scene::{PathAhead, Scene, agent_lines, path_ahead, scene_time};
+use city_scene::{PathAhead, Scene, agent_field, path_ahead, scene_time};
 
+use crate::act::Doing;
 use crate::agents::{CAPSULE_RADIUS, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{FlyCam, Follow, ViewWindow};
+use crate::carry::Bag;
 use crate::doors::Doors;
 use crate::figures::show::Figures;
 use crate::graybox::{Occluders, ViewCut};
-use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, text_box};
+use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, Panels, text_box};
 use crate::keys::KeySet;
 use crate::player::ViewMode;
 
@@ -232,12 +235,17 @@ fn show_field(
     labels: Res<Labels>,
     sim: Res<Sim>,
     content: Res<Content>,
+    (doing, panels): (Option<Res<Doing>>, Option<Res<Panels>>),
+    (mode, bag): (Res<ViewMode>, Option<Res<Bag>>),
     mut fields: Query<(&mut Text, &mut Visibility), With<AgentField>>,
 ) {
+    let details = doing.is_none() || panels.is_some_and(|p| p.values);
+    // Die Tasche liegt an derselben Stelle.
+    let covered = *mode == ViewMode::FirstPerson && bag.is_some_and(|b| b.open);
     let lines = inspected
         .agent
-        .filter(|_| labels.on)
-        .and_then(|id| agent_lines(&sim.0, &content.registry, &content.layout, id));
+        .filter(|_| labels.on && !covered)
+        .and_then(|id| agent_field(&sim.0, &content.registry, &content.layout, id, details));
     for (mut text, mut vis) in &mut fields {
         let Some(lines) = &lines else {
             vis.set_if_neq(Visibility::Hidden);
@@ -799,5 +807,37 @@ pub(crate) mod tests {
             assert_eq!(inspected(&app), (info.then_some(id), info));
             assert_eq!(field(&mut app).is_some(), info);
         }
+    }
+
+    /// Mit Spieler fehlen LOD und IDs, bis die Werte offen sind, und unter der offenen Tasche
+    /// fehlt das Feld zu Fuß ganz.
+    #[test]
+    fn im_spiel_ohne_entwicklerzeilen() {
+        let mut app = field_app(false, true);
+        app.init_resource::<Panels>();
+        let id = crate::camera::find_agent(&app.world().resource::<Sim>().0, "Peter_Schwarz");
+        app.world_mut().resource_mut::<Follow>().agent = id;
+        app.update();
+        assert!(field(&mut app).unwrap().contains("LOD"));
+        app.init_resource::<Doing>();
+        app.update();
+        let plain = field(&mut app).unwrap();
+        assert!(plain.starts_with("Peter Schwarz · Bäcker"), "{plain}");
+        assert!(!plain.contains("LOD") && !plain.contains('('), "{plain}");
+        app.world_mut().resource_mut::<Panels>().values = true;
+        app.update();
+        assert!(field(&mut app).unwrap().contains("LOD"));
+
+        let mut bag = Bag::default();
+        bag.open = true;
+        app.insert_resource(bag);
+        app.update();
+        assert!(
+            field(&mut app).is_some(),
+            "im Beobachter gibt es keine Tasche"
+        );
+        app.insert_resource(ViewMode::FirstPerson);
+        app.update();
+        assert!(field(&mut app).is_none());
     }
 }

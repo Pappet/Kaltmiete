@@ -986,6 +986,8 @@ fn settle_goods_and_money(
             .expect("Warenänderungen vorher geprüft")
             .ids
     };
+    #[cfg(any(test, feature = "test-hooks"))]
+    crate::item_actions::note_body_drop(world, agent_entity, &plan, &ids);
     // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
     crate::business::record_production(world, &plan);
     let returned_value =

@@ -8,8 +8,8 @@ use city_nav::EdgeKind;
 use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
 use city_scene::{
-    AgentVisual, PathAhead, SceneLayout, VisualState, agent_lines, agent_visuals, path_ahead,
-    scene_time, stuck_text,
+    AgentVisual, PathAhead, SceneLayout, VisualState, agent_field, agent_lines, agent_visuals,
+    path_ahead, scene_time, stuck_text,
 };
 use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
@@ -118,6 +118,9 @@ fn agent_lines_follow_the_phase() {
     assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:02:51"]);
     m.sim.run_until(SimTime::at(1, 4, 40), true);
     assert_eq!(m.lines(baker), [who, "—"]);
+    // Im Spiel steht dasselbe ohne LOD und IDs.
+    let plain = |m: &Mini| agent_field(&m.sim, &m.registry, &m.layout, baker, false).unwrap();
+    assert_eq!(plain(&m), ["Peter Schwarz · Bäcker"]);
 
     m.sim.run_until(SimTime::at(1, 4, 52), true);
     assert_eq!(
@@ -128,6 +131,7 @@ fn agent_lines_follow_the_phase() {
             "nächster Ort Treppenhaus 1. OG · Ziel Backstube EG"
         ]
     );
+    assert_eq!(plain(&m)[1], "Backen · unterwegs bis 04:57:14");
     // Draußen gibt es kein Stockwerk.
     m.sim.run_until(SimTime::at(1, 4, 55), true);
     assert_eq!(m.lines(baker)[2], "nächster Ort Gehweg · Ziel Backstube EG");

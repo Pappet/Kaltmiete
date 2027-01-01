@@ -61,7 +61,7 @@ fn kasten_je_schritt() {
     };
     let mut desk = Desk::serving_for_test(Sale::new(vec![line], 7));
     set(&mut app, desk.clone());
-    let keys = "Eingabe scannt\nK automatisch · F abbrechen";
+    let keys = "Eingabe scannt\nK automatisch · F Kasse verlassen";
     assert_eq!(lines(&mut app), ["Imbiss · 3,00 €", keys]);
     for _ in 0..2 {
         desk.serving.as_mut().unwrap().sale.press(Press::Next);

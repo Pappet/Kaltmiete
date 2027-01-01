@@ -16,7 +16,7 @@ const FINISHING: &str = "Die Bezahlung läuft noch";
 const REST_KEYS: &str = "F bricht sie ab";
 const WAITING: &str = "Gerade möchte niemand bezahlen";
 const WAIT_KEYS: &str = "R warten · F Kasse verlassen";
-const SALE_KEYS: &str = "K automatisch · F abbrechen";
+const SALE_KEYS: &str = "K automatisch · F Kasse verlassen";
 /// So viele Posten stehen höchstens da.
 pub const MOST_LINES: usize = 4;
 

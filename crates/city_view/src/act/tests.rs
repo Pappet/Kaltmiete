@@ -919,8 +919,16 @@ fn pause() {
     tap(&mut app, KeyCode::KeyQ);
     assert_ne!(offered(&app).selected(), first);
     pick(&mut app, "pantry.take");
-    tap(&mut app, KeyCode::KeyE);
+    assert_eq!(note(&app), "", "nur wählen geht");
     tap(&mut app, KeyCode::KeyF);
+    assert_eq!(note(&app), "", "es gibt nichts abzubrechen");
+    tap(&mut app, KeyCode::KeyE);
+    assert_eq!(note(&app), PAUSED);
+    for code in [KeyCode::KeyI, KeyCode::KeyV, KeyCode::KeyO] {
+        app.world_mut().resource_mut::<Note>().text.clear();
+        tap(&mut app, code);
+        assert_eq!(note(&app), PAUSED, "{code:?}");
+    }
     assert!(!doing(&app).busy());
     tap(&mut app, KeyCode::Space);
     frames(&mut app, 20);

@@ -226,11 +226,7 @@ fn nothing_beyond_reach() {
 fn invalid_poses_move_to_free_ground() {
     let (mut sim, _) = at_noon();
     let bed = object_id("mini", "a_flat_2_bed");
-    let area = sim
-        .world()
-        .resource::<Player>()
-        .ground
-        .furniture_for_test(bed);
+    let area = sim.world().resource::<Ground>().furniture_for_test(bed);
     let center = [
         (area[0] + area[2]) as f32 / 2000.0,
         (area[1] + area[3]) as f32 / 2000.0,
@@ -257,7 +253,7 @@ fn invalid_poses_move_to_free_ground() {
         assert_eq!(room, home);
         assert!(pose.is_inside(&rect));
         assert!(
-            sim.world().resource::<Player>().ground.is_free(home, pose),
+            sim.world().resource::<Ground>().is_free(home, pose),
             "{pose:?}"
         );
         used(&mut sim, bottle, ItemAction::PickUp);
@@ -436,7 +432,7 @@ fn option_tells_what_the_grip_does() {
     assert_eq!(nowhere, Err(InteractionError::OutOfReach));
 
     // Im Möbel und in der Tür liegt es daneben.
-    let ground = sim.world().resource::<Player>().ground.clone();
+    let ground = sim.world().resource::<Ground>().clone();
     let [x0, y0, x1, y1] = ground.furniture_for_test(object_id("mini", "a_flat_2_bed"));
     let bed = [(x0 + x1) as f32 / 2000.0, (y0 + y1) as f32 / 2000.0];
     let registry = registry();
@@ -611,7 +607,7 @@ proptest! {
                     if matches!(answer, Some(PlayerEventKind::ItemRejected { .. })) {
                         prop_assert_eq!(before, after);
                     } else if let Some(Item { location: ItemLocation::Loose { room, pose, .. }, .. }) = after {
-                        prop_assert!(sim.world().resource::<Player>().ground.is_free(room, pose));
+                        prop_assert!(sim.world().resource::<Ground>().is_free(room, pose));
                     }
                 }
             }

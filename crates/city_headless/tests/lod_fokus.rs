@@ -15,6 +15,7 @@ use city_core::{Intent, ObjectId, SimTime, TimeScale, Vec3};
 use city_headless::replay::{Divergence, ReplayReport, replay};
 use city_headless::{LodMetrics, NavMode, RunConfig, build_world, run};
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
+use city_sim::goods::{ItemLocation, Items};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{LodStats, SimWorld};
 use std::collections::{BTreeMap, BTreeSet};
@@ -427,6 +428,85 @@ fn maskiert_gleich_lod2() {
     assert!(stats.promoted_en_route > 0 && stats.demotions > 0);
     assert_eq!(plain.lod_stats(), LodStats::default());
     assert!(plain.schedule_runs() * 5 < full.schedule_runs());
+}
+
+/// Notiz 0092: Nach dem Ablegen in LOD 0 unterscheidet sich über mehrere Tage und Seeds nichts
+/// als x, y und Drehung des Abgelegten. Raum, Zeitpunkt, Eigentümer und Status sind gleich, und
+/// der Rest der Welt auch (maskierter Hash). Ein Lauf mit Ereignissprung gleicht dem ohne.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn nur_ablageposen_weichen_ab() {
+    let registry = registry();
+    let places = one_place_per_building(&registry);
+    let (start, end) = (SimTime::at(0, 6, 0), SimTime::at(3, 0, 0));
+    for seed in [1, 2, 3] {
+        let scenario = ScenarioDef {
+            seed,
+            ..scenario(
+                3,
+                wandering(start, end, 23 * SimTime::TICKS_PER_MINUTE, &places),
+            )
+        };
+        let [mut full, mut plain] = [NavMode::Grid, NavMode::Off]
+            .map(|nav| build_world(&config(&scenario, nav), &registry).unwrap().0);
+        // Der Einzelschritt ist teuer; ein Seed reicht.
+        let grid = config(&scenario, NavMode::Grid);
+        let mut single = (seed == 1).then(|| build_world(&grid, &registry).unwrap().0);
+        let (mut moved, mut compared) = (BTreeSet::new(), 0);
+        for quarter in 0..(end - start) / (15 * SimTime::TICKS_PER_MINUTE) {
+            let t = start + quarter * 15 * SimTime::TICKS_PER_MINUTE;
+            full.run_until(t, true);
+            plain.run_until(t, true);
+            assert_eq!(full.state_hash_masked(), plain.state_hash(), "{seed}: {t}");
+            if let Some(single) = &mut single {
+                single.run_until(t, false);
+                assert_eq!(full.state_hash(), single.state_hash(), "Einzelschritt: {t}");
+            }
+            let [a, b] = [&full, &plain].map(|sim| sim.world().resource::<Items>());
+            assert_eq!(a.iter().count(), b.iter().count());
+            for ((id, one), (other, two)) in a.iter().zip(b.iter()) {
+                assert_eq!(id, other);
+                let mut same = two.clone();
+                if let ItemLocation::Loose { pose, .. } = &mut same.location
+                    && let ItemLocation::Loose { pose: own, .. } = one.location
+                {
+                    compared += 1;
+                    if *pose != own {
+                        moved.insert(id);
+                        *pose = own;
+                    }
+                }
+                assert_eq!(*one, same, "{seed}: {t}, {id:?}");
+            }
+        }
+        println!(
+            "Seed {seed}: {} Posen anders, {compared} lose verglichen",
+            moved.len()
+        );
+        assert!(!moved.is_empty(), "Seed {seed}: nichts in LOD 0 abgelegt");
+    }
+}
+
+/// Kein Hash hängt von der Kulisse ab (Notizen 0075 und 0092): Ohne sie läuft `mini` genauso, auch
+/// wo etwas abgelegt wird. Ohne Navigation, denn der Weg eines Körpers führt um Kulisse herum.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn kulisse_aendert_keinen_hash() {
+    let with = registry();
+    assert!(with.decor.district(DISTRICT).is_some());
+    let mut without = registry();
+    without.decor = Default::default();
+    let config = config(&scenario(3, Vec::new()), NavMode::Off);
+    let [mut a, mut b] = [&with, &without].map(|reg| build_world(&config, reg).unwrap().0);
+    for day in 1..=3 {
+        let t = SimTime::at(day, 0, 0);
+        a.run_until(t, true);
+        b.run_until(t, true);
+        assert_eq!(a.state_hash(), b.state_hash(), "{t}");
+    }
+    let items = a.world().resource::<Items>().iter();
+    let loose = items.filter(|(_, i)| matches!(i.location, ItemLocation::Loose { .. }));
+    assert!(loose.count() > 0, "nichts liegt lose");
 }
 
 /// Der Report zählt LOD 0 je Tag; ohne Navigation bleibt alles 0, und das CSV

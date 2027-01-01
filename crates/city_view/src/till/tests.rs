@@ -170,6 +170,7 @@ fn kassieren_mit_tasten() {
     tap(&mut app, KeyCode::KeyF);
     frames(&mut app, 5);
     assert!(!desk(&app).on_duty && task(&app).is_none());
+    assert_eq!(note(&app), "Du hast die Kasse verlassen");
 }
 
 /// Beginnt der Rest und drückt er im selben Bild eine Ziffer, gilt sein Tempo.
