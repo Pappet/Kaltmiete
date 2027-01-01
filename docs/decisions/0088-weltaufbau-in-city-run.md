@@ -43,8 +43,8 @@ Geometrie lautet jetzt wie in den anderen Programmen.
 
 ## Alternativen
 
-- **Aufbau in `city_sim`:** Dort fehlen die Geometrie (`city_graybox`) und das Raster
-  (`city_nav_grid`), und beide gehören nicht unter die Simulation.
+- **Aufbau in `city_sim`:** Dort fehlt das Raster (`city_nav_grid`). Die Simulation kennt nur den
+  Trait `NavBackend`, und welches Backend gilt, wählt das Programm.
 - **Ansicht und Monitor nutzen `city_headless`:** Dann hingen sie am Report und an den Erwartungen.
   Bei der Ansicht bleibt es bei der Dev-Abhängigkeit für die Replay-Tests.
 - **Das Laden von Spielständen mit zusammenlegen:** `city_headless::save::load` und
