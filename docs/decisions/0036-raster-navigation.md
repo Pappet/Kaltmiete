@@ -1,11 +1,13 @@
 # 0036 – Raster-Navigation und Nav-Eingabe
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-22
 - **Phase:** 3 (M3, Aufgabe 3.2, Issue #117)
 - **Bezug:** 0004 (Navigation hinter `NavBackend`), 0033 (Graubox-Geometrie),
   0035 (Objekt-Posen und Grundflächen), 0039 (Wegkosten); Entwurf M3: E11,
   E12
+- **Ergänzt durch:** 0037 (Bewegung in LOD 0), 0075 (Kulisse im Weg sperrt auch), 0081
+  (`city_sim` nutzt `city_graybox` doch)
 
 ## Kontext
 
@@ -74,6 +76,8 @@ unverändert.
   sie als `NavGeometry` (Typ in `city_nav`) zusammen mit
   `Arc<dyn NavBackend>` in die Simulation; `city_sim` hängt nicht von
   `city_graybox` ab (E11).
+  *Nachtrag:* Seit Notiz 0081 doch, aber nur für die Flächen zum Ablegen. Die
+  Navigation kommt weiter über `NavGeometry` herein.
 - Fläche je Ort: Rechteck plus **Schwellen** in den Nachbarorten, abzüglich
   Wände und Füller (ohne Stürze), Möbel-Grundflächen und Treppen-Fußabdrücke;
   die Stücke aus `PlanRect::subtract` sind disjunkt. Im unteren Ort einer
@@ -187,6 +191,9 @@ den Wänden um die Treppen (vorher 351 635 / 276 578).
 | größte Kachel | `a_cellar` 23 364 Zellen, 116 846 B | 23 364, ≤ 117 kB |
 | Bau aller Kacheln (Minimum aus 5) | ≈ 10 ms (9–12 ms in Ruhe, unter Last bis 21 ms) | < 50 ms |
 | Dekodieren der größten Kachel | 0,04–0,09 ms | – |
+
+*Nachtrag (2027-01-01):* Mit dem Waschraum sind es 76 Kacheln, mit Möbeln und Kulisse 437 369
+Zellen, davon 240 725 begehbar. Der Bau dauert 11 ms.
 
 ## Alternativen
 

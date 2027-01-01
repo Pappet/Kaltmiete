@@ -11,35 +11,35 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0003 | MVP-Schnitt | angenommen |
 | 0004 | Navigation im MVP über ein eigenes Raster-Backend | angenommen |
 | 0005 | Grafikstil im MVP: Graubox | angenommen |
-| 0006 | Aufbau des Ortsgraphen in `city_content` | vorgeschlagen |
-| 0007 | Aktionswahl (Utility-AI) im MVP | vorgeschlagen |
-| 0008 | Abstrakte Ausführung: Reisen und Abbruch | vorgeschlagen |
-| 0009 | Slot-Reservierungen und Konfliktauflösung | vorgeschlagen |
-| 0010 | Möblierung und Belegung im Viertel-Format | vorgeschlagen |
-| 0011 | Bewohner-Generierung und stabile IDs | vorgeschlagen |
-| 0012 | Wecker vor der Schicht | vorgeschlagen |
-| 0013 | Aufbruch zur Schicht | vorgeschlagen |
-| 0014 | Schlafenszeit | vorgeschlagen |
-| 0015 | Frühstück vor der Schicht | vorgeschlagen |
-| 0016 | Bedürfnisse im Tagesablauf | vorgeschlagen |
-| 0017 | Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose | vorgeschlagen |
-| 0019 | Konten, Geld und Wochentakt | vorgeschlagen |
-| 0020 | Gebäude- und Content-Validator | vorgeschlagen |
-| 0021 | Task-Schicht: Schritte, Bindings, Kompensationen | vorgeschlagen |
+| 0006 | Aufbau des Ortsgraphen in `city_content` | angenommen |
+| 0007 | Aktionswahl (Utility-AI) im MVP | angenommen |
+| 0008 | Abstrakte Ausführung: Reisen und Abbruch | angenommen |
+| 0009 | Slot-Reservierungen und Konfliktauflösung | angenommen |
+| 0010 | Möblierung und Belegung im Viertel-Format | angenommen |
+| 0011 | Bewohner-Generierung und stabile IDs | angenommen |
+| 0012 | Wecker vor der Schicht | angenommen |
+| 0013 | Aufbruch zur Schicht | angenommen |
+| 0014 | Schlafenszeit | angenommen |
+| 0015 | Frühstück vor der Schicht | angenommen |
+| 0016 | Bedürfnisse im Tagesablauf | angenommen |
+| 0017 | Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose | angenommen |
+| 0019 | Konten, Geld und Wochentakt | angenommen |
+| 0020 | Gebäude- und Content-Validator | angenommen |
+| 0021 | Task-Schicht: Schritte, Bindings, Kompensationen | angenommen |
 | 0022 | Körperpflege am Morgen | vorgeschlagen |
-| 0023 | Raumklima: Temperatur je Raum, Heizung und Komfort | vorgeschlagen |
-| 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | vorgeschlagen |
-| 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
-| 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |
+| 0023 | Raumklima: Temperatur je Raum, Heizung und Komfort | angenommen |
+| 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | angenommen |
+| 0025 | Gegenstände, Ware im Laden und Kasse | angenommen |
+| 0026 | Betriebe, Lieferungen und Ladenschluss | angenommen |
 | 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | angenommen |
 | 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
-| 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
+| 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | angenommen |
 | 0031 | Mietverträge, Mahnwesen und Räumung | vorgeschlagen, zwei Punkte vorläufig |
-| 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
+| 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | angenommen |
 | 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
 | 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |
 | 0035 | Objekt-Posen und Grundflächen | vorgeschlagen |
-| 0036 | Raster-Navigation und Nav-Eingabe | vorgeschlagen |
+| 0036 | Raster-Navigation und Nav-Eingabe | angenommen |
 | 0037 | Bewegung in LOD 0 | vorgeschlagen |
 | 0038 | Raum-Zeit-Skala | angenommen, vorerst 1:15 |
 | 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
@@ -72,11 +72,11 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0066 | Aus dem ersten Spieltest: Kisten, Kasse, Rückblick | vorgeschlagen, zwei Punkte festgelegt, zehn vorläufig |
 | 0067 | Freizeit der Untätigen, Getränke von Hand, Waschraum, Sofa | vorgeschlagen, zehn Punkte vorläufig |
 | 0068 | Lichtschalter und Türen von Hand | vorgeschlagen, dreizehn Punkte vorläufig |
-| 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | vorgeschlagen |
+| 0069 | Schichtmaterial: Stapel, Auflagen und Umgebung | angenommen |
 | 0070 | Räumung und Rückweg des Spielers | vorgeschlagen, zwei Punkte festgelegt, vierzehn vorläufig |
 | 0071 | Replay ab Speicherstand, Mitschreiben im Spiel | vorgeschlagen, drei Punkte festgelegt, fünf vorläufig |
 | 0072 | Die CI prüft den Rechenaufwand der Simulation | vorgeschlagen, fünf Punkte vorläufig |
-| 0073 | Die Simulation rechnet auf einem Thread | vorgeschlagen |
+| 0073 | Die Simulation rechnet auf einem Thread | angenommen |
 | 0074 | Spielstände im Spiel: Menü, Autosave, Laden | vorgeschlagen, ein Punkt festgelegt, vierzehn vorläufig |
 | 0075 | Kulisse: Props ohne Funktion | vorgeschlagen, drei Punkte festgelegt, die übrigen vorläufig |
 | 0076 | Lohnbonus fürs Kassieren in der Schicht | vorgeschlagen, zwei Punkte festgelegt, acht vorläufig |
