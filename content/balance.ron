@@ -414,6 +414,10 @@ Balance(
         // Bei so vielen Fälligkeiten hintereinander mit offenem Rückstand geht das Haus an
         // den Verkäufer zurück (1 bis 52).
         max_open_rates: 3,
+        // Rechnungen des Handwerkers (Notiz 0097): Zahlen darf er bis 08:00 nach so vielen vollen
+        // Tagen. Reicht das Geld nicht, nimmt der Handwerker nur so viele unbezahlte zugleich an.
+        bill_days: 3,
+        max_unpaid_repairs: 3,
     ),
     // Abschnitt Neuvermietung (M5, Notiz 0098): wer sich auf ein Inserat im Haus des Spielers
     // meldet. Wirkt nur mit Spieler und Haus. Alle Werte vorläufig, Fragen an Peter.

@@ -8,7 +8,7 @@
 //! - **Danach** montags 08:00, nach der Miete ([`settle`]): Grundsteuer an die Stadt und eine
 //!   Rate an den Verkäufer, bis der Kaufpreis gezahlt ist. Was fehlt, wird Rückstand, den er
 //!   täglich nachzahlt.
-//! - **Mängel** darin: Modul [`repair`].
+//! - **Mängel** darin: Modul [`repair`], Rechnungen des Handwerkers: [`bills`].
 //! - **Rückgabe** ([`give_back`]): Ist bei der dritten Fälligkeit in Folge noch etwas offen,
 //!   Rate oder Steuer, auch nach der letzten Rate,
 //!   geht das Haus an den Verkäufer zurück. Gezahltes ist weg, Schulden bleiben keine.
@@ -16,11 +16,13 @@
 //! Ein Haus ohne den Spieler als Eigentümer verhält sich, wie der Content es sagt. Ohne Spieler
 //! steht nichts davon im Hash.
 
+use self::bills::Bill;
 use super::interact::PlayerEventKind;
 use super::job::answer;
 use super::mailbox::{self, MessageKind};
 use super::{Player, gig, household_of_player, letting, tenants};
 use crate::ai::PlaceIndex;
+use crate::craft::JobId;
 use crate::determinism::StateHasher;
 use crate::economy::{
     AccountId, BookingPurpose, Ledger, MoneyRules, PAYDAY_OFFSET_TICKS, Party, payday_week,
@@ -37,7 +39,7 @@ use bevy_ecs::prelude::*;
 use city_content::{EstateBalance, Interaction, Registry, estate_steps};
 use city_core::{FlowCategory, HouseholdId, Money, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Aus `balance.ron`, nicht im Hash.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
@@ -56,6 +58,9 @@ pub struct Estate {
     /// Seit wann das Angebot hängt; `None` auch, sobald er gekauft hat.
     pub(crate) listed: Option<SimTime>,
     pub(crate) house: Option<House>,
+    /// Offene Rechnungen des Handwerkers ([`bills`]). Sie bleiben seine, auch ohne Haus.
+    #[serde(default)]
+    pub(crate) bills: BTreeMap<JobId, Bill>,
 }
 
 /// Ein gekauftes Haus. Rate und Steuer gelten, wie sie beim Kauf waren, auch wenn die Balance
@@ -80,6 +85,9 @@ pub struct House {
     /// Mangel darin, den er sich selbst vorgenommen hat ([`repair`]). Fehlt in Ständen vor 5.3.
     #[serde(default)]
     pub own_repair: Option<DefectId>,
+    /// Mängel, die niemand gemeldet hat, die er aber selbst gesehen hat.
+    #[serde(default)]
+    pub seen: BTreeSet<DefectId>,
 }
 
 impl House {
@@ -106,6 +114,31 @@ impl Estate {
         }
         h.write_str("estate");
         hash_time(h, self.listed);
+        // Nur mit Rechnung, damit ältere Hashes gelten.
+        if !self.bills.is_empty() {
+            h.write_str("bills");
+            for (id, bill) in &self.bills {
+                let Bill {
+                    object,
+                    type_id,
+                    place,
+                    amount,
+                    open,
+                    issued,
+                    due,
+                } = bill;
+                for id in [id.0, object.raw(), place.raw()] {
+                    h.write_u64(u64::from(id));
+                }
+                h.write_str(type_id);
+                for amount in [amount, open] {
+                    h.write_u64(amount.cents() as u64);
+                }
+                for at in [issued, due] {
+                    h.write_u64(at.ticks());
+                }
+            }
+        }
         h.write_u64(u64::from(self.house.is_some()));
         let Some(house) = &self.house else {
             return;
@@ -122,6 +155,7 @@ impl Estate {
             open_tax,
             overdue_since,
             own_repair,
+            seen,
         } = house;
         h.write_str(building);
         h.write_u64(u64::from(owner.raw()));
@@ -135,6 +169,12 @@ impl Estate {
         if let Some(defect) = own_repair {
             h.write_str("own_repair");
             h.write_u64(u64::from(defect.0));
+        }
+        if !seen.is_empty() {
+            h.write_str("seen");
+            for defect in seen {
+                h.write_u64(u64::from(defect.0));
+            }
         }
     }
 }
@@ -310,6 +350,7 @@ pub(crate) fn buy(world: &mut World, now: SimTime) -> Option<String> {
         open_tax: Money::ZERO,
         overdue_since: None,
         own_repair: None,
+        seen: BTreeSet::new(),
     };
     let account = house.account();
     for (to, amount) in [
@@ -330,10 +371,9 @@ pub(crate) fn buy(world: &mut World, now: SimTime) -> Option<String> {
         weekly_rate: house.weekly_rate,
         weekly_tax: house.weekly_tax,
     };
-    *world.resource_mut::<Estate>() = Estate {
-        listed: None,
-        house: Some(house),
-    };
+    let mut estate = world.resource_mut::<Estate>();
+    estate.listed = None;
+    estate.house = Some(house);
     relink(world);
     // Eine Reparatur, die er dort für Lohn angenommen hat, müsste er jetzt selbst bezahlen.
     gig::owner_changed(world);
@@ -354,16 +394,23 @@ pub(crate) fn estate_tick(world: &mut World) {
     if !now.is_aligned(SimTime::NEEDS_PERIOD) || world.get_resource::<Player>().is_none() {
         return;
     }
-    if now.tick_of_day() == PAYDAY_OFFSET_TICKS && world.resource::<Estate>().house.is_some() {
-        settle(world, now);
+    if now.tick_of_day() == PAYDAY_OFFSET_TICKS {
+        if world.resource::<Estate>().house.is_some() {
+            settle(world, now);
+        }
+        // Nach Miete, Rate und Steuer: Am Haus hängt mehr.
+        bills::collect(world, now);
     }
+    bills::autopilot_pays(world, now);
+    repair::discover(world);
     repair::autopilot_orders(world, now);
     list(world, now);
 }
 
 /// Hängt das Angebot aus, sobald er es bezahlen kann.
 fn list(world: &mut World, now: SimTime) {
-    if *world.resource::<Estate>() != Estate::default() {
+    let estate = world.resource::<Estate>();
+    if estate.listed.is_some() || estate.house.is_some() {
         return;
     }
     let needed = world.resource::<EstateRules>().0.due_at_purchase();
@@ -481,7 +528,9 @@ fn settle(world: &mut World, now: SimTime) {
 /// Um gemeldete Mängel kümmert sich wieder der Verkäufer, in seiner Frist ab jetzt.
 fn give_back(world: &mut World, now: SimTime) {
     repair::drop_own(world);
-    let Some(house) = std::mem::take(&mut *world.resource_mut::<Estate>()).house else {
+    let mut estate = world.resource_mut::<Estate>();
+    estate.listed = None;
+    let Some(house) = estate.house.take() else {
         return;
     };
     repair::withdraw_orders(world, &house.account(), now);
@@ -507,6 +556,10 @@ pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId) 
     if house.as_ref().is_some_and(|h| h.owner == household) {
         let now = world.resource::<Clock>().now;
         give_back(world, now);
+    }
+    // Mit dem Konto verfallen seine Rechnungen.
+    if household_of_player(world) == Some(household) {
+        world.resource_mut::<Estate>().bills.clear();
     }
 }
 
@@ -563,6 +616,7 @@ impl SimWorld {
     }
 }
 
+pub(crate) mod bills;
 pub(crate) mod repair;
 #[cfg(test)]
 pub(crate) mod tests;

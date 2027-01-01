@@ -1,6 +1,6 @@
 # 0097 – Reparatur im eigenen Haus
 
-- **Status:** vorgeschlagen, sechs Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, sechs Punkte festgelegt (Peter, 2027-01-01), fünf vorläufig
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.3)
 - **Ergänzt:** 0028 (Eigentümer und Handwerker), 0064 (Gelegenheitsjobs), 0093 (Hauskauf)
@@ -17,8 +17,11 @@ Kosten des Spielers (Notiz 0093). Das war eine Zwischenlösung. Jetzt entscheide
 
 - Die Mieter melden wie immer, sobald sie einen Mangel bemerken. Die Meldung kommt beim Spieler als Post an und
   hält den Zeitraffer an.
-- In einer leeren Wohnung und im Treppenhaus meldet niemand. Dort erfährt er es sofort, sonst bliebe der Mangel
-  für immer verborgen.
+- **Leere Wohnungen** und das Treppenhaus meldet niemand. Dort kommt keine Post: Er entdeckt den Mangel, wenn er im
+  selben Raum ist wie das kaputte Objekt, ohne Zufall. Ab dann weiß er davon und bekommt gleich eine Meldung auf dem
+  Bildschirm. Übersieht er ihn, meldet ihn der nächste Mieter beim Einzug.
+- **Seine leeren Wohnungen** darf er jederzeit betreten, aber dort nichts benutzen. Mit dem Einzug ist die Tür zu; steht er
+  noch drin, kommt er hinaus. Für vermietete Wohnungen gilt weiter nur das Vorhaben.
 - Alle Mängel, von denen er weiß, stehen im Postfach unter denen seiner Wohnung, auch die von vor dem Kauf.
   Mehr gibt es nicht; die volle Kette der Mietermeldungen ist 5.5.
 
@@ -29,16 +32,28 @@ Im Postfach, von überall (`Intent::DecideRepair`). Nur für bekannte Mängel in
 | | Handwerker (Eingabe) | selbst (`J`) |
 | --- | --- | --- |
 | kostet | den Festpreis, Heizung 79 € | Ersatzteil 8 €, einmal Werkzeug 15 € |
-| bezahlt wird | nach der Reparatur | im Kiosk |
-| braucht | so viel freies Geld auf dem Konto | Weg, 20 bis 75 min Arbeit |
+| bezahlt wird | auf Rechnung, Frist 3 Tage | im Kiosk |
+| braucht | nichts, solange höchstens drei Reparaturen unbezahlt sind | Weg, 20 bis 75 min Arbeit |
 
-- **Der Handwerker** ist ein gewöhnlicher Auftrag mit dem Spieler als Auftraggeber (`craft::place_order`). Was er
-  schon beauftragt hat, zählt beim nächsten Auftrag als ausgegeben.
+- **Der Handwerker** ist ein gewöhnlicher Auftrag mit dem Spieler als Auftraggeber (`craft::place_order_with`). Das Geld
+  muss er noch nicht haben, siehe „Rechnung“.
 - **Selbst** nimmt er sich höchstens einen Mangel vor. Ein neues Vorhaben ersetzt das alte.
 - **Umentscheiden** geht, bis der Handwerker zugeteilt ist, und kostet nichts.
-- **Tut er nichts,** bleibt der Mangel. Minderung, Zufriedenheit und Auszug wirken wie bei jedem Vermieter. Ohne Geld
-  lehnt der Auftrag ab, und alles bleibt offen. Mit einem Gelegenheitsjob hat er 20 € und damit Ersatzteile für zwei
-  Reparaturen. Eine Sackgasse gibt es nicht.
+- **Tut er nichts,** bleibt der Mangel. Minderung, Zufriedenheit und Auszug wirken wie bei jedem Vermieter (Notiz 0100).
+
+### Rechnung
+
+- Eine Reparatur ist nie umsonst: Ist der Handwerker fertig, kommt die Rechnung als Post. Sie sagt auch, dass es repariert
+  ist. Das gilt für jeden Auftrag des Spielers, auch für seine Mietwohnung.
+- **Frist:** bis 08:00 nach drei vollen Tagen (`estate.bill_days`). So lange bucht niemand etwas ab. Er zahlt, wann er will, im
+  Postfach mit Eingabe (`Intent::PayBill`), so viel, wie da ist, und darf dafür auch die letzten 150 € nehmen.
+- **Nach der Frist** wird jeden Morgen um 08:00 abgebucht, nach Miete, Steuer und Rate. 150 € bleiben ihm. Zinsen und
+  Gebühren gibt es nicht. Dass sie überfällig ist, meldet ein Brief.
+- **Auf Pump:** Solange eine Rechnung überfällig ist, kommt kein Handwerker. Sonst nimmt er ohne das Geld höchstens drei
+  Reparaturen zugleich an, bestellte und berechnete zusammen (`estate.max_unpaid_repairs`). Wer das Geld für alle hat, hat keine
+  Grenze. Gezählt wird statt eines Betrags, weil man drei Reparaturen überblickt und die Preise verschieden sind.
+- **Keine Sackgasse:** Selbst reparieren geht immer. Mit einem Gelegenheitsjob hat er 20 € und damit Ersatzteile für zwei
+  Reparaturen, und überfällige Rechnungen darf er in Teilen zahlen.
 
 ### Selbst reparieren
 
@@ -54,45 +69,61 @@ Im Postfach, von überall (`Intent::DecideRepair`). Nur für bekannte Mängel in
 ### Autopilot
 
 Alle 5 Minuten bestellt er für jeden bekannten Mangel den Handwerker, den ältesten zuerst, sobald das Geld für den
-Auftrag reicht. Eine Reserve hält er nicht: Mit 150 € Vorbehalt warteten Mieter in den schlechten Wochen aus Notiz 0099
-(Seed 2) 181 Stunden auf ihren Herd. Das gilt auch für das, was der Spieler sich vorgenommen hat, außer er ist gerade
-dabei. Selbst reparieren kann der Autopilot nicht.
+Auftrag reicht, auch wenn das Konto danach leer ist. Offene Rechnungen zählen dabei als ausgegeben, auf Pump bestellt er
+nie. Eine Reserve hält er nicht: Mit 150 € Vorbehalt warteten Mieter in den schlechten Wochen aus Notiz 0099 (Seed 2)
+181 Stunden auf ihren Herd. Das gilt auch für das, was der Spieler sich vorgenommen hat, außer er ist gerade dabei. Selbst
+reparieren kann der Autopilot nicht.
+
+Rechnungen zahlt er, sobald das Geld für die ganze Rechnung da ist, nach der Frist mit allem, was er hat. Weil er nur mit
+Deckung bestellt, ist das meist gleich nach der Reparatur. Die Frist auszunutzen wäre nicht besser: In den schlechten Wochen
+aus Notiz 0099 (Seed 5) fehlten ihm dann am Zahltag 8,63 € für die Rate.
 
 ### Rückgabe des Hauses
 
 Repariert er gerade, bricht das ab. Seine Aufträge ohne zugeteilten Handwerker sind zurückgezogen. Einen zugeteilten
-zahlt er noch, wie der Verkäufer beim Kauf. Aufträge für seine Mietwohnung bleiben. Um gemeldete Mängel kümmert sich
+zahlt er noch, wie der Verkäufer beim Kauf, und offene Rechnungen bleiben seine. Aufträge für seine Mietwohnung bleiben. Um gemeldete Mängel kümmert sich
 wieder der Verkäufer, mit seiner vollen Frist ab der Rückgabe; was schon vor dem Kauf gemeldet war, behält seine alte.
 
 ### Zustand
 
-- Neu sind `House::own_repair` und die Nachrichten `HouseDefect` (23) und `HouseRepaired` (24). Ein Auftrag ist ein `Job` wie
-  bisher. Das Vorhaben steht nur im Hash, wenn es eins gibt: Ohne Spieler und mit Haus ohne Vorhaben ändert sich nichts.
+- Neu sind `House::own_repair`, `House::seen` (selbst entdeckte Mängel), `Estate::bills` und die Nachrichten `HouseDefect` (23),
+  `HouseRepaired` (24), `RepairBill` (29) und `BillOverdue` (42). Ein Auftrag ist ein `Job` wie bisher. Alles davon steht nur im
+  Hash, wenn es etwas davon gibt: Ohne Spieler ändert sich nichts.
 - Spielstände aus 0093 laden. Ein Auftrag, der dort schon vergeben ist, läuft weiter. Eine laufende Frist bestellt nicht
   mehr, der Mangel steht dann zur Entscheidung im Postfach.
+- Stände von vor der Rechnung laden ohne Rechnungen; ein Auftrag, der dort läuft, bekommt am Ende eine. Mängel in leeren
+  Wohnungen, zu denen es dort schon Post gab, bleiben bekannt.
 - `DecideRepair` gibt es auch im Nachspielprotokoll und in Szenarien.
 
 ## Alternativen
 
 - **Entscheidung am kaputten Objekt:** Er käme ohne Zutritt nicht hin, und der Zutritt soll erst aus der Entscheidung folgen.
-- **Hausschlüssel für den Eigentümer:** einfacher, aber dann stünde er jederzeit in fremden Wohnungen. Das wäre eine
-  neue Regel neben der von Notiz 0064.
+- **Hausschlüssel für alle Wohnungen:** einfacher, aber dann stünde er jederzeit in fremden Wohnungen.
+- **Beim Bestellen zahlen:** Dann fehlte das Geld genau dann, wenn er es braucht, und die Frist, die Peter wollte, gäbe es nicht.
 - **Als Gelegenheitsjob am Brett:** Dann gälte die Frist bis 20:00, und es bliebe bei einem Mangel am Tag.
+
+## Festgelegt (Peter, 2027-01-01)
+
+1. Der Autopilot bestellt den Handwerker, sobald das Geld reicht, auch wenn das Konto danach leer ist.
+2. Eine Reparatur ist nie umsonst. Der Handwerker schreibt eine Rechnung mit Frist, und der Spieler entscheidet innerhalb
+   der Frist selbst, wann er zahlt: „lieber mit einer Frist bei der ich dann selber entscheiden kann wann ich zahle? Noch mal
+   ein zwei Tage rauszögern können, bis ein Job fertig ist“.
+3. Jede Meldung eines Mieters hält den Zeitraffer an.
+4. Er nimmt sich höchstens einen Mangel zugleich vor.
+5. Mängel in leeren Wohnungen meldet keine Post. Er darf diese Wohnungen jederzeit betreten und entdeckt den Mangel, wenn er
+   das kaputte Objekt sieht. Übersieht er ihn, meldet ihn der nächste Mieter beim Einzug.
+6. Im Postfach gilt Eingabe für den Handwerker und `J` für selbst.
 
 ## Vorläufig, Fragen an Peter
 
 Gebaut ist überall die Empfehlung.
 
-1. **Was macht der Autopilot?** Empfehlung: Handwerker, sobald das Geld reicht, auch wenn das Konto danach leer ist.
-   Alternativen: eine Reserve behalten, dann warten Mieter länger, oder nichts bestellen, dann ziehen im Zeitraffer
-   Mieter aus.
-2. **Zahlt er, was er bestellt hat?** Das Geld ist nur für weitere Aufträge vorgemerkt. Gibt er es vorher anders aus,
-   ist die Reparatur umsonst, wie heute schon bei jedem Haushalt. Empfehlung: vorerst so lassen; strenger wäre, beim
-   Bestellen zu zahlen.
-3. **Hält jede Meldung den Zeitraffer an?** Empfehlung: ja, wie ein Mangel in der eigenen Wohnung.
-4. **Nur ein eigenes Vorhaben zugleich?** Empfehlung: ja, wie beim Gelegenheitsjob.
-5. **Erfährt er von Mängeln in leeren Wohnungen sofort?** Empfehlung: ja, bis es einen Rundgang oder Neuvermietung gibt.
-6. **Tasten Eingabe und `J`?** Empfehlung: ja. `R` ist schon das Ausruhen.
+1. **Drei Tage Frist?** Empfehlung: ja, bis 08:00 nach drei vollen Tagen.
+2. **Was geschieht nach der Frist?** Empfehlung: tägliche Abbuchung ohne Gebühr, und bis alles bezahlt ist, kommt kein
+   Handwerker.
+3. **Höchstens drei unbezahlte Reparaturen zugleich, wenn das Geld nicht für alle reicht?** Empfehlung: ja.
+4. **Der Autopilot zahlt, sobald das Geld für die ganze Rechnung da ist?** Empfehlung: ja.
+5. **„Sehen“ heißt im selben Raum sein?** Empfehlung: ja, ohne Blickrichtung und ohne Zufall.
 
 ## Folgen
 

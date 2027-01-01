@@ -4,6 +4,7 @@ use crate::hud::{CHAR_WIDTH, LABEL_SIZE};
 use crate::walk_tests::registry;
 use city_core::ContractId;
 use city_core::PlaceId;
+use city_sim::craft::JobId;
 use city_sim::maintenance::DefectId;
 use city_sim::player::RepairState;
 use city_sim::rent::{Charge, EndCause};
@@ -73,6 +74,16 @@ fn house_repaired(registry: &Registry, type_id: &str) -> MessageKind {
         object: ObjectId(1),
         type_id: type_id.into(),
         place: in_c1(registry),
+    }
+}
+
+fn bill_letter(registry: &Registry, type_id: &str, due: SimTime) -> MessageKind {
+    MessageKind::RepairBill {
+        job: JobId(4),
+        type_id: type_id.into(),
+        place: in_c1(registry),
+        amount: Money(7_900),
+        due,
     }
 }
 
@@ -402,6 +413,12 @@ fn jede_art_im_klartext() {
             },
             "Der Einzug ist geplatzt",
             "Abgesagt: Nowak.\nDie Wohnung ist weiter inseriert.",
+            Tone::Notice,
+        ),
+        (
+            bill_letter(&registry, "radiator", SimTime::at(10, 8, 0)),
+            "Rechnung: 79,00 €",
+            "Repariert: Heizkörper, Wohnung C1.\nSie ist bezahlt.",
             Tone::Notice,
         ),
         (
@@ -854,6 +871,7 @@ fn kasten_mit_viel_und_wenig() {
                 defects: Some((1..=defects).map(|i| defect(i, NOW)).collect()),
                 ordered: BTreeSet::new(),
                 house: Vec::new(),
+                bills: BTreeMap::new(),
                 messages: all.iter().rev().map(|m| (m, m.id > 2)).collect(),
                 pick: None,
             };
@@ -898,6 +916,7 @@ fn kasten_im_wortlaut() {
         defects: Some(vec![defect(1, SimTime::at(7, 0, 0))]),
         ordered: BTreeSet::new(),
         house: Vec::new(),
+        bills: BTreeMap::new(),
         messages: vec![(&news, true), (&old, false)],
         pick: Some(Pick::Defect(ObjectId(1))),
     };
@@ -1043,6 +1062,7 @@ fn maengel_in_seinem_haus() {
             defects: Some(Vec::new()),
             ordered: BTreeSet::new(),
             house: vec![house("radiator")],
+            bills: BTreeMap::new(),
             messages: Vec::new(),
             pick: Some(Pick::House(ObjectId(7))),
         };
@@ -1089,6 +1109,74 @@ fn maengel_in_seinem_haus() {
                 lines.iter().all(|l| l.text.chars().count() <= POST_CHARS),
                 "{lines:?}"
             );
+        }
+    }
+}
+
+/// Eine offene Rechnung nennt Betrag und Frist, und Eingabe zahlt sie. Ist die Frist um, steht
+/// da, was das heißt. Jede Zeile passt.
+#[test]
+fn offene_rechnung() {
+    let registry = registry();
+    let overdue = |registry: &Registry, type_id: &str| MessageKind::BillOverdue {
+        job: JobId(4),
+        type_id: type_id.into(),
+        place: in_c1(registry),
+        open: Money(2_900),
+    };
+    let first = "Repariert: Heizkörper, Wohnung C1.";
+    for (kind, title_is, open, detail) in [
+        (
+            bill_letter(&registry, "radiator", SimTime::at(10, 8, 0)),
+            "Rechnung: 79,00 €",
+            Money(7_900),
+            "Offen 79,00 €, Frist Do 08:00, in 3 Tagen.\nDanach wird es abgebucht.",
+        ),
+        (
+            bill_letter(&registry, "radiator", SimTime::at(7, 8, 0)),
+            "Rechnung: 79,00 €",
+            Money(2_900),
+            "Offen 29,00 €, die Frist ist um.\nSolange kommt kein Handwerker.",
+        ),
+        (
+            overdue(&registry, "radiator"),
+            "Rechnung überfällig",
+            Money(2_900),
+            "Offen 29,00 €, die Frist ist um.\nSolange kommt kein Handwerker.",
+        ),
+    ] {
+        assert_eq!(title(&kind, &registry), title_is);
+        let letter = message(0, NOW, kind);
+        let mut mail = Mail {
+            now: NOW,
+            rent: None,
+            defects: Some(Vec::new()),
+            ordered: BTreeSet::new(),
+            house: Vec::new(),
+            bills: BTreeMap::from([(JobId(4), open)]),
+            messages: vec![(&letter, true)],
+            pick: Some(Pick::Message(0)),
+        };
+        assert_eq!(mail.bill(), Some((JobId(4), open)));
+        let now = page(&mail, &registry);
+        assert_eq!(now.detail, format!("{first}\n{detail}"));
+        assert!(now.keys.contains("Eingabe zahlt"));
+        mail.bills.clear();
+        let now = page(&mail, &registry);
+        assert_eq!(now.detail, format!("{first}\nSie ist bezahlt."));
+        assert!(!now.keys.contains("zahlt"));
+    }
+    for (type_id, object) in &registry.objects {
+        if object.interactions.iter().any(|i| i.starts_with("repair.")) {
+            for kind in [
+                bill_letter(&registry, type_id, SimTime::at(21, 8, 0)),
+                overdue(&registry, type_id),
+            ] {
+                let text = house::open_bill(&kind, MUCH, NOW, &registry).unwrap();
+                assert!(text.lines().count() <= DETAIL_LINES);
+                let fits = text.lines().all(|l| l.chars().count() <= POST_CHARS);
+                assert!(fits, "{text}");
+            }
         }
     }
 }

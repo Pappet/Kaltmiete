@@ -343,7 +343,9 @@ fn paused_keys(
     let panel = resting.is_some_and(|r| r.panel.is_some());
     let sells = desk.is_some_and(|d| d.busy());
     let mail = post.as_ref().filter(|p| p.open).map(|p| p.mail(&sim.0));
-    let pays = mail.as_ref().is_some_and(|m| m.payable().is_some());
+    let pays = mail
+        .as_ref()
+        .is_some_and(|m| m.payable().is_some() || m.bill().is_some());
     let choices = mail.and_then(|m| m.repairable());
     let (orders, myself) = choices.map_or((false, false), |c| (c.craftsman, c.myself));
     let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
@@ -417,6 +419,8 @@ pub fn answers(
                 | PlayerEventKind::ReportRejected(_)
                 | PlayerEventKind::RepairDecided { .. }
                 | PlayerEventKind::RepairRejected(_)
+                | PlayerEventKind::DefectFound
+                | PlayerEventKind::BillPaid { .. }
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick

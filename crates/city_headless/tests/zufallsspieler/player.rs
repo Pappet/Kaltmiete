@@ -675,6 +675,12 @@ impl Player {
             }
             return self.send(game, intent);
         }
+        let bills: Vec<u32> = game.sim.player_bills().map(|(id, _)| id.0).collect();
+        if !bills.is_empty() && self.dice.percent(25) {
+            let bill = *self.dice.pick(&bills).unwrap();
+            self.count("Rechnung zahlen");
+            return self.send(game, Intent::PayBill { bill });
+        }
         match self.dice.below(3) {
             0 => {
                 let last = game.sim.player_messages().last().map(|m| m.id);

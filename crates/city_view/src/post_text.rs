@@ -2,12 +2,13 @@
 //! Einzelnen zu sagen ist. Reine Funktionen; was die Simulation meint, übersetzen die `match`
 //! hier vollständig, damit eine neue Nachrichtenart beim Bauen auffällt.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use city_content::Registry;
 use city_core::{Money, ObjectId, SimTime};
 use city_scene::clock_text;
+use city_sim::craft::JobId;
 use city_sim::player::{HouseDefect, Message, MessageKind, PlayerDefect, PlayerRent};
 use city_sim::rent::DunningStage;
 
@@ -76,6 +77,8 @@ pub struct Mail<'a> {
     pub ordered: BTreeSet<ObjectId>,
     /// Mängel in dem Haus, das ihm gehört.
     pub house: Vec<HouseDefect>,
+    /// Was auf den Rechnungen des Handwerkers offen ist.
+    pub bills: BTreeMap<JobId, Money>,
     /// Die neueste zuerst, dazu ob sie ungelesen ist.
     pub messages: Vec<(&'a Message, bool)>,
     pub pick: Option<Pick>,
@@ -92,6 +95,18 @@ impl Mail<'_> {
         let messages = self.messages.iter().map(|(m, _)| Pick::Message(m.id));
         let house = self.house.iter().map(|d| Pick::House(d.object));
         defects.chain(house).chain(messages).collect()
+    }
+
+    /// Die Rechnung, die Eingabe zahlt, und was auf ihr offen ist: Gewählt ist ein Brief dazu.
+    pub fn bill(&self) -> Option<(JobId, Money)> {
+        let picked = |(m, _): &&(&Message, bool)| self.pick == Some(Pick::Message(m.id));
+        let (message, _) = self.messages.iter().find(picked)?;
+        let (MessageKind::RepairBill { job, .. } | MessageKind::BillOverdue { job, .. }) =
+            message.kind
+        else {
+            return None;
+        };
+        self.bills.get(&job).map(|&open| (job, open))
     }
 
     /// Der gewählte Mangel in seinem Haus, wenn es noch etwas zu entscheiden gibt.
@@ -243,7 +258,9 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }
-        | MessageKind::HouseRepaired { .. } => house::title(kind, registry).unwrap_or_default(),
+        | MessageKind::HouseRepaired { .. }
+        | MessageKind::RepairBill { .. }
+        | MessageKind::BillOverdue { .. } => house::title(kind, registry).unwrap_or_default(),
         MessageKind::Applications { .. }
         | MessageKind::TenantMovedIn { .. }
         | MessageKind::TenantCancelled { .. } => letting::title(kind, registry).unwrap_or_default(),
@@ -283,6 +300,8 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::HouseDefect { .. }
         | MessageKind::TenantCancelled { .. }
         | MessageKind::RentReduced { .. }
+        | MessageKind::RepairBill { .. }
+        | MessageKind::BillOverdue { .. }
         | MessageKind::TenantUnhappy { .. }
         | MessageKind::TenantLeaves { .. }
         | MessageKind::TenantMovedOut { .. } => Tone::Notice,
@@ -429,7 +448,9 @@ pub fn message_detail(
         | MessageKind::HouseLost { .. }
         | MessageKind::HousePaidOff { .. }
         | MessageKind::HouseDefect { .. }
-        | MessageKind::HouseRepaired { .. }) => {
+        | MessageKind::HouseRepaired { .. }
+        | MessageKind::RepairBill { .. }
+        | MessageKind::BillOverdue { .. }) => {
             house::detail(kind, now, registry).unwrap_or_default()
         }
         kind @ (MessageKind::Applications { .. }
@@ -560,8 +581,13 @@ pub fn page(mail: &Mail, registry: &Registry) -> Page {
         Some(Pick::Message(id)) => {
             let message = mail.messages.iter().find(|(m, _)| m.id == id);
             let keep = registry.balance.rent.keep_per_member;
-            message
-                .map(|(m, _)| message_detail(m, mail.now, mail.defects.as_deref(), keep, registry))
+            let open = mail.bill().map(|(_, open)| open);
+            message.map(|(m, _)| {
+                open.and_then(|open| house::open_bill(&m.kind, open, mail.now, registry))
+                    .unwrap_or_else(|| {
+                        message_detail(m, mail.now, mail.defects.as_deref(), keep, registry)
+                    })
+            })
         }
         None => None,
     };
@@ -573,6 +599,7 @@ pub fn page(mail: &Mail, registry: &Registry) -> Page {
         detail: detail.unwrap_or_default(),
         keys: match mail.repairable().map(house::keys) {
             Some(keys) => keys,
+            None if mail.bill().is_some() => "↑↓ wählen · Eingabe zahlt · P schließt",
             None => match (mail.reportable().is_some(), mail.payable().is_some(), many) {
                 (true, _, true) => "↑↓ wählen · Eingabe meldet · P schließt",
                 (true, _, false) => "Eingabe meldet den Mangel · P schließt",

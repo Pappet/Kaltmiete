@@ -606,8 +606,9 @@ fn hash_zaehlt_alles() {
         open_tax: Money(5),
         overdue_since: None,
         own_repair: None,
+        seen: BTreeSet::new(),
     };
-    let edits: [fn(&mut House); 11] = [
+    let edits: [fn(&mut House); 12] = [
         |h| h.building.push('x'),
         |h| h.owner = HouseholdId(2),
         |h| h.seller = AccountId::owner("mini", "landlord_a"),
@@ -619,14 +620,17 @@ fn hash_zaehlt_alles() {
         |h| h.open_tax = Money(9),
         |h| h.overdue_since = Some(SimTime(9)),
         |h| h.own_repair = Some(DefectId(0)),
+        |h| _ = h.seen.insert(DefectId(0)),
     ];
     let with = |house: House| Estate {
         listed: None,
         house: Some(house),
+        bills: BTreeMap::new(),
     };
     let listed = Estate {
         listed: Some(SimTime(3)),
         house: None,
+        bills: BTreeMap::new(),
     };
     let mut seen = BTreeSet::from([hash(&listed), hash(&with(base.clone()))]);
     for edit in edits {
@@ -634,7 +638,7 @@ fn hash_zaehlt_alles() {
         edit(&mut house);
         assert!(seen.insert(hash(&with(house))));
     }
-    assert_eq!(seen.len(), 13);
+    assert_eq!(seen.len(), 14);
 }
 
 /// Der Aushang zählt ohne Spieler nicht zum Zustand.

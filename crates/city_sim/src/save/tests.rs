@@ -1084,6 +1084,9 @@ fn house_repairs_survive() {
     let (own, ordered) = crate::player::estate::repair::tests::repairing_and_ordered(&registry);
     check_reloads(&own, &registry, "Reparatur", 1);
     check_reloads(&ordered, &registry, "Auftrag", 2);
+    for sim in crate::player::estate::bills::tests::open_and_overdue(&registry) {
+        check_reloads(&sim, &registry, "Rechnung", 1);
+    }
     let mut loaded = reload(&own, &registry);
     loaded.run_until(own.now() + SimTime::TICKS_PER_HOUR * 2, true);
     assert!(own.player_house_defects().len() > loaded.player_house_defects().len());

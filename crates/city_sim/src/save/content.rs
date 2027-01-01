@@ -642,6 +642,7 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
             | PlayerCommand::Complete { .. }
             | PlayerCommand::Automate
             | PlayerCommand::PayArrears { .. }
+            | PlayerCommand::PayBill { .. }
             | PlayerCommand::AdvertiseFlat { .. }
             | PlayerCommand::AnswerApplicant { .. }
             // Fehlt der Behälter, bekommt er eine Absage.
