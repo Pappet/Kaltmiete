@@ -134,5 +134,5 @@ unter `crates/city_headless/tests/` in den Jobs „Simulation“ und „Gates“
 - Letzte Messung am Notebook (2026-12-31, Commit 15dd882, `docs/perf/m3.md`): 1-%-Tief zwischen 61,4 und 83,8,
   verlangt sind 55. Das ersetzt den PC nicht.
 - **Risiko:** Danach kamen Einrichtung, Küchen und Bäder, Lampen, Tram, Möbelvarianten und lose Gegenstände
-  dazu. Allein die Kulisse hat rund 733 600 Dreiecke, vor den Küchen und Bädern waren es 557 300 (Notiz 0090).
+  dazu. Allein die Kulisse hat rund 731 400 Dreiecke, vor den Küchen und Bädern waren es 557 300 (Notiz 0090).
   Auf einer Grafikkarte ist davon nichts gemessen. Vor dem Spieltest messen lohnt sich also.
