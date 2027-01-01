@@ -299,10 +299,11 @@ fn ablehnungen_mit_grund() {
         answer(&mut sim, bed, "stove.cook"),
         Rejected(InteractionError::InteractionNotOffered { .. })
     ));
-    assert!(matches!(
+    // Selbst reparieren darf er nur im eigenen Haus (Notiz 0097).
+    assert_eq!(
         answer(&mut sim, obj("a_flat_2_radiator"), "repair.radiator"),
-        Rejected(InteractionError::ModeNotAllowed { .. })
-    ));
+        Rejected(InteractionError::ConditionFailed(Condition::MayModify))
+    );
     // An der Theke ginge er damit an der Schlange der Kasse vorbei.
     stand_in(&mut sim, "kiosk_shop");
     assert!(matches!(

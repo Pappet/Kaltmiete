@@ -30,7 +30,7 @@ mod game;
 mod player;
 mod way_out;
 
-use city_content::{Expectation, PlayerStartDef, ScenarioDef};
+use city_content::{Expectation, ObjectOverride, PlayerStartDef, ScenarioDef};
 use city_headless::NavMode;
 use game::{Game, Sabotage, Start, Step, root, shrink};
 use player::Player;
@@ -62,7 +62,18 @@ fn start(template: &str, nav: NavMode) -> Start {
             template
         };
         let path = root().join(format!("scenarios/start/{file}.ron"));
-        ScenarioDef::load(path).unwrap()
+        let mut scenario = ScenarioDef::load(path).unwrap();
+        if file == "makler" {
+            // Im Haus, das er kaufen kann, ist gleich etwas zu entscheiden (Notiz 0097).
+            for object in ["c_flat_1_radiator", "c_flat_2_stove", "c_flat_3_bed_1"] {
+                let broken = ObjectOverride {
+                    broken: Some(true),
+                    ..ObjectOverride::default()
+                };
+                scenario.objects.insert(object.into(), broken);
+            }
+        }
+        scenario
     };
     Start {
         scenario,

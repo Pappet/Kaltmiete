@@ -330,7 +330,8 @@ InteractionsFile(
             advertises: {},
         ),
         // Werkzeug und Ersatzteile (Issue #51, Notiz 0010): nur Ware im
-        // Kiosk-Sortiment. Kein Task nimmt sie vor der Selbstreparatur (5.3);
+        // Kiosk-Sortiment. Kein Task nimmt sie, der Spieler kauft sie für die
+        // Selbstreparatur (Notiz 0097);
         // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments. Der
         // Spieler darf sie kaufen, seit er etwas ablegen kann (Notiz 0081).
         Interaction(
@@ -833,6 +834,8 @@ InteractionsFile(
         ),
         // Reparatur durch den beauftragten Handwerker (Issue #54, 2.8). Nur als
         // Schritt von `craft.job` (`MayModify`: kein impliziter Kandidat).
+        // Der Spieler macht es so im eigenen Haus, wenn er sich den Mangel
+        // vorgenommen hat (Notiz 0097).
         // Werkzeug und Ersatzteil sind Posten in seiner Tasche; die Mitte der
         // Dauer ist die Arbeitszeit aus `balance.ron` (`maintenance.repairs`).
         // `repair.bed` nutzt den Slot `sleep` (eigener Slot: Phase 3b).
@@ -848,7 +851,7 @@ InteractionsFile(
                 MayModify,
             ],
             duration: Range(Minutes(35), Minutes(55)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Priority(80),
             effects: [
                 ConsumeTag("part_valve"),
@@ -870,7 +873,7 @@ InteractionsFile(
                 MayModify,
             ],
             duration: Range(Minutes(20), Minutes(40)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Priority(80),
             effects: [
                 ConsumeTag("spare_part"),
@@ -892,7 +895,7 @@ InteractionsFile(
                 MayModify,
             ],
             duration: Range(Minutes(45), Minutes(75)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Priority(80),
             effects: [
                 ConsumeTag("spare_part"),
@@ -914,7 +917,7 @@ InteractionsFile(
                 MayModify,
             ],
             duration: Range(Minutes(30), Minutes(50)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Priority(80),
             effects: [
                 ConsumeTag("spare_part"),

@@ -464,10 +464,9 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
-            // Beauftragter Handwerker oder Eigentümer (Issue #54, Entwurf
-            // 1.7); Eigentümer sind in M2 keine Agenten.
+            // Beauftragter Handwerker oder Eigentümer (Issue #54, Entwurf 1.7).
             Condition::MayModify => {
-                if !actor.rights.may_modify(object.object, None, actor.agent) {
+                if !actor.rights.may_modify(object.object) {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }

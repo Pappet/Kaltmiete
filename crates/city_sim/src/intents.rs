@@ -13,7 +13,8 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::intent::quality_permille;
 use city_core::{
-    Intent, IntentValueError, ItemAction, ItemId, Money, ObjectId, SimTime, TimeScale, Vec3,
+    Intent, IntentValueError, ItemAction, ItemId, Money, ObjectId, RepairBy, SimTime, TimeScale,
+    Vec3,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -95,6 +96,8 @@ pub enum PlayerCommand {
     Automate,
     /// Bis zu `amount` auf den Mietrückstand zahlen.
     PayArrears { amount: Money },
+    /// Wer den Mangel an einem Objekt in seinem Haus behebt.
+    DecideRepair { object: ObjectId, by: RepairBy },
     /// Nach einem Gegenstand greifen oder etwas mit einem getragenen tun.
     UseItem { item: ItemId, action: HandAction },
     /// Eine Wohnung inserieren oder das Inserat zurückziehen.
@@ -227,6 +230,14 @@ impl SimInputs {
                     h.write_u64(u64::MAX - 4);
                     h.write_u64(amount.cents() as u64);
                 }
+                PlayerCommand::DecideRepair { object, by } => {
+                    h.write_u64(u64::MAX - 6);
+                    h.write_u64(u64::from(object.raw()));
+                    h.write_u64(match by {
+                        RepairBy::Craftsman => 0,
+                        RepairBy::Myself => 1,
+                    });
+                }
                 PlayerCommand::UseItem { item, action } => {
                     h.write_u64(u64::MAX - 5);
                     h.write_u64(u64::from(item.raw()));
@@ -282,6 +293,7 @@ pub fn wants_autopilot(intent: &Intent) -> Option<bool> {
         | Intent::SwitchLamp { .. }
         | Intent::SetDoor { .. }
         | Intent::PayArrears { .. }
+        | Intent::DecideRepair { .. }
         | Intent::AdvertiseFlat { .. }
         | Intent::AnswerApplicant { .. }
         | Intent::SetLapse(_)
@@ -348,6 +360,11 @@ pub fn apply_intents(
                 inputs
                     .pending_choices
                     .push(PlayerCommand::PayArrears { amount });
+            }
+            Intent::DecideRepair { object, by } => {
+                inputs
+                    .pending_choices
+                    .push(PlayerCommand::DecideRepair { object, by });
             }
             Intent::UseItem { item, action } => {
                 let action = action.into();
