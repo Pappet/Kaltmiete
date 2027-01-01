@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 220 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 223 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -92,7 +92,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Wäschehaufen](props/clutter/laundry_pile.sculta)<br>`props/clutter/laundry_pile.glb` | ![Wäschehaufen](previews/laundry_pile.png) | [Kaffeetasse auf Untertasse](props/clutter/coffee_cup_saucer.sculta)<br>`props/clutter/coffee_cup_saucer.glb` | ![Kaffeetasse auf Untertasse](previews/coffee_cup_saucer.png) |
 | [Kuchenstück auf Teller](props/clutter/cake_slice_plate.sculta)<br>`props/clutter/cake_slice_plate.glb` | ![Kuchenstück auf Teller](previews/cake_slice_plate.png) | [Wäscheständer (drinnen)](props/clutter/drying_rack.sculta)<br>`props/clutter/drying_rack.glb` | ![Wäscheständer](previews/drying_rack.png) |
 
-## Gewerbe, Straße & Hof (80)
+## Gewerbe, Straße & Hof (83)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -136,6 +136,8 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Straßenschild Ackerstraße](props/street/street_name_sign.sculta)<br>`props/street/street_name_sign.glb` | ![Straßenschild](previews/street_name_sign.png) | [Halteverbot am Mast](props/street/no_parking_sign.sculta)<br>`props/street/no_parking_sign.glb` | ![Halteverbot](previews/no_parking_sign.png) |
 | [Gullydeckel](props/street/manhole_cover.sculta)<br>`props/street/manhole_cover.glb` | ![Gullydeckel](previews/manhole_cover.png) | [Wäscheständer (Hof)](props/street/clothesline.sculta)<br>`props/street/clothesline.glb` | ![Wäscheständer Hof](previews/clothesline.png) |
 | [Schmiedeeisenzaun, Endfeld](props/street/courtyard_fence_short.sculta)<br>`props/street/courtyard_fence_short.glb` | ![Schmiedeeisenzaun, Endfeld](previews/courtyard_fence_short.png) | [Maschendrahtzaun, Endfeld](props/street/chainlink_fence_short.sculta)<br>`props/street/chainlink_fence_short.glb` | ![Maschendrahtzaun, Endfeld](previews/chainlink_fence_short.png) |
+| [Straßenbahn (Tram)](props/street/tram_car.sculta)<br>`props/street/tram_car.glb` | ![Straßenbahn](previews/tram_car.png) | [Stadtbus](props/street/city_bus.sculta)<br>`props/street/city_bus.glb` | ![Stadtbus](previews/city_bus.png) |
+| [Taxi (Stufenheck)](props/street/taxi_sedan.sculta)<br>`props/street/taxi_sedan.glb` | ![Taxi](previews/taxi_sedan.png) | | |
 
 ## Gebäude & Türen (7)
 
