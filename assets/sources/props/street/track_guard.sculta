@@ -1,0 +1,25 @@
+# Trittschutz im Gleis (props/street/track_guard.glb)
+# Kaltmiete Basic Asset – Gummimatten mit Noppenkämmen zwischen und neben den Schienen. Sie
+# halten Fußgänger vom Gleis fern, die Tram fährt darüber (Notiz 0087).
+# Maße (Sculta Z-up, m): 2.90 x 1.20 x 0.10. Die Schienen (Spurhalbweite 0.72) bleiben frei.
+# Boden bei z = 0, Kämme quer zum Gleis.
+
+length = 1.20
+plate_h = 0.025
+ridge_h = 0.10
+
+# Matten: außen links, zwischen den Schienen, außen rechts
+mats = [(-1.13, 0.64), (0.0, 1.26), (1.13, 0.64)]
+
+def _plate(xc, w) = box(w, length, plate_h, at=(xc, 0, plate_h / 2))
+track_plates = union([_plate(xc, w) for (xc, w) in mats])
+  | mat("track_guard_rubber", color=(0.15, 0.15, 0.16), roughness=0.92)
+
+# Dreieckige Kämme, je Matte acht
+def _ridge(xc, w, y) = extrude2d([(-0.045, 0), (0.045, 0), (0, ridge_h - plate_h + 0.002)], -(w / 2 - 0.02), w / 2 - 0.02)
+  | rot(90, 0, 90)
+  | move(xc, y, plate_h - 0.002)
+_rows = [-0.525 + 0.15 * i for i in range(8)]
+def _comb(xc, w) = [_ridge(xc, w, y) for y in _rows]
+track_ridges = union(_comb(-1.13, 0.64) + _comb(0.0, 1.26) + _comb(1.13, 0.64))
+  | mat("track_guard_ridge", color=(0.78, 0.60, 0.12), roughness=0.80)

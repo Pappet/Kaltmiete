@@ -35,8 +35,8 @@ pub use balance::{
 pub use business::{BusinessDef, BusinessesFile, OfferDef, OpeningDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
 pub use decor::{
-    Decor, DecorDef, DecorFile, DecorGroup, DecorPart, DecorSet, DistrictDecor, GroupPlace,
-    MAX_ON_FLOOR_MM, Meters, Prop, PropsFile, RoomTemplate, Spot, WallSide,
+    Decor, DecorDef, DecorFile, DecorGroup, DecorPart, DecorSet, DistrictDecor, Gate, GroupPlace,
+    MAX_ON_FLOOR_MM, Meters, Prop, PropsFile, RoomTemplate, Service, Spot, Tram, WallSide,
 };
 pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;

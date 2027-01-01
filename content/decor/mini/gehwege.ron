@@ -2,7 +2,8 @@
 //
 // Frei bleiben die Türen, die Übergänge bei x = 11, 33 und 55, die Warteplätze und auf jedem
 // Gehweg ein Streifen zum Gehen. Die Fahrbahn bleibt südlich der parkenden Autos frei: Dort fährt
-// später die Tram (#300). Die Laternen leuchten immer, bis #278 sie schaltet.
+// die Tram (`tram.ron`), zwischen y = 5,2 und 7,8.
+// Die Laternen gehen mit der Dunkelheit an und aus.
 DecorFile(
     decor: [
         // Laternen an der Bordsteinkante, auf beiden Seiten versetzt
@@ -60,8 +61,8 @@ DecorFile(
         OnFloor(prop: "manhole_cover", room: "main_street", x: 40.2, y: 6.4),
         // Kleine Baustelle am nördlichen Gehwegrand
         Standing(prop: "street_barrier", room: "main_street_east", x: 60.4, y: 3.4, rot: 180),
-        Standing(prop: "street_barrier", room: "main_street_east", x: 60.4, y: 5.9),
-        OnFloor(prop: "manhole_cover", room: "main_street_east", x: 60.4, y: 4.6, rot: 20),
+        Standing(prop: "street_barrier", room: "main_street_east", x: 60.4, y: 4.9),
+        OnFloor(prop: "manhole_cover", room: "main_street_east", x: 60.4, y: 4.15, rot: 20),
         // Vor Bäckerei und Kiosk
         Standing(prop: "a_frame_sign", room: "sidewalk_d", x: 5.5, y: 12.3, rot: 180),
         Standing(prop: "a_frame_sign", room: "sidewalk_d", x: 17.2, y: 12.3, rot: 180),

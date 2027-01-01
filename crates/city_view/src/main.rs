@@ -93,6 +93,7 @@ mod till;
 mod till_flow;
 mod till_hud;
 mod till_text;
+mod tram;
 #[cfg(test)]
 mod walk_tests;
 
@@ -720,6 +721,7 @@ fn main() -> ExitCode {
             }),
             inspect::PathPlugin,
             locks::LocksPlugin,
+            tram::TramPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
                 at: start_point,
