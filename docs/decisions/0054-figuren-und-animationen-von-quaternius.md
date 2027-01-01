@@ -417,3 +417,8 @@ Peter hat alle elf Outfits gebaut, gemessen und angesehen. Seitdem gilt Notiz 00
   2,4 m/s?“, die Sohlen beim Stehen und Gehen und das Aussehen insgesamt („ganz gut“, Peter).
 - **Offen bleiben** die Hände an Theke, Regal und Wasserhahn und das Knien an echten Figuren. Alle
   übrigen Fragen oben gelten weiter als vorläufig.
+
+## Nachtrag 2026-12-31: Gegenstände in der Hand
+
+Getrunken und gegessen wird nicht mehr mit leeren Händen, siehe Notiz 0079. Was oben „ohne Flasche in der
+Hand“ sagt, gilt nicht mehr.
