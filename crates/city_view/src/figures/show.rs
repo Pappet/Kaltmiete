@@ -659,7 +659,8 @@ pub(super) fn sync_figures(
     let index = &sim.0.world().resource::<AgentIndex>().0;
     figures.0.retain(|agent, figure| {
         figure.stands = stand.contains(agent);
-        if !index.contains_key(agent) {
+        // Wer ausgezogen ist, behält sie bis zur Tram.
+        if !index.contains_key(agent) && sim.0.departures().get(*agent).is_none() {
             // Das Material hängt nur an der Entity und geht mit ihr.
             commands.entity(figure.root).despawn();
             light.release(figure.column);

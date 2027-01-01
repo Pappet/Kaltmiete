@@ -226,10 +226,17 @@ fn koffer_auf_dem_weg_zur_tram() {
     );
     // Eine neue Figur hat im ersten Bild noch keine Knochen.
     app.update();
+    let root = |world: &World, id| Some(world.resource::<Figures>().standing(id)?.0);
+    let mut roots = BTreeMap::new();
     let (mut with, mut gone) = (0, 0);
     for _ in 0..4_000 {
         app.update();
         let world = app.world();
+        for v in &scene(world).agents {
+            let now = root(world, v.agent);
+            let first = *roots.entry(v.agent).or_insert(now);
+            assert!(!v.luggage || now == first && now.is_some(), "neue Figur");
+        }
         let held = &world.resource::<Carrying>().0;
         let held: Vec<_> = held.keys().filter(|(_, prop)| *prop == SUITCASE).collect();
         let shown = scene(world).agents.iter().filter(|v| v.luggage);
