@@ -394,14 +394,16 @@ impl Default for MaintenanceBalance {
             repairs: [
                 ("radiator", repair(45)),
                 ("faucet", repair(30)),
+                ("kitchen_sink", repair(30)),
                 ("stove", repair(60)),
                 ("bed", repair(40)),
+                ("bed_metal", repair(40)),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
             .collect(),
             retain_closed_days: 14,
-            urgent: vec!["radiator".into(), "faucet".into()],
+            urgent: vec!["radiator".into(), "faucet".into(), "kitchen_sink".into()],
         }
     }
 }

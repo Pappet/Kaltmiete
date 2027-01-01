@@ -424,6 +424,8 @@ Zum Pfand (Teil B), ebenfalls vorläufig:
     wie im Issue. Es zeigt aber eine graue Hausmülltonne (240 l). Der orange
     Straßen-Papierkorb `street_trash_can` passte besser an Gehweg und
     Haltestelle; ändern müssten sich Modell, Grundfläche und Behältervolumen.
+    *Nachtrag (2027-01-01):* Vorläufig steht dort jetzt der Papierkorb, als eigener Typ
+    `street_trash_can` mit demselben Volumen (Notiz 0086).
 18. **Darf der Spieler Getränke kaufen, obwohl er noch nicht trinken kann?**
     Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
     oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der

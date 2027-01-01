@@ -2314,11 +2314,11 @@ fn objects_follow_their_type() {
     assert!(state_of(&sim, "a_flat_1_tv").wear_rng.is_none());
     assert!(state_of(&sim, "a_flat_1_faucet").wear_rng.is_some());
     let mut registry = Registry::load_dir(content_dir()).unwrap();
-    let faucet = registry.objects["faucet"].wear;
+    let sink = registry.objects["kitchen_sink"].wear;
     let tv = registry.objects.get_mut("tv").unwrap();
-    tv.wear = faucet;
+    tv.wear = sink;
     tv.state.insert("staub".into(), StateValue::Int(3));
-    registry.objects.get_mut("faucet").unwrap().wear = Default::default();
+    registry.objects.get_mut("kitchen_sink").unwrap().wear = Default::default();
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     let updated: BTreeSet<&str> = report
         .corrections
@@ -2328,7 +2328,7 @@ fn objects_follow_their_type() {
             other => panic!("{other}"),
         })
         .collect();
-    assert_eq!(updated, BTreeSet::from(["faucet", "tv"]));
+    assert_eq!(updated, BTreeSet::from(["kitchen_sink", "tv"]));
     let tv = state_of(&loaded, "a_flat_1_tv");
     assert!(tv.wear_rng.is_some());
     assert_eq!(tv.values["staub"], StateValue::Int(3));

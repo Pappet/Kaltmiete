@@ -508,7 +508,11 @@ mod tests {
         ] {
             assert!(count(kind) > 0, "{kind}");
         }
-        for (kind, inside) in [("trash_bin", false), ("stove", true), ("shower", true)] {
+        for (kind, inside) in [
+            ("street_trash_can", false),
+            ("stove", true),
+            ("shower", true),
+        ] {
             assert!(count(kind) > 0, "{kind}");
             let of_kind = sources.iter().filter(|s| s.kind == kind);
             assert!(of_kind.clone().all(|s| (s.zone != OUTSIDE) == inside));

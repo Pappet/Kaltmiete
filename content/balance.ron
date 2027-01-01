@@ -246,14 +246,16 @@ Balance(
         repairs: {
             "radiator": (labor_minutes: 45, part: "spare_parts"),
             "faucet": (labor_minutes: 30, part: "spare_parts"),
+            "kitchen_sink": (labor_minutes: 30, part: "spare_parts"),
             "stove": (labor_minutes: 60, part: "spare_parts"),
             "bed": (labor_minutes: 40, part: "spare_parts"),
+            "bed_metal": (labor_minutes: 40, part: "spare_parts"),
         },
         // Behobene Defekte so viele Spieltage behalten; Mietminderung und
         // Zufriedenheit rechnen damit.
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
-        urgent: ["radiator", "faucet"],
+        urgent: ["radiator", "faucet", "kitchen_sink"],
     ),
     // Abschnitt Gegenstände in der Welt (Notiz 0046).
     items: (

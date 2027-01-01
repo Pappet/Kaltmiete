@@ -7,6 +7,7 @@
 //! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
 //! Tür (`locks`) steht „Abgeschlossen“. Lichtschalter haben keinen Körper; sie zählen, wenn
 //! nichts davor liegt (`hands`). Dort steht auch, welche Tür der Spieler bedienen kann.
+//! Lose Gegenstände (`loose`) haben auch keinen; wer sie nur knapp verfehlt, trifft sie noch.
 //!
 //! Unter dem Fadenkreuz steht dann der Name. Was der Spieler damit tun kann, fügt
 //! `act_hud` darunter ein; ohne Spieler im Viertel bleibt es beim Namen.
@@ -17,7 +18,7 @@
 
 use bevy::prelude::*;
 use city_content::Registry;
-use city_core::{ObjectId, PlaceId};
+use city_core::{ItemId, ObjectId, PlaceId};
 use city_graybox::{Furnishing, FurnitureBox};
 use city_physics::prelude::*;
 use city_sim::object_id;
@@ -35,6 +36,7 @@ use crate::hands::Hands;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
 use crate::locks::LockFace;
+use crate::loose::LooseItems;
 use crate::player::ViewMode;
 
 /// Reichweite des Strahls ab dem Auge (Meter, Projektplan).
@@ -56,6 +58,8 @@ pub enum Aim {
     Switch(PlaceId),
     /// Eine Tür, die der Spieler mit `E` öffnet oder schließt.
     Door { portal: usize, open: bool },
+    /// Ein loser Gegenstand und seine Ware.
+    Item { item: ItemId, good: String },
 }
 
 /// Das Möbel von [`Aim::Object`]: welches genau, und in welchem Raum es steht. Nur mit
@@ -98,6 +102,7 @@ enum Target<'a> {
     Locked(usize),
     Switch(PlaceId),
     Door(usize),
+    Item(ItemId, &'a str),
 }
 
 /// Die Kiste, die ein Strahl vor `limit` (Meter) zuerst trifft: ihr Möbel und die Entfernung.
@@ -159,7 +164,7 @@ pub fn aim(
     mode: Res<ViewMode>,
     query: SpatialQuery,
     bodies: Query<&ColliderLevel>,
-    (faces, stacks): (Query<&LockFace>, Query<&Stack>),
+    (faces, stacks, loose): (Query<&LockFace>, Query<&Stack>, Option<Res<LooseItems>>),
     occluders: Res<Occluders>,
     (furniture, content): (Res<Furniture>, Res<Content>),
     cam: Single<&Transform, With<FlyCam>>,
@@ -176,6 +181,13 @@ pub fn aim(
             // Kisten haben keinen Kollider, verdecken Schalter und Tür dahinter aber auch.
             let ahead = crate_ahead(&stacks, eye, dir, wall);
             let reach = ahead.map_or(wall, |(_, distance)| distance);
+            // Vor allem anderen: Er liegt davor, sonst hielte ihn die Wand oder ein Türblatt auf.
+            let item = loose.as_ref().and_then(|l| l.ahead(eye, dir, reach));
+            if let Some((item, good, at)) = item
+                && !occluders.door_between(eye, eye + dir * at, None)
+            {
+                return Some(Target::Item(item, good));
+            }
             if let Some(portal) = hands.leaf(eye, dir, reach) {
                 return Some(Target::Door(portal));
             }
@@ -213,6 +225,10 @@ pub fn aim(
         Some(Target::Door(portal)) => Aim::Door {
             portal,
             open: hands.is_open(portal),
+        },
+        Some(Target::Item(item, good)) => Aim::Item {
+            item,
+            good: good.to_owned(),
         },
         None => Aim::Nothing,
     });
@@ -306,7 +322,11 @@ fn show_crosshair(
     for (mut color, mut vis) in &mut dots {
         color.set_if_neq(BackgroundColor(match *aim {
             Aim::Nothing => DOT_IDLE,
-            Aim::Object(_) | Aim::Locked(_) | Aim::Switch(_) | Aim::Door { .. } => DOT_HIT,
+            Aim::Object(_)
+            | Aim::Locked(_)
+            | Aim::Switch(_)
+            | Aim::Door { .. }
+            | Aim::Item { .. } => DOT_HIT,
         }));
         vis.set_if_neq(shown(*mode == ViewMode::FirstPerson));
     }
@@ -333,12 +353,13 @@ fn show_hint(
                 }
                 Aim::Locked(_) => LOCKED.clone_into(&mut name.0),
                 Aim::Door { open, .. } => name.0 = act_text::door(*open),
+                Aim::Item { good, .. } => name.0 = act_text::item(&content.registry, good),
                 Aim::Switch(_) => {}
             }
         }
         let on = match &*aim {
             Aim::Nothing => false,
-            Aim::Object(_) | Aim::Switch(_) | Aim::Door { .. } => !busy,
+            Aim::Object(_) | Aim::Switch(_) | Aim::Door { .. } | Aim::Item { .. } => !busy,
             // Dort steht dann die laufende Interaktion.
             Aim::Locked(_) => !running,
         };
@@ -398,6 +419,7 @@ mod tests {
                             Target::Locked(portal) => panic!("Portal {portal} gesperrt"),
                             Target::Switch(place) => panic!("Schalter in {place}"),
                             Target::Door(portal) => panic!("Tür {portal}"),
+                            Target::Item(item, _) => panic!("{item}"),
                         });
                         (hit, object)
                     })
@@ -585,6 +607,7 @@ mod tests {
         let registry = registry();
         for (id, name) in [
             ("bed", "Bett"),
+            ("bed_metal", "Metallbett"),
             ("stove", "Herd"),
             ("bakery_counter", "Bäckerei-Theke"),
             ("queue", "Warteschlange"),
@@ -643,7 +666,7 @@ mod tests {
             (p.prev, p.yaw, p.pitch) = (foot, yaw, -45.0);
             frames(app, 3);
         };
-        let on_bed = Aim::Object("bed".into());
+        let on_bed = Aim::Object("bed_metal".into());
         set(&mut app, yaw);
         assert_eq!(shown_aim(&mut app), Aim::Nothing, "Beobachter");
         tap(&mut app, KeyCode::Tab);
@@ -723,7 +746,10 @@ mod tests {
         );
         // Auf und ab vor dem Bett der Bruchbude und zurück zur Tür.
         let beside_bed = bed.with_y(0.0) + Vec3::X * 0.9;
-        assert_eq!(look(&mut app, beside_bed, bed), Aim::Object("bed".into()));
+        assert_eq!(
+            look(&mut app, beside_bed, bed),
+            Aim::Object("bed_metal".into())
+        );
         assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
         set_active(&mut app, false);
         frames(&mut app, 2);
