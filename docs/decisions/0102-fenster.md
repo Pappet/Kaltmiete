@@ -1,6 +1,6 @@
 # 0102 – Fenster mit Rahmen
 
-- **Status:** vorgeschlagen, zwei Punkte festgelegt, der Rest vorläufig
+- **Status:** vorgeschlagen, drei Punkte festgelegt, der Rest vorläufig
 - **Datum:** 2027-01-01
 - **Phase:** 4
 - **Ergänzt:** 0033 (Graubox), 0044 (Tageslicht), 0055 (Modelle für Möbel und Türblätter)
@@ -37,7 +37,7 @@ und Wänden (Notiz 0069). Es ist kein Zufall im Spiel und steht nicht im Spielst
 **2. Die Scheibe bleibt die der Graubox.** Das Modell hat nur Rahmen, Griff, Fensterbank und Sims. So
 kommt keine durchsichtige Fläche dazu, und Beschriftungen sind weiter durch Fenster zu lesen.
 
-**3. Die Scheibe ist klarer** (vorläufig, Frage 2). Sie ist fast farblos statt blau und im Mittel nur
+**3. Die Scheibe ist klarer** (festgelegt, Peter, 2027-01-01). Sie ist fast farblos statt blau und im Mittel nur
 halb so dicht. Oben in der Ecke liegt ein heller Schein wie eine Spiegelung, von draußen stärker als
 von drinnen. Er steckt in den Farben der Ecken und kostet kein Dreieck.
 
@@ -94,10 +94,9 @@ Alle 119 Rahmen zusammen haben rund 26 000 Dreiecke; die Zahlen je Szene folgen.
 
 ## Fragen an Peter
 
-Was offen ist, ist vorläufig, die Empfehlung ist gebaut:
+Beide beantwortet am 2027-01-01:
 
-1. **Festgelegt (Peter, 2027-01-01):** gemischt lassen, nicht je Haus eine Art.
-2. **Ist die Scheibe klar genug,** oder darf sie von außen stärker spiegeln, damit man weniger in die
-   Wohnungen sieht?
-3. **Farben:** Kämpferfenster grau-beige, Sprossenfenster rotbraun, Kunststoff vergilbtes Weiß,
-   Treppenhaus stumpfes Grün?
+1. **Drei Arten gemischt je Wohnung oder je Haus eine?** Festgelegt (Peter, 2027-01-01): gemischt lassen.
+2. **Passen Farben und Scheibe?** Festgelegt (Peter, 2027-01-01): so lassen. Das sind grau-beige für die
+   Kämpferfenster, rotbraun für die Sprossenfenster, vergilbtes Weiß für Kunststoff, stumpfes Grün für
+   Treppenhäuser und die fast farblose Scheibe.
