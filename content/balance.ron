@@ -230,6 +230,12 @@ Balance(
             // Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf;
             // die Eigentümer-Regel versucht es am Folgetag neu.
             max_attempts: 3,
+            // Zieht der letzte Handwerker weg, übernimmt ein auswärtiger
+            // Betrieb (Notiz 0028, Issue #221): Anfahrt und Arbeitszeit kosten
+            // so viel Prozent, und er kommt frühestens nach zwei Tagen.
+            // Vorläufig, Frage an Peter.
+            outside_price_percent: 150,
+            outside_lead_minutes: 2880,
         ),
         // Je Objekttyp: Arbeitszeit für Preis und Schätzung, Ersatzteil
         // (Ware aus `goods.ron`, Materialpreis = deren `price`).

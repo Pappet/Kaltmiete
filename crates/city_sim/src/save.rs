@@ -393,6 +393,8 @@ fn saved_craft(world: &World) -> SavedCraft {
         lead_ticks: _,
         assign_timeout_ticks: _,
         max_attempts: _,
+        outside_price_percent: _,
+        outside_lead_ticks: _,
         shift: _,
         equipment: _,
     } = world.resource::<CraftCatalog>();
