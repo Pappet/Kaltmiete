@@ -27,7 +27,9 @@ use city_core::{Intent, ItemAction, ItemId, Money, ObjectId, PlaceId};
 use city_physics::prelude::{SpatialQuery, first_hit};
 use city_sim::goods::GoodsError;
 use city_sim::goods::loose::container_of;
-use city_sim::{CarrySlot, InteractionError, ItemLocation, ItemStatus, Items, LoosePose, SimWorld};
+use city_sim::{
+    CarrySlot, GoodsCatalog, InteractionError, ItemLocation, ItemStatus, Items, LoosePose, SimWorld,
+};
 
 use crate::act::{self, Doing, NOTE_SECONDS, Note, Offer};
 use crate::act_text::{self, Row};
@@ -295,31 +297,35 @@ pub fn posed(what: Grip, eyes: &ViewPose, sim: &SimWorld) -> Result<Intent, Stri
     );
     let dir = Dir3::new(turn * Vec3::NEG_Z).map_err(|e| e.to_string())?;
     let spot = floor_spot(foot, dir, None);
-    let (position, yaw) = (sim_vec(spot), eyes.yaw_deg);
-    let item = if what == Grip::PickUp {
-        let lying = sim
-            .world()
-            .resource::<Items>()
-            .iter()
-            .filter_map(|(id, item)| {
-                let ItemLocation::Loose { pose, .. } = item.location else {
-                    return None;
-                };
-                let away = (loose::stand(pose, 0).translation - spot)
-                    .with_y(0.0)
-                    .length();
-                Some((id, pose, away))
-            });
-        let near = lying.min_by(|a, b| a.2.total_cmp(&b.2));
-        let (id, pose, away) = near.ok_or("nirgends liegt etwas")?;
-        if away > 0.5 {
-            return Err(format!("dort liegt nichts, das nächste bei {pose:?}"));
+    let size = |good: &str| sim.world().resource::<GoodsCatalog>().size(good);
+    let reach = |good: &str| loose::radius(loose::plain_hull(size(good)));
+    let items = sim.world().resource::<Items>().iter();
+    let lying: Vec<_> = items
+        .filter_map(|(id, item)| match item.location {
+            ItemLocation::Loose { pose, .. } => {
+                Some((id, loose::stand(pose, 0).translation, reach(&item.good)))
+            }
+            _ => None,
+        })
+        .collect();
+    let away = |at: Vec3| (at - spot).with_y(0.0).length();
+    let (item, own) = if what == Grip::PickUp {
+        let near = lying.iter().min_by(|a, b| away(a.1).total_cmp(&away(b.1)));
+        let &(id, at, own) = near.ok_or("nirgends liegt etwas")?;
+        if away(at) > 0.5 {
+            return Err(format!("dort liegt nichts, das nächste bei {at}"));
         }
-        id
+        (id, own)
     } else {
-        let held = Bag::default().chosen(sim);
-        held.ok_or("er trägt nichts")?.id
+        let held = Bag::default().chosen(sim).ok_or("er trägt nichts")?;
+        (held.id, reach(&held.good))
     };
+    // Wie im Spiel neben das, was dort schon liegt.
+    let lying: Vec<_> = lying
+        .iter()
+        .map(|&(_, at, r)| (at.with_y(foot.y), r))
+        .collect();
+    let (position, yaw) = (sim_vec(beside(spot, own, &lying)), eyes.yaw_deg);
     let action = match what {
         Grip::PickUp => ItemAction::PickUp,
         Grip::PutDown => ItemAction::PutDown { position, yaw },

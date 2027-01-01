@@ -818,6 +818,7 @@ warten 2 07:01 offen
                 "rueckblick",
                 "spieler",
                 "stelle",
+                "tragen",
                 "zeitraffer"
             ]
         );
