@@ -679,7 +679,7 @@ fn postfach_im_autopilot() {
 
         let faucet = fail(&mut app, "a_flat_2_faucet");
         app.update();
-        assert_eq!(toast(&app).as_deref(), Some("Wasserhahn ist kaputt"));
+        assert_eq!(toast(&app).as_deref(), Some("Küchenspüle ist kaputt"));
         assert!(!reported(&app, faucet));
         tap(&mut app, KeyCode::KeyP);
         assert!(app.world().resource::<Post>().open);
@@ -689,7 +689,7 @@ fn postfach_im_autopilot() {
         frames(&mut app, 20);
         assert!(reported(&app, faucet));
         let answer = note(&app).to_owned();
-        assert!(answer.starts_with("Mangel gemeldet: Wasserhahn"));
+        assert!(answer.starts_with("Mangel gemeldet: Küchenspüle"));
         tap(&mut app, KeyCode::KeyP);
         frames(&mut app, 20);
         assert!(sim(&app).player_messages().all(|m| m.read));

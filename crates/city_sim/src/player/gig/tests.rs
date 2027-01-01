@@ -1036,7 +1036,7 @@ fn fixed_and_done(h: &Helper) -> (u64, u64) {
     let world = h.sim.world();
     let fixes = &world.resource::<Defects>().counters.fixes;
     let done = world.resource::<CraftJobs>().counters.done;
-    (fixes.get("faucet").copied().unwrap_or(0), done)
+    (fixes.get("kitchen_sink").copied().unwrap_or(0), done)
 }
 
 /// Nimmt der Spieler die Reparatur an, zieht der Eigentümer den Auftrag beim auswärtigen

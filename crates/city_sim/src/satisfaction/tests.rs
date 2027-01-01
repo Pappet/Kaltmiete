@@ -36,7 +36,7 @@ fn shipped_required_objects() {
     );
 }
 
-/// Der Wasserhahn trägt `water` und `washing`, die Dusche nur `washing`: Trägt
+/// Wasserhahn und Küchenspüle tragen `water` und `washing`, die Dusche nur `washing`: Trägt
 /// ein Typ mehrere Pflicht-Tags, gilt der höchste Satz, gleich in welcher
 /// Reihenfolge sie stehen.
 #[test]
@@ -47,7 +47,11 @@ fn highest_rate_of_several_tags_applies() {
             [("water".to_owned(), water), ("washing".to_owned(), washing)].into();
         assert_eq!(
             required(&registry),
-            expect(&[("faucet", faucet), ("shower", washing)])
+            expect(&[
+                ("faucet", faucet),
+                ("kitchen_sink", faucet),
+                ("shower", washing)
+            ])
         );
     }
 }

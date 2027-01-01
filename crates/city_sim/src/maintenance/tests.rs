@@ -473,7 +473,7 @@ fn start_broken_registers_defect_once() {
     let units = sim.world().resource::<UnitIndex>();
     let nr = units.unit_of(d.place).unwrap();
     assert_eq!(defects.unreported[&nr], BTreeSet::from([d.id]));
-    assert_eq!(defects.counters.failures["faucet"], 2);
+    assert_eq!(defects.counters.failures["kitchen_sink"], 2);
     // Ein zweiter Ausfall desselben Objekts legt nichts an.
     assert!(!sim.fail_object_for_test(id));
     assert_eq!(sim.defects().open.len(), 2);
@@ -816,7 +816,7 @@ fn report_by_household_member_on_first_pick() {
     assert!(deadline.is_aligned(SimTime::NEEDS_PERIOD));
     let defects = sim.defects();
     assert!(defects.unreported.is_empty());
-    assert_eq!(defects.counters.reports["faucet"], 1);
+    assert_eq!(defects.counters.reports["kitchen_sink"], 1);
     let events = sim.drain_maintenance_events();
     let reported: Vec<_> = events
         .iter()
@@ -840,10 +840,10 @@ fn report_by_household_member_on_first_pick() {
     assert!(sim.defects().open_at(faucet).is_some());
     sim.set_object_flag(faucet, "broken", false);
     let counters = &sim.defects().counters;
-    assert_eq!(counters.reported_fixes["faucet"], 1);
+    assert_eq!(counters.reported_fixes["kitchen_sink"], 1);
     let ticks = fixed.ticks() - report.reported_at.ticks();
-    assert_eq!(counters.reaction_ticks["faucet"], ticks);
-    assert_eq!(counters.reaction_max_ticks["faucet"], ticks);
+    assert_eq!(counters.reaction_ticks["kitchen_sink"], ticks);
+    assert_eq!(counters.reaction_max_ticks["kitchen_sink"], ticks);
 }
 
 /// 13.2 (4.1): Wer nicht in der Wohnung wohnt, meldet dort nicht; ein
