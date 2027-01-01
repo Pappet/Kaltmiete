@@ -154,11 +154,24 @@ Schritt 2 löst das Treppenhaus. Nach jedem Schritt kann man aufhören und hat e
 - Die Helligkeiten aus Notiz 0044 hat Peter nach Bildern festgelegt. Sie müssen neu abgestimmt werden,
   ebenfalls nach Bildern.
 
+## Ausblick: Stromausfall und Taschenlampe
+
+Idee von Peter (2027-01-01): Der Strom fällt aus, und man sucht im Dunkeln den Sicherungskasten. Nicht Teil
+dieses Umbaus, aber er soll es nicht verbauen:
+
+- **Stromausfall:** Alle Quellen eines Hauses gehen auf null. Dafür nennt jede Quelle ihr Haus und ob sie
+  am Strom hängt. Der Ausfall selbst und der Sicherungskasten gehören in die Simulation und brauchen eine eigene
+  Notiz.
+- **Taschenlampe:** Sie bewegt sich, steht also nicht im Feld. Sie wäre eine einzelne echte Bevy-Lampe mit
+  Schatten an der Kamera. Ihre Kosten sind eigens zu messen.
+- **Dunkelheit:** Ohne Lampe soll man Umrisse noch erkennen, sonst findet niemand den Schalter.
+
 ## Fragen an Peter
 
 1. **Schaltet das Zeitlicht das ganze Treppenhaus statt nur eines Stockwerks?** Ja, sofort (Peter,
    2027-01-01). Gebaut, Notiz 0068.
-2. **Dürfen unbeleuchtete Räume dunkler werden als heute?** Empfehlung: ja, innen das halbe Restlicht,
-   draußen unverändert. Erst Dunkelheit macht Lampen sichtbar.
+2. **Dürfen unbeleuchtete Räume dunkler werden als heute?** Ja, ruhig deutlich (Peter, 2027-01-01), damit
+   später auch Taschenlampen nützlich sind. Kommt mit Schritt 2, die Werte nach Vergleichsbildern, höchstens
+   das halbe Restlicht von heute. Draußen bleibt es gleich, bis die Laternen leuchten (Schritt 3).
 3. **Wann leuchten Ladenschilder?** Im Dunkeln bei offenem Laden (Peter, 2027-01-01), mit Schritt 3.
 4. **Mit Schritt 1 beginnen, sobald #282 und #350 zusammengeführt sind?** Ja (Peter, 2027-01-01).
