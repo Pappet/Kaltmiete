@@ -17,6 +17,7 @@ use crate::agents::Capsules;
 use crate::aim::{Aim, AimedObject};
 use crate::autopilot::Ride;
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
+use crate::carry::{Bag, Drop, Palms};
 use crate::daylight::{Lamps, Lit};
 use crate::doors::Doors;
 use crate::figures::motion::Moves;
@@ -28,6 +29,7 @@ use crate::intent_log::OutgoingPose;
 use crate::lapse::Resting;
 use crate::light::figure::FigureLight;
 use crate::locks;
+use crate::loose;
 use crate::player::{EYE_HEIGHT, Player, ViewMode};
 use crate::post::{Post, Toast};
 use crate::recap::Review;
@@ -67,6 +69,9 @@ pub fn enter(world: &mut World, content: Content, mut sim: SimWorld, at: (Vec3, 
     renew(world, Aim::default());
     renew(world, AimedObject::default());
     renew(world, Inspected::default());
+    renew(world, Bag::default());
+    renew(world, Drop::default());
+    renew(world, Palms::default());
     renew(world, Post::default());
     renew(world, Ride::default());
     renew(world, Desk::default());
@@ -84,6 +89,7 @@ pub fn enter(world: &mut World, content: Content, mut sim: SimWorld, at: (Vec3, 
         moves.restart();
     }
     locks::release(world);
+    loose::restart(world);
 
     // Dieselbe Nummer kann in einem anderen Spiel ein anderer Mensch sein.
     let mut queue = CommandQueue::default();

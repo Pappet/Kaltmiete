@@ -1,8 +1,8 @@
-# 0089 – Lose Gegenstände in der Ansicht
+# 0089 – Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen
 
-- **Status:** vorgeschlagen, fünf Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, vierzehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
-- **Phase:** 3 (M3, Aufgabe 3.12, Issue #127, Ansichtsteil)
+- **Phase:** 3 (M3, Aufgabe 3.12, Issue #127, Ansichtsteil) und 4 (M4, Aufgabe 4.15 Teil B, Issue #177)
 - **Ergänzt:** 0046 (Gegenstände und Pfand), 0055 (Möbelmodelle)
 - **Bezug:** 0066 (Kisten sofort), 0074 (Spielstände), 0079 (Figuren tragen Gegenstände), 0081
   (Pfand sammeln als Spieler)
@@ -12,7 +12,8 @@
 Die Simulation kennt lose Gegenstände mit Raum, Lage und Drehung, die Ansicht zeichnete sie nicht. Der
 Spieler kann sie seit Notiz 0081 aufheben, sah aber nichts davon.
 
-**Stand:** Sehen und Benennen. Aufheben, Tragen und Ablegen im Bild kommen mit #177 Teil B.
+**Stand:** Der erste Teil (#127) zeigt und benennt sie, der zweite (#177 Teil B) lässt den Spieler
+zugreifen.
 
 ## Entscheidung
 
@@ -60,10 +61,54 @@ Flaschensammler fast leer (Notiz 0081): In `mini_7_tage` lagen zu vier Zeitpunkt
 - **4 cm Spielraum** (vorläufig): Eine Flasche ist 7 cm breit und wäre aus zwei Metern sonst schwer zu
   treffen. Wand, Möbel und Türblatt davor halten den Blick auf. Was in einem Möbel steckt, trifft er nicht.
 
+### Zugreifen (`city_view::carry`)
+
+| Taste (zu Fuß) | Wirkung |
+| --- | --- |
+| `E` | hebt auf, was im Fadenkreuz liegt; in der offenen Tasche die gewählte Zeile |
+| `Q` | nächste Zeile, wie an Möbeln |
+| `V` | legt ab, was er in der Hand hat, sonst das erste aus der Tasche; **gehalten** zeigt sie erst, wo |
+| `I` | Tasche auf und zu |
+| `C` | nächster Gegenstand, bei offener Tasche |
+
+- **Kein zweites Angebot:** Griffe sind Zeilen desselben Angebots unter dem Fadenkreuz (`act::Offer`,
+  `Row::does`), mit derselben Auswahl, denselben Absagen und derselben Meldung. Am losen Gegenstand steht
+  „Aufheben“, darüber Name und Pfand. In der Tasche stehen Ablegen, Umlagern, Trinken oder Essen und
+  Wegwerfen. Am Mülleimer kommt „… hineinlegen“ für den gewählten Gegenstand dazu, wenn er so etwas
+  nimmt.
+- **Gesendet** wird `UseItem` mit der Pose davor, bei jedem Tempo. Er bleibt dabei nicht stehen, nur beim Verzehren.
+- **Ablagestelle:** dort, wohin er sieht, zwischen 0,35 m und 1,6 m vor dem Fuß und nicht hinter Wand oder
+  Möbel. Liegt dort schon etwas, rückt sie so weit daneben, dass beide Stücke Platz haben (mindestens 4 cm Luft): Die Simulation ließe zwei Flaschen an derselben
+  Stelle zu, im Bild wären sie eine. Danach versetzt die Simulation wie in Notiz 0081.
+- **Vorschau:** ein durchscheinendes Modell an genau der Stelle, an der er danach liegt. Ginge es nicht, fehlt
+  sie, und der Grund steht in der Zeile oder in der Meldung.
+- **In der Hand:** Was auf einem Handplatz liegt, hängt vor der Kamera, rechts oder links, `Bulky` mittig, ohne
+  Modell als Quader. Was in der Tasche ist, sieht man nicht. Die Regel „erst die Tasche, dann die Hand“
+  (Notiz 0046) gilt auch hier: Eine aufgehobene Flasche verschwindet also in der Tasche, solange dort Platz ist.
+- **Fallen:** 0,3 Echtsekunden aus der Hand an die Stelle, nur im Bild. In der Simulation und für das Fadenkreuz
+  liegt er sofort dort. Nach dem Laden, in Aufnahmen und im Beobachter fällt nichts.
+- Im Autopilot geht nichts davon; er schließt die Tasche.
+
+### Eine Abfrage in der Simulation
+
+`SimWorld::player_item_option(item, action)` sagt, was `UseItem` jetzt ergäbe: die Pose nach dem Versetzen
+oder den Grund der Absage. Sie ruft dieselbe Prüfung auf wie der Griff selbst und ändert nichts; es gibt also keine zweite
+Fassung der Regeln in der Ansicht. Ein Test vergleicht Auskunft und Griff im selben Tick: frei, Möbel, Tür, zu weit,
+volle Hände, fremd, unbezahlt.
+
+Gefragt wird je Bild nur für das, was zu sehen ist: das Ziel am Fadenkreuz, die Zeilen der offenen Tasche und die
+gezeigte Ablagestelle, höchstens fünf Mal. Gemessen sind 2 bis 4 µs je Frage
+(lokal, optimierter Testbau), also unter 20 µs je Bild; ohne Ziel und mit geschlossener Tasche wird nichts gefragt.
+
 ## Alternativen
 
 - **Je Stockwerk zusammenführen wie Möbel:** Jede aufgehobene Flasche baute alle Meshes des Stockwerks neu.
 - **Beim Tick auf Ereignisse hören:** Laden, Zeitsprung und Aufnahmen bräuchten dann eigene Wege.
+- **Ablegen mit Umschalten** (`V` zeigt, `V` legt): zwei Drücke für das Häufigste. Halten und Loslassen ist
+  einer, und wer nur tippt, legt sofort ab.
+- **Ziffern für die Tasche:** zu Fuß vergeben, für Warten und Schlafen.
+- **Eigene Taste je Griff:** sechs neue Tasten, von denen man vier selten braucht.
+- **Immer erst in die Hand nehmen:** hätte die Regeln für alle geändert.
 - **Ab einer Entfernung verbergen wie Getragenes (Notiz 0079):** Dafür ist es zu billig, und an der Grenze
   könnte es flackern.
 
@@ -76,7 +121,16 @@ Flaschensammler fast leer (Notiz 0081): In `mini_7_tage` lagen zu vier Zeitpunkt
 - Alles steht aufrecht, auch eine weggeworfene Dose. Die Simulation kennt nur die Drehung um die Hochachse.
 - Nur was nicht in die Tasche passt (Werkzeugkasten, Bierkasten) wirft Schatten.
 
+- Werkzeug, Ersatzteile und leere Kästen wird der Spieler jetzt wieder los (Merkposten aus #201).
+- Die Tastenliste ist voll: `E` und `Q` stehen dort in einer Zeile, ebenso `I` und `V`.
+- Aufnahmeserien können zugreifen (`griff`) und die Tasche zeigen (`tasche`).
+- Der Inhalt eines Mülleimers ist nicht zu sehen. Heraus kommt er weiter nur mit „durchsuchen“.
+
 ### Geprüft durch Tests
+
+- `city_sim/src/player/hands/tests.rs`: Auskunft gleich Griff.
+- `city_view/src/carry/tests.rs`: alle Griffe mit den Tasten im ganzen Spiel, Vorschau gleich Ergebnis, Fallen ohne
+  Hüpfen bei 1× bis 120×, volle Hände, Mülleimer, Autopilot, Liste.
 
 - `city_view/src/loose/tests.rs`: jedes Bild gleich dem Bestand der Simulation bei 1×, 5×, 20× und 120× und nach
   einem Tag Sprung; was liegen bleibt, behält seine Teile; gemeinsame Meshes; Schnitt; Fadenkreuz.
@@ -92,3 +146,14 @@ Flaschensammler fast leer (Notiz 0081): In `mini_7_tage` lagen zu vier Zeitpunkt
 4. **Leere Dosen und Flaschen sehen aus wie volle.** Zerdrückte Modelle gibt es schon. Empfehlung: später im
    Content umstellen.
 5. **Durch einen Bierkasten hindurchgehen?** Empfehlung: ja, sonst kann man sich im Flur zustellen.
+6. **Tasten `I`, `C`, `V`?** Empfehlung: ausprobieren.
+7. **`V` halten zeigt die Stelle, loslassen legt ab?** Empfehlung: ja.
+8. **Aufgehobenes verschwindet in der Tasche,** solange Platz ist? Empfehlung: so lassen; die Zeile „Dabei“ oben
+   links zählt mit.
+9. **Ablegen höchstens 1,6 m weit,** obwohl die Regeln 2 m erlauben? Empfehlung: ja, so lehnt die Simulation nie wegen der
+   Entfernung ab.
+10. **Fallen in 0,3 s?** Empfehlung: ausprobieren.
+11. **4 cm Luft** zwischen nacheinander Abgelegtem? Empfehlung: ja.
+12. **Die Tasche hält die Zeit nicht an** und er kann dabei gehen? Empfehlung: ja.
+13. **Keine Meldung nach einem gelungenen Griff?** Empfehlung: ja, man sieht es.
+14. **Lage in der Hand:** rechts unten, Großes tiefer. Empfehlung: ansehen.

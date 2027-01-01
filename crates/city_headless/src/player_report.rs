@@ -279,11 +279,7 @@ impl<'a> PlayerLog<'a> {
     }
 
     /// Schließt den Spieltag ab, der gerade endet.
-    pub(crate) fn finish_day(
-        &mut self,
-        sim: &SimWorld,
-        found: &mut Vec<Violation>,
-    ) -> PlayerMetrics {
+    pub(crate) fn day_end(&mut self, sim: &SimWorld, found: &mut Vec<Violation>) -> PlayerMetrics {
         let now = sim.now();
         let contract = sim
             .player_household()
