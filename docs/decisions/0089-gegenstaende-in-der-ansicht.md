@@ -143,8 +143,9 @@ gezeigte Ablagestelle, höchstens fünf Mal. Gemessen sind 2 bis 4 µs je Frage
 2. **Alles steht aufrecht,** auch Weggeworfenes? Empfehlung: erst einmal ja; liegend sähe es echter aus, das
    ginge allein in der Ansicht.
 3. **Ohne Schatten für Kleines?** Empfehlung: ja, man sieht ihn kaum.
-4. **Leere Dosen und Flaschen sehen aus wie volle.** Zerdrückte Modelle gibt es schon. Empfehlung: später im
-   Content umstellen.
+4. **Leere Dosen und Flaschen sehen aus wie volle,** obwohl es zerdrückte Modelle gibt? Empfehlung: ja. Sie haben
+   Pfand und gehen in den Automaten, zerdrückt sähen sie nach „kein Pfand“ aus (#271). Voll und leer
+   unterscheidet der Hinweis am Fadenkreuz.
 5. **Durch einen Bierkasten hindurchgehen?** Empfehlung: ja, sonst kann man sich im Flur zustellen.
 6. **Tasten `I`, `C`, `V`?** Empfehlung: ausprobieren.
 7. **`V` halten zeigt die Stelle, loslassen legt ab?** Empfehlung: ja.

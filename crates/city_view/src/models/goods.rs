@@ -52,13 +52,14 @@ impl ModelSet {
 mod tests {
     use super::*;
 
-    /// Jede Ware, die lose liegen kann, hat im Content ein Modell mit Quelle. Eine fehlende
+    /// Jede Ware mit Größe nennt im Content ein Modell mit Quelle (Issue #271). Eine fehlende
     /// oder defekte Datei wird einmal gemeldet, und die Ware bleibt ein Quader.
     #[test]
     fn waren_haben_ein_modell() {
         let registry = crate::walk_tests::registry();
         let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sources");
-        for good in registry.goods.values().filter(|g| can_lie(g)) {
+        // Auch die Kiste des Kistenjobs, die `read_carton` liest.
+        for good in registry.goods.values().filter(|g| g.size.is_some()) {
             let path = good
                 .model
                 .as_deref()
