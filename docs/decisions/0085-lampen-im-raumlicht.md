@@ -44,13 +44,20 @@ Außenhelligkeit, aus ab 150 ‰, der Schwelle der Räume. Dazwischen blenden si
 sieben Straßenlaternen. Einen hellen Fleck auf dem Gehweg machen sie nicht: Das Raumlicht kennt
 draußen nur eine Helligkeit, echte Lichtkegel wären ein eigenes Issue mit Messung.
 
-**6. Wo Lampen hängen** (vorläufig, Frage 4), steht in `content/decor/mini/lampen.ron`:
+**6. Wo Lampen hängen** (vorläufig, Frage 4), steht in `content/decor/mini/lampen.ron` und
+`wohnungen_lampen.ron`:
 
 | Raum | Lampe |
 | --- | --- |
 | Bruchbude, Zimmer und Bad | nackte Birne |
 | Bäckerei (Laden), Gemeindesaal | je zwei Pendelleuchten mit Milchglas |
 | Backstube, Pausenraum, Kiosk, Lager, Maklerbüro, Tafel, Schlafsaal, Notbad, Waschraum | Leuchtstoffröhren |
+| Wohnungen: Wohn- und Schlafzimmer | Pendelleuchte mit Milchglas in der Mitte |
+| Wohnungen: Bad | Leuchtstoffröhre |
+
+In einem Teil der Wohnzimmer steht eine Stehlampe, in `mini` in 9 von 13. Den Platz sucht eine
+Vorlage (Notiz 0083), nach allem aus `wohnungen.ron`. Deckenlampen stehen einzeln im Content: Ihre
+Stelle ist die Mitte des Raums und hängt an keinem Möbel. Die leere Wohnung C3 bleibt ohne.
 
 Alle hängen über 2,0 m und haben deshalb keinen Kollider (Notiz 0075).
 
@@ -76,7 +83,8 @@ Alle hängen über 2,0 m und haben deshalb keinen Kollider (Notiz 0075).
 - Die Röhre leuchtet kühl, das Raumlicht bleibt warm (Notiz 0044): Jeder Raum hat dieselbe
   Lichtfarbe.
 - Altert Kulisse einmal (#282), müssen die Schirme ihr Leuchten behalten.
-- Offen: Wohnungen nach #273, Treppenhaus und Keller nach #275. Ladenschilder leuchten weiter
+- Pendelleuchte und Stehlampe sind vereinfacht: 744 statt 1 464 und 748 statt 1 472 Dreiecke.
+- Offen: Treppenhaus und Keller nach #275. Ladenschilder leuchten weiter
   immer.
 
 ## Fragen an Peter

@@ -1,6 +1,7 @@
 use super::super::tests::{block, furnished, glb, light};
 use super::*;
 use crate::walk_tests::registry;
+use city_content::{Occupancy, UnitDef};
 use city_graybox::CLEAR_HEIGHT_MM;
 
 /// `mini` nur mit dieser Kulisse.
@@ -247,10 +248,10 @@ fn lampen_teilen_sich_ein_material() {
     assert_eq!(materials.len(), 4);
 }
 
-/// In `mini` hat jeder Raum von Läden, Büro, Gemeindezentrum und Bruchbude eine Lampe, und an
-/// keiner hängenden stößt man sich.
+/// In `mini` hat jeder Raum von Läden, Büro, Gemeindezentrum, Bruchbude und bewohnten Wohnungen
+/// eine Lampe, und an keiner hängenden stößt man sich.
 #[test]
-fn laeden_und_bruchbude_haben_lampen() {
+fn laeden_und_wohnungen_haben_lampen() {
     let registry = registry();
     let furn = furnished(&registry);
     let layout = registry.district_layout("mini").unwrap();
@@ -264,14 +265,15 @@ fn laeden_und_bruchbude_haben_lampen() {
         assert!(!hangs || !d.blocks, "{} {}", d.file, d.key);
     }
     let with_lamps = ["a_flat_2", "estate_agency", "bakery", "kiosk", "community"];
+    let lived_in = |u: &UnitDef| matches!(u.occupancy, Some(Occupancy::Household { .. }));
     let mut rooms = 0;
     for room in units
-        .filter(|u| with_lamps.contains(&u.id.as_str()))
+        .filter(|u| with_lamps.contains(&u.id.as_str()) || lived_in(u))
         .flat_map(|u| &u.rooms)
     {
         let place = layout.place_id(&room.id);
         assert!(lamps.iter().any(|d| Some(d.place) == place), "{}", room.id);
         rooms += 1;
     }
-    assert_eq!(rooms, 13);
+    assert_eq!(rooms, 13 + 3 * 13);
 }
