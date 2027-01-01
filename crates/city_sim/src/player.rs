@@ -46,6 +46,7 @@ pub(crate) mod mailbox;
 pub(crate) mod recap;
 mod shop;
 mod start;
+pub(crate) mod tenants;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::{by_hand, is_on_autopilot};

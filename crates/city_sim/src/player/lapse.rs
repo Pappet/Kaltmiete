@@ -280,7 +280,10 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::HouseRateOpen { .. }
             | MessageKind::HouseLost { .. }
             | MessageKind::Applications { .. }
-            | MessageKind::TenantCancelled { .. } => return Some(HaltReason::Message { id }),
+            | MessageKind::TenantCancelled { .. }
+            // Hier kann er noch etwas tun: reparieren oder neu inserieren (Notiz 0100).
+            | MessageKind::TenantUnhappy { .. }
+            | MessageKind::TenantMovedOut { .. } => return Some(HaltReason::Message { id }),
             MessageKind::Defect { .. } | MessageKind::HouseDefect { .. } => {
                 defect.get_or_insert(HaltReason::Defect { id });
             }
@@ -297,7 +300,9 @@ fn new_message(world: &World, lapse: &ActiveLapse) -> Option<HaltReason> {
             | MessageKind::HouseBought { .. }
             | MessageKind::HousePaidOff { .. }
             | MessageKind::HouseRepaired { .. }
-            | MessageKind::TenantMovedIn { .. } => {}
+            | MessageKind::TenantMovedIn { .. }
+            | MessageKind::RentReduced { .. }
+            | MessageKind::TenantLeaves { .. } => {}
         }
     }
     defect

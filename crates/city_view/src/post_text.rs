@@ -13,6 +13,7 @@ use city_sim::rent::DunningStage;
 
 pub mod house;
 pub mod letting;
+pub mod tenants;
 
 /// Breite des Kastens in Zeichen.
 pub const POST_CHARS: usize = 45;
@@ -246,6 +247,10 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> String {
         MessageKind::Applications { .. }
         | MessageKind::TenantMovedIn { .. }
         | MessageKind::TenantCancelled { .. } => letting::title(kind, registry).unwrap_or_default(),
+        MessageKind::RentReduced { .. }
+        | MessageKind::TenantUnhappy { .. }
+        | MessageKind::TenantLeaves { .. }
+        | MessageKind::TenantMovedOut { .. } => tenants::title(kind, registry).unwrap_or_default(),
     }
 }
 
@@ -276,7 +281,11 @@ pub fn tone(kind: &MessageKind) -> Tone {
         | MessageKind::Warning { .. }
         | MessageKind::HouseRateOpen { .. }
         | MessageKind::HouseDefect { .. }
-        | MessageKind::TenantCancelled { .. } => Tone::Notice,
+        | MessageKind::TenantCancelled { .. }
+        | MessageKind::RentReduced { .. }
+        | MessageKind::TenantUnhappy { .. }
+        | MessageKind::TenantLeaves { .. }
+        | MessageKind::TenantMovedOut { .. } => Tone::Notice,
         MessageKind::Termination { .. }
         | MessageKind::Eviction { .. }
         | MessageKind::Dismissal { .. }
@@ -426,6 +435,12 @@ pub fn message_detail(
         kind @ (MessageKind::Applications { .. }
         | MessageKind::TenantMovedIn { .. }
         | MessageKind::TenantCancelled { .. }) => letting::detail(kind).unwrap_or_default(),
+        kind @ (MessageKind::RentReduced { .. }
+        | MessageKind::TenantUnhappy { .. }
+        | MessageKind::TenantLeaves { .. }
+        | MessageKind::TenantMovedOut { .. }) => {
+            tenants::detail(kind, now, registry).unwrap_or_default()
+        }
     }
 }
 

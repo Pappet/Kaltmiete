@@ -6,7 +6,7 @@ use city_core::ContractId;
 use city_core::PlaceId;
 use city_sim::maintenance::DefectId;
 use city_sim::player::RepairState;
-use city_sim::rent::Charge;
+use city_sim::rent::{Charge, EndCause};
 
 /// Montag der zweiten Woche, 09:00.
 const NOW: SimTime = SimTime::at(7, 9, 0);
@@ -405,6 +405,77 @@ fn jede_art_im_klartext() {
             Tone::Notice,
         ),
         (
+            MessageKind::RentReduced {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                defect: DefectId(1),
+                type_id: "radiator".into(),
+                amount: Money(5_760),
+            },
+            "Weniger Miete: Wohnung C1",
+            "Diese Woche 57,60 € weniger.\nKaputt: Heizkörper.\nDas bleibt so, bis es repariert ist.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::TenantUnhappy {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                notice_at: SimTime::at(13, 4, 30),
+            },
+            "Unzufrieden: Wohnung C1",
+            "Dein Mieter denkt an Auszug.\nWird nichts besser, kündigt er\nSo 04:30, in 6 Tagen.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::TenantLeaves {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                moves_out_at: SimTime::at(14, 8, 0),
+                cause: EndCause::TenantNotice,
+            },
+            "Gekündigt: Wohnung C1",
+            "Dein Mieter kündigt, weil Mängel bleiben.\nAuszug Mo 08:00, in 7 Tagen.\n\
+             Eine Reparatur ändert das nicht mehr.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::TenantLeaves {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                moves_out_at: SimTime::at(14, 8, 0),
+                cause: EndCause::Eviction,
+            },
+            "Gekündigt: Wohnung C1",
+            "Dein Mieter ist zu lange im Rückstand.\nAuszug Mo 08:00, in 7 Tagen.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::TenantMovedOut {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                cause: EndCause::TenantNotice,
+                from_deposit: Money(0),
+                refund: Money(28_800),
+                written_off: Money(0),
+            },
+            "Ausgezogen: Wohnung C1",
+            "Die Wohnung ist leer.\nKaution 288,00 € zurück an den Mieter.",
+            Tone::Notice,
+        ),
+        (
+            MessageKind::TenantMovedOut {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                cause: EndCause::Eviction,
+                from_deposit: Money(28_800),
+                refund: Money(0),
+                written_off: Money(1_000),
+            },
+            "Ausgezogen: Wohnung C1",
+            "Die Wohnung ist leer.\nKaution: dir 288,00 €, ihm 0,00 €.\nUnbezahlt bleiben 10,00 €.",
+            Tone::Notice,
+        ),
+        (
             MessageKind::Reinstated { contract: CONTRACT },
             "Kündigung vom Tisch",
             "Alles ist bezahlt, du behältst die Wohnung.",
@@ -665,8 +736,29 @@ fn nachrichten_passen_in_ihren_platz() {
             arrears: MUCH,
             refund: MUCH,
         },
+        MessageKind::TenantMovedOut {
+            contract: CONTRACT,
+            unit: "mini/c_flat_1".into(),
+            cause: EndCause::Eviction,
+            from_deposit: MUCH,
+            refund: MUCH,
+            written_off: MUCH,
+        },
     ];
     for days in [0, 6, 7, 8, 21] {
+        for cause in [EndCause::Eviction, EndCause::TenantNotice] {
+            kinds.push(MessageKind::TenantLeaves {
+                contract: CONTRACT,
+                unit: "mini/c_flat_1".into(),
+                moves_out_at: SimTime::at(days, 8, 0),
+                cause,
+            });
+        }
+        kinds.push(MessageKind::TenantUnhappy {
+            contract: CONTRACT,
+            unit: "mini/c_flat_1".into(),
+            notice_at: SimTime::at(days, 4, 30),
+        });
         kinds.push(MessageKind::Termination {
             contract: CONTRACT,
             arrears: MUCH,
@@ -676,6 +768,13 @@ fn nachrichten_passen_in_ihren_platz() {
     for id in types {
         kinds.extend([broken(1, id), repaired(1, id)]);
         kinds.extend([house_defect(&registry, id), house_repaired(&registry, id)]);
+        kinds.push(MessageKind::RentReduced {
+            contract: CONTRACT,
+            unit: "mini/c_flat_1".into(),
+            defect: DefectId(1),
+            type_id: id.clone(),
+            amount: MUCH,
+        });
     }
     // Ein Job in jeder Wohnung und im Kiosk, für alles, was er dort reparieren kann.
     let until = SimTime::at(8, 20, 0);

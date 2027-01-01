@@ -626,6 +626,32 @@ impl Relink for MessageKind {
                 rent: Money(_),
             }
             | Self::TenantCancelled { unit: _, tenant: _ }
+            | Self::RentReduced {
+                contract: ContractId(_),
+                unit: _,
+                defect: DefectId(_),
+                type_id: _,
+                amount: Money(_),
+            }
+            | Self::TenantUnhappy {
+                contract: ContractId(_),
+                unit: _,
+                notice_at: SimTime(_),
+            }
+            | Self::TenantLeaves {
+                contract: ContractId(_),
+                unit: _,
+                moves_out_at: SimTime(_),
+                cause: _,
+            }
+            | Self::TenantMovedOut {
+                contract: ContractId(_),
+                unit: _,
+                cause: _,
+                from_deposit: Money(_),
+                refund: Money(_),
+                written_off: Money(_),
+            }
             | Self::Stored {
                 count: _,
                 fee: Money(_),

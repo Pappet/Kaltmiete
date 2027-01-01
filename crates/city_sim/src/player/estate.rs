@@ -19,7 +19,7 @@
 use super::interact::PlayerEventKind;
 use super::job::answer;
 use super::mailbox::{self, MessageKind};
-use super::{Player, gig, household_of_player, letting};
+use super::{Player, gig, household_of_player, letting, tenants};
 use crate::ai::PlaceIndex;
 use crate::determinism::StateHasher;
 use crate::economy::{
@@ -338,6 +338,7 @@ pub(crate) fn buy(world: &mut World, now: SimTime) -> Option<String> {
     // Eine Reparatur, die er dort für Lohn angenommen hat, müsste er jetzt selbst bezahlen.
     gig::owner_changed(world);
     mailbox::deliver(world, now, message);
+    tenants::note_bought(world);
     crate::goods::funds_changed(world, &account);
     Some(building)
 }

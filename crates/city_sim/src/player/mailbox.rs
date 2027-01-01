@@ -8,7 +8,7 @@
 //! Räumung lesbar. Ohne Spieler bleibt es leer und ändert keinen Hash.
 
 use super::estate::repair;
-use super::{Player, household_of_player, lives_at};
+use super::{Player, household_of_player, lives_at, tenants};
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::maintenance::{Defect, DefectId, Defects, hash_time};
@@ -195,6 +195,39 @@ pub enum MessageKind {
     },
     /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
     TenantCancelled { unit: String, tenant: String },
+    /// Der Mieter der Wohnung `unit` in seinem Haus zahlt wegen des Mangels an einem Objekt vom Typ
+    /// `type_id` weniger (25, Notiz 0100), diese Woche um `amount`. Je Mangel ein Brief.
+    RentReduced {
+        contract: ContractId,
+        unit: String,
+        defect: DefectId,
+        type_id: String,
+        amount: Money,
+    },
+    /// Sein Mieter ist unzufrieden (26). Ändert sich nichts, kündigt er um `notice_at`.
+    TenantUnhappy {
+        contract: ContractId,
+        unit: String,
+        notice_at: SimTime,
+    },
+    /// Der Vertrag ist gekündigt (27), vom Mieter oder wegen Rückstands (`cause`). Um
+    /// `moves_out_at` zieht der Mieter aus.
+    TenantLeaves {
+        contract: ContractId,
+        unit: String,
+        moves_out_at: SimTime,
+        cause: EndCause,
+    },
+    /// Der Mieter ist ausgezogen, die Wohnung leer (28). Aus der Kaution kamen `from_deposit`
+    /// an den Spieler und `refund` an den Mieter; `written_off` bleibt unbezahlt.
+    TenantMovedOut {
+        contract: ContractId,
+        unit: String,
+        cause: EndCause,
+        from_deposit: Money,
+        refund: Money,
+        written_off: Money,
+    },
 }
 
 /// Obergrenze aus `balance.ron`, nicht im Hash.
@@ -287,7 +320,11 @@ impl Mailbox {
             | MessageKind::HousePaidOff { .. }
             | MessageKind::Applications { .. }
             | MessageKind::TenantMovedIn { .. }
-            | MessageKind::TenantCancelled { .. } => true,
+            | MessageKind::TenantCancelled { .. }
+            | MessageKind::RentReduced { .. }
+            | MessageKind::TenantUnhappy { .. }
+            | MessageKind::TenantLeaves { .. }
+            | MessageKind::TenantMovedOut { .. } => true,
         });
     }
 
@@ -540,6 +577,58 @@ impl MessageKind {
                 money(h, *deposit);
                 money(h, *rent);
             }
+            Self::RentReduced {
+                contract,
+                unit,
+                defect,
+                type_id,
+                amount,
+            } => {
+                h.write_u64(25);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(u64::from(defect.0));
+                h.write_str(type_id);
+                money(h, *amount);
+            }
+            Self::TenantUnhappy {
+                contract,
+                unit,
+                notice_at,
+            } => {
+                h.write_u64(26);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(notice_at.ticks());
+            }
+            Self::TenantLeaves {
+                contract,
+                unit,
+                moves_out_at,
+                cause,
+            } => {
+                h.write_u64(27);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(moves_out_at.ticks());
+                h.write_u64(cause.hash_tag());
+            }
+            Self::TenantMovedOut {
+                contract,
+                unit,
+                cause,
+                from_deposit,
+                refund,
+                written_off,
+            } => {
+                h.write_u64(28);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(cause.hash_tag());
+                for amount in [from_deposit, refund, written_off] {
+                    money(h, *amount);
+                }
+            }
             Self::TenantCancelled { unit, tenant } => {
                 h.write_u64(32);
                 h.write_str(unit);
@@ -561,7 +650,7 @@ pub(crate) fn note_benefit(world: &mut World, household: HouseholdId, amount: Mo
     }
 }
 
-/// Ereignis eines Mietvertrags. Nachzahlungen und was der Vermieter mit dem
+/// Ereignis eines Mietvertrags: als Vermieter [`tenants::note_rent`], als Mieter hier. Nachzahlungen und was der Vermieter mit dem
 /// Versorger abrechnet, geben keine Nachricht.
 pub(crate) fn note_rent(
     world: &mut World,
@@ -572,6 +661,7 @@ pub(crate) fn note_rent(
     let Some(household) = household_of_player(world) else {
         return;
     };
+    tenants::note_rent(world, contract, event, now);
     // Mahnfristen zählen ab der ältesten offenen Fälligkeit.
     let rules = world.resource::<RentRules>().rent;
     let overdue = world.resource::<Contracts>().active.get(&contract);

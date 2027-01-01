@@ -1089,6 +1089,19 @@ fn house_repairs_survive() {
     assert!(own.player_house_defects().len() > loaded.player_house_defects().len());
 }
 
+/// Kurz vor jedem Schritt vom ersten Brief bis zum Auszug seines Mieters geladen, geht es gleich
+/// weiter (Notiz 0100).
+#[test]
+fn neglected_house_survives() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    for (step, sim) in crate::player::tenants::tests::before_each_step()
+        .iter()
+        .enumerate()
+    {
+        check_reloads(sim, &registry, &format!("Schritt {step}"), 1);
+    }
+}
+
 /// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft
 /// bitgleich weiter bis über den Einzug (Notiz 0098).
 #[test]

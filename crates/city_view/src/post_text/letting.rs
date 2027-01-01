@@ -6,7 +6,7 @@ use city_scene::clock_text;
 use city_sim::player::{LettingError, MessageKind};
 
 /// Name der Wohnung `<viertel>/<wohnung>`, ohne einen Zusatz wie „(leer)“.
-fn flat_name<'a>(registry: &'a Registry, key: &str) -> &'a str {
+pub fn flat_name<'a>(registry: &'a Registry, key: &str) -> &'a str {
     key.split_once('/')
         .and_then(|(district, id)| {
             let buildings = registry.district(district)?.buildings.iter();

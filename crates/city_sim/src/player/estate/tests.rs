@@ -39,7 +39,7 @@ pub(crate) struct Buyer {
 }
 
 /// Steht am Dienstag um 10:00 mit `cents` in der Kasse im Maklerbüro.
-fn buyer(registry: &Registry, cents: i64) -> Buyer {
+pub(crate) fn buyer(registry: &Registry, cents: i64) -> Buyer {
     let mut sim = SimWorld::new(1, registry);
     sim.populate_district(registry, "mini").unwrap();
     let start = PlayerStartDef {
@@ -98,7 +98,7 @@ impl Buyer {
         self.sim.world().get::<CurrentTask>(self.entity).is_some()
     }
 
-    fn buy(&mut self) {
+    pub(crate) fn buy(&mut self) {
         // Das Angebot kommt mit dem nächsten 5-Minuten-Takt.
         self.until(self.sim.now() + 5 * MINUTE);
         self.choose();
