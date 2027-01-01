@@ -1,6 +1,6 @@
 # 0098 – Neuvermietung im Haus des Spielers: Inserat, Bewerber, Einzug
 
-- **Status:** vorgeschlagen, zwölf Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, vier Punkte festgelegt, acht vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.4)
 - **Ergänzt:** 0011 (Bewohner), 0031 (Mietverträge), 0047 (Zufriedenheit), 0057 (Postfach),
@@ -115,14 +115,15 @@ der Stelle des Spielers (Notiz 0065).
 
 ## Vorläufig, Fragen an Peter
 
-Gebaut ist überall die Empfehlung. Wichtig sind 1 bis 4.
+Gebaut ist überall die Empfehlung. Die Punkte 1 bis 4 sind entschieden.
 
-1. **Einzug erst am Montag?** Empfehlung: ja, bis zu sieben Tage Wartezeit gegen glatte Wochen.
-2. **Darf der Spieler die Miete festlegen?** Empfehlung: nicht im MVP. Es braucht eine Marktmiete und
+1. **Einzug erst am Montag?** *Festgelegt (Peter, 2027-01-01):* ja, immer montags. Bis zu sieben Tage
+   Wartezeit gegen glatte Wochen.
+2. **Darf der Spieler die Miete festlegen?** *Festgelegt (Peter, 2027-01-01):* nicht im MVP. Es braucht eine Marktmiete und
    Bewerber, die darauf reagieren.
-3. **Nur so viele Mieter wie Betten?** Empfehlung: ja, bis Haushalte Möbel mitbringen. In C3 wohnt damit immer nur
+3. **Nur so viele Mieter wie Betten?** *Festgelegt (Peter, 2027-01-01):* ja, bis Haushalte Möbel mitbringen. In C3 wohnt damit immer nur
    einer.
-4. **Was geschieht mit einer Zusage, wenn das Haus zurückgeht?** Empfehlung: Sie verfällt. Übernähme sie der
+4. **Was geschieht mit einer Zusage, wenn das Haus zurückgeht?** *Festgelegt (Peter, 2027-01-01):* Sie verfällt. Übernähme sie der
    Verkäufer, vermietete ein anderer Eigentümer neu.
 5. **Zahl der Bewerber und Geduld?** Empfehlung: 0 bis 4 am Tag, drei Tage.
 6. **Der Ruf zählt nur über die Zufriedenheit und nur für die Zahl?** Empfehlung: ja. Zustand der Wohnung und Güte der
