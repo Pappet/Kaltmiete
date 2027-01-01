@@ -1,0 +1,121 @@
+// Küchen und Bäder der bewohnten Wohnungen (Issue #274, Notizen 0083 und 0090). Der Dateiname
+// kommt vor `wohnungen.ron`: Die Küche wählt ihre Plätze am Herd zuerst, Regal, Garderobe und
+// Pflanze weichen aus. Die Bruchbude steht von Hand in `a_flat_2.ron`. Aussehen ansehen mit
+// `crates/city_view/shots/kuechen_baeder.txt`, was wo steht, druckt
+// `cargo test -p city_graybox --test wohnungen -- --nocapture`.
+DecorFile(
+    templates: [
+        // Die Küche ist ein Teil des Wohnzimmers.
+        RoomTemplate(
+            kind: "living",
+            only_homes: true,
+            groups: [
+                DecorGroup(
+                    id: "arbeitsplatte",
+                    props: ["base_cabinet"],
+                    place: Wall(near: Some("stove")),
+                    parts: [
+                        On(props: ["coffee_maker", "kettle"], percent: 90, x: -0.17, z: -0.14),
+                        On(props: ["plate_stack", "bread_loaf", "bread_roll_bag", "soup_bowl"], percent: 75, x: 0.14, z: -0.14),
+                        On(props: ["milk_carton", "tin_can", "coffee_mug"], percent: 65, x: 0.2, z: 0.13, turn: 300),
+                        On(props: ["wooden_spoon"], percent: 50, x: -0.08, z: 0.15, turn: 90),
+                    ],
+                ),
+                DecorGroup(
+                    id: "arbeitsplatte_2",
+                    props: ["base_cabinet"],
+                    percent: 45,
+                    place: Wall(near: Some("stove")),
+                    parts: [
+                        On(props: ["microwave"], percent: 65, x: -0.05, z: -0.1),
+                        // Neben der Mikrowelle ist dafür kein Platz, dann entfällt es.
+                        On(props: ["grocery_bag", "kettle"], percent: 80, x: -0.12, z: -0.14),
+                        On(props: ["tin_can"], percent: 60, x: 0.24, z: -0.2, turn: 300),
+                        On(props: ["tin_can", "milk_carton"], percent: 50, x: 0.22, z: 0.18, turn: 300),
+                    ],
+                ),
+                DecorGroup(
+                    id: "haengeschrank",
+                    props: ["upper_cabinet"],
+                    place: Hang(height: 1.45, near: Some("stove")),
+                    within: Some(0.1),
+                ),
+                // Ist neben dem Herd ein Fenster, hängt er höher, zum Teil über dem Kühlschrank.
+                // Sonst ist dafür kein Platz mehr.
+                DecorGroup(
+                    id: "haengeschrank_hoch",
+                    props: ["upper_cabinet"],
+                    place: Hang(height: 1.78, near: Some("stove")),
+                    within: Some(0.1),
+                ),
+                // Der Hahn der Spüle reicht bis 1,20 m.
+                DecorGroup(
+                    id: "haengeschrank_spuele",
+                    props: ["upper_cabinet"],
+                    percent: 65,
+                    place: Hang(height: 1.45, near: Some("kitchen_sink")),
+                    within: Some(0.1),
+                ),
+                // Auf den beiden großen Platten.
+                DecorGroup(id: "topf", props: ["cooking_pot"], percent: 65, place: OnTop(object: "stove", y: 0.91, spots: [(x: 0.145, z: 0.12)])),
+                DecorGroup(id: "pfanne", props: ["frying_pan"], percent: 45, place: OnTop(object: "stove", y: 0.91, spots: [(x: -0.145, z: -0.12)])),
+                // Auf der Abtropffläche rechts vom Becken.
+                DecorGroup(
+                    id: "abwasch",
+                    props: ["plate_stack"],
+                    percent: 70,
+                    place: OnTop(object: "kitchen_sink", y: 0.874, spots: [(x: 0.17, z: -0.05)]),
+                ),
+                DecorGroup(
+                    id: "abwasch_2",
+                    props: ["wooden_spoon"],
+                    percent: 60,
+                    place: OnTop(object: "kitchen_sink", y: 0.874, spots: [(x: 0.36, z: 0.06)]),
+                ),
+                // Nur neben einem einzelnen Unterschrank, sonst stünde er unter dem Fenster.
+                DecorGroup(id: "muelleimer", props: ["kitchen_bin"], place: Wall(near: Some("stove")), within: Some(0.95)),
+            ],
+        ),
+        RoomTemplate(
+            kind: "bath",
+            only_homes: true,
+            groups: [
+                // Nur Kulisse: Als Möbel wäre er eine zweite Wasserstelle (Notiz 0090).
+                DecorGroup(
+                    id: "waschtisch",
+                    props: ["faucet"],
+                    place: Wall(near: Some("toilet")),
+                    parts: [
+                        // An der Wand über dem Becken, der Hahn reicht bis 1,115 m.
+                        On(props: ["mirror_cabinet"], x: 0, y: Some(1.13), z: -0.16),
+                    ],
+                ),
+                DecorGroup(
+                    id: "papierhalter",
+                    props: ["toilet_paper_holder"],
+                    percent: 80,
+                    place: Beside(object: "toilet", spots: [(x: 0.36, z: -0.08), (x: -0.36, z: -0.08)]),
+                ),
+                DecorGroup(
+                    id: "waschmaschine",
+                    props: ["washing_machine"],
+                    percent: 70,
+                    place: Wall(),
+                    parts: [
+                        On(props: ["detergent_box"], percent: 80, x: -0.14, z: -0.16),
+                        On(props: ["hair_product_bottles", "toilet_paper_pack"], percent: 65, x: 0.15, z: -0.14),
+                    ],
+                ),
+                DecorGroup(id: "waeschekorb", props: ["laundry_basket"], percent: 75, place: Wall()),
+                DecorGroup(
+                    id: "papiervorrat",
+                    props: ["toilet_paper_pack"],
+                    percent: 45,
+                    place: Beside(object: "toilet", spots: [(x: -0.36, z: -0.12), (x: 0.36, z: -0.12)]),
+                ),
+                DecorGroup(id: "handtuch", props: ["towel_rail"], place: Hang(height: 0.9, near: Some("shower"))),
+                DecorGroup(id: "handtuch_2", props: ["towel_rail"], percent: 40, place: Hang(height: 0.9, near: Some("toilet"))),
+            ],
+        ),
+    ],
+)

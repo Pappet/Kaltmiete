@@ -1,4 +1,4 @@
-//! Eingerichtete Wohnungen in `mini` (Issue #273, Notiz 0083). Mit `-- --nocapture` druckt
+//! Eingerichtete Wohnungen in `mini` (Issues #273 und #274, Notizen 0083 und 0090). Mit `-- --nocapture` druckt
 //! `jede_bewohnte_wohnung_ist_eingerichtet`, was wo steht.
 
 use city_content::{Occupancy, Registry, UnitKind};
@@ -62,6 +62,44 @@ fn jede_bewohnte_wohnung_ist_eingerichtet() {
     }
 }
 
+/// Jede bewohnte Wohnung hat eine Küche und ein Bad: neben dem Herd ein Unterschrank mit etwas
+/// darauf und ein Hängeschrank, im Bad Waschtisch, Spiegel und Handtuch. Andere Bäder bleiben leer.
+#[test]
+fn jede_bewohnte_wohnung_hat_kueche_und_bad() {
+    let (reg, furn) = mini();
+    let rooms = by_room(&reg, &furn);
+    let mut homes = 0;
+    for unit in (reg.district("mini").unwrap().buildings.iter()).flat_map(|b| &b.units) {
+        let household = matches!(unit.occupancy, Some(Occupancy::Household { .. }));
+        homes += u32::from(household);
+        for room in &unit.rooms {
+            let here = rooms.get(&room.id).map_or(&[][..], Vec::as_slice);
+            let mine = here.iter().filter(|d| d.file.contains("kuechen_baeder"));
+            let props: BTreeSet<&str> = mine.map(|d| d.prop.as_str()).collect();
+            let want: &[&str] = match room.kind.as_str() {
+                "living" => &["base_cabinet", "upper_cabinet"],
+                "bath" => &["faucet", "mirror_cabinet", "towel_rail"],
+                _ => &[],
+            };
+            if !household {
+                assert!(props.is_empty(), "{}: {props:?}", room.id);
+                continue;
+            }
+            let missing: Vec<_> = want.iter().filter(|p| !props.contains(*p)).collect();
+            assert!(missing.is_empty(), "{}: {missing:?} fehlt", room.id);
+            assert!(props.len() > want.len(), "{}: {props:?}", room.id);
+            let stove = format!("{}_stove", unit.id);
+            let stove = furn.placements.iter().find(|p| p.object == stove);
+            if room.kind == "living" {
+                let stove = stove.and_then(|p| p.footprint).unwrap().grow(20);
+                let mut row = here.iter().filter(|d| d.prop == "base_cabinet");
+                assert!(row.any(|d| d.plan().overlaps(&stove)), "{}", room.id);
+            }
+        }
+    }
+    assert_eq!(homes, 13);
+}
+
 /// Zwei Wohnungen im selben Haus stehen nie gleich da, auch wenn die Räume gleich geschnitten
 /// sind: weder dieselben Props noch dieselben Plätze.
 #[test]
@@ -69,7 +107,7 @@ fn nachbarn_sehen_verschieden_aus() {
     let (reg, furn) = mini();
     let rooms = by_room(&reg, &furn);
     let layout = reg.district_layout("mini").unwrap();
-    for kind in ["living", "bedroom"] {
+    for kind in ["living", "bedroom", "bath"] {
         let mut seen: BTreeMap<Vec<&str>, &str> = BTreeMap::new();
         for (room, all) in &rooms {
             let meta = layout.place_meta(all[0].place).unwrap();
