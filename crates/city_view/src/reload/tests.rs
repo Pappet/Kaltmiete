@@ -613,7 +613,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 40] = [
+    const KEPT: [(&str, &str); 41] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -658,6 +658,7 @@ fn jede_ressource_ist_eingeordnet() {
         ("Rooms", "Content"),
         ("Session", "stellt `session::begin` um"),
         ("ShownLight", "folgt `LightMode`"),
+        ("Sight", "Content"),
         ("Start", "Kommandozeile"),
         ("Switches", "Content"),
         ("TickSpent", "Messwert je Bild"),

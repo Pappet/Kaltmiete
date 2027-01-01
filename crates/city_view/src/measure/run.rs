@@ -25,6 +25,7 @@ use city_core::SimTime;
 use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
+use super::drawn::{self, Counting, Drawing};
 use super::rhythm::{self, Began, Timed};
 use super::slow::{self, Cause, SlowFrame, Slowest, Tracing};
 use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
@@ -42,6 +43,8 @@ pub const ABORTED: u8 = 10;
 /// So lange läuft eine Szene ein, bevor die Messung beginnt.
 const WARM_UP: Duration = Duration::from_secs(5);
 const WARM_UP_FRAMES: u32 = 120;
+/// In diesem Bild des Einlaufens zählt [`drawn`].
+const COUNT_AT_FRAME: u32 = 60;
 /// So lange wartet eine Szene auf den Fokus.
 const FOCUS_WAIT: Duration = Duration::from_secs(10);
 /// So viele Pixel darf ein Fenster von `--size` abweichen: Bei gebrochener
@@ -248,6 +251,11 @@ impl Run {
         Some(want)
     }
 
+    /// Ist jetzt zu zählen, was gezeichnet wird?
+    fn counts_drawing(&self) -> bool {
+        matches!(self.phase, Phase::WarmUp(_, COUNT_AT_FRAME))
+    }
+
     /// Kommt ein Bild von `dt` unter die langsamsten?
     fn explains(&self, dt: Duration) -> bool {
         matches!(self.phase, Phase::Measuring(_)) && self.slow.wants(1_000.0 * dt.as_secs_f32())
@@ -317,6 +325,7 @@ impl Run {
             figures: self.figures.result(stats.frames),
             slow: self.slow.list().to_vec(),
             long: None,
+            drawing: None,
         })
     }
 }
@@ -409,6 +418,7 @@ struct Session {
     run: Run,
     refused: u32,
     out: PathBuf,
+    drawing: Option<Drawing>,
     /// Das Programm endet schon.
     over: bool,
 }
@@ -429,6 +439,7 @@ impl Plugin for MeasurePlugin {
                 run: Run::new(self.measure.seconds, self.measure.size),
                 refused: self.refused,
                 out: out.clone(),
+                drawing: None,
                 over: false,
             })
             .add_systems(Startup, start)
@@ -436,6 +447,7 @@ impl Plugin for MeasurePlugin {
             .add_systems(Last, drive);
         cost::time_animation(app);
         slow::plugin(app);
+        drawn::plugin(app);
     }
 }
 
@@ -496,7 +508,7 @@ fn drive(
     scene: Res<CurrentScene>,
     adapter: Option<Res<RenderAdapterInfo>>,
     (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
-    (figures, mut tracing): (FigureCost, Tracing),
+    (figures, mut tracing, counting): (FigureCost, Tracing, Counting),
     window: MainWindow,
     monitors: Query<&Monitor>,
     mut focus: MessageReader<WindowFocused>,
@@ -537,11 +549,15 @@ fn drive(
         figures: figures.load(),
     });
     clock.paused = session.run.holds();
+    if let Some(drawing) = counting.frame(session.run.counts_drawing()) {
+        session.drawing = Some(drawing);
+    }
     let Some(mut result) = session.run.result() else {
         return;
     };
     session.over = true;
     result.refused = session.refused;
+    result.drawing = session.drawing.take();
     let timed = &session.run.timed;
     let began = timed.last().and_then(|last| began(&time, last.at));
     result.long = rhythm::study(timed, began.unwrap_or_default());

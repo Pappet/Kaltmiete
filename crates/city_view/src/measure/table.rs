@@ -2,6 +2,7 @@
 
 use city_core::TimeScale;
 
+use super::drawn::GroupLoad;
 use super::rhythm::{Beat, LONG};
 use super::run::ROUNDING;
 use super::{
@@ -416,6 +417,51 @@ fn rhythm_table(rows: &[Row]) -> String {
     )
 }
 
+/// Was je Szene gezeichnet wird, nach Gruppen. Leer ohne Ergebnis.
+fn drawn_table(rows: &[Row]) -> String {
+    let mut out = String::new();
+    for (scene, row) in rows {
+        let Some(d) = row.as_ref().ok().and_then(|r| r.drawing.as_ref()) else {
+            continue;
+        };
+        let mut line = |what: &str, l: &GroupLoad, calls: &str| {
+            out.push_str(&format!(
+                "| {} | {} | {what} | {} | {} | {} | {} | {calls} |\n",
+                scene.title,
+                scale_text(scene.scale),
+                l.meshes,
+                l.triangles,
+                l.shadow_meshes,
+                l.shadow_triangles,
+            ));
+        };
+        let mut all = GroupLoad::default();
+        for (group, l) in &d.groups {
+            line(group, l, "");
+            all.meshes += l.meshes;
+            all.triangles += l.triangles;
+            all.shadow_meshes += l.shadow_meshes;
+            all.shadow_triangles += l.shadow_triangles;
+        }
+        let calls = format!(
+            "{} / {} / {}",
+            d.opaque_calls, d.transparent_calls, d.shadow_calls
+        );
+        line("**zusammen**", &all, &calls);
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n| Gezeichnet | Tempo | Gruppe | Meshes | Dreiecke | Schatten: Meshes | Dreiecke | \
+         Zeichenaufrufe |\n\
+         | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |\n{out}\n\
+         Einmal gezählt, beim Einlaufen: was im Sichtkegel liegt, auch hinter Wänden, soweit \
+         die Ansicht es nicht weglässt. Schatten: beide Stufen der Schattenkarte zusammen. \
+         Zeichenaufrufe: deckend / durchsichtig / Schatten.\n"
+    )
+}
+
 /// Ganze Tabelle. Nennt weder Rechner noch Nutzer noch Pfade.
 pub fn table(head: &Header, rows: &[Row]) -> String {
     let void = head.void(rows);
@@ -486,6 +532,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
     );
     out.push_str(&slow_table(rows));
     out.push_str(&rhythm_table(rows));
+    out.push_str(&drawn_table(rows));
     out.push_str(&figures_table(rows));
     out
 }
@@ -493,6 +540,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::SCENES;
+    use super::super::drawn::Drawing;
     use super::super::rhythm::LongFrames;
     use super::super::slow::{Cause, SlowFrame};
     use super::*;
@@ -539,6 +587,7 @@ pub(super) mod tests {
             figures: Some(shown_figures(11, 6.04)),
             slow: Vec::new(),
             long: None,
+            drawing: None,
         }
     }
 
@@ -649,6 +698,35 @@ pub(super) mod tests {
             .map(columns)
             .collect();
         assert_eq!(table, [13; 4], "{text}");
+    }
+
+    /// Je Gruppe eine Zeile und eine Summe mit den Zeichenaufrufen.
+    #[test]
+    fn gezeichnetes_nach_gruppen() {
+        let load = |n: u32| GroupLoad {
+            meshes: n,
+            triangles: 1_000 * n,
+            shadow_meshes: 2 * n,
+            shadow_triangles: 100 * n,
+        };
+        let mut all = rows([60.0; 5]);
+        all[0].1.as_mut().unwrap().drawing = Some(Drawing {
+            groups: [("Kulisse", 30), ("Möbel", 12)]
+                .map(|(group, n)| (group.to_owned(), load(n)))
+                .into(),
+            opaque_calls: 40,
+            transparent_calls: 3,
+            shadow_calls: 9,
+        });
+        let text = table(&head(), &all);
+        let title = "| Treppenhaus Haus A, First-Person | 1× |";
+        let want = format!(
+            "{title} Kulisse | 30 | 30000 | 60 | 3000 |  |\n\
+             {title} Möbel | 12 | 12000 | 24 | 1200 |  |\n\
+             {title} **zusammen** | 42 | 42000 | 84 | 4200 | 40 / 3 / 9 |\n"
+        );
+        assert!(text.contains(&want), "{text}");
+        assert!(!table(&head(), &rows([60.0; 5])).contains("Gezeichnet"));
     }
 
     /// Der Takt je Szene, und aus seiner Stelle in allen Szenen, woher er kommt. Die Grenze

@@ -2,6 +2,7 @@
 //! Bedingungen des M3-Gates (native Auflösung oder 1080p, MSAA 4, Schatten,
 //! 1-%-Tief mindestens 55 FPS).
 
+mod drawn;
 pub mod parent;
 mod rhythm;
 pub mod run;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::args::{Args, START_DAY};
 use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
+use drawn::Drawing;
 use rhythm::LongFrames;
 use slow::SlowFrame;
 
@@ -255,6 +257,8 @@ pub struct SceneResult {
     pub slow: Vec<SlowFrame>,
     /// Ob lange Bilder einem Takt folgen.
     pub long: Option<LongFrames>,
+    /// Was die Grafikkarte zu zeichnen hat, beim Einlaufen gezählt.
+    pub drawing: Option<Drawing>,
 }
 
 /// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über

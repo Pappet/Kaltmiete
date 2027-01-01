@@ -212,14 +212,14 @@ fn densest(at: &[f32], period: f32) -> Option<(f32, usize)> {
     let (n, width) = (phases.len(), width(period));
     let phase = |i: usize| phases[i % n] + if i < n { 0.0 } else { period };
     let (mut end, mut best) = (0, None);
-    for begin in 0..n {
+    for (begin, &first) in phases.iter().enumerate() {
         end = end.max(begin);
-        while end < begin + n && phase(end) - phases[begin] <= width {
+        while end < begin + n && phase(end) - first <= width {
             end += 1;
         }
         let inside = end - begin;
         if best.is_none_or(|(_, most)| inside > most) {
-            best = Some((phases[begin], inside));
+            best = Some((first, inside));
         }
     }
     best
