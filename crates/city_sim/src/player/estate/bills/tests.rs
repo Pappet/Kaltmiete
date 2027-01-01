@@ -117,19 +117,26 @@ fn zahlen_wann_er_will() {
     b.conserved();
 }
 
-/// Nach der Frist wird abgebucht, was über dem Grundbedarf liegt, jeden Morgen, ohne Aufschlag. Bis
-/// alles bezahlt ist, kommt kein Handwerker; selbst reparieren geht, und von Hand zahlen auch.
+/// Nach der Frist wird abgebucht, was über dem Grundbedarf liegt, jeden Morgen. Auf den Rest kommt
+/// einmal die Mahngebühr. Bis alles bezahlt ist, kommt kein Handwerker; selbst reparieren geht, und
+/// von Hand zahlen auch. Alles zusammen kostet Preis und eine Gebühr, mehr nicht.
 #[test]
 fn nach_der_frist_wird_abgebucht() {
     let mut b = landlord(&registry(), 0);
     let id = b.billed();
-    let due = b.bill().due;
+    let (due, before) = (b.bill().due, b.spent());
     b.set_funds(KEEP + Money(5_000));
     b.until(due);
     assert_eq!((b.bill().open, b.overdue_letters()), (PRICE, 0));
     b.until(due + 1);
-    assert_eq!((b.funds(), b.bill().open), (KEEP, Money(2_900)));
-    assert_eq!(b.overdue_letters(), 1);
+    // 29 € Rest und 5 % davon.
+    let fee = Money(145);
+    assert_eq!((b.funds(), b.bill().open), (KEEP, Money(2_900) + fee));
+    assert_eq!((b.bill().fee, b.overdue_letters()), (fee, 1));
+    let letter = b.sim.player_messages().next_back().unwrap();
+    assert!(
+        matches!(letter.kind, MessageKind::BillOverdue { open: Money(3_045), fee: of, .. } if of == fee)
+    );
 
     b.break_and_report(RADIATORS[1]);
     assert_eq!(b.order_repair(RADIATORS[1]), Err(RepairError::Overdue));
@@ -141,33 +148,69 @@ fn nach_der_frist_wird_abgebucht() {
     let state = b.sim.player_house_defects()[0].state;
     assert!(matches!(state, RepairState::Myself { .. }));
 
+    // Am nächsten Morgen kommt keine zweite Gebühr dazu.
     b.set_funds(KEEP + Money(1_000));
     b.until(due + DAY + 1);
-    assert_eq!((b.funds(), b.bill().open), (KEEP, Money(1_900)));
-    assert_eq!(b.overdue_letters(), 1);
+    assert_eq!((b.funds(), b.bill().open), (KEEP, Money(2_045)));
+    assert_eq!((b.bill().fee, b.overdue_letters()), (fee, 1));
     // Keine Sackgasse: Vom Grundbedarf zahlt er von Hand, und der Handwerker kommt wieder.
-    assert_eq!(b.pay(id), (Money(1_900), Money::ZERO));
+    let open = b.bill().open;
+    assert_eq!(b.pay(id), (open, Money::ZERO));
+    assert_eq!(b.spent() - before, PRICE + fee);
     assert_eq!(b.order_repair(RADIATORS[1]), Ok(()));
     b.conserved();
 }
 
-/// Ohne Geld sind höchstens drei Reparaturen zugleich unbezahlt, bestellte und berechnete. Hat er
-/// das Geld für alle, gibt es keine Grenze.
+/// Die Gebühr zählt nur auf den Rest: Wer vorher einen Teil zahlt, zahlt weniger, und wer am Ende
+/// der Frist genug über dem Grundbedarf hat, gar keine.
 #[test]
-fn hoechstens_drei_auf_pump() {
+fn mahngebuehr_nur_auf_den_rest() {
+    for (paid, funds, fee) in [
+        (Money::ZERO, Money::ZERO, Some(Money(395))),
+        (Money(5_900), Money::ZERO, Some(Money(100))),
+        (Money::ZERO, KEEP + PRICE, None),
+        (Money::ZERO, KEEP + PRICE - Money(1), Some(Money::ZERO)),
+    ] {
+        let mut b = landlord(&registry(), 0);
+        let id = b.billed();
+        let due = b.bill().due;
+        if paid.is_positive() {
+            b.set_funds(paid);
+            assert_eq!(b.pay(id).0, paid);
+        }
+        b.until(due);
+        b.set_funds(funds);
+        b.until(due + 1);
+        let left = b.sim.player_bills().next().map(|(_, bill)| bill.fee);
+        assert_eq!(left, fee, "{paid} gezahlt, {funds} auf dem Konto");
+    }
+}
+
+/// Ohne das Geld ist höchstens eine Reparatur zugleich unbezahlt, ob bestellt oder schon berechnet.
+/// Hat er das Geld für beide, geht auch die zweite.
+#[test]
+fn hoechstens_eine_auf_pump() {
     let mut b = landlord(&registry(), 0);
-    b.billed();
-    for key in &RADIATORS[1..] {
+    for key in &RADIATORS[..3] {
         b.break_and_report(key);
     }
+    // Gleich nach dem Kauf ist mehreres kaputt: Die erste geht ohne Geld, die zweite nicht.
+    assert_eq!(b.order_repair(RADIATORS[0]), Ok(()));
+    let too_many = Err(RepairError::TooManyUnpaid);
+    assert_eq!(b.order_repair(RADIATORS[1]), too_many);
+    while b.sim.player_bills().next().is_none() {
+        b.until(b.sim.now() + 3_600);
+    }
+    assert_eq!(b.order_repair(RADIATORS[1]), too_many);
+    // Ein Cent zu wenig für beide.
+    b.set_funds(PRICE.times(2) - Money(1));
+    assert_eq!(b.order_repair(RADIATORS[1]), too_many);
+    b.set_funds(PRICE.times(2));
     assert_eq!(b.order_repair(RADIATORS[1]), Ok(()));
-    assert_eq!(b.order_repair(RADIATORS[2]), Ok(()));
-    assert_eq!(
-        b.order_repair(RADIATORS[3]),
-        Err(RepairError::TooManyUnpaid)
-    );
-    b.set_funds(Money(100_000));
-    assert_eq!(b.order_repair(RADIATORS[3]), Ok(()));
+    // Oder er bezahlt die erste.
+    let id = b.sim.player_bills().next().unwrap().0;
+    assert_eq!(b.pay(id), (PRICE, Money::ZERO));
+    assert_eq!(b.order_repair(RADIATORS[2]), too_many);
 }
 
 /// Der Autopilot bestellt nie auf Pump und rechnet offene Rechnungen mit. Er zahlt, sobald das
@@ -200,7 +243,7 @@ fn autopilot_zahlt_sobald_es_reicht() {
     b.set_funds(Money(5_000));
     b.until(due + 1);
     assert_eq!((b.funds(), b.overdue_letters()), (Money::ZERO, 1));
-    assert_eq!(b.bill().open, PRICE - Money(5_000));
+    assert_eq!(b.bill().open, Money(2_900) + Money(145));
 }
 
 /// Mit dem Haus gehen seine Rechnungen nicht zurück, auch nicht im Hash, und das Angebot kann
@@ -249,12 +292,17 @@ fn auftrag_fuer_die_mietwohnung() {
 }
 
 /// Mitten in der Frist und mit überfälliger Rechnung, für die Tests der Speicherstände.
-pub(crate) fn open_and_overdue(registry: &city_content::Registry) -> [SimWorld; 2] {
+pub(crate) fn open_and_overdue(registry: &city_content::Registry) -> [SimWorld; 3] {
     let mut open = landlord(registry, 0);
     open.billed();
     let mut overdue = landlord(registry, 0);
     overdue.billed();
     let due = overdue.bill().due;
     overdue.until(SimTime(due.ticks() - 20 * SimTime::TICKS_PER_MINUTE));
-    [open.sim, overdue.sim]
+    // Die Mahngebühr ist schon berechnet, der nächste Morgen darf keine zweite bringen.
+    let mut charged = landlord(registry, 0);
+    charged.billed();
+    charged.until(due + SimTime::TICKS_PER_HOUR);
+    assert!(charged.bill().fee.is_positive());
+    [open.sim, overdue.sim, charged.sim]
 }

@@ -130,6 +130,7 @@ impl Estate {
                     place,
                     amount,
                     open,
+                    fee,
                     issued,
                     due,
                 } = bill;
@@ -137,7 +138,7 @@ impl Estate {
                     h.write_u64(u64::from(id));
                 }
                 h.write_str(type_id);
-                for amount in [amount, open] {
+                for amount in [amount, open, fee] {
                     h.write_u64(amount.cents() as u64);
                 }
                 for at in [issued, due] {

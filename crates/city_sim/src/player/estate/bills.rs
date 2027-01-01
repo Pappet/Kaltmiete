@@ -5,7 +5,8 @@
 //!   für seine Mietwohnung.
 //! - **Zahlen** ([`pay`]): von überall, so viel, wie da ist.
 //! - **Nach der Frist** ([`collect`]): Täglich um 08:00 wird abgebucht, was über dem Grundbedarf
-//!   liegt, ohne Zinsen.
+//!   liegt. Was nach der ersten Abbuchung offen bleibt, kostet einmal eine Mahngebühr wie bei der
+//!   Miete; auch sie bekommt der Handwerker.
 //! - **Im Autopilot** ([`autopilot_pays`]) zahlt er, sobald das Geld für die ganze Rechnung da ist,
 //!   nach der Frist mit allem, was er hat.
 //! - **Auf Pump** ([`check`]): Ohne das Geld nimmt der Handwerker nur so viele Aufträge an, dass
@@ -32,7 +33,10 @@ pub struct Bill {
     pub type_id: String,
     pub place: PlaceId,
     pub amount: Money,
+    /// Samt Mahngebühr.
     pub open: Money,
+    /// Mahngebühr, höchstens einmal je Rechnung.
+    pub fee: Money,
     pub issued: SimTime,
     /// Bis dahin zahlt er, wann er will; immer 08:00.
     pub due: SimTime,
@@ -71,6 +75,7 @@ pub(crate) fn issue(world: &mut World, job: &Job, now: SimTime) -> bool {
         place: job.place,
         amount,
         open: amount,
+        fee: Money::ZERO,
         issued: now,
         due,
     };
@@ -186,7 +191,7 @@ pub(super) fn autopilot_pays(world: &mut World, now: SimTime) {
 }
 
 /// Um 08:00: bucht überfällige Rechnungen ab, die älteste zuerst. Was fehlt, versucht der nächste
-/// Morgen; einmal je Rechnung kommt Post.
+/// Morgen. Am Ende der Frist, also einmal je Rechnung, kommen Mahngebühr und Post dazu.
 pub(super) fn collect(world: &mut World, now: SimTime) {
     debug_assert_eq!(now.tick_of_day(), PAYDAY_OFFSET_TICKS);
     let Some(household) = household_of_player(world) else {
@@ -205,13 +210,17 @@ pub(super) fn collect(world: &mut World, now: SimTime) {
             rent::payable(world, household)
         };
         book(world, id, limit, now);
-        let bill = world.resource::<Estate>().bills.get(&id);
-        if let Some(bill) = bill.filter(|bill| bill.due == now) {
+        let percent = i64::from(world.resource::<EstateRules>().0.bill_late_fee_percent);
+        let bills = &mut world.resource_mut::<Estate>().into_inner().bills;
+        if let Some(bill) = bills.get_mut(&id).filter(|bill| bill.due == now) {
+            bill.fee = bill.open.percent(percent);
+            bill.open += bill.fee;
             let message = MessageKind::BillOverdue {
                 job: id,
                 type_id: bill.type_id.clone(),
                 place: bill.place,
                 open: bill.open,
+                fee: bill.fee,
             };
             mailbox::deliver(world, now, message);
         }

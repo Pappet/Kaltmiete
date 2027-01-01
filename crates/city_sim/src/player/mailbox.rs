@@ -167,7 +167,8 @@ pub enum MessageKind {
     HouseLost { building: String },
     /// Die letzte Rate ist gezahlt (22).
     HousePaidOff { building: String },
-    /// Im Haus, das ihm gehört, ist am Ort `place` etwas kaputt (23), gemeldet vom Mieter. Was geschieht, entscheidet er (`Intent::DecideRepair`).
+    /// Im Haus, das ihm gehört, ist am Ort `place` etwas kaputt (23), gemeldet vom Mieter. Was
+    /// geschieht, entscheidet er (`Intent::DecideRepair`).
     HouseDefect {
         defect: DefectId,
         object: ObjectId,
@@ -204,13 +205,14 @@ pub enum MessageKind {
         amount: Money,
         due: SimTime,
     },
-    /// Die Frist ist um, `open` nicht gezahlt (42). Der Handwerker kommt erst wieder, wenn alles
+    /// Die Frist ist um, `open` nicht gezahlt (42), darin die Mahngebühr `fee`. Der Handwerker kommt erst wieder, wenn alles
     /// bezahlt ist.
     BillOverdue {
         job: JobId,
         type_id: String,
         place: PlaceId,
         open: Money,
+        fee: Money,
     },
     /// Der Mieter der Wohnung `unit` in seinem Haus zahlt wegen des Mangels an einem Objekt vom Typ
     /// `type_id` weniger (25, Notiz 0100), diese Woche um `amount`. Je Mangel ein Brief.
@@ -629,12 +631,14 @@ impl MessageKind {
                 type_id,
                 place,
                 open,
+                fee,
             } => {
                 h.write_u64(42);
                 h.write_u64(u64::from(job.0));
                 h.write_str(type_id);
                 h.write_u64(u64::from(place.raw()));
                 money(h, *open);
+                money(h, *fee);
             }
             Self::RentReduced {
                 contract,
@@ -724,8 +728,8 @@ pub(crate) fn note_benefit_cut(world: &mut World, amount: Money, from_house: Mon
     deliver(world, now, MessageKind::BenefitCut { amount, from_house });
 }
 
-/// Ereignis eines Mietvertrags: als Vermieter [`tenants::note_rent`], als Mieter hier. Nachzahlungen und was der Vermieter mit dem
-/// Versorger abrechnet, geben keine Nachricht.
+/// Ereignis eines Mietvertrags: als Vermieter [`tenants::note_rent`], als Mieter hier.
+/// Nachzahlungen und was der Vermieter mit dem Versorger abrechnet, geben keine Nachricht.
 pub(crate) fn note_rent(
     world: &mut World,
     contract: ContractId,
@@ -813,7 +817,8 @@ pub(crate) fn note_failure(world: &mut World, id: DefectId, now: SimTime) {
     }
 }
 
-/// Der offene Defekt `id` ist gerade gemeldet, und der Spieler ist der Eigentümer. Je Defekt höchstens ein Brief, und keiner für seine eigene Wohnung.
+/// Der offene Defekt `id` ist gerade gemeldet, und der Spieler ist der Eigentümer. Je Defekt
+/// höchstens ein Brief, und keiner für seine eigene Wohnung.
 pub(crate) fn note_house_defect(world: &mut World, id: DefectId, now: SimTime) {
     let defect = world.resource::<Defects>().open.get(&id);
     let Some(d) = defect.filter(|d| repair::is_known(world, d) && !lives_at(world, d.place)) else {

@@ -1,6 +1,6 @@
 # 0097 – Reparatur im eigenen Haus
 
-- **Status:** vorgeschlagen, sechs Punkte festgelegt (Peter, 2027-01-01), fünf vorläufig
+- **Status:** vorgeschlagen, neun Punkte festgelegt (Peter, 2027-01-01), zwei vorläufig
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.3)
 - **Ergänzt:** 0028 (Eigentümer und Handwerker), 0064 (Gelegenheitsjobs), 0093 (Hauskauf)
@@ -33,7 +33,7 @@ Im Postfach, von überall (`Intent::DecideRepair`). Nur für bekannte Mängel in
 | --- | --- | --- |
 | kostet | den Festpreis, Heizung 79 € | Ersatzteil 8 €, einmal Werkzeug 15 € |
 | bezahlt wird | auf Rechnung, Frist 3 Tage | im Kiosk |
-| braucht | nichts, solange höchstens drei Reparaturen unbezahlt sind | Weg, 20 bis 75 min Arbeit |
+| braucht | nichts, solange keine andere Reparatur unbezahlt ist | Weg, 20 bis 75 min Arbeit |
 
 - **Der Handwerker** ist ein gewöhnlicher Auftrag mit dem Spieler als Auftraggeber (`craft::place_order_with`). Das Geld
   muss er noch nicht haben, siehe „Rechnung“.
@@ -47,13 +47,18 @@ Im Postfach, von überall (`Intent::DecideRepair`). Nur für bekannte Mängel in
   ist. Das gilt für jeden Auftrag des Spielers, auch für seine Mietwohnung.
 - **Frist:** bis 08:00 nach drei vollen Tagen (`estate.bill_days`). So lange bucht niemand etwas ab. Er zahlt, wann er will, im
   Postfach mit Eingabe (`Intent::PayBill`), so viel, wie da ist, und darf dafür auch die letzten 150 € nehmen.
-- **Nach der Frist** wird jeden Morgen um 08:00 abgebucht, nach Miete, Steuer und Rate. 150 € bleiben ihm. Zinsen und
-  Gebühren gibt es nicht. Dass sie überfällig ist, meldet ein Brief.
-- **Auf Pump:** Solange eine Rechnung überfällig ist, kommt kein Handwerker. Sonst nimmt er ohne das Geld höchstens drei
-  Reparaturen zugleich an, bestellte und berechnete zusammen (`estate.max_unpaid_repairs`). Wer das Geld für alle hat, hat keine
-  Grenze. Gezählt wird statt eines Betrags, weil man drei Reparaturen überblickt und die Preise verschieden sind.
-- **Keine Sackgasse:** Selbst reparieren geht immer. Mit einem Gelegenheitsjob hat er 20 € und damit Ersatzteile für zwei
-  Reparaturen, und überfällige Rechnungen darf er in Teilen zahlen.
+- **Nach der Frist** wird jeden Morgen um 08:00 abgebucht, nach Miete, Steuer und Rate. 150 € bleiben ihm.
+- **Mahngebühr:** Was nach der ersten Abbuchung noch offen ist, kostet einmal 5 %, wie bei der Miete
+  (`estate.bill_late_fee_percent`). Wer vorher einen Teil zahlt, zahlt weniger Gebühr, und wer am Ende der Frist genug über den
+  150 € hat, gar keine. Wie die Mahngebühr der Miete kommt sie auf den Rückstand und geht an den Gläubiger, hier also mit der
+  Rechnung an den Handwerksbetrieb in der Außenwelt (`handwerk`). Mehr wird es nicht, egal, wie lange es dauert. Die Rechnung
+  kündigt die Gebühr an, der Brief am Ende der Frist nennt sie.
+- **Auf Pump:** Solange eine Rechnung überfällig ist, kommt kein Handwerker. Sonst nimmt er ohne das Geld nur einen Auftrag an,
+  wenn keine andere Reparatur unbezahlt ist, weder bestellt noch berechnet (`estate.max_unpaid_repairs`). Wer das Geld für alle
+  hat, hat keine Grenze.
+- **Keine Sackgasse:** Ist gleich nach dem Kauf mehreres kaputt und das Konto leer, geht ein Auftrag auf Rechnung, das Übrige
+  repariert er selbst. Das geht immer, auch mit überfälliger Rechnung: Ein Gelegenheitsjob bringt 20 € und damit Ersatzteile für
+  zwei Reparaturen, das Werkzeug kostet einmal 15 €. Rechnungen darf er in Teilen zahlen.
 
 ### Selbst reparieren
 
@@ -113,17 +118,17 @@ wieder der Verkäufer, mit seiner vollen Frist ab der Rückgabe; was schon vor d
 5. Mängel in leeren Wohnungen meldet keine Post. Er darf diese Wohnungen jederzeit betreten und entdeckt den Mangel, wenn er
    das kaputte Objekt sieht. Übersieht er ihn, meldet ihn der nächste Mieter beim Einzug.
 6. Im Postfach gilt Eingabe für den Handwerker und `J` für selbst.
+7. Die Frist ist drei Tage.
+8. Nach der Frist wird täglich abgebucht, bis zur Zahlung kommt kein Handwerker, und auf den Rest kommt einmal eine
+   Mahngebühr: „5 % wie bei der Miete“.
+9. Ohne das Geld ist nur eine Reparatur zugleich unbezahlt.
 
 ## Vorläufig, Fragen an Peter
 
 Gebaut ist überall die Empfehlung.
 
-1. **Drei Tage Frist?** Empfehlung: ja, bis 08:00 nach drei vollen Tagen.
-2. **Was geschieht nach der Frist?** Empfehlung: tägliche Abbuchung ohne Gebühr, und bis alles bezahlt ist, kommt kein
-   Handwerker.
-3. **Höchstens drei unbezahlte Reparaturen zugleich, wenn das Geld nicht für alle reicht?** Empfehlung: ja.
-4. **Der Autopilot zahlt, sobald das Geld für die ganze Rechnung da ist?** Empfehlung: ja.
-5. **„Sehen“ heißt im selben Raum sein?** Empfehlung: ja, ohne Blickrichtung und ohne Zufall.
+1. **Der Autopilot zahlt, sobald das Geld für die ganze Rechnung da ist?** Empfehlung: ja.
+2. **„Sehen“ heißt im selben Raum sein?** Empfehlung: ja, ohne Blickrichtung und ohne Zufall.
 
 ## Folgen
 

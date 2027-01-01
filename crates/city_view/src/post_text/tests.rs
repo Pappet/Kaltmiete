@@ -1153,11 +1153,12 @@ fn maengel_in_seinem_haus() {
 #[test]
 fn offene_rechnung() {
     let registry = registry();
-    let overdue = |registry: &Registry, type_id: &str| MessageKind::BillOverdue {
+    let overdue = |registry: &Registry, type_id: &str, fee| MessageKind::BillOverdue {
         job: JobId(4),
         type_id: type_id.into(),
         place: in_c1(registry),
         open: Money(2_900),
+        fee,
     };
     let first = "Repariert: Heizkörper, Wohnung C1.";
     for (kind, title_is, open, detail) in [
@@ -1165,7 +1166,7 @@ fn offene_rechnung() {
             bill_letter(&registry, "radiator", SimTime::at(10, 8, 0)),
             "Rechnung: 79,00 €",
             Money(7_900),
-            "Offen 79,00 €, Frist Do 08:00, in 3 Tagen.\nDanach wird es abgebucht.",
+            "Offen 79,00 €, Frist Do 08:00, in 3 Tagen.\nDanach Abbuchung, auf den Rest 5 % Gebühr.",
         ),
         (
             bill_letter(&registry, "radiator", SimTime::at(7, 8, 0)),
@@ -1174,10 +1175,10 @@ fn offene_rechnung() {
             "Offen 29,00 €, die Frist ist um.\nSolange kommt kein Handwerker.",
         ),
         (
-            overdue(&registry, "radiator"),
+            overdue(&registry, "radiator", Money(138)),
             "Rechnung überfällig",
             Money(2_900),
-            "Offen 29,00 €, die Frist ist um.\nSolange kommt kein Handwerker.",
+            "Offen 29,00 €, mit 1,38 € Mahngebühr.\nSolange kommt kein Handwerker.",
         ),
     ] {
         assert_eq!(title(&kind, &registry), title_is);
@@ -1205,7 +1206,7 @@ fn offene_rechnung() {
         if object.interactions.iter().any(|i| i.starts_with("repair.")) {
             for kind in [
                 bill_letter(&registry, type_id, SimTime::at(21, 8, 0)),
-                overdue(&registry, type_id),
+                overdue(&registry, type_id, MUCH),
             ] {
                 let text = house::open_bill(&kind, MUCH, NOW, &registry).unwrap();
                 assert!(text.lines().count() <= DETAIL_LINES);

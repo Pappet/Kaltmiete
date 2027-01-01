@@ -357,7 +357,7 @@ relink! {
     GigBoard { day, crates, repair, taken, passed }
     Lodging { last_home, fee_due }
     Estate { listed, house, bills }
-    Bill { object, type_id, place, amount, open, issued, due }
+    Bill { object, type_id, place, amount, open, fee, issued, due }
     Letting { listings, last_number }
     Listing { since, applicants, promise }
     Promise { applicant, moves_in_at }
@@ -644,6 +644,7 @@ impl Relink for MessageKind {
                 type_id: _,
                 place: PlaceId(_),
                 open: Money(_),
+                fee: Money(_),
             }
             | Self::RentReduced {
                 contract: ContractId(_),

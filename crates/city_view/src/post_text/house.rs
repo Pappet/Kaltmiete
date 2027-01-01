@@ -130,7 +130,14 @@ pub fn open_bill(
     Some(match kind {
         MessageKind::RepairBill { due, .. } if *due > now => {
             let (at, away) = (clock_text(*due), due_in(*due, now));
-            format!("{first}\nOffen {open}, Frist {at}, {away}.\nDanach wird es abgebucht.")
+            let percent = registry.balance.estate.bill_late_fee_percent;
+            format!(
+                "{first}\nOffen {open}, Frist {at}, {away}.\n\
+                 Danach Abbuchung, auf den Rest {percent} % Gebühr."
+            )
+        }
+        MessageKind::BillOverdue { fee, .. } if fee.is_positive() => {
+            format!("{first}\nOffen {open}, mit {fee} Mahngebühr.\nSolange kommt kein Handwerker.")
         }
         _ => format!("{first}\nOffen {open}, die Frist ist um.\nSolange kommt kein Handwerker."),
     })
@@ -233,7 +240,7 @@ pub fn undecided(error: RepairError) -> String {
         RepairError::NoDefect => "dort ist nichts mehr kaputt".into(),
         RepairError::AlreadyOrdered => "der Handwerker ist schon unterwegs".into(),
         RepairError::TooExpensive { needed } => format!("du brauchst {needed} auf dem Konto"),
-        RepairError::TooManyUnpaid => "zu viele Reparaturen sind noch nicht bezahlt".into(),
+        RepairError::TooManyUnpaid => "die letzte Reparatur ist noch nicht bezahlt".into(),
         RepairError::Overdue => "erst die überfällige Rechnung zahlen".into(),
         RepairError::NoCraftsman => "das macht kein Handwerker".into(),
     }

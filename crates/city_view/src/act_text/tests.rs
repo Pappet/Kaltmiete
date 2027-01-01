@@ -488,7 +488,7 @@ fn entscheidung_ueber_einen_mangel() {
         ),
         (
             PlayerEventKind::RepairRejected(RepairError::TooManyUnpaid),
-            "Geht nicht: zu viele Reparaturen sind noch nicht bezahlt",
+            "Geht nicht: die letzte Reparatur ist noch nicht bezahlt",
         ),
         (
             PlayerEventKind::RepairRejected(RepairError::Overdue),
