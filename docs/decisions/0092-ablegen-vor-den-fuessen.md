@@ -69,8 +69,8 @@ Sammler und Stadtreinigung wählen nach Raum, ID und Liegezeit.
 - Die Hashes ändern sich, sobald ein Stück aus einem Möbel rückt, auch ohne LOD 0. In `mini` ist das mit Seed 1 am
   zweiten Tag der Fall. Mit und ohne `--nav grid` sind sie ohne Fokus gleich.
 - Jeder Weltaufbau möbliert einmal für die Flächen (`city_graybox::furnish`), bisher nur mit Spieler. Dafür
-  flutet die Erreichbarkeitsprüfung beim Platzieren jede zusammenhängende Fläche nur noch einmal statt je Tür,
-  mit demselben Ergebnis. Das Versetzen selbst kostet fast nichts.
+  rechnet die Erreichbarkeitsprüfung beim Platzieren mit begehbaren Zeilenstücken statt mit Zellen, mit
+  demselben Ergebnis. Das Versetzen selbst kostet fast nichts.
 - Was vor dieser Änderung abgelegt wurde, bleibt in alten Spielständen liegen, wo es liegt.
 - **Kulisse zählt weiter nicht** (0075: kein Hash hängt von ihr ab). Auf dem Gehweg kann eine Dose in der
   Telefonzelle landen. Vorschlag für später, ohne Hash: Die Ansicht rückt ein Stück, das in Kulisse steckt,
