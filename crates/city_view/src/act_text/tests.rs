@@ -77,7 +77,10 @@ fn zeile_des_angebots() {
     assert_eq!(keys_line(std::slice::from_ref(&shut), Some(0)), "");
     assert_eq!(keys_line(std::slice::from_ref(&free), Some(0)), CHOOSE_KEY);
     assert_eq!(keys_line(std::slice::from_ref(&free), None), PICK_KEY);
-    assert_eq!(keys_line(&[shut, free], Some(0)), CHOOSE_KEYS);
+    let rows = [shut, free];
+    assert_eq!(keys_line(&rows, Some(1)), CHOOSE_KEYS);
+    // `E` auf der gesperrten Zeile begänne nichts.
+    assert_eq!(keys_line(&rows, Some(0)), SKIP_KEY);
 }
 
 /// Stellt den Spieler für die Simulation mitten ins Möbel und rechnet einen Tick.
@@ -205,7 +208,7 @@ fn gruende_sind_kurz_und_lesbar() {
         "erst fertig werden",
         "hier nicht erlaubt",
         "kaputt",
-        "keine Zutat da",
+        "keine Zutat dabei",
         "nicht in diesem Raum",
         "nichts zu bezahlen",
         "nichts zum Einräumen dabei",
@@ -522,7 +525,7 @@ fn laufende_interaktion() {
 #[test]
 fn zeile_des_spielers() {
     let registry = registry();
-    assert_eq!(purse(Money(25_000), &[], &registry), "Kasse 250,00 €");
+    assert_eq!(purse(Money(25_000), &[], &registry), "Konto 250,00 €");
     let item = |good: &str, qty, unpaid| Carried {
         good: good.into(),
         qty,

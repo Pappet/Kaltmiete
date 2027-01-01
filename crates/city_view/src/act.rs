@@ -43,7 +43,9 @@ use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
 use crate::player::{self, Player, ViewMode, first_person, toggle};
+use crate::post::{PAUSED, Post};
 use crate::recap;
+use crate::till::Desk;
 use crate::till_text::TAKE_OVER;
 
 /// So lange steht eine Meldung (Echtsekunden).
@@ -68,6 +70,8 @@ pub struct Doing {
     unanswered: bool,
     /// Tick, für den er zuletzt abgebrochen hat.
     pub quit: Option<SimTime>,
+    /// Er steht im Dienst an einer Kasse.
+    on_duty: bool,
     /// Es gab ihn in diesem Lauf.
     lived: bool,
 }
@@ -216,7 +220,9 @@ impl Plugin for ActPlugin {
             .init_resource::<Note>()
             .add_systems(
                 RunFixedMainLoop,
-                keys.run_if(first_person)
+                (keys, paused_keys)
+                    .chain()
+                    .run_if(first_person)
                     .after(toggle)
                     .before(player::input)
                     .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
@@ -318,6 +324,41 @@ pub fn keys(
     }
 }
 
+/// Was in der Pause gedrückt wird, ginge nicht hinaus. Das sagt die Meldung, sonst sähe es aus,
+/// als hinge das Spiel. Beim Melden eines Mangels sagt es `post`.
+#[allow(clippy::too_many_arguments)]
+fn paused_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    (sim, clock): (Res<Sim>, Res<Clockwork>),
+    (offer, doing, aim): (Res<Offer>, Res<Doing>, Option<Res<Aim>>),
+    (post, resting, desk): (Option<Res<Post>>, Option<Res<Resting>>, Option<Res<Desk>>),
+    mut note: ResMut<Note>,
+) {
+    if !clock.paused || clock.held || window.is_some_and(|w| !w.focused) || sim.0.player().is_none()
+    {
+        return;
+    }
+    let by_hand = matches!(aim.as_deref(), Some(Aim::Door { .. } | Aim::Switch(_)));
+    let panel = resting.is_some_and(|r| r.panel.is_some());
+    let sells = desk.is_some_and(|d| d.busy());
+    let pays = post.is_some_and(|p| p.open && p.mail(&sim.0).payable().is_some());
+    let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
+    let wanted = [
+        (KeyCode::KeyE, panel || by_hand || offer.row().is_some()),
+        (KeyCode::KeyF, stops),
+        (KeyCode::KeyI, true),
+        (KeyCode::KeyV, true),
+        (KeyCode::KeyO, true),
+        (KeyCode::KeyK, sells),
+        (KeyCode::Enter, panel || sells || pays),
+        (KeyCode::NumpadEnter, panel || sells || pays),
+    ];
+    if wanted.iter().any(|&(key, on)| on && keys.just_pressed(key)) {
+        note.show(PAUSED.to_owned(), NOTE_SECONDS);
+    }
+}
+
 /// Zeit der Meldung, nicht hinter dem Tagesrückblick. In Aufnahmen ruht sie, sonst hinge das Bild an der Zahl der Frames.
 fn fade(time: Res<Time<Real>>, clock: Res<Clockwork>, mut note: ResMut<Note>) {
     if clock.held || note.text.is_empty() {
@@ -355,8 +396,10 @@ pub fn answers(
     // Was der Autopilot tut, hat der Spieler nicht gewählt: Es hält ihn nicht, und beim
     // Anstehen bleibt der Zeitraffer. Nach dem Ausschalten beginnt es für ihn.
     let own = !autopilot::steers(&sim.0, &clock);
+    let on_duty = sim.0.player_till().is_some();
     let mut now = Doing {
         task: sim.0.player_task().filter(|_| own),
+        on_duty,
         lived: true,
         ..before.clone()
     };
@@ -408,10 +451,21 @@ pub fn answers(
     let registry = &content.registry;
     let defects = sim.0.player_defects();
     // Wie ein Kunde ausging, steht im Kasten der Kasse.
-    let on_duty = sim.0.player_till().is_some();
     let mut events = events;
     events.retain(|e| !(on_duty && e.kind == PlayerEventKind::Finished));
-    if let Some(text) = act_text::note(&events, now.quit, offer.closed, &defects, registry) {
+    // Er war der Kassierer: „Abgebrochen: Bezahlen“ gälte einem Kunden.
+    let mut left = None;
+    if before.on_duty && !on_duty {
+        events.retain(|e| {
+            let PlayerEventKind::Aborted(reason) = e.kind else {
+                return true;
+            };
+            left = Some(act_text::left_till(reason, now.quit == Some(e.at)));
+            false
+        });
+    }
+    let text = act_text::note(&events, now.quit, offer.closed, &defects, registry);
+    if let Some(text) = text.or(left) {
         note.show(text, NOTE_SECONDS);
     }
     doing.set_if_neq(now);
