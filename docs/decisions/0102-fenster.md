@@ -43,21 +43,26 @@ von drinnen. Er steckt in den Farben der Ecken und kostet kein Dreieck.
 im Licht von draußen, die innere in dem ihres Raums, wie bei den Zargen. Außen und innen dürfen so
 auch verschiedene Farben haben.
 
-**5. Zusammengefasst** je Gebäude, Stockwerk und Oberfläche, wie Möbel und Kulisse. Der
+**5. Zusammengefasst** je Gebäude, Stockwerk und Material, wie Möbel und Kulisse. Der
 Stockwerk-Schnitt wirkt wie bei den Türen. Flächen an der Laibung und zwischen den beiden Hälften
 sieht niemand, sie fallen beim Start weg.
 
-**6. Bänke** ragen innen 3 cm und außen 4 cm vor die Wand und haben keinen Kollider. Steht dort ein
+**6. Die Rahmen altern wie die Türen** (Notiz 0069, Punkt 10). Jede Ecke trägt die Nummer ihres
+Fensters, der Zustand ist der der Türen mal dem Faktor der Wohnung. In der Bruchbude sehen sie also
+schlechter aus. Lack wird rissig und schmutzig, Stahl rostet, auf dem Sims wächst etwas Moos. Simulation
+und Spielstand kennen keinen Zustand von Fenstern.
+
+**7. Bänke** ragen innen 3 cm und außen 4 cm vor die Wand und haben keinen Kollider. Steht dort ein
 Möbel oder Kulisse, endet die Bank bündig mit der Wand. Vorhänge zählen nicht: Ihr Stoff hängt 4 cm vor
 der Wand, also vor der Bank.
 
-**7. Schatten** wirft je Leiste ein Rechteck auf der Wandlinie, zwei Dreiecke. Auf dem Boden zeichnet
+**8. Schatten** wirft je Leiste ein Rechteck auf der Wandlinie, zwei Dreiecke. Auf dem Boden zeichnet
 sich das Fensterkreuz ab.
 
-**8. Ohne GLB** oder mit `--kaesten` stehen dieselben Leisten als Quader in der Öffnung, einfarbig und
+**9. Ohne GLB** oder mit `--kaesten` stehen dieselben Leisten als Quader in der Öffnung, einfarbig und
 im selben Licht. Der Start meldet, was fehlt oder nicht passt.
 
-**9. Nur Ansicht.** Kollider, Wege, Fadenkreuz und der Tageslichtanteil (Notiz 0044) rechnen wie vorher
+**10. Nur Ansicht.** Kollider, Wege, Fadenkreuz und der Tageslichtanteil (Notiz 0044) rechnen wie vorher
 mit der ganzen Öffnung. Der Rahmen nimmt dem Raum also kein Himmelslicht, nur Sonnenflecken werden
 kleiner. Hashes und Snapshots bleiben gleich.
 
@@ -77,8 +82,8 @@ Türblätter. Die Prüfsumme des Contents bleibt damit gleich, ältere Spielstä
 Alle 119 Rahmen zusammen haben rund 26 000 Dreiecke; die Zahlen je Szene folgen.
 
 - Fenster lassen sich nicht öffnen. Lüften wäre eine eigene Aufgabe.
-- Der Anstrich altert noch nicht. Die Namen der Materialien (`window_paint_…`, `window_wood_bare`) sind
-  so gewählt, dass das Schichtmaterial für Modelle (#282) darauf haften kann.
+- Abgeplatzter Lack zeigt kein Holz: Die Auflage dafür zeigt blankes Eisen, und acht Auflagen sind das
+  Höchste. Nur die Wetterschenkel sind blankes Holz.
 - Im Raumlicht ist alles flach. Innen ist der Flügel deshalb heller als der Blendrahmen, sonst
   verschwömmen beide.
 - `--messen` nennt Fenster noch nicht in einer eigenen Zeile, und ein fehlendes Modell hält das Gate

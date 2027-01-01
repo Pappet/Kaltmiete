@@ -1,4 +1,4 @@
-//! Zustand der Möbel und Türen im Bild (Notiz 0069).
+//! Zustand der Möbel, Türen und Fensterrahmen im Bild (Notiz 0069).
 //!
 //! Möbel sind je Stockwerk und Material zusammengefasst ([`crate::models`]). Jede Ecke trägt
 //! deshalb die Nummer ihres Möbels, und eine kleine Textur nennt zu jeder Nummer den Zustand.
@@ -8,17 +8,20 @@
 use bevy::prelude::*;
 use city_content::DistrictLayout;
 use city_content::materials::DistrictFinish;
-use city_core::ObjectId;
+use city_core::{ObjectId, PlaceId};
 use city_materials::Materials;
 use city_sim::{ObjectIndex, ObjectState, object_id};
 
 use crate::bridge::{BridgeSet, Content, Sim};
 use crate::doors::{Door, Doors};
 use crate::furniture::Furniture;
+use crate::models::windows::Frames;
 
 /// Zeilen der Textur.
 pub const FURNITURE_ROW: usize = 0;
 pub const DOOR_ROW: usize = 1;
+pub const WINDOW_ROW: usize = 2;
+const ROWS: usize = 3;
 
 /// Wert für `ATTRIBUTE_UV_1` ([`city_materials::Shared`]).
 pub fn owner(row: usize, index: usize) -> [f32; 2] {
@@ -40,30 +43,43 @@ impl Plugin for WearPlugin {
     }
 }
 
-/// Was in der Textur steht: Möbel in der Reihenfolge ihrer Platzierung, dann die Türen.
+/// Was in der Textur steht: Möbel in der Reihenfolge ihrer Platzierung, dann die Türen,
+/// dann die Fenster.
 #[derive(Resource)]
 struct Worn {
     furniture: Vec<ObjectId>,
     doors: Vec<f32>,
+    windows: Vec<f32>,
 }
 
 impl Worn {
-    /// Beide Zeilen gleich lang, der Rest ist in Ordnung.
+    /// Alle Zeilen gleich lang, der Rest ist in Ordnung.
     fn states(&self, furniture: impl Fn(ObjectId) -> f32) -> (usize, Vec<f32>) {
-        let width = self.furniture.len().max(self.doors.len()).max(1);
-        let mut out = vec![1.0; width * 2];
+        let width = self.furniture.len().max(self.doors.len());
+        let width = width.max(self.windows.len()).max(1);
+        let mut out = vec![1.0; width * ROWS];
         for (slot, &id) in out.iter_mut().zip(&self.furniture) {
             *slot = furniture(id);
         }
-        out[width..][..self.doors.len()].copy_from_slice(&self.doors);
+        for (row, fixed) in [(DOOR_ROW, &self.doors), (WINDOW_ROW, &self.windows)] {
+            out[row * width..][..fixed.len()].copy_from_slice(fixed);
+        }
         (width, out)
     }
 }
 
 /// Zustand einer Tür: Die schlechtere der beiden Wohnungen zählt.
 fn door_state(finish: &DistrictFinish, layout: &DistrictLayout, door: &Door) -> f32 {
-    let sides = [door.opening.a, door.opening.b];
-    let units = sides.map(|p| layout.place_meta(p)?.unit_id.as_ref());
+    fitting_state(finish, layout, [door.opening.a, door.opening.b])
+}
+
+/// Zustand dessen, was fest zwischen oder an diesen Orten sitzt.
+fn fitting_state<const N: usize>(
+    finish: &DistrictFinish,
+    layout: &DistrictLayout,
+    places: [PlaceId; N],
+) -> f32 {
+    let units = places.map(|p| layout.place_meta(p)?.unit_id.as_ref());
     let factors = units
         .into_iter()
         .flatten()
@@ -77,15 +93,19 @@ fn number(
     content: Res<Content>,
     furniture: Res<Furniture>,
     doors: Res<Doors>,
+    windows: Res<Frames>,
 ) {
     let district = content.district.as_str();
     let finish = &materials.def.district;
     let placements = furniture.0.placements.iter();
     let layout = content.registry.district_layout(district);
     let state = |door| layout.map_or(1.0, |layout| door_state(finish, layout, door));
+    let of_window = |p| layout.map_or(1.0, |layout| fitting_state(finish, layout, [p]));
     commands.insert_resource(Worn {
         furniture: placements.map(|p| object_id(district, &p.object)).collect(),
         doors: doors.all.iter().map(state).collect(),
+        // Ein Rahmen ist so alt wie die Türen seiner Wohnung.
+        windows: windows.0.iter().map(|w| of_window(w.place)).collect(),
     });
 }
 
@@ -139,6 +159,7 @@ mod tests {
                 .insert_resource(materials)
                 .insert_resource(Furniture(furn))
                 .insert_resource(mini())
+                .init_resource::<Frames>()
                 .add_plugins(WearPlugin);
         });
         let states = |app: &App| {

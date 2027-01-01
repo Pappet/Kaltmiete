@@ -6,6 +6,7 @@
 //! (Gebäude, Stockwerk, Oberfläche) zusammengeführt. Die äußere Hälfte liegt im Licht von
 //! draußen, die innere in dem ihres Raums.
 //!
+//! - Rahmen altern wie die Türen: Jede Ecke trägt die Nummer ihres Fensters ([`crate::wear`]).
 //! - Was in der Wand steckt oder wo sich die Hälften berühren, wird nicht gezeichnet.
 //! - Steht ein Möbel oder Kulisse im Weg, endet die Bank bündig mit der Wand.
 //! - Schatten werfen nicht die Modelle, sondern je Leiste ein Rechteck.
@@ -22,6 +23,7 @@ use city_graybox::{PlanRect, Space, WallAxis, Window};
 use super::*;
 use crate::graybox::{Cuboid, GrayPart, Look};
 use crate::light::Sides;
+use crate::wear::WINDOW_ROW;
 
 /// So weit ragen die Bänke vor die Wand (mm), innen und außen.
 const INNER_NOSE_MM: i32 = 30;
@@ -38,6 +40,8 @@ const CURTAINS: &str = "curtains";
 const HALF_DEPTH: f32 = 0.03;
 /// Halbe Wand (Meter).
 const HALF_WALL: f32 = WALL_THICKNESS_MM as f32 / 2_000.0;
+/// Wie die Ersatzform altert: Schlüssel in `props` der Materialdatei.
+const BOX_NAME: &str = "window_paint";
 /// Was näher an einer Ebene liegt, liegt darin (Meter).
 const FLAT: f32 = 1e-4;
 
@@ -146,7 +150,7 @@ impl WindowKind {
 #[derive(Clone, Debug)]
 pub struct WindowFrame {
     pub kind: WindowKind,
-    place: PlaceId,
+    pub place: PlaceId,
     building: String,
     floor: i8,
     /// Mitte der Öffnung an ihrer Unterkante (Welt).
@@ -158,13 +162,16 @@ pub struct WindowFrame {
 }
 
 /// Alle Rahmen, in der Reihenfolge von [`city_graybox::Graybox::windows`].
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Frames(pub Vec<WindowFrame>);
+
 pub fn frames(
     def: &DistrictDef,
     layout: &DistrictLayout,
     spaces: &[Space],
     windows: &[Window],
     furn: &Furnishing,
-) -> Vec<WindowFrame> {
+) -> Frames {
     let units = def.buildings.iter().flat_map(|b| &b.units);
     let flats = units.filter(|u| u.kind == UnitKind::Apartment).enumerate();
     let flats: BTreeMap<PlaceId, usize> = flats
@@ -199,7 +206,7 @@ pub fn frames(
             ],
         }
     };
-    windows.iter().map(frame).collect()
+    Frames(windows.iter().map(frame).collect())
 }
 
 /// Platz der Nase vor der Wand, als kleinste und größte Ecke (mm, Welt).
@@ -373,28 +380,30 @@ impl WindowModels {
 /// Alles, woraus die Meshes eines Stockwerks entstehen.
 type Level<'a> = (&'a str, i8);
 
-/// Die Modelle aller Rahmen, zusammengefasst je (Gebäude, Stockwerk, Oberfläche).
+/// Die Modelle aller Rahmen, zusammengefasst je (Gebäude, Stockwerk, Material).
 fn merge<'a>(
-    frames: &'a [WindowFrame],
+    frames: impl IntoIterator<Item = (usize, &'a WindowFrame)>,
     models: &WindowModels,
     light: &LightMap,
-) -> BTreeMap<(Level<'a>, SurfaceKey), (Surface, Shape)> {
+) -> BTreeMap<(Level<'a>, SurfaceKey, Arc<str>), (Surface, Shape)> {
     let mut fits: BTreeMap<(WindowKind, [bool; 2]), Model> = BTreeMap::new();
     let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
-    for f in frames {
+    for (i, f) in frames {
         let Some(model) = models.0.get(&f.kind) else {
             continue;
         };
         let new = || fitted(model, f.kind.opening(), f.noses);
         let model = fits.entry((f.kind, f.noses)).or_insert_with(new);
         for part in &model.parts {
+            let level = (f.building.as_str(), f.floor);
             let (_, shape) = out
-                .entry(((f.building.as_str(), f.floor), part.surface.key()))
+                .entry((level, part.surface.key(), part.name.clone()))
                 .or_insert_with(|| (part.surface, Shape::default()));
             shape.push(part, (|v| turn(f.rot, v), f.origin), |corners, facing| {
                 let mid = (corners[0] + corners[1] + corners[2]) / 3.0;
                 light.uv(f.light(mid), facing)
             });
+            shape.own(owner(WINDOW_ROW, i));
         }
     }
     out
@@ -432,7 +441,7 @@ pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    (frames, models): (&[WindowFrame], &ModelSet),
+    (frames, models): (Frames, &ModelSet),
     cut: &ViewCut,
     light: &LightMap,
 ) {
@@ -444,7 +453,8 @@ pub fn spawn(
     };
     let mut paints = Paints::default();
     let (mut count, mut triangles) = (0, 0);
-    for ((level, _), (surface, shape)) in merge(frames, models, light) {
+    let all = || frames.0.iter().enumerate();
+    for ((level, _, name), (surface, shape)) in merge(all(), models, light) {
         count += 1;
         triangles += shape.indices.len() / 3;
         let part = part(level);
@@ -452,6 +462,7 @@ pub fn spawn(
             Name::new(format!("fenster {} {}", level.0, level.1)),
             Mesh3d(meshes.add(shape.mesh())),
             MeshMaterial3d(paints.of(&surface, materials, light)),
+            Shared(name.to_string()),
             NotShadowCaster,
             shown(cut, &part),
             part,
@@ -459,13 +470,19 @@ pub fn spawn(
     }
 
     let mut shadows: BTreeMap<Level, Shadow> = BTreeMap::new();
-    let mut boxes: BTreeMap<Level, Vec<(Cuboid, Sides)>> = BTreeMap::new();
-    for f in frames {
+    let mut boxes: BTreeMap<Level, (Vec<_>, Vec<_>)> = BTreeMap::new();
+    for (i, f) in all() {
         let level = (f.building.as_str(), f.floor);
         if models.0.contains_key(&f.kind) {
             f.shadow(shadows.entry(level).or_default());
         } else {
-            boxes.entry(level).or_default().extend(f.boxes());
+            let (bars, owners) = boxes.entry(level).or_default();
+            for (bar, sides) in f.boxes() {
+                // Vier Ecken je gezeichneter Seite, wie in `sided_mesh`.
+                let corners = 4 * sides.iter().flatten().count();
+                owners.extend(std::iter::repeat_n(owner(WINDOW_ROW, i), corners));
+                bars.push((bar, sides));
+            }
         }
     }
     if !boxes.is_empty() {
@@ -475,12 +492,15 @@ pub fn spawn(
             reflectance: 0.2,
             ..default()
         }));
-        for (level, boxes) in boxes {
+        for (level, (bars, owners)) in boxes {
+            let mesh = light.sided_mesh(bars);
+            let mesh = mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, owners);
             let part = part(level);
             commands.spawn((
                 Name::new(format!("fenster {} {}", level.0, level.1)),
-                Mesh3d(meshes.add(light.sided_mesh(boxes))),
+                Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material.clone()),
+                Shared(BOX_NAME.into()),
                 shown(cut, &part),
                 part,
             ));
@@ -500,8 +520,9 @@ pub fn spawn(
     }
     info!(
         "Fenster: {} Rahmen, {count} Meshes, {triangles} Dreiecke",
-        frames.len()
+        frames.0.len()
     );
+    commands.insert_resource(frames);
 }
 
 #[cfg(test)]

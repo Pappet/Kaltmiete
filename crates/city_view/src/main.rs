@@ -869,7 +869,7 @@ fn setup(
         &mut commands,
         &mut meshes,
         &mut materials,
-        (&frames, models),
+        (frames, models),
         &cut,
         &light,
     );

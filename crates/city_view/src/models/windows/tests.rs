@@ -15,7 +15,7 @@ fn mini() -> (Graybox, Furnishing, Vec<WindowFrame>, LightMap) {
     );
     let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
     let (spaces, _) = city_graybox::spaces(def, layout);
-    let frames = frames(def, layout, &spaces, &gb.windows, &furn);
+    let frames = frames(def, layout, &spaces, &gb.windows, &furn).0;
     let light = LightMap::new(&mut Assets::default(), spaces.iter().map(|s| s.place));
     (gb, furn, frames, light)
 }
@@ -184,7 +184,7 @@ fn baenke_ragen_in_nichts_hinein() {
         .map(|c| c.map(|c| Vec3::from(c.map(mm_to_meters))))
         .collect();
     for f in &frames {
-        for (_, shape) in merge(std::slice::from_ref(f), &all, &light).into_values() {
+        for (_, shape) in merge([(0, f)], &all, &light).into_values() {
             let points: Vec<Vec3> = shape.positions.iter().map(|&p| p.into()).collect();
             for t in shape.indices.chunks(3) {
                 let t = [t[0], t[1], t[2]].map(|i| points[i as usize]);
@@ -269,7 +269,7 @@ fn jede_haelfte_im_licht_ihrer_seite() {
     };
     let all = models(|_| true);
     for f in &frames {
-        for (_, shape) in merge(std::slice::from_ref(f), &all, &light).into_values() {
+        for (_, shape) in merge([(0, f)], &all, &light).into_values() {
             let points: Vec<Vec3> = shape.positions.iter().map(|&p| p.into()).collect();
             for t in shape.indices.chunks(3) {
                 let t: Vec<usize> = t.iter().map(|&i| i as usize).collect();
@@ -285,6 +285,53 @@ fn jede_haelfte_im_licht_ihrer_seite() {
         for quad in (0..points.len()).collect::<Vec<_>>().chunks(4) {
             check(f, &points, uvs, quad);
         }
+    }
+}
+
+/// Jede Ecke nennt ihr Fenster, als Modell wie als Quader: Daran hängt, wie es altert.
+#[test]
+fn jede_ecke_kennt_ihr_fenster() {
+    let (_, _, frames, light) = mini();
+    for has in [true, false] {
+        let mut world = World::new();
+        let set = ModelSet {
+            windows: models(|_| has),
+            ..default()
+        };
+        let cut = ViewCut {
+            floor: None,
+            covers: false,
+            levels: Vec::new(),
+        };
+        let (mut meshes, mut materials) = (Assets::default(), Assets::default());
+        let mut commands = world.commands();
+        let all = Frames(frames.clone());
+        spawn(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            (all, &set),
+            &cut,
+            &light,
+        );
+        world.flush();
+        let mut seen = BTreeSet::new();
+        for (mesh, _) in world.query::<(&Mesh3d, &Shared)>().iter(&world) {
+            let mesh = meshes.get(&mesh.0).unwrap();
+            let owners = mesh.attribute(Mesh::ATTRIBUTE_UV_1).unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x2(owners) = owners else {
+                panic!("Nummern fehlen");
+            };
+            let points = points(mesh);
+            assert_eq!(points.len(), owners.len());
+            for (p, &[i, row]) in points.iter().zip(owners) {
+                assert_eq!(row as usize, WINDOW_ROW);
+                let f = &frames[i as usize];
+                assert!((*p - f.origin).length() < 2.0, "{f:?}");
+                seen.insert(i as usize);
+            }
+        }
+        assert_eq!(seen.len(), frames.len());
     }
 }
 
@@ -307,7 +354,14 @@ fn mit_und_ohne_modell() {
         let (mut meshes, mut materials) = (Assets::default(), Assets::default());
         let mut commands = world.commands();
         let at = (&mut meshes, &mut materials);
-        spawn(&mut commands, at.0, at.1, (&frames, &set), &cut, &light);
+        spawn(
+            &mut commands,
+            at.0,
+            at.1,
+            (Frames(frames.clone()), &set),
+            &cut,
+            &light,
+        );
         world.flush();
         let mut parts = world.query::<(&GrayPart, &Visibility, Has<NotShadowCaster>)>();
         let all: Vec<_> = parts.iter(&world).collect();
