@@ -330,6 +330,24 @@ pub fn sources(
             out.push(source(&p.object_type, zone, plan, y, y + p.height_mm));
         }
     }
+    // Die Hoftonnen sind Kulisse und machen trotzdem Schmutz, gleich welcher Farbe. Was
+    // nebeneinandersteht, ist eine Quelle: Je Mesh wirken nur `MAX_SOURCES`.
+    const BIN: &str = "trash_bin";
+    const SIDE_BY_SIDE_MM: i32 = 300;
+    let mut groups: Vec<(PlanRect, [i32; 2])> = Vec::new();
+    for d in &furnishing.decor {
+        if !d.prop.starts_with(BIN) || !known.contains_key(BIN) || indoor(d.place) {
+            continue;
+        }
+        let near = d.way.grow(SIDE_BY_SIDE_MM);
+        match groups.iter_mut().find(|(plan, _)| plan.overlaps(&near)) {
+            Some((plan, _)) => *plan = plan.union_bounds(&d.way),
+            None => groups.push((d.way, [d.min_mm[1], d.max_mm[1]])),
+        }
+    }
+    for (plan, [low, high]) in groups {
+        out.push(source(BIN, OUTSIDE, plan, low, high));
+    }
     out
 }
 
@@ -495,5 +513,9 @@ mod tests {
             let of_kind = sources.iter().filter(|s| s.kind == kind);
             assert!(of_kind.clone().all(|s| (s.zone != OUTSIDE) == inside));
         }
+        // Auch die Tonnen der beiden Höfe, die nur Kulisse sind, je Müllplatz eine Quelle.
+        let objects = furnishing.placements.iter();
+        let objects = objects.filter(|p| p.object_type == "trash_bin").count();
+        assert_eq!(count("trash_bin"), objects + 2);
     }
 }

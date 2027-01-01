@@ -279,7 +279,7 @@ pub fn nav_input(
         cuts.extend(
             decor
                 .filter(|d| d.floor == s.floor && d.blocks)
-                .map(|d| d.plan()),
+                .map(|d| d.way),
         );
         cuts.extend(
             gb.stairs

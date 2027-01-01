@@ -1,6 +1,6 @@
 # 0070 – Räumung und Rückweg des Spielers
 
-- **Status:** vorgeschlagen, sechzehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, ein Punkt festgelegt, fünfzehn vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (M4, Aufgabe 4.9, Issue #171)
 - **Ergänzt:** 0017 (Notunterkunft), 0027 (Tafel), 0031 (Mietverträge), 0050 (Der Spieler als
@@ -16,6 +16,9 @@ Fragen 2, 4, 5 und 13 in #178 gelten vorläufig die Empfehlungen dort.
 ## Entscheidung
 
 ### Mahnwesen
+
+**Festgelegt (Peter, 2026-12-31):** Volle Zahlung nach der Kündigung rettet dem Spieler bis zur Räumung die
+Wohnung. Für Bewohner gilt das nicht.
 
 - Die Fristen aus Notiz 0031 bleiben: fällig an Tag 7, Mahnung 8, zweite Mahnung mit 5 % Gebühr 14,
   Kündigung 21, Räumung 28. Mahnung und zweite Mahnung nennen jetzt den nächsten Termin.
@@ -105,8 +108,7 @@ weniger als eine Woche für Spaß und Gesellschaft.
 
 ## Vorläufig, Fragen an Peter
 
-1. **Volle Zahlung heilt die Kündigung bis zur Räumung,** Teilzahlung nicht, Bewohner nie.
-   Empfehlung: so lassen.
+1. **Festgelegt (Peter, 2026-12-31): Volle Zahlung heilt die Kündigung bis zur Räumung,** Bewohner nie.
 2. **Am Morgen der Räumung wird noch abgebucht,** wenn es für alles reicht. Empfehlung: so lassen,
    sonst verlöre er die Wohnung mit dem Geld auf dem Konto.
 3. **Eingabe im Postfach zahlt sofort,** ohne Rückfrage und auch Teilbeträge. Empfehlung: ausprobieren.

@@ -211,7 +211,11 @@ fn boxes<'a>(
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let bare = furn.decor.iter().filter(|d| models.of(d).is_none());
     for d in bare.filter(|d| d.blocks) {
-        let cuboid = [d.min_mm, d.max_mm].map(|c| c.map(mm_to_meters));
+        let cuboid = [
+            [d.way.x0, d.min_mm[1], d.way.y0],
+            [d.way.x1, d.max_mm[1], d.way.y1],
+        ]
+        .map(|c| c.map(mm_to_meters));
         out.entry(level(d))
             .or_default()
             .push((cuboid, Some(d.place)));
