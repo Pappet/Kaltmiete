@@ -71,6 +71,10 @@
 //! `rueckblick … auf` öffnet den Tagesrückblick (Notiz 0062), sobald es einen gibt; von selbst
 //! kommt er in Aufnahmen nicht. Er bleibt offen, bis `rueckblick … zu` kommt.
 //!
+//! `menue Tag Uhrzeit SEITE` zeigt eine Seite des Menüs (Notiz 0074) mit Beispielen:
+//! `start`, `spiel`, `name`, `laden`, `abgelehnt` oder `bericht`, bis `menue … zu` kommt. Es
+//! liest und schreibt keinen Spielstand.
+//!
 //! Weil die Antwort erst mit dem nächsten Tick kommt und die Pose eines `fp:`-Bilds einen
 //! Tick vorher, brauchen diese Zeilen mindestens eine Sekunde Abstand. Wer in einem anderen
 //! Raum steht als eben noch, bricht ab, was er tat, und nach 900 Ticks ohne neue Pose
@@ -114,8 +118,8 @@ pub struct ShotLine {
     pub acts: Vec<ActLine>,
 }
 
-/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `rueckblick`, `ruhe`, `warten` oder
-/// `kasse`.
+/// Eine Zeile `wahl`, `abbruch`, `melden`, `postfach`, `rueckblick`, `ruhe`, `warten`,
+/// `kasse` oder `menue`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActLine {
     pub line: usize,
@@ -147,7 +151,30 @@ pub enum ActSpec {
     Lapse(Option<SimTime>),
     /// Tippt an der Kasse.
     Till(Vec<Press>),
+    /// Zeigt eine Seite des Menüs mit Beispielen, oder keine mehr.
+    Menu(Option<MenuShot>),
 }
+
+/// Seite des Menüs in einer Aufnahme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuShot {
+    Start,
+    Playing,
+    Name,
+    Load,
+    Refused,
+    Report,
+}
+
+const MENU_SHOTS: [(&str, Option<MenuShot>); 7] = [
+    ("start", Some(MenuShot::Start)),
+    ("spiel", Some(MenuShot::Playing)),
+    ("name", Some(MenuShot::Name)),
+    ("laden", Some(MenuShot::Load)),
+    ("abgelehnt", Some(MenuShot::Refused)),
+    ("bericht", Some(MenuShot::Report)),
+    ("zu", None),
+];
 
 /// Bild oder Handlung, solange die Zeilen noch in einer Liste stehen.
 enum Entry {
@@ -175,6 +202,8 @@ pub struct Series {
     pub light: Option<LightMode>,
     /// Mit Spieler (Zeile `spieler`).
     pub player: bool,
+    /// Zeigt das Menü (Zeile `menue`).
+    pub menu: bool,
 }
 
 /// Tag ab 1 und Uhrzeit.
@@ -232,6 +261,15 @@ fn parse_act(cols: &[&str]) -> Result<(SimTime, ActSpec), String> {
             Ok((parse_time(day, clock)?, ActSpec::Recap(*way == "auf")))
         }
         ["rueckblick", ..] => Err("erwartet `rueckblick Tag Uhrzeit auf|zu`".into()),
+        ["menue", day, clock, page] => {
+            let found = MENU_SHOTS.iter().find(|(name, _)| name == page);
+            let Some((_, page)) = found else {
+                let names = MENU_SHOTS.map(|(name, _)| name).join("|");
+                return Err(format!("Seite {names} erwartet, nicht `{page}`"));
+            };
+            Ok((parse_time(day, clock)?, ActSpec::Menu(*page)))
+        }
+        ["menue", ..] => Err("erwartet `menue Tag Uhrzeit SEITE`".into()),
         ["ruhe", day, clock] => Ok((parse_time(day, clock)?, ActSpec::Rest)),
         ["ruhe", ..] => Err("erwartet `ruhe Tag Uhrzeit`".into()),
         ["warten", day, clock, "offen"] => Ok((parse_time(day, clock)?, ActSpec::Lapse(None))),
@@ -325,7 +363,15 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
         }
         if matches!(
             cols[0],
-            "wahl" | "abbruch" | "melden" | "postfach" | "rueckblick" | "ruhe" | "warten" | "kasse"
+            "wahl"
+                | "abbruch"
+                | "melden"
+                | "postfach"
+                | "rueckblick"
+                | "ruhe"
+                | "warten"
+                | "kasse"
+                | "menue"
         ) {
             if !player {
                 return Err(err(format!("`{}` braucht vorher `spieler`", cols[0])));
@@ -379,11 +425,14 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
     if let Some(w) = paths.windows(2).find(|w| w[0] == w[1]) {
         return Err(format!("Datei doppelt: {}", w[0].display()));
     }
+    let mut acts = shots.iter().flat_map(|s| &s.acts);
+    let menu = acts.any(|a| matches!(a.what, ActSpec::Menu(_)));
     Ok(Series {
         shots,
         lod0,
         light,
         player,
+        menu,
     })
 }
 
@@ -665,21 +714,25 @@ warten 2 07:01 offen
         assert!(!parse(two, Path::new("")).unwrap().player);
     }
 
-    /// Jede mitgelieferte Serie ist lesbar, und nur diese fünf haben einen Spieler. Die
+    /// Jede mitgelieferte Serie ist lesbar, und nur diese haben einen Spieler, nur eine zeigt das Menü. Die
     /// Szenarien daneben sind gültig und beginnen mit ihm, eines mit einem Defekt.
     #[test]
     fn mitgelieferte_serien() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
-        let mut players = Vec::new();
+        let (mut players, mut menus) = (Vec::new(), Vec::new());
         let files = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path());
         for path in files.filter(|p| p.extension().is_some_and(|e| e == "txt")) {
             let text = std::fs::read_to_string(&path).unwrap();
             let series = parse(&text, Path::new("")).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            if series.menu {
+                menus.push(path.file_stem().unwrap().to_owned());
+            }
             if series.player {
                 players.push(path.file_stem().unwrap().to_owned());
             }
         }
         players.sort();
+        assert_eq!(menus, ["menue"]);
         assert_eq!(
             players,
             [
@@ -687,6 +740,7 @@ warten 2 07:01 offen
                 "autopilot",
                 "jobs",
                 "kasse",
+                "menue",
                 "rueckblick",
                 "spieler",
                 "stelle",
@@ -722,6 +776,9 @@ warten 2 07:01 offen
             "# nur Kommentar",
             "lod0 Peter",
             "lod0\n2 04:48 uebersicht alle a.png",
+            "menue 1 07:00 start\n1 07:01 uebersicht alle a.png",
+            "spieler\nmenue 1 07:00 sonstwas\n1 07:01 uebersicht alle a.png",
+            "spieler\nmenue 1 07:00\n1 07:01 uebersicht alle a.png",
             "lod0 Peter Schwarz\n2 04:48 uebersicht alle a.png",
         ] {
             assert!(parse(bad, out).is_err(), "{bad}");

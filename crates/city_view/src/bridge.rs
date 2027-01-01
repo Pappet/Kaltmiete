@@ -217,6 +217,21 @@ impl Clockwork {
         }
     }
 
+    /// Takt für einen anderen Spielstand: 1×, ohne Pause. Was die Kommandozeile gewählt hat,
+    /// bleibt.
+    pub fn renewed(&self) -> Self {
+        Self {
+            x1: self.x1,
+            compare_x1: self.compare_x1,
+            frame_budget: self.frame_budget,
+            log: IntentLog {
+                entries: Vec::new(),
+                full: self.log.full,
+            },
+            ..Self::new(TimeScale::X1)
+        }
+    }
+
     /// Wählt die Ticks je Echtsekunde bei 1× und schaltet den Vergleich ein
     /// (`--x1`).
     pub fn compare(&mut self, x1: u32) {

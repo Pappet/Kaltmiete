@@ -16,7 +16,7 @@ mod acts;
 pub mod cost;
 mod gear;
 mod levels;
-mod motion;
+pub mod motion;
 mod pose;
 mod read;
 mod seats;
