@@ -68,6 +68,9 @@ Alle hängen über 2,0 m und haben deshalb keinen Kollider (Notiz 0075).
 
 - Simulation, Hashes und Spielstände bleiben gleich. Die Prüfsumme des Contents ändert sich wie
   bei jeder Kulisse.
+- Die 22 Lampen in Innenräumen bringen 17 240 Dreiecke, 33 Meshes und 9 Materialien. Die Zahl der
+  Sammelaufrufe blieb in Bruchbude, Bäckerei und Übersicht gleich, auch für Schatten und Glas
+  (Lavapipe, 12:00). Die Bildrate auf einer Grafikkarte ist nicht gemessen.
 - Neue Lampen brauchen nur einen Eintrag im Content. Eine neue Oberfläche kostet sechs Zeilen zu
   je 66 Texeln.
 - Die Röhre leuchtet kühl, das Raumlicht bleibt warm (Notiz 0044): Jeder Raum hat dieselbe

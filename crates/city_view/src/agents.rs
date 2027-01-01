@@ -371,6 +371,7 @@ pub(crate) mod tests {
             action: None,
             walked: None,
             slot_step: None,
+            luggage: false,
         }
     }
 

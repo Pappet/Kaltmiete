@@ -25,6 +25,7 @@ use crate::climate::{ClimateExposure, RoomClimate};
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::craft::{CraftCatalog, CraftCounters, CraftJobs, Job, JobId};
 use crate::day_plan::{DayPlanTracker, DayPlans, Role, RoleCatalog};
+use crate::departure::Departures;
 use crate::determinism::{agent_rng, object_rng};
 use crate::economy::{AccountDirectory, BenefitStats, Ledger, StandingOrders, plan_accounts};
 use crate::events::{Call, CallKey, Calls, Inbox, Interrupted};
@@ -104,6 +105,9 @@ pub struct SimState {
     standing_orders: StandingOrders,
     benefits: BenefitStats,
     contracts: SavedContracts,
+    /// Leer in Ständen vor Issue #206: Bis dahin verschwanden Ausgezogene sofort.
+    #[serde(default)]
+    departures: Departures,
     /// Leer in Ständen vor Issue #56; der nächste Morgen legt die Einträge an.
     #[serde(default)]
     satisfaction: Satisfaction,
@@ -467,6 +471,7 @@ impl SimWorld {
             standing_orders: world.resource::<StandingOrders>().clone(),
             benefits: world.resource::<BenefitStats>().clone(),
             contracts: saved_contracts(world),
+            departures: world.resource::<Departures>().clone(),
             satisfaction: world.resource::<Satisfaction>().clone(),
             mailbox: world.resource::<Mailbox>().clone(),
             lapse: world.resource::<Lapse>().0.clone(),
@@ -628,6 +633,7 @@ fn fill(
         standing_orders,
         benefits,
         contracts,
+        mut departures,
         satisfaction,
         mailbox,
         lapse,
@@ -719,6 +725,13 @@ fn fill(
         }
         restore_agent(world, seed, agent);
     }
+    for departure in departures.0.values_mut() {
+        if !keep_bodies && departure.body.take().is_some() {
+            dropped += 1;
+        }
+        world.resource_mut::<FullCount>().0 += u32::from(departure.body.is_some());
+    }
+    world.insert_resource(departures);
     crate::player::relink_player(world);
     // Stände von vor dem Rückblick.
     crate::player::recap::begin(world, now);
