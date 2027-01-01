@@ -9,6 +9,7 @@ use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, generate_day_plans_system,
     next_day_plan_window_tick,
 };
+use crate::departure::Departures;
 use crate::determinism::{StateHasher, agent_rng, object_rng};
 use crate::economy::{
     AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
@@ -209,6 +210,8 @@ impl SimWorld {
         world.insert_resource(Contracts::default());
         world.insert_resource(RentRules::from_registry(registry));
         world.insert_resource(RentEvents::default());
+        // Ausgezogene auf dem Weg zur Tram (Issue #206): im Hash, ohne sie nichts.
+        world.insert_resource(Departures::default());
         // Zufriedenheit und Pflichtobjekte (Issue #56): nur `Satisfaction`
         // steht im Hash.
         crate::satisfaction::init(&mut world, registry);
@@ -264,12 +267,14 @@ impl SimWorld {
             // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
             // Der Spieler kommt nach dem Abschluss (Notiz 0050): Was in diesem
             // Tick endet, ist fertig, bevor er abbricht oder neu wählt.
-            // Danach rücken die Körper in LOD 0 auf diesen Tick vor.
+            // Danach rücken die Ausgezogenen und die Körper in LOD 0 auf diesen
+            // Tick vor.
             (
                 advance_tasks,
                 advance_interactions,
                 crate::player::act,
                 settle_queues,
+                crate::departure::advance,
                 advance_bodies,
             )
                 .chain()
@@ -508,10 +513,18 @@ impl SimWorld {
         self.world.get::<SimLod>(entity).map(|lod| lod.level)
     }
 
-    /// Körper eines Agenten in LOD 0.
+    /// Körper eines Agenten oder eines Ausgezogenen ([`Self::departures`]) in LOD 0.
     pub fn body(&self, id: AgentId) -> Option<&Body> {
-        let &entity = self.world.resource::<AgentIndex>().0.get(&id)?;
-        self.world.get::<Body>(entity)
+        match self.world.resource::<AgentIndex>().0.get(&id) {
+            Some(&entity) => self.world.get::<Body>(entity),
+            None => crate::nav::departing::body(&self.world, id),
+        }
+    }
+
+    /// Wer ausgezogen und noch mit dem Koffer auf dem Weg zur Tram ist (Issue #206). Sie
+    /// sind keine Agenten mehr.
+    pub fn departures(&self) -> &Departures {
+        self.world.resource::<Departures>()
     }
 
     /// Körper, den der Agent `id` beim Aufstufen am Slot bekäme, solange er in
@@ -1330,7 +1343,7 @@ impl SimWorld {
     /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
     /// nächster Interaktionsabschluss, nächster Verfall einer Reservierung,
     /// nächstes 04:00-Tagesplan-Fenster (falls
-    /// Rollen-Agenten vorhanden), Ende des Zeitraffers, `target`. Das Ergebnis ist identisch zum Lauf
+    /// Rollen-Agenten vorhanden), nächste Ankunft eines Ausgezogenen, Ende des Zeitraffers, `target`. Das Ergebnis ist identisch zum Lauf
     /// ohne Sprung. Solange es Agenten in LOD 0 gibt oder ein Fokus welche
     /// heben kann, wird nicht gesprungen: Körper bewegen sich in jedem Tick,
     /// und wer unterwegs ist, kommt dem Fokus auch ohne Ereignis näher.
@@ -1396,6 +1409,7 @@ impl SimWorld {
             "Fahrplan der Betriebe veraltet"
         );
         let shift = crate::player::job::next_due(&self.world, now);
+        let departure = self.world.resource::<Departures>().next_due();
         let bound = [
             wake,
             intent,
@@ -1404,6 +1418,7 @@ impl SimWorld {
             plan_window,
             business,
             shift,
+            departure,
         ]
         .into_iter()
         .flatten()
@@ -1524,6 +1539,9 @@ impl SimWorld {
         // Mietverträge mit Zählern (Issue #55); Indizes, Regeln und die
         // Zeitleiste nicht.
         self.world.resource::<Contracts>().hash_into(&mut h);
+        // Ausgezogene auf dem Weg (Issue #206); ohne sie nichts.
+        let departures = self.world.resource::<Departures>();
+        departures.hash_into(&mut h, mask_lod0);
         // Zufriedenheit der Mieter (Issue #56); Teilfaktoren und Regeln nicht.
         self.world.resource::<Satisfaction>().hash_into(&mut h);
         // Schwarzes Brett (Issue #170); ohne Spieler nichts.
