@@ -67,7 +67,7 @@ fn table() -> Vec<Entry> {
             population::Households, household::HouseholdChores,
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
             goods::Items, goods::ItemClaims, business::Businesses,
-            maintenance::Defects, craft::CraftJobs, rent::Contracts,
+            maintenance::Defects, craft::CraftJobs, rent::Contracts, departure::Departures,
             satisfaction::Satisfaction, player::mailbox::Mailbox,
             player::lapse::Lapse, player::gig::GigBoard, player::lodging::Lodging,
             player::lamp::HandLamps, player::door::OpenDoors,

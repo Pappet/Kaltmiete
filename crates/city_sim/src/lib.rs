@@ -32,6 +32,7 @@ pub mod climate;
 pub mod components;
 pub mod craft;
 pub mod day_plan;
+pub mod departure;
 pub mod determinism;
 pub mod economy;
 pub mod events;
@@ -75,6 +76,7 @@ pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
 };
+pub use departure::{Departure, DepartureLeg, Departures};
 pub use economy::{
     Account, AccountId, BenefitStats, Booking, BookingError, BookingPurpose, Bookings, Ledger,
     Party, StandingOrder, StandingOrders,

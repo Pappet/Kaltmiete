@@ -33,6 +33,7 @@ tracy = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber", "dep:tracing
 city_sim = { workspace = true, features = ["test-hooks"] }
 # Linie der Ansicht in LOD 2, gegen die tests/lod0.rs aufgestufte Körper misst.
 city_scene.workspace = true
+rmp-serde.workspace = true
 
 [lints]
 workspace = true

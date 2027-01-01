@@ -1,5 +1,5 @@
 # Berliner Überflurhydrant (props/street/hydrant_berlin.glb)
-# Kaltmiete Basic Asset – Verwitterter Berliner Gusseisen-Überflurhydrant (80er/90er Jahre) in verblasstem Ochsenblutrot mit dunklem Schraubflansch, seitlichen Storz-Blindkappen an Kettenbügeln, Frontabgang und fünfeckiger Betätigungsmutter (ca. 28 × 28 × 88 cm), Boden bei z = 0.
+# Kaltmiete Basic Asset – Verwitterter Berliner Gusseisen-Überflurhydrant (80er/90er Jahre) in verblasstem Ochsenblutrot mit dunklem Schraubflansch, seitlichen Storz-Blindkappen, Frontabgang und fünfeckiger Betätigungsmutter (ca. 28 × 28 × 88 cm), Boden bei z = 0.
 # Ausrichtung: Frontabgang nach -y, symmetrisch um x = 0, Boden exakt bei z = 0.
 
 # --- 1. Dunkler Gusseisen-Bodenflansch mit Ankerschrauben ---
@@ -11,7 +11,7 @@ _base_flange = revolve([
     (0.098, 0.034),
     (0.092, 0.058),
     (0.000, 0.058),
-], segs=24)
+], segs=14)
 
 # Acht Sechskant-Ankerschrauben auf dem Flanschring
 _base_bolts = [
@@ -21,13 +21,7 @@ _base_bolts = [
 ]
 
 # Sechs kleine Verbindungsschrauben am Haubenflansch (oben)
-_bonnet_bolts = [
-    cyl(0.006, 0.012, segs=6, z0=0.730)
-      | move(0.088 * cos((30 + i * 60) * pi / 180), 0.088 * sin((30 + i * 60) * pi / 180), 0)
-    for i in range(6)
-]
-
-hydrant_base = union([_base_flange] + _base_bolts + _bonnet_bolts)
+hydrant_base = union([_base_flange] + _base_bolts)
   | smooth(35)
   | mat("hydrant_flange_iron", color=(0.16, 0.17, 0.19), metallic=0.72, roughness=0.52)
 
@@ -64,19 +58,19 @@ _barrel_raw = revolve([
     (0.032, 0.826),
     (0.018, 0.832),
     (0.000, 0.834),
-], segs=24)
+], segs=14)
 
 # Seitliche Gusseisen-Abgangsstutzen (±x) bei z = 0.595
-_nozzle_side_r = cyl(0.042, 0.072, segs=16, z0=0.0)
+_nozzle_side_r = cyl(0.042, 0.072, segs=10, z0=0.0)
   | rot(0, 90, 0)
   | move(0.048, 0, 0.595)
 
-_nozzle_side_l = cyl(0.042, 0.072, segs=16, z0=0.0)
+_nozzle_side_l = cyl(0.042, 0.072, segs=10, z0=0.0)
   | rot(0, -90, 0)
   | move(-0.048, 0, 0.595)
 
 # Vorderer Gusseisen-Abgangsstutzen (-y) bei z = 0.585 (etwas kräftiger)
-_nozzle_front = cyl(0.048, 0.076, segs=16, z0=0.0)
+_nozzle_front = cyl(0.048, 0.076, segs=10, z0=0.0)
   | rot(90, 0, 0)
   | move(0, -0.048, 0.585)
 
@@ -99,8 +93,8 @@ hydrant_body = union([
 
 # --- 3. Stumpfe Aluminium-Storz-Blindkappen mit Knaggen ---
 # Seitliche Kappe rechts (+x)
-_cap_r_disc = cyl(0.046, 0.022, segs=16, z0=0.0)
-_cap_r_front = cyl(0.036, 0.010, segs=16, z0=0.020)
+_cap_r_disc = cyl(0.046, 0.022, segs=10, z0=0.0)
+_cap_r_front = cyl(0.036, 0.010, segs=10, z0=0.020)
 _cap_r_lug1 = box(0.016, 0.014, 0.014) | move(0.046, 0, 0.012)
 _cap_r_lug2 = box(0.016, 0.014, 0.014) | move(-0.046, 0, 0.012)
 _cap_r = union([_cap_r_disc, _cap_r_front, _cap_r_lug1, _cap_r_lug2])
@@ -108,8 +102,8 @@ _cap_r = union([_cap_r_disc, _cap_r_front, _cap_r_lug1, _cap_r_lug2])
   | move(0.114, 0, 0.595)
 
 # Seitliche Kappe links (-x)
-_cap_l_disc = cyl(0.046, 0.022, segs=16, z0=0.0)
-_cap_l_front = cyl(0.036, 0.010, segs=16, z0=0.020)
+_cap_l_disc = cyl(0.046, 0.022, segs=10, z0=0.0)
+_cap_l_front = cyl(0.036, 0.010, segs=10, z0=0.020)
 _cap_l_lug1 = box(0.016, 0.014, 0.014) | move(0.046, 0, 0.012)
 _cap_l_lug2 = box(0.016, 0.014, 0.014) | move(-0.046, 0, 0.012)
 _cap_l = union([_cap_l_disc, _cap_l_front, _cap_l_lug1, _cap_l_lug2])
@@ -117,8 +111,8 @@ _cap_l = union([_cap_l_disc, _cap_l_front, _cap_l_lug1, _cap_l_lug2])
   | move(-0.114, 0, 0.595)
 
 # Vordere Kappe (-y), leicht größer für den Hauptabgang
-_cap_f_disc = cyl(0.052, 0.024, segs=16, z0=0.0)
-_cap_f_front = cyl(0.040, 0.011, segs=16, z0=0.022)
+_cap_f_disc = cyl(0.052, 0.024, segs=10, z0=0.0)
+_cap_f_front = cyl(0.040, 0.011, segs=10, z0=0.022)
 _cap_f_lug1 = box(0.018, 0.015, 0.015) | move(0.052, 0, 0.013)
 _cap_f_lug2 = box(0.018, 0.015, 0.015) | move(-0.052, 0, 0.013)
 _cap_f = union([_cap_f_disc, _cap_f_front, _cap_f_lug1, _cap_f_lug2])
@@ -129,21 +123,12 @@ hydrant_caps = union([_cap_r, _cap_l, _cap_f])
   | smooth(30)
   | mat("hydrant_aluminum", color=(0.66, 0.68, 0.69), metallic=0.80, roughness=0.40)
 
-# --- 4. Dunkler Stahl: Fünfkant-Betätigungsmutter & Halteketten ---
+# --- 4. Dunkler Stahl: Fünfkant-Betätigungsmutter ---
 # Fünfeckige DIN-Überflurhydranten-Mutter auf der Domhaube bis z = 0.880
-_nut_washer = cyl(0.028, 0.016, segs=16, z0=0.824)
+_nut_washer = cyl(0.028, 0.016, segs=10, z0=0.824)
 _nut_pent = cyl(0.020, 0.044, segs=5, z0=0.836)
 _nut_top = cyl(0.015, 0.008, segs=5, z0=0.872)
 
-# Stilisierte bogenförmige Ketten/Sicherungsbügel zwischen Kappe und Öse am Schaft
-_chain_r = arc_tube(center=(0, 0, 0), rx=0.024, rz=0.048, start=180, end=360, r=0.004)
-  | move(0.098, 0, 0.556)
-_chain_l = arc_tube(center=(0, 0, 0), rx=0.024, rz=0.048, start=180, end=360, r=0.004)
-  | move(-0.098, 0, 0.556)
-_chain_f = arc_tube(center=(0, 0, 0), rx=0.026, rz=0.052, start=180, end=360, r=0.004)
-  | rot(0, 0, 90)
-  | move(0, -0.100, 0.542)
-
-hydrant_hardware = union([_nut_washer, _nut_pent, _nut_top, _chain_r, _chain_l, _chain_f])
+hydrant_hardware = union([_nut_washer, _nut_pent, _nut_top])
   | smooth(25)
   | mat("hydrant_steel_dark", color=(0.24, 0.25, 0.27), metallic=0.82, roughness=0.38)

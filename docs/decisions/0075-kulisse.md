@@ -1,6 +1,6 @@
 # 0075 – Kulisse: Props ohne Funktion
 
-- **Status:** vorgeschlagen, zwei Punkte vorläufig
+- **Status:** vorgeschlagen, ein Punkt festgelegt, fünf vorläufig (vier davon im Nachtrag)
 - **Datum:** 2026-12-31
 - **Phase:** 4 (Issue #270)
 - **Berührt:** 0033 (Graubox), 0035 (Posen und Grundflächen), 0036 (Navigation),
@@ -33,7 +33,7 @@ damit sich dort nichts in die Quere kommt.
 
 **3. Ein Katalog mit Maßen.** Validator und Navigation brauchen Maße, die GLBs liegen aber
 nicht im Repository. `scripts/measure-props.py` misst Hüllquader und Dreiecke aller gebauten
-Props (187) und schreibt `content/decor/props.ron`. Ein Eintrag nennt nur noch die ID. Weicht
+Props (217) und schreibt `content/decor/props.ron`. Ein Eintrag nennt nur noch die ID. Weicht
 ein gelesenes Modell mehr als 1 cm ab, meldet es der Start.
 
 **4. Fünf Arten von Einträgen.** Maße in Metern, Drehung wie bei `PoseDef`.
@@ -43,7 +43,7 @@ ein gelesenes Modell mehr als 1 cm ab, meldet es der Start.
 | `OnObject` | Möbel und Punkt in dessen Koordinaten | jedes Grad | nie |
 | `OnWall` | Raum, Himmelsrichtung der Wand, Mitte entlang der Wand, Unterkante | von der Wand | siehe unten |
 | `OnCeiling` | Raum und Punkt, Oberkante an der Decke | 90°-Schritte | siehe unten |
-| `OnFloor` | Raum und Punkt, bis 0,3 m hoch | jedes Grad | nie (vorläufig, Frage 2) |
+| `OnFloor` | Raum und Punkt, bis 0,3 m hoch | jedes Grad | nie (festgelegt, Frage 2) |
 | `Standing` | Raum und Punkt | 90°-Schritte | immer |
 
 An Wand und Decke ist im Weg, was unter 2,0 m beginnt und je Seite mehr als 0,1 m misst. Was
@@ -114,8 +114,8 @@ Stücke, Props und Dreiecke; fehlt ein Prop, zählt die Messung nicht für das G
 ## Fragen an Peter
 
 1. **Eigene Liste statt Objekttypen ohne Interaktion?** Vorläufig ja.
-2. **Geht der Spieler durch kleine Sachen am Boden hindurch, bis 0,3 m Höhe?** Vorläufig ja,
-   sonst bleibt man an Pizzakartons hängen.
+2. **Festgelegt (Peter, 2026-12-31):** Durch kleine Sachen am Boden bis 0,3 m Höhe läuft man
+   hindurch. Sonst bleibt man an Pizzakartons hängen.
 
 ## Nachtrag: Läden, Büro und Gemeindezentrum (Issue #277, 2027-01-01)
 
@@ -138,3 +138,38 @@ Vorläufig, von der Sitzung entschieden:
    ist jetzt 0,144 m hoch wie das Modell, damit die Kisten aufliegen.
 
 Offen: Lampen (#278).
+
+## Nachtrag: Straße und Höfe (Issues #276 und #295, 2026-12-31)
+
+**Festgelegt (Peter, 2026-12-31):** Eisenzaun am Hof von Haus A, Maschendraht am Hof von Haus B.
+Die Straßenenden sperrt `street_barrier`; für die Tram (#300) bleibt dort später eine Lücke, durch
+die der Spieler nicht kommt. Durch Kleinkram am Boden bis 0,3 m Höhe geht man hindurch (Frage 2).
+
+**Standfläche.** Ein Straßenbaum ist oben 3 m breit und unten 0,3 m. Mit dem Hüllquader sperrte er
+den ganzen Gehweg. Was erst über Kopfhöhe (2,0 m) auslädt, hat deshalb im Katalog `foot`: die
+Grundfläche darunter, gemessen von `measure-props.py`, wenn sie mehr als 15 cm schmaler ist.
+Steht ein solches Prop frei, ist nur `foot` im Weg, in Kollider, Navigation und Vorzonen. Die
+Krone darf über den Rand ihres Orts ragen, in Wänden oder anderer Kulisse stecken darf sie nicht.
+
+**Der Rand ist dicht.** `content/decor/mini/hof_zaun.ron` und `strassenenden.ron` schließen Höfe und
+Straße. Beides prüft `city_graybox/tests/outdoor_rim.rs` gegen die Kollider: Ein Kreis, etwas
+schmaler als der Spieler, findet keinen Weg hinaus, Türen zählen als zu. Der Irrlauf in
+`city_view` kommt nicht mehr an den Rand des Geländes.
+
+- Die Ost- und Westseite der Höfe ist zwischen Nordzaun und Hauswand 7,78 m lang. Dort stehen drei
+  Felder und ein Endfeld von 1,78 m (`courtyard_fence_short`, `chainlink_fence_short`).
+- Zwischen den Schranken bleiben Lücken unter 0,5 m. Die mittlere Schranke je Ende (y = 6,5 m)
+  weicht später der Tram.
+- **Vorläufig:** Auch die übrigen offenen Ränder sind zu, sonst liefe man an den Schranken vorbei:
+  Tore neben Haus C und zwischen Kiosk und Gemeindezentrum, ein Verteilerkasten vor dem Spalt
+  neben der Bäckerei, Maschendraht hinter der Haltestelle.
+
+**Vorläufig, Auswahl und Plätze aller Möbel draußen.** Autos parken nur am nördlichen Rand, südlich
+davon bleibt die Fahrbahn für die Tram frei. Die Laternen leuchten immer, bis #278 sie schaltet.
+
+**Nicht aufgestellt:** `house_number` zeigt die 14, die Häuser sind 3, 5 und 7. `shop_sign` zeigt ein
+Haus und hängt deshalb am Maklerbüro statt an Bäckerei und Kiosk. Der kahle Baum wartet auf
+Jahreszeiten.
+
+**Schmutz** (Notiz 0069): Auch die Tonnen der Höfe verschmutzen ihre Umgebung, obwohl sie nur
+Kulisse sind.

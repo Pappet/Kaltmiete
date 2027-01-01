@@ -2,173 +2,76 @@
 # Kaltmiete Basic Asset – Verwittertes zweiflügeliges Stahl-Hoftor zwischen zwei verputzten/betonierten Torpfeilern
 # (220×24×185 cm), Boden exakt bei z = 0.
 # Ausrichtung: -Y ist Vorderseite/Straßenseite (+Z in glTF), +Y ist Hofseite (-Z in glTF), symmetrisch um x = 0.
+# Ohne Fasen und Booleans, unter 700 Dreiecke. Eine Liste wird vereinigt; was sich durchdringt, sind
+# deshalb eigene Teile.
 
 pillar_x = 0.98
-pillar_w = 0.24
-pillar_d = 0.24
-pillar_shaft_w = 0.23
-pillar_shaft_d = 0.23
 plinth_h = 0.18
-cap_z0 = 1.71
+cap_z0   = 1.71
 pillar_h = 1.85
 
-# Gate-Geometrie: lichte Weite zwischen den Pfeilerschäften = 2 * (0.98 - 0.115) = 1.73 m
-gap_hinge = 0.025
-gap_center = 0.006
-leaf_x_out = pillar_x - pillar_shaft_w / 2 - gap_hinge  # 0.840
-leaf_x_in = gap_center                                  # 0.006
-leaf_w = leaf_x_out - leaf_x_in                         # 0.834
+leaf_out = 0.840
+leaf_in  = 0.006
+leaf_w   = leaf_out - leaf_in
+mid_x    = (leaf_in + leaf_out) / 2
 
-gate_z0 = 0.06
-gate_kick_z1 = 0.60
-gate_z1 = 1.65
-frame_t = 0.040
-frame_d = 0.040
+gate_z0  = 0.06
+kick_z1  = 0.60
+gate_z1  = 1.65
+frame_t  = 0.040
 
-# --- Torpfeiler: Sockel, Kämpferband & abgeschrägte Steinabdeckplatte (Beton) ---
-def _make_plinth(sx) = box(pillar_w, pillar_d, plinth_h, z0=0)
-  | bevel(vertical, 0.008, segs=1)
-  | bevel(top_rim, 0.006, segs=1)
-  | move(sx * pillar_x, 0, 0)
+_sides = [-1, 1]
+def _square(a) = [(-a, -a), (a, -a), (a, a), (-a, a)]
+def _concrete(m) = m | mat("pier_concrete", color=(0.40, 0.39, 0.37), roughness=0.88)
+def _iron(m) = m | mat("gate_iron", color=(0.15, 0.16, 0.17), metallic=0.72, roughness=0.52)
+def _kick(m) = m | mat("kick_steel", color=(0.19, 0.18, 0.18), metallic=0.66, roughness=0.58)
+def _brass(m) = m | mat("lock_brass", color=(0.58, 0.47, 0.27), metallic=0.80, roughness=0.38)
 
-def _make_collar(sx) = box(pillar_w - 0.004, pillar_d - 0.004, 0.055, z0=cap_z0 - 0.045)
-  | bevel(vertical, 0.006, segs=1)
-  | bevel(bottom_rim, 0.004, segs=1)
-  | move(sx * pillar_x, 0, 0)
+# --- Torpfeiler: Sockel, verputzter Schaft, abgeschrägte Abdeckplatte ---
+pier_plinths = _concrete([box(0.240, 0.240, plinth_h, z0=0) | move(s * pillar_x, 0, 0) for s in _sides])
+pier_caps = _concrete([
+    loft([
+        (cap_z0 - 0.040, _square(0.120)),
+        (cap_z0 + 0.050, _square(0.120)),
+        (pillar_h, _square(0.072)),
+    ]) | move(s * pillar_x, 0, 0)
+    for s in _sides
+])
+pier_shafts = [box(0.226, 0.226, 1.56, z0=0.15) | move(s * pillar_x, 0, 0) for s in _sides]
+  | mat("pier_plaster", color=(0.56, 0.53, 0.49), roughness=0.92)
 
-def _make_capstone(sx) = loft([
-    (cap_z0 - 0.005, [(-0.120, -0.120), (0.120, -0.120), (0.120, 0.120), (-0.120, 0.120)]),
-    (cap_z0 + 0.050, [(-0.120, -0.120), (0.120, -0.120), (0.120, 0.120), (-0.120, 0.120)]),
-    (pillar_h,       [(-0.072, -0.072), (0.072, -0.072), (0.072, 0.072), (-0.072, 0.072)]),
-], segs=1) | move(sx * pillar_x, 0, 0)
-
-pillar_stone = union([
-    _make_plinth(-1),
-    _make_plinth(1),
-    _make_collar(-1),
-    _make_collar(1),
-    _make_capstone(-1),
-    _make_capstone(1),
-]) | mat("pier_concrete", color=(0.40, 0.39, 0.37), roughness=0.88)
-
-# --- Torpfeiler: verputzter Altbau-Schaft ---
-def _make_shaft(sx) = box(pillar_shaft_w, pillar_shaft_d, cap_z0 - plinth_h + 0.02, z0=plinth_h - 0.01)
-  | bevel(vertical, 0.008, segs=1)
-  | move(sx * pillar_x, 0, 0)
-
-pillar_plaster = union([
-    _make_shaft(-1),
-    _make_shaft(1),
-]) | mat("pier_plaster", color=(0.56, 0.53, 0.49), roughness=0.92)
-
-# --- Flügelrahmen, Querriegel & vertikale Gitterstäbe (dunkles Anthrazit-Eisen) ---
-_mid_x = (leaf_x_in + leaf_x_out) / 2
-_rail_h = 0.040
-_subrail_z = 1.48
-_subrail_h = 0.024
-_picket_span = (leaf_x_out - frame_t) - (leaf_x_in + frame_t)
-_picket_count = 6
-_picket_pitch = _picket_span / (_picket_count + 1)
-_picket_x0 = leaf_x_in + frame_t
-
-def _make_leaf_frame(sx) = union([
-    # Äußerer und innerer Rahmenpfosten
-    box(frame_t, frame_d, gate_z1 - gate_z0, z0=gate_z0)
-      | bevel(vertical, 0.003, segs=1)
-      | move(sx * (leaf_x_out - frame_t / 2), 0, 0),
-    box(frame_t, frame_d, gate_z1 - gate_z0, z0=gate_z0)
-      | bevel(vertical, 0.003, segs=1)
-      | move(sx * (leaf_x_in + frame_t / 2), 0, 0),
-    # Unterer Riegel, Brüstungsriegel (oberhalb Trittblech), Zwischenriegel, Oberriegel
-    box(leaf_w - 0.02, frame_d, _rail_h, z0=gate_z0)
-      | move(sx * _mid_x, 0, 0),
-    box(leaf_w - 0.02, frame_d, _rail_h, z0=gate_kick_z1 - _rail_h)
-      | move(sx * _mid_x, 0, 0),
-    box(leaf_w - 0.02, 0.026, _subrail_h, z0=_subrail_z - _subrail_h / 2)
-      | move(sx * _mid_x, 0, 0),
-    box(leaf_w - 0.02, frame_d, _rail_h, z0=gate_z1 - _rail_h)
-      | move(sx * _mid_x, 0, 0),
-] + [
-    # Vertikale Eisenstäbe (z = 0.60 .. 1.65 m, sauber in die Riegel eingetaucht)
-    box(0.018, 0.018, gate_z1 - gate_kick_z1, z0=gate_kick_z1 - 0.02)
-      | bevel(vertical, 0.002, segs=1)
-      | move(sx * (_picket_x0 + (i + 1) * _picket_pitch), 0, 0)
-    for i in range(_picket_count)
+# --- Flügel: Rahmenpfosten, Riegel, Gitterstäbe ---
+leaf_stiles = _iron([
+    box(frame_t, 0.040, gate_z1 - gate_z0, z0=gate_z0) | move(s * x, 0, 0)
+    for (s, x) in [(-1, leaf_out - 0.02), (-1, leaf_in + 0.02), (1, leaf_in + 0.02), (1, leaf_out - 0.02)]
+])
+leaf_rails = _iron([
+    box(leaf_w - 0.02, 0.034, h, z0=z) | move(s * mid_x, 0, 0)
+    for (s, z, h) in [
+        (-1, 0.061, 0.040), (-1, 0.560, 0.040), (-1, 1.468, 0.024), (-1, 1.609, 0.040),
+        ( 1, 0.061, 0.040), ( 1, 0.560, 0.040), ( 1, 1.468, 0.024), ( 1, 1.609, 0.040),
+    ]
+])
+_pitch = (leaf_w - frame_t * 2) / 7
+_pickets = [leaf_in + frame_t + (i + 1) * _pitch for i in range(6)]
+leaf_pickets = _iron(
+    [box(0.018, 0.018, 1.040, z0=0.590) | move( x, 0, 0) for x in _pickets] +
+    [box(0.018, 0.018, 1.040, z0=0.590) | move(-x, 0, 0) for x in _pickets]
+)
+hinges = _iron([
+    box(0.060, 0.030, 0.072, at=(s * (leaf_out + 0.012), 0, z))
+    for (s, z) in [(-1, 0.28), (-1, 1.42), (1, 0.28), (1, 1.42)]
 ])
 
-# --- Scharnierbänder & Lagerbolzen an den Pfeiler-Innenseiten ---
-def _make_hinge(sx, hz) = union([
-    # Mauerplatte am Pfeilerschaft (leicht eingelassen für sauberen Anschluss)
-    box(0.020, 0.064, 0.088, at=(sx * (pillar_x - pillar_shaft_w / 2 - 0.001), 0, hz)),
-    # Waagerechter Tragarm zwischen Pfeiler und Flügelrahmen
-    box(gap_hinge + 0.028, 0.028, 0.028, at=(sx * (leaf_x_out + gap_hinge / 2), 0, hz)),
-    # Senkrechte Scharnierhülse im Spalt
-    cyl(0.013, 0.072, segs=14, at=(sx * (leaf_x_out + gap_hinge / 2), 0, hz)),
-])
+# --- Geschlossene Trittbleche mit Sicke ---
+kick_panels = _kick([box(leaf_w - 0.064, 0.016, 0.476, z0=0.092) | move(s * mid_x, 0, 0) for s in _sides])
+kick_ribs = _kick([box(leaf_w - 0.110, 0.028, 0.026, at=(s * mid_x, 0, 0.330)) for s in _sides])
 
-gate_iron = union([
-    _make_leaf_frame(-1),
-    _make_leaf_frame(1),
-    _make_hinge(-1, 0.28),
-    _make_hinge(-1, 1.42),
-    _make_hinge(1, 0.28),
-    _make_hinge(1, 1.42),
-]) | mat("gate_iron", color=(0.15, 0.16, 0.17), metallic=0.72, roughness=0.52)
-
-# --- Untere geschlossene Stahl-Trittbleche (z = 0.06 .. 0.60 m) ---
-_panel_w = leaf_w - frame_t * 2 + 0.016
-_panel_h = gate_kick_z1 - gate_z0 - _rail_h * 2 + 0.016
-_panel_z0 = gate_z0 + _rail_h - 0.008
-
-def _make_kick_panel(sx) = union([
-    box(_panel_w, 0.016, _panel_h, z0=_panel_z0) | move(sx * _mid_x, 0, 0),
-    # Horizontale Versteifungssicke beidseitig
-    box(_panel_w - 0.04, 0.028, 0.026, at=(sx * _mid_x, 0, (gate_z0 + gate_kick_z1) / 2)),
-])
-
-kick_panels = union([
-    _make_kick_panel(-1),
-    _make_kick_panel(1),
-]) | mat("kick_steel", color=(0.19, 0.18, 0.18), metallic=0.66, roughness=0.58)
-
-# --- Zentraler Schlosskasten & Anschlagleiste (Stahl, verwittert) ---
-_lock_z = 1.00
-_lock_h = 0.22
-_lock_w = 0.115
-_lock_d = 0.056
-
-_lock_body = box(_lock_w, _lock_d, _lock_h, at=(leaf_x_in + _lock_w / 2 - 0.002, 0, _lock_z))
-  | bevel(all, 0.003, segs=1)
-_astragal_front = box(0.036, 0.009, gate_z1 - gate_z0 - 0.02, z0=gate_z0 + 0.01)
-  | move(0.008, -frame_d / 2 - 0.003, 0)
-_keeper_plate = box(0.024, 0.048, _lock_h - 0.02, at=(-(leaf_x_in + 0.012), 0, _lock_z))
-  | bevel(all, 0.002, segs=1)
-
-lock_hardware = union([
-    _lock_body,
-    _astragal_front,
-    _keeper_plate,
-]) | mat("lock_steel", color=(0.24, 0.25, 0.27), metallic=0.78, roughness=0.45)
-
-# --- Abgegriffene Messing-Langschilder, Schließzylinder & Klinken (beidseitig) ---
-_hx = leaf_x_in + 0.052
-_handle_z = _lock_z + 0.042
-_key_z = _lock_z - 0.042
-
-def _make_handle_side(sy) = union([
-    # Langschild
-    box(0.042, 0.008, 0.165, at=(_hx, sy * (_lock_d / 2 + 0.003), _lock_z))
-      | bevel(all, 0.0015, segs=1),
-    # Schließzylinder-Rosette
-    cyl(0.013, 0.016, segs=16, axis=y, at=(_hx, sy * (_lock_d / 2 + 0.008), _key_z)),
-    # Klinken-Hals (Spindel)
-    cyl(0.011, 0.044, segs=14, axis=y, at=(_hx, sy * (_lock_d / 2 + 0.022), _handle_z)),
-    # L-förmiger Drückergriff (zeigt weg vom Mittelspalt nach +X)
-    box(0.118, 0.018, 0.022, at=(_hx + 0.048, sy * (_lock_d / 2 + 0.044), _handle_z))
-      | bevel(all, 0.004, segs=1),
-])
-
-lock_brass = union([
-    _make_handle_side(-1),
-    _make_handle_side(1),
-]) | mat("lock_brass", color=(0.58, 0.47, 0.27), metallic=0.80, roughness=0.38)
+# --- Schlosskasten, Anschlagleiste, Langschild und Drücker beidseitig ---
+lock_box = box(0.115, 0.056, 0.220, at=(0.062, 0, 1.000))
+  | mat("lock_steel", color=(0.24, 0.25, 0.27), metallic=0.78, roughness=0.45)
+astragal = box(0.036, 0.012, 1.560, at=(0.008, -0.023, 0.855))
+  | mat("lock_steel", color=(0.24, 0.25, 0.27), metallic=0.78, roughness=0.45)
+lock_plates = _brass([box(0.042, 0.010, 0.165, at=(0.058, s * 0.030, 1.000)) for s in _sides])
+lock_necks = _brass([box(0.018, 0.040, 0.018, at=(0.058, s * 0.052, 1.042)) for s in _sides])
+lock_handles = _brass([box(0.118, 0.016, 0.022, at=(0.106, s * 0.073, 1.042)) for s in _sides])

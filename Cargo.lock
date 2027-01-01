@@ -2656,6 +2656,7 @@ dependencies = [
  "city_save",
  "city_scene",
  "city_sim",
+ "rmp-serde",
  "serde",
  "serde_json",
  "tracing",
