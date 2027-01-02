@@ -17,20 +17,21 @@ use city_save::replay::{REPLAY_FORMAT, ReplayEntry, ReplayHeader, ReplayWriter};
 use city_sim::economy::AccountId;
 use city_sim::player::MessageKind;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{Location, PlaceIndex, Queues, SimWorld, object_id};
+use city_sim::{Location, ObjectIndex, ObjectState, PlaceIndex, Queues, SimWorld, object_id};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 12] = [
+const TEMPLATES: [&str; 13] = [
     "bewerbung",
     "eigenes_haus",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
     "kistenjob",
+    "kneipe",
     "makler",
     "neues_spiel",
     "schichtbeginn",
@@ -384,6 +385,24 @@ fn lagen_der_vorlagen() {
     let board = sim.player_options(object_id("mini", "community_board"));
     assert_eq!(board.len(), 2);
     assert!(board.iter().all(|o| o.blocked.is_none()), "{board:?}");
+
+    // Die Kneipe hat offen, es ist etwas los, und für ihn ist noch Platz.
+    let sim = world(&template("kneipe"));
+    assert_eq!(place(&sim), "sidewalk_b");
+    let (mut free, mut taken) = (0, 0);
+    for chair in 1..=10 {
+        let chair = object_id("mini", &format!("pub_chair_{chair}"));
+        let state = sim.world().resource::<ObjectIndex>().0[&chair];
+        let state = sim.world().get::<ObjectState>(state).unwrap();
+        match state.occupied_slots.is_empty() {
+            true => free += 1,
+            false => taken += 1,
+        }
+    }
+    assert!(taken >= 3 && free >= 2, "{taken} besetzt, {free} frei");
+    let bar = sim.player_options(object_id("mini", "pub_tap_1"));
+    let bar = bar.iter().filter(|o| !o.staff_only);
+    assert_eq!(bar.count(), 5);
 
     // Das Angebot hängt nach dem ersten 5-Minuten-Takt und lässt sich sofort annehmen.
     let mut sim = world(&template("makler"));

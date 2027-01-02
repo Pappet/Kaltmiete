@@ -92,6 +92,7 @@ mod recap_text;
 mod recorder;
 mod reload;
 mod saves;
+mod seated;
 mod session;
 mod shots;
 mod shutter;

@@ -1,0 +1,17 @@
+// Sonntag, Tag 7, 20:50, auf dem Gehweg vor der Kneipe (Notiz 0108): Sie hat bis 23:00 offen, und ab
+// 21:00 kommen die meisten Gäste. Hineingehen, am Ausschank mit `Q` wählen und mit `E` bestellen, am
+// Tresen bezahlen, an einen freien Stuhl setzen. Drei Bier oder Bier und Korn und noch ein Bier sind
+// zu viel.
+//   cargo run --release -p city_view -- --scenario scenarios/start/kneipe.ron
+Scenario(
+    name: "Kneipe",
+    district: "mini",
+    seed: 1,
+    days: 8,
+    start: Some("7 20:50"),
+    player: Some((
+        place: Some("sidewalk_b"),
+        door: Some("pub_taproom"),
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

@@ -61,7 +61,9 @@ pub use gig::{
 pub use hands::REACH_MM;
 pub(crate) use hands::note_deposit;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption, ReportError};
-pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
+pub(crate) use interact::{
+    act, auto_mode, auto_mode_of, drank_too_much, is_player, note_task_event,
+};
 pub use job::{AUTO_QUALITY, JobView, NO_OBJECT, ShiftRating, rated};
 pub use lamp::HandLamps;
 pub use lapse::{ActiveLapse, Halt, HaltReason, Lapse, LapseRules, LastHalt, SHORTEST_LAPSE, Stop};

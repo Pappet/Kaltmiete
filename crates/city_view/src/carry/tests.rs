@@ -364,3 +364,34 @@ fn liste_der_tasche() {
         "leer · I schließt"
     );
 }
+
+/// Ein Glas vom Tresen hält er vor sich, ohne dass die Simulation davon weiß: nur eins, und nur mit
+/// einer freien Hand.
+#[test]
+fn glas_vom_tresen_in_der_hand() {
+    let registry = crate::walk_tests::registry();
+    let held = |id: u32, good: &str, slot: CarrySlot| Held {
+        id: ItemId(id),
+        good: good.into(),
+        qty: 2,
+        slot,
+        unpaid: false,
+    };
+    let shown = |all: &[Held]| {
+        let found = serving(all, &registry)?;
+        Some((found.id.0, found.qty, found.slot))
+    };
+    let (beer, meal) = (
+        held(1, "pub_beer", CarrySlot::Bag),
+        held(2, "pub_meal", CarrySlot::Bag),
+    );
+    let tools = held(3, "tools", CarrySlot::RightHand);
+    let crate_ = held(4, "beer_crate_empty", CarrySlot::BothHands);
+    let snack = held(5, "snack", CarrySlot::Bag);
+    assert_eq!(shown(&[snack.clone()]), None);
+    let both = [snack, beer.clone(), meal];
+    assert_eq!(shown(&both), Some((1, 1, CarrySlot::RightHand)));
+    let busy = [beer.clone(), tools];
+    assert_eq!(shown(&busy), Some((1, 1, CarrySlot::LeftHand)));
+    assert_eq!(shown(&[beer, crate_]), None);
+}

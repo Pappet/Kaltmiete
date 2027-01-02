@@ -1,6 +1,6 @@
 # 0105 – Konzept: eine Eckkneipe für das Viertel
 
-- **Status:** angenommen, alle sechs Fragen von Peter entschieden; K1 und K6 gebaut in Notiz 0107
+- **Status:** angenommen, alle sechs Fragen von Peter entschieden; K1 und K6 gebaut in Notiz 0107, K2 in 0108
 - **Datum:** 2027-01-02
 - **Phase:** nach dem MVP (erster neuer Ort)
 - **Ergänzt:** 0026 (Betriebe), 0063 (Feste Stelle), 0067 (Freizeit), 0075 (Kulisse)

@@ -50,7 +50,7 @@ pub use district::{
 };
 pub use goods::{
     BELONGINGS_TAG, DEPOSIT_TAG, ESTATE_TAG, GIG_BOARD_TAG, GIG_CRATE_TAG, GIG_PALLET_TAG,
-    GIG_RACK_TAG, GIG_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS,
+    GIG_RACK_TAG, GIG_TAG, GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, SERVING_TAG,
     UNPAID_GOODS_TAG, collect_scope, collects_deposit, estate_steps, gig_steps, lodging_steps,
     returns_deposit, taken_good, unit_deposit,
 };

@@ -105,3 +105,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0105 | Konzept: eine Eckkneipe für das Viertel | angenommen, sechs Punkte festgelegt |
 | 0106 | Haus C startet abgenutzt | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
 | 0107 | Kneipe und Kater | vorgeschlagen, sieben Punkte festgelegt (sechs in Notiz 0105), dreizehn vorläufig |
+| 0108 | Der Spieler als Gast in der Kneipe | vorgeschlagen, sieben Punkte vorläufig |

@@ -1,0 +1,24 @@
+# Aufnahmeserie „Gast in der Kneipe“ (Notiz 0108): bestellen, sitzen und trinken, das zweite Mal mit
+# der Nachfrage am Ausschank, und die Meldung, dass es zu viel war.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh:
+#   city_view --headless --scenario scenarios/start/kneipe.ron \
+#     --shots crates/city_view/shots/kneipe.txt --dichte 2 --out DIR
+#
+# Wer Tagesabläufe ändert, prüft, ob Ausschank und Stuhl dann frei sind, und stellt die Zeit des
+# letzten Bilds nach: Die Meldung steht 2 Spielminuten.
+
+spieler
+licht tag
+
+7 20:51     fp:37.2,0,-5.1,0,-14     alle  kneipe_01_bestellen.png
+wahl 7 20:52 37.2,0,-5.1,0,-14 pub_tap_1 goods.take_pub_gedeck
+7 20:53:30  fp:37.2,0,-5.1,0,-14     alle  kneipe_02_glas_in_der_hand.png
+wahl 7 20:54 40.3,0,-5.1,0,-14 pub_counter_1 checkout.pay
+wahl 7 20:58 38.85,0,-0.7,0,-14 pub_chair_4 pub.sit
+7 21:04     fp:38.85,0,-0.7,0,-14    alle  kneipe_03_sitzen.png
+7 21:45     fp:37.2,0,-5.1,0,-14     alle  kneipe_04_noch_eins.png
+wahl 7 21:46 37.2,0,-5.1,0,-14 pub_tap_1 goods.take_pub_beer
+wahl 7 21:48 40.3,0,-5.1,0,-14 pub_counter_1 checkout.pay
+wahl 7 21:52 38.85,0,-0.7,0,-14 pub_chair_4 pub.sit
+7 22:20     fp:38.85,0,-0.7,0,-14    alle  kneipe_05_eins_zu_viel.png

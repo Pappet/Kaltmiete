@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use bevy::app::RunFixedMainLoop;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use city_content::{GIG_CRATE_TAG, ItemSize, Registry};
+use city_content::{GIG_CRATE_TAG, ItemSize, Registry, SERVING_TAG};
 use city_core::{Intent, ItemAction, ItemId, Money, ObjectId, PlaceId};
 use city_physics::prelude::{SpatialQuery, first_hit};
 use city_sim::goods::GoodsError;
@@ -243,9 +243,31 @@ impl Reach<'_> {
     }
 }
 
-fn is_crate(registry: &Registry, good: &str) -> bool {
+fn has_tag(registry: &Registry, good: &str, tag: &str) -> bool {
     let good = registry.goods.get(good);
-    good.is_some_and(|g| g.tags.iter().any(|t| t == GIG_CRATE_TAG))
+    good.is_some_and(|g| g.tags.iter().any(|t| t == tag))
+}
+
+fn is_crate(registry: &Registry, good: &str) -> bool {
+    has_tag(registry, good, GIG_CRATE_TAG)
+}
+
+/// Glas oder Teller vom Tresen trägt er vor sich her, obwohl es für die Simulation in der Tasche
+/// steckt (Notiz 0108): das erste, in einer freien Hand.
+fn serving(all: &[Held], registry: &Registry) -> Option<Held> {
+    let taken = |slot| {
+        let in_use = |h: &Held| h.slot == slot || h.slot == CarrySlot::BothHands;
+        all.iter().any(in_use)
+    };
+    let mut hands = [CarrySlot::RightHand, CarrySlot::LeftHand].into_iter();
+    let slot = hands.find(|&slot| !taken(slot))?;
+    let first = (all.iter()).find(|h| has_tag(registry, &h.good, SERVING_TAG))?;
+    let held = Held {
+        slot,
+        qty: 1,
+        ..first.clone()
+    };
+    Some(held)
 }
 
 fn sim_vec(v: Vec3) -> city_core::Vec3 {
@@ -520,7 +542,9 @@ fn in_hands(
 ) {
     let on_foot = *mode == ViewMode::FirstPerson;
     let room = gig_crates::place(&sim.0);
-    let held = carried(&sim.0).into_iter().filter(|_| on_foot);
+    let mut held = carried(&sim.0);
+    held.extend(serving(&held, &content.registry));
+    let held = held.into_iter().filter(|_| on_foot);
     let held = held.filter(|h| h.slot.is_hand() && !is_crate(&content.registry, &h.good));
     let mut now: Vec<InHand> = held.map(|held| InHand { held, room }).collect();
     for (entity, old) in &shown {

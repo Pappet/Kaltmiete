@@ -110,8 +110,9 @@ fn gruende_sind_kurz_und_lesbar() {
         let shown: Vec<_> = options.iter().filter(|o| !o.staff_only).collect();
         assert!(shown.len() < OFFER_LINES, "Platz für die Tasten: {shown:?}");
         for o in &options {
+            let hint = if o.too_much { TOO_MUCH } else { "" };
             let row = Row {
-                name: registry.interactions[&o.interaction].name.clone(),
+                name: registry.interactions[&o.interaction].name.clone() + hint,
                 id: o.interaction.clone(),
                 price: o.price,
                 ticks: o.ticks,
@@ -337,6 +338,44 @@ fn meldungen() {
     let dropped = [back(5, AbortReason::PlayerAborted)];
     let want = "Zurückgelegt: 2 × Lebensmittel";
     assert_eq!(say(&dropped, Some(5)).as_deref(), Some(want));
+}
+
+/// In der Kneipe (Notiz 0108): das Glas zu viel und was stehen bleibt.
+#[test]
+fn meldungen_in_der_kneipe() {
+    use PlayerEventKind::*;
+    let registry = registry();
+    let say = |events: &[PlayerEvent]| {
+        let text = note(events, None, false, &[], &registry).unwrap();
+        assert_plain(&text);
+        text
+    };
+    let left = |good: &str, closing| {
+        let good = good.to_owned();
+        let qty = 1;
+        event(5, "", ServingLeft { good, qty, closing })
+    };
+    let done = [
+        event(5, "pub.sit", DrankTooMuch),
+        event(5, "pub.sit", Finished),
+    ];
+    let too_much = "Das war eins zu viel\nDas gibt einen Kater";
+    assert_eq!(say(&done), too_much);
+    // Im Zeitraffer kommt im selben Bild oft noch etwas.
+    let later = [done[0].clone(), event(9, "faucet.drink", Finished)];
+    assert!(say(&later).starts_with(too_much), "{}", say(&later));
+    let gone = [
+        event(5, "pub.sit", Aborted(AbortReason::PlayerAborted)),
+        left("pub_beer", false),
+        left("pub_meal", false),
+    ];
+    assert_eq!(
+        say(&gone),
+        "Abgebrochen: In der Kneipe sitzen – Raum verlassen\n\
+         Stehen gelassen: 1 × Bier vom Fass, 1 × Bulette mit Salat"
+    );
+    let shut = [left("pub_coffee", true)];
+    assert_eq!(say(&shut), "Geschlossen, abgeräumt: 1 × Tasse Kaffee");
 }
 
 /// Was er zur Stelle liest, von der Bewerbung bis zum Feierabend.

@@ -2,7 +2,7 @@
 //! zu Startzeit und Mahnstufe gehört.
 
 use crate::balance::{PlayerStartDef, RentBalance};
-use crate::district::{AccessContext, DistrictDef};
+use crate::district::{AccessContext, DistrictDef, PortalDef, PortalKind};
 use crate::objects::SlotBinding;
 use crate::registry::{ContentError, Registry};
 use city_core::rules::Effect;
@@ -102,6 +102,16 @@ impl PlayerStartDef {
         if let Some(till) = &self.till {
             self.check_till(registry, district, till)
                 .map_err(|reason| invalid(till, reason))?;
+        }
+        if let Some(door) = &self.door {
+            let place = self.place.as_deref().unwrap_or_default();
+            let between = |p: &PortalDef| {
+                let ends = [(p.a.as_str(), p.b.as_str()), (&p.b, &p.a)];
+                ends.contains(&(place, door)) && matches!(p.kind, PortalKind::Door { .. })
+            };
+            if !district.portals.iter().any(between) {
+                return Err(invalid(door, format!("keine Tür von `{place}` dorthin")));
+            }
         }
         if let Some(unit) = &self.job {
             check_job(registry, district, unit).map_err(|reason| invalid(unit, reason))?;
@@ -297,6 +307,17 @@ mod tests {
             (r#"start: Some("0 18:00")"#, "()", "nicht lesbar"),
             (friday, r#"(place: Some("mond"))"#, "unbekannter Ort"),
             (friday, r#"(place: Some("outside_work"))"#, "kein Rechteck"),
+            (
+                friday,
+                r#"(place: Some("sidewalk_b"), door: Some("pub_taproom"))"#,
+                "",
+            ),
+            (
+                friday,
+                r#"(place: Some("sidewalk_a"), door: Some("pub_taproom"))"#,
+                "keine Tür",
+            ),
+            (friday, r#"(door: Some("pub_taproom"))"#, "keine Tür"),
             (friday, r#"(job: Some("mond"))"#, "unbekannte Einheit"),
             (friday, r#"(job: Some("kiosk"))"#, "keine offene Stelle"),
             (friday, r#"(job: Some("a_flat_1"))"#, "keine offene Stelle"),

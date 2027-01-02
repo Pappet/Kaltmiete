@@ -51,7 +51,7 @@ use bevy::{
     },
 };
 use city_core::{AgentId, Intent, SimTime};
-use city_sim::player::{PlayerEventKind, Stop};
+use city_sim::player::{PlayerEvent, PlayerEventKind, Stop};
 use city_sim::{NavStats, SimWorld};
 
 use crate::act::Note;
@@ -193,12 +193,12 @@ impl Hud<'_> {
     }
 
     /// Meldung, Einblendung und Zeitraffer zum Zeitpunkt des Bilds, von außen keine.
-    fn set(&mut self, sim: &SimWorld, clock: &Clockwork, eyes: bool) {
+    fn set(&mut self, sim: &SimWorld, clock: &Clockwork, eyes: bool, events: &[PlayerEvent]) {
         let registry = &self.content.registry;
         if let Some(note) = &mut self.note {
             **note = Note::default();
             if eyes {
-                note.still(sim, registry);
+                note.still(sim, events, registry);
             }
         }
         if let (Some(toast), Some(post)) = (&mut self.toast, &self.post) {
@@ -494,12 +494,12 @@ fn play(
         hud.run(&mut sim.0, clock, at);
     }
     // Sonst stünde im Bild als Meldung, was Minuten vorher fertig war.
-    sim.0.drain_player_events();
+    let events = sim.0.drain_player_events();
     for m in sim.0.player_messages().filter(|m| Some(m.id) > known) {
         let at = city_scene::clock_text_seconds(m.at);
         info!("Post {at}: {:?}", m.kind);
     }
-    hud.set(&sim.0, clock, eyes.is_some());
+    hud.set(&sim.0, clock, eyes.is_some(), &events);
     let Some(eyes) = eyes else {
         mode.set_if_neq(ViewMode::Observer);
         return Ok(());

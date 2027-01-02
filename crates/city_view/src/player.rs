@@ -553,7 +553,7 @@ fn step(
 
 /// Setzt die Kamera zwischen die letzten beiden Schritte und stellt dieselbe
 /// Pose für den Takt bereit.
-fn camera(
+pub fn camera(
     time: Res<Time<Fixed>>,
     player: Res<Player>,
     mut pose: ResMut<OutgoingPose>,

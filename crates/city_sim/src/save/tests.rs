@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod deposit;
+mod pub_guest;
 mod status;
 mod substitute;
 

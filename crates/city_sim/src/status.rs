@@ -379,10 +379,11 @@ pub(crate) fn apply_set_status(
 
 /// `entity` hat `glasses` Gläser Alkohol getrunken: Die Zeit, bis alles abgebaut ist,
 /// wächst im Auslösezähler jedes Effekts mit dem Auslöser `Alcohol`. Ab seiner Schwelle ist er
-/// gesetzt (`sampled`) und bricht aus, wenn der Zähler leer ist (`tick`).
-pub(crate) fn drink_alcohol(world: &mut World, entity: Entity, glasses: u32) {
+/// gesetzt (`sampled`) und bricht aus, wenn der Zähler leer ist (`tick`). `true`, wenn er es mit
+/// diesen Gläsern wurde.
+pub(crate) fn drink_alcohol(world: &mut World, entity: Entity, glasses: u32) -> bool {
     if glasses == 0 {
-        return;
+        return false;
     }
     let triggers: Vec<(String, u64, u64)> = (world.resource::<StatusCatalog>().0.iter())
         .filter_map(|(id, def)| match def.trigger {
@@ -398,8 +399,9 @@ pub(crate) fn drink_alcohol(world: &mut World, entity: Entity, glasses: u32) {
         })
         .collect();
     if triggers.is_empty() {
-        return;
+        return false;
     }
+    let mut crossed = false;
     let mut effects = world
         .get::<StatusEffects>(entity)
         .cloned()
@@ -407,9 +409,31 @@ pub(crate) fn drink_alcohol(world: &mut World, entity: Entity, glasses: u32) {
     for (id, more, from) in triggers {
         let progress = effects.progress.entry(id).or_default();
         progress.ticks += more;
+        crossed |= !progress.sampled && progress.ticks >= from;
         progress.sampled |= progress.ticks >= from;
     }
     world.entity_mut(entity).insert(effects);
+    crossed
+}
+
+/// Wäre es nach `glasses` Gläsern in `ticks` zu viel, oder ist es das schon?
+pub(crate) fn would_overdo(world: &World, entity: Entity, glasses: u32, ticks: u64) -> bool {
+    let progress = world.get::<StatusEffects>(entity).map(|s| &s.progress);
+    let catalog = &world.resource::<StatusCatalog>().0;
+    catalog.iter().any(|(id, def)| {
+        let StatusTrigger::Alcohol {
+            hours_per_glass,
+            from_hours,
+        } = def.trigger
+        else {
+            return false;
+        };
+        let old = progress.and_then(|p| p.get(id)).copied();
+        let old = old.unwrap_or_default();
+        let after =
+            old.ticks.saturating_sub(ticks) + hours_to_ticks(hours_per_glass) * u64::from(glasses);
+        old.sampled || after >= hours_to_ticks(from_hours)
+    })
 }
 
 /// Schreibt Status-Effekte und Krankheitstage aller Agenten (nach `AgentId`)

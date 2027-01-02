@@ -99,6 +99,7 @@ In `scenarios/start/`. Alle prüfen Geld- und Warenerhaltung.
 | `schichtbeginn` | Di, Tag 2, 06:50 | auf dem Gehweg vor der Bäckerei, um 07:00 beginnt seine erste Schicht (Notiz 0063) |
 | `bewerbung` | Di, Tag 2, 10:00 | in der Bäckerei, die eine Aushilfe sucht (Notiz 0063) |
 | `eigenes_haus` | Di, Tag 2, 09:45 | auf dem Gehweg vor Haus C, das ihm eben gehört; C3 ist leer, um 10:00 kommen nach einem Inserat die ersten Bewerber (Notiz 0098) |
+| `kneipe` | So, Tag 7, 20:50 | auf dem Gehweg vor der Kneipe, in der gleich die meisten Gäste sind (Notiz 0108) |
 | `kasse_mit_schlange` | Sa, Tag 6, 07:48:50 (bis Notiz 0067 Di, Tag 9, 07:02:30, bis Notiz 0081 Sa 07:51:50) | in der Bäckerei, einer steht an, gleich kommt ein Zweiter |
 | `zahltag` | Mo, Tag 8, 07:55 | fünf Minuten vor Löhnen, Sozialleistung und der ersten Miete |
 | `kalte_wohnung` | Mi, Tag 3, 19:00 | Heizkörper seit Tag 1 kaputt, er friert und ist leicht erkältet |

@@ -1053,8 +1053,8 @@ InteractionsFile(
             modes: [Npc, PlayerAuto],
             effects: [ ConsumeItem ],
         ),
-        // Kneipe (Notiz 0107). Bis K2 nur für Bewohner und den Autopilot. Die Ware nimmt man am
-        // Ausschank, bezahlt am Tresen und verzehrt sie am Platz.
+        // Kneipe (Notizen 0107 und 0108). Die Ware nimmt man am Ausschank, bezahlt am Tresen und
+        // verzehrt sie am Platz.
         Interaction(
             id: "goods.take_pub_beer",
             name: "Bier bestellen",
@@ -1062,7 +1062,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("pub_beer") ],
             advertises: {},
@@ -1074,7 +1074,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("pub_gedeck") ],
             advertises: {},
@@ -1086,7 +1086,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("pub_lemonade") ],
             advertises: {},
@@ -1098,7 +1098,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("pub_coffee") ],
             advertises: {},
@@ -1110,7 +1110,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("pub_meal") ],
             advertises: {},
@@ -1121,8 +1121,6 @@ InteractionsFile(
             name: "In der Kneipe sitzen",
             tags: ["pub.sit"],
             actors: [ Actor(slot: "guest", animation: "sit_relax") ],
-            // Ohne Bestellung bietet die Simulation es dem Spieler nicht an. Er braucht es schon jetzt:
-            // Schaltet er den Autopilot nach dem Bezahlen aus, bliebe das Glas sonst in der Tasche.
             conditions: [ InventoryHasTag("pub_serving") ],
             // Mit Anstehen bleibt ein Besuch unter einer Stunde, wie es `TaskDuration` verlangt.
             duration: Range(Minutes(25), Minutes(45)),

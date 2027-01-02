@@ -84,6 +84,7 @@ pub(crate) fn playing_scenario(
                 AutopilotPlugin,
                 TillPlugin,
                 LettingPlugin,
+                crate::seated::SeatedPlugin,
             ))
             // Von selbst käme er in jedem Test, der schläft.
             .add_plugins(RecapPlugin { auto: false });
@@ -177,7 +178,7 @@ fn front(app: &App, object: &str) -> (Vec3, Vec3) {
 }
 
 /// Sieht ein Möbel an, wie mit der Maus.
-fn look(app: &mut App, object: &str) {
+pub(crate) fn look(app: &mut App, object: &str) {
     let (goal, _) = front(app, object);
     turn(app, goal);
     let dir = goal - foot(app) - Vec3::Y * EYE_HEIGHT;

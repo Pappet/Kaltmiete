@@ -20,6 +20,10 @@ pub const UNPAID_GOODS_TAG: &str = "unpaid_goods";
 /// Vom Status abgeleiteter Tag: eigene, bezahlte Ware. Kein Warentyp darf ihn
 /// führen.
 pub const PAID_GOODS_TAG: &str = "paid_goods";
+
+/// Waren-Tag für alles, was es nur am Platz gibt, wie das Glas in der Kneipe: Der Spieler nimmt
+/// es nicht mit hinaus (Notiz 0108).
+pub const SERVING_TAG: &str = "pub_serving";
 /// Die vom Status abgeleiteten Tags.
 pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 /// Tag jedes Warentyps mit eigenem Pfand (Issue #79); beim Einfügen in die

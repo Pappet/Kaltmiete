@@ -64,7 +64,7 @@ pub fn start_point(args: &Args, scenario: &ScenarioDef, content: &Content) -> (V
     let till = start.and_then(|p| behind_till(content, p.till.as_deref()?));
     let place = start.and_then(|p| p.place.as_deref());
     till.unwrap_or_else(|| {
-        let door = place.and_then(|key| at_door(content, key));
+        let door = place.and_then(|key| at_door(content, key, start?.door.as_deref()));
         let (foot, yaw) = door.unwrap_or_else(|| player::start_point(args.player));
         (foot, yaw, 0.0)
     })
@@ -91,15 +91,23 @@ fn behind_till(content: &Content, key: &str) -> Option<(Vec3, f32, f32)> {
     Some((foot, yaw, -down.atan2(away + PAST_MIDDLE).to_degrees()))
 }
 
-/// Einen Meter vor der ersten Tür von `key`, sonst vor dem ersten Übergang.
-fn at_door(content: &Content, key: &str) -> Option<(Vec3, f32)> {
+/// Einen Meter vor der Tür von `key` nach `to`, ohne `to` vor der ersten, sonst vor dem ersten
+/// Übergang.
+fn at_door(content: &Content, key: &str, to: Option<&str>) -> Option<(Vec3, f32)> {
     let (district, plan) = content.plan()?;
     let meta = plan.place_meta(plan.place_id(key)?)?;
     let rect = meta.rect?;
     let cell = |v: i32| v as f32 * GRID_CELL_METERS as f32;
     let (x0, z0) = (cell(rect.x), cell(rect.y));
     let (x1, z1) = (cell(rect.x + rect.w as i32), cell(rect.y + rect.h as i32));
-    let here = |p: &&city_content::PortalDef| p.a == key || p.b == key;
+    let here = |p: &&city_content::PortalDef| {
+        let other = match key {
+            key if p.a == key => &p.b,
+            key if p.b == key => &p.a,
+            _ => return false,
+        };
+        to.is_none_or(|to| to == other)
+    };
     let mut ways: Vec<_> = district
         .portals
         .iter()

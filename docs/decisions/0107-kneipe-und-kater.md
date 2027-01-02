@@ -135,8 +135,8 @@ Sie löst es nicht und lässt Mieter warten, wie schon in Notiz 0097.
 1. **Grenze zum Kater:** drei Bier in einer Stunde oder vier in dreien. Empfehlung: so lassen und im Spiel ansehen.
 2. **Dauer und Stärke:** 8 bis 12 Stunden, Energie und Spaß sinken 1,3-mal so schnell. Empfehlung: so lassen.
 3. **Keine Krankmeldung durch einen Kater.** Empfehlung: so lassen.
-4. **Ein Hinweis im Moment des Trinkens** („Das war eins zu viel“) fehlt noch; der Spieler liest es erst am Morgen in der
-   Statuszeile. Empfehlung: mit K2 ergänzen, wenn er dort selbst bestellt.
+4. **Ein Hinweis im Moment des Trinkens** („Das war eins zu viel“) fehlte; der Spieler las es erst am Morgen in der
+   Statuszeile. Mit K2 ergänzt (Notiz 0108).
 5. **Preise** wie oben. Empfehlung: so lassen.
 6. **Wie oft Bewohner was bestellen:** etwa 40 Bier, 30 Kaffee, 22 Limonade und 8 Bier mit Korn von 100. Empfehlung: so lassen.
 7. **Laufkundschaft 100 €.** Empfehlung: so lassen.
@@ -154,7 +154,7 @@ Sie löst es nicht und lässt Mieter warten, wie schon in Notiz 0097.
 - **Spielstände von vorher laden nicht mehr** (festgelegt). Der Ladefehler nennt den fehlenden Betrieb.
 - **Ansicht:** Tresen, Stühle, Tische und schlichte Lampen sind zu sehen, Gäste sitzen. Die Tür geht wie jede Ladentür von selbst auf
   (Notiz 0068). Übrige Einrichtung und Ladenschild kommen mit K3,
-  Bestellen von Hand mit K2. Schaltet der Spieler den Autopilot nach dem Bezahlen aus, kann er sich an einen Stuhl setzen
+  Bestellen von Hand kam mit K2 (Notiz 0108). Schaltet der Spieler den Autopilot nach dem Bezahlen aus, kann er sich an einen Stuhl setzen
   und austrinken, sonst bliebe das Glas in seiner Tasche.
 - **Report:** neue Zeile `kneipenbesuche`; der Kater steht in den vorhandenen Zeilen `status_*`.
 - Kommt ein zweites Lokal dazu, kennt `BestPlaceOfType("pub")` beide. Die Freizeit (Notiz 0067) kennt weiter nur den Kiosk.

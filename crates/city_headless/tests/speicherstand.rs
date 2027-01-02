@@ -265,6 +265,7 @@ scenarios! {
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
     start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;
     start_kistenjob: "start/kistenjob.ron", 47, true;
+    start_kneipe: "start/kneipe.ron", 47, true;
     start_makler: "start/makler.ron", 47, true;
     start_neues_spiel: "start/neues_spiel.ron", 47, true;
     start_schichtbeginn: "start/schichtbeginn.ron", 47, true;

@@ -19,9 +19,9 @@ use crate::hud::{
 };
 use crate::player::ViewMode;
 
-/// So viele Zeilen hat das Angebot höchstens, mit den Tasten. Mit dem Namen sind es
-/// sechs.
-pub const OFFER_LINES: usize = 5;
+/// So viele Zeilen hat das Angebot höchstens, mit den Tasten: am Ausschank der Kneipe fünf Posten.
+/// Mit dem Namen sind es sieben.
+pub const OFFER_LINES: usize = 6;
 pub const TEXT_SIZE: f32 = 16.0;
 /// Balken (logische Pixel).
 const BAR: Vec2 = Vec2::new(240.0, 6.0);

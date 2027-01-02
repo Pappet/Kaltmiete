@@ -145,6 +145,10 @@ pub struct PlayerStartDef {
     /// Ort im Viertel, an dem er beginnt; sonst seine Wohnung.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// Ort hinter der Tür von `place`, vor der er beginnt; sonst die erste (Notiz 0108). Nur für die
+    /// Ansicht: In der Simulation zählt `place`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub door: Option<String>,
     /// Theke im Viertel, an deren Kasse er ohne Stelle Personal ist (Notiz 0061). Ohne `place` beginnt er in ihrem Raum, in der Ansicht dahinter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub till: Option<String>,

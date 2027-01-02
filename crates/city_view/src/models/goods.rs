@@ -3,14 +3,16 @@
 //! `GoodsDef::model` nennt das GLB. Gelesen wird es mit den Möbeln beim Start; ohne Datei zeigt
 //! [`crate::loose`] einen Quader.
 
-use city_content::GoodsDef;
+use city_content::{GoodsDef, SERVING_TAG};
 
 use super::*;
 
-/// Was als einzelnes Stück herumliegen kann. Portionsware ohne Größe bleibt in Tasche und Möbel,
-/// die Kiste des Kistenjobs zeichnet [`crate::gig_crates`].
-fn can_lie(good: &GoodsDef) -> bool {
-    good.size.is_some() && !good.tags.iter().any(|t| t == GIG_CRATE_TAG)
+/// Was als einzelnes Stück zu sehen ist: was herumliegen kann, und Glas oder Teller vom Tresen in
+/// seiner Hand ([`crate::carry`]). Andere Portionsware ohne Größe bleibt in Tasche und Möbel, die
+/// Kiste des Kistenjobs zeichnet [`crate::gig_crates`].
+fn is_shown(good: &GoodsDef) -> bool {
+    let has = |tag: &str| good.tags.iter().any(|t| t == tag);
+    (good.size.is_some() || has(SERVING_TAG)) && !has(GIG_CRATE_TAG)
 }
 
 impl ModelSet {
@@ -23,7 +25,7 @@ impl ModelSet {
         report: &mut Report,
     ) {
         let mut files: BTreeMap<&str, Option<Arc<Model>>> = BTreeMap::new();
-        for (id, good) in registry.goods.iter().filter(|(_, g)| can_lie(g)) {
+        for (id, good) in registry.goods.iter().filter(|(_, g)| is_shown(g)) {
             let Some(path) = good.model.as_deref() else {
                 continue;
             };

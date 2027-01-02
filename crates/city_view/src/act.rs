@@ -57,6 +57,8 @@ use crate::till_text::TAKE_OVER;
 pub const NOTE_SECONDS: f32 = 4.0;
 const APPLY: &str = "job.apply";
 const QUIT: &str = "job.quit";
+/// So lange steht, dass es ein Glas zu viel war.
+const TOO_MUCH_SECONDS: f32 = 8.0;
 /// So lange steht die Meldung zur Räumung.
 const EVICTED_SECONDS: f32 = 12.0;
 
@@ -188,9 +190,10 @@ pub struct Note {
 }
 
 impl Note {
-    /// Stand für eine Aufnahme: die Antwort auf die letzte Mängelmeldung, solange sie bei 1×
-    /// stünde. Andere Meldungen gibt es in Aufnahmen nicht.
-    pub fn still(&mut self, sim: &SimWorld, registry: &Registry) {
+    /// Stand für eine Aufnahme: die Antwort auf die letzte Mängelmeldung oder dass ein Glas zu viel
+    /// war, solange sie bei 1× stünde. Andere Meldungen gibt es in Aufnahmen nicht. `events` sind
+    /// die Antworten seit dem letzten Bild.
+    pub fn still(&mut self, sim: &SimWorld, events: &[PlayerEvent], registry: &Registry) {
         let defects = sim.player_defects();
         let last = defects.iter().filter_map(|d| Some((d.reported_at?, d)));
         let last = last.max_by_key(|(at, _)| *at);
@@ -207,6 +210,13 @@ impl Note {
             };
             let text = act_text::note(&[answer], None, false, &defects, registry);
             self.show(text.unwrap_or_default(), NOTE_SECONDS);
+        }
+        let fresh = |e: &PlayerEvent| sim.now() < e.at + ticks_at_x1(TOO_MUCH_SECONDS);
+        let too_much = |e: &&PlayerEvent| e.kind == PlayerEventKind::DrankTooMuch && fresh(e);
+        if let Some(event) = events.iter().find(too_much) {
+            let event = std::slice::from_ref(event);
+            let text = act_text::note(event, None, false, &defects, registry);
+            self.show(text.unwrap_or_default(), TOO_MUCH_SECONDS);
         }
     }
 
@@ -483,6 +493,8 @@ pub fn answers(
                 | PlayerEventKind::FlatAdvertised { .. }
                 | PlayerEventKind::ApplicantAnswered { .. }
                 | PlayerEventKind::LettingRejected(_)
+                | PlayerEventKind::ServingLeft { .. }
+                | PlayerEventKind::DrankTooMuch
         )
     };
     if clock.acts_lost || events.iter().any(|e| answered(&e.kind)) {
@@ -529,8 +541,16 @@ pub fn answers(
         });
     }
     let text = act_text::note(&events, now.quit, offer.closed, &defects, registry);
+    let too_much = events
+        .iter()
+        .any(|e| e.kind == PlayerEventKind::DrankTooMuch);
     if let Some(text) = text.or(left) {
-        note.show(text, NOTE_SECONDS);
+        let seconds = if too_much {
+            TOO_MUCH_SECONDS
+        } else {
+            NOTE_SECONDS
+        };
+        note.show(text, seconds);
     }
     doing.set_if_neq(now);
 }
@@ -606,6 +626,7 @@ pub fn offer(
         let gigs = sim.0.player_gigs();
         let for_sale = sim.0.house_offer();
         let homeless = sim.0.player_homeless();
+        let carried = sim.0.player_carried();
         let rows = options.filter(|o| !o.staff_only).map(|o| {
             // Über 1× kennt die Simulation seinen Ort nicht genau: Nach dem Umschalten
             // rollt er noch aus. Mit der Wahl geht seine Pose hinaus, dann entscheidet sie.
@@ -623,7 +644,11 @@ pub fn offer(
                     Some(offer) if o.interaction == house::BUY => {
                         house::offer(&content.registry, &offer.building)
                     }
-                    _ => offered(&o.interaction, homeless, &content.registry),
+                    _ => {
+                        let name = offered(&o.interaction, homeless, &content.registry);
+                        let hint = if o.too_much { act_text::TOO_MUCH } else { "" };
+                        name + hint
+                    }
                 },
             };
             let id = o.interaction;
@@ -640,6 +665,9 @@ pub fn offer(
                     // Der Preis steht schon in der Zeile.
                     if matches!(e, InteractionError::TooExpensive { needed } if needed == o.price) {
                         return act_text::NO_MONEY.to_owned();
+                    }
+                    if act_text::unpaid_in_the_way(&e, &carried, &content.registry) {
+                        return act_text::PAY_FIRST.to_owned();
                     }
                     act_text::blocked(&e, closed, sim.0.now())
                 }),

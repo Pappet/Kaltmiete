@@ -3,7 +3,7 @@
 //! IDs; was die Simulation meint, übersetzen die `match` hier vollständig, damit ein
 //! neuer Grund beim Bauen auffällt.
 
-use city_content::{NeedDef, Registry, StatusEnd, unit_deposit};
+use city_content::{NeedDef, Registry, SERVING_TAG, StatusEnd, unit_deposit};
 use city_core::rules::Condition;
 use city_core::{ItemAction, ItemId, Money, SimTime};
 use city_sim::components::Needs;
@@ -35,6 +35,13 @@ pub const NO_MONEY: &str = "Geld reicht nicht";
 const TOO_FAR: &str = "zu weit weg";
 /// Unter der laufenden Interaktion.
 pub const ABORT_KEY: &str = "F bricht ab";
+
+/// Hinter dem Namen eines Getränks, mit dem es zu viel werden könnte (Notiz 0108).
+pub const TOO_MUCH: &str = " (eins zu viel?)";
+/// Er hat das Glas geleert, mit dem es zu viel war.
+const DRANK_TOO_MUCH: &str = "Das war eins zu viel\nDas gibt einen Kater";
+/// Er trägt das Passende, aber noch unbezahlt.
+pub const PAY_FIRST: &str = "erst bezahlen";
 
 /// Breite der Zeilen oben links in Zeichen, bis zum Kompass eines schmalen Fensters.
 pub const PURSE_CHARS: usize = 32;
@@ -357,9 +364,28 @@ fn missing(tag: &str) -> &'static str {
         "gig_crate" => "keine Kiste dabei",
         "ready_meal" => "nichts zu essen dabei",
         "toolbox" => "kein Werkzeug dabei",
+        SERVING_TAG => "erst etwas bestellen",
         "spare_part" | "part_valve" => "kein Ersatzteil dabei",
         _ => "etwas fehlt",
     }
+}
+
+/// Trägt er mit `tag` nur Unbezahltes, steht das im Weg und nicht, dass etwas fehlte.
+pub fn unpaid_in_the_way(
+    error: &InteractionError,
+    carried: &[Carried],
+    registry: &Registry,
+) -> bool {
+    let (InteractionError::ConditionFailed(Condition::InventoryHasTag(tag))
+    | InteractionError::Goods(GoodsError::NothingOwned { tag })) = error
+    else {
+        return false;
+    };
+    let fits = |c: &&Carried| {
+        let good = registry.goods.get(&c.good);
+        good.is_some_and(|g| g.tags.contains(tag))
+    };
+    carried.iter().any(|c| c.unpaid && fits(&c))
 }
 
 /// Warum etwas abbrach. `asked`: Der Spieler hat die Taste gedrückt.
@@ -423,7 +449,8 @@ pub fn not_reported(error: ReportError) -> &'static str {
     }
 }
 
-/// Meldung zu den Antworten des letzten Ticks, in dem es welche gab. `Started`,
+/// Meldung zu den Antworten des letzten Ticks, in dem es welche gab; dass ein Glas zu viel war, steht
+/// auch darin, wenn es früher im selben Bild kam. `Started`,
 /// `AwaitingPartners` und `Queued` melden nichts, das zeigt schon die laufende
 /// Interaktion. `quit` ist der Tick des letzten Abbruchs mit der Taste, `defects` sind die
 /// offenen Mängel seiner Wohnung.
@@ -438,6 +465,8 @@ pub fn note(
     let asked = quit == Some(last);
     let mut lines = Vec::new();
     let mut returned: Vec<String> = Vec::new();
+    let mut left: Vec<String> = Vec::new();
+    let mut shut = false;
     let mut why = "";
     let mut same_tick = events.iter().filter(|e| e.at == last);
     // Zusage und Kündigung sagen mehr als „Fertig“, der Feierabend mehr als „Abgebrochen“,
@@ -460,8 +489,13 @@ pub fn note(
                 | PlayerEventKind::ApplicantAnswered { .. }
                 | PlayerEventKind::BelongingsFetched { .. }
                 | PlayerEventKind::DepositPaid { .. }
+                | PlayerEventKind::DrankTooMuch
         )
     });
+    let missed = |e: &PlayerEvent| e.at != last && e.kind == PlayerEventKind::DrankTooMuch;
+    if events.iter().any(missed) {
+        lines.push(DRANK_TOO_MUCH.to_owned());
+    }
     for event in events.iter().filter(|e| e.at == last) {
         let name = interaction_name(registry, &event.interaction);
         let line = match &event.kind {
@@ -558,8 +592,22 @@ pub fn note(
                 why = aborted(*reason, asked);
                 continue;
             }
+            PlayerEventKind::DrankTooMuch => DRANK_TOO_MUCH.into(),
+            PlayerEventKind::ServingLeft { good, qty, closing } => {
+                left.push(count(registry, good, *qty));
+                shut = *closing;
+                continue;
+            }
         };
         lines.push(line);
+    }
+    if !left.is_empty() {
+        let what = if shut {
+            "Geschlossen, abgeräumt"
+        } else {
+            "Stehen gelassen"
+        };
+        lines.push(format!("{what}: {}", left.join(", ")));
     }
     if !returned.is_empty() {
         // Nach einem Abbruch steht der Grund schon eine Zeile höher.

@@ -75,6 +75,16 @@ pub enum PlayerEventKind {
         qty: u32,
         reason: AbortReason,
     },
+    /// Bezahltes, das es nur am Platz gibt, hat er stehen lassen, und es ist weg: Er hat den Laden
+    /// verlassen, oder der hat geschlossen (`closing`). Objekt und Interaktion sind leer.
+    ServingLeft {
+        good: String,
+        qty: u32,
+        closing: bool,
+    },
+    /// Mit diesem Glas war es zu viel: Der Kater kommt, sobald alles abgebaut ist (Notiz 0108).
+    /// Im selben Tick wie das `Finished` des Trinkens, kurz davor.
+    DrankTooMuch,
     /// Der Mangel an `PlayerEvent::object` ist gemeldet; `PlayerEvent::interaction` ist
     /// leer. Der Vermieter beauftragt den Handwerker, sobald `deadline` abgelaufen
     /// ist; `None` heißt nie.
@@ -230,6 +240,21 @@ impl PlayerEvents {
     }
 }
 
+/// Meldet, dass `entity` mit dem, was eben mit `active` endete, zu viel getrunken hat. Nur für den
+/// Spieler, und nur, wenn er es selbst tut.
+pub(crate) fn drank_too_much(world: &mut World, entity: Entity, active: &ActiveInteraction) {
+    if !by_hand(world, entity) {
+        return;
+    }
+    let event = PlayerEvent {
+        at: active.ends_at,
+        object: active.object_id,
+        interaction: active.interaction_id.clone(),
+        kind: PlayerEventKind::DrankTooMuch,
+    };
+    world.resource_mut::<PlayerEvents>().push(event);
+}
+
 /// Interaktion eines Objekts aus Sicht des Spielers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerOption {
@@ -243,6 +268,8 @@ pub struct PlayerOption {
     pub staff_only: bool,
     /// Er kassiert dabei, statt zu bezahlen (Notiz 0061).
     pub serves: bool,
+    /// Mit diesem Getränk könnte es zu viel werden (Notiz 0108).
+    pub too_much: bool,
     /// Warum sie gerade nicht geht; `None`, wenn sie geht.
     pub blocked: Option<InteractionError>,
 }
@@ -320,6 +347,7 @@ impl SimWorld {
                 },
                 staff_only: staff_only(i),
                 serves: is_staff && till::staff_slot(object_type, i).is_some(),
+                too_much: shop::too_much(world, player, i),
                 blocked: check(world, player, object, &i.id).err(),
             })
             .collect()
