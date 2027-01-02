@@ -1,4 +1,4 @@
-//! Zustand der Möbel, Türen und Fensterrahmen im Bild (Notiz 0069).
+//! Zustand der Möbel, Türen, Fensterrahmen und Kulisse im Bild (Notiz 0069).
 //!
 //! Möbel sind je Stockwerk und Material zusammengefasst ([`crate::models`]). Jede Ecke trägt
 //! deshalb die Nummer ihres Möbels, und eine kleine Textur nennt zu jeder Nummer den Zustand.
@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use city_content::DistrictLayout;
 use city_content::materials::DistrictFinish;
 use city_core::{ObjectId, PlaceId};
+use city_graybox::DecorPlacement;
 use city_materials::Materials;
 use city_sim::{ObjectIndex, ObjectState, object_id};
 
@@ -21,7 +22,9 @@ use crate::models::windows::Frames;
 pub const FURNITURE_ROW: usize = 0;
 pub const DOOR_ROW: usize = 1;
 pub const WINDOW_ROW: usize = 2;
-const ROWS: usize = 3;
+/// Kulisse. Nummer 0 ist, was draußen steht oder fährt und keine eigene hat, etwa die Tram.
+pub const DECOR_ROW: usize = 3;
+const ROWS: usize = 4;
 
 /// Wert für `ATTRIBUTE_UV_1` ([`city_materials::Shared`]).
 pub fn owner(row: usize, index: usize) -> [f32; 2] {
@@ -43,25 +46,31 @@ impl Plugin for WearPlugin {
     }
 }
 
-/// Was in der Textur steht: Möbel in der Reihenfolge ihrer Platzierung, dann die Türen,
-/// dann die Fenster.
+/// Was in der Textur steht: Möbel in der Reihenfolge ihrer Platzierung, dann die Türen, die
+/// Fenster und die Kulisse.
 #[derive(Resource)]
 struct Worn {
     furniture: Vec<ObjectId>,
     doors: Vec<f32>,
     windows: Vec<f32>,
+    decor: Vec<f32>,
 }
 
 impl Worn {
     /// Alle Zeilen gleich lang, der Rest ist in Ordnung.
     fn states(&self, furniture: impl Fn(ObjectId) -> f32) -> (usize, Vec<f32>) {
         let width = self.furniture.len().max(self.doors.len());
-        let width = width.max(self.windows.len()).max(1);
+        let width = width.max(self.windows.len()).max(self.decor.len()).max(1);
         let mut out = vec![1.0; width * ROWS];
         for (slot, &id) in out.iter_mut().zip(&self.furniture) {
             *slot = furniture(id);
         }
-        for (row, fixed) in [(DOOR_ROW, &self.doors), (WINDOW_ROW, &self.windows)] {
+        let fixed = [
+            (DOOR_ROW, &self.doors),
+            (WINDOW_ROW, &self.windows),
+            (DECOR_ROW, &self.decor),
+        ];
+        for (row, fixed) in fixed {
             out[row * width..][..fixed.len()].copy_from_slice(fixed);
         }
         (width, out)
@@ -87,6 +96,15 @@ fn fitting_state<const N: usize>(
     finish.doors * factors.copied().fold(1.0, f32::min)
 }
 
+/// Zustand der Kulisse: Sie ist so gepflegt wie die Wohnung, in der sie steht.
+fn decor_state(finish: &DistrictFinish, layout: &DistrictLayout, d: &DecorPlacement) -> f32 {
+    if d.building.is_none() {
+        return finish.outside;
+    }
+    let unit = layout.place_meta(d.place).and_then(|m| m.unit_id.as_ref());
+    finish.furniture * unit.and_then(|u| finish.units.get(u)).unwrap_or(&1.0)
+}
+
 fn number(
     mut commands: Commands,
     materials: Res<Materials>,
@@ -101,11 +119,15 @@ fn number(
     let layout = content.registry.district_layout(district);
     let state = |door| layout.map_or(1.0, |layout| door_state(finish, layout, door));
     let of_window = |p| layout.map_or(1.0, |layout| fitting_state(finish, layout, [p]));
+    let decor = |d| layout.map_or(1.0, |layout| decor_state(finish, layout, d));
     commands.insert_resource(Worn {
         furniture: placements.map(|p| object_id(district, &p.object)).collect(),
         doors: doors.all.iter().map(state).collect(),
         // Ein Rahmen ist so alt wie die Türen seiner Wohnung.
         windows: windows.0.iter().map(|w| of_window(w.place)).collect(),
+        decor: std::iter::once(finish.outside)
+            .chain(furniture.0.decor.iter().map(decor))
+            .collect(),
     });
 }
 
@@ -139,6 +161,29 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let def = MaterialsDef::load(root.join("assets/materials/materials.ron")).unwrap();
         Materials::build(def, images)
+    }
+
+    /// Der Stuhl in der Bruchbude ist schäbiger als der beim Nachbarn. Draußen gilt ein
+    /// eigener Zustand.
+    #[test]
+    fn kulisse_folgt_ihrer_wohnung() {
+        let registry = registry();
+        let furn = city_graybox::furnish_registry(&registry, "mini").unwrap().1;
+        let layout = registry.district_layout("mini").unwrap();
+        let finish = materials(&mut Assets::default()).def.district;
+        let worst = |unit: &str| {
+            let of = |d: &&DecorPlacement| {
+                let meta = layout.place_meta(d.place).unwrap();
+                d.building.is_some() && meta.unit_id.as_deref() == Some(unit)
+            };
+            let states = furn.decor.iter().filter(of);
+            let states = states.map(|d| decor_state(&finish, layout, d));
+            states.reduce(f32::min).unwrap()
+        };
+        assert!(worst("a_flat_2") < worst("a_flat_1"));
+        assert_eq!(worst("a_flat_1"), finish.furniture);
+        let outside = furn.decor.iter().find(|d| d.building.is_none()).unwrap();
+        assert_eq!(decor_state(&finish, layout, outside), finish.outside);
     }
 
     /// Ein Möbel, das in der Simulation verschleißt, tut es auch im Bild, und kein anderes.
