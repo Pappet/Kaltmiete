@@ -1529,14 +1529,19 @@ mod tests {
                 broken: None,
             },
         );
+        let shipped = content();
+        let shipped = |key: &str| placed(&shipped, "mini", key).condition;
         scenario.apply(&mut reg).unwrap();
         for district in ["mini", "mini_2"] {
+            // Ohne Angabe bleibt der Wert des Viertels.
             let radiator = placed(&reg, district, "c_flat_1_radiator");
-            assert_eq!((radiator.condition, radiator.broken), (None, Some(true)));
+            let expected = (shipped("c_flat_1_radiator"), Some(true));
+            assert_eq!((radiator.condition, radiator.broken), expected);
             let faucet = placed(&reg, district, "c_flat_1_faucet");
             assert_eq!((faucet.condition, faucet.broken), (Some(34), None));
             let other = placed(&reg, district, "c_flat_2_faucet");
-            assert_eq!((other.condition, other.broken), (None, None));
+            let expected = (shipped("c_flat_2_faucet"), None);
+            assert_eq!((other.condition, other.broken), expected);
         }
         // Auch die Definition trägt den Wert (für spätere Kopien).
         let def = reg

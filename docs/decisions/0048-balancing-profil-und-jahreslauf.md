@@ -1,6 +1,6 @@
 # 0048 – Balancing-Profil und Jahreslauf über 56 Tage
 
-- **Status:** vorgeschlagen, neun Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-25
 - **Phase:** 2 (M2, Aufgabe 2.12)
 - **Bezug:** Issue #58, 0007 (Aktionswahl), 0019 (Geld), 0024 (Warteschlangen),
@@ -247,6 +247,24 @@ von `landlord_a` (Notiz 0057) `mini_56_tage_gebraucht` geändert, gemessen über
 - **Erkältungen** 8,5 je Lauf statt rund 4,4, dazu 25 Mietminderungen in allen Läufen zusammen.
 - **Geldband:** 10.944 bis 12.159 € je Woche, die Grenzen bleiben. Begründung und Frage in Notiz 0057.
 
+## Nachtrag (2027-01-02): Haus C startet abgenutzt
+
+Haus C beginnt seit Notiz 0106 mit abgenutzten Geräten. In `mini_56_tage` gibt es damit Reparaturen, 3 bis 8 je Lauf statt
+fast keiner. Nach der Regel oben neu gemessen, Seeds 1 bis 72 mit den endgültigen Werten:
+
+| `mini_56_tage` | vorher | nachher |
+| --- | --- | --- |
+| gemessen (kleinster / mittlerer / größter) | 12.341 / 12.370 / 12.400 € | 11.628 / 12.309 / 12.393 € |
+| Band | 11.850 bis 12.450 € | **11.350 bis 12.650 €** |
+
+- **Ursache:** Fällt die Heizung in C1 am Wochenende aus, kommt der Handwerker erst am Montag. Die Bewohner erkälten sich,
+  die zwei Pendler verpassen zusammen zwei bis fünf Schichten und verlieren 256 bis 640 € Lohn in einer Woche. Das trifft 14 der
+  72 Seeds, je einmal. Mit den alten Grenzen waren 6 Seeds rot, alle nur wegen dieses Bands.
+- **Folge:** Das Band ist gut doppelt so breit und fängt weniger. Halbierte Laufkundschaft in der Bäckerei, das Beispiel
+  oben mit 11.350 €, läge jetzt genau an der Grenze. Für einzelne Werte gilt weiter: Geldströme vergleichen.
+- **`mini_56_tage_gebraucht`** ändert sich nicht, dort sind diese Geräte schon eigens abgenutzt: 11.295 bis 12.391 €, das Band
+  von 10.800 bis 12.400 € hält. Rot sind wie vorher die Seeds 6 und 43 (Reparatur nach 73,3 und 74,4 h).
+
 ## Fragen an Peter
 
 1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?**
@@ -275,3 +293,5 @@ von `landlord_a` (Notiz 0057) `mini_56_tage_gebraucht` geändert, gemessen über
    Einrichtung?** Empfehlung: nein. `mini_7_tage` und `mini_56_tage` prüfen die Regel. Für
    56 Tage auf vielen Seeds bräuchte sie eine Untergrenze, die den Zufall einrechnet; das
    wäre eine eigene Messung. Die 40 einfach zu senken, damit alles grün ist, ist kein Weg.
+10. **Vorläufig, Frage an Peter: Das breitere Band für `mini_56_tage`, seit Haus C abgenutzt startet?** Empfehlung: ja, 11.350 bis
+    12.650 € nach der Regel aus Frage 3. Der Lohnausfall nach einer kalten Wohnung ist gewollt und kein seltener Ausreißer.

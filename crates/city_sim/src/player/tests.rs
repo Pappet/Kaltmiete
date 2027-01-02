@@ -39,6 +39,23 @@ pub(crate) fn registry() -> Registry {
     Registry::load_dir(dir).unwrap()
 }
 
+/// Mit neuer Einrichtung in Haus C, das sonst abgenutzt startet (Notiz 0106): für Tests, in denen
+/// nur der eine Mangel zählt, den sie selbst setzen.
+pub(crate) fn registry_with_new_house() -> Registry {
+    let mut registry = registry();
+    let mut scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+    let placed = registry.district_layout("mini").unwrap().placed_objects();
+    for object in placed.iter().filter(|o| o.key.starts_with("c_flat_")) {
+        let new = city_content::ObjectOverride {
+            condition: object.condition.map(|_| 100),
+            ..Default::default()
+        };
+        scenario.objects.insert(object.key.clone(), new);
+    }
+    scenario.apply(&mut registry).unwrap();
+    registry
+}
+
 fn mini(registry: &Registry) -> SimWorld {
     let mut sim = SimWorld::new(1, registry);
     sim.populate_district(registry, "mini").unwrap();

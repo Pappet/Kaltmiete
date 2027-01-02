@@ -51,7 +51,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0045 | Status-Effekte: Erkältung und Erschöpfung | vorgeschlagen |
 | 0046 | Gegenstände in der Welt und Pfand | vorgeschlagen |
 | 0047 | Zufriedenheit der Mieter, Mietminderung und Auszug | vorgeschlagen, zehn Punkte vorläufig |
-| 0048 | Balancing-Profil und Jahreslauf über 56 Tage | vorgeschlagen, neun Punkte vorläufig |
+| 0048 | Balancing-Profil und Jahreslauf über 56 Tage | vorgeschlagen, zehn Punkte vorläufig |
 | 0049 | Monitor: Wirtschaft, Verträge, Gebäude, Status-Effekte und Warnungen | vorgeschlagen, zehn Punkte vorläufig |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
@@ -103,4 +103,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0103 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | vorgeschlagen, die Frage an Peter ist entschieden |
 | 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
 | 0105 | Konzept: eine Eckkneipe für das Viertel | angenommen, sechs Punkte festgelegt |
+| 0106 | Haus C startet abgenutzt | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
 | 0107 | Kneipe und Kater | vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), zwölf vorläufig |

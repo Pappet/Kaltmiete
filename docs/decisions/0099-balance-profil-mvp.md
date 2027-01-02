@@ -146,6 +146,10 @@ Mieter in C2 sind arbeitslos und im Rückstand, oder Heizung, Herd und Hahn in C
 - **Mieter im Rückstand** bringen ihm mehr, nicht weniger: Er bekommt den Rückstand von vor dem Kauf nachgezahlt und
   in der Woche nach dem Ausfall Sozialleistung.
 
+*Nachtrag (2027-01-02):* Haus C startet seit Notiz 0106 abgenutzt, die Zahlen oben sind der Stand davor. Der Überschuss ist seitdem
+kleiner, und ganz ohne Arbeit verliert er das Haus innerhalb von acht Wochen. Mit Nebenjobs hält er es weiter, auch in den
+schlechten Wochen. Die neuen Werte stehen dort.
+
 ## Alternativen
 
 - **Ganze `balance_mvp.ron` als Kopie:** Jede Änderung an `balance.ron` müsste zweimal geschehen.

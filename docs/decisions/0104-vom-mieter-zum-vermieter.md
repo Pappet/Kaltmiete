@@ -33,16 +33,18 @@ Seeds 1 bis 8, vorher festgelegt. Auf allen gleich: Angebot an Tag 5, erste eige
 um 18:00, Herd an Tag 16 repariert und bezahlt (91 €), erste Montagsmiete an Tag 22. Aus C3 kommen viermal 168 €, nie
 gemindert. Vor dem Kauf hat er 332 € verdient.
 
+Die Kassen sind nachgemessen, seit Haus C abgenutzt startet (Notiz 0106); der Spieler hat am Ende rund 180 bis 390 € weniger.
+
 | Seed | Kauf | Zusage an Nr. | Einzug | erste Montagsmiete | Kasse des Spielers, Ende Tag 36 | Kasse des Mieters |
 | --- | --- | ---: | --- | --- | ---: | ---: |
-| 1 | Tag 8 | 6 | Tag 15 | Tag 22 | 2.110,38 € | 2.011,85 € |
-| 2 | Tag 8 | 5 | Tag 15 | Tag 22 | 2.128,06 € | 1.605,95 € |
-| 3 | Tag 8 | 7 | Tag 15 | Tag 22 | 2.147,58 € | 2.075,10 € |
-| 4 | Tag 8 | 7 | Tag 15 | Tag 22 | 2.145,39 € | 1.676,10 € |
-| 5 | Tag 8 | 5 | Tag 15 | Tag 22 | 2.159,33 € | 2.077,78 € |
-| 6 | Tag 8 | 2 | Tag 15 | Tag 22 | 2.118,13 € | 2.163,11 € |
-| 7 | Tag 8 | 4 | Tag 15 | Tag 22 | 2.144,32 € | 1.681,55 € |
-| 8 | Tag 8 | 4 | Tag 15 | Tag 22 | 2.100,32 € | 2.150,46 € |
+| 1 | Tag 8 | 6 | Tag 15 | Tag 22 | 1.928,68 € | 2.002,12 € |
+| 2 | Tag 8 | 5 | Tag 15 | Tag 22 | 1.927,10 € | 1.616,10 € |
+| 3 | Tag 8 | 7 | Tag 15 | Tag 22 | 1.944,83 € | 2.073,78 € |
+| 4 | Tag 8 | 7 | Tag 15 | Tag 22 | 1.859,46 € | 1.676,01 € |
+| 5 | Tag 8 | 5 | Tag 15 | Tag 22 | 1.861,88 € | 2.076,78 € |
+| 6 | Tag 8 | 2 | Tag 15 | Tag 22 | 1.819,83 € | 2.157,59 € |
+| 7 | Tag 8 | 4 | Tag 15 | Tag 22 | 1.758,42 € | 1.671,52 € |
+| 8 | Tag 8 | 4 | Tag 15 | Tag 22 | 1.712,49 € | 2.152,45 € |
 
 - **Der Mieter ist ein normaler Bewohner:** Pendler mit demselben Arbeitsort wie die übrigen, mit Schicht im Tagesplan,
   denselben Bedürfnissen und drei Wochenlöhnen. Gesellschaft steht bei ihm am Ende auf 0, bei den alteingesessenen

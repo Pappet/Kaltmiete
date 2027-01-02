@@ -4,7 +4,7 @@ use super::*;
 use crate::economy::{AccountId, BookingPurpose, Party};
 use crate::maintenance::Defects;
 use crate::player::estate::tests::{Buyer, landlord};
-use crate::player::tests::registry;
+use crate::player::tests::registry_with_new_house as registry;
 use crate::population::object_id;
 use crate::rent;
 use crate::world::SimWorld;

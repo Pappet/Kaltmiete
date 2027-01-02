@@ -642,14 +642,15 @@ fn mini_households_have_beds_and_bath() {
     assert_eq!(households, 13);
 }
 
-/// Startzustand (Issue #54, O7): In `mini` ist ab Start nur die
-/// Spielerwohnung `a_flat_2` abgenutzt (Hahn 45, Heizung 48, Bett 35), alle
-/// anderen Objekte starten bei 100. Ohne Nutzung (keine NPC-Bewohner) liegen
-/// die drei nach 7 Tagen Tagesverschleiß noch über ihrer Ausfallschwelle.
-/// In 14-Tage-Läufen erreicht die Heizung (48 − 14 · 0,6) am letzten Tag die
+/// Startzustand (Issue #54, O7; Notiz 0106): In `mini` sind ab Start nur die
+/// Spielerwohnung `a_flat_2` abgenutzt (Hahn 45, Heizung 48, Bett 35) und die
+/// drei Wohnungen in Haus C, mit abgestuften Werten. Alle anderen Objekte
+/// starten bei 100. Nach 7 Tagen Tagesverschleiß liegt jedes noch über seiner
+/// Ausfallschwelle; den Verschleiß durch Nutzung prüft
+/// `mini_7_tage_has_no_failures`. In 14-Tage-Läufen erreicht die Heizung (48 − 14 · 0,6) am letzten Tag die
 /// Schwelle 40 und würfelt ab dann.
 #[test]
-fn only_player_flat_starts_worn() {
+fn only_player_flat_and_house_c_start_worn() {
     let reg = registry();
     let (def, _) = mini(&reg);
     let mut worn = BTreeMap::new();
@@ -669,12 +670,29 @@ fn only_player_flat_starts_worn() {
     }
     for (owner, obj) in objects {
         if let Some(condition) = obj.condition {
-            assert_eq!(owner, "a_flat_2", "{} abgenutzt", obj.id);
+            let expected = owner == "a_flat_2" || owner.starts_with("c_flat_");
+            assert!(expected, "{} abgenutzt", obj.id);
             worn.insert(obj.id.as_str(), (obj.object_type.as_str(), condition));
         }
     }
+    // In Haus C alles, was verschleißt, und nirgends mehr als 60.
+    let wears = |id: &str| {
+        let wear = &reg.objects[id].wear;
+        wear.per_day > 0.0 || wear.per_use > 0.0
+    };
+    let house_c = apartments(def).into_iter().map(|(_, unit)| unit);
+    let house_c = house_c.filter(|unit| unit.id.starts_with("c_flat_"));
+    let objects = house_c.flat_map(|unit| unit.rooms.iter().flat_map(|room| &room.objects));
+    let mut count = 0;
+    for object in objects.filter(|o| wears(&o.object_type)) {
+        let (_, condition) = worn[object.id.as_str()];
+        assert!(condition <= 60, "{}: {condition}", object.id);
+        count += 1;
+    }
+    assert_eq!(count, 15);
     assert_eq!(
         worn.iter()
+            .filter(|(id, _)| id.starts_with("a_flat_2"))
             .map(|(id, (_, c))| (*id, *c))
             .collect::<Vec<_>>(),
         [

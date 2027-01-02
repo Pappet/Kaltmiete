@@ -81,7 +81,8 @@ fn recount(b: &mut Buyer, before: impl Fn(&mut Buyer, u64)) -> Vec<Money> {
 #[test]
 fn ausgefallene_miete_faengt_sie_auf() {
     // Genug in der Kasse, damit er jede Rate ganz zahlt.
-    let mut b = landlord(&registry(), 100_000);
+    let house = crate::player::tests::registry_with_new_house();
+    let mut b = landlord(&house, 100_000);
     let tenant = b.sim.player_tenants()[0].id;
     let benefits = recount(&mut b, |b, week| {
         let mut contracts = b.sim.world_mut().resource_mut::<Contracts>();
