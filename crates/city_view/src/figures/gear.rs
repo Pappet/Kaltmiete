@@ -30,6 +30,7 @@ use city_core::hash::splitmix64;
 use city_core::{AgentId, PlaceId};
 use city_graybox::coords::{floor_elevation_mm, meters_to_mm, mm_to_meters};
 use city_graybox::{Furnishing, PlanRect};
+use city_materials::Shared;
 use city_scene::AgentVisual;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -676,7 +677,7 @@ impl Prop {
 #[derive(Resource, Debug)]
 struct Rack {
     /// Je Gegenstand aus [`PROPS`] seine Oberflächen, das Mesh noch ohne Licht.
-    parts: Vec<Vec<(Mesh, Handle<StandardMaterial>)>>,
+    parts: Vec<Vec<(Mesh, Handle<StandardMaterial>, Shared)>>,
     /// Dieselben im Licht eines Raums, angelegt beim ersten Mal.
     lit: BTreeMap<(usize, Option<PlaceId>), Vec<Handle<Mesh>>>,
     fits: BTreeMap<(&'static str, usize), Fit>,
@@ -694,7 +695,7 @@ impl Rack {
         let parts = &self.parts[prop];
         let new = || {
             let parts = parts.iter();
-            let lit = parts.map(|(mesh, _)| light.body_mesh(mesh.clone(), body, room));
+            let lit = parts.map(|(mesh, ..)| light.body_mesh(mesh.clone(), body, room));
             lit.map(|mesh| meshes.add(mesh)).collect()
         };
         self.lit.entry((prop, room)).or_insert_with(new).clone()
@@ -769,7 +770,7 @@ fn init(
         let copies = model.map(|m| m.copies(0, &[Vec3::ZERO], |_| [0.0; 2]));
         let copies = copies.into_iter().flatten();
         copies
-            .map(|(surface, mesh)| (mesh, paints.of(&surface, &mut materials, &light)))
+            .map(|(surface, name, mesh)| (mesh, paints.of(&surface, &mut materials, &light), name))
             .collect()
     });
     let parts: Vec<Vec<_>> = parts.collect();
@@ -881,7 +882,7 @@ fn carry(
             }
             let lit = rack.lit(i, (&light, room), &mut meshes);
             let parts = lit.into_iter().zip(&rack.parts[i]);
-            let parts = parts.map(|(mesh, (_, material))| {
+            let parts = parts.map(|(mesh, (_, material, name))| {
                 let mut part = commands.spawn((
                     Name::new(prop.model),
                     Worn {
@@ -890,6 +891,7 @@ fn carry(
                     },
                     Mesh3d(mesh),
                     MeshMaterial3d(material.clone()),
+                    name.clone(),
                     local,
                     // Bis `by_distance` die Entfernung kennt.
                     Visibility::Hidden,

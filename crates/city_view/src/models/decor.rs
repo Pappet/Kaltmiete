@@ -177,9 +177,9 @@ fn spot(d: &DecorPlacement) -> Spot {
     }
 }
 
-/// Woraus ein Mesh entsteht: Stockwerk, Raum, Oberfläche und, wenn sie an Lampen leuchtet,
-/// ihre Nummer.
-type Batch<'a> = (Level<'a>, Spot, SurfaceKey, Option<usize>);
+/// Woraus ein Mesh entsteht: Stockwerk, Raum, Oberfläche, Name des Materials und, wenn es an
+/// Lampen leuchtet, deren Nummer.
+type Batch<'a> = (Level<'a>, Spot, SurfaceKey, Arc<str>, Option<usize>);
 
 /// Alle Stücke mit Modell, je [`Batch`].
 fn merge<'a>(
@@ -188,17 +188,24 @@ fn merge<'a>(
     light: &LightMap,
 ) -> BTreeMap<Batch<'a>, (Surface, Shape)> {
     let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
-    for d in &furn.decor {
+    for (i, d) in furn.decor.iter().enumerate() {
         for part in models.of(d).iter().flat_map(|m| &m.parts) {
             let lamp = models.lamp(d, &part.surface);
             let (_, shape) = out
-                .entry((level(d), spot(d), part.surface.key(), lamp))
+                .entry((
+                    level(d),
+                    spot(d),
+                    part.surface.key(),
+                    part.name.clone(),
+                    lamp,
+                ))
                 .or_insert_with(|| (part.surface, Shape::default()));
             let at = (|v| turn_any(d.rot, v), origin(d));
             shape.push(part, at, |_, facing| match lamp {
                 Some(lamp) => light.lamp_uv(lamp, Some(d.place), facing),
                 None => light.uv(Some(d.place), facing),
             });
+            shape.own(owner(DECOR_ROW, i + 1));
         }
     }
     out
@@ -272,10 +279,10 @@ pub(super) fn spawn(
             ))
             .id()
     };
-    let (mut drawn, mut casters) = (Vec::new(), Vec::new());
+    let (mut drawn, mut casters, mut plain) = (Vec::new(), Vec::new(), Vec::new());
     let (mut triangles, mut shadow_triangles) = (0, 0);
     let mut lamps: BTreeMap<usize, Handle<StandardMaterial>> = BTreeMap::new();
-    for ((level, (node, _), _, lamp), (surface, shape)) in merge(furn, models, light) {
+    for ((level, (node, _), _, name, lamp), (surface, shape)) in merge(furn, models, light) {
         triangles += shape.indices.len() / 3;
         let points = shape.positions.iter().map(|&p| Vec3::from(p));
         let room = InRoom::new(node, hull(points), false);
@@ -286,7 +293,8 @@ pub(super) fn spawn(
             }
             None => paints.of(&surface, materials, light),
         };
-        drawn.push((put("kulisse", level, shape.mesh(), material), room));
+        let mesh = put("kulisse", level, shape.mesh(), material);
+        drawn.push((mesh, name, room));
     }
     let shadows = merge_shadows(furn, models);
     if !shadows.is_empty() {
@@ -308,12 +316,17 @@ pub(super) fn spawn(
         }));
         for (level, boxes) in boxes {
             let mesh = light.cuboids_mesh(boxes);
-            put("kulisse kasten", level, mesh, material.clone());
+            let mesh = put("kulisse kasten", level, mesh, material.clone());
+            plain.push(mesh);
         }
     }
     let count = drawn.len();
-    for (mesh, room) in drawn {
-        commands.entity(mesh).insert((NotShadowCaster, room));
+    for (mesh, name, room) in drawn {
+        let look = (Shared(name.to_string()), NotShadowCaster, room);
+        commands.entity(mesh).insert(look);
+    }
+    for mesh in plain {
+        commands.entity(mesh).insert(Shared::default());
     }
     for (mesh, room) in casters {
         let layer = RenderLayers::layer(SHADOW_LAYER);

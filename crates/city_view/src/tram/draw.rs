@@ -5,6 +5,7 @@
 
 use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, prelude::*};
 use city_graybox::lit::Facing;
+use city_materials::Shared;
 
 use super::line::DWELL;
 use super::riders::{DOORS_AFTER, DOORS_SLIDE};
@@ -12,6 +13,7 @@ use super::{HALF_LENGTH, HALF_WIDTH, OnStreet, Track};
 use crate::graybox::{Cuboid, GROUND_TOP_MM, Occluders, SHADOW_LAYER};
 use crate::light::LightMap;
 use crate::models::{Model, ModelSet, Paints, Surface, TRAM_INSIDE, shadow_material};
+use crate::wear::{DECOR_ROW, owner};
 
 /// Mitte einer Schiene neben der Gleismitte, halbe Breite und Höhe über der Fahrbahn.
 const RAIL: [f32; 3] = [0.72, 0.035, 0.012];
@@ -78,6 +80,7 @@ pub fn spawn(
         Name::new("schienen"),
         Mesh3d(meshes.add(outside(rails.collect()))),
         MeshMaterial3d(materials.add(light.lit(plain(Color::srgb(0.47, 0.46, 0.45), 0.45)))),
+        Shared("steel".into()),
         NotShadowCaster,
     ));
 
@@ -93,10 +96,12 @@ pub fn spawn(
     let (mut triangles, mut shadows, mut parts) = (0, 0, 0);
     let mut build = |root: Entity, model: &Model, commands: &mut Commands| {
         let lamp = |surface: &Surface| models.as_ref()?.tram_lamp(surface);
-        for (surface, mesh) in model.surface_meshes(|s, facing| match lamp(s) {
-            Some(lamp) => light.lamp_uv(lamp, None, facing),
-            None => light.uv(None, facing),
-        }) {
+        for (surface, name, mesh) in
+            model.surface_meshes(owner(DECOR_ROW, 0), |s, facing| match lamp(s) {
+                Some(lamp) => light.lamp_uv(lamp, None, facing),
+                None => light.uv(None, facing),
+            })
+        {
             let material = match lamp(&surface) {
                 Some(lamp) => materials.add(light.lamp_material(lamp)),
                 None => paints.of(&surface, &mut materials, &light),
@@ -106,6 +111,7 @@ pub fn spawn(
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material),
+                name,
                 NotShadowCaster,
                 ChildOf(root),
             ));
@@ -133,6 +139,7 @@ pub fn spawn(
         commands.spawn((
             Mesh3d(meshes.add(outside(vec![BODY]))),
             MeshMaterial3d(materials.add(light.lit(plain(Color::srgb(0.76, 0.56, 0.18), 0.6)))),
+            Shared::default(),
             ChildOf(root),
         ));
     }

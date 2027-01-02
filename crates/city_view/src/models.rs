@@ -39,7 +39,7 @@ use crate::gig_crates;
 use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
-use crate::wear::{FURNITURE_ROW, owner};
+use crate::wear::{DECOR_ROW, FURNITURE_ROW, owner};
 
 pub mod decor;
 mod goods;
@@ -277,6 +277,15 @@ impl Shape {
     }
 }
 
+/// Je Material seine Oberfläche, sein Name und das Mesh.
+fn named(
+    parts: BTreeMap<(SurfaceKey, Arc<str>), (Surface, Shape)>,
+) -> Vec<(Surface, Shared, Mesh)> {
+    let parts = parts.into_iter();
+    let parts = parts.map(|((_, name), (s, shape))| (s, Shared(name.to_string()), shape.mesh()));
+    parts.collect()
+}
+
 /// Ein Material je Oberfläche, gemeinsam für alle Möbel oder alle Türblätter.
 #[derive(Default)]
 pub struct Paints(BTreeMap<SurfaceKey, Handle<StandardMaterial>>);
@@ -371,24 +380,23 @@ impl Model {
         self.moved(|p| p + by)
     }
 
-    /// Mehrere Kopien, um `rot` gedreht und um `at` verschoben: ein Mesh je Oberfläche.
+    /// Mehrere Kopien, um `rot` gedreht und um `at` verschoben: ein Mesh je Material.
     pub fn copies(
         &self,
         rot: u16,
         at: &[Vec3],
         uv: impl Fn(Facing) -> [f32; 2],
-    ) -> Vec<(Surface, Mesh)> {
-        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+    ) -> Vec<(Surface, Shared, Mesh)> {
+        let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
         for part in &self.parts {
             let (_, shape) = out
-                .entry(part.surface.key())
+                .entry((part.surface.key(), part.name.clone()))
                 .or_insert_with(|| (part.surface, Shape::default()));
             for &at in at {
                 shape.push(part, (|v| turn(rot, v), at), |_, facing| uv(facing));
             }
         }
-        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
-        meshes.collect()
+        named(out)
     }
 
     /// Das Modell als bewegliches Türblatt, um `by` verschoben: ein Mesh je Material.
@@ -412,22 +420,23 @@ impl Model {
         meshes.collect()
     }
 
-    /// Ein Mesh je Oberfläche; `uv` nennt das Licht einer Oberfläche, die in diese Richtung
-    /// blickt.
+    /// Ein Mesh je Material; `uv` nennt das Licht einer Oberfläche, die in diese Richtung
+    /// blickt, `owner` ihren Zustand.
     pub fn surface_meshes(
         &self,
+        owner: [f32; 2],
         uv: impl Fn(&Surface, Facing) -> [f32; 2],
-    ) -> Vec<(Surface, Mesh)> {
-        let mut out: BTreeMap<SurfaceKey, (Surface, Shape)> = BTreeMap::new();
+    ) -> Vec<(Surface, Shared, Mesh)> {
+        let mut out: BTreeMap<_, (Surface, Shape)> = BTreeMap::new();
         for part in &self.parts {
             let (surface, shape) = out
-                .entry(part.surface.key())
+                .entry((part.surface.key(), part.name.clone()))
                 .or_insert_with(|| (part.surface, Shape::default()));
             let at = (|v| v, Vec3::ZERO);
             shape.push(part, at, |_, facing| uv(surface, facing));
+            shape.own(owner);
         }
-        let meshes = out.into_values().map(|(s, shape)| (s, shape.mesh()));
-        meshes.collect()
+        named(out)
     }
 
     /// Was ein Türblatt mit diesem Modell an Schatten wirft, um `by` verschoben: der

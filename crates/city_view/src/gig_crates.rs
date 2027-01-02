@@ -13,6 +13,7 @@ use city_content::{GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG, Registry};
 use city_core::PlaceId;
 use city_graybox::Placement;
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_materials::Shared;
 use city_sim::{Items, Location, SimWorld, object_id};
 
 use crate::bridge::{BridgeSet, Content, Sim, ticked};
@@ -181,13 +182,18 @@ fn hull(at: Vec3, rot: u16) -> Cuboid {
     ]
 }
 
-/// Ein Mesh je Oberfläche des Kartons, für Kisten bei `at` im Licht von `place`.
+/// Der Quader ohne Modell altert wie das Modell.
+fn cardboard() -> Shared {
+    Shared("cardboard".into())
+}
+
+/// Ein Mesh je Material des Kartons, für Kisten bei `at` im Licht von `place`.
 fn cartons(
     model: &Model,
     light: &LightMap,
     (at, rot): (&[Vec3], u16),
     place: Option<PlaceId>,
-) -> Vec<(Surface, Mesh)> {
+) -> Vec<(Surface, Shared, Mesh)> {
     model.copies(rot, at, |facing| light.uv(place, facing))
 }
 
@@ -246,7 +252,7 @@ fn stacks(
             },
         ));
         let Some(model) = models.and_then(ModelSet::carton) else {
-            stack.insert(MeshMaterial3d(look.plain.clone()));
+            stack.insert((MeshMaterial3d(look.plain.clone()), cardboard()));
             continue;
         };
         // Dann werfen die Quader nur den Schatten, wie bei den Möbeln.
@@ -254,11 +260,12 @@ fn stacks(
         stack.insert((shadow, RenderLayers::layer(SHADOW_LAYER)));
         let parts = cartons(model, &light, (&at, p.pose.rot), Some(p.place));
         stack.with_children(|stack| {
-            for (surface, mesh) in parts {
+            for (surface, name, mesh) in parts {
                 stack.spawn((
                     Name::new("karton"),
                     Mesh3d(meshes.add(mesh)),
                     MeshMaterial3d(look.paints.of(&surface, &mut materials, &light)),
+                    name,
                     NotShadowCaster,
                 ));
             }
@@ -290,17 +297,19 @@ fn in_hands(
         return;
     };
     let at = Vec3::NEG_Y * (SIZE.y / 2.0);
-    let parts: Vec<(Handle<StandardMaterial>, Mesh)> = match models.as_deref().map(ModelSet::carton)
-    {
-        Some(Some(model)) => cartons(model, &light, (&[at], 0), held.0)
-            .into_iter()
-            .map(|(surface, mesh)| (look.paints.of(&surface, &mut materials, &light), mesh))
-            .collect(),
-        _ => {
-            let mesh = light.cuboids_mesh([(hull(at, 0), held.0)]);
-            vec![(look.plain.clone(), mesh)]
-        }
-    };
+    let parts: Vec<(Handle<StandardMaterial>, Shared, Mesh)> =
+        match models.as_deref().map(ModelSet::carton) {
+            Some(Some(model)) => cartons(model, &light, (&[at], 0), held.0)
+                .into_iter()
+                .map(|(surface, name, mesh)| {
+                    (look.paints.of(&surface, &mut materials, &light), name, mesh)
+                })
+                .collect(),
+            _ => {
+                let mesh = light.cuboids_mesh([(hull(at, 0), held.0)]);
+                vec![(look.plain.clone(), cardboard(), mesh)]
+            }
+        };
     commands
         .spawn((
             Name::new("kiste in der hand"),
@@ -310,11 +319,12 @@ fn in_hands(
             ChildOf(*cam),
         ))
         .with_children(|hands| {
-            for (material, mesh) in parts {
+            for (material, name, mesh) in parts {
                 hands.spawn((
                     Name::new("karton"),
                     Mesh3d(meshes.add(mesh)),
                     MeshMaterial3d(material),
+                    name,
                     // Einen Schatten ohne Träger sähe er vor sich herlaufen.
                     NotShadowCaster,
                 ));

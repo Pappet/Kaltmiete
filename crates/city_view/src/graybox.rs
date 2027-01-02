@@ -30,12 +30,13 @@ use city_core::PlaceId;
 use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
-use city_materials::SeenAt;
+use city_materials::{SeenAt, Shared};
 use city_scene::floor_name;
 
 use crate::daylight::{LightMode, ShownLight};
 use crate::light::LightMap;
 use crate::skin::{Piece, Skin};
+use crate::wear::{DECOR_ROW, owned, owner};
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -623,6 +624,10 @@ pub fn spawn(
             Visibility::Hidden
         };
         triangles += shape.indices().map_or(0, |i| i.len() / 3);
+        let shape = match layered {
+            Some(_) => shape,
+            None => owned(shape, owner(DECOR_ROW, 0)),
+        };
         let bottom = roofs.get(&(part.building.clone(), floor, look)).copied();
         let mut mesh = commands.spawn((
             Name::new(name),
@@ -631,9 +636,14 @@ pub fn spawn(
             part,
             visibility,
         ));
-        if let Some(layered) = layered {
-            mesh.insert(layered);
-        }
+        match layered {
+            Some(layered) => mesh.insert(layered),
+            // Fenster und Räume, die es nur als Block gibt.
+            None => mesh.insert(Shared(match look {
+                Look::Glass => "glass".into(),
+                _ => String::new(),
+            })),
+        };
         if let Some(bottom) = bottom {
             mesh.insert(RoofShadow::new(bottom));
         }
