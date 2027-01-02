@@ -1,6 +1,6 @@
 # 0098 – Neuvermietung im Haus des Spielers: Inserat, Bewerber, Einzug
 
-- **Status:** vorgeschlagen, vier Punkte festgelegt, acht vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, alle zwölf Fragen festgelegt
 - **Datum:** 2027-01-01
 - **Phase:** 5 (M5, Aufgabe 5.4)
 - **Ergänzt:** 0011 (Bewohner), 0031 (Mietverträge), 0047 (Zufriedenheit), 0057 (Postfach),
@@ -113,9 +113,9 @@ der Stelle des Spielers (Notiz 0065).
   nennt auch das Telefon.
 - **Marktmiete:** Ohne einstellbare Miete vergliche sie nur den Content mit sich selbst.
 
-## Vorläufig, Fragen an Peter
+## Fragen an Peter, alle entschieden
 
-Gebaut ist überall die Empfehlung. Die Punkte 1 bis 4 sind entschieden.
+Gebaut ist überall die Empfehlung, und so bleibt es.
 
 1. **Einzug erst am Montag?** *Festgelegt (Peter, 2027-01-01):* ja, immer montags. Bis zu sieben Tage
    Wartezeit gegen glatte Wochen.
@@ -125,12 +125,12 @@ Gebaut ist überall die Empfehlung. Die Punkte 1 bis 4 sind entschieden.
    einer.
 4. **Was geschieht mit einer Zusage, wenn das Haus zurückgeht?** *Festgelegt (Peter, 2027-01-01):* Sie verfällt. Übernähme sie der
    Verkäufer, vermietete ein anderer Eigentümer neu.
-5. **Zahl der Bewerber und Geduld?** Empfehlung: 0 bis 4 am Tag, drei Tage.
-6. **Der Ruf zählt nur über die Zufriedenheit und nur für die Zahl?** Empfehlung: ja. Zustand der Wohnung und Güte der
+5. **Zahl der Bewerber und Geduld?** *Festgelegt (Peter, 2027-01-02):* 0 bis 4 am Tag, drei Tage.
+6. **Der Ruf zählt nur über die Zufriedenheit und nur für die Zahl?** *Festgelegt (Peter, 2027-01-02):* ja. Zustand der Wohnung und Güte der
    Bewerber kommen mit der Marktmiete.
-7. **Wer bewirbt sich?** Empfehlung: Pendler, Rentner, Arbeitslose wie in `balance.ron`.
-8. **Eine Zusage zurücknehmen?** Empfehlung: nein, höchstens sieben Tage später ist sie ohnehin erledigt.
-9. **Hält neue Bewerberpost den Zeitraffer an?** Empfehlung: ja, sonst springen Bewerber beim Schlafen ab.
+7. **Wer bewirbt sich?** *Festgelegt (Peter, 2027-01-02):* Pendler, Rentner, Arbeitslose wie in `balance.ron`.
+8. **Eine Zusage zurücknehmen?** *Festgelegt (Peter, 2027-01-02):* nein, höchstens sieben Tage später ist sie ohnehin erledigt.
+9. **Hält neue Bewerberpost den Zeitraffer an?** *Festgelegt (Peter, 2027-01-02):* ja, sonst springen Bewerber beim Schlafen ab.
 
 ## Folgen
 
@@ -194,12 +194,12 @@ Anzahlung, Nebenkosten, Raten und Post, bezahlt aus dem Startgeld. Ein Inserat b
 kommen um 10:00 von selbst, eine Viertelstunde nach dem Beginn. Ein fertiger Stand mit Bewerbern bräuchte
 einen zweiten Schalter.
 
-### Vorläufig, Fragen an Peter
+### Fragen an Peter, alle entschieden
 
-10. **Eigener Kasten auf `M` statt im Postfach?** Empfehlung: ja, sonst sieht man nie zwei Bewerber zugleich. Die Post über neue
+10. **Eigener Kasten auf `M` statt im Postfach?** *Festgelegt (Peter, 2027-01-02):* ja, sonst sieht man nie zwei Bewerber zugleich. Die Post über neue
     Bewerber nennt die Taste.
-11. **Eingabe fragt, `J` bestätigt?** Empfehlung: ja, auch für Absagen.
-12. **Wörter für das Wesen?** Empfehlung: gesellig/still, ordentlich/nachlässig, rege/gemütlich, sparsam/spendabel,
+11. **Eingabe fragt, `J` bestätigt?** *Festgelegt (Peter, 2027-01-02):* ja, auch für Absagen.
+12. **Wörter für das Wesen?** *Festgelegt (Peter, 2027-01-02):* gesellig/still, ordentlich/nachlässig, rege/gemütlich, sparsam/spendabel,
     neugierig/häuslich. Sie sagen nichts darüber, ob jemand zahlt.
 
 **Grenze:** C3 ist in der Ansicht schon möbliert, bevor jemand einzieht.
