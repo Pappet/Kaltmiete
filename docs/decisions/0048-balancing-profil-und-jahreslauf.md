@@ -1,6 +1,6 @@
 # 0048 – Balancing-Profil und Jahreslauf über 56 Tage
 
-- **Status:** vorgeschlagen, zehn Punkte vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, elf Punkte vorläufig (siehe Fragen an Peter)
 - **Datum:** 2026-12-25
 - **Phase:** 2 (M2, Aufgabe 2.12)
 - **Bezug:** Issue #58, 0007 (Aktionswahl), 0019 (Geld), 0024 (Warteschlangen),
@@ -265,6 +265,36 @@ fast keiner. Nach der Regel oben neu gemessen, Seeds 1 bis 72 mit den endgültig
 - **`mini_56_tage_gebraucht`** ändert sich nicht, dort sind diese Geräte schon eigens abgenutzt: 11.295 bis 12.391 €, das Band
   von 10.800 bis 12.400 € hält. Rot sind wie vorher die Seeds 6 und 43 (Reparatur nach 73,3 und 74,4 h).
 
+## Nachtrag (2027-01-02): Mit der Kneipe fließt mehr Geld ins Viertel
+
+Die Kneipe (Notiz 0107) hat Laufkundschaft und kauft beim Großhandel. Nach der Regel oben neu gemessen, nachdem Haus C abgenutzt
+war, Seeds 1 bis 72. Vorher heißt: derselbe Stand ohne Kneipe.
+
+| | | vorher | nachher |
+| --- | --- | --- | --- |
+| `mini_56_tage` | gemessen (kleinster / mittlerer / größter) | 11.628 / 12.309 / 12.393 € | 12.017 / 12.786 / 12.882 € |
+| | Band | 11.350 bis 12.650 € | **11.750 bis 13.150 €** |
+| `mini_56_tage_gebraucht` | gemessen | 11.295 / 12.164 / 12.391 € | 11.578 / 12.668 / 12.878 € |
+| | Band | 10.800 bis 12.400 € | **11.300 bis 13.150 €** |
+
+Geldströme je Woche in `mini_56_tage`, Mittel über alle Läufe:
+
+| | vorher | nachher |
+| --- | ---: | ---: |
+| Laufkundschaft | 3.516 € | 4.116 € |
+| Großhandel | −1.234 € | −1.356 € |
+| Lohn der Pendler | 6.674 € | 6.675 € |
+| Handwerk | −54 € | −52 € |
+
+Rente, Sozialleistung, Wohnkostenanteil, Pfand und Nebenkosten sind auf den Euro gleich.
+
+- **Ursache der Verschiebung:** 600 € neue Laufkundschaft (100 € an sechs Abenden) minus rund 120 € Einkauf.
+- **Ursache der Breite:** Die Bänder sind 100 und 250 € breiter. Der Rand nach unten ist in beiden Szenarien eine einzige Woche
+  nach einer kalten Wohnung: auf Seed 13 kommt jetzt in derselben Woche eine Reparatur dazu, auf Seed 72 fallen acht statt
+  sechs Schichten aus. Dazu schwankt der Einkauf der Kneipe um rund 40 €. Der Kater spielt keine Rolle, er kostet keinen Lohn.
+- **Rote Seeds** bei `mini_56_tage`: keiner. Bei `mini_56_tage_gebraucht`: 43 wie vorher (Reparatur über 72 h) und 30, dort
+  trinkt der Wirt an einem von 48 Abenden noch etwas und öffnet fünf Minuten zu spät (Regel aus Notiz 0053). Seed 6 ist jetzt grün.
+
 ## Fragen an Peter
 
 1. **Vorläufig, Frage an Peter: Band auf das Wachstum je Woche statt ±10 % Drift?**
@@ -295,3 +325,5 @@ fast keiner. Nach der Regel oben neu gemessen, Seeds 1 bis 72 mit den endgültig
    wäre eine eigene Messung. Die 40 einfach zu senken, damit alles grün ist, ist kein Weg.
 10. **Vorläufig, Frage an Peter: Das breitere Band für `mini_56_tage`, seit Haus C abgenutzt startet?** Empfehlung: ja, 11.350 bis
     12.650 € nach der Regel aus Frage 3. Der Lohnausfall nach einer kalten Wohnung ist gewollt und kein seltener Ausreißer.
+11. **Vorläufig, Frage an Peter: Die höheren Bänder für beide Jahresläufe, seit es die Kneipe gibt?** Empfehlung: ja, 11.750 bis
+    13.150 € und 11.300 bis 13.150 € nach der Regel aus Frage 3. Alle anderen Grenzen bleiben.
