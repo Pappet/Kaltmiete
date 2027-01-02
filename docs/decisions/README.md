@@ -98,7 +98,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0098 | Neuvermietung: Inserat, Bewerber, Auswahl, Einzug | vorgeschlagen, vier Punkte festgelegt, acht vorläufig |
 | 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, drei Punkte festgelegt |
 | 0100 | Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug | vorgeschlagen, zwei Punkte festgelegt, zwei vorläufig |
-| 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, vier Punkte festgelegt |
+| 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, vier Punkte festgelegt, Messprobe gebaut |
 | 0102 | Fenster mit Rahmen | vorgeschlagen, drei Punkte festgelegt, der Rest vorläufig |
 | 0103 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | vorgeschlagen, eine Frage an Peter |
 | 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |

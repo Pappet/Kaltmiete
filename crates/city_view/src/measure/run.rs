@@ -1077,6 +1077,7 @@ mod tests {
             let measure = Measure {
                 seconds: 60,
                 daylight: false,
+                field: false,
                 size,
                 scene: None,
             };
@@ -1102,6 +1103,7 @@ mod tests {
         let measure = Measure {
             seconds: 1,
             daylight: false,
+            field: false,
             size: None,
             scene: Some((&SCENES[4], PathBuf::new())),
         };
@@ -1143,6 +1145,7 @@ mod tests {
                 measure: Measure {
                     seconds: 1,
                     daylight: false,
+                    field: false,
                     size: Some(SIZE),
                     scene: Some((&SCENES[0], out.clone())),
                 },
