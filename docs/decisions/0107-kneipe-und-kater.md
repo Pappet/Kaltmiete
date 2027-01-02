@@ -68,7 +68,28 @@ festgelegt (Notiz 0105). Diese Notiz beschreibt, wie es gebaut ist.
 - **Zustand:** Die Zeit bis zum Abbau steht im vorhandenen Auslösezähler (`TriggerProgress`). Neu ist nur die Quelle
   `StatusSource::Alcohol`. Speichern geht beim Trinken und im Kater.
 
-Messwerte folgen, sobald alle Tests laufen.
+## Messwerte
+
+Seeds 1 bis 72, je 56 Tage (`mini_56_tage`), wenn nichts anderes dasteht.
+
+| | kleinster / mittlerer / größter Seed |
+| --- | ---: |
+| Besuche je offenem Abend | 22,6 / 23,8 / 25,0 |
+| Kater je Woche im ganzen Viertel (30 Bewohner) | 1,1 / 2,1 / 4,1 |
+
+- **Wann Gäste kommen** (Seeds 1–12, je 28 Tage): wie in der Probe aus Notiz 0105 nach Feierabend und ab 21 Uhr, dazwischen ist sie fast
+  leer. Di bis Do sind höchstens 8 zugleich da, sonntags 10. Jeder Bewohner war in vier Wochen mindestens einmal da.
+- **Ein Kater ist selten:** Im Schnitt trifft er jeden Bewohner alle vierzehn Wochen einmal. In zwölf Läufen zu 28 Tagen waren es 119.
+- **Er kostet nichts Großes:** Krankschichten und Lohnausfall sind mit Kneipe so hoch wie ohne (59 und 62 Schichten in
+  allen 72 Läufen). Sie kommen von kalten Wohnungen.
+- **Vermieter-Teil:** In den sechs Lagen aus dem Test `leistung`, je 24 Seeds, verliert der Spieler das Haus nie, vorher wie nachher. In
+  der Lage mit verschlissener Einrichtung bleibt vorher wie nachher auf 3 von 24 Seeds kurz eine Rate offen, höchstens 11 €.
+- **Bäckerei und Kiosk** setzen mit Bewohnern weniger um, die Bäckerei 232 statt 240 €, der Kiosk 856 statt 925 € je Woche (die Kneipe 373 €). Arbeitsstunden von Bäckern und Handwerkern und die Zeit mit leeren
+  Auslagen bleiben gleich (Seeds 1–24, 28 Tage).
+- **Duschen im Gemeindezentrum:** 3 bis 5 % aller Duschen, vor der Kneipe 6 bis 7 %.
+- **LOD 0:** `lod0_3_tage` mit Raster-Navigation ist grün und deterministisch, die Wege zwischen den Tischen passen.
+- **Haushalte** haben nach 56 Tagen im Mittel (Median) 6.456 statt 6.675 €, die Kneipe 8.876 €.
+- **Geldband** beider Jahresläufe: neu gemessen, Zahlen und Ursachen in Notiz 0048.
 
 ## Alternativen
 
@@ -99,7 +120,8 @@ Messwerte folgen, sobald alle Tests laufen.
 ## Folgen
 
 - **Spielstände von vorher laden nicht mehr** (festgelegt). Der Ladefehler nennt den fehlenden Betrieb.
-- **Ansicht:** Tresen, Stühle und Tische sind zu sehen, Gäste sitzen. Übrige Einrichtung, Lampen und Ladenschild kommen mit K3,
+- **Ansicht:** Tresen, Stühle, Tische und schlichte Lampen sind zu sehen, Gäste sitzen. Die Tür geht wie jede Ladentür von selbst auf
+  (Notiz 0068). Übrige Einrichtung und Ladenschild kommen mit K3,
   Bestellen von Hand mit K2. Schaltet der Spieler den Autopilot nach dem Bezahlen aus, kann er sich an einen Stuhl setzen
   und austrinken, sonst bliebe das Glas in seiner Tasche.
 - **Report:** neue Zeile `kneipenbesuche`; der Kater steht in den vorhandenen Zeilen `status_*`.

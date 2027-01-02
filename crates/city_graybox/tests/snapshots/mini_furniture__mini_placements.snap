@@ -202,7 +202,7 @@ kiosk_staff_toilet         toilet             W     x  15.38 y  22.50 rot  90
 kiosk_table_1              standing_table     W     x  15.46 y  14.94 rot  90
 kiosk_table_2              standing_table     N     x  16.86 y  13.46 rot   0
 pub_chair_1                pub_chair          pose  x  37.60 y  -2.95 rot   0
-pub_chair_10               pub_chair          pose  x  34.60 y  -1.45 rot 180
+pub_chair_10               pub_chair          pose  x  34.60 y  -2.75 rot 180
 pub_chair_2                pub_chair          pose  x  37.60 y  -1.45 rot 180
 pub_chair_3                pub_chair          pose  x  38.85 y  -2.95 rot   0
 pub_chair_4                pub_chair          pose  x  38.85 y  -1.45 rot 180
@@ -210,7 +210,7 @@ pub_chair_5                pub_chair          pose  x  40.10 y  -2.95 rot   0
 pub_chair_6                pub_chair          pose  x  40.10 y  -1.45 rot 180
 pub_chair_7                pub_chair          pose  x  41.35 y  -2.95 rot   0
 pub_chair_8                pub_chair          pose  x  41.35 y  -1.45 rot 180
-pub_chair_9                pub_chair          pose  x  34.60 y  -2.95 rot   0
+pub_chair_9                pub_chair          pose  x  34.60 y  -4.25 rot   0
 pub_counter_1              pub_counter        pose  x  40.30 y  -6.30 rot   0
 pub_faucet                 faucet             N     x  34.42 y -11.66 rot   0
 pub_queue_1                queue              pose  x  41.50 y  -4.60 rot 270
