@@ -86,7 +86,7 @@ Böden, Wände und Decken zur Auswahl.
 - Der Zustand eines Möbels ist `ObjectState::condition` mal `district.furniture`. Ändert er sich,
   ändert sich ein Texel, kein Mesh und kein Material.
 - Türen kennt die Simulation nicht als Objekte mit Zustand. Für sie gilt `district.doors` mal der
-  Faktor der Wohnung aus `units`.
+  Faktor der Wohnung aus `units`. Fensterrahmen zählen wie Türen (Notiz 0102).
 - Das Raster hängt am Mesh: Bei Möbeln ist das die Welt, bei Türen das Blatt. Die Flecken
   schwingen also mit.
 - `props` kennt Holz, Stoff, Email, Metall, Keramik und Kunststoff. `texture` legt Maserung oder

@@ -1,0 +1,26 @@
+# Aufnahmeserie „Fenster“ (Notiz 0102): jede Art von innen und außen, am Tag und bei Nacht.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster); vorher ./scripts/build-assets.sh. Mit
+# `--kaesten` stehen Rahmen aus Quadern da:
+#   city_view --headless --shots crates/city_view/shots/fenster.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+2 12:00 fp:5.8,3,-8.6,0,-6         alle fenster_01_a3_wohnen.png        # Kunststoff, Vorhang
+2 12:00 fp:5.5,0,-9.4,-10,-8       alle fenster_02_a1_nah.png           # Kämpfer, Griff, Bank
+2 12:00 fp:16.2,0,-8.0,20,-8       alle fenster_03_bruchbude.png        # Sprossen
+2 12:00 fp:13.5,0,-2.0,180,-8      alle fenster_04_bad.png
+2 12:00 fp:9.0,3,-2.6,180,-6       alle fenster_05_treppenhaus.png      # Stahlrahmen
+2 12:00 fp:1.0,0,9.0,-22,12        alle fenster_06_fassade_a.png
+2 12:00 fp:34,0,9.0,0,18           alle fenster_07_fassade_b.png
+2 12:00 fp:2.5,0,2.2,0,3           alle fenster_08_fassade_nah.png
+2 12:00 fp:5.5,0,7.0,175,2         alle fenster_09_baeckerei.png        # Schaufenster
+2 12:00 fp:3.5,0,16.5,15,-4        alle fenster_10_baeckerei_innen.png
+2 22:00 fp:5.8,3,-8.6,0,-6         alle fenster_11_a3_nacht.png
+2 22:00 fp:1.0,0,9.0,-22,12        alle fenster_12_fassade_a_nacht.png
+2 22:00 fp:9.0,3,-2.6,180,-6       alle fenster_13_treppenhaus_nacht.png
+2 07:30 fp:5.5,0,7.0,175,2         alle fenster_14_baeckerei_morgens.png
+2 12:00 uebersicht                 alle fenster_15_uebersicht.png
+2 12:00 16,14,-4,0,-70             1    fenster_16_schnitt.png
+2 12:00 fp:32,5.4,15.5,0,-4        alle fenster_17_haus_b.png           # ganze Fassade
+2 21:00 fp:10,3.4,-26,180,-2        alle fenster_18_hof_nacht.png        # Licht in den Wohnungen
+2 21:00 fp:4,6,-16.5,180,0          alle fenster_19_hof_nacht_nah.png    # Wohnung A5
