@@ -61,8 +61,11 @@ M5 wird regulärer Teil von Phase 5.
 
 ### Abnahmekriterien MVP-Vermieter
 
-- [ ] Ein Makler-Angebot für ein heruntergekommenes Haus mit 3 Wohnungen
-      erscheint, sobald der Spieler genug Eigenkapital hat.
+- [x] Ein Makler-Angebot für ein heruntergekommenes Haus mit 3 Wohnungen
+      erscheint, sobald der Spieler genug Eigenkapital hat. *Beleg:* Test `hauskauf`
+      (abgenutzt auch am Kauftag, Seeds 1–8) und `balance_mvp` (Angebot, sobald das Geld
+      reicht), Notizen 0106 und 0093. *Festgelegt (Peter, 2027-01-02):* Haus C startet
+      abgenutzt.
 - [x] Mit dem beschleunigten Balancing-Profil (`balance_mvp.ron`) führt ein
       Testdurchlauf vom Mieter zum Eigentümer dieses Hauses mit mindestens einer
       vermieteten Wohnung. *Beleg:* Test `mieter_zum_vermieter`, Seeds 1–8 (Notiz 0104).

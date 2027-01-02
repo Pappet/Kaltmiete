@@ -924,6 +924,25 @@ pub fn route(keys: &[&str], goal: Vec3) -> Vec<Vec3> {
     path
 }
 
+/// Den festen Gang der Messung kann auch ein Spieler gehen, hin und zurück, ohne irgendwo
+/// hängen zu bleiben. Sonst führte er durch eine Wand oder ein Möbel.
+#[test]
+fn messgang_ist_begehbar() {
+    let mut mini = Mini::new();
+    let mut way: Vec<Vec3> = crate::measure::stroll::WAY
+        .iter()
+        .map(|p| Vec3::new(p.x, 0.0, p.y))
+        .collect();
+    let mut state = mini.stand(way[0]).unwrap();
+    for _ in 0..2 {
+        mini.follow(&mut state, &way, false, |_, to| {
+            assert!(to.y.abs() < 0.1, "{to}");
+        })
+        .unwrap();
+        way.reverse();
+    }
+}
+
 /// Irrlauf: In jedem Ort wechselt ein Spieler zufällig die Richtung und läuft
 /// so an Wände, Möbel, Treppen und durch Türen. Er darf sich nirgends
 /// festlaufen: Aus jeder Lage führt eine von acht Richtungen heraus. Den Rand des

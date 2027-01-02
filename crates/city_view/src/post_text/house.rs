@@ -67,7 +67,7 @@ pub fn detail(kind: &MessageKind, now: SimTime, registry: &Registry) -> Option<S
             ..
         } => format!(
             "{price}, sofort {due_now},\ndann {}. Miete {weekly_rent}.\n\
-             Kaufen kannst du im Maklerbüro (Mo–Fr).",
+             Stark abgenutzt. Kauf im Maklerbüro, Mo–Fr.",
             week(weekly_rate)
         ),
         MessageKind::HouseBought {

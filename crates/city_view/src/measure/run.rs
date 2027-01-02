@@ -10,12 +10,14 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy::diagnostic::DiagnosticsStore;
 use bevy::ecs::system::NonSendMarker;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
-use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo};
 use bevy::window::{
     Monitor, MonitorSelection, OnMonitor, PresentMode, PrimaryWindow, WindowCloseRequested,
     WindowFocused, WindowMode, WindowOccluded, WindowResolution,
@@ -26,17 +28,22 @@ use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
 use super::drawn::{self, Counting, Drawing};
+use super::gpu::{self, GpuSums};
+use super::present::{self, Drivers};
+use super::record::micros;
 use super::rhythm::{self, Began, Timed};
 use super::slow::{self, Cause, SlowFrame, Slowest, Tracing};
-use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
+use super::stroll::Stroll;
+use super::{Invalid, MeasureScene, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
 use crate::args::{Args, Measure, START_DAY};
 use crate::bridge::{Clockwork, CurrentScene, TickSpent};
 use crate::doors::Doors;
 use crate::figures::cost::{self, FigureCost, FigureLoad};
 use crate::frames::FrameTimes;
 use crate::furniture::Furniture;
+use crate::menu::{self, Menu, Wish};
 use crate::models::ModelSet;
-use crate::player::Player;
+use crate::player::{self, Player};
 
 /// Exit-Code nach `Esc` oder geschlossenem Fenster.
 pub const ABORTED: u8 = 10;
@@ -156,6 +163,9 @@ struct Run {
     cause: Option<Cause>,
     /// Darin das Warten auf ein freies Bild, für jedes Bild (Millisekunden).
     wait_ms: Option<f32>,
+    /// Und der Hauptthread.
+    main_ms: Option<f32>,
+    main: FrameTimes,
     dropped_before: u64,
     dropped: u64,
     invalid: Option<Invalid>,
@@ -183,6 +193,8 @@ impl Run {
             slow: Slowest::default(),
             cause: None,
             wait_ms: None,
+            main_ms: None,
+            main: FrameTimes::default(),
             dropped_before: 0,
             dropped: 0,
             invalid: None,
@@ -267,6 +279,9 @@ impl Run {
         self.times.push(ms);
         let wait_ms = self.wait_ms.take();
         self.timed.push(Timed { at, ms, wait_ms });
+        if let Some(main) = self.main_ms.take() {
+            self.main.push(main);
+        }
         let cause = self.cause.take();
         self.slow.push(SlowFrame { at, ms, cause });
         self.tick_sum += f.tick;
@@ -326,6 +341,11 @@ impl Run {
             slow: self.slow.list().to_vec(),
             long: None,
             drawing: None,
+            main_ms: self.main.mean_and_p99(),
+            present: None,
+            gpu_times: None,
+            frames_us: self.timed.iter().map(|t| micros(t.ms)).collect(),
+            waits_us: self.timed.iter().map(|t| t.wait_ms.map(micros)).collect(),
         })
     }
 }
@@ -419,6 +439,9 @@ struct Session {
     refused: u32,
     out: PathBuf,
     drawing: Option<Drawing>,
+    present: Option<String>,
+    /// Nur mit `--messen gpu`.
+    gpu: Option<GpuSums>,
     /// Das Programm endet schon.
     over: bool,
 }
@@ -440,15 +463,87 @@ impl Plugin for MeasurePlugin {
                 refused: self.refused,
                 out: out.clone(),
                 drawing: None,
+                present: None,
+                gpu: self.measure.gpu.then(GpuSums::default),
                 over: false,
             })
             .add_systems(Startup, start)
-            .add_systems(PreUpdate, (abort, mute).chain().after(InputSystems))
+            .add_systems(
+                PreUpdate,
+                (abort, mute).chain().in_set(Muted).after(InputSystems),
+            )
             .add_systems(Last, drive);
+        if let Some(game) = scene.game {
+            // Vor den Tasten des Menüs, sonst schlösse ein Druck in der ersten Sekunde es.
+            app.configure_sets(PreUpdate, Muted.before(menu::keys))
+                .add_systems(Startup, new_game)
+                .add_systems(PreUpdate, settle_in(scene).after(crate::session::perform));
+            if game.walks {
+                app.init_resource::<Stroll>().add_systems(
+                    RunFixedMainLoop,
+                    stroll
+                        .after(player::input)
+                        .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+                );
+            }
+        }
         cost::time_animation(app);
         slow::plugin(app);
         drawn::plugin(app);
+        if self.measure.gpu {
+            gpu::plugin(app);
+        }
     }
+
+    fn finish(&self, app: &mut App) {
+        present::finish(app);
+    }
+}
+
+/// Danach ist keine Eingabe mehr zu lesen.
+#[derive(SystemSet, Clone, Debug, Hash, PartialEq, Eq)]
+struct Muted;
+
+/// Beginnt ein Spiel wie „Neues Spiel“ im Menü.
+fn new_game(mut menu: ResMut<Menu>) {
+    menu.wish = Some(Wish::New("Messung".into()));
+}
+
+/// Stellt den Spieler, sobald das Spiel da ist, dorthin, wo die Szene ihn haben will. Jedes
+/// neue Spiel beginnt sonst zu Hause, zu Fuß und bei 1×.
+fn settle_in(
+    scene: &'static MeasureScene,
+) -> impl FnMut(Local<bool>, Res<Menu>, ResMut<Player>, ResMut<Clockwork>) {
+    move |mut done, menu, mut player, mut clock| {
+        if *done || menu.playing.is_none() {
+            return;
+        }
+        *done = true;
+        match scene.view {
+            SceneView::FirstPerson { foot, yaw } => player.place(foot, yaw, 0.0),
+            SceneView::Point { .. } => {
+                player.stay_outside();
+                clock.request = Some(scene.scale);
+            }
+        }
+    }
+}
+
+/// Führt den Spieler im Messfenster den festen Weg entlang, im Gehtempo des Spiels.
+fn stroll(
+    time: Res<Time<Real>>,
+    session: Res<Session>,
+    mut clock: ResMut<Clockwork>,
+    mut way: ResMut<Stroll>,
+    mut player: ResMut<Player>,
+) {
+    if !matches!(session.run.phase, Phase::Measuring(_)) {
+        return;
+    }
+    let seconds = time.delta_secs();
+    let meters = player::walk_config(clock.x1).speed * seconds;
+    let (foot, yaw) = way.step(meters, seconds, player.yaw, &mut clock.acts);
+    player.place(foot, yaw, 0.0);
 }
 
 /// `Esc` und das Schließen des Fensters. Bevy meldete Letzteres als Erfolg.
@@ -500,13 +595,21 @@ fn request_size(window: Entity, (width, height): (u32, u32)) -> Option<(u32, u32
     })
 }
 
+/// Angaben zur Grafikkarte; ohne sie fehlen nur Zeilen im Bericht.
+type Graphics<'w> = (
+    Option<Res<'w, RenderAdapterInfo>>,
+    Option<Res<'w, RenderAdapter>>,
+    Option<Res<'w, Drivers>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn drive(
     _main_thread: NonSendMarker,
     time: Res<Time<Real>>,
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
-    adapter: Option<Res<RenderAdapterInfo>>,
+    (adapter, card, drivers): Graphics,
+    gpu_store: Option<Res<DiagnosticsStore>>,
     (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
     (figures, mut tracing, counting): (FigureCost, Tracing, Counting),
     window: MainWindow,
@@ -532,6 +635,7 @@ fn drive(
         window.resolution.set_physical_resolution(width, height);
     }
     session.run.wait_ms = found.as_ref().map(|f| f.cause.wait_ms);
+    session.run.main_ms = found.as_ref().map(|f| f.cause.main_ms);
     if let Some(found) = found.filter(|_| session.run.explains(time.delta())) {
         session.run.cause = Some(tracing.explain(found));
     }
@@ -552,12 +656,23 @@ fn drive(
     if let Some(drawing) = counting.frame(session.run.counts_drawing()) {
         session.drawing = Some(drawing);
     }
+    if session.run.counts_drawing()
+        && let (Some(drivers), Some(card)) = (drivers, card)
+    {
+        session.present = present::mode(id, &drivers, &card);
+    }
+    let counts = matches!(session.run.phase, Phase::Measuring(_));
+    if let (Some(sums), Some(store)) = (&mut session.gpu, gpu_store) {
+        sums.take(&store, counts);
+    }
     let Some(mut result) = session.run.result() else {
         return;
     };
     session.over = true;
     result.refused = session.refused;
     result.drawing = session.drawing.take();
+    result.present = session.present.take();
+    result.gpu_times = session.gpu.as_ref().and_then(GpuSums::result);
     let timed = &session.run.timed;
     let began = timed.last().and_then(|last| began(&time, last.at));
     result.long = rhythm::study(timed, began.unwrap_or_default());
@@ -608,13 +723,14 @@ fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::Content;
+    use crate::bridge::{Content, Sim};
     use crate::camera::{CamPoint, CamSpec, find_agent, named_points, parse_cam_spec};
     use crate::figures::cost::{PoseSpent, Triangles};
     use crate::figures::{show::FigurePart, tests::set_without};
     use crate::graybox::{self, Occluders, ViewCut};
     use crate::intent_log::ViewPose;
-    use crate::measure::{MeasureScene, SCENES};
+    use crate::measure::{More, SCENES};
+    use crate::player::ViewMode;
     use crate::player::{EYE_HEIGHT, START_FOOT, START_YAW, projection};
     use bevy::app::AnimationSystems;
     use bevy::camera::visibility::SetViewVisibility;
@@ -1076,8 +1192,11 @@ mod tests {
         let with = |size| {
             let measure = Measure {
                 seconds: 60,
-                daylight: false,
+                more: More::Nothing,
                 field: false,
+                gpu: false,
+                runs: 1,
+                against: None,
                 size,
                 scene: None,
             };
@@ -1102,8 +1221,11 @@ mod tests {
         use city_sim::scheduler::AgentIndex;
         let measure = Measure {
             seconds: 1,
-            daylight: false,
+            more: More::Nothing,
             field: false,
+            gpu: false,
+            runs: 1,
+            against: None,
             size: None,
             scene: Some((&SCENES[4], PathBuf::new())),
         };
@@ -1144,8 +1266,11 @@ mod tests {
             .add_plugins(MeasurePlugin {
                 measure: Measure {
                     seconds: 1,
-                    daylight: false,
+                    more: More::Nothing,
                     field: false,
+                    gpu: false,
+                    runs: 1,
+                    against: None,
                     size: Some(SIZE),
                     scene: Some((&SCENES[0], out.clone())),
                 },
@@ -1160,6 +1285,75 @@ mod tests {
             PrimaryWindow,
         ));
         (app, out)
+    }
+
+    /// Jede Szene mit Spiel läuft ganz durch: Sie beginnt ein Spiel, der Spieler steht oder geht
+    /// dort, wo er soll, und alle Stände landen neben der Ergebnisdatei. Bei 120× ist auch der
+    /// Autosave um 04:00 dabei.
+    #[test]
+    fn spiel_szenen() {
+        use crate::reload::tests::program_with;
+        use crate::saves::tests::TempDir;
+        for scene in &super::super::GAME_SCENES {
+            let dir = TempDir::new(scene.key);
+            let out = dir.0.join("a.json");
+            let list = ["--messen", "4", "--messszene", scene.key, "--messdatei"];
+            let list = list.into_iter().chain(out.to_str()).map(str::to_owned);
+            let args = crate::args::parse(list).unwrap();
+            let measure = args.measure.clone().unwrap();
+            let mut app = program_with(&args, default(), |app| {
+                app.add_message::<WindowCloseRequested>()
+                    .add_message::<WindowFocused>()
+                    .add_message::<WindowOccluded>()
+                    .init_resource::<TickSpent>()
+                    .add_plugins(MeasurePlugin {
+                        measure,
+                        refused: 0,
+                    });
+                app.world_mut().spawn((Window::default(), PrimaryWindow));
+            });
+            assert!(app.world().resource::<Menu>().playing.is_some());
+            let (mut way, mut frames, mut opened) = (Vec::new(), 0, false);
+            while app.should_exit().is_none() {
+                app.update();
+                way.push(app.world().resource::<Player>().walk.foot);
+                let world = app.world();
+                let (_, plan) = world.resource::<Content>().plan().unwrap();
+                let door = ["a_flat_2_room", "a_stairs_0"].map(|p| plan.place_id(p).unwrap());
+                let sim = &world.resource::<Sim>().0;
+                opened |= sim.door_opened_from(door[0], door[1]).is_some();
+                frames += 1;
+                assert!(frames < 60 * 25, "{}", scene.key);
+            }
+            // Die Wohnungstür hat er selbst geöffnet.
+            assert_eq!(opened, scene.game.unwrap().walks);
+            let result: SceneResult =
+                serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+            assert!(result.stats.frames > 200);
+            let end = app.world().resource::<Sim>().0.now();
+            let clock = app.world().resource::<Clockwork>().scale;
+            assert_eq!(clock, scene.scale, "{}", scene.key);
+            let last = way[way.len() - 1];
+            if let SceneView::FirstPerson { foot, .. } = scene.view {
+                let moved = last.with_y(0.0).distance(foot);
+                let want = if scene.game.unwrap().walks {
+                    6.5..7.6
+                } else {
+                    0.0..0.05
+                };
+                assert!(want.contains(&moved), "{}: {moved} m", scene.key);
+            } else {
+                assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::Observer);
+                assert!(end.hour() >= 4, "{end}");
+            }
+            let game = dir.0.join("a.staende/messung-1");
+            let has = |name: &str| game.join(name).exists();
+            assert!(has("sitzung.kalt") && has("sitzung.jsonl"), "{}", scene.key);
+            assert_eq!(has("autosave_1.kalt"), scene.scale == TimeScale::X120);
+            // Sonst nirgends: Im Ordner des Spielers gibt es kein Spiel dieses Namens.
+            let own = crate::saves::system_dir().map(|d| d.join("messung-1"));
+            assert!(own.is_none_or(|d| !d.exists()));
+        }
     }
 
     /// Eine ganze Szene: nie gedrosselt, der Spieler steht und sieht, wie die

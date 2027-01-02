@@ -4420,16 +4420,21 @@ fn maengel_scenarios_load() {
             .expectations
             .contains(&Expectation::RepairTime { max_hours: 72 })
     );
+    // Was das Szenario anders setzt als das Viertel, in dem A2 und Haus C abgenutzt sind.
+    let (_, shipped) = scenario("mini_7_tage.ron");
+    let shipped = shipped.district_layout("mini").unwrap().placed_objects();
     let objects = |registry: &Registry| -> BTreeMap<String, (Option<u8>, Option<bool>)> {
         registry
             .district_layout("mini")
             .unwrap()
             .placed_objects()
             .iter()
-            .filter(|o| {
-                o.broken.is_some() || (o.condition.is_some() && !o.key.starts_with("a_flat_2"))
+            .zip(shipped)
+            .filter(|(o, shipped)| {
+                assert_eq!(o.key, shipped.key);
+                (o.condition, o.broken) != (shipped.condition, shipped.broken)
             })
-            .map(|o| (o.key.clone(), (o.condition, o.broken)))
+            .map(|(o, _)| (o.key.clone(), (o.condition, o.broken)))
             .collect()
     };
     assert_eq!(objects(&registry).len(), 3);
