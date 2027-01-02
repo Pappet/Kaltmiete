@@ -1,0 +1,11 @@
+// Kneipe (Notiz 0107): nur die Tische, denn sie stehen den Gästen im Weg. Die übrige Einrichtung
+// und das Ladenschild kommen mit K3 (Notiz 0105), die Lampen stehen in `lampen.ron`.
+DecorFile(
+    decor: [
+        Standing(prop: "cafe_bistro_table", room: "pub_taproom", x: 34.6, y: -3.5),
+        Standing(prop: "cafe_bistro_table", room: "pub_taproom", x: 37.6, y: -2.2),
+        Standing(prop: "cafe_bistro_table", room: "pub_taproom", x: 38.85, y: -2.2),
+        Standing(prop: "cafe_bistro_table", room: "pub_taproom", x: 40.1, y: -2.2),
+        Standing(prop: "cafe_bistro_table", room: "pub_taproom", x: 41.35, y: -2.2),
+    ],
+)

@@ -29,6 +29,9 @@ pub struct StatusEffectDef {
     pub id: String,
     /// Anzeigename auf Deutsch.
     pub name: String,
+    /// Woher er kommt, als kurzer Text für die Anzeige des Spielers, etwa „zu viel getrunken“.
+    #[serde(default)]
+    pub cause: Option<String>,
     pub trigger: StatusTrigger,
     pub intensity: IntensityDef,
     pub end: StatusEnd,
@@ -44,6 +47,10 @@ pub struct StatusEffectDef {
     /// an der Kasse (Notiz 0076); die Arbeit der Bewohner hat keine Qualität (#61 Q29).
     #[serde(default)]
     pub work_quality: f32,
+    /// Faktor auf die Dauer von Interaktionen mit diesem Tag (1,25 heißt ein Viertel länger),
+    /// für Bewohner und Spieler gleich. Bei zwei Akteuren zählt, wer bedient.
+    #[serde(default)]
+    pub duration_by_tag: BTreeMap<String, f32>,
     /// Ab dieser Intensität meldet sich der Agent krank. `None`: nie.
     #[serde(default)]
     pub sick_leave_from: Option<f32>,
@@ -67,6 +74,13 @@ pub enum StatusTrigger {
         need: String,
         below: f32,
         hours: f32,
+    },
+    /// Zu viel Alkohol (Notiz 0107): Jedes Glas (`GoodsDef::alcohol`) wirkt `hours_per_glass`
+    /// Spielstunden nach, mehrere nacheinander. Stehen nach einem Glas mindestens
+    /// `from_hours` an, beginnt der Effekt, sobald alles abgebaut ist, also am Morgen danach.
+    Alcohol {
+        hours_per_glass: f32,
+        from_hours: f32,
     },
 }
 
@@ -176,6 +190,16 @@ impl StatusEffectDef {
                     ),
                 );
             }
+            StatusTrigger::Alcohol {
+                hours_per_glass,
+                from_hours,
+            } => require(
+                valid_hours(*hours_per_glass) && valid_hours(*from_hours),
+                format!(
+                    "Alkohol: {hours_per_glass} h je Glas und Schwelle {from_hours} h müssen \
+                     zwischen 5 Minuten und {MAX_HOURS} h liegen"
+                ),
+            ),
         }
         let i = &self.intensity;
         require(
@@ -231,6 +255,7 @@ impl StatusEffectDef {
         for (field, factors) in [
             ("need_decay", &self.need_decay),
             ("utility_by_tag", &self.utility_by_tag),
+            ("duration_by_tag", &self.duration_by_tag),
         ] {
             for (key, factor) in factors {
                 require(
@@ -315,13 +340,20 @@ pub(crate) fn check_status_effects(registry: &Registry, issues: &mut Issues) {
                 );
             }
         }
-        for tag in def.utility_by_tag.keys() {
+        let by_tag = [
+            ("utility_by_tag", &def.utility_by_tag),
+            ("duration_by_tag", &def.duration_by_tag),
+        ];
+        for (field, tag) in by_tag
+            .iter()
+            .flat_map(|(f, t)| t.keys().map(move |k| (f, k)))
+        {
             if !registry.interactions.is_empty() && !tags.contains(tag.as_str()) {
                 issues.push(
                     Rule::References,
                     STATUS_EFFECTS,
                     invalid(format!(
-                        "Tag `{tag}` in `utility_by_tag` gehört zu keiner Interaktion"
+                        "Tag `{tag}` in `{field}` gehört zu keiner Interaktion"
                     )),
                 );
             }
@@ -404,10 +436,10 @@ mod tests {
     }
 
     #[test]
-    fn shipped_content_has_cold_and_exhaustion() {
+    fn shipped_content_has_its_effects() {
         let reg = fixture();
         let ids: Vec<&str> = reg.status_effects.keys().map(String::as_str).collect();
-        assert_eq!(ids, ["cold", "exhaustion"]);
+        assert_eq!(ids, ["cold", "exhaustion", "hangover"]);
         let def = &reg.status_effects["cold"];
         assert_eq!(
             def.trigger,

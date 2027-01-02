@@ -34,7 +34,7 @@ use crate::status::{StatusCatalog, StatusEffects};
 use crate::world::{Clock, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{IncomeKind, RoleDef, Supply};
-use city_core::{AgentId, Money, PlaceId, SimTime};
+use city_core::{AgentId, Money, PlaceId, SimTime, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -175,7 +175,16 @@ pub(super) fn cover(world: &mut World, account: &AccountId, day: u64) {
         substitutes_mut(world).vacant.remove(account);
     }
     let absent = |&(_, e): &(AgentId, Entity)| is_absent(world, e, day);
-    let missing = regulars.iter().any(absent) || substitutes(world).vacant.contains(account);
+    // Arbeiten die Stammkräfte an verschiedenen Tagen, fehlt nach einem Auszug nur ein Teil der
+    // Woche (Kneipe, Notiz 0107).
+    let weekday = Weekday::from_day_index(day);
+    let on_duty = |&(_, e): &(AgentId, Entity)| {
+        let role = world.get::<Role>(e);
+        let def = role.and_then(|r| role_def(world, &r.role_id));
+        def.is_some_and(|def| def.shift_for(weekday).is_some())
+    };
+    let gap = !regulars.is_empty() && !regulars.iter().any(on_duty);
+    let missing = gap || regulars.iter().any(absent) || substitutes(world).vacant.contains(account);
     if !missing
         || duty(world, account, day).next().is_some()
         || !closed_today(&spec, &plan_day(world, account, day, false))
@@ -195,7 +204,11 @@ fn choose(
     spec: &BusinessSpec,
     day: u64,
 ) -> Option<(AgentId, Stint)> {
-    let role_id = spec.def.staff_roles.first()?;
+    // Die Rolle, die an dem Tag Dienst hätte.
+    let weekday = Weekday::from_day_index(day);
+    let mut roles = spec.def.staff_roles.iter();
+    let role_id =
+        roles.find(|id| role_def(world, id).is_some_and(|def| def.shift_for(weekday).is_some()))?;
     let role = Role {
         role_id: role_id.clone(),
         workplace: workplace(world, spec, role_def(world, role_id)?),

@@ -82,7 +82,7 @@ impl Mini {
     }
 }
 
-/// 61 Türen in beide Richtungen zu sechs Zeiten. Alle anderen Portale (Treppe,
+/// 64 Türen in beide Richtungen zu sechs Zeiten. Alle anderen Portale (Treppe,
 /// Gehweg, Tram) sind immer frei. Zu jeder vollen Stunde und jeder Tabellenzeit kommt
 /// man von jedem Ort auf die Straße.
 #[test]
@@ -133,7 +133,7 @@ fn zugang_je_portal() {
         table.truncate(table.trim_end().len());
         table.push('\n');
     }
-    assert_eq!((doors, others), (2 * 61, 2 * 23));
+    assert_eq!((doors, others), (2 * 64, 2 * 23));
     writeln!(table, "{shut} von {doors} Richtungen je gesperrt").unwrap();
 
     // Hängt nicht am Snapshot, damit ihn niemand versehentlich übernimmt.

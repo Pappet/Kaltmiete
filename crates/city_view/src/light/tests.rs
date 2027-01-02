@@ -85,12 +85,12 @@ fn uv_liegt_auf_der_mitte_des_texels() {
     let map = LightMap::new(&mut Assets::default(), rooms(&spaces));
     let mut sorted: Vec<PlaceId> = rooms(&spaces).collect();
     sorted.sort();
-    assert_eq!(sorted.len(), 65);
+    assert_eq!(sorted.len(), 68);
     let texel = |place: Option<PlaceId>, row: usize| {
         let room = place.and_then(|p| sorted.iter().position(|&s| s == p));
         let column = room.map_or(0, |i| i + 1);
         [
-            (column as f32 + 0.5) / 66.0,
+            (column as f32 + 0.5) / 69.0,
             (row as f32 + 0.5) / ROWS as f32,
         ]
     };
@@ -109,7 +109,7 @@ fn uv_liegt_auf_der_mitte_des_texels() {
         }
     }
     // Alle Räume kommen vor, und draußen.
-    assert_eq!(seen.len(), 66);
+    assert_eq!(seen.len(), 69);
 
     // Quader am Stück: die Zeile passt zur Normalen. Außenzonen sind draußen.
     let street = spaces.iter().find(|s| s.is_outdoor()).unwrap().place;
@@ -445,7 +445,7 @@ fn texel_je_raum() {
         .collect();
     let frames = &world.resource::<Frames>().0;
     let bars: usize = frames.iter().map(|f| f.boxes().count()).sum();
-    assert!(bars > 119 * 2 * 4, "{bars}");
+    assert!(bars > 122 * 2 * 4, "{bars}");
     assert_eq!(first, Vec::from_iter(decor));
     assert_eq!(
         rest,
@@ -455,9 +455,9 @@ fn texel_je_raum() {
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             // Platte und Wippe mit je fünf Seiten.
-            ("schalter", 51 * 2 * 5),
-            ("tür", 61),
-            ("zargen", 61 * (4 * 4 + 2 * 5)),
+            ("schalter", 52 * 2 * 5),
+            ("tür", 64),
+            ("zargen", 64 * (4 * 4 + 2 * 5)),
         ]
     );
 }
@@ -523,7 +523,7 @@ pub(crate) fn painted(app: &App, key: Option<&str>) -> [u8; 3] {
     let place = key.map(|k| registry.place_id("mini", k).unwrap());
     let [u, v] = map.uv(place, Facing::Up);
     let image = world.resource::<Assets<Image>>().get(&map.image).unwrap();
-    let at = UVec3::new((u * 66.0) as u32, (v * ROWS as f32) as u32, 0);
+    let at = UVec3::new((u * 69.0) as u32, (v * ROWS as f32) as u32, 0);
     let bytes = image.pixel_bytes(at).unwrap();
     [bytes[0], bytes[1], bytes[2]]
 }
@@ -653,7 +653,7 @@ fn koerper_sind_oben_hell_und_unten_dunkel() {
     let place = Some(spaces[3].place);
     let at = |height| {
         let [u, v] = map.body_uv(place, height);
-        let (x, y) = (u * 66.0, v * ROWS as f32);
+        let (x, y) = (u * 69.0, v * ROWS as f32);
         let bytes = image.pixel_bytes(UVec3::new(x as u32, y as u32, 0));
         let [r, g, ..] = *bytes.unwrap() else {
             panic!()
@@ -685,9 +685,9 @@ fn paint_schreibt_nur_aenderungen() {
     assert!(!map.paint(&mut images, one));
     let image = images.get(&map.image).unwrap();
     let [u, v] = map.uv(Some(room), Facing::Down);
-    let at = UVec2::new((u * 66.0) as u32, (v * ROWS as f32) as u32);
+    let at = UVec2::new((u * 69.0) as u32, (v * ROWS as f32) as u32);
     for y in 0..6 {
-        for x in 0..65 {
+        for x in 0..68 {
             let want = match UVec2::new(x, y) == at {
                 true => [217, 230, 255, 255],
                 false => [0, 0, 0, 255],

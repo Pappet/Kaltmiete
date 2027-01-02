@@ -66,7 +66,7 @@ fn stand_der_schicht() {
     assert_eq!(sums(0, 0, 0), WAITING);
     let bonus = "3 bedient · Bonus bisher 8,5 %";
     assert_eq!(sums(0, 3, 85), format!("{bonus}\n{WAITING}"));
-    let ill = "Krank oder erschöpft: Qualität höchstens 70 %";
+    let ill = "Krank, erschöpft oder verkatert: Qualität höchstens 70 %";
     assert_eq!(sums(300, 3, 85), format!("{ill}\n{bonus}\n{WAITING}"));
     // Beides zusammen drückt nicht unter das, was von selbst gilt.
     assert!(sums(580, 0, 0).contains("höchstens 50 %"));

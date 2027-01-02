@@ -612,5 +612,62 @@ ObjectsFile(
             price: 0,
             footprint: Some(Footprint(width: 0.79, depth: 0.4, height: 1.8)),
         ),
+        // Kneipe (Notiz 0107). Am Tresen wird kassiert wie an den Theken.
+        ObjectType(
+            id: "pub_counter",
+            name: "Tresen",
+            model: "props/shop/pub_counter.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
+                Slot(id: "customer", offset: (0.0, 0.0, 0.75), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["counter.serve", "counter.handover", "checkout.pay"],
+            price: 400,
+            // pub_counter.sculta: 2,40 × 0,72 × 1,10.
+            footprint: Some(Footprint(width: 2.4, depth: 0.72, height: 1.1)),
+        ),
+        // Das zweite Stück des Tresens ist die Auslage: Hier stehen Getränke und Essen bereit.
+        ObjectType(
+            id: "pub_tap",
+            name: "Ausschank",
+            model: "props/shop/pub_counter.glb",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (-0.6, 0.0, 0.75), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_pub_gedeck", "goods.take_pub_beer", "goods.take_pub_lemonade", "goods.take_pub_coffee", "goods.take_pub_meal"],
+            price: 400,
+            footprint: Some(Footprint(width: 2.4, depth: 0.72, height: 1.1)),
+        ),
+        // Zweiter Bestellplatz am selben Möbel, deshalb ohne Modell und Grundfläche.
+        ObjectType(
+            id: "pub_tap_side",
+            name: "Ausschank",
+            model: "",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (0.6, 0.0, 0.75), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_pub_gedeck", "goods.take_pub_beer", "goods.take_pub_lemonade", "goods.take_pub_coffee", "goods.take_pub_meal"],
+            price: 0,
+        ),
+        // Ein Platz je Stuhl, wie bei den Stehtischen. Der Slot liegt hinter der Lehne, denn vorn steht
+        // der Tisch. Wo die Figur sitzt, sagt die Ansicht (`figures::seats`).
+        ObjectType(
+            id: "pub_chair",
+            name: "Kneipenstuhl",
+            model: "props/furniture/chair.glb",
+            state: {},
+            slots: [
+                Slot(id: "guest", offset: (0.0, 0.0, -0.5), facing: 0.0, pose: Sit, binding: Customer),
+            ],
+            interactions: ["pub.sit"],
+            price: 60,
+            // chair.sculta: 0,45 × 0,424 × 0,88 (Mitte +0,008).
+            footprint: Some(Footprint(width: 0.45, depth: 0.42, height: 0.88, offset: (0.0, 0.008))),
+        ),
     ],
 )

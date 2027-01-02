@@ -22,7 +22,7 @@ use crate::needs::{ModifierSource, RateModifier, set_rate_modifier};
 use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{Interaction, Registry, StatusEffectDef, StatusEnd};
+use city_content::{Interaction, Registry, StatusEffectDef, StatusEnd, StatusTrigger};
 use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::rand_core::Rng;
@@ -87,6 +87,8 @@ pub enum StatusSource {
     Test,
     /// Startwert des Spielers im Szenario (Notiz 0060).
     Start,
+    /// Zu viel Alkohol (Notiz 0107).
+    Alcohol,
 }
 
 impl StatusSource {
@@ -97,6 +99,7 @@ impl StatusSource {
             StatusSource::Interaction(object) => (3, u64::from(object.raw())),
             StatusSource::Test => (4, 0),
             StatusSource::Start => (5, 0),
+            StatusSource::Alcohol => (6, 0),
         };
         h.write_u64(tag);
         h.write_u64(id);
@@ -106,9 +109,10 @@ impl StatusSource {
 /// Stand eines Auslösezählers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerProgress {
+    /// Gezählte Zeit; bei `StatusTrigger::Alcohol` die, bis alles abgebaut ist.
     pub ticks: u64,
     /// Galt die Bedingung bei der letzten Stichprobe? Ein Abschnitt zählt nur,
-    /// wenn sie an beiden Enden gilt.
+    /// wenn sie an beiden Enden gilt. Bei `StatusTrigger::Alcohol`: War es zu viel?
     pub sampled: bool,
 }
 
@@ -332,6 +336,23 @@ pub(crate) fn work_permille(world: &World, entity: Entity) -> u16 {
     })
 }
 
+/// `ticks` Dauer der Interaktion, verlängert um die Faktoren der laufenden Effekte von `entity`
+/// (`duration_by_tag`): Verkatert geht die Arbeit langsamer. Ohne Effekt unverändert.
+pub(crate) fn stretched(
+    world: &World,
+    entity: Entity,
+    interaction: &Interaction,
+    ticks: u64,
+) -> u64 {
+    let factors = factors(world, entity, |def| &def.duration_by_tag);
+    let tags = interaction.tags.iter().filter_map(|tag| factors.get(tag));
+    // Mehrere Tags derselben Interaktion zählen einmal.
+    let factor = tags.copied().fold(None, |max: Option<f32>, f| {
+        Some(max.map_or(f, |max| max.max(f)))
+    });
+    factor.map_or(ticks, |f| (ticks as f64 * f64::from(f)).round() as u64)
+}
+
 /// IDs der laufenden Effekte von `entity`, aufsteigend (`HasStatus`).
 pub(crate) fn active_ids(world: &World, entity: Entity) -> Vec<String> {
     world
@@ -354,6 +375,41 @@ pub(crate) fn apply_set_status(
             set_status(world, entity, status, *intensity, source);
         }
     }
+}
+
+/// `entity` hat `glasses` Gläser Alkohol getrunken: Die Zeit, bis alles abgebaut ist,
+/// wächst im Auslösezähler jedes Effekts mit dem Auslöser `Alcohol`. Ab seiner Schwelle ist er
+/// gesetzt (`sampled`) und bricht aus, wenn der Zähler leer ist (`tick`).
+pub(crate) fn drink_alcohol(world: &mut World, entity: Entity, glasses: u32) {
+    if glasses == 0 {
+        return;
+    }
+    let triggers: Vec<(String, u64, u64)> = (world.resource::<StatusCatalog>().0.iter())
+        .filter_map(|(id, def)| match def.trigger {
+            StatusTrigger::Alcohol {
+                hours_per_glass,
+                from_hours,
+            } => Some((
+                id.clone(),
+                hours_to_ticks(hours_per_glass) * u64::from(glasses),
+                hours_to_ticks(from_hours),
+            )),
+            _ => None,
+        })
+        .collect();
+    if triggers.is_empty() {
+        return;
+    }
+    let mut effects = world
+        .get::<StatusEffects>(entity)
+        .cloned()
+        .unwrap_or_default();
+    for (id, more, from) in triggers {
+        let progress = effects.progress.entry(id).or_default();
+        progress.ticks += more;
+        progress.sampled |= progress.ticks >= from;
+    }
+    world.entity_mut(entity).insert(effects);
 }
 
 /// Schreibt Status-Effekte und Krankheitstage aller Agenten (nach `AgentId`)

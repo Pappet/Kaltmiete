@@ -14,6 +14,7 @@ pub(super) fn registry_with_cold() -> Registry {
         StatusEffectDef {
             id: "cold".into(),
             name: "Erkältung".into(),
+            cause: None,
             trigger: StatusTrigger::ColdExposure {
                 below_c: -50.0,
                 hours: 8.0,
@@ -36,6 +37,7 @@ pub(super) fn registry_with_cold() -> Registry {
             },
             need_decay: BTreeMap::from([("energy".to_owned(), 1.5)]),
             utility_by_tag: BTreeMap::new(),
+            duration_by_tag: BTreeMap::new(),
             work_quality: -0.3,
             sick_leave_from: Some(0.7),
         },

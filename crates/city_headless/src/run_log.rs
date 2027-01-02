@@ -212,6 +212,7 @@ impl<'a> RunLog<'a> {
             schedule_runs,
             sleep_hours: tasks.sleep_hours,
             meals: tasks.meals,
+            pub_visits: tasks.pub_visits,
             work_hours: tasks.work_hours,
             travel_minutes: tasks.travel_minutes,
             min_needs,

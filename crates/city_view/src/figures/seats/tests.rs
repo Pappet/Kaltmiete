@@ -79,6 +79,7 @@ fn plaetze_drehen_mit_dem_moebel() {
     // Abstand vor der Mitte: Männer und Frauen.
     let want = |object: &str| match object {
         "sofa" => [0.4605, 0.49],
+        "pub_chair" => [0.2805, 0.31],
         "toilet" => [0.3905, 0.42],
         "bed" => [0.15; 2],
         "bed_metal" => [0.12; 2],
@@ -334,7 +335,13 @@ fn ein_tag(full: bool) {
                 assert!(v.walked.is_none(), "{}", v.label);
                 let foot = spot.foot(LEGS[0]);
                 let way = foot - Vec3::new(v.position.x, v.position.y, v.position.z);
-                assert!(way.y == 0.0 && way.length() < 0.2, "{}: {way}", v.label);
+                // Am Kneipenstuhl liegt der Slot hinter der Lehne, denn vorn steht der Tisch.
+                let reach = if spot.seat.object == "pub_chair" {
+                    0.8
+                } else {
+                    0.2
+                };
+                assert!(way.y == 0.0 && way.length() < reach, "{}: {way}", v.label);
                 used.insert(spot.seat.object);
             }
         }

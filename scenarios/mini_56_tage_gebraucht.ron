@@ -108,9 +108,9 @@ Scenario(
         // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
         RentReduction(heating_percent: 40, other_percent: 20),
         // Cent je Woche, Reparaturen eingeschlossen. Grenzen nach der Regel aus Notiz
-        // 0048. Seit `landlord_a` langsamer reagiert, gemessen über 96 Seeds: 10.944 bis
-        // 12.159 €; die Grenzen bleiben (Notiz 0057, Frage 10).
-        Band(metric: MoneyGrowthPerWeek, min: Some(1_080_000), max: Some(1_240_000)),
+        // 0048. Seit der Kneipe gemessen über 72 Seeds: 11.578 bis 12.878 €. Vorläufig,
+        // Frage an Peter (Notiz 0048, Frage 11).
+        Band(metric: MoneyGrowthPerWeek, min: Some(1_130_000), max: Some(1_315_000)),
         // Mit dem normalen Balancing verliert niemand seine Wohnung, und niemand
         // zieht aus Unzufriedenheit aus.
         Band(metric: Evictions, max: Some(0)),

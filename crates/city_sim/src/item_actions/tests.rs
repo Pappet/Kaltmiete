@@ -624,6 +624,7 @@ fn consume_leaves_remains_in_place() {
         let can = town.give(1, good, 1, slot);
         let plan = town.plan(1, CONSUME, can, None).unwrap();
         assert_eq!(plan.gains, BTreeMap::from([("hunger".to_owned(), 7)]));
+        assert_eq!(plan.alcohol, 0);
         // Ein Binding zeigt auf den Rest.
         assert!(plan.held_after[0].from_task);
         let rest = town.act(1, CONSUME, can, None).unwrap().unwrap();

@@ -24,6 +24,8 @@ pub struct DayMetrics {
     pub sleep_hours: f64,
     /// Mahlzeiten je Bewohner (Mittel).
     pub meals: f64,
+    /// Besuche in der Kneipe, alle Bewohner zusammen.
+    pub pub_visits: u32,
     /// Arbeitsstunden je Erwerbstätigem, nach Rolle (Mittel, Weg zur Pflicht
     /// eingeschlossen).
     pub work_hours: BTreeMap<String, f64>,
@@ -121,6 +123,7 @@ impl DayMetrics {
             ("schedule_runs", "", self.schedule_runs.to_string()),
             ("schlafstunden", "", format!("{:.2}", self.sleep_hours)),
             ("mahlzeiten", "", format!("{:.2}", self.meals)),
+            ("kneipenbesuche", "", self.pub_visits.to_string()),
         ];
         for (role, hours) in &self.work_hours {
             rows.push(("arbeitsstunden", role, format!("{hours:.2}")));

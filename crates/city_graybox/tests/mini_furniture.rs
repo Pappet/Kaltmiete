@@ -52,8 +52,8 @@ fn every_object_with_rect_has_one_pose() {
         .filter(|o| !keys.contains(o.key.as_str()))
         .map(|o| o.key.as_str())
         .collect();
-    assert_eq!(total, 230);
-    assert_eq!(furn.placements.len(), 214);
+    assert_eq!(total, 250);
+    assert_eq!(furn.placements.len(), 234);
     assert_eq!(abstract_places.len(), 16, "{abstract_places:?}");
     for key in abstract_places {
         let obj = layout
@@ -397,7 +397,10 @@ fn mini_colliders_snapshot() {
         .iter()
         .filter(|p| p.footprint.is_none())
         .count();
-    assert_eq!(points, 13, "zwei Warteschlangen, elf Außenbereiche");
+    assert_eq!(
+        points, 15,
+        "drei Warteschlangen, elf Außenbereiche, zweiter Platz am Ausschank"
+    );
     assert_eq!(furn.boxes.len(), furn.placements.len() - points);
     // Kulisse zählt nur hier und steht nicht im Snapshot: Sonst änderte ihn jeder Raum, der
     // eingerichtet wird (Notiz 0075).

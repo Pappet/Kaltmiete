@@ -268,12 +268,15 @@ fn aushilfe_wird_krank() {
     assert_eq!(stint.start.day(), 2);
     ill(&mut sim, first);
     sim.run_until(at(2, 6, 0), true);
-    let (second, _) = covering(&sim, &kiosk()).expect("Ersatz");
+    // Für übermorgen ist auch schon jemand eingeteilt.
+    let today = |(_, s): &(&AgentId, &Stint)| s.business == kiosk() && s.start.day() == 2;
+    let second = *state(&sim).active.iter().find(today).expect("Ersatz").0;
     assert_ne!(first, second);
     assert_sound(&sim);
     sim.run_until(at(2, 20, 0), true);
     assert!(wages(&sim, first).iter().all(|w| *w < KIOSK_SHIFT));
-    assert_eq!(wages(&sim, second).len(), 1);
+    // Er kann auch schon am Tag davor eingesprungen sein.
+    assert!(wages(&sim, second).last().unwrap() > &Money(8_000));
 
     fall_ill(&mut sim, "unemployed");
     sim.run_until(at(3, 12, 0), true);
@@ -735,4 +738,30 @@ fn ereignissprung_mit_spieler() {
         (early, h.sim.state_hash())
     };
     assert_eq!(run(true), run(false));
+}
+
+/// In der Kneipe arbeitet je Abend einer. Zieht er weg, ist der andere noch da, aber an seinen
+/// Abenden käme niemand: Auch dafür kommt eine Vertretung, mit der Rolle dieses Tages.
+#[test]
+fn kneipe_oeffnet_auch_wenn_nur_einer_wegzieht() {
+    let pub_ = AccountId::business("mini", "pub");
+    for (gone, days) in [("publican", [1, 2, 3]), ("bar_staff", [4, 5, 6])] {
+        let mut sim = world_at(at(0, 10, 0));
+        for id in with_role(&sim, gone) {
+            sim.despawn_agent(id);
+        }
+        for day in 1..7 {
+            sim.run_until(at(day, 20, 0), true);
+            assert!(
+                day_of(&sim, &pub_, day).is_open(sim.now()),
+                "{gone}, Tag {day}"
+            );
+            let mut stints = state(&sim).active.values();
+            let here = stints.find(|s| s.business == pub_ && s.start.day() == day);
+            let want = days.contains(&day).then_some(gone);
+            let role = here.map(|s| s.role.role_id.as_str());
+            assert_eq!(role, want, "Tag {day}");
+        }
+        assert!(!state(&sim).vacant.contains(&pub_), "{gone}");
+    }
 }

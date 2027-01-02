@@ -41,6 +41,7 @@ pub(super) fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -
         remains: None,
         model: None,
         deposit: Money::ZERO,
+        alcohol: 0,
     }
 }
 
@@ -105,6 +106,7 @@ fn interaction(
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        autopilot_wakes_below: BTreeMap::new(),
         per_item: None,
     }
 }

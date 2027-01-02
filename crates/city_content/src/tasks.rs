@@ -80,6 +80,9 @@ pub enum TaskCondition {
     /// In der Haushaltskasse liegt mindestens dieser Betrag (Issue #79).
     /// Ohne Haushalt zählt die Kasse als leer.
     MoneyAtLeast(Money),
+    /// Der Haushalt schuldet keine Miete (Notiz 0107). Ohne Mietvertrag gilt
+    /// sie immer.
+    NoRentArrears,
 }
 
 /// Bedingung, auf die ein `Wait`-Schritt wartet.
@@ -256,6 +259,10 @@ pub struct TaskDef {
     /// Höchstens ein Task je Art.
     #[serde(default)]
     pub household: Option<HouseholdKind>,
+    /// Der Autopilot des Spielers wählt ihn nicht, etwa weil er nur Geld für Vergnügen kostet
+    /// (Notiz 0107).
+    #[serde(default)]
+    pub residents_only: bool,
 }
 
 /// Art einer Haushaltsaufgabe (Issue #52). Varianten nur anhängen; der
@@ -402,6 +409,7 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                     ));
                 }
             }
+            TaskCondition::NoRentArrears => {}
         }
     }
     let mut bound = BTreeMap::new();

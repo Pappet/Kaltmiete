@@ -116,6 +116,9 @@ Balance(
         walk_in: {
             "bakery": (daily_cents: 29_000, units: { "bread": 30, "breakfast": 15 }),
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
+            // Deckt zweimal 190 € Lohn und 176 € für die Aushilfe, die der Spieler mit K4 werden
+            // kann (Notiz 0107). Vorläufig, Frage an Peter.
+            "pub": (daily_cents: 10_000, units: { "pub_beer": 4, "pub_coffee": 1, "pub_meal": 1 }),
         },
         // Getränke der Laufkundschaft (Notiz 0046), Stück zu jeder
         // vollen Stunde mit offenem Kundenfenster. Bei zehn Stunden 50 am Tag,
@@ -493,6 +496,11 @@ Balance(
         // Zuschlag oder Abzug in Punkten für Vorlieben bei voller Ausprägung:
         // Sparsame kochen lieber, als einzukaufen.
         preference_points: 5.0,
+        // Abzug in Punkten fürs Duschen außer Haus: Wer eine Wohnung hat, geht
+        // dafür heim, auch wenn der Waschraum im Gemeindezentrum ein paar
+        // Minuten näher liegt, etwa nach der Kneipe (Notiz 0107). Vorläufig,
+        // Frage an Peter.
+        away_bath_points: 5.0,
         // Hauptbedürfnis einer Handlung ist, was mindestens diesen Anteil
         // ihres größten beworbenen Gewinns bringt (Notiz 0017).
         primary_need_share: 0.5,
@@ -522,6 +530,8 @@ Balance(
     choices: {
         // Getränk am Kiosk: Bier, Limonade, Wasser.
         "drink": [(base: 30), (base: 40), (base: 30)],
+        // Getränk in der Kneipe: Bier und Korn, Bier, Limonade, Kaffee. Vorläufig, Frage an Peter.
+        "pub_drink": [(base: 8, conscientiousness: -8), (base: 40, conscientiousness: -10), (base: 22), (base: 30)],
         // Leergut nach dem Trinken. Vorläufig, Frage an Peter.
         "empties": [
             (base: 30, conscientiousness: 30),   // in den Mülleimer

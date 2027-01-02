@@ -53,6 +53,9 @@ pub struct DecisionBalance {
     /// Vorlieben-Zuschlag in Punkten bei voller Ausprägung einer
     /// Persönlichkeitsachse.
     pub preference_points: f32,
+    /// Abzug in Punkten für Handlungen mit dem Tag `own_bath` außerhalb des
+    /// eigenen Hauses, solange der Haushalt eine Wohnung hat (Notiz 0107).
+    pub away_bath_points: f32,
     /// Hauptbedürfnis ist, was mindestens diesen Anteil des größten beworbenen
     /// Gewinns bringt (Notiz 0017).
     pub primary_need_share: f32,
@@ -90,6 +93,7 @@ impl Default for DecisionBalance {
             critical_thirst: 15.0,
             min_share_of_best: 0.5,
             preference_points: 5.0,
+            away_bath_points: 5.0,
             primary_need_share: 0.5,
             min_occasion_urgency: 0.1,
             duty_ramp_start: 0.5,
@@ -124,6 +128,7 @@ impl DecisionBalance {
             ("critical_thirst", self.critical_thirst, 100.0),
             ("min_share_of_best", self.min_share_of_best, 1.0),
             ("preference_points", self.preference_points, MAX_POINTS),
+            ("away_bath_points", self.away_bath_points, MAX_POINTS),
             ("primary_need_share", self.primary_need_share, 1.0),
             ("min_occasion_urgency", self.min_occasion_urgency, 1.0),
             ("duty_ramp_start", self.duty_ramp_start, 1.0),
@@ -217,7 +222,7 @@ mod tests {
             ("customer_waiting_priority", ["0", "101"]),
         ];
         let fields = fields();
-        assert_eq!(fields.len(), 21);
+        assert_eq!(fields.len(), 22);
         for field in &fields {
             let whole = whole.iter().find(|(f, _)| f == field);
             let values = whole.map_or(&["-1", "1001", "NaN", "inf"][..], |(_, v)| v);

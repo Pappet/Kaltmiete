@@ -316,6 +316,7 @@ pub fn plan_item(
             }
             take_piece(&mut plan.held_after, item)?;
             plan.gains.clone_from(&def.gains);
+            plan.alcohol = u32::from(def.alcohol);
             let rest =
                 carry::remains_change(&item.good, item.owner.as_ref(), carried(slot), catalog);
             if let Some(ItemChange::Create { good, .. }) = &rest {

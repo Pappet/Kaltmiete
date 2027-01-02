@@ -24,6 +24,12 @@ DecorFile(
         OnCeiling(prop: "fluorescent_tube_ceiling", room: "kiosk_shop", x: 20.0, y: 16.0),
         OnCeiling(prop: "fluorescent_tube_ceiling", room: "kiosk_storage", x: 18.5, y: 21.0),
 
+        // Kneipe: bis zu ihrer Einrichtung (K3, Notiz 0105) dieselben schlichten Lampen.
+        OnCeiling(prop: "ceiling_lamp", room: "pub_taproom", x: 36.0, y: -4.0),
+        OnCeiling(prop: "ceiling_lamp", room: "pub_taproom", x: 40.0, y: -4.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "pub_storage", x: 39.5, y: -10.0),
+        OnCeiling(prop: "fluorescent_tube_ceiling", room: "pub_wc", x: 35.5, y: -10.0),
+
         // Gemeindezentrum: Milchglas im Saal, sonst Röhren.
         OnCeiling(prop: "ceiling_lamp", room: "community_hall", x: 28.3, y: 16.5),
         OnCeiling(prop: "ceiling_lamp", room: "community_hall", x: 31.7, y: 16.5),

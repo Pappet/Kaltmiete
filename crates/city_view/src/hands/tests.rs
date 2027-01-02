@@ -83,7 +83,7 @@ fn at_door(app: &mut App, s: &LightSwitch, depth: f32) {
 fn jeder_schalter_liegt_im_fadenkreuz() {
     let mut app = night();
     let all = app.world().resource::<Switches>().0.clone();
-    assert_eq!(all.len(), 51);
+    assert_eq!(all.len(), 52);
     for s in &all {
         for depth in [0.4, 0.8] {
             at_door(&mut app, s, depth);

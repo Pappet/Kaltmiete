@@ -32,6 +32,7 @@ fn late_registry(start: u16) -> Registry {
     let cold = StatusEffectDef {
         id: "cold".into(),
         name: "Erkältung".into(),
+        cause: None,
         trigger: Trigger::ColdExposure {
             below_c: -50.0,
             hours: 8.0,
@@ -54,6 +55,7 @@ fn late_registry(start: u16) -> Registry {
         },
         need_decay: BTreeMap::new(),
         utility_by_tag: BTreeMap::new(),
+        duration_by_tag: BTreeMap::new(),
         work_quality: 0.0,
         sick_leave_from: Some(0.7),
     };

@@ -1,6 +1,6 @@
 # 0105 – Konzept: eine Eckkneipe für das Viertel
 
-- **Status:** vorgeschlagen, sechs Fragen an Peter
+- **Status:** angenommen, alle sechs Fragen von Peter entschieden; K1 und K6 gebaut in Notiz 0107
 - **Datum:** 2027-01-02
 - **Phase:** nach dem MVP (erster neuer Ort)
 - **Ergänzt:** 0026 (Betriebe), 0063 (Feste Stelle), 0067 (Freizeit), 0075 (Kulisse)
@@ -200,22 +200,16 @@ C. Den lässt dieses Konzept frei. Außerdem wäre die Kneipe ein guter Ort, um 
 
 ## Fragen an Peter
 
-1. **Wo soll die Kneipe hin?** Im Erdgeschoss von Haus B, rechts vom Eingang, ist ein Platz so groß wie das Maklerbüro
-   noch nicht ausgebaut. Alternativ ein eigenes neues Haus an der Haltestelle, das mehr Arbeit macht. **Empfehlung:**
-   Haus B.
-2. **Wann soll sie offen sein?** Von 16 bis 23 Uhr ist sie nach Feierabend und ab 21 Uhr besucht, dazwischen (etwa
-   18:30 bis 20:30) fast leer, weil die Bewohner dann schlafen. Ab 11 Uhr kämen mehr Gäste, aber vor allem mittags.
-   **Empfehlung:** Dienstag bis Sonntag 16 bis 23 Uhr, und das Loch am Abend hinnehmen.
-3. **Wer arbeitet dort?** Zwei Bewohner, die heute arbeitslos sind, bekommen die Stellen. Oder es ziehen zwei Neue
-   ein; dafür müsste man Wohnungen umverteilen. **Empfehlung:** die zwei Arbeitslosen.
-4. **Soll Alkohol eine Wirkung haben?** Möglich ist: gar keine, oder ein Kater am nächsten Tag (müder, schlechtere
-   Arbeit), wenn man abends zu viel trinkt. Wackelndes Bild oder Sucht wären weitere Schritte. **Empfehlung:** zuerst
-   keine Wirkung, später der Kater, für Spieler und Bewohner gleich.
-5. **Was soll der Spieler zuerst dort können?** Im ersten Schritt nur Gast sein: bestellen, sitzen, essen, trinken.
-   Die Arbeit am Tresen käme direkt danach. **Empfehlung:** so, dann ist früher etwas zu sehen.
-6. **Dürfen alte Spielstände ungültig werden?** Ein neuer Betrieb fehlt in jedem alten Stand, und das Spiel lehnt ihn
-   dann ab. Eine Umrechnung ist möglich, kostet aber zusätzliche Arbeit. **Empfehlung:** einmal neu anfangen, außer du
-   hängst an einem Stand.
+**Festgelegt (Peter, 2027-01-02):**
+
+1. **Wo soll die Kneipe hin?** In Haus B, Erdgeschoss rechts vom Treppenhaus.
+2. **Wann soll sie offen sein?** Dienstag bis Sonntag von 16 bis 23 Uhr. Das Loch am Abend wird hingenommen.
+3. **Wer arbeitet dort?** Zwei Bewohner, die heute arbeitslos sind.
+4. **Soll Alkohol eine Wirkung haben?** Ja, den Kater gleich mitbauen, für Spieler und Bewohner gleich: Wer abends zu
+   viel trinkt, ist am nächsten Tag müder und arbeitet schlechter. Empfohlen war, ihn erst später zu bauen.
+   K6 gehört deshalb zu K1.
+5. **Was soll der Spieler zuerst dort können?** Erst Gast sein, dann am Tresen arbeiten.
+6. **Dürfen alte Spielstände ungültig werden?** Ja, ohne Umrechnung.
 
 Die Zahlen für Preise, Lohn und Laufkundschaft und die Ausstattung sind Vorschläge und lassen sich später im Content
 ändern. Sie brauchen jetzt keine Entscheidung.

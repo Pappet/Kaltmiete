@@ -1846,6 +1846,7 @@ fn goods_registry_priced(price: Money) -> Registry {
             remains: None,
             model: None,
             deposit: Money::ZERO,
+            alcohol: 0,
         },
     );
     let base = Interaction {
@@ -1865,6 +1866,7 @@ fn goods_registry_priced(price: Money) -> Registry {
         advertises: BTreeMap::new(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        autopilot_wakes_below: BTreeMap::new(),
         per_item: None,
     };
     let take = Interaction {

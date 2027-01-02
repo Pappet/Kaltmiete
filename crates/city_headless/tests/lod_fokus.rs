@@ -436,7 +436,10 @@ fn maskiert_gleich_lod2() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn nur_ablageposen_weichen_ab() {
-    let registry = registry();
+    let mut registry = registry();
+    // Getränke am Kiosk locken mehr als sonst, damit auf jedem Seed genug Leergut liegen bleibt.
+    let drink = registry.tasks.get_mut("kiosk.buy_drink").unwrap();
+    drink.advertises.insert("fun".into(), 25);
     let places = one_place_per_building(&registry);
     let (start, end) = (SimTime::at(0, 6, 0), SimTime::at(3, 0, 0));
     for seed in [1, 2, 3] {

@@ -73,6 +73,10 @@ pub struct GoodsDef {
     /// Flasche erbt ihn über `remains` ([`unit_deposit`]).
     #[serde(default)]
     pub deposit: Money,
+    /// Gläser Alkohol je Stück (ein Bier ist eins, Notiz 0107). Zählt beim Verzehr für
+    /// Status-Effekte mit dem Auslöser `Alcohol`.
+    #[serde(default)]
+    pub alcohol: u8,
 }
 
 impl GoodsDef {
@@ -931,7 +935,7 @@ fn check_paying_actor(registry: &Registry, interaction: &Interaction, issues: &m
 
 /// Testfixture: der Repository-Content mit den Warentypen und den
 /// Waren-Interaktionen eines Einkaufs (Issue #49, Entwurf 2.1–2.4).
-/// `checkout.pay` steht an `bakery_counter` und `kiosk_counter` (Kundin auf
+/// `checkout.pay` steht an `bakery_counter`, `kiosk_counter` und `pub_counter` (Kundin auf
 /// dem Kunden-Slot). Die Läden in `mini` verweisen hier auf keinen Betrieb
 /// (Issue #51): Die Tests prüfen je eine Regel, und die Betriebsprüfung von
 /// `mini` meldete zu jeder geänderten Ware oder Interaktion einen
@@ -1262,7 +1266,7 @@ mod tests {
         let mut reg = fixture();
         interaction(&mut reg, "checkout.pay").actors.reverse();
         let found = findings(&reg);
-        let expected: Vec<String> = ["bakery_counter", "kiosk_counter"]
+        let expected: Vec<String> = ["bakery_counter", "kiosk_counter", "pub_counter"]
             .iter()
             .map(|object| {
                 format!(

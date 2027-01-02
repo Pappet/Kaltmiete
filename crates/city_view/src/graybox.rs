@@ -985,7 +985,7 @@ mod tests {
     fn labels_show_through_windows_only() {
         let (world, gb, cut, _) = mini();
         let occluders = world.resource::<Occluders>();
-        assert_eq!(gb.windows.len(), 119);
+        assert_eq!(gb.windows.len(), 122);
         for w in &gb.windows {
             let pane = w.pane();
             let (min, max) = (pane.min(), pane.max());

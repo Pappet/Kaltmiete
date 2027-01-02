@@ -1662,7 +1662,10 @@ fn innenweg_backstube() {
         walk.step();
         let slot = walk.sim.body(id).unwrap().at_slot;
         let at = slot.map_or("", |s| c.slot(s).object_key.as_str());
-        if ovens.contains(&at) {
+        // Erst, wenn er wirklich backt: Fällt der Ofen schon bei der Ankunft aus, bricht das Backen
+        // ab, und für die nächsten zwei Stunden wählt er es nicht mehr.
+        let bakes = matches!(doing(&walk.sim, id), Doing::Interact { .. });
+        if bakes && ovens.contains(&at) {
             for oven in ovens {
                 let oven_id = object_id("mini", oven);
                 walk.sim.set_object_flag(oven_id, "broken", oven == at);
@@ -1733,7 +1736,15 @@ fn schlange_baeckerei() {
     for name in [BAKER, "Tobias Becker"] {
         let id = resident(&sim, name);
         let home = c.place("a_flat_5_bedroom");
-        assert!(sim.park_agent_for_test(id, home, SimTime::at(0, 7, 55)));
+        assert!(sim.park_agent_for_test(id, home, SimTime::at(0, 7, 50)));
+    }
+    // Wer frei und Hunger hat, stellt sich an und bleibt auch stehen. So hängt die Schlange nicht daran, wer
+    // an diesem Morgen zufällig kommt.
+    for id in all_agents(&sim) {
+        let role = component!(sim, id, Role).map(|r| r.role_id.as_str());
+        if role.is_some_and(|r| ["retiree", "unemployed"].contains(&r)) {
+            assert!(sim.set_need_for_test(id, "hunger", 20.0));
+        }
     }
     let mut walk = Walk::new(sim);
     let mut open = all_agents(&walk.sim);

@@ -18,6 +18,7 @@ pub(super) fn cold() -> StatusEffectDef {
     StatusEffectDef {
         id: "cold".into(),
         name: "Erkältung".into(),
+        cause: None,
         trigger: StatusTrigger::ColdExposure {
             below_c: 16.0,
             hours: 8.0,
@@ -40,6 +41,7 @@ pub(super) fn cold() -> StatusEffectDef {
         },
         need_decay: [("energy".to_owned(), 1.5)].into(),
         utility_by_tag: BTreeMap::new(),
+        duration_by_tag: BTreeMap::new(),
         work_quality: -0.3,
         sick_leave_from: Some(0.7),
     }
@@ -71,7 +73,7 @@ pub(super) fn active(sim: &SimWorld, entity: Entity, id: &str) -> Option<ActiveS
 fn unknown_status_or_agent_changes_nothing() {
     let (mut sim, agents) = world_with(1);
     let base = sim.state_hash();
-    assert!(!sim.set_status_for_test(AgentId(1), "hangover", 0.5));
+    assert!(!sim.set_status_for_test(AgentId(1), "seasick", 0.5));
     assert!(!sim.set_status_for_test(AgentId(99), "cold", 0.5));
     assert!(!end_status(sim.world_mut(), agents[0], "cold"));
     assert_eq!(sim.state_hash(), base);
@@ -387,6 +389,7 @@ fn remedy_registry() -> Registry {
         advertises: [("hunger".to_owned(), 80)].into(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        autopilot_wakes_below: BTreeMap::new(),
     })
     .unwrap();
     let bed = reg.objects.get_mut("bed").unwrap();

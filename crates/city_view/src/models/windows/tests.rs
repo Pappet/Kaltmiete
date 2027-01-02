@@ -68,7 +68,7 @@ fn points(mesh: &Mesh) -> Vec<Vec3> {
 #[test]
 fn jedes_fenster_hat_einen_passenden_rahmen() {
     let (gb, _, frames, _) = mini();
-    assert_eq!((frames.len(), gb.windows.len()), (119, 119));
+    assert_eq!((frames.len(), gb.windows.len()), (122, 122));
     let rooms: BTreeMap<PlaceId, &str> = (gb.windows.iter())
         .map(|w| (w.place, w.building.as_str()))
         .collect();

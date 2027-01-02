@@ -59,7 +59,7 @@
 // Trinken unterwegs (Issue #79, Notiz 0046): `FrontOf("kiosk")` bindet die
 // Außenzone vor dem Laden, `CarriedGoods("…")` einen eigenen, getragenen Posten
 // mit diesem Warentag, `MoneyAtLeast(5000)` verlangt so viele Cent in der
-// Haushaltskasse.
+// Haushaltskasse. `NoRentArrears` verlangt, dass der Haushalt keine Miete schuldet.
 //   WeightedOf(rule: "drink", steps: [ …, …, … ])
 // zieht eine ausführbare Alternative nach der Regel in `balance.ron` (Abschnitt
 // `choices`, je Alternative eine Zeile). Nur als direkter Schritt eines Tasks;
@@ -580,6 +580,54 @@ TasksFile(
             allowed_in: [],
             steps: [ Interact(tag: "gig.repair", at: "$job") ],
             max_duration: Hours(3),
+        ),
+        // In die Kneipe (Notiz 0107): bestellen, am Tresen bezahlen, am Platz verzehren. Wer unter
+        // 50 € in der Haushaltskasse hat, geht nicht, wie beim Getränk am Kiosk. Wer Miete schuldet,
+        // auch nicht.
+        Task(
+            id: "pub.drink",
+            name: "Etwas trinken gehen",
+            bind_at_start: { "shop": BestPlaceOfType("pub") },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop"), MoneyAtLeast(5000), NoRentArrears ],
+            advertises: { "social": 35, "fun": 30 },
+            allowed_in: ["social"],
+            steps: [
+                WeightedOf(rule: "pub_drink", steps: [
+                    Interact(id: "goods.take_pub_gedeck", at: "$shop", bind: "order",
+                             compensate: ReturnGoods("$order")),
+                    Interact(id: "goods.take_pub_beer", at: "$shop", bind: "order",
+                             compensate: ReturnGoods("$order")),
+                    Interact(id: "goods.take_pub_lemonade", at: "$shop", bind: "order",
+                             compensate: ReturnGoods("$order")),
+                    Interact(id: "goods.take_pub_coffee", at: "$shop", bind: "order",
+                             compensate: ReturnGoods("$order")),
+                ]),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$order"]),
+                Interact(id: "pub.sit", at: "$shop"),
+            ],
+            max_duration: Minutes(90),
+            // Ausgehen ist die Sache des Spielers: Der Autopilot gäbe sonst aus, was für Miete und
+            // Raten gedacht ist.
+            residents_only: true,
+        ),
+        Task(
+            id: "pub.meal",
+            name: "In der Kneipe essen",
+            bind_at_start: { "shop": BestPlaceOfType("pub") },
+            // Satt bestellt niemand ein Essen, nur um unter Leuten zu sein.
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop"), MoneyAtLeast(5000), NoRentArrears, NeedBelow("hunger", 70.0) ],
+            advertises: { "hunger": 50, "social": 35, "fun": 20 },
+            allowed_in: ["eat", "dinner"],
+            steps: [
+                Interact(id: "goods.take_pub_meal", at: "$shop", bind: "order",
+                         compensate: ReturnGoods("$order")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$order"]),
+                Interact(id: "pub.sit", at: "$shop"),
+            ],
+            max_duration: Minutes(90),
+            residents_only: true,
         ),
     ],
 )

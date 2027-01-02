@@ -33,6 +33,9 @@ InteractionsFile(
             // (Issue #54, Nachtrag zu Notiz 0022; gleiche Schwelle wie
             // `NIGHT_HYGIENE_FLOOR` in `ai.rs`).
             wake_below: { "hunger": 15.0, "thirst": 15.0, "bladder": 15.0, "hygiene": 10.0 },
+            // In einer kalten Wohnung sinkt auch die Behaglichkeit: Der Spieler im Autopilot steht
+            // dann auf (Notiz 0107).
+            autopilot_wakes_below: { "comfort": 10.0 },
         ),
         Interaction(
             id: "toilet.use",
@@ -52,7 +55,7 @@ InteractionsFile(
         Interaction(
             id: "shower.use",
             name: "Duschen",
-            tags: ["hygiene", "morning"],
+            tags: ["hygiene", "morning", "own_bath"],
             actors: [ Actor(slot: "use", animation: "shower_stand") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Minutes(8), Minutes(15)),
@@ -1049,6 +1052,84 @@ InteractionsFile(
             duration: Range(Minutes(2), Minutes(5)),
             modes: [Npc, PlayerAuto],
             effects: [ ConsumeItem ],
+        ),
+        // Kneipe (Notiz 0107). Bis K2 nur für Bewohner und den Autopilot. Die Ware nimmt man am
+        // Ausschank, bezahlt am Tresen und verzehrt sie am Platz.
+        Interaction(
+            id: "goods.take_pub_beer",
+            name: "Bier bestellen",
+            tags: ["goods.take_pub_beer"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("pub_beer") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_pub_gedeck",
+            name: "Bier und Korn bestellen",
+            tags: ["goods.take_pub_gedeck"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("pub_gedeck") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_pub_lemonade",
+            name: "Limonade bestellen",
+            tags: ["goods.take_pub_lemonade"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("pub_lemonade") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_pub_coffee",
+            name: "Kaffee bestellen",
+            tags: ["goods.take_pub_coffee"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("pub_coffee") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_pub_meal",
+            name: "Essen bestellen",
+            tags: ["goods.take_pub_meal"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("pub_meal") ],
+            advertises: {},
+        ),
+        // Das Sitzen in Gesellschaft ist der Grund zu kommen: Sonst hebt fast nichts Soziales.
+        Interaction(
+            id: "pub.sit",
+            name: "In der Kneipe sitzen",
+            tags: ["pub.sit"],
+            actors: [ Actor(slot: "guest", animation: "sit_relax") ],
+            // Ohne Bestellung bietet die Simulation es dem Spieler nicht an. Er braucht es schon jetzt:
+            // Schaltet er den Autopilot nach dem Bezahlen aus, bliebe das Glas sonst in der Tasche.
+            conditions: [ InventoryHasTag("pub_serving") ],
+            // Mit Anstehen bleibt ein Besuch unter einer Stunde, wie es `TaskDuration` verlangt.
+            duration: Range(Minutes(25), Minutes(45)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Priority(40),
+            effects: [ ConsumeTag("pub_serving"), ChangeNeed("social", 35), ChangeNeed("fun", 20) ],
+            advertises: {},
         ),
     ],
 )

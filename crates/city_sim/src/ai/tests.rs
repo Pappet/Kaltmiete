@@ -968,6 +968,7 @@ fn bare_view<'a>(
         pantry_need: 0,
         food_bank_need: 0,
         housed: None,
+        owes_rent: false,
         household_id: None,
         pantry_stock: 0,
         carried: Vec::new(),
@@ -1066,6 +1067,39 @@ fn balance_decision_reaches_the_score() {
         ..*rules
     };
     assert_eq!(bonus(Box::leak(Box::new(strict))), 0.0);
+}
+
+/// Notiz 0107: Wer eine Wohnung mit Dusche hat, duscht lieber dort. Ohne Wohnung oder ohne eigene
+/// Dusche gibt es keinen Abzug, und er gilt nur für Handlungen mit dem Tag.
+#[test]
+fn own_bath_beats_the_public_one() {
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let rates = NeedRates::default();
+    let (world, places) = (sim.world(), sim.world().resource::<PlaceIndex>());
+    let public = place(&sim, "community_washroom");
+    let (shower, tv) = (
+        &reg.interactions["shower.use"],
+        &reg.interactions["tv.watch"],
+    );
+    let score = |home: &str, housed, at, interaction| {
+        let known = KnownPlaces {
+            home: Some(place(&sim, home)),
+            ..KnownPlaces::default()
+        };
+        let mut view = bare_view(&[], None, &rates);
+        (view.known, view.housed) = (Some(&known), Some(housed));
+        away_bath(&view, places, world, at, interaction)
+    };
+    let own = place(&sim, "a_flat_1_bath");
+    assert_eq!(score("a_flat_1_living", true, own, shower), 0.0);
+    let away = -RULES.away_bath_points;
+    assert_eq!(score("a_flat_1_living", true, public, shower), away);
+    assert_eq!(score("a_flat_1_living", true, public, tv), 0.0);
+    assert_eq!(score("a_flat_1_living", false, public, shower), 0.0);
+    // Die Startwohnung des Spielers hat keine Dusche.
+    assert_eq!(score("a_flat_2_room", true, public, shower), 0.0);
 }
 
 /// Issue #58: Anlass und Hauptbedürfnis folgen `min_occasion_urgency` und
@@ -1468,7 +1502,7 @@ fn thirst_wakes_the_sleeper() {
         rates,
         &Default::default(),
     );
-    let wake = need_wake_time(&interaction, &needs, rates, now).unwrap();
+    let wake = need_wake_time(&interaction.wake_below, &interaction, &needs, rates, now).unwrap();
     let expected = now + (10.0 / 3.0 * SimTime::TICKS_PER_HOUR as f64) as u64;
     assert!(
         wake.ticks().abs_diff(expected.ticks()) <= 1,

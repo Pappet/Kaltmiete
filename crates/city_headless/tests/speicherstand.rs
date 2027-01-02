@@ -43,6 +43,9 @@ struct Case {
     /// Untätige gehen in ihrer Freizeit weg (Notiz 0067). Ohne sie steht zum Ladenschluss
     /// öfter noch Kundschaft herum.
     leisure: bool,
+    /// Brot für zu Hause lockt mehr als sonst. Nur `shop.buy_bread` hat einen Untertask, und
+    /// sonst kauft nur etwa einmal am Tag jemand Brot.
+    bread: bool,
 }
 
 impl Case {
@@ -58,6 +61,7 @@ impl Case {
             nav,
             checksum: content_checksum(root().join("content")).unwrap(),
             leisure: true,
+            bread: false,
         }
     }
 
@@ -65,6 +69,10 @@ impl Case {
         let mut registry = registry();
         if !self.leisure {
             registry.balance.pastime = Default::default();
+        }
+        if self.bread {
+            let task = registry.tasks.get_mut("shop.buy_bread").unwrap();
+            task.advertises.insert("hunger".into(), 80);
         }
         registry
     }
@@ -229,6 +237,7 @@ scenarios! {
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
+    kneipe_28_tage: "kneipe_28_tage.ron", 1_111, false;
     last_300: "last_300.ron", 1_111, false;
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
     maengel_14_tage: "maengel_14_tage.ron", 97, true;
@@ -470,6 +479,7 @@ fn every_situation() {
     // Sonst wird auf diesem Seed in zwei Tagen kein Personal gehalten; Stände mit Freizeit
     // prüfen alle Szenarien oben.
     case.leisure = false;
+    case.bread = true;
     let end = SimTime::at(2, 0, 0);
 
     let mut straight = case.start();

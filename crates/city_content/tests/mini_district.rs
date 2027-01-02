@@ -605,7 +605,7 @@ fn walk_in_covers_wages_and_goods() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 2, "Bäckerei und Kiosk");
+    assert_eq!(checked, 3, "Bäckerei, Kiosk und Kneipe");
 }
 
 /// Kriterium 5 (Issue #52, Entwurf 7.2) statisch: In jeder NPC-Wohnung von

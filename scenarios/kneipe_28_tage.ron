@@ -1,0 +1,25 @@
+// Szenario „Kneipe, 28 Tage“ (Notiz 0107): vier Wochen mit den Erwartungen aus `mini_14_tage`. Dass
+// Gäste kommen, wie oft es einen Kater gibt und was er kostet, prüft der Release-Test
+// `city_headless/tests/kneipe.rs` auf den Seeds 1–3. Läuft in CI im Job „Simulation“:
+//   cargo run --release -p city_headless -- --scenario scenarios/kneipe_28_tage.ron --report csv
+Scenario(
+    name: "Kneipe, 28 Tage",
+    district: "mini",
+    seed: 1,
+    days: 28,
+    expectations: [
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+        // Trotz Kneipe bleibt niemand etwas schuldig, und kein Betrieb ist dauerhaft im Minus.
+        Band(metric: Evictions, max: Some(0)),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+        Band(metric: BusinessDaysNegative, max: Some(7)),
+    ],
+)

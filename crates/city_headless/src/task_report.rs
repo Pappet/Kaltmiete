@@ -78,6 +78,8 @@ pub(crate) struct TaskLog {
     settled: usize,
     /// Mahlzeiten und Abbrüche (nach Grund) je Tag.
     pub(crate) meals: BTreeMap<u64, u32>,
+    /// Besuche in der Kneipe je Tag (Tag `pub.sit`, Notiz 0107).
+    pub_visits: BTreeMap<u64, u32>,
     aborts: BTreeMap<u64, BTreeMap<String, u32>>,
 }
 
@@ -86,6 +88,7 @@ pub(crate) struct TaskDay {
     /// Wie die gleichnamigen Felder in [`crate::DayMetrics`].
     pub(crate) sleep_hours: f64,
     pub(crate) meals: f64,
+    pub(crate) pub_visits: u32,
     pub(crate) work_hours: BTreeMap<String, f64>,
     pub(crate) travel_minutes: f64,
     pub(crate) aborts: BTreeMap<String, u32>,
@@ -150,12 +153,15 @@ impl TaskLog {
                 }
                 // Mahlzeit: nur eine Interaktion mit Tag `eat`, nie die Tags
                 // eines Tasks (Nehmen und Bezahlen sind keine Mahlzeit).
-                if ev
-                    .interaction_id
-                    .as_deref()
-                    .is_some_and(|i| tags_of(registry, i).iter().any(|t| t == "eat"))
-                {
+                let interaction = ev.interaction_id.as_deref();
+                let tagged = |tag: &str| {
+                    interaction.is_some_and(|i| tags_of(registry, i).iter().any(|t| t == tag))
+                };
+                if tagged("eat") {
                     *self.meals.entry(ev.at.day()).or_default() += 1;
+                }
+                if tagged("pub.sit") {
+                    *self.pub_visits.entry(ev.at.day()).or_default() += 1;
                 }
             }
             TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
@@ -237,6 +243,7 @@ impl TaskLog {
         TaskDay {
             sleep_hours: hours(sleep) / residents,
             meals: f64::from(self.meals.remove(&day).unwrap_or(0)) / residents,
+            pub_visits: self.pub_visits.remove(&day).unwrap_or(0),
             work_hours: roles
                 .map(|(role, &n)| {
                     let worked = work.get(role.as_str()).copied().unwrap_or(0);

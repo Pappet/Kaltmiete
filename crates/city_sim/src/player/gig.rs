@@ -21,6 +21,7 @@ use super::job::{self, answer};
 use super::mailbox::{self, Mailbox, MessageKind};
 use super::{Player, by_hand, lives_at};
 use crate::ai::PlaceIndex;
+use crate::business::CustomerHoursView;
 use crate::business::substitute::{self, Offer, ShiftView};
 use crate::craft::{CraftJobs, JobOrigin, JobStatus};
 use crate::determinism::StateHasher;
@@ -38,8 +39,8 @@ use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{
-    GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG, GIG_TAG, GigBalance, Interaction, Registry,
-    gig_steps,
+    AccessPurpose, GIG_CRATE_TAG, GIG_PALLET_TAG, GIG_RACK_TAG, GIG_TAG, GigBalance, Interaction,
+    Registry, gig_steps,
 };
 use city_core::rules::{Effect, GigStep};
 use city_core::{AgentId, FlowCategory, ItemId, Money, ObjectId, PlaceId, SimTime};
@@ -216,6 +217,22 @@ pub(crate) fn first_step(task: &str) -> Option<GigStep> {
         "gig.do_repair" => Some(GigStep::Repair),
         _ => None,
     }
+}
+
+/// Wäre der Laden schon zu, wenn die Kiste um `end` im Regal steht? Dann fängt der Autopilot sie
+/// nicht mehr an, sonst stünde er nach Ladenschluss im Lager (Notiz 0107).
+pub(crate) fn too_late(world: &World, agent: AgentId, task: &str, end: SimTime) -> bool {
+    if first_step(task) != Some(GigStep::PickUp) {
+        return false;
+    }
+    let hours = &world.resource::<CustomerHoursView>().0;
+    // Das Lager selbst hat keine Zeiten, es zählt der Verkaufsraum derselben Einheit.
+    let unit = work_place(world, agent).and_then(|rack| hours.unit_of.get(&rack));
+    let open = |&room: &PlaceId| hours.admits(room, end, Some(room), AccessPurpose::Activity);
+    unit.is_some_and(|unit| {
+        let mut rooms = hours.windows.keys();
+        !rooms.any(|room| hours.unit_of.get(room) == Some(unit) && open(room) == Some(true))
+    })
 }
 
 /// Geht es um einen Gelegenheitsjob?

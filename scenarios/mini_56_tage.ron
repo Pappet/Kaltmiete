@@ -26,11 +26,11 @@ Scenario(
         RentOnTime,
         // Die Sätze stehen absichtlich hier und nicht nur in `balance.ron`.
         RentReduction(heating_percent: 40, other_percent: 20),
-        // Cent je Woche. Gemessen über 72 Seeds: 11.628 bis 12.393 €, dazu je 2 % des
+        // Cent je Woche. Gemessen über 72 Seeds: 12.017 bis 12.882 €, dazu je 2 % des
         // Medians, nach außen auf 50 € gerundet. So breit, seit Haus C abgenutzt startet:
         // Eine Heizung, die am Wochenende ausfällt, kostet zwei Pendler Lohn. Vorläufig,
-        // Frage an Peter (Notiz 0048, Frage 10).
-        Band(metric: MoneyGrowthPerWeek, min: Some(1_135_000), max: Some(1_265_000)),
+        // Frage an Peter (Notiz 0048, Fragen 10 und 11; seit der Kneipe liegt das Band höher).
+        Band(metric: MoneyGrowthPerWeek, min: Some(1_175_000), max: Some(1_315_000)),
         // Mit dem normalen Balancing verliert niemand seine Wohnung, und niemand
         // zieht aus Unzufriedenheit aus.
         Band(metric: Evictions, max: Some(0)),

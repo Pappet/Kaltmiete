@@ -5,17 +5,17 @@
 #     --shots crates/city_view/shots/kasse.txt --dichte 2 --out DIR
 #
 # Die Zeile kasse tippt (siehe shots.rs). Sie braucht einen Kunden, der gerade bezahlt: Wer
-# Tagesabläufe ändert, stellt die Zeiten danach nach. Die Kundin um 08:34:08 kauft vierzehnmal
-# Lebensmittel für 35,00 €. Übernommen wird erst kurz vorher: Wen er einmal bedient,
+# Tagesabläufe ändert, stellt die Zeiten danach nach. Die Kundin um 08:51:32 kauft zehnmal
+# Lebensmittel für 25,00 €. Übernommen wird erst kurz vorher: Wen er einmal bedient,
 # der bleibt, bis er fertig ist (Notiz 0066).
 
 spieler
 licht tag
 
 20 07:58:20  fp:16.3,0,18.45,0,-20  alle  kasse_01_uebernehmen.png
-wahl 20 08:33:32 16.3,0,18.45,0,-20 kiosk_counter_1 checkout.pay
-20 08:34:40  fp:16.3,0,18.45,0,-12  alle  kasse_02_scannen.png
-kasse 20 08:34:43 ee>>+
-20 08:34:49  fp:16.3,0,18.45,0,-12  alle  kasse_03_wechselgeld.png
-kasse 20 08:34:55 e
-20 08:36:05  fp:16.3,0,18.45,0,-12  alle  kasse_04_ergebnis.png
+wahl 20 08:50:56 16.3,0,18.45,0,-20 kiosk_counter_1 checkout.pay
+20 08:52:04  fp:16.3,0,18.45,0,-12  alle  kasse_02_scannen.png
+kasse 20 08:52:07 ee>>+++
+20 08:52:13  fp:16.3,0,18.45,0,-12  alle  kasse_03_wechselgeld.png
+kasse 20 08:52:19 e
+20 08:53:29  fp:16.3,0,18.45,0,-12  alle  kasse_04_ergebnis.png

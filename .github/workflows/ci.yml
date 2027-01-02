@@ -205,6 +205,10 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/vertretung_28_tage.ron --check-determinism --report csv
       - name: Vertretung (Issue #170, krank und weggezogen, Öffnung und Lohn, Seeds 1–3)
         run: cargo test --profile ci -p city_headless --test vertretung -- --nocapture
+      - name: Szenario „Kneipe, 28 Tage“ (Notiz 0107, mit Determinismus-Prüfung)
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/kneipe_28_tage.ron --check-determinism --report csv
+      - name: Kneipe (Notiz 0107, Gäste, Kater, Vertretung, voller Lauf gegen Ereignissprung, Seeds 1–3)
+        run: cargo test --profile ci -p city_headless --test kneipe -- --nocapture
       - name: Szenario „Hauskauf, 29 Tage“ (Notiz 0093, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/hauskauf_29_tage.ron --check-determinism --report csv
       - name: Hauskauf (Notiz 0093, Übergang und vier Zahltage auf den Cent, Seeds 1–3, voller Lauf gegen Ereignissprung)
@@ -221,7 +225,7 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/gepflegtes_haus.ron --check-determinism --report csv
       - name: Hauspflege (Notiz 0103, vernachlässigt gegen gepflegt auf den Cent, überfällige Rechnung im Autopilot, Seeds 1–5)
         run: cargo test --profile ci -p city_headless --test hauspflege -- --nocapture
-      - name: Miete gegen Sozialleistung (Notiz 0099, jeder Zahltag nachgerechnet, ohne Stelle, mit und ohne Nebenjobs, Seeds 1–3)
+      - name: Miete gegen Sozialleistung (Notiz 0099, jeder Zahltag nachgerechnet, ohne Stelle, mit Nebenjobs Seeds 1–9, ohne 1–3)
         run: cargo test --profile ci -p city_headless --test leistung -- --nocapture
       - name: Szenario „Erstes Haus mit dem MVP-Profil, 29 Tage“ (Notiz 0099, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/balance_mvp_29_tage.ron --check-determinism --report csv

@@ -459,6 +459,7 @@ pub fn place_name<'a>(key: &'a str, kind: &str) -> &'a str {
         "bakehouse" => "Backstube",
         "bakery" => "Bäckerei",
         "kiosk" => "Kiosk",
+        "pub" => "Kneipe",
         "storage" => "Lager",
         "staff_room" => "Personalraum",
         "hall" => "Gemeindesaal",

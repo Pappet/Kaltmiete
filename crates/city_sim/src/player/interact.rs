@@ -315,10 +315,8 @@ impl SimWorld {
                     (0, 0)
                 } else {
                     let extra = shop::extra_ticks(world, player, object, i);
-                    (
-                        i.duration.min_ticks() + extra,
-                        i.duration.max_ticks() + extra,
-                    )
+                    let ticks = |ticks| crate::status::stretched(world, player, i, ticks + extra);
+                    (ticks(i.duration.min_ticks()), ticks(i.duration.max_ticks()))
                 },
                 staff_only: staff_only(i),
                 serves: is_staff && till::staff_slot(object_type, i).is_some(),

@@ -73,7 +73,7 @@ fn same_seed_gives_the_snapshot_resident_list() {
         "3070908836 a_flat_5 baker Peter Schwarz Male 42",
         "3070909275 a_flat_5 commuter Elif Schwarz Female 41",
         "3070896962 a_flat_5 craftsman Florian Schwarz Male 56",
-        "3070896369 a_flat_5 unemployed Petra Schwarz Female 54",
+        "3070896369 a_flat_5 publican Petra Schwarz Female 54",
         "2311341299 a_flat_4 unemployed Jasmin Zimmermann Female 47",
         "3959693304 a_flat_1 commuter Piotr Schulz Male 41",
         "3959691439 a_flat_1 commuter Anna Schulz Female 54",
@@ -89,7 +89,7 @@ fn same_seed_gives_the_snapshot_resident_list() {
         "2431395542 b_flat_5 retiree Jan Müller Male 80",
         "2629124862 b_flat_4 baker Tobias Becker Male 60",
         "2629127601 b_flat_4 commuter Jürgen Becker Male 26",
-        "2629124504 b_flat_4 unemployed Monika Becker Female 63",
+        "2629124504 b_flat_4 bar_staff Monika Becker Female 63",
         "2337204659 b_flat_3 commuter Karin Şahin Female 32",
         "2337204736 b_flat_3 commuter Jasmin Şahin Female 28",
         "2262010141 b_flat_1 shopkeeper Peter Petrović Male 62",
@@ -412,6 +412,7 @@ fn residents_know_home_workplace_and_street_shops() {
         "bakery_shop",
         "kiosk_shop",
         "community_hall",
+        "pub_taproom",
     ]
     .iter()
     .map(|k| layout.place_id(k).unwrap())

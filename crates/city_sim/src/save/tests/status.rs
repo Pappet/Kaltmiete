@@ -4,7 +4,7 @@ use super::*;
 use crate::day_plan::BlockKind;
 use crate::needs::ModifierSource;
 use crate::scheduler::AgentIndex;
-use crate::status::{StatusEventKind, StatusSource, set_status};
+use crate::status::{StatusEventKind, StatusSource, drink_alcohol, set_status};
 use crate::test_support::set_needs;
 
 fn entity(sim: &SimWorld, id: AgentId) -> Entity {
@@ -300,4 +300,27 @@ pub(super) fn cold_from(sim: &mut SimWorld, place: PlaceId) {
     let world = sim.world_mut();
     crate::status::end_status(world, entity, "cold");
     assert!(set_status(world, entity, "cold", 0.5, source));
+}
+
+/// Gespeichert beim Trinken und mitten im Kater: Die geladene Welt läuft wie die ohne Laden.
+#[test]
+fn hangover_survives_saving() {
+    let (registry, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 21, 0), true);
+    let drinkers = with_role(&sim, "retiree");
+    for &id in &drinkers {
+        let entity = entity(&sim, id);
+        drink_alcohol(sim.world_mut(), entity, 3);
+    }
+    let hungover_now = |sim: &SimWorld| effects(sim, drinkers[0]).active.contains_key("hangover");
+    let mut drunk = reload(&sim, &registry);
+    sim.run_until(SimTime::at(1, 6, 0), true);
+    drunk.run_until(SimTime::at(1, 6, 0), false);
+    assert_eq!(drunk.state_hash(), sim.state_hash());
+    assert!(hungover_now(&sim));
+    let mut hungover = reload(&sim, &registry);
+    sim.run_until(SimTime::at(2, 0, 0), true);
+    hungover.run_until(SimTime::at(2, 0, 0), true);
+    assert_eq!(hungover.state_hash(), sim.state_hash());
+    assert!(!hungover_now(&sim));
 }
