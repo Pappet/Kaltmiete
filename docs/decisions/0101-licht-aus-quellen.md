@@ -1,6 +1,6 @@
 # 0101 – Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum
 
-- **Status:** vorgeschlagen, Konzept, noch nichts davon im Spiel
+- **Status:** vorgeschlagen; gebaut ist die Messprobe (Schritt 1, nur mit `--lichtfeld`), die Messung steht aus
 - **Datum:** 2027-01-01
 - **Phase:** 5 (Wunsch von Peter)
 - **Ersetzt später:** die Lichttextur aus 0044 und die Lampenzeilen aus 0085
@@ -114,7 +114,7 @@ die heutige Textur entfällt. Lichtzahl, Schatten und Meshes ändern daran nicht
 - **Zuerst messen:** Schritt 1 baut nur die Zugriffe ein. Nur Peters Notebook kann das entscheiden.
 - **Zu teuer?** Möbel und Figuren lesen das Feld je Ecke statt je Bildpunkt. Reicht auch das nicht, wird
   der Umbau nicht weitergeführt.
-- **Rückweg:** Bis zur Abnahme schaltet `--licht` zwischen alt und neu, für Messung und Vergleich.
+- **Rückweg:** Bis zur Abnahme schaltet `--lichtfeld` das neue Licht ein, für Messung und Vergleich.
 
 ## Schritte
 
@@ -130,6 +130,19 @@ dieselben Shader und dieselbe Messung ändern.
 | 5 | **Glanz auf nassem Boden** | Sonne auf Nässe unverändert |
 | 6 | **Tram** | Messung mit Tram in der Übersicht |
 | 7 | **Offene Türen:** Licht fällt durch, je nach Stellung | – |
+
+**Messprobe (Schritt 1, gebaut am 2027-01-02).** `--messen feld` misst jede Gate-Szene zweimal, ohne und
+gleich danach mit Lichtfeld, und nennt die Mehrkosten je Bild (`docs/compat.md`).
+
+- **Wie geplant:** Gitter, Abstände, Format und Zugriffe auf Bauflächen, Möbeln, Kulisse und Türen. 66 Gitter
+  belegen 19 MB, mit Lücken zwischen ihnen ist die Textur 39 MB groß.
+- **Gespart:** Eine gerade Fläche liest nur eine Richtung statt drei, denn die anderen zählen dort nicht.
+- **Eher zu teuer als zu billig:** Die heutige Lichttextur wird weiter gelesen. Dafür fehlen Figuren,
+  Tram, Lampenschirme und das Neurechnen beim Schalten.
+- **Der Inhalt ist nur grob:** Lampen hellen ihren eigenen Raum auf, ohne Schatten und ohne Licht durch
+  Öffnungen. Die Kante im Treppenhaus bleibt also bis Schritt 2.
+- **Gleiche Bilder:** Die Messung läuft mit festem Licht, in dem Lampen nichts beitragen. Beide Bilder
+  sind darin gleich, die Zugriffe laufen trotzdem. Zu sehen ist das Feld mit `--licht tag`.
 
 Schritt 2 löst das Treppenhaus. Nach jedem Schritt kann man aufhören und hat ein ganzes Ergebnis.
 

@@ -26,7 +26,7 @@ pub const FULL_SECONDS: u32 = 60;
 pub const TARGET_FPS: f32 = 55.0;
 
 /// Eine Szene, im Mini-Viertel mit Seed 1 am Dienstag.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeasureScene {
     pub key: &'static str,
     pub title: &'static str,
@@ -40,9 +40,11 @@ pub struct MeasureScene {
     pub gate: bool,
     /// Das Gate misst mit festem Licht (Peter, 2026-12-22).
     pub light: LightMode,
+    /// Mit Lichtfeld, der Messprobe aus Notiz 0101.
+    pub field: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SceneView {
     /// Der Spieler steht unbewegt bei `foot`, nicht an seinem Startpunkt: Dort
     /// verdecken die Wände der Treppe fast alles. `yaw` wie in
@@ -80,6 +82,7 @@ pub const SCENES: [MeasureScene; 5] = [
         all_lod0: false,
         gate: true,
         light: Fixed,
+        field: false,
     },
     // Bei 1×, denn nur dort gehen Bewohner echte Wege.
     MeasureScene {
@@ -94,6 +97,7 @@ pub const SCENES: [MeasureScene; 5] = [
         all_lod0: false,
         gate: true,
         light: Fixed,
+        field: false,
     },
     MeasureScene {
         key: "uebersicht_5x",
@@ -104,6 +108,7 @@ pub const SCENES: [MeasureScene; 5] = [
         all_lod0: false,
         gate: true,
         light: Fixed,
+        field: false,
     },
     MeasureScene {
         key: "uebersicht_max",
@@ -114,6 +119,7 @@ pub const SCENES: [MeasureScene; 5] = [
         all_lod0: false,
         gate: true,
         light: Fixed,
+        field: false,
     },
     MeasureScene {
         key: "alle_lod0",
@@ -124,6 +130,7 @@ pub const SCENES: [MeasureScene; 5] = [
         all_lod0: true,
         gate: false,
         light: Fixed,
+        field: false,
     },
 ];
 
@@ -191,7 +198,43 @@ const fn light_scene(
         all_lod0: false,
         gate: false,
         light,
+        field: false,
     }
+}
+
+/// Die Gate-Szenen noch einmal mit Lichtfeld (`--messen feld`), in derselben Reihenfolge.
+pub const FIELD_SCENES: [MeasureScene; 4] = [
+    with_field(
+        &SCENES[0],
+        "feld_treppenhaus",
+        "Treppenhaus Haus A, First-Person, Lichtfeld",
+    ),
+    with_field(
+        &SCENES[1],
+        "feld_baeckerei",
+        "Bäckerei zur Öffnung, Lichtfeld",
+    ),
+    with_field(&SCENES[2], "feld_uebersicht_5x", "Übersicht, Lichtfeld"),
+    with_field(&SCENES[3], "feld_uebersicht_max", "Übersicht, Lichtfeld"),
+];
+
+const fn with_field(scene: &MeasureScene, key: &'static str, title: &'static str) -> MeasureScene {
+    MeasureScene {
+        key,
+        title,
+        gate: false,
+        field: true,
+        ..*scene
+    }
+}
+
+/// Jede Gate-Szene ohne und gleich danach mit Lichtfeld: So trifft Wärme beide gleich.
+pub fn field_scenes() -> Vec<&'static MeasureScene> {
+    SCENES
+        .iter()
+        .zip(&FIELD_SCENES)
+        .flat_map(|(a, b)| [a, b])
+        .collect()
 }
 
 /// Alle Szenen eines Laufs, `daylight` wie in `args::Measure`.
@@ -216,6 +259,7 @@ impl MeasureScene {
             cam,
             floor,
             light: Some(self.light),
+            field: self.field,
             ..base
         }
     }
