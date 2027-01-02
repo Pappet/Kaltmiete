@@ -331,7 +331,7 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 | 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung – umgesetzt (Notizen 0097 und 0100): Meldung, Minderung, Warnung vor dem Auszug, Kündigung und Auszug kommen als Post. Die Regeln sind die von Notiz 0047. Test `mieter` in CI, fünf Seeds über sechs Wochen. Zwei Punkte festgelegt (Peter, 2027-01-01), zwei vorläufig, siehe Notiz 0100 | [H] |
 | 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) – umgesetzt (Notiz 0099): Es ändert nur die Anzahlung (0 statt 1.000 €), der Testspieler kauft auf den Seeds 1–8 an Tag 8. Wählen mit `--balance mvp` oder im Szenario; Szenario `balance_mvp_29_tage` in CI. Was von den Mieten bleibt, zählt gegen die Sozialleistung (Test `leistung`). Anzahlung, Nebenjobs und Anrechnung hat Peter am 2027-01-01 festgelegt | [H] |
 | 5.7 | Szenario „Vom Mieter zum Vermieter“ headless mit Autopilot und beschleunigtem Profil | [H] |
-| 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | [H] |
+| 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ – umgesetzt (Notiz 0103): 56 Tage mit demselben Haus und derselben kaputten Heizung. Vernachlässigt kündigt der Mieter an Tag 12 und zieht an Tag 19 aus, gepflegt bleibt er. Beide Szenarien und Test `hauspflege` in CI, Seeds 1–5. Frage an Peter: Ohne Stelle kostet Vernachlässigung nur 173 €, siehe Notiz 0103 | [H] |
 | 5.9 | Spieltest der Kauf- und Vermietungsstrecke ab Szenario-Start | [P] |
 
 **Gate:** alle Abnahmekriterien **MVP-Vermieter** (Abschnitt 1).
