@@ -474,7 +474,7 @@ fn entscheidung_ueber_einen_mangel() {
             PlayerEventKind::RepairDecided {
                 by: RepairBy::Craftsman,
             },
-            "Der Handwerker ist beauftragt\nGezahlt wird nach der Reparatur",
+            "Der Handwerker ist beauftragt\nDie Rechnung kommt nach der Reparatur",
         ),
         (
             PlayerEventKind::RepairDecided {
@@ -485,6 +485,25 @@ fn entscheidung_ueber_einen_mangel() {
         (
             PlayerEventKind::RepairRejected(RepairError::TooExpensive { needed }),
             "Geht nicht: du brauchst 79,00 € auf dem Konto",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::TooManyUnpaid),
+            "Geht nicht: die letzte Reparatur ist noch nicht bezahlt",
+        ),
+        (
+            PlayerEventKind::RepairRejected(RepairError::Overdue),
+            "Geht nicht: erst die überfällige Rechnung zahlen",
+        ),
+        (
+            PlayerEventKind::DefectFound,
+            "Hier ist etwas kaputt\nWer es repariert, entscheidest du im Postfach",
+        ),
+        (
+            PlayerEventKind::BillPaid {
+                paid: needed,
+                open: city_core::Money(1),
+            },
+            "79,00 € gezahlt\nOffen sind noch 0,01 €",
         ),
         (
             PlayerEventKind::RepairRejected(RepairError::AlreadyOrdered),

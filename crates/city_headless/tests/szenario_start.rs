@@ -6,7 +6,7 @@
 //!   cargo test --release -p city_headless --test szenario_start
 
 use city_content::{PlayerStartDef, Registry, ScenarioDef, content_checksum};
-use city_core::{Intent, Money, SimTime, Vec3};
+use city_core::{FlowCategory, Intent, Money, SimTime, Vec3};
 use city_headless::perf::{TickMode, measure};
 use city_headless::replay::replay;
 use city_headless::save::{Targets, continue_run, load, run_saving, setup};
@@ -14,6 +14,7 @@ use city_headless::{NavMode, Report, RunConfig, build_world, run};
 use city_save::file::Autosaves;
 use city_save::game::SavedGame;
 use city_save::replay::{REPLAY_FORMAT, ReplayEntry, ReplayHeader, ReplayWriter};
+use city_sim::economy::AccountId;
 use city_sim::player::MessageKind;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{Location, PlaceIndex, Queues, SimWorld, object_id};
@@ -23,8 +24,9 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 11] = [
+const TEMPLATES: [&str; 12] = [
     "bewerbung",
+    "eigenes_haus",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
@@ -486,4 +488,66 @@ fn messung_mit_spaetem_start() {
             assert!(ticks.hour_max_us.iter().all(|&us| us > 0.0), "{ticks:?}");
         }
     }
+}
+
+/// `eigenes_haus` (Notiz 0098): Gekauft ist über den Weg des Aushangs, also mit Anzahlung,
+/// Nebenkosten, Raten und Post. C3 lässt sich gleich inserieren, und wer am Dienstag oder danach
+/// eine Zusage bekommt, zieht am Montag ein. Das Geld reicht für die erste Rate.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn eigenes_haus_bis_zum_einzug() {
+    const FLAT: &str = "mini/c_flat_3";
+    let mut sim = world(&template("eigenes_haus"));
+    let house = sim.player_house().expect("das Haus gehört ihm");
+    assert_eq!(house.building, "mini/house_c");
+    assert_eq!((house.since, house.debt), (sim.now(), Money(300_000)));
+    assert_eq!(sim.player_funds(), Some(Money(300_000 - 132_000)));
+    let fees = sim.ledger().outflow(FlowCategory::ClosingCosts);
+    assert_eq!(fees, Money(32_000));
+    let bought = |m: &MessageKind| matches!(m, MessageKind::HouseBought { .. });
+    assert_eq!(sim.player_messages().filter(|m| bought(&m.kind)).count(), 1);
+    assert_eq!(sim.house_offer(), None, "am Aushang hängt nichts mehr");
+    assert_eq!(sim.player_tenants().len(), 2);
+    let empty = |sim: &SimWorld| {
+        let flats = sim.player_flats().into_iter();
+        let empty = flats.filter(|f| f.contract.is_none()).map(|f| f.unit);
+        empty.collect::<Vec<_>>()
+    };
+    assert_eq!(empty(&sim), [FLAT]);
+
+    let unit = FLAT.to_owned();
+    sim.push_intent(sim.now(), Intent::AdvertiseFlat { unit, on: true })
+        .unwrap();
+    let move_in = SimTime::at(7, 18, 0);
+    let mut days = (1..7).map(|day| SimTime::at(day, 10, 5));
+    let applicant = loop {
+        let at = days.next().expect("bis Sonntag kann jemand zahlen");
+        sim.run_until(at, true);
+        let all = sim.player_applicants();
+        let able = all.iter().filter(|a| a.can_pay).count();
+        println!(
+            "Tag {}: {} Bewerber, {able} zahlen",
+            at.day() + 1,
+            all.len()
+        );
+        if let Some(one) = all.into_iter().find(|a| a.can_pay) {
+            break one.number;
+        }
+    };
+    let accept = Intent::AnswerApplicant {
+        applicant,
+        accept: true,
+    };
+    sim.push_intent(sim.now(), accept).unwrap();
+    sim.run_until(SimTime(move_in.ticks() - 1), true);
+    assert_eq!(empty(&sim), [FLAT]);
+    sim.run_until(move_in + 1, true);
+    assert!(empty(&sim).is_empty());
+    let me = AccountId::Household(sim.player_household().unwrap());
+    let contracts = sim.contracts().active.values();
+    let tenant = contracts.into_iter().find(|c| c.unit.0 == FLAT).unwrap();
+    assert_eq!((tenant.start, &tenant.landlord), (move_in, &me));
+    let house = sim.player_house().unwrap();
+    assert_eq!((house.debt, house.open()), (Money(290_000), Money::ZERO));
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }

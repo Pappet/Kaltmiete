@@ -4,7 +4,7 @@
 //! `P` öffnet und schließt, Pfeil hoch und runter wählen, Eingabe meldet den gewählten
 //! Mangel oder zahlt bei einer Nachricht zur offenen Miete den Rückstand, alles nur zu Fuß.
 //! Bei einem Mangel in seinem Haus beauftragt sie den Handwerker, und `J` heißt: selbst machen
-//! (Notiz 0097).
+//! (Notiz 0097). Auf der Rechnung des Handwerkers zahlt sie.
 //! Das Spiel läuft dabei weiter, gehen und umsehen gehen auch.
 //! Die Nachrichten und Mängel gehören der Simulation; beide Änderungen, melden und als
 //! gelesen markieren, gehen als Wunsch an den Takt ([`Clockwork::acts`]).
@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use city_content::Registry;
 use city_core::{Intent, ObjectId, RepairBy};
 use city_sim::SimWorld;
-use city_sim::craft::CraftJobs;
+use city_sim::craft::{CraftJobs, JobId};
 use city_sim::player::Message;
 
 use crate::act::{self, NOTE_SECONDS, Note, ticks_at_x1};
@@ -115,6 +115,10 @@ impl Post {
             ordered: broken.filter(|id| jobs.contains_key(id)).collect(),
             defects,
             house: sim.player_house_defects(),
+            bills: sim
+                .player_bills()
+                .map(|(id, bill)| (id, bill.open))
+                .collect(),
             messages: messages.map(|m| (m, self.unread(m))).collect(),
             pick: self.pick,
         }
@@ -261,6 +265,10 @@ pub fn keys(
         && let Some(amount) = mail.payable()
     {
         clock.acts.push(Intent::PayArrears { amount });
+    } else if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+        && let Some((JobId(bill), _)) = mail.bill()
+    {
+        clock.acts.push(Intent::PayBill { bill });
     } else if let Some(choice) = mail.repairable() {
         // Der Handwerker kostet Geld, hat aber die Taste, mit der er auch sonst etwas abgibt.
         let order = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);

@@ -213,6 +213,8 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/vermietung_29_tage.ron --check-determinism --report csv
       - name: Vermietung (Notiz 0098, Inserat bis zum dritten Zahltag auf den Cent, Seeds 1–3, voller Lauf gegen Ereignissprung)
         run: cargo test --profile ci -p city_headless --test vermietung -- --nocapture
+      - name: Mieter im Haus des Spielers (Notiz 0100, vernachlässigt und gepflegt, Seeds 1–5)
+        run: cargo test --profile ci -p city_headless --test mieter -- --nocapture
       - name: Miete gegen Sozialleistung (Notiz 0099, jeder Zahltag nachgerechnet, ohne Stelle, mit und ohne Nebenjobs, Seeds 1–3)
         run: cargo test --profile ci -p city_headless --test leistung -- --nocapture
       - name: Szenario „Erstes Haus mit dem MVP-Profil, 29 Tage“ (Notiz 0099, mit Determinismus-Prüfung)

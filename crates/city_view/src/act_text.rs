@@ -478,6 +478,8 @@ pub fn note(
             PlayerEventKind::ReportRejected(error) => refused(not_reported(*error)),
             PlayerEventKind::RepairDecided { by } => house::decided(*by).into(),
             PlayerEventKind::RepairRejected(error) => refused(&house::undecided(*error)),
+            PlayerEventKind::DefectFound => house::FOUND.into(),
+            PlayerEventKind::BillPaid { paid, open } => house::bill_paid(*paid, *open),
             // Bei einem Gegenstand zählt der Abstand, nicht nur der Raum (Notiz 0081).
             PlayerEventKind::ItemRejected {
                 error: InteractionError::OutOfReach,

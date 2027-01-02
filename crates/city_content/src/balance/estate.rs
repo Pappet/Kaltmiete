@@ -24,6 +24,12 @@ pub struct EstateBalance {
     pub weekly_tax: Money,
     /// Bei der wievielten Fälligkeit mit offenem Rückstand das Haus zurückgeht.
     pub max_open_rates: u32,
+    /// Frist einer Handwerkerrechnung in Tagen (Notiz 0097).
+    pub bill_days: u32,
+    /// So viele Reparaturen dürfen zugleich unbezahlt sein, wenn das Geld nicht für alle reicht.
+    pub max_unpaid_repairs: u32,
+    /// Mahngebühr in Prozent auf das, was nach der Abbuchung am Ende der Frist offen ist.
+    pub bill_late_fee_percent: u32,
 }
 
 impl Default for EstateBalance {
@@ -36,6 +42,9 @@ impl Default for EstateBalance {
             weekly_rate: Money::from_euros(100),
             weekly_tax: Money::from_euros(20),
             max_open_rates: 3,
+            bill_days: 3,
+            max_unpaid_repairs: 1,
+            bill_late_fee_percent: 5,
         }
     }
 }
@@ -71,6 +80,11 @@ impl EstateBalance {
         check_range(&mut out, "estate.closing_cost_percent", percent, 0, 100);
         let open = self.max_open_rates;
         check_range(&mut out, "estate.max_open_rates", open, 1, 52);
+        check_range(&mut out, "estate.bill_days", self.bill_days, 0, 28);
+        let unpaid = self.max_unpaid_repairs;
+        check_range(&mut out, "estate.max_unpaid_repairs", unpaid, 0, 100);
+        let fee = self.bill_late_fee_percent;
+        check_range(&mut out, "estate.bill_late_fee_percent", fee, 0, 100);
         out
     }
 }

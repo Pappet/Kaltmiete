@@ -136,8 +136,7 @@ Gebaut ist überall die Empfehlung. Die Punkte 1 bis 4 sind entschieden.
 
 - **Name:** Der Name von C3 im Content lautet „Wohnung C3 (leer)“; die
   Post lässt den Zusatz weg.
-- **5.5:** Dass ein Mieter kündigt oder auszieht, meldet dem Spieler noch nichts. Die leere Wohnung zeigt nur
-  `player_flats()`.
+- **5.5:** Kündigung und Auszug eines Mieters kommen als Post (Notiz 0100).
 - **5.7:** Der Autopilot inseriert und wählt nicht.
 - **Kulisse:** Die Ansicht richtet C3 weiter als leere Wohnung ein, denn das folgt aus dem Content.
 - **Mietminderung** für einen Mangel, der schon vor dem Einzug gemeldet war, gilt ab dem ersten Tag des neuen Vertrags.
@@ -186,6 +185,14 @@ Nur die Ansicht ändert sich: kein neuer Zustand, kein Hash, kein Speicherformat
 | Beobachter | der Kasten schließt; `M` schaltet dort wie bisher die Möbel |
 
 **Bilder:** `crates/city_view/shots/vermietung.txt`. Die Zeile `vermietung` drückt dort dieselben Tasten wie der Spieler.
+
+### Zum Ausprobieren
+
+Die Vorlage `scenarios/start/eigenes_haus.ron` beginnt am Dienstag um 09:45 mit Haus C und leerem C3. Dafür gibt es
+den Startwert `house` (Notiz 0060): Beim Einzug läuft derselbe Kauf wie am Aushang (`estate::buy`), mit
+Anzahlung, Nebenkosten, Raten und Post, bezahlt aus dem Startgeld. Ein Inserat bringt sie nicht mit: Bewerber
+kommen um 10:00 von selbst, eine Viertelstunde nach dem Beginn. Ein fertiger Stand mit Bewerbern bräuchte
+einen zweiten Schalter.
 
 ### Vorläufig, Fragen an Peter
 

@@ -98,6 +98,8 @@ pub enum PlayerCommand {
     PayArrears { amount: Money },
     /// Wer den Mangel an einem Objekt in seinem Haus behebt.
     DecideRepair { object: ObjectId, by: RepairBy },
+    /// Eine Rechnung des Handwerkers zahlen.
+    PayBill { bill: u32 },
     /// Nach einem Gegenstand greifen oder etwas mit einem getragenen tun.
     UseItem { item: ItemId, action: HandAction },
     /// Eine Wohnung inserieren oder das Inserat zurückziehen.
@@ -230,6 +232,10 @@ impl SimInputs {
                     h.write_u64(u64::MAX - 4);
                     h.write_u64(amount.cents() as u64);
                 }
+                PlayerCommand::PayBill { bill } => {
+                    h.write_u64(u64::MAX - 7);
+                    h.write_u64(u64::from(*bill));
+                }
                 PlayerCommand::DecideRepair { object, by } => {
                     h.write_u64(u64::MAX - 6);
                     h.write_u64(u64::from(object.raw()));
@@ -294,6 +300,7 @@ pub fn wants_autopilot(intent: &Intent) -> Option<bool> {
         | Intent::SetDoor { .. }
         | Intent::PayArrears { .. }
         | Intent::DecideRepair { .. }
+        | Intent::PayBill { .. }
         | Intent::AdvertiseFlat { .. }
         | Intent::AnswerApplicant { .. }
         | Intent::SetLapse(_)
@@ -360,6 +367,9 @@ pub fn apply_intents(
                 inputs
                     .pending_choices
                     .push(PlayerCommand::PayArrears { amount });
+            }
+            Intent::PayBill { bill } => {
+                inputs.pending_choices.push(PlayerCommand::PayBill { bill });
             }
             Intent::DecideRepair { object, by } => {
                 inputs

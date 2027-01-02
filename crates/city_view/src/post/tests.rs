@@ -53,6 +53,7 @@ fn wishes(app: &App) -> Vec<Intent> {
             i @ (Intent::ReportDefect { .. }
             | Intent::MarkMessagesRead { .. }
             | Intent::DecideRepair { .. }
+            | Intent::PayBill { .. }
             | Intent::PayArrears { .. }),
         ) => Some(i.clone()),
         _ => None,
@@ -618,15 +619,19 @@ fn mangel_im_eigenen_haus() {
     world.push_intent(world.now(), buy).unwrap();
     world.run_until(world.now() + minutes(40), true);
     assert!(world.player_house().is_some());
-    // In der leeren Wohnung meldet niemand, er erfährt es gleich.
-    let object = fail(&mut app, "c_flat_3_radiator");
+    let object = fail(&mut app, "c_flat_1_radiator");
+    let world = sim_mut(&mut app);
+    // Der Mieter meldet es, sobald er zu Hause etwas anfängt.
+    while world.player_house_defects().is_empty() {
+        world.run_until(world.now() + minutes(30), true);
+    }
     app.update();
     tap(&mut app, KeyCode::KeyP);
     let registry = registry();
     let page = |app: &App| post_text::page(&post(app).mail(sim(app)), &registry);
     assert_eq!(
         page(&app).defects[1].text,
-        "> Heizkörper, Wohnung C3 (leer) · offen"
+        "> Heizkörper, Wohnung C1 · offen"
     );
     for key in [KeyCode::KeyJ, KeyCode::Enter] {
         tap(&mut app, KeyCode::Space);
@@ -638,19 +643,35 @@ fn mangel_im_eigenen_haus() {
     after_a_tick(&mut app);
     assert_eq!(
         page(&app).defects[1].text,
-        "> Heizkörper, Wohnung C3 (leer) · machst du"
+        "> Heizkörper, Wohnung C1 · machst du"
     );
     tap(&mut app, KeyCode::Enter);
     after_a_tick(&mut app);
     assert_eq!(
         page(&app).defects[1].text,
-        "> Heizkörper, Wohnung C3 (leer) · beauftragt"
+        "> Heizkörper, Wohnung C1 · beauftragt"
     );
     let decide = |by| Intent::DecideRepair { object, by };
     assert_eq!(
         wishes(&app),
         [decide(RepairBy::Myself), decide(RepairBy::Craftsman)]
     );
+    // Danach kommt die Rechnung, und Eingabe zahlt sie.
+    let world = sim_mut(&mut app);
+    while world.player_bills().next().is_none() {
+        world.run_until(world.now() + minutes(30), true);
+    }
+    let (JobId(bill), _) = world.player_bills().next().unwrap();
+    let before = world.player_funds().unwrap();
+    app.update();
+    tap(&mut app, KeyCode::KeyP);
+    tap(&mut app, KeyCode::KeyP);
+    assert!(page(&app).messages[1].text.ends_with("Rechnung: 79,00 €"));
+    tap(&mut app, KeyCode::Enter);
+    after_a_tick(&mut app);
+    assert_eq!(sim(&app).player_bills().count(), 0);
+    assert_eq!(before - sim(&app).player_funds().unwrap(), Money(7_900));
+    assert!(wishes(&app).contains(&Intent::PayBill { bill }));
 }
 
 /// In Aufnahmen steht das Postfach, wie es ist: Weder Tasten noch der Beobachter noch die Zeit
