@@ -103,4 +103,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0103 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | vorgeschlagen, die Frage an Peter ist entschieden |
 | 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
 | 0105 | Konzept: eine Eckkneipe für das Viertel | angenommen, sechs Punkte festgelegt |
-| 0107 | Kneipe und Kater | vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), neun vorläufig |
+| 0107 | Kneipe und Kater | vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), zwölf vorläufig |

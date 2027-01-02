@@ -1,6 +1,6 @@
 # 0107 – Kneipe und Kater
 
-- **Status:** vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), neun vorläufig
+- **Status:** vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), zwölf vorläufig
 - **Datum:** 2027-01-02
 - **Phase:** nach dem MVP (Aufgaben K1 und K6 aus Notiz 0105)
 - **Ergänzt:** 0026 (Betriebe), 0045 (Status-Effekte), 0094 (Vertretung), 0105 (Konzept)
@@ -22,8 +22,11 @@ festgelegt (Notiz 0105). Diese Notiz beschreibt, wie es gebaut ist.
 - **Personal:** Wirt (Di–Do) und Bedienung (Fr–So), je 190 € die Woche. Die Stellen haben die bisher Arbeitslosen aus
   `a_flat_5` und `b_flat_4`. Die in `a_flat_4` und `b_flat_1` ändern Szenarien oder ziehen in ihnen weg, die in Haus C
   wohnen später beim Spieler.
+- **Wer nicht geht:** wer unter 50 € in der Haushaltskasse hat, wie beim Getränk am Kiosk, und wer Miete schuldet
+  (neue Bedingung `NoRentArrears`). Auch der Autopilot des Spielers geht nicht hin (`residents_only`).
 - **Laufkundschaft:** 100 € je Öffnungstag, unsichtbar wie überall. Darin ist die Aushilfe (K4) schon eingerechnet.
-- **Alles im Content.** Für die Kneipe selbst kam kein neuer Regelcode dazu, bis auf die Vertretung (unten).
+- **Fast alles im Content.** Neuer Regelcode sind nur die zwei Bedingungen darüber, die Vertretung und der Abzug
+  fürs Duschen außer Haus (beides unten).
 
 ### Was die Probe aus Notiz 0105 nicht gezeigt hatte
 
@@ -35,16 +38,29 @@ festgelegt (Notiz 0105). Diese Notiz beschreibt, wie es gebaut ist.
 - **Vertretung an einzelnen Tagen.** Die Regel aus Notiz 0094 kannte nur Betriebe, in denen alle dieselben Tage
   arbeiten. Sie sucht jetzt die Rolle, die an dem Tag Dienst hätte, und springt auch ein, wenn nur einer der beiden
   weggezogen ist. Bäckerei und Kiosk verhalten sich wie vorher.
+- **Mieter vertranken die Miete.** In einem Haus, dessen Mieter ohne Arbeit und im Rückstand sind, nahm der Spieler als
+  Vermieter nur noch 127 bis 132 € je Woche ein statt 150 bis 157 €, und ein Haushalt wurde geräumt. Seit
+  Mietschuldner nicht mehr in die Kneipe gehen, sind es wieder 149 bis 151 € (Seeds 1–3), ohne Räumung.
+- **Nach der Kneipe duschten viele im Gemeindezentrum,** weil es ein paar Schritte näher liegt: 13 bis 16 % aller
+  Duschen statt vorher 6 bis 7 %. Wer zu Hause eine Dusche hat, bewertet fremde jetzt fünf Punkte schlechter
+  (`away_bath_points`). Wer keine hat, für den ändert sich nichts.
+- **Die letzte Kiste kam nach Ladenschluss.** Der Autopilot fängt im Kistenjob keine Kiste mehr an, mit der er erst
+  danach fertig würde. Die Lücke gab es schon, mit der Kneipe traf sie ein Testlauf.
 
 ## Kater
 
 - **Auslöser** `Alcohol`: Jedes Glas wirkt zwei Stunden nach, mehrere nacheinander. Stehen nach einem Glas mindestens fünf
   Stunden an, ist es zu viel. Das sind drei Bier in einer Stunde oder vier in dreien; Bier und Korn zählt als zwei.
 - **Beginn:** wenn alles abgebaut ist, nach einem Abend also nachts oder am Morgen.
-- **Wirkung:** Energie und Spaß sinken 1,3-mal so schnell, der Spieler kassiert 20 % schlechter. Nach 8 bis 12 Stunden
-  ist er vorbei. Die Werte stammen aus dem Projektplan („Kater“), der „bis 14:00“ sagt.
-- **Keine Krankmeldung.** Er kostet keine Schicht und keinen Lohn. Bewohner haben keine Arbeitsqualität, ihre Arbeit wird
-  also nicht schlechter, nur müder werden sie.
+- **Müder:** Energie und Spaß sinken 1,3-mal so schnell, 8 bis 12 Stunden lang. Die Werte stammen aus dem Projektplan
+  („Kater“), der „bis 14:00“ sagt.
+- **Schlechter bei der Arbeit, der Spieler:** Beim Kassieren erreicht er höchstens 80 % Qualität, und damit weniger Bonus.
+  Kassieren und Reparaturen dauern ein Viertel länger. Kisten nur im Autopilot, denn von Hand geschieht das
+  sofort, und die Arbeit ist der Weg (Notiz 0066).
+- **Schlechter bei der Arbeit, die Bewohner:** Kassieren, Backen und Reparieren dauern ebenso ein Viertel länger
+  (`duration_by_tag`). Die Schlange rückt langsamer vor, und der Bäcker schafft weniger Bleche. Eine eigene
+  Arbeitsqualität haben Bewohner nicht. Pendler arbeiten außerhalb und sind deshalb nur müder.
+- **Keine Krankmeldung.** Ein Kater kostet keine Schicht und keinen Wochenlohn.
 - **Kein Aufschaukeln:** Wer verkatert trinkt, bekommt keinen zweiten obendrauf. Erst nach dem Ende kann ein neuer beginnen.
 - **Gilt für jedes Getränk mit `alcohol` in `goods.ron`,** also auch für die Flasche Bier vom Kiosk, und für den
   Spieler genauso.
@@ -73,8 +89,11 @@ Messwerte folgen, sobald alle Tests laufen.
 6. **Wie oft Bewohner was bestellen:** etwa 40 Bier, 30 Kaffee, 22 Limonade und 8 Bier mit Korn von 100. Empfehlung: so lassen.
 7. **Laufkundschaft 100 €.** Empfehlung: so lassen.
 8. **Lohn 190 € für drei Abende,** rund 9 € je Stunde wie im Kiosk. Empfehlung: so lassen.
-9. **Der Spieler im Autopilot geht auch in die Kneipe,** wenn er über 50 € hat. Empfehlung: so lassen; er soll leben wie
-   ein Bewohner.
+9. **Der Autopilot geht nicht in die Kneipe.** Er hält das Geld zusammen, sonst fehlten in schlechten Wochen ein paar
+   Euro für Miete und Raten. Empfehlung: so lassen; Ausgehen ist die Entscheidung des Spielers.
+10. **Arbeit mit Kater dauert ein Viertel länger.** Empfehlung: so lassen und im Spiel ansehen.
+11. **Wer Miete schuldet, geht nicht in die Kneipe,** auch wenn er Geld hat. Empfehlung: so lassen.
+12. **Duschen außer Haus zählt fünf Punkte weniger.** Empfehlung: so lassen.
 
 ## Folgen
 
