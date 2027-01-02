@@ -336,6 +336,23 @@ pub(crate) fn work_permille(world: &World, entity: Entity) -> u16 {
     })
 }
 
+/// `ticks` Dauer der Interaktion, verlängert um die Faktoren der laufenden Effekte von `entity`
+/// (`duration_by_tag`): Verkatert geht die Arbeit langsamer. Ohne Effekt unverändert.
+pub(crate) fn stretched(
+    world: &World,
+    entity: Entity,
+    interaction: &Interaction,
+    ticks: u64,
+) -> u64 {
+    let factors = factors(world, entity, |def| &def.duration_by_tag);
+    let tags = interaction.tags.iter().filter_map(|tag| factors.get(tag));
+    // Mehrere Tags derselben Interaktion zählen einmal.
+    let factor = tags.copied().fold(None, |max: Option<f32>, f| {
+        Some(max.map_or(f, |max| max.max(f)))
+    });
+    factor.map_or(ticks, |f| (ticks as f64 * f64::from(f)).round() as u64)
+}
+
 /// IDs der laufenden Effekte von `entity`, aufsteigend (`HasStatus`).
 pub(crate) fn active_ids(world: &World, entity: Entity) -> Vec<String> {
     world

@@ -1443,7 +1443,8 @@ pub(crate) fn start_interaction_in_world(
             let mut rng = world
                 .get_mut::<AgentRng>(agent_entity)
                 .ok_or(InteractionError::AgentNotFound)?;
-            draw_duration_ticks(&mut rng.0, &prep.interaction) + prep.extra_ticks
+            let ticks = draw_duration_ticks(&mut rng.0, &prep.interaction) + prep.extra_ticks;
+            crate::status::stretched(world, agent_entity, &prep.interaction, ticks)
         }
     };
     let ends_at = clamp_end(
@@ -1871,7 +1872,13 @@ pub(crate) fn start_or_join(
         let mut rng = world
             .get_mut::<AgentRng>(agent_entity)
             .ok_or(InteractionError::AgentNotFound)?;
-        draw_duration_ticks(&mut rng.0, &prep.interaction)
+        let ticks = draw_duration_ticks(&mut rng.0, &prep.interaction);
+        // Langsam ist, wer bedient, nicht die Kundin (sie steht im Vertrag zuerst).
+        let customer = prep.interaction.actors.first().map(|a| a.slot.as_str());
+        let staff = members.iter().find(|m| Some(m.2.as_str()) != customer);
+        staff.map_or(ticks, |&(_, staff, _)| {
+            crate::status::stretched(world, staff, &prep.interaction, ticks)
+        })
     };
     let ends_at = members
         .iter()

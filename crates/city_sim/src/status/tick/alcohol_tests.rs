@@ -114,3 +114,32 @@ fn a_hangover_does_not_stack() {
     sim.run_until(SimTime(48 * HOUR), true);
     assert_eq!(hangovers(&mut sim).len(), 4);
 }
+
+/// Verkatert dauert Arbeit ein Viertel länger, alles andere wie immer.
+#[test]
+fn hungover_work_takes_longer() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+    let content = Registry::load_dir(dir).unwrap();
+    let reg = registry_with_hangover();
+    let (mut sim, agent) = one(&reg);
+    let ticks = |sim: &SimWorld, id: &str| {
+        crate::status::stretched(sim.world(), agent, &content.interactions[id], 1_000)
+    };
+    let work = [
+        "checkout.pay",
+        "oven.bake",
+        "repair.radiator",
+        "gig.repair_bed",
+        "gig.drop_crate",
+    ];
+    for id in work {
+        assert_eq!(ticks(&sim, id), 1_000, "{id}");
+    }
+    assert!(sim.set_status_for_test(city_core::AgentId(1), HANGOVER, 1.0));
+    for id in work {
+        assert_eq!(ticks(&sim, id), 1_250, "{id}");
+    }
+    for id in ["bed.sleep", "pub.sit", "counter.serve"] {
+        assert_eq!(ticks(&sim, id), 1_000, "{id}");
+    }
+}

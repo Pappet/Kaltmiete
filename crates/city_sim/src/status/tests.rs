@@ -41,6 +41,7 @@ pub(super) fn cold() -> StatusEffectDef {
         },
         need_decay: [("energy".to_owned(), 1.5)].into(),
         utility_by_tag: BTreeMap::new(),
+        duration_by_tag: BTreeMap::new(),
         work_quality: -0.3,
         sick_leave_from: Some(0.7),
     }

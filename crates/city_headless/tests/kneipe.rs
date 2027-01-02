@@ -15,15 +15,20 @@ const PUB: &str = "mini/pub";
 fn setup(seed: u64, cold: bool) -> (Registry, RunConfig) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut registry = Registry::load_dir(root.join("content")).unwrap();
-    let file = root.join("scenarios/kneipe_28_tage.ron");
-    let text = std::fs::read_to_string(file).unwrap();
-    let text = text.replacen(
-        "    expectations:",
-        &format!("{change}    expectations:"),
-        1,
-    );
-    let mut scenario: ScenarioDef = ScenarioDef::from_ron_str(&text).unwrap();
+    let mut scenario = ScenarioDef::load(root.join("scenarios/kneipe_28_tage.ron")).unwrap();
     scenario.seed = seed;
+    if cold {
+        for radiator in ["a_flat_5_radiator", "b_flat_4_radiator"] {
+            let broken = ObjectOverride {
+                broken: Some(true),
+                ..ObjectOverride::default()
+            };
+            scenario.objects.insert(radiator.into(), broken);
+        }
+        for owner in ["landlord_a", "landlord_b"] {
+            scenario.owners.insert(owner.into(), "nie".into());
+        }
+    }
     scenario.apply(&mut registry).unwrap();
     (registry, RunConfig::from_scenario(&scenario))
 }

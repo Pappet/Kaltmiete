@@ -47,6 +47,10 @@ pub struct StatusEffectDef {
     /// an der Kasse (Notiz 0076); die Arbeit der Bewohner hat keine Qualität (#61 Q29).
     #[serde(default)]
     pub work_quality: f32,
+    /// Faktor auf die Dauer von Interaktionen mit diesem Tag (1,25 heißt ein Viertel länger),
+    /// für Bewohner und Spieler gleich. Bei zwei Akteuren zählt, wer bedient.
+    #[serde(default)]
+    pub duration_by_tag: BTreeMap<String, f32>,
     /// Ab dieser Intensität meldet sich der Agent krank. `None`: nie.
     #[serde(default)]
     pub sick_leave_from: Option<f32>,
@@ -251,6 +255,7 @@ impl StatusEffectDef {
         for (field, factors) in [
             ("need_decay", &self.need_decay),
             ("utility_by_tag", &self.utility_by_tag),
+            ("duration_by_tag", &self.duration_by_tag),
         ] {
             for (key, factor) in factors {
                 require(
@@ -335,13 +340,20 @@ pub(crate) fn check_status_effects(registry: &Registry, issues: &mut Issues) {
                 );
             }
         }
-        for tag in def.utility_by_tag.keys() {
+        let by_tag = [
+            ("utility_by_tag", &def.utility_by_tag),
+            ("duration_by_tag", &def.duration_by_tag),
+        ];
+        for (field, tag) in by_tag
+            .iter()
+            .flat_map(|(f, t)| t.keys().map(move |k| (f, k)))
+        {
             if !registry.interactions.is_empty() && !tags.contains(tag.as_str()) {
                 issues.push(
                     Rule::References,
                     STATUS_EFFECTS,
                     invalid(format!(
-                        "Tag `{tag}` in `utility_by_tag` gehört zu keiner Interaktion"
+                        "Tag `{tag}` in `{field}` gehört zu keiner Interaktion"
                     )),
                 );
             }

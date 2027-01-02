@@ -45,8 +45,12 @@ pub fn result(error: Money, permille: u16) -> String {
 /// Zeilen neben dem Warten: was die Arbeit gerade drückt und wie es in der Schicht steht.
 fn standing(desk: &Desk) -> Vec<String> {
     let best = (1_000 - desk.hampered.min(1_000)).max(AUTO_QUALITY);
-    let hampered = (desk.hampered > 0)
-        .then(|| format!("Krank oder erschöpft: Qualität höchstens {} %", best / 10));
+    let hampered = (desk.hampered > 0).then(|| {
+        format!(
+            "Krank, erschöpft oder verkatert: Qualität höchstens {} %",
+            best / 10
+        )
+    });
     let shift = desk.shift.filter(|s| s.served > 0).map(|s| {
         let (whole, tenth) = (s.bonus_permille / 10, s.bonus_permille % 10);
         format!("{} bedient · Bonus bisher {whole},{tenth} %", s.served)
