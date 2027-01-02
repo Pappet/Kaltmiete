@@ -229,6 +229,7 @@ scenarios! {
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
     heizungsausfall: "heizungsausfall.ron", 47, true;
+    kneipe_28_tage: "kneipe_28_tage.ron", 1_111, false;
     last_300: "last_300.ron", 1_111, false;
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
     maengel_14_tage: "maengel_14_tage.ron", 97, true;

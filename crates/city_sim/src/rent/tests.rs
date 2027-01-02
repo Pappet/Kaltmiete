@@ -1829,3 +1829,27 @@ fn many_evictions_in_one_tick() {
     };
     assert_eq!(run(true), run(false));
 }
+
+/// Notiz 0107: Wer Miete schuldet, erfüllt `NoRentArrears` nicht, und nur die Kneipe verlangt das.
+#[test]
+fn who_owes_rent_skips_the_pub() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let id = contract_id("mini", "a_flat_1");
+    let tenant = sim.contracts().active[&id].tenant;
+    let member = sim.world().resource::<Households>().0[&tenant].members[0];
+    let agent = sim.world().resource::<AgentIndex>().0[&member];
+    assert!(!owes_rent(sim.world(), agent));
+    let condition = [city_content::TaskCondition::NoRentArrears];
+    let holds =
+        |sim: &SimWorld| crate::ai::task_conditions_hold_in_world(sim.world(), agent, &condition);
+    assert!(holds(&sim));
+    let mut contracts = sim.world_mut().resource_mut::<Contracts>();
+    contracts.active.get_mut(&id).unwrap().arrears = Money(1);
+    assert!(owes_rent(sim.world(), agent) && !holds(&sim));
+
+    let asks = |t: &&city_content::TaskDef| t.conditions.contains(&condition[0]);
+    let tasks = reg.tasks.values().filter(asks);
+    let ids: Vec<&str> = tasks.map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["pub.drink", "pub.meal"]);
+}

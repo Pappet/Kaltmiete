@@ -1375,8 +1375,10 @@ fn money_conservation_reports_day_and_amount() {
         assert!(payday.inflows[cat].is_positive(), "{cat}: {payday:?}");
     }
     let business = |key: &str| &day.businesses[key];
-    let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
-    let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
+    // Montags hat die Kneipe zu, beliefert wird sie trotzdem (Notiz 0107).
+    let shops = ["mini/bakery", "mini/kiosk", "mini/pub"].map(business);
+    let walk_in: Money = shops.iter().map(|b| b.walk_in_revenue).sum();
+    let purchases: Money = shops.iter().map(|b| b.purchase_cost).sum();
     assert_eq!(payday.inflows["laufkundschaft"], walk_in);
     // Pfand geht an den Großhandel und kommt von der Laufkundschaft (#79); an
     // Kasse und Automat fließt es zwischen Kiosk und Haushalten.

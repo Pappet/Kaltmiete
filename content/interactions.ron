@@ -52,7 +52,7 @@ InteractionsFile(
         Interaction(
             id: "shower.use",
             name: "Duschen",
-            tags: ["hygiene", "morning"],
+            tags: ["hygiene", "morning", "own_bath"],
             actors: [ Actor(slot: "use", animation: "shower_stand") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Minutes(8), Minutes(15)),

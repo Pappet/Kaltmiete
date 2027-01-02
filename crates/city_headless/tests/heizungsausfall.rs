@@ -412,7 +412,7 @@ fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
 
         // Die Kennzahlen des Reports zählen dieselben Fälle.
         let days = || report.days.iter().map(|d| &d.status);
-        let started: u32 = days().flat_map(|m| m.started.values()).sum();
+        let started: u32 = days().filter_map(|m| m.started.get("cold")).sum();
         assert_eq!(started as usize, colds.len(), "{ctx}");
         let shifts: u32 = days().flat_map(|m| m.sick_shifts.values()).sum();
         let notes: usize = colds.iter().map(|i| i.notes.len()).sum();
@@ -423,7 +423,7 @@ fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
         assert_eq!(lost, report.days[payday().day() as usize].status.lost_wages);
         let longest = colds.iter().map(|i| i.to.unwrap() - i.from).max().unwrap();
         let end = &report.days.last().unwrap().status;
-        assert!(end.active.is_empty(), "{ctx}: {end:?}");
+        assert!(!end.active.contains_key("cold"), "{ctx}: {end:?}");
         assert_eq!(
             end.max_hours["cold"],
             longest as f64 / SimTime::TICKS_PER_HOUR as f64,

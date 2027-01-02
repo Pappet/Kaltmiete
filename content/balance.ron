@@ -496,6 +496,11 @@ Balance(
         // Zuschlag oder Abzug in Punkten für Vorlieben bei voller Ausprägung:
         // Sparsame kochen lieber, als einzukaufen.
         preference_points: 5.0,
+        // Abzug in Punkten fürs Duschen außer Haus: Wer eine Wohnung hat, geht
+        // dafür heim, auch wenn der Waschraum im Gemeindezentrum ein paar
+        // Minuten näher liegt, etwa nach der Kneipe (Notiz 0107). Vorläufig,
+        // Frage an Peter.
+        away_bath_points: 5.0,
         // Hauptbedürfnis einer Handlung ist, was mindestens diesen Anteil
         // ihres größten beworbenen Gewinns bringt (Notiz 0017).
         primary_need_share: 0.5,

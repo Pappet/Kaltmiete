@@ -109,6 +109,7 @@ impl TaskSpec {
                 }],
                 max_duration: city_content::GameDuration::Seconds(0),
                 household: None,
+                residents_only: false,
             },
             max_ticks: None,
         }

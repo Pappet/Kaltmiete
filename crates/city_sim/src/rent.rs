@@ -370,6 +370,17 @@ impl Contracts {
     }
 }
 
+/// Schuldet der Haushalt des Agenten Miete? Solange geht er nicht in die Kneipe
+/// (`TaskCondition::NoRentArrears`, Notiz 0107). Ohne Vertrag nein.
+pub(crate) fn owes_rent(world: &World, agent: Entity) -> bool {
+    let tenant = world
+        .get::<crate::population::HouseholdMember>(agent)
+        .map(|m| m.0);
+    tenant
+        .and_then(|tenant| world.get_resource::<Contracts>()?.of_tenant(tenant))
+        .is_some_and(|contract| contract.arrears.is_positive())
+}
+
 /// Mietregeln aus `balance.ron`, abgeleitet, nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RentRules {

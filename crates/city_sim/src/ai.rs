@@ -83,6 +83,7 @@ use crate::objects::{
     WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
 use crate::pastime;
+use crate::player::gig;
 use crate::player::job::{self, staff_role};
 use crate::player::lodging;
 use crate::population::HouseholdMember;
@@ -90,6 +91,7 @@ use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
 use crate::rent::moving_day::{HomeBy, moves_on};
+use crate::rent::owes_rent;
 use crate::reservations::{ReservationKey, SlotKey};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
@@ -127,6 +129,8 @@ pub const PLAN_BONUS_BEDTIME: f32 = 20.0;
 pub const NIGHT_HYGIENE_FLOOR: f32 = 10.0;
 /// Bedürfnis der Notdusche.
 const HYGIENE_NEED: &str = "hygiene";
+/// Tag für Handlungen, die man lieber im eigenen Haus erledigt ([`away_bath`]).
+const OWN_BATH_TAG: &str = "own_bath";
 /// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
 /// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
 pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
@@ -1102,6 +1106,8 @@ struct AgentView<'a> {
     food_bank_need: u32,
     /// Hat sein Haushalt eine Wohnung? `None` ohne Haushalt.
     housed: Option<bool>,
+    /// Schuldet sein Haushalt Miete (`rent::owes_rent`)?
+    owes_rent: bool,
     /// Haushalt des Agenten (Issue #52; Haushaltsaufgaben).
     household_id: Option<HouseholdId>,
     /// Eigene Zutaten des Haushalts (`household::pantry_stock`), einmal je
@@ -1538,12 +1544,14 @@ fn own_goods(
     }
 }
 
-/// Bedingungen eines Tasks (`conditions`) beim Kassenstand `money`.
+/// Bedingungen eines Tasks (`conditions`) beim Kassenstand `money`; `owes_rent`: Der Haushalt
+/// schuldet Miete.
 fn task_conditions_hold(
     conditions: &[TaskCondition],
     needs: &Needs,
     role: Option<(&Role, &RoleDef)>,
     money: Option<Money>,
+    owes_rent: bool,
 ) -> bool {
     conditions.iter().all(|c| match c {
         TaskCondition::NeedBelow(need, limit) => needs.values.get(need).is_some_and(|v| v < limit),
@@ -1552,6 +1560,7 @@ fn task_conditions_hold(
         // Schätzung; ausgewertet werden sie dort (Issue #49).
         TaskCondition::AdmissionOpenOnArrival(_) | TaskCondition::StaffOnDuty(_) => true,
         TaskCondition::MoneyAtLeast(min) => money_condition_met(*min, money),
+        TaskCondition::NoRentArrears => !owes_rent,
     })
 }
 
@@ -1575,6 +1584,7 @@ pub(crate) fn task_conditions_hold_in_world(
         &needs,
         agent_role(world, entity),
         household_balance(world, entity),
+        owes_rent(world, entity),
     )
 }
 
@@ -1653,7 +1663,8 @@ fn shop_conditions_with(
             TaskCondition::StaffOnDuty(shop) => (shop, true),
             TaskCondition::NeedBelow(..)
             | TaskCondition::HasRole(_)
-            | TaskCondition::MoneyAtLeast(_) => return true,
+            | TaskCondition::MoneyAtLeast(_)
+            | TaskCondition::NoRentArrears => return true,
         };
         let Some(shop) = binding_name(shop)
             .and_then(|name| bindings.get(name))
@@ -2069,7 +2080,7 @@ fn score_agent(
                         ),
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
-                        preference: 0.0,
+                        preference: away_bath(view, places, place, &interaction.tags),
                         total: 0.0,
                         task_id: interaction.id.clone(),
                         bindings: BTreeMap::from([(
@@ -2098,6 +2109,19 @@ fn score_agent(
     let slot_free_at = await_busy(view, &mut out);
     sort_candidates(&mut out);
     (out, slot_free_at)
+}
+
+/// Abzug für das Bad außer Haus (`decision.away_bath_points`, Notiz 0107): Wer eine Wohnung hat,
+/// duscht lieber dort. Ohne Wohnung fällt er weg.
+fn away_bath(view: &AgentView, places: &PlaceIndex, place: PlaceId, tags: &[String]) -> f32 {
+    if view.housed != Some(true) || !tags.iter().any(|t| t == OWN_BATH_TAG) {
+        return 0.0;
+    }
+    let house = |place| places.meta(place).and_then(|m| m.building_id.as_ref());
+    match view.known.and_then(|k| k.home) {
+        Some(home) if house(home) != house(place) => -view.decision.away_bath_points,
+        _ => 0.0,
+    }
 }
 
 /// Darf der Agent an `place` bei Ankunft `arrival` Neues beginnen (Issue #51)?
@@ -2364,16 +2388,22 @@ fn score_defined_tasks(
         return;
     };
     let foraging = forage::due(view, places, world, candidates, here);
+    let autopilot = crate::player::is_on_autopilot(world, view.id);
     for spec in catalog.tasks.values() {
         // Vom Sammeln des Spielers höchstens ein Schritt, und der ersetzt den eigenen Gang
         // mit Leergut (Notiz 0081).
         let id = spec.def.id.as_str();
         if forage::is_task(id) && foraging != Some(id)
             || id == RETURN_EMPTIES_TASK && foraging.is_some()
+            // Ausgehen ist die Sache des Spielers: Der Autopilot gäbe sonst aus, was für Miete und
+            // Raten gedacht ist (Notiz 0107).
+            || autopilot && spec.def.residents_only
         {
             continue;
         }
-        if let Some(c) = score_defined_task(view, places, world, curves, spec, here, candidates) {
+        if let Some(c) = score_defined_task(view, places, world, curves, spec, here, candidates)
+            && !gig::too_late(world, view.id, id, view.now + c.duration_ticks)
+        {
             out.push(c);
         }
     }
@@ -2399,7 +2429,13 @@ fn score_defined_task(
     }
     // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12), die
     // Rolle zuerst.
-    if !task_conditions_hold(&def.conditions, &view.needs, view.role, view.money) {
+    if !task_conditions_hold(
+        &def.conditions,
+        &view.needs,
+        view.role,
+        view.money,
+        view.owes_rent,
+    ) {
         return None;
     }
     let household_urgency = household_precheck(view, world, def)?;
@@ -2578,7 +2614,7 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     let empties =
         || choice::empties_volume(world.resource(), &view.carried, view.household.as_ref());
     // Gelegenheitsjobs (Issue #170): nur, was der Spieler gerade darf, dann aber dringend.
-    if let Some(step) = crate::player::gig::first_step(&def.id) {
+    if let Some(step) = gig::first_step(&def.id) {
         return view.rights.gigs.allows(step).then_some(1.0);
     }
     match def.id.as_str() {
@@ -2892,7 +2928,13 @@ fn estimate_step(
             }
             let spec = task_spec(world, task)?;
             let money = view.money.map(|m| m - est.price);
-            if !task_conditions_hold(&spec.def.conditions, &view.needs, view.role, money) {
+            if !task_conditions_hold(
+                &spec.def.conditions,
+                &view.needs,
+                view.role,
+                money,
+                view.owes_rent,
+            ) {
                 return None;
             }
             let mut sub = BTreeMap::new();
@@ -3179,7 +3221,7 @@ fn score_task(
         }
         _ => 0.0,
     };
-    c.preference = view.personality.preference(tags, rules.preference_points);
+    c.preference += view.personality.preference(tags, rules.preference_points);
     c.total = need_score + c.duty - c.route_cost - c.plan_penalty + c.plan_bonus + c.preference
         - c.money_cost
         - c.abort_penalty
@@ -3282,7 +3324,7 @@ fn serves_pre_shift_need(c: &CandidateScore) -> bool {
 
 /// Beginnt der Kandidat einen Schritt eines Gelegenheitsjobs?
 fn is_gig(c: &CandidateScore) -> bool {
-    crate::player::gig::first_step(&c.task_id).is_some()
+    gig::first_step(&c.task_id).is_some()
 }
 
 /// Muss ein Gelegenheitsjob warten, weil eines der [`PRE_SHIFT_NEEDS`] unter
@@ -3466,6 +3508,7 @@ fn evaluate(
         // Mit Wohnung wie `pantry_need`; von Hand gesteuert bewertet sich niemand.
         food_bank_need: household::food_bank_need_of(world, entity),
         housed: household::housed(world, entity),
+        owes_rent: owes_rent(world, entity),
         household_id,
         pantry_stock: match household_id {
             Some(hh) if world.resource::<ChoreRules>().tracks_pantry => pantry_stock(world, hh),

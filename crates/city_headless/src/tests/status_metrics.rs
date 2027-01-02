@@ -5,11 +5,13 @@ use super::*;
 use city_content::StatusEnd;
 use city_sim::{StatusEventKind, StatusSource};
 
-/// Zeilen zu Status-Effekten in der Reihenfolge des CSV.
+/// Zeilen zur Krankheit in der Reihenfolge des CSV, ohne den Kater (Notiz 0107).
 fn status_rows(csv: &str) -> Vec<&str> {
     let own = |line: &&str| {
-        let metric = line.split(',').nth(1).unwrap();
-        metric.starts_with("status_") || ["krankmeldungstage", "lohnausfall_cent"].contains(&metric)
+        let mut cells = line.split(',').skip(1);
+        let (metric, key) = (cells.next().unwrap(), cells.next().unwrap());
+        metric.starts_with("status_") && key != "hangover"
+            || ["krankmeldungstage", "lohnausfall_cent"].contains(&metric)
     };
     csv.lines().filter(own).collect()
 }
