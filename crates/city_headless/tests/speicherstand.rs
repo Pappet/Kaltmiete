@@ -248,6 +248,7 @@ scenarios! {
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
     start_bewerbung: "start/bewerbung.ron", 47, true;
+    start_eigenes_haus: "start/eigenes_haus.ron", 47, true;
     start_kalte_wohnung: "start/kalte_wohnung.ron", 47, true;
     start_kasse_mit_schlange: "start/kasse_mit_schlange.ron", 47, true;
     start_kasse_uebernehmen: "start/kasse_uebernehmen.ron", 97, true;

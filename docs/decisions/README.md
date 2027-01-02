@@ -87,7 +87,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0083 | Kulisse: Vorlagen je Raumart | vorgeschlagen, sechs Punkte vorläufig |
 | 0085 | Lampen gehen mit dem Raumlicht | vorgeschlagen, fünf Punkte vorläufig |
 | 0086 | Möbelvarianten mit eigenem Objekttyp | vorgeschlagen, vier Punkte vorläufig |
-| 0087 | Die Tram im Bild | vorgeschlagen, zwei Punkte festgelegt, neun vorläufig |
+| 0087 | Die Tram im Bild | vorgeschlagen, drei Punkte festgelegt, acht vorläufig |
 | 0088 | Ein Weltaufbau für Runner, Monitor und Ansicht | vorgeschlagen |
 | 0089 | Gegenstände in der Ansicht: sehen, aufheben, tragen, ablegen | vorgeschlagen, vierzehn Punkte vorläufig |
 | 0090 | Küchen und Bäder als Kulisse | vorgeschlagen, sechs Punkte vorläufig |
@@ -99,3 +99,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0099 | Balance-Profil „MVP“: das erste Haus nach sieben Tagen; Miete gegen Sozialleistung | vorgeschlagen, drei Punkte festgelegt |
 | 0100 | Mieter im Haus des Spielers: Minderung, Warnung, Kündigung, Auszug | vorgeschlagen, zwei Punkte festgelegt, zwei vorläufig |
 | 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, vier Punkte festgelegt |
+| 0102 | Fenster mit Rahmen | vorgeschlagen, drei Punkte festgelegt, der Rest vorläufig |

@@ -169,16 +169,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// Im Berufsverkehr alle 5 Minuten, sonst selten, nachts gar nicht, jeden Tag gleich.
+    /// Im Berufsverkehr alle 10 Minuten, sonst alle 40, nachts gar nicht, jeden Tag gleich.
     #[test]
     fn fahrplan_von_mini() {
         let line = mini_line();
         let at = |hour: u64, minute: u64| line.scheduled((hour * 60 + minute) / 5);
-        assert!(at(7, 30) && at(7, 35) && at(16, 20) && at(16, 25));
-        assert!(at(12, 0) && !at(12, 5) && !at(2, 0) && !at(3, 20));
+        assert!(at(7, 30) && !at(7, 35) && at(7, 40) && at(16, 20) && at(16, 30));
+        assert!(at(12, 20) && !at(12, 40) && at(13, 0) && !at(2, 0) && !at(3, 20));
         let day = 24 * 12;
         let trips = (0..day).filter(|&s| line.scheduled(s)).count();
-        assert!((40..120).contains(&trips), "{trips} Fahrten am Tag");
+        assert_eq!(trips, 43);
         assert!((0..day).all(|s| line.scheduled(s) == line.scheduled(s + 3 * day)));
     }
 }
