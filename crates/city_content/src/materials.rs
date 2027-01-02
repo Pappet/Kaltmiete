@@ -218,7 +218,7 @@ pub struct DistrictFinish {
     /// Zustand von Kulisse im Freien, auch der Tram. Drinnen gilt für sie `furniture` mal der
     /// Faktor aus `units`.
     pub outside: f32,
-    /// Zustand der Türen und Zargen, dazu der Faktor aus `units`.
+    /// Zustand der Türen, Zargen und Fensterrahmen, dazu der Faktor aus `units`.
     pub doors: f32,
     /// Nach Raumart (`RoomDef::kind`); "" gilt für alle übrigen.
     pub rooms: BTreeMap<String, RoomFinish>,
