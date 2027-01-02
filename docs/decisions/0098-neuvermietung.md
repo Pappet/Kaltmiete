@@ -136,8 +136,7 @@ Gebaut ist überall die Empfehlung. Die Punkte 1 bis 4 sind entschieden.
 
 - **Name:** Der Name von C3 im Content lautet „Wohnung C3 (leer)“; die
   Post lässt den Zusatz weg.
-- **5.5:** Dass ein Mieter kündigt oder auszieht, meldet dem Spieler noch nichts. Die leere Wohnung zeigt nur
-  `player_flats()`.
+- **5.5:** Kündigung und Auszug eines Mieters kommen als Post (Notiz 0100).
 - **5.7:** Der Autopilot inseriert und wählt nicht.
 - **Kulisse:** Die Ansicht richtet C3 weiter als leere Wohnung ein, denn das folgt aus dem Content.
 - **Mietminderung** für einen Mangel, der schon vor dem Einzug gemeldet war, gilt ab dem ersten Tag des neuen Vertrags.

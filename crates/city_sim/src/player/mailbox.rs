@@ -7,8 +7,9 @@
 //! Das Postfach hängt nicht an der Entity des Spielers und bleibt nach einer
 //! Räumung lesbar. Ohne Spieler bleibt es leer und ändert keinen Hash.
 
-use super::estate::repair;
-use super::{Player, household_of_player, lives_at};
+use super::estate::{bills, repair};
+use super::{Player, household_of_player, lives_at, tenants};
+use crate::craft::JobId;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::maintenance::{Defect, DefectId, Defects, hash_time};
@@ -166,8 +167,8 @@ pub enum MessageKind {
     HouseLost { building: String },
     /// Die letzte Rate ist gezahlt (22).
     HousePaidOff { building: String },
-    /// Im Haus, das ihm gehört, ist am Ort `place` etwas kaputt (23), gemeldet vom Mieter oder
-    /// dort, wo niemand melden kann. Was geschieht, entscheidet er (`Intent::DecideRepair`).
+    /// Im Haus, das ihm gehört, ist am Ort `place` etwas kaputt (23), gemeldet vom Mieter. Was
+    /// geschieht, entscheidet er (`Intent::DecideRepair`).
     HouseDefect {
         defect: DefectId,
         object: ObjectId,
@@ -195,6 +196,57 @@ pub enum MessageKind {
     },
     /// Der Einzug ist geplatzt, die Wohnung bleibt inseriert (32).
     TenantCancelled { unit: String, tenant: String },
+    /// Der Handwerker ist fertig und schreibt ihm eine Rechnung (29, Notiz 0097): `amount`, zu
+    /// zahlen bis `due`.
+    RepairBill {
+        job: JobId,
+        type_id: String,
+        place: PlaceId,
+        amount: Money,
+        due: SimTime,
+    },
+    /// Die Frist ist um, `open` nicht gezahlt (42), darin die Mahngebühr `fee`. Der Handwerker kommt erst wieder, wenn alles
+    /// bezahlt ist.
+    BillOverdue {
+        job: JobId,
+        type_id: String,
+        place: PlaceId,
+        open: Money,
+        fee: Money,
+    },
+    /// Der Mieter der Wohnung `unit` in seinem Haus zahlt wegen des Mangels an einem Objekt vom Typ
+    /// `type_id` weniger (25, Notiz 0100), diese Woche um `amount`. Je Mangel ein Brief.
+    RentReduced {
+        contract: ContractId,
+        unit: String,
+        defect: DefectId,
+        type_id: String,
+        amount: Money,
+    },
+    /// Sein Mieter ist unzufrieden (26). Ändert sich nichts, kündigt er um `notice_at`.
+    TenantUnhappy {
+        contract: ContractId,
+        unit: String,
+        notice_at: SimTime,
+    },
+    /// Der Vertrag ist gekündigt (27), vom Mieter oder wegen Rückstands (`cause`). Um
+    /// `moves_out_at` zieht der Mieter aus.
+    TenantLeaves {
+        contract: ContractId,
+        unit: String,
+        moves_out_at: SimTime,
+        cause: EndCause,
+    },
+    /// Der Mieter ist ausgezogen, die Wohnung leer (28). Aus der Kaution kamen `from_deposit`
+    /// an den Spieler und `refund` an den Mieter; `written_off` bleibt unbezahlt.
+    TenantMovedOut {
+        contract: ContractId,
+        unit: String,
+        cause: EndCause,
+        from_deposit: Money,
+        refund: Money,
+        written_off: Money,
+    },
     /// Sozialleistung wie in (0), aber kleiner oder 0, weil ihm seit dem letzten Zahltag
     /// `from_house` von den Mieten blieb (40, Notiz 0099).
     BenefitCut { amount: Money, from_house: Money },
@@ -301,7 +353,13 @@ impl Mailbox {
             | MessageKind::HousePaidOff { .. }
             | MessageKind::Applications { .. }
             | MessageKind::TenantMovedIn { .. }
-            | MessageKind::TenantCancelled { .. } => true,
+            | MessageKind::TenantCancelled { .. }
+            | MessageKind::RentReduced { .. }
+            | MessageKind::RepairBill { .. }
+            | MessageKind::BillOverdue { .. }
+            | MessageKind::TenantUnhappy { .. }
+            | MessageKind::TenantLeaves { .. }
+            | MessageKind::TenantMovedOut { .. } => true,
         });
     }
 
@@ -554,6 +612,86 @@ impl MessageKind {
                 money(h, *deposit);
                 money(h, *rent);
             }
+            Self::RepairBill {
+                job,
+                type_id,
+                place,
+                amount,
+                due,
+            } => {
+                h.write_u64(29);
+                h.write_u64(u64::from(job.0));
+                h.write_str(type_id);
+                h.write_u64(u64::from(place.raw()));
+                money(h, *amount);
+                h.write_u64(due.ticks());
+            }
+            Self::BillOverdue {
+                job,
+                type_id,
+                place,
+                open,
+                fee,
+            } => {
+                h.write_u64(42);
+                h.write_u64(u64::from(job.0));
+                h.write_str(type_id);
+                h.write_u64(u64::from(place.raw()));
+                money(h, *open);
+                money(h, *fee);
+            }
+            Self::RentReduced {
+                contract,
+                unit,
+                defect,
+                type_id,
+                amount,
+            } => {
+                h.write_u64(25);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(u64::from(defect.0));
+                h.write_str(type_id);
+                money(h, *amount);
+            }
+            Self::TenantUnhappy {
+                contract,
+                unit,
+                notice_at,
+            } => {
+                h.write_u64(26);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(notice_at.ticks());
+            }
+            Self::TenantLeaves {
+                contract,
+                unit,
+                moves_out_at,
+                cause,
+            } => {
+                h.write_u64(27);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(moves_out_at.ticks());
+                h.write_u64(cause.hash_tag());
+            }
+            Self::TenantMovedOut {
+                contract,
+                unit,
+                cause,
+                from_deposit,
+                refund,
+                written_off,
+            } => {
+                h.write_u64(28);
+                h.write_u64(u64::from(contract.raw()));
+                h.write_str(unit);
+                h.write_u64(cause.hash_tag());
+                for amount in [from_deposit, refund, written_off] {
+                    money(h, *amount);
+                }
+            }
             Self::TenantCancelled { unit, tenant } => {
                 h.write_u64(32);
                 h.write_str(unit);
@@ -590,8 +728,8 @@ pub(crate) fn note_benefit_cut(world: &mut World, amount: Money, from_house: Mon
     deliver(world, now, MessageKind::BenefitCut { amount, from_house });
 }
 
-/// Ereignis eines Mietvertrags. Nachzahlungen und was der Vermieter mit dem
-/// Versorger abrechnet, geben keine Nachricht.
+/// Ereignis eines Mietvertrags: als Vermieter [`tenants::note_rent`], als Mieter hier.
+/// Nachzahlungen und was der Vermieter mit dem Versorger abrechnet, geben keine Nachricht.
 pub(crate) fn note_rent(
     world: &mut World,
     contract: ContractId,
@@ -601,6 +739,7 @@ pub(crate) fn note_rent(
     let Some(household) = household_of_player(world) else {
         return;
     };
+    tenants::note_rent(world, contract, event, now);
     // Mahnfristen zählen ab der ältesten offenen Fälligkeit.
     let rules = world.resource::<RentRules>().rent;
     let overdue = world.resource::<Contracts>().active.get(&contract);
@@ -675,13 +814,11 @@ pub(crate) fn note_failure(world: &mut World, id: DefectId, now: SimTime) {
             type_id,
         };
         deliver(world, now, kind);
-    } else {
-        note_house_defect(world, id, now);
     }
 }
 
-/// Von dem offenen Defekt `id` weiß der Spieler als Eigentümer jetzt: gerade gemeldet, oder
-/// dort meldet niemand. Je Defekt höchstens ein Brief, und keiner für seine eigene Wohnung.
+/// Der offene Defekt `id` ist gerade gemeldet, und der Spieler ist der Eigentümer. Je Defekt
+/// höchstens ein Brief, und keiner für seine eigene Wohnung.
 pub(crate) fn note_house_defect(world: &mut World, id: DefectId, now: SimTime) {
     let defect = world.resource::<Defects>().open.get(&id);
     let Some(d) = defect.filter(|d| repair::is_known(world, d) && !lives_at(world, d.place)) else {
@@ -707,6 +844,9 @@ pub(crate) fn note_house_defect(world: &mut World, id: DefectId, now: SimTime) {
 /// außerhalb.
 pub(crate) fn note_repair(world: &mut World, id: DefectId, by: Option<AgentId>, now: SimTime) {
     let defect = world.resource::<Defects>().closed.get(&id);
+    if defect.is_some_and(|d| bills::just_issued(world, d.object, now)) {
+        return;
+    }
     if let Some((defect, object, type_id)) = at_home(world, defect) {
         let kind = MessageKind::Repair {
             defect,

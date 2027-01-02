@@ -7,10 +7,11 @@
 //! Mängeln gilt je Tag der höchste Satz, keine Summe.
 
 use super::{RequiredObjects, SatisfactionRules};
-use crate::maintenance::Defects;
+use crate::maintenance::{DefectId, Defects};
 use crate::rent::Contract;
 use bevy_ecs::prelude::*;
 use city_core::{Money, SimTime};
+use std::cmp::Reverse;
 use std::ops::Range;
 
 /// Kalendertage je Fälligkeit.
@@ -22,8 +23,6 @@ const WINDOW_DAYS: u64 = 7;
 /// Wohnkostenanteil und die Belastung danach sehen deshalb denselben Betrag, und
 /// über Fälligkeiten im Wochenabstand zählt jeder Tag genau einmal.
 pub(crate) fn reduction(world: &World, contract: &Contract, now: SimTime) -> Money {
-    let today = now.day();
-    let first = today.saturating_sub(WINDOW_DAYS).max(contract.start.day());
     let required = &world.resource::<RequiredObjects>().0;
     let defects = world
         .resource::<Defects>()
@@ -34,11 +33,40 @@ pub(crate) fn reduction(world: &World, contract: &Contract, now: SimTime) -> Mon
             Some((percent, reported, d.fixed_at.map(|at| at.day())))
         });
     let from_day = world.resource::<SatisfactionRules>().reduction_from_day;
-    let percent_days = reduced_percent_days(defects, first..today, from_day);
+    let percent_days = reduced_percent_days(defects, window(contract, now), from_day);
     // Einmal runden: Sieben gerundete Tage ergäben 57,61 € statt 57,60 €.
     contract
         .cold_rent
         .fraction(percent_days, 100 * WINDOW_DAYS as i64)
+}
+
+/// Mangel, dessentwegen `contract` zur Fälligkeit `now` gemindert wird, und sein Objekttyp: unter
+/// denen, die im Fenster zählen, der mit dem höchsten Satz, bei Gleichstand der älteste.
+pub(crate) fn cause(
+    world: &World,
+    contract: &Contract,
+    now: SimTime,
+) -> Option<(DefectId, String)> {
+    let window = window(contract, now);
+    let required = &world.resource::<RequiredObjects>().0;
+    let from_day = world.resource::<SatisfactionRules>().reduction_from_day;
+    let defects = world.resource::<Defects>().of_unit(&contract.unit);
+    defects
+        .filter_map(|d| {
+            let percent = *required.get(&d.type_id)?;
+            let reported = d.report.as_ref()?.reported_at.day();
+            let one = (percent, reported, d.fixed_at.map(|at| at.day()));
+            let counts = reduced_percent_days([one].into_iter(), window.clone(), from_day) > 0;
+            counts.then_some((percent, d))
+        })
+        .max_by_key(|&(percent, d)| (percent, Reverse(d.id)))
+        .map(|(_, d)| (d.id, d.type_id.clone()))
+}
+
+/// Die Kalendertage, die zur Fälligkeit `now` zählen.
+fn window(contract: &Contract, now: SimTime) -> Range<u64> {
+    let today = now.day();
+    today.saturating_sub(WINDOW_DAYS).max(contract.start.day())..today
 }
 
 /// Summe der Tagessätze in Prozent über die Kalendertage in `window`. Je Defekt

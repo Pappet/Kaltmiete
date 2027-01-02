@@ -108,6 +108,9 @@ pub enum Intent {
     /// Der Spieler entscheidet, wer den Mangel an `object` in seinem eigenen Haus behebt
     /// (Notiz 0097). Geht von überall und darf sich ändern, bis der Handwerker zugeteilt ist.
     DecideRepair { object: ObjectId, by: RepairBy },
+    /// Der Spieler zahlt die Rechnung mit der Nummer `bill`, die der Handwerker ihm geschrieben
+    /// hat (Notiz 0097), so weit sein Geld reicht. Geht von überall.
+    PayBill { bill: u32 },
     /// Der Spieler inseriert die freie Wohnung `unit` (`<viertel>/<wohnung>`) in seinem Haus
     /// oder zieht das Inserat zurück (Notiz 0098). Geht von überall.
     AdvertiseFlat { unit: String, on: bool },
@@ -218,6 +221,7 @@ impl Intent {
             | Intent::SetDoor { .. }
             | Intent::PayArrears { .. }
             | Intent::DecideRepair { .. }
+            | Intent::PayBill { .. }
             | Intent::AdvertiseFlat { .. }
             | Intent::AnswerApplicant { .. } => self,
             Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {

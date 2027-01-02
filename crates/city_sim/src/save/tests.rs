@@ -1084,9 +1084,25 @@ fn house_repairs_survive() {
     let (own, ordered) = crate::player::estate::repair::tests::repairing_and_ordered(&registry);
     check_reloads(&own, &registry, "Reparatur", 1);
     check_reloads(&ordered, &registry, "Auftrag", 2);
+    for sim in crate::player::estate::bills::tests::open_and_overdue(&registry) {
+        check_reloads(&sim, &registry, "Rechnung", 1);
+    }
     let mut loaded = reload(&own, &registry);
     loaded.run_until(own.now() + SimTime::TICKS_PER_HOUR * 2, true);
     assert!(own.player_house_defects().len() > loaded.player_house_defects().len());
+}
+
+/// Kurz vor jedem Schritt vom ersten Brief bis zum Auszug seines Mieters geladen, geht es gleich
+/// weiter (Notiz 0100).
+#[test]
+fn neglected_house_survives() {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    for (step, sim) in crate::player::tenants::tests::before_each_step()
+        .iter()
+        .enumerate()
+    {
+        check_reloads(sim, &registry, &format!("Schritt {step}"), 1);
+    }
 }
 
 /// Inserat, Bewerber, Zusage und der Abend des Einzugs überstehen das Laden, und der Rest läuft

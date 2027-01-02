@@ -598,40 +598,45 @@ fn antwort_im_autopilot() {
     assert!(l.sim.autopilot());
 }
 
-/// In die Wohnung mit einem Mangel zieht jemand ein: Der Spieler weiß die ganze Zeit davon,
-/// bekommt genau einen Brief, und was er entschieden hat, gilt weiter. Der Mieter meldet den
-/// Mangel beim Einzug.
+/// In die Wohnung mit einem Mangel zieht jemand ein und meldet ihn sofort. Hat der Spieler ihn
+/// übersehen, erfährt er so davon. Hat er ihn entdeckt und etwas entschieden, gilt das weiter. In
+/// beiden Fällen kommt genau ein Brief.
 #[test]
 fn einzug_mit_mangel() {
     let registry = registry();
     let object = crate::population::object_id("mini", "c_flat_3_bed_1");
-    for by in [None, Some(RepairBy::Myself)] {
+    for seen in [false, true] {
         let mut l = with_applicants(&registry);
         assert!(l.sim.fail_object_for_test(object));
-        if let Some(by) = by {
+        if seen {
+            crate::player::tests::stand_in(&mut l.sim, "c_flat_3_bedroom");
+            l.sim.step();
+            let by = RepairBy::Myself;
             let decide = Intent::DecideRepair { object, by };
             assert_eq!(l.send(decide), PlayerEventKind::RepairDecided { by });
         }
         l.promise(C3);
-        let state = |l: &Landlord| match &l.sim.player_house_defects()[..] {
-            [defect] => (defect.object, defect.state),
-            other => panic!("{other:?}"),
+        let known = |l: &Landlord| l.sim.player_house_defects();
+        let letters = |l: &Landlord| {
+            let all = l.sim.player_messages();
+            all.filter(|m| matches!(m.kind, MessageKind::HouseDefect { .. }))
+                .count()
         };
-        let before = state(&l);
-        for at in [MOVE_IN, MOVE_IN + 1, MOVE_IN + 20 * MINUTE, MOVE_IN + DAY] {
+        l.until(MOVE_IN);
+        assert_eq!((known(&l).len(), letters(&l)), (usize::from(seen), 0));
+        let before = known(&l);
+        for at in [MOVE_IN + 1, MOVE_IN + 20 * MINUTE, MOVE_IN + DAY] {
             l.until(at);
-            assert_eq!(state(&l), before, "{at}");
+            assert_eq!((known(&l).len(), letters(&l)), (1, 1), "{at}");
+            assert!(!seen || known(&l)[0].state == before[0].state);
         }
         assert!(l.flat(C3).contract.is_some());
         let defects = l.sim.world().resource::<Defects>();
         let report = defects.open_at(object).unwrap().report.clone().unwrap();
         assert_eq!(report.household, Some(l.household(C3).id));
         assert_eq!((report.reported_at, report.deadline), (MOVE_IN, None));
-        let letters = l.sim.player_messages();
-        let letters = letters.filter(|m| matches!(m.kind, MessageKind::HouseDefect { .. }));
-        assert_eq!(letters.count(), 1);
         let player = l.sim.player().unwrap();
         let own = crate::player::estate::repair::own_object(l.sim.world(), player);
-        assert_eq!(own, by.map(|_| object));
+        assert_eq!(own, seen.then_some(object));
     }
 }

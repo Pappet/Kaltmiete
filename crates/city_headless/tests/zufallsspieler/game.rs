@@ -472,7 +472,7 @@ impl Watch {
             // Wer umschaltet, bekommt nicht auf alles eine Antwort.
             Intent::SetAutopilot(_) => (self.chosen, self.open) = (0, false),
             Intent::AdvertiseFlat { .. } | Intent::AnswerApplicant { .. } => self.letting += 1,
-            Intent::DecideRepair { .. } => self.repairs += 1,
+            Intent::DecideRepair { .. } | Intent::PayBill { .. } => self.repairs += 1,
             _ => {}
         }
         match intent {
@@ -598,11 +598,13 @@ impl Watch {
                 return Err(format!("Vermietung: {asked} Eingaben, {answers} Antworten"));
             }
             self.letting = 0;
-            // Ebenso die Entscheidung über einen Mangel im eigenen Haus.
+            // Ebenso die Entscheidung über einen Mangel im eigenen Haus und die Rechnung dazu.
             let decided = |k: &PlayerEventKind| {
                 matches!(
                     k,
-                    PlayerEventKind::RepairDecided { .. } | PlayerEventKind::RepairRejected(_)
+                    PlayerEventKind::RepairDecided { .. }
+                        | PlayerEventKind::RepairRejected(_)
+                        | PlayerEventKind::BillPaid { .. }
                 )
             };
             let answers = events.iter().filter(|e| decided(&e.kind)).count();

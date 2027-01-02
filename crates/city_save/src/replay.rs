@@ -19,6 +19,7 @@
 //! {"tick":180995,"flat":{"unit":"mini/c_flat_3","on":true}}
 //! {"tick":180996,"applicant":{"number":2,"accept":true}}
 //! {"tick":180997,"repair":{"object":17,"by":"craftsman"}}
+//! {"tick":180998,"pay_bill":4}
 //! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
 //! ```
 //!
@@ -34,6 +35,7 @@
 //! - `autopilot` schaltet ihn ein (`true`) oder aus (`false`).
 //! - `pay_arrears` nennt in Cent, wie viel der Spieler höchstens auf den Mietrückstand zahlt.
 //! - `repair` nennt, wer einen Mangel in seinem Haus behebt: `craftsman` oder `myself`.
+//! - `pay_bill` nennt die Nummer der Handwerkerrechnung, die er zahlt.
 //! - `flat` inseriert eine Wohnung im Haus des Spielers oder beendet das Inserat, `applicant` sagt
 //!   einem Bewerber zu oder ab (Notiz 0098).
 //! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
@@ -248,6 +250,9 @@ struct RawLine {
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     repair: Option<RawRepair>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pay_bill: Option<u32>,
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<RawItem>,
@@ -490,6 +495,7 @@ impl RawLine {
             Intent::SwitchLamp { place, on } => raw.lamp = Some(RawLamp { place, on }),
             Intent::SetDoor { from, to, open } => raw.door = Some(RawDoor { from, to, open }),
             Intent::PayArrears { amount } => raw.pay_arrears = Some(amount),
+            Intent::PayBill { bill } => raw.pay_bill = Some(bill),
             Intent::DecideRepair { object, by } => {
                 raw.repair = Some(RawRepair {
                     object,
@@ -534,6 +540,7 @@ impl RawLine {
             door,
             pay_arrears,
             repair,
+            pay_bill,
             item,
             flat,
             applicant,
@@ -597,6 +604,7 @@ impl RawLine {
         let lamp = lamp.map(|RawLamp { place, on }| Intent::SwitchLamp { place, on });
         let door = door.map(|RawDoor { from, to, open }| Intent::SetDoor { from, to, open });
         let pay = pay_arrears.map(|amount| Intent::PayArrears { amount });
+        let bill = pay_bill.map(|bill| Intent::PayBill { bill });
         let repair = repair.map(|RawRepair { object, by }| Intent::DecideRepair {
             object,
             by: by.into(),
@@ -613,7 +621,7 @@ impl RawLine {
         let hash = hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
         let mut entries = [
             focus, scale, pose, choose, abort, automate, complete, read, report, lapse, autopilot,
-            lamp, door, pay, repair, item, flat, applicant,
+            lamp, door, pay, repair, bill, item, flat, applicant,
         ]
         .into_iter()
         .flatten()

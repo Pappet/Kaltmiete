@@ -1,11 +1,13 @@
 //! Mängel im eigenen Haus (5.3, Notiz 0097): Der Spieler entscheidet selbst.
 //!
 //! - **Erfahren** ([`is_known`]): Der Mieter meldet wie immer, und die Meldung kommt als Post.
-//!   Wo niemand melden kann (leere Wohnung, Treppenhaus), erfährt er es sofort.
+//!   Wo niemand melden kann (leere Wohnung, Treppenhaus), muss er den Mangel selbst sehen
+//!   ([`discover`]). Seine leeren Wohnungen stehen ihm offen ([`empty_flats`]).
 //! - **Selbst machen:** Er nimmt sich höchstens einen Mangel vor ([`House::own_repair`]). Nur
 //!   dafür darf er in die Wohnung, wie bei einem Gelegenheitsjob, und repariert dort mit
 //!   `repair.*` wie der Handwerker: eigenes Werkzeug, ein Ersatzteil je Reparatur.
-//! - **Handwerker:** ein gewöhnlicher Auftrag (`craft::place_order`) auf seine Rechnung.
+//! - **Handwerker:** ein gewöhnlicher Auftrag (`craft::place_order_with`); danach kommt die
+//!   Rechnung ([`super::bills`]).
 //! - **Nichts tun:** Der Mangel bleibt. Von selbst bestellt für ihn niemand
 //!   (`craft::owner_orders`), nur der Autopilot ([`autopilot_orders`]).
 
@@ -16,7 +18,9 @@ use crate::execution::{AbortReason, CurrentTask};
 use crate::maintenance::{Defect, DefectId, Defects, UnitIndex};
 use crate::objects::ObjectCatalog;
 use crate::player::interact::{self, PlayerEvent, PlayerEventKind, PlayerEvents};
-use crate::player::{Player, is_on_autopilot};
+use crate::player::mailbox::{Mailbox, MessageKind};
+use crate::player::{Player, is_on_autopilot, place_of};
+use crate::rent::Contracts;
 use crate::scheduler::AgentIndex;
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
@@ -36,6 +40,12 @@ pub enum RepairError {
     AlreadyOrdered,
     #[error("kostet {needed}")]
     TooExpensive { needed: Money },
+    /// Das Geld fehlt, und es sind schon zu viele Reparaturen unbezahlt.
+    #[error("zu viele Reparaturen unbezahlt")]
+    TooManyUnpaid,
+    /// Eine Rechnung ist überfällig.
+    #[error("Rechnung überfällig")]
+    Overdue,
     #[error("kein Handwerker macht das")]
     NoCraftsman,
 }
@@ -66,17 +76,73 @@ fn house(world: &World) -> Option<&House> {
     world.resource::<Estate>().house.as_ref()
 }
 
-/// Ist der Mangel in seinem Haus, und weiß er davon? Gemeldet, oder dort meldet niemand.
+/// Ist der Mangel in seinem Haus, und weiß er davon? Gemeldet, selbst gesehen, oder er kümmert
+/// sich schon darum. Stände von früher kennen die Post zu leeren Wohnungen noch.
 pub(crate) fn is_known(world: &World, defect: &Defect) -> bool {
     let Some(house) = house(world) else {
         return false;
     };
-    let units = world.resource::<UnitIndex>();
-    let reporter = || {
-        let unit = units.unit_of(defect.place);
-        unit.is_some_and(|nr| units.with_reporter.contains(&nr))
+    let ordered = || {
+        let job = world.resource::<CraftJobs>().for_object(defect.object);
+        job.is_some_and(|job| job.payer == house.account())
     };
-    defect.owner.as_ref() == Some(&house.account()) && (defect.report.is_some() || !reporter())
+    let told = || {
+        let mut messages = world.resource::<Mailbox>().messages.iter();
+        messages.any(
+            |m| matches!(m.kind, MessageKind::HouseDefect { defect: id, .. } if id == defect.id),
+        )
+    };
+    defect.owner.as_ref() == Some(&house.account())
+        && (defect.report.is_some()
+            || house.seen.contains(&defect.id)
+            || house.own_repair == Some(defect.id)
+            || ordered()
+            || told())
+}
+
+/// Er sieht, was in seinem Haus im selben Raum kaputt ist. Läuft, wenn er den Raum betritt, und im
+/// 5-Minuten-Takt, falls es vor seinen Augen kaputtgeht.
+pub(crate) fn discover(world: &mut World) {
+    let Some(house) = house(world) else {
+        return;
+    };
+    let here = player(world).and_then(|(_, entity)| place_of(world, entity));
+    let open = world.resource::<Defects>().open.values();
+    let found: Vec<(DefectId, ObjectId)> = open
+        .filter(|d| Some(d.place) == here && d.owner.as_ref() == Some(&house.account()))
+        .filter(|d| !is_known(world, d))
+        .map(|d| (d.id, d.object))
+        .collect();
+    for (defect, object) in found {
+        super::house_mut(world).seen.insert(defect);
+        let at = world.resource::<Clock>().now;
+        world.resource_mut::<PlayerEvents>().push(PlayerEvent {
+            at,
+            object,
+            interaction: String::new(),
+            kind: PlayerEventKind::DefectFound,
+        });
+    }
+}
+
+/// Räume der Wohnungen in seinem Haus, die gerade niemand mietet: Dort darf er hinein. Leer für
+/// alle anderen.
+pub(crate) fn empty_flats(world: &World, agent: AgentId) -> Vec<PlaceId> {
+    let is_player = world
+        .get_resource::<Player>()
+        .is_some_and(|player| player.id == agent);
+    let Some(house) = house(world).filter(|_| is_player) else {
+        return Vec::new();
+    };
+    let units = world.resource::<UnitIndex>();
+    let let_out = &world.resource::<Contracts>().by_unit;
+    let places = super::places_of(world, &house.building).into_iter();
+    places
+        .filter(|&place| {
+            let unit = units.unit_of(place).and_then(|nr| units.key(nr));
+            unit.is_some_and(|unit| !let_out.contains_key(unit))
+        })
+        .collect()
 }
 
 /// Der Mangel, den `agent` sich im eigenen Haus vorgenommen hat.
@@ -142,10 +208,11 @@ fn player(world: &World) -> Option<(AgentId, Entity)> {
 
 /// Der Mangel ist behoben oder mit seinem Objekt verschwunden.
 pub(crate) fn defect_closed(world: &mut World, defect: DefectId) {
-    if house(world).is_some_and(|house| house.own_repair == Some(defect))
-        && let Some(house) = &mut world.resource_mut::<Estate>().house
-    {
-        house.own_repair = None;
+    let concerns = |house: &House| house.own_repair == Some(defect) || house.seen.contains(&defect);
+    if house(world).is_some_and(concerns) {
+        let house = super::house_mut(world);
+        house.seen.remove(&defect);
+        house.own_repair = house.own_repair.filter(|&own| own != defect);
     }
 }
 
@@ -154,7 +221,7 @@ pub(crate) fn defect_closed(world: &mut World, defect: DefectId) {
 pub(crate) fn decide(world: &mut World, object: ObjectId, by: RepairBy) {
     let now = world.resource::<Clock>().now;
     let result = match by {
-        RepairBy::Craftsman => order(world, object, now),
+        RepairBy::Craftsman => order(world, object, true, now),
         RepairBy::Myself => take(world, object, now),
     };
     let kind = match result {
@@ -196,9 +263,14 @@ fn take(world: &mut World, object: ObjectId, now: SimTime) -> Result<(), RepairE
     Ok(())
 }
 
-/// Beauftragt den Handwerker auf seine Rechnung; bezahlt wird nach der Reparatur. Geht das
-/// nicht, bleibt alles, wie es war.
-fn order(world: &mut World, object: ObjectId, now: SimTime) -> Result<(), RepairError> {
+/// Beauftragt den Handwerker; danach kommt die Rechnung. Mit `credit` muss das Geld noch nicht da
+/// sein. Geht es nicht, bleibt alles, wie es war.
+fn order(
+    world: &mut World,
+    object: ObjectId,
+    credit: bool,
+    now: SimTime,
+) -> Result<(), RepairError> {
     let defect = known_at(world, object)?;
     let payer = house(world).ok_or(RepairError::NoDefect)?.account();
     let (id, _) = player(world).ok_or(RepairError::NoDefect)?;
@@ -209,8 +281,10 @@ fn order(world: &mut World, object: ObjectId, now: SimTime) -> Result<(), Repair
         origin: JobOrigin::Task(id),
         defect: Some(defect),
     };
-    craft::place_order(world, request, now).map_err(|error| match error {
+    craft::place_order_with(world, request, credit, now).map_err(|error| match error {
         OrderError::AlreadyOrdered => RepairError::AlreadyOrdered,
+        OrderError::Overdue => RepairError::Overdue,
+        OrderError::InsufficientFunds if credit => RepairError::TooManyUnpaid,
         OrderError::InsufficientFunds => RepairError::TooExpensive {
             needed: price.unwrap_or_default(),
         },
@@ -252,7 +326,7 @@ pub(super) fn autopilot_orders(world: &mut World, now: SimTime) {
     for object in open {
         if world.resource::<CraftJobs>().for_object(object).is_none() {
             // Fehlt das Geld, bleibt es beim Mangel, und er versucht es wieder.
-            let _ = order(world, object, now);
+            let _ = order(world, object, false, now);
         }
     }
 }
