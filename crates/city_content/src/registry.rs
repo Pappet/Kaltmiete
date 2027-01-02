@@ -689,7 +689,8 @@ impl Registry {
                     );
                 }
             }
-            for (need_id, threshold) in &interaction.wake_below {
+            let wakes = interaction.wake_below.iter();
+            for (need_id, threshold) in wakes.chain(&interaction.autopilot_wakes_below) {
                 if !(0.0..=100.0).contains(threshold) {
                     issues.push(
                         Rule::Schema,
@@ -703,7 +704,7 @@ impl Registry {
                     issues.push(
                         Rule::References,
                         INTERACTIONS,
-                        invalid(format!("unbekanntes Bedürfnis `{need_id}` in `wake_below`")),
+                        invalid(format!("unbekanntes Bedürfnis `{need_id}` als Weckreiz")),
                     );
                 }
             }
@@ -1989,6 +1990,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         })
         .unwrap();
@@ -2087,6 +2089,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         })
         .unwrap();
@@ -2114,6 +2117,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         })
         .unwrap();
@@ -2147,6 +2151,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         };
         let household = MoneyParty::ActorHousehold;

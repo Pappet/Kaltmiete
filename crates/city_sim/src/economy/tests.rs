@@ -796,6 +796,7 @@ fn interaction_pays_the_business_of_its_object() {
         advertises: Default::default(),
         ends_before_work: false,
         wake_below: Default::default(),
+        autopilot_wakes_below: Default::default(),
         per_item: None,
     })
     .unwrap();

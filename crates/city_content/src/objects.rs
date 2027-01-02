@@ -295,6 +295,11 @@ pub struct Interaction {
     /// der sich sonst nicht unterbrechen lässt.
     #[serde(default)]
     pub wake_below: BTreeMap<String, f32>,
+    /// Weckreiz nur für den Spieler im Autopilot (Notiz 0107): Er wacht auf,
+    /// wenn das Bedürfnis nach einer Stunde oder später unter den Wert fällt.
+    /// Wer sich schon darunter hinlegt, schläft durch.
+    #[serde(default)]
+    pub autopilot_wakes_below: BTreeMap<String, f32>,
     /// Zusätzliche Dauer je Gegenstand, den die Interaktion bewegt (Issue #79);
     /// nur mit `ReturnDeposit` und `CollectDeposit`.
     #[serde(default)]

@@ -1964,7 +1964,13 @@ fn score_agent(
                 }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
-                let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
+                let need_wake = need_wake_time(
+                    &interaction.wake_below,
+                    interaction,
+                    &view.needs,
+                    rates,
+                    view.now,
+                );
                 let alarm = if interaction.ends_before_work {
                     alarm_here()
                 } else {
@@ -3071,7 +3077,13 @@ fn advance_estimate(
     let arrival = est.clock + route;
     // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
     // Weckzeit ergäbe nur einen Tick.
-    let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
+    let need_wake = need_wake_time(
+        &interaction.wake_below,
+        interaction,
+        &view.needs,
+        &view.rates,
+        view.now,
+    );
     let alarm = interaction
         .ends_before_work
         .then(|| alarm_at(view, places, place))

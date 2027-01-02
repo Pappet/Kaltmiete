@@ -1225,18 +1225,39 @@ fn release_item(world: &mut World, agent_id: AgentId, active: &ActiveInteraction
 /// auch wenn der Schlafblock im Plan noch läuft.
 pub const WAKE_BUFFER_TICKS: u64 = 65 * SimTime::TICKS_PER_MINUTE;
 
+/// Weckreiz des Spielers im Autopilot (`autopilot_wakes_below`, Notiz 0107): Auf seinem harten
+/// Bett sinkt die Behaglichkeit, und ein langer Mittagsschlaf brächte sie in den kritischen
+/// Bereich. Bewohner schlafen durch: In einer kalten Wohnung fänden sie sonst vor der Schicht
+/// keinen Schlaf mehr.
+fn autopilot_wake(
+    world: &World,
+    agent_entity: Entity,
+    interaction: &Interaction,
+    needs: &Needs,
+    now: SimTime,
+) -> Option<SimTime> {
+    let id = world.get::<Agent>(agent_entity)?.id;
+    if interaction.autopilot_wakes_below.is_empty() || !crate::player::is_on_autopilot(world, id) {
+        return None;
+    }
+    let rates = agent_rates(world, agent_entity);
+    let wakes = &interaction.autopilot_wakes_below;
+    need_wake_time(wakes, interaction, needs, &rates, now)
+        .filter(|&at| at >= now + crate::ai::MIN_ALARM_WINDOW_TICKS)
+}
+
 /// Weckreiz (Notiz 0016): frühester Zeitpunkt ab `now`, an dem eines der
-/// Bedürfnisse aus `interaction.wake_below` während der Interaktion unter
+/// Bedürfnisse aus `wakes` (`interaction.wake_below`) während der Interaktion unter
 /// seinen Wert fiele. `needs` gilt zum Zeitpunkt `now`. Liegt ein Bedürfnis
 /// schon darunter, ist das `now`. `None`, wenn keines je darunter fällt.
 pub(crate) fn need_wake_time(
+    wakes: &BTreeMap<String, f32>,
     interaction: &Interaction,
     needs: &Needs,
     rates: &NeedRates,
     now: SimTime,
 ) -> Option<SimTime> {
-    interaction
-        .wake_below
+    wakes
         .iter()
         .filter_map(|(need, &level)| {
             let value = *needs.values.get(need)?;
@@ -1290,7 +1311,8 @@ pub(crate) fn rewake_after_rate_change(world: &mut World, agent_entity: Entity) 
     else {
         return;
     };
-    let Some(wake) = need_wake_time(&interaction, &needs, &rates, now) else {
+    let Some(wake) = need_wake_time(&interaction.wake_below, &interaction, &needs, &rates, now)
+    else {
         return;
     };
     shorten_interaction(world, agent_entity, wake.max(now + 1));
@@ -1693,7 +1715,12 @@ pub(crate) fn clamp_end(
         let need_wake = world
             .get::<Needs>(agent_entity)
             .map(|n| needs_at(n, now, &rates, &NeedGains::new()))
-            .and_then(|n| need_wake_time(interaction, &n, &rates, now));
+            .and_then(|n| {
+                let wake = need_wake_time(&interaction.wake_below, interaction, &n, &rates, now);
+                wake.into_iter()
+                    .chain(autopilot_wake(world, agent_entity, interaction, &n, now))
+                    .min()
+            });
         let before_work = interaction.ends_before_work.then(|| {
             [
                 wake_time_before_work(world, agent_entity, place, now),
@@ -2074,6 +2101,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         };
         let reg = repo_registry();
@@ -2121,6 +2149,7 @@ mod tests {
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
+            autopilot_wakes_below: BTreeMap::new(),
             per_item: None,
         })
         .unwrap();

@@ -7,7 +7,10 @@ use crate::economy::Ledger;
 use crate::execution::{TaskEvent, TaskEventKind};
 use crate::goods::{Items, unpaid_without_task};
 use crate::household::{ChoreStatus, ExpireReason, HouseholdChores};
-use crate::objects::{ActiveInteraction, InteractionError, ObjectState};
+use crate::objects::{
+    ActiveInteraction, InteractionContext, InteractionError, ObjectIndex, ObjectState,
+    start_interaction_in_world,
+};
 use crate::population::object_id;
 use crate::scheduler::AgentRng;
 use crate::test_support::{without_foraging, without_gigs};
@@ -539,7 +542,8 @@ fn accounts(world: &World) -> Ledger {
 /// dieselben Kontostände, Waren und Haushaltsaufgaben. Der Vergleich beginnt bei `start`
 /// und endet bei `end`. Eine offene Stelle und Gelegenheitsjobs gibt es nicht: Arbeit
 /// sucht nur der Spieler, das ist ein gewollter Unterschied (Notizen 0064, 0065). Ebenso geht nur
-/// der Bewohner von selbst in die Kneipe (Notiz 0107); hier gehen beide.
+/// der Bewohner von selbst in die Kneipe (Notiz 0107), und nur der
+/// Spieler wacht auf, wenn das Bett unbequem wird; hier sind beide gleich.
 fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     let mut reg = registry();
     crate::test_support::without_openings(&mut reg);
@@ -547,6 +551,10 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     without_foraging(&mut reg);
     for task in reg.tasks.values_mut() {
         task.residents_only = false;
+    }
+    // Nur er wacht auf dem harten Bett auf.
+    for interaction in reg.interactions.values_mut() {
+        interaction.autopilot_wakes_below.clear();
     }
     let mut twins = [false, true].map(|second| {
         let (mut sim, player) = with_player(&reg, &START);
@@ -701,3 +709,35 @@ fn haushaltsaufgabe_kommt_und_geht() {
 }
 
 mod switching;
+
+/// Notiz 0107: Im Autopilot steht er auf, wenn die Behaglichkeit im Schlaf unter 10 fiele. Hat er
+/// es schon beim Hinlegen unbequem, schläft er durch, und von Hand weckt ihn nichts.
+#[test]
+fn hartes_bett_weckt_nur_den_autopiloten() {
+    let sleep = |autopilot: bool, comfort: f32| {
+        let (mut sim, player) = with_player(&registry(), &START);
+        sim.run_until(NOON, true);
+        sim.world_mut().resource_mut::<SimInputs>().autopilot = autopilot;
+        if autopilot {
+            engage(sim.world_mut());
+        }
+        let id = sim.player().unwrap();
+        for (need, value) in [("comfort", comfort), ("energy", 30.0)] {
+            assert!(sim.set_need_for_test(id, need, value));
+        }
+        for need in ["hunger", "thirst", "bladder", "hygiene"] {
+            assert!(sim.set_need_for_test(id, need, 100.0));
+        }
+        let bed = sim.world().resource::<ObjectIndex>().0[&object_id("mini", "a_flat_2_bed")];
+        let context = InteractionContext::npc(true, false);
+        let world = sim.world_mut();
+        let ends = start_interaction_in_world(world, player, bed, "bed.sleep", None, context, None);
+        ends.unwrap() - NOON
+    };
+    let hour = SimTime::TICKS_PER_HOUR;
+    let long = 7 * hour;
+    let woken = sleep(true, 30.0);
+    assert!((hour..long).contains(&woken), "{woken}");
+    assert!(sleep(true, 8.0) >= long);
+    assert!(sleep(false, 30.0) >= long);
+}

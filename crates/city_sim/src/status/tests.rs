@@ -389,6 +389,7 @@ fn remedy_registry() -> Registry {
         advertises: [("hunger".to_owned(), 80)].into(),
         ends_before_work: false,
         wake_below: BTreeMap::new(),
+        autopilot_wakes_below: BTreeMap::new(),
     })
     .unwrap();
     let bed = reg.objects.get_mut("bed").unwrap();

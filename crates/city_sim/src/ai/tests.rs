@@ -1502,7 +1502,7 @@ fn thirst_wakes_the_sleeper() {
         rates,
         &Default::default(),
     );
-    let wake = need_wake_time(&interaction, &needs, rates, now).unwrap();
+    let wake = need_wake_time(&interaction.wake_below, &interaction, &needs, rates, now).unwrap();
     let expected = now + (10.0 / 3.0 * SimTime::TICKS_PER_HOUR as f64) as u64;
     assert!(
         wake.ticks().abs_diff(expected.ticks()) <= 1,
