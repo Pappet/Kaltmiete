@@ -1,6 +1,6 @@
 # 0107 – Kneipe und Kater
 
-- **Status:** vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), vierzehn vorläufig
+- **Status:** vorgeschlagen, sieben Punkte festgelegt (sechs in Notiz 0105), dreizehn vorläufig
 - **Datum:** 2027-01-02
 - **Phase:** nach dem MVP (Aufgaben K1 und K6 aus Notiz 0105)
 - **Ergänzt:** 0026 (Betriebe), 0045 (Status-Effekte), 0094 (Vertretung), 0105 (Konzept)
@@ -109,7 +109,7 @@ nur auf seinen Seeds 1 bis 3. Gemessen ohne und mit Kneipe, je 24 Seeds, 57 Tage
 
 - **Ursache:** Der Autopilot zahlt kurz vor der allerersten Rate bis zu drei Reparaturen zu 67 bis 91 €. Die Kneipe ändert nur, auf
   welchem Seed es gerade nicht reicht.
-- **Neu:** Nur in dieser einen Lage darf eine Rate offen sein, und sie muss spätestens am nächsten Zahltag beglichen sein. In den
+- **Festgelegt (Peter, 2027-01-02):** Nur in dieser einen Lage darf eine Rate offen sein, und sie muss spätestens am nächsten Zahltag beglichen sein. In den
   fünf anderen Lagen bleibt es bei „nie offen“, und das Haus bleibt überall seins. Dafür prüft der Test jetzt die Seeds
   1 bis 9, den schlimmsten Fall eingeschlossen.
 - **Verworfen: eine Reserve des Autopilots,** bevor er den Handwerker bestellt. Als Probe gemessen, 24 Seeds, dieselbe Lage:
@@ -143,13 +143,11 @@ Sie löst es nicht und lässt Mieter warten, wie schon in Notiz 0097.
 8. **Lohn 190 € für drei Abende,** rund 9 € je Stunde wie im Kiosk. Empfehlung: so lassen.
 9. **Der Autopilot geht nie in die Kneipe.** Er hält das Geld zusammen, sonst fehlten in schlechten Wochen ein paar
    Euro für Miete und Raten. „Entscheidet wie ein Bewohner“ (Notiz 0058) hat damit eine dritte gewollte Ausnahme neben
-   Arbeitssuche und Pfandsammeln, das Aufstehen aus Punkt 14 ist die vierte. Empfehlung: so lassen; Ausgehen ist die Entscheidung des Spielers.
+   Arbeitssuche und Pfandsammeln, das Aufstehen aus Punkt 13 ist die vierte. Empfehlung: so lassen; Ausgehen ist die Entscheidung des Spielers.
 10. **Arbeit mit Kater dauert ein Viertel länger.** Empfehlung: so lassen und im Spiel ansehen.
 11. **Wer Miete schuldet, geht nicht in die Kneipe,** auch wenn er Geld hat. Empfehlung: so lassen.
 12. **Duschen außer Haus zählt fünf Punkte weniger.** Empfehlung: so lassen.
-13. **Darf die erste Rate ein paar Tage offen bleiben,** wenn gleich nach dem Kauf viel kaputtgeht? Empfehlung: ja, solange sie am
-    nächsten Zahltag beglichen ist. Der Test prüft es so, die Bedingung ist weicher als vorher.
-14. **Der Autopilot steht auf, wenn es ihm im Schlaf zu kalt wird.** Empfehlung: so lassen.
+13. **Der Autopilot steht auf, wenn es ihm im Schlaf zu kalt wird.** Empfehlung: so lassen.
 
 ## Folgen
 

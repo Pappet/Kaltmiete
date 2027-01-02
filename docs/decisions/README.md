@@ -104,4 +104,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
 | 0105 | Konzept: eine Eckkneipe für das Viertel | angenommen, sechs Punkte festgelegt |
 | 0106 | Haus C startet abgenutzt | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
-| 0107 | Kneipe und Kater | vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), vierzehn vorläufig |
+| 0107 | Kneipe und Kater | vorgeschlagen, sieben Punkte festgelegt (sechs in Notiz 0105), dreizehn vorläufig |

@@ -127,7 +127,7 @@ enum Lage {
 /// Normale Balance und MVP-Profil, mit Nebenjobs, in jeder [`Lage`]: Das Haus bleibt seins, und
 /// keine Rate bleibt offen.
 ///
-/// Mit einer Ausnahme (vorläufig, Frage an Peter, Notiz 0107): Bei normaler Balance und
+/// Mit einer Ausnahme (festgelegt von Peter, 2027-01-02, Notiz 0107): Bei normaler Balance und
 /// verschlissener Einrichtung kommen die ersten Reparaturen kurz vor der ersten Rate. Dort darf
 /// sie offen sein, muss aber spätestens am nächsten Zahltag beglichen sein.
 #[test]
