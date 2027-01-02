@@ -23,12 +23,15 @@ _side_vents = [
     for i in range(5)
 ]
 
-cabinet = (union([_plinth, _body_outer]) | cut(_crate_cut) | cut(_chute_cut) | cut(_header_cut) | cut(_side_vents))
+# Die Blende liegt im Gehäuse in einer passenden Vertiefung. Ohne sie lägen die Wände der
+# Öffnungen von beiden 7 mm weit in derselben Ebene.
+_fascia_box = box(w - 0.06, 0.022, 1.34, at=(0, -d/2 - 0.004, 0.77))
+  | bevel(all, 0.006, segs=1)
+
+cabinet = (union([_plinth, _body_outer]) | cut(_fascia_box) | cut(_crate_cut) | cut(_chute_cut) | cut(_header_cut) | cut(_side_vents))
   | mat("machine_anthracite", color=(0.19, 0.21, 0.24), metallic=0.42, roughness=0.42)
 
 # Helle Frontblende im Bedienbereich (z = 0.10 .. 1.44)
-_fascia_box = box(w - 0.06, 0.022, 1.34, at=(0, -d/2 - 0.004, 0.77))
-  | bevel(all, 0.006, segs=1)
 front_fascia = (_fascia_box | cut(_crate_cut) | cut(_chute_cut))
   | mat("fascia_white", color=(0.90, 0.91, 0.89), roughness=0.34)
 
@@ -71,9 +74,10 @@ dark_accents = union(_curtain_strips + [_chute_sensor, _disp_bezel, _receipt_slo
   | mat("panel_dark", color=(0.12, 0.13, 0.15), roughness=0.40)
 
 # Grün leuchtender Einwurf-Ring + Bon-Taste
-_intake_led = pipe(0.088, 0.080, 0.010)
+# Der Ring liegt auf der Einfassung auf, denn beide haben dieselbe Bohrung.
+_intake_led = pipe(0.088, 0.080, 0.005)
   | rot(90, 0, 0)
-  | move(-0.14, -d/2 - 0.026, 1.12)
+  | move(-0.14, -d/2 - 0.0305, 1.12)
 _bon_button = cyl(0.024, 0.022, segs=22, axis=y, at=(0.18, -d/2 - 0.022, 0.95))
 
 led_green_parts = union([_intake_led, _bon_button])
