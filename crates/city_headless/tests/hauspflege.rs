@@ -8,7 +8,7 @@
 //!   cargo test --release -p city_headless --test hauspflege -- --nocapture
 
 use city_content::{Registry, ScenarioDef, ScenarioIntent};
-use city_core::{Money, SimTime};
+use city_core::{Intent, Money, SimTime};
 use city_headless::{PlayerMetrics, Report, RunConfig, build_world, run};
 use city_sim::economy::{BookingPurpose, Party};
 use city_sim::player::MessageKind;
@@ -255,6 +255,70 @@ fn voller_lauf_gleich() {
             sim.state_hash()
         });
         assert_eq!(fast, slow, "{file}");
+    }
+}
+
+/// Nach dem Auszug vermietet er C1 mit kaputter Heizung neu. Zufriedenheit, Warnung und Kündigung
+/// beginnen für den neuen Mieter von vorn. Gemindert wird vom ersten Tag an, denn gemeldet ist der
+/// Mangel schon (Notiz 0098). Er geht wie der erste.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn neu_vermietet_mit_kaputter_heizung() {
+    for seed in SEEDS {
+        let (config, registry) = prepared(&scenario(NEGLECTED, seed));
+        let mut sim = build_world(&config, &registry).unwrap().0;
+        // Freitag nach dem Auszug.
+        sim.run_until(SimTime::at(18, 9, 0), true);
+        let unit = FLAT.to_owned();
+        let advertise = Intent::AdvertiseFlat { unit, on: true };
+        sim.push_intent(sim.now(), advertise).unwrap();
+        sim.run_until(SimTime::at(20, 12, 0), true);
+        let all = sim.player_applicants();
+        let applicant = all.iter().find(|a| a.can_pay).expect("kann zahlen").number;
+        let accept = true;
+        let answer = Intent::AnswerApplicant { applicant, accept };
+        sim.push_intent(sim.now(), answer).unwrap();
+        let moved_in = SimTime::at(21, 18, 0);
+        sim.run_until(SimTime::at(22, 9, 0), true);
+        let (id, paid) = {
+            let tenants = sim.player_tenants();
+            let new = tenants.iter().find(|c| c.unit.0 == FLAT).unwrap();
+            assert_eq!(new.start, moved_in, "Seed {seed}");
+            (new.id, new.stats.paid)
+        };
+        assert_eq!(paid, RENT, "die erste Woche voll");
+        let value = &sim.satisfaction().0[&id];
+        assert_eq!((value.value_milli, value.low_days), (80_000, 0));
+
+        sim.run_until(SimTime::at(50, 0, 0), true);
+        let mine = sim.player_messages().filter(|m| m.at > moved_in);
+        let steps: Vec<(u64, &str, Money)> = mine
+            .filter_map(|m| {
+                let (contract, step, amount) = match m.kind {
+                    MessageKind::RentReduced {
+                        contract, amount, ..
+                    } => (contract, "mindert", amount),
+                    MessageKind::TenantUnhappy { contract, .. } => (contract, "warnt", Money::ZERO),
+                    MessageKind::TenantLeaves { contract, .. } => {
+                        (contract, "kündigt", Money::ZERO)
+                    }
+                    MessageKind::TenantMovedOut {
+                        contract, refund, ..
+                    } => (contract, "ist weg", refund),
+                    _ => return None,
+                };
+                assert_eq!(contract, id, "Seed {seed}: Post zum alten Vertrag");
+                Some((m.at.day() + 1, step, amount))
+            })
+            .collect();
+        let expected = [
+            (28, "warnt", Money::ZERO),
+            (29, "mindert", Money(5_760)),
+            (34, "kündigt", Money::ZERO),
+            (41, "ist weg", Money(28_800)),
+        ];
+        assert_eq!(steps, expected, "Seed {seed}");
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
     }
 }
 

@@ -528,8 +528,8 @@ pub fn apply_view(
 /// Setzt die Bildposition der Möbel-Beschriftungen. Gezeigt nur mit
 /// `Labels.on` und eingeblendeten Möbeln (Punktobjekte nur mit den
 /// Slot-Markern), auf gezeigten Stockwerken, bis [`LABEL_RANGE`] und ohne
-/// gezeigte Box der Graubox zwischen Kamera und Anker; nähere zuerst. Eine
-/// Beschriftung, die eine nähere oder die eines Bewohners überdeckt, entfällt.
+/// gezeigte Box der Graubox zwischen Kamera und Anker; nähere zuerst. Am
+/// Bildrand rückt eine Beschriftung ganz ins Bild. Eine, die eine nähere oder die eines Bewohners überdeckt, entfällt.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn place_labels(
     labels: Res<Labels>,
@@ -586,10 +586,10 @@ pub fn place_labels(
             continue;
         };
         let size = computed.size() * computed.inverse_scale_factor();
-        let rect = Rect::from_corners(
-            Vec2::new(p.x - size.x / 2.0, p.y - size.y),
-            Vec2::new(p.x + size.x / 2.0, p.y),
-        );
+        // Ist das Bild schmaler als das Schild, zählt dessen Anfang.
+        let at = Vec2::new(p.x - size.x / 2.0, p.y - size.y);
+        let at = at.min(viewport - size).max(Vec2::ZERO);
+        let rect = Rect::from_corners(at, at + size);
         if size.x > 0.0 && placed.iter().any(|r| !r.intersect(rect).is_empty()) {
             continue;
         }
@@ -622,51 +622,86 @@ mod tests {
         (registry, furn)
     }
 
+    /// Welt mit einer Möbel-Beschriftung von 100 × 18 Pixeln an `anchor`, die Kamera 6 m vor dem
+    /// Ursprung mit Blick darauf, und `boxes` als Kästen der Anzeige.
+    fn labelled(anchor: Vec3, boxes: Vec<Rect>) -> (World, Entity) {
+        let eye = 6.0 * Vec3::Z;
+        let mut world = World::new();
+        world.insert_resource(Labels {
+            on: true,
+            font: default(),
+        });
+        world.insert_resource(FurnitureView {
+            furniture: true,
+            slots: false,
+        });
+        world.insert_resource(ViewCut {
+            floor: None,
+            covers: false,
+            levels: vec![0],
+        });
+        world.init_resource::<Occluders>();
+        world.insert_resource(hud::AgentLabelRects(boxes));
+        let pose = crate::camera::CamPoint::looking(eye, Vec3::ZERO);
+        let at = Transform::from_translation(eye);
+        world.spawn((hud::tests::camera(), at, FlyCam::new(&pose)));
+        let label = FurnitureLabel {
+            building: None,
+            floor: 0,
+            anchor,
+            point: false,
+        };
+        let node = ComputedNode {
+            size: LABEL,
+            ..ComputedNode::DEFAULT
+        };
+        let label = world.spawn((label, Node::default(), node)).id();
+        world.run_system_cached(place_labels).unwrap();
+        (world, label)
+    }
+
+    const LABEL: Vec2 = Vec2::new(100.0, 18.0);
+
     /// Eine Möbel-Beschriftung hinter einem Kasten der Anzeige fehlt. Die Kästen stehen bei
     /// den Beschriftungen der Bewohner (`hud::place_labels`).
     #[test]
     fn labels_avoid_the_boxes() {
-        let anchor = Vec3::new(0.0, 1.0, 0.0);
-        let eye = anchor + 6.0 * Vec3::Z;
         for (rect, shown) in [
             (Rect::new(400.0, 300.0, 595.0, 400.0), false),
             (Rect::new(400.0, 300.0, 580.0, 400.0), true),
         ] {
-            let mut world = World::new();
-            world.insert_resource(Labels {
-                on: true,
-                font: default(),
-            });
-            world.insert_resource(FurnitureView {
-                furniture: true,
-                slots: false,
-            });
-            world.insert_resource(ViewCut {
-                floor: None,
-                covers: false,
-                levels: vec![0],
-            });
-            world.init_resource::<Occluders>();
-            world.insert_resource(hud::AgentLabelRects(vec![rect]));
-            let pose = crate::camera::CamPoint::looking(eye, anchor);
-            let at = Transform::from_translation(eye);
-            world.spawn((hud::tests::camera(), at, FlyCam::new(&pose)));
-            let label = FurnitureLabel {
-                building: None,
-                floor: 0,
-                anchor,
-                point: false,
-            };
-            let node = ComputedNode {
-                size: Vec2::new(100.0, 18.0),
-                ..ComputedNode::DEFAULT
-            };
-            let label = world.spawn((label, Node::default(), node)).id();
-            world.run_system_cached(place_labels).unwrap();
+            let (mut world, label) = labelled(Vec3::ZERO, vec![rect]);
             let want = crate::aim::shown(shown);
             assert_eq!(world.get(label), Some(&want), "{rect:?}");
             hud::tests::assert_stands_still(&mut world, label, place_labels);
         }
+    }
+
+    /// Am Bildrand steht das Schild ganz im Bild, sonst mittig über seinem Anker. Trifft es
+    /// dort einen Kasten der Anzeige, fehlt es.
+    #[test]
+    fn labels_stay_in_the_picture() {
+        let at = |x: f32, y: f32| {
+            let (world, label) = labelled(Vec3::new(x, y, 0.0), Vec::new());
+            assert_eq!(world.get(label), Some(&Visibility::Inherited), "{x}, {y}");
+            let node = world.get::<Node>(label).unwrap();
+            (node.left, node.top)
+        };
+        let (right, bottom) = (1280.0 - LABEL.x, 720.0 - LABEL.y);
+        assert_eq!(at(0.0, 0.0), (Val::Px(590.0), Val::Px(342.0)));
+        // 2,48 m neben der Mitte liegt der Anker knapp vor dem Rand.
+        assert_eq!(at(-2.48, 0.0), (Val::Px(0.0), Val::Px(342.0)));
+        assert_eq!(at(2.48, 0.0), (Val::Px(right), Val::Px(342.0)));
+        assert_eq!(at(0.0, 2.48), (Val::Px(590.0), Val::Px(0.0)));
+        assert_eq!(at(2.48, 2.48), (Val::Px(right), Val::Px(0.0)));
+        let Val::Px(low) = at(0.0, -2.48).1 else {
+            panic!("keine Pixel");
+        };
+        assert!(low > bottom - 2.0 && low <= bottom, "{low}");
+
+        let corner = Rect::new(0.0, 300.0, 40.0, 400.0);
+        let (world, label) = labelled(Vec3::new(-2.48, 0.0, 0.0), vec![corner]);
+        assert_eq!(world.get(label), Some(&Visibility::Hidden));
     }
 
     /// Die 18 Typen mit Grundfläche aus `content/objects.ron` (Stand 3.1b)

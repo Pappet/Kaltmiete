@@ -68,6 +68,12 @@ Derselbe Mangel, aber nach dem Kauf ist die Kasse leer. Er bestellt auf Pump, un
 Tag 5 um 08:00, fehlen 3,67 bis 28,96 €. Darauf kommen 5 % Mahngebühr, 18 Cent bis 1,45 €, genau einmal. Auf vier Seeds
 ist die Rechnung am selben Nachmittag bezahlt, auf Seed 4 am nächsten Morgen.
 
+### Neu vermieten, ohne zu reparieren
+
+Nach dem Auszug inseriert er C1 mit kaputter Heizung. An Tag 22 zieht jemand ein, und alles beginnt von vorn: Zufriedenheit 80,
+Warnung an Tag 28, Kündigung an Tag 34, Auszug an Tag 41, auf allen fünf Seeds. Nur die Minderung wartet nicht noch einmal zwei
+Tage: Gemeldet ist der Mangel schon, also fehlen an Tag 29 gleich 57,60 € (Notiz 0098).
+
 ## Alternativen
 
 - **Der Gepflegte im Autopilot:** Dann gingen Lohn, Essen und Gelegenheitsjobs in den Vergleich ein, und die Pflege wäre nicht mehr
@@ -83,4 +89,3 @@ ist die Rechnung am selben Nachmittag bezahlt, auf Seed 4 am nächsten Morgen.
 ## Folgen
 
 - Der Test `mieter` bleibt: Er prüft Heizung und Herd zugleich, einen Ausfall in der Wochenmitte und den Autopilot.
-- **Nicht gemessen:** ob es sich lohnt, die Wohnung nach dem Auszug mit kaputter Heizung neu zu vermieten.

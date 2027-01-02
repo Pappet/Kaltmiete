@@ -554,7 +554,7 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
     })
 }
 
-/// Name einer Zeile. Vorrat kauft ohne Wohnung keinen Sinn: Zum Kochen fehlt der Herd.
+/// Name einer Zeile. Vorrat zu kaufen ist ohne Wohnung sinnlos: Zum Kochen fehlt der Herd.
 fn offered(id: &str, homeless: bool, registry: &Registry) -> String {
     let name = act_text::interaction_name(registry, id);
     let effects = registry.interactions.get(id).map(|i| &i.effects);
