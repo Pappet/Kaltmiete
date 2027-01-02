@@ -16,8 +16,8 @@ licht tag
 
 melden 6 20:01 a_flat_2_radiator
 wahl 7 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
-wahl 8 09:30 2,0,15.4,120,-12 bakery_display_2 goods.take_breakfast
-wahl 8 09:31 2.7,0,16.3,-157,-20 bakery_counter_2 checkout.pay
+wahl 8 09:34 2,0,15.4,120,-12 bakery_display_2 goods.take_breakfast
+wahl 8 09:35 2.7,0,16.3,-157,-20 bakery_counter_2 checkout.pay
 wahl 8 23:00 12.7,0,-9.1,0,-35 a_flat_2_bed bed.sleep
 rueckblick 9 07:01 auf
 9 07:01:30  fp:12.7,0,-9.1,0,-35                alle  rueckblick_01_miete.png

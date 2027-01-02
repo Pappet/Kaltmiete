@@ -32,6 +32,7 @@ fn jede_tuer_hat_ihr_blatt() {
         "c_stairs_0 | sidewalk_c",
         "community_hall | sidewalk_e",
         "kiosk_shop | sidewalk_d",
+        "pub_taproom | sidewalk_b",
     ];
     assert_eq!(glass, want.map(str::to_owned).into());
     let flats: Vec<&Door> = of(LeafKind::Apartment).collect();
@@ -41,7 +42,7 @@ fn jede_tuer_hat_ihr_blatt() {
         assert!(inside.contains("_flat_") && outside.contains("_stairs_"));
         assert_eq!(d.outside, DoorSide::B, "{}", key(d));
     }
-    assert_eq!(of(LeafKind::Interior).count(), 61 - 10 - 15);
+    assert_eq!(of(LeafKind::Interior).count(), 64 - 11 - 15);
     let unit = |place: &str| place.rsplit_once('_').map(|(unit, _)| unit.to_owned());
     for d in of(LeafKind::Interior).filter(|d| d.opening.a_key.contains("_flat_")) {
         assert_eq!(unit(&d.opening.a_key), unit(&d.opening.b_key));
@@ -323,7 +324,7 @@ fn quader_oder_modell() {
     ] {
         let mut app = spawned(models);
         let seen = seen(&mut app);
-        assert_eq!(seen.len(), 61);
+        assert_eq!(seen.len(), 64);
         for (i, seen) in seen {
             let model = with.contains(&kinds[i]);
             let want = Seen {

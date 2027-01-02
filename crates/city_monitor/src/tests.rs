@@ -530,7 +530,8 @@ fn gantt_links_tasks_and_decisions() {
                 assert_eq!(chosen.task_id, t.task_id);
                 // Beim Getränkekauf entscheiden Automat und Regel erst im Laden
                 // über das erste Ziel (Issue #79).
-                if t.task_id != "kiosk.buy_drink" {
+                // In der Kneipe wählt dieselbe Art Regel (Notiz 0107).
+                if !["kiosk.buy_drink", "pub.drink"].contains(&t.task_id.as_str()) {
                     assert_eq!(chosen.interaction_id, t.interaction);
                     assert_eq!(chosen.object(), t.object);
                 }

@@ -260,7 +260,7 @@ mod tests {
         }
         println!("{seen} Blicke, {nothing_below} Punkte ohne Ort im Erdgeschoss");
         assert!(
-            seen > 5_000 && nothing_below > 50,
+            seen > 5_000 && nothing_below > 20,
             "{seen}, {nothing_below}"
         );
     }

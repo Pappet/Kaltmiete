@@ -241,7 +241,7 @@ GoodsFile(
         ),
         Good(
             id: "pub_meal",
-            name: "Bulette mit Kartoffelsalat",
+            name: "Bulette mit Salat",
             tags: ["pub_serving"],
             price: 450,
             purchase_price: 160,

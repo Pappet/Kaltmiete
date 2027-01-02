@@ -1099,15 +1099,15 @@ pub(crate) mod tests {
         }
     }
 
-    /// Alle 61 Türen von `mini`, davon drei Schiebetüren; je ein Gebäude.
+    /// Alle 64 Türen von `mini`, davon vier Schiebetüren; je ein Gebäude.
     #[test]
-    fn mini_hat_61_tueren() {
+    fn mini_hat_64_tueren() {
         let doors = mini();
-        assert_eq!(doors.all.len(), 61);
+        assert_eq!(doors.all.len(), 64);
         let keys = |d: &Door| [d.opening.a_key.clone(), d.opening.b_key.clone()];
         let sliding: Vec<_> = doors.all.iter().filter(|d| d.sliding).collect();
-        assert_eq!(sliding.len(), 3, "{sliding:?}");
-        for shop in ["agency_office", "bakery_shop", "kiosk_shop"] {
+        assert_eq!(sliding.len(), 4, "{sliding:?}");
+        for shop in ["agency_office", "bakery_shop", "kiosk_shop", "pub_taproom"] {
             assert!(sliding.iter().any(|d| keys(d).contains(&shop.to_owned())));
         }
         assert!(doors.all.iter().all(|d| d.part.building.is_some()));
@@ -1908,7 +1908,7 @@ pub(crate) mod tests {
             app.world_mut().run_system_once(draw).unwrap();
             let mut leaves = app.world_mut().query::<(&Leaf, &Transform, &Visibility)>();
             let doors = app.world().resource::<Doors>();
-            assert_eq!(leaves.iter(app.world()).count(), 61);
+            assert_eq!(leaves.iter(app.world()).count(), 64);
             for (leaf, transform, vis) in leaves.iter(app.world()) {
                 let door = &doors.all[leaf.0];
                 let below = floor.is_none_or(|f| door.opening.floor <= f);

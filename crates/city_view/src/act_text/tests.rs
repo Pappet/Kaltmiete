@@ -699,7 +699,7 @@ fn status_mit_restdauer() {
     }
     // Woher der Kater kommt, steht dabei (Notiz 0107).
     let hangover = line("hangover", 9 * hour);
-    assert_eq!(hangover, "Kater, zu viel getrunken · noch etwa 9 h");
+    assert_eq!(hangover, "Kater, zu viel getrunken\nnoch etwa 9 h");
     assert_eq!(status(&[], &registry), "");
     let both = [("cold".to_owned(), day), ("exhaustion".to_owned(), hour)];
     assert_eq!(status(&both, &registry).lines().count(), 2);
@@ -710,9 +710,11 @@ fn status_mit_restdauer() {
         };
         let longest = (hours * hour as f32) as u64;
         for remaining in (0..=longest).step_by(hour as usize / 2) {
-            let line = line(id, remaining);
-            assert_plain(&line);
-            assert!(len(&line) <= PURSE_CHARS, "{line}");
+            let text = line(id, remaining);
+            for line in text.lines() {
+                assert_plain(line);
+                assert!(len(line) <= PURSE_CHARS, "{line}");
+            }
         }
     }
 }

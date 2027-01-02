@@ -16,7 +16,7 @@ festgelegt (Notiz 0105). Diese Notiz beschreibt, wie es gebaut ist.
 - **Besuch:** Ein Gast bestellt am Ausschank, zahlt am Tresen und sitzt 25 bis 45 Minuten an einem der zehn Stühle.
   Das hebt Soziales um 35 und Spaß um 20, dazu kommt die Ware. Zwei Aufgaben: `pub.drink` und `pub.meal`, das Essen nur
   bei Hunger unter 70.
-- **Karte:** Bier 2,50 €, Bier und Korn 4,00 €, Limonade 2,00 €, Kaffee 1,80 €, Bulette mit Kartoffelsalat 4,50 €.
+- **Karte:** Bier 2,50 €, Bier und Korn 4,00 €, Limonade 2,00 €, Kaffee 1,80 €, Bulette mit Salat 4,50 €.
   Ohne Pfand und ohne Größe, denn nichts davon verlässt den Gastraum. Gewählt wird nach der Regel `pub_drink` in
   `balance.ron`; wer gewissenhaft ist, trinkt seltener Alkohol.
 - **Personal:** Wirt (Di–Do) und Bedienung (Fr–So), je 190 € die Woche. Die Stellen haben die bisher Arbeitslosen aus

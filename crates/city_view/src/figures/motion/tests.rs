@@ -1543,9 +1543,19 @@ fn quitter(
         sim.run_until(quits(starts, ends), true);
         let soon = sim.now() + 1;
         assert!(sim.strand_agent_for_test(who, soon));
+        let spot = |sim: &SimWorld| {
+            let agents = CurrentScene::at(sim, &content, 0.0).0.agents;
+            let v = agents.into_iter().find(|v| v.agent == who)?;
+            v.walked?;
+            Some(Vec3::new(v.position.x, v.position.y, v.position.z))
+        };
         sim.run_until(soon + 2, true);
-        let agents = CurrentScene::at(&sim, &content, 0.0).0.agents;
-        if agents.iter().any(|v| v.agent == who && v.walked.is_some()) {
+        let first = spot(&sim);
+        sim.run_until(soon + 3, true);
+        // Wer spät dran ist, läuft fast doppelt so schnell. MAX_SLIDE gilt fürs Gehen.
+        if let (Some(a), Some(b)) = (first, spot(&sim))
+            && a.distance(b) < 0.07
+        {
             return (who, starts, ends);
         }
         from = starts;

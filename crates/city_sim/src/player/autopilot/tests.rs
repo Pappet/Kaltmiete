@@ -538,12 +538,16 @@ fn accounts(world: &World) -> Ledger {
 /// Entscheidungen, Task-Ereignisse, Orte und Züge, auch bei allen Nachbarn, dazu
 /// dieselben Kontostände, Waren und Haushaltsaufgaben. Der Vergleich beginnt bei `start`
 /// und endet bei `end`. Eine offene Stelle und Gelegenheitsjobs gibt es nicht: Arbeit
-/// sucht nur der Spieler, das ist der eine gewollte Unterschied (Notizen 0064, 0065).
+/// sucht nur der Spieler, das ist ein gewollter Unterschied (Notizen 0064, 0065). Ebenso geht nur
+/// der Bewohner von selbst in die Kneipe (Notiz 0107); hier gehen beide.
 fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     let mut reg = registry();
     crate::test_support::without_openings(&mut reg);
     without_gigs(&mut reg);
     without_foraging(&mut reg);
+    for task in reg.tasks.values_mut() {
+        task.residents_only = false;
+    }
     let mut twins = [false, true].map(|second| {
         let (mut sim, player) = with_player(&reg, &START);
         sim.set_decision_logging(true);

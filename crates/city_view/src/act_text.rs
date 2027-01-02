@@ -766,18 +766,16 @@ fn status_rest(end: &StatusEnd, remaining: u64) -> String {
     }
 }
 
-/// Je Status-Effekt (ID und Restdauer in Ticks) eine Zeile, mit der Ursache, wenn der Content
-/// eine nennt; leer ohne Effekt.
+/// Je Status-Effekt (ID und Restdauer in Ticks) eine Zeile; leer ohne Effekt. Nennt der Content eine
+/// Ursache, steht die Restdauer in einer zweiten, sonst wäre die erste zu breit.
 pub fn status(effects: &[(String, u64)], registry: &Registry) -> String {
     let lines = effects.iter().filter_map(|(id, remaining)| {
         let def = registry.status_effects.get(id)?;
-        let cause = def.cause.as_ref();
-        Some(format!(
-            "{}{} · {}",
-            def.name,
-            cause.map_or(String::new(), |c| format!(", {c}")),
-            status_rest(&def.end, *remaining)
-        ))
+        let name = match &def.cause {
+            Some(cause) => format!("{}, {cause}\n", def.name),
+            None => format!("{} · ", def.name),
+        };
+        Some(name + &status_rest(&def.end, *remaining))
     });
     lines.collect::<Vec<_>>().join("\n")
 }

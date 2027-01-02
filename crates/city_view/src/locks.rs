@@ -494,9 +494,9 @@ pub(crate) mod tests {
             }
         }
         // 14 fremde Wohnungen, 4 Räume für Personal und Gäste der Notunterkunft, dazu
-        // Agentur, Kiosk und Tafel, die um diese Zeit zu haben. Mit der Bäckerei wären
-        // es die 22 der Tabelle; sie hat schon offen.
-        assert_eq!(locked, 21, "bis {:?}", now(&app));
+        // Agentur, Kiosk, Tafel, Kneipe und ihr Lager, die um diese Zeit zu haben. Mit der
+        // Bäckerei wären es die 24 der Tabelle; sie hat schon offen.
+        assert_eq!(locked, 23, "bis {:?}", now(&app));
     }
 
     /// Eine Sperre kommt, während er in der Tür oder dicht davor steht: Niemand rückt von

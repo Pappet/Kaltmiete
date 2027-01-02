@@ -222,7 +222,7 @@ mod tests {
             ("customer_waiting_priority", ["0", "101"]),
         ];
         let fields = fields();
-        assert_eq!(fields.len(), 21);
+        assert_eq!(fields.len(), 22);
         for field in &fields {
             let whole = whole.iter().find(|(f, _)| f == field);
             let values = whole.map_or(&["-1", "1001", "NaN", "inf"][..], |(_, v)| v);

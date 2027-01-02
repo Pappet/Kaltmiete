@@ -862,8 +862,8 @@ fn ansicht_zeigt_modell_oder_kasten() {
     // Zimmertüren, das alte Blatt.
     let doors = &world.resource::<crate::doors::Doors>().all;
     let of = |kind| doors.iter().filter(|d| d.kind == kind).count();
-    assert_eq!(drawn["türblatt"], 4 * (61 - of(LeafKind::Interior)));
-    assert_eq!(drawn["tür"], 61);
+    assert_eq!(drawn["türblatt"], 4 * (64 - of(LeafKind::Interior)));
+    assert_eq!(drawn["tür"], 64);
     let kinds = doors.iter().map(|d| d.kind);
     let triangles = world.resource::<ModelSet>().leaf_triangles(kinds);
     assert_eq!(triangles as usize, 12 * drawn["türblatt"]);

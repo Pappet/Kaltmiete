@@ -439,8 +439,8 @@ DistrictDef(
                                 PlacedObjectDef(id: "pub_chair_6", object_type: "pub_chair", pose: Some(PoseDef(x: 40.1, y: -1.45, rot: 180))),
                                 PlacedObjectDef(id: "pub_chair_7", object_type: "pub_chair", pose: Some(PoseDef(x: 41.35, y: -2.95, rot: 0))),
                                 PlacedObjectDef(id: "pub_chair_8", object_type: "pub_chair", pose: Some(PoseDef(x: 41.35, y: -1.45, rot: 180))),
-                                PlacedObjectDef(id: "pub_chair_9", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -2.95, rot: 0))),
-                                PlacedObjectDef(id: "pub_chair_10", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -1.45, rot: 180))),
+                                PlacedObjectDef(id: "pub_chair_9", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -4.25, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_10", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -2.75, rot: 180))),
                             ],
                         ),
                         RoomDef(
