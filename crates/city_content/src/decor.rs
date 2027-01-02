@@ -49,6 +49,9 @@ pub struct Prop {
     /// etwa ein Baum. Im Weg ist dann nur sie.
     #[serde(rename = "foot", default, deserialize_with = "foot")]
     pub foot_mm: Option<[i32; 4]>,
+    /// Dreiecke des Modells. Die Simulation braucht sie nicht, ein Test in `city_graybox`
+    /// begrenzt damit die Summe je Haus (Notiz 0072).
+    pub triangles: u32,
 }
 
 impl Prop {

@@ -1014,6 +1014,7 @@ mod tests {
             min_mm: [-half, 0, -half],
             max_mm: [half, 100, half],
             foot_mm: None,
+            triangles: 12,
         };
         let turned = Body::of(&prop(100), [0, 0, 0], 45);
         assert_eq!(turned.plan(), PlanRect::new(-141, -141, 141, 141));

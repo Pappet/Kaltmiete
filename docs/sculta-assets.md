@@ -169,6 +169,9 @@ npx -y sculta-3d@0.4.7 eval --strict --scene \
 # Maße in den Katalog der Kulisse schreiben (content/decor/props.ron, Notiz 0075)
 python3 scripts/measure-props.py
 
+# Obergrenze für die Dreiecke der Kulisse (Notiz 0072)
+cargo test -p city_graybox --test kulisse_dreiecke
+
 # Optional Knoten und Metadaten mit city_import prüfen
 cargo run -p city_import -- assets/props/<kategorie>/<name>.glb
 ```
@@ -231,3 +234,8 @@ fallen fast immer erst in der 4-Ansichten-Vorschau auf:
    - Mehrere Teile mit verschiedenen Materialien **nicht** per `union`
      zusammenführen, sondern als eigene benannte Teile belassen – `--scene`
      exportiert sie gemeinsam mit erhaltenen PBR-Materialien.
+   - Teile mit verschiedenen Materialien, die an einer Kante bündig abschließen, **aufliegen**
+     lassen, nicht ineinander stecken: Im Überlapp lägen sonst zwei sichtbare Flächen in derselben
+     Ebene, und welche zu sehen ist, entscheidet der Zufall. So war es am Bogenring des Viadukts und
+     an der Blende des Pfandautomaten. Muss ein Teil hinein, dem anderen vorher mit `cut` Platz
+     schaffen.
