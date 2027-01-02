@@ -673,10 +673,12 @@ fn jede_ressource_ist_eingeordnet() {
         ),
     ];
     // Zeiger, Kompass, Warmlauf der Schatten, Graphen der Clips: nichts davon kennt den Lauf.
-    // `bridge::ticked` merkt sich den Tick und fragt dazu, ob neu geladen ist.
-    const LOCALS: [&str; 6] = [
+    // `bridge::ticked` merkt sich den Tick und fragt dazu, ob neu geladen ist, `Painted` die
+    // Textur, für die es gilt.
+    const LOCALS: [&str; 7] = [
         "bridge.rs: Option<SimTime>",
         "compass.rs: Option<f32>",
+        "daylight.rs: Painted",
         "daylight.rs: u32",
         "figures/motion.rs: bool",
         "inspect.rs: (Option<Vec2>, f32)",
