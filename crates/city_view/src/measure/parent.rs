@@ -20,7 +20,7 @@ use bevy::log::DEFAULT_FILTER;
 use super::record::{self, Series};
 use super::run::ABORTED;
 use super::table::{Header, Row, table};
-use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, TARGET_FPS, field_scenes, scenes};
+use super::{FULL_SECONDS, Gap, MeasureScene, More, SceneResult, TARGET_FPS, field_scenes, scenes};
 use crate::args::{Args, Measure};
 
 /// So lange darf eine Szene über ihr Messfenster hinaus brauchen: Laden, Warten
@@ -50,7 +50,7 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
     };
     let scenes = match measure.field {
         true => field_scenes(),
-        false => scenes(measure.daylight),
+        false => scenes(measure.more),
     };
     let count = scenes.len();
     let minutes = (measure.runs * count as u32 * (measure.seconds + 12)).div_ceil(60);
@@ -319,7 +319,8 @@ fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
         seconds: measure.seconds,
         msaa: args.msaa,
         shadows: args.shadows,
-        daylight: measure.daylight,
+        daylight: measure.more == More::Daylight,
+        game: measure.more == More::Game,
         capsules: args.capsules,
         layered: crate::read_materials(args).is_some(),
         gpu_times: measure.gpu,
@@ -385,8 +386,8 @@ fn save(dir: &Path, head: &Header, text: &str, json: &str) -> std::io::Result<St
 
 #[cfg(test)]
 mod tests {
-    use super::super::FIELD_SCENES;
     use super::super::table::tests::{head, result};
+    use super::super::{FIELD_SCENES, GAME_SCENES};
     use super::*;
     use crate::args;
     use crate::daylight::LightMode;
@@ -413,7 +414,7 @@ mod tests {
     fn crash_goes_on_and_abort_stops() {
         for (gap, want) in [(Gap::Failed(None), 5), (Gap::Aborted, 2)] {
             let mut started = 0;
-            let rows = measure_all(&scenes(false), |i, _| {
+            let rows = measure_all(&scenes(More::Nothing), |i, _| {
                 started += 1;
                 if i == 1 { Err(gap) } else { Ok(result(60.0)) }
             });
@@ -422,7 +423,7 @@ mod tests {
             assert!(table(&head(), &rows).contains(&gap.text()));
         }
         // Verfehlt, aber gültig; die Szene zur Information darf fehlen.
-        let rows = measure_all(&scenes(false), |i, _| {
+        let rows = measure_all(&scenes(More::Nothing), |i, _| {
             if i == 4 {
                 Err(Gap::NoHook)
             } else {
@@ -435,7 +436,7 @@ mod tests {
     /// Nach jedem Lauf beginnt die Liste von vorn; ein Abbruch beendet auch die folgenden.
     #[test]
     fn laeufe_hintereinander() {
-        let list = scenes(false);
+        let list = scenes(More::Nothing);
         let mut order = Vec::new();
         let runs = repeat(3, &list, |run, i, _| {
             order.push((run, i));
@@ -454,7 +455,7 @@ mod tests {
     #[test]
     fn exit_codes() {
         let run = |info: f32, gate: f32| {
-            measure_all(&scenes(false), |_, s| {
+            measure_all(&scenes(More::Nothing), |_, s| {
                 let mut r = result(60.0);
                 r.stats.low1_fps = if s.gate { gate } else { info };
                 Ok(r)
@@ -471,14 +472,14 @@ mod tests {
             ..head()
         };
         assert_eq!(exit_code(&probe, &[run(60.0, 20.0)]), 0);
-        let gone = measure_all(&scenes(false), |_, _| Err(Gap::NoResult));
+        let gone = measure_all(&scenes(More::Nothing), |_, _| Err(Gap::NoResult));
         assert_eq!(exit_code(&head(), &[run(60.0, 20.0), gone]), 1);
     }
 
     /// Ein Lauf sieht aus wie bisher; bei mehreren folgen Übersicht und Vergleich.
     #[test]
     fn bericht() {
-        let list = scenes(false);
+        let list = scenes(More::Nothing);
         let of = |n| repeat(n, &list, |_, _, _| Ok(result(60.0)));
         let (one, json) = report(&head(), &list, &of(1), None).unwrap();
         assert_eq!(one, table(&head(), &of(1)[0]));
@@ -512,16 +513,23 @@ mod tests {
             let list = [&["--messen", "5", "licht", "gpu"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
             let measure = given.measure.clone().unwrap();
-            for scene in scenes(measure.daylight).into_iter().chain(&FIELD_SCENES) {
+            for scene in scenes(measure.more)
+                .into_iter()
+                .chain(&GAME_SCENES)
+                .chain(&FIELD_SCENES)
+            {
                 let list = child_args(&given, &measure, scene, Path::new("a.json"));
                 // Ohne Wirkung, also steht es nicht im Aufruf.
                 assert!(!list.iter().any(|a| a == "--figuren"));
                 let list = list.into_iter().map(|a| a.into_string().unwrap());
                 let child = args::parse(list).unwrap();
+                let saves = scene.saves(Path::new("a.json"));
                 let want = Args {
+                    menu: saves.is_some(),
+                    saves,
                     measure: Some(Measure {
                         scene: Some((scene, "a.json".into())),
-                        daylight: false,
+                        more: More::Nothing,
                         // Beides ist Sache der Eltern.
                         runs: 1,
                         against: None,
@@ -540,10 +548,10 @@ mod tests {
     #[test]
     fn licht_misst_zusaetzlich() {
         let keys = |s: &[&MeasureScene]| s.iter().map(|s| s.key).collect::<Vec<_>>();
-        let gate = scenes(false);
+        let gate = scenes(More::Nothing);
         assert_eq!(gate.len(), 5);
         assert!(gate.iter().all(|s| s.light == LightMode::Fixed));
-        let all = scenes(true);
+        let all = scenes(More::Daylight);
         assert_eq!(keys(&all[..5]), keys(&gate));
         for pair in all[5..].chunks(2) {
             let [day, fixed] = pair else { panic!() };
@@ -557,8 +565,9 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), all.len());
         // Der Kopf nennt das Licht.
-        for daylight in [false, true] {
-            let rows = measure_all(&scenes(daylight), |_, _| Ok(result(60.0)));
+        for more in [More::Nothing, More::Daylight] {
+            let daylight = more == More::Daylight;
+            let rows = measure_all(&scenes(more), |_, _| Ok(result(60.0)));
             let text = table(&Header { daylight, ..head() }, &rows);
             assert!(text.contains("- Licht fest"), "{text}");
             assert_eq!(text.contains("nach der Uhr"), daylight, "{text}");
@@ -683,7 +692,7 @@ mod tests {
     fn table_names_no_person() {
         let args = args::parse(["--messen".to_owned()]).unwrap();
         let head = header(&args, args.measure.as_ref().unwrap(), &root());
-        let rows = measure_all(&scenes(false), |i, _| match i {
+        let rows = measure_all(&scenes(More::Nothing), |i, _| match i {
             0 => Err(Gap::Failed(Some(101))),
             1 => Err(Gap::NoResult),
             _ => Ok(result(60.0)),

@@ -749,6 +749,7 @@ Messung legt neue Dateien daneben.
 | Wie stark schwanken die Werte? | `--messen --laeufe 3` | 18 Minuten |
 | Was kostet eine Änderung? | `--messen --laeufe 3 --gegen reports/m3-<alter commit>.json` | 18 Minuten |
 | Was kostet auf der Grafikkarte wie viel? | `--messen gpu` | 6 Minuten |
+| Wie schnell läuft ein echtes Spiel? | `--messen spiel` | 10 Minuten |
 
 **Vorher:** Netzteil anschließen, andere Programme schließen, auch Leisten-Widgets, die
 regelmäßig Werte abfragen (GNOME: `gnome-extensions disable argos@pew.worldwidemann.com`). In den
@@ -769,6 +770,22 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Übersicht 12:00, Übersicht 08:00 und Treppenhaus 08:00 in First-Person, je mit
   Tageslicht und mit festem Licht, zusammen etwa zwölf Minuten. Sie zählen nicht fürs
   Gate. Der Kopf der Tabelle nennt das Licht.
+- **Spiel (Issue #370):** `--messen spiel` (oder `--messen 60 spiel`) misst nach den fünf Szenen drei
+  weitere zur Information, jede ein neues Spiel mit Spieler, Tageslicht, Protokoll und Autosave:
+
+  | Szene | Start | Tempo | Ziel |
+  | --- | --- | --- | --- |
+  | Treppenhaus Haus A, dieselbe Stelle wie oben | Mo 08:00 | 1× | 55 FPS |
+  | Übersicht über 04:00, mit Tageswechsel und Autosave | Di 00:30 | 120× | 30 FPS |
+  | Gang von der Wohnung durchs Treppenhaus und über die Straße in die Bäckerei, hin und zurück | Mo 08:00 | 1× | 55 FPS |
+
+  Das Spiel beginnt sonst um 07:00, aber da ist die Sonne noch nicht aufgegangen und wirft keine
+  Schatten. Was das Spiel allein kostet, zeigt der Vergleich mit „Treppenhaus 08:00, Tageslicht“
+  aus `--messen licht`.
+
+  Eine eigene Tabelle stellt Hauptthread und 1-%-Tief aller Szenen nebeneinander. Die Stände liegen
+  in einem Zwischenordner, der nach der Messung verschwindet; deine Spielstände fasst die Messung
+  nicht an. Den Gang läuft der Spieler auf einem festen Weg, die Türen öffnet er wie mit `E`.
 - **Lichtfeld (Notiz 0101):** `--messen feld` (oder `--messen 60 feld`) misst stattdessen die vier
   Gate-Szenen je zweimal, ohne und gleich danach mit Lichtfeld, zusammen etwa zehn Minuten. Eine
   eigene Tabelle nennt die Mehrkosten je Bild und ob sie unter 0,5 ms bleiben. `--lichtfeld`

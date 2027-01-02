@@ -10,13 +10,16 @@ mod record;
 mod rhythm;
 pub mod run;
 mod slow;
+pub mod stroll;
 mod table;
+
+use std::path::{Path, PathBuf};
 
 use bevy::math::Vec3;
 use city_core::TimeScale;
 use serde::{Deserialize, Serialize};
 
-use crate::args::{Args, START_DAY};
+use crate::args::{Args, PLAY_DAY, PlayerChoice, START_DAY};
 use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
 use drawn::Drawing;
@@ -46,6 +49,8 @@ pub struct MeasureScene {
     pub light: LightMode,
     /// Mit Lichtfeld, der Messprobe aus Notiz 0101.
     pub field: bool,
+    /// Ein Spiel statt eines Viertels ohne Spieler.
+    pub game: Option<Game>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +92,7 @@ pub const SCENES: [MeasureScene; 5] = [
         gate: true,
         light: Fixed,
         field: false,
+        game: None,
     },
     // Bei 1×, denn nur dort gehen Bewohner echte Wege.
     MeasureScene {
@@ -102,6 +108,7 @@ pub const SCENES: [MeasureScene; 5] = [
         gate: true,
         light: Fixed,
         field: false,
+        game: None,
     },
     MeasureScene {
         key: "uebersicht_5x",
@@ -113,6 +120,7 @@ pub const SCENES: [MeasureScene; 5] = [
         gate: true,
         light: Fixed,
         field: false,
+        game: None,
     },
     MeasureScene {
         key: "uebersicht_max",
@@ -124,6 +132,7 @@ pub const SCENES: [MeasureScene; 5] = [
         gate: true,
         light: Fixed,
         field: false,
+        game: None,
     },
     MeasureScene {
         key: "alle_lod0",
@@ -135,6 +144,7 @@ pub const SCENES: [MeasureScene; 5] = [
         gate: false,
         light: Fixed,
         field: false,
+        game: None,
     },
 ];
 
@@ -203,6 +213,7 @@ const fn light_scene(
         gate: false,
         light,
         field: false,
+        game: None,
     }
 }
 
@@ -232,6 +243,77 @@ const fn with_field(scene: &MeasureScene, key: &'static str, title: &'static str
     }
 }
 
+/// Ein echtes Spiel (Issue #370): neu begonnen wie aus dem Menü, mit Spieler, Tageslicht,
+/// Protokoll und Autosave. Die Stände liegen neben der Ergebnisdatei ([`MeasureScene::saves`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Game {
+    /// Starttag, 1-basiert.
+    pub day: u64,
+    /// Er geht den festen Weg ([`stroll`]), statt zu stehen.
+    pub walks: bool,
+}
+
+/// Weitere Szenen von `--messen spiel`, alle zur Information.
+pub const GAME_SCENES: [MeasureScene; 3] = [
+    // Dieselbe Stelle wie die Gate-Szene. Nicht um 07:00, dem Beginn des Spiels: Die Sonne
+    // geht erst um 07:42 auf, und ohne ihre Schatten ist das Bild billiger.
+    game_scene(
+        "spiel_treppenhaus",
+        "Spiel: Treppenhaus Haus A, 08:00",
+        (8, 0),
+        TimeScale::X1,
+        HALLWAY,
+        PLAY_DAY,
+        false,
+    ),
+    // Bei 120× vergeht je Sekunde eine halbe Stunde. 04:00 liegt also zwei Sekunden nach dem
+    // Einlaufen und in 60 s noch einmal.
+    game_scene(
+        "spiel_120x",
+        "Spiel: Übersicht über 04:00",
+        (0, 30),
+        TimeScale::X120,
+        OVERVIEW,
+        START_DAY,
+        false,
+    ),
+    game_scene(
+        "spiel_gang",
+        "Spiel: Gang von der Wohnung zur Bäckerei und zurück",
+        (8, 0),
+        TimeScale::X1,
+        SceneView::FirstPerson {
+            foot: Vec3::new(stroll::WAY[0].x, 0.0, stroll::WAY[0].y),
+            yaw: 90.0,
+        },
+        PLAY_DAY,
+        true,
+    ),
+];
+
+const fn game_scene(
+    key: &'static str,
+    title: &'static str,
+    (hour, minute): (u64, u64),
+    scale: TimeScale,
+    view: SceneView,
+    day: u64,
+    walks: bool,
+) -> MeasureScene {
+    MeasureScene {
+        key,
+        title,
+        at: (hour, minute, 0),
+        scale,
+        view,
+        all_lod0: false,
+        gate: false,
+        light: Day,
+        field: false,
+        game: Some(Game { day, walks }),
+    }
+}
+
 /// Jede Gate-Szene ohne und gleich danach mit Lichtfeld: So trifft Wärme beide gleich.
 pub fn field_scenes() -> Vec<&'static MeasureScene> {
     SCENES
@@ -241,9 +323,24 @@ pub fn field_scenes() -> Vec<&'static MeasureScene> {
         .collect()
 }
 
-/// Alle Szenen eines Laufs, `daylight` wie in `args::Measure`.
-pub fn scenes(daylight: bool) -> Vec<&'static MeasureScene> {
-    let more: &[MeasureScene] = if daylight { &LIGHT_SCENES } else { &[] };
+/// Was nach den fünf festen Szenen noch kommt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum More {
+    #[default]
+    Nothing,
+    /// `--messen licht`
+    Daylight,
+    /// `--messen spiel`
+    Game,
+}
+
+/// Alle Szenen eines Laufs.
+pub fn scenes(more: More) -> Vec<&'static MeasureScene> {
+    let more: &[MeasureScene] = match more {
+        More::Nothing => &[],
+        More::Daylight => &LIGHT_SCENES,
+        More::Game => &GAME_SCENES,
+    };
     SCENES.iter().chain(more).collect()
 }
 
@@ -255,16 +352,37 @@ impl MeasureScene {
             SceneView::FirstPerson { .. } => (None, None),
             SceneView::Point { cam, floor } => (Some(cam.to_owned()), floor),
         };
+        let first_person = matches!(self.view, SceneView::FirstPerson { .. });
         Args {
-            day: Some(START_DAY),
+            player: match self.game {
+                Some(_) => PlayerChoice::Game,
+                None => PlayerChoice::None,
+            },
+            observe: self.game.is_some() && !first_person,
+            scale_given: self.game.is_some(),
+            day: Some(self.game.map_or(START_DAY, |g| g.day)),
             at: Some(self.at),
             scale: self.scale,
-            first_person: matches!(self.view, SceneView::FirstPerson { .. }),
+            first_person,
             cam,
             floor,
             light: Some(self.light),
             field: self.field,
             ..base
+        }
+    }
+
+    /// Ordner für die Stände der Szene, wenn sie ein Spiel ist: neben ihrer Ergebnisdatei, nie
+    /// der des Spielers.
+    pub fn saves(&self, out: &Path) -> Option<PathBuf> {
+        self.game.map(|_| out.with_extension("staende"))
+    }
+
+    /// Verlangtes 1-%-Tief. Für 120× nennt der Plan 30 FPS.
+    pub fn target_fps(&self) -> f32 {
+        match self.scale {
+            TimeScale::X120 => 30.0,
+            _ => TARGET_FPS,
         }
     }
 }
@@ -307,6 +425,9 @@ pub struct SceneResult {
     pub long: Option<LongFrames>,
     /// Was die Grafikkarte zu zeichnen hat, beim Einlaufen gezählt.
     pub drawing: Option<Drawing>,
+    /// Hauptthread je Bild samt Takt (Millisekunden): Mittel, und was 99 % aller Bilder
+    /// schaffen. `None`, wenn sich kein Bild zuordnen ließ.
+    pub main_ms: Option<(f32, f32)>,
     /// Wie die Bilder ins Fenster kommen ([`present`]); `None`, wenn es unbekannt ist.
     pub present: Option<String>,
     /// Zeiten der Grafikkarte, nur mit `--messen gpu` und wenn sie welche liefert.
