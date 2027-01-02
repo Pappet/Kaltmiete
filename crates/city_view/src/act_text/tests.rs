@@ -697,6 +697,9 @@ fn status_mit_restdauer() {
         let want = format!("Erschöpfung · noch {want} h Schlaf");
         assert_eq!(line("exhaustion", remaining), want);
     }
+    // Woher der Kater kommt, steht dabei (Notiz 0107).
+    let hangover = line("hangover", 9 * hour);
+    assert_eq!(hangover, "Kater, zu viel getrunken · noch etwa 9 h");
     assert_eq!(status(&[], &registry), "");
     let both = [("cold".to_owned(), day), ("exhaustion".to_owned(), hour)];
     assert_eq!(status(&both, &registry).lines().count(), 2);

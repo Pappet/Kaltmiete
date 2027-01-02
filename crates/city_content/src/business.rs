@@ -690,7 +690,7 @@ DistrictDef(
         let reg = fixture();
         assert_eq!(
             reg.businesses.keys().collect::<Vec<_>>(),
-            ["bakery", "kiosk"]
+            ["bakery", "kiosk", "pub"]
         );
         assert_eq!(reg.businesses["kiosk"].assortment.len(), 8);
         let reg = with_shop(|_| {});

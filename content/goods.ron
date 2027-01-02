@@ -2,6 +2,7 @@
 // `gains` wirkt beim Verzehr (`ConsumeTag`), nicht beim Kauf.
 // `unpaid_goods` und `paid_goods` sind keine Content-Tags, sie folgen aus dem
 // Status eines Postens (unbezahlt in der Tasche bzw. eigene Ware).
+// `alcohol` (Notiz 0107): Gläser Alkohol je Stück, ein Bier ist eins. Zählt für den Kater.
 // `size` (Issue #79): Small und Medium passen in Tasche oder Hand (Volumen 1
 // und 2), Large nur in eine Hand, Bulky nur in beide Hände. Ohne `size` ist
 // die Ware Portionsware: nur in Tasche oder Objekt, ohne Volumen.
@@ -135,6 +136,7 @@ GoodsFile(
             price: 180,
             purchase_price: 80,
             gains: { "thirst": 8, "fun": 18 },
+            alcohol: 1,
             size: Some(Small),
             remains: Some("beer_empty"),
             model: Some("props/clutter/beer_bottle.glb"),
@@ -195,6 +197,56 @@ GoodsFile(
             gains: {},
             size: Some(Bulky),
             model: Some("props/clutter/cardboard_box.glb"),
+        ),
+        // Kneipe (Notiz 0107): Ware für den Verzehr am Platz. Ohne Größe, sie verlässt den Gastraum
+        // nicht, und ohne Pfand. Ein eigener Tag, damit sonst niemand sie isst oder austrinkt.
+        // Preise vorläufig, Frage an Peter.
+        Good(
+            id: "pub_beer",
+            name: "Bier vom Fass",
+            tags: ["pub_serving"],
+            price: 250,
+            purchase_price: 90,
+            gains: { "thirst": 8, "fun": 10 },
+            alcohol: 1,
+            model: Some("props/clutter/beer_glass_pils.glb"),
+        ),
+        // „Herrengedeck“: Wer so anfängt und noch etwas trinkt, hat am nächsten Tag oft einen Kater.
+        Good(
+            id: "pub_gedeck",
+            name: "Bier und Korn",
+            tags: ["pub_serving"],
+            price: 400,
+            purchase_price: 150,
+            gains: { "thirst": 8, "fun": 14 },
+            alcohol: 2,
+            model: Some("props/clutter/beer_glass_pils.glb"),
+        ),
+        Good(
+            id: "pub_lemonade",
+            name: "Limonade im Glas",
+            tags: ["pub_serving"],
+            price: 200,
+            purchase_price: 60,
+            gains: { "thirst": 20, "fun": 6 },
+        ),
+        Good(
+            id: "pub_coffee",
+            name: "Tasse Kaffee",
+            tags: ["pub_serving"],
+            price: 180,
+            purchase_price: 50,
+            gains: { "thirst": 15, "fun": 6 },
+            model: Some("props/clutter/coffee_cup_saucer.glb"),
+        ),
+        Good(
+            id: "pub_meal",
+            name: "Bulette mit Kartoffelsalat",
+            tags: ["pub_serving"],
+            price: 450,
+            purchase_price: 160,
+            gains: { "hunger": 50 },
+            model: Some("props/clutter/plate_meal.glb"),
         ),
     ],
 )

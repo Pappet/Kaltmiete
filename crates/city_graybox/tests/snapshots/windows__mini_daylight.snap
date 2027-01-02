@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/windows.rs
 expression: out
 ---
-119 Fenster in 62 von 65 Räumen
+122 Fenster in 65 von 68 Räumen
 a_cellar             -1  0  0.00 m² 233.64 m²     0 ‰
 a_flat_1_bath        +0  1  1.20 m²  13.44 m²   714 ‰  S 6.5
 a_flat_1_bedroom     +0  2  2.40 m²  23.04 m²   833 ‰  S 2.5, W -2.5
@@ -66,5 +66,8 @@ community_washroom   +0  1  1.20 m²  12.24 m²   784 ‰  N 25.0
 food_bank            +0  4  9.60 m²  53.04 m²  1000 ‰  N 36.2, N 39.8, O 15.0, O 18.0
 kiosk_shop           +0  2  4.80 m²  39.44 m²   973 ‰  N 16.6, N 20.4
 kiosk_storage        +0  2  2.40 m²  25.84 m²   743 ‰  S 17.0, S 20.0
+pub_storage          +0  1  1.20 m²  18.24 m²   526 ‰  N 39.5
+pub_taproom          +0  1  2.40 m²  60.84 m²   315 ‰  S 39.2
+pub_wc               +0  1  2.40 m²  10.64 m²  1000 ‰  N 35.5
 shelter_bath         +0  1  1.20 m²  22.04 m²   435 ‰  S 36.0
 shelter_dorm         +0  3  3.60 m²  56.84 m²   506 ‰  S 26.0, S 29.0, S 32.0

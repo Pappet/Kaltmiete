@@ -155,12 +155,14 @@ fn tick_agent(
     // dieser Stichprobe ein neuer Zähler.
     let mut started = Vec::new();
     for (id, def) in catalog {
-        if effects.active.contains_key(id) && !ended.contains(id) {
+        let running = effects.active.contains_key(id) && !ended.contains(id);
+        // Alkohol baut der Körper auch währenddessen ab.
+        if running && !matches!(def.trigger, StatusTrigger::Alcohol { .. }) {
             continue;
         }
         let old = effects.progress.remove(id).unwrap_or_default();
         let (progress, source) = count(world, entity, &def.trigger, old, &sample);
-        if let Some(source) = source {
+        if let Some(source) = source.filter(|_| !running) {
             started.push((id, def.intensity.start, source));
         }
         if progress != TriggerProgress::default() {
@@ -279,6 +281,14 @@ fn count(
                 pausing(0)
             }
         }
+        StatusTrigger::Alcohol { .. } => {
+            let ticks = old.ticks.saturating_sub(PERIOD);
+            if ticks > 0 {
+                return (TriggerProgress { ticks, ..old }, None);
+            }
+            let source = old.sampled.then_some(StatusSource::Alcohol);
+            (TriggerProgress::default(), source)
+        }
     }
 }
 
@@ -299,5 +309,7 @@ fn need_value(world: &World, entity: Entity, need: &str, now: SimTime) -> Option
     )
 }
 
+#[cfg(test)]
+mod alcohol_tests;
 #[cfg(test)]
 mod tests;

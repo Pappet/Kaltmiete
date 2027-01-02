@@ -41,6 +41,7 @@ pub(super) fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -
         remains: None,
         model: None,
         deposit: Money::ZERO,
+        alcohol: 0,
     }
 }
 

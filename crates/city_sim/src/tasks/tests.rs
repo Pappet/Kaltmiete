@@ -1846,6 +1846,7 @@ fn goods_registry_priced(price: Money) -> Registry {
             remains: None,
             model: None,
             deposit: Money::ZERO,
+            alcohol: 0,
         },
     );
     let base = Interaction {

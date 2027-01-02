@@ -79,6 +79,7 @@ fn plaetze_drehen_mit_dem_moebel() {
     // Abstand vor der Mitte: Männer und Frauen.
     let want = |object: &str| match object {
         "sofa" => [0.4605, 0.49],
+        "pub_chair" => [0.2805, 0.31],
         "toilet" => [0.3905, 0.42],
         "bed" => [0.15; 2],
         "bed_metal" => [0.12; 2],

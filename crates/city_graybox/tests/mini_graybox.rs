@@ -37,8 +37,8 @@ fn floors_cover_every_rect() {
     let gb = graybox(&reg);
     let (spaces, findings) = city_graybox::spaces(def, layout);
     assert!(findings.is_empty(), "{findings:?}");
-    // 65 Räume und 11 Außenzonen (content/districts/README.md).
-    assert_eq!(spaces.iter().filter(|s| !s.is_outdoor()).count(), 65);
+    // 68 Räume und 11 Außenzonen (content/districts/README.md).
+    assert_eq!(spaces.iter().filter(|s| !s.is_outdoor()).count(), 68);
     assert_eq!(spaces.iter().filter(|s| s.is_outdoor()).count(), 11);
     for s in &spaces {
         let floors: Vec<_> = gb
@@ -186,8 +186,8 @@ fn every_door_has_an_opening_on_a_shared_wall() {
             );
         }
     }
-    assert_eq!(doors, 61);
-    assert_eq!(gb.openings.len(), 61);
+    assert_eq!(doors, 64);
+    assert_eq!(gb.openings.len(), 64);
 }
 
 /// Der Rand jedes Raums ist bis auf die Öffnungen von Wänden bedeckt, über
@@ -421,8 +421,8 @@ fn floor_cutout_above_every_stair() {
     assert_eq!(cut_rooms, 2 * gb.stairs.len());
 }
 
-/// Die fünf Lücken aus dem Ist-Stand werden genau als `Filler` erzeugt
-/// (25, 96, 96, 40 und 24 m²) und sind ringsum von Wänden umschlossen.
+/// Die vier Lücken aus dem Ist-Stand werden genau als `Filler` erzeugt
+/// (25, 96, 40 und 24 m²) und sind ringsum von Wänden umschlossen.
 #[test]
 fn holes_are_filled() {
     let reg = registry();
@@ -448,12 +448,11 @@ fn holes_are_filled() {
         ("bakery_house", 0, 40),
         ("community_center", 0, 24),
         ("house_a", 0, 25),
-        ("house_b", 0, 96),
         ("house_c", 1, 96),
     ]
     .map(|(b, f, a)| (b.to_owned(), f, a));
     assert_eq!(fillers, expected);
-    assert_eq!(gb.holes.len(), 5);
+    assert_eq!(gb.holes.len(), 4);
     let h = gb.holes.iter().find(|h| h.building == "house_a").unwrap();
     assert_eq!(h.rect, PlanRect::new(15_000, -5_000, 20_000, 0));
     for hole in &gb.holes {

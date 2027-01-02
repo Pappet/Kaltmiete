@@ -18,6 +18,7 @@ pub(super) fn cold() -> StatusEffectDef {
     StatusEffectDef {
         id: "cold".into(),
         name: "Erkältung".into(),
+        cause: None,
         trigger: StatusTrigger::ColdExposure {
             below_c: 16.0,
             hours: 8.0,
@@ -71,7 +72,7 @@ pub(super) fn active(sim: &SimWorld, entity: Entity, id: &str) -> Option<ActiveS
 fn unknown_status_or_agent_changes_nothing() {
     let (mut sim, agents) = world_with(1);
     let base = sim.state_hash();
-    assert!(!sim.set_status_for_test(AgentId(1), "hangover", 0.5));
+    assert!(!sim.set_status_for_test(AgentId(1), "seasick", 0.5));
     assert!(!sim.set_status_for_test(AgentId(99), "cold", 0.5));
     assert!(!end_status(sim.world_mut(), agents[0], "cold"));
     assert_eq!(sim.state_hash(), base);

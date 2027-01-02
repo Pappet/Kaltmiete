@@ -102,4 +102,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0102 | Fenster mit Rahmen | vorgeschlagen, drei Punkte festgelegt, der Rest vorläufig |
 | 0103 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | vorgeschlagen, eine Frage an Peter |
 | 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
-| 0105 | Konzept: eine Eckkneipe für das Viertel | vorgeschlagen, sechs Fragen an Peter |
+| 0105 | Konzept: eine Eckkneipe für das Viertel | angenommen, sechs Punkte festgelegt |
+| 0107 | Kneipe und Kater | vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), neun vorläufig |

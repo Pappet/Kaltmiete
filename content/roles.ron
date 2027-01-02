@@ -166,5 +166,41 @@ RolesFile(
             age_range: (18, 63),
             gear_bag: true,
         ),
+        // Kneipe (Notiz 0107): je Abend eine Person, rund 9 € je Stunde wie im Kiosk. Altersspanne
+        // wie „Arbeitslos“, damit dieselben Personen entstehen wie vorher.
+        RoleDef(
+            id: "publican",
+            name: "Wirt",
+            workplace_kind: Some("pub"),
+            shifts: [
+                ShiftDef(
+                    days: [Tuesday, Wednesday, Thursday],
+                    start_minute: 960, // 16:00
+                    end_minute: 1380,  // 23:00
+                    jitter_minutes: 10,
+                ),
+            ],
+            duty_tags: ["counter.serve", "checkout.pay"],
+            staff_access: ["pub"],
+            weekly_wage: 190,
+            age_range: (18, 63),
+        ),
+        RoleDef(
+            id: "bar_staff",
+            name: "Bedienung",
+            workplace_kind: Some("pub"),
+            shifts: [
+                ShiftDef(
+                    days: [Friday, Saturday, Sunday],
+                    start_minute: 960, // 16:00
+                    end_minute: 1380,  // 23:00
+                    jitter_minutes: 10,
+                ),
+            ],
+            duty_tags: ["counter.serve", "checkout.pay"],
+            staff_access: ["pub"],
+            weekly_wage: 190,
+            age_range: (18, 63),
+        ),
     ],
 )

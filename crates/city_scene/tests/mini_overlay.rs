@@ -115,7 +115,7 @@ fn agent_lines_follow_the_phase() {
     let who = "Peter Schwarz · Bäcker · LOD 2";
     let baker = m.baker;
     // Ein-Schritt-Tasks tragen die ID ihrer Interaktion.
-    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:02:51"]);
+    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:02:13"]);
     m.sim.run_until(SimTime::at(1, 4, 40), true);
     assert_eq!(m.lines(baker), [who, "—"]);
     // Im Spiel steht dasselbe ohne LOD und IDs.

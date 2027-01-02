@@ -591,7 +591,7 @@ fn rule_7_unknown_status_references() {
     reg.insert_status_effect(effect).unwrap();
     let sleep = reg.interactions.get_mut("bed.sleep").unwrap();
     // Bekannte Effekte sind kein Befund.
-    for status in ["exhaustion", "hangover"] {
+    for status in ["exhaustion", "seasick"] {
         sleep.conditions.push(Condition::HasStatus(status.into()));
         sleep.effects.push(Effect::SetStatus {
             status: status.into(),
@@ -606,8 +606,8 @@ fn rule_7_unknown_status_references() {
         "`glamour` im Auslöser",
         "`appetite` in `need_decay`",
         "`juggle` in `utility_by_tag`",
-        "`hangover` in HasStatus",
-        "`hangover` in SetStatus",
+        "`seasick` in HasStatus",
+        "`seasick` in SetStatus",
     ] {
         assert!(text.contains(needle), "`{needle}` fehlt:\n{text}");
     }

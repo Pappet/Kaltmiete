@@ -54,5 +54,18 @@ BusinessesFile(
                 Offer(good: "beer_crate_empty", target: 2, supply: Delivery(every_hours: 24, lead_minutes: 120)),
             ],
         ),
+        // Kneipe (Notiz 0107). Gekocht wird nicht: Auch das Essen kommt fertig mit der Lieferung.
+        Business(
+            id: "pub",
+            name: "Kneipe",
+            staff_roles: ["publican", "bar_staff"],
+            assortment: [
+                Offer(good: "pub_beer", target: 40, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                Offer(good: "pub_gedeck", target: 20, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                Offer(good: "pub_lemonade", target: 20, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                Offer(good: "pub_coffee", target: 20, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                Offer(good: "pub_meal", target: 25, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+            ],
+        ),
     ],
 )

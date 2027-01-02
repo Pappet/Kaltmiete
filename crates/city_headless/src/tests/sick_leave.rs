@@ -14,6 +14,7 @@ pub(super) fn registry_with_cold() -> Registry {
         StatusEffectDef {
             id: "cold".into(),
             name: "Erkältung".into(),
+            cause: None,
             trigger: StatusTrigger::ColdExposure {
                 below_c: -50.0,
                 hours: 8.0,

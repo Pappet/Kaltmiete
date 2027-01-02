@@ -22,6 +22,9 @@ fn jede_ware_mit_groesse_nennt_ein_modell() {
         assert!(good.model.is_some(), "`{}` ohne Modell", good.id);
     }
     let bulk: Vec<&str> = bulk.iter().map(|g| g.id.as_str()).collect();
+    // Was die Kneipe ausschenkt, verlässt sie nicht (Notiz 0107).
+    let (pub_goods, bulk): (Vec<_>, Vec<_>) = bulk.into_iter().partition(|g| g.starts_with("pub_"));
+    assert_eq!(pub_goods.len(), 5, "{pub_goods:?}");
     assert_eq!(bulk, ["food_parcel", "groceries", "ready_meal"]);
 }
 

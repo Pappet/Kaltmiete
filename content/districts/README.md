@@ -27,7 +27,7 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
  -40 ┌─ Hof West (backyard) ──┬ Hof Ost (backyard_east) ┐
  -24 ├──────── Haus A ───────┐ ├──────── Haus B ───────┐ ┌──────── Haus C ───────┐
      │ 3 Etagen + Keller     │ │ 4 Etagen              │ │ 2 Etagen              │
-     │ EG: a_flat_1, a_flat_2│ │ EG: Maklerbüro        │ │ EG: c_flat_1, c_flat_2│
+     │ EG: a_flat_1, a_flat_2│ │ EG: Maklerbüro, Kneipe│ │ EG: c_flat_1, c_flat_2│
      │     (Bruchbude)       │ │ 1.–3.: b_flat_1..6    │ │ 1.: c_flat_3 (leer)   │
      │ 1.–2.: a_flat_3..6    │ │                       │ │                       │
    0 ├──── sidewalk_a ───────┴─┴──── sidewalk_b ───────┴─┴──── sidewalk_c ───────┤
@@ -71,6 +71,11 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   sie nur offen, solange Personal im Dienst ist; Bestand, Lieferung bzw.
   Backen und Ladenschluss gelten nur für sie. Das Maklerbüro hat keinen
   Verweis und bleibt bei seinen Öffnungszeiten.
+- **Kneipe** (Di–So 16:00–23:00, Betrieb `pub`, Notizen 0105 und 0107) im Erdgeschoss von Haus B, rechts
+  vom Treppenhaus: Gastraum mit Tresen, zwei Bestellplätzen, Schlange und zehn Stühlen, dahinter ein
+  `StaffOnly`-Lager mit Personaltisch, Wasserhahn und Toilette und ein Gäste-WC. Das WC hat die
+  Öffnungszeit des Gastraums, sonst hielte die Aktionswahl es auch für erreichbar, wenn zu ist. Der Wirt
+  (`a_flat_5`) arbeitet Di–Do, die Bedienung (`b_flat_4`) Fr–So.
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00) mit zwei
   Ausgaben ohne Personal (`food_bank_counter_1/_2`, Notiz 0027),
   Notunterkunft mit vier Betten und Bad. Schlafsaal und Bad der
@@ -91,7 +96,7 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   schlechter (`heat_loss_per_hour: Some(0.08)`, Standard 0,055 aus
   `balance.ron`).
 - **Warteschlangen** (2.2, Notiz 0024): Laden der Bäckerei und Kiosk haben
-  je eine Schlange (`bakery_queue_1`, `kiosk_queue_1`, Objekttyp `queue` mit
+  je eine Schlange (`bakery_queue_1`, `kiosk_queue_1`, die Kneipe `pub_queue_1`, Objekttyp `queue` mit
   sechs Warteplätzen) für die Übergabe an der Theke. Im Kiosk bedient die
   Schlange beide Theken.
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
@@ -100,8 +105,8 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
 
 ### Belegung
 
-13 Haushalte mit zusammen 30 Personen: 2 Bäcker, 2 Verkäufer, 11 Pendler,
-7 Rentner, 8 Arbeitslose. Jede Wohnung trägt ihre Belegung
+13 Haushalte mit zusammen 30 Personen: 2 Bäcker, 2 Verkäufer, ein Wirt, eine Bedienung,
+11 Pendler, ein Handwerker, 7 Rentner, 4 Arbeitslose, ein Flaschensammler. Jede Wohnung trägt ihre Belegung
 (`occupancy: Some(Household(members: [...]))`, `Player` oder `Vacant`).
 `SimWorld::populate_district` erzeugt daraus Möbel, Haushalte und Bewohner mit
 Namen aus `content/names.ron` (Notiz 0011).

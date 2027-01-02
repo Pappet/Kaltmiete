@@ -333,7 +333,7 @@ fn laibungen_teilen_sich_auf_der_wandlinie() {
             assert_eq!(faces[0].place, want, "{w:?} {facing:?}");
         }
     }
-    assert_eq!(mini.gb.windows.len(), 119);
+    assert_eq!(mini.gb.windows.len(), 122);
 }
 
 /// Oberseiten im Schnitt sind draußen, auch die der Treppenwände. Stufen,

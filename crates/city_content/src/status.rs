@@ -29,6 +29,9 @@ pub struct StatusEffectDef {
     pub id: String,
     /// Anzeigename auf Deutsch.
     pub name: String,
+    /// Woher er kommt, als kurzer Text für die Anzeige des Spielers, etwa „zu viel getrunken“.
+    #[serde(default)]
+    pub cause: Option<String>,
     pub trigger: StatusTrigger,
     pub intensity: IntensityDef,
     pub end: StatusEnd,
@@ -67,6 +70,13 @@ pub enum StatusTrigger {
         need: String,
         below: f32,
         hours: f32,
+    },
+    /// Zu viel Alkohol (Notiz 0107): Jedes Glas (`GoodsDef::alcohol`) wirkt `hours_per_glass`
+    /// Spielstunden nach, mehrere nacheinander. Stehen nach einem Glas mindestens
+    /// `from_hours` an, beginnt der Effekt, sobald alles abgebaut ist, also am Morgen danach.
+    Alcohol {
+        hours_per_glass: f32,
+        from_hours: f32,
     },
 }
 
@@ -176,6 +186,16 @@ impl StatusEffectDef {
                     ),
                 );
             }
+            StatusTrigger::Alcohol {
+                hours_per_glass,
+                from_hours,
+            } => require(
+                valid_hours(*hours_per_glass) && valid_hours(*from_hours),
+                format!(
+                    "Alkohol: {hours_per_glass} h je Glas und Schwelle {from_hours} h müssen \
+                     zwischen 5 Minuten und {MAX_HOURS} h liegen"
+                ),
+            ),
         }
         let i = &self.intensity;
         require(
@@ -404,10 +424,10 @@ mod tests {
     }
 
     #[test]
-    fn shipped_content_has_cold_and_exhaustion() {
+    fn shipped_content_has_its_effects() {
         let reg = fixture();
         let ids: Vec<&str> = reg.status_effects.keys().map(String::as_str).collect();
-        assert_eq!(ids, ["cold", "exhaustion"]);
+        assert_eq!(ids, ["cold", "exhaustion", "hangover"]);
         let def = &reg.status_effects["cold"];
         assert_eq!(
             def.trigger,

@@ -144,7 +144,7 @@ fn raumlicht_in_mini() {
     let night = mini.scene(&sim);
     let lights = mini.lights(&night, sim.now(), None);
     let keys: Vec<PlaceId> = lights.iter().map(|l| l.place).collect();
-    assert_eq!(keys.len(), 65);
+    assert_eq!(keys.len(), 68);
     assert!(keys.is_sorted());
     let sleeps = |v: &AgentVisual| v.label.ends_with("· Schlafen");
     let in_room = |place| {
@@ -184,7 +184,10 @@ fn raumlicht_in_mini() {
     };
     assert_eq!(on(1, 12), ["estate_agency", "bakery", "food_bank", "kiosk"]);
     assert_eq!(on(2, 12), ["estate_agency", "bakery", "kiosk"]);
-    assert_eq!(on(1, 17), ["kiosk"]);
+    // Dienstagabend die Kneipe samt WC (Notiz 0107), montags ist Ruhetag.
+    assert_eq!(on(1, 17), ["kiosk", "pub", "washroom"]);
+    assert_eq!(on(1, 22), ["pub", "washroom"]);
+    assert_eq!(on(0, 17), ["kiosk"]);
     assert_eq!(on(6, 12), [""; 0]);
 
     // Der Spieler zählt mit, im Wohnzimmer an der Ecke reicht das Tageslicht.
@@ -448,7 +451,7 @@ fn jede_kapsel_steht_in_einem_ort() {
 #[test]
 fn ort_auf_der_tuerlinie() {
     let mini = Mini::new();
-    assert_eq!(mini.graybox.openings.len(), 61);
+    assert_eq!(mini.graybox.openings.len(), 64);
     for o in &mini.graybox.openings {
         let (first, second) = if o.a_first { (o.a, o.b) } else { (o.b, o.a) };
         let mid = (o.edge.from + o.edge.to) / 2;

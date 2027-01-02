@@ -292,7 +292,7 @@ fn populate_opens_accounts() {
             (start.household, false)
         );
     }
-    for unit in ["bakery", "kiosk", "estate_agency"] {
+    for unit in ["bakery", "kiosk", "estate_agency", "pub"] {
         let account = ledger.get(&AccountId::business("mini", unit)).unwrap();
         assert_eq!((account.balance, account.overdraft), (start.business, true));
     }
@@ -310,11 +310,11 @@ fn populate_opens_accounts() {
     // Dazu ein Kautionskonto je Haushalt (Issue #55): 13 × 288 €.
     let n = households.0.len() as i64;
     assert_eq!(n, 13);
-    assert_eq!(ledger.accounts().count() as i64, n + 3 + 5 + n);
+    assert_eq!(ledger.accounts().count() as i64, n + 4 + 5 + n);
     let deposits = Money::from_euros(3_744);
     assert_eq!(
         ledger.total_opening(),
-        Money(start.household.cents() * n + start.business.cents() * 3 + start.owner.cents() * 5)
+        Money(start.household.cents() * n + start.business.cents() * 4 + start.owner.cents() * 5)
             + deposits
     );
     // Alle Räume der Bäckerei gehören zum Betriebskonto.
@@ -338,7 +338,7 @@ fn populate_opens_accounts() {
             .balance(&AccountId::business("mini_2", "bakery")),
         Some(start.business)
     );
-    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 8 + n));
+    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 9 + n));
 }
 
 /// Abnahme #50: Am Montag 08:00 bekommt jeder Haushalt die Summe der
@@ -454,6 +454,7 @@ fn weekly_wages_reach_every_household() {
             let payer = match role.as_str() {
                 "baker" => Party::Account(bakery.clone()),
                 "shopkeeper" => Party::Account(AccountId::business("mini", "kiosk")),
+                "publican" | "bar_staff" => Party::Account(AccountId::business("mini", "pub")),
                 // Der Handwerker arbeitet in der Außenwelt (Issue #54).
                 "commuter" | "craftsman" => Party::OutsideWorld(FlowCategory::CommuterWage),
                 other => panic!("unerwarteter Lohn für {other}"),

@@ -873,6 +873,7 @@ pub fn advance_interactions(
         if let Some(needs) = needs {
             *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
         }
+        crate::status::drink_alcohol(world, agent_entity, settled.plan.alcohol);
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
         release_item(world, agent_id, &active);

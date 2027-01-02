@@ -1373,6 +1373,8 @@ pub struct GoodsPlan {
     pub deposit: Money,
     /// Bedürfnisgewinne des verbrauchten Postens (`ConsumeTag`).
     pub gains: BTreeMap<String, i32>,
+    /// Gläser Alkohol im verbrauchten Posten (Notiz 0107).
+    pub alcohol: u32,
     /// Sicht des Akteurs nach dem Plan.
     pub held_after: Vec<HeldGoods>,
     /// Index in `changes`, dessen Ergebnis-ID ein `bind` bekommt
@@ -1821,6 +1823,7 @@ pub(crate) fn plan_effects(
                 for (need, gain) in &def.gains {
                     *plan.gains.entry(need.clone()).or_default() += gain;
                 }
+                plan.alcohol += u32::from(def.alcohol);
                 // Rest (Issue #79) am Platz des verbrauchten Stücks. In der
                 // Schätzung steht er nur in der Sicht.
                 let at = match eaten.slot {

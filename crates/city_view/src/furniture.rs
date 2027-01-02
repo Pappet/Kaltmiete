@@ -81,9 +81,10 @@ impl Kind {
             "bed" | "bed_metal" => Kind::Sleep,
             "toilet" | "shower" | "faucet" => Kind::Sanitary,
             "stove" | "fridge" | "kitchen_sink" | "bakery_oven" => Kind::Kitchen,
-            "sofa" | "tv" | "crt_tv" => Kind::Seating,
+            "sofa" | "tv" | "crt_tv" | "pub_chair" => Kind::Seating,
             "bakery_counter" | "kiosk_counter" | "bakery_display" | "kiosk_display"
-            | "standing_table" | "staff_table" | "food_bank_counter" => Kind::Shop,
+            | "standing_table" | "staff_table" | "food_bank_counter" | "pub_counter"
+            | "pub_tap" => Kind::Shop,
             "radiator" => Kind::Heating,
             "tram_stop" | "street_trash_can" => Kind::Street,
             _ => Kind::Other,

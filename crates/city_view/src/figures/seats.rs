@@ -60,7 +60,7 @@ struct Seat {
 }
 
 /// Alle Plätze. `tests::jeder_platz_steht_in_der_tabelle` hält sie mit dem Content zusammen.
-const SEATS: [Seat; 7] = [
+const SEATS: [Seat; 8] = [
     // Die Sitzfläche reicht bis 0,40 vor die Mitte und liegt 0,445 hoch.
     Seat {
         object: "sofa",
@@ -68,6 +68,16 @@ const SEATS: [Seat; 7] = [
         tag: "sit_relax",
         stance: Stance::Sit,
         ahead: Some(0.20),
+        height: [0.0, 0.0],
+    },
+    // Kneipe (Notiz 0107): Die Sitzfläche reicht bis 0,22 vor die Mitte und liegt 0,471 hoch. Der
+    // Slot liegt hinter der Lehne, weil vorn der Tisch steht.
+    Seat {
+        object: "pub_chair",
+        slot: "guest",
+        tag: "sit_relax",
+        stance: Stance::Sit,
+        ahead: Some(0.02),
         height: [0.0, 0.0],
     },
     // Das Becken reicht bis 0,30 vor die Mitte, die Brille liegt 0,436 hoch.

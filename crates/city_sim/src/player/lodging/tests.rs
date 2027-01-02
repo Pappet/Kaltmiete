@@ -244,7 +244,7 @@ fn raeumung_ausser_haus() {
     for paying in [false, true] {
         let mut t = tenant(4_000);
         t.until(SimTime::at(28, 7, 58));
-        t.act("bakery_shop", "bakery_display_1", "goods.take_bread");
+        t.act("bakery_shop", "bakery_display_2", "goods.take_bread");
         if paying {
             t.begin("bakery_shop", "bakery_counter_1", "checkout.pay");
         }

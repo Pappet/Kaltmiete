@@ -240,7 +240,7 @@ DistrictDef(
                     id: "a_flat_5",
                     kind: Apartment,
                     name: "Wohnung A5",
-                    occupancy: Some(Household(members: ["baker", "commuter", "craftsman", "unemployed"])),
+                    occupancy: Some(Household(members: ["baker", "commuter", "craftsman", "publican"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_5_living",
@@ -402,6 +402,78 @@ DistrictDef(
                     ],
                 ),
                 UnitDef(
+                    id: "pub",
+                    kind: Shop,
+                    // Eckkneipe (Notizen 0105 und 0107), rechts vom Treppenhaus. Länger als 23 Uhr
+                    // geht nicht: Eine Schicht endet spätestens um 23:30 (`roles.rs`).
+                    business: Some("pub"),
+                    name: "Kneipe",
+                    rooms: [
+                        RoomDef(
+                            id: "pub_taproom",
+                            kind: "pub",
+                            floor: 0,
+                            rect: GridRect(x: 68, y: -16, w: 16, h: 16),
+                            access: Public,
+                            // Montag ist Ruhetag.
+                            opening_hours: Some(OpeningHours(days: [Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday], open_minute: 960, close_minute: 1380)),
+                            capacity: 20,
+                            objects: [
+                                PlacedObjectDef(id: "pub_radiator", object_type: "radiator"),
+                                // Tresen aus zwei Stücken quer vor der Nordwand, Gäste im Süden. Am
+                                // rechten wird kassiert, am linken nimmt man sich sein Glas. Dahinter
+                                // steht das Personal; die Tür zum Lager führt in diesen Gang.
+                                PlacedObjectDef(id: "pub_counter_1", object_type: "pub_counter", pose: Some(PoseDef(x: 40.3, y: -6.3, rot: 0))),
+                                PlacedObjectDef(id: "pub_tap_1", object_type: "pub_tap", pose: Some(PoseDef(x: 37.78, y: -6.3, rot: 0))),
+                                // Zweiter Bestellplatz am selben Stück: Wer losgeht, hält seinen schon
+                                // frei. Mit nur einem kämen rund ein Fünftel weniger Gäste.
+                                PlacedObjectDef(id: "pub_tap_2", object_type: "pub_tap_side", pose: Some(PoseDef(x: 37.78, y: -6.3, rot: 0))),
+                                // Schlange vor dem Tresen, w1 im Osten (x 40,3) bis w6 (x 36,8).
+                                PlacedObjectDef(id: "pub_queue_1", object_type: "queue", pose: Some(PoseDef(x: 41.5, y: -4.6, rot: 270))),
+                                // Je zwei Stühle an einem Tisch (Kulisse, `decor/mini/kneipe.ron`).
+                                PlacedObjectDef(id: "pub_chair_1", object_type: "pub_chair", pose: Some(PoseDef(x: 37.6, y: -2.95, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_2", object_type: "pub_chair", pose: Some(PoseDef(x: 37.6, y: -1.45, rot: 180))),
+                                PlacedObjectDef(id: "pub_chair_3", object_type: "pub_chair", pose: Some(PoseDef(x: 38.85, y: -2.95, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_4", object_type: "pub_chair", pose: Some(PoseDef(x: 38.85, y: -1.45, rot: 180))),
+                                PlacedObjectDef(id: "pub_chair_5", object_type: "pub_chair", pose: Some(PoseDef(x: 40.1, y: -2.95, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_6", object_type: "pub_chair", pose: Some(PoseDef(x: 40.1, y: -1.45, rot: 180))),
+                                PlacedObjectDef(id: "pub_chair_7", object_type: "pub_chair", pose: Some(PoseDef(x: 41.35, y: -2.95, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_8", object_type: "pub_chair", pose: Some(PoseDef(x: 41.35, y: -1.45, rot: 180))),
+                                PlacedObjectDef(id: "pub_chair_9", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -2.95, rot: 0))),
+                                PlacedObjectDef(id: "pub_chair_10", object_type: "pub_chair", pose: Some(PoseDef(x: 34.6, y: -1.45, rot: 180))),
+                            ],
+                        ),
+                        RoomDef(
+                            id: "pub_storage",
+                            kind: "storage",
+                            floor: 0,
+                            rect: GridRect(x: 74, y: -24, w: 10, h: 8),
+                            access: StaffOnly,
+                            capacity: 2,
+                            objects: [
+                                PlacedObjectDef(id: "pub_staff_table", object_type: "staff_table"),
+                                PlacedObjectDef(id: "pub_staff_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "pub_staff_toilet", object_type: "toilet"),
+                            ],
+                        ),
+                        RoomDef(
+                            id: "pub_wc",
+                            kind: "washroom",
+                            floor: 0,
+                            rect: GridRect(x: 68, y: -24, w: 6, h: 8),
+                            access: Public,
+                            // Öffnungszeit wie der Gastraum: Ohne sie hielte die Aktionswahl das WC auch
+                            // dann für die nächste Toilette, wenn die Kneipe zu ist (Notiz 0107).
+                            opening_hours: Some(OpeningHours(days: [Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday], open_minute: 960, close_minute: 1380)),
+                            capacity: 2,
+                            objects: [
+                                PlacedObjectDef(id: "pub_toilet", object_type: "toilet"),
+                                PlacedObjectDef(id: "pub_faucet", object_type: "faucet"),
+                            ],
+                        ),
+                    ],
+                ),
+                UnitDef(
                     id: "b_flat_1",
                     kind: Apartment,
                     name: "Wohnung B1",
@@ -549,7 +621,7 @@ DistrictDef(
                     id: "b_flat_4",
                     kind: Apartment,
                     name: "Wohnung B4",
-                    occupancy: Some(Household(members: ["baker", "commuter", "unemployed"])),
+                    occupancy: Some(Household(members: ["baker", "commuter", "bar_staff"])),
                     rooms: [
                         RoomDef(
                             id: "b_flat_4_living",
@@ -1366,5 +1438,9 @@ DistrictDef(
         PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
         // Am Ende, damit die Nummern der anderen Portale bleiben (Issue #246).
         PortalDef(a: "community_hall", b: "community_washroom", kind: Door(lockable: false), position: Some((26.0, 16.5))),
+        // Kneipe, aus demselben Grund am Ende (Notiz 0107).
+        PortalDef(a: "pub_taproom", b: "sidewalk_b", kind: Door(lockable: true), position: Some((36.0, 0.0))),
+        PortalDef(a: "pub_taproom", b: "pub_storage", kind: Door(lockable: false), position: Some((39.5, -8.0))),
+        PortalDef(a: "pub_taproom", b: "pub_wc", kind: Door(lockable: false), position: Some((35.0, -8.0))),
     ],
 )
