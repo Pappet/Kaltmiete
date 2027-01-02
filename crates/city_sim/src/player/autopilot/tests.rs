@@ -2,6 +2,7 @@ use super::super::tests::{START, registry, stand_in, with_player};
 use super::super::{PlayerEventKind, place_of};
 use super::*;
 use crate::ai::{DecisionLog, PlaceIndex};
+use crate::climate::{PlaceClimate, RoomClimate, refresh_agent};
 use crate::day_plan::DayPlanTracker;
 use crate::economy::Ledger;
 use crate::execution::{TaskEvent, TaskEventKind};
@@ -543,7 +544,7 @@ fn accounts(world: &World) -> Ledger {
 /// und endet bei `end`. Eine offene Stelle und Gelegenheitsjobs gibt es nicht: Arbeit
 /// sucht nur der Spieler, das ist ein gewollter Unterschied (Notizen 0064, 0065). Ebenso geht nur
 /// der Bewohner von selbst in die Kneipe (Notiz 0107), und nur der
-/// Spieler wacht auf, wenn das Bett unbequem wird; hier sind beide gleich.
+/// Spieler wacht auf, wenn es ihm zu kalt wird; hier sind beide gleich.
 fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     let mut reg = registry();
     crate::test_support::without_openings(&mut reg);
@@ -552,7 +553,7 @@ fn zwilling(start: SimTime, end: SimTime, resident: bool) {
     for task in reg.tasks.values_mut() {
         task.residents_only = false;
     }
-    // Nur er wacht auf dem harten Bett auf.
+    // Nur er wacht in der kalten Wohnung auf.
     for interaction in reg.interactions.values_mut() {
         interaction.autopilot_wakes_below.clear();
     }
@@ -710,10 +711,10 @@ fn haushaltsaufgabe_kommt_und_geht() {
 
 mod switching;
 
-/// Notiz 0107: Im Autopilot steht er auf, wenn die Behaglichkeit im Schlaf unter 10 fiele. Hat er
-/// es schon beim Hinlegen unbequem, schläft er durch, und von Hand weckt ihn nichts.
+/// Notiz 0107: In der kalten Wohnung steht er im Autopilot auf, wenn die Behaglichkeit im Schlaf
+/// unter 10 fiele. Ist sie es schon beim Hinlegen, schläft er durch, und von Hand weckt ihn nichts.
 #[test]
-fn hartes_bett_weckt_nur_den_autopiloten() {
+fn kaelte_weckt_nur_den_autopiloten() {
     let sleep = |autopilot: bool, comfort: f32| {
         let (mut sim, player) = with_player(&registry(), &START);
         sim.run_until(NOON, true);
@@ -728,16 +729,32 @@ fn hartes_bett_weckt_nur_den_autopiloten() {
         for need in ["hunger", "thirst", "bladder", "hygiene"] {
             assert!(sim.set_need_for_test(id, need, 100.0));
         }
+        let cold = PlaceClimate {
+            indoor: true,
+            heat_loss_per_hour: 0.0,
+            temp: 8.0,
+        };
+        let room = sim
+            .world()
+            .resource::<PlaceIndex>()
+            .place_id("a_flat_2_room")
+            .unwrap();
+        let mut climate = sim.world_mut().resource_mut::<RoomClimate>();
+        climate.set_temperature(room, cold);
+        refresh_agent(sim.world_mut(), player);
         let bed = sim.world().resource::<ObjectIndex>().0[&object_id("mini", "a_flat_2_bed")];
-        let context = InteractionContext::npc(true, false);
+        let mut context = InteractionContext::npc(true, false);
+        if !autopilot {
+            context.mode = city_content::ExecutionMode::PlayerAuto;
+        }
         let world = sim.world_mut();
         let ends = start_interaction_in_world(world, player, bed, "bed.sleep", None, context, None);
         ends.unwrap() - NOON
     };
     let hour = SimTime::TICKS_PER_HOUR;
     let long = 7 * hour;
-    let woken = sleep(true, 30.0);
+    let woken = sleep(true, 20.0);
     assert!((hour..long).contains(&woken), "{woken}");
     assert!(sleep(true, 8.0) >= long);
-    assert!(sleep(false, 30.0) >= long);
+    assert!(sleep(false, 20.0) >= long);
 }

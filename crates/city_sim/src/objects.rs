@@ -1225,10 +1225,9 @@ fn release_item(world: &mut World, agent_id: AgentId, active: &ActiveInteraction
 /// auch wenn der Schlafblock im Plan noch läuft.
 pub const WAKE_BUFFER_TICKS: u64 = 65 * SimTime::TICKS_PER_MINUTE;
 
-/// Weckreiz des Spielers im Autopilot (`autopilot_wakes_below`, Notiz 0107): Auf seinem harten
-/// Bett sinkt die Behaglichkeit, und ein langer Mittagsschlaf brächte sie in den kritischen
-/// Bereich. Bewohner schlafen durch: In einer kalten Wohnung fänden sie sonst vor der Schicht
-/// keinen Schlaf mehr.
+/// Weckreiz des Spielers im Autopilot (`autopilot_wakes_below`, Notiz 0107): Ist seine Wohnung
+/// kalt, sinkt im Schlaf die Behaglichkeit, und er steht auf, bevor sie kritisch wird. Bewohner
+/// schlafen durch, sonst fänden sie vor der Schicht womöglich keinen Schlaf mehr.
 fn autopilot_wake(
     world: &World,
     agent_entity: Entity,

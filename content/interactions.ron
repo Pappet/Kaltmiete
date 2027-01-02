@@ -33,8 +33,8 @@ InteractionsFile(
             // (Issue #54, Nachtrag zu Notiz 0022; gleiche Schwelle wie
             // `NIGHT_HYGIENE_FLOOR` in `ai.rs`).
             wake_below: { "hunger": 15.0, "thirst": 15.0, "bladder": 15.0, "hygiene": 10.0 },
-            // Auf dem harten Bett der Startwohnung sinkt auch die Behaglichkeit: Der Spieler im
-            // Autopilot steht dann auf (Notiz 0107).
+            // In einer kalten Wohnung sinkt auch die Behaglichkeit: Der Spieler im Autopilot steht
+            // dann auf (Notiz 0107).
             autopilot_wakes_below: { "comfort": 10.0 },
         ),
         Interaction(

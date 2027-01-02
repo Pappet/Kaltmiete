@@ -44,9 +44,9 @@ festgelegt (Notiz 0105). Diese Notiz beschreibt, wie es gebaut ist.
 - **Nach der Kneipe duschten viele im Gemeindezentrum,** weil es ein paar Schritte näher liegt: 13 bis 16 % aller
   Duschen statt vorher 6 bis 7 %. Wer zu Hause eine Dusche hat, bewertet fremde jetzt fünf Punkte schlechter
   (`away_bath_points`). Wer keine hat, für den ändert sich nichts.
-- **Der Spieler verschlief seine Behaglichkeit.** Auf dem harten Bett der Startwohnung sank sie im Mittagsschlaf unter 10. Das
-  kam in 128 Läufen von „Vom Mieter zum Vermieter“ einmal vor, mit Kneipe wie ohne, jetzt aber auf einem geprüften Seed. Im
-  Autopilot steht er nun auf (`autopilot_wakes_below`), und es kommt nicht mehr vor. Für Bewohner gilt das nicht: In einer
+- **Der Spieler schlief in der eiskalten Wohnung weiter.** Fiel am Wochenende die Heizung aus, legte er sich bei 7 °C hin, und die
+  Behaglichkeit sank im Schlaf unter 10. Das kam in 128 Läufen von „Vom Mieter zum Vermieter“ einmal vor, mit Kneipe wie
+  ohne, jetzt aber auf einem geprüften Seed. Im Autopilot steht er nun auf (`autopilot_wakes_below`), und es kommt nicht mehr vor. Für Bewohner gilt das nicht: In einer
   kalten Wohnung fand sonst ein Pendler keinen Schlaf mehr (1 von 144 Jahresläufen).
 - **Die letzte Kiste kam nach Ladenschluss.** Der Autopilot fängt im Kistenjob keine Kiste mehr an, mit der er erst
   danach fertig würde. Die Lücke gab es schon, mit der Kneipe traf sie ein Testlauf.
@@ -149,7 +149,7 @@ Sie löst es nicht und lässt Mieter warten, wie schon in Notiz 0097.
 12. **Duschen außer Haus zählt fünf Punkte weniger.** Empfehlung: so lassen.
 13. **Darf die erste Rate ein paar Tage offen bleiben,** wenn gleich nach dem Kauf viel kaputtgeht? Empfehlung: ja, solange sie am
     nächsten Zahltag beglichen ist. Der Test prüft es so, die Bedingung ist weicher als vorher.
-14. **Der Autopilot steht auf, wenn das Bett unbequem wird.** Empfehlung: so lassen.
+14. **Der Autopilot steht auf, wenn es ihm im Schlaf zu kalt wird.** Empfehlung: so lassen.
 
 ## Folgen
 
