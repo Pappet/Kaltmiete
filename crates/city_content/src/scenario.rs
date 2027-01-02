@@ -138,6 +138,12 @@ pub enum ScenarioIntent {
         at: String,
         place: String,
     },
+    /// Der Spieler zahlt die Rechnung `bill` des Handwerkers, so weit sein Geld reicht (Notiz
+    /// 0097). Aufträge zählen im ganzen Viertel ab 0, die Rechnung trägt die Nummer ihres Auftrags.
+    PayBill {
+        at: String,
+        bill: u32,
+    },
 }
 
 impl ScenarioIntent {
@@ -152,7 +158,8 @@ impl ScenarioIntent {
             | Self::PayArrears { at, .. }
             | Self::AdvertiseFlat { at, .. }
             | Self::AnswerApplicant { at, .. }
-            | Self::StandAt { at, .. } => at,
+            | Self::StandAt { at, .. }
+            | Self::PayBill { at, .. } => at,
         }
     }
 
@@ -167,6 +174,7 @@ impl ScenarioIntent {
             Self::AdvertiseFlat { unit, .. } => Some((unit, "AdvertiseFlat")),
             Self::AnswerApplicant { at, .. } => Some((at, "AnswerApplicant")),
             Self::StandAt { place, .. } => Some((place, "StandAt")),
+            Self::PayBill { at, .. } => Some((at, "PayBill")),
             Self::Focus { .. } | Self::TimeScale { .. } => None,
         }
     }
@@ -234,6 +242,9 @@ pub fn resolve_intents(
             } => {
                 let (applicant, accept) = (*applicant, *accept);
                 Ok((time(at)?, Intent::AnswerApplicant { applicant, accept }))
+            }
+            ScenarioIntent::PayBill { at, bill } => {
+                Ok((time(at)?, Intent::PayBill { bill: *bill }))
             }
             ScenarioIntent::StandAt { at, place } => {
                 let pose = Intent::PlayerPose {
@@ -1244,18 +1255,23 @@ mod tests {
         );
         // Mängel im eigenen Haus (Notiz 0097).
         let decide = r#"DecideRepair(at: "1 09:00", object: "c_flat_1_bed_1", by: Craftsman)"#;
-        let scenario = parse(player, decide);
+        let pay_bill = r#"PayBill(at: "2 18:00", bill: 3)"#;
+        let scenario = parse(player, &format!("{decide}, {pay_bill}"));
         let object = object_id("mini", "c_flat_1_bed_1");
         let by = RepairBy::Craftsman;
         assert_eq!(
             resolve_intents(&content(), "mini", &scenario.intents).unwrap(),
-            [(SimTime::at(0, 9, 0), Intent::DecideRepair { object, by })]
+            [
+                (SimTime::at(0, 9, 0), Intent::DecideRepair { object, by }),
+                (SimTime::at(1, 18, 0), Intent::PayBill { bill: 3 }),
+            ]
         );
         for (player, intent, expected) in [
             ("", on, "`Autopilot` ohne Spieler"),
             ("", pay, "`PayArrears` ohne Spieler"),
             ("", report, "`ReportDefect` ohne Spieler"),
             ("", decide, "`DecideRepair` ohne Spieler"),
+            ("", pay_bill, "`PayBill` ohne Spieler"),
             ("", sleep, "`Choose` ohne Spieler"),
             (
                 "",

@@ -224,6 +224,7 @@ scenarios! {
     behobener_mangel: "behobener_mangel.ron", 97, true;
     figuren_taetigkeiten: "figuren_taetigkeiten.ron", 47, true;
     gelegenheitsjobs_8_tage: "gelegenheitsjobs_8_tage.ron", 97, true;
+    gepflegtes_haus: "gepflegtes_haus.ron", 2_503, false;
     hauskauf_29_tage: "hauskauf_29_tage.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     heizung_startwohnung: "heizung_startwohnung.ron", 47, true;
@@ -232,6 +233,7 @@ scenarios! {
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
     maengel_14_tage: "maengel_14_tage.ron", 97, true;
     maengel_7_tage: "maengel_7_tage.ron", 97, true;
+    mieter_zum_vermieter_36_tage: "mieter_zum_vermieter_36_tage.ron", 307, true;
     mini_14_tage: "mini_14_tage.ron", 97, true;
     mini_56_tage: "mini_56_tage.ron", 2_503, false;
     mini_56_tage_gebraucht: "mini_56_tage_gebraucht.ron", 2_503, true;
@@ -242,6 +244,7 @@ scenarios! {
     pfand_7_tage: "pfand_7_tage.ron", 47, true;
     pfand_spieler: "pfand_spieler.ron", 47, true;
     testspieler: "testspieler.ron", 97, true;
+    vernachlaessigtes_haus: "vernachlaessigtes_haus.ron", 2_503, true;
     vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     vermietung_29_tage: "vermietung_29_tage.ron", 97, true;
     vertretung_28_tage: "vertretung_28_tage.ron", 211, true;

@@ -1,0 +1,42 @@
+// Szenario „Gepflegtes Haus“ (M5, Notiz 0103): dieselbe Ausgangslage wie in
+// `vernachlaessigtes_haus`, Haus C mit einer kaputten Heizung in C1. Der Spieler ruft gleich den
+// Handwerker und zahlt die Rechnung am nächsten Abend, lange vor dem Ende der Frist. Beide Mieter
+// bleiben. Den Ablauf und jeden Betrag prüft ein Test auf den Seeds 1–5:
+//   cargo test --release -p city_headless --test hauspflege -- --nocapture
+//   cargo run --release -p city_headless -- --scenario scenarios/gepflegtes_haus.ron --check-determinism --report csv
+Scenario(
+    name: "Gepflegtes Haus, 56 Tage",
+    district: "mini",
+    seed: 1,
+    days: 56,
+    start: Some("1 10:00"),
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    player: Some((
+        balance: Some(300_000),
+        place: Some("sidewalk_c"),
+        house: Some("house_c"),
+    )),
+    intents: [
+        DecideRepair(at: "1 10:05", object: "c_flat_1_radiator", by: Craftsman),
+        PayBill(at: "2 18:00", bill: 0),
+    ],
+    expectations: [
+        // Wie `mini_56_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        RentReduction(heating_percent: 40, other_percent: 20),
+        PlayerRentOnTime(min_payments: 7),
+        Band(metric: Evictions, max: Some(0)),
+        RentOnTime,
+        RepairTime(max_hours: 72),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+    ],
+)

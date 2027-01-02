@@ -23,7 +23,7 @@ Mietverträge, Kaution, Mahnwesen, Mietminderung, Zufriedenheit und Auszug gibt 
 | 5.4 B | Auswahl im Postfach, Ansicht | 5.4 A | – | gleich |
 | 5.5 | Meldungen seiner Mieter im Postfach; Minderung und Auszug wirken schon, zu prüfen ist die Kette | 5.2, 5.3 | neu: Nachrichtenarten | gleich |
 | 5.6 | Profil `balance_mvp.ron`, erstes Haus in rund 7 Spieltagen | 5.1 | – | gleich, eigenes Profil |
-| 5.7 | Szenario „Vom Mieter zum Vermieter“ im Autopilot; der Autopilot lernt kaufen und vermieten | 5.4 A, 5.6 | – | gleich |
+| 5.7 | Szenario „Vom Mieter zum Vermieter“ im Autopilot; Kauf, Inserat und Zusage als Eingaben im Szenario (Notiz 0104) | 5.4 A, 5.6 | – | gleich |
 | 5.8 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“, Geld-Erhaltung über 56 Tage mit gekauftem Haus | 5.3, 5.4 A, 5.5 | – | gleich |
 
 Nach 5.2 laufen 5.3 und 5.4 A nebeneinander, 5.6 auch. Danach 5.5 und 5.4 B, zuletzt 5.7 und 5.8. Der
@@ -137,7 +137,8 @@ Gebaut ist überall die Empfehlung.
 7. **Zahlen auch die anderen Eigentümer Grundsteuer?** Festgelegt (Peter, 2027-01-01): nicht im MVP. Es änderte jeden Hash und das
    Geldband aus Notiz 0048.
 8. **Reparaturen bis 5.3 von selbst auf seine Kosten?** Erledigt mit Notiz 0097.
-9. **Kauft der Autopilot?** Festgelegt (Peter, 2027-01-01): erst mit 5.7.
+9. **Kauft der Autopilot?** Festgelegt (Peter, 2027-01-01): Der Autopilot kauft vorerst kein Haus. Das gilt auch nach 5.7;
+   dort steht der Kauf als Eingabe im Szenario (Notiz 0104).
 
 ## Folgen
 
