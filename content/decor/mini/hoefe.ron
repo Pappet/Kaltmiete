@@ -19,7 +19,7 @@ DecorFile(
         Standing(prop: "carpet_beater_rack", room: "backyard", x: 6.6, y: -17.6),
         Standing(prop: "tree_street", room: "backyard", x: 16, y: -17.4),
         Standing(prop: "park_bench", room: "backyard", x: 13.4, y: -19.4),
-        OnFloor(prop: "coffee_cup_togo", room: "backyard", x: 14.5, y: -19.3),
+        OnFloor(prop: "newspaper", room: "backyard", x: 14.55, y: -19.3, rot: 25),
         Standing(prop: "shrub", room: "backyard", x: 1, y: -19.1),
         Standing(prop: "shrub", room: "backyard", x: 2.2, y: -19.3),
         Standing(prop: "shrub", room: "backyard", x: 8.6, y: -19.3),
