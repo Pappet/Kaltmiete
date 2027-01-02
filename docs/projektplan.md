@@ -1673,7 +1673,7 @@ Jede Phase wird durch automatische Tests abgesichert, die in CI bei jedem Commit
 | Tick-Spitze | höchstens 8 ms | Auch um 04:00 bei Tagesplanung, Verschleiß und Zufriedenheit aller Agenten |
 
 - Tagesplanung, Verschleiß und Zufriedenheitsbewertung um 04:00 werden über mehrere Ticks verteilt.
-- Die CI zählt die Instruktionen für einen Spieltag; mehr als 10 % über dem eingetragenen Sollwert schlägt fehl. Ist die Mehrarbeit gewollt, zieht der Pull Request den Sollwert mit Begründung nach. Dazu prüft sie, dass die Simulation auch mit den Features des Spiels auf einem Thread rechnet. Laufzeiten misst sie nicht, sie schwanken auf den Runnern zu stark (vorläufig, Notiz 0072).
+- Die CI zählt die Instruktionen für einen Spieltag; mehr als 10 % über dem eingetragenen Sollwert schlägt fehl. Ist die Mehrarbeit gewollt, zieht der Pull Request den Sollwert mit Begründung nach. Dazu prüft sie, dass die Simulation auch mit den Features des Spiels auf einem Thread rechnet. Laufzeiten misst sie nicht, sie schwanken auf den Runnern zu stark (vorläufig, Notiz 0072). Für die Ansicht begrenzt ein Test die Dreiecke der Kulisse je Haus und draußen, ebenfalls mit 10 % über dem Sollwert (vorläufig, Notiz 0072).
 - Profiling mit Tracy wird mindestens einmal pro Phase systematisch durchgeführt und unter `docs/perf/` dokumentiert.
 
 ## Risiken und Gegenmaßnahmen

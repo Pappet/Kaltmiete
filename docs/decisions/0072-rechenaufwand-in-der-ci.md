@@ -108,3 +108,30 @@ Alles vorläufig, die Empfehlung ist jeweils gebaut:
    nachgezogen würde er nichts mehr melden.
 4. **Ein Spieltag mit 150 Bewohnern?** Empfehlung: ja. 300 dauern doppelt so lange.
 5. **Thread-Prüfung statt Zeitgrenze?** Empfehlung: ja.
+
+## Nachtrag: Dreiecke der Kulisse (Issue #371, 2027-01-02)
+
+Am 2027-01-01 wuchs die Kulisse über mehrere Pull Requests von 89.394 auf 731.368 Dreiecke. Die CI
+meldete nichts, denn für `city_view` prüft sie keine Kosten.
+
+**Vorläufig:** Der Test `crates/city_graybox/tests/kulisse_dreiecke.rs` zählt die Dreiecke der
+aufgestellten Kulisse je Haus und draußen und vergleicht mit `kulisse_dreiecke.txt` daneben. **Mehr
+als 10 % über dem Sollwert ist rot**, ebenso ein Haus ohne Sollwert. Die 10 % sind der Vorschlag aus
+dem Issue. Die Zahl je Prop steht als Feld `triangles` in `content/decor/props.ron`, geschrieben von
+`scripts/measure-props.py`. Der Test braucht deshalb weder Modelle noch Grafikkarte.
+
+Gegenprobe mit den alten Ständen, die Summen sind die aus dem Issue:
+
+| Stand | Sollwert von | Ergebnis |
+| --- | --- | --- |
+| #304 (89.394) | #304 | grün |
+| #308 (214.722) | #304 | rot: draußen 125.328, dort stand vorher nichts |
+| #305 (434.196 mit #308) | #308 | rot: Haus A von 6.300 auf 94.472, Haus B von 24.432 auf 122.034, Haus C neu |
+
+- **Nachziehen** wie beim Rechenaufwand: von Hand und mit Begründung im Pull Request. Hier taugt der
+  lokale Wert, die Zahl hängt nicht von der Maschine ab. Die Meldung des Tests nennt alle Werte.
+- **Nicht gezählt:** Möbel, Figuren, die fahrende Tram und die groben Formen für die Schatten.
+- **Nicht gesehen** wird, was ein Bildpunkt kostet, etwa das Schichtmaterial. Dafür braucht es
+  weiter `--messen`.
+- **Der Katalog muss stimmen.** Die CI baut keine Modelle. Wer eines ändert und
+  `measure-props.py` nicht laufen lässt, ändert auch die Zahl nicht.

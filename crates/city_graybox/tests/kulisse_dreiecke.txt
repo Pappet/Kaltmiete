@@ -1,0 +1,9 @@
+# Sollwert für kulisse_dreiecke.rs: Dreiecke der Kulisse je Haus und draußen.
+# Nur ändern, wenn das Wachstum gewollt ist, und im Pull Request begründen (Notiz 0072).
+bakery_house 23390
+community_center 27538
+draussen 127766
+house_a 236260
+house_b 237590
+house_c 68524
+kiosk_house 14652
